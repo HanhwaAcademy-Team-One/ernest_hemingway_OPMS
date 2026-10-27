@@ -2,7 +2,6 @@
 
 uv run python scripts/make_samples.py
 
-[처음 보는 사람을 위한 설명]
 samples/의 PDF·Excel을 만드는 스크립트. 실제 사양서는 외부 공개가 어려워서, 파싱이 까다로운
 경우를 일부러 골라 가상 문서로 만들었다. 함수 하나가 문서 하나다.
 - 일반 텍스트·표 문서(motor, bolt, cable), Excel(motor_xlsx)

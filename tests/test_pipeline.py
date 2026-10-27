@@ -1,6 +1,5 @@
 """LLM 없이 검증·재시도 흐름을 확인하는 테스트.  uv run --with pytest pytest -q
 
-[처음 보는 사람을 위한 설명]
 pytest는 "test_"로 시작하는 함수를 찾아 실행하고, 안의 assert가 거짓이면 실패로 보고한다.
 monkeypatch는 테스트 동안만 함수를 가짜로 바꿔 끼우는 pytest 기능이다. 여기서는 실제 LLM 호출
 (call_structured)을 정해진 답을 내는 가짜 함수로 바꿔서, API 키·비용 없이 그래프의 분기·재시도를 확인한다.

@@ -3,7 +3,6 @@
   python -m extractor.cli parse samples/motor_spec.pdf --overlay out/        # 01만, bbox 이미지 저장
   python -m extractor.cli run samples/motor_spec.pdf --out out/motor.json    # 01~03 그래프
 
-[처음 보는 사람을 위한 설명]
 화면 없이 터미널에서 파이프라인을 돌리는 도구. argparse로 하위 명령(parse, run)과 옵션을 정의하고,
 set_defaults(func=...)로 명령마다 실행할 함수를 연결한다.
 진행 정보는 stderr(화면)로, 결과 JSON은 stdout이나 --out 파일로 내보낸다.

@@ -2,7 +2,6 @@
 
 API 키는 환경변수 OPENAI_API_KEY(.env 가능)로만 읽는다.
 
-[처음 보는 사람을 위한 설명]
 - LangChain: 여러 LLM 회사의 API를 같은 방식으로 부르게 해 주는 라이브러리.
   ChatOpenAI는 그중 OpenAI용 클래스이고, invoke(메시지 목록)로 한 번 호출한다.
 - SystemMessage / HumanMessage: 채팅 API의 역할 구분. System은 "너는 이런 규칙을 따른다"는 지시,

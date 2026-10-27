@@ -6,7 +6,6 @@
 
 결과는 runs/<실험 ID>/ 에 config.json, records.jsonl 로 쌓인다.
 
-[처음 보는 사람을 위한 설명]
 플레이그라운드의 엔진이다. "문서 × 방법(A~G) × 모델·effort 조합 × 반복 횟수"를 모두 실행하고,
 실행마다 결과·토큰·비용·시간을 한 줄(JSON)로 기록한 뒤, 정답 데이터(data/eval/gold.json)와 비교해 채점한다.
 화면(views/playground.py)과 명령줄(위 사용법)이 둘 다 이 파일의 함수를 부른다.

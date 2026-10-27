@@ -3,7 +3,6 @@
 langchain-mcp-adapters 0.3.x는 mcp 1.x 전용이고 docling-mcp 3.x는 mcp 2.x를 요구해서
 mcp 2.x 클라이언트로 직접 감쌌다. 호출마다 지연·출력 길이를 trace에 남긴다.
 
-[처음 보는 사람을 위한 설명]
 흐름: MCP 서버 프로그램을 자식 프로세스로 실행(stdio_client) → 연결 초기화(initialize) →
 도구 목록 받기(list_tools) → 각 도구를 LangChain 도구로 포장 → 에이전트가 부르면 call_tool로 서버에 요청.
 

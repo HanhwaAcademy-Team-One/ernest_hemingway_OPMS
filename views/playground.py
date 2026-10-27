@@ -2,7 +2,6 @@
 
 실험 결과는 runs/<실험 ID>/records.jsonl 에 쌓이고, 불러올 때마다 현재 정답(gold.json)으로 다시 채점한다.
 
-[처음 보는 사람을 위한 설명]
 이 파일은 화면만 담당한다. 실험 실행·채점·요약 계산은 모두 extractor/lab.py의 함수를 부른다.
 Streamlit 동작 방식(조작할 때마다 파일 전체가 다시 실행됨, session_state)은 views/viewer.py 머리말을 참고.
 

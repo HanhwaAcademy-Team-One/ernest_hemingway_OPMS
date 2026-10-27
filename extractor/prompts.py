@@ -2,7 +2,6 @@
 
 출력 형식은 Structured Outputs(JSON Schema)로 강제하므로 프롬프트의 '출력' 절은 참고용이다.
 
-[처음 보는 사람을 위한 설명]
 SYSTEM 프롬프트는 LLM에게 "역할과 규칙"을 알려 주는 지시문이다. 문서와 후보 목록은 여기 넣지 않고
 호출할 때마다 USER 메시지(JSON)로 따로 보낸다(llm.call_structured). 그래서 이 문자열은 고정이다.
 
