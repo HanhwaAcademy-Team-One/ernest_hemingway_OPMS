@@ -1,4 +1,8 @@
-"""bbox 좌표 뒤집힘 회귀 테스트 (ValueError: y1 must be greater than or equal to y0)."""
+"""bbox 좌표 뒤집힘 회귀 테스트 (ValueError: y1 must be greater than or equal to y0).
+
+회귀 테스트: 한 번 고친 버그가 다시 생기지 않는지 확인하는 테스트. 뷰어에서 좌표가 뒤집힌 블록을
+그리다 Pillow가 오류를 냈던 문제를 재현해 둔다.
+"""
 
 from __future__ import annotations
 

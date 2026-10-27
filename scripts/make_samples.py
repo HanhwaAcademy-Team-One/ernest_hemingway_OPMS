@@ -1,6 +1,17 @@
 """테스트용 가상 제품 사양서 생성 (모든 값은 가상 데이터).
 
 uv run python scripts/make_samples.py
+
+[처음 보는 사람을 위한 설명]
+samples/의 PDF·Excel을 만드는 스크립트. 실제 사양서는 외부 공개가 어려워서, 파싱이 까다로운
+경우를 일부러 골라 가상 문서로 만들었다. 함수 하나가 문서 하나다.
+- 일반 텍스트·표 문서(motor, bolt, cable), Excel(motor_xlsx)
+- 텍스트 레이어가 없는 스캔 문서(bearing_scan), 표가 그림으로 들어간 문서(gear_motor_image_table)
+- 회전된 페이지(bolt_rotated), 온톨로지에 없는 제품(pump_spec)
+
+- ReportLab: 파이썬으로 PDF를 그리는 라이브러리. 표(Table)·문단(Paragraph)을 쌓은 목록(story)을
+  build()에 넘기면 PDF가 된다.
+- 한글 글꼴(맑은 고딕)을 등록해야 PDF에 한글이 나온다. 경로가 Windows 기준이라 다른 OS에서는 고쳐야 한다.
 """
 
 from __future__ import annotations

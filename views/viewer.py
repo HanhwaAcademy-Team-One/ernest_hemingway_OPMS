@@ -1,4 +1,18 @@
-"""파싱·추출 결과 육안 확인 뷰어. (진입점은 app.py)"""
+"""파싱·추출 결과 육안 확인 뷰어. (진입점은 app.py)
+
+[처음 보는 사람을 위한 설명]
+Streamlit은 파이썬 스크립트만으로 웹 화면을 만드는 라이브러리다. st.button, st.selectbox 같은 함수를
+부르면 그 자리에 화면 요소가 생기고, 사용자가 무언가를 누르거나 고르면 **이 파일 전체가 위에서부터
+다시 실행된다**. 그래서 일반 프로그램과 다르게 다음 두 가지가 중요하다.
+- 캐시: 다시 실행될 때마다 Docling 파싱을 반복하면 너무 느리다. @st.cache_data를 붙인 함수는 같은 인자로
+  다시 부르면 저장해 둔 결과를 돌려준다. 파일 수정 시각(mtime)을 인자에 넣어, 파일이 바뀌면 새로 계산한다.
+  @st.cache_resource는 결과 대신 객체(그래프 등) 자체를 공유할 때 쓴다.
+- st.session_state: 다시 실행돼도 사라지지 않는 저장소(dict). 버튼을 눌러 얻은 추출 결과를 여기 보관해서,
+  다른 요소를 조작해도 결과가 화면에 남게 한다.
+
+화면 구성: 왼쪽 사이드바(문서·전략·모델 선택) + 탭 4개
+① 파싱 결과(원본 위 블록 위치) ② 파서 비교 ③ 02·03 실행 결과와 근거 위치 ④ JSON 원본
+"""
 
 from __future__ import annotations
 
@@ -19,7 +33,7 @@ from extractor.visualize import TYPE_COLORS, draw_overlay, render_pages
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = ROOT / "samples"
 UPLOADS = ROOT / "uploads"
-SCALE = 1.6
+SCALE = 1.6  # PDF 페이지를 그림으로 바꿀 때 확대 배율(1 = 72dpi). 블록 좌표에도 같은 배율을 곱해 그린다.
 SEV_ICON = {"error": "🛑", "warning": "⚠️", "info": "ℹ️"}
 
 
@@ -36,6 +50,7 @@ def cached_pages(path: str, mtime: float):
     return render_pages(path, SCALE)
 
 
+# 그래프는 한 번 만들어 모든 사용자·재실행이 같이 쓴다.
 @st.cache_resource
 def graph():
     return build_graph()
@@ -50,6 +65,7 @@ with st.sidebar:
     st.header("문서")
     samples = sorted(p.name for p in SAMPLES.glob("*") if p.suffix.lower() in (".pdf", ".xlsx"))
     uploaded = st.file_uploader("PDF / Excel 업로드", type=["pdf", "xlsx"])
+    # 업로드한 파일은 내용 해시를 이름 앞에 붙여 uploads/에 저장한다(같은 이름의 다른 파일과 구분).
     if uploaded:
         UPLOADS.mkdir(exist_ok=True)
         data = uploaded.getvalue()
@@ -76,11 +92,14 @@ with st.sidebar:
 
     st.divider()
     st.caption("블록 종류 색상")
+    # 블록 종류별 색 범례. unsafe_allow_html=True로 HTML 스타일을 직접 넣는다.
     st.markdown(" ".join(
         f"<span style='background:{rgb_hex(c)};color:white;padding:1px 6px;border-radius:3px;"
         f"font-size:12px'>{t}</span>" for t, c in TYPE_COLORS.items() if t != "other"),
         unsafe_allow_html=True)
 
+# 선택한 문서를 파싱한다(캐시가 있으면 즉시). 캐시 함수는 JSON으로 저장 가능한 dict를 돌려주므로
+# 여기서 다시 ParsedDocument 객체로 바꾼다.
 mtime = path.stat().st_mtime
 with st.spinner(f"{path.name} 파싱 중… (Docling 첫 실행은 모델 로딩으로 오래 걸림)"):
     best_d, attempts_d = cached_parse(str(path), mtime, strategy)
@@ -113,6 +132,7 @@ def show_block(b, highlight=False):
         st.text(b.text)
 
 
+# 페이지 그림 위에 블록 상자를 그려 보여 준다. only_hl=True면 강조한 블록만 그린다.
 def page_view(d: ParsedDocument, page_no: int, highlight: set[str], key: str, only_hl=False):
     blocks = [b for b in d.blocks if b.page == page_no]
     if is_pdf and pages:
@@ -172,6 +192,8 @@ with tab_cmp:
         cc = st.columns(2)
         sa = cc[0].selectbox("왼쪽", PDF_STRATEGIES, index=0, key="cmp_a")
         sb = cc[1].selectbox("오른쪽", PDF_STRATEGIES, index=PDF_STRATEGIES.index("pdfplumber"), key="cmp_b")
+        # 버튼은 누른 그 실행에서만 True다. 다음 재실행(페이지 라디오 클릭 등)에도 비교 화면이 남도록
+        # 고른 두 전략을 session_state에 기억해 둔다.
         if st.button("두 전략으로 파싱해 비교", type="primary"):
             st.session_state["cmp"] = (sa, sb)
         if st.session_state.get("cmp") == (sa, sb):
@@ -199,10 +221,13 @@ with tab_cmp:
 # --------------------------------------------------------------------------- ③ 추출
 with tab_ext:
     st.caption(f"현재 파싱 결과({doc.parser})를 그대로 02 → 03에 전달합니다. 모델: `{cfg.model}`")
+    # 결과는 "문서·수정 시각·전략"별로 session_state에 저장한다. 문서를 바꾸면 다른 키라 이전 결과가 섞이지 않는다.
     run_key = f"run::{path}::{mtime}::{strategy}"
     if st.button("02 클래스 매핑 + 03 속성 추출 실행", type="primary", disabled=doc.status == "failed"):
         final = None
         with st.status("LangGraph 실행 중", expanded=True) as status:
+            # stream(): 그래프를 실행하면서 노드가 끝날 때마다 중간 결과를 내준다.
+            # "updates"는 그 노드가 바꾼 부분, "values"는 그 시점의 전체 State다(마지막 values가 최종 결과).
             stream = graph().stream(initial_state(str(path), cfg, doc), stream_mode=["updates", "values"])
             for mode, chunk in stream:
                 if mode == "values":
@@ -260,6 +285,7 @@ with tab_ext:
             if ex.get("warnings"):
                 st.warning("LLM warnings: " + " / ".join(ex["warnings"]))
 
+            # 근거로 쓰인 블록들을 원본 페이지 위에 빨간 상자로 표시한다.
             ev_blocks = {a["evidence"]["block_id"] for a in ex["attributes"] if a.get("evidence")}
             if cr and cr.get("evidence"):
                 ev_blocks.add(cr["evidence"]["block_id"])

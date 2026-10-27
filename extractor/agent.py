@@ -5,6 +5,21 @@
 - arun_mcp_agent      : 같은 일을 MCP 서버의 도구로 수행 (Docling MCP 또는 자체 MCP 서버)
 
 에이전트 출력도 코드 검증(근거 블록·원문 일치·누락)을 그대로 거친다.
+
+[처음 보는 사람을 위한 설명]
+코드 파이프라인(graph.py)은 "파싱 → 02 → 03" 순서를 코드가 정하고 LLM은 각 단계에서 한 번씩만 답한다.
+에이전트 방식은 순서를 LLM에게 맡긴다. LLM이 도구(agent_tools.py)를 골라 부르고, 결과를 보고 다음
+도구를 고르기를 반복하다가 마지막에 AgentResult 모양의 답을 낸다.
+
+- create_agent(LangChain): 모델·도구·시스템 프롬프트·최종 답 스키마(response_format)를 주면
+  "모델 호출 → 도구 실행 → 모델 호출 …" 반복을 알아서 돌리는 에이전트를 만든다.
+- middleware: 반복 중간에 끼어드는 규칙. 여기서는 도구 호출 횟수와 모델 호출 횟수에 상한을 둬서
+  에이전트가 끝없이 돌며 비용을 쓰지 않게 한다(설계안 7.2 "호출 횟수 제한").
+- recursion_limit: 내부 그래프의 최대 단계 수. 위 상한이 동작하기 전에 이 값에 먼저 걸리지 않도록
+  넉넉하게 잡는다.
+- MCP(Model Context Protocol): 도구를 별도 프로세스(서버)로 띄우고 표준 규약으로 부르는 방식.
+  arun_mcp_agent는 같은 일을 MCP 도구로 하게 해서, 호출 방식에 따른 차이를 비교한다.
+  MCP는 비동기(async)로 통신하므로 이 함수만 async def다.
 """
 
 from __future__ import annotations
@@ -35,6 +50,8 @@ from .validators import validate_class_mapping, validate_extraction
 # ---------------------------------------------------------------------------
 
 
+# 에이전트의 최종 답 스키마. 02와 03 결과를 한 번에 낸다. (필드 description은 LLM에게도 전달된다)
+# 에이전트는 여러 전략으로 파싱할 수 있으므로, 근거에 "어느 전략 결과의 블록인지(source)"를 함께 적게 한다.
 class AgentEvidence(BaseModel):
     source: str = Field(description="근거를 읽은 파싱 전략 이름(docling, docling_ocr 등). Docling MCP이면 'mcp'")
     block_id: str = Field(description="해당 파싱 결과의 블록 ID. Docling MCP이면 anchor(예: #/texts/3)")
@@ -62,6 +79,8 @@ class AgentResult(BaseModel):
 # 프롬프트
 # ---------------------------------------------------------------------------
 
+# 세 에이전트가 공통으로 따르는 규칙. 02·03 프롬프트(prompts.py)의 핵심 규칙을 에이전트용으로 옮겼다.
+# {max_tool_calls}는 _build()에서 실제 숫자로 바뀐다.
 _COMMON_RULES = """\
 규칙:
 - class_candidates에 없는 클래스를 만들지 않는다. 적합한 후보가 없으면 class_id=null, attributes=[]로 반환한다.
@@ -75,6 +94,7 @@ _COMMON_RULES = """\
 - class_reason과 warnings는 한국어로 쓴다. JSON 필드명과 ID는 입력 표기를 유지한다.
 """
 
+# 처음부터 에이전트가 전부 하는 방식용. 플레이그라운드 방법 E(에이전트 단독)·F(자체 MCP)가 쓴다.
 FULL_AGENT_SYSTEM = """\
 당신은 제조 제품 사양서에서 온톨로지 기반 제품 정보를 추출하는 에이전트다.
 도구로 문서를 직접 파싱·조회해서 (1) 제품을 class_candidates 중 하나에 매핑하고
@@ -89,6 +109,7 @@ FULL_AGENT_SYSTEM = """\
 
 """ + _COMMON_RULES
 
+# 코드가 먼저 처리하고 실패한 부분만 에이전트가 보완하는 방식용. 방법 C·D가 쓴다. baseline(코드 결과)을 함께 받는다.
 FALLBACK_AGENT_SYSTEM = """\
 당신은 코드 파이프라인이 처리하지 못한 부분만 보완하는 에이전트다.
 입력의 baseline에는 코드가 만든 파싱 결과 요약, 클래스 매핑, 속성 추출 결과, 검증 오류가 있다.
@@ -101,6 +122,7 @@ FALLBACK_AGENT_SYSTEM = """\
 
 """ + _COMMON_RULES
 
+# Docling이 공식 제공하는 MCP 서버(docling-mcp)의 도구로 일하는 방식용. 방법 G가 쓴다. 도구 이름과 사용 순서가 다르다.
 MCP_DOCLING_SYSTEM = """\
 당신은 제조 제품 사양서에서 온톨로지 기반 제품 정보를 추출하는 에이전트다.
 Docling MCP 도구로 문서를 변환·조회해서 (1) 제품을 class_candidates 중 하나에 매핑하고
@@ -121,6 +143,7 @@ Docling MCP 도구로 문서를 변환·조회해서 (1) 제품을 class_candida
 # ---------------------------------------------------------------------------
 
 
+# 에이전트 설정. max_tool_calls는 한 문서에서 도구를 부를 수 있는 최대 횟수다.
 @dataclass
 class AgentConfig:
     model: str = "gpt-6-luna"
@@ -129,6 +152,8 @@ class AgentConfig:
     timeout: float = 180.0
 
 
+# 에이전트 실행 1회의 결과와 비용 기록. field(default_factory=list)는 객체마다 새 빈 목록을 만든다
+# (기본값을 그냥 []로 쓰면 모든 객체가 같은 목록을 공유하는 파이썬 함정이 있어서).
 @dataclass
 class AgentRun:
     result: AgentResult | None
@@ -139,6 +164,10 @@ class AgentRun:
     hit_tool_limit: bool = False
 
 
+# 에이전트 생성.
+# - ToolCallLimitMiddleware(exit_behavior="continue"): 도구 한도에 닿으면 도구는 더 못 쓰지만
+#   모델이 지금까지 본 내용으로 최종 답을 내게 한다.
+# - ModelCallLimitMiddleware(exit_behavior="end"): 모델 호출이 한도를 넘으면 그 자리에서 끝낸다(안전장치).
 def _build(system: str, tools: list, cfg: AgentConfig):
     return create_agent(
         chat_model(cfg.model, cfg.effort, cfg.timeout),
@@ -152,6 +181,8 @@ def _build(system: str, tools: list, cfg: AgentConfig):
     )
 
 
+# 에이전트 출력(out)에서 최종 답(structured_response)을 꺼내고, 대화 기록(messages)에서
+# 모델이 요청한 도구 호출 수를 세어 한도 초과 여부를 표시한다.
 def _finish(out: dict | None, rec: UsageRecorder, trace: list[dict], t0: float, cfg: AgentConfig,
             error: str | None = None) -> AgentRun:
     n_calls = 0
@@ -165,6 +196,7 @@ def _finish(out: dict | None, rec: UsageRecorder, trace: list[dict], t0: float, 
                     hit_tool_limit=n_calls > cfg.max_tool_calls)
 
 
+# 에이전트 실행(동기). 입력 payload를 JSON 문자열로 첫 메시지에 넣고, 콜백(rec)으로 모델 호출마다 토큰을 기록한다.
 def _invoke(system: str, payload: dict, tools: list, cfg: AgentConfig, node: str,
             trace: list[dict]) -> AgentRun:
     rec = UsageRecorder(node, cfg.model, cfg.effort)
@@ -179,6 +211,7 @@ def _invoke(system: str, payload: dict, tools: list, cfg: AgentConfig, node: str
     return _finish(out, rec, trace, t0, cfg)
 
 
+# _invoke의 비동기 버전. MCP 도구는 비동기로만 부를 수 있어서 따로 둔다.
 async def _ainvoke(system: str, payload: dict, tools: list, cfg: AgentConfig, node: str,
                    trace: list[dict]) -> AgentRun:
     rec = UsageRecorder(node, cfg.model, cfg.effort)
@@ -193,6 +226,7 @@ async def _ainvoke(system: str, payload: dict, tools: list, cfg: AgentConfig, no
     return _finish(out, rec, trace, t0, cfg)
 
 
+# 모든 에이전트에 주는 기본 입력: 파일 이름·종류, 쓸 수 있는 파싱 전략, 클래스 후보.
 def _base_payload(ws: DocumentWorkspace) -> dict:
     return {
         "file": ws.path.name,
@@ -206,6 +240,8 @@ def run_full_agent(ws: DocumentWorkspace, cfg: AgentConfig) -> AgentRun:
     return _invoke(FULL_AGENT_SYSTEM, _base_payload(ws), ws.langchain_tools(), cfg, "agent_full", ws.trace)
 
 
+# 보완 에이전트. 클래스가 정해졌으면 실패한 속성(target_ids)의 정의만 넘겨 그것만 다시 찾게 하고,
+# 클래스를 못 정했으면 클래스부터 다시 판단하게 한다.
 def run_fallback_agent(ws: DocumentWorkspace, cfg: AgentConfig, baseline: dict,
                        target_ids: list[str], class_undecided: bool) -> AgentRun:
     payload = _base_payload(ws) | {
@@ -227,8 +263,11 @@ async def arun_mcp_agent(ws: DocumentWorkspace, cfg: AgentConfig, server: str) -
 
     params = docling_mcp_params() if server == "docling" else product_mcp_params(ws.path, ws.use_cache)
     t0 = time.perf_counter()
+    # "async with": MCP 서버 프로세스를 띄우고, 블록이 끝나면 자동으로 종료한다.
     async with mcp_tools(params, ws.trace) as (tools, startup_ms):
         if server == "docling":
+            # Docling MCP에는 온톨로지 도구가 없으므로 get_class_properties만 우리 쪽 도구로 붙이고,
+            # Docling MCP 도구 중 문서 변환·조회에 필요한 네 개만 남긴다(도구가 많으면 LLM이 헷갈리고 토큰도 늘어남).
             def get_class_properties(class_id: str) -> str:
                 """온톨로지 클래스의 속성 정의(id, label, required, target_unit, synonyms)를 돌려준다."""
                 return ws.get_class_properties(class_id)
@@ -254,6 +293,8 @@ async def arun_mcp_agent(ws: DocumentWorkspace, cfg: AgentConfig, server: str) -
 # ---------------------------------------------------------------------------
 
 
+# 에이전트 근거를 코드 검증용 Evidence로 바꾼다. 블록 ID를 "전략:블록ID"로 바꿔서
+# virtual_document(여러 전략 결과를 합친 문서)에서 찾을 수 있게 한다.
 def _to_evidence(ev: AgentEvidence | None, ws: DocumentWorkspace) -> Evidence | None:
     if ev is None:
         return None
@@ -268,6 +309,8 @@ def _to_evidence(ev: AgentEvidence | None, ws: DocumentWorkspace) -> Evidence | 
     return Evidence(block_id=f"{ev.source}:{ev.block_id}", page=page, text=ev.text)
 
 
+# 에이전트 답을 02·03 결과 형식으로 나눈 뒤, 코드 파이프라인과 똑같은 검증 함수(validators.py)를 돌린다.
+# 방법마다 검증 기준이 같아야 정확도를 공정하게 비교할 수 있다.
 def validate_agent_result(
     res: AgentResult, ws: DocumentWorkspace
 ) -> tuple[ClassMappingResult, list[ExtractedAttribute], list[ValidationIssue]]:

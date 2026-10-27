@@ -5,6 +5,23 @@
   python -m extractor.lab list
 
 결과는 runs/<실험 ID>/ 에 config.json, records.jsonl 로 쌓인다.
+
+[처음 보는 사람을 위한 설명]
+플레이그라운드의 엔진이다. "문서 × 방법(A~G) × 모델·effort 조합 × 반복 횟수"를 모두 실행하고,
+실행마다 결과·토큰·비용·시간을 한 줄(JSON)로 기록한 뒤, 정답 데이터(data/eval/gold.json)와 비교해 채점한다.
+화면(views/playground.py)과 명령줄(위 사용법)이 둘 다 이 파일의 함수를 부른다.
+
+- 방법 A~G는 아래 METHODS에 정리돼 있다. A·B는 코드만, C·D는 코드 후 실패분만 에이전트,
+  E~G는 처음부터 에이전트가 한다.
+- records.jsonl: JSON Lines 형식. 한 줄에 실행 기록 하나. 실행 중간에 멈춰도 그때까지의 줄은 남는다.
+- 파싱 캐시: Docling 파싱은 느리므로 같은 문서·전략은 한 번만 파싱하고 .cache/에 저장해 재사용한다.
+  비교할 때 파싱 시간은 "처음 파싱했을 때 걸린 시간"으로 계산해서 캐시를 써도 시간 비교가 왜곡되지 않게 한다.
+- 속도 측정 모드: 캐시를 끄고 한 번에 하나씩 실행한다. 동시에 여러 개를 돌리면 CPU를 나눠 써서
+  시간이 부풀기 때문이다.
+- ThreadPoolExecutor: 여러 실행을 동시에(스레드) 돌려 전체 시간을 줄인다. LLM 응답을 기다리는 시간이
+  대부분이라 동시 실행 효과가 크다.
+- pandas: 기록을 표(DataFrame)로 만들어 방법별 평균·합계를 계산하는 라이브러리.
+- p50·p95: 처리 시간을 짧은 순으로 줄 세웠을 때 50%·95% 위치의 값. p95는 "느린 경우에 얼마나 걸리나"를 본다.
 """
 
 from __future__ import annotations
@@ -39,6 +56,7 @@ RUNS_DIR = ROOT / "runs"
 SAMPLES_DIR = ROOT / "samples"
 GOLD_FILE = ROOT / "data" / "eval" / "gold.json"
 
+# 방법 ID → (화면에 보이는 이름, 설명). 설계안 14절의 실험군 A~D를 더 잘게 나눠 A~G가 됐다.
 METHODS: dict[str, tuple[str, str]] = {
     "code_single": ("A 코드 단일", "Docling 1회 파싱 → 02 → 03 (03 코드 재시도만)"),
     "code_rules": ("B 코드+규칙", "품질 경고 시 규칙 기반 대체 파싱 → 02 → 03"),
@@ -51,6 +69,7 @@ METHODS: dict[str, tuple[str, str]] = {
 MCP_METHODS = {"agent_mcp_custom", "agent_mcp_docling"}
 
 
+# 실험 설정 하나(= 변형 하나). 02·03 LLM 설정과 에이전트 설정을 함께 묶는다.
 @dataclass
 class ExperimentConfig:
     extract: LLMConfig = field(default_factory=LLMConfig)
@@ -70,6 +89,8 @@ class ExperimentConfig:
 CODE_ONLY = {"code_single", "code_rules"}
 
 
+# 실행 1회(문서 1개 × 방법 1개)의 기록. records.jsonl 한 줄이 이 모양이다.
+# est_ms: 처리 시간 추정치. 실제 걸린 시간(wall_ms)에 캐시로 아낀 파싱 시간을 더해 "캐시가 없었다면"의 시간을 낸다.
 class RunRecord(BaseModel):
     experiment_id: str
     method: str
@@ -123,6 +144,8 @@ def _mcp_loop() -> asyncio.AbstractEventLoop:
     return asyncio.new_event_loop()
 
 
+# 코드 파이프라인 실행. rules=False(방법 A)면 첫 전략 하나로만 파싱하고, True(방법 B)면 대체 전략까지 쓴다.
+# 파싱은 여기서 먼저 하고 그 결과를 그래프에 넣어서, 그래프의 01 노드는 건너뛴다.
 def _code_pipeline(path: Path, cfg: ExperimentConfig, rules: bool):
     strategy = "auto" if rules else initial_strategy(path)
     best, attempts = parse_document(path, strategy, use_cache=cfg.use_parse_cache)
@@ -130,6 +153,7 @@ def _code_pipeline(path: Path, cfg: ExperimentConfig, rules: bool):
     return best, attempts, final
 
 
+# 보완 에이전트에게 넘길 "코드가 한 일" 요약.
 def _baseline_summary(best: ParsedDocument, final: dict) -> dict:
     return {
         "parse_strategy": best.parser,
@@ -146,6 +170,7 @@ def _agent_status(class_id, issues, needs_review: bool) -> str:
     return "extracted" if class_id and not issues and not needs_review else "needs_review"
 
 
+# 에이전트 실행 결과를 기록(rec)에 반영한다. 토큰·도구 기록을 더하고, 답이 있으면 코드 검증 후 상태를 정한다.
 def _apply_agent(rec: dict, ws: DocumentWorkspace, run: AgentRun, merged: AgentResult | None):
     rec.update(agent_used=True, agent_error=run.error, hit_tool_limit=run.hit_tool_limit)
     rec["model_calls"] += [m.model_dump() for m in run.model_calls]
@@ -172,6 +197,8 @@ def _account_agent_parsing(rec: dict, tool_calls: list[dict]):
 # 시간 집계
 # ---------------------------------------------------------------------------
 
+# 에이전트가 파싱 도구를 부르면 출력 첫 줄에 "strategy=… parse_ms=… cache=… load=…"가 찍힌다(agent_tools.py).
+# 에이전트 내부에서 파싱이 일어나서 직접 잴 수 없으므로, 이 줄을 정규식으로 읽어 파싱 시간을 집계한다.
 _PARSE_LINE = re.compile(r"strategy=(\S+).*?parse_ms=(\d+) cache=(hit|miss) load=(new|reused)")
 PARSE_TOOLS = {"parse_document", "convert_document_into_docling_document"}
 STAGES = ["파싱", "LLM", "도구", "MCP 기동", "기타"]
@@ -208,6 +235,9 @@ def timing_breakdown(rec: dict) -> dict:
             "기타": max(0, total - parse - llm - tool - startup), "합계": total}
 
 
+# 코드 결과와 보완 에이전트 결과를 합친다. 에이전트가 다시 본 속성(targets)만 에이전트 값으로 바꾸고,
+# 나머지는 코드 결과를 그대로 두되 에이전트 결과와 같은 모양(AgentAttribute)으로 맞춘다.
+# 클래스부터 다시 판단한 경우(class_undecided)는 에이전트 결과를 통째로 쓴다.
 def _merge_fallback(baseline_strategy: str, final: dict, agent: AgentResult, targets: list[str],
                     class_undecided: bool) -> AgentResult:
     if class_undecided:
@@ -228,6 +258,7 @@ def _merge_fallback(baseline_strategy: str, final: dict, agent: AgentResult, tar
                        attributes=attrs, needs_review=agent.needs_review, warnings=agent.warnings)
 
 
+# 문서 하나를 방법 하나로 처리하고 기록 dict를 만든다. 방법별 분기는 아래 if/elif에 있다.
 def run_method(method: str, path: Path, cfg: ExperimentConfig) -> dict:
     t0 = time.perf_counter()
     rec: dict = dict(method=method, sample=path.name, model=cfg.extract.model, status="failed",
@@ -249,6 +280,8 @@ def run_method(method: str, path: Path, cfg: ExperimentConfig) -> dict:
             _saved_ms=sum(a.elapsed_ms or 0 for a in attempts if a.from_cache),
             model_calls=final.get("model_runs", []),
         )
+        # C·D: 코드 결과가 자동 통과(extracted)가 아닐 때만 에이전트를 부른다. 코드가 이미 한 파싱은
+        # 작업 공간에 넣어 두어, 에이전트가 같은 전략을 다시 파싱하지 않게 한다.
         if method in ("code_agent", "code_rules_agent") and final["status"] != "extracted":
             ws = DocumentWorkspace(path, use_cache=cfg.use_parse_cache)
             for a in attempts:
@@ -272,6 +305,7 @@ def run_method(method: str, path: Path, cfg: ExperimentConfig) -> dict:
     elif method in MCP_METHODS:
         ws = DocumentWorkspace(path, use_cache=cfg.use_parse_cache)
         server = "docling" if method == "agent_mcp_docling" else "custom"
+        # 비동기 함수(arun_mcp_agent)를 일반 함수 안에서 끝까지 실행하고 결과를 받는다.
         run = _mcp_loop().run_until_complete(arun_mcp_agent(ws, cfg.agent, server))
         _apply_agent(rec, ws, run, run.result)
     else:
@@ -296,6 +330,7 @@ def run_method(method: str, path: Path, cfg: ExperimentConfig) -> dict:
 # ---------------------------------------------------------------------------
 
 
+# 채점용 비교 문자열. 대소문자·전각·공백·쉼표·가운뎃점 차이는 같은 값으로 본다. 예: "0.6 kW" == "0.6kw"
 def _cmp(s: str | None) -> str | None:
     if s is None:
         return None
@@ -308,6 +343,14 @@ def load_gold() -> dict:
     return json.loads(GOLD_FILE.read_text(encoding="utf-8"))
 
 
+# 실행 기록 하나를 정답과 비교해 채점한다. 정답(gold)은 속성마다 "허용하는 값 목록"이고,
+# 목록이 [null]이면 "원문에 없는 속성"이라는 뜻이다.
+# 속성별 판정:
+# - correct: 허용 값 중 하나와 같음
+# - missed: 값을 못 찾음(null)
+# - hallucinated(환각): 원문에 없는 속성인데 값을 만들어 냄 — 가장 피해야 할 오류
+# - wrong: 값은 냈는데 틀림
+# 클래스가 틀리면 속성은 전부 비교하지 않는다(다른 클래스의 속성이므로).
 def evaluate(rec: dict, gold: dict | None) -> dict | None:
     if gold is None:
         return None
@@ -320,6 +363,7 @@ def evaluate(rec: dict, gold: dict | None) -> dict | None:
     for pid, accept in gold["attributes"].items():
         a = pred.get(pid)
         value = None if a is None else (a.get("raw_value") or None)
+        # 단위를 따로 돌려줬으면 값 뒤에 붙여서 비교한다. 예: raw_value "220" + raw_unit "V" → "220 V"
         if value is not None and a.get("raw_unit") and _cmp(a["raw_unit"]) not in _cmp(value):
             value = f"{value} {a['raw_unit']}"
         ok_vals = {_cmp(v) for v in accept}
@@ -350,6 +394,7 @@ def evaluate(rec: dict, gold: dict | None) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
+# samples/의 PDF·Excel 목록. 이름이 "_"로 시작하는 파일(화면에서 올린 임시 파일 등)은 뺀다.
 def list_samples() -> list[Path]:
     return sorted(p for p in SAMPLES_DIR.iterdir() if p.suffix.lower() in (".pdf", ".xlsx") and not p.name.startswith("_"))
 
@@ -399,6 +444,7 @@ def run_experiment(
         "use_parse_cache": base.use_parse_cache, "repeats": base.repeats, "workers": workers,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # 준비 → 작업 목록 만들기 → 동시 실행(MCP 방법 제외) → MCP 방법은 하나씩 순서대로 실행.
     _prewarm(samples, methods, base.use_parse_cache, log)
     gold = load_gold()
     # 코드 전용 방법(A·B)은 에이전트 설정과 무관하므로 02·03 설정이 같으면 한 번만 돌린다.
@@ -410,9 +456,11 @@ def run_experiment(
                 continue
             seen.add(key)
             jobs += [(v, m, p, r) for r in range(base.repeats) for p in samples]
+    # 여러 스레드가 같은 파일에 동시에 쓰면 줄이 섞이므로 Lock으로 한 번에 하나만 쓰게 한다.
     lock = threading.Lock()
     done = 0
 
+    # 작업 하나 실행. 예외가 나도 실험 전체가 멈추지 않게 실패 기록으로 남긴다.
     def one(v: ExperimentConfig, m: str, p: Path, r: int) -> dict:
         try:
             rec = run_method(m, p, v)
@@ -422,6 +470,7 @@ def run_experiment(
         rec["eval"] = evaluate(rec, gold.get(p.name))
         return RunRecord.model_validate(rec).model_dump()
 
+    # 기록 한 줄 저장 + 진행 상황 알림. nonlocal은 바깥 함수의 변수(done)를 고친다는 표시다.
     def save(rec: dict):
         nonlocal done
         with lock:
@@ -431,6 +480,7 @@ def run_experiment(
             if progress:
                 progress(done, len(jobs), rec)
 
+    # as_completed: 먼저 끝난 작업부터 결과를 받는다(제출 순서와 무관).
     parallel = [j for j in jobs if j[1] not in MCP_METHODS]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for fut in as_completed([pool.submit(one, *j) for j in parallel]):
@@ -482,6 +532,7 @@ def _label(r: dict) -> str:
     return METHODS.get(r["method"], (r["method"],))[0]
 
 
+# 기록 목록 → 표(DataFrame). 한 행이 실행 1회이고, 열 이름은 화면에 그대로 보이는 한국어다.
 def _per_run_frame(records: list[dict]):
     import pandas as pd
 
@@ -508,6 +559,9 @@ def _per_run_frame(records: list[dict]):
 GROUP = ["방법", "설정"]
 
 
+# 방법·설정별 요약표. groupby로 같은 방법·설정끼리 묶고, agg에 "새 열 이름 = (원래 열, 계산 방법)"을 적어
+# 평균(mean)·합계(sum)·개수(count) 등을 한 번에 계산한다.
+# "완전 정답 1건당 비용"은 싸지만 틀리는 방법과 비싸지만 맞는 방법을 공정하게 비교하려는 지표다.
 def summarize(records: list[dict]):
     df = _per_run_frame(records)
     if df.empty:
@@ -677,6 +731,7 @@ def report_markdown(exp_ids: list[str]) -> str:
     return "\n".join(parts)
 
 
+# 화면의 "정답 관리" 탭에서 고친 정답을 gold.json에 저장한다.
 def save_gold_entry(sample: str, class_id: str | None, attributes: dict[str, list[str | None]]):
     data = load_gold()
     data[sample] = {"class_id": class_id, "attributes": attributes}
@@ -703,6 +758,7 @@ def build_variants(models: list[str], class_effort: str, extract_efforts: list[s
     return out
 
 
+# 명령줄 실행 진입점. argparse로 "run / summary / report / list" 하위 명령과 옵션을 정의한다.
 def main():
     import pandas as pd
 
@@ -727,6 +783,7 @@ def main():
     rp.add_argument("experiment_ids", nargs="+")
     sub.add_parser("list")
     a = ap.parse_args()
+    # Windows 콘솔에서 한글 출력이 깨지지 않게 UTF-8로 맞춘다.
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     pd.set_option("display.width", 250)

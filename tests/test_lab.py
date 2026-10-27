@@ -1,4 +1,9 @@
-"""실험 평가·에이전트 결과 병합/검증 테스트 (LLM 호출 없음)."""
+"""실험 평가·에이전트 결과 병합/검증 테스트 (LLM 호출 없음).
+
+채점(evaluate), 코드+에이전트 결과 병합(_merge_fallback), 시간 집계(parse_cost·timing_breakdown),
+반복 일관성 계산이 의도대로 동작하는지 손으로 만든 기록으로 확인한다.
+tmp_path는 pytest가 테스트마다 만들어 주는 임시 폴더다.
+"""
 
 from __future__ import annotations
 

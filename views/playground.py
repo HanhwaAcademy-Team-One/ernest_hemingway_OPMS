@@ -1,6 +1,16 @@
 """방법별 비교 실험 플레이그라운드.
 
 실험 결과는 runs/<실험 ID>/records.jsonl 에 쌓이고, 불러올 때마다 현재 정답(gold.json)으로 다시 채점한다.
+
+[처음 보는 사람을 위한 설명]
+이 파일은 화면만 담당한다. 실험 실행·채점·요약 계산은 모두 extractor/lab.py의 함수를 부른다.
+Streamlit 동작 방식(조작할 때마다 파일 전체가 다시 실행됨, session_state)은 views/viewer.py 머리말을 참고.
+
+- Altair: 표(DataFrame)를 넣고 "x축은 이 열, y축은 저 열, 색은 이 열"처럼 적으면 차트를 만들어 주는 라이브러리.
+  encode()에서 "열이름:Q"는 숫자(Quantitative), ":N"은 이름·범주(Nominal)라는 뜻이다.
+  차트 두 개를 "+"로 더하면 겹쳐 그린다(예: 막대 + 막대 끝 숫자).
+- 탭 7개: ① 실행 ② 정확도·비용 비교 ③ 속도 ④ 속성별 정답률·반복 일관성 ⑤ 실행 1건 상세
+  ⑥ 정답(평가셋) 관리 ⑦ 모델 단가로 월 비용 추정
 """
 
 from __future__ import annotations
@@ -46,6 +56,7 @@ st.caption("같은 문서·온톨로지·출력 스키마로 방법과 모델을
 
 tabs = st.tabs(["① 실행", "② 결과 비교", "③ 속도", "④ 속성·일관성", "⑤ 실행 상세", "⑥ 정답 관리", "⑦ 과금 시뮬레이션"])
 tab_run, tab_cmp, tab_speed, tab_prop, tab_detail, tab_gold, tab_cost = tabs
+# 고를 수 있는 모델 목록은 단가 파일(data/pricing.json)에 있는 모델이다. 비용 계산이 가능한 모델만 쓰게 하려는 것.
 pricing = load_pricing()
 models = list(pricing)
 default_model = "gpt-6-luna" if "gpt-6-luna" in models else models[0]
@@ -53,6 +64,7 @@ exps = list_experiments()
 exp_labels = {e["experiment_id"]: f"{e['experiment_id']} · {e['n_records']}건 · {', '.join(e['methods'])}" for e in exps}
 
 
+# 탭마다 쓰는 "실험 선택" 위젯. key는 Streamlit 위젯마다 달라야 하는 고유 이름이다(탭마다 따로 고를 수 있게).
 def pick_experiments(key: str) -> list[str]:
     if not exps:
         st.info("아직 실험이 없습니다. ① 실행 탭에서 실험을 돌리세요.")
@@ -64,6 +76,7 @@ def pick_experiments(key: str) -> list[str]:
                           format_func=exp_labels.get, key=key)
 
 
+# 차트에 쓸 이름 열을 만든다. label은 전체 이름("A 코드 단일"), short는 앞 글자("A")만.
 def add_labels(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     # 같은 방법이 여러 설정으로 돈 경우에만 설정 이름을 붙인다 (코드·에이전트 방법의 설정 이름이 다른 건 구분할 필요 없음).
@@ -74,6 +87,7 @@ def add_labels(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# 가로 막대 차트(값이 큰 순으로 정렬) + 막대 끝에 숫자. fmt는 숫자 표시 형식(".0%" = 백분율, "$.5f" = 달러 소수 5자리).
 def hbar(df: pd.DataFrame, value: str, title: str, fmt: str):
     base = alt.Chart(df).encode(
         y=alt.Y("label:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220, labelOverlap=False)),
@@ -123,6 +137,8 @@ with tab_run:
                                                   help="같은 문서·전략의 파싱 결과를 재사용. 처리 시간에는 최초 파싱 시간을 더해 추정한다.")
         name = st.text_input("실험 이름", placeholder="예: luna-vs-sol")
 
+    # 고른 모델·effort의 모든 조합을 만들고, 실행 횟수와 예상 비용·시간(지난 실험 평균 기준)을 미리 보여 준다.
+    # 코드 전용 방법(A·B)은 에이전트 설정과 무관하므로 02·03 설정 조합 수만큼만 센다.
     variants = build_variants(ex_models or [default_model], class_effort, extract_efforts or ["low"],
                               ag_models or [default_model], agent_efforts or ["low"], int(max_tools),
                               use_cache, int(repeats))
@@ -143,6 +159,7 @@ with tab_run:
 
     if st.button("실험 실행", type="primary", disabled=n_jobs == 0):
         bar = st.progress(0.0, "준비 중…")
+        # st.empty(): 나중에 내용을 바꿔 끼울 빈 자리. 실행 중 로그와 결과표를 같은 자리에서 계속 갱신한다.
         log = st.empty()
         live = st.empty()
         rows: list[dict] = []
@@ -196,6 +213,7 @@ with tab_cmp:
         c1.altair_chart(hbar(chart_df, "평균 입력 토큰", "문서당 입력 토큰", ",.0f"), width="stretch")
         c2.altair_chart(hbar(chart_df, "완전 정답 1건당 비용($)", "완전 정답 1건당 비용 (USD)", "$.5f"), width="stretch")
 
+        # 산점도: 방법 하나가 점 하나. 가로가 비용, 세로가 정확도.
         st.subheader("정확도 대비 비용")
         pts = alt.Chart(chart_df).encode(
             x=alt.X("문서당 비용($):Q", title="문서당 비용 (USD)", scale=alt.Scale(zero=True)),
@@ -208,6 +226,7 @@ with tab_cmp:
                         width="stretch")
         st.caption("왼쪽 위(싸고 정확함)일수록 좋다. 점에 마우스를 올리면 방법 이름과 수치가 나온다.")
 
+        # 히트맵: 칸 하나가 (문서, 방법). 진할수록 정확도가 높다. 칸 색이 진하면 글자를 흰색으로 바꿔 읽기 쉽게 한다.
         st.subheader("문서 × 방법 속성 정확도")
         grid = add_labels(per_run)
         grid = grid.groupby(["문서", "short"], as_index=False).agg(
@@ -246,6 +265,8 @@ with tab_speed:
         st.caption("p50 = 중앙값, p95 = 느린 쪽 5%를 뺀 최댓값. 단계: 파싱(대체 파싱·OCR 포함) · LLM(모델 호출 합) · "
                    "도구(파싱 외 도구 호출) · MCP 기동(서버 프로세스 시작) · 기타(그래프·검증·오버헤드).")
 
+        # 누적 막대를 그리려면 "방법 | 단계 | 초" 형태의 긴 표가 필요하다. melt()가 단계별 열들을
+        # 행으로 펼쳐 그 모양으로 바꾼다(넓은 표 → 긴 표).
         speed = add_labels(speed)
         long = speed.melt(id_vars=["label", "short"], value_vars=[f"평균 {s}(s)" for s in STAGES],
                           var_name="단계", value_name="초")
@@ -317,6 +338,7 @@ with tab_detail:
     if not records:
         st.info("실험 기록이 없습니다.")
     else:
+        # 실험 → 방법 → 설정 → 문서 순으로 골라 실행 기록 하나로 좁힌다.
         c1, c2, c3, c4 = st.columns(4)
         exp_id = c1.selectbox("실험", sorted({r["experiment_id"] for r in records}, reverse=True))
         recs = [r for r in records if r["experiment_id"] == exp_id]
@@ -351,6 +373,7 @@ with tab_detail:
             issues_by.setdefault(i.get("property_id"), []).append(i["code"])
         icon = {"correct": "✅", "missed": "⬜ 누락", "wrong": "❌ 오답", "hallucinated": "⚠️ 환각"}
         rows = []
+        # dict.fromkeys: 순서를 지키면서 중복을 없애는 관용구(정답에 있는 속성 + 예측에 있는 속성).
         for pid in dict.fromkeys([*details, *attrs]):
             a, d = attrs.get(pid, {}), details.get(pid, {})
             evd = a.get("evidence") or {}
@@ -430,12 +453,15 @@ with tab_gold:
                 val = v or "null"
             rows.append({"property_id": p["id"], "속성": p["label"], "필수": "●" if p.get("required") else "",
                          "정답 (허용 표기를 | 로 구분, 원문에 없으면 null)": val})
+        # st.data_editor: 화면에서 직접 고칠 수 있는 표. 정답 열만 고칠 수 있고 나머지는 잠근다.
         edited = st.data_editor(pd.DataFrame(rows), hide_index=True, width="stretch",
                                 disabled=["property_id", "속성", "필수"], key=f"gold_editor_{gsample}_{gclass}")
     else:
         edited = None
         st.caption("온톨로지 밖 제품은 class_id=null로 저장하며 속성은 비운다.")
 
+    # 저장: "24 V | 24V"처럼 |로 나눈 여러 표기를 허용 값 목록으로, "null"이나 빈칸은 None으로 바꾼다.
+    # 저장 후 st.rerun()으로 화면을 새로 그려 바뀐 정답을 반영한다.
     if st.button("정답 저장", type="primary"):
         attrs = {}
         if edited is not None:
@@ -461,6 +487,7 @@ with tab_cost:
         exp_for_cost = st.selectbox("기준 실험", [e["experiment_id"] for e in exps], key="cost_exp")
         docs_per_month = st.number_input("월 처리 문서 수", 10, 1_000_000, 1000, step=100)
         summary, _ = summarize(load_records([exp_for_cost]))
+        # 방법별 평균 토큰 × 모델별 단가 × 월 문서 수. (캐시 할인·추론 토큰 차이는 반영하지 않은 단순 계산)
         rows = []
         for _, s in summary.iterrows():
             row = {"방법": s["방법"], "설정": s["설정"], "평균 입력 토큰": int(s["평균 입력 토큰"]),

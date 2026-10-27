@@ -2,6 +2,12 @@
 
   python -m extractor.cli parse samples/motor_spec.pdf --overlay out/        # 01만, bbox 이미지 저장
   python -m extractor.cli run samples/motor_spec.pdf --out out/motor.json    # 01~03 그래프
+
+[처음 보는 사람을 위한 설명]
+화면 없이 터미널에서 파이프라인을 돌리는 도구. argparse로 하위 명령(parse, run)과 옵션을 정의하고,
+set_defaults(func=...)로 명령마다 실행할 함수를 연결한다.
+진행 정보는 stderr(화면)로, 결과 JSON은 stdout이나 --out 파일로 내보낸다.
+그래서 "... > result.json"처럼 결과만 파일로 받을 수 있다.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ def _dump(obj, out: str | None):
         print(text)
 
 
+# 01만 실행. 시도한 전략을 모두 보여 주고(최선은 *), --overlay면 페이지마다 블록 위치 그림을 저장한다.
 def cmd_parse(a):
     best, attempts = parse_document(a.file, a.strategy)
     for d in attempts:
@@ -43,6 +50,7 @@ def cmd_parse(a):
     _dump(best.model_dump(), a.out)
 
 
+# 01~03 그래프 실행. 모델 호출 기록과 최종 상태·검토 사유를 출력한다. (OPENAI_API_KEY 필요)
 def cmd_run(a):
     from .graph import build_graph, initial_state
     from .llm import LLMConfig

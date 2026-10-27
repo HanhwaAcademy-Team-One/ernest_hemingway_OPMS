@@ -1,4 +1,10 @@
-"""LLM 없이 검증·재시도 흐름을 확인하는 테스트.  uv run --with pytest pytest -q"""
+"""LLM 없이 검증·재시도 흐름을 확인하는 테스트.  uv run --with pytest pytest -q
+
+[처음 보는 사람을 위한 설명]
+pytest는 "test_"로 시작하는 함수를 찾아 실행하고, 안의 assert가 거짓이면 실패로 보고한다.
+monkeypatch는 테스트 동안만 함수를 가짜로 바꿔 끼우는 pytest 기능이다. 여기서는 실제 LLM 호출
+(call_structured)을 정해진 답을 내는 가짜 함수로 바꿔서, API 키·비용 없이 그래프의 분기·재시도를 확인한다.
+"""
 
 from __future__ import annotations
 
@@ -109,6 +115,40 @@ def test_graph_retries_only_failed_property(monkeypatch):
     assert vals == {"ex:manufacturer": "XYZ Motors", "ex:ratedVoltage": "24 V",
                     "ex:ratedPower": "0.6 kW", "ex:weight": None}
     assert final["status"] == "extracted" and final["next_node"] == "04_normalize"
+
+
+def test_graph_retry_llm_failure_ends_with_review(monkeypatch):
+    # 재시도 호출이 계속 실패해도 무한 재시도(recursion_limit 오류) 없이 이전 결과로 검토에 넘어가야 한다.
+    calls = []
+
+    def fake_call(*, node, schema, payload, **kw):
+        calls.append(node)
+        info = ModelExecutionInfo(node=node, model="fake", reasoning_effort=None, latency_ms=1)
+        if schema is ClassMappingResult:
+            return ClassMappingResult(class_id="ex:Motor", reason="모터", needs_review=False,
+                                      evidence=Evidence(block_id="B1", page=1, text="DM-600 BLDC 모터")), info
+        if "retry_context" not in payload:
+            return PropertyExtractionResult(class_id="ex:Motor", needs_review=False, warnings=[], attributes=[
+                attr("ex:manufacturer", "XYZ Motors", "B1", 1, "제조사: XYZ Motors"),
+                attr("ex:ratedVoltage", "24 V", "B2", 2, "정격 전압 | 24 V"),
+                attr("ex:ratedPower", None),
+                attr("ex:weight", None),
+            ]), info
+        return None, info.model_copy(update={"error": "APITimeoutError: timeout"})
+
+    class FakeOntology:
+        def class_candidates(self):
+            return CANDS
+
+        def properties_of(self, cid):
+            return PROPS
+
+    monkeypatch.setattr(graph_mod, "call_structured", fake_call)
+    final = build_graph(FakeOntology()).invoke(initial_state("t.pdf", parsed=DOC))
+    assert calls == ["02_class_mapping", "03_property_extraction", "03_property_extraction_retry"]
+    assert final["extraction"]["attributes"][1]["raw_value"] == "24 V"  # 이전 결과 유지
+    assert {i["code"] for i in final["extraction_issues"]} == {"VALUE_POSSIBLY_MISSED", "RETRY_LLM_ERROR"}
+    assert final["status"] == "needs_review" and final["next_node"] == "07_review"
 
 
 def test_graph_stops_at_review_when_class_unclear(monkeypatch):

@@ -2,6 +2,18 @@
 
 같은 함수를 LangChain 도구(인프로세스)와 자체 MCP 서버(extractor.mcp_server) 양쪽에서 쓴다.
 도구 출력은 모두 문자열이며, 토큰을 아끼도록 길이를 제한한다.
+
+[처음 보는 사람을 위한 설명]
+- 에이전트: LLM이 "도구(함수)"를 스스로 골라 부르면서 일을 진행하는 방식. 예를 들어 LLM이
+  "parse_document(strategy='docling_ocr')를 불러 줘"라고 답하면 프로그램이 그 함수를 실행하고,
+  결과 문자열을 다시 LLM에게 보여 준다. 이걸 LLM이 최종 답을 낼 때까지 반복한다.
+- 도구 설명(description)과 인자 이름은 LLM이 읽고 어떤 도구를 쓸지 판단하는 유일한 단서다.
+  그래서 langchain_tools() 안 함수들의 docstring은 일반 주석이 아니라 LLM에게 보내는 설명문이다.
+  고치면 에이전트 동작이 바뀔 수 있다.
+- 도구 결과는 전부 LLM 입력 토큰이 된다. 그래서 블록 목록을 FULL_TEXT_BUDGET 이하로 자르고,
+  자세한 내용은 read_blocks로 필요한 블록만 읽게 한다.
+- DocumentWorkspace는 문서 하나에 대한 작업 공간이다. 전략별 파싱 결과를 기억해서 같은 전략을
+  두 번 파싱하지 않고, 어떤 도구를 언제 얼마나 불렀는지 trace에 남겨 실험 비교에 쓴다.
 """
 
 from __future__ import annotations
@@ -16,6 +28,7 @@ from .parsing import PDF_STRATEGIES, parse_cached
 from .schemas import Block, ParsedDocument
 from .validators import _loose, _norm
 
+# 전략별 한 줄 설명. 에이전트가 어떤 전략을 쓸지 고를 때 읽도록 도구 설명과 입력에 넣는다.
 STRATEGY_HELP = {
     "docling": "Docling 기본(OCR 끔). 텍스트 레이어가 있는 PDF에 적합, 문서당 수 초",
     "docling_ocr": "Docling + RapidOCR(한국어). 스캔·이미지 속 글자까지 읽음. 느리고 짧은 단어를 놓칠 수 있음",
@@ -39,16 +52,19 @@ class DocumentWorkspace:
         self.docs: dict[str, ParsedDocument] = {}
         self.trace: list[dict] = []
 
+    # @property: 메서드를 괄호 없이 속성처럼 읽게 해 준다(ws.strategies).
     @property
     def strategies(self) -> list[str]:
         return ["excel"] if self.is_excel else PDF_STRATEGIES
 
+    # 전략별 파싱 결과를 한 번만 만들고 self.docs에 보관해 재사용한다.
     def get_doc(self, strategy: str, read_cache: bool | None = None) -> ParsedDocument:
         if strategy not in self.docs:
             read = self.use_cache if read_cache is None else read_cache
             self.docs[strategy] = parse_cached(self.path, strategy, read=read)
         return self.docs[strategy]
 
+    # 도구 호출 한 번을 trace에 기록하고 출력을 그대로 돌려준다. 미리보기는 앞 300자만 남긴다.
     def _record(self, name: str, args: dict, out: str, t0: float, extra: dict | None = None) -> str:
         self.trace.append({"tool": name, "args": args, "output_chars": len(out),
                            "ms": int((time.perf_counter() - t0) * 1000), "output_preview": out[:300],
@@ -56,6 +72,9 @@ class DocumentWorkspace:
         return out
 
     # ------------------------------------------------------------------ 도구
+    # 아래 네 메서드가 에이전트에게 주는 도구의 실제 동작이다. 결과는 LLM이 읽을 문자열로 만든다.
+
+    # 파싱 결과 요약: 상태·포함률·품질 경고, 그리고 블록 목록(짧으면 전문, 길면 블록마다 앞 100자).
     def parse_document(self, strategy: str) -> str:
         t0 = time.perf_counter()
         if strategy not in self.strategies:
@@ -79,6 +98,7 @@ class DocumentWorkspace:
             lines.append(f"- {b.block_id} p{b.page} {b.type}: {text}")
         return self._record("parse_document", {"strategy": strategy}, "\n".join(lines), t0)
 
+    # 지정한 블록들의 전문. 한 번에 20개까지만 돌려줘 출력이 너무 길어지지 않게 한다.
     def read_blocks(self, strategy: str, block_ids: list[str]) -> str:
         t0 = time.perf_counter()
         doc = self.get_doc(strategy)
@@ -89,6 +109,7 @@ class DocumentWorkspace:
             out.append(f"- {bid}: (없음)" if b is None else f"- {b.block_id} p{b.page} {b.type}:\n{b.text}")
         return self._record("read_blocks", {"strategy": strategy, "block_ids": block_ids}, "\n".join(out), t0)
 
+    # 문자열 검색. 블록 최대 10개, 블록마다 일치하는 줄 최대 5개를 돌려준다.
     def search_document(self, strategy: str, query: str) -> str:
         t0 = time.perf_counter()
         doc = self.get_doc(strategy)
@@ -120,6 +141,9 @@ class DocumentWorkspace:
                               file_type="xlsx" if self.is_excel else "pdf", parser="+".join(self.docs),
                               status="success", blocks=blocks)
 
+    # 위 메서드들을 LangChain 도구로 포장한다. StructuredTool.from_function은 함수의 이름·인자 타입·
+    # docstring을 읽어 LLM에게 보낼 도구 정의(JSON Schema)를 자동으로 만든다.
+    # 주의: 아래 안쪽 함수의 docstring이 곧 LLM이 보는 도구 설명이므로 함부로 바꾸지 않는다.
     def langchain_tools(self) -> list:
         from langchain_core.tools import StructuredTool
 
