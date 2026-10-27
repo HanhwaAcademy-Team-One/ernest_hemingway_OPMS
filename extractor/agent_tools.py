@@ -3,10 +3,10 @@
 같은 함수를 LangChain 도구(인프로세스)와 자체 MCP 서버(extractor.mcp_server) 양쪽에서 쓴다.
 도구 출력은 모두 문자열이며, 토큰을 아끼도록 길이를 제한한다.
 
-- 에이전트: LLM이 "도구(함수)"를 스스로 골라 부르면서 일을 진행하는 방식. 예를 들어 LLM이
-  "parse_document(strategy='docling_ocr')를 불러 줘"라고 답하면 프로그램이 그 함수를 실행하고,
-  결과 문자열을 다시 LLM에게 보여 준다. 이걸 LLM이 최종 답을 낼 때까지 반복한다.
-- 도구 설명(description)과 인자 이름은 LLM이 읽고 어떤 도구를 쓸지 판단하는 유일한 단서다.
+- 에이전트: LLM이 도구(함수)를 골라 호출하며 작업을 진행하는 방식. LLM이 도구 호출
+  (예: parse_document(strategy="docling_ocr"))을 응답하면 프로그램이 실행하고 결과 문자열을 다시
+  LLM 입력에 넣는다. 최종 답이 나올 때까지 반복한다.
+- 도구 설명(description)과 인자 이름은 LLM이 도구를 고르는 근거다.
   그래서 langchain_tools() 안 함수들의 docstring은 일반 주석이 아니라 LLM에게 보내는 설명문이다.
   고치면 에이전트 동작이 바뀔 수 있다.
 - 도구 결과는 전부 LLM 입력 토큰이 된다. 그래서 블록 목록을 FULL_TEXT_BUDGET 이하로 자르고,
@@ -51,7 +51,7 @@ class DocumentWorkspace:
         self.docs: dict[str, ParsedDocument] = {}
         self.trace: list[dict] = []
 
-    # @property: 메서드를 괄호 없이 속성처럼 읽게 해 준다(ws.strategies).
+    # @property: 괄호 없이 속성처럼 읽는다(ws.strategies).
     @property
     def strategies(self) -> list[str]:
         return ["excel"] if self.is_excel else PDF_STRATEGIES
@@ -142,7 +142,7 @@ class DocumentWorkspace:
 
     # 위 메서드들을 LangChain 도구로 포장한다. StructuredTool.from_function은 함수의 이름·인자 타입·
     # docstring을 읽어 LLM에게 보낼 도구 정의(JSON Schema)를 자동으로 만든다.
-    # 주의: 아래 안쪽 함수의 docstring이 곧 LLM이 보는 도구 설명이므로 함부로 바꾸지 않는다.
+    # 주의: 아래 안쪽 함수의 docstring은 LLM이 보는 도구 설명이다. 바꾸면 에이전트 동작이 달라진다.
     def langchain_tools(self) -> list:
         from langchain_core.tools import StructuredTool
 

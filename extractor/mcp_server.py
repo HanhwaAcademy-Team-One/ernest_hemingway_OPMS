@@ -8,7 +8,7 @@ stdout은 MCP 프로토콜이 쓰므로 여기서 print하지 않는다.
 
 MCP 서버는 "도구 목록"을 제공하는 별도 프로그램이다. 클라이언트(mcp_client.py)가 이 파일을 자식
 프로세스로 실행하고, 표준 입출력(stdin/stdout, 즉 "stdio")으로 JSON 메시지를 주고받으며 도구를 부른다.
-그래서 이 프로그램이 print로 아무 글자나 stdout에 내보내면 통신 메시지가 깨진다.
+따라서 stdout에 다른 출력을 쓰면 통신 메시지가 깨진다.
 
 @server.tool(...)로 표시한 함수가 도구가 된다. description은 LLM이 읽는 도구 설명이라
 agent_tools.py의 LangChain 도구 설명과 같은 문장을 써서, 호출 방식 말고는 조건이 같게 맞췄다.

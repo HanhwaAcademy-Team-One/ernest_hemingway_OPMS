@@ -9,7 +9,7 @@ mcp 2.x 클라이언트로 직접 감쌌다. 호출마다 지연·출력 길이�
 - StdioServerParameters: 서버를 어떤 명령으로 실행할지(command, args, 환경변수, 작업 폴더).
 - async/await: 서버 응답을 기다리는 동안 프로그램이 멈추지 않게 하는 비동기 문법. MCP 라이브러리가
   비동기 전용이라 이 파일의 함수도 비동기다.
-- @asynccontextmanager: "async with mcp_tools(...) as (...)"로 쓸 수 있게 해 준다. yield 앞에서 서버를
+- @asynccontextmanager: "async with mcp_tools(...) as (...)" 형태의 컨텍스트 매니저를 만든다. yield 앞에서 서버를
   띄우고, with 블록이 끝나면 yield 뒤(여기서는 async with들이 닫히며)에서 서버가 정리된다.
 """
 

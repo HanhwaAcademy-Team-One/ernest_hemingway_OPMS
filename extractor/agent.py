@@ -11,9 +11,9 @@
 도구를 고르기를 반복하다가 마지막에 AgentResult 모양의 답을 낸다.
 
 - create_agent(LangChain): 모델·도구·시스템 프롬프트·최종 답 스키마(response_format)를 주면
-  "모델 호출 → 도구 실행 → 모델 호출 …" 반복을 알아서 돌리는 에이전트를 만든다.
+  "모델 호출 → 도구 실행 → 모델 호출 …" 반복을 실행하는 에이전트를 만든다.
 - middleware: 반복 중간에 끼어드는 규칙. 여기서는 도구 호출 횟수와 모델 호출 횟수에 상한을 둬서
-  에이전트가 끝없이 돌며 비용을 쓰지 않게 한다(설계안 7.2 "호출 횟수 제한").
+  호출이 무한히 이어지지 않게 한다(설계안 7.2 "호출 횟수 제한").
 - recursion_limit: 내부 그래프의 최대 단계 수. 위 상한이 동작하기 전에 이 값에 먼저 걸리지 않도록
   넉넉하게 잡는다.
 - MCP(Model Context Protocol): 도구를 별도 프로세스(서버)로 띄우고 표준 규약으로 부르는 방식.
@@ -152,7 +152,7 @@ class AgentConfig:
 
 
 # 에이전트 실행 1회의 결과와 비용 기록. field(default_factory=list)는 객체마다 새 빈 목록을 만든다
-# (기본값을 그냥 []로 쓰면 모든 객체가 같은 목록을 공유하는 파이썬 함정이 있어서).
+# (기본값을 []로 두면 모든 객체가 같은 목록을 공유한다).
 @dataclass
 class AgentRun:
     result: AgentResult | None
@@ -266,7 +266,7 @@ async def arun_mcp_agent(ws: DocumentWorkspace, cfg: AgentConfig, server: str) -
     async with mcp_tools(params, ws.trace) as (tools, startup_ms):
         if server == "docling":
             # Docling MCP에는 온톨로지 도구가 없으므로 get_class_properties만 우리 쪽 도구로 붙이고,
-            # Docling MCP 도구 중 문서 변환·조회에 필요한 네 개만 남긴다(도구가 많으면 LLM이 헷갈리고 토큰도 늘어남).
+            # Docling MCP 도구 중 문서 변환·조회에 필요한 네 개만 남긴다(도구 수를 줄여 입력 토큰과 잘못된 도구 선택을 줄인다).
             def get_class_properties(class_id: str) -> str:
                 """온톨로지 클래스의 속성 정의(id, label, required, target_unit, synonyms)를 돌려준다."""
                 return ws.get_class_properties(class_id)

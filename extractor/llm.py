@@ -2,16 +2,16 @@
 
 API 키는 환경변수 OPENAI_API_KEY(.env 가능)로만 읽는다.
 
-- LangChain: 여러 LLM 회사의 API를 같은 방식으로 부르게 해 주는 라이브러리.
+- LangChain: 여러 LLM 제공사의 API를 같은 인터페이스로 호출하는 라이브러리.
   ChatOpenAI는 그중 OpenAI용 클래스이고, invoke(메시지 목록)로 한 번 호출한다.
-- SystemMessage / HumanMessage: 채팅 API의 역할 구분. System은 "너는 이런 규칙을 따른다"는 지시,
+- SystemMessage / HumanMessage: 채팅 API의 역할 구분. System은 역할·규칙 지시,
   Human은 실제 입력(여기서는 문서와 후보 목록을 JSON 문자열로 넣음)이다.
 - Structured Outputs: 답의 JSON Schema(Pydantic 클래스에서 자동 생성)를 API에 함께 보내서,
   모델이 반드시 그 모양의 JSON만 내도록 강제하는 OpenAI 기능. strict=True면 스키마를 엄격히 지킨다.
-- reasoning_effort: 추론 모델이 답하기 전에 얼마나 "생각"할지(none/low/medium/high).
+- reasoning_effort: 추론 모델이 답하기 전 내부 추론에 쓰는 양(none/low/medium/high).
   높을수록 느리고 비싸지만 어려운 문제에 나을 수 있다.
-- 토큰: LLM이 글을 세는 단위(한글은 대략 1~2글자당 1토큰). 요금은 입력·출력 토큰 수로 매겨진다.
-- 콜백(CallbackHandler): LangChain이 모델 호출 시작·끝에 자동으로 불러 주는 함수 모음.
+- 토큰: LLM 입출력의 길이 단위(한글은 대략 1~2글자당 1토큰). 요금은 입력·출력 토큰 수로 매겨진다.
+- 콜백(CallbackHandler): LangChain이 모델 호출 시작·끝에 호출하는 함수 모음.
   에이전트처럼 안에서 모델을 여러 번 부를 때, 호출마다 토큰과 시간을 기록하는 데 쓴다.
 - .env: 비밀값(API 키 등)을 코드 밖 파일에 두는 관례. load_dotenv()가 읽어 환경변수로 올린다.
   .env는 Git에 올리지 않는다(.gitignore).
@@ -44,7 +44,7 @@ def load_pricing() -> dict[str, dict]:
     return json.loads(PRICING_FILE.read_text(encoding="utf-8"))["models"]
 
 
-# LLM 설정 묶음. @dataclass는 필드만 적으면 생성자(__init__) 등을 자동으로 만들어 준다.
+# LLM 설정 묶음. (@dataclass: 필드 선언으로 __init__ 등을 생성)
 # 기본값은 .env/환경변수에서 읽으며, 이 모듈을 처음 import할 때 한 번 정해진다.
 @dataclass
 class LLMConfig:
@@ -128,7 +128,7 @@ def call_structured(
     # 02·03에서 쓰는 LLM 호출 함수. 답을 schema(Pydantic 클래스) 객체로 돌려주고, 실패하면 None을 돌려준다.
     # 예외를 밖으로 던지지 않고 기록(info.error)으로 남겨서, 그래프가 멈추지 않고 07 검토로 넘어가게 한다.
     llm = chat_model(model, effort, timeout)
-    # with_structured_output: 응답을 schema 모양으로 강제하고 Pydantic 객체로 바꿔 주는 래퍼.
+    # with_structured_output: 응답을 schema 모양으로 강제하고 Pydantic 객체로 변환하는 래퍼.
     # include_raw=True면 {"raw": 원본 메시지, "parsed": 변환된 객체, "parsing_error": 오류}를 함께 받는다.
     # raw가 있어야 토큰 사용량(usage_metadata)을 읽을 수 있다.
     runnable = llm.with_structured_output(schema, method="json_schema", strict=True, include_raw=True)

@@ -2,8 +2,8 @@
 
 uv run python scripts/make_samples.py
 
-samples/의 PDF·Excel을 만드는 스크립트. 실제 사양서는 외부 공개가 어려워서, 파싱이 까다로운
-경우를 일부러 골라 가상 문서로 만들었다. 함수 하나가 문서 하나다.
+samples/의 PDF·Excel을 만드는 스크립트. 실제 사양서는 공개가 어려워서, 파싱이 까다로운
+경우를 골라 가상 문서로 만들었다. 함수 하나가 문서 하나다.
 - 일반 텍스트·표 문서(motor, bolt, cable), Excel(motor_xlsx)
 - 텍스트 레이어가 없는 스캔 문서(bearing_scan), 표가 그림으로 들어간 문서(gear_motor_image_table)
 - 회전된 페이지(bolt_rotated), 온톨로지에 없는 제품(pump_spec)

@@ -8,8 +8,8 @@
 
 이 파일은 "노드 사이에 주고받는 데이터가 어떤 모양인지"만 정의한다. 실행 로직은 없다.
 
-- Pydantic(BaseModel): 클래스에 필드와 타입을 적어 두면, 객체를 만들 때 타입을 자동으로 검사하고
-  `model_dump()` / `model_dump_json()`으로 dict·JSON 변환, `model_validate()`로 역변환을 해 준다.
+- Pydantic(BaseModel): 필드와 타입을 선언하면 객체 생성 시 타입을 검사하고,
+  `model_dump()` / `model_dump_json()`(dict·JSON 변환)과 `model_validate()`(역변환)를 제공한다.
   잘못된 값(예: page에 문자열)이 들어오면 바로 오류가 나므로 노드 간 계약을 코드로 강제할 수 있다.
 - Field(description=...): 필드 설명. 사람이 읽는 문서 역할도 하지만, LLM 호출 시 이 클래스를
   JSON Schema로 바꿔 모델에 넘기므로(Structured Outputs) 모델도 이 설명을 읽고 값을 채운다.
@@ -165,7 +165,7 @@ class RetryContext(BaseModel):
 
 # LLM 호출 1회의 기록. 토큰 수·지연 시간·비용을 모아 방법별 비교에 쓴다.
 #
-# reasoning_tokens: 추론 모델이 답을 내기 전에 내부적으로 "생각"하는 데 쓴 토큰. 출력 토큰으로 과금된다.
+# reasoning_tokens: 추론 모델이 답을 내기 전 내부 추론에 쓴 토큰. 출력 토큰으로 과금된다.
 class ModelExecutionInfo(BaseModel):
     node: str
     model: str

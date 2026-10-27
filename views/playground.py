@@ -5,7 +5,7 @@
 이 파일은 화면만 담당한다. 실험 실행·채점·요약 계산은 모두 extractor/lab.py의 함수를 부른다.
 Streamlit 동작 방식(조작할 때마다 파일 전체가 다시 실행됨, session_state)은 views/viewer.py 머리말을 참고.
 
-- Altair: 표(DataFrame)를 넣고 "x축은 이 열, y축은 저 열, 색은 이 열"처럼 적으면 차트를 만들어 주는 라이브러리.
+- Altair: DataFrame의 열을 x·y·색 등에 대응시켜 차트를 선언하는 라이브러리.
   encode()에서 "열이름:Q"는 숫자(Quantitative), ":N"은 이름·범주(Nominal)라는 뜻이다.
   차트 두 개를 "+"로 더하면 겹쳐 그린다(예: 막대 + 막대 끝 숫자).
 - 탭 7개: ① 실행 ② 정확도·비용 비교 ③ 속도 ④ 속성별 정답률·반복 일관성 ⑤ 실행 1건 상세
@@ -55,7 +55,7 @@ st.caption("같은 문서·온톨로지·출력 스키마로 방법과 모델을
 
 tabs = st.tabs(["① 실행", "② 결과 비교", "③ 속도", "④ 속성·일관성", "⑤ 실행 상세", "⑥ 정답 관리", "⑦ 과금 시뮬레이션"])
 tab_run, tab_cmp, tab_speed, tab_prop, tab_detail, tab_gold, tab_cost = tabs
-# 고를 수 있는 모델 목록은 단가 파일(data/pricing.json)에 있는 모델이다. 비용 계산이 가능한 모델만 쓰게 하려는 것.
+# 선택 가능한 모델은 단가 파일(data/pricing.json)에 있는 모델로 제한한다(비용 계산을 위해).
 pricing = load_pricing()
 models = list(pricing)
 default_model = "gpt-6-luna" if "gpt-6-luna" in models else models[0]

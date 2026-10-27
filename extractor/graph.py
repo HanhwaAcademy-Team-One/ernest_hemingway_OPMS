@@ -12,7 +12,7 @@ finalize ──▶ END   (다음 단계: 04 정규화 또는 07 담당자 검토
 04~08은 범위 밖이므로 finalize는 다음 노드 이름만 next_node로 남긴다.
 
 LangGraph는 처리 단계를 "노드(함수)"와 "엣지(다음에 어디로 갈지)"로 이루어진 그래프로 만들고 실행하는
-라이브러리다. 핵심 개념은 셋이다.
+라이브러리다. 주요 개념은 다음과 같다.
 - State: 모든 노드가 함께 보는 데이터 묶음(dict). 아래 PipelineState가 그 모양이다.
 - 노드: state를 받아 "바꿀 부분만" dict로 돌려주는 함수. LangGraph가 그 dict를 state에 합친다.
   보통은 덮어쓰지만, Annotated[list, operator.add]로 표시한 키는 기존 목록 뒤에 이어 붙인다.
@@ -114,7 +114,7 @@ def build_graph(ontology: OntologySource | None = None):
             payload={"task": "class_mapping", "document": doc.llm_view(), "class_candidates": candidates},
             model=cfg.model, effort=cfg.class_effort, timeout=cfg.timeout,
         )
-        # "d |= {...}"는 dict에 키를 추가·덮어쓰는 문법이다.
+        # d |= {...}: dict 병합(키 추가·덮어쓰기).
         update: dict = {"class_candidates": candidates, "model_runs": [info.model_dump()]}
         if result is None:
             update |= {"class_result": None,
@@ -125,7 +125,7 @@ def build_graph(ontology: OntologySource | None = None):
         return update
 
     # 클래스를 못 정했거나, LLM이 스스로 불확실하다고 했거나, 검증에 걸리면 03을 건너뛴다.
-    # (codes & REVIEW_CLASS_CODES는 두 집합의 교집합. 하나라도 겹치면 참)
+    # (codes & REVIEW_CLASS_CODES: 교집합. 하나라도 겹치면 참)
     def after_class(state: PipelineState) -> str:
         res = state.get("class_result")
         codes = {i["code"] for i in state.get("class_issues", [])}

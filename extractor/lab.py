@@ -6,7 +6,7 @@
 
 결과는 runs/<실험 ID>/ 에 config.json, records.jsonl 로 쌓인다.
 
-플레이그라운드의 엔진이다. "문서 × 방법(A~G) × 모델·effort 조합 × 반복 횟수"를 모두 실행하고,
+플레이그라운드의 실행·채점 로직. "문서 × 방법(A~G) × 모델·effort 조합 × 반복 횟수"를 모두 실행하고,
 실행마다 결과·토큰·비용·시간을 한 줄(JSON)로 기록한 뒤, 정답 데이터(data/eval/gold.json)와 비교해 채점한다.
 화면(views/playground.py)과 명령줄(위 사용법)이 둘 다 이 파일의 함수를 부른다.
 
@@ -20,7 +20,7 @@
 - ThreadPoolExecutor: 여러 실행을 동시에(스레드) 돌려 전체 시간을 줄인다. LLM 응답을 기다리는 시간이
   대부분이라 동시 실행 효과가 크다.
 - pandas: 기록을 표(DataFrame)로 만들어 방법별 평균·합계를 계산하는 라이브러리.
-- p50·p95: 처리 시간을 짧은 순으로 줄 세웠을 때 50%·95% 위치의 값. p95는 "느린 경우에 얼마나 걸리나"를 본다.
+- p50·p95: 처리 시간을 짧은 순으로 줄 세웠을 때 50%·95% 위치의 값. p95는 느린 쪽 경계를 나타낸다.
 """
 
 from __future__ import annotations
@@ -347,7 +347,7 @@ def load_gold() -> dict:
 # 속성별 판정:
 # - correct: 허용 값 중 하나와 같음
 # - missed: 값을 못 찾음(null)
-# - hallucinated(환각): 원문에 없는 속성인데 값을 만들어 냄 — 가장 피해야 할 오류
+# - hallucinated(환각): 원문에 없는 속성인데 값을 만들어 냄 (가장 위험한 오류)
 # - wrong: 값은 냈는데 틀림
 # 클래스가 틀리면 속성은 전부 비교하지 않는다(다른 클래스의 속성이므로).
 def evaluate(rec: dict, gold: dict | None) -> dict | None:
@@ -469,7 +469,7 @@ def run_experiment(
         rec["eval"] = evaluate(rec, gold.get(p.name))
         return RunRecord.model_validate(rec).model_dump()
 
-    # 기록 한 줄 저장 + 진행 상황 알림. nonlocal은 바깥 함수의 변수(done)를 고친다는 표시다.
+    # 기록 한 줄 저장 + 진행 상황 알림. (nonlocal: 바깥 함수의 done을 갱신)
     def save(rec: dict):
         nonlocal done
         with lock:
@@ -560,7 +560,7 @@ GROUP = ["방법", "설정"]
 
 # 방법·설정별 요약표. groupby로 같은 방법·설정끼리 묶고, agg에 "새 열 이름 = (원래 열, 계산 방법)"을 적어
 # 평균(mean)·합계(sum)·개수(count) 등을 한 번에 계산한다.
-# "완전 정답 1건당 비용"은 싸지만 틀리는 방법과 비싸지만 맞는 방법을 공정하게 비교하려는 지표다.
+# "완전 정답 1건당 비용"은 정확도를 반영한 비용 비교 지표다.
 def summarize(records: list[dict]):
     df = _per_run_frame(records)
     if df.empty:
