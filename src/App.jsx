@@ -4,8 +4,7 @@ import UploadPage from './pages/UploadPage.jsx';
 import StatusPage from './pages/StatusPage.jsx';
 import ReviewPage from './pages/ReviewPage.jsx';
 import ReviewQueuePage from './pages/ReviewQueuePage.jsx';
-import ProductListPage from './pages/ProductListPage.jsx';
-import ProductDetailPage from './pages/ProductDetailPage.jsx';
+import ProductsPage from './pages/ProductsPage.jsx';
 
 export default function App() {
   return (
@@ -16,8 +15,8 @@ export default function App() {
         <Route path="/documents" element={<StatusPage />} />
         <Route path="/review" element={<ReviewQueuePage />} />
         <Route path="/review/:draftId" element={<ReviewPage />} />
-        <Route path="/products" element={<ProductListPage />} />
-        <Route path="/products/:productId" element={<ProductDetailPage />} />
+        <Route path="/products" element={<ProductsPage />} />
+        <Route path="/products/:productId" element={<ProductsPage />} />
         <Route path="*" element={<Navigate to="/upload" replace />} />
       </Route>
     </Routes>
