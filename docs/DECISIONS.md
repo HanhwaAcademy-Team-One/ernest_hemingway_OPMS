@@ -1,6 +1,6 @@
 # 결정 기록 · 부품 등록 자동화 뼈대
 
-`docs/PRD.md`(v0.3.5)의 가정과 부록 B~F. 절 번호·앵커는 PRD를 가리킨다.
+`docs/PRD.md`(v0.3.7)의 가정과 부록 B~G. 절 번호·앵커는 PRD를 가리킨다.
 
 ## 가정과 팀 확인 필요 사항
 
@@ -285,6 +285,30 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | `approve_blockers`의 범위 | 오류 이슈를 모두 승인 차단으로 보면, reserve·register에서 되돌아온 이유(예: `duplicate_unresolved`)와 거부된 재개 값(`invalid_decision`)이 승인 버튼을 잠근다. 서버는 재개 때 이슈를 지우지만 화면은 버튼을 비활성으로 그려 다시 승인할 길이 없다 | 이슈 종류(`state`·`feedback`)를 두고 오류 등급의 `state`만 막는다(D11). `resume`이 비우는 단계의 코드는 모두 `feedback`이어야 한다는 일관성 테스트 | 6절 표·`approve_blockers`·종류 설명, 9절, CLAUDE.md 원칙 6, Step 1 테스트 |
 | 중복 후보의 기존 품번 값 | `DupCandidate`에 기존 품번 값이 없어 payload의 `label`·`key_values`를 State만으로 채울 수 없다. review가 다시 조회하면 점수와 화면 값이 어긋나고, `build_payload`가 순수 함수가 아니게 되며, 재개 때 같은 화면이 보장되지 않는다 | dedupe가 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다(D12). 계약에 `part_values` 자리가 있으면 채운다(계약 변경 없음) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |
 
+## 부록 G · v0.3.6~v0.3.7 반영 위치 (Step 3~5 구현 중 결정)
+
+| 질문 | 결정 | 위치 |
+| --- | --- | --- |
+| 채점 묶음을 켤 수 없음(spec_01의 재추출 기대가 Step 5 묶음에 있음, spec_06·07의 정규화·중복 묶음이 처음부터 맞음) | 체크포인트는 기대값이 처음 참이 되는 Step의 묶음에 둔다. 해당 없는 묶음은 두지 않는다. 기대값은 바꾸지 않고 옮기기만 했다(310개 중 변경 0) | 13.1절, D15 |
+| spec_02의 F-2001 후보 | 7절 공식대로 0.75 suspected. 13.1절 예시를 고쳤다 | 13.1절 예시 |
+| 클래스가 null일 때 `distinguishing_ok` | 모두 거짓·빈 값, 점수 0 | 7절, D14 |
+| spec_06 '생지'의 presence | 추출 규칙 5에 따라 stated_none(근거는 모델 답이 아니라 규칙) | 13.1절 '기대값 수정의 근거', D16 |
+| 'Zn'을 LLM이 모호하다고 답함 | 어휘표로 하나로 풀리면 코드가 모호 표시를 지운다. 'Zn' = 아연도금 확정. 허용값 힌트에 개념별 표기 | 부록 A.2·A.4, Step 5, D13 |
+| `registry ping`이 LLM을 부름 | 기본은 부르지 않고 `--llm`일 때만 | Step 0 |
+| 추출 프롬프트 버전 | 0.3.1(허용값 힌트 렌더링 변경). 프롬프트 원본은 레포의 `src/registry/llm/prompts/*.md`이고, 부록 A는 그 사본이다. 레포에서 version을 올리면 다음 PRD 개정 때 부록 A를 맞춘다 | 부록 A |
+
+**v0.3.7: v0.3.6과 레포가 다르던 곳**
+
+| 다른 곳 | 맞춘 쪽 | 결과 |
+| --- | --- | --- |
+| gold normalize 묶음에 map_class·extract·dedupe 단계 이슈가 섞임 | gold를 고친다(승인) | `issues_by_stage`를 이슈를 만드는 단계의 묶음으로 나눈다. 값 변경 없음. Step 6에서 normalize를 켤 때 스텁 dedupe 때문에 실패하지 않는다 |
+| 재추출 없는 사양서의 호출 수·retry_count 위치(레포 llm, PRD normalize) | PRD를 레포에 맞춘다 | '기대값이 처음 참이 되는 Step' 기준으로 llm 묶음이 맞다. 한 번 켠 묶음은 계속 검사되므로 Step 6 회귀도 잡힌다 |
+| 추출 프롬프트 머리글(레포 '허용값(힌트)') | PRD를 레포에 맞춘다 | 0.3.2로 올리지 않는다. 렌더링 형식은 부록 A.2 아래에 설명으로 둔다 |
+| 블록 JSON 이스케이프(레포는 `<`·`>`·`&`도) | PRD를 레포에 맞춘다 | 글자 그대로의 `</document>`는 JSON 인코딩만으로 막지 못하므로 레포가 맞다 |
+| 결정 번호(PRD와 DECISIONS.md가 다름) | PRD를 DECISIONS.md에 맞춘다 | D13 Zn, D14 클래스 null, D15 채점 묶음, D16 '생지' |
+| 부록 G 누락 | PRD를 고친다 | v0.3.6 작성 때 부록 추가 명령이 실행되지 않은 실수였다. 이 부록이다 |
+| A.4 note 덧붙임 | PRD를 레포에 맞춘다 | LLM이 준 note는 "(LLM: 원래 note)"로 뒤에 붙인다 |
+
 ## 구현 기록 (Step 0~5)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
@@ -383,7 +407,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 기록 | `review_task.langsmith_thread` 링크, CLI `--supplier`의 협력사 코드 검사 | 8·10 |
 | spec_04 실제 점수 | 실제 모델(Sol)은 3회 모두 HexBolt를 경쟁 후보로 답해 매핑 점수 0.75. gold(.llm.json)는 경쟁 후보 없음·0.9다. 경로는 같다(0.70 이상) | 팀 확인(gold를 둘지 고칠지) |
 | Stainless 정규화 | LLM이 모호하지 않다고 한 'Stainless'가 normalize에서 candidates·ambiguous가 되는지는 Step 6 테스트가 본다(Step 5는 extract가 값을 바꾸지 않는 것까지) | 6 |
-| PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping) | 팀 |
+| PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping). PRD v0.3.7에 반영됨 | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 
 ### 작업 방식

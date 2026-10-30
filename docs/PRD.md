@@ -1,9 +1,14 @@
 # 부품 등록 자동화 뼈대 PRD · 프롬프트
 
-Oct 30, 2026 · @김대영 · v0.3.6
+Oct 30, 2026 · @김대영 · v0.3.7
 
-> **v0.3.6 변경** Step 3~5 구현 중 확정한 것을 반영했다(가정 2절 D13~D15, 부록 G). 계약(`contract_version` "1")은 바꾸지 않는다.
-> 1. **채점 묶음은 결과를 만드는 Step이 소유한다.** gold의 체크포인트를 묶음(parse·llm·normalize·dedupe)별로 담고, 재추출 루프의 기대(호출 수, retry_count, 두 번째 시도 값)는 Step 6 묶음에 둔다. 정규화·중복 단계를 지나지 않는 사양서(저신뢰 경로)에는 그 묶음을 두지 않는다(13.1절).
+> **v0.3.7 변경** v0.3.6을 레포 구현에 맞췄다(부록 G 끝 표). 원칙은 그대로이고, 레포가 맞은 곳은 PRD를 고쳤다.
+> 1. **채점 묶음의 기준을 한 문장으로.** 체크포인트는 '그 기대값이 처음 참이 되는 Step'의 묶음에 둔다. 단계별 이슈(`issues_by_stage`)는 그 이슈를 만드는 단계의 묶음으로 나눈다(dedupe 이슈는 dedupe 묶음). 재추출이 없는 사양서의 호출 수(1회)·retry_count(0)는 Step 5에서 이미 참이므로 llm 묶음에 둔다.
+> 2. **프롬프트와 직렬화는 레포가 원본.** 추출 프롬프트 머리글은 레포 0.3.1 그대로이고, 블록 JSON은 `<`·`>`·`&`를 `\u003c` 형태로 이스케이프한다고 고쳤다.
+> 3. **결정 번호를 레포 `docs/DECISIONS.md`에 맞췄다**(D13 Zn, D14 클래스 null 신호, D15 채점 묶음, D16 '생지'). v0.3.6에서 빠진 부록 G를 넣었다.
+
+> **v0.3.6 변경** Step 3~5 구현 중 확정한 것을 반영했다(가정 2절 D13~D16, 부록 G). 계약(`contract_version` "1")은 바꾸지 않는다.
+> 1. **채점 묶음은 결과를 만드는 Step이 소유한다.** gold의 체크포인트를 묶음(parse·llm·normalize·dedupe)별로 담고, 재추출이 일어나는 사양서의 재추출 기대(호출 수, retry_count, 두 번째 시도 값)는 Step 6 묶음에 둔다. 정규화·중복 단계를 지나지 않는 사양서(저신뢰 경로)에는 그 묶음을 두지 않는다(13.1절).
 > 2. **클래스가 없을 때의 매핑 신호.** `class_code`가 null이면 신호는 모두 거짓·빈 값이고 점수는 0이다. `competing`만 후보 목록으로 거른 LLM 답을 남긴다(7절).
 > 3. **어휘표가 풀 수 있는 모호는 코드가 이긴다.** LLM이 모호하다고 답해도, 원문 표기가 어휘표로 선택 가능한 개념 하나로 풀리면 모호 표시를 지운다(부록 A.4). 'Zn = 아연도금'을 팀 결정으로 확정했다(T5 → D15). 추출 프롬프트의 허용값 힌트에 개념별 표기를 붙였다(extract 0.3.1).
 
@@ -54,13 +59,13 @@ Oct 30, 2026 · @김대영 · v0.3.6
 | 개발 PRD + 부록 A(노드 LLM 프롬프트) | 팀 전체, 코딩 에이전트 | 레포의 `docs/PRD.md` 한 파일. 프롬프트 파일은 Step 5에서 부록 A를 `src/registry/llm/prompts/*.md`로 옮긴다 |
 | 마스터 프롬프트 | 코딩 에이전트(Claude Code, Cursor 등) | 레포 루트 `CLAUDE.md`, 매 세션 자동 로드 |
 | 개발 순서 프롬프트 | 개발 담당 | Step 0부터 한 번에 하나씩 에이전트에 붙여 넣고, 완료 기준을 확인한 뒤 다음 단계로 |
-| 가정, 부록 B~F | 팀 전체 | 결정 기록. 레포의 `docs/DECISIONS.md` |
+| 가정, 부록 B~G | 팀 전체 | 결정 기록. 레포의 `docs/DECISIONS.md` |
 
 절 제목 끝의 `{#이름}`은 고정 앵커다(Pandoc·MkDocs의 속성 표기. GitHub에서는 글자 그대로 보인다). CLAUDE.md와 Step 프롬프트는 앵커로 참조하고, 에이전트는 `{#graph}`처럼 문자열로 검색해 찾는다. 절 번호가 바뀌어도 앵커는 바꾸지 않는다.
 
 근거 자료는 발표 자료(28장)와 캡스톤 기획서(어니스트 헤밍웨이 팀, 프로젝트 기간 2026.10.29 ~ 11.11)다. 두 자료에 없는 결정은 '가정과 팀 확인 필요 사항'에 따로 적었다.
 
-## 개발 PRD · 파이프라인 뼈대 v0.3.6
+## 개발 PRD · 파이프라인 뼈대 v0.3.7
 
 뼈대는 'YAML·CSV 온톨로지 원본 → 검증·컴파일 → Neo4j 동기화 + LangGraph 10개 노드 + LangSmith 추적·평가'를 CLI로 돌리는 것까지다. 파서와 운영 DB는 인터페이스 뒤에 두어, 웹 데모 단계에서 Docling·PostgreSQL로 구현체만 바꾼다.
 
@@ -1084,10 +1089,11 @@ parts-registry/
     "llm": {
       "map_class": {"class_code": "HexBolt", "class_confidence": 0.9,
                     "signals": {"direct_term": true, "distinguishing_ok": true, "competing": [], "sibling_evidence": []}},
-      "extract_first_attempt": {"threadSize": {"presence": "stated", "value": "8mm"}}
+      "extract_first_attempt": {"threadSize": {"presence": "stated", "value": "8mm"}},
+      "extract": {"llm_calls": 1, "retry_count": 0},
+      "issues_by_stage": {"map_class": [], "extract": []}
     },
     "normalize": {
-      "extract": {"llm_calls": 1, "retry_count": 0},
       "normalize": {"threadSize": {"value": "M8", "raw_value": "8mm"}, "length": {"value": 30.0, "unit": "mm"}},
       "issues_by_stage": {"normalize": ["inferred:threadSize"], "validate": []}
     },
@@ -1106,8 +1112,8 @@ parts-registry/
 - **사양서 8건**: spec_01~05(정상 매핑된 볼트), spec_06(표기만으로는 클래스를 확정할 수 없는 저신뢰 매핑), spec_07(부품이 아닌 문서, 클래스 없음), spec_08(규칙 위반 묶음: 범위 밖, 속성 간 규칙, 단위 생략). 저신뢰·비부품·규칙 위반 경로를 gold로 고정한다(Step 3).
 - **실행 환경**: `FileOntologySource(ontology/)`(테스트 픽스처가 아니라 실제 원본), `InMemoryProductRepo(data/seed/parts.yaml)`, 임시 SQLite 운영 DB, `InMemorySaver`, `review_mode="interrupt"`. LLM 자리에는 `<spec>.llm.json`을 차례로 돌려주는 `GoldLLM`을 넣고, 준비된 응답보다 많이 부르면 실패한다(재추출 횟수까지 검증된다).
 - **범위**: 첫 검토 interrupt까지다. 검토 이후(edit·approve·등록)는 Step 8의 Neo4j e2e 테스트가 맡는다.
-- **단계적 활성화**: 정답지의 `checkpoints`는 묶음(parse·llm·normalize·dedupe)별로 체크포인트를 담는다. 각 체크포인트는 그 결과를 실제로 만드는 Step의 묶음에 둔다: parse(Step 4), llm(Step 5: 매핑, 첫 추출 시도), normalize(Step 6: 정규화, 검증 이슈, 그리고 재추출 루프의 LLM 호출 수·retry_count·두 번째 시도 값), dedupe(Step 7). 저신뢰 경로처럼 정규화·중복 단계를 지나지 않는 사양서(spec_06·07)에는 그 묶음을 두지 않는다. path·allowed_actions·최종 정답(`final_answers`)은 그 사양서가 첫 검토 전에 지나는 마지막 묶음에서 검사한다. 테스트는 정답지에 있는 (사양서, 묶음) 쌍만 돌고, `tests/gold/conftest.py`의 `GOLD_STAGES`에 없는 묶음은 `xfail(strict=True)`로 둔다. 예외 목록은 두지 않는다. 각 Step은 자기 묶음을 `GOLD_STAGES`에 추가하는 것으로 끝난다(엄격 xfail이라 몰래 통과하면 실패한다). 위 예시의 키 이름은 설명용이고, 실제 형식은 레포의 `data/gold/`와 `scripts/check_gold.py`가 기준이다.
-- **기대값 수정의 근거**: gold는 PRD 규칙(프롬프트 규칙 포함)으로만 고친다. 실제 모델이 다르게 답했다는 것은 근거가 아니라 조사할 신호다. 고칠 때는 따로 커밋하고 근거 규칙을 메시지에 적는다(예: spec_06 '생지'는 추출 규칙 5에 따라 stated_none).
+- **단계적 활성화**: 정답지의 `checkpoints`는 묶음(parse·llm·normalize·dedupe)별로 체크포인트를 담는다. 기준은 하나다: **각 체크포인트는 그 기대값이 처음 참이 되는 Step의 묶음에 둔다.** 한 번 켠 묶음은 이후 Step에서도 계속 검사되므로, 뒤 Step의 회귀도 잡힌다. 그 결과는 이렇다: parse(Step 4), llm(Step 5: 매핑, 첫 추출 시도, map_class·extract 단계 이슈, 재추출이 없는 사양서의 LLM 호출 수 1·retry_count 0), normalize(Step 6: 정규화 값, normalize·validate 단계 이슈, 재추출이 일어나는 사양서의 호출 수·retry_count·두 번째 시도 값), dedupe(Step 7: 중복 후보, dedupe 단계 이슈). `issues_by_stage`는 이슈를 만드는 단계에 따라 묶음별로 나눠 담는다. 저신뢰 경로처럼 정규화·중복 단계를 지나지 않는 사양서(spec_06·07)에는 그 묶음을 두지 않는다. path·allowed_actions·최종 정답(`final_answers`)은 그 사양서가 첫 검토 전에 지나는 마지막 묶음에서 검사한다. 테스트는 정답지에 있는 (사양서, 묶음) 쌍만 돌고, `tests/gold/conftest.py`의 `GOLD_STAGES`에 없는 묶음은 `xfail(strict=True)`로 둔다. 예외 목록은 두지 않는다. 각 Step은 자기 묶음을 `GOLD_STAGES`에 추가하는 것으로 끝난다(엄격 xfail이라 몰래 통과하면 실패한다). 위 예시의 키 이름은 설명용이고, 실제 형식은 레포의 `data/gold/`와 `scripts/check_gold.py`가 기준이다.
+- **기대값 수정의 근거**: gold는 PRD 규칙(프롬프트 규칙 포함)으로만 고친다. 기대값을 바꾸지 않고 묶음만 옮기는 것도 gold 수정이므로 따로 커밋하고, 옮기기 전후 값을 기계적으로 대조해 '변경 0'을 보고한다. 실제 모델이 다르게 답했다는 것은 근거가 아니라 조사할 신호다. 고칠 때는 따로 커밋하고 근거 규칙을 메시지에 적는다(예: spec_06 '생지'는 추출 규칙 5에 따라 stated_none).
 - **gold는 기대값이다**: gold 파일을 고쳐서 테스트를 통과시키지 않는다. PRD 규칙만으로 gold에 닿지 못하면 그 지점(파일, 체크포인트, 기대값과 실제값)을 보고하고 팀이 판단한다. 규칙을 바꾸기로 하면 gold를 고치는 커밋과 규칙을 고치는 커밋을 함께 리뷰한다.
 - **같은 정답을 평가가 쓴다**: `eval/build_dataset.py`는 `data/gold/*.json`의 정답 필드로 LangSmith 데이터셋을 만든다(12절). `checkpoints`와 `.llm.json`은 데이터셋에 올리지 않는다.
 
@@ -1131,7 +1137,7 @@ parts-registry/
 
 ## 부록 A · 노드 LLM 프롬프트
 
-LLM을 부르는 곳은 클래스 매핑과 속성 추출 두 곳이고, 재추출은 추출 프롬프트에 붙는 추가 구간이다. 세 프롬프트 모두 '원문에 없으면 null, 변환·병합·점수는 코드가 한다'를 가장 강하게 건다. Step 5에서 아래 블록을 `src/registry/llm/prompts/`에 파일로 옮기고, 상단 `version`을 LangSmith metadata로 남긴다. 변수는 `{이름}` 형식이며 `ChatPromptTemplate`으로 읽는다. 생성 설정은 `settings.llm`(temperature 0, 추론 강도 low)이고, 모델이 지원하지 않는 설정은 `llm/client.py`가 빼고 부른다. 구조화 출력은 OpenAI의 strict JSON Schema 모드(`with_structured_output(..., method="json_schema", strict=True)`)로 받는다. strict 모드는 모든 필드가 필수여야 하므로 아래 스키마에는 기본값을 두지 않고, 없을 수 있는 값은 `X | None`으로 둔다. 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 후보·속성 명세는 고정된 스냅샷에서 만든다. 사양서 블록은 `[{"block_id", "text"}]` JSON 배열로 직렬화(`json.dumps(..., ensure_ascii=False)`)해 `<document>` 태그로 감싼다. 문서 텍스트가 JSON 문자열로 인코딩되므로 문서 안의 `</document>`나 따옴표가 프롬프트 구조를 벗어날 수 없고, 따로 이스케이프 규칙을 관리할 필요가 없다(v0.3.4, 프롬프트 0.3.0).
+LLM을 부르는 곳은 클래스 매핑과 속성 추출 두 곳이고, 재추출은 추출 프롬프트에 붙는 추가 구간이다. 세 프롬프트 모두 '원문에 없으면 null, 변환·병합·점수는 코드가 한다'를 가장 강하게 건다. Step 5에서 아래 블록을 `src/registry/llm/prompts/`에 파일로 옮기고, 상단 `version`을 LangSmith metadata로 남긴다. 변수는 `{이름}` 형식이며 `ChatPromptTemplate`으로 읽는다. 생성 설정은 `settings.llm`(temperature 0, 추론 강도 low)이고, 모델이 지원하지 않는 설정은 `llm/client.py`가 빼고 부른다. 구조화 출력은 OpenAI의 strict JSON Schema 모드(`with_structured_output(..., method="json_schema", strict=True)`)로 받는다. strict 모드는 모든 필드가 필수여야 하므로 아래 스키마에는 기본값을 두지 않고, 없을 수 있는 값은 `X | None`으로 둔다. 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 후보·속성 명세는 고정된 스냅샷에서 만든다. 사양서 블록은 `[{"block_id", "text"}]` JSON 배열로 직렬화(`json.dumps(..., ensure_ascii=False)`)해 `<document>` 태그로 감싼다. JSON 문자열 인코딩은 따옴표를 막지만 `</document>` 같은 글자 그대로의 태그는 막지 못하므로, 직렬화할 때 `<`·`>`·`&`를 `\u003c`·`\u003e`·`\u0026`으로 바꾼다(JSON 표준 이스케이프라 다시 읽으면 원문과 같다). 문서 안에 `</document>`가 있어도 프롬프트의 구획은 하나로 유지된다. 인용 검증은 디코딩한 원문과 비교하고, 모델이 원문 글자(`&` 등)로 인용해도 통과한다(v0.3.4, 레포 구현).
 
 ### A.1 클래스 매핑 · `class_mapping.md`
 
@@ -1230,7 +1236,7 @@ version: 0.3.1
 {class_label} ({class_code}) · 경로: {class_path}
 
 ### 속성 명세
-형식: prop_key | 라벨 | 필수/선택 | 자료형 | 기준 단위 | 허용값(힌트, 개념마다 '라벨(표기, 표기)') | 원문 표기 예(힌트)
+형식: prop_key | 라벨 | 필수/선택 | 자료형 | 기준 단위 | 허용값(힌트) | 원문 표기 예(힌트)
 {property_specs}
 
 ### 사양서
@@ -1263,6 +1269,8 @@ class ExtractionOutput(BaseModel):
     supplier_part_no: DocFieldOut | None   # 문서에 없으면 null
 ```
 
+`허용값(힌트)` 열은 개념마다 `라벨(표기, 표기)` 형태로 렌더링한다(예: `아연도금(Zn, Zn plating), 아연도금+크로메이트(ZnCr)`). 표기는 `terms.csv`에서 만든다. 머리글 문구는 바꾸지 않았다(extract 0.3.1, 레포 원본).
+
 ### A.3 재추출 구간 · `extract_retry.md`
 
 `retry_targets`가 있을 때만 `{retry_section}` 자리에 넣는다. 나열된 속성만 묻고, 응답에서 그 속성만 반영한다(병합은 코드).
@@ -1290,7 +1298,7 @@ version: 0.2.0
 1. **근거 확인**: `raw_text`가 해당 `block_id` 텍스트의 부분 문자열인지 NFKC·공백 무시로 확인한다. 아니면 confidence를 `settings.extract.evidence_mismatch_confidence_cap`(0.3) 이하로 낮추고 `evidence_mismatch` 이슈를 남긴다. `supplier_part_no`도 같은 검사를 거치고, 실패하면 버린다.
 2. **명세 밖 폐기**: 명세에 없는 `prop_key`는 버린다.
 3. **완전성**: 명세에 있는데 응답에 없는 속성은 `not_found`로 채운다. confidence는 0~1로 자른다. 같은 키가 두 번 오면 첫 항목을 쓰고 `ambiguous` 이슈를 남긴다.
-4. **모호 표시**: `ambiguous=true`는 `ambiguous` 이슈로 바꾼다. 단 개념형 속성에서 원문 값이 `resolve_term`으로 선택 가능한 개념 하나로 풀리면, LLM의 모호 표시를 지우고(`ambiguous=false`) note에 "LLM은 모호로 답했으나 어휘표로 해소"를 남기며 이슈를 내지 않는다. 표기의 뜻은 어휘표(데이터)가 정하고 판정은 코드가 한다(원칙 1·4). `resolve_term`도 모호하거나 풀지 못하면 LLM의 표시를 따른다.
+4. **모호 표시**: `ambiguous=true`는 `ambiguous` 이슈로 바꾼다. 단 개념형 속성에서 원문 값이 `resolve_term`으로 선택 가능한 개념 하나로 풀리면, LLM의 모호 표시를 지우고(`ambiguous=false`) note에 "LLM은 모호로 답했으나 어휘표로 해소"를 남기며(LLM이 준 note가 있으면 뒤에 "(LLM: 원래 note)"를 붙인다) 이슈를 내지 않는다. 표기의 뜻은 어휘표(데이터)가 정하고 판정은 코드가 한다(원칙 1·4). `resolve_term`도 모호하거나 풀지 못하면 LLM의 표시를 따른다.
 5. **재추출 병합**: 재추출 모드에서는 `retry_targets`에 있는 속성만 새 응답으로 교체하고 나머지는 직전 `extracted`를 그대로 둔다. `retry_count`를 1 올리고 `retry_targets`를 비운다.
 6. **시도 기록**: 안전장치 1~4를 거친 이번 시도의 값을 `extraction_attempts`에 하나 추가한다(재추출이면 대상 속성만). 이전 시도는 지우지 않는다. stage_review가 이것으로 시도별 llm 이벤트를 남긴다.
 7. **사람 값 보호**: extract는 `overrides`를 읽지도 쓰지도 않는다.
@@ -2090,6 +2098,6 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 - **개정**: BOM이나 제품 속성을 바꾸는 일은 확장 '등록 후 속성 변경과 이력'과 같은 개정 노드 방식(`:ProductRevision`)을 쓴다. 설계 변경 관리(ECO·도면 개정)는 여전히 범위 밖이다.
 - **화면**: 목업의 제품 목록(분류 필터, 등록일), 제품 상세(속성, BOM, 표준 JSON)를 계약에 맞춰 살리고, BOM 행에서 부품 상세로 이동하게 한다.
 
-## 가정과 부록 B~F
+## 가정과 부록 B~G
 
 `docs/DECISIONS.md`에 있다(팀 확인 필요 사항, 확정된 결정, 이 문서가 정한 가정, 일정, 검토 항목 반영 위치).
