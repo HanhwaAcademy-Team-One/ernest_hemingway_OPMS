@@ -65,6 +65,9 @@
 - FastAPI 라우트에 파이프라인 규칙을 넣지 않는다. 라우트는 service.py와 실행기를 부르고 계약 모델로 응답만 한다.
 - contracts/와 web/src/contract.gen.ts는 생성물이다. 직접 고치지 말고 contracts.py를 고친 뒤 다시 생성한다.
 - 프론트엔드 패키지는 pnpm으로만 설치한다(npm·yarn 금지, pnpm-lock.yaml 커밋).
+- uv run·uv sync가 .venv를 다시 만들려 하면(인터프리터 불일치, 잠긴 파일) 멈추고 묻는다.
+  실행 전에 .venv/pyvenv.cfg의 version이 .python-version과 같은지 본다.
+- 실패가 이번 변경과 무관하다고 보고하려면, 변경 전 커밋(git worktree)에서 같은 명령을 돌린 결과를 함께 적는다.
 
 ## 기술 스택
 - 백엔드: Python 3.12+(requires-python >=3.12, .python-version 3.12), uv, langgraph, langchain-core,
@@ -91,7 +94,9 @@
   [--accept-conflicts] [--confirm-doc-supplier-part-no] [--class-code C]
 - 실패 이어 실행: uv run registry retry <review_id|review_no>
 - 저장소 정합 확인: uv run registry reconcile [--apply]
-- 그래프 확인: uv run langgraph dev (.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run)
+- 그래프 확인(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run. 가상 환경도 .venv-studio로 따로 둬 .venv를 잠그지 않는다):
+  bash `UV_PROJECT_ENVIRONMENT=.venv-studio PYTHONUTF8=1 uv run langgraph dev` /
+  PowerShell `$env:UV_PROJECT_ENVIRONMENT = ".venv-studio"; $env:PYTHONUTF8 = "1"; uv run langgraph dev`
 - 평가: uv run registry eval prepare && uv run python eval/run_eval.py --split smoke
 - 계약 생성: uv run registry contracts export && pnpm --dir web gen:types
 - API: uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload (http://127.0.0.1:8000/api/health)

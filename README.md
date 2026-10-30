@@ -31,7 +31,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교(API 비용) | `uv run python scripts/try_issues.py` |
 | 프롬프트 version·해시 고정(본문을 바꾸면 version을 올린 뒤) | `uv run registry prompts lock` |
 | 가짜 API 예시 데이터 생성(data/gold·seed → web/src/api/fixtures.ts, Step 9까지) | `pnpm --dir web build:fixtures` |
-| Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run) | `uv run langgraph dev` |
+| Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run. 가상 환경 .venv-studio) | `UV_PROJECT_ENVIRONMENT=.venv-studio uv run langgraph dev` (PowerShell은 아래 Studio 절) |
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
 | 시드 제품 적재(현재 온톨로지 버전으로 검사, 멱등) | `uv run registry seed load` |
@@ -41,13 +41,21 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 
 ### Studio
 
-`uv run langgraph dev`는 `langgraph.json`의 `env`대로 `.env.studio`를 읽는다. 운영 저장소에 쓰지 않도록 별도 운영 DB(`data/ops.studio.sqlite`), 평가용 Neo4j(7688), `REGISTER_MODE=dry_run`을 쓴다.
+`langgraph dev`는 `langgraph.json`의 `env`대로 `.env.studio`를 읽는다. 운영 저장소에 쓰지 않도록 별도 운영 DB(`data/ops.studio.sqlite`), 평가용 Neo4j(7688), `REGISTER_MODE=dry_run`을 쓴다.
+
+가상 환경도 `.venv-studio`로 따로 둔다. Studio를 `.venv`로 띄워 두면 그 프로세스가 `.venv`의 파일을 잡아, `uv sync`가 `.venv`를 다시 만들다 반쯤 지운 채 멈춘다(10/30 실제로 일어남).
 
 **한국어 Windows**: langgraph-api가 자기 `openapi.json`과 `.env.studio`를 OS 기본 인코딩(cp949)으로 읽어 `UnicodeDecodeError`로 뜨지 않는다. UTF-8 모드로 띄운다.
 
 ```powershell
-$env:PYTHONUTF8 = "1"; uv run langgraph dev     # 또는 사용자 환경 변수에 PYTHONUTF8=1을 한 번 등록
+$env:UV_PROJECT_ENVIRONMENT = ".venv-studio"; $env:PYTHONUTF8 = "1"; uv run langgraph dev
 ```
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-studio PYTHONUTF8=1 uv run langgraph dev
+```
+
+PYTHONUTF8는 사용자 환경 변수에 한 번 등록해 두어도 된다.
 
 그래프는 규칙 스냅샷을 Neo4j(`OntologyVersion`)에서 읽으므로, Studio가 쓰는 평가용 Neo4j에도 온톨로지가 있어야 한다. Step 9의 `registry eval prepare`가 생기기 전까지는 평가용 Neo4j에 한 번 sync해 둔다.
 
