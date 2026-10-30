@@ -119,9 +119,9 @@ def register_checks_version(state: PipelineState, runtime: Runtime[RegistryConte
 
 def reserve_bumping_version(source: FakeOntologySource, new_version: str) -> Node:
     """예약 직후 규칙 버전이 바뀐다(검토와 등록 사이에 sync가 돈 경우)."""
-    def node(state: PipelineState) -> dict[str, Any]:
+    def node(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
         source.current = new_version
-        return reserve_part_no(state)
+        return reserve_part_no(state, runtime)
     return node
 
 

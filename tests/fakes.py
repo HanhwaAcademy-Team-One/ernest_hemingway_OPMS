@@ -31,13 +31,13 @@ class FakeLLM:
 
     @classmethod
     def clean_sample(cls) -> FakeLLM:
-        """SAMPLE_SPEC(spec_03)의 gold 출력에서 재질을 STS304로, 강도 등급을 A2-70으로 채운 가짜 출력.
+        """SAMPLE_SPEC(spec_03)의 gold 출력에서 재질을 STS316으로, 강도 등급을 A2-70으로 채운 가짜 출력.
         normalize·validate가 오류 없이 지나가 승인·등록 경로를 탈 수 있다(그래프 경로 테스트용. 원문과 맞지 않는 값이다)."""
         llm = cls.from_gold("spec_03_bom_sts")
         out = llm.responses[ExtractionOutput][0].model_copy(deep=True)
         for prop in out.props:
             if prop.prop_key == "material":
-                prop.value, prop.ambiguous, prop.note = "STS304", False, None
+                prop.value, prop.ambiguous, prop.note = "STS316", False, None
             elif prop.prop_key == "strengthGrade":
                 prop.presence, prop.value, prop.raw_text, prop.block_id, prop.confidence = (
                     "stated", "A2-70", "BOLT, HEX M8-30 STS Zn", "b2", 0.9)

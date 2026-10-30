@@ -1,17 +1,67 @@
 """제품 마스터 저장소(PRD 10.6절). 노드는 ProductRepo Protocol에만 의존한다(원칙 9).
 
-Step 7은 조회(find_by_supplier_part, find_candidates, get_part)다. 품번 예약·등록(reserve_part_no, void_reservation,
-register_part)은 Step 8에서 더한다. 테스트·gold·데모 백엔드는 같은 의미의 InMemoryProductRepo를 쓴다.
+조회(find_by_supplier_part, find_candidates, get_part)는 Step 7, 품번 예약(reserve_part_no, void_reservation)과
+등록(register_part, 10.7절 등록 순서 2~6)은 Step 8이다. 테스트·gold·데모 백엔드는 같은 의미의 InMemoryProductRepo를 쓴다.
+
+register_part는 트랜잭션만 맡는다. 중복 재판정(similarity)과 재검증(CompiledOntology.validate)은 호출하는 쪽(register 노드)이
+함수로 넘긴다. 그래서 판단 규칙은 저장소 구현마다 다시 쓰지 않는다.
 """
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
 
+from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
+from registry.state import DupCandidate, Issue
 from registry.stores import product_queries as q
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.seed import supplier_part_key
+
+PART_NO_FORMAT = "P-{:06d}"  # 신규 품번 형식(가정 3절 '품번 형식·순번')
+Outcome = Literal["committed", "dry_run", "rolled_back", "stale"]
+
+
+@dataclass(frozen=True)
+class RegisterRequest:
+    review_id: str
+    doc_id: str
+    part_no: str
+    class_code: str
+    link: bool  # True면 기존 품번(link_to)에 연결, False면 신규 등록
+    values: dict[str, Any]  # project()를 거친 값(None 제외). 개념형은 코드
+    concepts: list[dict[str, str]]  # [{prop, code}] HAS_VALUE로 다시 잇는 개념형 값
+    concept_props: list[str]  # 그 클래스의 개념형 속성 전부(지울 HAS_VALUE)
+    blocking_key: str | None
+    lock_key: str  # blocking_key, 없으면 "family:<family_root>"
+    class_codes: list[str]  # 중복 재확인 후보 클래스(스냅샷의 descendants(family_root))
+    supplier_part: dict[str, str] | None  # decision.supplier_part_to_write(state)
+    pinned_version: str
+    dry_run: bool
+    rescore: Callable[[list[dict[str, Any]]], list[DupCandidate]]
+    revalidate: Callable[[str, dict[str, Any]], list[Issue]]
+
+
+@dataclass(frozen=True)
+class RegisterResult:
+    outcome: Outcome
+    code: str | None = None  # rolled_back·stale이면 register 단계 이슈 코드
+    data: dict[str, Any] = field(default_factory=dict)
+    final_values: dict[str, Any] = field(default_factory=dict)  # 마스터에 남은 값(link면 기존 품번 값)
+
+
+class Rollback(Exception):
+    """트랜잭션을 되돌리고 결과를 돌려주는 신호(Neo4j 관리 트랜잭션은 예외로 롤백한다)."""
+
+    def __init__(self, result: RegisterResult) -> None:
+        super().__init__(result.code or result.outcome)
+        self.result = result
+
+
+def rolled_back(code: str, **data: Any) -> Rollback:
+    return Rollback(RegisterResult("rolled_back", code, data))
 
 
 class ProductRepo(Protocol):
@@ -23,6 +73,22 @@ class ProductRepo(Protocol):
 
     def get_part(self, part_no: str) -> dict[str, Any] | None:
         """{part_no, class_code, values} | None."""
+
+    def reserve_part_no(self, review_id: str) -> str:
+        """같은 review_id면 활성 예약 번호를 그대로, 없으면 순번을 올려 새로 예약한다."""
+
+    def void_reservation(self, review_id: str, part_no: str) -> None:
+        """예약을 폐기한다(번호는 지우지 않는다). 다음 reserve_part_no는 새 번호를 받는다."""
+
+    def register_part(self, request: RegisterRequest) -> RegisterResult:
+        """등록 순서 2~6을 트랜잭션 하나로."""
+
+    def parts_created_by_review(self) -> list[dict[str, str]]:
+        """[{part_no, review_id}]. 검토 건이 신규 등록한 품목(reconcile)."""
+
+
+def revalidation_errors(issues: list[Issue]) -> list[str]:
+    return sorted({i["prop_key"] or i["code"] for i in issues if i["level"] == "error"})
 
 
 def _view(record: Any) -> dict[str, Any]:
@@ -41,13 +107,97 @@ class Neo4jProductRepo:
         return None if record is None else record["part_no"]
 
     def find_candidates(self, class_codes: list[str], blocking_key: str | None) -> list[dict[str, Any]]:
+        return self.client.read(lambda tx: self._candidates(tx, class_codes, blocking_key))
+
+    @staticmethod
+    def _candidates(tx: Any, class_codes: list[str], blocking_key: str | None) -> list[dict[str, Any]]:
         if blocking_key is None:
-            records = self.client.read(lambda tx: list(tx.run(q.FIND_CANDIDATES_FAMILY, class_codes=class_codes)))
-        else:
-            records = self.client.read(lambda tx: list(tx.run(q.FIND_CANDIDATES_BLOCKED, class_codes=class_codes,
-                                                              blocking_key=blocking_key)))
-        return [_view(r) for r in records]
+            return [_view(r) for r in tx.run(q.FIND_CANDIDATES_FAMILY, class_codes=class_codes)]
+        return [_view(r) for r in tx.run(q.FIND_CANDIDATES_BLOCKED, class_codes=class_codes, blocking_key=blocking_key)]
 
     def get_part(self, part_no: str) -> dict[str, Any] | None:
-        record = self.client.read(lambda tx: tx.run(q.GET_PART, part_no=part_no).single())
+        return self.client.read(lambda tx: self._part(tx, part_no))
+
+    @staticmethod
+    def _part(tx: Any, part_no: str) -> dict[str, Any] | None:
+        record = tx.run(q.GET_PART, part_no=part_no).single()
         return None if record is None else _view(record)
+
+    def reserve_part_no(self, review_id: str) -> str:
+        def work(tx: Any) -> str:
+            active = tx.run(q.GET_ACTIVE_RESERVATION, review_id=review_id).single()
+            if active is not None:
+                return str(active["part_no"])
+            part_no = PART_NO_FORMAT.format(tx.run(q.NEXT_PART_SEQUENCE).single()["value"])
+            tx.run(q.ACTIVATE_RESERVATION, review_id=review_id, part_no=part_no).consume()
+            return part_no
+        return self.client.write(work)
+
+    def void_reservation(self, review_id: str, part_no: str) -> None:
+        self.client.write(lambda tx: tx.run(q.VOID_RESERVATION, review_id=review_id, part_no=part_no).consume())
+
+    def parts_created_by_review(self) -> list[dict[str, str]]:
+        return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW)])
+
+    def register_part(self, request: RegisterRequest) -> RegisterResult:
+        try:
+            return self.client.write(lambda tx: self._register(tx, request))
+        except Rollback as rollback:
+            return rollback.result
+
+    def _register(self, tx: Any, r: RegisterRequest) -> RegisterResult:
+        # 2 직전 실행이 커밋까지 끝난 재실행이면 그대로 committed(그 사이 규칙 버전이 바뀌었어도 되돌리지 않는다)
+        if tx.run(q.ALREADY_REGISTERED, doc_id=r.doc_id, part_no=r.part_no).single() is not None:
+            part = self._part(tx, r.part_no)
+            return RegisterResult("committed", final_values=dict(part["values"]) if part else {})
+        current = tx.run(ontology_queries.CURRENT_VERSION_ONLY).single()
+        if current is None or current["version"] != r.pinned_version:
+            raise rolled_back("ontology_changed", **{"from": r.pinned_version,
+                                                     "to": current["version"] if current else None})
+        if r.link:
+            if self._part(tx, r.part_no) is None:
+                raise rolled_back("revalidation_failed", props=[], reason="link_target_missing")
+        else:
+            self._create(tx, r)
+        self._link_supplier_part(tx, r)
+        tx.run(q.LINK_SOURCE_DOC, doc_id=r.doc_id, part_no=r.part_no).consume()
+        # 5 저장된 값을 다시 읽어 재검증
+        part = self._part(tx, r.part_no)
+        if part is None:
+            raise rolled_back("revalidation_failed", props=[], reason="part_missing")
+        errors = revalidation_errors(r.revalidate(part["class_code"], part["values"]))
+        if errors and not r.link:
+            raise rolled_back("revalidation_failed", props=errors)
+        result = RegisterResult("committed", final_values=dict(part["values"]),
+                                data={"linked_part_errors": errors} if errors else {})
+        if r.dry_run:
+            raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))
+        return result
+
+    def _create(self, tx: Any, r: RegisterRequest) -> None:
+        tx.run(q.TAKE_DEDUPE_LOCK, key=r.lock_key).consume()  # 3-1 첫 쓰기
+        appeared = [d for d in r.rescore(self._candidates(tx, r.class_codes, r.blocking_key))
+                    if d["verdict"] == "confirmed"]
+        if appeared:  # 3-2 검토 중 같은 부품이 먼저 등록됐다
+            raise Rollback(RegisterResult("stale", "duplicate_appeared", {"duplicates": appeared}))
+        created = tx.run(q.UPSERT_PART, class_code=r.class_code, part_no=r.part_no, review_id=r.review_id,
+                         values=r.values, blocking_key=r.blocking_key).single()
+        if created is None:
+            raise rolled_back("revalidation_failed", props=[], reason="class_missing", class_code=r.class_code)
+        if created["created_by_review"] != r.review_id:  # 3-3 다른 검토 건이 만든 품목
+            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=created["created_by_review"])
+        linked = tx.run(q.RELINK_CONCEPT_VALUES, part_no=r.part_no, concept_props=r.concept_props,
+                        concepts=r.concepts).single()
+        if (linked["linked"] if linked else 0) < len(r.concepts):
+            raise rolled_back("revalidation_failed", props=sorted(c["prop"] for c in r.concepts), reason="concept_missing")
+
+    @staticmethod
+    def _link_supplier_part(tx: Any, r: RegisterRequest) -> None:
+        sp = r.supplier_part
+        if sp is None:
+            return
+        taken = tx.run(q.LINK_SUPPLIER_PART, part_no=r.part_no, supplier=sp["supplier"],
+                       key=supplier_part_key(sp["supplier"], sp["supplier_part_no"]),
+                       supplier_part_no=sp["supplier_part_no"], source=sp["source"], review_id=r.review_id).single()
+        if taken and taken["taken"]:
+            raise rolled_back("supplier_part_taken", supplier_part_no=sp["supplier_part_no"], part_no=taken["taken"][0])

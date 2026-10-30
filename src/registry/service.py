@@ -66,6 +66,12 @@ def run_config(ctx: RegistryContext, task: ReviewTaskRecord, supplier: str | Non
     }
 
 
+def langsmith_thread(ctx: RegistryContext, review_id: str) -> str:
+    """LangSmith에서 이 검토 건을 찾는 위치: 프로젝트의 Threads 화면에서 metadata thread_id = review_id.
+    조직·프로젝트 id를 몰라 URL은 만들지 않는다(네트워크 없이 기록한다)."""
+    return f"{require(ctx.settings, 'settings').LANGSMITH_PROJECT}/threads/{review_id}"
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
@@ -120,6 +126,7 @@ def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, su
     ops.add_source_doc(doc_id=doc_id, doc_no=doc_no, filename=path.name, path=str(path), sha256=_sha256(path),
                        size_bytes=path.stat().st_size, supplier=supplier)
     ops.create_review_task(review_id=review_id, review_no=review_no, doc_id=doc_id, status="processing")
+    ops.update_review_task(review_id, langsmith_thread=langsmith_thread(ctx, review_id))
     graph_input = {"review_id": review_id, "doc_id": doc_id, "source_path": str(path), "supplier": supplier,
                    "supplier_part_no": supplier_part_no, "status": "processing", "review_round": 0, "retry_count": 0}
     return _drive(graph, ctx, review_id, graph_input)
@@ -141,3 +148,32 @@ def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decisio
 def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str) -> RunResult:
     """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다."""
     return _drive(graph, ctx, resolve(ctx, review_id_or_no), None)
+
+
+@dataclass(frozen=True)
+class ReconcileReport:
+    mismatched: list[dict[str, Any]]  # Neo4j에는 등록됐는데 운영 DB 검토 건이 registered가 아님(등록 순서 7 누락)
+    unknown: list[dict[str, Any]]  # 이 운영 DB에 검토 건이 없음(운영 DB를 새로 만들었거나 다른 DB의 건)
+    applied: list[str]  # --apply로 7을 다시 기록한 review_id
+
+
+def reconcile(graph: Graph, ctx: RegistryContext, *, apply: bool = False) -> ReconcileReport:
+    """created_by_review가 있는 :Part와 운영 DB를 맞춰 본다(PRD 11절). --apply면 등록 순서 7을 다시 기록한다(멱등)."""
+    from registry.nodes.register import record_committed
+
+    ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
+    mismatched, unknown, applied = [], [], []
+    for row in products.parts_created_by_review():
+        task = ops.get_review_task(row["review_id"])
+        if task is None:
+            unknown.append(dict(row))
+            continue
+        if task["status"] == "registered" and task["part_no"] == row["part_no"]:
+            continue
+        mismatched.append({**row, "status": task["status"], "review_no": task["review_no"]})
+        state = graph.get_state(_thread(row["review_id"])).values if apply else None
+        part = products.get_part(row["part_no"]) if apply else None
+        if state and part:
+            record_committed(ops, state, row["part_no"], dict(part["values"]))
+            applied.append(row["review_id"])
+    return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied)

@@ -262,7 +262,8 @@ def test_m_duplicate_appears_at_register(ctx: RegistryContext) -> None:
     assert "duplicate_appeared" in run.issue_codes()
     assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["B-10234"]
 
-    path = run.resume("approve", link_to="B-10234")
+    # 가짜 추출값의 재질(SUS316)이 B-10234(SUS304)와 달라 충돌을 확인하고 연결한다
+    path = run.resume("approve", link_to="B-10234", accept_conflicts=True)
     assert path == ["review", *REGISTER]
     review_update = run.updates[0][1]
     assert review_update["issues_by_stage"]["register"] == []  # 재개하면 duplicate_appeared는 비워진다

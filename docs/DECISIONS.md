@@ -309,7 +309,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | 부록 G 누락 | PRD를 고친다 | v0.3.6 작성 때 부록 추가 명령이 실행되지 않은 실수였다. 이 부록이다 |
 | A.4 note 덧붙임 | PRD를 레포에 맞춘다 | LLM이 준 note는 "(LLM: 원래 note)"로 뒤에 붙인다 |
 
-## 구현 기록 (Step 0~7)
+## 구현 기록 (Step 0~8)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -327,6 +327,9 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 5 | 추출 프롬프트의 허용값 힌트에 개념별 원문 표기를 붙이고 extract.md를 0.3.1로 올렸다(본문은 그대로, 렌더링만 바뀜) | 위와 같은 이유 | PRD 부록 A.2의 version·속성 명세 설명 수정 |
 | 5 | 블록 JSON에서 `<`·`>`·`&`도 유니코드 이스케이프한다 | 부록 A 머리말의 `json.dumps(..., ensure_ascii=False)`만으로는 문서 안의 `</document>`가 그대로 남아 구획이 둘이 된다(인젝션 테스트) | PRD 부록 A 머리말 문구 보완 |
 | 5 | `registry ping`은 그래프를 돌리지 않는다. 기본은 Neo4j·규칙 버전·파싱만, `--llm`일 때 모델 1회 | 그래프를 돌리면 ping마다 LLM 2회 비용이 든다 | PRD Step 0 10번 문구 수정 |
+| 8 | 재시도할 일시 오류 목록을 `settings.retry`가 아니라 코드(`registry/retry.py`)에 둔다. 횟수·간격만 settings | 일시 오류의 종류(Neo4j TransientError·ServiceUnavailable·SessionExpired, SQLAlchemy OperationalError, OpenAI 연결·시간 초과·속도 제한·서버 오류)는 라이브러리가 정한다. settings에 예외 이름을 문자열로 두면 오타를 잡지 못한다 | PRD 11절 문구, 또는 settings로 옮길지 |
+| 8 | `:PartReservation`은 review_id마다 노드 하나이고, 폐기한 번호는 `voided` 목록에 남긴다 | PRD 10.3절의 `PartReservation.review_id` 고유 제약 때문에 같은 검토 건의 두 번째 예약을 새 노드로 만들 수 없다 | PRD 10.6절 문구 |
+| 8 | reconcile은 운영 DB에 검토 건이 아예 없는 품목을 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다 | 운영 DB를 새로 만든 뒤(C1 시나리오) 이전 품목이 모두 어긋남으로 나오면 14절 '어긋난 건이 없음'과 맞지 않는다. 등록 기록 누락은 검토 건이 있는데 registered가 아닌 경우다 | PRD 11절 문구 |
 
 ### 정한 세부
 
@@ -387,12 +390,21 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 6 | 단위 변환 실패 | unit_unconvertible이면 value=None, raw_value는 남긴다. 그래서 missing_required는 나지 않고 normalize 오류가 승인을 막는다 |
 | 6 | null 표기 | 값 전체가 null_tokens와 같으면(대소문자 무시) value와 raw_value를 모두 비운다. raw_value를 남기면 필수값 검사(값·원문 둘 다 없음)를 비껴가기 때문이다. 원문은 evidence.raw_text와 note에 남는다 |
 | 6 | 재추출 대상 | extract·normalize·validate 단계 이슈 중 코드가 `extract.retryable_codes`에 있는 속성. 등급은 보지 않는다(설정상 format·missing_required는 오류, evidence_mismatch는 경고). missing_required는 `property_seen`일 때만 |
-| 6 | 테스트 context | 승인·등록까지 가는 그래프 테스트(경로·ids·node_writes)는 오류 없는 가짜 추출값(`FakeLLM.clean_sample`, 재질 STS304·강도 등급 A2-70), 필수값 오류 경로는 spec_03 gold 출력. register 재검증 실패 시나리오는 선택 속성 이면폭으로 바꿨다 |
+| 6 | 테스트 context | 승인·등록까지 가는 그래프 테스트(경로·ids·node_writes)는 오류 없는 가짜 추출값(`FakeLLM.clean_sample`, 재질 STS316·강도 등급 A2-70. 시드와 confirmed가 되지 않아 신규 등록까지 간다), 필수값 오류 경로는 spec_03 gold 출력. register 재검증 실패 시나리오는 선택 속성 이면폭으로 바꿨다 |
 | 6 | 실제 모델 확인 | `scripts/try_issues.py`가 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교한다. 아직 스텁인 단계(기본 dedupe)의 이슈는 뺀다 |
 | 7 | 유사도 함수 | `similarity.score_candidates(snapshot, class_code, values, candidates, *, cfg, decimal_places, inferred)`. PRD의 4개 인자에 임계값(settings.dedupe)·반올림 자리·추정 속성 목록을 더했다. 추정(inferred)은 normalize 이슈에서 읽는다 |
 | 7 | 비교 제외 | 문서 값도 후보도 없거나, 기존 품번에 그 속성 값이 없으면 matched=None(분모에서 뺀다). 비교한 속성이 하나도 없으면 후보에서 뺀다. 같은 점수는 품번 순 |
 | 7 | 협력사 품번 후보 | 협력사 품번으로 찾은 품번도 핵심 속성으로 matched·conflicts·part_values를 채운다(점수는 1.0 고정). 협력사 품번으로 못 찾으면 핵심 속성 조회로 넘어간다 |
 | 7 | Neo4j 조회 값 | `Neo4jProductRepo`는 `properties(p)`에서 메타 필드(`RESERVED_KEYS`)를 빼고 속성값만 돌려준다. InMemory와 같은 결과인지 통합 테스트로 확인 |
+| 8 | 이력 이벤트 | stage_review는 라운드마다 code 이벤트(stage normalize)와 그 시점의 시도별 llm 이벤트(stage extract, t=시도의 retry_count)를 남긴다. 키에 현재 라운드가 들어가므로 수정 라운드마다 같은 llm 값이 그 라운드 이름으로 다시 남는다(라운드별 스냅샷). human 이벤트는 stage review, 등록은 stage register(라운드는 승인한 라운드) |
+| 8 | 재개 기록 | review는 재개마다 `review_action`을 남긴다(계약에 안 맞아 반영하지 않은 결정도). human 이벤트는 반영된 edit만. 반려·보류 상태도 여기서 쓴다. 키가 결정적이라 재개 후 실패 → retry에서 한 번만 남는다 |
+| 8 | 운영 DB 테이블 | evidence·evidence_event·review_action은 review_task에 외래 키를 두지 않는다. 운영 DB에 검토 건이 없는 실행(Studio 직접 입력)도 근거·이력은 남긴다. stage_review는 검토 건이 있을 때만 review_task를 갱신한다 |
+| 8 | 등록 트랜잭션 | `ProductRepo.register_part(RegisterRequest)`가 10.7절 2~6을 맡는다. 중복 재판정(similarity)과 재검증(validate)은 register 노드가 함수로 넘겨 저장소 구현마다 규칙을 다시 쓰지 않는다. Neo4j는 관리 트랜잭션 안에서 예외(`Rollback`)로 롤백하고 결과를 돌려준다. InMemory는 복사본에 쓰고 성공할 때만 바꿔 넣는다 |
+| 8 | link_to 대상 | 연결 대상이 트랜잭션 안에서 없어졌으면 revalidation_failed(reason link_target_missing)로 롤백한다. 개념 노드가 없어 HAS_VALUE를 못 이으면 revalidation_failed(reason concept_missing) |
+| 8 | 협력사 품번 점유 | reserve는 저장할 협력사 품번이 link_to가 아닌 다른 품번에 연결돼 있으면 supplier_part_taken. link_not_found가 이미 났으면 검사하지 않는다 |
+| 8 | link_conflict | 계열 밖이거나 핵심 속성 충돌이 있으면 낸다. accept_conflicts면 같은 코드를 warning으로 남겨 예약은 진행한다 |
+| 8 | LangSmith 위치 | `review_task.langsmith_thread` = "<LANGSMITH_PROJECT>/threads/<review_id>". 조직·프로젝트 id 없이 만들 수 있는 위치 표기다. Threads 화면에서 metadata thread_id로 찾는다 |
+| 8 | 그래프 테스트 | 오류 없는 가짜 추출값(`clean_sample`)의 재질을 STS316으로 바꿨다(시드와 confirmed가 되지 않아 신규 등록까지 간다). 등록 순간 중복 시나리오(m)는 accept_conflicts로 연결한다 |
 
 ### 단계 사이에 바뀐 동작
 
@@ -408,6 +420,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 5 | map_class·extract 스텁(첫 리프 0.9, 첫 허용 개념) | LLM + 코드 후처리. `registry ping`은 그래프를 돌리지 않고 Neo4j·규칙 버전·파싱만 확인한다(LangSmith trace 1건). `--llm`일 때만 모델을 1회 부른다 |
 | 6 | normalize는 병합만, validate는 이슈 없음 | 실제 정규화·검증·재추출. 오류가 있으면 승인이 막힌다(그래프 테스트는 오류 없는 가짜 추출값으로) |
 | 7 | dedupe 스텁(후보 없음) | 실제 판정. `RegistryContext.products`가 필요하다(운영 `Neo4jProductRepo`, 테스트·gold `InMemoryProductRepo`). 그래프 테스트의 오류 없는 가짜 추출값(`clean_sample`)은 B-10234와 confirmed가 된다(Step 8의 reserve가 연결을 요구하게 된다) |
+| 8 | stage_review·reserve_part_no·register 스텁(고정 품번 P-000000, 항상 committed) | 운영 DB 기록, Neo4j 예약(P-000001부터), 등록 트랜잭션. 노드 재시도 정책. `registry reconcile` |
 
 ### 남은 일
 
@@ -415,8 +428,10 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | --- | --- | --- |
 | 메시지 | 계약 예시(`contract_examples.py`)와 가짜 API의 feedback 메시지가 이전 문체("연결할 품번 B-99999이 없다") | 계약 예시를 고칠 때 또는 Step 10(가짜 API 삭제) |
 | 업로드 화면 | `UploadPage`의 예시 파일 크기·협력사가 화면 코드에 손으로 적혀 있다(생성된 `SAMPLE_FILES`와 다름). 코드에 `TODO(Step 10)`: 크기를 지우거나 실제 값으로 | 10 |
-| 재시도 정책 | 노드 재시도 정책. 재시도 대상 예외 목록이 `settings.retry`에 아직 없다(Step 5에서도 넣지 않았다) | 8 |
-| 기록 | `review_task.langsmith_thread` 링크, CLI `--supplier`의 협력사 코드 검사 | 8·10 |
+| 재시도 정책 | Step 8에서 넣었다. 예외 목록은 코드에 있다(PRD와 다르게 한 것) | 팀 확인 |
+| 기록 | CLI `--supplier`의 협력사 코드 검사(`langsmith_thread`는 Step 8에서 기록) | 10 |
+| 호출 상한과 재시도 | LLM 노드가 일시 오류로 재시도되면 실패한 호출도 실행당 상한(3회)에 센다. 매핑 재시도 1회 + 추출 2회면 상한에 걸린다 | 팀 확인 |
+| 14절 CLI 항목 | 14절 첫 세 항목(compose Neo4j sync·seed → `registry run`·`resume`, spec_03 연결)은 같은 흐름을 testcontainers 통합 테스트로 확인했다. 로컬 compose Neo4j에서 CLI로 돌리면 그 DB에 P-000001이 남으므로 돌리지 않았다 | 개발 담당이 직접 |
 | spec_04 실제 점수 | 실제 모델(Sol)은 3회 모두 HexBolt를 경쟁 후보로 답해 매핑 점수 0.75. gold(.llm.json)는 경쟁 후보 없음·0.9다. 경로는 같다(0.70 이상) | 팀 확인(gold를 둘지 고칠지) |
 | Stainless 정규화 | Step 6 테스트로 확인(사람이 넣어도, LLM이 넣어도 value=None·candidates·unresolved_concept) | 끝 |
 | gold 묶음 규칙 | Step 6에서 spec_01·08의 dedupe 묶음이 스텁 dedupe(늘 후보 없음)와 우연히 맞아 XPASS로 실패했다. 팀 승인 아래 Step 7까지 유예했고 Step 7에서 해소됐다. PRD 13.1절의 '기대값이 처음 참이 되는 Step' 원칙과 '중복 후보·dedupe 이슈는 dedupe 묶음 / path·최종 정답은 마지막 묶음' 배정이 스텁 우연 일치 때 서로 다른 답을 낸다 | 다음 PRD 개정 |

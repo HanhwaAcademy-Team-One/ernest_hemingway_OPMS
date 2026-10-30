@@ -61,6 +61,7 @@ $env:NEO4J_URI = "bolt://localhost:7688"; uv run registry ontology sync   # 평�
 uv run registry run data/specs/<file>            # interrupt에서 멈추면 payload(JSON, review_no 포함)를 출력하고 운영 DB에 기록
 uv run registry resume rv-0001 --action approve  # review_id나 review_no. edit는 --edits '{"length": "30"}'
 uv run registry retry rv-0001                    # 실패한 건을 같은 thread에서 이어 실행
+uv run registry reconcile [--apply]              # Neo4j 등록과 운영 DB 기록이 어긋난 건 확인(--apply면 다시 기록)
 ```
 
 체크포인트는 `data/checkpoints.sqlite`, 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`)이다. 규칙 스냅샷은 운영 Neo4j에서 읽으므로 먼저 `registry ontology sync`가 돼 있어야 한다. 아직 review를 뺀 노드는 스텁이라 결과는 고정값이다.

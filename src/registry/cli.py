@@ -111,6 +111,16 @@ def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no
 
 
 @app.command()
+def reconcile(apply: Annotated[bool, typer.Option("--apply", help="어긋난 건의 운영 DB 등록 기록을 다시 쓴다")] = False) -> None:
+    """Neo4j에 등록된 품목과 운영 DB 검토 건이 어긋난 건을 찾는다(등록 커밋 뒤 운영 DB 기록이 빠진 건)."""
+    with _pipeline() as (graph, ctx):
+        report = service.reconcile(graph, ctx, apply=apply)
+    _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown})
+    typer.echo("어긋난 건 없음" if not report.mismatched else
+               f"어긋난 건 {len(report.mismatched)}건" + (f", 다시 기록 {len(report.applied)}건" if apply else ""))
+
+
+@app.command()
 def ping(
     llm: Annotated[bool, typer.Option("--llm", help="모델에 1회 호출해 본다(API 비용)")] = False,
 ) -> None:

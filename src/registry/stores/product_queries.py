@@ -77,3 +77,51 @@ GET_PART = """
 MATCH (p:Part {part_no: $part_no})-[:INSTANCE_OF]->(pc:Class)
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 """
+
+# ---------------------------------------------------------------------------- 품번 예약·등록(Step 8)
+
+# 검토 건마다 예약 노드 하나(review_id 고유). 폐기한 번호는 voided 목록에 남긴다
+GET_ACTIVE_RESERVATION = """
+MATCH (r:PartReservation {review_id: $review_id, status: 'active'})
+RETURN r.part_no AS part_no
+"""
+
+# 순번을 1 올리고 올리기 전 값을 돌려준다. SET이 :Sequence 노드에 쓰기 잠금을 잡아 원자적이다
+NEXT_PART_SEQUENCE = """
+MERGE (s:Sequence {name: 'part'}) ON CREATE SET s.next = 1
+SET s.next = s.next + 1
+RETURN s.next - 1 AS value
+"""
+
+ACTIVATE_RESERVATION = """
+MERGE (r:PartReservation {review_id: $review_id})
+ON CREATE SET r.created_at = datetime(), r.voided = []
+SET r.part_no = $part_no, r.status = 'active'
+"""
+
+VOID_RESERVATION = """
+MATCH (r:PartReservation {review_id: $review_id, part_no: $part_no, status: 'active'})
+SET r.status = 'void', r.voided = coalesce(r.voided, []) + $part_no
+"""
+
+# 등록 순서 2: 이 검토 건의 문서가 이미 이 품번에 연결돼 있으면 직전 실행이 커밋까지 끝난 재실행이다
+ALREADY_REGISTERED = """
+MATCH (:SourceDoc {doc_id: $doc_id})-[:DESCRIBES]->(p:Part {part_no: $part_no})
+RETURN p.part_no AS part_no
+"""
+
+# 등록 순서 3-1: 신규 등록의 첫 쓰기. 같은 키의 신규 등록을 이 노드의 쓰기 잠금으로 직렬화한다
+TAKE_DEDUPE_LOCK = "MERGE (l:DedupeLock {key: $key}) SET l.at = timestamp()"
+
+LINK_SOURCE_DOC = """
+MATCH (p:Part {part_no: $part_no})
+MERGE (d:SourceDoc {doc_id: $doc_id})
+MERGE (d)-[:DESCRIBES]->(p)
+"""
+
+# reconcile: 검토 건이 만든 품목(시드 제외)
+PARTS_CREATED_BY_REVIEW = """
+MATCH (p:Part) WHERE p.created_by_review IS NOT NULL AND p.created_by_review <> 'seed'
+RETURN p.part_no AS part_no, p.created_by_review AS review_id
+ORDER BY part_no
+"""

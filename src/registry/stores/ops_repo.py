@@ -1,7 +1,8 @@
 """운영 DB(PRD 10.7절). OpsRepo Protocol 전체와 SQLAlchemy 구현.
 
-Step 1은 id_sequence·source_doc·review_task·review_payload만 구현한다. 나머지는 Step 8(evidence·이벤트·검토 조치·등록 기록),
-Step 10(api_action·draft_edit·웹 조회)에서 구현하고 그때까지 NotImplementedError를 낸다.
+Step 1은 id_sequence·source_doc·review_task·review_payload, Step 8은 evidence·evidence_event·review_action과 등록 기록이다.
+Step 10(api_action·draft_edit·웹 조회)은 그때까지 NotImplementedError를 낸다.
+이력(evidence_event, review_action)은 결정적 키로 추가만 한다. 같은 키가 있으면 아무것도 하지 않는다(재실행 멱등).
 DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 프로세스 실행을 전제한다.
 """
 
@@ -72,12 +73,16 @@ class OpsRepo(Protocol):
         ...
 
     def record_review_action(self, *, action_id: str, review_id: str, review_round: int, reviewer: str, action: str,
-                             payload: Mapping[str, Any]) -> None: ...
+                             payload: Mapping[str, Any]) -> None:
+        """action_id가 이미 있으면 아무것도 하지 않는다."""
+        ...
 
     def set_reserved_part_no(self, review_id: str, part_no: str) -> None: ...
 
     def record_registration(self, review_id: str, part_no: str, final_values: Mapping[str, Any],
-                            events: list[Mapping[str, Any]]) -> None: ...
+                            events: list[Mapping[str, Any]]) -> None:
+        """등록 순서 7: review_task(registered, part_no), evidence.final_value·differs, evidence_event(register). 멱등."""
+        ...
 
     # ---- Step 10: 웹 재개 요청과 저장분
     def create_action(self, *, action_id: str, review_id: str, review_round: int, kind: str,
@@ -155,6 +160,58 @@ class ReviewPayloadRow(Base):
     payload: Mapped[dict[str, Any]]
     created_at: Mapped[str] = mapped_column(default=_now)
 
+
+class EvidenceRow(Base):
+    __tablename__ = "evidence"
+    review_id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    prop_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    unit: Mapped[str | None]
+    raw_value: Mapped[str | None]
+    candidates: Mapped[Any] = mapped_column(JSON, nullable=True)
+    raw_text: Mapped[str | None]
+    block_id: Mapped[str | None]
+    methods: Mapped[Any] = mapped_column(JSON, nullable=True)
+    confidence: Mapped[float | None]
+    trace_id: Mapped[str | None]
+    source: Mapped[str | None]  # extracted·override
+    final_value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    differs: Mapped[bool | None]
+    updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
+
+
+class EvidenceEventRow(Base):
+    __tablename__ = "evidence_event"
+    event_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    review_id: Mapped[str] = mapped_column(String(26), index=True)
+    prop_key: Mapped[str] = mapped_column(String(64))
+    stage: Mapped[str] = mapped_column(String(16))
+    review_round: Mapped[int]
+    retry_count: Mapped[int]
+    actor: Mapped[str]
+    value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    unit: Mapped[str | None]
+    raw_value: Mapped[str | None]
+    methods: Mapped[Any] = mapped_column(JSON, nullable=True)
+    confidence: Mapped[float | None]
+    trace_id: Mapped[str | None]
+    ontology_version: Mapped[str | None]
+    created_at: Mapped[str] = mapped_column(default=_now)
+
+
+class ReviewActionRow(Base):
+    __tablename__ = "review_action"
+    action_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    review_id: Mapped[str] = mapped_column(String(26), index=True)
+    review_round: Mapped[int]
+    reviewer: Mapped[str]
+    action: Mapped[str] = mapped_column(String(16))
+    payload: Mapped[dict[str, Any]]
+    created_at: Mapped[str] = mapped_column(default=_now)
+
+
+EVIDENCE_FIELDS = frozenset(c.name for c in EvidenceRow.__table__.columns) - {"review_id", "prop_key", "updated_at"}
+EVENT_FIELDS = frozenset(c.name for c in EvidenceEventRow.__table__.columns) - {"created_at"}
 
 _TASK_FIELDS = frozenset(c.name for c in ReviewTaskRow.__table__.columns) - {"review_id", "created_at", "updated_at"}
 
@@ -250,21 +307,89 @@ class SqlOpsRepo:
     # ---- Step 8
 
     def upsert_evidence(self, review_id: str, rows: list[Mapping[str, Any]]) -> None:
-        raise _later("Step 8")
+        latest = EVIDENCE_FIELDS - {"final_value", "differs"}
+        with self._session() as s, s.begin():
+            for row in rows:
+                fields = {k: v for k, v in row.items() if k in latest}
+                current = s.get(EvidenceRow, (review_id, row["prop_key"]))
+                if current is None:
+                    s.add(EvidenceRow(review_id=review_id, prop_key=row["prop_key"], **fields))
+                else:
+                    for key, value in fields.items():
+                        setattr(current, key, value)
 
     def add_evidence_events(self, events: list[Mapping[str, Any]]) -> None:
-        raise _later("Step 8")
+        with self._session() as s, s.begin():
+            self._add_events(s, events)
+
+    @staticmethod
+    def _add_events(s: Session, events: list[Mapping[str, Any]]) -> None:
+        for event in events:
+            unknown = set(event) - EVENT_FIELDS
+            if unknown:
+                raise KeyError(f"evidence_event에 없는 컬럼: {sorted(unknown)}")
+            if s.get(EvidenceEventRow, event["event_key"]) is None:
+                s.add(EvidenceEventRow(**event))
+                s.flush()  # 같은 묶음 안의 같은 키도 한 번만
 
     def record_review_action(self, *, action_id: str, review_id: str, review_round: int, reviewer: str, action: str,
                              payload: Mapping[str, Any]) -> None:
-        raise _later("Step 8")
+        with self._session() as s, s.begin():
+            if s.get(ReviewActionRow, action_id) is None:
+                s.add(ReviewActionRow(action_id=action_id, review_id=review_id, review_round=review_round,
+                                      reviewer=reviewer, action=action, payload=dict(payload)))
 
     def set_reserved_part_no(self, review_id: str, part_no: str) -> None:
-        raise _later("Step 8")
+        with self._session() as s, s.begin():
+            row = s.get(ReviewTaskRow, review_id)
+            if row is not None:  # 운영 DB에 없는 실행(Studio 직접 입력)은 사본을 남길 곳이 없다
+                row.reserved_part_no = part_no
 
     def record_registration(self, review_id: str, part_no: str, final_values: Mapping[str, Any],
                             events: list[Mapping[str, Any]]) -> None:
-        raise _later("Step 8")
+        with self._session() as s, s.begin():
+            task = s.get(ReviewTaskRow, review_id)
+            if task is not None:
+                task.status, task.part_no, task.failed_reason = "registered", part_no, None
+            for prop_key, final in final_values.items():
+                row = s.get(EvidenceRow, (review_id, prop_key))
+                if row is None:
+                    row = EvidenceRow(review_id=review_id, prop_key=prop_key)
+                    s.add(row)
+                row.final_value, row.differs = final, row.value != final
+            self._add_events(s, events)
+
+    # ---- 확인·reconcile용 조회(Protocol 밖, SQL 구현의 도구)
+
+    def list_evidence_events(self, review_id: str) -> list[dict[str, Any]]:
+        with self._session() as s:
+            rows = s.scalars(select(EvidenceEventRow).where(EvidenceEventRow.review_id == review_id)
+                             .order_by(EvidenceEventRow.event_key))
+            return [{c: getattr(r, c) for c in EVENT_FIELDS} for r in rows]
+
+    def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
+        with self._session() as s:
+            rows = s.scalars(select(ReviewActionRow).where(ReviewActionRow.review_id == review_id)
+                             .order_by(ReviewActionRow.review_round))
+            return [{"action_id": r.action_id, "review_round": r.review_round, "reviewer": r.reviewer,
+                     "action": r.action, "payload": r.payload} for r in rows]
+
+    def list_payload_rounds(self, review_id: str) -> list[int]:
+        with self._session() as s:
+            return list(s.scalars(select(ReviewPayloadRow.review_round).where(ReviewPayloadRow.review_id == review_id)
+                                  .order_by(ReviewPayloadRow.review_round)))
+
+    def get_evidence(self, review_id: str) -> dict[str, dict[str, Any]]:
+        with self._session() as s:
+            rows = s.scalars(select(EvidenceRow).where(EvidenceRow.review_id == review_id))
+            return {r.prop_key: {c: getattr(r, c) for c in EVIDENCE_FIELDS} for r in rows}
+
+    def row_counts(self) -> dict[str, int]:
+        """테이블별 행 수(재실행 멱등 확인용)."""
+        from sqlalchemy import func
+
+        with self._session() as s:
+            return {t.name: s.scalar(select(func.count()).select_from(t)) or 0 for t in Base.metadata.sorted_tables}
 
     # ---- Step 10
 
