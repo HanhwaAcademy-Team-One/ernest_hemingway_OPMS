@@ -31,6 +31,10 @@ ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontol
 app.add_typer(ontology_app, name="ontology")
 seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
+eval_app = typer.Typer(no_args_is_help=True, help="평가 전용 Neo4j(NEO4J_EVAL_URI)")
+app.add_typer(eval_app, name="eval")
+migrate_app = typer.Typer(no_args_is_help=True, help="Neo4j 데이터 모델 이전")
+app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
 
@@ -227,6 +231,43 @@ def ontology_sync(
     typer.echo("\n".join(report.lines()))
     if not report.unchanged:
         typer.echo(f"반영: {compiled.version} ({compiled.hash}, git {git.commit or '-'}{' dirty' if git.dirty else ''})")
+
+
+@eval_app.command("prepare")
+def eval_prepare(
+    src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
+    seed_dir: Annotated[Path, typer.Option(help="시드 디렉터리")] = PROJECT_ROOT / "data" / "seed",
+    allow_dirty: Annotated[bool, typer.Option(help="커밋하지 않은 온톨로지 변경으로 sync(APP_ENV=dev만)")] = False,
+) -> None:
+    """평가 전용 Neo4j(NEO4J_EVAL_URI)를 비우고 sync + seed load 한다(PRD 12절). (:EvalMarker)가 있거나 빈 DB에서만 비운다."""
+    import getpass
+
+    from registry import eval_db
+    from registry.ontology import loader
+
+    src_dir, compiled = _compiled_source(src)
+    settings = get_settings()
+    git = loader.git_state([src_dir, Path(loader.__file__).parent], PROJECT_ROOT)
+    with Neo4jClient.from_conn(settings.neo4j_conn("eval")) as client:
+        try:
+            report = eval_db.prepare(client, settings, compiled, seed_dir, git=git, applied_by=getpass.getuser(),
+                                     allow_dirty=allow_dirty)
+        except (eval_db.EvalRefused, loader.SyncRefused) as exc:
+            typer.echo(f"평가 DB를 준비하지 않음: {exc}", err=True)
+            raise typer.Exit(1) from exc
+    typer.echo("\n".join(report.lines()))
+
+
+@migrate_app.command("reservations")
+def migrate_reservations(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """예약 노드를 번호마다 하나로 옮긴다(D20). 기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 이전한다."""
+    from registry.stores.reservation_migration import migrate_reservations as run
+
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        report = run(client, apply=apply)
+    typer.echo("\n".join(report.lines()))
 
 
 @seed_app.command("load")

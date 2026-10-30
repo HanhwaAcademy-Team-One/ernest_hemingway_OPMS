@@ -85,6 +85,6 @@ def register(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[st
     if result.outcome == "dry_run":
         return {"register_outcome": "dry_run", "issues_by_stage": {STAGE: []}}
     if result.code == "part_no_collision":
-        products.void_reservation(state["review_id"], request.part_no)  # 다음 승인 때 새 번호를 받게 한다
+        products.void_reservation(state["review_id"], request.part_no, result.code)  # 다음 승인 때 새 번호를 받게 한다
     issue = returned_issue(state, ontology.current_version(), result)
     return {"register_outcome": result.outcome, "issues_by_stage": {STAGE: [issue]}}

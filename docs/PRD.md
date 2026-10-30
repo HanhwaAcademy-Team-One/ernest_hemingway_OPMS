@@ -1,6 +1,17 @@
 # 부품 등록 자동화 뼈대 PRD · 프롬프트
 
-Oct 30, 2026 · @김대영 · v0.3.7
+Oct 30, 2026 · @김대영 · v0.3.8
+
+> **v0.3.8 변경** Step 8 뒤·Step 9 전에 레포에서 확정한 결정(`docs/DECISIONS.md` D17~D20)과 'PRD와 다르게 한 것'을 반영했다. 계약(`contract_version` "1")은 바꾸지 않는다.
+> 1. **호출 상한은 응답을 받은 호출만(D17).** 재시도 정책의 일시 오류 재시도는 세지 않는다(11절).
+> 2. **SDK 내부 재시도를 끈다(D17).** 재시도는 노드 재시도 정책 한 층이고, 일시 오류 목록은 `registry/retry.py`에 있다(11절).
+> 3. **LLM 요청 타임아웃(D18).** `settings.llm.request_timeout`(임시 120초)을 둔다(11절, Step 0).
+> 4. **temperature를 보내지 않는다(D19).** `settings.llm.temperature: null`(부록 A 머리말, Step 0).
+> 5. **품번 예약은 번호마다 노드 하나(D20).** `:PartReservation`의 속성·고유 제약(`part_no` 고유 + `review_id` 인덱스), 예약 순서와 폐기 이유(10.3·10.6·10.7절, Step 2a·8).
+> 6. **블로킹 조회의 인덱스 힌트와 인덱스 대기.** `FIND_CANDIDATES_BLOCKED`에 `USING INDEX`, DDL 뒤 `db.awaitIndexes()`(10.3·10.4·10.6절).
+> 7. **sync의 DDL은 자동 커밋으로 먼저.** 스키마 변경은 데이터 쓰기와 한 트랜잭션에 섞을 수 없다(10.4절 5번).
+> 8. **reconcile의 '이 운영 DB에 없음'.** 운영 DB에 검토 건이 아예 없는 품목은 따로 보인다(11절).
+> 9. **null 표기 예시.** Step 6의 부분 일치 예를 "Na"에서 "Na2"로("na"는 null_tokens와 전체 일치).
 
 > **v0.3.7 변경** v0.3.6을 레포 구현에 맞췄다(부록 G 끝 표). 원칙은 그대로이고, 레포가 맞은 곳은 PRD를 고쳤다.
 > 1. **채점 묶음의 기준을 한 문장으로.** 체크포인트는 '그 기대값이 처음 참이 되는 Step'의 묶음에 둔다. 단계별 이슈(`issues_by_stage`)는 그 이슈를 만드는 단계의 묶음으로 나눈다(dedupe 이슈는 dedupe 묶음). 재추출이 없는 사양서의 호출 수(1회)·retry_count(0)는 Step 5에서 이미 참이므로 llm 묶음에 둔다.
@@ -65,7 +76,7 @@ Oct 30, 2026 · @김대영 · v0.3.7
 
 근거 자료는 발표 자료(28장)와 캡스톤 기획서(어니스트 헤밍웨이 팀, 프로젝트 기간 2026.10.29 ~ 11.11)다. 두 자료에 없는 결정은 '가정과 팀 확인 필요 사항'에 따로 적었다.
 
-## 개발 PRD · 파이프라인 뼈대 v0.3.7
+## 개발 PRD · 파이프라인 뼈대 v0.3.8
 
 뼈대는 'YAML·CSV 온톨로지 원본 → 검증·컴파일 → Neo4j 동기화 + LangGraph 10개 노드 + LangSmith 추적·평가'를 CLI로 돌리는 것까지다. 파서와 운영 DB는 인터페이스 뒤에 두어, 웹 데모 단계에서 Docling·PostgreSQL로 구현체만 바꾼다.
 
@@ -850,13 +861,13 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 | 제품 값 | `(:Part)-[:HAS_VALUE {prop}]->(:Concept)` | 개념형 값의 그래프 탐색용. 노드 속성과 항상 같이 갱신 |
 | 협력사 품번 | `(:SupplierPart {key, supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})`, `(:SupplierPart)-[:REFERS_TO {source, review_id}]->(:Part)` | `key = "<supplier>\|<normalize_part_no(supplier_part_no)>"`, `supplier_part_no`는 원래 표기. `source`는 `input`·`document`·`seed` |
 | 문서 연결 | `(:SourceDoc {doc_id})-[:DESCRIBES]->(:Part)` | `doc_id`는 ULID. 문서 메타데이터 본체는 운영 DB |
-| 품번 순번·예약 | `(:Sequence {name: "part", next})`, `(:PartReservation {review_id, part_no, status, created_at})` | 품번의 주인인 마스터에 순번을 둔다(원칙 11). `status`는 `active`·`void` |
+| 품번 순번·예약 | `(:Sequence {name: "part", next})`, `(:PartReservation {part_no, review_id, status, created_at, voided_at, void_reason})` | 품번의 주인인 마스터에 순번을 둔다(원칙 11). 예약은 번호마다 노드 하나다(D20). `status`는 `active`·`void`이고, review_id마다 active는 최대 하나, 폐기 번호는 재사용하지 않는다. 폐기하면 `voided_at`과 `void_reason`(이슈 코드)을 남긴다 |
 | 등록 잠금 | `(:DedupeLock {key})` | 신규 등록 트랜잭션이 첫 문장으로 쓰기 잠금을 잡는 노드. `key`는 `blocking_key`, 없으면 `"family:<family_root>"` |
 
-- **고유 제약**(Community 지원): `Class.code`, `Property.key`, `Scheme.code`, `Concept.code`, `Term.norm`, `Rule.id`, `Part.part_no`, `Supplier.code`, `SupplierPart.key`, `SourceDoc.doc_id`, `OntologyVersion.version`, `Sequence.name`, `PartReservation.review_id`, `DedupeLock.key`. 존재·노드 키 제약은 Enterprise 전용이라 쓰지 않고 컴파일 검사가 대신한다.
+- **고유 제약**(Community 지원): `Class.code`, `Property.key`, `Scheme.code`, `Concept.code`, `Term.norm`, `Rule.id`, `Part.part_no`, `Supplier.code`, `SupplierPart.key`, `SourceDoc.doc_id`, `OntologyVersion.version`, `Sequence.name`, `PartReservation.part_no`, `DedupeLock.key`. `PartReservation.review_id`는 고유가 아닌 일반 인덱스다(D20). 존재·노드 키 제약은 Enterprise 전용이라 쓰지 않고 컴파일 검사가 대신한다.
 - **협력사 품번 비교 키**: `normalize_part_no(text)`는 NFKC, 대문자, 공백·하이픈·점·슬래시 제거다. "HB-0830", "HB0830", "hb 0830"은 같은 키가 된다. 화면에는 원래 표기를 보인다.
 - **블로킹 키와 인덱스**: 등록·시드 적재 때 `CompiledOntology.blocking_key(class_code, values)`가 `"<family_root>|<prop>=<value>|…"`(속성 이름순)를 계산해 `:Part.blocking_key`에 저장한다. 블로킹 속성 값 중 하나라도 null이면 `blocking_key`도 null이다. 인덱스는 `:Part(blocking_key)` range index 하나이고, 이름이 고정이라 DDL에 쿼리 조립이 필요 없다. 블로킹 속성마다 인덱스를 만들고 `p[k]` 동적 접근으로 찾던 v0.3.1 방식은 인덱스를 쓰지 못해 버렸다.
-- **고정 DDL**: 고유 제약과 인덱스 DDL은 모두 `ontology/ddl.py`의 고정 문자열이다. 쿼리 문자열을 조립하는 예외는 없다.
+- **고정 DDL**: 고유 제약과 인덱스 DDL은 모두 `ontology/ddl.py`의 고정 문자열이다. 쿼리 문자열을 조립하는 예외는 없다. 예전 모델의 제약을 지우는 문장(`DROP CONSTRAINT … IF EXISTS`)을 맨 앞에 둔다. DDL을 실행한 뒤에는 `CALL db.awaitIndexes()`로 인덱스가 모두 ONLINE이 될 때까지 기다린다(만드는 중인 인덱스는 쿼리 계획에 쓰이지 않는다).
 - **표기 정규화**: `normalize_term()`(NFKC, 소문자, 공백·하이픈·구두점 제거) 하나를 컴파일러와 런타임이 함께 쓴다.
 
 #### 10.4 동기화 (`registry ontology sync`)
@@ -869,7 +880,7 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
    - `:Part`에 값이 있는 속성의 삭제·자료형 변경·이름 변경(= 삭제 + 추가)·`canonical_unit` 변경·`scheme` 변경(30이 30mm에서 30cm로 재해석되는 일을 막는다)
    - `:Part`가 있는 클래스의 `family_root` 변경, 또는 그 계열의 블로킹 속성 집합 변경(저장된 `blocking_key`가 낡는다)
 4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 바뀐 제약에 영향받는 기존 `:Part` 수(예: "length max 300→100: 기존 품목 2건이 범위 밖이 됨"), 필요한 최소 버전 올림 수준(10.2절)을 출력한다.
-5. 적용은 트랜잭션 하나다. 고유 제약·인덱스 생성(`IF NOT EXISTS`) → 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
+5. 고유 제약·인덱스 DDL(`IF EXISTS`·`IF NOT EXISTS`, 10.3절 '고정 DDL')을 문장마다 자동 커밋으로 먼저 실행하고 인덱스를 기다린다(Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다). 나머지 적용은 트랜잭션 하나다. 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
 6. sync는 `:Part`·`:SupplierPart`·`:Supplier`·`:SourceDoc`·`:Sequence`·`:PartReservation`·`:DedupeLock`을 건드리지 않는다.
 7. 시드 제품은 `registry seed load`가 적재한다. 시드 값은 정규형(개념은 코드, 숫자는 기준 단위)으로 적고, 현재 스냅샷의 `CompiledOntology.validate()`를 통과해야 적재된다. 쓰기는 `register`와 같은 Cypher 조각(`product_queries.UPSERT_PART`)을 MERGE로 쓰고(멱등), 값은 `CompiledOntology.project()`로 명세 안의 키만 쓴다. 협력사 목록(`suppliers.yaml`)을 `:Supplier`로, 시드 협력사 품번을 `REFERS_TO {source: "seed"}`로 적재하고, `(:Sequence {name: "part"})`가 없으면 `next = 1`로 만든다.
 
@@ -918,15 +929,17 @@ Cypher는 `src/registry/stores/product_queries.py`에 상수로 두고 모두 �
 - `find_by_supplier_part(supplier, supplier_part_no)` → `part_no | None`. 비교 키(`normalize_part_no`)로 찾는다
 - `find_candidates(class_codes, blocking_key)` → `[{part_no, class_code, values}]`. `class_codes`는 스냅샷의 `descendants(family_root)`, `blocking_key`가 None이면 그 클래스들 전체
 - `get_part(part_no)` → `{part_no, class_code, values} | None`
-- `reserve_part_no(review_id)` → `part_no`. 한 쓰기 트랜잭션에서 `(:PartReservation {review_id, status: "active"})`가 있으면 그 번호, 없으면 `(:Sequence {name: "part"})`의 `next`를 읽고 1 올려(노드 쓰기 잠금으로 원자적) `P-000001` 형식으로 예약을 만든다. 같은 `review_id`로 다시 불러도 같은 번호다
-- `void_reservation(review_id, part_no)` → 그 예약을 `status="void"`로 표시한다(품번 충돌 후, 10.7절). 폐기 번호는 지우지 않는다
+- `reserve_part_no(review_id)` → `part_no`. 한 쓰기 트랜잭션에서 ① `(:Sequence {name: "part"})`에 쓰기 잠금 ② 이 review_id의 `(:PartReservation {review_id, status: "active"})` 조회 ③ 있으면 그 번호 ④ 없으면 `next`를 1씩 올려 아직 예약되지 않은 번호(active·void 어느 쪽도 없는 번호)가 나오면 `P-000001` 형식으로 active 노드를 만든다. 잠금을 확인보다 먼저 잡아, 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게 한다. 같은 `review_id`로 다시 불러도 같은 번호다(D20)
+- `void_reservation(review_id, part_no, reason)` → 그 active 예약을 `status="void"`로 바꾸고 `voided_at`·`void_reason`을 남긴다(품번 충돌 후, 10.7절). `reason`은 issues.py에 등록된 이슈 코드(`part_no_collision`)다. 노드와 번호는 지우지 않는다(D20)
 - `register_part(...)` → `{outcome, issues}`. 10.7절 2~6을 트랜잭션 하나로 처리
 - 웹 조회(Step 10): `list_parts(class_codes, q, page, size)`, `get_part_detail(part_no)`(값, 협력사 품번, `SourceDoc` 목록), `list_suppliers()`, `count_by_class()`. 모두 읽기 전용
 - `current_ontology_version(tx)` → 등록 트랜잭션 안에서 현재 버전 확인
 
 ```cypher
-// FIND_CANDIDATES_BLOCKED: blocking_key 인덱스로 찾고, 고정 버전의 클래스 목록으로 거른다
+// FIND_CANDIDATES_BLOCKED: blocking_key 인덱스로 찾고, 고정 버전의 클래스 목록으로 거른다.
+// USING INDEX: 통계가 작거나 낡으면 계획기가 :Class(code)에서 출발해 INSTANCE_OF를 거꾸로 따라간다. 블로킹 키 인덱스에서 출발하도록 고정한다
 MATCH (p:Part {blocking_key: $blocking_key})-[:INSTANCE_OF]->(pc:Class)
+USING INDEX p:Part(blocking_key)
 WHERE pc.code IN $class_codes
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 
@@ -970,7 +983,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 3. 신규 등록이면:
     1. 잠금: `MERGE (l:DedupeLock {key: $lock_key}) SET l.at = timestamp()`를 첫 쓰기로 실행한다. `lock_key`는 `blocking_key`, 없으면 `"family:<family_root>"`. 같은 블로킹 키의 신규 등록은 이 노드의 쓰기 잠금으로 직렬화된다(다중 프로세스로 가도 유지된다).
     2. 중복 재확인: 같은 트랜잭션에서 `FIND_CANDIDATES_*`를 다시 실행하고 `similarity.score_candidates`로 판정한다. confirmed가 하나라도 있으면 롤백하고 `duplicate_appeared`(error, `data`에 새 후보), `register_outcome="stale"`. 검토 중에 같은 부품이 먼저 등록된 경우다.
-    3. `MERGE (p:Part {part_no})`, `ON CREATE SET created_at, created_by_review = $review_id`. 이어서 `p.created_by_review`가 현재 `review_id`와 다르면 롤백하고 `part_no_collision`. 롤백 뒤 별도 트랜잭션으로 `void_reservation`을 불러, 다음 승인 때 reserve가 새 번호를 받게 한다(같은 번호로 영원히 충돌하는 교착을 막는다). 순번이 Neo4j에 있으므로 정상 경로에서는 일어나지 않고, `:Sequence`가 지워지거나 다른 DB를 가리킬 때의 안전망이다.
+    3. `MERGE (p:Part {part_no})`, `ON CREATE SET created_at, created_by_review = $review_id`. 이어서 `p.created_by_review`가 현재 `review_id`와 다르면 롤백하고 `part_no_collision`. 롤백 뒤 별도 트랜잭션으로 `void_reservation(review_id, part_no, "part_no_collision")`을 불러, 다음 승인 때 reserve가 새 번호를 받게 한다(같은 번호로 영원히 충돌하는 교착을 막는다). 순번이 Neo4j에 있으므로 정상 경로에서는 일어나지 않고, `:Sequence`가 지워지거나 다른 DB를 가리킬 때의 안전망이다.
     4. 같으면 `INSTANCE_OF`, 값은 `CompiledOntology.project()`로 명세 안의 키만 `SET p += $values`(개념형은 코드), `p.blocking_key` 설정, 개념형마다 같은 `prop`의 `HAS_VALUE`를 지우고 `MATCH (x:Concept {code})`로 다시 연결(개념이 없으면 롤백).
    `link_to`면 `MATCH`로 찾고 기존 값은 바꾸지 않는다(잠금·중복 재확인 없음).
 4. 저장할 협력사 품번(`decision.supplier_part_to_write(state)`, reserve 3과 같은 순수 함수: `supplier`가 있고, 입력값이거나 `confirm_doc_supplier_part_no`로 확인된 문서값)이 있으면 비교 키로 `:SupplierPart`를 MERGE하고, 이미 다른 `:Part`로 `REFERS_TO`가 있으면 롤백하고 `supplier_part_taken`(reserve가 검사했어도 트랜잭션 안에서 다시 확인한다). 아니면 `REFERS_TO {source, review_id}`를 MERGE. 저장할 협력사 품번이 없으면 연결하지 않는다. `:SourceDoc` 연결을 MERGE.
@@ -983,11 +996,11 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 ### 11. 의존성 주입, 오류 처리, 재실행 {#runtime}
 
 - **Runtime context**: `src/registry/context.py`의 `RegistryContext`(dataclass)에 `ontology`, `products`, `ops`, `parsers`, `llm`, `settings`, `review_mode`, `register_mode`를 담아 LangGraph `context_schema`로 넘긴다. 노드는 `resolve_context(runtime)`로 받는데, context가 비어 있으면(`langgraph dev`) 환경 변수로 만든 기본 context를 쓴다. `review_mode`·`register_mode`도 환경 변수(`REVIEW_MODE`, `REGISTER_MODE`, 기본 interrupt·commit)에서 읽으며, Studio용 `.env.studio`는 `REGISTER_MODE=dry_run`과 별도 저장소를 준다(8절). 구현체 조립은 `build_context(settings)` 한 곳이고, `REGISTRY_BACKEND=gold`면 데모 백엔드 구현체(InMemory·GoldLLM·임시 SQLite)를 고른다(9.2절). 설치한 LangGraph가 Runtime context를 지원하지 않으면 `config["configurable"]["ctx"]`로 같은 객체를 넘기고 `resolve_context`만 바꾼다.
-- **재시도 정책**: LLM 노드(`map_class`, `extract`)와 Neo4j·DB를 쓰는 노드에 LangGraph 노드 재시도 정책(최대 3회, 지수 백오프, 일시 오류만)을 건다. 재시도 대상 예외 목록은 `settings.retry`.
-- **호출 상한**: 그래프 실행 한 번(최초 실행 또는 재개 한 번)에서 LLM 호출이 `llm.max_calls_per_invocation`(3: 매핑 1 + 추출 2)을 넘으면 재시도하지 않는 오류로 실패시킨다. 반복 처리 요청이 API 크레딧을 소모하는 것을 막는다.
+- **재시도 정책**: LLM 노드(`map_class`, `extract`)와 Neo4j·DB를 쓰는 노드에 LangGraph 노드 재시도 정책(최대 3회, 지수 백오프, 일시 오류만)을 건다. 횟수·간격은 `settings.retry`, 재시도 대상 예외 목록은 코드(`registry/retry.py`)다(일시 오류의 종류는 라이브러리가 정한다). LLM 쪽은 타임아웃·연결 오류·429·5xx만이고, 스키마 불일치·400류 요청 오류·거부 응답은 재시도하지 않는다. openai SDK 내부 재시도(기본 2회)는 끄고(`max_retries=0`) 재시도를 노드 재시도 정책 한 층으로 모은다(D17). LLM 요청 하나의 타임아웃은 `settings.llm.request_timeout`(D18, 임시 120초. Step 9 뒤 LangSmith 지연 p99로 다시 정한다)이다. 넣지 않으면 SDK가 무제한으로 기다려 타임아웃 오류가 나지 않고 노드 재시도도 돌지 않는다.
+- **호출 상한**: 그래프 실행 한 번(최초 실행 또는 재개 한 번)에서 LLM 호출이 `llm.max_calls_per_invocation`(3: 매핑 1 + 추출 2)을 넘으면 재시도하지 않는 오류로 실패시킨다. 응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다(그 횟수는 재시도 정책이 묶는다, D17). 상한에 닿은 뒤의 호출은 모델까지 보내지 않는다. 반복 처리 요청이 API 크레딧을 소모하는 것을 막는다.
 - **영구 실패**: 재시도를 다 쓰면 예외가 그래프를 멈춘다. CLI(이후 `service.py`)가 잡아 `review_task.status=failed`, `failed_reason`을 기록한다. 체크포인트는 실패 직전 노드까지 남아 있다.
 - **재실행**: `registry retry <review_id>`는 같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 모든 쓰기 노드가 멱등이라 안전하다. review 노드가 재개 값을 받은 뒤 쓰기 도중 죽었다면, LangGraph는 체크포인트에 남은 재개 값으로 노드를 다시 실행하므로 다시 interrupt하지 않는다. 설치한 LangGraph에서 이 동작을 Step 1에서 확인하고 Step 8 테스트로 고정한다.
-- **저장소 간 정합**: Neo4j 커밋(10.7절 6) 뒤 운영 DB 기록(7)이 실패하고 아무도 retry하지 않으면 두 저장소가 어긋난다. `registry reconcile`은 `created_by_review`가 있는 `:Part` 중 `review_task.status`가 registered가 아닌 건을 찾아 목록을 출력하고, `--apply`면 7을 다시 실행한다(멱등). 뼈대는 목록 출력까지가 완료 기준이다.
+- **저장소 간 정합**: Neo4j 커밋(10.7절 6) 뒤 운영 DB 기록(7)이 실패하고 아무도 retry하지 않으면 두 저장소가 어긋난다. `registry reconcile`은 `created_by_review`가 있는 `:Part` 중 `review_task.status`가 registered가 아닌 건을 찾아 목록을 출력하고(운영 DB에 그 검토 건이 아예 없는 품목은 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다. 운영 DB를 새로 만들었거나 다른 DB의 건이다), `--apply`면 7을 다시 실행한다(멱등). 뼈대는 목록 출력까지가 완료 기준이다.
 - **동시성**: 뼈대는 단일 프로세스다. register의 버전 확인은 Community의 read committed에서 잠금이 아니므로, 등록과 sync가 동시에 돌면 틈이 있다. 다중 프로세스로 갈 때 `OntologyVersion` 노드에 쓰기 잠금을 거는 것은 뼈대 이후다.
 
 ### 12. LangSmith 연동
@@ -1137,7 +1150,7 @@ parts-registry/
 
 ## 부록 A · 노드 LLM 프롬프트
 
-LLM을 부르는 곳은 클래스 매핑과 속성 추출 두 곳이고, 재추출은 추출 프롬프트에 붙는 추가 구간이다. 세 프롬프트 모두 '원문에 없으면 null, 변환·병합·점수는 코드가 한다'를 가장 강하게 건다. Step 5에서 아래 블록을 `src/registry/llm/prompts/`에 파일로 옮기고, 상단 `version`을 LangSmith metadata로 남긴다. 변수는 `{이름}` 형식이며 `ChatPromptTemplate`으로 읽는다. 생성 설정은 `settings.llm`(temperature 0, 추론 강도 low)이고, 모델이 지원하지 않는 설정은 `llm/client.py`가 빼고 부른다. 구조화 출력은 OpenAI의 strict JSON Schema 모드(`with_structured_output(..., method="json_schema", strict=True)`)로 받는다. strict 모드는 모든 필드가 필수여야 하므로 아래 스키마에는 기본값을 두지 않고, 없을 수 있는 값은 `X | None`으로 둔다. 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 후보·속성 명세는 고정된 스냅샷에서 만든다. 사양서 블록은 `[{"block_id", "text"}]` JSON 배열로 직렬화(`json.dumps(..., ensure_ascii=False)`)해 `<document>` 태그로 감싼다. JSON 문자열 인코딩은 따옴표를 막지만 `</document>` 같은 글자 그대로의 태그는 막지 못하므로, 직렬화할 때 `<`·`>`·`&`를 `\u003c`·`\u003e`·`\u0026`으로 바꾼다(JSON 표준 이스케이프라 다시 읽으면 원문과 같다). 문서 안에 `</document>`가 있어도 프롬프트의 구획은 하나로 유지된다. 인용 검증은 디코딩한 원문과 비교하고, 모델이 원문 글자(`&` 등)로 인용해도 통과한다(v0.3.4, 레포 구현).
+LLM을 부르는 곳은 클래스 매핑과 속성 추출 두 곳이고, 재추출은 추출 프롬프트에 붙는 추가 구간이다. 세 프롬프트 모두 '원문에 없으면 null, 변환·병합·점수는 코드가 한다'를 가장 강하게 건다. Step 5에서 아래 블록을 `src/registry/llm/prompts/`에 파일로 옮기고, 상단 `version`을 LangSmith metadata로 남긴다. 변수는 `{이름}` 형식이며 `ChatPromptTemplate`으로 읽는다. 생성 설정은 `settings.llm`(추론 강도 low, temperature는 null이라 보내지 않는다. GPT-6.1 Sol은 추론 모델이라 받지 않는다(D19). 다른 모델로 비교 실험할 때만 값을 넣는다)이고, 모델이 지원하지 않는 설정은 `llm/client.py`가 빼고 부른다. 구조화 출력은 OpenAI의 strict JSON Schema 모드(`with_structured_output(..., method="json_schema", strict=True)`)로 받는다. strict 모드는 모든 필드가 필수여야 하므로 아래 스키마에는 기본값을 두지 않고, 없을 수 있는 값은 `X | None`으로 둔다. 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 후보·속성 명세는 고정된 스냅샷에서 만든다. 사양서 블록은 `[{"block_id", "text"}]` JSON 배열로 직렬화(`json.dumps(..., ensure_ascii=False)`)해 `<document>` 태그로 감싼다. JSON 문자열 인코딩은 따옴표를 막지만 `</document>` 같은 글자 그대로의 태그는 막지 못하므로, 직렬화할 때 `<`·`>`·`&`를 `\u003c`·`\u003e`·`\u0026`으로 바꾼다(JSON 표준 이스케이프라 다시 읽으면 원문과 같다). 문서 안에 `</document>`가 있어도 프롬프트의 구획은 하나로 유지된다. 인용 검증은 디코딩한 원문과 비교하고, 모델이 원문 글자(`&` 등)로 인용해도 통과한다(v0.3.4, 레포 구현).
 
 ### A.1 클래스 매핑 · `class_mapping.md`
 
@@ -1372,7 +1385,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 0만 진행해라. 끝나면 CLAUDE.md�
                   link_not_found: error, link_conflict: error, duplicate_unresolved: error,
                   supplier_part_taken: error, part_no_collision: error, duplicate_appeared: error, revalidation_failed: error}
    retry: {max_attempts: 3, initial_interval: 1.0, backoff: 2.0}
-   llm: {temperature: 0, reasoning_effort: low, max_calls_per_invocation: 3}
+   llm: {temperature: null, reasoning_effort: low, max_calls_per_invocation: 3, request_timeout: 120}  # temperature null = 보내지 않음(D19), request_timeout은 임시값(D18)
    upload: {max_bytes: 5000000, max_sheets: 5, max_rows_per_sheet: 500, max_blocks: 300}
    api: {max_queue: 20}
    config.py가 .env와 settings.yaml을 읽어 하나의 불변 객체로 제공한다. 속성 이름이 들어간 설정은 두지 않는다.
@@ -1615,8 +1628,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 2a만 진행해라. 노드는 건드리�
    - registry ontology diff: 추가·변경·삭제될 노드·관계, 영향받는 :Part 수, 필요한 최소 버전 올림 수준(PRD 10.2절) 출력
    - registry ontology sync [--applied-by 이름]: PRD 10.4절 1~6을 트랜잭션 하나로. 실제 올림이 제안 수준보다 낮으면 실패.
      OntologyVersion에 snapshot(JSON), git_commit, git_dirty, compiler_version 기록. 작업 트리가 더러우면 실패하고,
-     --allow-dirty는 APP_ENV=dev에서만 받는다. ddl.py는 고정 문자열만(고유 제약: 10.3절 목록 전부, Sequence·PartReservation·
-     DedupeLock 포함, :Part(blocking_key) 인덱스)
+     --allow-dirty는 APP_ENV=dev에서만 받는다. ddl.py는 고정 문자열만(고유 제약: 10.3절 목록 전부, Sequence·PartReservation(part_no)·
+     DedupeLock 포함, :Part(blocking_key)·:PartReservation(review_id) 인덱스, 예전 제약을 지우는 DROP … IF EXISTS를 맨 앞에)
 7. 테스트
    - (Neo4j 없이) 순환·없는 참조·예약 키(blocking_key, created_by_review 포함)·잘못된 정규식·decimal 블로킹 속성·
      units.csv에 없는 canonical_unit이 컴파일 오류가 된다
@@ -1858,7 +1871,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 6만 진행해라. 끝나면 보고하�
    - spec_04 길이 → 24.89 mm, raw_value "0.98", raw_unit "inch", methods ["llm", "code"]
    - spec_02 threadSize "8mm" → M8 + inferred, format 이슈 없음
    - "표면처리: 없음"(stated_none) → Plain, 표면처리 "-"(stated_none) → Plain, 추출값 "None" 문자열(stated) → null,
-     "Na"처럼 null_token과 부분만 겹치는 값은 그대로
+     "Na2"처럼 null_token과 부분만 겹치는 값은 그대로
    - spec_03: 이슈 = ambiguous:material, unresolved_concept:material, missing_required:strengthGrade. normalized.material은
      value=None, raw_value="STS", candidates=[SUS304, SUS316]. 재추출하지 않고(extract 1회) dedupe로 간다
    - spec_08: 이슈 = unit_assumed:widthAcrossFlats, out_of_range:length, cross_rule:pitch. 길이·피치에는 단위 이슈가 없다
@@ -1927,12 +1940,12 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
 2. nodes/stage_review.py: PRD 7절. event_key 규칙대로 code 이벤트와 extraction_attempts의 시도별 llm 이벤트 기록, status=in_review
 3. nodes/review.py: Step 1의 decision.py를 그대로 쓰고, 재개 후 쓰기(review_action, human 이벤트, reject 상태)만
    action_id·event_key로 멱등하게 추가한다. payload 라벨은 스냅샷에서 채우고, payload·재개 값은 contracts.py 모델로 만들고 검증한다
-4. ProductRepo.reserve_part_no·void_reservation(Neo4j :Sequence·:PartReservation, PRD 10.6절)과
+4. ProductRepo.reserve_part_no·void_reservation(review_id, part_no, reason)(Neo4j :Sequence·:PartReservation, 번호마다 노드 하나, PRD 10.6절)과
    nodes/reserve_part_no.py: PRD 7절 1~4(link_not_found, link_conflict, duplicate_unresolved, 저장할 협력사 품번 판정과
    supplier_part_taken, Neo4j 예약 + 운영 DB 사본)
 5. ProductRepo.register_part + nodes/register.py: PRD 10.7절 등록 순서 1~7. 신규 등록은 :DedupeLock 잠금 → 중복 재확인
    (similarity.score_candidates, confirmed면 stale + duplicate_appeared) → UPSERT_PART(project()로 명세 안 키만) →
-   created_by_review 확인(part_no_collision이면 롤백 후 void_reservation). 트랜잭션 안 협력사 품번 점유 확인
+   created_by_review 확인(part_no_collision이면 롤백 후 void_reservation(…, "part_no_collision")). 트랜잭션 안 협력사 품번 점유 확인
    (decision.supplier_part_to_write가 정한 것만 저장, REFERS_TO {source, review_id}), 재검증은 CompiledOntology.validate,
    dry_run이면 5 뒤 롤백. 결과는 register_outcome으로
 6. 오류 처리: PRD 11절 재시도 정책을 노드에 걸고, CLI가 영구 실패를 mark_failed로 기록. registry retry로 이어 실행.
@@ -1945,8 +1958,9 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
    - (C1 회귀) spec_01을 신규 등록(P-000001)한 뒤 운영 DB 파일만 새로 만들고(체크포인트·Neo4j는 그대로, 표시 번호는 rv-0001부터)
      spec_08을 edit(length 40) 후 신규 등록하면: 새 review_id·doc_id는 이전과 다르고, register 2단계의 재실행 판정에 걸리지 않으며,
      P-000002가 발급되고, P-000001의 값과 :SourceDoc 연결은 그대로다
-   - (C2 회귀) :Sequence의 next를 테스트에서 1로 되돌린 뒤 신규 승인 → part_no_collision으로 롤백, P-000001의 값은 그대로,
-     예약은 void → 같은 건을 다시 approve하면 새 번호로 registered(같은 번호로 다시 충돌하지 않는다)
+   - (C2 회귀) :Sequence의 next를 1로 되돌리고 예약 노드도 지운 뒤(다른 DB를 가리키는 상황) 신규 승인 → part_no_collision으로 롤백,
+     P-000001의 값은 그대로, 그 review_id의 예약은 void(void_reason=part_no_collision) → 같은 건을 다시 approve하면 새 번호로 registered
+     (그 review_id에 void 1개 + active 1개). 예약 노드가 남아 있으면 순번만 되돌려도 예약 단계에서 이미 예약된 번호를 건너뛴다(D20)
    - (등록 순간 중복) spec_03과 같은 부품 문서 둘(A, B)을 edit까지 마친 검토 대기 상태로 둔 뒤 A를 신규 등록하고 B를 신규로 approve →
      B는 stale(duplicate_appeared)로 dedupe → review로 돌아오고 payload에 A의 품번이 confirmed로 보인다 → B를 A의 품번에
      link_to로 approve → registered. 신규 :Part는 하나뿐이다

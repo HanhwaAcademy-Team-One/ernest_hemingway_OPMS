@@ -51,9 +51,41 @@ def test_reservation_is_idempotent_and_void_gives_new_number(repo: InMemoryProdu
     assert first == "P-000001"
     assert repo.reserve_part_no("01REVIEW") == first  # 같은 review_id면 같은 번호
     assert repo.reserve_part_no("01OTHER") == "P-000002"
-    repo.void_reservation("01REVIEW", first)
+    repo.void_reservation("01REVIEW", first, "part_no_collision")
     assert repo.reserve_part_no("01REVIEW") == "P-000003"  # 폐기한 번호는 다시 쓰지 않는다
     assert [r.status for r in repo.reservations["01REVIEW"]] == ["void", "active"]
+
+
+def test_void_records_reason_and_time_and_never_reuses(repo: InMemoryProductRepo) -> None:
+    """D20: 번호마다 예약 하나, 폐기는 voided_at·void_reason을 남기고 번호는 다시 쓰지 않는다."""
+    numbers = []
+    for _ in range(3):
+        part_no = repo.reserve_part_no("01REVIEW")
+        numbers.append(part_no)
+        repo.void_reservation("01REVIEW", part_no, "part_no_collision")
+    assert numbers == ["P-000001", "P-000002", "P-000003"]
+    history = repo.reservations["01REVIEW"]
+    assert [r.part_no for r in history] == numbers and all(r.status == "void" for r in history)
+    assert all(r.void_reason == "part_no_collision" and r.voided_at is not None for r in history)
+    assert all(r.voided_at >= r.created_at for r in history if r.voided_at)
+    assert repo.reserve_part_no("01REVIEW") == "P-000004"
+
+
+def test_sequence_reset_skips_reserved_numbers(repo: InMemoryProductRepo) -> None:
+    """순번이 되돌려져도 이미 예약된 번호(active·void)는 다시 내지 않는다(Neo4j의 part_no 고유와 같은 의미)."""
+    a = repo.reserve_part_no("01A")
+    b = repo.reserve_part_no("01B")
+    repo.void_reservation("01B", b, "part_no_collision")
+    repo.next_sequence = 1
+    assert (a, b) == ("P-000001", "P-000002")
+    assert repo.reserve_part_no("01C") == "P-000003"
+
+
+def test_void_reason_must_be_a_registered_issue_code(repo: InMemoryProductRepo) -> None:
+    part_no = repo.reserve_part_no("01REVIEW")
+    with pytest.raises(ValueError, match="이슈 코드"):
+        repo.void_reservation("01REVIEW", part_no, "because")
+    assert repo.reservations["01REVIEW"][0].status == "active"
 
 
 def test_seed_plan_rows(seed: Path) -> None:

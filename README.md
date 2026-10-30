@@ -35,6 +35,8 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
 | 시드 제품 적재(현재 온톨로지 버전으로 검사, 멱등) | `uv run registry seed load` |
+| 평가(평가 DB 준비 → 데이터셋 → 실험, 아래 평가 절) | `uv run registry eval prepare && uv run python eval/run_eval.py --split smoke` |
+| 예약 노드 이전(D20, 기본 dry run. `--apply`면 스키마를 맞춘 뒤 이전, 다시 돌리면 변화 0) | `uv run registry migrate reservations [--apply]` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
 | 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
@@ -57,11 +59,7 @@ UV_PROJECT_ENVIRONMENT=.venv-studio PYTHONUTF8=1 uv run langgraph dev
 
 PYTHONUTF8는 사용자 환경 변수에 한 번 등록해 두어도 된다.
 
-그래프는 규칙 스냅샷을 Neo4j(`OntologyVersion`)에서 읽으므로, Studio가 쓰는 평가용 Neo4j에도 온톨로지가 있어야 한다. Step 9의 `registry eval prepare`가 생기기 전까지는 평가용 Neo4j에 한 번 sync해 둔다.
-
-```powershell
-$env:NEO4J_URI = "bolt://localhost:7688"; uv run registry ontology sync   # 평가용 Neo4j(비밀번호는 NEO4J_EVAL_PASSWORD)
-```
+그래프는 규칙 스냅샷을 Neo4j(`OntologyVersion`)에서 읽으므로, Studio가 쓰는 평가용 Neo4j에도 온톨로지가 있어야 한다. `uv run registry eval prepare`로 준비한다(아래 평가 절).
 
 ### 단건 실행(Step 1부터)
 
@@ -73,6 +71,23 @@ uv run registry reconcile [--apply]              # Neo4j 등록과 운영 DB 기
 ```
 
 체크포인트는 `data/checkpoints.sqlite`, 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`)이다. 규칙 스냅샷은 운영 Neo4j에서 읽으므로 먼저 `registry ontology sync`가 돼 있어야 한다. 아직 review를 뺀 노드는 스텁이라 결과는 고정값이다.
+
+### 평가(Step 9)
+
+평가는 평가 전용 Neo4j(`neo4j-eval`, `NEO4J_EVAL_URI`)에서 돈다. 운영 Neo4j에는 쓰지 않는다.
+
+```bash
+uv run registry eval prepare                          # 평가 DB를 비우고 sync + seed load((:EvalMarker)가 있거나 빈 DB만)
+uv run python eval/build_dataset.py                   # data/gold → LangSmith 데이터셋 spec-extraction-v0(중복 예제 없음)
+uv run python eval/run_eval.py --split smoke          # 실험 1건(--repetitions 기본 1, 발표용 수치만 3)
+```
+
+`run_eval`은 시작할 때 평가 DB의 온톨로지 해시와 시드 지문이 원본과 같은지 보고, 다르면 `registry eval prepare`부터 하라고 끝낸다. target은 `review_mode=auto`, `register_mode=dry_run`이고 호출마다 새 임시 운영 DB를 쓴다. 실험 전후 운영·평가 Neo4j의 `:Part` 수가 다르면 실패로 끝난다. 실행 전에 LLM 호출 최대 수(예제 수 × 반복 × 3)를 출력한다.
+
+**비교 절차**
+
+- 프롬프트: `src/registry/llm/prompts/*.md` 본문 수정 + front matter의 `version` 올리기 → `uv run registry prompts lock`(versions.lock 갱신) → `uv run pytest -q tests/gold` → `uv run python eval/run_eval.py` → LangSmith에서 두 실험 비교(실험 이름에 프롬프트 version이 들어간다)
+- 규칙: `ontology/` 수정 → `uv run registry ontology diff`(제안 올림 수준 확인) → `ontology.yaml`의 `version` 올리기 → `uv run pytest -q tests/gold`(gold가 깨지면 규칙 변경의 영향) → 커밋 → `uv run registry ontology sync` → `uv run registry eval prepare` → `uv run python eval/run_eval.py` → 비교(실험 metadata의 `ontology_version`)
 
 ### 온톨로지 원본 고치기
 
