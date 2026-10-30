@@ -31,6 +31,8 @@ contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(c
 app.add_typer(contracts_app, name="contracts")
 ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontology/) → 컴파일 → Neo4j")
 app.add_typer(ontology_app, name="ontology")
+seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
+app.add_typer(seed_app, name="seed")
 
 
 @app.callback()
@@ -191,6 +193,30 @@ def ontology_sync(
     typer.echo("\n".join(report.lines()))
     if not report.unchanged:
         typer.echo(f"반영: {compiled.version} ({compiled.hash}, git {git.commit or '-'}{' dirty' if git.dirty else ''})")
+
+
+@seed_app.command("load")
+def seed_load(
+    seed_dir: Annotated[Path, typer.Option(help="시드 디렉터리")] = PROJECT_ROOT / "data" / "seed",
+) -> None:
+    """시드 제품을 Neo4j 현재 온톨로지 버전으로 검사한 뒤 MERGE한다(멱등, PRD 10.4절 7번)."""
+    from registry.ontology import loader
+    from registry.ontology.source import Neo4jOntologySource, OntologyVersionNotFound
+    from registry.stores.seed import SeedError
+
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        source = Neo4jOntologySource(client)
+        try:
+            snapshot = source.load(source.current_version())
+            plan = loader.seed_load(client, snapshot, seed_dir)
+        except (OntologyVersionNotFound, SeedError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+    for warning in plan.warnings:
+        typer.echo(f"경고: {warning}", err=True)
+    links = sum(len(p.supplier_parts) for p in plan.parts)
+    typer.echo(f"시드 적재: 품목 {len(plan.parts)}건, 협력사 {len(plan.suppliers)}곳, 협력사 품번 {links}건 "
+               f"(온톨로지 {snapshot.version})")
 
 
 @contracts_app.command("export")

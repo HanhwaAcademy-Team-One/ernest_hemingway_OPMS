@@ -1,7 +1,4 @@
-"""registry ontology sync·diff(PRD 10.4절). 원본 → 컴파일 → Neo4j 한 방향. Neo4j의 온톨로지를 직접 고치지 않는다.
-
-seed load는 Step 2b에서 이 모듈에 더한다.
-"""
+"""registry ontology sync·diff와 seed load(PRD 10.4절). 원본 → 컴파일 → Neo4j 한 방향. Neo4j의 온톨로지를 직접 고치지 않는다."""
 
 from __future__ import annotations
 
@@ -19,7 +16,9 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
 )
+from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE, SeedError, SeedPlan, plan_seed
 
 
 class SyncRefused(RuntimeError):
@@ -213,3 +212,35 @@ def sync(client: Neo4jClient, compiled: CompiledOntology, *, git: GitState, appl
         raise SyncRefused("작업 트리에 커밋하지 않은 온톨로지·컴파일러 변경이 있다. 커밋한 뒤 sync한다(git으로 재현할 수 있게)")
     client.schema(ddl.ALL)
     return client.write(_apply, compiled=compiled, git=git, applied_by=applied_by)
+
+
+# ---------------------------------------------------------------- seed load(10.4절 7번)
+
+
+def _write_seed(tx: ManagedTransaction, plan: SeedPlan) -> int:
+    tx.run(product_queries.ENSURE_PART_SEQUENCE).consume()
+    tx.run(product_queries.UPSERT_SUPPLIERS,
+           rows=[{"code": c, "name": n} for c, n in sorted(plan.suppliers.items())]).consume()
+    for row in plan.parts:
+        record = tx.run(product_queries.UPSERT_PART, part_no=row.part_no, class_code=row.class_code, values=row.values,
+                        blocking_key=row.blocking_key, review_id=SEED_REVIEW_ID).single()
+        if record is None:
+            raise SeedError([f"{row.part_no}: Neo4j에 클래스 {row.class_code}가 없다(ontology sync 먼저)"])
+        linked = tx.run(product_queries.RELINK_CONCEPT_VALUES, part_no=row.part_no, concepts=row.concepts,
+                        concept_props=row.concept_props).single()["linked"]
+        if linked != len(row.concepts):
+            raise SeedError([f"{row.part_no}: Neo4j에 없는 개념을 가리킨다({row.concepts})"])
+        for sp in row.supplier_parts:
+            taken = tx.run(product_queries.LINK_SUPPLIER_PART, part_no=row.part_no, source=SEED_SOURCE,
+                           review_id=SEED_REVIEW_ID, **sp).single()["taken"]
+            if taken:
+                raise SeedError([f"{row.part_no}: 협력사 품번 {sp['supplier_part_no']}이(가) 이미 {taken}에 연결돼 있다"])
+    return len(plan.parts)
+
+
+def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path) -> SeedPlan:
+    """시드를 현재 스냅샷으로 검사한 뒤 트랜잭션 하나로 MERGE한다(멱등). 오류가 있으면 아무것도 쓰지 않는다."""
+    plan = plan_seed(snapshot, seed_dir)
+    client.schema(ddl.ALL)
+    client.write(_write_seed, plan=plan)
+    return plan

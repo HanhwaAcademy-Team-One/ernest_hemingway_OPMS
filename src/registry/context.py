@@ -9,8 +9,7 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from registry.config import RegisterMode, ReviewMode, Settings, get_settings
-from registry.ontology.source import OntologySource
-from registry.ontology.stub import StubOntologySource
+from registry.ontology.source import Neo4jOntologySource, OntologySource
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 
@@ -18,7 +17,7 @@ from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 @dataclass(frozen=True, kw_only=True)
 class RegistryContext:
     # 아직 구현되지 않은 의존성은 None이다. 각 Step에서 Protocol 타입과 구현체를 채운다
-    ontology: OntologySource | None = None  # Step 1은 StubOntologySource, Step 2b에서 Neo4j·File 구현으로
+    ontology: OntologySource | None = None  # 운영은 Neo4jOntologySource, 테스트는 가짜 구현
     products: Any = None  # ProductRepo (Step 2b·7)
     ops: OpsRepo | None = None
     parsers: Any = None  # DocParser 레지스트리 (Step 4)
@@ -33,13 +32,14 @@ class RegistryContext:
 
 
 def build_context(settings: Settings) -> RegistryContext:
+    neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
     return RegistryContext(
-        ontology=StubOntologySource(),
+        ontology=Neo4jOntologySource(neo4j),
         ops=SqlOpsRepo(settings.DATABASE_URL),
         settings=settings,
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,
-        neo4j=Neo4jClient.from_conn(settings.neo4j_conn("main")),
+        neo4j=neo4j,
     )
 
 

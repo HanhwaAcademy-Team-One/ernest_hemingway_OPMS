@@ -1,4 +1,4 @@
-"""컴파일된 온톨로지 스냅샷(PRD 10.2절). 불변이고 JSON으로 왕복한다. 읽기 API는 Step 2b에서 더한다.
+"""컴파일된 온톨로지 스냅샷(PRD 10.2절)과 읽기 API(10.5절). 불변이고 JSON으로 왕복한다.
 
 해시는 파일 바이트가 아니라 내용(version·hash·warnings 제외)을 키 정렬한 정규 JSON의 SHA-256이다.
 순서가 뜻이 없는 목록(표기, 규칙 id 등)은 컴파일러가 정렬해 두므로 CSV 행 순서나 주석은 해시에 영향이 없다.
@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from registry.ontology.terms import normalize_term, term_in_text
+
 Level = Literal["error", "warning"]
+MIN_TERM_LENGTH = 2  # property_seen이 무시하는 짧은 표기의 기준(PRD 10.5절 '정규화 후 2자 미만')
 
 
 class _Frozen(BaseModel):
@@ -119,6 +124,169 @@ class CompiledOntology(_Frozen):
     @classmethod
     def from_json(cls, text: str) -> CompiledOntology:
         return cls.model_validate_json(text)
+
+    # ------------------------------------------------------------ 읽기 API(PRD 10.5절). 전부 순수 함수
+
+    def _label(self, code: str) -> str:
+        cls = self.classes.get(code)
+        return (cls.label.get("ko") or code) if cls else code
+
+    def leaf_classes(self) -> list[dict[str, Any]]:
+        return [{"class_code": code, "label": self._label(code), "terms": list(c.terms), "path": list(c.path),
+                 "definition": c.definition, "distinguishing": list(c.distinguishing)}
+                for code, c in self.classes.items() if c.leaf]
+
+    def class_info(self, code: str) -> dict[str, Any] | None:
+        cls = self.classes.get(code)
+        if cls is None:
+            return None
+        return {"class_code": code, "label": self._label(code), "label_en": cls.label.get("en"), "path": list(cls.path),
+                "path_labels": [self._label(c) for c in cls.path], "leaf": cls.leaf, "family_root": cls.family_root,
+                "definition": cls.definition, "distinguishing": list(cls.distinguishing)}
+
+    def is_leaf(self, code: str) -> bool:
+        cls = self.classes.get(code)
+        return cls is not None and cls.leaf
+
+    def family_root(self, code: str) -> str | None:
+        cls = self.classes.get(code)
+        return cls.family_root if cls else None
+
+    def descendants(self, code: str) -> list[str]:
+        """자신을 포함한 하위 클래스 코드(자신 먼저, 나머지는 코드순)."""
+        if code not in self.classes:
+            return []
+        below = sorted(c for c, cls in self.classes.items() if c != code and code in cls.path)
+        return [code, *below]
+
+    def key_properties(self, class_code: str) -> list[dict[str, Any]]:
+        cls = self.classes.get(class_code)
+        return [{"prop_key": kp.prop, "blocking": kp.blocking, "weight": kp.weight, "tolerance": kp.tolerance,
+                 "tolerance_type": kp.tolerance_type} for kp in (cls.key_properties if cls else [])]
+
+    def blocking_key(self, class_code: str, values: dict[str, Any]) -> str | None:
+        """"<family_root>|<prop>=<value>|…"(속성 이름순). 블로킹 값이 하나라도 없으면 None."""
+        root = self.family_root(class_code)
+        blocking = sorted(kp["prop_key"] for kp in self.key_properties(class_code) if kp["blocking"])
+        if root is None or not blocking or any(values.get(p) is None for p in blocking):
+            return None
+        return "|".join([root, *(f"{p}={values[p]}" for p in blocking)])
+
+    def sibling_markers(self, class_code: str) -> list[str]:
+        cls = self.classes.get(class_code)
+        return list(cls.sibling_markers) if cls else []
+
+    def allowed(self, prop_key: str) -> list[dict[str, str]]:
+        """개념형 속성의 선택 가능한 개념 [{code, label}](코드순). 그 외 빈 목록."""
+        spec = self.properties.get(prop_key)
+        if spec is None or spec.scheme is None:
+            return []
+        return [{"code": code, "label": c.pref_label} for code, c in self.concepts.items()
+                if c.scheme == spec.scheme and c.selectable]
+
+    def property_specs(self, class_code: str) -> list[dict[str, Any]]:
+        """유효 속성 명세. 핵심 속성을 key_properties 순서로 먼저, 나머지는 키 순서."""
+        cls = self.classes.get(class_code)
+        if cls is None:
+            return []
+        keys = [kp.prop for kp in cls.key_properties if kp.prop in cls.properties]
+        keys += [k for k in cls.properties if k not in keys]
+        out = []
+        for key in keys:
+            eff, spec = cls.properties[key], self.properties[key]
+            out.append({"prop_key": key, "label": spec.label.get("ko") or key, "required": eff.required,
+                        "datatype": spec.datatype, "canonical_unit": spec.canonical_unit, "assume_unit": spec.assume_unit,
+                        "scheme": spec.scheme, "allowed": self.allowed(key), "terms": list(spec.terms),
+                        "pattern": spec.pattern, "min": eff.min, "max": eff.max})
+        return out
+
+    def project(self, class_code: str, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """(kept, dropped). 현재 명세에 있는 키만 남긴다(:Part에 쓰는 값의 경계)."""
+        known = self.classes[class_code].properties if class_code in self.classes else {}
+        kept = {k: v for k, v in values.items() if k in known}
+        return kept, {k: v for k, v in values.items() if k not in known}
+
+    def part_label(self, class_code: str, values: dict[str, Any]) -> str:
+        """클래스 라벨 + 핵심 속성값(key_properties 순서). 개념은 라벨, 숫자는 값 + 기준 단위. 값이 없으면 건너뛴다."""
+        words = [self._label(class_code)]
+        for kp in self.key_properties(class_code):
+            value = values.get(kp["prop_key"])
+            if value is None:
+                continue
+            spec = self.properties[kp["prop_key"]]
+            if spec.datatype == "concept":
+                concept = self.concepts.get(str(value))
+                words.append(concept.pref_label if concept else str(value))
+            elif spec.datatype == "decimal" and isinstance(value, int | float):
+                words.append(f"{value:g}{spec.canonical_unit or ''}")
+            else:
+                words.append(str(value))
+        return " ".join(words)
+
+    def convert_unit(self, value: float, unit: str, canonical_unit: str) -> float | None:
+        """units.csv로 기준 단위 값으로 바꾼다. 표에 없거나 기준 단위가 다르면 None."""
+        row = self.units.get(normalize_term(unit))
+        if row is None or row.canonical_unit != canonical_unit:
+            return None
+        return float(Decimal(str(value)) * Decimal(str(row.factor)))
+
+    def _selectable_under(self, code: str) -> list[str]:
+        """선택 가능한 개념이면 자신, 아니면 그 아래의 선택 가능한 개념들."""
+        concept = self.concepts[code]
+        if concept.selectable:
+            return [code]
+        return sorted({c for child, x in self.concepts.items() if x.broader == code for c in self._selectable_under(child)})
+
+    def resolve_term(self, prop_key: str, text: str) -> dict[str, Any]:
+        """{code, candidates, ambiguous}. 선택 가능한 개념 하나면 그 코드, 선택 불가 개념이거나 둘 이상이면 모호, 없으면 None."""
+        unresolved: dict[str, Any] = {"code": None, "candidates": [], "ambiguous": False}
+        spec = self.properties.get(prop_key)
+        entry = self.terms.get(normalize_term(text))
+        if spec is None or spec.scheme is None or entry is None:
+            return unresolved
+        hits = [t.code for t in entry.targets if t.type == "concept" and self.concepts[t.code].scheme == spec.scheme]
+        candidates = sorted({c for code in hits for c in self._selectable_under(code)})
+        if len(hits) == 1 and candidates == hits:
+            return {"code": hits[0], "candidates": [], "ambiguous": False}
+        if not candidates:
+            return unresolved
+        return {"code": None, "candidates": candidates, "ambiguous": True}
+
+    def none_concept(self, prop_key: str) -> str | None:
+        spec = self.properties.get(prop_key)
+        if spec is None or spec.scheme is None:
+            return None
+        return next((code for code, c in self.concepts.items() if c.scheme == spec.scheme and c.is_none), None)
+
+    def apply_value_patterns(self, prop_key: str, text: str) -> dict[str, Any] | None:
+        """value_patterns를 위에서부터 시도한다(대소문자 무시). 정규식 역추적을 막으려고 먼저 max_value_length로 자른다."""
+        from registry.config import get_settings
+
+        spec = self.properties.get(prop_key)
+        if spec is None:
+            return None
+        sample = text.strip()[: get_settings().normalize.max_value_length]
+        for vp in spec.value_patterns:
+            match = re.match(vp["match"], sample, flags=re.IGNORECASE)
+            if match:
+                value = re.sub(r"\{(\d+)\}", lambda m: match.group(int(m.group(1))) or "", vp["to"])
+                return {"value": value, "inferred": bool(vp.get("inferred"))}
+        return None
+
+    def property_seen(self, prop_key: str, blocks: list[Any]) -> bool:
+        """그 속성의 라벨·표기가 블록 텍스트에 있는가. 정규화 후 MIN_TERM_LENGTH자 미만 표기는 오탐이 많아 무시한다."""
+        spec = self.properties.get(prop_key)
+        if spec is None:
+            return False
+        terms = [t for t in spec.terms if len(t) >= MIN_TERM_LENGTH]
+        texts = [b["text"] if isinstance(b, dict) else str(b) for b in blocks]
+        return any(term_in_text(term, text) for term in terms for text in texts)
+
+    def validate(self, class_code: str, props: dict[str, Any]) -> list[Any]:
+        """PRD 10.5절 검사표. 반환은 stage=validate 이슈 목록."""
+        from registry.ontology.validation import validate
+
+        return validate(self, class_code, props)
 
 
 def content_hash(content: dict[str, Any]) -> str:

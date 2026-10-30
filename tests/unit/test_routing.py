@@ -9,9 +9,9 @@ from langgraph.graph import END
 
 from registry import routing
 from registry.issues import make_issue
-from registry.ontology.stub import StubSnapshot
+from tests.ontology_util import BASE
 
-SPECS = StubSnapshot().property_specs("HexBolt")
+SPECS = BASE.property_specs("HexBolt")
 EXTRACTED = {"class_code": "HexBolt", "property_specs": SPECS}
 
 

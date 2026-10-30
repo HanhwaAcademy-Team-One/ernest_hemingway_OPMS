@@ -144,3 +144,7 @@ MERGE (v:OntologyVersion {version: $version})
 SET v.hash = $hash, v.snapshot = $snapshot, v.git_commit = $git_commit, v.git_dirty = $git_dirty,
     v.compiler_version = $compiler_version, v.applied_at = datetime(), v.applied_by = $applied_by, v.current = true
 """
+
+# ---- OntologySource(Neo4jOntologySource)
+CURRENT_VERSION_ONLY = "MATCH (v:OntologyVersion {current: true}) RETURN v.version AS version"
+VERSION_SNAPSHOT = "MATCH (v:OntologyVersion {version: $version}) RETURN v.snapshot AS snapshot"

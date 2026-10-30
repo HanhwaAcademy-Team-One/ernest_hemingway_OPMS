@@ -8,7 +8,6 @@ import yaml
 
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
-from registry.ontology.stub import StubOntologySource
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 
@@ -35,8 +34,10 @@ def settings() -> Settings:
 
 @pytest.fixture
 def ctx(settings: Settings) -> RegistryContext:
-    """LLM·Neo4j 없는 context: 스텁 온톨로지(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB."""
-    return RegistryContext(settings=settings, ontology=StubOntologySource(), ops=SqlOpsRepo("sqlite://"))
+    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB."""
+    from tests.ontology_util import FakeOntologySource
+
+    return RegistryContext(settings=settings, ontology=FakeOntologySource(), ops=SqlOpsRepo("sqlite://"))
 
 
 def compose_neo4j_image() -> str:

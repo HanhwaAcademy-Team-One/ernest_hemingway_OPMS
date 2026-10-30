@@ -10,12 +10,12 @@ from registry import decision as d
 from registry import lifecycle
 from registry.issues import make_issue
 from registry.nodes.extract import stub_value
-from registry.ontology.stub import STUB_CLASSES, STUB_VERSION, StubOntologySource, StubSnapshot
 from registry.state import merge_issues
+from tests.ontology_util import BASE, FakeOntologySource, with_property, without_class
 from tests.scenarios import PART_VALUES, dup
 
-NEW_VERSION = "0.0.1-stub"
-SNAPSHOT = StubSnapshot()
+NEW_VERSION = "0.4.0"
+SNAPSHOT = BASE
 SPECS = SNAPSHOT.property_specs("HexBolt")
 
 
@@ -30,7 +30,7 @@ def _apply(state: dict[str, Any], delta: dict[str, Any]) -> dict[str, Any]:
 def state() -> dict[str, Any]:
     extracted = {s["prop_key"]: stub_value(s) for s in SPECS}
     return {
-        "review_id": "01JREVIEW", "doc_id": "01JDOC", "ontology_version": STUB_VERSION, "class_code": "HexBolt",
+        "review_id": "01JREVIEW", "doc_id": "01JDOC", "ontology_version": BASE.version, "class_code": "HexBolt",
         "class_confidence": 0.9, "property_specs": SPECS, "extracted": extracted, "normalized": extracted,
         "overrides": {}, "review_round": 0, "retry_count": 1, "retry_targets": [], "blocks": [],
         "extraction_attempts": [{"retry_count": 0, "props": extracted, "trace_id": None}],
@@ -43,11 +43,11 @@ def state() -> dict[str, Any]:
 
 
 @pytest.fixture
-def source() -> StubOntologySource:
-    return StubOntologySource()
+def source() -> FakeOntologySource:
+    return FakeOntologySource()
 
 
-def _decide(state: dict[str, Any], decision: dict[str, Any], source: StubOntologySource) -> dict[str, Any]:
+def _decide(state: dict[str, Any], decision: dict[str, Any], source: FakeOntologySource) -> dict[str, Any]:
     return d.apply_decision(state, decision, source.current_version(), source.load)
 
 
@@ -61,7 +61,7 @@ def _decide(state: dict[str, Any], decision: dict[str, Any], source: StubOntolog
     {"action": "approve", "reviewer": "kim", "review_round": 9},  # 계약 위반이어도 비운다
     {"action": "auto_hold", "reviewer": "auto"},
 ])
-def test_every_resume_clears_reserve_and_register(state: dict[str, Any], source: StubOntologySource,
+def test_every_resume_clears_reserve_and_register(state: dict[str, Any], source: FakeOntologySource,
                                                   decision: dict[str, Any]) -> None:
     delta = _decide(state, decision, source)
     assert delta["issues_by_stage"]["reserve"] == []
@@ -70,20 +70,19 @@ def test_every_resume_clears_reserve_and_register(state: dict[str, Any], source:
 
 # ---------------------------------------------------------------- ⑤ 재고정
 
-def test_approve_same_version_is_not_repinned(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_approve_same_version_is_not_repinned(state: dict[str, Any], source: FakeOntologySource) -> None:
     delta = _decide(state, {"action": "approve", "reviewer": "kim"}, source)
     assert delta["repinned"] is False
     assert "ontology_version" not in delta
 
 
-def test_approve_new_version_repins_then_next_resume_resets(state: dict[str, Any], source: StubOntologySource) -> None:
-    new_specs = {**SNAPSHOT.specs, "HexBolt": [*SPECS, {**SPECS[0], "prop_key": "strengthGrade", "label": "강도"}]}
-    source.versions[NEW_VERSION] = StubSnapshot(version=NEW_VERSION, specs=new_specs)
+def test_approve_new_version_repins_then_next_resume_resets(state: dict[str, Any], source: FakeOntologySource) -> None:
+    source.versions[NEW_VERSION] = with_property(BASE, NEW_VERSION, "HexBolt", "flangeDiameter")
     source.current = NEW_VERSION
     delta = _decide(state, {"action": "approve", "reviewer": "kim"}, source)
     assert delta["repinned"] is True
     assert delta["ontology_version"] == NEW_VERSION
-    assert [s["prop_key"] for s in delta["property_specs"]][-1] == "strengthGrade"
+    assert "flangeDiameter" in [s["prop_key"] for s in delta["property_specs"]]  # 새 스냅샷으로 다시 계산
     assert [i["code"] for i in delta["issues_by_stage"]["review"]] == ["ontology_changed"]
 
     after = _apply(state, {**delta, "review_round": 1})
@@ -92,9 +91,8 @@ def test_approve_new_version_repins_then_next_resume_resets(state: dict[str, Any
     assert again["issues_by_stage"]["review"] == []
 
 
-def test_class_removed_in_new_version(state: dict[str, Any], source: StubOntologySource) -> None:
-    classes = {k: v for k, v in STUB_CLASSES.items() if k != "HexBolt"}
-    source.versions[NEW_VERSION] = StubSnapshot(version=NEW_VERSION, classes=classes)
+def test_class_removed_in_new_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    source.versions[NEW_VERSION] = without_class(BASE, NEW_VERSION, "HexBolt")
     source.current = NEW_VERSION
     delta = _decide(state, {"action": "approve", "reviewer": "kim"}, source)
     assert delta["repinned"] is False
@@ -106,7 +104,7 @@ def test_class_removed_in_new_version(state: dict[str, Any], source: StubOntolog
     payload = d.build_payload(after, source.load(NEW_VERSION), review_no="rv-0001", doc_no="doc-0001")
     assert payload.class_info.code == "HexBolt"
     assert payload.class_info.label == "HexBolt"  # 스냅샷에 없는 클래스는 코드로 대신한다
-    assert [p.prop_key for p in payload.properties] == ["threadSize", "length", "material", "surfaceTreatment"]
+    assert [p.prop_key for p in payload.properties] == [s["prop_key"] for s in SPECS]
     assert "class_removed:-" in payload.approve_blockers
 
 
@@ -118,7 +116,7 @@ def test_class_removed_in_new_version(state: dict[str, Any], source: StubOntolog
     {"action": "set_class", "reviewer": "kim", "class_code": "Bolt"},  # 리프가 아님
     {"action": "approve"},  # reviewer 없음(계약 형식)
 ])
-def test_invalid_decision_changes_nothing_else(state: dict[str, Any], source: StubOntologySource,
+def test_invalid_decision_changes_nothing_else(state: dict[str, Any], source: FakeOntologySource,
                                                decision: dict[str, Any]) -> None:
     delta = _decide(state, decision, source)
     assert set(delta) == {"issues_by_stage", "repinned", "decision"}
@@ -126,7 +124,7 @@ def test_invalid_decision_changes_nothing_else(state: dict[str, Any], source: St
     assert set(delta["issues_by_stage"]) == {"review", "reserve", "register"}
 
 
-def test_action_not_in_allowed_actions_is_invalid(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_action_not_in_allowed_actions_is_invalid(state: dict[str, Any], source: FakeOntologySource) -> None:
     before_extract = {**state, "property_specs": []}
     delta = _decide(before_extract, {"action": "approve", "reviewer": "kim"}, source)
     issue = delta["issues_by_stage"]["review"][0]
@@ -143,20 +141,20 @@ def test_action_not_in_allowed_actions_is_invalid(state: dict[str, Any], source:
     ({"action": "approve", "review_round": 3},
      "지난 검토 화면(라운드 3)에서 내린 결정이라 반영하지 않았습니다. 최신 화면(라운드 1)을 보고 다시 결정해 주세요"),
 ])
-def test_invalid_decision_messages_are_for_reviewers(state: dict[str, Any], source: StubOntologySource,
+def test_invalid_decision_messages_are_for_reviewers(state: dict[str, Any], source: FakeOntologySource,
                                                     decision: dict[str, Any], message: str) -> None:
     delta = _decide(state, {"reviewer": "kim", **decision}, source)
     assert delta["issues_by_stage"]["review"][0]["message"] == message
 
 
-def test_current_round_is_accepted(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_current_round_is_accepted(state: dict[str, Any], source: FakeOntologySource) -> None:
     delta = _decide(state, {"action": "approve", "reviewer": "kim", "review_round": 1}, source)
     assert delta["issues_by_stage"]["review"] == []
 
 
 # ---------------------------------------------------------------- ③ edit, ④ set_class, reject
 
-def test_edits_merge_by_key_over_two_rounds(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_edits_merge_by_key_over_two_rounds(state: dict[str, Any], source: FakeOntologySource) -> None:
     first = _decide(state, {"action": "edit", "reviewer": "kim", "edits": {"length": "30", "material": "SUS316"}},
                     source)
     state = _apply(state, {**first, "review_round": 1})
@@ -170,14 +168,14 @@ def test_edits_merge_by_key_over_two_rounds(state: dict[str, Any], source: StubO
     assert overrides["length"]["evidence"]["confidence"] == 1.0
 
 
-def test_edit_keeps_evidence_location_of_extracted_value(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_edit_keeps_evidence_location_of_extracted_value(state: dict[str, Any], source: FakeOntologySource) -> None:
     state["extracted"]["length"]["evidence"] |= {"raw_text": "M8-30", "block_id": "b2"}
     delta = _decide(state, {"action": "edit", "reviewer": "kim", "edits": {"length": "30"}}, source)
     assert delta["overrides"]["length"]["evidence"]["raw_text"] == "M8-30"
     assert delta["overrides"]["length"]["evidence"]["block_id"] == "b2"
 
 
-def test_set_class_clears_per_invalidation_table(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_set_class_clears_per_invalidation_table(state: dict[str, Any], source: FakeOntologySource) -> None:
     state["overrides"] = {"length": {}}
     delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
     for stage in lifecycle.INVALIDATION["set_class"]:
@@ -187,12 +185,12 @@ def test_set_class_clears_per_invalidation_table(state: dict[str, Any], source: 
     assert delta["property_specs"] == [] and delta["retry_count"] == 0 and delta["retry_targets"] == []
 
 
-def test_reject_sets_status(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_reject_sets_status(state: dict[str, Any], source: FakeOntologySource) -> None:
     delta = _decide(state, {"action": "reject", "reviewer": "kim", "reject_reason": "NOT_PART"}, source)
     assert delta["status"] == "rejected"
 
 
-def test_auto_hold_skips_contract_check(state: dict[str, Any], source: StubOntologySource) -> None:
+def test_auto_hold_skips_contract_check(state: dict[str, Any], source: FakeOntologySource) -> None:
     before_extract = {**state, "property_specs": []}  # allowed_actions에 auto_hold가 없어도
     delta = _decide(before_extract, {"action": "auto_hold", "reviewer": "auto"}, source)
     assert delta["status"] == "needs_review"
@@ -262,7 +260,7 @@ def test_payload_shows_returned_issues_but_does_not_block(state: dict[str, Any])
     assert payload.approve_blockers == []
     assert payload.allowed_actions == ["approve", "edit", "set_class", "reject"]
     assert payload.review_round == 1
-    assert payload.class_info.path_labels == ["기계부품", "체결부품", "볼트", "육각볼트"]
+    assert payload.class_info.path_labels == ["기계 부품", "체결 부품", "볼트", "육각볼트"]
 
 
 def test_payload_property_status_and_source(state: dict[str, Any]) -> None:
@@ -271,7 +269,7 @@ def test_payload_property_status_and_source(state: dict[str, Any]) -> None:
     props = {p.prop_key: p for p in payload.properties}
     assert props["length"].status == "error"
     assert props["material"].source == "override"
-    assert props["material"].allowed[0].code == "SUS304"
+    assert [a.code for a in props["material"].allowed] == ["SCM435", "SUS304", "SUS316"]  # 선택 불가 Stainless 제외
 
 
 def _pv(key: str, value: Any, raw: Any = None, candidates: list[str] | None = None) -> dict[str, Any]:

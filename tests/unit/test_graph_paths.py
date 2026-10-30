@@ -15,9 +15,9 @@ from registry.graph import build_graph
 from registry.ids import new_ulid
 from registry.nodes import NODE_WRITES
 from registry.nodes.review import review
-from registry.ontology.stub import StubOntologySource
 from registry.state import PipelineState
 from tests import scenarios as sc
+from tests.ontology_util import BASE, FakeOntologySource
 
 FIRST_PASS = ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review"]
 TO_REVIEW = ["normalize", "validate", "dedupe", "stage_review"]
@@ -196,15 +196,15 @@ def test_i_recover_from_register_rollback(ctx: RegistryContext) -> None:
 
 
 def test_j_ontology_changed_repins_once(ctx: RegistryContext) -> None:
-    source = StubOntologySource()
+    source = FakeOntologySource()
     run = Runner(dataclasses.replace(ctx, ontology=source),
-                 reserve_part_no=sc.reserve_bumping_version(source, "0.0.1-stub"), register=sc.register_checks_version)
+                 reserve_part_no=sc.reserve_bumping_version(source, "0.4.0"), register=sc.register_checks_version)
     run.start()
     assert run.resume("approve") == ["review", *REGISTER]
-    assert "ontology_changed" in run.issue_codes() and run.payload["ontology_version"] == "0.0.0-stub"
+    assert "ontology_changed" in run.issue_codes() and run.payload["ontology_version"] == BASE.version
 
     assert run.resume("approve") == ["review", *TO_REVIEW]  # 재고정 → 정규화부터 다시
-    assert run.payload["ontology_version"] == "0.0.1-stub"
+    assert run.payload["ontology_version"] == "0.4.0"
     assert run.state["repinned"] is True
 
     assert run.resume("approve") == ["review", *REGISTER]  # 두 번째 approve는 normalize로 가지 않는다

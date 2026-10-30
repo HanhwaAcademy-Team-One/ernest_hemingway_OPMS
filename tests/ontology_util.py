@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -40,3 +41,36 @@ def set_version(src: Path, version: str) -> None:
 
 def compile_dir(src: Path) -> CompiledOntology:
     return compile_ontology(src, issue_levels=TEST_ISSUE_LEVELS)
+
+
+BASE = compile_dir(FIXTURE_DIR)  # 테스트 기준 스냅샷(tests/fixtures/ontology, 실제 원본과 같다)
+
+
+@dataclass
+class FakeOntologySource:
+    """테스트용 OntologySource. current를 바꿔 '검토 중 규칙 버전 변경'을, versions로 버전별 스냅샷을 준다."""
+
+    current: str = BASE.version
+    versions: dict[str, CompiledOntology] = field(default_factory=dict)
+
+    def current_version(self) -> str:
+        return self.current
+
+    def load(self, version: str) -> CompiledOntology:
+        return self.versions.get(version) or BASE.model_copy(update={"version": version})
+
+
+def without_class(snapshot: CompiledOntology, version: str, code: str) -> CompiledOntology:
+    """그 클래스가 없어진 새 버전(class_removed 시나리오)."""
+    classes = {k: v for k, v in snapshot.classes.items() if k != code}
+    return snapshot.model_copy(update={"version": version, "classes": classes})
+
+
+def with_property(snapshot: CompiledOntology, version: str, class_code: str, prop: str,
+                  required: bool = False) -> CompiledOntology:
+    """그 클래스에 속성 하나가 더해진 새 버전(재고정 후 property_specs 재계산 시나리오)."""
+    cls = snapshot.classes[class_code]
+    sample = next(iter(cls.properties.values()))
+    props = {**cls.properties, prop: sample.model_copy(update={"required": required, "min": None, "max": None})}
+    classes = {**snapshot.classes, class_code: cls.model_copy(update={"properties": props})}
+    return snapshot.model_copy(update={"version": version, "classes": classes})

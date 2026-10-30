@@ -13,8 +13,8 @@ from registry.issues import feedback_message, make_issue
 from registry.nodes.map_class import map_class
 from registry.nodes.register import register
 from registry.nodes.reserve_part_no import reserve_part_no
-from registry.ontology.stub import StubOntologySource
 from registry.state import DupCandidate, PipelineState
+from tests.ontology_util import FakeOntologySource
 
 Node = Callable[..., dict[str, Any]]
 NEW_PART_NO = "P-000001"
@@ -105,7 +105,7 @@ def register_checks_version(state: PipelineState, runtime: Runtime[RegistryConte
     return register(state, runtime)
 
 
-def reserve_bumping_version(source: StubOntologySource, new_version: str) -> Node:
+def reserve_bumping_version(source: FakeOntologySource, new_version: str) -> Node:
     """예약 직후 규칙 버전이 바뀐다(검토와 등록 사이에 sync가 돈 경우)."""
     def node(state: PipelineState) -> dict[str, Any]:
         source.current = new_version

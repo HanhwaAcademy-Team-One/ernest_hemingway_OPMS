@@ -28,6 +28,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run) | `uv run langgraph dev` |
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
+| 시드 제품 적재(현재 온톨로지 버전으로 검사, 멱등) | `uv run registry seed load` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
 | 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
@@ -42,6 +43,12 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 $env:PYTHONUTF8 = "1"; uv run langgraph dev     # 또는 사용자 환경 변수에 PYTHONUTF8=1을 한 번 등록
 ```
 
+그래프는 규칙 스냅샷을 Neo4j(`OntologyVersion`)에서 읽으므로, Studio가 쓰는 평가용 Neo4j에도 온톨로지가 있어야 한다. Step 9의 `registry eval prepare`가 생기기 전까지는 평가용 Neo4j에 한 번 sync해 둔다.
+
+```powershell
+$env:NEO4J_URI = "bolt://localhost:7688"; uv run registry ontology sync   # 평가용 Neo4j(비밀번호는 NEO4J_EVAL_PASSWORD)
+```
+
 ### 단건 실행(Step 1부터)
 
 ```bash
@@ -50,10 +57,17 @@ uv run registry resume rv-0001 --action approve  # review_id나 review_no. edit�
 uv run registry retry rv-0001                    # 실패한 건을 같은 thread에서 이어 실행
 ```
 
-체크포인트는 `data/checkpoints.sqlite`, 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`)이다. Step 1의 노드는 review를 빼고 스텁이라 결과는 고정값이다.
+체크포인트는 `data/checkpoints.sqlite`, 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`)이다. 규칙 스냅샷은 운영 Neo4j에서 읽으므로 먼저 `registry ontology sync`가 돼 있어야 한다. 아직 review를 뺀 노드는 스텁이라 결과는 고정값이다.
 
 ### 온톨로지 원본 고치기
 
 `ontology/`(YAML·CSV)를 고치고 `ontology.yaml`의 `version`을 올린 뒤 `uv run registry ontology diff`로 필요한 올림 수준(patch·minor·major)과 영향받는 품목을 확인한다. 커밋하고 `uv run registry ontology sync`로 반영한다. 커밋하지 않은 변경은 sync가 거부한다(git으로 재현할 수 있게. `APP_ENV=dev`에서만 `--allow-dirty`). 원본을 고치면 같은 커밋에서 `tests/fixtures/ontology/`도 같이 고친다.
 
-진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1·2a까지 완료.
+**클래스 추가 절차(코드·settings.yaml 수정 없음)**
+1. `ontology/classes.yaml`에 클래스(parent, label, definition, 필요하면 distinguishing_properties)를 넣는다
+2. `ontology/constraints.yaml`에 그 클래스의 제약(필수·범위)을, 새 속성이 있으면 `properties.yaml`에 정의를 넣는다
+3. `ontology/vocab/terms.csv`에 표기(동의어)를, 새 개념이 있으면 `vocab/concepts.csv`에 넣는다
+4. `ontology.yaml`의 version을 올리고(클래스 추가는 minor) `tests/fixtures/ontology/`에 같은 변경을 복사한 뒤 `uv run pytest -q`
+5. 커밋 → `uv run registry ontology diff` → `uv run registry ontology sync`
+
+진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1·2a·2b까지 완료.
