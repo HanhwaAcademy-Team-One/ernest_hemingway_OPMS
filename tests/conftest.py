@@ -48,6 +48,16 @@ def ctx(settings: Settings) -> RegistryContext:
                            llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
 
 
+@pytest.fixture
+def clean_ctx(ctx: RegistryContext) -> RegistryContext:
+    """ctx와 같되 가짜 모델이 오류 없는 추출값을 준다(FakeLLM.clean_sample). 승인·등록까지 가는 경로 테스트용."""
+    import dataclasses
+
+    from tests.fakes import FakeLLM
+
+    return dataclasses.replace(ctx, llm=FakeLLM.clean_sample())
+
+
 def compose_neo4j_image() -> str:
     """Neo4j 이미지 태그는 docker-compose.yml 한 곳에서만 관리한다."""
     compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))

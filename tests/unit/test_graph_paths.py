@@ -19,11 +19,24 @@ from registry.nodes.review import review
 from registry.state import PipelineState
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC
+from tests.fakes import FakeLLM
 from tests.ontology_util import BASE, FakeOntologySource
 
 FIRST_PASS = ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review"]
 TO_REVIEW = ["normalize", "validate", "dedupe", "stage_review"]
 REGISTER = ["reserve_part_no", "register"]
+
+
+@pytest.fixture
+def ctx(clean_ctx: RegistryContext) -> RegistryContext:
+    """이 모듈의 경로는 승인·등록까지 간다. 추출값이 normalize·validate를 오류 없이 지나야 한다."""
+    return clean_ctx
+
+
+@pytest.fixture
+def gold_sample_ctx(ctx: RegistryContext) -> RegistryContext:
+    """SAMPLE_SPEC(spec_03)의 gold 출력 그대로: 재질 STS(모호), 강도 등급 없음. 필수값 오류가 나는 경로용."""
+    return dataclasses.replace(ctx, llm=FakeLLM.from_gold(SAMPLE_SPEC.stem))
 
 
 class Runner:
@@ -108,8 +121,8 @@ def test_b_low_confidence_mapping(ctx: RegistryContext) -> None:
     assert run.state["status"] == "registered"
 
 
-def test_c_reextract_once(ctx: RegistryContext) -> None:
-    run = Runner(ctx, validate=sc.validate_required)
+def test_c_reextract_once(gold_sample_ctx: RegistryContext) -> None:
+    run = Runner(gold_sample_ctx, validate=sc.validate_required)
     assert run.start() == ["parse", "map_class", "extract", "normalize", "validate", "extract", "normalize",
                            "validate", "dedupe", "stage_review"]
     assert run.state["retry_count"] == 1
@@ -127,8 +140,8 @@ def test_d_edit_then_approve(ctx: RegistryContext) -> None:
     assert run.state["status"] == "registered"
 
 
-def test_e_no_reextract_after_human_value_but_after_set_class(ctx: RegistryContext) -> None:
-    run = Runner(ctx, validate=sc.validate_required)
+def test_e_no_reextract_after_human_value_but_after_set_class(gold_sample_ctx: RegistryContext) -> None:
+    run = Runner(gold_sample_ctx, validate=sc.validate_required)
     run.start()
     # 사람이 값을 준 뒤에는 오류가 남아도 재추출하지 않는다
     assert run.resume("edit", edits={"threadSize": "M8"}) == ["review", *TO_REVIEW]
@@ -140,8 +153,8 @@ def test_e_no_reextract_after_human_value_but_after_set_class(ctx: RegistryConte
     assert run.state["overrides"] == {}
 
 
-def test_f_approve_with_errors_stops_again(ctx: RegistryContext) -> None:
-    run = Runner(ctx, validate=sc.validate_required)
+def test_f_approve_with_errors_stops_again(gold_sample_ctx: RegistryContext) -> None:
+    run = Runner(gold_sample_ctx, validate=sc.validate_required)
     run.start()
     assert run.payload["approve_blockers"]
     assert run.resume("approve") == ["review"]
@@ -157,8 +170,8 @@ def test_g_reject(ctx: RegistryContext) -> None:
     assert run.state["status"] == "rejected"
 
 
-def test_h_auto_mode_with_errors_ends_needs_review(ctx: RegistryContext) -> None:
-    run = Runner(dataclasses.replace(ctx, review_mode="auto"), validate=sc.validate_required)
+def test_h_auto_mode_with_errors_ends_needs_review(gold_sample_ctx: RegistryContext) -> None:
+    run = Runner(dataclasses.replace(gold_sample_ctx, review_mode="auto"), validate=sc.validate_required)
     path = run.start()
     assert path[-1] == "review" and "reserve_part_no" not in path
     assert run.state["status"] == "needs_review"
@@ -187,12 +200,13 @@ def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
 
 
 def test_i_recover_from_register_rollback(ctx: RegistryContext) -> None:
-    run = Runner(ctx, register=sc.register_revalidates("strengthGrade"))  # spec_03에는 강도 등급이 없다
+    # 이면폭은 선택 속성이라 validate는 통과하고, 등록 순간의 재검증만 막는다(spec_03에는 이면폭이 없다)
+    run = Runner(ctx, register=sc.register_revalidates("widthAcrossFlats"))
     run.start()
     assert run.resume("approve") == ["review", *REGISTER]
     assert run.waiting and "revalidation_failed" in run.issue_codes()
     assert run.payload["approve_blockers"] == []
-    assert run.resume("edit", edits={"strengthGrade": "A2-70"}) == ["review", *TO_REVIEW]
+    assert run.resume("edit", edits={"widthAcrossFlats": "13 mm"}) == ["review", *TO_REVIEW]
     assert "revalidation_failed" not in run.issue_codes()  # 재개 때 비워졌다
     assert run.resume("approve") == ["review", *REGISTER]
     assert run.state["status"] == "registered"
@@ -215,8 +229,8 @@ def test_j_ontology_changed_repins_once(ctx: RegistryContext) -> None:
     assert run.state["status"] == "registered"
 
 
-def test_k_unknown_edit_key_is_not_applied(ctx: RegistryContext) -> None:
-    run = Runner(ctx, validate=sc.validate_required)
+def test_k_unknown_edit_key_is_not_applied(gold_sample_ctx: RegistryContext) -> None:
+    run = Runner(gold_sample_ctx, validate=sc.validate_required)
     run.start()
     before = run.payload["approve_blockers"]
     assert before  # 필수값 오류(state)가 막고 있다

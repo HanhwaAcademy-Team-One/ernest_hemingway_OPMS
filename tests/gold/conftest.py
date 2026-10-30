@@ -28,7 +28,7 @@ from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from tests.conftest import TEST_ENV
 
-GOLD_STAGES: list[str] = ["parse", "llm"]
+GOLD_STAGES: list[str] = ["parse", "llm", "normalize"]
 BUNDLES = ("parse", "llm", "normalize", "dedupe")
 
 GOLD_DIR = PROJECT_ROOT / "data" / "gold"

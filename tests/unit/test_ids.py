@@ -15,6 +15,12 @@ from registry.stores.ops_repo import SqlOpsRepo
 
 
 @pytest.fixture
+def ctx(clean_ctx: RegistryContext) -> RegistryContext:
+    """이 모듈의 경로는 승인·등록까지 간다. 추출값이 normalize·validate를 오류 없이 지나야 한다."""
+    return clean_ctx
+
+
+@pytest.fixture
 def spec(tmp_path: Path) -> Path:
     path = tmp_path / "spec.md"
     path.write_text("BOLT, HEX M8-30 SUS304", encoding="utf-8")

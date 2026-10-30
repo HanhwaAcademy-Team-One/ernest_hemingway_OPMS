@@ -6,6 +6,7 @@ import dataclasses
 import uuid
 from typing import Any
 
+import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
@@ -13,6 +14,12 @@ from registry.context import RegistryContext
 from registry.graph import NODES, build_graph
 from registry.nodes import NODE_STAGES, NODE_WRITES
 from tests.conftest import SAMPLE_SPEC
+
+
+@pytest.fixture
+def ctx(clean_ctx: RegistryContext) -> RegistryContext:
+    """이 모듈의 경로는 승인·등록까지 간다. 추출값이 normalize·validate를 오류 없이 지나야 한다."""
+    return clean_ctx
 
 
 def _updates(ctx: RegistryContext, *resumes: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
