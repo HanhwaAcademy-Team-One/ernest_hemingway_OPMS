@@ -1,0 +1,67 @@
+{
+  "source": "spec_06_bolt_generic.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {},
+  "expected_issue_codes": [
+    "low_confidence:-"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "품명이 '볼트'뿐(육각 표기 없음, 저신뢰 매핑)",
+    "복합 표기 M8×20",
+    "표면처리 '생지'",
+    "납기·단가 문구"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 4,
+        "must_contain": [
+          {
+            "block_id": "b3",
+            "text_has": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": "HexBolt",
+        "class_confidence": 0.6,
+        "signals": {
+          "direct_term": false,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "llm_calls": 0,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      },
+      "path": [
+        "parse",
+        "map_class",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}

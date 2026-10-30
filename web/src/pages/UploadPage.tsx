@@ -1,0 +1,277 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { isMock, listSuppliers, processDocument, uploadDocument } from '../api/client';
+import type { SupplierView } from '../contract.gen';
+import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
+
+const ALLOWED = ['md', 'txt', 'xlsx'];
+const MAX_BYTES = 5_000_000; // 서버 settings.upload.max_bytes와 같은 값. 서버가 최종 판단한다(413)
+const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx 파일만 올릴 수 있어요.';
+const SIZE_ERROR = `파일이 ${MAX_BYTES / 1_000_000}MB를 넘습니다.`;
+const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
+  md: { label: 'MD / 사양서', icon: 'article', cls: 'bg-status-proc/10 text-status-proc' },
+  txt: { label: 'TXT / BOM 발췌', icon: 'description', cls: 'bg-surface-container text-on-surface-variant' },
+  xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' }
+};
+
+// 가짜 API에서 흐름을 볼 수 있게 넣어 두는 예시 파일(PRD 13.1절 가상 사양서 이름)
+// TODO(Step 10): 예시 크기를 지우거나 실제 값으로(지금 값은 data/specs의 실제 크기와 다르다)
+const SAMPLES: [string, number, string | null][] = [
+  ['spec_01_hexbolt_clean.md', 1840, 'SupplierA'],
+  ['spec_02_hexbolt_variant.xlsx', 9216, 'SupplierB'],
+  ['spec_03_bom_sts.txt', 96, null],
+  ['spec_04_flange_inch.md', 1520, 'SupplierA'],
+  ['spec_05_supplier_known.xlsx', 8704, 'SupplierB'],
+  ['spec_06_bolt_generic.md', 610, 'SupplierA'],
+  ['spec_07_not_a_part.txt', 420, 'SupplierB'],
+  ['spec_08_rule_violations.md', 1210, 'SupplierA']
+];
+
+const GUIDES = [
+  { icon: 'article', color: 'text-primary', title: '사양서 (md · txt)', desc: '문단, "키: 값" 줄, 표 행을 블록으로 나눕니다' },
+  { icon: 'table_chart', color: 'text-tertiary', title: 'Excel 스펙시트 (xlsx)', desc: '시트·셀 위치와 함께 행을 읽습니다' },
+  { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` }
+];
+const STEPS = ['문서 수집 & 형식 확인', '파싱 · 분류 · 속성 추출', '정규화 · 검증 · 중복 판정', '담당자 검토 → 등록'];
+
+interface Row {
+  id: number;
+  file: File;
+  ext: string;
+  size: number;
+  ok: boolean;
+  err: string | null;
+  supplier: string | null;
+  supplierPartNo: string;
+}
+
+let nextId = 1;
+function checkFile(file: File, size = file.size, supplier: string | null = null): Row {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const err = !ALLOWED.includes(ext) ? TYPE_ERROR : size > MAX_BYTES ? SIZE_ERROR : null;
+  return { id: nextId++, file, ext, size, ok: !err, err, supplier, supplierPartNo: '' };
+}
+const sampleRows = () => SAMPLES.map(([name, size, supplier]) => checkFile(new File([new Uint8Array(Math.min(size, 1024))], name), size, supplier));
+
+export default function UploadPage() {
+  const [files, setFiles] = useState<Row[]>(() => (isMock ? sampleRows() : []));
+  const [suppliers, setSuppliers] = useState<SupplierView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ShownError | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  useEffect(() => {
+    listSuppliers().then(setSuppliers, (e: unknown) => setError(asError(e))); // A-14
+  }, []);
+
+  const add = (list: ArrayLike<File> | null) => {
+    if (!list) return;
+    setFiles((prev) => [...prev, ...Array.from(list).map((f) => checkFile(f))]);
+  };
+  const update = (id: number, patch: Partial<Row>) => setFiles((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const okFiles = files.filter((f) => f.ok);
+  const badFiles = files.filter((f) => !f.ok);
+  const sum = (list: Row[]) => formatSize(list.reduce((s, f) => s + f.size, 0));
+
+  async function start() {
+    setBusy(true);
+    setError(null);
+    const duplicates: string[] = [];
+    try {
+      for (const f of okFiles) {
+        const doc = await uploadDocument(f.file, { supplier: f.supplier, supplierPartNo: f.supplierPartNo.trim() || null }); // A-01
+        if (doc.duplicate_of) duplicates.push(`${f.file.name} → ${doc.duplicate_of.doc_no}`);
+        await processDocument(doc.doc_id); // A-02
+      }
+      if (duplicates.length) toast(`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`, 'warn');
+      else toast(`${okFiles.length}개 문서를 올리고 처리를 시작했습니다`);
+      navigate('/documents');
+    } catch (e) {
+      setError(asError(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col w-full gap-space-lg">
+      <PageHeader tag="S-01" eyebrow="Ontology Parsing Pipeline" title="문서 업로드 & 사양 자동 추출"
+        sub="부품 사양서(md·txt)와 스펙시트(xlsx)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다." />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-space-md">
+        {GUIDES.map((g) => (
+          <div key={g.title} className="flex items-start gap-space-md bg-surface-container-lowest p-space-md rounded-lg shadow-sm">
+            <div className={`w-9 h-9 rounded bg-surface-container flex items-center justify-center shrink-0 ${g.color}`}><Icon name={g.icon} size={20} /></div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-body-md-bold text-body-md-bold text-on-surface">{g.title}</span>
+              <span className="font-body-sm text-body-sm text-on-surface-variant">{g.desc}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <ErrorBanner error={error} />
+
+      <div className="relative bg-surface-container-lowest rounded-xl shadow-sm p-space-xl overflow-hidden flex flex-col items-center justify-center text-center">
+        <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'radial-gradient(#737686 1px, transparent 1px)', backgroundSize: '16px 16px' }} />
+        <div
+          className={`relative w-full max-w-4xl py-space-xl px-space-lg rounded-xl transition-all duration-200 flex flex-col items-center justify-center group border-[1.5px] border-dashed ${dragOver ? 'bg-status-proc-soft border-primary' : 'bg-slate-sunk/60 border-slate-line hover:bg-surface-container-low/70'}`}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); add(e.dataTransfer.files); }}>
+          <div className="relative mb-space-md flex items-center justify-center">
+            <div className="w-20 h-20 rounded-full bg-surface-container-lowest flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-200">
+              <Icon name="cloud_upload" className="text-primary" size={38} />
+            </div>
+            <div className="absolute -right-2 -bottom-1 w-8 h-8 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shadow-sm">
+              <Icon name="document_scanner" />
+            </div>
+          </div>
+          <h2 className="font-headline-md text-headline-md text-on-surface mb-space-xs">파일을 끌어다 놓거나 선택하세요</h2>
+          <p className="font-body-md text-body-md text-on-surface-variant max-w-md mb-space-lg">
+            {isMock
+              ? '가짜 API: 파일 이름에 spec_05·06·07이 들어가면 전용 예시, 그 밖에는 spec_03 예시 결과가 나옵니다. link-fail이 들어가면 연결 승인이 한 번 되돌아옵니다.'
+              : `파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지.`}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-space-xs mb-space-lg">
+            {[['bg-status-proc', 'MD', '사양서'], ['bg-outline', 'TXT', 'BOM 발췌'], ['bg-status-ok', 'XLSX', '스펙시트']].map(([dot, t, d]) => (
+              <span key={t} className="px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface font-label-md text-label-md shadow-sm flex items-center gap-1">
+                <span className={`w-2 h-2 rounded-full ${dot}`} />{t} <span className="text-outline font-label-sm text-label-sm">({d})</span>
+              </span>
+            ))}
+            <span className="px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm">최대 {MAX_BYTES / 1_000_000}MB</span>
+          </div>
+          <div className="flex items-center gap-space-sm flex-wrap justify-center">
+            <button type="button" onClick={() => input.current?.click()}
+              className="inline-flex items-center gap-space-sm h-9 px-space-xl bg-primary text-on-primary rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-primary-container transition-colors">
+              <Icon name="folder_open" /><span>파일 선택</span>
+            </button>
+            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx"
+              onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
+            {isMock && <Button icon="playlist_add" className="h-9" onClick={() => setFiles((prev) => [...prev, ...sampleRows()])}>예시 파일 다시 넣기</Button>}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-space-sm">
+        <div className="flex items-center justify-between flex-wrap gap-space-sm">
+          <div className="flex items-center gap-space-sm">
+            <Icon name="queue_play_next" className="text-primary" size={20} />
+            <h3 className="font-headline-sm text-headline-sm text-on-surface">업로드 대기열</h3>
+            <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">총 {files.length}개 파일</span>
+          </div>
+          <button type="button" disabled={!badFiles.length} onClick={() => setFiles(okFiles)}
+            className="h-7 px-space-sm rounded bg-surface-container-lowest text-on-surface-variant hover:text-error text-body-sm font-body-sm shadow-sm transition-colors flex items-center gap-1 disabled:opacity-40">
+            <Icon name="playlist_remove" size={14} /><span>제외 파일 일괄 제거</span>
+          </button>
+        </div>
+        <div className="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+                  <th className="py-space-sm px-space-md w-12 text-center">NO</th>
+                  <th className="py-space-sm px-space-md">파일</th>
+                  <th className="py-space-sm px-space-md w-40">협력사</th>
+                  <th className="py-space-sm px-space-md w-40">협력사 품번 (선택)</th>
+                  <th className="py-space-sm px-space-md w-24 text-right">크기</th>
+                  <th className="py-space-sm px-space-md w-40">형식 확인</th>
+                  <th className="py-space-sm px-space-md w-16 text-center">관리</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-container-low font-body-md text-body-md text-on-surface">
+                {files.length === 0 && (
+                  <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">선택한 파일이 없습니다. 위에서 파일을 고르거나 끌어다 놓으세요.</td></tr>
+                )}
+                {files.map((f, i) => {
+                  const t = TYPES[f.ext];
+                  return (
+                    <tr key={f.id} className={f.ok ? 'hover:bg-slate-bg transition-colors' : 'bg-status-err-soft/30 hover:bg-status-err-soft/50 transition-colors'}>
+                      <td className="py-space-sm px-space-md text-center font-tabular-data text-tabular-data text-outline">{String(i + 1).padStart(2, '0')}</td>
+                      <td className="py-space-sm px-space-md">
+                        <div className="flex items-center gap-space-sm">
+                          <div className={`w-7 h-7 rounded flex items-center justify-center shrink-0 ${t ? t.cls : 'bg-status-err/10 text-status-err'}`}><Icon name={t ? t.icon : 'warning'} /></div>
+                          <div className="flex flex-col min-w-0">
+                            <span className={`font-body-md-bold text-body-md-bold truncate ${f.ok ? 'text-on-surface' : 'text-error line-through'}`}>{f.file.name}</span>
+                            <span className={`font-label-sm text-label-sm ${f.ok ? 'text-outline' : 'text-status-err'}`}>{f.err ?? (t ? t.label : '')}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-space-sm px-space-md">
+                        <select aria-label={`${f.file.name} 협력사`} disabled={!f.ok} value={f.supplier ?? ''}
+                          onChange={(e) => update(f.id, { supplier: e.target.value || null })}
+                          className="w-full h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
+                          <option value="">사내 문서 (협력사 없음)</option>
+                          {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
+                        </select>
+                      </td>
+                      <td className="py-space-sm px-space-md">
+                        <input aria-label={`${f.file.name} 협력사 품번`} disabled={!f.ok || !f.supplier} value={f.supplierPartNo}
+                          onChange={(e) => update(f.id, { supplierPartNo: e.target.value })} placeholder={f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
+                          className="w-full h-8 px-2 rounded border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
+                      </td>
+                      <td className={`py-space-sm px-space-md text-right font-tabular-data text-tabular-data ${f.ok ? 'text-on-surface' : 'text-outline'}`}>{formatSize(f.size)}</td>
+                      <td className="py-space-sm px-space-md">
+                        {f.ok ? (
+                          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
+                        ) : (
+                          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />{f.err === SIZE_ERROR ? '크기 초과' : '지원하지 않는 형식'}</span>
+                        )}
+                      </td>
+                      <td className="py-space-sm px-space-md text-center">
+                        <button type="button" title="항목 삭제" aria-label={`${f.file.name} 빼기`} onClick={() => setFiles(files.filter((r) => r.id !== f.id))}
+                          className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft">
+                          <Icon name="delete" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-between px-space-md py-space-sm bg-slate-sunk font-label-sm text-label-sm text-on-surface-variant gap-space-sm">
+            <div className="flex items-center gap-space-md flex-wrap">
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-status-ok" /> 올릴 파일: <strong className="text-on-surface font-body-md-bold">{okFiles.length}개 ({sum(okFiles)})</strong></span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-status-err" /> 제외 파일: <strong className="text-error font-body-md-bold">{badFiles.length}개</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-space-sm">
+        {STEPS.map((s, i) => (
+          <div key={s} className={`p-space-md rounded-lg bg-surface-container-lowest shadow-sm flex items-center gap-space-sm ${i ? 'opacity-60' : ''}`}>
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center font-label-sm text-label-sm font-bold shrink-0 ${i ? 'bg-surface-container text-on-surface-variant' : 'bg-primary text-on-primary'}`}>{i + 1}</div>
+            <div className="flex flex-col min-w-0">
+              <span className={`text-on-surface truncate ${i ? 'font-body-md text-body-md' : 'font-body-md-bold text-body-md-bold'}`}>{s}</span>
+              <span className={`font-label-sm text-label-sm ${i ? 'text-outline' : 'text-primary'}`}>{i ? '다음 단계' : '현재 단계'}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="sticky bottom-4 z-30 bg-surface-container-lowest p-space-md rounded-xl shadow-lg flex flex-col sm:flex-row items-center justify-between gap-space-md">
+        <div className="flex items-center gap-space-md">
+          <div className="w-10 h-10 rounded bg-primary/10 text-primary flex items-center justify-center shrink-0"><Icon name="terminal" size={24} /></div>
+          <div className="flex flex-col">
+            <span className="font-body-md-bold text-body-md-bold text-on-surface">{okFiles.length ? '처리 준비 완료' : '올릴 파일이 없습니다'}</span>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              {okFiles.length ? `파일 ${okFiles.length}개를 올리고 바로 처리를 시작합니다. 제외 파일은 올라가지 않습니다.` : '지원 형식의 파일을 추가하세요.'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-space-sm w-full sm:w-auto justify-end">
+          <Button icon="close" className="h-9" disabled={!files.length || busy} onClick={() => setFiles([])}>대기열 비우기</Button>
+          <button type="button" disabled={!okFiles.length || busy} onClick={() => void start()}
+            className="h-9 px-space-xl rounded bg-primary text-on-primary hover:bg-primary-container font-body-md-bold text-body-md-bold shadow-md flex items-center gap-space-sm transition-all duration-150 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
+            <Icon name={busy ? 'progress_activity' : 'play_arrow'} className={busy ? 'animate-spin' : ''} />
+            <span>{busy ? '올리는 중…' : `업로드 후 처리 시작 (${okFiles.length}개)`}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

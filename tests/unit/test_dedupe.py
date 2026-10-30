@@ -1,0 +1,166 @@
+"""dedupe 노드와 similarity(PRD 7절 '유사도', Step 7). InMemoryProductRepo(시드) + fixtures 컴파일, Neo4j 없이."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langgraph.runtime import Runtime
+
+from registry.config import PROJECT_ROOT
+from registry.context import RegistryContext
+from registry.nodes.dedupe import dedupe
+from registry.similarity import same_value
+from registry.state import PropValue
+from registry.stores.memory_product_repo import InMemoryProductRepo
+from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, set_version
+
+SEED_DIR = PROJECT_ROOT / "data" / "seed"
+B10234 = {"threadSize": "M8", "length": 30, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
+
+
+def nv(key: str, value: Any, *, candidates: list[str] | None = None, raw: str | None = None) -> PropValue:
+    return {"prop_key": key, "value": value, "unit": "mm" if isinstance(value, float) else None,
+            "raw_value": raw if raw is not None else (None if value is None else str(value)), "raw_unit": None,
+            "candidates": candidates, "presence": "stated" if value is not None or candidates or raw else "not_found",
+            "evidence": {"raw_text": None, "block_id": None, "methods": ["llm", "code"], "confidence": 0.9,
+                         "trace_id": None, "note": None}}
+
+
+def values(**overrides: PropValue | None) -> dict[str, PropValue]:
+    base = {"threadSize": nv("threadSize", "M8"), "length": nv("length", 30.0), "material": nv("material", "SUS304"),
+            "surfaceTreatment": nv("surfaceTreatment", "ZincPlated"), "strengthGrade": nv("strengthGrade", "A2-70")}
+    base.update({k: v for k, v in overrides.items() if v is not None})
+    return base
+
+
+def run(ctx: RegistryContext, normalized: dict[str, PropValue], *, class_code: str = "HexBolt",
+        **state: Any) -> dict[str, Any]:
+    full = {"ontology_version": ctx.ontology.current_version() if ctx.ontology else BASE.version,
+            "class_code": class_code, "normalized": normalized, "supplier": None, "supplier_part_no": None,
+            "doc_supplier_part_no": None, "issues_by_stage": {}, **state}
+    return dedupe(full, Runtime(context=ctx))
+
+
+def ranked(out: dict[str, Any]) -> list[tuple[str, str, float, bool]]:
+    return [(d["part_no"], d["verdict"], d["score"], d["capped"]) for d in out["duplicates"]]
+
+
+def issue_codes(out: dict[str, Any]) -> list[str]:
+    return [i["code"] for i in out["issues_by_stage"]["dedupe"]]
+
+
+def test_exact_key_props_are_confirmed_with_seed_part_values(ctx: RegistryContext) -> None:
+    out = run(ctx, values())
+    assert ranked(out)[0] == ("B-10234", "confirmed", 1.0, False)
+    top = out["duplicates"][0]
+    assert top["part_values"] == B10234 and top["via"] == "key_props" and top["conflicts"] == {}
+    assert issue_codes(out) == ["duplicate_confirmed"]
+
+
+def test_sibling_class_parts_are_candidates(ctx: RegistryContext) -> None:
+    out = run(ctx, values())
+    flange = next(d for d in out["duplicates"] if d["part_no"] == "F-2001")
+    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.75
+    assert flange["matched"]["length"] is False and flange["conflicts"]["length"] == {"doc": 30.0, "part": 25}
+
+
+def test_null_key_value_leaves_the_denominator_and_caps(ctx: RegistryContext) -> None:
+    out = run(ctx, values(surfaceTreatment=nv("surfaceTreatment", None)))
+    top = out["duplicates"][0]
+    assert ranked(out)[0] == ("B-10234", "suspected", 1.0, True)
+    assert top["matched"]["surfaceTreatment"] is None
+    assert issue_codes(out) == []
+
+
+def test_ambiguous_value_matches_a_candidate_and_caps(ctx: RegistryContext) -> None:
+    out = run(ctx, values(material=nv("material", None, candidates=["SUS304", "SUS316"], raw="STS")))
+    assert ranked(out)[0] == ("B-10234", "suspected", 1.0, True)
+    assert out["duplicates"][0]["matched"]["material"] is True
+
+
+def test_inferred_value_caps(ctx: RegistryContext) -> None:
+    inferred = {"stage": "normalize", "level": "warning", "prop_key": "threadSize", "code": "inferred", "message": "",
+                "data": None}
+    out = run(ctx, values(), issues_by_stage={"normalize": [inferred]})
+    assert ranked(out)[0] == ("B-10234", "suspected", 1.0, True)
+
+
+def test_missing_blocking_value_scans_the_whole_family(ctx: RegistryContext) -> None:
+    out = run(ctx, values(threadSize=nv("threadSize", None), length=nv("length", 40.0), material=nv("material", "SCM435"),
+                          surfaceTreatment=nv("surfaceTreatment", "Plain")))
+    assert ranked(out)[0] == ("B-10235", "suspected", 1.0, True)  # 블로킹 없이 M10 품목도 찾는다
+
+
+def test_low_scores_are_dropped(ctx: RegistryContext) -> None:
+    out = run(ctx, values(length=nv("length", 400.0), material=nv("material", "SCM435"),
+                          surfaceTreatment=nv("surfaceTreatment", "Plain")))
+    assert out["duplicates"] == []
+
+
+@pytest.mark.parametrize(("doc", "part", "hit"), [(40, 39.8, True), (50, 49.8, True), (8, 7.8, True),
+                                                  (25, 24.8, True), (40, 39.79, False)])
+def test_tolerance_boundary_rounds_before_comparing(doc: float, part: float, hit: bool) -> None:
+    key_prop = {"prop_key": "length", "tolerance": 0.2, "tolerance_type": "absolute"}
+    assert same_value(doc, part, key_prop, 2) is hit
+
+
+def test_tolerance_comes_from_the_ontology(ctx: RegistryContext, tmp_path: Path) -> None:
+    spec04 = values(length=nv("length", 24.89), material=nv("material", "SUS304"))
+    out = run(ctx, spec04, class_code="HexFlangeBolt")
+    assert ranked(out)[0] == ("F-2001", "confirmed", 1.0, False)
+
+    src = copy_fixture(tmp_path / "ontology")
+    edit_yaml(src / "classes.yaml", lambda d: next(kp for kp in d["classes"]["Bolt"]["key_properties"]
+                                                   if kp["prop"] == "length").__setitem__("tolerance", 0.05))
+    set_version(src, "0.3.9")
+    tight = dataclasses.replace(ctx, ontology=FakeOntologySource(current="0.3.9", versions={"0.3.9": compile_dir(src)}))
+    out = run(tight, spec04, class_code="HexFlangeBolt")
+    assert [d["part_no"] for d in out["duplicates"] if d["verdict"] == "confirmed"] == []
+    assert ("F-2001", "suspected", 0.75, False) in ranked(out)
+
+
+# ---------------------------------------------------------------------------- 협력사 품번
+
+
+def doc_spn(value: str) -> dict[str, Any]:
+    return {"value": value, "raw_text": f"Supplier P/N: {value}", "block_id": "b1", "confidence": 1.0}
+
+
+def test_document_supplier_part_no_is_confirmed_with_source(ctx: RegistryContext) -> None:
+    out = run(ctx, values(length=nv("length", 25.0)), supplier="SupplierB", doc_supplier_part_no=doc_spn("HB-0830"))
+    assert ranked(out) == [("B-10234", "confirmed", 1.0, False)]
+    top = out["duplicates"][0]
+    assert top["via"] == "supplier_part_no" and top["supplier_part_source"] == "document"
+    assert top["conflicts"] == {"length": {"doc": 25.0, "part": 30}}  # 비교표는 그대로 보인다
+    assert issue_codes(out) == ["duplicate_confirmed"]
+
+
+def test_input_supplier_part_no_uses_the_comparison_key(ctx: RegistryContext) -> None:
+    out = run(ctx, values(), supplier="SupplierB", supplier_part_no="hb 0830")
+    assert out["duplicates"][0]["supplier_part_source"] == "input"
+
+
+def test_input_wins_over_a_different_document_value(ctx: RegistryContext) -> None:
+    out = run(ctx, values(), supplier="SupplierB", supplier_part_no="HB-0830", doc_supplier_part_no=doc_spn("ZZ-9999"))
+    assert out["duplicates"][0]["supplier_part_source"] == "input"
+    assert issue_codes(out) == ["supplier_part_mismatch", "duplicate_confirmed"]
+
+
+def test_without_supplier_the_supplier_part_no_is_not_looked_up(ctx: RegistryContext) -> None:
+    out = run(ctx, values(length=nv("length", 40.0)), doc_supplier_part_no=doc_spn("HB-0830"))
+    assert out["duplicates"] and all(d["via"] == "key_props" for d in out["duplicates"])
+    assert issue_codes(out) == ["supplier_unknown"]
+
+
+def test_unknown_supplier_part_no_falls_back_to_key_props(ctx: RegistryContext) -> None:
+    out = run(ctx, values(), supplier="SupplierA", supplier_part_no="NOPE-1")
+    assert ranked(out)[0] == ("B-10234", "confirmed", 1.0, False) and out["duplicates"][0]["via"] == "key_props"
+
+
+def test_memory_repo_reads_the_seed() -> None:
+    repo = InMemoryProductRepo.from_seed(BASE, SEED_DIR)
+    assert repo.find_by_supplier_part("SupplierB", "hb0830") == "B-10234"
+    assert [p["part_no"] for p in repo.find_candidates(["HexBolt"], "Bolt|threadSize=M8")] == ["B-10234"]

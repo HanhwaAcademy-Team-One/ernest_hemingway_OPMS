@@ -1,0 +1,150 @@
+"""온톨로지 sync·diff의 Cypher(PRD 10.3·10.4절). 모두 상수이고 값은 파라미터로 바인딩한다.
+
+온톨로지 노드(Class, Property, Scheme, Concept, Term, Rule)와 그 사이 관계만 다룬다. :Part·:SupplierPart·:Supplier·
+:SourceDoc·:Sequence·:PartReservation·:DedupeLock은 건드리지 않는다(10.4절 6번).
+"""
+
+CURRENT_VERSION = """
+MATCH (v:OntologyVersion {current: true})
+RETURN v.version AS version, v.hash AS hash, v.snapshot AS snapshot
+"""
+
+# ---- 제품 보호 검사용 조회(읽기 전용)
+CLASS_USAGE = """
+MATCH (p:Part)-[:INSTANCE_OF]->(c:Class)
+RETURN c.code AS code, collect(p.part_no) AS part_nos
+"""
+CONCEPT_USAGE = """
+MATCH (p:Part)-[:HAS_VALUE]->(x:Concept)
+RETURN x.code AS code, collect(DISTINCT p.part_no) AS part_nos
+"""
+PROPERTY_USAGE = """
+MATCH (p:Part)
+UNWIND keys(p) AS key
+RETURN key, collect(p.part_no) AS part_nos
+"""
+PART_VALUES = """
+MATCH (p:Part)-[:INSTANCE_OF]->(c:Class)
+RETURN p.part_no AS part_no, c.code AS class_code, properties(p) AS values
+"""
+
+# ---- 온톨로지 관계 지우기(다시 만들기 전). 관계 유형마다 고정 문장 하나
+DELETE_RELATIONSHIPS: tuple[str, ...] = (
+    "MATCH (:Class)-[r:SUBCLASS_OF]->(:Class) DELETE r",
+    "MATCH (:Property)-[r:VALUES_FROM]->(:Scheme) DELETE r",
+    "MATCH (:Class)-[r:HAS_PROPERTY]->(:Property) DELETE r",
+    "MATCH (:Class)-[r:KEY_PROPERTY]->(:Property) DELETE r",
+    "MATCH (:Class)-[r:DISTINGUISHED_BY]->(:Property) DELETE r",
+    "MATCH (:Concept)-[r:IN_SCHEME]->(:Scheme) DELETE r",
+    "MATCH (:Concept)-[r:BROADER]->(:Concept) DELETE r",
+    "MATCH (:Term)-[r:DENOTES]->() DELETE r",
+    "MATCH (:Rule)-[r:APPLIES_TO]->(:Class) DELETE r",
+)
+
+# ---- 노드 MERGE와 원본에 없는 노드 삭제
+UPSERT_CLASSES = """
+UNWIND $rows AS row
+MERGE (n:Class {code: row.code})
+SET n.label_ko = row.label_ko, n.label_en = row.label_en, n.definition = row.definition,
+    n.leaf = row.leaf, n.family_root = row.family_root
+"""
+DELETE_STALE_CLASSES = "MATCH (n:Class) WHERE NOT n.code IN $keys DETACH DELETE n"
+
+UPSERT_PROPERTIES = """
+UNWIND $rows AS row
+MERGE (n:Property {key: row.key})
+SET n.label_ko = row.label_ko, n.label_en = row.label_en, n.datatype = row.datatype,
+    n.canonical_unit = row.canonical_unit, n.pattern = row.pattern
+"""
+DELETE_STALE_PROPERTIES = "MATCH (n:Property) WHERE NOT n.key IN $keys DETACH DELETE n"
+
+UPSERT_SCHEMES = "UNWIND $rows AS row MERGE (:Scheme {code: row.code})"
+DELETE_STALE_SCHEMES = "MATCH (n:Scheme) WHERE NOT n.code IN $keys DETACH DELETE n"
+
+UPSERT_CONCEPTS = """
+UNWIND $rows AS row
+MERGE (n:Concept {code: row.code})
+SET n.pref_label = row.pref_label, n.selectable = row.selectable, n.is_none = row.is_none
+"""
+DELETE_STALE_CONCEPTS = "MATCH (n:Concept) WHERE NOT n.code IN $keys DETACH DELETE n"
+
+UPSERT_TERMS = "UNWIND $rows AS row MERGE (n:Term {norm: row.norm}) SET n.text = row.text"
+DELETE_STALE_TERMS = "MATCH (n:Term) WHERE NOT n.norm IN $keys DETACH DELETE n"
+
+UPSERT_RULES = """
+UNWIND $rows AS row
+MERGE (n:Rule {id: row.id})
+SET n.type = row.type, n.spec_json = row.spec_json, n.severity = row.severity, n.message = row.message
+"""
+DELETE_STALE_RULES = "MATCH (n:Rule) WHERE NOT n.id IN $keys DETACH DELETE n"
+
+# ---- 관계 만들기
+LINK_SUBCLASS_OF = """
+UNWIND $rows AS row
+MATCH (c:Class {code: row.child}), (p:Class {code: row.parent})
+MERGE (c)-[:SUBCLASS_OF]->(p)
+"""
+LINK_VALUES_FROM = """
+UNWIND $rows AS row
+MATCH (p:Property {key: row.prop}), (s:Scheme {code: row.scheme})
+MERGE (p)-[:VALUES_FROM]->(s)
+"""
+LINK_HAS_PROPERTY = """
+UNWIND $rows AS row
+MATCH (c:Class {code: row.class_code}), (p:Property {key: row.prop})
+MERGE (c)-[r:HAS_PROPERTY]->(p)
+SET r += row.props
+"""
+LINK_KEY_PROPERTY = """
+UNWIND $rows AS row
+MATCH (c:Class {code: row.class_code}), (p:Property {key: row.prop})
+MERGE (c)-[r:KEY_PROPERTY]->(p)
+SET r += row.props
+"""
+LINK_DISTINGUISHED_BY = """
+UNWIND $rows AS row
+MATCH (c:Class {code: row.class_code}), (p:Property {key: row.prop})
+MERGE (c)-[:DISTINGUISHED_BY]->(p)
+"""
+LINK_IN_SCHEME = """
+UNWIND $rows AS row
+MATCH (c:Concept {code: row.code}), (s:Scheme {code: row.scheme})
+MERGE (c)-[:IN_SCHEME]->(s)
+"""
+LINK_BROADER = """
+UNWIND $rows AS row
+MATCH (c:Concept {code: row.code}), (b:Concept {code: row.broader})
+MERGE (c)-[:BROADER]->(b)
+"""
+LINK_DENOTES_CLASS = """
+UNWIND $rows AS row
+MATCH (t:Term {norm: row.norm}), (x:Class {code: row.code})
+MERGE (t)-[:DENOTES]->(x)
+"""
+LINK_DENOTES_CONCEPT = """
+UNWIND $rows AS row
+MATCH (t:Term {norm: row.norm}), (x:Concept {code: row.code})
+MERGE (t)-[:DENOTES]->(x)
+"""
+LINK_DENOTES_PROPERTY = """
+UNWIND $rows AS row
+MATCH (t:Term {norm: row.norm}), (x:Property {key: row.code})
+MERGE (t)-[:DENOTES]->(x)
+"""
+LINK_APPLIES_TO = """
+UNWIND $rows AS row
+MATCH (r:Rule {id: row.id}), (c:Class {code: row.class_code})
+MERGE (r)-[:APPLIES_TO]->(c)
+"""
+
+# ---- 버전 기록
+RETIRE_CURRENT_VERSION = "MATCH (v:OntologyVersion {current: true}) SET v.current = false"
+RECORD_VERSION = """
+MERGE (v:OntologyVersion {version: $version})
+SET v.hash = $hash, v.snapshot = $snapshot, v.git_commit = $git_commit, v.git_dirty = $git_dirty,
+    v.compiler_version = $compiler_version, v.applied_at = datetime(), v.applied_by = $applied_by, v.current = true
+"""
+
+# ---- OntologySource(Neo4jOntologySource)
+CURRENT_VERSION_ONLY = "MATCH (v:OntologyVersion {current: true}) RETURN v.version AS version"
+VERSION_SNAPSHOT = "MATCH (v:OntologyVersion {version: $version}) RETURN v.snapshot AS snapshot"

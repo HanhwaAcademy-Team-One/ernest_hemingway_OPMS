@@ -1,0 +1,65 @@
+{
+  "source": "spec_07_not_a_part.txt",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": null,
+  "props": {},
+  "expected_issue_codes": [
+    "low_confidence:-"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "부품 사양이 없는 납기·견적 안내문",
+    "클래스 없음(점수 0)"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 5,
+        "must_contain": [
+          {
+            "block_id": "b1",
+            "text_has": "4분기 납기 일정 및 견적 요청 안내"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": null,
+        "class_confidence": 0.0,
+        "signals": {
+          "direct_term": false,
+          "distinguishing_ok": false,
+          "competing": [],
+          "sibling_evidence": []
+        }
+      },
+      "extract": {
+        "llm_calls": 0,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      },
+      "path": [
+        "parse",
+        "map_class",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}

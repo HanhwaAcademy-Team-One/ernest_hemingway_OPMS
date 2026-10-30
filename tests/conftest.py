@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+import pytest
+import yaml
+
+from registry.config import PROJECT_ROOT, Settings, load_settings
+from registry.context import RegistryContext
+from registry.llm.client import CallBudget
+from registry.parsing.base import build_parsers
+from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.ops_repo import SqlOpsRepo
+
+SAMPLE_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # 그래프를 끝까지 돌리는 테스트가 넣는 사양서
+
+TEST_ENV = {
+    "APP_ENV": "test",
+    "NEO4J_URI": "bolt://localhost:7687",
+    "NEO4J_PASSWORD": "main-secret-pw",
+    "NEO4J_EVAL_URI": "bolt://localhost:7688",
+    "NEO4J_EVAL_PASSWORD": "eval-secret-pw",
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """테스트는 LangSmith로 trace를 보내지 않는다(사용자 환경 변수에 키가 있어도)."""
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return load_settings(environ=TEST_ENV, dotenv_path=None)
+
+
+@pytest.fixture
+def ctx(settings: Settings) -> RegistryContext:
+    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 시드를 읽은 메모리 제품 저장소
+    + 메모리 SQLite 운영 DB + 운영 파서 + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델."""
+    from registry.stores.memory_product_repo import InMemoryProductRepo
+    from tests.fakes import FakeLLM
+    from tests.ontology_util import BASE, FakeOntologySource
+
+    return RegistryContext(settings=settings, ontology=FakeOntologySource(),
+                           products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed"),
+                           ops=SqlOpsRepo("sqlite://"),
+                           parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
+                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
+
+
+@pytest.fixture
+def clean_ctx(ctx: RegistryContext) -> RegistryContext:
+    """ctx와 같되 가짜 모델이 오류 없는 추출값을 준다(FakeLLM.clean_sample). 승인·등록까지 가는 경로 테스트용."""
+    import dataclasses
+
+    from tests.fakes import FakeLLM
+
+    return dataclasses.replace(ctx, llm=FakeLLM.clean_sample())
+
+
+def compose_neo4j_image() -> str:
+    """Neo4j 이미지 태그는 docker-compose.yml 한 곳에서만 관리한다."""
+    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    return compose["services"]["neo4j"]["image"]
+
+
+@dataclass(frozen=True)
+class Neo4jTestDB:
+    uri: str
+    user: str
+    password: str
+
+    def client(self) -> Neo4jClient:
+        return Neo4jClient(self.uri, self.user, self.password)
+
+
+@pytest.fixture(scope="session")
+def neo4j() -> Iterator[Neo4jTestDB]:
+    """testcontainers Neo4j를 세션 단위로 띄운다. @pytest.mark.neo4j 테스트만 쓴다."""
+    from testcontainers.community.neo4j import Neo4jContainer
+
+    with Neo4jContainer(image=compose_neo4j_image()) as container:
+        yield Neo4jTestDB(uri=container.get_connection_url(), user=container.username, password=container.password)
+
+
+@pytest.fixture
+def clean_neo4j(neo4j: Neo4jTestDB) -> Iterator[Neo4jClient]:
+    """테스트마다 컨테이너 안의 노드를 모두 지운다. 컨테이너 URI인지 확인한 뒤에만 지운다."""
+    with neo4j.client() as client:
+        if client.uri != neo4j.uri:
+            raise RuntimeError(f"테스트 컨테이너가 아닌 DB는 지우지 않는다: {client.uri}")
+        client.write(lambda tx: tx.run("MATCH (n) DETACH DELETE n").consume())
+        yield client

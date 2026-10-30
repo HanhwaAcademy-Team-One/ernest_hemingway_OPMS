@@ -1,0 +1,98 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b3",
+        "quote": "볼트 M8×20"
+      }
+    ],
+    "reason": "품명이 '볼트'뿐이라 머리 형상은 적혀 있지 않다. 일반 미터 볼트 규격 표기라 육각볼트로 본다.",
+    "class_code": "HexBolt",
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M8",
+          "unit": null,
+          "raw_text": "M8×20",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "복합 표기에서 분해"
+        },
+        {
+          "prop_key": "length",
+          "presence": "stated",
+          "value": "20",
+          "unit": null,
+          "raw_text": "M8×20",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "복합 표기에서 분해"
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SUS304",
+          "unit": null,
+          "raw_text": "SUS304",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated_none",
+          "value": "생지",
+          "unit": null,
+          "raw_text": "생지",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "stated",
+          "value": "A2-70",
+          "unit": null,
+          "raw_text": "A2-70",
+          "block_id": "b3",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "widthAcrossFlats",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

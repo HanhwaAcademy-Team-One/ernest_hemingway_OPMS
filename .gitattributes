@@ -1,0 +1,20 @@
+# 레포 전체를 LF로 둔다. 생성물(contracts/, contract.gen.ts, fixtures.ts)은 커밋된 파일과 바이트로 비교하고,
+# 사양서·gold는 바이트가 기대값의 일부다(파일 크기·sha256, 블록 텍스트). 운영체제의 core.autocrlf와 상관없다
+* text=auto eol=lf
+
+# 바이너리: 줄바꿈 변환·diff·병합을 하지 않는다. 지금 레포에는 xlsx만 있고, 나머지는 들어와도 깨지지 않게 미리 둔다
+*.xlsx binary
+*.xls binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.sqlite binary

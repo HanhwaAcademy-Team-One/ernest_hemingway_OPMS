@@ -1,0 +1,381 @@
+"""원본 → CompiledOntology(PRD 10.2절). sync와 테스트가 같은 함수를 쓴다.
+
+1단계는 참조·형식 검사(오류를 모두 모아 한 번에 낸다), 2단계는 상속 펼치기와 펼친 뒤에야 알 수 있는 검사다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Collection, Iterable
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from registry.issues import ISSUE_CODES
+from registry.ontology.compiled import (
+    CompiledClass, CompiledConcept, CompiledOntology, CompiledProperty, CompiledRule, CompiledUnit, EffectiveProperty,
+    KeyProperty, TermEntry, TermTarget, content_hash,
+)
+from registry.ontology.rules.base import plugins, referenced_props, spec_model
+from registry.ontology.spec import ClassSpec, RuleBase, SourceFiles, read_source
+from registry.ontology.terms import normalize_term
+
+COMPILER_VERSION = "1"  # 컴파일 결과 형식이 바뀌면 올린다(OntologyVersion.compiler_version)
+# :Part 노드에 쓰는 메타 필드. 속성 키로 쓸 수 없다(10.2절)
+RESERVED_KEYS = frozenset({"part_no", "created_at", "updated_at", "created_by_review", "blocking_key", "review_id", "rev"})
+BLOCKING_DATATYPES = frozenset({"string", "concept"})
+
+
+class CompileError(ValueError):
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = errors
+        super().__init__("온톨로지 컴파일 오류:\n- " + "\n- ".join(errors))
+
+
+def compile_ontology(src_dir: str | Path, *, issue_levels: Collection[str] | None = None) -> CompiledOntology:
+    """issue_levels는 settings.issue_levels의 코드(겹침 검사용). 주지 않으면 settings.yaml에서 읽는다."""
+    if issue_levels is None:
+        from registry.config import get_settings
+
+        issue_levels = get_settings().issue_levels
+    return compile_source(read_source(Path(src_dir)), issue_levels=issue_levels)
+
+
+def compile_source(src: SourceFiles, *, issue_levels: Collection[str]) -> CompiledOntology:
+    errors: list[str] = []
+    rules = _check_references(src, set(issue_levels), errors)
+    if errors:
+        raise CompileError(errors)
+    warnings = _term_warnings(src)
+    compiled = _flatten(src, rules, errors)
+    if errors:
+        raise CompileError(errors)
+    draft = CompiledOntology(version=src.meta.version, hash="", warnings=warnings, **compiled)
+    return draft.model_copy(update={"hash": content_hash(draft.content())})
+
+
+# ---------------------------------------------------------------- 1단계: 참조·형식 검사
+
+
+def _regex_ok(pattern: str, where: str, errors: list[str]) -> None:
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        errors.append(f"{where}: 잘못된 정규식 {pattern!r} ({exc})")
+
+
+def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[str]) -> list[RuleBase]:
+    props = src.properties
+    schemes = {c.scheme for c in src.concepts}
+    canonical_units = {u.canonical_unit for u in src.units}
+
+    for code, level in src.meta.severity_defaults.items():
+        if code not in ISSUE_CODES:
+            errors.append(f"ontology.yaml severity_defaults: 이슈 코드표에 없는 코드 {code}")
+        if code in settings_codes:
+            errors.append(f"이슈 코드 {code}의 등급이 severity_defaults와 settings.issue_levels 양쪽에 있다")
+
+    for key, prop in props.items():
+        where = f"properties.{key}"
+        if key in RESERVED_KEYS:
+            errors.append(f"{where}: 예약 키라 속성으로 쓸 수 없다")
+        if prop.datatype == "concept" and prop.scheme not in schemes:
+            errors.append(f"{where}: 개념 체계 {prop.scheme!r}이(가) concepts.csv에 없다")
+        if prop.datatype != "concept" and prop.scheme is not None:
+            errors.append(f"{where}: scheme은 concept 자료형만 쓴다")
+        if prop.canonical_unit is not None:
+            if prop.datatype != "decimal":
+                errors.append(f"{where}: canonical_unit은 decimal 자료형만 쓴다")
+            if prop.canonical_unit not in canonical_units:
+                errors.append(f"{where}: canonical_unit {prop.canonical_unit!r}이(가) units.csv에 없다")
+        if prop.assume_unit and prop.canonical_unit is None:
+            errors.append(f"{where}: assume_unit에는 canonical_unit이 필요하다")
+        if prop.pattern is not None:
+            _regex_ok(prop.pattern, f"{where}.pattern", errors)
+        for i, vp in enumerate(prop.value_patterns):
+            _regex_ok(vp.match, f"{where}.value_patterns[{i}]", errors)
+
+    _check_classes(src, errors)
+    _check_constraints(src, errors)
+    _check_concepts(src, errors)
+    for row in src.terms:
+        known = {"class": src.classes, "concept": {c.code for c in src.concepts}, "property": props}[row.target_type]
+        if row.target_code not in known:
+            errors.append(f"terms.csv: {row.target_type} {row.target_code!r}이(가) 없다({row.text!r})")
+    seen_units: dict[str, str] = {}
+    for unit in src.units:
+        norm = normalize_term(unit.unit)
+        if norm in seen_units:
+            errors.append(f"units.csv: 단위 {unit.unit!r}이(가) {seen_units[norm]!r}와 같은 표기다")
+        seen_units[norm] = unit.unit
+    return _check_rules(src, errors)
+
+
+def _check_classes(src: SourceFiles, errors: list[str]) -> None:
+    props = src.properties
+    for code, cls in src.classes.items():
+        where = f"classes.{code}"
+        if cls.parent is not None and cls.parent not in src.classes:
+            errors.append(f"{where}: 상위 클래스 {cls.parent!r}이(가) 없다")
+        for kp in cls.key_properties or []:
+            spec = props.get(kp.prop)
+            if spec is None:
+                errors.append(f"{where}.key_properties: 속성 {kp.prop!r}이(가) 없다")
+                continue
+            if kp.blocking and spec.datatype not in BLOCKING_DATATYPES:
+                errors.append(f"{where}.key_properties.{kp.prop}: 블로킹 속성은 string·concept만 된다({spec.datatype})")
+            if (kp.tolerance is None) != (kp.tolerance_type is None):
+                errors.append(f"{where}.key_properties.{kp.prop}: tolerance와 tolerance_type은 함께 적는다")
+            if kp.tolerance is not None and spec.datatype != "decimal":
+                errors.append(f"{where}.key_properties.{kp.prop}: tolerance는 decimal 속성만 된다")
+        for prop in cls.distinguishing_properties:
+            if prop not in props:
+                errors.append(f"{where}.distinguishing_properties: 속성 {prop!r}이(가) 없다")
+    for code in src.classes:
+        seen: list[str] = []
+        current: str | None = code
+        while current is not None and current in src.classes:
+            if current in seen:
+                errors.append(f"classes: SUBCLASS_OF 순환 {' -> '.join([*seen, current])}")
+                break
+            seen.append(current)
+            current = src.classes[current].parent
+
+
+def _check_constraints(src: SourceFiles, errors: list[str]) -> None:
+    for cls_code, by_prop in src.constraints.items():
+        if cls_code not in src.classes:
+            errors.append(f"constraints.{cls_code}: 클래스가 없다")
+        for prop, c in by_prop.items():
+            where = f"constraints.{cls_code}.{prop}"
+            spec = src.properties.get(prop)
+            if spec is None:
+                errors.append(f"{where}: 속성이 없다")
+                continue
+            if (c.min is not None or c.max is not None) and spec.datatype != "decimal":
+                errors.append(f"{where}: min·max는 decimal 속성만 된다({spec.datatype})")
+            for code in c.severity or {}:
+                if code not in src.meta.severity_defaults:
+                    errors.append(f"{where}.severity: {code}은(는) severity_defaults에 없는 코드다")
+
+
+def _check_concepts(src: SourceFiles, errors: list[str]) -> None:
+    by_code: dict[str, Any] = {}
+    none_per_scheme: dict[str, list[str]] = defaultdict(list)
+    for concept in src.concepts:
+        if concept.code in by_code:
+            errors.append(f"concepts.csv: 개념 코드 {concept.code}이(가) 두 번 있다")
+        by_code[concept.code] = concept
+        if concept.is_none:
+            none_per_scheme[concept.scheme].append(concept.code)
+    for concept in src.concepts:
+        broader = by_code.get(concept.broader) if concept.broader else None
+        if concept.broader and broader is None:
+            errors.append(f"concepts.csv: {concept.code}의 상위 개념 {concept.broader!r}이(가) 없다")
+        elif broader is not None and broader.scheme != concept.scheme:
+            errors.append(f"concepts.csv: {concept.code}의 상위 개념 {concept.broader}이(가) 다른 체계다")
+    for scheme, codes in none_per_scheme.items():
+        if len(codes) > 1:
+            errors.append(f"concepts.csv: 체계 {scheme}에 is_none 개념이 둘 이상이다({', '.join(codes)})")
+
+
+def _check_rules(src: SourceFiles, errors: list[str]) -> list[RuleBase]:
+    concepts = {c.code: c for c in src.concepts}
+    rules: list[RuleBase] = []
+    ids: set[str] = set()
+    for i, raw in enumerate(src.rules):
+        model = spec_model(str(raw.get("type")))
+        if model is None:
+            errors.append(f"rules[{i}]: 규칙 유형 {raw.get('type')!r}의 플러그인이 없다({', '.join(sorted(plugins()))})")
+            continue
+        try:
+            rule = model.model_validate(raw)
+        except ValidationError as exc:
+            errors.append(f"rules[{i}] {raw.get('id')}: {exc.errors()[0]['loc']} {exc.errors()[0]['msg']}")
+            continue
+        if rule.id in ids:
+            errors.append(f"rules: id {rule.id}이(가) 두 번 있다")
+        ids.add(rule.id)
+        if rule.applies_to not in src.classes:
+            errors.append(f"rules.{rule.id}: applies_to {rule.applies_to!r} 클래스가 없다")
+        for prop in referenced_props(rule):
+            if prop not in src.properties:
+                errors.append(f"rules.{rule.id}: 속성 {prop!r}이(가) 없다")
+        _check_rule_values(rule, src, concepts, errors)
+        rules.append(rule)
+    return rules
+
+
+def _check_rule_values(rule: RuleBase, src: SourceFiles, concepts: dict[str, Any], errors: list[str]) -> None:
+    """규칙의 값 목록이 속성 자료형과 맞는가(값을 가진 조건만. 플러그인이 conditions()를 두지 않으면 건너뛴다)."""
+    for condition in (getattr(rule, name) for name in ("when", "then") if hasattr(rule, name)):
+        spec = src.properties.get(condition.prop)
+        if spec is None:
+            continue
+        for value in condition.values:
+            if spec.datatype == "decimal" and isinstance(value, str):
+                errors.append(f"rules.{rule.id}: {condition.prop}은(는) decimal인데 값 {value!r}이(가) 숫자가 아니다")
+            if spec.datatype == "concept" and (value not in concepts or concepts[value].scheme != spec.scheme):
+                errors.append(f"rules.{rule.id}: {condition.prop}의 값 {value!r}이(가) 체계 {spec.scheme}의 개념이 아니다")
+
+
+def _term_warnings(src: SourceFiles) -> list[str]:
+    """같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키면 경고(컴파일은 계속한다)."""
+    concepts = {c.code: c for c in src.concepts}
+    hits: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for code, texts in _concept_texts(src).items():
+        concept = concepts[code]
+        if concept.selectable:
+            for text in texts:
+                hits[(concept.scheme, normalize_term(text))].add(code)
+    return [f"표기 {norm!r}이(가) 체계 {scheme}의 선택 가능한 개념 {', '.join(sorted(codes))}을(를) 함께 가리킨다"
+            for (scheme, norm), codes in sorted(hits.items()) if len(codes) > 1]
+
+
+# ---------------------------------------------------------------- 2단계: 펼치기
+
+
+def _texts(rows: Iterable[Any], target_type: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = defaultdict(list)
+    for row in rows:
+        if row.target_type == target_type:
+            out[row.target_code].append(row.text)
+    return out
+
+
+def _concept_texts(src: SourceFiles) -> dict[str, list[str]]:
+    extra = _texts(src.terms, "concept")
+    return {c.code: [c.code, c.pref_label, *extra.get(c.code, [])] for c in src.concepts}
+
+
+def _norm_set(texts: Iterable[str | None]) -> list[str]:
+    return sorted({n for n in (normalize_term(t) for t in texts if t) if n})
+
+
+def _path(classes: dict[str, ClassSpec], code: str) -> list[str]:
+    path: list[str] = []
+    current: str | None = code
+    while current is not None:
+        path.insert(0, current)
+        current = classes[current].parent
+    return path
+
+
+def _effective(src: SourceFiles, path: list[str]) -> dict[str, EffectiveProperty]:
+    merged: dict[str, dict[str, Any]] = {}
+    for cls_code in path:
+        for prop, c in src.constraints.get(cls_code, {}).items():
+            base = merged.setdefault(prop, {"required": False, "min": None, "max": None, "severity": {}})
+            for field in ("required", "min", "max"):
+                if getattr(c, field) is not None:
+                    base[field] = getattr(c, field)
+            base["severity"] = {**base["severity"], **(c.severity or {})}
+    return {prop: EffectiveProperty(**{**v, "severity": {**src.meta.severity_defaults, **v["severity"]}})
+            for prop, v in sorted(merged.items())}
+
+
+def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict[str, Any]:
+    classes = src.classes
+    children: dict[str, list[str]] = defaultdict(list)
+    for code, cls in classes.items():
+        if cls.parent:
+            children[cls.parent].append(code)
+    class_texts = _texts(src.terms, "class")
+    rules_by_class: dict[str, list[str]] = defaultdict(list)
+    for rule in rules:
+        rules_by_class[rule.applies_to].append(rule.id)
+
+    built: dict[str, dict[str, Any]] = {}
+    for code, cls in classes.items():
+        path = _path(classes, code)
+        family_root = next((c for c in reversed(path) if classes[c].key_properties is not None), None)
+        built[code] = {
+            "label": cls.label.model_dump(), "definition": cls.definition, "parent": cls.parent,
+            "leaf": not children.get(code), "path": path, "family_root": family_root,
+            "properties": _effective(src, path),
+            "declared": {p: c.model_dump(exclude_none=True) for p, c in sorted(src.constraints.get(code, {}).items())},
+            "key_properties": [KeyProperty(**kp.model_dump()) for kp in classes[family_root].key_properties or []]
+            if family_root else [],
+            "distinguishing": sorted({p for c in path for p in classes[c].distinguishing_properties}),
+            "own_distinguishing": sorted(cls.distinguishing_properties),
+            "rules": sorted(r for c in path for r in rules_by_class.get(c, [])),
+            "terms": _norm_set([code, cls.label.ko, cls.label.en, *class_texts.get(code, [])]),
+        }
+
+    for code, data in built.items():
+        _check_flattened(code, data, built, rules, errors)
+        siblings = [s for s in children.get(data["parent"] or "", []) if s != code and built[s]["leaf"]]
+        markers = {p for s in siblings for p in built[s]["distinguishing"]} - set(data["properties"])
+        data["sibling_markers"] = sorted(markers) if data["leaf"] else []
+
+    prop_texts = _texts(src.terms, "property")
+    concept_texts = _concept_texts(src)
+    return {
+        "severity_defaults": dict(sorted(src.meta.severity_defaults.items())),
+        "classes": {code: CompiledClass(**data) for code, data in sorted(built.items())},
+        "properties": {
+            key: CompiledProperty(
+                label=p.label.model_dump(), datatype=p.datatype, canonical_unit=p.canonical_unit,
+                assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
+                value_patterns=[vp.model_dump() for vp in p.value_patterns],
+                terms=_norm_set([key, p.label.ko, p.label.en, *prop_texts.get(key, [])]),
+            ) for key, p in sorted(src.properties.items())
+        },
+        "concepts": {
+            c.code: CompiledConcept(scheme=c.scheme, pref_label=c.pref_label, broader=c.broader, selectable=c.selectable,
+                                    is_none=c.is_none, terms=_norm_set(concept_texts[c.code]))
+            for c in sorted(src.concepts, key=lambda c: c.code)
+        },
+        "units": {normalize_term(u.unit): CompiledUnit(**u.model_dump()) for u in sorted(src.units, key=lambda u: u.unit)},
+        "terms": _term_index(src, class_texts, prop_texts, concept_texts),
+        "rules": {
+            r.id: CompiledRule(type=r.type, applies_to=r.applies_to, severity=r.severity, message=r.message,
+                               spec=r.model_dump(mode="json", by_alias=True,
+                                                 exclude={"id", "type", "applies_to", "severity", "message"}))
+            for r in sorted(rules, key=lambda r: r.id)
+        },
+    }
+
+
+def _check_flattened(code: str, data: dict[str, Any], built: dict[str, dict[str, Any]], rules: list[RuleBase],
+                     errors: list[str]) -> None:
+    for prop, eff in data["properties"].items():
+        if eff.min is not None and eff.max is not None and eff.min > eff.max:
+            errors.append(f"classes.{code}.{prop}: 펼친 제약의 min({eff.min})이 max({eff.max})보다 크다")
+    root = data["family_root"]
+    if root == code:
+        for kp in data["key_properties"]:
+            if kp.prop not in data["properties"]:
+                errors.append(f"classes.{code}.key_properties: {kp.prop}에 제약이 없다(constraints에 적는다)")
+    if data["leaf"]:
+        for prop in data["distinguishing"]:
+            if prop not in data["properties"]:
+                errors.append(f"classes.{code}: 구분 속성 {prop}에 제약이 없다(constraints에 적는다)")
+    for rule in rules:
+        if rule.applies_to == code:
+            for prop in referenced_props(rule):
+                if prop not in data["properties"]:
+                    errors.append(f"rules.{rule.id}: {prop}은(는) {code}의 속성이 아니다")
+
+
+def _term_index(src: SourceFiles, class_texts: dict[str, list[str]], prop_texts: dict[str, list[str]],
+                concept_texts: dict[str, list[str]]) -> dict[str, TermEntry]:
+    raw: dict[str, tuple[set[str], set[tuple[str, str]]]] = defaultdict(lambda: (set(), set()))
+
+    def add(kind: str, code: str, texts: Iterable[str | None]) -> None:
+        for text in texts:
+            norm = normalize_term(text) if text else ""
+            if norm:
+                raw[norm][0].add(text)  # type: ignore[arg-type]
+                raw[norm][1].add((kind, code))
+
+    for code, cls in src.classes.items():
+        add("class", code, [code, cls.label.ko, cls.label.en, *class_texts.get(code, [])])
+    for key, prop in src.properties.items():
+        add("property", key, [key, prop.label.ko, prop.label.en, *prop_texts.get(key, [])])
+    for code, texts in concept_texts.items():
+        add("concept", code, texts)
+    return {norm: TermEntry(text=min(texts), targets=[TermTarget(type=k, code=c) for k, c in sorted(targets)])  # type: ignore[arg-type]
+            for norm, (texts, targets) in sorted(raw.items())}

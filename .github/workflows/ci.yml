@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
+      - run: uv sync --locked
+      - name: 단위 테스트(LLM·Docker·네트워크 없이)
+        run: uv run pytest -q -m "not neo4j"
+      - name: 계약 생성물이 contracts.py와 같은지
+        run: |
+          uv run registry contracts export
+          git diff --exit-code -- contracts/
+      - name: 계약 하위 호환(contract_version이 같으면 기준 커밋의 예시가 통과해야 함)
+        run: uv run python scripts/check_contract_compat.py "origin/${{ github.base_ref || 'main' }}"
+
+  neo4j:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
+      - run: uv sync --locked
+      - name: 통합 테스트(testcontainers)
+        run: uv run pytest -q -m neo4j
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 생성 타입이 계약 JSON Schema와 같은지
+        run: |
+          pnpm gen:types
+          git diff --exit-code -- src/contract.gen.ts
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm build
+      - run: pnpm test

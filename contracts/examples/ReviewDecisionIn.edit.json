@@ -1,0 +1,9 @@
+{
+  "action": "edit",
+  "reviewer": "kim",
+  "edits": {
+    "material": "SUS304",
+    "strengthGrade": "A2-70"
+  },
+  "review_round": 1
+}

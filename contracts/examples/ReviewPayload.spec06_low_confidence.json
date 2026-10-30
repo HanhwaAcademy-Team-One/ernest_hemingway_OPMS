@@ -1,0 +1,79 @@
+{
+  "contract_version": "1",
+  "review_kind": "register",
+  "review_id": "01JBX6P8R0T2W4Y6A8C0E2G4JD",
+  "review_no": "rv-0006",
+  "doc_id": "01JBX6P8N9Q1S3V5X7Z9B1D3FG",
+  "doc_no": "doc-0006",
+  "ontology_version": "0.3.0",
+  "review_round": 1,
+  "class": {
+    "code": "HexBolt",
+    "label": "육각볼트",
+    "confidence": 0.6,
+    "signals": {
+      "direct_term": false,
+      "distinguishing_ok": true,
+      "competing": [],
+      "sibling_evidence": []
+    },
+    "reason": "품명이 '볼트'뿐이라 육각 머리 여부를 원문에서 확인할 수 없다.",
+    "path": [
+      "MechanicalPart",
+      "Fastener",
+      "Bolt",
+      "HexBolt"
+    ],
+    "path_labels": [
+      "기계 부품",
+      "체결 부품",
+      "볼트",
+      "육각볼트"
+    ],
+    "candidates": [
+      {
+        "code": "HexFlangeBolt",
+        "label": "육각플랜지볼트",
+        "rank_score": 0.0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "text",
+      "text": "협력사 A 견적 사양",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "properties": [],
+  "issues": [
+    {
+      "stage": "map_class",
+      "level": "warning",
+      "prop_key": null,
+      "code": "low_confidence",
+      "message": "매핑 점수 0.6이 임계값 0.70보다 낮다",
+      "data": {
+        "score": 0.6,
+        "threshold": 0.7
+      }
+    }
+  ],
+  "duplicates": [],
+  "allowed_actions": [
+    "set_class",
+    "reject"
+  ],
+  "approve_blockers": []
+}

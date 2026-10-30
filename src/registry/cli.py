@@ -1,0 +1,274 @@
+"""registry CLI(typer)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+from langchain_core.runnables import RunnableConfig, RunnableLambda
+from langchain_core.tracers.langchain import wait_for_all_tracers
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from registry import service
+from registry.config import PROJECT_ROOT, get_settings
+from registry.context import RegistryContext, build_context, require
+from registry.graph import build_graph
+from registry.stores.neo4j_client import Neo4jClient
+
+CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
+PING_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # ping이 그래프에 넣는 사양서(가장 짧은 것)
+
+app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")
+contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(contracts/)")
+app.add_typer(contracts_app, name="contracts")
+ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontology/) → 컴파일 → Neo4j")
+app.add_typer(ontology_app, name="ontology")
+seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
+app.add_typer(seed_app, name="seed")
+prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
+app.add_typer(prompts_app, name="prompts")
+
+
+@app.callback()
+def main() -> None:
+    """registry 명령 모음."""
+    # 파이프로 받을 때 Windows 기본 인코딩(cp949)이 아니라 UTF-8 JSON을 내보낸다
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
+
+
+def _echo(data: Any) -> None:
+    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+@contextmanager
+def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
+    """SqliteSaver(data/checkpoints.sqlite)로 compile한 그래프와 context. 끝나면 trace 전송을 기다린다."""
+    CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
+        try:
+            yield build_graph().compile(checkpointer=saver), build_context(get_settings())
+        finally:
+            wait_for_all_tracers()
+
+
+def _report(result: service.RunResult) -> None:
+    _echo({"review_id": result.review_id, "review_no": result.review_no, "status": result.status,
+           "part_no": result.state.get("part_no"), "payload": result.payload})
+
+
+@app.command()
+def run(
+    path: Path,
+    supplier: Annotated[str | None, typer.Option(help="data/seed/suppliers.yaml의 협력사 코드")] = None,
+    supplier_part_no: Annotated[str | None, typer.Option(help="협력사 품번")] = None,
+) -> None:
+    """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다."""
+    if not path.is_file():
+        raise typer.BadParameter(f"파일이 없습니다: {path}")
+    with _pipeline() as (graph, ctx):
+        _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no))
+
+
+@app.command()
+def resume(
+    review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")],
+    action: Annotated[str, typer.Option(help="approve|edit|set_class|reject")],
+    reviewer: Annotated[str, typer.Option()] = "cli",
+    edits: Annotated[str | None, typer.Option(help='JSON. 예: {"material": "SUS304"}')] = None,
+    link_to: Annotated[str | None, typer.Option()] = None,
+    accept_conflicts: Annotated[bool, typer.Option()] = False,
+    confirm_doc_supplier_part_no: Annotated[bool, typer.Option()] = False,
+    class_code: Annotated[str | None, typer.Option()] = None,
+    reject_reason: Annotated[str | None, typer.Option(help="KEY_PROPERTY_GAP|LOW_QUALITY|NOT_PART|DUPLICATE_DOC|OTHER")] = None,
+    review_round: Annotated[int | None, typer.Option(help="생략하면 현재 라운드")] = None,
+    comment: Annotated[str, typer.Option()] = "",
+) -> None:
+    """검토 결정을 넣어 재개한다. 다시 멈추면 payload를 기록하고 출력한다."""
+    decision: dict[str, Any] = {"action": action, "reviewer": reviewer}
+    optional = {"edits": json.loads(edits) if edits else None, "link_to": link_to, "class_code": class_code,
+                "reject_reason": reject_reason, "review_round": review_round}
+    decision |= {k: v for k, v in optional.items() if v is not None}
+    decision |= {k: v for k, v in {"accept_conflicts": accept_conflicts,
+                                    "confirm_doc_supplier_part_no": confirm_doc_supplier_part_no,
+                                    "comment": comment}.items() if v}
+    with _pipeline() as (graph, ctx):
+        _report(service.resume_run(graph, ctx, review, decision))
+
+
+@app.command()
+def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")]) -> None:
+    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다."""
+    with _pipeline() as (graph, ctx):
+        _report(service.retry_run(graph, ctx, review))
+
+
+@app.command()
+def reconcile(apply: Annotated[bool, typer.Option("--apply", help="어긋난 건의 운영 DB 등록 기록을 다시 쓴다")] = False) -> None:
+    """Neo4j에 등록된 품목과 운영 DB 검토 건이 어긋난 건을 찾는다(등록 커밋 뒤 운영 DB 기록이 빠진 건)."""
+    with _pipeline() as (graph, ctx):
+        report = service.reconcile(graph, ctx, apply=apply)
+    _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown})
+    typer.echo("어긋난 건 없음" if not report.mismatched else
+               f"어긋난 건 {len(report.mismatched)}건" + (f", 다시 기록 {len(report.applied)}건" if apply else ""))
+
+
+@app.command()
+def ping(
+    llm: Annotated[bool, typer.Option("--llm", help="모델에 1회 호출해 본다(API 비용)")] = False,
+) -> None:
+    """운영·평가 Neo4j에 ping하고 현재 규칙 버전과 사양서 파싱을 확인한다(LangSmith trace 1건). 기본은 LLM을 부르지 않는다."""
+    settings = get_settings()
+    result: dict[str, Any] = {"neo4j": {}}
+    ok = True
+    for target in ("main", "eval"):
+        conn = settings.neo4j_conn(target)
+        try:
+            with Neo4jClient.from_conn(conn) as client:
+                client.ping()
+            result["neo4j"][target] = {"uri": conn.uri, "ok": True}
+        except Exception as exc:  # 연결 실패 내용을 그대로 보여 주고 계속 진행한다
+            ok = False
+            result["neo4j"][target] = {"uri": conn.uri, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    ctx = build_context(settings)
+    config: RunnableConfig = {"run_name": "registry:ping", "tags": [settings.APP_ENV], "metadata": {"command": "ping"}}
+    try:
+        result["checks"] = RunnableLambda(lambda _: _ping_checks(ctx, llm)).invoke(None, config)
+    except Exception as exc:  # 확인 실패 내용을 그대로 보여 준다
+        ok = False
+        result["checks"] = {"error": f"{type(exc).__name__}: {exc}"}
+    result["langsmith_tracing"] = settings.LANGSMITH_TRACING
+    wait_for_all_tracers()
+
+    _echo(result)
+    raise typer.Exit(0 if ok else 1)
+
+
+def _ping_checks(ctx: RegistryContext, call_llm: bool) -> dict[str, Any]:
+    from registry.llm.client import SettingsChatModel, load_prompt, structured
+    from registry.llm.render import blocks_json, candidates_table
+    from registry.llm.schemas import ClassMappingOutput
+    from registry.nodes.map_class import rank_candidates
+
+    ontology = require(ctx.ontology, "ontology")
+    version = ontology.current_version()
+    snapshot = ontology.load(version)
+    blocks = require(ctx.parsers, "parsers").parse(PING_SPEC)
+    out: dict[str, Any] = {"ontology_version": version, "spec": PING_SPEC.name, "blocks": len(blocks)}
+    if call_llm:
+        model = require(ctx.llm, "llm")
+        settings = require(ctx.settings, "settings")
+        messages = load_prompt("class_mapping").chat().format_messages(
+            candidates=candidates_table(snapshot, rank_candidates(snapshot, blocks, settings.mapping.max_candidates)),
+            blocks_json=blocks_json(blocks))
+        mapped = structured(model, ClassMappingOutput).invoke(messages)
+        out["llm"] = {"model": settings.LLM_MODEL, "class_code": mapped.class_code,
+                      "dropped_settings": model.dropped if isinstance(model, SettingsChatModel) else []}
+    return out
+
+
+def _compiled_source(src: Path | None) -> tuple[Path, Any]:
+    from registry.ontology.compile import CompileError, compile_ontology
+    from registry.ontology.spec import SourceError
+
+    settings = get_settings()
+    src_dir = src or PROJECT_ROOT / settings.ONTOLOGY_DIR
+    try:
+        compiled = compile_ontology(src_dir, issue_levels=settings.issue_levels)
+    except (CompileError, SourceError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    for warning in compiled.warnings:
+        typer.echo(f"경고: {warning}", err=True)
+    return src_dir, compiled
+
+
+@ontology_app.command("diff")
+def ontology_diff(src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None) -> None:
+    """Neo4j의 현재 버전과 비교해 바뀔 것, 영향받는 품목, 필요한 버전 올림 수준을 보인다. 쓰지 않는다."""
+    from registry.ontology import loader
+
+    _, compiled = _compiled_source(src)
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        report = loader.diff(client, compiled)
+    typer.echo("\n".join(report.lines()))
+    raise typer.Exit(1 if report.problems else 0)
+
+
+@ontology_app.command("sync")
+def ontology_sync(
+    src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
+    applied_by: Annotated[str | None, typer.Option(help="적용한 사람(기본 OS 사용자)")] = None,
+    allow_dirty: Annotated[bool, typer.Option(help="커밋하지 않은 변경으로 sync(APP_ENV=dev만)")] = False,
+) -> None:
+    """원본을 컴파일해 Neo4j에 버전별 스냅샷과 온톨로지 그래프로 반영한다(PRD 10.4절)."""
+    import getpass
+
+    from registry.ontology import loader
+
+    src_dir, compiled = _compiled_source(src)
+    settings = get_settings()
+    git = loader.git_state([src_dir, Path(loader.__file__).parent], PROJECT_ROOT)
+    with Neo4jClient.from_conn(settings.neo4j_conn("main")) as client:
+        try:
+            report = loader.sync(client, compiled, git=git, applied_by=applied_by or getpass.getuser(),
+                                 allow_dirty=allow_dirty, app_env=settings.APP_ENV)
+        except loader.SyncRefused as exc:
+            typer.echo(f"sync하지 않음:\n{exc}", err=True)
+            raise typer.Exit(1) from exc
+    typer.echo("\n".join(report.lines()))
+    if not report.unchanged:
+        typer.echo(f"반영: {compiled.version} ({compiled.hash}, git {git.commit or '-'}{' dirty' if git.dirty else ''})")
+
+
+@seed_app.command("load")
+def seed_load(
+    seed_dir: Annotated[Path, typer.Option(help="시드 디렉터리")] = PROJECT_ROOT / "data" / "seed",
+) -> None:
+    """시드 제품을 Neo4j 현재 온톨로지 버전으로 검사한 뒤 MERGE한다(멱등, PRD 10.4절 7번)."""
+    from registry.ontology import loader
+    from registry.ontology.source import Neo4jOntologySource, OntologyVersionNotFound
+    from registry.stores.seed import SeedError
+
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        source = Neo4jOntologySource(client)
+        try:
+            snapshot = source.load(source.current_version())
+            plan = loader.seed_load(client, snapshot, seed_dir)
+        except (OntologyVersionNotFound, SeedError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+    for warning in plan.warnings:
+        typer.echo(f"경고: {warning}", err=True)
+    links = sum(len(p.supplier_parts) for p in plan.parts)
+    typer.echo(f"시드 적재: 품목 {len(plan.parts)}건, 협력사 {len(plan.suppliers)}곳, 협력사 품번 {links}건 "
+               f"(온톨로지 {snapshot.version})")
+
+
+@contracts_app.command("export")
+def contracts_export() -> None:
+    """contracts.py에서 JSON Schema와 예시를 만든다. 다음은 pnpm --dir web gen:types."""
+    from registry.contract_export import CONTRACTS_DIR, export
+
+    for path in export():
+        typer.echo(path.relative_to(CONTRACTS_DIR.parent).as_posix())
+
+
+@prompts_app.command("lock")
+def prompts_lock() -> None:
+    """프롬프트 version·본문 해시를 versions.lock에 쓴다. 본문만 바꾸고 version을 올리지 않았으면 거부한다."""
+    from registry.llm.client import write_lock
+
+    try:
+        _echo(write_lock())
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc

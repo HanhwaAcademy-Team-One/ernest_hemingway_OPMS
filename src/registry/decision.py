@@ -1,0 +1,264 @@
+"""검토의 판단(PRD 7절 review). State dict와 스냅샷만 받는 순수 함수다. review 노드는 interrupt와 쓰기만 한다."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from pydantic import ValidationError
+
+from registry import lifecycle
+from registry.contracts import (
+    ClassCandidate, ClassInfo, ClassSignals, DuplicateView, IssueView, KeyValuePair, PropertyView, ReviewDecisionIn,
+    ReviewPayload,
+)
+from registry.issues import ACTION_LABELS, feedback_message, make_issue
+from registry.ontology.source import OntologySnapshot
+from registry.state import Issue, PropValue, ReviewDecision
+
+State = Mapping[str, Any]
+AUTO_REVIEWER = "auto"
+_LEVEL_RANK = {"ok": 0, "warning": 1, "error": 2}
+_EMPTY_SIGNALS = {"direct_term": False, "distinguishing_ok": False, "competing": [], "sibling_evidence": []}
+
+
+def current_round(state: State) -> int:
+    """이번 검토 라운드. 노드가 중간에 죽어 다시 실행돼도 State의 review_round는 그대로이므로 같은 값이 나온다."""
+    return int(state.get("review_round") or 0) + 1
+
+
+# ---------------------------------------------------------------- payload
+
+
+def _display(pv: Mapping[str, Any] | None) -> Any:
+    """화면·비교표의 표시값. value가 None이면 raw_value(5절 개념값 불변식)."""
+    if pv is None:
+        return None
+    return pv["value"] if pv.get("value") is not None else pv.get("raw_value")
+
+
+def _class_view(state: State, snapshot: OntologySnapshot) -> ClassInfo:
+    code = state.get("class_code")
+    info = snapshot.class_info(code) if code else None
+
+    def label_of(c: str) -> str:
+        found = snapshot.class_info(c)
+        return found["label"] if found else c  # 스냅샷에 없는 클래스(class_removed)는 코드로 대신한다
+
+    path = list(info["path"]) if info else ([code] if code else [])
+    candidates = [ClassCandidate(code=c["class_code"], label=c.get("label") or label_of(c["class_code"]),
+                                 rank_score=c.get("rank_score", 0.0))
+                  for c in state.get("class_candidates") or [] if c["class_code"] != code]
+    return ClassInfo(
+        code=code, label=label_of(code) if code else None, confidence=state.get("class_confidence", 0.0) if code else 0.0,
+        signals=ClassSignals(**{**_EMPTY_SIGNALS, **(state.get("class_signals") or {})}),
+        reason=state.get("class_reason", ""), path=path, path_labels=[label_of(c) for c in path], candidates=candidates,
+    )
+
+
+def _datatype_of(value: Any) -> str:
+    return "decimal" if isinstance(value, int | float) and not isinstance(value, bool) else "string"
+
+
+def _property_views(state: State, issues: list[Issue]) -> list[PropertyView]:
+    specs = {s["prop_key"]: s for s in state.get("property_specs") or []}
+    extracted = state.get("extracted") or {}
+    overrides = state.get("overrides") or {}
+    normalized = state.get("normalized") or {}
+    keys = list(specs) + [k for k in {**extracted, **overrides, **normalized} if k not in specs]
+
+    views = []
+    for key in keys:
+        pv = normalized.get(key) or overrides.get(key) or extracted.get(key)
+        spec = specs.get(key, {})
+        evidence = (pv or {}).get("evidence") or {}
+        status = "ok"
+        for issue in issues:
+            if issue["prop_key"] == key and _LEVEL_RANK[issue["level"]] > _LEVEL_RANK[status]:
+                status = issue["level"]
+        views.append(PropertyView(
+            prop_key=key, label=spec.get("label") or key,
+            value=pv["value"] if pv else None, unit=pv.get("unit") if pv else None,
+            raw_value=pv.get("raw_value") if pv else None, candidates=pv.get("candidates") if pv else None,
+            raw_text=evidence.get("raw_text"), block_id=evidence.get("block_id"),
+            presence=pv["presence"] if pv else "not_found", methods=list(evidence.get("methods") or []),
+            confidence=evidence.get("confidence", 0.0), required=spec.get("required", False),
+            datatype=spec.get("datatype") or _datatype_of(_display(pv)), canonical_unit=spec.get("canonical_unit"),
+            allowed=list(spec.get("allowed") or []), source="override" if key in overrides else "extracted",
+            status=status,
+        ))
+    return views
+
+
+def _duplicate_views(state: State, snapshot: OntologySnapshot) -> list[DuplicateView]:
+    """label과 비교표(key_values)는 후보의 part_values(기존 품번의 핵심 속성값)로 만든다."""
+    normalized = state.get("normalized") or {}
+    views = []
+    for dup in state.get("duplicates") or []:
+        part_values = dup["part_values"]
+        views.append(DuplicateView(
+            part_no=dup["part_no"], label=snapshot.part_label(dup["class_code"], dict(part_values)),
+            class_code=dup["class_code"], score=dup["score"], verdict=dup["verdict"], capped=dup["capped"],
+            via=dup["via"], supplier_part_source=dup["supplier_part_source"],
+            key_values={k: KeyValuePair(doc=_display(normalized.get(k)), part=v) for k, v in part_values.items()},
+            matched=dup["matched"],
+            conflicts={k: KeyValuePair(doc=v.get("doc"), part=v.get("part")) for k, v in dup["conflicts"].items()},
+        ))
+    return views
+
+
+def build_payload(state: State, snapshot: OntologySnapshot, *, review_no: str, doc_no: str) -> ReviewPayload:
+    """interrupt 앞에서 부른다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 issues에 보인다."""
+    issues = lifecycle.active_issues(state)
+    return ReviewPayload(
+        review_id=state["review_id"], review_no=review_no, doc_id=state["doc_id"], doc_no=doc_no,
+        ontology_version=state["ontology_version"], review_round=current_round(state),
+        class_info=_class_view(state, snapshot), blocks=list(state.get("blocks") or []),
+        properties=_property_views(state, issues), issues=[IssueView(**i) for i in issues],
+        duplicates=_duplicate_views(state, snapshot),
+        allowed_actions=lifecycle.allowed_actions(state), approve_blockers=lifecycle.approve_blockers(state),
+    )
+
+
+# ---------------------------------------------------------------- 재개 값 적용
+
+
+def _invalid(delta: dict[str, Any], message: str, data: dict[str, Any]) -> dict[str, Any]:
+    delta["issues_by_stage"]["review"] = [make_issue("review", "invalid_decision", None, message, data=data)]
+    return delta
+
+
+def _prop_label(snapshot: OntologySnapshot, key: str) -> str:
+    """속성 라벨. 고정 버전의 어느 리프 클래스에도 없으면 키를 그대로 쓴다."""
+    for leaf in snapshot.leaf_classes():
+        for spec in snapshot.property_specs(leaf["class_code"]):
+            if spec["prop_key"] == key:
+                return spec.get("label") or key
+    return key
+
+
+def _contract_error(state: State, decision: dict[str, Any], snapshot: OntologySnapshot) -> tuple[str, dict] | None:
+    """② 계약 검증. 맞으면 None, 아니면 (담당자용 메시지, data)."""
+    try:
+        ReviewDecisionIn.model_validate(decision)
+    except ValidationError as exc:
+        return feedback_message("invalid_decision", "contract"), {"errors": [e["msg"] for e in exc.errors()]}
+    action = decision["action"]
+    allowed = lifecycle.allowed_actions(state)
+    if action not in allowed:
+        message = feedback_message("invalid_decision", "action", action=ACTION_LABELS.get(action, action),
+                                   allowed=", ".join(ACTION_LABELS[a] for a in allowed))
+        return message, {"action": action, "allowed_actions": allowed}
+    if action == "edit":
+        known = {s["prop_key"] for s in state.get("property_specs") or []}
+        unknown = sorted(set(decision["edits"]) - known)
+        if unknown:
+            props = ", ".join(_prop_label(snapshot, k) for k in unknown)
+            return feedback_message("invalid_decision", "unknown_edit", props=props), {"unknown": unknown}
+    if action == "set_class" and not snapshot.is_leaf(decision["class_code"]):
+        code = decision["class_code"]
+        info = snapshot.class_info(code)
+        message = (feedback_message("invalid_decision", "not_leaf", class_label=info["label"], class_code=code) if info
+                   else feedback_message("invalid_decision", "unknown_class", class_code=code))
+        return message, {"class_code": code}
+    rnd = decision.get("review_round")
+    if rnd is not None and rnd != current_round(state):
+        data = {"review_round": rnd, "current_round": current_round(state)}
+        return feedback_message("invalid_decision", "stale_round", **data), data
+    return None
+
+
+def _human_value(key: str, value: Any, base: Mapping[str, Any] | None) -> PropValue:
+    evidence = (base or {}).get("evidence") or {}
+    return {
+        "prop_key": key, "value": value, "unit": None, "raw_value": None if value is None else str(value),
+        "raw_unit": None, "candidates": None, "presence": "stated_none" if value is None else "stated",
+        "evidence": {"raw_text": evidence.get("raw_text"), "block_id": evidence.get("block_id"), "methods": ["human"],
+                     "confidence": 1.0, "trace_id": None, "note": None},
+    }
+
+
+def _repin(state: State, delta: dict[str, Any], current_version: str, snapshot: OntologySnapshot) -> None:
+    """⑤ 승인 시 규칙 버전이 바뀌었으면 새 버전으로 다시 고정한다."""
+    code = state.get("class_code")
+    delta["ontology_version"] = current_version
+    review = [make_issue("review", "ontology_changed", None,
+                         feedback_message("ontology_changed", "review", before=state["ontology_version"],
+                                          after=current_version),
+                         data={"from": state["ontology_version"], "to": current_version})]
+    if code and snapshot.is_leaf(code):
+        delta["repinned"] = True
+        delta["property_specs"] = snapshot.property_specs(code)
+    else:
+        review.append(make_issue("review", "class_removed", None, f"새 규칙 버전({current_version})에 {code} 분류가 없거나 하위 분류가 생겨, 클래스를 다시 골라야 합니다",
+                                 data={"class_code": code}))
+        delta["property_specs"] = []
+    delta["issues_by_stage"]["review"] = review
+
+
+def apply_decision(state: State, decision: Mapping[str, Any], current_version: str,
+                   load_snapshot: Callable[[str], OntologySnapshot]) -> dict[str, Any]:
+    """재개 값을 State 변경분으로 바꾼다. 순서는 PRD 7절 ①~⑥ 그대로다."""
+    decision = dict(decision)
+    # ① 재개 때마다(action 무관) reserve·register 이슈를 비운다. review 단계는 이번 결과로 교체한다
+    delta: dict[str, Any] = {"issues_by_stage": {**lifecycle.invalidate("resume"), "review": []},
+                             "repinned": False, "decision": decision}
+    # ② auto_hold는 auto 모드의 내부 결정이라 계약 검증을 거치지 않는다
+    if decision.get("action") == "auto_hold":
+        delta["status"] = "needs_review"
+        return delta
+    error = _contract_error(state, decision, load_snapshot(state["ontology_version"]))
+    if error is not None:
+        return _invalid(delta, *error)
+
+    action = decision["action"]
+    if action == "edit":  # ③
+        extracted = state.get("extracted") or {}
+        overrides = dict(state.get("overrides") or {})
+        for key, value in decision["edits"].items():
+            overrides[key] = _human_value(key, value, extracted.get(key) or overrides.get(key))
+        delta["overrides"] = overrides
+    elif action == "set_class":  # ④
+        delta["issues_by_stage"].update(lifecycle.invalidate("set_class"))
+        delta.update(class_code=decision["class_code"], retry_count=0, retry_targets=[], extracted={},
+                     extraction_attempts=[], overrides={}, property_specs=[])
+    elif action == "approve" and current_version != state["ontology_version"]:  # ⑤
+        _repin(state, delta, current_version, load_snapshot(current_version))
+    elif action == "reject":
+        delta["status"] = "rejected"
+    # ⑥ approve가 아니거나 버전이 같으면 repinned=False(위 기본값)
+    return delta
+
+
+# ---------------------------------------------------------------- auto 모드와 협력사 품번
+
+
+def auto_decide(state: State) -> ReviewDecision:
+    """PRD 8절 review_mode="auto". ①을 무효화보다 먼저 판단하므로 되돌아온 건이 반복되지 않는다."""
+    base: ReviewDecision = {"reviewer": AUTO_REVIEWER, "review_round": current_round(state)}
+    if (lifecycle.returned_issues(state) or "approve" not in lifecycle.allowed_actions(state)
+            or lifecycle.approve_blockers(state)):
+        return {**base, "action": "auto_hold"}
+    confirmed = [d for d in state.get("duplicates") or [] if d["verdict"] == "confirmed"]
+    if confirmed:
+        top = confirmed[0]
+        if top["via"] == "supplier_part_no" and top["supplier_part_source"] == "document":
+            return {**base, "action": "auto_hold"}  # 문서에서 읽은 협력사 품번은 사람 확인 없이 연결하지 않는다
+        return {**base, "action": "approve", "link_to": top["part_no"]}
+    return {**base, "action": "approve", "link_to": None}
+
+
+def supplier_part_to_write(state: State) -> dict[str, str] | None:
+    """이번 등록에서 저장할 협력사 품번(reserve 3·register 4가 함께 쓴다). 저장하지 않으면 None.
+
+    supplier가 있고, 입력값이거나 confirm_doc_supplier_part_no로 확인된 문서값일 때만 저장한다.
+    """
+    supplier = state.get("supplier")
+    if not supplier:
+        return None
+    if state.get("supplier_part_no"):
+        return {"supplier": supplier, "supplier_part_no": state["supplier_part_no"], "source": "input"}
+    doc = state.get("doc_supplier_part_no") or {}
+    if doc.get("value") and (state.get("decision") or {}).get("confirm_doc_supplier_part_no"):
+        return {"supplier": supplier, "supplier_part_no": doc["value"], "source": "document"}
+    return None

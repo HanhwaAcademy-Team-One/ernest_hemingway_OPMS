@@ -1,0 +1,118 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b4",
+        "quote": "육각볼트"
+      },
+      {
+        "block_id": "b1",
+        "quote": "제품 사양서 · 육각볼트"
+      }
+    ],
+    "reason": "품명 열과 제목에 '육각볼트'가 적혀 있다. 플랜지 관련 표기는 없다.",
+    "class_code": "HexBolt",
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M10",
+          "unit": null,
+          "raw_text": "M10×50",
+          "block_id": "b4",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "복합 표기에서 분해"
+        },
+        {
+          "prop_key": "length",
+          "presence": "stated",
+          "value": "50",
+          "unit": null,
+          "raw_text": "M10×50",
+          "block_id": "b4",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "복합 표기에서 분해"
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SUS316",
+          "unit": null,
+          "raw_text": "SUS316",
+          "block_id": "b4",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated",
+          "value": "아연도금",
+          "unit": null,
+          "raw_text": "아연도금",
+          "block_id": "b4",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "widthAcrossFlats",
+          "presence": "stated",
+          "value": "16",
+          "unit": "mm",
+          "raw_text": "16 mm",
+          "block_id": "b4",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        }
+      ],
+      "supplier_part_no": null
+    },
+    {
+      "props": [
+        {
+          "prop_key": "strengthGrade",
+          "presence": "stated",
+          "value": "A4-80",
+          "unit": null,
+          "raw_text": "A4-80",
+          "block_id": "b6",
+          "confidence": 0.9,
+          "ambiguous": false,
+          "note": "비고란에서 확인"
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

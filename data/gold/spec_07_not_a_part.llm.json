@@ -1,0 +1,15 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b1",
+        "quote": "4분기 납기 일정 및 견적 요청 안내"
+      }
+    ],
+    "reason": "납기 일정과 견적 요청을 알리는 안내문이며 부품 사양이 없다.",
+    "class_code": null,
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": []
+}

@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "STALE_ROUND",
+    "message": "화면이 본 라운드(1)가 현재 라운드(2)와 다릅니다. 새로 고쳐 주세요",
+    "details": {
+      "review_round": 1,
+      "current_round": 2
+    }
+  }
+}

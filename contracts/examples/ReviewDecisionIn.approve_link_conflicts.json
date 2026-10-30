@@ -1,0 +1,8 @@
+{
+  "action": "approve",
+  "reviewer": "kim",
+  "link_to": "F-2001",
+  "accept_conflicts": true,
+  "review_round": 1,
+  "comment": "길이 표기 오류 확인"
+}

@@ -1,0 +1,22 @@
+{
+  "action_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC-r2",
+  "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+  "kind": "approve",
+  "status": "done",
+  "result": {
+    "review_status": "in_review",
+    "review_round": 3,
+    "part_no": null,
+    "returned_issues": [
+      {
+        "stage": "reserve",
+        "level": "error",
+        "prop_key": null,
+        "code": "duplicate_unresolved",
+        "message": "confirmed 후보 B-10234가 있어 신규 등록할 수 없다. B-10234에 연결하거나 반려한다",
+        "data": null
+      }
+    ]
+  },
+  "error": null
+}

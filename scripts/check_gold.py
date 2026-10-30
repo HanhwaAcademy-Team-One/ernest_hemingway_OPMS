@@ -1,0 +1,332 @@
+"""gold 파일 검사(PRD Step 3). Neo4j·LLM 없이 돈다: uv run python scripts/check_gold.py
+
+- 사양서(data/specs)·gold(data/gold/<spec>.json)·고정 LLM 출력(<spec>.llm.json)이 1:1인가
+- gold의 class_code·prop_key·개념 코드·이슈 코드가 ontology/ 원본(compile_ontology)과 이슈 등록부에 있는가
+- checkpoints가 묶음(parse·llm·normalize·dedupe) → 체크포인트 형식이고, 한 번만 나와야 하는 체크포인트가 한 번만 있는가
+- 정답 필드와 checkpoints가 서로 맞는가(props = normalize 값, expected_issue_codes = issues_by_stage, duplicate_of = dedupe 1순위)
+- .llm.json이 schemas.py로 검증되고(모르는 키 없이), 모든 인용·raw_text가 원문과 parse.must_contain의 같은 블록에 있는가
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import yaml
+from pydantic import BaseModel, ValidationError
+
+from registry.config import PROJECT_ROOT
+from registry.graph import NODES
+from registry.issues import ISSUE_CODES
+from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
+from registry.ontology.compile import compile_ontology
+from registry.ontology.compiled import CompiledOntology
+
+GOLD_KEYS = ["source", "inputs", "class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict",
+             "traps", "checkpoints"]
+BUNDLES = ["parse", "llm", "normalize", "dedupe"]
+# 단계별 이슈를 검사하는 묶음(그 단계를 맡은 Step). 정답지에 그 묶음이 없으면(저신뢰 경로) 마지막 묶음에 둔다
+ISSUE_STAGE_BUNDLE = {"map_class": "llm", "extract": "llm", "normalize": "normalize", "validate": "normalize",
+                      "dedupe": "dedupe"}
+CHECKPOINTS = {"parse", "map_class", "extract", "normalize", "issues_by_stage", "dedupe", "path", "allowed_actions",
+               "final_answers"}
+ONCE = ("parse", "map_class", "path", "allowed_actions", "final_answers")  # 정답지에 한 번만 나온다
+FINAL_ANSWERS = ["class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict"]
+ACTIONS = {"approve", "edit", "set_class", "reject"}
+VERDICTS = {"confirmed", "suspected"}
+
+
+def squash(text: str) -> str:
+    """A.4의 근거 확인과 같은 비교: NFKC, 공백 무시."""
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def source_text(path: Path) -> str:
+    if path.suffix == ".xlsx":
+        book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            return "\n".join(str(v) for ws in book.worksheets for row in ws.iter_rows(values_only=True)
+                             for v in row if v is not None)
+        finally:
+            book.close()
+    return path.read_text(encoding="utf-8")
+
+
+def in_source(text_has: str, source: str) -> bool:
+    """블록 텍스트 조각이 원문에서 왔는가. 파서가 짜 맞춘 텍스트(표 행 "머리글=값 | …", 엑셀 두 열 "키: 값")는
+    머리글·키와 값을 따로 본다."""
+    if squash(text_has) in squash(source):
+        return True
+    pieces = re.split(r" \| |=|: ", text_has)
+    return len(pieces) > 1 and all(squash(p) in squash(source) for p in pieces)
+
+
+def validated(model: type[BaseModel], data: Any, where: str, errors: list[str]) -> Any:
+    try:
+        obj = model.model_validate(data)
+    except ValidationError as exc:
+        errors.append(f"{where}: {model.__name__} 검증 실패 {exc.errors()[0]['loc']} {exc.errors()[0]['msg']}")
+        return None
+    if obj.model_dump(mode="json") != data:
+        errors.append(f"{where}: {model.__name__}에 없는 키가 있거나 형식이 바뀌었다")
+    return obj
+
+
+class GoldChecker:
+    def __init__(self, root: Path, snapshot: CompiledOntology) -> None:
+        self.root = root
+        self.snapshot = snapshot
+        seed = yaml.safe_load((root / "data" / "seed" / "parts.yaml").read_text(encoding="utf-8"))["parts"]
+        self.seed_parts = {p["part_no"] for p in seed}
+        suppliers = yaml.safe_load((root / "data" / "seed" / "suppliers.yaml").read_text(encoding="utf-8"))["suppliers"]
+        self.suppliers = set(suppliers)
+        self.errors: list[str] = []
+
+    def err(self, where: str, message: str) -> None:
+        self.errors.append(f"{where}: {message}")
+
+    # ------------------------------------------------------------------ 파일 짝
+    def check_pairs(self) -> list[str]:
+        specs = {p.stem: p.name for p in (self.root / "data" / "specs").iterdir()
+                 if p.is_file() and not p.name.startswith(".")}
+        gold_dir = self.root / "data" / "gold"
+        golds = {p.name.removesuffix(".json") for p in gold_dir.glob("*.json") if not p.name.endswith(".llm.json")}
+        llms = {p.name.removesuffix(".llm.json") for p in gold_dir.glob("*.llm.json")}
+        for stem in sorted(set(specs) | golds | llms):
+            missing = [kind for kind, have in (("사양서", stem in specs), ("gold", stem in golds), ("llm", stem in llms))
+                       if not have]
+            if missing:
+                self.err(stem, f"짝이 없다: {', '.join(missing)} 없음")
+        return sorted(set(specs) & golds & llms)
+
+    # ------------------------------------------------------------------ gold 한 건
+    def check(self, stem: str) -> None:
+        gold_dir = self.root / "data" / "gold"
+        gold = json.loads((gold_dir / f"{stem}.json").read_text(encoding="utf-8"))
+        llm = json.loads((gold_dir / f"{stem}.llm.json").read_text(encoding="utf-8"))
+        if list(gold) != GOLD_KEYS:
+            self.err(stem, f"키가 형식과 다르다: {list(gold)}")
+            return
+        if not self.check_bundles(stem, gold["checkpoints"]):
+            return
+        gold = {**gold, "checkpoints": merged(gold["checkpoints"])}
+        spec_path = self.root / "data" / "specs" / gold["source"]
+        if spec_path.stem != stem:
+            self.err(stem, f"source {gold['source']}가 파일 이름과 다르다")
+            return
+        supplier = gold["inputs"]["supplier"]
+        if supplier is not None and supplier not in self.suppliers:
+            self.err(stem, f"inputs.supplier {supplier}이(가) suppliers.yaml에 없다")
+        class_code = gold["class_code"]
+        if class_code is not None and not self.snapshot.is_leaf(class_code):
+            self.err(stem, f"class_code {class_code}이(가) 리프 클래스가 아니다")
+            return
+        specs = {s["prop_key"]: s for s in self.snapshot.property_specs(class_code)} if class_code else {}
+        self.check_answers(stem, gold, specs)
+        self.check_checkpoints(stem, gold, specs)
+        self.check_llm(stem, gold, llm, specs, source_text(spec_path))
+
+    def check_bundles(self, stem: str, bundles: dict[str, dict[str, Any]]) -> bool:
+        if list(bundles) != [b for b in BUNDLES if b in bundles]:
+            self.err(stem, f"묶음 {list(bundles)}이(가) {BUNDLES} 안에서 이 순서여야 한다")
+            return False
+        names = [name for bundle in bundles.values() for name in bundle]
+        ok = True
+        if unknown := set(names) - CHECKPOINTS:
+            self.err(stem, f"모르는 체크포인트 {sorted(unknown)}")
+            ok = False
+        for name in ONCE:
+            if names.count(name) != 1:
+                self.err(stem, f"체크포인트 {name}이(가) {names.count(name)}번 있다(한 번이어야 한다)")
+                ok = False
+        stages = [s for b in bundles.values() for s in b.get("issues_by_stage", {})]
+        for stage in sorted({s for s in stages if stages.count(s) > 1}):
+            self.err(stem, f"issues_by_stage.{stage}이(가) 여러 묶음에 있다")
+            ok = False
+        for bundle, names in bundles.items():
+            for stage in names.get("issues_by_stage", {}):
+                owner = ISSUE_STAGE_BUNDLE.get(stage)
+                if owner in bundles and owner != bundle:
+                    self.err(stem, f"issues_by_stage.{stage}은(는) {owner} 묶음에 있어야 한다({bundle} 묶음에 있음)")
+                    ok = False
+        if ok and next(b[n] for b in bundles.values() for n in b if n == "final_answers") != FINAL_ANSWERS:
+            self.err(stem, f"final_answers는 {FINAL_ANSWERS}이다")
+            ok = False
+        return ok
+
+    def check_value(self, where: str, spec: dict[str, Any], value: Any) -> None:
+        if value is None:
+            return
+        if spec["datatype"] == "concept":
+            if value not in {a["code"] for a in spec["allowed"]}:
+                self.err(where, f"{value!r}은(는) {spec['scheme']}의 선택 가능한 개념이 아니다")
+        elif spec["datatype"] == "decimal":
+            if not isinstance(value, int | float) or isinstance(value, bool):
+                self.err(where, f"{value!r}은(는) 숫자가 아니다")
+        elif not isinstance(value, str) or (spec["pattern"] and not re.match(spec["pattern"], value)):
+            self.err(where, f"{value!r}이(가) 문자열 형식({spec['pattern']})에 맞지 않는다")
+
+    def check_answers(self, stem: str, gold: dict[str, Any], specs: dict[str, dict[str, Any]]) -> None:
+        cp = gold["checkpoints"]
+        props = gold["props"]
+        if props and set(props) != set(specs):
+            self.err(stem, f"props 키 {sorted(props)} != 속성 명세 {sorted(specs)}")
+        for key, value in props.items():
+            if key in specs:
+                self.check_value(f"{stem}.props.{key}", specs[key], value)
+        if props != {k: v.get("value") for k, v in cp.get("normalize", {}).items()}:
+            self.err(stem, "props가 checkpoints.normalize의 value와 다르다")
+        if class_code_of(cp) != gold["class_code"]:
+            self.err(stem, "class_code가 checkpoints.map_class와 다르다")
+        expected = sorted(gold["expected_issue_codes"])
+        staged = sorted({c for codes in cp.get("issues_by_stage", {}).values() for c in codes})
+        if "issues_by_stage" in cp and expected != staged:
+            self.err(stem, f"expected_issue_codes {expected} != issues_by_stage의 합 {staged}")
+        for code_prop in expected:
+            code, _, prop = code_prop.partition(":")
+            if code not in ISSUE_CODES:
+                self.err(stem, f"이슈 코드 {code}이(가) 등록부에 없다")
+            if prop != "-" and prop not in specs:
+                self.err(stem, f"이슈 {code_prop}의 속성이 명세에 없다")
+        first = cp["dedupe"][0] if cp.get("dedupe") else None
+        if (gold["duplicate_of"], gold["duplicate_verdict"]) != ((first["part_no"], first["verdict"]) if first else (None, None)):
+            self.err(stem, "duplicate_of·duplicate_verdict가 checkpoints.dedupe 1순위와 다르다")
+
+    def check_checkpoints(self, stem: str, gold: dict[str, Any], specs: dict[str, dict[str, Any]]) -> None:
+        cp = gold["checkpoints"]
+        for key, want in cp.get("normalize", {}).items():
+            if key not in specs:
+                self.err(stem, f"normalize.{key}이(가) 속성 명세에 없다")
+                continue
+            for code in want.get("candidates") or []:
+                if code not in {a["code"] for a in specs[key]["allowed"]}:
+                    self.err(stem, f"normalize.{key}.candidates의 {code}이(가) 선택 가능한 개념이 아니다")
+        for stage, codes in cp.get("issues_by_stage", {}).items():
+            for code_prop in codes:
+                code = code_prop.partition(":")[0]
+                if code in ISSUE_CODES and stage not in ISSUE_CODES[code].stages:
+                    self.err(stem, f"issues_by_stage.{stage}: {code}은(는) {stage} 단계에서 나오지 않는다")
+        for cand in cp.get("dedupe", []):
+            if cand["part_no"] not in self.seed_parts:
+                self.err(stem, f"dedupe 후보 {cand['part_no']}이(가) 시드에 없다")
+            if cand["verdict"] not in VERDICTS:
+                self.err(stem, f"dedupe 판정 {cand['verdict']}")
+        if unknown := [n for n in cp["path"] if n not in NODES]:
+            self.err(stem, f"path에 없는 노드 {unknown}")
+        if cp["path"][-1:] != ["review"]:
+            self.err(stem, "path가 review로 끝나지 않는다")
+        if unknown := set(cp["allowed_actions"]) - ACTIONS:
+            self.err(stem, f"allowed_actions에 모르는 조치 {sorted(unknown)}")
+        signals = cp["map_class"].get("signals", {})
+        for code in signals.get("competing", []):
+            if not self.snapshot.is_leaf(code):
+                self.err(stem, f"map_class.signals.competing의 {code}이(가) 리프가 아니다")
+
+    # ------------------------------------------------------------------ 고정 LLM 출력
+    def check_llm(self, stem: str, gold: dict[str, Any], llm: dict[str, Any], specs: dict[str, dict[str, Any]],
+                  source: str) -> None:
+        if set(llm) != {"class_mapping", "extract"}:
+            self.err(stem, f".llm.json 키 {sorted(llm)}")
+            return
+        blocks = {b["block_id"]: b["text_has"] for b in gold["checkpoints"]["parse"]["must_contain"]}
+
+        def quoted(where: str, block_id: str | None, text: str | None) -> None:
+            if block_id is None or text is None:
+                return
+            if block_id not in blocks:
+                self.err(where, f"블록 {block_id}이(가) parse.must_contain에 없다")
+            elif squash(text) not in squash(blocks[block_id]):
+                self.err(where, f"{text!r}이(가) 블록 {block_id}의 텍스트 {blocks[block_id]!r}에 없다")
+            if squash(text) not in squash(source):
+                self.err(where, f"{text!r}이(가) 원문에 없다")
+
+        for block_id, text_has in blocks.items():
+            if not in_source(text_has, source):
+                self.err(f"{stem}.parse.{block_id}", f"{text_has!r}이(가) 원문에서 온 텍스트가 아니다")
+
+        mapping = validated(ClassMappingOutput, llm["class_mapping"], f"{stem}.llm.class_mapping", self.errors)
+        if mapping is not None:
+            chosen = mapping.class_code
+            if chosen is not None and not self.snapshot.is_leaf(chosen):
+                self.err(stem, f"class_mapping.class_code {chosen}이(가) 리프가 아니다")
+            if chosen != class_code_of(gold["checkpoints"]):
+                self.err(stem, "class_mapping.class_code가 checkpoints.map_class와 다르다")
+            distinguishing = (self.snapshot.class_info(chosen) or {}).get("distinguishing", []) if chosen else []
+            for q in mapping.evidence:
+                quoted(f"{stem}.llm.class_mapping.evidence", q.block_id, q.quote)
+            for d in mapping.distinguishing_found:
+                if d.prop_key not in distinguishing:
+                    self.err(stem, f"distinguishing_found의 {d.prop_key}이(가) {chosen}의 구분 속성이 아니다")
+                quoted(f"{stem}.llm.class_mapping.distinguishing_found", d.quote.block_id, d.quote.quote)
+            for code in mapping.competing:
+                if not self.snapshot.is_leaf(code):
+                    self.err(stem, f"class_mapping.competing의 {code}이(가) 리프가 아니다")
+
+        calls = gold["checkpoints"]["extract"].get("llm_calls", 0)
+        if len(llm["extract"]) < calls:
+            self.err(stem, f"extract 응답 {len(llm['extract'])}개 < llm_calls {calls}")
+        for i, raw in enumerate(llm["extract"]):
+            where = f"{stem}.llm.extract[{i}]"
+            out = validated(ExtractionOutput, raw, where, self.errors)
+            if out is None:
+                continue
+            keys = [p.prop_key for p in out.props]
+            if i == 0 and set(keys) != set(specs):
+                self.err(where, f"첫 추출이 명세의 모든 속성을 돌려주지 않는다: {sorted(keys)} != {sorted(specs)}")
+            if unknown := set(keys) - set(specs):
+                self.err(where, f"명세에 없는 속성 {sorted(unknown)}")
+            for p in out.props:
+                if p.presence == "not_found" and (p.value, p.unit, p.raw_text, p.block_id, p.confidence) != (None, None, None, None, 0):
+                    self.err(where, f"{p.prop_key}: not_found인데 값·근거·confidence가 비어 있지 않다")
+                quoted(f"{where}.{p.prop_key}", p.block_id, p.raw_text)
+                if p.value is not None and p.raw_text is not None and squash(p.value) not in squash(source):
+                    self.err(where, f"{p.prop_key}: value {p.value!r}이(가) 원문 그대로가 아니다")
+            if out.supplier_part_no is not None:
+                quoted(f"{where}.supplier_part_no", out.supplier_part_no.block_id, out.supplier_part_no.raw_text)
+
+
+def merged(bundles: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """묶음을 없애고 체크포인트 이름으로 합친다(extract처럼 두 묶음에 나뉜 것은 키 단위로 합친다)."""
+    def merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+        return out
+
+    flat: dict[str, Any] = {}
+    for bundle in bundles.values():
+        flat = merge(flat, bundle)
+    return flat
+
+
+def class_code_of(checkpoints: dict[str, Any]) -> str | None:
+    return checkpoints["map_class"]["class_code"]
+
+
+def check(root: Path = PROJECT_ROOT) -> tuple[list[str], list[str]]:
+    """(검사한 사양서, 오류). 오류가 없으면 통과."""
+    checker = GoldChecker(root, compile_ontology(root / "ontology"))
+    stems = checker.check_pairs()
+    for stem in stems:
+        checker.check(stem)
+    return stems, checker.errors
+
+
+def main() -> int:
+    stems, errors = check()
+    for line in errors:
+        print(f"- {line}")
+    if errors:
+        print(f"gold 검사 실패: 오류 {len(errors)}건")
+        return 1
+    print(f"gold 검사 통과: 사양서·gold·llm {len(stems)}쌍")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

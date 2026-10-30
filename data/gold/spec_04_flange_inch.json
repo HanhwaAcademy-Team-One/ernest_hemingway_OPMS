@@ -1,0 +1,184 @@
+{
+  "source": "spec_04_flange_inch.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "threadSize": "M8",
+    "length": 24.89,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "flangeDiameter": 17.0,
+    "pitch": null,
+    "strengthGrade": "A2-70"
+  },
+  "expected_issue_codes": [
+    "duplicate_confirmed:-"
+  ],
+  "duplicate_of": "F-2001",
+  "duplicate_verdict": "confirmed",
+  "traps": [
+    "하위 클래스 구분 근거(플랜지 지름)",
+    "길이 인치 표기(0.98 inch = 24.89 mm)",
+    "허용오차 안에서 F-2001과 일치",
+    "피치 표기 없음(속성 간 규칙 평가 안 함)"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 10,
+        "must_contain": [
+          {
+            "block_id": "b3",
+            "text_has": "품명: 육각플랜지볼트"
+          },
+          {
+            "block_id": "b4",
+            "text_has": "나사 규격: M8"
+          },
+          {
+            "block_id": "b5",
+            "text_has": "길이: 0.98 inch"
+          },
+          {
+            "block_id": "b6",
+            "text_has": "플랜지 지름: 17 mm"
+          },
+          {
+            "block_id": "b7",
+            "text_has": "재질: SUS304"
+          },
+          {
+            "block_id": "b8",
+            "text_has": "표면처리: 아연도금"
+          },
+          {
+            "block_id": "b9",
+            "text_has": "강도 구분: A2-70"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": "HexFlangeBolt",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      },
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": []
+      }
+    },
+    "normalize": {
+      "normalize": {
+        "threadSize": {
+          "value": "M8",
+          "unit": null,
+          "raw_value": "M8",
+          "raw_unit": null
+        },
+        "length": {
+          "value": 24.89,
+          "unit": "mm",
+          "raw_value": "0.98",
+          "raw_unit": "inch"
+        },
+        "material": {
+          "value": "SUS304",
+          "unit": null,
+          "raw_value": "SUS304",
+          "raw_unit": null
+        },
+        "surfaceTreatment": {
+          "value": "ZincPlated",
+          "unit": null,
+          "raw_value": "아연도금",
+          "raw_unit": null
+        },
+        "flangeDiameter": {
+          "value": 17.0,
+          "unit": "mm",
+          "raw_value": "17",
+          "raw_unit": "mm"
+        },
+        "pitch": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": "A2-70",
+          "unit": null,
+          "raw_value": "A2-70",
+          "raw_unit": null
+        }
+      },
+      "issues_by_stage": {
+        "normalize": [],
+        "validate": []
+      }
+    },
+    "dedupe": {
+      "issues_by_stage": {
+        "dedupe": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "dedupe": [
+        {
+          "part_no": "F-2001",
+          "verdict": "confirmed",
+          "score": 1.0,
+          "capped": false,
+          "via": "key_props",
+          "supplier_part_source": null
+        },
+        {
+          "part_no": "B-10234",
+          "verdict": "suspected",
+          "score": 0.75,
+          "capped": false,
+          "via": "key_props",
+          "supplier_part_source": null
+        }
+      ],
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}

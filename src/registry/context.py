@@ -1,0 +1,68 @@
+"""LangGraph Runtime context. 구현체 조립은 build_context 한 곳에서만 한다(PRD 11절)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+
+from langgraph.runtime import Runtime
+
+from registry.config import RegisterMode, ReviewMode, Settings, get_settings
+from registry.llm.client import LLM, CallBudget, get_chat_model
+from registry.ontology.source import Neo4jOntologySource, OntologySource
+from registry.parsing.base import DocParser, build_parsers
+from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
+from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegistryContext:
+    # 아직 구현되지 않은 의존성은 None이다. 각 Step에서 Protocol 타입과 구현체를 채운다
+    ontology: OntologySource | None = None  # 운영은 Neo4jOntologySource, 테스트는 가짜 구현
+    products: ProductRepo | None = None  # 운영은 Neo4jProductRepo, 테스트·gold·데모는 InMemoryProductRepo
+    ops: OpsRepo | None = None
+    parsers: DocParser | None = None  # 확장자별 파서 레지스트리(parsing.base.ParserRegistry)
+    llm: LLM | None = None  # 채팅 모델(운영 SettingsChatModel, 테스트·데모 GoldLLM 등)
+    llm_budget: CallBudget | None = None  # 실행 한 번의 LLM 호출 상한(llm.max_calls_per_invocation)
+    # langgraph dev는 context={}로 RegistryContext()를 만든다. 그래서 모든 필드에 기본값을 두고,
+    # settings가 없는 context는 비어 있는 것으로 보고 resolve_context가 기본 context로 바꾼다
+    settings: Settings | None = None
+    review_mode: ReviewMode = "interrupt"
+    register_mode: RegisterMode = "commit"
+    # 저장소 구현체가 함께 쓰는 드라이버. 노드는 직접 쓰지 않는다(CLAUDE.md 원칙 9)
+    neo4j: Neo4jClient | None = None
+
+
+def build_context(settings: Settings) -> RegistryContext:
+    neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
+    return RegistryContext(
+        ontology=Neo4jOntologySource(neo4j),
+        products=Neo4jProductRepo(neo4j),
+        ops=SqlOpsRepo(settings.DATABASE_URL),
+        parsers=build_parsers(settings.upload),
+        llm=get_chat_model(settings),
+        llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
+        settings=settings,
+        review_mode=settings.REVIEW_MODE,
+        register_mode=settings.REGISTER_MODE,
+        neo4j=neo4j,
+    )
+
+
+@lru_cache(maxsize=1)
+def _default_context() -> RegistryContext:
+    return build_context(get_settings())
+
+
+def resolve_context(runtime: Runtime[RegistryContext]) -> RegistryContext:
+    """context가 비어 있으면(langgraph dev) 환경 변수로 만든 기본 context를 쓴다. 돌려준 context의 settings는 None이 아니다."""
+    ctx = runtime.context
+    return ctx if ctx is not None and ctx.settings is not None else _default_context()
+
+
+def require[T](dep: T | None, name: str) -> T:
+    """노드가 쓰는 의존성이 조립되지 않았으면 이름을 밝혀 실패한다."""
+    if dep is None:
+        raise RuntimeError(f"RegistryContext.{name}이(가) 조립되지 않았습니다(build_context 확인)")
+    return dep

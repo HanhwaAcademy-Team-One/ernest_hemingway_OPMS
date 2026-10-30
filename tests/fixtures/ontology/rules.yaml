@@ -1,0 +1,8 @@
+rules:
+  - id: m8_pitch
+    type: conditional_in
+    applies_to: Bolt
+    when: {prop: threadSize, in: [M8]}
+    then: {prop: pitch, in: [1.25, 1.0]}
+    severity: warning
+    message: M8의 피치는 1.25(보통) 또는 1.0(가는)   # 설명용 예시 값

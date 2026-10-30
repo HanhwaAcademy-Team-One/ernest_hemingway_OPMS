@@ -1,0 +1,110 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b3",
+        "quote": "품명: 육각플랜지볼트"
+      },
+      {
+        "block_id": "b6",
+        "quote": "플랜지 지름: 17 mm"
+      }
+    ],
+    "reason": "품명이 '육각플랜지볼트'이고 플랜지 지름이 적혀 있다.",
+    "class_code": "HexFlangeBolt",
+    "distinguishing_found": [
+      {
+        "prop_key": "flangeDiameter",
+        "quote": {
+          "block_id": "b6",
+          "quote": "플랜지 지름: 17 mm"
+        }
+      }
+    ],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M8",
+          "unit": null,
+          "raw_text": "M8",
+          "block_id": "b4",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "length",
+          "presence": "stated",
+          "value": "0.98",
+          "unit": "inch",
+          "raw_text": "0.98 inch",
+          "block_id": "b5",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SUS304",
+          "unit": null,
+          "raw_text": "SUS304",
+          "block_id": "b7",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated",
+          "value": "아연도금",
+          "unit": null,
+          "raw_text": "아연도금",
+          "block_id": "b8",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "flangeDiameter",
+          "presence": "stated",
+          "value": "17",
+          "unit": "mm",
+          "raw_text": "17 mm",
+          "block_id": "b6",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "stated",
+          "value": "A2-70",
+          "unit": null,
+          "raw_text": "A2-70",
+          "block_id": "b9",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

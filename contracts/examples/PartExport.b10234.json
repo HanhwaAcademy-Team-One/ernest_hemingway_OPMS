@@ -1,0 +1,20 @@
+{
+  "part_no": "B-10234",
+  "class_code": "HexBolt",
+  "values": {
+    "threadSize": "M8",
+    "length": 30.0,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "A2-70"
+  },
+  "supplier_parts": [
+    {
+      "supplier": "SupplierB",
+      "supplier_part_no": "HB-0830"
+    }
+  ],
+  "doc_ids": [
+    "01JBX3K7PZ8D2F4H6J8K0M2N4Q"
+  ]
+}

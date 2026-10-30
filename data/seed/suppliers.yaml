@@ -1,0 +1,3 @@
+suppliers:
+  SupplierA: {name: 가상 협력사 A}
+  SupplierB: {name: 가상 협력사 B}
