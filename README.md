@@ -84,6 +84,8 @@ uv run python eval/run_eval.py --split smoke          # 실험 1건(--repetition
 
 `run_eval`은 시작할 때 평가 DB의 온톨로지 해시와 시드 지문이 원본과 같은지 보고, 다르면 `registry eval prepare`부터 하라고 끝낸다. target은 `review_mode=auto`, `register_mode=dry_run`이고 호출마다 새 임시 운영 DB를 쓴다. 실험 전후 운영·평가 Neo4j의 `:Part` 수가 다르면 실패로 끝난다. 실행 전에 LLM 호출 최대 수(예제 수 × 반복 × 3)를 출력한다.
 
+실험을 비교할 때 spec_06의 class_match 0점은 의도된 결과다. 원문에 머리 형상이 없어 모델이 클래스를 null로 답하고 사람이 set_class로 정한다(`docs/DECISIONS.md` D21). 이 감점을 없애려고 프롬프트를 고치지 않는다.
+
 **비교 절차**
 
 - 프롬프트: `src/registry/llm/prompts/*.md` 본문 수정 + front matter의 `version` 올리기 → `uv run registry prompts lock`(versions.lock 갱신) → `uv run pytest -q tests/gold` → `uv run python eval/run_eval.py` → LangSmith에서 두 실험 비교(실험 이름에 프롬프트 version이 들어간다)
