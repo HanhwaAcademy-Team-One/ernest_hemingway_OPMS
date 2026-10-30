@@ -106,19 +106,50 @@ def test_documents_by_ids_skips_unknown(ops: SqlOpsRepo) -> None:
     assert [(r["doc_id"], r["review_id"], r["filename"]) for r in rows] == [(doc_id, rid, "f1.txt")]
 
 
-def test_existing_file_gets_new_column(tmp_path: Path) -> None:
-    """Step 10 전에 만든 운영 DB 파일(source_doc에 supplier_part_no 없음)도 열면 컬럼이 더해진다."""
-    path = tmp_path / "old.sqlite"
+def make_pre_step10_file(path: Path) -> None:
+    """Step 10 전 모양의 운영 DB 파일(source_doc에 supplier_part_no 없음, 문서 1건)."""
     with sqlite3.connect(path) as conn:
         conn.execute("CREATE TABLE source_doc (doc_id VARCHAR(26) PRIMARY KEY, doc_no VARCHAR(32), filename VARCHAR, "
                      "path VARCHAR, sha256 VARCHAR(64), size_bytes INTEGER, supplier VARCHAR, uploaded_at VARCHAR)")
         conn.execute("INSERT INTO source_doc VALUES ('D1', 'doc-0001', 'a.txt', 'a', 'x', 1, NULL, '2026-10-30')")
     conn.close()
+
+
+def snapshot(path: Path) -> tuple[list[tuple[object, ...]], list[tuple[object, ...]], list[tuple[object, ...]]]:
+    """테이블 정의(sqlite_master), source_doc 컬럼, source_doc 행."""
+    conn = sqlite3.connect(path)
+    try:
+        return (conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall(),
+                conn.execute("PRAGMA table_info(source_doc)").fetchall(),
+                conn.execute("SELECT * FROM source_doc ORDER BY doc_id").fetchall())
+    finally:
+        conn.close()
+
+
+def open_once(path: Path) -> None:
+    """엔진을 처음 만들 때 create_all + _add_missing_columns가 돈다(엔진은 처음 쓸 때 만든다)."""
+    repo = SqlOpsRepo(f"sqlite:///{path.as_posix()}")
+    try:
+        repo.get_source_doc("D1")
+    finally:
+        repo.close()
+
+
+@pytest.mark.parametrize("pre_step10", [False, True], ids=["new_file", "pre_step10_file"])
+def test_add_missing_columns_is_idempotent(tmp_path: Path, pre_step10: bool) -> None:
+    """새 파일·Step 10 전 파일 모두 컬럼이 하나 생기고, 두 번 열어도 정의·행이 같다(이미 있으면 건너뛴다)."""
+    path = tmp_path / "ops.sqlite"
+    if pre_step10:
+        make_pre_step10_file(path)
+    open_once(path)
+    first = snapshot(path)
+    open_once(path)
+    assert snapshot(path) == first
+    assert [c[1] for c in first[1]].count("supplier_part_no") == 1
     repo = SqlOpsRepo(f"sqlite:///{path.as_posix()}")
     try:
         doc = repo.get_source_doc("D1")
-        assert doc is not None and doc["supplier_part_no"] is None
-        SqlOpsRepo(f"sqlite:///{path.as_posix()}").close()  # 두 번 열어도 그대로(이미 있으면 더하지 않는다)
+        assert (doc is not None and doc["supplier_part_no"] is None) if pre_step10 else doc is None
     finally:
         repo.close()
     path.unlink()  # 닫았으므로 지울 수 있다(Windows)
