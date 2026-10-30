@@ -2,7 +2,14 @@
 
 Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다. 그래서 sync는 이 문장들을 각각 자동 커밋으로 먼저 실행하고
 (IF NOT EXISTS라 멱등), 온톨로지 쓰기는 그 뒤 트랜잭션 하나로 한다.
+
+DROPS는 예전 모델의 제약을 지운다(IF EXISTS라 멱등). 같은 레이블·속성에 새 인덱스를 만들기 전에 지워야 하므로 맨 앞에 둔다.
+D20: :PartReservation은 번호마다 노드 하나라 review_id 고유 제약 대신 part_no 고유 제약 + review_id 인덱스다.
 """
+
+DROPS: tuple[str, ...] = (
+    "DROP CONSTRAINT part_reservation_review IF EXISTS",
+)
 
 CONSTRAINTS: tuple[str, ...] = (
     "CREATE CONSTRAINT class_code IF NOT EXISTS FOR (n:Class) REQUIRE n.code IS UNIQUE",
@@ -17,12 +24,13 @@ CONSTRAINTS: tuple[str, ...] = (
     "CREATE CONSTRAINT source_doc_id IF NOT EXISTS FOR (n:SourceDoc) REQUIRE n.doc_id IS UNIQUE",
     "CREATE CONSTRAINT ontology_version IF NOT EXISTS FOR (n:OntologyVersion) REQUIRE n.version IS UNIQUE",
     "CREATE CONSTRAINT sequence_name IF NOT EXISTS FOR (n:Sequence) REQUIRE n.name IS UNIQUE",
-    "CREATE CONSTRAINT part_reservation_review IF NOT EXISTS FOR (n:PartReservation) REQUIRE n.review_id IS UNIQUE",
+    "CREATE CONSTRAINT part_reservation_part_no IF NOT EXISTS FOR (n:PartReservation) REQUIRE n.part_no IS UNIQUE",
     "CREATE CONSTRAINT dedupe_lock_key IF NOT EXISTS FOR (n:DedupeLock) REQUIRE n.key IS UNIQUE",
 )
 
 INDEXES: tuple[str, ...] = (
     "CREATE INDEX part_blocking_key IF NOT EXISTS FOR (n:Part) ON (n.blocking_key)",
+    "CREATE INDEX part_reservation_review_id IF NOT EXISTS FOR (n:PartReservation) ON (n.review_id)",
 )
 
-ALL: tuple[str, ...] = CONSTRAINTS + INDEXES
+ALL: tuple[str, ...] = DROPS + CONSTRAINTS + INDEXES

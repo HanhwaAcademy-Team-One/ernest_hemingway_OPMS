@@ -413,14 +413,34 @@ def test_c1_new_ops_db_does_not_touch_existing_parts(env: Env) -> None:
 def test_c2_sequence_reset_collides_then_takes_a_new_number(env: Env) -> None:
     env.flow("spec_01_hexbolt_clean").resume("approve")
     p1 = part(env.client, "P-000001")
+    # :Sequence와 예약 노드가 함께 사라진 상황(다른 DB를 가리키는 등). 예약 노드가 남아 있으면 예약 단계에서 건너뛰어
+    # 등록 단계의 충돌까지 오지 않는다(test_sequence_reset_skips_reserved_numbers). D20
     env.client.write(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) SET s.next = 1").consume())
+    env.client.write(lambda tx: tx.run("MATCH (r:PartReservation) DELETE r").consume())
     flow = env.flow("spec_08_rule_violations").resume("edit", edits={"length": "40"}).resume("approve")
     assert "part_no_collision" in flow.issues() and flow.blockers() == []
     assert part(env.client, "P-000001") == p1
-    voided = one(env.client, "MATCH (r:PartReservation {review_id: $r}) RETURN r.voided", r=flow.review_id)
-    assert voided == ["P-000001"]
+    rows = env.client.read(lambda tx: [r.data() for r in tx.run(
+        "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status, "
+        "r.void_reason AS void_reason, r.voided_at IS NOT NULL AS has_voided_at ORDER BY part_no", r=flow.review_id)])
+    assert rows == [{"part_no": "P-000001", "status": "void", "void_reason": "part_no_collision", "has_voided_at": True}]
     flow.resume("approve")
     assert flow.status == "registered" and flow.part_no() == "P-000002"
+    statuses = env.client.read(lambda tx: [(r["part_no"], r["status"]) for r in tx.run(
+        "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status ORDER BY part_no",
+        r=flow.review_id)])
+    assert statuses == [("P-000001", "void"), ("P-000002", "active")]  # 그 review_id의 void 1개 + active 1개
+
+
+def test_sequence_reset_skips_reserved_numbers(env: Env) -> None:
+    """D20: 순번만 되돌려지고 예약 노드는 남아 있으면 예약 단계에서 이미 예약된 번호를 건너뛰어 충돌 없이 새 번호로 등록된다."""
+    env.flow("spec_01_hexbolt_clean").resume("approve")
+    p1 = part(env.client, "P-000001")
+    env.client.write(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) SET s.next = 1").consume())
+    flow = env.flow("spec_08_rule_violations").resume("edit", edits={"length": "40"}).resume("approve")
+    assert flow.status == "registered" and flow.part_no() == "P-000002"  # 승인 한 번에 등록(되돌아온 라운드 없음)
+    assert part(env.client, "P-000001") == p1
+    assert one(env.client, "MATCH (r:PartReservation {part_no: 'P-000001'}) RETURN count(r)") == 1
 
 
 def test_duplicate_appearing_at_register_goes_stale_then_links(env: Env) -> None:

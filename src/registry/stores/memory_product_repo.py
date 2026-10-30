@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import OntologySource
 from registry.stores.product_repo import (
-    PART_NO_FORMAT, RegisterRequest, RegisterResult, Rollback, revalidation_errors, rolled_back,
+    PART_NO_FORMAT, RegisterRequest, RegisterResult, Rollback, check_void_reason, revalidation_errors, rolled_back,
 )
 from registry.stores.seed import plan_seed, supplier_part_key
 
@@ -32,8 +33,13 @@ class _Part:
 
 @dataclass
 class _Reservation:
+    """Neo4j의 (:PartReservation)과 같은 모양(D20). 번호마다 하나."""
+
     part_no: str
     status: str  # active·void
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    voided_at: datetime | None = None
+    void_reason: str | None = None
 
 
 @dataclass
@@ -89,15 +95,20 @@ class InMemoryProductRepo:
         active = next((r for r in history if r.status == "active"), None)
         if active is not None:
             return active.part_no
-        part_no = PART_NO_FORMAT.format(self.next_sequence)
-        self.next_sequence += 1
+        taken = {r.part_no for rs in self.reservations.values() for r in rs}
+        while True:  # Neo4j와 같이 이미 예약된 번호(active·void)는 건너뛴다
+            part_no = PART_NO_FORMAT.format(self.next_sequence)
+            self.next_sequence += 1
+            if part_no not in taken:
+                break
         history.append(_Reservation(part_no, "active"))
         return part_no
 
-    def void_reservation(self, review_id: str, part_no: str) -> None:
+    def void_reservation(self, review_id: str, part_no: str, reason: str) -> None:
+        check_void_reason(reason)
         for reservation in self.reservations.get(review_id, []):
-            if reservation.part_no == part_no:
-                reservation.status = "void"
+            if reservation.part_no == part_no and reservation.status == "active":
+                reservation.status, reservation.voided_at, reservation.void_reason = "void", datetime.now(UTC), reason
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
         return [{"part_no": p.part_no, "review_id": p.created_by_review}

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from registry.issues import ISSUE_CODES
 from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
 from registry.state import DupCandidate, Issue
@@ -77,14 +78,21 @@ class ProductRepo(Protocol):
     def reserve_part_no(self, review_id: str) -> str:
         """같은 review_id면 활성 예약 번호를 그대로, 없으면 순번을 올려 새로 예약한다."""
 
-    def void_reservation(self, review_id: str, part_no: str) -> None:
-        """예약을 폐기한다(번호는 지우지 않는다). 다음 reserve_part_no는 새 번호를 받는다."""
+    def void_reservation(self, review_id: str, part_no: str, reason: str) -> None:
+        """예약을 폐기한다(노드·번호는 지우지 않고 voided_at·void_reason을 남긴다). 다음 reserve_part_no는 새 번호를 받는다.
+        reason은 issues.py에 등록된 이슈 코드(예: part_no_collision)."""
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         """등록 순서 2~6을 트랜잭션 하나로."""
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
         """[{part_no, review_id}]. 검토 건이 신규 등록한 품목(reconcile)."""
+
+
+def check_void_reason(reason: str) -> None:
+    """예약 폐기 이유는 등록된 이슈 코드만(D20)."""
+    if reason not in ISSUE_CODES:
+        raise ValueError(f"예약 폐기 이유는 issues.py에 등록된 이슈 코드여야 한다: {reason!r}")
 
 
 def revalidation_errors(issues: list[Issue]) -> list[str]:
@@ -125,16 +133,24 @@ class Neo4jProductRepo:
 
     def reserve_part_no(self, review_id: str) -> str:
         def work(tx: Any) -> str:
+            # 잠금을 확인보다 먼저 잡는다. 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게,
+            # 두 번째 트랜잭션은 여기서 첫 번째의 커밋을 기다린 뒤 active를 확인한다(product_queries의 예약 순서 주석)
+            tx.run(q.LOCK_PART_SEQUENCE).consume()
             active = tx.run(q.GET_ACTIVE_RESERVATION, review_id=review_id).single()
             if active is not None:
                 return str(active["part_no"])
-            part_no = PART_NO_FORMAT.format(tx.run(q.NEXT_PART_SEQUENCE).single()["value"])
-            tx.run(q.ACTIVATE_RESERVATION, review_id=review_id, part_no=part_no).consume()
+            while True:  # 이미 예약된 번호는 건너뛴다(순번이 되돌려져도 폐기·사용 번호를 다시 내지 않는다). 예약 노드 수만큼에서 끝난다
+                part_no = PART_NO_FORMAT.format(tx.run(q.NEXT_PART_SEQUENCE).single()["value"])
+                if not tx.run(q.RESERVATION_TAKEN, part_no=part_no).single()["taken"]:
+                    break
+            tx.run(q.CREATE_RESERVATION, review_id=review_id, part_no=part_no).consume()
             return part_no
         return self.client.write(work)
 
-    def void_reservation(self, review_id: str, part_no: str) -> None:
-        self.client.write(lambda tx: tx.run(q.VOID_RESERVATION, review_id=review_id, part_no=part_no).consume())
+    def void_reservation(self, review_id: str, part_no: str, reason: str) -> None:
+        check_void_reason(reason)
+        self.client.write(lambda tx: tx.run(q.VOID_RESERVATION, review_id=review_id, part_no=part_no,
+                                            reason=reason).consume())
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
         return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW)])

@@ -31,6 +31,8 @@ ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontol
 app.add_typer(ontology_app, name="ontology")
 seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
+migrate_app = typer.Typer(no_args_is_help=True, help="Neo4j 데이터 모델 이전")
+app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
 
@@ -227,6 +229,18 @@ def ontology_sync(
     typer.echo("\n".join(report.lines()))
     if not report.unchanged:
         typer.echo(f"반영: {compiled.version} ({compiled.hash}, git {git.commit or '-'}{' dirty' if git.dirty else ''})")
+
+
+@migrate_app.command("reservations")
+def migrate_reservations(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """예약 노드를 번호마다 하나로 옮긴다(D20). 기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 이전한다."""
+    from registry.stores.reservation_migration import migrate_reservations as run
+
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        report = run(client, apply=apply)
+    typer.echo("\n".join(report.lines()))
 
 
 @seed_app.command("load")
