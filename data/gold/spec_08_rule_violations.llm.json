@@ -1,0 +1,102 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b3",
+        "quote": "육각볼트"
+      },
+      {
+        "block_id": "b1",
+        "quote": "사양 확인서 · 육각볼트"
+      }
+    ],
+    "reason": "품명 행과 제목에 '육각볼트'가 적혀 있다. 플랜지 관련 표기는 없다.",
+    "class_code": "HexBolt",
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M8",
+          "unit": null,
+          "raw_text": "M8",
+          "block_id": "b4",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "length",
+          "presence": "stated",
+          "value": "400",
+          "unit": "mm",
+          "raw_text": "400mm",
+          "block_id": "b5",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SCM435",
+          "unit": null,
+          "raw_text": "SCM435",
+          "block_id": "b7",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated_none",
+          "value": "무처리",
+          "unit": null,
+          "raw_text": "무처리",
+          "block_id": "b8",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "stated",
+          "value": "1.5",
+          "unit": null,
+          "raw_text": "1.5",
+          "block_id": "b6",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "stated",
+          "value": "8.8",
+          "unit": null,
+          "raw_text": "8.8",
+          "block_id": "b9",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "widthAcrossFlats",
+          "presence": "stated",
+          "value": "13",
+          "unit": null,
+          "raw_text": "13",
+          "block_id": "b10",
+          "confidence": 0.9,
+          "ambiguous": false,
+          "note": "단위 표기 없음"
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

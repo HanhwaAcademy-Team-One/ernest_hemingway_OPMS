@@ -1,0 +1,98 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "Sheet1!A2",
+        "quote": "Hex bolt"
+      }
+    ],
+    "reason": "Description 행에 'Hex bolt'가 적혀 있다. 플랜지 관련 표기는 없다.",
+    "class_code": "HexBolt",
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "8mm",
+          "unit": null,
+          "raw_text": "8mm",
+          "block_id": "Sheet1!A3",
+          "confidence": 0.9,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "length",
+          "presence": "stated",
+          "value": "30",
+          "unit": "mm",
+          "raw_text": "L=30mm",
+          "block_id": "Sheet1!A4",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "Stainless 304",
+          "unit": null,
+          "raw_text": "Stainless 304",
+          "block_id": "Sheet1!A5",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated",
+          "value": "Zn plating",
+          "unit": null,
+          "raw_text": "Zn plating",
+          "block_id": "Sheet1!A6",
+          "confidence": 0.9,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "stated",
+          "value": "A2-70",
+          "unit": null,
+          "raw_text": "A2-70",
+          "block_id": "Sheet1!A7",
+          "confidence": 0.95,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "widthAcrossFlats",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

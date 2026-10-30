@@ -1,0 +1,131 @@
+{
+  "source": "spec_01_hexbolt_clean.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M10",
+    "length": 50.0,
+    "material": "SUS316",
+    "surfaceTreatment": "ZincPlated",
+    "pitch": null,
+    "strengthGrade": "A4-80",
+    "widthAcrossFlats": 16.0
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "가로형 표",
+    "복합 표기 M10×50",
+    "강도 등급이 표가 아니라 비고란에만 있음(재추출)",
+    "회사 소개·취급 주의 문구"
+  ],
+  "checkpoints": {
+    "parse": {
+      "min_blocks": 8,
+      "must_contain": [
+        {
+          "block_id": "b1",
+          "text_has": "제품 사양서 · 육각볼트"
+        },
+        {
+          "block_id": "b4",
+          "text_has": "품명=육각볼트 | 규격=M10×50 | 재질=SUS316 | 표면처리=아연도금 | 이면폭=16 mm"
+        },
+        {
+          "block_id": "b6",
+          "text_has": "※ 강도 구분: A4-80"
+        }
+      ]
+    },
+    "map_class": {
+      "class_code": "HexBolt",
+      "class_confidence": 0.9,
+      "signals": {
+        "direct_term": true,
+        "competing": [],
+        "sibling_evidence": [],
+        "distinguishing_ok": true
+      }
+    },
+    "extract": {
+      "llm_calls": 2,
+      "retry_count": 1,
+      "doc_supplier_part_no": null
+    },
+    "normalize": {
+      "threadSize": {
+        "value": "M10",
+        "unit": null,
+        "raw_value": "M10",
+        "raw_unit": null
+      },
+      "length": {
+        "value": 50.0,
+        "unit": "mm",
+        "raw_value": "50",
+        "raw_unit": null
+      },
+      "material": {
+        "value": "SUS316",
+        "unit": null,
+        "raw_value": "SUS316",
+        "raw_unit": null
+      },
+      "surfaceTreatment": {
+        "value": "ZincPlated",
+        "unit": null,
+        "raw_value": "아연도금",
+        "raw_unit": null
+      },
+      "pitch": {
+        "value": null,
+        "unit": null,
+        "raw_value": null,
+        "raw_unit": null
+      },
+      "strengthGrade": {
+        "value": "A4-80",
+        "unit": null,
+        "raw_value": "A4-80",
+        "raw_unit": null
+      },
+      "widthAcrossFlats": {
+        "value": 16.0,
+        "unit": "mm",
+        "raw_value": "16",
+        "raw_unit": "mm"
+      }
+    },
+    "issues_by_stage": {
+      "map_class": [],
+      "extract": [],
+      "normalize": [],
+      "validate": [],
+      "dedupe": []
+    },
+    "dedupe": [],
+    "path": [
+      "parse",
+      "map_class",
+      "extract",
+      "normalize",
+      "validate",
+      "extract",
+      "normalize",
+      "validate",
+      "dedupe",
+      "stage_review",
+      "review"
+    ],
+    "allowed_actions": [
+      "approve",
+      "edit",
+      "set_class",
+      "reject"
+    ]
+  }
+}

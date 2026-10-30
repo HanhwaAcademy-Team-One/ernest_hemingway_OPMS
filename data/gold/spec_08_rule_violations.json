@@ -1,0 +1,164 @@
+{
+  "source": "spec_08_rule_violations.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M8",
+    "length": 400.0,
+    "material": "SCM435",
+    "surfaceTreatment": "Plain",
+    "pitch": 1.5,
+    "strengthGrade": "8.8",
+    "widthAcrossFlats": 13.0
+  },
+  "expected_issue_codes": [
+    "cross_rule:pitch",
+    "out_of_range:length",
+    "unit_assumed:widthAcrossFlats"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "키-값 표",
+    "길이 범위 밖(400mm)",
+    "M8 피치 1.5(속성 간 규칙)",
+    "이면폭 단위 생략",
+    "표면처리 '무처리'(stated_none)",
+    "시제품 주의 문구"
+  ],
+  "checkpoints": {
+    "parse": {
+      "min_blocks": 11,
+      "must_contain": [
+        {
+          "block_id": "b1",
+          "text_has": "사양 확인서 · 육각볼트"
+        },
+        {
+          "block_id": "b3",
+          "text_has": "항목=품명 | 값=육각볼트"
+        },
+        {
+          "block_id": "b4",
+          "text_has": "항목=나사 규격 | 값=M8"
+        },
+        {
+          "block_id": "b5",
+          "text_has": "항목=전장 | 값=400mm"
+        },
+        {
+          "block_id": "b6",
+          "text_has": "항목=피치 | 값=1.5"
+        },
+        {
+          "block_id": "b7",
+          "text_has": "항목=재질 | 값=SCM435"
+        },
+        {
+          "block_id": "b8",
+          "text_has": "항목=표면처리 | 값=무처리"
+        },
+        {
+          "block_id": "b9",
+          "text_has": "항목=강도 구분 | 값=8.8"
+        },
+        {
+          "block_id": "b10",
+          "text_has": "항목=이면폭 | 값=13"
+        }
+      ]
+    },
+    "map_class": {
+      "class_code": "HexBolt",
+      "class_confidence": 0.9,
+      "signals": {
+        "direct_term": true,
+        "competing": [],
+        "sibling_evidence": [],
+        "distinguishing_ok": true
+      }
+    },
+    "extract": {
+      "llm_calls": 1,
+      "retry_count": 0,
+      "doc_supplier_part_no": null
+    },
+    "normalize": {
+      "threadSize": {
+        "value": "M8",
+        "unit": null,
+        "raw_value": "M8",
+        "raw_unit": null
+      },
+      "length": {
+        "value": 400.0,
+        "unit": "mm",
+        "raw_value": "400",
+        "raw_unit": "mm"
+      },
+      "material": {
+        "value": "SCM435",
+        "unit": null,
+        "raw_value": "SCM435",
+        "raw_unit": null
+      },
+      "surfaceTreatment": {
+        "value": "Plain",
+        "unit": null,
+        "raw_value": "무처리",
+        "raw_unit": null,
+        "presence": "stated_none"
+      },
+      "pitch": {
+        "value": 1.5,
+        "unit": "mm",
+        "raw_value": "1.5",
+        "raw_unit": null
+      },
+      "strengthGrade": {
+        "value": "8.8",
+        "unit": null,
+        "raw_value": "8.8",
+        "raw_unit": null
+      },
+      "widthAcrossFlats": {
+        "value": 13.0,
+        "unit": "mm",
+        "raw_value": "13",
+        "raw_unit": null
+      }
+    },
+    "issues_by_stage": {
+      "map_class": [],
+      "extract": [],
+      "normalize": [
+        "unit_assumed:widthAcrossFlats"
+      ],
+      "validate": [
+        "cross_rule:pitch",
+        "out_of_range:length"
+      ],
+      "dedupe": []
+    },
+    "dedupe": [],
+    "path": [
+      "parse",
+      "map_class",
+      "extract",
+      "normalize",
+      "validate",
+      "dedupe",
+      "stage_review",
+      "review"
+    ],
+    "allowed_actions": [
+      "approve",
+      "edit",
+      "set_class",
+      "reject"
+    ]
+  }
+}
