@@ -1,6 +1,6 @@
 # 결정 기록 · 부품 등록 자동화 뼈대
 
-`docs/PRD.md`(v0.3.7)의 가정과 부록 B~G. 절 번호·앵커는 PRD를 가리킨다.
+`docs/PRD.md`(v0.3.8)의 가정과 부록 B~G. 절 번호·앵커는 PRD를 가리킨다.
 
 ## 가정과 팀 확인 필요 사항
 
@@ -46,7 +46,7 @@
 **비용·인증(D3·D4).** ChatGPT 구독과 OpenAI API는 원래 따로 과금되지만, 2026-10-28부터 ChatGPT Pro와 Business 구독자는 매달 API 크레딧을 받는다. Pro는 등급별로 월 $100·$200·$500, Business는 Standard 좌석당 $20·Premium 좌석당 $100(워크스페이스 합산 $500 상한)이다([OpenAI Developers 공지](https://x.com/OpenAIDevs/status/2115583721994944972), [도움말](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)).
 
 - **v0.3.4 검토 메모(10/30)**: 위 금액은 이 문서 밖에서 다시 확인하지 못했다. 9/29 보도는 Pro 플랜의 크레딧이 달러당 절반으로 줄었다고 전하지만 금액은 밝히지 않았다([AI Weekly](https://aiweekly.co/alerts/openai-reopens-200-chatgpt-pro-to-new-users-halves-api-credits-and-kills-5-hour)). 팀 계정의 결제 화면에서 실제 금액을 확인해 이 칸을 고친다. 아래 어림(뼈대 $5, 평가 1회 $5)대로라면 크레딧이 없거나 줄어도 선불 $20이면 충분하므로 일정에는 영향이 없다.
-- **모델 사양 확인(10/30)**: GPT-6.1 Sol은 2026-09-29 출시, 모델명 `gpt-6.1-sol`, 100만 토큰당 입력 $2·캐시 입력 $0.10·출력 $10이다. 추론 강도는 low·medium(기본)·high·xhigh·max만 받고 none·minimal은 받지 않는다. 도구 호출은 Responses API에서만 되지만 이 PRD는 도구 호출 없이 json_schema 구조화 출력만 쓴다([SmartScope](https://smartscope.blog/blog/changed-gpt-6-1-sol-1-point-behind-2026/)). settings의 `reasoning_effort: low`가 빠지면 기본값 medium으로 비용·지연이 늘어나므로 Step 0·5에서 전달을 확인한다.
+- **모델 사양 확인(10/30)**: GPT-6.1 Sol은 2026-09-29 출시, 모델명 `gpt-6.1-sol`, 100만 토큰당 입력 $2·캐시 입력 $0.10·출력 $10이다. 추론 강도는 low·medium(기본)·high·xhigh만 받는다(none·minimal·max는 10/30 실제 호출에서 400으로 거부. 위 출처의 'max'와 다르다). 도구 호출은 Responses API에서만 되지만 이 PRD는 도구 호출 없이 json_schema 구조화 출력만 쓴다([SmartScope](https://smartscope.blog/blog/changed-gpt-6-1-sol-1-point-behind-2026/)). settings의 `reasoning_effort: low`가 빠지면 기본값 medium으로 비용·지연이 늘어나므로 Step 0·5에서 전달을 확인한다.
 - **확인할 것**: 팀 계정이 ChatGPT **Pro**인지 **Plus**인지. 발표된 대상은 Pro와 Business이고 Plus는 언급이 없다. Plus라면 크레딧이 없으므로 OpenAI API 플랫폼에서 선불 크레딧을 따로 산다(비용은 아래 어림과 같다).
 - **준비**: ChatGPT 결제 설정에서 크레딧을 받고, 크레딧이 연결된 API 조직에서 API 키를 만든다. 크레딧은 구독 하나당 API 조직 하나에 묶이므로, 팀원은 그 조직에 초대받아 각자 키를 쓴다. 크레딧 만료·이월 규칙과 대상 모델은 도움말 문서에서 확인하고 이 칸을 고친다.
 - **역할 분리**: 코딩 에이전트(Claude Code)는 각자의 Claude Pro 구독으로 쓰고, 파이프라인·평가는 OpenAI API 키로 쓴다.
@@ -322,19 +322,19 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 
 | Step | 내용 | 이유 | 팀 확인 |
 | --- | --- | --- | --- |
-| 0 | `settings.llm.reasoning_effort`는 low·medium·high·xhigh만 받는다 | GPT-6.1 Sol API가 max·minimal을 400으로 거부했다(10/30 확인). PRD 가정 2절은 max도 된다고 적었다 | PRD 문구 수정 |
+| 0 | `settings.llm.reasoning_effort`는 low·medium·high·xhigh만 받는다 | GPT-6.1 Sol API가 max·minimal을 400으로 거부했다(10/30 확인). PRD 가정 2절은 max도 된다고 적었다 | v0.3.8 반영(가정 2절 모델 사양 문장. 가정은 이 문서에 있다) |
 | 0 | `RegistryContext`에 `neo4j`(드라이버) 필드를 더하고 `settings`를 선택 필드로 | 저장소 구현체가 드라이버를 함께 쓴다. Studio는 `context={}`로 만들기 때문에 기본값이 필요하다 | |
-| 2a | sync에서 고유 제약·인덱스 DDL은 각각 자동 커밋으로 먼저 실행하고, 온톨로지 쓰기·버전 기록만 트랜잭션 하나로 | Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다. DDL은 `IF NOT EXISTS`라 멱등 | PRD 10.4절 5번 문구 수정 |
+| 2a | sync에서 고유 제약·인덱스 DDL은 각각 자동 커밋으로 먼저 실행하고, 온톨로지 쓰기·버전 기록만 트랜잭션 하나로 | Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다. DDL은 `IF NOT EXISTS`라 멱등 | v0.3.8 반영(10.4절 5번) |
 | 2b | 분류 라벨은 원본대로 "기계 부품"·"체결 부품"(띄어쓰기 있음) | PRD 9절 예시·계약 예시는 "기계부품"이다. 테스트 기대값은 원본을 따랐다 | 원본과 예시 중 어느 쪽을 고칠지 |
 | 3·5 | gold `checkpoints`를 묶음(parse·llm·normalize·dedupe) → 체크포인트로 나누고, 체크포인트를 기대값이 처음 참이 되는 Step의 묶음에 둔다(D15) | 13.1절대로면 spec_01의 재추출 체크포인트(Step 6 결과)와 spec_06·07의 빈 normalize·dedupe 기대값 때문에 Step 5에서 llm 묶음을 켤 수 없었다 | PRD v0.3.7에 반영(13.1절, D15) |
 | 5 | 부록 A.4 안전장치에 '개념형 값이 어휘표로 하나로 풀리면 LLM의 ambiguous를 무시하고 note만'을 더했다(D13) | 실제 모델이 'Zn'을 가끔 모호로 답해 반복 기준을 넘지 못했다 | PRD v0.3.7에 반영(부록 A.4) |
 | 5 | 추출 프롬프트의 허용값 힌트에 개념별 원문 표기를 붙이고 extract.md를 0.3.1로 올렸다(본문은 그대로, 렌더링만 바뀜) | 위와 같은 이유 | PRD v0.3.7에 반영(부록 A.2) |
 | 5 | 블록 JSON에서 `<`·`>`·`&`도 유니코드 이스케이프한다 | 부록 A 머리말의 `json.dumps(..., ensure_ascii=False)`만으로는 문서 안의 `</document>`가 그대로 남아 구획이 둘이 된다(인젝션 테스트) | PRD v0.3.7에 반영(부록 A 머리말) |
 | 5 | `registry ping`은 그래프를 돌리지 않는다. 기본은 Neo4j·규칙 버전·파싱만, `--llm`일 때 모델 1회 | 그래프를 돌리면 ping마다 LLM 2회 비용이 든다 | PRD v0.3.7에 반영(Step 0 10번) |
-| 7 | `FIND_CANDIDATES_BLOCKED`에 `USING INDEX p:Part(blocking_key)`를 넣었다(10/30, Step 8 뒤). `FIND_CANDIDATES_FAMILY`는 그대로 | 계획기가 통계에 따라 `:Class(code)` 고유 제약에서 출발해 INSTANCE_OF를 거꾸로 따라가는 계획을 골랐다(진단 결과는 '정한 세부' 7행 '인덱스 계획'). 블로킹 키 인덱스를 쓴다는 PRD 10.6절의 의도를 계획기 통계와 무관하게 지킨다 | PRD 10.6절 쿼리 문구(v0.3.8) |
-| 8 | 재시도할 일시 오류 목록을 `settings.retry`가 아니라 코드(`registry/retry.py`)에 둔다. 횟수·간격만 settings | 일시 오류의 종류(Neo4j TransientError·ServiceUnavailable·SessionExpired, SQLAlchemy OperationalError, OpenAI 연결·시간 초과·속도 제한·서버 오류)는 라이브러리가 정한다. settings에 예외 이름을 문자열로 두면 오타를 잡지 못한다 | PRD 11절 문구, 또는 settings로 옮길지 |
+| 7 | `FIND_CANDIDATES_BLOCKED`에 `USING INDEX p:Part(blocking_key)`를 넣었다(10/30, Step 8 뒤). `FIND_CANDIDATES_FAMILY`는 그대로 | 계획기가 통계에 따라 `:Class(code)` 고유 제약에서 출발해 INSTANCE_OF를 거꾸로 따라가는 계획을 골랐다(진단 결과는 '정한 세부' 7행 '인덱스 계획'). 블로킹 키 인덱스를 쓴다는 PRD 10.6절의 의도를 계획기 통계와 무관하게 지킨다 | v0.3.8 반영(10.6절 쿼리) |
+| 8 | 재시도할 일시 오류 목록을 `settings.retry`가 아니라 코드(`registry/retry.py`)에 둔다. 횟수·간격만 settings | 일시 오류의 종류(Neo4j TransientError·ServiceUnavailable·SessionExpired, SQLAlchemy OperationalError, OpenAI 연결·시간 초과·속도 제한·서버 오류)는 라이브러리가 정한다. settings에 예외 이름을 문자열로 두면 오타를 잡지 못한다 | v0.3.8 반영(11절 재시도 정책, 코드에 둔다) |
 | 8 | ~~`:PartReservation`은 review_id마다 노드 하나이고, 폐기한 번호는 `voided` 목록에 남긴다~~ D20으로 대체 | D20(번호마다 노드 하나) | 끝 |
-| 8 | reconcile은 운영 DB에 검토 건이 아예 없는 품목을 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다 | 운영 DB를 새로 만든 뒤(C1 시나리오) 이전 품목이 모두 어긋남으로 나오면 14절 '어긋난 건이 없음'과 맞지 않는다. 등록 기록 누락은 검토 건이 있는데 registered가 아닌 경우다 | PRD 11절 문구 |
+| 8 | reconcile은 운영 DB에 검토 건이 아예 없는 품목을 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다 | 운영 DB를 새로 만든 뒤(C1 시나리오) 이전 품목이 모두 어긋남으로 나오면 14절 '어긋난 건이 없음'과 맞지 않는다. 등록 기록 누락은 검토 건이 있는데 registered가 아닌 경우다 | v0.3.8 반영(11절 저장소 간 정합) |
 
 ### 정한 세부
 
@@ -442,17 +442,17 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | Stainless 정규화 | Step 6 테스트로 확인(사람이 넣어도, LLM이 넣어도 value=None·candidates·unresolved_concept) | 끝 |
 | 사양서 추가 | '후보 없음' 사양서를 늘리면 같은 일이 생길 수 있었다. Step 7 이후에는 dedupe 묶음이 켜져 있어 생기지 않는다 | 끝 |
 | gold 묶음 규칙 | Step 6에서 spec_01·08의 dedupe 묶음이 스텁 dedupe(늘 후보 없음)와 우연히 맞아 XPASS로 실패했다. 팀 승인 아래 Step 7까지 유예했고 Step 7에서 해소됐다. PRD 13.1절의 '기대값이 처음 참이 되는 Step' 원칙과 '중복 후보·dedupe 이슈는 dedupe 묶음 / path·최종 정답은 마지막 묶음' 배정이 스텁 우연 일치 때 서로 다른 답을 낸다 | 다음 PRD 개정 |
-| null 표기 예시 | PRD Step 6 테스트의 '"Na"처럼 null_token과 부분만 겹치는 값'은 settings의 null_tokens에 "na"가 있어 전체 일치(null)다. 부분 일치 예는 "Na2"로 테스트했다 | PRD 예시 수정 |
+| null 표기 예시 | PRD Step 6 테스트의 '"Na"처럼 null_token과 부분만 겹치는 값'은 settings의 null_tokens에 "na"가 있어 전체 일치(null)다. 부분 일치 예는 "Na2"로 테스트했다 | v0.3.8 반영(Step 6) |
 | stated_none 필수 속성 | 문자열·숫자 속성이 stated_none이면 value=None이고 raw_value(예: "-")가 남아 missing_required가 나지 않는다(PRD 10.5절 판정 그대로). 필수 속성을 '해당 없음'으로 등록할 수 있다 | 팀 확인 |
 | PartReservation 그래프 모델 | D20(B안)으로 확정하고 반영했다. 운영 Neo4j는 dry run만(바뀔 노드 0개) | 끝 |
 | PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping). PRD v0.3.7에 반영됨 | 끝 |
-| PRD 11절 호출 상한 | D17에 맞춰 '응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다'로 고친다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
-| PRD 10.6절 블로킹 조회 | `FIND_CANDIDATES_BLOCKED` 예시에 `USING INDEX p:Part(blocking_key)`를 넣는다(PRD와 다르게 한 것 7행). 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
-| PRD 11절 타임아웃 | '재시도 정책' 항목에 'LLM 요청 하나의 타임아웃은 `settings.llm.request_timeout`(D18)이고, SDK 내부 재시도는 끈다(D17)'를 더한다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
-| PRD temperature | 부록 A 머리말('생성 설정은 settings.llm(temperature 0, …)')과 Step 0 settings 예시의 `temperature: 0`을 `null`(보내지 않음, D19)로 고친다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
-| PRD 10.3절 예약 모델 | `:PartReservation` 속성(part_no, review_id, status, created_at, voided_at, void_reason)과 고유 제약 목록(`PartReservation.review_id` → `PartReservation.part_no`, review_id 인덱스)을 D20으로 | PRD v0.3.8 |
-| PRD 10.6절 예약 순서 | `reserve_part_no`(잠금 → active 조회 → 예약되지 않은 번호까지 순번 올림 → 생성)와 `void_reservation(review_id, part_no, reason)`을 D20으로 | PRD v0.3.8 |
-| PRD Step 2a·Step 8 문구 | Step 2a 6번 ddl 목록의 PartReservation 제약을 part_no 고유 + review_id 인덱스로, Step 8 4·5번의 예약·폐기 설명과 C2 회귀 문구를 D20으로 | PRD v0.3.8 |
+| PRD 11절 호출 상한 | D17에 맞춰 '응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다'로 고친다. 이번에는 PRD를 고치지 않았다 | v0.3.8 반영(11절 호출 상한) |
+| PRD 10.6절 블로킹 조회 | `FIND_CANDIDATES_BLOCKED` 예시에 `USING INDEX p:Part(blocking_key)`를 넣는다(PRD와 다르게 한 것 7행). 이번에는 PRD를 고치지 않았다 | v0.3.8 반영(10.6절 쿼리, 10.3절 고정 DDL·10.4절 5번 awaitIndexes) |
+| PRD 11절 타임아웃 | '재시도 정책' 항목에 'LLM 요청 하나의 타임아웃은 `settings.llm.request_timeout`(D18)이고, SDK 내부 재시도는 끈다(D17)'를 더한다. 이번에는 PRD를 고치지 않았다 | v0.3.8 반영(11절 재시도 정책, Step 0 settings) |
+| PRD temperature | 부록 A 머리말('생성 설정은 settings.llm(temperature 0, …)')과 Step 0 settings 예시의 `temperature: 0`을 `null`(보내지 않음, D19)로 고친다. 이번에는 PRD를 고치지 않았다 | v0.3.8 반영(부록 A 머리말, Step 0 settings) |
+| PRD 10.3절 예약 모델 | `:PartReservation` 속성(part_no, review_id, status, created_at, voided_at, void_reason)과 고유 제약 목록(`PartReservation.review_id` → `PartReservation.part_no`, review_id 인덱스)을 D20으로 | v0.3.8 반영(10.3절 표·고유 제약) |
+| PRD 10.6절 예약 순서 | `reserve_part_no`(잠금 → active 조회 → 예약되지 않은 번호까지 순번 올림 → 생성)와 `void_reservation(review_id, part_no, reason)`을 D20으로 | v0.3.8 반영(10.6절, 10.7절 3-3) |
+| PRD Step 2a·Step 8 문구 | Step 2a 6번 ddl 목록의 PartReservation 제약을 part_no 고유 + review_id 인덱스로, Step 8 4·5번의 예약·폐기 설명과 C2 회귀 문구를 D20으로 | v0.3.8 반영(Step 2a 6번, Step 8 4·5번·C2 회귀) |
 | Step 9 단계별 지연 | LangSmith LLM 실행의 `metadata.prompt`로 class_mapping·extract는 나뉜다(10/30 확인, 131건 중 129건에 있음, 빠진 2건은 `registry ping --llm`). 재추출은 `extract` 프롬프트에 구간을 끼워 넣어 `prompt=extract`로 남으므로 metadata만으로는 첫 추출과 재추출을 나눌 수 없다. trace 안 extract 순서로 나누거나, metadata에 `retry_count`를 더한다(코드 변경, 미반영) | 9 |
 | LLM 요청 타임아웃 | D18로 `settings.llm.request_timeout: 120`(임시값)을 넣었다. Step 9 뒤 p99로 다시 정한다 | 끝 |
 | 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
