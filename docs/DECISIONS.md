@@ -309,7 +309,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | 부록 G 누락 | PRD를 고친다 | v0.3.6 작성 때 부록 추가 명령이 실행되지 않은 실수였다. 이 부록이다 |
 | A.4 note 덧붙임 | PRD를 레포에 맞춘다 | LLM이 준 note는 "(LLM: 원래 note)"로 뒤에 붙인다 |
 
-## 구현 기록 (Step 0~5)
+## 구현 기록 (Step 0~7)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -383,6 +383,16 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 5 | 모호 해소(D13) | 개념형 속성에서 LLM이 ambiguous=true여도 원문 값이 어휘표(resolve_term)로 선택 가능한 개념 하나로 풀리면 모호가 아니다. extract 이슈를 내지 않고 note에 "LLM은 모호로 답했으나 어휘표로 해소"를 남긴다(예: 'Zn' = 아연도금). 어휘표도 모호하거나 못 풀면 LLM 표시를 따른다 |
 | 5 | 허용값 힌트 | 속성 명세의 허용값 열에 개념별 원문 표기를 붙인다("아연도금(Zn, Zn plating)", 개념 사이는 " / "). 프롬프트 본문은 그대로이고 렌더링만 바뀌어 extract.md version을 0.3.1로 올렸다(PRD 부록 A는 0.3.0) |
 | 5 | 테스트 모델 | 그래프를 끝까지 돌리는 테스트의 기본 context는 spec_03 gold 출력을 되풀이하는 `tests/fakes.FakeLLM`. 스텁에 기대던 시나리오 1건(register 재검증 실패)은 spec_03에 없는 강도 등급으로 바꿨다 |
+| 6 | decimal 읽기 | "30", "30.0", "30 mm", "L=30mm", "길이: 0.98 inch"처럼 앞의 이름표(= 또는 :)를 버리고 숫자 하나와 단위를 읽는다. LLM이 준 unit이 있으면 그것을 쓴다. 숫자로 못 읽으면 원문을 value에 두고 validate가 format으로 알린다(재추출 대상). 반올림은 Decimal ROUND_HALF_UP |
+| 6 | 단위 변환 실패 | unit_unconvertible이면 value=None, raw_value는 남긴다. 그래서 missing_required는 나지 않고 normalize 오류가 승인을 막는다 |
+| 6 | null 표기 | 값 전체가 null_tokens와 같으면(대소문자 무시) value와 raw_value를 모두 비운다. raw_value를 남기면 필수값 검사(값·원문 둘 다 없음)를 비껴가기 때문이다. 원문은 evidence.raw_text와 note에 남는다 |
+| 6 | 재추출 대상 | extract·normalize·validate 단계 이슈 중 코드가 `extract.retryable_codes`에 있는 속성. 등급은 보지 않는다(설정상 format·missing_required는 오류, evidence_mismatch는 경고). missing_required는 `property_seen`일 때만 |
+| 6 | 테스트 context | 승인·등록까지 가는 그래프 테스트(경로·ids·node_writes)는 오류 없는 가짜 추출값(`FakeLLM.clean_sample`, 재질 STS304·강도 등급 A2-70), 필수값 오류 경로는 spec_03 gold 출력. register 재검증 실패 시나리오는 선택 속성 이면폭으로 바꿨다 |
+| 6 | 실제 모델 확인 | `scripts/try_issues.py`가 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교한다. 아직 스텁인 단계(기본 dedupe)의 이슈는 뺀다 |
+| 7 | 유사도 함수 | `similarity.score_candidates(snapshot, class_code, values, candidates, *, cfg, decimal_places, inferred)`. PRD의 4개 인자에 임계값(settings.dedupe)·반올림 자리·추정 속성 목록을 더했다. 추정(inferred)은 normalize 이슈에서 읽는다 |
+| 7 | 비교 제외 | 문서 값도 후보도 없거나, 기존 품번에 그 속성 값이 없으면 matched=None(분모에서 뺀다). 비교한 속성이 하나도 없으면 후보에서 뺀다. 같은 점수는 품번 순 |
+| 7 | 협력사 품번 후보 | 협력사 품번으로 찾은 품번도 핵심 속성으로 matched·conflicts·part_values를 채운다(점수는 1.0 고정). 협력사 품번으로 못 찾으면 핵심 속성 조회로 넘어간다 |
+| 7 | Neo4j 조회 값 | `Neo4jProductRepo`는 `properties(p)`에서 메타 필드(`RESERVED_KEYS`)를 빼고 속성값만 돌려준다. InMemory와 같은 결과인지 통합 테스트로 확인 |
 
 ### 단계 사이에 바뀐 동작
 
@@ -396,6 +406,8 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 2b | Studio가 스텁으로 돌았음 | 평가용 Neo4j(7688)에도 sync가 필요하다(Step 9 `eval prepare` 전까지 README 명령으로) |
 | 4 | parse 스텁이 고정 블록 2개를 줬음(경로 무시) | 실제 파서. `registry ping`과 그래프를 끝까지 돌리는 테스트는 실제 사양서(spec_03)를 넣는다 |
 | 5 | map_class·extract 스텁(첫 리프 0.9, 첫 허용 개념) | LLM + 코드 후처리. `registry ping`은 그래프를 돌리지 않고 Neo4j·규칙 버전·파싱만 확인한다(LangSmith trace 1건). `--llm`일 때만 모델을 1회 부른다 |
+| 6 | normalize는 병합만, validate는 이슈 없음 | 실제 정규화·검증·재추출. 오류가 있으면 승인이 막힌다(그래프 테스트는 오류 없는 가짜 추출값으로) |
+| 7 | dedupe 스텁(후보 없음) | 실제 판정. `RegistryContext.products`가 필요하다(운영 `Neo4jProductRepo`, 테스트·gold `InMemoryProductRepo`). 그래프 테스트의 오류 없는 가짜 추출값(`clean_sample`)은 B-10234와 confirmed가 된다(Step 8의 reserve가 연결을 요구하게 된다) |
 
 ### 남은 일
 
@@ -406,7 +418,11 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 재시도 정책 | 노드 재시도 정책. 재시도 대상 예외 목록이 `settings.retry`에 아직 없다(Step 5에서도 넣지 않았다) | 8 |
 | 기록 | `review_task.langsmith_thread` 링크, CLI `--supplier`의 협력사 코드 검사 | 8·10 |
 | spec_04 실제 점수 | 실제 모델(Sol)은 3회 모두 HexBolt를 경쟁 후보로 답해 매핑 점수 0.75. gold(.llm.json)는 경쟁 후보 없음·0.9다. 경로는 같다(0.70 이상) | 팀 확인(gold를 둘지 고칠지) |
-| Stainless 정규화 | LLM이 모호하지 않다고 한 'Stainless'가 normalize에서 candidates·ambiguous가 되는지는 Step 6 테스트가 본다(Step 5는 extract가 값을 바꾸지 않는 것까지) | 6 |
+| Stainless 정규화 | Step 6 테스트로 확인(사람이 넣어도, LLM이 넣어도 value=None·candidates·unresolved_concept) | 끝 |
+| gold 묶음 규칙 | Step 6에서 spec_01·08의 dedupe 묶음이 스텁 dedupe(늘 후보 없음)와 우연히 맞아 XPASS로 실패했다. 팀 승인 아래 Step 7까지 유예했고 Step 7에서 해소됐다. PRD 13.1절의 '기대값이 처음 참이 되는 Step' 원칙과 '중복 후보·dedupe 이슈는 dedupe 묶음 / path·최종 정답은 마지막 묶음' 배정이 스텁 우연 일치 때 서로 다른 답을 낸다 | 다음 PRD 개정 |
+| 사양서 추가 | '후보 없음' 사양서를 늘리면 같은 일이 생길 수 있었다. Step 7 이후에는 dedupe 묶음이 켜져 있어 생기지 않는다 | 끝 |
+| stated_none 필수 속성 | 문자열·숫자 속성이 stated_none이면 value=None이고 raw_value(예: "-")가 남아 missing_required가 나지 않는다(PRD 10.5절 판정 그대로). 필수 속성을 '해당 없음'으로 등록할 수 있다 | 팀 확인 |
+| null 표기 예시 | PRD Step 6 테스트의 '"Na"처럼 null_token과 부분만 겹치는 값'은 settings의 null_tokens에 "na"가 있어 전체 일치(null)다. 부분 일치 예는 "Na2"로 테스트했다 | PRD 예시 수정 |
 | PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping). PRD v0.3.7에 반영됨 | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 

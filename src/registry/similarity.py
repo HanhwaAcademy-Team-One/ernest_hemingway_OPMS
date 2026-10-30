@@ -1,0 +1,92 @@
+"""핵심 속성 유사도(PRD 7절 '유사도' 2~5). dedupe와 register(Step 8, 등록 순간 재확인)가 같은 순수 함수를 쓴다.
+
+- 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 key_properties
+- 숫자는 차이를 decimal_places 자리로 반올림한 뒤 허용오차 이하면 일치(부동소수 경계 방지), 개념·문자열은 코드 일치
+- 문서 값이 null이고 candidates도 없으면 비교에서 뺀다. 모호(candidates)면 후보 중 하나가 기존 값과 같을 때 일치
+- 핵심 속성 중 하나라도 null·모호·추정(inferred)·미해소면 capped이고 판정은 최대 suspected
+- confirmed ≥ dedupe.confirmed, suspected ≥ dedupe.suspected, 그 미만은 버린다. 점수순 상위 dedupe.top_k
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping
+from decimal import Decimal
+from typing import Any
+
+from registry.config import DedupeSettings
+from registry.ontology.compiled import CompiledOntology
+from registry.state import DupCandidate, PropValue
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def same_value(doc: Any, part: Any, key_prop: dict[str, Any], decimal_places: int) -> bool:
+    if _number(doc) and _number(part):
+        tolerance = key_prop["tolerance"] or 0
+        if key_prop["tolerance_type"] == "relative":
+            tolerance = tolerance * abs(part)
+        gap = abs(Decimal(str(doc)) - Decimal(str(part)))
+        return round(float(gap), decimal_places) <= tolerance
+    return doc == part
+
+
+def compare(values: Mapping[str, PropValue], part_values: Mapping[str, Any], key_props: list[dict[str, Any]],
+            decimal_places: int) -> tuple[dict[str, bool | None], dict[str, dict[str, Any]]]:
+    """(matched, conflicts). matched의 None은 비교에서 뺀 속성(문서 값도 후보도 없거나, 기존 품번에 값이 없음)."""
+    matched: dict[str, bool | None] = {}
+    conflicts: dict[str, dict[str, Any]] = {}
+    for kp in key_props:
+        key = kp["prop_key"]
+        pv = values.get(key) or {}
+        doc, candidates, part = pv.get("value"), pv.get("candidates"), part_values.get(key)
+        if (doc is None and not candidates) or part is None:
+            matched[key] = None
+            continue
+        hit = part in candidates if doc is None and candidates else same_value(doc, part, kp, decimal_places)
+        matched[key] = hit
+        if not hit:
+            conflicts[key] = {"doc": doc if doc is not None else pv.get("raw_value"), "part": part}
+    return matched, conflicts
+
+
+def capped(values: Mapping[str, PropValue], key_props: list[dict[str, Any]], inferred: Collection[str]) -> bool:
+    """핵심 속성 중 하나라도 null(미해소 포함)·모호·추정이면 확정 연결하지 않는다."""
+    return any((values.get(kp["prop_key"]) or {}).get("value") is None or kp["prop_key"] in inferred
+               for kp in key_props)
+
+
+def score(matched: Mapping[str, bool | None], key_props: list[dict[str, Any]]) -> float | None:
+    weights = {kp["prop_key"]: kp["weight"] for kp in key_props}
+    compared = [k for k, hit in matched.items() if hit is not None]
+    total = sum(weights[k] for k in compared)
+    return None if total == 0 else sum(weights[k] for k in compared if matched[k]) / total
+
+
+def candidate(part: dict[str, Any], values: Mapping[str, PropValue], key_props: list[dict[str, Any]],
+              decimal_places: int) -> tuple[dict[str, bool | None], dict[str, dict[str, Any]], dict[str, Any]]:
+    """(matched, conflicts, part_values). part_values는 후보 품번의 핵심 속성값(정규형)."""
+    part_values = {kp["prop_key"]: part["values"].get(kp["prop_key"]) for kp in key_props}
+    matched, conflicts = compare(values, part_values, key_props, decimal_places)
+    return matched, conflicts, part_values
+
+
+def score_candidates(snapshot: CompiledOntology, class_code: str, values: Mapping[str, PropValue],
+                     candidates: list[dict[str, Any]], *, cfg: DedupeSettings, decimal_places: int,
+                     inferred: Collection[str] = ()) -> list[DupCandidate]:
+    """candidates는 ProductRepo.find_candidates의 [{part_no, class_code, values}]. 남는 후보를 점수순으로."""
+    key_props = snapshot.key_properties(class_code)
+    is_capped = capped(values, key_props, inferred)
+    out: list[DupCandidate] = []
+    for part in candidates:
+        matched, conflicts, part_values = candidate(part, values, key_props, decimal_places)
+        value = score(matched, key_props)
+        if value is None or value < cfg.suspected:
+            continue
+        verdict = "confirmed" if value >= cfg.confirmed and not is_capped else "suspected"
+        out.append({"part_no": part["part_no"], "class_code": part["class_code"], "score": value, "verdict": verdict,
+                    "capped": is_capped, "via": "key_props", "supplier_part_source": None, "matched": matched,
+                    "conflicts": conflicts, "part_values": part_values})
+    out.sort(key=lambda c: (-c["score"], c["part_no"]))
+    return out[: cfg.top_k]

@@ -1,11 +1,82 @@
-"""06 dedupe. Step 1 스텁: 중복 후보가 없다. 실제 판정과 후보의 part_values(기존 품번 값) 조회는 Step 7."""
+"""06 dedupe. 이름이 아니라 정규화된 핵심 속성으로 기존 품번과의 중복·유사를 찾는다(PRD 7절 '유사도' 1~8, Step 7).
+
+1 협력사 품번(입력값, 없으면 문서에서 읽은 값)이 supplier의 :SupplierPart로 연결돼 있으면 그 품번이 confirmed(점수 1.0)
+  입력과 문서 값이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 조회하지 않고 supplier_unknown
+2~5 없으면 고정 버전 스냅샷의 family_root·하위 클래스·blocking_key로 후보를 조회하고 similarity.score_candidates로 판정
+6 confirmed가 있으면 duplicate_confirmed  8 후보마다 조회 때 읽은 핵심 속성값을 part_values로 남긴다
+현재 Neo4j의 클래스 계층은 보지 않는다(원칙 3). 점수 계산은 similarity.py(register가 같은 함수로 다시 판정한다).
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from registry.state import PipelineState
+from langgraph.runtime import Runtime
+
+from registry.context import RegistryContext, require, resolve_context
+from registry.issues import make_issue
+from registry.ontology.compiled import CompiledOntology
+from registry.ontology.terms import normalize_part_no
+from registry.similarity import candidate, score_candidates
+from registry.state import DupCandidate, Issue, PipelineState, PropValue
+
+RESUBMIT = "입력값이 틀렸으면 반려 후 다시 업로드해 주세요"
 
 
-def dedupe(state: PipelineState) -> dict[str, Any]:
-    return {"duplicates": [], "issues_by_stage": {"dedupe": []}}
+def supplier_part(state: PipelineState) -> tuple[str | None, str | None, list[Issue]]:
+    """(쓸 협력사 품번, 출처 input·document, 이슈)."""
+    given = state.get("supplier_part_no")
+    doc = (state.get("doc_supplier_part_no") or {}).get("value")
+    issues: list[Issue] = []
+    if given and doc and normalize_part_no(given) != normalize_part_no(doc):
+        issues.append(make_issue("dedupe", "supplier_part_mismatch", None,
+                                 f"입력한 협력사 품번 {given}과(와) 문서의 협력사 품번 {doc}이(가) 다릅니다. "
+                                 f"입력값으로 찾았습니다. {RESUBMIT}", data={"input": given, "document": doc}))
+    if given:
+        return given, "input", issues
+    return (doc, "document", issues) if doc else (None, None, issues)
+
+
+def inferred_props(state: PipelineState) -> set[str]:
+    return {i["prop_key"] for i in (state.get("issues_by_stage") or {}).get("normalize", [])
+            if i["code"] == "inferred" and i["prop_key"]}
+
+
+def by_supplier_part(snapshot: CompiledOntology, class_code: str, values: dict[str, PropValue], part: dict[str, Any],
+                     source: str, decimal_places: int) -> DupCandidate:
+    """협력사 품번으로 찾은 품번은 점수 1.0 confirmed. 비교표(matched·conflicts)는 핵심 속성으로 보인다."""
+    matched, conflicts, part_values = candidate(part, values, snapshot.key_properties(class_code), decimal_places)
+    return {"part_no": part["part_no"], "class_code": part["class_code"], "score": 1.0, "verdict": "confirmed",
+            "capped": False, "via": "supplier_part_no", "supplier_part_source": source, "matched": matched, "conflicts": conflicts, "part_values": part_values}
+
+
+def dedupe(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
+    ctx = resolve_context(runtime)
+    settings = require(ctx.settings, "settings")
+    products = require(ctx.products, "products")
+    snapshot = require(ctx.ontology, "ontology").load(state["ontology_version"])
+    class_code = state.get("class_code")
+    values = state.get("normalized") or {}
+    spn, source, issues = supplier_part(state)
+    supplier = state.get("supplier")
+    duplicates: list[DupCandidate] = []
+    if spn and not supplier:
+        issues.append(make_issue("dedupe", "supplier_unknown", None,
+                                 f"협력사 품번 {spn}은(는) 있으나 협력사가 없어 협력사 품번으로 찾지 않았습니다. {RESUBMIT}",
+                                 data={"supplier_part_no": spn}))
+    elif spn and supplier and class_code and (found := products.find_by_supplier_part(supplier, spn)):
+        part = products.get_part(found)
+        if part is not None:
+            duplicates = [by_supplier_part(snapshot, class_code, values, part, source or "input",
+                                           settings.normalize.decimal_places)]
+    if not duplicates and class_code and (root := snapshot.family_root(class_code)):
+        plain = {k: pv.get("value") for k, pv in values.items()}
+        found_parts = products.find_candidates(snapshot.descendants(root), snapshot.blocking_key(class_code, plain))
+        duplicates = score_candidates(snapshot, class_code, values, found_parts, cfg=settings.dedupe,
+                                      decimal_places=settings.normalize.decimal_places, inferred=inferred_props(state))
+    confirmed = [d["part_no"] for d in duplicates if d["verdict"] == "confirmed"]
+    if confirmed:
+        issues.append(make_issue("dedupe", "duplicate_confirmed", None,
+                                 f"기존 품번 {', '.join(confirmed)}과(와) 같은 부품입니다. 승인하려면 그 품번에 연결해 주세요"
+                                 "(신규 등록 불가)", data={"part_nos": confirmed}))
+    return {"duplicates": duplicates, "issues_by_stage": {"dedupe": issues}}

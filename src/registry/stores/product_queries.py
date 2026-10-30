@@ -48,3 +48,32 @@ RETURN taken
 UPSERT_SUPPLIERS = "UNWIND $rows AS row MERGE (s:Supplier {code: row.code}) SET s.name = row.name"
 
 ENSURE_PART_SEQUENCE = "MERGE (s:Sequence {name: 'part'}) ON CREATE SET s.next = 1"
+
+# ---------------------------------------------------------------------------- 조회(dedupe, Step 7)
+
+# 협력사 품번은 비교 키(supplier|normalize_part_no)로 찾는다
+FIND_BY_SUPPLIER_PART = """
+MATCH (:SupplierPart {key: $key})-[:REFERS_TO]->(p:Part)
+RETURN p.part_no AS part_no
+"""
+
+# blocking_key 인덱스로 찾고, 고정 버전의 클래스 목록으로 거른다(현재 그래프의 SUBCLASS_OF를 따라가지 않는다)
+FIND_CANDIDATES_BLOCKED = """
+MATCH (p:Part {blocking_key: $blocking_key})-[:INSTANCE_OF]->(pc:Class)
+WHERE pc.code IN $class_codes
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
+ORDER BY part_no
+"""
+
+# 블로킹 값이 없을 때: 그 클래스 목록 전체
+FIND_CANDIDATES_FAMILY = """
+MATCH (p:Part)-[:INSTANCE_OF]->(pc:Class)
+WHERE pc.code IN $class_codes
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
+ORDER BY part_no
+"""
+
+GET_PART = """
+MATCH (p:Part {part_no: $part_no})-[:INSTANCE_OF]->(pc:Class)
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
+"""

@@ -28,6 +28,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | gold test(LLM·Docker·네트워크 없이. 맡은 Step 전의 묶음은 xfail) | `uv run pytest -q tests/gold` |
 | gold 파일 검사(사양서·gold·llm 짝, 온톨로지 코드, 인용 원문 대조) | `uv run python scripts/check_gold.py` |
 | 실제 모델로 8건 반복 확인(API 비용, gold LLM 출력과 나란히) | `uv run python scripts/try_llm.py --rounds 3` |
+| 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교(API 비용) | `uv run python scripts/try_issues.py` |
 | 프롬프트 version·해시 고정(본문을 바꾸면 version을 올린 뒤) | `uv run registry prompts lock` |
 | 가짜 API 예시 데이터 생성(data/gold·seed → web/src/api/fixtures.ts, Step 9까지) | `pnpm --dir web build:fixtures` |
 | Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run) | `uv run langgraph dev` |

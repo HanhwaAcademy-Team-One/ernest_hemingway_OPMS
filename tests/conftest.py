@@ -38,12 +38,15 @@ def settings() -> Settings:
 
 @pytest.fixture
 def ctx(settings: Settings) -> RegistryContext:
-    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB + 운영 파서
-    + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델."""
+    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 시드를 읽은 메모리 제품 저장소
+    + 메모리 SQLite 운영 DB + 운영 파서 + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델."""
+    from registry.stores.memory_product_repo import InMemoryProductRepo
     from tests.fakes import FakeLLM
-    from tests.ontology_util import FakeOntologySource
+    from tests.ontology_util import BASE, FakeOntologySource
 
-    return RegistryContext(settings=settings, ontology=FakeOntologySource(), ops=SqlOpsRepo("sqlite://"),
+    return RegistryContext(settings=settings, ontology=FakeOntologySource(),
+                           products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed"),
+                           ops=SqlOpsRepo("sqlite://"),
                            parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
                            llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
 
 from langgraph.runtime import Runtime
 
@@ -14,13 +13,14 @@ from registry.ontology.source import Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
+from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
 
 
 @dataclass(frozen=True, kw_only=True)
 class RegistryContext:
     # 아직 구현되지 않은 의존성은 None이다. 각 Step에서 Protocol 타입과 구현체를 채운다
     ontology: OntologySource | None = None  # 운영은 Neo4jOntologySource, 테스트는 가짜 구현
-    products: Any = None  # ProductRepo (Step 2b·7)
+    products: ProductRepo | None = None  # 운영은 Neo4jProductRepo, 테스트·gold·데모는 InMemoryProductRepo
     ops: OpsRepo | None = None
     parsers: DocParser | None = None  # 확장자별 파서 레지스트리(parsing.base.ParserRegistry)
     llm: LLM | None = None  # 채팅 모델(운영 SettingsChatModel, 테스트·데모 GoldLLM 등)
@@ -38,6 +38,7 @@ def build_context(settings: Settings) -> RegistryContext:
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
     return RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
+        products=Neo4jProductRepo(neo4j),
         ops=SqlOpsRepo(settings.DATABASE_URL),
         parsers=build_parsers(settings.upload),
         llm=get_chat_model(settings),
