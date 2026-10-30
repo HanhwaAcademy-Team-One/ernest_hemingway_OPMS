@@ -31,4 +31,24 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
 | 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
 
-진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w까지 완료.
+### Studio
+
+`uv run langgraph dev`는 `langgraph.json`의 `env`대로 `.env.studio`를 읽는다. 운영 저장소에 쓰지 않도록 별도 운영 DB(`data/ops.studio.sqlite`), 평가용 Neo4j(7688), `REGISTER_MODE=dry_run`을 쓴다.
+
+**한국어 Windows**: langgraph-api가 자기 `openapi.json`과 `.env.studio`를 OS 기본 인코딩(cp949)으로 읽어 `UnicodeDecodeError`로 뜨지 않는다. UTF-8 모드로 띄운다.
+
+```powershell
+$env:PYTHONUTF8 = "1"; uv run langgraph dev     # 또는 사용자 환경 변수에 PYTHONUTF8=1을 한 번 등록
+```
+
+### 단건 실행(Step 1부터)
+
+```bash
+uv run registry run data/specs/<file>            # interrupt에서 멈추면 payload(JSON, review_no 포함)를 출력하고 운영 DB에 기록
+uv run registry resume rv-0001 --action approve  # review_id나 review_no. edit는 --edits '{"length": "30"}'
+uv run registry retry rv-0001                    # 실패한 건을 같은 thread에서 이어 실행
+```
+
+체크포인트는 `data/checkpoints.sqlite`, 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`)이다. Step 1의 노드는 review를 빼고 스텁이라 결과는 고정값이다.
+
+진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1까지 완료.

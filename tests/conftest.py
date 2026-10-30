@@ -7,7 +7,10 @@ import pytest
 import yaml
 
 from registry.config import PROJECT_ROOT, Settings, load_settings
+from registry.context import RegistryContext
+from registry.ontology.stub import StubOntologySource
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.ops_repo import SqlOpsRepo
 
 TEST_ENV = {
     "APP_ENV": "test",
@@ -28,6 +31,12 @@ def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def settings() -> Settings:
     return load_settings(environ=TEST_ENV, dotenv_path=None)
+
+
+@pytest.fixture
+def ctx(settings: Settings) -> RegistryContext:
+    """LLM·Neo4j 없는 context: 스텁 온톨로지(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB."""
+    return RegistryContext(settings=settings, ontology=StubOntologySource(), ops=SqlOpsRepo("sqlite://"))
 
 
 def compose_neo4j_image() -> str:

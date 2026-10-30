@@ -79,8 +79,32 @@ def test_views_have_state_fields(typed: type, model: type[c.ContractModel]) -> N
     assert set(typed.__annotations__) == set(model.model_fields)
 
 
-def test_duplicate_view_extends_state_candidate() -> None:
-    assert set(state.DupCandidate.__annotations__) <= set(c.DuplicateView.model_fields)
+# State 필드 → payload 필드 대응표. 여기 있는 State 필드는 이름 그대로 나가지 않고 오른쪽 필드로 계산돼 나간다
+# (decision.build_payload). 여기 없는 State 필드는 계약에 같은 이름으로 있어야 한다. 새 예외는 이 표에 한 줄 더한다
+DERIVED: dict[str, list[str]] = {
+    "DupCandidate.part_values": ["DuplicateView.label", "DuplicateView.key_values"],
+}
+
+
+def _contract_field(qualified: str) -> bool:
+    model_name, field = qualified.split(".")
+    return field in getattr(c, model_name).model_fields
+
+
+@pytest.mark.parametrize(("typed", "model"), [(state.DupCandidate, c.DuplicateView)])
+def test_state_fields_reach_payload(typed: type, model: type[c.ContractModel]) -> None:
+    for field in typed.__annotations__:
+        source = f"{typed.__name__}.{field}"
+        targets = DERIVED.get(source, [f"{model.__name__}.{field}"])
+        missing = [t for t in targets if not _contract_field(t)]
+        assert not missing, f"{source}가 payload에 없다: {missing}"
+
+
+def test_derived_table_refers_to_real_fields() -> None:
+    for source, targets in DERIVED.items():
+        typed_name, field = source.split(".")
+        assert field in getattr(state, typed_name).__annotations__, source
+        assert targets and all(_contract_field(t) for t in targets), (source, targets)
 
 
 def test_prop_value_fields_are_in_property_view() -> None:

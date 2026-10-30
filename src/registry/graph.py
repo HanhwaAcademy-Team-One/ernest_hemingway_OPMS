@@ -1,4 +1,4 @@
-"""그래프 정의. Step 0은 hello 노드 하나로 Runtime context 주입과 LangSmith 추적을 확인한다.
+"""그래프 정의(PRD 4절). 노드 10개와 분기.
 
 build_graph()는 빌더를 돌려주고 호출하는 쪽이 compile한다. langgraph.json에 등록하는 graph는 체크포인터 없이 compile한다.
 node_overrides는 테스트가 노드를 시나리오 구현으로 바꿔 끼우는 유일한 통로다.
@@ -7,36 +7,36 @@ node_overrides는 테스트가 노드를 시나리오 구현으로 바꿔 끼우
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any, TypedDict
+from typing import Any
 
 from langgraph.graph import END, START, StateGraph
-from langgraph.runtime import Runtime
 
-from registry.context import RegistryContext, resolve_context
+from registry import routing
+from registry.context import RegistryContext
+from registry.nodes.dedupe import dedupe
+from registry.nodes.extract import extract
+from registry.nodes.map_class import map_class
+from registry.nodes.normalize import normalize
+from registry.nodes.parse import parse
+from registry.nodes.register import register
+from registry.nodes.reserve_part_no import reserve_part_no
+from registry.nodes.review import review
+from registry.nodes.stage_review import stage_review
+from registry.nodes.validate import validate
+from registry.state import PipelineState
 
-
-class HelloState(TypedDict, total=False):
-    message: str
-    runtime: dict[str, str]
-
-
-def hello(state: HelloState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
-    ctx = resolve_context(runtime)
-    settings = ctx.settings
-    assert settings is not None  # resolve_context가 보장한다
-    return {
-        "message": "hello",
-        "runtime": {
-            "app_env": settings.APP_ENV,
-            "review_mode": ctx.review_mode,
-            "register_mode": ctx.register_mode,
-            "database_url": settings.DATABASE_URL,
-            "neo4j_uri": settings.NEO4J_URI,
-        },
-    }
-
-
-NODES: dict[str, Callable[..., dict[str, Any]]] = {"hello": hello}
+NODES: dict[str, Callable[..., dict[str, Any]]] = {
+    "parse": parse,
+    "map_class": map_class,
+    "extract": extract,
+    "normalize": normalize,
+    "validate": validate,
+    "dedupe": dedupe,
+    "stage_review": stage_review,
+    "review": review,
+    "reserve_part_no": reserve_part_no,
+    "register": register,
+}
 
 
 def build_graph(node_overrides: Mapping[str, Callable[..., dict[str, Any]]] | None = None) -> StateGraph:
@@ -46,10 +46,22 @@ def build_graph(node_overrides: Mapping[str, Callable[..., dict[str, Any]]] | No
         raise KeyError(f"없는 노드를 바꾸려 함: {sorted(unknown)}")
     nodes = {**NODES, **overrides}
 
-    builder = StateGraph(HelloState, context_schema=RegistryContext)
-    builder.add_node("hello", nodes["hello"])
-    builder.add_edge(START, "hello")
-    builder.add_edge("hello", END)
+    builder = StateGraph(PipelineState, context_schema=RegistryContext)
+    for name, fn in nodes.items():
+        builder.add_node(name, fn)
+
+    builder.add_edge(START, "parse")
+    builder.add_edge("parse", "map_class")
+    builder.add_conditional_edges("map_class", routing.route_after_mapping, ["extract", "stage_review"])
+    builder.add_edge("extract", "normalize")
+    builder.add_edge("normalize", "validate")
+    builder.add_conditional_edges("validate", routing.route_after_validate, ["extract", "dedupe"])
+    builder.add_edge("dedupe", "stage_review")
+    builder.add_edge("stage_review", "review")
+    builder.add_conditional_edges("review", routing.route_after_review,
+                                  ["review", "extract", "normalize", "reserve_part_no", END])
+    builder.add_conditional_edges("reserve_part_no", routing.route_after_reserve, ["review", "register"])
+    builder.add_conditional_edges("register", routing.route_after_register, ["review", "dedupe", END])
     return builder
 
 

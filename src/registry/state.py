@@ -51,6 +51,7 @@ class DupCandidate(TypedDict):
     supplier_part_source: Literal["input", "document"] | None   # via=supplier_part_no일 때 그 협력사 품번의 출처
     matched: dict[str, bool | None]           # 핵심 속성별 일치. None = 비교 제외
     conflicts: dict[str, dict]                # {prop: {"doc": .., "part": ..}}
+    part_values: dict[str, str | float | None]  # 기존 품번의 핵심 속성값(정규형: 개념은 코드, 숫자는 기준 단위). payload의 label·key_values
 
 class DocField(TypedDict):          # 온톨로지 밖 문서 메타데이터
     value: str | None

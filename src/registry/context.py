@@ -9,15 +9,18 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from registry.config import RegisterMode, ReviewMode, Settings, get_settings
+from registry.ontology.source import OntologySource
+from registry.ontology.stub import StubOntologySource
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 
 
 @dataclass(frozen=True, kw_only=True)
 class RegistryContext:
     # 아직 구현되지 않은 의존성은 None이다. 각 Step에서 Protocol 타입과 구현체를 채운다
-    ontology: Any = None  # OntologySource (Step 2b)
-    products: Any = None  # ProductRepo (Step 7)
-    ops: Any = None  # OpsRepo (Step 1)
+    ontology: OntologySource | None = None  # Step 1은 StubOntologySource, Step 2b에서 Neo4j·File 구현으로
+    products: Any = None  # ProductRepo (Step 2b·7)
+    ops: OpsRepo | None = None
     parsers: Any = None  # DocParser 레지스트리 (Step 4)
     llm: Any = None  # 채팅 모델 (Step 5)
     # langgraph dev는 context={}로 RegistryContext()를 만든다. 그래서 모든 필드에 기본값을 두고,
@@ -31,6 +34,8 @@ class RegistryContext:
 
 def build_context(settings: Settings) -> RegistryContext:
     return RegistryContext(
+        ontology=StubOntologySource(),
+        ops=SqlOpsRepo(settings.DATABASE_URL),
         settings=settings,
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,
@@ -47,3 +52,10 @@ def resolve_context(runtime: Runtime[RegistryContext]) -> RegistryContext:
     """context가 비어 있으면(langgraph dev) 환경 변수로 만든 기본 context를 쓴다. 돌려준 context의 settings는 None이 아니다."""
     ctx = runtime.context
     return ctx if ctx is not None and ctx.settings is not None else _default_context()
+
+
+def require[T](dep: T | None, name: str) -> T:
+    """노드가 쓰는 의존성이 조립되지 않았으면 이름을 밝혀 실패한다."""
+    if dep is None:
+        raise RuntimeError(f"RegistryContext.{name}이(가) 조립되지 않았습니다(build_context 확인)")
+    return dep

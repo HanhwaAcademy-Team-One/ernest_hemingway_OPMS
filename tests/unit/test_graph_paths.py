@@ -1,0 +1,277 @@
+"""그래프 경로(PRD Step 1의 a~n). InMemorySaver, stream_mode="updates", node_overrides로 시나리오를 만든다."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+import pytest
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.runtime import Runtime
+from langgraph.types import Command
+
+from registry.context import RegistryContext
+from registry.graph import build_graph
+from registry.ids import new_ulid
+from registry.nodes import NODE_WRITES
+from registry.nodes.review import review
+from registry.ontology.stub import StubOntologySource
+from registry.state import PipelineState
+from tests import scenarios as sc
+
+FIRST_PASS = ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review"]
+TO_REVIEW = ["normalize", "validate", "dedupe", "stage_review"]
+REGISTER = ["reserve_part_no", "register"]
+
+
+class Runner:
+    """한 검토 건(thread)을 돌린다. 매 업데이트가 NODE_WRITES 안의 키만 쓰는지도 확인한다."""
+
+    def __init__(self, ctx: RegistryContext, **overrides: sc.Node) -> None:
+        self.ctx = ctx
+        self.graph = build_graph(overrides).compile(checkpointer=InMemorySaver())
+        self.review_id = new_ulid()
+        self.config: Any = {"configurable": {"thread_id": self.review_id}}
+        self.payload: dict[str, Any] | None = None
+        self.updates: list[tuple[str, dict[str, Any]]] = []
+
+    def _stream(self, graph_input: Any) -> list[str]:
+        self.payload, self.updates = None, []
+        for chunk in self.graph.stream(graph_input, self.config, context=self.ctx, stream_mode="updates"):
+            for name, update in chunk.items():
+                if name == "__interrupt__":
+                    self.payload = update[0].value
+                    continue
+                assert set(update or {}) <= NODE_WRITES[name], (name, sorted(set(update) - NODE_WRITES[name]))
+                self.updates.append((name, update or {}))
+        return [name for name, _ in self.updates]
+
+    def start(self) -> list[str]:
+        return self._stream({"review_id": self.review_id, "doc_id": new_ulid(), "source_path": "spec.md",
+                             "supplier": None, "supplier_part_no": None, "status": "processing"})
+
+    def resume(self, action: str, **fields: Any) -> list[str]:
+        return self._stream(Command(resume={"action": action, "reviewer": "kim", **fields}))
+
+    def retry(self) -> list[str]:
+        return self._stream(None)
+
+    @property
+    def state(self) -> dict[str, Any]:
+        return dict(self.graph.get_state(self.config).values)
+
+    @property
+    def waiting(self) -> bool:
+        return self.payload is not None
+
+    def issue_codes(self) -> list[str]:
+        assert self.payload is not None
+        return [i["code"] for i in self.payload["issues"]]
+
+
+def test_a_happy_path(ctx: RegistryContext) -> None:
+    run = Runner(ctx)
+    assert run.start() == FIRST_PASS
+    assert run.waiting and run.payload["review_round"] == 1
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert not run.waiting
+    assert run.state["status"] == "registered"
+    assert run.state["register_outcome"] == "committed"
+
+
+def test_a_dry_run_keeps_status(ctx: RegistryContext) -> None:
+    run = Runner(dataclasses.replace(ctx, register_mode="dry_run"))
+    run.start()
+    run.resume("approve")
+    assert run.state["register_outcome"] == "dry_run"
+    assert run.state["status"] == "in_review"
+
+
+def test_b_low_confidence_mapping(ctx: RegistryContext) -> None:
+    run = Runner(ctx, map_class=sc.low_confidence_map_class)
+    assert run.start() == ["parse", "map_class", "stage_review"]
+    assert run.payload["allowed_actions"] == ["set_class", "reject"]
+    assert run.payload["properties"] == []
+
+    before = run.payload["approve_blockers"]
+    assert run.resume("approve") == ["review"]
+    assert run.waiting and "invalid_decision" in run.issue_codes()
+    assert run.payload["approve_blockers"] == before  # invalid_decision(feedback)은 승인을 막지 않는다
+
+    assert run.resume("set_class", class_code="HexBolt") == ["review", "extract", *TO_REVIEW]
+    assert run.payload["allowed_actions"] == ["approve", "edit", "set_class", "reject"]
+    assert run.payload["review_round"] == 3
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert run.state["status"] == "registered"
+
+
+def test_c_reextract_once(ctx: RegistryContext) -> None:
+    run = Runner(ctx, validate=sc.validate_required)
+    assert run.start() == ["parse", "map_class", "extract", "normalize", "validate", "extract", "normalize",
+                           "validate", "dedupe", "stage_review"]
+    assert run.state["retry_count"] == 1
+    assert [a["retry_count"] for a in run.state["extraction_attempts"]] == [0, 1]
+    assert "missing_required" in run.issue_codes()  # 두 번째도 오류면 그대로 dedupe
+
+
+def test_d_edit_then_approve(ctx: RegistryContext) -> None:
+    run = Runner(ctx)
+    run.start()
+    assert run.resume("edit", edits={"length": "30"}) == ["review", *TO_REVIEW]
+    assert run.payload["review_round"] == 2
+    assert {p["prop_key"]: p["source"] for p in run.payload["properties"]}["length"] == "override"
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert run.state["status"] == "registered"
+
+
+def test_e_no_reextract_after_human_value_but_after_set_class(ctx: RegistryContext) -> None:
+    run = Runner(ctx, validate=sc.validate_required)
+    run.start()
+    # 사람이 값을 준 뒤에는 오류가 남아도 재추출하지 않는다
+    assert run.resume("edit", edits={"threadSize": "M8"}) == ["review", *TO_REVIEW]
+    assert "missing_required" in run.issue_codes()
+    # set_class 직후 첫 추출은 사람 값이 아니므로 회복 가능한 오류면 재추출한다
+    path = run.resume("set_class", class_code="HexFlangeBolt")
+    assert path == ["review", "extract", "normalize", "validate", "extract", "normalize", "validate", "dedupe",
+                    "stage_review"]
+    assert run.state["overrides"] == {}
+
+
+def test_f_approve_with_errors_stops_again(ctx: RegistryContext) -> None:
+    run = Runner(ctx, validate=sc.validate_required)
+    run.start()
+    assert run.payload["approve_blockers"]
+    assert run.resume("approve") == ["review"]
+    assert run.waiting and run.payload["approve_blockers"]
+    assert "part_no" not in run.state
+
+
+def test_g_reject(ctx: RegistryContext) -> None:
+    run = Runner(ctx)
+    run.start()
+    assert run.resume("reject", reject_reason="NOT_PART") == ["review"]
+    assert not run.waiting
+    assert run.state["status"] == "rejected"
+
+
+def test_h_auto_mode_with_errors_ends_needs_review(ctx: RegistryContext) -> None:
+    run = Runner(dataclasses.replace(ctx, review_mode="auto"), validate=sc.validate_required)
+    path = run.start()
+    assert path[-1] == "review" and "reserve_part_no" not in path
+    assert run.state["status"] == "needs_review"
+
+
+def test_h_auto_mode_returned_from_reserve_does_not_repeat(ctx: RegistryContext) -> None:
+    reserve = sc.Reserve(known=set())
+    run = Runner(dataclasses.replace(ctx, review_mode="auto"), dedupe=sc.dedupe_with(sc.dup("B-404")),
+                 reserve_part_no=reserve)
+    path = run.start()
+    assert path == [*FIRST_PASS, "review", "reserve_part_no", "review"]
+    assert run.state["decision"]["action"] == "auto_hold"
+    assert run.state["status"] == "needs_review"
+
+
+def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
+    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("B-10234", "suspected")),
+                 reserve_part_no=sc.Reserve(known={"B-10234"}))
+    run.start()
+    assert run.resume("approve", link_to="B-99999") == ["review", "reserve_part_no"]
+    assert "link_not_found" in run.issue_codes()  # 되돌아온 이유는 보이고
+    assert run.payload["approve_blockers"] == []  # 승인은 막지 않는다(feedback, D11)
+    assert "approve" in run.payload["allowed_actions"]
+    assert run.resume("approve", link_to="B-10234") == ["review", *REGISTER]
+    assert run.state["status"] == "registered" and run.state["part_no"] == "B-10234"
+
+
+def test_i_recover_from_register_rollback(ctx: RegistryContext) -> None:
+    run = Runner(ctx, register=sc.register_revalidates("length"))
+    run.start()
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert run.waiting and "revalidation_failed" in run.issue_codes()
+    assert run.payload["approve_blockers"] == []
+    assert run.resume("edit", edits={"length": 30}) == ["review", *TO_REVIEW]
+    assert "revalidation_failed" not in run.issue_codes()  # 재개 때 비워졌다
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert run.state["status"] == "registered"
+
+
+def test_j_ontology_changed_repins_once(ctx: RegistryContext) -> None:
+    source = StubOntologySource()
+    run = Runner(dataclasses.replace(ctx, ontology=source),
+                 reserve_part_no=sc.reserve_bumping_version(source, "0.0.1-stub"), register=sc.register_checks_version)
+    run.start()
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert "ontology_changed" in run.issue_codes() and run.payload["ontology_version"] == "0.0.0-stub"
+
+    assert run.resume("approve") == ["review", *TO_REVIEW]  # 재고정 → 정규화부터 다시
+    assert run.payload["ontology_version"] == "0.0.1-stub"
+    assert run.state["repinned"] is True
+
+    assert run.resume("approve") == ["review", *REGISTER]  # 두 번째 approve는 normalize로 가지 않는다
+    assert run.state["repinned"] is False
+    assert run.state["status"] == "registered"
+
+
+def test_k_unknown_edit_key_is_not_applied(ctx: RegistryContext) -> None:
+    run = Runner(ctx, validate=sc.validate_required)
+    run.start()
+    before = run.payload["approve_blockers"]
+    assert before  # 필수값 오류(state)가 막고 있다
+    assert run.resume("edit", edits={"nope": "1"}) == ["review"]
+    assert run.waiting and "invalid_decision" in run.issue_codes()
+    assert run.payload["approve_blockers"] == before  # invalid_decision이 더해지지 않는다
+    assert run.state.get("overrides", {}) == {}
+
+
+def test_l_confirmed_duplicate_requires_link(ctx: RegistryContext) -> None:
+    reserve = sc.Reserve(known={"B-10234"})
+    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("B-10234")), reserve_part_no=reserve)
+    run.start()
+    assert run.resume("approve") == ["review", "reserve_part_no"]
+    assert "duplicate_unresolved" in run.issue_codes()
+    assert run.payload["approve_blockers"] == []  # 되돌아온 직후에도 승인을 막지 않는다(D11)
+    assert "approve" in run.payload["allowed_actions"]
+    assert run.resume("approve", link_to="B-10234") == ["review", *REGISTER]
+    assert run.state["status"] == "registered" and run.state["part_no"] == "B-10234"
+    assert reserve.new_reservations == 0
+
+
+def test_m_duplicate_appears_at_register(ctx: RegistryContext) -> None:
+    appearing = sc.AppearingDuplicate("B-10234")
+    run = Runner(ctx, dedupe=appearing.dedupe, register=appearing.register)
+    run.start()
+    assert run.payload["duplicates"] == []
+    assert run.resume("approve") == ["review", *REGISTER, "dedupe", "stage_review"]
+    assert "duplicate_appeared" in run.issue_codes()
+    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["B-10234"]
+
+    path = run.resume("approve", link_to="B-10234")
+    assert path == ["review", *REGISTER]
+    review_update = run.updates[0][1]
+    assert review_update["issues_by_stage"]["register"] == []  # 재개하면 duplicate_appeared는 비워진다
+    assert run.state["status"] == "registered"
+
+
+def test_n_failure_after_resume_continues_without_new_interrupt(ctx: RegistryContext) -> None:
+    """설치한 LangGraph의 동작 고정: 재개 값을 받은 review가 쓰기 도중 죽으면, 같은 thread를 입력 없이 다시 실행할 때
+    다시 interrupt하지 않고 체크포인트에 남은 재개 값으로 노드를 다시 실행하며, 결정은 한 번만 반영된다."""
+    calls = {"after_resume": 0}
+
+    def flaky_review(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
+        out = review(state, runtime)  # 첫 실행은 여기서 interrupt로 멈춘다
+        calls["after_resume"] += 1
+        if calls["after_resume"] == 1:
+            raise RuntimeError("재개 후 쓰기 실패")
+        return out
+
+    run = Runner(ctx, review=flaky_review)
+    run.start()
+    with pytest.raises(RuntimeError, match="재개 후 쓰기 실패"):
+        run.resume("edit", edits={"threadSize": "M8"})
+    assert run.state.get("review_round", 0) == 0  # 실패한 노드의 결과는 반영되지 않았다
+
+    assert run.retry() == ["review", *TO_REVIEW]  # 다시 interrupt하지 않고 같은 결정으로 잇는다
+    assert calls["after_resume"] == 2
+    assert run.updates[0][1]["review_round"] == 1
+    assert run.state["overrides"]["threadSize"]["raw_value"] == "M8"
+    assert run.payload["review_round"] == 2  # 라운드는 한 번만 넘어갔다

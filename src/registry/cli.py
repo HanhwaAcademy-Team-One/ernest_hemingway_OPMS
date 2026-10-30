@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import dataclasses
+import io
 import json
-from typing import Any
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Any
 
 import typer
 from langchain_core.tracers.langchain import wait_for_all_tracers
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 
-from registry.config import get_settings
-from registry.context import build_context
+from registry import service
+from registry.config import PROJECT_ROOT, get_settings
+from registry.context import RegistryContext, build_context
 from registry.graph import build_graph
+from registry.ids import new_ulid
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.ops_repo import SqlOpsRepo
+
+CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 
 app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")
 contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(contracts/)")
@@ -21,11 +34,80 @@ app.add_typer(contracts_app, name="contracts")
 @app.callback()
 def main() -> None:
     """registry 명령 모음."""
+    # 파이프로 받을 때 Windows 기본 인코딩(cp949)이 아니라 UTF-8 JSON을 내보낸다
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+
+def _echo(data: Any) -> None:
+    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+@contextmanager
+def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
+    """SqliteSaver(data/checkpoints.sqlite)로 compile한 그래프와 context. 끝나면 trace 전송을 기다린다."""
+    CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
+        try:
+            yield build_graph().compile(checkpointer=saver), build_context(get_settings())
+        finally:
+            wait_for_all_tracers()
+
+
+def _report(result: service.RunResult) -> None:
+    _echo({"review_id": result.review_id, "review_no": result.review_no, "status": result.status,
+           "part_no": result.state.get("part_no"), "payload": result.payload})
+
+
+@app.command()
+def run(
+    path: Path,
+    supplier: Annotated[str | None, typer.Option(help="data/seed/suppliers.yaml의 협력사 코드")] = None,
+    supplier_part_no: Annotated[str | None, typer.Option(help="협력사 품번")] = None,
+) -> None:
+    """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다."""
+    if not path.is_file():
+        raise typer.BadParameter(f"파일이 없습니다: {path}")
+    with _pipeline() as (graph, ctx):
+        _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no))
+
+
+@app.command()
+def resume(
+    review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")],
+    action: Annotated[str, typer.Option(help="approve|edit|set_class|reject")],
+    reviewer: Annotated[str, typer.Option()] = "cli",
+    edits: Annotated[str | None, typer.Option(help='JSON. 예: {"material": "SUS304"}')] = None,
+    link_to: Annotated[str | None, typer.Option()] = None,
+    accept_conflicts: Annotated[bool, typer.Option()] = False,
+    confirm_doc_supplier_part_no: Annotated[bool, typer.Option()] = False,
+    class_code: Annotated[str | None, typer.Option()] = None,
+    reject_reason: Annotated[str | None, typer.Option(help="KEY_PROPERTY_GAP|LOW_QUALITY|NOT_PART|DUPLICATE_DOC|OTHER")] = None,
+    review_round: Annotated[int | None, typer.Option(help="생략하면 현재 라운드")] = None,
+    comment: Annotated[str, typer.Option()] = "",
+) -> None:
+    """검토 결정을 넣어 재개한다. 다시 멈추면 payload를 기록하고 출력한다."""
+    decision: dict[str, Any] = {"action": action, "reviewer": reviewer}
+    optional = {"edits": json.loads(edits) if edits else None, "link_to": link_to, "class_code": class_code,
+                "reject_reason": reject_reason, "review_round": review_round}
+    decision |= {k: v for k, v in optional.items() if v is not None}
+    decision |= {k: v for k, v in {"accept_conflicts": accept_conflicts,
+                                    "confirm_doc_supplier_part_no": confirm_doc_supplier_part_no,
+                                    "comment": comment}.items() if v}
+    with _pipeline() as (graph, ctx):
+        _report(service.resume_run(graph, ctx, review, decision))
+
+
+@app.command()
+def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")]) -> None:
+    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다."""
+    with _pipeline() as (graph, ctx):
+        _report(service.retry_run(graph, ctx, review))
 
 
 @app.command()
 def ping() -> None:
-    """운영·평가 Neo4j에 ping하고 그래프를 1회 실행한다."""
+    """운영·평가 Neo4j에 ping하고, 운영 저장소에 쓰지 않는 설정(auto·dry_run·메모리 DB)으로 그래프를 1회 실행한다."""
     settings = get_settings()
     result: dict[str, Any] = {"neo4j": {}}
     ok = True
@@ -39,12 +121,18 @@ def ping() -> None:
             ok = False
             result["neo4j"][target] = {"uri": conn.uri, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    config = {"run_name": "registry:ping", "tags": [settings.APP_ENV], "metadata": {"command": "ping"}}
-    result["graph"] = build_graph().compile().invoke({}, config=config, context=build_context(settings))
+    ctx = dataclasses.replace(build_context(settings), review_mode="auto", register_mode="dry_run",
+                              ops=SqlOpsRepo("sqlite://"))
+    review_id = new_ulid()
+    config = {"configurable": {"thread_id": review_id}, "run_name": "registry:ping", "tags": [settings.APP_ENV],
+              "metadata": {"command": "ping", "thread_id": review_id}}
+    out = build_graph().compile(checkpointer=InMemorySaver()).invoke(
+        {"review_id": review_id, "doc_id": new_ulid(), "source_path": "ping"}, config=config, context=ctx)
+    result["graph"] = {"status": out.get("status"), "register_outcome": out.get("register_outcome")}
     result["langsmith_tracing"] = settings.LANGSMITH_TRACING
     wait_for_all_tracers()
 
-    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    _echo(result)
     raise typer.Exit(0 if ok else 1)
 
 
