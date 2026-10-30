@@ -13,7 +13,7 @@ from registry.issues import feedback_message, make_issue
 from registry.nodes.map_class import map_class
 from registry.nodes.register import register
 from registry.nodes.reserve_part_no import reserve_part_no
-from registry.state import DupCandidate, PipelineState
+from registry.state import DupCandidate, PipelineState, PropValue
 from tests.ontology_util import FakeOntologySource
 
 Node = Callable[..., dict[str, Any]]
@@ -21,6 +21,18 @@ NEW_PART_NO = "P-000001"
 
 
 PART_VALUES = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
+
+
+def stub_value(spec: dict[str, Any]) -> PropValue:
+    """Step 1 스텁 extract가 주던 값: 개념형은 첫 허용 개념, 그 외는 not_found. decision 테스트의 State 재료."""
+    allowed = spec.get("allowed") or []
+    value = allowed[0]["code"] if allowed else None
+    return {
+        "prop_key": spec["prop_key"], "value": value, "unit": None, "raw_value": value, "raw_unit": None,
+        "candidates": None, "presence": "stated" if value is not None else "not_found",
+        "evidence": {"raw_text": None, "block_id": None, "methods": ["llm"], "confidence": 0.0, "trace_id": None,
+                     "note": "스텁 추출"},
+    }
 
 
 def dup(part_no: str, verdict: str = "confirmed", *, via: str = "key_props", source: str | None = None,

@@ -6,6 +6,7 @@ import dataclasses
 import io
 import json
 import sys
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,6 +35,8 @@ ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontol
 app.add_typer(ontology_app, name="ontology")
 seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
+prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
+app.add_typer(prompts_app, name="prompts")
 
 
 @app.callback()
@@ -130,7 +133,8 @@ def ping() -> None:
     ctx = dataclasses.replace(build_context(settings), review_mode="auto", register_mode="dry_run",
                               ops=SqlOpsRepo("sqlite://"))
     review_id = new_ulid()
-    config = {"configurable": {"thread_id": review_id}, "run_name": "registry:ping", "tags": [settings.APP_ENV],
+    config = {"configurable": {"thread_id": review_id}, "run_id": uuid.uuid4(), "run_name": "registry:ping",
+              "tags": [settings.APP_ENV],
               "metadata": {"command": "ping", "thread_id": review_id}}
     out = build_graph().compile(checkpointer=InMemorySaver()).invoke(
         {"review_id": review_id, "doc_id": new_ulid(), "source_path": str(PING_SPEC)}, config=config, context=ctx)
@@ -227,3 +231,15 @@ def contracts_export() -> None:
 
     for path in export():
         typer.echo(path.relative_to(CONTRACTS_DIR.parent).as_posix())
+
+
+@prompts_app.command("lock")
+def prompts_lock() -> None:
+    """프롬프트 version·본문 해시를 versions.lock에 쓴다. 본문만 바꾸고 version을 올리지 않았으면 거부한다."""
+    from registry.llm.client import write_lock
+
+    try:
+        _echo(write_lock())
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc

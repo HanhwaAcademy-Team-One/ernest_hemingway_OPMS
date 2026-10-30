@@ -9,10 +9,9 @@ import pytest
 from registry import decision as d
 from registry import lifecycle
 from registry.issues import make_issue
-from registry.nodes.extract import stub_value
 from registry.state import merge_issues
 from tests.ontology_util import BASE, FakeOntologySource, with_property, without_class
-from tests.scenarios import PART_VALUES, dup
+from tests.scenarios import PART_VALUES, dup, stub_value
 
 NEW_VERSION = "0.4.0"
 SNAPSHOT = BASE

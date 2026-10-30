@@ -1,0 +1,212 @@
+"""채팅 모델 조립, 구조화 출력, 실행당 호출 상한, 프롬프트 읽기(PRD 부록 A, 11절 '호출 상한', Step 5).
+
+- get_chat_model(settings): init_chat_model(settings.LLM_MODEL, **settings.llm). 모델이 거부하는 설정(추론 모델의 temperature 등)은
+  처음 거부될 때 빼고 다시 부르고 경고 로그를 남긴다(프로세스 안에서 기억한다)
+- structured(llm, schema): with_structured_output(schema, method="json_schema", strict=True)
+- CallBudget: 그래프 실행 한 번(최초 실행 또는 재개 한 번, run_id 단위)의 LLM 호출 수가 llm.max_calls_per_invocation을 넘으면
+  LLMCallLimitExceeded(재시도하지 않는 오류)
+- load_prompt(name): front matter의 version과 본문 해시, '## system'·'## user' 구간의 ChatPromptTemplate
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any, Protocol
+
+import yaml
+from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
+from pydantic import BaseModel
+
+from registry.config import Settings
+
+log = logging.getLogger(__name__)
+
+PROMPT_DIR = Path(__file__).parent / "prompts"
+PROMPT_NAMES = ("class_mapping", "extract", "extract_retry")
+VERSIONS_LOCK = PROMPT_DIR / "versions.lock"
+REJECTED_PARAM = re.compile(r"Unsupported (?:value|parameter): '(\w+)'")
+BUDGET_MEMORY = 1024  # 호출 수를 기억하는 최근 실행 수(오래된 실행부터 잊는다)
+
+
+class LLM(Protocol):
+    """노드가 context.llm으로 받는 모델. 운영은 SettingsChatModel, 테스트·데모는 GoldLLM 등 가짜 구현."""
+
+    def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Runnable[Any, Any]: ...
+
+
+# ---------------------------------------------------------------------------- 모델
+
+class SettingsChatModel:
+    """settings.llm으로 만든 채팅 모델. 모델이 거부한 설정은 빼고 다시 부른다."""
+
+    def __init__(self, model: str, params: dict[str, Any]) -> None:
+        self.model = model
+        self.params = dict(params)
+        self.dropped: list[str] = []
+        self._lock = threading.Lock()
+
+    def _chat(self) -> Any:
+        from langchain.chat_models import init_chat_model
+
+        return init_chat_model(self.model, **self.params)
+
+    def _drop(self, exc: Exception) -> bool:
+        """오류가 '이 설정은 받지 않는다'이고 그 설정을 보내고 있었으면 빼고 True."""
+        match = REJECTED_PARAM.search(str(exc))
+        if match is None or match.group(1) not in self.params:
+            return False
+        with self._lock:
+            value = self.params.pop(match.group(1), None)
+            self.dropped.append(match.group(1))
+        log.warning("모델 %s이(가) 설정 %s=%r을(를) 거부해 빼고 다시 부른다", self.model, match.group(1), value)
+        return True
+
+    def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Runnable[Any, Any]:
+        def invoke(messages: Any, config: RunnableConfig) -> Any:
+            while True:
+                try:
+                    return self._chat().with_structured_output(schema, **kwargs).invoke(messages, config)
+                except Exception as exc:
+                    if not self._drop(exc):
+                        raise
+
+        return RunnableLambda(invoke, name=f"{schema.__name__}")
+
+
+def get_chat_model(settings: Settings) -> SettingsChatModel:
+    params = {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort}
+    return SettingsChatModel(settings.LLM_MODEL, params)
+
+
+def structured(llm: LLM, schema: type[BaseModel]) -> Runnable[Any, Any]:
+    return llm.with_structured_output(schema, method="json_schema", strict=True)
+
+
+# ---------------------------------------------------------------------------- 호출 상한
+
+class LLMCallLimitExceeded(RuntimeError):
+    """실행 한 번의 LLM 호출이 상한을 넘었다. 반복 처리가 API 크레딧을 쓰는 것을 막는 오류라 재시도하지 않는다."""
+
+
+class CallBudget:
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self._counts: OrderedDict[str, int] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def charge(self, run_id: str | None, thread_id: str | None) -> int:
+        """이번 호출을 센다. run_id가 없는 실행(Studio의 재시도 등)은 검토 건 단위로 센다(상한에 더 일찍 닿을 뿐 늦게 닿지 않는다)."""
+        if run_id is None:
+            log.warning("run_id 없는 실행이라 LLM 호출 수를 검토 건(%s) 단위로 센다", thread_id)
+        key = f"run:{run_id}" if run_id is not None else f"thread:{thread_id}"
+        with self._lock:
+            count = self._counts.pop(key, 0) + 1
+            self._counts[key] = count
+            while len(self._counts) > BUDGET_MEMORY:
+                self._counts.popitem(last=False)
+        if count > self.limit:
+            raise LLMCallLimitExceeded(f"실행 한 번의 LLM 호출이 상한 {self.limit}회를 넘었습니다({count}번째)")
+        return count
+
+
+# ---------------------------------------------------------------------------- 프롬프트
+
+@dataclass(frozen=True)
+class Prompt:
+    name: str
+    version: str
+    sha256: str  # front matter를 뺀 본문의 해시. 바뀌면 version을 올린다(versions.lock)
+    body: str
+
+    def chat(self) -> ChatPromptTemplate:
+        """'## system'·'## user' 구간. 변수({이름}) 밖의 중괄호는 글자 그대로다(JSON 예시 등)."""
+        sections = dict(re.findall(r"^## (system|user)\n(.*?)(?=^## (?:system|user)\n|\Z)", self.body, re.S | re.M))
+        if set(sections) != {"system", "user"}:
+            raise ValueError(f"{self.name}: '## system'과 '## user' 구간이 필요하다")
+        return ChatPromptTemplate.from_messages([(role, escape_braces(sections[role].strip())) for role in ("system", "user")])
+
+    def fragment(self) -> PromptTemplate:
+        """구간 없이 본문 전체(재추출 구간처럼 다른 프롬프트에 끼워 넣는 조각)."""
+        return PromptTemplate.from_template(escape_braces(self.body.strip()))
+
+
+def escape_braces(text: str) -> str:
+    """{이름} 변수만 남기고 나머지 중괄호를 두 번 써서 f-string 템플릿에서 글자로 읽히게 한다."""
+    parts = re.split(r"(\{[a-z_]+\})", text)
+    return "".join(p if re.fullmatch(r"\{[a-z_]+\}", p) else p.replace("{", "{{").replace("}", "}}") for p in parts)
+
+
+def parse_prompt(name: str, text: str) -> Prompt:
+    match = re.match(r"^---\n(.*?)\n---\n(.*)\Z", text, re.S)
+    if match is None:
+        raise ValueError(f"{name}: front matter(---)가 없다")
+    meta = yaml.safe_load(match.group(1))
+    if meta.get("name") != name:
+        raise ValueError(f"{name}: front matter의 name이 {meta.get('name')!r}이다")
+    body = match.group(2)
+    return Prompt(name=name, version=str(meta["version"]), sha256=hashlib.sha256(body.encode("utf-8")).hexdigest(),
+                  body=body)
+
+
+@cache
+def load_prompt(name: str) -> Prompt:
+    return parse_prompt(name, (PROMPT_DIR / f"{name}.md").read_text(encoding="utf-8"))
+
+
+def prompt_versions() -> dict[str, str]:
+    return {name: load_prompt(name).version for name in PROMPT_NAMES}
+
+
+def prompt_hashes() -> dict[str, str]:
+    return {name: load_prompt(name).sha256 for name in PROMPT_NAMES}
+
+
+def invoke_structured(llm: LLM, budget: CallBudget, run_id: str | None, thread_id: str | None, prompt: Prompt,
+                      schema: type[BaseModel], messages: Any) -> Any:
+    """호출 상한을 센 뒤 구조화 출력으로 부른다. LangSmith에는 프롬프트 이름·version이 metadata로 남는다."""
+    budget.charge(run_id, thread_id)
+    config: RunnableConfig = {"run_name": prompt.name,
+                              "metadata": {"prompt": prompt.name, "prompt_version": prompt.version}}
+    return structured(llm, schema).invoke(messages, config)
+
+
+# ---------------------------------------------------------------------------- versions.lock
+
+def read_lock() -> dict[str, dict[str, str]]:
+    import json
+
+    return json.loads(VERSIONS_LOCK.read_text(encoding="utf-8")) if VERSIONS_LOCK.exists() else {}
+
+
+def lock_problems(lock: dict[str, dict[str, str]]) -> list[str]:
+    """본문이 바뀌었는데 version이 그대로인 프롬프트, lock과 다른 프롬프트를 찾는다."""
+    problems = []
+    for name in PROMPT_NAMES:
+        prompt, locked = load_prompt(name), lock.get(name)
+        if locked is None:
+            problems.append(f"{name}: versions.lock에 없다(registry prompts lock)")
+        elif prompt.sha256 != locked["sha256"] and prompt.version == locked["version"]:
+            problems.append(f"{name}: 본문이 바뀌었는데 version이 {prompt.version} 그대로다. version을 올린 뒤 registry prompts lock")
+        elif (prompt.version, prompt.sha256) != (locked["version"], locked["sha256"]):
+            problems.append(f"{name}: versions.lock이 낡았다(registry prompts lock)")
+    return problems
+
+
+def write_lock() -> dict[str, dict[str, str]]:
+    """version을 올리지 않고 본문만 바꾼 프롬프트가 있으면 쓰지 않는다."""
+    import json
+
+    stale = [p for p in lock_problems(read_lock()) if "version이" in p]
+    if stale:
+        raise ValueError("\n".join(stale))
+    lock = {name: {"version": load_prompt(name).version, "sha256": load_prompt(name).sha256} for name in PROMPT_NAMES}
+    VERSIONS_LOCK.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return lock

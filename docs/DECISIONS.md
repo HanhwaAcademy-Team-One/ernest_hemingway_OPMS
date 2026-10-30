@@ -281,7 +281,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | `approve_blockers`의 범위 | 오류 이슈를 모두 승인 차단으로 보면, reserve·register에서 되돌아온 이유(예: `duplicate_unresolved`)와 거부된 재개 값(`invalid_decision`)이 승인 버튼을 잠근다. 서버는 재개 때 이슈를 지우지만 화면은 버튼을 비활성으로 그려 다시 승인할 길이 없다 | 이슈 종류(`state`·`feedback`)를 두고 오류 등급의 `state`만 막는다(D11). `resume`이 비우는 단계의 코드는 모두 `feedback`이어야 한다는 일관성 테스트 | 6절 표·`approve_blockers`·종류 설명, 9절, CLAUDE.md 원칙 6, Step 1 테스트 |
 | 중복 후보의 기존 품번 값 | `DupCandidate`에 기존 품번 값이 없어 payload의 `label`·`key_values`를 State만으로 채울 수 없다. review가 다시 조회하면 점수와 화면 값이 어긋나고, `build_payload`가 순수 함수가 아니게 되며, 재개 때 같은 화면이 보장되지 않는다 | dedupe가 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다(D12). 계약에 `part_values` 자리가 있으면 채운다(계약 변경 없음) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |
 
-## 구현 기록 (Step 0~4)
+## 구현 기록 (Step 0~5)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -328,9 +328,10 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 2b | 짧은 표기 | `property_seen`이 무시하는 2자 미만 기준은 PRD 10.5절 문구 그대로라 settings가 아니라 코드 상수 |
 | 3 | 블록 분할 | `.llm.json`의 인용이 block_id를 가리키므로 gold가 블록을 고정한다(`parse.must_contain`에 block_id). md·txt: 빈 줄로 나눈 문단은 text(`#` 제목 줄 포함), `키: 값` 줄은 원문 그대로 kv(`※ 강도 구분: A4-80`도 kv), 마크다운 표는 머리글·구분선을 블록으로 내지 않고 데이터 행마다 table_row(두 열 표도 `항목=품명 \| 값=육각볼트`). 번호는 문서 순서. Step 4 파서가 이대로 내야 한다 |
 | 3 | gold 형식 | 13.1절 예시에 더한 것: must_contain의 block_id, extract의 `doc_supplier_part_no`, dedupe 후보의 `via`·`supplier_part_source`, normalize의 `presence`(spec_08). props는 명세의 모든 속성(없으면 null) |
-| 3 | gold 값 | spec_02·03의 dedupe에 F-2001(0.75, suspected, capped)도 있다. 13.1절 예시는 B-10234만 적었지만(요약) 7절 공식이면 0.70 이상이다. presence는 spec_08 '무처리' = stated_none(부록 A 규칙 5의 예), spec_06 '생지' = stated(어휘에 있는 처리 이름) |
+| 3 | gold 값 | spec_02·03의 dedupe에 F-2001(0.75, suspected, capped)도 있다. 13.1절 예시는 B-10234만 적었지만(요약) 7절 공식이면 0.70 이상이다. presence는 spec_08 '무처리'·spec_06 '생지' 모두 stated_none(부록 A 규칙 5. '생지'는 is_none 개념 Plain의 표기. 처음에는 stated로 정했다가 Step 5에서 팀 결정으로 고침) |
 | 3 | 클래스 없음의 매핑 신호 | 팀 확정: class_code가 null이면 `class_signals = {direct_term: false, distinguishing_ok: false, competing: LLM 답을 후보 목록으로 거른 것, sibling_evidence: []}`, `class_confidence = 0`. spec_07 gold에 고정, Step 5 map_class가 따른다 |
 | 3 | spec_05 후보 | 협력사 품번으로 confirmed면 거기서 끝낸다(7절 유사도 1). 핵심 속성 점수로는 F-2001도 0.75지만 후보에 넣지 않는다 |
+| 3 | gold 묶음 | 정답지 checkpoints는 묶음(parse·llm·normalize·dedupe) → 체크포인트. 각 체크포인트는 결과를 만드는 Step의 묶음에 둔다(Step 5에서 팀 결정): spec_01의 재추출 횟수·두 번째 시도는 normalize, spec_06·07은 normalize·dedupe 묶음이 없고 path·allowed_actions·최종 정답(`final_answers`)을 llm 묶음에서 본다. 테스트는 정답지에 있는 (사양서, 묶음)만 돈다. 예외 목록은 두지 않는다 |
 | 3 | gold 비교 | 객체는 gold에 적은 키만, 목록은 길이·순서까지. issues_by_stage는 gold에 없는 단계에 이슈가 생겨도 실패. 비교 함수 자체는 gold 모양 State로 따로 테스트한다(xfail이 비교 버그를 가리지 않게) |
 | 3 | GoldLLM | `with_structured_output`의 스키마로 응답 묶음(class_mapping·extract)을 고른다. 준비보다 많이 부르면 실패, 남은 응답은 실패 아님(spec_06의 set_class 이후 응답) |
 | 3 | 가짜 API 데이터 | 협력사·시드 품목·클래스 트리는 `scripts/export_web_fixtures.py`가 계약 모델로 검증해 내보내고 `build-fixtures.ts`가 gold·계약 예시와 묶는다(web에 YAML 파서가 없고 라벨·표시값은 스냅샷이 필요). 예시 선택은 gold의 첫 검토 모양으로 |
@@ -340,6 +341,13 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 4 | 빈 문서·인코딩 | 블록이 0개면 `ParseError`. 텍스트는 UTF-8(BOM 허용) → cp949 순으로 읽는다 |
 | 4 | kv 판정 | `키: 값`은 콜론 뒤 공백, `키 = 값`은 등호 앞뒤 공백, 키 40자 이하. URL·`L=30mm`·콜론이 든 긴 문장은 kv가 아니다 |
 | 4 | 엑셀 | 값이 있는 열이 정확히 2개면 키-값 표(머리글 행 포함, 한쪽만 있으면 text). 숫자는 정수면 `30`, 소수는 그대로(`1.25`). block_id의 열은 표의 첫 열 |
+| 5 | 모델 설정 | `.env`의 모델(`openai:gpt-6.1-terra`)은 temperature 0을 400으로 거부한다. `SettingsChatModel`이 거부된 설정을 빼고 다시 부르고 경고를 남긴다(프로세스마다 첫 호출 1회가 버려진다). strict JSON Schema는 schemas.py 그대로 통과 |
+| 5 | 호출 상한 | 실행 단위는 config의 `run_id`(LangGraph `execution_info.run_id`). `service.run_config`가 실행마다 새로 만든다. run_id 없는 실행(Studio 재시도 등)은 경고 후 검토 건 단위로 센다(더 일찍 걸릴 뿐 늦게 걸리지 않는다). 초과는 `LLMCallLimitExceeded`로 failed. 상한 객체는 `RegistryContext.llm_budget` |
+| 5 | 블록 직렬화 | `json.dumps(ensure_ascii=False)` 뒤에 `<`·`>`·`&`도 `<` 형태로 이스케이프한다. 문서 안의 `</document>`가 구획 태그와 같은 글자가 되지 않고, JSON으로 다시 읽으면 원문 그대로다 |
+| 5 | 프롬프트 | 부록 A를 바이트 그대로 옮기고, 읽을 때 `{이름}` 밖의 중괄호(JSON 예시)만 글자로 바꾼다. versions.lock은 front matter를 뺀 본문의 SHA-256. `registry prompts lock`은 본문만 바꾸고 version을 그대로 둔 프롬프트가 있으면 거부한다 |
+| 5 | 후보 정렬 | rank_score는 표기가 원문에 있으면 1.0, 없으면 0.0. 같은 점수는 class_code 순. competing에서 고른 클래스 자신은 뺀다 |
+| 5 | 재추출 | 대상 밖 속성의 직전 extract 이슈는 그대로 두고 대상 속성의 이슈만 새로 계산한다. 문서 협력사 품번은 직전 값을 유지한다 |
+| 5 | 테스트 모델 | 그래프를 끝까지 돌리는 테스트의 기본 context는 spec_03 gold 출력을 되풀이하는 `tests/fakes.FakeLLM`. 스텁에 기대던 시나리오 1건(register 재검증 실패)은 spec_03에 없는 강도 등급으로 바꿨다 |
 
 ### 단계 사이에 바뀐 동작
 
@@ -352,6 +360,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 2b | `registry run`·`ping`이 Neo4j 없이 돌았음 | 먼저 `registry ontology sync`가 필요하다 |
 | 2b | Studio가 스텁으로 돌았음 | 평가용 Neo4j(7688)에도 sync가 필요하다(Step 9 `eval prepare` 전까지 README 명령으로) |
 | 4 | parse 스텁이 고정 블록 2개를 줬음(경로 무시) | 실제 파서. `registry ping`과 그래프를 끝까지 돌리는 테스트는 실제 사양서(spec_03)를 넣는다 |
+| 5 | map_class·extract 스텁(첫 리프 0.9, 첫 허용 개념) | LLM + 코드 후처리. `registry ping`도 LLM을 부른다(매핑·추출 2회, `OPENAI_API_KEY` 필요) |
 
 ### 남은 일
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from langgraph.types import Command
 from registry.contracts import ReviewDecisionIn
 from registry.context import RegistryContext, require
 from registry.ids import new_ulid
+from registry.llm.client import prompt_hashes, prompt_versions
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
@@ -46,15 +48,19 @@ def _thread(review_id: str) -> RunnableConfig:
 
 def run_config(ctx: RegistryContext, task: ReviewTaskRecord, supplier: str | None,
                ontology_version: str | None) -> RunnableConfig:
-    """PRD 12절. resume은 별도 trace가 되므로 metadata.thread_id로 LangSmith Threads에서 한 검토 건을 모아 본다."""
+    """PRD 12절. resume은 별도 trace가 되므로 metadata.thread_id로 LangSmith Threads에서 한 검토 건을 모아 본다.
+
+    run_id는 실행(최초 실행·재개·이어 실행) 한 번마다 새로 만든다. 노드가 LLM 호출 상한을 이 단위로 센다."""
     settings = require(ctx.settings, "settings")
     return {
         **_thread(task["review_id"]),
+        "run_id": uuid.uuid4(),
         "run_name": f"registry:{task['doc_no']}",
         "tags": [settings.APP_ENV],
         "metadata": {
             "thread_id": task["review_id"], "review_no": task["review_no"], "doc_id": task["doc_id"],
-            "supplier": supplier, "model": settings.LLM_MODEL, "prompt_versions": {},
+            "supplier": supplier, "model": settings.LLM_MODEL, "prompt_versions": prompt_versions(),
+            "prompt_hashes": prompt_hashes(),
             "ontology_version": ontology_version,
         },
     }

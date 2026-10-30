@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import uuid
 from typing import Any
 
 import pytest
@@ -38,7 +39,8 @@ class Runner:
 
     def _stream(self, graph_input: Any) -> list[str]:
         self.payload, self.updates = None, []
-        for chunk in self.graph.stream(graph_input, self.config, context=self.ctx, stream_mode="updates"):
+        config = {**self.config, "run_id": uuid.uuid4()}  # 실행마다 새 run_id(LLM 호출 상한의 단위)
+        for chunk in self.graph.stream(graph_input, config, context=self.ctx, stream_mode="updates"):
             for name, update in chunk.items():
                 if name == "__interrupt__":
                     self.payload = update[0].value
@@ -185,12 +187,12 @@ def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
 
 
 def test_i_recover_from_register_rollback(ctx: RegistryContext) -> None:
-    run = Runner(ctx, register=sc.register_revalidates("length"))
+    run = Runner(ctx, register=sc.register_revalidates("strengthGrade"))  # spec_03에는 강도 등급이 없다
     run.start()
     assert run.resume("approve") == ["review", *REGISTER]
     assert run.waiting and "revalidation_failed" in run.issue_codes()
     assert run.payload["approve_blockers"] == []
-    assert run.resume("edit", edits={"length": 30}) == ["review", *TO_REVIEW]
+    assert run.resume("edit", edits={"strengthGrade": "A2-70"}) == ["review", *TO_REVIEW]
     assert "revalidation_failed" not in run.issue_codes()  # 재개 때 비워졌다
     assert run.resume("approve") == ["review", *REGISTER]
     assert run.state["status"] == "registered"

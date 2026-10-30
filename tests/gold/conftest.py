@@ -19,6 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from registry.config import PROJECT_ROOT, load_settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
+from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
@@ -27,7 +28,7 @@ from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from tests.conftest import TEST_ENV
 
-GOLD_STAGES: list[str] = ["parse"]
+GOLD_STAGES: list[str] = ["parse", "llm"]
 BUNDLES = ("parse", "llm", "normalize", "dedupe")
 
 GOLD_DIR = PROJECT_ROOT / "data" / "gold"
@@ -67,6 +68,7 @@ def run_gold(stem: str, work_dir: Path) -> GoldRun:
         products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR),
         ops=SqlOpsRepo(f"sqlite:///{(work_dir / 'ops.sqlite').as_posix()}"),
         llm=llm,
+        llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         parsers=build_parsers(settings.upload),
         review_mode="interrupt",
     )

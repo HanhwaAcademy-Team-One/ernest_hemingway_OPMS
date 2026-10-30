@@ -8,6 +8,7 @@ import yaml
 
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
+from registry.llm.client import CallBudget
 from registry.parsing.base import build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
@@ -37,11 +38,14 @@ def settings() -> Settings:
 
 @pytest.fixture
 def ctx(settings: Settings) -> RegistryContext:
-    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB + 운영 파서."""
+    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB + 운영 파서
+    + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델."""
+    from tests.fakes import FakeLLM
     from tests.ontology_util import FakeOntologySource
 
     return RegistryContext(settings=settings, ontology=FakeOntologySource(), ops=SqlOpsRepo("sqlite://"),
-                           parsers=build_parsers(settings.upload))
+                           parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
+                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
 
 
 def compose_neo4j_image() -> str:

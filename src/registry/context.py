@@ -9,6 +9,7 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from registry.config import RegisterMode, ReviewMode, Settings, get_settings
+from registry.llm.client import LLM, CallBudget, get_chat_model
 from registry.ontology.source import Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
 from registry.stores.neo4j_client import Neo4jClient
@@ -22,7 +23,8 @@ class RegistryContext:
     products: Any = None  # ProductRepo (Step 2b·7)
     ops: OpsRepo | None = None
     parsers: DocParser | None = None  # 확장자별 파서 레지스트리(parsing.base.ParserRegistry)
-    llm: Any = None  # 채팅 모델 (Step 5)
+    llm: LLM | None = None  # 채팅 모델(운영 SettingsChatModel, 테스트·데모 GoldLLM 등)
+    llm_budget: CallBudget | None = None  # 실행 한 번의 LLM 호출 상한(llm.max_calls_per_invocation)
     # langgraph dev는 context={}로 RegistryContext()를 만든다. 그래서 모든 필드에 기본값을 두고,
     # settings가 없는 context는 비어 있는 것으로 보고 resolve_context가 기본 context로 바꾼다
     settings: Settings | None = None
@@ -38,6 +40,8 @@ def build_context(settings: Settings) -> RegistryContext:
         ontology=Neo4jOntologySource(neo4j),
         ops=SqlOpsRepo(settings.DATABASE_URL),
         parsers=build_parsers(settings.upload),
+        llm=get_chat_model(settings),
+        llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         settings=settings,
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,

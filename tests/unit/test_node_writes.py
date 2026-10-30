@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import uuid
 from typing import Any
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -21,7 +22,7 @@ def _updates(ctx: RegistryContext, *resumes: dict[str, Any]) -> list[tuple[str, 
     inputs += [Command(resume={"reviewer": "kim", **r}) for r in resumes]
     out = []
     for graph_input in inputs:
-        for chunk in graph.stream(graph_input, config, context=ctx, stream_mode="updates"):
+        for chunk in graph.stream(graph_input, {**config, "run_id": uuid.uuid4()}, context=ctx, stream_mode="updates"):
             out += [(name, update or {}) for name, update in chunk.items() if name != "__interrupt__"]
     return out
 
