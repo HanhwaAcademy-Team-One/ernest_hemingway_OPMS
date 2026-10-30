@@ -64,6 +64,10 @@
             }
           }
         }
+      },
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": []
       }
     },
     "normalize": {
@@ -124,14 +128,14 @@
         }
       },
       "issues_by_stage": {
-        "map_class": [],
-        "extract": [],
         "normalize": [],
-        "validate": [],
-        "dedupe": []
+        "validate": []
       }
     },
     "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
       "dedupe": [],
       "path": [
         "parse",

@@ -110,6 +110,27 @@ def test_spec01_retry_checks_are_split_between_llm_and_normalize(change: str) ->
         assert check_bundle(run, "llm") == [] and check_bundle(run, "normalize") != []
 
 
+@pytest.mark.parametrize(("stage", "code", "owner"), [("extract", "evidence_mismatch:length", "llm"),
+                                                      ("validate", "format:threadSize", "normalize"),
+                                                      ("dedupe", "duplicate_confirmed:-", "dedupe")])
+def test_stage_issues_are_checked_only_by_their_bundle(stage: str, code: str, owner: str) -> None:
+    """단계별 이슈는 그 단계를 맡은 묶음만 본다. Step 6에서 normalize를 켤 때 스텁 dedupe의 결과가 끼어들지 않는다.
+    dedupe 묶음은 최종 정답(첫 검토 시점의 모든 이슈)도 보므로 어느 단계의 이슈든 잡는다."""
+    spec = "spec_03_bom_sts"
+    run = gold_shaped_run(load_gold(spec), spec)
+    run.state["issues_by_stage"].setdefault(stage, []).append(_issue(stage, code))
+    assert check_bundle(run, owner) != []
+    for bundle in sorted({"llm", "normalize"} - {owner}):
+        assert check_bundle(run, bundle) == [], bundle
+
+
+def test_issues_in_an_unlisted_stage_fail() -> None:
+    spec = "spec_03_bom_sts"
+    run = gold_shaped_run(load_gold(spec), spec)
+    run.state["issues_by_stage"]["review"] = [_issue("review", "invalid_decision:-")]
+    assert all(check_bundle(run, b) != [] for b in ("llm", "normalize", "dedupe"))
+
+
 def test_low_confidence_specs_check_final_answers_in_llm_bundle() -> None:
     spec = "spec_06_bolt_generic"
     run = gold_shaped_run(load_gold(spec), spec)

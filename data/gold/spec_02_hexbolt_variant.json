@@ -78,6 +78,10 @@
         "llm_calls": 1,
         "retry_count": 0,
         "doc_supplier_part_no": null
+      },
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": []
       }
     },
     "normalize": {
@@ -126,16 +130,16 @@
         }
       },
       "issues_by_stage": {
-        "map_class": [],
-        "extract": [],
         "normalize": [
           "inferred:threadSize"
         ],
-        "validate": [],
-        "dedupe": []
+        "validate": []
       }
     },
     "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
       "dedupe": [
         {
           "part_no": "B-10234",

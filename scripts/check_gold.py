@@ -30,6 +30,9 @@ from registry.ontology.compiled import CompiledOntology
 GOLD_KEYS = ["source", "inputs", "class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict",
              "traps", "checkpoints"]
 BUNDLES = ["parse", "llm", "normalize", "dedupe"]
+# 단계별 이슈를 검사하는 묶음(그 단계를 맡은 Step). 정답지에 그 묶음이 없으면(저신뢰 경로) 마지막 묶음에 둔다
+ISSUE_STAGE_BUNDLE = {"map_class": "llm", "extract": "llm", "normalize": "normalize", "validate": "normalize",
+                      "dedupe": "dedupe"}
 CHECKPOINTS = {"parse", "map_class", "extract", "normalize", "issues_by_stage", "dedupe", "path", "allowed_actions",
                "final_answers"}
 ONCE = ("parse", "map_class", "path", "allowed_actions", "final_answers")  # 정답지에 한 번만 나온다
@@ -141,6 +144,16 @@ class GoldChecker:
             if names.count(name) != 1:
                 self.err(stem, f"체크포인트 {name}이(가) {names.count(name)}번 있다(한 번이어야 한다)")
                 ok = False
+        stages = [s for b in bundles.values() for s in b.get("issues_by_stage", {})]
+        for stage in sorted({s for s in stages if stages.count(s) > 1}):
+            self.err(stem, f"issues_by_stage.{stage}이(가) 여러 묶음에 있다")
+            ok = False
+        for bundle, names in bundles.items():
+            for stage in names.get("issues_by_stage", {}):
+                owner = ISSUE_STAGE_BUNDLE.get(stage)
+                if owner in bundles and owner != bundle:
+                    self.err(stem, f"issues_by_stage.{stage}은(는) {owner} 묶음에 있어야 한다({bundle} 묶음에 있음)")
+                    ok = False
         if ok and next(b[n] for b in bundles.values() for n in b if n == "final_answers") != FINAL_ANSWERS:
             self.err(stem, f"final_answers는 {FINAL_ANSWERS}이다")
             ok = False

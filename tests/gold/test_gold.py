@@ -1,12 +1,14 @@
 """gold test(PRD 13.1절): 정답지에 있는 (사양서, 묶음) 쌍마다 검사한다. 기대값은 data/gold/<spec>.json, LLM 출력은 <spec>.llm.json.
 
-정답지의 checkpoints는 묶음(parse·llm·normalize·dedupe) → 체크포인트 이름 → 기대값이다. 각 체크포인트는 그 결과를 실제로
-만드는 Step의 묶음에 둔다(예: 재추출 루프는 normalize 묶음, 저신뢰 경로는 normalize·dedupe 묶음이 없다).
+정답지의 checkpoints는 묶음(parse·llm·normalize·dedupe) → 체크포인트 이름 → 기대값이다. 각 체크포인트는 그 기대값이
+처음 참이 되는 Step의 묶음에 둔다(예: 재추출 루프는 normalize 묶음, 단계별 이슈는 그 단계의 묶음, 저신뢰 경로는
+normalize·dedupe 묶음이 없다).
 final_answers는 정답 필드(class_code, props …)를 그 묶음에서 검사하라는 표시다.
 
 비교 규칙
 - 객체는 gold에 적은 키만 비교한다(부분 일치). 목록은 길이와 순서까지 같아야 한다
-- normalize는 속성 키 집합이 같아야 하고, issues_by_stage는 gold에 없는 단계에 이슈가 있으면 실패한다
+- normalize는 속성 키 집합이 같아야 한다
+- issues_by_stage는 그 묶음에 적은 단계만 비교하고, 어느 묶음에도 적지 않은 단계에 이슈가 있으면 실패한다
 - 이슈는 "<code>:<prop_key>"(prop_key가 없으면 "<code>:-")로 정렬해 비교한다
 """
 
@@ -95,8 +97,10 @@ def check_normalize(run: GoldRun, cp: dict[str, Any]) -> list[str]:
 
 def check_issues_by_stage(run: GoldRun, cp: dict[str, Any]) -> list[str]:
     by_stage = run.state.get("issues_by_stage") or {}
+    listed = {s for bundle in run.gold["checkpoints"].values() for s in bundle.get("issues_by_stage", {})}
+    unlisted = {s for s, issues in by_stage.items() if issues and s not in listed}
     errors = []
-    for stage in sorted(set(cp) | {s for s, issues in by_stage.items() if issues}):
+    for stage in sorted(set(cp) | unlisted):
         want, got = sorted(cp.get(stage, [])), issue_codes(by_stage.get(stage) or [])
         if want != got:
             errors.append(f"issues_by_stage.{stage}: 기대 {want}, 실제 {got}")

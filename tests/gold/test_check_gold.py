@@ -60,6 +60,8 @@ BROKEN: dict[str, tuple[str, Callable[[Any], None], str]] = {
     "정답 검사 묶음이 두 개": (GOLD, lambda d: d["checkpoints"]["llm"].update(final_answers=d["checkpoints"]["dedupe"]["final_answers"]),
                        "final_answers이(가) 2번"),
     "모르는 묶음": (GOLD, lambda d: d["checkpoints"].update(review={}), "묶음"),
+    "이슈 단계가 다른 묶음에": (GOLD, lambda d: d["checkpoints"]["normalize"]["issues_by_stage"].update(
+        dedupe=d["checkpoints"]["dedupe"].pop("issues_by_stage")["dedupe"]), "dedupe 묶음에 있어야"),
     "정답과 체크포인트 불일치": (GOLD, lambda d: d.update(duplicate_of="F-2001"), "duplicate_of"),
     "원문에 없는 인용": (LLM, _set_first_extract("raw_text", "M8x30"), "원문에 없다"),
     "변환된 value": (LLM, _set_first_extract("value", "SUS304"), "원문 그대로가 아니다"),

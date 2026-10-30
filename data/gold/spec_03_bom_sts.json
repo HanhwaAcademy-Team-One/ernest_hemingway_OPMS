@@ -54,6 +54,12 @@
         "llm_calls": 1,
         "retry_count": 0,
         "doc_supplier_part_no": null
+      },
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": [
+          "ambiguous:material"
+        ]
       }
     },
     "normalize": {
@@ -106,21 +112,19 @@
         }
       },
       "issues_by_stage": {
-        "map_class": [],
-        "extract": [
-          "ambiguous:material"
-        ],
         "normalize": [
           "ambiguous:material"
         ],
         "validate": [
           "missing_required:strengthGrade",
           "unresolved_concept:material"
-        ],
-        "dedupe": []
+        ]
       }
     },
     "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
       "dedupe": [
         {
           "part_no": "B-10234",

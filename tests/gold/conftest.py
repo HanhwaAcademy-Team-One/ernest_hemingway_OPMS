@@ -1,7 +1,7 @@
 """gold test 실행 환경(PRD 13.1절). 실제 원본·시드·GoldLLM으로 그래프를 첫 검토 interrupt까지 돌린다.
 
-체크포인트 묶음은 parse(Step 4), llm(Step 5: map_class·extract), normalize(Step 6: normalize·issues_by_stage),
-dedupe(Step 7: dedupe·path·allowed_actions와 최종 정답)다. GOLD_STAGES에 있는 묶음만 검사하고 나머지는 xfail(strict=True).
+체크포인트 묶음은 parse(Step 4), llm(Step 5: map_class·extract와 그 단계 이슈), normalize(Step 6: normalize와
+normalize·validate 단계 이슈, 재추출 루프), dedupe(Step 7: dedupe와 그 단계 이슈, path·allowed_actions와 최종 정답)다. GOLD_STAGES에 있는 묶음만 검사하고 나머지는 xfail(strict=True).
 각 Step은 자기 묶음을 GOLD_STAGES에 추가하는 것으로 끝난다. gold 파일을 고쳐서 통과시키지 않는다.
 """
 

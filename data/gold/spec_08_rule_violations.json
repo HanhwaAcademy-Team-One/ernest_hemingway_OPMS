@@ -88,6 +88,10 @@
         "llm_calls": 1,
         "retry_count": 0,
         "doc_supplier_part_no": null
+      },
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": []
       }
     },
     "normalize": {
@@ -137,19 +141,19 @@
         }
       },
       "issues_by_stage": {
-        "map_class": [],
-        "extract": [],
         "normalize": [
           "unit_assumed:widthAcrossFlats"
         ],
         "validate": [
           "cross_rule:pitch",
           "out_of_range:length"
-        ],
-        "dedupe": []
+        ]
       }
     },
     "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
       "dedupe": [],
       "path": [
         "parse",
