@@ -36,6 +36,14 @@ class ReviewNotFound(LookupError):
     pass
 
 
+class UnknownSupplier(ValueError):
+    """협력사 코드가 협력사 목록(ProductRepo.list_suppliers)에 없다."""
+
+    def __init__(self, supplier: str) -> None:
+        super().__init__(f"협력사 코드 {supplier}가 목록에 없습니다")
+        self.supplier = supplier
+
+
 @dataclass(frozen=True)
 class RunResult:
     review_id: str
@@ -138,6 +146,15 @@ def _start_guard(graph: Graph, review_id: str) -> None:
         raise RuntimeError("체크포인터 없이 compile한 그래프로는 실행하지 않는다")
     if graph.checkpointer.get_tuple(_thread(review_id)) is not None:
         raise RunAlreadyStarted(f"체크포인터에 thread {review_id}가 이미 있다")
+
+
+def check_supplier(ctx: RegistryContext, supplier: str | None) -> str | None:
+    """업로드 입력의 협력사 코드. 빈 값은 None, 목록에 없으면 UnknownSupplier. 웹 업로드(A-01, 422)와 CLI run이 같이 쓴다."""
+    if not supplier:
+        return None
+    if supplier not in {s["code"] for s in require(ctx.products, "products").list_suppliers()}:
+        raise UnknownSupplier(supplier)
+    return supplier
 
 
 def register_document(ctx: RegistryContext, source_path: str | Path, *, filename: str | None = None,
