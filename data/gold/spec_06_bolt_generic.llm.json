@@ -49,7 +49,7 @@
         },
         {
           "prop_key": "surfaceTreatment",
-          "presence": "stated",
+          "presence": "stated_none",
           "value": "생지",
           "unit": null,
           "raw_text": "생지",
