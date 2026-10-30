@@ -1,0 +1,85 @@
+"""평가 target(PRD 12절 '실험 실행', Step 9).
+
+호출마다 새 임시 SQLite 운영 DB와 새 review_id(ULID)로 그래프를 review_mode="auto", register_mode="dry_run"으로 끝까지 돌린다.
+stream_mode=["updates", "values"]로 받아, review 노드의 update가 처음 나타나기 직전의 values(전체 State)를 '첫 검토 시점' 값으로 쓴다.
+updates는 그 단계의 변화분만 주므로 첫 검토 시점의 전체 값(blocks, normalized …)은 values에서만 얻는다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from langgraph.checkpoint.memory import InMemorySaver
+
+from registry import service
+from registry.config import PROJECT_ROOT, Settings
+from registry.context import RegistryContext, require
+from registry.graph import build_graph
+from registry.ids import new_ulid
+from registry.lifecycle import active_issues
+from registry.llm.client import LLM, CallBudget
+from registry.ontology.source import OntologySource
+from registry.parsing.base import build_parsers
+from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.product_repo import ProductRepo
+
+
+@dataclass(frozen=True)
+class TargetDeps:
+    settings: Settings
+    ontology: OntologySource
+    products: Callable[[], ProductRepo]  # 호출마다 부른다(평가는 같은 Neo4j 저장소, 테스트는 호출마다 새 메모리 저장소)
+    llm: Callable[[Mapping[str, Any]], LLM]  # inputs를 받아 모델을 돌려준다(평가는 같은 모델, 테스트는 사양서별 고정 출력)
+    work_dir: Path  # 임시 운영 DB 파일을 만드는 곳
+
+
+def issue_codes(state: Mapping[str, Any]) -> list[str]:
+    return sorted(f"{i['code']}:{i['prop_key'] or '-'}" for i in active_issues(state))  # type: ignore[arg-type]
+
+
+def first_review_values(stream: Iterable[tuple[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(첫 검토 직전의 전체 State, 마지막 전체 State). review가 한 번도 돌지 않았으면(파싱 실패 등) 둘 다 마지막 값."""
+    first: dict[str, Any] | None = None
+    last: dict[str, Any] = {}
+    for mode, chunk in stream:
+        if mode == "values":
+            last = dict(chunk)
+        elif mode == "updates" and first is None and "review" in chunk:
+            first = dict(last)
+    return (first if first is not None else last), last
+
+
+def outputs_of(first: Mapping[str, Any], final: Mapping[str, Any]) -> dict[str, Any]:
+    duplicates = first.get("duplicates") or []
+    return {
+        "class_code": first.get("class_code"),
+        "props": {k: v["value"] for k, v in (first.get("normalized") or {}).items()},
+        "issue_codes": issue_codes(first),
+        "duplicate_of": duplicates[0]["part_no"] if duplicates else None,
+        "duplicate_verdict": duplicates[0]["verdict"] if duplicates else None,
+        "status": final.get("status"),
+    }
+
+
+def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
+    settings = deps.settings
+    ops_db = deps.work_dir / f"ops-{new_ulid()}.sqlite"
+    ctx = RegistryContext(
+        ontology=deps.ontology, products=deps.products(), ops=SqlOpsRepo(f"sqlite:///{ops_db.as_posix()}"),
+        parsers=build_parsers(settings.upload), llm=deps.llm(inputs),
+        llm_budget=CallBudget(settings.llm.max_calls_per_invocation), settings=settings,
+        review_mode="auto", register_mode="dry_run",
+    )
+    graph = build_graph().compile(checkpointer=InMemorySaver())
+    source = PROJECT_ROOT / str(inputs["source_path"])
+    review_id, graph_input = service.prepare_run(graph, ctx, source, supplier=inputs.get("supplier"),
+                                                 supplier_part_no=inputs.get("supplier_part_no"))
+    task = require(ctx.ops, "ops").get_review_task(review_id)
+    assert task is not None
+    config = service.run_config(ctx, task, inputs.get("supplier"), require(ctx.ontology, "ontology").current_version())
+    stream = graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "values"])
+    first, final = first_review_values(stream)
+    return {**outputs_of(first, final), "review_id": review_id, "ops_db": str(ops_db)}

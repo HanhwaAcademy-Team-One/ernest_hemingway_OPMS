@@ -113,6 +113,14 @@ def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any)
 def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
               supplier_part_no: str | None = None, review_id: str | None = None) -> RunResult:
     """review_id·doc_id(ULID)와 표시 번호를 발급하고 source_doc·review_task(processing)를 기록한 뒤 그래프를 시작한다."""
+    review_id, graph_input = prepare_run(graph, ctx, source_path, supplier=supplier, supplier_part_no=supplier_part_no,
+                                         review_id=review_id)
+    return _drive(graph, ctx, review_id, graph_input)
+
+
+def prepare_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
+                supplier_part_no: str | None = None, review_id: str | None = None) -> tuple[str, dict[str, Any]]:
+    """start_run의 앞부분(시작 가드, id 발급, source_doc·review_task 기록). 그래프 입력을 돌려준다(평가 target도 쓴다)."""
     if graph.checkpointer is None:
         raise RuntimeError("체크포인터 없이 compile한 그래프로는 실행하지 않는다")
     review_id = review_id or new_ulid()
@@ -129,7 +137,7 @@ def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, su
     ops.update_review_task(review_id, langsmith_thread=langsmith_thread(ctx, review_id))
     graph_input = {"review_id": review_id, "doc_id": doc_id, "source_path": str(path), "supplier": supplier,
                    "supplier_part_no": supplier_part_no, "status": "processing", "review_round": 0, "retry_count": 0}
-    return _drive(graph, ctx, review_id, graph_input)
+    return review_id, graph_input
 
 
 def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:

@@ -131,13 +131,14 @@ def extract(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str
     keys = [s["prop_key"] for s in specs]
     targets = [k for k in state.get("retry_targets") or [] if k in keys]
     info = runtime.execution_info
+    retry_count = int(state.get("retry_count") or 0) + (1 if targets else 0)  # 이 시도의 번호(첫 시도 0)
     out: ExtractionOutput = invoke_structured(
         require(ctx.llm, "llm"), require(ctx.llm_budget, "llm_budget"), info.run_id if info else None,
-        info.thread_id if info else None, load_prompt("extract"), ExtractionOutput, render(snapshot, state, specs, targets))
+        info.thread_id if info else None, load_prompt("extract"), ExtractionOutput, render(snapshot, state, specs, targets),
+        retry_count=retry_count)
     trace_id = current_trace_id()
     blocks = {b["block_id"]: b for b in state["blocks"]}
     props, issues = safeguard(out, snapshot, {s["prop_key"]: s for s in specs}, targets or keys, blocks, cfg, trace_id)
-    retry_count = int(state.get("retry_count") or 0) + (1 if targets else 0)
     if targets:  # 재추출: 대상 속성만 교체하고, 대상 밖 속성의 직전 extract 이슈는 그대로 둔다
         kept = [i for i in (state.get("issues_by_stage") or {}).get("extract", []) if i["prop_key"] not in targets]
         extracted = {**(state.get("extracted") or {}), **props}

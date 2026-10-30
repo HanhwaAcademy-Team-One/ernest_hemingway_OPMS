@@ -202,15 +202,20 @@ def prompt_hashes() -> dict[str, str]:
 
 
 def invoke_structured(llm: LLM, budget: CallBudget, run_id: str | None, thread_id: str | None, prompt: Prompt,
-                      schema: type[BaseModel], messages: Any) -> Any:
+                      schema: type[BaseModel], messages: Any, *, retry_count: int | None = None) -> Any:
     """호출 상한을 검사하고 구조화 출력으로 부른 뒤, 응답을 받았으면 센다. LangSmith에는 프롬프트 이름·version이 metadata로 남는다.
+
+    retry_count를 주면(추출: 첫 시도 0, 재추출 1) metadata에 남긴다. 재추출 구간은 extract 프롬프트에 끼워 넣어 prompt 이름만으로는
+    첫 추출과 재추출을 나눌 수 없기 때문이다(Step 9 단계별 지연).
 
     일시 오류(타임아웃·연결·429·5xx)는 응답을 받지 못한 시도라 세지 않는다. 노드 재시도 정책이 다시 부른다.
     그 밖의 오류(스키마 불일치, 400류 요청 오류, 거부 응답)는 모델이 답한 호출이라 세고, 재시도하지 않는다.
     """
     budget.check(run_id, thread_id)
-    config: RunnableConfig = {"run_name": prompt.name,
-                              "metadata": {"prompt": prompt.name, "prompt_version": prompt.version}}
+    metadata: dict[str, Any] = {"prompt": prompt.name, "prompt_version": prompt.version}
+    if retry_count is not None:
+        metadata["retry_count"] = retry_count
+    config: RunnableConfig = {"run_name": prompt.name, "metadata": metadata}
     try:
         out = structured(llm, schema).invoke(messages, config)
     except Exception as exc:
