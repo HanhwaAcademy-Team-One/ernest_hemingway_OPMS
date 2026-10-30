@@ -76,6 +76,7 @@ class LlmSettings(_Section):
     # GPT-6.1 Sol API가 받는 값(2026-10-30 확인). none·minimal·max는 400 오류
     reasoning_effort: Literal["low", "medium", "high", "xhigh"]
     max_calls_per_invocation: int
+    request_timeout: float = Field(gt=0)  # 초. 없으면 SDK가 무제한으로 기다린다(D18)
 
 
 class UploadSettings(_Section):

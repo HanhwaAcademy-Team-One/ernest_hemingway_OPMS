@@ -59,6 +59,8 @@ llm:
   temperature: 0
   reasoning_effort: low
   max_calls_per_invocation: 3
+  # LLM 요청 하나의 타임아웃(초). 임시값. Step 9 후 LangSmith 지연 p99로 다시 정한다
+  request_timeout: 120
 
 upload:
   max_bytes: 5000000

@@ -50,7 +50,17 @@ def test_settings_are_passed_to_the_model(settings: Settings) -> None:
     model = get_chat_model(settings)
     assert model.model == settings.LLM_MODEL
     assert model.params == {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort,
-                            "max_retries": 0}
+                            "max_retries": 0, "timeout": settings.llm.request_timeout}
+
+
+def test_request_timeout_reaches_the_client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """settings.llm.request_timeout(120초)이 init_chat_model로 만든 실제 클라이언트까지 간다(D18, 네트워크 없이)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    assert settings.llm.request_timeout == 120
+    model = get_chat_model(settings)
+    assert model.params["timeout"] == 120
+    chat = model._chat()
+    assert chat.request_timeout == 120 and chat.root_client.timeout == 120
 
 
 def test_sdk_retries_are_off(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
