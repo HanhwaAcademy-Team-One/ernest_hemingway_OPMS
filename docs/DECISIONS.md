@@ -280,3 +280,73 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | --- | --- | --- | --- |
 | `approve_blockers`의 범위 | 오류 이슈를 모두 승인 차단으로 보면, reserve·register에서 되돌아온 이유(예: `duplicate_unresolved`)와 거부된 재개 값(`invalid_decision`)이 승인 버튼을 잠근다. 서버는 재개 때 이슈를 지우지만 화면은 버튼을 비활성으로 그려 다시 승인할 길이 없다 | 이슈 종류(`state`·`feedback`)를 두고 오류 등급의 `state`만 막는다(D11). `resume`이 비우는 단계의 코드는 모두 `feedback`이어야 한다는 일관성 테스트 | 6절 표·`approve_blockers`·종류 설명, 9절, CLAUDE.md 원칙 6, Step 1 테스트 |
 | 중복 후보의 기존 품번 값 | `DupCandidate`에 기존 품번 값이 없어 payload의 `label`·`key_values`를 State만으로 채울 수 없다. review가 다시 조회하면 점수와 화면 값이 어긋나고, `build_payload`가 순수 함수가 아니게 되며, 재개 때 같은 화면이 보장되지 않는다 | dedupe가 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다(D12). 계약에 `part_values` 자리가 있으면 채운다(계약 변경 없음) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |
+
+## 구현 기록 (Step 0~2b)
+
+PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
+'팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
+
+### PRD와 다르게 한 것
+
+| Step | 내용 | 이유 | 팀 확인 |
+| --- | --- | --- | --- |
+| 0 | `settings.llm.reasoning_effort`는 low·medium·high·xhigh만 받는다 | GPT-6.1 Sol API가 max·minimal을 400으로 거부했다(10/30 확인). PRD 가정 2절은 max도 된다고 적었다 | PRD 문구 수정 |
+| 0 | `RegistryContext`에 `neo4j`(드라이버) 필드를 더하고 `settings`를 선택 필드로 | 저장소 구현체가 드라이버를 함께 쓴다. Studio는 `context={}`로 만들기 때문에 기본값이 필요하다 | |
+| 2a | sync에서 고유 제약·인덱스 DDL은 각각 자동 커밋으로 먼저 실행하고, 온톨로지 쓰기·버전 기록만 트랜잭션 하나로 | Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다. DDL은 `IF NOT EXISTS`라 멱등 | PRD 10.4절 5번 문구 수정 |
+| 2b | 분류 라벨은 원본대로 "기계 부품"·"체결 부품"(띄어쓰기 있음) | PRD 9절 예시·계약 예시는 "기계부품"이다. 테스트 기대값은 원본을 따랐다 | 원본과 예시 중 어느 쪽을 고칠지 |
+
+### 정한 세부
+
+| Step | 대상 | 정한 것 |
+| --- | --- | --- |
+| 0 | Neo4j | 이미지 `neo4j:5.26.32-community`(LTS). 포트는 127.0.0.1에만. `.env.studio`가 평가용 URI를 가리키면 `NEO4J_EVAL_PASSWORD`를 쓴다 |
+| 0 | Studio | 한국어 Windows는 `PYTHONUTF8=1`로 띄운다(langgraph-api가 자기 파일을 cp949로 읽는다) |
+| 0w | 계약 생성 | 응답 모델은 serialization, 요청 모델은 validation 스키마. 생략 가능하지만 null이 뜻 없는 필드는 `SkipJsonSchema[None]`. 요청 예시는 보낸 필드만 |
+| 0w | 가짜 API | 같은 요청 → 200(기존 작업), 지난 라운드 → 409 `STALE_ROUND`, 같은 라운드의 다른 종류 → 409 `ACTION_EXISTS` 순서로 판정. 예시 데이터는 `contracts/examples`를 그대로 읽는다 |
+| 0w | 웹 | TypeScript 5.9.3(typescript-eslint가 7.0 미지원). 쓰지 않던 `styles.css`·`ProductListPage`·`ProductDetailPage` 삭제, 제품 화면은 `VITE_FEATURE_PRODUCTS`로 숨김. 생성물은 `.gitattributes`로 LF 고정 |
+| 1 | `build_payload` | 표시 번호(`review_no`·`doc_no`)를 키워드 인자로 받는다. review 노드가 interrupt 전에 운영 DB에서 읽고(읽기만), 기록이 없으면(Studio 직접 입력) ULID를 보인다 |
+| 1 | `apply_decision` | 스냅샷 대신 스냅샷을 읽는 함수(`ontology.load`)를 받는다. 클래스 확인은 고정 버전, 재고정은 새 버전이 필요하다 |
+| 1 | `service.py` | Step 10 예정이던 파일을 Step 1에 만들었다(시작 가드 테스트가 `start_run`을 쓴다). 실행이 끝나면 State의 status·라운드·품번을 `review_task`에 옮겨 적는다 |
+| 1 | 승인 차단 표기 | 속성이 없는 이슈는 `code:-`(가짜 API와 같은 형식) |
+| 1 | `OpsRepo` | Protocol은 Step 8·10 메서드까지 시그니처를 정하고, 구현은 id_sequence·source_doc·review_task·review_payload만 |
+| 1 | 재개 후 실패 | LangGraph 1.2.18은 재개 값을 받은 노드가 예외를 내면 결과를 반영하지 않고, 입력 없이 다시 실행하면 저장된 재개 값으로 노드를 다시 돌린다(다시 interrupt하지 않음, 라운드 1번만). Step 1 테스트 n으로 고정 |
+| 1 | CLI | stdout·stderr를 UTF-8로 낸다(파이프로 받을 때 cp949 깨짐 방지) |
+| 1 보완 | 이슈 등록부 | `issues.ISSUE_CODES`에 코드마다 단계·종류. `make_issue`는 등록부에 없는 코드와 맞지 않는 단계를 거부한다. PRD 6절 표와 같은지 테스트한다 |
+| 1 보완 | feedback 메시지 | 담당자용 문장 템플릿을 `issues.FEEDBACK_MESSAGES`에 모았다. 클래스·속성 이름은 스냅샷 라벨 |
+| 1 보완 | 계약 동기화 테스트 | State 필드가 이름을 바꿔 payload로 나가는 경우는 `test_contracts.DERIVED` 대응표에 한 줄 더하는 방식으로만 예외를 둔다 |
+| 1 보완 | 검토 화면 | `approve_blockers`에 없는 오류는 "직전 요청이 반영되지 않았습니다" 아래에 서버 메시지 그대로. 위의 "오류 n건"에는 feedback도 들어간다 |
+| 2a | 해시 | version을 빼고 내용만으로 계산한다. 내용 없이 version만 올리면 sync는 아무것도 하지 않는다 |
+| 2a | 커밋 여부 검사 | 작업 트리 전체가 아니라 `ontology/`와 `src/registry/ontology/`만 본다(스냅샷 재현에 필요한 범위) |
+| 2a | 컴파일 검사 추가 | severity_defaults 코드는 이슈 등록부에 있어야 한다. 핵심·구분 속성과 규칙이 쓰는 속성은 그 클래스의 constraints에 있어야 한다. 규칙 값은 자료형에 맞아야 한다 |
+| 2a | 표기 일치 | 영문→숫자도 '문자 종류가 바뀌는 곳'이라 경계다. `term_in_text("STS", "STS304")`는 참(Step 5·6 매핑·재추출에 영향 가능) |
+| 2a | 모듈 | 순수 비교 함수를 `ontology/diff.py`로 뗐다(PRD 13절에 없는 파일). 통합 테스트용 시드 Cypher는 테스트 파일 안에 둔다 |
+| 2a | Neo4j 드라이버 | 서버 알림(`notifications_min_severity`)을 끈다. 빈 DB에서 '없는 레이블' 경고가 쏟아지지 않게(쿼리 오류는 그대로 예외) |
+| 2b | `property_specs` 순서 | 핵심 속성을 `key_properties` 순서로 먼저, 나머지는 키 순서(검토 화면 속성 표 순서) |
+| 2b | 허용 개념 | `allowed`는 선택 가능한 개념만 코드순 |
+| 2b | 시드 | error 이슈가 하나라도 있으면 아무것도 쓰지 않고 warning은 출력만. YAML 정수는 decimal 속성이면 float로. 개념형 `HAS_VALUE`는 그 클래스의 개념형 연결을 모두 지운 뒤 다시 잇는다 |
+| 2b | 협력사 품번 | `LINK_SUPPLIER_PART`는 이미 다른 품번을 가리키면 잇지 않고 그 품번을 돌려준다(Step 8 `supplier_part_taken`이 같은 쿼리를 쓴다) |
+| 2b | 짧은 표기 | `property_seen`이 무시하는 2자 미만 기준은 PRD 10.5절 문구 그대로라 settings가 아니라 코드 상수 |
+
+### 단계 사이에 바뀐 동작
+
+| 언제 | 전 | 후 |
+| --- | --- | --- |
+| 1 보완 | `approve_blockers` = error 중 reserve·register 단계 제외 | error이고 종류가 state인 이슈(D11). `invalid_decision`도 막지 않는다 |
+| 1 보완 | `build_payload`가 기존 품번 값을 인자로 받음 | `DupCandidate.part_values`로 계산(D12). review는 저장소를 조회하지 않는다 |
+| 1 보완 | 화면: reserve·register 이슈 옆에 "(직전 승인에서 되돌아옴)" | 승인을 막지 않는 오류를 별도 묶음으로 |
+| 2b | Step 1의 임시 온톨로지(`ontology/stub.py`) | 삭제. 운영은 `Neo4jOntologySource`, 테스트는 실제 원본을 컴파일한 기준 스냅샷과 `FakeOntologySource` |
+| 2b | `registry run`·`ping`이 Neo4j 없이 돌았음 | 먼저 `registry ontology sync`가 필요하다 |
+| 2b | Studio가 스텁으로 돌았음 | 평가용 Neo4j(7688)에도 sync가 필요하다(Step 9 `eval prepare` 전까지 README 명령으로) |
+
+### 남은 일
+
+| 대상 | 내용 | 맡을 Step |
+| --- | --- | --- |
+| 메시지 | 계약 예시(`contract_examples.py`)와 가짜 API의 feedback 메시지가 이전 문체("연결할 품번 B-99999이 없다") | 계약 예시를 고칠 때 또는 Step 10(가짜 API 삭제) |
+| 재시도 정책 | 노드 재시도 정책. 재시도 대상 예외 목록이 `settings.retry`에 아직 없다 | 5·8 |
+| 기록 | `review_task.langsmith_thread` 링크, CLI `--supplier`의 협력사 코드 검사 | 8·10 |
+| CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
+
+### 작업 방식
+
+- 커밋 메시지와 PR 본문에 Claude 표시(Co-Authored-By 등)를 넣지 않는다. 10/30에 기존 커밋의 표시도 히스토리를 다시 써서 지웠다(팀원 커밋과 파일 내용은 그대로).
