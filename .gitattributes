@@ -1,5 +1,10 @@
 # 생성물은 운영체제와 상관없이 LF로 둔다(생성 결과와 커밋된 파일을 바이트로 비교한다)
 contracts/** text eol=lf
 web/src/contract.gen.ts text eol=lf
+web/src/api/fixtures.ts text eol=lf
+# 사양서·gold는 바이트가 기대값의 일부다(파일 크기·sha256, 블록 텍스트). 운영체제와 상관없이 LF로 둔다
+data/specs/*.md text eol=lf
+data/specs/*.txt text eol=lf
+data/gold/*.json text eol=lf
 *.lock text eol=lf
 pnpm-lock.yaml text eol=lf
