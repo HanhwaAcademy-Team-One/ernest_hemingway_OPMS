@@ -1,0 +1,79 @@
+name: Eval (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parts-registry-eval
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: eval-preflight
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.paths.outputs.ready }
+    steps:
+      - uses: actions/checkout@v7
+      - id: paths
+        shell: bash
+        run: |
+          for f in pyproject.toml uv.lock eval/run_eval.py; do
+            if [[ ! -f "$f" ]]; then
+              echo "Step 9 not ready: $f is missing"
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+  evaluate:
+    name: llm-smoke
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    environment: eval
+    services:
+      neo4j-eval:
+        image: neo4j:2026.10.1-community
+        env:
+          NEO4J_AUTH: neo4j/${{ secrets.NEO4J_EVAL_PASSWORD }
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd="wget -q --spider http://127.0.0.1:7474 || exit 1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }
+      NEO4J_EVAL_URI: bolt://127.0.0.1:7687
+      NEO4J_EVAL_PASSWORD: ${{ secrets.NEO4J_EVAL_PASSWORD }
+      LANGSMITH_TRACING: "true"
+      LANGSMITH_PROJECT: parts-registry-dev
+      UV_NO_PROGRESS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+      - name: Check evaluation credentials
+        shell: bash
+        run: |
+          for v in OPENAI_API_KEY LANGSMITH_API_KEY NEO4J_EVAL_PASSWORD; do
+            if [[ -z "$(! printf '%s' "$v")" ]]; then :; fi
+            if [[ -z "$(printenv "$v")" ]]; then
+              echo "::error::Required eval environment secret is missing: $v"
+              exit 1
+            fi
+          done
+      - name: Run one smoke evaluation
+        run: |
+          uv python install
+          uv sync --frozen
+          uv run --no-sync registry eval prepare
+          uv run --no-sync python eval/run_eval.py --split smoke --repetitions 1
