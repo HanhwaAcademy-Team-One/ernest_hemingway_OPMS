@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─────────────────────────────────────────────
+   K-PLM 앱 셸 (사이드바 + 상단 헤더) 공통 스타일
+   kplm-frontend/assets/css/shell.css 그대로. 상태는 <html data-sidebar / data-drawer> 로 바꾼다.
+   ───────────────────────────────────────────── */
+html, body { margin: 0; padding: 0; }
+body { overscroll-behavior: none; }
+main > :first-child { margin-top: 0 !important; }
+main > :last-child { margin-bottom: 0 !important; }
+::-webkit-scrollbar { display: none; }
+
+/* Tailwind의 flex/grid 클래스가 hidden 속성을 이기지 못하게 */
+[hidden] { display: none !important; }
+
+/* ── 사이드바 폭: CSS 변수 하나로 aside·header·본문을 함께 움직입니다 ── */
+:root {
+  --sb-expanded: clamp(200px, 18vw, 280px);
+  --sb-collapsed: 64px;
+  --sb-w: var(--sb-expanded);
+  --sb-ease: 200ms ease;
+}
+html[data-sidebar="collapsed"] { --sb-w: var(--sb-collapsed); }
+
+.shell-aside  { width: var(--sb-w); transition: width var(--sb-ease), transform var(--sb-ease); }
+.shell-header { left: var(--sb-w);  transition: left var(--sb-ease); }
+.shell-body   { padding-left: var(--sb-w); transition: padding-left var(--sb-ease); }
+
+html.no-transition * { transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .shell-aside, .shell-header, .shell-body { transition: none; }
+}
+
+.sb-dot   { display: none; }
+.sb-scrim { display: none; }
+
+/* ── 데스크톱(768px 이상): 아이콘 레일로 접기 ── */
+@media (min-width: 768px) {
+  .sb-mobile-only { display: none !important; }
+
+  html[data-sidebar="collapsed"] .sb-label,
+  html[data-sidebar="collapsed"] .sb-meta,
+  html[data-sidebar="collapsed"] .sb-subtree,
+  html[data-sidebar="collapsed"] .sb-brand-logo { display: none !important; }
+
+  html[data-sidebar="collapsed"] .sb-item {
+    justify-content: center; padding-left: 0; padding-right: 0; position: relative;
+  }
+  html[data-sidebar="collapsed"] .sb-brand,
+  html[data-sidebar="collapsed"] .sb-user { justify-content: center; padding-left: 0; padding-right: 0; }
+  html[data-sidebar="collapsed"] .sb-pad  { padding-left: .5rem; padding-right: .5rem; }
+
+  /* 접힌 상태에서는 숫자 배지 대신 상태 점 */
+  html[data-sidebar="collapsed"] .sb-dot {
+    display: block; position: absolute; top: 6px; right: 12px;
+    width: 7px; height: 7px; border-radius: 9999px;
+  }
+}
+
+/* ── 모바일(768px 미만): 화면 밖에 숨기고 드로어로 열기 ── */
+@media (max-width: 767.98px) {
+  :root, html[data-sidebar="collapsed"] { --sb-w: 0px; }
+  .sb-desktop-only { display: none !important; }
+
+  .shell-aside { width: 280px; transform: translateX(-100%); }
+  html[data-drawer="open"] .shell-aside { transform: none; box-shadow: 0 0 0 1.5px #0F172A; }
+  html[data-drawer="open"] .sb-scrim {
+    display: block; position: fixed; inset: 0; z-index: 45;
+    background: color-mix(in srgb, #0F172A 40%, transparent);
+  }
+  html[data-drawer="open"] body { overflow: hidden; }
+}
+
+/* ── 목업 추가분 ── */
+.material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20; user-select: none; }
+.tnum { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse, .animate-spin, .animate-ping { animation: none !important; }
+}
