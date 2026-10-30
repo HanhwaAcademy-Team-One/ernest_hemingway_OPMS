@@ -116,6 +116,3 @@ export async function waitForAction(actionId: string, intervalMs = 500, timeoutM
     await new Promise((r) => setTimeout(r, intervalMs));
   }
 }
-
-/** 화면이 쓰는 내부 요청 함수(확장 기능 모듈용). */
-export const rawRequest = request;
