@@ -17,7 +17,6 @@
 | T7 | 유사 판정 UI 권한(발표 '오늘 결정' 항목) | 뼈대는 로그인 없는 단일 화면. 권한 구분 없음 | 뼈대 이후(웹 연결) | 검토 목록·인증 설계, 계약 변경 없음 |
 | T8 | 데모 클래스 4종(볼트·모터·케이블·베어링)(발표 '오늘 결정' 항목) | 뼈대는 육각볼트·육각플랜지볼트 2개, 4종은 뼈대 이후 | 뼈대 완료 전(일정) | 뼈대에 넣으면 Step 2a·3 분량 증가, 모터·케이블은 아래 '이 문서가 정한 가정'의 자료형 확장 선행 필요 |
 | T9 | 실제 협력사 사양서로 시연할까. 하면 문서 원문이 OpenAI API와 LangSmith(외부 서비스)로 나간다 | 가상 사양서만 쓴다. 실제 문서는 반출 허락을 받은 것만 | Step 0(설정), 발표 준비 전 | 실제 문서를 쓰면 LangSmith 입력·출력 숨김을 켜고(추적은 남고 본문은 빠진다) DECISIONS에 반출 범위를 적는다 |
-| T10 | LLM 노드가 일시 오류로 재시도할 때 그 호출도 실행당 호출 상한(`llm.max_calls_per_invocation`, 3회)에 셀까 | 센다(현재 구현). 대안: 일시 오류 재시도는 상한에 세지 않고 재시도 정책 한도(`settings.retry.max_attempts`)로만 막는다. 근거: 지금은 네트워크 상태에 따라 같은 문서의 경로가 달라진다. 매핑을 한 번 재시도하면 spec_01처럼 재추출이 필요한 문서는 두 번째 추출이 상한에 걸려 failed가 되고, 재시도가 없으면 registered까지 간다 | Step 9(평가 반복 실행) 전 | 대안이면 `CallBudget.charge`를 일시 오류로 실패한 시도에서 빼거나 성공한 호출만 센다. 실행당 비용 상한은 최대 상한 × max_attempts까지 늘 수 있다 |
 
 ### 2. 확정된 결정(팀 답변)
 
@@ -39,6 +38,7 @@
 | D14 | 클래스가 null일 때 매핑 신호(10/30, Step 3 중) | `class_signals = {direct_term: false, distinguishing_ok: false, competing: LLM 답을 후보 목록으로 거른 것, sibling_evidence: []}`, `class_confidence = 0` | 7절 매핑 점수, spec_07 gold, Step 5 map_class |
 | D15 | gold 체크포인트를 어느 묶음에 두나(10/30, Step 5 중) | 결과를 실제로 만드는 Step의 묶음에 둔다. 재추출 루프는 normalize(Step 6), 저신뢰 경로(spec_06·07)는 normalize·dedupe 묶음이 없고 path·allowed_actions·최종 정답을 llm 묶음에서 본다. 테스트는 정답지에 있는 (사양서, 묶음)만 돌고 예외 목록은 두지 않는다 | 13.1절(문구 수정 필요), data/gold, tests/gold. 커밋 59a3981 |
 | D16 | spec_06 '생지'의 presence(10/30, Step 5 중) | stated_none. 근거는 부록 A 규칙 5('무처리'가 예)이고 '생지'는 is_none 개념 Plain의 표기다. gold 수정은 이번에 한해 승인 | spec_06.llm.json 한 줄. 커밋 eda76d5 |
+| D17 | 일시 오류 재시도를 실행당 LLM 호출 상한에 셀까(구 T10)(10/30, Step 9 전) | 세지 않는다. 상한(`llm.max_calls_per_invocation`, 3)은 응답을 받은 호출만 센다. 재시도 정책(11절)의 일시 오류(타임아웃·연결·429·5xx)로 실패한 시도는 세지 않고, 그 횟수는 재시도 정책(`settings.retry.max_attempts`, 노드당 3회)이 묶는다. 스키마 불일치·400류 요청 오류·거부 응답은 모델이 답한 호출이라 세고 재시도하지 않는다. 근거: 상한 3은 논리 예산(매핑 1 + 추출 2)과 같아 여유가 0이다. 재시도를 세면 재추출 사양서(spec_01)가 네트워크 상태에 따라 failed가 되어 3회 반복 평가가 흔들리고, 11절 재시도 정책이 무의미해진다. 상한의 목적(반복 처리 요청의 크레딧 소모 차단)은 재시도 정책의 노드당 최대 3회로 이미 묶인다 | `llm/client.py`(`CallBudget.check`·`charge`, `invoke_structured`), `tests/unit/test_llm_retry_budget.py`. PRD 11절 '호출 상한' 문장은 다음 개정(v0.3.8)에서 "응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다"로 고친다 |
 
 **비용·인증(D3·D4).** ChatGPT 구독과 OpenAI API는 원래 따로 과금되지만, 2026-10-28부터 ChatGPT Pro와 Business 구독자는 매달 API 크레딧을 받는다. Pro는 등급별로 월 $100·$200·$500, Business는 Standard 좌석당 $20·Premium 좌석당 $100(워크스페이스 합산 $500 상한)이다([OpenAI Developers 공지](https://x.com/OpenAIDevs/status/2115583721994944972), [도움말](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)).
 
@@ -379,7 +379,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 4 | kv 판정 | `키: 값`은 콜론 뒤 공백, `키 = 값`은 등호 앞뒤 공백, 키 40자 이하. URL·`L=30mm`·콜론이 든 긴 문장은 kv가 아니다 |
 | 4 | 엑셀 | 값이 있는 열이 정확히 2개면 키-값 표(머리글 행 포함, 한쪽만 있으면 text). 숫자는 정수면 `30`, 소수는 그대로(`1.25`). block_id의 열은 표의 첫 열 |
 | 5 | 모델 설정 | 모델은 `.env`의 `openai:gpt-6.1-sol`(D3). Sol·Terra 모두 temperature 0을 400으로 거부한다. `SettingsChatModel`이 거부된 설정을 빼고 다시 부르고 경고를 남기며, 거부 결과를 모델별로 프로세스 안에서 기억한다(프로세스마다 첫 호출 1회만 버려진다). strict JSON Schema는 schemas.py 그대로 통과 |
-| 5 | 호출 상한 | 실행 단위는 config의 `run_id`(LangGraph `execution_info.run_id`). `service.run_config`가 실행마다 새로 만든다. run_id 없는 실행(Studio 재시도 등)은 경고 후 검토 건 단위로 센다(더 일찍 걸릴 뿐 늦게 걸리지 않는다). 초과는 `LLMCallLimitExceeded`로 failed. 상한 객체는 `RegistryContext.llm_budget` |
+| 5 | 호출 상한 | 실행 단위는 config의 `run_id`(LangGraph `execution_info.run_id`). `service.run_config`가 실행마다 새로 만든다. run_id 없는 실행(Studio 재시도 등)은 경고 후 검토 건 단위로 센다(더 일찍 걸릴 뿐 늦게 걸리지 않는다). 초과는 `LLMCallLimitExceeded`로 failed. 상한 객체는 `RegistryContext.llm_budget`. T10(D17) 뒤로는 호출 전에 `check`(이미 상한만큼 응답을 받았으면 모델을 부르지 않음), 응답을 받은 뒤 `charge`. 일시 오류(`retry.is_transient`)로 끝난 시도는 세지 않는다 |
 | 5 | 블록 직렬화 | `json.dumps(ensure_ascii=False)` 뒤에 `<`·`>`·`&`도 JSON 유니코드 이스케이프(u003c·u003e·u0026)로 바꾼다. 문서 안의 `</document>`가 구획 태그와 같은 글자가 되지 않고, JSON으로 다시 읽으면 원문 그대로다 |
 | 5 | 프롬프트 | 부록 A를 바이트 그대로 옮기고, 읽을 때 `{이름}` 밖의 중괄호(JSON 예시)만 글자로 바꾼다. versions.lock은 front matter를 뺀 본문의 SHA-256. `registry prompts lock`은 본문만 바꾸고 version을 그대로 둔 프롬프트가 있으면 거부한다 |
 | 5 | 후보 정렬 | rank_score는 표기가 원문에 있으면 1.0, 없으면 0.0. 같은 점수는 class_code 순. competing에서 고른 클래스 자신은 뺀다 |
@@ -431,7 +431,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 업로드 화면 | `UploadPage`의 예시 파일 크기·협력사가 화면 코드에 손으로 적혀 있다(생성된 `SAMPLE_FILES`와 다름). 코드에 `TODO(Step 10)`: 크기를 지우거나 실제 값으로 | 10 |
 | 재시도 정책 | Step 8에서 넣었다. 예외 목록은 코드에 있다(PRD와 다르게 한 것) | 팀 확인 |
 | 기록 | CLI `--supplier`의 협력사 코드 검사(`langsmith_thread`는 Step 8에서 기록) | 10 |
-| 호출 상한과 재시도 | 팀 확인 T10(일시 오류 재시도를 상한에 셀지)으로 옮겼다 | 팀 확인 |
+| 호출 상한과 재시도 | T10을 D17로 확정하고 반영했다(응답을 받은 호출만 센다) | 끝 |
 | 14절 CLI 항목 | 10/30 로컬 compose Neo4j에서 1회 실행(초기화 없음, 실제 모델 Sol). sync·seed load는 변경 없음. spec_01(rv-0004, review_id 01M660GKCSWXEE5KTQTJEHD3GN) approve → P-000001 신규, :Sequence next 2, review_task registered. spec_03(rv-0005, 01M660HZ7JEB12AGAY61JA1F72) edit(재질 SUS304·강도 등급 A2-70) → B-10234 confirmed → link_to 승인 → B-10234 값 그대로, :SourceDoc 연결만 추가, review_action 2건, review_payload 2라운드, 이벤트 llm·code·human·register. 로컬 DB에 P-000001이 남아 있으므로 spec_01을 다시 돌리면 P-000001이 confirmed 중복으로 잡혀야 한다 | 끝 |
 | spec_04 실제 점수 | 실제 모델(Sol)은 3회 모두 HexBolt를 경쟁 후보로 답해 매핑 점수 0.75. gold(.llm.json)는 경쟁 후보 없음·0.9다. 경로는 같다(0.70 이상) | 팀 확인(gold를 둘지 고칠지) |
 | Stainless 정규화 | Step 6 테스트로 확인(사람이 넣어도, LLM이 넣어도 value=None·candidates·unresolved_concept) | 끝 |
@@ -439,8 +439,10 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | gold 묶음 규칙 | Step 6에서 spec_01·08의 dedupe 묶음이 스텁 dedupe(늘 후보 없음)와 우연히 맞아 XPASS로 실패했다. 팀 승인 아래 Step 7까지 유예했고 Step 7에서 해소됐다. PRD 13.1절의 '기대값이 처음 참이 되는 Step' 원칙과 '중복 후보·dedupe 이슈는 dedupe 묶음 / path·최종 정답은 마지막 묶음' 배정이 스텁 우연 일치 때 서로 다른 답을 낸다 | 다음 PRD 개정 |
 | null 표기 예시 | PRD Step 6 테스트의 '"Na"처럼 null_token과 부분만 겹치는 값'은 settings의 null_tokens에 "na"가 있어 전체 일치(null)다. 부분 일치 예는 "Na2"로 테스트했다 | PRD 예시 수정 |
 | stated_none 필수 속성 | 문자열·숫자 속성이 stated_none이면 value=None이고 raw_value(예: "-")가 남아 missing_required가 나지 않는다(PRD 10.5절 판정 그대로). 필수 속성을 '해당 없음'으로 등록할 수 있다 | 팀 확인 |
-| PartReservation 그래프 모델 | Step 8에서 `:PartReservation`에 `voided`(폐기한 번호 목록) 속성을 더하고 review_id마다 노드 하나로 뒀다(PRD 10.3절 고유 제약 `PartReservation.review_id` 때문). PRD 10.3절 모델에 없는 속성이라 그래프 모델 변경이다. CLAUDE.md상 멈추고 물어볼 사항인데 묻지 않고 구현했다 | 팀 확인(유지할지, PRD 10.3·10.6절 수정) |
+| PartReservation 그래프 모델 | Step 8에서 `:PartReservation`에 `voided`(폐기한 번호 목록) 속성을 더하고 review_id마다 노드 하나로 뒀다(PRD 10.3절 고유 제약 `PartReservation.review_id` 때문). PRD 10.3절 모델에 없는 속성이라 그래프 모델 변경이다. CLAUDE.md상 멈추고 물어볼 사항인데 묻지 않고 구현했다 | 결정 보류(10/30 T10 반영 때 건드리지 않음). 팀 확인(유지할지, PRD 10.3·10.6절 수정) |
 | PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping). PRD v0.3.7에 반영됨 | 끝 |
+| PRD 11절 호출 상한 | D17에 맞춰 '응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다'로 고친다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
+| 인덱스 계획 테스트 | `test_dedupe_neo4j.py::test_blocked_query_uses_the_blocking_key_index`가 파일 전체로 돌 때 가끔 실패한다(10/30, 파일 단위 실행 4회 중 3회 실패. 단독 실행은 3회 모두 통과). 실패 때 EXPLAIN 계획에 `NodeIndexSeek`가 없다. 앞 테스트들이 같은 컨테이너에서 노드를 지우고 다시 쓰면서 인덱스 상태·통계·계획 캐시가 달라지는 것으로 추정한다(확인 전). 테스트 기대값은 맞다 | 팀 확인 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 
 ### 작업 방식

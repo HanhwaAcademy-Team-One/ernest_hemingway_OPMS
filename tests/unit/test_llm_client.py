@@ -106,6 +106,17 @@ def test_call_budget_counts_per_run() -> None:
         budget.charge(run_a, "t")
 
 
+def test_call_budget_check_does_not_count() -> None:
+    """호출 전 검사는 세지 않는다. 상한만큼 응답을 받은 뒤의 검사는 모델을 부르기 전에 멈춘다(T10)."""
+    budget = CallBudget(3)
+    run = str(uuid.uuid4())
+    for _ in range(5):
+        budget.check(run, "t")
+    assert [budget.charge(run, "t") for _ in range(3)] == [1, 2, 3]
+    with pytest.raises(LLMCallLimitExceeded, match="4번째"):
+        budget.check(run, "t")
+
+
 def test_four_llm_calls_in_one_run_fail_the_review(ctx: RegistryContext) -> None:
     """validate가 계속 재추출을 요구하면 매핑 1 + 추출 3 = 4번째 호출에서 멈추고 failed가 된다."""
     def always_retry(state: Any) -> dict[str, Any]:

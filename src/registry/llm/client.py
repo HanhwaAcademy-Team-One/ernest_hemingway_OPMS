@@ -4,7 +4,8 @@
   처음 거부될 때 빼고 다시 부르고 경고 로그를 남긴다. 거부 결과는 모델별로 프로세스 안에서 기억한다(모델 객체를 새로 만들어도)
 - structured(llm, schema): with_structured_output(schema, method="json_schema", strict=True)
 - CallBudget: 그래프 실행 한 번(최초 실행 또는 재개 한 번, run_id 단위)의 LLM 호출 수가 llm.max_calls_per_invocation을 넘으면
-  LLMCallLimitExceeded(재시도하지 않는 오류)
+  LLMCallLimitExceeded(재시도하지 않는 오류). 응답을 받은 호출만 센다(T10). 재시도 정책의 일시 오류(retry.is_transient)로
+  실패한 시도는 세지 않고, 그 횟수는 재시도 정책(settings.retry.max_attempts)이 묶는다
 - load_prompt(name): front matter의 version과 본문 해시, '## system'·'## user' 구간의 ChatPromptTemplate
 """
 
@@ -26,6 +27,7 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from pydantic import BaseModel
 
 from registry.config import Settings
+from registry.retry import is_transient
 
 log = logging.getLogger(__name__)
 
@@ -113,11 +115,23 @@ class CallBudget:
         self._counts: OrderedDict[str, int] = OrderedDict()
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _key(run_id: str | None, thread_id: str | None) -> str:
+        """run_id가 없는 실행(Studio의 재시도 등)은 검토 건 단위로 센다(상한에 더 일찍 닿을 뿐 늦게 닿지 않는다)."""
+        return f"run:{run_id}" if run_id is not None else f"thread:{thread_id}"
+
+    def check(self, run_id: str | None, thread_id: str | None) -> None:
+        """호출 전 검사. 이미 상한만큼 응답을 받았으면 모델을 부르지 않고 멈춘다(상한을 넘는 호출은 크레딧을 쓰지 않는다)."""
+        with self._lock:
+            count = self._counts.get(self._key(run_id, thread_id), 0)
+        if count >= self.limit:
+            raise LLMCallLimitExceeded(f"실행 한 번의 LLM 호출이 상한 {self.limit}회를 넘었습니다({count + 1}번째)")
+
     def charge(self, run_id: str | None, thread_id: str | None) -> int:
-        """이번 호출을 센다. run_id가 없는 실행(Studio의 재시도 등)은 검토 건 단위로 센다(상한에 더 일찍 닿을 뿐 늦게 닿지 않는다)."""
+        """응답을 받은 호출 하나를 센다."""
         if run_id is None:
             log.warning("run_id 없는 실행이라 LLM 호출 수를 검토 건(%s) 단위로 센다", thread_id)
-        key = f"run:{run_id}" if run_id is not None else f"thread:{thread_id}"
+        key = self._key(run_id, thread_id)
         with self._lock:
             count = self._counts.pop(key, 0) + 1
             self._counts[key] = count
@@ -182,11 +196,22 @@ def prompt_hashes() -> dict[str, str]:
 
 def invoke_structured(llm: LLM, budget: CallBudget, run_id: str | None, thread_id: str | None, prompt: Prompt,
                       schema: type[BaseModel], messages: Any) -> Any:
-    """호출 상한을 센 뒤 구조화 출력으로 부른다. LangSmith에는 프롬프트 이름·version이 metadata로 남는다."""
-    budget.charge(run_id, thread_id)
+    """호출 상한을 검사하고 구조화 출력으로 부른 뒤, 응답을 받았으면 센다. LangSmith에는 프롬프트 이름·version이 metadata로 남는다.
+
+    일시 오류(타임아웃·연결·429·5xx)는 응답을 받지 못한 시도라 세지 않는다. 노드 재시도 정책이 다시 부른다.
+    그 밖의 오류(스키마 불일치, 400류 요청 오류, 거부 응답)는 모델이 답한 호출이라 세고, 재시도하지 않는다.
+    """
+    budget.check(run_id, thread_id)
     config: RunnableConfig = {"run_name": prompt.name,
                               "metadata": {"prompt": prompt.name, "prompt_version": prompt.version}}
-    return structured(llm, schema).invoke(messages, config)
+    try:
+        out = structured(llm, schema).invoke(messages, config)
+    except Exception as exc:
+        if not is_transient(exc):
+            budget.charge(run_id, thread_id)
+        raise
+    budget.charge(run_id, thread_id)
+    return out
 
 
 # ---------------------------------------------------------------------------- versions.lock
