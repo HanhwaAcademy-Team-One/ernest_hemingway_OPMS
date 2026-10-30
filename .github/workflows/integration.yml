@@ -1,0 +1,66 @@
+name: Integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LANGSMITH_TRACING: "false"
+  UV_NO_PROGRESS: "1"
+  # The integration tests must read this variable when creating testcontainers.
+  NEO4J_TEST_IMAGE: "neo4j:2026.10.1-community"
+
+jobs:
+  neo4j:
+    name: neo4j
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Determine whether Neo4j tests are needed
+        id: ready
+        shell: bash
+        run: |
+          if [[ ! -d tests/integration ]] || ! find tests/integration -type f -name 'test_*.py' | grep -q .; then
+            echo "Neo4j integration tests are not implemented yet"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for f in pyproject.toml uv.lock; do
+            if [[ ! -f "$f" ]]; then
+              echo "::error::Integration tests exist but $f is missing"
+              exit 1
+            fi
+          done
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" > "$RUNNER_TEMP/changed.txt"
+            if grep -Eq '^(src/|tests/|ontology/|data/seed/|pyproject\.toml$|uv\.lock$|\.github/workflows/integration\.yml$)' "$RUNNER_TEMP/changed.txt"; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "No backend/ontology/seed changes; Neo4j tests skipped"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v10.3.2
+        if: steps.ready.outputs.run == 'true'
+        with:
+          enable-cache: true
+      - name: Neo4j testcontainers integration tests
+        if: steps.ready.outputs.run == 'true'
+        run: |
+          docker info > /dev/null
+          uv python install
+          uv sync --frozen
+          uv run --no-sync pytest -q -m neo4j

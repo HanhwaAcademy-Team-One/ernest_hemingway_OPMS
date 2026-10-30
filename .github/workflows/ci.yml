@@ -1,0 +1,181 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LANGSMITH_TRACING: "false"
+  UV_NO_PROGRESS: "1"
+
+jobs:
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check backend prerequisites
+        id: ready
+        shell: bash
+        run: |
+          if [[ -f pyproject.toml && -f uv.lock ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [[ ! -f pyproject.toml && ! -f uv.lock && ! -d tests ]]; then
+            echo "Backend scaffold pending; no tests to run"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Backend files are incomplete (expected pyproject.toml and uv.lock)"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@v10.3.2
+        if: steps.ready.outputs.run == 'true'
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        if: steps.ready.outputs.run == 'true'
+        run: |
+          uv python install
+          uv sync --frozen
+      - name: Unit and offline tests
+        if: steps.ready.outputs.run == 'true'
+        run: |
+          if [[ -d tests ]] && find tests -type f -name 'test_*.py' | grep -q .; then
+            uv run --no-sync pytest -q -m "not neo4j"
+          else
+            echo "No Python tests yet (Step 0 scaffold)"
+          fi
+
+  gold:
+    name: gold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect gold fixtures
+        id: ready
+        shell: bash
+        run: |
+          if [[ -d data/gold ]] && find data/gold -type f -name '*.json' | grep -q .; then
+            for f in pyproject.toml uv.lock scripts/check_gold.py; do
+              if [[ ! -f "$f" ]]; then
+                echo "::error::Gold fixtures exist but $f is missing"
+                exit 1
+              fi
+            done
+            if [[ ! -d tests/gold ]]; then
+              echo "::error::Gold fixtures exist but tests/gold is missing"
+              exit 1
+            fi
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Gold fixtures not created yet; skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v10.3.2
+        if: steps.ready.outputs.run == 'true'
+        with:
+          enable-cache: true
+      - name: Validate gold data
+        if: steps.ready.outputs.run == 'true'
+        run: |
+          uv python install
+          uv sync --frozen
+          uv run --no-sync python scripts/check_gold.py
+          uv run --no-sync pytest -q -o xfail_strict=true tests/gold
+
+  contracts:
+    name: contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect committed contracts
+        id: ready
+        shell: bash
+        run: |
+          if [[ -f contracts/registry_api.schema.json ]]; then
+            for f in pyproject.toml uv.lock; do
+              if [[ ! -f "$f" ]]; then
+                echo "::error::Contract schema exists but $f is missing"
+                exit 1
+              fi
+            done
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Generated contract not created yet; skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v10.3.2
+        if: steps.ready.outputs.run == 'true'
+        with:
+          enable-cache: true
+      - name: Ensure generated contracts are committed
+        if: steps.ready.outputs.run == 'true'
+        run: |
+          uv python install
+          uv sync --frozen
+          uv run --no-sync registry contracts export
+          git diff --exit-code -- contracts/
+          test -z "$(git status --porcelain -- contracts/)"
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect web workspace
+        id: ready
+        shell: bash
+        run: |
+          if [[ -f web/package.json ]]; then
+            if [[ ! -f web/pnpm-lock.yaml ]]; then
+              echo "::error::web/package.json exists without web/pnpm-lock.yaml"
+              exit 1
+            fi
+            node -e "const p=require('./web/package.json'); if (!p.packageManager || !p.packageManager.startsWith('pnpm@')) process.exit(1)" || {
+              echo "::error::web/packageManager must pin pnpm"
+              exit 1
+            }
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Web workspace not created yet; skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.ready.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        if: steps.ready.outputs.run == 'true'
+        with:
+          package_json_file: web/package.json
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+      - name: Verify generated types, typescript and tests
+        if: steps.ready.outputs.run == 'true'
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run gen:types
+          git diff --exit-code -- web/src/contract.gen.ts
+          test -z "$(git status --porcelain -- web/src/contract.gen.ts)"
+          pnpm --dir web run typecheck
+          if node -e "const p=require('./web/package.json'); process.exit(p.scripts?.lint ? 0 : 1)"; then
+            pnpm --dir web run lint
+          else
+            echo "Lint not defined; team approval required to add a linter"
+          fi
+          pnpm --dir web run test
+          pnpm --dir web run build
+          if grep -R -n 'mockServer' web/dist; then
+            echo "::error::Mock server code found in production build"
+            exit 1
+          fi
