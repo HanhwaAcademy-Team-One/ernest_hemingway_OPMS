@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from langgraph.runtime import Runtime
 
-from registry.config import RegisterMode, ReviewMode, Settings, get_settings
+from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
 from registry.llm.client import LLM, CallBudget, get_chat_model
 from registry.ontology.source import Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
+
+if TYPE_CHECKING:
+    from registry.service import Graph
+
+CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,6 +56,26 @@ def build_context(settings: Settings) -> RegistryContext:
         register_mode=settings.REGISTER_MODE,
         neo4j=neo4j,
     )
+
+
+@contextmanager
+def open_graph(settings: Settings) -> Iterator[Graph]:
+    """체크포인터를 열고 그 체크포인터로 compile한 그래프. 웹 실행기는 작업 스레드 안에서만 연다(SQLite 연결은 스레드에 묶인다)."""
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    from registry.graph import build_graph
+
+    CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
+        yield build_graph().compile(checkpointer=saver)
+
+
+def close_context(ctx: RegistryContext) -> None:
+    """운영 DB 연결과 Neo4j 드라이버를 닫는다(웹 앱 종료, 테스트 정리)."""
+    if ctx.ops is not None:
+        ctx.ops.close()
+    if ctx.neo4j is not None:
+        ctx.neo4j.close()
 
 
 @lru_cache(maxsize=1)
