@@ -1,0 +1,27 @@
+# Secrets and local settings
+.env
+.env.local
+.env.*.local
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Runtime-only datasets and databases
+data/uploads/
+data/neo4j/
+data/neo4j-eval/
+data/*.sqlite
+data/*.sqlite3
+data/*.db
+
+# OS / editors
+.DS_Store
+.vscode/
