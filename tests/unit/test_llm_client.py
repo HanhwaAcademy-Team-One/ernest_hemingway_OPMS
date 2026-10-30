@@ -74,13 +74,13 @@ def test_numeric_temperature_is_sent(settings: Settings, monkeypatch: pytest.Mon
 
 
 def test_request_timeout_reaches_the_client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    """settings.llm.request_timeout(120초)이 init_chat_model로 만든 실제 클라이언트까지 간다(D18, 네트워크 없이)."""
+    """settings.llm.request_timeout(60초)이 init_chat_model로 만든 실제 클라이언트까지 간다(D18, 네트워크 없이)."""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
-    assert settings.llm.request_timeout == 120
+    assert settings.llm.request_timeout == 60
     model = get_chat_model(settings)
-    assert model.params["timeout"] == 120
+    assert model.params["timeout"] == 60
     chat = model._chat()
-    assert chat.request_timeout == 120 and chat.root_client.timeout == 120
+    assert chat.request_timeout == 60 and chat.root_client.timeout == 60
 
 
 def test_sdk_retries_are_off(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
