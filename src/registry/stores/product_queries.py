@@ -84,16 +84,17 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 # ---------------------------------------------------------------------------- 품번 예약·등록(Step 8)
 
 # 예약은 번호마다 노드 하나(D20). part_no 고유, review_id는 일반 인덱스. review_id마다 active는 최대 하나이고 폐기 번호는 재사용하지 않는다.
-# 예약 순서(Neo4jProductRepo.reserve_part_no): LOCK_PART_SEQUENCE → GET_ACTIVE_RESERVATION → (없으면) 예약되지 않은 번호가 나올 때까지
-# NEXT_PART_SEQUENCE·RESERVATION_TAKEN → CREATE_RESERVATION.
+# 예약 순서(Neo4jProductRepo.reserve_part_no): LOCK_PART_SEQUENCE(순번 읽기) → GET_ACTIVE_RESERVATION → (없으면) FIRST_FREE_PART_NO로
+# 순번부터 후보 창에서 예약되지 않은 첫 번호 → SET_PART_SEQUENCE → CREATE_RESERVATION.
 # 같은 review_id의 두 예약이 동시에 active를 확인하면 둘 다 '없음'을 보고 번호를 둘 만들 수 있다. 확인보다 먼저 :Sequence에 쓰기 잠금을
 # 잡아 두 번째 트랜잭션이 첫 번째의 커밋을 기다린 뒤 확인하게 한다(read committed라 그때는 첫 번째의 active가 보인다)
 
-# :Sequence 노드에 쓰기 잠금을 잡는다. 같은 문장에서 쓰고 지워 속성은 남지 않고, 잠금은 트랜잭션 끝까지 간다
+# :Sequence 노드에 쓰기 잠금을 잡고 순번을 읽는다. 같은 문장에서 쓰고 지워 속성은 남지 않고, 잠금은 트랜잭션 끝까지 간다
 LOCK_PART_SEQUENCE = """
 MERGE (s:Sequence {name: 'part'}) ON CREATE SET s.next = 1
 SET s._lock = true
 REMOVE s._lock
+RETURN s.next AS next
 """
 
 GET_ACTIVE_RESERVATION = """
@@ -101,17 +102,20 @@ MATCH (r:PartReservation {review_id: $review_id, status: 'active'})
 RETURN r.part_no AS part_no
 """
 
-# 순번을 1 올리고 올리기 전 값을 돌려준다
-NEXT_PART_SEQUENCE = """
-MATCH (s:Sequence {name: 'part'})
-SET s.next = s.next + 1
-RETURN s.next - 1 AS value
+# 후보 번호($part_nos, 순번부터 차례로) 중 예약 노드(active·void)가 없는 첫 번호와 그 위치. 순번이 되돌려졌거나(:Sequence 손상)
+# 다른 DB를 가리켜도 이미 예약된 번호는 다시 내지 않는다(part_no 고유 제약 앞에서 건너뛴다). 후보마다 고유 제약 인덱스로 찾는다
+FIRST_FREE_PART_NO = """
+UNWIND range(0, size($part_nos) - 1) AS offset
+WITH offset, $part_nos[offset] AS part_no
+WHERE NOT EXISTS { MATCH (:PartReservation {part_no: part_no}) }
+RETURN offset, part_no
+ORDER BY offset
+LIMIT 1
 """
 
-# 순번이 되돌려졌거나(:Sequence 손상) 다른 DB를 가리켜도 이미 예약된 번호(active·void)는 다시 내지 않는다(part_no 고유 제약 앞에서 건너뛴다)
-RESERVATION_TAKEN = """
-MATCH (r:PartReservation {part_no: $part_no})
-RETURN count(r) > 0 AS taken
+SET_PART_SEQUENCE = """
+MATCH (s:Sequence {name: 'part'})
+SET s.next = $next
 """
 
 CREATE_RESERVATION = """

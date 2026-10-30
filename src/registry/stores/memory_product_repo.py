@@ -15,7 +15,8 @@ from typing import Any
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import OntologySource
 from registry.stores.product_repo import (
-    PART_NO_FORMAT, RegisterRequest, RegisterResult, Rollback, check_void_reason, revalidation_errors, rolled_back,
+    RegisterRequest, RegisterResult, ReservationWindowFull, Rollback, check_void_reason, reserve_candidates,
+    revalidation_errors, rolled_back,
 )
 from registry.stores.seed import plan_seed, supplier_part_key
 
@@ -96,11 +97,12 @@ class InMemoryProductRepo:
         if active is not None:
             return active.part_no
         taken = {r.part_no for rs in self.reservations.values() for r in rs}
-        while True:  # Neo4j와 같이 이미 예약된 번호(active·void)는 건너뛴다
-            part_no = PART_NO_FORMAT.format(self.next_sequence)
-            self.next_sequence += 1
-            if part_no not in taken:
-                break
+        # Neo4j와 같이 순번부터 후보 창에서 예약되지 않은(active·void 없는) 첫 번호. 창이 모두 차 있으면 예약하지 않는다
+        free = next(((i, p) for i, p in enumerate(reserve_candidates(self.next_sequence)) if p not in taken), None)
+        if free is None:
+            raise ReservationWindowFull(self.next_sequence)
+        offset, part_no = free
+        self.next_sequence += offset + 1
         history.append(_Reservation(part_no, "active"))
         return part_no
 
