@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: integration-${{ github.ref }
+  group: integration-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -43,7 +43,7 @@ jobs:
             fi
           done
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            git diff --name-only "${{ github.event.pull_request.base.sha }" "${{ github.event.pull_request.head.sha }" > "$RUNNER_TEMP/changed.txt"
+            git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" > "$RUNNER_TEMP/changed.txt"
             if grep -Eq '^(src/|tests/|ontology/|data/seed/|pyproject\.toml$|uv\.lock$|\.github/workflows/integration\.yml$)' "$RUNNER_TEMP/changed.txt"; then
               echo "run=true" >> "$GITHUB_OUTPUT"
             else
