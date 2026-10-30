@@ -449,6 +449,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | PRD 10.6절 블로킹 조회 | `FIND_CANDIDATES_BLOCKED` 예시에 `USING INDEX p:Part(blocking_key)`를 넣는다(PRD와 다르게 한 것 7행). 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
 | PRD 11절 타임아웃 | '재시도 정책' 항목에 'LLM 요청 하나의 타임아웃은 `settings.llm.request_timeout`(D18)이고, SDK 내부 재시도는 끈다(D17)'를 더한다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
 | PRD temperature | 부록 A 머리말('생성 설정은 settings.llm(temperature 0, …)')과 Step 0 settings 예시의 `temperature: 0`을 `null`(보내지 않음, D19)로 고친다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
+| Step 9 단계별 지연 | LangSmith LLM 실행의 `metadata.prompt`로 class_mapping·extract는 나뉜다(10/30 확인, 131건 중 129건에 있음, 빠진 2건은 `registry ping --llm`). 재추출은 `extract` 프롬프트에 구간을 끼워 넣어 `prompt=extract`로 남으므로 metadata만으로는 첫 추출과 재추출을 나눌 수 없다. trace 안 extract 순서로 나누거나, metadata에 `retry_count`를 더한다(코드 변경, 미반영) | 9 |
 | LLM 요청 타임아웃 | D18로 `settings.llm.request_timeout: 120`(임시값)을 넣었다. Step 9 뒤 p99로 다시 정한다 | 끝 |
 | 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
