@@ -1,0 +1,13 @@
+{
+  "action_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC-r2",
+  "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+  "kind": "approve",
+  "status": "done",
+  "result": {
+    "review_status": "registered",
+    "review_round": 2,
+    "part_no": "B-10234",
+    "returned_issues": []
+  },
+  "error": null
+}

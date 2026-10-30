@@ -14,6 +14,8 @@ from registry.graph import build_graph
 from registry.stores.neo4j_client import Neo4jClient
 
 app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")
+contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(contracts/)")
+app.add_typer(contracts_app, name="contracts")
 
 
 @app.callback()
@@ -44,3 +46,12 @@ def ping() -> None:
 
     typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     raise typer.Exit(0 if ok else 1)
+
+
+@contracts_app.command("export")
+def contracts_export() -> None:
+    """contracts.py에서 JSON Schema와 예시를 만든다. 다음은 pnpm --dir web gen:types."""
+    from registry.contract_export import CONTRACTS_DIR, export
+
+    for path in export():
+        typer.echo(path.relative_to(CONTRACTS_DIR.parent).as_posix())

@@ -1,0 +1,277 @@
+// S-03 검토. 판단(승인 가능 여부·허용 조치·이슈 등급)은 서버 값(allowed_actions, approve_blockers, pending_edits, issues)만 본다.
+// 재개(반영·승인·반려·클래스 지정)는 202 ActionView를 받고 A-16을 기다려 결과로만 판정한다.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  applyDraft, approveDraft, getDraft, rejectDraft, saveDraftEdits, setDraftClass, waitForAction
+} from '../api/client';
+import type { ActionView, DraftView, IssueView } from '../contract.gen';
+import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
+import ClassPanel from './review/ClassPanel';
+import DuplicatePanel from './review/DuplicatePanel';
+import { ApproveModal, RejectModal } from './review/modals';
+import PropertyTable from './review/PropertyTable';
+import SourcePanel from './review/SourcePanel';
+import {
+  REVIEWER, canEdit, defaultChoice, extracted, hasConfirmed, hasConflicts, type Choice, type FieldState, type RejectReason
+} from './review/types';
+
+type Busy = null | 'save' | 'apply' | 'approve' | 'reject' | 'class';
+const BUSY_TEXT: Record<Exclude<Busy, null>, string> = {
+  save: '저장하는 중…', apply: '서버에 반영하고 다시 검증하는 중…', approve: '승인을 처리하는 중…', reject: '반려하는 중…', class: '클래스를 바꾸고 다시 추출하는 중…'
+};
+const issueText = (i: IssueView) => `${i.prop_key ? `${i.prop_key}: ` : ''}${i.message}`;
+
+export default function ReviewPage() {
+  const { reviewId = '' } = useParams();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [draft, setDraft] = useState<DraftView | null>(null);
+  const [local, setLocal] = useState<Record<string, string>>({});
+  const [choice, setChoice] = useState<Choice>({ kind: 'new' });
+  const [acceptConflicts, setAcceptConflicts] = useState(false);
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState<ShownError | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const [modal, setModal] = useState<null | 'approve' | 'reject'>(null);
+  const [showClass, setShowClass] = useState(false);
+  const inFlight = useRef(false); // 이중 클릭 방지: 상태 갱신보다 먼저 막는다
+
+  const load = useCallback(async () => {
+    try {
+      const d = await getDraft(reviewId); // A-04
+      setDraft(d);
+      setLocal({});
+      setChoice(defaultChoice(d));
+      setAcceptConflicts(false);
+      setError(null);
+    } catch (e) {
+      setError(asError(e));
+    }
+  }, [reviewId]);
+  useEffect(() => { void load(); }, [load]);
+
+  if (error && !draft) return <div className="flex flex-col gap-space-lg"><ErrorBanner error={error} /><Link to="/review" className={btnClass()}>검토 대기 목록</Link></div>;
+  if (!draft) return <p className="text-on-surface-variant">불러오는 중…</p>;
+  if (draft.document.status !== 'in_review' && !busy) {
+    return (
+      <div className="p-space-lg rounded-lg bg-status-ok-soft text-status-ok flex items-center justify-between gap-space-md">
+        <span className="font-body-md-bold">이 검토 건은 지금 검토 대기 상태가 아닙니다({draft.document.status}).</span>
+        <Link to="/documents" className={btnClass()}>처리 현황 보기</Link>
+      </div>
+    );
+  }
+
+  const d = draft;
+  const pendingKeys = Object.keys(d.pending_edits);
+  const baseline = (key: string) => {
+    if (key in d.pending_edits) return String(d.pending_edits[key] ?? '');
+    const p = d.properties.find((x) => x.prop_key === key);
+    return p ? editableValue(p) : '';
+  };
+  const values = Object.fromEntries(d.properties.map((p) => [p.prop_key, local[p.prop_key] ?? baseline(p.prop_key)]));
+  const typingKeys = Object.keys(local).filter((k) => local[k] !== baseline(k));
+  const fieldState = (key: string): FieldState => {
+    if (typingKeys.includes(key)) return 'typing';
+    if (key in d.pending_edits) return 'saved';
+    return d.properties.find((p) => p.prop_key === key)?.source === 'override' ? 'applied' : 'none';
+  };
+
+  const chosenDup = choice.kind === 'link' ? d.duplicates.find((x) => x.part_no === choice.partNo) : undefined;
+  const approveReasons = [
+    !d.allowed_actions.includes('approve') && '아직 속성을 추출하지 않았습니다(클래스를 먼저 정하세요)',
+    d.approve_blockers.length > 0 && `해결하지 않은 오류 ${d.approve_blockers.length}건`,
+    pendingKeys.length > 0 && `서버에 반영하지 않은 저장분 ${pendingKeys.length}건`,
+    typingKeys.length > 0 && `저장하지 않은 입력 ${typingKeys.length}건`,
+    choice.kind === 'new' && hasConfirmed(d) && '확정 중복 후보가 있어 신규 등록할 수 없습니다',
+    chosenDup && hasConflicts(chosenDup) && !acceptConflicts && '연결 대상과의 핵심 속성 차이를 확인해야 합니다'
+  ].filter((x): x is string => typeof x === 'string');
+  const canApprove = approveReasons.length === 0 && !busy;
+  const errors = d.issues.filter((i) => i.level === 'error');
+  const warnings = d.issues.filter((i) => i.level === 'warning');
+  const errorBlocks = new Set(d.properties.filter((p) => p.status === 'error' && p.block_id).map((p) => p.block_id as string));
+
+  function onResult(view: ActionView) {
+    if (view.status === 'failed' || !view.result) {
+      setError({ message: view.error ?? '작업이 실패했습니다' });
+      return void load();
+    }
+    const r = view.result;
+    if (r.review_status === 'registered') {
+      toast(`${r.part_no}에 등록했습니다`);
+      navigate(`/parts/${r.part_no}`);
+    } else if (r.review_status === 'rejected') {
+      toast(`${d.review_no}를 반려했습니다`);
+      navigate('/documents');
+    } else {
+      if (r.returned_issues.length) toast(`검토로 되돌아왔습니다: ${r.returned_issues.map(issueText).join(' / ')}`, 'warn');
+      void load();
+    }
+  }
+
+  async function run(kind: Exclude<Busy, null>, start: () => Promise<ActionView>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(kind);
+    setError(null);
+    try {
+      const accepted = await start(); // 202(새 작업) 또는 200(같은 작업)
+      setModal(null);
+      onResult(await waitForAction(accepted.action_id)); // A-16
+    } catch (e) {
+      setModal(null);
+      setError(asError(e));
+      void load();
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  }
+
+  async function save() {
+    if (inFlight.current || !typingKeys.length) return;
+    inFlight.current = true;
+    setBusy('save');
+    try {
+      const edits = Object.fromEntries(typingKeys.map((k) => [k, local[k] ?? '']));
+      const next = await saveDraftEdits(reviewId, { edits, reviewer: REVIEWER, review_round: d.review_round }); // A-05
+      setDraft(next);
+      setLocal({});
+      setError(null);
+    } catch (e) {
+      setError(asError(e));
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  }
+
+  const round = { reviewer: REVIEWER, review_round: d.review_round };
+  const apply = () => run('apply', () => applyDraft(reviewId, round)); // A-12
+  const approve = (o: { confirmDocSupplierPartNo: boolean; comment: string }) => run('approve', () => approveDraft(reviewId, { // A-06
+    ...round,
+    link_to: choice.kind === 'link' ? choice.partNo : null,
+    accept_conflicts: acceptConflicts,
+    confirm_doc_supplier_part_no: o.confirmDocSupplierPartNo,
+    comment: o.comment
+  }));
+  const reject = (reason: RejectReason, comment: string) => run('reject', () => rejectDraft(reviewId, { ...round, reject_reason: reason, comment })); // A-07
+  const setClass = (code: string) => run('class', () => setDraftClass(reviewId, { ...round, class_code: code })); // A-13
+
+  const isExtracted = extracted(d);
+  const editable = canEdit(d) && !busy;
+
+  return (
+    <div className="flex flex-col w-full gap-space-lg pb-16">
+      <header className="flex flex-wrap items-center justify-between gap-space-md p-space-md rounded-lg bg-surface-container-lowest shadow-sm">
+        <div className="flex items-center gap-space-md min-w-0">
+          <span className="inline-flex items-center px-space-sm py-0.5 rounded bg-primary text-on-primary font-label-md text-label-md font-semibold tracking-wider whitespace-nowrap">S-03 검토</span>
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-space-xs text-on-surface font-body-md-bold text-body-md-bold min-w-0">
+              <span className="font-tabular-data text-primary">{d.review_no}</span>
+              <span className="text-outline">·</span>
+              <span className="truncate">{d.document.filename}</span>
+              <span className="px-1.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {d.review_round}</span>
+            </div>
+            <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm flex-wrap">
+              <Icon name="account_tree" size={14} />
+              {d.class.path_labels.length ? d.class.path_labels.map((p, i, arr) => (
+                <span key={p} className={i === arr.length - 1 ? 'text-on-surface font-medium' : ''}>{p}{i < arr.length - 1 && <span className="ml-space-xs">›</span>}</span>
+              )) : <span>분류 없음</span>}
+              <span className="text-outline">· 규칙 {d.ontology_version} · {d.document.supplier ?? '사내 문서'}</span>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-space-sm ml-auto flex-wrap">
+          <div className="hidden sm:flex items-center gap-1.5 px-space-sm py-1 rounded bg-slate-sunk text-on-surface-variant font-label-sm text-label-sm">
+            <span className={`w-2 h-2 rounded-full ${busy ? 'bg-status-proc animate-pulse' : pendingKeys.length || typingKeys.length ? 'bg-status-review' : 'bg-status-ok'}`} />
+            <span>{busy ? BUSY_TEXT[busy] : typingKeys.length ? `저장 전 입력 ${typingKeys.length}건` : pendingKeys.length ? `반영 전 저장분 ${pendingKeys.length}건` : '모든 수정이 반영됨'}</span>
+          </div>
+          {isExtracted && d.allowed_actions.includes('set_class') && (
+            <Button variant="soft" icon="category" disabled={!!busy} onClick={() => setShowClass((s) => !s)}>클래스 변경</Button>
+          )}
+          {d.allowed_actions.includes('reject') && <Button variant="danger" icon="cancel" disabled={!!busy} onClick={() => setModal('reject')}>반려</Button>}
+          {d.allowed_actions.includes('approve') && (
+            <Button variant="primary" icon="task_alt" disabled={!canApprove} onClick={() => setModal('approve')}
+              title={approveReasons.join(' / ')}>승인</Button>
+          )}
+        </div>
+      </header>
+
+      <ErrorBanner error={error} />
+
+      {d.pending_edits_stale && (
+        <div role="status" className="p-space-md rounded-lg bg-status-review-soft text-on-surface font-body-sm text-body-sm flex items-center gap-space-sm">
+          <Icon name="history" className="text-status-review" />저장분 중 일부는 이전 라운드에서 저장한 것입니다. 지금 화면의 값과 비교한 뒤 반영하세요.
+        </div>
+      )}
+
+      {errors.length + warnings.length > 0 || approveReasons.length > 0 ? (
+        <section aria-label="승인 전 확인" className="p-space-md rounded-lg bg-status-review-soft text-on-surface shadow-sm flex flex-col gap-space-xs">
+          <span className="font-body-md-bold text-body-md-bold text-status-review flex items-center gap-space-xs">
+            <Icon name="warning" size={18} />오류 {errors.length}건 · 경고 {warnings.length}건
+          </span>
+          <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
+            {errors.map((i) => (
+              <li key={`${i.stage}-${i.code}-${i.prop_key}`} className="flex items-start gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-status-err mt-1.5 shrink-0" />
+                <span><strong className="text-status-err">{i.code}</strong>{i.prop_key && ` · ${i.prop_key}`}: {i.message}
+                  {(i.stage === 'reserve' || i.stage === 'register') && <span className="text-outline"> (직전 승인에서 되돌아옴 · 원인을 고쳐 다시 승인)</span>}</span>
+              </li>
+            ))}
+            {warnings.map((i) => (
+              <li key={`${i.stage}-${i.code}-${i.prop_key}`} className="flex items-start gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-status-review mt-1.5 shrink-0" />
+                <span><strong className="text-status-review">{i.code}</strong>{i.prop_key && ` · ${i.prop_key}`}: {i.message}</span>
+              </li>
+            ))}
+          </ul>
+          {approveReasons.length > 0 && d.allowed_actions.includes('approve') && (
+            <span className="font-label-sm text-label-sm text-on-surface-variant">승인할 수 없는 이유: {approveReasons.join(' / ')}</span>
+          )}
+        </section>
+      ) : (
+        <section className="p-space-md rounded-lg bg-status-ok-soft text-status-ok shadow-sm flex items-center gap-space-sm">
+          <Icon name="check_circle" size={20} /><span className="font-body-md-bold text-body-md-bold">모든 검증을 통과했습니다. 승인할 수 있습니다.</span>
+        </section>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+        <SourcePanel blocks={d.blocks} hover={hover} errorBlocks={errorBlocks} onHover={setHover} />
+
+        <div className="lg:col-span-7 flex flex-col gap-space-lg min-w-0">
+          {(!isExtracted || showClass) && d.allowed_actions.includes('set_class') && (
+            <ClassPanel info={d.class} prominent={!isExtracted} disabled={!!busy} onSetClass={(code) => void setClass(code)} />
+          )}
+
+          {isExtracted && (
+            <>
+              <PropertyTable properties={d.properties} values={values} fieldState={fieldState} editable={editable}
+                onChange={(k, v) => setLocal((prev) => ({ ...prev, [k]: v }))} onHover={setHover} />
+              {canEdit(d) && (
+                <div className="flex items-center justify-end gap-space-sm flex-wrap">
+                  <span className="font-label-sm text-label-sm text-on-surface-variant mr-auto">
+                    고친 값은 '저장'으로 서버에 보관하고, '서버에 반영'을 누르면 한꺼번에 다시 검증합니다.
+                  </span>
+                  <Button icon="save" disabled={!typingKeys.length || !!busy} onClick={() => void save()}>저장 ({typingKeys.length})</Button>
+                  <Button variant="primary" icon="published_with_changes" disabled={!pendingKeys.length || typingKeys.length > 0 || !!busy}
+                    onClick={() => void apply()} title={typingKeys.length ? '저장하지 않은 입력이 있습니다' : ''}>서버에 반영 ({pendingKeys.length})</Button>
+                </div>
+              )}
+              <DuplicatePanel draft={d} choice={choice} acceptConflicts={acceptConflicts} disabled={!!busy}
+                onChoice={(c) => { setChoice(c); setAcceptConflicts(false); }} onAcceptConflicts={setAcceptConflicts} onReject={() => setModal('reject')} />
+            </>
+          )}
+        </div>
+      </div>
+
+      {modal === 'approve' && (
+        <ApproveModal draft={d} choice={choice} busy={busy === 'approve'} onClose={() => setModal(null)} onSubmit={(o) => void approve(o)} />
+      )}
+      {modal === 'reject' && (
+        <RejectModal defaultReason={!d.class.code ? 'NOT_PART' : hasConfirmed(d) ? 'KEY_PROPERTY_GAP' : 'LOW_QUALITY'} busy={busy === 'reject'}
+          onClose={() => setModal(null)} onSubmit={(r, c) => void reject(r, c)} />
+      )}
+    </div>
+  );
+}

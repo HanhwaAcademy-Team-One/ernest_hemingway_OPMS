@@ -1,0 +1,38 @@
+{
+  "code": "MechanicalPart",
+  "label": "기계 부품",
+  "leaf": false,
+  "part_count": 3,
+  "children": [
+    {
+      "code": "Fastener",
+      "label": "체결 부품",
+      "leaf": false,
+      "part_count": 3,
+      "children": [
+        {
+          "code": "Bolt",
+          "label": "볼트",
+          "leaf": false,
+          "part_count": 3,
+          "children": [
+            {
+              "code": "HexBolt",
+              "label": "육각볼트",
+              "leaf": true,
+              "part_count": 2,
+              "children": []
+            },
+            {
+              "code": "HexFlangeBolt",
+              "label": "육각플랜지볼트",
+              "leaf": true,
+              "part_count": 1,
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

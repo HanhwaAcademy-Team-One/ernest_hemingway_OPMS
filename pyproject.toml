@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "defusedxml==0.7.1",
+    "fastapi==0.162.0",
     "langchain==1.4.7",
     "langchain-core==1.7.3",
     "langchain-openai==1.7.3",
@@ -17,10 +18,12 @@ dependencies = [
     "pandas==3.1.0",
     "pydantic==2.14.2",
     "python-dotenv==1.2.4",
+    "python-multipart==0.0.32",
     "python-ulid==4.1.0",
     "pyyaml==6.0.3",
     "sqlalchemy==2.1.6",
     "typer==0.27.3",
+    "uvicorn[standard]==0.54.0",
 ]
 
 [project.scripts]
@@ -35,6 +38,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx==0.28.1",
     "langgraph-cli[inmem]==0.4.40",
     "pytest==9.2.0",
     "testcontainers[neo4j]==4.15.0",

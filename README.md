@@ -27,5 +27,8 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 전체 테스트(testcontainers, Docker 필요) | `uv run pytest -q` |
 | Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run) | `uv run langgraph dev` |
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
+| 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
+| API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
+| 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
 
-진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0까지 완료.
+진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w까지 완료.

@@ -1,0 +1,411 @@
+"""contracts/examples/*.json의 원본. 9절 payload·resume 예시와 9.2절 응답 예시.
+
+웹의 가짜 API(web/src/api/fixtures.ts)도 이 예시를 데이터로 쓴다(Step 3에서 data/gold 기반으로 바뀐다).
+값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(B-10234, B-10235, F-2001)를 따른다.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from registry.contracts import ContractModel, DocumentView, DraftView, ReviewDecisionIn, ReviewPayload
+
+ONTOLOGY_VERSION = "0.3.0"
+BOLT_PATH = ["MechanicalPart", "Fastener", "Bolt"]
+BOLT_PATH_LABELS = ["기계 부품", "체결 부품", "볼트"]
+CLASS_LABELS = {"HexBolt": "육각볼트", "HexFlangeBolt": "육각플랜지볼트"}
+MATERIALS = [{"code": "SUS304", "label": "SUS304"}, {"code": "SUS316", "label": "SUS316"}, {"code": "SCM435", "label": "SCM435"}]
+SURFACES = [
+    {"code": "ZincPlated", "label": "아연도금"},
+    {"code": "ZincChromate", "label": "아연도금+크로메이트"},
+    {"code": "Plain", "label": "무처리"},
+]
+
+# (prop_key, label, required, datatype, canonical_unit, allowed)
+HEX_BOLT_SPECS: list[tuple[str, str, bool, str, str | None, list[dict[str, str]]]] = [
+    ("threadSize", "나사 규격", True, "string", None, []),
+    ("length", "길이", True, "decimal", "mm", []),
+    ("material", "재질", True, "concept", None, MATERIALS),
+    ("surfaceTreatment", "표면처리", True, "concept", None, SURFACES),
+    ("pitch", "피치", False, "decimal", "mm", []),
+    ("strengthGrade", "강도 등급", True, "string", None, []),
+    ("widthAcrossFlats", "이면폭", False, "decimal", "mm", []),
+]
+HEX_FLANGE_BOLT_SPECS = HEX_BOLT_SPECS[:6] + [("flangeDiameter", "플랜지 지름", True, "decimal", "mm", [])]
+
+SPEC03 = {"review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC", "review_no": "rv-0003", "doc_id": "01JBX3K7PZ8D2F4H6J8K0M2N4Q", "doc_no": "doc-0003"}
+SPEC03B = {"review_id": "01JBX9R2D4F6H8K0M2P4S6V8XA", "review_no": "rv-0009", "doc_id": "01JBX9R2C3E5G7J9N1Q3T5W7YB", "doc_no": "doc-0009"}
+SPEC05 = {"review_id": "01JBX5M3N5P7R9T1V3X5Z7B9DC", "review_no": "rv-0005", "doc_id": "01JBX5M3K4M6P8S0V2Y4A6C8EF", "doc_no": "doc-0005"}
+SPEC06 = {"review_id": "01JBX6P8R0T2W4Y6A8C0E2G4JD", "review_no": "rv-0006", "doc_id": "01JBX6P8N9Q1S3V5X7Z9B1D3FG", "doc_no": "doc-0006"}
+SPEC07 = {"review_id": "01JBX7S1V3X5Z7B9D1F3H5K7ME", "review_no": "rv-0007", "doc_id": "01JBX7S0T2W4Y6A8C0E2G4J6NH", "doc_no": "doc-0007"}
+
+KEY_PROPS = ["threadSize", "length", "material", "surfaceTreatment"]
+
+
+def _block(block_id: str, text: str, kind: str = "text", sheet: str | None = None) -> dict[str, Any]:
+    cell = block_id.split("!", 1)[1] if sheet else None
+    return {"block_id": block_id, "kind": kind, "text": text, "page": None, "sheet": sheet, "cell": cell}
+
+
+def _class(code: str | None, confidence: float, *, direct: bool = True, reason: str = "") -> dict[str, Any]:
+    others = [c for c in CLASS_LABELS if c != code]
+    return {
+        "code": code,
+        "label": CLASS_LABELS.get(code) if code else None,
+        "confidence": confidence,
+        "signals": {"direct_term": direct, "distinguishing_ok": code is not None, "competing": [], "sibling_evidence": []},
+        "reason": reason,
+        "path": [*BOLT_PATH, code] if code else [],
+        "path_labels": [*BOLT_PATH_LABELS, CLASS_LABELS[code]] if code else [],
+        "candidates": [{"code": c, "label": CLASS_LABELS[c], "rank_score": 0.0} for c in others],
+    }
+
+
+def _props(specs: list[tuple[str, str, bool, str, str | None, list[dict[str, str]]]], values: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """values에 없는 속성은 not_found로 채운다."""
+    out = []
+    for key, label, required, datatype, unit, allowed in specs:
+        v = values.get(key)
+        base = {
+            "prop_key": key, "label": label, "required": required, "datatype": datatype,
+            "canonical_unit": unit, "allowed": allowed,
+        }
+        if v is None:
+            out.append({
+                **base, "value": None, "unit": None, "raw_value": None, "candidates": None, "raw_text": None,
+                "block_id": None, "presence": "not_found", "methods": ["llm", "code"], "confidence": 0.0,
+                "source": "extracted", "status": "error" if required else "ok",
+            })
+            continue
+        human = v.get("source") == "override"
+        out.append({
+            **base, "value": v.get("value"), "unit": unit if v.get("value") is not None and datatype == "decimal" else None,
+            "raw_value": v.get("raw_value"), "candidates": v.get("candidates"), "raw_text": v.get("raw_text"),
+            "block_id": v.get("block_id"), "presence": v.get("presence", "stated"),
+            "methods": ["human", "code"] if human else ["llm", "code"], "confidence": 1.0 if human else v.get("confidence", 0.9),
+            "source": "override" if human else "extracted", "status": v.get("status", "ok"),
+        })
+    return out
+
+
+def _dup(part_no: str, label: str, class_code: str, score: float, verdict: str, *, doc: dict[str, Any], part: dict[str, Any],
+         capped: bool = False, via: str = "key_props", source: str | None = None,
+         candidates: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """candidates: 모호한 문서 값의 후보 코드. 후보 중 하나가 기존 값과 같으면 일치(7절 유사도 3)."""
+    candidates = candidates or {}
+
+    def match(k: str) -> bool | None:
+        if k in candidates:
+            return part[k] in candidates[k]
+        return None if doc.get(k) is None else doc[k] == part[k]
+
+    matched = {k: match(k) for k in KEY_PROPS}
+    return {
+        "part_no": part_no, "label": label, "class_code": class_code, "score": score, "verdict": verdict,
+        "capped": capped, "via": via, "supplier_part_source": source,
+        "key_values": {k: {"doc": doc.get(k), "part": part[k]} for k in KEY_PROPS},
+        "matched": matched,
+        "conflicts": {k: {"doc": doc[k], "part": part[k]} for k in KEY_PROPS if matched[k] is False},
+    }
+
+
+B10234 = {"threadSize": "M8", "length": 30, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
+F2001 = {"threadSize": "M8", "length": 25, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
+B10234_LABEL = "육각볼트 M8 30mm SUS304 아연도금"
+F2001_LABEL = "육각플랜지볼트 M8 25mm SUS304 아연도금"
+FULL_ACTIONS = ["approve", "edit", "set_class", "reject"]
+CLASS_ONLY_ACTIONS = ["set_class", "reject"]
+
+STS = {"material": ["SUS304", "SUS316"]}
+SPEC03_LINE = "BOLT, HEX M8-30 STS Zn"
+SPEC03_BLOCKS = [_block("b1", "설계팀 BOM 발췌"), _block("b2", SPEC03_LINE)]
+
+
+def _spec03_values(**overrides: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    line = {"raw_text": SPEC03_LINE, "block_id": "b2"}
+    values = {
+        "threadSize": {"value": "M8", "raw_value": "M8", "confidence": 0.75, **line},
+        "length": {"value": 30.0, "raw_value": "30", "confidence": 0.75, **line},
+        "material": {"value": None, "raw_value": "STS", "candidates": ["SUS304", "SUS316"], "confidence": 0.5, "status": "error", **line},
+        "surfaceTreatment": {"value": "ZincPlated", "raw_value": "Zn", "confidence": 0.9, **line},
+    }
+    return {**values, **overrides}
+
+
+def spec03_round1() -> dict[str, Any]:
+    return {
+        **SPEC03, "ontology_version": ONTOLOGY_VERSION, "review_round": 1,
+        "class": _class("HexBolt", 0.9, reason="'BOLT, HEX' 표기와 M8-30 규격이 육각볼트를 가리킨다."),
+        "blocks": SPEC03_BLOCKS,
+        "properties": _props(HEX_BOLT_SPECS, _spec03_values()),
+        "issues": [
+            {"stage": "normalize", "level": "warning", "prop_key": "material", "code": "ambiguous",
+             "message": "STS는 SUS304·SUS316 중 하나", "data": {"candidates": ["SUS304", "SUS316"]}},
+            {"stage": "validate", "level": "error", "prop_key": "material", "code": "unresolved_concept",
+             "message": "재질을 개념 코드로 정하지 못했다(원문 STS)", "data": None},
+            {"stage": "validate", "level": "error", "prop_key": "strengthGrade", "code": "missing_required",
+             "message": "필수 속성 강도 등급의 값이 없다", "data": None},
+        ],
+        "duplicates": [
+            _dup("B-10234", B10234_LABEL, "HexBolt", 1.0, "suspected", capped=True,
+                 doc={**B10234, "material": "STS"}, part=B10234, candidates=STS),
+            _dup("F-2001", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", capped=True,
+                 doc={**B10234, "material": "STS"}, part=F2001, candidates=STS),
+        ],
+        "allowed_actions": FULL_ACTIONS,
+        "approve_blockers": ["unresolved_concept:material", "missing_required:strengthGrade"],
+    }
+
+
+def spec03_round2() -> dict[str, Any]:
+    """edit(material SUS304, strengthGrade A2-70) 뒤. 오류 0건, B-10234 confirmed."""
+    human = {"source": "override", "raw_text": SPEC03_LINE, "block_id": "b2"}
+    values = _spec03_values(
+        material={"value": "SUS304", "raw_value": "SUS304", **human},
+        strengthGrade={"value": "A2-70", "raw_value": "A2-70", **human},
+    )
+    return {
+        **spec03_round1(), "review_round": 2,
+        "properties": _props(HEX_BOLT_SPECS, values),
+        "issues": [
+            {"stage": "dedupe", "level": "warning", "prop_key": None, "code": "duplicate_confirmed",
+             "message": "B-10234와 같은 부품으로 판정됐다. 승인하려면 B-10234에 연결해야 한다", "data": {"part_no": "B-10234"}},
+        ],
+        "duplicates": [
+            _dup("B-10234", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234),
+            _dup("F-2001", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", doc=B10234, part=F2001),
+        ],
+        "approve_blockers": [],
+    }
+
+
+def spec03_stale() -> dict[str, Any]:
+    """같은 부품 문서 B를 신규로 승인했는데 그 사이 A가 P-000001로 먼저 등록됨(register → stale → dedupe → review)."""
+    p1 = {"threadSize": "M8", "length": 30, "material": "SUS316", "surfaceTreatment": "ZincPlated"}
+    human = {"source": "override", "raw_text": SPEC03_LINE, "block_id": "b2"}
+    values = _spec03_values(
+        material={"value": "SUS316", "raw_value": "SUS316", **human},
+        strengthGrade={"value": "A4-80", "raw_value": "A4-80", **human},
+    )
+    return {
+        **spec03_round1(), **SPEC03B, "review_round": 3,
+        "properties": _props(HEX_BOLT_SPECS, values),
+        "issues": [
+            {"stage": "dedupe", "level": "warning", "prop_key": None, "code": "duplicate_confirmed",
+             "message": "P-000001과 같은 부품으로 판정됐다. 승인하려면 P-000001에 연결해야 한다", "data": {"part_no": "P-000001"}},
+            {"stage": "register", "level": "error", "prop_key": None, "code": "duplicate_appeared",
+             "message": "검토 중 같은 부품이 P-000001로 먼저 등록돼 신규 등록을 되돌렸다", "data": {"part_no": "P-000001"}},
+        ],
+        "duplicates": [
+            _dup("P-000001", "육각볼트 M8 30mm SUS316 아연도금", "HexBolt", 1.0, "confirmed", doc=p1, part=p1),
+            _dup("B-10234", B10234_LABEL, "HexBolt", 0.75, "suspected", doc=p1, part=B10234),
+        ],
+        # reserve·register 단계 이슈는 재개 때 비워지므로 승인을 막지 않는다(6절 무효화 표)
+        "approve_blockers": [],
+    }
+
+
+SPEC05_BLOCKS = [
+    _block("Sheet1!A1", "품명: HEX BOLT", "kv", "Sheet1"),
+    _block("Sheet1!A2", "Supplier P/N: HB-0830", "kv", "Sheet1"),
+    _block("Sheet1!A3", "규격: M8 x 30", "kv", "Sheet1"),
+    _block("Sheet1!A4", "재질: SUS304", "kv", "Sheet1"),
+    _block("Sheet1!A5", "표면처리: Zn", "kv", "Sheet1"),
+    _block("Sheet1!A6", "강도: A2-70", "kv", "Sheet1"),
+]
+
+
+def spec05_doc_supplier_part() -> dict[str, Any]:
+    def at(row: int, value: Any, raw: str) -> dict[str, Any]:
+        b = SPEC05_BLOCKS[row]
+        return {"value": value, "raw_value": raw, "raw_text": b["text"], "block_id": b["block_id"], "confidence": 0.95}
+
+    return {
+        **SPEC05, "ontology_version": ONTOLOGY_VERSION, "review_round": 1,
+        "class": _class("HexBolt", 0.9, reason="'HEX BOLT' 품명이 육각볼트를 가리킨다."),
+        "blocks": SPEC05_BLOCKS,
+        "properties": _props(HEX_BOLT_SPECS, {
+            "threadSize": at(2, "M8", "M8"), "length": at(2, 30.0, "30"), "material": at(3, "SUS304", "SUS304"),
+            "surfaceTreatment": at(4, "ZincPlated", "Zn"), "strengthGrade": at(5, "A2-70", "A2-70"),
+        }),
+        "issues": [
+            {"stage": "dedupe", "level": "warning", "prop_key": None, "code": "duplicate_confirmed",
+             "message": "문서의 협력사 품번 HB-0830이 B-10234에 연결돼 있다. 승인하려면 B-10234에 연결해야 한다",
+             "data": {"part_no": "B-10234"}},
+        ],
+        "duplicates": [
+            _dup("B-10234", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234,
+                 via="supplier_part_no", source="document"),
+        ],
+        "allowed_actions": FULL_ACTIONS,
+        "approve_blockers": [],
+    }
+
+
+SPEC06_LINE = "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70"
+SPEC06_BLOCKS = [_block("b1", "협력사 A 견적 사양"), _block("b2", SPEC06_LINE)]
+
+
+def spec06_low_confidence() -> dict[str, Any]:
+    return {
+        **SPEC06, "ontology_version": ONTOLOGY_VERSION, "review_round": 1,
+        "class": _class("HexBolt", 0.6, direct=False, reason="품명이 '볼트'뿐이라 육각 머리 여부를 원문에서 확인할 수 없다."),
+        "blocks": SPEC06_BLOCKS,
+        "properties": [],
+        "issues": [
+            {"stage": "map_class", "level": "warning", "prop_key": None, "code": "low_confidence",
+             "message": "매핑 점수 0.6이 임계값 0.70보다 낮다", "data": {"score": 0.6, "threshold": 0.7}},
+        ],
+        "duplicates": [],
+        "allowed_actions": CLASS_ONLY_ACTIONS,
+        "approve_blockers": [],
+    }
+
+
+def spec06_after_set_class() -> dict[str, Any]:
+    line = {"raw_text": SPEC06_LINE, "block_id": "b2", "confidence": 0.75}
+    return {
+        **spec06_low_confidence(), "review_round": 2,
+        "properties": _props(HEX_BOLT_SPECS, {
+            "threadSize": {"value": "M8", "raw_value": "M8", **line},
+            "length": {"value": 20.0, "raw_value": "20", **line},
+            "material": {"value": "SUS304", "raw_value": "SUS304", **line},
+            "surfaceTreatment": {"value": "Plain", "raw_value": "생지", "presence": "stated_none", **line},
+            "strengthGrade": {"value": "A2-70", "raw_value": "A2-70", **line},
+        }),
+        "issues": [],
+        "allowed_actions": FULL_ACTIONS,
+    }
+
+
+def spec07_no_class() -> dict[str, Any]:
+    return {
+        **SPEC07, "ontology_version": ONTOLOGY_VERSION, "review_round": 1,
+        "class": _class(None, 0.0, direct=False, reason="부품 사양이 아니라 납기 일정과 견적 요청 안내문이다."),
+        "blocks": [
+            _block("b1", "협력사 B 납기 일정 안내"),
+            _block("b2", "11월 발주분은 2주 뒤 출하 예정입니다. 견적 요청은 영업 담당에게 보내 주세요."),
+        ],
+        "properties": [],
+        "issues": [
+            {"stage": "map_class", "level": "warning", "prop_key": None, "code": "low_confidence",
+             "message": "맞는 클래스가 없다(매핑 점수 0)", "data": {"score": 0.0, "threshold": 0.7}},
+        ],
+        "duplicates": [],
+        "allowed_actions": CLASS_ONLY_ACTIONS,
+        "approve_blockers": [],
+    }
+
+
+RESUME_EXAMPLES: dict[str, dict[str, Any]] = {
+    "edit": {"action": "edit", "reviewer": "kim", "review_round": 1, "edits": {"material": "SUS304", "strengthGrade": "A2-70"}},
+    "approve_link": {"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "B-10234"},
+    "approve_link_conflicts": {"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "F-2001",
+                               "accept_conflicts": True, "comment": "길이 표기 오류 확인"},
+    "approve_confirm_doc_supplier_part": {"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "B-10234",
+                                          "confirm_doc_supplier_part_no": True},
+    "set_class": {"action": "set_class", "reviewer": "kim", "review_round": 1, "class_code": "HexFlangeBolt"},
+    "set_class_same": {"action": "set_class", "reviewer": "kim", "review_round": 1, "class_code": "HexBolt",
+                       "comment": "저신뢰 매핑이지만 클래스 맞음, 추출 진행"},
+    "reject": {"action": "reject", "reviewer": "kim", "review_round": 1, "reject_reason": "NOT_PART", "comment": "볼트 아님"},
+}
+
+STAGE_NAMES = ["upload", "parse", "map_class", "extract", "validate", "dedupe", "review", "register"]
+
+
+def spec03_document(status: str = "in_review", round_no: int = 1) -> dict[str, Any]:
+    review_at = STAGE_NAMES.index("review")
+    stages = [{"name": n, "state": "done" if i < review_at else ("running" if i == review_at else "waiting")}
+              for i, n in enumerate(STAGE_NAMES)]
+    return {
+        **SPEC03, "filename": "spec_03_bom_sts.txt", "supplier": None, "supplier_part_no": None,
+        "status": status, "current_stage": "review", "stages": stages, "review_round": round_no,
+        "part_no": None, "failed_reason": None, "last_action": None, "duplicate_of": None,
+        "uploaded_at": "2026-10-30T10:00:00+09:00", "updated_at": "2026-10-30T10:00:12+09:00",
+    }
+
+
+def approve_action_done() -> dict[str, Any]:
+    return {
+        "action_id": f"{SPEC03['review_id']}-r2", "review_id": SPEC03["review_id"], "kind": "approve", "status": "done",
+        "result": {"review_status": "registered", "review_round": 2, "part_no": "B-10234", "returned_issues": []},
+        "error": None,
+    }
+
+
+def approve_action_returned() -> dict[str, Any]:
+    return {
+        "action_id": f"{SPEC03['review_id']}-r2", "review_id": SPEC03["review_id"], "kind": "approve", "status": "done",
+        "result": {"review_status": "in_review", "review_round": 3, "part_no": None, "returned_issues": [
+            {"stage": "reserve", "level": "error", "prop_key": None, "code": "duplicate_unresolved",
+             "message": "confirmed 후보 B-10234가 있어 신규 등록할 수 없다. B-10234에 연결하거나 반려한다", "data": None},
+        ]},
+        "error": None,
+    }
+
+
+def _value(key: str, label: str, datatype: str, value: Any, unit: str | None, display: str) -> dict[str, Any]:
+    return {"prop_key": key, "label": label, "datatype": datatype, "value": value, "unit": unit, "display": display}
+
+
+def b10234_part() -> dict[str, Any]:
+    return {
+        "part_no": "B-10234", "label": B10234_LABEL, "class_code": "HexBolt", "class_label": "육각볼트",
+        "path": [*BOLT_PATH, "HexBolt"], "path_labels": [*BOLT_PATH_LABELS, "육각볼트"],
+        "values": [
+            _value("threadSize", "나사 규격", "string", "M8", None, "M8"),
+            _value("length", "길이", "decimal", 30.0, "mm", "30 mm"),
+            _value("material", "재질", "concept", "SUS304", None, "SUS304"),
+            _value("surfaceTreatment", "표면처리", "concept", "ZincPlated", None, "아연도금"),
+            _value("strengthGrade", "강도 등급", "string", "A2-70", None, "A2-70"),
+        ],
+        "supplier_parts": [{"supplier": "SupplierB", "supplier_name": "가상 협력사 B", "supplier_part_no": "HB-0830", "source": "seed"}],
+        "documents": [{"doc_id": SPEC03["doc_id"], "doc_no": SPEC03["doc_no"], "filename": "spec_03_bom_sts.txt",
+                       "review_id": SPEC03["review_id"], "review_no": SPEC03["review_no"], "linked_at": "2026-10-30T10:05:00+09:00"}],
+        "created_at": "2026-10-01T09:00:00+09:00", "created_by_review": "seed",
+    }
+
+
+def class_tree() -> dict[str, Any]:
+    def leaf(code: str, count: int) -> dict[str, Any]:
+        return {"code": code, "label": CLASS_LABELS[code], "leaf": True, "part_count": count, "children": []}
+
+    bolt = {"code": "Bolt", "label": "볼트", "leaf": False, "part_count": 3, "children": [leaf("HexBolt", 2), leaf("HexFlangeBolt", 1)]}
+    fastener = {"code": "Fastener", "label": "체결 부품", "leaf": False, "part_count": 3, "children": [bolt]}
+    return {"code": "MechanicalPart", "label": "기계 부품", "leaf": False, "part_count": 3, "children": [fastener]}
+
+
+def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
+    """파일 이름("<모델>.<이름>") → (모델, 데이터)."""
+    from registry import contracts as c
+
+    out: dict[str, tuple[type[ContractModel], dict[str, Any]]] = {
+        "ReviewPayload.spec03_round1": (ReviewPayload, spec03_round1()),
+        "ReviewPayload.spec03_round2": (ReviewPayload, spec03_round2()),
+        "ReviewPayload.spec03_stale": (ReviewPayload, spec03_stale()),
+        "ReviewPayload.spec05_doc_supplier_part": (ReviewPayload, spec05_doc_supplier_part()),
+        "ReviewPayload.spec06_low_confidence": (ReviewPayload, spec06_low_confidence()),
+        "ReviewPayload.spec06_after_set_class": (ReviewPayload, spec06_after_set_class()),
+        "ReviewPayload.spec07_no_class": (ReviewPayload, spec07_no_class()),
+        "DocumentView.spec03_in_review": (DocumentView, spec03_document()),
+        "DraftView.spec03_pending": (DraftView, {
+            **spec03_round1(), "document": spec03_document(),
+            "pending_edits": {"material": "SUS304"}, "pending_edits_stale": False,
+        }),
+        "ActionView.approve_registered": (c.ActionView, approve_action_done()),
+        "ActionView.approve_returned": (c.ActionView, approve_action_returned()),
+        "PartView.b10234": (c.PartView, b10234_part()),
+        "PartExport.b10234": (c.PartExport, {
+            "part_no": "B-10234", "class_code": "HexBolt",
+            "values": {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70"},
+            "supplier_parts": [{"supplier": "SupplierB", "supplier_part_no": "HB-0830"}], "doc_ids": [SPEC03["doc_id"]],
+        }),
+        "ClassNode.tree": (c.ClassNode, class_tree()),
+        "ApiError.stale_round": (c.ApiError, {"error": {
+            "code": "STALE_ROUND", "message": "화면이 본 라운드(1)가 현재 라운드(2)와 다릅니다. 새로 고쳐 주세요",
+            "details": {"review_round": 1, "current_round": 2},
+        }}),
+    }
+    for name, data in RESUME_EXAMPLES.items():
+        out[f"ReviewDecisionIn.{name}"] = (ReviewDecisionIn, data)
+    return out

@@ -1,61 +1,38 @@
-# 제품 등록 React 목업
+# web · 부품 등록 화면 (K-PLM)
 
-문서 업로드 → 처리 현황 → 검토 → 제품 목록·상세(S-01~S-04) 흐름을 React로 만든 목업이다.
-디자인은 kplm-frontend 시안(K-PLM 디자인 시스템, `docs/DESIGN.md`)을 Tailwind로 옮겨 적용했다.
-백엔드 없이도 돌도록 브라우저 안에 가짜 API(`src/api/mockServer.js`)를 넣었고,
-요청 경로와 응답 형식은 "제품 등록 API 초안" 문서(A-01~A-11)를 그대로 따른다.
+팀 목업(KAN-61, 화면 S-01~S-04)을 옮겨 TypeScript(strict) + pnpm으로 바꾸고, 화면과 데이터를 PRD 9절·9.2절 계약(볼트 부품 도메인)에 맞췄다.
+화면 구성과 디자인은 목업(`docs/DESIGN.md`, `tailwind.config.ts`)을 따르고, 데이터 모양과 판단 규칙은 계약을 따른다.
 
 ## 실행
 
+필요한 것: Node.js 24(`.nvmrc`), pnpm 10(`packageManager`로 고정, `npm i -g pnpm@10.34.7` 또는 corepack).
+
 ```bash
-npm install
-npm run dev        # http://localhost:5173
+pnpm install
+pnpm dev            # http://localhost:5173, 브라우저 안 가짜 API
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
-필요한 것: Node.js 18 이상.
+| 스크립트 | 하는 일 |
+| --- | --- |
+| `gen:types` | `../contracts/registry_api.schema.json` → `src/contract.gen.ts`(생성물, 직접 고치지 않음). 계약이 바뀌면 `uv run registry contracts export` 다음에 돌린다 |
+| `test` | 계약 예시·가짜 API 응답의 스키마 검사, 검토 화면 동작, 운영 번들에 가짜 API가 없는지 |
+| `build:preview` | 가짜 API를 넣은 단일 HTML `preview/react-mockup.html` |
 
-## 실제 FastAPI에 붙이기
+## 가짜 API와 실제 API
 
-1. `.env.example`을 `.env`로 복사하고 `VITE_USE_MOCK=false`로 바꾼다.
-2. FastAPI를 `localhost:8000`에서 띄운다. 개발 서버가 `/api` 요청을 그쪽으로 넘긴다(`vite.config.js`).
-3. 화면 코드는 고칠 필요가 없다. 응답 형식이 API 초안과 다르면 그 차이만 `src/api/client.js`에서 맞춘다.
+- 가짜 API(`src/api/mockServer.ts`)는 개발 서버·테스트에서만 켜진다. 운영 빌드에서는 `__MOCK_ENABLED__=false`라 동적 import까지 빠진다.
+- 예시 데이터는 계약 예시(`../contracts/examples`)를 그대로 읽는다. 파일 이름에 `spec_05`·`spec_06`·`spec_07`이 들어가면 전용 예시, 그 밖에는 spec_03 예시. `link-fail`이 들어가면 연결 승인이 한 번 되돌아오고, `fail`이 들어가면 추출 단계에서 한 번 실패한다.
+- 실제 FastAPI에 붙이려면 `VITE_USE_MOCK=false pnpm dev`. 개발 서버가 `/api`를 `127.0.0.1:8000`으로 넘긴다. Step 10에서 가짜 API를 지우고 데모 백엔드(`REGISTRY_BACKEND=gold`)로 옮긴다.
 
-## 디자인
+## 화면
 
-- 디자인 토큰: `tailwind.config.js` (kplm-frontend의 `assets/js/tailwind.config.js`를 Vite 빌드용으로 옮김. 한글 대체 폰트만 추가)
-- 사이드바·헤더 셸: `src/components/Layout.jsx` + `src/index.css` (kplm-frontend의 `shell.js`, `shell.css`)
-  - 768px 이상: 사이드바 상단 버튼 또는 Ctrl/⌘+B로 아이콘 레일로 접기, 상태는 `localStorage('kplm.sidebar')`
-  - 768px 미만: 헤더의 메뉴 버튼으로 드로어 열기
-  - 메뉴 배지(처리 중, 검토 대기, 분류별 제품 수)는 API 값으로 채운다
-- 폰트: Inter, JetBrains Mono, Material Symbols (Google Fonts, `index.html`)
+| 경로 | 화면 | API |
+| --- | --- | --- |
+| `/upload` | S-01 업로드(md·txt·xlsx, 5MB, 파일마다 협력사·협력사 품번) | A-01, A-02, A-14 |
+| `/documents` | S-02 처리 현황(8단계, 상태 7개, 실패 다시 처리) | A-11, A-02 |
+| `/review`, `/review/:reviewId` | S-03 검토 대기·검토(저장 → 서버에 반영 → 승인, 연결 / 신규 / 반려, 클래스 지정) | A-04~A-07, A-12, A-13, A-15, A-16 |
+| `/parts`, `/parts/:partNo` | S-04 부품 목록·상세(클래스 트리 필터, 협력사 품번, 연결 문서, 표준 JSON) | A-08~A-10, A-15 |
+| `/products` | 확장 기능(제품·BOM). `VITE_FEATURE_PRODUCTS=true`일 때만 | 확장 |
 
-## 구조
-
-```
-src/
-  api/
-    client.js       화면이 부르는 API 함수 (A-01~A-11). 가짜/실제 전환은 여기서만 한다
-    mockServer.js   가짜 FastAPI: 경로 라우팅, 처리 단계 시뮬레이션, 검증, 중복 판단
-    fixtures.js     예시 데이터 (HP-3000 펌프, MV-50 밸브, 등록 제품 6개)
-  components/
-    Layout.jsx      사이드바·헤더 셸, 메뉴 배지
-    ui.jsx          아이콘, 버튼, 상태 칩, 단계 막대, 모달, 토스트, 주기 조회 훅
-  index.css         Tailwind + 셸 스타일
-  pages/
-    UploadPage.jsx         S-01  A-01, A-02
-    StatusPage.jsx         S-02  A-11(2초 주기), A-02(다시 처리)
-    ReviewQueuePage.jsx    S-03  검토 대기 목록
-    ReviewPage.jsx         S-03  A-04, A-05(수정 0.5초 뒤 자동 저장), A-06, A-07
-    ProductsPage.jsx       S-04  A-08(목록, ?cat=PUMP 분류), A-09·A-10(오른쪽 상세)
-```
-
-## 가짜 API 동작
-
-- 처리 단계는 1.5초마다 하나씩 넘어간다.
-- 파일 이름에 `HP-3000`이 들어가면 펌프 결과(필수값 누락, 단위 오류, 중복 후보 포함), 그 밖에는 밸브 결과(단위 오류 1건)를 돌려준다.
-- `GB-12_감속기.pdf`는 다시 처리해도 속성 추출 단계에서 실패한다.
-- 헤더 오른쪽 "데이터 초기화"로 처음 상태로 돌아간다. 새로고침해도 초기화된다.
-
-## 미리보기 파일
-
-`npm run build:preview` 는 주소창 없이 도는 단일 HTML(`preview/react-mockup.html`)을 만든다.
+화면은 판단하지 않는다. 승인 가능 여부와 버튼은 서버의 `allowed_actions`, `approve_blockers`, `pending_edits`, `issues`만 보고, 재개 결과는 `GET /actions/{action_id}`로만 판정한다.

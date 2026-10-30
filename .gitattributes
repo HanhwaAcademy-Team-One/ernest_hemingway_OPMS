@@ -1,0 +1,5 @@
+# 생성물은 운영체제와 상관없이 LF로 둔다(생성 결과와 커밋된 파일을 바이트로 비교한다)
+contracts/** text eol=lf
+web/src/contract.gen.ts text eol=lf
+*.lock text eol=lf
+pnpm-lock.yaml text eol=lf

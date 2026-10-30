@@ -1,0 +1,1832 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RegistryApi",
+  "x-contract-version": "1",
+  "type": "object",
+  "properties": {
+    "ReviewDecisionIn": {
+      "$ref": "#/$defs/ReviewDecisionIn"
+    },
+    "DraftEditsIn": {
+      "$ref": "#/$defs/DraftEditsIn"
+    },
+    "ApplyIn": {
+      "$ref": "#/$defs/ApplyIn"
+    },
+    "ApproveIn": {
+      "$ref": "#/$defs/ApproveIn"
+    },
+    "RejectIn": {
+      "$ref": "#/$defs/RejectIn"
+    },
+    "SetClassIn": {
+      "$ref": "#/$defs/SetClassIn"
+    },
+    "ReviewPayload": {
+      "$ref": "#/$defs/ReviewPayload"
+    },
+    "DraftView": {
+      "$ref": "#/$defs/DraftView"
+    },
+    "DocumentView": {
+      "$ref": "#/$defs/DocumentView"
+    },
+    "DocumentPage": {
+      "$ref": "#/$defs/DocumentPage"
+    },
+    "ActionView": {
+      "$ref": "#/$defs/ActionView"
+    },
+    "PartSummary": {
+      "$ref": "#/$defs/PartSummary"
+    },
+    "PartPage": {
+      "$ref": "#/$defs/PartPage"
+    },
+    "PartView": {
+      "$ref": "#/$defs/PartView"
+    },
+    "PartExport": {
+      "$ref": "#/$defs/PartExport"
+    },
+    "SupplierView": {
+      "$ref": "#/$defs/SupplierView"
+    },
+    "ClassNode": {
+      "$ref": "#/$defs/ClassNode"
+    },
+    "ApiError": {
+      "$ref": "#/$defs/ApiError"
+    },
+    "Health": {
+      "$ref": "#/$defs/Health"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ActionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "review_status": {
+          "enum": [
+            "uploaded",
+            "processing",
+            "in_review",
+            "needs_review",
+            "registered",
+            "rejected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "part_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_issues": {
+          "items": {
+            "$ref": "#/$defs/IssueView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "review_status",
+        "review_round",
+        "part_no",
+        "returned_issues"
+      ],
+      "title": "ActionResult",
+      "type": "object"
+    },
+    "ActionView": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "apply",
+            "approve",
+            "reject",
+            "class"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "action_id",
+        "review_id",
+        "kind",
+        "status",
+        "result",
+        "error"
+      ],
+      "title": "ActionView",
+      "type": "object"
+    },
+    "AllowedConcept": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "label"
+      ],
+      "title": "AllowedConcept",
+      "type": "object"
+    },
+    "ApiError": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "ApiError",
+      "type": "object"
+    },
+    "ApplyIn": {
+      "additionalProperties": false,
+      "properties": {
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round"
+      ],
+      "title": "ApplyIn",
+      "type": "object"
+    },
+    "ApproveIn": {
+      "additionalProperties": false,
+      "properties": {
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "link_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "accept_conflicts": {
+          "default": false,
+          "type": "boolean"
+        },
+        "confirm_doc_supplier_part_no": {
+          "default": false,
+          "type": "boolean"
+        },
+        "comment": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round"
+      ],
+      "title": "ApproveIn",
+      "type": "object"
+    },
+    "BlockView": {
+      "additionalProperties": false,
+      "properties": {
+        "block_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "kv",
+            "table_row"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "block_id",
+        "kind",
+        "text",
+        "page",
+        "sheet",
+        "cell"
+      ],
+      "title": "BlockView",
+      "type": "object"
+    },
+    "ClassCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "rank_score": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "rank_score"
+      ],
+      "title": "ClassCandidate",
+      "type": "object"
+    },
+    "ClassInfo": {
+      "additionalProperties": false,
+      "description": "매핑 결과. 클래스가 없으면(부품이 아닌 문서 등) code·label은 null, path는 빈 목록, confidence는 0.",
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "signals": {
+          "$ref": "#/$defs/ClassSignals"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path_labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/ClassCandidate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "confidence",
+        "signals",
+        "reason",
+        "path",
+        "path_labels",
+        "candidates"
+      ],
+      "title": "ClassInfo",
+      "type": "object"
+    },
+    "ClassNode": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "leaf": {
+          "type": "boolean"
+        },
+        "part_count": {
+          "type": "integer"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/ClassNode"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "leaf",
+        "part_count",
+        "children"
+      ],
+      "title": "ClassNode",
+      "type": "object"
+    },
+    "ClassSignals": {
+      "additionalProperties": false,
+      "properties": {
+        "direct_term": {
+          "type": "boolean"
+        },
+        "distinguishing_ok": {
+          "type": "boolean"
+        },
+        "competing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sibling_evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "direct_term",
+        "distinguishing_ok",
+        "competing",
+        "sibling_evidence"
+      ],
+      "title": "ClassSignals",
+      "type": "object"
+    },
+    "DocumentPage": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DocumentView"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "size"
+      ],
+      "title": "DocumentPage",
+      "type": "object"
+    },
+    "DocumentRef": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_id": {
+          "type": "string"
+        },
+        "doc_no": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "uploaded_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_id",
+        "doc_no",
+        "filename",
+        "uploaded_at"
+      ],
+      "title": "DocumentRef",
+      "type": "object"
+    },
+    "DocumentView": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_id": {
+          "type": "string"
+        },
+        "doc_no": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "supplier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supplier_part_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "uploaded",
+            "processing",
+            "in_review",
+            "needs_review",
+            "registered",
+            "rejected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "current_stage": {
+          "anyOf": [
+            {
+              "enum": [
+                "upload",
+                "parse",
+                "map_class",
+                "extract",
+                "validate",
+                "dedupe",
+                "review",
+                "register"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/StageView"
+          },
+          "type": "array"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "part_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failed_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicate_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uploaded_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_id",
+        "doc_no",
+        "review_id",
+        "review_no",
+        "filename",
+        "supplier",
+        "supplier_part_no",
+        "status",
+        "current_stage",
+        "stages",
+        "review_round",
+        "part_no",
+        "failed_reason",
+        "last_action",
+        "duplicate_of",
+        "uploaded_at",
+        "updated_at"
+      ],
+      "title": "DocumentView",
+      "type": "object"
+    },
+    "DraftEditsIn": {
+      "additionalProperties": false,
+      "description": "A-05. 속성 키 단위로 덮어쓴다. 값 \"\"는 저장 취소, null은 '값 없음으로 확정'.",
+      "properties": {
+        "edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "edits",
+        "reviewer",
+        "review_round"
+      ],
+      "title": "DraftEditsIn",
+      "type": "object"
+    },
+    "DraftView": {
+      "additionalProperties": false,
+      "description": "A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "default": "1",
+          "type": "string"
+        },
+        "review_kind": {
+          "default": "register",
+          "enum": [
+            "register",
+            "change"
+          ],
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "type": "string"
+        },
+        "doc_id": {
+          "type": "string"
+        },
+        "doc_no": {
+          "type": "string"
+        },
+        "ontology_version": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/ClassInfo"
+        },
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BlockView"
+          },
+          "type": "array"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PropertyView"
+          }
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/IssueView"
+          },
+          "type": "array"
+        },
+        "duplicates": {
+          "items": {
+            "$ref": "#/$defs/DuplicateView"
+          },
+          "type": "array"
+        },
+        "allowed_actions": {
+          "items": {
+            "enum": [
+              "approve",
+              "edit",
+              "set_class",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "approve_blockers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "document": {
+          "$ref": "#/$defs/DocumentView"
+        },
+        "pending_edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "pending_edits_stale": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract_version",
+        "review_kind",
+        "review_id",
+        "review_no",
+        "doc_id",
+        "doc_no",
+        "ontology_version",
+        "review_round",
+        "class",
+        "blocks",
+        "properties",
+        "issues",
+        "duplicates",
+        "allowed_actions",
+        "approve_blockers",
+        "document",
+        "pending_edits",
+        "pending_edits_stale"
+      ],
+      "title": "DraftView",
+      "type": "object"
+    },
+    "DuplicateView": {
+      "additionalProperties": false,
+      "properties": {
+        "part_no": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "score": {
+          "type": "number"
+        },
+        "verdict": {
+          "enum": [
+            "confirmed",
+            "suspected"
+          ],
+          "type": "string"
+        },
+        "capped": {
+          "type": "boolean"
+        },
+        "via": {
+          "enum": [
+            "supplier_part_no",
+            "key_props"
+          ],
+          "type": "string"
+        },
+        "supplier_part_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "input",
+                "document"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key_values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/KeyValuePair"
+          },
+          "type": "object"
+        },
+        "matched": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "conflicts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/KeyValuePair"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "part_no",
+        "label",
+        "class_code",
+        "score",
+        "verdict",
+        "capped",
+        "via",
+        "supplier_part_source",
+        "key_values",
+        "matched",
+        "conflicts"
+      ],
+      "title": "DuplicateView",
+      "type": "object"
+    },
+    "ErrorBody": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "details"
+      ],
+      "title": "ErrorBody",
+      "type": "object"
+    },
+    "Health": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "const": "ok",
+          "default": "ok",
+          "type": "string"
+        },
+        "contract_version": {
+          "const": "1",
+          "default": "1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "contract_version"
+      ],
+      "title": "Health",
+      "type": "object"
+    },
+    "IssueView": {
+      "additionalProperties": false,
+      "properties": {
+        "stage": {
+          "enum": [
+            "map_class",
+            "extract",
+            "normalize",
+            "validate",
+            "dedupe",
+            "review",
+            "reserve",
+            "register"
+          ],
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "prop_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "stage",
+        "level",
+        "prop_key",
+        "code",
+        "message",
+        "data"
+      ],
+      "title": "IssueView",
+      "type": "object"
+    },
+    "KeyValuePair": {
+      "additionalProperties": false,
+      "properties": {
+        "doc": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "doc",
+        "part"
+      ],
+      "title": "KeyValuePair",
+      "type": "object"
+    },
+    "PartDocumentRef": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_id": {
+          "type": "string"
+        },
+        "doc_no": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "type": "string"
+        },
+        "linked_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_id",
+        "doc_no",
+        "filename",
+        "review_id",
+        "review_no",
+        "linked_at"
+      ],
+      "title": "PartDocumentRef",
+      "type": "object"
+    },
+    "PartExport": {
+      "additionalProperties": false,
+      "description": "A-10 표준 JSON. 라벨 없이 코드·값만.",
+      "properties": {
+        "part_no": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "supplier_parts": {
+          "items": {
+            "$ref": "#/$defs/SupplierPartExport"
+          },
+          "type": "array"
+        },
+        "doc_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "part_no",
+        "class_code",
+        "values",
+        "supplier_parts",
+        "doc_ids"
+      ],
+      "title": "PartExport",
+      "type": "object"
+    },
+    "PartPage": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/PartSummary"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "size"
+      ],
+      "title": "PartPage",
+      "type": "object"
+    },
+    "PartSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "part_no": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "class_label": {
+          "type": "string"
+        },
+        "path_labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "part_no",
+        "label",
+        "class_code",
+        "class_label",
+        "path_labels",
+        "created_at"
+      ],
+      "title": "PartSummary",
+      "type": "object"
+    },
+    "PartSupplierRef": {
+      "additionalProperties": false,
+      "properties": {
+        "supplier": {
+          "type": "string"
+        },
+        "supplier_name": {
+          "type": "string"
+        },
+        "supplier_part_no": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "input",
+            "document",
+            "seed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplier",
+        "supplier_name",
+        "supplier_part_no",
+        "source"
+      ],
+      "title": "PartSupplierRef",
+      "type": "object"
+    },
+    "PartValueView": {
+      "additionalProperties": false,
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prop_key",
+        "label",
+        "datatype",
+        "value",
+        "unit",
+        "display"
+      ],
+      "title": "PartValueView",
+      "type": "object"
+    },
+    "PartView": {
+      "additionalProperties": false,
+      "properties": {
+        "part_no": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "class_label": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path_labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "values": {
+          "items": {
+            "$ref": "#/$defs/PartValueView"
+          },
+          "type": "array"
+        },
+        "supplier_parts": {
+          "items": {
+            "$ref": "#/$defs/PartSupplierRef"
+          },
+          "type": "array"
+        },
+        "documents": {
+          "items": {
+            "$ref": "#/$defs/PartDocumentRef"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "created_by_review": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "part_no",
+        "label",
+        "class_code",
+        "class_label",
+        "path",
+        "path_labels",
+        "values",
+        "supplier_parts",
+        "documents",
+        "created_at",
+        "created_by_review"
+      ],
+      "title": "PartView",
+      "type": "object"
+    },
+    "PropertyView": {
+      "additionalProperties": false,
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "presence": {
+          "enum": [
+            "stated",
+            "stated_none",
+            "not_found"
+          ],
+          "type": "string"
+        },
+        "methods": {
+          "items": {
+            "enum": [
+              "llm",
+              "code",
+              "human"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AllowedConcept"
+          },
+          "type": "array"
+        },
+        "source": {
+          "enum": [
+            "extracted",
+            "override"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "prop_key",
+        "label",
+        "value",
+        "unit",
+        "raw_value",
+        "candidates",
+        "raw_text",
+        "block_id",
+        "presence",
+        "methods",
+        "confidence",
+        "required",
+        "datatype",
+        "canonical_unit",
+        "allowed",
+        "source",
+        "status"
+      ],
+      "title": "PropertyView",
+      "type": "object"
+    },
+    "RejectIn": {
+      "additionalProperties": false,
+      "properties": {
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "reject_reason": {
+          "enum": [
+            "KEY_PROPERTY_GAP",
+            "LOW_QUALITY",
+            "NOT_PART",
+            "DUPLICATE_DOC",
+            "OTHER"
+          ],
+          "type": "string"
+        },
+        "comment": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round",
+        "reject_reason"
+      ],
+      "title": "RejectIn",
+      "type": "object"
+    },
+    "ReviewDecisionIn": {
+      "additionalProperties": false,
+      "description": "Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).",
+      "properties": {
+        "action": {
+          "enum": [
+            "approve",
+            "edit",
+            "set_class",
+            "reject"
+          ],
+          "type": "string"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "reject_reason": {
+          "enum": [
+            "KEY_PROPERTY_GAP",
+            "LOW_QUALITY",
+            "NOT_PART",
+            "DUPLICATE_DOC",
+            "OTHER"
+          ],
+          "type": "string"
+        },
+        "link_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "accept_conflicts": {
+          "default": false,
+          "type": "boolean"
+        },
+        "confirm_doc_supplier_part_no": {
+          "default": false,
+          "type": "boolean"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "comment": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "reviewer"
+      ],
+      "title": "ReviewDecisionIn",
+      "type": "object"
+    },
+    "ReviewPayload": {
+      "additionalProperties": false,
+      "description": "review 노드가 interrupt(payload)로 내보내는 값.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "default": "1",
+          "type": "string"
+        },
+        "review_kind": {
+          "default": "register",
+          "enum": [
+            "register",
+            "change"
+          ],
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "type": "string"
+        },
+        "doc_id": {
+          "type": "string"
+        },
+        "doc_no": {
+          "type": "string"
+        },
+        "ontology_version": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/ClassInfo"
+        },
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BlockView"
+          },
+          "type": "array"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PropertyView"
+          }
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/IssueView"
+          },
+          "type": "array"
+        },
+        "duplicates": {
+          "items": {
+            "$ref": "#/$defs/DuplicateView"
+          },
+          "type": "array"
+        },
+        "allowed_actions": {
+          "items": {
+            "enum": [
+              "approve",
+              "edit",
+              "set_class",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "approve_blockers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract_version",
+        "review_kind",
+        "review_id",
+        "review_no",
+        "doc_id",
+        "doc_no",
+        "ontology_version",
+        "review_round",
+        "class",
+        "blocks",
+        "properties",
+        "issues",
+        "duplicates",
+        "allowed_actions",
+        "approve_blockers"
+      ],
+      "title": "ReviewPayload",
+      "type": "object"
+    },
+    "SetClassIn": {
+      "additionalProperties": false,
+      "properties": {
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "comment": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round",
+        "class_code"
+      ],
+      "title": "SetClassIn",
+      "type": "object"
+    },
+    "StageView": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "enum": [
+            "upload",
+            "parse",
+            "map_class",
+            "extract",
+            "validate",
+            "dedupe",
+            "review",
+            "register"
+          ],
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "running",
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "title": "StageView",
+      "type": "object"
+    },
+    "SupplierPartExport": {
+      "additionalProperties": false,
+      "properties": {
+        "supplier": {
+          "type": "string"
+        },
+        "supplier_part_no": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplier",
+        "supplier_part_no"
+      ],
+      "title": "SupplierPartExport",
+      "type": "object"
+    },
+    "SupplierView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "name"
+      ],
+      "title": "SupplierView",
+      "type": "object"
+    }
+  }
+}
