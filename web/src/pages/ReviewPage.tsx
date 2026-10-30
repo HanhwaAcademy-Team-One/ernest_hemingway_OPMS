@@ -88,6 +88,10 @@ export default function ReviewPage() {
   ].filter((x): x is string => typeof x === 'string');
   const canApprove = approveReasons.length === 0 && !busy;
   const errors = d.issues.filter((i) => i.level === 'error');
+  // 승인을 막지 않는 오류 = 직전 요청이 반영되지 않은 이유. 단계나 코드가 아니라 서버의 approve_blockers로만 가린다
+  const isFeedback = (i: IssueView) => !d.approve_blockers.includes(`${i.code}:${i.prop_key ?? '-'}`);
+  const blockingErrors = errors.filter((i) => !isFeedback(i));
+  const feedbackErrors = errors.filter(isFeedback);
   const warnings = d.issues.filter((i) => i.level === 'warning');
   const errorBlocks = new Set(d.properties.filter((p) => p.status === 'error' && p.block_id).map((p) => p.block_id as string));
 
@@ -212,11 +216,10 @@ export default function ReviewPage() {
             <Icon name="warning" size={18} />오류 {errors.length}건 · 경고 {warnings.length}건
           </span>
           <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
-            {errors.map((i) => (
+            {blockingErrors.map((i) => (
               <li key={`${i.stage}-${i.code}-${i.prop_key}`} className="flex items-start gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-status-err mt-1.5 shrink-0" />
-                <span><strong className="text-status-err">{i.code}</strong>{i.prop_key && ` · ${i.prop_key}`}: {i.message}
-                  {(i.stage === 'reserve' || i.stage === 'register') && <span className="text-outline"> (직전 승인에서 되돌아옴 · 원인을 고쳐 다시 승인)</span>}</span>
+                <span><strong className="text-status-err">{i.code}</strong>{i.prop_key && ` · ${i.prop_key}`}: {i.message}</span>
               </li>
             ))}
             {warnings.map((i) => (
@@ -226,6 +229,19 @@ export default function ReviewPage() {
               </li>
             ))}
           </ul>
+          {feedbackErrors.length > 0 && (
+            <div role="group" aria-label="직전 요청이 반영되지 않았습니다" className="flex flex-col gap-0.5">
+              <span className="font-label-sm text-label-sm text-status-err">직전 요청이 반영되지 않았습니다</span>
+              <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
+                {feedbackErrors.map((i) => (
+                  <li key={`${i.stage}-${i.code}-${i.prop_key}`} className="flex items-start gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-status-err mt-1.5 shrink-0" />
+                    <span>{i.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {approveReasons.length > 0 && d.allowed_actions.includes('approve') && (
             <span className="font-label-sm text-label-sm text-on-surface-variant">승인할 수 없는 이유: {approveReasons.join(' / ')}</span>
           )}

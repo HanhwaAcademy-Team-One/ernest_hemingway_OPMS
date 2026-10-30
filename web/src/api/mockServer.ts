@@ -40,7 +40,14 @@ const MAX_BYTES = 5_000_000; // settings.upload.max_bytes
 const ALLOWED_EXT = ['md', 'txt', 'xlsx'];
 const FULL_ACTIONS: ReviewPayload['allowed_actions'] = ['approve', 'edit', 'set_class', 'reject'];
 const CLASS_ONLY_ACTIONS: ReviewPayload['allowed_actions'] = ['set_class', 'reject'];
-/** 재개마다 비워지는 단계(6절 무효화 표의 resume) + review 자기 단계. 승인을 막지 않는다 */
+/** issues.py 등록부의 kind="feedback" 코드(직전 요청이 안 된 이유). payload.issues에는 보이지만 승인을 막지 않는다(DECISIONS D11) */
+const FEEDBACK_CODES = new Set([
+  'invalid_decision', 'link_not_found', 'link_conflict', 'duplicate_unresolved', 'supplier_part_taken',
+  'part_no_collision', 'duplicate_appeared', 'revalidation_failed', 'ontology_changed'
+]);
+/** lifecycle.approve_blockers: level이 error이고 kind가 state인 이슈 */
+const isBlocker = (i: IssueView) => i.level === 'error' && !FEEDBACK_CODES.has(i.code);
+/** 재개 때 비워지는 단계: 무효화 표의 resume(reserve·register) + review가 자기 단계로 교체하는 review */
 const CLEARED_ON_RESUME = new Set<IssueView['stage']>(['reserve', 'register', 'review']);
 /** set_class가 비우는 단계 */
 const CLEARED_ON_SET_CLASS = new Set<IssueView['stage']>(['map_class', 'extract', 'normalize', 'validate', 'dedupe']);
@@ -244,7 +251,7 @@ function finalize(p: ReviewPayload): ReviewPayload {
     ...p,
     properties,
     approve_blockers: p.issues
-      .filter((i) => i.level === 'error' && !CLEARED_ON_RESUME.has(i.stage))
+      .filter(isBlocker)
       .map((i) => `${i.code}:${i.prop_key ?? '-'}`),
     allowed_actions: p.class.code && properties.length ? FULL_ACTIONS : CLASS_ONLY_ACTIONS
   };
@@ -298,7 +305,7 @@ function applyEdits(p: ReviewPayload, edits: Record<string, Scalar>, template: T
   ];
   let duplicates = p.duplicates;
   const resolved = TEMPLATES[template].resolved;
-  const errorsLeft = issues.some((i) => i.level === 'error' && !CLEARED_ON_RESUME.has(i.stage));
+  const errorsLeft = issues.some(isBlocker);
   if (resolved && !errorsLeft) {
     duplicates = clone(resolved.duplicates);
     issues = [...issues.filter((i) => i.stage !== 'dedupe'), ...clone(resolved.issues.filter((i) => i.stage === 'dedupe'))];
@@ -377,7 +384,7 @@ function approve(doc: MockDoc, p: ReviewPayload, req: ApproveIn): { partNo: stri
   if (!p.allowed_actions.includes('approve')) {
     return { issues: [issue('review', 'error', 'invalid_decision', null, '추출 전에는 승인할 수 없다. 클래스를 지정하거나 반려한다')] };
   }
-  if (p.approve_blockers.length) return { issues: p.issues.filter((i) => i.level === 'error' && !CLEARED_ON_RESUME.has(i.stage)) };
+  if (p.approve_blockers.length) return { issues: p.issues.filter(isBlocker) };
   if (req.link_to) {
     const part = db.parts.find((x) => x.part_no === req.link_to);
     if (!part || doc.linkFailOnce) {

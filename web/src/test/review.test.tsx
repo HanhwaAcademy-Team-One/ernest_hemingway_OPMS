@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { getDraft } from '../api/client';
 import { mockState, reset, seedReview, setActionDelay, setLatency } from '../api/mockServer';
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
@@ -105,6 +106,24 @@ describe('검토 화면', () => {
     await screen.findByText('부품 상세 화면');
     expect(calls('POST', '/approve')).toHaveLength(1);
     expect(mockState().actions.filter((a) => a.kind === 'approve')).toHaveLength(1);
+  });
+
+  it('승인을 막지 않는 오류는 "직전 요청이 반영되지 않았습니다" 아래에 서버 메시지 그대로 보이고 승인은 켜져 있다', async () => {
+    const user = userEvent.setup();
+    const reviewId = seedReview('spec_05_supplier_known_link-fail.xlsx', { supplier: 'SupplierB' });
+    renderReview(reviewId);
+    await screen.findByText('추출 속성 검증');
+    await user.click(approveButton());
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' }));
+
+    const group = await screen.findByRole('group', { name: '직전 요청이 반영되지 않았습니다' });
+    const draft = await getDraft(reviewId);
+    const returned = draft.issues.filter((i) => i.code === 'link_not_found');
+    expect(returned).toHaveLength(1);
+    expect(draft.approve_blockers).toEqual([]);
+    expect(within(group).getByText(returned[0]?.message ?? '')).toBeInTheDocument();
+    expect(within(group).queryByText('link_not_found')).toBeNull();
+    expect(approveButton()).toBeEnabled();
   });
 
   it('spec_03 전체 흐름: 고침 → 저장 → 서버에 반영 → 오류 0건·B-10234 확정 → 연결 승인 → 부품 상세', async () => {
