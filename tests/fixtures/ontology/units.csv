@@ -1,0 +1,6 @@
+dimension,unit,canonical_unit,factor
+length,mm,mm,1
+length,cm,mm,10
+length,m,mm,1000
+length,inch,mm,25.4
+length,in,mm,25.4

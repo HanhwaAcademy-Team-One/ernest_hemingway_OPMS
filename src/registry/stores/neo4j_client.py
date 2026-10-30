@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Self, TypeVar
 
 from neo4j import Driver, GraphDatabase, ManagedTransaction
@@ -22,7 +22,8 @@ class Neo4jClient:
     def __init__(self, uri: str, user: str, password: str) -> None:
         self.uri = uri
         self._weak_password = password in _WEAK_PASSWORDS
-        self._driver: Driver = GraphDatabase.driver(uri, auth=(user, password))
+        # 빈 DB에서 '없는 레이블' 같은 서버 알림이 경고로 쏟아지지 않게 끈다(쿼리 오류는 그대로 예외로 온다)
+        self._driver: Driver = GraphDatabase.driver(uri, auth=(user, password), notifications_min_severity="OFF")
 
     @classmethod
     def from_conn(cls, conn: Neo4jConn) -> Self:
@@ -35,6 +36,12 @@ class Neo4jClient:
     def write(self, fn: Callable[..., T], **kwargs: Any) -> T:
         with self._driver.session() as session:
             return session.execute_write(fn, **kwargs)
+
+    def schema(self, statements: Iterable[str]) -> None:
+        """스키마 문장(고유 제약·인덱스)을 하나씩 자동 커밋으로 실행한다. 데이터 쓰기와 한 트랜잭션에 섞을 수 없다."""
+        with self._driver.session() as session:
+            for statement in statements:
+                session.run(statement).consume()  # type: ignore[arg-type]  # 고정 문자열(ddl.py)
 
     def ping(self) -> None:
         """RETURN 1로 연결을 확인한다. 비밀번호가 비어 있거나 기본값이면 접속하지 않고 실패한다."""

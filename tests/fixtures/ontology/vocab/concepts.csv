@@ -1,0 +1,8 @@
+scheme,code,pref_label,broader,selectable,is_none
+material,Stainless,스테인리스(강종 미상),,false,false
+material,SUS304,SUS304,Stainless,true,false
+material,SUS316,SUS316,Stainless,true,false
+material,SCM435,SCM435,,true,false
+surface_treatment,ZincPlated,아연도금,,true,false
+surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
+surface_treatment,Plain,무처리,,true,true

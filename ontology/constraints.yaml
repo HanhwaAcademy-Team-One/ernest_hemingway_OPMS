@@ -1,0 +1,15 @@
+# 하위 클래스는 상위 제약을 물려받는다. 같은 속성을 다시 적으면 '적은 필드만' 덮어쓴다.
+# 예: 하위에서 length: {max: 100}만 적으면 required: true와 min: 3은 상위에서 그대로 온다.
+constraints:
+  Bolt:
+    threadSize:       {required: true}
+    length:           {required: true, min: 3, max: 300}   # 설명용 예시 값
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    pitch:            {required: false}
+  HexBolt:
+    strengthGrade:    {required: true}
+    widthAcrossFlats: {required: false}
+  HexFlangeBolt:
+    strengthGrade:    {required: true}
+    flangeDiameter:   {required: true}

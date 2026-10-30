@@ -27,6 +27,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 전체 테스트(testcontainers, Docker 필요) | `uv run pytest -q` |
 | Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run) | `uv run langgraph dev` |
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
+| 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
 | 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
@@ -51,4 +52,8 @@ uv run registry retry rv-0001                    # 실패한 건을 같은 threa
 
 체크포인트는 `data/checkpoints.sqlite`, 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`)이다. Step 1의 노드는 review를 빼고 스텁이라 결과는 고정값이다.
 
-진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1까지 완료.
+### 온톨로지 원본 고치기
+
+`ontology/`(YAML·CSV)를 고치고 `ontology.yaml`의 `version`을 올린 뒤 `uv run registry ontology diff`로 필요한 올림 수준(patch·minor·major)과 영향받는 품목을 확인한다. 커밋하고 `uv run registry ontology sync`로 반영한다. 커밋하지 않은 변경은 sync가 거부한다(git으로 재현할 수 있게. `APP_ENV=dev`에서만 `--allow-dirty`). 원본을 고치면 같은 커밋에서 `tests/fixtures/ontology/`도 같이 고친다.
+
+진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1·2a까지 완료.

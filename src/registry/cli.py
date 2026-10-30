@@ -29,14 +29,17 @@ CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")
 contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(contracts/)")
 app.add_typer(contracts_app, name="contracts")
+ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontology/) → 컴파일 → Neo4j")
+app.add_typer(ontology_app, name="ontology")
 
 
 @app.callback()
 def main() -> None:
     """registry 명령 모음."""
     # 파이프로 받을 때 Windows 기본 인코딩(cp949)이 아니라 UTF-8 JSON을 내보낸다
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
 
 
 def _echo(data: Any) -> None:
@@ -134,6 +137,60 @@ def ping() -> None:
 
     _echo(result)
     raise typer.Exit(0 if ok else 1)
+
+
+def _compiled_source(src: Path | None) -> tuple[Path, Any]:
+    from registry.ontology.compile import CompileError, compile_ontology
+    from registry.ontology.spec import SourceError
+
+    settings = get_settings()
+    src_dir = src or PROJECT_ROOT / settings.ONTOLOGY_DIR
+    try:
+        compiled = compile_ontology(src_dir, issue_levels=settings.issue_levels)
+    except (CompileError, SourceError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    for warning in compiled.warnings:
+        typer.echo(f"경고: {warning}", err=True)
+    return src_dir, compiled
+
+
+@ontology_app.command("diff")
+def ontology_diff(src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None) -> None:
+    """Neo4j의 현재 버전과 비교해 바뀔 것, 영향받는 품목, 필요한 버전 올림 수준을 보인다. 쓰지 않는다."""
+    from registry.ontology import loader
+
+    _, compiled = _compiled_source(src)
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        report = loader.diff(client, compiled)
+    typer.echo("\n".join(report.lines()))
+    raise typer.Exit(1 if report.problems else 0)
+
+
+@ontology_app.command("sync")
+def ontology_sync(
+    src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
+    applied_by: Annotated[str | None, typer.Option(help="적용한 사람(기본 OS 사용자)")] = None,
+    allow_dirty: Annotated[bool, typer.Option(help="커밋하지 않은 변경으로 sync(APP_ENV=dev만)")] = False,
+) -> None:
+    """원본을 컴파일해 Neo4j에 버전별 스냅샷과 온톨로지 그래프로 반영한다(PRD 10.4절)."""
+    import getpass
+
+    from registry.ontology import loader
+
+    src_dir, compiled = _compiled_source(src)
+    settings = get_settings()
+    git = loader.git_state([src_dir, Path(loader.__file__).parent], PROJECT_ROOT)
+    with Neo4jClient.from_conn(settings.neo4j_conn("main")) as client:
+        try:
+            report = loader.sync(client, compiled, git=git, applied_by=applied_by or getpass.getuser(),
+                                 allow_dirty=allow_dirty, app_env=settings.APP_ENV)
+        except loader.SyncRefused as exc:
+            typer.echo(f"sync하지 않음:\n{exc}", err=True)
+            raise typer.Exit(1) from exc
+    typer.echo("\n".join(report.lines()))
+    if not report.unchanged:
+        typer.echo(f"반영: {compiled.version} ({compiled.hash}, git {git.commit or '-'}{' dirty' if git.dirty else ''})")
 
 
 @contracts_app.command("export")

@@ -1,0 +1,44 @@
+"""표기 정규화와 표기 일치(PRD 7절 '표기 일치', 10.3절)."""
+
+from __future__ import annotations
+
+import pytest
+
+from registry.ontology.terms import normalize_part_no, normalize_term, term_in_text
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("BOLT, HEX", "bolthex"),
+    ("Stainless 304", "stainless304"),
+    ("sts-304", "sts304"),
+    ("Ｍ８", "m8"),  # NFKC
+    ("육각 볼트", "육각볼트"),
+    ("M8×30", "m8×30"),  # 기호는 남긴다
+])
+def test_normalize_term(text: str, expected: str) -> None:
+    assert normalize_term(text) == expected
+
+
+@pytest.mark.parametrize(("term", "text", "expected"), [
+    ("BOLT HEX", "BOLT, HEX M8-30 STS Zn", True),
+    ("BOLT HEX", "ANCHORBOLTHEXAGON", False),
+    ("육각볼트", "육각볼트 M10", True),
+    ("육각볼트", "육각볼트M10", True),  # 한글 → 영문, 문자 종류가 바뀌는 곳
+    ("볼트", "앵커볼트", False),  # 한글 단어 중간
+    ("Hex bolt", "hex-bolt, M8", True),
+    ("STS", "STS304", True),  # 영문 → 숫자는 문자 종류가 바뀌는 곳이라 경계다
+    ("Zn", "Zn plating", True),
+    ("Zn", "ZnCr", False),
+    ("", "anything", False),
+])
+def test_term_in_text(term: str, text: str, expected: bool) -> None:
+    assert term_in_text(term, text) is expected
+
+
+def test_term_in_text_finds_later_boundary_match() -> None:
+    assert term_in_text("bolt", "boltx BOLT")
+
+
+@pytest.mark.parametrize("variant", ["HB-0830", "hb 0830", "HB0830", "hb.08/30", "ＨＢ－０８３０"])
+def test_normalize_part_no(variant: str) -> None:
+    assert normalize_part_no(variant) == "HB0830"
