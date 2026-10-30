@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "registry": "src/registry/graph.py:graph"
+  },
+  "env": ".env.studio"
+}

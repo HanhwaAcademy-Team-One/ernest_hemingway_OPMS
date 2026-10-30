@@ -1,0 +1,57 @@
+"""Neo4j 드라이버 래퍼. 저장소 구현체(ProductRepo, OntologySource 등)만 쓴다. 노드는 import하지 않는다."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, Self, TypeVar
+
+from neo4j import Driver, GraphDatabase, ManagedTransaction
+
+from registry.config import Neo4jConn
+
+T = TypeVar("T")
+
+_WEAK_PASSWORDS = frozenset({"", "neo4j"})
+
+
+class Neo4jConfigError(RuntimeError):
+    """접속 설정이 잘못됨(빈 비밀번호, 기본 비밀번호 등)."""
+
+
+class Neo4jClient:
+    def __init__(self, uri: str, user: str, password: str) -> None:
+        self.uri = uri
+        self._weak_password = password in _WEAK_PASSWORDS
+        self._driver: Driver = GraphDatabase.driver(uri, auth=(user, password))
+
+    @classmethod
+    def from_conn(cls, conn: Neo4jConn) -> Self:
+        return cls(conn.uri, conn.user, conn.password.get_secret_value())
+
+    def read(self, fn: Callable[..., T], **kwargs: Any) -> T:
+        with self._driver.session() as session:
+            return session.execute_read(fn, **kwargs)
+
+    def write(self, fn: Callable[..., T], **kwargs: Any) -> T:
+        with self._driver.session() as session:
+            return session.execute_write(fn, **kwargs)
+
+    def ping(self) -> None:
+        """RETURN 1로 연결을 확인한다. 비밀번호가 비어 있거나 기본값이면 접속하지 않고 실패한다."""
+        if self._weak_password:
+            raise Neo4jConfigError(f"{self.uri}: 비밀번호가 비어 있거나 기본값(neo4j)입니다. .env를 확인하세요")
+        if self.read(_return_one) != 1:
+            raise RuntimeError(f"{self.uri}: RETURN 1 결과가 1이 아닙니다")
+
+    def close(self) -> None:
+        self._driver.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def _return_one(tx: ManagedTransaction) -> int:
+    return tx.run("RETURN 1 AS ok").single(strict=True)["ok"]

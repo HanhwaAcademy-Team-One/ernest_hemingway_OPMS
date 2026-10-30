@@ -1,0 +1,156 @@
+"""환경 변수(.env)와 settings.yaml을 읽어 하나의 불변 설정 객체로 제공한다.
+
+- 환경 변수가 .env보다 우선한다(load_dotenv(override=False)). langgraph dev는 .env.studio를 먼저 환경에 올리므로
+  Studio에서는 .env.studio 값이 이기고, 비밀 값만 .env나 사용자 환경 변수에서 온다.
+- API 키(OPENAI_API_KEY, LANGSMITH_API_KEY)는 라이브러리가 환경에서 직접 읽으므로 이 객체에 담지 않는다.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SETTINGS_PATH = PROJECT_ROOT / "settings.yaml"
+DOTENV_PATH = PROJECT_ROOT / ".env"
+
+Level = Literal["error", "warning"]
+ReviewMode = Literal["interrupt", "auto"]
+RegisterMode = Literal["commit", "dry_run"]
+Neo4jTarget = Literal["main", "eval"]
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class MappingScore(_Section):
+    base: float
+    direct_term: float
+    distinguishing: float
+    competing_penalty: float
+    distinguishing_missing_cap: float
+    round_digits: int
+
+
+class MappingSettings(_Section):
+    threshold: float
+    max_candidates: int
+    score: MappingScore
+
+
+class ExtractSettings(_Section):
+    max_retry: int
+    retryable_codes: tuple[str, ...]
+    retry_missing_only_if_seen: bool
+    evidence_mismatch_confidence_cap: float
+
+
+class NormalizeSettings(_Section):
+    null_tokens: tuple[str, ...]
+    decimal_places: int
+    max_value_length: int
+
+
+class DedupeSettings(_Section):
+    confirmed: float
+    suspected: float
+    top_k: int
+
+
+class RetrySettings(_Section):
+    max_attempts: int
+    initial_interval: float
+    backoff: float
+
+
+class LlmSettings(_Section):
+    temperature: float
+    # GPT-6.1 Sol API가 받는 값(2026-10-30 확인). none·minimal·max는 400 오류
+    reasoning_effort: Literal["low", "medium", "high", "xhigh"]
+    max_calls_per_invocation: int
+
+
+class UploadSettings(_Section):
+    max_bytes: int
+    max_sheets: int
+    max_rows_per_sheet: int
+    max_blocks: int
+
+
+class ApiSettings(_Section):
+    max_queue: int
+
+
+class Neo4jConn(_Section):
+    uri: str
+    user: str
+    password: SecretStr
+
+
+class Settings(_Section):
+    """settings.yaml(소문자 섹션) + 환경 변수(대문자 필드)."""
+
+    mapping: MappingSettings
+    extract: ExtractSettings
+    normalize: NormalizeSettings
+    dedupe: DedupeSettings
+    issue_levels: dict[str, Level]
+    retry: RetrySettings
+    llm: LlmSettings
+    upload: UploadSettings
+    api: ApiSettings
+
+    LANGSMITH_TRACING: bool = False
+    LANGSMITH_PROJECT: str = "parts-registry-dev"
+    LLM_MODEL: str = "openai:gpt-6.1-sol"
+    DATABASE_URL: str = "sqlite:///data/ops.sqlite"
+    ONTOLOGY_DIR: str = "ontology"
+    APP_ENV: str = "dev"
+    NEO4J_URI: str = "bolt://localhost:7687"
+    NEO4J_USER: str = "neo4j"
+    NEO4J_PASSWORD: SecretStr = Field(default=SecretStr(""))
+    NEO4J_EVAL_URI: str = "bolt://localhost:7688"
+    NEO4J_EVAL_PASSWORD: SecretStr = Field(default=SecretStr(""))
+    REVIEW_MODE: ReviewMode = "interrupt"
+    REGISTER_MODE: RegisterMode = "commit"
+    REGISTRY_BACKEND: str = ""
+
+    def neo4j_conn(self, target: Neo4jTarget = "main") -> Neo4jConn:
+        """접속 정보. 운영 연결이 평가 URI를 가리키면(.env.studio) 평가 DB의 비밀번호를 쓴다."""
+        if target == "eval" or self.NEO4J_URI == self.NEO4J_EVAL_URI:
+            uri = self.NEO4J_EVAL_URI if target == "eval" else self.NEO4J_URI
+            return Neo4jConn(uri=uri, user=self.NEO4J_USER, password=self.NEO4J_EVAL_PASSWORD)
+        return Neo4jConn(uri=self.NEO4J_URI, user=self.NEO4J_USER, password=self.NEO4J_PASSWORD)
+
+
+_ENV_FIELDS = tuple(name for name in Settings.model_fields if name.isupper())
+
+
+def load_settings(
+    environ: Mapping[str, str] | None = None,
+    settings_path: Path = SETTINGS_PATH,
+    dotenv_path: Path | None = DOTENV_PATH,
+) -> Settings:
+    """environ을 주면 그것만 쓴다(테스트). 주지 않으면 .env를 환경에 올린 뒤 os.environ을 쓴다."""
+    if environ is None:
+        if dotenv_path is not None and dotenv_path.exists():
+            load_dotenv(dotenv_path, override=False)
+        environ = os.environ
+    raw = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{settings_path}가 비어 있거나 매핑이 아닙니다")
+    env_values = {name: environ[name] for name in _ENV_FIELDS if environ.get(name, "") != ""}
+    return Settings.model_validate({**raw, **env_values})
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return load_settings()

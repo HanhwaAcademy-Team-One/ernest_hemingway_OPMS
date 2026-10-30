@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+import pytest
+import yaml
+
+from registry.config import PROJECT_ROOT, Settings, load_settings
+from registry.stores.neo4j_client import Neo4jClient
+
+TEST_ENV = {
+    "APP_ENV": "test",
+    "NEO4J_URI": "bolt://localhost:7687",
+    "NEO4J_PASSWORD": "main-secret-pw",
+    "NEO4J_EVAL_URI": "bolt://localhost:7688",
+    "NEO4J_EVAL_PASSWORD": "eval-secret-pw",
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """테스트는 LangSmith로 trace를 보내지 않는다(사용자 환경 변수에 키가 있어도)."""
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return load_settings(environ=TEST_ENV, dotenv_path=None)
+
+
+def compose_neo4j_image() -> str:
+    """Neo4j 이미지 태그는 docker-compose.yml 한 곳에서만 관리한다."""
+    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    return compose["services"]["neo4j"]["image"]
+
+
+@dataclass(frozen=True)
+class Neo4jTestDB:
+    uri: str
+    user: str
+    password: str
+
+    def client(self) -> Neo4jClient:
+        return Neo4jClient(self.uri, self.user, self.password)
+
+
+@pytest.fixture(scope="session")
+def neo4j() -> Iterator[Neo4jTestDB]:
+    """testcontainers Neo4j를 세션 단위로 띄운다. @pytest.mark.neo4j 테스트만 쓴다."""
+    from testcontainers.community.neo4j import Neo4jContainer
+
+    with Neo4jContainer(image=compose_neo4j_image()) as container:
+        yield Neo4jTestDB(uri=container.get_connection_url(), user=container.username, password=container.password)
+
+
+@pytest.fixture
+def clean_neo4j(neo4j: Neo4jTestDB) -> Iterator[Neo4jClient]:
+    """테스트마다 컨테이너 안의 노드를 모두 지운다. 컨테이너 URI인지 확인한 뒤에만 지운다."""
+    with neo4j.client() as client:
+        if client.uri != neo4j.uri:
+            raise RuntimeError(f"테스트 컨테이너가 아닌 DB는 지우지 않는다: {client.uri}")
+        client.write(lambda tx: tx.run("MATCH (n) DETACH DELETE n").consume())
+        yield client

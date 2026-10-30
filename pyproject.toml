@@ -1,0 +1,45 @@
+[project]
+name = "parts-registry"
+version = "0.1.0"
+description = "온톨로지 기반 부품 등록 자동화 파이프라인"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "defusedxml==0.7.1",
+    "langchain==1.4.7",
+    "langchain-core==1.7.3",
+    "langchain-openai==1.7.3",
+    "langgraph==1.2.18",
+    "langgraph-checkpoint-sqlite==3.1.2",
+    "langsmith==0.14.16",
+    "neo4j==6.4.1",
+    "openpyxl==3.1.5",
+    "pandas==3.1.0",
+    "pydantic==2.14.2",
+    "python-dotenv==1.2.4",
+    "python-ulid==4.1.0",
+    "pyyaml==6.0.3",
+    "sqlalchemy==2.1.6",
+    "typer==0.27.3",
+]
+
+[project.scripts]
+registry = "registry.cli:app"
+
+[tool.uv.build-backend]
+module-name = "registry"
+
+[build-system]
+requires = ["uv_build==0.12,<0.13"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "langgraph-cli[inmem]==0.4.40",
+    "pytest==9.2.0",
+    "testcontainers[neo4j]==4.15.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["neo4j: Neo4j(testcontainers)가 필요한 테스트. Docker 없이 돌릴 때 -m \"not neo4j\"로 뺀다"]

@@ -1,0 +1,20 @@
+.venv/
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.langgraph_api/
+dist/
+*.egg-info/
+
+# 비밀 값. .env.example과 .env.studio(비밀 값 없음)는 커밋한다
+.env
+.env.*
+!.env.example
+!.env.studio
+
+# 로컬 데이터
+data/neo4j/
+data/neo4j-eval/
+data/uploads/
+data/*.sqlite*

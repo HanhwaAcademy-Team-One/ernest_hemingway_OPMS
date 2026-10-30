@@ -1,0 +1,271 @@
+# 결정 기록 · 부품 등록 자동화 뼈대
+
+`docs/PRD.md`(v0.3.4)의 가정과 부록 B~E. 절 번호·앵커는 PRD를 가리킨다.
+
+## 가정과 팀 확인 필요 사항
+
+발표 자료와 기획서에 답이 없어 이 문서가 정한 것이다. 1은 팀이 답해야 하는 것, 2는 팀이 답해 확정된 것(10/29~10/30), 3은 이 문서가 정한 가정이다. 1은 '답이 필요한 시점'까지 답이 없으면 '현재 결정'대로 진행한다. 3은 바뀌면 '바뀌면 영향' 열의 섹션만 고친다.
+
+### 1. 팀 확인 필요 (답이 필요한 시점 순)
+
+| # | 질문 | 현재 결정(답이 없을 때의 기본값) | 답이 필요한 시점 | 바뀌면 영향 |
+| --- | --- | --- | --- | --- |
+| T2 | 사람이 고친 값을 LLM 값으로 되돌리는 조치를 뼈대에 넣을까 | 넣지 않는다. 같은 값을 edit로 다시 넣는다 | Step 0w(계약) | 넣으면 계약에 `clear_overrides: [prop_key]`, `apply_decision` ③에 한 줄 |
+| T3 | 자동 승인 범위(발표 '오늘 결정' 항목) | 전건 검토. auto 모드는 평가 전용이며 오류가 있으면 보류 종료 | Step 1(분기) | 고신뢰 자동 등록을 넣으면 8절에 분기 추가, auto_decide를 운영에도 사용 |
+| T4 | "8mm"처럼 나사 규격을 지름으로 쓴 표기를 M8로 추정할까 | `value_patterns`로 변환하고 `inferred` 경고 + 중복 판정 상한(suspected) | Step 2a(원본), Step 3(gold) | 변환하지 않으면 properties.yaml에서 패턴 제거, spec_02 gold를 format 오류·후보 없음으로 |
+| T5 | 표면처리 어휘: "Zn" = 아연도금, "ZnCr" = 아연도금+크로메이트(별도 개념)가 현업 용어와 맞나 | 위와 같이 등록 | Step 2a(원본) | terms.csv·concepts.csv만 수정 |
+| T6 | 협력사 품번을 문서에서도 읽을까, 입력으로만 받을까 | 공급사는 입력으로 받고, 협력사 품번은 입력이 없으면 문서에서 읽는다 | Step 3(gold), Step 5(추출) | 입력 전용이면 extract의 `supplier_part_no` 제거, spec_05 gold inputs 수정 |
+| T7 | 유사 판정 UI 권한(발표 '오늘 결정' 항목) | 뼈대는 로그인 없는 단일 화면. 권한 구분 없음 | 뼈대 이후(웹 연결) | 검토 목록·인증 설계, 계약 변경 없음 |
+| T8 | 데모 클래스 4종(볼트·모터·케이블·베어링)(발표 '오늘 결정' 항목) | 뼈대는 육각볼트·육각플랜지볼트 2개, 4종은 뼈대 이후 | 뼈대 완료 전(일정) | 뼈대에 넣으면 Step 2a·3 분량 증가, 모터·케이블은 아래 '이 문서가 정한 가정'의 자료형 확장 선행 필요 |
+| T9 | 실제 협력사 사양서로 시연할까. 하면 문서 원문이 OpenAI API와 LangSmith(외부 서비스)로 나간다 | 가상 사양서만 쓴다. 실제 문서는 반출 허락을 받은 것만 | Step 0(설정), 발표 준비 전 | 실제 문서를 쓰면 LangSmith 입력·출력 숨김을 켜고(추적은 남고 본문은 빠진다) DECISIONS에 반출 범위를 적는다 |
+
+### 2. 확정된 결정(팀 답변)
+
+| # | 질문 | 결정 | 영향 |
+| --- | --- | --- | --- |
+| D1 | 입력 데이터를 제공하나(기획서 질문 1번) | 제공 없음. 가상 사양서를 직접 만든다 | Step 3. 규칙을 쓴 사람이 사양서도 쓰면 gold가 규칙에 맞춰지기 쉽다. 사양서는 온톨로지를 만들지 않은 팀원이 실제 협력사 카탈로그·BOM 양식을 참고해 쓰고, 30~50건 확장 때도 같은 원칙을 지킨다 |
+| D2 | Agent의 스키마 자동 추출(기획서 질문 2번) | 확장 기능. 뼈대는 사전 정의 온톨로지 기준 | 2절 범위 표, 개발 순서 끝의 '확장 기능: 스키마 자동 추출'. 초안은 YAML PR로만 나오고 사람이 검수한다 |
+| D3 | 사용할 LLM | OpenAI GPT-6.1 Sol(`LLM_MODEL=openai:gpt-6.1-sol`). 비교 실험이 필요하면 GPT-6 Luna를 같은 데이터셋으로 돌린다 | Step 0 `.env.example`, Step 5, Step 9, 부록 A(strict 스키마). 아래 비용·인증 참고 |
+| D4 | API 비용을 어느 계정에서 낼까 | 팀의 ChatGPT Pro 구독에 딸린 월 API 크레딧을 쓴다(아래). Claude Pro는 월 API 크레딧 대상이 아니어서 LLM을 GPT로 바꿨다 | Step 0(.env의 `OPENAI_API_KEY`) |
+| D5 | confirmed 중복을 신규 품번으로 등록해도 되나(구 T1) | 금지. confirmed면 그 품번에 `link_to`하거나 reject만 가능하다. 웹 검토 화면의 선택지는 '기존 품번에 연결 / 신규 등록 / 반려'이고 confirmed면 '신규 등록'이 비활성이다. 핵심 속성이 같은데 다른 부품이면 reject 후 구분 속성을 `key_properties`에 추가하는 규칙 변경으로 해결한다 | 계약에 `register_as_new` 없음, 7절 reserve 2, 9절, Step 0w 화면, Step 1 테스트 l, Step 8 spec_05 테스트 |
+| D6 | 등록된 품번의 속성값을 바꾸고 이력을 남길 수 있나 | 확장 기능으로 넣는다. 수정도 검토를 거치고, 바뀔 때마다 `:PartRevision`으로 이전 값을 남긴다. 뼈대에는 계약·운영 DB의 `review_kind` 자리만 둔다 | 2절 범위 표, 9절 `review_kind`, 10.7절 `review_task.kind`, 개발 순서 끝 '확장 기능: 등록 후 속성 변경과 이력' |
+| D7 | 이미 만든 프론트엔드 목업을 어떻게 합칠까(10/30) | 목업(K-PLM 디자인, 화면 S-01~S-04)을 웹의 기준으로 삼는다. 경로와 화면 흐름은 목업의 API 초안, 응답 본문은 PRD 계약. FastAPI는 그래프와 화면 사이의 얇은 층 | 9.2절, Step 0w, Step 10 |
+| D8 | 제품(펌프·밸브, BOM)과 부품(볼트) 중 무엇을 기준으로 할까(10/30) | 둘 다. 뼈대의 중심은 볼트 부품 등록이고, 제품과 BOM은 부품 마스터 위의 확장 기능으로 설계한다. 목업의 제품·BOM 화면은 기능 플래그로 숨겨 둔다 | 2절 범위 표, 개발 순서 끝 '확장 기능: 제품과 BOM' |
+| D9 | 검토 화면에서 고친 값을 언제 서버에 반영할까(10/30) | 화면에서 고침 → '저장'(서버 보관, 라운드 없음) → '서버에 반영'(저장분 전체가 edit 하나, 라운드 1개). 저장분이 있으면 승인할 수 없다. 목업의 0.5초 자동 저장은 없앤다 | 9.2절 A-05·A-12, 10.7절 `draft_edit`, Step 0w·10 |
+| D10 | 프론트엔드 스택(10/30) | 목업을 TypeScript(strict) + pnpm으로 전환하고 타입은 계약 JSON Schema에서 생성한다. 의존성 버전은 목업 것을 유지 | Step 0w, CLAUDE.md 기술 스택 |
+
+**비용·인증(D3·D4).** ChatGPT 구독과 OpenAI API는 원래 따로 과금되지만, 2026-10-28부터 ChatGPT Pro와 Business 구독자는 매달 API 크레딧을 받는다. Pro는 등급별로 월 $100·$200·$500, Business는 Standard 좌석당 $20·Premium 좌석당 $100(워크스페이스 합산 $500 상한)이다([OpenAI Developers 공지](https://x.com/OpenAIDevs/status/2115583721994944972), [도움말](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)).
+
+- **v0.3.4 검토 메모(10/30)**: 위 금액은 이 문서 밖에서 다시 확인하지 못했다. 9/29 보도는 Pro 플랜의 크레딧이 달러당 절반으로 줄었다고 전하지만 금액은 밝히지 않았다([AI Weekly](https://aiweekly.co/alerts/openai-reopens-200-chatgpt-pro-to-new-users-halves-api-credits-and-kills-5-hour)). 팀 계정의 결제 화면에서 실제 금액을 확인해 이 칸을 고친다. 아래 어림(뼈대 $5, 평가 1회 $5)대로라면 크레딧이 없거나 줄어도 선불 $20이면 충분하므로 일정에는 영향이 없다.
+- **모델 사양 확인(10/30)**: GPT-6.1 Sol은 2026-09-29 출시, 모델명 `gpt-6.1-sol`, 100만 토큰당 입력 $2·캐시 입력 $0.10·출력 $10이다. 추론 강도는 low·medium(기본)·high·xhigh·max만 받고 none·minimal은 받지 않는다. 도구 호출은 Responses API에서만 되지만 이 PRD는 도구 호출 없이 json_schema 구조화 출력만 쓴다([SmartScope](https://smartscope.blog/blog/changed-gpt-6-1-sol-1-point-behind-2026/)). settings의 `reasoning_effort: low`가 빠지면 기본값 medium으로 비용·지연이 늘어나므로 Step 0·5에서 전달을 확인한다.
+- **확인할 것**: 팀 계정이 ChatGPT **Pro**인지 **Plus**인지. 발표된 대상은 Pro와 Business이고 Plus는 언급이 없다. Plus라면 크레딧이 없으므로 OpenAI API 플랫폼에서 선불 크레딧을 따로 산다(비용은 아래 어림과 같다).
+- **준비**: ChatGPT 결제 설정에서 크레딧을 받고, 크레딧이 연결된 API 조직에서 API 키를 만든다. 크레딧은 구독 하나당 API 조직 하나에 묶이므로, 팀원은 그 조직에 초대받아 각자 키를 쓴다. 크레딧 만료·이월 규칙과 대상 모델은 도움말 문서에서 확인하고 이 칸을 고친다.
+- **역할 분리**: 코딩 에이전트(Claude Code)는 각자의 Claude Pro 구독으로 쓰고, 파이프라인·평가는 OpenAI API 키로 쓴다.
+- **단가**(2026-10 기준, 100만 토큰당 Standard): GPT-6.1 Sol 입력 $2·출력 $10, GPT-6 Luna 입력 $0.10·출력 $0.50([가격표](https://developers.openai.com/api/docs/pricing)).
+- **예상 비용(가정한 토큰 수 기준 어림)**: 사양서 1건 실행은 매핑 1회(입력 약 2천·출력 약 3백 토큰)와 추출 1~2회(입력 약 3천·출력 약 8백 토큰)로, 입력 약 7천·출력 약 1.5천 토큰이다. GPT-6.1 Sol로 건당 약 $0.03이다(추론 토큰이 출력으로 과금되면 더 늘 수 있어 추론 강도를 low로 둔다). 뼈대 전체는 $5 안팎, 30~50건 × 3회 평가 실험 한 번은 $5 안팎으로, 월 크레딧 $100 안에 충분히 들어간다. 실제 토큰 수는 Step 5 이후 LangSmith에서 확인해 고친다.
+- **절약**: gold test와 단위 테스트는 LLM을 부르지 않는다. 반복 평가는 `num_repetitions`를 개발 중에는 1로 줄이고 발표용 수치에만 3을 쓴다.
+
+### 3. 이 문서가 정한 가정
+
+**온톨로지·규칙**
+
+| 항목 | 결정 | 바뀌면 영향 |
+| --- | --- | --- |
+| 온톨로지 표현 | LPG(Neo4j). OWL 추론·SHACL 대신 컴파일러의 상속 평탄화와 Python 규칙 플러그인 | 외부와 RDF로 주고받아야 하면 내보내기 추가 |
+| 검증 위치 | 실행은 버전별 스냅샷(`CompiledOntology`)으로 Python 검증. Cypher는 제품 조회·등록·영향 분석 | Cypher 검증으로 되돌리면 10.5절을 쿼리로, 단위 테스트에 Neo4j 필요 |
+| 규칙 원본 | YAML·CSV를 Git으로 관리, Neo4j는 한 방향 동기화 결과 | 3절 원칙 2, 10.4절 |
+| 속성 간 규칙 | 뼈대는 `conditional_in` 한 유형. 유형마다 플러그인 파일 하나 | `rules/`에 파일 추가 |
+| 미해소 개념 | 등록 불가(`unresolved_concept` error) | 경고로 낮추려면 개념 외 값 저장 방식 추가 |
+| 유사도 계열 | 핵심 속성을 정의한 조상(family_root) 아래 전체, 형제 클래스 포함 | 형제 후보가 suspected로 자주 뜨면 suspected 임계값 상향 검토 |
+| 블로킹 저장 | `:Part.blocking_key` 파생 속성 하나 + 인덱스 하나 | 블로킹 정의를 바꾸려면 재계산 마이그레이션 필요(뼈대 이후) |
+| 속성 삭제·변경 | 제품이 쓰는 속성의 삭제·이름·자료형·기준 단위·개념 체계 변경, 블로킹 정의 변경은 sync가 막는다. 마이그레이션 도구는 뼈대 이후 | 10.4절 3번 |
+| 전산볼트·반나사볼트 | '나사부 길이'는 선택 속성, 클래스는 나누지 않는다 | properties·constraints만 수정 |
+| 자료형 확장 | 뼈대는 string·decimal·concept을 노드에 직접 구현. 단위 변환표는 v0.3.4부터 `ontology/units.csv`(데이터). 모터·케이블(다중값·범위·복합 표기) 전에 `ontology/datatypes/` 플러그인으로 옮긴다 | 4종 클래스 추가 일정(T8) |
+| 개념값 표현 | 개념형 값은 선택 가능한 개념 코드 또는 None, 모호하면 `candidates`(5절 불변식). 선택 불가 개념(`Stainless`)도 등록 불가(`not_in_allowed` error) | '강종 미상' 같은 값을 받아야 하면 그 개념을 선택 가능으로 바꾸는 규칙 변경으로 |
+| 단위 생략 | `assume_unit: true`인 속성(길이·피치)만 조용히 기준 단위로 간주, 그 외는 `unit_assumed` 경고 | properties.yaml만 수정 |
+
+**파이프라인 판단**
+
+| 항목 | 결정 | 바뀌면 영향 |
+| --- | --- | --- |
+| 매핑 점수 | LLM 자기평가 대신 코드 공식(직접 표기·구분 근거·경쟁 후보), 계수는 settings | 데이터셋 30건 이후 로지스틱 보정 |
+| 매핑 구분 근거 게이트 | 구분 속성이 있는 클래스는 근거가 없으면 0.6 상한 → 검토로. 반대로 형제 클래스의 구분 속성이 원문에 보이면 같은 상한(형제 근거 게이트) | settings `mapping.score.distinguishing_missing_cap` |
+| 재추출 범위 | format, evidence_mismatch, 원문에 흔적이 있는 missing_required만. 사람이 값을 준 뒤(overrides 있음)에는 없음, set_class 직후 첫 추출은 허용 | settings `extract.retryable_codes`, 7절 재추출 대상 |
+| 임계값 | 매핑 0.70, 유사 확정 0.95·의심 0.70, 재추출 1회. 길이 허용오차 0.2mm는 온톨로지 값(발표의 설명용 값) | settings 또는 classes.yaml만 수정, 데이터셋으로 재조정 |
+| 문서당 후보 수 | 뼈대는 문서 1개 = 후보 1개. 이후 문서 단계·후보 단계를 나누고 후보마다 별도 thread | State·CLI에 문서 단위 추가 |
+| 품번 형식·순번 | 신규는 `P-000001`. 순번과 예약은 Neo4j(`:Sequence`, `:PartReservation`), review_id에 묶어 예약. 충돌하면 예약을 폐기하고 새 번호. 시드는 발표 예시 유지 | Step 8 |
+| 식별자 | `review_id`·`doc_id`는 ULID(저장소를 넘나드는 키). `rv-0001`·`doc-0001`은 표시 번호 | 3절 원칙 11, 5절, 10.7절 |
+| 중복 판정 시점 | 검토 전 dedupe + 신규 등록 순간 재확인(`:DedupeLock`, stale). 검토 대기 건끼리의 사전 비교는 하지 않는다 | 7절, 10.7절. 대기 건끼리 미리 경고하려면 운영 DB에 검토 대기 블로킹 키를 두는 확장 |
+| 협력사 | 코드 목록(`suppliers.yaml`)에 있는 것만. 협력사 품번은 비교 키로 찾고 원래 표기로 보인다. 문서에서 읽은 협력사 품번은 사람 확인 후에만 저장 | 10.1절, 10.3절, 7절 reserve 3 |
+
+**저장소·평가**
+
+| 항목 | 결정 | 바뀌면 영향 |
+| --- | --- | --- |
+| Neo4j 에디션 | Community(DB 1개, 고유 제약만). 평가는 별도 컨테이너 | Enterprise면 DB 분리로 격리 단순화 |
+| 운영 DB | 검토 건·근거·이력은 RDB(SQLite, 단일 프로세스) | 처음부터 Postgres면 Step 0 Compose에 추가 |
+| 정답 관리 | `data/gold/`의 기대 결과·고정 LLM 출력과 실행 가능한 gold test(8건). 손계산 문서는 두지 않는다. 같은 gold가 LangSmith 데이터셋의 정답 | 13.1절, Step 3·9 |
+| 검토 화면 보관 | 라운드마다 payload를 운영 DB `review_payload`에 남기고, API는 체크포인터 대신 이것을 읽는다 | 9.2절, 10.7절 |
+| 스냅샷 재현 | Neo4j `OntologyVersion.snapshot` + git 커밋·컴파일러 버전. 더러운 트리의 sync는 dev에서만 | 10.4절 |
+| Studio 격리 | `langgraph dev`는 `.env.studio`(별도 운영 DB 파일, 평가용 Neo4j, dry_run) | 8절, 13절 |
+
+**스택·범위**
+
+| 항목 | 결정 | 바뀌면 영향 |
+| --- | --- | --- |
+| Python | 3.12+ (`requires-python >=3.12`, `.python-version` 3.12) | `pyproject.toml`, `.python-version`, CLAUDE.md 기술 스택 |
+| 프론트엔드 | 팀 목업에서 전환한 pnpm + Vite 5 + React 18 + TypeScript(strict) + Tailwind 3 + react-router 6, Node.js LTS(D10). 로그인 없는 단일 페이지 앱이라 Next.js는 쓰지 않는다 | SSR이 필요하면 Next.js로 바꾸고 Step 0w의 4번만 수정 |
+| API·웹 시점 | 목업 옮기기·계약 맞추기는 Step 0w(Step 1과 병렬), 실제 그래프 연결은 Step 10(Step 8 이후, Step 9와 병렬) | 9.2절, Step 0w·10 |
+| 웹 개발용 백엔드 | Step 9까지는 브라우저 안 가짜 API(개발 빌드 전용), Step 10부터 데모 백엔드(`REGISTRY_BACKEND=gold`)로 바꾸고 가짜 API를 지운다 | 9.2절, Step 10 |
+| 웹 재개 | 비동기 작업(`api_action`), 멱등 키는 `action_id`, 결과는 `GET /actions/{action_id}` | 9.2절 |
+| 에이전트 도구 | Claude Code 기준(`CLAUDE.md`), 다른 도구는 파일명만 변경 | 없음 |
+
+### 4. 일정
+
+기간은 10/29~11/11, 14일이다. 파이프라인 11단계(Step 0~9, 2a/2b)가 사실상 직렬이고, 웹은 Step 0w(목업 옮기기, Step 1과 병렬)와 Step 10(실제 연결, Step 9와 병렬)으로 나뉜다. 목업이 이미 있어 웹 데모 준비 시간이 v0.3.2보다 2~3일 줄었다. v0.3.4의 수정은 대부분 PRD 문장과 테스트 추가이고, 코드량이 늘어나는 곳은 Step 8(Neo4j 예약·잠금)과 Step 10(작업 멱등성)이다. 아래 관문을 넘지 못하면 그 줄의 축소안을 쓴다.
+
+1. 10/31: 이 v0.3.4 확정, Step 0 완료, 0w 착수
+2. 11/3: Step 1·2a·2b 완료. 미달이면 `ontology diff`의 영향 분석 출력을 뺀다
+3. 11/6: Step 3~6 완료, gold의 parse·llm·normalize 묶음 통과. 미달이면 추가 gold는 spec_06·08 두 건만
+4. 11/8: Step 7·8 완료, 되돌아온 건·재실행·등록 순간 중복·운영 DB 초기화 테스트 통과. 이 관문은 줄이지 않는다
+5. 11/10: Step 9(smoke, 반복 1회)와 Step 10 완료. 미달이면 평가는 발표 수치만 3회 반복, 웹은 spec_03 한 흐름만 실제 API로
+6. 11/11: 발표
+
+- 줄일 수 있는 것: `ontology diff`의 영향 분석 출력, xlsx 병합 셀 처리, 평가 full split, 웹의 `build:preview`. TS 전환이 밀리면 화면 단위로 나눠(api·검토 화면 먼저, 부품 목록 나중) 진행한다. 더 줄여야 하면 `extraction_attempts` 이력(재추출 전 LLM 값)과 `registry reconcile`의 `--apply`를 뼈대 이후로 미룬다.
+- 줄이면 안 되는 것: 8절 분기 테스트, Step 8의 재실행·되돌아온 건 회복 테스트, 등록 순간 중복(stale)·운영 DB 초기화·품번 충돌 회귀 테스트, Step 10의 이중 클릭·STALE_ROUND 테스트, gold test. 데모 중 "등록이 두 번 됐다", "고친 값이 바뀌었다", "고쳐도 승인이 안 된다", "승인했는데 화면이 안 넘어간다"는 가장 치명적인 장면이다.
+- v0.3.2·v0.3.4의 수정은 Step 수를 늘리지 않는다. `lifecycle`·`decision`은 Step 1의 테스트를 그래프 통합 테스트에서 순수 함수 테스트로 옮기고, gold test는 Step 3의 손계산 문서를 대신한다.
+
+### 5. v0.3.4 검토에서 뼈대 이후로 미룬 것
+
+| 항목 | 내용 | 미룬 동안의 대응 |
+| --- | --- | --- |
+| 검토 중 협력사 수정 | 검토 화면에서 `supplier`·협력사 품번을 고치는 조치(계약 `supplier_edits`) | `supplier_part_mismatch`·`supplier_unknown` 메시지에 '반려 후 다시 업로드'를 적는다 |
+| 사람 값의 근거 분리 | 사람 수정값의 `raw_text`·`block_id`를 비우고 이전 근거를 `replaced_evidence`로 남기기 | 지금은 기존 추출값의 근거를 유지하고 `methods=["human"]`으로 구분한다. 화면은 methods로 '담당자 입력'을 표시한다 |
+| 테스트 온톨로지 관리 | `tests/fixtures/ontology/` 복사본 대신 실행 시 `ontology/`를 복사하고 변형만 패치 | 복사본을 고칠 때 `ontology/`와 같은 커밋에서 고친다 |
+| PRD 파일 분할 | `docs/prd/` 주제별 파일로 나누기 | 앵커(`{#graph}` 등)로 참조한다 |
+| 결정 모델 단일화 | `ReviewDecision` TypedDict를 Pydantic 모델 하나(내부용 `auto_hold` 서브클래스)로 | 9.1절 동기화 테스트 |
+| 속성 기반 테스트 | hypothesis로 `normalize_term` 멱등성, 단위 변환 왕복, `blocking_key` 순서 무관 | 매개변수 표 테스트(`parametrize`)로 대신한다 |
+
+## 부록 B · v0.2 검토 항목 반영 위치
+
+v0.3 당시 기록이다. 표의 `ground_truth`·`ground_truth_walkthrough.md`는 v0.3.2에서 `data/gold/`와 gold test(13.1절)로 바뀌었다.
+
+| 검토 항목 | 문제 | v0.3 반영 |
+| --- | --- | --- |
+| C1 | auto 모드 무한 루프 | 8절 `auto_hold` → END(needs_review), Step 1 테스트 h |
+| C2 | 사람 수정값을 재추출이 덮어씀 | 5절 `overrides`, 3절 원칙 6, 7절 재추출 대상(decision 있으면 없음), 부록 A.4 5·6, Step 6 테스트 |
+| C3 | 이슈 생명주기 없음 | 5절 `issues_by_stage` 리듀서, 6절 이슈 모델·`active_issues`, set_class 초기화, Step 1 test_issues |
+| C4 | 품번 재발급, 유령 품번 | 7절 `reserve_part_no` 노드, 10.7절 예약·등록 순서, `link_to`는 MATCH, `link_conflict`, Step 8 재실행 테스트 |
+| C5 | ground_truth 달성 불가(8mm, Zn, 문서 속 협력사 품번, 가중치) | 10.1절 `value_patterns`·terms(Zn), extract의 `supplier_part_no`, 가중치를 KEY_PROPERTY로, Step 3 ground_truth·`ground_truth_walkthrough.md` |
+| C6 | 미해소 개념 등록, "None" 동의어 | 6절 `unresolved_concept`(error), `null_tokens`, `is_none` 개념과 `presence=stated_none` |
+| C7 | 평가가 오염된 마스터를 읽음 | 12절 평가 격리(`neo4j-eval`, `eval prepare`, 시드 해시 확인) |
+| D1 | settings에 속성 이름 | KEY_PROPERTY의 weight·tolerance, settings는 전역 값만 |
+| D2 | 코드 상수 등급 | 6절 등급 출처 열, settings `issue_levels` |
+| D3 | 제약 덮어쓰기 모호 | 10.1절 필드 단위 상속, 10.2절 컴파일 시 펼치기 |
+| D4 | 계열에 형제 누락 | 7절 family_root, 10.6절 FIND_CANDIDATES |
+| D5 | 개념형 블로킹 키, 인덱스 없음 | 컴파일 검사(리터럴 블로킹 키), 개념 코드도 노드 속성, `ddl.py` 인덱스 |
+| D6 | 속성 삭제·변경 시 고아 값 | 10.4절 3번 제품 보호 확장 |
+| D7 | 판단 버전 기록 부정확, 실행 중 버전 혼재 | 3절 원칙 3, 스냅샷 고정, 승인 시 재고정, register 트랜잭션 내 버전 확인, git_commit·정규 해시 |
+| D8 | trace가 문서당 하나가 아님 | 12절 metadata `thread_id`, `langsmith_thread` |
+| D9 | 타입·문서 구성 모순 | 5절 타입 수정(raw_text optional, raw_value, presence, note), block_id 규칙, docs/PRD.md에 부록 A 포함, rv-0001 발급 규칙, `property_specs`로 이름 통일 |
+| P1 | 매핑 프롬프트 | 부록 A.1(도메인 예시 제거, 근거 우선 필드 순서, 범주 신호, 문서 지시 무시), 7절 코드 점수, 후보 필터 → 정렬 |
+| P2 | 추출 프롬프트 | 부록 A.2(presence, 복합 표기 일반화, 형식 변환 금지, 허용값은 힌트, 표기 예 열의 출처 = property 표기) |
+| P3 | 재추출 프롬프트 | 부록 A.3(대상 속성만, not_found가 올바른 답), 재추출 범위 제한, 평가자 `no_fabrication` |
+| P4 | CLAUDE.md | PRD 참조 위주로 축소, 멈출 범위 열거, ground_truth·ontology·파괴 명령·비밀 금지 |
+| P5 | 개발 순서 | Step 2a/2b 분할, 스텁 분기 제거(node_overrides), 누락 테스트 추가, 실제 LLM 기준 3회 반복, version 올리기 명시 |
+| A1 | 그래프 구조 | `stage_review`, `reserve_part_no`, needs_review 종료 |
+| A2 | 스냅샷 | 10.2·10.5절, `OntologySource` |
+| A3 | 규칙 유형 확장 | `ontology/rules/` 플러그인 |
+| A4 | 의존성 주입 | 11절 Runtime context, `resolve_context` |
+| A5 | 오류 처리 | 11절 재시도 정책, `failed`, `registry retry` |
+| A6 | 이력 덮어쓰기 | 10.7절 `evidence_event`(추가만) |
+| A7 | 계약·확장 | 9절 `contract_version`, 문서 단계·후보 단계 분리 방침 |
+| A8 | 평가 설계 | 12절 평가자 5종, `num_repetitions=3` |
+
+## 부록 C · v0.3.1 검토 항목 반영 위치
+
+| 검토 항목 | 문제 | v0.3.2 반영 |
+| --- | --- | --- |
+| C1 | reserve·register 단계 오류가 지워지지 않아 승인이 영구히 막힘 | 6절 무효화 표(`resume` → reserve·register), `lifecycle.invalidate`, 9절 되돌아온 건 설명, Step 1 테스트 i, Step 8 회복 테스트 |
+| C2 | register의 `ontology_changed`가 warning이라 등록 없이 END | 5절 `register_outcome`, 3절 원칙 8, 8절 `route_after_register`, 10.7절 등록 순서, Step 1·8 테스트 |
+| C3 | `repinned`를 되돌리는 규칙이 없어 승인 루프 | 5절 주석, 7절 `apply_decision` ⑤⑥(매 재개마다 재계산), 8절 표, Step 1 테스트 j |
+| C4 | 저신뢰 매핑 경로에서 추출 없이 approve 가능 | 6절 `allowed_actions`, 9절 계약 설명·예시, Step 0w 목업, Step 1 테스트 b |
+| C5 | confirmed 중복을 신규로 승인, 협력사 품번이 품번 둘을 가리킴 | confirmed 신규 등록 금지(가정 D5), 6절 `duplicate_confirmed`·`duplicate_unresolved`·`supplier_part_taken`, 7절 reserve 1~4, 10.7절 4, Step 8 spec_05 테스트 |
+| C6 | 신규 등록의 MERGE가 기존 품목을 덮어씀 | 3절 원칙 9, 6절 `part_no_collision`, 10.7절 3, Step 8 순번 초기화 테스트 |
+| C7 | dedupe가 현재 그래프의 계층을 탐색 | 7절 유사도 2, 10.5절 `descendants`, 10.6절 쿼리, Step 7 고정 버전 재현 테스트 |
+| H1 | 사람 값에서 나온 normalize 오류가 가려짐 | 6절 `active_issues`(extract 단계만 제외), Step 1·6 테스트 |
+| H2 | 기준 단위·체계 변경 무방비 | 10.4절 3번 확장, Step 2a 테스트 |
+| H3 | 블로킹 인덱스 미사용 | 10.3절 `blocking_key`, 10.6절 쿼리, ddl.py 예외 제거, CLAUDE.md 원칙 12, Step 7 EXPLAIN 테스트 |
+| H4 | 재고정 후 property_specs가 옛 버전 | 7절 `apply_decision` ⑤, 6절 `class_removed`, Step 1 test_decision |
+| H5 | 구분 근거 없이 하위 클래스 통과, 부동소수 경계 | 7절 구분 근거 게이트·반올림, settings `distinguishing_missing_cap`·`round_digits`, Step 5 테스트 |
+| H6 | 재추출 전 LLM 값이 이력에 없음 | 5절 `extraction_attempts`, 부록 A.4 6, 7절 stage_review, Step 8 spec_01 테스트 |
+| M-1 | set_class 뒤 재추출 조건 모순 | 7절 재추출 대상(`overrides` 기준), 3절 원칙 6, Step 1 테스트 e, Step 6 테스트 |
+| M-2 | 규칙의 null 처리 | 10.5절 규칙 플러그인 설명, Step 2b 테스트 |
+| M-3 | null 표기와 stated_none 순서 | Step 6 normalize 공통 ①② |
+| M-4 | overrides 병합·되돌리기 | 5절 설명(키 단위 병합), 가정 T2(되돌리기는 범위 밖) |
+| M-5 | dedupe 이슈 코드 미정의 | 6절 `duplicate_confirmed`·`supplier_*` |
+| M-6 | supplier 없음·불일치 | 6절 `supplier_unknown`·`supplier_part_mismatch`, 7절 유사도 1, 10.7절 4 |
+| M-7 | 저장소 간 정합 | 11절 `registry reconcile`, Step 8 |
+| M-8 | 평가 동시 실행과 첫 검토 시점 | 12절 실험 실행, Step 9 target·격리 테스트 |
+| M-9 | `auto_hold`가 계약으로 샘, class_inconsistent 중복 보고 | 9.1절, Step 0w, 6절 표 |
+| 유지보수 M1 | 수명 규칙 분산 | `lifecycle.py`, 3절 원칙 7, CLAUDE.md 원칙 6 |
+| 유지보수 M2 | review 노드 과밀 | `decision.py`, 7절 review, CLAUDE.md 원칙 11 |
+| 유지보수 M4 | 손계산 문서 드리프트 | gold test(13.1절), Step 3, 단계적 활성화 |
+| 유지보수 M5 | 계약 표현 중복 | 9.1절 선택·null 구분 규칙과 동기화 테스트(TypedDict 제거는 보류) |
+| 유지보수 M6 | State 접근 규율 | 5절 `NODE_WRITES`, Step 1 test_node_writes |
+| 유지보수 M7 | 버전 올림 누락 | 10.2절 올림 기준, `ontology diff` 제안, `versions.lock` 테스트 |
+| 유지보수 M3·M8 | 자료형 플러그인, 문서 앵커 | 뼈대 이후(가정의 '자료형 확장'). 문서 앵커는 PRD를 docs/에 옮길 때 적용 |
+
+## 부록 D · v0.3.3 프론트엔드 목업 병합 반영 위치
+
+| 목업에서 온 것 | 다르던 점 | v0.3.3 반영 |
+| --- | --- | --- |
+| 화면 S-01~S-04, K-PLM 디자인(DESIGN.md, tailwind 토큰, 셸) | PRD는 검토 화면 하나만 새로 만들 계획이었다 | 2절 범위, 13절 web/ 구조, Step 0w 4번(동작 바꾸지 않고 옮김) |
+| API 초안 A-01~A-11(documents·drafts·products) | PRD는 `/api/reviews` 목업 두 개뿐이었다 | 9.2절(경로는 목업, 본문은 계약, A-12~A-15 추가), Step 10 |
+| 펌프·밸브 제품, 모델번호·제조사, BOM | PRD는 볼트 부품, 품번·협력사 품번, BOM 범위 밖 | D8, 확장 '제품과 BOM', `VITE_FEATURE_PRODUCTS`, `part_label` |
+| 단계 upload·parse·extract·map·validate, 상태 review | 분류가 추출보다 먼저이고 정규화·중복 단계가 있다 | 9.2절 단계·상태, 10.7절 `current_stage`·uploaded |
+| 0.5초 자동 저장(PATCH) | 수정 한 번이 검토 라운드 하나 | D9, 9.2절 A-05·A-12, 10.7절 `draft_edit` |
+| '다른 제품(신규) / 같은 제품(반려)' | 같은 부품이면 연결, confirmed면 신규 금지 | D5, 9.2절 중복 선택, Step 0w 5번 |
+| `can_approve`를 서버가 계산 | 같음. 이름이 다르다 | `allowed_actions`·`approve_blockers`·`pending_edits` 세 값, CLAUDE.md '화면에서 판단하지 않는다' |
+| 반려 사유 DUPLICATE·LOW_QUALITY·NOT_PRODUCT·OTHER | D5의 '핵심 속성은 같지만 다른 부품'이 없다 | 9절 `reject_reason` 다섯 코드 |
+| 원문 줄(lines), 줄 강조 | PRD payload에 원문이 없었다 | 9절 `blocks`, `properties[].block_id` |
+| JavaScript + npm | PRD는 TypeScript + pnpm + 생성 타입 | D10, Step 0w 4번, ajv 스키마 검사 테스트 |
+| 허용 형식 pdf·xlsx·xls·csv | 뼈대 파서는 md·txt·xlsx | 9.2절 A-01, 뼈대 이후 pdf |
+
+## 부록 E · v0.3.3 검토 반영 위치
+
+v0.3.3 검토(치명 5건, 높음 11건, 중간·낮음 40여 건)와 그 재검토의 권고를 반영했다. 재검토에서 '대안 채택'으로 정한 항목은 원래 제안 대신 대안을 넣었다. 뼈대 이후로 미룬 항목은 가정 5절에 있다.
+
+| 검토 항목 | 문제 | 반영(권고) | 위치 |
+| --- | --- | --- | --- |
+| C1 | 운영 DB 초기화 후 재발급된 `rv-0001`·`doc-0001`이 thread·`created_by_review`·`:SourceDoc` 멱등 검사에 매치돼 남의 품목을 내 등록으로 오인하거나 덮어씀 | 대안 채택: 내부 키를 ULID로, 표시 번호 분리, 시작 가드 | 3절 원칙 11, 5절, 9절, 10.3절, 10.7절, Step 1 테스트 n·test_ids, Step 8 C1 회귀 |
+| C2 | 품번 충돌 후 같은 예약 번호로 영구 교착 | 대안 채택: 순번·예약을 Neo4j로, 충돌 시 예약 폐기 후 새 번호 | 6절, 7절 reserve 4, 10.3절, 10.6절, 10.7절 3-3, Step 8 C2 회귀 |
+| C3 | 중복 판정이 낡아 confirmed 중복이 신규 등록됨 | 원안 보완: 등록 트랜잭션에서 `:DedupeLock` 잠금 + 재판정, `stale`이면 dedupe로 | 4절, 5절, 6절 `duplicate_appeared`, 7절 유사도 7, 8절, 10.7절 3-1·3-2, Step 1 테스트 m, Step 8 |
+| C4 | 비동기 재개의 상태 구분 불가와 이중 제출 | 원안 보완: `action_id` 멱등 키, `review_round`, `GET /actions/{action_id}`, 대기열 진입 시 processing, 저장분을 한 트랜잭션에서 작업으로 이동 | 9절, 9.2절 A-12·A-16, 10.7절 `api_action`, Step 0w, Step 10 |
+| C5 | 선택 불가 개념이 경고만으로 등록됨 | 원안 보완(구조 우선): 개념값 불변식(`value`는 코드 또는 None, `candidates`), `not_in_allowed` error | 5절, 6절, 10.1절, 10.5절, Step 2b·6 |
+| A-1 | Studio가 운영 마스터에 등록 | 원안 보완: `.env.studio`(별도 운영 DB, 평가용 Neo4j, dry_run) | 8절, 11절, 13절, Step 0·1 |
+| A-2 | 재고정으로 빠진 속성이 `:Part`에 쓰임 | 원안 보완: `CompiledOntology.project()`를 쓰기 경계에, `unknown_property` 경고 | 6절, 10.5절, 10.7절, Step 2b·8 |
+| A-3 | API 스레드의 SQLite 체크포인터 접근 | 대안 채택: 실행기가 payload를 `review_payload`에 기록, API는 운영 DB만 읽음 | 7절 review, 9.2절 A-04, 10.7절, Step 1·10 |
+| A-4 | 구분 속성 없는 형제로의 확정 매핑, 단어 경계 없는 표기 일치 | 형제 근거 게이트(`sibling_markers`), `term_in_text` | 7절, 10.2절, 10.5절, Step 2a·5 |
+| A-5 | 스냅샷이 Neo4j에만 | 대안 채택: git 커밋 + `compiler_version`, 더러운 트리 sync 금지(dev 예외) | 10.3절, 10.4절, Step 2a |
+| A-6 | 재개 후 쓰기 중 실패의 재실행 동작 | 11절 명시, Step 1 테스트 n, Step 8 테스트 | 11절, Step 1·8 |
+| A-7 | 평가 thread 겹침 | C1의 ULID로 해소 | 12절 |
+| A-8 | 첫 검토 State를 updates로 잡음 | `stream_mode=["updates", "values"]` | 12절, Step 9 |
+| A-9 | trace id와 run id 혼동 | `run_tree.trace_id` 명시 | 12절 |
+| S-1 | 업로드 검증이 확장자뿐 | 크기·시트·행·블록 상한, 매직 바이트, 서버가 정한 파일 이름, defusedxml | 2절, 9.2절 A-01, Step 0·4·10 |
+| S-2 | 문서에서 읽은 협력사 품번이 그대로 마스터에 저장 | 원안 보완: 매칭엔 쓰되 저장은 `confirm_doc_supplier_part_no`, auto 모드는 자동 연결 안 함 | 3절 원칙 12, 5절, 7절, 8절, 9절, 10.7절 4, Step 0w·8 |
+| S-3 | `</document>`로 프롬프트 구획 탈출 | 대안 채택: 블록을 JSON 배열로 직렬화(프롬프트 0.3.0) | 부록 A, Step 5 |
+| S-4 | 원문이 외부 서비스로 반출 | 팀 확인 T9 | 가정 1절 |
+| S-5 | 인증 없음, reviewer 자기 신고 | `127.0.0.1` 바인딩 | 2절, CLAUDE.md, Step 0w·10 |
+| S-6 | 운영 빌드에 가짜 API | 개발 빌드 전용 + 동적 import, Step 10에서 삭제 | 9.2절, Step 0w·10 |
+| S-7 | Neo4j 포트 전체 공개 | `127.0.0.1` 바인딩, 빈·기본 비밀번호 거부 | Step 0 |
+| S-8 | value_patterns 정규식 역추적 | `normalize.max_value_length`로 자른 뒤 적용 | Step 0·2b |
+| S-9 | 반복 처리로 크레딧 소모 | `llm.max_calls_per_invocation`, `api.max_queue` | 11절, Step 0·5·10 |
+| F-1 | 클래스 없음 payload 미정의 | `ClassInfo.code` nullable, 예시 추가 | 9절, Step 0w |
+| F-2 | spec_03 기대값 모순(`:SupplierPart`) | 원안 유지: `:SourceDoc` 연결만 | 14절, Step 8 |
+| F-3 | 협력사 기준 데이터 없음, 협력사 품번 표기 차이 | `suppliers.yaml`, `normalize_part_no` 비교 키 | 10.1절, 10.3절, 10.6절, Step 2a·2b·10 |
+| F-4 | `PropertyView`에 자료형·선택지 없음 | `datatype`, `canonical_unit`, `allowed`, `candidates` | 9절, Step 0w |
+| F-5 | 단위 없는 값을 조용히 간주 | 대안 채택: 속성 데이터 `assume_unit`, 그 외 `unit_assumed` 경고 | 6절, 10.1절, Step 6 |
+| F-6 | 클래스 지정 시 저장분 남음 | 원안 유지: 버리고 `review_action.payload`에 기록 | 9.2절 A-13 |
+| F-9 | 예약 키 누락 | 원안 유지: 메타 필드 전부 예약 | 10.2절 |
+| F-10 | 사내 문서에 협력사 필수 | 협력사 선택 | 5절, 9.2절 A-01 |
+| F-11 | decimal 블로킹 키 형식 | 블로킹 속성은 string·concept만 | 10.2절 |
+| F-12 | 검토·등록 단계 표시 없음 | 단계 8개 | 9.2절 |
+| F-13 | 같은 파일 재업로드 감지 없음 | SHA-256, `duplicate_of` | 9.2절 A-01, 10.7절 |
+| F-14 | `final_value` 정의 없음 | 마스터에 남은 값, `differs` | 10.7절 |
+| M-1 | 가짜 API가 서버 규칙을 다시 구현 | 대안 채택: Step 10부터 데모 백엔드, 가짜 API 삭제 | 9.2절, Step 3·10 |
+| M-3 | 단위표가 코드에 | 원안 유지: `ontology/units.csv` | 10.1절, Step 6 |
+| M-4 | 절 번호 참조 | 원안 보완: 앵커만 지금, 분할은 뼈대 이후 | 이 문서의 쓰임, CLAUDE.md |
+| M-5 | 본문 제목 버전 | 수정 | 개발 PRD 제목 |
+| M-6 | 등급 출처 겹침 | 겹침 검사 | 6절, 10.2절, Step 2a |
+| M-8 | 프롬프트 버전 기록 위치 | `review_task.model`·`prompt_versions` | 7절 stage_review, 10.7절 |
+| T-1 | gold가 모두 정상 경로 | gold 8건(저신뢰, 비부품, 규칙 위반) | 13.1절, Step 3 |
+| T-2 | 경합 테스트 없음 | 원안 보완: 실행기 동기 모드로 순서를 테스트가 정함 | Step 8·10, CLAUDE.md 코드 규칙 |
+| T-3·T-4 | 치명 결함 회귀, Studio·명세 투영 | 회귀 테스트 | Step 1·2b·6·8 |
+| T-5 | `link_conflict`·`class_inconsistent` 미검증 | link_conflict 테스트. class_inconsistent는 변형 온톨로지 테스트를 Step 6에 둔다 | Step 6·8 |
+| T-6 | 허용오차 부동소수 경계 | 비교 전 반올림 | 7절 유사도 3, Step 7 |
+| T-7·T-8 | 업로드 보안, 프롬프트 인젝션 | 상한·형식 테스트, 인젝션 말뭉치 | Step 4·5·10 |
+| T-9 | 재개 후 실패 | Step 1 n, Step 8 | Step 1·8 |
+| T-10 | Neo4j 테스트 격리 | `clean_neo4j` 픽스처 | Step 0 |
+| T-12 | 계약 하위 호환 | CI 검사 | 9.1절, Step 0w |
+| T-13 | 3회 반복 판정 기준 | 판정 기준 명시 | Step 5 |

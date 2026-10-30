@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from dotenv import dotenv_values
+from pydantic import ValidationError
+
+from registry.config import PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
+from tests.conftest import TEST_ENV
+
+
+def _prd_settings_issue_codes() -> set[str]:
+    """PRD 6절 이슈 코드표에서 등급 출처가 settings인 코드."""
+    text = (PROJECT_ROOT / "docs" / "PRD.md").read_text(encoding="utf-8")
+    section = text.split("### 6. 이슈 모델", 1)[1].split("### 7.", 1)[0]
+    return set(re.findall(r"^\| `([a-z_]+)` \| [^|]+ \| settings \|", section, flags=re.MULTILINE))
+
+
+def test_issue_levels_cover_prd_settings_codes(settings: Settings) -> None:
+    codes = _prd_settings_issue_codes()
+    assert len(codes) >= 20, "PRD 6절 표를 읽지 못함"
+    assert codes <= set(settings.issue_levels), sorted(codes - set(settings.issue_levels))
+
+
+def test_issue_levels_have_no_codes_outside_prd(settings: Settings) -> None:
+    assert set(settings.issue_levels) <= _prd_settings_issue_codes()
+
+
+def test_env_overrides_defaults_and_empty_values_are_ignored() -> None:
+    s = load_settings(environ={**TEST_ENV, "REVIEW_MODE": "auto", "LLM_MODEL": ""}, dotenv_path=None)
+    assert s.REVIEW_MODE == "auto"
+    assert s.LLM_MODEL == "openai:gpt-6.1-sol"
+
+
+def test_invalid_mode_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        load_settings(environ={**TEST_ENV, "REGISTER_MODE": "yolo"}, dotenv_path=None)
+
+
+def test_unknown_settings_key_is_rejected(tmp_path: Path) -> None:
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(SETTINGS_PATH.read_text(encoding="utf-8").replace("top_k: 5", "top_k: 5\n  topk: 5"), encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
+
+
+def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
+    empty = tmp_path / "settings.yaml"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_settings(environ=TEST_ENV, settings_path=empty, dotenv_path=None)
+
+
+def test_settings_are_immutable(settings: Settings) -> None:
+    with pytest.raises(ValidationError):
+        settings.REVIEW_MODE = "auto"  # type: ignore[misc]
+
+
+def test_secrets_are_not_printed(settings: Settings) -> None:
+    assert "main-secret-pw" not in repr(settings)
+    assert "main-secret-pw" not in str(settings.neo4j_conn("main"))
+
+
+def test_neo4j_conn_targets(settings: Settings) -> None:
+    main = settings.neo4j_conn("main")
+    ev = settings.neo4j_conn("eval")
+    assert (main.uri, main.password.get_secret_value()) == ("bolt://localhost:7687", "main-secret-pw")
+    assert (ev.uri, ev.password.get_secret_value()) == ("bolt://localhost:7688", "eval-secret-pw")
+
+
+def test_studio_env_uses_separate_stores_and_dry_run() -> None:
+    """langgraph dev는 .env.studio를 먼저 올린다. 그 위에 .env 값이 빈 곳만 채운다."""
+    studio = {k: v for k, v in dotenv_values(PROJECT_ROOT / ".env.studio").items() if v is not None}
+    s = load_settings(environ={**TEST_ENV, "DATABASE_URL": "sqlite:///data/ops.sqlite", **studio}, dotenv_path=None)
+    assert s.REGISTER_MODE == "dry_run"
+    assert s.DATABASE_URL != "sqlite:///data/ops.sqlite"
+    conn = s.neo4j_conn("main")
+    assert conn.uri == s.NEO4J_EVAL_URI
+    assert conn.password.get_secret_value() == "eval-secret-pw"

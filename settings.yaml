@@ -1,0 +1,70 @@
+# 전역 임계값, 파이프라인 품질 이슈 등급, 재시도, null 표기, 업로드·호출·대기열 상한.
+# 온톨로지 규칙(필수·범위·형식·가중치·허용오차, 규칙 위반 등급)은 ontology/에 둔다. 속성 이름이 들어간 설정은 두지 않는다.
+mapping:
+  threshold: 0.70
+  max_candidates: 20
+  score:
+    base: 0.4
+    direct_term: 0.3
+    distinguishing: 0.2
+    competing_penalty: 0.15
+    distinguishing_missing_cap: 0.6
+    round_digits: 4
+
+extract:
+  max_retry: 1
+  retryable_codes: [format, missing_required, evidence_mismatch]
+  retry_missing_only_if_seen: true
+  evidence_mismatch_confidence_cap: 0.3
+
+normalize:
+  null_tokens: ["none", "null", "n/a", "na", "-", "—", "해당없음"]
+  decimal_places: 2
+  max_value_length: 64   # value_patterns 정규식을 적용하기 전에 값을 자르는 길이(정규식 역추적 방지)
+
+dedupe:
+  confirmed: 0.95
+  suspected: 0.70
+  top_k: 5
+
+issue_levels:
+  low_confidence: warning
+  evidence_mismatch: warning
+  ambiguous: warning
+  inferred: warning
+  unit_unconvertible: error
+  unit_assumed: warning
+  class_inconsistent: warning
+  unknown_property: warning
+  duplicate_confirmed: warning
+  supplier_part_mismatch: warning
+  supplier_unknown: warning
+  invalid_decision: error
+  ontology_changed: warning
+  class_removed: error
+  link_not_found: error
+  link_conflict: error
+  duplicate_unresolved: error
+  supplier_part_taken: error
+  part_no_collision: error
+  duplicate_appeared: error
+  revalidation_failed: error
+
+retry:
+  max_attempts: 3
+  initial_interval: 1.0
+  backoff: 2.0
+
+llm:
+  temperature: 0
+  reasoning_effort: low
+  max_calls_per_invocation: 3
+
+upload:
+  max_bytes: 5000000
+  max_sheets: 5
+  max_rows_per_sheet: 500
+  max_blocks: 300
+
+api:
+  max_queue: 20
