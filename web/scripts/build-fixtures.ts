@@ -12,22 +12,25 @@ const OUT = join(ROOT, 'web/src/api/fixtures.ts');
 
 type TemplateName = 'spec03' | 'spec05' | 'spec06' | 'spec07';
 
+interface Checkpoints {
+  map_class?: { class_code: string | null };
+  dedupe?: { via: string }[];
+  allowed_actions?: string[];
+}
+
 interface Gold {
   source: string;
   inputs: { supplier: string | null };
-  checkpoints: {
-    map_class: { class_code: string | null };
-    dedupe: { via: string }[];
-    allowed_actions: string[];
-  };
+  /** 묶음(parse·llm·normalize·dedupe) → 체크포인트 이름 → 기대값 */
+  checkpoints: Record<string, Checkpoints>;
 }
 
 /** 첫 검토 화면의 모양으로 예시를 고른다: 클래스 없음 → spec07, 추출 전(승인 불가) → spec06, 문서 협력사 품번 연결 → spec05. */
 function templateOf(gold: Gold): TemplateName {
-  const cp = gold.checkpoints;
-  if (cp.map_class.class_code === null) return 'spec07';
-  if (!cp.allowed_actions.includes('approve')) return 'spec06';
-  if (cp.dedupe[0]?.via === 'supplier_part_no') return 'spec05';
+  const cp: Checkpoints = Object.assign({}, ...Object.values(gold.checkpoints));
+  if (cp.map_class?.class_code === null) return 'spec07';
+  if (!cp.allowed_actions?.includes('approve')) return 'spec06';
+  if (cp.dedupe?.[0]?.via === 'supplier_part_no') return 'spec05';
   return 'spec03';
 }
 

@@ -27,141 +27,156 @@
   ],
   "checkpoints": {
     "parse": {
-      "min_blocks": 6,
-      "must_contain": [
-        {
-          "block_id": "Sheet1!A2",
-          "text_has": "Description: Hex bolt",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A3",
-          "text_has": "Size: 8mm",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A4",
-          "text_has": "L=30mm",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A5",
-          "text_has": "Material: Stainless 304",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A6",
-          "text_has": "Finish: Zn plating",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A7",
-          "text_has": "Property class: A2-70",
-          "sheet": "Sheet1"
-        }
-      ]
-    },
-    "map_class": {
-      "class_code": "HexBolt",
-      "class_confidence": 0.9,
-      "signals": {
-        "direct_term": true,
-        "competing": [],
-        "sibling_evidence": [],
-        "distinguishing_ok": true
+      "parse": {
+        "min_blocks": 6,
+        "must_contain": [
+          {
+            "block_id": "Sheet1!A2",
+            "text_has": "Description: Hex bolt",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A3",
+            "text_has": "Size: 8mm",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A4",
+            "text_has": "L=30mm",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A5",
+            "text_has": "Material: Stainless 304",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A6",
+            "text_has": "Finish: Zn plating",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A7",
+            "text_has": "Property class: A2-70",
+            "sheet": "Sheet1"
+          }
+        ]
       }
     },
-    "extract": {
-      "llm_calls": 1,
-      "retry_count": 0,
-      "doc_supplier_part_no": null
+    "llm": {
+      "map_class": {
+        "class_code": "HexBolt",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      }
     },
     "normalize": {
-      "threadSize": {
-        "value": "M8",
-        "unit": null,
-        "raw_value": "8mm",
-        "raw_unit": null
+      "normalize": {
+        "threadSize": {
+          "value": "M8",
+          "unit": null,
+          "raw_value": "8mm",
+          "raw_unit": null
+        },
+        "length": {
+          "value": 30.0,
+          "unit": "mm",
+          "raw_value": "30",
+          "raw_unit": "mm"
+        },
+        "material": {
+          "value": "SUS304",
+          "unit": null,
+          "raw_value": "Stainless 304",
+          "raw_unit": null
+        },
+        "surfaceTreatment": {
+          "value": "ZincPlated",
+          "unit": null,
+          "raw_value": "Zn plating",
+          "raw_unit": null
+        },
+        "pitch": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": "A2-70",
+          "unit": null,
+          "raw_value": "A2-70",
+          "raw_unit": null
+        },
+        "widthAcrossFlats": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        }
       },
-      "length": {
-        "value": 30.0,
-        "unit": "mm",
-        "raw_value": "30",
-        "raw_unit": "mm"
-      },
-      "material": {
-        "value": "SUS304",
-        "unit": null,
-        "raw_value": "Stainless 304",
-        "raw_unit": null
-      },
-      "surfaceTreatment": {
-        "value": "ZincPlated",
-        "unit": null,
-        "raw_value": "Zn plating",
-        "raw_unit": null
-      },
-      "pitch": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
-      },
-      "strengthGrade": {
-        "value": "A2-70",
-        "unit": null,
-        "raw_value": "A2-70",
-        "raw_unit": null
-      },
-      "widthAcrossFlats": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": [],
+        "normalize": [
+          "inferred:threadSize"
+        ],
+        "validate": [],
+        "dedupe": []
       }
     },
-    "issues_by_stage": {
-      "map_class": [],
-      "extract": [],
-      "normalize": [
-        "inferred:threadSize"
+    "dedupe": {
+      "dedupe": [
+        {
+          "part_no": "B-10234",
+          "verdict": "suspected",
+          "score": 1.0,
+          "capped": true,
+          "via": "key_props",
+          "supplier_part_source": null
+        },
+        {
+          "part_no": "F-2001",
+          "verdict": "suspected",
+          "score": 0.75,
+          "capped": true,
+          "via": "key_props",
+          "supplier_part_source": null
+        }
       ],
-      "validate": [],
-      "dedupe": []
-    },
-    "dedupe": [
-      {
-        "part_no": "B-10234",
-        "verdict": "suspected",
-        "score": 1.0,
-        "capped": true,
-        "via": "key_props",
-        "supplier_part_source": null
-      },
-      {
-        "part_no": "F-2001",
-        "verdict": "suspected",
-        "score": 0.75,
-        "capped": true,
-        "via": "key_props",
-        "supplier_part_source": null
-      }
-    ],
-    "path": [
-      "parse",
-      "map_class",
-      "extract",
-      "normalize",
-      "validate",
-      "dedupe",
-      "stage_review",
-      "review"
-    ],
-    "allowed_actions": [
-      "approve",
-      "edit",
-      "set_class",
-      "reject"
-    ]
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
   }
 }

@@ -19,45 +19,49 @@
   ],
   "checkpoints": {
     "parse": {
-      "min_blocks": 4,
-      "must_contain": [
-        {
-          "block_id": "b3",
-          "text_has": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70"
-        }
-      ]
-    },
-    "map_class": {
-      "class_code": "HexBolt",
-      "class_confidence": 0.6,
-      "signals": {
-        "direct_term": false,
-        "competing": [],
-        "sibling_evidence": [],
-        "distinguishing_ok": true
+      "parse": {
+        "min_blocks": 4,
+        "must_contain": [
+          {
+            "block_id": "b3",
+            "text_has": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70"
+          }
+        ]
       }
     },
-    "extract": {
-      "llm_calls": 0,
-      "retry_count": 0,
-      "doc_supplier_part_no": null
-    },
-    "normalize": {},
-    "issues_by_stage": {
-      "map_class": [
-        "low_confidence:-"
+    "llm": {
+      "map_class": {
+        "class_code": "HexBolt",
+        "class_confidence": 0.6,
+        "signals": {
+          "direct_term": false,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "llm_calls": 0,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      },
+      "path": [
+        "parse",
+        "map_class",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
       ]
-    },
-    "dedupe": [],
-    "path": [
-      "parse",
-      "map_class",
-      "stage_review",
-      "review"
-    ],
-    "allowed_actions": [
-      "set_class",
-      "reject"
-    ]
+    }
   }
 }

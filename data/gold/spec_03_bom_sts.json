@@ -29,124 +29,139 @@
   ],
   "checkpoints": {
     "parse": {
-      "min_blocks": 2,
-      "must_contain": [
-        {
-          "block_id": "b2",
-          "text_has": "BOLT, HEX M8-30 STS Zn"
-        }
-      ]
-    },
-    "map_class": {
-      "class_code": "HexBolt",
-      "class_confidence": 0.9,
-      "signals": {
-        "direct_term": true,
-        "competing": [],
-        "sibling_evidence": [],
-        "distinguishing_ok": true
+      "parse": {
+        "min_blocks": 2,
+        "must_contain": [
+          {
+            "block_id": "b2",
+            "text_has": "BOLT, HEX M8-30 STS Zn"
+          }
+        ]
       }
     },
-    "extract": {
-      "llm_calls": 1,
-      "retry_count": 0,
-      "doc_supplier_part_no": null
+    "llm": {
+      "map_class": {
+        "class_code": "HexBolt",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      }
     },
     "normalize": {
-      "threadSize": {
-        "value": "M8",
-        "unit": null,
-        "raw_value": "M8",
-        "raw_unit": null
+      "normalize": {
+        "threadSize": {
+          "value": "M8",
+          "unit": null,
+          "raw_value": "M8",
+          "raw_unit": null
+        },
+        "length": {
+          "value": 30.0,
+          "unit": "mm",
+          "raw_value": "30",
+          "raw_unit": null
+        },
+        "material": {
+          "value": null,
+          "unit": null,
+          "raw_value": "STS",
+          "raw_unit": null,
+          "candidates": [
+            "SUS304",
+            "SUS316"
+          ]
+        },
+        "surfaceTreatment": {
+          "value": "ZincPlated",
+          "unit": null,
+          "raw_value": "Zn",
+          "raw_unit": null
+        },
+        "pitch": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "widthAcrossFlats": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        }
       },
-      "length": {
-        "value": 30.0,
-        "unit": "mm",
-        "raw_value": "30",
-        "raw_unit": null
-      },
-      "material": {
-        "value": null,
-        "unit": null,
-        "raw_value": "STS",
-        "raw_unit": null,
-        "candidates": [
-          "SUS304",
-          "SUS316"
-        ]
-      },
-      "surfaceTreatment": {
-        "value": "ZincPlated",
-        "unit": null,
-        "raw_value": "Zn",
-        "raw_unit": null
-      },
-      "pitch": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
-      },
-      "strengthGrade": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
-      },
-      "widthAcrossFlats": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": [
+          "ambiguous:material"
+        ],
+        "normalize": [
+          "ambiguous:material"
+        ],
+        "validate": [
+          "missing_required:strengthGrade",
+          "unresolved_concept:material"
+        ],
+        "dedupe": []
       }
     },
-    "issues_by_stage": {
-      "map_class": [],
-      "extract": [
-        "ambiguous:material"
+    "dedupe": {
+      "dedupe": [
+        {
+          "part_no": "B-10234",
+          "verdict": "suspected",
+          "score": 1.0,
+          "capped": true,
+          "via": "key_props",
+          "supplier_part_source": null
+        },
+        {
+          "part_no": "F-2001",
+          "verdict": "suspected",
+          "score": 0.75,
+          "capped": true,
+          "via": "key_props",
+          "supplier_part_source": null
+        }
       ],
-      "normalize": [
-        "ambiguous:material"
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
       ],
-      "validate": [
-        "missing_required:strengthGrade",
-        "unresolved_concept:material"
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
       ],
-      "dedupe": []
-    },
-    "dedupe": [
-      {
-        "part_no": "B-10234",
-        "verdict": "suspected",
-        "score": 1.0,
-        "capped": true,
-        "via": "key_props",
-        "supplier_part_source": null
-      },
-      {
-        "part_no": "F-2001",
-        "verdict": "suspected",
-        "score": 0.75,
-        "capped": true,
-        "via": "key_props",
-        "supplier_part_source": null
-      }
-    ],
-    "path": [
-      "parse",
-      "map_class",
-      "extract",
-      "normalize",
-      "validate",
-      "dedupe",
-      "stage_review",
-      "review"
-    ],
-    "allowed_actions": [
-      "approve",
-      "edit",
-      "set_class",
-      "reject"
-    ]
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
   }
 }

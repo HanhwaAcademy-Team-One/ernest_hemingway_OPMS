@@ -26,138 +26,153 @@
   ],
   "checkpoints": {
     "parse": {
-      "min_blocks": 7,
-      "must_contain": [
-        {
-          "block_id": "Sheet1!A2",
-          "text_has": "Supplier P/N: HB-0830",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A3",
-          "text_has": "Description: Hex bolt",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A4",
-          "text_has": "Size: M8",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A5",
-          "text_has": "Length: 30 mm",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A6",
-          "text_has": "Material: STS304",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A7",
-          "text_has": "Finish: Zn",
-          "sheet": "Sheet1"
-        },
-        {
-          "block_id": "Sheet1!A8",
-          "text_has": "Property class: A2-70",
-          "sheet": "Sheet1"
-        }
-      ]
-    },
-    "map_class": {
-      "class_code": "HexBolt",
-      "class_confidence": 0.9,
-      "signals": {
-        "direct_term": true,
-        "competing": [],
-        "sibling_evidence": [],
-        "distinguishing_ok": true
+      "parse": {
+        "min_blocks": 7,
+        "must_contain": [
+          {
+            "block_id": "Sheet1!A2",
+            "text_has": "Supplier P/N: HB-0830",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A3",
+            "text_has": "Description: Hex bolt",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A4",
+            "text_has": "Size: M8",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A5",
+            "text_has": "Length: 30 mm",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A6",
+            "text_has": "Material: STS304",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A7",
+            "text_has": "Finish: Zn",
+            "sheet": "Sheet1"
+          },
+          {
+            "block_id": "Sheet1!A8",
+            "text_has": "Property class: A2-70",
+            "sheet": "Sheet1"
+          }
+        ]
       }
     },
-    "extract": {
-      "llm_calls": 1,
-      "retry_count": 0,
-      "doc_supplier_part_no": "HB-0830"
+    "llm": {
+      "map_class": {
+        "class_code": "HexBolt",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0,
+        "doc_supplier_part_no": "HB-0830"
+      }
     },
     "normalize": {
-      "threadSize": {
-        "value": "M8",
-        "unit": null,
-        "raw_value": "M8",
-        "raw_unit": null
+      "normalize": {
+        "threadSize": {
+          "value": "M8",
+          "unit": null,
+          "raw_value": "M8",
+          "raw_unit": null
+        },
+        "length": {
+          "value": 30.0,
+          "unit": "mm",
+          "raw_value": "30",
+          "raw_unit": "mm"
+        },
+        "material": {
+          "value": "SUS304",
+          "unit": null,
+          "raw_value": "STS304",
+          "raw_unit": null
+        },
+        "surfaceTreatment": {
+          "value": "ZincPlated",
+          "unit": null,
+          "raw_value": "Zn",
+          "raw_unit": null
+        },
+        "pitch": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": "A2-70",
+          "unit": null,
+          "raw_value": "A2-70",
+          "raw_unit": null
+        },
+        "widthAcrossFlats": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        }
       },
-      "length": {
-        "value": 30.0,
-        "unit": "mm",
-        "raw_value": "30",
-        "raw_unit": "mm"
-      },
-      "material": {
-        "value": "SUS304",
-        "unit": null,
-        "raw_value": "STS304",
-        "raw_unit": null
-      },
-      "surfaceTreatment": {
-        "value": "ZincPlated",
-        "unit": null,
-        "raw_value": "Zn",
-        "raw_unit": null
-      },
-      "pitch": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
-      },
-      "strengthGrade": {
-        "value": "A2-70",
-        "unit": null,
-        "raw_value": "A2-70",
-        "raw_unit": null
-      },
-      "widthAcrossFlats": {
-        "value": null,
-        "unit": null,
-        "raw_value": null,
-        "raw_unit": null
+      "issues_by_stage": {
+        "map_class": [],
+        "extract": [],
+        "normalize": [],
+        "validate": [],
+        "dedupe": [
+          "duplicate_confirmed:-"
+        ]
       }
     },
-    "issues_by_stage": {
-      "map_class": [],
-      "extract": [],
-      "normalize": [],
-      "validate": [],
+    "dedupe": {
       "dedupe": [
-        "duplicate_confirmed:-"
+        {
+          "part_no": "B-10234",
+          "verdict": "confirmed",
+          "score": 1.0,
+          "capped": false,
+          "via": "supplier_part_no",
+          "supplier_part_source": "document"
+        }
+      ],
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
       ]
-    },
-    "dedupe": [
-      {
-        "part_no": "B-10234",
-        "verdict": "confirmed",
-        "score": 1.0,
-        "capped": false,
-        "via": "supplier_part_no",
-        "supplier_part_source": "document"
-      }
-    ],
-    "path": [
-      "parse",
-      "map_class",
-      "extract",
-      "normalize",
-      "validate",
-      "dedupe",
-      "stage_review",
-      "review"
-    ],
-    "allowed_actions": [
-      "approve",
-      "edit",
-      "set_class",
-      "reject"
-    ]
+    }
   }
 }

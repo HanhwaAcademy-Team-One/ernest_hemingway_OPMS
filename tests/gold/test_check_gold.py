@@ -55,7 +55,11 @@ GOLD = "data/gold/spec_03_bom_sts.json"
 LLM = "data/gold/spec_03_bom_sts.llm.json"
 BROKEN: dict[str, tuple[str, Callable[[Any], None], str]] = {
     "개념 코드가 선택 불가": (GOLD, lambda d: d["props"].update(material="Stainless"), "선택 가능한 개념이 아니다"),
-    "없는 이슈 코드": (GOLD, lambda d: d["checkpoints"]["issues_by_stage"]["validate"].append("typo:length"), "expected_issue_codes"),
+    "없는 이슈 코드": (GOLD, lambda d: d["checkpoints"]["normalize"]["issues_by_stage"]["validate"].append("typo:length"),
+                     "expected_issue_codes"),
+    "정답 검사 묶음이 두 개": (GOLD, lambda d: d["checkpoints"]["llm"].update(final_answers=d["checkpoints"]["dedupe"]["final_answers"]),
+                       "final_answers이(가) 2번"),
+    "모르는 묶음": (GOLD, lambda d: d["checkpoints"].update(review={}), "묶음"),
     "정답과 체크포인트 불일치": (GOLD, lambda d: d.update(duplicate_of="F-2001"), "duplicate_of"),
     "원문에 없는 인용": (LLM, _set_first_extract("raw_text", "M8x30"), "원문에 없다"),
     "변환된 value": (LLM, _set_first_extract("value", "SUS304"), "원문 그대로가 아니다"),

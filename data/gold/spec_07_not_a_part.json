@@ -17,45 +17,49 @@
   ],
   "checkpoints": {
     "parse": {
-      "min_blocks": 5,
-      "must_contain": [
-        {
-          "block_id": "b1",
-          "text_has": "4분기 납기 일정 및 견적 요청 안내"
-        }
-      ]
-    },
-    "map_class": {
-      "class_code": null,
-      "class_confidence": 0.0,
-      "signals": {
-        "direct_term": false,
-        "distinguishing_ok": false,
-        "competing": [],
-        "sibling_evidence": []
+      "parse": {
+        "min_blocks": 5,
+        "must_contain": [
+          {
+            "block_id": "b1",
+            "text_has": "4분기 납기 일정 및 견적 요청 안내"
+          }
+        ]
       }
     },
-    "extract": {
-      "llm_calls": 0,
-      "retry_count": 0,
-      "doc_supplier_part_no": null
-    },
-    "normalize": {},
-    "issues_by_stage": {
-      "map_class": [
-        "low_confidence:-"
+    "llm": {
+      "map_class": {
+        "class_code": null,
+        "class_confidence": 0.0,
+        "signals": {
+          "direct_term": false,
+          "distinguishing_ok": false,
+          "competing": [],
+          "sibling_evidence": []
+        }
+      },
+      "extract": {
+        "llm_calls": 0,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      },
+      "path": [
+        "parse",
+        "map_class",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
       ]
-    },
-    "dedupe": [],
-    "path": [
-      "parse",
-      "map_class",
-      "stage_review",
-      "review"
-    ],
-    "allowed_actions": [
-      "set_class",
-      "reject"
-    ]
+    }
   }
 }
