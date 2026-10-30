@@ -313,7 +313,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | 부록 G 누락 | PRD를 고친다 | v0.3.6 작성 때 부록 추가 명령이 실행되지 않은 실수였다. 이 부록이다 |
 | A.4 note 덧붙임 | PRD를 레포에 맞춘다 | LLM이 준 note는 "(LLM: 원래 note)"로 뒤에 붙인다 |
 
-## 구현 기록 (Step 0~8)
+## 구현 기록 (Step 0~9)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -411,6 +411,12 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 8 | link_conflict | 계열 밖이거나 핵심 속성 충돌이 있으면 낸다. accept_conflicts면 같은 코드를 warning으로 남겨 예약은 진행한다 |
 | 8 | LangSmith 위치 | `review_task.langsmith_thread` = "<LANGSMITH_PROJECT>/threads/<review_id>". 조직·프로젝트 id 없이 만들 수 있는 위치 표기다. Threads 화면에서 metadata thread_id로 찾는다 |
 | 8 | 그래프 테스트 | 오류 없는 가짜 추출값(`clean_sample`)의 재질을 STS316으로 바꿨다(시드와 confirmed가 되지 않아 신규 등록까지 간다). 등록 순간 중복 시나리오(m)는 accept_conflicts로 연결한다 |
+| 9 | 평가 DB 표시 | `registry eval prepare`는 접속 URI가 `NEO4J_EVAL_URI`이고 `(:EvalMarker)`가 있을 때만 비운다. 마커가 없으면 빈 DB에서만 마커를 만든다. 비우기는 마커를 남기고 나머지 노드를 지운 뒤 sync + seed load. 스키마는 지우지 않는다(sync의 DDL이 멱등) |
+| 9 | 시드 지문 | 평가 DB에 시드 해시를 따로 저장하지 않는다. 원본 시드(`plan_seed`)와 DB의 `:Part`(메타 필드를 뺀 값)·협력사 품번 키를 같은 정규 JSON으로 만든 SHA-256을 비교한다(`eval_db.check`). 평가가 남긴 품목이나 다른 데이터가 섞이면 달라진다. `:PartReservation`·`:Sequence`는 지문에 넣지 않는다 |
+| 9 | target | `eval/target.py`. 호출마다 새 임시 SQLite·ULID, `service.prepare_run`으로 CLI와 같은 기록 순서, `stream_mode=["updates", "values"]`에서 review의 update 직전 values를 첫 검토 값으로. 출력은 PRD 항목 + `review_id`·`ops_db`(격리 확인용). 호출이 끝나면 운영 DB 엔진을 닫는다(Windows는 열린 SQLite 파일을 지우지 못해 첫 실험의 임시 폴더 정리가 실패했다) |
+| 9 | 평가자 | `eval/evaluators.py`. 숫자는 값으로 비교(30 = 30.0, 허용 1e-6), 정답 props가 비어 있으면(저신뢰 경로) 출력도 비어야 1, issue_f1은 둘 다 비면 1, no_fabrication은 gold null 속성이 없으면 0 |
+| 9 | 실험 이름·metadata | `experiment_prefix = "<model>-cm<class_mapping>-ex<extract>-rt<extract_retry>"`. metadata는 PRD 항목 + temperature·reasoning_effort·request_timeout·repetitions·split·dataset |
+| 9 | retry_count metadata | `invoke_structured(..., retry_count=)`. extract가 이 시도의 번호(첫 추출 0, 재추출 1)를 넘긴다. 매핑에는 넣지 않는다 |
 
 ### 단계 사이에 바뀐 동작
 
@@ -453,7 +459,11 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | PRD 10.3절 예약 모델 | `:PartReservation` 속성(part_no, review_id, status, created_at, voided_at, void_reason)과 고유 제약 목록(`PartReservation.review_id` → `PartReservation.part_no`, review_id 인덱스)을 D20으로 | v0.3.8 반영(10.3절 표·고유 제약) |
 | PRD 10.6절 예약 순서 | `reserve_part_no`(잠금 → active 조회 → 예약되지 않은 번호까지 순번 올림 → 생성)와 `void_reservation(review_id, part_no, reason)`을 D20으로 | v0.3.8 반영(10.6절, 10.7절 3-3) |
 | PRD Step 2a·Step 8 문구 | Step 2a 6번 ddl 목록의 PartReservation 제약을 part_no 고유 + review_id 인덱스로, Step 8 4·5번의 예약·폐기 설명과 C2 회귀 문구를 D20으로 | v0.3.8 반영(Step 2a 6번, Step 8 4·5번·C2 회귀) |
-| Step 9 단계별 지연 | LangSmith LLM 실행의 `metadata.prompt`로 class_mapping·extract는 나뉜다(10/30 확인, 131건 중 129건에 있음, 빠진 2건은 `registry ping --llm`). 재추출은 `extract` 프롬프트에 구간을 끼워 넣어 `prompt=extract`로 남으므로 metadata만으로는 첫 추출과 재추출을 나눌 수 없다. trace 안 extract 순서로 나누거나, metadata에 `retry_count`를 더한다(코드 변경, 미반영) | 9 |
+| Step 9 단계별 지연 | 추출 호출 metadata에 `retry_count`를 넣었다(10/30). 첫 실험에서는 재추출이 한 번도 일어나지 않아 `retry_count=1` 표본은 아직 없다 | 끝 |
+| Step 9 실험(10/30) | 사실: 데이터셋 `spec-extraction-v0` 8건(split smoke). 실험 `openai:gpt-6.1-sol-cm0.3.0-ex0.3.1-rt0.2.0-3f6818b2`와 extract.md version만 0.3.2로 임시로 바꾼 `openai:gpt-6.1-sol-cm0.3.0-ex0.3.2-rt0.2.0-92fce41b`(둘 다 8건 × 3회, 오류 0). 점수는 둘 다 같다: class_match 0.875, prop_accuracy 1.000, issue_f1 1.000, duplicate_verdict_accuracy 1.000, no_fabrication 0.000. 3회 반복 사이에 바뀐 값은 모든 사양서·필드에서 없다. 예상 호출 최대 144회(8 × 3 × 3 × 2), 실제 LLM 실행 84회(매핑 48, 추출 36) | 끝 |
+| spec_06 class_match | 실제 모델이 3회 모두 class_code null로 답했다(gold HexBolt). 둘 다 저신뢰 경로라 issue_f1은 1이다. Step 5 판정은 'HexBolt 또는 null이면 통과'인데 평가자는 정확히 같은지만 본다. 평가자에 허용 답을 둘지, gold를 그대로 둘지 | 팀 확인 |
+| 평가 DB 예약 노드 | auto 모드 승인은 dry_run이어도 `reserve_part_no`가 평가 DB에 예약 노드를 남긴다(첫 실험 뒤 6개). `:Part` 수와 시드 지문은 그대로라 다음 실험을 막지 않고, `registry eval prepare`가 지운다 | 팀 확인(그대로 둘지) |
+| request_timeout 다시 정하기(D18) | 두 실험의 LLM 지연(성공 84건): class_mapping 중앙값 3.15~3.36초·p99 4.08~4.43초, extract 중앙값 4.09~4.12초·p99 4.54~5.07초, 전체 최댓값 5.07초. 제안: 30초(전체 p99의 약 6배, 노드 3회 최악 90초). 표본이 하루치 84건이고 재추출 표본이 없어 확정하지 않았다 | 팀 확인 |
 | LLM 요청 타임아웃 | D18로 `settings.llm.request_timeout: 120`(임시값)을 넣었다. Step 9 뒤 p99로 다시 정한다 | 끝 |
 | 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |

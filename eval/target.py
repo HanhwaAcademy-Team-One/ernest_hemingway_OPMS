@@ -67,8 +67,9 @@ def outputs_of(first: Mapping[str, Any], final: Mapping[str, Any]) -> dict[str, 
 def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
     settings = deps.settings
     ops_db = deps.work_dir / f"ops-{new_ulid()}.sqlite"
+    ops = SqlOpsRepo(f"sqlite:///{ops_db.as_posix()}")
     ctx = RegistryContext(
-        ontology=deps.ontology, products=deps.products(), ops=SqlOpsRepo(f"sqlite:///{ops_db.as_posix()}"),
+        ontology=deps.ontology, products=deps.products(), ops=ops,
         parsers=build_parsers(settings.upload), llm=deps.llm(inputs),
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation), settings=settings,
         review_mode="auto", register_mode="dry_run",
@@ -80,6 +81,9 @@ def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
     task = require(ctx.ops, "ops").get_review_task(review_id)
     assert task is not None
     config = service.run_config(ctx, task, inputs.get("supplier"), require(ctx.ontology, "ontology").current_version())
-    stream = graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "values"])
-    first, final = first_review_values(stream)
+    try:
+        stream = graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "values"])
+        first, final = first_review_values(stream)
+    finally:
+        ops.engine.dispose()  # 임시 SQLite 파일을 닫는다(Windows는 열린 파일을 지우지 못한다)
     return {**outputs_of(first, final), "review_id": review_id, "ops_db": str(ops_db)}

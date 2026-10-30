@@ -61,6 +61,8 @@ def test_two_concurrent_calls_are_isolated_and_equal(tmp_path: Path) -> None:
     assert a["ops_db"] != b["ops_db"] and Path(a["ops_db"]).exists() and Path(b["ops_db"]).exists()
     assert a["review_id"] != b["review_id"]
     assert answer(a) == answer(b)
+    for out in results:  # target이 파일을 닫았다(Windows에서 열린 SQLite 파일은 지울 수 없어 임시 폴더 정리가 실패했다)
+        Path(out["ops_db"]).unlink()
 
 
 @pytest.mark.parametrize("spec", sorted(EXAMPLES))
