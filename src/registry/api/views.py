@@ -20,15 +20,16 @@ REVIEW = PIPELINE_STAGES.index("review")
 
 
 def stages(status: str, current_stage: str | None) -> list[StageView]:
-    """status와 current_stage(실행기가 기록한 지금 단계)로 여덟 단계의 상태를 그린다."""
-    if status == "uploaded":
+    """status와 current_stage(실행기가 기록한 지금 단계)로 여덟 단계의 상태를 그린다.
+    처리 중인데 단계가 없으면 대기열에서 차례를 기다리는 중이다(업로드만 끝남)."""
+    if status == "uploaded" or (status == "processing" and current_stage not in PIPELINE_STAGES):
         return [StageView(name=s, state="done" if i == 0 else "waiting") for i, s in enumerate(PIPELINE_STAGES)]
     if status == "registered":
         return [StageView(name=s, state="done") for s in PIPELINE_STAGES]
     if status == "rejected":
         return [StageView(name=s, state="done" if i <= REVIEW else "waiting") for i, s in enumerate(PIPELINE_STAGES)]
-    at = REVIEW if status in ("in_review", "needs_review") else (
-        PIPELINE_STAGES.index(current_stage) if current_stage in PIPELINE_STAGES else 1)  # type: ignore[arg-type]
+    at = REVIEW if status in ("in_review", "needs_review") or current_stage not in PIPELINE_STAGES else (
+        PIPELINE_STAGES.index(current_stage))  # type: ignore[arg-type]
     here = "failed" if status == "failed" else "running"
     return [StageView(name=s, state="done" if i < at else here if i == at else "waiting")
             for i, s in enumerate(PIPELINE_STAGES)]

@@ -44,7 +44,9 @@ def test_spec03_save_apply_link_approve(make: ApiFactory) -> None:
     doc_id, review_id = doc.json()["doc_id"], doc.json()["review_id"]
     queued = api.process(doc_id)
     assert queued.status_code == 202 and queued.json()["status"] == "processing"
-    assert api.client.get(f"/api/v1/documents/{doc_id}/status").json()["status"] == "processing"  # 아직 돌지 않음
+    waiting = DocumentView.model_validate(api.client.get(f"/api/v1/documents/{doc_id}/status").json())
+    assert waiting.status == "processing" and waiting.current_stage is None  # 대기열에서 차례를 기다린다
+    assert [s.state for s in waiting.stages] == ["done"] + ["waiting"] * 7
     api.run()
     status = DocumentView.model_validate(api.client.get(f"/api/v1/documents/{doc_id}/status").json())
     assert status.status == "in_review" and status.current_stage == "review" and status.review_round == 1
