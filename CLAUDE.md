@@ -29,6 +29,7 @@
 5. 사람 수정값은 overrides에만 둔다. LLM 노드는 overrides를 읽지도 쓰지도 않는다.
 6. 노드는 자기 단계의 이슈만 issues_by_stage[stage]로 교체해 반환한다. 다른 단계의 이슈를 비우는 규칙은
    lifecycle.py의 무효화 표에만 둔다. 판단(active_issues, approve_blockers, allowed_actions)은 lifecycle.py로만 한다.
+   이슈 코드의 종류(state·feedback)는 issues.py 등록부에만 둔다. approve_blockers는 오류 등급의 state 이슈뿐이다.
 7. 라우터는 노드가 남긴 결과(register_outcome, repinned 등)로 분기한다. 이슈 등급으로 성공 여부를 추정하지 않는다.
 8. interrupt() 앞에 부수 효과를 두지 않는다. 쓰기는 결정적 키(event_key, action_id, 예약 품번)와 MERGE로 멱등하게.
    MERGE가 다른 검토 건의 데이터에 매치되면(created_by_review 불일치) 쓰지 않고 롤백한다.

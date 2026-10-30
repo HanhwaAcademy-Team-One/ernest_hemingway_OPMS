@@ -1,6 +1,6 @@
 # 결정 기록 · 부품 등록 자동화 뼈대
 
-`docs/PRD.md`(v0.3.4)의 가정과 부록 B~E. 절 번호·앵커는 PRD를 가리킨다.
+`docs/PRD.md`(v0.3.5)의 가정과 부록 B~F. 절 번호·앵커는 PRD를 가리킨다.
 
 ## 가정과 팀 확인 필요 사항
 
@@ -33,6 +33,8 @@
 | D8 | 제품(펌프·밸브, BOM)과 부품(볼트) 중 무엇을 기준으로 할까(10/30) | 둘 다. 뼈대의 중심은 볼트 부품 등록이고, 제품과 BOM은 부품 마스터 위의 확장 기능으로 설계한다. 목업의 제품·BOM 화면은 기능 플래그로 숨겨 둔다 | 2절 범위 표, 개발 순서 끝 '확장 기능: 제품과 BOM' |
 | D9 | 검토 화면에서 고친 값을 언제 서버에 반영할까(10/30) | 화면에서 고침 → '저장'(서버 보관, 라운드 없음) → '서버에 반영'(저장분 전체가 edit 하나, 라운드 1개). 저장분이 있으면 승인할 수 없다. 목업의 0.5초 자동 저장은 없앤다 | 9.2절 A-05·A-12, 10.7절 `draft_edit`, Step 0w·10 |
 | D10 | 프론트엔드 스택(10/30) | 목업을 TypeScript(strict) + pnpm으로 전환하고 타입은 계약 JSON Schema에서 생성한다. 의존성 버전은 목업 것을 유지 | Step 0w, CLAUDE.md 기술 스택 |
+| D11 | 어떤 오류가 승인을 막나(10/30, Step 1 중) | 이슈를 `state`(지금 값·상태의 문제)와 `feedback`(직전 요청이 안 된 이유)으로 나누고, 오류 등급의 `state`만 승인을 막는다. 되돌아온 이유와 `invalid_decision`은 화면에 이유로만 보인다 | 6절 표·`approve_blockers`, 9절, CLAUDE.md 원칙 6, Step 1 |
+| D12 | 검토 화면의 기존 품번 값은 어디서 오나(10/30, Step 1 중) | dedupe가 조회 때 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다. review는 저장소를 다시 조회하지 않는다(점수와 화면 값의 일치, 순수 함수 유지, 재개 시 같은 화면) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |
 
 **비용·인증(D3·D4).** ChatGPT 구독과 OpenAI API는 원래 따로 과금되지만, 2026-10-28부터 ChatGPT Pro와 Business 구독자는 매달 API 크레딧을 받는다. Pro는 등급별로 월 $100·$200·$500, Business는 Standard 좌석당 $20·Premium 좌석당 $100(워크스페이스 합산 $500 상한)이다([OpenAI Developers 공지](https://x.com/OpenAIDevs/status/2115583721994944972), [도움말](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)).
 
@@ -269,3 +271,12 @@ v0.3.3 검토(치명 5건, 높음 11건, 중간·낮음 40여 건)와 그 재검
 | T-10 | Neo4j 테스트 격리 | `clean_neo4j` 픽스처 | Step 0 |
 | T-12 | 계약 하위 호환 | CI 검사 | 9.1절, Step 0w |
 | T-13 | 3회 반복 판정 기준 | 판정 기준 명시 | Step 5 |
+
+## 부록 F · v0.3.5 반영 위치 (Step 1 구현 중 질문)
+
+Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 코드는 'Step 1 보완' 커밋 하나로 고치고, 계약과 웹 화면은 바꾸지 않는다.
+
+| 질문 | 문제 | 결정 | 위치 |
+| --- | --- | --- | --- |
+| `approve_blockers`의 범위 | 오류 이슈를 모두 승인 차단으로 보면, reserve·register에서 되돌아온 이유(예: `duplicate_unresolved`)와 거부된 재개 값(`invalid_decision`)이 승인 버튼을 잠근다. 서버는 재개 때 이슈를 지우지만 화면은 버튼을 비활성으로 그려 다시 승인할 길이 없다 | 이슈 종류(`state`·`feedback`)를 두고 오류 등급의 `state`만 막는다(D11). `resume`이 비우는 단계의 코드는 모두 `feedback`이어야 한다는 일관성 테스트 | 6절 표·`approve_blockers`·종류 설명, 9절, CLAUDE.md 원칙 6, Step 1 테스트 |
+| 중복 후보의 기존 품번 값 | `DupCandidate`에 기존 품번 값이 없어 payload의 `label`·`key_values`를 State만으로 채울 수 없다. review가 다시 조회하면 점수와 화면 값이 어긋나고, `build_payload`가 순수 함수가 아니게 되며, 재개 때 같은 화면이 보장되지 않는다 | dedupe가 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다(D12). 계약에 `part_values` 자리가 있으면 채운다(계약 변경 없음) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |

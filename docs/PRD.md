@@ -1,6 +1,10 @@
 # 부품 등록 자동화 뼈대 PRD · 프롬프트
 
-Oct 30, 2026 · @김대영 · v0.3.4
+Oct 30, 2026 · @김대영 · v0.3.5
+
+> **v0.3.5 변경** Step 1 구현 중(Step 2 전) 나온 질문 두 건을 확정했다(가정 2절 D11·D12, 부록 F). 계약(`contracts.py`, `contract_version` "1")은 바꾸지 않는다.
+> 1. **이슈 종류: 상태와 피드백.** 이슈 코드마다 종류를 둔다. `state`는 지금 값·상태가 등록할 수 없다는 뜻이고, `feedback`은 직전 요청이 안 된 이유다(되돌아온 이유, 거부된 재개 값). 승인 차단(`approve_blockers`)은 오류 등급의 `state` 이슈만이다. 되돌아온 건이나 거부된 요청 뒤에 승인 버튼이 잠겨 다시 승인할 길이 없던 교착을 없앴다.
+> 2. **중복 후보의 기존 품번 값은 State에.** dedupe가 후보를 찾을 때 읽은 기존 품번의 핵심 속성값을 `DupCandidate.part_values`로 남긴다. 검토 화면의 제목(`label`)과 비교표(`key_values`)는 `build_payload`가 이 값과 스냅샷으로 계산한다. review는 저장소를 다시 조회하지 않는다.
 
 > **v0.3.4 변경** v0.3.3 검토(아키텍처·보안·기능·유지보수·테스트)와 그 재검토의 권고를 반영했다. 항목별 반영 위치는 부록 E에 있다.
 > 1. **식별자는 전역 고유값.** `review_id`·`doc_id`는 ULID다. `rv-0001`·`doc-0001`은 화면 표시 번호(`review_no`·`doc_no`)로만 남는다. 운영 DB를 초기화해도 thread·`created_by_review`·`:SourceDoc` 멱등 검사가 남의 데이터에 매치되지 않는다. 품번 순번은 마스터인 Neo4j(`:Sequence`, `:PartReservation`)로 옮겼다.
@@ -45,13 +49,13 @@ Oct 30, 2026 · @김대영 · v0.3.4
 | 개발 PRD + 부록 A(노드 LLM 프롬프트) | 팀 전체, 코딩 에이전트 | 레포의 `docs/PRD.md` 한 파일. 프롬프트 파일은 Step 5에서 부록 A를 `src/registry/llm/prompts/*.md`로 옮긴다 |
 | 마스터 프롬프트 | 코딩 에이전트(Claude Code, Cursor 등) | 레포 루트 `CLAUDE.md`, 매 세션 자동 로드 |
 | 개발 순서 프롬프트 | 개발 담당 | Step 0부터 한 번에 하나씩 에이전트에 붙여 넣고, 완료 기준을 확인한 뒤 다음 단계로 |
-| 가정, 부록 B~E | 팀 전체 | 결정 기록. 레포의 `docs/DECISIONS.md` |
+| 가정, 부록 B~F | 팀 전체 | 결정 기록. 레포의 `docs/DECISIONS.md` |
 
 절 제목 끝의 `{#이름}`은 고정 앵커다(Pandoc·MkDocs의 속성 표기. GitHub에서는 글자 그대로 보인다). CLAUDE.md와 Step 프롬프트는 앵커로 참조하고, 에이전트는 `{#graph}`처럼 문자열로 검색해 찾는다. 절 번호가 바뀌어도 앵커는 바꾸지 않는다.
 
 근거 자료는 발표 자료(28장)와 캡스톤 기획서(어니스트 헤밍웨이 팀, 프로젝트 기간 2026.10.29 ~ 11.11)다. 두 자료에 없는 결정은 '가정과 팀 확인 필요 사항'에 따로 적었다.
 
-## 개발 PRD · 파이프라인 뼈대 v0.3.4
+## 개발 PRD · 파이프라인 뼈대 v0.3.5
 
 뼈대는 'YAML·CSV 온톨로지 원본 → 검증·컴파일 → Neo4j 동기화 + LangGraph 10개 노드 + LangSmith 추적·평가'를 CLI로 돌리는 것까지다. 파서와 운영 DB는 인터페이스 뒤에 두어, 웹 데모 단계에서 Docling·PostgreSQL로 구현체만 바꾼다.
 
@@ -224,6 +228,7 @@ class DupCandidate(TypedDict):
     supplier_part_source: Literal["input", "document"] | None   # via=supplier_part_no일 때 그 협력사 품번의 출처
     matched: dict[str, bool | None]           # 핵심 속성별 일치. None = 비교 제외
     conflicts: dict[str, dict]                # {prop: {"doc": .., "part": ..}}
+    part_values: dict[str, str | float | None]  # 후보 품번의 핵심 속성값(정규형: 개념은 코드, 숫자는 기준 단위). dedupe가 조회 때 읽은 값
 
 class DocField(TypedDict):          # 온톨로지 밖 문서 메타데이터
     value: str | None
@@ -304,7 +309,9 @@ def active_issues(state) -> list[Issue]:
     """
 
 def approve_blockers(state) -> list[str]:
-    """approve를 막는 이슈를 "code:prop_key" 목록으로. level == error인 active_issues"""
+    """approve를 막는 이슈를 "code:prop_key" 목록으로.
+    level == error이고 종류(kind)가 "state"인 active_issues. "feedback" 이슈(직전 요청이 안 된 이유)는
+    payload의 issues에는 보이지만 승인을 막지 않는다. 단계 목록이나 예외 코드 목록을 따로 두지 않는다"""
 
 def allowed_actions(state) -> list[str]:
     """payload의 allowed_actions이자 재개 값 검증 기준.
@@ -327,39 +334,42 @@ def invalidate(event: str) -> dict[str, list[Issue]]:
 
 review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 review가 재개 때마다 자기 단계로 교체하므로 표에 넣지 않는다.
 
-| 코드 | 단계 | 등급 출처 | 뜻 | 재추출 대상 |
-| --- | --- | --- | --- | --- |
-| `low_confidence` | map_class | settings | 매핑 점수가 임계값 미만 | |
-| `evidence_mismatch` | extract | settings | `raw_text`가 해당 블록에 없음(신뢰도 상한 적용) | 예 |
-| `ambiguous` | extract, normalize | settings | 표기가 여러 값을 가리킴(예: STS) | |
-| `inferred` | normalize | settings | `value_patterns`의 추정 변환을 거침(예: 8mm → M8) | |
-| `unit_unconvertible` | normalize | settings | 기준 단위로 바꿀 수 없음 | |
-| `unit_assumed` | normalize | settings | 단위가 없어 기준 단위로 간주함. 속성 명세에 `assume_unit: true`인 속성(단위 생략이 관례)은 이슈 없이 note만 남긴다 | |
-| `missing_required` | validate | 온톨로지 | 필수인데 값 없음 | 원문에 그 속성의 표기가 있을 때만 |
-| `out_of_range` | validate | 온톨로지 | 최소·최대 밖 | |
-| `format` | validate | 온톨로지 | 숫자로 읽히지 않거나 `pattern` 불일치 | 예 |
-| `unresolved_concept` | validate | 온톨로지 | 개념형인데 `value`가 None이고 `raw_value`가 있음(해소 실패 또는 모호. 5절 불변식) | |
-| `not_in_allowed` | validate | 온톨로지 | 값이 개념 코드이지만 그 체계의 선택 가능한 개념이 아님. 정상 경로에서는 불변식이 막고, 시드·연결 대상·재검증에서 잡힌다 | |
-| `cross_rule` | validate | 온톨로지 | 속성 간 규칙 위반. `prop_key`는 규칙의 결과 쪽 속성(`conditional_in`이면 `then.prop`) | |
-| `unknown_property` | validate | settings | 값이 현재 버전의 속성 명세에 없음(버전 재고정으로 빠진 속성 등). 등록 때 버려진다 | |
-| `class_inconsistent` | validate | settings | 고른 클래스의 구분 속성이 추출 결과에 없음. 그 속성이 필수가 아닐 때만 낸다(필수면 `missing_required`가 같은 사실을 알린다) | |
-| `duplicate_confirmed` | dedupe | settings | confirmed 후보가 있음. 승인하려면 confirmed 품번에 `link_to`해야 한다는 안내(신규 등록 금지) | |
-| `supplier_part_mismatch` | dedupe | settings | 입력 협력사 품번과 문서에서 읽은 협력사 품번이 다름(입력값을 쓴다). 뼈대에서는 검토 중 고칠 수 없으므로 메시지에 '입력값이 틀렸으면 반려 후 다시 업로드'를 적는다 | |
-| `supplier_unknown` | dedupe | settings | 협력사 품번은 있으나 `supplier`가 없어 협력사 품번 조회·연결을 하지 않음. 메시지는 위와 같다 | |
-| `invalid_decision` | review | settings | 재개 값이 계약에 맞지 않음(명세 밖 속성, `allowed_actions`에 없는 action, 리프가 아닌 클래스 등) | |
-| `ontology_changed` | review, register | settings | 판단 중 규칙 버전이 바뀜(표시용. 분기는 `repinned`·`register_outcome`으로) | |
-| `class_removed` | review | settings | 재고정한 새 버전에서 현재 클래스가 리프가 아니거나 없음. set_class·reject만 허용 | |
-| `link_not_found` | reserve | settings | `link_to` 품번이 없음 | |
-| `link_conflict` | reserve | settings | 연결 대상과 핵심 속성 충돌 또는 계열 밖(`accept_conflicts`면 경고로) | |
-| `duplicate_unresolved` | reserve | settings | confirmed 후보가 있는데 `link_to` 없이(신규로) 승인함 | |
-| `supplier_part_taken` | reserve, register | settings | 협력사 품번이 이미 다른 품번에 연결돼 있는데 신규 등록하거나 다른 품번에 연결하려 함(덮어쓸 수 없음) | |
-| `part_no_collision` | register | settings | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
-| `duplicate_appeared` | register | settings | 신규 등록 순간 다시 계산한 중복 판정에 confirmed가 새로 나타남(검토 중 같은 부품이 먼저 등록됨). `register_outcome="stale"`로 dedupe부터 다시 돈다 | |
-| `revalidation_failed` | register | settings | 등록 트랜잭션 안 재검증 실패 | |
+| 코드 | 단계 | 등급 출처 | 종류 | 뜻 | 재추출 대상 |
+| --- | --- | --- | --- | --- | --- |
+| `low_confidence` | map_class | settings | state | 매핑 점수가 임계값 미만 | |
+| `evidence_mismatch` | extract | settings | state | `raw_text`가 해당 블록에 없음(신뢰도 상한 적용) | 예 |
+| `ambiguous` | extract, normalize | settings | state | 표기가 여러 값을 가리킴(예: STS) | |
+| `inferred` | normalize | settings | state | `value_patterns`의 추정 변환을 거침(예: 8mm → M8) | |
+| `unit_unconvertible` | normalize | settings | state | 기준 단위로 바꿀 수 없음 | |
+| `unit_assumed` | normalize | settings | state | 단위가 없어 기준 단위로 간주함. 속성 명세에 `assume_unit: true`인 속성(단위 생략이 관례)은 이슈 없이 note만 남긴다 | |
+| `missing_required` | validate | 온톨로지 | state | 필수인데 값 없음 | 원문에 그 속성의 표기가 있을 때만 |
+| `out_of_range` | validate | 온톨로지 | state | 최소·최대 밖 | |
+| `format` | validate | 온톨로지 | state | 숫자로 읽히지 않거나 `pattern` 불일치 | 예 |
+| `unresolved_concept` | validate | 온톨로지 | state | 개념형인데 `value`가 None이고 `raw_value`가 있음(해소 실패 또는 모호. 5절 불변식) | |
+| `not_in_allowed` | validate | 온톨로지 | state | 값이 개념 코드이지만 그 체계의 선택 가능한 개념이 아님. 정상 경로에서는 불변식이 막고, 시드·연결 대상·재검증에서 잡힌다 | |
+| `cross_rule` | validate | 온톨로지 | state | 속성 간 규칙 위반. `prop_key`는 규칙의 결과 쪽 속성(`conditional_in`이면 `then.prop`) | |
+| `unknown_property` | validate | settings | state | 값이 현재 버전의 속성 명세에 없음(버전 재고정으로 빠진 속성 등). 등록 때 버려진다 | |
+| `class_inconsistent` | validate | settings | state | 고른 클래스의 구분 속성이 추출 결과에 없음. 그 속성이 필수가 아닐 때만 낸다(필수면 `missing_required`가 같은 사실을 알린다) | |
+| `duplicate_confirmed` | dedupe | settings | state | confirmed 후보가 있음. 승인하려면 confirmed 품번에 `link_to`해야 한다는 안내(신규 등록 금지) | |
+| `supplier_part_mismatch` | dedupe | settings | state | 입력 협력사 품번과 문서에서 읽은 협력사 품번이 다름(입력값을 쓴다). 뼈대에서는 검토 중 고칠 수 없으므로 메시지에 '입력값이 틀렸으면 반려 후 다시 업로드'를 적는다 | |
+| `supplier_unknown` | dedupe | settings | state | 협력사 품번은 있으나 `supplier`가 없어 협력사 품번 조회·연결을 하지 않음. 메시지는 위와 같다 | |
+| `invalid_decision` | review | settings | feedback | 재개 값이 계약에 맞지 않음(명세 밖 속성, `allowed_actions`에 없는 action, 리프가 아닌 클래스 등) | |
+| `ontology_changed` | review, register | settings | feedback | 판단 중 규칙 버전이 바뀜(표시용. 분기는 `repinned`·`register_outcome`으로) | |
+| `class_removed` | review | settings | state | 재고정한 새 버전에서 현재 클래스가 리프가 아니거나 없음. set_class·reject만 허용 | |
+| `link_not_found` | reserve | settings | feedback | `link_to` 품번이 없음 | |
+| `link_conflict` | reserve | settings | feedback | 연결 대상과 핵심 속성 충돌 또는 계열 밖(`accept_conflicts`면 경고로) | |
+| `duplicate_unresolved` | reserve | settings | feedback | confirmed 후보가 있는데 `link_to` 없이(신규로) 승인함 | |
+| `supplier_part_taken` | reserve, register | settings | feedback | 협력사 품번이 이미 다른 품번에 연결돼 있는데 신규 등록하거나 다른 품번에 연결하려 함(덮어쓸 수 없음) | |
+| `part_no_collision` | register | settings | feedback | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
+| `duplicate_appeared` | register | settings | feedback | 신규 등록 순간 다시 계산한 중복 판정에 confirmed가 새로 나타남(검토 중 같은 부품이 먼저 등록됨). `register_outcome="stale"`로 dedupe부터 다시 돈다 | |
+| `revalidation_failed` | register | settings | feedback | 등록 트랜잭션 안 재검증 실패 | |
 
 - 온톨로지 등급은 `ontology.yaml`의 `severity_defaults`가 기본이고 제약마다 덮어쓴다. settings 등급은 `settings.yaml`의 `issue_levels`다. 한 코드는 둘 중 한 곳에만 있어야 하고, 컴파일러와 설정 로더가 겹침을 검사한다.
 - `unresolved_concept`와 `not_in_allowed`의 기본 등급은 error다. 개념형 값은 선택 가능한 개념 노드로만 저장할 수 있으므로, 해소되지 않았거나 선택 불가인 값은 등록할 수 없다.
 - 단계별 이슈 정리는 위 무효화 표가 전부다. 노드 코드에 이슈를 비우는 다른 규칙을 두지 않는다.
+- **종류(kind)**: `state`는 지금 값이나 상태가 등록할 수 없다는 뜻이다(필수값 없음, 미해소 개념, 범위 밖, 클래스 없어짐). `feedback`은 직전 요청이 이래서 반영되지 않았다는 안내다(되돌아온 이유, 계약에 안 맞는 재개 값). `feedback` 이슈는 그 요청을 고쳐 다시 보내면 해소되므로 승인을 막지 않고, 화면은 '직전 요청이 반영되지 않은 이유'로 강조해 보인다. 종류는 `issues.py`의 이슈 코드 등록부 한 곳에 둔다. 새 코드를 넣을 때 종류를 함께 정한다.
+- **종류의 일관성**: 무효화 표의 `resume`이 비우는 단계(reserve, register)에서 나오는 코드는 모두 `feedback`이어야 한다. 재개 때 지워지는 이슈가 승인을 막으면 다시 승인할 길이 없어지기 때문이다. 단위 테스트로 확인한다.
+- `class_removed`(review)는 `state`다. 이때는 `allowed_actions`에 approve가 없어 클래스를 다시 골라야 한다. 같은 review 단계의 `invalid_decision`은 State를 바꾸지 않은 거부이므로 `feedback`이다.
 
 ### 7. 노드 명세 {#nodes}
 
@@ -394,10 +404,11 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   5. confirmed ≥ 0.95, suspected ≥ 0.70, 그 미만은 버린다. 점수순 상위 `dedupe.top_k`개. 후보마다 `conflicts`(문서와 다른 핵심 속성값)를 함께 준다.
   6. confirmed 후보가 하나라도 있으면 `duplicate_confirmed`(warning)를 남긴다. 승인 조건은 reserve가 강제한다.
   7. 2~5의 점수 계산은 `src/registry/similarity.py`의 순수 함수(`score_candidates(snapshot, class_code, values, candidates)`)다. register가 등록 순간 같은 함수로 다시 판정한다(10.7절).
+  8. 남기는 후보마다 조회 때 읽은 기존 품번의 핵심 속성값을 `part_values`(정규형)로 남긴다. 점수를 매긴 값과 화면에 보이는 값이 같아야 하므로, 이후 어느 노드도 기존 품번 값을 다시 조회해 화면에 쓰지 않는다. 검토 중 기존 품번이 바뀌거나 새 중복이 생기는 경우는 등록 순간 재확인(`stale`)이 잡는다.
 - **현재 라운드**: `stage_review`와 `review`는 '현재 라운드' = `review_round + 1`을 쓴다. `review`는 이 값을 payload·`action_id`·이벤트 키에 쓰고 State의 `review_round`를 이 값으로 갱신한다. 노드가 중간에 죽어 다시 실행돼도 State의 `review_round`는 그대로이므로 같은 라운드 번호가 나온다.
 - **stage_review(07)**: `source_doc`, `review_task(status=in_review, class_code, ontology_version, model, prompt_versions)`, `evidence`(최신값), `evidence_event`(현재 라운드의 code 이벤트, 그리고 `extraction_attempts`의 시도마다 llm 이벤트. 키의 `t{n}`은 그 시도의 retry_count)를 upsert한다. 이벤트 키가 결정적이라 재실행해도 중복되지 않는다. 재추출 전 첫 시도의 LLM 값도 이렇게 이력에 남는다.
 - **review(08)**: 노드는 interrupt와 DB 쓰기만 하는 얇은 껍데기이고, 판단은 `src/registry/decision.py`의 순수 함수가 한다.
-  - `build_payload(state, snapshot) -> ReviewPayload`: interrupt 앞에서 부른다. `allowed_actions`·`approve_blockers`는 `lifecycle.py`에서 받는다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 payload에 보인다. 스냅샷에 없는 클래스·속성의 라벨은 코드로 대신한다(class_removed 화면에서 실패하지 않게)
+  - `build_payload(state, snapshot) -> ReviewPayload`: interrupt 앞에서 부른다. State와 스냅샷만 받는 순수 함수이고 저장소를 조회하지 않는다. `allowed_actions`·`approve_blockers`는 `lifecycle.py`에서 받는다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 payload에 보인다(`feedback`이라 승인은 막지 않는다). 중복 후보의 `label = snapshot.part_label(class_code, part_values)`, `key_values[prop] = {doc: 문서 표시값(value가 없으면 raw_value), part: part_values[prop]}`로 계산한다. 스냅샷에 없는 클래스·속성의 라벨은 코드로 대신한다(class_removed 화면에서 실패하지 않게)
   - `apply_decision(state, decision, current_version, snapshot) -> StateDelta`: 재개 후 부른다. 순서는 ① `lifecycle.invalidate("resume")` ② 계약 검증(action이 `allowed_actions`에 있는가, `edits` 키가 `property_specs`에 있는가, set_class의 클래스가 리프인가, `review_round`가 있으면 현재 라운드와 같은가). `auto_hold`는 auto 모드의 내부 결정이라 이 검증을 거치지 않고 `status=needs_review`만 남긴다. 실패하면 `invalid_decision`만 남기고(`repinned=False`) 나머지는 반영하지 않는다 ③ edit: `overrides`에 키 단위 병합(근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것) ④ set_class: `class_code` 교체, `lifecycle.invalidate("set_class")`, `retry_count=0`, `retry_targets=[]`, `extracted`·`extraction_attempts`·`overrides`·`property_specs` 비움 ⑤ approve: 현재 규칙 버전이 고정 버전과 다르면 재고정(`ontology_version` 갱신, `repinned=True`, `ontology_changed` 경고, 새 스냅샷으로 `property_specs` 재계산). 새 버전에서 클래스가 리프가 아니거나 없으면 `class_removed`(error)를 남기고 `property_specs=[]`, `repinned=False`로 둔다(정규화로 가지 않고 review에서 다시 멈추며, 이후 `allowed_actions`는 set_class·reject). 버전이 같으면 `repinned=False` ⑥ approve가 아닌 action도 `repinned=False`
   - 재개 후의 쓰기(`review_action`, human 이벤트, 반려 상태)는 결정적 키(`action_id = "{review_id}-r{현재 라운드}"`)로 멱등하게 한다
   - auto 모드(8절): payload를 만든 뒤 interrupt 대신 `decision.auto_decide(state)`의 결정을 같은 `apply_decision`에 넣는다
@@ -522,14 +533,14 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - `duplicates[].supplier_part_source`가 `"document"`이면 화면은 '문서에서 읽은 협력사 품번으로 찾음'을 표시하고, 연결 승인 때 그 협력사 품번을 마스터에 저장할지 묻는다(`confirm_doc_supplier_part_no`).
 - `blocks`는 parse 결과 그대로다. 화면의 원문 영역이 이것을 그리고, 속성의 `block_id`로 근거 줄을 강조한다.
 - `class.path`·`path_labels`는 스냅샷의 조상 경로다. 화면의 분류 경로와 부품 목록의 분류 필터가 쓴다.
-- `duplicates[].label`과 부품 목록의 제목은 `CompiledOntology.part_label(class_code, values)`가 만든다. 부품에는 이름 필드가 없으므로 클래스 라벨과 핵심 속성값을 이어 붙인다(예: "육각볼트 M8 30mm SUS304 아연도금"). `key_values`는 핵심 속성마다 문서 값과 기존 품번 값을 나란히 준다(화면의 비교표).
+- `duplicates[].label`과 부품 목록의 제목은 `CompiledOntology.part_label(class_code, values)`가 만든다. 부품에는 이름 필드가 없으므로 클래스 라벨과 핵심 속성값을 이어 붙인다(예: "육각볼트 M8 30mm SUS304 아연도금"). `key_values`는 핵심 속성마다 문서 값과 기존 품번 값을 나란히 준다(화면의 비교표). 검토 payload에서는 둘 다 State의 `DupCandidate.part_values`(dedupe가 조회 때 읽은 값)로 계산한다. 구현이 `DuplicateView`에 `part_values` 자리를 이미 두었다면 같은 값으로 채운다(선택 필드, 계약 변경 아님).
 - `reject_reason`(reject일 때 필수): `KEY_PROPERTY_GAP`(핵심 속성은 같지만 다른 부품, D5), `LOW_QUALITY`(문서 품질로 추출 불가), `NOT_PART`(부품 문서가 아님), `DUPLICATE_DOC`(같은 문서를 다시 올림), `OTHER`. 상세는 `comment`.
 - `allowed_actions`와 `approve_blockers`는 `lifecycle.py`가 State에서 계산한다. 저신뢰 매핑 경로처럼 추출 전이면 `["set_class", "reject"]`이고, 화면은 '이 클래스로 진행'(현재 클래스로 set_class)과 '다른 클래스 선택'을 보여 준다.
 - 재개 값은 `ReviewDecisionIn`으로 검증한다. action이 `allowed_actions`에 없거나, `edits`의 키가 `property_specs`에 없거나, `set_class`의 클래스가 리프가 아니거나, `review_round`가 현재 라운드와 다르면 반영하지 않고 `invalid_decision`(error)을 남겨 다시 멈춘다. 웹 API는 이 경우를 그래프에 넣기 전에 409 `STALE_ROUND`로 먼저 거른다(9.2절).
 - `edits`는 `overrides`에 키 단위로 병합되며 근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것을 유지한다. 값 `null`은 "값 없음으로 확정"이다.
 - confirmed 후보가 있으면 approve에는 confirmed 품번으로의 `link_to`가 필요하다. 신규 등록은 금지이며, `link_to` 없이 승인하면 reserve가 `duplicate_unresolved`로 되돌린다. suspected 후보만 있으면 신규 등록할 수 있다. 협력사 품번이 이미 다른 품번에 연결돼 있으면 그 품번 말고는 연결할 수 없다(`supplier_part_taken`).
 - 담당자가 "핵심 속성은 같지만 다른 부품"이라고 판단하면(예: B-10234와 강도 등급만 다른 A4-80) 그 건은 reject하고 사유를 남긴다. 이것은 온톨로지의 핵심 속성이 부품을 구분하기에 부족하다는 신호이므로, 구분 속성을 `key_properties`에 추가하는 규칙 변경(PR → version 올림 → sync) 뒤 다시 등록한다. edit로 핵심 속성 값을 바꿔 confirmed를 피하는 것은 우회이므로 하지 않는다(edit는 문서 값의 교정에만 쓴다).
-- reserve·register에서 되돌아온 건의 payload에는 되돌아온 이유(그 단계 이슈)가 보이고, 재개하면 그 이슈는 비워진다(6절 무효화 표). 담당자가 원인을 고쳐 다시 승인하면 두 노드가 다시 검사한다.
+- reserve·register에서 되돌아온 건의 payload에는 되돌아온 이유(그 단계 이슈)가 보이고, 재개하면 그 이슈는 비워진다(6절 무효화 표). 이 이슈들은 `feedback`이라 `approve_blockers`에 들어가지 않으므로 승인 버튼은 켜져 있다. 담당자가 원인(연결 대상 등)을 고쳐 다시 승인하면 두 노드가 다시 검사한다. 계약에 안 맞는 재개 값으로 생긴 `invalid_decision`도 같다: State는 그대로이고, 그 전에 승인할 수 있던 건은 여전히 승인할 수 있다.
 - `review` 노드는 `interrupt()` 앞에서 DB에 쓰지 않는다. 검토 대기 기록은 `stage_review`가, payload 보관(`review_payload`)은 그래프를 돌린 쪽이 한다.
 - 검토 중 같은 부품이 먼저 등록돼 신규 등록이 `stale`로 되돌아오면, 다음 payload에는 `duplicate_appeared`(register 단계)와 새로 계산한 `duplicates`가 함께 보인다.
 - 검토 중 규칙 버전이 바뀌면, 승인 시 새 버전으로 재고정하고 정규화부터 다시 돌아 같은 건을 다시 보여 준다. 담당자는 항상 지금 규칙으로 판단된 화면을 보고 승인한다.
@@ -1462,9 +1473,11 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 1만 진행해라. 끝나면 보고하�
 1. state.py를 PRD 5절(#state) 그대로 작성한다(merge_issues 리듀서, ExtractionAttempt, PropValue.candidates,
    register_outcome의 stale, ReviewDecision의 review_round·confirm_doc_supplier_part_no 포함).
    nodes/__init__.py에 PRD 7절 '쓰는 State'를 NODE_WRITES로 둔다.
-2. issues.py: make_issue(stage, code, prop_key, message, level=None, data=None) — level을 주지 않으면 settings.issue_levels에서 찾는다.
+2. issues.py: 이슈 코드 등록부(코드 → 단계, 종류 state·feedback; PRD 6절 표)와 make_issue(stage, code, prop_key, message,
+   level=None, data=None) — level을 주지 않으면 settings.issue_levels에서 찾는다. 등록부에 없는 코드는 make_issue가 거부한다.
 3. lifecycle.py: PRD 6절의 active_issues(overrides 속성의 extract 단계 이슈만 제외, (code, prop_key) 중복 제거),
-   approve_blockers, allowed_actions, INVALIDATION 표와 invalidate(event). 노드·라우터·payload는 이 함수만 쓴다.
+   approve_blockers(오류 등급의 state 이슈만), allowed_actions, INVALIDATION 표와 invalidate(event).
+   노드·라우터·payload는 이 함수만 쓴다.
 4. decision.py: PRD 7절 review 항목의 build_payload, apply_decision(①~⑥ 순서 그대로, ②에 review_round 확인 포함),
    auto_decide(8절 review_mode 표, 문서 출처 confirmed는 auto_hold), supplier_part_to_write(state)(reserve 3·register 4가 함께 쓰는
    '저장할 협력사 품번' 판정).
@@ -1475,6 +1488,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 1만 진행해라. 끝나면 보고하�
 6. nodes/ 아래 10개 노드를 스텁으로 만든다. 스텁은 PRD 7절 '쓰는 State'를 고정값으로 채우는 결정적 함수다.
    config로 동작을 바꾸는 분기를 넣지 않는다. 시나리오별 동작은 테스트가 tests/scenarios.py의 노드를
    build_graph(node_overrides=...)로 끼워 만든다. 스텁 register는 register_outcome을 register_mode에 맞게 채운다.
+   스텁 dedupe와 시나리오의 중복 후보에는 part_values를 채운다(실제 조회는 Step 7).
 7. review 노드는 이번 단계에서 실제 로직으로 작성한다(DB 쓰기만 Step 8). 노드는 decision.py를 부르는 얇은 껍데기다.
    - review_mode="interrupt": build_payload 결과로 interrupt(). interrupt 앞에 부수 효과 없음
    - review_mode="auto": build_payload 뒤 auto_decide의 결정을 apply_decision에 넣는다
@@ -1496,9 +1510,16 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 1만 진행해라. 끝나면 보고하�
    - tests/unit/test_routing.py: 각 라우터의 모든 분기를 State dict로 직접 검증. route_after_register는 이슈가 아니라
      register_outcome으로 분기한다(ontology_changed 경고만 있고 outcome이 rolled_back이면 review, stale이면 dedupe).
      route_after_reserve는 part_no 유무로 분기한다
+   - tests/unit/test_issues.py: 6절 표의 모든 코드가 등록부에 있고 종류가 있다. INVALIDATION["resume"]이 비우는 단계에서
+     나오는 코드는 모두 feedback이다
    - tests/unit/test_lifecycle.py: 무효화 표의 행마다 1개 이상. overrides가 extract 이슈만 가리고 normalize 이슈는 남긴다
-     (사람 값에서 나온 unit_unconvertible은 approve_blockers에 남는다), 중복 제거, allowed_actions(추출 전이면 set_class·reject)
+     (사람 값에서 나온 unit_unconvertible은 approve_blockers에 남는다), 중복 제거, allowed_actions(추출 전이면 set_class·reject).
+     duplicate_unresolved만 있으면 approve_blockers가 비고 approve가 allowed_actions에 있다. invalid_decision만 있으면
+     approve_blockers가 비어 있다. unresolved_concept·missing_required는 막는다. class_removed가 있으면 approve가
+     allowed_actions에 없다
    - tests/unit/test_decision.py(그래프 없이 dict 입출력)
+     · build_payload가 part_values로 9절 예시의 duplicates[0].label("육각볼트 M8 30mm SUS304 아연도금")과 key_values를 만든다
+       (가짜 스냅샷에 part_label을 최소로 구현). 저장소를 받지 않는다
      · resume마다 reserve·register 이슈가 비워진다
      · approve: 버전이 같으면 repinned=False, 다르면 True + property_specs 재계산, 다음 재개에서 다시 False
      · 새 버전에서 클래스가 없어지면 class_removed, repinned=False, property_specs=[], allowed_actions는 set_class·reject,
@@ -1513,7 +1534,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 1만 진행해라. 끝나면 보고하�
    - tests/unit/test_node_writes.py: 각 노드(스텁 포함)의 반환 키가 NODE_WRITES 안에 있다
    - tests/unit/test_graph_paths.py(InMemorySaver, stream_mode="updates", node_overrides로 시나리오)
      a. 정상: parse→map_class→extract→normalize→validate→dedupe→stage_review→review→(approve)→reserve_part_no→register
-     b. 저신뢰 매핑: map_class→stage_review→review. 이때 approve로 재개하면 invalid_decision으로 다시 멈춘다.
+     b. 저신뢰 매핑: map_class→stage_review→review. 이때 approve로 재개하면 invalid_decision으로 다시 멈춘다
+        (approve_blockers는 그 전 라운드와 같다).
         (set_class, 같은 클래스)→extract→…→register
      c. 재추출: validate→extract(1회)→normalize→validate→dedupe. 두 번째도 오류면 그대로 dedupe
      d. 검토 수정: review→(edit)→normalize→validate→dedupe→stage_review→review→(approve)→…→register
@@ -1523,11 +1545,13 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 1만 진행해라. 끝나면 보고하�
      g. reject → END, status=rejected
      h. auto 모드 + 오류 남음 → 유한한 단계 안에 END, status=needs_review.
         auto 모드에서 reserve 오류로 되돌아오면 같은 승인을 반복하지 않고 needs_review로 끝난다
-     i. 되돌아온 건의 회복: reserve 오류(link_not_found) → review → (approve, 올바른 link_to) → register → END(registered).
+     i. 되돌아온 건의 회복: reserve 오류(link_not_found) → review(이때 payload의 approve_blockers는 비어 있다) →
+        (approve, 올바른 link_to) → register → END(registered).
         register 롤백(재검증 실패) → review → (edit로 원인 수정) → … → (approve) → END(registered)
      j. 버전 변경: register가 rolled_back(ontology_changed) → review → (approve) → 재고정 → normalize → … → review →
         (approve) → reserve_part_no. 두 번째 approve에서 normalize로 다시 가지 않는다(repinned 루프 없음)
-     k. 계약에 없는 edits 키로 재개 → invalid_decision, 값은 반영되지 않고 review에서 다시 멈춘다
+     k. 계약에 없는 edits 키로 재개 → invalid_decision, 값은 반영되지 않고 review에서 다시 멈춘다.
+        오류 0건이던 건이면 다음 payload에서도 approve_blockers가 비어 있어 바로 승인할 수 있다
      l. confirmed 중복 + link_to 없이 approve → reserve가 duplicate_unresolved → review →
         (approve, link_to = confirmed 품번) → register. 신규 품번 예약은 한 번도 일어나지 않는다
      m. 등록 순간 중복: register가 stale(duplicate_appeared) → dedupe → stage_review → review. payload에 duplicate_appeared와
@@ -1841,7 +1865,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 7만 진행해라. 끝나면 보고하�
 2. similarity.py: score_candidates(snapshot, class_code, values, candidates) 순수 함수(PRD 7절 '유사도' 2~5, 허용오차 비교 전 반올림,
    모호 값은 candidates로 비교). register가 Step 8에서 같은 함수를 쓴다
 3. nodes/dedupe.py: PRD 7절 '유사도' 1~7. family_root·descendants·blocking_key·가중치·허용오차는 스냅샷에서, 임계값은 settings에서.
-   현재 Neo4j의 클래스 계층을 보지 않는다. 후보마다 matched(비교 제외는 None), conflicts, capped.
+   현재 Neo4j의 클래스 계층을 보지 않는다. 후보마다 matched(비교 제외는 None), conflicts, capped,
+   part_values(조회 때 읽은 핵심 속성값, 정규형).
    via=supplier_part_no면 supplier_part_source(input·document). duplicate_confirmed, supplier_part_mismatch, supplier_unknown 이슈
 4. 검토 대기 건끼리의 비교는 하지 않는다. 같은 부품의 동시 검토는 Step 8의 등록 순간 재확인(stale)이 막는다
 5. GOLD_STAGES에 "dedupe"를 추가한다(dedupe·path·allowed_actions 체크포인트와 최종 정답). 이로써 gold의 모든 묶음이 켜진다.
@@ -1849,7 +1874,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 7만 진행해라. 끝나면 보고하�
    - (Neo4j 없이, InMemoryProductRepo + fixtures 컴파일) null은 분모 제외 + capped, ambiguous 후보 일치 + capped,
      inferred → capped, 형제 클래스 품목도 후보에 나온다, 임시 원본에서 length tolerance를 0.05로 바꾸면 spec_04의 F-2001이 suspected,
      입력·문서 협력사 품번이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 협력사 품번 조회를 하지 않고 supplier_unknown,
-     입력 협력사 품번 "hb 0830"도 B-10234를 찾는다(비교 키)
+     입력 협력사 품번 "hb 0830"도 B-10234를 찾는다(비교 키), B-10234 후보의 part_values가 시드 값
+     {threadSize: M8, length: 30, material: SUS304, surfaceTreatment: ZincPlated}와 같다
    - (Neo4j 없이) 허용오차 경계: 길이 40 대 39.8, 50 대 49.8, 8 대 7.8, 25 대 24.8이 허용오차 0.2에서 모두 일치하고,
      40 대 39.79는 불일치한다(반올림하지 않으면 앞의 셋이 불일치로 나오는 것을 고정한다)
    - (@pytest.mark.neo4j, sync + seed) gold 1순위 기준: spec_02 → B-10234 suspected(capped), spec_03 → B-10234 suspected(capped),
@@ -2047,6 +2073,6 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 - **개정**: BOM이나 제품 속성을 바꾸는 일은 확장 '등록 후 속성 변경과 이력'과 같은 개정 노드 방식(`:ProductRevision`)을 쓴다. 설계 변경 관리(ECO·도면 개정)는 여전히 범위 밖이다.
 - **화면**: 목업의 제품 목록(분류 필터, 등록일), 제품 상세(속성, BOM, 표준 JSON)를 계약에 맞춰 살리고, BOM 행에서 부품 상세로 이동하게 한다.
 
-## 가정과 부록 B~E
+## 가정과 부록 B~F
 
 `docs/DECISIONS.md`에 있다(팀 확인 필요 사항, 확정된 결정, 이 문서가 정한 가정, 일정, 검토 항목 반영 위치).
