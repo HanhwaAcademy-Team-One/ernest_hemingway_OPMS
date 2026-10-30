@@ -56,7 +56,8 @@ retry:
   backoff: 2.0
 
 llm:
-  temperature: 0
+  # GPT-6.1 Sol은 추론 모델이라 temperature를 받지 않는다. 다른 모델로 비교 실험할 때만 값을 넣는다
+  temperature: null
   reasoning_effort: low
   max_calls_per_invocation: 3
   # LLM 요청 하나의 타임아웃(초). 임시값. Step 9 후 LangSmith 지연 p99로 다시 정한다

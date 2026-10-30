@@ -49,8 +49,28 @@ class _RejectingChat:
 def test_settings_are_passed_to_the_model(settings: Settings) -> None:
     model = get_chat_model(settings)
     assert model.model == settings.LLM_MODEL
-    assert model.params == {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort,
+    assert settings.llm.temperature is None  # settings.yaml은 null(D19)
+    assert model.params == {"reasoning_effort": settings.llm.reasoning_effort,
                             "max_retries": 0, "timeout": settings.llm.request_timeout}
+
+
+def test_null_temperature_is_not_sent(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """temperature가 null이면 params에도, init_chat_model로 만든 실제 클라이언트에도 없다(네트워크 없이)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    model = get_chat_model(settings)
+    assert "temperature" not in model.params
+    chat = model._chat()
+    assert chat.temperature is None and "temperature" not in chat._default_params
+
+
+def test_numeric_temperature_is_sent(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """비교 실험용으로 숫자를 넣으면 그대로 전달된다."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    warm = settings.model_copy(update={"llm": settings.llm.model_copy(update={"temperature": 0.3})})
+    model = get_chat_model(warm)
+    assert model.params["temperature"] == 0.3
+    chat = model._chat()
+    assert chat.temperature == 0.3 and chat._default_params["temperature"] == 0.3
 
 
 def test_request_timeout_reaches_the_client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:

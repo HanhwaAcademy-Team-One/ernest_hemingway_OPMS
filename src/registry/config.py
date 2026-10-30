@@ -72,7 +72,7 @@ class RetrySettings(_Section):
 
 
 class LlmSettings(_Section):
-    temperature: float
+    temperature: float | None  # null이면 모델에 보내지 않는다(D19)
     # GPT-6.1 Sol API가 받는 값(2026-10-30 확인). none·minimal·max는 400 오류
     reasoning_effort: Literal["low", "medium", "high", "xhigh"]
     max_calls_per_invocation: int
