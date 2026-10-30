@@ -323,13 +323,13 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 0 | `RegistryContext`에 `neo4j`(드라이버) 필드를 더하고 `settings`를 선택 필드로 | 저장소 구현체가 드라이버를 함께 쓴다. Studio는 `context={}`로 만들기 때문에 기본값이 필요하다 | |
 | 2a | sync에서 고유 제약·인덱스 DDL은 각각 자동 커밋으로 먼저 실행하고, 온톨로지 쓰기·버전 기록만 트랜잭션 하나로 | Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다. DDL은 `IF NOT EXISTS`라 멱등 | PRD 10.4절 5번 문구 수정 |
 | 2b | 분류 라벨은 원본대로 "기계 부품"·"체결 부품"(띄어쓰기 있음) | PRD 9절 예시·계약 예시는 "기계부품"이다. 테스트 기대값은 원본을 따랐다 | 원본과 예시 중 어느 쪽을 고칠지 |
-| 3·5 | gold `checkpoints`를 묶음(parse·llm·normalize·dedupe) → 체크포인트로 나누고, 체크포인트를 결과를 만드는 Step의 묶음에 둔다(D15) | 13.1절대로면 spec_01의 재추출 체크포인트(Step 6 결과)와 spec_06·07의 빈 normalize·dedupe 기대값 때문에 Step 5에서 llm 묶음을 켤 수 없었다 | PRD 13.1절 '단계적 활성화' 문구 수정(제안 문장은 Step 5 보고) |
-| 5 | 부록 A.4 안전장치에 '개념형 값이 어휘표로 하나로 풀리면 LLM의 ambiguous를 무시하고 note만'을 더했다(D13) | 실제 모델이 'Zn'을 가끔 모호로 답해 반복 기준을 넘지 못했다 | PRD 부록 A.4에 한 줄 추가 |
-| 5 | 추출 프롬프트의 허용값 힌트에 개념별 원문 표기를 붙이고 extract.md를 0.3.1로 올렸다(본문은 그대로, 렌더링만 바뀜) | 위와 같은 이유 | PRD 부록 A.2의 version·속성 명세 설명 수정 |
-| 5 | 블록 JSON에서 `<`·`>`·`&`도 유니코드 이스케이프한다 | 부록 A 머리말의 `json.dumps(..., ensure_ascii=False)`만으로는 문서 안의 `</document>`가 그대로 남아 구획이 둘이 된다(인젝션 테스트) | PRD 부록 A 머리말 문구 보완 |
-| 5 | `registry ping`은 그래프를 돌리지 않는다. 기본은 Neo4j·규칙 버전·파싱만, `--llm`일 때 모델 1회 | 그래프를 돌리면 ping마다 LLM 2회 비용이 든다 | PRD Step 0 10번 문구 수정 |
+| 3·5 | gold `checkpoints`를 묶음(parse·llm·normalize·dedupe) → 체크포인트로 나누고, 체크포인트를 기대값이 처음 참이 되는 Step의 묶음에 둔다(D15) | 13.1절대로면 spec_01의 재추출 체크포인트(Step 6 결과)와 spec_06·07의 빈 normalize·dedupe 기대값 때문에 Step 5에서 llm 묶음을 켤 수 없었다 | PRD v0.3.7에 반영(13.1절, D15) |
+| 5 | 부록 A.4 안전장치에 '개념형 값이 어휘표로 하나로 풀리면 LLM의 ambiguous를 무시하고 note만'을 더했다(D13) | 실제 모델이 'Zn'을 가끔 모호로 답해 반복 기준을 넘지 못했다 | PRD v0.3.7에 반영(부록 A.4) |
+| 5 | 추출 프롬프트의 허용값 힌트에 개념별 원문 표기를 붙이고 extract.md를 0.3.1로 올렸다(본문은 그대로, 렌더링만 바뀜) | 위와 같은 이유 | PRD v0.3.7에 반영(부록 A.2) |
+| 5 | 블록 JSON에서 `<`·`>`·`&`도 유니코드 이스케이프한다 | 부록 A 머리말의 `json.dumps(..., ensure_ascii=False)`만으로는 문서 안의 `</document>`가 그대로 남아 구획이 둘이 된다(인젝션 테스트) | PRD v0.3.7에 반영(부록 A 머리말) |
+| 5 | `registry ping`은 그래프를 돌리지 않는다. 기본은 Neo4j·규칙 버전·파싱만, `--llm`일 때 모델 1회 | 그래프를 돌리면 ping마다 LLM 2회 비용이 든다 | PRD v0.3.7에 반영(Step 0 10번) |
 | 8 | 재시도할 일시 오류 목록을 `settings.retry`가 아니라 코드(`registry/retry.py`)에 둔다. 횟수·간격만 settings | 일시 오류의 종류(Neo4j TransientError·ServiceUnavailable·SessionExpired, SQLAlchemy OperationalError, OpenAI 연결·시간 초과·속도 제한·서버 오류)는 라이브러리가 정한다. settings에 예외 이름을 문자열로 두면 오타를 잡지 못한다 | PRD 11절 문구, 또는 settings로 옮길지 |
-| 8 | `:PartReservation`은 review_id마다 노드 하나이고, 폐기한 번호는 `voided` 목록에 남긴다 | PRD 10.3절의 `PartReservation.review_id` 고유 제약 때문에 같은 검토 건의 두 번째 예약을 새 노드로 만들 수 없다 | PRD 10.6절 문구 |
+| 8 | `:PartReservation`은 review_id마다 노드 하나이고, 폐기한 번호는 `voided` 목록에 남긴다 | PRD 10.3절의 `PartReservation.review_id` 고유 제약 때문에 같은 검토 건의 두 번째 예약을 새 노드로 만들 수 없다 | 그래프 모델 변경(남은 일 'PartReservation 그래프 모델'). PRD 10.3·10.6절 |
 | 8 | reconcile은 운영 DB에 검토 건이 아예 없는 품목을 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다 | 운영 DB를 새로 만든 뒤(C1 시나리오) 이전 품목이 모두 어긋남으로 나오면 14절 '어긋난 건이 없음'과 맞지 않는다. 등록 기록 누락은 검토 건이 있는데 registered가 아닌 경우다 | PRD 11절 문구 |
 
 ### 정한 세부
@@ -368,8 +368,8 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 3 | gold 값 | spec_02·03의 dedupe에 F-2001(0.75, suspected, capped)도 있다. 13.1절 예시는 B-10234만 적었지만(요약) 7절 공식이면 0.70 이상이다. presence는 spec_08 '무처리'·spec_06 '생지' 모두 stated_none(부록 A 규칙 5. '생지'는 is_none 개념 Plain의 표기. 처음에는 stated로 정했다가 Step 5에서 팀 결정으로 고침) |
 | 3 | 클래스 없음의 매핑 신호 | 팀 확정: class_code가 null이면 `class_signals = {direct_term: false, distinguishing_ok: false, competing: LLM 답을 후보 목록으로 거른 것, sibling_evidence: []}`, `class_confidence = 0`. spec_07 gold에 고정, Step 5 map_class가 따른다 |
 | 3 | spec_05 후보 | 협력사 품번으로 confirmed면 거기서 끝낸다(7절 유사도 1). 핵심 속성 점수로는 F-2001도 0.75지만 후보에 넣지 않는다 |
-| 3 | gold 묶음 | 정답지 checkpoints는 묶음(parse·llm·normalize·dedupe) → 체크포인트. 각 체크포인트는 결과를 만드는 Step의 묶음에 둔다(Step 5에서 팀 결정): spec_01의 재추출 횟수·두 번째 시도는 normalize, spec_06·07은 normalize·dedupe 묶음이 없고 path·allowed_actions·최종 정답(`final_answers`)을 llm 묶음에서 본다. 테스트는 정답지에 있는 (사양서, 묶음)만 돈다. 예외 목록은 두지 않는다 |
-| 3 | gold 비교 | 객체는 gold에 적은 키만, 목록은 길이·순서까지. issues_by_stage는 gold에 없는 단계에 이슈가 생겨도 실패. 비교 함수 자체는 gold 모양 State로 따로 테스트한다(xfail이 비교 버그를 가리지 않게) |
+| 3 | gold 묶음 | 정답지 checkpoints는 묶음(parse·llm·normalize·dedupe) → 체크포인트. 각 체크포인트는 기대값이 처음 참이 되는 Step의 묶음에 둔다(D15, PRD v0.3.7). issues_by_stage는 이슈를 만드는 단계의 묶음으로 나눈다(map_class·extract → llm, normalize·validate → normalize, dedupe → dedupe): spec_01의 재추출 횟수·두 번째 시도는 normalize, spec_06·07은 normalize·dedupe 묶음이 없고 path·allowed_actions·최종 정답(`final_answers`)을 llm 묶음에서 본다. 테스트는 정답지에 있는 (사양서, 묶음)만 돈다. 예외 목록은 두지 않는다 |
+| 3 | gold 비교 | 객체는 gold에 적은 키만, 목록은 길이·순서까지. issues_by_stage는 그 묶음에 적은 단계만 비교하고, 어느 묶음에도 적지 않은 단계에 이슈가 생기면 실패. 비교 함수 자체는 gold 모양 State로 따로 테스트한다(xfail이 비교 버그를 가리지 않게) |
 | 3 | GoldLLM | `with_structured_output`의 스키마로 응답 묶음(class_mapping·extract)을 고른다. 준비보다 많이 부르면 실패, 남은 응답은 실패 아님(spec_06의 set_class 이후 응답) |
 | 3 | 가짜 API 데이터 | 협력사·시드 품목·클래스 트리는 `scripts/export_web_fixtures.py`가 계약 모델로 검증해 내보내고 `build-fixtures.ts`가 gold·계약 예시와 묶는다(web에 YAML 파서가 없고 라벨·표시값은 스냅샷이 필요). 예시 선택은 gold의 첫 검토 모양으로 |
 | 3 | 줄바꿈 | `data/specs`의 md·txt, `data/gold`, `fixtures.ts`는 `.gitattributes`로 LF 고정(파일 크기·sha256·블록 텍스트가 기대값의 일부) |
@@ -385,8 +385,8 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 5 | 후보 정렬 | rank_score는 표기가 원문에 있으면 1.0, 없으면 0.0. 같은 점수는 class_code 순. competing에서 고른 클래스 자신은 뺀다 |
 | 5 | 재추출 | 대상 밖 속성의 직전 extract 이슈는 그대로 두고 대상 속성의 이슈만 새로 계산한다. 문서 협력사 품번은 직전 값을 유지한다 |
 | 5 | 모호 해소(D13) | 개념형 속성에서 LLM이 ambiguous=true여도 원문 값이 어휘표(resolve_term)로 선택 가능한 개념 하나로 풀리면 모호가 아니다. extract 이슈를 내지 않고 note에 "LLM은 모호로 답했으나 어휘표로 해소"를 남긴다(예: 'Zn' = 아연도금). 어휘표도 모호하거나 못 풀면 LLM 표시를 따른다 |
-| 5 | 허용값 힌트 | 속성 명세의 허용값 열에 개념별 원문 표기를 붙인다("아연도금(Zn, Zn plating)", 개념 사이는 " / "). 프롬프트 본문은 그대로이고 렌더링만 바뀌어 extract.md version을 0.3.1로 올렸다(PRD 부록 A는 0.3.0) |
-| 5 | 테스트 모델 | 그래프를 끝까지 돌리는 테스트의 기본 context는 spec_03 gold 출력을 되풀이하는 `tests/fakes.FakeLLM`. 스텁에 기대던 시나리오 1건(register 재검증 실패)은 spec_03에 없는 강도 등급으로 바꿨다 |
+| 5 | 허용값 힌트 | 속성 명세의 허용값 열에 개념별 원문 표기를 붙인다("아연도금(Zn, Zn plating)", 개념 사이는 " / "). 프롬프트 본문은 그대로이고 렌더링만 바뀌어 extract.md version을 0.3.1로 올렸다(PRD v0.3.7 부록 A도 0.3.1) |
+| 5 | 테스트 모델 | 그래프를 끝까지 돌리는 테스트의 기본 context는 spec_03 gold 출력을 되풀이하는 `tests/fakes.FakeLLM`. 스텁에 기대던 시나리오 1건(register 재검증 실패)은 spec_03에 없는 강도 등급으로 바꿨다(Step 6에서 이면폭으로 다시 바꿈) |
 | 6 | decimal 읽기 | "30", "30.0", "30 mm", "L=30mm", "길이: 0.98 inch"처럼 앞의 이름표(= 또는 :)를 버리고 숫자 하나와 단위를 읽는다. LLM이 준 unit이 있으면 그것을 쓴다. 숫자로 못 읽으면 원문을 value에 두고 validate가 format으로 알린다(재추출 대상). 반올림은 Decimal ROUND_HALF_UP |
 | 6 | 단위 변환 실패 | unit_unconvertible이면 value=None, raw_value는 남긴다. 그래서 missing_required는 나지 않고 normalize 오류가 승인을 막는다 |
 | 6 | null 표기 | 값 전체가 null_tokens와 같으면(대소문자 무시) value와 raw_value를 모두 비운다. raw_value를 남기면 필수값 검사(값·원문 둘 다 없음)를 비껴가기 때문이다. 원문은 evidence.raw_text와 note에 남는다 |
@@ -420,7 +420,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 4 | parse 스텁이 고정 블록 2개를 줬음(경로 무시) | 실제 파서. `registry ping`과 그래프를 끝까지 돌리는 테스트는 실제 사양서(spec_03)를 넣는다 |
 | 5 | map_class·extract 스텁(첫 리프 0.9, 첫 허용 개념) | LLM + 코드 후처리. `registry ping`은 그래프를 돌리지 않고 Neo4j·규칙 버전·파싱만 확인한다(LangSmith trace 1건). `--llm`일 때만 모델을 1회 부른다 |
 | 6 | normalize는 병합만, validate는 이슈 없음 | 실제 정규화·검증·재추출. 오류가 있으면 승인이 막힌다(그래프 테스트는 오류 없는 가짜 추출값으로) |
-| 7 | dedupe 스텁(후보 없음) | 실제 판정. `RegistryContext.products`가 필요하다(운영 `Neo4jProductRepo`, 테스트·gold `InMemoryProductRepo`). 그래프 테스트의 오류 없는 가짜 추출값(`clean_sample`)은 B-10234와 confirmed가 된다(Step 8의 reserve가 연결을 요구하게 된다) |
+| 7 | dedupe 스텁(후보 없음) | 실제 판정. `RegistryContext.products`가 필요하다(운영 `Neo4jProductRepo`, 테스트·gold `InMemoryProductRepo`). 그래프 테스트의 오류 없는 가짜 추출값(`clean_sample`, 당시 재질 STS304)은 B-10234와 confirmed가 됐다. Step 8에서 재질을 STS316으로 바꿔 confirmed가 되지 않게 했다 |
 | 8 | stage_review·reserve_part_no·register 스텁(고정 품번 P-000000, 항상 committed) | 운영 DB 기록, Neo4j 예약(P-000001부터), 등록 트랜잭션. 노드 재시도 정책. `registry reconcile` |
 
 ### 남은 일
