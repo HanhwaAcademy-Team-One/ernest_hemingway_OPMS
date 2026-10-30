@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { isMock, listSuppliers, processDocument, uploadDocument } from '../api/client';
+import { listSuppliers, processDocument, uploadDocument } from '../api/client';
 import type { SupplierView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
 
@@ -13,19 +13,6 @@ const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
   txt: { label: 'TXT / BOM 발췌', icon: 'description', cls: 'bg-surface-container text-on-surface-variant' },
   xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' }
 };
-
-// 가짜 API에서 흐름을 볼 수 있게 넣어 두는 예시 파일(PRD 13.1절 가상 사양서 이름)
-// TODO(Step 10): 예시 크기를 지우거나 실제 값으로(지금 값은 data/specs의 실제 크기와 다르다)
-const SAMPLES: [string, number, string | null][] = [
-  ['spec_01_hexbolt_clean.md', 1840, 'SupplierA'],
-  ['spec_02_hexbolt_variant.xlsx', 9216, 'SupplierB'],
-  ['spec_03_bom_sts.txt', 96, null],
-  ['spec_04_flange_inch.md', 1520, 'SupplierA'],
-  ['spec_05_supplier_known.xlsx', 8704, 'SupplierB'],
-  ['spec_06_bolt_generic.md', 610, 'SupplierA'],
-  ['spec_07_not_a_part.txt', 420, 'SupplierB'],
-  ['spec_08_rule_violations.md', 1210, 'SupplierA']
-];
 
 const GUIDES = [
   { icon: 'article', color: 'text-primary', title: '사양서 (md · txt)', desc: '문단, "키: 값" 줄, 표 행을 블록으로 나눕니다' },
@@ -51,10 +38,9 @@ function checkFile(file: File, size = file.size, supplier: string | null = null)
   const err = !ALLOWED.includes(ext) ? TYPE_ERROR : size > MAX_BYTES ? SIZE_ERROR : null;
   return { id: nextId++, file, ext, size, ok: !err, err, supplier, supplierPartNo: '' };
 }
-const sampleRows = () => SAMPLES.map(([name, size, supplier]) => checkFile(new File([new Uint8Array(Math.min(size, 1024))], name), size, supplier));
 
 export default function UploadPage() {
-  const [files, setFiles] = useState<Row[]>(() => (isMock ? sampleRows() : []));
+  const [files, setFiles] = useState<Row[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierView[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ShownError | null>(null);
@@ -131,9 +117,7 @@ export default function UploadPage() {
           </div>
           <h2 className="font-headline-md text-headline-md text-on-surface mb-space-xs">파일을 끌어다 놓거나 선택하세요</h2>
           <p className="font-body-md text-body-md text-on-surface-variant max-w-md mb-space-lg">
-            {isMock
-              ? '가짜 API: 파일 이름에 spec_05·06·07이 들어가면 전용 예시, 그 밖에는 spec_03 예시 결과가 나옵니다. link-fail이 들어가면 연결 승인이 한 번 되돌아옵니다.'
-              : `파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지.`}
+            {`파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-space-xs mb-space-lg">
             {[['bg-status-proc', 'MD', '사양서'], ['bg-outline', 'TXT', 'BOM 발췌'], ['bg-status-ok', 'XLSX', '스펙시트']].map(([dot, t, d]) => (
@@ -150,7 +134,6 @@ export default function UploadPage() {
             </button>
             <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx"
               onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
-            {isMock && <Button icon="playlist_add" className="h-9" onClick={() => setFiles((prev) => [...prev, ...sampleRows()])}>예시 파일 다시 넣기</Button>}
           </div>
         </div>
       </div>

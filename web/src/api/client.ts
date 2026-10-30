@@ -1,5 +1,5 @@
 // 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16)와 contract.gen.ts를 따른다.
-// 가짜 API는 개발 서버·테스트에서만 동적 import로 불러온다(운영 빌드에는 __MOCK_ENABLED__=false라 들어가지 않는다).
+// 개발 서버는 /api를 127.0.0.1:8000(FastAPI: 데모 백엔드 또는 실제 API)으로 넘긴다(vite.config.ts).
 import type {
   ActionView,
   ApplyIn,
@@ -18,7 +18,6 @@ import type {
   SupplierView
 } from '../contract.gen';
 
-export const isMock = __MOCK_ENABLED__ && import.meta.env.VITE_USE_MOCK !== 'false';
 const BASE = import.meta.env.VITE_API_BASE || '/api/v1';
 
 export class ApiError extends Error {
@@ -36,10 +35,6 @@ export class ApiError extends Error {
 
 export type Method = 'GET' | 'POST' | 'PATCH';
 export type RequestBody = FormData | object | undefined;
-export interface MockResponse {
-  status: number;
-  body: unknown;
-}
 
 function errorOf(body: unknown): Partial<ErrorBody> | null {
   if (body && typeof body === 'object' && 'error' in body) return (body as { error: Partial<ErrorBody> }).error;
@@ -47,12 +42,6 @@ function errorOf(body: unknown): Partial<ErrorBody> | null {
 }
 
 async function request<T>(method: Method, path: string, body?: RequestBody): Promise<T> {
-  if (__MOCK_ENABLED__ && isMock) {
-    const { handle } = await import('./mockServer');
-    const res = await handle(method, path, body);
-    if (res.status >= 400) throw new ApiError(res.status, errorOf(res.body));
-    return res.body as T;
-  }
   const isForm = body instanceof FormData;
   const res = await fetch(BASE + path, {
     method,
