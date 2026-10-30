@@ -8,8 +8,11 @@ import yaml
 
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
+from registry.parsing.base import build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
+
+SAMPLE_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # 그래프를 끝까지 돌리는 테스트가 넣는 사양서
 
 TEST_ENV = {
     "APP_ENV": "test",
@@ -34,10 +37,11 @@ def settings() -> Settings:
 
 @pytest.fixture
 def ctx(settings: Settings) -> RegistryContext:
-    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB."""
+    """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 메모리 SQLite 운영 DB + 운영 파서."""
     from tests.ontology_util import FakeOntologySource
 
-    return RegistryContext(settings=settings, ontology=FakeOntologySource(), ops=SqlOpsRepo("sqlite://"))
+    return RegistryContext(settings=settings, ontology=FakeOntologySource(), ops=SqlOpsRepo("sqlite://"),
+                           parsers=build_parsers(settings.upload))
 
 
 def compose_neo4j_image() -> str:

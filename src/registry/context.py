@@ -10,6 +10,7 @@ from langgraph.runtime import Runtime
 
 from registry.config import RegisterMode, ReviewMode, Settings, get_settings
 from registry.ontology.source import Neo4jOntologySource, OntologySource
+from registry.parsing.base import DocParser, build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 
@@ -20,7 +21,7 @@ class RegistryContext:
     ontology: OntologySource | None = None  # 운영은 Neo4jOntologySource, 테스트는 가짜 구현
     products: Any = None  # ProductRepo (Step 2b·7)
     ops: OpsRepo | None = None
-    parsers: Any = None  # DocParser 레지스트리 (Step 4)
+    parsers: DocParser | None = None  # 확장자별 파서 레지스트리(parsing.base.ParserRegistry)
     llm: Any = None  # 채팅 모델 (Step 5)
     # langgraph dev는 context={}로 RegistryContext()를 만든다. 그래서 모든 필드에 기본값을 두고,
     # settings가 없는 context는 비어 있는 것으로 보고 resolve_context가 기본 context로 바꾼다
@@ -36,6 +37,7 @@ def build_context(settings: Settings) -> RegistryContext:
     return RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
         ops=SqlOpsRepo(settings.DATABASE_URL),
+        parsers=build_parsers(settings.upload),
         settings=settings,
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,

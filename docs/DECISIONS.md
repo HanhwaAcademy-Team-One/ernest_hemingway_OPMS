@@ -281,7 +281,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | `approve_blockers`의 범위 | 오류 이슈를 모두 승인 차단으로 보면, reserve·register에서 되돌아온 이유(예: `duplicate_unresolved`)와 거부된 재개 값(`invalid_decision`)이 승인 버튼을 잠근다. 서버는 재개 때 이슈를 지우지만 화면은 버튼을 비활성으로 그려 다시 승인할 길이 없다 | 이슈 종류(`state`·`feedback`)를 두고 오류 등급의 `state`만 막는다(D11). `resume`이 비우는 단계의 코드는 모두 `feedback`이어야 한다는 일관성 테스트 | 6절 표·`approve_blockers`·종류 설명, 9절, CLAUDE.md 원칙 6, Step 1 테스트 |
 | 중복 후보의 기존 품번 값 | `DupCandidate`에 기존 품번 값이 없어 payload의 `label`·`key_values`를 State만으로 채울 수 없다. review가 다시 조회하면 점수와 화면 값이 어긋나고, `build_payload`가 순수 함수가 아니게 되며, 재개 때 같은 화면이 보장되지 않는다 | dedupe가 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다(D12). 계약에 `part_values` 자리가 있으면 채운다(계약 변경 없음) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |
 
-## 구현 기록 (Step 0~3)
+## 구현 기록 (Step 0~4)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -335,6 +335,11 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 3 | GoldLLM | `with_structured_output`의 스키마로 응답 묶음(class_mapping·extract)을 고른다. 준비보다 많이 부르면 실패, 남은 응답은 실패 아님(spec_06의 set_class 이후 응답) |
 | 3 | 가짜 API 데이터 | 협력사·시드 품목·클래스 트리는 `scripts/export_web_fixtures.py`가 계약 모델로 검증해 내보내고 `build-fixtures.ts`가 gold·계약 예시와 묶는다(web에 YAML 파서가 없고 라벨·표시값은 스냅샷이 필요). 예시 선택은 gold의 첫 검토 모양으로 |
 | 3 | 줄바꿈 | `data/specs`의 md·txt, `data/gold`, `fixtures.ts`는 `.gitattributes`로 LF 고정(파일 크기·sha256·블록 텍스트가 기대값의 일부) |
+| 4 | 파싱 실패 | `ParseError`(재시도하지 않는 오류)로 그래프를 멈추고 `service.py`가 `status=failed`, `failed_reason="ParseError: <이유>"`를 남긴다(11절 영구 실패와 같은 길). State·그래프 분기는 바꾸지 않았다. 이어 실행하면 parse부터 다시 돈다 |
+| 4 | 압축 해제 상한 | settings에 따로 값이 없어 `upload.max_bytes`를 xlsx 압축 해제 크기 합(ZIP 목록의 크기)에도 쓴다 |
+| 4 | 빈 문서·인코딩 | 블록이 0개면 `ParseError`. 텍스트는 UTF-8(BOM 허용) → cp949 순으로 읽는다 |
+| 4 | kv 판정 | `키: 값`은 콜론 뒤 공백, `키 = 값`은 등호 앞뒤 공백, 키 40자 이하. URL·`L=30mm`·콜론이 든 긴 문장은 kv가 아니다 |
+| 4 | 엑셀 | 값이 있는 열이 정확히 2개면 키-값 표(머리글 행 포함, 한쪽만 있으면 text). 숫자는 정수면 `30`, 소수는 그대로(`1.25`). block_id의 열은 표의 첫 열 |
 
 ### 단계 사이에 바뀐 동작
 
@@ -346,6 +351,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 2b | Step 1의 임시 온톨로지(`ontology/stub.py`) | 삭제. 운영은 `Neo4jOntologySource`, 테스트는 실제 원본을 컴파일한 기준 스냅샷과 `FakeOntologySource` |
 | 2b | `registry run`·`ping`이 Neo4j 없이 돌았음 | 먼저 `registry ontology sync`가 필요하다 |
 | 2b | Studio가 스텁으로 돌았음 | 평가용 Neo4j(7688)에도 sync가 필요하다(Step 9 `eval prepare` 전까지 README 명령으로) |
+| 4 | parse 스텁이 고정 블록 2개를 줬음(경로 무시) | 실제 파서. `registry ping`과 그래프를 끝까지 돌리는 테스트는 실제 사양서(spec_03)를 넣는다 |
 
 ### 남은 일
 

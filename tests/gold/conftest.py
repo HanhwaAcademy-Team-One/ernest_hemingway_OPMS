@@ -21,12 +21,13 @@ from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologySource
+from registry.parsing.base import build_parsers
 from registry.service import Graph, start_run
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from tests.conftest import TEST_ENV
 
-GOLD_STAGES: list[str] = []
+GOLD_STAGES: list[str] = ["parse"]
 BUNDLES = ("parse", "llm", "normalize", "dedupe")
 
 GOLD_DIR = PROJECT_ROOT / "data" / "gold"
@@ -59,13 +60,14 @@ def run_gold(stem: str, work_dir: Path) -> GoldRun:
     gold = load_gold(stem)
     ontology = FileOntologySource(ONTOLOGY_DIR)
     llm = GoldLLM.from_file(GOLD_DIR / f"{stem}.llm.json")
+    settings = load_settings(environ=TEST_ENV, dotenv_path=None)
     ctx = RegistryContext(
-        settings=load_settings(environ=TEST_ENV, dotenv_path=None),
+        settings=settings,
         ontology=ontology,
         products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR),
         ops=SqlOpsRepo(f"sqlite:///{(work_dir / 'ops.sqlite').as_posix()}"),
         llm=llm,
-        parsers=None,  # Step 4에서 파서 레지스트리를 넣는다
+        parsers=build_parsers(settings.upload),
         review_mode="interrupt",
     )
     graph = build_graph().compile(checkpointer=InMemorySaver())

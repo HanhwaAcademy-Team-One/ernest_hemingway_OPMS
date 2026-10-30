@@ -25,6 +25,7 @@ from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 
 CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
+PING_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # ping이 그래프에 넣는 사양서(가장 짧은 것)
 
 app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")
 contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(contracts/)")
@@ -132,7 +133,7 @@ def ping() -> None:
     config = {"configurable": {"thread_id": review_id}, "run_name": "registry:ping", "tags": [settings.APP_ENV],
               "metadata": {"command": "ping", "thread_id": review_id}}
     out = build_graph().compile(checkpointer=InMemorySaver()).invoke(
-        {"review_id": review_id, "doc_id": new_ulid(), "source_path": "ping"}, config=config, context=ctx)
+        {"review_id": review_id, "doc_id": new_ulid(), "source_path": str(PING_SPEC)}, config=config, context=ctx)
     result["graph"] = {"status": out.get("status"), "register_outcome": out.get("register_outcome")}
     result["langsmith_tracing"] = settings.LANGSMITH_TRACING
     wait_for_all_tracers()

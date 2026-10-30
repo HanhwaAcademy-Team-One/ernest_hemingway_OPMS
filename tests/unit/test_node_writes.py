@@ -11,12 +11,13 @@ from langgraph.types import Command
 from registry.context import RegistryContext
 from registry.graph import NODES, build_graph
 from registry.nodes import NODE_STAGES, NODE_WRITES
+from tests.conftest import SAMPLE_SPEC
 
 
 def _updates(ctx: RegistryContext, *resumes: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     graph = build_graph().compile(checkpointer=InMemorySaver())
     config: Any = {"configurable": {"thread_id": "t"}}
-    inputs: list[Any] = [{"review_id": "t", "doc_id": "d", "source_path": "x"}]
+    inputs: list[Any] = [{"review_id": "t", "doc_id": "d", "source_path": str(SAMPLE_SPEC)}]
     inputs += [Command(resume={"reviewer": "kim", **r}) for r in resumes]
     out = []
     for graph_input in inputs:

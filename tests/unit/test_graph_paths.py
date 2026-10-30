@@ -17,6 +17,7 @@ from registry.nodes import NODE_WRITES
 from registry.nodes.review import review
 from registry.state import PipelineState
 from tests import scenarios as sc
+from tests.conftest import SAMPLE_SPEC
 from tests.ontology_util import BASE, FakeOntologySource
 
 FIRST_PASS = ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review"]
@@ -47,7 +48,7 @@ class Runner:
         return [name for name, _ in self.updates]
 
     def start(self) -> list[str]:
-        return self._stream({"review_id": self.review_id, "doc_id": new_ulid(), "source_path": "spec.md",
+        return self._stream({"review_id": self.review_id, "doc_id": new_ulid(), "source_path": str(SAMPLE_SPEC),
                              "supplier": None, "supplier_part_no": None, "status": "processing"})
 
     def resume(self, action: str, **fields: Any) -> list[str]:
