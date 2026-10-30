@@ -17,6 +17,7 @@
 | T7 | 유사 판정 UI 권한(발표 '오늘 결정' 항목) | 뼈대는 로그인 없는 단일 화면. 권한 구분 없음 | 뼈대 이후(웹 연결) | 검토 목록·인증 설계, 계약 변경 없음 |
 | T8 | 데모 클래스 4종(볼트·모터·케이블·베어링)(발표 '오늘 결정' 항목) | 뼈대는 육각볼트·육각플랜지볼트 2개, 4종은 뼈대 이후 | 뼈대 완료 전(일정) | 뼈대에 넣으면 Step 2a·3 분량 증가, 모터·케이블은 아래 '이 문서가 정한 가정'의 자료형 확장 선행 필요 |
 | T9 | 실제 협력사 사양서로 시연할까. 하면 문서 원문이 OpenAI API와 LangSmith(외부 서비스)로 나간다 | 가상 사양서만 쓴다. 실제 문서는 반출 허락을 받은 것만 | Step 0(설정), 발표 준비 전 | 실제 문서를 쓰면 LangSmith 입력·출력 숨김을 켜고(추적은 남고 본문은 빠진다) DECISIONS에 반출 범위를 적는다 |
+| T10 | LLM 노드가 일시 오류로 재시도할 때 그 호출도 실행당 호출 상한(`llm.max_calls_per_invocation`, 3회)에 셀까 | 센다(현재 구현). 대안: 일시 오류 재시도는 상한에 세지 않고 재시도 정책 한도(`settings.retry.max_attempts`)로만 막는다. 근거: 지금은 네트워크 상태에 따라 같은 문서의 경로가 달라진다. 매핑을 한 번 재시도하면 spec_01처럼 재추출이 필요한 문서는 두 번째 추출이 상한에 걸려 failed가 되고, 재시도가 없으면 registered까지 간다 | Step 9(평가 반복 실행) 전 | 대안이면 `CallBudget.charge`를 일시 오류로 실패한 시도에서 빼거나 성공한 호출만 센다. 실행당 비용 상한은 최대 상한 × max_attempts까지 늘 수 있다 |
 
 ### 2. 확정된 결정(팀 답변)
 
@@ -430,14 +431,15 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 업로드 화면 | `UploadPage`의 예시 파일 크기·협력사가 화면 코드에 손으로 적혀 있다(생성된 `SAMPLE_FILES`와 다름). 코드에 `TODO(Step 10)`: 크기를 지우거나 실제 값으로 | 10 |
 | 재시도 정책 | Step 8에서 넣었다. 예외 목록은 코드에 있다(PRD와 다르게 한 것) | 팀 확인 |
 | 기록 | CLI `--supplier`의 협력사 코드 검사(`langsmith_thread`는 Step 8에서 기록) | 10 |
-| 호출 상한과 재시도 | LLM 노드가 일시 오류로 재시도되면 실패한 호출도 실행당 상한(3회)에 센다. 매핑 재시도 1회 + 추출 2회면 상한에 걸린다 | 팀 확인 |
-| 14절 CLI 항목 | 14절 첫 세 항목(compose Neo4j sync·seed → `registry run`·`resume`, spec_03 연결)은 같은 흐름을 testcontainers 통합 테스트로 확인했다. 로컬 compose Neo4j에서 CLI로 돌리면 그 DB에 P-000001이 남으므로 돌리지 않았다 | 개발 담당이 직접 |
+| 호출 상한과 재시도 | 팀 확인 T10(일시 오류 재시도를 상한에 셀지)으로 옮겼다 | 팀 확인 |
+| 14절 CLI 항목 | 10/30 로컬 compose Neo4j에서 1회 실행(초기화 없음, 실제 모델 Sol). sync·seed load는 변경 없음. spec_01(rv-0004, review_id 01M660GKCSWXEE5KTQTJEHD3GN) approve → P-000001 신규, :Sequence next 2, review_task registered. spec_03(rv-0005, 01M660HZ7JEB12AGAY61JA1F72) edit(재질 SUS304·강도 등급 A2-70) → B-10234 confirmed → link_to 승인 → B-10234 값 그대로, :SourceDoc 연결만 추가, review_action 2건, review_payload 2라운드, 이벤트 llm·code·human·register. 로컬 DB에 P-000001이 남아 있으므로 spec_01을 다시 돌리면 P-000001이 confirmed 중복으로 잡혀야 한다 | 끝 |
 | spec_04 실제 점수 | 실제 모델(Sol)은 3회 모두 HexBolt를 경쟁 후보로 답해 매핑 점수 0.75. gold(.llm.json)는 경쟁 후보 없음·0.9다. 경로는 같다(0.70 이상) | 팀 확인(gold를 둘지 고칠지) |
 | Stainless 정규화 | Step 6 테스트로 확인(사람이 넣어도, LLM이 넣어도 value=None·candidates·unresolved_concept) | 끝 |
-| gold 묶음 규칙 | Step 6에서 spec_01·08의 dedupe 묶음이 스텁 dedupe(늘 후보 없음)와 우연히 맞아 XPASS로 실패했다. 팀 승인 아래 Step 7까지 유예했고 Step 7에서 해소됐다. PRD 13.1절의 '기대값이 처음 참이 되는 Step' 원칙과 '중복 후보·dedupe 이슈는 dedupe 묶음 / path·최종 정답은 마지막 묶음' 배정이 스텁 우연 일치 때 서로 다른 답을 낸다 | 다음 PRD 개정 |
 | 사양서 추가 | '후보 없음' 사양서를 늘리면 같은 일이 생길 수 있었다. Step 7 이후에는 dedupe 묶음이 켜져 있어 생기지 않는다 | 끝 |
-| stated_none 필수 속성 | 문자열·숫자 속성이 stated_none이면 value=None이고 raw_value(예: "-")가 남아 missing_required가 나지 않는다(PRD 10.5절 판정 그대로). 필수 속성을 '해당 없음'으로 등록할 수 있다 | 팀 확인 |
+| gold 묶음 규칙 | Step 6에서 spec_01·08의 dedupe 묶음이 스텁 dedupe(늘 후보 없음)와 우연히 맞아 XPASS로 실패했다. 팀 승인 아래 Step 7까지 유예했고 Step 7에서 해소됐다. PRD 13.1절의 '기대값이 처음 참이 되는 Step' 원칙과 '중복 후보·dedupe 이슈는 dedupe 묶음 / path·최종 정답은 마지막 묶음' 배정이 스텁 우연 일치 때 서로 다른 답을 낸다 | 다음 PRD 개정 |
 | null 표기 예시 | PRD Step 6 테스트의 '"Na"처럼 null_token과 부분만 겹치는 값'은 settings의 null_tokens에 "na"가 있어 전체 일치(null)다. 부분 일치 예는 "Na2"로 테스트했다 | PRD 예시 수정 |
+| stated_none 필수 속성 | 문자열·숫자 속성이 stated_none이면 value=None이고 raw_value(예: "-")가 남아 missing_required가 나지 않는다(PRD 10.5절 판정 그대로). 필수 속성을 '해당 없음'으로 등록할 수 있다 | 팀 확인 |
+| PartReservation 그래프 모델 | Step 8에서 `:PartReservation`에 `voided`(폐기한 번호 목록) 속성을 더하고 review_id마다 노드 하나로 뒀다(PRD 10.3절 고유 제약 `PartReservation.review_id` 때문). PRD 10.3절 모델에 없는 속성이라 그래프 모델 변경이다. CLAUDE.md상 멈추고 물어볼 사항인데 묻지 않고 구현했다 | 팀 확인(유지할지, PRD 10.3·10.6절 수정) |
 | PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping). PRD v0.3.7에 반영됨 | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 
