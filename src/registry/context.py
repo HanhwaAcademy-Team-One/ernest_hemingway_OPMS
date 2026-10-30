@@ -1,9 +1,16 @@
-"""LangGraph Runtime context. 구현체 조립은 build_context 한 곳에서만 한다(PRD 11절)."""
+"""LangGraph Runtime context. 구현체 조립은 이 파일(build_context·build_backend)에서만 한다(PRD 11절).
+
+REGISTRY_BACKEND=gold면 데모 백엔드(PRD 9.2절): InMemoryProductRepo(시드) + GoldLibrary(업로드 파일과 SHA-256이 같은
+data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
+앱과 라우트는 이 선택을 모른다.
+"""
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from functools import lru_cache
@@ -23,6 +30,8 @@ if TYPE_CHECKING:
     from registry.service import Graph
 
 CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
+GOLD_BACKEND = "gold"  # REGISTRY_BACKEND 값. 빈 값이면 운영 백엔드
+BACKENDS = ("", GOLD_BACKEND)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -44,6 +53,9 @@ class RegistryContext:
 
 
 def build_context(settings: Settings) -> RegistryContext:
+    if settings.REGISTRY_BACKEND == GOLD_BACKEND:
+        # 데모 백엔드의 임시 폴더는 build_backend의 close가 지운다. 여기로 만든 것은 프로세스가 끝날 때까지 남는다
+        return _demo_backend(settings).ctx
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
     return RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
@@ -82,10 +94,52 @@ class Backend:
 
 
 def build_backend(settings: Settings) -> Backend:
-    """운영 백엔드: build_context(Neo4j·LLM·운영 DB) + data/checkpoints.sqlite + data/uploads."""
+    """운영 백엔드: build_context(Neo4j·LLM·운영 DB) + data/checkpoints.sqlite + data/uploads.
+    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB와 업로드, 닫으면 지운다)."""
+    if settings.REGISTRY_BACKEND not in BACKENDS:
+        raise ValueError(f"REGISTRY_BACKEND는 {BACKENDS} 중 하나다: {settings.REGISTRY_BACKEND!r}")
+    if settings.REGISTRY_BACKEND == GOLD_BACKEND:
+        return _demo_backend(settings)
     ctx = build_context(settings)
     return Backend(ctx=ctx, upload_dir=PROJECT_ROOT / "data" / "uploads", open_graph=lambda: open_graph(settings),
                    close=lambda: close_context(ctx))
+
+
+def _demo_backend(settings: Settings) -> Backend:
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from registry.graph import build_graph
+    from registry.llm.gold_llm import GoldLibrary
+    from registry.ontology.source import FileOntologySource
+    from registry.stores.memory_product_repo import InMemoryProductRepo
+
+    work = Path(tempfile.mkdtemp(prefix="registry-demo-"))
+    ontology = FileOntologySource(PROJECT_ROOT / settings.ONTOLOGY_DIR)
+    ops = SqlOpsRepo(f"sqlite:///{(work / 'ops.sqlite').as_posix()}")
+
+    def sha_of_review(review_id: str) -> str | None:
+        task = ops.get_review_task(review_id)
+        doc = ops.get_source_doc(task["doc_id"]) if task else None
+        return doc["sha256"] if doc else None
+
+    ctx = RegistryContext(
+        ontology=ontology,
+        products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology),
+        ops=ops,
+        parsers=build_parsers(settings.upload),
+        llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review),
+        llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
+        settings=settings,
+        review_mode=settings.REVIEW_MODE,
+        register_mode=settings.REGISTER_MODE,
+    )
+    graph = build_graph().compile(checkpointer=InMemorySaver())  # 실행기 작업 스레드만 쓴다
+
+    def close() -> None:
+        ops.close()
+        shutil.rmtree(work, ignore_errors=True)
+
+    return Backend(ctx=ctx, upload_dir=work / "uploads", open_graph=lambda: nullcontext(graph), close=close)
 
 
 def close_context(ctx: RegistryContext) -> None:

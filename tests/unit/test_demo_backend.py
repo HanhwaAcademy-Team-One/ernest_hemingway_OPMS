@@ -1,0 +1,103 @@
+"""데모 백엔드(REGISTRY_BACKEND=gold, PRD 9.2절·Step 10 할 일 5). Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다."""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
+
+from registry.api.app import create_app
+from registry.api.deps import ApiServices
+from registry.api.runner import Runner
+from registry.config import load_settings
+from registry.context import Backend, build_backend, build_context
+from registry.llm.gold_llm import GoldLibrary
+from registry.stores.memory_product_repo import InMemoryProductRepo
+from registry.stores.ops_repo import SqlOpsRepo
+from tests.api_util import SPECS, Api
+from tests.conftest import TEST_ENV
+from tests.gold.conftest import SPECS as GOLD_SPECS
+from tests.gold.conftest import load_gold, run_gold
+
+GOLD_ENV = {**TEST_ENV, "REGISTRY_BACKEND": "gold"}
+IDS = ("review_id", "review_no", "doc_id", "doc_no")
+
+
+@pytest.fixture
+def demo() -> Iterator[tuple[Api, Backend]]:
+    settings = load_settings(environ=GOLD_ENV, dotenv_path=None)
+    backend = build_backend(settings)
+    runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True)
+    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir)
+    yield Api(client=TestClient(create_app(svc)), services=svc), backend
+    runner.close()
+    backend.close()
+
+
+def first_payload(api: Api, stem: str) -> dict[str, Any]:
+    gold = load_gold(stem)
+    form = {k: v for k, v in gold["inputs"].items() if v}
+    draft = api.start(gold["source"], **form)
+    return {k: v for k, v in draft.items() if k not in {"document", "pending_edits", "pending_edits_stale", *IDS}}
+
+
+def test_demo_backend_uses_memory_repo_and_gold_library(demo: tuple[Api, Backend]) -> None:
+    api, backend = demo
+    assert isinstance(backend.ctx.products, InMemoryProductRepo) and isinstance(backend.ctx.llm, GoldLibrary)
+    assert backend.ctx.neo4j is None
+
+
+@pytest.mark.parametrize("stem", GOLD_SPECS)
+def test_first_review_matches_gold_run(demo: tuple[Api, Backend], stem: str, tmp_path: Path) -> None:
+    api, _ = demo
+    expected = run_gold(stem, tmp_path).payload
+    assert expected is not None
+    assert first_payload(api, stem) == {k: v for k, v in expected.items() if k not in IDS}
+
+
+def test_unknown_file_fails_with_reason(demo: tuple[Api, Backend]) -> None:
+    api, _ = demo
+    doc = api.upload("mine.txt", data=b"BOLT, HEX M10-40 SUS304 Zn")
+    api.process(doc.json()["doc_id"])
+    api.run()
+    status = api.client.get(f"/api/v1/documents/{doc.json()['doc_id']}/status").json()
+    assert status["status"] == "failed" and "GoldNotFound" in status["failed_reason"]
+
+
+def test_low_confidence_set_class_then_register_new_part(demo: tuple[Api, Backend]) -> None:
+    api, _ = demo
+    draft = api.start("spec_06_bolt_generic.md", supplier="SupplierA")
+    rid = draft["review_id"]
+    res = api.post(rid, "class", reviewer="kim", review_round=1, class_code="HexBolt")
+    api.run()
+    assert api.action(res.json()["action_id"])["result"]["review_status"] == "in_review"
+    draft = api.draft(rid)
+    assert draft["approve_blockers"] == [] and not [d for d in draft["duplicates"] if d["verdict"] == "confirmed"]
+    approve = api.post(rid, "approve", reviewer="kim", review_round=draft["review_round"])
+    api.run()
+    result = api.action(approve.json()["action_id"])["result"]
+    assert result["review_status"] == "registered" and result["part_no"] == "P-000001"
+    assert api.client.get("/api/v1/parts/P-000001").json()["documents"][0]["review_id"] == rid
+
+
+def test_close_removes_work_dir() -> None:
+    backend = build_backend(load_settings(environ=GOLD_ENV, dotenv_path=None))
+    work = backend.upload_dir.parent
+    assert work.is_dir() and (SPECS / "spec_03_bom_sts.txt").is_file()
+    backend.ctx.ops.get_review_task("X")  # 운영 DB 파일을 연다
+    backend.close()
+    assert not work.exists()
+
+
+def test_build_context_picks_demo_and_rejects_unknown_backend() -> None:
+    ctx = build_context(load_settings(environ=GOLD_ENV, dotenv_path=None))
+    assert isinstance(ctx.products, InMemoryProductRepo) and isinstance(ctx.ops, SqlOpsRepo)
+    ctx.ops.close()
+    shutil.rmtree(Path(str(make_url(ctx.ops.url).database)).parent)  # build_context로 만든 임시 폴더는 부른 쪽이 지운다
+    with pytest.raises(ValueError, match="REGISTRY_BACKEND"):
+        build_backend(load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "fake"}, dotenv_path=None))

@@ -7,12 +7,14 @@ with_structured_output(schema)의 스키마로 골라 앞에서부터 하나씩 
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from pydantic import BaseModel
 
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
@@ -64,3 +66,46 @@ class GoldLLM:
             raise GoldLLMExhausted(f"{self.name}: {key} 응답이 {len(items)}개뿐인데 {index + 1}번째 호출이 왔다")
         self.calls[key] = index + 1
         return items[index]
+
+
+class GoldNotFound(LookupError):
+    """데모 백엔드: 업로드 파일과 SHA-256이 같은 data/specs 사양서(.llm.json이 있는 것)가 없다. 그 문서는 failed가 된다."""
+
+
+class GoldLibrary:
+    """데모 백엔드(REGISTRY_BACKEND=gold)의 채팅 모델(PRD 9.2절).
+
+    호출이 속한 검토 건(config의 thread_id = review_id)의 업로드 파일 SHA-256을 sha_of_review로 받아, 같은 해시의
+    data/specs 사양서의 .llm.json 응답을 준다. 검토 건마다 GoldLLM 하나를 두므로 재추출·set_class 뒤 추출도 순서대로 나온다.
+    """
+
+    def __init__(self, specs_dir: Path, gold_dir: Path, sha_of_review: Callable[[str], str | None]) -> None:
+        self._gold_by_sha = {_sha256(spec): gold_dir / f"{spec.stem}.llm.json" for spec in sorted(specs_dir.iterdir())
+                             if spec.is_file() and (gold_dir / f"{spec.stem}.llm.json").is_file()}
+        self._sha_of_review = sha_of_review
+        self._per_review: dict[str, GoldLLM] = {}
+        self._lock = threading.Lock()
+
+    def for_review(self, review_id: str) -> GoldLLM:
+        with self._lock:
+            if review_id not in self._per_review:
+                sha = self._sha_of_review(review_id)
+                path = self._gold_by_sha.get(sha or "")
+                if path is None:
+                    raise GoldNotFound(f"데모 백엔드: 이 문서(sha256 {sha})와 같은 data/specs 사양서가 없다. "
+                                       "data/specs의 파일을 그대로 올려야 한다")
+                self._per_review[review_id] = GoldLLM.from_file(path)
+            return self._per_review[review_id]
+
+    def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Runnable[Any, Any]:
+        def respond(messages: Any, config: RunnableConfig) -> Any:
+            review_id = (config.get("configurable") or {}).get("thread_id")
+            if not review_id:
+                raise GoldNotFound("데모 백엔드: 호출에 thread_id(review_id)가 없다")
+            return self.for_review(str(review_id)).with_structured_output(schema, **kwargs).invoke(messages)
+
+        return RunnableLambda(respond, name="gold-library")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
