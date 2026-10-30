@@ -30,7 +30,6 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 실제 모델로 8건 반복 확인(API 비용, gold LLM 출력과 나란히) | `uv run python scripts/try_llm.py --rounds 3` |
 | 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교(API 비용) | `uv run python scripts/try_issues.py` |
 | 프롬프트 version·해시 고정(본문을 바꾸면 version을 올린 뒤) | `uv run registry prompts lock` |
-| 가짜 API 예시 데이터 생성(data/gold·seed → web/src/api/fixtures.ts, Step 9까지) | `pnpm --dir web build:fixtures` |
 | Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run. 가상 환경 .venv-studio) | `UV_PROJECT_ENVIRONMENT=.venv-studio uv run langgraph dev` (PowerShell은 아래 Studio 절) |
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
@@ -39,7 +38,8 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 예약 노드 이전(D20, 기본 dry run. `--apply`면 스키마를 맞춘 뒤 이전, 다시 돌리면 변화 0) | `uv run registry migrate reservations [--apply]` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
-| 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
+| 데모 백엔드(Neo4j·LLM 없이, data/specs의 사양서만) | `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1` |
+| 웹(데모 백엔드 또는 실제 API에 붙음) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
 
 ### Studio
 

@@ -1,5 +1,5 @@
 // 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16)와 contract.gen.ts를 따른다.
-// 개발 서버는 /api를 127.0.0.1:8000(FastAPI: 데모 백엔드 또는 실제 API)으로 넘긴다(vite.config.ts).
+// 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
   ApplyIn,

@@ -61,7 +61,7 @@
 - .env와 비밀 값을 커밋하거나 출력하지 않는다.
 - 뼈대 단계에서 Docling, PostgreSQL, 인증을 추가하지 않는다. web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
 - 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues)만 본다.
-  재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지우고 데모 백엔드로 옮긴다.
+  재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지웠다. 웹 개발은 데모 백엔드로 한다.
 - FastAPI 라우트에 파이프라인 규칙을 넣지 않는다. 라우트는 service.py와 실행기를 부르고 계약 모델로 응답만 한다.
 - contracts/와 web/src/contract.gen.ts는 생성물이다. 직접 고치지 말고 contracts.py를 고친 뒤 다시 생성한다.
 - 프론트엔드 패키지는 pnpm으로만 설치한다(npm·yarn 금지, pnpm-lock.yaml 커밋).
@@ -75,7 +75,7 @@
   fastapi, uvicorn[standard], python-multipart, httpx(테스트), openpyxl, defusedxml(openpyxl이 자동 사용), python-ulid,
   pandas, pyyaml, typer, pytest, testcontainers[neo4j]
 - 프론트엔드: 팀 목업에서 전환. Node.js LTS(.nvmrc), pnpm(packageManager로 고정), Vite 5 + React 18 + TypeScript(strict),
-  react-router-dom 6, Tailwind 3(K-PLM 토큰), json-schema-to-typescript(타입 생성), vitest + @testing-library/react, ajv(가짜 API 스키마 검사)
+  react-router-dom 6, Tailwind 3(K-PLM 토큰), json-schema-to-typescript(타입 생성), vitest + @testing-library/react, ajv(계약 예시 스키마 검사)
 - Neo4j Community(이미지 태그 고정, 플러그인 없음, 고유 제약만). LLM 모델은 .env의 LLM_MODEL로만 주입(기본 openai:gpt-6.1-sol).
   API 키는 ChatGPT Pro의 API 크레딧이 연결된 OpenAI API 조직의 키(OPENAI_API_KEY)를 쓴다(PRD '가정' 2절 D3·D4).
   GPT-6.1 Sol의 추론 강도는 low 이상만 지원한다(none·minimal 없음). 구조화 출력은 method="json_schema"를 명시한다.
@@ -101,8 +101,8 @@
 - 계약 생성: uv run registry contracts export && pnpm --dir web gen:types
 - API: uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload (http://127.0.0.1:8000/api/health)
 - 데모 백엔드(Step 10부터, Neo4j·LLM 없이): REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1
-- 웹: pnpm --dir web install / pnpm --dir web dev(Step 9까지 가짜 API, 이후 VITE_USE_MOCK=false로 데모 백엔드·실제 API) /
-  pnpm --dir web typecheck / pnpm --dir web test / pnpm --dir web build:fixtures(gold·seed → 가짜 데이터, Step 9까지)
+- 웹: pnpm --dir web install / pnpm --dir web dev(/api를 127.0.0.1:8000의 데모 백엔드·실제 API로 넘김, 다른 포트면 REGISTRY_API_URL) /
+  pnpm --dir web typecheck / pnpm --dir web lint / pnpm --dir web test / pnpm --dir web build
 
 ## 코드 규칙
 - 타입 힌트 필수, 함수는 짧게, 노드 파일 하나에 노드 하나, 라우터는 State만 읽는 순수 함수

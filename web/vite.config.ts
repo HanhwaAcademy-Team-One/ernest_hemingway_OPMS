@@ -7,8 +7,8 @@ export default defineConfig({
   base: './',
   server: {
     port: 5173,
-    // /api 요청은 FastAPI(데모 백엔드 REGISTRY_BACKEND=gold 또는 실제 API)로 넘긴다
-    proxy: { '/api': 'http://127.0.0.1:8000' }
+    // /api 요청은 FastAPI(데모 백엔드 REGISTRY_BACKEND=gold 또는 실제 API)로 넘긴다. 다른 포트면 REGISTRY_API_URL로
+    proxy: { '/api': process.env.REGISTRY_API_URL || 'http://127.0.0.1:8000' }
   },
   test: {
     environment: 'jsdom',
