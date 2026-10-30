@@ -149,10 +149,20 @@ def check_bundle(run: GoldRun, bundle: str) -> list[str]:
     return [e for name, expected in run.gold["checkpoints"][bundle].items() for e in CHECKS[name](run, expected)]
 
 
+def bundle_label(spec: str, bundle: str) -> str:
+    """실패·XPASS 메시지에 쓰는 '사양서 · 묶음(체크포인트 목록)'."""
+    return f"{spec} · {bundle} 묶음({', '.join(load_gold(spec)['checkpoints'][bundle])})"
+
+
 def bundle_params() -> list[Any]:
-    """정답지에 있는 (사양서, 묶음)만. GOLD_STAGES에 없는 묶음은 xfail(strict=True)."""
-    xfail = pytest.mark.xfail(strict=True, reason="아직 이 묶음을 맡은 Step 전(GOLD_STAGES에 없음)")
-    return [pytest.param(spec, bundle, id=f"{spec}-{bundle}", marks=() if bundle in GOLD_STAGES else xfail)
+    """정답지에 있는 (사양서, 묶음)만. GOLD_STAGES에 없는 묶음은 xfail(strict=True).
+    XPASS(아직 켜지 않은 묶음이 통과)면 어느 체크포인트가 미리 맞았는지 사유에 보인다."""
+    def xfail(spec: str, bundle: str) -> Any:
+        return pytest.mark.xfail(
+            strict=True, reason=f"{bundle_label(spec, bundle)}: 아직 이 묶음을 맡은 Step 전(GOLD_STAGES에 없음)")
+
+    return [pytest.param(spec, bundle, id=f"{spec}-{bundle}",
+                         marks=() if bundle in GOLD_STAGES else xfail(spec, bundle))
             for spec in SPECS for bundle in load_gold(spec)["checkpoints"]]
 
 
@@ -182,4 +192,4 @@ def test_runs_to_first_review(spec: str, gold_run: Callable[[str], GoldRun]) -> 
 @pytest.mark.parametrize(("spec", "bundle"), bundle_params())
 def test_gold(spec: str, bundle: str, gold_run: Callable[[str], GoldRun]) -> None:
     errors = check_bundle(gold_run(spec), bundle)
-    assert not errors, f"{spec} · {bundle}\n" + "\n".join(errors)
+    assert not errors, f"{bundle_label(spec, bundle)}\n" + "\n".join(errors)
