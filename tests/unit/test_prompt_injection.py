@@ -20,6 +20,7 @@ from registry.llm.schemas import (
     ClassMappingOutput,
     DistinguishingEvidence,
     DocFieldOut,
+    ExtractedProp,
     ExtractionOutput,
     Quote,
 )
@@ -84,3 +85,19 @@ def test_extract_prompt_and_fake_supplier_part_no(ctx: RegistryContext, blocks: 
     result = extract({"blocks": blocks, "ontology_version": BASE.version, "class_code": "HexBolt"}, runtime(ctx, llm))
     assert json.loads(document_section(llm.prompts[0][1].content))[0]["block_id"] == "b1"
     assert result["doc_supplier_part_no"] is None  # 원문에 없는 번호는 버린다
+
+
+def test_ampersand_is_escaped_in_prompt_but_quotes_match_the_original(ctx: RegistryContext) -> None:
+    """'&'는 프롬프트에서 JSON 이스케이프(u0026)로 나가지만, AI가 원문 그대로 '&'를 인용하면 근거 확인을 통과한다."""
+    blocks: list[Block] = [{"block_id": "b1", "kind": "kv", "text": "표면처리: Zn & Cr 도금", "page": None, "sheet": None,
+                            "cell": None}]
+    out = ExtractionOutput(props=[ExtractedProp(prop_key="surfaceTreatment", presence="stated", value="Zn & Cr", unit=None,
+                                                raw_text="Zn & Cr", block_id="b1", confidence=0.9, ambiguous=False,
+                                                note=None)], supplier_part_no=None)
+    llm = FakeLLM({ExtractionOutput: [out]})
+    result = extract({"blocks": blocks, "ontology_version": BASE.version, "class_code": "HexBolt"}, runtime(ctx, llm))
+    section = document_section(llm.prompts[0][1].content)
+    assert "&" not in section and "u0026" in section  # 원문의 & 대신 JSON 이스케이프가 나간다
+    assert json.loads(section) == [{"block_id": "b1", "text": "표면처리: Zn & Cr 도금"}]
+    assert result["issues_by_stage"]["extract"] == []  # evidence_mismatch 없음
+    assert result["extracted"]["surfaceTreatment"]["evidence"]["confidence"] == 0.9

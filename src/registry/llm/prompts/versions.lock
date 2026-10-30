@@ -4,7 +4,7 @@
     "sha256": "04ace5eb5fb3643d00b846908d8c4a9d427fbc5f7933247a553ca5273570919d"
   },
   "extract": {
-    "version": "0.3.0",
+    "version": "0.3.1",
     "sha256": "c7ac6801db796bfbf29e1872e4aab13e0064dbddcfb9df6c01a57639f14f7cba"
   },
   "extract_retry": {

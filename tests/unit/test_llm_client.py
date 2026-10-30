@@ -14,6 +14,7 @@ from registry import service
 from registry.config import Settings
 from registry.context import RegistryContext, require
 from registry.graph import build_graph
+from registry.llm import client
 from registry.llm.client import (
     CallBudget,
     LLMCallLimitExceeded,
@@ -51,6 +52,12 @@ def test_settings_are_passed_to_the_model(settings: Settings) -> None:
     assert model.params == {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_rejections(monkeypatch: pytest.MonkeyPatch) -> None:
+    """모델별 거부 기억은 프로세스 전역이다. 테스트끼리 섞이지 않게 비운다."""
+    monkeypatch.setattr(client, "_REJECTED", {})
+
+
 def test_rejected_setting_is_dropped_and_logged(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     model = SettingsChatModel("openai:test", {"temperature": 0.0, "reasoning_effort": "low"})
     monkeypatch.setattr(model, "_chat", lambda: _RejectingChat(model.params))
@@ -58,6 +65,24 @@ def test_rejected_setting_is_dropped_and_logged(monkeypatch: pytest.MonkeyPatch,
         assert structured(model, ClassMappingOutput).invoke("x") == MAPPING
     assert model.params == {"reasoning_effort": "low"} and model.dropped == ["temperature"]
     assert "temperature" in caplog.text
+
+
+def test_rejection_is_remembered_per_model_across_objects(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def chat_for(model: SettingsChatModel) -> _RejectingChat:
+        sent.append(dict(model.params))
+        return _RejectingChat(model.params)
+
+    first = SettingsChatModel("openai:test", {"temperature": 0.0, "reasoning_effort": "low"})
+    monkeypatch.setattr(first, "_chat", lambda: chat_for(first))
+    structured(first, ClassMappingOutput).invoke("x")
+    second = SettingsChatModel("openai:test", {"temperature": 0.0, "reasoning_effort": "low"})
+    monkeypatch.setattr(second, "_chat", lambda: chat_for(second))
+    structured(second, ClassMappingOutput).invoke("x")
+    other = SettingsChatModel("openai:other", {"temperature": 0.0})
+    assert sent == [{"temperature": 0.0, "reasoning_effort": "low"}, {"reasoning_effort": "low"}, {"reasoning_effort": "low"}]
+    assert other.params == {"temperature": 0.0}  # 다른 모델에는 옮기지 않는다
 
 
 def test_other_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,7 +126,7 @@ def test_run_config_carries_prompt_versions_and_a_fresh_run_id(ctx: RegistryCont
     first, second = (service.run_config(ctx, task, None, "0.3.0") for _ in range(2))
     assert first["run_id"] != second["run_id"]
     meta = first["metadata"]
-    assert meta["prompt_versions"] == {"class_mapping": "0.3.0", "extract": "0.3.0", "extract_retry": "0.2.0"}
+    assert meta["prompt_versions"] == {"class_mapping": "0.3.0", "extract": "0.3.1", "extract_retry": "0.2.0"}
     assert set(meta["prompt_hashes"]) == set(meta["prompt_versions"])
 
 

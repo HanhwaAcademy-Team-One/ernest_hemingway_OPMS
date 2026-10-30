@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-import dataclasses
 import io
 import json
 import sys
-import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tracers.langchain import wait_for_all_tracers
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from registry import service
 from registry.config import PROJECT_ROOT, get_settings
-from registry.context import RegistryContext, build_context
+from registry.context import RegistryContext, build_context, require
 from registry.graph import build_graph
-from registry.ids import new_ulid
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.ops_repo import SqlOpsRepo
 
 CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 PING_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # ping이 그래프에 넣는 사양서(가장 짧은 것)
@@ -115,8 +111,10 @@ def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no
 
 
 @app.command()
-def ping() -> None:
-    """운영·평가 Neo4j에 ping하고, 운영 저장소에 쓰지 않는 설정(auto·dry_run·메모리 DB)으로 그래프를 1회 실행한다."""
+def ping(
+    llm: Annotated[bool, typer.Option("--llm", help="모델에 1회 호출해 본다(API 비용)")] = False,
+) -> None:
+    """운영·평가 Neo4j에 ping하고 현재 규칙 버전과 사양서 파싱을 확인한다(LangSmith trace 1건). 기본은 LLM을 부르지 않는다."""
     settings = get_settings()
     result: dict[str, Any] = {"neo4j": {}}
     ok = True
@@ -130,20 +128,41 @@ def ping() -> None:
             ok = False
             result["neo4j"][target] = {"uri": conn.uri, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    ctx = dataclasses.replace(build_context(settings), review_mode="auto", register_mode="dry_run",
-                              ops=SqlOpsRepo("sqlite://"))
-    review_id = new_ulid()
-    config = {"configurable": {"thread_id": review_id}, "run_id": uuid.uuid4(), "run_name": "registry:ping",
-              "tags": [settings.APP_ENV],
-              "metadata": {"command": "ping", "thread_id": review_id}}
-    out = build_graph().compile(checkpointer=InMemorySaver()).invoke(
-        {"review_id": review_id, "doc_id": new_ulid(), "source_path": str(PING_SPEC)}, config=config, context=ctx)
-    result["graph"] = {"status": out.get("status"), "register_outcome": out.get("register_outcome")}
+    ctx = build_context(settings)
+    config: RunnableConfig = {"run_name": "registry:ping", "tags": [settings.APP_ENV], "metadata": {"command": "ping"}}
+    try:
+        result["checks"] = RunnableLambda(lambda _: _ping_checks(ctx, llm)).invoke(None, config)
+    except Exception as exc:  # 확인 실패 내용을 그대로 보여 준다
+        ok = False
+        result["checks"] = {"error": f"{type(exc).__name__}: {exc}"}
     result["langsmith_tracing"] = settings.LANGSMITH_TRACING
     wait_for_all_tracers()
 
     _echo(result)
     raise typer.Exit(0 if ok else 1)
+
+
+def _ping_checks(ctx: RegistryContext, call_llm: bool) -> dict[str, Any]:
+    from registry.llm.client import SettingsChatModel, load_prompt, structured
+    from registry.llm.render import blocks_json, candidates_table
+    from registry.llm.schemas import ClassMappingOutput
+    from registry.nodes.map_class import rank_candidates
+
+    ontology = require(ctx.ontology, "ontology")
+    version = ontology.current_version()
+    snapshot = ontology.load(version)
+    blocks = require(ctx.parsers, "parsers").parse(PING_SPEC)
+    out: dict[str, Any] = {"ontology_version": version, "spec": PING_SPEC.name, "blocks": len(blocks)}
+    if call_llm:
+        model = require(ctx.llm, "llm")
+        settings = require(ctx.settings, "settings")
+        messages = load_prompt("class_mapping").chat().format_messages(
+            candidates=candidates_table(snapshot, rank_candidates(snapshot, blocks, settings.mapping.max_candidates)),
+            blocks_json=blocks_json(blocks))
+        mapped = structured(model, ClassMappingOutput).invoke(messages)
+        out["llm"] = {"model": settings.LLM_MODEL, "class_code": mapped.class_code,
+                      "dropped_settings": model.dropped if isinstance(model, SettingsChatModel) else []}
+    return out
 
 
 def _compiled_source(src: Path | None) -> tuple[Path, Any]:

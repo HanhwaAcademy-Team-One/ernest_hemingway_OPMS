@@ -1,7 +1,7 @@
 """채팅 모델 조립, 구조화 출력, 실행당 호출 상한, 프롬프트 읽기(PRD 부록 A, 11절 '호출 상한', Step 5).
 
 - get_chat_model(settings): init_chat_model(settings.LLM_MODEL, **settings.llm). 모델이 거부하는 설정(추론 모델의 temperature 등)은
-  처음 거부될 때 빼고 다시 부르고 경고 로그를 남긴다(프로세스 안에서 기억한다)
+  처음 거부될 때 빼고 다시 부르고 경고 로그를 남긴다. 거부 결과는 모델별로 프로세스 안에서 기억한다(모델 객체를 새로 만들어도)
 - structured(llm, schema): with_structured_output(schema, method="json_schema", strict=True)
 - CallBudget: 그래프 실행 한 번(최초 실행 또는 재개 한 번, run_id 단위)의 LLM 호출 수가 llm.max_calls_per_invocation을 넘으면
   LLMCallLimitExceeded(재시도하지 않는 오류)
@@ -44,14 +44,25 @@ class LLM(Protocol):
 
 # ---------------------------------------------------------------------------- 모델
 
+_REJECTED: dict[str, set[str]] = {}  # 모델 -> 그 모델이 거부한 설정. 프로세스 안에서 한 번 확인하면 다시 보내지 않는다
+_REJECTED_LOCK = threading.Lock()
+
+
 class SettingsChatModel:
-    """settings.llm으로 만든 채팅 모델. 모델이 거부한 설정은 빼고 다시 부른다."""
+    """settings.llm으로 만든 채팅 모델. 모델이 거부한 설정은 빼고 다시 부르고, 모델별로 기억한다."""
 
     def __init__(self, model: str, params: dict[str, Any]) -> None:
         self.model = model
-        self.params = dict(params)
-        self.dropped: list[str] = []
-        self._lock = threading.Lock()
+        self._params = dict(params)
+
+    @property
+    def params(self) -> dict[str, Any]:
+        """실제로 보내는 설정(이 모델이 거부한 것을 뺀 것)."""
+        return {k: v for k, v in self._params.items() if k not in self.dropped}
+
+    @property
+    def dropped(self) -> list[str]:
+        return sorted(_REJECTED.get(self.model, set()) & set(self._params))
 
     def _chat(self) -> Any:
         from langchain.chat_models import init_chat_model
@@ -59,14 +70,14 @@ class SettingsChatModel:
         return init_chat_model(self.model, **self.params)
 
     def _drop(self, exc: Exception) -> bool:
-        """오류가 '이 설정은 받지 않는다'이고 그 설정을 보내고 있었으면 빼고 True."""
+        """오류가 '이 설정은 받지 않는다'이고 그 설정을 보내고 있었으면 기억하고 True."""
         match = REJECTED_PARAM.search(str(exc))
         if match is None or match.group(1) not in self.params:
             return False
-        with self._lock:
-            value = self.params.pop(match.group(1), None)
-            self.dropped.append(match.group(1))
-        log.warning("모델 %s이(가) 설정 %s=%r을(를) 거부해 빼고 다시 부른다", self.model, match.group(1), value)
+        with _REJECTED_LOCK:
+            _REJECTED.setdefault(self.model, set()).add(match.group(1))
+        log.warning("모델 %s이(가) 설정 %s=%r을(를) 거부해 빼고 다시 부른다(이 프로세스에서는 다시 보내지 않는다)",
+                    self.model, match.group(1), self._params[match.group(1)])
         return True
 
     def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Runnable[Any, Any]:

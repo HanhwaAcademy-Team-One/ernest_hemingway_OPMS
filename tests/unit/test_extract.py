@@ -105,3 +105,29 @@ def test_supplier_part_no_not_in_document_is_dropped(ctx: RegistryContext) -> No
     out = ExtractionOutput(props=[], supplier_part_no=DocFieldOut(value="ZZ-9999", raw_text="ZZ-9999", block_id="b2"))
     result, _ = run(ctx, {"blocks": blocks_of(ctx, "spec_03_bom_sts.txt")}, out)
     assert result["doc_supplier_part_no"] is None
+
+
+def test_vocabulary_resolves_llm_ambiguity_for_concepts(ctx: RegistryContext) -> None:
+    """'Zn'은 어휘표에서 아연도금 하나로 풀린다. LLM이 모호하다고 해도 이슈를 내지 않고 note만 남긴다."""
+    out = ExtractionOutput(props=[prop("surfaceTreatment", "Zn", "Zn", ambiguous=True)], supplier_part_no=None)
+    result, llm = run(ctx, {"blocks": blocks_of(ctx, "spec_03_bom_sts.txt")}, out)
+    assert codes(result) == []
+    assert result["extracted"]["surfaceTreatment"]["evidence"]["note"] == "LLM은 모호로 답했으나 어휘표로 해소"
+    assert result["extracted"]["surfaceTreatment"]["value"] == "Zn"  # 값은 원문 그대로(변환은 normalize)
+    assert "아연도금(Zn, Zn plating)" in llm.prompts[0][1].content  # 허용값 힌트에 개념별 표기
+
+
+def test_ambiguity_stays_when_vocabulary_is_ambiguous(ctx: RegistryContext) -> None:
+    out = ExtractionOutput(props=[prop("material", "STS", "STS", ambiguous=True)], supplier_part_no=None)
+    result, _ = run(ctx, {"blocks": blocks_of(ctx, "spec_03_bom_sts.txt")}, out)
+    assert codes(result) == ["ambiguous:material"]
+
+
+def test_unflagged_unselectable_concept_is_left_to_normalize(ctx: RegistryContext) -> None:
+    """'Stainless'를 LLM이 모호하지 않다고 해도 extract는 값을 바꾸지 않는다. 선택 불가 개념이라 normalize가
+    candidates와 ambiguous를 낸다(5절 불변식, Step 6). 여기서는 extract가 이슈를 만들지 않고 어휘표가 모호로 보는 것까지 본다."""
+    blocks = [{"block_id": "b1", "kind": "text", "text": "재질: Stainless", "page": None, "sheet": None, "cell": None}]
+    out = ExtractionOutput(props=[prop("material", "Stainless", "Stainless", "b1")], supplier_part_no=None)
+    result, _ = run(ctx, {"blocks": blocks}, out)
+    assert codes(result) == [] and result["extracted"]["material"]["value"] == "Stainless"
+    assert BASE.resolve_term("material", "Stainless") == {"code": None, "candidates": ["SUS304", "SUS316"], "ambiguous": True}

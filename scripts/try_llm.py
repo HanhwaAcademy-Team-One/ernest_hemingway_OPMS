@@ -4,7 +4,8 @@ uv run python scripts/try_llm.py [--rounds 3] [--spec spec_03_bom_sts]   (.env�
 
 반복 통과 기준(회마다)
 - class_code가 gold와 같다(spec_06은 HexBolt 또는 null, spec_07은 null)
-- 첫 추출의 속성마다 presence·ambiguous가 gold와 같고, stated 값의 raw_text가 그 블록 원문에 있다
+- 첫 추출의 속성마다 presence·ambiguous가 gold와 같고, stated 값의 raw_text가 그 블록 원문에 있다.
+  ambiguous는 양쪽 모두 부록 A.4 안전장치(어휘표 해소 포함)를 거친 extract 이슈로 비교한다
 - 완료 기준이 이름을 들어 확인하는 값(VALUE_CHECKS)이 gold와 같다(띄어쓰기 차이는 허용)
 confidence 숫자는 판정에 쓰지 않는다. spec_01의 강도 등급은 첫 시도에서 찾는지 결과만 보고한다(REPORT_ONLY).
 첫 추출에서 gold의 재추출 대상을 찾지 못하면 재추출도 실제 모델로 돌려 gold의 두 번째 응답과 비교한다.
@@ -26,7 +27,8 @@ from registry.context import RegistryContext, require
 from registry.evidence import in_block, squash
 from registry.issues import make_issue
 from registry.llm.client import CallBudget, SettingsChatModel, get_chat_model
-from registry.nodes.extract import extract
+from registry.llm.schemas import ExtractionOutput
+from registry.nodes.extract import extract, safeguard
 from registry.nodes.map_class import map_class
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
@@ -98,7 +100,7 @@ def run_spec(ctx: RegistryContext, stem: str) -> dict[str, Any]:
     first = extract(state, runtime(ctx))
     gold_first = llm_gold["extract"][0]
     failures, notes = compare_props(stem, gold_first["props"], first["extracted"], by_id)
-    want_ambiguous = {p["prop_key"] for p in gold_first["props"] if p["ambiguous"]}
+    want_ambiguous = gold_ambiguous(ctx, gold["class_code"], gold_first, by_id)
     if ambiguous_keys(first) != want_ambiguous:
         failures.append(f"ambiguous {sorted(want_ambiguous)} → {sorted(ambiguous_keys(first))}")
     want_spn = (gold_first["supplier_part_no"] or {}).get("value")
@@ -122,6 +124,16 @@ def run_spec(ctx: RegistryContext, stem: str) -> dict[str, Any]:
     report["failures"] += failures
     report["notes"] += notes
     return report
+
+
+def gold_ambiguous(ctx: RegistryContext, class_code: str, gold_out: dict[str, Any], blocks: dict[str, Block]) -> set[str]:
+    """gold의 추출 응답을 같은 안전장치에 넣었을 때 남는 ambiguous 속성."""
+    ontology = require(ctx.ontology, "ontology")
+    snapshot = ontology.load(ontology.current_version())
+    specs = {s["prop_key"]: s for s in snapshot.property_specs(class_code)}
+    _, issues = safeguard(ExtractionOutput.model_validate(gold_out), snapshot, specs, list(specs), blocks,
+                          require(ctx.settings, "settings").extract, None)
+    return {i["prop_key"] for i in issues if i["code"] == "ambiguous"}
 
 
 def gold_props(stem: str) -> dict[str, tuple[Any, ...]]:

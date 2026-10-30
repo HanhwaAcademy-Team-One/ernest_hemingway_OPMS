@@ -341,12 +341,14 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 4 | 빈 문서·인코딩 | 블록이 0개면 `ParseError`. 텍스트는 UTF-8(BOM 허용) → cp949 순으로 읽는다 |
 | 4 | kv 판정 | `키: 값`은 콜론 뒤 공백, `키 = 값`은 등호 앞뒤 공백, 키 40자 이하. URL·`L=30mm`·콜론이 든 긴 문장은 kv가 아니다 |
 | 4 | 엑셀 | 값이 있는 열이 정확히 2개면 키-값 표(머리글 행 포함, 한쪽만 있으면 text). 숫자는 정수면 `30`, 소수는 그대로(`1.25`). block_id의 열은 표의 첫 열 |
-| 5 | 모델 설정 | `.env`의 모델(`openai:gpt-6.1-terra`)은 temperature 0을 400으로 거부한다. `SettingsChatModel`이 거부된 설정을 빼고 다시 부르고 경고를 남긴다(프로세스마다 첫 호출 1회가 버려진다). strict JSON Schema는 schemas.py 그대로 통과 |
+| 5 | 모델 설정 | 모델은 `.env`의 `openai:gpt-6.1-sol`(D3). Sol·Terra 모두 temperature 0을 400으로 거부한다. `SettingsChatModel`이 거부된 설정을 빼고 다시 부르고 경고를 남기며, 거부 결과를 모델별로 프로세스 안에서 기억한다(프로세스마다 첫 호출 1회만 버려진다). strict JSON Schema는 schemas.py 그대로 통과 |
 | 5 | 호출 상한 | 실행 단위는 config의 `run_id`(LangGraph `execution_info.run_id`). `service.run_config`가 실행마다 새로 만든다. run_id 없는 실행(Studio 재시도 등)은 경고 후 검토 건 단위로 센다(더 일찍 걸릴 뿐 늦게 걸리지 않는다). 초과는 `LLMCallLimitExceeded`로 failed. 상한 객체는 `RegistryContext.llm_budget` |
-| 5 | 블록 직렬화 | `json.dumps(ensure_ascii=False)` 뒤에 `<`·`>`·`&`도 `<` 형태로 이스케이프한다. 문서 안의 `</document>`가 구획 태그와 같은 글자가 되지 않고, JSON으로 다시 읽으면 원문 그대로다 |
+| 5 | 블록 직렬화 | `json.dumps(ensure_ascii=False)` 뒤에 `<`·`>`·`&`도 JSON 유니코드 이스케이프(u003c·u003e·u0026)로 바꾼다. 문서 안의 `</document>`가 구획 태그와 같은 글자가 되지 않고, JSON으로 다시 읽으면 원문 그대로다 |
 | 5 | 프롬프트 | 부록 A를 바이트 그대로 옮기고, 읽을 때 `{이름}` 밖의 중괄호(JSON 예시)만 글자로 바꾼다. versions.lock은 front matter를 뺀 본문의 SHA-256. `registry prompts lock`은 본문만 바꾸고 version을 그대로 둔 프롬프트가 있으면 거부한다 |
 | 5 | 후보 정렬 | rank_score는 표기가 원문에 있으면 1.0, 없으면 0.0. 같은 점수는 class_code 순. competing에서 고른 클래스 자신은 뺀다 |
 | 5 | 재추출 | 대상 밖 속성의 직전 extract 이슈는 그대로 두고 대상 속성의 이슈만 새로 계산한다. 문서 협력사 품번은 직전 값을 유지한다 |
+| 5 | 모호 해소(T5) | 개념형 속성에서 LLM이 ambiguous=true여도 원문 값이 어휘표(resolve_term)로 선택 가능한 개념 하나로 풀리면 모호가 아니다. extract 이슈를 내지 않고 note에 "LLM은 모호로 답했으나 어휘표로 해소"를 남긴다(예: 'Zn' = 아연도금). 어휘표도 모호하거나 못 풀면 LLM 표시를 따른다 |
+| 5 | 허용값 힌트 | 속성 명세의 허용값 열에 개념별 원문 표기를 붙인다("아연도금(Zn, Zn plating)", 개념 사이는 " / "). 프롬프트 본문은 그대로이고 렌더링만 바뀌어 extract.md version을 0.3.1로 올렸다(PRD 부록 A는 0.3.0) |
 | 5 | 테스트 모델 | 그래프를 끝까지 돌리는 테스트의 기본 context는 spec_03 gold 출력을 되풀이하는 `tests/fakes.FakeLLM`. 스텁에 기대던 시나리오 1건(register 재검증 실패)은 spec_03에 없는 강도 등급으로 바꿨다 |
 
 ### 단계 사이에 바뀐 동작
@@ -360,7 +362,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 2b | `registry run`·`ping`이 Neo4j 없이 돌았음 | 먼저 `registry ontology sync`가 필요하다 |
 | 2b | Studio가 스텁으로 돌았음 | 평가용 Neo4j(7688)에도 sync가 필요하다(Step 9 `eval prepare` 전까지 README 명령으로) |
 | 4 | parse 스텁이 고정 블록 2개를 줬음(경로 무시) | 실제 파서. `registry ping`과 그래프를 끝까지 돌리는 테스트는 실제 사양서(spec_03)를 넣는다 |
-| 5 | map_class·extract 스텁(첫 리프 0.9, 첫 허용 개념) | LLM + 코드 후처리. `registry ping`도 LLM을 부른다(매핑·추출 2회, `OPENAI_API_KEY` 필요) |
+| 5 | map_class·extract 스텁(첫 리프 0.9, 첫 허용 개념) | LLM + 코드 후처리. `registry ping`은 그래프를 돌리지 않고 Neo4j·규칙 버전·파싱만 확인한다(LangSmith trace 1건). `--llm`일 때만 모델을 1회 부른다 |
 
 ### 남은 일
 

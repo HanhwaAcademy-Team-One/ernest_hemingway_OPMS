@@ -40,7 +40,8 @@ def test_body_change_without_version_bump_fails(prompt_dir: Path) -> None:
 def test_body_change_with_version_bump_needs_only_a_new_lock(prompt_dir: Path) -> None:
     lock = read_lock()
     _edit(prompt_dir / "extract.md", "추출한다.", "추출한다!")
-    _edit(prompt_dir / "extract.md", "version: 0.3.0", "version: 0.3.1")
+    version = lock["extract"]["version"]
+    _edit(prompt_dir / "extract.md", f"version: {version}", f"version: {version}.1")
     assert lock_problems(lock) == ["extract: versions.lock이 낡았다(registry prompts lock)"]
 
 

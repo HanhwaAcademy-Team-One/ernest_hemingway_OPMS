@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from registry.ontology.compiled import CompiledOntology
+from registry.ontology.terms import normalize_term
 from registry.state import Block
 
 _HTML_SAFE = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
@@ -45,11 +46,21 @@ def candidates_table(snapshot: CompiledOntology, candidates: list[dict[str, Any]
     return "\n".join(rows)
 
 
+def allowed_hint(snapshot: CompiledOntology, allowed: list[dict[str, str]]) -> str:
+    """선택 가능한 개념마다 라벨과 원문 표기(terms.csv). 예: "아연도금(Zn, Zn plating)". 개념 사이는 " / "."""
+    hints = []
+    for a in allowed:
+        own = {normalize_term(a["code"]), normalize_term(a["label"])}
+        spellings = [t for t in term_texts(snapshot, snapshot.concepts[a["code"]].terms) if normalize_term(t) not in own]
+        hints.append(f"{a['label']}({', '.join(spellings)})" if spellings else a["label"])
+    return " / ".join(hints) or "-"
+
+
 def property_specs_table(snapshot: CompiledOntology, specs: list[dict[str, Any]]) -> str:
     """prop_key | 라벨 | 필수/선택 | 자료형 | 기준 단위 | 허용값(힌트) | 원문 표기 예(힌트)"""
     rows = []
     for spec in specs:
-        allowed = [a["code"] if a["label"] == a["code"] else f"{a['code']}({a['label']})" for a in spec["allowed"]]
         rows.append(" | ".join([spec["prop_key"], spec["label"], "필수" if spec["required"] else "선택", spec["datatype"],
-                                spec["canonical_unit"] or "-", cell(allowed), cell(term_texts(snapshot, spec["terms"]))]))
+                                spec["canonical_unit"] or "-", allowed_hint(snapshot, spec["allowed"]),
+                                cell(term_texts(snapshot, spec["terms"]))]))
     return "\n".join(rows)
