@@ -161,6 +161,40 @@ MERGE (d:SourceDoc {doc_id: $doc_id})
 MERGE (d)-[:DESCRIBES]->(p)
 """
 
+# ---------------------------------------------------------------------------- 웹 조회(Step 10). 모두 읽기 전용
+
+# 부품 목록(A-08). class_codes가 null이면 전체, q는 품번이나 속성값에 부분 일치(소문자로 비교, 메타 필드 제외). 최근 등록부터
+_PART_FILTER = """
+MATCH (p:Part)-[:INSTANCE_OF]->(pc:Class)
+WHERE ($class_codes IS NULL OR pc.code IN $class_codes)
+  AND ($q IS NULL OR toLower(p.part_no) CONTAINS $q
+       OR any(k IN keys(p) WHERE NOT k IN $meta AND toLower(toString(p[k])) CONTAINS $q))
+"""
+
+LIST_PARTS = _PART_FILTER + """
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values, toString(p.created_at) AS created_at
+ORDER BY p.created_at DESC, part_no
+SKIP $skip LIMIT $limit
+"""
+
+COUNT_PARTS = _PART_FILTER + "RETURN count(p) AS total"
+
+# 부품 상세(A-09): 값, 협력사 품번(연결 출처 포함), 연결 문서 doc_id
+GET_PART_DETAIL = """
+MATCH (p:Part {part_no: $part_no})-[:INSTANCE_OF]->(pc:Class)
+OPTIONAL MATCH (sp:SupplierPart)-[r:REFERS_TO]->(p)
+OPTIONAL MATCH (sp)-[:OF_SUPPLIER]->(s:Supplier)
+WITH p, pc, collect(CASE WHEN sp IS NULL THEN null ELSE {supplier: s.code, supplier_name: coalesce(s.name, s.code),
+                    supplier_part_no: sp.supplier_part_no, source: r.source} END) AS supplier_parts
+OPTIONAL MATCH (d:SourceDoc)-[:DESCRIBES]->(p)
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values, toString(p.created_at) AS created_at,
+       p.created_by_review AS created_by_review, supplier_parts, collect(d.doc_id) AS doc_ids
+"""
+
+LIST_SUPPLIERS = "MATCH (s:Supplier) RETURN s.code AS code, coalesce(s.name, s.code) AS name ORDER BY code"
+
+COUNT_BY_CLASS = "MATCH (p:Part)-[:INSTANCE_OF]->(c:Class) RETURN c.code AS class_code, count(p) AS n"
+
 # reconcile: 검토 건이 만든 품목(시드 제외)
 PARTS_CREATED_BY_REVIEW = """
 MATCH (p:Part) WHERE p.created_by_review IS NOT NULL AND p.created_by_review <> 'seed'

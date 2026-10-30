@@ -92,6 +92,22 @@ class ProductRepo(Protocol):
     def parts_created_by_review(self) -> list[dict[str, str]]:
         """[{part_no, review_id}]. 검토 건이 신규 등록한 품목(reconcile)."""
 
+    # ---- 웹 조회(Step 10). 모두 읽기 전용
+    def list_parts(self, class_codes: list[str] | None, q: str | None, page: int,
+                   size: int) -> tuple[list[dict[str, Any]], int]:
+        """([{part_no, class_code, values, created_at}], 전체 수). class_codes가 None이면 전체.
+        q는 품번이나 속성값에 부분 일치(대소문자 무시). 최근 등록부터."""
+
+    def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
+        """{part_no, class_code, values, created_at, created_by_review,
+        supplier_parts: [{supplier, supplier_name, supplier_part_no, source}], doc_ids}."""
+
+    def list_suppliers(self) -> list[dict[str, str]]:
+        """[{code, name}] 코드순."""
+
+    def count_by_class(self) -> dict[str, int]:
+        """클래스 코드 → 그 클래스에 직접 속한 품목 수(하위 클래스 합은 호출하는 쪽이 낸다)."""
+
 
 class ReservationWindowFull(RuntimeError):
     """순번부터 RESERVE_SCAN_WINDOW개 번호가 모두 예약돼 있다(:Sequence 손상). 예약하지 않고 트랜잭션을 끝낸다."""
@@ -174,6 +190,32 @@ class Neo4jProductRepo:
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
         return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW)])
+
+    def list_parts(self, class_codes: list[str] | None, q_text: str | None, page: int,
+                   size: int) -> tuple[list[dict[str, Any]], int]:
+        params = {"class_codes": class_codes, "q": q_text.lower() if q_text else None, "meta": sorted(RESERVED_KEYS)}
+
+        def read(tx: Any) -> tuple[list[dict[str, Any]], int]:
+            rows = [{**_view(r), "created_at": r["created_at"]}
+                    for r in tx.run(q.LIST_PARTS, **params, skip=(page - 1) * size, limit=size)]
+            return rows, int(tx.run(q.COUNT_PARTS, **params).single()["total"])
+        return self.client.read(read)
+
+    def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
+        def read(tx: Any) -> dict[str, Any] | None:
+            r = tx.run(q.GET_PART_DETAIL, part_no=part_no).single()
+            if r is None:
+                return None
+            return {**_view(r), "created_at": r["created_at"], "created_by_review": r["created_by_review"],
+                    "supplier_parts": sorted(r["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
+                    "doc_ids": list(r["doc_ids"])}
+        return self.client.read(read)
+
+    def list_suppliers(self) -> list[dict[str, str]]:
+        return self.client.read(lambda tx: [r.data() for r in tx.run(q.LIST_SUPPLIERS)])
+
+    def count_by_class(self) -> dict[str, int]:
+        return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         try:

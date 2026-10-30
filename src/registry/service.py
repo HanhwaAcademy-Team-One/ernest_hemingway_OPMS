@@ -142,13 +142,14 @@ def _start_guard(graph: Graph, review_id: str) -> None:
 
 def register_document(ctx: RegistryContext, source_path: str | Path, *, filename: str | None = None,
                       supplier: str | None = None, supplier_part_no: str | None = None,
-                      status: TaskStatus = "processing", review_id: str | None = None) -> tuple[str, str]:
+                      status: TaskStatus = "processing", review_id: str | None = None,
+                      doc_id: str | None = None) -> tuple[str, str]:
     """review_id·doc_id(ULID)와 표시 번호를 발급하고 source_doc·review_task를 기록한다. (review_id, doc_id).
     CLI run은 processing, 웹 업로드(A-01)는 uploaded로 기록한다. filename은 표시용 원래 이름(없으면 파일 이름)."""
     ops = require(ctx.ops, "ops")
     path = Path(source_path)
     review_id = review_id or new_ulid()
-    doc_id = new_ulid()
+    doc_id = doc_id or new_ulid()  # 웹은 파일을 {doc_id}.{확장자}로 먼저 저장하므로 doc_id를 넘긴다
     doc_no = ops.next_display_no("doc")
     review_no = ops.next_display_no("rv")
     ops.add_source_doc(doc_id=doc_id, doc_no=doc_no, filename=filename or path.name, path=str(path),

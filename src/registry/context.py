@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -68,6 +69,23 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
     CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
         yield build_graph().compile(checkpointer=saver)
+
+
+@dataclass(frozen=True)
+class Backend:
+    """웹 API가 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다."""
+
+    ctx: RegistryContext
+    upload_dir: Path
+    open_graph: Callable[[], AbstractContextManager[Graph]]
+    close: Callable[[], None]
+
+
+def build_backend(settings: Settings) -> Backend:
+    """운영 백엔드: build_context(Neo4j·LLM·운영 DB) + data/checkpoints.sqlite + data/uploads."""
+    ctx = build_context(settings)
+    return Backend(ctx=ctx, upload_dir=PROJECT_ROOT / "data" / "uploads", open_graph=lambda: open_graph(settings),
+                   close=lambda: close_context(ctx))
 
 
 def close_context(ctx: RegistryContext) -> None:

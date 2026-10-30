@@ -18,9 +18,13 @@ from registry.stores.product_repo import (
     RegisterRequest, RegisterResult, ReservationWindowFull, Rollback, check_void_reason, reserve_candidates,
     revalidation_errors, rolled_back,
 )
-from registry.stores.seed import plan_seed, supplier_part_key
+from registry.stores.seed import SEED_SOURCE, plan_seed, supplier_part_key
 
 SEED_REVIEW = "seed"
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 @dataclass
@@ -30,6 +34,7 @@ class _Part:
     values: dict[str, Any]
     blocking_key: str | None
     created_by_review: str = SEED_REVIEW
+    created_at: str = field(default_factory=_now)
 
 
 @dataclass
@@ -49,6 +54,7 @@ class _Master:
 
     parts: dict[str, _Part] = field(default_factory=dict)
     supplier_parts: dict[str, str] = field(default_factory=dict)  # 비교 키 -> part_no
+    supplier_part_refs: dict[str, dict[str, str]] = field(default_factory=dict)  # 비교 키 -> {supplier, supplier_part_no, source}
     source_docs: dict[str, set[str]] = field(default_factory=dict)  # doc_id -> 연결된 part_no
 
 
@@ -58,17 +64,21 @@ class InMemoryProductRepo:
     next_sequence: int = 1
     reservations: dict[str, list[_Reservation]] = field(default_factory=dict)  # review_id -> 이력(폐기 번호도 남긴다)
     ontology: OntologySource | None = None  # 주면 등록 순간 규칙 버전을 확인한다
+    suppliers: dict[str, str] = field(default_factory=dict)  # 협력사 코드 -> 이름(시드)
 
     @classmethod
     def from_seed(cls, snapshot: CompiledOntology, seed_dir: Path,
                   ontology: OntologySource | None = None) -> InMemoryProductRepo:
         """seed load와 같은 검사(plan_seed)를 거친 시드로 채운다."""
         plan = plan_seed(snapshot, seed_dir)
-        repo = cls(ontology=ontology)
+        repo = cls(ontology=ontology, suppliers=dict(plan.suppliers))
         for row in plan.parts:
             repo.master.parts[row.part_no] = _Part(row.part_no, row.class_code, dict(row.values), row.blocking_key)
             for sp in row.supplier_parts:
                 repo.master.supplier_parts[sp["key"]] = row.part_no
+                repo.master.supplier_part_refs[sp["key"]] = {"supplier": sp["supplier"],
+                                                             "supplier_part_no": sp["supplier_part_no"],
+                                                             "source": SEED_SOURCE}
         return repo
 
     @property
@@ -168,7 +178,46 @@ class InMemoryProductRepo:
         owner = m.supplier_parts.setdefault(key, r.part_no)
         if owner != r.part_no:
             raise rolled_back("supplier_part_taken", supplier_part_no=sp["supplier_part_no"], part_no=owner)
+        # Neo4j와 같이 비교 키 노드는 처음 만든 표기를 남긴다(ON CREATE)
+        m.supplier_part_refs.setdefault(key, {"supplier": sp["supplier"], "supplier_part_no": sp["supplier_part_no"],
+                                              "source": sp.get("source", "input")})
 
     @staticmethod
     def _view(part: _Part) -> dict[str, Any]:
         return {"part_no": part.part_no, "class_code": part.class_code, "values": dict(part.values)}
+
+    # ---- 웹 조회(Step 10)
+
+    def list_parts(self, class_codes: list[str] | None, q: str | None, page: int,
+                   size: int) -> tuple[list[dict[str, Any]], int]:
+        needle = q.lower() if q else None
+
+        def hit(p: _Part) -> bool:
+            texts = [p.part_no, *(str(v) for v in p.values.values() if v is not None)]
+            return needle is None or any(needle in t.lower() for t in texts)
+
+        wanted = None if class_codes is None else set(class_codes)
+        rows = [p for p in self.master.parts.values() if (wanted is None or p.class_code in wanted) and hit(p)]
+        rows.sort(key=lambda p: p.part_no)
+        rows.sort(key=lambda p: p.created_at, reverse=True)  # 최근 등록부터, 같으면 품번순
+        start = (page - 1) * size
+        return [{**self._view(p), "created_at": p.created_at} for p in rows[start:start + size]], len(rows)
+
+    def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
+        part = self.master.parts.get(part_no)
+        if part is None:
+            return None
+        refs = [ref for key, ref in self.master.supplier_part_refs.items() if self.master.supplier_parts.get(key) == part_no]
+        return {**self._view(part), "created_at": part.created_at, "created_by_review": part.created_by_review,
+                "supplier_parts": sorted(({**ref, "supplier_name": self.suppliers.get(ref["supplier"], ref["supplier"])}
+                                          for ref in refs), key=lambda s: (s["supplier"], s["supplier_part_no"])),
+                "doc_ids": [doc for doc, parts in self.master.source_docs.items() if part_no in parts]}
+
+    def list_suppliers(self) -> list[dict[str, str]]:
+        return [{"code": code, "name": name} for code, name in sorted(self.suppliers.items())]
+
+    def count_by_class(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for part in self.master.parts.values():
+            counts[part.class_code] = counts.get(part.class_code, 0) + 1
+        return counts
