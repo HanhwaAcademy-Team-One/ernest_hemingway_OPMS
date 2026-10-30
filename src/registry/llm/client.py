@@ -95,7 +95,10 @@ class SettingsChatModel:
 
 
 def get_chat_model(settings: Settings) -> SettingsChatModel:
-    params = {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort}
+    # max_retries=0: SDK 내부 재시도(openai 기본 2회)를 끄고 재시도를 노드 재시도 정책(retry.py) 한 층으로 모은다(D17).
+    # 끄지 않으면 노드 3회 × SDK 3회로 겹치고, SDK 안의 재시도는 호출 상한·LangSmith 기록 밖에서 일어난다
+    params = {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort,
+              "max_retries": 0}
     return SettingsChatModel(settings.LLM_MODEL, params)
 
 

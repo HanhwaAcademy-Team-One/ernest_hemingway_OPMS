@@ -49,7 +49,17 @@ class _RejectingChat:
 def test_settings_are_passed_to_the_model(settings: Settings) -> None:
     model = get_chat_model(settings)
     assert model.model == settings.LLM_MODEL
-    assert model.params == {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort}
+    assert model.params == {"temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort,
+                            "max_retries": 0}
+
+
+def test_sdk_retries_are_off(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """재시도는 노드 재시도 정책 한 층으로만(D17). openai SDK 기본 2회 재시도가 꺼진 채로 클라이언트가 만들어진다(네트워크 없이)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    model = get_chat_model(settings)
+    assert model.params["max_retries"] == 0
+    chat = model._chat()
+    assert chat.max_retries == 0 and chat.root_client.max_retries == 0
 
 
 @pytest.fixture(autouse=True)
