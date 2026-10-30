@@ -1,0 +1,52 @@
+"""LLM 구조화 출력 스키마(PRD 부록 A). map_class·extract가 with_structured_output으로 받는다.
+
+OpenAI strict JSON Schema 모드는 모든 필드가 필수여야 하므로 기본값을 두지 않고, 없을 수 있는 값은 X | None으로 둔다.
+숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 필드 순서는 생성 순서다(근거가 결론보다 앞).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+
+class Quote(BaseModel):
+    block_id: str
+    quote: str  # 원문 그대로
+
+
+class DistinguishingEvidence(BaseModel):
+    prop_key: str
+    quote: Quote
+
+
+class ClassMappingOutput(BaseModel):  # 필드 순서 = 생성 순서. 근거가 결론보다 앞
+    evidence: list[Quote]
+    reason: str
+    class_code: str | None
+    distinguishing_found: list[DistinguishingEvidence]  # 없으면 빈 목록
+    competing: list[str]  # 없으면 빈 목록
+
+
+class ExtractedProp(BaseModel):
+    prop_key: str
+    presence: Literal["stated", "stated_none", "not_found"]
+    value: str | None
+    unit: str | None
+    raw_text: str | None
+    block_id: str | None
+    confidence: float  # 0~1. 범위 밖이면 코드가 잘라 낸다(strict 모드는 범위 제약을 강제하지 않는다)
+    ambiguous: bool
+    note: str | None
+
+
+class DocFieldOut(BaseModel):
+    value: str
+    raw_text: str
+    block_id: str
+
+
+class ExtractionOutput(BaseModel):
+    props: list[ExtractedProp]
+    supplier_part_no: DocFieldOut | None  # 문서에 없으면 null

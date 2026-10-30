@@ -1,6 +1,6 @@
 """contracts/examples/*.json의 원본. 9절 payload·resume 예시와 9.2절 응답 예시.
 
-웹의 가짜 API(web/src/api/fixtures.ts)도 이 예시를 데이터로 쓴다(Step 3에서 data/gold 기반으로 바뀐다).
+웹의 가짜 API(web/src/api/fixtures.ts, pnpm build:fixtures 생성물)는 이 예시의 검토 payload를 그대로 import한다.
 값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(B-10234, B-10235, F-2001)를 따른다.
 """
 

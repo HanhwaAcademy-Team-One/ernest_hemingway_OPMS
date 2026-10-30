@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "gen:types": "json2ts -i ../contracts/registry_api.schema.json -o src/contract.gen.ts --unreachableDefinitions --additionalProperties false --bannerComment \"/* 생성물: pnpm gen:types (원본 src/registry/contracts.py → contracts/registry_api.schema.json). 직접 고치지 않는다. */\"",
+    "build:fixtures": "node scripts/build-fixtures.ts",
     "build:preview": "node scripts/build-preview.ts"
   },
   "dependencies": {

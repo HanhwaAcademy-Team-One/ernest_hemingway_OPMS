@@ -15,6 +15,7 @@ const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
 };
 
 // 가짜 API에서 흐름을 볼 수 있게 넣어 두는 예시 파일(PRD 13.1절 가상 사양서 이름)
+// TODO(Step 10): 예시 크기를 지우거나 실제 값으로(지금 값은 data/specs의 실제 크기와 다르다)
 const SAMPLES: [string, number, string | null][] = [
   ['spec_01_hexbolt_clean.md', 1840, 'SupplierA'],
   ['spec_02_hexbolt_variant.xlsx', 9216, 'SupplierB'],

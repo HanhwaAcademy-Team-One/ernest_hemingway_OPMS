@@ -281,7 +281,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | `approve_blockers`의 범위 | 오류 이슈를 모두 승인 차단으로 보면, reserve·register에서 되돌아온 이유(예: `duplicate_unresolved`)와 거부된 재개 값(`invalid_decision`)이 승인 버튼을 잠근다. 서버는 재개 때 이슈를 지우지만 화면은 버튼을 비활성으로 그려 다시 승인할 길이 없다 | 이슈 종류(`state`·`feedback`)를 두고 오류 등급의 `state`만 막는다(D11). `resume`이 비우는 단계의 코드는 모두 `feedback`이어야 한다는 일관성 테스트 | 6절 표·`approve_blockers`·종류 설명, 9절, CLAUDE.md 원칙 6, Step 1 테스트 |
 | 중복 후보의 기존 품번 값 | `DupCandidate`에 기존 품번 값이 없어 payload의 `label`·`key_values`를 State만으로 채울 수 없다. review가 다시 조회하면 점수와 화면 값이 어긋나고, `build_payload`가 순수 함수가 아니게 되며, 재개 때 같은 화면이 보장되지 않는다 | dedupe가 읽은 값을 `DupCandidate.part_values`로 남기고 `build_payload`가 계산한다(D12). 계약에 `part_values` 자리가 있으면 채운다(계약 변경 없음) | 5절, 7절 dedupe 8·review, 9절, Step 1·7 |
 
-## 구현 기록 (Step 0~2b)
+## 구현 기록 (Step 0~3)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -326,6 +326,15 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 2b | 시드 | error 이슈가 하나라도 있으면 아무것도 쓰지 않고 warning은 출력만. YAML 정수는 decimal 속성이면 float로. 개념형 `HAS_VALUE`는 그 클래스의 개념형 연결을 모두 지운 뒤 다시 잇는다 |
 | 2b | 협력사 품번 | `LINK_SUPPLIER_PART`는 이미 다른 품번을 가리키면 잇지 않고 그 품번을 돌려준다(Step 8 `supplier_part_taken`이 같은 쿼리를 쓴다) |
 | 2b | 짧은 표기 | `property_seen`이 무시하는 2자 미만 기준은 PRD 10.5절 문구 그대로라 settings가 아니라 코드 상수 |
+| 3 | 블록 분할 | `.llm.json`의 인용이 block_id를 가리키므로 gold가 블록을 고정한다(`parse.must_contain`에 block_id). md·txt: 빈 줄로 나눈 문단은 text(`#` 제목 줄 포함), `키: 값` 줄은 원문 그대로 kv(`※ 강도 구분: A4-80`도 kv), 마크다운 표는 머리글·구분선을 블록으로 내지 않고 데이터 행마다 table_row(두 열 표도 `항목=품명 \| 값=육각볼트`). 번호는 문서 순서. Step 4 파서가 이대로 내야 한다 |
+| 3 | gold 형식 | 13.1절 예시에 더한 것: must_contain의 block_id, extract의 `doc_supplier_part_no`, dedupe 후보의 `via`·`supplier_part_source`, normalize의 `presence`(spec_08). props는 명세의 모든 속성(없으면 null) |
+| 3 | gold 값 | spec_02·03의 dedupe에 F-2001(0.75, suspected, capped)도 있다. 13.1절 예시는 B-10234만 적었지만(요약) 7절 공식이면 0.70 이상이다. presence는 spec_08 '무처리' = stated_none(부록 A 규칙 5의 예), spec_06 '생지' = stated(어휘에 있는 처리 이름) |
+| 3 | 클래스 없음의 매핑 신호 | 팀 확정: class_code가 null이면 `class_signals = {direct_term: false, distinguishing_ok: false, competing: LLM 답을 후보 목록으로 거른 것, sibling_evidence: []}`, `class_confidence = 0`. spec_07 gold에 고정, Step 5 map_class가 따른다 |
+| 3 | spec_05 후보 | 협력사 품번으로 confirmed면 거기서 끝낸다(7절 유사도 1). 핵심 속성 점수로는 F-2001도 0.75지만 후보에 넣지 않는다 |
+| 3 | gold 비교 | 객체는 gold에 적은 키만, 목록은 길이·순서까지. issues_by_stage는 gold에 없는 단계에 이슈가 생겨도 실패. 비교 함수 자체는 gold 모양 State로 따로 테스트한다(xfail이 비교 버그를 가리지 않게) |
+| 3 | GoldLLM | `with_structured_output`의 스키마로 응답 묶음(class_mapping·extract)을 고른다. 준비보다 많이 부르면 실패, 남은 응답은 실패 아님(spec_06의 set_class 이후 응답) |
+| 3 | 가짜 API 데이터 | 협력사·시드 품목·클래스 트리는 `scripts/export_web_fixtures.py`가 계약 모델로 검증해 내보내고 `build-fixtures.ts`가 gold·계약 예시와 묶는다(web에 YAML 파서가 없고 라벨·표시값은 스냅샷이 필요). 예시 선택은 gold의 첫 검토 모양으로 |
+| 3 | 줄바꿈 | `data/specs`의 md·txt, `data/gold`, `fixtures.ts`는 `.gitattributes`로 LF 고정(파일 크기·sha256·블록 텍스트가 기대값의 일부) |
 
 ### 단계 사이에 바뀐 동작
 
@@ -343,6 +352,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 대상 | 내용 | 맡을 Step |
 | --- | --- | --- |
 | 메시지 | 계약 예시(`contract_examples.py`)와 가짜 API의 feedback 메시지가 이전 문체("연결할 품번 B-99999이 없다") | 계약 예시를 고칠 때 또는 Step 10(가짜 API 삭제) |
+| 업로드 화면 | `UploadPage`의 예시 파일 크기·협력사가 화면 코드에 손으로 적혀 있다(생성된 `SAMPLE_FILES`와 다름). 코드에 `TODO(Step 10)`: 크기를 지우거나 실제 값으로 | 10 |
 | 재시도 정책 | 노드 재시도 정책. 재시도 대상 예외 목록이 `settings.retry`에 아직 없다 | 5·8 |
 | 기록 | `review_task.langsmith_thread` 링크, CLI `--supplier`의 협력사 코드 검사 | 8·10 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
