@@ -113,7 +113,12 @@ def operators(plan: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def test_blocked_query_uses_the_blocking_key_index(seeded: Neo4jClient) -> None:
+    indexes = seeded.read(lambda tx: [dict(r) for r in tx.run(
+        "SHOW INDEXES YIELD name, type, state, labelsOrTypes, properties WHERE name = 'part_blocking_key' "
+        "RETURN type, state, labelsOrTypes, properties")])
+    assert indexes == [{"type": "RANGE", "state": "ONLINE", "labelsOrTypes": ["Part"], "properties": ["blocking_key"]}]
+
     plan = seeded.read(lambda tx: tx.run("EXPLAIN " + q.FIND_CANDIDATES_BLOCKED, class_codes=["HexBolt"],
                                          blocking_key="Bolt|threadSize=M8").consume().plan)
-    seeks = [details for op, details in operators(plan) if op.startswith("NodeIndexSeek")]
-    assert seeks and "p:Part(blocking_key)" in seeks[0]
+    ops = operators(plan)
+    assert any(op.startswith("NodeIndexSeek") and "p:Part(blocking_key)" in details for op, details in ops), ops

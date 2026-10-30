@@ -12,6 +12,7 @@ from registry.config import Neo4jConn
 T = TypeVar("T")
 
 _WEAK_PASSWORDS = frozenset({"", "neo4j"})
+AWAIT_INDEXES = "CALL db.awaitIndexes()"
 
 
 class Neo4jConfigError(RuntimeError):
@@ -38,10 +39,14 @@ class Neo4jClient:
             return session.execute_write(fn, **kwargs)
 
     def schema(self, statements: Iterable[str]) -> None:
-        """스키마 문장(고유 제약·인덱스)을 하나씩 자동 커밋으로 실행한다. 데이터 쓰기와 한 트랜잭션에 섞을 수 없다."""
+        """스키마 문장(고유 제약·인덱스)을 하나씩 자동 커밋으로 실행한다. 데이터 쓰기와 한 트랜잭션에 섞을 수 없다.
+
+        끝나면 인덱스가 모두 ONLINE이 될 때까지 기다린다(만드는 중인 인덱스는 쿼리 계획에 쓰이지 않는다). 대기 시간은 서버 기본값이다.
+        """
         with self._driver.session() as session:
             for statement in statements:
                 session.run(statement).consume()  # type: ignore[arg-type]  # 고정 문자열(ddl.py)
+            session.run(AWAIT_INDEXES).consume()
 
     def ping(self) -> None:
         """RETURN 1로 연결을 확인한다. 비밀번호가 비어 있거나 기본값이면 접속하지 않고 실패한다."""

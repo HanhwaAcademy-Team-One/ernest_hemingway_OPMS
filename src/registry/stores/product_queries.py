@@ -57,9 +57,12 @@ MATCH (:SupplierPart {key: $key})-[:REFERS_TO]->(p:Part)
 RETURN p.part_no AS part_no
 """
 
-# blocking_key 인덱스로 찾고, 고정 버전의 클래스 목록으로 거른다(현재 그래프의 SUBCLASS_OF를 따라가지 않는다)
+# blocking_key 인덱스로 찾고, 고정 버전의 클래스 목록으로 거른다(현재 그래프의 SUBCLASS_OF를 따라가지 않는다).
+# USING INDEX: 통계가 작거나 낡으면 계획기가 :Class(code) 고유 제약에서 출발해 INSTANCE_OF를 거꾸로 따라간다(10/30 진단).
+# 클래스 하나에 품목이 몰리면 그 계획은 클래스의 품목 전체를 훑으므로, 블로킹 키 인덱스에서 출발하도록 고정한다
 FIND_CANDIDATES_BLOCKED = """
 MATCH (p:Part {blocking_key: $blocking_key})-[:INSTANCE_OF]->(pc:Class)
+USING INDEX p:Part(blocking_key)
 WHERE pc.code IN $class_codes
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 ORDER BY part_no

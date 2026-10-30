@@ -328,6 +328,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 5 | 추출 프롬프트의 허용값 힌트에 개념별 원문 표기를 붙이고 extract.md를 0.3.1로 올렸다(본문은 그대로, 렌더링만 바뀜) | 위와 같은 이유 | PRD v0.3.7에 반영(부록 A.2) |
 | 5 | 블록 JSON에서 `<`·`>`·`&`도 유니코드 이스케이프한다 | 부록 A 머리말의 `json.dumps(..., ensure_ascii=False)`만으로는 문서 안의 `</document>`가 그대로 남아 구획이 둘이 된다(인젝션 테스트) | PRD v0.3.7에 반영(부록 A 머리말) |
 | 5 | `registry ping`은 그래프를 돌리지 않는다. 기본은 Neo4j·규칙 버전·파싱만, `--llm`일 때 모델 1회 | 그래프를 돌리면 ping마다 LLM 2회 비용이 든다 | PRD v0.3.7에 반영(Step 0 10번) |
+| 7 | `FIND_CANDIDATES_BLOCKED`에 `USING INDEX p:Part(blocking_key)`를 넣었다(10/30, Step 8 뒤). `FIND_CANDIDATES_FAMILY`는 그대로 | 계획기가 통계에 따라 `:Class(code)` 고유 제약에서 출발해 INSTANCE_OF를 거꾸로 따라가는 계획을 골랐다(진단 결과는 '정한 세부' 7행 '인덱스 계획'). 블로킹 키 인덱스를 쓴다는 PRD 10.6절의 의도를 계획기 통계와 무관하게 지킨다 | PRD 10.6절 쿼리 문구(v0.3.8) |
 | 8 | 재시도할 일시 오류 목록을 `settings.retry`가 아니라 코드(`registry/retry.py`)에 둔다. 횟수·간격만 settings | 일시 오류의 종류(Neo4j TransientError·ServiceUnavailable·SessionExpired, SQLAlchemy OperationalError, OpenAI 연결·시간 초과·속도 제한·서버 오류)는 라이브러리가 정한다. settings에 예외 이름을 문자열로 두면 오타를 잡지 못한다 | PRD 11절 문구, 또는 settings로 옮길지 |
 | 8 | `:PartReservation`은 review_id마다 노드 하나이고, 폐기한 번호는 `voided` 목록에 남긴다 | PRD 10.3절의 `PartReservation.review_id` 고유 제약 때문에 같은 검토 건의 두 번째 예약을 새 노드로 만들 수 없다 | 그래프 모델 변경(남은 일 'PartReservation 그래프 모델'). PRD 10.3·10.6절 |
 | 8 | reconcile은 운영 DB에 검토 건이 아예 없는 품목을 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다 | 운영 DB를 새로 만든 뒤(C1 시나리오) 이전 품목이 모두 어긋남으로 나오면 14절 '어긋난 건이 없음'과 맞지 않는다. 등록 기록 누락은 검토 건이 있는데 registered가 아닌 경우다 | PRD 11절 문구 |
@@ -397,6 +398,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 7 | 비교 제외 | 문서 값도 후보도 없거나, 기존 품번에 그 속성 값이 없으면 matched=None(분모에서 뺀다). 비교한 속성이 하나도 없으면 후보에서 뺀다. 같은 점수는 품번 순 |
 | 7 | 협력사 품번 후보 | 협력사 품번으로 찾은 품번도 핵심 속성으로 matched·conflicts·part_values를 채운다(점수는 1.0 고정). 협력사 품번으로 못 찾으면 핵심 속성 조회로 넘어간다 |
 | 7 | Neo4j 조회 값 | `Neo4jProductRepo`는 `properties(p)`에서 메타 필드(`RESERVED_KEYS`)를 빼고 속성값만 돌려준다. InMemory와 같은 결과인지 통합 테스트로 확인 |
+| 7 | 인덱스 계획 | 진단(10/30, `test_dedupe_neo4j.py` 파일 단위 5회, 임시 기록 코드): 2회 실패, 3회 통과. 5회 모두 EXPLAIN 직전 `part_blocking_key`는 RANGE·ONLINE·populationPercent 100, `:Part` 3·`:Class` 5. 실패 계획은 `NodeUniqueIndexSeek pc:Class(code) WHERE code = $class_codes[0]` → `Expand(All) (pc)<-[:INSTANCE_OF]-(p)` → `Filter p.blocking_key = $blocking_key`(추정 행 0.2·0.06·0.003), 통과 계획은 `NodeIndexSeek p:Part(blocking_key)` → `Expand(All) (p)-[:INSTANCE_OF]->(pc)` → `Filter pc.code`(추정 행 0.0). 가설 A(클래스 고유 제약에서 출발) 맞음, 가설 B(인덱스가 ONLINE 아님) 관찰 범위에서 아님. 추정 행 수가 회차마다 다른 것으로 보아 앞 테스트들이 같은 컨테이너에서 노드를 지우고 쓴 뒤의 통계에 따라 계획이 갈린다(추정). 수정: 쿼리 힌트(PRD와 다르게 한 것 7행), `Neo4jClient.schema()`가 DDL 뒤 `CALL db.awaitIndexes()`(기본 대기)를 부른다(B는 관찰되지 않았지만 sync 직후 조회가 만드는 중인 인덱스를 만나지 않게). 테스트는 인덱스가 RANGE·ONLINE인지 확인하고, 계획 어딘가에 블로킹 키 NodeIndexSeek가 있는지 본다(실패 메시지에 연산자 전체). 검증: 파일 단위 10회, `-m neo4j` 3회(58건씩), 전체 1회(577건) 모두 통과 |
 | 8 | 이력 이벤트 | stage_review는 라운드마다 code 이벤트(stage normalize)와 그 시점의 시도별 llm 이벤트(stage extract, t=시도의 retry_count)를 남긴다. 키에 현재 라운드가 들어가므로 수정 라운드마다 같은 llm 값이 그 라운드 이름으로 다시 남는다(라운드별 스냅샷). human 이벤트는 stage review, 등록은 stage register(라운드는 승인한 라운드) |
 | 8 | 재개 기록 | review는 재개마다 `review_action`을 남긴다(계약에 안 맞아 반영하지 않은 결정도). human 이벤트는 반영된 edit만. 반려·보류 상태도 여기서 쓴다. 키가 결정적이라 재개 후 실패 → retry에서 한 번만 남는다 |
 | 8 | 운영 DB 테이블 | evidence·evidence_event·review_action은 review_task에 외래 키를 두지 않는다. 운영 DB에 검토 건이 없는 실행(Studio 직접 입력)도 근거·이력은 남긴다. stage_review는 검토 건이 있을 때만 review_task를 갱신한다 |
@@ -442,7 +444,8 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | PartReservation 그래프 모델 | Step 8에서 `:PartReservation`에 `voided`(폐기한 번호 목록) 속성을 더하고 review_id마다 노드 하나로 뒀다(PRD 10.3절 고유 제약 `PartReservation.review_id` 때문). PRD 10.3절 모델에 없는 속성이라 그래프 모델 변경이다. CLAUDE.md상 멈추고 물어볼 사항인데 묻지 않고 구현했다 | 결정 보류(10/30 T10 반영 때 건드리지 않음). 팀 확인(유지할지, PRD 10.3·10.6절 수정) |
 | PRD 수정 | 13.1절(gold 묶음), 부록 A.2(extract 0.3.1·허용값 힌트)·A.4(어휘표 해소)·머리말(이스케이프), Step 0 10번(ping). PRD v0.3.7에 반영됨 | 끝 |
 | PRD 11절 호출 상한 | D17에 맞춰 '응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다'로 고친다. 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
-| 인덱스 계획 테스트 | `test_dedupe_neo4j.py::test_blocked_query_uses_the_blocking_key_index`가 파일 전체로 돌 때 가끔 실패한다(10/30, 파일 단위 실행 4회 중 3회 실패. 단독 실행은 3회 모두 통과). 실패 때 EXPLAIN 계획에 `NodeIndexSeek`가 없다. 앞 테스트들이 같은 컨테이너에서 노드를 지우고 다시 쓰면서 인덱스 상태·통계·계획 캐시가 달라지는 것으로 추정한다(확인 전). 테스트 기대값은 맞다 | 팀 확인 |
+| PRD 10.6절 블로킹 조회 | `FIND_CANDIDATES_BLOCKED` 예시에 `USING INDEX p:Part(blocking_key)`를 넣는다(PRD와 다르게 한 것 7행). 이번에는 PRD를 고치지 않았다 | PRD v0.3.8 |
+| 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 
 ### 작업 방식
