@@ -9,21 +9,22 @@
 
 ```bash
 pnpm install
-pnpm dev            # http://localhost:5173, 브라우저 안 가짜 API
+pnpm dev            # http://localhost:5173. /api는 FastAPI(기본 127.0.0.1:8000)로 넘긴다
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
 | 스크립트 | 하는 일 |
 | --- | --- |
 | `gen:types` | `../contracts/registry_api.schema.json` → `src/contract.gen.ts`(생성물, 직접 고치지 않음). 계약이 바뀌면 `uv run registry contracts export` 다음에 돌린다 |
-| `test` | 계약 예시·가짜 API 응답의 스키마 검사, 검토 화면 동작, 운영 번들에 가짜 API가 없는지 |
-| `build:preview` | 가짜 API를 넣은 단일 HTML `preview/react-mockup.html` |
+| `test` | 계약 예시의 스키마 검사, 검토 화면 동작(계약 예시를 응답으로 주는 fetch 대역 `src/test/fetchStub.ts`), 운영 번들에 가짜 API·예시 데이터가 없는지 |
 
-## 가짜 API와 실제 API
+## 백엔드(데모 백엔드와 실제 API)
 
-- 가짜 API(`src/api/mockServer.ts`)는 개발 서버·테스트에서만 켜진다. 운영 빌드에서는 `__MOCK_ENABLED__=false`라 동적 import까지 빠진다.
-- 예시 데이터는 계약 예시(`../contracts/examples`)를 그대로 읽는다. 파일 이름에 `spec_05`·`spec_06`·`spec_07`이 들어가면 전용 예시, 그 밖에는 spec_03 예시. `link-fail`이 들어가면 연결 승인이 한 번 되돌아오고, `fail`이 들어가면 추출 단계에서 한 번 실패한다.
-- 실제 FastAPI에 붙이려면 `VITE_USE_MOCK=false pnpm dev`. 개발 서버가 `/api`를 `127.0.0.1:8000`으로 넘긴다. Step 10에서 가짜 API를 지우고 데모 백엔드(`REGISTRY_BACKEND=gold`)로 옮긴다.
+가짜 API(mockServer)는 Step 10에서 지웠다. 화면은 FastAPI만 부른다. 개발 서버가 `/api`를 `127.0.0.1:8000`으로 넘긴다(다른 포트면 `REGISTRY_API_URL=http://127.0.0.1:<포트> pnpm dev`).
+
+- 데모 백엔드(Neo4j·LLM 없이 실제 규칙): `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`. `data/specs`의 사양서를 그대로 올리면 그 파일의 SHA-256으로 gold LLM 출력(`data/gold/*.llm.json`)을 고른다. 다른 파일은 failed가 된다. 운영 DB·업로드는 임시 폴더라 서버를 끄면 사라진다.
+- 실제 API(운영 Neo4j·LLM·운영 DB): `uv run uvicorn registry.api.app:app --host 127.0.0.1`. 먼저 `docker compose up -d neo4j`, `registry ontology sync`, `registry seed load`.
+- `preview/react-mockup.html`은 가짜 API로 만든 마지막 미리보기다. 만드는 스크립트(`build:preview`)는 가짜 API와 함께 지웠다.
 
 ## 화면
 

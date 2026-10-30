@@ -2,7 +2,7 @@
 // 사이드바 접기(Ctrl/⌘+B), 모바일 드로어, 등록 부품 하위 분류(A-15 클래스 트리), 메뉴 배지(A-11)를 담당한다.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { isMock, listClasses, listDocuments } from '../api/client';
+import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
 import { Icon, ToastProvider, usePolling } from './ui';
@@ -115,14 +115,6 @@ export default function Layout() {
   useEffect(() => { void refresh(); }, [refresh, location.pathname]);
   usePolling(() => { void refresh(); }, 3000);
 
-  const resetMock = async () => {
-    if (!__MOCK_ENABLED__ || !isMock) return;
-    const { reset } = await import('../api/mockServer');
-    reset();
-    navigate('/upload');
-    void refresh();
-  };
-
   const currentClass = params.get('class') || 'ALL';
   const totalParts = classes.reduce((s, c) => s + c.part_count, 0);
   const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...leafClasses(classes).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
@@ -224,8 +216,8 @@ export default function Layout() {
           <div className="sb-meta p-space-sm rounded bg-slate-sunk flex flex-col gap-space-xs">
             <div className="flex items-center justify-between gap-1">
               <span className="font-label-sm text-label-sm text-on-surface-variant truncate">API 연결</span>
-              <span className={`flex items-center gap-1 font-label-sm text-label-sm shrink-0 ${isMock ? 'text-status-review' : 'text-status-ok'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${isMock ? 'bg-status-review' : 'bg-status-ok'}`} />{isMock ? '가짜 API' : 'FastAPI'}
+              <span className="flex items-center gap-1 font-label-sm text-label-sm shrink-0 text-status-ok">
+                <span className="w-1.5 h-1.5 rounded-full bg-status-ok" />FastAPI
               </span>
             </div>
           </div>
@@ -263,12 +255,6 @@ export default function Layout() {
           </div>
         </form>
         <div className="flex items-center gap-space-sm shrink-0">
-          {isMock && (
-            <button type="button" onClick={() => void resetMock()} title="예시 데이터 초기화"
-              className="flex items-center gap-space-xs h-8 px-space-sm lg:px-space-md rounded bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container text-body-sm font-body-sm shadow-[0_1px_8px_rgba(0,0,0,0.04)] transition-colors">
-              <Icon name="restart_alt" size={16} /><span className="hidden lg:inline">데이터 초기화</span>
-            </button>
-          )}
         </div>
       </header>
 

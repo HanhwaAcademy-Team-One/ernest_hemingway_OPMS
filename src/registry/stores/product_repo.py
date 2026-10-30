@@ -22,6 +22,10 @@ from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.seed import supplier_part_key
 
 PART_NO_FORMAT = "P-{:06d}"  # 신규 품번 형식(가정 3절 '품번 형식·순번')
+# 예약할 때 순번부터 한 번에 살피는 후보 번호 수. 정상 운영에서는 순번 자리가 비어 있어 첫 후보로 끝난다.
+# 순번이 이보다 많이 되돌려졌으면(창 안이 모두 예약됨) 조용히 계속 훑지 않고 멈춘다. :Sequence가 크게 손상된 것이라 사람이 확인해야 하고,
+# 훑는 동안 순번 잠금을 쥐고 있어 다른 예약·등록이 모두 기다린다. 후보 목록은 쿼리 파라미터 하나로 넘긴다(8자 × 1000개)
+RESERVE_SCAN_WINDOW = 1000
 Outcome = Literal["committed", "dry_run", "rolled_back", "stale"]
 
 
@@ -88,6 +92,36 @@ class ProductRepo(Protocol):
     def parts_created_by_review(self) -> list[dict[str, str]]:
         """[{part_no, review_id}]. 검토 건이 신규 등록한 품목(reconcile)."""
 
+    # ---- 웹 조회(Step 10). 모두 읽기 전용
+    def list_parts(self, class_codes: list[str] | None, q: str | None, page: int,
+                   size: int) -> tuple[list[dict[str, Any]], int]:
+        """([{part_no, class_code, values, created_at}], 전체 수). class_codes가 None이면 전체.
+        q는 품번이나 속성값에 부분 일치(대소문자 무시). 최근 등록부터."""
+
+    def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
+        """{part_no, class_code, values, created_at, created_by_review,
+        supplier_parts: [{supplier, supplier_name, supplier_part_no, source}], doc_ids}."""
+
+    def list_suppliers(self) -> list[dict[str, str]]:
+        """[{code, name}] 코드순."""
+
+    def count_by_class(self) -> dict[str, int]:
+        """클래스 코드 → 그 클래스에 직접 속한 품목 수(하위 클래스 합은 호출하는 쪽이 낸다)."""
+
+
+class ReservationWindowFull(RuntimeError):
+    """순번부터 RESERVE_SCAN_WINDOW개 번호가 모두 예약돼 있다(:Sequence 손상). 예약하지 않고 트랜잭션을 끝낸다."""
+
+    def __init__(self, start: int) -> None:
+        super().__init__(f"품번 순번 {start}부터 {RESERVE_SCAN_WINDOW}개 번호가 모두 예약돼 있다. :Sequence(name='part')의 next가 "
+                         "되돌려졌는지 확인한다")
+        self.start = start
+
+
+def reserve_candidates(start: int) -> list[str]:
+    """순번부터 차례로 RESERVE_SCAN_WINDOW개 후보 번호."""
+    return [PART_NO_FORMAT.format(n) for n in range(start, start + RESERVE_SCAN_WINDOW)]
+
 
 def check_void_reason(reason: str) -> None:
     """예약 폐기 이유는 등록된 이슈 코드만(D20)."""
@@ -135,14 +169,16 @@ class Neo4jProductRepo:
         def work(tx: Any) -> str:
             # 잠금을 확인보다 먼저 잡는다. 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게,
             # 두 번째 트랜잭션은 여기서 첫 번째의 커밋을 기다린 뒤 active를 확인한다(product_queries의 예약 순서 주석)
-            tx.run(q.LOCK_PART_SEQUENCE).consume()
+            start = int(tx.run(q.LOCK_PART_SEQUENCE).single()["next"])
             active = tx.run(q.GET_ACTIVE_RESERVATION, review_id=review_id).single()
             if active is not None:
                 return str(active["part_no"])
-            while True:  # 이미 예약된 번호는 건너뛴다(순번이 되돌려져도 폐기·사용 번호를 다시 내지 않는다). 예약 노드 수만큼에서 끝난다
-                part_no = PART_NO_FORMAT.format(tx.run(q.NEXT_PART_SEQUENCE).single()["value"])
-                if not tx.run(q.RESERVATION_TAKEN, part_no=part_no).single()["taken"]:
-                    break
+            # 이미 예약된 번호는 건너뛴다(순번이 되돌려져도 폐기·사용 번호를 다시 내지 않는다). 후보 창을 쿼리 하나로 살핀다
+            free = tx.run(q.FIRST_FREE_PART_NO, part_nos=reserve_candidates(start)).single()
+            if free is None:
+                raise ReservationWindowFull(start)
+            part_no = str(free["part_no"])
+            tx.run(q.SET_PART_SEQUENCE, next=start + int(free["offset"]) + 1).consume()
             tx.run(q.CREATE_RESERVATION, review_id=review_id, part_no=part_no).consume()
             return part_no
         return self.client.write(work)
@@ -154,6 +190,32 @@ class Neo4jProductRepo:
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
         return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW)])
+
+    def list_parts(self, class_codes: list[str] | None, q_text: str | None, page: int,
+                   size: int) -> tuple[list[dict[str, Any]], int]:
+        params = {"class_codes": class_codes, "q": q_text.lower() if q_text else None, "meta": sorted(RESERVED_KEYS)}
+
+        def read(tx: Any) -> tuple[list[dict[str, Any]], int]:
+            rows = [{**_view(r), "created_at": r["created_at"]}
+                    for r in tx.run(q.LIST_PARTS, **params, skip=(page - 1) * size, limit=size)]
+            return rows, int(tx.run(q.COUNT_PARTS, **params).single()["total"])
+        return self.client.read(read)
+
+    def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
+        def read(tx: Any) -> dict[str, Any] | None:
+            r = tx.run(q.GET_PART_DETAIL, part_no=part_no).single()
+            if r is None:
+                return None
+            return {**_view(r), "created_at": r["created_at"], "created_by_review": r["created_by_review"],
+                    "supplier_parts": sorted(r["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
+                    "doc_ids": list(r["doc_ids"])}
+        return self.client.read(read)
+
+    def list_suppliers(self) -> list[dict[str, str]]:
+        return self.client.read(lambda tx: [r.data() for r in tx.run(q.LIST_SUPPLIERS)])
+
+    def count_by_class(self) -> dict[str, int]:
+        return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         try:

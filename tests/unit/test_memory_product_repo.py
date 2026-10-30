@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from registry.stores.memory_product_repo import InMemoryProductRepo
+from registry.stores.memory_product_repo import InMemoryProductRepo, _Reservation
+from registry.stores.product_repo import PART_NO_FORMAT, RESERVE_SCAN_WINDOW, ReservationWindowFull
 from registry.stores.seed import SeedError, plan_seed
 from tests.ontology_util import BASE, edit_yaml
 
@@ -79,6 +80,25 @@ def test_sequence_reset_skips_reserved_numbers(repo: InMemoryProductRepo) -> Non
     repo.next_sequence = 1
     assert (a, b) == ("P-000001", "P-000002")
     assert repo.reserve_part_no("01C") == "P-000003"
+
+
+def test_large_sequence_reset_finds_next_free_number(repo: InMemoryProductRepo) -> None:
+    """예약 200개, 순번 1: 첫 빈 번호 P-000201을 내고 순번은 그 다음(202)이 된다."""
+    for n in range(1, 201):
+        repo.reservations[f"01OLD{n}"] = [_Reservation(PART_NO_FORMAT.format(n), "void")]
+    repo.next_sequence = 1
+    assert repo.reserve_part_no("01NEW") == "P-000201"
+    assert repo.next_sequence == 202
+
+
+def test_reserve_stops_when_scan_window_is_full(repo: InMemoryProductRepo) -> None:
+    """순번부터 창 전체가 예약돼 있으면 예약하지 않고 멈춘다(순번·예약 그대로)."""
+    for n in range(1, RESERVE_SCAN_WINDOW + 1):
+        repo.reservations[f"01OLD{n}"] = [_Reservation(PART_NO_FORMAT.format(n), "void")]
+    repo.next_sequence = 1
+    with pytest.raises(ReservationWindowFull, match="Sequence"):
+        repo.reserve_part_no("01NEW")
+    assert repo.next_sequence == 1 and not repo.reservations.get("01NEW")
 
 
 def test_void_reason_must_be_a_registered_issue_code(repo: InMemoryProductRepo) -> None:

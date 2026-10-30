@@ -49,9 +49,9 @@ def test_unknown_settings_key_is_rejected(tmp_path: Path) -> None:
 @pytest.mark.parametrize("value", ["0", "-5"])
 def test_non_positive_request_timeout_is_rejected(tmp_path: Path, value: str) -> None:
     text = SETTINGS_PATH.read_text(encoding="utf-8")
-    assert text.count("request_timeout: 120") == 1
+    assert text.count("request_timeout: 60") == 1
     bad = tmp_path / "settings.yaml"
-    bad.write_text(text.replace("request_timeout: 120", f"request_timeout: {value}"), encoding="utf-8")
+    bad.write_text(text.replace("request_timeout: 60", f"request_timeout: {value}"), encoding="utf-8")
     with pytest.raises(ValidationError, match="request_timeout"):
         load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
 

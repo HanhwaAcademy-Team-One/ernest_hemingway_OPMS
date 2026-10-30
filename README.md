@@ -30,7 +30,6 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 실제 모델로 8건 반복 확인(API 비용, gold LLM 출력과 나란히) | `uv run python scripts/try_llm.py --rounds 3` |
 | 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교(API 비용) | `uv run python scripts/try_issues.py` |
 | 프롬프트 version·해시 고정(본문을 바꾸면 version을 올린 뒤) | `uv run registry prompts lock` |
-| 가짜 API 예시 데이터 생성(data/gold·seed → web/src/api/fixtures.ts, Step 9까지) | `pnpm --dir web build:fixtures` |
 | Studio(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run. 가상 환경 .venv-studio) | `UV_PROJECT_ENVIRONMENT=.venv-studio uv run langgraph dev` (PowerShell은 아래 Studio 절) |
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
@@ -39,7 +38,8 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 예약 노드 이전(D20, 기본 dry run. `--apply`면 스키마를 맞춘 뒤 이전, 다시 돌리면 변화 0) | `uv run registry migrate reservations [--apply]` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
-| 웹(가짜 API) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
+| 데모 백엔드(Neo4j·LLM 없이, data/specs의 사양서만) | `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1` |
+| 웹(데모 백엔드 또는 실제 API에 붙음) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
 
 ### Studio
 
@@ -83,6 +83,8 @@ uv run python eval/run_eval.py --split smoke          # 실험 1건(--repetition
 ```
 
 `run_eval`은 시작할 때 평가 DB의 온톨로지 해시와 시드 지문이 원본과 같은지 보고, 다르면 `registry eval prepare`부터 하라고 끝낸다. target은 `review_mode=auto`, `register_mode=dry_run`이고 호출마다 새 임시 운영 DB를 쓴다. 실험 전후 운영·평가 Neo4j의 `:Part` 수가 다르면 실패로 끝난다. 실행 전에 LLM 호출 최대 수(예제 수 × 반복 × 3)를 출력한다.
+
+실험을 비교할 때 spec_06의 class_match 0점은 의도된 결과다. 원문에 머리 형상이 없어 모델이 클래스를 null로 답하고 사람이 set_class로 정한다(`docs/DECISIONS.md` D21). 이 감점을 없애려고 프롬프트를 고치지 않는다.
 
 **비교 절차**
 

@@ -39,9 +39,10 @@
 | D15 | gold 체크포인트를 어느 묶음에 두나(10/30, Step 5 중) | 결과를 실제로 만드는 Step의 묶음에 둔다. 재추출 루프는 normalize(Step 6), 저신뢰 경로(spec_06·07)는 normalize·dedupe 묶음이 없고 path·allowed_actions·최종 정답을 llm 묶음에서 본다. 테스트는 정답지에 있는 (사양서, 묶음)만 돌고 예외 목록은 두지 않는다 | 13.1절(문구 수정 필요), data/gold, tests/gold. 커밋 59a3981 |
 | D16 | spec_06 '생지'의 presence(10/30, Step 5 중) | stated_none. 근거는 부록 A 규칙 5('무처리'가 예)이고 '생지'는 is_none 개념 Plain의 표기다. gold 수정은 이번에 한해 승인 | spec_06.llm.json 한 줄. 커밋 eda76d5 |
 | D17 | 일시 오류 재시도를 실행당 LLM 호출 상한에 셀까(구 T10)(10/30, Step 9 전) | 세지 않는다. 상한(`llm.max_calls_per_invocation`, 3)은 응답을 받은 호출만 센다. 재시도 정책(11절)의 일시 오류(타임아웃·연결·429·5xx)로 실패한 시도는 세지 않고, 그 횟수는 재시도 정책(`settings.retry.max_attempts`, 노드당 3회)이 묶는다. 스키마 불일치·400류 요청 오류·거부 응답은 모델이 답한 호출이라 세고 재시도하지 않는다. 근거: 상한 3은 논리 예산(매핑 1 + 추출 2)과 같아 여유가 0이다. 재시도를 세면 재추출 사양서(spec_01)가 네트워크 상태에 따라 failed가 되어 3회 반복 평가가 흔들리고, 11절 재시도 정책이 무의미해진다. 상한의 목적(반복 처리 요청의 크레딧 소모 차단)은 재시도 정책의 노드당 최대 3회로 이미 묶인다. SDK 내부 재시도는 끄고(`get_chat_model`의 `max_retries=0`) 노드 재시도 정책 하나로만 묶는다. openai SDK는 기본 2회를 재시도해(408·409·429·5xx·연결·타임아웃) 노드 재시도와 겹치면 호출 하나가 최대 9번 나가고, SDK 안의 재시도는 상한·LangSmith 기록 밖이다 | `llm/client.py`(`CallBudget.check`·`charge`, `invoke_structured`), `tests/unit/test_llm_retry_budget.py`. PRD 11절 '호출 상한' 문장은 다음 개정(v0.3.8)에서 "응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다"로 고친다 |
-| D18 | LLM 요청 타임아웃(10/30, Step 9 전) | `settings.llm.request_timeout: 120`(초, 양수만). `get_chat_model`이 `timeout`으로 넘긴다. 임시값이다. Step 9 평가를 돌린 뒤 LangSmith LLM 호출 지연 p99를 보고 다시 정한다(기준: p99의 몇 배로 여유를 둘지 팀이 정한다). 최악 대기는 노드 재시도 3회 × 120초 = 6분. 근거: 기본값으로는 langchain-openai가 `timeout=None`을 넘겨 SDK가 무제한으로 기다리고, 타임아웃 오류가 나지 않아 노드 재시도(D17)도 돌지 않는다. 참고(10/30 조회): LangSmith `parts-registry-dev`의 LLM 실행 131건 (10/30 06:25~08:59 UTC), 성공 121건 중앙값 3.71초·최댓값 6.73초, 실패 10건은 모두 temperature 400 | `settings.yaml`, `config.py`(`LlmSettings.request_timeout`), `llm/client.py`. PRD 11절에 타임아웃 문장을 더한다(v0.3.8) |
+| D18 | LLM 요청 타임아웃(10/30, Step 9 전, Step 10 전 갱신) | `settings.llm.request_timeout: 60`(초, 양수만). `get_chat_model`이 `timeout`으로 넘긴다. 처음에는 임시값 120이었고, Step 9 실험 지연(성공 84건, 전체 p99 5.07초·최댓값 5.07초)을 본 뒤 60으로 정했다(10/30 승인). 재추출(`retry_count=1`)·실제 문서 지연 표본이 생기면 다시 정한다. 최악 대기는 노드 재시도 3회 × 60초 = 3분(이전 120초일 때 6분). 근거: 기본값으로는 langchain-openai가 `timeout=None`을 넘겨 SDK가 무제한으로 기다리고, 타임아웃 오류가 나지 않아 노드 재시도(D17)도 돌지 않는다. 참고(10/30 조회): LangSmith `parts-registry-dev`의 LLM 실행 131건 (10/30 06:25~08:59 UTC), 성공 121건 중앙값 3.71초·최댓값 6.73초, 실패 10건은 모두 temperature 400 | `settings.yaml`, `config.py`(`LlmSettings.request_timeout`), `llm/client.py`. PRD 11절에 타임아웃 문장을 더한다(v0.3.8) |
 | D19 | temperature를 보낼까(10/30, Step 9 전) | 보내지 않는다. `settings.llm.temperature: null`이면 `get_chat_model` params에서 뺀다. 다른 모델로 비교 실험할 때만 값을 넣는다. `SettingsChatModel`의 거부 설정 빼기는 다른 모델용 안전장치로 남긴다. 근거: GPT-6.1 Sol은 추론 모델이라 temperature를 받지 않는다. 지금까지는 프로세스마다 첫 호출이 400(`Unsupported value: 'temperature'`)으로 거부된 뒤 빼고 다시 불렀다. LangSmith `parts-registry-dev` 조회(10/30): 거부 10건이 모두 서로 다른 trace의 첫 LLM 실행이었고, 같은 trace에서 약 0.01초 뒤 성공 호출이 이어졌다(프로세스 식별은 LangSmith에 없어 '프로세스마다 첫 호출'은 거부 기억이 프로세스 단위라는 구현에서 나온 추정). Step 9 평가 주의: 반복 실행 간 차이는 temperature 0으로 막을 수 없다(추론 모델은 받지 않는다). 반복 간 차이는 `num_repetitions`로 측정하고, 판정은 Step 5의 '반복 통과' 기준(class_code·presence·ambiguous·인용 원문)처럼 흔들려도 되는 값과 안 되는 값을 나눠 한다 | `settings.yaml`, `config.py`(`LlmSettings.temperature: float | None`), `llm/client.py`. PRD 부록 A 머리말·Step 0 settings의 'temperature 0'을 v0.3.8에서 고친다 |
-| D20 | `:PartReservation` 그래프 모델(10/30, Step 8 수정) | B안: 번호마다 노드 하나 `(:PartReservation {part_no, review_id, status: 'active'|'void', created_at, voided_at, void_reason})`. review_id마다 active는 최대 하나, 폐기 번호는 재사용하지 않는다(순번이 되돌려져도 이미 예약된 번호는 건너뛴다). 고유 제약은 `PartReservation.review_id` 대신 `PartReservation.part_no`(`part_reservation_part_no`) + `review_id` 일반 인덱스(`part_reservation_review_id`). `void_reservation(review_id, part_no, reason)`의 reason은 issues.py에 등록된 이슈 코드(register는 `part_no_collision`). 잠금 순서: 한 쓰기 트랜잭션에서 ① `:Sequence`에 쓰기 잠금 ② 이 review_id의 active 조회 ③ 있으면 그 번호 ④ 없으면 예약되지 않은 번호가 나올 때까지 순번을 올려 active 노드 생성. 잠금을 확인보다 먼저 잡아 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보지 않게 한다. 이전: `registry migrate reservations`(기본 dry run, `--apply`면 `ddl.ALL`로 예전 제약을 지우고 새 제약·인덱스를 만든 뒤 voided의 번호마다 void 노드(`void_reason=null`, `migrated_at`)를 만들고 voided를 지운다. 다시 돌리면 변화 0). 운영 Neo4j(10/30 dry run): 바뀔 노드 0개. 이유: 폐기 시각·이유 보존, 메모리 저장소와 같은 모델, PRD 10.3절 status 설계와 일치 | `ontology/ddl.py`, `stores/product_queries.py`·`product_repo.py`·`memory_product_repo.py`·`reservation_migration.py`, `nodes/register.py`, `cli.py`. PRD 10.3·10.6절, Step 2a·Step 8 문구(v0.3.8) |
+| D20 | `:PartReservation` 그래프 모델(10/30, Step 8 수정) | B안: 번호마다 노드 하나 `(:PartReservation {part_no, review_id, status: 'active'|'void', created_at, voided_at, void_reason})`. review_id마다 active는 최대 하나, 폐기 번호는 재사용하지 않는다(순번이 되돌려져도 이미 예약된 번호는 건너뛴다). 고유 제약은 `PartReservation.review_id` 대신 `PartReservation.part_no`(`part_reservation_part_no`) + `review_id` 일반 인덱스(`part_reservation_review_id`). `void_reservation(review_id, part_no, reason)`의 reason은 issues.py에 등록된 이슈 코드(register는 `part_no_collision`). 잠금 순서: 한 쓰기 트랜잭션에서 ① `:Sequence`에 쓰기 잠금 ② 이 review_id의 active 조회 ③ 있으면 그 번호 ④ 없으면 순번부터 후보 `RESERVE_SCAN_WINDOW`(1000)개를 쿼리 하나(`FIRST_FREE_PART_NO`)로 살펴 예약되지 않은(active·void 없는) 첫 번호로 active 노드를 만들고 순번을 그 다음으로 맞춘다. 창 안이 모두 예약돼 있으면 `ReservationWindowFull`로 예약 없이 멈춘다(10/30 추가, 아래 'PRD와 다르게 한 것'). 잠금을 확인보다 먼저 잡아 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보지 않게 한다. 이전: `registry migrate reservations`(기본 dry run, `--apply`면 `ddl.ALL`로 예전 제약을 지우고 새 제약·인덱스를 만든 뒤 voided의 번호마다 void 노드(`void_reason=null`, `migrated_at`)를 만들고 voided를 지운다. 다시 돌리면 변화 0). 운영 Neo4j(10/30 dry run): 바뀔 노드 0개. 이유: 폐기 시각·이유 보존, 메모리 저장소와 같은 모델, PRD 10.3절 status 설계와 일치 | `ontology/ddl.py`, `stores/product_queries.py`·`product_repo.py`·`memory_product_repo.py`·`reservation_migration.py`, `nodes/register.py`, `cli.py`. PRD 10.3·10.6절, Step 2a·Step 8 문구(v0.3.8) |
+| D21 | spec_06 클래스 null을 허용 답으로 둘까(10/30, Step 10 전) | 두지 않는다(보류). 원문에 머리 형상이 없는 사양서(spec_06)에서 모델이 클래스를 null로 답하는 것을 허용 답으로 만들지 않는다. 사람이 set_class로 확인하는 흐름이 맞고, class_match 감점(Step 9 기준 0.875)은 알려진 결과로 둔다. 점수를 올리려고 프롬프트를 추측하는 방향으로 고치지 않는다(원칙 4). 코드·gold·평가자는 바꾸지 않았다 | 기록만(`README.md` 평가 절에 실험 비교 때 주의 한 줄) |
 
 **비용·인증(D3·D4).** ChatGPT 구독과 OpenAI API는 원래 따로 과금되지만, 2026-10-28부터 ChatGPT Pro와 Business 구독자는 매달 API 크레딧을 받는다. Pro는 등급별로 월 $100·$200·$500, Business는 Standard 좌석당 $20·Premium 좌석당 $100(워크스페이스 합산 $500 상한)이다([OpenAI Developers 공지](https://x.com/OpenAIDevs/status/2115583721994944972), [도움말](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)).
 
@@ -313,7 +314,7 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | 부록 G 누락 | PRD를 고친다 | v0.3.6 작성 때 부록 추가 명령이 실행되지 않은 실수였다. 이 부록이다 |
 | A.4 note 덧붙임 | PRD를 레포에 맞춘다 | LLM이 준 note는 "(LLM: 원래 note)"로 뒤에 붙인다 |
 
-## 구현 기록 (Step 0~9)
+## 구현 기록 (Step 0~10)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
 '팀 확인'이 붙은 줄은 팀이 답할 때까지 현재 구현대로 간다.
@@ -334,7 +335,14 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 7 | `FIND_CANDIDATES_BLOCKED`에 `USING INDEX p:Part(blocking_key)`를 넣었다(10/30, Step 8 뒤). `FIND_CANDIDATES_FAMILY`는 그대로 | 계획기가 통계에 따라 `:Class(code)` 고유 제약에서 출발해 INSTANCE_OF를 거꾸로 따라가는 계획을 골랐다(진단 결과는 '정한 세부' 7행 '인덱스 계획'). 블로킹 키 인덱스를 쓴다는 PRD 10.6절의 의도를 계획기 통계와 무관하게 지킨다 | v0.3.8 반영(10.6절 쿼리) |
 | 8 | 재시도할 일시 오류 목록을 `settings.retry`가 아니라 코드(`registry/retry.py`)에 둔다. 횟수·간격만 settings | 일시 오류의 종류(Neo4j TransientError·ServiceUnavailable·SessionExpired, SQLAlchemy OperationalError, OpenAI 연결·시간 초과·속도 제한·서버 오류)는 라이브러리가 정한다. settings에 예외 이름을 문자열로 두면 오타를 잡지 못한다 | v0.3.8 반영(11절 재시도 정책, 코드에 둔다) |
 | 8 | ~~`:PartReservation`은 review_id마다 노드 하나이고, 폐기한 번호는 `voided` 목록에 남긴다~~ D20으로 대체 | D20(번호마다 노드 하나) | 끝 |
+| 8 | 예약의 '이미 예약된 번호 건너뛰기'(D20)는 반복이 아니라 쿼리 하나다. 순번부터 후보 1000개(`RESERVE_SCAN_WINDOW`)를 파라미터 목록으로 넘겨 예약 노드가 없는 첫 번호를 찾고, 창 안이 모두 예약돼 있으면 `ReservationWindowFull`로 예약 없이 멈춘다(10/30, Step 10 전). 메모리 저장소도 같다 | 전에는 번호마다 순번 올리기·예약 조회 2쿼리를 반복했고 상한이 없었다(예약 200개·순번 1이면 한 트랜잭션에서 405쿼리: 번호마다 2쿼리 × 201 + 잠금·active 조회·생성). 지금은 건너뛴 수와 무관하게 5쿼리다(`test_large_sequence_reset_is_one_transaction`). 창보다 크게 되돌아간 순번은 :Sequence 손상이라 조용히 훑지 않고 사람이 확인한다. 훑는 동안 순번 잠금이 다른 예약·등록을 막는다 | v0.3.9에 반영(10.6절 `reserve_part_no` ④) |
 | 8 | reconcile은 운영 DB에 검토 건이 아예 없는 품목을 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다 | 운영 DB를 새로 만든 뒤(C1 시나리오) 이전 품목이 모두 어긋남으로 나오면 14절 '어긋난 건이 없음'과 맞지 않는다. 등록 기록 누락은 검토 건이 있는데 registered가 아닌 경우다 | v0.3.8 반영(11절 저장소 간 정합) |
+| 10 | 운영 DB `source_doc.supplier_part_no` 컬럼과 `OpsRepo.add_source_doc(..., supplier_part_no=None)`. 이미 있는 SQLite 파일에는 고정 DDL(`_ADD_COLUMNS`)로 컬럼만 더한다 | 계약 `DocumentView.supplier_part_no`와 업로드 화면이 협력사 품번을 보내는데, 업로드(A-01)와 처리 시작(A-02) 사이에 둘 곳이 PRD 10.7절 표에 없다. 10/31 운영 DB(`data/ops.sqlite`)에 실제로 더해졌다 | v0.3.9(10.7절 source_doc 컬럼) |
+| 10 | 실행기는 `stream_mode=["updates", "tasks"]`로 돈다(PRD는 updates) | updates는 노드가 끝난 뒤에 와서 지금 도는 단계를 보일 수 없다. tasks의 시작 이벤트로 `current_stage`를 쓰고, updates의 `__interrupt__`로 멈춤을 안다 | v0.3.9(9.2절 단계, Step 10 2번) |
+| 10 | 저장(A-05)은 processing 상태에서도 받는다(화면 라운드가 현재 라운드와 같을 때) | Step 10 테스트 '반영을 넣은 뒤(실행 전) PATCH → 다음 라운드 저장분'을 지키려면 작업이 대기열에 있는 동안 저장을 받아야 한다. 가짜 API는 409였다 | v0.3.9(9.2절 A-05) |
+| 10 | 반려·클래스 지정의 저장분 버리기(`discard_draft_edits`)는 작업이 끝난 뒤 실행기가 부른다 | review_action은 review 노드가 재개 값을 받은 뒤에 쓴다. 요청 때는 남길 행이 없다. 요청과 실행 사이에 저장된 값도 함께 남는다 | v0.3.9(10.7절) |
+| 10 | 웹: `VITE_USE_MOCK` 변수를 없앴고, `VITE_API_BASE`는 기본 `/api/v1`(개발 서버 프록시)이다. 프록시 대상은 `REGISTRY_API_URL`(기본 `http://127.0.0.1:8000`). `productMock.ts`·`scripts/build-preview.ts`·`scripts/export_web_fixtures.py`도 지웠다 | PRD Step 10 6번의 `VITE_API_BASE=http://127.0.0.1:8000`은 `/api/v1` 접두사가 빠져 404가 난다. 가짜 API가 없으니 끌 변수도 없다. build-preview·productMock·export 스크립트는 가짜 API에만 쓰였다 | v0.3.9(Step 10 6번, 13절 디렉터리) |
+| 10 | 데모 백엔드 조립은 `context.build_backend`(ctx + 업로드 폴더 + 그래프 열기 + 닫기). `build_context`도 gold면 같은 조립의 ctx를 돌려준다 | 웹은 체크포인터(InMemorySaver)와 임시 폴더 정리까지 한 묶음으로 필요하다. 앱·라우트에는 분기가 없다 | v0.3.9(11절 Runtime context) |
 
 ### 정한 세부
 
@@ -417,6 +425,15 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 9 | 평가자 | `eval/evaluators.py`. 숫자는 값으로 비교(30 = 30.0, 허용 1e-6), 정답 props가 비어 있으면(저신뢰 경로) 출력도 비어야 1, issue_f1은 둘 다 비면 1, no_fabrication은 gold null 속성이 없으면 0 |
 | 9 | 실험 이름·metadata | `experiment_prefix = "<model>-cm<class_mapping>-ex<extract>-rt<extract_retry>"`. metadata는 PRD 항목 + temperature·reasoning_effort·request_timeout·repetitions·split·dataset |
 | 9 | retry_count metadata | `invoke_structured(..., retry_count=)`. extract가 이 시도의 번호(첫 추출 0, 재추출 1)를 넘긴다. 매핑에는 넣지 않는다 |
+| 10 | 웹 요청 규칙의 자리 | 라우트는 `api/requests.py`(업로드 검사, 처리 시작 상태, 재개 요청 멱등·라운드 검사, 저장분)와 `api/views.py`(기록 → 계약 모델)만 부른다. 라우트는 동기 함수(`def`)라 FastAPI 스레드 풀에서 돈다 |
+| 10 | 재개 요청 검사 순서 | 같은 action_id·같은 종류 → 200(끝난 뒤 다시 눌러도), 라운드가 다르면 409 STALE_ROUND(details: review_round, current_round), 같은 라운드 다른 종류 → 409 ACTION_EXISTS, in_review가 아니면 409 INVALID_STATE, 승인인데 저장분 → 409 PENDING_EDITS, 반영인데 저장분 없음 → 409 NO_PENDING_EDITS. 가짜 API와 같은 순서 |
+| 10 | 오류 코드 | 404 DOCUMENT_NOT_FOUND·DRAFT_NOT_FOUND·ACTION_NOT_FOUND·PART_NOT_FOUND, 413 FILE_TOO_LARGE, 415 UNSUPPORTED_FILE_TYPE(확장자, xlsx는 ZIP 매직 바이트), 422 UNKNOWN_SUPPLIER·UNKNOWN_PROPERTY(그 payload의 properties에 없는 키), 429 QUEUE_FULL. 리프가 아닌 클래스 지정은 API가 미리 막지 않고 그래프(invalid_decision)가 판단한다 |
+| 10 | 처리 단계 그리기 | uploaded·대기열에서 기다림(processing인데 current_stage 없음) → 업로드만 done. processing → current_stage 앞 done, 그 단계 running. in_review·needs_review → review running. rejected → review까지 done. registered → 전부 done. failed → 그 단계 failed |
+| 10 | ActionView.result | review_status는 작업 뒤 상태, review_round는 새 payload의 라운드(멈추지 않았으면 State 값), part_no는 registered일 때만, returned_issues는 새 payload의 feedback 이슈(issues.py 등록부). 재개 때 feedback은 비워지므로 남은 것은 이번 작업이 만든 것이다 |
+| 10 | 부품 조회 | 목록은 최근 등록부터(created_at 내림차순, 같으면 품번). `q`는 품번과 속성값에 부분 일치(대소문자 무시). 라벨("육각볼트")은 저장 값이 아니라서 검색되지 않는다. 연결 문서의 linked_at은 운영 DB review_task.updated_at(Neo4j 관계에 시각이 없다). 이 운영 DB에 없는 문서는 목록에서 빠진다 |
+| 10 | 업로드 | 서버 이름 `<업로드 폴더>/{doc_id}.{확장자}`(운영 data/uploads, 데모는 임시 폴더). 표시 이름은 경로를 뗀 파일 이름. 크기는 max_bytes+1까지만 읽어 판단한다. 같은 해시의 가장 먼저 올린 문서가 duplicate_of |
+| 10 | 실행기 | 자리를 먼저 잡고(`slot()`, 가득 차면 QueueFull) 운영 DB에 쓴 뒤 넣는다. 넣는 순간 processing. 작업 하나의 실패는 failed(+failed_reason)·action failed로 남기고 스레드는 계속 돈다. 닫으면 남은 작업을 마친 뒤 그래프(체크포인터)를 닫는다. 동기 모드는 run_pending()을 부른 스레드에서 돈다 |
+| 10 | GoldLibrary | 호출 config의 configurable.thread_id(= review_id) → 운영 DB의 업로드 파일 SHA-256 → 같은 해시의 data/specs 사양서 .llm.json. 검토 건마다 GoldLLM 하나라 set_class 뒤 추출도 순서대로 나온다 |
 
 ### 단계 사이에 바뀐 동작
 
@@ -438,8 +455,8 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 
 | 대상 | 내용 | 맡을 Step |
 | --- | --- | --- |
-| 메시지 | 계약 예시(`contract_examples.py`)와 가짜 API의 feedback 메시지가 이전 문체("연결할 품번 B-99999이 없다") | 계약 예시를 고칠 때 또는 Step 10(가짜 API 삭제) |
-| 업로드 화면 | `UploadPage`의 예시 파일 크기·협력사가 화면 코드에 손으로 적혀 있다(생성된 `SAMPLE_FILES`와 다름). 코드에 `TODO(Step 10)`: 크기를 지우거나 실제 값으로 | 10 |
+| 메시지 | 계약 예시(`contract_examples.py`)의 feedback 메시지가 이전 문체("연결할 품번 B-99999이 없다"). 가짜 API는 지웠고 계약 예시는 그대로다 | 계약 예시를 고칠 때 |
+| 업로드 화면 | 가짜 API 예시 파일 목록(SAMPLES)을 Step 10에서 지웠다 | 끝 |
 | 재시도 정책 | Step 8에서 넣었다. 예외 목록은 코드에 있다(PRD와 다르게 한 것) | 팀 확인 |
 | 기록 | CLI `--supplier`의 협력사 코드 검사(`langsmith_thread`는 Step 8에서 기록) | 10 |
 | 호출 상한과 재시도 | T10을 D17로 확정하고 반영했다(응답을 받은 호출만 센다) | 끝 |
@@ -459,12 +476,22 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | PRD 10.3절 예약 모델 | `:PartReservation` 속성(part_no, review_id, status, created_at, voided_at, void_reason)과 고유 제약 목록(`PartReservation.review_id` → `PartReservation.part_no`, review_id 인덱스)을 D20으로 | v0.3.8 반영(10.3절 표·고유 제약) |
 | PRD 10.6절 예약 순서 | `reserve_part_no`(잠금 → active 조회 → 예약되지 않은 번호까지 순번 올림 → 생성)와 `void_reservation(review_id, part_no, reason)`을 D20으로 | v0.3.8 반영(10.6절, 10.7절 3-3) |
 | PRD Step 2a·Step 8 문구 | Step 2a 6번 ddl 목록의 PartReservation 제약을 part_no 고유 + review_id 인덱스로, Step 8 4·5번의 예약·폐기 설명과 C2 회귀 문구를 D20으로 | v0.3.8 반영(Step 2a 6번, Step 8 4·5번·C2 회귀) |
+| PRD request_timeout 값 | v0.3.8 변경 3번('임시 120초')과 Step 0 settings 예시(`request_timeout: 120`, '임시값')를 60(D18 갱신)으로 고친다. 이번에는 PRD를 고치지 않았다 | v0.3.9 |
+| PRD 10.6절 예약 후보 창 | `reserve_part_no` ④를 '순번부터 후보 1000개를 쿼리 하나로 살펴 첫 빈 번호, 창이 모두 차 있으면 멈춤'으로 고친다('PRD와 다르게 한 것' 8행). 이번에는 PRD를 고치지 않았다 | v0.3.9 |
+| 운영 Neo4j 흐름(10/31) | 사실: rv-0001(spec_03) edit(재질 SUS304·강도 등급 A2-70) → 3라운드 approve_blockers 0, B-10234 confirmed → link_to 승인 → registered, B-10234에 :SourceDoc 1개, 새 :Part 없음. rv-0002(spec_06) 첫 검토 set_class·reject만 → set_class HexBolt → 2라운드 차단 0·중복 후보 0 → 승인 → P-000001, :PartReservation active 1, :Sequence next 2. reconcile '어긋난 건 없음' | 끝 |
+| 실제 API 확인(10/31) | 사실: uvicorn(127.0.0.1:8011) + 운영 Neo4j·실제 모델로 spec_01~08 업로드 → 8건 첫 검토까지 63.2초(작업 스레드 하나라 차례로). 7건 gold 정답과 같음, spec_06 class null(D21). spec_03 저장 → 반영(0.14초) → 같은 승인 2건 동시 → 202·200 같은 action_id, review_action approve 1건, registered. 단계 평균: map_class 3.8초, extract 5.4초(normalize~review는 관측 간격 0.1초보다 짧음), 대기 최대 54.9초. 운영 DB에 in_review 7건이 남아 있다 | 팀 확인(남겨 둘지 반려할지) |
+| 데모 백엔드 확인(10/31) | 사실: 8건 첫 검토 payload가 gold test 실행과 같다. 처리 요청 40건 동시 → 202 21건(실행 1 + 대기 20), 429 QUEUE_FULL 19건(문서는 uploaded로 남아 다시 처리 가능) | 끝 |
+| 포트 8000 | 사실: 이 PC의 127.0.0.1:8000은 `python -m http.server 8000 --directory D:\Onto_PDM`(10/23부터)이 쓰고 있다. 웹 개발 서버의 기본 프록시 대상과 같다. 확인은 8010·8011에서 했다 | 사람이 정리(그 서버를 끄거나 REGISTRY_API_URL) |
+| 데모 임시 폴더 | 데모 백엔드를 강제로 끄면(수명 주기 종료 없이) `%TEMP%/registry-demo-*`가 남는다. 정상 종료(Ctrl+C)는 지운다 | 알려진 동작 |
+| 부품 검색 범위 | `q`는 품번·속성값만 찾는다. 클래스 라벨로 찾으려면 스냅샷으로 클래스 코드를 먼저 바꾸는 단계가 필요하다 | 팀 확인 |
+| CLI 협력사 검사 | 웹 업로드는 협력사 코드를 검사한다(422). CLI `--supplier`는 아직 검사하지 않는다 | 다음 |
+| PRD Step 10 반영 | 'PRD와 다르게 한 것'의 Step 10 행(source_doc.supplier_part_no, tasks 스트림, 처리 중 저장, 저장분 버리는 시점, 웹 변수·지운 스크립트, build_backend)을 PRD에 반영한다. 이번에는 PRD를 고치지 않았다 | v0.3.9 |
 | Step 9 단계별 지연 | 추출 호출 metadata에 `retry_count`를 넣었다(10/30). 첫 실험에서는 재추출이 한 번도 일어나지 않아 `retry_count=1` 표본은 아직 없다 | 끝 |
 | Step 9 실험(10/30) | 사실: 데이터셋 `spec-extraction-v0` 8건(split smoke). 실험 `openai:gpt-6.1-sol-cm0.3.0-ex0.3.1-rt0.2.0-3f6818b2`와 extract.md version만 0.3.2로 임시로 바꾼 `openai:gpt-6.1-sol-cm0.3.0-ex0.3.2-rt0.2.0-92fce41b`(둘 다 8건 × 3회, 오류 0). 점수는 둘 다 같다: class_match 0.875, prop_accuracy 1.000, issue_f1 1.000, duplicate_verdict_accuracy 1.000, no_fabrication 0.000. 3회 반복 사이에 바뀐 값은 모든 사양서·필드에서 없다. 예상 호출 최대 144회(8 × 3 × 3 × 2), 실제 LLM 실행 84회(매핑 48, 추출 36) | 끝 |
-| spec_06 class_match | 실제 모델이 3회 모두 class_code null로 답했다(gold HexBolt). 둘 다 저신뢰 경로라 issue_f1은 1이다. Step 5 판정은 'HexBolt 또는 null이면 통과'인데 평가자는 정확히 같은지만 본다. 평가자에 허용 답을 둘지, gold를 그대로 둘지 | 팀 확인 |
+| spec_06 class_match | 실제 모델이 3회 모두 class_code null로 답했다(gold HexBolt). 둘 다 저신뢰 경로라 issue_f1은 1이다. Step 5 판정은 'HexBolt 또는 null이면 통과'인데 평가자는 정확히 같은지만 본다. 평가자에 허용 답을 둘지, gold를 그대로 둘지 | D21(허용 답을 두지 않음, 보류) |
 | 평가 DB 예약 노드 | auto 모드 승인은 dry_run이어도 `reserve_part_no`가 평가 DB에 예약 노드를 남긴다(첫 실험 뒤 6개). `:Part` 수와 시드 지문은 그대로라 다음 실험을 막지 않고, `registry eval prepare`가 지운다 | 팀 확인(그대로 둘지) |
-| request_timeout 다시 정하기(D18) | 두 실험의 LLM 지연(성공 84건): class_mapping 중앙값 3.15~3.36초·p99 4.08~4.43초, extract 중앙값 4.09~4.12초·p99 4.54~5.07초, 전체 최댓값 5.07초. 제안: 30초(전체 p99의 약 6배, 노드 3회 최악 90초). 표본이 하루치 84건이고 재추출 표본이 없어 확정하지 않았다 | 팀 확인 |
-| LLM 요청 타임아웃 | D18로 `settings.llm.request_timeout: 120`(임시값)을 넣었다. Step 9 뒤 p99로 다시 정한다 | 끝 |
+| request_timeout 다시 정하기(D18) | 두 실험의 LLM 지연(성공 84건): class_mapping 중앙값 3.15~3.36초·p99 4.08~4.43초, extract 중앙값 4.09~4.12초·p99 4.54~5.07초, 전체 최댓값 5.07초. 제안: 30초(전체 p99의 약 6배, 노드 3회 최악 90초). 팀이 60초로 정했다(D18 갱신). 재추출 표본은 아직 없다 | 끝(표본이 생기면 다시) |
+| LLM 요청 타임아웃 | D18로 `settings.llm.request_timeout: 120`(임시값)을 넣었고 Step 10 전에 60으로 바꿨다 | 끝 |
 | 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 

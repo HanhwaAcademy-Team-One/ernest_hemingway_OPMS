@@ -17,11 +17,9 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from registry import service
 from registry.config import PROJECT_ROOT, get_settings
-from registry.context import RegistryContext, build_context, require
+from registry.context import CHECKPOINTS_PATH, RegistryContext, build_context, require
 from registry.graph import build_graph
 from registry.stores.neo4j_client import Neo4jClient
-
-CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 PING_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # ping이 그래프에 넣는 사양서(가장 짧은 것)
 
 app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")

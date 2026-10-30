@@ -11,7 +11,7 @@ import pytest
 
 from registry.ontology import ddl
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.product_repo import Neo4jProductRepo
+from registry.stores.product_repo import RESERVE_SCAN_WINDOW, Neo4jProductRepo, ReservationWindowFull
 from registry.stores.reservation_migration import migrate_reservations
 
 pytestmark = pytest.mark.neo4j
@@ -62,6 +62,64 @@ def test_reserve_void_and_new_number(db: Neo4jClient) -> None:
         ("P-000001", "void", "part_no_collision"), ("P-000002", "active", None)]
     keys = db.read(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) RETURN keys(s) AS k").single()["k"])
     assert set(keys) == {"name", "next"}  # 잠금용 속성은 남지 않는다
+
+
+class CountingClient:
+    """Neo4jClient를 감싸 쓰기 트랜잭션 수와 그 안의 쿼리 수를 센다."""
+
+    def __init__(self, client: Neo4jClient) -> None:
+        self.client, self.writes, self.runs = client, 0, 0
+
+    def read(self, fn: Any, **kwargs: Any) -> Any:
+        return self.client.read(fn, **kwargs)
+
+    def write(self, fn: Any, **kwargs: Any) -> Any:
+        self.writes += 1
+
+        def counted(tx: Any) -> Any:
+            outer = self
+
+            class Tx:
+                def run(self, *args: Any, **kw: Any) -> Any:
+                    outer.runs += 1
+                    return tx.run(*args, **kw)
+            return fn(Tx())
+        return self.client.write(counted, **kwargs)
+
+
+def seed_reserved(client: Neo4jClient, count: int, sequence: int) -> None:
+    """P-000001부터 count개를 void로 예약해 두고 순번을 sequence로 되돌린다."""
+    client.write(lambda tx: tx.run(
+        "UNWIND range(1, $count) AS n "
+        "CREATE (:PartReservation {part_no: 'P-' + right('000000' + toString(n), 6), review_id: 'R-old-' + toString(n), "
+        "status: 'void', created_at: datetime(), voided_at: datetime(), void_reason: 'part_no_collision'})",
+        count=count).consume())
+    client.write(lambda tx: tx.run("MERGE (s:Sequence {name: 'part'}) SET s.next = $n", n=sequence).consume())
+
+
+def sequence_next(client: Neo4jClient) -> int:
+    return int(client.read(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) RETURN s.next AS n").single()["n"]))
+
+
+def test_large_sequence_reset_is_one_transaction(db: Neo4jClient) -> None:
+    """예약 200개, 순번 1: 쓰기 트랜잭션 하나, 쿼리 수는 건너뛴 번호 수와 무관(잠금·active·빈 번호·순번·생성 5개)."""
+    seed_reserved(db, 200, 1)
+    counting = CountingClient(db)
+    repo = Neo4jProductRepo(counting)  # type: ignore[arg-type]  # 같은 read·write를 가진 감싼 클라이언트
+    assert repo.reserve_part_no("R-new") == "P-000201"
+    assert (counting.writes, counting.runs) == (1, 5)
+    assert sequence_next(db) == 202
+    assert [(r["part_no"], r["status"]) for r in reservations(db, "R-new")] == [("P-000201", "active")]
+    assert repo.reserve_part_no("R-other") == "P-000202"
+
+
+def test_reserve_stops_when_scan_window_is_full(db: Neo4jClient) -> None:
+    """순번부터 창 전체가 예약돼 있으면 예약하지 않고 트랜잭션을 끝낸다(순번·예약 노드 그대로)."""
+    seed_reserved(db, RESERVE_SCAN_WINDOW, 1)
+    repo = Neo4jProductRepo(db)
+    with pytest.raises(ReservationWindowFull, match="Sequence"):
+        repo.reserve_part_no("R-new")
+    assert sequence_next(db) == 1 and reservations(db, "R-new") == []
 
 
 def test_void_reason_must_be_an_issue_code(db: Neo4jClient) -> None:

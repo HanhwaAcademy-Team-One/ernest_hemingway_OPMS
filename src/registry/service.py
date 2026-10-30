@@ -1,13 +1,15 @@
-"""run·resume·retry 본체와 review_payload 기록(PRD 10.7절). CLI가 쓰고, Step 10에서 웹 API의 실행기도 같이 쓴다.
+"""run·resume·retry 본체와 review_payload 기록(PRD 10.7절). CLI와 웹 API의 실행기(api/runner.py)가 함께 쓴다.
 
 그래프가 interrupt에서 멈추면 payload를 운영 DB에 남긴다. review 노드는 interrupt 앞에 쓰지 않으므로 이 일은 여기서 한다.
+CLI run은 문서 등록과 실행을 한 번에(start_run), 웹은 업로드(register_document, status=uploaded)와 처리 시작
+(start_document)을 나눠 부른다. 실행기는 on_node로 노드가 시작될 때마다 이름을 받아 처리 단계를 기록한다.
 """
 
 from __future__ import annotations
 
 import hashlib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,9 +22,10 @@ from registry.contracts import ReviewDecisionIn
 from registry.context import RegistryContext, require
 from registry.ids import new_ulid
 from registry.llm.client import prompt_hashes, prompt_versions
-from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord
+from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, TaskStatus
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
+OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
 
 
 class RunAlreadyStarted(RuntimeError):
@@ -72,7 +75,7 @@ def langsmith_thread(ctx: RegistryContext, review_id: str) -> str:
     return f"{require(ctx.settings, 'settings').LANGSMITH_PROJECT}/threads/{review_id}"
 
 
-def _sha256(path: Path) -> str:
+def sha256_of(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 16), b""):
@@ -87,20 +90,32 @@ def _task(ops: OpsRepo, review_id: str) -> ReviewTaskRecord:
     return task
 
 
-def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any) -> RunResult:
+def _stream(graph: Graph, ctx: RegistryContext, graph_input: Any, config: RunnableConfig,
+            on_node: OnNode | None) -> dict[str, Any] | None:
+    """그래프를 끝까지 돌리고 interrupt payload를 돌려준다(멈추지 않았으면 None).
+    tasks 모드의 시작 이벤트(input이 있는 것)로 노드 시작을, updates 모드의 __interrupt__로 멈춤을 안다."""
+    payload: dict[str, Any] | None = None
+    for mode, chunk in graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "tasks"]):
+        if mode == "tasks" and on_node is not None and "input" in chunk:
+            on_node(str(chunk["name"]))
+        elif mode == "updates" and chunk.get("__interrupt__"):
+            payload = dict(chunk["__interrupt__"][0].value)
+    return payload
+
+
+def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
+           on_node: OnNode | None = None) -> RunResult:
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     known = {**(graph_input if isinstance(graph_input, dict) else {}), **graph.get_state(_thread(review_id)).values}
     version = known.get("ontology_version") or require(ctx.ontology, "ontology").current_version()
     config = run_config(ctx, task, known.get("supplier"), version)
     try:
-        out = graph.invoke(graph_input, config, context=ctx)
+        payload = _stream(graph, ctx, graph_input, config, on_node)
     except Exception as exc:
         ops.update_review_task(review_id, status="failed", failed_reason=f"{type(exc).__name__}: {exc}")
         raise
     values = dict(graph.get_state(_thread(review_id)).values)
-    interrupts = out.get("__interrupt__") or ()
-    payload = dict(interrupts[0].value) if interrupts else None
     if payload is not None:
         ops.record_payload(review_id, payload["review_round"], payload)
     status = values.get("status", task["status"])
@@ -118,26 +133,60 @@ def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, su
     return _drive(graph, ctx, review_id, graph_input)
 
 
+def _start_guard(graph: Graph, review_id: str) -> None:
+    if graph.checkpointer is None:
+        raise RuntimeError("체크포인터 없이 compile한 그래프로는 실행하지 않는다")
+    if graph.checkpointer.get_tuple(_thread(review_id)) is not None:
+        raise RunAlreadyStarted(f"체크포인터에 thread {review_id}가 이미 있다")
+
+
+def register_document(ctx: RegistryContext, source_path: str | Path, *, filename: str | None = None,
+                      supplier: str | None = None, supplier_part_no: str | None = None,
+                      status: TaskStatus = "processing", review_id: str | None = None,
+                      doc_id: str | None = None) -> tuple[str, str]:
+    """review_id·doc_id(ULID)와 표시 번호를 발급하고 source_doc·review_task를 기록한다. (review_id, doc_id).
+    CLI run은 processing, 웹 업로드(A-01)는 uploaded로 기록한다. filename은 표시용 원래 이름(없으면 파일 이름)."""
+    ops = require(ctx.ops, "ops")
+    path = Path(source_path)
+    review_id = review_id or new_ulid()
+    doc_id = doc_id or new_ulid()  # 웹은 파일을 {doc_id}.{확장자}로 먼저 저장하므로 doc_id를 넘긴다
+    doc_no = ops.next_display_no("doc")
+    review_no = ops.next_display_no("rv")
+    ops.add_source_doc(doc_id=doc_id, doc_no=doc_no, filename=filename or path.name, path=str(path),
+                       sha256=sha256_of(path), size_bytes=path.stat().st_size, supplier=supplier,
+                       supplier_part_no=supplier_part_no)
+    ops.create_review_task(review_id=review_id, review_no=review_no, doc_id=doc_id, status=status)
+    ops.update_review_task(review_id, langsmith_thread=langsmith_thread(ctx, review_id))
+    return review_id, doc_id
+
+
+def _graph_input(review_id: str, doc_id: str, source_path: str, supplier: str | None,
+                 supplier_part_no: str | None) -> dict[str, Any]:
+    return {"review_id": review_id, "doc_id": doc_id, "source_path": source_path, "supplier": supplier,
+            "supplier_part_no": supplier_part_no, "status": "processing", "review_round": 0, "retry_count": 0}
+
+
 def prepare_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
                 supplier_part_no: str | None = None, review_id: str | None = None) -> tuple[str, dict[str, Any]]:
     """start_run의 앞부분(시작 가드, id 발급, source_doc·review_task 기록). 그래프 입력을 돌려준다(평가 target도 쓴다)."""
-    if graph.checkpointer is None:
-        raise RuntimeError("체크포인터 없이 compile한 그래프로는 실행하지 않는다")
     review_id = review_id or new_ulid()
-    if graph.checkpointer.get_tuple(_thread(review_id)) is not None:
-        raise RunAlreadyStarted(f"체크포인터에 thread {review_id}가 이미 있다")
+    _start_guard(graph, review_id)
+    review_id, doc_id = register_document(ctx, source_path, supplier=supplier, supplier_part_no=supplier_part_no,
+                                          review_id=review_id)
+    return review_id, _graph_input(review_id, doc_id, str(Path(source_path)), supplier, supplier_part_no)
+
+
+def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_node: OnNode | None = None) -> RunResult:
+    """웹 처리 시작(A-02): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 상태는 processing으로 바꾼다."""
+    _start_guard(graph, review_id)
     ops = require(ctx.ops, "ops")
-    path = Path(source_path)
-    doc_id = new_ulid()
-    doc_no = ops.next_display_no("doc")
-    review_no = ops.next_display_no("rv")
-    ops.add_source_doc(doc_id=doc_id, doc_no=doc_no, filename=path.name, path=str(path), sha256=_sha256(path),
-                       size_bytes=path.stat().st_size, supplier=supplier)
-    ops.create_review_task(review_id=review_id, review_no=review_no, doc_id=doc_id, status="processing")
-    ops.update_review_task(review_id, langsmith_thread=langsmith_thread(ctx, review_id))
-    graph_input = {"review_id": review_id, "doc_id": doc_id, "source_path": str(path), "supplier": supplier,
-                   "supplier_part_no": supplier_part_no, "status": "processing", "review_round": 0, "retry_count": 0}
-    return review_id, graph_input
+    task = _task(ops, review_id)
+    doc = ops.get_source_doc(task["doc_id"])
+    if doc is None:
+        raise ReviewNotFound(f"검토 건 {review_id}의 문서 {task['doc_id']}가 운영 DB에 없다")
+    ops.update_review_task(review_id, status="processing", failed_reason=None)
+    graph_input = _graph_input(review_id, doc["doc_id"], doc["path"], doc["supplier"], doc["supplier_part_no"])
+    return _drive(graph, ctx, review_id, graph_input, on_node)
 
 
 def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
@@ -147,15 +196,18 @@ def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
     return review_id
 
 
-def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decision: Mapping[str, Any]) -> RunResult:
+def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decision: Mapping[str, Any], *,
+               on_node: OnNode | None = None) -> RunResult:
     """재개 값은 계약(ReviewDecisionIn) 형식으로 먼저 거른다. 라운드·허용 조치 검사는 그래프(apply_decision)가 한다."""
     ReviewDecisionIn.model_validate(decision)
-    return _drive(graph, ctx, resolve(ctx, review_id_or_no), Command(resume=dict(decision)))
+    return _drive(graph, ctx, resolve(ctx, review_id_or_no), Command(resume=dict(decision)), on_node)
 
 
-def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str) -> RunResult:
+def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None) -> RunResult:
     """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다."""
-    return _drive(graph, ctx, resolve(ctx, review_id_or_no), None)
+    review_id = resolve(ctx, review_id_or_no)
+    require(ctx.ops, "ops").update_review_task(review_id, status="processing", failed_reason=None)
+    return _drive(graph, ctx, review_id, None, on_node)
 
 
 @dataclass(frozen=True)

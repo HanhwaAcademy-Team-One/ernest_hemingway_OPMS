@@ -1,12 +1,13 @@
 // 검토 화면(S-03)이 서버 값만 보고 버튼을 그리는지, 저장과 반영이 나뉘는지, 이중 클릭이 한 번만 처리되는지 본다.
+// 응답은 계약 예시(contracts/examples)를 주는 fetch 대역(fetchStub.ts)이다. 서버 규칙은 백엔드 테스트가 본다.
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { getDraft } from '../api/client';
-import { mockState, reset, seedReview, setActionDelay, setLatency } from '../api/mockServer';
+import { describe, expect, it } from 'vitest';
+import type { ActionView, ClassNode, DraftView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
+import { draftOf, example, stubApi, type Call, type Reply } from './fetchStub';
 
 function renderReview(reviewId: string) {
   return render(
@@ -22,18 +23,30 @@ function renderReview(reviewId: string) {
   );
 }
 
-const approveButton = () => screen.getByRole('button', { name: '승인' });
-const calls = (method: string, suffix: string) => mockState().log.filter((l) => l.method === method && l.path.endsWith(suffix));
+const classes: Reply = { body: [example<ClassNode>('ClassNode.tree')], def: 'ClassNode' };
+const asDraft = (draft: DraftView): Reply => ({ body: draft, def: 'DraftView' });
+const asAction = (view: ActionView, status = 200): Reply => ({ status, body: view, def: 'ActionView' });
+const registered = example<ActionView>('ActionView.approve_registered');
 
-beforeEach(() => {
-  reset();
-  setLatency(0);
-  setActionDelay(0);
-});
+/** 검토 초안(차례대로) + 승인 결과로 대역을 띄우고 화면을 그린다. extra는 기본 응답보다 먼저 본다 */
+function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = []): Call[] {
+  const calls = stubApi([
+    ...extra, // 테스트가 정한 응답을 먼저 본다
+    ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
+    ['GET', /^\/classes$/, [classes]],
+    ['POST', /\/approve$/, [asAction(registered, 202)]],
+    ['GET', /^\/actions\//, [asAction(registered)]]
+  ]);
+  renderReview((drafts[0] as DraftView).review_id);
+  return calls;
+}
+
+const approveButton = () => screen.getByRole('button', { name: '승인' });
+const count = (calls: Call[], method: string, suffix: string) => calls.filter((c) => c.method === method && c.path.endsWith(suffix)).length;
 
 describe('검토 화면', () => {
   it('approve_blockers가 있으면 승인 버튼이 비활성이다(spec_03 첫 라운드)', async () => {
-    renderReview(seedReview('spec_03_bom_sts.txt'));
+    open([draftOf('spec03_round1')]);
     await screen.findByText('추출 속성 검증');
     expect(approveButton()).toBeDisabled();
     expect(approveButton().title).toContain('해결하지 않은 오류 2건');
@@ -41,7 +54,7 @@ describe('검토 화면', () => {
 
   it('입력 중이거나 저장분이 있으면 승인할 수 없고, 저장은 PATCH만 보내고 반영(apply)은 보내지 않는다', async () => {
     const user = userEvent.setup();
-    renderReview(seedReview('spec_05_supplier_known.xlsx', { supplier: 'SupplierB' }));
+    const calls = open([draftOf('spec03_round2')], [['PATCH', /^\/drafts\/[^/]+$/, [asDraft(draftOf('spec03_round2', { strengthGrade: 'A4-80' }))]]]);
     await screen.findByText('추출 속성 검증');
     expect(approveButton()).toBeEnabled();
 
@@ -54,12 +67,13 @@ describe('검토 화면', () => {
     await screen.findByText('저장됨 · 반영 전');
     expect(approveButton()).toBeDisabled();
     expect(approveButton().title).toContain('서버에 반영하지 않은 저장분 1건');
-    expect(calls('PATCH', '')).toHaveLength(1);
-    expect(calls('POST', '/apply')).toHaveLength(0);
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ edits: { strengthGrade: 'A4-80' }, review_round: 2 });
+    expect(count(calls, 'PATCH', '')).toBe(1);
+    expect(count(calls, 'POST', '/apply')).toBe(0);
   });
 
   it('allowed_actions에 없는 버튼은 그리지 않는다(저신뢰 매핑: 승인·속성 표 없음, 이 클래스로 진행 있음)', async () => {
-    renderReview(seedReview('spec_06_bolt_generic.md'));
+    open([draftOf('spec06_low_confidence')]);
     await screen.findByLabelText('클래스 지정');
     expect(screen.queryByRole('button', { name: '승인' })).toBeNull();
     expect(screen.queryByText('추출 속성 검증')).toBeNull();
@@ -68,14 +82,14 @@ describe('검토 화면', () => {
   });
 
   it('클래스 없음 payload에서는 이 클래스로 진행이 없다(spec_07)', async () => {
-    renderReview(seedReview('spec_07_not_a_part.txt'));
+    open([draftOf('spec07_no_class')]);
     const panel = await screen.findByLabelText('클래스 지정');
     expect(within(panel).getByText(/분류 없음/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /이 클래스로 진행/ })).toBeNull();
   });
 
   it('confirmed 후보가 있으면 신규 등록을 고를 수 없다', async () => {
-    renderReview(seedReview('spec_05_supplier_known.xlsx', { supplier: 'SupplierB' }));
+    open([draftOf('spec03_round2')]);
     await screen.findByText('추출 속성 검증');
     expect(screen.getByRole('radio', { name: '신규 등록' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: 'B-10234에 연결' })).toBeChecked();
@@ -83,19 +97,19 @@ describe('검토 화면', () => {
 
   it('문서 출처 협력사 품번 후보에 연결하면 마스터 저장 확인을 받고 confirm_doc_supplier_part_no로 보낸다', async () => {
     const user = userEvent.setup();
-    renderReview(seedReview('spec_05_supplier_known.xlsx', { supplier: 'SupplierB' }));
+    const calls = open([draftOf('spec05_doc_supplier_part')]);
     await screen.findByText('문서에서 읽은 협력사 품번으로 찾음');
     await user.click(approveButton());
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByLabelText('문서의 협력사 품번을 마스터에 저장'));
     await user.click(within(dialog).getByRole('button', { name: '최종 승인' }));
     await screen.findByText('부품 상세 화면');
-    expect(calls('POST', '/approve')[0]?.body).toMatchObject({ link_to: 'B-10234', confirm_doc_supplier_part_no: true, review_round: 1 });
+    expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'B-10234', confirm_doc_supplier_part_no: true, review_round: 1 });
   });
 
-  it('승인을 빠르게 두 번 눌러도 요청과 작업은 하나다', async () => {
+  it('승인을 빠르게 두 번 눌러도 요청은 하나다', async () => {
     const user = userEvent.setup();
-    renderReview(seedReview('spec_05_supplier_known.xlsx', { supplier: 'SupplierB' }));
+    const calls = open([draftOf('spec05_doc_supplier_part')]);
     await screen.findByText('추출 속성 검증');
     await user.click(approveButton());
     const confirm = within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' });
@@ -104,31 +118,41 @@ describe('검토 화면', () => {
       confirm.click();
     });
     await screen.findByText('부품 상세 화면');
-    expect(calls('POST', '/approve')).toHaveLength(1);
-    expect(mockState().actions.filter((a) => a.kind === 'approve')).toHaveLength(1);
+    expect(count(calls, 'POST', '/approve')).toBe(1);
   });
 
-  it('승인을 막지 않는 오류는 "직전 요청이 반영되지 않았습니다" 아래에 서버 메시지 그대로 보이고 승인은 켜져 있다', async () => {
+  it('되돌아온 이유는 "직전 요청이 반영되지 않았습니다" 아래에 서버 메시지 그대로 보이고 승인은 켜져 있다', async () => {
     const user = userEvent.setup();
-    const reviewId = seedReview('spec_05_supplier_known_link-fail.xlsx', { supplier: 'SupplierB' });
-    renderReview(reviewId);
+    const returned = example<ActionView>('ActionView.approve_returned');
+    const stale = draftOf('spec03_stale');
+    open([draftOf('spec03_round2'), stale], [
+      ['POST', /\/approve$/, [asAction(returned, 202)]],
+      ['GET', /^\/actions\//, [asAction(returned)]]
+    ]);
     await screen.findByText('추출 속성 검증');
     await user.click(approveButton());
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' }));
 
+    await screen.findByText(/검토로 되돌아왔습니다/);
     const group = await screen.findByRole('group', { name: '직전 요청이 반영되지 않았습니다' });
-    const draft = await getDraft(reviewId);
-    const returned = draft.issues.filter((i) => i.code === 'link_not_found');
-    expect(returned).toHaveLength(1);
-    expect(draft.approve_blockers).toEqual([]);
-    expect(within(group).getByText(returned[0]?.message ?? '')).toBeInTheDocument();
-    expect(within(group).queryByText('link_not_found')).toBeNull();
+    const feedback = stale.issues.find((i) => i.code === 'duplicate_appeared');
+    expect(within(group).getByText(feedback?.message ?? '')).toBeInTheDocument();
+    expect(within(group).queryByText('duplicate_appeared')).toBeNull();
+    expect(stale.approve_blockers).toEqual([]);
     expect(approveButton()).toBeEnabled();
   });
 
   it('spec_03 전체 흐름: 고침 → 저장 → 서버에 반영 → 오류 0건·B-10234 확정 → 연결 승인 → 부품 상세', async () => {
     const user = userEvent.setup();
-    renderReview(seedReview('spec_03_bom_sts.txt'));
+    const round1 = draftOf('spec03_round1');
+    const actionId = `${round1.review_id}-r1`;
+    const applyQueued: ActionView = { action_id: actionId, review_id: round1.review_id, kind: 'apply', status: 'queued', result: null, error: null };
+    const applyDone: ActionView = { ...applyQueued, status: 'done', result: { review_status: 'in_review', review_round: 2, part_no: null, returned_issues: [] } };
+    const calls = open([round1, draftOf('spec03_round2')], [
+      ['PATCH', /^\/drafts\/[^/]+$/, [asDraft(draftOf('spec03_round1', { material: 'SUS304', strengthGrade: 'A2-70' }))]],
+      ['POST', /\/apply$/, [asAction(applyQueued, 202)]],
+      ['GET', /-r1$/, [asAction(applyDone)]]
+    ]);
     await screen.findByText('추출 속성 검증');
     expect(screen.getByRole('radio', { name: '신규 등록' })).toBeEnabled(); // suspected만 있으면 신규 가능
 
@@ -143,12 +167,12 @@ describe('검토 화면', () => {
     expect(screen.getByRole('radio', { name: '신규 등록' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: 'B-10234에 연결' })).toBeChecked();
     expect(approveButton()).toBeEnabled();
-    expect(calls('POST', '/apply')).toHaveLength(1);
-    expect(calls('PATCH', '')).toHaveLength(1);
+    expect(count(calls, 'POST', '/apply')).toBe(1);
+    expect(count(calls, 'PATCH', '')).toBe(1);
 
     await user.click(approveButton());
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' }));
     await screen.findByText('부품 상세 화면');
-    expect(calls('POST', '/approve')[0]?.body).toMatchObject({ link_to: 'B-10234', review_round: 2 });
+    expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'B-10234', review_round: 2 });
   });
 });
