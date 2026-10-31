@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from registry import cli
+from registry import cli, ops_commands
+from registry.api import routes_drafts, routes_parts
 from registry.config import Settings
 from registry.ids import new_ulid
 from registry.stores import part_migration
@@ -40,9 +41,9 @@ def test_is_ulid_only_for_strings() -> None:
 
 
 def test_plan_parts_splits_rows_in_order() -> None:
-    rows = [{"part_no": "P-1", "created_by_review": "seed"}, {"part_no": "P-2", "created_by_review": ULID},
+    rows = [{"part_no": "P-1", "created_by_review": LEGACY_SEED_REVIEW_ID}, {"part_no": "P-2", "created_by_review": ULID},
             {"part_no": "P-3", "created_by_review": None}, {"part_no": "P-4", "created_by_review": "rv-0001"},
-            {"part_no": "P-5", "created_by_review": "seed"}]
+            {"part_no": "P-5", "created_by_review": LEGACY_SEED_REVIEW_ID}]
     plan = plan_parts(rows)
     assert plan.seed == ["P-1", "P-5"]
     assert plan.review == [{"part_no": "P-2", "created_by_review": ULID}]
@@ -60,13 +61,14 @@ def test_split_links_clears_only_seed_source() -> None:
 
 
 def test_changes_do_not_count_unknown_or_mismatch() -> None:
-    report = PartMigration(applied=False, seed=["P-1"], review=["P-2"],
+    report = PartMigration(applied=False, seed=["P-1"], review=["P-2"], seed_creator_cleared=["P-9"],
                            unknown=[{"part_no": "P-3", "created_by_review": None}],
                            links_cleared=[{"key": "A|1", "part_no": "P-1"}],
                            link_mismatch=[{"key": "B|2", "part_no": "P-2", "source": "document"}])
-    assert report.changes == 3
+    assert report.changes == 4
     text = "\n".join(report.lines())
     assert text.startswith("dry run(쓰지 않음)") and "P-3" in text and "B|2" in text
+    assert "표지값을 지울 시드 품목 1건" in text and "created_by_review 제거(record_origin=seed) P-9" in text
     assert PartMigration(applied=True).changes == 0 and PartMigration(applied=True).lines()[0].startswith("적용")
 
 
@@ -91,7 +93,7 @@ class FakeClient:
 
 @pytest.mark.parametrize(("args", "applied", "hint"), [
     ([], False, "쓰려면 --apply. 순서: " + cli.MIGRATE_ORDER),
-    (["--apply"], True, "다음: `registry reconcile --apply`"),
+    (["--apply"], True, "다음: `registry migrate review-payloads --apply`"),
 ])
 def test_cli_migrate_parts(monkeypatch: pytest.MonkeyPatch, settings: Settings, args: list[str], applied: bool,
                            hint: str) -> None:
@@ -111,9 +113,22 @@ def test_cli_migrate_parts(monkeypatch: pytest.MonkeyPatch, settings: Settings, 
 
 
 def test_migrate_order_is_one_line_everywhere() -> None:
-    """운영 순서는 하나(D11): migrate 그룹 도움말과 세 명령의 도움말이 같은 순서를 적는다."""
+    """운영 순서는 하나(D11): migrate 그룹 도움말과 네 명령의 도움말이 같은 순서를 적는다."""
+    assert cli.MIGRATE_ORDER is ops_commands.MIGRATE_ORDER
     assert cli.MIGRATE_ORDER == ("registry migrate reservations --apply → registry migrate parts --apply → "
-                                 "registry reconcile --apply")
+                                 "registry migrate review-payloads --apply → registry reconcile --apply")
     assert cli.migrate_app.info.help is not None and cli.MIGRATE_ORDER in str(cli.migrate_app.info.help)
-    for command in (cli.migrate_reservations, cli.migrate_parts, cli.reconcile):
+    for command in (cli.migrate_reservations, cli.migrate_parts, cli.migrate_review_payloads, cli.reconcile):
         assert command.__doc__ is not None and cli.MIGRATE_ORDER in " ".join(command.__doc__.split()), command
+
+
+def test_ops_commands_are_shared_by_api_and_cli() -> None:
+    """운영 명령 문자열은 ops_commands 하나다. API 오류 안내와 CLI가 같은 객체를 쓰고 형식은 `registry …`다."""
+    assert routes_parts.MIGRATE_PARTS is ops_commands.MIGRATE_PARTS
+    assert routes_drafts.MIGRATE_REVIEW_PAYLOADS is ops_commands.MIGRATE_REVIEW_PAYLOADS
+    commands = [ops_commands.MIGRATE_RESERVATIONS, ops_commands.MIGRATE_PARTS, ops_commands.MIGRATE_REVIEW_PAYLOADS,
+                ops_commands.RECONCILE]
+    assert all(c.startswith("registry ") and c.endswith(" --apply") for c in commands)
+    assert ops_commands.MIGRATE_ORDER.split(" → ") == commands
+    registered = {c.name for c in cli.migrate_app.registered_commands}
+    assert {c.split()[2] for c in commands[:3]} <= registered  # 안내하는 하위 명령이 실제로 있다

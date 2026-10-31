@@ -16,9 +16,11 @@ import pytest
 from registry.config import PROJECT_ROOT
 from registry.ids import new_ulid
 from registry.ontology import loader
+from registry.ops_commands import MIGRATE_PARTS
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest
 from registry.stores.seed import SEED_SOURCE, SeedError, supplier_part_key
 from tests.conftest import part_no_format
@@ -99,9 +101,9 @@ def test_n2_new_registration_on_seed_number_rolls_back(seeded: Neo4jClient) -> N
     before_props, before_detail, before_counts = properties(seeded, SEED_NO), repo.get_part_detail(SEED_NO), counts(seeded)
     result = repo.register_part(request(new_ulid(), SEED_NO, supplier_part={**SEED_SUPPLIER_PART, "source": "document"}))
     assert (result.outcome, result.code) == ("rolled_back", "part_no_collision")
-    # created_by_review는 시드에 저장된 값 그대로다(U2: 'seed', U5부터 None)
-    assert result.data == {"part_no": SEED_NO, "created_by_review": before_props.get("created_by_review"),
-                           "record_origin": ORIGIN_SEED}
+    # 시드 품목에는 소유 검토 건이 없다(CR-002 D3)
+    assert "created_by_review" not in before_props
+    assert result.data == {"part_no": SEED_NO, "created_by_review": None, "record_origin": ORIGIN_SEED}
     assert properties(seeded, SEED_NO) == before_props  # SET p += $values는 롤백됐다
     assert repo.get_part_detail(SEED_NO) == before_detail and counts(seeded) == before_counts
 
@@ -113,12 +115,16 @@ def test_n5_seed_load_writes_origin_and_is_idempotent(seeded: Neo4jClient) -> No
     def shape() -> list[dict[str, Any]]:
         return seeded.read(lambda tx: [r.data() for r in tx.run(
             "MATCH (p:Part) OPTIONAL MATCH (:SupplierPart)-[r:REFERS_TO]->(p) "
-            "RETURN p.part_no AS part_no, p.record_origin AS origin, collect(r.source) AS sources ORDER BY part_no")])
+            "RETURN p.part_no AS part_no, p.record_origin AS origin, 'created_by_review' IN keys(p) AS has_creator, "
+            "collect(r.source) AS sources, collect(keys(r)) AS link_keys ORDER BY part_no")])
 
     first = shape()
-    assert first == [{"part_no": "P-00000000001", "origin": ORIGIN_SEED, "sources": [SEED_SOURCE]},
-                     {"part_no": "P-00000000002", "origin": ORIGIN_SEED, "sources": []},
-                     {"part_no": "P-00000000003", "origin": ORIGIN_SEED, "sources": []}]
+    # 새 모양: created_by_review 속성이 없고, 시드 협력사 품번 연결에도 review_id가 없다(D3·D8)
+    assert first == [
+        {"part_no": "P-00000000001", "origin": ORIGIN_SEED, "has_creator": False, "sources": [SEED_SOURCE],
+         "link_keys": [["source"]]},
+        {"part_no": "P-00000000002", "origin": ORIGIN_SEED, "has_creator": False, "sources": [], "link_keys": []},
+        {"part_no": "P-00000000003", "origin": ORIGIN_SEED, "has_creator": False, "sources": [], "link_keys": []}]
     before = counts(seeded)
     loader.seed_load(seeded, BASE, SEED_DIR, fmt=part_no_format())
     assert shape() == first and counts(seeded) == before
@@ -126,7 +132,7 @@ def test_n5_seed_load_writes_origin_and_is_idempotent(seeded: Neo4jClient) -> No
 
 @pytest.mark.parametrize(("props", "message"), [
     ({"record_origin": ORIGIN_REVIEW, "created_by_review": "R-other"}, "출처가 review"),
-    ({"created_by_review": "seed"}, "registry migrate parts --apply"),  # 이전 전(출처 없음)
+    ({"created_by_review": LEGACY_SEED_REVIEW_ID}, MIGRATE_PARTS),  # 이전 전(출처 없음)
 ])
 def test_n5_seed_load_refuses_part_of_other_origin(synced: Neo4jClient, props: dict[str, Any], message: str) -> None:
     hand_made_part(synced, "P-00000000002", length=99.0, **props)
@@ -136,6 +142,24 @@ def test_n5_seed_load_refuses_part_of_other_origin(synced: Neo4jClient, props: d
     [error] = raised.value.errors
     assert error.startswith("P-00000000002:") and message in error
     assert counts(synced) == before_counts and properties(synced, "P-00000000002") == before_props  # 아무것도 쓰지 않았다
+
+
+def test_n5_seed_load_reports_origin_problem_with_other_errors(synced: Neo4jClient) -> None:
+    """출처 문제(D7)를 모은 뒤 다른 SeedError(협력사 품번 점유)가 나도 모은 목록이 사라지지 않고 한 번에 보고된다.
+    점유 오류는 시드 첫 품목(P-00000000001)에서, 출처 문제는 그 뒤 품목(P-00000000002)에서 난다."""
+    other = part_no_format().format(900)
+    hand_made_part(synced, other, record_origin=ORIGIN_REVIEW, created_by_review=new_ulid())
+    run(synced, "MATCH (p:Part {part_no: $p}) CREATE (:SupplierPart {key: $key, supplier_part_no: 'HB-0830'})"
+                "-[:REFERS_TO {source: 'input', review_id: p.created_by_review}]->(p)",
+        p=other, key=supplier_part_key("SupplierB", "HB-0830"))
+    hand_made_part(synced, "P-00000000002", record_origin=ORIGIN_REVIEW, created_by_review="R-other")
+    before = counts(synced)
+    with pytest.raises(SeedError) as raised:
+        loader.seed_load(synced, BASE, SEED_DIR, fmt=part_no_format())
+    errors = raised.value.errors
+    assert [e.split(":")[0] for e in errors] == ["P-00000000001", "P-00000000002"], errors
+    assert other in errors[0] and "출처가 review" in errors[1]
+    assert counts(synced) == before  # 아무것도 쓰지 않았다
 
 
 # ---------------------------------------------------------------------------- 두 구현 비교
@@ -182,7 +206,7 @@ def test_n3_parts_created_by_review_matches_memory(repos: Repos) -> None:
         assert repo.register_part(request(review_id, part_no)).outcome == "committed"
     broken, legacy = part_no_format().format(900), part_no_format().format(901)
     hand_made_part(neo.client, broken, record_origin=ORIGIN_REVIEW)
-    mem.master.parts[broken] = _Part(broken, "HexBolt", {}, None, None, record_origin=ORIGIN_REVIEW)  # type: ignore[arg-type]
+    mem.master.parts[broken] = _Part(broken, "HexBolt", {}, None, None, record_origin=ORIGIN_REVIEW)
     hand_made_part(neo.client, legacy, created_by_review="R-legacy")  # 이전 전(출처 없음)은 추정하지 않고 빠진다
     expected = [{"part_no": part_no_format().format(4), "review_id": review_id}, {"part_no": broken, "review_id": None}]
     assert neo.parts_created_by_review() == mem.parts_created_by_review() == expected
@@ -194,9 +218,10 @@ def test_n3_parts_created_by_review_matches_memory(repos: Repos) -> None:
 def test_part_without_origin_detail_returns_none_origin(seeded: Neo4jClient) -> None:
     repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     legacy = part_no_format().format(902)
-    hand_made_part(seeded, legacy, created_by_review="seed")
+    hand_made_part(seeded, legacy, created_by_review=LEGACY_SEED_REVIEW_ID)
     detail = repo.get_part_detail(legacy)
-    assert detail is not None and detail["record_origin"] is None and detail["created_by_review"] == "seed"
+    assert detail is not None and detail["record_origin"] is None
+    assert detail["created_by_review"] == LEGACY_SEED_REVIEW_ID
 
 
 def test_n6_record_origin_is_not_a_value(repos: Repos) -> None:

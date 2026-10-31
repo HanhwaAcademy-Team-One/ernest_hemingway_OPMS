@@ -362,7 +362,7 @@ def b10234_part() -> dict[str, Any]:
         "supplier_parts": [{"supplier": "SupplierB", "supplier_name": "가상 협력사 B", "supplier_part_no": "HB-0830", "source": "seed"}],
         "documents": [{"doc_id": SPEC03["doc_id"], "doc_no": SPEC03["doc_no"], "filename": "spec_03_bom_sts.txt",
                        "review_id": SPEC03["review_id"], "review_no": SPEC03["review_no"], "linked_at": "2026-10-30T10:05:00+09:00"}],
-        "created_at": "2026-10-01T09:00:00+09:00", "created_by_review": "seed", "origin": "seed",
+        "created_at": "2026-10-01T09:00:00+09:00", "created_by_review": None, "origin": "seed",
     }
 
 

@@ -229,16 +229,20 @@ def audit_reservations(audit: RegistryAudit, task_of: Callable[[str], ReviewTask
 class ProvenanceFindings:
     """출처 검사 6·7·8(CR-002 D15)의 결과. 모두 보고만 한다(--apply로 고치지 않는다).
 
-    검사 7은 두 갈래다. 7a(review인데 created_by_review 없음)는 여기 있고, 7b(seed·import인데 created_by_review 있음)는
-    시드의 'seed' 표지값을 null로 바꾸는 CR-002 U5가 더한다(D13·A1). ULID 형식은 보지 않는다(이전 값은 migrate의 unknown → 6)."""
+    검사 7(P2)은 두 갈래다. 7a는 review인데 created_by_review가 없고, 7b는 seed·import인데 created_by_review가 있다
+    (CR-002 U5. U2~U4 코드로 seed load한 DB의 'seed' 표지값도 여기 걸리고 migrate parts --apply가 지운다).
+    ULID 형식은 보지 않는다(이전 값은 migrate의 unknown → 6)."""
 
     missing_origin: list[dict[str, Any]] = field(default_factory=list)  # 6 출처 없음(이전 전) [{part_no, created_by_review}]
     review_without_creator: list[str] = field(default_factory=list)  # 7a record_origin=review인데 created_by_review 없음(P2)
+    # 7b record_origin이 seed·import인데 created_by_review가 있음(P2) [{part_no, record_origin, created_by_review}]
+    creator_without_review: list[dict[str, Any]] = field(default_factory=list)
     reservation_mismatch: list[dict[str, Any]] = field(default_factory=list)  # 8 현재 형식인데 used 예약 출처가 다름(P5)
 
     @property
     def count(self) -> int:
-        return len(self.missing_origin) + len(self.review_without_creator) + len(self.reservation_mismatch)
+        return (len(self.missing_origin) + len(self.review_without_creator) + len(self.creator_without_review)
+                + len(self.reservation_mismatch))
 
 
 def reservation_disagrees(row: PartProvenanceRow) -> bool:
@@ -250,10 +254,11 @@ def reservation_disagrees(row: PartProvenanceRow) -> bool:
 
 
 def audit_provenance(rows: list[PartProvenanceRow], fmt: PartNoFormat) -> ProvenanceFindings:
-    """검사 6·7a·8. 한 품목을 여러 검사에서 겹쳐 세지 않는다.
+    """검사 6·7a·7b·8. 한 품목을 여러 검사에서 겹쳐 세지 않는다.
 
     - 6: 출처가 없으면 여기서만 보고하고 7·8은 보지 않는다(`registry migrate parts --apply`가 채운다)
     - 7a: review인데 created_by_review가 없으면 여기서만 보고한다(같은 원인이 8의 review_id 비교에도 걸리므로)
+    - 7b: review가 아닌데(seed·import) created_by_review가 있으면 여기서만 보고한다
     - 8: 현재 형식(fmt.matches)이고 used 예약이 있는 행만 본다. 예약이 없으면 검사 3, 다른 접두어는 대상이 아니다
     """
     found = ProvenanceFindings()
@@ -262,6 +267,9 @@ def audit_provenance(rows: list[PartProvenanceRow], fmt: PartNoFormat) -> Proven
             found.missing_origin.append({"part_no": row.part_no, "created_by_review": row.created_by_review})
         elif row.record_origin == ORIGIN_REVIEW and row.created_by_review is None:
             found.review_without_creator.append(row.part_no)
+        elif row.record_origin != ORIGIN_REVIEW and row.created_by_review is not None:
+            found.creator_without_review.append({"part_no": row.part_no, "record_origin": row.record_origin,
+                                                 "created_by_review": row.created_by_review})
         elif row.has_used and fmt.matches(row.part_no) and reservation_disagrees(row):
             found.reservation_mismatch.append({
                 "part_no": row.part_no, "record_origin": row.record_origin, "created_by_review": row.created_by_review,

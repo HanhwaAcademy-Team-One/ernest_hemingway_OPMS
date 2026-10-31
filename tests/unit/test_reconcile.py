@@ -19,10 +19,12 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
-from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED
+from registry.ops_commands import MIGRATE_PARTS
+from registry.origin import ORIGIN_IMPORT, ORIGIN_REVIEW, ORIGIN_SEED
 from registry.part_no import VOID_REASONS, VOID_REJECTED
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
+from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
 from registry.stores.registry_audit import (
     InMemoryRegistryAudit, PartProvenanceRow, ReservationRow, audit_provenance, audit_reservations, provenance_row,
 )
@@ -187,7 +189,7 @@ def test_check3_reports_current_format_part_without_used_reservation(env: Env) -
     longer = fmt.prefix + "0" + fmt.format(51).removeprefix(fmt.prefix)  # 자릿수 하나 더
     other_prefix = "Q-" + fmt.format(52).removeprefix(fmt.prefix)
     for part_no in (current, longer, other_prefix):  # 현재 형식은 첫째뿐
-        env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, record_origin=ORIGIN_SEED)
+        env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, None, record_origin=ORIGIN_SEED)
     report = env.reconcile(apply=True)
     assert report.reservations.parts_without_used == [current]  # 시드(used 예약이 있음)와 다른 형식은 보고하지 않는다
     assert current in env.repo.parts  # 보고만
@@ -206,7 +208,7 @@ def test_seed_reservation_is_not_joined_with_ops_db(env: Env) -> None:
     """origin=seed(review_id 없음)인 used 예약은 운영 DB와 조인하지 않고, 그 품목은 검사 3을 통과한다."""
     part_no = part_no_format().format(99)
     env.repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin="seed")
-    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, record_origin=ORIGIN_SEED)
+    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, None, record_origin=ORIGIN_SEED)
     assert [r.part_no for r in InMemoryRegistryAudit(env.repo).review_reservations()] == []
     assert env.reconcile().problems == 0
 
@@ -324,25 +326,32 @@ def test_audit_provenance_one_check_per_row() -> None:
     n = fmt.format
     ulid = new_ulid()
     rows = [
-        prov(n(1), ORIGIN_SEED, "seed", (ORIGIN_SEED, None)),  # 정상 시드(U5 전 'seed' 값이 남아도 7b는 U5)
+        prov(n(1), ORIGIN_SEED, None, (ORIGIN_SEED, None)),  # 정상 시드(created_by_review 없음)
         prov(n(2), ORIGIN_REVIEW, ulid, (ORIGIN_REVIEW, ulid)),  # 정상 검토 건
         prov(n(3), ORIGIN_REVIEW, "R1", (None, "R1")),  # ULID 꼴이 아니어도 7에 걸리지 않고, 이전 예약은 review로 비교
-        prov(n(4), None, "seed", (ORIGIN_SEED, None)),  # 6 출처 없음(예약이 있어도 8에서 다시 세지 않는다)
+        prov(n(4), None, LEGACY_SEED_REVIEW_ID, (ORIGIN_SEED, None)),  # 6 출처 없음(예약이 있어도 8에서 다시 세지 않는다)
         prov(n(5), ORIGIN_REVIEW, None, (ORIGIN_REVIEW, ulid)),  # 7a(review_id 비교도 어긋나지만 8에서 다시 세지 않는다)
-        prov(n(6), ORIGIN_SEED, "seed", (ORIGIN_REVIEW, ulid)),  # 8 시드 품목인데 예약은 review
-        prov(n(7), ORIGIN_SEED, "seed", (None, "R9")),  # 8 이전 예약(origin 없음)은 review로 본다
+        prov(n(6), ORIGIN_SEED, None, (ORIGIN_REVIEW, ulid)),  # 8 시드 품목인데 예약은 review
+        prov(n(7), ORIGIN_SEED, None, (None, "R9")),  # 8 이전 예약(origin 없음)은 review로 본다
         prov(n(8), ORIGIN_REVIEW, ulid, (ORIGIN_REVIEW, "R-other")),  # 8 예약 review_id가 created_by_review와 다름
         prov(n(9), ORIGIN_REVIEW, ulid, (ORIGIN_SEED, None)),  # 8 검토 건 품목인데 예약은 seed
         prov(n(10), ORIGIN_REVIEW, ulid, None),  # 예약 없음: 검사 3의 몫
-        prov("B-10234", ORIGIN_SEED, "seed", (ORIGIN_REVIEW, ulid)),  # 다른 접두어: 검사 8 대상이 아니다
+        prov("B-10234", ORIGIN_SEED, None, (ORIGIN_REVIEW, ulid)),  # 다른 접두어: 검사 8 대상이 아니다
+        prov(n(11), ORIGIN_SEED, LEGACY_SEED_REVIEW_ID, (ORIGIN_SEED, None)),  # 7b U2~U4 코드로 적재한 시드의 표지값
+        prov(n(12), ORIGIN_IMPORT, ulid, None),  # 7b 들여온 품목인데 소유 검토 건이 있음
+        prov(n(13), ORIGIN_SEED, ulid, (ORIGIN_REVIEW, ulid)),  # 7b(예약도 어긋나지만 8에서 다시 세지 않는다)
     ]
     found = audit_provenance(rows, fmt)
-    assert found.missing_origin == [{"part_no": n(4), "created_by_review": "seed"}]
+    assert found.missing_origin == [{"part_no": n(4), "created_by_review": LEGACY_SEED_REVIEW_ID}]
     assert found.review_without_creator == [n(5)]
+    assert found.creator_without_review == [
+        {"part_no": n(11), "record_origin": ORIGIN_SEED, "created_by_review": LEGACY_SEED_REVIEW_ID},
+        {"part_no": n(12), "record_origin": ORIGIN_IMPORT, "created_by_review": ulid},
+        {"part_no": n(13), "record_origin": ORIGIN_SEED, "created_by_review": ulid}]
     assert [m["part_no"] for m in found.reservation_mismatch] == [n(6), n(7), n(8), n(9)]
-    assert found.reservation_mismatch[1] == {"part_no": n(7), "record_origin": ORIGIN_SEED, "created_by_review": "seed",
+    assert found.reservation_mismatch[1] == {"part_no": n(7), "record_origin": ORIGIN_SEED, "created_by_review": None,
                                              "used_origin": ORIGIN_REVIEW, "used_review_id": "R9"}
-    assert found.count == 6
+    assert found.count == 9
 
 
 def test_audit_provenance_clean_rows_report_nothing() -> None:
@@ -374,12 +383,22 @@ def test_reconcile_reports_provenance_and_counts_problems(env: Env) -> None:
 def test_review_part_without_creator_is_check7a_not_unknown(env: Env) -> None:
     """record_origin=review인데 created_by_review가 없는 품목(P2 위반)은 운영 DB와 조인하지 않는다(이중 보고 방지, 3절 표 15행)."""
     part_no = part_no_format().format(77)
-    # U5 전까지 _Part.created_by_review 타입은 str이다(U5가 str | None으로 바꾼다)
-    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, None,  # type: ignore[arg-type]
-                                           record_origin=ORIGIN_REVIEW)
+    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, None, record_origin=ORIGIN_REVIEW)
     report = env.reconcile()
     assert report.unknown == [] and report.mismatched == []
     assert report.provenance.review_without_creator == [part_no]
+
+
+def test_seed_parts_have_no_creator_and_legacy_marker_is_check7b(env: Env) -> None:
+    """시드 품목에는 created_by_review가 없다(D3). U2~U4 코드로 적재해 옛 표지값이 남은 시드는 검사 7b가 보고한다."""
+    seed_nos = ["P-00000000001", "P-00000000002", "P-00000000003"]
+    assert [env.repo.master.parts[p].created_by_review for p in seed_nos] == [None, None, None]
+    assert env.reconcile().provenance.count == 0
+    env.repo.master.parts["P-00000000002"].created_by_review = LEGACY_SEED_REVIEW_ID
+    report = env.reconcile(apply=True)
+    assert report.provenance.creator_without_review == [
+        {"part_no": "P-00000000002", "record_origin": ORIGIN_SEED, "created_by_review": LEGACY_SEED_REVIEW_ID}]
+    assert report.problems == 1 and report.unknown == []  # 보고만 하고 운영 DB와 조인하지 않는다
 
 
 def test_audit_module_renamed() -> None:
@@ -395,14 +414,16 @@ def test_cli_lines_for_provenance_checks() -> None:
     from registry import cli
     from registry.stores.registry_audit import ProvenanceFindings
 
-    found = ProvenanceFindings(missing_origin=[{"part_no": "P-1", "created_by_review": "seed"}],
+    found = ProvenanceFindings(missing_origin=[{"part_no": "P-1", "created_by_review": LEGACY_SEED_REVIEW_ID}],
                                review_without_creator=["P-2"],
+                               creator_without_review=[{"part_no": "P-5"}, {"part_no": "P-6"}, {"part_no": "P-7"}],
                                reservation_mismatch=[{"part_no": "P-3"}, {"part_no": "P-4"}])
     report = service.ReconcileReport(mismatched=[], unknown=[], applied=[], provenance=found)
     lines = cli._reconcile_lines(report, apply=False)
-    assert lines[0] == "어긋난 건 4건"
-    assert lines[1].startswith("- 6 ") and "1건" in lines[1] and "`registry migrate parts --apply`" in lines[1]
-    assert lines[2].startswith("- 7 ") and "1건" in lines[2]
-    assert lines[3].startswith("- 8 ") and "2건" in lines[3]
+    assert lines[0] == "어긋난 건 7건"
+    assert lines[1].startswith("- 6 ") and "1건" in lines[1] and f"`{MIGRATE_PARTS}`" in lines[1]
+    assert lines[2].startswith("- 7 ") and "1건" in lines[2] and "없는" in lines[2]  # 7a
+    assert lines[3].startswith("- 7 ") and "3건" in lines[3] and "있는" in lines[3] and f"`{MIGRATE_PARTS}`" in lines[3]
+    assert lines[4].startswith("- 8 ") and "2건" in lines[4]
     assert cli._reconcile_lines(service.ReconcileReport(mismatched=[], unknown=[], applied=[]), apply=False) == [
         "어긋난 건 없음"]

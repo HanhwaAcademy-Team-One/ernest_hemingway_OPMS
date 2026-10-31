@@ -80,16 +80,16 @@ def test_record_origin_is_keyword_only_and_required() -> None:
 
 
 def test_n1_new_registration_on_seed_number_rolls_back(repo: InMemoryProductRepo) -> None:
-    """정상 예약(R2)은 시드 번호를 내지 않으므로 요청을 직접 만든다. 시드는 소유자가 다르므로(U5부터 None) 롤백한다."""
+    """정상 예약(R2)은 시드 번호를 내지 않으므로 요청을 직접 만든다. 시드는 소유자가 없으므로(None) 롤백한다."""
     seed_part = repo.parts[SEED_NO]
     before_part, before_refs = copy.deepcopy(seed_part), copy.deepcopy(repo.master.supplier_part_refs)
     before_docs, before_seed_reservations = copy.deepcopy(repo.master.source_docs), copy.deepcopy(repo.seed_reservations)
     review_id = new_ulid()
     result = repo.register_part(request(review_id, SEED_NO, supplier_part={**SEED_SUPPLIER_PART, "source": "document"}))
     assert (result.outcome, result.code) == ("rolled_back", "part_no_collision")
-    # created_by_review는 시드에 저장된 값 그대로다(U2: 'seed', U5부터 None)
-    assert result.data == {"part_no": SEED_NO, "created_by_review": seed_part.created_by_review,
-                           "record_origin": ORIGIN_SEED}
+    # 시드 품목에는 소유 검토 건이 없다(CR-002 D3)
+    assert seed_part.created_by_review is None
+    assert result.data == {"part_no": SEED_NO, "created_by_review": None, "record_origin": ORIGIN_SEED}
     assert repo.parts[SEED_NO] == before_part  # 시드 값·출처 그대로
     assert repo.master.supplier_part_refs == before_refs and repo.master.source_docs == before_docs
     assert repo.seed_reservations == before_seed_reservations and repo.reservations == {}
@@ -102,9 +102,9 @@ def test_n3_parts_created_by_review_selects_review_origin_only(repo: InMemoryPro
     review_id = new_ulid()
     registered = register_new(repo, review_id)
     broken = part_no_format().format(900)  # P2 위반(손으로 만듦): review인데 created_by_review가 없다
-    repo.master.parts[broken] = _Part(broken, "HexBolt", {}, None, None, record_origin=ORIGIN_REVIEW)  # type: ignore[arg-type]
-    seed_without_owner = part_no_format().format(901)  # U5 뒤 시드 모양(created_by_review 없음)
-    repo.master.parts[seed_without_owner] = _Part(seed_without_owner, "HexBolt", {}, None, None,  # type: ignore[arg-type]
+    repo.master.parts[broken] = _Part(broken, "HexBolt", {}, None, None, record_origin=ORIGIN_REVIEW)
+    seed_without_owner = part_no_format().format(901)  # 시드 모양(created_by_review 없음)
+    repo.master.parts[seed_without_owner] = _Part(seed_without_owner, "HexBolt", {}, None, None,
                                                   record_origin=ORIGIN_SEED)
     assert repo.parts_created_by_review() == [{"part_no": registered, "review_id": review_id},
                                               {"part_no": broken, "review_id": None}]

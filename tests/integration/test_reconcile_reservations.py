@@ -111,7 +111,7 @@ def test_checks_1_to_5_and_apply(env: Env) -> None:
     run(env.client, "MATCH (r:PartReservation {part_no: $p}) SET r.created_at = datetime() - duration({days: $d})",
         p=stale_no, d=31)  # 2 settings 30일보다 오래됨
     stray = fmt.format(500)
-    run(env.client, "CREATE (:Part {part_no: $p, created_by_review: 'seed', record_origin: 'seed'})",
+    run(env.client, "CREATE (:Part {part_no: $p, record_origin: 'seed'})",
         p=stray)  # 3 예약 없는 현재 형식 :Part
     copy = env.task("in_review")
     copy_no = env.reserve(copy, copy=False)  # 4 운영 DB 사본 없음
@@ -119,7 +119,7 @@ def test_checks_1_to_5_and_apply(env: Env) -> None:
     voided_no = env.reserve(voided)
     env.products.void_active_reservation(voided, "rejected")  # 5 T6 뒤 record_resume 전에 멈춤
     run(env.client, "CREATE (:PartReservation {part_no: $p, origin: 'seed', status: 'used', created_at: datetime()}) "
-        "CREATE (:Part {part_no: $p, created_by_review: 'seed', record_origin: 'seed'})",
+        "CREATE (:Part {part_no: $p, record_origin: 'seed'})",
         p=fmt.format(900))  # 시드: 조인하지 않고 3도 통과
 
     report = env.reconcile()

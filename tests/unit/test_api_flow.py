@@ -14,6 +14,8 @@ import pytest
 from registry.config import PROJECT_ROOT
 from registry.contracts import CONTRACT_VERSION, ActionView, DocumentView, DraftView
 from registry.llm.gold_llm import GoldLLM
+from registry.ops_commands import MIGRATE_REVIEW_PAYLOADS
+from registry.payload_migration import migrate_review_payloads
 from tests.api_util import Api, ApiFactory, api_factory
 
 GOLD = PROJECT_ROOT / "data" / "gold"
@@ -289,7 +291,25 @@ def test_outdated_payload_is_409_and_current_is_200(make: ApiFactory) -> None:
     assert res.status_code == 409 and code(res) == "PAYLOAD_OUTDATED"
     assert res.json()["error"]["details"] == {
         "review_id": review_id, "stored_version": "1", "current_version": CONTRACT_VERSION,
-        "command": "uv run registry migrate review-payloads --apply"}
+        "command": MIGRATE_REVIEW_PAYLOADS}
+    assert MIGRATE_REVIEW_PAYLOADS == "registry migrate review-payloads --apply"  # 운영 명령 형식은 `registry …`
     saved = api.client.patch(f"/api/v1/drafts/{review_id}", json={**round_of(draft), "edits": NEW_SPEC03})
     assert saved.status_code == 409 and code(saved) == "PAYLOAD_OUTDATED"
     assert api.ops.list_draft_edits(review_id) == {}  # 쓰기 전에 멈춤
+
+
+def test_migrate_review_payloads_clears_payload_outdated(make: ApiFactory) -> None:
+    """409 PAYLOAD_OUTDATED가 안내한 명령(migrate review-payloads --apply)을 돌리면 같은 초안이 200이 된다."""
+    api = make(gold("spec_03_bom_sts"))
+    draft = api.start("spec_03_bom_sts.txt")
+    review_id = draft["review_id"]
+    stored = api.ops.current_payload(review_id)
+    assert stored is not None
+    api.ops.record_payload(review_id, stored["review_round"], {**stored, "contract_version": "1"})
+    assert api.client.get(f"/api/v1/drafts/{review_id}").status_code == 409
+    assert migrate_review_payloads(api.ops, apply=False).changes == 1  # dry run은 쓰지 않는다
+    assert api.client.get(f"/api/v1/drafts/{review_id}").status_code == 409
+    assert migrate_review_payloads(api.ops, apply=True).changes == 1
+    res = api.client.get(f"/api/v1/drafts/{review_id}")
+    assert res.status_code == 200 and res.json() == draft
+    assert migrate_review_payloads(api.ops, apply=True).changes == 0  # 멱등

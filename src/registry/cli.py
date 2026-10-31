@@ -19,6 +19,9 @@ from registry import service
 from registry.config import PROJECT_ROOT, get_settings
 from registry.context import CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, require
 from registry.graph import build_graph
+from registry.ops_commands import (
+    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, RECONCILE,
+)
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.registry_audit import ProvenanceFindings
@@ -34,9 +37,8 @@ seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
 eval_app = typer.Typer(no_args_is_help=True, help="평가 전용 Neo4j(NEO4J_EVAL_URI)")
 app.add_typer(eval_app, name="eval")
-# 이전 운영 순서(CR-002 D11). 하나로 고정해 도움말·안내 문구가 모두 이 줄을 쓴다
-MIGRATE_ORDER = "registry migrate reservations --apply → registry migrate parts --apply → registry reconcile --apply"
-migrate_app = typer.Typer(no_args_is_help=True, help=f"Neo4j 데이터 모델 이전. 순서: {MIGRATE_ORDER}")
+# 이전 운영 순서(CR-002 D11)는 ops_commands에 하나로 고정해 도움말·안내 문구와 API 오류 안내가 모두 같은 줄을 쓴다
+migrate_app = typer.Typer(no_args_is_help=True, help=f"저장된 데이터 모델 이전(Neo4j·운영 DB). 순서: {MIGRATE_ORDER}")
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
@@ -158,7 +160,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
-    registry reconcile --apply.
+    registry migrate review-payloads --apply → registry reconcile --apply.
     --apply가 고치는 것은 등록 기록 누락과 예약 검사 1(종료된 검토 건의 active 예약)뿐이고 나머지는 보고만 한다.
     """
     with _backend() as (graph, backend):
@@ -171,6 +173,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
                             "rejected_not_recorded": found.rejected_not_recorded},
            "provenance": {"missing_origin": origin.missing_origin,
                           "review_without_creator": origin.review_without_creator,
+                          "creator_without_review": origin.creator_without_review,
                           "reservation_mismatch": origin.reservation_mismatch}})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
@@ -191,7 +194,7 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         lines.append(f"- 2 오래된 active 예약 {len(found.stale_active)}건(보고만. 검토를 마치면 정리된다)")
     if found.parts_without_used:
         lines.append(f"- 3 used 예약이 없는 현재 형식의 품목 {len(found.parts_without_used)}건(보고만. "
-                     "이전 데이터면 `registry migrate reservations --apply`)")
+                     f"이전 데이터면 `{MIGRATE_RESERVATIONS}`)")
     if found.reserved_copy_mismatch:
         lines.append(f"- 4 운영 DB 예약 사본이 마지막 예약과 다름 {len(found.reserved_copy_mismatch)}건(보고만)")
     if found.rejected_not_recorded:
@@ -206,9 +209,12 @@ def _provenance_lines(origin: ProvenanceFindings) -> list[str]:
     lines = []
     if origin.missing_origin:
         lines.append(f"- 6 출처 기록(record_origin)이 없는 품목 {len(origin.missing_origin)}건(보고만. 이전 전 데이터면 "
-                     "`registry migrate parts --apply`. 그 뒤에도 남으면 created_by_review를 분류하지 못한 품목이라 사람이 판단한다)")
+                     f"`{MIGRATE_PARTS}`. 그 뒤에도 남으면 created_by_review를 분류하지 못한 품목이라 사람이 판단한다)")
     if origin.review_without_creator:
         lines.append(f"- 7 검토 건 출처인데 created_by_review가 없는 품목 {len(origin.review_without_creator)}건(보고만)")
+    if origin.creator_without_review:
+        lines.append(f"- 7 시드·들여온 출처인데 created_by_review가 있는 품목 {len(origin.creator_without_review)}건(보고만. "
+                     f"옛 표지값 'seed'면 `{MIGRATE_PARTS}`가 지운다)")
     if origin.reservation_mismatch:
         lines.append(f"- 8 품목 출처와 같은 번호의 used 예약 출처가 다름 {len(origin.reservation_mismatch)}건(보고만)")
     return lines
@@ -355,7 +361,8 @@ def migrate_reservations(
     """예약 노드를 번호마다 하나로 옮기고(D20) CR-001 모양으로 맞춘다(origin 채우기 T10, 등록이 끝난 active를 used로 T9).
 
     기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 한 트랜잭션으로 이전한다. 다시 돌리면 0건이다.
-    순서: registry migrate reservations --apply → registry migrate parts --apply → registry reconcile --apply.
+    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    registry migrate review-payloads --apply → registry reconcile --apply.
     품번 형식은 기록하지 않는다. 형식 기록이 없고 발급 이력이 있는 DB는 초기화한 뒤 시드를 다시 적재한다.
     """
     from registry.stores.reservation_migration import migrate_reservations as run
@@ -363,7 +370,7 @@ def migrate_reservations(
     with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
         report = run(client, apply=apply)
     typer.echo("\n".join(report.lines()))
-    typer.echo("다음: `registry migrate parts --apply`(품목 출처 이전)" if apply else
+    typer.echo(f"다음: `{MIGRATE_PARTS}`(품목 출처 이전)" if apply else
                f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
 
@@ -371,20 +378,46 @@ def migrate_reservations(
 def migrate_parts(
     apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
 ) -> None:
-    """품목 출처를 기록한다(CR-002 D11): record_origin이 없는 :Part를 created_by_review로 분류해 채우고,
-    시드 협력사 품번 연결(REFERS_TO)의 표지값 review_id='seed'를 지운다.
+    """품목 출처를 기록하고 옛 표지값 'seed'를 지운다(CR-002 D11).
 
+    record_origin이 없는 :Part를 created_by_review로 분류해 채우고, 출처가 이미 seed인 :Part에 남은
+    created_by_review='seed'와 시드 협력사 품번 연결(REFERS_TO)의 review_id='seed'를 지운다.
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 다시 읽고 분류한 뒤 쓴다. 다시 돌리면 0건이다.
     'seed'는 seed, ULID는 review로 채운다. 그 밖의 값(null, rv-0001 같은 표시 번호)은 쓰지 않고 보고만 한다(사람이 판단).
-    순서: registry migrate reservations --apply → registry migrate parts --apply → registry reconcile --apply.
+    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    registry migrate review-payloads --apply → registry reconcile --apply.
     """
     from registry.stores.part_migration import migrate_parts as run
 
     with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
         report = run(client, apply=apply)
     typer.echo("\n".join(report.lines()))
-    typer.echo("다음: `registry reconcile --apply`(출처 검사 6~8 포함)" if apply else
+    typer.echo(f"다음: `{MIGRATE_REVIEW_PAYLOADS}`(저장된 검토 payload의 계약 버전)" if apply else
                f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
+@migrate_app.command("review-payloads")
+def migrate_review_payloads(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """운영 DB에 저장된 검토 payload(review_payload)의 계약 버전을 현재 버전으로 올린다.
+
+    contract_version이 현재보다 낮은 행만 대상이고, 버전 값만 바꾼 결과가 현재 계약으로 검증될 때만 올린다.
+    검증에 실패한 행과 버전을 읽을 수 없거나 현재보다 높은 행은 쓰지 않고 보고만 한다(사람이 판단).
+    기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 쓴다. 다시 돌리면 0건이다.
+    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    registry migrate review-payloads --apply → registry reconcile --apply.
+    """
+    from registry.payload_migration import migrate_review_payloads as run
+    from registry.stores.ops_repo import SqlOpsRepo
+
+    ops = SqlOpsRepo(get_settings().DATABASE_URL)
+    try:
+        report = run(ops, apply=apply)
+    finally:
+        ops.close()
+    typer.echo("\n".join(report.lines()))
+    typer.echo(f"다음: `{RECONCILE}`" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
 
 @seed_app.command("load")

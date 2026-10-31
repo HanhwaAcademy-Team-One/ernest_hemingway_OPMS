@@ -19,7 +19,7 @@ CLEAN = loader.GitState(commit="0" * 40, dirty=False)
 # 시드 제품을 sync 보호 검사용으로 직접 넣는다(seed load는 Step 2b). 개념형 값은 HAS_VALUE도 함께 만든다
 INSERT_TEST_PART = """
 MATCH (c:Class {code: $class_code})
-CREATE (p:Part {part_no: $part_no, created_by_review: 'seed'})-[:INSTANCE_OF]->(c)
+CREATE (p:Part {part_no: $part_no, record_origin: 'seed'})-[:INSTANCE_OF]->(c)
 SET p += $values
 WITH p
 UNWIND $concepts AS cv

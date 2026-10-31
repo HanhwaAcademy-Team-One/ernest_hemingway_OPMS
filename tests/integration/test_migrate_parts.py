@@ -107,6 +107,7 @@ def test_apply_satisfies_p1_p2_p3_and_is_idempotent(legacy_db: tuple[Neo4jClient
     assert applied.applied
     assert (applied.seed, applied.review, applied.unknown, applied.links_cleared, applied.link_mismatch) == (
         dry.seed, dry.review, dry.unknown, dry.links_cleared, dry.link_mismatch)
+    assert applied.seed_creator_cleared == dry.seed_creator_cleared == []  # 출처가 이미 seed인 품목은 없다
 
     after = parts(client)
     unknown = {row["part_no"] for row in applied.unknown}
@@ -158,5 +159,45 @@ def test_reconcile_check6_until_migrated(legacy_seeded: Neo4jClient, ctx: Regist
         migrate_parts(legacy_seeded, apply=True)
         after = service.reconcile(graph, base, audit=audit)
         assert after.provenance.count == 0 and after.problems == 0  # 시드 예약(origin=seed)과 출처가 같아 검사 8도 통과
+    finally:
+        ops.close()
+
+
+@pytest.fixture
+def interim_seeded(clean_neo4j: Neo4jClient) -> Neo4jClient:
+    """CR-002 U2~U4 코드로 seed load한 모양: 출처(record_origin=seed)는 있지만 created_by_review·REFERS_TO.review_id에
+    옛 표지값이 남았다."""
+    clean_neo4j.schema(ddl.ALL)
+    loader.sync(clean_neo4j, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
+    run(clean_neo4j, "MATCH (p:Part) SET p.created_by_review = $legacy", legacy=LEGACY_SEED_REVIEW_ID)
+    run(clean_neo4j, "MATCH ()-[r:REFERS_TO]->() SET r.review_id = $legacy", legacy=LEGACY_SEED_REVIEW_ID)
+    return clean_neo4j
+
+
+def test_apply_clears_interim_seed_markers(interim_seeded: Neo4jClient, ctx: RegistryContext) -> None:
+    """출처가 이미 seed인 품목에 남은 표지값을 지운다. 그 전에는 reconcile 검사 7b가 보고하고, 뒤에는 0건이다. 멱등하다."""
+    client = interim_seeded
+    ops = SqlOpsRepo("sqlite://")
+    try:
+        base = dataclasses.replace(ctx, products=Neo4jProductRepo(client, fmt=part_no_format()), ops=ops)
+        graph = build_graph().compile(checkpointer=InMemorySaver())
+        audit = Neo4jRegistryAudit(client)
+        before = service.reconcile(graph, base, audit=audit)
+        assert [row["part_no"] for row in before.provenance.creator_without_review] == SEED_NOS
+        assert before.problems == len(SEED_NOS)
+
+        dry = migrate_parts(client, apply=False)
+        assert (dry.seed, dry.review, dry.unknown, dry.seed_creator_cleared) == ([], [], [], SEED_NOS)
+        assert len(dry.links_cleared) >= 1 and dry.link_mismatch == []
+        applied = migrate_parts(client, apply=True)
+        assert (applied.seed_creator_cleared, applied.links_cleared) == (dry.seed_creator_cleared, dry.links_cleared)
+        for props in parts(client).values():
+            assert props["record_origin"] == ORIGIN_SEED and "created_by_review" not in props
+        assert all("review_id" not in link["props"] for link in links(client))
+
+        after = service.reconcile(graph, base, audit=audit)
+        assert after.provenance.count == 0 and after.problems == 0
+        assert migrate_parts(client, apply=True).changes == 0
     finally:
         ops.close()
