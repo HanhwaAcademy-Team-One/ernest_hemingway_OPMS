@@ -410,16 +410,27 @@ def test_c1_new_ops_db_does_not_touch_existing_parts(env: Env) -> None:
     assert report.mismatched == [] and [u["part_no"] for u in report.unknown] == ["P-000001"]
 
 
-def test_c2_sequence_reset_collides_then_takes_a_new_number(env: Env) -> None:
-    env.flow("spec_01_hexbolt_clean").resume("approve")
-    p1 = part(env.client, "P-000001")
-    # :Sequence와 예약 노드가 함께 사라진 상황(다른 DB를 가리키는 등). 예약 노드가 남아 있으면 예약 단계에서 건너뛰어
-    # 등록 단계의 충돌까지 오지 않는다(test_sequence_reset_skips_reserved_numbers). D20
-    env.client.write(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) SET s.next = 1").consume())
-    env.client.write(lambda tx: tx.run("MATCH (r:PartReservation) DELETE r").consume())
-    flow = env.flow("spec_08_rule_violations").resume("edit", edits={"length": "40"}).resume("approve")
+def test_c2_sequence_reset_collides_then_takes_a_new_number(seeded: Neo4jClient, ctx: RegistryContext) -> None:
+    # CR-001 R2 뒤로는 예약 단계가 :Part가 있는 번호를 건너뛰어(:Sequence와 예약 노드가 함께 사라져도) 순번 되돌림만으로는
+    # 등록 단계의 충돌까지 오지 않는다. 등록 단계의 created_by_review 확인은 예약 뒤 같은 번호의 :Part가 다른 경로로 생긴 경우의
+    # 안전망으로 남으므로, 첫 등록 직전에 다른 검토 건의 :Part를 그 번호로 만들어 재현한다
+    calls = {"n": 0}
+
+    def foreign_part_once(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            seeded.write(lambda tx: tx.run(
+                "MATCH (c:Class {code: 'HexBolt'}) "
+                "CREATE (:Part {part_no: $p, created_by_review: 'R-other', created_at: datetime()})-[:INSTANCE_OF]->(c)",
+                p=state["part_no"]).consume())
+        return register(state, runtime)
+
+    env = Env(seeded, ctx, register=foreign_part_once)
+    flow = env.flow("spec_08_rule_violations").resume("edit", edits={"length": "40"})
+    flow.resume("approve")
     assert "part_no_collision" in flow.issues() and flow.blockers() == []
-    assert part(env.client, "P-000001") == p1
+    # 다른 검토 건의 품목을 덮어쓰지 않는다
+    assert one(env.client, "MATCH (p:Part {part_no: 'P-000001'}) RETURN p.created_by_review") == "R-other"
     rows = env.client.read(lambda tx: [r.data() for r in tx.run(
         "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status, "
         "r.void_reason AS void_reason, r.voided_at IS NOT NULL AS has_voided_at ORDER BY part_no", r=flow.review_id)])
@@ -429,7 +440,7 @@ def test_c2_sequence_reset_collides_then_takes_a_new_number(env: Env) -> None:
     statuses = env.client.read(lambda tx: [(r["part_no"], r["status"]) for r in tx.run(
         "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status ORDER BY part_no",
         r=flow.review_id)])
-    assert statuses == [("P-000001", "void"), ("P-000002", "active")]  # 그 review_id의 void 1개 + active 1개
+    assert statuses == [("P-000001", "void"), ("P-000002", "used")]  # 그 review_id의 void 1개 + used 1개(CR-001 T3)
 
 
 def test_sequence_reset_skips_reserved_numbers(env: Env) -> None:
