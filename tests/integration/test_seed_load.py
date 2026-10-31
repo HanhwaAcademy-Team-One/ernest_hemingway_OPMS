@@ -8,9 +8,12 @@ from typing import Any
 
 import pytest
 
+from registry.config import load_settings
 from registry.ontology import loader
 from registry.ontology.source import Neo4jOntologySource, OntologyVersionNotFound
+from registry.part_no import PartNoFormat, PartNoFormatMismatch
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.seed import SeedError
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, set_version
 
@@ -97,3 +100,93 @@ def test_neo4j_ontology_source_reads_current_and_caches(synced: Neo4jClient, tmp
 def test_neo4j_ontology_source_without_sync(clean_neo4j: Neo4jClient) -> None:
     with pytest.raises(OntologyVersionNotFound, match="ontology sync"):
         Neo4jOntologySource(clean_neo4j).current_version()
+
+
+# ---------------------------------------------------------------------------- CR-001 시드 예약(T0, D-a·D-a2·V1)
+
+
+def _fmt() -> PartNoFormat:
+    return load_settings(environ={}, dotenv_path=None).part_no.to_format()
+
+
+def _seed_with(tmp_path: Path, part_nos: dict[int, str]) -> Path:
+    """data/seed를 복사해 parts.yaml의 i번째 품번을 바꾼다."""
+    seed = Path(shutil.copytree(SEED_DIR, tmp_path / "seed"))
+
+    def change(data: Any) -> None:
+        for i, part_no in part_nos.items():
+            data["parts"][i]["part_no"] = part_no
+    edit_yaml(seed / "parts.yaml", change)
+    return seed
+
+
+def _reservations(client: Neo4jClient) -> list[dict[str, Any]]:
+    return client.read(lambda tx: [r.data() for r in tx.run(
+        "MATCH (r:PartReservation) RETURN r.part_no AS part_no, r.origin AS origin, r.status AS status, "
+        "r.review_id AS review_id, r.used_at IS NOT NULL AS has_used_at ORDER BY part_no")])
+
+
+def _sequence(client: Neo4jClient) -> dict[str, Any]:
+    return _one(client, "MATCH (s:Sequence {name: 'part'}) "
+                        "RETURN s.next AS next, s.prefix AS prefix, s.digits AS digits")
+
+
+def test_seed_in_current_format_gets_used_seed_reservations(synced: Neo4jClient, tmp_path: Path) -> None:
+    fmt = _fmt()
+    seed = _seed_with(tmp_path, {0: fmt.format(1), 2: fmt.format(3)})
+    loader.seed_load(synced, BASE, seed, fmt=fmt)
+    expected = [{"part_no": fmt.format(n), "origin": "seed", "status": "used", "review_id": None, "has_used_at": True}
+                for n in (1, 3)]
+    assert _reservations(synced) == expected  # B-10235는 다른 접두어라 예약 없이(D-a2)
+    assert _sequence(synced) == {"next": 4, "prefix": fmt.prefix, "digits": fmt.digits}
+    first = _counts(synced)
+    loader.seed_load(synced, BASE, seed, fmt=fmt)  # 다시 해도 같다(MERGE)
+    assert _counts(synced) == first and _reservations(synced) == expected and _sequence(synced)["next"] == 4
+    assert Neo4jProductRepo(synced, fmt=fmt).reserve_part_no("R1") == fmt.format(4)
+
+
+def test_seed_with_other_prefix_has_no_reservation_and_records_format(synced: Neo4jClient) -> None:
+    fmt = _fmt()
+    loader.seed_load(synced, BASE, SEED_DIR, fmt=fmt)
+    assert _reservations(synced) == []
+    assert _sequence(synced) == {"next": 1, "prefix": fmt.prefix, "digits": fmt.digits}
+
+
+def test_seed_keeps_a_larger_sequence(synced: Neo4jClient, tmp_path: Path) -> None:
+    fmt = _fmt()
+    synced.write(lambda tx: tx.run("CREATE (:Sequence {name: 'part', next: 10, prefix: $prefix, digits: $digits})",
+                                   prefix=fmt.prefix, digits=fmt.digits).consume())
+    loader.seed_load(synced, BASE, _seed_with(tmp_path, {0: fmt.format(2)}), fmt=fmt)
+    assert _sequence(synced)["next"] == 10  # next = max(next, 최대 순번 + 1)
+
+
+def test_seed_with_same_prefix_but_wrong_format_writes_nothing(synced: Neo4jClient, tmp_path: Path) -> None:
+    """V1: 현재 접두어로 시작하는데 형식이 틀리면 실패하고 아무것도 쓰지 않는다. 메시지에 기대 형식 예를 보인다."""
+    fmt = _fmt()
+    wrong = f"{fmt.prefix}{'0' * (fmt.digits - 2)}1"  # 자릿수 하나 모자람
+    seed = _seed_with(tmp_path, {0: fmt.format(1), 1: wrong})
+    before = _counts(synced)
+    with pytest.raises(SeedError, match=wrong) as caught:
+        loader.seed_load(synced, BASE, seed, fmt=fmt)
+    assert fmt.format(1) in str(caught.value)
+    assert _counts(synced) == before
+
+
+def test_seed_clashing_with_review_reservation_writes_nothing(synced: Neo4jClient, tmp_path: Path) -> None:
+    fmt = _fmt()
+    issued = Neo4jProductRepo(synced, fmt=fmt).reserve_part_no("R1")  # 검토 건이 먼저 받은 번호
+    seed = _seed_with(tmp_path, {0: issued})
+    before = (_counts(synced), _reservations(synced), _sequence(synced))
+    with pytest.raises(SeedError, match=issued):
+        loader.seed_load(synced, BASE, seed, fmt=fmt)
+    assert (_counts(synced), _reservations(synced), _sequence(synced)) == before
+
+
+def test_seed_load_refuses_a_different_recorded_format(synced: Neo4jClient) -> None:
+    fmt = _fmt()
+    synced.write(lambda tx: tx.run("CREATE (:Sequence {name: 'part', next: 1, prefix: $prefix, digits: $digits})",
+                                   prefix=fmt.prefix, digits=fmt.digits + 1).consume())
+    before = _counts(synced)
+    with pytest.raises(PartNoFormatMismatch):
+        loader.seed_load(synced, BASE, SEED_DIR, fmt=fmt)
+    assert _counts(synced) == before
