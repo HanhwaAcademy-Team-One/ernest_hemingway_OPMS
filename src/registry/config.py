@@ -17,6 +17,8 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_PATH = PROJECT_ROOT / "settings.yaml"
 DOTENV_PATH = PROJECT_ROOT / ".env"
@@ -90,6 +92,16 @@ class ApiSettings(_Section):
     max_queue: int
 
 
+class PartNoSettings(_Section):
+    """신규 품번 형식(CR-001). 범위는 스키마 검증 경계이고 운영 임계값이 아니다."""
+
+    prefix: str = Field(pattern=PREFIX_PATTERN)
+    digits: int = Field(ge=MIN_DIGITS, le=MAX_DIGITS, strict=True)
+
+    def to_format(self) -> PartNoFormat:
+        return PartNoFormat(prefix=self.prefix, digits=self.digits)
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -108,6 +120,7 @@ class Settings(_Section):
     llm: LlmSettings
     upload: UploadSettings
     api: ApiSettings
+    part_no: PartNoSettings
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"

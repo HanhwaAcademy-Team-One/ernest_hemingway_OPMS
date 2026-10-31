@@ -56,6 +56,62 @@ def test_non_positive_request_timeout_is_rejected(tmp_path: Path, value: str) ->
         load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
 
 
+def _with_part_no(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 part_no 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^part_no:.*?(?=^\S|\Z)", lambda _: section, text, flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 part_no 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def test_part_no_section_gives_current_format(settings: Settings) -> None:
+    fmt = settings.part_no.to_format()
+    assert (fmt.prefix, fmt.digits) == ("P-", 6)  # CR-001 D-f: U5 전까지는 현행 형식
+    assert fmt.format(1) == "P-000001"
+
+
+@pytest.mark.parametrize(("prefix", "digits", "expected"), [
+    ("P-", 6, "P-000001"), ("P-", 11, "P-00000000001"), ("PN-", 18, "PN-" + "0" * 17 + "1"), ("P", 6, "P000001"),
+])
+def test_valid_part_no_section_is_accepted(tmp_path: Path, prefix: str, digits: int, expected: str) -> None:
+    path = _with_part_no(tmp_path, f'part_no:\n  prefix: "{prefix}"\n  digits: {digits}\n')
+    s = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+    assert s.part_no.to_format().format(1) == expected
+
+
+@pytest.mark.parametrize("prefix", ["", "p-", "P1", "-P", "P_", "Ｐ-", "P -"])
+def test_bad_part_no_prefix_is_rejected(tmp_path: Path, prefix: str) -> None:
+    path = _with_part_no(tmp_path, f'part_no:\n  prefix: "{prefix}"\n  digits: 6\n')
+    with pytest.raises(ValidationError, match="prefix"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("digits", ["5", "19", "0", "-1", "6.5", '"6"', "true"])
+def test_part_no_digits_out_of_range_is_rejected(tmp_path: Path, digits: str) -> None:
+    path = _with_part_no(tmp_path, f'part_no:\n  prefix: "P-"\n  digits: {digits}\n')
+    with pytest.raises(ValidationError, match="digits"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [
+    'part_no:\n  prefix: "P-"\n  digits: 6\n  check: luhn\n',  # 체크 디짓 필드는 두지 않는다(D-d)
+    'part_no:\n  prefix: "P-"\n',
+    'part_no:\n  digits: 6\n',
+    "",  # 절 자체가 없음
+])
+def test_part_no_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_part_no(tmp_path, section)
+    with pytest.raises(ValidationError, match="part_no"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_part_no_section_is_immutable(settings: Settings) -> None:
+    with pytest.raises(ValidationError):
+        settings.part_no.digits = 11  # type: ignore[misc]
+
+
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
     empty = tmp_path / "settings.yaml"
     empty.write_text("", encoding="utf-8")
