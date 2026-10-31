@@ -274,7 +274,7 @@
   ],
   "duplicates": [
     {
-      "part_no": "B-10234",
+      "part_no": "P-00000000001",
       "label": "육각볼트 M8 30mm SUS304 아연도금",
       "class_code": "HexBolt",
       "score": 1.0,
@@ -309,7 +309,7 @@
       "conflicts": {}
     },
     {
-      "part_no": "F-2001",
+      "part_no": "P-00000000003",
       "label": "육각플랜지볼트 M8 25mm SUS304 아연도금",
       "class_code": "HexFlangeBolt",
       "score": 0.75,
