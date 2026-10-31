@@ -88,3 +88,11 @@ def test_feedback_message_fails_on_missing_field() -> None:
     with pytest.raises(KeyError):
         feedback_message("link_not_found")
     assert "B-99999" in feedback_message("link_not_found", part_no="B-99999")
+
+
+def test_link_not_found_bad_format_message() -> None:
+    """CR-001 Q14: 정확히 일치하는 품번이 없고 형식도 맞지 않을 때의 문구. 형식 예시를 함께 보인다."""
+    message = feedback_message("link_not_found", "bad_format", part_no="X-1", example="P-000001")
+    assert message == "X-1은(는) 품번 형식(P-000001)이 아닙니다. 연결할 품번을 다시 확인해 주세요"
+    with pytest.raises(KeyError):
+        feedback_message("link_not_found", "bad_format", part_no="X-1")  # 예시가 빠지면 실패

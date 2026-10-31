@@ -80,6 +80,7 @@ FEEDBACK_MESSAGES: dict[tuple[str, str | None], str] = {
     ("ontology_changed", "register"): "등록하는 사이 규칙 버전이 {before}에서 {after}(으)로 바뀌어 등록하지 않았습니다. "
                                       "다시 승인하면 새 규칙으로 확인합니다",
     ("link_not_found", None): "연결하려던 품번 {part_no}이(가) 부품 마스터에 없습니다. 연결할 품번을 다시 골라 주세요",
+    ("link_not_found", "bad_format"): "{part_no}은(는) 품번 형식({example})이 아닙니다. 연결할 품번을 다시 확인해 주세요",
     ("link_conflict", None): "연결하려던 품번 {part_no}과(와) 핵심 속성이 다릅니다({props}). "
                              "같은 부품이 맞으면 차이를 확인했다고 표시하고 다시 승인해 주세요",
     ("duplicate_unresolved", None): "같은 부품으로 확정된 기존 품번 {part_no}이(가) 있어 신규로 등록할 수 없습니다. "

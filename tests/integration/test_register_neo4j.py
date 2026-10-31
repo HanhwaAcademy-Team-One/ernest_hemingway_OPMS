@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.runtime import Runtime
 
 from registry import service
+from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT
 from registry.context import RegistryContext
 from registry.graph import build_graph
@@ -26,6 +28,8 @@ from registry.state import PipelineState
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest, RegisterResult
+from tests import scenarios as sc
+from tests.conftest import SAMPLE_SPEC
 from tests.fakes import FakeLLM
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
@@ -467,3 +471,62 @@ def test_duplicate_appearing_at_register_goes_stale_then_links(env: Env) -> None
     b.resume("approve", link_to=a.part_no())
     assert b.status == "registered"
     assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 1
+
+
+# ---------------------------------------------------------------------------- CR-001 U3: 반려 폐기(T6), 실행기 동기 모드
+
+
+def reservations_of(client: Neo4jClient, review_id: str) -> list[tuple[str, str, str | None, bool]]:
+    return client.read(lambda tx: [(r["part_no"], r["status"], r["void_reason"], r["voided"]) for r in tx.run(
+        "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status, "
+        "r.void_reason AS void_reason, r.voided_at IS NOT NULL AS voided ORDER BY part_no", r=review_id)])
+
+
+def test_reject_after_returned_registration_voids_reservation(seeded: Neo4jClient, ctx: RegistryContext) -> None:
+    """예약 뒤 되돌아온 검토 건을 반려하면 그 예약이 void(rejected)가 된다(T6). 운영 DB는 rejected, review_action은 두 건."""
+    assert ctx.settings is not None
+    fmt = ctx.settings.part_no.to_format()
+    calls = {"n": 0}
+
+    def drop_required_once(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            state = {**state, "normalized": {k: v for k, v in state["normalized"].items() if k != "strengthGrade"}}
+        return register(state, runtime)
+
+    env = Env(seeded, ctx, register=drop_required_once)
+    flow = env.flow("spec_01_hexbolt_clean").resume("approve")
+    assert "revalidation_failed" in flow.issues()
+    assert reservations_of(seeded, flow.review_id) == [(fmt.format(1), "active", None, False)]
+
+    flow.resume("reject", reject_reason="OTHER")
+    assert flow.status == "rejected"
+    assert reservations_of(seeded, flow.review_id) == [(fmt.format(1), "void", "rejected", True)]
+    task = env.ops.get_review_task(flow.review_id)
+    assert task is not None and task["status"] == "rejected"
+    assert [a["action"] for a in env.ops.list_review_actions(flow.review_id)] == ["approve", "reject"]
+    # 다시 폐기해도 아무것도 하지 않는다(active에만 매치)
+    assert env.base.products is not None
+    assert env.base.products.void_active_reservation(flow.review_id, "rejected") is None
+
+
+def test_runner_sync_two_reviews_get_consecutive_used_numbers(env: Env, tmp_path: Path) -> None:
+    """CR-001 동시성 2(R6)의 Neo4j판: 실행기 동기 모드에서 서로 다른 검토 건 둘의 승인을 테스트가 정한 순서로 돌린다."""
+    assert env.base.settings is not None
+    fmt = env.base.settings.part_no.to_format()
+    run_ctx = dataclasses.replace(env.base, llm=sc.two_new_parts_llm())
+    runner = Runner(run_ctx, lambda: nullcontext(env.graph), max_queue=5, sync=True)
+    second_doc = tmp_path / "spec_m8_40.txt"
+    second_doc.write_text(sc.SECOND_SPEC_TEXT, encoding="utf-8")
+    start = one(env.client, "MATCH (s:Sequence {name: 'part'}) RETURN s.next") or 1
+
+    order = sc.approve_two_in_order(runner, run_ctx, SAMPLE_SPEC, second_doc)
+    runner.close()
+
+    expected = [fmt.format(start), fmt.format(start + 1)]  # 서로 다르고, 승인 순서대로 연속
+    tasks = [env.ops.get_review_task(review_id) for review_id in order]
+    assert [(t["status"], t["part_no"]) for t in tasks if t is not None] == [("registered", p) for p in expected]
+    for review_id, part_no in zip(order, expected, strict=True):
+        assert reservations_of(env.client, review_id) == [(part_no, "used", None, False)]
+        assert one(env.client, "MATCH (p:Part {part_no: $p}) RETURN p.created_by_review", p=part_no) == review_id
+    assert one(env.client, "MATCH (s:Sequence {name: 'part'}) RETURN s.next") == start + 2
