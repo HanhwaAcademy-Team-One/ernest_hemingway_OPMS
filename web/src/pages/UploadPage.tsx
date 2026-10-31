@@ -55,7 +55,8 @@ export default function UploadPage() {
 
   const add = (list: ArrayLike<File> | null) => {
     if (!list) return;
-    setFiles((prev) => [...prev, ...Array.from(list).map((f) => checkFile(f))]);
+    const rows = Array.from(list, (f) => checkFile(f)); // input을 비우기 전에 복사한다(FileList는 input과 함께 비워진다)
+    setFiles((prev) => [...prev, ...rows]);
   };
   const update = (id: number, patch: Partial<Row>) => setFiles((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const okFiles = files.filter((f) => f.ok);
