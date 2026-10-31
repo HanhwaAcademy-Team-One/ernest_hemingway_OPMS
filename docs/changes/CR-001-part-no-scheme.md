@@ -447,3 +447,24 @@ U3와 U4는 서로 다른 파일만 고친다. U4는 `register.record_committed`
   - 9-1 체크 디짓 없음(D-d), 9-2 개발 DB는 사용자가 직접 초기화하고 절차는 DECISIONS에(D-g), 9-3 위임 답변 그대로, 9-4 미추적 데이터 범위 밖(D-h), 9-6 `stale_reservation_days: 30`을 U4가 추가(D-i)
   - 8절: settings.yaml·config.py를 고치는 단위 순서(U1 → U4 → U5), U4·U6 범위
   - 머리말: 승인 표시는 사용자 직접 확인 뒤로 미룸
+
+---
+
+## 구현 중 달라진 점
+
+위 본문은 승인본(v3)이라 고치지 않는다. 구현(U1~U5)과 정리(U4b)에서 본문과 달라진 곳을 여기에 적는다. PRD와 `docs/DECISIONS.md`('CR-001 품번 체계' 절)는 구현을 기준으로 썼다.
+
+### R3 회복 경로 정정(3절 #runtime, 7절 '노드' review(R3))
+- 본문: review 노드(반려)의 Neo4j 일시 오류는 노드 재시도 정책이 노드를 다시 돌린다. 7절 테스트도 '가짜 `ProductRepo`가 첫 호출에 일시 오류를 내고 두 번째에 성공하면 노드 재시도 뒤 `review_action`이 한 건'이라고 썼다.
+- 구현: review 노드는 interrupt를 품고 있어 노드 재시도 정책 대상(`retry.RETRY_NODES`)이 아니다. 재개 뒤 노드 안에서 다시 돌리면 재개 값을 잃고 다시 interrupt하기 때문이다.
+- 실제 회복 경로: 폐기(`void_active_reservation`)가 실패하면 그 실행이 노드 오류로 끝나 검토 건이 `failed`가 되고, 운영 DB에는 `record_resume`의 쓰기가 하나도 들어가지 않으며, 예약은 `active`로 남는다. `registry retry`로 같은 thread를 입력 없이 다시 실행하면 LangGraph가 체크포인트의 재개 값으로 review를 다시 돌려 폐기 → 기록을 한다(다시 interrupt하지 않는다). 테스트는 '첫 시도 일시 오류 → retry 뒤 `review_action` 한 건, `review_task`는 `rejected`'와 '폐기가 계속 실패하면 `review_task`는 `rejected`가 아님'으로 고쳤다(`tests/unit/test_reservation_flow.py`).
+- 바뀌지 않은 것: 쓰기 순서(폐기 → `record_resume`), 그 이유(부분 실패 때 운영 DB가 아직 대기 상태), 두 쓰기의 멱등성, reconcile 검사 5와 `registry retry` 안내.
+
+### 정리(U4b)
+- **예약 읽기 객체 주입**: reconcile의 예약 검사는 운영 도구 전용 읽기 Protocol `ReservationAudit`(`stores/reservation_audit.py`)로 읽는다. `ProductRepo` Protocol은 바꾸지 않았다(본문 3절 Protocol 표 그대로). 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다. 쓰기(T8)는 그대로 `ProductRepo.void_active_reservation`이다.
+- **상수 통합**: 예약 종료 사유(`rejected`·`linked`·`part_no_collision`)와 출처(`review`·`seed`·`import`)의 값 이름을 `part_no.py` 한 곳에 두고 `VOID_REASONS`·`ORIGINS`를 그 상수로 만든다. 다른 모듈의 같은 문자열 상수와 쿼리 안의 리터럴(`'review'`)을 없앴다. `part_no_collision`이 이슈 코드와 같은 문자열이어야 한다는 것(Q9)은 테스트로 고정한다.
+- **형식 인자 필수**: 본문 3절은 '두 구현 모두 `PartNoFormat`을 받는다'고만 썼다. 구현 중에는 생성자·seed load가 형식을 받지 않으면 `settings.yaml`을 읽는 기본값이 있었는데, 정리에서 형식 인자를 필수로 했다. 형식은 조립하는 곳(`settings.part_no`)에서만 온다.
+
+### 모두 0인 번호 거부(3절 #storage `PartNoFormat`)
+- 본문: `matches(s)`는 `^{re.escape(prefix)}\d{digits}$`, `seq_of`는 형식에 맞으면 순번.
+- 구현: `P-00000000000`(모두 0)은 형식에 맞지 않는다(`seq_of`가 None, `matches`가 거짓). `format`이 낼 수 없는 번호(순번은 1부터)를 seed load·reconcile이 현재 형식으로 받아들이지 않게 했다. 그래서 시드에 `P-00000000000`이 있으면 V1(접두어는 같은데 형식이 틀림)로 seed load가 실패한다. 숫자 칸도 `\d`가 아니라 ASCII `[0-9]`만 받는다(`\d`는 전각 숫자 등 다른 문자 체계의 숫자도 받는다).
