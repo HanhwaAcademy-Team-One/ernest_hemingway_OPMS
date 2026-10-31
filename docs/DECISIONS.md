@@ -1,6 +1,6 @@
 # 결정 기록 · 부품 등록 자동화 뼈대
 
-`docs/PRD.md`(v0.3.8)의 가정과 부록 B~G. 절 번호·앵커는 PRD를 가리킨다.
+`docs/PRD.md`(v0.3.8)의 가정과 부록 B~G, 그리고 변경 요청(CR)의 결정 요약. 절 번호·앵커는 PRD를 가리킨다. CR의 상세 설계는 `docs/changes/`에 있다.
 
 ## 가정과 팀 확인 필요 사항
 
@@ -41,7 +41,7 @@
 | D17 | 일시 오류 재시도를 실행당 LLM 호출 상한에 셀까(구 T10)(10/30, Step 9 전) | 세지 않는다. 상한(`llm.max_calls_per_invocation`, 3)은 응답을 받은 호출만 센다. 재시도 정책(11절)의 일시 오류(타임아웃·연결·429·5xx)로 실패한 시도는 세지 않고, 그 횟수는 재시도 정책(`settings.retry.max_attempts`, 노드당 3회)이 묶는다. 스키마 불일치·400류 요청 오류·거부 응답은 모델이 답한 호출이라 세고 재시도하지 않는다. 근거: 상한 3은 논리 예산(매핑 1 + 추출 2)과 같아 여유가 0이다. 재시도를 세면 재추출 사양서(spec_01)가 네트워크 상태에 따라 failed가 되어 3회 반복 평가가 흔들리고, 11절 재시도 정책이 무의미해진다. 상한의 목적(반복 처리 요청의 크레딧 소모 차단)은 재시도 정책의 노드당 최대 3회로 이미 묶인다. SDK 내부 재시도는 끄고(`get_chat_model`의 `max_retries=0`) 노드 재시도 정책 하나로만 묶는다. openai SDK는 기본 2회를 재시도해(408·409·429·5xx·연결·타임아웃) 노드 재시도와 겹치면 호출 하나가 최대 9번 나가고, SDK 안의 재시도는 상한·LangSmith 기록 밖이다 | `llm/client.py`(`CallBudget.check`·`charge`, `invoke_structured`), `tests/unit/test_llm_retry_budget.py`. PRD 11절 '호출 상한' 문장은 다음 개정(v0.3.8)에서 "응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다"로 고친다 |
 | D18 | LLM 요청 타임아웃(10/30, Step 9 전, Step 10 전 갱신) | `settings.llm.request_timeout: 60`(초, 양수만). `get_chat_model`이 `timeout`으로 넘긴다. 처음에는 임시값 120이었고, Step 9 실험 지연(성공 84건, 전체 p99 5.07초·최댓값 5.07초)을 본 뒤 60으로 정했다(10/30 승인). 재추출(`retry_count=1`)·실제 문서 지연 표본이 생기면 다시 정한다. 최악 대기는 노드 재시도 3회 × 60초 = 3분(이전 120초일 때 6분). 근거: 기본값으로는 langchain-openai가 `timeout=None`을 넘겨 SDK가 무제한으로 기다리고, 타임아웃 오류가 나지 않아 노드 재시도(D17)도 돌지 않는다. 참고(10/30 조회): LangSmith `parts-registry-dev`의 LLM 실행 131건 (10/30 06:25~08:59 UTC), 성공 121건 중앙값 3.71초·최댓값 6.73초, 실패 10건은 모두 temperature 400 | `settings.yaml`, `config.py`(`LlmSettings.request_timeout`), `llm/client.py`. PRD 11절에 타임아웃 문장을 더한다(v0.3.8) |
 | D19 | temperature를 보낼까(10/30, Step 9 전) | 보내지 않는다. `settings.llm.temperature: null`이면 `get_chat_model` params에서 뺀다. 다른 모델로 비교 실험할 때만 값을 넣는다. `SettingsChatModel`의 거부 설정 빼기는 다른 모델용 안전장치로 남긴다. 근거: GPT-6.1 Sol은 추론 모델이라 temperature를 받지 않는다. 지금까지는 프로세스마다 첫 호출이 400(`Unsupported value: 'temperature'`)으로 거부된 뒤 빼고 다시 불렀다. LangSmith `parts-registry-dev` 조회(10/30): 거부 10건이 모두 서로 다른 trace의 첫 LLM 실행이었고, 같은 trace에서 약 0.01초 뒤 성공 호출이 이어졌다(프로세스 식별은 LangSmith에 없어 '프로세스마다 첫 호출'은 거부 기억이 프로세스 단위라는 구현에서 나온 추정). Step 9 평가 주의: 반복 실행 간 차이는 temperature 0으로 막을 수 없다(추론 모델은 받지 않는다). 반복 간 차이는 `num_repetitions`로 측정하고, 판정은 Step 5의 '반복 통과' 기준(class_code·presence·ambiguous·인용 원문)처럼 흔들려도 되는 값과 안 되는 값을 나눠 한다 | `settings.yaml`, `config.py`(`LlmSettings.temperature: float | None`), `llm/client.py`. PRD 부록 A 머리말·Step 0 settings의 'temperature 0'을 v0.3.8에서 고친다 |
-| D20 | `:PartReservation` 그래프 모델(10/30, Step 8 수정) | B안: 번호마다 노드 하나 `(:PartReservation {part_no, review_id, status: 'active'|'void', created_at, voided_at, void_reason})`. review_id마다 active는 최대 하나, 폐기 번호는 재사용하지 않는다(순번이 되돌려져도 이미 예약된 번호는 건너뛴다). 고유 제약은 `PartReservation.review_id` 대신 `PartReservation.part_no`(`part_reservation_part_no`) + `review_id` 일반 인덱스(`part_reservation_review_id`). `void_reservation(review_id, part_no, reason)`의 reason은 issues.py에 등록된 이슈 코드(register는 `part_no_collision`). 잠금 순서: 한 쓰기 트랜잭션에서 ① `:Sequence`에 쓰기 잠금 ② 이 review_id의 active 조회 ③ 있으면 그 번호 ④ 없으면 순번부터 후보 `RESERVE_SCAN_WINDOW`(1000)개를 쿼리 하나(`FIRST_FREE_PART_NO`)로 살펴 예약되지 않은(active·void 없는) 첫 번호로 active 노드를 만들고 순번을 그 다음으로 맞춘다. 창 안이 모두 예약돼 있으면 `ReservationWindowFull`로 예약 없이 멈춘다(10/30 추가, 아래 'PRD와 다르게 한 것'). 잠금을 확인보다 먼저 잡아 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보지 않게 한다. 이전: `registry migrate reservations`(기본 dry run, `--apply`면 `ddl.ALL`로 예전 제약을 지우고 새 제약·인덱스를 만든 뒤 voided의 번호마다 void 노드(`void_reason=null`, `migrated_at`)를 만들고 voided를 지운다. 다시 돌리면 변화 0). 운영 Neo4j(10/30 dry run): 바뀔 노드 0개. 이유: 폐기 시각·이유 보존, 메모리 저장소와 같은 모델, PRD 10.3절 status 설계와 일치 | `ontology/ddl.py`, `stores/product_queries.py`·`product_repo.py`·`memory_product_repo.py`·`reservation_migration.py`, `nodes/register.py`, `cli.py`. PRD 10.3·10.6절, Step 2a·Step 8 문구(v0.3.8) |
+| D20 | `:PartReservation` 그래프 모델(10/30, Step 8 수정) | B안: 번호마다 노드 하나 `(:PartReservation {part_no, review_id, status: 'active'|'void', created_at, voided_at, void_reason})`. review_id마다 active는 최대 하나, 폐기 번호는 재사용하지 않는다(순번이 되돌려져도 이미 예약된 번호는 건너뛴다). 고유 제약은 `PartReservation.review_id` 대신 `PartReservation.part_no`(`part_reservation_part_no`) + `review_id` 일반 인덱스(`part_reservation_review_id`). `void_reservation(review_id, part_no, reason)`의 reason은 issues.py에 등록된 이슈 코드(register는 `part_no_collision`). 잠금 순서: 한 쓰기 트랜잭션에서 ① `:Sequence`에 쓰기 잠금 ② 이 review_id의 active 조회 ③ 있으면 그 번호 ④ 없으면 순번부터 후보 `RESERVE_SCAN_WINDOW`(1000)개를 쿼리 하나(`FIRST_FREE_PART_NO`)로 살펴 예약되지 않은(active·void 없는) 첫 번호로 active 노드를 만들고 순번을 그 다음으로 맞춘다. 창 안이 모두 예약돼 있으면 `ReservationWindowFull`로 예약 없이 멈춘다(10/30 추가, 아래 'PRD와 다르게 한 것'). 잠금을 확인보다 먼저 잡아 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보지 않게 한다. 이전: `registry migrate reservations`(기본 dry run, `--apply`면 `ddl.ALL`로 예전 제약을 지우고 새 제약·인덱스를 만든 뒤 voided의 번호마다 void 노드(`void_reason=null`, `migrated_at`)를 만들고 voided를 지운다. 다시 돌리면 변화 0). 운영 Neo4j(10/30 dry run): 바뀔 노드 0개. 이유: 폐기 시각·이유 보존, 메모리 저장소와 같은 모델, PRD 10.3절 status 설계와 일치 | `ontology/ddl.py`, `stores/product_queries.py`·`product_repo.py`·`memory_product_repo.py`·`reservation_migration.py`, `nodes/register.py`, `cli.py`. PRD 10.3·10.6절, Step 2a·Step 8 문구(v0.3.8). CR-001(10/31)이 `origin`·`used`·`used_at`을 더하고, 폐기 사유를 이슈 코드와 분리한 목록(`rejected`·`linked`·`part_no_collision`)으로 바꾸고, `void_reservation`을 `void_active_reservation(review_id, reason)`으로 바꿨다(아래 'CR-001 품번 체계') |
 | D21 | spec_06 클래스 null을 허용 답으로 둘까(10/30, Step 10 전) | 두지 않는다(보류). 원문에 머리 형상이 없는 사양서(spec_06)에서 모델이 클래스를 null로 답하는 것을 허용 답으로 만들지 않는다. 사람이 set_class로 확인하는 흐름이 맞고, class_match 감점(Step 9 기준 0.875)은 알려진 결과로 둔다. 점수를 올리려고 프롬프트를 추측하는 방향으로 고치지 않는다(원칙 4). 코드·gold·평가자는 바꾸지 않았다 | 기록만(`README.md` 평가 절에 실험 비교 때 주의 한 줄) |
 | D22 | 업로드한 협력사 품번을 운영 DB 어디에 둘까(10/31, Step 10 사후 승인) | `source_doc.supplier_part_no` 컬럼(nullable)을 더한다. `OpsRepo.add_source_doc(..., supplier_part_no=None)`로 쓰고 처리 시작(A-02) 때 그래프 입력으로 넘긴다. 이미 있는 SQLite 파일에는 `SqlOpsRepo`가 엔진을 처음 만들 때(프로세스마다 첫 사용 때 한 번) `create_all` 뒤 `_add_missing_columns`가 컬럼 목록을 읽어 없을 때만 고정 DDL(`ALTER TABLE source_doc ADD COLUMN supplier_part_no VARCHAR`)을 실행한다. 있으면 건너뛰고, 기존 행의 값은 null이다. 근거: 화면과 계약(`DocumentView.supplier_part_no`)이 업로드 때 협력사 품번을 보내는데, 업로드(A-01)와 처리 시작 사이에 둘 곳이 PRD 10.7절 표에 없다. 이 값은 사람이 업로드 폼에 넣은 입력값이라 원칙 16(문서에서 읽은 협력사 품번은 사람 확인 없이 저장하지 않는다)과 무관하다 | 운영 DB `source_doc`, `stores/ops_repo.py`(`_ADD_COLUMNS`), `test_add_missing_columns_is_idempotent`(새 파일·이전 파일, 두 번 열기). 10/31 `data/ops.sqlite`에 더해졌다. PRD 10.7절은 v0.3.9 |
 
@@ -85,7 +85,7 @@
 | 재추출 범위 | format, evidence_mismatch, 원문에 흔적이 있는 missing_required만. 사람이 값을 준 뒤(overrides 있음)에는 없음, set_class 직후 첫 추출은 허용 | settings `extract.retryable_codes`, 7절 재추출 대상 |
 | 임계값 | 매핑 0.70, 유사 확정 0.95·의심 0.70, 재추출 1회. 길이 허용오차 0.2mm는 온톨로지 값(발표의 설명용 값) | settings 또는 classes.yaml만 수정, 데이터셋으로 재조정 |
 | 문서당 후보 수 | 뼈대는 문서 1개 = 후보 1개. 이후 문서 단계·후보 단계를 나누고 후보마다 별도 thread | State·CLI에 문서 단위 추가 |
-| 품번 형식·순번 | 신규는 `P-000001`. 순번과 예약은 Neo4j(`:Sequence`, `:PartReservation`), review_id에 묶어 예약. 충돌하면 예약을 폐기하고 새 번호. 시드는 발표 예시 유지 | Step 8 |
+| 품번 형식·순번 | CR-001(10/31)로 바꿨다. 신규·시드 모두 `P-` + 0으로 채운 11자리(`settings.part_no`, `P-00000000001`)이고 의미 없는 단일 순번이다. 순번과 예약은 Neo4j(`:Sequence`, `:PartReservation`), review_id에 묶어 승인 뒤 예약. 쓰이지 않은 예약은 폐기하고 어떤 번호도 재사용하지 않는다. 처음에는 `P-000001`(6자리)과 발표 예시 시드(`B-10234` 등)였다 | 아래 'CR-001 품번 체계', PRD 10.3절 |
 | 식별자 | `review_id`·`doc_id`는 ULID(저장소를 넘나드는 키). `rv-0001`·`doc-0001`은 표시 번호 | 3절 원칙 11, 5절, 10.7절 |
 | 중복 판정 시점 | 검토 전 dedupe + 신규 등록 순간 재확인(`:DedupeLock`, stale). 검토 대기 건끼리의 사전 비교는 하지 않는다 | 7절, 10.7절. 대기 건끼리 미리 경고하려면 운영 DB에 검토 대기 블로킹 키를 두는 확장 |
 | 협력사 | 코드 목록(`suppliers.yaml`)에 있는 것만. 협력사 품번은 비교 키로 찾고 원래 표기로 보인다. 문서에서 읽은 협력사 품번은 사람 확인 후에만 저장 | 10.1절, 10.3절, 7절 reserve 3 |
@@ -315,6 +315,89 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 | 부록 G 누락 | PRD를 고친다 | v0.3.6 작성 때 부록 추가 명령이 실행되지 않은 실수였다. 이 부록이다 |
 | A.4 note 덧붙임 | PRD를 레포에 맞춘다 | LLM이 준 note는 "(LLM: 원래 note)"로 뒤에 붙인다 |
 
+## CR-001 품번 체계 (10/31)
+
+상세 설계와 근거는 [`docs/changes/CR-001-part-no-scheme.md`](changes/CR-001-part-no-scheme.md)(v3 승인)다. 이 절은 결정 요약과 운영 절차만 둔다. 구현은 통합 브랜치 `cr-001`에서 단위 U1~U6으로 나눠 했다(설계서 8절). PRD에는 맨 앞 'CR-001 변경'과 각 앵커(#neo4j, #storage, #ops-db, #issues, #nodes, #runtime, #gold, #done)에 반영했다.
+
+### 결정 요약
+
+출처: **직접** = 사용자가 품번 체계 grill 세션에서 답함. **위임** = 세션 opms-02가 사용자 위임으로 답하고 슈퍼바이저 opms-56이 확정(사용자 직접 확인은 대기, 설계서 9절). **설계** = 설계서가 정한 구현 세부. **검토** = 슈퍼바이저 opms-56의 아키텍처 검토 의견(R·V 번호). **슈퍼바이저** = 사용자 위임으로 opms-56이 미결을 정함.
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| Q1 | 품번에 의미를 담지 않는 단일 순번(분류 접두어 없음) | 직접 |
+| Q5 | `P-` + 숫자 11자리, 0으로 채운 고정 폭(`P-00000000001`, 13자). 고정 폭이라 문자열 정렬이 번호 순서와 같다 | 직접 |
+| Q2·Q8 | 시드 품번(`B-`, `F-`)도 새 형식으로 바꾸고 gold·예시도 함께 바꾼다(사양 변경) | 직접 |
+| Q3 | 예약은 승인 뒤에(현행 유지) | 직접 |
+| Q4·Q7 | 쓰이지 않은 예약은 폐기하고, 어떤 번호도 재사용하지 않는다 | 직접 |
+| Q6 | 품번의 원장은 이 시스템(Neo4j `:Sequence`). ERP는 등록이 끝난 뒤 받아 간다 | 위임 |
+| Q9 | 예약 상태 `active → used \| void`. `used`는 신규 등록 커밋과 같은 트랜잭션. 폐기 사유는 이슈 코드와 분리한 닫힌 목록 `rejected`·`linked`·`part_no_collision`. 방치된 `active`는 자동 만료하지 않고 reconcile이 보고만 | 위임 |
+| Q10 | `linked` 폐기는 연결 커밋 트랜잭션 안. `rejected` 폐기는 review 노드가 재개 뒤 `record_resume`보다 먼저(R3). 폐기 메서드는 `void_active_reservation(review_id, reason) -> str \| None` 하나 | 위임 + 검토 + 설계 |
+| Q11 | 형식은 `settings.yaml` `part_no: {prefix, digits}` 한 곳. `:Sequence`에 기록해 고정하고 다르면 거부. 상한(`10**digits - 1`) 초과는 전용 예외 | 위임 |
+| Q12·Q13 | 품번은 삭제하지 않는다(나중에 obsolete). ERP 연동은 지금 만들지 않고 outbox 방향만 기록 | 위임 |
+| Q14 | `link_to` 입력은 공백 제거·NFKC·대문자 → 정확 일치 → 없을 때만 형식으로 메시지를 나눈다. 0 자동 채움 없음 | 위임 |
+| Q15·R6 | 순서는 결정적인 테스트 둘(잠금 확인, 실행기 동기 모드)이 증명하고, 스레드 동시 예약은 보조 스트레스 테스트 | 위임 + 검토 |
+| Q16·Q17 | `migrate reservations`를 넓혀 `used` 전환·`origin` 채우기를 맡긴다. 형식 이전 명령은 만들지 않는다(기록 없음 + 발급 이력 있음이면 초기화 안내 오류) | 위임 |
+| Q18·Q19·Q20 | 운영 DB `reserved_part_no`는 '마지막으로 예약한 번호(이력)'이고 스키마는 그대로. `used`·`linked` 전환은 dry_run 롤백 지점 앞. review 노드는 이미 주입받는 `ctx.products`로 폐기(의존에 `ProductRepo`) | 위임 |
+| D-a·R1 | `:PartReservation.origin ∈ {review, seed, import}`. 시드는 `origin=seed`, `review_id=null`인 `used` 예약. `import`는 값 자리만 | 설계 + 검토 |
+| D-a2·V1 | 현재 접두어로 시작하지 않는 시드는 예약 없이 적재, 접두어는 같은데 형식이 틀리면 seed load 실패 | 설계 + 검토 |
+| R2 | 빈 번호 찾기는 예약 노드뿐 아니라 같은 번호의 `:Part`도 건너뛴다 | 검토 |
+| D-b | 등록 때 예약이 `active`가 아니면 롤백(`part_no_collision`, `data.reason="reservation_not_active"`) | 설계 |
+| D-c | 예약할 때 그 검토 건에 `used` 예약이 있으면 그 번호를 돌려준다(등록 커밋 뒤 재실행) | 설계 |
+| D-d | 체크 디짓은 넣지 않는다. `PartNoFormat`에 `check` 필드도 두지 않는다 | 슈퍼바이저 |
+| D-e | 리비전은 품번 형식에 넣지 않는다. 나중에 `(part_no, rev)` 키의 별도 노드 | 검토(R5) |
+| D-f | 구조를 먼저 바꾸고(U1~U4는 `digits: 6`) 형식 값과 시드 변환은 U5에서 함께 | 설계(R4) |
+| D-g | 개발 DB는 사용자가 직접 초기화한다. 에이전트는 실행하지 않는다(아래 절차) | 슈퍼바이저 |
+| D-h | `data/demo_seed/`·`data/samples/`(미추적)는 범위 밖(아래 안내) | 슈퍼바이저 |
+| D-i | `settings.reconcile.stale_reservation_days: 30`(보고 전용) | 슈퍼바이저 |
+
+### 승인된 사양 변경: gold·테스트 기대값
+
+형식(Q5)과 시드 번호(Q2·Q8)를 사용자가 직접 정했으므로, 그에 따라 기대값이 바뀌는 것은 테스트를 통과시키려는 수정이 아니라 승인된 사양 변경이다(CLAUDE.md '하지 말 것'의 예외 근거). 매핑은 파일 순서대로 `B-10234 → P-00000000001`, `B-10235 → P-00000000002`, `F-2001 → P-00000000003`이고, 신규 품번은 `P-00000000004`부터다(seed load가 `:Sequence.next`를 시드 최대 순번 다음으로 올린다). 바뀐 파일은 `settings.yaml`(`digits: 11`), `data/seed/parts.yaml`, `data/gold/spec_02~05`, 계약 예시(`contract_examples.py` → `contracts/examples/`), 테스트·웹의 품번 리터럴이다(목록은 설계서 7절 '기대값 변경 목록'). 경로(path)·판정(verdict)·묶음(GOLD_STAGES)은 바뀌지 않는다. 협력사 품번(`HB-0830`)과 제품 목업 id(`P-0006` 등)는 치환 대상이 아니다.
+
+### 운영 순서: migrate → reconcile
+
+이전 데이터(CR-001 전의 예약)가 있는 DB는 다음 순서로 맞춘다. 앞의 두 명령은 기본 dry run이다.
+1. `uv run registry migrate reservations`(바뀔 것 확인)
+2. `uv run registry migrate reservations --apply`: 옛 모양 → 번호마다 노드 하나(D20), `origin` 채우기(T10), 등록이 끝난 `active` → `used`(T9). 형식은 기록하지 않는다
+3. `uv run registry reconcile`(보고)
+4. `uv run registry reconcile --apply`: 등록 기록 누락을 다시 기록하고, 운영 DB에서 종료된 검토 건(반려·연결)의 `active` 예약을 폐기한다(T8). 검사 2~5(오래된 `active`, used 예약 없는 품목, 운영 DB 사본 불일치, 반려 기록 누락)는 보고만 하고, 5는 `registry retry`로 이어 간다
+
+형식 기록이 없는 DB(CR-001 전에 만든 DB)에 발급 이력이 있으면 예약이 `PartNoFormatUnrecorded`로 멈춘다. migrate는 이것을 풀지 않는다(Q17). 평가 DB는 `uv run registry eval prepare`로, 개발 DB는 아래 절차로 초기화한다.
+
+### 개발 DB 초기화 절차(D-g)
+
+**사용자가 직접 실행한다. 에이전트는 이 명령들을 실행하지 않는다**(CLAUDE.md '하지 말 것': 테스트 컨테이너 밖의 파괴 명령 금지. 초기화 명령은 평가 DB용 `eval prepare`뿐이다).
+1. Neo4j 개발 컨테이너를 멈춘다(`docker compose stop neo4j`)
+2. `data/neo4j`, `data/ops.sqlite`, `data/checkpoints.sqlite`를 다른 곳으로 옮겨 백업한다(지우지 않고 옮긴다)
+3. `docker compose up -d neo4j`
+4. `uv run registry ontology sync`
+5. `uv run registry seed load`(새 형식이 `:Sequence`에 기록되고 시드 예약 3건이 생긴다)
+6. `uv run registry reconcile`로 '어긋난 건 없음'(0건)을 확인한다
+
+평가 DB는 `docker compose up -d neo4j-eval` → `uv run registry eval prepare` → reconcile 0건 확인이다. Studio 운영 DB(`data/ops.studio.sqlite`)는 Studio를 다시 띄울 때 새로 만든다.
+
+### 미추적 시드 데이터(D-h)
+
+`data/demo_seed/`·`data/samples/`(git 미추적, `B-10236`~`B-10243`, `F-2002`~`F-2005`와 그것을 가리키는 샘플 설명)는 CR-001 범위 밖이라 바꾸지 않았다. 주인이 그대로 커밋하면 접두어가 `P-`가 아니라서 seed load가 예약 없이 '옛 체계 품번'으로 적재한다(D-a2). 새 형식으로 바꾸려면 커밋된 시드 다음 번호(`P-00000000004`~)부터 파일 순서대로 매기고, 샘플 설명의 품번도 같은 매핑으로 바꾼다. `P-`로 시작하는데 자릿수가 틀린 번호는 seed load가 거부한다(V1).
+
+### ERP·MES 방향(지금은 만들지 않음, 설계서 6절)
+
+- **outbox**: 등록과 같은 Neo4j 트랜잭션에서 `(:OutboxEvent)`를 MERGE한다(원장이 Neo4j라 `:Part`와 함께 커밋·롤백). 키는 둘이다. `event_key = "{type}:{part_no}:{review_id}"`는 Neo4j 안의 중복 방지용(고유 제약), `event_id`는 `ON CREATE`로 한 번만 만드는 ULID이고 ERP에 넘기는 멱등 키다(원칙 13). dry_run은 함께 롤백된다. 과거분은 운영 DB `review_task`·`evidence_event(register)`로 채운다. 시드는 `origin=seed`라 쉽게 뺀다
+- **리비전**: 품번 형식에 넣지 않는다(`-A`, `-01` 같은 접미어 없음). 나중에 `(part_no, rev)`를 키로 하는 `:PartRevision` 같은 별도 노드로 둔다. 예약은 번호 단위라 리비전과 무관하다
+- **obsolete**: 품번은 지우지 않고 `:Part.status`(`active|obsolete`)와 대체 관계로 둔다. 예약 상태 `used`는 '번호의 운명'이라 부품이 obsolete가 돼도 그대로다. 그때 `find_candidates`·`link_to` 검사·목록 필터를 함께 고친다
+- **기존 품번 들여오기**: `origin=import` 자리만 있다. 들여오는 규칙(예약을 만들지, 접두어가 겹칠 때)은 들여오기를 설계할 때 정한다
+- **체크 디짓**: 넣지 않는다(D-d). 이 시스템에서 사람이 품번을 입력하는 곳은 `link_to`뿐이고 존재 확인·핵심 속성 비교가 틀린 번호를 잡는다. 넣으려면 13자 → 14자로 형식이 바뀌므로 **첫 운영 발급 전에만** 바꿀 수 있다
+
+### 설계서와 달라진 점
+
+설계서 본문은 승인본이라 고치지 않고, 끝의 '구현 중 달라진 점'에 같은 내용을 적었다.
+- **반려 폐기의 회복 경로(R3)**: 설계서 3절 #runtime과 7절은 'review 노드의 Neo4j 일시 오류는 노드 재시도 정책이 다시 돌린다'고 썼다. 구현에서 review 노드는 interrupt를 품고 있어 재시도 정책 대상(`RETRY_NODES`)이 아니다. 재개 뒤 노드 안에서 재시도하면 재개 값을 잃고 다시 interrupt하기 때문이다. 실제 회복 경로는 '폐기 실패 → 검토 건 `failed`, 운영 DB에는 아무것도 쓰이지 않고 예약은 `active` → `registry retry`가 저장된 재개 값으로 review를 다시 돌려 폐기 → 기록'이다. 쓰기 순서(폐기 → `record_resume`)와 그 이유는 그대로다. PRD 11절 '반려의 쓰기 순서와 회복'
+- **정리(U4b)**: reconcile의 예약 읽기는 운영 도구 전용 읽기 Protocol `ReservationAudit`(`stores/reservation_audit.py`)로 하고, 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다(`ProductRepo` Protocol은 그대로). 예약 종료 사유·출처의 값 이름은 `part_no.py` 한 곳에 모았다. 저장소 생성자의 형식 인자는 필수다(기본값으로 설정 파일을 읽지 않는다)
+- **모두 0인 번호**: 설계서의 `matches`(`^P-\d{11}$`)는 `P-00000000000`도 받지만, 구현은 형식에 맞지 않는 것으로 본다(`format`이 낼 수 없는 번호. 순번은 1부터). 숫자 칸은 ASCII 숫자만 받는다
+
+`CLAUDE.md` 용어 절의 예시(`B-10234`, `P-000001`)는 사용자 영역이라 이 CR에서 고치지 않았다(남은 일).
+
 ## 구현 기록 (Step 0~10)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
@@ -451,6 +534,12 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 6 | normalize는 병합만, validate는 이슈 없음 | 실제 정규화·검증·재추출. 오류가 있으면 승인이 막힌다(그래프 테스트는 오류 없는 가짜 추출값으로) |
 | 7 | dedupe 스텁(후보 없음) | 실제 판정. `RegistryContext.products`가 필요하다(운영 `Neo4jProductRepo`, 테스트·gold `InMemoryProductRepo`). 그래프 테스트의 오류 없는 가짜 추출값(`clean_sample`, 당시 재질 STS304)은 B-10234와 confirmed가 됐다. Step 8에서 재질을 STS316으로 바꿔 confirmed가 되지 않게 했다 |
 | 8 | stage_review·reserve_part_no·register 스텁(고정 품번 P-000000, 항상 committed) | 운영 DB 기록, Neo4j 예약(P-000001부터), 등록 트랜잭션. 노드 재시도 정책. `registry reconcile` |
+| CR-001 | 신규 품번 `P-000001`(6자리 코드 상수)부터, 시드는 `B-10234`·`B-10235`·`F-2001`(예약 없음) | `settings.part_no`의 11자리. 시드가 `P-00000000001`~`P-00000000003`(`origin=seed`인 `used` 예약)이고 신규는 `P-00000000004`부터. 형식은 `:Sequence`에 기록되고 다르면 예약·seed load가 멈춘다 |
+| CR-001 | 등록이 커밋돼도 예약이 `active`로 남음. 반려·연결된 건의 예약도 `active`. 폐기 사유는 이슈 코드(`part_no_collision`만) | 신규 커밋 → `used`, 연결 커밋 → `void(linked)`, 반려 → `void(rejected)`, 충돌 → `void(part_no_collision)`. `void_reservation(review_id, part_no, reason)` → `void_active_reservation(review_id, reason)` |
+| CR-001 | review 노드는 Neo4j에 쓰지 않음(의존 `OpsRepo`) | 반려면 `record_resume` 전에 예약을 폐기한다(의존에 `ProductRepo`). 폐기가 실패하면 검토 건이 failed가 되고 `registry retry`로 이어 간다 |
+| CR-001 | 빈 번호 찾기가 예약 노드만 봄. `:Sequence`를 되돌리고 예약을 지우면 등록 단계 `part_no_collision`(C2 회귀) | 같은 번호의 `:Part`도 건너뛴다(R2). C2 회귀는 '예약 뒤 다른 경로로 같은 번호의 `:Part`가 생김'으로 재현한다 |
+| CR-001 | `link_to` 입력을 그대로 조회 | 공백 제거·NFKC·대문자 뒤 정확 일치. 없으면 `link_not_found`에 `data.format_valid`, 형식이 틀리면 형식 예시 메시지 |
+| CR-001 | reconcile은 등록 기록만 검사. migrate는 옛 모양 → 번호마다 노드만 | reconcile이 예약 검사 1~5를 더하고 `--apply`는 1(T8)만 고친다. migrate가 `origin` 채우기(T10)와 `used` 전환(T9)을 더한다. CLI `run`·`resume`·`retry`·`seed load`는 품번 형식 오류를 traceback 없이 안내 메시지와 종료 코드 1로 끝낸다 |
 
 ### 남은 일
 
@@ -496,7 +585,16 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | LLM 요청 타임아웃 | D18로 `settings.llm.request_timeout: 120`(임시값)을 넣었고 Step 10 전에 60으로 바꿨다 | 끝 |
 | 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
+| BUG-001 | 업로드 화면 '파일 선택' 버튼으로 고른 파일이 목록에 추가되지 않던 문제를 고쳐 `test/temp`에 머지했다(db44051). 브라우저 확인은 남았다(`docs/changes/BUG-001-upload-file-input.md`) | 사람이 확인 |
+| 개발 DB 초기화(CR-001 D-g) | CR-001 전에 만든 개발 DB는 형식 기록이 없고 발급 이력이 있어 예약이 `PartNoFormatUnrecorded`로 멈춘다. 'CR-001 품번 체계'의 절차를 사용자가 직접 실행한다(에이전트는 실행하지 않는다) | 사람이 실행 |
+| CLAUDE.md 용어 예시 | 용어 절의 품번 예시(`B-10234`, `P-000001`)가 옛 형식이다. 사용자 영역이라 CR-001에서 고치지 않았다. 새 예시는 `P-00000000001` | 사람이 고침 |
+| 미추적 시드(CR-001 D-h) | `data/demo_seed/`·`data/samples/`는 옛 번호 그대로다. 새 형식으로 바꿀 때의 규칙은 'CR-001 품번 체계'의 '미추적 시드 데이터' | 주인이 커밋할 때 |
+| CR-002 후보 | `:Part.created_by_review='seed'`와 `REFERS_TO.review_id='seed'` 표지값을 없애고 `:Part`에도 `origin`을 둔다(원칙 13: `review_id`는 ULID인 저장소 간 키). 지금 reconcile은 `parts_created_by_review`에서 시드를 빼고 있어 충돌하지 않는다 | CR-002 |
+| 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
+| reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
+| 체크 디짓 시한(CR-001 D-d) | 넣지 않기로 했다. 넣으려면 형식이 바뀌므로 첫 운영 발급 전에만 바꿀 수 있다 | 첫 운영 발급 전 |
 
 ### 작업 방식
 
 - 커밋 메시지와 PR 본문에 Claude 표시(Co-Authored-By 등)를 넣지 않는다. 10/30에 기존 커밋의 표시도 히스토리를 다시 써서 지웠다(팀원 커밋과 파일 내용은 그대로).
+- 변경 요청(CR)은 `docs/changes/`에 설계서를 두고 승인받은 뒤 구현한다. 승인본 본문은 고치지 않고, 구현 중 달라진 점은 설계서 끝에 덧붙인다. CR-001은 `test/temp`에서 딴 통합 브랜치(`cr-001`)와 단위별 worktree(U1~U6)로 나눠 했고, 단위를 머지하기 전에 기준선 대비 새 실패가 없는지 확인한다(설계서 8절).

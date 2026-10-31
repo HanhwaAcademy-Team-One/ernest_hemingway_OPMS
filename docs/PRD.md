@@ -2,6 +2,14 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
+> **CR-001 변경(10/31, 품번 체계)** 승인된 설계 `docs/changes/CR-001-part-no-scheme.md`를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-001 절. 계약(`contract_version` "1"), State 필드, 이슈 코드, 운영 DB 스키마는 바꾸지 않는다.
+> 1. **품번 형식을 설정 한 곳에.** 신규 품번은 `settings.part_no`의 `P-` + 0으로 채운 11자리(`P-00000000001`, 13자)이고 의미 없는 단일 순번이다. 체크 디짓은 없다. 형식은 `:Sequence`에 기록해 고정하고, 다르면·기록이 없는데 발급 이력이 있으면·상한을 넘으면 예약을 거부한다(10.3절, 11절).
+> 2. **시드 품번도 새 형식.** `B-10234`·`B-10235`·`F-2001`을 파일 순서대로 `P-00000000001`~`P-00000000003`으로 바꿨다. 시드는 `origin=seed`인 `used` 예약을 갖고, 첫 신규 품번은 `P-00000000004`다. 예시·gold의 품번도 함께 바꿨다(사양 변경, 10.1·10.4절, 9절, 13.1절, 14절).
+> 3. **예약 상태 기계.** `:PartReservation`에 `origin`과 `used` 상태를 더하고, 반려(`rejected`)·연결(`linked`)·충돌(`part_no_collision`)이면 쓰이지 않은 예약을 폐기한다. 어떤 번호도 재사용하지 않는다. `void_reservation`을 `void_active_reservation(review_id, reason)`으로 바꿨다(10.3·10.6·10.7절).
+> 4. **review 노드가 반려 때 예약을 폐기한다.** 의존에 `ProductRepo`가 더해졌다(7절 표). 폐기(Neo4j)를 운영 DB 기록보다 먼저 하고, 실패하면 검토 건이 failed가 되어 `registry retry`로 이어 간다(11절).
+> 5. **`link_to` 입력 정규화.** 공백 제거·NFKC·대문자 뒤 정확 일치, 없으면 `link_not_found`에 `data.format_valid`(6절, 7절).
+> 6. **reconcile·migrate.** reconcile이 예약 검사 1~5를 하고 `--apply`는 종료된 검토 건의 `active` 예약만 폐기한다. `migrate reservations`가 `origin` 채우기와 `used` 전환을 맡는다. 순서는 migrate → reconcile(11절).
+
 > **v0.3.8 변경** Step 8 뒤·Step 9 전에 레포에서 확정한 결정(`docs/DECISIONS.md` D17~D20)과 'PRD와 다르게 한 것'을 반영했다. 계약(`contract_version` "1")은 바꾸지 않는다.
 > 1. **호출 상한은 응답을 받은 호출만(D17).** 재시도 정책의 일시 오류 재시도는 세지 않는다(11절).
 > 2. **SDK 내부 재시도를 끈다(D17).** 재시도는 노드 재시도 정책 한 층이고, 일시 오류 목록은 `registry/retry.py`에 있다(11절).
@@ -99,7 +107,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 | 구분 | 뼈대에 포함 | 뼈대 이후 |
 | --- | --- | --- |
 | 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 1개(`conditional_in`) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능) |
-| 품번 관리 | 신규 등록과 기존 품번 연결. 품번 순번·예약은 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
+| 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Sol(`openai:gpt-6.1-sol`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(예: GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx` 가상 사양서(웹 업로드 또는 CLI), 문서 1개 = 후보 1개. 크기·시트·행·블록 상한(`settings.upload`) | 디지털 PDF(Docling), 스캔본 OCR, 카탈로그형 표(후보 N개) |
 | 파이프라인 | 10개 노드, 라우터 5개, interrupt, 체크포인트, 노드 재시도 정책 | LLM tool(표 다시 보기 등), 병렬 처리 |
@@ -377,11 +385,11 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `invalid_decision` | review | settings | feedback | 재개 값이 계약에 맞지 않음(명세 밖 속성, `allowed_actions`에 없는 action, 리프가 아닌 클래스 등) | |
 | `ontology_changed` | review, register | settings | feedback | 판단 중 규칙 버전이 바뀜(표시용. 분기는 `repinned`·`register_outcome`으로) | |
 | `class_removed` | review | settings | state | 재고정한 새 버전에서 현재 클래스가 리프가 아니거나 없음. set_class·reject만 허용 | |
-| `link_not_found` | reserve | settings | feedback | `link_to` 품번이 없음 | |
+| `link_not_found` | reserve | settings | feedback | `link_to` 품번이 없음. 입력을 앞뒤 공백 제거·NFKC·대문자로 고친 뒤 정확히 일치하는 품번이 없을 때만 낸다(0은 채우지 않는다). `data`: `part_no`(고친 입력), `format_valid`(현재 품번 형식에 맞는가). 형식이 틀리면 메시지 키 `("link_not_found", "bad_format")`로 형식 예시를 보인다 | |
 | `link_conflict` | reserve | settings | feedback | 연결 대상과 핵심 속성 충돌 또는 계열 밖(`accept_conflicts`면 경고로) | |
 | `duplicate_unresolved` | reserve | settings | feedback | confirmed 후보가 있는데 `link_to` 없이(신규로) 승인함 | |
 | `supplier_part_taken` | reserve, register | settings | feedback | 협력사 품번이 이미 다른 품번에 연결돼 있는데 신규 등록하거나 다른 품번에 연결하려 함(덮어쓸 수 없음) | |
-| `part_no_collision` | register | settings | feedback | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
+| `part_no_collision` | register | settings | feedback | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 또는 그 번호의 예약이 `active`가 아님(`data.reason="reservation_not_active"`, CR-001 D-b). 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
 | `duplicate_appeared` | register | settings | feedback | 신규 등록 순간 다시 계산한 중복 판정에 confirmed가 새로 나타남(검토 중 같은 부품이 먼저 등록됨). `register_outcome="stale"`로 dedupe부터 다시 돈다 | |
 | `revalidation_failed` | register | settings | feedback | 등록 트랜잭션 안 재검증 실패 | |
 
@@ -403,7 +411,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | 05 `validate` | 코드(규칙 플러그인) | `normalized`, `class_code`, `blocks`, `retry_count`, `overrides` | `retry_targets`, 이슈(validate) | 스냅샷 |
 | 06 `dedupe` | Cypher 후보 조회 + 코드 점수(`similarity.py`) | `normalized`, `supplier`, 협력사 품번 | `duplicates`, 이슈(dedupe) | 스냅샷, `ProductRepo` |
 | 07 `stage_review` | 운영 DB 기록 | 전체 | `status=in_review` | `OpsRepo` |
-| 08 `review` | 사람(`interrupt`) + `decision.py` 순수 함수 | 전체 | `decision`, `overrides`, `review_round`, `ontology_version`, `repinned`, `property_specs`(재고정·set_class 시), `status`(rejected·needs_review), set_class 시 `class_code`·`extracted`·`extraction_attempts`·`retry_count`·`retry_targets`, 이슈(review + 무효화 표) | 스냅샷(라벨), `OpsRepo`(interrupt 뒤) |
+| 08 `review` | 사람(`interrupt`) + `decision.py` 순수 함수 | 전체 | `decision`, `overrides`, `review_round`, `ontology_version`, `repinned`, `property_specs`(재고정·set_class 시), `status`(rejected·needs_review), set_class 시 `class_code`·`extracted`·`extraction_attempts`·`retry_count`·`retry_targets`, 이슈(review + 무효화 표) | 스냅샷(라벨), `OpsRepo`(interrupt 뒤), `ProductRepo`(interrupt 뒤, 반려일 때만 예약 폐기) |
 | 09 `reserve_part_no` | Neo4j 예약 + 조회, 운영 DB 사본 | `decision`, `duplicates`, `normalized`, 협력사 품번 | `part_no`, 이슈(reserve) | `ProductRepo`, `OpsRepo` |
 | 10 `register` | Neo4j 트랜잭션(잠금·중복 재확인 포함) + 운영 DB | `part_no`, `decision`, `normalized`, `duplicates` | `register_outcome`, `status`, 이슈(register) | `ProductRepo`, `OpsRepo`, 스냅샷 |
 
@@ -432,13 +440,14 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   - `build_payload(state, snapshot) -> ReviewPayload`: interrupt 앞에서 부른다. State와 스냅샷만 받는 순수 함수이고 저장소를 조회하지 않는다. `allowed_actions`·`approve_blockers`는 `lifecycle.py`에서 받는다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 payload에 보인다(`feedback`이라 승인은 막지 않는다). 중복 후보의 `label = snapshot.part_label(class_code, part_values)`, `key_values[prop] = {doc: 문서 표시값(value가 없으면 raw_value), part: part_values[prop]}`로 계산한다. 스냅샷에 없는 클래스·속성의 라벨은 코드로 대신한다(class_removed 화면에서 실패하지 않게)
   - `apply_decision(state, decision, current_version, snapshot) -> StateDelta`: 재개 후 부른다. 순서는 ① `lifecycle.invalidate("resume")` ② 계약 검증(action이 `allowed_actions`에 있는가, `edits` 키가 `property_specs`에 있는가, set_class의 클래스가 리프인가, `review_round`가 있으면 현재 라운드와 같은가). `auto_hold`는 auto 모드의 내부 결정이라 이 검증을 거치지 않고 `status=needs_review`만 남긴다. 실패하면 `invalid_decision`만 남기고(`repinned=False`) 나머지는 반영하지 않는다 ③ edit: `overrides`에 키 단위 병합(근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것) ④ set_class: `class_code` 교체, `lifecycle.invalidate("set_class")`, `retry_count=0`, `retry_targets=[]`, `extracted`·`extraction_attempts`·`overrides`·`property_specs` 비움 ⑤ approve: 현재 규칙 버전이 고정 버전과 다르면 재고정(`ontology_version` 갱신, `repinned=True`, `ontology_changed` 경고, 새 스냅샷으로 `property_specs` 재계산). 새 버전에서 클래스가 리프가 아니거나 없으면 `class_removed`(error)를 남기고 `property_specs=[]`, `repinned=False`로 둔다(정규화로 가지 않고 review에서 다시 멈추며, 이후 `allowed_actions`는 set_class·reject). 버전이 같으면 `repinned=False` ⑥ approve가 아닌 action도 `repinned=False`
   - 재개 후의 쓰기(`review_action`, human 이벤트, 반려 상태)는 결정적 키(`action_id = "{review_id}-r{현재 라운드}"`)로 멱등하게 한다
+  - 반려면 `record_resume`(운영 DB)보다 먼저 `ProductRepo.void_active_reservation(review_id, "rejected")`로 그 검토 건의 `active` 예약을 폐기한다(CR-001 T6·R3). 폐기할지는 `apply_decision`의 결과로 정하고, 반려 외 조치와 auto 모드(`auto_hold`)는 폐기하지 않는다. 실패와 회복은 11절 '반려의 쓰기 순서와 회복'
   - auto 모드(8절): payload를 만든 뒤 interrupt 대신 `decision.auto_decide(state)`의 결정을 같은 `apply_decision`에 넣는다
   - interrupt payload를 운영 DB(`review_payload`)에 남기는 일은 노드가 아니라 그래프를 돌린 쪽(CLI·실행기, 이후 `service.py`)이 interrupt를 받은 뒤에 한다. interrupt 앞 부수 효과 금지 원칙을 지키면서, 담당자가 라운드마다 본 화면이 감사 기록으로 남는다
 - **reserve_part_no(09)**: 순서대로 검사하고, 오류가 하나라도 있으면 품번을 예약하지 않고 `part_no=None`을 반환한다. 통과하면 `part_no`는 `link_to`면 그 품번, 신규면 예약 품번이다.
-  1. `link_to`가 있으면 `ProductRepo.get_part()`로 존재를 확인하고, 없으면 `link_not_found`. 계열 밖이거나 핵심 속성이 충돌하면 `accept_conflicts`가 없을 때 `link_conflict`(error)
+  1. `link_to`가 있으면 입력을 `PartNoFormat.normalize_input`(앞뒤 공백 제거 → NFKC → 대문자)으로 고친 뒤 `ProductRepo.get_part()`로 정확히 일치하는 품번을 찾고, 없으면 `link_not_found`(`data.format_valid`로 형식에 맞는지 알린다). 형식 검사로 조회를 막지 않아 나중에 들여올 다른 형식의 기존 품번도 연결할 수 있고, 0을 자동으로 채우지 않는다(CR-001 Q14). 계열 밖이거나 핵심 속성이 충돌하면 `accept_conflicts`가 없을 때 `link_conflict`(error)
   2. `link_to`가 없는데 `duplicates`에 confirmed가 있으면 `duplicate_unresolved`(error). confirmed는 신규 등록을 허용하지 않는다(suspected는 신규 등록 가능)
   3. 이번 등록에서 저장할 협력사 품번을 정한다. `supplier`가 있고, 협력사 품번이 입력값이거나 문서 출처인데 `confirm_doc_supplier_part_no`가 참일 때만 저장한다(문서 출처인데 확인이 없으면 저장하지 않고 등록은 진행한다). 저장할 협력사 품번이 이미 다른 품번에 연결돼 있고, 그 품번이 `link_to`와 다르면 `supplier_part_taken`(error)
-  4. 신규면 `ProductRepo.reserve_part_no(review_id)`가 Neo4j에서 예약된 번호를 돌려주거나 새로 예약하고(10.6절), 운영 DB `review_task.reserved_part_no`에 사본을 남긴다
+  4. 신규면 `ProductRepo.reserve_part_no(review_id)`가 Neo4j에서 예약된 번호를 돌려주거나 새로 예약하고(10.6절), 운영 DB `review_task.reserved_part_no`에 사본을 남긴다. `link_to`면 예약하지 않는다. 남은 `active` 예약은 연결 커밋 때 폐기된다(10.7절 5, T4)
 - **register(10)**: 10.7절 등록 순서. 결과를 `register_outcome`에 남긴다.
 
 ### 8. 분기 규칙 {#routing}
@@ -519,13 +528,13 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
     {"stage": "validate", "level": "error", "prop_key": "strengthGrade", "code": "missing_required", "message": "..."}
   ],
   "duplicates": [
-    {"part_no": "B-10234", "label": "육각볼트 M8 30mm SUS304 아연도금", "class_code": "HexBolt",
+    {"part_no": "P-00000000001", "label": "육각볼트 M8 30mm SUS304 아연도금", "class_code": "HexBolt",
      "score": 1.0, "verdict": "suspected", "capped": true, "via": "key_props", "supplier_part_source": null,
      "key_values": {"threadSize": {"doc": "M8", "part": "M8"}, "length": {"doc": 30, "part": 30},
                     "material": {"doc": "STS", "part": "SUS304"}, "surfaceTreatment": {"doc": "ZincPlated", "part": "ZincPlated"}},
      "matched": {"threadSize": true, "length": true, "material": true, "surfaceTreatment": true},
      "conflicts": {}},
-    {"part_no": "F-2001", "label": "육각플랜지볼트 M8 25mm SUS304 아연도금", "class_code": "HexFlangeBolt",
+    {"part_no": "P-00000000003", "label": "육각플랜지볼트 M8 25mm SUS304 아연도금", "class_code": "HexFlangeBolt",
      "score": 0.75, "verdict": "suspected", "capped": true, "via": "key_props", "supplier_part_source": null,
      "key_values": {"threadSize": {"doc": "M8", "part": "M8"}, "length": {"doc": 30, "part": 25},
                     "material": {"doc": "STS", "part": "SUS304"}, "surfaceTreatment": {"doc": "ZincPlated", "part": "ZincPlated"}},
@@ -540,9 +549,9 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 ```json
 // resume 예시 (웹은 review_round 필수, CLI는 생략 가능)
 {"action": "edit", "reviewer": "kim", "review_round": 1, "edits": {"material": "SUS304", "strengthGrade": "A2-70"}}
-{"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "B-10234"}
-{"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "F-2001", "accept_conflicts": true, "comment": "길이 표기 오류 확인"}
-{"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "B-10234", "confirm_doc_supplier_part_no": true}
+{"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "P-00000000001"}
+{"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "P-00000000003", "accept_conflicts": true, "comment": "길이 표기 오류 확인"}
+{"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "P-00000000001", "confirm_doc_supplier_part_no": true}
 {"action": "set_class", "reviewer": "kim", "review_round": 1, "class_code": "HexFlangeBolt"}
 {"action": "set_class", "reviewer": "kim", "review_round": 1, "class_code": "HexBolt", "comment": "저신뢰 매핑이지만 클래스 맞음, 추출 진행"}
 {"action": "reject", "reviewer": "kim", "review_round": 1, "reject_reason": "NOT_PART", "comment": "볼트 아님"}
@@ -560,7 +569,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - 재개 값은 `ReviewDecisionIn`으로 검증한다. action이 `allowed_actions`에 없거나, `edits`의 키가 `property_specs`에 없거나, `set_class`의 클래스가 리프가 아니거나, `review_round`가 현재 라운드와 다르면 반영하지 않고 `invalid_decision`(error)을 남겨 다시 멈춘다. 웹 API는 이 경우를 그래프에 넣기 전에 409 `STALE_ROUND`로 먼저 거른다(9.2절).
 - `edits`는 `overrides`에 키 단위로 병합되며 근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것을 유지한다. 값 `null`은 "값 없음으로 확정"이다.
 - confirmed 후보가 있으면 approve에는 confirmed 품번으로의 `link_to`가 필요하다. 신규 등록은 금지이며, `link_to` 없이 승인하면 reserve가 `duplicate_unresolved`로 되돌린다. suspected 후보만 있으면 신규 등록할 수 있다. 협력사 품번이 이미 다른 품번에 연결돼 있으면 그 품번 말고는 연결할 수 없다(`supplier_part_taken`).
-- 담당자가 "핵심 속성은 같지만 다른 부품"이라고 판단하면(예: B-10234와 강도 등급만 다른 A4-80) 그 건은 reject하고 사유를 남긴다. 이것은 온톨로지의 핵심 속성이 부품을 구분하기에 부족하다는 신호이므로, 구분 속성을 `key_properties`에 추가하는 규칙 변경(PR → version 올림 → sync) 뒤 다시 등록한다. edit로 핵심 속성 값을 바꿔 confirmed를 피하는 것은 우회이므로 하지 않는다(edit는 문서 값의 교정에만 쓴다).
+- 담당자가 "핵심 속성은 같지만 다른 부품"이라고 판단하면(예: P-00000000001와 강도 등급만 다른 A4-80) 그 건은 reject하고 사유를 남긴다. 이것은 온톨로지의 핵심 속성이 부품을 구분하기에 부족하다는 신호이므로, 구분 속성을 `key_properties`에 추가하는 규칙 변경(PR → version 올림 → sync) 뒤 다시 등록한다. edit로 핵심 속성 값을 바꿔 confirmed를 피하는 것은 우회이므로 하지 않는다(edit는 문서 값의 교정에만 쓴다).
 - reserve·register에서 되돌아온 건의 payload에는 되돌아온 이유(그 단계 이슈)가 보이고, 재개하면 그 이슈는 비워진다(6절 무효화 표). 이 이슈들은 `feedback`이라 `approve_blockers`에 들어가지 않으므로 승인 버튼은 켜져 있다. 담당자가 원인(연결 대상 등)을 고쳐 다시 승인하면 두 노드가 다시 검사한다. 계약에 안 맞는 재개 값으로 생긴 `invalid_decision`도 같다: State는 그대로이고, 그 전에 승인할 수 있던 건은 여전히 승인할 수 있다.
 - `review` 노드는 `interrupt()` 앞에서 DB에 쓰지 않는다. 검토 대기 기록은 `stage_review`가, payload 보관(`review_payload`)은 그래프를 돌린 쪽이 한다.
 - 검토 중 같은 부품이 먼저 등록돼 신규 등록이 `stale`로 되돌아오면, 다음 payload에는 `duplicate_appeared`(register 단계)와 새로 계산한 `duplicates`가 함께 보인다.
@@ -650,7 +659,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `ontology/rules.yaml` | 속성 간 규칙(뼈대는 `conditional_in`) | M8이면 피치 1.25 또는 1.0 |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
-| `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `B-10234` |
+| `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `P-00000000001` |
 | `data/seed/suppliers.yaml` | 협력사 코드 목록(업로드·CLI의 `supplier`는 여기 있는 코드만) | `SupplierB: {name: 비협력 B사}` |
 
 ```yaml
@@ -797,15 +806,15 @@ suppliers:
 ```yaml
 # data/seed/parts.yaml
 parts:
-  - part_no: B-10234
+  - part_no: P-00000000001
     class: HexBolt
     props: {threadSize: M8, length: 30, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
     supplier_parts:
       - {supplier: SupplierB, supplier_part_no: HB-0830}
-  - part_no: B-10235
+  - part_no: P-00000000002
     class: HexBolt
     props: {threadSize: M10, length: 40, material: SCM435, surfaceTreatment: Plain, strengthGrade: "10.9"}
-  - part_no: F-2001
+  - part_no: P-00000000003
     class: HexFlangeBolt
     props: {threadSize: M8, length: 25, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 17}
 ```
@@ -861,10 +870,13 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 | 제품 값 | `(:Part)-[:HAS_VALUE {prop}]->(:Concept)` | 개념형 값의 그래프 탐색용. 노드 속성과 항상 같이 갱신 |
 | 협력사 품번 | `(:SupplierPart {key, supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})`, `(:SupplierPart)-[:REFERS_TO {source, review_id}]->(:Part)` | `key = "<supplier>\|<normalize_part_no(supplier_part_no)>"`, `supplier_part_no`는 원래 표기. `source`는 `input`·`document`·`seed` |
 | 문서 연결 | `(:SourceDoc {doc_id})-[:DESCRIBES]->(:Part)` | `doc_id`는 ULID. 문서 메타데이터 본체는 운영 DB |
-| 품번 순번·예약 | `(:Sequence {name: "part", next})`, `(:PartReservation {part_no, review_id, status, created_at, voided_at, void_reason})` | 품번의 주인인 마스터에 순번을 둔다(원칙 11). 예약은 번호마다 노드 하나다(D20). `status`는 `active`·`void`이고, review_id마다 active는 최대 하나, 폐기 번호는 재사용하지 않는다. 폐기하면 `voided_at`과 `void_reason`(이슈 코드)을 남긴다 |
+| 품번 순번 | `(:Sequence {name: "part", next, prefix, digits})` | 품번의 주인인 마스터에 순번을 둔다(원칙 11). `prefix`·`digits`는 품번 형식(`settings.part_no`)을 처음 만들 때 기록하고 이후 바꾸지 않는다(CR-001). 아래 '품번 형식' 참고 |
+| 품번 예약 | `(:PartReservation {part_no, review_id, origin, status, created_at, used_at, voided_at, void_reason})` | 번호마다 노드 하나다(D20). `origin`은 `review`(검토 건이 예약)·`seed`(시드 품번)·`import`(값 자리만, 나중에 ERP 기존 품번)이고, `seed`·`import`면 `review_id`는 null이고 상태는 `used`뿐이다. `status`는 `active`(대기) → `used`(신규 등록 커밋) 또는 `void`(쓰이지 않음)이고, 어떤 번호도 다시 `active`가 되지 않는다(재사용 없음). 폐기하면 `voided_at`과 `void_reason`(`rejected`·`linked`·`part_no_collision`, 이슈 코드와 분리한 닫힌 목록, 이전 데이터는 null)을 남긴다. 상태 전이는 아래 '예약 상태 기계' |
 | 등록 잠금 | `(:DedupeLock {key})` | 신규 등록 트랜잭션이 첫 문장으로 쓰기 잠금을 잡는 노드. `key`는 `blocking_key`, 없으면 `"family:<family_root>"` |
 
-- **고유 제약**(Community 지원): `Class.code`, `Property.key`, `Scheme.code`, `Concept.code`, `Term.norm`, `Rule.id`, `Part.part_no`, `Supplier.code`, `SupplierPart.key`, `SourceDoc.doc_id`, `OntologyVersion.version`, `Sequence.name`, `PartReservation.part_no`, `DedupeLock.key`. `PartReservation.review_id`는 고유가 아닌 일반 인덱스다(D20). 존재·노드 키 제약은 Enterprise 전용이라 쓰지 않고 컴파일 검사가 대신한다.
+- **고유 제약**(Community 지원): `Class.code`, `Property.key`, `Scheme.code`, `Concept.code`, `Term.norm`, `Rule.id`, `Part.part_no`, `Supplier.code`, `SupplierPart.key`, `SourceDoc.doc_id`, `OntologyVersion.version`, `Sequence.name`, `PartReservation.part_no`, `DedupeLock.key`. `PartReservation.review_id`는 고유가 아닌 일반 인덱스다(D20). 존재·노드 키 제약은 Enterprise 전용이라 쓰지 않고 컴파일 검사가 대신한다. 예약의 `status`·`origin`·`void_reason` 값도 속성 값 제약이 없으므로 코드(쿼리 상수와 `src/registry/part_no.py`의 `VOID_REASONS`·`ORIGINS`)가 지킨다. null `review_id`(시드 예약)는 일반 인덱스에 들어가지 않을 뿐 문제가 없다.
+- **품번 형식**(CR-001): 신규 품번은 `settings.yaml`의 `part_no: {prefix: "P-", digits: 11}`, 즉 `P-` + 0으로 채운 숫자 11자리(`P-00000000001`, 13자)다. 품번에 분류 같은 의미를 담지 않는 단일 순번이고, 고정 폭이라 문자열 정렬이 번호 순서와 같다. 체크 디짓은 없다. 형식 객체는 `src/registry/part_no.py`의 `PartNoFormat`(순수 함수)이고, 순번 1~`10**digits - 1`만 낸다. 모두 0인 번호(`P-00000000000`)는 형식에 맞지 않는다. 형식은 `:Sequence`에 처음 기록하고, 예약·seed load 트랜잭션이 잠금 직후 설정과 비교한다: 기록이 설정과 다르거나 둘 중 하나만 있으면 `PartNoFormatMismatch`, 기록이 없는데 발급 이력(`origin`이 `review`이거나 없는 예약, 또는 `next > 1`)이 있으면 `PartNoFormatUnrecorded`, 상한을 넘으면 `PartNoExhausted`. 셋 모두 쓰지 않고 멈춘다. 첫 발급 뒤에는 형식을 바꿀 수 없다(바꾸려면 DB 초기화).
+- **예약 상태 기계**(CR-001 3절 #neo4j의 T0~T10): 시드 품번 → `used`(seed load, T0). 신규 승인 → `active`(T1), 같은 검토 건이 다시 예약하면 같은 번호(T2, `used`면 그 번호 T7). 신규 등록 커밋 → `used`(T3), 기존 품번 연결 커밋 → `void(linked)`(T4), 등록이 `part_no_collision`으로 롤백 → `void(part_no_collision)`(T5), 반려 → `void(rejected)`(T6), reconcile `--apply`가 운영 DB에서 종료된 검토 건의 `active` → `void`(T8), migrate가 이전 데이터를 `used`·`origin=review`로(T9·T10). 불변식: `origin=review`면 `review_id`마다 `active`·`used`는 각각 최대 하나, `seed`·`import`는 `review_id`가 null이고 `used`뿐, 현재 형식의 `:Part`에는 같은 번호의 `used` 예약이 하나, 어떤 번호도 다시 `active`가 되지 않는다, 새 번호는 예약 노드도 `:Part`도 없는 번호뿐이다. 방치된 `active`는 자동 만료하지 않는다(reconcile이 보고만 한다).
 - **협력사 품번 비교 키**: `normalize_part_no(text)`는 NFKC, 대문자, 공백·하이픈·점·슬래시 제거다. "HB-0830", "HB0830", "hb 0830"은 같은 키가 된다. 화면에는 원래 표기를 보인다.
 - **블로킹 키와 인덱스**: 등록·시드 적재 때 `CompiledOntology.blocking_key(class_code, values)`가 `"<family_root>|<prop>=<value>|…"`(속성 이름순)를 계산해 `:Part.blocking_key`에 저장한다. 블로킹 속성 값 중 하나라도 null이면 `blocking_key`도 null이다. 인덱스는 `:Part(blocking_key)` range index 하나이고, 이름이 고정이라 DDL에 쿼리 조립이 필요 없다. 블로킹 속성마다 인덱스를 만들고 `p[k]` 동적 접근으로 찾던 v0.3.1 방식은 인덱스를 쓰지 못해 버렸다.
 - **고정 DDL**: 고유 제약과 인덱스 DDL은 모두 `ontology/ddl.py`의 고정 문자열이다. 쿼리 문자열을 조립하는 예외는 없다. 예전 모델의 제약을 지우는 문장(`DROP CONSTRAINT … IF EXISTS`)을 맨 앞에 둔다. DDL을 실행한 뒤에는 `CALL db.awaitIndexes()`로 인덱스가 모두 ONLINE이 될 때까지 기다린다(만드는 중인 인덱스는 쿼리 계획에 쓰이지 않는다).
@@ -882,7 +894,12 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 바뀐 제약에 영향받는 기존 `:Part` 수(예: "length max 300→100: 기존 품목 2건이 범위 밖이 됨"), 필요한 최소 버전 올림 수준(10.2절)을 출력한다.
 5. 고유 제약·인덱스 DDL(`IF EXISTS`·`IF NOT EXISTS`, 10.3절 '고정 DDL')을 문장마다 자동 커밋으로 먼저 실행하고 인덱스를 기다린다(Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다). 나머지 적용은 트랜잭션 하나다. 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
 6. sync는 `:Part`·`:SupplierPart`·`:Supplier`·`:SourceDoc`·`:Sequence`·`:PartReservation`·`:DedupeLock`을 건드리지 않는다.
-7. 시드 제품은 `registry seed load`가 적재한다. 시드 값은 정규형(개념은 코드, 숫자는 기준 단위)으로 적고, 현재 스냅샷의 `CompiledOntology.validate()`를 통과해야 적재된다. 쓰기는 `register`와 같은 Cypher 조각(`product_queries.UPSERT_PART`)을 MERGE로 쓰고(멱등), 값은 `CompiledOntology.project()`로 명세 안의 키만 쓴다. 협력사 목록(`suppliers.yaml`)을 `:Supplier`로, 시드 협력사 품번을 `REFERS_TO {source: "seed"}`로 적재하고, `(:Sequence {name: "part"})`가 없으면 `next = 1`로 만든다.
+7. 시드 제품은 `registry seed load`가 적재한다. 시드 값은 정규형(개념은 코드, 숫자는 기준 단위)으로 적고, 현재 스냅샷의 `CompiledOntology.validate()`를 통과해야 적재된다. 쓰기는 `register`와 같은 Cypher 조각(`product_queries.UPSERT_PART`)을 MERGE로 쓰고(멱등), 값은 `CompiledOntology.project()`로 명세 안의 키만 쓴다. 협력사 목록(`suppliers.yaml`)을 `:Supplier`로, 시드 협력사 품번을 `REFERS_TO {source: "seed"}`로 적재한다. 품번은 한 트랜잭션에서 다음 규칙을 따른다(CR-001 5절, V1):
+   - `:Sequence` 잠금 직후 형식을 판단한다(10.3절 '품번 형식'). `:Sequence`가 없으면 `next = 1`과 현재 형식으로 만든다
+   - 현재 형식에 맞는 시드 품번(`data/seed/parts.yaml`의 `P-00000000001`~`P-00000000003`)마다 `origin=seed`, `review_id=null`인 `used` 예약을 MERGE한다(T0). 같은 번호를 검토 건이 이미 예약했으면 seed load를 실패시킨다
+   - 현재 접두어로 시작하지 않는 시드 품번(예: 옛 체계의 `B-10234`)은 예약 없이 적재한다(순번 번호와 겹칠 수 없다)
+   - 현재 접두어로 시작하는데 형식에 맞지 않으면(예: 자릿수가 틀린 `P-0000000001`) 그 품번과 기대 형식 예시를 보이고 실패한다. 아무것도 쓰지 않는다
+   - 마지막에 `next = max(next, 형식에 맞는 시드의 최대 순번 + 1)`. 그래서 첫 신규 품번은 `P-00000000004`다
 
 #### 10.5 `OntologySource`와 `CompiledOntology`
 
@@ -929,9 +946,10 @@ Cypher는 `src/registry/stores/product_queries.py`에 상수로 두고 모두 �
 - `find_by_supplier_part(supplier, supplier_part_no)` → `part_no | None`. 비교 키(`normalize_part_no`)로 찾는다
 - `find_candidates(class_codes, blocking_key)` → `[{part_no, class_code, values}]`. `class_codes`는 스냅샷의 `descendants(family_root)`, `blocking_key`가 None이면 그 클래스들 전체
 - `get_part(part_no)` → `{part_no, class_code, values} | None`
-- `reserve_part_no(review_id)` → `part_no`. 한 쓰기 트랜잭션에서 ① `(:Sequence {name: "part"})`에 쓰기 잠금 ② 이 review_id의 `(:PartReservation {review_id, status: "active"})` 조회 ③ 있으면 그 번호 ④ 없으면 `next`를 1씩 올려 아직 예약되지 않은 번호(active·void 어느 쪽도 없는 번호)가 나오면 `P-000001` 형식으로 active 노드를 만든다. 잠금을 확인보다 먼저 잡아, 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게 한다. 같은 `review_id`로 다시 불러도 같은 번호다(D20)
-- `void_reservation(review_id, part_no, reason)` → 그 active 예약을 `status="void"`로 바꾸고 `voided_at`·`void_reason`을 남긴다(품번 충돌 후, 10.7절). `reason`은 issues.py에 등록된 이슈 코드(`part_no_collision`)다. 노드와 번호는 지우지 않는다(D20)
-- `register_part(...)` → `{outcome, issues}`. 10.7절 2~6을 트랜잭션 하나로 처리
+- `reserve_part_no(review_id)` → `part_no`. 한 쓰기 트랜잭션에서 ① `(:Sequence {name: "part"})`에 쓰기 잠금 ② 형식 판단(10.3절 '품번 형식', 맞지 않으면 쓰지 않고 예외) ③ 이 review_id의 `origin=review` 예약 중 `active` 또는 `used` 조회 ④ 있으면 그 번호(`used`면 등록 커밋 뒤의 재실행이므로 새 번호를 내지 않는다) ⑤ 없으면 순번부터 후보 1000개(`RESERVE_SCAN_WINDOW`, 형식의 상한에서 자른다)를 쿼리 하나(`FIRST_FREE_PART_NO`)로 살펴, 예약 노드도 같은 번호의 `:Part`도 없는 첫 번호로 `active`(`origin=review`) 노드를 만들고 순번을 그 다음으로 맞춘다. 창 안에 빈 번호가 없으면 예약 없이 멈춘다: 창이 상한까지 닿았으면 `PartNoExhausted`, 아니면 순번이 되돌려진 것이라 `ReservationWindowFull`. 잠금을 확인보다 먼저 잡아, 같은 review_id의 동시 예약이 둘 다 '예약 없음'을 보고 번호를 둘 만들지 않게 한다. 같은 `review_id`로 다시 불러도 같은 번호다(D20, CR-001 T1·T2·T7)
+- `void_active_reservation(review_id, reason)` → `part_no | None`. 그 검토 건의 `origin=review`, `status="active"` 예약을 `void`로 바꾸고 `voided_at`·`void_reason`을 남긴 뒤 그 번호를 돌려준다. `active`가 없으면(이미 `used`·`void`) 아무것도 하지 않고 None이다(재실행이 정상 경로라 예외로 하지 않는다). `reason`은 이슈 코드가 아니라 `part_no.VOID_REASONS`(`rejected`·`linked`·`part_no_collision`)이고, 목록 밖이면 쓰기 전에 `ValueError`. 부르는 곳은 register 노드(T5), review 노드(T6), `service.reconcile`(T8)이다. 노드와 번호는 지우지 않는다. 연결할 때 State의 `part_no`는 연결 대상 품번이라 `(review_id, part_no)`로는 남은 예약을 찾을 수 없어 `review_id`만 받는다(CR-001에서 `void_reservation(review_id, part_no, reason)`을 지우고 바꿨다)
+- `register_part(...)` → `{outcome, issues}`. 10.7절 2~6을 트랜잭션 하나로 처리. 예약 상태 전환(T3·T4)도 같은 트랜잭션이다
+- 두 구현(`Neo4jProductRepo`, `InMemoryProductRepo`) 모두 생성자로 `PartNoFormat`을 받는다(Protocol 밖). 조립은 `context.build_backend`·데모 백엔드 한 곳이고, seed load도 형식을 받는다
 - 웹 조회(Step 10): `list_parts(class_codes, q, page, size)`, `get_part_detail(part_no)`(값, 협력사 품번, `SourceDoc` 목록), `list_suppliers()`, `count_by_class()`. 모두 읽기 전용
 - `current_ontology_version(tx)` → 등록 트랜잭션 안에서 현재 버전 확인
 
@@ -959,7 +977,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 | --- | --- | --- |
 | `id_sequence` | `name` | `next_value` (`rv`, `doc`. 표시 번호 전용. 품번 순번은 Neo4j) |
 | `source_doc` | `doc_id`(ULID) | doc_no, filename(원래 이름, 표시용), path(서버가 정한 이름), sha256, size_bytes, supplier, uploaded_at |
-| `review_task` | `review_id`(ULID) | review_no, kind(`register` 기본, 확장 시 `change`), doc_id, status(uploaded 포함), current_stage(웹 처리 현황용, 실행기가 기록), class_code, ontology_version, model, prompt_versions(JSON), reserved_part_no(Neo4j 예약의 사본), part_no, review_round, failed_reason, langsmith_thread, created_at, updated_at |
+| `review_task` | `review_id`(ULID) | review_no, kind(`register` 기본, 확장 시 `change`), doc_id, status(uploaded 포함), current_stage(웹 처리 현황용, 실행기가 기록), class_code, ontology_version, model, prompt_versions(JSON), reserved_part_no(이 검토 건이 마지막으로 예약한 번호의 이력. 정본은 Neo4j `:PartReservation`, CR-001 Q18), part_no, review_round, failed_reason, langsmith_thread, created_at, updated_at |
 | `review_payload` | (`review_id`, `review_round`) | payload(JSON, `ReviewPayload`), created_at. 그래프가 interrupt에서 멈출 때마다 그래프를 돌린 쪽이 기록한다. A-04가 읽는 곳이자 '담당자가 그 라운드에 본 화면'의 감사 기록이다 |
 | `api_action` | `action_id` | review_id, review_round, kind(apply·approve·reject·class), request(JSON), status(queued·running·done·failed), result(JSON), error, created_at, updated_at. 웹 재개 요청의 멱등 키와 진행 상태(9.2절 A-16) |
 | `evidence` | (`review_id`, `prop_key`) | 최신값 뷰: value, unit, raw_value, candidates, raw_text, block_id, methods, confidence, trace_id, source, final_value, differs |
@@ -974,7 +992,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 - 웹 업로드는 CLI `run`과 같은 순서로 id를 발급하되 `review_task.status=uploaded`로 기록하고, A-02(process)에서 그래프를 시작하며 processing으로 바꾼다.
 - `save_draft_edits(review_id, round, edits, reviewer)`, `list_draft_edits(review_id)`, `take_draft_edits_into_action(review_id, action)`(A-12: 한 트랜잭션에서 읽고, `api_action`에 담고, 지운다), `discard_draft_edits(review_id, into_action_id)`(A-07·A-13: `review_action.payload`에 남기고 지운다): `draft_edit` 테이블. 저장분의 `review_round`가 현재 라운드와 다르면(그 사이 되돌아옴 등으로 라운드가 넘어갔으면) A-04가 `pending_edits_stale=true`로 알린다.
 - `record_payload(review_id, round, payload)`, `current_payload(review_id)`: `review_payload` 테이블.
-- `reserve_part_no`는 운영 DB가 아니라 `ProductRepo`(Neo4j)에 있다(10.6절). 운영 DB에는 `review_task.reserved_part_no`에 사본만 남긴다.
+- `reserve_part_no`는 운영 DB가 아니라 `ProductRepo`(Neo4j)에 있다(10.6절). 운영 DB에는 `review_task.reserved_part_no`에 사본만 남긴다. 사본은 '이 검토 건이 마지막으로 예약한 번호(이력)'이고 예약 상태(`active`·`used`·`void`)는 Neo4j에만 있다. 운영 DB 스키마는 바꾸지 않는다(CR-001 Q18).
 
 **등록 순서(10 register)**: 아래 어느 단계에서든 롤백하면 `register_outcome="rolled_back"`과 해당 이슈(error, 단 `ontology_changed`는 warning)를 남기고 review로 돌아간다. 3-2만 예외로 `register_outcome="stale"`이고 dedupe로 돌아간다.
 
@@ -983,12 +1001,13 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 3. 신규 등록이면:
     1. 잠금: `MERGE (l:DedupeLock {key: $lock_key}) SET l.at = timestamp()`를 첫 쓰기로 실행한다. `lock_key`는 `blocking_key`, 없으면 `"family:<family_root>"`. 같은 블로킹 키의 신규 등록은 이 노드의 쓰기 잠금으로 직렬화된다(다중 프로세스로 가도 유지된다).
     2. 중복 재확인: 같은 트랜잭션에서 `FIND_CANDIDATES_*`를 다시 실행하고 `similarity.score_candidates`로 판정한다. confirmed가 하나라도 있으면 롤백하고 `duplicate_appeared`(error, `data`에 새 후보), `register_outcome="stale"`. 검토 중에 같은 부품이 먼저 등록된 경우다.
-    3. `MERGE (p:Part {part_no})`, `ON CREATE SET created_at, created_by_review = $review_id`. 이어서 `p.created_by_review`가 현재 `review_id`와 다르면 롤백하고 `part_no_collision`. 롤백 뒤 별도 트랜잭션으로 `void_reservation(review_id, part_no, "part_no_collision")`을 불러, 다음 승인 때 reserve가 새 번호를 받게 한다(같은 번호로 영원히 충돌하는 교착을 막는다). 순번이 Neo4j에 있으므로 정상 경로에서는 일어나지 않고, `:Sequence`가 지워지거나 다른 DB를 가리킬 때의 안전망이다.
+    3. `MERGE (p:Part {part_no})`, `ON CREATE SET created_at, created_by_review = $review_id`. 이어서 `p.created_by_review`가 현재 `review_id`와 다르면 롤백하고 `part_no_collision`. 롤백 뒤 register 노드가 별도 트랜잭션으로 `void_active_reservation(review_id, "part_no_collision")`을 불러(T5), 다음 승인 때 reserve가 새 번호를 받게 한다(같은 번호로 영원히 충돌하는 교착을 막는다). 순번이 Neo4j에 있고 예약이 `:Part`가 있는 번호를 건너뛰므로(10.6절) 정상 경로에서는 일어나지 않는다. 예약 뒤 같은 번호의 `:Part`가 다른 경로로 생긴 경우의 안전망이다.
     4. 같으면 `INSTANCE_OF`, 값은 `CompiledOntology.project()`로 명세 안의 키만 `SET p += $values`(개념형은 코드), `p.blocking_key` 설정, 개념형마다 같은 `prop`의 `HAS_VALUE`를 지우고 `MATCH (x:Concept {code})`로 다시 연결(개념이 없으면 롤백).
    `link_to`면 `MATCH`로 찾고 기존 값은 바꾸지 않는다(잠금·중복 재확인 없음).
 4. 저장할 협력사 품번(`decision.supplier_part_to_write(state)`, reserve 3과 같은 순수 함수: `supplier`가 있고, 입력값이거나 `confirm_doc_supplier_part_no`로 확인된 문서값)이 있으면 비교 키로 `:SupplierPart`를 MERGE하고, 이미 다른 `:Part`로 `REFERS_TO`가 있으면 롤백하고 `supplier_part_taken`(reserve가 검사했어도 트랜잭션 안에서 다시 확인한다). 아니면 `REFERS_TO {source, review_id}`를 MERGE. 저장할 협력사 품번이 없으면 연결하지 않는다. `:SourceDoc` 연결을 MERGE.
 5. 같은 트랜잭션에서 저장된 값을 다시 읽어 `CompiledOntology.validate()`로 재검증. 오류면 롤백하고 `revalidation_failed`. `link_to`면 기존 품목의 오류는 등록을 막지 않고 경고로 기록한다.
-6. 커밋하고 `register_outcome="committed"`. `dry_run`이면 롤백하고 `register_outcome="dry_run"`, 7을 건너뛴다.
+   이어서 같은 트랜잭션에서 예약 상태를 바꾼다(CR-001 Q19, dry_run 롤백 지점 앞). 신규면 이 검토 건의 그 번호 `active` 예약을 `used`로(T3). 매치되는 `active`가 없으면(없거나 `void`) 폐기된 번호로 `:Part`를 만들지 않도록 롤백하고 `part_no_collision`(`data.reason="reservation_not_active"`), 다음 승인 때 새 번호를 받는다(D-b). `link_to`면 이 검토 건에 남은 `active` 예약을 `void(linked)`로(T4, 없으면 아무것도 하지 않는다). 연결이 실패(`link_not_found`·`link_conflict`)하면 예약은 `active`로 남아, 이어서 신규로 승인하면 같은 번호를 쓴다. 2의 재실행 경로(`ALREADY_REGISTERED`)는 이미 `used`이므로 전환을 건너뛴다.
+6. 커밋하고 `register_outcome="committed"`. `dry_run`이면 롤백하고 `register_outcome="dry_run"`, 7을 건너뛴다. 5의 상태 전환도 함께 되돌려져 예약은 `active` 그대로다.
 7. 운영 DB에 `review_task.status=registered`, `part_no`, `evidence.final_value`, `evidence_event(stage=register)` 기록. `final_value`는 마스터에 실제로 남은 값이다: 신규면 등록한 값, `link_to`면 기존 품번의 값이고, 문서 값과 다르면 `evidence.differs=true`(확장 '변경 요청'의 입력이 된다). 7이 실패해도 1은 예약값, 3은 같은 `review_id`의 MERGE라 재실행하면 같은 결과가 된다. 아무도 재실행하지 않은 건은 `registry reconcile`(11절)이 찾는다.
 
 **체크포인터**: 테스트는 `InMemorySaver`, CLI는 `SqliteSaver`(`data/checkpoints.sqlite`). `langgraph.json`에 등록하는 그래프는 체크포인터 없이 compile한다. `build_graph(node_overrides=None)`는 빌더를 돌려주고, 호출하는 쪽이 compile한다. `node_overrides`는 테스트가 노드를 시나리오 구현으로 바꿔 끼우는 유일한 통로다.
@@ -999,8 +1018,12 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 - **재시도 정책**: LLM 노드(`map_class`, `extract`)와 Neo4j·DB를 쓰는 노드에 LangGraph 노드 재시도 정책(최대 3회, 지수 백오프, 일시 오류만)을 건다. 횟수·간격은 `settings.retry`, 재시도 대상 예외 목록은 코드(`registry/retry.py`)다(일시 오류의 종류는 라이브러리가 정한다). LLM 쪽은 타임아웃·연결 오류·429·5xx만이고, 스키마 불일치·400류 요청 오류·거부 응답은 재시도하지 않는다. openai SDK 내부 재시도(기본 2회)는 끄고(`max_retries=0`) 재시도를 노드 재시도 정책 한 층으로 모은다(D17). LLM 요청 하나의 타임아웃은 `settings.llm.request_timeout`(D18, 임시 120초. Step 9 뒤 LangSmith 지연 p99로 다시 정한다)이다. 넣지 않으면 SDK가 무제한으로 기다려 타임아웃 오류가 나지 않고 노드 재시도도 돌지 않는다.
 - **호출 상한**: 그래프 실행 한 번(최초 실행 또는 재개 한 번)에서 LLM 호출이 `llm.max_calls_per_invocation`(3: 매핑 1 + 추출 2)을 넘으면 재시도하지 않는 오류로 실패시킨다. 응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다(그 횟수는 재시도 정책이 묶는다, D17). 상한에 닿은 뒤의 호출은 모델까지 보내지 않는다. 반복 처리 요청이 API 크레딧을 소모하는 것을 막는다.
 - **영구 실패**: 재시도를 다 쓰면 예외가 그래프를 멈춘다. CLI(이후 `service.py`)가 잡아 `review_task.status=failed`, `failed_reason`을 기록한다. 체크포인트는 실패 직전 노드까지 남아 있다.
+- **품번 형식·용량 오류**(CR-001): `PartNoFormatMismatch`·`PartNoFormatUnrecorded`·`PartNoExhausted`(10.3절 '품번 형식')는 설정 오류나 용량 오류라 일시 오류 목록에 없고 재시도하지 않는다. 노드 오류로 끝나 검토 건이 `failed`가 되고 `failed_reason`에 예외 메시지가 남는다. CLI `run`·`resume`·`retry`·`seed load`는 traceback 없이 안내 메시지와 종료 코드 1로 끝낸다. 원인을 고친 뒤 `registry retry`로 이어 간다. 형식 기록이 없는데 발급 이력이 있으면 평가 DB는 `registry eval prepare`, 개발 DB는 초기화 뒤 시드 재적재로 푼다(형식 이전 명령은 두지 않는다. 발급한 번호는 바꿀 수 없다).
+- **반려의 쓰기 순서와 회복**(CR-001 T6·R3): review 노드는 재개 값이 반려면 `ProductRepo.void_active_reservation(review_id, "rejected")`(Neo4j)를 먼저 하고 `record_resume`(운영 DB)을 나중에 한다. 운영 DB를 먼저 `rejected`로 바꾼 뒤 Neo4j가 실패하면 화면에 '반려됨'과 '실패'가 섞이기 때문이다. review 노드는 interrupt를 품고 있어 노드 재시도 정책을 걸지 않는다(`RETRY_NODES`에 없다. 재개 뒤 노드 안에서 다시 돌리면 재개 값을 잃고 다시 interrupt한다). 그래서 폐기가 Neo4j 일시 오류로 실패하면 검토 건이 `failed`가 되고, 운영 DB에는 아무것도 쓰이지 않으며, 예약은 `active`로 남는다. `registry retry`로 이어 가면 LangGraph가 저장된 재개 값으로 review를 다시 실행해 폐기 → 기록을 한다. 폐기 뒤 운영 DB 쓰기가 실패한 경우에도 다시 실행하면 폐기는 None(이미 `void`)이고 운영 DB 쓰기는 `action_id`로 멱등하다. 반려 처리 중 실패한 건을 retry 없이 다른 조치로 재개하면, 예약이 이미 `void`면 승인 때 새 번호를 받는다(번호 하나가 비고 끝난다. 10.7절 5의 D-b가 `void` 번호로의 등록을 막는다). auto 모드는 반려하지 않으므로 이 쓰기가 없다.
 - **재실행**: `registry retry <review_id>`는 같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 모든 쓰기 노드가 멱등이라 안전하다. review 노드가 재개 값을 받은 뒤 쓰기 도중 죽었다면, LangGraph는 체크포인트에 남은 재개 값으로 노드를 다시 실행하므로 다시 interrupt하지 않는다. 설치한 LangGraph에서 이 동작을 Step 1에서 확인하고 Step 8 테스트로 고정한다.
 - **저장소 간 정합**: Neo4j 커밋(10.7절 6) 뒤 운영 DB 기록(7)이 실패하고 아무도 retry하지 않으면 두 저장소가 어긋난다. `registry reconcile`은 `created_by_review`가 있는 `:Part` 중 `review_task.status`가 registered가 아닌 건을 찾아 목록을 출력하고(운영 DB에 그 검토 건이 아예 없는 품목은 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다. 운영 DB를 새로 만들었거나 다른 DB의 건이다), `--apply`면 7을 다시 실행한다(멱등). 뼈대는 목록 출력까지가 완료 기준이다.
+- **예약 정합**(CR-001 7절): `registry reconcile`은 이어서 품번 예약을 검사한다. ① 운영 DB에서 종료된 검토 건(`rejected`, 또는 예약과 다른 품번으로 `registered`된 연결)의 `active` 예약 ② `settings.reconcile.stale_reservation_days`(30일)보다 오래된, 진행 중인 검토 건의 `active` 예약 ③ 현재 형식의 `:Part`인데 같은 번호의 `used` 예약이 없음 ④ 운영 DB `reserved_part_no`와 Neo4j의 그 검토 건 마지막 예약이 다름 ⑤ `void(rejected)`인데 운영 DB 검토 건이 `rejected`가 아님(반려 폐기 뒤 운영 DB 기록 전에 멈춘 건). `--apply`는 등록 기록 누락과 ①만 고친다(①은 `void_active_reservation`으로 반려면 `rejected`, 연결이면 `linked`, T8). ②~⑤는 보고만 하고, ⑤는 `registry retry`를 안내한다. 운영 DB에 검토 건이 없는 예약은 ①②④⑤에서 판단하지 않는다. 예약 읽기는 `ProductRepo`가 아니라 운영 도구 전용 읽기 Protocol `ReservationAudit`(`stores/reservation_audit.py`)로 하고, 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다. 시드 예약(`origin=seed`, `review_id` null)은 운영 DB와 조인하지 않는다.
+- **예약 이전**: `registry migrate reservations`는 이전 데이터를 지금 모델로 옮긴다. 옛 모양(review_id마다 노드 하나 + `voided` 목록)을 번호마다 노드 하나로 바꾸고(D20), 이어서 같은 트랜잭션에서 `origin`이 없는 예약에 `origin=review`를 채우고(T10), `active`인데 같은 번호의 `:Part`를 그 검토 건이 만든 예약을 `used`로 바꾼다(T9, `used_at = p.created_at`). 기본은 dry run이고 `--apply`일 때만 쓴다. 다시 돌리면 대상이 없다. 형식은 기록하지 않는다. 종료된 검토 건의 `active` 예약은 운영 DB를 봐야 하므로 reconcile이 맡는다. 운영 순서: `migrate reservations` → `migrate reservations --apply` → `reconcile` → `reconcile --apply`.
 - **동시성**: 뼈대는 단일 프로세스다. register의 버전 확인은 Community의 read committed에서 잠금이 아니므로, 등록과 sync가 동시에 돌면 틈이 있다. 다중 프로세스로 갈 때 `OntologyVersion` 노드에 쓰기 잠금을 거는 것은 뼈대 이후다.
 
 ### 12. LangSmith 연동
@@ -1095,7 +1118,7 @@ parts-registry/
   "props": {"threadSize": "M8", "length": 30, "material": "SUS304",
             "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70"},
   "expected_issue_codes": ["inferred:threadSize"],
-  "duplicate_of": "B-10234", "duplicate_verdict": "suspected",
+  "duplicate_of": "P-00000000001", "duplicate_verdict": "suspected",
   "traps": ["표기 변형", "영문 표기", "나사 규격을 mm로 표기"],
   "checkpoints": {
     "parse": {"min_blocks": 5, "must_contain": [{"text_has": "L=30mm", "sheet": "Sheet1"}]},
@@ -1112,8 +1135,8 @@ parts-registry/
     },
     "dedupe": {
       "issues_by_stage": {"dedupe": []},
-      "dedupe": [{"part_no": "B-10234", "verdict": "suspected", "capped": true, "score": 1.0},
-                 {"part_no": "F-2001", "verdict": "suspected", "capped": true, "score": 0.75}],
+      "dedupe": [{"part_no": "P-00000000001", "verdict": "suspected", "capped": true, "score": 1.0},
+                 {"part_no": "P-00000000003", "verdict": "suspected", "capped": true, "score": 0.75}],
       "path": ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review", "review"],
       "allowed_actions": ["approve", "edit", "set_class", "reject"],
       "final_answers": true
@@ -1133,20 +1156,20 @@ parts-registry/
 ### 14. 뼈대 완료 기준 {#done}
 
 - [ ] `docker compose up -d neo4j` → `uv run registry ontology sync` → `uv run registry seed load` 후 Neo4j Browser에서 클래스 트리, 개념, 시드 품목, `OntologyVersion.snapshot`이 보인다.
-- [ ] `uv run registry run data/specs/spec_01_hexbolt_clean.md`가 검토 payload를 출력하고 멈춘다. 출력된 `review_id`로 `uv run registry resume <review_id> --action approve`를 실행하면 `P-000001`로 등록되고 Neo4j `:Part`와 `review_task`에 반영된다.
-- [ ] spec_03(설계팀 BOM, 협력사 품번 없음)을 edit → approve(link_to B-10234)로 처리하면 B-10234의 값은 그대로이고 `:SourceDoc` 연결만 추가되며, `evidence_event`에 llm·code·human 이벤트가 모두 남고, `review_payload`에 두 라운드의 화면이 남는다.
+- [ ] `uv run registry run data/specs/spec_01_hexbolt_clean.md`가 검토 payload를 출력하고 멈춘다. 출력된 `review_id`로 `uv run registry resume <review_id> --action approve`를 실행하면 시드 3건(`P-00000000001`~`P-00000000003`) 다음 번호인 `P-00000000004`로 등록되고 Neo4j `:Part`와 `review_task`에 반영되며, 그 번호의 예약은 `used`다.
+- [ ] spec_03(설계팀 BOM, 협력사 품번 없음)을 edit → approve(link_to P-00000000001)로 처리하면 P-00000000001의 값은 그대로이고 `:SourceDoc` 연결만 추가되며, `evidence_event`에 llm·code·human 이벤트가 모두 남고, `review_payload`에 두 라운드의 화면이 남는다.
 - [ ] `langgraph dev`에서 10개 노드와 분기가 보이고 Studio에서 interrupt·재개가 된다. Studio에서 승인해도 운영 Neo4j의 `:Part`와 운영 DB는 바뀌지 않는다.
 - [ ] LangSmith Threads에서 한 `review_id`의 trace가 묶여 보이고, `evidence.trace_id`로 값을 만든 LLM 호출을 찾을 수 있다.
 - [ ] `uv run registry eval prepare && uv run python eval/run_eval.py --split smoke`가 실험 1건을 만들고 평가자 5종 점수가 나온다. 평가 전후 운영 Neo4j와 평가 Neo4j의 `:Part` 수가 각각 같다.
 - [ ] `uv run pytest -m "not neo4j"`가 LLM·Docker·네트워크 없이 통과하고, 8절의 모든 분기와 6절의 무효화 표를 덮는다. `uv run pytest` 전체는 Docker가 있으면 통과한다.
 - [ ] `uv run pytest -q tests/gold`가 8건 모두 모든 체크포인트 묶음을 통과하고, `GOLD_STAGES`에 남은 xfail이 없다.
 - [ ] 되돌아온 건이 막히지 않는다: link_to를 없는 품번으로 승인 → 되돌아옴 → 올바른 품번으로 다시 승인하면 `registered`. confirmed 중복을 `link_to` 없이(신규로) 승인하면 되돌아오고, 어떤 방법으로도 신규 품번이 생기지 않는다. 같은 부품 문서 2건을 동시에 검토하다 하나를 먼저 신규 등록하면, 다른 하나의 신규 승인은 `stale`로 되돌아와 새 confirmed 후보를 보여 준다.
-- [ ] 운영 DB 파일을 지우고(체크포인트는 그대로) 다른 사양서를 신규 등록해도 기존 `:Part`의 값이 바뀌지 않고, 새 문서가 남의 품번에 붙지 않으며, 새 품번이 발급된다. `:Sequence`를 일부러 되돌려 `part_no_collision`을 낸 뒤 다시 승인하면 새 번호로 `registered`. `uv run registry reconcile`이 어긋난 건이 없음을 출력한다.
+- [ ] 운영 DB 파일을 지우고(체크포인트는 그대로) 다른 사양서를 신규 등록해도 기존 `:Part`의 값이 바뀌지 않고, 새 문서가 남의 품번에 붙지 않으며, 새 품번이 발급된다. `:Sequence`를 일부러 되돌려도 예약이 이미 있는 번호와 `:Part`가 있는 번호를 건너뛰어 새 번호로 `registered`이고, 예약 뒤 같은 번호의 `:Part`가 다른 경로로 생겨 `part_no_collision`이 나면 다시 승인해 새 번호로 `registered`. 반려하면 그 검토 건의 예약이 `void(rejected)`가 된다. `uv run registry reconcile`이 어긋난 건이 없음을 출력한다.
 - [ ] 재질에 "Stainless"(선택 불가 개념)를 edit로 넣으면 승인이 막힌다(`unresolved_concept`).
 - [ ] `classes.yaml`·`constraints.yaml`·`terms.csv`에 클래스를 하나 더 추가하고 version을 올려 sync한 뒤 해당 사양서를 넣으면, 코드와 `settings.yaml` 수정 없이 처리된다.
 - [ ] register 도중 프로세스를 죽인 뒤 `registry retry`로 이어 실행해도 `:Part`가 하나만 생긴다.
 - [ ] `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`(데모 백엔드)과 `pnpm --dir web dev`로 업로드 → 처리 현황 → 검토(저장 → 서버에 반영) → 연결 승인 → 부품 상세가 화면으로 진행되고, `pnpm --dir web typecheck`·`build`·`test`가 통과한다. 운영 빌드 번들에 `mockServer`가 없다.
-- [ ] `uv run uvicorn registry.api.app:app --host 127.0.0.1`과 `VITE_USE_MOCK=false pnpm --dir web dev`로 spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면(이슈·중복 후보, spec_06·07은 클래스 선택 패널)이 나오고, spec_03은 저장 → 서버에 반영 → B-10234에 연결 승인으로 registered가 된다. 승인 버튼을 빠르게 두 번 눌러도 `review_action`은 1건이다.
+- [ ] `uv run uvicorn registry.api.app:app --host 127.0.0.1`과 `VITE_USE_MOCK=false pnpm --dir web dev`로 spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면(이슈·중복 후보, spec_06·07은 클래스 선택 패널)이 나오고, spec_03은 저장 → 서버에 반영 → P-00000000001에 연결 승인으로 registered가 된다. 승인 버튼을 빠르게 두 번 눌러도 `review_action`은 1건이다.
 
 ## 부록 A · 노드 LLM 프롬프트
 
@@ -1388,6 +1411,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 0만 진행해라. 끝나면 CLAUDE.md�
    llm: {temperature: null, reasoning_effort: low, max_calls_per_invocation: 3, request_timeout: 120}  # temperature null = 보내지 않음(D19), request_timeout은 임시값(D18)
    upload: {max_bytes: 5000000, max_sheets: 5, max_rows_per_sheet: 500, max_blocks: 300}
    api: {max_queue: 20}
+   part_no: {prefix: "P-", digits: 11}   # CR-001에서 더함. 첫 발급 뒤에는 바꾸지 않는다(:Sequence에 기록해 검사, 10.3절)
+   reconcile: {stale_reservation_days: 30}   # CR-001에서 더함. 보고 전용(11절 '예약 정합' ②)
    config.py가 .env와 settings.yaml을 읽어 하나의 불변 객체로 제공한다. 속성 이름이 들어간 설정은 두지 않는다.
    PRD 6절 표의 settings 등급 코드가 issue_levels에 모두 있는지 확인하는 단위 테스트를 둔다.
    (max_value_length는 value_patterns 정규식을 적용하기 전에 값을 자르는 길이다. 값 후보는 짧으므로 긴 입력의
@@ -1456,8 +1481,8 @@ TypeScript + pnpm으로 바꾸고, 화면과 가짜 API를 PRD 9절·9.2절 계�
    - api/client.ts: 경로를 9.2절로 바꾼다(A-08~A-10은 /parts, A-12 apply, A-13 class, A-14 suppliers, A-15 classes,
      A-16 actions 추가). 오류 형식과 VITE_API_BASE는 유지. 가짜 API는 import.meta.env.DEV일 때만 기본으로 켜고(VITE_USE_MOCK로 끔),
      mockServer는 동적 import로 불러 운영 빌드 번들에 들어가지 않게 한다
-   - api/fixtures.ts: 펌프·밸브 대신 볼트 예시. 이 단계에서는 PRD 9절 예시(spec_03)와 10.1절 시드(B-10234, B-10235,
-     F-2001)로 손으로 쓰고 '임시'라고 표시한다. Step 3이 data/gold에서 생성하는 스크립트로 바꾼다
+   - api/fixtures.ts: 펌프·밸브 대신 볼트 예시. 이 단계에서는 PRD 9절 예시(spec_03)와 10.1절 시드(P-00000000001, P-00000000002,
+     P-00000000003)로 손으로 쓰고 '임시'라고 표시한다. Step 3이 data/gold에서 생성하는 스크립트로 바꾼다
    - api/mockServer.ts: 9.2절 동작을 흉내 낸다. 단계 8개, 상태 7개, 저장(A-05)과 반영(A-12) 분리, 저장분이 있으면
      승인 409, 재개는 202 ActionView 후 A-16 폴링, 같은 review_round의 같은 요청은 같은 ActionView(멱등), 다른 라운드는
      409 STALE_ROUND, 파일 이름에 'link-fail'이 있으면 link_not_found로 되돌아옴, confirmed 후보에 link_to 없는 승인은
@@ -1493,8 +1518,8 @@ TypeScript + pnpm으로 바꾸고, 화면과 가짜 API를 PRD 9절·9.2절 계�
 완료 기준
 - uv run pytest -q -m "not neo4j" 통과, curl localhost:8000/api/health 200, /docs에 9.2절 경로가 모두 보인다
 - pnpm --dir web install && pnpm --dir web gen:types && pnpm --dir web typecheck && pnpm --dir web build && pnpm --dir web test 통과
-- pnpm --dir web dev(가짜 API)로 spec_03 업로드 → 처리 현황 8단계 → 검토(저장 → 서버에 반영 → 오류 0건, B-10234 confirmed)
-  → B-10234에 연결 승인 → 부품 상세까지 화면으로 진행된다
+- pnpm --dir web dev(가짜 API)로 spec_03 업로드 → 처리 현황 8단계 → 검토(저장 → 서버에 반영 → 오류 0건, P-00000000001 confirmed)
+  → P-00000000001에 연결 승인 → 부품 상세까지 화면으로 진행된다
 - 셸·토큰·컴포넌트 모양이 목업과 같다(같은 화면의 전후 스크린샷을 보고에 첨부)
 보고에 Node.js·pnpm 버전, TS 전환하며 바꾼 화면 동작, 목업과 계약이 어긋나 스스로 정한 부분을 적는다.
 ```
@@ -1670,8 +1695,9 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 2b만 진행해라. 노드는 건드리�
    개념형 HAS_VALUE 재연결, SupplierPart(비교 키)·Supplier MERGE, REFERS_TO {source, review_id})를 두고, registry seed load가
    이를 쓴다(시드의 created_by_review는 "seed", REFERS_TO.source는 "seed"). 값은 project()를 거친다. 시드는 validate를
    통과해야 적재하고, suppliers.yaml에 없는 협력사를 쓰면 실패한다. :Sequence {name: "part"}가 없으면 next=1로 만든다
+   (CR-001 뒤: 품번 형식 판단과 시드 예약(origin=seed, used), next 올림은 PRD 10.4절 7번)
 5. stores/memory_product_repo.py: 시드 YAML을 읽는 InMemoryProductRepo(find_by_supplier_part, find_candidates, get_part,
-   reserve_part_no, void_reservation — 예약과 순번도 메모리에서 같은 의미로).
+   reserve_part_no, void_active_reservation — 예약과 순번도 메모리에서 같은 의미로. CR-001 전에는 void_reservation).
    find_candidates는 PRD 10.6절 두 쿼리와 같은 의미(class_codes 필터 + blocking_key 일치)를 dict 필터로 구현한다.
    gold test와 단위 테스트가 쓴다. Neo4jProductRepo와 같은 결과를 내는지 Step 7의 통합 테스트가 확인한다
 6. 테스트(규칙은 tests/fixtures/ontology를 compile_ontology로 컴파일해 쓴다. Neo4j 없이)
@@ -1689,7 +1715,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 2b만 진행해라. 노드는 건드리�
      M8 + pitch 1.5 → cross_rule:pitch(warning), threadSize="8MM" → format(error)
    - project(HexBolt, {length: 30, flangeDiameter: 17}) → kept {length}, dropped {flangeDiameter}, validate는 unknown_property(warning)
    - convert_unit(0.98, "inch", "mm") = 24.892, convert_unit(30, "furlong", "mm") = None
-   - 협력사 품번 조회는 비교 키로: find_by_supplier_part(SupplierB, "hb0830") = B-10234
+   - 협력사 품번 조회는 비교 키로: find_by_supplier_part(SupplierB, "hb0830") = P-00000000001
    - property_seen(strengthGrade, ["※ 강도 구분: A4-80"]) = 참, ["BOLT, HEX M8-30 STS Zn"] = 거짓
    - 임시 원본에 SocketBolt(parent Bolt, terms 포함)를 추가해 컴파일하면 코드 수정 없이 property_specs·key_properties·family_root가 나온다
    - (@pytest.mark.neo4j) seed load 두 번 실행해도 노드·관계 수가 같다
@@ -1714,13 +1740,13 @@ gold를 계산하고, 사양서가 아직 없으면 아래 의도대로 초안�
    비고란에만 "※ 강도 구분: A4-80"으로 적는다. 기존 품목과 겹치지 않음.
    gold의 extract 응답은 2개: 첫 시도는 strengthGrade not_found, 재추출에서 A4-80(재추출 경로를 결정적으로 고정)
 2. spec_02_hexbolt_variant.xlsx — 협력사 B, "Hex bolt / 8mm / L=30mm / Stainless 304 / Zn plating / A2-70", 협력사 품번 없음.
-   나사 규격이 "8mm"라 값 형식 규칙으로 M8 추정(inferred) → B-10234와 핵심 속성 일치하지만 판정은 suspected(상한)
+   나사 규격이 "8mm"라 값 형식 규칙으로 M8 추정(inferred) → P-00000000001와 핵심 속성 일치하지만 판정은 suspected(상한)
 3. spec_03_bom_sts.txt — 설계팀 BOM 한 줄 "BOLT, HEX M8-30 STS Zn". 재질 모호, 강도 등급 표기 자체가 없음(재추출 대상 아님).
-   B-10234와 suspected(상한)
+   P-00000000001와 suspected(상한)
 4. spec_04_flange_inch.md — "육각플랜지볼트", M8, 길이 0.98 inch(=24.89mm), 플랜지 지름 17mm, SUS304, 아연도금, A2-70.
-   피치 표기 없음(cross_rule 평가 안 함). 클래스 구분 근거 있음 + 단위 변환 + 허용오차 안에서 F-2001과 confirmed(duplicate_confirmed 경고)
+   피치 표기 없음(cross_rule 평가 안 함). 클래스 구분 근거 있음 + 단위 변환 + 허용오차 안에서 P-00000000003과 confirmed(duplicate_confirmed 경고)
 5. spec_05_supplier_known.xlsx — 협력사 B 양식, 문서 안에 "Supplier P/N: HB-0830". 입력은 supplier=SupplierB, supplier_part_no=null.
-   문서에서 읽은 협력사 품번으로 B-10234 즉시 연결(confirmed, via supplier_part_no, supplier_part_source=document,
+   문서에서 읽은 협력사 품번으로 P-00000000001 즉시 연결(confirmed, via supplier_part_no, supplier_part_source=document,
    duplicate_confirmed 경고)
 6. spec_06_bolt_generic.md — 협력사 A, 품명이 "볼트"뿐이고 '육각' 표기가 없다. "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70".
    gold의 class_mapping 응답은 HexBolt(competing 없음) → direct_term 거짓이라 점수 0.6 → low_confidence, 저신뢰 경로
@@ -1899,7 +1925,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 7만 진행해라. 끝나면 보고하�
 
 할 일
 1. stores/product_repo.py: ProductRepo Protocol + Neo4jProductRepo. find_by_supplier_part(비교 키), find_candidates(PRD 10.6절의
-   두 쿼리, class_codes와 blocking_key를 받는다), get_part. reserve_part_no·void_reservation·register_part는 Step 8
+   두 쿼리, class_codes와 blocking_key를 받는다), get_part. reserve_part_no·void_active_reservation(CR-001 전 void_reservation)·register_part는 Step 8
 2. similarity.py: score_candidates(snapshot, class_code, values, candidates) 순수 함수(PRD 7절 '유사도' 2~5, 허용오차 비교 전 반올림,
    모호 값은 candidates로 비교). register가 Step 8에서 같은 함수를 쓴다
 3. nodes/dedupe.py: PRD 7절 '유사도' 1~7. family_root·descendants·blocking_key·가중치·허용오차는 스냅샷에서, 임계값은 settings에서.
@@ -1910,14 +1936,14 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 7만 진행해라. 끝나면 보고하�
 5. GOLD_STAGES에 "dedupe"를 추가한다(dedupe·path·allowed_actions 체크포인트와 최종 정답). 이로써 gold의 모든 묶음이 켜진다.
 6. 테스트
    - (Neo4j 없이, InMemoryProductRepo + fixtures 컴파일) null은 분모 제외 + capped, ambiguous 후보 일치 + capped,
-     inferred → capped, 형제 클래스 품목도 후보에 나온다, 임시 원본에서 length tolerance를 0.05로 바꾸면 spec_04의 F-2001이 suspected,
+     inferred → capped, 형제 클래스 품목도 후보에 나온다, 임시 원본에서 length tolerance를 0.05로 바꾸면 spec_04의 P-00000000003이 suspected,
      입력·문서 협력사 품번이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 협력사 품번 조회를 하지 않고 supplier_unknown,
-     입력 협력사 품번 "hb 0830"도 B-10234를 찾는다(비교 키), B-10234 후보의 part_values가 시드 값
+     입력 협력사 품번 "hb 0830"도 P-00000000001를 찾는다(비교 키), P-00000000001 후보의 part_values가 시드 값
      {threadSize: M8, length: 30, material: SUS304, surfaceTreatment: ZincPlated}와 같다
    - (Neo4j 없이) 허용오차 경계: 길이 40 대 39.8, 50 대 49.8, 8 대 7.8, 25 대 24.8이 허용오차 0.2에서 모두 일치하고,
      40 대 39.79는 불일치한다(반올림하지 않으면 앞의 셋이 불일치로 나오는 것을 고정한다)
-   - (@pytest.mark.neo4j, sync + seed) gold 1순위 기준: spec_02 → B-10234 suspected(capped), spec_03 → B-10234 suspected(capped),
-     spec_04 → F-2001 confirmed, spec_05 → B-10234 confirmed(via supplier_part_no, supplier_part_source=document), spec_01·08 → 후보 없음.
+   - (@pytest.mark.neo4j, sync + seed) gold 1순위 기준: spec_02 → P-00000000001 suspected(capped), spec_03 → P-00000000001 suspected(capped),
+     spec_04 → P-00000000003 confirmed, spec_05 → P-00000000001 confirmed(via supplier_part_no, supplier_part_source=document), spec_01·08 → 후보 없음.
      같은 입력에서 Neo4jProductRepo와 InMemoryProductRepo의 find_candidates 결과가 같다
    - (@pytest.mark.neo4j) 고정 버전 재현: 스냅샷 A로 후보를 구한 뒤, 클래스 계층을 바꾼 버전 B를 sync해도
      State가 A에 고정돼 있으면 후보 집합이 같다
@@ -1940,12 +1966,13 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
 2. nodes/stage_review.py: PRD 7절. event_key 규칙대로 code 이벤트와 extraction_attempts의 시도별 llm 이벤트 기록, status=in_review
 3. nodes/review.py: Step 1의 decision.py를 그대로 쓰고, 재개 후 쓰기(review_action, human 이벤트, reject 상태)만
    action_id·event_key로 멱등하게 추가한다. payload 라벨은 스냅샷에서 채우고, payload·재개 값은 contracts.py 모델로 만들고 검증한다
-4. ProductRepo.reserve_part_no·void_reservation(review_id, part_no, reason)(Neo4j :Sequence·:PartReservation, 번호마다 노드 하나, PRD 10.6절)과
+4. ProductRepo.reserve_part_no·void_reservation(review_id, part_no, reason)(Neo4j :Sequence·:PartReservation, 번호마다 노드 하나, PRD 10.6절.
+   CR-001에서 void_active_reservation(review_id, reason)으로 바뀌고 예약 상태 기계·형식 검사가 더해졌다)과
    nodes/reserve_part_no.py: PRD 7절 1~4(link_not_found, link_conflict, duplicate_unresolved, 저장할 협력사 품번 판정과
    supplier_part_taken, Neo4j 예약 + 운영 DB 사본)
 5. ProductRepo.register_part + nodes/register.py: PRD 10.7절 등록 순서 1~7. 신규 등록은 :DedupeLock 잠금 → 중복 재확인
    (similarity.score_candidates, confirmed면 stale + duplicate_appeared) → UPSERT_PART(project()로 명세 안 키만) →
-   created_by_review 확인(part_no_collision이면 롤백 후 void_reservation(…, "part_no_collision")). 트랜잭션 안 협력사 품번 점유 확인
+   created_by_review 확인(part_no_collision이면 롤백 후 void_reservation(…, "part_no_collision"), CR-001 뒤 void_active_reservation(review_id, "part_no_collision")). 트랜잭션 안 협력사 품번 점유 확인
    (decision.supplier_part_to_write가 정한 것만 저장, REFERS_TO {source, review_id}), 재검증은 CompiledOntology.validate,
    dry_run이면 5 뒤 롤백. 결과는 register_outcome으로
 6. 오류 처리: PRD 11절 재시도 정책을 노드에 걸고, CLI가 영구 실패를 mark_failed로 기록. registry retry로 이어 실행.
@@ -1955,12 +1982,14 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
    - register 커밋 직후 예외를 일으켜(테스트용 node_overrides로 감싼 register) 실패시킨 뒤 retry하면 :Part 1개, 품번 동일.
      커밋과 retry 사이에 version을 올려 sync해도 retry는 committed로 끝난다(이미 등록된 건을 review로 되돌리지 않는다)
    - 위 상황에서 retry 대신 registry reconcile을 돌리면 그 건이 목록에 나오고, --apply 뒤에는 나오지 않는다
-   - (C1 회귀) spec_01을 신규 등록(P-000001)한 뒤 운영 DB 파일만 새로 만들고(체크포인트·Neo4j는 그대로, 표시 번호는 rv-0001부터)
+   - (C1 회귀) spec_01을 신규 등록(P-00000000004, 시드 3건 다음)한 뒤 운영 DB 파일만 새로 만들고(체크포인트·Neo4j는 그대로, 표시 번호는 rv-0001부터)
      spec_08을 edit(length 40) 후 신규 등록하면: 새 review_id·doc_id는 이전과 다르고, register 2단계의 재실행 판정에 걸리지 않으며,
-     P-000002가 발급되고, P-000001의 값과 :SourceDoc 연결은 그대로다
-   - (C2 회귀) :Sequence의 next를 1로 되돌리고 예약 노드도 지운 뒤(다른 DB를 가리키는 상황) 신규 승인 → part_no_collision으로 롤백,
-     P-000001의 값은 그대로, 그 review_id의 예약은 void(void_reason=part_no_collision) → 같은 건을 다시 approve하면 새 번호로 registered
-     (그 review_id에 void 1개 + active 1개). 예약 노드가 남아 있으면 순번만 되돌려도 예약 단계에서 이미 예약된 번호를 건너뛴다(D20)
+     P-00000000005가 발급되고, P-00000000004의 값과 :SourceDoc 연결은 그대로다
+   - (C2 회귀) 예약 뒤 등록 직전에 다른 검토 건이 만든 :Part를 그 번호로 만들어 두고(다른 경로로 같은 번호의 :Part가 생긴 상황) 신규 승인
+     → part_no_collision으로 롤백, 그 :Part는 덮어쓰지 않고, 그 review_id의 예약은 void(void_reason=part_no_collision) → 같은 건을
+     다시 approve하면 새 번호로 registered(그 review_id에 void 1개 + used 1개). CR-001 R2 뒤로는 예약이 :Part가 있는 번호도 건너뛰어
+     ':Sequence의 next를 1로 되돌리고 예약 노드도 지운' 상황만으로는 충돌까지 오지 않는다. 예약 노드가 남아 있으면 순번만 되돌려도
+     예약 단계에서 이미 예약된 번호를 건너뛴다(D20)
    - (등록 순간 중복) spec_03과 같은 부품 문서 둘(A, B)을 edit까지 마친 검토 대기 상태로 둔 뒤 A를 신규 등록하고 B를 신규로 approve →
      B는 stale(duplicate_appeared)로 dedupe → review로 돌아오고 payload에 A의 품번이 confirmed로 보인다 → B를 A의 품번에
      link_to로 approve → registered. 신규 :Part는 하나뿐이다
@@ -1970,23 +1999,23 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
      review_action은 1건
    - dry_run 후 Neo4j 노드·관계 수가 실행 전과 같다, register_outcome="dry_run"
    - 재검증 실패(필수값을 지운 값으로 등록 시도) → 롤백, :Part 없음, review로 되돌아감 → 값을 고쳐 approve → registered
-   - link_to "B-99999" → link_not_found, 유령 :Part가 생기지 않음 → link_to B-10234로 다시 approve → registered
-   - link_conflict: spec_03(edit 후)을 길이가 다른 F-2001에 accept_conflicts 없이 link_to → link_conflict로 되돌아옴 →
+   - link_to "P-99999999999" → link_not_found(format_valid=true), 유령 :Part가 생기지 않음(형식이 틀린 "B-99999"면 format_valid=false와 형식 예시 메시지) → link_to P-00000000001로 다시 approve → registered
+   - link_conflict: spec_03(edit 후)을 길이가 다른 P-00000000003에 accept_conflicts 없이 link_to → link_conflict로 되돌아옴 →
      accept_conflicts와 함께 다시 approve → registered
    - spec_05(문서 출처 협력사 품번 HB-0830): link_to 없이 approve → duplicate_unresolved, 품번 예약 없음.
-     link_to F-2001 + accept_conflicts + confirm_doc_supplier_part_no로 approve → HB-0830이 B-10234에 연결돼 있으므로
-     supplier_part_taken. link_to B-10234 + confirm_doc_supplier_part_no로 approve → registered, HB-0830의 REFERS_TO는 하나.
-     confirm 없이 link_to B-10234로 approve하면 registered이고 :SupplierPart는 새로 쓰지 않는다
+     link_to P-00000000003 + accept_conflicts + confirm_doc_supplier_part_no로 approve → HB-0830이 P-00000000001에 연결돼 있으므로
+     supplier_part_taken. link_to P-00000000001 + confirm_doc_supplier_part_no로 approve → registered, HB-0830의 REFERS_TO는 하나.
+     confirm 없이 link_to P-00000000001로 approve하면 registered이고 :SupplierPart는 새로 쓰지 않는다
    - auto 모드 spec_05: 문서 출처 confirmed라 자동 연결하지 않고 needs_review
    - 검토 대기 중 version을 올려 sync한 뒤 approve → normalize부터 다시 돌고 새 버전으로 다시 멈춤(ontology_changed 표시),
      다시 approve하면 reserve_part_no로 간다(repinned 루프 없음)
    - 승인 직후 sync해 register에서 버전이 바뀌면 rolled_back → review(등록 없이 END로 가지 않는다)
    - e2e(GoldLLM, spec_03): run → interrupt(오류 2건) → edit(material SUS304, strengthGrade A2-70) →
-     interrupt(오류 0건, B-10234 confirmed) → approve + link_to B-10234 → registered. B-10234의 값은 그대로,
+     interrupt(오류 0건, P-00000000001 confirmed) → approve + link_to P-00000000001 → registered. P-00000000001의 값은 그대로,
      :SourceDoc 연결만 추가(spec_03은 협력사 품번이 없다), review_action 2건, review_payload 2건,
      evidence_event에 llm·code·human·register 이벤트
-   - e2e(GoldLLM, spec_01): approve → P-000001 신규 발급, INSTANCE_OF HexBolt, evidence_event에 llm 이벤트가 t0·t1 두 시도 모두 있다
-   - e2e(GoldLLM, spec_04): approve + link_to F-2001 → registered, 충돌 없음
+   - e2e(GoldLLM, spec_01): approve → P-00000000004 신규 발급(예약 used), INSTANCE_OF HexBolt, evidence_event에 llm 이벤트가 t0·t1 두 시도 모두 있다
+   - e2e(GoldLLM, spec_04): approve + link_to P-00000000003 → registered, 충돌 없음
    - e2e(GoldLLM, spec_06): 저신뢰 → set_class(HexBolt) → extract → … → review(오류 0건) → approve → 신규 registered
    - e2e(GoldLLM, spec_07): 클래스 없음 → reject(NOT_PART) → rejected, :Part·예약 없음
    - e2e(GoldLLM, spec_08): edit(length 40) → 오류 0건(경고 2건 남음) → approve → 신규 registered
@@ -2018,7 +2047,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 9만 진행해라. 끝나면 보고하�
    - --split smoke|full, --repetitions(기본 1, 발표용 수치만 3), 실험 URL 출력
 4. eval/evaluators.py: PRD 12절 평가자 5종
 5. tests/unit/test_evaluators.py: 일부러 틀린 출력에 낮은 점수, gold에서 null인 속성에 값을 내면 no_fabrication이 나빠진다,
-   모든 문서를 B-10234 중복으로 내는 출력은 duplicate_verdict_accuracy가 낮다
+   모든 문서를 P-00000000001 중복으로 내는 출력은 duplicate_verdict_accuracy가 낮다
 6. tests/unit/test_target_isolation.py(가짜 모델, InMemoryProductRepo): target을 동시에 2번 불러도 운영 DB 파일과 review_id가
    서로 다르고 두 결과가 같다. 첫 검토 시점 값이 updates의 변화분이 아니라 전체 State다
 7. README에 비교 절차
@@ -2068,7 +2097,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 10만 진행해라. 끝나면 보고하�
 7. 테스트
    - tests/unit/test_api_flow.py(TestClient, GoldLLM, InMemoryProductRepo, 임시 SQLite·체크포인터, 실행기 동기 모드):
      spec_03 업로드 → process → status 폴링 → draft → PATCH 저장(라운드 그대로, evidence_event 없음) →
-     apply(라운드 +1, review_action 1건) → approve link_to B-10234 → A-16 done(registered) → GET /parts/B-10234에 연결 문서 추가
+     apply(라운드 +1, review_action 1건) → approve link_to P-00000000001 → A-16 done(registered) → GET /parts/P-00000000001에 연결 문서 추가
    - 저장분이 있을 때 approve 409, apply 뒤 저장분 비어 있음, 반려·클래스 지정하면 저장분이 review_action.payload에 남음
    - confirmed 후보에 link_to 없이 approve → A-16 done(in_review, returned_issues에 duplicate_unresolved), 문서 상태는
      processing을 거쳐 in_review
