@@ -16,7 +16,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 | 스크립트 | 하는 일 |
 | --- | --- |
 | `gen:types` | `../contracts/registry_api.schema.json` → `src/contract.gen.ts`(생성물, 직접 고치지 않음). 계약이 바뀌면 `uv run registry contracts export` 다음에 돌린다 |
-| `test` | 계약 예시의 스키마 검사, 검토 화면 동작(계약 예시를 응답으로 주는 fetch 대역 `src/test/fetchStub.ts`), 운영 번들에 가짜 API·예시 데이터가 없는지 |
+| `test` | 계약 예시의 스키마 검사, 검토 화면 동작(계약 예시를 응답으로 주는 fetch 대역 `src/test/fetchStub.ts`), 제품 화면 플래그, 운영 번들에 가짜 API·예시 데이터·제품 목업이 없는지 |
 
 ## 백엔드(데모 백엔드와 실제 API)
 
@@ -24,7 +24,8 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 
 - 데모 백엔드(Neo4j·LLM 없이 실제 규칙): `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`. `data/specs`의 사양서를 그대로 올리면 그 파일의 SHA-256으로 gold LLM 출력(`data/gold/*.llm.json`)을 고른다. 다른 파일은 failed가 된다. 운영 DB·업로드는 임시 폴더라 서버를 끄면 사라진다.
 - 실제 API(운영 Neo4j·LLM·운영 DB): `uv run uvicorn registry.api.app:app --host 127.0.0.1`. 먼저 `docker compose up -d neo4j`, `registry ontology sync`, `registry seed load`.
-- `preview/react-mockup.html`은 가짜 API로 만든 마지막 미리보기다. 만드는 스크립트(`build:preview`)는 가짜 API와 함께 지웠다.
+- `preview/react-mockup.html`: 마지막 목업 미리보기(가짜 API로 만든 단일 HTML). 더 갱신하지 않는다. 만드는 스크립트(`build:preview`)는 가짜 API와 함께 지웠다.
+- 확장 기능(제품·BOM)은 서버 API가 아직 없다. `VITE_FEATURE_PRODUCTS=true pnpm dev`면 제품 화면이 팀 목업 데이터(`src/api/productMock.ts`)를 동적 import로 쓴다. 플래그가 false인 운영 빌드에는 들어가지 않는다(PRD 2절, D8).
 
 ## 화면
 
@@ -34,6 +35,6 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 | `/documents` | S-02 처리 현황(8단계, 상태 7개, 실패 다시 처리) | A-11, A-02 |
 | `/review`, `/review/:reviewId` | S-03 검토 대기·검토(저장 → 서버에 반영 → 승인, 연결 / 신규 / 반려, 클래스 지정) | A-04~A-07, A-12, A-13, A-15, A-16 |
 | `/parts`, `/parts/:partNo` | S-04 부품 목록·상세(클래스 트리 필터, 협력사 품번, 연결 문서, 표준 JSON) | A-08~A-10, A-15 |
-| `/products` | 확장 기능(제품·BOM). `VITE_FEATURE_PRODUCTS=true`일 때만 | 확장 |
+| `/products` | 확장 기능(제품·BOM). `VITE_FEATURE_PRODUCTS=true`일 때만, 데이터는 `productMock.ts` | 확장(서버 없음) |
 
 화면은 판단하지 않는다. 승인 가능 여부와 버튼은 서버의 `allowed_actions`, `approve_blockers`, `pending_edits`, `issues`만 보고, 재개 결과는 `GET /actions/{action_id}`로만 판정한다.

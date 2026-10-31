@@ -1,6 +1,8 @@
 // 확장 기능: 제품과 BOM(PRD D8, 개발 순서 끝 '확장 기능: 제품과 BOM').
 // 계약(contract_version 1)에 아직 없으므로 타입은 여기서 손으로 둔다. 확장을 넣을 때 contracts.py로 옮기고 contract_version 2로 올린다.
-import { rawRequest } from './client';
+// 서버에 제품 API가 없어서 응답은 팀 목업 데이터(productMock.ts)가 준다. 플래그가 켜졌을 때만 동적 import로 불러,
+// 플래그가 false인 운영 빌드에는 들어가지 않는다.
+import { ApiError } from './client';
 
 export const FEATURE_PRODUCTS = import.meta.env.VITE_FEATURE_PRODUCTS === 'true';
 
@@ -67,8 +69,18 @@ const qs = (params: Record<string, string | number | undefined>) => {
   return s ? `?${s}` : '';
 };
 
+async function productRequest<T>(url: string): Promise<T> {
+  if (!FEATURE_PRODUCTS) throw new ApiError(404, { code: 'FEATURE_DISABLED', message: '제품 화면은 꺼져 있습니다' });
+  const { handleProducts } = await import('./productMock');
+  const [path = '', search = ''] = url.split('?');
+  const res = handleProducts('GET', path, new URLSearchParams(search));
+  const error = (res.body as { error?: ConstructorParameters<typeof ApiError>[1] } | null)?.error;
+  if (res.status >= 400) throw new ApiError(res.status, error);
+  return res.body as T;
+}
+
 export const listProducts = (params: { q?: string; category?: string; size?: number } = {}) =>
-  rawRequest<ProductPage>('GET', `/products${qs(params)}`);
-export const getProduct = (id: string) => rawRequest<ProductView>('GET', `/products/${encodeURIComponent(id)}`);
-export const exportProduct = (id: string) => rawRequest<Omit<ProductView, 'attributes'> & { attributes: Omit<ProductAttribute, 'label'>[] }>(
-  'GET', `/products/${encodeURIComponent(id)}/export`);
+  productRequest<ProductPage>(`/products${qs(params)}`);
+export const getProduct = (id: string) => productRequest<ProductView>(`/products/${encodeURIComponent(id)}`);
+export const exportProduct = (id: string) => productRequest<Omit<ProductView, 'attributes'> & { attributes: Omit<ProductAttribute, 'label'>[] }>(
+  `/products/${encodeURIComponent(id)}/export`);

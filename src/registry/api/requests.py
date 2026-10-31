@@ -61,10 +61,10 @@ def upload(svc: ApiServices, filename: str | None, stream: BinaryIO, supplier: s
     data = _read_capped(stream, svc.settings.upload.max_bytes)
     if ext == "xlsx" and not data.startswith(XLSX_MAGIC):  # 확장자만 바꾼 파일
         raise unsupported
-    supplier = supplier or None
-    products = require(svc.ctx.products, "products")
-    if supplier is not None and supplier not in {s["code"] for s in products.list_suppliers()}:
-        raise ApiException(422, "UNKNOWN_SUPPLIER", f"협력사 코드 {supplier}가 목록에 없습니다", {"supplier": supplier})
+    try:
+        supplier = service.check_supplier(svc.ctx, supplier)
+    except service.UnknownSupplier as exc:
+        raise ApiException(422, "UNKNOWN_SUPPLIER", str(exc), {"supplier": exc.supplier}) from exc
     doc_id = new_ulid()
     svc.upload_dir.mkdir(parents=True, exist_ok=True)
     path = svc.upload_dir / f"{doc_id}.{ext}"

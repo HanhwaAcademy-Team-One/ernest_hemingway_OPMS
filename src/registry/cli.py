@@ -76,7 +76,11 @@ def run(
     if not path.is_file():
         raise typer.BadParameter(f"파일이 없습니다: {path}")
     with _pipeline() as (graph, ctx):
-        _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no))
+        try:
+            supplier = service.check_supplier(ctx, supplier)  # 웹 업로드(422)와 같은 규칙. 아무것도 기록하기 전에 본다
+        except service.UnknownSupplier as exc:
+            raise typer.BadParameter(str(exc), param_hint="--supplier") from exc
+        _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no or None))
 
 
 @app.command()
