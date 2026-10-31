@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from registry.config import PROJECT_ROOT
-from registry.contracts import ActionView, DocumentView, DraftView
+from registry.contracts import CONTRACT_VERSION, ActionView, DocumentView, DraftView
 from registry.llm.gold_llm import GoldLLM
 from tests.api_util import Api, ApiFactory, api_factory
 
@@ -272,3 +272,24 @@ def test_document_list(make: ApiFactory) -> None:
     page = api.client.get("/api/v1/documents", params={"status": "in_review"}).json()
     assert page["total"] == 1 and page["items"][0]["status"] == "in_review"
     assert api.client.get("/api/v1/documents").json()["total"] == 2
+
+
+def test_outdated_payload_is_409_and_current_is_200(make: ApiFactory) -> None:
+    """저장된 payload가 옛 계약 버전("1")이면 A-04·A-05가 409 PAYLOAD_OUTDATED다. 읽을 때 몰래 바꾸지 않고,
+    A-05는 저장하기 전에 멈춘다. 현재 버전이면 200이다."""
+    api = make(gold("spec_03_bom_sts"))
+    draft = api.start("spec_03_bom_sts.txt")
+    review_id = draft["review_id"]
+    assert draft["contract_version"] == CONTRACT_VERSION  # 지금 버전으로 저장된 payload는 200
+    stored = api.ops.current_payload(review_id)
+    assert stored is not None
+    api.ops.record_payload(review_id, stored["review_round"], {**stored, "contract_version": "1"})
+
+    res = api.client.get(f"/api/v1/drafts/{review_id}")
+    assert res.status_code == 409 and code(res) == "PAYLOAD_OUTDATED"
+    assert res.json()["error"]["details"] == {
+        "review_id": review_id, "stored_version": "1", "current_version": CONTRACT_VERSION,
+        "command": "uv run registry migrate review-payloads --apply"}
+    saved = api.client.patch(f"/api/v1/drafts/{review_id}", json={**round_of(draft), "edits": NEW_SPEC03})
+    assert saved.status_code == 409 and code(saved) == "PAYLOAD_OUTDATED"
+    assert api.ops.list_draft_edits(review_id) == {}  # 쓰기 전에 멈춤

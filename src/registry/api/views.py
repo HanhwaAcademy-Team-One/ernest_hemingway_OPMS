@@ -9,7 +9,7 @@ from typing import Any
 
 from registry.api.errors import ApiException
 from registry.contracts import (
-    PIPELINE_STAGES, ActionView, ClassNode, DocumentRef, DocumentView, DraftView, PartExport, PartSummary, PartView,
+    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, DocumentRef, DocumentView, DraftView, PartExport, PartSummary, PartView,
     StageView,
 )
 from registry.context import RegistryContext, require
@@ -62,7 +62,25 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord) -> DocumentView:
     )
 
 
+class PayloadOutdated(Exception):
+    """운영 DB에 저장된 검토 payload의 contract_version이 현재 계약과 다르다. 읽을 때 몰래 바꾸지 않고
+    A-04·A-05가 409로 알린다(이전은 운영 명령의 몫)."""
+
+    def __init__(self, review_id: str, stored_version: str | None) -> None:
+        super().__init__(review_id)
+        self.review_id = review_id
+        self.stored_version = stored_version
+
+
+def check_payload_version(task: ReviewTaskRecord, payload: dict[str, Any]) -> None:
+    """저장된 payload가 현재 CONTRACT_VERSION으로 만든 것이 아니면 PayloadOutdated. 검증·쓰기 전에 부른다."""
+    stored = payload.get("contract_version")
+    if stored != CONTRACT_VERSION:
+        raise PayloadOutdated(task["review_id"], None if stored is None else str(stored))
+
+
 def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, Any]) -> DraftView:
+    check_payload_version(task, payload)
     drafts = require(ctx.ops, "ops").list_draft_edits(task["review_id"])
     return DraftView.model_validate({
         **payload, "document": document_view(ctx, task).model_dump(mode="json"),
