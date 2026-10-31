@@ -78,3 +78,22 @@ def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4
     assert listed["items"][0]["part_no"] == "P-00000000004"  # 최근 등록부터
     classes = api6.client.get("/api/v1/classes").json()
     assert classes[0]["part_count"] == 4
+
+
+# 이전 전 품목을 손으로 만든다(출처 속성이 없는 :Part). 쓰기는 테스트 컨테이너에만
+DROP_RECORD_ORIGIN = "MATCH (p:Part {part_no: $part_no}) REMOVE p.record_origin"
+
+
+def test_part_without_provenance_is_409_on_neo4j(make: ApiFactory, synced: Neo4jClient) -> None:
+    """CR-002 D10: 출처 기록이 없는 :Part는 A-09만 409 PROVENANCE_MISSING이다. A-10·A-08은 출처를 쓰지 않아 200이다."""
+    synced.write(lambda tx: tx.run(DROP_RECORD_ORIGIN, part_no="P-00000000001").consume())
+    api = make(products=Neo4jProductRepo(synced, fmt=part_no_format()))
+    res = api.client.get("/api/v1/parts/P-00000000001")
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "PROVENANCE_MISSING"
+    assert res.json()["error"]["details"] == {"part_no": "P-00000000001", "command": "registry migrate parts --apply"}
+    assert api.client.get("/api/v1/parts/P-00000000001/export").status_code == 200
+    listed = api.client.get("/api/v1/parts")
+    assert listed.status_code == 200 and listed.json()["total"] == 3
+    other = api.client.get("/api/v1/parts/P-00000000002")  # 출처가 있는 시드 품목은 그대로
+    assert other.status_code == 200 and other.json()["origin"] == "seed"

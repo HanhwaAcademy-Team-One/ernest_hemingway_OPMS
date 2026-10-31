@@ -1343,6 +1343,21 @@
           "type": "string"
         },
         "created_by_review": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "enum": [
+            "review",
+            "seed",
+            "import"
+          ],
           "type": "string"
         }
       },
@@ -1357,7 +1372,8 @@
         "supplier_parts",
         "documents",
         "created_at",
-        "created_by_review"
+        "created_by_review",
+        "origin"
       ],
       "title": "PartView",
       "type": "object"

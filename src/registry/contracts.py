@@ -33,6 +33,7 @@ StageState = Literal["waiting", "running", "done", "failed"]
 ActionKind = Literal["apply", "approve", "reject", "class"]
 ActionStatus = Literal["queued", "running", "done", "failed"]
 SupplierPartSource = Literal["input", "document", "seed"]
+PartOrigin = Literal["review", "seed", "import"]  # :Part.record_origin. origin.ORIGINS와 같다(테스트로 고정, CR-002 D10)
 Scalar = str | float | None
 
 PIPELINE_STAGES: tuple[PipelineStage, ...] = (
@@ -331,7 +332,8 @@ class PartView(ContractModel):
     supplier_parts: list[PartSupplierRef]
     documents: list[PartDocumentRef]
     created_at: str
-    created_by_review: str
+    created_by_review: str | None  # 신규 등록한 검토 건(ULID). 시드·들여온 품목은 None(CR-002 D3)
+    origin: PartOrigin  # 출처. 이전 전 품목은 A-09가 409 PROVENANCE_MISSING이라 null이 오지 않는다(D10)
 
 
 class SupplierPartExport(ContractModel):

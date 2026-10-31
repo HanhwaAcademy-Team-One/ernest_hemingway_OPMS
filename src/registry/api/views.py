@@ -92,7 +92,18 @@ def _display(spec: dict[str, Any], value: Any, snapshot: CompiledOntology) -> st
     return str(value)
 
 
+class ProvenanceMissing(Exception):
+    """출처 기록(record_origin)이 없는 품목(이전 전 데이터). 추정하지 않고 A-09가 409로 알린다(CR-002 D10)."""
+
+    def __init__(self, part_no: str) -> None:
+        super().__init__(part_no)
+        self.part_no = part_no
+
+
 def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str, Any]) -> PartView:
+    """상세 dict → PartView. 저장소가 준 record_origin이 None이면 ProvenanceMissing(서버는 출처를 추정하지 않는다)."""
+    if detail["record_origin"] is None:
+        raise ProvenanceMissing(detail["part_no"])
     label, path, path_labels = _class_parts(snapshot, detail["class_code"])
     values = [{"prop_key": spec["prop_key"], "label": spec["label"], "datatype": spec["datatype"],
                "value": detail["values"][spec["prop_key"]],
@@ -105,7 +116,8 @@ def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str
         "part_no": detail["part_no"], "label": snapshot.part_label(detail["class_code"], detail["values"]),
         "class_code": detail["class_code"], "class_label": label, "path": path, "path_labels": path_labels,
         "values": values, "supplier_parts": detail["supplier_parts"], "documents": documents,
-        "created_at": detail["created_at"] or "", "created_by_review": detail["created_by_review"] or "",
+        "created_at": detail["created_at"] or "", "created_by_review": detail["created_by_review"],
+        "origin": detail["record_origin"],
     })
 
 

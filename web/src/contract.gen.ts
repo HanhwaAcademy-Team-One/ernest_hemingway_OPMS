@@ -378,7 +378,8 @@ export interface PartView {
   supplier_parts: PartSupplierRef[];
   documents: PartDocumentRef[];
   created_at: string;
-  created_by_review: string;
+  created_by_review: string | null;
+  origin: "review" | "seed" | "import";
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
