@@ -18,6 +18,7 @@ from registry.ids import new_ulid
 from registry.ontology import ddl, loader
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
+from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest
 from registry.stores.registry_audit import Neo4jRegistryAudit
 from registry.stores.reservation_migration import migrate_reservations
@@ -230,7 +231,8 @@ def test_provenance_checks_report_hand_made_violations(env: Env) -> None:
     fmt = part_no_format()
     review_id, part_no = register_and_link(env)
     legacy, ownerless = fmt.format(700), fmt.format(701)
-    run(env.client, "CREATE (:Part {part_no: $p, created_by_review: 'seed'})", p=legacy)  # 6 이전 전(출처 없음)
+    run(env.client, "CREATE (:Part {part_no: $p, created_by_review: $legacy})", p=legacy,
+        legacy=LEGACY_SEED_REVIEW_ID)  # 6 이전 전(출처 없음)
     run(env.client, "CREATE (:Part {part_no: $p, record_origin: 'review'})", p=ownerless)  # 7a P2 위반
     run(env.client, "MATCH (r:PartReservation {part_no: 'P-00000000002'}) SET r.origin = 'review'")  # 8 시드 품목, 예약 review
     run(env.client, "MATCH (r:PartReservation {part_no: 'P-00000000003'}) REMOVE r.origin")  # 8 이전 예약(origin 없음)은 review
@@ -239,7 +241,7 @@ def test_provenance_checks_report_hand_made_violations(env: Env) -> None:
 
     report = env.reconcile()
     found = report.provenance
-    assert found.missing_origin == [{"part_no": legacy, "created_by_review": "seed"}]
+    assert found.missing_origin == [{"part_no": legacy, "created_by_review": LEGACY_SEED_REVIEW_ID}]
     assert found.review_without_creator == [ownerless]
     assert [(m["part_no"], m["record_origin"], m["used_origin"]) for m in found.reservation_mismatch] == [
         ("P-00000000002", "seed", "review"), ("P-00000000003", "seed", "review"), (part_no, "review", "review")]
