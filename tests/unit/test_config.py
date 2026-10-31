@@ -112,6 +112,43 @@ def test_part_no_section_is_immutable(settings: Settings) -> None:
         settings.part_no.digits = 11  # type: ignore[misc]
 
 
+def _with_reconcile(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 reconcile 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^reconcile:.*?(?=^\S|\Z)", lambda _: section, text, flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 reconcile 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def test_reconcile_section(settings: Settings) -> None:
+    assert settings.reconcile.stale_reservation_days == 30  # CR-001 D-i
+
+
+def test_valid_reconcile_section_is_accepted(tmp_path: Path) -> None:
+    path = _with_reconcile(tmp_path, "reconcile:\n  stale_reservation_days: 1\n")
+    assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).reconcile.stale_reservation_days == 1
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "1.5", '"30"', "true", "null"])
+def test_bad_stale_reservation_days_is_rejected(tmp_path: Path, days: str) -> None:
+    path = _with_reconcile(tmp_path, f"reconcile:\n  stale_reservation_days: {days}\n")
+    with pytest.raises(ValidationError, match="stale_reservation_days"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [
+    "reconcile:\n  stale_reservation_days: 30\n  auto_void: true\n",  # 방치 예약을 자동 만료하지 않는다(Q9)
+    "reconcile: {}\n",
+    "",  # 절 자체가 없음
+])
+def test_reconcile_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_reconcile(tmp_path, section)
+    with pytest.raises(ValidationError, match="reconcile"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
     empty = tmp_path / "settings.yaml"
     empty.write_text("", encoding="utf-8")
