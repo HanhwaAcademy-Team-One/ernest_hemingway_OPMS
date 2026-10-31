@@ -16,8 +16,12 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
 )
+from registry.part_no import PartNoFormat, check_origin
 from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.product_repo import (
+    SEED_ORIGIN, configured_part_no_format, lock_part_sequence, seed_reservation_seqs,
+)
 from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE, SeedError, SeedPlan, plan_seed
 
 
@@ -217,8 +221,10 @@ def sync(client: Neo4jClient, compiled: CompiledOntology, *, git: GitState, appl
 # ---------------------------------------------------------------- seed load(10.4절 7번)
 
 
-def _write_seed(tx: ManagedTransaction, plan: SeedPlan) -> int:
-    tx.run(product_queries.ENSURE_PART_SEQUENCE).consume()
+def _write_seed(tx: ManagedTransaction, plan: SeedPlan, fmt: PartNoFormat) -> int:
+    # 형식 검사(V1)는 쓰기 전에, 형식 판단은 :Sequence 잠금 직후에(CR-001 5절). 하나라도 실패하면 트랜잭션 전체가 롤백된다
+    seqs = seed_reservation_seqs(fmt, [row.part_no for row in plan.parts])
+    lock_part_sequence(tx, fmt)
     tx.run(product_queries.UPSERT_SUPPLIERS,
            rows=[{"code": c, "name": n} for c, n in sorted(plan.suppliers.items())]).consume()
     for row in plan.parts:
@@ -235,12 +241,31 @@ def _write_seed(tx: ManagedTransaction, plan: SeedPlan) -> int:
                            review_id=SEED_REVIEW_ID, **sp).single()["taken"]
             if taken:
                 raise SeedError([f"{row.part_no}: 협력사 품번 {sp['supplier_part_no']}이(가) 이미 {taken}에 연결돼 있다"])
+    _reserve_seed_part_nos(tx, seqs)
     return len(plan.parts)
 
 
-def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path) -> SeedPlan:
-    """시드를 현재 스냅샷으로 검사한 뒤 트랜잭션 하나로 MERGE한다(멱등). 오류가 있으면 아무것도 쓰지 않는다."""
+def _reserve_seed_part_nos(tx: ManagedTransaction, seqs: dict[str, int]) -> None:
+    """T0: 현재 형식의 시드 품번마다 origin=seed, review_id=null인 used 예약을 MERGE하고 순번을 그 다음으로 올린다.
+    같은 번호를 검토 건이 이미 예약했으면(시드와 발급 번호의 충돌) 실패한다."""
+    if not seqs:
+        return
+    check_origin(SEED_ORIGIN)
+    clashes = []
+    for part_no in seqs:
+        record = tx.run(product_queries.MERGE_SEED_RESERVATION, part_no=part_no, origin=SEED_ORIGIN).single()
+        if record["origin"] != SEED_ORIGIN:
+            clashes.append(f"{part_no}: 검토 건 {record['review_id']}이(가) 이미 예약한 번호다({record['status']})")
+    if clashes:
+        raise SeedError(clashes)
+    tx.run(product_queries.RAISE_PART_SEQUENCE, next=max(seqs.values()) + 1).consume()
+
+
+def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path, *,
+              fmt: PartNoFormat | None = None) -> SeedPlan:
+    """시드를 현재 스냅샷과 품번 형식으로 검사한 뒤 트랜잭션 하나로 MERGE한다(멱등). 오류가 있으면 아무것도 쓰지 않는다.
+    fmt를 주지 않으면 settings.yaml의 part_no 절이다."""
     plan = plan_seed(snapshot, seed_dir)
     client.schema(ddl.ALL)
-    client.write(_write_seed, plan=plan)
+    client.write(_write_seed, plan=plan, fmt=fmt if fmt is not None else configured_part_no_format())
     return plan

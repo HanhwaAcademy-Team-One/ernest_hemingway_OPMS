@@ -70,7 +70,7 @@ def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4
     res = api6.post(rid6, "approve", reviewer="kim", review_round=draft["review_round"])
     api6.run()
     assert api6.action(res.json()["action_id"])["result"]["part_no"] == "P-000001"
-    assert one(synced, "MATCH (r:PartReservation {status: 'active'}) RETURN count(r)") == 1
+    assert one(synced, "MATCH (r:PartReservation {status: 'used'}) RETURN count(r)") == 1  # CR-001 T3: 등록 커밋 때 used
     listed = api6.client.get("/api/v1/parts", params={"class": "HexBolt"}).json()
     assert listed["items"][0]["part_no"] == "P-000001"  # 최근 등록부터
     classes = api6.client.get("/api/v1/classes").json()

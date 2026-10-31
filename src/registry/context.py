@@ -59,7 +59,7 @@ def build_context(settings: Settings) -> RegistryContext:
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
     return RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
-        products=Neo4jProductRepo(neo4j),
+        products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format()),
         ops=SqlOpsRepo(settings.DATABASE_URL),
         parsers=build_parsers(settings.upload),
         llm=get_chat_model(settings),
@@ -124,7 +124,8 @@ def _demo_backend(settings: Settings) -> Backend:
 
     ctx = RegistryContext(
         ontology=ontology,
-        products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology),
+        products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology,
+                                               fmt=settings.part_no.to_format()),
         ops=ops,
         parsers=build_parsers(settings.upload),
         llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review),
