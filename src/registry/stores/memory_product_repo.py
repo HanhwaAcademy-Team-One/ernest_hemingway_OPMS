@@ -25,8 +25,6 @@ from registry.stores.product_repo import (
 )
 from registry.stores.seed import SEED_SOURCE, plan_seed, supplier_part_key
 
-SEED_REVIEW = "seed"
-
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -38,7 +36,7 @@ class _Part:
     class_code: str
     values: dict[str, Any]
     blocking_key: str | None
-    created_by_review: str = SEED_REVIEW
+    created_by_review: str | None  # record_origin=review면 ULID, seed·import면 None(CR-002 D3). 기본값을 두지 않는다
     created_at: str = field(default_factory=_now)
     # 출처(origin.ORIGINS, CR-002 D1). 기본값 없는 키워드 필드: 위치 인자로 넘긴 created_by_review가 출처 자리에 들어가지 않게 한다
     record_origin: str = field(kw_only=True)
@@ -98,7 +96,7 @@ class InMemoryProductRepo:
         repo.next_sequence = max([repo.next_sequence, *(seq + 1 for seq in seqs.values())])
         for row in plan.parts:
             repo.master.parts[row.part_no] = _Part(row.part_no, row.class_code, dict(row.values), row.blocking_key,
-                                                   record_origin=ORIGIN_SEED)
+                                                   None, record_origin=ORIGIN_SEED)
             for sp in row.supplier_parts:
                 repo.master.supplier_parts[sp["key"]] = row.part_no
                 repo.master.supplier_part_refs[sp["key"]] = {"supplier": sp["supplier"],
@@ -163,8 +161,8 @@ class InMemoryProductRepo:
         return next((r for r in self.reservations.get(review_id, [])
                      if (r.part_no, r.status, r.origin) == (part_no, "active", ORIGIN_REVIEW)), None)
 
-    def parts_created_by_review(self) -> list[dict[str, str]]:
-        # Neo4j와 같이 출처로 고른다(CR-002 D6). created_by_review로 거르면 None != 'seed'가 참이라 시드가 들어간다
+    def parts_created_by_review(self) -> list[dict[str, str | None]]:
+        # Neo4j와 같이 출처로 고른다(CR-002 D6). created_by_review(시드는 None)로 거르지 않는다
         return [{"part_no": p.part_no, "review_id": p.created_by_review}
                 for p in sorted(self.master.parts.values(), key=lambda p: p.part_no)
                 if p.record_origin == ORIGIN_REVIEW]

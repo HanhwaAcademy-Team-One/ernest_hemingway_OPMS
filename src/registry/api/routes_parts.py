@@ -12,10 +12,10 @@ from registry.api.views import ProvenanceMissing, class_tree, part_export, part_
 from registry.context import require
 from registry.contracts import ClassNode, PartExport, PartPage, PartView, SupplierView
 from registry.ontology.compiled import CompiledOntology
+from registry.ops_commands import MIGRATE_PARTS  # 이전 전 품목을 푸는 운영 명령(CR-002 D11)
 
 router = APIRouter(tags=["parts"], responses=ERROR_RESPONSES)
 Services = Annotated[ApiServices, Depends(services)]
-MIGRATE_PARTS = "registry migrate parts --apply"  # 이전 전 품목을 푸는 운영 명령(CR-002 D11)
 
 
 def _snapshot(svc: ApiServices) -> CompiledOntology:

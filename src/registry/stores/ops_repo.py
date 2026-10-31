@@ -526,6 +526,28 @@ class SqlOpsRepo:
         with self._session() as s:
             return {t.name: s.scalar(select(func.count()).select_from(t)) or 0 for t in Base.metadata.sorted_tables}
 
+    # ---- 운영 도구: registry migrate review-payloads(Protocol 밖, SQL 구현의 도구. 스키마는 바꾸지 않는다)
+
+    def list_payloads(self) -> list[dict[str, Any]]:
+        """review_payload 전체 [{review_id, review_round, payload}](검토 건·라운드순)."""
+        with self._session() as s:
+            rows = s.scalars(select(ReviewPayloadRow)
+                             .order_by(ReviewPayloadRow.review_id, ReviewPayloadRow.review_round))
+            return [{"review_id": r.review_id, "review_round": r.review_round, "payload": dict(r.payload)}
+                    for r in rows]
+
+    def replace_payloads(self, rows: list[Mapping[str, Any]]) -> list[tuple[str, int]]:
+        """[{review_id, review_round, before, after}]를 한 트랜잭션에서 바꾼다. 저장된 값이 before와 같을 때만 쓴다
+        (읽은 뒤 바뀐 행은 쓰지 않는다). 실제로 바꾼 (review_id, review_round)를 돌려준다."""
+        done: list[tuple[str, int]] = []
+        with self._session() as s, s.begin():
+            for row in rows:
+                current = s.get(ReviewPayloadRow, (row["review_id"], row["review_round"]))
+                if current is not None and current.payload == row["before"]:
+                    current.payload = dict(row["after"])
+                    done.append((row["review_id"], row["review_round"]))
+        return done
+
     # ---- Step 10
 
     def create_action(self, *, action_id: str, review_id: str, review_round: int, kind: str,

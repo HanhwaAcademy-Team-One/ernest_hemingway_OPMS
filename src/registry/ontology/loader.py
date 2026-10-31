@@ -16,12 +16,13 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
 )
+from registry.ops_commands import MIGRATE_PARTS
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
 from registry.part_no import PartNoFormat
 from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import lock_part_sequence, seed_reservation_seqs
-from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE, SeedError, SeedPlan, plan_seed
+from registry.stores.seed import SEED_SOURCE, PartRow, SeedError, SeedPlan, plan_seed
 
 
 class SyncRefused(RuntimeError):
@@ -227,29 +228,36 @@ def _write_seed(tx: ManagedTransaction, plan: SeedPlan, fmt: PartNoFormat) -> in
     tx.run(product_queries.UPSERT_SUPPLIERS,
            rows=[{"code": c, "name": n} for c, n in sorted(plan.suppliers.items())]).consume()
     check_origin(ORIGIN_SEED)
-    foreign: list[str] = []  # 출처가 seed가 아닌 기존 :Part(CR-002 D7). 모아서 보고하고 트랜잭션 전체를 롤백한다
+    # 시드 품목에는 소유 검토 건이 없다(created_by_review·REFERS_TO.review_id 없음, CR-002 D3·D8)
+    errors: list[str] = []  # 문제를 모두 모아 한 번에 보고하고 트랜잭션 전체를 롤백한다(출처 문제가 다른 오류에 묻히지 않게)
     for row in plan.parts:
-        record = tx.run(product_queries.UPSERT_PART, part_no=row.part_no, class_code=row.class_code, values=row.values,
-                        blocking_key=row.blocking_key, review_id=SEED_REVIEW_ID, origin=ORIGIN_SEED).single()
-        if record is None:
-            raise SeedError([f"{row.part_no}: Neo4j에 클래스 {row.class_code}가 없다(ontology sync 먼저)"])
-        problem = _seed_origin_problem(row.part_no, record["record_origin"])
-        if problem is not None:
-            foreign.append(problem)
-            continue
-        linked = tx.run(product_queries.RELINK_CONCEPT_VALUES, part_no=row.part_no, concepts=row.concepts,
-                        concept_props=row.concept_props).single()["linked"]
-        if linked != len(row.concepts):
-            raise SeedError([f"{row.part_no}: Neo4j에 없는 개념을 가리킨다({row.concepts})"])
-        for sp in row.supplier_parts:
-            taken = tx.run(product_queries.LINK_SUPPLIER_PART, part_no=row.part_no, source=SEED_SOURCE,
-                           review_id=SEED_REVIEW_ID, **sp).single()["taken"]
-            if taken:
-                raise SeedError([f"{row.part_no}: 협력사 품번 {sp['supplier_part_no']}이(가) 이미 {taken}에 연결돼 있다"])
-    if foreign:
-        raise SeedError(foreign)
+        errors += _write_seed_part(tx, row)
+    if errors:
+        raise SeedError(errors)
     _reserve_seed_part_nos(tx, seqs)
     return len(plan.parts)
+
+
+def _write_seed_part(tx: ManagedTransaction, row: PartRow) -> list[str]:
+    """시드 품목 하나를 쓰고 문제 목록을 돌려준다. 출처가 seed가 아닌 기존 :Part(D7)에는 값·연결을 더 쓰지 않는다."""
+    record = tx.run(product_queries.UPSERT_PART, part_no=row.part_no, class_code=row.class_code, values=row.values,
+                    blocking_key=row.blocking_key, review_id=None, origin=ORIGIN_SEED).single()
+    if record is None:
+        return [f"{row.part_no}: Neo4j에 클래스 {row.class_code}가 없다(ontology sync 먼저)"]
+    problem = _seed_origin_problem(row.part_no, record["record_origin"])
+    if problem is not None:
+        return [problem]
+    errors = []
+    linked = tx.run(product_queries.RELINK_CONCEPT_VALUES, part_no=row.part_no, concepts=row.concepts,
+                    concept_props=row.concept_props).single()["linked"]
+    if linked != len(row.concepts):
+        errors.append(f"{row.part_no}: Neo4j에 없는 개념을 가리킨다({row.concepts})")
+    for sp in row.supplier_parts:
+        taken = tx.run(product_queries.LINK_SUPPLIER_PART, part_no=row.part_no, source=SEED_SOURCE,
+                       review_id=None, **sp).single()["taken"]
+        if taken:
+            errors.append(f"{row.part_no}: 협력사 품번 {sp['supplier_part_no']}이(가) 이미 {taken}에 연결돼 있다")
+    return errors
 
 
 def _seed_origin_problem(part_no: str, record_origin: str | None) -> str | None:
@@ -259,7 +267,7 @@ def _seed_origin_problem(part_no: str, record_origin: str | None) -> str | None:
         return None
     if record_origin is None:
         return (f"{part_no}: 이미 있는 :Part에 출처 기록(record_origin)이 없다(이전 전 데이터). "
-                "`registry migrate parts --apply`를 먼저 실행한다")
+                f"`{MIGRATE_PARTS}`를 먼저 실행한다")
     return f"{part_no}: 출처가 {record_origin}인 품목이 이미 있다(시드 값으로 덮어쓰지 않는다)"
 
 

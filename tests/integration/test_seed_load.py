@@ -51,8 +51,10 @@ def test_seed_load_writes_parts_and_is_idempotent(synced: Neo4jClient) -> None:
     assert _counts(synced) == first
 
     part = _one(synced, "MATCH (p:Part {part_no: 'P-00000000001'})-[:INSTANCE_OF]->(c:Class) "
-                        "RETURN c.code AS cls, p.blocking_key AS bk, p.length AS length, p.created_by_review AS by")
-    assert part == {"cls": "HexBolt", "bk": "Bolt|threadSize=M8", "length": 30.0, "by": "seed"}
+                        "RETURN c.code AS cls, p.blocking_key AS bk, p.length AS length, p.created_by_review AS by, "
+                        "p.record_origin AS origin")
+    # 시드 품목에는 소유 검토 건이 없고 출처는 record_origin이다(CR-002 D3, 승인된 사양 변경)
+    assert part == {"cls": "HexBolt", "bk": "Bolt|threadSize=M8", "length": 30.0, "by": None, "origin": "seed"}
     link = _one(synced, "MATCH (s:Supplier {code: 'SupplierB'})<-[:OF_SUPPLIER]-(sp:SupplierPart)-[r:REFERS_TO]->"
                         "(p:Part) RETURN sp.key AS key, sp.supplier_part_no AS no, r.source AS source, p.part_no AS part")
     assert link == {"key": "SupplierB|HB0830", "no": "HB-0830", "source": "seed", "part": "P-00000000001"}

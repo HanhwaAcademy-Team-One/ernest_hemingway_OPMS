@@ -249,7 +249,7 @@ class ReconcileReport:
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, apply: bool = False,
               now: datetime | None = None) -> ReconcileReport:
     """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절, CR-002 D15).
-    이전 데이터가 있으면 먼저 migrate reservations --apply → migrate parts --apply.
+    이전 데이터가 있으면 먼저 ops_commands.MIGRATE_ORDER의 이전 명령들(reservations → parts → review-payloads)을 돌린다.
 
     - 등록 기록: 검토 건이 만든 :Part(record_origin=review)와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
     - 예약 검사 1~5(stores.registry_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다

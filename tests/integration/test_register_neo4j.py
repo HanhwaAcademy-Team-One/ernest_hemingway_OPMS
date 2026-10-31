@@ -24,12 +24,13 @@ from registry.nodes.review import review
 from registry.ontology import loader
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import Neo4jOntologySource
+from registry.origin import ORIGIN_REVIEW
 from registry.state import PipelineState
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest, RegisterResult
 from registry.stores.registry_audit import Neo4jRegistryAudit
-from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE
+from registry.stores.seed import SEED_SOURCE, read_seed
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC, part_no_format
 from tests.fakes import FakeLLM
@@ -56,6 +57,21 @@ def one(client: Neo4jClient, query: str, **params: Any) -> Any:
 
 def counts(client: Neo4jClient) -> tuple[int, int]:
     return one(client, "MATCH (n) RETURN count(n)"), one(client, "MATCH ()-[r]->() RETURN count(r)")
+
+
+SEED_PART_COUNT = len(read_seed(SEED_DIR)[1])  # 시드 품목 수
+
+
+def assert_review_parts(client: Neo4jClient, *by_review: str) -> None:
+    """시드 밖의 :Part가 by_review의 검토 건들이 만든 것뿐이다(CR-002 D4·7절). 'seed' 리터럴이나 <> 없이 센다.
+    전체 수 = 시드 수 + 새 품목 수, 새 품목마다 record_origin=review이고 created_by_review가 그 검토 건이다,
+    P2 위반(review인데 created_by_review 없음)은 0건이다. 0건 단언을 <>로 쓰면 null 소유자 버그를 숨긴다."""
+    assert one(client, "MATCH (p:Part) RETURN count(p)") == SEED_PART_COUNT + len(by_review)
+    for review_id in by_review:
+        assert one(client, "MATCH (p:Part) WHERE p.record_origin = $origin AND p.created_by_review = $review_id "
+                           "RETURN count(p)", origin=ORIGIN_REVIEW, review_id=review_id) == 1
+    assert one(client, "MATCH (p:Part) WHERE p.record_origin = $origin AND p.created_by_review IS NULL "
+                       "RETURN count(p)", origin=ORIGIN_REVIEW) == 0
 
 
 def part(client: Neo4jClient, part_no: str) -> dict[str, Any] | None:
@@ -196,7 +212,7 @@ def test_e2e_spec06_set_class_then_new_part(env: Env) -> None:
 def test_e2e_spec07_reject(env: Env) -> None:
     flow = env.flow("spec_07_not_a_part").resume("reject", reject_reason="NOT_PART")
     assert flow.status == "rejected"
-    assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 0
+    assert_review_parts(env.client)
     assert one(env.client, "MATCH (r:PartReservation {origin: 'review'}) RETURN count(r)") == 0  # 시드 예약만 있다
     task = env.ops.get_review_task(flow.review_id)
     assert task is not None and task["status"] == "rejected"
@@ -241,7 +257,7 @@ def test_revalidation_failure_rolls_back_then_recovers(seeded: Neo4jClient, ctx:
     env = Env(seeded, ctx, register=drop_required_once)
     flow = env.flow("spec_01_hexbolt_clean").resume("approve")
     assert flow.status == "in_review" and "revalidation_failed" in flow.issues()
-    assert one(seeded, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 0
+    assert_review_parts(seeded)
     flow.resume("approve")
     assert flow.status == "registered"
 
@@ -266,16 +282,15 @@ def test_spec05_document_supplier_part(env: Env) -> None:
     flow.resume("approve", link_to="P-00000000001", confirm_doc_supplier_part_no=True)
     assert flow.status == "registered"
     assert one(env.client, "MATCH (:SupplierPart {key: 'SupplierB|HB0830'})-[r:REFERS_TO]->() RETURN count(r)") == 1
-    # CR-002 D9: 문서의 협력사 품번을 확인해 다시 연결해도 처음 출처(시드)가 남는다. U5부터 시드의 review_id는 없다
-    assert refers_to(env.client, HB0830) == [{"part_no": "P-00000000001", "source": SEED_SOURCE,
-                                              "review_id": SEED_REVIEW_ID}]
+    # CR-002 D9: 문서의 협력사 품번을 확인해 다시 연결해도 처음 출처(시드)가 남는다. 시드 연결에는 review_id가 없다(D8)
+    assert refers_to(env.client, HB0830) == [{"part_no": "P-00000000001", "source": SEED_SOURCE, "review_id": None}]
 
 
 def test_spec05_relink_and_seed_reload_keep_first_supplier_part_origin(env: Env) -> None:
     """CR-002 D9(N4-e2e): 시드 협력사 품번의 처음 출처는 두 번째 검토 건의 같은 연결(나중 건 우선 없음)에도,
     그 뒤 seed load를 다시 돌려도(왕복 없음) 그대로다."""
     first = refers_to(env.client, HB0830)
-    assert first == [{"part_no": "P-00000000001", "source": SEED_SOURCE, "review_id": SEED_REVIEW_ID}]
+    assert first == [{"part_no": "P-00000000001", "source": SEED_SOURCE, "review_id": None}]
     for _ in range(2):  # 서로 다른 검토 건 둘이 같은 협력사 품번을 같은 품번에 확인한다
         flow = env.flow("spec_05_supplier_known").resume("approve", link_to="P-00000000001",
                                                          confirm_doc_supplier_part_no=True)
@@ -382,7 +397,7 @@ def test_crash_after_commit_then_retry(env: Env, tmp_path: Path, bump_between: b
         env.bump(tmp_path, "0.3.1")
     flow.retry()
     assert flow.status == "registered" and flow.part_no() == "P-00000000004"
-    assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 1
+    assert_review_parts(env.client, flow.review_id)
 
 
 def test_reconcile_finds_and_applies_missing_ops_record(env: Env) -> None:
@@ -424,7 +439,7 @@ def test_dry_run_leaves_the_master_untouched(env: Env) -> None:
     flow.resume("approve")
     assert flow.state["register_outcome"] == "dry_run"
     assert counts(env.client)[0] == before[0] + 1  # 예약 노드(:PartReservation)만 생긴다
-    assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 0
+    assert_review_parts(env.client)
 
 
 # ---------------------------------------------------------------------------- 회귀(C1·C2)와 등록 순간 중복
@@ -503,7 +518,7 @@ def test_duplicate_appearing_at_register_goes_stale_then_links(env: Env) -> None
     assert (top["part_no"], top["verdict"]) == (a.part_no(), "confirmed")
     b.resume("approve", link_to=a.part_no())
     assert b.status == "registered"
-    assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 1
+    assert_review_parts(env.client, a.review_id)  # 새 품목은 a가 만들었고 b는 연결했다
 
 
 # ---------------------------------------------------------------------------- CR-001 U3: 반려 폐기(T6), 실행기 동기 모드

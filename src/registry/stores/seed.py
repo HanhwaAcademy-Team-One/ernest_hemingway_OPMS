@@ -16,8 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.terms import normalize_part_no
 
-SEED_REVIEW_ID = "seed"  # 시드 품목의 created_by_review와 REFERS_TO.review_id
-SEED_SOURCE = "seed"
+SEED_SOURCE = "seed"  # 시드 협력사 품번 연결의 REFERS_TO.source(협력사 품번을 어디서 얻었나, CR-002 D8). 출처 상수가 아니다
 
 
 class _Seed(BaseModel):

@@ -98,9 +98,10 @@ class ProductRepo(Protocol):
         """등록 순서 2~6을 트랜잭션 하나로. 커밋 직전에 신규면 예약을 used로(T3, active가 아니면 part_no_collision 롤백, D-b),
         연결이면 남은 active 예약을 void(linked)로(T4) 바꾼다. dry_run은 그 뒤에 통째로 롤백한다."""
 
-    def parts_created_by_review(self) -> list[dict[str, str]]:
+    def parts_created_by_review(self) -> list[dict[str, str | None]]:
         """[{part_no, review_id}] 품번순. record_origin=review인 품목(검토 건이 신규 등록, reconcile, CR-002 D6).
-        review_id는 그 품목의 created_by_review다. 출처가 없는 품목(이전 전)은 추정하지 않고 빠진다."""
+        review_id는 그 품목의 created_by_review다(P2 위반이면 None일 수 있다. reconcile 검사 7a가 보고한다).
+        출처가 없는 품목(이전 전)은 추정하지 않고 빠진다."""
 
     # ---- 웹 조회(Step 10). 모두 읽기 전용
     def list_parts(self, class_codes: list[str] | None, q: str | None, page: int,
@@ -254,7 +255,7 @@ class Neo4jProductRepo:
         check_void_reason(reason)
         return self.client.write(lambda tx: void_active_in(tx, review_id, reason))
 
-    def parts_created_by_review(self) -> list[dict[str, str]]:
+    def parts_created_by_review(self) -> list[dict[str, str | None]]:
         return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW,
                                                                       review_origin=ORIGIN_REVIEW)])
 

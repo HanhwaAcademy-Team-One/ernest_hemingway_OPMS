@@ -1,4 +1,4 @@
-"""예약 노드 이전(D20·CR-001, registry migrate reservations). 순서: migrate reservations --apply → reconcile --apply.
+"""예약 노드 이전(D20·CR-001, registry migrate reservations). 운영 순서는 ops_commands.MIGRATE_ORDER.
 
 예전 모양: review_id마다 (:PartReservation) 하나, 폐기한 번호는 voided 목록.
 새 모양: 번호마다 (:PartReservation {part_no, review_id, origin, status, created_at, voided_at, void_reason, used_at}) 하나.

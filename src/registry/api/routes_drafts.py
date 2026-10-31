@@ -14,10 +14,10 @@ from registry.api.views import PayloadOutdated, check_payload_version, draft_vie
 from registry.contracts import (
     CONTRACT_VERSION, ActionView, ApplyIn, ApproveIn, ContractModel, DraftEditsIn, DraftView, RejectIn, SetClassIn,
 )
+from registry.ops_commands import MIGRATE_REVIEW_PAYLOADS  # 옛 계약 버전 payload를 푸는 운영 명령
 
 router = APIRouter(tags=["drafts"], responses=ERROR_RESPONSES)
 Services = Annotated[ApiServices, Depends(services)]
-MIGRATE_REVIEW_PAYLOADS = "uv run registry migrate review-payloads --apply"  # 옛 계약 버전 payload를 푸는 운영 명령
 
 
 def _outdated(exc: PayloadOutdated) -> ApiException:
