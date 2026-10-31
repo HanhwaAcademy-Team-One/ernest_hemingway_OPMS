@@ -216,7 +216,7 @@ class ReviewTaskRow(Base):
     ontology_version: Mapped[str | None]
     model: Mapped[str | None]
     prompt_versions: Mapped[dict[str, Any] | None]
-    reserved_part_no: Mapped[str | None]
+    reserved_part_no: Mapped[str | None]  # 이 검토 건이 마지막으로 예약한 번호(이력). 정본은 Neo4j :PartReservation(CR-001 Q18)
     part_no: Mapped[str | None]
     review_round: Mapped[int] = mapped_column(default=0)
     failed_reason: Mapped[str | None]

@@ -19,7 +19,9 @@ from registry import service
 from registry.config import PROJECT_ROOT, get_settings
 from registry.context import CHECKPOINTS_PATH, RegistryContext, build_context, require
 from registry.graph import build_graph
+from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.neo4j_client import Neo4jClient
+
 PING_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # ping이 그래프에 넣는 사양서(가장 짧은 것)
 
 app = typer.Typer(no_args_is_help=True, help="온톨로지 기반 부품 등록 자동화")
@@ -31,7 +33,7 @@ seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
 eval_app = typer.Typer(no_args_is_help=True, help="평가 전용 Neo4j(NEO4J_EVAL_URI)")
 app.add_typer(eval_app, name="eval")
-migrate_app = typer.Typer(no_args_is_help=True, help="Neo4j 데이터 모델 이전")
+migrate_app = typer.Typer(no_args_is_help=True, help="Neo4j 데이터 모델 이전. 순서: migrate reservations --apply → reconcile --apply")
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
@@ -61,6 +63,23 @@ def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
             wait_for_all_tracers()
 
 
+# 품번 형식·용량 오류(CR-001 #runtime). 노드 오류로 끝나 검토 건은 failed로 남는다. 원인을 고친 뒤 retry로 이어 간다
+PART_NO_RUN_ERRORS = (PartNoFormatMismatch, PartNoFormatUnrecorded, PartNoExhausted)
+# seed load가 :Sequence 형식 판단에서 내는 오류
+PART_NO_SEED_ERRORS = (PartNoFormatMismatch, PartNoFormatUnrecorded)
+RUN_FAILED_HINT = "검토 건은 실패(failed)로 기록됐다. 원인을 고친 뒤 `registry retry <review_id|review_no>`로 이어 간다"
+
+
+@contextmanager
+def _part_no_errors() -> Iterator[None]:
+    """run·resume·retry: 품번 형식·용량 오류는 traceback 대신 안내 메시지와 종료 코드 1로 끝낸다."""
+    try:
+        yield
+    except PART_NO_RUN_ERRORS as exc:
+        typer.echo(f"{exc}\n{RUN_FAILED_HINT}", err=True)
+        raise typer.Exit(1) from exc
+
+
 def _report(result: service.RunResult) -> None:
     _echo({"review_id": result.review_id, "review_no": result.review_no, "status": result.status,
            "part_no": result.state.get("part_no"), "payload": result.payload})
@@ -80,7 +99,8 @@ def run(
             supplier = service.check_supplier(ctx, supplier)  # 웹 업로드(422)와 같은 규칙. 아무것도 기록하기 전에 본다
         except service.UnknownSupplier as exc:
             raise typer.BadParameter(str(exc), param_hint="--supplier") from exc
-        _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no or None))
+        with _part_no_errors():
+            _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no or None))
 
 
 @app.command()
@@ -105,25 +125,60 @@ def resume(
     decision |= {k: v for k, v in {"accept_conflicts": accept_conflicts,
                                     "confirm_doc_supplier_part_no": confirm_doc_supplier_part_no,
                                     "comment": comment}.items() if v}
-    with _pipeline() as (graph, ctx):
+    with _pipeline() as (graph, ctx), _part_no_errors():
         _report(service.resume_run(graph, ctx, review, decision))
 
 
 @app.command()
 def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")]) -> None:
     """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다."""
-    with _pipeline() as (graph, ctx):
+    with _pipeline() as (graph, ctx), _part_no_errors():
         _report(service.retry_run(graph, ctx, review))
 
 
 @app.command()
-def reconcile(apply: Annotated[bool, typer.Option("--apply", help="어긋난 건의 운영 DB 등록 기록을 다시 쓴다")] = False) -> None:
-    """Neo4j에 등록된 품목과 운영 DB 검토 건이 어긋난 건을 찾는다(등록 커밋 뒤 운영 DB 기록이 빠진 건)."""
+def reconcile(apply: Annotated[bool, typer.Option(
+        "--apply", help="등록 기록이 빠진 건을 다시 쓰고, 종료된 검토 건의 active 예약을 폐기한다(T8)")] = False) -> None:
+    """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5).
+
+    이전 데이터가 있으면 먼저 `registry migrate reservations --apply`, 다음에 `registry reconcile --apply` 순서로 돌린다.
+    --apply가 고치는 것은 등록 기록 누락과 예약 검사 1(종료된 검토 건의 active 예약)뿐이고 나머지는 보고만 한다.
+    """
     with _pipeline() as (graph, ctx):
         report = service.reconcile(graph, ctx, apply=apply)
-    _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown})
-    typer.echo("어긋난 건 없음" if not report.mismatched else
-               f"어긋난 건 {len(report.mismatched)}건" + (f", 다시 기록 {len(report.applied)}건" if apply else ""))
+    found = report.reservations
+    _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown,
+           "reservations": {"ended_active": found.ended_active, "voided": report.voided,
+                            "stale_active": found.stale_active, "parts_without_used": found.parts_without_used,
+                            "reserved_copy_mismatch": found.reserved_copy_mismatch,
+                            "rejected_not_recorded": found.rejected_not_recorded}})
+    for line in _reconcile_lines(report, apply):
+        typer.echo(line)
+
+
+def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
+    found = report.reservations
+    if not report.problems:
+        return ["어긋난 건 없음"]
+    lines = [f"어긋난 건 {report.problems}건"]
+    if report.mismatched:
+        lines.append(f"- 등록 기록 누락 {len(report.mismatched)}건" + (f", 다시 기록 {len(report.applied)}건" if apply else
+                                                                    " (--apply로 다시 기록)"))
+    if found.ended_active:
+        lines.append(f"- 1 종료된 검토 건의 active 예약 {len(found.ended_active)}건" +
+                     (f", 폐기 {len(report.voided)}건" if apply else " (--apply로 폐기)"))
+    if found.stale_active:
+        lines.append(f"- 2 오래된 active 예약 {len(found.stale_active)}건(보고만. 검토를 마치면 정리된다)")
+    if found.parts_without_used:
+        lines.append(f"- 3 used 예약이 없는 현재 형식의 품목 {len(found.parts_without_used)}건(보고만. "
+                     "이전 데이터면 `registry migrate reservations --apply`)")
+    if found.reserved_copy_mismatch:
+        lines.append(f"- 4 운영 DB 예약 사본이 마지막 예약과 다름 {len(found.reserved_copy_mismatch)}건(보고만)")
+    if found.rejected_not_recorded:
+        nos = ", ".join(row["review_no"] for row in found.rejected_not_recorded)
+        lines.append(f"- 5 반려 폐기 뒤 운영 DB 기록이 빠진 검토 건 {len(found.rejected_not_recorded)}건({nos}). "
+                     "`registry retry <review_no>`로 이어 간다")
+    return lines
 
 
 @app.command()
@@ -264,12 +319,19 @@ def eval_prepare(
 def migrate_reservations(
     apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
 ) -> None:
-    """예약 노드를 번호마다 하나로 옮긴다(D20). 기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 이전한다."""
+    """예약 노드를 번호마다 하나로 옮기고(D20) CR-001 모양으로 맞춘다(origin 채우기 T10, 등록이 끝난 active를 used로 T9).
+
+    기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 한 트랜잭션으로 이전한다. 다시 돌리면 0건이다.
+    순서: `registry migrate reservations --apply` → `registry reconcile --apply`(종료된 검토 건의 active 예약 폐기, T8).
+    품번 형식은 기록하지 않는다. 형식 기록이 없고 발급 이력이 있는 DB는 초기화한 뒤 시드를 다시 적재한다.
+    """
     from registry.stores.reservation_migration import migrate_reservations as run
 
     with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
         report = run(client, apply=apply)
     typer.echo("\n".join(report.lines()))
+    typer.echo("다음: `registry reconcile --apply`(종료된 검토 건의 active 예약 폐기)" if apply else
+               "쓰려면 --apply. 순서: `registry migrate reservations --apply` → `registry reconcile --apply`")
 
 
 @seed_app.command("load")
@@ -281,12 +343,13 @@ def seed_load(
     from registry.ontology.source import Neo4jOntologySource, OntologyVersionNotFound
     from registry.stores.seed import SeedError
 
-    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+    settings = get_settings()
+    with Neo4jClient.from_conn(settings.neo4j_conn("main")) as client:
         source = Neo4jOntologySource(client)
         try:
             snapshot = source.load(source.current_version())
-            plan = loader.seed_load(client, snapshot, seed_dir)
-        except (OntologyVersionNotFound, SeedError) as exc:
+            plan = loader.seed_load(client, snapshot, seed_dir, fmt=settings.part_no.to_format())
+        except (OntologyVersionNotFound, SeedError, *PART_NO_SEED_ERRORS) as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(1) from exc
     for warning in plan.warnings:
