@@ -4,6 +4,9 @@
   시드 예약(origin=seed, review_id null)은 운영 DB와 조인하지 않으므로 읽지 않는다(R1, 원칙 13)
 - ProductRepo Protocol은 바꾸지 않는다. 이 검사는 운영 도구 전용이라 쿼리를 이 모듈에 두고(원칙 12: 상수 + 파라미터 바인딩),
   구현마다 읽는 쪽(Neo4jReservationAudit, InMemoryReservationAudit)을 둔다
+- 어느 구현을 쓸지는 여기서 고르지 않는다. 제품 저장소를 조립하는 곳(context.build_backend·_demo_backend)이 짝이 맞는 구현을
+  함께 만들어 Backend.audit로 넘기고, reconcile을 부르는 쪽이 service.reconcile(..., audit=)로 넘긴다(원칙 9). 노드는 쓰지 않으므로
+  RegistryContext에는 넣지 않는다
 - 쓰기(T8)는 service.reconcile이 ProductRepo.void_active_reservation으로 한다. 이 모듈은 쓰지 않는다
 """
 
@@ -18,7 +21,6 @@ from registry.part_no import ORIGIN_REVIEW, VOID_LINKED, VOID_REJECTED, PartNoFo
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import ReviewTaskRecord
-from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
 
 REGISTERED_STATUS = "registered"  # 운영 DB 검토 건 상태(ops_repo.TaskStatus)
 REJECTED_STATUS = "rejected"
@@ -101,15 +103,6 @@ class InMemoryReservationAudit:
         used = {r.part_no for rs in self.repo.reservations.values() for r in rs if r.status == "used"}
         used |= {p for p, r in self.repo.seed_reservations.items() if r.status == "used"}
         return sorted(p for p in self.repo.parts if p not in used)
-
-
-def reservation_audit(products: ProductRepo) -> ReservationAudit:
-    """제품 저장소 구현과 같은 곳을 읽는 예약 검사. 모르는 구현이면 TypeError(호출하는 쪽이 audit를 직접 넘긴다)."""
-    if isinstance(products, Neo4jProductRepo):
-        return Neo4jReservationAudit(products.client)
-    if isinstance(products, InMemoryProductRepo):
-        return InMemoryReservationAudit(products)
-    raise TypeError(f"예약 검사를 만들 수 없는 제품 저장소다: {type(products).__name__}. audit를 넘긴다")
 
 
 @dataclass(frozen=True)

@@ -5,8 +5,10 @@ from __future__ import annotations
 from dotenv import dotenv_values
 
 from registry.config import PROJECT_ROOT, load_settings
-from registry.context import build_context
+from registry.context import build_backend, build_context
 from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.product_repo import Neo4jProductRepo
+from registry.stores.reservation_audit import Neo4jReservationAudit
 from tests.conftest import TEST_ENV
 
 
@@ -30,3 +32,13 @@ def test_build_context_does_not_touch_disk(tmp_path) -> None:  # type: ignore[no
     assert not db.parent.exists()  # 엔진은 처음 쓸 때 만든다
     ctx.ops.next_display_no("rv")
     assert db.exists()
+
+
+def test_build_backend_pairs_reservation_audit_with_the_product_repo() -> None:
+    """운영 조립은 제품 저장소와 같은 드라이버를 읽는 예약 검사를 함께 만든다(reconcile용, RegistryContext 밖). 접속하지 않는다."""
+    backend = build_backend(load_settings(environ=TEST_ENV, dotenv_path=None))
+    try:
+        assert isinstance(backend.ctx.products, Neo4jProductRepo) and isinstance(backend.audit, Neo4jReservationAudit)
+        assert backend.audit.client is backend.ctx.products.client is backend.ctx.neo4j
+    finally:
+        backend.close()

@@ -20,9 +20,7 @@ from registry.ids import new_ulid
 from registry.part_no import VOID_REASONS, VOID_REJECTED, PartNoFormat
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
-from registry.stores.reservation_audit import (
-    InMemoryReservationAudit, ReservationRow, audit_reservations, reservation_audit,
-)
+from registry.stores.reservation_audit import InMemoryReservationAudit, ReservationRow, audit_reservations
 
 NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
@@ -65,6 +63,8 @@ class Env:
         return r.status, r.void_reason
 
     def reconcile(self, *, apply: bool = False, now: datetime = NOW, **kwargs: Any) -> service.ReconcileReport:
+        """예약 검사는 조립한 쪽처럼 같은 저장소를 읽는 InMemoryReservationAudit을 넘긴다(테스트가 audit를 바꿀 수 있다)."""
+        kwargs.setdefault("audit", InMemoryReservationAudit(self.repo))
         return service.reconcile(self.graph, self.ctx, apply=apply, now=now, **kwargs)
 
 
@@ -160,7 +160,8 @@ def test_check2_period_is_read_from_settings(env: Env, settings: Settings) -> No
     review_id = env.task("needs_review")
     env.reserve(review_id)
     created = env.repo.reservations[review_id][0].created_at
-    report = service.reconcile(env.graph, ctx, now=created + timedelta(days=2))
+    report = service.reconcile(env.graph, ctx, audit=InMemoryReservationAudit(env.repo),
+                               now=created + timedelta(days=2))
     assert [r["review_id"] for r in report.reservations.stale_active] == [review_id]
 
 
@@ -256,10 +257,10 @@ def test_reservations_of_unknown_reviews_are_not_judged(env: Env) -> None:
     assert report.problems == 0 and report.voided == []
 
 
-def test_reservation_audit_follows_the_product_repo(env: Env) -> None:
-    assert isinstance(reservation_audit(env.repo), InMemoryReservationAudit)
+def test_reconcile_requires_audit(env: Env) -> None:
+    """예약 검사는 저장소를 조립한 쪽이 넘긴다(context.Backend.audit). reconcile이 저장소 타입을 보고 몰래 고르지 않는다."""
     with pytest.raises(TypeError):
-        reservation_audit(object())  # type: ignore[arg-type]
+        service.reconcile(env.graph, env.ctx)  # type: ignore[call-arg]
 
 
 class FakeAudit:

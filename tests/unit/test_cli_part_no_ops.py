@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 
 from registry import cli, service
 from registry.config import PROJECT_ROOT, Settings, load_settings
-from registry.context import RegistryContext
+from registry.context import Backend, RegistryContext
 from registry.graph import build_graph
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
@@ -26,6 +26,7 @@ from registry.parsing.base import build_parsers
 from registry.part_no import PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.reservation_audit import InMemoryReservationAudit
 from tests.conftest import TEST_ENV, part_no_format
 
 SPEC = PROJECT_ROOT / "data" / "specs" / "spec_01_hexbolt_clean.md"
@@ -45,15 +46,21 @@ def ctx(tmp_path: Path) -> Iterator[RegistryContext]:
 
 
 @pytest.fixture
-def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
-    """CLI의 _pipeline(SqliteSaver + 운영 context)을 메모리 체크포인터 + 테스트 context로 바꾼다."""
+def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> CliRunner:
+    """CLI의 _pipeline(SqliteSaver + 운영 context)과 reconcile의 build_backend를 메모리 체크포인터 + 테스트 context로 바꾼다.
+    reconcile의 예약 검사는 조립(context._demo_backend)처럼 같은 메모리 저장소를 읽는다."""
     graph = build_graph().compile(checkpointer=InMemorySaver())
 
     @contextmanager
     def pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
         yield graph, ctx
 
+    def backend(_settings: Settings) -> Backend:
+        return Backend(ctx=ctx, audit=InMemoryReservationAudit(repo(ctx)), upload_dir=tmp_path / "uploads",
+                       open_graph=lambda: nullcontext(graph), close=lambda: None)  # ctx는 픽스처가 닫는다
+
     monkeypatch.setattr(cli, "_pipeline", pipeline)
+    monkeypatch.setattr(cli, "build_backend", backend)
     return CliRunner()
 
 

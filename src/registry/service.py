@@ -25,9 +25,7 @@ from registry.ids import new_ulid
 from registry.llm.client import prompt_hashes, prompt_versions
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, TaskStatus
 from registry.stores.product_repo import ProductRepo
-from registry.stores.reservation_audit import (
-    ReservationAudit, ReservationFindings, audit_reservations, reservation_audit,
-)
+from registry.stores.reservation_audit import ReservationAudit, ReservationFindings, audit_reservations
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
@@ -246,17 +244,18 @@ class ReconcileReport:
         return len(self.mismatched) + self.reservations.count
 
 
-def reconcile(graph: Graph, ctx: RegistryContext, *, apply: bool = False, audit: ReservationAudit | None = None,
+def reconcile(graph: Graph, ctx: RegistryContext, *, audit: ReservationAudit, apply: bool = False,
               now: datetime | None = None) -> ReconcileReport:
     """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절). 이전 데이터가 있으면 먼저 migrate reservations --apply.
 
     - 등록 기록: created_by_review가 있는 :Part와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
     - 예약 검사 1~5(stores.reservation_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다
-    audit는 제품 저장소와 같은 곳을 읽는 예약 검사(기본은 reservation_audit(products)), now는 검사 2의 기준 시각(기본 지금)."""
+    audit는 ctx.products와 같은 곳을 읽는 예약 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
+    기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
     settings = require(ctx.settings, "settings")
     mismatched, unknown, applied = _reconcile_registrations(graph, ops, products, apply=apply)
-    findings = audit_reservations(audit or reservation_audit(products), ops.get_review_task,
+    findings = audit_reservations(audit, ops.get_review_task,
                                   settings.part_no.to_format(), settings.reconcile.stale_reservation_days,
                                   now or datetime.now(UTC))
     voided: list[dict[str, Any]] = []
