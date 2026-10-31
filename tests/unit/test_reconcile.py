@@ -17,11 +17,11 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
-from registry.part_no import VOID_REASONS, PartNoFormat
+from registry.part_no import VOID_REASONS, VOID_REJECTED, PartNoFormat
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
 from registry.stores.reservation_audit import (
-    REJECTED, InMemoryReservationAudit, ReservationRow, audit_reservations, reservation_audit,
+    InMemoryReservationAudit, ReservationRow, audit_reservations, reservation_audit,
 )
 
 NOW = datetime(2026, 10, 31, tzinfo=UTC)
@@ -134,7 +134,7 @@ def test_apply_reports_nothing_voided_when_active_disappeared_meanwhile(env: Env
     class VoidFirst(InMemoryReservationAudit):
         def review_reservations(self) -> list[ReservationRow]:
             rows = super().review_reservations()
-            env.repo.void_active_reservation(review_id, REJECTED)
+            env.repo.void_active_reservation(review_id, VOID_REJECTED)
             return rows
 
     report = env.reconcile(apply=True, audit=VoidFirst(env.repo))
@@ -226,7 +226,7 @@ def test_check4_reports_missing_or_old_copy(env: Env) -> None:
 def test_check5_reports_rejected_void_without_ops_record(env: Env) -> None:
     review_id = env.task("in_review")
     part_no = env.reserve(review_id)
-    env.repo.void_active_reservation(review_id, REJECTED)  # T6 뒤 record_resume 전에 멈춤(R3)
+    env.repo.void_active_reservation(review_id, VOID_REJECTED)  # T6 뒤 record_resume 전에 멈춤(R3)
     report = env.reconcile(apply=True)
     assert [(r["review_id"], r["part_no"], r["status"]) for r in report.reservations.rejected_not_recorded] == [
         (review_id, part_no, "in_review")]
@@ -251,7 +251,7 @@ def test_reservations_of_unknown_reviews_are_not_judged(env: Env) -> None:
     env.repo.reserve_part_no(new_ulid())
     voided = new_ulid()
     env.repo.reserve_part_no(voided)
-    env.repo.void_active_reservation(voided, REJECTED)
+    env.repo.void_active_reservation(voided, VOID_REJECTED)
     report = env.reconcile(apply=True, now=NOW + timedelta(days=365))
     assert report.problems == 0 and report.voided == []
 

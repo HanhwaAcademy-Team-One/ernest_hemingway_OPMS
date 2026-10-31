@@ -16,12 +16,10 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
 )
-from registry.part_no import PartNoFormat, check_origin
+from registry.part_no import ORIGIN_REVIEW, ORIGIN_SEED, PartNoFormat, check_origin
 from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.product_repo import (
-    SEED_ORIGIN, configured_part_no_format, lock_part_sequence, seed_reservation_seqs,
-)
+from registry.stores.product_repo import configured_part_no_format, lock_part_sequence, seed_reservation_seqs
 from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE, SeedError, SeedPlan, plan_seed
 
 
@@ -250,11 +248,12 @@ def _reserve_seed_part_nos(tx: ManagedTransaction, seqs: dict[str, int]) -> None
     같은 번호를 검토 건이 이미 예약했으면(시드와 발급 번호의 충돌) 실패한다."""
     if not seqs:
         return
-    check_origin(SEED_ORIGIN)
+    check_origin(ORIGIN_SEED)
     clashes = []
     for part_no in seqs:
-        record = tx.run(product_queries.MERGE_SEED_RESERVATION, part_no=part_no, origin=SEED_ORIGIN).single()
-        if record["origin"] != SEED_ORIGIN:
+        record = tx.run(product_queries.MERGE_SEED_RESERVATION, part_no=part_no, origin=ORIGIN_SEED,
+                        review_origin=ORIGIN_REVIEW).single()
+        if record["origin"] != ORIGIN_SEED:
             clashes.append(f"{part_no}: 검토 건 {record['review_id']}이(가) 이미 예약한 번호다({record['status']})")
     if clashes:
         raise SeedError(clashes)

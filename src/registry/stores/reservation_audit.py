@@ -14,13 +14,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-from registry.part_no import PartNoFormat
+from registry.part_no import ORIGIN_REVIEW, VOID_LINKED, VOID_REJECTED, PartNoFormat
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import ReviewTaskRecord
-from registry.stores.product_repo import LINKED, REVIEW_ORIGIN, Neo4jProductRepo, ProductRepo
+from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
 
-REJECTED = "rejected"  # 반려된 검토 건의 폐기 사유(part_no.VOID_REASONS, T8)
 REGISTERED_STATUS = "registered"  # 운영 DB 검토 건 상태(ops_repo.TaskStatus)
 REJECTED_STATUS = "rejected"
 ENDED_STATUSES = (REGISTERED_STATUS, REJECTED_STATUS)  # 종료된 검토 건. 나머지는 진행 중(failed 포함, retry로 이어 간다)
@@ -78,7 +77,7 @@ class Neo4jReservationAudit:
         def read(tx: Any) -> list[ReservationRow]:
             return [ReservationRow(review_id=r["review_id"], part_no=r["part_no"], status=r["status"],
                                    created_at=_native(r["created_at"]), void_reason=r["void_reason"])
-                    for r in tx.run(REVIEW_RESERVATIONS, review_origin=REVIEW_ORIGIN)]
+                    for r in tx.run(REVIEW_RESERVATIONS, review_origin=ORIGIN_REVIEW)]
         return self.client.read(read)
 
     def parts_without_used_reservation(self) -> list[str]:
@@ -95,7 +94,7 @@ class InMemoryReservationAudit:
         rows = [ReservationRow(review_id=review_id, part_no=r.part_no, status=r.status, created_at=r.created_at,
                                void_reason=r.void_reason)
                 for review_id, history in self.repo.reservations.items() for r in history
-                if r.origin == REVIEW_ORIGIN]
+                if r.origin == ORIGIN_REVIEW]
         return sorted(rows, key=lambda r: (r.review_id, r.part_no))
 
     def parts_without_used_reservation(self) -> list[str]:
@@ -132,9 +131,9 @@ class ReservationFindings:
 def ended_void_reason(task: ReviewTaskRecord, part_no: str) -> str | None:
     """검사 1: 종료된 검토 건의 active 예약이면 T8의 폐기 사유. 반려면 rejected, 다른 품번으로 등록됐으면(연결) linked."""
     if task["status"] == REJECTED_STATUS:
-        return REJECTED
+        return VOID_REJECTED
     if task["status"] == REGISTERED_STATUS and task["part_no"] != part_no:
-        return LINKED
+        return VOID_LINKED
     return None
 
 
@@ -165,7 +164,7 @@ def audit_reservations(audit: ReservationAudit, task_of: Callable[[str], ReviewT
                 elif (task["status"] not in ENDED_STATUSES and row.created_at is not None
                       and row.created_at < stale_before):
                     found.stale_active.append({**base, "part_no": row.part_no, "created_at": row.created_at.isoformat()})
-            elif row.status == "void" and row.void_reason == REJECTED and task["status"] != REJECTED_STATUS:
+            elif row.status == "void" and row.void_reason == VOID_REJECTED and task["status"] != REJECTED_STATUS:
                 found.rejected_not_recorded.append({**base, "part_no": row.part_no})
         last = _last(history)
         if task["reserved_part_no"] != last.part_no:

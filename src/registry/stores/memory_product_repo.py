@@ -16,9 +16,9 @@ from typing import Any
 
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import OntologySource
-from registry.part_no import PartNoFormat, check_origin, check_void_reason
+from registry.part_no import ORIGIN_REVIEW, ORIGIN_SEED, VOID_LINKED, PartNoFormat, check_origin, check_void_reason
 from registry.stores.product_repo import (
-    LINKED, RESERVATION_NOT_ACTIVE, REVIEW_ORIGIN, SEED_ORIGIN, RegisterRequest, RegisterResult, Rollback,
+    RESERVATION_NOT_ACTIVE, RegisterRequest, RegisterResult, Rollback,
     configured_part_no_format, format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
     seed_reservation_seqs,
 )
@@ -50,7 +50,7 @@ class _Reservation:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     voided_at: datetime | None = None
     void_reason: str | None = None
-    origin: str = REVIEW_ORIGIN  # review·seed(part_no.ORIGINS)
+    origin: str = ORIGIN_REVIEW  # review·seed(part_no.ORIGINS)
     used_at: datetime | None = None
 
 
@@ -88,9 +88,9 @@ class InMemoryProductRepo:
         plan = plan_seed(snapshot, seed_dir)
         repo = cls(ontology=ontology, suppliers=dict(plan.suppliers), fmt=fmt or configured_part_no_format())
         seqs = seed_reservation_seqs(repo.fmt, [row.part_no for row in plan.parts])
-        check_origin(SEED_ORIGIN)
+        check_origin(ORIGIN_SEED)
         for part_no in seqs:
-            repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin=SEED_ORIGIN,
+            repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin=ORIGIN_SEED,
                                                            used_at=datetime.now(UTC))
         repo.next_sequence = max([repo.next_sequence, *(seq + 1 for seq in seqs.values())])
         for row in plan.parts:
@@ -139,7 +139,7 @@ class InMemoryProductRepo:
         if free is None:
             raise no_free_number(self.fmt, self.next_sequence)
         offset, part_no = free
-        check_origin(REVIEW_ORIGIN)
+        check_origin(ORIGIN_REVIEW)
         self.next_sequence += offset + 1
         history.append(_Reservation(part_no, "active"))
         return part_no
@@ -157,7 +157,7 @@ class InMemoryProductRepo:
     def _active(self, review_id: str, part_no: str) -> _Reservation | None:
         """T3가 매치하는 예약: 그 검토 건(origin=review)의 그 번호이고 active."""
         return next((r for r in self.reservations.get(review_id, [])
-                     if (r.part_no, r.status, r.origin) == (part_no, "active", REVIEW_ORIGIN)), None)
+                     if (r.part_no, r.status, r.origin) == (part_no, "active", ORIGIN_REVIEW)), None)
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
         return [{"part_no": p.part_no, "review_id": p.created_by_review}
@@ -197,7 +197,7 @@ class InMemoryProductRepo:
         data = {"linked_part_errors": errors} if errors else {}
         # Neo4j와 같이 dry_run 롤백 지점 앞에서 전환을 정한다. 신규인데 예약이 active가 아니면 롤백(D-b)
         if r.link:
-            transitions.append(lambda: self.void_active_reservation(r.review_id, LINKED))  # T4
+            transitions.append(lambda: self.void_active_reservation(r.review_id, VOID_LINKED))  # T4
         else:
             reservation = self._active(r.review_id, r.part_no)
             if reservation is None:

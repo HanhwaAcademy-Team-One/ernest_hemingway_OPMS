@@ -5,8 +5,14 @@ from __future__ import annotations
 import pytest
 
 from registry.part_no import (
+    ORIGIN_IMPORT,
+    ORIGIN_REVIEW,
+    ORIGIN_SEED,
     ORIGINS,
+    VOID_LINKED,
+    VOID_PART_NO_COLLISION,
     VOID_REASONS,
+    VOID_REJECTED,
     PartNoExhausted,
     PartNoFormat,
     PartNoFormatMismatch,
@@ -125,12 +131,26 @@ def test_closed_lists() -> None:
     assert ORIGINS == ("review", "seed", "import")
 
 
+def test_named_constants_build_the_closed_lists() -> None:
+    """닫힌 목록의 값 이름은 part_no 한 곳에 있다(R1). 목록은 이름 붙은 상수로 만든다."""
+    assert VOID_REASONS == (VOID_REJECTED, VOID_LINKED, VOID_PART_NO_COLLISION)
+    assert ORIGINS == (ORIGIN_REVIEW, ORIGIN_SEED, ORIGIN_IMPORT)
+
+
 def test_part_no_collision_reason_keeps_issue_code_string() -> None:
     """기존 예약 노드의 void_reason 값과 같아야 한다(Q9)."""
     from registry.issues import ISSUE_CODES
 
     assert "part_no_collision" in VOID_REASONS
     assert "part_no_collision" in ISSUE_CODES
+
+
+def test_collision_void_reason_is_the_issue_code() -> None:
+    """register 노드는 롤백 이슈 코드를 그대로 폐기 사유로 넘긴다(nodes/register.py). 상수와 이슈 코드는 같은 문자열이어야 한다."""
+    from registry.issues import ISSUE_CODES
+
+    assert VOID_PART_NO_COLLISION == "part_no_collision"
+    assert VOID_PART_NO_COLLISION in ISSUE_CODES
 
 
 @pytest.mark.parametrize("reason", VOID_REASONS)
