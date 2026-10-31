@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from registry.config import PROJECT_ROOT, Settings
+from registry.config import PROJECT_ROOT
 from registry.part_no import (
     PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_origin,
 )
@@ -21,9 +21,12 @@ from registry.stores.product_repo import (
     RESERVE_SCAN_WINDOW, RegisterRequest, ReservationWindowFull, format_to_record,
 )
 from registry.stores.seed import SeedError
+from tests.conftest import part_no_format
 from tests.ontology_util import BASE, edit_yaml
 
 SEED_DIR = PROJECT_ROOT / "data" / "seed"
+# CR-001 이전의 시드 번호. 현재 접두어(P-)로 시작하지 않아 예약 없이 적재된다(D-a2). 순번 1부터 보는 전이 테스트의 저장소에 쓴다
+OTHER_PREFIX_SEED = {0: "B-10234", 1: "B-10235", 2: "F-2001"}
 
 
 # ---------------------------------------------------------------------------- 도우미
@@ -89,14 +92,14 @@ def review_reservation(repo: InMemoryProductRepo, review_id: str, part_no: str) 
 
 
 @pytest.fixture
-def fmt(settings: Settings) -> PartNoFormat:
-    return settings.part_no.to_format()
+def fmt() -> PartNoFormat:
+    return part_no_format()
 
 
 @pytest.fixture
-def repo(fmt: PartNoFormat) -> InMemoryProductRepo:
-    """옛 시드(B-, F-)만 있는 저장소. 현재 접두어가 아니라 시드 예약이 없다(D-a2)."""
-    return InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=fmt)
+def repo(fmt: PartNoFormat, tmp_path: Path) -> InMemoryProductRepo:
+    """다른 접두어의 시드(B-, F-)만 있는 저장소. 현재 접두어가 아니라 시드 예약이 없고 순번이 1이다(D-a2)."""
+    return InMemoryProductRepo.from_seed(BASE, seed_with(tmp_path, OTHER_PREFIX_SEED), fmt=fmt)
 
 
 def seed_with(tmp_path: Path, part_nos: dict[int, str]) -> Path:
@@ -114,12 +117,13 @@ def seed_with(tmp_path: Path, part_nos: dict[int, str]) -> Path:
 
 
 def test_t0_seed_in_current_format_gets_used_seed_reservation(fmt: PartNoFormat, tmp_path: Path) -> None:
-    seed = seed_with(tmp_path, {0: fmt.format(1), 2: fmt.format(3)})
+    seed = seed_with(tmp_path, {1: OTHER_PREFIX_SEED[1]})  # 현재 형식 1·3번과 다른 접두어 하나
     repo = InMemoryProductRepo.from_seed(BASE, seed, fmt=fmt)
     assert sorted(repo.seed_reservations) == [fmt.format(1), fmt.format(3)]
     assert all(r.used_at is not None for r in repo.seed_reservations.values())
     assert repo.next_sequence == 4  # max(1, 최대 순번 3 + 1)
-    assert "B-10235" in repo.parts and "B-10235" not in repo.seed_reservations  # 다른 접두어는 예약 없이(D-a2)
+    other = OTHER_PREFIX_SEED[1]
+    assert other in repo.parts and other not in repo.seed_reservations  # 다른 접두어는 예약 없이(D-a2)
     assert_invariants(repo)
     before = snapshot(repo)
     assert repo.reserve_part_no("01NEW") == fmt.format(4)  # 시드 번호를 건너뛴다
@@ -128,7 +132,7 @@ def test_t0_seed_in_current_format_gets_used_seed_reservation(fmt: PartNoFormat,
 
 def test_t0_seed_with_other_prefix_has_no_reservation(repo: InMemoryProductRepo) -> None:
     assert repo.seed_reservations == {} and repo.next_sequence == 1
-    assert {"B-10234", "B-10235", "F-2001"} <= set(repo.parts)
+    assert set(OTHER_PREFIX_SEED.values()) <= set(repo.parts)
     assert_invariants(repo)
 
 
@@ -171,20 +175,20 @@ def test_t3_dry_run_keeps_active(repo: InMemoryProductRepo) -> None:
 def test_t4_link_commit_voids_active_as_linked(repo: InMemoryProductRepo) -> None:
     part_no = repo.reserve_part_no("01A")  # 신규로 예약한 뒤 되돌아와 기존 품번에 연결
     before = snapshot(repo)
-    assert repo.register_part(request("01A", "B-10234", link=True)).outcome == "committed"
+    assert repo.register_part(request("01A", OTHER_PREFIX_SEED[0], link=True)).outcome == "committed"
     assert review_reservation(repo, "01A", part_no) == ("review", "void", "linked")
     assert_invariants(repo, before)
 
 
 def test_t4_link_dry_run_keeps_active(repo: InMemoryProductRepo) -> None:
     part_no = repo.reserve_part_no("01A")
-    assert repo.register_part(request("01A", "B-10234", link=True, dry_run=True)).outcome == "dry_run"
+    assert repo.register_part(request("01A", OTHER_PREFIX_SEED[0], link=True, dry_run=True)).outcome == "dry_run"
     assert review_reservation(repo, "01A", part_no) == ("review", "active", None)
 
 
 def test_t4_link_without_active_does_nothing(repo: InMemoryProductRepo) -> None:
     before = snapshot(repo)
-    assert repo.register_part(request("01A", "B-10234", link=True)).outcome == "committed"
+    assert repo.register_part(request("01A", OTHER_PREFIX_SEED[0], link=True)).outcome == "committed"
     assert repo.reservations.get("01A") in (None, [])
     assert_invariants(repo, before)
 
@@ -289,8 +293,8 @@ def test_new_number_skips_part_without_reservation(repo: InMemoryProductRepo, fm
     assert_invariants(repo, before, unreserved_parts=frozenset({fmt.format(1)}))
 
 
-def test_seed_reservations_never_change(fmt: PartNoFormat, tmp_path: Path) -> None:
-    repo = InMemoryProductRepo.from_seed(BASE, seed_with(tmp_path, {0: fmt.format(1)}), fmt=fmt)
+def test_seed_reservations_never_change(fmt: PartNoFormat) -> None:
+    repo = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=fmt)  # 시드 1~3번이 현재 형식
     before = snapshot(repo)
     result = repo.register_part(request("01A", fmt.format(1)))  # 시드 번호로 신규 등록 시도
     assert result.code == "part_no_collision"

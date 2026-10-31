@@ -17,7 +17,7 @@ from registry.state import DupCandidate, PipelineState, PropValue
 from tests.ontology_util import FakeOntologySource
 
 Node = Callable[..., dict[str, Any]]
-NEW_PART_NO = "P-000001"
+NEW_PART_NO = "P-00000000004"
 
 
 PART_VALUES = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated"}

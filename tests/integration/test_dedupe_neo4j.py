@@ -72,8 +72,8 @@ def test_find_candidates_matches_memory_repo(seeded: Neo4jClient, class_codes: l
     memory = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
     assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_candidates(class_codes, blocking_key) == \
         memory.find_candidates(class_codes, blocking_key)
-    assert Neo4jProductRepo(seeded, fmt=part_no_format()).get_part("F-2001") == memory.get_part("F-2001")
-    assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_by_supplier_part("SupplierB", "hb 0830") == "B-10234"
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).get_part("P-00000000003") == memory.get_part("P-00000000003")
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_by_supplier_part("SupplierB", "hb 0830") == "P-00000000001"
 
 
 def test_pinned_version_ignores_a_newer_class_hierarchy(seeded: Neo4jClient, ctx: RegistryContext,

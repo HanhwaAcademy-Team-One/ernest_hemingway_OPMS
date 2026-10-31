@@ -40,7 +40,7 @@ SEED_DIR = PROJECT_ROOT / "data" / "seed"
 SPEC_DIR = PROJECT_ROOT / "data" / "specs"
 GOLD_DIR = PROJECT_ROOT / "data" / "gold"
 CLEAN = loader.GitState(commit="0" * 40, dirty=False)
-FIXED_SPEC03 = {"material": "SUS304", "strengthGrade": "A2-70"}  # 오류 0건, B-10234와 confirmed
+FIXED_SPEC03 = {"material": "SUS304", "strengthGrade": "A2-70"}  # 오류 0건, P-00000000001과 confirmed
 NEW_SPEC03 = {"material": "SUS316", "strengthGrade": "A4-80"}  # 오류 0건, 시드와 confirmed 아님
 
 
@@ -151,13 +151,13 @@ def test_e2e_spec03_edit_then_link(env: Env) -> None:
     flow = env.flow("spec_03_bom_sts")
     assert sorted(flow.blockers()) == ["missing_required:strengthGrade", "unresolved_concept:material"]
     flow.resume("edit", edits=FIXED_SPEC03)
-    assert flow.blockers() == [] and flow.result.payload["duplicates"][0]["part_no"] == "B-10234"
+    assert flow.blockers() == [] and flow.result.payload["duplicates"][0]["part_no"] == "P-00000000001"
     assert flow.result.payload["duplicates"][0]["verdict"] == "confirmed"
-    flow.resume("approve", link_to="B-10234")
-    assert flow.status == "registered" and flow.part_no() == "B-10234"
-    assert part(env.client, "B-10234")["values"] == B10234_VALUES  # 기존 품번 값은 그대로
-    assert one(env.client, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'B-10234'}) RETURN count(*)") == 1
-    assert one(env.client, "MATCH (sp:SupplierPart)-[:REFERS_TO]->(:Part {part_no: 'B-10234'}) RETURN count(sp)") == 1
+    flow.resume("approve", link_to="P-00000000001")
+    assert flow.status == "registered" and flow.part_no() == "P-00000000001"
+    assert part(env.client, "P-00000000001")["values"] == B10234_VALUES  # 기존 품번 값은 그대로
+    assert one(env.client, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'P-00000000001'}) RETURN count(*)") == 1
+    assert one(env.client, "MATCH (sp:SupplierPart)-[:REFERS_TO]->(:Part {part_no: 'P-00000000001'}) RETURN count(sp)") == 1
     assert len(env.ops.list_review_actions(flow.review_id)) == 2
     assert env.ops.list_payload_rounds(flow.review_id) == [1, 2]
     stages = {e["stage"] for e in env.ops.list_evidence_events(flow.review_id)}
@@ -168,17 +168,17 @@ def test_e2e_spec03_edit_then_link(env: Env) -> None:
 
 def test_e2e_spec01_new_part_keeps_both_llm_attempts(env: Env) -> None:
     flow = env.flow("spec_01_hexbolt_clean").resume("approve")
-    assert flow.status == "registered" and flow.part_no() == "P-000001"
-    assert part(env.client, "P-000001")["class_code"] == "HexBolt"
+    assert flow.status == "registered" and flow.part_no() == "P-00000000004"
+    assert part(env.client, "P-00000000004")["class_code"] == "HexBolt"
     llm = {e["retry_count"] for e in env.ops.list_evidence_events(flow.review_id)
            if e["stage"] == "extract" and e["prop_key"] == "strengthGrade"}
     assert llm == {0, 1}
     task = env.ops.get_review_task(flow.review_id)
-    assert task is not None and task["status"] == "registered" and task["reserved_part_no"] == "P-000001"
+    assert task is not None and task["status"] == "registered" and task["reserved_part_no"] == "P-00000000004"
 
 
 def test_e2e_spec04_links_to_flange_bolt_without_conflict(env: Env) -> None:
-    flow = env.flow("spec_04_flange_inch").resume("approve", link_to="F-2001")
+    flow = env.flow("spec_04_flange_inch").resume("approve", link_to="P-00000000003")
     assert flow.status == "registered"
     assert flow.state["issues_by_stage"]["reserve"] == []
 
@@ -189,14 +189,14 @@ def test_e2e_spec06_set_class_then_new_part(env: Env) -> None:
     flow.resume("set_class", class_code="HexBolt")
     assert flow.blockers() == []
     flow.resume("approve")
-    assert flow.status == "registered" and flow.part_no() == "P-000001"
+    assert flow.status == "registered" and flow.part_no() == "P-00000000004"
 
 
 def test_e2e_spec07_reject(env: Env) -> None:
     flow = env.flow("spec_07_not_a_part").resume("reject", reject_reason="NOT_PART")
     assert flow.status == "rejected"
     assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 0
-    assert one(env.client, "MATCH (r:PartReservation) RETURN count(r)") == 0
+    assert one(env.client, "MATCH (r:PartReservation {origin: 'review'}) RETURN count(r)") == 0  # 시드 예약만 있다
     task = env.ops.get_review_task(flow.review_id)
     assert task is not None and task["status"] == "rejected"
 
@@ -216,16 +216,16 @@ def test_link_not_found_then_correct_link(env: Env) -> None:
     flow.resume("approve", link_to="B-99999")
     assert "link_not_found" in flow.issues() and flow.blockers() == []
     assert part(env.client, "B-99999") is None
-    flow.resume("approve", link_to="B-10234")
+    flow.resume("approve", link_to="P-00000000001")
     assert flow.status == "registered"
 
 
 def test_link_conflict_needs_accept(env: Env) -> None:
     flow = env.flow("spec_03_bom_sts").resume("edit", edits=FIXED_SPEC03)
-    flow.resume("approve", link_to="F-2001")
+    flow.resume("approve", link_to="P-00000000003")
     assert "link_conflict" in flow.issues()
-    flow.resume("approve", link_to="F-2001", accept_conflicts=True)
-    assert flow.status == "registered" and flow.part_no() == "F-2001"
+    flow.resume("approve", link_to="P-00000000003", accept_conflicts=True)
+    assert flow.status == "registered" and flow.part_no() == "P-00000000003"
 
 
 def test_revalidation_failure_rolls_back_then_recovers(seeded: Neo4jClient, ctx: RegistryContext) -> None:
@@ -250,17 +250,17 @@ def test_spec05_document_supplier_part(env: Env) -> None:
     assert flow.result.payload["duplicates"][0]["supplier_part_source"] == "document"
     flow.resume("approve")
     assert "duplicate_unresolved" in flow.issues()
-    assert one(env.client, "MATCH (r:PartReservation) RETURN count(r)") == 0
-    flow.resume("approve", link_to="F-2001", accept_conflicts=True, confirm_doc_supplier_part_no=True)
+    assert one(env.client, "MATCH (r:PartReservation {origin: 'review'}) RETURN count(r)") == 0  # 시드 예약만 있다
+    flow.resume("approve", link_to="P-00000000003", accept_conflicts=True, confirm_doc_supplier_part_no=True)
     assert "supplier_part_taken" in flow.issues()
-    flow.resume("approve", link_to="B-10234", confirm_doc_supplier_part_no=True)
+    flow.resume("approve", link_to="P-00000000001", confirm_doc_supplier_part_no=True)
     assert flow.status == "registered"
     assert one(env.client, "MATCH (:SupplierPart {key: 'SupplierB|HB0830'})-[r:REFERS_TO]->() RETURN count(r)") == 1
 
 
 def test_spec05_without_confirm_does_not_write_supplier_part(env: Env) -> None:
     before = one(env.client, "MATCH (:SupplierPart)-[r:REFERS_TO]->() RETURN count(r)")
-    flow = env.flow("spec_05_supplier_known").resume("approve", link_to="B-10234")
+    flow = env.flow("spec_05_supplier_known").resume("approve", link_to="P-00000000001")
     assert flow.status == "registered"
     assert one(env.client, "MATCH (:SupplierPart)-[r:REFERS_TO]->() RETURN count(r)") == before
 
@@ -353,7 +353,7 @@ def test_crash_after_commit_then_retry(env: Env, tmp_path: Path, bump_between: b
     if bump_between:
         env.bump(tmp_path, "0.3.1")
     flow.retry()
-    assert flow.status == "registered" and flow.part_no() == "P-000001"
+    assert flow.status == "registered" and flow.part_no() == "P-00000000004"
     assert one(env.client, "MATCH (p:Part) WHERE p.created_by_review <> 'seed' RETURN count(p)") == 1
 
 
@@ -363,12 +363,12 @@ def test_reconcile_finds_and_applies_missing_ops_record(env: Env) -> None:
     with pytest.raises(RuntimeError):
         flow.resume("approve")
     report = service.reconcile(env.graph, env.base, audit=env.audit)
-    assert [m["part_no"] for m in report.mismatched] == ["P-000001"]
+    assert [m["part_no"] for m in report.mismatched] == ["P-00000000004"]
     applied = service.reconcile(env.graph, env.base, audit=env.audit, apply=True)
     assert applied.applied == [flow.review_id]
     assert service.reconcile(env.graph, env.base, audit=env.audit).mismatched == []
     task = env.ops.get_review_task(flow.review_id)
-    assert task is not None and task["status"] == "registered" and task["part_no"] == "P-000001"
+    assert task is not None and task["status"] == "registered" and task["part_no"] == "P-00000000004"
 
 
 def test_failure_after_resume_continues_once(seeded: Neo4jClient, ctx: RegistryContext) -> None:
@@ -404,19 +404,19 @@ def test_dry_run_leaves_the_master_untouched(env: Env) -> None:
 
 def test_c1_new_ops_db_does_not_touch_existing_parts(env: Env) -> None:
     first = env.flow("spec_01_hexbolt_clean").resume("approve")
-    assert first.part_no() == "P-000001"
-    p1 = part(env.client, "P-000001")
+    assert first.part_no() == "P-00000000004"
+    p1 = part(env.client, "P-00000000004")
     env.ops = SqlOpsRepo("sqlite://")  # 운영 DB만 새로(체크포인트·Neo4j는 그대로)
     env.base = dataclasses.replace(env.base, ops=env.ops)
     second = env.flow("spec_08_rule_violations")
     assert env.ops.get_review_task(second.review_id)["review_no"] == "rv-0001"  # type: ignore[index]
     assert second.review_id != first.review_id
     second.resume("edit", edits={"length": "40"}).resume("approve")
-    assert second.status == "registered" and second.part_no() == "P-000002"
-    assert part(env.client, "P-000001") == p1
-    assert one(env.client, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'P-000001'}) RETURN count(*)") == 1
+    assert second.status == "registered" and second.part_no() == "P-00000000005"
+    assert part(env.client, "P-00000000004") == p1
+    assert one(env.client, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'P-00000000004'}) RETURN count(*)") == 1
     report = service.reconcile(env.graph, env.base, audit=env.audit)
-    assert report.mismatched == [] and [u["part_no"] for u in report.unknown] == ["P-000001"]
+    assert report.mismatched == [] and [u["part_no"] for u in report.unknown] == ["P-00000000004"]
 
 
 def test_c2_sequence_reset_collides_then_takes_a_new_number(seeded: Neo4jClient, ctx: RegistryContext) -> None:
@@ -439,28 +439,28 @@ def test_c2_sequence_reset_collides_then_takes_a_new_number(seeded: Neo4jClient,
     flow.resume("approve")
     assert "part_no_collision" in flow.issues() and flow.blockers() == []
     # 다른 검토 건의 품목을 덮어쓰지 않는다
-    assert one(env.client, "MATCH (p:Part {part_no: 'P-000001'}) RETURN p.created_by_review") == "R-other"
+    assert one(env.client, "MATCH (p:Part {part_no: 'P-00000000004'}) RETURN p.created_by_review") == "R-other"
     rows = env.client.read(lambda tx: [r.data() for r in tx.run(
         "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status, "
         "r.void_reason AS void_reason, r.voided_at IS NOT NULL AS has_voided_at ORDER BY part_no", r=flow.review_id)])
-    assert rows == [{"part_no": "P-000001", "status": "void", "void_reason": "part_no_collision", "has_voided_at": True}]
+    assert rows == [{"part_no": "P-00000000004", "status": "void", "void_reason": "part_no_collision", "has_voided_at": True}]
     flow.resume("approve")
-    assert flow.status == "registered" and flow.part_no() == "P-000002"
+    assert flow.status == "registered" and flow.part_no() == "P-00000000005"
     statuses = env.client.read(lambda tx: [(r["part_no"], r["status"]) for r in tx.run(
         "MATCH (r:PartReservation {review_id: $r}) RETURN r.part_no AS part_no, r.status AS status ORDER BY part_no",
         r=flow.review_id)])
-    assert statuses == [("P-000001", "void"), ("P-000002", "used")]  # 그 review_id의 void 1개 + used 1개(CR-001 T3)
+    assert statuses == [("P-00000000004", "void"), ("P-00000000005", "used")]  # 그 review_id의 void 1개 + used 1개(CR-001 T3)
 
 
 def test_sequence_reset_skips_reserved_numbers(env: Env) -> None:
     """D20: 순번만 되돌려지고 예약 노드는 남아 있으면 예약 단계에서 이미 예약된 번호를 건너뛰어 충돌 없이 새 번호로 등록된다."""
     env.flow("spec_01_hexbolt_clean").resume("approve")
-    p1 = part(env.client, "P-000001")
+    p1 = part(env.client, "P-00000000004")
     env.client.write(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) SET s.next = 1").consume())
     flow = env.flow("spec_08_rule_violations").resume("edit", edits={"length": "40"}).resume("approve")
-    assert flow.status == "registered" and flow.part_no() == "P-000002"  # 승인 한 번에 등록(되돌아온 라운드 없음)
-    assert part(env.client, "P-000001") == p1
-    assert one(env.client, "MATCH (r:PartReservation {part_no: 'P-000001'}) RETURN count(r)") == 1
+    assert flow.status == "registered" and flow.part_no() == "P-00000000005"  # 승인 한 번에 등록(되돌아온 라운드 없음)
+    assert part(env.client, "P-00000000004") == p1
+    assert one(env.client, "MATCH (r:PartReservation {part_no: 'P-00000000004'}) RETURN count(r)") == 1
 
 
 def test_duplicate_appearing_at_register_goes_stale_then_links(env: Env) -> None:
@@ -489,8 +489,8 @@ def reservations_of(client: Neo4jClient, review_id: str) -> list[tuple[str, str,
 
 def test_reject_after_returned_registration_voids_reservation(seeded: Neo4jClient, ctx: RegistryContext) -> None:
     """예약 뒤 되돌아온 검토 건을 반려하면 그 예약이 void(rejected)가 된다(T6). 운영 DB는 rejected, review_action은 두 건."""
-    assert ctx.settings is not None
-    fmt = ctx.settings.part_no.to_format()
+    fmt = part_no_format()
+    start = one(seeded, "MATCH (s:Sequence {name: 'part'}) RETURN s.next")  # 시드 다음 번호
     calls = {"n": 0}
 
     def drop_required_once(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
@@ -502,11 +502,11 @@ def test_reject_after_returned_registration_voids_reservation(seeded: Neo4jClien
     env = Env(seeded, ctx, register=drop_required_once)
     flow = env.flow("spec_01_hexbolt_clean").resume("approve")
     assert "revalidation_failed" in flow.issues()
-    assert reservations_of(seeded, flow.review_id) == [(fmt.format(1), "active", None, False)]
+    assert reservations_of(seeded, flow.review_id) == [(fmt.format(start), "active", None, False)]
 
     flow.resume("reject", reject_reason="OTHER")
     assert flow.status == "rejected"
-    assert reservations_of(seeded, flow.review_id) == [(fmt.format(1), "void", "rejected", True)]
+    assert reservations_of(seeded, flow.review_id) == [(fmt.format(start), "void", "rejected", True)]
     task = env.ops.get_review_task(flow.review_id)
     assert task is not None and task["status"] == "rejected"
     assert [a["action"] for a in env.ops.list_review_actions(flow.review_id)] == ["approve", "reject"]
@@ -517,8 +517,7 @@ def test_reject_after_returned_registration_voids_reservation(seeded: Neo4jClien
 
 def test_runner_sync_two_reviews_get_consecutive_used_numbers(env: Env, tmp_path: Path) -> None:
     """CR-001 동시성 2(R6)의 Neo4j판: 실행기 동기 모드에서 서로 다른 검토 건 둘의 승인을 테스트가 정한 순서로 돌린다."""
-    assert env.base.settings is not None
-    fmt = env.base.settings.part_no.to_format()
+    fmt = part_no_format()
     run_ctx = dataclasses.replace(env.base, llm=sc.two_new_parts_llm())
     runner = Runner(run_ctx, lambda: nullcontext(env.graph), max_queue=5, sync=True)
     second_doc = tmp_path / "spec_m8_40.txt"

@@ -215,15 +215,15 @@ def test_auto_holds_on_blockers_or_without_approve(state: dict[str, Any]) -> Non
 
 
 def test_auto_links_top_confirmed(state: dict[str, Any]) -> None:
-    out = d.auto_decide(_clean(state, duplicates=[dup("F-1", "suspected"), dup("B-10234"), dup("B-2")]))
-    assert out == {"action": "approve", "link_to": "B-10234", "reviewer": "auto", "review_round": 1}
+    out = d.auto_decide(_clean(state, duplicates=[dup("F-1", "suspected"), dup("P-00000000001"), dup("B-2")]))
+    assert out == {"action": "approve", "link_to": "P-00000000001", "reviewer": "auto", "review_round": 1}
 
 
 def test_auto_holds_document_supplier_part_confirmed(state: dict[str, Any]) -> None:
-    out = d.auto_decide(_clean(state, duplicates=[dup("B-10234", via="supplier_part_no", source="document")]))
+    out = d.auto_decide(_clean(state, duplicates=[dup("P-00000000001", via="supplier_part_no", source="document")]))
     assert out["action"] == "auto_hold"
-    out = d.auto_decide(_clean(state, duplicates=[dup("B-10234", via="supplier_part_no", source="input")]))
-    assert out["link_to"] == "B-10234"
+    out = d.auto_decide(_clean(state, duplicates=[dup("P-00000000001", via="supplier_part_no", source="input")]))
+    assert out["link_to"] == "P-00000000001"
 
 
 def test_auto_registers_new_otherwise(state: dict[str, Any]) -> None:
@@ -284,8 +284,8 @@ def test_payload_duplicates_match_prd_section9_example(state: dict[str, Any]) ->
         "material": _pv("material", None, raw="STS", candidates=["SUS304", "SUS316"]),
         "surfaceTreatment": _pv("surfaceTreatment", "ZincPlated"),
     }
-    b10234 = {**dup("B-10234", "suspected"), "capped": True}
-    f2001 = {**dup("F-2001", "suspected", class_code="HexFlangeBolt", part_values={**PART_VALUES, "length": 25.0}),
+    b10234 = {**dup("P-00000000001", "suspected"), "capped": True}
+    f2001 = {**dup("P-00000000003", "suspected", class_code="HexFlangeBolt", part_values={**PART_VALUES, "length": 25.0}),
              "matched": {"threadSize": True, "length": False, "material": True, "surfaceTreatment": True},
              "conflicts": {"length": {"doc": 30, "part": 25}}}
     payload = d.build_payload({**state, "duplicates": [b10234, f2001]}, SNAPSHOT, review_no="rv-0003",

@@ -27,9 +27,9 @@ MATCH (x:Concept {code: cv.code})
 CREATE (p)-[:HAS_VALUE {prop: cv.prop}]->(x)
 """
 SEED = [
-    ("B-10234", "HexBolt", {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
+    ("P-00000000001", "HexBolt", {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
                             "strengthGrade": "A2-70"}),
-    ("F-2001", "HexFlangeBolt", {"threadSize": "M8", "length": 25.0, "material": "SUS304",
+    ("P-00000000003", "HexFlangeBolt", {"threadSize": "M8", "length": 25.0, "material": "SUS304",
                                  "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70", "flangeDiameter": 17.0}),
 ]
 CONCEPT_PROPS = ("material", "surfaceTreatment")
@@ -128,7 +128,7 @@ def test_removing_concept_used_by_seed_is_refused(synced: Neo4jClient, src: Path
 
 @pytest.mark.parametrize("change", ["remove", "datatype", "canonical_unit"])
 def test_changing_property_with_values_is_refused(synced: Neo4jClient, src: Path, change: str) -> None:
-    def remove_widths(d: dict[str, Any]) -> None:  # 시드가 값을 가진 속성 하나: flangeDiameter(F-2001)
+    def remove_widths(d: dict[str, Any]) -> None:  # 시드가 값을 가진 속성 하나: flangeDiameter(P-00000000003)
         if change == "remove":
             d["properties"].pop("flangeDiameter")
         elif change == "datatype":
@@ -179,7 +179,7 @@ def test_diff_reports_impacted_parts(synced: Neo4jClient, src: Path) -> None:
     set_version(src, "0.4.0")
     report = loader.diff(synced, compile_dir(src))
     assert report.required == "minor" and not report.problems
-    assert any("B-10234" in line for line in report.impacts)
+    assert any("P-00000000001" in line for line in report.impacts)
     assert _current(synced)["version"] == "0.3.0"  # diff는 쓰지 않는다
 
 

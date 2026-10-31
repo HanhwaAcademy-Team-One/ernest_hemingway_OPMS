@@ -188,15 +188,15 @@ def test_h_auto_mode_returned_from_reserve_does_not_repeat(ctx: RegistryContext)
 
 
 def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
-    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("B-10234", "suspected")),
-                 reserve_part_no=sc.Reserve(known={"B-10234"}))
+    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("P-00000000001", "suspected")),
+                 reserve_part_no=sc.Reserve(known={"P-00000000001"}))
     run.start()
     assert run.resume("approve", link_to="B-99999") == ["review", "reserve_part_no"]
     assert "link_not_found" in run.issue_codes()  # 되돌아온 이유는 보이고
     assert run.payload["approve_blockers"] == []  # 승인은 막지 않는다(feedback, D11)
     assert "approve" in run.payload["allowed_actions"]
-    assert run.resume("approve", link_to="B-10234") == ["review", *REGISTER]
-    assert run.state["status"] == "registered" and run.state["part_no"] == "B-10234"
+    assert run.resume("approve", link_to="P-00000000001") == ["review", *REGISTER]
+    assert run.state["status"] == "registered" and run.state["part_no"] == "P-00000000001"
 
 
 def test_i_recover_from_register_rollback(ctx: RegistryContext) -> None:
@@ -241,29 +241,29 @@ def test_k_unknown_edit_key_is_not_applied(gold_sample_ctx: RegistryContext) -> 
 
 
 def test_l_confirmed_duplicate_requires_link(ctx: RegistryContext) -> None:
-    reserve = sc.Reserve(known={"B-10234"})
-    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("B-10234")), reserve_part_no=reserve)
+    reserve = sc.Reserve(known={"P-00000000001"})
+    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("P-00000000001")), reserve_part_no=reserve)
     run.start()
     assert run.resume("approve") == ["review", "reserve_part_no"]
     assert "duplicate_unresolved" in run.issue_codes()
     assert run.payload["approve_blockers"] == []  # 되돌아온 직후에도 승인을 막지 않는다(D11)
     assert "approve" in run.payload["allowed_actions"]
-    assert run.resume("approve", link_to="B-10234") == ["review", *REGISTER]
-    assert run.state["status"] == "registered" and run.state["part_no"] == "B-10234"
+    assert run.resume("approve", link_to="P-00000000001") == ["review", *REGISTER]
+    assert run.state["status"] == "registered" and run.state["part_no"] == "P-00000000001"
     assert reserve.new_reservations == 0
 
 
 def test_m_duplicate_appears_at_register(ctx: RegistryContext) -> None:
-    appearing = sc.AppearingDuplicate("B-10234")
+    appearing = sc.AppearingDuplicate("P-00000000001")
     run = Runner(ctx, dedupe=appearing.dedupe, register=appearing.register)
     run.start()
     assert run.payload["duplicates"] == []
     assert run.resume("approve") == ["review", *REGISTER, "dedupe", "stage_review"]
     assert "duplicate_appeared" in run.issue_codes()
-    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["B-10234"]
+    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["P-00000000001"]
 
-    # 가짜 추출값의 재질(SUS316)이 B-10234(SUS304)와 달라 충돌을 확인하고 연결한다
-    path = run.resume("approve", link_to="B-10234", accept_conflicts=True)
+    # 가짜 추출값의 재질(SUS316)이 P-00000000001(SUS304)와 달라 충돌을 확인하고 연결한다
+    path = run.resume("approve", link_to="P-00000000001", accept_conflicts=True)
     assert path == ["review", *REGISTER]
     review_update = run.updates[0][1]
     assert review_update["issues_by_stage"]["register"] == []  # 재개하면 duplicate_appeared는 비워진다

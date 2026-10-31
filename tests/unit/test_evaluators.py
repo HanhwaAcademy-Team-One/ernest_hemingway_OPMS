@@ -69,7 +69,7 @@ def test_value_for_gold_null_is_fabrication() -> None:
 
 
 def test_everything_duplicate_of_b10234_is_penalised() -> None:
-    always = [duplicate_verdict_accuracy({"duplicate_of": "B-10234", "duplicate_verdict": "confirmed"}, e["outputs"])["score"]
+    always = [duplicate_verdict_accuracy({"duplicate_of": "P-00000000001", "duplicate_verdict": "confirmed"}, e["outputs"])["score"]
               for e in EXAMPLES.values()]
     assert sum(always) / len(always) <= 0.25  # spec_05만 맞다
 

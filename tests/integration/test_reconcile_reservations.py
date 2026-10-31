@@ -96,13 +96,13 @@ def test_seeded_db_reports_nothing(env: Env) -> None:
 
 
 def test_checks_1_to_5_and_apply(env: Env) -> None:
-    fmt = env.ctx.settings.part_no.to_format()  # type: ignore[union-attr]
+    fmt = part_no_format()
     rejected = env.task("in_review")
     rejected_no = env.reserve(rejected)
     env.ops.update_review_task(rejected, status="rejected")  # 1 반려
     linked = env.task("in_review")
     linked_no = env.reserve(linked)
-    env.ops.update_review_task(linked, status="registered", part_no="B-10234")  # 1 다른 품번에 연결
+    env.ops.update_review_task(linked, status="registered", part_no="P-00000000001")  # 1 다른 품번에 연결
     stale = env.task("needs_review")
     stale_no = env.reserve(stale)
     run(env.client, "MATCH (r:PartReservation {part_no: $p}) SET r.created_at = datetime() - duration({days: $d})",
@@ -140,7 +140,7 @@ def test_checks_1_to_5_and_apply(env: Env) -> None:
 
 
 def test_migrate_t9_t10_then_reconcile(env: Env) -> None:
-    fmt = env.ctx.settings.part_no.to_format()  # type: ignore[union-attr]
+    fmt = part_no_format()
     committed, other, legacy_void, no_part, old_shape = (fmt.format(n) for n in (101, 102, 103, 104, 105))
     run(env.client, """
         CREATE (:PartReservation {part_no: $committed, review_id: 'R1', status: 'active', created_at: datetime()})

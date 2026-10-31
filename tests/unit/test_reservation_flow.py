@@ -37,7 +37,7 @@ from registry.state import PipelineState
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part
 from registry.stores.ops_repo import SqlOpsRepo
 from tests import scenarios as sc
-from tests.conftest import SAMPLE_SPEC
+from tests.conftest import SAMPLE_SPEC, part_no_format
 from tests.ontology_util import BASE
 
 Node = Callable[..., dict[str, Any]]
@@ -88,6 +88,7 @@ class Flow:
     def __init__(self, ctx: RegistryContext, *, failures: int = 0, **overrides: Node) -> None:
         assert isinstance(ctx.products, InMemoryProductRepo) and isinstance(ctx.ops, SqlOpsRepo)
         self.repo = ctx.products
+        self.start = ctx.products.next_sequence  # 이 검토 건이 처음 받을 순번(시드 다음)
         self.log: list[str] = []
         self.products = Products(ctx.products, self.log, failures)
         self.ops = Ops(ctx.ops, self.log)
@@ -104,6 +105,10 @@ class Flow:
     def retry(self) -> Flow:
         self.result = service.retry_run(self.graph, self.ctx, self.review_id)
         return self
+
+    def number(self, offset: int = 0) -> str:
+        """이 검토 건이 offset+1번째로 받는 품번."""
+        return self.repo.fmt.format(self.start + offset)
 
     def reservations(self) -> list[tuple[str, str, str | None]]:
         return [(r.part_no, r.status, r.void_reason) for r in self.repo.reservations.get(self.review_id, [])]
@@ -132,7 +137,7 @@ def returned_with_active(ctx: RegistryContext, **kwargs: Any) -> Flow:
     flow = Flow(ctx, register=sc.register_revalidates("widthAcrossFlats"), **kwargs)
     flow.resume("approve")
     flow.issue("revalidation_failed")
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "active", None)]
+    assert flow.reservations() == [(flow.number(), "active", None)]
     flow.log.clear()
     return flow
 
@@ -150,7 +155,7 @@ def test_reject_voids_active_reservation_before_recording_resume(ctx: RegistryCo
     flow = returned_with_active(ctx)
     flow.resume("reject", reject_reason="OTHER")
     assert flow.result.status == "rejected" and flow.task_status() == "rejected"
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "void", "rejected")]
+    assert flow.reservations() == [(flow.number(), "void", "rejected")]
     assert flow.log == ["void:rejected", "review_action:reject"]  # Neo4j 폐기가 운영 DB 기록보다 먼저(R3)
 
 
@@ -169,7 +174,7 @@ def test_other_actions_do_not_void(ctx: RegistryContext, action: str, fields: di
     flow = returned_with_active(ctx)
     flow.resume(action, **fields)
     assert flow.result.status == "in_review"
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "active", None)]
+    assert flow.reservations() == [(flow.number(), "active", None)]
     assert not any(entry.startswith("void:") for entry in flow.log)
 
 
@@ -189,14 +194,14 @@ def test_reject_rerun_after_writes_changes_nothing(ctx: RegistryContext) -> None
     with pytest.raises(RuntimeError, match="반려 쓰기 뒤 죽음"):
         flow.resume("reject", reject_reason="OTHER")
     voided_at = flow.repo.reservations[flow.review_id][0].voided_at
-    assert flow.task_status() == "failed" and flow.reservations() == [(flow.repo.fmt.format(1), "void", "rejected")]
+    assert flow.task_status() == "failed" and flow.reservations() == [(flow.number(), "void", "rejected")]
 
     flow.retry()
     assert flow.result.status == "rejected" and flow.task_status() == "rejected"
     assert flow.actions() == ["approve", "reject"]  # 반려 review_action은 한 건(action_id 멱등)
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "void", "rejected")]
+    assert flow.reservations() == [(flow.number(), "void", "rejected")]
     assert flow.repo.reservations[flow.review_id][0].voided_at == voided_at
-    assert [v[2] for v in flow.products.voids] == [flow.repo.fmt.format(1), None]
+    assert [v[2] for v in flow.products.voids] == [flow.number(), None]
 
 
 def test_r3_transient_void_failure_then_retry_records_once(ctx: RegistryContext) -> None:
@@ -207,13 +212,13 @@ def test_r3_transient_void_failure_then_retry_records_once(ctx: RegistryContext)
         flow.resume("reject", reject_reason="OTHER")
     assert flow.log == ["void:rejected"]  # record_resume까지 가지 않았다
     assert flow.task_status() == "failed" and flow.actions() == ["approve"]
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "active", None)]
+    assert flow.reservations() == [(flow.number(), "active", None)]
 
     flow.retry()
     assert flow.log == ["void:rejected", "void:rejected", "review_action:reject"]
     assert flow.result.status == "rejected" and flow.task_status() == "rejected"
     assert flow.actions() == ["approve", "reject"]
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "void", "rejected")]
+    assert flow.reservations() == [(flow.number(), "void", "rejected")]
 
 
 def test_r3_void_keeps_failing_then_not_rejected(ctx: RegistryContext) -> None:
@@ -223,7 +228,7 @@ def test_r3_void_keeps_failing_then_not_rejected(ctx: RegistryContext) -> None:
     with pytest.raises(neo4j.exceptions.ServiceUnavailable):
         flow.retry()
     assert flow.task_status() == "failed" and flow.actions() == ["approve"]
-    assert flow.reservations() == [(flow.repo.fmt.format(1), "active", None)]
+    assert flow.reservations() == [(flow.number(), "active", None)]
     assert flow.log == ["void:rejected", "void:rejected"]  # 운영 DB에는 반려를 쓰지 않았다
 
 
@@ -250,17 +255,17 @@ def test_collision_rollback_voids_and_next_approval_takes_new_number(ctx: Regist
         return register(state, runtime)
 
     flow = Flow(ctx, register=foreign_part_once).resume("approve")
-    assert flow.issue("part_no_collision")["data"]["part_no"] == repo.fmt.format(1)
-    assert flow.products.voids == [(flow.review_id, "part_no_collision", repo.fmt.format(1))]
+    assert flow.issue("part_no_collision")["data"]["part_no"] == flow.number()
+    assert flow.products.voids == [(flow.review_id, "part_no_collision", flow.number())]
     # register 노드는 롤백 이슈 코드를 그대로 폐기 사유로 넘긴다. 이슈 코드와 part_no의 폐기 사유 상수가 같은 문자열이다
     assert flow.issue(VOID_PART_NO_COLLISION)["code"] == flow.products.voids[0][1] == VOID_PART_NO_COLLISION
-    assert flow.reservations() == [(repo.fmt.format(1), "void", "part_no_collision")]
-    assert repo.parts[repo.fmt.format(1)].created_by_review == "R-other"  # 다른 검토 건의 품목을 덮어쓰지 않는다
+    assert flow.reservations() == [(flow.number(), "void", "part_no_collision")]
+    assert repo.parts[flow.number()].created_by_review == "R-other"  # 다른 검토 건의 품목을 덮어쓰지 않는다
 
     flow.resume("approve")
-    assert flow.result.status == "registered" and flow.result.state["part_no"] == repo.fmt.format(2)
-    assert flow.reservations() == [(repo.fmt.format(1), "void", "part_no_collision"),
-                                   (repo.fmt.format(2), "used", None)]
+    assert flow.result.status == "registered" and flow.result.state["part_no"] == flow.number(1)
+    assert flow.reservations() == [(flow.number(), "void", "part_no_collision"),
+                                   (flow.number(1), "used", None)]
 
 
 # ---------------------------------------------------------------------------- 연결 실패 뒤 예약 유지
@@ -268,7 +273,7 @@ def test_collision_rollback_voids_and_next_approval_takes_new_number(ctx: Regist
 
 def test_failed_links_keep_active_then_new_approval_uses_same_number(ctx: RegistryContext) -> None:
     flow = returned_with_active(ctx)
-    number = flow.repo.fmt.format(1)
+    number = flow.number()
     flow.resume("approve", link_to=flow.repo.fmt.format(999))
     assert flow.issue("link_not_found")["data"]["format_valid"] is True
     assert flow.reservations() == [(number, "active", None)]
@@ -281,7 +286,7 @@ def test_failed_links_keep_active_then_new_approval_uses_same_number(ctx: Regist
     flow.resume("edit", edits={"widthAcrossFlats": "13 mm"}).resume("approve")
     assert flow.result.status == "registered" and flow.result.state["part_no"] == number  # 같은 번호(T2)
     assert flow.reservations() == [(number, "used", None)]
-    assert flow.repo.next_sequence == 2
+    assert flow.repo.next_sequence == flow.start + 1
 
 
 # ---------------------------------------------------------------------------- link_to 정규화(Q14)
@@ -292,11 +297,6 @@ def _reserve(ctx: RegistryContext, link_to: str) -> dict[str, Any]:
              "normalized": {}, "duplicates": [], "supplier": None, "supplier_part_no": None,
              "doc_supplier_part_no": None, "decision": {"action": "approve", "link_to": link_to}}
     return reserve_part_no(state, Runtime(context=ctx))  # type: ignore[arg-type]
-
-
-def _fmt(ctx: RegistryContext) -> PartNoFormat:
-    assert ctx.settings is not None
-    return ctx.settings.part_no.to_format()
 
 
 def test_link_exact_match_after_normalizing_input(ctx: RegistryContext) -> None:
@@ -310,7 +310,7 @@ def test_link_exact_match_after_normalizing_input(ctx: RegistryContext) -> None:
 
 
 def test_link_bad_format_message(ctx: RegistryContext) -> None:
-    fmt = _fmt(ctx)
+    fmt = part_no_format()
     out = _reserve(ctx, "x-1")
     [issue] = out["issues_by_stage"]["reserve"]
     assert out["part_no"] is None and issue["code"] == "link_not_found" and issue["level"] == "error"
@@ -319,7 +319,7 @@ def test_link_bad_format_message(ctx: RegistryContext) -> None:
 
 
 def test_link_valid_format_but_missing(ctx: RegistryContext) -> None:
-    missing = _fmt(ctx).format(999)
+    missing = part_no_format().format(999)
     out = _reserve(ctx, missing.lower())
     [issue] = out["issues_by_stage"]["reserve"]
     assert issue["code"] == "link_not_found"
@@ -329,7 +329,7 @@ def test_link_valid_format_but_missing(ctx: RegistryContext) -> None:
 
 def test_link_does_not_pad_zeros(ctx: RegistryContext) -> None:
     assert isinstance(ctx.products, InMemoryProductRepo)
-    fmt = _fmt(ctx)
+    fmt = part_no_format()
     # 형식에 맞는 품번 하나를 둔다(0을 채우면 이 품번이 된다)
     ctx.products.master.parts[fmt.format(1)] = _Part(fmt.format(1), "HexBolt", {}, None, "R-earlier")
     out = _reserve(ctx, f"{fmt.prefix}1")

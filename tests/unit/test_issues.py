@@ -68,7 +68,7 @@ class _Any(dict):
     """템플릿 필드에 무엇이 와도 채우는 값(문장 모양만 본다)."""
 
     def __missing__(self, key: str) -> str:
-        return "B-10234"
+        return "P-00000000001"
 
 
 def test_every_feedback_code_has_message() -> None:
@@ -92,7 +92,7 @@ def test_feedback_message_fails_on_missing_field() -> None:
 
 def test_link_not_found_bad_format_message() -> None:
     """CR-001 Q14: 정확히 일치하는 품번이 없고 형식도 맞지 않을 때의 문구. 형식 예시를 함께 보인다."""
-    message = feedback_message("link_not_found", "bad_format", part_no="X-1", example="P-000001")
-    assert message == "X-1은(는) 품번 형식(P-000001)이 아닙니다. 연결할 품번을 다시 확인해 주세요"
+    message = feedback_message("link_not_found", "bad_format", part_no="X-1", example="P-00000000001")
+    assert message == "X-1은(는) 품번 형식(P-00000000001)이 아닙니다. 연결할 품번을 다시 확인해 주세요"
     with pytest.raises(KeyError):
         feedback_message("link_not_found", "bad_format", part_no="X-1")  # 예시가 빠지면 실패

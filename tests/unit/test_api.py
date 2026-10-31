@@ -75,18 +75,20 @@ def test_suppliers_classes_and_seed_parts(api: Api) -> None:
     assert [n.code for n in tree] == ["MechanicalPart"] and tree[0].part_count == 3 and not tree[0].leaf
 
     page = PartPage.model_validate(api.client.get("/api/v1/parts", params={"class": "Bolt"}).json())
-    assert sorted(p.part_no for p in page.items) == ["B-10234", "B-10235", "F-2001"]  # 상위 클래스는 하위 전부
+    assert sorted(p.part_no for p in page.items) == ["P-00000000001", "P-00000000002", "P-00000000003"]  # 상위 클래스는 하위 전부
     flange = PartPage.model_validate(api.client.get("/api/v1/parts", params={"class": "HexFlangeBolt"}).json())
-    assert [p.part_no for p in flange.items] == ["F-2001"] and flange.items[0].label.startswith("육각플랜지볼트")
-    search = PartPage.model_validate(api.client.get("/api/v1/parts", params={"q": "b-1023"}).json())
-    assert search.total == 2
+    assert [p.part_no for p in flange.items] == ["P-00000000003"] and flange.items[0].label.startswith("육각플랜지볼트")
+    search = PartPage.model_validate(api.client.get("/api/v1/parts", params={"q": "p-0000000000"}).json())
+    assert search.total == 3  # 품번 일부, 대소문자 무시
+    search = PartPage.model_validate(api.client.get("/api/v1/parts", params={"q": "00000000002"}).json())
+    assert [p.part_no for p in search.items] == ["P-00000000002"]
     paged = PartPage.model_validate(api.client.get("/api/v1/parts", params={"size": 2, "page": 2}).json())
     assert paged.total == 3 and len(paged.items) == 1
 
-    part = PartView.model_validate(api.client.get("/api/v1/parts/B-10234").json())
+    part = PartView.model_validate(api.client.get("/api/v1/parts/P-00000000001").json())
     assert part.label == "육각볼트 M8 30mm SUS304 아연도금" and part.path_labels[-1] == "육각볼트"
     assert [(s.supplier, s.supplier_part_no, s.source) for s in part.supplier_parts] == [("SupplierB", "HB-0830", "seed")]
     length = next(v for v in part.values if v.prop_key == "length")
     assert (length.value, length.unit, length.display) == (30.0, "mm", "30 mm")
-    exported = api.client.get("/api/v1/parts/B-10234/export").json()
+    exported = api.client.get("/api/v1/parts/P-00000000001/export").json()
     assert exported["values"]["material"] == "SUS304" and exported["doc_ids"] == []
