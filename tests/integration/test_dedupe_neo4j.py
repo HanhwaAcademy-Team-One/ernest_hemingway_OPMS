@@ -15,6 +15,7 @@ from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.nodes.dedupe import dedupe
 from registry.ontology import loader
+from registry.origin import ORIGIN_REVIEW
 from registry.service import start_run
 from registry.stores import product_queries as q
 from registry.stores.memory_product_repo import InMemoryProductRepo
@@ -97,6 +98,7 @@ def test_pinned_version_ignores_a_newer_class_hierarchy(seeded: Neo4jClient, ctx
     newer = compile_dir(src)
     loader.sync(seeded, newer, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
     seeded.write(lambda tx: tx.run(q.UPSERT_PART, class_code="CarriageBolt", part_no="C-1", review_id="test",
+                                   origin=ORIGIN_REVIEW,
                                    values={"threadSize": "M8", "length": 30.0, "material": "SUS304",
                                            "surfaceTreatment": "ZincPlated"},
                                    blocking_key="Bolt|threadSize=M8").consume())
