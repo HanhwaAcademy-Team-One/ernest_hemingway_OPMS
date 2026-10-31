@@ -10,7 +10,8 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,10 @@ from registry.context import RegistryContext, require
 from registry.ids import new_ulid
 from registry.llm.client import prompt_hashes, prompt_versions
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, TaskStatus
+from registry.stores.product_repo import ProductRepo
+from registry.stores.reservation_audit import (
+    ReservationAudit, ReservationFindings, audit_reservations, reservation_audit,
+)
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
@@ -232,14 +237,46 @@ class ReconcileReport:
     mismatched: list[dict[str, Any]]  # Neo4j에는 등록됐는데 운영 DB 검토 건이 registered가 아님(등록 순서 7 누락)
     unknown: list[dict[str, Any]]  # 이 운영 DB에 검토 건이 없음(운영 DB를 새로 만들었거나 다른 DB의 건)
     applied: list[str]  # --apply로 7을 다시 기록한 review_id
+    reservations: ReservationFindings = field(default_factory=ReservationFindings)  # 예약 검사 1~5(CR-001 7절)
+    voided: list[dict[str, Any]] = field(default_factory=list)  # --apply로 폐기한 예약(T8) [{review_id, part_no, reason}]
+
+    @property
+    def problems(self) -> int:
+        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5). 다른 운영 DB의 건(unknown)은 세지 않는다."""
+        return len(self.mismatched) + self.reservations.count
 
 
-def reconcile(graph: Graph, ctx: RegistryContext, *, apply: bool = False) -> ReconcileReport:
-    """created_by_review가 있는 :Part와 운영 DB를 맞춰 본다(PRD 11절). --apply면 등록 순서 7을 다시 기록한다(멱등)."""
+def reconcile(graph: Graph, ctx: RegistryContext, *, apply: bool = False, audit: ReservationAudit | None = None,
+              now: datetime | None = None) -> ReconcileReport:
+    """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절). 이전 데이터가 있으면 먼저 migrate reservations --apply.
+
+    - 등록 기록: created_by_review가 있는 :Part와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
+    - 예약 검사 1~5(stores.reservation_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다
+    audit는 제품 저장소와 같은 곳을 읽는 예약 검사(기본은 reservation_audit(products)), now는 검사 2의 기준 시각(기본 지금)."""
+    ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
+    settings = require(ctx.settings, "settings")
+    mismatched, unknown, applied = _reconcile_registrations(graph, ops, products, apply=apply)
+    findings = audit_reservations(audit or reservation_audit(products), ops.get_review_task,
+                                  settings.part_no.to_format(), settings.reconcile.stale_reservation_days,
+                                  now or datetime.now(UTC))
+    voided: list[dict[str, Any]] = []
+    if apply:
+        for row in findings.ended_active:  # T8. active가 이미 없으면(다른 실행이 먼저 폐기) None이라 기록하지 않는다
+            part_no = products.void_active_reservation(row["review_id"], row["reason"])
+            if part_no is not None:
+                voided.append({"review_id": row["review_id"], "part_no": part_no, "reason": row["reason"]})
+    return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
+                           voided=voided)
+
+
+def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, *,
+                             apply: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """created_by_review가 있는 :Part와 운영 DB를 맞춰 본다. --apply면 등록 순서 7을 다시 기록한다(멱등)."""
     from registry.nodes.register import record_committed
 
-    ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
-    mismatched, unknown, applied = [], [], []
+    mismatched: list[dict[str, Any]] = []
+    unknown: list[dict[str, Any]] = []
+    applied: list[str] = []
     for row in products.parts_created_by_review():
         task = ops.get_review_task(row["review_id"])
         if task is None:
@@ -253,4 +290,4 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, apply: bool = False) -> Rec
         if state and part:
             record_committed(ops, state, row["part_no"], dict(part["values"]))
             applied.append(row["review_id"])
-    return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied)
+    return mismatched, unknown, applied

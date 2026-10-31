@@ -102,6 +102,12 @@ class PartNoSettings(_Section):
         return PartNoFormat(prefix=self.prefix, digits=self.digits)
 
 
+class ReconcileSettings(_Section):
+    """registry reconcile의 보고 기준(CR-001 D-i). 보고 전용이라 예약 동작에는 영향이 없다."""
+
+    stale_reservation_days: int = Field(ge=1, strict=True)  # 이보다 오래된 진행 중 검토 건의 active 예약을 보고한다
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -121,6 +127,7 @@ class Settings(_Section):
     upload: UploadSettings
     api: ApiSettings
     part_no: PartNoSettings
+    reconcile: ReconcileSettings
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
