@@ -16,7 +16,8 @@ from typing import Any
 
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import OntologySource
-from registry.part_no import ORIGIN_REVIEW, ORIGIN_SEED, VOID_LINKED, PartNoFormat, check_origin, check_void_reason
+from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
+from registry.part_no import VOID_LINKED, PartNoFormat, check_void_reason
 from registry.stores.product_repo import (
     RESERVATION_NOT_ACTIVE, RegisterRequest, RegisterResult, Rollback,
     format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
@@ -50,7 +51,7 @@ class _Reservation:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     voided_at: datetime | None = None
     void_reason: str | None = None
-    origin: str = ORIGIN_REVIEW  # review·seed(part_no.ORIGINS)
+    origin: str = ORIGIN_REVIEW  # review·seed(origin.ORIGINS)
     used_at: datetime | None = None
 
 

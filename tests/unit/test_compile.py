@@ -60,7 +60,7 @@ def test_missing_references(src: Path) -> None:
     assert "'Screw'" in errors and "headHeight" in errors and "'SUS999'" in errors
 
 
-@pytest.mark.parametrize("key", ["blocking_key", "created_by_review", "part_no"])
+@pytest.mark.parametrize("key", ["blocking_key", "created_by_review", "part_no", "record_origin"])
 def test_reserved_property_keys(src: Path, key: str) -> None:
     edit_yaml(src / "properties.yaml",
               lambda d: d["properties"].__setitem__(key, {"label": {"ko": "예약"}, "datatype": "string"}))

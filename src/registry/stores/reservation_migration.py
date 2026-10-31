@@ -20,7 +20,7 @@ from typing import Any
 from registry.ontology import ddl
 from registry.stores import product_queries as q
 from registry.stores.neo4j_client import Neo4jClient
-from registry.part_no import ORIGIN_REVIEW
+from registry.origin import ORIGIN_REVIEW
 
 # T10 대상: origin이 없는 예약 번호
 RESERVATIONS_WITHOUT_ORIGIN = """

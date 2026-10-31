@@ -18,9 +18,9 @@ from typing import Any, Literal, Protocol
 
 from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
+from registry.origin import ORIGIN_REVIEW, check_origin
 from registry.part_no import (
-    ORIGIN_REVIEW, VOID_LINKED, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_origin,
-    check_void_reason,
+    VOID_LINKED, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_void_reason,
 )
 from registry.state import DupCandidate, Issue
 from registry.stores import product_queries as q

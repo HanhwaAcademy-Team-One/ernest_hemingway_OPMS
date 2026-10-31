@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 
 from registry.config import PROJECT_ROOT
+from registry.origin import check_origin
 from registry.part_no import (
-    PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_origin,
+    PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded,
 )
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.product_repo import (

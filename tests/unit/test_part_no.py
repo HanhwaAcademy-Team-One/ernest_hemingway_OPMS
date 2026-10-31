@@ -1,14 +1,10 @@
-"""품번 형식(PartNoFormat)과 예약 닫힌 목록(CR-001 7절 단위 항목)."""
+"""품번 형식(PartNoFormat)과 예약 종료 사유 닫힌 목록(CR-001 7절 단위 항목). 출처 목록은 test_origin.py(CR-002 D2)."""
 
 from __future__ import annotations
 
 import pytest
 
 from registry.part_no import (
-    ORIGIN_IMPORT,
-    ORIGIN_REVIEW,
-    ORIGIN_SEED,
-    ORIGINS,
     VOID_LINKED,
     VOID_PART_NO_COLLISION,
     VOID_REASONS,
@@ -17,7 +13,6 @@ from registry.part_no import (
     PartNoFormat,
     PartNoFormatMismatch,
     PartNoFormatUnrecorded,
-    check_origin,
     check_void_reason,
 )
 from registry.retry import is_transient
@@ -128,13 +123,11 @@ def test_format_is_immutable_and_comparable() -> None:
 
 def test_closed_lists() -> None:
     assert VOID_REASONS == ("rejected", "linked", "part_no_collision")
-    assert ORIGINS == ("review", "seed", "import")
 
 
 def test_named_constants_build_the_closed_lists() -> None:
     """닫힌 목록의 값 이름은 part_no 한 곳에 있다(R1). 목록은 이름 붙은 상수로 만든다."""
     assert VOID_REASONS == (VOID_REJECTED, VOID_LINKED, VOID_PART_NO_COLLISION)
-    assert ORIGINS == (ORIGIN_REVIEW, ORIGIN_SEED, ORIGIN_IMPORT)
 
 
 def test_part_no_collision_reason_keeps_issue_code_string() -> None:
@@ -162,17 +155,6 @@ def test_check_void_reason_accepts_listed(reason: str) -> None:
 def test_check_void_reason_rejects_unlisted(reason: str) -> None:
     with pytest.raises(ValueError):
         check_void_reason(reason)
-
-
-@pytest.mark.parametrize("origin", ORIGINS)
-def test_check_origin_accepts_listed(origin: str) -> None:
-    check_origin(origin)
-
-
-@pytest.mark.parametrize("origin", ["", "erp", "Seed", "manual"])
-def test_check_origin_rejects_unlisted(origin: str) -> None:
-    with pytest.raises(ValueError):
-        check_origin(origin)
 
 
 def test_exceptions_carry_context_and_are_not_transient() -> None:
