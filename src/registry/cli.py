@@ -17,7 +17,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from registry import service
 from registry.config import PROJECT_ROOT, get_settings
-from registry.context import CHECKPOINTS_PATH, RegistryContext, build_context, require
+from registry.context import CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, require
 from registry.graph import build_graph
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.neo4j_client import Neo4jClient
@@ -61,6 +61,19 @@ def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
             yield build_graph().compile(checkpointer=saver), build_context(get_settings())
         finally:
             wait_for_all_tracers()
+
+
+@contextmanager
+def _backend() -> Iterator[tuple[service.Graph, Backend]]:
+    """조립 결과(build_backend)와 그 체크포인터로 compile한 그래프. 끝나면 닫고 trace 전송을 기다린다.
+    reconcile은 제품 저장소와 짝이 맞는 예약 검사(Backend.audit)가 필요해 context만 주는 _pipeline 대신 이것을 쓴다."""
+    backend = build_backend(get_settings())
+    try:
+        with backend.open_graph() as graph:
+            yield graph, backend
+    finally:
+        backend.close()
+        wait_for_all_tracers()
 
 
 # 품번 형식·용량 오류(CR-001 #runtime). 노드 오류로 끝나 검토 건은 failed로 남는다. 원인을 고친 뒤 retry로 이어 간다
@@ -144,8 +157,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
     이전 데이터가 있으면 먼저 `registry migrate reservations --apply`, 다음에 `registry reconcile --apply` 순서로 돌린다.
     --apply가 고치는 것은 등록 기록 누락과 예약 검사 1(종료된 검토 건의 active 예약)뿐이고 나머지는 보고만 한다.
     """
-    with _pipeline() as (graph, ctx):
-        report = service.reconcile(graph, ctx, apply=apply)
+    with _backend() as (graph, backend):
+        report = service.reconcile(graph, backend.ctx, audit=backend.audit, apply=apply)
     found = report.reservations
     _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown,
            "reservations": {"ended_active": found.ended_active, "voided": report.voided,

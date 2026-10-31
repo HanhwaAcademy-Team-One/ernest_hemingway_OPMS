@@ -11,6 +11,7 @@ import pytest
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Reservation
 from registry.stores.product_repo import RESERVE_SCAN_WINDOW, ReservationWindowFull
 from registry.stores.seed import SeedError, plan_seed
+from tests.conftest import part_no_format
 from tests.ontology_util import BASE, edit_yaml
 
 SEED_DIR = Path(__file__).resolve().parents[2] / "data" / "seed"
@@ -18,7 +19,7 @@ SEED_DIR = Path(__file__).resolve().parents[2] / "data" / "seed"
 
 @pytest.fixture
 def repo() -> InMemoryProductRepo:
-    return InMemoryProductRepo.from_seed(BASE, SEED_DIR)
+    return InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
 
 
 @pytest.fixture
@@ -137,14 +138,13 @@ def test_seed_with_non_leaf_class_fails(seed: Path) -> None:
 
 
 def test_from_seed_uses_the_injected_part_no_format() -> None:
-    """형식은 생성자로 받는다(CR-001). 다른 형식을 주면 그 형식으로 예약하고, 주지 않으면 settings.yaml의 part_no 절이다."""
-    from registry.config import load_settings
+    """형식은 생성자로 받는다(CR-001). 다른 형식을 주면 그 형식으로 예약하고, 기본값은 없다(설정을 몰래 읽지 않는다)."""
     from registry.part_no import PartNoFormat
 
     custom = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=PartNoFormat(prefix="Q-", digits=8))
     assert custom.reserve_part_no("01REVIEW") == "Q-00000001"
-    default = InMemoryProductRepo.from_seed(BASE, SEED_DIR)
-    assert default.fmt == load_settings(environ={}, dotenv_path=None).part_no.to_format()
+    with pytest.raises(TypeError):
+        InMemoryProductRepo.from_seed(BASE, SEED_DIR)  # type: ignore[call-arg]
 
 
 def test_reserve_skips_numbers_taken_by_parts(repo: InMemoryProductRepo) -> None:

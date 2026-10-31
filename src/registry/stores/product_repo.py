@@ -14,23 +14,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any, Literal, Protocol
 
-from registry.config import load_settings
 from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
 from registry.part_no import (
-    PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_origin, check_void_reason,
+    ORIGIN_REVIEW, VOID_LINKED, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_origin,
+    check_void_reason,
 )
 from registry.state import DupCandidate, Issue
 from registry.stores import product_queries as q
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.seed import SeedError, supplier_part_key
 
-REVIEW_ORIGIN = "review"  # 검토 건이 예약한 번호(part_no.ORIGINS)
-SEED_ORIGIN = "seed"  # 시드 품번의 예약(review_id 없음, used뿐)
-LINKED = "linked"  # 기존 품번 연결 커밋 때의 폐기 사유(part_no.VOID_REASONS, T4)
 RESERVATION_NOT_ACTIVE = "reservation_not_active"  # D-b: part_no_collision 롤백의 data.reason
 # 예약할 때 순번부터 한 번에 살피는 후보 번호 수. 정상 운영에서는 순번 자리가 비어 있어 첫 후보로 끝난다.
 # 순번이 이보다 많이 되돌려졌으면(창 안이 모두 예약됨) 조용히 계속 훑지 않고 멈춘다. :Sequence가 크게 손상된 것이라 사람이 확인해야 하고,
@@ -131,13 +127,6 @@ class ReservationWindowFull(RuntimeError):
         self.start = start
 
 
-@lru_cache(maxsize=1)
-def configured_part_no_format() -> PartNoFormat:
-    """형식을 넘기지 않은 생성자의 기본값: settings.yaml의 part_no 절(환경 변수·.env는 보지 않는다).
-    운영 조립(context.build_backend·_demo_backend)은 settings.part_no.to_format()을 명시해 넘긴다."""
-    return load_settings(environ={}, dotenv_path=None).part_no.to_format()
-
-
 def reserve_candidates(fmt: PartNoFormat, start: int) -> list[str]:
     """순번부터 차례로 RESERVE_SCAN_WINDOW개 후보 번호. 창은 형식의 상한(max)에서 자른다. 순번이 이미 상한을 넘었으면 PartNoExhausted."""
     if start > fmt.max:
@@ -172,7 +161,7 @@ def lock_part_sequence(tx: Any, fmt: PartNoFormat) -> int:
     seq = tx.run(q.LOCK_PART_SEQUENCE, prefix=fmt.prefix, digits=fmt.digits).single()
     start = int(seq["next"])
     if format_to_record(fmt, seq["prefix"], seq["digits"], start,
-                        lambda: bool(tx.run(q.HAS_ISSUED_RESERVATIONS).single()["issued"])):
+                        lambda: bool(tx.run(q.HAS_ISSUED_RESERVATIONS, review_origin=ORIGIN_REVIEW).single()["issued"])):
         tx.run(q.RECORD_PART_NO_FORMAT, prefix=fmt.prefix, digits=fmt.digits).consume()
     return start
 
@@ -196,7 +185,8 @@ def seed_reservation_seqs(fmt: PartNoFormat, part_nos: list[str]) -> dict[str, i
 def void_active_in(tx: Any, review_id: str, reason: str) -> str | None:
     """열린 트랜잭션에서 그 검토 건의 active 예약을 폐기한다(T4·T5·T6). 폐기한 번호, 없으면 None."""
     check_void_reason(reason)
-    voided = [str(r["part_no"]) for r in tx.run(q.VOID_ACTIVE_RESERVATION, review_id=review_id, reason=reason)]
+    voided = [str(r["part_no"]) for r in tx.run(q.VOID_ACTIVE_RESERVATION, review_id=review_id, reason=reason,
+                                                     review_origin=ORIGIN_REVIEW)]
     return voided[0] if voided else None
 
 
@@ -211,9 +201,9 @@ def _view(record: Any) -> dict[str, Any]:
 
 
 class Neo4jProductRepo:
-    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat | None = None) -> None:
+    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat) -> None:
         self.client = client
-        self.fmt = fmt if fmt is not None else configured_part_no_format()
+        self.fmt = fmt  # 기본값이 없다. 운영은 settings.part_no.to_format(), 테스트는 tests.conftest.part_no_format()
 
     def find_by_supplier_part(self, supplier: str, supplier_part_no: str) -> str | None:
         key = supplier_part_key(supplier, supplier_part_no)
@@ -245,7 +235,7 @@ class Neo4jProductRepo:
         # 잠금을 확인보다 먼저 잡는다. 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게,
         # 두 번째 트랜잭션은 여기서 첫 번째의 커밋을 기다린 뒤 확인한다(product_queries의 예약 순서 주석)
         start = lock_part_sequence(tx, self.fmt)
-        existing = tx.run(q.GET_REVIEW_RESERVATION, review_id=review_id).single()
+        existing = tx.run(q.GET_REVIEW_RESERVATION, review_id=review_id, review_origin=ORIGIN_REVIEW).single()
         if existing is not None:
             return str(existing["part_no"])
         # 예약된 번호와 :Part가 있는 번호는 건너뛴다(R2). 후보 창을 쿼리 하나로 살핀다
@@ -253,9 +243,9 @@ class Neo4jProductRepo:
         if free is None:
             raise no_free_number(self.fmt, start)
         part_no = str(free["part_no"])
-        check_origin(REVIEW_ORIGIN)
+        check_origin(ORIGIN_REVIEW)
         tx.run(q.SET_PART_SEQUENCE, next=start + int(free["offset"]) + 1).consume()
-        tx.run(q.CREATE_RESERVATION, review_id=review_id, part_no=part_no, origin=REVIEW_ORIGIN).consume()
+        tx.run(q.CREATE_RESERVATION, review_id=review_id, part_no=part_no, origin=ORIGIN_REVIEW).consume()
         return part_no
 
     def void_active_reservation(self, review_id: str, reason: str) -> str | None:
@@ -324,8 +314,9 @@ class Neo4jProductRepo:
                                 data={"linked_part_errors": errors} if errors else {})
         # 예약 상태 전환은 커밋과 같은 트랜잭션, dry_run 롤백 지점 앞(Q19). dry_run이면 함께 되돌려진다
         if r.link:
-            void_active_in(tx, r.review_id, LINKED)  # T4. active가 없으면 아무것도 하지 않는다
-        elif tx.run(q.MARK_RESERVATION_USED, part_no=r.part_no, review_id=r.review_id).single() is None:
+            void_active_in(tx, r.review_id, VOID_LINKED)  # T4. active가 없으면 아무것도 하지 않는다
+        elif tx.run(q.MARK_RESERVATION_USED, part_no=r.part_no, review_id=r.review_id,
+                    review_origin=ORIGIN_REVIEW).single() is None:
             raise rolled_back("part_no_collision", part_no=r.part_no, reason=RESERVATION_NOT_ACTIVE)  # D-b
         if r.dry_run:
             raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))

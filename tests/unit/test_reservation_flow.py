@@ -24,13 +24,13 @@ from langgraph.runtime import Runtime
 
 from registry import service
 from registry.context import RegistryContext
-from registry.decision import REJECTED_VOID_REASON, reservation_void_reason
+from registry.decision import reservation_void_reason
 from registry.graph import build_graph
 from registry.nodes.register import register
 from registry.nodes.reserve_part_no import reserve_part_no
 from registry.nodes.review import review
 from registry.part_no import (
-    VOID_REASONS, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded,
+    VOID_PART_NO_COLLISION, VOID_REASONS, VOID_REJECTED, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded,
 )
 from registry.retry import TRANSIENT_ERRORS, is_transient
 from registry.state import PipelineState
@@ -228,7 +228,7 @@ def test_r3_void_keeps_failing_then_not_rejected(ctx: RegistryContext) -> None:
 
 
 def test_reservation_void_reason_reads_only_the_delta() -> None:
-    assert REJECTED_VOID_REASON in VOID_REASONS
+    assert VOID_REJECTED in VOID_REASONS
     assert reservation_void_reason({"status": "rejected"}) == "rejected"
     for delta in ({"status": "needs_review"}, {}, {"issues_by_stage": {"review": []}}):
         assert reservation_void_reason(delta) is None  # auto 보류·계약 오류·수정은 폐기하지 않는다
@@ -252,6 +252,8 @@ def test_collision_rollback_voids_and_next_approval_takes_new_number(ctx: Regist
     flow = Flow(ctx, register=foreign_part_once).resume("approve")
     assert flow.issue("part_no_collision")["data"]["part_no"] == repo.fmt.format(1)
     assert flow.products.voids == [(flow.review_id, "part_no_collision", repo.fmt.format(1))]
+    # register 노드는 롤백 이슈 코드를 그대로 폐기 사유로 넘긴다. 이슈 코드와 part_no의 폐기 사유 상수가 같은 문자열이다
+    assert flow.issue(VOID_PART_NO_COLLISION)["code"] == flow.products.voids[0][1] == VOID_PART_NO_COLLISION
     assert flow.reservations() == [(repo.fmt.format(1), "void", "part_no_collision")]
     assert repo.parts[repo.fmt.format(1)].created_by_review == "R-other"  # 다른 검토 건의 품목을 덮어쓰지 않는다
 

@@ -17,8 +17,19 @@ PREFIX_PATTERN = r"^[A-Z][A-Z0-9-]*[A-Z-]$|^[A-Z]$"
 MIN_DIGITS = 6
 MAX_DIGITS = 18
 
-VOID_REASONS: tuple[str, ...] = ("rejected", "linked", "part_no_collision")  # 쓰이지 않은 예약의 종료 사유
-ORIGINS: tuple[str, ...] = ("review", "seed", "import")  # 예약이 나온 곳. import는 자리만 둔다
+# 쓰이지 않은 예약의 종료 사유(void_reason)
+VOID_REJECTED = "rejected"  # 반려로 끝난 검토 건(T6, reconcile T8)
+VOID_LINKED = "linked"  # 기존 품번에 연결해 커밋했다(T4, reconcile T8)
+# 번호 충돌 롤백(T5). register 노드가 롤백 이슈 코드(issues.ISSUE_CODES의 part_no_collision)를 그대로 사유로 넘기므로
+# 이슈 코드와 같은 문자열이어야 한다(Q9. tests/unit/test_part_no.py가 고정한다)
+VOID_PART_NO_COLLISION = "part_no_collision"
+VOID_REASONS: tuple[str, ...] = (VOID_REJECTED, VOID_LINKED, VOID_PART_NO_COLLISION)
+
+# 예약이 나온 곳(origin)
+ORIGIN_REVIEW = "review"  # 검토 건이 예약한 번호. origin이 없는 이전 데이터도 이것으로 본다
+ORIGIN_SEED = "seed"  # 시드 품번의 예약(review_id 없음, used뿐, T0)
+ORIGIN_IMPORT = "import"  # 자리만 둔다
+ORIGINS: tuple[str, ...] = (ORIGIN_REVIEW, ORIGIN_SEED, ORIGIN_IMPORT)
 
 _PREFIX_RE = re.compile(PREFIX_PATTERN)
 

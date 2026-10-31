@@ -28,8 +28,9 @@ from registry.state import PipelineState
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest, RegisterResult
+from registry.stores.reservation_audit import Neo4jReservationAudit
 from tests import scenarios as sc
-from tests.conftest import SAMPLE_SPEC
+from tests.conftest import SAMPLE_SPEC, part_no_format
 from tests.fakes import FakeLLM
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
@@ -57,7 +58,7 @@ def counts(client: Neo4jClient) -> tuple[int, int]:
 
 
 def part(client: Neo4jClient, part_no: str) -> dict[str, Any] | None:
-    return Neo4jProductRepo(client).get_part(part_no)
+    return Neo4jProductRepo(client, fmt=part_no_format()).get_part(part_no)
 
 
 class Env:
@@ -66,8 +67,10 @@ class Env:
     def __init__(self, client: Neo4jClient, ctx: RegistryContext, **overrides: Callable[..., dict[str, Any]]) -> None:
         self.client = client
         self.ops = SqlOpsRepo("sqlite://")
-        self.base = dataclasses.replace(ctx, ontology=Neo4jOntologySource(client), products=Neo4jProductRepo(client),
+        self.base = dataclasses.replace(ctx, ontology=Neo4jOntologySource(client),
+                                        products=Neo4jProductRepo(client, fmt=part_no_format()),
                                         ops=self.ops)
+        self.audit = Neo4jReservationAudit(client)  # reconcile의 예약 검사(제품 저장소와 같은 드라이버)
         self.saver = InMemorySaver()
         self.graph = build_graph(overrides).compile(checkpointer=self.saver)
 
@@ -128,7 +131,7 @@ class Flow:
 @pytest.fixture
 def seeded(clean_neo4j: Neo4jClient) -> Neo4jClient:
     sync(clean_neo4j, BASE)
-    loader.seed_load(clean_neo4j, BASE, SEED_DIR)
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
     return clean_neo4j
 
 
@@ -341,7 +344,8 @@ class CrashAfterCommit:
 
 @pytest.mark.parametrize("bump_between", [False, True])
 def test_crash_after_commit_then_retry(env: Env, tmp_path: Path, bump_between: bool) -> None:
-    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client)))
+    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client,
+                                                                                        fmt=part_no_format())))
     with pytest.raises(RuntimeError):
         flow.resume("approve")
     task = env.ops.get_review_task(flow.review_id)
@@ -354,14 +358,15 @@ def test_crash_after_commit_then_retry(env: Env, tmp_path: Path, bump_between: b
 
 
 def test_reconcile_finds_and_applies_missing_ops_record(env: Env) -> None:
-    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client)))
+    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client,
+                                                                                        fmt=part_no_format())))
     with pytest.raises(RuntimeError):
         flow.resume("approve")
-    report = service.reconcile(env.graph, env.base)
+    report = service.reconcile(env.graph, env.base, audit=env.audit)
     assert [m["part_no"] for m in report.mismatched] == ["P-000001"]
-    applied = service.reconcile(env.graph, env.base, apply=True)
+    applied = service.reconcile(env.graph, env.base, audit=env.audit, apply=True)
     assert applied.applied == [flow.review_id]
-    assert service.reconcile(env.graph, env.base).mismatched == []
+    assert service.reconcile(env.graph, env.base, audit=env.audit).mismatched == []
     task = env.ops.get_review_task(flow.review_id)
     assert task is not None and task["status"] == "registered" and task["part_no"] == "P-000001"
 
@@ -410,7 +415,7 @@ def test_c1_new_ops_db_does_not_touch_existing_parts(env: Env) -> None:
     assert second.status == "registered" and second.part_no() == "P-000002"
     assert part(env.client, "P-000001") == p1
     assert one(env.client, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'P-000001'}) RETURN count(*)") == 1
-    report = service.reconcile(env.graph, env.base)
+    report = service.reconcile(env.graph, env.base, audit=env.audit)
     assert report.mismatched == [] and [u["part_no"] for u in report.unknown] == ["P-000001"]
 
 

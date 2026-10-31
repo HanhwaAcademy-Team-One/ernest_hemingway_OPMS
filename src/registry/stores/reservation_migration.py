@@ -20,7 +20,7 @@ from typing import Any
 from registry.ontology import ddl
 from registry.stores import product_queries as q
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.product_repo import REVIEW_ORIGIN
+from registry.part_no import ORIGIN_REVIEW
 
 # T10 대상: origin이 없는 예약 번호
 RESERVATIONS_WITHOUT_ORIGIN = """
@@ -108,7 +108,7 @@ def plan_cr001(client: Neo4jClient, new_void_nodes: list[tuple[str, str]]) -> tu
     def read(tx: Any) -> tuple[list[str], list[tuple[str, str]]]:
         no_origin = [str(r["part_no"]) for r in tx.run(RESERVATIONS_WITHOUT_ORIGIN)]
         committed = [(str(r["review_id"]), str(r["part_no"]))
-                     for r in tx.run(COMMITTED_ACTIVE_RESERVATIONS, origin=REVIEW_ORIGIN)]
+                     for r in tx.run(COMMITTED_ACTIVE_RESERVATIONS, origin=ORIGIN_REVIEW)]
         return no_origin, committed
 
     no_origin, committed = client.read(read)
@@ -119,9 +119,9 @@ def _apply(tx: Any, legacy: list[dict[str, Any]]) -> tuple[list[str], list[tuple
     """옛 모양 → T10 → T9를 한 트랜잭션에서. 실제로 바꾼 T10·T9 대상을 돌려준다."""
     for row in legacy:
         tx.run(q.MIGRATE_RESERVATION, review_id=row["review_id"]).consume()
-    filled = [str(r["part_no"]) for r in tx.run(FILL_RESERVATION_ORIGIN, origin=REVIEW_ORIGIN)]
+    filled = [str(r["part_no"]) for r in tx.run(FILL_RESERVATION_ORIGIN, origin=ORIGIN_REVIEW)]
     used = [(str(r["review_id"]), str(r["part_no"]))
-            for r in tx.run(MARK_COMMITTED_RESERVATIONS_USED, origin=REVIEW_ORIGIN)]
+            for r in tx.run(MARK_COMMITTED_RESERVATIONS_USED, origin=ORIGIN_REVIEW)]
     return filled, used
 
 

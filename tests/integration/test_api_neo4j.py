@@ -14,6 +14,7 @@ from registry.ontology.compile import compile_ontology
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import Neo4jProductRepo
 from tests.api_util import ApiFactory, api_factory
+from tests.conftest import part_no_format
 
 pytestmark = pytest.mark.neo4j
 
@@ -30,7 +31,7 @@ def make(tmp_path: Path) -> Iterator[ApiFactory]:
 def synced(clean_neo4j: Neo4jClient) -> Neo4jClient:
     compiled = compile_ontology(PROJECT_ROOT / "ontology")  # API의 FileOntologySource와 같은 규칙 버전
     loader.sync(clean_neo4j, compiled, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(clean_neo4j, compiled, PROJECT_ROOT / "data" / "seed")
+    loader.seed_load(clean_neo4j, compiled, PROJECT_ROOT / "data" / "seed", fmt=part_no_format())
     return clean_neo4j
 
 
@@ -39,7 +40,8 @@ def one(client: Neo4jClient, query: str) -> int:
 
 
 def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4jClient) -> None:
-    api = make(GoldLLM.from_file(GOLD / "spec_03_bom_sts.llm.json"), products=Neo4jProductRepo(synced))
+    api = make(GoldLLM.from_file(GOLD / "spec_03_bom_sts.llm.json"), products=Neo4jProductRepo(synced,
+                                                                                               fmt=part_no_format()))
     draft = api.start("spec_03_bom_sts.txt")
     rid = draft["review_id"]
     api.client.patch(f"/api/v1/drafts/{rid}", json={"reviewer": "kim", "review_round": 1,
@@ -60,7 +62,8 @@ def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4
     assert [d["review_id"] for d in part["documents"]] == [rid]
     assert one(synced, "MATCH (p:Part) RETURN count(p)") == 3  # 새 품목 없음
 
-    api6 = make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json"), products=Neo4jProductRepo(synced))
+    api6 = make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json"),
+                products=Neo4jProductRepo(synced, fmt=part_no_format()))
     draft = api6.start("spec_06_bolt_generic.md", supplier="SupplierA")
     rid6 = draft["review_id"]
     api6.post(rid6, "class", reviewer="kim", review_round=1, class_code="HexBolt")

@@ -18,8 +18,9 @@ from registry.ontology import ddl, loader
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
 from registry.stores.product_repo import Neo4jProductRepo
-from registry.stores.reservation_audit import Neo4jReservationAudit, reservation_audit
+from registry.stores.reservation_audit import Neo4jReservationAudit
 from registry.stores.reservation_migration import migrate_reservations
+from tests.conftest import part_no_format
 from tests.ontology_util import BASE
 
 pytestmark = pytest.mark.neo4j
@@ -48,7 +49,8 @@ class Env:
     def __init__(self, client: Neo4jClient, ctx: RegistryContext) -> None:
         self.client = client
         self.ops = SqlOpsRepo("sqlite://")
-        self.products = Neo4jProductRepo(client)
+        self.products = Neo4jProductRepo(client, fmt=part_no_format())
+        self.audit = Neo4jReservationAudit(client)  # 조립(context.build_backend)처럼 제품 저장소와 같은 드라이버를 읽는다
         self.ctx = dataclasses.replace(ctx, products=self.products, ops=self.ops)
         self.graph = build_graph().compile(checkpointer=InMemorySaver())
 
@@ -69,7 +71,7 @@ class Env:
         return part_no
 
     def reconcile(self, *, apply: bool = False) -> service.ReconcileReport:
-        return service.reconcile(self.graph, self.ctx, apply=apply)
+        return service.reconcile(self.graph, self.ctx, audit=self.audit, apply=apply)
 
     def status(self, part_no: str) -> tuple[str, str | None]:
         r = self.client.read(lambda tx: tx.run("MATCH (r:PartReservation {part_no: $p}) RETURN r.status AS s, "
@@ -81,7 +83,7 @@ class Env:
 def env(clean_neo4j: Neo4jClient, ctx: RegistryContext) -> Iterator[Env]:
     clean_neo4j.schema(ddl.ALL)
     loader.sync(clean_neo4j, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(clean_neo4j, BASE, SEED_DIR)
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
     e = Env(clean_neo4j, ctx)
     yield e
     e.ops.close()
@@ -89,7 +91,6 @@ def env(clean_neo4j: Neo4jClient, ctx: RegistryContext) -> Iterator[Env]:
 
 def test_seeded_db_reports_nothing(env: Env) -> None:
     env.reserve(env.task("in_review"))
-    assert isinstance(reservation_audit(env.products), Neo4jReservationAudit)
     report = env.reconcile(apply=True)
     assert report.problems == 0 and report.voided == [] and report.unknown == []
 

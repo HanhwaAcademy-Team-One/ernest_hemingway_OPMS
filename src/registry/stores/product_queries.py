@@ -84,6 +84,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 # 예약은 번호마다 노드 하나(D20). part_no 고유, review_id는 일반 인덱스. 상태 기계는 CR-001 3절 #neo4j:
 # (없음) → active(T1) → used(T3, 신규 등록 커밋) | void(T4 linked, T5 part_no_collision, T6 rejected). 번호는 다시 active가 되지 않는다.
 # origin은 review(검토 건) | seed(시드, review_id null, used뿐) | import(자리만). origin이 없는 예약은 이전 데이터라 review로 본다.
+# 출처 값은 part_no.ORIGINS의 상수를 파라미터로 받는다($origin, $review_origin = part_no.ORIGIN_REVIEW). 쿼리에 리터럴로 두지 않는다.
 # 예약 순서(Neo4jProductRepo.reserve_part_no): LOCK_PART_SEQUENCE(잠금·순번·형식) → 형식 판단(product_repo.lock_part_sequence)
 # → GET_REVIEW_RESERVATION(active·used) → (없으면) FIRST_FREE_PART_NO → SET_PART_SEQUENCE → CREATE_RESERVATION.
 # 같은 review_id의 두 예약이 동시에 active를 확인하면 둘 다 '없음'을 보고 번호를 둘 만들 수 있다. 확인보다 먼저 :Sequence에 쓰기 잠금을
@@ -100,7 +101,7 @@ RETURN s.next AS next, s.prefix AS prefix, s.digits AS digits
 
 # 형식 기록이 없을 때 발급 이력이 있는가: origin이 review이거나 없는 예약(시드 예약은 발급 이력이 아니다)
 HAS_ISSUED_RESERVATIONS = """
-RETURN EXISTS { MATCH (r:PartReservation) WHERE coalesce(r.origin, 'review') = 'review' } AS issued
+RETURN EXISTS { MATCH (r:PartReservation) WHERE coalesce(r.origin, $review_origin) = $review_origin } AS issued
 """
 
 # 형식 기록이 없고 발급 이력도 없을 때만 현재 설정을 기록한다(잠금을 쥔 트랜잭션 안)
@@ -112,7 +113,7 @@ SET s.prefix = $prefix, s.digits = $digits
 # 그 검토 건의 active 또는 used 예약(T2·T7). 둘 다 있으면(불변식 위반) used를 먼저 돌려 번호를 두 번 내지 않는다(D-c)
 GET_REVIEW_RESERVATION = """
 MATCH (r:PartReservation {review_id: $review_id})
-WHERE r.status IN ['active', 'used'] AND coalesce(r.origin, 'review') = 'review'
+WHERE r.status IN ['active', 'used'] AND coalesce(r.origin, $review_origin) = $review_origin
 RETURN r.part_no AS part_no, r.status AS status
 ORDER BY CASE r.status WHEN 'used' THEN 0 ELSE 1 END, part_no
 LIMIT 1
@@ -151,14 +152,14 @@ CREATE (:PartReservation {part_no: $part_no, review_id: $review_id, origin: $ori
 MERGE_SEED_RESERVATION = """
 MERGE (r:PartReservation {part_no: $part_no})
 ON CREATE SET r.origin = $origin, r.status = 'used', r.created_at = datetime(), r.used_at = datetime()
-RETURN coalesce(r.origin, 'review') AS origin, r.status AS status, r.review_id AS review_id
+RETURN coalesce(r.origin, $review_origin) AS origin, r.status AS status, r.review_id AS review_id
 """
 
 # T4·T5·T6(·T8): 그 검토 건의 active 예약을 폐기한다. 노드는 지우지 않고 status·voided_at·void_reason(VOID_REASONS)을 남긴다.
 # active에만 매치하므로 used·void·시드 예약은 바뀌지 않는다(다시 실행하면 0건)
 VOID_ACTIVE_RESERVATION = """
 MATCH (r:PartReservation {review_id: $review_id, status: 'active'})
-WHERE coalesce(r.origin, 'review') = 'review'
+WHERE coalesce(r.origin, $review_origin) = $review_origin
 SET r.status = 'void', r.voided_at = datetime(), r.void_reason = $reason
 RETURN r.part_no AS part_no
 ORDER BY part_no
@@ -167,7 +168,7 @@ ORDER BY part_no
 # T3: 신규 등록 커밋과 같은 트랜잭션에서 그 검토 건의 active 예약을 used로. 0건이면 예약이 active가 아니다(D-b, 호출하는 쪽이 롤백)
 MARK_RESERVATION_USED = """
 MATCH (r:PartReservation {part_no: $part_no, review_id: $review_id, status: 'active'})
-WHERE coalesce(r.origin, 'review') = 'review'
+WHERE coalesce(r.origin, $review_origin) = $review_origin
 SET r.status = 'used', r.used_at = datetime()
 RETURN r.part_no AS part_no
 """

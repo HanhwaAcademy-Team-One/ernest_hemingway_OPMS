@@ -3,6 +3,9 @@
 REGISTRY_BACKEND=gold면 데모 백엔드(PRD 9.2절): InMemoryProductRepo(시드) + GoldLibrary(업로드 파일과 SHA-256이 같은
 data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
 앱과 라우트는 이 선택을 모른다.
+
+reconcile의 예약 검사(ReservationAudit)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
+RegistryContext에는 넣지 않는다.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from registry.parsing.base import DocParser, build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
+from registry.stores.reservation_audit import InMemoryReservationAudit, Neo4jReservationAudit, ReservationAudit
 
 if TYPE_CHECKING:
     from registry.service import Graph
@@ -56,8 +60,13 @@ def build_context(settings: Settings) -> RegistryContext:
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
         # 데모 백엔드의 임시 폴더는 build_backend의 close가 지운다. 여기로 만든 것은 프로세스가 끝날 때까지 남는다
         return _demo_backend(settings).ctx
+    return _main_context(settings)[0]
+
+
+def _main_context(settings: Settings) -> tuple[RegistryContext, ReservationAudit]:
+    """운영 구현체와, 제품 저장소(Neo4jProductRepo)와 같은 드라이버를 읽는 예약 검사."""
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
-    return RegistryContext(
+    ctx = RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
         products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format()),
         ops=SqlOpsRepo(settings.DATABASE_URL),
@@ -69,6 +78,7 @@ def build_context(settings: Settings) -> RegistryContext:
         register_mode=settings.REGISTER_MODE,
         neo4j=neo4j,
     )
+    return ctx, Neo4jReservationAudit(neo4j)
 
 
 @contextmanager
@@ -85,9 +95,11 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
 
 @dataclass(frozen=True)
 class Backend:
-    """웹 API가 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다."""
+    """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
+    audit는 ctx.products와 같은 곳을 읽는 예약 검사(reconcile 전용)다."""
 
     ctx: RegistryContext
+    audit: ReservationAudit
     upload_dir: Path
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
@@ -100,9 +112,9 @@ def build_backend(settings: Settings) -> Backend:
         raise ValueError(f"REGISTRY_BACKEND는 {BACKENDS} 중 하나다: {settings.REGISTRY_BACKEND!r}")
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
         return _demo_backend(settings)
-    ctx = build_context(settings)
-    return Backend(ctx=ctx, upload_dir=PROJECT_ROOT / "data" / "uploads", open_graph=lambda: open_graph(settings),
-                   close=lambda: close_context(ctx))
+    ctx, audit = _main_context(settings)
+    return Backend(ctx=ctx, audit=audit, upload_dir=PROJECT_ROOT / "data" / "uploads",
+                   open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx))
 
 
 def _demo_backend(settings: Settings) -> Backend:
@@ -122,10 +134,11 @@ def _demo_backend(settings: Settings) -> Backend:
         doc = ops.get_source_doc(task["doc_id"]) if task else None
         return doc["sha256"] if doc else None
 
+    products = InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology,
+                                             fmt=settings.part_no.to_format())
     ctx = RegistryContext(
         ontology=ontology,
-        products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology,
-                                               fmt=settings.part_no.to_format()),
+        products=products,
         ops=ops,
         parsers=build_parsers(settings.upload),
         llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review),
@@ -140,7 +153,8 @@ def _demo_backend(settings: Settings) -> Backend:
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
-    return Backend(ctx=ctx, upload_dir=work / "uploads", open_graph=lambda: nullcontext(graph), close=close)
+    return Backend(ctx=ctx, audit=InMemoryReservationAudit(products), upload_dir=work / "uploads",
+                   open_graph=lambda: nullcontext(graph), close=close)
 
 
 def close_context(ctx: RegistryContext) -> None:

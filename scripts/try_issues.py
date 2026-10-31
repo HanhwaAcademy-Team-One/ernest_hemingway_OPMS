@@ -42,7 +42,8 @@ def run_once(stem: str, skip: set[str]) -> tuple[list[str], list[str]]:
     settings = get_settings()
     ontology = FileOntologySource(PROJECT_ROOT / "ontology")
     ctx = RegistryContext(settings=settings, ontology=ontology,
-                          products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR),
+                          products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR,
+                                                                fmt=settings.part_no.to_format()),
                           ops=SqlOpsRepo("sqlite://"),
                           llm=get_chat_model(settings), llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
                           parsers=build_parsers(settings.upload), review_mode="interrupt")

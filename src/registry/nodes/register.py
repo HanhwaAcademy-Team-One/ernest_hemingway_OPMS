@@ -85,6 +85,7 @@ def register(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[st
     if result.outcome == "dry_run":
         return {"register_outcome": "dry_run", "issues_by_stage": {STAGE: []}}
     if result.code == "part_no_collision":
-        products.void_active_reservation(state["review_id"], result.code)  # 다음 승인 때 새 번호를 받게 한다
+        # 다음 승인 때 새 번호를 받게 한다. 이슈 코드가 곧 폐기 사유다(part_no.VOID_PART_NO_COLLISION과 같은 문자열, 테스트가 고정)
+        products.void_active_reservation(state["review_id"], result.code)
     issue = returned_issue(state, ontology.current_version(), result)
     return {"register_outcome": result.outcome, "issues_by_stage": {STAGE: [issue]}}

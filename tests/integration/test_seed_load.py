@@ -15,6 +15,7 @@ from registry.part_no import PartNoFormat, PartNoFormatMismatch
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.seed import SeedError
+from tests.conftest import part_no_format
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, set_version
 
 pytestmark = pytest.mark.neo4j
@@ -43,9 +44,9 @@ def synced(clean_neo4j: Neo4jClient) -> Neo4jClient:
 
 
 def test_seed_load_writes_parts_and_is_idempotent(synced: Neo4jClient) -> None:
-    loader.seed_load(synced, BASE, SEED_DIR)
+    loader.seed_load(synced, BASE, SEED_DIR, fmt=part_no_format())
     first = _counts(synced)
-    loader.seed_load(synced, BASE, SEED_DIR)
+    loader.seed_load(synced, BASE, SEED_DIR, fmt=part_no_format())
     assert _counts(synced) == first
 
     part = _one(synced, "MATCH (p:Part {part_no: 'B-10234'})-[:INSTANCE_OF]->(c:Class) "
@@ -62,10 +63,10 @@ def test_seed_load_writes_parts_and_is_idempotent(synced: Neo4jClient) -> None:
 
 
 def test_changed_concept_value_relinks_has_value(synced: Neo4jClient, tmp_path: Path) -> None:
-    loader.seed_load(synced, BASE, SEED_DIR)
+    loader.seed_load(synced, BASE, SEED_DIR, fmt=part_no_format())
     seed = Path(shutil.copytree(SEED_DIR, tmp_path / "seed"))
     edit_yaml(seed / "parts.yaml", lambda d: d["parts"][0]["props"].__setitem__("material", "SUS316"))
-    loader.seed_load(synced, BASE, seed)
+    loader.seed_load(synced, BASE, seed, fmt=part_no_format())
     rows = synced.read(lambda tx: [r["code"] for r in tx.run(
         "MATCH (:Part {part_no: 'B-10234'})-[:HAS_VALUE {prop: 'material'}]->(x:Concept) RETURN x.code AS code")])
     assert rows == ["SUS316"]
@@ -76,7 +77,7 @@ def test_invalid_seed_writes_nothing(synced: Neo4jClient, tmp_path: Path) -> Non
     edit_yaml(seed / "parts.yaml", lambda d: d["parts"][2]["props"].pop("flangeDiameter"))
     before = _counts(synced)
     with pytest.raises(SeedError, match="missing_required"):
-        loader.seed_load(synced, BASE, seed)
+        loader.seed_load(synced, BASE, seed, fmt=part_no_format())
     assert _counts(synced) == before
 
 

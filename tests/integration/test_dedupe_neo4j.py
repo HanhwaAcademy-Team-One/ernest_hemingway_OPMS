@@ -20,6 +20,7 @@ from registry.stores import product_queries as q
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import Neo4jProductRepo
+from tests.conftest import part_no_format
 from tests.fakes import FakeLLM
 from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
@@ -36,7 +37,7 @@ WITH_DEDUPE = ["spec_01_hexbolt_clean", "spec_02_hexbolt_variant", "spec_03_bom_
 @pytest.fixture
 def seeded(clean_neo4j: Neo4jClient) -> Neo4jClient:
     loader.sync(clean_neo4j, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(clean_neo4j, BASE, SEED_DIR)
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
     return clean_neo4j
 
 
@@ -54,7 +55,8 @@ def first_review(ctx: RegistryContext, stem: str) -> dict[str, Any]:
 @pytest.mark.parametrize("stem", WITH_DEDUPE)
 def test_gold_first_rank_with_neo4j_and_same_as_memory(seeded: Neo4jClient, ctx: RegistryContext, stem: str) -> None:
     gold = json.loads((GOLD_DIR / f"{stem}.json").read_text(encoding="utf-8"))
-    neo = first_review(dataclasses.replace(ctx, products=Neo4jProductRepo(seeded)), stem)["duplicates"]
+    neo = first_review(dataclasses.replace(ctx, products=Neo4jProductRepo(seeded,
+                                                                          fmt=part_no_format())), stem)["duplicates"]
     memory = first_review(ctx, stem)["duplicates"]
     top = (neo[0]["part_no"], neo[0]["verdict"]) if neo else (None, None)
     assert top == (gold["duplicate_of"], gold["duplicate_verdict"])
@@ -67,17 +69,17 @@ def test_gold_first_rank_with_neo4j_and_same_as_memory(seeded: Neo4jClient, ctx:
                                                            (["HexFlangeBolt"], "Bolt|threadSize=M12")])
 def test_find_candidates_matches_memory_repo(seeded: Neo4jClient, class_codes: list[str],
                                              blocking_key: str | None) -> None:
-    memory = InMemoryProductRepo.from_seed(BASE, SEED_DIR)
-    assert Neo4jProductRepo(seeded).find_candidates(class_codes, blocking_key) == \
+    memory = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_candidates(class_codes, blocking_key) == \
         memory.find_candidates(class_codes, blocking_key)
-    assert Neo4jProductRepo(seeded).get_part("F-2001") == memory.get_part("F-2001")
-    assert Neo4jProductRepo(seeded).find_by_supplier_part("SupplierB", "hb 0830") == "B-10234"
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).get_part("F-2001") == memory.get_part("F-2001")
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_by_supplier_part("SupplierB", "hb 0830") == "B-10234"
 
 
 def test_pinned_version_ignores_a_newer_class_hierarchy(seeded: Neo4jClient, ctx: RegistryContext,
                                                         tmp_path: Path) -> None:
     """버전 B에서 Bolt 아래에 클래스를 더하고 그 클래스의 품목을 넣어도, A에 고정된 State의 후보는 그대로다."""
-    repo = Neo4jProductRepo(seeded)
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     neo_ctx = dataclasses.replace(ctx, products=repo)
     state = {"ontology_version": BASE.version, "class_code": "HexBolt", "supplier": None, "supplier_part_no": None,
              "doc_supplier_part_no": None, "issues_by_stage": {},

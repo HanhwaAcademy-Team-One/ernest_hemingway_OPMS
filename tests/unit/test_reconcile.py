@@ -17,12 +17,10 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
-from registry.part_no import VOID_REASONS, PartNoFormat
+from registry.part_no import VOID_REASONS, VOID_REJECTED, PartNoFormat
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
-from registry.stores.reservation_audit import (
-    REJECTED, InMemoryReservationAudit, ReservationRow, audit_reservations, reservation_audit,
-)
+from registry.stores.reservation_audit import InMemoryReservationAudit, ReservationRow, audit_reservations
 
 NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
@@ -65,6 +63,8 @@ class Env:
         return r.status, r.void_reason
 
     def reconcile(self, *, apply: bool = False, now: datetime = NOW, **kwargs: Any) -> service.ReconcileReport:
+        """예약 검사는 조립한 쪽처럼 같은 저장소를 읽는 InMemoryReservationAudit을 넘긴다(테스트가 audit를 바꿀 수 있다)."""
+        kwargs.setdefault("audit", InMemoryReservationAudit(self.repo))
         return service.reconcile(self.graph, self.ctx, apply=apply, now=now, **kwargs)
 
 
@@ -134,7 +134,7 @@ def test_apply_reports_nothing_voided_when_active_disappeared_meanwhile(env: Env
     class VoidFirst(InMemoryReservationAudit):
         def review_reservations(self) -> list[ReservationRow]:
             rows = super().review_reservations()
-            env.repo.void_active_reservation(review_id, REJECTED)
+            env.repo.void_active_reservation(review_id, VOID_REJECTED)
             return rows
 
     report = env.reconcile(apply=True, audit=VoidFirst(env.repo))
@@ -160,7 +160,8 @@ def test_check2_period_is_read_from_settings(env: Env, settings: Settings) -> No
     review_id = env.task("needs_review")
     env.reserve(review_id)
     created = env.repo.reservations[review_id][0].created_at
-    report = service.reconcile(env.graph, ctx, now=created + timedelta(days=2))
+    report = service.reconcile(env.graph, ctx, audit=InMemoryReservationAudit(env.repo),
+                               now=created + timedelta(days=2))
     assert [r["review_id"] for r in report.reservations.stale_active] == [review_id]
 
 
@@ -226,7 +227,7 @@ def test_check4_reports_missing_or_old_copy(env: Env) -> None:
 def test_check5_reports_rejected_void_without_ops_record(env: Env) -> None:
     review_id = env.task("in_review")
     part_no = env.reserve(review_id)
-    env.repo.void_active_reservation(review_id, REJECTED)  # T6 뒤 record_resume 전에 멈춤(R3)
+    env.repo.void_active_reservation(review_id, VOID_REJECTED)  # T6 뒤 record_resume 전에 멈춤(R3)
     report = env.reconcile(apply=True)
     assert [(r["review_id"], r["part_no"], r["status"]) for r in report.reservations.rejected_not_recorded] == [
         (review_id, part_no, "in_review")]
@@ -251,15 +252,15 @@ def test_reservations_of_unknown_reviews_are_not_judged(env: Env) -> None:
     env.repo.reserve_part_no(new_ulid())
     voided = new_ulid()
     env.repo.reserve_part_no(voided)
-    env.repo.void_active_reservation(voided, REJECTED)
+    env.repo.void_active_reservation(voided, VOID_REJECTED)
     report = env.reconcile(apply=True, now=NOW + timedelta(days=365))
     assert report.problems == 0 and report.voided == []
 
 
-def test_reservation_audit_follows_the_product_repo(env: Env) -> None:
-    assert isinstance(reservation_audit(env.repo), InMemoryReservationAudit)
+def test_reconcile_requires_audit(env: Env) -> None:
+    """예약 검사는 저장소를 조립한 쪽이 넘긴다(context.Backend.audit). reconcile이 저장소 타입을 보고 몰래 고르지 않는다."""
     with pytest.raises(TypeError):
-        reservation_audit(object())  # type: ignore[arg-type]
+        service.reconcile(env.graph, env.ctx)  # type: ignore[call-arg]
 
 
 class FakeAudit:
