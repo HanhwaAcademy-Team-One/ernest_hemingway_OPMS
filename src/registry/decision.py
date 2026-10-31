@@ -18,6 +18,7 @@ from registry.state import Issue, PropValue, ReviewDecision
 
 State = Mapping[str, Any]
 AUTO_REVIEWER = "auto"
+REJECTED_VOID_REASON = "rejected"  # 반려로 끝난 검토 건의 예약 폐기 사유(part_no.VOID_REASONS, CR-001 T6)
 _LEVEL_RANK = {"ok": 0, "warning": 1, "error": 2}
 _EMPTY_SIGNALS = {"direct_term": False, "distinguishing_ok": False, "competing": [], "sibling_evidence": []}
 
@@ -228,6 +229,15 @@ def apply_decision(state: State, decision: Mapping[str, Any], current_version: s
         delta["status"] = "rejected"
     # ⑥ approve가 아니거나 버전이 같으면 repinned=False(위 기본값)
     return delta
+
+
+def reservation_void_reason(delta: Mapping[str, Any]) -> str | None:
+    """apply_decision의 결과로 이 검토 건의 active 예약을 폐기할 사유(CR-001 T6). 폐기하지 않으면 None.
+
+    반려로 끝날 때(status=rejected)만 폐기한다. 계약에 맞지 않아 반영하지 않은 반려(invalid_decision)는 status가 없어
+    폐기하지 않는다. needs_review(auto 보류)는 종료가 아니라서 폐기하지 않고, 다음 승인 때 같은 번호를 다시 쓴다(4절).
+    """
+    return REJECTED_VOID_REASON if delta.get("status") == "rejected" else None
 
 
 # ---------------------------------------------------------------- auto 모드와 협력사 품번

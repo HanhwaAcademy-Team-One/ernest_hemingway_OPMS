@@ -3,6 +3,10 @@
 interrupt 앞에는 부수 효과가 없다. payload를 운영 DB(review_payload)에 남기는 일은 그래프를 돌린 쪽(service.py)이 한다.
 재개 후 쓰기(review_action, edit의 human 이벤트, 반려 상태)는 action_id = "{review_id}-r{현재 라운드}"와 event_key로 멱등하다.
 쓰기 도중 죽어 다시 실행돼도 LangGraph가 체크포인트의 재개 값을 다시 주므로 interrupt하지 않고 같은 쓰기를 한다.
+
+반려로 끝나면 그 검토 건의 active 예약을 record_resume보다 먼저 폐기한다(CR-001 T6·R3). 폐기가 실패하면 운영 DB는 아직
+대기 상태라 registry retry로 깔끔하게 이어진다. 폐기는 active에만 매치하므로 다시 실행하면 None이고 아무것도 하지 않는다.
+폐기할지는 decision.reservation_void_reason(apply_decision의 결과)이 정한다.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from registry.context import RegistryContext, require, resolve_context
-from registry.decision import apply_decision, auto_decide, build_payload, current_round
+from registry.decision import apply_decision, auto_decide, build_payload, current_round, reservation_void_reason
 from registry.history import human_events
 from registry.state import PipelineState
 from registry.stores.ops_repo import OpsRepo
@@ -54,5 +58,8 @@ def review(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
     else:
         decision = interrupt(payload.model_dump(mode="json"))
     delta = apply_decision(state, decision, ontology.current_version(), ontology.load)
+    void_reason = reservation_void_reason(delta)
+    if void_reason is not None:  # Neo4j 폐기를 운영 DB 기록보다 먼저(R3)
+        require(ctx.products, "products").void_active_reservation(state["review_id"], void_reason)
     record_resume(ops, state, decision, delta, rnd)
     return {**delta, "review_round": rnd}
