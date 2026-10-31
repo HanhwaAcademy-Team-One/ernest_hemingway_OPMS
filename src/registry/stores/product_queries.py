@@ -3,18 +3,20 @@
 UPSERT_PART 묶음은 seed load(Step 2b)와 register(Step 8)가 함께 쓴다. 값은 호출하는 쪽이 CompiledOntology.project()로 거른다.
 """
 
-# :Part MERGE. 새로 만들 때만 created_by_review를 쓴다(register는 반환값으로 다른 검토 건의 품목인지 확인한다)
+# :Part MERGE. 출처(record_origin, origin.ORIGINS)와 created_by_review는 새로 만들 때만 쓴다(CR-002 D1·D3).
+# 둘 다 돌려준다: register는 created_by_review를 Python으로 비교해 다른 검토 건의 품목인지 확인하고(D5),
+# seed load는 record_origin이 seed가 아니면 실패한다(D7). Cypher에서 출처·소유 속성을 <>로 비교하지 않는다(D4)
 UPSERT_PART = """
 MATCH (c:Class {code: $class_code})
 MERGE (p:Part {part_no: $part_no})
-ON CREATE SET p.created_at = datetime(), p.created_by_review = $review_id
+ON CREATE SET p.created_at = datetime(), p.created_by_review = $review_id, p.record_origin = $origin
 SET p += $values, p.blocking_key = $blocking_key, p.updated_at = datetime()
 WITH p, c
 OPTIONAL MATCH (p)-[old:INSTANCE_OF]->(other:Class) WHERE other <> c
 DELETE old
 WITH DISTINCT p, c
 MERGE (p)-[:INSTANCE_OF]->(c)
-RETURN p.created_by_review AS created_by_review
+RETURN p.created_by_review AS created_by_review, p.record_origin AS record_origin
 """
 
 # 개념형 값의 HAS_VALUE를 노드 속성과 같게 다시 잇는다. linked가 개념 수보다 적으면 없는 개념이다
@@ -29,7 +31,8 @@ MERGE (p)-[:HAS_VALUE {prop: cv.prop}]->(x)
 RETURN count(*) AS linked
 """
 
-# 협력사 품번(비교 키) MERGE. 이미 다른 :Part를 가리키면 잇지 않고 taken으로 돌려준다(덮어쓰지 않는다)
+# 협력사 품번(비교 키) MERGE. 이미 다른 :Part를 가리키면 잇지 않고 taken으로 돌려준다(덮어쓰지 않는다).
+# REFERS_TO의 source·review_id는 처음 연결할 때만 쓴다(CR-002 D9, 불변식 P4). 같은 연결을 다시 해도 처음 출처가 남는다
 LINK_SUPPLIER_PART = """
 MATCH (p:Part {part_no: $part_no})
 MERGE (s:Supplier {code: $supplier})
@@ -41,7 +44,7 @@ OPTIONAL MATCH (sp)-[:REFERS_TO]->(other:Part) WHERE other <> p
 WITH p, sp, collect(other.part_no) AS taken
 FOREACH (_ IN CASE WHEN size(taken) = 0 THEN [1] ELSE [] END |
   MERGE (sp)-[r:REFERS_TO]->(p)
-  SET r.source = $source, r.review_id = $review_id)
+  ON CREATE SET r.source = $source, r.review_id = $review_id)
 RETURN taken
 """
 
@@ -224,7 +227,7 @@ SKIP $skip LIMIT $limit
 
 COUNT_PARTS = _PART_FILTER + "RETURN count(p) AS total"
 
-# 부품 상세(A-09): 값, 협력사 품번(연결 출처 포함), 연결 문서 doc_id
+# 부품 상세(A-09): 값, 출처(record_origin, 이전 전 데이터면 null 그대로), 협력사 품번(연결 출처 포함), 연결 문서 doc_id
 GET_PART_DETAIL = """
 MATCH (p:Part {part_no: $part_no})-[:INSTANCE_OF]->(pc:Class)
 OPTIONAL MATCH (sp:SupplierPart)-[r:REFERS_TO]->(p)
@@ -233,16 +236,18 @@ WITH p, pc, collect(CASE WHEN sp IS NULL THEN null ELSE {supplier: s.code, suppl
                     supplier_part_no: sp.supplier_part_no, source: r.source} END) AS supplier_parts
 OPTIONAL MATCH (d:SourceDoc)-[:DESCRIBES]->(p)
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values, toString(p.created_at) AS created_at,
-       p.created_by_review AS created_by_review, supplier_parts, collect(d.doc_id) AS doc_ids
+       p.created_by_review AS created_by_review, p.record_origin AS record_origin, supplier_parts,
+       collect(d.doc_id) AS doc_ids
 """
 
 LIST_SUPPLIERS = "MATCH (s:Supplier) RETURN s.code AS code, coalesce(s.name, s.code) AS name ORDER BY code"
 
 COUNT_BY_CLASS = "MATCH (p:Part)-[:INSTANCE_OF]->(c:Class) RETURN c.code AS class_code, count(p) AS n"
 
-# reconcile: 검토 건이 만든 품목(시드 제외)
+# reconcile: 검토 건이 만든 품목. 출처로 고른다($review_origin = origin.ORIGIN_REVIEW, CR-002 D6).
+# record_origin이 없는 :Part(이전 전)는 추정하지 않고 빠진다(= 비교라 null은 매치되지 않는다)
 PARTS_CREATED_BY_REVIEW = """
-MATCH (p:Part) WHERE p.created_by_review IS NOT NULL AND p.created_by_review <> 'seed'
+MATCH (p:Part) WHERE p.record_origin = $review_origin
 RETURN p.part_no AS part_no, p.created_by_review AS review_id
 ORDER BY part_no
 """

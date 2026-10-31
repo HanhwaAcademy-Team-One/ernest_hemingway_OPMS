@@ -99,7 +99,8 @@ class ProductRepo(Protocol):
         연결이면 남은 active 예약을 void(linked)로(T4) 바꾼다. dry_run은 그 뒤에 통째로 롤백한다."""
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
-        """[{part_no, review_id}]. 검토 건이 신규 등록한 품목(reconcile)."""
+        """[{part_no, review_id}] 품번순. record_origin=review인 품목(검토 건이 신규 등록, reconcile, CR-002 D6).
+        review_id는 그 품목의 created_by_review다. 출처가 없는 품목(이전 전)은 추정하지 않고 빠진다."""
 
     # ---- 웹 조회(Step 10). 모두 읽기 전용
     def list_parts(self, class_codes: list[str] | None, q: str | None, page: int,
@@ -108,8 +109,9 @@ class ProductRepo(Protocol):
         q는 품번이나 속성값에 부분 일치(대소문자 무시). 최근 등록부터."""
 
     def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
-        """{part_no, class_code, values, created_at, created_by_review,
-        supplier_parts: [{supplier, supplier_name, supplier_part_no, source}], doc_ids}."""
+        """{part_no, class_code, values, created_at, created_by_review, record_origin,
+        supplier_parts: [{supplier, supplier_name, supplier_part_no, source}], doc_ids}. 품목이 없으면 None.
+        record_origin은 origin.ORIGINS 중 하나이고, 출처 기록이 없는 품목(이전 전)이면 추정하지 않고 None 그대로다(CR-002 D10)."""
 
     def list_suppliers(self) -> list[dict[str, str]]:
         """[{code, name}] 코드순."""
@@ -253,7 +255,8 @@ class Neo4jProductRepo:
         return self.client.write(lambda tx: void_active_in(tx, review_id, reason))
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
-        return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW)])
+        return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW,
+                                                                      review_origin=ORIGIN_REVIEW)])
 
     def list_parts(self, class_codes: list[str] | None, q_text: str | None, page: int,
                    size: int) -> tuple[list[dict[str, Any]], int]:
@@ -271,6 +274,7 @@ class Neo4jProductRepo:
             if r is None:
                 return None
             return {**_view(r), "created_at": r["created_at"], "created_by_review": r["created_by_review"],
+                    "record_origin": r["record_origin"],
                     "supplier_parts": sorted(r["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
                     "doc_ids": list(r["doc_ids"])}
         return self.client.read(read)
@@ -328,12 +332,16 @@ class Neo4jProductRepo:
                     if d["verdict"] == "confirmed"]
         if appeared:  # 3-2 검토 중 같은 부품이 먼저 등록됐다
             raise Rollback(RegisterResult("stale", "duplicate_appeared", {"duplicates": appeared}))
+        check_origin(ORIGIN_REVIEW)
         created = tx.run(q.UPSERT_PART, class_code=r.class_code, part_no=r.part_no, review_id=r.review_id,
-                         values=r.values, blocking_key=r.blocking_key).single()
+                         origin=ORIGIN_REVIEW, values=r.values, blocking_key=r.blocking_key).single()
         if created is None:
             raise rolled_back("revalidation_failed", props=[], reason="class_missing", class_code=r.class_code)
-        if created["created_by_review"] != r.review_id:  # 3-3 다른 검토 건이 만든 품목
-            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=created["created_by_review"])
+        # 3-3 다른 검토 건이 만든 품목. Python !=로 비교해 소유자가 없는 품목(시드·들여옴, None)도 막는다(CR-002 D4·D5).
+        # SET p += $values는 이 확인보다 앞이지만 같은 트랜잭션이 롤백되므로 남지 않는다. record_origin은 진단용
+        if created["created_by_review"] != r.review_id:
+            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=created["created_by_review"],
+                              record_origin=created["record_origin"])
         linked = tx.run(q.RELINK_CONCEPT_VALUES, part_no=r.part_no, concept_props=r.concept_props,
                         concepts=r.concepts).single()
         if (linked["linked"] if linked else 0) < len(r.concepts):

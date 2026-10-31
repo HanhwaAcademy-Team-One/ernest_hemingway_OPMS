@@ -17,6 +17,7 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
+from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED
 from registry.part_no import VOID_REASONS, VOID_REJECTED
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
@@ -182,7 +183,7 @@ def test_check3_reports_current_format_part_without_used_reservation(env: Env) -
     longer = fmt.prefix + "0" + fmt.format(51).removeprefix(fmt.prefix)  # 자릿수 하나 더
     other_prefix = "Q-" + fmt.format(52).removeprefix(fmt.prefix)
     for part_no in (current, longer, other_prefix):  # 현재 형식은 첫째뿐
-        env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None)
+        env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, record_origin=ORIGIN_SEED)
     report = env.reconcile(apply=True)
     assert report.reservations.parts_without_used == [current]  # 시드(used 예약이 있음)와 다른 형식은 보고하지 않는다
     assert current in env.repo.parts  # 보고만
@@ -191,7 +192,7 @@ def test_check3_reports_current_format_part_without_used_reservation(env: Env) -
 def test_check3_passes_once_the_number_is_used(env: Env) -> None:
     review_id = env.task("in_review")
     part_no = env.reserve(review_id)
-    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, review_id)
+    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, review_id, record_origin=ORIGIN_REVIEW)
     assert env.reconcile().reservations.parts_without_used == [part_no]
     env.repo.reservations[review_id][0].status = "used"
     assert env.reconcile().reservations.parts_without_used == []
@@ -201,7 +202,7 @@ def test_seed_reservation_is_not_joined_with_ops_db(env: Env) -> None:
     """origin=seed(review_id 없음)인 used 예약은 운영 DB와 조인하지 않고, 그 품목은 검사 3을 통과한다."""
     part_no = part_no_format().format(99)
     env.repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin="seed")
-    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None)
+    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, record_origin=ORIGIN_SEED)
     assert [r.part_no for r in InMemoryReservationAudit(env.repo).review_reservations()] == []
     assert env.reconcile().problems == 0
 

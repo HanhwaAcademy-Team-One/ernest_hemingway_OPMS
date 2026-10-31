@@ -29,6 +29,7 @@ from registry.graph import build_graph
 from registry.nodes.register import register
 from registry.nodes.reserve_part_no import reserve_part_no
 from registry.nodes.review import review
+from registry.origin import ORIGIN_REVIEW
 from registry.part_no import (
     VOID_PART_NO_COLLISION, VOID_REASONS, VOID_REJECTED, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded,
 )
@@ -251,7 +252,8 @@ def test_collision_rollback_voids_and_next_approval_takes_new_number(ctx: Regist
         """첫 등록 직전에 다른 검토 건의 품목이 같은 번호로 생긴다(순번 손상·다른 DB의 안전망 경로)."""
         calls["n"] += 1
         if calls["n"] == 1:
-            repo.master.parts[state["part_no"]] = _Part(state["part_no"], "HexBolt", {}, None, "R-other")
+            repo.master.parts[state["part_no"]] = _Part(state["part_no"], "HexBolt", {}, None, "R-other",
+                                                        record_origin=ORIGIN_REVIEW)
         return register(state, runtime)
 
     flow = Flow(ctx, register=foreign_part_once).resume("approve")
@@ -331,7 +333,8 @@ def test_link_does_not_pad_zeros(ctx: RegistryContext) -> None:
     assert isinstance(ctx.products, InMemoryProductRepo)
     fmt = part_no_format()
     # 형식에 맞는 품번 하나를 둔다(0을 채우면 이 품번이 된다)
-    ctx.products.master.parts[fmt.format(1)] = _Part(fmt.format(1), "HexBolt", {}, None, "R-earlier")
+    ctx.products.master.parts[fmt.format(1)] = _Part(fmt.format(1), "HexBolt", {}, None, "R-earlier",
+                                                          record_origin=ORIGIN_REVIEW)
     out = _reserve(ctx, f"{fmt.prefix}1")
     [issue] = out["issues_by_stage"]["reserve"]
     assert issue["code"] == "link_not_found"
