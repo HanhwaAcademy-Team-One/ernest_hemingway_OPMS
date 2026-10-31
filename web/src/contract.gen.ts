@@ -101,7 +101,7 @@ export interface SetClassIn {
  * via the `definition` "ReviewPayload".
  */
 export interface ReviewPayload {
-  contract_version: "1";
+  contract_version: "2";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -247,7 +247,7 @@ export interface KeyValuePair {
  * via the `definition` "DraftView".
  */
 export interface DraftView {
-  contract_version: "1";
+  contract_version: "2";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -481,5 +481,5 @@ export interface ErrorBody {
  */
 export interface Health {
   status: "ok";
-  contract_version: "1";
+  contract_version: "2";
 }

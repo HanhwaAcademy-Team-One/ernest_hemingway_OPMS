@@ -15,7 +15,7 @@ from typing import Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-CONTRACT_VERSION = "1"
+CONTRACT_VERSION = "2"
 
 Level = Literal["error", "warning"]
 Method = Literal["llm", "code", "human"]
@@ -145,7 +145,7 @@ class DuplicateView(ContractModel):
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
-    contract_version: Literal["1"] = CONTRACT_VERSION
+    contract_version: Literal["2"] = CONTRACT_VERSION
     review_kind: ReviewKind = "register"
     review_id: str
     review_no: str
@@ -389,7 +389,7 @@ class ApiError(ContractModel):
 
 class Health(ContractModel):
     status: Literal["ok"] = "ok"
-    contract_version: Literal["1"] = CONTRACT_VERSION
+    contract_version: Literal["2"] = CONTRACT_VERSION
 
 
 # 요청(validation 스키마)과 응답(serialization 스키마). export와 테스트가 이 목록을 쓴다
