@@ -17,10 +17,11 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
-from registry.part_no import VOID_REASONS, VOID_REJECTED, PartNoFormat
+from registry.part_no import VOID_REASONS, VOID_REJECTED
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
 from registry.stores.reservation_audit import InMemoryReservationAudit, ReservationRow, audit_reservations
+from tests.conftest import part_no_format
 
 NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
@@ -97,7 +98,7 @@ def test_stale_days_come_from_settings(settings: Settings) -> None:
 
 @pytest.mark.parametrize(("status", "registered_as", "reason"), [
     ("rejected", None, "rejected"),
-    ("registered", "B-10234", "linked"),  # 다른 품번(시드)에 연결돼 등록됐다
+    ("registered", "P-00000000001", "linked"),  # 다른 품번(시드)에 연결돼 등록됐다
 ])
 def test_check1_ended_review_active_is_voided_by_apply(env: Env, status: TaskStatus, registered_as: str | None,
                                                        reason: str) -> None:
@@ -176,11 +177,15 @@ def test_check2_skips_ended_reviews(env: Env) -> None:
 
 
 def test_check3_reports_current_format_part_without_used_reservation(env: Env) -> None:
-    for part_no in ("P-000050", "P-0000051", "Q-000052"):  # 현재 형식은 첫째뿐
+    fmt = part_no_format()
+    current = fmt.format(50)
+    longer = fmt.prefix + "0" + fmt.format(51).removeprefix(fmt.prefix)  # 자릿수 하나 더
+    other_prefix = "Q-" + fmt.format(52).removeprefix(fmt.prefix)
+    for part_no in (current, longer, other_prefix):  # 현재 형식은 첫째뿐
         env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None)
     report = env.reconcile(apply=True)
-    assert report.reservations.parts_without_used == ["P-000050"]  # 시드(B-, F-)와 다른 형식은 보고하지 않는다
-    assert "P-000050" in env.repo.parts  # 보고만
+    assert report.reservations.parts_without_used == [current]  # 시드(used 예약이 있음)와 다른 형식은 보고하지 않는다
+    assert current in env.repo.parts  # 보고만
 
 
 def test_check3_passes_once_the_number_is_used(env: Env) -> None:
@@ -194,8 +199,9 @@ def test_check3_passes_once_the_number_is_used(env: Env) -> None:
 
 def test_seed_reservation_is_not_joined_with_ops_db(env: Env) -> None:
     """origin=seed(review_id 없음)인 used 예약은 운영 DB와 조인하지 않고, 그 품목은 검사 3을 통과한다."""
-    env.repo.seed_reservations["P-000099"] = _Reservation("P-000099", "used", origin="seed")
-    env.repo.master.parts["P-000099"] = _Part("P-000099", "HexBolt", {}, None)
+    part_no = part_no_format().format(99)
+    env.repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin="seed")
+    env.repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None)
     assert [r.part_no for r in InMemoryReservationAudit(env.repo).review_reservations()] == []
     assert env.reconcile().problems == 0
 
@@ -276,16 +282,17 @@ class FakeAudit:
 
 def test_legacy_rows_without_created_at() -> None:
     """이전 데이터(migrate가 만든 void 노드)는 created_at이 없다. 검사 2에서 빼고, 검사 4의 '마지막 예약'에서 가장 앞이다."""
+    fmt = part_no_format()
     task: ReviewTaskRecord = {"review_id": "R1", "review_no": "rv-0001", "kind": "register", "doc_id": "D1",
                               "doc_no": "doc-0001", "status": "in_review", "current_stage": None, "class_code": None,
-                              "ontology_version": None, "reserved_part_no": "P-000003", "part_no": None,
+                              "ontology_version": None, "reserved_part_no": fmt.format(3), "part_no": None,
                               "review_round": 1, "failed_reason": None, "updated_at": ""}
-    rows = [ReservationRow("R1", "P-000009", "void", None, None),
-            ReservationRow("R1", "P-000003", "active", NOW - timedelta(days=1), None)]
-    found = audit_reservations(FakeAudit(rows, ["P-000004", "B-10234"]), {"R1": task}.get, PartNoFormat("P-", 6),
+    rows = [ReservationRow("R1", fmt.format(9), "void", None, None),
+            ReservationRow("R1", fmt.format(3), "active", NOW - timedelta(days=1), None)]
+    found = audit_reservations(FakeAudit(rows, [fmt.format(4), "B-10234"]), {"R1": task}.get, fmt,  # B-: 다른 접두어
                                stale_days=30, now=NOW)
     assert found.reserved_copy_mismatch == [] and found.stale_active == []
-    assert found.parts_without_used == ["P-000004"]
+    assert found.parts_without_used == [fmt.format(4)]
     stale = audit_reservations(FakeAudit([replace(rows[1], created_at=None)]), {"R1": task}.get,
-                               PartNoFormat("P-", 6), stale_days=30, now=NOW + timedelta(days=365))
+                               fmt, stale_days=30, now=NOW + timedelta(days=365))
     assert stale.stale_active == []

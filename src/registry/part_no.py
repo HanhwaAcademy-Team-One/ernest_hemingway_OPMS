@@ -36,7 +36,7 @@ _PREFIX_RE = re.compile(PREFIX_PATTERN)
 
 @dataclass(frozen=True)
 class PartNoFormat:
-    """접두어 + 0으로 채운 고정 폭 순번(P-000001). 고정 폭이라 문자열 정렬이 번호 순서와 같다."""
+    """접두어 + 0으로 채운 고정 폭 순번(P-00000000001). 고정 폭이라 문자열 정렬이 번호 순서와 같다."""
 
     prefix: str
     digits: int

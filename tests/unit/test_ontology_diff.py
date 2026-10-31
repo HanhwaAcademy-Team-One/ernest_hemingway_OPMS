@@ -71,8 +71,8 @@ def test_protection_blocks_used_concept_removal(src: Path) -> None:
                  "concept,SUS304,스텐304,ko\n"):
         replace_text(src / "vocab" / "terms.csv", line, "")
     new = compile_dir(src)
-    usage = PartUsage(concepts={"SUS304": ["B-10234", "F-2001"]})
-    assert ["개념 SUS304 삭제: 품목 2건(예: B-10234, F-2001)이 쓴다"] == protection_violations(BASE, new, usage)
+    usage = PartUsage(concepts={"SUS304": ["P-00000000001", "P-00000000003"]})
+    assert ["개념 SUS304 삭제: 품목 2건(예: P-00000000001, P-00000000003)이 쓴다"] == protection_violations(BASE, new, usage)
     assert protection_violations(BASE, new, PartUsage()) == []  # 쓰는 품목이 없으면 막지 않는다
 
 
@@ -83,27 +83,27 @@ def test_protection_blocks_property_meaning_changes(src: Path) -> None:
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"].__setitem__("length", {"required": True}))
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][1].pop("tolerance"))
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][1].pop("tolerance_type"))
-    violations = protection_violations(BASE, compile_dir(src), PartUsage(properties={"length": ["B-10234"]}))
+    violations = protection_violations(BASE, compile_dir(src), PartUsage(properties={"length": ["P-00000000001"]}))
     assert any("length의 datatype" in v for v in violations)
     assert any("length의 canonical_unit" in v for v in violations)
 
 
 def test_protection_blocks_blocking_set_change(src: Path) -> None:
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][2].__setitem__("blocking", True))
-    violations = protection_violations(BASE, compile_dir(src), PartUsage(classes={"HexBolt": ["B-10234"]}))
+    violations = protection_violations(BASE, compile_dir(src), PartUsage(classes={"HexBolt": ["P-00000000001"]}))
     assert violations == ["클래스 HexBolt 계열의 블로킹 속성 변경(['threadSize']→['material', 'threadSize']): "
-                          "품목 1건(예: B-10234)"]
+                          "품목 1건(예: P-00000000001)"]
 
 
 def test_constraint_impacts_count_parts() -> None:
-    src_parts = [("B-10234", "HexBolt", {"length": 30}), ("B-10235", "HexBolt", {"length": 40}),
-                 ("F-2001", "HexFlangeBolt", {"length": 25})]
+    src_parts = [("P-00000000001", "HexBolt", {"length": 30}), ("P-00000000002", "HexBolt", {"length": 40}),
+                 ("P-00000000003", "HexFlangeBolt", {"length": 25})]
     new = BASE.model_copy(deep=True)
     hexbolt = new.classes["HexBolt"]
     hexbolt.properties["length"] = hexbolt.properties["length"].model_copy(update={"max": 35.0})
     impacts = constraint_impacts(BASE, new, src_parts)
     assert impacts == ["HexBolt.length (required=True, min=3.0, max=300.0 → required=True, min=3.0, max=35.0): "
-                       "기존 품목 1건(예: B-10235)이 규칙에 맞지 않게 됨"]
+                       "기존 품목 1건(예: P-00000000002)이 규칙에 맞지 않게 됨"]
 
 
 def test_graph_rows_keep_declared_constraints_and_terms() -> None:

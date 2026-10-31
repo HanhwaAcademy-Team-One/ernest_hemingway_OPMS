@@ -68,7 +68,7 @@ def test_start_records_task_and_payload(ctx: RegistryContext, spec: Path) -> Non
     done = service.resume_run(graph, ctx, "rv-0001", {"action": "approve", "reviewer": "kim"})
     assert done.status == "registered"
     task = ctx.ops.get_review_task(result.review_id)
-    assert task is not None and task["status"] == "registered" and task["part_no"] == "P-000001"
+    assert task is not None and task["status"] == "registered" and task["part_no"] == "P-00000000004"
     assert task["review_round"] == 1
 
 

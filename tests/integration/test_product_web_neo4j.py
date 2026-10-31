@@ -34,7 +34,7 @@ def without_time(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize(("class_codes", "q"), [
-    (None, None), (COMPILED.descendants("Bolt"), None), (["HexFlangeBolt"], None), (None, "b-1023"), (None, "sus304"),
+    (None, None), (COMPILED.descendants("Bolt"), None), (["HexFlangeBolt"], None), (None, "p-0000000000"), (None, "00000000002"), (None, "sus304"),
     (None, "없는값"),
 ])
 def test_list_parts_matches_memory(repos: tuple[Neo4jProductRepo, InMemoryProductRepo],
@@ -53,17 +53,17 @@ def test_list_parts_pages(repos: tuple[Neo4jProductRepo, InMemoryProductRepo]) -
     first, total = neo.list_parts(None, None, 1, 2)
     second, _ = neo.list_parts(None, None, 2, 2)
     assert total == 3 and len(first) == 2 and len(second) == 1
-    assert {r["part_no"] for r in first + second} == {"B-10234", "B-10235", "F-2001"}
+    assert {r["part_no"] for r in first + second} == {"P-00000000001", "P-00000000002", "P-00000000003"}
 
 
 def test_part_detail_suppliers_counts_match_memory(repos: tuple[Neo4jProductRepo, InMemoryProductRepo]) -> None:
     neo, mem = repos
-    for part_no in ("B-10234", "B-10235", "F-2001"):
+    for part_no in ("P-00000000001", "P-00000000002", "P-00000000003"):
         a, b = neo.get_part_detail(part_no), mem.get_part_detail(part_no)
         assert a is not None and b is not None
         assert {k: v for k, v in a.items() if k != "created_at"} == {k: v for k, v in b.items() if k != "created_at"}
     assert neo.get_part_detail("NOPE") is None
-    detail = neo.get_part_detail("B-10234")
+    detail = neo.get_part_detail("P-00000000001")
     assert detail is not None and detail["supplier_parts"] == [
         {"supplier": "SupplierB", "supplier_name": "가상 협력사 B", "supplier_part_no": "HB-0830", "source": "seed"}]
     assert neo.list_suppliers() == mem.list_suppliers() == [

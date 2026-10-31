@@ -244,9 +244,9 @@
       "level": "warning",
       "prop_key": null,
       "code": "duplicate_confirmed",
-      "message": "P-000001과 같은 부품으로 판정됐다. 승인하려면 P-000001에 연결해야 한다",
+      "message": "P-00000000004와 같은 부품으로 판정됐다. 승인하려면 P-00000000004에 연결해야 한다",
       "data": {
-        "part_no": "P-000001"
+        "part_no": "P-00000000004"
       }
     },
     {
@@ -254,15 +254,15 @@
       "level": "error",
       "prop_key": null,
       "code": "duplicate_appeared",
-      "message": "검토 중 같은 부품이 P-000001로 먼저 등록돼 신규 등록을 되돌렸다",
+      "message": "검토 중 같은 부품이 P-00000000004로 먼저 등록돼 신규 등록을 되돌렸다",
       "data": {
-        "part_no": "P-000001"
+        "part_no": "P-00000000004"
       }
     }
   ],
   "duplicates": [
     {
-      "part_no": "P-000001",
+      "part_no": "P-00000000004",
       "label": "육각볼트 M8 30mm SUS316 아연도금",
       "class_code": "HexBolt",
       "score": 1.0,
@@ -297,7 +297,7 @@
       "conflicts": {}
     },
     {
-      "part_no": "B-10234",
+      "part_no": "P-00000000001",
       "label": "육각볼트 M8 30mm SUS304 아연도금",
       "class_code": "HexBolt",
       "score": 0.75,

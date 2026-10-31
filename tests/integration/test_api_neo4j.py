@@ -49,16 +49,16 @@ def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4
     api.post(rid, "apply", reviewer="kim", review_round=1)
     api.run()
     draft = api.draft(rid)
-    assert (draft["duplicates"][0]["part_no"], draft["duplicates"][0]["verdict"]) == ("B-10234", "confirmed")
-    approve = api.post(rid, "approve", reviewer="kim", review_round=2, link_to="B-10234")
-    approve2 = api.post(rid, "approve", reviewer="kim", review_round=2, link_to="B-10234")  # 빠른 두 번째 클릭
+    assert (draft["duplicates"][0]["part_no"], draft["duplicates"][0]["verdict"]) == ("P-00000000001", "confirmed")
+    approve = api.post(rid, "approve", reviewer="kim", review_round=2, link_to="P-00000000001")
+    approve2 = api.post(rid, "approve", reviewer="kim", review_round=2, link_to="P-00000000001")  # 빠른 두 번째 클릭
     assert (approve.status_code, approve2.status_code) == (202, 200)
     api.run()
     result = api.action(approve.json()["action_id"])["result"]
-    assert (result["review_status"], result["part_no"]) == ("registered", "B-10234")
+    assert (result["review_status"], result["part_no"]) == ("registered", "P-00000000001")
     assert len([a for a in api.ops.list_review_actions(rid) if a["action"] == "approve"]) == 1
-    assert one(synced, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'B-10234'}) RETURN count(*)") == 1
-    part = api.client.get("/api/v1/parts/B-10234").json()
+    assert one(synced, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'P-00000000001'}) RETURN count(*)") == 1
+    part = api.client.get("/api/v1/parts/P-00000000001").json()
     assert [d["review_id"] for d in part["documents"]] == [rid]
     assert one(synced, "MATCH (p:Part) RETURN count(p)") == 3  # 새 품목 없음
 
@@ -72,9 +72,9 @@ def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4
     assert draft["approve_blockers"] == [] and not [d for d in draft["duplicates"] if d["verdict"] == "confirmed"]
     res = api6.post(rid6, "approve", reviewer="kim", review_round=draft["review_round"])
     api6.run()
-    assert api6.action(res.json()["action_id"])["result"]["part_no"] == "P-000001"
-    assert one(synced, "MATCH (r:PartReservation {status: 'used'}) RETURN count(r)") == 1  # CR-001 T3: 등록 커밋 때 used
+    assert api6.action(res.json()["action_id"])["result"]["part_no"] == "P-00000000004"
+    assert one(synced, "MATCH (r:PartReservation {status: 'used', origin: 'review'}) RETURN count(r)") == 1  # CR-001 T3: 등록 커밋 때 used
     listed = api6.client.get("/api/v1/parts", params={"class": "HexBolt"}).json()
-    assert listed["items"][0]["part_no"] == "P-000001"  # 최근 등록부터
+    assert listed["items"][0]["part_no"] == "P-00000000004"  # 최근 등록부터
     classes = api6.client.get("/api/v1/classes").json()
     assert classes[0]["part_count"] == 4

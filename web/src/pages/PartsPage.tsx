@@ -88,7 +88,7 @@ export default function PartsPage() {
         <div className="relative flex items-center flex-1 lg:max-w-md">
           <Icon name="filter_alt" className="absolute left-space-md text-outline" />
           <input id="part-search" type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="부품 검색"
-            placeholder="품번 또는 규격 (예: B-10234, M8)"
+            placeholder="품번 또는 규격 (예: P-00000000001, M8)"
             className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
         </div>
       </div>

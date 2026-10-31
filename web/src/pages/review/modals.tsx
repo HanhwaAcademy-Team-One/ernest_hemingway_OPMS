@@ -33,7 +33,7 @@ export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: Approve
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">검토 건</span><span>{draft.review_no} · 라운드 {draft.review_round}</span></div>
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">분류</span><span>{draft.class.label ?? '-'}</span></div>
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">품번</span>
-          <span className="text-primary font-bold">{choice.kind === 'link' ? choice.partNo : '등록 시 발급'}</span></div>
+          <span className="text-primary font-bold whitespace-nowrap">{choice.kind === 'link' ? choice.partNo : '등록 시 발급'}</span></div>
       </div>
       {docSourced && (
         <label className="flex items-start gap-space-xs font-body-sm text-body-sm text-on-surface">

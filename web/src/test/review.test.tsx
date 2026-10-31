@@ -92,7 +92,7 @@ describe('검토 화면', () => {
     open([draftOf('spec03_round2')]);
     await screen.findByText('추출 속성 검증');
     expect(screen.getByRole('radio', { name: '신규 등록' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'B-10234에 연결' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'P-00000000001에 연결' })).toBeChecked();
   });
 
   it('문서 출처 협력사 품번 후보에 연결하면 마스터 저장 확인을 받고 confirm_doc_supplier_part_no로 보낸다', async () => {
@@ -104,7 +104,7 @@ describe('검토 화면', () => {
     await user.click(within(dialog).getByLabelText('문서의 협력사 품번을 마스터에 저장'));
     await user.click(within(dialog).getByRole('button', { name: '최종 승인' }));
     await screen.findByText('부품 상세 화면');
-    expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'B-10234', confirm_doc_supplier_part_no: true, review_round: 1 });
+    expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'P-00000000001', confirm_doc_supplier_part_no: true, review_round: 1 });
   });
 
   it('승인을 빠르게 두 번 눌러도 요청은 하나다', async () => {
@@ -142,7 +142,7 @@ describe('검토 화면', () => {
     expect(approveButton()).toBeEnabled();
   });
 
-  it('spec_03 전체 흐름: 고침 → 저장 → 서버에 반영 → 오류 0건·B-10234 확정 → 연결 승인 → 부품 상세', async () => {
+  it('spec_03 전체 흐름: 고침 → 저장 → 서버에 반영 → 오류 0건·P-00000000001 확정 → 연결 승인 → 부품 상세', async () => {
     const user = userEvent.setup();
     const round1 = draftOf('spec03_round1');
     const actionId = `${round1.review_id}-r1`;
@@ -165,7 +165,7 @@ describe('검토 화면', () => {
     await screen.findByText('라운드 2');
     expect(screen.getAllByText('반영됨')).toHaveLength(2);
     expect(screen.getByRole('radio', { name: '신규 등록' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'B-10234에 연결' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'P-00000000001에 연결' })).toBeChecked();
     expect(approveButton()).toBeEnabled();
     expect(count(calls, 'POST', '/apply')).toBe(1);
     expect(count(calls, 'PATCH', '')).toBe(1);
@@ -173,6 +173,6 @@ describe('검토 화면', () => {
     await user.click(approveButton());
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' }));
     await screen.findByText('부품 상세 화면');
-    expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'B-10234', review_round: 2 });
+    expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'P-00000000001', review_round: 2 });
   });
 });

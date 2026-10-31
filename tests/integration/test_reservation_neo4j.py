@@ -59,13 +59,13 @@ def test_reserve_void_and_new_number(db: Neo4jClient) -> None:
     repo = Neo4jProductRepo(db, fmt=part_no_format())
     db.write(lambda tx: tx.run("MERGE (s:Sequence {name: 'part'}) SET s.next = 1").consume())
     first = repo.reserve_part_no("R1")
-    assert repo.reserve_part_no("R1") == first == "P-000001"
+    assert repo.reserve_part_no("R1") == first == repo.fmt.format(1)
     repo.void_active_reservation("R1", "part_no_collision")
     second = repo.reserve_part_no("R1")
-    assert second == "P-000002"
+    assert second == repo.fmt.format(2)
     rows = reservations(db, "R1")
     assert [(r["part_no"], r["status"], r["void_reason"]) for r in rows] == [
-        ("P-000001", "void", "part_no_collision"), ("P-000002", "active", None)]
+        (repo.fmt.format(1), "void", "part_no_collision"), (repo.fmt.format(2), "active", None)]
     keys = db.read(lambda tx: tx.run("MATCH (s:Sequence {name: 'part'}) RETURN keys(s) AS k").single()["k"])
     assert set(keys) == {"name", "next", "prefix", "digits"}  # 잠금용 속성은 남지 않는다(형식 기록은 CR-001 5절)
 
@@ -94,13 +94,14 @@ class CountingClient:
 
 
 def seed_reserved(client: Neo4jClient, count: int, sequence: int) -> None:
-    """P-000001부터 count개를 void로 예약해 두고 순번을 sequence로 되돌린다."""
-    client.write(lambda tx: tx.run(
-        "UNWIND range(1, $count) AS n "
-        "CREATE (:PartReservation {part_no: 'P-' + right('000000' + toString(n), 6), review_id: 'R-old-' + toString(n), "
-        "status: 'void', created_at: datetime(), voided_at: datetime(), void_reason: 'part_no_collision'})",
-        count=count).consume())
+    """현재 형식의 1번부터 count개를 void로 예약해 두고 순번을 sequence로 되돌린다."""
     fmt = part_no_format()  # 형식이 기록된 :Sequence(CR-001 5절. 기록 없이 발급 이력이 있으면 예약을 거부한다)
+    rows = [{"n": n, "part_no": fmt.format(n)} for n in range(1, count + 1)]
+    client.write(lambda tx: tx.run(
+        "UNWIND $rows AS row "
+        "CREATE (:PartReservation {part_no: row.part_no, review_id: 'R-old-' + toString(row.n), "
+        "status: 'void', created_at: datetime(), voided_at: datetime(), void_reason: 'part_no_collision'})",
+        rows=rows).consume())
     client.write(lambda tx: tx.run(
         "MERGE (s:Sequence {name: 'part'}) SET s.next = $n, s.prefix = $prefix, s.digits = $digits",
         n=sequence, prefix=fmt.prefix, digits=fmt.digits).consume())
@@ -115,11 +116,11 @@ def test_large_sequence_reset_is_one_transaction(db: Neo4jClient) -> None:
     seed_reserved(db, 200, 1)
     counting = CountingClient(db)
     repo = Neo4jProductRepo(counting, fmt=part_no_format())  # type: ignore[arg-type]  # 같은 read·write를 가진 감싼 클라이언트
-    assert repo.reserve_part_no("R-new") == "P-000201"
+    assert repo.reserve_part_no("R-new") == repo.fmt.format(201)
     assert (counting.writes, counting.runs) == (1, 5)
     assert sequence_next(db) == 202
-    assert [(r["part_no"], r["status"]) for r in reservations(db, "R-new")] == [("P-000201", "active")]
-    assert repo.reserve_part_no("R-other") == "P-000202"
+    assert [(r["part_no"], r["status"]) for r in reservations(db, "R-new")] == [(repo.fmt.format(201), "active")]
+    assert repo.reserve_part_no("R-other") == repo.fmt.format(202)
 
 
 def test_reserve_stops_when_scan_window_is_full(db: Neo4jClient) -> None:
@@ -168,10 +169,11 @@ def test_concurrent_reserve_for_same_review_gives_one_active(db: Neo4jClient, ro
 
 
 def test_part_no_is_unique(db: Neo4jClient) -> None:
-    create = "CREATE (:PartReservation {part_no: 'P-000009', review_id: $r, status: 'active', created_at: datetime()})"
-    db.write(lambda tx: tx.run(create, r="R1").consume())
+    create = "CREATE (:PartReservation {part_no: $p, review_id: $r, status: 'active', created_at: datetime()})"
+    part_no = part_no_format().format(9)
+    db.write(lambda tx: tx.run(create, p=part_no, r="R1").consume())
     with pytest.raises(neo4j.exceptions.ConstraintError):
-        db.write(lambda tx: tx.run(create, r="R2").consume())
+        db.write(lambda tx: tx.run(create, p=part_no, r="R2").consume())
 
 
 def test_ddl_is_idempotent(db: Neo4jClient) -> None:
@@ -189,7 +191,7 @@ def test_ddl_is_idempotent(db: Neo4jClient) -> None:
 
 def test_migrate_reservations_from_legacy_shape(db: Neo4jClient) -> None:
     db.schema(LEGACY_SCHEMA)
-    legacy = [
+    legacy = [  # 옛 모양은 CR-001 이전 데이터라 품번도 그때 형식(6자리) 그대로 둔다
         # 폐기 2번 뒤 새 번호가 active
         "CREATE (:PartReservation {review_id: 'R1', part_no: 'P-000003', status: 'active', created_at: datetime(), "
         "voided: ['P-000001', 'P-000002']})",
@@ -285,18 +287,18 @@ def test_t3_used_on_commit_and_dry_run_rolls_back(seeded: Neo4jClient) -> None:
 def test_t4_link_voids_active_as_linked_and_dry_run_rolls_back(seeded: Neo4jClient) -> None:
     repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     part_no = repo.reserve_part_no("R1")
-    assert repo.register_part(request("R1", "B-10234", link=True, dry_run=True)).outcome == "dry_run"
+    assert repo.register_part(request("R1", "P-00000000001", link=True, dry_run=True)).outcome == "dry_run"
     assert states(seeded, "R1") == [(part_no, "active", "review", None)]
-    assert repo.register_part(request("R1", "B-10234", link=True)).outcome == "committed"
+    assert repo.register_part(request("R1", "P-00000000001", link=True)).outcome == "committed"
     assert states(seeded, "R1") == [(part_no, "void", "review", "linked")]
-    assert repo.register_part(request("R2", "B-10234", link=True)).outcome == "committed"  # active가 없으면 그대로
+    assert repo.register_part(request("R2", "P-00000000001", link=True)).outcome == "committed"  # active가 없으면 그대로
     assert states(seeded, "R2") == []
 
 
 def test_register_without_active_reservation_rolls_back(seeded: Neo4jClient) -> None:
     """D-b: 예약이 없거나 void면 part_no_collision(reason=reservation_not_active)으로 롤백하고 :Part를 만들지 않는다."""
     repo = Neo4jProductRepo(seeded, fmt=part_no_format())
-    unreserved = repo.fmt.format(1)
+    unreserved = repo.fmt.format(sequence(seeded)["next"])  # 시드 다음, 아직 아무도 예약하지 않은 번호
     result = repo.register_part(request("R1", unreserved))
     assert (result.outcome, result.code, result.data) == ("rolled_back", "part_no_collision",
                                                           {"part_no": unreserved, "reason": "reservation_not_active"})

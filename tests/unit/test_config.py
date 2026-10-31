@@ -68,8 +68,8 @@ def _with_part_no(tmp_path: Path, section: str) -> Path:
 
 def test_part_no_section_gives_current_format(settings: Settings) -> None:
     fmt = settings.part_no.to_format()
-    assert (fmt.prefix, fmt.digits) == ("P-", 6)  # CR-001 D-f: U5 전까지는 현행 형식
-    assert fmt.format(1) == "P-000001"
+    assert (fmt.prefix, fmt.digits) == ("P-", 11)  # CR-001 Q5·Q8: 접두어 P-, 11자리
+    assert fmt.format(1) == "P-00000000001"
 
 
 @pytest.mark.parametrize(("prefix", "digits", "expected"), [

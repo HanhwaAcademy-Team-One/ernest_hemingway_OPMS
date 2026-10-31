@@ -75,19 +75,19 @@ def test_spec03_save_apply_link_approve(make: ApiFactory) -> None:
 
     draft = api.draft(review_id)
     assert draft["review_round"] == 2 and draft["approve_blockers"] == []
-    assert (draft["duplicates"][0]["part_no"], draft["duplicates"][0]["verdict"]) == ("B-10234", "confirmed")
+    assert (draft["duplicates"][0]["part_no"], draft["duplicates"][0]["verdict"]) == ("P-00000000001", "confirmed")
 
-    before = len(api.client.get("/api/v1/parts/B-10234").json()["documents"])
-    approve = api.post(review_id, "approve", **round_of(draft), link_to="B-10234")
+    before = len(api.client.get("/api/v1/parts/P-00000000001").json()["documents"])
+    approve = api.post(review_id, "approve", **round_of(draft), link_to="P-00000000001")
     assert approve.status_code == 202
     api.run()
     done = ActionView.model_validate(api.action(approve.json()["action_id"]))
     assert done.status == "done" and done.result is not None
-    assert (done.result.review_status, done.result.part_no) == ("registered", "B-10234")
-    part = api.client.get("/api/v1/parts/B-10234").json()
+    assert (done.result.review_status, done.result.part_no) == ("registered", "P-00000000001")
+    part = api.client.get("/api/v1/parts/P-00000000001").json()
     assert len(part["documents"]) == before + 1 and part["documents"][-1]["review_id"] == review_id
     final = DocumentView.model_validate(api.client.get(f"/api/v1/documents/{doc_id}/status").json())
-    assert final.status == "registered" and final.part_no == "B-10234" and final.last_action is not None
+    assert final.status == "registered" and final.part_no == "P-00000000001" and final.last_action is not None
     assert all(s.state == "done" for s in final.stages)
 
 
@@ -162,7 +162,7 @@ def test_stale_round_after_round_moved(make: ApiFactory) -> None:
     api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": NEW_SPEC03})
     api.post(rid, "apply", **round_of(draft))
     api.run()  # 그 사이 라운드 2가 됐다
-    res = api.post(rid, "approve", **round_of(draft), link_to="B-10234")  # 라운드 1 화면에서 승인
+    res = api.post(rid, "approve", **round_of(draft), link_to="P-00000000001")  # 라운드 1 화면에서 승인
     assert res.status_code == 409 and code(res) == "STALE_ROUND"
     assert res.json()["error"]["details"] == {"review_round": 1, "current_round": 2}
     stale_save = api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": {"material": "SUS316"}})

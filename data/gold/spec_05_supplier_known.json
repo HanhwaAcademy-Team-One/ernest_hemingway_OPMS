@@ -17,7 +17,7 @@
   "expected_issue_codes": [
     "duplicate_confirmed:-"
   ],
-  "duplicate_of": "B-10234",
+  "duplicate_of": "P-00000000001",
   "duplicate_verdict": "confirmed",
   "traps": [
     "문서 안의 협력사 품번(Supplier P/N)",
@@ -146,7 +146,7 @@
       },
       "dedupe": [
         {
-          "part_no": "B-10234",
+          "part_no": "P-00000000001",
           "verdict": "confirmed",
           "score": 1.0,
           "capped": false,

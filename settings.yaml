@@ -74,7 +74,7 @@ api:
 
 part_no:               # 신규 품번 형식(CR-001). 첫 발급 뒤에는 바꾸지 않는다(:Sequence에 기록해 검사)
   prefix: "P-"
-  digits: 6            # CR-001 D-f: U1~U4 동안은 현행(P-000001)과 같은 6. U5가 11로 바꾼다
+  digits: 11
 
 reconcile:             # registry reconcile의 보고 기준(CR-001 D-i). 보고 전용이라 예약 동작에는 영향이 없다
   stale_reservation_days: 30   # 이보다 오래된 active 예약(검토 진행 중)을 보고한다. 자동 폐기하지 않는다(Q9)

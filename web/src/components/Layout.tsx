@@ -250,7 +250,7 @@ export default function Layout() {
           <div className="relative w-full flex items-center">
             <Icon name="search" className="absolute left-space-md text-outline" />
             <input type="search" id="global-search" aria-label="등록 부품 검색" value={q} onChange={(e) => setQ(e.target.value)}
-              placeholder="품번 또는 규격 검색 (예: B-10234, M8)"
+              placeholder="품번 또는 규격 검색 (예: P-00000000001, M8)"
               className="w-full h-8 pl-9 pr-space-md bg-surface-container-lowest rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary shadow-[0_1px_8px_rgba(0,0,0,0.04)]" />
           </div>
         </form>

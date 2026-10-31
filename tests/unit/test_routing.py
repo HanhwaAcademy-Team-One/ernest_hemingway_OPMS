@@ -64,8 +64,8 @@ def test_route_after_review_rejects_unknown_action() -> None:
 @pytest.mark.parametrize(("state", "expected"), [
     ({"part_no": None}, "review"),
     ({}, "review"),
-    ({"part_no": "P-000001"}, "register"),
-    ({"part_no": "B-10234", "issues_by_stage": _error("reserve", "link_conflict")}, "register"),  # part_no로만 분기
+    ({"part_no": "P-00000000004"}, "register"),
+    ({"part_no": "P-00000000001", "issues_by_stage": _error("reserve", "link_conflict")}, "register"),  # part_no로만 분기
 ])
 def test_route_after_reserve(state: dict[str, Any], expected: str) -> None:
     assert routing.route_after_reserve(state) == expected

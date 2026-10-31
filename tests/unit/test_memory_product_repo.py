@@ -15,6 +15,7 @@ from tests.conftest import part_no_format
 from tests.ontology_util import BASE, edit_yaml
 
 SEED_DIR = Path(__file__).resolve().parents[2] / "data" / "seed"
+FIRST_NEW = 4  # 시드 3건이 현재 형식의 1~3번을 쓰므로 새 예약은 4번부터
 
 
 @pytest.fixture
@@ -29,21 +30,21 @@ def seed(tmp_path: Path) -> Path:
 
 def test_find_by_supplier_part_uses_comparison_key(repo: InMemoryProductRepo) -> None:
     for text in ("HB-0830", "hb0830", "hb 0830"):
-        assert repo.find_by_supplier_part("SupplierB", text) == "B-10234"
+        assert repo.find_by_supplier_part("SupplierB", text) == "P-00000000001"
     assert repo.find_by_supplier_part("SupplierA", "HB-0830") is None
 
 
 def test_find_candidates_filters_by_class_codes_and_blocking_key(repo: InMemoryProductRepo) -> None:
     family = BASE.descendants("Bolt")
-    assert [c["part_no"] for c in repo.find_candidates(family, "Bolt|threadSize=M8")] == ["B-10234", "F-2001"]
-    assert [c["part_no"] for c in repo.find_candidates(family, None)] == ["B-10234", "B-10235", "F-2001"]
-    assert [c["part_no"] for c in repo.find_candidates(["HexBolt"], "Bolt|threadSize=M8")] == ["B-10234"]
+    assert [c["part_no"] for c in repo.find_candidates(family, "Bolt|threadSize=M8")] == ["P-00000000001", "P-00000000003"]
+    assert [c["part_no"] for c in repo.find_candidates(family, None)] == ["P-00000000001", "P-00000000002", "P-00000000003"]
+    assert [c["part_no"] for c in repo.find_candidates(["HexBolt"], "Bolt|threadSize=M8")] == ["P-00000000001"]
     assert repo.find_candidates(family, "Bolt|threadSize=M12") == []
 
 
 def test_get_part_returns_canonical_values(repo: InMemoryProductRepo) -> None:
-    part = repo.get_part("F-2001")
-    assert part == {"part_no": "F-2001", "class_code": "HexFlangeBolt",
+    part = repo.get_part("P-00000000003")
+    assert part == {"part_no": "P-00000000003", "class_code": "HexFlangeBolt",
                     "values": {"threadSize": "M8", "length": 25.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
                                "strengthGrade": "A2-70", "flangeDiameter": 17.0}}
     assert repo.get_part("B-99999") is None
@@ -51,11 +52,11 @@ def test_get_part_returns_canonical_values(repo: InMemoryProductRepo) -> None:
 
 def test_reservation_is_idempotent_and_void_gives_new_number(repo: InMemoryProductRepo) -> None:
     first = repo.reserve_part_no("01REVIEW")
-    assert first == "P-000001"
+    assert first == repo.fmt.format(FIRST_NEW)
     assert repo.reserve_part_no("01REVIEW") == first  # 같은 review_id면 같은 번호
-    assert repo.reserve_part_no("01OTHER") == "P-000002"
+    assert repo.reserve_part_no("01OTHER") == repo.fmt.format(FIRST_NEW + 1)
     repo.void_active_reservation("01REVIEW", "part_no_collision")
-    assert repo.reserve_part_no("01REVIEW") == "P-000003"  # 폐기한 번호는 다시 쓰지 않는다
+    assert repo.reserve_part_no("01REVIEW") == repo.fmt.format(FIRST_NEW + 2)  # 폐기한 번호는 다시 쓰지 않는다
     assert [r.status for r in repo.reservations["01REVIEW"]] == ["void", "active"]
 
 
@@ -66,30 +67,30 @@ def test_void_records_reason_and_time_and_never_reuses(repo: InMemoryProductRepo
         part_no = repo.reserve_part_no("01REVIEW")
         numbers.append(part_no)
         repo.void_active_reservation("01REVIEW", "part_no_collision")
-    assert numbers == ["P-000001", "P-000002", "P-000003"]
+    assert numbers == [repo.fmt.format(FIRST_NEW + i) for i in range(3)]
     history = repo.reservations["01REVIEW"]
     assert [r.part_no for r in history] == numbers and all(r.status == "void" for r in history)
     assert all(r.void_reason == "part_no_collision" and r.voided_at is not None for r in history)
     assert all(r.voided_at >= r.created_at for r in history if r.voided_at)
-    assert repo.reserve_part_no("01REVIEW") == "P-000004"
+    assert repo.reserve_part_no("01REVIEW") == repo.fmt.format(FIRST_NEW + 3)
 
 
 def test_sequence_reset_skips_reserved_numbers(repo: InMemoryProductRepo) -> None:
-    """순번이 되돌려져도 이미 예약된 번호(active·void)는 다시 내지 않는다(Neo4j의 part_no 고유와 같은 의미)."""
+    """순번이 되돌려져도 이미 예약된 번호(시드의 used, active·void)는 다시 내지 않는다(Neo4j의 part_no 고유와 같은 의미)."""
     a = repo.reserve_part_no("01A")
     b = repo.reserve_part_no("01B")
     repo.void_active_reservation("01B", "part_no_collision")
     repo.next_sequence = 1
-    assert (a, b) == ("P-000001", "P-000002")
-    assert repo.reserve_part_no("01C") == "P-000003"
+    assert (a, b) == (repo.fmt.format(FIRST_NEW), repo.fmt.format(FIRST_NEW + 1))
+    assert repo.reserve_part_no("01C") == repo.fmt.format(FIRST_NEW + 2)
 
 
 def test_large_sequence_reset_finds_next_free_number(repo: InMemoryProductRepo) -> None:
-    """예약 200개, 순번 1: 첫 빈 번호 P-000201을 내고 순번은 그 다음(202)이 된다."""
+    """예약 200개, 순번 1: 첫 빈 번호 201번을 내고 순번은 그 다음(202)이 된다."""
     for n in range(1, 201):
         repo.reservations[f"01OLD{n}"] = [_Reservation(repo.fmt.format(n), "void")]
     repo.next_sequence = 1
-    assert repo.reserve_part_no("01NEW") == "P-000201"
+    assert repo.reserve_part_no("01NEW") == repo.fmt.format(201)
     assert repo.next_sequence == 202
 
 
@@ -112,7 +113,7 @@ def test_void_reason_must_be_in_void_reasons(repo: InMemoryProductRepo) -> None:
 
 def test_seed_plan_rows(seed: Path) -> None:
     plan = plan_seed(BASE, seed)
-    b10234 = next(r for r in plan.parts if r.part_no == "B-10234")
+    b10234 = next(r for r in plan.parts if r.part_no == "P-00000000001")
     assert b10234.blocking_key == "Bolt|threadSize=M8"
     assert b10234.concepts == [{"prop": "material", "code": "SUS304"}, {"prop": "surfaceTreatment", "code": "ZincPlated"}]
     assert b10234.supplier_parts == [{"supplier": "SupplierB", "supplier_part_no": "HB-0830", "key": "SupplierB|HB0830"}]
@@ -149,6 +150,6 @@ def test_from_seed_uses_the_injected_part_no_format() -> None:
 
 def test_reserve_skips_numbers_taken_by_parts(repo: InMemoryProductRepo) -> None:
     """R2: 순번 자리에 예약 없는 :Part가 있으면 건너뛴다."""
-    taken = repo.fmt.format(1)
-    repo.master.parts[taken] = dataclasses.replace(repo.master.parts["B-10234"], part_no=taken)
-    assert repo.reserve_part_no("01REVIEW") == repo.fmt.format(2)
+    taken = repo.fmt.format(FIRST_NEW)
+    repo.master.parts[taken] = dataclasses.replace(repo.master.parts["P-00000000001"], part_no=taken)
+    assert repo.reserve_part_no("01REVIEW") == repo.fmt.format(FIRST_NEW + 1)

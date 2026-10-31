@@ -82,8 +82,8 @@ def test_low_confidence_set_class_then_register_new_part(demo: tuple[Api, Backen
     approve = api.post(rid, "approve", reviewer="kim", review_round=draft["review_round"])
     api.run()
     result = api.action(approve.json()["action_id"])["result"]
-    assert result["review_status"] == "registered" and result["part_no"] == "P-000001"
-    assert api.client.get("/api/v1/parts/P-000001").json()["documents"][0]["review_id"] == rid
+    assert result["review_status"] == "registered" and result["part_no"] == "P-00000000004"
+    assert api.client.get("/api/v1/parts/P-00000000004").json()["documents"][0]["review_id"] == rid
 
 
 def test_close_removes_work_dir() -> None:
