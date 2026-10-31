@@ -19,7 +19,7 @@ from registry.ontology.source import OntologySource
 from registry.part_no import ORIGIN_REVIEW, ORIGIN_SEED, VOID_LINKED, PartNoFormat, check_origin, check_void_reason
 from registry.stores.product_repo import (
     RESERVATION_NOT_ACTIVE, RegisterRequest, RegisterResult, Rollback,
-    configured_part_no_format, format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
+    format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
     seed_reservation_seqs,
 )
 from registry.stores.seed import SEED_SOURCE, plan_seed, supplier_part_key
@@ -71,7 +71,7 @@ class InMemoryProductRepo:
     reservations: dict[str, list[_Reservation]] = field(default_factory=dict)  # review_id -> 이력(폐기 번호도 남긴다)
     ontology: OntologySource | None = None  # 주면 등록 순간 규칙 버전을 확인한다
     suppliers: dict[str, str] = field(default_factory=dict)  # 협력사 코드 -> 이름(시드)
-    fmt: PartNoFormat = field(default_factory=configured_part_no_format)
+    fmt: PartNoFormat = field(kw_only=True)  # 기본값이 없다(Neo4jProductRepo와 같이 생성자로 받는다)
     seed_reservations: dict[str, _Reservation] = field(default_factory=dict)  # part_no -> origin=seed인 used 예약(T0)
     sequence_prefix: str | None = None  # :Sequence에 기록된 형식. 비우면 처음 만들 때처럼 fmt를 기록한다
     sequence_digits: int | None = None
@@ -82,11 +82,11 @@ class InMemoryProductRepo:
 
     @classmethod
     def from_seed(cls, snapshot: CompiledOntology, seed_dir: Path, ontology: OntologySource | None = None, *,
-                  fmt: PartNoFormat | None = None) -> InMemoryProductRepo:
+                  fmt: PartNoFormat) -> InMemoryProductRepo:
         """seed load와 같은 검사(plan_seed, 형식 검사)를 거친 시드로 채운다. 현재 형식의 시드 품번은 used 예약을 갖고(T0)
         순번은 그 최대 순번 다음이 된다. 다른 접두어의 시드는 예약 없이 들어온다(D-a2)."""
         plan = plan_seed(snapshot, seed_dir)
-        repo = cls(ontology=ontology, suppliers=dict(plan.suppliers), fmt=fmt or configured_part_no_format())
+        repo = cls(ontology=ontology, suppliers=dict(plan.suppliers), fmt=fmt)
         seqs = seed_reservation_seqs(repo.fmt, [row.part_no for row in plan.parts])
         check_origin(ORIGIN_SEED)
         for part_no in seqs:

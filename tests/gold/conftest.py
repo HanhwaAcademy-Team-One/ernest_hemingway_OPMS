@@ -26,7 +26,7 @@ from registry.parsing.base import build_parsers
 from registry.service import Graph, start_run
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, part_no_format
 
 GOLD_STAGES: list[str] = ["parse", "llm", "normalize", "dedupe"]
 BUNDLES = ("parse", "llm", "normalize", "dedupe")
@@ -65,7 +65,7 @@ def run_gold(stem: str, work_dir: Path) -> GoldRun:
     ctx = RegistryContext(
         settings=settings,
         ontology=ontology,
-        products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR),
+        products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR, fmt=part_no_format()),
         ops=SqlOpsRepo(f"sqlite:///{(work_dir / 'ops.sqlite').as_posix()}"),
         llm=llm,
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),

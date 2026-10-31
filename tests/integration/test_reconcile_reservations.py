@@ -20,6 +20,7 @@ from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
 from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.reservation_audit import Neo4jReservationAudit, reservation_audit
 from registry.stores.reservation_migration import migrate_reservations
+from tests.conftest import part_no_format
 from tests.ontology_util import BASE
 
 pytestmark = pytest.mark.neo4j
@@ -48,7 +49,7 @@ class Env:
     def __init__(self, client: Neo4jClient, ctx: RegistryContext) -> None:
         self.client = client
         self.ops = SqlOpsRepo("sqlite://")
-        self.products = Neo4jProductRepo(client)
+        self.products = Neo4jProductRepo(client, fmt=part_no_format())
         self.ctx = dataclasses.replace(ctx, products=self.products, ops=self.ops)
         self.graph = build_graph().compile(checkpointer=InMemorySaver())
 
@@ -81,7 +82,7 @@ class Env:
 def env(clean_neo4j: Neo4jClient, ctx: RegistryContext) -> Iterator[Env]:
     clean_neo4j.schema(ddl.ALL)
     loader.sync(clean_neo4j, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(clean_neo4j, BASE, SEED_DIR)
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
     e = Env(clean_neo4j, ctx)
     yield e
     e.ops.close()

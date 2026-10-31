@@ -26,7 +26,7 @@ from registry.parsing.base import build_parsers
 from registry.part_no import PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, part_no_format
 
 SPEC = PROJECT_ROOT / "data" / "specs" / "spec_01_hexbolt_clean.md"
 GOLD = PROJECT_ROOT / "data" / "gold" / "spec_01_hexbolt_clean.llm.json"
@@ -38,7 +38,8 @@ def ctx(tmp_path: Path) -> Iterator[RegistryContext]:
     ontology = FileOntologySource(PROJECT_ROOT / "ontology")
     ops = SqlOpsRepo(f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
     yield RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
-                          products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed"),
+                          products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
+                                                                 fmt=part_no_format()),
                           llm=GoldLLM.from_file(GOLD), llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
     ops.close()
 

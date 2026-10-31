@@ -19,7 +19,7 @@ from registry.ontology.diff import (
 from registry.part_no import ORIGIN_REVIEW, ORIGIN_SEED, PartNoFormat, check_origin
 from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.product_repo import configured_part_no_format, lock_part_sequence, seed_reservation_seqs
+from registry.stores.product_repo import lock_part_sequence, seed_reservation_seqs
 from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE, SeedError, SeedPlan, plan_seed
 
 
@@ -260,11 +260,10 @@ def _reserve_seed_part_nos(tx: ManagedTransaction, seqs: dict[str, int]) -> None
     tx.run(product_queries.RAISE_PART_SEQUENCE, next=max(seqs.values()) + 1).consume()
 
 
-def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path, *,
-              fmt: PartNoFormat | None = None) -> SeedPlan:
+def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path, *, fmt: PartNoFormat) -> SeedPlan:
     """시드를 현재 스냅샷과 품번 형식으로 검사한 뒤 트랜잭션 하나로 MERGE한다(멱등). 오류가 있으면 아무것도 쓰지 않는다.
-    fmt를 주지 않으면 settings.yaml의 part_no 절이다."""
+    fmt는 부르는 쪽이 넘긴다(운영은 settings.part_no.to_format())."""
     plan = plan_seed(snapshot, seed_dir)
     client.schema(ddl.ALL)
-    client.write(_write_seed, plan=plan, fmt=fmt if fmt is not None else configured_part_no_format())
+    client.write(_write_seed, plan=plan, fmt=fmt)
     return plan

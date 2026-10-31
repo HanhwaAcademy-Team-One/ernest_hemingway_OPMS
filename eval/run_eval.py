@@ -75,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
         ontology = Neo4jOntologySource(eval_client)
         llm = get_chat_model(settings)
         with tempfile.TemporaryDirectory(prefix="registry-eval-") as work:
-            deps = TargetDeps(settings=settings, ontology=ontology, products=lambda: Neo4jProductRepo(eval_client),
+            fmt = settings.part_no.to_format()
+            deps = TargetDeps(settings=settings, ontology=ontology, products=lambda: Neo4jProductRepo(eval_client, fmt=fmt),
                               llm=lambda _inputs: llm, work_dir=Path(work))
             results = evaluate(
                 lambda inputs: run_target(inputs, deps), data=examples, evaluators=EVALUATORS,

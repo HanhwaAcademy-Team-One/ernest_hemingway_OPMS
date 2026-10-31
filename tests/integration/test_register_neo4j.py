@@ -29,7 +29,7 @@ from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest, RegisterResult
 from tests import scenarios as sc
-from tests.conftest import SAMPLE_SPEC
+from tests.conftest import SAMPLE_SPEC, part_no_format
 from tests.fakes import FakeLLM
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
@@ -57,7 +57,7 @@ def counts(client: Neo4jClient) -> tuple[int, int]:
 
 
 def part(client: Neo4jClient, part_no: str) -> dict[str, Any] | None:
-    return Neo4jProductRepo(client).get_part(part_no)
+    return Neo4jProductRepo(client, fmt=part_no_format()).get_part(part_no)
 
 
 class Env:
@@ -66,7 +66,8 @@ class Env:
     def __init__(self, client: Neo4jClient, ctx: RegistryContext, **overrides: Callable[..., dict[str, Any]]) -> None:
         self.client = client
         self.ops = SqlOpsRepo("sqlite://")
-        self.base = dataclasses.replace(ctx, ontology=Neo4jOntologySource(client), products=Neo4jProductRepo(client),
+        self.base = dataclasses.replace(ctx, ontology=Neo4jOntologySource(client),
+                                        products=Neo4jProductRepo(client, fmt=part_no_format()),
                                         ops=self.ops)
         self.saver = InMemorySaver()
         self.graph = build_graph(overrides).compile(checkpointer=self.saver)
@@ -128,7 +129,7 @@ class Flow:
 @pytest.fixture
 def seeded(clean_neo4j: Neo4jClient) -> Neo4jClient:
     sync(clean_neo4j, BASE)
-    loader.seed_load(clean_neo4j, BASE, SEED_DIR)
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
     return clean_neo4j
 
 
@@ -341,7 +342,8 @@ class CrashAfterCommit:
 
 @pytest.mark.parametrize("bump_between", [False, True])
 def test_crash_after_commit_then_retry(env: Env, tmp_path: Path, bump_between: bool) -> None:
-    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client)))
+    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client,
+                                                                                        fmt=part_no_format())))
     with pytest.raises(RuntimeError):
         flow.resume("approve")
     task = env.ops.get_review_task(flow.review_id)
@@ -354,7 +356,8 @@ def test_crash_after_commit_then_retry(env: Env, tmp_path: Path, bump_between: b
 
 
 def test_reconcile_finds_and_applies_missing_ops_record(env: Env) -> None:
-    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client)))
+    flow = env.flow("spec_01_hexbolt_clean", products=CrashAfterCommit(Neo4jProductRepo(env.client,
+                                                                                        fmt=part_no_format())))
     with pytest.raises(RuntimeError):
         flow.resume("approve")
     report = service.reconcile(env.graph, env.base)

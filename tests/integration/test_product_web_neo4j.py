@@ -12,6 +12,7 @@ from registry.ontology.compile import compile_ontology
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import Neo4jProductRepo
+from tests.conftest import part_no_format
 
 pytestmark = pytest.mark.neo4j
 
@@ -23,8 +24,9 @@ CLEAN = loader.GitState(commit="0" * 40, dirty=False)
 @pytest.fixture
 def repos(clean_neo4j: Neo4jClient) -> tuple[Neo4jProductRepo, InMemoryProductRepo]:
     loader.sync(clean_neo4j, COMPILED, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(clean_neo4j, COMPILED, SEED_DIR)
-    return Neo4jProductRepo(clean_neo4j), InMemoryProductRepo.from_seed(COMPILED, SEED_DIR)
+    loader.seed_load(clean_neo4j, COMPILED, SEED_DIR, fmt=part_no_format())
+    fmt = part_no_format()
+    return Neo4jProductRepo(clean_neo4j, fmt=fmt), InMemoryProductRepo.from_seed(COMPILED, SEED_DIR, fmt=fmt)
 
 
 def without_time(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

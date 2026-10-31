@@ -17,7 +17,7 @@ from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormat
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import RESERVE_SCAN_WINDOW, Neo4jProductRepo, RegisterRequest, ReservationWindowFull
 from registry.stores.reservation_migration import migrate_reservations
-from tests.conftest import Neo4jTestDB
+from tests.conftest import Neo4jTestDB, part_no_format
 from tests.ontology_util import BASE
 
 pytestmark = pytest.mark.neo4j
@@ -56,7 +56,7 @@ def schema(client: Neo4jClient) -> tuple[list[dict[str, Any]], list[dict[str, An
 
 
 def test_reserve_void_and_new_number(db: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     db.write(lambda tx: tx.run("MERGE (s:Sequence {name: 'part'}) SET s.next = 1").consume())
     first = repo.reserve_part_no("R1")
     assert repo.reserve_part_no("R1") == first == "P-000001"
@@ -100,7 +100,7 @@ def seed_reserved(client: Neo4jClient, count: int, sequence: int) -> None:
         "CREATE (:PartReservation {part_no: 'P-' + right('000000' + toString(n), 6), review_id: 'R-old-' + toString(n), "
         "status: 'void', created_at: datetime(), voided_at: datetime(), void_reason: 'part_no_collision'})",
         count=count).consume())
-    fmt = Neo4jProductRepo(client).fmt  # 형식이 기록된 :Sequence(CR-001 5절. 기록 없이 발급 이력이 있으면 예약을 거부한다)
+    fmt = part_no_format()  # 형식이 기록된 :Sequence(CR-001 5절. 기록 없이 발급 이력이 있으면 예약을 거부한다)
     client.write(lambda tx: tx.run(
         "MERGE (s:Sequence {name: 'part'}) SET s.next = $n, s.prefix = $prefix, s.digits = $digits",
         n=sequence, prefix=fmt.prefix, digits=fmt.digits).consume())
@@ -114,7 +114,7 @@ def test_large_sequence_reset_is_one_transaction(db: Neo4jClient) -> None:
     """예약 200개, 순번 1: 쓰기 트랜잭션 하나, 쿼리 수는 건너뛴 번호 수와 무관(잠금·active·빈 번호·순번·생성 5개)."""
     seed_reserved(db, 200, 1)
     counting = CountingClient(db)
-    repo = Neo4jProductRepo(counting)  # type: ignore[arg-type]  # 같은 read·write를 가진 감싼 클라이언트
+    repo = Neo4jProductRepo(counting, fmt=part_no_format())  # type: ignore[arg-type]  # 같은 read·write를 가진 감싼 클라이언트
     assert repo.reserve_part_no("R-new") == "P-000201"
     assert (counting.writes, counting.runs) == (1, 5)
     assert sequence_next(db) == 202
@@ -125,14 +125,14 @@ def test_large_sequence_reset_is_one_transaction(db: Neo4jClient) -> None:
 def test_reserve_stops_when_scan_window_is_full(db: Neo4jClient) -> None:
     """순번부터 창 전체가 예약돼 있으면 예약하지 않고 트랜잭션을 끝낸다(순번·예약 노드 그대로)."""
     seed_reserved(db, RESERVE_SCAN_WINDOW, 1)
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     with pytest.raises(ReservationWindowFull, match="Sequence"):
         repo.reserve_part_no("R-new")
     assert sequence_next(db) == 1 and reservations(db, "R-new") == []
 
 
 def test_void_reason_must_be_in_void_reasons(db: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     repo.reserve_part_no("R1")
     with pytest.raises(ValueError, match="폐기 사유"):
         repo.void_active_reservation("R1", "because")
@@ -143,7 +143,7 @@ def test_void_reason_must_be_in_void_reasons(db: Neo4jClient) -> None:
 def test_concurrent_reserve_for_same_review_gives_one_active(db: Neo4jClient, round_no: int) -> None:
     """두 세션이 같은 review_id로 동시에 예약해도 active는 하나이고 두 반환값이 같다. 시작만 Event로 맞춘다(sleep 없음)."""
     review_id = f"R-concurrent-{round_no}"
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     start = threading.Event()
     results: list[str] = []
     errors: list[BaseException] = []
@@ -236,7 +236,7 @@ CLEAN = loader.GitState(commit="0" * 40, dirty=False)
 def seeded(db: Neo4jClient) -> Neo4jClient:
     """sync + seed load를 마친 DB(register_part가 규칙 버전과 클래스를 확인한다)."""
     loader.sync(db, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(db, BASE, SEED_DIR)
+    loader.seed_load(db, BASE, SEED_DIR, fmt=part_no_format())
     return db
 
 
@@ -268,7 +268,7 @@ def sequence(client: Neo4jClient) -> dict[str, Any]:
 
 
 def test_t3_used_on_commit_and_dry_run_rolls_back(seeded: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(seeded)
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     part_no = repo.reserve_part_no("R1")
     assert repo.register_part(request("R1", part_no, dry_run=True)).outcome == "dry_run"
     assert states(seeded, "R1") == [(part_no, "active", "review", None)] and not part_exists(seeded, part_no)
@@ -283,7 +283,7 @@ def test_t3_used_on_commit_and_dry_run_rolls_back(seeded: Neo4jClient) -> None:
 
 
 def test_t4_link_voids_active_as_linked_and_dry_run_rolls_back(seeded: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(seeded)
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     part_no = repo.reserve_part_no("R1")
     assert repo.register_part(request("R1", "B-10234", link=True, dry_run=True)).outcome == "dry_run"
     assert states(seeded, "R1") == [(part_no, "active", "review", None)]
@@ -295,7 +295,7 @@ def test_t4_link_voids_active_as_linked_and_dry_run_rolls_back(seeded: Neo4jClie
 
 def test_register_without_active_reservation_rolls_back(seeded: Neo4jClient) -> None:
     """D-b: 예약이 없거나 void면 part_no_collision(reason=reservation_not_active)으로 롤백하고 :Part를 만들지 않는다."""
-    repo = Neo4jProductRepo(seeded)
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     unreserved = repo.fmt.format(1)
     result = repo.register_part(request("R1", unreserved))
     assert (result.outcome, result.code, result.data) == ("rolled_back", "part_no_collision",
@@ -309,7 +309,7 @@ def test_register_without_active_reservation_rolls_back(seeded: Neo4jClient) -> 
 
 
 def test_used_is_not_voided(seeded: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(seeded)
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     part_no = repo.reserve_part_no("R1")
     repo.register_part(request("R1", part_no))
     assert repo.void_active_reservation("R1", "part_no_collision") is None
@@ -318,7 +318,7 @@ def test_used_is_not_voided(seeded: Neo4jClient) -> None:
 
 def test_new_number_skips_part_without_reservation(db: Neo4jClient) -> None:
     """R2: 예약 노드 없이 :Part만 있는 번호는 건너뛴다."""
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     taken = repo.fmt.format(1)
     db.write(lambda tx: tx.run("CREATE (:Part {part_no: $p})", p=taken).consume())
     assert repo.reserve_part_no("R1") == repo.fmt.format(2)
@@ -326,14 +326,14 @@ def test_new_number_skips_part_without_reservation(db: Neo4jClient) -> None:
 
 
 def test_new_sequence_records_the_format(db: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     repo.reserve_part_no("R1")
     assert sequence(db) == {"next": 2, "prefix": repo.fmt.prefix, "digits": repo.fmt.digits}
 
 
 def test_unrecorded_sequence_without_history_records_the_format(db: Neo4jClient) -> None:
     db.write(lambda tx: tx.run("CREATE (:Sequence {name: 'part', next: 1})").consume())
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     assert repo.reserve_part_no("R1") == repo.fmt.format(1)
     assert sequence(db) == {"next": 2, "prefix": repo.fmt.prefix, "digits": repo.fmt.digits}
 
@@ -347,7 +347,7 @@ def test_unrecorded_sequence_with_history_refuses(db: Neo4jClient, legacy: str) 
     db.write(lambda tx: tx.run(legacy).consume())
     before = (sequence(db), reservations(db))
     with pytest.raises(PartNoFormatUnrecorded, match="eval prepare"):
-        Neo4jProductRepo(db).reserve_part_no("R1")
+        Neo4jProductRepo(db, fmt=part_no_format()).reserve_part_no("R1")
     assert (sequence(db), reservations(db)) == before
 
 
@@ -357,24 +357,24 @@ def test_seed_reservation_is_not_issue_history(db: Neo4jClient) -> None:
         "CREATE (:Sequence {name: 'part', next: 1}) "
         "CREATE (:PartReservation {part_no: 'P-SEED', origin: 'seed', status: 'used', created_at: datetime()})"
     ).consume())
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     assert repo.reserve_part_no("R1") == repo.fmt.format(1)
 
 
 @pytest.mark.parametrize("recorded", ["s.prefix = $prefix", "s.digits = $digits", "s.prefix = 'Q-', s.digits = $digits",
                                       "s.prefix = $prefix, s.digits = $digits + 1"])
 def test_format_mismatch_refuses(db: Neo4jClient, recorded: str) -> None:
-    fmt = Neo4jProductRepo(db).fmt
+    fmt = part_no_format()
     db.write(lambda tx: tx.run("CREATE (s:Sequence {name: 'part', next: 1}) SET " + recorded,  # 테스트가 고른 고정 문장
                                prefix=fmt.prefix, digits=fmt.digits).consume())
     before = sequence(db)
     with pytest.raises(PartNoFormatMismatch):
-        Neo4jProductRepo(db).reserve_part_no("R1")
+        Neo4jProductRepo(db, fmt=part_no_format()).reserve_part_no("R1")
     assert sequence(db) == before and reservations(db) == []
 
 
 def test_reserve_stops_at_the_format_max(db: Neo4jClient) -> None:
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     db.write(lambda tx: tx.run("CREATE (:Sequence {name: 'part', next: $n, prefix: $prefix, digits: $digits})",
                                n=repo.fmt.max, prefix=repo.fmt.prefix, digits=repo.fmt.digits).consume())
     assert repo.reserve_part_no("R-last") == repo.fmt.format(repo.fmt.max)
@@ -404,7 +404,7 @@ class ExplicitTxClient:
 def test_sequence_lock_orders_reservations(db: Neo4jClient, neo4j: Neo4jTestDB) -> None:
     """동시성 1(결정적): tx1이 예약 트랜잭션(:Sequence 잠금)을 연 채로 있으면 tx2의 예약은 잠금을 기다리다 timeout으로 끝나고
     아무것도 쓰지 않는다. tx1을 커밋한 뒤 tx2를 다시 하면 다음 번호를 받는다. 순서는 테스트가 정한다."""
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     first = repo.reserve_part_no("R0")  # :Sequence를 만들어 둔다
     with GraphDatabase.driver(neo4j.uri, auth=(neo4j.user, neo4j.password)) as driver:
         blocked = Neo4jProductRepo(ExplicitTxClient(driver, timeout=2.0), fmt=repo.fmt)  # type: ignore[arg-type]
@@ -425,7 +425,7 @@ def test_concurrent_reserve_for_different_reviews_keeps_invariants(db: Neo4jClie
     """동시성 3(보조 스트레스): 서로 다른 검토 건 N개가 동시에 예약해도 번호 N개가 서로 다르고 active N개, 순번은 시작 + N.
     시작만 Event로 맞추고 sleep은 쓰지 않는다. 어느 검토 건이 어떤 번호를 받았는지(순서)는 단정하지 않는다."""
     n = 4
-    repo = Neo4jProductRepo(db)
+    repo = Neo4jProductRepo(db, fmt=part_no_format())
     db.write(lambda tx: tx.run("CREATE (:Sequence {name: 'part', next: 1, prefix: $prefix, digits: $digits})",
                                prefix=repo.fmt.prefix, digits=repo.fmt.digits).consume())
     start = threading.Event()

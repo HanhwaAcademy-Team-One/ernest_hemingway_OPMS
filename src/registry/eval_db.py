@@ -92,7 +92,7 @@ def prepare(client: Neo4jClient, settings: Settings, compiled: CompiledOntology,
         client.write(lambda tx: tx.run(CREATE_MARKER).consume())
     deleted = int(client.write(lambda tx: tx.run(WIPE_EXCEPT_MARKER).single()["deleted"]))
     loader.sync(client, compiled, git=git, applied_by=applied_by, allow_dirty=allow_dirty, app_env=settings.APP_ENV)
-    plan = loader.seed_load(client, compiled, seed_dir)
+    plan = loader.seed_load(client, compiled, seed_dir, fmt=settings.part_no.to_format())
     return PrepareReport(deleted=deleted, marker_created=not marked, ontology_version=compiled.version,
                          ontology_hash=compiled.hash, seed_parts=len(plan.parts))
 

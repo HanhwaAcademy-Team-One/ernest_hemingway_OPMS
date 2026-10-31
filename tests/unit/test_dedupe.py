@@ -15,6 +15,7 @@ from registry.nodes.dedupe import dedupe
 from registry.similarity import same_value
 from registry.state import PropValue
 from registry.stores.memory_product_repo import InMemoryProductRepo
+from tests.conftest import part_no_format
 from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, set_version
 
 SEED_DIR = PROJECT_ROOT / "data" / "seed"
@@ -161,6 +162,6 @@ def test_unknown_supplier_part_no_falls_back_to_key_props(ctx: RegistryContext) 
 
 
 def test_memory_repo_reads_the_seed() -> None:
-    repo = InMemoryProductRepo.from_seed(BASE, SEED_DIR)
+    repo = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
     assert repo.find_by_supplier_part("SupplierB", "hb0830") == "B-10234"
     assert [p["part_no"] for p in repo.find_candidates(["HexBolt"], "Bolt|threadSize=M8")] == ["B-10234"]

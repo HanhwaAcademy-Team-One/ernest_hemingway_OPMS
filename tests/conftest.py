@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 
 import pytest
 import yaml
@@ -10,6 +11,7 @@ from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
 from registry.llm.client import CallBudget
 from registry.parsing.base import build_parsers
+from registry.part_no import PartNoFormat
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 
@@ -22,6 +24,13 @@ TEST_ENV = {
     "NEO4J_EVAL_URI": "bolt://localhost:7688",
     "NEO4J_EVAL_PASSWORD": "eval-secret-pw",
 }
+
+
+@lru_cache(maxsize=1)
+def part_no_format() -> PartNoFormat:
+    """테스트가 저장소(InMemoryProductRepo·Neo4jProductRepo)와 seed load에 넘기는 품번 형식. 테스트의 형식은 여기 한 곳에서 얻는다.
+    settings.yaml의 part_no 절(TEST_ENV로 읽은 settings 픽스처와 같은 값)이다. 저장소에는 형식의 기본값이 없다."""
+    return load_settings(environ=TEST_ENV, dotenv_path=None).part_no.to_format()
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +54,8 @@ def ctx(settings: Settings) -> RegistryContext:
     from tests.ontology_util import BASE, FakeOntologySource
 
     return RegistryContext(settings=settings, ontology=FakeOntologySource(),
-                           products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed"),
+                           products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed",
+                                                                  fmt=part_no_format()),
                            ops=SqlOpsRepo("sqlite://"),
                            parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
                            llm_budget=CallBudget(settings.llm.max_calls_per_invocation))

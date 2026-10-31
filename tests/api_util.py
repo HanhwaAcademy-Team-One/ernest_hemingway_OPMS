@@ -27,7 +27,7 @@ from registry.parsing.base import build_parsers
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import ProductRepo
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, part_no_format
 
 SPECS = PROJECT_ROOT / "data" / "specs"
 ONTOLOGY = FileOntologySource(PROJECT_ROOT / "ontology")
@@ -93,7 +93,8 @@ class ApiFactory:
         ctx = RegistryContext(
             settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload),
             ops=SqlOpsRepo(f"sqlite:///{(self.work_dir / f'ops-{len(self.opened)}.sqlite').as_posix()}"),
-            products=products or InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed"),
+            products=products or InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed",
+                                                               fmt=part_no_format()),
             llm=llm, llm_budget=CallBudget(conf.llm.max_calls_per_invocation),
         )
         self.opened.append(ctx)

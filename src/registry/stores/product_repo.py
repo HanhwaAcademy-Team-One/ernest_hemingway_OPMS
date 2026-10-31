@@ -14,10 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any, Literal, Protocol
 
-from registry.config import load_settings
 from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
 from registry.part_no import (
@@ -129,13 +127,6 @@ class ReservationWindowFull(RuntimeError):
         self.start = start
 
 
-@lru_cache(maxsize=1)
-def configured_part_no_format() -> PartNoFormat:
-    """형식을 넘기지 않은 생성자의 기본값: settings.yaml의 part_no 절(환경 변수·.env는 보지 않는다).
-    운영 조립(context.build_backend·_demo_backend)은 settings.part_no.to_format()을 명시해 넘긴다."""
-    return load_settings(environ={}, dotenv_path=None).part_no.to_format()
-
-
 def reserve_candidates(fmt: PartNoFormat, start: int) -> list[str]:
     """순번부터 차례로 RESERVE_SCAN_WINDOW개 후보 번호. 창은 형식의 상한(max)에서 자른다. 순번이 이미 상한을 넘었으면 PartNoExhausted."""
     if start > fmt.max:
@@ -210,9 +201,9 @@ def _view(record: Any) -> dict[str, Any]:
 
 
 class Neo4jProductRepo:
-    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat | None = None) -> None:
+    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat) -> None:
         self.client = client
-        self.fmt = fmt if fmt is not None else configured_part_no_format()
+        self.fmt = fmt  # 기본값이 없다. 운영은 settings.part_no.to_format(), 테스트는 tests.conftest.part_no_format()
 
     def find_by_supplier_part(self, supplier: str, supplier_part_no: str) -> str | None:
         key = supplier_part_key(supplier, supplier_part_no)
