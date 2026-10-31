@@ -2,6 +2,15 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
+> **CR-002 변경(11/01, 출처 기록)** 승인된 설계 `docs/changes/CR-002-provenance-origin.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-002 절. 계약은 `contract_version` "2"로 올렸다(`PartView`에 필수 필드 `origin`, 9.1절). State 필드, 이슈 코드, interrupt·resume 형식, 운영 DB 스키마, `settings.yaml`, `ontology/`는 바꾸지 않는다.
+> 1. **`:Part`의 출처 `record_origin`.** 값은 예약 `origin`과 같은 목록(`review`·`seed`·`import`, `src/registry/origin.py`)이고 `:Part`를 처음 만들 때만 쓴다. `created_by_review`는 `review`일 때만 있는 ULID다. 컴파일 예약 키에 `record_origin`을 더했다(10.1절 검사, 10.3절).
+> 2. **'seed' 표지값을 없앴다.** 시드 `:Part`의 `created_by_review`와 시드 협력사 품번의 `REFERS_TO.review_id`에 넣던 `'seed'`가 없다. `review_id`·`created_by_review` 자리에는 ULID 아니면 값이 없다(원칙 13). `REFERS_TO.source = "seed"`는 '협력사 품번을 어디서 얻었나'의 값이라 그대로다(10.3·10.4절).
+> 3. **협력사 품번 연결의 출처는 처음 연결한 쪽.** `REFERS_TO`의 `source`·`review_id`는 관계를 처음 만들 때만 쓴다. 나중 검토 건이 같은 연결을 다시 확인해도 바뀌지 않는다(10.3절, 10.7절 4).
+> 4. **seed load가 출처를 확인한다.** 이미 있는 `:Part`의 출처가 `seed`가 아니면(검토 건·들여온 품목, 출처 기록이 없는 이전 데이터) 시드 값으로 덮어쓰지 않고 실패한다(10.4절 7).
+> 5. **null 안전 비교.** 출처·소유 속성은 Cypher에서 `<>`·부정으로 비교하지 않는다. 쿼리 상수를 정적 검사 테스트가 지킨다(10.3절).
+> 6. **API.** `PartView.origin`(필수)과 `created_by_review: string | null`. 출처 기록이 없는 품목의 A-09는 409 `PROVENANCE_MISSING`, 옛 계약 버전으로 저장된 검토 payload의 A-04·A-05는 409 `PAYLOAD_OUTDATED`(9.1·9.2절).
+> 7. **reconcile·migrate.** reconcile에 출처 검사 6·7a·7b·8을 더했다. 새 명령 `registry migrate parts`(품목 출처 이전)와 `registry migrate review-payloads`(저장된 검토 payload의 계약 버전 올림). 운영 순서는 `registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry reconcile --apply` 하나다. reconcile의 읽기 Protocol 이름을 `RegistryAudit`(`stores/registry_audit.py`)로 넓혔다(11절).
+
 > **CR-001 변경(10/31, 품번 체계)** 승인된 설계 `docs/changes/CR-001-part-no-scheme.md`를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-001 절. 계약(`contract_version` "1"), State 필드, 이슈 코드, 운영 DB 스키마는 바꾸지 않는다.
 > 1. **품번 형식을 설정 한 곳에.** 신규 품번은 `settings.part_no`의 `P-` + 0으로 채운 11자리(`P-00000000001`, 13자)이고 의미 없는 단일 순번이다. 체크 디짓은 없다. 형식은 `:Sequence`에 기록해 고정하고, 다르면·기록이 없는데 발급 이력이 있으면·상한을 넘으면 예약을 거부한다(10.3절, 11절).
 > 2. **시드 품번도 새 형식.** `B-10234`·`B-10235`·`F-2001`을 파일 순서대로 `P-00000000001`~`P-00000000003`으로 바꿨다. 시드는 `origin=seed`인 `used` 예약을 갖고, 첫 신규 품번은 `P-00000000004`다. 예시·gold의 품번도 함께 바꿨다(사양 변경, 10.1·10.4절, 9절, 13.1절, 14절).
@@ -389,7 +398,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `link_conflict` | reserve | settings | feedback | 연결 대상과 핵심 속성 충돌 또는 계열 밖(`accept_conflicts`면 경고로) | |
 | `duplicate_unresolved` | reserve | settings | feedback | confirmed 후보가 있는데 `link_to` 없이(신규로) 승인함 | |
 | `supplier_part_taken` | reserve, register | settings | feedback | 협력사 품번이 이미 다른 품번에 연결돼 있는데 신규 등록하거나 다른 품번에 연결하려 함(덮어쓸 수 없음) | |
-| `part_no_collision` | register | settings | feedback | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 또는 그 번호의 예약이 `active`가 아님(`data.reason="reservation_not_active"`, CR-001 D-b). 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
+| `part_no_collision` | register | settings | feedback | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 또는 그 번호의 예약이 `active`가 아님(`data.reason="reservation_not_active"`, CR-001 D-b). 소유 불일치면 `data`에 그 품목의 `created_by_review`와 `record_origin`을 진단용으로 둔다(시드 번호면 null과 `seed`, CR-002 D5). 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
 | `duplicate_appeared` | register | settings | feedback | 신규 등록 순간 다시 계산한 중복 판정에 confirmed가 새로 나타남(검토 중 같은 부품이 먼저 등록됨). `register_outcome="stale"`로 dedupe부터 다시 돈다 | |
 | `revalidation_failed` | register | settings | feedback | 등록 트랜잭션 안 재검증 실패 | |
 
@@ -581,7 +590,9 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - 선택 필드와 null 허용을 구분한다. 생략 가능한 필드는 기본값을 주고(`accept_conflicts: bool = False`), 값으로 null을 받는 필드만 `X | None`으로 둔다. 그래야 생성된 TS 타입이 `string | null | undefined`로 흐려지지 않는다.
 - `review_kind`는 검토 건의 종류다. 뼈대는 `"register"`만 쓰고, 확장 기능에서 `"change"`(등록 후 속성 변경)를 더한다. 자리를 미리 두어 확장 때 계약 버전을 올리지 않게 한다. 화면은 모르는 값이 오면 읽기 전용으로 그린다.
 - v0.3.2의 계약 변경(계산되는 `allowed_actions`, `review_kind`)과 v0.3.4의 계약 변경(ULID와 표시 번호, `candidates`, `PropertyView`의 자료형·선택지, 클래스 없음, `review_round`, `supplier_part_source`, `confirm_doc_supplier_part_no`, `ActionView`)은 Step 0w 완료 전 변경이므로 `contract_version`은 "1"을 유지한다. Step 0w 완료 이후의 변경부터 버전을 올린다.
+- **계약 버전 기록**: "1"은 Step 0w부터 CR-001까지다. **"2"는 CR-002(11/01)**다. `PartView`에 필수 필드 `origin`(`"review" | "seed" | "import"`)을 더하고 `created_by_review`를 `str | None`으로 바꿨다. 이전 예시(`origin` 없음)가 새 스키마를 통과하지 못하는 비호환 변경이라 버전을 올렸다(`scripts/check_contract_compat.py`는 버전이 같을 때만 이전 예시를 검사한다). 같이 올라간 것은 `ReviewPayload`·`DraftView`·`Health`의 `contract_version` 값뿐이다. 다음 비호환 변경은 "3"이다.
 - `contract_version`을 올리지 않은 변경은 하위 호환이어야 한다. CI는 이전 커밋의 `contracts/examples/*.json`이 새 스키마를 통과하는지 검사한다.
+- **저장된 검토 payload의 버전**(CR-002): 운영 DB `review_payload`의 payload는 만들 때의 `contract_version`을 그대로 갖는다. A-04·A-05는 저장된 버전이 현재와 다르면 읽을 때 몰래 바꾸지 않고 409 `PAYLOAD_OUTDATED`로 알린다(A-05는 저장하기 전에 멈춘다). 계약 버전을 올리면 운영자가 `registry migrate review-payloads --apply`로 저장된 payload를 올린다(11절). 재개 요청(A-06·A-07·A-12·A-13)은 저장된 payload를 계약 모델로 검증하지 않고 현재 라운드만 읽으며, 재개는 체크포인트로 한다. 그래서 옛 버전 payload여도 재개는 동작한다. 의도한 동작이다(재개 뒤 다시 멈추면 새 라운드의 payload는 현재 버전으로 저장된다).
 - `uv run registry contracts export`가 `contracts/registry_api.schema.json`(모든 모델의 JSON Schema)과 `contracts/examples/*.json`(9절 payload·resume 예시, 9.2절 응답 예시)을 만든다. 둘 다 생성물이므로 직접 고치지 않는다.
 - 웹은 `pnpm --dir web gen:types`로 JSON Schema에서 `web/src/contract.gen.ts`를 생성한다(생성물, 직접 수정 금지). 웹의 가짜 API(`mockServer.ts`, Step 9까지)가 내는 모든 응답과 `contracts/examples`는 vitest에서 같은 JSON Schema로 검사한다. 계약이 바뀌면 `contract_version`을 올리고 export → gen:types 순서로 다시 만든다.
 - CI(또는 pre-commit)는 export 결과와 커밋된 파일이 같은지 확인해, 백엔드와 프론트엔드의 계약이 어긋나지 않게 한다.
@@ -596,15 +607,15 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | A-02 | `POST /documents/{doc_id}/process` | uploaded면 그래프 시작, failed면 `registry retry`와 같은 재실행(실패한 노드부터). 대기열에 넣으며 `status=processing`. 그 밖의 상태는 409 | 실행기 | 202 `DocumentView`, 429 `QUEUE_FULL` |
 | A-03 | `GET /documents/{doc_id}/status` | 상태와 단계 목록 | `OpsRepo` | `DocumentView`(stages 포함) |
 | A-11 | `GET /documents?status=&page=&size=` | 문서 목록(처리 현황·검토 대기) | `OpsRepo` | `Page[DocumentView]` |
-| A-04 | `GET /drafts/{review_id}` | 현재 라운드의 검토 payload + 저장된 수정. 체크포인터는 읽지 않는다 | `OpsRepo.review_payload`, `OpsRepo.draft_edit` | `DraftView` = `ReviewPayload` + `document` + `pending_edits` + `pending_edits_stale` |
-| A-05 | `PATCH /drafts/{review_id}` (`edits`, `reviewer`, `review_round`) | 수정 저장. 그래프를 재개하지 않는다. 속성 키 단위로 덮어쓰고, 값 `""`는 저장 취소 | `OpsRepo.draft_edit` | `DraftView`(검증 결과는 그대로, `pending_edits`만 갱신) |
+| A-04 | `GET /drafts/{review_id}` | 현재 라운드의 검토 payload + 저장된 수정. 체크포인터는 읽지 않는다 | `OpsRepo.review_payload`, `OpsRepo.draft_edit` | `DraftView` = `ReviewPayload` + `document` + `pending_edits` + `pending_edits_stale`, 409 `PAYLOAD_OUTDATED`(옛 계약 버전으로 저장된 payload) |
+| A-05 | `PATCH /drafts/{review_id}` (`edits`, `reviewer`, `review_round`) | 수정 저장. 그래프를 재개하지 않는다. 속성 키 단위로 덮어쓰고, 값 `""`는 저장 취소 | `OpsRepo.draft_edit` | `DraftView`(검증 결과는 그대로, `pending_edits`만 갱신), 409 `PAYLOAD_OUTDATED`(저장하기 전에 멈춤) |
 | A-12 | `POST /drafts/{review_id}/apply` (`reviewer`, `review_round`) | 서버에 반영. 한 운영 DB 트랜잭션에서 저장분을 읽어 edit 작업에 담고, 저장분을 지우고, 작업을 대기열에 넣는다 | 실행기 → `Command(resume=edit)` | 202 `ActionView` |
 | A-06 | `POST /drafts/{review_id}/approve` (`reviewer`, `review_round`, `link_to`?, `accept_conflicts`?, `confirm_doc_supplier_part_no`?) | 승인. 반영하지 않은 저장분이 있으면 409 `PENDING_EDITS` | 실행기 → `Command(resume=approve)` | 202 `ActionView` |
 | A-07 | `POST /drafts/{review_id}/reject` (`reviewer`, `review_round`, `reject_reason`, `comment`?) | 반려. 저장분은 버리고 `review_action.payload`에 남긴다 | 실행기 → `Command(resume=reject)` | 202 `ActionView` |
 | A-13 | `POST /drafts/{review_id}/class` (`reviewer`, `review_round`, `class_code`) | 클래스 지정(set_class). 저신뢰 매핑의 '이 클래스로 진행' 포함. 저장분은 버리고 `review_action.payload`에 남긴다(새 클래스에 없는 속성 키가 남지 않게) | 실행기 → `Command(resume=set_class)` | 202 `ActionView` |
 | A-16 | `GET /actions/{action_id}` | 재개 작업의 진행과 결과 | `OpsRepo.api_action` | `ActionView` {action_id, review_id, kind, status(queued·running·done·failed), result: {review_status, review_round, part_no, returned_issues}, error} |
 | A-08 | `GET /parts?q=&class=&page=&size=` | 부품 목록. `class`는 리프 또는 상위 클래스(하위 전부 포함) | `ProductRepo.list_parts` | `Page[PartSummary]` |
-| A-09 | `GET /parts/{part_no}` | 부품 상세: 분류 경로, 속성값, 협력사 품번, 연결 문서(검토 건) | `ProductRepo.get_part_detail`, `OpsRepo` | `PartView` |
+| A-09 | `GET /parts/{part_no}` | 부품 상세: 분류 경로, 속성값, 협력사 품번, 연결 문서(검토 건), 출처(`origin`) | `ProductRepo.get_part_detail`, `OpsRepo` | `PartView`, 404 `PART_NOT_FOUND`, 409 `PROVENANCE_MISSING`(출처 기록이 없는 이전 전 품목) |
 | A-10 | `GET /parts/{part_no}/export` | 표준 JSON(라벨 없이 코드·값) | 같음 | `PartExport` |
 | A-14 | `GET /suppliers` | 업로드 화면의 협력사 선택지 | `ProductRepo.list_suppliers` | `list[SupplierView]` |
 | A-15 | `GET /classes` | 리프 클래스 트리와 클래스별 부품 수(메뉴 배지, 목록 필터, 클래스 선택 패널) | 현재 스냅샷, `ProductRepo.count_by_class` | `list[ClassNode]` |
@@ -614,6 +625,10 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - **DocumentView**: `doc_id`, `doc_no`, `review_id`, `review_no`, `filename`, `supplier`, `status`, `current_stage`, `stages`, `review_round`, `part_no`, `failed_reason`, `last_action`(가장 최근 `ActionView`), `duplicate_of`(같은 해시의 이전 문서).
 - **실행기**(`api/runner.py`): 단일 프로세스, 작업 스레드 하나와 대기열(`api.max_queue`, 넘으면 429). process·apply·approve·reject·class는 모두 작업으로 넣고 즉시 202를 돌려준다. 작업 본체는 CLI와 같은 `registry/service.py` 함수라, CLI 테스트와 API 테스트가 같은 경로를 탄다. 그래프가 interrupt에서 멈추면 그 payload를 `review_payload`에 남긴다. API의 요청 스레드는 체크포인터에 접근하지 않는다(SQLite 연결의 스레드 문제를 구조적으로 피한다). 테스트를 위해 작업을 즉시 같은 스레드에서 실행하는 동기 모드가 있다.
 - **재개 요청의 멱등성(apply·approve·reject·class)**: 요청은 화면이 본 `review_round`를 보낸다. 서버는 `action_id = "{review_id}-r{review_round}"`(review 노드의 `review_action` 키와 같다)를 멱등 키로 쓴다. 같은 `action_id`의 작업이 이미 있으면 새로 넣지 않고 그 `ActionView`를 200으로 돌려준다(이중 클릭은 무해하다). `review_round`가 `review_payload`의 현재 라운드와 다르면 409 `STALE_ROUND`. 한 라운드에서 받는 재개는 하나뿐이므로, 같은 라운드에 다른 종류의 요청이 오면 409 `ACTION_EXISTS`.
+- **출처·계약 버전 오류(CR-002)**: 둘 다 '자원은 있지만 지금 데이터 상태로는 처리할 수 없고, 재시도가 아니라 운영자의 명령으로만 풀린다'라서 409다. 본문은 기존 오류 형식이고, `details.command`에 풀 명령이 있다. 라우트는 `api/views.py`가 낸 예외를 이 형식으로 바꾸기만 한다(판단하지 않는다).
+  - `PROVENANCE_MISSING`(A-09만): `:Part`에 `record_origin`이 없다(이전 전 데이터). 서버는 출처를 추정하지 않는다. `details: {part_no, command: "registry migrate parts --apply"}`. 출처를 읽지 않는 A-08(목록)·A-10(내보내기)·A-15(클래스 트리)는 이전 전에도 200이다. 화면은 기존 오류 표시(서버 `message`)를 쓰고 새 분기가 없다.
+  - `PAYLOAD_OUTDATED`(A-04·A-05): 저장된 검토 payload의 `contract_version`이 현재와 다르다(9.1절 '저장된 검토 payload의 버전'). `details: {review_id, stored_version, current_version, command: "registry migrate review-payloads --apply"}`. 재개 요청(A-06·A-07·A-12·A-13)은 이 검사를 하지 않는다.
+  - **PartView 출처**: `origin`은 `:Part.record_origin` 그대로이고 null이 오지 않는다. `created_by_review`는 신규 등록한 검토 건(ULID)이고 시드·들여온 품목은 null이다. 화면은 출처 문구를 `origin` 값의 문구 표로만 고른다(판단하지 않는다).
 - **승인 결과**: 화면은 202로 받은 `ActionView.action_id`로 A-16을 폴링한다. `done`이면 `result.review_status`가 registered(부품 상세로 이동), in_review(다음 라운드, `returned_issues`를 토스트로 알리고 검토 화면을 다시 그림), rejected 중 하나다. 문서 상태(A-03)로 결과를 추정하지 않는다.
 - **수정 저장과 반영(D9)**: 화면에서 고침 → '저장'(A-05) → '서버에 반영'(A-12). 저장은 운영 DB `draft_edit`에 보관만 하고 라운드·`evidence_event`를 만들지 않는다. 서버에 저장하므로 새로 고치거나 다른 담당자가 열어도 남아 있다. 반영할 때 저장분 전체가 edit 하나로 그래프에 들어가 라운드 1개와 `review_action` 1건이 생긴다. 저장분이 있는 동안 승인 버튼은 비활성이고 서버도 409로 막는다. 화면은 각 칸을 '입력 중(저장 전) / 저장됨(반영 전) / 반영됨' 세 상태로 구분해 그린다. 값과 단위는 한 문자열로 보낸다("30 mm"). 단위 변환과 형식 검사는 서버의 normalize가 한다.
 - **중복 선택(D5)**: 검토 화면의 선택지는 '기존 품번에 연결'(A-06 `link_to`=후보 품번, 핵심 속성 충돌이 있으면 `accept_conflicts` 확인 필요), '신규 등록'(A-06 `link_to` 없음. confirmed 후보가 있으면 비활성이고 서버도 `duplicate_unresolved`로 막는다), '반려'(A-07)다. 목업의 `duplicate_decision`(PATCH)은 없애고 결정을 승인 요청에 담는다.
@@ -823,7 +838,7 @@ parts:
 
 `registry.ontology.compile.compile_ontology(src_dir) -> CompiledOntology`가 원본을 읽어 검사하고, 상속을 펼친 불변 객체를 만든다. sync와 테스트가 같은 함수를 쓴다. 그래서 테스트는 Neo4j 없이도 실제 규칙으로 돌고, 가짜 저장소에 규칙을 다시 구현할 일이 없다.
 
-- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우.
+- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우.
 - **펼치기**: 리프 클래스마다 조상 경로를 따라 제약을 필드 단위로 병합한 '유효 속성 명세', 상속된 핵심 속성, `family_root`(가장 가까운 `key_properties` 정의 클래스), 적용 규칙 목록, `sibling_markers`(같은 부모의 다른 리프가 가진 구분 속성 중 이 클래스에 없는 것, 7절 형제 근거 게이트)를 계산한다.
 - **해시**: 파일 바이트가 아니라 컴파일 결과를 키 정렬한 정규 JSON의 SHA-256이다. CSV 행 순서나 주석만 바뀌면 해시가 같다.
 - **버전 올림 기준**: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념 추가, major = 제품 보호 검사(10.4절 3번)에 걸려 마이그레이션이 필요한 변경. `ontology diff`가 이전 스냅샷과 비교해 필요한 최소 올림 수준을 제안하고, 실제 올림이 그보다 낮으면 sync가 실패한다.
@@ -866,17 +881,24 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 | 표기 | `(:Term {norm, text})-[:DENOTES]->(:Class \| :Concept \| :Property)` | |
 | 규칙 | `(:Rule {id, type, spec_json, severity, message})-[:APPLIES_TO]->(:Class)` | 유형별 필드는 `spec_json` |
 | 버전 | `(:OntologyVersion {version, hash, git_commit, git_dirty, compiler_version, snapshot, applied_at, applied_by, current})` | `snapshot`은 컴파일 결과 JSON. 옛 버전도 지우지 않는다. 볼륨을 잃어도 `git_commit`과 `compiler_version`으로 다시 컴파일해 해시로 확인할 수 있다 |
-| 제품 | `(:Part {part_no, created_at, updated_at, created_by_review, blocking_key, <속성값>})-[:INSTANCE_OF]->(:Class)` | 개념형 값도 코드 문자열로 노드 속성에 둔다(`material: "SUS304"`). `created_by_review`는 ULID `review_id`. `blocking_key`는 아래 참고 |
+| 제품 | `(:Part {part_no, created_at, updated_at, record_origin, created_by_review?, blocking_key, <속성값>})-[:INSTANCE_OF]->(:Class)` | 개념형 값도 코드 문자열로 노드 속성에 둔다(`material: "SUS304"`). `record_origin`은 이 품목을 만든 경로(`review`·`seed`·`import`, `src/registry/origin.py`의 `ORIGINS`. 예약 `origin`과 같은 목록)이고 `ON CREATE`로만 쓴다(CR-002). `created_by_review`는 `record_origin=review`일 때만 있는 ULID `review_id`이고, 시드·들여온 품목에는 이 속성이 없다(표지값을 두지 않는다). 메타 필드는 예약 키(10.1절 검사)뿐이라, 이전 명령도 `:Part`에 `migrated_at` 같은 표시를 쓰지 않는다. `blocking_key`는 아래 참고 |
 | 제품 값 | `(:Part)-[:HAS_VALUE {prop}]->(:Concept)` | 개념형 값의 그래프 탐색용. 노드 속성과 항상 같이 갱신 |
-| 협력사 품번 | `(:SupplierPart {key, supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})`, `(:SupplierPart)-[:REFERS_TO {source, review_id}]->(:Part)` | `key = "<supplier>\|<normalize_part_no(supplier_part_no)>"`, `supplier_part_no`는 원래 표기. `source`는 `input`·`document`·`seed` |
+| 협력사 품번 | `(:SupplierPart {key, supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})`, `(:SupplierPart)-[:REFERS_TO {source, review_id?}]->(:Part)` | `key = "<supplier>\|<normalize_part_no(supplier_part_no)>"`, `supplier_part_no`는 원래 표기. `source`는 `input`·`document`·`seed`이고 출처를 함께 정한다: `input`·`document`면 `review_id`는 ULID, `seed`면 `review_id`가 없다. `source`·`review_id`는 관계를 처음 만들 때만 쓴다(`ON CREATE`, CR-002 D9). 나중 검토 건이 같은 연결을 다시 확인해도 바뀌지 않고, 그 확인은 운영 DB `review_action`과 `(:SourceDoc)-[:DESCRIBES]->(:Part)`가 기록한다 |
 | 문서 연결 | `(:SourceDoc {doc_id})-[:DESCRIBES]->(:Part)` | `doc_id`는 ULID. 문서 메타데이터 본체는 운영 DB |
 | 품번 순번 | `(:Sequence {name: "part", next, prefix, digits})` | 품번의 주인인 마스터에 순번을 둔다(원칙 11). `prefix`·`digits`는 품번 형식(`settings.part_no`)을 처음 만들 때 기록하고 이후 바꾸지 않는다(CR-001). 아래 '품번 형식' 참고 |
 | 품번 예약 | `(:PartReservation {part_no, review_id, origin, status, created_at, used_at, voided_at, void_reason})` | 번호마다 노드 하나다(D20). `origin`은 `review`(검토 건이 예약)·`seed`(시드 품번)·`import`(값 자리만, 나중에 ERP 기존 품번)이고, `seed`·`import`면 `review_id`는 null이고 상태는 `used`뿐이다. `status`는 `active`(대기) → `used`(신규 등록 커밋) 또는 `void`(쓰이지 않음)이고, 어떤 번호도 다시 `active`가 되지 않는다(재사용 없음). 폐기하면 `voided_at`과 `void_reason`(`rejected`·`linked`·`part_no_collision`, 이슈 코드와 분리한 닫힌 목록, 이전 데이터는 null)을 남긴다. 상태 전이는 아래 '예약 상태 기계' |
 | 등록 잠금 | `(:DedupeLock {key})` | 신규 등록 트랜잭션이 첫 문장으로 쓰기 잠금을 잡는 노드. `key`는 `blocking_key`, 없으면 `"family:<family_root>"` |
 
-- **고유 제약**(Community 지원): `Class.code`, `Property.key`, `Scheme.code`, `Concept.code`, `Term.norm`, `Rule.id`, `Part.part_no`, `Supplier.code`, `SupplierPart.key`, `SourceDoc.doc_id`, `OntologyVersion.version`, `Sequence.name`, `PartReservation.part_no`, `DedupeLock.key`. `PartReservation.review_id`는 고유가 아닌 일반 인덱스다(D20). 존재·노드 키 제약은 Enterprise 전용이라 쓰지 않고 컴파일 검사가 대신한다. 예약의 `status`·`origin`·`void_reason` 값도 속성 값 제약이 없으므로 코드(쿼리 상수와 `src/registry/part_no.py`의 `VOID_REASONS`·`ORIGINS`)가 지킨다. null `review_id`(시드 예약)는 일반 인덱스에 들어가지 않을 뿐 문제가 없다.
+- **고유 제약**(Community 지원): `Class.code`, `Property.key`, `Scheme.code`, `Concept.code`, `Term.norm`, `Rule.id`, `Part.part_no`, `Supplier.code`, `SupplierPart.key`, `SourceDoc.doc_id`, `OntologyVersion.version`, `Sequence.name`, `PartReservation.part_no`, `DedupeLock.key`. `PartReservation.review_id`는 고유가 아닌 일반 인덱스다(D20). 존재·노드 키 제약은 Enterprise 전용이라 쓰지 않고 컴파일 검사가 대신한다. 예약의 `status`·`origin`·`void_reason` 값도 속성 값 제약이 없으므로 코드(쿼리 상수와 `src/registry/part_no.py`의 `VOID_REASONS`, `src/registry/origin.py`의 `ORIGINS`)가 지킨다. `:Part.record_origin`도 같다. null `review_id`(시드 예약)는 일반 인덱스에 들어가지 않을 뿐 문제가 없다.
 - **품번 형식**(CR-001): 신규 품번은 `settings.yaml`의 `part_no: {prefix: "P-", digits: 11}`, 즉 `P-` + 0으로 채운 숫자 11자리(`P-00000000001`, 13자)다. 품번에 분류 같은 의미를 담지 않는 단일 순번이고, 고정 폭이라 문자열 정렬이 번호 순서와 같다. 체크 디짓은 없다. 형식 객체는 `src/registry/part_no.py`의 `PartNoFormat`(순수 함수)이고, 순번 1~`10**digits - 1`만 낸다. 모두 0인 번호(`P-00000000000`)는 형식에 맞지 않는다. 형식은 `:Sequence`에 처음 기록하고, 예약·seed load 트랜잭션이 잠금 직후 설정과 비교한다: 기록이 설정과 다르거나 둘 중 하나만 있으면 `PartNoFormatMismatch`, 기록이 없는데 발급 이력(`origin`이 `review`이거나 없는 예약, 또는 `next > 1`)이 있으면 `PartNoFormatUnrecorded`, 상한을 넘으면 `PartNoExhausted`. 셋 모두 쓰지 않고 멈춘다. 첫 발급 뒤에는 형식을 바꿀 수 없다(바꾸려면 DB 초기화).
 - **예약 상태 기계**(CR-001 3절 #neo4j의 T0~T10): 시드 품번 → `used`(seed load, T0). 신규 승인 → `active`(T1), 같은 검토 건이 다시 예약하면 같은 번호(T2, `used`면 그 번호 T7). 신규 등록 커밋 → `used`(T3), 기존 품번 연결 커밋 → `void(linked)`(T4), 등록이 `part_no_collision`으로 롤백 → `void(part_no_collision)`(T5), 반려 → `void(rejected)`(T6), reconcile `--apply`가 운영 DB에서 종료된 검토 건의 `active` → `void`(T8), migrate가 이전 데이터를 `used`·`origin=review`로(T9·T10). 불변식: `origin=review`면 `review_id`마다 `active`·`used`는 각각 최대 하나, `seed`·`import`는 `review_id`가 null이고 `used`뿐, 현재 형식의 `:Part`에는 같은 번호의 `used` 예약이 하나, 어떤 번호도 다시 `active`가 되지 않는다, 새 번호는 예약 노드도 `:Part`도 없는 번호뿐이다. 방치된 `active`는 자동 만료하지 않는다(reconcile이 보고만 한다).
+- **출처 불변식**(CR-002 3절 #neo4j. 속성 값 제약이 없으므로 코드와 reconcile이 지킨다):
+  - P1: 이전이 끝난 DB에서 모든 `:Part`의 `record_origin`은 `ORIGINS` 중 하나다(reconcile 검사 6)
+  - P2: `record_origin=review`면 `created_by_review`가 있고(ULID), `seed`·`import`면 없다(검사 7a·7b)
+  - P3: `REFERS_TO.source`가 `input`·`document`면 `review_id`가 ULID, `seed`면 없다(`registry migrate parts`가 어긋난 관계를 보고한다)
+  - P4: `REFERS_TO`의 `source`·`review_id`는 처음 연결한 쪽의 값이다. InMemory 구현은 연결에 `review_id`를 두지 않으므로 P4의 `review_id` 쪽은 Neo4j 테스트만 지킨다
+  - P5: 현재 형식의 `:Part`라면 같은 번호의 `used` 예약 출처가 `record_origin`과 같고, `review`면 예약 `review_id`가 `created_by_review`와 같다. 정상 경로가 보장하고(seed load의 T0, 신규 등록의 T3이 같은 트랜잭션) 검사 8이 보고한다
+- **null 안전 비교**(CR-002 D4): 출처·소유 속성(`created_by_review`, `review_id`, `origin`, `record_origin`, `source`)은 Cypher에서 `<>`, `NOT x = …`, `NOT x IN …`으로 비교하지 않는다. Cypher에서 null과의 비교는 null(WHERE에서 거짓)이라 '다른 소유자면 막는다'가 null 소유자(시드)를 통과시킨다. 걸러 낼 때는 `= $값`(null이 빠지는 것이 의도일 때만), `IS NULL`·`IS NOT NULL`, `coalesce`를 쓰고, 소유 확인(다르면 롤백)은 값을 읽어 Python `!=`로 한다. 쿼리 상수를 두는 모듈은 `tests/unit/test_query_null_safety.py`가 정적으로 검사한다.
 - **협력사 품번 비교 키**: `normalize_part_no(text)`는 NFKC, 대문자, 공백·하이픈·점·슬래시 제거다. "HB-0830", "HB0830", "hb 0830"은 같은 키가 된다. 화면에는 원래 표기를 보인다.
 - **블로킹 키와 인덱스**: 등록·시드 적재 때 `CompiledOntology.blocking_key(class_code, values)`가 `"<family_root>|<prop>=<value>|…"`(속성 이름순)를 계산해 `:Part.blocking_key`에 저장한다. 블로킹 속성 값 중 하나라도 null이면 `blocking_key`도 null이다. 인덱스는 `:Part(blocking_key)` range index 하나이고, 이름이 고정이라 DDL에 쿼리 조립이 필요 없다. 블로킹 속성마다 인덱스를 만들고 `p[k]` 동적 접근으로 찾던 v0.3.1 방식은 인덱스를 쓰지 못해 버렸다.
 - **고정 DDL**: 고유 제약과 인덱스 DDL은 모두 `ontology/ddl.py`의 고정 문자열이다. 쿼리 문자열을 조립하는 예외는 없다. 예전 모델의 제약을 지우는 문장(`DROP CONSTRAINT … IF EXISTS`)을 맨 앞에 둔다. DDL을 실행한 뒤에는 `CALL db.awaitIndexes()`로 인덱스가 모두 ONLINE이 될 때까지 기다린다(만드는 중인 인덱스는 쿼리 계획에 쓰이지 않는다).
@@ -894,7 +916,7 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 바뀐 제약에 영향받는 기존 `:Part` 수(예: "length max 300→100: 기존 품목 2건이 범위 밖이 됨"), 필요한 최소 버전 올림 수준(10.2절)을 출력한다.
 5. 고유 제약·인덱스 DDL(`IF EXISTS`·`IF NOT EXISTS`, 10.3절 '고정 DDL')을 문장마다 자동 커밋으로 먼저 실행하고 인덱스를 기다린다(Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다). 나머지 적용은 트랜잭션 하나다. 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
 6. sync는 `:Part`·`:SupplierPart`·`:Supplier`·`:SourceDoc`·`:Sequence`·`:PartReservation`·`:DedupeLock`을 건드리지 않는다.
-7. 시드 제품은 `registry seed load`가 적재한다. 시드 값은 정규형(개념은 코드, 숫자는 기준 단위)으로 적고, 현재 스냅샷의 `CompiledOntology.validate()`를 통과해야 적재된다. 쓰기는 `register`와 같은 Cypher 조각(`product_queries.UPSERT_PART`)을 MERGE로 쓰고(멱등), 값은 `CompiledOntology.project()`로 명세 안의 키만 쓴다. 협력사 목록(`suppliers.yaml`)을 `:Supplier`로, 시드 협력사 품번을 `REFERS_TO {source: "seed"}`로 적재한다. 품번은 한 트랜잭션에서 다음 규칙을 따른다(CR-001 5절, V1):
+7. 시드 제품은 `registry seed load`가 적재한다. 시드 값은 정규형(개념은 코드, 숫자는 기준 단위)으로 적고, 현재 스냅샷의 `CompiledOntology.validate()`를 통과해야 적재된다. 쓰기는 `register`와 같은 Cypher 조각(`product_queries.UPSERT_PART`)을 MERGE로 쓰고(멱등), 값은 `CompiledOntology.project()`로 명세 안의 키만 쓴다. 협력사 목록(`suppliers.yaml`)을 `:Supplier`로, 시드 협력사 품번을 `REFERS_TO {source: "seed"}`(`review_id` 없음)로 적재한다. 시드 `:Part`는 `record_origin=seed`이고 `created_by_review`가 없다(CR-002). 출처는 `UPSERT_PART`가 돌려준 `record_origin`으로 확인한다(CR-002 D7): `seed`가 아니면 시드 값으로 덮어쓰지 않고 실패한다. 검토 건·들여온 품목이면 그 품번과 출처를 보이고, 출처 기록이 없으면(이전 전 데이터) `registry migrate parts --apply`를 먼저 하라고 안내한다. 한 트랜잭션이라 아무것도 쓰지 않는다. 품번은 한 트랜잭션에서 다음 규칙을 따른다(CR-001 5절, V1):
    - `:Sequence` 잠금 직후 형식을 판단한다(10.3절 '품번 형식'). `:Sequence`가 없으면 `next = 1`과 현재 형식으로 만든다
    - 현재 형식에 맞는 시드 품번(`data/seed/parts.yaml`의 `P-00000000001`~`P-00000000003`)마다 `origin=seed`, `review_id=null`인 `used` 예약을 MERGE한다(T0). 같은 번호를 검토 건이 이미 예약했으면 seed load를 실패시킨다
    - 현재 접두어로 시작하지 않는 시드 품번(예: 옛 체계의 `B-10234`)은 예약 없이 적재한다(순번 번호와 겹칠 수 없다)
@@ -950,7 +972,7 @@ Cypher는 `src/registry/stores/product_queries.py`에 상수로 두고 모두 �
 - `void_active_reservation(review_id, reason)` → `part_no | None`. 그 검토 건의 `origin=review`, `status="active"` 예약을 `void`로 바꾸고 `voided_at`·`void_reason`을 남긴 뒤 그 번호를 돌려준다. `active`가 없으면(이미 `used`·`void`) 아무것도 하지 않고 None이다(재실행이 정상 경로라 예외로 하지 않는다). `reason`은 이슈 코드가 아니라 `part_no.VOID_REASONS`(`rejected`·`linked`·`part_no_collision`)이고, 목록 밖이면 쓰기 전에 `ValueError`. 부르는 곳은 register 노드(T5), review 노드(T6), `service.reconcile`(T8)이다. 노드와 번호는 지우지 않는다. 연결할 때 State의 `part_no`는 연결 대상 품번이라 `(review_id, part_no)`로는 남은 예약을 찾을 수 없어 `review_id`만 받는다(CR-001에서 `void_reservation(review_id, part_no, reason)`을 지우고 바꿨다)
 - `register_part(...)` → `{outcome, issues}`. 10.7절 2~6을 트랜잭션 하나로 처리. 예약 상태 전환(T3·T4)도 같은 트랜잭션이다
 - 두 구현(`Neo4jProductRepo`, `InMemoryProductRepo`) 모두 생성자로 `PartNoFormat`을 받는다(Protocol 밖). 조립은 `context.build_backend`·데모 백엔드 한 곳이고, seed load도 형식을 받는다
-- 웹 조회(Step 10): `list_parts(class_codes, q, page, size)`, `get_part_detail(part_no)`(값, 협력사 품번, `SourceDoc` 목록), `list_suppliers()`, `count_by_class()`. 모두 읽기 전용
+- 웹 조회(Step 10): `list_parts(class_codes, q, page, size)`, `get_part_detail(part_no)`(값, 협력사 품번, `SourceDoc` 목록, 출처 `record_origin`. 출처 기록이 없는 이전 전 품목이면 추정하지 않고 None을 그대로 주고, 오류로 바꾸는 것은 API 층이다. CR-002), `list_suppliers()`, `count_by_class()`. 모두 읽기 전용
 - `current_ontology_version(tx)` → 등록 트랜잭션 안에서 현재 버전 확인
 
 ```cypher
@@ -1001,10 +1023,10 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 3. 신규 등록이면:
     1. 잠금: `MERGE (l:DedupeLock {key: $lock_key}) SET l.at = timestamp()`를 첫 쓰기로 실행한다. `lock_key`는 `blocking_key`, 없으면 `"family:<family_root>"`. 같은 블로킹 키의 신규 등록은 이 노드의 쓰기 잠금으로 직렬화된다(다중 프로세스로 가도 유지된다).
     2. 중복 재확인: 같은 트랜잭션에서 `FIND_CANDIDATES_*`를 다시 실행하고 `similarity.score_candidates`로 판정한다. confirmed가 하나라도 있으면 롤백하고 `duplicate_appeared`(error, `data`에 새 후보), `register_outcome="stale"`. 검토 중에 같은 부품이 먼저 등록된 경우다.
-    3. `MERGE (p:Part {part_no})`, `ON CREATE SET created_at, created_by_review = $review_id`. 이어서 `p.created_by_review`가 현재 `review_id`와 다르면 롤백하고 `part_no_collision`. 롤백 뒤 register 노드가 별도 트랜잭션으로 `void_active_reservation(review_id, "part_no_collision")`을 불러(T5), 다음 승인 때 reserve가 새 번호를 받게 한다(같은 번호로 영원히 충돌하는 교착을 막는다). 순번이 Neo4j에 있고 예약이 `:Part`가 있는 번호를 건너뛰므로(10.6절) 정상 경로에서는 일어나지 않는다. 예약 뒤 같은 번호의 `:Part`가 다른 경로로 생긴 경우의 안전망이다.
+    3. `MERGE (p:Part {part_no})`, `ON CREATE SET created_at, created_by_review = $review_id, record_origin = "review"`(출처는 처음 만들 때만, CR-002). 이어서 돌려받은 `p.created_by_review`를 Python에서 현재 `review_id`와 비교해 다르면 롤백하고 `part_no_collision`(`data`에 그 품목의 `created_by_review`·`record_origin`). 시드·들여온 품목은 `created_by_review`가 없으므로 다른 검토 건의 품목으로 판정된다. `SET p += $values`가 이 확인보다 앞이어도 같은 트랜잭션이 롤백되므로 기존 값은 그대로다. 롤백 뒤 register 노드가 별도 트랜잭션으로 `void_active_reservation(review_id, "part_no_collision")`을 불러(T5), 다음 승인 때 reserve가 새 번호를 받게 한다(같은 번호로 영원히 충돌하는 교착을 막는다). 순번이 Neo4j에 있고 예약이 `:Part`가 있는 번호를 건너뛰므로(10.6절) 정상 경로에서는 일어나지 않는다. 예약 뒤 같은 번호의 `:Part`가 다른 경로로 생긴 경우의 안전망이다.
     4. 같으면 `INSTANCE_OF`, 값은 `CompiledOntology.project()`로 명세 안의 키만 `SET p += $values`(개념형은 코드), `p.blocking_key` 설정, 개념형마다 같은 `prop`의 `HAS_VALUE`를 지우고 `MATCH (x:Concept {code})`로 다시 연결(개념이 없으면 롤백).
    `link_to`면 `MATCH`로 찾고 기존 값은 바꾸지 않는다(잠금·중복 재확인 없음).
-4. 저장할 협력사 품번(`decision.supplier_part_to_write(state)`, reserve 3과 같은 순수 함수: `supplier`가 있고, 입력값이거나 `confirm_doc_supplier_part_no`로 확인된 문서값)이 있으면 비교 키로 `:SupplierPart`를 MERGE하고, 이미 다른 `:Part`로 `REFERS_TO`가 있으면 롤백하고 `supplier_part_taken`(reserve가 검사했어도 트랜잭션 안에서 다시 확인한다). 아니면 `REFERS_TO {source, review_id}`를 MERGE. 저장할 협력사 품번이 없으면 연결하지 않는다. `:SourceDoc` 연결을 MERGE.
+4. 저장할 협력사 품번(`decision.supplier_part_to_write(state)`, reserve 3과 같은 순수 함수: `supplier`가 있고, 입력값이거나 `confirm_doc_supplier_part_no`로 확인된 문서값)이 있으면 비교 키로 `:SupplierPart`를 MERGE하고, 이미 다른 `:Part`로 `REFERS_TO`가 있으면 롤백하고 `supplier_part_taken`(reserve가 검사했어도 트랜잭션 안에서 다시 확인한다). 아니면 `REFERS_TO`를 MERGE하고 `source`·`review_id`는 `ON CREATE`로만 쓴다(CR-002 D9). 이미 같은 `:Part`로 연결돼 있으면(시드 협력사 품번을 다시 확인한 경우 등) 처음 출처가 남는다. 저장할 협력사 품번이 없으면 연결하지 않는다. `:SourceDoc` 연결을 MERGE.
 5. 같은 트랜잭션에서 저장된 값을 다시 읽어 `CompiledOntology.validate()`로 재검증. 오류면 롤백하고 `revalidation_failed`. `link_to`면 기존 품목의 오류는 등록을 막지 않고 경고로 기록한다.
    이어서 같은 트랜잭션에서 예약 상태를 바꾼다(CR-001 Q19, dry_run 롤백 지점 앞). 신규면 이 검토 건의 그 번호 `active` 예약을 `used`로(T3). 매치되는 `active`가 없으면(없거나 `void`) 폐기된 번호로 `:Part`를 만들지 않도록 롤백하고 `part_no_collision`(`data.reason="reservation_not_active"`), 다음 승인 때 새 번호를 받는다(D-b). `link_to`면 이 검토 건에 남은 `active` 예약을 `void(linked)`로(T4, 없으면 아무것도 하지 않는다). 연결이 실패(`link_not_found`·`link_conflict`)하면 예약은 `active`로 남아, 이어서 신규로 승인하면 같은 번호를 쓴다. 2의 재실행 경로(`ALREADY_REGISTERED`)는 이미 `used`이므로 전환을 건너뛴다.
 6. 커밋하고 `register_outcome="committed"`. `dry_run`이면 롤백하고 `register_outcome="dry_run"`, 7을 건너뛴다. 5의 상태 전환도 함께 되돌려져 예약은 `active` 그대로다.
@@ -1021,9 +1043,13 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 - **품번 형식·용량 오류**(CR-001): `PartNoFormatMismatch`·`PartNoFormatUnrecorded`·`PartNoExhausted`(10.3절 '품번 형식')는 설정 오류나 용량 오류라 일시 오류 목록에 없고 재시도하지 않는다. 노드 오류로 끝나 검토 건이 `failed`가 되고 `failed_reason`에 예외 메시지가 남는다. CLI `run`·`resume`·`retry`·`seed load`는 traceback 없이 안내 메시지와 종료 코드 1로 끝낸다. 원인을 고친 뒤 `registry retry`로 이어 간다. 형식 기록이 없는데 발급 이력이 있으면 평가 DB는 `registry eval prepare`, 개발 DB는 초기화 뒤 시드 재적재로 푼다(형식 이전 명령은 두지 않는다. 발급한 번호는 바꿀 수 없다).
 - **반려의 쓰기 순서와 회복**(CR-001 T6·R3): review 노드는 재개 값이 반려면 `ProductRepo.void_active_reservation(review_id, "rejected")`(Neo4j)를 먼저 하고 `record_resume`(운영 DB)을 나중에 한다. 운영 DB를 먼저 `rejected`로 바꾼 뒤 Neo4j가 실패하면 화면에 '반려됨'과 '실패'가 섞이기 때문이다. review 노드는 interrupt를 품고 있어 노드 재시도 정책을 걸지 않는다(`RETRY_NODES`에 없다. 재개 뒤 노드 안에서 다시 돌리면 재개 값을 잃고 다시 interrupt한다). 그래서 폐기가 Neo4j 일시 오류로 실패하면 검토 건이 `failed`가 되고, 운영 DB에는 아무것도 쓰이지 않으며, 예약은 `active`로 남는다. `registry retry`로 이어 가면 LangGraph가 저장된 재개 값으로 review를 다시 실행해 폐기 → 기록을 한다. 폐기 뒤 운영 DB 쓰기가 실패한 경우에도 다시 실행하면 폐기는 None(이미 `void`)이고 운영 DB 쓰기는 `action_id`로 멱등하다. 반려 처리 중 실패한 건을 retry 없이 다른 조치로 재개하면, 예약이 이미 `void`면 승인 때 새 번호를 받는다(번호 하나가 비고 끝난다. 10.7절 5의 D-b가 `void` 번호로의 등록을 막는다). auto 모드는 반려하지 않으므로 이 쓰기가 없다.
 - **재실행**: `registry retry <review_id>`는 같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 모든 쓰기 노드가 멱등이라 안전하다. review 노드가 재개 값을 받은 뒤 쓰기 도중 죽었다면, LangGraph는 체크포인트에 남은 재개 값으로 노드를 다시 실행하므로 다시 interrupt하지 않는다. 설치한 LangGraph에서 이 동작을 Step 1에서 확인하고 Step 8 테스트로 고정한다.
-- **저장소 간 정합**: Neo4j 커밋(10.7절 6) 뒤 운영 DB 기록(7)이 실패하고 아무도 retry하지 않으면 두 저장소가 어긋난다. `registry reconcile`은 `created_by_review`가 있는 `:Part` 중 `review_task.status`가 registered가 아닌 건을 찾아 목록을 출력하고(운영 DB에 그 검토 건이 아예 없는 품목은 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다. 운영 DB를 새로 만들었거나 다른 DB의 건이다), `--apply`면 7을 다시 실행한다(멱등). 뼈대는 목록 출력까지가 완료 기준이다.
-- **예약 정합**(CR-001 7절): `registry reconcile`은 이어서 품번 예약을 검사한다. ① 운영 DB에서 종료된 검토 건(`rejected`, 또는 예약과 다른 품번으로 `registered`된 연결)의 `active` 예약 ② `settings.reconcile.stale_reservation_days`(30일)보다 오래된, 진행 중인 검토 건의 `active` 예약 ③ 현재 형식의 `:Part`인데 같은 번호의 `used` 예약이 없음 ④ 운영 DB `reserved_part_no`와 Neo4j의 그 검토 건 마지막 예약이 다름 ⑤ `void(rejected)`인데 운영 DB 검토 건이 `rejected`가 아님(반려 폐기 뒤 운영 DB 기록 전에 멈춘 건). `--apply`는 등록 기록 누락과 ①만 고친다(①은 `void_active_reservation`으로 반려면 `rejected`, 연결이면 `linked`, T8). ②~⑤는 보고만 하고, ⑤는 `registry retry`를 안내한다. 운영 DB에 검토 건이 없는 예약은 ①②④⑤에서 판단하지 않는다. 예약 읽기는 `ProductRepo`가 아니라 운영 도구 전용 읽기 Protocol `ReservationAudit`(`stores/reservation_audit.py`)로 하고, 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다. 시드 예약(`origin=seed`, `review_id` null)은 운영 DB와 조인하지 않는다.
-- **예약 이전**: `registry migrate reservations`는 이전 데이터를 지금 모델로 옮긴다. 옛 모양(review_id마다 노드 하나 + `voided` 목록)을 번호마다 노드 하나로 바꾸고(D20), 이어서 같은 트랜잭션에서 `origin`이 없는 예약에 `origin=review`를 채우고(T10), `active`인데 같은 번호의 `:Part`를 그 검토 건이 만든 예약을 `used`로 바꾼다(T9, `used_at = p.created_at`). 기본은 dry run이고 `--apply`일 때만 쓴다. 다시 돌리면 대상이 없다. 형식은 기록하지 않는다. 종료된 검토 건의 `active` 예약은 운영 DB를 봐야 하므로 reconcile이 맡는다. 운영 순서: `migrate reservations` → `migrate reservations --apply` → `reconcile` → `reconcile --apply`.
+- **저장소 간 정합**: Neo4j 커밋(10.7절 6) 뒤 운영 DB 기록(7)이 실패하고 아무도 retry하지 않으면 두 저장소가 어긋난다. `registry reconcile`은 검토 건이 신규 등록한 `:Part`(`record_origin=review`, CR-002 D6) 중 `review_task.status`가 registered가 아닌 건을 찾아(`created_by_review`가 없는 행은 여기서 건너뛰고 출처 검사 7a가 보고한다) 목록을 출력하고(운영 DB에 그 검토 건이 아예 없는 품목은 '어긋남'이 아니라 '이 운영 DB에 없음'으로 따로 보인다. 운영 DB를 새로 만들었거나 다른 DB의 건이다), `--apply`면 7을 다시 실행한다(멱등). 뼈대는 목록 출력까지가 완료 기준이다.
+- **예약 정합**(CR-001 7절): `registry reconcile`은 이어서 품번 예약을 검사한다. ① 운영 DB에서 종료된 검토 건(`rejected`, 또는 예약과 다른 품번으로 `registered`된 연결)의 `active` 예약 ② `settings.reconcile.stale_reservation_days`(30일)보다 오래된, 진행 중인 검토 건의 `active` 예약 ③ 현재 형식의 `:Part`인데 같은 번호의 `used` 예약이 없음 ④ 운영 DB `reserved_part_no`와 Neo4j의 그 검토 건 마지막 예약이 다름 ⑤ `void(rejected)`인데 운영 DB 검토 건이 `rejected`가 아님(반려 폐기 뒤 운영 DB 기록 전에 멈춘 건). `--apply`는 등록 기록 누락과 ①만 고친다(①은 `void_active_reservation`으로 반려면 `rejected`, 연결이면 `linked`, T8). ②~⑤는 보고만 하고, ⑤는 `registry retry`를 안내한다. 운영 DB에 검토 건이 없는 예약은 ①②④⑤에서 판단하지 않는다. 예약 읽기는 `ProductRepo`가 아니라 운영 도구 전용 읽기 Protocol `RegistryAudit`(`stores/registry_audit.py`. CR-001의 `ReservationAudit`·`reservation_audit.py`를 CR-002에서 이름만 넓혔다)로 하고, 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다. 판단은 순수 함수가 한다. 시드 예약(`origin=seed`, `review_id` null)은 운영 DB와 조인하지 않는다.
+- **출처 정합**(CR-002 D15): reconcile은 이어서 `:Part`의 출처를 검사한다. 모두 보고만 하고(`--apply`로 고치지 않는다) 어긋남 수에 넣는다. ⑥ `record_origin`이 없는 `:Part`(이전 전 데이터. `registry migrate parts --apply`를 안내하고, 그 뒤에도 남으면 사람이 판단한다) ⑦a `review`인데 `created_by_review`가 없음 ⑦b `seed`·`import`인데 `created_by_review`가 있음 ⑧ 현재 형식이고 같은 번호의 `used` 예약이 있는 `:Part`인데 예약 출처가 `record_origin`과 다르거나, `review`인데 예약 `review_id`가 `created_by_review`와 다름(`origin`이 없는 이전 예약은 `review`로 본다). 한 품목을 여러 검사에서 겹쳐 세지 않는다: 출처가 없으면 ⑥만, `review`인데 `created_by_review`가 없으면 ⑦a만 보고하고, 예약이 없거나 다른 접두어인 품번은 ⑧에서 빠진다(③의 몫). `created_by_review`의 ULID 형식은 검사하지 않는다. 읽기는 같은 `RegistryAudit`가 하고 비교는 Python이 한다(10.3절 'null 안전 비교').
+- **예약 이전**: `registry migrate reservations`는 이전 데이터를 지금 모델로 옮긴다. 옛 모양(review_id마다 노드 하나 + `voided` 목록)을 번호마다 노드 하나로 바꾸고(D20), 이어서 같은 트랜잭션에서 `origin`이 없는 예약에 `origin=review`를 채우고(T10), `active`인데 같은 번호의 `:Part`를 그 검토 건이 만든 예약을 `used`로 바꾼다(T9, `used_at = p.created_at`). 기본은 dry run이고 `--apply`일 때만 쓴다. 다시 돌리면 대상이 없다. 형식은 기록하지 않는다. 종료된 검토 건의 `active` 예약은 운영 DB를 봐야 하므로 reconcile이 맡는다.
+- **품목 출처 이전**(CR-002 D11): `registry migrate parts`는 기존 데이터가 있는 DB의 `:Part`·`REFERS_TO`를 새 모양으로 옮긴다. 기본은 dry run이고, `--apply`면 한 쓰기 트랜잭션에서 다시 읽고 분류한 뒤 쓴다(계획과 적용 사이의 변화를 피한다). 다시 돌리면 대상이 없다(멱등). ① `record_origin`이 없는 `:Part`를 `created_by_review`로 분류한다(분류는 Python): 옛 표지값 `'seed'`면 `record_origin=seed`로 하고 `created_by_review`를 지운다, ULID면 `record_origin=review`(`created_by_review`는 그대로), 그 밖(null, `rv-0001` 같은 표시 번호, 테스트용 키)은 쓰지 않고 보고만 한다(검사 ⑥이 계속 보고한다) ② `record_origin=seed`인데 옛 표지값 `created_by_review='seed'`가 남은 `:Part`(CR-002 구현 중간 단계의 코드로 seed load한 DB)는 `created_by_review`를 지운다 ③ `review_id='seed'`인 `REFERS_TO`는 `source=seed`면 `review_id`를 지우고, 아니면 불일치로 보고만 한다. 이미 덮어쓴 `REFERS_TO.source`(CR-002 이전에는 나중 연결이 출처를 덮어썼다)는 그래프에 이전 값이 없어 되살리지 않는다. 옛 표지값 `'seed'`는 이 이전 모듈에만 남는다.
+- **검토 payload 이전**(CR-002): `registry migrate review-payloads`는 운영 DB `review_payload`에서 `contract_version`이 현재보다 낮은 행을 올린다. 기본은 dry run이고 `--apply`일 때만 쓰며, 멱등하다. 버전 값만 바꾼 결과가 현재 계약 모델로 검증되는 행만 올리고, 검증에 실패하는 행은 바꾸지 않고 보고만 한다(사람이 판단한다). 읽을 때 몰래 변환하지 않으므로(9.1절) 계약 버전을 올린 뒤에는 이 명령이 A-04·A-05의 409 `PAYLOAD_OUTDATED`를 푼다.
+- **운영 순서**(하나로 고정): `registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry reconcile --apply`. 각 명령은 `--apply` 없이 먼저 돌려 바뀔 것을 확인한다. 이전들의 쓰기는 서로 의존하지 않지만, 운영자가 따를 순서가 둘이면 헷갈리므로 한 줄로 둔다. 이 순서와 API 오류의 `details.command` 같은 운영 명령 문자열은 API와 CLI가 한 모듈을 함께 쓰고, 형식은 `registry …`(앞의 `uv run` 없이)다.
 - **동시성**: 뼈대는 단일 프로세스다. register의 버전 확인은 Community의 read committed에서 잠금이 아니므로, 등록과 sync가 동시에 돌면 틈이 있다. 다중 프로세스로 갈 때 `OntologyVersion` 노드에 쓰기 잠금을 거는 것은 뼈대 이후다.
 
 ### 12. LangSmith 연동
@@ -1069,6 +1095,7 @@ parts-registry/
 ├─ src/registry/
 │  ├─ config.py  context.py  state.py  contracts.py  issues.py  lifecycle.py  decision.py  similarity.py  ids.py
 │  ├─ graph.py  routing.py  tracing.py  cli.py
+│  ├─ part_no.py  origin.py   # 품번 형식(CR-001), 출처 목록 review·seed·import(CR-002). 순수 상수·함수
 │  ├─ service.py             # run·resume·retry 본체와 review_payload 기록. CLI와 웹 API가 함께 쓴다(Step 10)
 │  ├─ api/                   # app.py(FastAPI), routes_documents.py, routes_drafts.py, routes_parts.py, runner.py(실행기)
 │  ├─ nodes/                 # parse, map_class, extract, normalize, validate, dedupe,
@@ -1077,7 +1104,8 @@ parts-registry/
 │  │  │                      # source.py(OntologySource 구현), loader.py(sync·diff·seed), ddl.py, queries.py
 │  │  └─ rules/              # base.py, conditional_in.py
 │  ├─ stores/                # neo4j_client.py, product_repo.py, product_queries.py, ops_repo.py,
-│  │                         # memory_product_repo.py(시드를 읽는 InMemoryProductRepo, 테스트·gold·데모 백엔드용)
+│  │                         # memory_product_repo.py(시드를 읽는 InMemoryProductRepo, 테스트·gold·데모 백엔드용),
+│  │                         # registry_audit.py(reconcile 검사의 읽기), reservation_migration.py·part_migration.py(migrate)
 │  ├─ parsing/               # base.py(DocParser), text.py, excel.py
 │  └─ llm/                   # client.py, schemas.py, gold_llm.py(GoldLLM, 테스트·데모 백엔드용), prompts/*.md, prompts/versions.lock
 ├─ eval/                     # build_dataset.py, evaluators.py, run_eval.py
@@ -1455,7 +1483,7 @@ TypeScript + pnpm으로 바꾸고, 화면과 가짜 API를 PRD 9절·9.2절 계�
 1. 계약 모델(src/registry/contracts.py): 9절 ReviewPayload·ReviewDecisionIn과 하위 모델(ClassInfo, BlockView, PropertyView,
    IssueView, DuplicateView), 9.2절 웹 API 모델(DocumentView, StageView, DraftView, DraftEditsIn, ApplyIn, ApproveIn, RejectIn,
    SetClassIn, ActionView, PartSummary, PartView, PartExport, SupplierView, ClassNode, Page[T], ApiError).
-   contract_version "1", review_kind Literal["register", "change"](뼈대는 "register"만), reject_reason은 9절 다섯 코드.
+   contract_version "1"(CR-002 뒤 "2", 9.1절 '계약 버전 기록'), review_kind Literal["register", "change"](뼈대는 "register"만), reject_reason은 9절 다섯 코드.
    v0.3.4 필드를 모두 넣는다: review_id·doc_id(ULID)와 review_no·doc_no, PropertyView의 candidates·datatype·canonical_unit·allowed,
    ClassInfo의 code·label nullable(클래스 없음), DuplicateView.supplier_part_source, 재개 요청의 review_round(웹 필수),
    ApproveIn.confirm_doc_supplier_part_no, DocumentView의 review_round·part_no·failed_reason·last_action·duplicate_of.
@@ -1656,7 +1684,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 2a만 진행해라. 노드는 건드리�
      --allow-dirty는 APP_ENV=dev에서만 받는다. ddl.py는 고정 문자열만(고유 제약: 10.3절 목록 전부, Sequence·PartReservation(part_no)·
      DedupeLock 포함, :Part(blocking_key)·:PartReservation(review_id) 인덱스, 예전 제약을 지우는 DROP … IF EXISTS를 맨 앞에)
 7. 테스트
-   - (Neo4j 없이) 순환·없는 참조·예약 키(blocking_key, created_by_review 포함)·잘못된 정규식·decimal 블로킹 속성·
+   - (Neo4j 없이) 순환·없는 참조·예약 키(blocking_key, created_by_review 포함. CR-002 뒤 record_origin도)·잘못된 정규식·decimal 블로킹 속성·
      units.csv에 없는 canonical_unit이 컴파일 오류가 된다
    - (Neo4j 없이) sibling_markers(HexBolt) = [flangeDiameter], sibling_markers(HexFlangeBolt) = []
    - (Neo4j 없이) severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다
@@ -1695,7 +1723,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 2b만 진행해라. 노드는 건드리�
    개념형 HAS_VALUE 재연결, SupplierPart(비교 키)·Supplier MERGE, REFERS_TO {source, review_id})를 두고, registry seed load가
    이를 쓴다(시드의 created_by_review는 "seed", REFERS_TO.source는 "seed"). 값은 project()를 거친다. 시드는 validate를
    통과해야 적재하고, suppliers.yaml에 없는 협력사를 쓰면 실패한다. :Sequence {name: "part"}가 없으면 next=1로 만든다
-   (CR-001 뒤: 품번 형식 판단과 시드 예약(origin=seed, used), next 올림은 PRD 10.4절 7번)
+   (CR-001 뒤: 품번 형식 판단과 시드 예약(origin=seed, used), next 올림은 PRD 10.4절 7번.
+   CR-002 뒤: 시드는 record_origin=seed이고 created_by_review·REFERS_TO.review_id가 없다. 출처 확인도 10.4절 7번)
 5. stores/memory_product_repo.py: 시드 YAML을 읽는 InMemoryProductRepo(find_by_supplier_part, find_candidates, get_part,
    reserve_part_no, void_active_reservation — 예약과 순번도 메모리에서 같은 의미로. CR-001 전에는 void_reservation).
    find_candidates는 PRD 10.6절 두 쿼리와 같은 의미(class_codes 필터 + blocking_key 일치)를 dict 필터로 구현한다.
@@ -1973,7 +2002,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
 5. ProductRepo.register_part + nodes/register.py: PRD 10.7절 등록 순서 1~7. 신규 등록은 :DedupeLock 잠금 → 중복 재확인
    (similarity.score_candidates, confirmed면 stale + duplicate_appeared) → UPSERT_PART(project()로 명세 안 키만) →
    created_by_review 확인(part_no_collision이면 롤백 후 void_reservation(…, "part_no_collision"), CR-001 뒤 void_active_reservation(review_id, "part_no_collision")). 트랜잭션 안 협력사 품번 점유 확인
-   (decision.supplier_part_to_write가 정한 것만 저장, REFERS_TO {source, review_id}), 재검증은 CompiledOntology.validate,
+   (decision.supplier_part_to_write가 정한 것만 저장, REFERS_TO {source, review_id}. CR-002 뒤 처음 연결할 때만 쓴다), 재검증은 CompiledOntology.validate,
    dry_run이면 5 뒤 롤백. 결과는 register_outcome으로
 6. 오류 처리: PRD 11절 재시도 정책을 노드에 걸고, CLI가 영구 실패를 mark_failed로 기록. registry retry로 이어 실행.
    registry reconcile [--apply](PRD 11절 저장소 간 정합)
@@ -2004,7 +2033,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 8만 진행해라. 끝나면 보고하�
      accept_conflicts와 함께 다시 approve → registered
    - spec_05(문서 출처 협력사 품번 HB-0830): link_to 없이 approve → duplicate_unresolved, 품번 예약 없음.
      link_to P-00000000003 + accept_conflicts + confirm_doc_supplier_part_no로 approve → HB-0830이 P-00000000001에 연결돼 있으므로
-     supplier_part_taken. link_to P-00000000001 + confirm_doc_supplier_part_no로 approve → registered, HB-0830의 REFERS_TO는 하나.
+     supplier_part_taken. link_to P-00000000001 + confirm_doc_supplier_part_no로 approve → registered, HB-0830의 REFERS_TO는 하나
+     (CR-002 뒤: 그 출처는 처음 값 source=seed 그대로이고 review_id가 없다).
      confirm 없이 link_to P-00000000001로 approve하면 registered이고 :SupplierPart는 새로 쓰지 않는다
    - auto 모드 spec_05: 문서 출처 confirmed라 자동 연결하지 않고 needs_review
    - 검토 대기 중 version을 올려 sync한 뒤 approve → normalize부터 다시 돌고 새 버전으로 다시 멈춤(ontology_changed 표시),
@@ -2126,18 +2156,18 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 - **흐름**: 별도 그래프 `change`를 둔다. `load_part`(현재 값을 `extracted` 자리에, 요청 값을 `overrides`에) → `normalize` → `validate` → `dedupe`(핵심 속성이 바뀌면 다른 품번과 중복이 될 수 있다. confirmed면 D5와 같이 금지) → `stage_review` → `review`(interrupt, 화면은 변경 전·후 값을 나란히 보여 준다) → `commit_revision`. normalize·validate·dedupe·stage_review·review 노드와 `lifecycle`·`decision`은 등록 그래프의 것을 그대로 쓴다.
 - **저장(Neo4j)**: `(:Part)-[:HAS_REVISION]->(:PartRevision {key: "<part_no>#<rev>", rev, before: <바뀐 속성의 이전 값 JSON>, after: <이후 값 JSON>, changed_props, requested_by, approved_by, reason, review_id, ontology_version, created_at})`. `:Part`는 현재 값과 `rev`를 가진다. `PartRevision.key`에 고유 제약. 개념형 `HAS_VALUE`와 `blocking_key`는 새 값으로 다시 계산한다.
 - **쓰기 순서(commit_revision)**: 트랜잭션 안에서 ① 같은 `review_id`의 `:PartRevision`이 있으면 재실행이므로 운영 DB 기록만 한다 ② `:Part.rev`가 `base_rev`와 다르면 그 사이 다른 변경이 승인된 것이므로 롤백하고 `part_changed_concurrently`(error)로 검토에 되돌린다(낙관적 잠금) ③ 이전 값을 담은 `:PartRevision`(rev = base_rev + 1)을 만들고 값을 갱신 ④ 재검증(등록과 같은 `validate`) ⑤ 커밋 후 운영 DB에 `evidence_event(stage=change)`·`review_action` 기록.
-- **최초 이력**: 뼈대에서 등록된 품번에는 개정 노드가 없다. 확장을 넣을 때 마이그레이션으로 품번마다 rev 1(등록 시점 값, `created_by_review`)을 만든다. 시드 품목은 rev 1의 요청자를 "seed"로 둔다.
+- **최초 이력**: 뼈대에서 등록된 품번에는 개정 노드가 없다. 확장을 넣을 때 마이그레이션으로 품번마다 rev 1(등록 시점 값, `created_by_review`)을 만든다. 시드·들여온 품목은 rev 1의 요청자가 없고(null), 출처는 `:Part.record_origin`으로 가린다(CR-002. 요청자 자리에 `"seed"` 같은 표지값을 두지 않는다).
 - **조회**: `registry part history <part_no>`가 `:PartRevision`(등록 후 변경)과 `review_task.part_no`로 모은 `evidence_event`(등록까지의 값 출처, 연결된 문서들)를 시간순으로 합쳐 보여 준다. 웹의 '이력 화면'도 같은 조회를 쓴다.
 - **연결(link_to) 때의 값 차이**: 새 문서의 값이 기존 품번과 허용오차 안에서 다르면, 등록 화면에서 '변경 요청 만들기'로 이 흐름을 시작할 수 있게 한다(값을 자동으로 바꾸지는 않는다).
-- **계약**: `review_kind="change"`인 payload에 `part_no`, `base_rev`, 속성별 `before`·`after`를 더한다. `review_kind` 자리는 뼈대에서 이미 두었으므로 필드 추가만으로 확장한다(그때 `contract_version` 2).
+- **계약**: `review_kind="change"`인 payload에 `part_no`, `base_rev`, 속성별 `before`·`after`를 더한다. `review_kind` 자리는 뼈대에서 이미 두었으므로 필드 추가만으로 확장한다(그때 `contract_version`을 올린다. 지금은 CR-002의 "2"라 다음은 "3").
 - **승인 권한**: 요청자와 승인자를 같은 사람으로 할지는 발표의 '유사 판정 UI 권한'(T7)과 함께 정한다.
 
 **확장 기능: 제품과 BOM (D8).** 등록된 부품을 조립하는 상위 '제품'과 그 BOM을 부품 마스터 위에 얹는다. 팀 목업의 제품 목록·상세·BOM 화면이 이 기능의 화면이며, 뼈대 동안은 `VITE_FEATURE_PRODUCTS=false`로 숨겨 둔다. 뼈대 완료 후 3~4일 예상.
 
-- **모델(Neo4j)**: `(:Product {product_no, class_code, created_at, created_by_review, <속성값>})-[:INSTANCE_OF]->(:Class)`. 제품의 클래스와 속성(모델번호, 제조사, 정격출력 등)도 `ontology/`에 정의하므로(예: `Product` 계열 아래 `CentrifugalPump`), 제품 사양서는 지금 파이프라인으로 그대로 추출·검증·중복 판정된다. 모델번호·제조사는 제품 클래스의 속성일 뿐 코드에 이름으로 두지 않는다(원칙 1).
+- **모델(Neo4j)**: `(:Product {product_no, class_code, created_at, record_origin, created_by_review?, <속성값>})-[:INSTANCE_OF]->(:Class)`. 출처 규칙은 `:Part`와 같다(CR-002): `record_origin`은 `ON CREATE`로만 쓰고, `created_by_review`는 `record_origin=review`일 때만 있는 ULID다. 제품의 클래스와 속성(모델번호, 제조사, 정격출력 등)도 `ontology/`에 정의하므로(예: `Product` 계열 아래 `CentrifugalPump`), 제품 사양서는 지금 파이프라인으로 그대로 추출·검증·중복 판정된다. 모델번호·제조사는 제품 클래스의 속성일 뿐 코드에 이름으로 두지 않는다(원칙 1).
 - **BOM**: `(:Product)-[:HAS_BOM_LINE]->(:BomLine {key: "<product_no>#<line_no>", line_no, text, qty, unit, status})-[:REFERS_TO]->(:Part)`. `status`는 resolved(부품 품번에 연결됨) 또는 unresolved(아직 등록되지 않은 부품, 원문만 있음).
 - **흐름**: 제품 사양서를 등록하면 문서 속 BOM 표(또는 함께 올린 CSV·xlsx BOM)의 행마다 부품 후보를 찾는다. 행 텍스트를 부품 클래스로 매핑·추출·정규화한 뒤 dedupe를 그대로 써서, confirmed면 연결 후보로, 아니면 그 행을 부품 등록 검토 건(`review_kind=register`)으로 넘긴다. BOM 행의 연결도 사람이 검토하고 승인한다(제품 검토 화면의 BOM 패널). 미등록 부품 행은 unresolved로 두고 나중에 연결할 수 있다.
-- **계약**: `review_kind`에 `"product"`를 더하고, payload에 `bom_lines`(행 텍스트, 수량, 후보 품번, 상태)를 둔다. 웹 API는 목업의 `/products`·`/products/{product_no}`·`/products/{product_no}/export` 경로를 그대로 쓴다(그때 `contract_version` 2).
+- **계약**: `review_kind`에 `"product"`를 더하고, payload에 `bom_lines`(행 텍스트, 수량, 후보 품번, 상태)를 둔다. 웹 API는 목업의 `/products`·`/products/{product_no}`·`/products/{product_no}/export` 경로를 그대로 쓴다(그때 `contract_version`을 올린다. 지금은 CR-002의 "2"라 다음은 "3").
 - **개정**: BOM이나 제품 속성을 바꾸는 일은 확장 '등록 후 속성 변경과 이력'과 같은 개정 노드 방식(`:ProductRevision`)을 쓴다. 설계 변경 관리(ECO·도면 개정)는 여전히 범위 밖이다.
 - **화면**: 목업의 제품 목록(분류 필터, 등록일), 제품 상세(속성, BOM, 표준 JSON)를 계약에 맞춰 살리고, BOM 행에서 부품 상세로 이동하게 한다.
 

@@ -521,3 +521,49 @@ v1.1 9절의 판단 요청과 미결을 아래처럼 정했다. 전체 구조(D1
     - D: `_Part.record_origin`은 `field(kw_only=True)`. '같은 파일'에 `test_reconcile.py`
     - E: U6 DECISIONS에 `data/demo_seed` 적재 안내
   - 오류 코드 이름: 지시는 `provenance_missing`이었다. 기존 API 오류 코드(`PART_NOT_FOUND`, `STALE_ROUND` 등)의 대문자 관례를 따라 `PROVENANCE_MISSING`으로 적었다. 스키마는 `str`이라 어느 쪽이든 바뀌지 않는다
+
+---
+
+## 구현 중 달라진 점
+
+위 본문은 승인본(v2)이라 고치지 않는다. 구현(U1~U5)에서 본문과 달라진 곳과 본문의 오류를 여기에 적는다. PRD와 `docs/DECISIONS.md`('CR-002 출처 기록' 절)는 구현을 기준으로 썼다.
+
+### 단위 파일 목록에 빠진 준비 코드(7절 표, 8절 U1·U2·U4 행)
+- **U1**: `tests/unit/test_reservation_states.py`가 `check_origin`을 `part_no`에서 가져오고 있어, 출처 상수를 옮기면서(D2) import 줄을 `registry.origin`으로 바꿨다. 8절 U1 파일 목록에 없던 파일이다(동작·기대값 변화 없음).
+- **U2**: `tests/integration/test_dedupe_neo4j.py`가 `UPSERT_PART`를 직접 부르고 있어, `$origin` 파라미터가 생기면서(D1) 준비 코드에 `origin=ORIGIN_REVIEW`를 넘겼다. 7절 '기대값·준비 코드 변경 목록'과 8절 U2 파일 목록에 없던 파일이다(기대값은 그대로).
+- **U4**: 8절 U4 행은 `tests/unit/test_query_null_safety.py`를 '대상 모듈 이름만 바꾸는' 파일로 적었다. 실제로는 이름 변경(`registry_audit`)과 함께 새 모듈 `part_migration`도 정적 검사 대상에 더했다(7절 D4 정적 검사의 대상 목록과는 같다).
+
+### `:Part`에 `migrated_at`을 쓰지 않는다(5절 2·3번)
+- 본문: seed·review 적용이 `SET p.record_origin = …, p.migrated_at = datetime()`.
+- 구현: `migrated_at`을 쓰지 않는다. `:Part`의 메타 필드는 `compile.RESERVED_KEYS`로 속성값과 가르는데 `migrated_at`은 그 목록에 없어서, 쓰면 속성값처럼 상세 응답·목록 검색·평가 DB 지문·ontology sync의 속성 사용 집계에 새어 나간다. 승인된 3절 #neo4j의 `:Part` 모양에도 없다. 예약 키를 늘리는 대신(D16과 같은 승인이 필요하다) 쓰지 않기로 했다. 이전 여부는 `record_origin`이 있는지로 보인다(검사 6).
+- 같이 정한 것: 적용 쿼리는 읽은 뒤 바뀌지 않은 행에만 쓴다(seed는 `record_origin IS NULL AND created_by_review = 'seed'`, review는 `record_origin IS NULL AND created_by_review = 읽은 값`).
+
+### 3절 #runtime의 'A-09·A-10이 409' 오류
+- 본문 3절 #runtime: 'API: A-09·A-10이 이전 전 품목에 409 `PROVENANCE_MISSING`(D10)'.
+- 이것은 본문 안의 모순이다. D10, 3절 #contract, 7절 API 테스트, 9절 결정 9-2는 모두 **A-09만** 409이고 A-10(내보내기)·A-08(목록)·A-15(클래스 트리)는 출처를 읽지 않아 이전 전에도 200이라고 썼다. 구현은 D10을 따랐다(A-09만 409).
+
+### 계약 버전 2와 `contract.gen.ts` '두 줄' 기준(3절 #contract, 7절 완료 기준, 9절 위험)
+- 본문: `contract.gen.ts`의 차이는 `PartView`의 두 줄(`created_by_review`, `origin`)뿐이어야 한다(다르면 결함). 계약 버전은 말하지 않았다.
+- 구현: `PartView.origin`이 필수 필드라 이전 예시가 새 스키마를 통과하지 못한다. PRD 9.1절('올리지 않은 변경은 하위 호환')과 `scripts/check_contract_compat.py`(버전이 같으면 기준 커밋의 예시가 현재 모델을 통과해야 한다)를 지키려면 버전을 올려야 해서, U3에서 슈퍼바이저 결정으로 `CONTRACT_VERSION`을 "1"에서 **"2"**로 올렸다.
+- 그래서 `contract.gen.ts`의 차이는 `PartView`의 두 줄 **과** `contract_version` 리터럴 세 줄(`ReviewPayload`, `DraftView`, `Health`)이다. 이 다섯 줄 밖의 차이가 결함이라는 뜻으로 기준을 고쳐 읽는다. `contracts/examples/`의 `contract_version`과 PRD 9절 payload 예시도 "2"가 됐다.
+- 따라온 결정(본문에 없음):
+  - **409 `PAYLOAD_OUTDATED`**(A-04·A-05): 운영 DB에 저장된 검토 payload는 만들 때의 버전을 갖는다. 저장된 버전이 현재와 다르면 읽을 때 몰래 바꾸지 않고 409로 알린다(`details`: `review_id`, `stored_version`, `current_version`, `command`). A-05는 저장하기 전에 멈춘다. 판단은 `api/views.py`, 변환은 라우트(`PROVENANCE_MISSING`과 같은 구조)다.
+  - **재개 요청은 검사하지 않는다**: A-06·A-07·A-12·A-13은 저장 payload를 계약 모델로 검증하지 않고(현재 라운드만 읽는다) 체크포인트로 재개하므로 옛 버전이어도 동작한다. 의도한 동작이다.
+  - **새 CLI `registry migrate review-payloads`**(U5): 기본 dry run, `--apply`, 멱등. `contract_version`이 현재보다 낮은 행을, 버전 값만 바꾼 결과가 현재 계약 모델로 검증될 때만 올린다. 검증에 실패하는 행은 바꾸지 않고 보고만 한다.
+
+### 운영 순서가 네 단계(D11, 3절 #runtime)
+- 본문: `migrate reservations --apply` → `migrate parts --apply` → `reconcile --apply`.
+- 구현: `registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry reconcile --apply`. 쓰기는 서로 의존하지 않지만 순서는 하나로 고정한다(D11의 근거 그대로).
+- **운영 명령 문자열은 한 모듈에**: 본문은 `routes_parts`의 오류 `details.command`와 CLI 도움말에 명령을 각각 적는 모양이었다. 구현(U5)은 이 순서와 `migrate parts`·`migrate review-payloads` 명령 문자열을 한 모듈에 두고 API(A-09·A-04·A-05의 `details.command`)와 CLI(도움말·안내)가 함께 쓴다. 형식은 기존 CLI 안내처럼 `registry …`(앞의 `uv run` 없이)로 통일했다(U3 시점의 `PAYLOAD_OUTDATED` 안내는 `uv run registry …`였다).
+
+### `migrate parts`가 중간 단계의 시드도 정리한다(5절, D13)
+- 본문 5절: 대상은 `record_origin IS NULL`인 `:Part`와 `review_id='seed'`인 `REFERS_TO`.
+- 구현(U5 보강): U2~U4 코드로 seed load한 DB에는 `record_origin=seed`이면서 `created_by_review='seed'`인 `:Part`가 남는다(D13 '구조 먼저'의 중간 상태). `migrate parts`가 이 `created_by_review`도 지운다. `source=seed`이고 `review_id='seed'`인 `REFERS_TO`는 본문 4번 그대로 지운다. 옛 표지값 리터럴은 `part_migration`의 `LEGACY_SEED_REVIEW_ID`에만 남는다.
+
+### InMemory에는 `REFERS_TO.review_id`가 없다(D9, 3절 불변식 P4)
+- 본문 D9는 'InMemory 구현은 이미 처음 값을 지키므로 운영과 데모·gold의 의미가 같아진다'고 썼다.
+- 정확히는 InMemory의 협력사 품번 연결은 `{supplier, supplier_part_no, source}`만 갖고 `review_id`를 두지 않는다. `source`의 처음 값 보존은 두 구현이 같고, P4의 `review_id` 쪽은 Neo4j 테스트(`test_register_neo4j.py`, `test_provenance_neo4j.py`)만 지킨다.
+
+### Protocol 반환 타입(3절 Protocol, U5)
+- 본문: `ProductRepo`는 시그니처가 그대로이고 `parts_created_by_review`의 기준만 바뀐다.
+- 구현(U5, 슈퍼바이저 후속 목록): `record_origin=review`인데 `created_by_review`가 없는 행(P2 위반, 검사 7a)이 `review_id: None`으로 나올 수 있어 `parts_created_by_review`의 반환 타입 표기를 `list[dict[str, str | None]]`로 고쳤다(Protocol·두 구현). 메서드 이름·인자·뜻은 그대로다.
