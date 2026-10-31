@@ -1,7 +1,8 @@
 """신규 품번 형식과 예약의 닫힌 목록(CR-001 3절 #storage). 순수 함수만 두고 I/O는 하지 않는다.
 
 - 형식은 settings.yaml의 part_no 절(prefix, digits) 하나에서 온다. 첫 발급 뒤에는 바꾸지 않는다(:Sequence에 기록해 검사)
-- 예약 종료 사유(VOID_REASONS)와 예약 출처(ORIGINS)는 이 모듈에만 정의한다. 다른 곳은 이 상수만 쓴다(R1)
+- 예약 종료 사유(VOID_REASONS)는 이 모듈에만 정의한다. 다른 곳은 이 상수만 쓴다(R1)
+- 예약 출처(ORIGINS)는 registry.origin에 있다(CR-002 D2). 여기서 다시 내보내지 않는다
 - 체크 디짓은 두지 않는다(D-d)
 """
 
@@ -24,12 +25,6 @@ VOID_LINKED = "linked"  # 기존 품번에 연결해 커밋했다(T4, reconcile 
 # 이슈 코드와 같은 문자열이어야 한다(Q9. tests/unit/test_part_no.py가 고정한다)
 VOID_PART_NO_COLLISION = "part_no_collision"
 VOID_REASONS: tuple[str, ...] = (VOID_REJECTED, VOID_LINKED, VOID_PART_NO_COLLISION)
-
-# 예약이 나온 곳(origin)
-ORIGIN_REVIEW = "review"  # 검토 건이 예약한 번호. origin이 없는 이전 데이터도 이것으로 본다
-ORIGIN_SEED = "seed"  # 시드 품번의 예약(review_id 없음, used뿐, T0)
-ORIGIN_IMPORT = "import"  # 자리만 둔다
-ORIGINS: tuple[str, ...] = (ORIGIN_REVIEW, ORIGIN_SEED, ORIGIN_IMPORT)
 
 _PREFIX_RE = re.compile(PREFIX_PATTERN)
 
@@ -86,12 +81,6 @@ def check_void_reason(reason: str) -> None:
     """예약 종료 사유는 VOID_REASONS만. 쓰기 전에 부른다."""
     if reason not in VOID_REASONS:
         raise ValueError(f"예약 폐기 사유는 {VOID_REASONS} 중 하나여야 한다: {reason!r}")
-
-
-def check_origin(origin: str) -> None:
-    """예약 출처는 ORIGINS만. 쓰기 전에 부른다."""
-    if origin not in ORIGINS:
-        raise ValueError(f"예약 출처는 {ORIGINS} 중 하나여야 한다: {origin!r}")
 
 
 def _describe(prefix: str | None, digits: int | None) -> str:

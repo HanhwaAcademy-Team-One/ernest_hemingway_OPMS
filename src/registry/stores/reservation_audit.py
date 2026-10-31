@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-from registry.part_no import ORIGIN_REVIEW, VOID_LINKED, VOID_REJECTED, PartNoFormat
+from registry.origin import ORIGIN_REVIEW
+from registry.part_no import VOID_LINKED, VOID_REJECTED, PartNoFormat
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import ReviewTaskRecord

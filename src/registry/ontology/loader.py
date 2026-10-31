@@ -16,7 +16,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
 )
-from registry.part_no import ORIGIN_REVIEW, ORIGIN_SEED, PartNoFormat, check_origin
+from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
+from registry.part_no import PartNoFormat
 from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import lock_part_sequence, seed_reservation_seqs

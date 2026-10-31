@@ -24,7 +24,9 @@ from registry.ontology.terms import normalize_term
 
 COMPILER_VERSION = "1"  # 컴파일 결과 형식이 바뀌면 올린다(OntologyVersion.compiler_version)
 # :Part 노드에 쓰는 메타 필드. 속성 키로 쓸 수 없다(10.2절)
-RESERVED_KEYS = frozenset({"part_no", "created_at", "updated_at", "created_by_review", "blocking_key", "review_id", "rev"})
+RESERVED_KEYS = frozenset({
+    "part_no", "created_at", "updated_at", "created_by_review", "record_origin", "blocking_key", "review_id", "rev",
+})
 BLOCKING_DATATYPES = frozenset({"string", "concept"})
 
 

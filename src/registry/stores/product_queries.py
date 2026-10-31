@@ -84,7 +84,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 # 예약은 번호마다 노드 하나(D20). part_no 고유, review_id는 일반 인덱스. 상태 기계는 CR-001 3절 #neo4j:
 # (없음) → active(T1) → used(T3, 신규 등록 커밋) | void(T4 linked, T5 part_no_collision, T6 rejected). 번호는 다시 active가 되지 않는다.
 # origin은 review(검토 건) | seed(시드, review_id null, used뿐) | import(자리만). origin이 없는 예약은 이전 데이터라 review로 본다.
-# 출처 값은 part_no.ORIGINS의 상수를 파라미터로 받는다($origin, $review_origin = part_no.ORIGIN_REVIEW). 쿼리에 리터럴로 두지 않는다.
+# 출처 값은 origin.ORIGINS의 상수를 파라미터로 받는다($origin, $review_origin = origin.ORIGIN_REVIEW). 쿼리에 리터럴로 두지 않는다.
 # 예약 순서(Neo4jProductRepo.reserve_part_no): LOCK_PART_SEQUENCE(잠금·순번·형식) → 형식 판단(product_repo.lock_part_sequence)
 # → GET_REVIEW_RESERVATION(active·used) → (없으면) FIRST_FREE_PART_NO → SET_PART_SEQUENCE → CREATE_RESERVATION.
 # 같은 review_id의 두 예약이 동시에 active를 확인하면 둘 다 '없음'을 보고 번호를 둘 만들 수 있다. 확인보다 먼저 :Sequence에 쓰기 잠금을
