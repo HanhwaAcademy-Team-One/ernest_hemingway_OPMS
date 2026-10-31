@@ -393,10 +393,100 @@ Step 1까지 구현한 상태에서 나온 질문 두 건이다. 이미 만든 �
 
 설계서 본문은 승인본이라 고치지 않고, 끝의 '구현 중 달라진 점'에 같은 내용을 적었다.
 - **반려 폐기의 회복 경로(R3)**: 설계서 3절 #runtime과 7절은 'review 노드의 Neo4j 일시 오류는 노드 재시도 정책이 다시 돌린다'고 썼다. 구현에서 review 노드는 interrupt를 품고 있어 재시도 정책 대상(`RETRY_NODES`)이 아니다. 재개 뒤 노드 안에서 재시도하면 재개 값을 잃고 다시 interrupt하기 때문이다. 실제 회복 경로는 '폐기 실패 → 검토 건 `failed`, 운영 DB에는 아무것도 쓰이지 않고 예약은 `active` → `registry retry`가 저장된 재개 값으로 review를 다시 돌려 폐기 → 기록'이다. 쓰기 순서(폐기 → `record_resume`)와 그 이유는 그대로다. PRD 11절 '반려의 쓰기 순서와 회복'
-- **정리(U4b)**: reconcile의 예약 읽기는 운영 도구 전용 읽기 Protocol `ReservationAudit`(`stores/reservation_audit.py`)로 하고, 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다(`ProductRepo` Protocol은 그대로). 예약 종료 사유·출처의 값 이름은 `part_no.py` 한 곳에 모았다. 저장소 생성자의 형식 인자는 필수다(기본값으로 설정 파일을 읽지 않는다)
+- **정리(U4b)**: reconcile의 예약 읽기는 운영 도구 전용 읽기 Protocol `ReservationAudit`(`stores/reservation_audit.py`)로 하고, 저장소를 조립하는 곳에서 제품 저장소와 짝이 맞는 구현을 함께 만들어 주입한다(`ProductRepo` Protocol은 그대로). 예약 종료 사유·출처의 값 이름은 `part_no.py` 한 곳에 모았다. 저장소 생성자의 형식 인자는 필수다(기본값으로 설정 파일을 읽지 않는다). CR-002에서 읽기 객체 이름을 `RegistryAudit`(`stores/registry_audit.py`)로 넓히고, 출처 값 이름을 `origin.py`로 옮겼다(아래 'CR-002 출처 기록')
 - **모두 0인 번호**: 설계서의 `matches`(`^P-\d{11}$`)는 `P-00000000000`도 받지만, 구현은 형식에 맞지 않는 것으로 본다(`format`이 낼 수 없는 번호. 순번은 1부터). 숫자 칸은 ASCII 숫자만 받는다
 
 `CLAUDE.md` 용어 절의 예시(`B-10234`, `P-000001`)는 사용자 영역이라 이 CR에서 고치지 않았다(남은 일).
+
+## CR-002 출처 기록 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-002-provenance-origin.md`](changes/CR-002-provenance-origin.md)(v2 승인)다. 이 절은 결정 요약과 운영 절차만 둔다. 구현은 통합 브랜치 `cr-002`에서 단위 U1~U6으로 나눠 했다(설계서 8절. 구조 먼저, 값 나중). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 적었다. PRD에는 맨 앞 'CR-002 변경'과 각 앵커(#issues, #contract의 9.1절, #web-api, #storage, #neo4j, #ops-db, #runtime, #layout)에 반영했다.
+
+목표는 하나다. `review_id`·`created_by_review`는 ULID인 저장소 간 키(원칙 13)인데, 시드에 `'seed'` 표지값을 넣어 두어 이 값을 읽는 모든 곳이 예외를 알아야 했다. 이것을 없애고 `:Part`의 출처를 `:PartReservation`과 같은 목록으로 명시한다.
+
+### 결정 요약
+
+출처: **지시** = 슈퍼바이저 opms-56이 전한 범위와 필수 질문(사용자 지시). **설계** = 설계서가 정한 구현 세부. **검토** = opms-56의 설계 검토(설계서 9절, 사용자 위임). **조사** = opms-db 독립 조사(`docs/changes/CR-002-independent-inventory.md`). **슈퍼바이저** = 구현 중 opms-56이 정함(사용자 위임).
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| D1 | `:Part`에 출처 속성 `record_origin`(`review`·`seed`·`import`). 밑줄 있는 snake_case라 camelCase 온톨로지 속성과 겹치지 않는다. null 여부로 출처를 추론하지 않는다 | 지시 + 설계 |
+| D2 | 출처 목록은 하나. `ORIGIN_*`·`ORIGINS`·`check_origin`을 `part_no.py`에서 `origin.py`로 옮기고 다시 내보내지 않는다. 예약 `origin`과 `:Part.record_origin`이 같은 목록을 쓴다. `REFERS_TO.source` 어휘(`seed.SEED_SOURCE`)는 따로 둔다 | 지시 + 설계 |
+| D3 | `seed`·`import` 품목에는 `created_by_review`가 없다. `review`면 ULID다. 검토 건 품목의 `created_by_review`는 그대로 둔다(소유 확인과 migrate T9의 근거) | 지시 |
+| D4 | null 안전 규칙: 출처·소유 속성은 Cypher에서 `<>`·부정으로 비교하지 않는다. 소유 확인은 Python `!=`. 정적 검사 테스트로 고정 | 지시 + 설계 |
+| D5 | 등록의 소유 확인은 지금처럼 Python 비교. 시드(null)는 다른 검토 건의 품목으로 판정돼 `part_no_collision`으로 롤백. 롤백 `data`에 `record_origin`(진단용, 이슈 코드는 그대로) | 지시 + 설계 |
+| D6 | reconcile의 '검토 건이 만든 품목'은 `record_origin = review`로 고른다. 출처가 없는 품목은 추정해 채우지 않는다(검사 6) | 설계 |
+| D7 | seed load는 이미 있는 `:Part`의 출처가 `seed`가 아니면 `SeedError`(덮어쓰지 않음). 출처가 없으면 `registry migrate parts --apply`를 안내 | 설계 + 검토 |
+| D8 | `REFERS_TO`에는 `origin`을 두지 않고 `source`가 출처를 함께 정한다(`input`·`document` → 검토 건, `seed` → 시드). 계약 `SupplierPartSource`와 화면 문구는 그대로 | 지시 + 설계 |
+| D9 | `REFERS_TO`의 `source`·`review_id`는 처음 연결할 때만 쓴다(`ON CREATE`). 나중 확인은 운영 DB `review_action`과 `:SourceDoc`이 기록한다. Neo4j가 덮어쓰던 기존 결함을 고쳐 InMemory와 의미가 같아졌다 | 지시 + 설계 + 검토 |
+| D10 | `PartView.origin`(non-null)과 `created_by_review: str \| None`. 출처 기록이 없는 품목은 저장소가 None을 그대로 주고 A-09가 409 `PROVENANCE_MISSING`. A-08·A-10·A-15는 이전 전에도 200 | 지시 + 검토 |
+| D11 | 새 하위 명령 `registry migrate parts`(dry run 기본, `--apply`면 한 트랜잭션, 멱등, 일반 DB용). 옛 표지값은 이 이전 모듈에만 남긴다 | 지시 + 설계 + 조사 |
+| D12 | 운영 DB·체크포인트·evidence 이벤트는 바꾸지 않는다('seed'가 없다) | 설계 |
+| D13 | 구조 먼저(U1~U4), 값 나중(U5). 단위 사이에 실패 목록이 늘지 않게 | 지시 + 설계 |
+| D14 | ERP 기존 품번 들여오기(`import`)는 만들지 않고 방향만(설계서 6절) | 지시 |
+| D15 | reconcile 출처 검사 6(출처 없음)·7a(`review`인데 `created_by_review` 없음)·7b(`seed`·`import`인데 있음)·8(현재 형식 `:Part`와 `used` 예약의 출처 불일치, P5). 모두 보고만. `ReservationAudit` → `RegistryAudit`(주입 지점은 하나 그대로) | 설계 + 검토 |
+| D16 | 컴파일 예약 키에 `record_origin`(응답·목록 검색·평가 DB 지문에서 메타 필드로 빠진다) | 설계 |
+| I1 | 계약 버전을 1 → 2로 올린다(아래 '계약 버전 1 → 2') | 슈퍼바이저 |
+| I2 | 옛 계약 버전으로 저장된 검토 payload는 A-04·A-05가 409 `PAYLOAD_OUTDATED`. 읽을 때 몰래 변환하지 않는다. 재개 요청은 저장 payload를 검증하지 않는다(아래 '저장된 검토 payload의 버전') | 슈퍼바이저 |
+| I3 | 새 CLI `registry migrate review-payloads`(dry run 기본, `--apply`, 멱등). 버전 값만 바꾼 결과가 현재 계약 모델로 검증되는 행만 올리고 나머지는 보고만 | 슈퍼바이저 |
+| I4 | 운영 순서는 `registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry reconcile --apply` 하나. 운영 명령 문자열(이 순서, API 오류의 `details.command`)은 API와 CLI가 한 모듈을 함께 쓰고 형식은 `registry …` | 슈퍼바이저 |
+| I5 | `migrate parts`는 `:Part`에 `migrated_at`을 쓰지 않는다(예약 키가 아니라 속성값처럼 새어 나간다. 승인된 `:Part` 모양에도 없다) | 설계(U4) + 슈퍼바이저 |
+| I6 | `migrate parts`는 구현 중간 단계(U2~U4) 코드로 seed load한 DB의 옛 값도 정리한다: `record_origin=seed`인데 `created_by_review='seed'`인 `:Part`의 `created_by_review`, `source=seed`인 `REFERS_TO`의 `review_id='seed'` | 슈퍼바이저 |
+
+### 승인된 사양 변경: 테스트 기대값·계약 예시
+
+D3·D9·D10은 지시 범위의 결정이고 설계서 v2가 승인됐으므로, 그에 따라 기대값이 바뀌는 것은 테스트를 통과시키려는 수정이 아니라 승인된 사양 변경이다(CLAUDE.md '하지 말 것'의 예외 근거, 설계서 7절 '기대값·준비 코드 변경 목록').
+- 기대값(D3): seed load 결과에서 시드의 `created_by_review`가 없다(`test_seed_load.py`), `record_origin='seed'` 단언을 더했다
+- 단언 쿼리(D4): `test_register_neo4j.py`의 `WHERE p.created_by_review <> 'seed'` 다섯 곳을 리터럴 없는 전체 수 비교와 `record_origin = 'review' AND created_by_review = $review_id`로 바꾸고, P2 위반 0건을 함께 단언한다(`<>`는 null 소유자 버그를 숨긴다)
+- 단언 추가(D9): `test_spec05_document_supplier_part`에 `HB-0830`의 `REFERS_TO` 출처 단언을 더했다(기존 단언은 그대로)
+- 계약 예시(D10): `PartView` 예시에 `"origin": "seed"`, `"created_by_review": null`(`contract_examples.py` → `contracts/examples/`)
+- 계약 버전(I1): `contracts/examples/`의 `contract_version`과 PRD 9절 payload 예시(`test_prd_payload_example_validates`가 읽는다)가 `"2"`
+- 준비 코드: 손으로 만드는 `:Part`와 `_Part(...)`에 `record_origin`, `UPSERT_PART` 직접 호출에 출처. 출처 검사를 `test_part_no.py`에서 `test_origin.py`로 옮겼다(내용 같음)
+- 바뀌지 않음: gold 전부, `REFERS_TO.source`의 `"seed"` 기대값, 예약의 `origin: 'seed'`
+
+### 계약 버전 1 → 2
+
+`PartView`에 필수 필드 `origin`을 더하고 `created_by_review`를 `str | None`으로 바꾼 것은 하위 호환이 아니다. 이전 예시(`origin` 없음)가 새 스키마를 통과하지 못하므로 PRD 9.1절('올리지 않은 변경은 하위 호환')과 `scripts/check_contract_compat.py`(버전이 같으면 기준 커밋의 예시가 현재 모델을 통과해야 한다)를 지키려면 버전을 올려야 한다. 설계서는 `origin`을 non-null로 정하면서(9-2) 버전을 말하지 않았고, U3에서 슈퍼바이저가 올리기로 정했다. 함께 바뀐 것은 `ReviewPayload`·`DraftView`·`Health`의 `contract_version` 값뿐이다. 다음 비호환 변경은 3이다(확장 '등록 후 속성 변경'·'제품과 BOM'도 그때 3).
+
+### 저장된 검토 payload의 버전
+
+- 운영 DB `review_payload`의 payload는 만들 때의 `contract_version`을 그대로 갖는다. 계약 버전을 올리면 그 전에 저장된 payload는 옛 버전이다
+- A-04(조회)·A-05(저장)는 저장된 버전이 현재와 다르면 409 `PAYLOAD_OUTDATED`(`details.command`에 풀 명령)로 알린다. 읽을 때 몰래 변환하지 않는다: 변환 규칙이 API 읽기 경로에 숨으면 버전마다 늘어나고, 변환이 맞는지 아무도 확인하지 않는다
+- 계약 버전을 올리면 운영자가 `registry migrate review-payloads --apply`로 저장된 payload를 올린다. 버전 값만 바꾼 결과가 현재 계약 모델로 검증될 때만 올리고, 검증에 실패하는 행(필드 모양이 실제로 바뀐 경우)은 바꾸지 않고 보고한다. 그런 변경을 하는 CR은 그 행의 처리를 따로 정한다
+- 재개 요청(A-06·A-07·A-12·A-13)은 저장 payload를 계약 모델로 검증하지 않고(현재 라운드만 읽는다) 체크포인트로 재개하므로, 옛 버전이어도 동작한다. 의도한 동작이다. 재개 뒤 다시 멈추면 새 라운드의 payload는 현재 버전으로 저장된다
+
+### 운영 순서: migrate → reconcile
+
+이전 데이터(CR-001 전의 예약, CR-002 전의 `:Part`·`REFERS_TO`, 옛 계약 버전의 검토 payload)가 있는 DB는 다음 순서로 맞춘다. 각 명령은 `--apply` 없이 먼저 돌려 바뀔 것을 확인한다(기본이 dry run).
+1. `uv run registry migrate reservations` → `--apply`: CR-001 예약 이전(번호마다 노드 하나, `origin` 채우기, `used` 전환)
+2. `uv run registry migrate parts` → `--apply`: `:Part.record_origin` 채우기(`'seed'` → seed, ULID → review, 그 밖은 보고만), 시드의 옛 `created_by_review`·`REFERS_TO.review_id` 지우기. `source`가 seed가 아닌데 `review_id='seed'`인 관계는 보고만
+3. `uv run registry migrate review-payloads` → `--apply`: 저장된 검토 payload의 `contract_version` 올리기
+4. `uv run registry reconcile` → `--apply`: 검사 1~8. `--apply`는 등록 기록 누락과 검사 1(T8)만 고치고 출처 검사 6·7·8은 보고만 한다. 검사 6이 이전 뒤에도 남으면 `created_by_review`를 분류하지 못한 품목(`rv-0001` 같은 아주 옛 값 등)이라 사람이 판단한다(그런 DB는 초기화가 맞다)
+
+CLI 도움말과 API 오류 안내는 같은 순서를 `registry …` 형식(앞의 `uv run` 없이)으로 보인다.
+
+### 개발 DB: 이전 또는 초기화(사용자가 고른다)
+
+개발용 Neo4j(`data/neo4j`)는 독립 조사의 읽기 전용 실측(설계서 5절)으로 `:Part.created_by_review`가 `'seed'` 15건, ULID 1건, null 0건이고, `REFERS_TO (source, review_id)`는 `('seed','seed')` 6건이며, CR-001 이전 모양 예약이 1건 있다. **사용자가 둘 중 하나를 직접 실행한다. 에이전트는 개발 DB에 쓰지 않는다**(CR-001 D-g와 같은 원칙).
+- ① 이전: 위 '운영 순서' 1~4
+- ② 초기화: 'CR-001 품번 체계'의 '개발 DB 초기화 절차(D-g)' 그대로. 정확한 상태가 필요하면 이쪽을 권한다(아래 '되살릴 수 없는 것')
+
+평가 DB는 `docker compose up -d neo4j-eval` → `uv run registry eval prepare`(비우고 sync + seed load라 항상 새 모양) → `uv run registry reconcile`(검사 1~8 보고 0건)이다.
+
+### 되살릴 수 없는 것
+
+CR-002 전에는 `REFERS_TO`를 다시 연결하면 `source`·`review_id`를 덮어썼다(시드 협력사 품번을 문서 출처로 확인하면 `seed` → `document`). 이미 덮어쓴 `source`는 그래프에 이전 값이 남지 않으므로 `migrate parts`가 되살리지 않는다. 시드 파일과 대조해 되살리는 기능도 만들지 않았다(스냅샷이 필요하고 개발 DB에만 있는 일이다). 개발 DB 실측에는 덮어쓴 관계가 없었다. 개발 DB에서 spec_05류를 연결한 뒤라면 초기화(②)가 맞다.
+
+### 미추적 시드 묶음(`data/demo_seed/`)
+
+- **이전 전 DB에 적재하면 `SeedError`**: 출처 기록이 없는 `:Part`가 같은 번호로 있으면 seed load가 덮어쓰지 않고 실패한다(D7). 먼저 `registry migrate parts --apply`를 한다
+- **다른 시드 묶음끼리 같은 번호면 서로 덮어쓴다**: `data/seed/`와 `data/demo_seed/`를 같은 DB에 적재했을 때 같은 품번이 있으면 둘 다 출처가 `seed`라 D7이 막지 않고, 나중에 적재한 값이 앞의 값을 덮어쓴다. 시드 묶음을 가르는 기록은 이 CR 범위 밖이다. 지금 두 묶음은 번호가 겹치지 않는다(`demo_seed`는 옛 체계 `B-`·`F-`. CR-001 D-h). 새 형식으로 바꿀 때는 'CR-001 품번 체계'의 '미추적 시드 데이터' 규칙대로 커밋된 시드 다음 번호부터 매겨 겹치지 않게 한다
+
+### ERP·MES 방향(지금은 만들지 않음, 설계서 6절)
+
+- **들여오기**: `record_origin=import`, `created_by_review` 없음, 들여오기 한 번을 가리키는 ULID `import_batch_id`(`ON CREATE`). 협력사 품번은 `REFERS_TO {source: 'import', import_batch_id}`이고 그때 `SupplierPartSource`에 `import`를 더한다. 등록의 소유 확인(D5), seed load의 출처 확인(D7), 검사 7, 처음 출처 보존(D9)이 이미 `import`를 막거나 안다
+- **outbox**: 등록 이벤트 대상은 `record_origin=review`인 신규 등록과 연결이다. 시드·들여온 품목은 `record_origin`으로 바로 뺀다
+- **리비전**: 시드·들여온 품목의 rev 1 요청자는 없음(null)이고 출처는 `record_origin`으로 가린다(PRD 확장 '등록 후 속성 변경과 이력')
 
 ## 구현 기록 (Step 0~10)
 
@@ -540,6 +630,11 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | CR-001 | 빈 번호 찾기가 예약 노드만 봄. `:Sequence`를 되돌리고 예약을 지우면 등록 단계 `part_no_collision`(C2 회귀) | 같은 번호의 `:Part`도 건너뛴다(R2). C2 회귀는 '예약 뒤 다른 경로로 같은 번호의 `:Part`가 생김'으로 재현한다 |
 | CR-001 | `link_to` 입력을 그대로 조회 | 공백 제거·NFKC·대문자 뒤 정확 일치. 없으면 `link_not_found`에 `data.format_valid`, 형식이 틀리면 형식 예시 메시지 |
 | CR-001 | reconcile은 등록 기록만 검사. migrate는 옛 모양 → 번호마다 노드만 | reconcile이 예약 검사 1~5를 더하고 `--apply`는 1(T8)만 고친다. migrate가 `origin` 채우기(T10)와 `used` 전환(T9)을 더한다. CLI `run`·`resume`·`retry`·`seed load`는 품번 형식 오류를 traceback 없이 안내 메시지와 종료 코드 1로 끝낸다 |
+| CR-002 | 시드 `:Part.created_by_review='seed'`, 시드 `REFERS_TO.review_id='seed'`. `:Part`에 출처 속성 없음. reconcile은 `'seed'` 리터럴로 시드를 뺐음 | `:Part.record_origin`(`review`·`seed`·`import`, 처음 만들 때만). 시드에는 `created_by_review`·`REFERS_TO.review_id`가 없다. reconcile은 `record_origin=review`로 고른다 |
+| CR-002 | `REFERS_TO`를 다시 연결하면 Neo4j는 `source`·`review_id`를 덮어씀(InMemory는 처음 값 유지) | 두 구현 모두 처음 연결한 쪽의 값이 남는다(`ON CREATE`) |
+| CR-002 | seed load가 같은 번호의 `:Part`에 출처 확인 없이 값을 덮어씀 | 출처가 `seed`가 아니면 `SeedError`이고 아무것도 쓰지 않는다. 출처가 없으면 `registry migrate parts --apply` 안내 |
+| CR-002 | `PartView.created_by_review`가 문자열(null은 `""`), 화면이 `created_by_review === 'seed'`로 문구를 고름. 계약 `contract_version` "1" | `PartView.origin`(필수)과 `created_by_review: str \| None`, 화면은 `origin` 문구 표. 계약 "2". 출처 없는 품목의 A-09는 409 `PROVENANCE_MISSING`, 옛 버전 payload의 A-04·A-05는 409 `PAYLOAD_OUTDATED` |
+| CR-002 | reconcile 검사 1~5, `ReservationAudit`(`reservation_audit.py`). migrate는 `reservations`뿐, 순서 migrate → reconcile | 출처 검사 6·7a·7b·8을 더하고(보고만) 이름을 `RegistryAudit`(`registry_audit.py`)로. `migrate parts`·`migrate review-payloads`를 더하고 순서는 reservations → parts → review-payloads → reconcile |
 
 ### 남은 일
 
@@ -589,7 +684,10 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 개발 DB 초기화(CR-001 D-g) | CR-001 전에 만든 개발 DB는 형식 기록이 없고 발급 이력이 있어 예약이 `PartNoFormatUnrecorded`로 멈춘다. 'CR-001 품번 체계'의 절차를 사용자가 직접 실행한다(에이전트는 실행하지 않는다) | 사람이 실행 |
 | CLAUDE.md 용어 예시 | 용어 절의 품번 예시(`B-10234`, `P-000001`)가 옛 형식이다. 사용자 영역이라 CR-001에서 고치지 않았다. 새 예시는 `P-00000000001` | 사람이 고침 |
 | 미추적 시드(CR-001 D-h) | `data/demo_seed/`·`data/samples/`는 옛 번호 그대로다. 새 형식으로 바꿀 때의 규칙은 'CR-001 품번 체계'의 '미추적 시드 데이터' | 주인이 커밋할 때 |
-| CR-002 후보 | `:Part.created_by_review='seed'`와 `REFERS_TO.review_id='seed'` 표지값을 없애고 `:Part`에도 `origin`을 둔다(원칙 13: `review_id`는 ULID인 저장소 간 키). 지금 reconcile은 `parts_created_by_review`에서 시드를 빼고 있어 충돌하지 않는다 | CR-002 |
+| CR-002 후보 | `:Part.created_by_review='seed'`와 `REFERS_TO.review_id='seed'` 표지값을 없애고 `:Part`에도 출처를 둔다. CR-002(11/01)로 했다: `:Part.record_origin`, 표지값 제거, 처음 출처 보존, reconcile 검사 6·7·8, `migrate parts`·`migrate review-payloads`, 계약 2('CR-002 출처 기록') | 끝 |
+| 개발 DB 이전·초기화(CR-002) | 개발 DB에 `'seed'` 표지값과 CR-001 이전 모양 예약이 남아 있다. 'CR-002 출처 기록'의 운영 순서로 이전하거나 CR-001 D-g 절차로 초기화한다. 사용자가 고르고 직접 실행한다(에이전트는 실행하지 않는다) | 사람이 실행 |
+| `record_origin` 인덱스 | `record_origin`으로 거르는 쿼리는 reconcile(운영 도구)뿐이고 `:Part` 전체를 훑는다. 지금 규모에서는 필요 없다. 규모가 커지면 일반 인덱스를 검토한다(CR-002 9절 미결) | 규모가 커질 때 |
+| 시드 묶음 구분 | 다른 시드 묶음(`data/seed/`, `data/demo_seed/`)끼리 같은 번호면 둘 다 `seed`라 서로 덮어쓴다. 시드 묶음을 가르는 기록은 CR-002 범위 밖('CR-002 출처 기록'의 '미추적 시드 묶음') | 미추적 시드를 커밋할 때 |
 | 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
 | reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
 | 체크 디짓 시한(CR-001 D-d) | 넣지 않기로 했다. 넣으려면 형식이 바뀌므로 첫 운영 발급 전에만 바꿀 수 있다 | 첫 운영 발급 전 |
@@ -597,4 +695,4 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 ### 작업 방식
 
 - 커밋 메시지와 PR 본문에 Claude 표시(Co-Authored-By 등)를 넣지 않는다. 10/30에 기존 커밋의 표시도 히스토리를 다시 써서 지웠다(팀원 커밋과 파일 내용은 그대로).
-- 변경 요청(CR)은 `docs/changes/`에 설계서를 두고 승인받은 뒤 구현한다. 승인본 본문은 고치지 않고, 구현 중 달라진 점은 설계서 끝에 덧붙인다. CR-001은 `test/temp`에서 딴 통합 브랜치(`cr-001`)와 단위별 worktree(U1~U6)로 나눠 했고, 단위를 머지하기 전에 기준선 대비 새 실패가 없는지 확인한다(설계서 8절).
+- 변경 요청(CR)은 `docs/changes/`에 설계서를 두고 승인받은 뒤 구현한다. 승인본 본문은 고치지 않고, 구현 중 달라진 점은 설계서 끝에 덧붙인다. CR-001은 `test/temp`에서 딴 통합 브랜치(`cr-001`)와 단위별 worktree(U1~U6)로 나눠 했고, 단위를 머지하기 전에 기준선 대비 새 실패가 없는지 확인한다(설계서 8절). CR-002도 같은 방식이다(`cr-002`, U1~U6, U3‖U4 병렬).
