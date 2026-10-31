@@ -152,6 +152,9 @@ export default function PartsPage() {
   );
 }
 
+// 연결 문서가 없을 때의 문구. 서버가 준 출처(origin)의 문구 표일 뿐 판단하지 않는다(CR-002 D10). 그 밖(review)은 기본 문구
+const ORIGIN_NOTE: Partial<Record<PartView['origin'], string>> = { seed: '초기 등록 데이터', import: '들여온 데이터' };
+
 function PartDetail({ partNo }: { partNo: string }) {
   const [p, setP] = useState<PartView | null>(null);
   const [json, setJson] = useState<string | null>(null);
@@ -254,7 +257,7 @@ function PartDetail({ partNo }: { partNo: string }) {
         </div>
         {p.documents.length === 0 && (
           <span className="font-body-sm text-body-sm text-on-surface-variant">
-            {p.created_by_review === 'seed' ? '초기 등록 데이터' : '연결된 문서가 없습니다'} · 등록 {formatDate(p.created_at)}
+            {ORIGIN_NOTE[p.origin] ?? '연결된 문서가 없습니다'} · 등록 {formatDate(p.created_at)}
           </span>
         )}
         {p.documents.map((d) => (

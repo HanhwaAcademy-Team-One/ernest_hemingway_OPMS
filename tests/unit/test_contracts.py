@@ -11,6 +11,7 @@ from registry import contracts as c
 from registry import state
 from registry.config import PROJECT_ROOT
 from registry.contract_export import CONTRACTS_DIR, render
+from registry.origin import ORIGINS
 
 
 def _prd_contract_jsons() -> list[str]:
@@ -132,3 +133,22 @@ def test_review_kind_defaults_to_register() -> None:
     data = json.loads(Path(CONTRACTS_DIR / "examples" / "ReviewPayload.spec03_round1.json").read_text(encoding="utf-8"))
     assert data["review_kind"] == "register"
     assert data["contract_version"] == c.CONTRACT_VERSION
+
+
+def test_part_origin_matches_origin_module() -> None:
+    """계약의 출처 목록은 origin.ORIGINS와 같다(CR-002 D10). 한쪽만 바뀌면 화면 문구 표와 저장소 값이 어긋난다."""
+    assert typing.get_args(c.PartOrigin) == ORIGINS
+    assert c.PartView.model_fields["origin"].is_required()
+    with pytest.raises(ValueError):
+        c.PartView.model_validate({**_part_view_example(), "origin": None})  # non-null(이전 전은 A-09가 409)
+
+
+def test_part_view_created_by_review_is_nullable() -> None:
+    """시드·들여온 품목은 created_by_review가 없다. 빈 문자열로 숨기지 않고 null로 보낸다(D3·D10)."""
+    assert c.PartView.model_validate({**_part_view_example(), "created_by_review": None}).created_by_review is None
+
+
+def _part_view_example() -> dict[str, typing.Any]:
+    data: dict[str, typing.Any] = json.loads(
+        (CONTRACTS_DIR / "examples" / "PartView.p00000000001.json").read_text(encoding="utf-8"))
+    return data

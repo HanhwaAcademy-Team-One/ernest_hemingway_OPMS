@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from registry.api.app import create_app
+from registry.config import PROJECT_ROOT
 from registry.contracts import CONTRACT_VERSION, ApiError, ClassNode, PartPage, PartView, SupplierView
-from tests.api_util import Api, ApiFactory, api_factory
+from registry.stores.memory_product_repo import InMemoryProductRepo
+from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory
+from tests.conftest import part_no_format
 
 # 9.2절 표의 경로 전부(A-01~A-16)
 DECLARED = [
@@ -88,7 +92,32 @@ def test_suppliers_classes_and_seed_parts(api: Api) -> None:
     part = PartView.model_validate(api.client.get("/api/v1/parts/P-00000000001").json())
     assert part.label == "육각볼트 M8 30mm SUS304 아연도금" and part.path_labels[-1] == "육각볼트"
     assert [(s.supplier, s.supplier_part_no, s.source) for s in part.supplier_parts] == [("SupplierB", "HB-0830", "seed")]
+    assert part.origin == "seed"  # 서버가 준 출처(CR-002 D10). 화면은 이 값으로 문구만 고른다
     length = next(v for v in part.values if v.prop_key == "length")
     assert (length.value, length.unit, length.display) == (30.0, "mm", "30 mm")
     exported = api.client.get("/api/v1/parts/P-00000000001/export").json()
     assert exported["values"]["material"] == "SUS304" and exported["doc_ids"] == []
+
+
+class _BeforeMigration(InMemoryProductRepo):
+    """출처 기록이 없는 품목(이전 전 데이터)을 흉내 낸다. 저장소는 추정하지 않고 record_origin None을 그대로 준다(CR-002 D10)."""
+
+    def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
+        detail = super().get_part_detail(part_no)
+        return None if detail is None else {**detail, "record_origin": None}
+
+
+def test_part_without_provenance_is_409_only_on_detail(make: ApiFactory) -> None:
+    """A-09만 409 PROVENANCE_MISSING이다. 출처를 쓰지 않는 A-08 목록·A-10 내보내기는 이전 전에도 200, 없는 품번은 404."""
+    repo = _BeforeMigration.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed", fmt=part_no_format())
+    api = make(products=repo)
+    res = api.client.get("/api/v1/parts/P-00000000001")
+    assert res.status_code == 409
+    error = ApiError.model_validate(res.json()).error
+    assert error.code == "PROVENANCE_MISSING"
+    assert error.details == {"part_no": "P-00000000001", "command": "registry migrate parts --apply"}
+    assert "registry migrate parts --apply" in error.message
+    assert api.client.get("/api/v1/parts/P-00000000001/export").status_code == 200
+    listed = api.client.get("/api/v1/parts")
+    assert listed.status_code == 200 and PartPage.model_validate(listed.json()).total == 3
+    assert api.client.get("/api/v1/parts/NOPE").status_code == 404

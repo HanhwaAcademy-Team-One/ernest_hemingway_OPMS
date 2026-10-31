@@ -15,7 +15,7 @@ from typing import Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-CONTRACT_VERSION = "1"
+CONTRACT_VERSION = "2"
 
 Level = Literal["error", "warning"]
 Method = Literal["llm", "code", "human"]
@@ -33,6 +33,7 @@ StageState = Literal["waiting", "running", "done", "failed"]
 ActionKind = Literal["apply", "approve", "reject", "class"]
 ActionStatus = Literal["queued", "running", "done", "failed"]
 SupplierPartSource = Literal["input", "document", "seed"]
+PartOrigin = Literal["review", "seed", "import"]  # :Part.record_origin. origin.ORIGINS와 같다(테스트로 고정, CR-002 D10)
 Scalar = str | float | None
 
 PIPELINE_STAGES: tuple[PipelineStage, ...] = (
@@ -144,7 +145,7 @@ class DuplicateView(ContractModel):
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
-    contract_version: Literal["1"] = CONTRACT_VERSION
+    contract_version: Literal["2"] = CONTRACT_VERSION
     review_kind: ReviewKind = "register"
     review_id: str
     review_no: str
@@ -331,7 +332,8 @@ class PartView(ContractModel):
     supplier_parts: list[PartSupplierRef]
     documents: list[PartDocumentRef]
     created_at: str
-    created_by_review: str
+    created_by_review: str | None  # 신규 등록한 검토 건(ULID). 시드·들여온 품목은 None(CR-002 D3)
+    origin: PartOrigin  # 출처. 이전 전 품목은 A-09가 409 PROVENANCE_MISSING이라 null이 오지 않는다(D10)
 
 
 class SupplierPartExport(ContractModel):
@@ -387,7 +389,7 @@ class ApiError(ContractModel):
 
 class Health(ContractModel):
     status: Literal["ok"] = "ok"
-    contract_version: Literal["1"] = CONTRACT_VERSION
+    contract_version: Literal["2"] = CONTRACT_VERSION
 
 
 # 요청(validation 스키마)과 응답(serialization 스키마). export와 테스트가 이 목록을 쓴다

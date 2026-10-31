@@ -8,13 +8,14 @@ from fastapi import APIRouter, Depends, Query
 
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES, ApiException
-from registry.api.views import class_tree, part_export, part_summary, part_view
+from registry.api.views import ProvenanceMissing, class_tree, part_export, part_summary, part_view
 from registry.context import require
 from registry.contracts import ClassNode, PartExport, PartPage, PartView, SupplierView
 from registry.ontology.compiled import CompiledOntology
 
 router = APIRouter(tags=["parts"], responses=ERROR_RESPONSES)
 Services = Annotated[ApiServices, Depends(services)]
+MIGRATE_PARTS = "registry migrate parts --apply"  # 이전 전 품목을 푸는 운영 명령(CR-002 D11)
 
 
 def _snapshot(svc: ApiServices) -> CompiledOntology:
@@ -45,7 +46,13 @@ def list_parts(
 
 @router.get("/parts/{part_no}", response_model=PartView, summary="A-09 부품 상세")
 def get_part(svc: Services, part_no: str) -> PartView:
-    return part_view(svc.ctx, _snapshot(svc), _detail(svc, part_no))
+    """출처 기록이 없는 품목(이전 전)은 409 PROVENANCE_MISSING으로 바꾸기만 한다(CR-002 D10). 판단은 views가 한다."""
+    try:
+        return part_view(svc.ctx, _snapshot(svc), _detail(svc, part_no))
+    except ProvenanceMissing as exc:
+        raise ApiException(409, "PROVENANCE_MISSING",
+                           f"부품 출처 기록이 없습니다. 관리자가 `{MIGRATE_PARTS}`를 실행해야 합니다",
+                           {"part_no": exc.part_no, "command": MIGRATE_PARTS}) from exc
 
 
 @router.get("/parts/{part_no}/export", response_model=PartExport, summary="A-10 표준 JSON")

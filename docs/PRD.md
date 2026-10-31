@@ -485,14 +485,14 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 `langgraph dev`(Studio)는 운영 저장소에 쓰지 않는다. `langgraph.json`의 `env`가 `.env.studio`를 가리키고, 이 파일은 별도 운영 DB 파일(`data/ops.studio.sqlite`)과 평가용 Neo4j(`NEO4J_EVAL_URI`)를 쓴다. Studio의 기본 context는 `register_mode="dry_run"`이다. 코드에는 Studio용 분기를 두지 않고 설정 파일로만 나눈다.
 
-### 9. 검토 interrupt 계약 (contract_version 1) {#contract}
+### 9. 검토 interrupt 계약 (contract_version 2) {#contract}
 
 `review` 노드가 `interrupt(payload)`로 내보내는 값과 `Command(resume=decision)`으로 받는 값이 그래프와 CLI·FastAPI 사이의 계약이다. 웹 화면은 9.2절 웹 API를 거쳐 같은 모델을 받는다. 필드를 바꾸면 `contract_version`을 올린다.
 
 ```json
 // interrupt payload (spec_03, 첫 검토)
 {
-  "contract_version": "1",
+  "contract_version": "2",
   "review_kind": "register",
   "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
   "review_no": "rv-0003",

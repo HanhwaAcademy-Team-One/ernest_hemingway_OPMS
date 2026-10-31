@@ -9,7 +9,7 @@ from typing import Any
 
 from registry.api.errors import ApiException
 from registry.contracts import (
-    PIPELINE_STAGES, ActionView, ClassNode, DocumentRef, DocumentView, DraftView, PartExport, PartSummary, PartView,
+    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, DocumentRef, DocumentView, DraftView, PartExport, PartSummary, PartView,
     StageView,
 )
 from registry.context import RegistryContext, require
@@ -62,7 +62,25 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord) -> DocumentView:
     )
 
 
+class PayloadOutdated(Exception):
+    """운영 DB에 저장된 검토 payload의 contract_version이 현재 계약과 다르다. 읽을 때 몰래 바꾸지 않고
+    A-04·A-05가 409로 알린다(이전은 운영 명령의 몫)."""
+
+    def __init__(self, review_id: str, stored_version: str | None) -> None:
+        super().__init__(review_id)
+        self.review_id = review_id
+        self.stored_version = stored_version
+
+
+def check_payload_version(task: ReviewTaskRecord, payload: dict[str, Any]) -> None:
+    """저장된 payload가 현재 CONTRACT_VERSION으로 만든 것이 아니면 PayloadOutdated. 검증·쓰기 전에 부른다."""
+    stored = payload.get("contract_version")
+    if stored != CONTRACT_VERSION:
+        raise PayloadOutdated(task["review_id"], None if stored is None else str(stored))
+
+
 def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, Any]) -> DraftView:
+    check_payload_version(task, payload)
     drafts = require(ctx.ops, "ops").list_draft_edits(task["review_id"])
     return DraftView.model_validate({
         **payload, "document": document_view(ctx, task).model_dump(mode="json"),
@@ -92,7 +110,18 @@ def _display(spec: dict[str, Any], value: Any, snapshot: CompiledOntology) -> st
     return str(value)
 
 
+class ProvenanceMissing(Exception):
+    """출처 기록(record_origin)이 없는 품목(이전 전 데이터). 추정하지 않고 A-09가 409로 알린다(CR-002 D10)."""
+
+    def __init__(self, part_no: str) -> None:
+        super().__init__(part_no)
+        self.part_no = part_no
+
+
 def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str, Any]) -> PartView:
+    """상세 dict → PartView. 저장소가 준 record_origin이 None이면 ProvenanceMissing(서버는 출처를 추정하지 않는다)."""
+    if detail["record_origin"] is None:
+        raise ProvenanceMissing(detail["part_no"])
     label, path, path_labels = _class_parts(snapshot, detail["class_code"])
     values = [{"prop_key": spec["prop_key"], "label": spec["label"], "datatype": spec["datatype"],
                "value": detail["values"][spec["prop_key"]],
@@ -105,7 +134,8 @@ def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str
         "part_no": detail["part_no"], "label": snapshot.part_label(detail["class_code"], detail["values"]),
         "class_code": detail["class_code"], "class_label": label, "path": path, "path_labels": path_labels,
         "values": values, "supplier_parts": detail["supplier_parts"], "documents": documents,
-        "created_at": detail["created_at"] or "", "created_by_review": detail["created_by_review"] or "",
+        "created_at": detail["created_at"] or "", "created_by_review": detail["created_by_review"],
+        "origin": detail["record_origin"],
     })
 
 
