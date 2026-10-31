@@ -19,7 +19,7 @@ from registry.context import Backend, build_backend, build_context
 from registry.llm.gold_llm import GoldLibrary
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
-from registry.stores.reservation_audit import InMemoryReservationAudit
+from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.api_util import SPECS, Api
 from tests.conftest import TEST_ENV
 from tests.gold.conftest import SPECS as GOLD_SPECS
@@ -99,7 +99,7 @@ def test_demo_backend_pairs_reservation_audit_with_its_product_repo() -> None:
     """데모 조립은 메모리 제품 저장소와 같은 저장소를 읽는 예약 검사를 함께 만든다(reconcile용)."""
     backend = build_backend(load_settings(environ=GOLD_ENV, dotenv_path=None))
     try:
-        assert isinstance(backend.audit, InMemoryReservationAudit) and backend.audit.repo is backend.ctx.products
+        assert isinstance(backend.audit, InMemoryRegistryAudit) and backend.audit.repo is backend.ctx.products
         assert backend.ctx.products is not None
         part_no = backend.ctx.products.reserve_part_no("01A")
         assert [(r.review_id, r.part_no) for r in backend.audit.review_reservations()] == [("01A", part_no)]

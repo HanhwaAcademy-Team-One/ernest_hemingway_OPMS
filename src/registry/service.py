@@ -25,7 +25,8 @@ from registry.ids import new_ulid
 from registry.llm.client import prompt_hashes, prompt_versions
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, TaskStatus
 from registry.stores.product_repo import ProductRepo
-from registry.stores.reservation_audit import ReservationAudit, ReservationFindings, audit_reservations
+from registry.stores.registry_audit import (ProvenanceFindings, RegistryAudit, ReservationFindings, audit_provenance,
+                                            audit_reservations)
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
@@ -237,27 +238,31 @@ class ReconcileReport:
     applied: list[str]  # --apply로 7을 다시 기록한 review_id
     reservations: ReservationFindings = field(default_factory=ReservationFindings)  # 예약 검사 1~5(CR-001 7절)
     voided: list[dict[str, Any]] = field(default_factory=list)  # --apply로 폐기한 예약(T8) [{review_id, part_no, reason}]
+    provenance: ProvenanceFindings = field(default_factory=ProvenanceFindings)  # 출처 검사 6·7·8(CR-002 D15)
 
     @property
     def problems(self) -> int:
-        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5). 다른 운영 DB의 건(unknown)은 세지 않는다."""
-        return len(self.mismatched) + self.reservations.count
+        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8). 다른 운영 DB의 건(unknown)은 세지 않는다."""
+        return len(self.mismatched) + self.reservations.count + self.provenance.count
 
 
-def reconcile(graph: Graph, ctx: RegistryContext, *, audit: ReservationAudit, apply: bool = False,
+def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, apply: bool = False,
               now: datetime | None = None) -> ReconcileReport:
-    """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절). 이전 데이터가 있으면 먼저 migrate reservations --apply.
+    """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절, CR-002 D15).
+    이전 데이터가 있으면 먼저 migrate reservations --apply → migrate parts --apply.
 
-    - 등록 기록: created_by_review가 있는 :Part와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
-    - 예약 검사 1~5(stores.reservation_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다
-    audit는 ctx.products와 같은 곳을 읽는 예약 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
+    - 등록 기록: 검토 건이 만든 :Part(record_origin=review)와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
+    - 예약 검사 1~5(stores.registry_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다
+    - 출처 검사 6·7·8(stores.registry_audit.audit_provenance). 보고만 한다
+    audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
     기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
     settings = require(ctx.settings, "settings")
     mismatched, unknown, applied = _reconcile_registrations(graph, ops, products, apply=apply)
-    findings = audit_reservations(audit, ops.get_review_task,
-                                  settings.part_no.to_format(), settings.reconcile.stale_reservation_days,
+    fmt = settings.part_no.to_format()
+    findings = audit_reservations(audit, ops.get_review_task, fmt, settings.reconcile.stale_reservation_days,
                                   now or datetime.now(UTC))
+    provenance = audit_provenance(audit.part_provenance(), fmt)
     voided: list[dict[str, Any]] = []
     if apply:
         for row in findings.ended_active:  # T8. active가 이미 없으면(다른 실행이 먼저 폐기) None이라 기록하지 않는다
@@ -265,18 +270,21 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: ReservationAudit, ap
             if part_no is not None:
                 voided.append({"review_id": row["review_id"], "part_no": part_no, "reason": row["reason"]})
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
-                           voided=voided)
+                           voided=voided, provenance=provenance)
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, *,
                              apply: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
-    """created_by_review가 있는 :Part와 운영 DB를 맞춰 본다. --apply면 등록 순서 7을 다시 기록한다(멱등)."""
+    """검토 건이 만든 :Part(record_origin=review)와 운영 DB를 맞춰 본다. --apply면 등록 순서 7을 다시 기록한다(멱등).
+    created_by_review가 없는 행(P2 위반)은 운영 DB와 조인할 키가 없으므로 건너뛰고 출처 검사 7a에 맡긴다(이중 보고 방지)."""
     from registry.nodes.register import record_committed
 
     mismatched: list[dict[str, Any]] = []
     unknown: list[dict[str, Any]] = []
     applied: list[str] = []
     for row in products.parts_created_by_review():
+        if row["review_id"] is None:
+            continue
         task = ops.get_review_task(row["review_id"])
         if task is None:
             unknown.append(dict(row))

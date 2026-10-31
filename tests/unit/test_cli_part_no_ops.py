@@ -26,7 +26,7 @@ from registry.parsing.base import build_parsers
 from registry.part_no import PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
-from registry.stores.reservation_audit import InMemoryReservationAudit
+from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.conftest import TEST_ENV, part_no_format
 
 SPEC = PROJECT_ROOT / "data" / "specs" / "spec_01_hexbolt_clean.md"
@@ -56,7 +56,7 @@ def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         yield graph, ctx
 
     def backend(_settings: Settings) -> Backend:
-        return Backend(ctx=ctx, audit=InMemoryReservationAudit(repo(ctx)), upload_dir=tmp_path / "uploads",
+        return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)), upload_dir=tmp_path / "uploads",
                        open_graph=lambda: nullcontext(graph), close=lambda: None)  # ctx는 픽스처가 닫는다
 
     monkeypatch.setattr(cli, "_pipeline", pipeline)

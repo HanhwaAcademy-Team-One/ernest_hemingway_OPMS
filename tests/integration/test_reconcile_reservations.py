@@ -1,4 +1,5 @@
-"""reconcile 예약 검사 1~5와 --apply(T8), migrate reservations 확장(T9·T10)의 Neo4j판(CR-001 7절). testcontainers만 쓴다."""
+"""reconcile 예약 검사 1~5와 --apply(T8), migrate reservations 확장(T9·T10)의 Neo4j판(CR-001 7절), 출처 검사 6·7·8(CR-002 D15).
+testcontainers만 쓴다. 손으로 만드는 :Part에는 출처(record_origin)를 넣는다(없으면 검사 6에 걸린다)."""
 
 from __future__ import annotations
 
@@ -17,8 +18,8 @@ from registry.ids import new_ulid
 from registry.ontology import ddl, loader
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
-from registry.stores.product_repo import Neo4jProductRepo
-from registry.stores.reservation_audit import Neo4jReservationAudit
+from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest
+from registry.stores.registry_audit import Neo4jRegistryAudit
 from registry.stores.reservation_migration import migrate_reservations
 from tests.conftest import part_no_format
 from tests.ontology_util import BASE
@@ -26,6 +27,7 @@ from tests.ontology_util import BASE
 pytestmark = pytest.mark.neo4j
 
 SEED_DIR = PROJECT_ROOT / "data" / "seed"
+SEED_NO = "P-00000000001"  # 협력사 품번 SupplierB HB-0830(source=seed)이 연결된 시드 품목
 CLEAN = loader.GitState(commit="0" * 40, dirty=False)
 
 
@@ -50,7 +52,7 @@ class Env:
         self.client = client
         self.ops = SqlOpsRepo("sqlite://")
         self.products = Neo4jProductRepo(client, fmt=part_no_format())
-        self.audit = Neo4jReservationAudit(client)  # 조립(context.build_backend)처럼 제품 저장소와 같은 드라이버를 읽는다
+        self.audit = Neo4jRegistryAudit(client)  # 조립(context.build_backend)처럼 제품 저장소와 같은 드라이버를 읽는다
         self.ctx = dataclasses.replace(ctx, products=self.products, ops=self.ops)
         self.graph = build_graph().compile(checkpointer=InMemorySaver())
 
@@ -108,14 +110,16 @@ def test_checks_1_to_5_and_apply(env: Env) -> None:
     run(env.client, "MATCH (r:PartReservation {part_no: $p}) SET r.created_at = datetime() - duration({days: $d})",
         p=stale_no, d=31)  # 2 settings 30일보다 오래됨
     stray = fmt.format(500)
-    run(env.client, "CREATE (:Part {part_no: $p, created_by_review: 'seed'})", p=stray)  # 3 예약 없는 현재 형식 :Part
+    run(env.client, "CREATE (:Part {part_no: $p, created_by_review: 'seed', record_origin: 'seed'})",
+        p=stray)  # 3 예약 없는 현재 형식 :Part
     copy = env.task("in_review")
     copy_no = env.reserve(copy, copy=False)  # 4 운영 DB 사본 없음
     voided = env.task("in_review")
     voided_no = env.reserve(voided)
     env.products.void_active_reservation(voided, "rejected")  # 5 T6 뒤 record_resume 전에 멈춤
     run(env.client, "CREATE (:PartReservation {part_no: $p, origin: 'seed', status: 'used', created_at: datetime()}) "
-        "CREATE (:Part {part_no: $p, created_by_review: 'seed'})", p=fmt.format(900))  # 시드: 조인하지 않고 3도 통과
+        "CREATE (:Part {part_no: $p, created_by_review: 'seed', record_origin: 'seed'})",
+        p=fmt.format(900))  # 시드: 조인하지 않고 3도 통과
 
     report = env.reconcile()
     found = report.reservations
@@ -127,6 +131,7 @@ def test_checks_1_to_5_and_apply(env: Env) -> None:
             for r in found.reserved_copy_mismatch] == [(copy, None, copy_no)]
     assert [(r["review_id"], r["part_no"]) for r in found.rejected_not_recorded] == [(voided, voided_no)]
     assert report.voided == [] and env.status(rejected_no) == ("active", None)  # apply 없이는 쓰지 않는다
+    assert report.provenance.count == 0  # stray는 예약이 없어 검사 8 대상이 아니고(3의 몫), 900은 시드 예약과 출처가 같다
 
     applied = env.reconcile(apply=True)
     assert sorted((v["review_id"], v["part_no"], v["reason"]) for v in applied.voided) == sorted(
@@ -144,9 +149,10 @@ def test_migrate_t9_t10_then_reconcile(env: Env) -> None:
     committed, other, legacy_void, no_part, old_shape = (fmt.format(n) for n in (101, 102, 103, 104, 105))
     run(env.client, """
         CREATE (:PartReservation {part_no: $committed, review_id: 'R1', status: 'active', created_at: datetime()})
-        CREATE (:Part {part_no: $committed, created_by_review: 'R1', created_at: datetime('2026-01-02T03:04:05Z')})
+        CREATE (:Part {part_no: $committed, created_by_review: 'R1', record_origin: 'review',
+                       created_at: datetime('2026-01-02T03:04:05Z')})
         CREATE (:PartReservation {part_no: $other, review_id: 'R2', status: 'active', created_at: datetime()})
-        CREATE (:Part {part_no: $other, created_by_review: 'SOMEONE', created_at: datetime()})
+        CREATE (:Part {part_no: $other, created_by_review: 'SOMEONE', record_origin: 'review', created_at: datetime()})
         CREATE (:PartReservation {part_no: $legacy_void, review_id: 'R3', status: 'void', created_at: datetime()})
         CREATE (:PartReservation {part_no: $no_part, review_id: 'R4', origin: 'review', status: 'active',
                                   created_at: datetime()})
@@ -176,4 +182,73 @@ def test_migrate_t9_t10_then_reconcile(env: Env) -> None:
     again = migrate_reservations(env.client, apply=True)  # 다시 돌려도 같다
     assert again.total_changes == 0
     assert {r["part_no"]: r for r in reservations(env.client)} == after
-    assert env.reconcile().reservations.parts_without_used == [other]  # T9가 고친 것은 빠진다
+    after_migrate = env.reconcile()
+    assert after_migrate.reservations.parts_without_used == [other]  # T9가 고친 것은 빠진다
+    # 검사 8: committed는 used 예약 R1이 created_by_review R1과 같다. other(SOMEONE)의 예약 R2는 T9 대상이 아니라 active로
+    # 남으므로 used 예약이 없는 품목(검사 3의 몫)이고 검사 8에 들지 않는다. 둘 다 created_by_review가 있어 7a도 아니다
+    assert after_migrate.provenance.count == 0
+
+
+# ---------------------------------------------------------------------------- 출처 검사 6·7·8(CR-002 D15)
+
+
+def request(review_id: str, part_no: str, *, link: bool = False,
+            supplier_part: dict[str, str] | None = None) -> RegisterRequest:
+    """검사를 모두 통과하는 최소 등록 요청(중복 재판정·재검증은 빈 결과)."""
+    return RegisterRequest(
+        review_id=review_id, doc_id=new_ulid(), part_no=part_no, class_code="HexBolt", link=link,
+        values={"threadSize": "M12", "length": 50.0}, concepts=[], concept_props=[], blocking_key="Bolt|threadSize=M12",
+        lock_key="Bolt|threadSize=M12", class_codes=["HexBolt"], supplier_part=supplier_part,
+        pinned_version=BASE.version, dry_run=False, rescore=lambda _candidates: [], revalidate=lambda _cls, _values: [])
+
+
+def register_and_link(env: Env) -> tuple[str, str]:
+    """정상 흐름: 신규 등록(협력사 품번 input) 뒤 운영 DB 기록, 다른 검토 건이 시드 협력사 품번을 시드 품목에 다시 연결."""
+    review_id = env.task("in_review")
+    part_no = env.reserve(review_id)
+    new = env.products.register_part(request(review_id, part_no, supplier_part={
+        "supplier": "SupplierA", "supplier_part_no": "X-1", "source": "input"}))
+    assert new.outcome == "committed", new
+    env.ops.update_review_task(review_id, status="registered", part_no=part_no)
+    linked = env.products.register_part(request(new_ulid(), SEED_NO, link=True, supplier_part={
+        "supplier": "SupplierB", "supplier_part_no": "HB-0830", "source": "document"}))
+    assert linked.outcome == "committed", linked
+    return review_id, part_no
+
+
+def test_provenance_checks_pass_after_seed_registration_and_link(env: Env) -> None:
+    """정상 흐름(seed load, 신규 등록, 연결) 뒤에는 6·7·8 모두 0건이다. 시드 품목은 시드 예약과, 새 품목은 자기 예약과 출처가 같다."""
+    _, part_no = register_and_link(env)
+    rows = {r.part_no: r for r in env.audit.part_provenance()}
+    assert sorted(rows) == ["P-00000000001", "P-00000000002", "P-00000000003", part_no]
+    assert all((r.has_used, r.used_origin) == (True, r.record_origin) for r in rows.values())
+    report = env.reconcile()
+    assert report.provenance.count == 0 and report.problems == 0
+
+
+def test_provenance_checks_report_hand_made_violations(env: Env) -> None:
+    fmt = part_no_format()
+    review_id, part_no = register_and_link(env)
+    legacy, ownerless = fmt.format(700), fmt.format(701)
+    run(env.client, "CREATE (:Part {part_no: $p, created_by_review: 'seed'})", p=legacy)  # 6 이전 전(출처 없음)
+    run(env.client, "CREATE (:Part {part_no: $p, record_origin: 'review'})", p=ownerless)  # 7a P2 위반
+    run(env.client, "MATCH (r:PartReservation {part_no: 'P-00000000002'}) SET r.origin = 'review'")  # 8 시드 품목, 예약 review
+    run(env.client, "MATCH (r:PartReservation {part_no: 'P-00000000003'}) REMOVE r.origin")  # 8 이전 예약(origin 없음)은 review
+    run(env.client, "MATCH (r:PartReservation {part_no: $p}) SET r.review_id = $other", p=part_no,
+        other=new_ulid())  # 8 검토 건 품목인데 예약 review_id가 다르다
+
+    report = env.reconcile()
+    found = report.provenance
+    assert found.missing_origin == [{"part_no": legacy, "created_by_review": "seed"}]
+    assert found.review_without_creator == [ownerless]
+    assert [(m["part_no"], m["record_origin"], m["used_origin"]) for m in found.reservation_mismatch] == [
+        ("P-00000000002", "seed", "review"), ("P-00000000003", "seed", "review"), (part_no, "review", "review")]
+    assert found.reservation_mismatch[2]["created_by_review"] == review_id
+    # created_by_review가 없는 review 품목은 운영 DB와 조인하지 않는다(검사 7a에만 있고 unknown에 없다, 3절 표 15행)
+    assert ownerless not in [u["part_no"] for u in report.unknown]
+    # 검사 3: 예약이 없는 legacy·ownerless만. 출처 검사와 따로 센다
+    assert report.reservations.parts_without_used == [legacy, ownerless]
+    assert report.problems == found.count + report.reservations.count == 5 + 2
+
+    applied = env.reconcile(apply=True)  # 출처 검사는 보고만 한다
+    assert applied.provenance == found
