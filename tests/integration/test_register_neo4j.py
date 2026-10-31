@@ -29,6 +29,7 @@ from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest, RegisterResult
 from registry.stores.reservation_audit import Neo4jReservationAudit
+from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC, part_no_format
 from tests.fakes import FakeLLM
@@ -245,6 +246,15 @@ def test_revalidation_failure_rolls_back_then_recovers(seeded: Neo4jClient, ctx:
     assert flow.status == "registered"
 
 
+HB0830 = "SupplierB|HB0830"  # 시드 P-00000000001의 협력사 품번 비교 키
+
+
+def refers_to(client: Neo4jClient, key: str) -> list[dict[str, Any]]:
+    return client.read(lambda tx: [r.data() for r in tx.run(
+        "MATCH (:SupplierPart {key: $key})-[r:REFERS_TO]->(p:Part) "
+        "RETURN p.part_no AS part_no, r.source AS source, r.review_id AS review_id ORDER BY part_no", key=key)])
+
+
 def test_spec05_document_supplier_part(env: Env) -> None:
     flow = env.flow("spec_05_supplier_known")
     assert flow.result.payload["duplicates"][0]["supplier_part_source"] == "document"
@@ -256,6 +266,24 @@ def test_spec05_document_supplier_part(env: Env) -> None:
     flow.resume("approve", link_to="P-00000000001", confirm_doc_supplier_part_no=True)
     assert flow.status == "registered"
     assert one(env.client, "MATCH (:SupplierPart {key: 'SupplierB|HB0830'})-[r:REFERS_TO]->() RETURN count(r)") == 1
+    # CR-002 D9: 문서의 협력사 품번을 확인해 다시 연결해도 처음 출처(시드)가 남는다. U5부터 시드의 review_id는 없다
+    assert refers_to(env.client, HB0830) == [{"part_no": "P-00000000001", "source": SEED_SOURCE,
+                                              "review_id": SEED_REVIEW_ID}]
+
+
+def test_spec05_relink_and_seed_reload_keep_first_supplier_part_origin(env: Env) -> None:
+    """CR-002 D9(N4-e2e): 시드 협력사 품번의 처음 출처는 두 번째 검토 건의 같은 연결(나중 건 우선 없음)에도,
+    그 뒤 seed load를 다시 돌려도(왕복 없음) 그대로다."""
+    first = refers_to(env.client, HB0830)
+    assert first == [{"part_no": "P-00000000001", "source": SEED_SOURCE, "review_id": SEED_REVIEW_ID}]
+    for _ in range(2):  # 서로 다른 검토 건 둘이 같은 협력사 품번을 같은 품번에 확인한다
+        flow = env.flow("spec_05_supplier_known").resume("approve", link_to="P-00000000001",
+                                                         confirm_doc_supplier_part_no=True)
+        assert flow.status == "registered"
+        assert refers_to(env.client, HB0830) == first
+    loader.seed_load(env.client, BASE, SEED_DIR, fmt=part_no_format())
+    assert refers_to(env.client, HB0830) == first
+    assert one(env.client, "MATCH (p:Part {part_no: 'P-00000000001'}) RETURN p.record_origin") == "seed"
 
 
 def test_spec05_without_confirm_does_not_write_supplier_part(env: Env) -> None:

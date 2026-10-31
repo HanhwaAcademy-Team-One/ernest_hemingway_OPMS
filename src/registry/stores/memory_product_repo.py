@@ -40,6 +40,8 @@ class _Part:
     blocking_key: str | None
     created_by_review: str = SEED_REVIEW
     created_at: str = field(default_factory=_now)
+    # 출처(origin.ORIGINS, CR-002 D1). 기본값 없는 키워드 필드: 위치 인자로 넘긴 created_by_review가 출처 자리에 들어가지 않게 한다
+    record_origin: str = field(kw_only=True)
 
 
 @dataclass
@@ -95,7 +97,8 @@ class InMemoryProductRepo:
                                                            used_at=datetime.now(UTC))
         repo.next_sequence = max([repo.next_sequence, *(seq + 1 for seq in seqs.values())])
         for row in plan.parts:
-            repo.master.parts[row.part_no] = _Part(row.part_no, row.class_code, dict(row.values), row.blocking_key)
+            repo.master.parts[row.part_no] = _Part(row.part_no, row.class_code, dict(row.values), row.blocking_key,
+                                                   record_origin=ORIGIN_SEED)
             for sp in row.supplier_parts:
                 repo.master.supplier_parts[sp["key"]] = row.part_no
                 repo.master.supplier_part_refs[sp["key"]] = {"supplier": sp["supplier"],
@@ -161,9 +164,10 @@ class InMemoryProductRepo:
                      if (r.part_no, r.status, r.origin) == (part_no, "active", ORIGIN_REVIEW)), None)
 
     def parts_created_by_review(self) -> list[dict[str, str]]:
+        # Neo4j와 같이 출처로 고른다(CR-002 D6). created_by_review로 거르면 None != 'seed'가 참이라 시드가 들어간다
         return [{"part_no": p.part_no, "review_id": p.created_by_review}
                 for p in sorted(self.master.parts.values(), key=lambda p: p.part_no)
-                if p.created_by_review != SEED_REVIEW]
+                if p.record_origin == ORIGIN_REVIEW]
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         work = copy.deepcopy(self.master)
@@ -214,9 +218,14 @@ class InMemoryProductRepo:
         if appeared:
             raise Rollback(RegisterResult("stale", "duplicate_appeared", {"duplicates": appeared}))
         existing = m.parts.get(r.part_no)
-        if existing is not None and existing.created_by_review != r.review_id:
-            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=existing.created_by_review)
-        m.parts[r.part_no] = _Part(r.part_no, r.class_code, dict(r.values), r.blocking_key, r.review_id)
+        if existing is not None and existing.created_by_review != r.review_id:  # Python !=라 None 소유자도 막는다(D4·D5)
+            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=existing.created_by_review,
+                              record_origin=existing.record_origin)
+        # Neo4j의 ON CREATE와 같이 출처는 처음 만들 때만 정한다(같은 검토 건의 품목이면 그 출처를 그대로 둔다)
+        check_origin(ORIGIN_REVIEW)
+        origin = existing.record_origin if existing is not None else ORIGIN_REVIEW
+        m.parts[r.part_no] = _Part(r.part_no, r.class_code, dict(r.values), r.blocking_key, r.review_id,
+                                   record_origin=origin)
 
     @staticmethod
     def _use(reservation: _Reservation) -> None:
@@ -231,7 +240,7 @@ class InMemoryProductRepo:
         owner = m.supplier_parts.setdefault(key, r.part_no)
         if owner != r.part_no:
             raise rolled_back("supplier_part_taken", supplier_part_no=sp["supplier_part_no"], part_no=owner)
-        # Neo4j와 같이 비교 키 노드는 처음 만든 표기를 남긴다(ON CREATE)
+        # Neo4j와 같이 비교 키 노드는 처음 만든 표기를, 연결은 처음 출처를 남긴다(ON CREATE, CR-002 D9)
         m.supplier_part_refs.setdefault(key, {"supplier": sp["supplier"], "supplier_part_no": sp["supplier_part_no"],
                                               "source": sp.get("source", "input")})
 
@@ -262,6 +271,7 @@ class InMemoryProductRepo:
             return None
         refs = [ref for key, ref in self.master.supplier_part_refs.items() if self.master.supplier_parts.get(key) == part_no]
         return {**self._view(part), "created_at": part.created_at, "created_by_review": part.created_by_review,
+                "record_origin": part.record_origin,
                 "supplier_parts": sorted(({**ref, "supplier_name": self.suppliers.get(ref["supplier"], ref["supplier"])}
                                           for ref in refs), key=lambda s: (s["supplier"], s["supplier_part_no"])),
                 "doc_ids": [doc for doc, parts in self.master.source_docs.items() if part_no in parts]}

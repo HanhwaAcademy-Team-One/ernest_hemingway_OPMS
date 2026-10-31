@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from registry.config import PROJECT_ROOT
-from registry.origin import check_origin
+from registry.origin import ORIGIN_REVIEW, check_origin
 from registry.part_no import (
     PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded,
 )
@@ -197,7 +197,8 @@ def test_t4_link_without_active_does_nothing(repo: InMemoryProductRepo) -> None:
 def test_t5_collision_rolls_back_then_void_gives_a_new_number(repo: InMemoryProductRepo, fmt: PartNoFormat) -> None:
     """예약 뒤 같은 번호의 :Part가 다른 경로로 생기면(손상 재현) 등록은 part_no_collision으로 롤백되고, 폐기 뒤 새 번호를 받는다."""
     part_no = repo.reserve_part_no("01A")
-    repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, created_by_review="01OTHER")
+    repo.master.parts[part_no] = _Part(part_no, "HexBolt", {}, None, created_by_review="01OTHER",
+                                    record_origin=ORIGIN_REVIEW)
     foreign = frozenset({part_no})
     before = snapshot(repo)
     result = repo.register_part(request("01A", part_no))
@@ -288,7 +289,8 @@ def test_void_and_used_numbers_never_become_active_again(repo: InMemoryProductRe
 
 def test_new_number_skips_part_without_reservation(repo: InMemoryProductRepo, fmt: PartNoFormat) -> None:
     """R2: 예약 없이 들어온 :Part의 번호는 건너뛴다(불변식 6)."""
-    repo.master.parts[fmt.format(1)] = _Part(fmt.format(1), "HexBolt", {}, None, created_by_review="01OLD")
+    repo.master.parts[fmt.format(1)] = _Part(fmt.format(1), "HexBolt", {}, None, created_by_review="01OLD",
+                                          record_origin=ORIGIN_REVIEW)
     before = snapshot(repo)
     assert repo.reserve_part_no("01A") == fmt.format(2) and repo.next_sequence == 3
     assert_invariants(repo, before, unreserved_parts=frozenset({fmt.format(1)}))
