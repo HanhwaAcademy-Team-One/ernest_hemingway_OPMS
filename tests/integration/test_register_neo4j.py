@@ -28,7 +28,7 @@ from registry.state import PipelineState
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest, RegisterResult
-from registry.stores.reservation_audit import Neo4jReservationAudit
+from registry.stores.registry_audit import Neo4jRegistryAudit
 from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC, part_no_format
@@ -71,7 +71,7 @@ class Env:
         self.base = dataclasses.replace(ctx, ontology=Neo4jOntologySource(client),
                                         products=Neo4jProductRepo(client, fmt=part_no_format()),
                                         ops=self.ops)
-        self.audit = Neo4jReservationAudit(client)  # reconcile의 예약 검사(제품 저장소와 같은 드라이버)
+        self.audit = Neo4jRegistryAudit(client)  # reconcile의 예약 검사(제품 저장소와 같은 드라이버)
         self.saver = InMemorySaver()
         self.graph = build_graph(overrides).compile(checkpointer=self.saver)
 

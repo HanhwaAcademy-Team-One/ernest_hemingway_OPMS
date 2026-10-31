@@ -1,0 +1,119 @@
+"""registry migrate parts(CR-002 D11·5절)의 순수 분류와 CLI 출력. Neo4j판은 tests/integration/test_migrate_parts.py."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from registry import cli
+from registry.config import Settings
+from registry.ids import new_ulid
+from registry.stores import part_migration
+from registry.stores.part_migration import (
+    LEGACY_SEED_REVIEW_ID, PartMigration, classify_part, is_ulid, plan_parts, split_links,
+)
+from registry.stores.seed import SEED_SOURCE
+
+ULID = new_ulid()
+
+
+@pytest.mark.parametrize(("created_by_review", "expected"), [
+    (LEGACY_SEED_REVIEW_ID, "seed"),
+    (ULID, "review"),
+    (ULID.lower(), "review"),  # python-ulid는 대소문자를 가리지 않는다
+    (None, "unknown"),
+    ("rv-0001", "unknown"),  # C1 이전 표시 번호
+    ("R-other", "unknown"),  # 테스트용 키
+    ("R1", "unknown"),
+    ("8" + "Z" * 25, "unknown"),  # 26자지만 128비트를 넘는다
+    ("01ARZ3NDEKTSV4RRFFQ69G5FAU", "unknown"),  # U는 Crockford base32가 아니다
+    (12345, "unknown"),
+])
+def test_classify_part(created_by_review: Any, expected: str) -> None:
+    assert classify_part(created_by_review) == expected
+
+
+def test_is_ulid_only_for_strings() -> None:
+    assert is_ulid(ULID) and not is_ulid(None) and not is_ulid(b"x" * 26)
+
+
+def test_plan_parts_splits_rows_in_order() -> None:
+    rows = [{"part_no": "P-1", "created_by_review": "seed"}, {"part_no": "P-2", "created_by_review": ULID},
+            {"part_no": "P-3", "created_by_review": None}, {"part_no": "P-4", "created_by_review": "rv-0001"},
+            {"part_no": "P-5", "created_by_review": "seed"}]
+    plan = plan_parts(rows)
+    assert plan.seed == ["P-1", "P-5"]
+    assert plan.review == [{"part_no": "P-2", "created_by_review": ULID}]
+    assert plan.unknown == [{"part_no": "P-3", "created_by_review": None}, {"part_no": "P-4", "created_by_review": "rv-0001"}]
+
+
+def test_split_links_clears_only_seed_source() -> None:
+    rows = [{"key": "A|1", "part_no": "P-1", "source": SEED_SOURCE},
+            {"key": "B|2", "part_no": "P-2", "source": "document"},
+            {"key": "C|3", "part_no": "P-3", "source": None}]
+    clear, mismatch = split_links(rows)
+    assert clear == [{"key": "A|1", "part_no": "P-1"}]
+    assert mismatch == [{"key": "B|2", "part_no": "P-2", "source": "document"},
+                        {"key": "C|3", "part_no": "P-3", "source": None}]
+
+
+def test_changes_do_not_count_unknown_or_mismatch() -> None:
+    report = PartMigration(applied=False, seed=["P-1"], review=["P-2"],
+                           unknown=[{"part_no": "P-3", "created_by_review": None}],
+                           links_cleared=[{"key": "A|1", "part_no": "P-1"}],
+                           link_mismatch=[{"key": "B|2", "part_no": "P-2", "source": "document"}])
+    assert report.changes == 3
+    text = "\n".join(report.lines())
+    assert text.startswith("dry run(쓰지 않음)") and "P-3" in text and "B|2" in text
+    assert PartMigration(applied=True).changes == 0 and PartMigration(applied=True).lines()[0].startswith("적용")
+
+
+def test_legacy_seed_marker_is_the_old_value() -> None:
+    assert LEGACY_SEED_REVIEW_ID == "seed"
+
+
+# ---------------------------------------------------------------------------- CLI
+
+
+class FakeClient:
+    @classmethod
+    def from_conn(cls, conn: Any) -> FakeClient:
+        return cls()
+
+    def __enter__(self) -> FakeClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+@pytest.mark.parametrize(("args", "applied", "hint"), [
+    ([], False, "쓰려면 --apply. 순서: " + cli.MIGRATE_ORDER),
+    (["--apply"], True, "다음: `registry reconcile --apply`"),
+])
+def test_cli_migrate_parts(monkeypatch: pytest.MonkeyPatch, settings: Settings, args: list[str], applied: bool,
+                           hint: str) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake(client: Any, *, apply: bool) -> PartMigration:
+        seen["apply"] = apply
+        return PartMigration(applied=apply, seed=["P-00000000001"])
+
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "Neo4jClient", FakeClient)
+    monkeypatch.setattr(part_migration, "migrate_parts", fake)
+    result = CliRunner().invoke(cli.app, ["migrate", "parts", *args])
+    assert result.exit_code == 0, result.output
+    assert seen["apply"] is applied
+    assert "record_origin=seed P-00000000001" in result.stdout and hint in result.stdout
+
+
+def test_migrate_order_is_one_line_everywhere() -> None:
+    """운영 순서는 하나(D11): migrate 그룹 도움말과 세 명령의 도움말이 같은 순서를 적는다."""
+    assert cli.MIGRATE_ORDER == ("registry migrate reservations --apply → registry migrate parts --apply → "
+                                 "registry reconcile --apply")
+    assert cli.migrate_app.info.help is not None and cli.MIGRATE_ORDER in str(cli.migrate_app.info.help)
+    for command in (cli.migrate_reservations, cli.migrate_parts, cli.reconcile):
+        assert command.__doc__ is not None and cli.MIGRATE_ORDER in " ".join(command.__doc__.split()), command

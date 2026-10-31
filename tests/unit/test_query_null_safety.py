@@ -23,11 +23,12 @@ FORBIDDEN: dict[str, re.Pattern[str]] = {
     "괄호 부정(NOT (x.p = …))": re.compile(rf"\bNOT\s*\(\s*\w+\.{_PROPS}\s*="),
 }
 
-# 모듈 수준 문자열 상수로 Cypher를 두는 모듈(원칙 12). U4가 reservation_audit의 이름 변경(registry_audit)과 part_migration을 반영한다
+# 모듈 수준 문자열 상수로 Cypher를 두는 모듈(원칙 12)
 TARGET_MODULES = (
     "registry.stores.product_queries",
-    "registry.stores.reservation_audit",
+    "registry.stores.registry_audit",
     "registry.stores.reservation_migration",
+    "registry.stores.part_migration",
     "registry.eval_db",
     "registry.ontology.queries",
 )

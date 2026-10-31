@@ -4,7 +4,7 @@ REGISTRY_BACKEND=gold면 데모 백엔드(PRD 9.2절): InMemoryProductRepo(시�
 data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
 앱과 라우트는 이 선택을 모른다.
 
-reconcile의 예약 검사(ReservationAudit)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
+reconcile의 운영 도구 읽기(RegistryAudit: 예약·출처 검사)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
 RegistryContext에는 넣지 않는다.
 """
 
@@ -28,7 +28,7 @@ from registry.parsing.base import DocParser, build_parsers
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
-from registry.stores.reservation_audit import InMemoryReservationAudit, Neo4jReservationAudit, ReservationAudit
+from registry.stores.registry_audit import InMemoryRegistryAudit, Neo4jRegistryAudit, RegistryAudit
 
 if TYPE_CHECKING:
     from registry.service import Graph
@@ -63,8 +63,8 @@ def build_context(settings: Settings) -> RegistryContext:
     return _main_context(settings)[0]
 
 
-def _main_context(settings: Settings) -> tuple[RegistryContext, ReservationAudit]:
-    """운영 구현체와, 제품 저장소(Neo4jProductRepo)와 같은 드라이버를 읽는 예약 검사."""
+def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit]:
+    """운영 구현체와, 제품 저장소(Neo4jProductRepo)와 같은 드라이버를 읽는 운영 도구 읽기(예약·출처 검사)."""
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
     ctx = RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
@@ -78,7 +78,7 @@ def _main_context(settings: Settings) -> tuple[RegistryContext, ReservationAudit
         register_mode=settings.REGISTER_MODE,
         neo4j=neo4j,
     )
-    return ctx, Neo4jReservationAudit(neo4j)
+    return ctx, Neo4jRegistryAudit(neo4j)
 
 
 @contextmanager
@@ -96,10 +96,10 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
 @dataclass(frozen=True)
 class Backend:
     """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
-    audit는 ctx.products와 같은 곳을 읽는 예약 검사(reconcile 전용)다."""
+    audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다."""
 
     ctx: RegistryContext
-    audit: ReservationAudit
+    audit: RegistryAudit
     upload_dir: Path
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
@@ -153,7 +153,7 @@ def _demo_backend(settings: Settings) -> Backend:
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
-    return Backend(ctx=ctx, audit=InMemoryReservationAudit(products), upload_dir=work / "uploads",
+    return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), upload_dir=work / "uploads",
                    open_graph=lambda: nullcontext(graph), close=close)
 
 
