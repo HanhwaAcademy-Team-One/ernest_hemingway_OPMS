@@ -429,8 +429,8 @@ def test_v4_literals_match_existing_domain_code() -> None:
     """도메인 코드가 이미 있는 Literal만 여기서 비교한다. 나머지는 각 CR 구현 단위가 더한다(아래 목록)."""
     assert typing.get_args(c.TextEncoding) == ENCODINGS  # CR-006
     assert typing.get_args(c.OntologyBump) == typing.get_args(diff.BumpLevel)  # CR-007
-    actual = typing.get_type_hints(diff.bump_of)["return"]
-    assert set(typing.get_args(c.OntologyBumpActual)) == {v for arm in typing.get_args(actual) for v in typing.get_args(arm)}
+    assert typing.get_type_hints(diff.bump_of)["return"] == diff.BumpActual  # CR-007 U1이 반환형에 이름을 붙였다
+    assert typing.get_args(c.OntologyBumpActual) == typing.get_args(diff.BumpActual)
     assert typing.get_args(c.TermTargetType) == typing.get_args(TermTarget.model_fields["type"].annotation)
     # 미룬 비교(구현 단위 몫): CriterionErrorReason = part_search.CRITERION_ERRORS(CR-005 U2),
     # SourceKind = sources.media.SOURCE_KINDS(CR-006 U1), UploadBatchKind·UploadBatchStatus·BatchSkipReason =
