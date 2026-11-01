@@ -140,6 +140,23 @@ def test_replace_skips_rows_changed_after_reading(ops: SqlOpsRepo) -> None:
     assert ops.current_payload(review_id) == stored()
 
 
+def test_replace_commits_each_row_so_a_failure_keeps_earlier_rows(ops: SqlOpsRepo) -> None:
+    """행마다 쓰기 트랜잭션 하나(CR-008 P21). 둘째 행에서 실패해도 첫째 행은 바뀌어 남고, 다시 돌리면 남은 행만 바뀐다."""
+    first, second = put(ops, 1, stored("1")), put(ops, 1, stored("1"))
+    rows = sorted(ops.list_payloads(), key=lambda r: r["review_id"] != first)  # 첫째, 둘째 순
+    after = {**rows[0]["payload"], "contract_version": CONTRACT_VERSION}
+    broken = [{**rows[0], "before": rows[0]["payload"], "after": after},
+              {**rows[1], "before": rows[1]["payload"], "after": {"bad": object()}}]  # JSON으로 쓸 수 없다
+    with pytest.raises(Exception):  # noqa: B017  # 드라이버마다 다른 직렬화 오류
+        ops.replace_payloads(broken)
+    assert ops.current_payload(first) == after
+    assert ops.current_payload(second) == rows[1]["payload"]
+    fixed = [{**r, "before": r["payload"], "after": {**r["payload"], "contract_version": CONTRACT_VERSION}}
+             for r in rows]
+    assert ops.replace_payloads(fixed) == [(second, 1)]  # 첫째는 이미 바뀌어 before와 다르다
+    assert ops.current_payload(second) == {**rows[1]["payload"], "contract_version": CONTRACT_VERSION}
+
+
 # ---------------------------------------------------------------------------- CLI
 
 
