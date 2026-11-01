@@ -7,7 +7,7 @@ import UploadPage from '../pages/UploadPage';
 import { stubApi } from './fetchStub';
 
 async function renderUpload(): Promise<HTMLInputElement> {
-  const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [] }]]]);
+  const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]]);
   const { container } = render(
     <MemoryRouter initialEntries={['/upload']}>
       <UploadPage />

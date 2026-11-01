@@ -1,4 +1,4 @@
-// 앱 전체(App + Layout)를 그리는 테스트용 도우미. 메뉴 숫자(A-11·A-15)만 계약 예시로 대역이 준다.
+// 앱 전체(App + Layout)를 그리는 테스트용 도우미. 메뉴 숫자(A-11·A-15)는 계약 예시로, 업로드 화면의 협력사 목록(A-14)은 빈 목록으로 대역이 준다.
 // jsdom에는 matchMedia가 없어 데스크톱 폭(모바일 질의 false)으로 대신한다.
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -10,7 +10,8 @@ export function renderApp(path: string): Call[] {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   const calls = stubApi([
     ['GET', /^\/documents/, [{ body: { items: [], total: 0, page: 1, size: 200 }, def: 'DocumentPage' }]],
-    ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode' }]]
+    ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
+    ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
   ]);
   render(
     <MemoryRouter initialEntries={[path]}>

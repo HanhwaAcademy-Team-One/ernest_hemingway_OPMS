@@ -11,7 +11,6 @@ import ReviewPage from '../pages/ReviewPage';
 import ReviewQueuePage from '../pages/ReviewQueuePage';
 import ProposalPanel from '../pages/review/ProposalPanel';
 import { draftOf, example, stubApi, type Call, type Reply } from './fetchStub';
-import { assertMatches } from './schema';
 
 const asDraft = (draft: DraftView): Reply => ({ body: draft, def: 'DraftView' });
 const asProposal = (p: OntologyProposalView, status = 200): Reply => ({ status, body: p, def: 'OntologyProposalView' });
@@ -36,9 +35,8 @@ function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = [], tree
   const calls = stubApi([
     ...extra,
     ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
-    ['GET', /^\/classes$/, [{ body: [tree] }]] // 배열이라 def로 검사하지 않는다(트리 노드는 아래에서 따로 검사)
+    ['GET', /^\/classes$/, [{ body: [tree], def: 'ClassNode[]' }]]
   ]);
-  assertMatches('ClassNode', tree);
   render(
     <ToastProvider>
       <MemoryRouter initialEntries={[`/review/${(drafts[0] as DraftView).review_id}`]}>
@@ -146,6 +144,7 @@ describe('온톨로지 제안', () => {
   it('class_suggestion이 없으면 기본 선택이 없다', async () => {
     open([draftOf('spec06_low_confidence')]);
     const panel = await screen.findByLabelText('클래스 지정');
+    await within(panel).findByRole('option', { name: '육각플랜지볼트 (HexFlangeBolt)' }); // 목록이 채워진 뒤에 본다(빈 목록이면 늘 '')
     expect((within(panel).getByLabelText('다른 클래스 선택') as HTMLSelectElement).value).toBe('');
     expect(within(panel).queryByRole('group', { name: '반영된 온톨로지 제안' })).toBeNull();
   });
