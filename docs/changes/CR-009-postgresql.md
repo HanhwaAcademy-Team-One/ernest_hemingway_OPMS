@@ -832,7 +832,7 @@ C9-U0 기반(의존성·compose·설정·테스트 골격) ─▶ C9-U1 운영 D
 
 ## 구현 중 달라진 점
 
-C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것을 모았다. 본문은 승인본 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절, 구현 기준 문안은 PRD #ops-db·#runtime·#layout·12절 '평가 격리'다. C9-U3(작업 큐)·C9-U4(이전 도구)의 행은 그 단위가 머지될 때 슈퍼바이저가 채운다.
+C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것을 모았다. 본문은 승인본 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절, 구현 기준 문안은 PRD #ops-db·#runtime·#layout·12절 '평가 격리'다. C9-U3(작업 큐)의 행은 C9-U3이 채웠다. C9-U4(이전 도구)의 행은 그 단위가 머지될 때 슈퍼바이저가 채운다.
 
 | 단위 | 내용 | 이유 |
 |---|---|---|
@@ -861,6 +861,18 @@ C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것
 | C9-U5 | 평가 표지 표를 비우기(`DROP SCHEMA … CASCADE` → `CREATE SCHEMA public`)와 **같은 트랜잭션**에서 다시 만든 뒤 `schema.apply(marker=평가)`를 부른다 | 뒤의 apply가 중간에 실패해도(체크포인터 setup 등) 다음 prepare가 '평가 표지 없음 + 표 있음'으로 막히지 않는다 |
 | C9-U5 | 거부 문장의 연결 실패·잠금 대기 실패(`OperationalError`)도 `EvalRefused`(종료 코드 1, 비밀번호 없는 메시지)로 보인다 | 운영자에게 원인과 대상 URL(가린 것)을 한 줄로 |
 | C9-U5 | `run_eval.py --ops-db`는 `temp`(기본, 호출마다 임시 SQLite)·`eval` 두 값이다. `eval`이면 `EVAL_DATABASE_URL`이 없거나 PostgreSQL이 아니면 접속 전에, 평가 표지 없음·운영 표지 있음·개정이 HEAD가 아니면 Neo4j 확인 뒤에 종료 코드 2로 끝낸다. 저장소는 `SqlOpsRepo(…, application_name="registry-eval", pool="server")` 하나를 target들이 같이 쓰고 실험 metadata에 `ops_db`를 남긴다. `TargetDeps.shared_ops`(기본 None)로 넘긴다 | target이 `max_concurrency` 스레드에서 돈다. 같이 쓰는 저장소는 target이 닫지 않고 run_eval이 닫는다 |
+| C9-U3 | 시작 정리는 `context.clean_up_at_start(backend, queue)` 하나이고, 영속 큐면 `JobAudit.orphans`를 읽고 쓰는 대신 쓰기 함수 `job_store.fail_orphans(ops)`가 쓰기 세션 하나에서 같은 판정(`_orphans`, `LIVE_STATUSES`)으로 다시 읽고 바꾼다. 고아 `api_action`의 error는 `server_restarted`. `_lifespan`은 대기열을 만들고(`Backend.make_queue`) 정리한 뒤 `Runner(queue=…)`로 넘기며, 이 둘이 실패해도 조립을 닫는다 | `JobAudit`은 읽기 전용으로 남기고(25 v2 S2), 읽기와 쓰기 사이의 틈 없이 같은 판정을 쓰려고 |
+| C9-U3 | 검사 12의 `live_reviews`와 넘겨받기는 **파이프라인** 작업 행만 본다(같은 검토 건의 propose 작업 행은 처리 중이라는 증거가 아니고, CLI가 넘겨받지도 않는다) | propose는 review_task를 processing으로 바꾸지 않는다(E21) |
+| C9-U3 | 검사 13(`JobFindings`): 어긋남 = 임대가 끝난 running + 상한 실패(`lease_expired`·`lease_abandoned`) 중 정리가 빠진 것(검토 건 processing이고 살아 있는 작업 없음, `api_action`·제안이 아직 진행 중) + 작업 행 없는 진행 중 제안·`api_action`. 정보 = queued 수, 상한 실패 누계. PRD 초안의 '종결된 검토 건의 살아 있는 작업'은 넣지 않았다 | 작업 행은 지우지 않으므로(G28) 상한 실패를 모두 어긋남으로 세면 reconcile이 영영 깨끗해지지 않는다. 종결된 검토 건의 살아 있는 작업은 꺼내면 진입에 져서 `skipped`로 끝난다 |
+| C9-U3 | 하트비트: 자기 작업의 마지막 성공 뒤 경과가 `lease_seconds` 이상이면 갱신하지 않고 '잃음'으로만 표시한다. 하트비트 스레드는 처음 `take(block=True)`에서 띄우고(동기 모드는 `beat()`를 부르는 쪽이), 닫힌 뒤 쥔 작업이 없으면 멈춘다. 펜스에서 직전 노드가 `node_budget`을 넘었으면 경고 로그(db R1) | G25 ① '하트비트가 잃음으로만 표시'의 구체화. 테스트는 시계를 주입하고 실제 시간을 기다리지 않는다 |
+| C9-U3 | `created_at`은 인스턴스 안에서 단조 증가(벽시계가 같거나 뒤로 가면 마이크로초를 민다) | Windows의 벽시계 해상도(약 15ms)에서 같은 시각의 두 행이 job_id(ULID 무작위 부분) 순으로 뒤바뀌어 '넣은 순서'(P3)가 깨진다 |
+| C9-U3 | `done()`은 DB 오류를 로그로만 남기고 지역 상태를 늘 정리한다(작업 스레드를 죽이지 않는다). 그 행은 running으로 남아 임대가 끝나면 다음 시작(다른 인스턴스)이 회수하고, 그때까지 검사 13이 보고하며 같은 검토 건의 다음 작업은 꺼내지 않는다 | 자기 인스턴스는 회수하지 않는다(G25 ①). 남은 위험으로 보고 |
+| C9-U3 | 실행기는 첫 쓰기(`api_action` running) 앞과 결과 뒤 자기 쓰기(처리 단계·저장분·`api_action` done) 앞에도 펜스를 부른다. `Runner.execute`는 결과 문자열을 돌려주고 `ABANDONED`면 `done(job, abandoned=True)`. 회수된 propose는 `job_recovery.plan`(`fail_proposal`)대로 queued·running → `failed(server_restarted)` | G42 ①의 '자기 쓰기 앞'을 지점으로 고정 |
+| C9-U3 | `PIPELINE_KINDS`(와 새 `RESUME_KINDS`)를 `registry/jobs.py`로 옮기고 `api/runner.py`가 다시 내보낸다. 넘겨받기의 claim은 `ops_repo._claim`(→ `_transition`, 지면 `ReviewBusy`), 펜스 `attempts`가 어긋나면 `ServerBusy(None)`로 claim까지 롤백 | `stores/job_store.py`가 `api/`를 import하지 않게(G20). `_claim`은 `_transition`에 '지면 다시 읽은 상태로 ReviewBusy'를 더한 같은 규칙 |
+| C9-U3 | CLI는 영속 큐 여부를 `context.uses_durable_queue(settings)`(서버 조립과 같은 판정)로 정하고, 영속 큐의 `--from-processing` 경고 문장은 '서버가 돌리는 중이면 거부, 대기·만료 작업은 넘겨받음'으로 바꿨다 | 같은 thread 둘을 경고하던 문장은 영속 큐에서는 거부로 대신한다 |
+| C9-U3 | `job` 표의 시각·error 열은 길이 없는 `String()`(PostgreSQL `VARCHAR`)이다(4.3절 표는 TEXT) | 다른 표의 시각 열과 같은 형(G12). 길이 제한 없음은 같다 |
+| C9-U3 | 실행기 + 영속 큐 테스트는 `tests/unit/test_runner.py`·`test_api.py`가 아니라 새 `tests/unit/test_runner_durable.py`에 모았고(수명 주기 시작 정리 포함), 공용 도구는 `tests/job_util.py`(주입 시계·문장 기록) | 기존 파일은 메모리 큐 동작을 그대로 지키는 회귀로 남긴다 |
+| C9-U3 | 완료 기준의 '로컬 PostgreSQL에서 서버를 띄워 강제 종료 → 재시작' 확인은 testcontainers 종단 테스트(`test_job_store_pg.py`의 재시작 회수·실행기 닫기 뒤 새 실행기)로 대신했다 | 이 단위는 사용자 로컬 서비스와 `.env`를 쓰지 않는다(슈퍼바이저 지시) |
 | C9-U5 | Studio(G33): 코드 변경 없음. `.env.studio` 머리말 주석과, `.env`가 PostgreSQL이어도 `.env.studio`의 SQLite가 이기고 체크포인트 위치가 SQLite 파일 쪽임을 보는 단위 테스트(`test_context.py`)를 더했다 | 설계대로 |
 
-**문서(C9-U5)**: PRD 머리말 'CR-009 변경' 상자, '이 문서의 쓰임', 2절 표(Compose·운영 DB·인터페이스·API·테스트 행), #ops-db(백엔드·스키마 관리·PostgreSQL 전용 객체·동시성 규칙·`job` 표 행·PostgreSQL 전제·백업·체크포인터), #runtime(재실행·검사 12·검사 13·운영 순서·한 번뿐인 이전·동시성 I2·I3·I7·I8·체크포인터 주의·시작 정리·재확인 논증), 12절 '평가 격리', #layout, #done, 개발 순서 끝 문단. DECISIONS 'CR-009' 절(결정 요약 G1~G43, 운영 순서와 처음 설치, 업그레이드 확인, 남은 위험·후속 F1~F12. F2에 기존 SQLite 파일의 이름 없는 제약 목록), CR-008 계획·후속 표의 'M1~M3 완료' 갱신. README(처음 설치, PostgreSQL 절, 명령 표, 평가 절). 3차 묶음 요약 절과 CLAUDE.md(설계서 10절 문안)는 슈퍼바이저 몫으로 두었다. U3·U4 내용은 설계 기준으로 적고 '(U3·U4 구현 반영 예정)'을 붙였다
+**문서(C9-U5)**: PRD 머리말 'CR-009 변경' 상자, '이 문서의 쓰임', 2절 표(Compose·운영 DB·인터페이스·API·테스트 행), #ops-db(백엔드·스키마 관리·PostgreSQL 전용 객체·동시성 규칙·`job` 표 행·PostgreSQL 전제·백업·체크포인터), #runtime(재실행·검사 12·검사 13·운영 순서·한 번뿐인 이전·동시성 I2·I3·I7·I8·체크포인터 주의·시작 정리·재확인 논증), 12절 '평가 격리', #layout, #done, 개발 순서 끝 문단. DECISIONS 'CR-009' 절(결정 요약 G1~G43, 운영 순서와 처음 설치, 업그레이드 확인, 남은 위험·후속 F1~F12. F2에 기존 SQLite 파일의 이름 없는 제약 목록), CR-008 계획·후속 표의 'M1~M3 완료' 갱신. README(처음 설치, PostgreSQL 절, 명령 표, 평가 절). 3차 묶음 요약 절과 CLAUDE.md(설계서 10절 문안)는 슈퍼바이저 몫으로 두었다. U3·U4 내용은 설계 기준으로 적고 '(U3·U4 구현 반영 예정)'을 붙였다. U3 부분은 C9-U3이 구현 기준으로 채웠다(PRD `job` 행·재실행·검사 12·13·I8·시작 정리, DECISIONS G20~G28·G41·G42)
