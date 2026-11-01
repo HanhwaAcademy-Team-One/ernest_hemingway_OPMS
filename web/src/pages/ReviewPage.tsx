@@ -2,16 +2,19 @@
 // 재개(반영·승인·반려·클래스 지정)는 202 ActionView를 받고 A-16을 기다려 결과로만 판정한다.
 // 온톨로지 제안(CR-003)은 재개가 아니다. 버튼은 서버 값 can_request_proposal일 때만 그리고, A-17 뒤 A-18로 제안이 끝나기를 기다린다.
 // 클래스 패널의 기본 선택은 서버 값 class_suggestion, '사람이 지정' 표시는 class_assignment만 본다.
+// 중복 다시 확인(CR-004 A-19)은 서버 값 resume_actions에 recheck가 있을 때만 그리고, 재확인 띠는 document.recheck가 있을 때만 그린다.
+// 결정 이력(A-20)은 화면 진입 때와 재개 결과 뒤에 읽는다. 검토 대기가 아닌 상태에서도 펼친 채로 보인다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ApiError, PROPOSAL_IN_FLIGHT, applyDraft, approveDraft, getDraft, isAbort, rejectDraft, requestProposal, saveDraftEdits, setDraftClass,
-  waitForAction, waitForProposal
+  ApiError, PROPOSAL_IN_FLIGHT, applyDraft, approveDraft, getDraft, isAbort, recheckDraft, rejectDraft, requestProposal, saveDraftEdits,
+  setDraftClass, waitForAction, waitForProposal
 } from '../api/client';
 import type { ActionView, DraftView, IssueView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
 import ClassPanel from './review/ClassPanel';
 import DuplicatePanel from './review/DuplicatePanel';
+import HistoryPanel from './review/HistoryPanel';
 import { ApproveModal, RejectModal } from './review/modals';
 import PropertyTable from './review/PropertyTable';
 import ProposalPanel from './review/ProposalPanel';
@@ -20,10 +23,16 @@ import {
   REVIEWER, canEdit, defaultChoice, extracted, hasConfirmed, hasConflicts, type Choice, type FieldState, type RejectReason
 } from './review/types';
 
-type Busy = null | 'save' | 'apply' | 'approve' | 'reject' | 'class';
+type Busy = null | 'save' | 'apply' | 'approve' | 'reject' | 'class' | 'recheck';
 const BUSY_TEXT: Record<Exclude<Busy, null>, string> = {
-  save: '저장하는 중…', apply: '서버에 반영하고 다시 검증하는 중…', approve: '승인을 처리하는 중…', reject: '반려하는 중…', class: '클래스를 바꾸고 다시 추출하는 중…'
+  save: '저장하는 중…', apply: '서버에 반영하고 다시 검증하는 중…', approve: '승인을 처리하는 중…', reject: '반려하는 중…', class: '클래스를 바꾸고 다시 추출하는 중…',
+  recheck: '중복을 다시 확인하는 중…'
 };
+const RECHECK_PENDING = '저장분을 서버에 반영하면 중복도 다시 확인합니다';
+const RECHECK_TYPING = '저장하지 않은 입력이 있습니다. 저장하고 반영하거나 입력을 지운 뒤 다시 확인하세요';
+/** 재확인 띠의 품번 목록. 서버가 앞 몇 개만 주므로 넘치는 수는 '외 n건'으로 */
+const recheckParts = (h: { part_nos: string[]; total: number }) =>
+  `${h.part_nos.join(', ')}${h.total > h.part_nos.length ? ` 외 ${h.total - h.part_nos.length}건` : ''}`;
 const issueText = (i: IssueView) => `${i.prop_key ? `${i.prop_key}: ` : ''}${i.message}`;
 
 export default function ReviewPage() {
@@ -43,15 +52,17 @@ export default function ReviewPage() {
   const inFlight = useRef(false); // 이중 클릭 방지: 상태 갱신보다 먼저 막는다
   const [waitRound, setWaitRound] = useState(0); // '다시 확인'이 올려 A-18 대기를 다시 시작한다
   const [timedOut, setTimedOut] = useState<string | null>(null); // 기다리다 시간이 지난 제안 id
+  const [historyKey, setHistoryKey] = useState(0); // 재개 결과 뒤 올려 A-20을 다시 읽는다
 
-  const load = useCallback(async () => {
+  // keepError: 재개가 실패한 뒤 다시 읽을 때는 방금 보인 오류(409 등)를 지우지 않는다
+  const load = useCallback(async (keepError = false) => {
     try {
       const d = await getDraft(reviewId); // A-04
       setDraft(d);
       setLocal({});
       setChoice(defaultChoice(d));
       setAcceptConflicts(false);
-      setError(null);
+      if (!keepError) setError(null);
     } catch (e) {
       setError(asError(e));
     }
@@ -86,9 +97,12 @@ export default function ReviewPage() {
   if (!draft) return <p className="text-on-surface-variant">불러오는 중…</p>;
   if (draft.document.status !== 'in_review' && !busy) {
     return (
-      <div className="p-space-lg rounded-lg bg-status-ok-soft text-status-ok flex items-center justify-between gap-space-md">
-        <span className="font-body-md-bold">이 검토 건은 지금 검토 대기 상태가 아닙니다({draft.document.status}).</span>
-        <Link to="/documents" className={btnClass()}>처리 현황 보기</Link>
+      <div className="flex flex-col gap-space-lg pb-16">
+        <div className="p-space-lg rounded-lg bg-status-ok-soft text-status-ok flex items-center justify-between gap-space-md">
+          <span className="font-body-md-bold">이 검토 건은 지금 검토 대기 상태가 아닙니다({draft.document.status}).</span>
+          <Link to="/documents" className={btnClass()}>처리 현황 보기</Link>
+        </div>
+        <HistoryPanel reviewId={reviewId} reloadKey={historyKey} defaultOpen showPartLink />
       </div>
     );
   }
@@ -129,7 +143,7 @@ export default function ReviewPage() {
   function onResult(view: ActionView) {
     if (view.status === 'failed' || !view.result) {
       setError({ message: view.error ?? '작업이 실패했습니다' });
-      return void load();
+      return void load(true);
     }
     const r = view.result;
     if (r.review_status === 'registered') {
@@ -140,6 +154,7 @@ export default function ReviewPage() {
       navigate('/documents');
     } else {
       if (r.returned_issues.length) toast(`검토로 되돌아왔습니다: ${r.returned_issues.map(issueText).join(' / ')}`, 'warn');
+      else if (view.kind === 'recheck') toast('중복을 다시 확인했습니다');
       void load();
     }
   }
@@ -152,11 +167,13 @@ export default function ReviewPage() {
     try {
       const accepted = await start(); // 202(새 작업) 또는 200(같은 작업)
       setModal(null);
-      onResult(await waitForAction(accepted.action_id)); // A-16
+      const view = await waitForAction(accepted.action_id); // A-16
+      setHistoryKey((k) => k + 1); // 결정 이력(A-20)을 다시 읽는다
+      onResult(view);
     } catch (e) {
       setModal(null);
       setError(asError(e));
-      void load();
+      void load(true);
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -192,6 +209,7 @@ export default function ReviewPage() {
   }));
   const reject = (reason: RejectReason, comment: string) => run('reject', () => rejectDraft(reviewId, { ...round, reject_reason: reason, comment })); // A-07
   const setClass = (code: string) => run('class', () => setDraftClass(reviewId, { ...round, class_code: code })); // A-13
+  const recheck = () => run('recheck', () => recheckDraft(reviewId, round)); // A-19
 
   async function propose() {
     if (inFlight.current) return;
@@ -212,6 +230,16 @@ export default function ReviewPage() {
 
   const isExtracted = extracted(d);
   const editable = canEdit(d) && !busy;
+  // 버튼을 그릴지는 서버 값 resume_actions만 본다. 저장분이 있으면 서버도 409 PENDING_EDITS로 막는다.
+  // 저장하지 않은 입력은 결과 뒤 다시 읽을 때 사라지므로 함께 막는다(승인과 같은 화면 규칙)
+  const canRecheck = d.resume_actions.includes('recheck');
+  const recheckBlocked = pendingKeys.length > 0 ? RECHECK_PENDING : typingKeys.length > 0 ? RECHECK_TYPING : null;
+  const recheckButton = (variant: 'primary' | 'soft') => (
+    <Button variant={variant} icon="find_replace" disabled={!!recheckBlocked || !!busy} onClick={() => void recheck()} title={recheckBlocked ?? ''}>
+      중복 다시 확인
+    </Button>
+  );
+  const recheckNote = recheckBlocked && <span className="font-label-sm text-label-sm text-on-surface-variant">{recheckBlocked}</span>;
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-16">
@@ -256,6 +284,17 @@ export default function ReviewPage() {
         <div role="status" className="p-space-md rounded-lg bg-status-review-soft text-on-surface font-body-sm text-body-sm flex items-center gap-space-sm">
           <Icon name="history" className="text-status-review" />저장분 중 일부는 이전 라운드에서 저장한 것입니다. 지금 화면의 값과 비교한 뒤 반영하세요.
         </div>
+      )}
+
+      {d.document.recheck && (
+        <section aria-label="재확인 필요" className="p-space-md rounded-lg bg-status-review-soft text-on-surface shadow-sm flex flex-wrap items-center gap-space-sm">
+          <Icon name="published_with_changes" className="text-status-review" size={20} />
+          <span className="flex-1 min-w-0 font-body-md text-body-md">
+            검토하는 사이 같은 조회 범위로 새 품번 <strong className="font-tabular-data">{recheckParts(d.document.recheck)}</strong>이(가) 등록됐습니다.
+            중복을 다시 확인한 뒤 결정하세요
+          </span>
+          {canRecheck && <div className="flex flex-col items-end gap-0.5">{recheckButton('primary')}{recheckNote}</div>}
+        </section>
       )}
 
       {errors.length + warnings.length > 0 || approveReasons.length > 0 ? (
@@ -326,12 +365,20 @@ export default function ReviewPage() {
                     onClick={() => void apply()} title={typingKeys.length ? '저장하지 않은 입력이 있습니다' : ''}>서버에 반영 ({pendingKeys.length})</Button>
                 </div>
               )}
+              {canRecheck && !d.document.recheck && (
+                <div className="flex flex-wrap items-center justify-end gap-space-sm">
+                  <span className="font-label-sm text-label-sm text-on-surface-variant mr-auto">값은 그대로 두고 중복 후보만 지금 부품 마스터로 다시 찾습니다.</span>
+                  {recheckNote}{recheckButton('soft')}
+                </div>
+              )}
               <DuplicatePanel draft={d} choice={choice} acceptConflicts={acceptConflicts} disabled={!!busy}
                 onChoice={(c) => { setChoice(c); setAcceptConflicts(false); }} onAcceptConflicts={setAcceptConflicts} onReject={() => setModal('reject')} />
             </>
           )}
         </div>
       </div>
+
+      <HistoryPanel reviewId={reviewId} reloadKey={historyKey} />
 
       {modal === 'approve' && (
         <ApproveModal draft={d} choice={choice} busy={busy === 'approve'} onClose={() => setModal(null)} onSubmit={(o) => void approve(o)} />

@@ -35,7 +35,9 @@ function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = [], tree
   const calls = stubApi([
     ...extra,
     ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
-    ['GET', /^\/classes$/, [{ body: [tree], def: 'ClassNode[]' }]]
+    ['GET', /^\/classes$/, [{ body: [tree], def: 'ClassNode[]' }]],
+    // 검토 화면이 진입 때 읽는 결정 이력(CR-004 A-20). 이력 패널은 history.test.tsx가 본다
+    ['GET', /^\/reviews\/[^/]+\/history$/, [{ body: example('ReviewHistoryView.registered'), def: 'ReviewHistoryView' }]]
   ]);
   render(
     <ToastProvider>
