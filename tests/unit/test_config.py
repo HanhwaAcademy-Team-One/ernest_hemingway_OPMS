@@ -337,3 +337,14 @@ def test_studio_env_uses_separate_stores_and_dry_run() -> None:
     conn = s.neo4j_conn("main")
     assert conn.uri == s.NEO4J_EVAL_URI
     assert conn.password.get_secret_value() == "eval-secret-pw"
+
+
+def test_review_queue_section(settings: Settings, tmp_path: Path) -> None:
+    """CR-004 D9: '재확인 필요'에 보일 새 품번 수. 0 이하·모르는 키는 거부한다."""
+    assert settings.review_queue.recheck_part_nos_max == 5
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    for bad in ("recheck_part_nos_max: 0", "recheck_part_nos_max: 5\n  extra: 1"):
+        path = tmp_path / "settings.yaml"
+        path.write_text(text.replace("recheck_part_nos_max: 5", bad, 1), encoding="utf-8")
+        with pytest.raises(ValidationError, match="review_queue"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
