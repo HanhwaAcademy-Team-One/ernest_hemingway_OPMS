@@ -17,15 +17,13 @@ from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.runner import Job, JobKind, QueueFull
 from registry.api.views import (
-    action_view, check_payload_version, document_view, draft_view, generation_ready, proposal_key_of,
-    proposal_states, proposal_view,
+    action_view, check_payload_version, document_view, draft_view, proposal_key_of, proposal_states, proposal_view,
 )
 from registry.contracts import ActionView, DocumentView, DraftView, OntologyProposalView
 from registry.context import require
 from registry.ids import new_ulid
 from registry.nodes.review import action_id as make_action_id
 from registry.proposals import followup
-from registry.proposals.records import ProposalDeps
 from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord
 
 log = logging.getLogger(__name__)
@@ -230,31 +228,30 @@ REFUSED_MESSAGES: dict[followup.RefuseReason, str] = {
 }
 
 
-def _proposals(svc: ApiServices) -> ProposalDeps:
-    """생성 함수가 조립되지 않았으면 501(E37). U5가 조립하면 이 분기는 없어진다."""
-    if not generation_ready(svc.proposals):
-        raise ApiException(501, "NOT_IMPLEMENTED", "온톨로지 제안 생성이 아직 연결되지 않았습니다", {"api": "A-17"})
-    assert svc.proposals is not None
-    return svc.proposals
+def _refused(reason: followup.RefuseReason, task: ReviewTaskRecord) -> ApiException:
+    return ApiException(409, "INVALID_STATE", REFUSED_MESSAGES[reason], {"reason": reason, "status": task["status"]})
 
 
 def request_proposal(svc: ApiServices, review_id: str, reviewer: str, round_seen: int) -> tuple[OntologyProposalView, int]:
     """(제안, HTTP 상태). 202는 새 작업, 200은 같은 키의 기존 행. 체크포인터는 읽지 않고, 쓰기는 제안 행 하나뿐이다.
 
-    순서(4.1절): 옛 payload → 409 PAYLOAD_OUTDATED(PayloadOutdated), 라운드가 다르면 409 STALE_ROUND, 생성 함수가 없으면 501,
+    순서(4.1절): 검토 건이 없으면 404, 검토 대기(in_review)가 아니면 payload를 보기 전에 409 INVALID_STATE(not_in_review. 저장분
+    A-05처럼 상태를 먼저 본다, R1), 옛 payload → 409 PAYLOAD_OUTDATED(PayloadOutdated), 라운드가 다르면 409 STALE_ROUND,
     request_state가 거부하면 409 INVALID_STATE, 기존 행이면 200. 새 작업이면 대기열 자리를 먼저 잡고(가득 차면 429, 쓰지 않음)
     그 안에서 행을 만든다. 그 사이 다른 요청이 먼저 만들었으면 제출 없이 200."""
+    current = _task(svc, review_id)
+    if current["status"] != "in_review":
+        raise _refused("not_in_review", current)
     task, payload = review_of(svc, review_id)
     check_payload_version(task, payload)
     if round_seen != payload["review_round"]:
         raise _stale(round_seen, payload)
-    deps = _proposals(svc)
+    deps = svc.proposals
     base_version, prompt_version, key = proposal_key_of(svc.ctx, review_id, round_seen, svc.proposal_prompt_version)
     state = followup.request_state(task, payload, deps.store.for_review(review_id), key)
     if state.outcome == "refused":
         assert state.reason is not None
-        raise ApiException(409, "INVALID_STATE", REFUSED_MESSAGES[state.reason],
-                           {"reason": state.reason, "status": task["status"]})
+        raise _refused(state.reason, task)
     if state.existing is not None:
         return proposal_view(state.existing), 200
     try:
@@ -271,7 +268,7 @@ def request_proposal(svc: ApiServices, review_id: str, reviewer: str, round_seen
 
 
 def proposal_of(svc: ApiServices, proposal_id: str) -> OntologyProposalView:
-    record = svc.proposals.store.get(proposal_id) if svc.proposals is not None else None
+    record = svc.proposals.store.get(proposal_id)
     if record is None:
         raise ApiException(404, "PROPOSAL_NOT_FOUND", "온톨로지 제안을 찾을 수 없습니다", {"proposal_id": proposal_id})
     return proposal_view(record)

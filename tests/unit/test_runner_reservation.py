@@ -18,6 +18,7 @@ from registry.graph import build_graph
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC
+from tests.fakes import proposal_deps
 
 
 def test_two_reviews_approved_in_test_order_get_consecutive_used_numbers(ctx: RegistryContext,
@@ -26,7 +27,7 @@ def test_two_reviews_approved_in_test_order_get_consecutive_used_numbers(ctx: Re
     products = run_ctx.products
     assert isinstance(products, InMemoryProductRepo) and run_ctx.ops is not None
     graph = build_graph().compile(checkpointer=InMemorySaver())
-    runner = Runner(run_ctx, lambda: nullcontext(graph), max_queue=5, sync=True)
+    runner = Runner(run_ctx, lambda: nullcontext(graph), max_queue=5, sync=True, proposals=proposal_deps(run_ctx.ops))
     second_doc = tmp_path / "spec_m8_40.txt"
     second_doc.write_text(sc.SECOND_SPEC_TEXT, encoding="utf-8")
     start = products.next_sequence

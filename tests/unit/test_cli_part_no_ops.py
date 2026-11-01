@@ -30,6 +30,7 @@ from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.conftest import TEST_ENV, part_no_format
+from tests.fakes import no_generate
 
 SPEC = PROJECT_ROOT / "data" / "specs" / "spec_01_hexbolt_clean.md"
 GOLD = PROJECT_ROOT / "data" / "gold" / "spec_01_hexbolt_clean.llm.json"
@@ -59,7 +60,8 @@ def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 
     def backend(_settings: Settings) -> Backend:
         assert isinstance(ctx.ops, SqlOpsRepo) and isinstance(ctx.ontology, FileOntologySource)
-        proposals = ProposalDeps(store=SqlProposalStore(ctx.ops), history=FileOntologyHistory(ctx.ontology))  # 조립과 같은 짝
+        proposals = ProposalDeps(store=SqlProposalStore(ctx.ops), history=FileOntologyHistory(ctx.ontology),  # 조립과 같은 짝
+                                 generate=no_generate)
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)), upload_dir=tmp_path / "uploads",
                        open_graph=lambda: nullcontext(graph), close=lambda: None,  # ctx는 픽스처가 닫는다
                        proposals=proposals)

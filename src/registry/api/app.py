@@ -4,6 +4,10 @@
 앱이 시작될 때 실행기의 작업 스레드를 띄우고, 끝날 때 남은 작업을 마친 뒤 연결을 닫는다.
 실행기를 띄우기 전에 남은 온톨로지 제안 작업(queued·running)을 failed(server_restarted)로 정리한다(CR-003 E36).
 대기열은 메모리라 재시작하면 사라지고, 실행기 프로세스는 하나라는 전제다.
+
+uvicorn은 workers 1로만 띄운다(기본값). 시작 정리(fail_stale)는 '다른 실행기가 없다'를 전제로 queued·running을 모두 failed로
+바꾸고, 실행기(작업 스레드 하나·메모리 대기열)도 프로세스 하나에만 있다. workers를 늘리면 한 프로세스의 시작이 다른 프로세스가
+돌리는 제안을 failed로 만들고, 같은 검토 건의 작업이 두 대기열로 갈린다.
 """
 
 from __future__ import annotations

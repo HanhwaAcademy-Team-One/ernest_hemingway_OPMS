@@ -112,9 +112,11 @@ class ProposalService:
         payload = self.ops.current_payload(proposal.review_id)
         if task is None or payload is None:
             raise GenerateFailed("internal", f"검토 건 {proposal.review_id}의 review_task 또는 payload가 없다")
-        rounds = (task["review_round"], payload.get("review_round"))
-        if task["status"] != "in_review" or any(r != proposal.review_round for r in rounds):
-            raise GenerateFailed("round_changed", f"요청 라운드 {proposal.review_round}, 현재 {rounds}, 상태 {task['status']}")
+        # 라운드는 payload의 것(A-17이 비교한 값)으로 본다. review_task.review_round는 State의 '끝난 라운드 수'라
+        # 검토 중에는 payload 라운드보다 1 작다(decision.current_round). 그 값과 비교하면 늘 round_changed다(U5에서 고침)
+        current = payload.get("review_round")
+        if task["status"] != "in_review" or current != proposal.review_round:
+            raise GenerateFailed("round_changed", f"요청 라운드 {proposal.review_round}, 현재 {current}, 상태 {task['status']}")
         return [_block(b) for b in payload.get("blocks") or []]
 
     def _generate(self, proposal: ProposalRecord) -> GenerateResult:

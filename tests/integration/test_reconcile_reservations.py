@@ -21,6 +21,7 @@ from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
 from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
 from registry.stores.product_repo import Neo4jProductRepo, RegisterRequest
 from registry.stores.registry_audit import Neo4jRegistryAudit
+from tests.fakes import proposal_deps
 from registry.stores.reservation_migration import migrate_reservations
 from tests.conftest import part_no_format
 from tests.ontology_util import BASE
@@ -74,7 +75,8 @@ class Env:
         return part_no
 
     def reconcile(self, *, apply: bool = False) -> service.ReconcileReport:
-        return service.reconcile(self.graph, self.ctx, audit=self.audit, apply=apply)
+        return service.reconcile(self.graph, self.ctx, audit=self.audit, proposals=proposal_deps(self.ctx.ops).store,
+                                 apply=apply)
 
     def status(self, part_no: str) -> tuple[str, str | None]:
         r = self.client.read(lambda tx: tx.run("MATCH (r:PartReservation {part_no: $p}) RETURN r.status AS s, "

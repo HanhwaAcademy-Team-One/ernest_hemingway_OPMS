@@ -1,0 +1,72 @@
+"""sync 뒤 제안 상태 표시(CR-003 4.5절, E40). 현재 스냅샷의 코드로 approved → applied, 겹치는 나머지 → superseded.
+
+부르는 곳은 둘뿐이다. `registry ontology sync` CLI가 sync에 성공한 직후(--allow-dirty면 부르지 않는다)와 단독 명령
+`registry ontology proposal mark-synced`. loader.sync 안에 두지 않는다(eval prepare·Studio도 loader.sync를 부른다).
+reconcile 검사 9(service.reconcile)는 approved → applied 판정(applied_candidates)만 같이 쓴다.
+
+1. 현재 스냅샷의 코드 집합 C와 버전 V
+2. approved이고 new_codes ⊆ C → applied(applied_version=V)
+3. 상태가 draft·invalid·approved이고 new_codes ∩ C ≠ ∅인 나머지 → superseded. superseded_by는 같은 코드를 V로 반영한
+   제안(applied, applied_version == V) 중 proposal_id가 가장 작은 것이고, 없으면 null
+4. 조건부 전이라 다시 돌려도 결과가 같다. decided_by는 쓰지 않는다(처리한 사람은 approve·reject만 남긴다)
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from registry.ontology.compiled import CompiledOntology
+from registry.ontology.diff import codes_of
+from registry.proposals.records import ProposalRecord, ProposalStatus, ProposalStore
+
+APPROVED: ProposalStatus = "approved"
+APPLIED: ProposalStatus = "applied"
+SUPERSEDED: ProposalStatus = "superseded"
+SUPERSEDABLE: frozenset[ProposalStatus] = frozenset({"draft", "invalid", "approved"})  # 전이 표의 → superseded
+
+
+@dataclass(frozen=True)
+class SyncedReport:
+    version: str
+    applied: list[str] = field(default_factory=list)  # 이번에 applied로 바꾼 proposal_id
+    superseded: list[tuple[str, str | None]] = field(default_factory=list)  # (proposal_id, superseded_by)
+
+    def lines(self) -> list[str]:
+        out = [f"제안 표시(온톨로지 {self.version}): applied {len(self.applied)}건, superseded {len(self.superseded)}건"]
+        out += [f"  applied {pid}" for pid in self.applied]
+        out += [f"  superseded {pid} (반영한 제안 {by or '-'})" for pid, by in self.superseded]
+        return out
+
+
+def current_codes(current: CompiledOntology) -> frozenset[str]:
+    """현재 스냅샷의 코드("Class:HexNut" 형식, ProposalRecord.new_codes와 같다)."""
+    return frozenset(codes_of(current).targets())
+
+
+def applied_candidates(records: Iterable[ProposalRecord], codes: frozenset[str]) -> list[ProposalRecord]:
+    """approved이고 새 코드가 모두 현재 스냅샷에 있는 제안(applied로 바꿀 것). 새 코드가 없는 행은 대상이 아니다."""
+    return [r for r in records if r.status == APPROVED and r.new_codes and set(r.new_codes) <= codes]
+
+
+def _superseded_by(record: ProposalRecord, applied: list[ProposalRecord]) -> str | None:
+    overlap = [a.proposal_id for a in applied if a.proposal_id != record.proposal_id
+               and set(a.new_codes) & set(record.new_codes)]
+    return min(overlap) if overlap else None
+
+
+def mark_synced(store: ProposalStore, current: CompiledOntology) -> SyncedReport:
+    """current는 sync가 방금 반영한 현재 스냅샷(Neo4j 현재 버전)."""
+    codes = current_codes(current)
+    report = SyncedReport(version=current.version)
+    for record in applied_candidates(store.list({APPROVED}), codes):
+        if store.transition(record.proposal_id, from_={APPROVED}, to=APPLIED, applied_version=current.version):
+            report.applied.append(record.proposal_id)
+    applied_here = [r for r in store.list({APPLIED}) if r.applied_version == current.version]
+    for record in sorted(store.list(set(SUPERSEDABLE)), key=lambda r: r.proposal_id):
+        if not set(record.new_codes) & codes:
+            continue
+        by = _superseded_by(record, applied_here)
+        if store.transition(record.proposal_id, from_={record.status}, to=SUPERSEDED, superseded_by=by):
+            report.superseded.append((record.proposal_id, by))
+    return report

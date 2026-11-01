@@ -42,7 +42,10 @@ STATUS_GROUPS: Mapping[str, frozenset[ProposalStatus]] = {
 }
 IN_FLIGHT_STATUSES = STATUS_GROUPS["in_flight"]
 TERMINAL_STATUSES = STATUS_GROUPS["closed"]
-# 사람이 승인한 상태. class_suggestion의 대상이다(E23, draft는 아니다)
+# 사람이 승인했을 수 있는 상태. class_suggestion 후보를 고르는 첫 거름이다(E23, draft는 아니다).
+# superseded는 draft·invalid에서도 오므로, 승인에서 온 것(decided_by가 공백 아닌 것)만 대상이다. 판정은
+# proposals/followup.human_approved 한 곳이다(U5, db U4 F1). decided_by는 approve·reject 때만 기록되고 rejected는
+# superseded가 될 수 없으므로, decided_by가 있는 superseded는 승인에서 온 것뿐이다
 HUMAN_APPROVED_STATUSES: frozenset[ProposalStatus] = frozenset({"approved", "applied", "superseded"})
 
 # 전이 표(3절 '상태 전이'). (없음) → queued는 ProposalStore.request만 한다. 이 표 밖의 전이는 transition이 거부한다
@@ -184,4 +187,4 @@ class ProposalDeps:
 
     store: ProposalStore
     history: OntologyHistory
-    generate: ProposalGenerator | None = None  # U5가 조립하기 전에는 None(A-17은 501)
+    generate: ProposalGenerator  # 운영·데모는 proposals.service.ProposalService(context.py 조립), 테스트는 가짜 구현

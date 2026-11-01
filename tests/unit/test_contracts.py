@@ -213,3 +213,23 @@ def test_proposal_error_examples_use_fixed_messages() -> None:
     """화면에 보이는 오류는 코드별 고정 문장이다(E42)."""
     data = json.loads((CONTRACTS_DIR / "examples" / "OntologyProposalView.spec08_failed.json").read_text(encoding="utf-8"))
     assert data["error"] == records.ERROR_MESSAGES[data["error_code"]]
+
+
+def test_web_in_flight_statuses_match_server() -> None:
+    """R7: 화면이 A-18을 다시 묻는 상태(web/src/api/client.ts PROPOSAL_IN_FLIGHT)는 서버의 IN_FLIGHT_STATUSES와 같다.
+    그 값이 계약 ProposalStatus 안에 있음은 vitest(src/test/contract.test.ts)가 본다."""
+    text = (PROJECT_ROOT / "web" / "src" / "api" / "client.ts").read_text(encoding="utf-8")
+    found = re.search(r"export const PROPOSAL_IN_FLIGHT\b[^=]*=\s*\[([^\]]*)\]", text)
+    assert found is not None
+    assert set(re.findall(r"'([a-z_]+)'", found.group(1))) == set(records.IN_FLIGHT_STATUSES)
+
+
+def test_proposal_request_reviewer_limits_are_in_the_schema() -> None:
+    """R3: reviewer는 1~200자, 공백만이면 거부. 화면도 계약 스키마로 같은 규칙을 본다."""
+    schema = json.loads((CONTRACTS_DIR / "registry_api.schema.json").read_text(encoding="utf-8"))
+    reviewer = schema["$defs"]["ProposalRequestIn"]["properties"]["reviewer"]
+    assert (reviewer["minLength"], reviewer["maxLength"]) == (1, 200) and re.search(reviewer["pattern"], "  김 ")
+    assert not re.search(reviewer["pattern"], " \t ")
+    for bad in ("", "   ", "a" * 201):
+        with pytest.raises(ValueError):
+            c.ProposalRequestIn(reviewer=bad, review_round=1)

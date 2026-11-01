@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
 import typer
 from langchain_core.runnables import RunnableConfig, RunnableLambda
@@ -16,15 +16,21 @@ from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from registry import service
-from registry.config import PROJECT_ROOT, get_settings
+from registry.config import PROJECT_ROOT, Settings, get_settings
 from registry.context import CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, require
 from registry.graph import build_graph
 from registry.ops_commands import (
-    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, RECONCILE,
+    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, PROPOSAL_MARK_SYNCED,
+    PROPOSAL_REGRESSION, PROPOSAL_RESET, PROPOSAL_REVERT, RECONCILE,
 )
+from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
+from registry.proposals.records import ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.registry_audit import ProvenanceFindings
+
+if TYPE_CHECKING:
+    from registry.proposals.apply import ApplyEnv, ApplyResult
 
 PING_SPEC = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"  # ping이 그래프에 넣는 사양서(가장 짧은 것)
 
@@ -33,6 +39,9 @@ contracts_app = typer.Typer(no_args_is_help=True, help="검토·웹 API 계약(c
 app.add_typer(contracts_app, name="contracts")
 ontology_app = typer.Typer(no_args_is_help=True, help="온톨로지 원본(ontology/) → 컴파일 → Neo4j")
 app.add_typer(ontology_app, name="ontology")
+proposal_app = typer.Typer(no_args_is_help=True, help=(
+    "온톨로지 제안(CR-003): 목록·조회·반영·되돌리기·반려·초기화·sync 뒤 표시. 서버와 같은 DATABASE_URL로 실행한다"))
+ontology_app.add_typer(proposal_app, name="proposal")
 seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
 eval_app = typer.Typer(no_args_is_help=True, help="평가 전용 Neo4j(NEO4J_EVAL_URI)")
@@ -164,7 +173,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
     --apply가 고치는 것은 등록 기록 누락과 예약 검사 1(종료된 검토 건의 active 예약)뿐이고 나머지는 보고만 한다.
     """
     with _backend() as (graph, backend):
-        report = service.reconcile(graph, backend.ctx, audit=backend.audit, apply=apply)
+        report = service.reconcile(graph, backend.ctx, audit=backend.audit, proposals=backend.proposals.store,
+                                   apply=apply)
     found, origin = report.reservations, report.provenance
     _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown,
            "reservations": {"ended_active": found.ended_active, "voided": report.voided,
@@ -174,7 +184,10 @@ def reconcile(apply: Annotated[bool, typer.Option(
            "provenance": {"missing_origin": origin.missing_origin,
                           "review_without_creator": origin.review_without_creator,
                           "creator_without_review": origin.creator_without_review,
-                          "reservation_mismatch": origin.reservation_mismatch}})
+                          "reservation_mismatch": origin.reservation_mismatch},
+           "proposals": {"synced_not_marked": report.proposals.synced_not_marked,
+                         "marked_applied": report.marked_applied, "in_flight": report.proposals.in_flight,
+                         "stale_approved": report.proposals.stale_approved}})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -201,7 +214,7 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         nos = ", ".join(row["review_no"] for row in found.rejected_not_recorded)
         lines.append(f"- 5 반려 폐기 뒤 운영 DB 기록이 빠진 검토 건 {len(found.rejected_not_recorded)}건({nos}). "
                      "`registry retry <review_no>`로 이어 간다")
-    return lines + _provenance_lines(report.provenance)
+    return lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
 
 
 def _provenance_lines(origin: ProvenanceFindings) -> list[str]:
@@ -217,6 +230,22 @@ def _provenance_lines(origin: ProvenanceFindings) -> list[str]:
                      f"옛 표지값 'seed'면 `{MIGRATE_PARTS}`가 지운다)")
     if origin.reservation_mismatch:
         lines.append(f"- 8 품목 출처와 같은 번호의 used 예약 출처가 다름 {len(origin.reservation_mismatch)}건(보고만)")
+    return lines
+
+
+def _proposal_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
+    """제안 검사 9(CR-003). --apply는 sync 뒤 표시가 빠진 approved만 applied로 바꾼다."""
+    found, lines = report.proposals, []
+    if found.synced_not_marked:
+        lines.append(f"- 9 반영됐는데 approved로 남은 제안 {len(found.synced_not_marked)}건" +
+                     (f", applied로 표시 {len(report.marked_applied)}건" if apply else
+                      f" (--apply 또는 `{PROPOSAL_MARK_SYNCED}`)"))
+    if found.in_flight:
+        lines.append(f"- 9 queued·running인 제안 {len(found.in_flight)}건(보고만. 서버가 멈춘 뒤 남은 것이면 "
+                     f"`{PROPOSAL_RESET}`. 서버가 다시 시작하면 failed로 정리된다)")
+    if found.stale_approved:
+        lines.append(f"- 9 목표 버전보다 현재 버전이 높은데 새 코드가 없는 approved 제안 {len(found.stale_approved)}건"
+                     f"(보고만. 커밋하지 않은 반영이면 `{PROPOSAL_REVERT}`)")
     return lines
 
 
@@ -327,6 +356,278 @@ def ontology_sync(
     typer.echo("\n".join(report.lines()))
     if not report.unchanged:
         typer.echo(f"반영: {compiled.version} ({compiled.hash}, git {git.commit or '-'}{' dirty' if git.dirty else ''})")
+    if allow_dirty:  # 커밋하지 않은 반영을 운영 기록(applied)으로 남기지 않는다(E40)
+        typer.echo("--allow-dirty sync라 온톨로지 제안을 applied로 표시하지 않았다", err=True)
+        return
+    _mark_synced_after_sync(settings)
+
+
+def _mark_synced_after_sync(settings: Settings) -> None:
+    """sync 성공 뒤 같은 프로세스에서 mark-synced(4.5절, E40). 실패해도 sync는 끝났으므로 경고만 낸다(reconcile 9가 나중에 맞춘다)."""
+    from registry.proposals.synced import mark_synced
+
+    try:
+        with _proposal_backend() as backend:
+            report = mark_synced(backend.proposals.store, _current_snapshot(backend))
+    except Exception as exc:  # 표시 실패가 sync 결과를 바꾸지 않는다
+        typer.echo(f"경고: 온톨로지 제안 표시(mark-synced)에 실패했다({type(exc).__name__}). sync는 끝났다. "
+                   f"`{PROPOSAL_MARK_SYNCED}` 또는 `{RECONCILE}`로 맞춘다\n운영 DB: {_ops_db(settings)}", err=True)
+        return
+    typer.echo("\n".join(report.lines()))
+
+
+# ---------------------------------------------------------------- 온톨로지 제안(CR-003 4.3~4.5절)
+# 제안 문자열(LLM·문서·요청자 입력)은 draft.escape_text(기본 모드)를 거쳐 보인다. show는 json.dumps(ensure_ascii=True)다.
+# 제안 검사가 만든 메시지(check_result)는 만들 때 이미 escape_text를 거쳤고, 다시 keep_printable로 거른다(E42).
+
+
+def _ops_db(settings: Settings) -> str:
+    """메시지에 보이는 운영 DB(E39). 비밀번호는 가리고, SQLite 상대 경로면 실행 폴더 기준임을 알린다."""
+    from sqlalchemy.engine import make_url
+
+    url = make_url(settings.DATABASE_URL)
+    if url.get_backend_name() != "sqlite":
+        return url.render_as_string(hide_password=True)
+    shown = f"{url.drivername}:///{url.database or ''}"  # 경로를 그대로(render_as_string은 ':'를 %3A로 바꾼다)
+    if url.database and not Path(url.database).is_absolute():
+        shown += f" (상대 경로라 실행 폴더 {Path.cwd()} 기준이다. 서버와 같은 DB인지 확인하고 절대 경로를 권장한다)"
+    return shown
+
+
+def _fail(message: str, settings: Settings) -> NoReturn:
+    typer.echo(f"{message}\n운영 DB: {_ops_db(settings)}", err=True)
+    raise typer.Exit(1)
+
+
+@contextmanager
+def _proposal_backend() -> Iterator[Backend]:
+    """제안 명령의 조립(build_backend 한 곳: 운영 DB·Neo4j·제안 묶음). 그래프는 열지 않는다."""
+    backend = build_backend(get_settings())
+    try:
+        yield backend
+    finally:
+        backend.close()
+
+
+@contextmanager
+def _proposal_errors(settings: Settings) -> Iterator[None]:
+    """반영 거부·저장소 오류는 traceback 대신 안내와 운영 DB 경로, 종료 코드 1."""
+    from neo4j.exceptions import DriverError, Neo4jError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from registry.ontology.source import OntologyVersionNotFound
+    from registry.proposals.apply import ApplyError
+    from registry.proposals.draft import escape_text
+
+    try:
+        yield
+    except ApplyError as exc:
+        _fail(f"반영하지 않음: {exc}", settings)
+    except (SQLAlchemyError, Neo4jError, DriverError, OntologyVersionNotFound, OSError) as exc:
+        _fail(f"{type(exc).__name__}: {escape_text(str(exc), 300, keep_printable=True)}", settings)
+
+
+def _current_snapshot(backend: Backend) -> CompiledOntology:
+    """Neo4j(데모는 파일) 현재 버전의 스냅샷."""
+    ontology = require(backend.ctx.ontology, "ontology")
+    snapshot = ontology.load(ontology.current_version())
+    if not isinstance(snapshot, CompiledOntology):
+        raise TypeError(f"현재 스냅샷이 CompiledOntology가 아니다: {type(snapshot).__name__}")
+    return snapshot
+
+
+def _operator(decided_by: str | None) -> str | None:
+    """승인·반려한 사람. 넘기지 않으면 OS 사용자(알 수 없으면 None, 부르는 쪽이 거부한다)."""
+    import getpass
+
+    if decided_by is not None:
+        return decided_by
+    try:
+        return getpass.getuser()
+    except Exception:  # 사용자 환경 변수·계정 정보가 없는 환경(getpass는 OSError·KeyError 등을 낸다)
+        return None
+
+
+def _esc(text: str | None) -> str:
+    from registry.proposals.draft import escape_text
+
+    return escape_text(text or "", None)
+
+
+def _proposal_record(backend: Backend, settings: Settings, proposal_id: str) -> ProposalRecord:
+    record = backend.proposals.store.get(proposal_id)
+    if record is None:
+        _fail(f"제안 {_esc(proposal_id)}이(가) 이 운영 DB에 없다", settings)
+    return record
+
+
+@proposal_app.command("list")
+def proposal_list(
+    status: Annotated[list[str] | None, typer.Option("--status", help="이 상태만(여러 번 줄 수 있다)")] = None,
+) -> None:
+    """온톨로지 제안 목록(최신 먼저). 목표 클래스·새 코드로 묶어 보인다."""
+    from registry.proposals.followup import target_of
+    from registry.proposals.records import STATUSES
+
+    settings = get_settings()
+    wanted = set(status or [])
+    unknown = sorted(wanted - set(STATUSES))
+    if unknown:
+        raise typer.BadParameter(f"알 수 없는 상태 {unknown}(가능: {', '.join(STATUSES)})", param_hint="--status")
+    with _proposal_backend() as backend, _proposal_errors(settings):
+        records = backend.proposals.store.list(wanted or None)  # type: ignore[arg-type]  # STATUSES로 검사했다
+        ops = require(backend.ctx.ops, "ops")
+        review_no = {r.review_id: (ops.get_review_task(r.review_id) or {}).get("review_no") for r in records}
+    if not records:
+        typer.echo("제안 없음")
+        return
+    groups: dict[tuple[str, tuple[str, ...]], list[ProposalRecord]] = {}
+    for r in records:
+        groups.setdefault((target_of(r) or "-", r.new_codes), []).append(r)
+    for (target, codes), items in groups.items():
+        typer.echo(f"[{_esc(target)}] {', '.join(_esc(c) for c in codes) or '(새 코드 없음)'}")
+        for r in items:
+            extra = f" 목표 {_esc(r.target_version)}" if r.target_version else ""
+            extra += f" 반영 {_esc(r.applied_version)}" if r.applied_version else ""
+            typer.echo(f"  {_esc(r.proposal_id)} {r.status} {_esc(review_no.get(r.review_id) or r.review_id)} "
+                       f"r{r.review_round} 기준 {_esc(r.base_version)} 요청 {_esc(r.requested_by)}({r.request_count}회) "
+                       f"{_esc(r.requested_at)}{extra}")
+
+
+@proposal_app.command("show")
+def proposal_show(proposal_id: Annotated[str, typer.Argument(help="proposal_id")]) -> None:
+    """제안 행 전부를 JSON으로 보인다(ensure_ascii라 한글·제어 문자는 \\u로 이스케이프된다)."""
+    import dataclasses
+
+    settings = get_settings()
+    with _proposal_backend() as backend, _proposal_errors(settings):
+        record = _proposal_record(backend, settings, proposal_id)
+    typer.echo(json.dumps(dataclasses.asdict(record), ensure_ascii=True, indent=2))
+
+
+def _apply_env(backend: Backend, settings: Settings, src: Path | None) -> ApplyEnv:
+    from registry.proposals.apply import ApplyEnv, git_changes
+
+    src_dir = src or PROJECT_ROOT / settings.ONTOLOGY_DIR
+    return ApplyEnv(src_dir=src_dir, store=backend.proposals.store, history=backend.proposals.history,
+                    current=_current_snapshot(backend), settings=settings, changed_files=lambda: git_changes(src_dir))
+
+
+def _apply_lines(result: ApplyResult, settings: Settings) -> list[str]:
+    head = {"applied": "원본에 덧붙이고 approved로 기록했다",
+            "recorded": "원본에는 이미 덧붙여져 있어 운영 DB에만 기록했다(재실행)",
+            "unchanged": "이미 approved다(변화 없음)",
+            "reverted": "덧붙인 조각을 걷어 내고 draft로 되돌렸다"}[result.mode]
+    lines = [f"제안 {_esc(result.proposal_id)}: {head} ({result.base_version} → {result.target_version})",
+             f"파일: {', '.join(result.files)}"]
+    lines += [f"변경: {c}" for c in result.changes] + [f"영향: {i}" for i in result.impacts]
+    lines += [f"경고: {w}" for w in result.warnings]
+    lines.append(f"운영 DB: {_ops_db(settings)}")
+    if result.mode == "reverted":
+        return [*lines, "git status로 ontology/에 남은 변경이 없는지 확인한다"]
+    return [*lines, f"커밋하지 않았다. 다음: {PROPOSAL_REGRESSION}", "커밋 메시지:", result.commit_message]
+
+
+def _run_apply(proposal_id: str, *, revert: bool, edited: Path | None = None, decided_by: str | None = None,
+               src: Path | None = None) -> None:
+    from registry.proposals.apply import apply_proposal, revert_proposal
+
+    settings = get_settings()
+    edited_data = None
+    if edited is not None:
+        try:
+            edited_data = json.loads(edited.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            _fail(f"수정본 {edited}을(를) JSON으로 읽지 못했다({type(exc).__name__})", settings)
+    with _proposal_backend() as backend, _proposal_errors(settings):
+        env = _apply_env(backend, settings, src)
+        result = revert_proposal(env, proposal_id) if revert else apply_proposal(
+            env, proposal_id, decided_by=_operator(decided_by), edited=edited_data)
+    typer.echo("\n".join(_apply_lines(result, settings)))
+
+
+@proposal_app.command("apply")
+def proposal_apply(
+    proposal_id: Annotated[str, typer.Argument(help="proposal_id")],
+    edited: Annotated[Path | None, typer.Option(
+        "--edited", help="관리자 수정본 JSON(정규형 ProposalDraft). 검사를 다시 돌리고 새 코드·목표 클래스를 다시 쓴다")] = None,
+    revert: Annotated[bool, typer.Option(
+        "--revert", help="커밋 전 취소: 덧붙인 조각을 걷어 내고 approved → draft(조각 밖 변경이 있으면 거부)")] = False,
+    decided_by: Annotated[str | None, typer.Option(help="승인자(기본 OS 사용자). 비어 있으면 거부")] = None,
+    src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
+) -> None:
+    """승인한 제안을 원본에 덧붙이고(version minor 올림) draft → approved로 기록한다. 커밋하지 않고 커밋 메시지를 보인다.
+
+    YAML·CSV에는 덧붙이기만 하고(바이트 접두·파싱·컴파일 해시 검증, 하나라도 어긋나면 모두 원복), ontology/.proposal.lock으로
+    동시 실행을 막는다. 파일은 썼는데 운영 DB 기록만 실패했으면 다시 실행해 기록만 한다(멱등).
+    """
+    if revert and edited is not None:
+        raise typer.BadParameter("--revert와 --edited는 함께 쓰지 않는다", param_hint="--edited")
+    _run_apply(proposal_id, revert=revert, edited=edited, decided_by=decided_by, src=src)
+
+
+@proposal_app.command("revert")
+def proposal_revert(
+    proposal_id: Annotated[str, typer.Argument(help="proposal_id")],
+    src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
+) -> None:
+    """커밋하기 전에 반영을 취소한다(apply --revert와 같다). 조각을 걷어 내고 approved → draft."""
+    _run_apply(proposal_id, revert=True, src=src)
+
+
+@proposal_app.command("reject")
+def proposal_reject(
+    proposal_id: Annotated[str, typer.Argument(help="proposal_id")],
+    reason: Annotated[str, typer.Option("--reason", help="반려 사유")],
+    decided_by: Annotated[str | None, typer.Option(help="반려한 사람(기본 OS 사용자). 비어 있으면 거부")] = None,
+) -> None:
+    """draft·invalid 제안을 반려한다(rejected). 원본(ontology/)은 건드리지 않는다."""
+    from registry.proposals.apply import ApplyError, now_iso, require_operator
+
+    settings = get_settings()
+    if not reason.strip():
+        raise typer.BadParameter("반려 사유가 비어 있다", param_hint="--reason")
+    try:
+        operator = require_operator(_operator(decided_by))
+    except ApplyError as exc:
+        _fail(str(exc), settings)
+    with _proposal_backend() as backend, _proposal_errors(settings):
+        record = _proposal_record(backend, settings, proposal_id)
+        done = backend.proposals.store.transition(proposal_id, from_={"draft", "invalid"}, to="rejected",
+                                                  decided_by=operator, decided_at=now_iso(),
+                                                  decision_reason=reason.strip())
+        if not done:
+            _fail(f"제안 상태가 {record.status}라 반려하지 않았다(draft·invalid만)", settings)
+    typer.echo(f"제안 {_esc(proposal_id)}: rejected (처리 {_esc(operator)})")
+
+
+@proposal_app.command("reset")
+def proposal_reset(proposal_id: Annotated[str, typer.Argument(help="proposal_id")]) -> None:
+    """queued·running으로 남은 제안을 failed(reset)로 바꾼다. 사용자는 화면에서 다시 요청할 수 있다."""
+    from registry.proposals.records import ERROR_MESSAGES
+
+    settings = get_settings()
+    with _proposal_backend() as backend, _proposal_errors(settings):
+        record = _proposal_record(backend, settings, proposal_id)
+        done = backend.proposals.store.transition(proposal_id, from_={"queued", "running"}, to="failed",
+                                                  error_code="reset", error=ERROR_MESSAGES["reset"])
+        if not done:
+            _fail(f"제안 상태가 {record.status}라 초기화하지 않았다(queued·running만)", settings)
+    typer.echo(f"제안 {_esc(proposal_id)}: failed(reset)")
+
+
+@proposal_app.command("mark-synced")
+def proposal_mark_synced() -> None:
+    """현재 온톨로지 버전의 코드로 approved → applied, 겹치는 나머지 → superseded로 표시한다(멱등).
+
+    registry ontology sync가 성공한 뒤 같은 함수를 부른다(--allow-dirty면 부르지 않는다). 표시가 빠졌을 때 단독으로 쓴다.
+    """
+    from registry.proposals.synced import mark_synced
+
+    settings = get_settings()
+    with _proposal_backend() as backend, _proposal_errors(settings):
+        report = mark_synced(backend.proposals.store, _current_snapshot(backend))
+    typer.echo("\n".join(report.lines()))
 
 
 @eval_app.command("prepare")

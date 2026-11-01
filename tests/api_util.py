@@ -28,6 +28,7 @@ from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import ProductRepo
 from tests.conftest import TEST_ENV, part_no_format
+from tests.fakes import proposal_deps
 
 SPECS = PROJECT_ROOT / "data" / "specs"
 ONTOLOGY = FileOntologySource(PROJECT_ROOT / "ontology")
@@ -99,8 +100,11 @@ class ApiFactory:
         )
         self.opened.append(ctx)
         graph = build_graph(node_overrides).compile(checkpointer=InMemorySaver())
-        runner = Runner(ctx, lambda: nullcontext(graph), max_queue=max_queue, sync=True, on_stage=on_stage)
-        svc = ApiServices(ctx=ctx, runner=runner, settings=conf, upload_dir=self.work_dir / "uploads")
+        proposals = proposal_deps(ctx.ops)  # 제안을 쓰는 테스트는 생성 함수를 바꿔 끼운다(test_api.with_proposals)
+        runner = Runner(ctx, lambda: nullcontext(graph), max_queue=max_queue, sync=True, on_stage=on_stage,
+                        proposals=proposals)
+        svc = ApiServices(ctx=ctx, runner=runner, settings=conf, upload_dir=self.work_dir / "uploads",
+                          proposals=proposals)
         return Api(client=TestClient(create_app(svc)), services=svc)
 
 

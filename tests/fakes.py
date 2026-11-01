@@ -15,6 +15,10 @@ from pydantic import BaseModel
 from registry.config import PROJECT_ROOT
 from registry.llm.gold_llm import RESPONSE_KEYS
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
+from registry.ontology.diff import CodeHistory
+from registry.proposals.records import GenerateResult, OntologyHistory, ProposalDeps, ProposalGenerator, ProposalRecord
+from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
+from registry.stores.proposal_store import SqlProposalStore
 
 
 class FakeLLM:
@@ -56,3 +60,28 @@ class FakeLLM:
             return items[index]
 
         return RunnableLambda(respond)
+
+
+# ---------------------------------------------------------------- 온톨로지 제안 묶음(CR-003). ProposalDeps.generate는 필수다
+
+
+class StaticHistory:
+    """정해 둔 코드 이력(OntologyHistory). 기본은 빈 이력."""
+
+    def __init__(self, codes: CodeHistory | None = None) -> None:
+        self.codes = codes or CodeHistory()
+
+    def codes_ever(self) -> CodeHistory:
+        return self.codes
+
+
+def no_generate(proposal: ProposalRecord) -> GenerateResult:
+    """제안을 만들지 않는 테스트의 생성 함수. 불리면 실패한다(실행기는 internal로 기록한다)."""
+    raise AssertionError(f"이 테스트는 온톨로지 제안을 생성하지 않는다: {proposal.proposal_id}")
+
+
+def proposal_deps(ops: OpsRepo | None, generate: ProposalGenerator = no_generate,
+                  history: OntologyHistory | None = None) -> ProposalDeps:
+    """같은 운영 DB의 제안 저장 + 가짜 생성 함수(테스트 도구가 Runner·ApiServices·Backend에 넘긴다)."""
+    assert isinstance(ops, SqlOpsRepo)
+    return ProposalDeps(store=SqlProposalStore(ops), history=history or StaticHistory(), generate=generate)

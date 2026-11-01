@@ -23,7 +23,7 @@ Services = Annotated[ApiServices, Depends(services)]
 @router.post("/drafts/{review_id}/ontology-proposals", status_code=202, response_model=OntologyProposalView,
              summary="A-17 온톨로지 제안 요청")
 def request_proposal(svc: Services, review_id: str, body: ProposalRequestIn, response: Response) -> OntologyProposalView:
-    """202 새 작업, 200 같은 키의 기존 행. 409 INVALID_STATE·STALE_ROUND·PAYLOAD_OUTDATED, 429 QUEUE_FULL, 501 생성 함수 미조립."""
+    """202 새 작업, 200 같은 키의 기존 행. 409 INVALID_STATE·STALE_ROUND·PAYLOAD_OUTDATED, 429 QUEUE_FULL."""
     try:
         view, status = requests.request_proposal(svc, review_id, body.reviewer, body.review_round)
     except PayloadOutdated as exc:

@@ -1,9 +1,15 @@
 """import 경계(CR-003 E41·E37). 웹 API와 실행기에는 온톨로지 원본을 바꾸는 경로(apply·synced)가 없고,
-생성 서비스(service)는 주입받기만 한다(ProposalDeps.generate). 소스를 정적으로 읽어 확인한다(실행하지 않는다)."""
+생성 서비스(service)는 주입받기만 한다(ProposalDeps.generate). api/·runner.py의 직접 import는 소스를 정적으로 읽어 막고,
+간접 경로는 하위 프로세스에서 웹 앱을 import한 sys.modules로 본다: apply는 금지, synced(service.reconcile 경유)와
+service(context.py 조립 경유)는 허용 목록에 있다(U5 R5)."""
 
 from __future__ import annotations
 
 import ast
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -47,3 +53,26 @@ def test_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert any(n.startswith(FORBIDDEN) for n in imported(sample)), line
     sample.write_text("from registry.proposals import followup, records\n", encoding="utf-8")
     assert not any(n.startswith(FORBIDDEN) for n in imported(sample))
+
+
+# ---------------------------------------------------------------- 실제 import 그래프(U5 R5)
+
+# 웹 앱을 import했을 때 올라와도 되는 제안 모듈. synced는 service.reconcile(검사 9)의 판정 경로로, service는 context.py
+# (조립 지점)의 간접 경로로 허용한다. apply(원본을 바꾸는 유일한 경로)는 어떤 경로로도 올라오면 안 된다(E41)
+ALLOWED_IN_API_PROCESS = frozenset({
+    "registry.proposals", "registry.proposals.records", "registry.proposals.followup", "registry.proposals.draft",
+    "registry.proposals.check", "registry.proposals.service", "registry.proposals.synced",
+})
+NEVER_IN_API_PROCESS = frozenset({"registry.proposals.apply"})
+
+
+def test_api_process_never_loads_apply() -> None:
+    """하위 프로세스에서 registry.api.app을 import한 뒤 sys.modules를 본다(정적 검사가 놓치는 간접 import까지)."""
+    code = ("import json, sys; import registry.api.app; "
+            "print(json.dumps(sorted(m for m in sys.modules if m.startswith('registry.proposals'))))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True,
+                         env={**os.environ, "PYTHONUTF8": "1"})
+    loaded = set(json.loads(out.stdout.strip().splitlines()[-1]))
+    assert not loaded & NEVER_IN_API_PROCESS
+    assert loaded <= ALLOWED_IN_API_PROCESS, sorted(loaded - ALLOWED_IN_API_PROCESS)
+    assert "registry.proposals.records" in loaded  # 검사가 실제로 무언가를 보고 있다

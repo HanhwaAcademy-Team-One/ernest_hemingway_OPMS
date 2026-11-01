@@ -19,3 +19,6 @@ data/neo4j/
 data/neo4j-eval/
 data/uploads/
 data/*.sqlite*
+
+# 온톨로지 제안 apply·revert 잠금(CR-003 E38). 끝나면 지워지고, 남아 있으면 apply가 안내와 함께 거부한다
+ontology/.proposal.lock

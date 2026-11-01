@@ -7,7 +7,9 @@ data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Ne
 reconcile의 운영 도구 읽기(RegistryAudit: 예약·출처 검사)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
 RegistryContext에는 넣지 않는다.
 온톨로지 제안 묶음(ProposalDeps: 제안 저장·코드 이력·생성 함수, CR-003)도 같은 자리에서 운영 DB·온톨로지와 짝을 맞춰 만든다(Backend.proposals).
-생성 함수(generate)는 아직 조립하지 않는다(None이면 A-17은 501, E37).
+생성 함수는 proposals.service.ProposalService(같은 운영 DB·온톨로지·이력·LLM·settings)다. 참고 문서(reference_docs, 표기 일치
+후보 영향 분석)는 넘기지 않는다(2단계). 데모의 LLM은 GoldLibrary라 data/gold에 제안 응답이 없는 문서는 failed(no_prepared_response)다(E30).
+웹·실행기는 생성 서비스를 import하지 않고 ProposalDeps.generate로만 받는다(E37). 이 파일이 조립 지점이다.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, ge
 from registry.llm.client import LLM, CallBudget, get_chat_model
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
-from registry.proposals.records import ProposalDeps
+from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
@@ -84,8 +86,16 @@ def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit, P
         register_mode=settings.REGISTER_MODE,
         neo4j=neo4j,
     )
-    proposals = ProposalDeps(store=SqlProposalStore(ops), history=Neo4jOntologyHistory(neo4j), generate=None)
-    return ctx, Neo4jRegistryAudit(neo4j), proposals
+    return ctx, Neo4jRegistryAudit(neo4j), _proposal_deps(ctx, ops, Neo4jOntologyHistory(neo4j))
+
+
+def _proposal_deps(ctx: RegistryContext, ops: SqlOpsRepo, history: OntologyHistory) -> ProposalDeps:
+    """제안 묶음: ctx와 같은 운영 DB·온톨로지·LLM·settings로 만든 생성 서비스(reference_docs 없음)."""
+    from registry.proposals.service import ProposalService
+
+    generate = ProposalService(ops=ops, ontology=require(ctx.ontology, "ontology"), history=history,
+                               llm=require(ctx.llm, "llm"), settings=require(ctx.settings, "settings"))
+    return ProposalDeps(store=SqlProposalStore(ops), history=history, generate=generate)
 
 
 @contextmanager
@@ -104,7 +114,7 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
 class Backend:
     """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다.
-    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 None일 수 있다(E37)."""
+    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 ProposalService다."""
 
     ctx: RegistryContext
     audit: RegistryAudit
@@ -162,8 +172,8 @@ def _demo_backend(settings: Settings) -> Backend:
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
-    # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30)
-    proposals = ProposalDeps(store=SqlProposalStore(ops), history=FileOntologyHistory(ontology), generate=None)
+    # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30). 응답은 GoldLibrary(data/gold)에서만 온다
+    proposals = _proposal_deps(ctx, ops, FileOntologyHistory(ontology))
     return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), upload_dir=work / "uploads",
                    open_graph=lambda: nullcontext(graph), close=close, proposals=proposals)
 

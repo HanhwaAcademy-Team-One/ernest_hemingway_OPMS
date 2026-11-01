@@ -33,7 +33,7 @@ from registry.stores.registry_audit import Neo4jRegistryAudit
 from registry.stores.seed import SEED_SOURCE, read_seed
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC, part_no_format
-from tests.fakes import FakeLLM
+from tests.fakes import FakeLLM, proposal_deps
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
 pytestmark = pytest.mark.neo4j
@@ -405,11 +405,11 @@ def test_reconcile_finds_and_applies_missing_ops_record(env: Env) -> None:
                                                                                         fmt=part_no_format())))
     with pytest.raises(RuntimeError):
         flow.resume("approve")
-    report = service.reconcile(env.graph, env.base, audit=env.audit)
+    report = service.reconcile(env.graph, env.base, audit=env.audit, proposals=proposal_deps(env.base.ops).store)
     assert [m["part_no"] for m in report.mismatched] == ["P-00000000004"]
-    applied = service.reconcile(env.graph, env.base, audit=env.audit, apply=True)
+    applied = service.reconcile(env.graph, env.base, audit=env.audit, proposals=proposal_deps(env.base.ops).store, apply=True)
     assert applied.applied == [flow.review_id]
-    assert service.reconcile(env.graph, env.base, audit=env.audit).mismatched == []
+    assert service.reconcile(env.graph, env.base, audit=env.audit, proposals=proposal_deps(env.base.ops).store).mismatched == []
     task = env.ops.get_review_task(flow.review_id)
     assert task is not None and task["status"] == "registered" and task["part_no"] == "P-00000000004"
 
@@ -458,7 +458,7 @@ def test_c1_new_ops_db_does_not_touch_existing_parts(env: Env) -> None:
     assert second.status == "registered" and second.part_no() == "P-00000000005"
     assert part(env.client, "P-00000000004") == p1
     assert one(env.client, "MATCH (:SourceDoc)-[:DESCRIBES]->(:Part {part_no: 'P-00000000004'}) RETURN count(*)") == 1
-    report = service.reconcile(env.graph, env.base, audit=env.audit)
+    report = service.reconcile(env.graph, env.base, audit=env.audit, proposals=proposal_deps(env.base.ops).store)
     assert report.mismatched == [] and [u["part_no"] for u in report.unknown] == ["P-00000000004"]
 
 
@@ -562,7 +562,8 @@ def test_runner_sync_two_reviews_get_consecutive_used_numbers(env: Env, tmp_path
     """CR-001 동시성 2(R6)의 Neo4j판: 실행기 동기 모드에서 서로 다른 검토 건 둘의 승인을 테스트가 정한 순서로 돌린다."""
     fmt = part_no_format()
     run_ctx = dataclasses.replace(env.base, llm=sc.two_new_parts_llm())
-    runner = Runner(run_ctx, lambda: nullcontext(env.graph), max_queue=5, sync=True)
+    runner = Runner(run_ctx, lambda: nullcontext(env.graph), max_queue=5, sync=True,
+                    proposals=proposal_deps(run_ctx.ops))
     second_doc = tmp_path / "spec_m8_40.txt"
     second_doc.write_text(sc.SECOND_SPEC_TEXT, encoding="utf-8")
     start = one(env.client, "MATCH (s:Sequence {name: 'part'}) RETURN s.next") or 1
