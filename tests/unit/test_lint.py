@@ -75,10 +75,11 @@ def test_l1_leaf_without_family_root(src: Path) -> None:
     (lambda s: _append(s / "vocab" / "concepts.csv", "material,SUS-430,SUS430,,true,false\n"), "Concept:SUS-430"),
     (lambda s: _append(s / "vocab" / "concepts.csv", "material,Null,없음,,true,false\n"), "Concept:Null"),
     (lambda s: _append(s / "vocab" / "concepts.csv", "material,rev,개정,,true,false\n"), "Concept:rev"),
+    (lambda s: _append(s / "vocab" / "concepts.csv", "material,304,304,,true,false\n"), "Concept:304"),
     (lambda s: _append(s / "vocab" / "concepts.csv", "Finish,Matte,무광,,true,false\n"), "Scheme:Finish"),
     (lambda s: edit_yaml(s / "rules.yaml", lambda d: d["rules"][0].__setitem__("id", "M8Pitch")), "Rule:M8Pitch"),
 ], ids=["class-case", "class-yaml11", "property-snake", "property-yaml11", "concept-hyphen", "concept-yaml11",
-        "concept-reserved-key", "scheme-case", "rule-case"])
+        "concept-reserved-key", "concept-digits", "scheme-case", "rule-case"])
 def test_l2_naming(src: Path, change: Any, target: str) -> None:
     change(src)
     assert ("L2", target) in _codes(_lint(src))
@@ -220,7 +221,7 @@ def test_strict_mode_passes_new_leaf_with_own_distinguishing(src: Path) -> None:
 
 @pytest.mark.parametrize(("kind", "code"), [
     ("class", "HexBolt"), ("class", "Nut"), ("property", "threadSize"), ("property", "m8"), ("concept", "SUS304"),
-    ("concept", "Plain"), ("concept", "A"), ("scheme", "surface_treatment"), ("rule", "m8_pitch"),
+    ("concept", "Plain"), ("concept", "A"), ("concept", "A2"), ("scheme", "surface_treatment"), ("rule", "m8_pitch"),
 ])
 def test_valid_names(kind: NameKind, code: str) -> None:
     assert is_valid_name(kind, code)
@@ -229,7 +230,8 @@ def test_valid_names(kind: NameKind, code: str) -> None:
 @pytest.mark.parametrize(("kind", "code"), [
     ("class", "hexBolt"), ("class", "Hex-Bolt"), ("class", "H"), ("class", "HexBolt\n"), ("class", "Ｈexbolt"),
     ("class", "X" * 65), ("property", "ThreadSize"), ("property", "thread_size"), ("concept", "SUS 304"),
-    ("concept", ""), ("scheme", "Material"), ("scheme", "surface-treatment"), ("rule", "m8-pitch"),
+    ("concept", ""), ("concept", "304"), ("concept", "0304"), ("concept", "1_000"), ("concept", "3A"),
+    ("scheme", "Material"), ("scheme", "surface-treatment"), ("rule", "m8-pitch"),
 ])
 def test_invalid_names(kind: NameKind, code: str) -> None:
     assert "규칙" in (name_problem(kind, code) or "")
@@ -258,4 +260,5 @@ def test_reserved_keys_are_rejected(kind: NameKind, key: str) -> None:
 
 @pytest.mark.parametrize("kind", ["property", "concept", "scheme", "rule"])
 def test_reserved_key_that_passes_the_regex(kind: NameKind) -> None:
-    assert "예약 키" in (name_problem(kind, "rev") or "")
+    problem = name_problem(kind, "rev") or ""
+    assert "예약어" in problem and "YAML 1.1" not in problem

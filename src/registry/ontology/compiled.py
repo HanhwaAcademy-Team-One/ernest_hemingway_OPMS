@@ -230,12 +230,17 @@ class CompiledOntology(_Frozen):
             return None
         return float(Decimal(str(value)) * Decimal(str(row.factor)))
 
-    def _selectable_under(self, code: str) -> list[str]:
-        """선택 가능한 개념이면 자신, 아니면 그 아래의 선택 가능한 개념들."""
+    def _selectable_under(self, code: str, path: frozenset[str] = frozenset()) -> list[str]:
+        """선택 가능한 개념이면 자신, 아니면 그 아래의 선택 가능한 개념들.
+
+        BROADER 순환은 compile이 막는다(1차). path(지나온 개념)는 2차 방어로, 순환 검사 전에 만든 스냅샷(from_json)에서도 끝난다.
+        """
         concept = self.concepts[code]
         if concept.selectable:
             return [code]
-        return sorted({c for child, x in self.concepts.items() if x.broader == code for c in self._selectable_under(child)})
+        path = path | {code}
+        return sorted({c for child, x in self.concepts.items() if x.broader == code and child not in path
+                       for c in self._selectable_under(child, path)})
 
     def resolve_term(self, prop_key: str, text: str) -> dict[str, Any]:
         """{code, candidates, ambiguous}. 선택 가능한 개념 하나면 그 코드, 선택 불가 개념이거나 둘 이상이면 모호, 없으면 None."""

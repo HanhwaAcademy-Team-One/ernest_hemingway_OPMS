@@ -189,6 +189,6 @@ def test_sync_waits_for_register_and_reports_the_new_part(
             held.commit()
         report: loader.Report = pending.result(timeout=WAIT_LIMIT_S)
     assert current_version(seeded) == "0.4.0" and report.current_version == "0.3.0"
-    assert any(part_no in line and "length out_of_range" in line for line in report.impacts)
+    assert any(part_no in line and "length(out_of_range)" in line for line in report.impacts)
     assert count(seeded, "MATCH (p:Part {part_no: $p})-[:INSTANCE_OF]->(:Class) RETURN count(p)", p=part_no) == 1
     assert count(seeded, "MATCH (v:OntologyVersion) WHERE v._lock IS NOT NULL RETURN count(v)") == 0  # 잠금은 속성을 남기지 않는다

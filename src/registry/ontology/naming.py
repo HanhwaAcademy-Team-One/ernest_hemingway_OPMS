@@ -1,6 +1,6 @@
 """온톨로지 코드의 명명 규칙(CR-003 E16, 점검 R-2). compile lint와 제안 검사가 이 모듈 하나만 쓴다.
 
-- 클래스 PascalCase, 속성 camelCase, 개념 영숫자, 체계·규칙 id snake_case(현행 관례)
+- 클래스 PascalCase, 속성 camelCase, 개념 영숫자(첫 글자 영문자), 체계·규칙 id snake_case(현행 관례)
 - YAML 1.1 예약어(yes·no·true·false·on·off·null)는 대소문자를 가리지 않고 금지한다. pyyaml이 `On:`·`Null:` 같은 키를
   불·null로 읽어 원본이 조용히 다른 뜻이 된다
 - compile.RESERVED_KEYS(:Part 메타 필드)는 어느 종류의 코드로도 쓰지 않는다. 이 모듈은 읽기만 한다
@@ -18,7 +18,8 @@ NameKind = Literal["class", "property", "concept", "scheme", "rule"]
 NAME_RULES: dict[NameKind, str] = {
     "class": r"^[A-Z][A-Za-z0-9]{1,63}$",
     "property": r"^[a-z][A-Za-z0-9]{1,63}$",
-    "concept": r"^[A-Za-z0-9]{1,64}$",
+    # 첫 글자는 영문자. 숫자만의 코드(304, 0304, 1_000)는 YAML 1.1이 정수·8진수로 읽어 rules.yaml in:과 시드 값이 어긋난다
+    "concept": r"^[A-Za-z][A-Za-z0-9]{0,63}$",
     "scheme": r"^[a-z][a-z0-9_]{1,63}$",
     "rule": r"^[a-z][a-z0-9_]{1,63}$",
 }
@@ -35,7 +36,7 @@ def name_problem(kind: NameKind, code: str) -> str | None:
     if code.lower() in YAML11_RESERVED:
         return f"{KIND_LABELS[kind]} 이름 {code!r}은(는) YAML 1.1 예약어라 쓸 수 없다"
     if code in RESERVED_KEYS:
-        return f"{KIND_LABELS[kind]} 이름 {code!r}은(는) :Part 예약 키라 쓸 수 없다"
+        return f"{KIND_LABELS[kind]} 이름 {code!r}은(는) 예약어라 쓸 수 없다"
     return None
 
 

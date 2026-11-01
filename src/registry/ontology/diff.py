@@ -173,37 +173,6 @@ def protection_violations(old: CompiledOntology | None, new: CompiledOntology, u
     return out
 
 
-def constraint_impacts(old: CompiledOntology | None, new: CompiledOntology,
-                       parts: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
-    """바뀐 필수·범위 제약 때문에 새로 규칙에 맞지 않게 되는 기존 품목 수. parts = [(part_no, class_code, values)].
-    sync·diff 보고는 이를 넓힌 revalidation_impacts를 쓴다(CR-003 K4)."""
-    if old is None:
-        return []
-    out: list[str] = []
-    for code in sorted(set(old.classes) & set(new.classes)):
-        changed = [p for p, eff in new.classes[code].properties.items()
-                   if old.classes[code].properties.get(p) != eff]
-        for prop in changed:
-            eff = new.classes[code].properties[prop]
-            bad = [no for no, cls, values in parts if cls == code and _violates(values.get(prop), eff)]
-            if bad:
-                before = _rule_text(old.classes[code].properties.get(prop))
-                out.append(f"{code}.{prop} ({before} → {_rule_text(eff)}): 기존 {_who(bad)}이 규칙에 맞지 않게 됨")
-    return out
-
-
-def _violates(value: Any, eff: Any) -> bool:
-    if value is None:
-        return bool(eff.required)
-    if not isinstance(value, int | float):
-        return False
-    return (eff.min is not None and value < eff.min) or (eff.max is not None and value > eff.max)
-
-
-def _rule_text(eff: Any) -> str:
-    return "없음" if eff is None else f"required={eff.required}, min={eff.min}, max={eff.max}"
-
-
 def revalidation_impacts(old: CompiledOntology | None, new: CompiledOntology,
                          parts: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
     """기존 품목을 새 스냅샷의 validate()로 다시 검사해, 옛 스냅샷에서는 없던 error 등급 위반을 보고한다(CR-003 K4, 점검 G8).
@@ -226,15 +195,16 @@ def revalidation_impacts(old: CompiledOntology | None, new: CompiledOntology,
 
 
 def _error_keys(snapshot: CompiledOntology, class_code: str, values: dict[str, Any]) -> set[str]:
-    """error 등급 위반의 식별 문자열("length out_of_range", "(규칙 m8_pitch) cross_rule")."""
+    """error 등급 위반의 식별 문자열. 형식은 "속성(이슈 코드)"로 고정한다("length(out_of_range)",
+    규칙 위반은 "pitch(cross_rule, 규칙 m8_pitch)"). 보고 문장은 그 앞에 "클래스."를 붙인다("HexBolt.length(out_of_range)")."""
     kept, _ = snapshot.project(class_code, values)
     out: set[str] = set()
     for issue in snapshot.validate(class_code, kept):
         if issue["level"] != "error":
             continue
         rule = (issue.get("data") or {}).get("rule")
-        where = issue["prop_key"] if rule is None else f"{issue['prop_key']}(규칙 {rule})"
-        out.add(f"{where} {issue['code']}")
+        detail = issue["code"] if rule is None else f"{issue['code']}, 규칙 {rule}"
+        out.add(f"{issue['prop_key']}({detail})")
     return out
 
 

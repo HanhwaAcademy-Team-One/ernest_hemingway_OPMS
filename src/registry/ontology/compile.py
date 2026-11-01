@@ -192,6 +192,16 @@ def _check_concepts(src: SourceFiles, errors: list[str]) -> None:
             errors.append(f"concepts.csv: {concept.code}의 상위 개념 {concept.broader!r}이(가) 없다")
         elif broader is not None and broader.scheme != concept.scheme:
             errors.append(f"concepts.csv: {concept.code}의 상위 개념 {concept.broader}이(가) 다른 체계다")
+    for code in by_code:
+        # BROADER 순환은 펼친 스냅샷의 하위 개념 탐색(compiled._selectable_under)을 끝없이 돌게 한다
+        seen: list[str] = []
+        current: str | None = code
+        while current is not None and current in by_code:
+            if current in seen:
+                errors.append(f"concepts.csv: BROADER 순환 {' -> '.join([*seen, current])}")
+                break
+            seen.append(current)
+            current = by_code[current].broader
     for scheme, codes in none_per_scheme.items():
         if len(codes) > 1:
             errors.append(f"concepts.csv: 체계 {scheme}에 is_none 개념이 둘 이상이다({', '.join(codes)})")
