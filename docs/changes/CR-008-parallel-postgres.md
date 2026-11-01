@@ -728,9 +728,9 @@ U5의 문서 반영:
 CR-008 U1이 머지된 뒤 2차 묶음의 모든 CR(과 이후 변경)이 따른다. U1의 정적 테스트가 1·3을 기계적으로 확인한다.
 
 1. **운영 DB 세션**: 운영 DB에 쓰는 메서드는 `with self.write_session() as s:`(커밋까지 한 번에), 읽기만 하는 메서드는 `with self.read_session() as s:`를 쓴다. `Session(`·`.begin(`·`.connect(`·`exec_driver_sql`을 직접 부르지 않는다. 운영 DB 표를 다루는 새 파일은 `stores/` 아래에 두고 정적 테스트 목록에 더한다(목록에 없는 `stores/`의 SQLAlchemy 파일이 있으면 테스트가 실패한다)
-2. **읽고 쓰는 메서드**: 같은 트랜잭션에서 읽은 값으로 쓰면 처음에 부모 행을 `with_for_update=True`로 읽는다(SQLite는 이미 직렬, PostgreSQL 대비). 같은 키가 동시에 들어올 수 있으면 고유 제약 + `IntegrityError` 처리
+2. **읽고 쓰는 메서드**: 같은 트랜잭션에서 읽은 값으로 쓰면 처음에 부모 행을 `with_for_update=True`로 읽는다(SQLite는 이미 직렬, PostgreSQL 대비). 같은 키가 동시에 들어올 수 있으면 고유 제약 + `IntegrityError` 처리. **같은 트랜잭션의 다른 쓰기를 지켜야 하는 멱등 INSERT는 저장점(`s.begin_nested()`) + `IntegrityError`가 표준이다**: `ops_repo.insert_or_ignore(s: Session, row: object) -> bool`(저장점 안에서 add·flush, `IntegrityError`면 저장점만 되돌리고 False, 새로 넣으면 True. `write_session()` 안에서만 부른다. 메모리 DB(단위 테스트, pysqlite 레거시 트랜잭션)에서는 트랜잭션의 첫 쓰기면 바깥 롤백에 묶이지 않는다). 방언별 `ON CONFLICT`·`INSERT OR IGNORE`는 쓰지 않는다(PostgreSQL 이전 때 이식성)
 3. **읽기 세션에서 쓰지 않는다**: `read_session()`에서 `add`·`flush`·`commit`하면 `RuntimeError`다
-4. **스키마**: 새 열·인덱스는 모델과 고정 DDL 표(`_ADD_COLUMNS`, `_UNIQUE_INDEXES`)로만 더한다. 기존 DB에서 실패할 수 있는 제약(고유 등)은 P20처럼 '검사 → 없을 때만 → 아니면 경고 + reconcile 보고'. SQLite 전용 문법(`INSERT OR IGNORE`·`ON CONFLICT`·`PRAGMA`)은 쓰지 않는다(`_tune_sqlite_file` 제외)
+4. **스키마**: 새 열·인덱스는 모델과 고정 DDL 표(`_ADD_COLUMNS`, `_UNIQUE_INDEXES`)로만 더한다. 기존 DB에서 실패할 수 있는 제약(고유 등)은 P20처럼 '검사 → 없을 때만 → 아니면 경고 + reconcile 보고'. SQLite 전용 문법(`INSERT OR IGNORE`·`ON CONFLICT`·`PRAGMA`)은 쓰지 않는다(`_tune_sqlite_file` 제외). 멱등 INSERT는 규칙 2의 `insert_or_ignore`(저장점)로 한다. 정적 검사의 금지 이름은 `.begin(`과 정확히 같은 이름이라 `.begin_nested(`는 걸리지 않는다
 5. **실행기 작업 종류**: 새 종류는 `api/job_queue.py`의 `JobKind`에 더하고 `Job.review_id`로 검토 건별 직렬(I1)을 받는다. 파이프라인 작업이면 `PIPELINE_KINDS`에도 넣는다
 6. **'처리 중' 진입**: review_task를 processing으로 바꾸는 새 경로는 `transition_review_task`(또는 `service.claim_review`)로만 한다. 상태를 무조건 덮는 쓰기를 새로 만들지 않는다
 7. **쓰기 트랜잭션 안에서 기다리지 않는다**: `write_session()` 안에서 LLM·Neo4j·네트워크·파일 대기를 하지 않는다(쓰기 잠금이 busy_timeout 5초를 넘기면 다른 요청이 실패한다)
@@ -884,6 +884,18 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
 | S4 | 9.2 M0 의존성 승인 | **사용자 몫**(최종 보고에 싣는다) |
 | S5 | 새 Protocol(`JobQueue`, `OpsRepo`의 새 선언) | **승인** |
 | S6 | `ops_repo.py`를 고치는 다른 CR과의 순서 | **CR-008 U1이 2차 묶음 맨 앞.** 다른 CR은 8.4절 규칙을 따른다 |
+
+---
+
+## 구현 중 달라진 점(U1)
+
+- reconcile 검사 번호: 본문의 가번호 '검사 10'은 묶음 번호 확정(슈퍼바이저)에 따라 **검사 11**이다(CR-006 원본 보관 = 10). 코드·출력·경고 문장은 11을 쓴다
+- 검사 11 출력 줄은 `ops_commands.py`가 아니라 `cli.py`의 `_reconcile_lines`(→ `_display_number_lines`)와 `reconcile` 명령의 JSON(`display_numbers`)에 있다. `ops_commands.py`에는 출력 줄이 없어 고치지 않았다
+- `ReconcileReport.display_numbers`(= `duplicate_display_numbers()` 그대로)와 `duplicate_numbers`(중복된 번호 수, review_no·doc_no 합)를 더했다. `problems`는 중복된 **번호** 수를 센다(행 수가 아니다)
+- `_ReadOnlySession`은 `flush`·`commit`에 더해 `add`·`add_all`·`delete`와 DML 문장의 `execute`도 막는다(8.4절 규칙 3 '`add`·`flush`·`commit`하면 `RuntimeError`'를 따름)
+- 8.4절 규칙 2·4에 저장점 도우미 `insert_or_ignore`를 표준으로 적었다(슈퍼바이저 db v2 결정)
+- `_add_missing_columns(engine, writer)`: 열마다 쓰기 트랜잭션 하나, `OperationalError`(duplicate column·database is locked)면 다시 살펴보고 열이 없을 때만 원래 오류를 다시 던진다
+- `test_proposal_store.py`의 '존재 확인과 INSERT 사이에 다른 연결이 커밋' 테스트는 BEGIN IMMEDIATE 아래에서 생길 수 없는 순서라, '다른 연결이 먼저 커밋했는데 존재 확인이 그 행을 놓침'(PostgreSQL read committed 경합)으로 바꿔 같은 `IntegrityError` 경로를 확인한다
 
 ---
 
