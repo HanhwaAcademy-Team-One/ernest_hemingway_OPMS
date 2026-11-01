@@ -15,7 +15,7 @@ from registry.context import RegistryContext, require
 from registry.graph import build_graph
 from registry.parsing.base import ParseError, ParserRegistry, build_parsers
 from registry.parsing.excel import ExcelParser
-from registry.parsing.text import split_blocks
+from registry.parsing.text import decode_text, normalized_lines, split_blocks, split_spans
 
 SPECS = sorted(p for p in (PROJECT_ROOT / "data" / "specs").iterdir() if p.suffix in {".md", ".txt", ".xlsx"})
 
@@ -270,3 +270,127 @@ def test_xlsx_understating_its_entry_count_is_caught_after_opening(tmp_path: Pat
     _patch_eocd_counts(path, 1)
     with pytest.raises(ParseError, match="ZIP 항목"):
         ExcelParser(settings.upload).parse(path)
+
+
+# ------------------------------------------------------------------ xlsx 열기 예외·중앙 디렉터리 시작(후속 R2·R3)
+
+
+@pytest.mark.parametrize("error", [zipfile.BadZipFile("bad"), ValueError("bad"), OSError("bad"),
+                                   NotImplementedError("bad"), EOFError("bad")])
+def test_xlsx_zipfile_open_errors_become_not_zip(tmp_path: Path, settings: Settings,
+                                                 monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """R3: 선검사를 통과한 뒤 zipfile.ZipFile이 내는 예외는 ParseError(NOT_ZIP)다(500이 아니라 failed로 끝난다)."""
+    path = _xlsx(tmp_path / "x.xlsx", {"S": [["Item", "Hex bolt"]]})
+
+    def broken(*args: object, **kwargs: object) -> zipfile.ZipFile:
+        raise error
+
+    monkeypatch.setattr(zipfile, "ZipFile", broken)
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_xlsx_with_a_broken_central_directory_entry_is_not_zip(tmp_path: Path, settings: Settings) -> None:
+    """R3 실제 손상: 중앙 디렉터리 첫 항목의 서명을 지우면 EOCD 선검사는 통과하고 ZipFile이 BadZipFile을 낸다."""
+    from registry.parsing.zipdir import zip_directory
+
+    path = _xlsx(tmp_path / "cd.xlsx", {"S": [["Item", "Hex bolt"]]})
+    data = bytearray(path.read_bytes())
+    start = zip_directory(bytes(data)).cd_offset
+    data[start:start + 4] = b"XXXX"
+    path.write_bytes(bytes(data))
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_xlsx_start_dir_disagreeing_with_the_precheck_is_not_zip(tmp_path: Path, settings: Settings,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """R2: zipfile이 계산한 중앙 디렉터리 시작이 선검사 값과 다르면(위치 규칙이 바뀐 파이썬 등) 상한을 믿지 않고 거부한다."""
+    from dataclasses import replace
+
+    from registry.parsing import excel as excel_module
+
+    path = _xlsx(tmp_path / "shift.xlsx", {"S": [["Item", "Hex bolt"]]})
+    real = excel_module.zip_directory
+    monkeypatch.setattr(excel_module, "zip_directory", lambda p: replace(real(p), cd_offset=real(p).cd_offset + 1))
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_spec_xlsx_files_still_parse_after_the_extra_checks(parsers: ParserRegistry) -> None:
+    for spec in (p for p in SPECS if p.suffix == ".xlsx"):
+        assert parsers.parse(spec)
+
+
+# ------------------------------------------------------------------ 원문 줄 범위(CR-006 H18, split_spans·decode_text)
+
+
+def _projection(text: str) -> list[tuple[str, str]]:
+    return [(kind, body) for kind, body, _, _ in split_spans(text)]
+
+
+def test_split_spans_projection_matches_split_blocks_for_every_spec() -> None:
+    for spec in (p for p in SPECS if p.suffix in {".md", ".txt"}):
+        text, _ = decode_text(spec.read_bytes())
+        assert _projection(text) == split_blocks(text), spec.name
+
+
+SPAN_LINES = ["", " ", "\t", " \t ", chr(0x3000), "\x0c", chr(0x3000) + " ", "| 품명 | 규격 |", "|---|---|",
+              "| :--- | ---: |", "| 볼트 | M8 |", "|  |  |", "|", "품명: 육각볼트", "길이 = 30", "L=30mm",
+              "설명 줄", "# 제목", "  들여쓴 줄  ", "http://x.y 콜론", "키:값", "a | b"]
+SPAN_BREAKS = ["\n", "\r\n", "\r"]
+
+
+def test_split_spans_projection_matches_split_blocks_on_random_text() -> None:
+    import random
+
+    rng = random.Random(20261101)
+    for _ in range(2000):
+        parts = [rng.choice(SPAN_LINES) for _ in range(rng.randint(0, 14))]
+        text = "".join(line + rng.choice(SPAN_BREAKS) for line in parts)
+        if rng.random() < 0.5:
+            text = text.rstrip("\r\n")
+        assert _projection(text) == split_blocks(text), repr(text)
+
+
+def test_split_spans_line_ranges() -> None:
+    text = ("# 제목\r\n\r\n설명 첫 줄\r\n" + chr(0x3000) + "\r\n설명 둘째 줄\r\n품명: 육각볼트\r\n\r\n"
+            "| 품명 | 규격 |\r| --- | --- |\r| 볼트 | M8 |\r\n \t \n길이 = 30")
+    assert split_spans(text) == [
+        ("text", "# 제목", 1, 1),
+        ("text", "설명 첫 줄\n설명 둘째 줄", 3, 5),  # 사이의 전각 공백 줄(4)은 문단 경계가 아니고 범위에 든다
+        ("kv", "품명: 육각볼트", 6, 6),
+        ("table_row", "품명=볼트 | 규격=M8", 10, 10),
+        ("kv", "길이 = 30", 12, 12),
+    ]
+    assert normalized_lines(text)[9] == "| 볼트 | M8 |" and len(normalized_lines(text)) == 12
+
+
+def test_split_spans_text_block_ranges_cover_their_lines() -> None:
+    for spec in (p for p in SPECS if p.suffix in {".md", ".txt"}):
+        text, _ = decode_text(spec.read_bytes())
+        lines = normalized_lines(text)
+        for kind, body, start, end in split_spans(text):
+            assert 1 <= start <= end <= len(lines)
+            if kind == "text":
+                assert body == "\n".join(line.strip() for line in lines[start - 1:end] if line.strip()), spec.name
+            elif kind == "kv":
+                assert start == end and lines[start - 1].strip() == body, spec.name
+            else:  # 표 행은 머리글과 합친 텍스트라 그 줄이 표 행인지만 본다
+                assert start == end and lines[start - 1].strip().startswith("|"), spec.name
+
+
+def test_decode_text_returns_the_encoding_in_parser_order() -> None:
+    assert decode_text((chr(0xFEFF) + "품명: 볼트").encode("utf-8")) == ("품명: 볼트", "utf-8-sig")
+    assert decode_text("품명: 볼트".encode("cp949")) == ("품명: 볼트", "cp949")
+    with pytest.raises(ParseError, match="인코딩"):
+        decode_text(b"\xff\xfe\xfa")
+
+
+def test_text_encoding_literal_matches_parser_encodings() -> None:
+    from typing import get_args
+
+    from registry.contracts import TextEncoding
+    from registry.parsing.text import ENCODINGS
+
+    assert get_args(TextEncoding) == ENCODINGS

@@ -1,7 +1,7 @@
 """운영자가 실행하는 명령 문자열(CR-002). API 오류 안내(details.command)와 CLI 도움말·안내가 이 모듈만 쓴다.
 
 형식은 `registry …`(uv run 없이)로 통일한다. 이전 운영 순서는 하나로 고정한다(CR-002 D11):
-예약 모델 → 품목 출처 → 저장된 검토 payload의 계약 버전 → 검토 대기 묶음(CR-004) → 정합 확인.
+예약 모델 → 품목 출처 → 저장된 검토 payload의 계약 버전 → 검토 대기 묶음(CR-004) → 원본 보관 키(CR-006) → 정합 확인.
 """
 
 from __future__ import annotations
@@ -12,10 +12,14 @@ MIGRATE_REVIEW_PAYLOADS = "registry migrate review-payloads --apply"  # 옛 계�
 # 검토 대기 묶음(review_task.queue_group, CR-004 D12). review_queue.group_of나 그것이 읽는 규칙(issues.py의 kind,
 # lifecycle의 차단 판단)을 바꾸는 변경은 배포 때 이 명령이 필수다(저장된 묶음이 새 규칙보다 늦는다, v2 25 R3)
 MIGRATE_REVIEW_QUEUE = "registry migrate review-queue --apply"
+# 원본 보관 키 채우기(CR-006 H39). A-24·A-25 404 SOURCE_NOT_STORED와 reconcile 검사 10d가 안내한다
+MIGRATE_SOURCES = "registry migrate sources --apply"
 RECONCILE = "registry reconcile --apply"
+RECONCILE_REPORT = "registry reconcile"  # 보고만(A-24·A-25 404 SOURCE_MISSING, CR-006)
+RECONCILE_VERIFY_SOURCES = "registry reconcile --verify-sources"  # 보관 원본 전체 해시 비교(A-24·A-25 409 SOURCE_MISMATCH)
 
 MIGRATE_ORDER = " → ".join((MIGRATE_RESERVATIONS, MIGRATE_PARTS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
-                            RECONCILE))
+                            MIGRATE_SOURCES, RECONCILE))
 
 # 온톨로지 제안(CR-003 4.3~4.5절). apply·reject·reset·mark-synced는 서버와 같은 DATABASE_URL로 실행한다(E39)
 # 안내 문구가 실제로 쓰는 명령만 둔다. apply 명령 자체를 안내하는 곳은 없다(apply의 오류는 이미 apply를 친 사람이 본다, U7)

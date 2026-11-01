@@ -16,6 +16,7 @@ from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
 from registry.ontology import ddl, loader
+from registry.sources.store import doc_key
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
 from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
@@ -59,9 +60,13 @@ class Env:
         self.graph = build_graph().compile(checkpointer=InMemorySaver())
 
     def task(self, status: TaskStatus, *, part_no: str | None = None) -> str:
+        """원본은 업로드처럼 보관소에 둔다(reconcile 검사 10이 깨끗하게, CR-006)."""
         review_id, doc_id = new_ulid(), new_ulid()
+        assert self.ctx.sources is not None
+        stored = self.ctx.sources.put(doc_key(doc_id, "md"), b"x")
         self.ops.add_source_doc(doc_id=doc_id, doc_no=self.ops.next_display_no("doc"), filename="x.md", path="x.md",
-                                sha256="0" * 64, size_bytes=1, supplier=None)
+                                sha256=stored.sha256, size_bytes=stored.size_bytes, supplier=None,
+                                storage_key=stored.key)
         self.ops.create_review_task(review_id=review_id, review_no=self.ops.next_display_no("rv"), doc_id=doc_id,
                                     status=status)
         if part_no is not None:

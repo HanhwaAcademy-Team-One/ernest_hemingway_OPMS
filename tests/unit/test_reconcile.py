@@ -7,22 +7,30 @@ Neo4j판은 tests/integration/test_reconcile_reservations.py. 검사 2의 기간
 from __future__ import annotations
 
 import importlib.util
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import text
+from typer.testing import CliRunner
 
 from registry import cli, service
 from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
-from registry.ops_commands import MIGRATE_PARTS
+from registry.ops_commands import MIGRATE_PARTS, MIGRATE_SOURCES
 from registry.origin import ORIGIN_IMPORT, ORIGIN_REVIEW, ORIGIN_SEED
 from registry.part_no import VOID_REASONS, VOID_REJECTED
+from registry.sources.audit import audit_sources
+from registry.sources.local import TEMP_SUFFIX, LocalSourceStore
+from registry.sources.store import archive_key, doc_key
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
 from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
@@ -51,10 +59,13 @@ class Env:
         return self.ctx.ops
 
     def task(self, status: TaskStatus, *, part_no: str | None = None) -> str:
-        """운영 DB에 검토 건 하나(문서 포함)."""
+        """운영 DB에 검토 건 하나(문서 포함). 원본은 업로드처럼 보관소에 둔다(검사 10이 깨끗하게, CR-006)."""
         review_id, doc_id = new_ulid(), new_ulid()
+        assert self.ctx.sources is not None
+        stored = self.ctx.sources.put(doc_key(doc_id, "md"), b"x")
         self.ops.add_source_doc(doc_id=doc_id, doc_no=self.ops.next_display_no("doc"), filename="x.md", path="x.md",
-                                sha256="0" * 64, size_bytes=1, supplier=None)
+                                sha256=stored.sha256, size_bytes=stored.size_bytes, supplier=None,
+                                storage_key=stored.key)
         self.ops.create_review_task(review_id=review_id, review_no=self.ops.next_display_no("rv"), doc_id=doc_id,
                                     status=status)
         if part_no is not None:
@@ -545,3 +556,145 @@ def test_check11_is_zero_without_duplicates(env: Env) -> None:
     report = env.reconcile()
     assert report.display_numbers == {"review_no": [], "doc_no": []}
     assert report.duplicate_numbers == 0 and report.problems == 0
+
+
+# ---------------------------------------------------------------------------- 원본 보관 검사 10(CR-006 H38)
+
+
+def _doc_row(env: Env, review_id: str) -> dict[str, Any]:
+    task = get_task(env, review_id)
+    doc = env.ops.get_source_doc(task["doc_id"])
+    assert doc is not None
+    return dict(doc)
+
+
+def _store(env: Env) -> LocalSourceStore:
+    assert isinstance(env.ctx.sources, LocalSourceStore)
+    return env.ctx.sources
+
+
+def test_check10_clean_store_reports_nothing(env: Env) -> None:
+    env.task("in_review")
+    report = env.reconcile(verify_sources=True)
+    assert report.sources.count == 0 and report.sources.verified and report.problems == 0
+
+
+def test_check10a_missing_file_is_not_also_10b(env: Env) -> None:
+    doc = _doc_row(env, env.task("in_review"))
+    _store(env).local_path(doc["storage_key"]).unlink()
+    report = env.reconcile(verify_sources=True)
+    assert report.sources.missing == [{"doc_id": doc["doc_id"], "doc_no": doc["doc_no"],
+                                       "storage_key": doc["storage_key"]}]
+    assert report.sources.size_mismatch == [] and report.sources.hash_mismatch == [] and report.problems == 1
+
+
+def test_check10b_size_and_10b_prime_hash(env: Env) -> None:
+    grown = _doc_row(env, env.task("in_review"))
+    _store(env).local_path(grown["storage_key"]).write_bytes(b"xy")  # 크기가 다르다(해시는 보지 않는다)
+    swapped = _doc_row(env, env.task("in_review"))
+    _store(env).local_path(swapped["storage_key"]).write_bytes(b"y")  # 크기는 같고 내용만 다르다
+    plain = env.reconcile()
+    assert [r["doc_id"] for r in plain.sources.size_mismatch] == [grown["doc_id"]]
+    assert (plain.sources.size_mismatch[0]["size_bytes"], plain.sources.size_mismatch[0]["actual"]) == (1, 2)
+    assert plain.sources.hash_mismatch == [] and not plain.sources.verified  # 기본은 stat만
+    verified = env.reconcile(verify_sources=True)
+    assert [r["doc_id"] for r in verified.sources.size_mismatch] == [grown["doc_id"]]
+    assert [r["doc_id"] for r in verified.sources.hash_mismatch] == [swapped["doc_id"]]
+    assert verified.problems == 2
+
+
+def test_check10c_orphans_and_leftover_temp_files(env: Env) -> None:
+    env.task("in_review")
+    orphan = doc_key(new_ulid(), "txt")
+    _store(env).put(orphan, b"no row")
+    temp = _store(env).root / f"{orphan}{TEMP_SUFFIX}{new_ulid()}"
+    temp.write_bytes(b"half")
+    report = env.reconcile()
+    assert report.sources.orphans == [orphan]
+    assert [row["name"] for row in report.sources.leftovers] == [temp.name]
+    assert report.sources.leftovers[0]["size_bytes"] == 4 and report.problems == 2
+    lines = cli._reconcile_lines(report, False)
+    assert any(line.startswith("- 10 보관소에만 있는 파일 1건") and "다른 운영 DB의 파일일 수 있음" in line for line in lines)
+    assert any(line.startswith("- 10 보관소에 남은 임시 파일 1건") for line in lines)
+
+
+def test_check10d_not_stored_documents_point_to_migrate(env: Env) -> None:
+    doc_id = new_ulid()
+    env.ops.add_source_doc(doc_id=doc_id, doc_no=env.ops.next_display_no("doc"), filename="old.md", path="old.md",
+                           sha256="0" * 64, size_bytes=1, supplier=None)
+    report = env.reconcile()
+    assert [row["doc_id"] for row in report.sources.not_stored] == [doc_id]
+    assert report.sources.not_stored[0]["path"] == "old.md" and report.problems == 1  # 10d도 어긋남 수에 넣는다
+    assert any(line.startswith("- 10 원본을 보관하지 않은 문서 1건") and MIGRATE_SOURCES in line
+               for line in cli._reconcile_lines(report, False))
+
+
+def test_check10e_registering_batch_and_archive_checks(env: Env) -> None:
+    batch_id, done_id = new_ulid(), new_ulid()
+    key = archive_key(batch_id)
+    stored = _store(env).put(key, b"PK\x05\x06" + b"\x00" * 18)
+    env.ops.add_upload_batch(batch_id=batch_id, kind="archive", filename="꾸러미.zip", storage_key=key,
+                             sha256=stored.sha256, size_bytes=stored.size_bytes, supplier=None)
+    env.ops.add_upload_batch(batch_id=done_id, kind="archive", filename="b.zip", storage_key=archive_key(done_id),
+                             sha256="0" * 64, size_bytes=22, supplier=None)
+    env.ops.finish_upload_batch(done_id, member_count=1, skipped=[])
+    report = env.reconcile()
+    assert [row["batch_id"] for row in report.sources.incomplete_batches] == [batch_id]
+    assert report.sources.incomplete_batches[0]["filename"] == "꾸러미.zip"
+    assert report.sources.missing == [{"batch_id": done_id, "storage_key": archive_key(done_id)}]  # 압축 원본도 10a
+    assert report.sources.orphans == [] and report.problems == 2
+    assert any(line.startswith("- 10 등록 도중 멈춘 묶음 업로드 1건") for line in cli._reconcile_lines(report, False))
+
+
+def test_check10_apply_changes_nothing(env: Env) -> None:
+    doc = _doc_row(env, env.task("in_review"))
+    path = _store(env).local_path(doc["storage_key"])
+    path.unlink()
+    orphan = doc_key(new_ulid(), "md")
+    _store(env).put(orphan, b"o")
+    before = sorted(_store(env).keys())
+    applied = env.reconcile(apply=True, verify_sources=True)
+    assert len(applied.sources.missing) == 1 and applied.sources.orphans == [orphan]
+    assert sorted(_store(env).keys()) == before and not path.exists()  # 지우지도, 다시 만들지도 않는다
+    after = env.ops.get_source_doc(doc["doc_id"])
+    assert after is not None and dict(after) == doc  # 행도 그대로
+
+
+def test_check10_requires_a_store(env: Env) -> None:
+    with pytest.raises(RuntimeError):
+        service.reconcile(env.graph, replace(env.ctx, sources=None), audit=InMemoryRegistryAudit(env.repo),
+                          proposals=proposal_deps(env.ops).store, now=NOW)
+
+
+def test_audit_sources_invalid_key_in_a_row_is_missing(env: Env) -> None:
+    doc = _doc_row(env, env.task("in_review"))
+    real_key = doc["storage_key"]
+    doc["storage_key"] = "../escape.md"
+    found = audit_sources([doc], [], _store(env), verify=True)  # type: ignore[list-item]
+    assert found.missing == [{"doc_id": doc["doc_id"], "doc_no": doc["doc_no"], "storage_key": "../escape.md"}]
+    assert found.orphans == [real_key]  # 보관소의 실제 파일은 어느 행도 가리키지 않는다
+
+
+def test_cli_reconcile_verify_sources_option_and_json(monkeypatch: pytest.MonkeyPatch, env: Env) -> None:
+    seen: dict[str, Any] = {}
+    real = service.reconcile
+
+    def fake(graph: Any, ctx: Any, **kwargs: Any) -> service.ReconcileReport:
+        seen.update(kwargs)
+        return real(graph, ctx, audit=InMemoryRegistryAudit(env.repo), proposals=kwargs["proposals"], now=NOW,
+                    verify_sources=kwargs["verify_sources"])
+
+    @contextmanager
+    def backend() -> Iterator[tuple[Any, Any]]:
+        yield env.graph, SimpleNamespace(ctx=env.ctx, audit=None, proposals=proposal_deps(env.ops))
+
+    monkeypatch.setattr(cli, "_backend", backend)
+    monkeypatch.setattr(service, "reconcile", fake)
+    env.ops.add_source_doc(doc_id=new_ulid(), doc_no=env.ops.next_display_no("doc"), filename="o.md", path="o.md",
+                           sha256="0" * 64, size_bytes=1, supplier=None)
+    result = CliRunner().invoke(cli.app, ["reconcile", "--verify-sources"])
+    assert result.exit_code == 0, result.output
+    assert seen["verify_sources"] is True and seen["apply"] is False
+    payload = json.loads(result.stdout[:result.stdout.rindex("}") + 1])
+    assert payload["sources"]["verified"] is True and len(payload["sources"]["not_stored"]) == 1
+    assert "- 10 원본을 보관하지 않은 문서 1건" in result.stdout

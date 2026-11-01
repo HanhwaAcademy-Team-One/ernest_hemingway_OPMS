@@ -8,6 +8,10 @@ EOCD 위치는 zipfile(_EndRecData)과 같은 규칙으로 찾는다: 끝 22바�
 zipfile은 EOCD의 항목 수가 아니라 cd_size 바이트만큼 돌며 항목을 만든다(while total < size_cd). 그래서 항목 수를 작게 적고 cd_size를
 크게 적으면 항목 수 검사를 우회한다. 이를 막으려고 cd_size에 바이트 상한(cd_byte_cap)을 두고, 연 뒤에도 len(infolist())를 다시 본다
 (check_member_count).
+
+zipfile의 EOCD 위치 규칙(특히 zip64)은 파이썬 패치 버전에 따라 바뀔 수 있다. 그래서 연 뒤 zipfile이 계산한 중앙 디렉터리
+시작(ZipFile.start_dir)이 선검사 값(cd_offset)과 같은지 다시 보고, 다르면 거부한다(check_start_dir, 후속 R2). 둘이 다르면 선검사가
+zipfile과 다른 레코드를 읽은 것이라 항목 수·바이트 상한을 믿을 수 없다.
 """
 
 from __future__ import annotations
@@ -141,6 +145,12 @@ def check_entries(directory: ZipDirectory, *, max_entries: int, max_name_chars: 
     cap = cd_byte_cap(max_entries, max_name_chars)
     if directory.cd_size > cap:
         raise ZipEntriesExceeded("directory_bytes", cap, directory.cd_size)
+
+
+def check_start_dir(start_dir: int, directory: ZipDirectory) -> None:
+    """ZipFile을 연 뒤 zipfile의 start_dir이 선검사의 cd_offset과 같은지. 다르면 ZipDirectoryInvalid(후속 R2)."""
+    if start_dir != directory.cd_offset:
+        raise ZipDirectoryInvalid(f"중앙 디렉터리 시작이 선검사({directory.cd_offset})와 zipfile({start_dir})에서 다르다")
 
 
 def check_member_count(count: int, max_entries: int) -> None:
