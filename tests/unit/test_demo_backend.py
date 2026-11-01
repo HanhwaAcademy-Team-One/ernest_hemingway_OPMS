@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import shutil
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -43,7 +45,8 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
     svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
                       ontology_versions=backend.ontology_versions,
-                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
+                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
+                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent))
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
@@ -219,3 +222,36 @@ def test_demo_review_queue_recheck_and_history(demo: tuple[Api, Backend]) -> Non
     assert [(e["action"], e["comment"], e["outcome"]) for e in history["entries"]] == [("approve", "신규 등록", "applied")]
     rechecked = api.client.get(f"/api/v1/reviews/{blocked['review_id']}/history").json()
     assert [(e["action"], e["reviewer"]) for e in rechecked["entries"]] == [("recheck", "lee")]
+
+
+BATCH_STEMS = ("spec_01_hexbolt_clean", "spec_04_flange_inch", "spec_06_bolt_generic")  # 협력사가 같은(SupplierA) gold 셋
+
+
+def test_archive_batch_gives_the_same_first_reviews_as_single_uploads(demo: tuple[Api, Backend],
+                                                                      tmp_path: Path) -> None:
+    """CR-006 U3: data/specs 셋을 zip으로 묶어 A-26 → 문서 셋(uploaded) → 문서마다 A-02 → 첫 검토가 단건 업로드(gold)와 같다."""
+    api, _ = demo
+    sources = {stem: load_gold(stem)["source"] for stem in BATCH_STEMS}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name in sources.values():
+            zf.writestr(f"꾸러미/{name}", (SPECS / name).read_bytes())
+        zf.writestr("__MACOSX/꾸러미/._x.md", b"apple")
+    res = api.client.post("/api/v1/upload-batches", files=[("archive", ("꾸러미.zip", buf.getvalue()))],
+                          data={"supplier": "SupplierA"})
+    assert res.status_code == 201, res.text
+    view = res.json()
+    assert [d["filename"] for d in view["documents"]] == sorted(sources.values())
+    assert [s["reason"] for s in view["skipped"]] == ["system_file"]
+    for doc in view["documents"]:
+        assert doc["status"] == "uploaded" and api.process(doc["doc_id"]).status_code == 202
+    api.run()
+    for stem, name in sources.items():
+        [doc] = [d for d in view["documents"] if d["filename"] == name]
+        expected = run_gold(stem, tmp_path / stem).payload
+        assert expected is not None
+        draft = api.draft(doc["review_id"])
+        assert {k: v for k, v in draft.items() if k not in {*DRAFT_ONLY, *IDS}} == {
+            k: v for k, v in expected.items() if k not in IDS}
+    archive = api.client.get(f"/api/v1/upload-batches/{view['batch_id']}/source")
+    assert archive.status_code == 200 and archive.content == buf.getvalue()

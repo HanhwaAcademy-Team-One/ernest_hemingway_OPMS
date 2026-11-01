@@ -34,6 +34,8 @@ class ApiServices:
     # 원본 내려받기·원문 보기(A-24·A-25·A-28)의 동시 수 게이트(CR-006 H45). 수명 주기가 settings.api.max_concurrent_downloads로 만든다.
     # 업로드 원본은 ctx.sources에 있다(upload_dir는 없앴다)
     download_gate: ConcurrencyGate
+    # 묶음 업로드(A-26)의 동시 처리 수 게이트(CR-006 H36). 수명 주기가 settings.upload.batch.max_concurrent로 만든다
+    batch_gate: ConcurrencyGate
     # 온톨로지 버전 열람 묶음(CR-007 V2). Backend.ontology_versions와 같은 것(카탈로그·비교 서비스, 캐시·세마포어를 갖는다)
     ontology_versions: OntologyVersionDeps
     proposal_prompt_version: Callable[[], str] = proposal_prompt_version

@@ -111,7 +111,8 @@ class ApiFactory:
         # 온톨로지 버전 열람은 기본으로 ONTOLOGY 한 버전(데모와 같은 조립). 여러 버전은 test_api_ontology가 넣는다
         versions = ontology_versions or memory_ontology_versions(conf, ONTOLOGY.compiled)
         svc = ApiServices(ctx=ctx, runner=runner, settings=conf, proposals=proposals, ontology_versions=versions,
-                          download_gate=ConcurrencyGate(conf.api.max_concurrent_downloads))
+                          download_gate=ConcurrencyGate(conf.api.max_concurrent_downloads),
+                          batch_gate=ConcurrencyGate(conf.upload.batch.max_concurrent))
         return Api(client=TestClient(create_app(svc)), services=svc)
 
 
