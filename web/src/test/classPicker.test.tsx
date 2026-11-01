@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import type { ApiError, ClassNode, PartPage } from '../contract.gen';
-import { QUICK_CLASS_COUNT, filterTree, findPath, topClasses } from '../components/ClassPicker';
+import { QUICK_CLASS_COUNT, filterTree, findPath, topClasses } from '../lib/classTree';
 import { ToastProvider } from '../components/ui';
 import PartsPage from '../pages/PartsPage';
 import { stubApi, type Call, type Reply } from './fetchStub';

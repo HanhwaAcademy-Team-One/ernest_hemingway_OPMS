@@ -5,7 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from
 import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
-import { QUICK_CLASS_COUNT, topClasses } from './ClassPicker';
+import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
 import { Icon, ToastProvider, usePolling } from './ui';
 
 type BadgeKey = 'processing' | 'review';
@@ -35,11 +35,6 @@ const mobileQuery = () => window.matchMedia('(max-width: 767.98px)');
 const readSaved = () => {
   try { return localStorage.getItem('kplm.sidebar') === 'collapsed'; } catch { return false; }
 };
-
-/** 트리에서 리프 클래스만 순서대로 */
-export function leafClasses(nodes: ClassNode[]): ClassNode[] {
-  return nodes.flatMap((n) => (n.leaf ? [n] : leafClasses(n.children)));
-}
 
 export default function Layout() {
   const location = useLocation();
