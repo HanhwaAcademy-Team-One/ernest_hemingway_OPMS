@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { listDocuments } from '../api/client';
 import type { DocumentView } from '../contract.gen';
 import { ErrorBanner, Icon, PageHeader, asError, btnClass, formatDate, type ShownError } from '../components/ui';
+import { ProposalBadge } from './review/ProposalPanel';
 
 export default function ReviewQueuePage() {
   const [docs, setDocs] = useState<DocumentView[] | null>(null);
@@ -41,7 +42,9 @@ export default function ReviewQueuePage() {
                     <div className="flex items-center gap-space-xs"><Icon name="assignment_turned_in" size={16} className="text-status-review" />{d.review_no}</div>
                     <span className="font-label-sm text-label-sm text-outline font-normal">{d.doc_no}</span>
                   </td>
-                  <td className="py-space-md px-space-md font-body-md-bold">{d.filename}</td>
+                  <td className="py-space-md px-space-md font-body-md-bold">
+                    <div className="flex items-center gap-space-xs flex-wrap">{d.filename}<ProposalBadge state={d.proposal_state} /></div>
+                  </td>
                   <td className="py-space-md px-space-md text-on-surface-variant">{d.supplier ?? '사내 문서'}</td>
                   <td className="py-space-md px-space-md text-center font-tabular-data">{d.review_round}</td>
                   <td className="py-space-md px-space-md font-tabular-data text-label-md text-on-surface-variant">{formatDate(d.uploaded_at)}</td>

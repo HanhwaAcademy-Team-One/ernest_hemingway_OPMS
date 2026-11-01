@@ -1,4 +1,4 @@
-// 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16)와 contract.gen.ts를 따른다.
+// 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18)와 contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
@@ -10,9 +10,11 @@ import type {
   DraftEditsIn,
   DraftView,
   ErrorBody,
+  OntologyProposalView,
   PartExport,
   PartPage,
   PartView,
+  ProposalRequestIn,
   RejectIn,
   SetClassIn,
   SupplierView
@@ -105,6 +107,25 @@ export const exportPart = (partNo: string) => request<PartExport>('GET', `/parts
 export const listSuppliers = () => request<SupplierView[]>('GET', '/suppliers');
 // A-15
 export const listClasses = () => request<ClassNode[]>('GET', '/classes');
+// A-17 온톨로지 제안 요청: 202(새 작업) 또는 200(같은 키의 기존 제안)
+export const requestProposal = (reviewId: string, body: ProposalRequestIn) =>
+  request<OntologyProposalView>('POST', `/drafts/${seg(reviewId)}/ontology-proposals`, body);
+// A-18
+export const getProposal = (proposalId: string) => request<OntologyProposalView>('GET', `/ontology-proposals/${seg(proposalId)}`);
+
+/** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다 */
+export const PROPOSAL_IN_FLIGHT: readonly OntologyProposalView['status'][] = ['queued', 'running'];
+
+/** 제안 생성(A-17이 넣은 실행기 작업)이 끝날 때까지 A-18을 기다린다. A-16(/actions)은 쓰지 않는다. */
+export async function waitForProposal(proposalId: string, intervalMs = 1000, timeoutMs = 300_000): Promise<OntologyProposalView> {
+  const started = Date.now();
+  for (;;) {
+    const view = await getProposal(proposalId);
+    if (!PROPOSAL_IN_FLIGHT.includes(view.status)) return view;
+    if (Date.now() - started > timeoutMs) throw new ApiError(408, { code: 'PROPOSAL_TIMEOUT', message: '온톨로지 제안을 기다리다 시간이 지났습니다' });
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
 
 /** 재개 작업(A-16)이 끝날 때까지 기다린다. 결과는 문서 상태가 아니라 이 값으로만 판정한다. */
 export async function waitForAction(actionId: string, intervalMs = 500, timeoutMs = 120_000): Promise<ActionView> {

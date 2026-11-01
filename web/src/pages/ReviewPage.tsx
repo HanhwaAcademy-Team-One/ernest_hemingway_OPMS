@@ -1,9 +1,12 @@
 // S-03 검토. 판단(승인 가능 여부·허용 조치·이슈 등급)은 서버 값(allowed_actions, approve_blockers, pending_edits, issues)만 본다.
 // 재개(반영·승인·반려·클래스 지정)는 202 ActionView를 받고 A-16을 기다려 결과로만 판정한다.
+// 온톨로지 제안(CR-003)은 재개가 아니다. 버튼은 서버 값 can_request_proposal일 때만 그리고, A-17 뒤 A-18로 제안이 끝나기를 기다린다.
+// 클래스 패널의 기본 선택은 서버 값 class_suggestion, '사람이 지정' 표시는 class_assignment만 본다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  applyDraft, approveDraft, getDraft, rejectDraft, saveDraftEdits, setDraftClass, waitForAction
+  PROPOSAL_IN_FLIGHT, applyDraft, approveDraft, getDraft, rejectDraft, requestProposal, saveDraftEdits, setDraftClass, waitForAction,
+  waitForProposal
 } from '../api/client';
 import type { ActionView, DraftView, IssueView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
@@ -11,6 +14,7 @@ import ClassPanel from './review/ClassPanel';
 import DuplicatePanel from './review/DuplicatePanel';
 import { ApproveModal, RejectModal } from './review/modals';
 import PropertyTable from './review/PropertyTable';
+import ProposalPanel from './review/ProposalPanel';
 import SourcePanel from './review/SourcePanel';
 import {
   REVIEWER, canEdit, defaultChoice, extracted, hasConfirmed, hasConflicts, type Choice, type FieldState, type RejectReason
@@ -35,7 +39,9 @@ export default function ReviewPage() {
   const [hover, setHover] = useState<string | null>(null);
   const [modal, setModal] = useState<null | 'approve' | 'reject'>(null);
   const [showClass, setShowClass] = useState(false);
+  const [proposing, setProposing] = useState(false);
   const inFlight = useRef(false); // 이중 클릭 방지: 상태 갱신보다 먼저 막는다
+  const waitingProposal = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -50,6 +56,18 @@ export default function ReviewPage() {
     }
   }, [reviewId]);
   useEffect(() => { void load(); }, [load]);
+
+  // 제안 생성은 실행기 작업이다. 진행 중인 제안이 있으면 A-18로 끝나기를 기다린 뒤 서버 값을 다시 읽는다(입력 중인 값은 두고 초안만 바꾼다)
+  const pendingProposal = draft?.ontology_proposal && PROPOSAL_IN_FLIGHT.includes(draft.ontology_proposal.status)
+    ? draft.ontology_proposal.proposal_id : null;
+  useEffect(() => {
+    if (!pendingProposal || waitingProposal.current === pendingProposal) return;
+    waitingProposal.current = pendingProposal;
+    waitForProposal(pendingProposal) // A-18
+      .then(() => getDraft(reviewId)) // A-04
+      .then(setDraft, (e: unknown) => setError(asError(e)))
+      .finally(() => { waitingProposal.current = null; });
+  }, [pendingProposal, reviewId]);
 
   if (error && !draft) return <div className="flex flex-col gap-space-lg"><ErrorBanner error={error} /><Link to="/review" className={btnClass()}>검토 대기 목록</Link></div>;
   if (!draft) return <p className="text-on-surface-variant">불러오는 중…</p>;
@@ -162,6 +180,23 @@ export default function ReviewPage() {
   const reject = (reason: RejectReason, comment: string) => run('reject', () => rejectDraft(reviewId, { ...round, reject_reason: reason, comment })); // A-07
   const setClass = (code: string) => run('class', () => setDraftClass(reviewId, { ...round, class_code: code })); // A-13
 
+  async function propose() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setProposing(true);
+    setError(null);
+    try {
+      await requestProposal(reviewId, round); // A-17: 202(새 작업) 또는 200(기존 제안)
+      setDraft(await getDraft(reviewId)); // 제안 카드·버튼은 서버 값으로 다시 그린다
+    } catch (e) {
+      setError(asError(e));
+      void load();
+    } finally {
+      inFlight.current = false;
+      setProposing(false);
+    }
+  }
+
   const isExtracted = extracted(d);
   const editable = canEdit(d) && !busy;
 
@@ -257,8 +292,12 @@ export default function ReviewPage() {
 
         <div className="lg:col-span-7 flex flex-col gap-space-lg min-w-0">
           {(!isExtracted || showClass) && d.allowed_actions.includes('set_class') && (
-            <ClassPanel info={d.class} prominent={!isExtracted} disabled={!!busy} onSetClass={(code) => void setClass(code)} />
+            <ClassPanel info={d.class} prominent={!isExtracted} disabled={!!busy} suggestion={d.class_suggestion}
+              assignment={d.class_assignment} onSetClass={(code) => void setClass(code)} />
           )}
+
+          <ProposalPanel proposal={d.ontology_proposal} canRequest={d.can_request_proposal} requesting={proposing || !!busy}
+            onRequest={() => void propose()} />
 
           {isExtracted && (
             <>
