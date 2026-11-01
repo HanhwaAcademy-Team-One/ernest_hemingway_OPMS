@@ -6,7 +6,9 @@ from dotenv import dotenv_values
 
 from registry.config import PROJECT_ROOT, load_settings
 from registry.context import build_backend, build_context
+from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory
 from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.registry_audit import Neo4jRegistryAudit
 from tests.conftest import TEST_ENV
@@ -40,5 +42,34 @@ def test_build_backend_pairs_reservation_audit_with_the_product_repo() -> None:
     try:
         assert isinstance(backend.ctx.products, Neo4jProductRepo) and isinstance(backend.audit, Neo4jRegistryAudit)
         assert backend.audit.client is backend.ctx.products.client is backend.ctx.neo4j
+    finally:
+        backend.close()
+
+
+def test_build_backend_pairs_proposal_deps_with_ops_db_and_driver(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """제안 묶음(CR-003)은 ctx.ops와 같은 운영 DB, ctx.neo4j와 같은 드라이버를 쓴다. 생성 함수는 아직 조립하지 않는다(E37).
+    조립만으로는 파일을 만들거나 접속하지 않는다."""
+    db = tmp_path / "nested" / "ops.sqlite"
+    backend = build_backend(load_settings(environ={**TEST_ENV, "DATABASE_URL": f"sqlite:///{db.as_posix()}"},
+                                          dotenv_path=None))
+    try:
+        deps = backend.proposals
+        assert deps.generate is None
+        assert isinstance(deps.store, SqlProposalStore) and deps.store.ops is backend.ctx.ops
+        assert isinstance(deps.history, Neo4jOntologyHistory) and deps.history.client is backend.ctx.neo4j
+        assert not db.parent.exists()
+    finally:
+        backend.close()
+
+
+def test_demo_backend_pairs_proposal_deps_with_its_ops_db_and_file_ontology() -> None:
+    """데모는 임시 운영 DB와 FileOntologySource 하나(E30): 이력은 그 버전의 코드다."""
+    backend = build_backend(load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"}, dotenv_path=None))
+    try:
+        deps = backend.proposals
+        assert deps.generate is None
+        assert isinstance(deps.store, SqlProposalStore) and deps.store.ops is backend.ctx.ops
+        assert isinstance(deps.history, FileOntologyHistory) and deps.history.source is backend.ctx.ontology
+        assert deps.store.list() == []
     finally:
         backend.close()

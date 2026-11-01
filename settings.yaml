@@ -1,4 +1,5 @@
-# 전역 임계값, 파이프라인 품질 이슈 등급, 재시도, null 표기, 업로드·호출·대기열 상한, 신규 품번 형식, reconcile 보고 기준.
+# 전역 임계값, 파이프라인 품질 이슈 등급, 재시도, null 표기, 업로드·호출·대기열 상한, 신규 품번 형식, reconcile 보고 기준,
+# 온톨로지 제안 상한.
 # 온톨로지 규칙(필수·범위·형식·가중치·허용오차, 규칙 위반 등급)은 ontology/에 둔다. 속성 이름이 들어간 설정은 두지 않는다.
 mapping:
   threshold: 0.70
@@ -78,3 +79,18 @@ part_no:               # 신규 품번 형식(CR-001). 첫 발급 뒤에는 바�
 
 reconcile:             # registry reconcile의 보고 기준(CR-001 D-i). 보고 전용이라 예약 동작에는 영향이 없다
   stale_reservation_days: 30   # 이보다 오래된 active 예약(검토 진행 중)을 보고한다. 자동 폐기하지 않는다(Q9)
+
+ontology_proposal:          # 온톨로지 제안(CR-003). 처음 정한 값이고 운영하며 조정한다
+  max_calls: 2              # 제안 1건의 LLM 호출 상한(일시 오류 재시도는 세지 않는다. CallBudget과 같은 방식)
+  max_blocks: 200           # 프롬프트에 넣는 블록 수 상한. 넘으면 앞에서부터 넣고 check 경고
+  max_chars: 20000          # 넣는 블록 텍스트 합계 상한
+  max_new_classes: 3
+  max_new_properties: 8
+  max_new_concepts: 12
+  max_terms_per_target: 5
+  max_label_length: 40      # 라벨·pref_label·표기
+  max_definition_length: 200
+  max_reason_length: 500
+  min_quote_chars: 4        # 인용 최소 길이(짧은 인용은 아무 데나 맞는다)
+  max_quote_chars: 300
+  max_llm_output_bytes: 65536  # llm_output 저장 상한. 넘으면 {"truncated": true, "bytes": n}만 저장

@@ -2,6 +2,7 @@
 
 Step 1은 id_sequence·source_doc·review_task·review_payload, Step 8은 evidence·evidence_event·review_action과 등록 기록,
 Step 10은 api_action(웹 재개 요청의 멱등 키와 진행 상태)·draft_edit(웹의 '저장')과 웹 조회다.
+CR-003은 ontology_proposal(온톨로지 제안) 행 모델을 더한다. 그 표의 읽기·쓰기는 ProposalStore(stores/proposal_store.py)가 한다.
 이력(evidence_event, review_action)은 결정적 키로 추가만 한다. 같은 키가 있으면 아무것도 하지 않는다(재실행 멱등).
 DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 프로세스 실행을 전제한다.
 """
@@ -14,7 +15,9 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict
 
-from sqlalchemy import JSON, Engine, ForeignKey, Integer, String, create_engine, delete, func, inspect, select, text
+from sqlalchemy import (
+    JSON, Engine, ForeignKey, Integer, String, UniqueConstraint, create_engine, delete, func, inspect, select, text,
+)
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -169,6 +172,10 @@ class OpsRepo(Protocol):
         """부품 상세(A-09)의 연결 문서: [{doc_id, doc_no, filename, review_id, review_no, linked_at}]. 이 운영 DB에 없는 문서는 빠진다."""
         ...
 
+    def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
+        """review_action 이력 [{action_id, review_round, reviewer, action, payload}](라운드순). CR-003 class_assignment(E33)."""
+        ...
+
     def close(self) -> None:
         """연결을 닫는다(Windows는 열린 SQLite 파일을 지우지 못한다)."""
         ...
@@ -306,6 +313,44 @@ class DraftEditRow(Base):
     value: Mapped[Any] = mapped_column(JSON, nullable=True)
     saved_by: Mapped[str]
     saved_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
+
+
+class OntologyProposalRow(Base):
+    """온톨로지 제안(CR-003 E6). 상태 값·전이는 proposals/records.py, 읽기·쓰기는 SqlProposalStore가 한다.
+    SQLite 전용 문법을 쓰지 않는다(PostgreSQL 전환 대비). 멱등 키 proposal_key는 고유 제약이다(E22)."""
+
+    __tablename__ = "ontology_proposal"
+    __table_args__ = (UniqueConstraint("proposal_key", name="uq_ontology_proposal_key"),)
+
+    proposal_id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    proposal_key: Mapped[str] = mapped_column(String(200))
+    review_id: Mapped[str] = mapped_column(String(26), ForeignKey("review_task.review_id"), index=True)
+    doc_id: Mapped[str] = mapped_column(String(26))
+    review_round: Mapped[int]
+    base_version: Mapped[str] = mapped_column(String(32))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    requested_by: Mapped[str] = mapped_column(String(200))
+    requested_at: Mapped[str] = mapped_column(default=_now)
+    request_count: Mapped[int] = mapped_column(default=1)
+    last_requested_by: Mapped[str] = mapped_column(String(200))
+    last_requested_at: Mapped[str] = mapped_column(default=_now)
+    llm_output: Mapped[Any] = mapped_column(JSON, nullable=True)
+    draft: Mapped[Any] = mapped_column(JSON, nullable=True)
+    edited: Mapped[Any] = mapped_column(JSON, nullable=True)
+    check_result: Mapped[Any] = mapped_column(JSON, nullable=True)
+    new_codes: Mapped[Any] = mapped_column(JSON, default=list)
+    target_class: Mapped[str | None] = mapped_column(String(64))
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    error: Mapped[str | None]
+    decided_by: Mapped[str | None] = mapped_column(String(200))
+    decided_at: Mapped[str | None]
+    decision_reason: Mapped[str | None]
+    target_version: Mapped[str | None] = mapped_column(String(32))
+    applied_version: Mapped[str | None] = mapped_column(String(32))
+    superseded_by: Mapped[str | None] = mapped_column(String(26))
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
 
 
 # 이미 있는 운영 DB 파일에 Step 10에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
@@ -505,6 +550,7 @@ class SqlOpsRepo:
             return [{c: getattr(r, c) for c in EVENT_FIELDS} for r in rows]
 
     def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
+        """이 메서드만 OpsRepo Protocol에도 선언돼 있다(CR-003 E33, 웹 화면의 class_assignment)."""
         with self._session() as s:
             rows = s.scalars(select(ReviewActionRow).where(ReviewActionRow.review_id == review_id)
                              .order_by(ReviewActionRow.review_round))

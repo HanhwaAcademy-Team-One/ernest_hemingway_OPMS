@@ -149,6 +149,70 @@ def test_reconcile_section_rejects_unknown_or_missing_keys(tmp_path: Path, secti
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
 
 
+# ---- ontology_proposal 절(CR-003 E11·E35)
+
+PROPOSAL_SECTION = {  # 설계서 3절 #storage의 처음 값
+    "max_calls": 2, "max_blocks": 200, "max_chars": 20000, "max_new_classes": 3, "max_new_properties": 8,
+    "max_new_concepts": 12, "max_terms_per_target": 5, "max_label_length": 40, "max_definition_length": 200,
+    "max_reason_length": 500, "min_quote_chars": 4, "max_quote_chars": 300, "max_llm_output_bytes": 65536,
+}
+
+
+def _with_proposal(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 ontology_proposal 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^ontology_proposal:.*?(?=^\S|\Z)", lambda _: section, text,
+                              flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 ontology_proposal 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def _proposal_yaml(**changes: object) -> str:
+    values = {**PROPOSAL_SECTION, **changes}
+    return "ontology_proposal:\n" + "".join(f"  {k}: {v}\n" for k, v in values.items())
+
+
+def test_ontology_proposal_section_has_design_values(settings: Settings) -> None:
+    assert settings.ontology_proposal.model_dump() == PROPOSAL_SECTION
+
+
+def test_valid_ontology_proposal_section_is_accepted(tmp_path: Path) -> None:
+    path = _with_proposal(tmp_path, _proposal_yaml(max_calls=1, min_quote_chars=300))
+    loaded = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).ontology_proposal
+    assert (loaded.max_calls, loaded.min_quote_chars) == (1, 300)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"2"', "true", "null"])
+def test_bad_ontology_proposal_limit_is_rejected(tmp_path: Path, value: str) -> None:
+    path = _with_proposal(tmp_path, _proposal_yaml(max_calls=value))
+    with pytest.raises(ValidationError, match="max_calls"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_min_quote_chars_above_max_is_rejected(tmp_path: Path) -> None:
+    path = _with_proposal(tmp_path, _proposal_yaml(min_quote_chars=301))
+    with pytest.raises(ValidationError, match="min_quote_chars"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [
+    _proposal_yaml(default_key_weight=1.0),  # 가중치 기본값은 KeyPropertySpec 한 곳(1R2)
+    "ontology_proposal:\n  max_calls: 2\n",  # 키가 빠짐
+    "",  # 절 자체가 없음
+])
+def test_ontology_proposal_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_proposal(tmp_path, section)
+    with pytest.raises(ValidationError, match="ontology_proposal"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_ontology_proposal_section_is_immutable(settings: Settings) -> None:
+    with pytest.raises(ValidationError):
+        settings.ontology_proposal.max_calls = 5  # type: ignore[misc]
+
+
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
     empty = tmp_path / "settings.yaml"
     empty.write_text("", encoding="utf-8")
