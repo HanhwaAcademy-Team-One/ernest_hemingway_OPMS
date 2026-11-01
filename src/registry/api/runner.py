@@ -16,6 +16,12 @@ multiple threads)'고 한다. 이것은 성능 안내이고 정확성 문제가 
 SqliteSaver.lock은 재진입하지 않는 잠금(threading.Lock)이고 list()는 잠금을 쥔 채 결과를 하나씩 내준다(yield). 그래서
 checkpointer.list·graph.get_state_history를 끝까지 읽지 않고 멈추는 호출(첫 개만 보기 등)은 금지다. 같은 스레드의 다음 접근과
 다른 작업 스레드가 모두 그 잠금에서 멈춘다(교착).
+PostgreSQL 운영 DB면 체크포인터는 같은 DB의 langgraph 스키마에 쓰는 PostgresSaver다(CR-009 G18·G19). 같은 판단이 선다:
+PostgresSaver도 저장기 잠금(threading.Lock, 재진입 안 함) 하나를 두고, 모든 접근(_cursor)이 그 잠금을 쥔 채 psycopg 풀에서
+연결을 빌려 자동 커밋으로 끝낸다(get_tuple·put·put_writes는 호출 하나가 잠금 안에서 끝난다). 그래서 작업 스레드가 저장기
+하나를 같이 써도 잠금으로 직렬화되고, 풀(settings.postgres.checkpointer_pool_size)은 연결을 하나씩만 쓴다(나머지는 끊긴 연결
+교체 여유). list()도 잠금을 쥔 채 yield하므로 위의 '끝까지 읽기' 규칙이 그대로다. 이 판단은
+tests/postgres/test_checkpointer_pg.py의 잠금 회귀 테스트가 langgraph-checkpoint-postgres를 올릴 때마다 확인한다.
 
 실패 기록(CR-008 P19): 작업이 예외로 끝나면 review_task를 processing일 때만 failed로 바꾼다. 다른 쪽(다른 작업·CLI)이 이미
 in_review·registered로 끝냈으면 덮지 않는다. RunAlreadyStarted(이미 시작된 thread)도 같다.

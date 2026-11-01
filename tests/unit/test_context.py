@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import ast
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from dotenv import dotenv_values
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from registry import context as context_module
 from registry.config import PROJECT_ROOT, Settings, load_settings
-from registry.context import Backend, build_backend, build_context, check_source_store_dir, open_graph_at
+from registry.context import (
+    CHECKPOINTS_PATH, Backend, PgCheckpointLocation, build_backend, build_context, check_source_store_dir,
+    checkpoint_location, close_context, open_graph, open_graph_at,
+)
 from registry.llm.gold_llm import GoldLibrary
 from registry.ontology.catalog import MemoryOntologyCatalog, Neo4jOntologyCatalog, SnapshotCache
 from registry.ontology.compare import VersionComparer
@@ -248,3 +256,155 @@ def test_demo_backend_assembles_memory_ontology_catalog() -> None:
         assert catalog.snapshot(meta) is compiled
     finally:
         backend.close()
+
+
+# ---------------------------------------------------------------- 체크포인터 위치와 여는 곳(CR-009 G18·G19, C9-U1 검토 R1)
+# 단위 테스트는 접속하지 않는다. URL의 호스트는 해석되지 않는 이름(.invalid)이라 실수로 열어도 사용자 서비스에 닿지 않는다
+
+PG_SECRET = "unit-test-secret-pw"
+PG_URL = f"postgresql+psycopg://registry:{PG_SECRET}@pg.invalid:5432/registry"
+
+
+def pg_settings_env() -> Settings:
+    return settings_with(DATABASE_URL=PG_URL)
+
+
+def test_checkpoint_location_is_the_sqlite_file_unless_the_ops_db_is_postgres(tmp_path: Path) -> None:
+    sqlite = settings_with(DATABASE_URL=f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
+    assert checkpoint_location(sqlite) == checkpoint_location(sqlite, server=True) == CHECKPOINTS_PATH
+
+
+@pytest.mark.parametrize(("server", "name"), [(False, "registry-cli"), (True, "registry-api")])
+def test_checkpoint_location_is_the_langgraph_schema_of_the_postgres_ops_db(server: bool, name: str) -> None:
+    """같은 DB(호스트·포트·DB 이름·사용자), search_path=langgraph + 운영과 같은 시한 셋(G9 ⓑ), 풀 크기·시한은 settings.postgres."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    settings = pg_settings_env()
+    location = checkpoint_location(settings, server=server)
+    assert isinstance(location, PgCheckpointLocation)
+    info = conninfo_to_dict(location.conninfo)
+    pg = settings.postgres
+    assert (info["host"], info["port"], info["dbname"], info["user"]) == ("pg.invalid", "5432", "registry", "registry")
+    assert info["application_name"] == name
+    assert info["options"] == (f"-c search_path=langgraph -c lock_timeout={pg.lock_timeout_ms} "
+                               f"-c statement_timeout={pg.statement_timeout_ms} "
+                               f"-c idle_in_transaction_session_timeout={pg.idle_in_transaction_timeout_ms}")
+    assert (location.pool_size, location.timeout_seconds) == (pg.checkpointer_pool_size, pg.pool_timeout_seconds)
+    assert PG_SECRET not in repr(location) and PG_SECRET not in location.shown  # G36
+
+
+class RecordingOpen:
+    """context.open_graph_at 대역: 받은 위치를 기록하고 그래프 대신 표지를 내준다(접속하지 않는다)."""
+
+    def __init__(self) -> None:
+        self.locations: list[Path | PgCheckpointLocation] = []
+
+    @contextmanager
+    def __call__(self, location: Path | PgCheckpointLocation) -> Iterator[Any]:
+        self.locations.append(location)
+        yield "graph"
+
+
+@pytest.fixture
+def recording_open(monkeypatch: pytest.MonkeyPatch) -> RecordingOpen:
+    recorder = RecordingOpen()
+    monkeypatch.setattr(context_module, "open_graph_at", recorder)
+    return recorder
+
+
+def app_name(location: Path | PgCheckpointLocation) -> str:
+    from psycopg.conninfo import conninfo_to_dict
+
+    assert isinstance(location, PgCheckpointLocation)
+    return str(conninfo_to_dict(location.conninfo)["application_name"])
+
+
+def test_open_graph_opens_the_checkpoint_location(recording_open: RecordingOpen, tmp_path: Path) -> None:
+    sqlite = settings_with(DATABASE_URL=f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
+    with open_graph(sqlite) as graph:
+        assert graph == "graph"
+    with open_graph(pg_settings_env(), server=True):
+        pass
+    assert recording_open.locations[0] == CHECKPOINTS_PATH and app_name(recording_open.locations[1]) == "registry-api"
+
+
+@pytest.mark.parametrize(("server", "name", "pool"), [(False, "registry-cli", "cli"), (True, "registry-api", "server")])
+def test_build_backend_pairs_the_checkpointer_and_ops_db_roles(recording_open: RecordingOpen, server: bool, name: str,
+                                                               pool: str) -> None:
+    """R1: API 수명 주기만 server=True(서버 풀·registry-api). CLI(reconcile·제안 명령)는 기본값으로 CLI 풀·registry-cli.
+    운영 DB와 체크포인터가 같은 역할 이름을 쓴다. 조립만으로는 접속하지 않는다."""
+    backend = build_backend(pg_settings_env(), server=True) if server else build_backend(pg_settings_env())
+    try:
+        ops = backend.ctx.ops
+        assert isinstance(ops, SqlOpsRepo) and (ops._application_name, ops._pool) == (name, pool)
+        with backend.open_graph():
+            pass
+        assert app_name(recording_open.locations[-1]) == name
+    finally:
+        backend.close()
+
+
+def test_api_lifespan_assembles_the_server_backend() -> None:
+    """웹 API 수명 주기는 build_backend(settings, server=True)로 조립한다(R1). CLI는 server를 넘기지 않는다."""
+    app_source = (PROJECT_ROOT / "src" / "registry" / "api" / "app.py").read_text(encoding="utf-8")
+    cli_source = (PROJECT_ROOT / "src" / "registry" / "cli.py").read_text(encoding="utf-8")
+    assert "build_backend(settings, server=True)" in app_source
+    assert "server=True" not in cli_source
+
+
+def test_cli_pipeline_opens_the_ops_db_and_checkpointer_as_cli(recording_open: RecordingOpen,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    from registry import cli
+
+    monkeypatch.setattr(cli, "get_settings", pg_settings_env)
+    with cli._pipeline() as (graph, ctx):
+        assert graph == "graph"
+        assert isinstance(ctx.ops, SqlOpsRepo) and (ctx.ops._application_name, ctx.ops._pool) == ("registry-cli", "cli")
+    assert app_name(recording_open.locations[-1]) == "registry-cli"
+    close_context(ctx)
+
+
+# 체크포인터 저장기·풀을 만드는 곳(G18): context.open_graph_at(실행), schema.py(setup 연결의 PostgresSaver만, G29),
+# checkpoint_migration.py(C9-U4 이전 도구). setup()은 schema.py만 부른다(G19: 앱 시작에서 부르지 않는다)
+SAVER_PLACES: dict[str, frozenset[str]] = {
+    "context.py": frozenset({"SqliteSaver", "PostgresSaver", "ConnectionPool"}),
+    "schema.py": frozenset({"PostgresSaver"}),
+    "checkpoint_migration.py": frozenset({"SqliteSaver", "PostgresSaver", "ConnectionPool"}),
+}
+SAVER_NAMES = frozenset({"SqliteSaver", "PostgresSaver", "ConnectionPool", "AsyncPostgresSaver", "AsyncConnectionPool"})
+
+
+def saver_constructions(source: str) -> list[tuple[str, str]]:
+    """[(이름, 형태)]: 이름(…) 호출, 이름.from_conn_string(…) 같은 클래스 메서드 호출, 인자 없는 X.setup() 호출."""
+    found: list[tuple[str, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+        if name in SAVER_NAMES:
+            found.append((name, "call"))
+        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in SAVER_NAMES:
+            found.append((func.value.id, func.attr))
+        elif name == "setup" and not node.args and not node.keywords:
+            found.append(("setup", "call"))
+    return found
+
+
+def test_checkpointers_are_created_only_at_the_assembly_points() -> None:
+    src = PROJECT_ROOT / "src" / "registry"
+    bad: list[str] = []
+    for path in sorted(src.rglob("*.py")):
+        rel = path.relative_to(src).as_posix()
+        for name, form in saver_constructions(path.read_text(encoding="utf-8")):
+            ok = rel == "schema.py" if name == "setup" else name in SAVER_PLACES.get(rel, frozenset())
+            if not ok:
+                bad.append(f"{rel}: {name}.{form}")
+    assert bad == []
+
+
+def test_saver_checker_catches_forms() -> None:
+    source = ("PostgresSaver(pool)\nSqliteSaver.from_conn_string('x')\nConnectionPool('c')\nsaver.setup()\n"
+              "other.setup(1)\n")
+    assert saver_constructions(source) == [("PostgresSaver", "call"), ("SqliteSaver", "from_conn_string"),
+                                           ("ConnectionPool", "call"), ("setup", "call")]

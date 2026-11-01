@@ -120,7 +120,7 @@ def test_health_is_guarded_in_the_real_lifespan(monkeypatch: pytest.MonkeyPatch)
     settings = load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"}, dotenv_path=None)
     backend = build_backend(settings)
     monkeypatch.setattr(app_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(app_module, "build_backend", lambda _settings: backend)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings, **_kw: backend)
     with TestClient(app_module.create_app()) as client:
         assert client.get("/api/health").status_code == 200
         res = client.get("/api/health", headers={"host": "rebind.evil.example:8000"})

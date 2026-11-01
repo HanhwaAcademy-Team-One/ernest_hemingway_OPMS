@@ -909,7 +909,7 @@ class SqlOpsRepo:
     pool은 서버 조립(pool_size + max_overflow)·CLI 조립(cli_pool_size, overflow 0)이다. SQLite면 셋을 쓰지 않는다."""
 
     def __init__(self, url: str, *, pg: PostgresSettings | None = None,
-                 application_name: dburl.ApplicationName = "registry-api", pool: PoolRole = "server") -> None:
+                 application_name: dburl.ApplicationName = dburl.API_APP, pool: PoolRole = "server") -> None:
         self.url = url
         self._pg = pg
         self._application_name: dburl.ApplicationName = application_name
