@@ -1057,6 +1057,83 @@ def migrate_sources(
     typer.echo(f"다음: `{RECONCILE}`" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
 
+@migrate_app.command("ops-db")
+def migrate_ops_db(
+    source: Annotated[str, typer.Option("--from", help="원본 SQLite 운영 DB(sqlite:///<경로> 또는 경로). 읽기만 한다")],
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """SQLite 운영 DB를 비어 있는 PostgreSQL 운영 DB(DATABASE_URL)로 한 번 옮긴다(CR-009 G30). 운영 순서와 별개인 일회성 이전이다.
+
+    대상은 `registry migrate schema --apply`를 마친(HEAD, 표지 표 registry_ops_marker) 빈 운영 DB여야 한다. 기본은 dry run(표마다 행 수,
+    진행 중인 건·고아 행·표시 번호 중복·길이 초과·NUL 같은 문제). 문제가 하나라도 있으면 --apply를 거부한다(종료 코드 1).
+    --apply는 한 트랜잭션으로 옮기고 표마다 행 수·해시를 원본과 비교한다(다르면 롤백). 다시 돌리면 '대상이 비어 있지 않음'으로 거부한다.
+    인자 오류(원본이 SQLite 파일이 아님, 대상이 PostgreSQL이 아님)는 종료 코드 2.
+    순서: registry migrate ops-db --from … --apply → registry migrate checkpoints --from … --apply → registry reconcile.
+    서버는 두 이전 명령을 마친 뒤 켠다.
+    """
+    from registry.ops_commands import MIGRATE_CHECKPOINTS, MIGRATE_FROM_SQLITE
+    from registry.stores.ops_db_migration import MIGRATE_NOTE
+    from registry.stores.ops_db_migration import migrate_ops_db as run
+
+    settings = get_settings()
+    typer.echo(MIGRATE_NOTE)
+    with _migration_errors(settings.DATABASE_URL):
+        report = run(source, settings.DATABASE_URL, settings.postgres, apply=apply)
+    typer.echo("\n".join(report.lines()))
+    if report.problems:
+        raise typer.Exit(1)
+    typer.echo(f"다음: `{MIGRATE_CHECKPOINTS}`(체크포인트)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_FROM_SQLITE}")
+
+
+@migrate_app.command("checkpoints")
+def migrate_checkpoints(
+    source: Annotated[str, typer.Option("--from", help="원본 SQLite 체크포인트 파일 경로(예: data/checkpoints.sqlite). 읽기만 한다")],
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """SQLite 체크포인트를 PostgreSQL 체크포인터(DATABASE_URL의 스키마 langgraph)로 옮긴다(CR-009 G31). 일회성 이전이다.
+
+    기본은 dry run(thread·체크포인트 수, 옮길 것·완료·부분 이전). 대상에 같은 thread가 있으면 원본과 비교해 같으면 완료, 다르면 부분 이전으로
+    보고하고 --apply를 거부한다(종료 코드 1, 관리자 SQL로 지운 뒤 다시). --apply는 옮길 thread를 옮긴 뒤 다시 비교한다.
+    인자 오류는 종료 코드 2. 순서: registry migrate ops-db → registry migrate checkpoints → registry reconcile.
+    서버는 두 이전 명령을 마친 뒤 켠다.
+    """
+    from registry.checkpoint_migration import MIGRATE_NOTE
+    from registry.checkpoint_migration import migrate_checkpoints as run
+    from registry.ops_commands import MIGRATE_FROM_SQLITE, RECONCILE_REPORT
+
+    settings = get_settings()
+    typer.echo(MIGRATE_NOTE)
+    with _migration_errors(settings.DATABASE_URL):
+        report = run(source, settings.DATABASE_URL, settings.postgres, apply=apply)
+    typer.echo("\n".join(report.lines()))
+    if report.problems:
+        raise typer.Exit(1)
+    typer.echo(f"다음: `{RECONCILE_REPORT}`, 그다음 서버를 켠다" if apply else f"쓰려면 --apply. 순서: {MIGRATE_FROM_SQLITE}")
+
+
+@contextmanager
+def _migration_errors(url: str) -> Iterator[None]:
+    """이전 명령의 오류: 인자 오류(MigrationArgError)는 종료 코드 2, DB 오류(연결 실패, 스키마 개정 불일치 등)는 비밀번호 없는 한 줄과
+    종료 코드 1(G36). 대상 트랜잭션은 이미 롤백됐다."""
+    from sqlite3 import Error as SqliteError
+
+    from psycopg import Error as PsycopgError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from registry import schema
+    from registry.stores.ops_db_migration import MigrationArgError
+    from registry.stores.ops_repo import SchemaOutdated
+
+    try:
+        yield
+    except MigrationArgError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    except (SQLAlchemyError, PsycopgError, SqliteError, SchemaOutdated, OSError) as exc:
+        typer.echo(f"이전하지 않음: {schema._safe_error(exc, url)}", err=True)
+        raise typer.Exit(1) from exc
+
+
 @seed_app.command("load")
 def seed_load(
     seed_dir: Annotated[Path, typer.Option(help="시드 디렉터리")] = PROJECT_ROOT / "data" / "seed",
