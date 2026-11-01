@@ -1,6 +1,8 @@
 """제안 검사(CR-003 check.py, E31·E35·E18): 검사 코드마다 거부 사례, 문자 범주(Cc·Cf·Zl·Zp)를 필드마다, target_not_new,
 ③ not_additive(기존 클래스 필드 변경·기존 리프 아래·blocking 변경·기존 클래스 제약), sibling_markers 변경은 허용하고 impacts,
-너트 픽스처 → draft. 원본 되살리기(source_of)는 같은 해시로 다시 컴파일된다."""
+너트 픽스처 → draft. 원본 되살리기(source_of)는 같은 해시로 다시 컴파일된다.
+U3c: URL(앞 경계 없음·스킴·마침표 대용 문자, F1), 보이지 않는 문자(R2), 표 구분자 '|'(R3), 코드 필드 형식(F2),
+compile·lint 메시지 이스케이프, 후처리 보고의 오류·경고 구분, check_result 바이트 상한(R1)."""
 
 from __future__ import annotations
 
@@ -14,8 +16,10 @@ from registry.ontology.compile import compile_ontology, compile_source
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of
 from registry.parsing.base import build_parsers
-from registry.proposals.check import ProposalCheck, apply_draft, check_proposal, source_of
-from registry.proposals.draft import DroppedItem, ProposalDraft
+from registry.proposals.check import (
+    ProposalCheck, ProposalCheckItem, apply_draft, cap_check, check_proposal, rejected_char, source_of,
+)
+from registry.proposals.draft import HIDDEN_CHARS, DroppedItem, ProposalDraft, json_bytes
 from tests.ontology_util import BASE
 
 FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "proposals"
@@ -182,6 +186,129 @@ def test_empty_label_is_rejected(settings: Settings) -> None:
     raw = nut_draft()
     raw["classes"][1]["label_ko"] = ""
     assert targets(run(raw, settings), "text_rejected") == {"Class:HexNut"}
+
+
+URL_CASES = [  # 앞 경계(\b) 없이, 스킴을 넓혀, 마침표 대용 문자까지(U3c F1)
+    "설명https://evil.example", "1https://evil.example", "가javascript:alert(1)", "_www.evil.example",
+    "data:text/html,x", "www。evil.example", "www｡evil.example", "www．evil.example",
+    "ｗｗｗ.evil.example", "VBScript:msgbox", "file:///etc/passwd", "hｔtps：//evil.example",
+]
+
+
+@pytest.mark.parametrize("bad", URL_CASES)
+def test_urls_without_a_word_boundary_are_rejected(bad: str, settings: Settings) -> None:
+    raw = nut_draft()
+    raw["classes"][1]["definition"] = bad
+    raw["reason"] = bad
+    result = run(raw, settings)
+    assert {(i.target, i.message) for i in result.errors if i.code == "text_rejected"} == {
+        (None, "reason: URL이 있다"), ("Class:HexNut", "definition: URL이 있다")}
+
+
+HIDDEN_SAMPLES = ["ㅤ", "ᅟ", "ᅠ", "ﾠ", "⠀", "͏", "︀", "️", "᠋", "᠏",
+                  "\U000e0000", "\U000e0041", "\U000e007f"]
+
+
+def test_hidden_samples_are_in_the_single_list() -> None:
+    assert all(any(lo <= ord(ch) <= hi for lo, hi in HIDDEN_CHARS) and rejected_char(ch) for ch in HIDDEN_SAMPLES)
+
+
+@pytest.mark.parametrize("hidden", HIDDEN_SAMPLES, ids=[f"U+{ord(c):04X}" for c in HIDDEN_SAMPLES])
+@pytest.mark.parametrize(("path", "target"), [FIELDS[1], FIELDS[4], FIELDS[5], FIELDS[8]],
+                         ids=["label_ko", "terms", "quote", "pref_label"])
+def test_hidden_characters_are_rejected(hidden: str, path: tuple[Any, ...], target: str | None,
+                                        settings: Settings) -> None:
+    raw = with_concept(nut_draft())
+    set_path(raw, path, lambda v: f"{v[:1]}{hidden}{v[1:]}")
+    result = run(raw, settings)
+    assert target in targets(result, "text_rejected")
+    assert any(f"U+{ord(hidden):04X}" in i.message for i in result.errors if i.code == "text_rejected")
+
+
+CELL_FIELDS = [FIELDS[0], FIELDS[1], FIELDS[2], FIELDS[3], FIELDS[4], FIELDS[6], FIELDS[8]]
+
+
+@pytest.mark.parametrize("bar", ["|", "｜"], ids=["ascii", "fullwidth"])
+@pytest.mark.parametrize(("path", "target"), CELL_FIELDS, ids=[".".join(map(str, p)) for p, _ in CELL_FIELDS])
+def test_table_separator_is_rejected_in_proposal_sentences(bar: str, path: tuple[Any, ...], target: str | None,
+                                                           settings: Settings) -> None:
+    raw = with_concept(nut_draft())
+    set_path(raw, path, lambda v: f"{v[:1]} {bar} {v[1:]}")
+    result = run(raw, settings)
+    assert target in targets(result, "text_rejected")
+    assert any(i.message.endswith("표 구분 문자(|)가 있다") for i in result.errors)
+
+
+def test_table_separator_in_a_quote_is_allowed(settings: Settings) -> None:
+    """인용은 문서 원문이라 표 블록의 '|'가 있다(프롬프트 표 칸에 들어가지 않는다)."""
+    raw = nut_draft()
+    raw["classes"][1]["quote"]["quote"] = "품명=육각너트 | 나사 규격=M10"
+    assert run(raw, settings).status == "draft"
+
+
+@pytest.mark.parametrize(("path", "value", "target"), [
+    (("target_class",), "Hex‮Nut", None),
+    (("classes", 1, "code"), "Hex‮Nut", "Class:Hex\\u202eNut"),
+    (("classes", 0, "key_properties", 1, "prop"), "nut​Height", "Class:Nut"),
+    (("properties", 0, "scheme"), "s" * 65, "Property:nutHeight"),
+    (("constraints", 0, "prop"), "Вolt", "Constraint:Nut.\\u0412olt"),
+], ids=["target_class", "class.code", "key_properties.prop", "property.scheme", "constraint.prop"])
+def test_code_fields_of_an_edited_draft_are_checked(path: tuple[Any, ...], value: str, target: str | None,
+                                                    settings: Settings) -> None:
+    """후처리를 거치지 않은 정규형(관리자 --edited)에도 코드 필드 형식을 적용한다. target·메시지는 이스케이프한다."""
+    raw = nut_draft()
+    set_path(raw, path, lambda _v: value)
+    result = run(raw, settings)
+    assert target in targets(result, "text_rejected")
+    assert_safe(result)
+
+
+def assert_safe(result: ProposalCheck) -> None:
+    """check_result의 어떤 문자열에도 제어·서식·구분·보이지 않는 문자가 없다."""
+    texts = [*(t for i in [*result.errors, *result.warnings] for t in (i.code, i.target or "", i.message)),
+             *result.impacts]
+    assert not [t for t in texts if any(rejected_char(ch) for ch in t)]
+
+
+def test_compile_and_lint_messages_are_escaped(settings: Settings) -> None:
+    raw = nut_draft()
+    raw["properties"][0]["canonical_unit"] = "furlong‮"
+    raw["classes"][1]["terms"].append("육각 볼트")
+    result = run(raw, settings)
+    assert any(i.code == "compile" and "furlong\\u202e" in i.message for i in result.errors)
+    assert_safe(result)
+
+
+def test_dropped_items_are_errors_or_warnings_by_code(settings: Settings) -> None:
+    dropped = [DroppedItem("Concept:Brass", "인용이 원문 블록에 없다"),
+               DroppedItem(None, "reason: 길이가 상한을 넘어 잘랐다", "text_rejected"),
+               DroppedItem(None, "제안한 클래스이(가) 5개라 상한을 넘었다", "limit")]
+    result = run(nut_draft(), settings, dropped=dropped)
+    assert result.status == "invalid"
+    assert {(i.code, i.target) for i in result.errors} == {("text_rejected", None), ("limit", None)}
+    assert targets(result, "no_evidence", "warnings") == {"Concept:Brass"}
+
+
+def test_check_result_over_the_byte_limit_is_cut(settings: Settings) -> None:
+    raw = nut_draft()
+    raw["reason"] = "가" * 1000  # 길이 오류
+    proposal = settings.ontology_proposal.model_copy(update={"max_llm_output_bytes": 300})
+    full = run(raw, settings)
+    result = run(raw, settings.model_copy(update={"ontology_proposal": proposal}))
+    assert result.status == "invalid" and result.errors[0].code == "limit"
+    assert json_bytes(result.model_dump(mode="json")) <= 300
+    omitted = len(full.errors) + len(full.warnings) + len(full.impacts) - (
+        len(result.errors) - 1 + len(result.warnings) + len(result.impacts))
+    assert result.errors[0].message == f"검사 결과가 상한 300바이트를 넘어 항목 {omitted}개를 뺐다"
+
+
+def test_cap_check_keeps_errors_first_and_leaves_small_results_alone() -> None:
+    item = ProposalCheckItem(code="text_rejected", target=None, message="가" * 50)
+    check = ProposalCheck(errors=[item] * 3, warnings=[item] * 3, impacts=["나" * 50] * 3)
+    assert cap_check(check, json_bytes(check.model_dump(mode="json"))) == check
+    capped = cap_check(check, 700)
+    assert capped.impacts == [] and capped.warnings == [] and len(capped.errors) >= 2
+    assert json_bytes(capped.model_dump(mode="json")) <= 700
 
 
 def test_dropped_elements_are_no_evidence_warnings(settings: Settings) -> None:
