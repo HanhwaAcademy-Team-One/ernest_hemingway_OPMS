@@ -97,6 +97,19 @@ def decision_target(decision: ProposalDecision) -> ProposalStatus:
     return WEB_DECISIONS[decision][1]
 
 
+def target_of(proposal: ProposalRecord) -> str | None:
+    """제안의 목표 클래스. 관리자 수정본에 목표 클래스가 있으면 그것을 쓴다. 내용 지문(digest.py)의 입력이라 이 파일에 둔다
+    (stores의 import 사슬을 짧게, C10-0 db 검토 R2). followup은 이 함수를 그대로 쓴다."""
+    return target_from(proposal.edited, proposal.target_class)
+
+
+def target_from(edited: Mapping[str, Any] | None, target_class: str | None) -> str | None:
+    """target_of의 열 값 형태(행 전체를 읽지 않는 목록이 쓴다)."""
+    if edited and edited.get("target_class"):
+        return str(edited["target_class"])
+    return target_class
+
+
 def proposal_key(review_id: str, review_round: int, base_version: str, prompt_version: str) -> str:
     """멱등 키(E22). base_version은 요청 시점의 OntologySource.current_version()이다."""
     return f"{review_id}|r{review_round}|{base_version}|{prompt_version}"
@@ -158,7 +171,9 @@ class DecisionRecord:
 @dataclass(frozen=True)
 class ProposalSummaryRecord:
     """목록(A-33) 한 줄. llm_output을 읽지 않는다(load_only, db R2). body는 수정본이 있으면 수정본, 없으면 정규형 제안이다.
-    target_class는 행의 값 그대로다(수정본의 target_class는 body에 있다. 목표 클래스 판정은 followup.target_of와 같은 규칙)."""
+    target_class는 target_of와 같은 규칙의 목표 클래스다(수정본의 target_class 먼저, 없으면 행의 값. C10-2가 바꿨다:
+    body만으로는 그것이 수정본인지 알 수 없다).
+    content_digest는 저장소가 행에서 계산한 내용 지문이다(목록의 마지막 판단이 지금 유효한지(J15) 보려고, C10-2)."""
 
     proposal_id: str
     review_id: str
@@ -171,6 +186,7 @@ class ProposalSummaryRecord:
     updated_at: str
     body: dict[str, Any] | None
     check_result: dict[str, Any] | None
+    content_digest: str
 
 
 DecisionProblemKind = Literal[
@@ -178,6 +194,7 @@ DecisionProblemKind = Literal[
     "status_mismatch",   # ① 마지막 판단의 to_status가 지금 상태와 다르다
     "bad_value",         # ② 판단 행의 decision·channel·from_status·to_status가 닫힌 값 밖이거나 짝이 틀렸다
     "digest_changed",    # ③ 판단 뒤 본문이 바뀐 accepted(마지막 판단 지문 ≠ 지금 지문)
+    "orphan",            # ② 부모 제안 행이 없는 판단 행(SQLite는 외래 키를 강제하지 않는다, C10-0 db 검토 R1)
 ]
 
 
@@ -187,7 +204,7 @@ class DecisionProblem:
 
     kind: DecisionProblemKind
     proposal_id: str
-    status: str                      # 제안의 지금 상태
+    status: str | None               # 제안의 지금 상태(orphan이면 None)
     decision_id: str | None          # 관련 판단 행(no_decision이면 None)
     detail: str
 

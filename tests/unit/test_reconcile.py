@@ -25,7 +25,8 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
-from registry.ops_commands import MIGRATE_PARTS, MIGRATE_SOURCES
+from registry.ops_commands import MIGRATE_PARTS, MIGRATE_SOURCES, PROPOSAL_ACCEPTED_QUEUE
+from registry.proposals.digest import content_digest
 from registry.origin import ORIGIN_IMPORT, ORIGIN_REVIEW, ORIGIN_SEED
 from registry.part_no import VOID_REASONS, VOID_REJECTED
 from registry.sources.audit import audit_sources
@@ -734,3 +735,71 @@ def test_check12_is_zero_without_processing(env: Env) -> None:
     env.task("in_review")
     report = env.reconcile()
     assert report.idle_processing == [] and report.problems == 0
+
+
+# ---------------------------------------------------------------------------- 검사 14: 웹 판단 기록(CR-010 X9)
+
+
+def judged(env: Env, decision: str = "accept") -> str:
+    """draft 제안 하나를 웹 판단으로 accepted·declined까지."""
+    store = proposal_deps(env.ops).store
+    review_id = env.task("in_review")
+    task = get_task(env, review_id)
+    record, _ = store.request(proposal_id=new_ulid(), proposal_key=f"{review_id}|r1|0.3.0|1", review_id=review_id,
+                              doc_id=task["doc_id"], review_round=1, base_version="0.3.0", prompt_version="1",
+                              requested_by="kim")
+    pid = record.proposal_id
+    assert store.transition(pid, from_={"queued"}, to="running")
+    assert store.transition(pid, from_={"running"}, to="draft", draft={"classes": []},
+                            check_result={"errors": [], "warnings": [], "impacts": []}, new_codes=["Class:Zed"])
+    drafted = store.get(pid)
+    assert drafted is not None
+    assert store.decide(pid, decision=decision, expected="draft", reviewer="웹검토",  # type: ignore[arg-type]
+                        comment="x", expected_digest=content_digest(drafted), basis_version="0.3.0") is not None
+    return pid
+
+
+def _force(env: Env, sql: str, **params: Any) -> None:
+    assert isinstance(env.ops, SqlOpsRepo)
+    with env.ops.write_session() as s:
+        s.execute(text(sql), params)
+
+
+def test_check14_reports_decision_problems_and_counts_only_them(env: Env) -> None:
+    clean, waiting = judged(env), judged(env)
+    declined = judged(env, "decline")
+    changed = judged(env)
+    _force(env, "UPDATE ontology_proposal SET check_result = :c WHERE proposal_id = :p",
+           c=json.dumps({"errors": [], "warnings": [], "impacts": ["바뀜"]}), p=changed)  # ③
+    mismatch = judged(env, "decline")
+    _force(env, "UPDATE ontology_proposal SET status = 'accepted' WHERE proposal_id = :p", p=mismatch)  # ①
+    bad = judged(env)
+    _force(env, "UPDATE ontology_proposal_decision SET channel = 'mail' WHERE proposal_id = :p", p=bad)  # ②
+    _force(env, "INSERT INTO ontology_proposal_decision (decision_id, proposal_id, seq, decision, from_status, "
+                "to_status, reviewer, comment, channel, content_digest, basis_version, decided_at) VALUES "
+                "('ORPHAN', 'GONE', 1, 'accept', 'draft', 'accepted', 'x', '', 'web', 'v1:0', NULL, '2026')")  # ② 고아
+    report = env.reconcile()
+    audit = report.proposal_decisions
+    assert sorted((p.kind, p.proposal_id) for p in audit.problems) == sorted([
+        ("digest_changed", changed), ("status_mismatch", mismatch), ("bad_value", bad), ("orphan", "GONE")])
+    assert audit.waiting_total == 5 and set(audit.waiting) == {clean, waiting, changed, mismatch, bad}
+    assert declined not in {p.proposal_id for p in audit.problems}
+    assert report.problems == 4  # ④ 대기는 어긋남이 아니다
+    lines = cli._reconcile_lines(report, apply=False)
+    assert any(line.startswith("- 14 ③ 웹 등록 승인 뒤 내용이 바뀐 accepted 제안 1건") for line in lines)
+    assert any(line.startswith("- 14 ② 제안 행이 없는 판단 기록 1건") and "GONE" in line for line in lines)
+    assert any(line.startswith("정보: 웹 등록 승인 반영 대기 5건") and PROPOSAL_ACCEPTED_QUEUE in line for line in lines)
+
+
+def test_check14_waiting_list_is_capped_by_settings_and_is_info_only(env: Env) -> None:
+    pids = [judged(env) for _ in range(3)]
+    settings = env.ctx.settings
+    assert settings is not None
+    capped = replace(env, ctx=replace(env.ctx, settings=settings.model_copy(update={
+        "proposal_review": settings.proposal_review.model_copy(update={"max_waiting_reported": 2})})))
+    report = capped.reconcile()
+    audit = report.proposal_decisions
+    assert (audit.waiting_total, audit.waiting, audit.problems) == (3, tuple(pids[:2]), ())
+    assert report.problems == 0
+    lines = cli._reconcile_lines(report, apply=False)
+    assert lines[0] == "어긋난 건 없음" and "외 1건" in lines[1] and lines[1].startswith("정보: 웹 등록 승인 반영 대기 3건")

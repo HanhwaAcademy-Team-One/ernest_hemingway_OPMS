@@ -71,7 +71,8 @@ def serving(backend: Backend, settings: Settings, *, max_queue: int, sync: bool)
                       ontology_versions=backend.ontology_versions,
                       download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
                       batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
-                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent))
+                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent),
+                      proposal_graphs=backend.proposal_graphs)
     try:
         yield Api(client=TestClient(create_app(svc)), services=svc)
     finally:

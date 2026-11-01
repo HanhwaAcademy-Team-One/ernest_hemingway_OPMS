@@ -22,12 +22,13 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import Diff
 from registry.proposals import followup, synced
 from registry.proposals.check import apply_draft, source_of
+from registry.proposals.digest import content_digest
 from registry.proposals.draft import ProposalDraft
 from registry.proposals.records import ProposalRecord, ProposalStatus
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
-from tests.fakes import proposal_deps
+from tests.fakes import FakeGraphBuilder, proposal_deps
 from tests.ontology_util import FIXTURE_DIR, FakeOntologySource
 from tests.proposal_util import compiled, nut_draft, stage_proposal, stage_review
 
@@ -211,7 +212,8 @@ def sync_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: Settings
     def backend(_settings: Settings) -> Backend:
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(None),  # type: ignore[arg-type]
                        open_graph=lambda: nullcontext(None), close=lambda: None,  # type: ignore[arg-type, return-value]
-                       proposals=proposal_deps(ops), ontology_versions=memory_ontology_versions(settings, synced_v4))
+                       proposals=proposal_deps(ops), ontology_versions=memory_ontology_versions(settings, synced_v4),
+                       proposal_graphs=FakeGraphBuilder())
 
     def mark(store: Any, current: CompiledOntology) -> synced.SyncedReport:
         calls.marked.append(current.version)
@@ -250,3 +252,61 @@ def test_eval_prepare_does_not_mark(sync_cli: Calls) -> None:
     res = CliRunner().invoke(cli.app, ["eval", "prepare", "--src", str(FIXTURE_DIR)])
     assert res.exit_code == 0, res.output
     assert sync_cli.marked == []
+
+
+# ---------------------------------------------------------------- 웹 판단 상태(CR-010 J2·J11·J13)
+
+
+def judged(store: SqlProposalStore, ops: SqlOpsRepo, draft: ProposalDraft, base: CompiledOntology, pid: str,
+           decision: str) -> ProposalRecord:
+    record = row(store, ops, draft, base, pid, "draft")
+    assert store.decide(pid, decision=decision, expected="draft", reviewer="웹검토",  # type: ignore[arg-type]
+                        comment="x", expected_digest=content_digest(record), basis_version="0.3.0") is not None
+    found = store.get(pid)
+    assert found is not None
+    return found
+
+
+def test_accepted_and_declined_are_superseded_and_not_human_approved(store: SqlProposalStore, ops: SqlOpsRepo,
+                                                                    draft: ProposalDraft, base: CompiledOntology,
+                                                                    synced_v4: CompiledOntology) -> None:
+    approved = row(store, ops, draft, base, "01A", "approved")
+    accepted = judged(store, ops, draft, base, "01B", "accept")
+    declined = judged(store, ops, draft, base, "01C", "decline")
+    report = synced.mark_synced(store, synced_v4)
+    assert report.superseded == [(accepted.proposal_id, approved.proposal_id),
+                                 (declined.proposal_id, approved.proposal_id)] and report.skipped == []
+    after = store.get(accepted.proposal_id)
+    assert after is not None and after.status == "superseded" and not followup.human_approved(after)  # J13
+    assert followup.class_suggestion(IN_REVIEW, LOW, [after], synced_v4) is None
+    assert [d.to_status for d in store.decisions(accepted.proposal_id, 5)] == ["accepted"]  # 판단 기록은 남는다
+
+
+def test_rows_changed_by_a_web_decision_meanwhile_are_reported_as_skipped(store: SqlProposalStore, ops: SqlOpsRepo,
+                                                                          draft: ProposalDraft,
+                                                                          base: CompiledOntology,
+                                                                          synced_v4: CompiledOntology) -> None:
+    """표시하는 사이 웹 판단이 상태를 바꾸면 조건부 전이에 지고 '건너뜀'으로 남는다. 다시 돌리면 처리한다(J11)."""
+    accepted = judged(store, ops, draft, base, "01B", "accept")
+
+    class WebMeanwhile:
+        def __init__(self) -> None:
+            self.done = False
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(store, name)
+
+        def transition(self, proposal_id: str, **kwargs: Any) -> bool:
+            if not self.done and kwargs.get("to") == "superseded":
+                self.done = True
+                record = store.get(proposal_id)
+                assert record is not None and store.decide(
+                    proposal_id, decision="decline", expected="accepted", reviewer="이검토", comment="잠깐",
+                    expected_digest=content_digest(record), basis_version=None) is not None
+            return store.transition(proposal_id, **kwargs)
+
+    report = synced.mark_synced(WebMeanwhile(), synced_v4)  # type: ignore[arg-type]
+    assert report.superseded == [] and report.skipped == [accepted.proposal_id]
+    assert any("건너뜀 1건" in line for line in report.lines())
+    again = synced.mark_synced(store, synced_v4)
+    assert again.superseded == [(accepted.proposal_id, None)] and again.skipped == []

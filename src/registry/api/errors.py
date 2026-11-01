@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse
 from registry.contracts import ApiError, ErrorBody
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {  # 501(미구현)은 돌려주는 경로가 없어 뺐다(CR-003 U7)
-    status: {"model": ApiError} for status in (400, 404, 409, 413, 415, 422, 429, 503)  # 503 ONTOLOGY_BUSY(CR-007)
+    # 403 WEB_DECISION_DISABLED(CR-010 A-35), 503 ONTOLOGY_BUSY(CR-007)
+    status: {"model": ApiError} for status in (400, 403, 404, 409, 413, 415, 422, 429, 503)
 }
 
 

@@ -41,6 +41,7 @@ from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import Api
 from tests.conftest import part_no_format
+from tests.fakes import FakeGraphBuilder
 from tests.proposal_util import NUT_GOLD, NUT_SPEC, copy_source
 
 pytestmark = pytest.mark.neo4j
@@ -93,7 +94,8 @@ def web(client: Neo4jClient, tmp_path: Path, settings: Settings, llm: GoldLLM) -
                       ontology_versions=neo4j_ontology_versions(settings, client),
                       download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
                       batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
-                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent))
+                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent),
+                      proposal_graphs=FakeGraphBuilder())
     return Api(client=TestClient(create_app(svc)), services=svc)
 
 

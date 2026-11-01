@@ -8,9 +8,10 @@ reconcile 검사 9(service.reconcile)는 approved → applied 판정(applied_can
    어느 것이 반영됐는지 사람이 git 기록으로 판단하고, reconcile 검사 9가 '충돌'로 보고한다(U7 R2a)
 1. 현재 스냅샷의 코드 집합 C와 버전 V
 2. 충돌이 아닌 approved이고 new_codes ⊆ C → applied(applied_version=V)
-3. 상태가 draft·invalid·approved(충돌 제외)이고 new_codes ∩ C ≠ ∅인 나머지 → superseded. superseded_by는 같은 코드를 V로
+3. 상태가 draft·invalid·accepted·declined·approved(충돌 제외)이고 new_codes ∩ C ≠ ∅인 나머지 → superseded. superseded_by는 같은 코드를 V로
    반영한 제안(applied, applied_version == V) 중 proposal_id가 가장 작은 것이고, 없으면 null
-4. 조건부 전이라 다시 돌려도 결과가 같다. decided_by는 쓰지 않는다(처리한 사람은 approve·reject만 남긴다)
+4. 조건부 전이라 다시 돌려도 결과가 같다. decided_by는 쓰지 않는다(처리한 사람은 approve·reject만 남긴다).
+   읽은 뒤 상태가 바뀌어 전이에 진 행(웹 판단과 겹침)은 '건너뜀'으로 보고하고 다음 실행에서 처리한다(CR-010 J11)
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ from registry.proposals.records import ProposalRecord, ProposalStatus, ProposalS
 APPROVED: ProposalStatus = "approved"
 APPLIED: ProposalStatus = "applied"
 SUPERSEDED: ProposalStatus = "superseded"
-SUPERSEDABLE: frozenset[ProposalStatus] = frozenset({"draft", "invalid", "approved"})  # 전이 표의 → superseded
+# 전이 표의 → superseded. accepted·declined(웹 판단, CR-010 J2)도 같은 코드가 반영되면 superseded다
+SUPERSEDABLE: frozenset[ProposalStatus] = frozenset({"draft", "invalid", "accepted", "declined", "approved"})
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,8 @@ class SyncedReport:
     applied: list[str] = field(default_factory=list)  # 이번에 applied로 바꾼 proposal_id
     superseded: list[tuple[str, str | None]] = field(default_factory=list)  # (proposal_id, superseded_by)
     conflicts: list[str] = field(default_factory=list)  # 코드가 겹치는 approved라 표시하지 않은 proposal_id(U7 R2a)
+    # 읽은 뒤 상태가 바뀌어(웹 판단 등) 조건부 전이에 진 proposal_id. 다음 실행에서 처리한다(CR-010 J11, db 사소 4)
+    skipped: list[str] = field(default_factory=list)
 
     def lines(self) -> list[str]:
         out = [f"제안 표시(온톨로지 {self.version}): applied {len(self.applied)}건, superseded {len(self.superseded)}건"]
@@ -43,6 +47,9 @@ class SyncedReport:
         if self.conflicts:
             out.append(f"  코드가 겹치는 approved {len(self.conflicts)}건은 표시하지 않았다({', '.join(self.conflicts)}). "
                        f"`{RECONCILE}`의 검사 9가 충돌로 보고한다. 어느 제안이 반영됐는지 git 기록으로 확인한다")
+        if self.skipped:
+            out.append(f"  건너뜀 {len(self.skipped)}건(표시하는 사이 상태가 바뀌었다. 다시 실행하면 처리한다): "
+                       f"{', '.join(self.skipped)}")
         return out
 
 
@@ -89,4 +96,6 @@ def mark_synced(store: ProposalStore, current: CompiledOntology) -> SyncedReport
         by = _superseded_by(record, applied_here)
         if store.transition(record.proposal_id, from_={record.status}, to=SUPERSEDED, superseded_by=by):
             report.superseded.append((record.proposal_id, by))
+        else:
+            report.skipped.append(record.proposal_id)
     return report

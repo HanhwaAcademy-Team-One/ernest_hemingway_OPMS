@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import sys
@@ -27,9 +28,10 @@ from registry.ops_commands import (
     PROPOSAL_REGRESSION, PROPOSAL_RESET, PROPOSAL_REVERT, RECONCILE,
 )
 from registry.ops_commands import MIGRATE_SOURCES, RECONCILE_VERIFY_SOURCES  # CR-006
+from registry.ops_commands import PROPOSAL_ACCEPTED_QUEUE  # CR-010
 from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
-from registry.proposals.records import ProposalRecord
+from registry.proposals.records import DecisionAudit, DecisionRecord, ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import TaskStatus
 from registry.sources.audit import SourceFindings
@@ -287,7 +289,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
                          "stale_approved": report.proposals.stale_approved,
                          "conflicts": report.proposals.conflicts},
            "sources": _sources_json(report.sources),
-           "display_numbers": report.display_numbers, "idle_processing": report.idle_processing})
+           "display_numbers": report.display_numbers, "idle_processing": report.idle_processing,
+           "proposal_decisions": _decisions_json(report.proposal_decisions)})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -295,7 +298,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
 def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
     found = report.reservations
     if not report.problems:
-        return ["어긋난 건 없음"]
+        return ["어긋난 건 없음", *_waiting_lines(report.proposal_decisions)]
     lines = [f"어긋난 건 {report.problems}건"]
     if report.mismatched:
         lines.append(f"- 등록 기록 누락 {len(report.mismatched)}건" + (f", 다시 기록 {len(report.applied)}건" if apply else
@@ -315,7 +318,43 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         lines.append(f"- 5 반려 폐기 뒤 운영 DB 기록이 빠진 검토 건 {len(found.rejected_not_recorded)}건({nos}). "
                      "`registry retry <review_no>`로 이어 간다")
     return (lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
-            + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report))
+            + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report)
+            + _decision_lines(report.proposal_decisions) + _waiting_lines(report.proposal_decisions))
+
+
+def _decisions_json(audit: DecisionAudit) -> dict[str, Any]:
+    return {"problems": [dataclasses.asdict(p) for p in audit.problems], "accepted_waiting_total": audit.waiting_total,
+            "accepted_waiting": list(audit.waiting), "other_digest_version": audit.other_digest_version}
+
+
+DECISION_PROBLEM_LABELS: dict[str, str] = {  # 검사 14의 어긋남 종류(records.DecisionProblemKind) → 보고 문장
+    "no_decision": "① 웹 판단 상태(accepted·declined)인데 판단 기록이 없는 제안",
+    "status_mismatch": "① 마지막 판단의 도착 상태가 지금 상태와 다른 제안",
+    "bad_value": "② 판단 기록의 값(decision·channel·상태)이나 짝이 틀린 판단",
+    "orphan": "② 제안 행이 없는 판단 기록",
+    "digest_changed": "③ 웹 등록 승인 뒤 내용이 바뀐 accepted 제안",
+}
+
+
+def _decision_lines(audit: DecisionAudit) -> list[str]:
+    """웹 판단 기록 검사 14(CR-010 X9). 모두 보고만 한다(--apply도 고치지 않는다)."""
+    lines = []
+    for kind, label in DECISION_PROBLEM_LABELS.items():
+        ids = [p.proposal_id for p in audit.problems if p.kind == kind]
+        if ids:
+            lines.append(f"- 14 {label} {len(ids)}건(보고만): {', '.join(_esc(i) for i in ids)}")
+    if audit.other_digest_version:
+        lines.append(f"- 14 지문 판이 달라 비교하지 않은 accepted {audit.other_digest_version}건(정보)")
+    return lines
+
+
+def _waiting_lines(audit: DecisionAudit) -> list[str]:
+    """검사 14 ④: 웹 등록 승인(accepted) 반영 대기(정보. 어긋남 수에 넣지 않는다)."""
+    if not audit.waiting_total:
+        return []
+    more = f" 외 {audit.waiting_total - len(audit.waiting)}건" if audit.waiting_total > len(audit.waiting) else ""
+    return [f"정보: 웹 등록 승인 반영 대기 {audit.waiting_total}건({', '.join(_esc(i) for i in audit.waiting)}{more}). "
+            f"`{PROPOSAL_ACCEPTED_QUEUE}`"]
 
 
 def _sources_json(found: SourceFindings) -> dict[str, Any]:
@@ -626,13 +665,25 @@ def _proposal_record(backend: Backend, settings: Settings, proposal_id: str) -> 
     return record
 
 
+# CLI reject의 출발 상태(CR-010 4.5절). 웹 판단(accepted·declined)도 관리자가 반려로 닫는다
+REJECTABLE: frozenset[str] = frozenset({"draft", "invalid", "accepted", "declined"})
+UNVERIFIED = "(본인 확인 안 됨)"  # 웹 판단 이름 표기(J9). 로그인이 없어 화면에 입력한 이름 그대로다
+
+
+def _web_decision_text(decided: DecisionRecord) -> str:
+    """마지막 웹 판단 한 줄: 판단 · 이름(본인 확인 안 됨) · 시각 · 메모. 이름은 escape_text, 메모는 json.dumps(E42)."""
+    text = f"판단 {decided.decision} · {_esc(decided.reviewer)}{UNVERIFIED} · {_esc(decided.decided_at)}"
+    return text + (f" · 메모 {json.dumps(decided.comment, ensure_ascii=True)}" if decided.comment else "")
+
+
 @proposal_app.command("list")
 def proposal_list(
     status: Annotated[list[str] | None, typer.Option("--status", help="이 상태만(여러 번 줄 수 있다)")] = None,
 ) -> None:
-    """온톨로지 제안 목록(최신 먼저). 목표 클래스·새 코드로 묶어 보인다."""
-    from registry.proposals.followup import target_of
-    from registry.proposals.records import STATUSES
+    """온톨로지 제안 목록(최신 먼저). 목표 클래스·새 코드로 묶어 보인다. 줄 끝에 마지막 웹 판단(이름은 본인 확인 안 됨).
+
+    웹에서 등록 승인한 반영 대기열은 --status accepted(CR-010 J12)."""
+    from registry.proposals.records import STATUSES, target_of
 
     settings = get_settings()
     wanted = set(status or [])
@@ -641,6 +692,7 @@ def proposal_list(
         raise typer.BadParameter(f"알 수 없는 상태 {unknown}(가능: {', '.join(STATUSES)})", param_hint="--status")
     with _proposal_backend() as backend, _proposal_errors(settings):
         records = backend.proposals.store.list(wanted or None)  # type: ignore[arg-type]  # STATUSES로 검사했다
+        decided = backend.proposals.store.last_decisions([r.proposal_id for r in records])
         ops = require(backend.ctx.ops, "ops")
         review_no = {r.review_id: (ops.get_review_task(r.review_id) or {}).get("review_no") for r in records}
     if not records:  # 다른 운영 DB를 보고 있을 수 있어 경로를 같이 보인다(E39, U7 R5)
@@ -654,6 +706,8 @@ def proposal_list(
         for r in items:
             extra = f" 목표 {_esc(r.target_version)}" if r.target_version else ""
             extra += f" 반영 {_esc(r.applied_version)}" if r.applied_version else ""
+            last = decided.get(r.proposal_id)
+            extra += f" {_web_decision_text(last)}" if last else ""
             typer.echo(f"  {_esc(r.proposal_id)} {r.status} {_esc(review_no.get(r.review_id) or r.review_id)} "
                        f"r{r.review_round} 기준 {_esc(r.base_version)} 요청 {_esc(r.requested_by)}({r.request_count}회) "
                        f"{_esc(r.requested_at)}{extra}")
@@ -662,13 +716,21 @@ def proposal_list(
 
 @proposal_app.command("show")
 def proposal_show(proposal_id: Annotated[str, typer.Argument(help="proposal_id")]) -> None:
-    """제안 행 전부를 JSON으로 보인다(ensure_ascii라 한글·제어 문자는 \\u로 이스케이프된다)."""
-    import dataclasses
+    """제안 행 전부를 JSON으로 보인다(ensure_ascii라 한글·제어 문자는 \\u로 이스케이프된다).
+
+    content_digest(지금 내용 지문)와 웹 판단 이력(decisions, 최신 먼저 proposal_review.max_decisions_shown건, 이름은 본인 확인
+    안 됨. same_digest는 그 판단의 지문이 지금 지문과 같은가)을 함께 싣는다(CR-010 4.8절)."""
+    from registry.proposals.digest import content_digest
 
     settings = get_settings()
     with _proposal_backend() as backend, _proposal_errors(settings):
         record = _proposal_record(backend, settings, proposal_id)
-    typer.echo(json.dumps(dataclasses.asdict(record), ensure_ascii=True, indent=2))
+        history = backend.proposals.store.decisions(proposal_id, settings.proposal_review.max_decisions_shown)
+    digest = content_digest(record)
+    shown = {**dataclasses.asdict(record), "content_digest": digest,
+             "decisions": [{**dataclasses.asdict(d), "reviewer_verified": False, "same_digest": d.content_digest == digest}
+                           for d in history]}
+    typer.echo(json.dumps(shown, ensure_ascii=True, indent=2))
 
 
 def _apply_env(backend: Backend, settings: Settings, src: Path | None) -> ApplyEnv:
@@ -690,6 +752,8 @@ def _apply_lines(result: ApplyResult, settings: Settings) -> list[str]:
              f"파일: {', '.join(result.files)}"]
     lines += [f"변경: {c}" for c in result.changes] + [f"영향: {i}" for i in result.impacts]
     lines += [f"경고: {w}" for w in result.warnings]
+    lines.append(f"웹 판단(이름은 본인 확인 안 됨): {_web_decision_text(result.web_decision) if result.web_decision else '없음'}")
+    lines += [f"경고: {w}. 그래도 반영했다(웹 판단은 반영 조건이 아니다)" for w in result.web_warnings]
     lines.append(f"운영 DB: {_ops_db(settings)}")
     if result.mode == "reverted":
         return [*lines, "git status로 ontology/에 남은 변경이 없는지 확인한다"]
@@ -757,7 +821,8 @@ def proposal_reject(
     decided_by: Annotated[str | None, typer.Option(help=(
         "반려한 사람(기본 OS 사용자). 비었거나 200자를 넘거나 출력할 수 없는 문자가 있으면 거부"))] = None,
 ) -> None:
-    """draft·invalid 제안을 반려한다(rejected). 원본(ontology/)은 건드리지 않는다."""
+    """draft·invalid·accepted·declined 제안을 반려한다(rejected, 종결). 원본(ontology/)은 건드리지 않는다.
+    웹 판단(accepted·declined)도 관리자가 확정해 닫는다(CR-010 J2)."""
     from registry.proposals.apply import ApplyError, now_iso, require_operator
 
     settings = get_settings()
@@ -769,11 +834,11 @@ def proposal_reject(
         _fail(str(exc), settings)
     with _proposal_backend() as backend, _proposal_errors(settings):
         record = _proposal_record(backend, settings, proposal_id)
-        done = backend.proposals.store.transition(proposal_id, from_={"draft", "invalid"}, to="rejected",
+        done = backend.proposals.store.transition(proposal_id, from_=set(REJECTABLE), to="rejected",
                                                   decided_by=operator, decided_at=now_iso(),
                                                   decision_reason=reason.strip())
         if not done:
-            _fail(f"제안 상태가 {record.status}라 반려하지 않았다(draft·invalid만)", settings)
+            _fail(f"제안 상태가 {record.status}라 반려하지 않았다(draft·invalid·accepted·declined만)", settings)
     typer.echo(f"제안 {_esc(proposal_id)}: rejected (처리 {_esc(operator)})")
 
 

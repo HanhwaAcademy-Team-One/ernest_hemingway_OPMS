@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, BinaryIO
 
 from registry import service
@@ -22,15 +22,25 @@ from registry.api.views import (
     proposal_view, queue_facts,
 )
 from registry.api.views import page_reads  # B2-FIX-B
+from registry.api.views import decision_view, proposal_summary  # CR-010
+from registry.api.ontology_errors import ontology_errors  # CR-010 X3
 from registry.contracts import (
     QUEUE_TAB_GROUPS, ActionView, DocumentView, DraftView, OntologyProposalView, ReviewQueueCounts, ReviewQueuePage,
     ReviewQueueQuery,
 )
-from registry.context import require
+from registry.contracts import (  # CR-010
+    OntologyProposalPage, ProposalDecisionIn, ProposalDecisionResult, ProposalDecisionState, ProposalGraphView,
+)
+from registry.context import GOLD_BACKEND, require
 from registry.ids import new_ulid
 from registry.lifecycle import RECHECK, RESUME_FROM, resume_actions_for
 from registry.nodes.review import action_id as make_action_id
 from registry.proposals import followup
+from registry.proposals.digest import content_digest
+from registry.proposals.judgement import decision_options
+from registry.proposals.records import (
+    WEB_DECISIONS, DecisionRecord, DigestMismatch, ProposalDecision, ProposalRecord, ProposalStatus, is_replay,
+)
 from registry.stores.ops_repo import NoDraftEdits, PendingDraftEdits, ReviewTaskRecord
 from registry.uploads import policy
 
@@ -370,7 +380,8 @@ def request_proposal(svc: ApiServices, review_id: str, reviewer: str, round_seen
         assert state.reason is not None
         raise _refused(state.reason, task)
     if state.existing is not None:
-        return proposal_view(state.existing), 200
+        last = deps.store.last_decisions([state.existing.proposal_id]).get(state.existing.proposal_id)
+        return proposal_view(state.existing, last), 200
     try:
         with svc.runner.slot() as submit:
             record, created = deps.store.request(
@@ -384,8 +395,136 @@ def request_proposal(svc: ApiServices, review_id: str, reviewer: str, round_seen
     return proposal_view(record), 202 if created else 200
 
 
+def _proposal_not_found(proposal_id: str) -> ApiException:
+    return ApiException(404, "PROPOSAL_NOT_FOUND", "온톨로지 제안을 찾을 수 없습니다", {"proposal_id": proposal_id})
+
+
+def _state(svc: ApiServices, proposal_id: str) -> tuple[ProposalRecord, DecisionRecord | None]:
+    """(제안 행, 마지막 판단)을 한 읽기 세션에서(store.state). 없으면 404."""
+    found = svc.proposals.store.state(proposal_id)
+    if found is None:
+        raise _proposal_not_found(proposal_id)
+    return found
+
+
 def proposal_of(svc: ApiServices, proposal_id: str) -> OntologyProposalView:
-    record = svc.proposals.store.get(proposal_id)
-    if record is None:
-        raise ApiException(404, "PROPOSAL_NOT_FOUND", "온톨로지 제안을 찾을 수 없습니다", {"proposal_id": proposal_id})
-    return proposal_view(record)
+    """A-18. 마지막 웹 판단(last_decision)을 같은 읽기 세션에서 읽는다(CR-010)."""
+    return proposal_view(*_state(svc, proposal_id))
+
+
+# ---------------------------------------------------------------- 온톨로지 제안 목록·그래프·웹 판단(A-33~A-35, CR-010)
+
+DEFAULT_LIST_STATUSES: frozenset[ProposalStatus] = frozenset({"draft", "invalid", "accepted", "declined"})  # A-33 생략 시
+
+
+def proposal_page(svc: ApiServices, statuses: Sequence[ProposalStatus], page: int, size: int | None
+                  ) -> OntologyProposalPage:
+    """A-33. 상태 필터(생략하면 판단할 것: draft·invalid·accepted·declined), 정렬 requested_at DESC, proposal_id DESC.
+    요약 행·총수·마지막 판단은 한 읽기 세션(store.page, X10), 검토 번호는 documents_by_ids 한 번이다."""
+    conf = svc.settings.proposal_review
+    if size is not None and size > conf.max_page_size:
+        raise ApiException(422, "INVALID_REQUEST", "요청 형식이 계약과 맞지 않습니다",
+                           {"errors": [{"loc": ["query", "size"], "msg": f"size는 {conf.max_page_size} 이하여야 합니다"}]})
+    size = size or conf.default_page_size
+    rows, total, last = svc.proposals.store.page(set(statuses) or set(DEFAULT_LIST_STATUSES), (page - 1) * size, size)
+    docs = require(svc.ctx.ops, "ops").documents_by_ids(sorted({r.doc_id for r in rows})) if rows else []
+    review_no = {d["doc_id"]: d["review_no"] for d in docs}
+    return OntologyProposalPage(items=[proposal_summary(r, review_no.get(r.doc_id), last.get(r.proposal_id))
+                                       for r in rows], total=total, page=page, size=size)
+
+
+def _decision_state(svc: ApiServices, record: ProposalRecord, check_ok: bool | None,
+                    history: Sequence[DecisionRecord]) -> ProposalDecisionState:
+    """판단 가능 여부(judgement.decision_options)와 이력. demo는 데모 백엔드(판단이 서버와 함께 사라진다, X8)."""
+    enabled = svc.settings.proposal_review.web_decisions
+    allowed, blockers = decision_options(record.status, check_ok, enabled)
+    digest = content_digest(record)
+    return ProposalDecisionState(enabled=enabled, demo=svc.settings.REGISTRY_BACKEND == GOLD_BACKEND, allowed=allowed,
+                                 blockers=blockers, history=[decision_view(d, record.status, digest) for d in history])
+
+
+def proposal_graph(svc: ApiServices, proposal_id: str) -> ProposalGraphView:
+    """A-34. 상태·마지막 판단(한 읽기 세션) → 판단 이력 → 그래프(현재 기준, ProposalGraphService의 캐시). 예외 → 응답은
+    ontology_errors 하나(409 PROPOSAL_NOT_READY·SNAPSHOT_UNREADABLE·ONTOLOGY_NOT_SYNCED, 503 ONTOLOGY_BUSY).
+    지문은 읽은 행에서 계산한다(A-35 expected_digest로 그대로 돌아온다)."""
+    record, last = _state(svc, proposal_id)
+    history = svc.proposals.store.decisions(proposal_id, svc.settings.proposal_review.max_decisions_shown)
+    with ontology_errors(svc):
+        built = svc.proposal_graphs.build(record)
+    task = require(svc.ctx.ops, "ops").get_review_task(record.review_id)
+    return ProposalGraphView(
+        proposal=proposal_view(record, last), review_no=task["review_no"] if task else None,
+        content_digest=content_digest(record), basis=built.basis, nodes=list(built.nodes), edges=list(built.edges),
+        truncated=built.truncated, findings=list(built.findings), changes=list(built.changes),
+        total_changes=built.total_changes, changes_truncated=built.changes_truncated,
+        decision=_decision_state(svc, record, built.basis.check_ok, history))
+
+
+def _state_changed(status: str, digest: str) -> ApiException:
+    return ApiException(409, "PROPOSAL_STATE_CHANGED",
+                        "다른 곳에서 제안의 상태나 내용이 바뀌었습니다. 다시 불러온 뒤 판단하세요",
+                        {"status": status, "content_digest": digest})
+
+
+def _replayed(record: ProposalRecord, last: DecisionRecord | None, body: ProposalDecisionIn) -> bool:
+    return is_replay(record.status, last, decision=body.decision, reviewer=body.reviewer, comment=body.comment,
+                     digest=body.expected_digest)
+
+
+def _result(svc: ApiServices, proposal_id: str, decided: DecisionRecord, replayed: bool) -> ProposalDecisionResult:
+    record, last = _state(svc, proposal_id)
+    digest = content_digest(record)
+    return ProposalDecisionResult(proposal=proposal_view(record, last),
+                                  decision=decision_view(decided, record.status, digest), replayed=replayed,
+                                  content_digest=digest)
+
+
+def _allowed(svc: ApiServices, record: ProposalRecord, decision: ProposalDecision) -> str | None:
+    """4.7절 5. 허용이면 basis_version을, 아니면 409 DECISION_NOT_ALLOWED. accept는 지금 계산한 그래프의 기준(현재 기준
+    검사, 25 D1)으로 판정하고, decline은 기준 없이 판정하며 graph_service가 메모리에 둔 마지막 기준을 쓴다(Neo4j를 부르지
+    않는다, 없으면 None, 25 v2 S2). 출발 상태가 아닌 accept는 그래프를 계산하지 않는다."""
+    enabled = svc.settings.proposal_review.web_decisions
+    check_ok: bool | None = None
+    basis: str | None = None
+    if decision == "accept" and record.status in WEB_DECISIONS["accept"][0]:
+        with ontology_errors(svc):
+            built = svc.proposal_graphs.build(record)
+        check_ok, basis = built.basis.check_ok, built.basis.basis_version
+    elif decision == "decline":
+        basis = svc.proposal_graphs.last_basis_version()
+    allowed, blockers = decision_options(record.status, check_ok, enabled)
+    if decision not in allowed:
+        raise ApiException(409, "DECISION_NOT_ALLOWED", "지금 상태에서는 이 판단을 할 수 없습니다",
+                           {"status": record.status, "blockers": list(blockers)})
+    return basis
+
+
+def decide_proposal(svc: ApiServices, proposal_id: str, body: ProposalDecisionIn) -> ProposalDecisionResult:
+    """A-35 웹 등록 판단(4.7절). 제안 상태와 판단 기록만 쓴다(apply·sync를 부르지 않는다). 체크포인터·실행기를 쓰지 않는다.
+    순서: 상태·마지막 판단(한 읽기 세션, 404) → 꺼짐 403 → 같은 판단 반복이면 200 replayed → 상태·지문이 기대와 다르면
+    409 PROPOSAL_STATE_CHANGED → 허용 판정(accept만 그래프, 409 DECISION_NOT_ALLOWED) → decide(조건부 UPDATE + 판단 행 한
+    트랜잭션). decide에 지면 1~3을 한 번 더 보고 같은 판단이면 200, 아니면 409. 트랜잭션 안에서 지문이 달라졌으면
+    (DigestMismatch, 행 0) 409. 쓰기 트랜잭션 안에는 컴파일·Neo4j 대기가 없다(5가 6보다 먼저 끝난다)."""
+    record, last = _state(svc, proposal_id)
+    if not svc.settings.proposal_review.web_decisions:
+        raise ApiException(403, "WEB_DECISION_DISABLED", "이 서버에서는 웹 판단을 껐습니다. 관리자가 CLI로 처리합니다")
+    if _replayed(record, last, body):
+        assert last is not None
+        return _result(svc, proposal_id, last, replayed=True)
+    digest = content_digest(record)
+    if record.status != body.expected_status or digest != body.expected_digest:
+        raise _state_changed(record.status, digest)
+    basis = _allowed(svc, record, body.decision)
+    try:
+        decided = svc.proposals.store.decide(
+            proposal_id, decision=body.decision, expected=body.expected_status, reviewer=body.reviewer,
+            comment=body.comment, expected_digest=body.expected_digest, basis_version=basis)
+    except DigestMismatch as exc:
+        raise _state_changed(body.expected_status, exc.current) from exc
+    if decided is not None:
+        return _result(svc, proposal_id, decided, replayed=False)
+    record, last = _state(svc, proposal_id)  # 조건부 UPDATE에 졌다: 같은 판단이 먼저 들어갔는지 한 번 더 본다
+    if _replayed(record, last, body):
+        assert last is not None
+        return _result(svc, proposal_id, last, replayed=True)
+    raise _state_changed(record.status, content_digest(record))

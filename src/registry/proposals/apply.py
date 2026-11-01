@@ -5,7 +5,7 @@
 순서: 잠금 → 대상·원본 상태 확인 → 제안 검사 다시 → 계획 → 임시 복사본 검증 → 실제 쓰기·검증·원복 → 해시 재확인 →
 Neo4j 현재 버전 재조회 → 운영 DB 기록. 커밋하지 않는다. 커밋 메시지를 돌려주고, 커밋·PR·머지·sync는 사람이 한다(E26).
 잠금(ontology/.proposal.lock)은 작업 폴더 하나 안의 동시 실행만 막는다. 다른 작업 폴더(worktree·다른 PC)의 apply는 막지 못하고,
-그 경우는 운영 DB의 조건부 전이(draft → approved)와 Neo4j 현재 버전 재조회가 막는다(U7 R2c).
+그 경우는 운영 DB의 조건부 전이(draft·accepted → approved)와 Neo4j 현재 버전 재조회가 막는다(U7 R2c).
 
 쓰기 규칙(4.4절)
 - YAML·CSV는 덧붙이기만 한다. 유일한 치환은 ontology.yaml의 version 한 줄이다(minor + 1, 줄 끝 보존)
@@ -57,7 +57,8 @@ from registry.ontology.terms import normalize_term
 from registry.ops_commands import PROPOSAL_MARK_SYNCED
 from registry.proposals.draft import ProposalDraft, escape_target, escape_text, is_hidden
 from registry.proposals.draft import new_codes as draft_new_codes
-from registry.proposals.records import OntologyHistory, ProposalRecord, ProposalStatus, ProposalStore
+from registry.proposals.digest import content_digest
+from registry.proposals.records import DecisionRecord, OntologyHistory, ProposalRecord, ProposalStatus, ProposalStore
 from registry.proposals.synced import current_codes
 
 log = logging.getLogger(__name__)
@@ -83,6 +84,9 @@ TERMS = ("vocab/terms.csv", ("target_type", "target_code", "text", "lang"))
 CONCEPT_FLAGS = {"selectable": "true", "is_none": "false"}  # 제안 개념은 선택 가능, '없음' 아님(4.4절)
 DRAFT: ProposalStatus = "draft"
 APPROVED: ProposalStatus = "approved"
+ACCEPTED: ProposalStatus = "accepted"  # 웹 등록 승인(CR-010). apply는 draft와 똑같이 받는다(J5)
+DECLINED: ProposalStatus = "declined"  # 웹 반려. 파일을 쓰기 전에 거부한다(J2)
+APPLICABLE: frozenset[ProposalStatus] = frozenset({DRAFT, ACCEPTED})  # draft·accepted → approved(4.5절)
 
 FileKind = Literal["yaml", "csv", "version"]
 ApplyMode = Literal["applied", "recorded", "unchanged", "reverted"]
@@ -132,6 +136,9 @@ class ApplyResult:
     impacts: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     commit_message: str = ""
+    # 마지막 웹 판단(CR-010 J5, 이름은 본인 확인 안 됨)과 그에 대한 경고(지문이 다른 accepted, --edited로 반영한 accepted)
+    web_decision: DecisionRecord | None = None
+    web_warnings: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- 잠금·승인자·버전
@@ -732,12 +739,17 @@ def _already_synced(env: ApplyEnv, record: ProposalRecord) -> bool:
 
 def apply_proposal(env: ApplyEnv, proposal_id: str, *, decided_by: str | None,
                    edited: Mapping[str, Any] | None = None) -> ApplyResult:
-    """draft를 원본에 덧붙이고 draft → approved로 기록한다. 3(b)면 기록만, 이미 approved(같은 목표 버전)면 변화 없음."""
+    """draft·accepted를 원본에 덧붙이고 approved로 기록한다. 3(b)면 기록만, 이미 approved(같은 목표 버전)면 변화 없음.
+    declined(웹 반려)는 파일을 쓰기 전에 거부한다(CR-010 J2). 마지막 웹 판단과 그 경고를 결과에 싣는다(J5)."""
     operator = require_operator(decided_by)
     with proposal_lock(env.src_dir):
         record = _record(env.store, proposal_id)
-        if record.status not in (DRAFT, APPROVED):
-            raise ApplyError(f"제안 상태가 {record.status}라 반영하지 않는다(draft만. approved는 기록 재실행)")
+        if record.status == DECLINED:
+            raise ApplyError("웹에서 반려(declined)된 제안이라 반영하지 않는다. 반영하려면 웹에서 등록 승인(accept)으로 "
+                             "바꾸고, 반려를 확정하려면 `registry ontology proposal reject`")
+        if record.status not in (*APPLICABLE, APPROVED):
+            raise ApplyError(f"제안 상태가 {record.status}라 반영하지 않는다(draft·accepted만. approved는 기록 재실행)")
+        web, web_warnings = _web_decision(env.store, record, edited is not None)
         if record.status == APPROVED and _already_synced(env, record):
             raise ApplyError(f"이 제안의 새 코드가 이미 Neo4j 현재 {env.current.version}에 있다(sync는 끝났고 applied 표시만 "
                              f"남았다. 예: --allow-dirty sync). 다시 apply하지 않는다. 반영을 커밋했으면 "
@@ -758,12 +770,27 @@ def apply_proposal(env: ApplyEnv, proposal_id: str, *, decided_by: str | None,
         files=[fp.rel for fp in plans], new_codes=tuple(codes), changes=_summary(p.base, virtual),
         impacts=[escape_text(i, None, keep_printable=True) for i in check.impacts],
         warnings=_check_lines(check.warnings),
-        commit_message=_commit_message(codes, proposal_id, p.base.version, p.target))
+        commit_message=_commit_message(codes, proposal_id, p.base.version, p.target),
+        web_decision=web, web_warnings=web_warnings)
+
+
+def _web_decision(store: ProposalStore, record: ProposalRecord, edited: bool) -> tuple[DecisionRecord | None, list[str]]:
+    """마지막 웹 판단과 경고(J5). 웹 판단은 반영 게이트가 아니다: accepted인데 판단 뒤 내용이 바뀌었거나(지문이 다름)
+    --edited로 반영하면 경고만 하고 계속한다. 승인 주체는 여전히 OS 사용자 + git 작성자다(CR-003 E7)."""
+    last = store.last_decisions([record.proposal_id]).get(record.proposal_id)
+    if record.status != ACCEPTED or last is None:
+        return last, []
+    warnings: list[str] = []
+    if last.content_digest != content_digest(record):
+        warnings.append(f"웹 등록 승인(seq {last.seq})은 지금과 다른 내용을 보고 한 판단이다(내용 지문이 다르다)")
+    if edited:
+        warnings.append(f"웹 등록 승인(seq {last.seq})은 수정본(--edited)이 아니라 저장된 제안을 보고 한 판단이다")
+    return last, warnings
 
 
 def _record_approval(env: ApplyEnv, p: _Prepared, plans: list[FilePlan], h: str, operator: str,
                      check: ProposalCheck, edited: bool) -> ApplyMode:
-    """4.3절 8. 해시와 Neo4j 현재 버전을 다시 보고 draft → approved. 전이에 지면 이 제안의 조각을 걷어 낸다(E38).
+    """4.3절 8. 해시와 Neo4j 현재 버전을 다시 보고 draft·accepted → approved. 전이에 지면 이 제안의 조각을 걷어 낸다(E38).
     걷어 내는 것은 지금 바이트가 조각을 붙인 바이트 그대로인 파일뿐이다(_undo). 해시·버전이 달라졌을 때는 이번 실행에서
     쓴 경우(3(a))에만 걷어 낸다(3(b)는 앞선 실행이 쓴 파일이라 그대로 둔다)."""
     record = p.record
@@ -785,11 +812,11 @@ def _record_approval(env: ApplyEnv, p: _Prepared, plans: list[FilePlan], h: str,
     if edited:  # 수정본 기준으로 새 코드·목표 클래스·검사 결과를 다시 쓴다(class_suggestion이 수정본을 따른다, R2)
         fields |= {"edited": p.draft.model_dump(mode="json"), "new_codes": list(draft_new_codes(p.draft, p.base)),
                    "target_class": p.draft.target_class, "check_result": check.model_dump(mode="json")}
-    if env.store.transition(record.proposal_id, from_={DRAFT}, to=APPROVED, **fields):
+    if env.store.transition(record.proposal_id, from_=set(APPLICABLE), to=APPROVED, **fields):
         return "applied" if p.fresh else "recorded"
     latest = env.store.get(record.proposal_id)
     foreign = _undo(env.src_dir, written, p.base_files)
-    raise ApplyError(f"운영 DB 전이(draft → approved)에 실패했다(지금 상태 {latest.status if latest else '없음'}). "
+    raise ApplyError(f"운영 DB 전이(draft·accepted → approved)에 실패했다(지금 상태 {latest.status if latest else '없음'}). "
                      f"다른 프로세스가 상태를 바꿨다. 덧붙인 조각을 걷어 냈다{_kept_note(foreign)}")
 
 

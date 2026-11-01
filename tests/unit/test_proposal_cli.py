@@ -23,12 +23,13 @@ from registry.context import Backend, RegistryContext, memory_ontology_versions
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.proposals.apply import LOCK_NAME, git_changes
+from registry.proposals.digest import content_digest
 from registry.proposals.draft import ProposalDraft
 from registry.proposals.records import ERROR_MESSAGES, ProposalStatus
-from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.ops_repo import OntologyProposalRow, SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
-from tests.fakes import proposal_deps
+from tests.fakes import FakeGraphBuilder, proposal_deps
 from tests.ontology_util import FIXTURE_DIR, FakeOntologySource
 from tests.proposal_util import compiled, copy_source, nut_draft, snapshot_bytes, stage_proposal
 
@@ -68,7 +69,8 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: Settings) -> 
     def backend(_settings: Settings) -> Backend:
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(None),  # type: ignore[arg-type]
                        open_graph=lambda: nullcontext(None), close=lambda: None,  # type: ignore[arg-type, return-value]
-                       proposals=deps, ontology_versions=memory_ontology_versions(conf, base))
+                       proposals=deps, ontology_versions=memory_ontology_versions(conf, base),
+                       proposal_graphs=FakeGraphBuilder())
 
     monkeypatch.setattr(cli, "build_backend", backend)
     monkeypatch.setattr(cli, "get_settings", lambda: conf)
@@ -163,7 +165,7 @@ def test_reject_records_decider_and_reason(env: Cli) -> None:
     assert row is not None and (row.status, row.decided_by, row.decision_reason) == ("rejected", "admin", "부품이 아니다")
     assert row.decided_at
     again = env.invoke("reject", pid, "--reason", "x", "--decided-by", "admin")
-    assert again.exit_code == 1 and "draft·invalid만" in again.stderr and "운영 DB:" in again.stderr
+    assert again.exit_code == 1 and "draft·invalid·accepted·declined만" in again.stderr and "운영 DB:" in again.stderr
 
 
 def test_reject_needs_reason_and_decider(env: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,3 +298,76 @@ def test_mark_synced_command(env: Cli, repo: Path, settings: Settings) -> None:
     row = env.store.get(pid)
     assert row is not None and (row.status, row.applied_version, row.decided_by) == ("applied", "0.4.0", "admin")
     assert "applied 0건" in env.invoke("mark-synced").stdout  # 멱등
+
+
+# ---------------------------------------------------------------- 웹 판단(CR-010 4.8절)
+
+
+def web_decide(env: Cli, pid: str, decision: str = "accept", expected: str = "draft", *, reviewer: str = "웹검토",
+               comment: str = "") -> None:
+    record = env.store.get(pid)
+    assert record is not None
+    assert env.store.decide(pid, decision=decision, expected=expected, reviewer=reviewer,  # type: ignore[arg-type]
+                            comment=comment, expected_digest=content_digest(record), basis_version="0.3.0")
+
+
+def test_list_accepted_queue_shows_the_last_web_decision(env: Cli) -> None:
+    accepted = env.stage(pid="01A")
+    env.stage(pid="01B")
+    web_decide(env, accepted, reviewer=f"김{ESC}[31m", comment=f"좋음{NEL}")
+    res = env.invoke("list", "--status", "accepted")
+    assert res.exit_code == 0, res.output
+    line = next(line for line in res.stdout.splitlines() if line.startswith("  01A"))
+    assert "01A accepted" in line and "판단 accept · " in line and "(본인 확인 안 됨)" in line
+    assert ESC not in res.stdout and NEL not in res.stdout and BS + "x1b[31m" in line  # 이름·메모는 이스케이프
+    assert "메모 " in line and "01B" not in res.stdout
+
+
+def test_show_lists_web_decisions_and_digest_match(env: Cli) -> None:
+    pid = env.stage()
+    web_decide(env, pid, comment=f"보자{RLO}")
+    web_decide(env, pid, "decline", "accepted", comment="다시")
+    with env.ops.write_session() as s:  # 판단 뒤 내용이 바뀌었다
+        row = s.get(OntologyProposalRow, pid)
+        assert row is not None
+        row.check_result = {"errors": [], "warnings": [], "impacts": ["바뀜"]}
+    res = env.invoke("show", pid)
+    assert res.exit_code == 0 and res.stdout.isascii()
+    shown = json.loads(res.stdout)
+    record = env.store.get(pid)
+    assert record is not None and shown["content_digest"] == content_digest(record)
+    assert [(d["seq"], d["decision"], d["same_digest"], d["reviewer_verified"]) for d in shown["decisions"]] == [
+        (2, "decline", False, False), (1, "accept", False, False)]
+    assert shown["decisions"][1]["comment"] == f"보자{RLO}" and BS + "u202e" in res.stdout
+
+
+@pytest.mark.parametrize(("decision", "expected"), [("accept", "draft"), ("decline", "draft")])
+def test_reject_closes_web_decisions(env: Cli, decision: str, expected: str) -> None:
+    pid = env.stage()
+    web_decide(env, pid, decision, expected, comment="x")
+    res = env.invoke("reject", pid, "--reason", "중복", "--decided-by", "admin")
+    assert res.exit_code == 0, res.output
+    row = env.store.get(pid)
+    assert row is not None and (row.status, row.decided_by) == ("rejected", "admin")
+
+
+def test_apply_prints_the_unverified_web_decision(env: Cli, repo: Path) -> None:
+    src = repo / "ontology"
+    pid = env.stage()
+    nothing = env.invoke("apply", pid, "--src", str(src), "--decided-by", "admin")
+    assert nothing.exit_code == 0 and "웹 판단(이름은 본인 확인 안 됨): 없음" in nothing.stdout
+    assert env.invoke("apply", pid, "--revert", "--src", str(src)).exit_code == 0
+    web_decide(env, pid)
+    res = env.invoke("apply", pid, "--src", str(src), "--decided-by", "admin")
+    assert res.exit_code == 0, res.output
+    assert "웹 판단(이름은 본인 확인 안 됨): 판단 accept · " in res.stdout and "(본인 확인 안 됨)" in res.stdout
+    assert "경고: 웹 등록 승인" not in res.stdout  # 같은 내용을 보고 한 판단
+
+
+def test_apply_refuses_declined(env: Cli, repo: Path) -> None:
+    src = repo / "ontology"
+    original = snapshot_bytes(src)
+    pid = env.stage()
+    web_decide(env, pid, "decline", comment="아님")
+    res = env.invoke("apply", pid, "--src", str(src), "--decided-by", "admin")
+    assert res.exit_code == 1 and "declined" in res.stderr and snapshot_bytes(src) == original
