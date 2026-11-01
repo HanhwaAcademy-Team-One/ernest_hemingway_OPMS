@@ -11,6 +11,7 @@ from typing import Any, get_args
 import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
+from sqlalchemy.exc import OperationalError
 
 from registry import service
 from registry.api import app as app_module
@@ -21,9 +22,12 @@ from registry.graph import build_graph
 from registry.ids import new_ulid
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
+from registry.ops_commands import PROPOSAL_RESET
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.parsing.base import build_parsers
-from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, GenerateResult, ProposalDeps, ProposalRecord
+from registry.proposals.records import (
+    ERROR_MESSAGES, GenerateFailed, GenerateResult, ProposalDeps, ProposalRecord, ProposalStatus,
+)
 from registry.service import Graph
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
@@ -379,4 +383,69 @@ def test_propose_result_with_non_result_status_fails_internal(ctx: RegistryConte
     row = store.get(pid)
     assert row is not None and (row.status, row.error_code) == ("failed", "internal")
     assert "결과 상태가 아닌" in caplog.text and "결과를 쓰지 않음" not in caplog.text
+    runner.close()
+
+
+class FailingStore:
+    """SqlProposalStore를 감싸 정한 상태로의 전이(fail_to)나 행 읽기(fail_get)만 운영 DB 예외로 실패시킨다(BUG-002)."""
+
+    def __init__(self, inner: SqlProposalStore, fail_to: frozenset[str] = frozenset(), fail_get: bool = False) -> None:
+        self.inner = inner
+        self.fail_to = fail_to
+        self.fail_get = fail_get
+
+    def transition(self, proposal_id: str, *, from_: set[ProposalStatus], to: ProposalStatus, **values: Any) -> bool:
+        if to in self.fail_to:
+            raise OperationalError("UPDATE ontology_proposal", {}, Exception("database is locked"))
+        return self.inner.transition(proposal_id, from_=from_, to=to, **values)
+
+    def get(self, proposal_id: str) -> ProposalRecord | None:
+        if self.fail_get:
+            raise OperationalError("SELECT ontology_proposal", {}, Exception("database is locked"))
+        return self.inner.get(proposal_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
+def failing_runner(ctx: RegistryContext, **failing: Any) -> tuple[Runner, SqlProposalStore]:
+    deps = proposal_deps(ctx, FakeGenerate(DRAFT_RESULT))
+    assert isinstance(deps.store, SqlProposalStore)
+    store = FailingStore(deps.store, **failing)
+    runner = Runner(ctx, no_graph, max_queue=5, sync=True,
+                    proposals=ProposalDeps(store=store, history=deps.history, generate=deps.generate))  # type: ignore[arg-type]
+    return runner, deps.store
+
+
+@pytest.mark.parametrize("failing", [{"fail_to": frozenset({"draft"})}, {"fail_get": True}], ids=["write_result", "read_row"])
+def test_propose_record_error_fails_internal_instead_of_staying_running(
+        ctx: RegistryContext, failing: dict[str, Any], caplog: pytest.LogCaptureFixture) -> None:
+    """BUG-002: running으로 바꾼 뒤 결과 기록·행 읽기가 운영 DB 예외를 내면 행은 running에 남지 않고 failed(internal)다.
+    예외 원문은 로그에만 남는다. 검토 건은 그대로다."""
+    runner, store = failing_runner(ctx, **failing)
+    review_id, pid = queued_proposal(ctx, store)
+    submit_propose(runner, review_id, pid)
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        assert runner.run_pending() == 1
+    row = store.get(pid)
+    assert row is not None and (row.status, row.error_code, row.draft) == ("failed", "internal", None)
+    assert row.error == ERROR_MESSAGES["internal"] and "locked" not in row.error
+    assert "제안 작업 기록 중 예외" in caplog.text and "database is locked" in caplog.text
+    assert task(ctx, review_id)["status"] == "in_review"
+    runner.close()
+
+
+def test_propose_failure_record_error_only_logs_and_leaves_row_for_reset(
+        ctx: RegistryContext, caplog: pytest.LogCaptureFixture) -> None:
+    """BUG-002: 실패 기록마저 예외를 내면 실행기는 멈추지 않고 로그(reset 명령 안내)만 남긴다. 행은 running이고,
+    시작 정리(fail_stale)나 reset이 정리한다."""
+    runner, store = failing_runner(ctx, fail_to=frozenset({"draft", "failed"}))
+    review_id, pid = queued_proposal(ctx, store)
+    submit_propose(runner, review_id, pid)
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        assert runner.run_pending() == 1
+    row = store.get(pid)
+    assert row is not None and row.status == "running"
+    assert PROPOSAL_RESET in caplog.text and "작업 기록 실패" not in caplog.text
+    assert store.fail_stale(error_code="server_restarted") == 1  # 시작 정리가 복구한다
     runner.close()

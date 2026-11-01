@@ -24,6 +24,7 @@ from typing import Any, Literal
 from registry import service
 from registry.context import RegistryContext, require
 from registry.issues import ISSUE_CODES, issue_kind
+from registry.ops_commands import PROPOSAL_RESET
 from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, ProposalDeps, ProposalErrorCode, ProposalStatus
 from registry.service import Graph, RunResult
 
@@ -216,21 +217,35 @@ class Runner:
 
     def _execute_proposal(self, job: Job) -> None:
         """queued → running → draft·invalid(또는 failed). 전이에 지면(reset·시작 정리) 로그만 남긴다(E38).
-        예외 원문은 로그에만 남기고 행에는 닫힌 오류 코드와 고정 문장만 쓴다(E42)."""
-        deps = self.proposals
+        예외 원문은 로그에만 남기고 행에는 닫힌 오류 코드와 고정 문장만 쓴다(E42).
+        running으로 바꾼 뒤의 예외(행 읽기·결과 기록의 운영 DB 오류 등)는 failed(internal)로 남긴다(BUG-002).
+        그 실패 기록마저 실패하면 로그만 남긴다. 행은 시작 정리(fail_stale)나 reset 명령이 정리한다."""
         if job.proposal_id is None:
             raise RuntimeError(f"propose 작업에 proposal_id가 없다: {job}")
-        store, pid = deps.store, job.proposal_id
-        if not store.transition(pid, from_={"queued"}, to="running"):
+        pid = job.proposal_id
+        if not self.proposals.store.transition(pid, from_={"queued"}, to="running"):
             log.warning("제안 작업을 시작하지 않음(이미 다른 상태): %s 검토 %s", pid, job.review_id)
             return
+        try:
+            self._finish_proposal(job, pid)
+        except Exception:  # 행이 running에 갇히지 않게 한다(BUG-002)
+            log.exception("제안 작업 기록 중 예외: %s 검토 %s", pid, job.review_id)
+            try:
+                self._fail_proposal(job, "internal")
+            except Exception:
+                log.exception("제안 실패도 쓰지 못함. 서버 시작 정리나 `%s`로 정리한다: %s 검토 %s",
+                              PROPOSAL_RESET, pid, job.review_id)
+
+    def _finish_proposal(self, job: Job, pid: str) -> None:
+        """running인 제안 행을 읽어 생성하고 결과(draft·invalid 또는 failed)를 쓴다."""
+        store, generate = self.proposals.store, self.proposals.generate
         record = store.get(pid)
         if record is None:
             log.error("제안 행이 없다: %s", pid)
             self._fail_proposal(job, "internal")
             return
         try:
-            result = deps.generate(record)
+            result = generate(record)
         except GenerateFailed as exc:
             log.warning("제안 생성 실패: %s 검토 %s %s %s", pid, job.review_id, exc.code, exc.detail)
             self._fail_proposal(job, exc.code)
