@@ -425,6 +425,14 @@ def test_part_search_criteria_are_a_discriminated_union() -> None:
     assert defs["RangeCriterionIn"]["minProperties"] == 3
 
 
+def test_criterion_error_reasons_match_part_search() -> None:
+    """CR-005 U2: 계약의 사유 코드와 검색 코어의 사유 코드·문장 틀이 같다(순서까지)."""
+    from registry import part_search
+
+    assert typing.get_args(c.CriterionErrorReason) == part_search.CRITERION_ERRORS
+    assert tuple(part_search.CRITERION_MESSAGES) == part_search.CRITERION_ERRORS
+
+
 def test_v4_literals_match_existing_domain_code() -> None:
     """도메인 코드가 이미 있는 Literal만 여기서 비교한다. 나머지는 각 CR 구현 단위가 더한다(아래 목록)."""
     assert typing.get_args(c.TextEncoding) == ENCODINGS  # CR-006

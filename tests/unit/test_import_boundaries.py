@@ -134,3 +134,27 @@ def test_normalizing_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert forbidden_imports(sample, NORMALIZING_FORBIDDEN), code
     sample.write_text("from registry.config import NormalizeSettings\nimport registry.statex\n", encoding="utf-8")
     assert not forbidden_imports(sample, NORMALIZING_FORBIDDEN)
+
+
+# ---------------------------------------------------------------- 검색 코어(CR-005 4.6절)
+
+PART_SEARCH = SRC_DIR / "part_search.py"
+# 판단 모듈이라 그래프·저장소 드라이버·웹 층에 기대지 않는다. 저장소는 ProductRepo Protocol(stores.product_repo)로만 받는다
+PART_SEARCH_FORBIDDEN = ("registry.nodes", "registry.state", "registry.issues", "langgraph", "neo4j", "sqlalchemy",
+                         "registry.api")
+
+
+def test_part_search_does_not_import_graph_driver_or_web_modules() -> None:
+    assert imported(PART_SEARCH)  # 검사가 실제로 파일을 읽었다
+    bad = forbidden_imports(PART_SEARCH, PART_SEARCH_FORBIDDEN)
+    assert not bad, f"part_search.py가 {bad}를 import한다"
+
+
+def test_part_search_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("import neo4j\n", "from sqlalchemy import select\n", "from registry.api.views import part_summary\n",
+                 "from registry.state import PropValue\n", "from langgraph.runtime import Runtime\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, PART_SEARCH_FORBIDDEN), code
+    sample.write_text("from registry.stores.product_repo import ProductRepo\nimport neo4jx\n", encoding="utf-8")
+    assert not forbidden_imports(sample, PART_SEARCH_FORBIDDEN)
