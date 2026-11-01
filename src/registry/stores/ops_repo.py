@@ -21,7 +21,7 @@ import logging
 import re
 import sqlite3
 import threading
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -200,7 +200,13 @@ class OpsRepo(Protocol):
         ...
 
     def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
-        """review_action 이력 [{action_id, review_round, reviewer, action, payload}](라운드순). CR-003 class_assignment(E33)."""
+        """review_action 이력 [{action_id, review_round, reviewer, action, payload, created_at}](라운드순).
+        CR-003 class_assignment(E33), CR-004 결정 이력(A-20)."""
+        ...
+
+    def list_review_payload_issues(self, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
+        """주어진 라운드의 payload issues만(없는 라운드는 키가 없다). 결정 이력의 결과 유도(CR-004 D17)에만 쓴다.
+        A-20은 결정이 있는 라운드 + 1만 넘긴다(모든 라운드의 블록을 읽지 않게)."""
         ...
 
     def close(self) -> None:
@@ -793,9 +799,20 @@ class SqlOpsRepo:
         """이 메서드만 OpsRepo Protocol에도 선언돼 있다(CR-003 E33, 웹 화면의 class_assignment)."""
         with self.read_session() as s:
             rows = s.scalars(select(ReviewActionRow).where(ReviewActionRow.review_id == review_id)
-                             .order_by(ReviewActionRow.review_round))
+                             .order_by(ReviewActionRow.review_round, ReviewActionRow.created_at))
             return [{"action_id": r.action_id, "review_round": r.review_round, "reviewer": r.reviewer,
-                     "action": r.action, "payload": r.payload} for r in rows]
+                     "action": r.action, "payload": r.payload, "created_at": r.created_at} for r in rows]
+
+    def list_review_payload_issues(self, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
+        """CR-004 이력(U4). payload 열은 JSON 한 덩어리라 행을 읽고 issues만 돌려준다(방언 전용 JSON 함수를 쓰지 않는다)."""
+        wanted = sorted(set(rounds))
+        if not wanted:
+            return {}
+        with self.read_session() as s:
+            rows = s.execute(select(ReviewPayloadRow.review_round, ReviewPayloadRow.payload)
+                             .where(ReviewPayloadRow.review_id == review_id,
+                                    ReviewPayloadRow.review_round.in_(wanted))).all()
+        return {rnd: list((payload or {}).get("issues") or []) for rnd, payload in rows}
 
     def list_payload_rounds(self, review_id: str) -> list[int]:
         with self.read_session() as s:
