@@ -89,15 +89,52 @@ class LlmSettings(_Section):
     request_timeout: float = Field(gt=0)  # 초. 없으면 SDK가 무제한으로 기다린다(D18)
 
 
+MULTIPART_MAX_FILES = 1000  # Starlette Request.form 기본 max_files. 폴더 파트 수가 이것을 넘으면 FastAPI가 먼저 400을 낸다(CR-006)
+
+
+class UploadBatchSettings(_Section):
+    """묶음 업로드(CR-006 A-26). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    max_archive_bytes: int = Field(gt=0, strict=True)  # 압축 파일 자체 크기
+    max_members: int = Field(gt=0, strict=True)  # 문서로 등록하는 항목 수
+    max_unpacked_bytes: int = Field(gt=0, strict=True)  # 등록할 항목의 해제 크기 합
+    max_path_chars: int = Field(gt=0, strict=True)  # 정규화한 상대 경로 길이(EOCD 선검사의 중앙 디렉터리 바이트 상한에도 쓴다)
+    max_concurrent: int = Field(gt=0, strict=True)  # 프로세스 안 동시 묶음 처리 수
+
+
 class UploadSettings(_Section):
     max_bytes: int
     max_sheets: int
     max_rows_per_sheet: int
     max_blocks: int
+    max_name_chars: int = Field(gt=0, strict=True)  # CR-006. 경로를 뗀 파일 이름 길이
+    max_zip_entries: int = Field(gt=0, le=MULTIPART_MAX_FILES, strict=True)  # CR-006. ZIP 목록 항목 수(묶음·xlsx 공통)
+    batch: UploadBatchSettings
+
+    @model_validator(mode="after")
+    def _members_within_entries(self) -> UploadSettings:
+        if self.batch.max_members > self.max_zip_entries:
+            raise ValueError("upload.batch.max_members가 upload.max_zip_entries보다 크다")
+        return self
+
+
+class BodyLimitRoute(_Section):
+    """요청 본문 크기 상한 표의 한 행(CR-006 H44). path는 정확한 경로이거나 {name} 자리 표시가 있는 틀이다."""
+
+    method: Literal["GET", "POST", "PATCH", "PUT", "DELETE"]
+    path: str = Field(pattern=r"^/[A-Za-z0-9_\-/{}]*$")
+    max_bytes: int = Field(gt=0, strict=True)
+
+
+class BodyLimitSettings(_Section):
+    default_bytes: int = Field(gt=0, strict=True)  # 표에 없는 경로의 상한
+    routes: tuple[BodyLimitRoute, ...]
 
 
 class ApiSettings(_Section):
     max_queue: int
+    max_concurrent_downloads: int = Field(gt=0, strict=True)  # CR-006. 원본 내려받기·원문 보기 동시 수
+    body_limit: BodyLimitSettings  # CR-006. 요청 본문 크기 상한(api/body_limit.py)
 
 
 class PartNoSettings(_Section):
@@ -197,6 +234,12 @@ class Settings(_Section):
     REVIEW_MODE: ReviewMode = "interrupt"
     REGISTER_MODE: RegisterMode = "commit"
     REGISTRY_BACKEND: str = ""
+    SOURCE_STORE_DIR: str = "data/uploads"  # CR-006. 원본 보관 위치(상대면 PROJECT_ROOT 기준). 검증은 context.check_source_store_dir
+
+    def source_store_dir(self) -> Path:
+        """원본 보관 위치. 절대 경로면 그대로, 상대 경로면 PROJECT_ROOT 기준(resolve하지 않는다)."""
+        path = Path(self.SOURCE_STORE_DIR)
+        return path if path.is_absolute() else PROJECT_ROOT / path
 
     def neo4j_conn(self, target: Neo4jTarget = "main") -> Neo4jConn:
         """접속 정보. 운영 연결이 평가 URI를 가리키면(.env.studio) 평가 DB의 비밀번호를 쓴다."""

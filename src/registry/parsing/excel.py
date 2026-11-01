@@ -3,7 +3,8 @@
 - 시트마다 값이 있는 열이 두 개뿐이면 키-값 표로 보고 행마다 kind=kv, text "키: 값"(머리글 행도 한 행으로 낸다)
 - 그 밖에는 값이 있는 첫 행을 머리글로 보고 그 아래 행마다 kind=table_row, text "머리글=값 | …"(빈 칸은 뺀다)
 - block_id는 "시트명!A3"처럼 표의 첫 열에 있는 그 행의 셀. sheet·cell을 채운다. 병합 셀은 왼쪽 위 값으로 채운다
-- 상한: 압축 해제 크기 합(settings.upload.max_bytes를 함께 쓴다), 시트 수, 시트당 값이 있는 행 수
+- 상한: ZIP 항목 수(settings.upload.max_zip_entries, 여는 앞의 EOCD 선검사 parsing/zipdir.py, CR-006), 압축 해제 크기 합
+  (settings.upload.max_bytes를 함께 쓴다), 시트 수, 시트당 값이 있는 행 수
 openpyxl은 defusedxml이 설치돼 있으면 XML 공격(엔티티 확장 등) 방어에 자동으로 쓴다. 파서를 만들 때 이를 확인한다.
 """
 
@@ -21,9 +22,13 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from registry.config import UploadSettings
 from registry.parsing.base import BlockKind, ParseError
+from registry.parsing.zipdir import (
+    ZipDirectoryInvalid, ZipEntriesExceeded, check_entries, check_member_count, zip_directory,
+)
 from registry.state import Block
 
 Grid = dict[tuple[int, int], str]  # (행, 열) -> 셀 텍스트(빈 칸 없음)
+NOT_ZIP = "확장자는 xlsx인데 엑셀(ZIP) 파일이 아닙니다"
 
 
 def require_defusedxml() -> None:
@@ -61,6 +66,12 @@ def sheet_grid(ws: Worksheet) -> Grid:
     return grid
 
 
+def _entries_message(exc: ZipEntriesExceeded, max_entries: int) -> str:
+    if exc.reason == "entries":
+        return f"ZIP 항목 {exc.actual}개가 상한 {exc.maximum}개를 넘습니다"
+    return f"ZIP 중앙 디렉터리 {exc.actual:,}바이트가 상한 {exc.maximum:,}바이트(항목 {max_entries}개분)를 넘습니다"
+
+
 class ExcelParser:
     def __init__(self, upload: UploadSettings) -> None:
         require_defusedxml()
@@ -80,10 +91,23 @@ class ExcelParser:
             book.close()
 
     def _check_archive(self, path: Path) -> None:
+        """ZIP 판정 → EOCD 선검사(CR-006 H46: 항목 수·중앙 디렉터리 바이트, ZipFile을 열기 전) → 연 뒤 실제 항목 수 → 압축 해제 크기 합."""
         if not zipfile.is_zipfile(path):
-            raise ParseError("확장자는 xlsx인데 엑셀(ZIP) 파일이 아닙니다")
+            raise ParseError(NOT_ZIP)
+        try:
+            check_entries(zip_directory(path), max_entries=self.upload.max_zip_entries,
+                          max_name_chars=self.upload.batch.max_path_chars)
+        except ZipDirectoryInvalid as exc:
+            raise ParseError(NOT_ZIP) from exc
+        except ZipEntriesExceeded as exc:
+            raise ParseError(_entries_message(exc, self.upload.max_zip_entries)) from exc
         with zipfile.ZipFile(path) as archive:
-            unpacked = sum(info.file_size for info in archive.infolist())
+            infos = archive.infolist()
+        try:
+            check_member_count(len(infos), self.upload.max_zip_entries)
+        except ZipEntriesExceeded as exc:
+            raise ParseError(_entries_message(exc, self.upload.max_zip_entries)) from exc
+        unpacked = sum(info.file_size for info in infos)
         if unpacked > self.upload.max_bytes:
             raise ParseError(f"압축을 푼 크기 {unpacked:,}바이트가 상한 {self.upload.max_bytes:,}바이트를 넘습니다")
 

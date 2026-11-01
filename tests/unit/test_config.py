@@ -337,3 +337,59 @@ def test_studio_env_uses_separate_stores_and_dry_run() -> None:
     conn = s.neo4j_conn("main")
     assert conn.uri == s.NEO4J_EVAL_URI
     assert conn.password.get_secret_value() == "eval-secret-pw"
+
+
+# ---------------------------------------------------------------- 원본 보관·묶음 업로드·본문 상한(CR-006 4.6절)
+
+
+def _with_text(tmp_path: Path, old: str, new: str) -> Path:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    return path
+
+
+def test_cr006_settings_have_design_values(settings: Settings) -> None:
+    upload, api = settings.upload, settings.api
+    assert (upload.max_name_chars, upload.max_zip_entries) == (255, 500)
+    assert upload.batch.model_dump() == {"max_archive_bytes": 20_000_000, "max_members": 50,
+                                         "max_unpacked_bytes": 50_000_000, "max_path_chars": 1024, "max_concurrent": 2}
+    assert api.max_concurrent_downloads == 4 and api.body_limit.default_bytes == 1_048_576
+    assert [(r.method, r.path, r.max_bytes) for r in api.body_limit.routes] == [
+        ("POST", "/api/v1/documents", 6_000_000), ("POST", "/api/v1/upload-batches", 52_000_000)]
+
+
+def test_members_above_zip_entries_is_rejected(tmp_path: Path) -> None:
+    path = _with_text(tmp_path, "    max_members: 50 ", "    max_members: 501 ")
+    with pytest.raises(ValidationError, match="max_members"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("value", ["0", "1001", "1.5", '"500"'])
+def test_bad_max_zip_entries_is_rejected(tmp_path: Path, value: str) -> None:
+    path = _with_text(tmp_path, "  max_zip_entries: 500 ", f"  max_zip_entries: {value} ")
+    with pytest.raises(ValidationError, match="max_zip_entries"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("old, new", [
+    ("{method: POST, path: /api/v1/documents,", "{method: HEAD, path: /api/v1/documents,"),
+    ("{method: POST, path: /api/v1/documents,", "{method: POST, path: api/v1/documents,"),
+    ("{method: POST, path: /api/v1/documents,", "{method: POST, path: /api/v1/doc uments,"),
+    ("{method: POST, path: /api/v1/documents, max_bytes: 6000000}", "{method: POST, path: /api/v1/documents, max_bytes: 0}"),
+    ("    default_bytes: 1048576 ", "    default_bytes: -1 "),
+])
+def test_bad_body_limit_rows_are_rejected(tmp_path: Path, old: str, new: str) -> None:
+    path = _with_text(tmp_path, old, new)
+    with pytest.raises(ValidationError, match="body_limit"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_source_store_dir_relative_and_absolute() -> None:
+    assert load_settings(environ=TEST_ENV, dotenv_path=None).source_store_dir() == PROJECT_ROOT / "data" / "uploads"
+    rel = load_settings(environ={**TEST_ENV, "SOURCE_STORE_DIR": "data/other"}, dotenv_path=None)
+    assert rel.source_store_dir() == PROJECT_ROOT / "data" / "other"
+    absolute = Path(PROJECT_ROOT.anchor) / "registry" / "sources"  # Windows면 'D:\registry\sources' 같은 드라이브 문자 경로
+    s = load_settings(environ={**TEST_ENV, "SOURCE_STORE_DIR": str(absolute)}, dotenv_path=None)
+    assert s.source_store_dir() == absolute
