@@ -14,7 +14,7 @@ from registry.config import Settings
 from registry.contract_examples import spec03_round1
 from registry.contracts import CONTRACT_VERSION, ReviewPayload
 from registry.ids import new_ulid
-from registry.ops_commands import MIGRATE_ORDER, RECONCILE
+from registry.ops_commands import MIGRATE_ORDER, MIGRATE_REVIEW_QUEUE
 from registry.payload_migration import PayloadMigration, classify_payload, migrate_review_payloads, plan_payloads
 from registry.stores.ops_repo import SqlOpsRepo
 
@@ -162,7 +162,7 @@ def test_replace_commits_each_row_so_a_failure_keeps_earlier_rows(ops: SqlOpsRep
 
 @pytest.mark.parametrize(("args", "hint"), [
     ([], "쓰려면 --apply. 순서: " + MIGRATE_ORDER),
-    (["--apply"], f"다음: `{RECONCILE}`"),
+    (["--apply"], f"다음: `{MIGRATE_REVIEW_QUEUE}`"),  # CR-004: 다음 이전은 검토 대기 묶음
 ])
 def test_cli_migrate_review_payloads(monkeypatch: pytest.MonkeyPatch, settings: Settings, tmp_path: Path,
                                      args: list[str], hint: str) -> None:

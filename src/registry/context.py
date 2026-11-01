@@ -27,6 +27,9 @@ from langgraph.runtime import Runtime
 
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
 from registry.llm.client import LLM, CallBudget, get_chat_model
+from registry.ontology.catalog import MemoryOntologyCatalog, Neo4jOntologyCatalog, OntologyCatalog, SnapshotCache
+from registry.ontology.compare import OntologyVersionDeps, VersionComparer
+from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
 from registry.proposals.records import OntologyHistory, ProposalDeps
@@ -131,6 +134,7 @@ class Backend:
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
     proposals: ProposalDeps
+    ontology_versions: OntologyVersionDeps  # 온톨로지 버전 열람(CR-007 V2). 웹 API만 쓴다(노드는 쓰지 않는다)
 
 
 def build_backend(settings: Settings) -> Backend:
@@ -144,7 +148,8 @@ def build_backend(settings: Settings) -> Backend:
     else:
         ctx, audit, proposals = _main_context(settings)
         backend = Backend(ctx=ctx, audit=audit, upload_dir=PROJECT_ROOT / "data" / "uploads",
-                          open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals)
+                          open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals,
+                          ontology_versions=neo4j_ontology_versions(settings, require(ctx.neo4j, "neo4j")))
     try:
         _check_runner_workers(settings, backend.ctx.ops)
     except ValueError:
@@ -196,7 +201,33 @@ def _demo_backend(settings: Settings) -> Backend:
     # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30). 응답은 GoldLibrary(data/gold)에서만 온다
     proposals = _proposal_deps(ctx, ops, FileOntologyHistory(ontology))
     return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), upload_dir=work / "uploads",
-                   open_graph=lambda: open_graph_at(work / "checkpoints.sqlite"), close=close, proposals=proposals)
+                   open_graph=lambda: open_graph_at(work / "checkpoints.sqlite"), close=close, proposals=proposals,
+                   ontology_versions=memory_ontology_versions(settings, ontology.compiled))
+
+
+def ontology_version_deps(settings: Settings, catalog: OntologyCatalog) -> OntologyVersionDeps:
+    """카탈로그 + settings.ontology_versions로 만든 비교 서비스(결과 LRU·동시 비교 세마포어, CR-007 V24)."""
+    conf = settings.ontology_versions
+    comparer = VersionComparer(cache_size=conf.diff_cache_size, max_concurrent=conf.max_concurrent_diffs,
+                               wait_seconds=conf.diff_wait_seconds, max_changes=conf.max_diff_changes)
+    return OntologyVersionDeps(catalog=catalog, comparer=comparer)
+
+
+def neo4j_ontology_versions(settings: Settings, neo4j: Neo4jClient) -> OntologyVersionDeps:
+    """운영: 제품 저장소와 같은 드라이버를 읽는 카탈로그와 설정값으로 만든 스냅샷 캐시(V6). 파이프라인 캐시는 빌려 쓰지 않는다(V25)."""
+    conf = settings.ontology_versions
+    cache = SnapshotCache(size=conf.snapshot_cache_size, failure_ttl_seconds=conf.snapshot_failure_ttl_seconds,
+                          wait_seconds=conf.snapshot_wait_seconds)
+    return ontology_version_deps(settings, Neo4jOntologyCatalog(neo4j, cache))
+
+
+def memory_ontology_versions(settings: Settings, compiled: CompiledOntology) -> OntologyVersionDeps:
+    """데모·테스트: 스냅샷 한 버전(current, git·applied 필드 null, compiler_version은 지금 COMPILER_VERSION, V15)."""
+    from registry.ontology.compile import COMPILER_VERSION
+
+    catalog = MemoryOntologyCatalog([compiled], current=compiled.version,
+                                    metas={compiled.version: {"compiler_version": COMPILER_VERSION}})
+    return ontology_version_deps(settings, catalog)
 
 
 def close_context(ctx: RegistryContext) -> None:

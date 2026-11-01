@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, get_args
 
 from registry.issues import issue_kind
@@ -12,6 +12,7 @@ STAGE_ORDER: tuple[Stage, ...] = get_args(Stage)
 
 FULL_ACTIONS = ["approve", "edit", "set_class", "reject"]
 CLASS_ONLY_ACTIONS = ["set_class", "reject"]
+RECHECK = "recheck"  # 중복 다시 확인(CR-004 D6·D7). allowed_actions에는 넣지 않고 resume_actions_for가 더한다
 
 _RESUME: tuple[Stage, ...] = ("reserve", "register")
 
@@ -77,11 +78,26 @@ def is_extracted(state: Mapping[str, Any]) -> bool:
 
 
 def allowed_actions(state: Mapping[str, Any]) -> list[str]:
-    """payload의 allowed_actions이자 재개 값 검증 기준. 추출 전이면 set_class·reject만.
+    """payload의 allowed_actions: 승인 흐름의 주 조치(payload에 저장, gold가 고정). 추출 전이면 set_class·reject만.
 
+    재개 값 검증 기준은 이 값이 아니라 resume_actions다(CR-004 D7).
     approve가 허용돼도 approve_blockers가 있으면 화면은 approve를 비활성으로 그린다.
     """
     return list(FULL_ACTIONS if is_extracted(state) else CLASS_ONLY_ACTIONS)
+
+
+def resume_actions_for(allowed: Sequence[str]) -> list[str]:
+    """재개로 받는 전체 조치(CR-004 D7). allowed는 allowed_actions(State에서 계산한 값이나 payload에 저장된 값)다.
+
+    중복 다시 확인(recheck)은 추출 뒤(allowed가 FULL_ACTIONS를 모두 포함)에만 더한다.
+    decision(재개 값 검증)·views(DraftView.resume_actions)·requests(A-19 사전 검사)가 이 함수 하나를 쓴다.
+    """
+    return [*allowed, RECHECK] if set(FULL_ACTIONS) <= set(allowed) else list(allowed)
+
+
+def resume_actions(state: Mapping[str, Any]) -> list[str]:
+    """재개 값 검증 기준(State). payload의 allowed_actions(승인 흐름의 주 조치)와 다르다(CR-004 D7)."""
+    return resume_actions_for(allowed_actions(state))
 
 
 def has_issue(state: Mapping[str, Any], stage: Stage, code: str) -> bool:

@@ -109,3 +109,16 @@ ontology_versions:              # 온톨로지 버전 열람(CR-007). 읽기 전
   diff_cache_size: 8            # (base_hash, target_hash) 비교 결과 LRU
   max_concurrent_diffs: 2       # 동시에 계산하는 비교 수
   diff_wait_seconds: 10         # 비교 차례를 기다리는 시한. 넘으면 503
+
+part_search:              # 부품 속성 검색(CR-005). 처음 정한 값이고 운영하며 조정한다. 속성 이름은 두지 않는다
+  max_criteria: 12        # 조건 수 상한(리프당 속성 6~7개의 약 2배. 같은 속성은 한 번뿐이라 실제로는 속성 수가 상한). 계약 경계 64 이하
+  page_size: 20           # 기본 쪽 크기(A-08 라우트 기본값과 같다)
+  max_page_size: 100      # 쪽 크기 상한. 계약 경계 1000 이하
+  max_scan: 5000          # 한 검색이 읽는 후보 품목 상한. 넘으면 422 SEARCH_TOO_BROAD(조용히 자르지 않는다)
+  max_blocking_keys: 50   # 블로킹 키로 좁힐 때 계열 하나에서 만드는 키 수 상한(개념 펼침 조합). 넘으면 그 계열은 범위 전체. 0이면 항상 전체(불변식 테스트·비상 스위치)
+  similar_min_score: 0.5  # similar에서 남기는 최소 점수(조건 절반 이상이 맞아야 '비슷함'). 0 초과 1 이하
+  non_key_weight: 0.5     # 핵심 속성이 아닌 조건의 가중치. 핵심 속성은 온톨로지 weight(지금 모두 1)
+  round_digits: 4         # 점수 반올림 자리(정렬·응답)
+
+review_queue:              # 검토 대기 목록(CR-004)
+  recheck_part_nos_max: 5  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다(D9)

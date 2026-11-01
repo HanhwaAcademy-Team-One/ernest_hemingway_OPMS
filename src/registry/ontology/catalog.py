@@ -27,7 +27,9 @@ if TYPE_CHECKING:
 
     from registry.stores.neo4j_client import Neo4jClient
 
-VERSION_PATH_PATTERN = r"^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$"  # V17. ASCII, 부분마다 9자리 이하
+# V17(CR-007 U2에서 넓힘). ASCII 숫자, 부분마다 1~9자리, 앞자리 0 허용(원본 SEMVER spec.py와 같은 꼴, 유니코드 숫자는 거부).
+# 부분이 9자리 이하라 version_key가 늘 int64 안이다. 부분이 10자리 이상인 버전(원본 SEMVER는 허용)은 경로로 열 수 없다(422)
+VERSION_PATH_PATTERN = r"^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$"
 # 목록 조각 오프셋의 경계. 운영 임계값이 아니다. Cypher 목록 조각(rows[$offset..$end])의 인덱스는 32비트 정수만 받는다
 # (2**62는 'Expected an integer between -2147483648 and 2147483647' 오류, 테스트 컨테이너에서 확인. 설계 V17의 2**62를 낮춤)
 SLICE_BOUND = 2**31 - 1

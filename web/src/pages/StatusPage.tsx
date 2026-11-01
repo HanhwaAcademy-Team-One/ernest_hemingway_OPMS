@@ -228,6 +228,7 @@ export default function StatusPage() {
                           <Icon name="replay" size={14} /><span>다시 처리</span>
                         </button>
                       )}
+                      {(d.status === 'registered' || d.status === 'rejected') && <Link to={`/review/${d.review_id}`} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
                       {d.status === 'registered' && d.part_no && (
                         <Link to={`/parts/${d.part_no}`}
                           className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">

@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ from registry.ontology.source import OntologySource
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
 from registry.part_no import VOID_LINKED, PartNoFormat, check_void_reason
 from registry.stores.product_repo import (
-    RESERVATION_NOT_ACTIVE, RegisterRequest, RegisterResult, Rollback,
+    RESERVATION_NOT_ACTIVE, CandidateScope, RegisterRequest, RegisterResult, Rollback,
     format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
     seed_reservation_seqs,
 )
@@ -32,6 +32,23 @@ from registry.stores.seed import SEED_SOURCE, plan_seed, supplier_part_key
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def epoch_millis(text: str | None) -> int | None:
+    """ISO 시각 문자열 → epoch 밀리초(Neo4j datetime.epochMillis와 같이 밀리초 아래는 버린다). 읽을 수 없으면 None.
+    시간대가 없는 값은 UTC로 본다."""
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return (moment - _EPOCH) // timedelta(milliseconds=1)
 
 
 @dataclass
@@ -308,3 +325,18 @@ class InMemoryProductRepo:
         for part in self.master.parts.values():
             counts[part.class_code] = counts.get(part.class_code, 0) + 1
         return counts
+
+    def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+        """Neo4j와 같은 뜻(CR-005 PS10): scope마다 클래스 집합 ∩ 키 집합, part_no 중복 제거, limit개에서 멈춘다.
+        한 번 읽은 master를 끝까지 쓴다(한 읽기 트랜잭션). 같은 입력에 같은 결과가 나오게 scope 안은 품번순으로 읽는다."""
+        master = self.master
+        found: dict[str, dict[str, Any]] = {}
+        for scope in scopes:
+            wanted, keys = set(scope.class_codes), None if scope.blocking_keys is None else set(scope.blocking_keys)
+            for part in sorted(master.parts.values(), key=lambda p: p.part_no):
+                if len(found) >= limit:
+                    return list(found.values())
+                if part.class_code in wanted and (keys is None or part.blocking_key in keys):
+                    found.setdefault(part.part_no, {**self._view(part), "created_at": part.created_at or None,
+                                                    "created_ms": epoch_millis(part.created_at)})
+        return list(found.values())
