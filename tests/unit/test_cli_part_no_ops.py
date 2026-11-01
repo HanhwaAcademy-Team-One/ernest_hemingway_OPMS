@@ -23,6 +23,7 @@ from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.parsing.base import build_parsers
+from registry.sources.local import LocalSourceStore
 from registry.proposals.records import ProposalDeps
 from registry.part_no import PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.memory_product_repo import InMemoryProductRepo
@@ -44,7 +45,8 @@ def ctx(tmp_path: Path) -> Iterator[RegistryContext]:
     yield RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
                           products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
                                                                  fmt=part_no_format()),
-                          llm=GoldLLM.from_file(GOLD), llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
+                          llm=GoldLLM.from_file(GOLD), llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
+                          sources=LocalSourceStore(tmp_path / "sources"))  # CLI run은 원본을 보관한다(CR-006 H9)
     ops.close()
 
 
@@ -62,7 +64,7 @@ def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         assert isinstance(ctx.ops, SqlOpsRepo) and isinstance(ctx.ontology, FileOntologySource)
         proposals = ProposalDeps(store=SqlProposalStore(ctx.ops), history=FileOntologyHistory(ctx.ontology),  # 조립과 같은 짝
                                  generate=no_generate)
-        return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)), upload_dir=tmp_path / "uploads",
+        return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)),
                        open_graph=lambda: nullcontext(graph), close=lambda: None,  # ctx는 픽스처가 닫는다
                        proposals=proposals)
 

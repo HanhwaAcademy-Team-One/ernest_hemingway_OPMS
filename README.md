@@ -45,6 +45,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 ### Studio
 
 `langgraph dev`는 `langgraph.json`의 `env`대로 `.env.studio`를 읽는다. 운영 저장소에 쓰지 않도록 별도 운영 DB(`data/ops.studio.sqlite`), 평가용 Neo4j(7688), `REGISTER_MODE=dry_run`을 쓴다.
+`.env.studio`의 `SOURCE_STORE_DIR=data/studio/uploads`(원본 보관 위치, CR-006)는 Studio 그래프 실행에서는 쓰이지 않는다(노드는 보관소를 읽지 않는다). `.env.studio` 값을 환경에 올리고 `registry run`을 돌릴 때만 의미가 있고, 그때 원본이 운영 보관 폴더(`data/uploads`)에 섞이지 않게 한다.
 
 가상 환경도 `.venv-studio`로 따로 둔다. Studio를 `.venv`로 띄워 두면 그 프로세스가 `.venv`의 파일을 잡아, `uv sync`가 `.venv`를 다시 만들다 반쯤 지운 채 멈춘다(10/30 실제로 일어남).
 

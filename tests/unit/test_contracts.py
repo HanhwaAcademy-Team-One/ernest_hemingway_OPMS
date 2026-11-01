@@ -18,6 +18,7 @@ from registry.parsing.text import ENCODINGS
 from registry.payload_migration import plan_payloads
 from registry.proposals import draft, records
 from registry.proposals.draft import escape_text
+from registry.sources.media import SOURCE_KINDS
 from tests.unit.test_source_chars import source_files
 
 
@@ -428,12 +429,13 @@ def test_part_search_criteria_are_a_discriminated_union() -> None:
 def test_v4_literals_match_existing_domain_code() -> None:
     """도메인 코드가 이미 있는 Literal만 여기서 비교한다. 나머지는 각 CR 구현 단위가 더한다(아래 목록)."""
     assert typing.get_args(c.TextEncoding) == ENCODINGS  # CR-006
+    assert typing.get_args(c.SourceKind) == SOURCE_KINDS  # CR-006 U1
     assert typing.get_args(c.OntologyBump) == typing.get_args(diff.BumpLevel)  # CR-007
     assert typing.get_type_hints(diff.bump_of)["return"] == diff.BumpActual  # CR-007 U1이 반환형에 이름을 붙였다
     assert typing.get_args(c.OntologyBumpActual) == typing.get_args(diff.BumpActual)
     assert typing.get_args(c.TermTargetType) == typing.get_args(TermTarget.model_fields["type"].annotation)
     # 미룬 비교(구현 단위 몫): CriterionErrorReason = part_search.CRITERION_ERRORS(CR-005 U2),
-    # SourceKind = sources.media.SOURCE_KINDS(CR-006 U1), UploadBatchKind·UploadBatchStatus·BatchSkipReason =
+    # UploadBatchKind·UploadBatchStatus·BatchSkipReason =
     # uploads.batch.BATCH_KINDS·BATCH_STATUSES·SKIP_REASONS(CR-006 U3), OntologyDiffSection = diff.DiffSection + ("term",)·
     # SnapshotProblem = catalog.UnreadableReason(CR-007 U1)
 

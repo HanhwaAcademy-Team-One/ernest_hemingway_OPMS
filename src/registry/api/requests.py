@@ -1,7 +1,8 @@
 """웹 요청을 실행기 작업으로 바꾸는 규칙(PRD 9.2절). 파이프라인 판단은 하지 않는다(그래프가 한다).
 
-여기 있는 것은 웹 API 자체의 규칙뿐이다: 업로드 검사, 처리 시작 가능 상태, 재개 요청의 멱등 키(action_id)와
-라운드 검사, 저장분(draft_edit)의 반영·버림. 승인 가능 여부·허용 조치는 그래프가 계산해 payload에 둔 값을 그대로 쓴다.
+여기 있는 것은 웹 API 자체의 규칙뿐이다: 업로드 검사 결과의 HTTP 오류 변환(검사 자체는 uploads.policy, CR-006 H10),
+처리 시작 가능 상태, 재개 요청의 멱등 키(action_id)와 라운드 검사, 저장분(draft_edit)의 반영·버림.
+승인 가능 여부·허용 조치는 그래프가 계산해 payload에 둔 값을 그대로 쓴다.
 온톨로지 제안 요청(A-17, CR-003 4.1절)은 제안 행 하나를 만들고 실행기 작업(propose)을 넣는다. 받을지는 followup.request_state가
 정한다. review_task는 쓰지 않는다(E21).
 """
@@ -9,7 +10,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import PurePosixPath
 from typing import Any, BinaryIO
 
 from registry import service
@@ -25,11 +25,10 @@ from registry.ids import new_ulid
 from registry.nodes.review import action_id as make_action_id
 from registry.proposals import followup
 from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord
+from registry.uploads import policy
 
 log = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS = ("md", "txt", "xlsx")
-XLSX_MAGIC = b"PK\x03\x04"  # xlsx는 ZIP 파일이다
 PROCESSABLE = {"uploaded": "start", "failed": "retry"}  # A-02: 상태 → 작업 종류
 EDITABLE = ("in_review", "processing")  # 저장(A-05)을 받는 상태. 반영을 넣은 뒤(실행 전) 저장분은 다음 라운드 것으로 남는다
 
@@ -47,9 +46,12 @@ def document(svc: ApiServices, task: ReviewTaskRecord) -> DocumentView:
 
 
 def documents(svc: ApiServices, tasks: list[ReviewTaskRecord]) -> list[DocumentView]:
-    """A-11. 제안 행은 검토 건 묶음으로 한 번에 읽는다."""
+    """A-11. 제안 행은 검토 건 묶음으로, 묶음 업로드(CR-006)는 묶음 id로 한 번에 읽는다."""
+    ops = require(svc.ctx.ops, "ops")
     states = proposal_states(svc.ctx, svc.proposals, tasks)
-    return [document_view(svc.ctx, t, states[t["review_id"]]) for t in tasks]
+    docs = {t["doc_id"]: ops.get_source_doc(t["doc_id"]) for t in tasks}
+    batches = ops.upload_batches_by_ids(sorted({d["batch_id"] for d in docs.values() if d and d["batch_id"]}))
+    return [document_view(svc.ctx, t, states[t["review_id"]], doc=docs[t["doc_id"]], batches=batches) for t in tasks]
 
 
 def draft(svc: ApiServices, review_id: str) -> DraftView:
@@ -60,42 +62,33 @@ def draft(svc: ApiServices, review_id: str) -> DraftView:
 # ---------------------------------------------------------------- 문서(A-01·A-02)
 
 
-def display_name(filename: str | None) -> str:
-    """표시용 원래 이름. 경로 부분은 버린다(저장 경로는 서버가 정한다)."""
-    name = PurePosixPath((filename or "").replace("\\", "/")).name
-    return name or "upload"
-
-
-def _read_capped(stream: BinaryIO, max_bytes: int) -> bytes:
-    data = stream.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ApiException(413, "FILE_TOO_LARGE", f"파일이 {max_bytes / 1_000_000:g}MB를 넘습니다",
-                           {"max_bytes": max_bytes})
-    return data
+def rejected(exc: policy.UploadRejected) -> ApiException:
+    """업로드 정책 위반 → HTTP 오류. 415(형식, zip은 묶음 업로드 안내), 413(크기), 422(이름 길이, CR-006 H11)."""
+    if exc.reason == "too_large":
+        return ApiException(413, "FILE_TOO_LARGE", str(exc), {"max_bytes": exc.limit})
+    if exc.reason == "name_too_long":
+        return ApiException(422, "FILENAME_TOO_LONG", str(exc), {"max_chars": exc.limit})
+    return ApiException(415, "UNSUPPORTED_FILE_TYPE", str(exc), {"filename": exc.filename})
 
 
 def upload(svc: ApiServices, filename: str | None, stream: BinaryIO, supplier: str | None,
            supplier_part_no: str | None) -> DocumentView:
-    name = display_name(filename)
-    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    unsupported = ApiException(415, "UNSUPPORTED_FILE_TYPE", "지원하지 않는 형식입니다. md, txt, xlsx 파일만 올릴 수 있어요.",
-                               {"filename": name})
-    if ext not in ALLOWED_EXTENSIONS:
-        raise unsupported
-    data = _read_capped(stream, svc.settings.upload.max_bytes)
-    if ext == "xlsx" and not data.startswith(XLSX_MAGIC):  # 확장자만 바꾼 파일
-        raise unsupported
+    """A-01. 검사 순서: 확장자(415) → 이름 길이(422) → 크기(413) → xlsx 매직(415) → 협력사(422). 통과하면 원본을 보관소에 두고
+    문서를 기록한다(service.register_upload, CR-006)."""
+    limits = svc.settings.upload
+    name = policy.display_name(filename)
+    try:
+        policy.check_name(name, limits)
+        data = policy.read_capped(stream, limits.max_bytes, name)
+        ext = policy.check_document(name, data, limits)
+    except policy.UploadRejected as exc:
+        raise rejected(exc) from exc
     try:
         supplier = service.check_supplier(svc.ctx, supplier)
     except service.UnknownSupplier as exc:
         raise ApiException(422, "UNKNOWN_SUPPLIER", str(exc), {"supplier": exc.supplier}) from exc
-    doc_id = new_ulid()
-    svc.upload_dir.mkdir(parents=True, exist_ok=True)
-    path = svc.upload_dir / f"{doc_id}.{ext}"
-    path.write_bytes(data)
-    review_id, _ = service.register_document(svc.ctx, path, filename=name, supplier=supplier,
-                                             supplier_part_no=supplier_part_no or None, status="uploaded",
-                                             doc_id=doc_id)
+    review_id, _ = service.register_upload(svc.ctx, data, ext=ext, filename=name, supplier=supplier,
+                                           supplier_part_no=supplier_part_no or None, status="uploaded")
     return document(svc, _task(svc, review_id))
 
 

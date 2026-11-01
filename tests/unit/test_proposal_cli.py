@@ -66,7 +66,7 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: Settings) -> 
     ctx = RegistryContext(settings=conf, ontology=ontology, ops=ops)
 
     def backend(_settings: Settings) -> Backend:
-        return Backend(ctx=ctx, audit=InMemoryRegistryAudit(None), upload_dir=tmp_path,  # type: ignore[arg-type]
+        return Backend(ctx=ctx, audit=InMemoryRegistryAudit(None),  # type: ignore[arg-type]
                        open_graph=lambda: nullcontext(None), close=lambda: None,  # type: ignore[arg-type, return-value]
                        proposals=deps)
 

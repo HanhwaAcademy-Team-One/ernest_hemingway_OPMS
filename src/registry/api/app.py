@@ -20,8 +20,10 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from registry.api import routes_documents, routes_drafts, routes_parts, routes_proposals
+from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
+from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import get_settings
 from registry.context import build_backend
@@ -44,8 +46,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.warning("재시작 전 남은 온톨로지 제안 작업 %d건을 failed(server_restarted)로 정리했다", stale)
     runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals)
     runner.start()
-    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
-                                     proposals=backend.proposals)
+    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
+                                     download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
     try:
         yield
     finally:
@@ -58,6 +60,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app = FastAPI(title="parts-registry API", version=CONTRACT_VERSION, docs_url="/docs", lifespan=_lifespan)
     app.state.services = services
     app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(BodyLimitMiddleware)  # CR-006 H44. 경로별 본문 상한(settings api.body_limit)을 요청 때 읽는다
     install_error_handlers(app)
 
     @app.get("/api/health", response_model=Health, tags=["health"])

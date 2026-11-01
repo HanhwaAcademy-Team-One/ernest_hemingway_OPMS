@@ -19,6 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from registry.api.app import create_app
 from registry.api.deps import ApiServices
+from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT, Settings
 from registry.context import RegistryContext
@@ -29,6 +30,7 @@ from registry.ontology import loader
 from registry.ontology.compile import compile_ontology
 from registry.ontology.source import Neo4jOntologyHistory, Neo4jOntologySource
 from registry.parsing.base import build_parsers
+from registry.sources.local import LocalSourceStore
 from registry.proposals.apply import LOCK_NAME, ApplyEnv, apply_proposal, git_changes
 from registry.proposals.records import ProposalDeps
 from registry.proposals.service import ProposalService
@@ -80,13 +82,15 @@ def web(client: Neo4jClient, tmp_path: Path, settings: Settings, llm: GoldLLM) -
     ops = SqlOpsRepo(f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
     ctx = RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
                           products=Neo4jProductRepo(client, fmt=part_no_format()), llm=llm,
-                          llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
+                          llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
+                          sources=LocalSourceStore(tmp_path / "sources"))
     history = Neo4jOntologyHistory(client)
     deps = ProposalDeps(store=SqlProposalStore(ops), history=history,
                         generate=ProposalService(ops=ops, ontology=ontology, history=history, llm=llm, settings=settings))
     graph = build_graph().compile(checkpointer=InMemorySaver())
     runner = Runner(ctx, lambda: nullcontext(graph), max_queue=20, sync=True, proposals=deps)
-    svc = ApiServices(ctx=ctx, runner=runner, settings=settings, upload_dir=tmp_path / "uploads", proposals=deps)
+    svc = ApiServices(ctx=ctx, runner=runner, settings=settings, proposals=deps,
+                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
     return Api(client=TestClient(create_app(svc)), services=svc)
 
 

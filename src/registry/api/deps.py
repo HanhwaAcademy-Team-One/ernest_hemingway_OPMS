@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 
 from fastapi import Request
 
+from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import Settings
 from registry.context import RegistryContext
@@ -28,9 +28,11 @@ class ApiServices:
     ctx: RegistryContext
     runner: Runner
     settings: Settings
-    upload_dir: Path  # 업로드 파일을 서버가 정한 이름({doc_id}.{확장자})으로 두는 곳
     # 온톨로지 제안 묶음(CR-003). Backend.proposals와 같은 것을 실행기에도 넘긴다(테스트는 가짜 생성 함수를 넣는다)
     proposals: ProposalDeps
+    # 원본 내려받기·원문 보기(A-24·A-25·A-28)의 동시 수 게이트(CR-006 H45). 수명 주기가 settings.api.max_concurrent_downloads로 만든다.
+    # 업로드 원본은 ctx.sources에 있다(upload_dir는 없앴다)
+    download_gate: ConcurrencyGate
     proposal_prompt_version: Callable[[], str] = proposal_prompt_version
 
 

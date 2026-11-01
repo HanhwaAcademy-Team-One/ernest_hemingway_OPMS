@@ -134,3 +134,52 @@ def test_normalizing_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert forbidden_imports(sample, NORMALIZING_FORBIDDEN), code
     sample.write_text("from registry.config import NormalizeSettings\nimport registry.statex\n", encoding="utf-8")
     assert not forbidden_imports(sample, NORMALIZING_FORBIDDEN)
+
+
+# ---------------------------------------------------------------- CR-006: 보관소·업로드 모듈 경계, 노드는 보관소를 읽지 않는다(25 R4)
+
+SRC = PROJECT_ROOT / "src" / "registry"
+NODES_DIR = SRC / "nodes"
+
+
+def cr006_module_files() -> list[Path]:
+    files = [*sorted((SRC / "sources").rglob("*.py")), *sorted((SRC / "uploads").rglob("*.py")),
+             SRC / "parsing" / "zipdir.py"]
+    assert SRC / "sources" / "local.py" in files and SRC / "uploads" / "policy.py" in files
+    return files
+
+
+@pytest.mark.parametrize("path", cr006_module_files(), ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_store_and_upload_modules_do_not_import_the_api(path: Path) -> None:
+    bad = sorted(n for n in imported(path) if n.startswith("registry.api"))
+    assert not bad, f"{path.name}가 {bad}를 import한다"
+
+
+@pytest.mark.parametrize("name", ["api/body_limit.py", "parsing/zipdir.py"])
+def test_stdlib_only_modules_import_nothing_from_registry_or_frameworks(name: str) -> None:
+    names = imported(SRC / name)
+    assert not [n for n in names if n.split(".")[0] in {"registry", "fastapi", "starlette", "sqlalchemy"}], names
+
+
+def node_sources_uses(path: Path) -> list[str]:
+    """노드 파일에서 보관소에 닿는 코드: '.sources' 속성 접근과 registry.sources import."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found = [f"{path.name}:{n.lineno} .sources" for n in ast.walk(tree)
+             if isinstance(n, ast.Attribute) and n.attr == "sources"]
+    found += [f"{path.name} import {m}" for m in imported(path) if m.startswith("registry.sources")]
+    return found
+
+
+def test_nodes_never_touch_the_source_store() -> None:
+    files = sorted(NODES_DIR.rglob("*.py"))
+    assert NODES_DIR / "__init__.py" in files and len(files) > 5
+    assert [use for path in files for use in node_sources_uses(path)] == []
+
+
+def test_node_checker_catches_attribute_and_import(tmp_path: Path) -> None:
+    sample = tmp_path / "node.py"
+    for line in ("x = ctx.sources", "from registry.sources.store import doc_key", "import registry.sources.local"):
+        sample.write_text(line + "\n", encoding="utf-8")
+        assert node_sources_uses(sample), line
+    sample.write_text("sources = 1\nprint(ctx.ops)\n", encoding="utf-8")
+    assert node_sources_uses(sample) == []

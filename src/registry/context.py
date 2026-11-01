@@ -10,10 +10,14 @@ RegistryContext에는 넣지 않는다.
 생성 함수는 proposals.service.ProposalService(같은 운영 DB·온톨로지·이력·LLM·settings)다. 참고 문서(reference_docs, 표기 일치
 후보 영향 분석)는 넘기지 않는다(2단계). 데모의 LLM은 GoldLibrary라 data/gold에 제안 응답이 없는 문서는 failed(no_prepared_response)다(E30).
 웹·실행기는 생성 서비스를 import하지 않고 ProposalDeps.generate로만 받는다(E37). 이 파일이 조립 지점이다.
+원본 보관소(CR-006 H3·H4)는 RegistryContext.sources(LocalSourceStore(SOURCE_STORE_DIR))다. 노드는 읽지 않는다(정적 테스트).
+보관 위치 검증(check_source_store_dir)은 API·CLI 시작 지점(build_backend, build_context(check_sources=True))에서만 한다.
+Studio 노드 경로(_default_context)는 보관소를 쓰지 않으므로 검증하지 않는다(검증 실패로 노드가 죽지 않게). 데모는 임시 폴더를 쓴다.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator
@@ -24,12 +28,15 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from langgraph.runtime import Runtime
+from sqlalchemy.engine import make_url
 
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
 from registry.llm.client import LLM, CallBudget, get_chat_model
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
 from registry.proposals.records import OntologyHistory, ProposalDeps
+from registry.sources.local import LocalSourceStore
+from registry.sources.store import SourceFileStore
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
@@ -60,13 +67,54 @@ class RegistryContext:
     register_mode: RegisterMode = "commit"
     # 저장소 구현체가 함께 쓰는 드라이버. 노드는 직접 쓰지 않는다(CLAUDE.md 원칙 9)
     neo4j: Neo4jClient | None = None
+    # 업로드 원본 보관소(CR-006 H4). service·API·CLI만 읽고 노드는 읽지 않는다(tests/unit/test_import_boundaries.py)
+    sources: SourceFileStore | None = None
 
 
-def build_context(settings: Settings) -> RegistryContext:
+def build_context(settings: Settings, *, check_sources: bool = False) -> RegistryContext:
+    """check_sources=True면 운영 조립 전에 보관 위치를 검증한다(CLI run·resume·retry, H3). Studio 기본 context는 하지 않는다."""
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
         # 데모 백엔드의 임시 폴더는 build_backend의 close가 지운다. 여기로 만든 것은 프로세스가 끝날 때까지 남는다
         return _demo_backend(settings).ctx
+    if check_sources:
+        check_source_store_dir(settings)
     return _main_context(settings)[0]
+
+
+def _norm(path: Path) -> Path:
+    """resolve() 뒤 대소문자·구분자를 운영체제 규칙으로 맞춘다(Windows는 대소문자를 구분하지 않는다)."""
+    return Path(os.path.normcase(path.resolve()))
+
+
+def _sqlite_dir(database_url: str) -> Path | None:
+    """SQLite 파일 DB의 폴더. 메모리 DB나 다른 방언이면 None. 상대 경로는 엔진과 같이 현재 폴더 기준이다."""
+    url = make_url(database_url)
+    if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:"):
+        return None
+    return Path(url.database).parent  # type: ignore[arg-type]  # 위에서 None을 걸렀다
+
+
+def check_source_store_dir(settings: Settings) -> Path:
+    """H3: SOURCE_STORE_DIR을 resolve()해 검증하고 그 경로를 돌려준다. 폴더를 만들지 않는다. 위반이면 ValueError(시작 거부).
+    거부: PROJECT_ROOT와 그 상위(같거나 포함), ONTOLOGY_DIR(같거나 포함하거나 그 안), SQLite DATABASE_URL 파일의 폴더(같거나 포함),
+    체크포인트 폴더 CHECKPOINTS_PATH.parent(같거나 포함). 프로젝트 안의 하위 폴더(data/uploads)와 바깥 절대 경로는 된다."""
+    resolved = settings.source_store_dir().resolve()
+    root = _norm(resolved)
+    ontology = _norm(PROJECT_ROOT / settings.ONTOLOGY_DIR)
+    problems: list[str] = []
+    if _norm(PROJECT_ROOT).is_relative_to(root):
+        problems.append(f"프로젝트 루트({PROJECT_ROOT})이거나 그 상위")
+    if root.is_relative_to(ontology) or ontology.is_relative_to(root):
+        problems.append(f"온톨로지 폴더({settings.ONTOLOGY_DIR})와 겹침")
+    db_dir = _sqlite_dir(settings.DATABASE_URL)
+    if db_dir is not None and _norm(db_dir).is_relative_to(root):
+        problems.append(f"운영 DB 폴더({db_dir})이거나 그것을 포함")
+    if _norm(CHECKPOINTS_PATH.parent).is_relative_to(root):
+        problems.append(f"체크포인트 폴더({CHECKPOINTS_PATH.parent})이거나 그것을 포함")
+    if problems:
+        raise ValueError(f"SOURCE_STORE_DIR={settings.SOURCE_STORE_DIR!r}({root})는 원본 보관 위치로 쓸 수 없다: "
+                         + ", ".join(problems))
+    return resolved
 
 
 def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit, ProposalDeps]:
@@ -85,6 +133,7 @@ def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit, P
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,
         neo4j=neo4j,
+        sources=LocalSourceStore(settings.source_store_dir().resolve()),  # 검증은 시작 지점에서(check_source_store_dir)
     )
     return ctx, Neo4jRegistryAudit(neo4j), _proposal_deps(ctx, ops, Neo4jOntologyHistory(neo4j))
 
@@ -114,26 +163,28 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
 class Backend:
     """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다.
-    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 ProposalService다."""
+    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 ProposalService다.
+    업로드 원본은 ctx.sources(CR-006)에 둔다."""
 
     ctx: RegistryContext
     audit: RegistryAudit
-    upload_dir: Path
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
     proposals: ProposalDeps
 
 
 def build_backend(settings: Settings) -> Backend:
-    """운영 백엔드: build_context(Neo4j·LLM·운영 DB) + data/checkpoints.sqlite + data/uploads.
-    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB와 업로드, 닫으면 지운다)."""
+    """운영 백엔드: build_context(Neo4j·LLM·운영 DB·원본 보관소 SOURCE_STORE_DIR) + data/checkpoints.sqlite.
+    보관 위치를 먼저 검증한다(H3, 위반이면 ValueError로 시작 거부).
+    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB와 업로드 원본, 닫으면 지운다. 검증 대상이 아니다)."""
     if settings.REGISTRY_BACKEND not in BACKENDS:
         raise ValueError(f"REGISTRY_BACKEND는 {BACKENDS} 중 하나다: {settings.REGISTRY_BACKEND!r}")
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
         return _demo_backend(settings)
+    check_source_store_dir(settings)
     ctx, audit, proposals = _main_context(settings)
-    return Backend(ctx=ctx, audit=audit, upload_dir=PROJECT_ROOT / "data" / "uploads",
-                   open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals)
+    return Backend(ctx=ctx, audit=audit, open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx),
+                   proposals=proposals)
 
 
 def _demo_backend(settings: Settings) -> Backend:
@@ -165,6 +216,7 @@ def _demo_backend(settings: Settings) -> Backend:
         settings=settings,
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,
+        sources=LocalSourceStore(work / "uploads"),  # H13. 임시 폴더(닫으면 지운다)
     )
     graph = build_graph().compile(checkpointer=InMemorySaver())  # 실행기 작업 스레드만 쓴다
 
@@ -174,8 +226,8 @@ def _demo_backend(settings: Settings) -> Backend:
 
     # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30). 응답은 GoldLibrary(data/gold)에서만 온다
     proposals = _proposal_deps(ctx, ops, FileOntologyHistory(ontology))
-    return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), upload_dir=work / "uploads",
-                   open_graph=lambda: nullcontext(graph), close=close, proposals=proposals)
+    return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), open_graph=lambda: nullcontext(graph), close=close,
+                   proposals=proposals)
 
 
 def close_context(ctx: RegistryContext) -> None:

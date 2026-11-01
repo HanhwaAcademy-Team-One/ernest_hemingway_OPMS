@@ -13,12 +13,14 @@ from sqlalchemy.engine import make_url
 
 from registry.api.app import create_app
 from registry.api.deps import ApiServices
+from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import load_settings
 from registry.context import Backend, build_backend, build_context
 from registry.contracts import DraftView, ReviewPayload
 from registry.llm.gold_llm import GoldLibrary
 from registry.proposals.records import ERROR_MESSAGES
+from registry.sources.local import LocalSourceStore
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.registry_audit import InMemoryRegistryAudit
@@ -37,8 +39,8 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     settings = load_settings(environ=GOLD_ENV, dotenv_path=None)
     backend = build_backend(settings)
     runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
-    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
-                      proposals=backend.proposals)
+    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
+                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
@@ -87,7 +89,9 @@ def test_low_confidence_set_class_then_register_new_part(demo: tuple[Api, Backen
     api.run()
     result = api.action(approve.json()["action_id"])["result"]
     assert result["review_status"] == "registered" and result["part_no"] == "P-00000000004"
-    assert api.client.get("/api/v1/parts/P-00000000004").json()["documents"][0]["review_id"] == rid
+    linked = api.client.get("/api/v1/parts/P-00000000004").json()["documents"][0]
+    assert linked["review_id"] == rid
+    assert linked["source_kind"] == "text" and "storage_key" not in linked  # CR-006: 키 대신 원본 종류(A-09)
 
 
 def test_demo_proposal_without_prepared_response_fails(demo: tuple[Api, Backend]) -> None:
@@ -107,11 +111,17 @@ def test_demo_proposal_without_prepared_response_fails(demo: tuple[Api, Backend]
     assert after["can_request_proposal"] is True and after["document"]["proposal_state"] == "failed"
 
 
-def test_close_removes_work_dir() -> None:
-    backend = build_backend(load_settings(environ=GOLD_ENV, dotenv_path=None))
-    work = backend.upload_dir.parent
-    assert work.is_dir() and (SPECS / "spec_03_bom_sts.txt").is_file()
-    backend.ctx.ops.get_review_task("X")  # 운영 DB 파일을 연다
+def test_close_removes_work_dir_with_the_stored_originals(demo: tuple[Api, Backend]) -> None:
+    """데모의 원본 보관소는 임시 폴더 아래다(CR-006 H13). 닫으면 운영 DB와 보관 원본을 폴더째 지운다."""
+    api, backend = demo
+    sources = backend.ctx.sources
+    assert isinstance(sources, LocalSourceStore)
+    work = sources.root.parent
+    assert work.name.startswith("registry-demo-") and not sources.root.exists()  # 조립은 폴더를 만들지 않는다
+    doc = api.upload("spec_03_bom_sts.txt").json()
+    stored = api.ops.get_source_doc(doc["doc_id"])
+    assert stored is not None and stored["storage_key"] is not None
+    assert sources.local_path(stored["storage_key"]).read_bytes() == (SPECS / "spec_03_bom_sts.txt").read_bytes()
     backend.close()
     assert not work.exists()
 

@@ -15,13 +15,14 @@ from registry.contracts import (
     CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
     OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView, ProposalQuote,
     ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
-    ProposedPropertyView, StageView,
+    ProposedPropertyView, StageView, UploadBatchRef,
 )
 from registry.context import RegistryContext, require
 from registry.ontology.compiled import CompiledOntology
 from registry.proposals import followup
 from registry.proposals.records import ERROR_MESSAGES, ProposalDeps, ProposalRecord, proposal_key
-from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord
+from registry.sources.media import source_kind_of
+from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord, SourceDocRecord, UploadBatchRecord
 
 REVIEW = PIPELINE_STAGES.index("review")
 
@@ -47,11 +48,25 @@ def action_view(record: ActionRecord) -> ActionView:
                                                              "error")})
 
 
-def document_view(ctx: RegistryContext, task: ReviewTaskRecord,
-                  proposal_state: ProposalState | None = None) -> DocumentView:
-    """proposal_state는 proposal_states()·draft_view가 계산한 값을 그대로 받는다(제안이 없으면 None)."""
+def batch_ref(ctx: RegistryContext, doc: SourceDocRecord,
+              batches: Mapping[str, UploadBatchRecord] | None = None) -> UploadBatchRef | None:
+    """문서를 올린 묶음(CR-006). batches를 주면(A-11) 그것에서만 찾고, 없으면 운영 DB에서 하나를 읽는다."""
+    batch_id = doc["batch_id"]
+    if batch_id is None:
+        return None
+    batch = batches.get(batch_id) if batches is not None else require(ctx.ops, "ops").get_upload_batch(batch_id)
+    if batch is None:  # 묶음 행은 문서보다 먼저 쓰므로 정상 경로에는 없다(reconcile이 볼 일)
+        return None
+    return UploadBatchRef(batch_id=batch["batch_id"], kind=batch["kind"], filename=batch["filename"])  # type: ignore[arg-type]  # DB 문자열
+
+
+def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: ProposalState | None = None, *,
+                  doc: SourceDocRecord | None = None,
+                  batches: Mapping[str, UploadBatchRecord] | None = None) -> DocumentView:
+    """proposal_state는 proposal_states()·draft_view가 계산한 값을 그대로 받는다(제안이 없으면 None).
+    doc·batches는 목록(A-11)이 미리 읽은 값이다. source_kind·batch·relative_path(CR-006)는 항상 채운다(보관 안 함·묶음 아님은 null)."""
     ops = require(ctx.ops, "ops")
-    doc = ops.get_source_doc(task["doc_id"])
+    doc = doc if doc is not None else ops.get_source_doc(task["doc_id"])
     if doc is None:
         raise ApiException(404, "DOCUMENT_NOT_FOUND", "문서를 찾을 수 없습니다")
     payload = ops.current_payload(task["review_id"])
@@ -68,6 +83,8 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord,
         duplicate_of=DocumentRef(doc_id=earlier["doc_id"], doc_no=earlier["doc_no"], filename=earlier["filename"],
                                  uploaded_at=earlier["uploaded_at"]) if earlier else None,
         proposal_state=proposal_state, uploaded_at=doc["uploaded_at"], updated_at=task["updated_at"],
+        source_kind=source_kind_of(doc["storage_key"]), batch=batch_ref(ctx, doc, batches),
+        relative_path=doc["relative_path"],
     )
 
 
@@ -254,7 +271,8 @@ def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str
                "display": _display(spec, detail["values"][spec["prop_key"]], snapshot)}
               for spec in snapshot.property_specs(detail["class_code"])
               if detail["values"].get(spec["prop_key"]) is not None]
-    documents = require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"])
+    documents = [{**{k: v for k, v in d.items() if k != "storage_key"}, "source_kind": source_kind_of(d["storage_key"])}
+                 for d in require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"])]  # CR-006: 키 대신 원본 종류
     return PartView.model_validate({
         "part_no": detail["part_no"], "label": snapshot.part_label(detail["class_code"], detail["values"]),
         "class_code": detail["class_code"], "class_label": label, "path": path, "path_labels": path_labels,
