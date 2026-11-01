@@ -12,11 +12,13 @@ DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 �
   부르지 않는다(tests/unit/test_ops_concurrency.py의 정적 검사)
 - SQLite 파일 DB는 WAL이고, 쓰기 트랜잭션은 BEGIN IMMEDIATE로 시작해 쓰기 잠금을 처음부터 잡는다(잠금 승격 없음, P6)
 - 같은 트랜잭션의 다른 쓰기를 지켜야 하는 멱등 INSERT는 insert_or_ignore(저장점 + IntegrityError)로 한다. 방언별 ON CONFLICT 금지
+- 읽기 세션은 읽기 표시(READ_ONLY_OPTION)가 붙은 엔진으로 열고, 엔진 이벤트(before_cursor_execute)가 그 연결의 읽기 아닌 문장을 막는다
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Collection, Iterator, Mapping
@@ -30,7 +32,7 @@ from sqlalchemy import (
     inspect, select, text, update,
 )
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column
 from sqlalchemy.pool import StaticPool
 
@@ -396,6 +398,8 @@ WRITE_OPTION = "registry_write"  # 쓰기 세션 표시(엔진 실행 옵션). b
 BEGIN_WRITE = "BEGIN IMMEDIATE"  # 쓰기 잠금을 트랜잭션 시작에서 잡는다(잠금 승격 없음, CR-008 P6)
 BEGIN_READ = "BEGIN"
 WAL = "wal"
+# 읽기 세션 표시(엔진 실행 옵션, CR-008 U1b). 실행 옵션은 Connection(체크아웃 하나)에 붙어 같은 풀의 쓰기 연결로 새지 않는다
+READ_ONLY_OPTION = "registry_read_only"
 
 ACTION_FIELDS = frozenset(c.name for c in ApiActionRow.__table__.columns) - {"action_id", "created_at", "updated_at"}
 
@@ -430,13 +434,17 @@ _TRANSITION_FIELDS = _TASK_FIELDS - {"status"}  # 상태는 to로만 쓴다
 
 
 class _ReadOnlySession(Session):
-    """읽기 세션(CR-008 P7). 쓰면 쓰기 잠금 없이 쓰게 되므로(잠금 승격·BUSY_SNAPSHOT) add·flush·commit과 DML 실행을 막는다."""
+    """읽기 세션(CR-008 P7). 쓰면 쓰기 잠금 없이 쓰게 되므로(잠금 승격·BUSY_SNAPSHOT) add·merge·flush·commit과 DML 실행을 막는다.
+    이 검사는 이른 안내이고, 마지막 방어는 읽기 연결의 문장 검사(_refuse_writes_on_read: text()·exec_driver_sql도 막는다)다."""
 
     def add(self, instance: object, _warn: bool = True) -> None:
         raise RuntimeError("읽기 세션에서 쓰기를 시도했다(add). write_session()을 쓴다")
 
     def add_all(self, instances: Any) -> None:
         raise RuntimeError("읽기 세션에서 쓰기를 시도했다(add_all). write_session()을 쓴다")
+
+    def merge(self, instance: Any, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("읽기 세션에서 쓰기를 시도했다(merge). write_session()을 쓴다")
 
     def delete(self, instance: object) -> None:
         raise RuntimeError("읽기 세션에서 쓰기를 시도했다(delete). write_session()을 쓴다")
@@ -453,12 +461,70 @@ class _ReadOnlySession(Session):
         return super().execute(statement, *args, **kwargs)
 
 
+# 읽기 연결에서 내도 되는 문장(_is_read_statement). 앞의 공백·주석·여는 괄호를 건너뛴 첫 낱말로 고른다
+_LEADING = re.compile(r"\A(?:\s+|--[^\n]*(?:\n|\Z)|/\*.*?\*/|\()*", re.DOTALL)
+_TRANSACTION_WORDS = frozenset({"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"})  # 세션 장치의 트랜잭션 제어
+_WRITE_LOCK_BEGIN = re.compile(r"\ABEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\b", re.IGNORECASE)  # 쓰기 잠금을 잡는 BEGIN
+_DML_WORDS = re.compile(r"\b(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT)\b", re.IGNORECASE)  # WITH 안의 쓰기(PostgreSQL)
+# 인자를 받는 읽기 PRAGMA(스키마 살피기). 그 밖의 PRAGMA는 인자·'=' 없는 조회 형태만 읽기다(PRAGMA x(값)·x=값은 설정)
+_READ_PRAGMAS_WITH_ARG = frozenset({"table_info", "table_xinfo", "index_list", "index_info", "index_xinfo",
+                                    "foreign_key_list"})
+_PRAGMA = re.compile(r"\APRAGMA\s+(?:\w+\.)?(\w+)\s*([(=])?", re.IGNORECASE)
+
+
+def _is_read_statement(statement: str) -> bool:
+    """읽기 연결에서 허용하는 문장인가. SELECT, 쓰기 낱말이 없는 WITH … SELECT, 읽기 형태 PRAGMA, 트랜잭션 제어
+    (BEGIN(IMMEDIATE·EXCLUSIVE 제외)·COMMIT·END·ROLLBACK·SAVEPOINT·RELEASE). 그 밖(INSERT·UPDATE·DELETE·DDL·EXPLAIN 등)은 거절.
+    WITH는 문자열 리터럴 안의 쓰기 낱말도 거절한다(보수적). SELECT가 부르는 함수의 부수 효과(nextval 등)는 보지 않는다.
+    문장 여럿(끝 아닌 곳의 ';', PostgreSQL 드라이버는 한 번에 낸다)도 거절한다(리터럴 안의 ';'까지, 보수적)."""
+    leading = _LEADING.match(statement)
+    body = statement[leading.end():] if leading else statement
+    if ";" in body.rstrip().rstrip(";"):
+        return False
+    words = body.split(None, 1)
+    word = words[0].upper() if words else ""
+    if word == "SELECT":
+        return True
+    if word == "WITH":
+        return _DML_WORDS.search(body) is None
+    if word == "PRAGMA":
+        found = _PRAGMA.match(body)
+        if found is None:
+            return False
+        name, arg = found.group(1).lower(), found.group(2)
+        return arg is None or (arg == "(" and name in _READ_PRAGMAS_WITH_ARG)
+    return word in _TRANSACTION_WORDS and _WRITE_LOCK_BEGIN.match(body) is None
+
+
+def _refuse_writes_on_read(conn: Connection, _cursor: Any, statement: str, *_: Any) -> None:
+    """엔진 이벤트(before_cursor_execute). 읽기 표시(READ_ONLY_OPTION)가 붙은 연결의 읽기 아닌 문장을 내기 전에 막는다.
+    ORM 밖의 쓰기(text("UPDATE …"), exec_driver_sql("DELETE …"))도 여기서 걸린다. 쓰기·스키마 연결에는 표시가 없어 그대로 지나간다."""
+    if conn.get_execution_options().get(READ_ONLY_OPTION) and not _is_read_statement(statement):
+        head = " ".join(statement.split()[:2])
+        raise RuntimeError(f"읽기 세션에서 읽기가 아닌 문장({head} …)을 실행하려 했다. write_session()을 쓴다")
+
+
+def _primary_key(row: object) -> tuple[Any, ...] | None:
+    """row의 기본 키(SQLAlchemy 매퍼에서 얻는다). 하나라도 비었으면(자동 증가 등) None."""
+    key = tuple(inspect(type(row)).primary_key_from_instance(row))
+    return None if any(v is None for v in key) else key
+
+
 def insert_or_ignore(s: Session, row: object) -> bool:
-    """멱등 INSERT(CR-008 8.4절 규칙 2·4). write_session() 안에서 부른다. 저장점(begin_nested) 안에서 add·flush하고,
-    같은 키가 있어 IntegrityError면 저장점만 되돌리고 False(같은 트랜잭션의 앞선 쓰기는 남는다). 새로 넣었으면 True.
+    """멱등 INSERT(CR-008 8.4절 규칙 2·4). write_session() 안에서 부른다. 이미 있으면 False, 새로 넣었으면 True.
+    1) 먼저 s.get(type(row), 기본 키)로 본다. 세션이 그 키의 객체를 이미 들고 있으면(identity map) SQL 없이, 아니면 SELECT로
+       찾는다(autoflush가 앞선 쓰기를 먼저 내보내므로 같은 세션에서 add만 한 객체도 찾는다). 있으면 이 행은 flush하지 않고 False.
+       (세션이 든 객체와 같은 키의 새 객체를 flush하면 SAWarning(conflicts with persistent instance)과 함께 헛된 INSERT를 내고,
+       SQLAlchemy 판에 따라 IntegrityError가 아닌 FlushError가 날 수 있다. 그 경우를 저장점 경로에 맡기지 않는다)
+    2) 없으면 저장점(begin_nested) 안에서 add·flush한다. 그 사이 다른 연결이 같은 키를 커밋해(PostgreSQL read committed 경합)
+       IntegrityError면 저장점만 되돌리고 False(같은 트랜잭션의 앞선 쓰기는 남는다). 기본 키 밖의 고유 제약도 이 길로 잡는다.
     방언별 ON CONFLICT·INSERT OR IGNORE를 쓰지 않는다(PostgreSQL 이식성).
     한계: 메모리 DB(단위 테스트, pysqlite 레거시 트랜잭션)에서는 이것이 트랜잭션의 첫 쓰기면 SAVEPOINT가 트랜잭션을 열고 RELEASE가
-    커밋해 바깥 롤백이 이 행을 되돌리지 못한다. 파일 SQLite(BEGIN IMMEDIATE)·PostgreSQL은 바깥 트랜잭션에 묶인다."""
+    커밋해 바깥 롤백이 이 행을 되돌리지 못한다. 파일 SQLite(BEGIN IMMEDIATE)·PostgreSQL은 바깥 트랜잭션에 묶인다.
+    그래서 호출하는 쪽의 롤백 테스트는 파일 DB 픽스처로 한다(8.4절 규칙 2)."""
+    key = _primary_key(row)
+    if key is not None and s.get(type(row), key) is not None:
+        return False
     try:
         with s.begin_nested():  # 들어갈 때 앞선 쓰기를 flush하고, 나갈 때 이 행을 flush한다
             s.add(row)
@@ -502,6 +568,7 @@ class SqlOpsRepo:
     def __init__(self, url: str) -> None:
         self.url = url
         self._engine: Engine | None = None
+        self._reader: Engine | None = None  # engine.execution_options(registry_read_only=True): 읽기 아닌 문장을 막는다
         self._writer: Engine | None = None  # engine.execution_options(registry_write=True): begin 이벤트가 BEGIN IMMEDIATE
         self._engine_lock = threading.Lock()
 
@@ -516,16 +583,17 @@ class SqlOpsRepo:
         """읽기 엔진(Protocol 밖). 세션은 read_session()·write_session()으로만 연다."""
         return self._engines()[0]
 
-    def _engines(self) -> tuple[Engine, Engine]:
-        engine, writer = self._engine, self._writer
-        if engine is not None and writer is not None:
-            return engine, writer
+    def _engines(self) -> tuple[Engine, Engine, Engine]:
+        """(바탕 엔진, 읽기 엔진, 쓰기 엔진). 읽기·쓰기는 바탕 엔진의 실행 옵션 사본이라 풀과 이벤트를 같이 쓴다."""
+        engine, reader, writer = self._engine, self._reader, self._writer
+        if engine is not None and reader is not None and writer is not None:
+            return engine, reader, writer
         with self._engine_lock:
-            if self._engine is None or self._writer is None:  # 이중 확인: 기다린 쪽은 먼저 만든 엔진을 쓴다
-                self._engine, self._writer = self._create_engines()
-            return self._engine, self._writer
+            if self._engine is None or self._reader is None or self._writer is None:  # 이중 확인: 먼저 만든 엔진을 쓴다
+                self._engine, self._reader, self._writer = self._create_engines()
+            return self._engine, self._reader, self._writer
 
-    def _create_engines(self) -> tuple[Engine, Engine]:
+    def _create_engines(self) -> tuple[Engine, Engine, Engine]:
         url = make_url(self.url)
         if self.shares_one_connection:
             engine = create_engine(self.url, poolclass=StaticPool, connect_args={"check_same_thread": False})
@@ -535,29 +603,32 @@ class SqlOpsRepo:
             engine = create_engine(self.url)
             if url.get_backend_name() == "sqlite":
                 _tune_sqlite_file(engine)
+        event.listen(engine, "before_cursor_execute", _refuse_writes_on_read)  # 읽기 표시가 있는 연결만 본다
+        reader = engine.execution_options(**{READ_ONLY_OPTION: True})
         writer = engine.execution_options(**{WRITE_OPTION: True})
         Base.metadata.create_all(writer)  # DDL도 쓰기 잠금부터
         _add_missing_columns(engine, writer)
         _ensure_unique_indexes(writer)
-        return engine, writer
+        return engine, reader, writer
 
     def close(self) -> None:
         with self._engine_lock:
             if self._engine is not None:  # 만든 적이 없으면 만들지 않는다
                 self._engine.dispose()
-            self._engine = self._writer = None
+            self._engine = self._reader = self._writer = None
 
     @contextmanager
     def read_session(self) -> Iterator[Session]:
-        """읽기 세션(Protocol 밖, SQL 구현의 도구). 쓰면 RuntimeError(_ReadOnlySession). 읽기 트랜잭션은 BEGIN(스냅샷 하나)."""
-        with _ReadOnlySession(self._engines()[0], autoflush=False, expire_on_commit=False) as s:
+        """읽기 세션(Protocol 밖, SQL 구현의 도구). 쓰면 RuntimeError(_ReadOnlySession, 읽기 엔진의 문장 검사).
+        읽기 트랜잭션은 BEGIN(스냅샷 하나)."""
+        with _ReadOnlySession(self._engines()[1], autoflush=False, expire_on_commit=False) as s:
             yield s
 
     @contextmanager
     def write_session(self) -> Iterator[Session]:
         """쓰기 세션(Protocol 밖, SQL 구현의 도구). SQLite 파일은 BEGIN IMMEDIATE로 시작해 커밋까지 한 번에 한다.
         예외면 롤백한다. 안에서 LLM·Neo4j·네트워크·파일 대기를 하지 않는다(8.4절 규칙 7)."""
-        with Session(self._engines()[1], expire_on_commit=False) as s, s.begin():
+        with Session(self._engines()[2], expire_on_commit=False) as s, s.begin():
             yield s
 
     # ---- Step 1
@@ -923,28 +994,34 @@ def _has_column(engine: Engine, table: str, column: str) -> bool:
 
 def _add_missing_columns(engine: Engine, writer: Engine) -> None:
     """이미 있는 파일에 없는 컬럼만 더한다(고정 DDL, 값은 null). 열마다 쓰기 트랜잭션 하나(BEGIN IMMEDIATE).
-    다른 프로세스가 먼저 더했거나(duplicate column) 잠금을 기다리다 실패하면(database is locked) 다시 살펴보고,
-    그래도 열이 없을 때만 원래 오류를 다시 던진다."""
+    다른 프로세스가 먼저 더했거나(SQLite duplicate column = OperationalError, PostgreSQL DuplicateColumn = ProgrammingError)
+    잠금을 기다리다 실패하면(database is locked) 다시 살펴보고, 그래도 열이 없을 때만 원래 오류를 다시 던진다."""
     for table, column, ddl in _ADD_COLUMNS:
         if _has_column(engine, table, column):
             continue
         try:
             with writer.begin() as conn:
                 conn.execute(text(ddl))
-        except OperationalError:
+        except (OperationalError, ProgrammingError):
             if not _has_column(engine, table, column):
                 raise
             log.info("다른 연결이 먼저 %s.%s 열을 더했다", table, column)
 
 
 def _ensure_unique_indexes(writer: Engine) -> None:
-    """표시 번호 고유 인덱스(P20). 쓰기 트랜잭션 하나에서 표마다 중복을 먼저 세고, 없을 때만 만든다(IF NOT EXISTS).
-    중복이 있으면 만들지 않고 경고만 남긴다(시작은 계속한다). 다음 시작에서 다시 검사한다."""
-    with writer.begin() as conn:
-        for name, column, ddl in _UNIQUE_INDEXES:
-            repeated = conn.execute(select(column).group_by(column).having(func.count() > 1)).scalars().all()
-            if repeated:
-                log.warning("%s 중복 %d건이라 고유 인덱스 %s를 만들지 않았다. registry reconcile 검사 11 참고",
-                            column, len(repeated), name)
-                continue
-            conn.execute(text(ddl))
+    """표시 번호 고유 인덱스(P20). 인덱스마다 쓰기 트랜잭션 하나에서 중복을 먼저 세고, 없을 때만 만든다(IF NOT EXISTS).
+    중복이 있으면 만들지 않고 경고만 남긴다(시작은 계속한다). 다음 시작에서 다시 검사한다.
+    만들다 실패해도(세고 만드는 사이 다른 연결이 중복을 넣음 = IntegrityError, 잠금 실패 = OperationalError) 같은 길이다:
+    그 인덱스의 트랜잭션만 되돌리고 경고, 다음 인덱스로 간다(다음 시작에서 다시)."""
+    for name, column, ddl in _UNIQUE_INDEXES:
+        try:
+            with writer.begin() as conn:
+                repeated = conn.execute(select(column).group_by(column).having(func.count() > 1)).scalars().all()
+                if repeated:
+                    log.warning("%s 중복 %d건이라 고유 인덱스 %s를 만들지 않았다. registry reconcile 검사 11 참고",
+                                column, len(repeated), name)
+                    continue
+                conn.execute(text(ddl))
+        except (IntegrityError, OperationalError) as exc:
+            log.warning("고유 인덱스 %s를 만들지 못했다(%s). 다음 시작에서 다시 시도한다. registry reconcile 검사 11 참고",
+                        name, type(exc).__name__)
