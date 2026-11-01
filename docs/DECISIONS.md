@@ -752,6 +752,84 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - `introduced`는 코드 집합만 본다. 지웠다 되살린 코드는 다시 생긴 버전을 '도입'으로 본다(기록값과 함께 보여 사람이 판단한다)
 - 원본 SEMVER가 자릿수를 제한하지 않아 부분 10자리 이상 버전은 웹에서 열 수 없다. 좁히는 것은 컴파일 규칙 변경이라 후속
 
+## CR-008 여러 문서 병렬 처리와 PostgreSQL 도입 범위 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-008-parallel-postgres.md`](changes/CR-008-parallel-postgres.md)(v2 승인, 결정 P1~P23)다. 원문 이슈는 #9 "여러 문서를 올리면 한 건씩 차례로 처리된다"와 #12 "PostgreSQL 도입 범위"다. 시간의 97% 이상이 LLM 응답 대기라(10/31 측정, 8건 63.2초) 한 프로세스 안에서 문서를 동시에 처리하고, 그 전제가 되는 결함(D1~D5, D7~D10)을 고쳤다. PostgreSQL은 넣지 않고 이전 계획(M0~M5)만 정했다. 이 절은 결정 요약만 둔다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(운영 DB 동시성·BUG-004, 묶음 맨 앞) → U1b(교차 검토 반영) → U2(실행기 N·`JobQueue`) → U3('처리 중' 진입) ‖ U4(화면) → U5(부하 확인·Neo4j 잠금 테스트·문서·기본값). 계약은 바뀌지 않았다. 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'(U1·U1b·U2·U3·U5)에 적었다. PRD에는 1절 범위 표(파이프라인 행), #web-api(A-02 행, '실행기', ''처리 중' 진입'), #ops-db('동시성 규칙'), #runtime('검토 payload 이전'·'운영 순서'·'동시성'·'표시 번호 정합'·'시작 정리'), 마지막 절(PostgreSQL 순서)에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+
+**번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다): reconcile 검사 가번호 10(표시 번호 중복) → **검사 11**(CR-006 원본 보관이 10). 새 API는 없다.
+
+### 결정 요약
+
+출처: **설계** = 설계서 v2. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| P1 | 병렬의 단위는 문서(검토 건)이고 한 프로세스 안의 작업 스레드 N개다. 노드 병렬·asyncio·다중 프로세스는 버렸다 | 설계 |
+| P2·P23 | `api.runner_workers`(스키마 경계 1~4, `MAX_RUNNER_WORKERS`). U2에서 1로 넣고, U5 부하 확인을 통과해 **기본값 2**로 올렸다. 4는 실제 모델 측정(공급자 rate limit, F6) 뒤 | 설계 → 구현(U5) |
+| P3 | 검토 건별 직렬: 같은 review_id의 작업은 종류와 상관없이 동시에 돌지 않고, 꺼낼 때는 돌고 있지 않은 검토 건의 가장 먼저 넣은 작업 | 설계 |
+| P4 | 대기열 Protocol `JobQueue`와 `MemoryJobQueue`(`api/job_queue.py`). 실행기의 운영 DB 쓰기는 `Runner`에 남긴다. 영속 큐(M3) 때 Protocol을 고친다 | 설계 |
+| P5 | 그래프·체크포인터(`SqliteSaver` 연결 하나 + 저장기 잠금)는 `start()`에서 한 번 열어 모든 작업 스레드가 같이 쓴다. 정확성은 잠금이 지키고 직렬화 비용은 받아들인다(아래 '업그레이드 확인') | 설계 |
+| P6·P7 | SQLite 파일은 WAL, 암묵 BEGIN 끔, 쓰기 `BEGIN IMMEDIATE`·읽기 `BEGIN`. 세션은 `write_session()`·`read_session()`뿐이고 읽고 쓰는 메서드는 부모 행을 `with_for_update`로 읽는다(PostgreSQL 대비). **구현**: 읽기 세션은 `add`·`delete`·`merge`·DML 문장도 막는다(읽기 엔진의 실행 옵션 + `before_cursor_execute`, U1·U1b). 멱등 INSERT는 저장점 도우미 `insert_or_ignore`가 표준(8.4절 규칙 2) | 설계 → 구현 |
+| P8 | `SqlOpsRepo.engine`은 잠금으로 한 번만 만든다 | 설계 |
+| P9 | 작업 스레드 2 이상 + 메모리 SQLite면 `build_backend`가 시작을 거부한다 | 설계 |
+| P10 | A-02는 조건부 전이로 한 번만. **구현**: 직접 전이 대신 `service.claim_review(from_={읽은 상태})`(U3) | 설계 → 구현 |
+| P11 | 화면 업로드는 차례대로, 실패는 파일별. 문서 현황의 `uploaded`에 '처리 시작' | 설계 |
+| P12 | 작업마다 시작·끝 로그(종류, review_id, 스레드, 대기·실행 시간, 결과). 문서 내용은 남기지 않는다 | 설계 |
+| P13 | 데모 체크포인터를 임시 폴더의 `SqliteSaver`로, 체크포인터를 여는 곳은 `context.open_graph_at` 하나. **구현**: CLI `_pipeline`의 전환은 U3가 했다(파일 소유) | 설계 → 구현 |
+| P14 | SQLite에서 다중 프로세스는 지원하지 않는다(uvicorn worker 1개, `fail_stale` 전제 그대로) | 설계 |
+| P15·P16 | PostgreSQL은 이번 묶음에 넣지 않는다. 순서는 M1 운영 DB → M2 체크포인터 → M3 영속 작업 큐 → M4 다중 프로세스 → M5 ERP·MES outbox. Neo4j는 부품·온톨로지 정본으로 남는다. 스키마 이전은 Alembic 권고 | 설계(**승인 필요(의존성)**) |
+| P17 | 계약 변경 없음 | 설계 |
+| P18 | '처리 중' 진입은 모두 조건부 전이다. CLI `resume`은 in_review, `retry`는 failed일 때만, `retry --from-processing`은 processing도. **구현**: 웹 재개는 `claim_review`를 부르지 않고 전이와 작업 행(`create_action`·`take_draft_edits_into_action`의 키워드 인자 `claim`, 슈퍼바이저 승인)을 한 트랜잭션에서 한다(작업 없는 processing·되돌리기 경로가 없다). 진 쪽이 같은 라운드의 다른 종류를 만난 경우는 409 `ACTION_EXISTS`. `ReviewBusy`는 `stores/ops_repo.py`에 있고 service가 다시 내보낸다. CLI `resume`은 재개 값 검사를 진입 전에 한다(U3) | 설계 → 구현 |
+| P19 | 실행기는 자기가 쥔 상태만 실패로 바꾼다. **구현**: `service._drive`도 같은 규칙이다. 그래프 안의 노드가 상태를 쓰므로 `_OwnStatuses`가 이 실행이 마지막으로 쓴 상태를 기억해 `from_={processing 또는 그 상태}`로 실패·결과를 쓰고, 지면 경고만 남긴다(U2·U3). 실행 준비부터 결과 기록까지 `BaseException`도 잡는다 | 설계 → 구현 |
+| P20 | 고유 인덱스 `uq_review_task_review_no`·`uq_source_doc_doc_no`는 중복이 없을 때만 만들고, 있으면 경고 + reconcile **검사 11** 보고. **구현**: 인덱스마다 트랜잭션 하나, 만들기 실패도 경고만(U1b). 출력 줄은 `cli.py`(`display_numbers`) | 설계 → 구현 |
+| P21 | `migrate review-payloads --apply`는 행마다 커밋. 오래 걸릴 수 있는 쓰기 명령(이전, reconcile `--apply`, `proposal apply`)은 서버를 끄고 실행 | 설계 |
+| P22 | 부하 확인은 `tests/load/`·마커 `load`. `testpaths`를 `tests/unit`·`tests/gold`·`tests/integration`으로 좁혀 기본 실행(`-m "not neo4j"` 포함)에서 뺀다. skip을 쓰지 않는다 | 설계 |
+
+### BUG-004 표시 번호 중복(U1에서 고침)
+
+- **증상**: 업로드가 겹치면 서로 다른 문서·검토 건이 같은 `doc-NNNN`·`rv-NNNN`을 받았다. 고유 제약이 없어 오류 없이 저장됐고 `registry resume rv-NNNN`이 다른 건을 고를 수 있었다. 키(ULID)는 영향이 없다
+- **원인**: `next_display_no`의 `with_for_update`를 SQLite가 내지 않고, pysqlite 레거시 트랜잭션이 BEGIN을 UPDATE 직전에야 내서 두 연결이 같은 값을 읽었다(scratch 재현: 스레드 8 × 60 = 480회에 고유 77~85개)
+- **수정**: 쓰기 트랜잭션 `BEGIN IMMEDIATE`(480회 모두 고유), 첫 행 `IntegrityError` 한 번 재시도, 고유 인덱스 둘(P20). 이미 생긴 중복은 검사 11이 보고하고 사람이 정리한다
+
+### 부하 확인 결과와 기본값(U5, P23)
+
+- `uv run pytest -q -m load tests/load`: 데모 백엔드(GoldLibrary, `InMemoryProductRepo`, 임시 SQLite 파일 운영 DB·`SqliteSaver`), 실제 스레드 실행기, 작업 스레드 2와 4. 사양서 8건 × 사본 3 = 24건을 요청 스레드 N개로 A-01·A-02 동시 → `close()` → 승인할 수 있는 12건을 새 실행기로 동시 승인 → `close()`. 순서와 무관한 결과만 본다: failed 0, 첫 검토 payload가 gold 실행과 같다, 표시 번호 고유, 검토 건마다 체크포인트, 사양서별 결과 묶음이 같은 흐름을 동기 실행기로 차례로 돌린 것과 같다, 신규 품번이 서로 다르다, 연결은 모두 확정 중복 품번
+- **결과**: 처음 3회는 모두 실패했다. 원인은 실행기가 아니라 동시 A-01의 원본 보관(CR-006 `LocalSourceStore`)이었다. Windows의 `Path.resolve()`(비엄격)는 확인하는 사이 다른 스레드가 보관 폴더를 만들면 `\\?\` 접두어를 떼지 못한 값을 돌려줘, 첫 업로드끼리 겹치면 500(`InvalidSourceKey`)이었다(scratch 재현 30회 중 13~22회). `put`이 키 형식 확인 뒤 키의 폴더를 먼저 만들고 경로를 확인하도록 고쳤고(결정적 테스트 `test_source_store_race.py`), 그 뒤 연속 17회 모두 통과했다. 그래서 `api.runner_workers`를 **2**로 올렸다
+- **측정**(12회 평균, 가짜 LLM이라 LLM 대기가 없다): 첫 검토까지 24건 동기 3.67초 / 작업 스레드 2 3.68초 / 4 3.61초, 승인 12건 약 1초. CPU만 쓰는 처리라 GIL 아래에서 빨라지지 않는 것이 예상대로다. 실제 이득(LLM I/O 대기의 겹침, 추정 8건 63초 → 2스레드 약 37초)은 실제 모델 측정(F6)으로 확인한다
+- **설계와 다른 점**: 설계 7절은 '신규 등록 사양서는 사본 셋 중 정확히 하나만 registered'라고 했지만 spec_02(속성이 덜 채워진 변형)는 사본끼리 suspected라 셋 모두 새 품번으로 등록된다(차례로 돌려도, 승인 순서를 뒤집어도 같다). 그래서 기대값을 사양서 이름으로 적지 않고 동기 실행기의 기준 결과와 비교하고, stale이 나온 사양서에만 '신규 정확히 하나'를 단언한다
+
+### 업그레이드 확인
+
+라이브러리 내부 동작에 기대는 판단이다. 올릴 때 아래 테스트가 깨지면 그 결정을 다시 판단한다.
+
+| 라이브러리 | 기대는 것 | 테스트 | 결정 |
+| --- | --- | --- | --- |
+| langgraph-checkpoint-sqlite(3.1.2) | `SqliteSaver`의 모든 접근(`get_tuple`·`put`·`put_writes`)이 `cursor()`의 `self.lock` 안에서 돈다. `lock`은 재진입하지 않고 `list()`는 잠금을 쥔 채 yield한다 | `tests/unit/test_runner.py::test_sqlite_saver_cursor_runs_under_its_lock` | P5(체크포인터 공유) |
+| langgraph(1.2.18) | `stream_mode="tasks"`의 시작 이벤트가 노드 본문보다 먼저 온다(`on_node`가 노드 실행 전에 불린다). 실행기의 `current_stage`와, review 노드 시작에서 실행 스레드를 붙잡는 Event 테스트가 이것에 기댄다 | `tests/unit/test_claim_review.py::test_result_does_not_overwrite_a_claim_won_after_stage_review`, `tests/unit/test_runner.py`의 단계 기록 테스트 | P19, 구현 기록 'PRD와 다르게 한 것' 10행(tasks 스트림) |
+
+### 남은 위험(설계서 9.1절)
+
+- 작업 스레드 2 이상에서 LLM 공급자 429(R1). 노드 재시도는 1초·2초로 3회라 몰리면 실패할 수 있다(실패는 A-02로 다시 처리). `Retry-After` 존중은 F3
+- 재시작 때 대기열 유실(D6, R5). processing으로 남은 건은 `registry retry --from-processing`(사람이 서버가 그 건을 돌리지 않음을 확인)
+- WAL은 네트워크 공유 폴더에서 안전하지 않다(R3). 운영 DB 파일은 로컬 디스크
+- 등록은 `:OntologyVersion` 잠금 하나로 직렬(R6, CR-003 S1)
+- 원본 보관소의 읽기(`open`·`local_path`)는 보관 폴더가 아직 없을 때 다른 스레드가 첫 쓰기로 폴더를 만드는 순간과 겹치면 '없음' 대신 `InvalidSourceKey`가 날 수 있다(U5는 쓰기만 고쳤다. 첫 업로드 전의 읽기라 영향이 작다)
+
+### PostgreSQL 이전 계획 — 승인 필요(의존성)
+
+설계서 9.2절이 정본이다. 이번 묶음에서 구현하지 않는다. 의존성 승인(M0)은 **사용자 몫**이다(S4).
+
+| 단계 | 내용 | 승인할 것 |
+| --- | --- | --- |
+| M0 | 의존성 승인: `psycopg[binary]`(3.x), `langgraph-checkpoint-postgres`(설치된 `langgraph-checkpoint`과 맞는 판, `uv add --dry-run` 결과 제시), `alembic`(권고, 대안은 버전 표 + 고정 DDL), Compose `postgres` 서비스(태그 고정), `testcontainers[postgres]` | **승인 필요(의존성)** |
+| M1 | 운영 DB를 PostgreSQL로(프로세스 하나 유지). 표 1:1, JSON은 JSONB 변형, 이전 도구 `registry migrate ops-db --to <URL>`(dry run, 표마다 행 수·해시 비교) | **승인 필요(의존성)** |
+| M2 | 체크포인터를 `PostgresSaver` + 연결 풀로. 비우고 옮기기 또는 `registry migrate checkpoints` | **승인 필요(의존성)** |
+| M3 | 영속 작업 큐 `job` 표(`FOR UPDATE SKIP LOCKED`, 부분 고유 인덱스로 검토 건별 직렬, 임대·하트비트 펜싱, 재시작 회복 = D6 해결). `JobQueue`를 `registry/jobs.py`로 옮기고 넣기를 운영 DB 쓰기와 한 트랜잭션으로 | **승인 필요(의존성)** |
+| M4 | 다중 프로세스(API 프로세스 여럿 + 작업 프로세스 `registry worker`), `fail_stale`을 임대로 대체 | **승인 필요(의존성)** |
+| M5 | ERP·MES outbox `integration_event`(멱등 키 `(review_id, type)`, 등록 순서 7과 같은 트랜잭션) | **승인 필요(의존성)** |
+
 ## 구현 기록 (Step 0~10)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
@@ -975,6 +1053,13 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
 | reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
 | 체크 디짓 시한(CR-001 D-d) | 넣지 않기로 했다. 넣으려면 형식이 바뀌므로 첫 운영 발급 전에만 바꿀 수 있다 | 첫 운영 발급 전 |
+| 재시작 회복(CR-008 F1) | 시작 때 `processing` 검토 건 → `failed(server_restarted)`, `queued`·`running` 작업 → failed, 실패한 재개 작업을 같은 라운드에 다시 넣기(`failed → queued` 조건부). A-06 등의 동작 변경이라 별도 BUG·CR. 그때까지는 `registry retry --from-processing` | 후속(S3) |
+| PostgreSQL 이전(CR-008 F2) | 'CR-008'의 'PostgreSQL 이전 계획' M0~M5. 의존성 승인이 먼저다 | 사용자 승인 뒤 |
+| LLM 429 `Retry-After`(CR-008 F3) | 노드 재시도 정책이 공급자의 `Retry-After`를 따르게 한다 | 작업 스레드 2를 켠 지금부터 |
+| 대기 중 단계 표시(CR-008 F4) | 다시 처리·재개가 대기 중일 때 `current_stage`가 이전 실행의 값이라 '처리 중' 단계가 실제와 다르다(`views.stages`) | 화면 개선 때 |
+| 체크포인터 `list()` 금지 검사(CR-008 F5) | `get_state_history`·`checkpointer.list`를 끝까지 읽지 않는 호출을 정적 테스트로 막는다 | 다음 실행기 변경 때 |
+| 실제 모델 측정(CR-008 F6) | 작업 스레드 2·4로 실제 모델 측정(공급자 429, 호출 지연). 통과하면 `runner_workers` 4 검토 | 비용·비밀 값을 정한 뒤(S2) |
+| CLAUDE.md 개정(CR-008 F7) | '명령어' 절에 부하 확인 한 줄. 문안은 CR-008 설계서 '사용자 반영 대기' | 사용자가 반영 |
 
 ### 작업 방식
 
