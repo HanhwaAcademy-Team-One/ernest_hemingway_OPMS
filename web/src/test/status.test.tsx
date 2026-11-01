@@ -3,7 +3,8 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { DocumentPage, DocumentView } from '../contract.gen';
+import { ToastProvider } from '../components/ui';
+import type { DocumentPage, DocumentView, UploadBatchView } from '../contract.gen';
 import StatusPage from '../pages/StatusPage';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -69,5 +70,74 @@ describe('문서 현황 행 작업(CR-008 D7)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole('alert')).toHaveTextContent('429 QUEUE_FULL');
     expect(lists(calls)).toHaveLength(1);
+  });
+});
+
+// 묶음·원본(CR-006 5절 4). 묶음 칩·내려받기 아이콘·relative_path는 서버 값(batch·source_kind·relative_path)으로만 그린다
+describe('문서 현황 묶음·원본(CR-006)', () => {
+  const batchView = example<UploadBatchView>('UploadBatchView.archive');
+  const member = batchView.documents[0] as DocumentView;
+  const plain = docOf(9, 'uploaded', { source_kind: null });
+
+  async function renderBatch(a27: Reply[]): Promise<Call[]> {
+    const calls = stubApi([
+      ['GET', /^\/documents\?/, [page([member, plain])]],
+      ['GET', /^\/upload-batches\/[^/]+$/, a27]
+    ]);
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/documents']}>
+          <StatusPage />
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    await screen.findByText(member.filename);
+    return calls;
+  }
+  const memberRow = () => screen.getByText(member.filename).closest('tr') as HTMLElement;
+
+  it('묶음 문서는 relative_path와 묶음 칩을 보이고, 원본 내려받기 아이콘은 source_kind가 있을 때만 있다', async () => {
+    await renderBatch([{ body: batchView, def: 'UploadBatchView' }]);
+    const row = within(memberRow());
+    expect(row.getByText(member.relative_path as string)).toBeInTheDocument();
+    expect(row.getByRole('button', { name: /supplier_a_2611\.zip/ })).toBeInTheDocument();
+    expect(row.getByRole('button', { name: `${member.filename} 원본 내려받기` })).toBeInTheDocument();
+    const other = within(screen.getByText(plain.filename).closest('tr') as HTMLElement);
+    expect(other.queryByRole('button', { name: /원본 내려받기/ })).not.toBeInTheDocument();
+    expect(other.queryByRole('button', { name: /\.zip/ })).not.toBeInTheDocument();
+  });
+
+  it('묶음 칩을 누르면 A-27로 문서 수, 건너뜀 목록(이유 표시 이름), 압축 원본 내려받기를 보인다', async () => {
+    const calls = await renderBatch([{ body: batchView, def: 'UploadBatchView' }]);
+    await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
+    const dialog = await screen.findByRole('dialog', { name: '묶음 supplier_a_2611.zip' });
+    const view = within(dialog);
+    const summary = await view.findByText('문서', { selector: 'dt' });
+    expect(summary.nextElementSibling).toHaveTextContent('2건');
+    expect(view.getByText('건너뜀', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2건');
+    const skipped = within(view.getByRole('list', { name: '건너뛴 항목' }));
+    expect(skipped.getByText('__MACOSX/bolts/._hexbolt_m8.md')).toBeInTheDocument();
+    expect(skipped.getByText('OS·숨김 파일')).toBeInTheDocument();
+    expect(skipped.getByText('지원하지 않는 형식')).toBeInTheDocument();
+    expect(view.getByRole('button', { name: '압축 원본 내려받기' })).toBeInTheDocument();
+    expect(calls.filter((c) => c.path.startsWith('/upload-batches/')).map((c) => c.path)).toEqual([`/upload-batches/${batchView.batch_id}`]);
+    await userEvent.click(view.getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('archive_stored가 false면(폴더 묶음) 압축 원본 내려받기가 없다', async () => {
+    await renderBatch([{ body: { ...batchView, kind: 'folder', archive_stored: false }, def: 'UploadBatchView' }]);
+    await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('폴더');
+    expect(within(dialog).queryByRole('button', { name: '압축 원본 내려받기' })).not.toBeInTheDocument();
+  });
+
+  it('A-27이 404 BATCH_NOT_FOUND면 창 안에 서버 문장을 보인다', async () => {
+    const message = '묶음을 찾을 수 없습니다';
+    await renderBatch([{ status: 404, body: { error: { code: 'BATCH_NOT_FOUND', message, details: null } }, def: 'ApiError' }]);
+    await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
   });
 });

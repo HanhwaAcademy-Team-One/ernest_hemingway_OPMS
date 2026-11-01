@@ -58,3 +58,17 @@ describe('부품 상세의 출처 문구(서버 origin 값의 문구 표)', () =
     expect(alert).toHaveTextContent('409 PROVENANCE_MISSING');
   });
 });
+
+// CR-006 5절 5: 연결 문서의 원본 내려받기 아이콘은 서버 값 source_kind가 있을 때만
+describe('부품 상세 연결 문서 원본 내려받기(CR-006)', () => {
+  it('source_kind가 있는 연결 문서에만 내려받기 아이콘이 있다', async () => {
+    const [first] = seedPart.documents;
+    if (!first) throw new Error('예시 PartView에 연결 문서가 없습니다');
+    const stored = { ...first, doc_id: '01JBXB1A1B3D5F7H9K1N3Q5T7W', filename: 'stored.md', source_kind: 'text' as const };
+    const legacy = { ...first, filename: 'legacy.md', source_kind: null };
+    openPart({ body: { ...seedPart, documents: [stored, legacy] }, def: 'PartView' });
+    expect(await screen.findByRole('button', { name: 'stored.md 원본 내려받기' })).toBeInTheDocument();
+    expect(screen.getByText('legacy.md')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'legacy.md 원본 내려받기' })).not.toBeInTheDocument();
+  });
+});

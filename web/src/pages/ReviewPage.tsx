@@ -340,7 +340,7 @@ export default function ReviewPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
-        <SourcePanel blocks={d.blocks} hover={hover} errorBlocks={errorBlocks} onHover={setHover} />
+        <SourcePanel key={d.document.doc_id} document={d.document} blocks={d.blocks} hover={hover} errorBlocks={errorBlocks} onHover={setHover} />
 
         <div className="lg:col-span-7 flex flex-col gap-space-lg min-w-0">
           {(!isExtracted || showClass) && d.allowed_actions.includes('set_class') && (
