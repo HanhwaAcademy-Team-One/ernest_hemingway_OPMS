@@ -90,8 +90,9 @@ class JobQueue(Protocol):
     def enter_recovered(self, job: Job, from_: Collection[str]) -> bool:
         """다시 꺼낸 파이프라인 작업(attempt ≥ 2)의 '처리 중' 진입(G25 ④, B3-FIX-B). 쓰기 세션 하나에서 ① 펜스(이 작업 행이 아직 이
         인스턴스·이 회차의 running, 아니면 LeaseLost) ② 같은 검토 건에 이 작업보다 **나중에 넣은** 살아 있는 파이프라인 작업이 있으면
-        진입하지 않음(그 작업이 다음 단계를 쥔다: 웹 재개·다시 처리가 이미 processing을 잡았다) ③ 검토 건 from_ → processing 조건부
-        전이를 한다. 들어갔으면 True. 메모리 큐는 작업을 다시 꺼내지 않으므로 RuntimeError."""
+        진입하지 않음(그 작업이 다음 단계를 쥔다: 웹 재개·다시 처리가 이미 processing을 잡았다) ②' 이 작업 것이 아닌 진행 중
+        api_action이 있으면 진입하지 않음(웹 재개가 진입을 커밋했고 작업 행은 아직 없다, 넣기 틈 G22, b3-fc) ③ 검토 건 from_ →
+        processing 조건부 전이를 한다. 들어갔으면 True. 메모리 큐는 작업을 다시 꺼내지 않으므로 RuntimeError."""
         ...
 
     def done(self, job: Job, *, abandoned: bool = False) -> None:

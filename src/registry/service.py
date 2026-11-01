@@ -276,11 +276,14 @@ def result_fields(status: TaskStatus, values: Mapping[str, Any]) -> dict[str, An
 
 def settle_paused(graph: Graph, ctx: RegistryContext, review_id: str, *, fence: Fence | None = None) -> bool:
     """회수된 start·retry 작업인데 그래프가 이미 review interrupt에서 멈춰 있다(job_recovery.plan의 settle, B3-FIX-B).
-    그래프를 다시 돌리지 않고 검토 건을 processing으로 바꾸지도 않는다. 첫 시도가 interrupt 뒤 기록 전에 죽었을 수 있으므로
-    _drive_steps의 두 기록만 같은 순서로 채운다: ① 그 라운드 payload가 운영 DB에 없고 검토 건이 아직 in_review면 체크포인트의
-    interrupt 값으로 record_payload(같은 queue_group·dedupe 인자, 워터마크는 None: 저장된 값을 둔다) ② 결과 필드를
-    in_review → in_review 조건부 전이로 맞춘다(그 사이 사람이 재개해 processing이 됐으면 지고 그대로 둔다).
-    각 쓰기 앞에 fence. 작업 스레드에서만 부른다(체크포인터를 읽는다). 무엇이라도 썼으면 True."""
+    그래프를 다시 돌리지 않는다. 실행기가 JobQueue.enter_recovered로 이 검토 건을 processing으로 진입한 **뒤에만** 부른다
+    (그 진입이 펜스·'나중에 넣은 살아 있는 작업 없음'·'다른 진행 중 api_action 없음'을 한 쓰기 세션에서 봤으므로 이 processing은
+    이 작업의 것이다. CLI는 작업 행을 넘겨받아야 들어오고 웹 재개는 in_review에서만 들어온다, b3-fc).
+    _drive_steps의 두 기록을 같은 순서로 채운다: ① 그 라운드 payload가 운영 DB에 없으면 체크포인트의 interrupt 값으로
+    record_payload(같은 queue_group·dedupe 인자, 워터마크는 None: 저장된 값을 둔다) ② 결과 필드와 함께 processing → in_review
+    조건부 전이(25 B3-FIX-B 확인 D1: 다시 처리(retry)는 넣을 때 failed → processing을 잡으므로 in_review만 맞추면 자기
+    processing이 남았다). 각 쓰기 앞에 fence. 멈춘 State가 in_review가 아니면 RuntimeError(실행기가 실패로 기록한다).
+    작업 스레드에서만 부른다(체크포인터를 읽는다). payload를 채웠으면 True."""
     ops = require(ctx.ops, "ops")
     check = fence or _no_fence
     snapshot = graph.get_state(_thread(review_id))
@@ -288,21 +291,19 @@ def settle_paused(graph: Graph, ctx: RegistryContext, review_id: str, *, fence: 
         raise RuntimeError(f"settle_paused는 interrupt에서 멈춘 thread에만 부른다: {review_id}")
     payload = dict(snapshot.interrupts[0].value)
     values = dict(snapshot.values)
-    task = _task(ops, review_id)
+    status: TaskStatus = values.get("status", "in_review")
+    if status != "in_review":  # review interrupt에서 멈춘 State는 늘 in_review다(stage_review)
+        raise RuntimeError(f"멈춘 thread의 상태가 in_review가 아니다({status}): {review_id}")
     recorded = ops.current_payload(review_id)
     wrote = False
-    if task["status"] == "in_review" and (recorded is None or recorded["review_round"] < payload["review_round"]):
+    if recorded is None or recorded["review_round"] < payload["review_round"]:
         check()
         ops.record_payload(review_id, payload["review_round"], payload, queue_group=review_queue.group_of(payload),
                            dedupe=dedupe_mark(ctx, values, None))
         wrote = True
-    status: TaskStatus = values.get("status", "in_review")
-    if status != "in_review":  # review interrupt에서 멈춘 State는 늘 in_review다(stage_review). 아니면 쓰지 않는다
-        log.warning("멈춘 thread의 상태가 in_review가 아니라 결과 필드를 맞추지 않음(%s): %s", status, review_id)
-        return wrote
     check()
-    if ops.transition_review_task(review_id, from_={"in_review"}, to=status, **result_fields(status, values)):
-        wrote = True
+    if not ops.transition_review_task(review_id, from_={"processing"}, to=status, **result_fields(status, values)):
+        log.warning("회수한 작업의 processing을 검토 대기로 되돌리지 못함(이미 다른 상태): %s", review_id)
     return wrote
 
 

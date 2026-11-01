@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -446,29 +447,62 @@ def test_recovery_cap_fails_job_and_cleans_up_in_the_same_transaction(ops: SqlOp
     assert prop.error == ERROR_MESSAGES["server_restarted"]
 
 
-def test_failed_cleanup_rolls_back_the_recovery_and_the_next_poll_retries(ops: SqlOpsRepo, clock: Clock,
-                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
-    """정리 쓰기가 실패하면 회수도 롤백된다(같은 세션). 그동안 행은 만료 running이라 검사 13이 보고하고, 다음 꺼내기가 다시 한다.
-    정리가 빠진 상한 실패(uncleaned)는 따로 생기지 않는다."""
-    rid = review(ops)
-    first = make_queue(ops, clock, max_attempts=1)
-    put(first, Job(rid, "start"))
-    assert first.take(block=False) is not None
+def _broken_cleanup(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """결과 정리의 검토 건 전이가 매번 실제 DB 오류를 낸다(없는 표 읽기). 부른 review_id를 모은다."""
+    calls: list[str] = []
 
-    def broken(*_a: Any, **_k: Any) -> bool:
-        raise OSError("정리 쓰기 실패")
+    def broken(s: Any, review_id: str, *_a: Any, **_k: Any) -> bool:
+        calls.append(review_id)
+        s.execute(text("SELECT * FROM no_such_table"))
+        return True
 
     monkeypatch.setattr(job_store, "_transition", broken)
+    return calls
+
+
+def test_failing_cleanup_rolls_back_only_itself_and_the_queue_moves_on(ops: SqlOpsRepo, clock: Clock,
+                                                                       monkeypatch: pytest.MonkeyPatch,
+                                                                       caplog: pytest.LogCaptureFixture) -> None:
+    """db 검토(B3-FIX-B 뒤): 정리 문장이 매번 실패해도 회수·꺼내기는 그대로 커밋된다(정리만 저장점으로 롤백, 로그).
+    회수까지 롤백되면 다음 폴링이 같은 행을 먼저 회수하다 또 실패해 큐 전체가 멈춘다. 정리가 빠진 상한 실패는 검사 13이 보고한다."""
+    rid, other = review(ops), review(ops)
+    first = make_queue(ops, clock, max_attempts=1)
+    put(first, Job(rid, "start"), Job(other, "start"))
+    taken = first.take(block=False)
+    assert taken is not None and taken.review_id == rid
+    calls = _broken_cleanup(monkeypatch)
     later = make_queue(ops, clock.later(LEASE + 1), max_attempts=1)
-    with pytest.raises(OSError):
-        later.take(block=False)
-    monkeypatch.undo()
-    found = SqlJobAudit(ops, job_settings(), wall=clock.later(LEASE + 1).wall).findings()
-    assert [r["review_id"] for r in found.expired_running] == [rid] and found.uncleaned == []
-    assert later.take(block=False) is None
+    with caplog.at_level(logging.WARNING, logger=job_store.__name__):
+        following = later.take(block=False)  # 정리가 실패해도 예외 없이 다음 작업을 꺼낸다
+    assert following is not None and following.review_id == other
+    assert later.take(block=False) is None  # 같은 행을 다시 회수하지 않는다(정리를 되풀이하지 않는다)
+    assert calls == [rid]
+    assert any("정리" in r.getMessage() and rid in r.getMessage() and r.exc_info for r in caplog.records)
+    assert [(r["status"], r["error"]) for r in jobs_of(ops, rid)] == [("failed", "lease_expired")]
     task = ops.get_review_task(rid)
-    assert task is not None and (task["status"], task["failed_reason"]) == ("failed", "job_attempts_exhausted")
-    assert SqlJobAudit(ops, job_settings(), wall=clock.later(LEASE + 1).wall).findings().count == 0
+    assert task is not None and (task["status"], task["failed_reason"]) == ("processing", None)
+    found = SqlJobAudit(ops, job_settings(), wall=clock.later(LEASE + 1).wall).findings()
+    assert [r["review_id"] for r in found.uncleaned] == [rid] and found.expired_running == []
+
+
+def test_failing_cleanup_on_abandon_still_fails_the_row_and_releases_it(ops: SqlOpsRepo, clock: Clock,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """포기도 같다: 상한의 포기는 정리가 실패해도 행을 failed(lease_abandoned)로 쓰고 놓는다(끝내는 중으로 남지 않는다)."""
+    rid = review(ops)
+    aid = action(ops, rid)
+    queue = make_queue(ops, clock, max_attempts=1)
+    put(queue, Job(rid, "approve", action_id=aid))
+    job = queue.take(block=False)
+    assert job is not None
+    calls = _broken_cleanup(monkeypatch)
+    queue.done(job, abandoned=True)
+    assert calls == [rid] and queue.held == frozenset()
+    assert (row(ops, job)["status"], row(ops, job)["error"]) == ("failed", "lease_abandoned")
+    task, act = ops.get_review_task(rid), ops.get_action(aid)
+    assert task is not None and task["status"] == "processing"
+    assert act is not None and act["status"] != "failed"  # 저장점 안의 정리 전체가 롤백됐다
+    found = SqlJobAudit(ops, job_settings(), wall=clock.wall).findings()
+    assert [r["review_id"] for r in found.uncleaned] == [rid]
 
 
 def test_own_instance_is_never_recovered(ops: SqlOpsRepo, clock: Clock) -> None:

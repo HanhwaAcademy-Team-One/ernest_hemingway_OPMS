@@ -12,9 +12,11 @@ service 함수다. 노드가 시작될 때마다 9.2절 단계 이름으로 revi
 실패 기록(_record_failure·update_action(failed)) 앞. LeaseLost는 실패가 아니라 포기다(G42): 아무것도 쓰지 않고
 queue.done(job, abandoned=True)만 부른다. 다른 예외로 끝났더라도 실패 기록 앞의 펜스가 LeaseLost를 내면 같은 포기다.
 다시 꺼낸 작업(attempt ≥ 2, 회수·포기 뒤)은 job_recovery.plan이 정한 대로 돌린다. 그래프가 이미 review interrupt에서 멈춘
-start·retry는 다시 돌리지 않고 진입도 하지 않는다(settle: 빠진 payload·결과 필드만 체크포인트에서 채운다, B3-FIX-B). 그 밖의
-파이프라인 작업은 queue.enter_recovered로 쓰기 세션 하나에서 펜스·'같은 검토 건에 나중에 넣은 살아 있는 작업 없음'·
-{in_review, processing} → processing 조건부 진입을 한다(G25 ④. 지면 시작하지 않는다). propose는 다시 돌리지 않고 제안을
+start·retry는 다시 돌리지 않는다(settle, B3-FIX-B). 회수된 파이프라인 작업은 모두 먼저 queue.enter_recovered로 쓰기 세션
+하나에서 펜스·'같은 검토 건에 나중에 넣은 살아 있는 작업 없음'·'다른 진행 중 api_action 없음'·{in_review, processing} →
+processing 조건부 진입을 한다(G25 ④. 지면 시작하지 않는다). settle은 그 진입 뒤 빠진 payload를 체크포인트에서 채우고 자기
+processing을 in_review(결과 필드)로 되돌린다(b3-fc, 25 B3-FIX-B 확인 D1: 넣을 때 processing을 잡은 retry가 그것을 남겼다).
+진입하지 않은 재개 작업의 api_action은 바로 failed(RECOVERY_SKIPPED)로 쓴다(25 사소 S1). propose는 다시 돌리지 않고 제안을
 failed(server_restarted)로 바꾼다. propose도 제안 행을 쓰기 앞마다 펜스를 부른다(25 R1).
 
 그래프·체크포인터(CR-008 P5): start()에서 한 번 열고 모든 작업 스레드가 같이 쓴다. 열기에 실패하면 start()가 그 예외를
@@ -87,8 +89,11 @@ RESULT_STATUSES: frozenset[ProposalStatus] = frozenset({"draft", "invalid"})
 DISCARDS_DRAFTS: frozenset[JobKind] = frozenset({"reject", "class"})
 ABANDONED = "abandoned"  # 임대를 잃어 포기한 작업의 결과(P12 로그, CR-009 G42). 실행기는 done(job, abandoned=True)를 부른다
 SKIPPED = "skipped"  # 시작하지 않은 작업(진입에 짐, 또는 나중에 넣은 살아 있는 작업이 그 검토 건을 쥠)
-# 회수된 start·retry인데 그래프가 이미 review interrupt에서 멈춰 있었다(B3-FIX-B): 진입하지 않고 빠진 기록만 채웠다
+# 회수된 start·retry인데 그래프가 이미 review interrupt에서 멈춰 있었다(B3-FIX-B): 다시 돌리지 않았다(진입했으면 빠진 기록을
+# 채우고 in_review로 되돌렸다, 진입에 졌으면 아무것도 쓰지 않았다)
 SETTLED = "settled"
+# 회수된 재개 작업이 진입하지 않았을 때 그 api_action의 error(25 사소 S1). 다시 요청하면 된다
+RECOVERY_SKIPPED = "recovery_skipped"
 # 회수된 파이프라인 작업의 진입 출발 상태(G25 ④): 첫 시도의 stage_review가 interrupt 전에 in_review를 쓴 뒤 죽었을 수 있다
 RECOVERED_FROM: frozenset[TaskStatus] = frozenset({"in_review", "processing"})
 
@@ -238,16 +243,14 @@ class Runner:
         how: job_recovery.Plan | None = None
         if job.attempt > 1:  # 회수·포기 뒤 다시 꺼낸 작업(G25 ④)
             how = job_recovery.plan(job.kind, self._recovery_facts(graph, job))
-            if how == "settle":  # 그래프가 이미 검토 대기로 멈췄다: 진입하지 않고 빠진 기록만(B3-FIX-B)
-                wrote = service.settle_paused(graph, self.ctx, job.review_id, fence=fence)
-                log.warning("회수한 작업은 이미 검토 대기로 멈춘 thread라 다시 돌리지 않는다(빠진 기록 %s): %s %s 꺼냄 %d회",
-                            "채움" if wrote else "없음", job.kind, job.review_id, job.attempt)
-                return SETTLED
             if not self._queue.enter_recovered(job, RECOVERED_FROM):  # 펜스·나중 작업 확인·진입이 쓰기 세션 하나
                 task_row = ops.get_review_task(job.review_id)
-                log.warning("회수한 작업을 시작하지 않음(진입에 짐 또는 나중에 넣은 작업이 쥠, 지금 %s): %s %s",
+                log.warning("회수한 작업을 시작하지 않음(진입에 짐 또는 다른 작업이 쥠, 지금 %s): %s %s",
                             task_row["status"] if task_row else None, job.kind, job.review_id)
-                return SKIPPED
+                self._fail_skipped_action(ops, job, fence)
+                return SETTLED if how == "settle" else SKIPPED
+            if how == "settle":  # 그래프가 이미 검토 대기로 멈췄다: 다시 돌리지 않고 자기 processing을 맞춘다
+                return self._settle(graph, ops, job, fence)
             log.warning("회수한 작업을 %s(으)로 잇는다: %s %s 꺼냄 %d회", how, job.kind, job.review_id, job.attempt)
         if job.action_id:
             ops.update_action(job.action_id, status="running")
@@ -286,6 +289,34 @@ class Runner:
         if job.action_id:
             ops.update_action(job.action_id, status="done", result=action_result(result))
         return result.status
+
+    def _settle(self, graph: Graph, ops: OpsRepo, job: Job, fence: Callable[[], None]) -> str:
+        """enter_recovered로 processing에 들어간 뒤 부른다(b3-fc). 빠진 payload를 채우고 processing → in_review(결과 필드).
+        실패하면 다른 예외와 같이 펜스 뒤 실패를 기록한다(진입한 processing을 작업 없이 남기지 않는다)."""
+        try:
+            wrote = service.settle_paused(graph, self.ctx, job.review_id, fence=fence)
+        except LeaseLost:
+            raise
+        except Exception as exc:
+            fence()  # 실패 기록 앞(G42 ②)
+            log.exception("회수한 작업의 검토 대기 맞추기 실패: %s %s", job.kind, job.review_id)
+            self._record_failure(ops, job, f"{type(exc).__name__}: {exc}")
+            return "failed"
+        log.warning("회수한 작업은 이미 검토 대기로 멈춘 thread라 다시 돌리지 않는다(빠진 payload %s): %s %s 꺼냄 %d회",
+                    "채움" if wrote else "없음", job.kind, job.review_id, job.attempt)
+        return SETTLED
+
+    @staticmethod
+    def _fail_skipped_action(ops: OpsRepo, job: Job, fence: Callable[[], None]) -> None:
+        """진입하지 않은 재개 작업의 api_action이 아직 진행 중(queued·running)이면 failed(RECOVERY_SKIPPED)로(25 사소 S1).
+        첫 시도가 이미 끝낸(done·failed) 기록은 덮지 않는다. 이 api_action은 이 작업만 쓴다."""
+        if not job.action_id:
+            return
+        action = ops.get_action(job.action_id)
+        if action is None or action["status"] not in service.IN_FLIGHT_ACTIONS:
+            return
+        fence()
+        ops.update_action(job.action_id, status="failed", error=RECOVERY_SKIPPED)
 
     def _recovery_facts(self, graph: Graph, job: Job) -> job_recovery.RecoveryFacts:
         """회수 판정의 사실(G25 ④): 체크포인터에 thread가 있는가, 그래프가 멈춘 interrupt의 라운드, 재개 작업의 라운드.

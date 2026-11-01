@@ -385,3 +385,34 @@ def test_done_retry_and_conditional_cleanup_on_postgres(pg_ops: SqlOpsRepo, monk
     task = pg_ops.get_review_task(rid)
     assert task is not None and task["status"] == "processing"
     assert [(r["kind"], r["status"]) for r in jobs_of(pg_ops, rid)] == [("start", "failed"), ("retry", "running")]
+
+
+def test_failing_cleanup_rolls_back_only_itself_on_postgres(pg_ops: SqlOpsRepo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """db 검토(b3-fc) on PostgreSQL: 정리 문장의 DB 오류는 트랜잭션을 중단 상태로 만든다. 저장점 롤백이 그 상태를 풀어 회수와
+    꺼내기가 같은 트랜잭션에서 커밋된다(큐가 멈추지 않는다). 정리가 빠진 상한 실패는 검사 13이 보고한다."""
+    from registry.stores import job_store
+
+    clock = Clock()
+    rid, other = review(pg_ops), review(pg_ops)
+    first = make_queue(pg_ops, clock, max_attempts=1)
+    put(first, Job(rid, "start"), Job(other, "start"))
+    taken = first.take(block=False)
+    assert taken is not None and taken.review_id == rid
+    calls: list[str] = []
+
+    def broken(s: Any, review_id: str, *_a: Any, **_k: Any) -> bool:
+        calls.append(review_id)
+        s.execute(text("SELECT 1 / 0"))  # 실제 DB 오류(division_by_zero): 저장점이 없으면 이후 문장이 모두 실패한다
+        return True
+
+    monkeypatch.setattr(job_store, "_transition", broken)
+    later = make_queue(pg_ops, clock.later(LEASE + 1), max_attempts=1)
+    following = later.take(block=False)
+    assert following is not None and following.review_id == other
+    assert later.take(block=False) is None and calls == [rid]
+    monkeypatch.undo()
+    assert [(r["status"], r["error"]) for r in jobs_of(pg_ops, rid)] == [("failed", "lease_expired")]
+    task = pg_ops.get_review_task(rid)
+    assert task is not None and task["status"] == "processing"
+    found = SqlJobAudit(pg_ops, job_settings(), wall=later.wall).findings()
+    assert [r["review_id"] for r in found.uncleaned] == [rid] and found.expired_running == []
