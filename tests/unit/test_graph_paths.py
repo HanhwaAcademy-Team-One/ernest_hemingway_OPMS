@@ -20,7 +20,8 @@ from registry.state import PipelineState
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC
 from tests.fakes import FakeLLM
-from tests.ontology_util import BASE, FakeOntologySource
+from tests.ontology_util import BASE, FakeOntologySource, with_property
+from tests.unit.test_decision import NEW_CLASS, NEW_VERSION, with_class_like
 
 FIRST_PASS = ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review"]
 TO_REVIEW = ["normalize", "validate", "dedupe", "stage_review"]
@@ -118,6 +119,31 @@ def test_b_low_confidence_mapping(ctx: RegistryContext) -> None:
     assert run.payload["allowed_actions"] == ["approve", "edit", "set_class", "reject"]
     assert run.payload["review_round"] == 3
     assert run.resume("approve") == ["review", *REGISTER]
+    assert run.state["status"] == "registered"
+
+
+def test_b_set_class_repins_to_current_version(ctx: RegistryContext) -> None:
+    """CR-003 E5: 저신뢰로 멈춘 사이 규칙 버전이 바뀌면, 새 버전에만 있는 클래스로 set_class할 수 있고
+    현재 버전으로 다시 고정해 새 명세로 추출한다."""
+    source = FakeOntologySource()
+    run = Runner(dataclasses.replace(ctx, ontology=source), map_class=sc.low_confidence_map_class)
+    assert run.start() == ["parse", "map_class", "stage_review"]
+    assert run.payload["ontology_version"] == BASE.version
+
+    added = with_property(with_class_like(BASE, NEW_VERSION, NEW_CLASS, "HexBolt"), NEW_VERSION, NEW_CLASS,
+                          "flangeDiameter")
+    source.versions[NEW_VERSION] = added
+    source.current = NEW_VERSION
+    assert run.resume("set_class", class_code=NEW_CLASS) == ["review", "extract", *TO_REVIEW]
+    assert run.state["ontology_version"] == NEW_VERSION and run.state["repinned"] is False
+    assert run.payload["ontology_version"] == NEW_VERSION
+    assert run.payload["class"]["code"] == NEW_CLASS
+    assert "ontology_changed" in run.issue_codes() and "low_confidence" not in run.issue_codes()
+    assert [p["prop_key"] for p in run.payload["properties"]] == [s["prop_key"] for s in
+                                                                    added.property_specs(NEW_CLASS)]
+    assert "flangeDiameter" in [p["prop_key"] for p in run.payload["properties"]]  # 새 버전 명세로 추출했다
+
+    assert run.resume("approve") == ["review", *REGISTER]  # 이미 현재 버전이라 다시 고정하지 않는다
     assert run.state["status"] == "registered"
 
 
