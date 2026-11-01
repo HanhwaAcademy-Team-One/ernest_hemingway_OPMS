@@ -3,13 +3,19 @@
 올림 기준: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념·속성 추가,
 major = 제품 보호 검사 대상이 되는 변경(클래스·개념·속성 삭제, 리프→비리프, 자료형·기준 단위·체계 변경,
 family_root·블로킹 속성 집합 변경). major 변경도 그것을 쓰는 :Part가 있으면 sync가 막는다(마이그레이션은 뼈대 이후).
+
+코드 이력(CR-003 E18·E19): 한 번이라도 반영된 코드는 지워도 다시 쓰지 않는다. 정의는 codes_of·retired_codes·revived_codes
+하나이고, sync(되살린 코드 경고)·OntologyHistory·제안 검사가 함께 쓴다.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from registry.ontology.compile import RESERVED_KEYS
 from registry.ontology.compiled import CompiledOntology
 
 BumpLevel = Literal["none", "patch", "minor", "major"]
@@ -150,8 +156,11 @@ def protection_violations(old: CompiledOntology | None, new: CompiledOntology, u
         concept = new.concepts.get(code)
         if concept is None:
             out.append(f"개념 {code} 삭제: {_who(parts)}이 쓴다")
-        elif old is not None and code in old.concepts and old.concepts[code].scheme != concept.scheme:
-            out.append(f"개념 {code}의 체계 변경({old.concepts[code].scheme}→{concept.scheme}): {_who(parts)}")
+        elif old is not None and code in old.concepts:
+            if old.concepts[code].scheme != concept.scheme:
+                out.append(f"개념 {code}의 체계 변경({old.concepts[code].scheme}→{concept.scheme}): {_who(parts)}")
+            if old.concepts[code].selectable and not concept.selectable:
+                out.append(f"개념 {code}이(가) 선택할 수 없게 됨(selectable true→false): {_who(parts)}이 쓴다")
     for key, parts in sorted(usage.properties.items()):
         prop = new.properties.get(key)
         if prop is None:
@@ -166,7 +175,8 @@ def protection_violations(old: CompiledOntology | None, new: CompiledOntology, u
 
 def constraint_impacts(old: CompiledOntology | None, new: CompiledOntology,
                        parts: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
-    """바뀐 필수·범위 제약 때문에 새로 규칙에 맞지 않게 되는 기존 품목 수. parts = [(part_no, class_code, values)]."""
+    """바뀐 필수·범위 제약 때문에 새로 규칙에 맞지 않게 되는 기존 품목 수. parts = [(part_no, class_code, values)].
+    sync·diff 보고는 이를 넓힌 revalidation_impacts를 쓴다(CR-003 K4)."""
     if old is None:
         return []
     out: list[str] = []
@@ -192,3 +202,97 @@ def _violates(value: Any, eff: Any) -> bool:
 
 def _rule_text(eff: Any) -> str:
     return "없음" if eff is None else f"required={eff.required}, min={eff.min}, max={eff.max}"
+
+
+def revalidation_impacts(old: CompiledOntology | None, new: CompiledOntology,
+                         parts: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
+    """기존 품목을 새 스냅샷의 validate()로 다시 검사해, 옛 스냅샷에서는 없던 error 등급 위반을 보고한다(CR-003 K4, 점검 G8).
+
+    parts = [(part_no, class_code, :Part 속성 전체)]. RESERVED_KEYS(메타 필드)는 빼고, 각 스냅샷의 명세에 있는 키만 넣는다
+    (project). 필수·범위·pattern·허용 개념·규칙을 모두 본다. 보고 전용이라 sync를 막지 않는다(Report.impacts).
+    새 스냅샷에 없는 클래스는 보호 검사(protection_violations)가 맡으므로 건너뛴다.
+    """
+    if old is None:
+        return []
+    bad: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for part_no, class_code, raw in parts:
+        if class_code not in new.classes:
+            continue
+        values = {k: v for k, v in raw.items() if k not in RESERVED_KEYS}
+        before = _error_keys(old, class_code, values) if class_code in old.classes else set()
+        for key in sorted(_error_keys(new, class_code, values) - before):
+            bad[(class_code, key)].append(part_no)
+    return [f"{class_code}.{key}: 기존 {_who(nos)}이 규칙에 맞지 않게 됨" for (class_code, key), nos in sorted(bad.items())]
+
+
+def _error_keys(snapshot: CompiledOntology, class_code: str, values: dict[str, Any]) -> set[str]:
+    """error 등급 위반의 식별 문자열("length out_of_range", "(규칙 m8_pitch) cross_rule")."""
+    kept, _ = snapshot.project(class_code, values)
+    out: set[str] = set()
+    for issue in snapshot.validate(class_code, kept):
+        if issue["level"] != "error":
+            continue
+        rule = (issue.get("data") or {}).get("rule")
+        where = issue["prop_key"] if rule is None else f"{issue['prop_key']}(규칙 {rule})"
+        out.add(f"{where} {issue['code']}")
+    return out
+
+
+# ---------------------------------------------------------------- 코드 이력(CR-003 E18·E19)
+
+
+@dataclass(frozen=True)
+class CodeHistory:
+    """종류별 코드 집합. 한 스냅샷의 코드이거나, 여러 스냅샷의 합집합(OntologyHistory.codes_ever)이다."""
+
+    classes: frozenset[str] = frozenset()
+    properties: frozenset[str] = frozenset()
+    concepts: frozenset[str] = frozenset()
+    schemes: frozenset[str] = frozenset()
+
+    def __or__(self, other: CodeHistory) -> CodeHistory:
+        return CodeHistory(self.classes | other.classes, self.properties | other.properties,
+                           self.concepts | other.concepts, self.schemes | other.schemes)
+
+    def __sub__(self, other: CodeHistory) -> CodeHistory:
+        return CodeHistory(self.classes - other.classes, self.properties - other.properties,
+                           self.concepts - other.concepts, self.schemes - other.schemes)
+
+    def __and__(self, other: CodeHistory) -> CodeHistory:
+        return CodeHistory(self.classes & other.classes, self.properties & other.properties,
+                           self.concepts & other.concepts, self.schemes & other.schemes)
+
+    def __bool__(self) -> bool:
+        return bool(self.classes or self.properties or self.concepts or self.schemes)
+
+    def targets(self) -> list[str]:
+        """["Class:HexBolt", "Property:length", "Concept:SUS304", "Scheme:material"] 형식(diff.Change.target과 같은 접두어)."""
+        return [f"{prefix}:{code}" for prefix, codes in (("Class", self.classes), ("Property", self.properties),
+                                                         ("Concept", self.concepts), ("Scheme", self.schemes))
+                for code in sorted(codes)]
+
+
+def codes_of(compiled: CompiledOntology) -> CodeHistory:
+    """한 스냅샷의 클래스·속성·개념·체계 코드. 체계는 개념이 속한 것과 속성이 참조하는 것."""
+    schemes = {c.scheme for c in compiled.concepts.values()} | {p.scheme for p in compiled.properties.values() if p.scheme}
+    return CodeHistory(frozenset(compiled.classes), frozenset(compiled.properties), frozenset(compiled.concepts),
+                       frozenset(schemes))
+
+
+def history_of(snapshots: Iterable[CompiledOntology]) -> CodeHistory:
+    """여러 스냅샷(모든 :OntologyVersion)의 코드 합집합."""
+    out = CodeHistory()
+    for snapshot in snapshots:
+        out |= codes_of(snapshot)
+    return out
+
+
+def retired_codes(history: CodeHistory, current: CompiledOntology) -> CodeHistory:
+    """한 번 반영됐다가 지금 스냅샷에는 없는 코드. 다시 쓰지 않는다(제안 검사 retired_code)."""
+    return history - codes_of(current)
+
+
+def revived_codes(history: CodeHistory, previous: CompiledOntology | None, new: CompiledOntology) -> CodeHistory:
+    """지워졌던 코드(이력에 있고 previous에 없음) 중 new가 다시 쓰는 것. sync가 경고한다(막지 않는다)."""
+    retired = history if previous is None else retired_codes(history, previous)
+    return retired & codes_of(new)

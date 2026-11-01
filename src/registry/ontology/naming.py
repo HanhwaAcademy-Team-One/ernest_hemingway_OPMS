@@ -1,0 +1,43 @@
+"""온톨로지 코드의 명명 규칙(CR-003 E16, 점검 R-2). compile lint와 제안 검사가 이 모듈 하나만 쓴다.
+
+- 클래스 PascalCase, 속성 camelCase, 개념 영숫자, 체계·규칙 id snake_case(현행 관례)
+- YAML 1.1 예약어(yes·no·true·false·on·off·null)는 대소문자를 가리지 않고 금지한다. pyyaml이 `On:`·`Null:` 같은 키를
+  불·null로 읽어 원본이 조용히 다른 뜻이 된다
+- compile.RESERVED_KEYS(:Part 메타 필드)는 어느 종류의 코드로도 쓰지 않는다. 이 모듈은 읽기만 한다
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from registry.ontology.compile import RESERVED_KEYS
+
+NameKind = Literal["class", "property", "concept", "scheme", "rule"]
+
+NAME_RULES: dict[NameKind, str] = {
+    "class": r"^[A-Z][A-Za-z0-9]{1,63}$",
+    "property": r"^[a-z][A-Za-z0-9]{1,63}$",
+    "concept": r"^[A-Za-z0-9]{1,64}$",
+    "scheme": r"^[a-z][a-z0-9_]{1,63}$",
+    "rule": r"^[a-z][a-z0-9_]{1,63}$",
+}
+# fullmatch로 쓴다(re.match의 `$`는 끝 줄바꿈 앞에서도 맞는다)
+_PATTERNS: dict[NameKind, re.Pattern[str]] = {kind: re.compile(rule) for kind, rule in NAME_RULES.items()}
+YAML11_RESERVED = frozenset({"yes", "no", "true", "false", "on", "off", "null"})
+KIND_LABELS: dict[NameKind, str] = {"class": "클래스", "property": "속성", "concept": "개념", "scheme": "체계", "rule": "규칙 id"}
+
+
+def name_problem(kind: NameKind, code: str) -> str | None:
+    """명명 규칙 위반 사유. 맞으면 None."""
+    if not _PATTERNS[kind].fullmatch(code):
+        return f"{KIND_LABELS[kind]} 이름 {code!r}이(가) 규칙 {NAME_RULES[kind]}에 맞지 않는다"
+    if code.lower() in YAML11_RESERVED:
+        return f"{KIND_LABELS[kind]} 이름 {code!r}은(는) YAML 1.1 예약어라 쓸 수 없다"
+    if code in RESERVED_KEYS:
+        return f"{KIND_LABELS[kind]} 이름 {code!r}은(는) :Part 예약 키라 쓸 수 없다"
+    return None
+
+
+def is_valid_name(kind: NameKind, code: str) -> bool:
+    return name_problem(kind, code) is None
