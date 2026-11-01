@@ -639,6 +639,44 @@ class NewPartEventRow(Base):
 
 NEW_PART_FIELDS = ("class_code", "family_root", "blocking_key", "ontology_version")  # record_registration(new_part=…)의 키
 
+# job 표의 부분 고유 인덱스 조건(CR-009 G23). 모델과 개정(0002_job)이 같은 상수 문장을 쓴다(방언 공통 SQL)
+JOB_RUNNING_WHERE = "status = 'running'"
+JOB_ACTION_WHERE = "action_id IS NOT NULL"
+
+
+class JobRow(Base):
+    """영속 작업 큐의 작업 행(CR-009 G20~G28, 개정 0002_job). 읽기·쓰기는 stores/job_store.py(SqlJobQueue·SqlJobAudit)만 한다.
+    status: queued·running·done·failed. attempts는 꺼낸 횟수이자 펜스 토큰이고, claimed_by는 인스턴스 표지
+    '{호스트 앞 63자}:{pid}:{인스턴스 ULID}'다. 시각 열은 벽시계 UTC ISO 마이크로초(고정 폭이라 문자열 비교가 시각 비교다).
+    행은 지우지 않는다(G28). review_id에 외래 키를 두지 않는다(propose의 로그용 review_id와 같은 규칙).
+    기본값은 모두 Python 쪽(job_store가 값을 다 넣는다, G40)."""
+
+    __tablename__ = "job"
+    __table_args__ = (
+        Index("ix_job_queued", "status", "created_at", "job_id"),
+        Index("ix_job_review", "review_id", "status"),
+        # 같은 검토 건의 running은 하나(불변식 I1의 방어선). SQLite·PostgreSQL 모두 부분 인덱스다
+        Index("uq_job_running_review", "review_id", unique=True,
+              sqlite_where=text(JOB_RUNNING_WHERE), postgresql_where=text(JOB_RUNNING_WHERE)),
+        Index("uq_job_action", "action_id", unique=True,
+              sqlite_where=text(JOB_ACTION_WHERE), postgresql_where=text(JOB_ACTION_WHERE)),
+    )
+
+    job_id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    review_id: Mapped[str] = mapped_column(String(26))
+    action_id: Mapped[str | None] = mapped_column(String(40))
+    proposal_id: Mapped[str | None] = mapped_column(String(26))
+    decision: Mapped[dict[str, Any]]
+    status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int]
+    claimed_by: Mapped[str | None] = mapped_column(String(120))
+    claimed_at: Mapped[str | None]
+    heartbeat_at: Mapped[str | None]
+    error: Mapped[str | None]
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
+
 # 이미 있는 운영 DB 파일에 Step 10·CR-004·CR-006에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
 _ADD_COLUMNS = (
     ("source_doc", "supplier_part_no", "ALTER TABLE source_doc ADD COLUMN supplier_part_no VARCHAR"),

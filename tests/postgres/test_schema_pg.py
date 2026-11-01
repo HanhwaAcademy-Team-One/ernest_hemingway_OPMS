@@ -18,6 +18,7 @@ from tests.conftest import TEST_ENV
 from tests.postgres.conftest import PostgresTestDB
 
 pytestmark = pytest.mark.postgres
+REVISIONS = ("0001_baseline", "0002_job")  # 빈 DB에서 적용할 개정(오래된 것부터). 개정을 더하면 함께 고친다
 
 OTHER_DB = "registry_libc_locale"  # 로캘이 다른 데이터베이스(테스트 컨테이너 안에서만 만든다)
 
@@ -41,12 +42,12 @@ def test_alembic_check_is_clean_on_postgres(clean_postgres: Engine) -> None:
 def test_plan_then_apply_then_apply_again(postgres: PostgresTestDB, empty_postgres: Engine,
                                           pg_settings: PostgresSettings) -> None:
     planned = schema.plan(postgres.url, pg_settings)
-    assert (planned.applied, planned.current, planned.pending, planned.markers) == (False, (), (HEAD,), ())
+    assert (planned.applied, planned.current, planned.pending, planned.markers) == (False, (), REVISIONS, ())
     with empty_postgres.connect() as conn:  # dry run은 쓰지 않는다
         assert conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar_one() is None
 
     applied = schema.apply(postgres.url, pg_settings)
-    assert (applied.applied, applied.current, applied.pending, applied.marker_created) == (True, (HEAD,), (HEAD,), True)
+    assert (applied.applied, applied.current, applied.pending, applied.marker_created) == (True, (HEAD,), REVISIONS, True)
     assert applied.markers == (schema.OPS_MARKER,) and not applied.problems
     again = schema.apply(postgres.url, pg_settings)
     assert (again.current, again.pending, again.marker_created, again.problems) == ((HEAD,), (), False, ())
@@ -148,7 +149,7 @@ def test_cli_migrate_schema(postgres: PostgresTestDB, empty_postgres: Engine, mo
     dry = CliRunner().invoke(cli.app, ["migrate", "schema"])
     assert dry.exit_code == 0, dry.output
     assert dry.stdout.splitlines()[0] == "서버·CLI를 끄고 실행한다(켜 둔 쓰기는 잠금 대기 5초에서 실패한다)"
-    assert f"적용할 개정: {HEAD}" in dry.stdout and "쓰려면 --apply" in dry.stdout
+    assert f"적용할 개정: {' → '.join(REVISIONS)}" in dry.stdout and "쓰려면 --apply" in dry.stdout
     applied = CliRunner().invoke(cli.app, ["migrate", "schema", "--apply"])
     assert applied.exit_code == 0, applied.output
     assert "registry_ops_marker (이번에 만듦)" in applied.stdout
