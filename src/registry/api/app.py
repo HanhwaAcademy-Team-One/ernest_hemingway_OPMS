@@ -24,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from registry.api import routes_documents, routes_drafts, routes_ontology, routes_parts, routes_proposals
 from registry.api import routes_history  # CR-004 A-20
+from registry.api import routes_queue  # CR-004 A-21
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
 from registry.api.runner import Runner
@@ -78,6 +79,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     for module in (routes_documents, routes_drafts, routes_parts, routes_proposals, routes_ontology):
         v1.include_router(module.router)
     v1.include_router(routes_history.router)  # CR-004 A-20
+    v1.include_router(routes_queue.router)  # CR-004 A-21
     app.include_router(v1)
     return app
 

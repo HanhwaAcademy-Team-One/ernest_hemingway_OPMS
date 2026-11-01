@@ -17,9 +17,13 @@ from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.runner import Job, JobKind, QueueFull
 from registry.api.views import (
-    action_view, check_payload_version, document_view, draft_view, proposal_key_of, proposal_states, proposal_view,
+    action_view, check_payload_version, current_snapshot, document_view, draft_view, proposal_key_of, proposal_states,
+    proposal_view, queue_facts,
 )
-from registry.contracts import ActionView, DocumentView, DraftView, OntologyProposalView
+from registry.contracts import (
+    QUEUE_TAB_GROUPS, ActionView, DocumentView, DraftView, OntologyProposalView, ReviewQueueCounts, ReviewQueuePage,
+    ReviewQueueQuery,
+)
 from registry.context import require
 from registry.ids import new_ulid
 from registry.lifecycle import RECHECK, resume_actions_for
@@ -48,9 +52,10 @@ def document(svc: ApiServices, task: ReviewTaskRecord) -> DocumentView:
 
 
 def documents(svc: ApiServices, tasks: list[ReviewTaskRecord]) -> list[DocumentView]:
-    """A-11. 제안 행은 검토 건 묶음으로 한 번에 읽는다."""
+    """A-11·A-21. 제안 행, 저장분 수·재확인 힌트(CR-004)는 검토 건 묶음으로 한 번에 읽는다."""
     states = proposal_states(svc.ctx, svc.proposals, tasks)
-    return [document_view(svc.ctx, t, states[t["review_id"]]) for t in tasks]
+    queue = queue_facts(svc.ctx, tasks)
+    return [document_view(svc.ctx, t, states[t["review_id"]], queue=queue) for t in tasks]
 
 
 def draft(svc: ApiServices, review_id: str) -> DraftView:
@@ -157,7 +162,51 @@ def save_edits(svc: ApiServices, review_id: str, edits: dict[str, Any], reviewer
     if unknown:
         raise ApiException(422, "UNKNOWN_PROPERTY", f"이 검토 화면에 없는 속성입니다: {', '.join(unknown)}",
                            {"prop_keys": unknown})
+    _check_value_length(svc, edits)
     require(svc.ctx.ops, "ops").save_draft_edits(review_id, round_seen, edits, reviewer)
+
+
+def _check_value_length(svc: ApiServices, edits: dict[str, Any]) -> None:
+    """문자열 값이 normalize.max_value_length를 넘으면 422(CR-004 D25). 값 원문은 응답에 싣지 않는다.
+    normalize는 이 길이에서 값을 잘라 정규식을 적용하므로 더 긴 값은 잘린 채 검증된다. 숫자 값은 검사 밖이다."""
+    limit = svc.settings.normalize.max_value_length
+    too_long = sorted(k for k, v in edits.items() if isinstance(v, str) and len(v) > limit)
+    if too_long:
+        raise ApiException(422, "INVALID_REQUEST", f"값이 {limit}자를 넘습니다: {', '.join(too_long)}",
+                           {"prop_keys": too_long, "max_length": limit})
+
+
+# ---------------------------------------------------------------- 검토 대기 목록(A-21, CR-004 D12·D13)
+
+
+def review_queue(svc: ApiServices, query: ReviewQueueQuery) -> ReviewQueuePage:
+    """in_review 검토 건의 쪽과 개수. 탭·묶음·클래스·협력사 필터와 쪽 나눔은 운영 DB SQL이 한다(payload를 더 읽지 않는다).
+    class는 현재 스냅샷의 하위 전부로 펼친다(A-08과 같은 뜻, 모르는 클래스면 빈 목록 → 0건). 묶음이 비어 있는 건
+    (migrate review-queue 전)은 '전체' 탭에서 묶음을 고르지 않았을 때만 나온다. counts는 탭·묶음 필터 전 값이다."""
+    ops = require(svc.ctx.ops, "ops")
+    class_codes = current_snapshot(svc.ctx).descendants(query.class_code) if query.class_code else None
+    rows, total = ops.list_review_queue(groups=_queue_groups(query),
+                                        include_unsummarized=query.tab == "all" and query.group is None,
+                                        class_codes=class_codes, supplier=query.supplier, order=query.order,
+                                        page=query.page, size=query.size)
+    counts = ops.review_queue_counts(class_codes=class_codes, supplier=query.supplier)
+    return ReviewQueuePage(items=documents(svc, rows), total=total, page=query.page, size=query.size,
+                           counts=queue_counts(counts))
+
+
+def _queue_groups(query: ReviewQueueQuery) -> set[str] | frozenset[str] | None:
+    """거를 유효 묶음. 묶음을 주면 그 하나(계약 검증기가 탭 안의 묶음임을 보장한다), 아니면 탭의 묶음, '전체' 탭은 거르지 않는다."""
+    if query.group is not None:
+        return {query.group}
+    return None if query.tab == "all" else QUEUE_TAB_GROUPS[query.tab]
+
+
+def queue_counts(counts: dict[str, int]) -> ReviewQueueCounts:
+    """ops.review_queue_counts(유효 묶음 다섯 + unsummarized + recheck) → 탭 합계를 더한 응답. 탭의 묶음은 계약 표를 쓴다."""
+    approvable = sum(counts[g] for g in QUEUE_TAB_GROUPS["approvable"])
+    needs_action = sum(counts[g] for g in QUEUE_TAB_GROUPS["needs_action"])
+    return ReviewQueueCounts(total=approvable + needs_action + counts["unsummarized"], approvable_total=approvable,
+                             needs_action_total=needs_action, **counts)
 
 
 # ---------------------------------------------------------------- 재개 요청(A-12·A-06·A-07·A-13)
