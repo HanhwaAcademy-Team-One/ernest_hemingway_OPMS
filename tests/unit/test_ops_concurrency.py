@@ -106,6 +106,32 @@ def test_memory_db_is_left_as_is_and_shares_one_connection() -> None:
     ops.close()
 
 
+@pytest.mark.parametrize(("url", "memory"), [
+    ("sqlite://", True),
+    ("sqlite:///:memory:", True),
+    ("sqlite:///file::memory:?uri=true", True),
+    ("sqlite:///file::memory:?cache=shared&uri=true", True),
+    ("sqlite:///file:ops?mode=memory&cache=shared&uri=true", True),
+    ("sqlite:///file:data/ops.sqlite?uri=true", False),  # URI 형식의 파일 DB
+    ("sqlite:///file::memory:", False),  # uri=true가 없으면 pysqlite는 이름 그대로의 파일로 연다
+    ("sqlite:///data/ops.sqlite", False),
+    ("postgresql://user@localhost/registry", False),
+])
+def test_shares_one_connection_knows_uri_memory_forms(url: str, memory: bool) -> None:
+    """URI 형식의 메모리 DB도 연결 하나를 같이 쓴다(작업 스레드 2개 이상 거부, P9. U2 검토 M2). 엔진은 만들지 않는다."""
+    assert SqlOpsRepo(url).shares_one_connection is memory
+
+
+def test_uri_memory_db_opens_with_one_shared_connection() -> None:
+    ops = SqlOpsRepo("sqlite:///file::memory:?cache=shared&uri=true")
+    try:
+        ops.create_review_task(review_id="R1", review_no="rv-0001", doc_id="D1", status="uploaded")
+        assert ops.transition_review_task("R1", from_={"uploaded"}, to="processing")
+        assert ops.resolve_review_id("rv-0001") == "R1"  # 같은 연결이라 다른 세션에서도 보인다
+    finally:
+        ops.close()
+
+
 def test_write_session_holds_the_write_lock_from_the_start(repo: SqlOpsRepo, db: Path) -> None:
     repo.next_display_no("rv")
     other = _other(db)
