@@ -134,3 +134,24 @@ def test_normalizing_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert forbidden_imports(sample, NORMALIZING_FORBIDDEN), code
     sample.write_text("from registry.config import NormalizeSettings\nimport registry.statex\n", encoding="utf-8")
     assert not forbidden_imports(sample, NORMALIZING_FORBIDDEN)
+
+
+# ---------------------------------------------------------------- 온톨로지 버전 열람(CR-007 V19)
+
+LOADER = "registry.ontology.loader"  # sync·seed(Neo4j 쓰기)를 하는 모듈. 웹 API는 읽기 전용 카탈로그만 쓴다
+
+
+@pytest.mark.parametrize("path", api_files(), ids=lambda p: p.name)
+def test_api_does_not_import_ontology_loader(path: Path) -> None:
+    bad = forbidden_imports(path, (LOADER,))
+    assert not bad, f"{path.name}가 {bad}를 import한다(웹 API는 온톨로지를 쓰지 않는다, CR-007 V19)"
+
+
+def test_loader_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("from registry.ontology import loader\n", "import registry.ontology.loader\n",
+                 "from registry.ontology.loader import sync\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, (LOADER,)), code
+    sample.write_text("from registry.ontology import catalog, compare\n", encoding="utf-8")
+    assert not forbidden_imports(sample, (LOADER,))

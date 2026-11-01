@@ -21,7 +21,7 @@ from registry.api.app import create_app
 from registry.api.deps import ApiServices
 from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT, Settings
-from registry.context import RegistryContext
+from registry.context import RegistryContext, neo4j_ontology_versions
 from registry.graph import build_graph
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
@@ -86,7 +86,8 @@ def web(client: Neo4jClient, tmp_path: Path, settings: Settings, llm: GoldLLM) -
                         generate=ProposalService(ops=ops, ontology=ontology, history=history, llm=llm, settings=settings))
     graph = build_graph().compile(checkpointer=InMemorySaver())
     runner = Runner(ctx, lambda: nullcontext(graph), max_queue=20, sync=True, proposals=deps)
-    svc = ApiServices(ctx=ctx, runner=runner, settings=settings, upload_dir=tmp_path / "uploads", proposals=deps)
+    svc = ApiServices(ctx=ctx, runner=runner, settings=settings, upload_dir=tmp_path / "uploads", proposals=deps,
+                      ontology_versions=neo4j_ontology_versions(settings, client))
     return Api(client=TestClient(create_app(svc)), services=svc)
 
 

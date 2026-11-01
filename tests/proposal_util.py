@@ -95,3 +95,24 @@ def stage_proposal(store: SqlProposalStore, ops: OpsRepo, draft: ProposalDraft, 
     found = store.get(proposal_id)
     assert found is not None and found.status == status
     return found
+
+
+def stage_applied(store: SqlProposalStore, ops: OpsRepo, *, codes: tuple[str, ...], applied_version: str | None,
+                  status: ProposalStatus = "applied", target_class: str = "HexNut") -> ProposalRecord:
+    """검토 건(문서 포함)과 new_codes만 정한 제안 행 하나를 approved 또는 applied(기록 버전 applied_version)까지 둔다.
+    온톨로지 버전 열람(CR-007 V13)의 제안 연결 테스트용. 정규형 제안 본문은 비워 둔다."""
+    assert status in ("approved", "applied")
+    review_id, doc_id = stage_review(ops)
+    pid = new_ulid()
+    store.request(proposal_id=pid, proposal_key=proposal_key(review_id, 1, "0.3.0", "1"), review_id=review_id,
+                  doc_id=doc_id, review_round=1, base_version="0.3.0", prompt_version="1", requested_by="kim")
+    assert store.transition(pid, from_={"queued"}, to="running")
+    assert store.transition(pid, from_={"running"}, to="draft", draft={}, check_result={}, new_codes=list(codes),
+                            target_class=target_class)
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin",
+                            decided_at="2026-11-01T00:00:00+00:00", target_version="0.4.0")
+    if status == "applied":
+        assert store.transition(pid, from_={"approved"}, to="applied", applied_version=applied_version)
+    found = store.get(pid)
+    assert found is not None and found.status == status
+    return found
