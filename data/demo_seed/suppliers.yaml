@@ -1,0 +1,6 @@
+# 화면 테스트용 가상 협력사(registry seed load --seed-dir data/demo_seed). data/seed와 같은 코드는 같은 이름으로 둔다
+suppliers:
+  SupplierA: {name: 가상 협력사 A}
+  SupplierB: {name: 가상 협력사 B}
+  SupplierC: {name: 가상 협력사 C}
+  SupplierD: {name: 가상 협력사 D}
