@@ -149,6 +149,33 @@ SET v.hash = $hash, v.snapshot = $snapshot, v.git_commit = $git_commit, v.git_di
 CURRENT_VERSION_ONLY = "MATCH (v:OntologyVersion {current: true}) RETURN v.version AS version"
 VERSION_SNAPSHOT = "MATCH (v:OntologyVersion {version: $version}) RETURN v.snapshot AS snapshot"
 
+# ---- 버전 열람(CR-007 V3·V4·V5, OntologyCatalog). 메타데이터만. 스냅샷 속성을 참조하지 않는다. 쓰기 키워드가 없다(정적 테스트)
+# 정렬은 semver(split·toInteger)이고, 동률·비semver(키 null, 내림차순에서 앞쪽)는 끝의 v.version으로 결정적이다
+# 한 문장이라 total과 rows가 같은 시점이다(read committed에서 두 문장은 어긋날 수 있다). 범위 밖 조각은 빈 목록이다
+VERSION_LIST = """
+MATCH (v:OntologyVersion)
+WITH v, [part IN split(v.version, '.') | toInteger(part)] AS key
+ORDER BY key[0] DESC, key[1] DESC, key[2] DESC, v.version DESC
+WITH collect({version: v.version, hash: v.hash, current: coalesce(v.current, false), applied_at: v.applied_at,
+              applied_by: v.applied_by, git_commit: v.git_commit, git_dirty: v.git_dirty,
+              compiler_version: v.compiler_version}) AS rows
+RETURN size(rows) AS total, rows[$offset..$end] AS rows
+"""
+VERSION_META = """
+MATCH (v:OntologyVersion {version: $version})
+RETURN v.version AS version, v.hash AS hash, coalesce(v.current, false) AS current, v.applied_at AS applied_at,
+       v.applied_by AS applied_by, v.git_commit AS git_commit, v.git_dirty AS git_dirty,
+       v.compiler_version AS compiler_version
+"""
+VERSION_PREVIOUS = """
+MATCH (v:OntologyVersion)
+WITH v, [part IN split(v.version, '.') | toInteger(part)] AS key
+WHERE key[0] < $major OR (key[0] = $major AND (key[1] < $minor OR (key[1] = $minor AND key[2] < $patch)))
+RETURN v.version AS version
+ORDER BY key[0] DESC, key[1] DESC, key[2] DESC, v.version DESC
+LIMIT 1
+"""
+
 # ---- sync·등록 잠금(CR-003 E8). 현재 :OntologyVersion에 쓰기 잠금만 잡는다(속성은 같은 문장에서 쓰고 지워 남지 않고,
 # 잠금은 트랜잭션 끝까지 간다. LOCK_PART_SEQUENCE와 같은 기법). RETURN이 없다: 잠금을 기다린 뒤에도 MATCH가 잡은 행은
 # 옛 노드일 수 있으므로, 잠근 뒤 CURRENT_VERSION_ONLY(또는 CURRENT_VERSION)를 별도 문장으로 다시 읽어 판정한다.

@@ -140,6 +140,26 @@ class OntologyProposalSettings(_Section):
         return self
 
 
+class OntologyVersionsSettings(_Section):
+    """온톨로지 버전 열람(CR-007 V6·V11·V17·V24). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    snapshot_cache_size: int = Field(gt=0, strict=True)  # 역직렬화한 스냅샷을 웹 프로세스에 두는 개수(LRU)
+    snapshot_failure_ttl_seconds: float = Field(gt=0)  # 읽을 수 없는 스냅샷의 실패를 다시 역직렬화하지 않고 돌려주는 시간
+    snapshot_wait_seconds: float = Field(gt=0)  # 같은 스냅샷을 다른 요청이 적재 중일 때 기다리는 시한
+    default_page_size: int = Field(gt=0, strict=True)  # 버전 목록 size를 생략했을 때
+    max_page_size: int = Field(gt=0, strict=True)  # 버전 목록 size 상한
+    max_diff_changes: int = Field(gt=0, strict=True)  # 비교 응답에 담는 변경 수 상한(펼친 뒤)
+    diff_cache_size: int = Field(gt=0, strict=True)  # (base_hash, target_hash) 비교 결과 LRU
+    max_concurrent_diffs: int = Field(gt=0, strict=True)  # 동시에 계산하는 비교 수
+    diff_wait_seconds: float = Field(gt=0)  # 비교 차례를 기다리는 시한
+
+    @model_validator(mode="after")
+    def _page_range(self) -> OntologyVersionsSettings:
+        if self.default_page_size > self.max_page_size:
+            raise ValueError("ontology_versions.default_page_size가 max_page_size보다 크다")
+        return self
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -161,6 +181,7 @@ class Settings(_Section):
     part_no: PartNoSettings
     reconcile: ReconcileSettings
     ontology_proposal: OntologyProposalSettings
+    ontology_versions: OntologyVersionsSettings
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
