@@ -3,7 +3,7 @@
 협력사·설계팀의 부품 사양서를 온톨로지 규칙으로 분류·추출·정규화·검증하고, 기존 품번과의 중복을 찾은 뒤
 담당자 검토를 거쳐 Neo4j 부품 마스터에 등록하는 LangGraph 파이프라인.
 
-- 기준 문서: [docs/PRD.md](docs/PRD.md) (v0.3.8 + CR-001~CR-008), 결정 기록: [docs/DECISIONS.md](docs/DECISIONS.md)
+- 기준 문서: [docs/PRD.md](docs/PRD.md) (v0.3.8 + CR-001~CR-008, CR-010·CR-011), 결정 기록: [docs/DECISIONS.md](docs/DECISIONS.md)
 - 코딩 에이전트 규칙: [CLAUDE.md](CLAUDE.md)
 
 ## 준비
@@ -35,15 +35,15 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
 | 시드 제품 적재(현재 온톨로지 버전으로 검사, 멱등) | `uv run registry seed load` |
-| 온톨로지 제안 확인·반영(관리자, 서버와 같은 `DATABASE_URL`. 아래 '온톨로지 제안' 절) | `uv run registry ontology proposal list` / `show <id>` / `apply <id> [--edited PATH]` |
+| 온톨로지 제안 확인·반영(관리자, 서버와 같은 `DATABASE_URL`. 아래 '온톨로지 제안' 절). 웹에서 등록 승인한 반영 대기열은 `--status accepted`(CR-010) | `uv run registry ontology proposal list [--status accepted]` / `show <id>` / `apply <id> [--edited PATH]` |
 | 평가(평가 DB 준비 → 데이터셋 → 실험, 아래 평가 절) | `uv run registry eval prepare && uv run python eval/run_eval.py --split smoke` |
 | 예약 노드 이전(D20, 기본 dry run. `--apply`면 스키마를 맞춘 뒤 이전, 다시 돌리면 변화 0) | `uv run registry migrate reservations [--apply]` |
-| 이전 전체 순서(각 명령을 `--apply` 없이 먼저 돌려 본다. 오래 걸리는 쓰기라 서버를 끄고 실행, CR-008 P21) | `registry migrate reservations` → `migrate parts` → `migrate review-payloads` → `migrate review-queue` → `migrate sources` → `reconcile`(각 `--apply`. 순서는 `ops_commands.MIGRATE_ORDER`) |
+| 이전 전체 순서(각 명령을 `--apply` 없이 먼저 돌려 본다. 오래 걸리는 쓰기라 서버를 끄고 실행, CR-008 P21). 계약 "5"(CR-010) 배포는 코드 배포 → `migrate review-payloads --apply`(버전 값만) → 웹 사용이고, CR-009 데이터 이전과 같은 배포면 데이터 이전(CR-009) → payload 이전 → `reconcile` | `registry migrate reservations` → `migrate parts` → `migrate review-payloads` → `migrate review-queue` → `migrate sources` → `reconcile`(각 `--apply`. 순서는 `ops_commands.MIGRATE_ORDER`) |
 | 검토 대기 묶음 이전(이미 대기 중인 건의 `queue_group` 채우기, CR-004. 기본 dry run, `--apply`면 건마다 쓰고 다시 돌리면 0건. 묶음 규칙을 바꾼 배포 때 필수) | `uv run registry migrate review-queue [--apply]` |
 | 원본 보관 이전(기존 문서에 보관 키 채우기, CR-006. 기본 dry run, `--apply`면 행마다 쓰고 다시 돌리면 0건. 순서는 `review-queue` 다음, `reconcile` 앞) | `uv run registry migrate sources [--apply]` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
-| 데모 백엔드(Neo4j·LLM 없이, data/specs의 사양서만) | `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1` |
+| 데모 백엔드(Neo4j·LLM 없이, data/specs의 사양서와 데모 전용 `data/demo/proposals/`의 너트 사양서(제안 → 그래프 → 웹 판단, CR-010). 데모 판단은 서버를 끄면 사라진다) | `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1` |
 | 웹(데모 백엔드 또는 실제 API에 붙음) | `pnpm --dir web install && pnpm --dir web dev` (자세한 내용은 [web/README.md](web/README.md)) |
 
 ### Studio
@@ -74,7 +74,7 @@ uv run registry run data/specs/<file>            # interrupt에서 멈추면 pay
 uv run registry resume rv-0001 --action approve  # review_id나 review_no. edit는 --edits '{"length": "30"}'
 uv run registry retry rv-0001                    # 실패한 건을 같은 thread에서 이어 실행
 uv run registry retry rv-0001 --from-processing  # processing으로 남은 건(Ctrl-C·서버 재시작 등)을 이어 실행. 서버가 그 건을 돌리지 않을 때만
-uv run registry reconcile [--apply] [--verify-sources]  # 저장소 정합 확인(--apply면 등록 기록을 다시 쓴다. 원본 보관 검사 10·표시 번호 중복 검사 11·작업 없는 processing 검사 12는 보고만, --verify-sources면 보관 원본 전체의 SHA-256까지)
+uv run registry reconcile [--apply] [--verify-sources]  # 저장소 정합 확인(--apply면 등록 기록을 다시 쓴다. 원본 보관 검사 10·표시 번호 중복 검사 11·작업 없는 processing 검사 12·웹 판단 기록 검사 14(CR-010, accepted 반영 대기 수도 정보로 보인다)는 보고만, --verify-sources면 보관 원본 전체의 SHA-256까지)
 ```
 
 `run`은 웹 업로드와 같은 정책(확장자 md·txt·xlsx, `settings.upload`의 `max_bytes`·`max_name_chars`)으로 원본을 보관소(`SOURCE_STORE_DIR`, 기본 `data/uploads`)에 복사한 뒤 처리한다(CR-006). 원본 파일을 고치거나 옮겨도 `retry`는 보관본을 읽는다. 원본은 기한 없이 보관하고 지우는 명령은 없다. 운영 DB와 보관 폴더는 함께 백업한다.
@@ -130,5 +130,27 @@ uv run registry ontology proposal mark-synced            # 반영 표시(보통 
 apply는 `ontology/`가 커밋된 상태이고 Neo4j 현재 버전과 같을 때만 한다(잠금 파일은 작업 폴더 하나 안의 동시 실행만 막는다). 이미 커밋한 반영은 revert가 거부하므로 `git revert`로 되돌린다.
 
 apply 뒤 순서: 브랜치에 커밋(apply가 커밋 메시지를 출력한다) → `uv run pytest -q tests/gold` → `uv run registry eval prepare` → `uv run python eval/run_eval.py --split smoke` → PR·머지 → `uv run registry ontology sync`. sync가 성공하면 제안이 `applied`로 표시되고(`--allow-dirty`면 표시하지 않는다. 새 코드가 서로 겹치는 approved가 둘 이상이면 표시하지 않고 `uv run registry reconcile`의 검사 9가 충돌로 보고한다), 그 검토 건의 화면에 '제안된 클래스로 진행'이 보인다. 자세한 절차는 `docs/DECISIONS.md`의 'CR-003 온톨로지 제안 Agent'.
+
+### 온톨로지 제안 웹 판단(CR-010, 운영자 참고)
+
+웹의 '온톨로지 제안'(사이드바, 또는 검토 화면의 '관계 그래프로 보기')에서 검토자가 제안을 지금 온톨로지 안의 관계 그래프로 보고 '등록 승인'(`accepted`)이나 '반려'(`declined`)를 남길 수 있다.
+
+- **웹 판단은 아무것도 반영하지 않는다.** 바뀌는 것은 운영 DB의 제안 상태와 판단 기록(`ontology_proposal_decision`)뿐이다. `ontology/` 쓰기·커밋·sync는 지금처럼 관리자가 CLI로 한다. 웹 판단은 반영 조건도 아니다(apply는 draft도 받는다)
+- **판단자 이름은 화면 입력이다.** 로그인이 없어 이름 칸에 입력한 값이 그대로 기록되고 본인 확인을 하지 않는다. CLI 출력은 '(본인 확인 안 됨)'을 붙인다
+- **반영 순서(관리자)**: 반영 대기열 확인 → apply → 커밋 → gold·eval → PR → sync → mark-synced
+
+```bash
+uv run registry ontology proposal list --status accepted   # 웹 등록 승인 = 반영 대기열(줄 끝에 마지막 웹 판단)
+uv run registry ontology proposal show <id>                # 판단 이력과 지금 내용 지문이 같은지(same_digest)
+uv run registry ontology proposal apply <id>               # draft·accepted만. 웹 판단 뒤 내용이 바뀌었거나 --edited면 경고하고 계속
+# 브랜치에 커밋 → uv run pytest -q tests/gold → uv run registry eval prepare → uv run python eval/run_eval.py --split smoke → PR·머지
+uv run registry ontology sync                              # 성공하면 mark-synced가 같이 돈다(--allow-dirty면 아래를 따로)
+uv run registry ontology proposal mark-synced              # sync가 표시하지 못했을 때만. 웹 판단과 겹쳐 건너뛴 행은 다시 돌리면 처리한다
+```
+
+- **declined(웹 반려)**: apply가 거부한다. 반려를 확정하려면 `uv run registry ontology proposal reject <id> --reason 사유`, 반영하려면 검토자가 웹에서 등록 승인으로 바꾼 뒤 apply
+- **웹 판단 끄기**: `settings.yaml`의 `proposal_review.web_decisions: false`면 판단 단추가 사라지고 A-35가 403이다(그래프 보기는 그대로). 켜 두는 것은 서버가 `127.0.0.1`에만 열려 있고 요청 출처 검사(BUG-006)가 있다는 전제다. SSO 전에 서버를 로컬 밖에 열면 끈다
+- **정합**: `uv run registry reconcile`의 검사 14가 판단 기록의 어긋남(판단 없는 accepted·declined, 도착 상태 불일치, 틀린 값·짝, 부모 없는 판단 행, 승인 뒤 내용이 바뀐 accepted)을 보고만 하고, accepted 대기 수를 정보로 보인다
+- 자세한 절차와 결정은 `docs/DECISIONS.md`의 'CR-010 온톨로지 제안 그래프 보기와 웹 등록 판단'
 
 진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1·2a·2b까지 완료.
