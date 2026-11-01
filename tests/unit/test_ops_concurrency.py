@@ -530,7 +530,8 @@ def test_add_missing_columns_tolerates_a_column_added_meanwhile(repo: SqlOpsRepo
 
     monkeypatch.setattr(ops_repo, "_has_column", stale_first)
     ops_repo._add_missing_columns(engine, engine.execution_options(**{ops_repo.WRITE_OPTION: True}))
-    assert checks == ["supplier_part_no", "supplier_part_no"]
+    # 첫 열만 두 번(처음 확인 + 실패 뒤 다시 살펴보기) 본다. 나머지 열(CR-004가 더한 열 포함)은 한 번씩
+    assert checks == ["supplier_part_no", "supplier_part_no", *(c for _t, c, _d in ops_repo._ADD_COLUMNS[1:])]
 
 
 def test_add_missing_columns_reraises_when_the_column_is_still_missing(repo: SqlOpsRepo,
