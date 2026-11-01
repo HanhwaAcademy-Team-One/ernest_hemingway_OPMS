@@ -16,7 +16,7 @@ from registry.api.deps import ApiServices
 from registry.api.runner import Runner
 from registry.config import load_settings
 from registry.context import Backend, build_backend, build_context
-from registry.contracts import DraftView, ReviewPayload
+from registry.contracts import DraftView, PartSearchPage, ReviewPayload
 from registry.llm.gold_llm import GoldLibrary
 from registry.ontology.catalog import MemoryOntologyCatalog
 from registry.ontology.compile import COMPILER_VERSION
@@ -160,3 +160,17 @@ def test_demo_ontology_versions_is_one_memory_version(demo: tuple[Api, Backend])
     assert len(schema["classes"]) == len(compiled.classes) and len(schema["terms"]) == len(compiled.terms)
     diff = api.client.get(f"/api/v1/ontology/versions/{version}/diff/{version}").json()
     assert (diff["content_equal"], diff["bump_sufficient"], diff["total_changes"]) == (True, True, 0)
+
+
+# ---------------------------------------------------------------- 부품 속성 검색(CR-005 A-22·A-23)
+
+
+def test_demo_part_search_uses_memory_repo(demo: tuple[Api, Backend]) -> None:
+    """데모 백엔드도 InMemoryProductRepo.search_candidates로 같은 검색을 한다(U3 완료 기준의 curl과 같은 본문)."""
+    api, _ = demo
+    body = {"class_code": "Bolt", "criteria": [{"kind": "equals", "prop_key": "threadSize", "value": "M8"}]}
+    res = api.client.post("/api/v1/parts/search", json=body)
+    assert res.status_code == 200, res.text
+    page = PartSearchPage.model_validate(res.json())
+    assert sorted(i.part_no for i in page.items) == ["P-00000000001", "P-00000000003"] and page.scanned == 2
+    assert api.client.get("/api/v1/classes/Bolt/search-properties").status_code == 200

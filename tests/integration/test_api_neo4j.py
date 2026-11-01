@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from registry import contract_examples as ex
 from registry.config import PROJECT_ROOT
+from registry.contracts import PartSearchPage
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology import loader
 from registry.ontology.compile import compile_ontology
@@ -97,3 +99,20 @@ def test_part_without_provenance_is_409_on_neo4j(make: ApiFactory, synced: Neo4j
     assert listed.status_code == 200 and listed.json()["total"] == 3
     other = api.client.get("/api/v1/parts/P-00000000002")  # 출처가 있는 시드 품목은 그대로
     assert other.status_code == 200 and other.json()["origin"] == "seed"
+
+
+def test_part_search_on_neo4j(make: ApiFactory, synced: Neo4jClient) -> None:
+    """CR-005 A-22를 Neo4jProductRepo로 한 번. 응답은 메모리 저장소의 계약 예시와 같다(created_at만 저장소 시각)."""
+    api = make(products=Neo4jProductRepo(synced, fmt=part_no_format()))
+    res = api.client.post("/api/v1/parts/search", json=ex.SEARCH_BOLT_M8_STAINLESS)
+    assert res.status_code == 200, res.text
+    page = PartSearchPage.model_validate(res.json()).model_dump(mode="json")
+    expected = ex.search_page_bolt_m8_stainless()
+    for item in page["items"]:
+        item["created_at"] = ex.SEARCH_CREATED_AT
+    for data in (page, expected):  # 순서(created_ms·품번, PS12)는 저장소 동등성 테스트(test_part_search_neo4j.py)가 본다
+        data["items"].sort(key=lambda i: i["part_no"])
+    assert page == expected
+    broad = api.client.post("/api/v1/parts/search", json={"class_code": "Bolt", "criteria": [
+        {"kind": "range", "prop_key": "length", "min": "1"}]})  # 좁히지 못하면 :Class(code)에서 범위 전체
+    assert broad.status_code == 200 and broad.json()["scanned"] == 3

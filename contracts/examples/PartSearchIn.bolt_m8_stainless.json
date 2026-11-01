@@ -1,0 +1,22 @@
+{
+  "class_code": "Bolt",
+  "criteria": [
+    {
+      "kind": "equals",
+      "prop_key": "threadSize",
+      "value": "M8"
+    },
+    {
+      "kind": "equals",
+      "prop_key": "material",
+      "value": "Stainless"
+    },
+    {
+      "kind": "range",
+      "prop_key": "length",
+      "min": "25",
+      "max": "35"
+    }
+  ],
+  "mode": "all"
+}

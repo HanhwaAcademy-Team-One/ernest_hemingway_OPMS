@@ -4,6 +4,7 @@
 값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(P-00000000001, P-00000000002, P-00000000003)를 따른다.
 온톨로지 제안 예시(CR-003, spec_08 너트)는 화면 설명용이다. 볼트 계열에 너트가 없다는 사례만 보이고, 제안 내용은 실제 검사 결과가 아니다.
 2차 묶음(계약 v4) 예시: 검토 사유·재확인·이력(CR-004), 원본 보관·묶음 업로드(CR-006), 온톨로지 버전 열람(CR-007)도 화면 설명용이다.
+부품 속성 검색(CR-005)은 예외로 시드·ontology/에서 A-22·A-23이 실제로 내는 응답과 같다(테스트가 고정한다).
 사유의 짧은 이름(ReasonItem.label)·버전 개수 같은 값은 실제 등록부·스냅샷에서 계산한 값이 아니다(각 구현 단위가 실제 값을 낸다).
 """
 
@@ -14,6 +15,7 @@ from typing import Any
 from registry.contracts import (
     ContractModel, DocumentView, DraftView, OntologyProposalView, ProposalRequestIn, ReviewDecisionIn, ReviewPayload,
 )
+from registry import part_search  # CR-005 해석 메모 문장
 from registry.issues import feedback_message
 from registry.proposals.records import ERROR_MESSAGES
 
@@ -579,6 +581,107 @@ def invalid_reviewer_error() -> dict[str, Any]:
     }}
 
 
+# ---------------------------------------------------------------- CR-005 부품 속성 검색(A-22·A-23)
+# 시드(P-00000000001·P-00000000003)와 ontology/로 A-22·A-23이 실제로 내는 응답이다. created_at만 표시용 고정 시각
+# (tests/unit/test_part_search_api.py가 실제 응답과 같은지 고정한다)
+
+SEARCH_CREATED_AT = "2026-10-01T09:00:00+09:00"
+SEARCH_PARTS = {  # 품번 → (제목, 클래스)
+    "P-00000000001": ("육각볼트 M8 30mm SUS304 아연도금", "HexBolt"),
+    "P-00000000003": ("육각플랜지볼트 M8 25mm SUS304 아연도금", "HexFlangeBolt"),
+}
+UNIT_ASSUMED_NOTE = "단위 없음, 기준 단위(mm)로 간주"
+
+
+def _equals(key: str, value: str) -> dict[str, str]:
+    return {"kind": "equals", "prop_key": key, "value": value}
+
+
+SEARCH_BOLT_M8_STAINLESS = {"class_code": "Bolt", "mode": "all", "criteria": [
+    _equals("threadSize", "M8"), _equals("material", "Stainless"),
+    {"kind": "range", "prop_key": "length", "min": "25", "max": "35"}]}
+SEARCH_RANGE_MIN_ONLY = {"class_code": "HexBolt", "criteria": [{"kind": "range", "prop_key": "length", "min": "2.5 cm"}]}
+SEARCH_SIMILAR = {"class_code": "Bolt", "mode": "similar", "criteria": [
+    _equals("threadSize", "m8"), _equals("length", "3 cm"), _equals("surfaceTreatment", "ZincPlated")]}
+SEARCH_INVALID = {"class_code": "Bolt", "criteria": [
+    _equals("headStyle", "M8"), {"kind": "range", "prop_key": "length", "min": "40", "max": "3 cm"}]}
+SEARCH_TOO_BROAD = {"class_code": "Bolt", "criteria": [{"kind": "range", "prop_key": "length", "min": "20"}]}
+
+
+def _criterion_view(key: str, label: str, datatype: str, kind: str, display: str, *, values: list[Any] | None = None,
+                    low: float | None = None, high: float | None = None, unit: str | None = None,
+                    notes: list[str] | None = None, blocking: bool = False) -> dict[str, Any]:
+    return {"prop_key": key, "label": label, "datatype": datatype, "kind": kind, "values": values or [], "min": low,
+            "max": high, "unit": unit, "display": display, "notes": notes or [], "inferred": False, "blocking": blocking}
+
+
+THREAD_M8_VIEW = _criterion_view("threadSize", "나사 규격", "string", "equals", "나사 규격 = M8", values=["M8"],
+                                 notes=[part_search.BLOCKING_NOTE], blocking=True)
+
+
+def _search_hit(part_no: str, score: float, matched: list[tuple[str, bool | None, str | None]]) -> dict[str, Any]:
+    label, class_code = SEARCH_PARTS[part_no]
+    return {"part_no": part_no, "label": label, "class_code": class_code, "class_label": CLASS_LABELS[class_code],
+            "path_labels": [*BOLT_PATH_LABELS, CLASS_LABELS[class_code]], "created_at": SEARCH_CREATED_AT,
+            "score": score, "matched": [{"prop_key": k, "hit": hit, "display": d} for k, hit, d in matched]}
+
+
+def _search_page(mode: str, criteria: list[dict[str, Any]], items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items, "total": len(items), "page": 1, "size": 20, "class_code": "Bolt", "mode": mode,
+            "criteria": criteria, "scanned": 2}
+
+
+def search_page_bolt_m8_stainless() -> dict[str, Any]:
+    """SEARCH_BOLT_M8_STAINLESS의 응답. P-00000000002는 M10이라 블로킹 키로 읽지도 않는다(scanned 2)."""
+    criteria = [THREAD_M8_VIEW,
+                _criterion_view("material", "재질", "concept", "equals", "재질 = SUS304·SUS316",
+                                values=["SUS304", "SUS316"], notes=["'Stainless'을(를) SUS304·SUS316(으)로 펼쳐 찾습니다"]),
+                _criterion_view("length", "길이", "decimal", "range", "길이 25~35 mm", low=25.0, high=35.0, unit="mm",
+                                notes=[UNIT_ASSUMED_NOTE, part_search.RANGE_NO_TOLERANCE_NOTE])]
+    items = [_search_hit(p, 1.0, [("threadSize", True, "M8"), ("material", True, "SUS304"), ("length", True, length)])
+             for p, length in (("P-00000000001", "30 mm"), ("P-00000000003", "25 mm"))]
+    return _search_page("all", criteria, items)
+
+
+def search_page_similar() -> dict[str, Any]:
+    """SEARCH_SIMILAR의 응답. 블로킹(나사 규격)은 반드시 일치, 길이는 핵심 속성 허용오차로 같음, 25 mm는 순위만 뒤."""
+    criteria = [THREAD_M8_VIEW,
+                _criterion_view("length", "길이", "decimal", "equals", "길이 = 30 mm", values=[30.0], unit="mm",
+                                notes=["핵심 속성이라 허용오차(±0.2 mm)를 적용합니다"]),
+                _criterion_view("surfaceTreatment", "표면처리", "concept", "equals", "표면처리 = 아연도금",
+                                values=["ZincPlated"])]
+    items = [_search_hit("P-00000000001", 1.0, [("threadSize", True, "M8"), ("length", True, "30 mm"),
+                                                 ("surfaceTreatment", True, "아연도금")]),
+             _search_hit("P-00000000003", 0.6667, [("threadSize", True, "M8"), ("length", False, "25 mm"),
+                                                    ("surfaceTreatment", True, "아연도금")])]
+    return _search_page("similar", criteria, items)
+
+
+def search_property_material() -> dict[str, Any]:
+    """A-23 Bolt 범위의 재질 칸. 상위 개념 그룹(Stainless) 먼저, 이어서 선택 가능한 개념(코드순)."""
+    plain = [{"code": m["code"], "label": m["label"], "expands_to": [m["code"]]}
+             for m in sorted(MATERIALS, key=lambda m: m["code"])]
+    return {"prop_key": "material", "label": "재질", "datatype": "concept", "canonical_unit": None, "kinds": ["equals"],
+            "key": True, "blocking": False, "partial": False,
+            "options": [{"code": "Stainless", "label": "스테인리스(강종 미상)", "expands_to": ["SUS304", "SUS316"]}, *plain]}
+
+
+def invalid_criteria_error() -> dict[str, Any]:
+    """SEARCH_INVALID의 422. 조건마다 오류를 모아 한 번에(PS14)."""
+    return {"error": {"code": "INVALID_CRITERIA", "message": "검색 조건을 해석할 수 없습니다", "details": {"errors": [
+        {"index": 0, "prop_key": "headStyle", "reason": "unknown_property",
+         "message": "이 분류에서 찾을 수 없는 속성입니다(headStyle)"},
+        {"index": 1, "prop_key": "length", "reason": "min_greater_than_max", "message": "길이의 최소값이 최대값보다 큽니다"},
+    ]}}}
+
+
+def search_too_broad_error(limit: int = 5000) -> dict[str, Any]:
+    """SEARCH_TOO_BROAD의 422(후보가 part_search.max_scan을 넘음). narrow_by는 좁히는 데 쓸 블로킹 속성."""
+    return {"error": {"code": "SEARCH_TOO_BROAD",
+                      "message": f"후보가 {limit}개를 넘습니다. 나사 규격 값을 넣어 좁히거나 하위 분류를 고르세요",
+                      "details": {"class_code": "Bolt", "limit": limit,
+                                  "narrow_by": [{"prop_key": "threadSize", "label": "나사 규격"}]}}}
+
 # ---------------------------------------------------------------- CR-006 원본 보관·묶음 업로드
 
 BATCH_ID = "01JBXB0A1C3E5G7J9M1P3S5V7X"
@@ -805,6 +908,14 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         "ReviewQueuePage.example": (c.ReviewQueuePage, review_queue_page()),
         "ReviewHistoryView.registered": (c.ReviewHistoryView, review_history_registered()),
         "ApiError.invalid_reviewer": (c.ApiError, invalid_reviewer_error()),
+        # CR-005
+        "PartSearchIn.bolt_m8_stainless": (c.PartSearchIn, SEARCH_BOLT_M8_STAINLESS),
+        "PartSearchIn.range_min_only": (c.PartSearchIn, SEARCH_RANGE_MIN_ONLY),
+        "PartSearchPage.bolt_m8_stainless": (c.PartSearchPage, search_page_bolt_m8_stainless()),
+        "PartSearchPage.similar": (c.PartSearchPage, search_page_similar()),
+        "SearchPropertyView.bolt": (c.SearchPropertyView, search_property_material()),
+        "ApiError.invalid_criteria": (c.ApiError, invalid_criteria_error()),
+        "ApiError.search_too_broad": (c.ApiError, search_too_broad_error()),
         # CR-006
         "SourceTextView.spec03": (c.SourceTextView, spec03_source_text()),
         "UploadBatchView.archive": (c.UploadBatchView, upload_batch_archive()),
