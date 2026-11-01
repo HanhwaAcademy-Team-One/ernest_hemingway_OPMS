@@ -38,6 +38,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of
 from registry.ontology.terms import normalize_term
 from registry.state import Block
+from registry.text_safety import HIDDEN_CHARS as HIDDEN_CHARS  # 다시 내보냄(정의는 text_safety)
+from registry.text_safety import is_hidden as is_hidden
 
 T = TypeVar("T")
 QuoteProblem = Literal["not_in_prompt", "too_short", "mismatch"]
@@ -53,28 +55,9 @@ DropCode = Literal["no_evidence", "text_rejected", "limit"]  # 제안 검사 코
 
 MAX_CODE_LENGTH = 64  # 코드 필드 형식(출력 가능한 ASCII 1~64자). 운영하며 조정하는 임계값이 아니라 형식 규칙이다
 ESCAPE_CHARS = 32  # 보고·메시지에 넣는 LLM 문자열 조각의 기본 길이
-# 범주가 Cc·Cf·Zl·Zp가 아닌데 보이지 않는 문자(Default_Ignorable_Code_Point 성격, U3c R2). 명시 목록은 여기 한 곳이다
-HIDDEN_CHARS: tuple[tuple[int, int], ...] = (
-    (0x034F, 0x034F),    # 결합 문자소 연결자(CGJ)
-    (0x115F, 0x1160),    # 한글 초성·중성 채움 문자
-    (0x17B4, 0x17B5),    # 크메르 내재 모음
-    (0x180B, 0x180F),    # 몽골 자유 이형 선택자·모음 구분자
-    (0x2065, 0x2065),    # 미할당(무시 가능)
-    (0x2800, 0x2800),    # 점자 공백
-    (0x3164, 0x3164),    # 한글 채움 문자
-    (0xFE00, 0xFE0F),    # 이형 선택자
-    (0xFFA0, 0xFFA0),    # 반각 한글 채움 문자
-    (0xFFF0, 0xFFF8),    # 미할당(무시 가능)
-    (0xE0000, 0xE0FFF),  # 태그 문자·이형 선택자 보충·미할당(무시 가능)
-)
+# 보이지 않는 문자 표(HIDDEN_CHARS)와 is_hidden은 registry/text_safety.py로 옮겼고 여기서 다시 내보낸다(CR-004 D19)
 # 표기(문장)를 가리키는 target 접두어(lint의 "Term:육각볼트"). 나머지 접두어 뒤는 코드라 ASCII로 이스케이프한다
 TEXT_TARGET_KINDS = frozenset({"Term"})
-
-
-def is_hidden(ch: str) -> bool:
-    """HIDDEN_CHARS에 드는 문자인가."""
-    cp = ord(ch)
-    return any(lo <= cp <= hi for lo, hi in HIDDEN_CHARS)
 
 
 def escape_text(text: str, limit: int | None = ESCAPE_CHARS, *, keep_printable: bool = False) -> str:
