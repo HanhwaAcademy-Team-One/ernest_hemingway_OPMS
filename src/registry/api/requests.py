@@ -22,6 +22,7 @@ from registry.api.views import (
 from registry.contracts import ActionView, DocumentView, DraftView, OntologyProposalView
 from registry.context import require
 from registry.ids import new_ulid
+from registry.lifecycle import RECHECK, resume_actions_for
 from registry.nodes.review import action_id as make_action_id
 from registry.proposals import followup
 from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord
@@ -154,14 +155,23 @@ def save_edits(svc: ApiServices, review_id: str, edits: dict[str, Any], reviewer
 
 # ---------------------------------------------------------------- 재개 요청(A-12·A-06·A-07·A-13)
 
-DECISION_ACTION: dict[str, str] = {"apply": "edit", "approve": "approve", "reject": "reject", "class": "set_class"}
+DECISION_ACTION: dict[str, str] = {"apply": "edit", "approve": "approve", "reject": "reject", "class": "set_class",
+                                   "recheck": "recheck"}
+# 반영하지 않은 저장분이 있으면 막는 재개(409 PENDING_EDITS)와 그 문장. 재확인은 저장분을 버리지 않는다(CR-004 D8)
+PENDING_EDITS_MESSAGES: dict[str, str] = {
+    "approve": "반영하지 않은 저장분이 있습니다. 서버에 반영한 뒤 승인하세요",
+    "recheck": "반영하지 않은 저장분이 있습니다. 서버에 반영하면 중복도 다시 확인합니다",
+}
 
 
 def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]) -> tuple[ActionView, int]:
     """(ActionView, HTTP 상태). 같은 action_id의 같은 종류는 이미 있는 작업을 200으로(이중 클릭은 무해하다).
 
     검사 순서: 같은 요청 → 200, 라운드가 다르면 409 STALE_ROUND, 같은 라운드의 다른 종류면 409 ACTION_EXISTS,
-    검토 대기가 아니면 409 INVALID_STATE, 승인인데 저장분이 있으면 409 PENDING_EDITS, 반영인데 저장분이 없으면 409 NO_PENDING_EDITS."""
+    검토 대기가 아니면 409 INVALID_STATE, 재확인인데 추출 전이면 409 INVALID_STATE(reason not_extracted),
+    승인·재확인인데 저장분이 있으면 409 PENDING_EDITS, 반영인데 저장분이 없으면 409 NO_PENDING_EDITS.
+    재확인 가능 여부는 화면의 DraftView.resume_actions와 같은 함수(lifecycle.resume_actions_for)로 본다(CR-004 D8).
+    다른 종류의 허용 조치 검사는 그래프에 맡긴다(invalid_decision)."""
     ops = require(svc.ctx.ops, "ops")
     task, payload = review_of(svc, review_id)
     round_seen = int(body["review_round"])
@@ -176,11 +186,14 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
                            {"action_id": action_id, "kind": existing["kind"]})
     if task["status"] != "in_review":
         raise ApiException(409, "INVALID_STATE", "검토 대기 상태가 아닙니다", {"status": task["status"]})
-    if kind == "approve":
+    if kind == "recheck" and RECHECK not in resume_actions_for(payload["allowed_actions"]):
+        raise ApiException(409, "INVALID_STATE",
+                           "속성을 추출하기 전에는 중복을 다시 확인할 수 없습니다. 클래스를 먼저 지정하세요",
+                           {"reason": "not_extracted", "status": task["status"]})
+    if kind in PENDING_EDITS_MESSAGES:
         pending = ops.list_draft_edits(review_id)
         if pending:
-            raise ApiException(409, "PENDING_EDITS", "반영하지 않은 저장분이 있습니다. 서버에 반영한 뒤 승인하세요",
-                               {"prop_keys": sorted(pending)})
+            raise ApiException(409, "PENDING_EDITS", PENDING_EDITS_MESSAGES[kind], {"prop_keys": sorted(pending)})
     decision = {"action": DECISION_ACTION[kind], **body}
     try:
         with svc.runner.slot() as submit:

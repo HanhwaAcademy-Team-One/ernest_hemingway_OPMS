@@ -1,7 +1,7 @@
 """LangGraph Runtime context. 구현체 조립은 이 파일(build_context·build_backend)에서만 한다(PRD 11절).
 
 REGISTRY_BACKEND=gold면 데모 백엔드(PRD 9.2절): InMemoryProductRepo(시드) + GoldLibrary(업로드 파일과 SHA-256이 같은
-data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
+data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + 임시 폴더의 SqliteSaver(CR-008 P13). Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
 앱과 라우트는 이 선택을 모른다.
 
 reconcile의 운영 도구 읽기(RegistryAudit: 예약·출처 검사)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
@@ -21,7 +21,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from functools import lru_cache
@@ -32,6 +32,9 @@ from sqlalchemy.engine import make_url
 
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
 from registry.llm.client import LLM, CallBudget, get_chat_model
+from registry.ontology.catalog import MemoryOntologyCatalog, Neo4jOntologyCatalog, OntologyCatalog, SnapshotCache
+from registry.ontology.compare import OntologyVersionDeps, VersionComparer
+from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
 from registry.proposals.records import OntologyHistory, ProposalDeps
@@ -149,19 +152,28 @@ def _proposal_deps(ctx: RegistryContext, ops: SqlOpsRepo, history: OntologyHisto
 
 @contextmanager
 def open_graph(settings: Settings) -> Iterator[Graph]:
-    """체크포인터를 열고 그 체크포인터로 compile한 그래프. 웹 실행기는 작업 스레드 안에서만 연다(SQLite 연결은 스레드에 묶인다)."""
+    """운영 체크포인터(data/checkpoints.sqlite)로 compile한 그래프(open_graph_at)."""
+    with open_graph_at(CHECKPOINTS_PATH) as graph:
+        yield graph
+
+
+@contextmanager
+def open_graph_at(path: Path) -> Iterator[Graph]:
+    """체크포인터(SqliteSaver, 연결 하나 + 저장기 잠금)를 열고 그것으로 compile한 그래프. 체크포인터를 여는 곳은 여기 하나다.
+    연결은 check_same_thread=False로 열리고 모든 접근이 저장기 잠금 안이라, 웹 실행기는 start()에서 한 번 열어 작업 스레드가
+    같이 쓴다(CR-008 P5, 근거는 api/runner.py 머리말). API 요청 스레드는 쓰지 않는다."""
     from langgraph.checkpoint.sqlite import SqliteSaver
 
     from registry.graph import build_graph
 
-    CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(path)) as saver:
         yield build_graph().compile(checkpointer=saver)
 
 
 @dataclass(frozen=True)
 class Backend:
-    """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
+    """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기가 start()에서 open_graph()로 한 번 연다.
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다.
     proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 ProposalService다.
     업로드 원본은 ctx.sources(CR-006)에 둔다."""
@@ -171,26 +183,41 @@ class Backend:
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
     proposals: ProposalDeps
+    ontology_versions: OntologyVersionDeps  # 온톨로지 버전 열람(CR-007 V2). 웹 API만 쓴다(노드는 쓰지 않는다)
 
 
 def build_backend(settings: Settings) -> Backend:
     """운영 백엔드: build_context(Neo4j·LLM·운영 DB·원본 보관소 SOURCE_STORE_DIR) + data/checkpoints.sqlite.
-    보관 위치를 먼저 검증한다(H3, 위반이면 ValueError로 시작 거부).
-    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB와 업로드 원본, 닫으면 지운다. 검증 대상이 아니다)."""
+    보관 위치를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부).
+    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB·업로드 원본·체크포인터, 닫으면 지운다. 보관 위치 검증 대상이 아니다).
+    작업 스레드가 둘 이상(api.runner_workers > 1)인데 운영 DB가 메모리 SQLite면 ValueError로 시작을 거부한다(CR-008 P9)."""
     if settings.REGISTRY_BACKEND not in BACKENDS:
         raise ValueError(f"REGISTRY_BACKEND는 {BACKENDS} 중 하나다: {settings.REGISTRY_BACKEND!r}")
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
-        return _demo_backend(settings)
-    check_source_store_dir(settings)
-    ctx, audit, proposals = _main_context(settings)
-    return Backend(ctx=ctx, audit=audit, open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx),
-                   proposals=proposals)
+        backend = _demo_backend(settings)
+    else:
+        check_source_store_dir(settings)
+        ctx, audit, proposals = _main_context(settings)
+        backend = Backend(ctx=ctx, audit=audit,
+                          open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals,
+                          ontology_versions=neo4j_ontology_versions(settings, require(ctx.neo4j, "neo4j")))
+    try:
+        _check_runner_workers(settings, backend.ctx.ops)
+    except ValueError:
+        backend.close()
+        raise
+    return backend
+
+
+def _check_runner_workers(settings: Settings, ops: OpsRepo | None) -> None:
+    """조립 검사(CR-008 P9). 메모리 SQLite는 연결 하나를 모든 스레드가 같이 써서 작업 스레드 둘 이상이면 트랜잭션이 섞인다."""
+    workers = settings.api.runner_workers
+    if workers > 1 and isinstance(ops, SqlOpsRepo) and ops.shares_one_connection:
+        raise ValueError(f"api.runner_workers={workers}는 메모리 SQLite 운영 DB와 함께 쓰지 못한다. "
+                         "DATABASE_URL을 SQLite 파일(또는 SQLite가 아닌 DB)로 하거나 runner_workers를 1로 둔다")
 
 
 def _demo_backend(settings: Settings) -> Backend:
-    from langgraph.checkpoint.memory import InMemorySaver
-
-    from registry.graph import build_graph
     from registry.llm.gold_llm import GoldLibrary
     from registry.ontology.source import FileOntologySource
     from registry.stores.memory_product_repo import InMemoryProductRepo
@@ -218,16 +245,41 @@ def _demo_backend(settings: Settings) -> Backend:
         register_mode=settings.REGISTER_MODE,
         sources=LocalSourceStore(work / "uploads"),  # H13. 임시 폴더(닫으면 지운다)
     )
-    graph = build_graph().compile(checkpointer=InMemorySaver())  # 실행기 작업 스레드만 쓴다
 
-    def close() -> None:
+    def close() -> None:  # 닫는 순서: 실행기 → 그래프(체크포인터, 실행기가 닫는다) → 운영 DB → 폴더(CR-008 R7)
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
     # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30). 응답은 GoldLibrary(data/gold)에서만 온다
     proposals = _proposal_deps(ctx, ops, FileOntologyHistory(ontology))
-    return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), open_graph=lambda: nullcontext(graph), close=close,
-                   proposals=proposals)
+    return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products),
+                   open_graph=lambda: open_graph_at(work / "checkpoints.sqlite"), close=close, proposals=proposals,
+                   ontology_versions=memory_ontology_versions(settings, ontology.compiled))
+
+
+def ontology_version_deps(settings: Settings, catalog: OntologyCatalog) -> OntologyVersionDeps:
+    """카탈로그 + settings.ontology_versions로 만든 비교 서비스(결과 LRU·동시 비교 세마포어, CR-007 V24)."""
+    conf = settings.ontology_versions
+    comparer = VersionComparer(cache_size=conf.diff_cache_size, max_concurrent=conf.max_concurrent_diffs,
+                               wait_seconds=conf.diff_wait_seconds, max_changes=conf.max_diff_changes)
+    return OntologyVersionDeps(catalog=catalog, comparer=comparer)
+
+
+def neo4j_ontology_versions(settings: Settings, neo4j: Neo4jClient) -> OntologyVersionDeps:
+    """운영: 제품 저장소와 같은 드라이버를 읽는 카탈로그와 설정값으로 만든 스냅샷 캐시(V6). 파이프라인 캐시는 빌려 쓰지 않는다(V25)."""
+    conf = settings.ontology_versions
+    cache = SnapshotCache(size=conf.snapshot_cache_size, failure_ttl_seconds=conf.snapshot_failure_ttl_seconds,
+                          wait_seconds=conf.snapshot_wait_seconds)
+    return ontology_version_deps(settings, Neo4jOntologyCatalog(neo4j, cache))
+
+
+def memory_ontology_versions(settings: Settings, compiled: CompiledOntology) -> OntologyVersionDeps:
+    """데모·테스트: 스냅샷 한 버전(current, git·applied 필드 null, compiler_version은 지금 COMPILER_VERSION, V15)."""
+    from registry.ontology.compile import COMPILER_VERSION
+
+    catalog = MemoryOntologyCatalog([compiled], current=compiled.version,
+                                    metas={compiled.version: {"compiler_version": COMPILER_VERSION}})
+    return ontology_version_deps(settings, catalog)
 
 
 def close_context(ctx: RegistryContext) -> None:

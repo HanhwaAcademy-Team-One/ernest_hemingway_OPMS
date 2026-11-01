@@ -4,7 +4,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { ActionView, ClassNode, DraftView } from '../contract.gen';
+import type { ActionView, ClassNode, DraftView, ReviewHistoryView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
 import { draftOf, example, stubApi, type Call, type Reply } from './fetchStub';
@@ -27,6 +27,11 @@ const classes: Reply = { body: [example<ClassNode>('ClassNode.tree')], def: 'Cla
 const asDraft = (draft: DraftView): Reply => ({ body: draft, def: 'DraftView' });
 const asAction = (view: ActionView, status = 200): Reply => ({ status, body: view, def: 'ActionView' });
 const registered = example<ActionView>('ActionView.approve_registered');
+/** 결정 이력(A-20)의 기본 응답: 기록 없음. 이력 패널은 history.test.tsx가 본다 */
+const noHistory = (draft: DraftView): Reply => ({
+  body: { review_id: draft.review_id, review_no: draft.review_no, status: draft.document.status, part_no: null, entries: [], omitted: 0 } satisfies ReviewHistoryView,
+  def: 'ReviewHistoryView'
+});
 
 /** 검토 초안(차례대로) + 승인 결과로 대역을 띄우고 화면을 그린다. extra는 기본 응답보다 먼저 본다 */
 function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = []): Call[] {
@@ -34,6 +39,7 @@ function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = []): Cal
     ...extra, // 테스트가 정한 응답을 먼저 본다
     ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
     ['GET', /^\/classes$/, [classes]],
+    ['GET', /^\/reviews\/[^/]+\/history$/, [noHistory(drafts[0] as DraftView)]],
     ['POST', /\/approve$/, [asAction(registered, 202)]],
     ['GET', /^\/actions\//, [asAction(registered)]]
   ]);
@@ -183,3 +189,81 @@ describe('검토 화면', () => {
     expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toMatchObject({ link_to: 'P-00000000001', review_round: 2 });
   });
 });
+
+describe('중복 다시 확인(CR-004 5.2절)', () => {
+  const hint = { part_nos: ['P-00000000004'], total: 1 };
+  /** 재확인이 가능한 초안: resume_actions에 recheck, 재확인 표시(document.recheck)는 주면 넣는다 */
+  const recheckable = (name: string, recheck: DraftView['document']['recheck'] = null, pending: DraftView['pending_edits'] = {}): DraftView => {
+    const d = draftOf(name, pending);
+    return { ...d, document: { ...d.document, recheck }, resume_actions: [...d.allowed_actions, 'recheck'] };
+  };
+  const recheckButton = () => screen.queryByRole('button', { name: '중복 다시 확인' });
+
+  it('resume_actions에 recheck가 없으면 띠가 있어도 버튼을 그리지 않는다', async () => {
+    const d = draftOf('spec03_round2');
+    open([{ ...d, document: { ...d.document, recheck: hint } }]);
+    const band = await screen.findByRole('region', { name: '재확인 필요' });
+    expect(within(band).getByText('P-00000000004')).toBeInTheDocument();
+    expect(recheckButton()).toBeNull();
+  });
+
+  it('document.recheck가 없으면 띠가 없고, resume_actions에 recheck가 있으면 중복 후보 위에 보조 버튼이 있다', async () => {
+    open([recheckable('spec03_round2')]);
+    await screen.findByText('추출 속성 검증');
+    expect(screen.queryByRole('region', { name: '재확인 필요' })).toBeNull();
+    expect(recheckButton()).toBeEnabled();
+  });
+
+  it('띠는 새 품번을 보이고 서버가 준 수를 넘치면 "외 n건"을 붙인다', async () => {
+    open([recheckable('spec03_round2', { part_nos: ['P-00000000004', 'P-00000000005'], total: 7 })]);
+    const band = await screen.findByRole('region', { name: '재확인 필요' });
+    expect(within(band).getByText('P-00000000004, P-00000000005 외 5건')).toBeInTheDocument();
+    expect(within(band).getByRole('button', { name: '중복 다시 확인' })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: '중복 다시 확인' })).toHaveLength(1); // 띠가 있으면 보조 버튼은 없다
+  });
+
+  it('반영하지 않은 저장분이 있으면 버튼이 비활성이고 설명을 보인다', async () => {
+    open([recheckable('spec03_round2', hint, { strengthGrade: 'A4-80' })]);
+    const band = await screen.findByRole('region', { name: '재확인 필요' });
+    expect(within(band).getByRole('button', { name: '중복 다시 확인' })).toBeDisabled();
+    expect(within(band).getByText('저장분을 서버에 반영하면 중복도 다시 확인합니다')).toBeInTheDocument();
+  });
+
+  it('누르면 A-19 → A-16 → A-04 다시 읽기 순서로 부르고 다음 라운드를 그린다. 결정 이력도 다시 읽는다', async () => {
+    const user = userEvent.setup();
+    const first = recheckable('spec03_round2', hint);
+    const next: DraftView = { ...recheckable('spec03_round2'), review_round: 3, document: { ...first.document, review_round: 3, recheck: null } };
+    const actionId = `${first.review_id}-r2`;
+    const queued: ActionView = { action_id: actionId, review_id: first.review_id, kind: 'recheck', status: 'queued', result: null, error: null };
+    const done: ActionView = { ...queued, status: 'done', result: { review_status: 'in_review', review_round: 3, part_no: null, returned_issues: [] } };
+    const calls = open([first, next], [
+      ['POST', /\/recheck$/, [asAction(queued, 202)]],
+      ['GET', /^\/actions\//, [asAction(done)]]
+    ]);
+    const band = await screen.findByRole('region', { name: '재확인 필요' });
+    await user.click(within(band).getByRole('button', { name: '중복 다시 확인' }));
+
+    await screen.findByText('라운드 3');
+    expect(screen.queryByRole('region', { name: '재확인 필요' })).toBeNull();
+    const order = calls.filter((c) => /\/recheck$|^\/actions\/|^\/drafts\/[^/]+$/.test(c.path)).map((c) => `${c.method} ${c.path.split('/')[1]}`);
+    expect(order).toEqual(['GET drafts', 'POST drafts', 'GET actions', 'GET drafts']);
+    expect(calls.find((c) => c.path.endsWith('/recheck'))?.body).toEqual({ reviewer: '검토자', review_round: 2 });
+    await waitFor(() => expect(count(calls, 'GET', '/history')).toBe(2)); // 진입 때 한 번, 재개 결과 뒤 한 번
+  });
+
+  it('409 응답이면 오류 배너에 서버 메시지를 보이고 초안을 다시 읽는다', async () => {
+    const user = userEvent.setup();
+    const pendingError = { error: { code: 'PENDING_EDITS', message: '반영하지 않은 저장분이 있습니다. 서버에 반영하면 중복도 다시 확인합니다', details: { prop_keys: ['strengthGrade'] } } };
+    const calls = open([recheckable('spec03_round2', hint)], [['POST', /\/recheck$/, [{ status: 409, body: pendingError, def: 'ApiError' }]]]);
+    const band = await screen.findByRole('region', { name: '재확인 필요' });
+    await user.click(within(band).getByRole('button', { name: '중복 다시 확인' }));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(pendingError.error.message)).toBeInTheDocument();
+    expect(within(alert).getByText('409 PENDING_EDITS')).toBeInTheDocument();
+    await waitFor(() => expect(count(calls, 'GET', draftPath(calls))).toBe(2));
+    expect(count(calls, 'GET', '/actions')).toBe(0);
+  });
+});
+
+/** 첫 A-04 요청 경로(검토 건 id로 끝난다) */
+const draftPath = (calls: Call[]) => (calls.find((c) => c.method === 'GET' && /^\/drafts\/[^/]+$/.test(c.path)) as Call).path;

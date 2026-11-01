@@ -4,6 +4,9 @@
 웹 업로드(A-01)와 CLI run은 원본을 보관소에 두고 문서를 기록한 뒤(register_upload, status=uploaded) 처리를 시작한다
 (start_document, CR-006 H9). 경로를 받는 start_run은 gold·평가·테스트 전용이고 보관하지 않는다(storage_key null).
 실행기는 on_node로 노드가 시작될 때마다 이름을 받아 처리 단계를 기록한다.
+
+CR-004(재확인 표시): dedupe 노드가 시작되는 순간(tasks 모드 시작 이벤트, 노드 함수보다 먼저) 신규 품번 사건의 워터마크를 읽고,
+interrupt에서 멈추면 payload와 한 트랜잭션에서 검토 대기 묶음·dedupe 범위·워터마크를 쓴다(D3, 6.2절).
 """
 
 from __future__ import annotations
@@ -11,21 +14,22 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
+from registry import lifecycle, review_queue, similarity
 from registry.contracts import ReviewDecisionIn
 from registry.context import RegistryContext, require
 from registry.ids import new_ulid
 from registry.llm.client import prompt_hashes, prompt_versions
 from registry.ontology.diff import bump_of
-from registry.ontology.source import OntologyVersionNotFound
+from registry.ontology.source import OntologySource, OntologyVersionNotFound
 from registry.proposals import synced
 from registry.proposals.records import IN_FLIGHT_STATUSES, ProposalRecord, ProposalStore
 from registry.sources.store import STREAM_CHUNK_BYTES, StoredSource, doc_key
@@ -36,6 +40,7 @@ from registry.stores.registry_audit import (ProvenanceFindings, RegistryAudit, R
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
+DEDUPE_NODE = "dedupe"  # 이 노드가 시작될 때 워터마크를 읽는다(CR-004 D3). graph.py의 노드 이름
 
 
 class RunAlreadyStarted(RuntimeError):
@@ -121,6 +126,37 @@ def _stream(graph: Graph, ctx: RegistryContext, graph_input: Any, config: Runnab
     return payload
 
 
+class _OwnStatuses:
+    """운영 DB를 감싸 이 실행의 노드가 update_review_task로 쓴 status를 기억한다(CR-008 P19 '자기가 쥔 상태').
+    stage_review(in_review)·review(rejected·needs_review)는 그래프 안에서 상태를 쓰고, 그 뒤에 노드가 죽을 수 있다.
+    나머지 메서드는 그대로 넘긴다."""
+
+    def __init__(self, inner: OpsRepo) -> None:
+        self._inner = inner
+        self.written: set[TaskStatus] = set()
+
+    def update_review_task(self, review_id: str, **fields: Any) -> None:
+        if "status" in fields:
+            self.written.add(fields["status"])
+        self._inner.update_review_task(review_id, **fields)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def dedupe_mark(ctx: RegistryContext, values: Mapping[str, Any], watermark: int | None) -> dict[str, Any]:
+    """record_payload의 dedupe 인자(CR-004 D3, v2 25 D1). 범위는 기록할 때마다 지금 State로 다시 계산한다(dedupe 노드와
+    같은 similarity.dedupe_scope). 추출 전(저신뢰 매핑 등 dedupe가 돌지 않는 상태)이면 범위가 없다(None으로 옛 범위를 지운다).
+    watermark는 이번 실행에서 dedupe가 돌았으면 그 시작 때 읽은 값, 아니면 None(record_payload가 저장된 값을 둔다)."""
+    scope = None
+    version = values.get("ontology_version")
+    if version and lifecycle.is_extracted(values):
+        snapshot = require(ctx.ontology, "ontology").load(version)
+        scope = similarity.dedupe_scope(snapshot, values.get("class_code"), values.get("normalized") or {})
+    return {"family_root": scope.family_root if scope else None,
+            "blocking_key": scope.blocking_key if scope else None, "watermark": watermark}
+
+
 def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
            on_node: OnNode | None = None) -> RunResult:
     ops = require(ctx.ops, "ops")
@@ -128,14 +164,28 @@ def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
     known = {**(graph_input if isinstance(graph_input, dict) else {}), **graph.get_state(_thread(review_id)).values}
     version = known.get("ontology_version") or require(ctx.ontology, "ontology").current_version()
     config = run_config(ctx, task, known.get("supplier"), version)
+    own = _OwnStatuses(ops)
+    watermark: int | None = None
+
+    def started(name: str) -> None:
+        nonlocal watermark
+        if name == DEDUPE_NODE:  # dedupe가 후보를 조회하기 전에 읽는다(6.2 (a)). 한 실행에서 여러 번 돌면 마지막 값
+            watermark = ops.new_part_watermark()
+        if on_node is not None:
+            on_node(name)
+
     try:
-        payload = _stream(graph, ctx, graph_input, config, on_node)
+        payload = _stream(graph, replace(ctx, ops=cast(OpsRepo, own)), graph_input, config, started)
     except Exception as exc:
-        ops.update_review_task(review_id, status="failed", failed_reason=f"{type(exc).__name__}: {exc}")
+        # 자기가 쥔 상태(processing, 이 실행의 노드가 쓴 상태)일 때만 failed(CR-008 P19).
+        # 다른 쪽(다른 작업·CLI)이 끝낸 상태(registered 등)는 덮지 않는다
+        ops.transition_review_task(review_id, from_={"processing", *own.written}, to="failed",
+                                   failed_reason=f"{type(exc).__name__}: {exc}")
         raise
     values = dict(graph.get_state(_thread(review_id)).values)
     if payload is not None:
-        ops.record_payload(review_id, payload["review_round"], payload)
+        ops.record_payload(review_id, payload["review_round"], payload, queue_group=review_queue.group_of(payload),
+                           dedupe=dedupe_mark(ctx, values, watermark))
     status = values.get("status", task["status"])
     ops.update_review_task(review_id, status=status, review_round=values.get("review_round", 0),
                            class_code=values.get("class_code"), ontology_version=values.get("ontology_version"),
@@ -249,11 +299,20 @@ def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
     return review_id
 
 
+# 재개 실행이 processing으로 들어가는 상태(검토 대기, auto 보류). 다른 상태면 들어가지 않고 그래프가 판정한다
+RESUMABLE_STATUSES: frozenset[TaskStatus] = frozenset({"in_review", "needs_review"})
+
+
 def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decision: Mapping[str, Any], *,
                on_node: OnNode | None = None) -> RunResult:
     """재개 값은 계약(ReviewDecisionIn) 형식으로 먼저 거른다. 라운드·허용 조치 검사는 그래프(apply_decision)가 한다."""
     ReviewDecisionIn.model_validate(decision)
-    return _drive(graph, ctx, resolve(ctx, review_id_or_no), Command(resume=dict(decision)), on_node)
+    review_id = resolve(ctx, review_id_or_no)
+    # 재개 실행도 processing에서 돈다(실패를 위 조건부 전이로 남기려면). 웹 실행기는 넣을 때 이미 processing이라 이 전이는 진다.
+    # 지더라도 지금처럼 그래프를 돌린다. 진입 배제(지면 거부)는 CR-008 U3의 claim_review가 맡는다
+    require(ctx.ops, "ops").transition_review_task(review_id, from_=RESUMABLE_STATUSES, to="processing",
+                                                   failed_reason=None)
+    return _drive(graph, ctx, review_id, Command(resume=dict(decision)), on_node)
 
 
 def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None) -> RunResult:
@@ -331,7 +390,8 @@ class ReconcileReport:
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
               apply: bool = False, now: datetime | None = None) -> ReconcileReport:
     """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절, CR-002 D15).
-    이전 데이터가 있으면 먼저 ops_commands.MIGRATE_ORDER의 이전 명령들(reservations → parts → review-payloads)을 돌린다.
+    이전 데이터가 있으면 먼저 ops_commands.MIGRATE_ORDER의 이전 명령들(reservations → parts → review-payloads →
+    review-queue)을 돌린다.
 
     - 등록 기록: 검토 건이 만든 :Part(record_origin=review)와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
     - 예약 검사 1~5(stores.registry_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다
@@ -345,7 +405,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     proposals는 ctx.ops와 같은 운영 DB의 제안 저장(Backend.proposals.store). 기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
     settings = require(ctx.settings, "settings")
-    mismatched, unknown, applied = _reconcile_registrations(graph, ops, products, apply=apply)
+    mismatched, unknown, applied = _reconcile_registrations(graph, ops, products, require(ctx.ontology, "ontology"),
+                                                            apply=apply)
     fmt = settings.part_no.to_format()
     findings = audit_reservations(audit, ops.get_review_task, fmt, settings.reconcile.stale_reservation_days,
                                   now or datetime.now(UTC))
@@ -368,11 +429,12 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
                            display_numbers=ops.duplicate_display_numbers())
 
 
-def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, *,
+def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,
                              apply: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     """검토 건이 만든 :Part(record_origin=review)와 운영 DB를 맞춰 본다. --apply면 등록 순서 7을 다시 기록한다(멱등).
+    신규 품번 사건(CR-004 D4)도 그 검토 건 State의 고정 버전 스냅샷으로 같은 함수(new_part_scope)를 불러 함께 쓴다(고유 제약이라 한 건).
     created_by_review가 없는 행(P2 위반)은 운영 DB와 조인할 키가 없으므로 건너뛰고 출처 검사 7a에 맡긴다(이중 보고 방지)."""
-    from registry.nodes.register import record_committed
+    from registry.nodes.register import new_part_scope, record_committed
 
     mismatched: list[dict[str, Any]] = []
     unknown: list[dict[str, Any]] = []
@@ -390,6 +452,8 @@ def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, 
         state = graph.get_state(_thread(row["review_id"])).values if apply else None
         part = products.get_part(row["part_no"]) if apply else None
         if state and part:
-            record_committed(ops, state, row["part_no"], dict(part["values"]))
+            new_part = new_part_scope(state, ontology.load(state["ontology_version"])) \
+                if state.get("ontology_version") else None
+            record_committed(ops, state, row["part_no"], dict(part["values"]), new_part)
             applied.append(row["review_id"])
     return mismatched, unknown, applied

@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 
 from registry import cli, service
 from registry.config import PROJECT_ROOT, Settings, load_settings
-from registry.context import Backend, RegistryContext
+from registry.context import Backend, RegistryContext, memory_ontology_versions
 from registry.graph import build_graph
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
@@ -66,7 +66,7 @@ def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
                                  generate=no_generate)
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)),
                        open_graph=lambda: nullcontext(graph), close=lambda: None,  # ctx는 픽스처가 닫는다
-                       proposals=proposals)
+                       proposals=proposals, ontology_versions=memory_ontology_versions(_settings, ctx.ontology.compiled))
 
     monkeypatch.setattr(cli, "_pipeline", pipeline)
     monkeypatch.setattr(cli, "build_backend", backend)

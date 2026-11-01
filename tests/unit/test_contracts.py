@@ -11,7 +11,7 @@ from registry import contracts as c
 from registry import state, text_safety
 from registry.config import PROJECT_ROOT
 from registry.contract_export import CONTRACTS_DIR, render
-from registry.ontology import diff
+from registry.ontology import catalog, diff
 from registry.ontology.compiled import TermTarget
 from registry.origin import ORIGINS
 from registry.parsing.text import ENCODINGS
@@ -426,6 +426,14 @@ def test_part_search_criteria_are_a_discriminated_union() -> None:
     assert defs["RangeCriterionIn"]["minProperties"] == 3
 
 
+def test_criterion_error_reasons_match_part_search() -> None:
+    """CR-005 U2: 계약의 사유 코드와 검색 코어의 사유 코드·문장 틀이 같다(순서까지)."""
+    from registry import part_search
+
+    assert typing.get_args(c.CriterionErrorReason) == part_search.CRITERION_ERRORS
+    assert tuple(part_search.CRITERION_MESSAGES) == part_search.CRITERION_ERRORS
+
+
 def test_v4_literals_match_existing_domain_code() -> None:
     """도메인 코드가 이미 있는 Literal만 여기서 비교한다. 나머지는 각 CR 구현 단위가 더한다(아래 목록)."""
     assert typing.get_args(c.TextEncoding) == ENCODINGS  # CR-006
@@ -434,10 +442,11 @@ def test_v4_literals_match_existing_domain_code() -> None:
     assert typing.get_type_hints(diff.bump_of)["return"] == diff.BumpActual  # CR-007 U1이 반환형에 이름을 붙였다
     assert typing.get_args(c.OntologyBumpActual) == typing.get_args(diff.BumpActual)
     assert typing.get_args(c.TermTargetType) == typing.get_args(TermTarget.model_fields["type"].annotation)
+    assert typing.get_args(c.OntologyDiffSection) == (*typing.get_args(diff.DiffSection), diff.TERM_SECTION)  # CR-007 U2
+    assert typing.get_args(c.SnapshotProblem) == typing.get_args(catalog.UnreadableReason)
     # 미룬 비교(구현 단위 몫): CriterionErrorReason = part_search.CRITERION_ERRORS(CR-005 U2),
     # UploadBatchKind·UploadBatchStatus·BatchSkipReason =
-    # uploads.batch.BATCH_KINDS·BATCH_STATUSES·SKIP_REASONS(CR-006 U3), OntologyDiffSection = diff.DiffSection + ("term",)·
-    # SnapshotProblem = catalog.UnreadableReason(CR-007 U1)
+    # uploads.batch.BATCH_KINDS·BATCH_STATUSES·SKIP_REASONS(CR-006 U3)
 
 
 def test_history_example_outcomes_follow_d17() -> None:

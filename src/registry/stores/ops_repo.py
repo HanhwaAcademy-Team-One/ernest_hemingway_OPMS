@@ -3,6 +3,7 @@
 Step 1은 id_sequence·source_doc·review_task·review_payload, Step 8은 evidence·evidence_event·review_action과 등록 기록,
 Step 10은 api_action(웹 재개 요청의 멱등 키와 진행 상태)·draft_edit(웹의 '저장')과 웹 조회다.
 CR-003은 ontology_proposal(온톨로지 제안) 행 모델을 더한다. 그 표의 읽기·쓰기는 ProposalStore(stores/proposal_store.py)가 한다.
+CR-004는 new_part_event(신규 품번 사건)와 review_task의 대기열 열(queue_group·dedupe_*)과 대기열 조회를 더한다.
 CR-006은 upload_batch(묶음 업로드)와 source_doc의 storage_key·batch_id·relative_path, 인덱스 둘을 더한다.
 이력(evidence_event, review_action)은 결정적 키로 추가만 한다. 같은 키가 있으면 아무것도 하지 않는다(재실행 멱등).
 DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 프로세스 실행을 전제한다.
@@ -13,27 +14,31 @@ DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 �
   부르지 않는다(tests/unit/test_ops_concurrency.py의 정적 검사)
 - SQLite 파일 DB는 WAL이고, 쓰기 트랜잭션은 BEGIN IMMEDIATE로 시작해 쓰기 잠금을 처음부터 잡는다(잠금 승격 없음, P6)
 - 같은 트랜잭션의 다른 쓰기를 지켜야 하는 멱등 INSERT는 insert_or_ignore(저장점 + IntegrityError)로 한다. 방언별 ON CONFLICT 금지
+- 읽기 세션은 읽기 표시(READ_ONLY_OPTION)가 붙은 엔진으로 열고, 엔진 이벤트(before_cursor_execute)가 그 연결의 읽기 아닌 문장을 막는다
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict, get_args
 
 from sqlalchemy import (
-    JSON, Connection, Engine, ForeignKey, Index, Integer, String, UniqueConstraint, create_engine, delete, event, func,
-    inspect, select, text, update,
+    JSON, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, String, UniqueConstraint, and_, case,
+    create_engine, delete, event, func, inspect, or_, select, text, update,
 )
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column
 from sqlalchemy.pool import StaticPool
+
+from registry.review_queue import DRAFT_OVERRIDDEN_GROUPS, PENDING_EDITS, QUEUE_GROUPS
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +118,11 @@ class ReviewTaskRecord(TypedDict):
     review_round: int
     failed_reason: str | None
     updated_at: str
+    # CR-004 검토 대기 목록(D3·D12). queue_group은 현재 payload의 묶음(pending_edits 제외), dedupe_*는 마지막 중복 판정의 범위
+    queue_group: str | None
+    dedupe_family: str | None
+    dedupe_blocking_key: str | None
+    dedupe_watermark: int | None
 
 
 class OpsRepo(Protocol):
@@ -159,8 +169,12 @@ class OpsRepo(Protocol):
         {"review_no": [{"no": "rv-0007", "review_id": …}, …], "doc_no": [{"no": "doc-0007", "doc_id": …}, …]}. 없으면 빈 목록."""
         ...
 
-    def record_payload(self, review_id: str, review_round: int, payload: Mapping[str, Any]) -> None:
-        """그래프가 interrupt에서 멈출 때마다 그래프를 돌린 쪽이 기록한다. 같은 라운드는 덮어쓴다(재실행)."""
+    def record_payload(self, review_id: str, review_round: int, payload: Mapping[str, Any], *,
+                       queue_group: str | None = None, dedupe: Mapping[str, Any] | None = None) -> None:
+        """그래프가 interrupt에서 멈출 때마다 그래프를 돌린 쪽이 기록한다. 같은 라운드는 덮어쓴다(재실행).
+        CR-004: 한 트랜잭션에서 payload 행 + review_task.queue_group(주면) + dedupe 범위 셋을 쓴다
+        (dedupe = {family_root, blocking_key, watermark}. 주면 범위 둘을 그대로 쓰고, None이면 건드리지 않는다.
+        watermark가 None이면 저장된 워터마크를 두며, 저장된 값도 없으면 0을 쓴다(D3)). review_task가 없는 실행(Studio)은 payload만."""
         ...
 
     def current_payload(self, review_id: str) -> dict[str, Any] | None: ...
@@ -180,8 +194,10 @@ class OpsRepo(Protocol):
     def set_reserved_part_no(self, review_id: str, part_no: str) -> None: ...
 
     def record_registration(self, review_id: str, part_no: str, final_values: Mapping[str, Any],
-                            events: list[Mapping[str, Any]]) -> None:
-        """등록 순서 7: review_task(registered, part_no), evidence.final_value·differs, evidence_event(register). 멱등."""
+                            events: list[Mapping[str, Any]], *, new_part: Mapping[str, Any] | None = None) -> None:
+        """등록 순서 7: review_task(registered, part_no), evidence.final_value·differs, evidence_event(register). 멱등.
+        CR-004 D4: new_part({class_code, family_root, blocking_key, ontology_version})를 주면 같은 트랜잭션에서
+        new_part_event를 멱등하게 쓴다(review_id 고유 제약, 저장점 insert_or_ignore. 이미 있으면 등록 기록은 그대로 커밋)."""
         ...
 
     # ---- Step 10: 웹 재개 요청과 저장분, 웹 조회
@@ -254,7 +270,41 @@ class OpsRepo(Protocol):
         ...
 
     def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
-        """review_action 이력 [{action_id, review_round, reviewer, action, payload}](라운드순). CR-003 class_assignment(E33)."""
+        """review_action 이력 [{action_id, review_round, reviewer, action, payload, created_at}](라운드순).
+        CR-003 class_assignment(E33), CR-004 결정 이력(A-20)."""
+        ...
+
+    def list_review_payload_issues(self, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
+        """주어진 라운드의 payload issues만(없는 라운드는 키가 없다). 결정 이력의 결과 유도(CR-004 D17)에만 쓴다.
+        A-20은 결정이 있는 라운드 + 1만 넘긴다(모든 라운드의 블록을 읽지 않게)."""
+        ...
+
+    # ---- CR-004 검토 대기열(U1). 재확인 조건·유효 묶음의 정의 문서는 review_queue.matches·effective_group이다
+    def new_part_watermark(self) -> int:
+        """max(new_part_event.id). 없으면 0(D3)."""
+        ...
+
+    def recheck_hints(self, review_ids: Sequence[str], cap: int) -> dict[str, tuple[list[str], int]]:
+        """in_review 검토 건마다 (재확인할 새 품번 앞 cap개(사건 id순), 전체 수). 사건이 없는 건은 키가 없다(D1·D9).
+        한 문장: review_task JOIN new_part_event ON 재확인 조건, 창 함수 ROW_NUMBER·COUNT(검토 건마다)를 서브쿼리 안에서 매기고
+        바깥에서 rn <= cap으로 거른다."""
+        ...
+
+    def draft_edit_counts(self, review_ids: Sequence[str]) -> dict[str, int]:
+        """검토 건마다 저장분(draft_edit) 수. 없는 건은 키가 없다."""
+        ...
+
+    def list_review_queue(self, *, groups: Collection[str] | None, include_unsummarized: bool,
+                          class_codes: Sequence[str] | None, supplier: str | None, order: str, page: int,
+                          size: int) -> tuple[list[ReviewTaskRecord], int]:
+        """status=in_review. 묶음은 '유효 묶음'(queue_group이 link_required·approvable이고 저장분이 있으면 pending_edits)으로
+        거른다. groups None = 묶음으로 거르지 않음. include_unsummarized면 queue_group null도 넣는다(아니면 뺀다).
+        class_codes None = 거르지 않음, [] = 0건. order: oldest·newest(source_doc.uploaded_at, review_id). (쪽, 전체 수)."""
+        ...
+
+    def review_queue_counts(self, *, class_codes: Sequence[str] | None, supplier: str | None) -> dict[str, int]:
+        """유효 묶음별 in_review 건수 + "unsummarized"(queue_group null) + "recheck"(재확인 조건의 EXISTS가 참인 건).
+        키는 QueueGroup 다섯과 unsummarized·recheck. 한 문장(묶음마다 SUM(CASE …))."""
         ...
 
     def close(self) -> None:
@@ -313,6 +363,11 @@ class ReviewTaskRow(Base):
     review_round: Mapped[int] = mapped_column(default=0)
     failed_reason: Mapped[str | None]
     langsmith_thread: Mapped[str | None]
+    # CR-004. 이전 파일에는 _ADD_COLUMNS가 더한다
+    queue_group: Mapped[str | None] = mapped_column(String(16))  # D12. 현재 payload의 묶음(pending_edits 제외)
+    dedupe_family: Mapped[str | None]  # D3. 마지막 dedupe의 조회 범위(family_root)
+    dedupe_blocking_key: Mapped[str | None]  # 그 블로킹 키(None이면 계열 전체)
+    dedupe_watermark: Mapped[int | None]  # 마지막 dedupe 노드가 시작될 때의 max(new_part_event.id)
     created_at: Mapped[str] = mapped_column(default=_now)
     updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
 
@@ -457,9 +512,38 @@ class UploadBatchRow(Base):
     updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
 
 
-# 이미 있는 운영 DB 파일에 Step 10·CR-006에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
+class NewPartEventRow(Base):
+    """CR-004. 검토 건이 신규 품번을 등록한 사건. 등록 순서 7(record_registration)과 한 트랜잭션에서 쓴다.
+    id는 이 운영 DB 안의 순서(검토 대기 건의 dedupe_watermark와 비교)일 뿐 다른 저장소의 키로 쓰지 않는다(원칙 13).
+    멱등 키는 등록한 검토 건의 review_id(ULID)다. 추가만 하고 지우지 않는다.
+    PostgreSQL로 옮기면 id 시퀀스는 CACHE 1이어야 한다(6.2절 (c): id 순서가 발급 순서와 크게 어긋나지 않게)."""
+
+    __tablename__ = "new_part_event"
+    __table_args__ = (UniqueConstraint("review_id", name="uq_new_part_event_review"),
+                      Index("ix_new_part_event_family", "family_root", "id"),
+                      # SQLite가 지운 행의 rowid를 다시 쓰지 않게(AUTOINCREMENT). 워터마크는 id가 줄지 않는다는 전제다(6.2 (b))
+                      {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    review_id: Mapped[str] = mapped_column(String(26))
+    part_no: Mapped[str] = mapped_column(String(32))
+    class_code: Mapped[str] = mapped_column(String(64))
+    family_root: Mapped[str]  # 길이 제한 없음(PostgreSQL에서 길이 초과로 등록 기록이 실패하지 않게)
+    blocking_key: Mapped[str | None]  # :Part.blocking_key와 같은 값(RegisterRequest.blocking_key)
+    ontology_version: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[str] = mapped_column(default=_now)
+
+
+NEW_PART_FIELDS = ("class_code", "family_root", "blocking_key", "ontology_version")  # record_registration(new_part=…)의 키
+
+# 이미 있는 운영 DB 파일에 Step 10·CR-004·CR-006에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
 _ADD_COLUMNS = (
     ("source_doc", "supplier_part_no", "ALTER TABLE source_doc ADD COLUMN supplier_part_no VARCHAR"),
+    # CR-004(검토 대기 목록)
+    ("review_task", "queue_group", "ALTER TABLE review_task ADD COLUMN queue_group VARCHAR(16)"),
+    ("review_task", "dedupe_family", "ALTER TABLE review_task ADD COLUMN dedupe_family VARCHAR"),
+    ("review_task", "dedupe_blocking_key", "ALTER TABLE review_task ADD COLUMN dedupe_blocking_key VARCHAR"),
+    ("review_task", "dedupe_watermark", "ALTER TABLE review_task ADD COLUMN dedupe_watermark INTEGER"),
     ("source_doc", "storage_key", "ALTER TABLE source_doc ADD COLUMN storage_key VARCHAR(64)"),  # CR-006
     ("source_doc", "batch_id", "ALTER TABLE source_doc ADD COLUMN batch_id VARCHAR(26)"),  # CR-006
     ("source_doc", "relative_path", "ALTER TABLE source_doc ADD COLUMN relative_path VARCHAR"),  # CR-006
@@ -483,6 +567,8 @@ WRITE_OPTION = "registry_write"  # 쓰기 세션 표시(엔진 실행 옵션). b
 BEGIN_WRITE = "BEGIN IMMEDIATE"  # 쓰기 잠금을 트랜잭션 시작에서 잡는다(잠금 승격 없음, CR-008 P6)
 BEGIN_READ = "BEGIN"
 WAL = "wal"
+# 읽기 세션 표시(엔진 실행 옵션, CR-008 U1b). 실행 옵션은 Connection(체크아웃 하나)에 붙어 같은 풀의 쓰기 연결로 새지 않는다
+READ_ONLY_OPTION = "registry_read_only"
 
 ACTION_FIELDS = frozenset(c.name for c in ApiActionRow.__table__.columns) - {"action_id", "created_at", "updated_at"}
 
@@ -511,7 +597,9 @@ def _task_record(task: ReviewTaskRow, doc_no: str) -> ReviewTaskRecord:
             "doc_no": doc_no, "status": task.status, "current_stage": task.current_stage,  # type: ignore[typeddict-item]  # DB 문자열
             "class_code": task.class_code, "ontology_version": task.ontology_version,
             "reserved_part_no": task.reserved_part_no, "part_no": task.part_no, "review_round": task.review_round,
-            "failed_reason": task.failed_reason, "updated_at": task.updated_at}
+            "failed_reason": task.failed_reason, "updated_at": task.updated_at, "queue_group": task.queue_group,
+            "dedupe_family": task.dedupe_family, "dedupe_blocking_key": task.dedupe_blocking_key,
+            "dedupe_watermark": task.dedupe_watermark}
 
 
 def _action(row: ApiActionRow) -> ActionRecord:
@@ -525,13 +613,17 @@ _TRANSITION_FIELDS = _TASK_FIELDS - {"status"}  # 상태는 to로만 쓴다
 
 
 class _ReadOnlySession(Session):
-    """읽기 세션(CR-008 P7). 쓰면 쓰기 잠금 없이 쓰게 되므로(잠금 승격·BUSY_SNAPSHOT) add·flush·commit과 DML 실행을 막는다."""
+    """읽기 세션(CR-008 P7). 쓰면 쓰기 잠금 없이 쓰게 되므로(잠금 승격·BUSY_SNAPSHOT) add·merge·flush·commit과 DML 실행을 막는다.
+    이 검사는 이른 안내이고, 마지막 방어는 읽기 연결의 문장 검사(_refuse_writes_on_read: text()·exec_driver_sql도 막는다)다."""
 
     def add(self, instance: object, _warn: bool = True) -> None:
         raise RuntimeError("읽기 세션에서 쓰기를 시도했다(add). write_session()을 쓴다")
 
     def add_all(self, instances: Any) -> None:
         raise RuntimeError("읽기 세션에서 쓰기를 시도했다(add_all). write_session()을 쓴다")
+
+    def merge(self, instance: Any, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("읽기 세션에서 쓰기를 시도했다(merge). write_session()을 쓴다")
 
     def delete(self, instance: object) -> None:
         raise RuntimeError("읽기 세션에서 쓰기를 시도했다(delete). write_session()을 쓴다")
@@ -548,12 +640,70 @@ class _ReadOnlySession(Session):
         return super().execute(statement, *args, **kwargs)
 
 
+# 읽기 연결에서 내도 되는 문장(_is_read_statement). 앞의 공백·주석·여는 괄호를 건너뛴 첫 낱말로 고른다
+_LEADING = re.compile(r"\A(?:\s+|--[^\n]*(?:\n|\Z)|/\*.*?\*/|\()*", re.DOTALL)
+_TRANSACTION_WORDS = frozenset({"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"})  # 세션 장치의 트랜잭션 제어
+_WRITE_LOCK_BEGIN = re.compile(r"\ABEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\b", re.IGNORECASE)  # 쓰기 잠금을 잡는 BEGIN
+_DML_WORDS = re.compile(r"\b(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT)\b", re.IGNORECASE)  # WITH 안의 쓰기(PostgreSQL)
+# 인자를 받는 읽기 PRAGMA(스키마 살피기). 그 밖의 PRAGMA는 인자·'=' 없는 조회 형태만 읽기다(PRAGMA x(값)·x=값은 설정)
+_READ_PRAGMAS_WITH_ARG = frozenset({"table_info", "table_xinfo", "index_list", "index_info", "index_xinfo",
+                                    "foreign_key_list"})
+_PRAGMA = re.compile(r"\APRAGMA\s+(?:\w+\.)?(\w+)\s*([(=])?", re.IGNORECASE)
+
+
+def _is_read_statement(statement: str) -> bool:
+    """읽기 연결에서 허용하는 문장인가. SELECT, 쓰기 낱말이 없는 WITH … SELECT, 읽기 형태 PRAGMA, 트랜잭션 제어
+    (BEGIN(IMMEDIATE·EXCLUSIVE 제외)·COMMIT·END·ROLLBACK·SAVEPOINT·RELEASE). 그 밖(INSERT·UPDATE·DELETE·DDL·EXPLAIN 등)은 거절.
+    WITH는 문자열 리터럴 안의 쓰기 낱말도 거절한다(보수적). SELECT가 부르는 함수의 부수 효과(nextval 등)는 보지 않는다.
+    문장 여럿(끝 아닌 곳의 ';', PostgreSQL 드라이버는 한 번에 낸다)도 거절한다(리터럴 안의 ';'까지, 보수적)."""
+    leading = _LEADING.match(statement)
+    body = statement[leading.end():] if leading else statement
+    if ";" in body.rstrip().rstrip(";"):
+        return False
+    words = body.split(None, 1)
+    word = words[0].upper() if words else ""
+    if word == "SELECT":
+        return True
+    if word == "WITH":
+        return _DML_WORDS.search(body) is None
+    if word == "PRAGMA":
+        found = _PRAGMA.match(body)
+        if found is None:
+            return False
+        name, arg = found.group(1).lower(), found.group(2)
+        return arg is None or (arg == "(" and name in _READ_PRAGMAS_WITH_ARG)
+    return word in _TRANSACTION_WORDS and _WRITE_LOCK_BEGIN.match(body) is None
+
+
+def _refuse_writes_on_read(conn: Connection, _cursor: Any, statement: str, *_: Any) -> None:
+    """엔진 이벤트(before_cursor_execute). 읽기 표시(READ_ONLY_OPTION)가 붙은 연결의 읽기 아닌 문장을 내기 전에 막는다.
+    ORM 밖의 쓰기(text("UPDATE …"), exec_driver_sql("DELETE …"))도 여기서 걸린다. 쓰기·스키마 연결에는 표시가 없어 그대로 지나간다."""
+    if conn.get_execution_options().get(READ_ONLY_OPTION) and not _is_read_statement(statement):
+        head = " ".join(statement.split()[:2])
+        raise RuntimeError(f"읽기 세션에서 읽기가 아닌 문장({head} …)을 실행하려 했다. write_session()을 쓴다")
+
+
+def _primary_key(row: object) -> tuple[Any, ...] | None:
+    """row의 기본 키(SQLAlchemy 매퍼에서 얻는다). 하나라도 비었으면(자동 증가 등) None."""
+    key = tuple(inspect(type(row)).primary_key_from_instance(row))
+    return None if any(v is None for v in key) else key
+
+
 def insert_or_ignore(s: Session, row: object) -> bool:
-    """멱등 INSERT(CR-008 8.4절 규칙 2·4). write_session() 안에서 부른다. 저장점(begin_nested) 안에서 add·flush하고,
-    같은 키가 있어 IntegrityError면 저장점만 되돌리고 False(같은 트랜잭션의 앞선 쓰기는 남는다). 새로 넣었으면 True.
+    """멱등 INSERT(CR-008 8.4절 규칙 2·4). write_session() 안에서 부른다. 이미 있으면 False, 새로 넣었으면 True.
+    1) 먼저 s.get(type(row), 기본 키)로 본다. 세션이 그 키의 객체를 이미 들고 있으면(identity map) SQL 없이, 아니면 SELECT로
+       찾는다(autoflush가 앞선 쓰기를 먼저 내보내므로 같은 세션에서 add만 한 객체도 찾는다). 있으면 이 행은 flush하지 않고 False.
+       (세션이 든 객체와 같은 키의 새 객체를 flush하면 SAWarning(conflicts with persistent instance)과 함께 헛된 INSERT를 내고,
+       SQLAlchemy 판에 따라 IntegrityError가 아닌 FlushError가 날 수 있다. 그 경우를 저장점 경로에 맡기지 않는다)
+    2) 없으면 저장점(begin_nested) 안에서 add·flush한다. 그 사이 다른 연결이 같은 키를 커밋해(PostgreSQL read committed 경합)
+       IntegrityError면 저장점만 되돌리고 False(같은 트랜잭션의 앞선 쓰기는 남는다). 기본 키 밖의 고유 제약도 이 길로 잡는다.
     방언별 ON CONFLICT·INSERT OR IGNORE를 쓰지 않는다(PostgreSQL 이식성).
     한계: 메모리 DB(단위 테스트, pysqlite 레거시 트랜잭션)에서는 이것이 트랜잭션의 첫 쓰기면 SAVEPOINT가 트랜잭션을 열고 RELEASE가
-    커밋해 바깥 롤백이 이 행을 되돌리지 못한다. 파일 SQLite(BEGIN IMMEDIATE)·PostgreSQL은 바깥 트랜잭션에 묶인다."""
+    커밋해 바깥 롤백이 이 행을 되돌리지 못한다. 파일 SQLite(BEGIN IMMEDIATE)·PostgreSQL은 바깥 트랜잭션에 묶인다.
+    그래서 호출하는 쪽의 롤백 테스트는 파일 DB 픽스처로 한다(8.4절 규칙 2)."""
+    key = _primary_key(row)
+    if key is not None and s.get(type(row), key) is not None:
+        return False
     try:
         with s.begin_nested():  # 들어갈 때 앞선 쓰기를 flush하고, 나갈 때 이 행을 flush한다
             s.add(row)
@@ -597,6 +747,7 @@ class SqlOpsRepo:
     def __init__(self, url: str) -> None:
         self.url = url
         self._engine: Engine | None = None
+        self._reader: Engine | None = None  # engine.execution_options(registry_read_only=True): 읽기 아닌 문장을 막는다
         self._writer: Engine | None = None  # engine.execution_options(registry_write=True): begin 이벤트가 BEGIN IMMEDIATE
         self._engine_lock = threading.Lock()
 
@@ -611,16 +762,17 @@ class SqlOpsRepo:
         """읽기 엔진(Protocol 밖). 세션은 read_session()·write_session()으로만 연다."""
         return self._engines()[0]
 
-    def _engines(self) -> tuple[Engine, Engine]:
-        engine, writer = self._engine, self._writer
-        if engine is not None and writer is not None:
-            return engine, writer
+    def _engines(self) -> tuple[Engine, Engine, Engine]:
+        """(바탕 엔진, 읽기 엔진, 쓰기 엔진). 읽기·쓰기는 바탕 엔진의 실행 옵션 사본이라 풀과 이벤트를 같이 쓴다."""
+        engine, reader, writer = self._engine, self._reader, self._writer
+        if engine is not None and reader is not None and writer is not None:
+            return engine, reader, writer
         with self._engine_lock:
-            if self._engine is None or self._writer is None:  # 이중 확인: 기다린 쪽은 먼저 만든 엔진을 쓴다
-                self._engine, self._writer = self._create_engines()
-            return self._engine, self._writer
+            if self._engine is None or self._reader is None or self._writer is None:  # 이중 확인: 먼저 만든 엔진을 쓴다
+                self._engine, self._reader, self._writer = self._create_engines()
+            return self._engine, self._reader, self._writer
 
-    def _create_engines(self) -> tuple[Engine, Engine]:
+    def _create_engines(self) -> tuple[Engine, Engine, Engine]:
         url = make_url(self.url)
         if self.shares_one_connection:
             engine = create_engine(self.url, poolclass=StaticPool, connect_args={"check_same_thread": False})
@@ -630,29 +782,32 @@ class SqlOpsRepo:
             engine = create_engine(self.url)
             if url.get_backend_name() == "sqlite":
                 _tune_sqlite_file(engine)
+        event.listen(engine, "before_cursor_execute", _refuse_writes_on_read)  # 읽기 표시가 있는 연결만 본다
+        reader = engine.execution_options(**{READ_ONLY_OPTION: True})
         writer = engine.execution_options(**{WRITE_OPTION: True})
         Base.metadata.create_all(writer)  # DDL도 쓰기 잠금부터
         _add_missing_columns(engine, writer)
         _ensure_unique_indexes(writer)
-        return engine, writer
+        return engine, reader, writer
 
     def close(self) -> None:
         with self._engine_lock:
             if self._engine is not None:  # 만든 적이 없으면 만들지 않는다
                 self._engine.dispose()
-            self._engine = self._writer = None
+            self._engine = self._reader = self._writer = None
 
     @contextmanager
     def read_session(self) -> Iterator[Session]:
-        """읽기 세션(Protocol 밖, SQL 구현의 도구). 쓰면 RuntimeError(_ReadOnlySession). 읽기 트랜잭션은 BEGIN(스냅샷 하나)."""
-        with _ReadOnlySession(self._engines()[0], autoflush=False, expire_on_commit=False) as s:
+        """읽기 세션(Protocol 밖, SQL 구현의 도구). 쓰면 RuntimeError(_ReadOnlySession, 읽기 엔진의 문장 검사).
+        읽기 트랜잭션은 BEGIN(스냅샷 하나)."""
+        with _ReadOnlySession(self._engines()[1], autoflush=False, expire_on_commit=False) as s:
             yield s
 
     @contextmanager
     def write_session(self) -> Iterator[Session]:
         """쓰기 세션(Protocol 밖, SQL 구현의 도구). SQLite 파일은 BEGIN IMMEDIATE로 시작해 커밋까지 한 번에 한다.
         예외면 롤백한다. 안에서 LLM·Neo4j·네트워크·파일 대기를 하지 않는다(8.4절 규칙 7)."""
-        with Session(self._engines()[1], expire_on_commit=False) as s, s.begin():
+        with Session(self._engines()[2], expire_on_commit=False) as s, s.begin():
             yield s
 
     # ---- Step 1
@@ -743,9 +898,17 @@ class SqlOpsRepo:
         with self.write_session() as s:
             return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
 
-    def record_payload(self, review_id: str, review_round: int, payload: Mapping[str, Any]) -> None:
+    def record_payload(self, review_id: str, review_round: int, payload: Mapping[str, Any], *,
+                       queue_group: str | None = None, dedupe: Mapping[str, Any] | None = None) -> None:
         with self.write_session() as s:
             s.merge(ReviewPayloadRow(review_id=review_id, review_round=review_round, payload=dict(payload)))
+            task = s.get(ReviewTaskRow, review_id) if queue_group is not None or dedupe is not None else None
+            if task is None:  # 기록할 것이 없거나 운영 DB에 검토 건이 없는 실행(Studio)
+                return
+            if queue_group is not None:
+                task.queue_group = queue_group
+            if dedupe is not None:
+                _mark_dedupe(task, dedupe)
 
     def current_payload(self, review_id: str) -> dict[str, Any] | None:
         with self.read_session() as s:
@@ -794,7 +957,7 @@ class SqlOpsRepo:
                 row.reserved_part_no = part_no
 
     def record_registration(self, review_id: str, part_no: str, final_values: Mapping[str, Any],
-                            events: list[Mapping[str, Any]]) -> None:
+                            events: list[Mapping[str, Any]], *, new_part: Mapping[str, Any] | None = None) -> None:
         with self.write_session() as s:
             task = s.get(ReviewTaskRow, review_id)
             if task is not None:
@@ -806,6 +969,9 @@ class SqlOpsRepo:
                     s.add(row)
                 row.final_value, row.differs = final, row.value != final
             self._add_events(s, events)
+            if new_part is not None:  # CR-004 D4. 같은 review_id 사건이 있으면 저장점만 되돌리고 등록 기록은 그대로 커밋
+                insert_or_ignore(s, NewPartEventRow(review_id=review_id, part_no=part_no,
+                                                    **{k: new_part[k] for k in NEW_PART_FIELDS}))
 
     # ---- 확인·reconcile용 조회(Protocol 밖, SQL 구현의 도구)
 
@@ -819,9 +985,20 @@ class SqlOpsRepo:
         """이 메서드만 OpsRepo Protocol에도 선언돼 있다(CR-003 E33, 웹 화면의 class_assignment)."""
         with self.read_session() as s:
             rows = s.scalars(select(ReviewActionRow).where(ReviewActionRow.review_id == review_id)
-                             .order_by(ReviewActionRow.review_round))
+                             .order_by(ReviewActionRow.review_round, ReviewActionRow.created_at))
             return [{"action_id": r.action_id, "review_round": r.review_round, "reviewer": r.reviewer,
-                     "action": r.action, "payload": r.payload} for r in rows]
+                     "action": r.action, "payload": r.payload, "created_at": r.created_at} for r in rows]
+
+    def list_review_payload_issues(self, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
+        """CR-004 이력(U4). payload 열은 JSON 한 덩어리라 행을 읽고 issues만 돌려준다(방언 전용 JSON 함수를 쓰지 않는다)."""
+        wanted = sorted(set(rounds))
+        if not wanted:
+            return {}
+        with self.read_session() as s:
+            rows = s.execute(select(ReviewPayloadRow.review_round, ReviewPayloadRow.payload)
+                             .where(ReviewPayloadRow.review_id == review_id,
+                                    ReviewPayloadRow.review_round.in_(wanted))).all()
+        return {rnd: list((payload or {}).get("issues") or []) for rnd, payload in rows}
 
     def list_payload_rounds(self, review_id: str) -> list[int]:
         with self.read_session() as s:
@@ -1060,6 +1237,150 @@ class SqlOpsRepo:
         ordered = sorted(rows, key=lambda r: ((r[2] or "").casefold(), r[2] or "", r[0].review_id))
         return [_task_record(task, doc_no) for task, doc_no, _ in ordered]
 
+    # ---- CR-004 검토 대기열(U1)
+
+    def new_part_watermark(self) -> int:
+        with self.read_session() as s:
+            return int(s.scalar(select(func.coalesce(func.max(NewPartEventRow.id), 0))) or 0)
+
+    def recheck_hints(self, review_ids: Sequence[str], cap: int) -> dict[str, tuple[list[str], int]]:
+        if not review_ids:
+            return {}
+        rn = func.row_number().over(partition_by=ReviewTaskRow.review_id, order_by=NewPartEventRow.id)
+        total = func.count().over(partition_by=ReviewTaskRow.review_id)
+        ranked = (select(ReviewTaskRow.review_id.label("review_id"), NewPartEventRow.id.label("event_id"),
+                         NewPartEventRow.part_no.label("part_no"), rn.label("rn"), total.label("total"))
+                  .select_from(ReviewTaskRow).join(NewPartEventRow, _recheck_condition())
+                  .where(ReviewTaskRow.review_id.in_(list(review_ids)), ReviewTaskRow.status == "in_review")
+                  .subquery())  # 창 함수는 WHERE에 못 쓰므로 바깥에서 거른다
+        query = (select(ranked.c.review_id, ranked.c.part_no, ranked.c.total).where(ranked.c.rn <= cap)
+                 .order_by(ranked.c.review_id, ranked.c.event_id))
+        out: dict[str, tuple[list[str], int]] = {}
+        with self.read_session() as s:
+            for review_id, part_no, count in s.execute(query):
+                out.setdefault(review_id, ([], int(count)))[0].append(part_no)
+        return out
+
+    def draft_edit_counts(self, review_ids: Sequence[str]) -> dict[str, int]:
+        if not review_ids:
+            return {}
+        query = (select(DraftEditRow.review_id, func.count()).where(DraftEditRow.review_id.in_(list(review_ids)))
+                 .group_by(DraftEditRow.review_id))
+        with self.read_session() as s:
+            return {review_id: int(count) for review_id, count in s.execute(query)}
+
+    def list_review_queue(self, *, groups: Collection[str] | None, include_unsummarized: bool,
+                          class_codes: Sequence[str] | None, supplier: str | None, order: str, page: int,
+                          size: int) -> tuple[list[ReviewTaskRecord], int]:
+        if order not in _QUEUE_ORDERS:
+            raise ValueError(f"알 수 없는 정렬: {order!r}")
+        filters = [*_queue_filters(class_codes, supplier), _group_filter(groups, include_unsummarized)]
+        direction = _QUEUE_ORDERS[order]
+        query = (select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow).where(*filters)
+                 .order_by(direction(SourceDocRow.uploaded_at), direction(ReviewTaskRow.review_id))
+                 .offset((page - 1) * size).limit(size))
+        counted = select(func.count()).select_from(ReviewTaskRow).join(SourceDocRow).where(*filters)
+        with self.read_session() as s:
+            total = s.scalar(counted) or 0
+            rows = s.execute(query).all()
+        return [_task_record(task, doc_no) for task, doc_no in rows], total
+
+    def review_queue_counts(self, *, class_codes: Sequence[str] | None, supplier: str | None) -> dict[str, int]:
+        effective = _effective_group()
+        columns = [func.sum(case((effective == group, 1), else_=0)).label(group) for group in QUEUE_GROUPS]
+        columns.append(func.sum(case((ReviewTaskRow.queue_group.is_(None), 1), else_=0)).label(UNSUMMARIZED))
+        recheck = select(NewPartEventRow.id).where(_recheck_condition()).correlate(ReviewTaskRow).exists()
+        columns.append(func.sum(case((recheck, 1), else_=0)).label(RECHECK))
+        query = (select(*columns).select_from(ReviewTaskRow).join(SourceDocRow)
+                 .where(*_queue_filters(class_codes, supplier)))
+        with self.read_session() as s:
+            row = s.execute(query).one()
+        return {key: int(value or 0) for key, value in row._mapping.items()}  # 행이 없으면 SUM이 NULL
+
+    # ---- 운영 도구: registry migrate review-queue(Protocol 밖, SQL 구현의 도구)
+
+    def list_in_review_payloads(self) -> list[dict[str, Any]]:
+        """in_review 검토 건마다 현재 라운드 payload [{review_id, review_round, queue_group, payload}](review_id순).
+        payload가 없는 건은 빠진다."""
+        latest = (select(ReviewPayloadRow.review_id.label("review_id"),
+                         func.max(ReviewPayloadRow.review_round).label("review_round"))
+                  .group_by(ReviewPayloadRow.review_id).subquery())
+        query = (select(ReviewTaskRow.review_id, ReviewTaskRow.queue_group, ReviewPayloadRow.review_round,
+                        ReviewPayloadRow.payload)
+                 .join(latest, latest.c.review_id == ReviewTaskRow.review_id)
+                 .join(ReviewPayloadRow, and_(ReviewPayloadRow.review_id == latest.c.review_id,
+                                              ReviewPayloadRow.review_round == latest.c.review_round))
+                 .where(ReviewTaskRow.status == "in_review").order_by(ReviewTaskRow.review_id))
+        with self.read_session() as s:
+            return [{"review_id": review_id, "queue_group": group, "review_round": review_round,
+                     "payload": dict(payload)} for review_id, group, review_round, payload in s.execute(query)]
+
+    def replace_queue_group(self, review_id: str, review_round: int, before: str | None, after: str) -> bool:
+        """검토 건 하나의 queue_group을 조건부로 바꾼다(쓰기 트랜잭션 하나, CR-008 P21 건별 커밋). 아직 in_review이고, 읽은
+        라운드보다 새 payload가 없고, 저장된 값이 before와 같을 때만 쓴다(그 사이 새 라운드는 record_payload가 이미 맞게 썼다)."""
+        newer = select(ReviewPayloadRow.review_round).where(ReviewPayloadRow.review_id == review_id,
+                                                            ReviewPayloadRow.review_round > review_round).exists()
+        same = ReviewTaskRow.queue_group.is_(None) if before is None else ReviewTaskRow.queue_group == before
+        stmt = (update(ReviewTaskRow)
+                .where(ReviewTaskRow.review_id == review_id, ReviewTaskRow.status == "in_review", same, ~newer)
+                .values(queue_group=after))
+        with self.write_session() as s:
+            return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
+
+
+# ---------------------------------------------------------------- CR-004 대기열 SQL 조각
+
+UNSUMMARIZED = "unsummarized"  # review_queue_counts의 키: queue_group이 비어 있는 건(migrate review-queue 전)
+RECHECK = "recheck"  # review_queue_counts의 키: 재확인 표시가 있는 건
+_QUEUE_ORDERS: dict[str, Callable[[Any], Any]] = {"oldest": lambda c: c.asc(), "newest": lambda c: c.desc()}
+
+
+def _recheck_condition() -> ColumnElement[bool]:
+    """재확인 조건(CR-004 D1·D2, 4.4절). 정의 문서이자 동등 테스트 기준은 review_queue.matches다.
+    dedupe_family·dedupe_watermark가 null이면 비교가 거짓이라 표시하지 않는다(의도). review_id는 둘 다 NOT NULL."""
+    return and_(NewPartEventRow.family_root == ReviewTaskRow.dedupe_family,
+                NewPartEventRow.id > ReviewTaskRow.dedupe_watermark,
+                NewPartEventRow.review_id != ReviewTaskRow.review_id,
+                or_(ReviewTaskRow.dedupe_blocking_key.is_(None),
+                    NewPartEventRow.blocking_key == ReviewTaskRow.dedupe_blocking_key))
+
+
+def _effective_group() -> ColumnElement[Any]:
+    """유효 묶음(CR-004 D12). 저장 묶음이 승인 가능 쪽이고 저장분이 있으면 pending_edits. 정의 문서는 review_queue.effective_group."""
+    drafts = (select(DraftEditRow.prop_key).where(DraftEditRow.review_id == ReviewTaskRow.review_id)
+              .correlate(ReviewTaskRow).exists())
+    return case((and_(ReviewTaskRow.queue_group.in_(sorted(DRAFT_OVERRIDDEN_GROUPS)), drafts), PENDING_EDITS),
+                else_=ReviewTaskRow.queue_group)
+
+
+def _queue_filters(class_codes: Sequence[str] | None, supplier: str | None) -> list[ColumnElement[bool]]:
+    filters: list[ColumnElement[bool]] = [ReviewTaskRow.status == "in_review"]
+    if class_codes is not None:
+        filters.append(ReviewTaskRow.class_code.in_(list(class_codes)))  # 빈 목록이면 0건
+    if supplier is not None:
+        filters.append(SourceDocRow.supplier == supplier)
+    return filters
+
+
+def _group_filter(groups: Collection[str] | None, include_unsummarized: bool) -> ColumnElement[bool]:
+    unsummarized = ReviewTaskRow.queue_group.is_(None)
+    if groups is None:
+        return or_(unsummarized, ReviewTaskRow.queue_group.is_not(None)) if include_unsummarized \
+            else ReviewTaskRow.queue_group.is_not(None)
+    picked = _effective_group().in_(sorted(groups))
+    return or_(picked, unsummarized) if include_unsummarized else picked
+
+
+def _mark_dedupe(task: ReviewTaskRow, dedupe: Mapping[str, Any]) -> None:
+    """dedupe 범위 셋(CR-004 D3). 범위는 지금 값으로 덮고, 워터마크는 이번 실행에 dedupe가 돌았을 때만 올린다.
+    돌지 않았으면(None) 저장된 값을 두고, 저장된 값도 없으면 0(그 범위의 모든 사건을 보수적으로 표시한다)."""
+    task.dedupe_family, task.dedupe_blocking_key = dedupe["family_root"], dedupe["blocking_key"]
+    watermark = dedupe.get("watermark")
+    if watermark is not None:
+        task.dedupe_watermark = int(watermark)
+    elif task.dedupe_watermark is None:
+        task.dedupe_watermark = 0
+
 
 def _duplicates(s: Session, number: InstrumentedAttribute[str], key: InstrumentedAttribute[str]) -> list[tuple[str, str]]:
     """같은 표시 번호(number)를 가진 행의 (번호, 키). 번호·키 순."""
@@ -1074,15 +1395,15 @@ def _has_column(engine: Engine, table: str, column: str) -> bool:
 
 def _add_missing_columns(engine: Engine, writer: Engine) -> None:
     """이미 있는 파일에 없는 컬럼만 더한다(고정 DDL, 값은 null). 열마다 쓰기 트랜잭션 하나(BEGIN IMMEDIATE).
-    다른 프로세스가 먼저 더했거나(duplicate column) 잠금을 기다리다 실패하면(database is locked) 다시 살펴보고,
-    그래도 열이 없을 때만 원래 오류를 다시 던진다."""
+    다른 프로세스가 먼저 더했거나(SQLite duplicate column = OperationalError, PostgreSQL DuplicateColumn = ProgrammingError)
+    잠금을 기다리다 실패하면(database is locked) 다시 살펴보고, 그래도 열이 없을 때만 원래 오류를 다시 던진다."""
     for table, column, ddl in _ADD_COLUMNS:
         if _has_column(engine, table, column):
             continue
         try:
             with writer.begin() as conn:
                 conn.execute(text(ddl))
-        except OperationalError:
+        except (OperationalError, ProgrammingError):  # PostgreSQL의 duplicate column은 ProgrammingError(CR-004 db R4)
             if not _has_column(engine, table, column):
                 raise
             log.info("다른 연결이 먼저 %s.%s 열을 더했다", table, column)
@@ -1092,13 +1413,19 @@ def _add_missing_columns(engine: Engine, writer: Engine) -> None:
 
 
 def _ensure_unique_indexes(writer: Engine) -> None:
-    """표시 번호 고유 인덱스(P20). 쓰기 트랜잭션 하나에서 표마다 중복을 먼저 세고, 없을 때만 만든다(IF NOT EXISTS).
-    중복이 있으면 만들지 않고 경고만 남긴다(시작은 계속한다). 다음 시작에서 다시 검사한다."""
-    with writer.begin() as conn:
-        for name, column, ddl in _UNIQUE_INDEXES:
-            repeated = conn.execute(select(column).group_by(column).having(func.count() > 1)).scalars().all()
-            if repeated:
-                log.warning("%s 중복 %d건이라 고유 인덱스 %s를 만들지 않았다. registry reconcile 검사 11 참고",
-                            column, len(repeated), name)
-                continue
-            conn.execute(text(ddl))
+    """표시 번호 고유 인덱스(P20). 인덱스마다 쓰기 트랜잭션 하나에서 중복을 먼저 세고, 없을 때만 만든다(IF NOT EXISTS).
+    중복이 있으면 만들지 않고 경고만 남긴다(시작은 계속한다). 다음 시작에서 다시 검사한다.
+    만들다 실패해도(세고 만드는 사이 다른 연결이 중복을 넣음 = IntegrityError, 잠금 실패 = OperationalError) 같은 길이다:
+    그 인덱스의 트랜잭션만 되돌리고 경고, 다음 인덱스로 간다(다음 시작에서 다시)."""
+    for name, column, ddl in _UNIQUE_INDEXES:
+        try:
+            with writer.begin() as conn:
+                repeated = conn.execute(select(column).group_by(column).having(func.count() > 1)).scalars().all()
+                if repeated:
+                    log.warning("%s 중복 %d건이라 고유 인덱스 %s를 만들지 않았다. registry reconcile 검사 11 참고",
+                                column, len(repeated), name)
+                    continue
+                conn.execute(text(ddl))
+        except (IntegrityError, OperationalError) as exc:
+            log.warning("고유 인덱스 %s를 만들지 못했다(%s). 다음 시작에서 다시 시도한다. registry reconcile 검사 11 참고",
+                        name, type(exc).__name__)

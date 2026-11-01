@@ -319,3 +319,48 @@ def test_n_failure_after_resume_continues_without_new_interrupt(ctx: RegistryCon
     assert run.updates[0][1]["review_round"] == 1
     assert run.state["overrides"]["threadSize"]["raw_value"] == "M8"
     assert run.payload["review_round"] == 2  # 라운드는 한 번만 넘어갔다
+
+
+class ChangingMaster:
+    """다른 검토 건이 신규 등록하기 전(registered=False)에는 후보가 없고, 그 뒤 dedupe는 그 품번을 suspected로 찾는다."""
+
+    def __init__(self, part_no: str) -> None:
+        self.part_no = part_no
+        self.registered = False
+        self.calls = 0
+
+    def dedupe(self, state: PipelineState) -> dict[str, Any]:
+        self.calls += 1
+        return sc.dedupe_with(*([sc.dup(self.part_no, "suspected")] if self.registered else []))(state)
+
+
+def llm_calls(ctx: RegistryContext) -> int:
+    assert isinstance(ctx.llm, FakeLLM)
+    return sum(ctx.llm.calls.values())
+
+
+def test_o_recheck_reruns_only_dedupe(ctx: RegistryContext) -> None:
+    """CR-004 D6: 중복 다시 확인은 dedupe → stage_review → review만 다시 돈다. LLM·추출·정규화 없음, 사람 수정값 유지."""
+    master = ChangingMaster("P-00000000777")
+    run = Runner(ctx, dedupe=master.dedupe)
+    run.start()
+    run.resume("edit", edits={"length": "30"})
+    assert run.payload["duplicates"] == [] and run.payload["review_round"] == 2
+    overrides, calls, dedupes = run.state["overrides"], llm_calls(ctx), master.calls
+
+    master.registered = True  # 그 사이 다른 검토 건이 같은 범위로 신규 등록했다
+    assert run.resume("recheck") == ["review", "dedupe", "stage_review"]
+    assert master.calls == dedupes + 1
+    assert run.waiting and run.payload["review_round"] == 3
+    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["P-00000000777"]  # 바뀐 마스터를 반영
+    assert run.payload["allowed_actions"] == ["approve", "edit", "set_class", "reject"]  # payload 값은 그대로(D7)
+    assert run.state["overrides"] == overrides and llm_calls(ctx) == calls
+    assert run.state["decision"]["action"] == "recheck" and run.state["repinned"] is False
+
+
+def test_o_recheck_before_extract_is_not_applied(ctx: RegistryContext) -> None:
+    run = Runner(ctx, map_class=sc.low_confidence_map_class)
+    run.start()
+    assert run.resume("recheck") == ["review"]  # 추출 전에는 resume_actions에 없어 다시 멈춘다(6.4절)
+    assert run.waiting and "invalid_decision" in run.issue_codes()
+    assert run.payload["allowed_actions"] == ["set_class", "reject"]

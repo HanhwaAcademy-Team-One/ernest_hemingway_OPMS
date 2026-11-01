@@ -14,13 +14,16 @@ import typer
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.checkpoint.sqlite import SqliteSaver
+from pydantic import TypeAdapter, ValidationError
 
 from registry import service
 from registry.config import PROJECT_ROOT, Settings, get_settings
 from registry.context import CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, require
+from registry.contracts import COMMENT_MAX_LEN, REVIEWER_MAX_LEN, Comment, Reviewer
 from registry.graph import build_graph
 from registry.ops_commands import (
-    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, PROPOSAL_MARK_SYNCED,
+    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
+    PROPOSAL_MARK_SYNCED,
     PROPOSAL_REGRESSION, PROPOSAL_RESET, PROPOSAL_REVERT, RECONCILE,
 )
 from registry.ontology.compiled import CompiledOntology
@@ -150,11 +153,33 @@ def _read_upload(path: Path, settings: Settings) -> tuple[str, bytes]:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
 
 
+# 웹 요청 모델과 같은 입력 상한(CR-004 D19). 그래프 계약(ReviewDecisionIn)에는 두지 않으므로 CLI 경계에서 검사한다
+_REVIEWER: TypeAdapter[str] = TypeAdapter(Reviewer)
+_COMMENT: TypeAdapter[str] = TypeAdapter(Comment)
+
+
+def _checked(adapter: TypeAdapter[str], value: str) -> str:
+    """맞지 않으면 BadParameter. 메시지에는 검증 오류 문장만 싣고 입력 원문은 싣지 않는다."""
+    try:
+        return adapter.validate_python(value)
+    except ValidationError as exc:
+        raise typer.BadParameter("; ".join(str(e["msg"]) for e in exc.errors())) from exc
+
+
+def _check_reviewer(value: str) -> str:
+    return _checked(_REVIEWER, value)
+
+
+def _check_comment(value: str) -> str:
+    return _checked(_COMMENT, value)
+
+
 @app.command()
 def resume(
     review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")],
-    action: Annotated[str, typer.Option(help="approve|edit|set_class|reject")],
-    reviewer: Annotated[str, typer.Option()] = "cli",
+    action: Annotated[str, typer.Option(help="approve|edit|set_class|reject|recheck(중복 다시 확인: 값은 그대로 두고 "
+                                             "중복만 다시 판정)")],
+    reviewer: Annotated[str, typer.Option(callback=_check_reviewer, help=f"검토자 이름(1~{REVIEWER_MAX_LEN}자)")] = "cli",
     edits: Annotated[str | None, typer.Option(help='JSON. 예: {"material": "SUS304"}')] = None,
     link_to: Annotated[str | None, typer.Option()] = None,
     accept_conflicts: Annotated[bool, typer.Option()] = False,
@@ -162,7 +187,7 @@ def resume(
     class_code: Annotated[str | None, typer.Option()] = None,
     reject_reason: Annotated[str | None, typer.Option(help="KEY_PROPERTY_GAP|LOW_QUALITY|NOT_PART|DUPLICATE_DOC|OTHER")] = None,
     review_round: Annotated[int | None, typer.Option(help="생략하면 현재 라운드")] = None,
-    comment: Annotated[str, typer.Option()] = "",
+    comment: Annotated[str, typer.Option(callback=_check_comment, help=f"메모({COMMENT_MAX_LEN}자 이하)")] = "",
 ) -> None:
     """검토 결정을 넣어 재개한다. 다시 멈추면 payload를 기록하고 출력한다."""
     decision: dict[str, Any] = {"action": action, "reviewer": reviewer}
@@ -191,7 +216,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
     표시 번호 중복 검사 11).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
     --apply가 고치는 것은 등록 기록 누락, 예약 검사 1(종료된 검토 건의 active 예약), 검사 9의 'sync로 반영됐는데 approved로
     남은 제안'(applied로 표시. 새 코드가 겹치는 approved끼리의 충돌은 빼고)뿐이고 나머지는 보고만 한다.
     """
@@ -721,7 +746,7 @@ def migrate_reservations(
 
     기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 한 트랜잭션으로 이전한다. 다시 돌리면 0건이다.
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
     품번 형식은 기록하지 않는다. 형식 기록이 없고 발급 이력이 있는 DB는 초기화한 뒤 시드를 다시 적재한다.
     """
     from registry.stores.reservation_migration import migrate_reservations as run
@@ -744,7 +769,7 @@ def migrate_parts(
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 다시 읽고 분류한 뒤 쓴다. 다시 돌리면 0건이다.
     'seed'는 seed, ULID는 review로 채운다. 그 밖의 값(null, rv-0001 같은 표시 번호)은 쓰지 않고 보고만 한다(사람이 판단).
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
     """
     from registry.stores.part_migration import migrate_parts as run
 
@@ -765,9 +790,33 @@ def migrate_review_payloads(
     검증에 실패한 행과 버전을 읽을 수 없거나 현재보다 높은 행은 쓰지 않고 보고만 한다(사람이 판단).
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 쓴다. 다시 돌리면 0건이다.
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
     """
     from registry.payload_migration import migrate_review_payloads as run
+    from registry.stores.ops_repo import SqlOpsRepo
+
+    ops = SqlOpsRepo(get_settings().DATABASE_URL)
+    try:
+        report = run(ops, apply=apply)
+    finally:
+        ops.close()
+    typer.echo("\n".join(report.lines()))
+    typer.echo(f"다음: `{MIGRATE_REVIEW_QUEUE}`(검토 대기 묶음)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
+@migrate_app.command("review-queue")
+def migrate_review_queue(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """검토 대기 건(in_review)의 묶음(review_task.queue_group)을 현재 payload로 다시 계산해 채운다(CR-004 D12).
+
+    다른 건만 고친다. 기본은 dry run(아무것도 쓰지 않음), --apply면 건마다 한 트랜잭션으로, 읽은 라운드가 그대로인 건만 쓴다.
+    다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단)을 바꾸면 배포 때 --apply가 필수다.
+    dedupe 범위·워터마크는 채우지 않는다(기존 대기 건은 다음 중복 재판정 뒤부터 재확인 표시가 생긴다).
+    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
+    """
+    from registry.queue_migration import migrate_review_queue as run
     from registry.stores.ops_repo import SqlOpsRepo
 
     ops = SqlOpsRepo(get_settings().DATABASE_URL)

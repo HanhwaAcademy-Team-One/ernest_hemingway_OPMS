@@ -5,15 +5,16 @@ register_part는 복사본에 쓰고 성공할 때만 바꿔 넣어 트랜잭션
 예약 상태 전환(T3·T4)도 커밋할 때만 반영한다. sequence_prefix·sequence_digits는 :Sequence에 기록된 형식이다(처음 만들 때 fmt).
 동시성(CR-008 D9): RLock 하나가 예약·폐기·등록을 직렬화한다(Neo4j의 :Sequence·:OntologyVersion 잠금과 같은 의미).
 register_part는 깊은 복사부터 예약 전환까지 메서드 전체를 감싼다(교체만 감싸면 두 등록이 같은 옛 master를 복사해 하나가 사라진다).
+다른 스레드의 예약과 함께 예약·품목을 훑는 읽기(InMemoryRegistryAudit)는 reservations_snapshot()으로 잠금 안에서 뜬 사본을 읽는다.
 """
 
 from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from registry.ontology.source import OntologySource
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
 from registry.part_no import VOID_LINKED, PartNoFormat, check_void_reason
 from registry.stores.product_repo import (
-    RESERVATION_NOT_ACTIVE, RegisterRequest, RegisterResult, Rollback,
+    RESERVATION_NOT_ACTIVE, CandidateScope, RegisterRequest, RegisterResult, Rollback,
     format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
     seed_reservation_seqs,
 )
@@ -31,6 +32,23 @@ from registry.stores.seed import SEED_SOURCE, plan_seed, supplier_part_key
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def epoch_millis(text: str | None) -> int | None:
+    """ISO 시각 문자열 → epoch 밀리초(Neo4j datetime.epochMillis와 같이 밀리초 아래는 버린다). 읽을 수 없으면 None.
+    시간대가 없는 값은 UTC로 본다."""
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return (moment - _EPOCH) // timedelta(milliseconds=1)
 
 
 @dataclass
@@ -56,6 +74,15 @@ class _Reservation:
     void_reason: str | None = None
     origin: str = ORIGIN_REVIEW  # review·seed(origin.ORIGINS)
     used_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class RepoSnapshot:
+    """reservations_snapshot()의 결과. 잠금 안에서 뜬 사본이라 훑는 동안 다른 스레드가 예약·폐기·등록해도 바뀌지 않는다."""
+
+    reservations: dict[str, list[_Reservation]]  # review_id -> 이력(예약 객체도 사본)
+    seed_reservations: dict[str, _Reservation]  # part_no -> 시드 예약(사본)
+    parts: dict[str, _Part]  # part_no -> 품목(등록은 master를 통째로 바꾸므로 dict 사본이면 된다)
 
 
 @dataclass
@@ -128,6 +155,14 @@ class InMemoryProductRepo:
     def get_part(self, part_no: str) -> dict[str, Any] | None:
         part = self.master.parts.get(part_no)
         return self._view(part) if part else None
+
+    def reservations_snapshot(self) -> RepoSnapshot:
+        """예약·시드 예약·품목의 사본(CR-008 U1b). 잠금 안에서 복사한다(훑는 동안 dict 크기가 바뀌지 않게)."""
+        with self._lock:
+            return RepoSnapshot(
+                reservations={rid: [copy.copy(r) for r in history] for rid, history in self.reservations.items()},
+                seed_reservations={p: copy.copy(r) for p, r in self.seed_reservations.items()},
+                parts=dict(self.master.parts))
 
     def reserve_part_no(self, review_id: str) -> str:
         with self._lock:
@@ -290,3 +325,18 @@ class InMemoryProductRepo:
         for part in self.master.parts.values():
             counts[part.class_code] = counts.get(part.class_code, 0) + 1
         return counts
+
+    def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+        """Neo4j와 같은 뜻(CR-005 PS10): scope마다 클래스 집합 ∩ 키 집합, part_no 중복 제거, limit개에서 멈춘다.
+        한 번 읽은 master를 끝까지 쓴다(한 읽기 트랜잭션). 같은 입력에 같은 결과가 나오게 scope 안은 품번순으로 읽는다."""
+        master = self.master
+        found: dict[str, dict[str, Any]] = {}
+        for scope in scopes:
+            wanted, keys = set(scope.class_codes), None if scope.blocking_keys is None else set(scope.blocking_keys)
+            for part in sorted(master.parts.values(), key=lambda p: p.part_no):
+                if len(found) >= limit:
+                    return list(found.values())
+                if part.class_code in wanted and (keys is None or part.blocking_key in keys):
+                    found.setdefault(part.part_no, {**self._view(part), "created_at": part.created_at or None,
+                                                    "created_ms": epoch_millis(part.created_at)})
+        return list(found.values())

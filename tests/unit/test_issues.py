@@ -96,3 +96,17 @@ def test_link_not_found_bad_format_message() -> None:
     assert message == "X-1은(는) 품번 형식(P-00000000001)이 아닙니다. 연결할 품번을 다시 확인해 주세요"
     with pytest.raises(KeyError):
         feedback_message("link_not_found", "bad_format", part_no="X-1")  # 예시가 빠지면 실패
+
+
+def test_every_code_has_a_short_label() -> None:
+    """검토 대기 목록의 사유 칩 이름(CR-004 D14). 등록부의 모든 코드가 비지 않은 이름을 갖고 이름이 서로 다르다."""
+    labels = {code: entry.label for code, entry in ISSUE_CODES.items()}
+    assert len(labels) == 27 and all(label.strip() for label in labels.values()), labels
+    assert len(set(labels.values())) == len(labels)
+    assert labels["missing_required"] == "필수값 누락" and labels["duplicate_appeared"] == "새 중복 등장"
+
+
+def test_action_labels_include_recheck() -> None:
+    from registry.issues import ACTION_LABELS
+
+    assert ACTION_LABELS["recheck"] == "중복 다시 확인"

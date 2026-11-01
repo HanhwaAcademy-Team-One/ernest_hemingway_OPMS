@@ -728,8 +728,8 @@ U5의 문서 반영:
 CR-008 U1이 머지된 뒤 2차 묶음의 모든 CR(과 이후 변경)이 따른다. U1의 정적 테스트가 1·3을 기계적으로 확인한다.
 
 1. **운영 DB 세션**: 운영 DB에 쓰는 메서드는 `with self.write_session() as s:`(커밋까지 한 번에), 읽기만 하는 메서드는 `with self.read_session() as s:`를 쓴다. `Session(`·`.begin(`·`.connect(`·`exec_driver_sql`을 직접 부르지 않는다. 운영 DB 표를 다루는 새 파일은 `stores/` 아래에 두고 정적 테스트 목록에 더한다(목록에 없는 `stores/`의 SQLAlchemy 파일이 있으면 테스트가 실패한다)
-2. **읽고 쓰는 메서드**: 같은 트랜잭션에서 읽은 값으로 쓰면 처음에 부모 행을 `with_for_update=True`로 읽는다(SQLite는 이미 직렬, PostgreSQL 대비). 같은 키가 동시에 들어올 수 있으면 고유 제약 + `IntegrityError` 처리. **같은 트랜잭션의 다른 쓰기를 지켜야 하는 멱등 INSERT는 저장점(`s.begin_nested()`) + `IntegrityError`가 표준이다**: `ops_repo.insert_or_ignore(s: Session, row: object) -> bool`(저장점 안에서 add·flush, `IntegrityError`면 저장점만 되돌리고 False, 새로 넣으면 True. `write_session()` 안에서만 부른다. 메모리 DB(단위 테스트, pysqlite 레거시 트랜잭션)에서는 트랜잭션의 첫 쓰기면 바깥 롤백에 묶이지 않는다). 방언별 `ON CONFLICT`·`INSERT OR IGNORE`는 쓰지 않는다(PostgreSQL 이전 때 이식성)
-3. **읽기 세션에서 쓰지 않는다**: `read_session()`에서 `add`·`flush`·`commit`하면 `RuntimeError`다
+2. **읽고 쓰는 메서드**: 같은 트랜잭션에서 읽은 값으로 쓰면 처음에 부모 행을 `with_for_update=True`로 읽는다(SQLite는 이미 직렬, PostgreSQL 대비). 같은 키가 동시에 들어올 수 있으면 고유 제약 + `IntegrityError` 처리. **같은 트랜잭션의 다른 쓰기를 지켜야 하는 멱등 INSERT는 저장점(`s.begin_nested()`) + `IntegrityError`가 표준이다**: `ops_repo.insert_or_ignore(s: Session, row: object) -> bool`(저장점 안에서 add·flush, `IntegrityError`면 저장점만 되돌리고 False, 새로 넣으면 True. `write_session()` 안에서만 부른다. 메모리 DB(단위 테스트, pysqlite 레거시 트랜잭션)에서는 트랜잭션의 첫 쓰기면 바깥 롤백에 묶이지 않는다. **그래서 `insert_or_ignore`를 부르는 메서드의 롤백 테스트는 파일 DB 픽스처(`tmp_path`의 SQLite 파일)로 한다**. 저장점 전에 `s.get(type(row), 기본 키)`로 세션이 든 객체·이미 있는 행을 먼저 보고, 있으면 flush 없이 False(U1b)). 방언별 `ON CONFLICT`·`INSERT OR IGNORE`는 쓰지 않는다(PostgreSQL 이전 때 이식성)
+3. **읽기 세션에서 쓰지 않는다**: `read_session()`에서 `add`·`flush`·`commit`하면 `RuntimeError`다(U1b: `merge`, `text("UPDATE …")`·`exec_driver_sql("DELETE …")`처럼 ORM 밖의 쓰기 문장도 읽기 연결의 문장 검사가 막는다)
 4. **스키마**: 새 열·인덱스는 모델과 고정 DDL 표(`_ADD_COLUMNS`, `_UNIQUE_INDEXES`)로만 더한다. 기존 DB에서 실패할 수 있는 제약(고유 등)은 P20처럼 '검사 → 없을 때만 → 아니면 경고 + reconcile 보고'. SQLite 전용 문법(`INSERT OR IGNORE`·`ON CONFLICT`·`PRAGMA`)은 쓰지 않는다(`_tune_sqlite_file` 제외). 멱등 INSERT는 규칙 2의 `insert_or_ignore`(저장점)로 한다. 정적 검사의 금지 이름은 `.begin(`과 정확히 같은 이름이라 `.begin_nested(`는 걸리지 않는다
 5. **실행기 작업 종류**: 새 종류는 `api/job_queue.py`의 `JobKind`에 더하고 `Job.review_id`로 검토 건별 직렬(I1)을 받는다. 파이프라인 작업이면 `PIPELINE_KINDS`에도 넣는다
 6. **'처리 중' 진입**: review_task를 processing으로 바꾸는 새 경로는 `transition_review_task`(또는 `service.claim_review`)로만 한다. 상태를 무조건 덮는 쓰기를 새로 만들지 않는다
@@ -897,7 +897,25 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
 - `_add_missing_columns(engine, writer)`: 열마다 쓰기 트랜잭션 하나, `OperationalError`(duplicate column·database is locked)면 다시 살펴보고 열이 없을 때만 원래 오류를 다시 던진다
 - `test_proposal_store.py`의 '존재 확인과 INSERT 사이에 다른 연결이 커밋' 테스트는 BEGIN IMMEDIATE 아래에서 생길 수 없는 순서라, '다른 연결이 먼저 커밋했는데 존재 확인이 그 행을 놓침'(PostgreSQL read committed 경합)으로 바꿔 같은 `IntegrityError` 경로를 확인한다
 
+### U1b(U1 교차 검토 반영, db 검토)
+
+- `insert_or_ignore`: 저장점 전에 `s.get(type(row), 기본 키)`(SQLAlchemy 매퍼에서 키를 얻는다)로 세션이 든 객체(identity map, SQL 없음)·같은 세션에서 add한 객체(autoflush)·이미 커밋된 행(SELECT)을 먼저 보고 있으면 flush 없이 False. 이 경우를 저장점에 맡기면 SAWarning(conflicts with persistent instance)과 헛된 INSERT가 난다(SQLAlchemy 2.1.6 확인, 판에 따라 FlushError). 확인이 놓친 동시 INSERT는 그대로 저장점 + `IntegrityError`. 8.4절 규칙 2에 '호출하는 쪽의 롤백 테스트는 파일 DB 픽스처'를 더했다
+- 읽기 세션: 읽기 엔진을 `engine.execution_options(registry_read_only=True)`로 따로 두고, 바탕 엔진의 `before_cursor_execute` 이벤트(`_refuse_writes_on_read`)가 그 표시가 있는 연결의 읽기 아닌 문장을 `RuntimeError`로 막는다. 실행 옵션은 `Connection`(체크아웃 하나)에 붙으므로 같은 풀·같은 DBAPI 연결(메모리 DB의 StaticPool 포함)을 받는 쓰기 세션·바탕 엔진으로 새지 않는다(DBAPI 연결의 `info`에 표시하고 반납 때 지우는 방식은 반납 누락 때 새므로 쓰지 않았다). 허용: `SELECT`, 쓰기 낱말(INSERT·UPDATE·DELETE·MERGE·REPLACE·UPSERT)이 없는 `WITH`, 인자·`=` 없는 `PRAGMA` 조회와 스키마 살피기 PRAGMA(`table_info` 등 6개), 트랜잭션 제어(`BEGIN`(IMMEDIATE·EXCLUSIVE 제외)·`COMMIT`·`END`·`ROLLBACK`·`SAVEPOINT`·`RELEASE`). 그 밖(DDL·EXPLAIN·VACUUM 포함)과 문장 여럿(끝 아닌 곳의 `;`)은 거절. 한계: SELECT가 부르는 함수의 부수 효과(PostgreSQL `nextval` 등)와 DBAPI 연결 직접 사용은 막지 않는다(M1에서 `SET TRANSACTION READ ONLY` 검토). `_ReadOnlySession`은 `merge`도 막는다
+- 메모리 제품 저장소: `reservations_snapshot()`(RLock 안에서 예약·시드 예약·품목의 사본, `RepoSnapshot`)을 더하고 `InMemoryRegistryAudit`은 이것만 읽는다(다른 스레드의 예약과 겹쳐도 'dictionary changed size during iteration'이 나지 않는다). Protocol 밖의 메모리 구현 메서드다
+- `_add_missing_columns`는 `ProgrammingError`(PostgreSQL DuplicateColumn)도 '다시 살펴보기'로 본다. `_ensure_unique_indexes`는 인덱스마다 트랜잭션 하나로 나누고, `CREATE UNIQUE INDEX`가 `IntegrityError`·`OperationalError`로 실패하면 경고만 남기고 다음 인덱스로 간다(다음 시작에서 다시, 중복 경로와 같다)
+
 ---
+
+## 구현 중 달라진 점(U2)
+
+- `service._drive`의 실패 기록(후속 지시 'db v2 확인'): 지시는 `from_={"processing"}`였지만 그대로면 기존 테스트(`test_reservation_flow.py::test_reject_rerun_after_writes_changes_nothing`, 반려 쓰기 뒤 노드가 죽으면 failed)가 깨진다. 그래프 안의 노드가 상태를 쓰기 때문이다(stage_review → in_review, review → rejected·needs_review). 그래서 `_drive`는 운영 DB를 감싼 `_OwnStatuses`로 **이 실행의 노드가 쓴 상태**를 기억하고 `from_={"processing", *이 실행이 쓴 상태}`로만 failed를 쓴다. 다른 쪽(실행 밖)이 쓴 상태는 덮지 않는다(P19의 뜻 그대로). 이 단위 표에 `_drive`의 담당이 없어(U3는 `claim_review`·`ReviewBusy`만) U2가 했다
+- `resume_run`은 시작에서 `transition_review_task(from_={"in_review", "needs_review"}, to="processing")`를 한다(`RESUMABLE_STATUSES`). 지더라도 거부하지 않고 지금처럼 그래프를 돌린다. 재개 실행의 실패를 위 조건부 전이로 남기기 위한 것이다(CLI `resume`과 테스트는 processing을 거치지 않았다). 거부(진입 배제)는 U3의 `claim_review`가 맡고, 그때 이 전이는 진다(웹 실행기도 이미 processing이라 진다)
+- 실행기의 실패 기록(`_record_failure`): 전이에 지고 지금 상태가 이미 failed면(그래프 실행 중 예외라 `_drive`가 먼저 썼다) 경고를 남기지 않는다. 그 밖의 상태면 경고
+- CLI `_pipeline` → `open_graph_at`은 하지 않았다. 8.1 단위 표가 `cli.py`(`_pipeline`)를 U3 소유로 두기 때문이다(9.2 M1 표의 'U2에서 이미 제거'는 U3가 한 뒤에 맞다)
+- `MemoryJobQueue.running`(도는 review_id, Protocol 밖)과 `Runner.workers`·`Runner.worker_names`(살아 있는 작업 스레드 이름 `registry-runner-1`…)를 더했다. 테스트·관찰용이다
+- `take(block=True)`는 닫힌 뒤에도 **자리만 잡은 작업**이 남아 있으면 기다린다(닫기 전에 잡은 자리의 작업이 버려지지 않게). 자리가 돌아오면 깨운다
+- `app.py`: `runner.start()`가 실패하면(그래프 열기, D8) 조립을 닫고 예외를 그대로 올린다(앱 시작 실패)
+- P12 로그의 결과: 파이프라인은 검토 건 상태(실패면 failed), 제안은 결과 상태·failed·skipped(시작하지 않음)·lost(결과를 쓰지 못함), 기록 단계 예외는 error
 
 ## 변경 이력
 

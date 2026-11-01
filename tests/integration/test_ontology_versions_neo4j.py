@@ -1,18 +1,20 @@
 """온톨로지 버전 열람의 Neo4j 카탈로그(CR-007 V3~V7·V19·V26). testcontainers Neo4j.
 
-카탈로그 부분(U1). 웹 API 종단(A-19~A-22)은 U2가 이 파일에 덧붙인다.
+카탈로그 부분(U1)과 웹 API 종단(A-29~A-32, U2. 설계서 가번호 A-19~A-22).
 스냅샷을 고치거나 노드를 지우는 문장은 테스트 컨테이너(clean_neo4j) 안에서만 실행한다.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
 
+from registry.config import load_settings
+from registry.context import neo4j_ontology_versions
 from registry.ontology import loader
 from registry.ontology.catalog import (
     SLICE_BOUND, MemoryOntologyCatalog, Neo4jOntologyCatalog, SnapshotCache, SnapshotUnreadable, VersionNotFound,
@@ -20,7 +22,11 @@ from registry.ontology.catalog import (
 from registry.ontology.compile import COMPILER_VERSION
 from registry.ontology.compiled import CompiledOntology
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.proposal_store import SqlProposalStore
+from tests.api_util import Api, api_factory
+from tests.conftest import TEST_ENV
 from tests.ontology_util import BASE, compile_dir, copy_fixture, set_version
+from tests.proposal_util import stage_applied
 
 pytestmark = pytest.mark.neo4j
 
@@ -34,6 +40,7 @@ ADD_ODD_VERSION = "CREATE (:OntologyVersion {version: $version, hash: $hash, cur
 DROP_VERSION = "MATCH (v:OntologyVersion {version: $version}) DELETE v"
 COUNT_NODES = "MATCH (n) RETURN count(n) AS n"
 CURRENT = "MATCH (v:OntologyVersion {current: true}) RETURN v.version AS version"
+API = "/api/v1/ontology/versions"
 
 
 class _CountingClient:
@@ -177,6 +184,66 @@ def test_catalog_is_read_only(synced: tuple[Neo4jClient, dict[str, CompiledOntol
     for meta in rows:
         catalog.get(meta.version)
         catalog.snapshot(meta)
+    after = (client.read(lambda tx: tx.run(COUNT_NODES).single()["n"]),
+             client.read(lambda tx: tx.run(CURRENT).single()["version"]))
+    assert before == after
+
+
+# ---------------------------------------------------------------- 웹 API 종단(U2, A-29~A-32)
+
+
+@pytest.fixture
+def web(synced: tuple[Neo4jClient, dict[str, CompiledOntology]], tmp_path: Path) -> Iterator[Api]:
+    """운영 조립(context.neo4j_ontology_versions)과 같은 카탈로그·비교 서비스. 운영 DB는 임시 SQLite."""
+    client, _ = synced
+    for make in api_factory(tmp_path):
+        yield make(ontology_versions=neo4j_ontology_versions(load_settings(environ=TEST_ENV, dotenv_path=None), client))
+
+
+def test_web_api_end_to_end(synced: tuple[Neo4jClient, dict[str, CompiledOntology]], web: Api) -> None:
+    client, compiled = synced
+    store = web.services.proposals.store
+    assert isinstance(store, SqlProposalStore)
+    late = stage_applied(store, web.ops, codes=("Class:HexBolt",), applied_version="0.10.0")  # 늦게 표시됨
+    page = web.client.get(API).json()
+    assert [(v["version"], v["previous_version"], v["current"]) for v in page["items"]] == [
+        ("0.10.0", "0.9.0", True), ("0.9.0", "0.3.0", False), ("0.3.0", None, False)]
+    assert all(ISO_UTC.match(v["applied_at"]) for v in page["items"]) and page["total"] == 3
+    lowest = web.client.get(f"{API}/0.3.0").json()  # 기준이 없는 가장 낮은 버전: 실제 도입 버전이다
+    assert [(r["proposal_id"], r["introduced"], r["applied_version"]) for r in lowest["proposals"]] == [
+        (late.proposal_id, True, "0.10.0")]
+    current = web.client.get(f"{API}/0.10.0").json()  # 기록 버전이지만 이전 버전에 이미 있었다
+    assert [(r["proposal_id"], r["introduced"]) for r in current["proposals"]] == [(late.proposal_id, False)]
+    assert current["counts"]["classes"] == len(compiled["0.10.0"].classes)
+    schema = web.client.get(f"{API}/0.9.0/schema").json()
+    assert (schema["version"], schema["hash"]) == ("0.9.0", compiled["0.9.0"].hash)
+    diff = web.client.get(f"{API}/0.3.0/diff/0.10.0").json()
+    assert (diff["required_bump"], diff["actual_bump"], diff["bump_sufficient"], diff["content_equal"]) == (
+        "patch", "minor", True, False)
+    assert [(s["section"], s["changed"]) for s in diff["sections"]][0] == ("class", 1)
+    assert [r["proposal_id"] for r in diff["proposals"]] == [late.proposal_id]
+    assert web.client.get(f"{API}/9.9.9").status_code == 404
+
+
+def test_web_api_unreadable_snapshot(synced: tuple[Neo4jClient, dict[str, CompiledOntology]], web: Api) -> None:
+    client, compiled = synced
+    tampered = compiled["0.9.0"].to_json().replace("육각볼트", "변조볼트")
+    client.write(lambda tx: tx.run(SET_SNAPSHOT, version="0.9.0", snapshot=tampered).consume())
+    view = web.client.get(f"{API}/0.9.0").json()
+    assert (view["counts"], view["snapshot_problem"]) == (None, "hash_mismatch")
+    for path in (f"{API}/0.9.0/schema", f"{API}/0.9.0/diff/0.10.0"):
+        res = web.client.get(path)
+        assert res.status_code == 409 and res.json()["error"]["details"]["reason"] == "hash_mismatch", path
+        assert res.json()["error"]["details"]["git_commit"] == "0" * 40
+    assert web.client.get(f"{API}/0.10.0").json()["proposals"] == []  # 이전 버전을 못 읽어도 200
+
+
+def test_web_api_is_read_only(synced: tuple[Neo4jClient, dict[str, CompiledOntology]], web: Api) -> None:
+    client, _ = synced
+    before = (client.read(lambda tx: tx.run(COUNT_NODES).single()["n"]),
+              client.read(lambda tx: tx.run(CURRENT).single()["version"]))
+    for path in (API, f"{API}/0.9.0", f"{API}/0.9.0/schema", f"{API}/0.3.0/diff/0.10.0", f"{API}/0.10.0/diff/0.3.0"):
+        assert web.client.get(path).status_code == 200, path
     after = (client.read(lambda tx: tx.run(COUNT_NODES).single()["n"]),
              client.read(lambda tx: tx.run(CURRENT).single()["version"]))
     assert before == after

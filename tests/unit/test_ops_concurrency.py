@@ -10,17 +10,20 @@ import ast
 import logging
 import sqlite3
 import threading
+import warnings
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, event, select, text
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 
 import registry.stores
 from registry.ids import new_ulid
-from registry.stores import ops_repo
+from registry.part_no import VOID_REJECTED
+from registry.stores import ops_repo, registry_audit
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import (
     BEGIN_WRITE, IdSequenceRow, ReviewTaskRow, SqlOpsRepo, insert_or_ignore,
@@ -534,8 +537,8 @@ def test_add_missing_columns_tolerates_a_column_added_meanwhile(repo: SqlOpsRepo
 
     monkeypatch.setattr(ops_repo, "_has_column", stale_first)
     ops_repo._add_missing_columns(engine, engine.execution_options(**{ops_repo.WRITE_OPTION: True}))
-    later = [column for _, column, _ in ops_repo._ADD_COLUMNS[1:]]  # CR-006이 더한 열은 이미 있어 한 번씩만 본다
-    assert checks == ["supplier_part_no", "supplier_part_no", *later]
+    # 첫 열만 두 번(처음 확인 + 실패 뒤 다시 살펴보기) 본다. 나머지 열(CR-004가 더한 열 포함)은 한 번씩
+    assert checks == ["supplier_part_no", "supplier_part_no", *(c for _t, c, _d in ops_repo._ADD_COLUMNS[1:])]
 
 
 def test_add_missing_columns_reraises_when_the_column_is_still_missing(repo: SqlOpsRepo,
@@ -631,7 +634,7 @@ def _request(review_id: str, part_no: str, *, values: dict[str, Any] | None = No
         revalidate=lambda _cls, _values: [])
 
 
-@pytest.mark.parametrize("method", ["register_part", "reserve_part_no", "void_active_reservation"])
+@pytest.mark.parametrize("method", ["register_part", "reserve_part_no", "void_active_reservation", "reservations_snapshot"])
 def test_memory_repo_methods_run_entirely_under_the_lock(method: str) -> None:
     """본문 전체가 with self._lock: 문장 하나다(깊은 복사와 예약 전환이 잠금 밖에 있지 않다)."""
     tree = ast.parse((STORES_DIR / "memory_product_repo.py").read_text(encoding="utf-8"))
@@ -685,3 +688,324 @@ def test_memory_repo_concurrent_reserve_and_register_keep_everything(memory_repo
     every = numbers["A"] + numbers["B"]
     assert len(every) == len(set(every)) == 2 * per_thread
     assert set(every) <= set(memory_repo.parts)
+
+
+# ---------------------------------------------------------------------------- U1b: insert_or_ignore의 identity map
+
+
+def _sql_kinds(statements: list[str]) -> list[str]:
+    return [s.split()[0].upper() for s in statements]
+
+
+@pytest.mark.parametrize("url_of", [_url, lambda _db: "sqlite://"], ids=["file", "memory"])
+def test_insert_or_ignore_skips_a_row_the_session_already_holds(db: Path, url_of: Callable[[Path], str]) -> None:
+    """세션이 같은 키의 객체를 들고 있으면(identity map) SQL·저장점·경고 없이 False. 들고 있던 객체의 변경은 커밋된다."""
+    ops = SqlOpsRepo(url_of(db))
+    statements = Statements(ops.engine)
+    try:
+        ops.next_display_no("rv")
+        with ops.write_session() as s:
+            held = s.get(IdSequenceRow, "rv")
+            assert held is not None
+            held.next_value = 50  # 같은 트랜잭션의 앞선 변경
+            results: list[bool] = []
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")  # 'conflicts with persistent instance' SAWarning이 나면 실패
+                emitted = statements.of(lambda: results.append(insert_or_ignore(s, IdSequenceRow(name="rv", next_value=9))))
+            assert results == [False]
+            assert emitted == []  # SELECT도 SAVEPOINT도 INSERT도 없다(세션이 든 객체로 판단)
+            assert s.get(IdSequenceRow, "rv") is held
+        with ops.read_session() as s:
+            assert s.scalar(select(IdSequenceRow.next_value).where(IdSequenceRow.name == "rv")) == 50
+    finally:
+        statements.close()
+        ops.close()
+
+
+def test_insert_or_ignore_finds_a_row_added_earlier_in_the_session(repo: SqlOpsRepo) -> None:
+    """같은 세션에서 add만 한(pending) 객체도 찾는다(get의 autoflush). 새 행은 INSERT하지 않는다."""
+    statements = Statements(repo.engine)
+    try:
+        with repo.write_session() as s:
+            s.add(IdSequenceRow(name="a", next_value=7))
+            results: list[bool] = []
+            emitted = statements.of(lambda: results.append(insert_or_ignore(s, IdSequenceRow(name="a", next_value=99))))
+        assert results == [False]
+        assert "SAVEPOINT" not in _sql_kinds(emitted)
+        assert _sql_kinds(emitted).count("INSERT") == 1  # autoflush가 앞선 add 하나만 낸다
+        with repo.read_session() as s:
+            assert s.scalar(select(IdSequenceRow.next_value).where(IdSequenceRow.name == "a")) == 7
+    finally:
+        statements.close()
+
+
+def test_insert_or_ignore_finds_a_committed_row_with_a_select(repo: SqlOpsRepo) -> None:
+    """세션에 없는 키는 SELECT로 찾는다. 있으면 저장점 없이 False."""
+    repo.next_display_no("rv")
+    statements = Statements(repo.engine)
+    try:
+        with repo.write_session() as s:
+            results: list[bool] = []
+            emitted = statements.of(lambda: results.append(insert_or_ignore(s, IdSequenceRow(name="rv", next_value=9))))
+        assert results == [False]
+        assert "SAVEPOINT" not in _sql_kinds(emitted) and "INSERT" not in _sql_kinds(emitted)
+        assert "SELECT" in _sql_kinds(emitted)
+    finally:
+        statements.close()
+
+
+def test_insert_or_ignore_catches_a_concurrent_insert_the_lookup_missed(repo: SqlOpsRepo,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """확인(get)이 놓친 같은 키(PostgreSQL read committed에서 다른 연결이 그 사이 커밋)는 저장점 + IntegrityError로 False.
+    같은 트랜잭션의 앞선 쓰기는 남는다."""
+    repo.next_display_no("rv")
+    with repo.write_session() as s:
+        s.add(IdSequenceRow(name="a", next_value=7))
+        monkeypatch.setattr(s, "get", lambda *_a, **_k: None)  # 확인 시점에는 아직 없었다
+        assert not insert_or_ignore(s, IdSequenceRow(name="rv", next_value=99))
+        assert insert_or_ignore(s, IdSequenceRow(name="b", next_value=8))
+    with repo.read_session() as s:
+        rows = {name: value for name, value in s.execute(select(IdSequenceRow.name, IdSequenceRow.next_value))}
+    assert rows == {"rv": 2, "a": 7, "b": 8}
+
+
+# ---------------------------------------------------------------------------- U1b: 읽기 연결의 문장 검사
+
+
+@pytest.mark.parametrize("url_of", [_url, lambda _db: "sqlite://"], ids=["file", "memory"])
+def test_read_session_refuses_writes_outside_the_orm(db: Path, url_of: Callable[[Path], str]) -> None:
+    """text("UPDATE …")·exec_driver_sql("DELETE …")·DDL·merge()를 막는다. 읽기(SELECT·WITH·PRAGMA 조회)는 된다."""
+    ops = SqlOpsRepo(url_of(db))
+    try:
+        review_id = add_task(ops)
+        with ops.read_session() as s:
+            with pytest.raises(RuntimeError, match="write_session"):
+                s.execute(text("UPDATE review_task SET status = 'failed'"))
+            with pytest.raises(RuntimeError, match="write_session"):
+                s.connection().exec_driver_sql("DELETE FROM review_task")
+            with pytest.raises(RuntimeError, match="write_session"):
+                s.execute(text("INSERT INTO id_sequence (name, next_value) VALUES ('x', 1)"))
+            with pytest.raises(RuntimeError, match="write_session"):
+                s.execute(text("CREATE TABLE sneaky (x INTEGER)"))
+            with pytest.raises(RuntimeError, match="write_session"):
+                s.execute(text("PRAGMA user_version = 7"))
+            with pytest.raises(RuntimeError, match="write_session"):
+                s.merge(IdSequenceRow(name="x", next_value=1))
+            assert s.execute(text("SELECT status FROM review_task")).scalar() == "uploaded"
+            assert s.execute(text("WITH t AS (SELECT review_id FROM review_task) SELECT count(*) FROM t")).scalar() == 1
+            assert s.execute(text("PRAGMA user_version")).scalar() == 0
+            assert s.execute(text("PRAGMA table_info(review_task)")).first() is not None
+        task = ops.get_review_task(review_id)
+        assert task is not None and task["status"] == "uploaded"
+        with ops.read_session() as s:
+            assert s.scalar(select(IdSequenceRow.name).where(IdSequenceRow.name == "x")) is None
+            assert s.execute(text("PRAGMA user_version")).scalar() == 0
+    finally:
+        ops.close()
+
+
+@pytest.mark.parametrize("url_of", [_url, lambda _db: "sqlite://"], ids=["file", "memory"])
+def test_read_only_mark_does_not_leak_to_write_sessions_on_the_same_connection(
+        db: Path, url_of: Callable[[Path], str]) -> None:
+    """읽기 표시는 Connection(체크아웃 하나)의 실행 옵션이다. 같은 DBAPI 연결을 다시 받은 쓰기 세션·바탕 엔진은 쓸 수 있다."""
+    ops = SqlOpsRepo(url_of(db))
+    try:
+        review_id = add_task(ops)
+        with ops.read_session() as s:
+            read_dbapi = s.connection().connection.dbapi_connection
+            with pytest.raises(RuntimeError):
+                s.execute(text("UPDATE review_task SET status = 'failed'"))
+        with ops.write_session() as s:
+            assert s.connection().connection.dbapi_connection is read_dbapi  # 풀이 같은 연결을 돌려준다
+            s.execute(text("UPDATE review_task SET status = 'failed'"))
+        with ops.engine.connect() as conn:  # 바탕 엔진(스키마·테스트 도구)에도 표시가 없다
+            conn.execute(text("UPDATE review_task SET status = 'rejected'"))
+            conn.commit()
+        task = ops.get_review_task(review_id)
+        assert task is not None and task["status"] == "rejected"
+        with ops.read_session() as s, pytest.raises(RuntimeError):  # 다시 받은 읽기 연결은 다시 막힌다
+            s.execute(text("UPDATE review_task SET status = 'failed'"))
+    finally:
+        ops.close()
+
+
+@pytest.mark.parametrize(("statement", "allowed"), [
+    ("SELECT 1", True),
+    ("SELECT 1;", True),
+    ("SELECT 1; DELETE FROM review_task", False),
+    ("  -- 주석\n/* 덩어리 */ (SELECT 1)", True),
+    ("WITH t AS (SELECT 1) SELECT * FROM t", True),
+    ("WITH t AS (DELETE FROM review_task RETURNING *) SELECT * FROM t", False),
+    ("with t as (update review_task set status = 'x' returning *) select 1", False),
+    ("PRAGMA journal_mode", True),
+    ("PRAGMA main.busy_timeout", True),
+    ("PRAGMA table_info(review_task)", True),
+    ("PRAGMA journal_mode=WAL", False),
+    ("PRAGMA journal_mode(WAL)", False),
+    ("PRAGMA user_version = 3", False),
+    ("BEGIN", True),
+    ("BEGIN DEFERRED", True),
+    ("BEGIN IMMEDIATE", False),
+    ("begin exclusive", False),
+    ("COMMIT", True),
+    ("ROLLBACK", True),
+    ("SAVEPOINT sa_savepoint_1", True),
+    ("RELEASE SAVEPOINT sa_savepoint_1", True),
+    ("ROLLBACK TO SAVEPOINT sa_savepoint_1", True),
+    ("UPDATE review_task SET status = 'x'", False),
+    ("insert into id_sequence values ('x', 1)", False),
+    ("DELETE FROM review_task", False),
+    ("REPLACE INTO id_sequence VALUES ('x', 1)", False),
+    ("CREATE TABLE t (x INTEGER)", False),
+    ("DROP INDEX uq_review_task_review_no", False),
+    ("ALTER TABLE source_doc ADD COLUMN y TEXT", False),
+    ("EXPLAIN ANALYZE DELETE FROM review_task", False),
+    ("VACUUM", False),
+    ("", False),
+])
+def test_is_read_statement(statement: str, allowed: bool) -> None:
+    assert ops_repo._is_read_statement(statement) is allowed
+
+
+# ---------------------------------------------------------------------------- U1b: 메모리 저장소 사본 읽기
+
+
+def test_audit_reads_a_snapshot_while_another_thread_reserves(memory_repo: InMemoryProductRepo,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """감사가 예약을 훑는 도중(첫 행을 만들 때) 다른 스레드가 새 검토 건을 예약한다(join으로 순서를 정한다).
+    감사는 잠금 안에서 뜬 사본을 훑으므로 'dictionary changed size during iteration'이 나지 않고, 그 예약은 이번 결과에 없다."""
+    first, second = new_ulid(), new_ulid()
+    memory_repo.reserve_part_no(first)
+    memory_repo.reserve_part_no(second)
+    late = new_ulid()
+    errors: list[BaseException] = []
+    real_row = registry_audit.ReservationRow
+    calls: list[str] = []
+
+    def reserve_elsewhere() -> None:
+        try:
+            memory_repo.reserve_part_no(late)
+        except BaseException as exc:  # noqa: BLE001  # 스레드의 예외를 본 스레드로 옮긴다
+            errors.append(exc)
+
+    def interleaved(**kwargs: Any) -> Any:
+        calls.append(kwargs["review_id"])
+        if len(calls) == 1:  # 훑는 도중에 다른 스레드가 예약하고 끝낸다
+            worker = threading.Thread(target=reserve_elsewhere)
+            worker.start()
+            worker.join(WAIT)
+            assert not worker.is_alive()
+        return real_row(**kwargs)
+
+    monkeypatch.setattr(registry_audit, "ReservationRow", interleaved)
+    rows = registry_audit.InMemoryRegistryAudit(memory_repo).review_reservations()
+    assert errors == []
+    assert sorted(r.review_id for r in rows) == sorted([first, second])  # 사본: 늦은 예약은 다음 감사에서 보인다
+    assert late in memory_repo.reservations
+
+
+def test_reservations_snapshot_is_a_copy(memory_repo: InMemoryProductRepo) -> None:
+    """사본은 뒤의 예약·폐기(예약 객체의 상태 변경 포함)·등록에 따라 바뀌지 않는다."""
+    review_id = new_ulid()
+    part_no = memory_repo.reserve_part_no(review_id)
+    snap = memory_repo.reservations_snapshot()
+    memory_repo.void_active_reservation(review_id, VOID_REJECTED)
+    registering = new_ulid()
+    assert memory_repo.register_part(_request(registering, memory_repo.reserve_part_no(registering))).outcome == "committed"
+    assert [(r.part_no, r.status) for r in snap.reservations[review_id]] == [(part_no, "active")]
+    assert list(snap.reservations) == [review_id]
+    assert set(snap.parts) < set(memory_repo.parts)
+    assert snap.seed_reservations.keys() == memory_repo.seed_reservations.keys()
+
+
+# ---------------------------------------------------------------------------- U1b: 스키마 갱신의 실패 길
+
+
+class _FakeResult:
+    def scalars(self) -> _FakeResult:
+        return self
+
+    def all(self) -> list[str]:
+        return []  # 중복 없음
+
+
+class _FakeConn:
+    def __init__(self, failure: Exception | None, log_: list[str]) -> None:
+        self.failure, self.log = failure, log_
+
+    def execute(self, statement: Any) -> _FakeResult:
+        sql = str(statement)
+        self.log.append(sql.split()[0].upper())
+        if self.failure is not None and sql.upper().startswith(("CREATE", "ALTER")):
+            raise self.failure
+        return _FakeResult()
+
+
+class _FakeWriter:
+    """writer.begin()이 가짜 연결을 내준다. 문장 실패(failure)를 흉내 낸다. 트랜잭션 수를 센다."""
+
+    def __init__(self, failure: Exception | None = None) -> None:
+        self.failure = failure
+        self.log: list[str] = []
+        self.transactions = 0
+
+    @contextmanager
+    def begin(self) -> Iterator[_FakeConn]:
+        self.transactions += 1
+        yield _FakeConn(self.failure, self.log)
+
+
+def _dbapi_error(cls: type[Exception], message: str) -> Exception:
+    return cls("CREATE …", {}, Exception(message))  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("error", [IntegrityError, OperationalError], ids=["integrity", "operational"])
+def test_unique_index_failure_warns_and_continues(error: type[Exception], caplog: pytest.LogCaptureFixture) -> None:
+    """CREATE UNIQUE INDEX가 실패해도(세는 사이 중복이 들어옴·잠금 실패) 경고만 남기고 다음 인덱스로 간다. 시작은 계속된다."""
+    writer = _FakeWriter(_dbapi_error(error, "UNIQUE constraint failed"))
+    with caplog.at_level(logging.WARNING, logger=ops_repo.__name__):
+        ops_repo._ensure_unique_indexes(writer)  # type: ignore[arg-type]
+    assert writer.transactions == 2  # 인덱스마다 트랜잭션 하나(하나가 실패해도 다른 하나는 따로 시도)
+    assert writer.log == ["SELECT", "CREATE", "SELECT", "CREATE"]
+    warnings_ = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings_) == 2 and all("다음 시작" in w for w in warnings_)
+    assert any("uq_review_task_review_no" in w for w in warnings_) and any("uq_source_doc_doc_no" in w for w in warnings_)
+
+
+def test_unique_index_failure_is_retried_on_the_next_start(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """실패한 시작 뒤 다음 시작(새 SqlOpsRepo)이 다시 만들어 둔다."""
+    real = ops_repo._ensure_unique_indexes
+    monkeypatch.setattr(ops_repo, "_ensure_unique_indexes",
+                        lambda _w: real(_FakeWriter(_dbapi_error(OperationalError, "database is locked"))))  # type: ignore[arg-type]
+    first = SqlOpsRepo(_url(db))
+    add_task(first)
+    first.close()
+    assert _unique_indexes(db) == set()
+    monkeypatch.setattr(ops_repo, "_ensure_unique_indexes", real)
+    again = SqlOpsRepo(_url(db))
+    add_task(again)
+    again.close()
+    assert _unique_indexes(db) == {"uq_review_task_review_no", "uq_source_doc_doc_no"}
+
+
+def _one_column(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ops_repo, "_ADD_COLUMNS", (("source_doc", "extra", "ALTER TABLE source_doc ADD COLUMN extra"),))
+    monkeypatch.setattr(ops_repo, "_ADD_INDEXES", ())  # 열 추가 경로만 본다(CR-006 인덱스 DDL은 가짜 연결이 막는다)
+
+
+def test_add_missing_columns_treats_postgres_duplicate_column_as_re_inspect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PostgreSQL DuplicateColumn(ProgrammingError): 다시 살펴보고 열이 있으면 넘어간다."""
+    _one_column(monkeypatch)
+    seen = iter([False, True])  # 처음엔 없고, 실패 뒤 다시 보면 다른 연결이 더해 두었다
+    monkeypatch.setattr(ops_repo, "_has_column", lambda *_a: next(seen))
+    writer = _FakeWriter(_dbapi_error(ProgrammingError, 'column "extra" of relation "source_doc" already exists'))
+    ops_repo._add_missing_columns(object(), writer)  # type: ignore[arg-type]
+    assert writer.log == ["ALTER"]
+
+
+def test_add_missing_columns_reraises_programming_error_when_still_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _one_column(monkeypatch)
+    monkeypatch.setattr(ops_repo, "_has_column", lambda *_a: False)
+    writer = _FakeWriter(_dbapi_error(ProgrammingError, "syntax error"))
+    with pytest.raises(ProgrammingError):
+        ops_repo._add_missing_columns(object(), writer)  # type: ignore[arg-type]

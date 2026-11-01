@@ -183,3 +183,46 @@ def test_node_checker_catches_attribute_and_import(tmp_path: Path) -> None:
         assert node_sources_uses(sample), line
     sample.write_text("sources = 1\nprint(ctx.ops)\n", encoding="utf-8")
     assert node_sources_uses(sample) == []
+# ---------------------------------------------------------------- 온톨로지 버전 열람(CR-007 V19)
+
+LOADER = "registry.ontology.loader"  # sync·seed(Neo4j 쓰기)를 하는 모듈. 웹 API는 읽기 전용 카탈로그만 쓴다
+
+
+@pytest.mark.parametrize("path", api_files(), ids=lambda p: p.name)
+def test_api_does_not_import_ontology_loader(path: Path) -> None:
+    bad = forbidden_imports(path, (LOADER,))
+    assert not bad, f"{path.name}가 {bad}를 import한다(웹 API는 온톨로지를 쓰지 않는다, CR-007 V19)"
+
+
+def test_loader_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("from registry.ontology import loader\n", "import registry.ontology.loader\n",
+                 "from registry.ontology.loader import sync\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, (LOADER,)), code
+    sample.write_text("from registry.ontology import catalog, compare\n", encoding="utf-8")
+    assert not forbidden_imports(sample, (LOADER,))
+
+
+# ---------------------------------------------------------------- 검색 코어(CR-005 4.6절)
+
+PART_SEARCH = SRC_DIR / "part_search.py"
+# 판단 모듈이라 그래프·저장소 드라이버·웹 층에 기대지 않는다. 저장소는 ProductRepo Protocol(stores.product_repo)로만 받는다
+PART_SEARCH_FORBIDDEN = ("registry.nodes", "registry.state", "registry.issues", "langgraph", "neo4j", "sqlalchemy",
+                         "registry.api")
+
+
+def test_part_search_does_not_import_graph_driver_or_web_modules() -> None:
+    assert imported(PART_SEARCH)  # 검사가 실제로 파일을 읽었다
+    bad = forbidden_imports(PART_SEARCH, PART_SEARCH_FORBIDDEN)
+    assert not bad, f"part_search.py가 {bad}를 import한다"
+
+
+def test_part_search_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("import neo4j\n", "from sqlalchemy import select\n", "from registry.api.views import part_summary\n",
+                 "from registry.state import PropValue\n", "from langgraph.runtime import Runtime\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, PART_SEARCH_FORBIDDEN), code
+    sample.write_text("from registry.stores.product_repo import ProductRepo\nimport neo4jx\n", encoding="utf-8")
+    assert not forbidden_imports(sample, PART_SEARCH_FORBIDDEN)

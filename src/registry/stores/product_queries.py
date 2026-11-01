@@ -251,3 +251,28 @@ MATCH (p:Part) WHERE p.record_origin = $review_origin
 RETURN p.part_no AS part_no, p.created_by_review AS review_id
 ORDER BY part_no
 """
+
+# ---------------------------------------------------------------------------- 부품 속성 검색(CR-005 PS10·PS11). 읽기 전용
+# ORDER BY 없음: 정렬은 part_search가 하고, LIMIT이 넓은 범위에서 일찍 멈추게 한다. 일치 판단은 하지 않는다(Python 한 곳).
+# created_ms는 정렬용 epoch 밀리초(문자열 정렬은 소수 자릿수가 값마다 달라 시간순이 아니다, PS12)
+
+# 블로킹 키 인덱스에서 출발하고 고정 스냅샷의 클래스 목록으로 거른다(FIND_CANDIDATES_BLOCKED와 같은 이유로 힌트 고정)
+SEARCH_CANDIDATES_BLOCKED = """
+MATCH (p:Part)-[:INSTANCE_OF]->(pc:Class)
+USING INDEX p:Part(blocking_key)
+WHERE p.blocking_key IN $blocking_keys AND pc.code IN $class_codes
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values,
+       toString(p.created_at) AS created_at, p.created_at.epochMillis AS created_ms
+LIMIT $limit
+"""
+
+# 좁힐 수 없을 때: :Class(code) 고유 제약 인덱스에서 출발해 INSTANCE_OF를 거꾸로 따라간다(:Part 레이블 스캔을 막는다)
+SEARCH_CANDIDATES_SCOPE = """
+MATCH (pc:Class)
+USING INDEX pc:Class(code)
+WHERE pc.code IN $class_codes
+MATCH (pc)<-[:INSTANCE_OF]-(p:Part)
+RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values,
+       toString(p.created_at) AS created_at, p.created_at.epochMillis AS created_ms
+LIMIT $limit
+"""

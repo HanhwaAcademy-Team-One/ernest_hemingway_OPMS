@@ -23,6 +23,8 @@ const NAV: NavItem[] = [
   { to: '/review', icon: 'assignment_late', label: '검토 대기', badge: 'review' }
 ];
 const PRODUCTS_NAV: NavItem = { to: '/products', icon: 'inventory_2', label: '제품 (확장)', meta: 'BETA' };
+// 기준 정보(파이프라인 단계가 아닌 전역 모듈) 구역. 읽기 전용이라 배지가 없다(CR-007 V16)
+const ONTOLOGY_NAV: NavItem[] = [{ to: '/ontology/versions', icon: 'history', label: '스키마 버전', meta: 'READ' }];
 const BADGE: Record<BadgeKey, { text: (n: number) => string; cls: string; dot: string }> = {
   processing: { text: (n) => `처리중 ${n}`, cls: 'bg-status-proc-soft text-status-proc', dot: 'bg-status-proc' },
   review: { text: (n) => `대기 ${n}`, cls: 'bg-status-review-soft text-status-review', dot: 'bg-status-review' }
@@ -115,7 +117,7 @@ export default function Layout() {
   const totalParts = classes.reduce((s, c) => s + c.part_count, 0);
   // 부품 화면의 필터 막대와 같은 빠른 목록(CF5). 나머지 분류는 '모든 분류…'로 부품 화면의 트리 패널을 연다
   const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...topClasses(classes, QUICK_CLASS_COUNT).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
-  const pageLabel = onParts ? '등록 부품 목록' : nav.find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
+  const pageLabel = onParts ? '등록 부품 목록' : [...nav, ...ONTOLOGY_NAV].find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
 
   const onPartsTrigger = () => {
     if (!mobile && collapsed) {
@@ -213,6 +215,21 @@ export default function Layout() {
                   )}
                 </div>
               </div>
+            </nav>
+            <div className="sb-label px-space-sm py-space-xs mt-space-md font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider truncate">온톨로지</div>
+            <nav aria-label="온톨로지" className="flex flex-col gap-space-xs mt-space-xs">
+              {ONTOLOGY_NAV.map((n) => (
+                <NavLink key={n.to} to={n.to} title={n.label} aria-label={n.label}
+                  className={({ isActive }) => `${ITEM} ${isActive ? ACTIVE : INACTIVE}`}>
+                  {({ isActive }) => (<>
+                  <div className="flex items-center gap-space-sm min-w-0">
+                    <Icon name={n.icon} />
+                    <span className="sb-label font-body-md text-body-md truncate">{n.label}</span>
+                  </div>
+                  <span className={`sb-label font-label-sm text-label-sm shrink-0 ${isActive ? 'text-on-primary-container/70' : 'text-outline'}`}>{n.meta}</span>
+                  </>)}
+                </NavLink>
+              ))}
             </nav>
           </div>
         </div>

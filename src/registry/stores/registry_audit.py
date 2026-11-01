@@ -133,31 +133,36 @@ class Neo4jRegistryAudit:
 
 
 class InMemoryRegistryAudit:
-    """InMemoryProductRepo(단위 테스트·gold·데모 백엔드)의 예약과 품목 출처를 같은 의미로 읽는다."""
+    """InMemoryProductRepo(단위 테스트·gold·데모 백엔드)의 예약과 품목 출처를 같은 의미로 읽는다.
+    저장소의 dict를 직접 훑지 않고 reservations_snapshot()(잠금 안에서 뜬 사본)을 읽는다(CR-008 U1b: 다른 스레드의 예약과 겹쳐도
+    'dictionary changed size during iteration'이 나지 않는다)."""
 
     def __init__(self, repo: InMemoryProductRepo) -> None:
         self.repo = repo
 
     def review_reservations(self) -> list[ReservationRow]:
+        snap = self.repo.reservations_snapshot()
         rows = [ReservationRow(review_id=review_id, part_no=r.part_no, status=r.status, created_at=r.created_at,
                                void_reason=r.void_reason)
-                for review_id, history in self.repo.reservations.items() for r in history
+                for review_id, history in snap.reservations.items() for r in history
                 if r.origin == ORIGIN_REVIEW]
         return sorted(rows, key=lambda r: (r.review_id, r.part_no))
 
     def parts_without_used_reservation(self) -> list[str]:
-        used = {r.part_no for rs in self.repo.reservations.values() for r in rs if r.status == "used"}
-        used |= {p for p, r in self.repo.seed_reservations.items() if r.status == "used"}
-        return sorted(p for p in self.repo.parts if p not in used)
+        snap = self.repo.reservations_snapshot()
+        used = {r.part_no for rs in snap.reservations.values() for r in rs if r.status == "used"}
+        used |= {p for p, r in snap.seed_reservations.items() if r.status == "used"}
+        return sorted(p for p in snap.parts if p not in used)
 
     def part_provenance(self) -> list[PartProvenanceRow]:
         """검토 건 예약(reservations)과 시드 예약(seed_reservations, review_id 없음)을 함께 읽는다(D15)."""
+        snap = self.repo.reservations_snapshot()
         used: dict[str, tuple[str, str | None]] = {}  # part_no -> (origin, review_id)
-        for review_id, history in self.repo.reservations.items():
+        for review_id, history in snap.reservations.items():
             used.update({r.part_no: (r.origin, review_id) for r in history if r.status == "used"})
-        used.update({p: (r.origin, None) for p, r in self.repo.seed_reservations.items() if r.status == "used"})
+        used.update({p: (r.origin, None) for p, r in snap.seed_reservations.items() if r.status == "used"})
         rows = []
-        for part_no, part in sorted(self.repo.parts.items()):
+        for part_no, part in sorted(snap.parts.items()):
             origin, review_id = used.get(part_no, (None, None))
             rows.append(provenance_row(part_no, part.record_origin, part.created_by_review, part_no in used,
                                        origin, review_id))

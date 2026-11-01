@@ -20,9 +20,10 @@ from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT, Settings, load_settings
-from registry.context import RegistryContext, close_context
+from registry.context import RegistryContext, close_context, memory_ontology_versions
 from registry.graph import build_graph
 from registry.llm.client import LLM, CallBudget
+from registry.ontology.compare import OntologyVersionDeps
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.sources.local import LocalSourceStore
@@ -91,7 +92,8 @@ class ApiFactory:
 
     def __call__(self, llm: LLM | None = None, *, products: ProductRepo | None = None, max_queue: int = 20,
                  on_stage: Callable[[str, str], None] | None = None,
-                 node_overrides: dict[str, Any] | None = None) -> Api:
+                 node_overrides: dict[str, Any] | None = None,
+                 ontology_versions: OntologyVersionDeps | None = None) -> Api:
         conf = settings()
         ctx = RegistryContext(
             settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload),
@@ -106,7 +108,9 @@ class ApiFactory:
         proposals = proposal_deps(ctx.ops)  # 제안을 쓰는 테스트는 생성 함수를 바꿔 끼운다(test_api.with_proposals)
         runner = Runner(ctx, lambda: nullcontext(graph), max_queue=max_queue, sync=True, on_stage=on_stage,
                         proposals=proposals)
-        svc = ApiServices(ctx=ctx, runner=runner, settings=conf, proposals=proposals,
+        # 온톨로지 버전 열람은 기본으로 ONTOLOGY 한 버전(데모와 같은 조립). 여러 버전은 test_api_ontology가 넣는다
+        versions = ontology_versions or memory_ontology_versions(conf, ONTOLOGY.compiled)
+        svc = ApiServices(ctx=ctx, runner=runner, settings=conf, proposals=proposals, ontology_versions=versions,
                           download_gate=ConcurrencyGate(conf.api.max_concurrent_downloads))
         return Api(client=TestClient(create_app(svc)), services=svc)
 

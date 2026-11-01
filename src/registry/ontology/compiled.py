@@ -242,6 +242,11 @@ class CompiledOntology(_Frozen):
         return sorted({c for child, x in self.concepts.items() if x.broader == code and child not in path
                        for c in self._selectable_under(child, path)})
 
+    def selectable_under(self, code: str) -> list[str]:
+        """그 개념(자신 포함) 아래의 선택 가능한 개념 코드(코드순). 없는 코드면 빈 목록.
+        검색 칸 선택지의 펼침(expands_to)과 코드로 준 검색 조건의 펼침이 같은 함수를 쓴다(CR-005 PS18·PS24)."""
+        return sorted(self._selectable_under(code)) if code in self.concepts else []
+
     def resolve_term(self, prop_key: str, text: str) -> dict[str, Any]:
         """{code, candidates, ambiguous}. 선택 가능한 개념 하나면 그 코드, 선택 불가 개념이거나 둘 이상이면 모호, 없으면 None."""
         unresolved: dict[str, Any] = {"code": None, "candidates": [], "ambiguous": False}

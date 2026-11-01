@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from registry.stores.memory_product_repo import InMemoryProductRepo, _Reservation
-from registry.stores.product_repo import RESERVE_SCAN_WINDOW, ReservationWindowFull
+from registry.stores.memory_product_repo import InMemoryProductRepo, _Reservation, epoch_millis
+from registry.stores.product_repo import RESERVE_SCAN_WINDOW, CandidateScope, ReservationWindowFull
 from registry.stores.seed import SeedError, plan_seed
 from tests.conftest import part_no_format
 from tests.ontology_util import BASE, edit_yaml
@@ -153,3 +153,53 @@ def test_reserve_skips_numbers_taken_by_parts(repo: InMemoryProductRepo) -> None
     taken = repo.fmt.format(FIRST_NEW)
     repo.master.parts[taken] = dataclasses.replace(repo.master.parts["P-00000000001"], part_no=taken)
     assert repo.reserve_part_no("01REVIEW") == repo.fmt.format(FIRST_NEW + 1)
+
+
+# ---------------------------------------------------------------- 검색 후보(CR-005 PS10)
+
+BOLT_FAMILY = ("Bolt", "HexBolt", "HexFlangeBolt")
+
+
+def part_nos(rows: list[dict[str, object]]) -> list[str]:
+    return sorted(str(r["part_no"]) for r in rows)
+
+
+def test_search_candidates_is_class_and_key_intersection(repo: InMemoryProductRepo) -> None:
+    assert part_nos(repo.search_candidates([CandidateScope(("HexBolt",), ("Bolt|threadSize=M8",))], 10)) == [
+        "P-00000000001"]
+    assert part_nos(repo.search_candidates([CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8", "Bolt|threadSize=M10"))],
+                                           10)) == ["P-00000000001", "P-00000000002", "P-00000000003"]
+    assert repo.search_candidates([CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=m8",))], 10) == []
+    assert repo.search_candidates([CandidateScope(("Nut",), None)], 10) == []
+
+
+def test_search_candidates_unions_scopes_without_duplicates(repo: InMemoryProductRepo) -> None:
+    scopes = [CandidateScope(("HexBolt",), None), CandidateScope(BOLT_FAMILY, None),
+              CandidateScope(("HexFlangeBolt",), ("Bolt|threadSize=M8",))]
+    rows = repo.search_candidates(scopes, 10)
+    assert part_nos(rows) == ["P-00000000001", "P-00000000002", "P-00000000003"] and len(rows) == 3
+
+
+def test_search_candidates_stops_at_limit(repo: InMemoryProductRepo) -> None:
+    assert len(repo.search_candidates([CandidateScope(BOLT_FAMILY, None)], 2)) == 2
+    assert len(repo.search_candidates([CandidateScope(("HexBolt",), None), CandidateScope(("HexFlangeBolt",), None)],
+                                      3)) == 3
+
+
+def test_search_candidates_rows_drop_meta_fields_and_carry_times(repo: InMemoryProductRepo) -> None:
+    repo.master.parts["P-00000000001"].created_at = "2026-10-01T09:00:00.1239+00:00"
+    [row] = repo.search_candidates([CandidateScope(("HexBolt",), ("Bolt|threadSize=M8",))], 10)
+    assert set(row) == {"part_no", "class_code", "values", "created_at", "created_ms"}
+    assert row["values"] == repo.get_part("P-00000000001")["values"]  # type: ignore[index]
+    assert not set(row["values"]) & {"created_at", "blocking_key", "part_no"}
+    assert row["created_at"] == "2026-10-01T09:00:00.1239+00:00"
+    assert row["created_ms"] == epoch_millis("2026-10-01T09:00:00.123+00:00")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("1970-01-01T00:00:01Z", 1000), ("1970-01-01T00:00:00.0019+00:00", 1),  # 밀리초 아래는 버린다(Neo4j epochMillis)
+    ("1970-01-01T09:00:00+09:00", 0), ("1970-01-01T00:00:02", 2000),  # 시간대가 없으면 UTC
+    ("2026-10-01T09:00:00.5Z", 1790845200500), ("", None), (None, None), ("어제", None),
+])
+def test_epoch_millis(text: str | None, expected: int | None) -> None:
+    assert epoch_millis(text) == expected

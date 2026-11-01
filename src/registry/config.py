@@ -17,6 +17,7 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from registry.contracts import SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
 from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
@@ -131,10 +132,14 @@ class BodyLimitSettings(_Section):
     routes: tuple[BodyLimitRoute, ...]
 
 
+MAX_RUNNER_WORKERS = 4  # 스키마 검증 경계(CR-008 P2). 운영 값은 settings.yaml api.runner_workers
+
+
 class ApiSettings(_Section):
     max_queue: int
     max_concurrent_downloads: int = Field(gt=0, strict=True)  # CR-006. 원본 내려받기·원문 보기 동시 수
     body_limit: BodyLimitSettings  # CR-006. 요청 본문 크기 상한(api/body_limit.py)
+    runner_workers: int = Field(ge=1, le=MAX_RUNNER_WORKERS, strict=True)  # 실행기 작업 스레드 수(CR-008)
 
 
 class PartNoSettings(_Section):
@@ -197,6 +202,31 @@ class OntologyVersionsSettings(_Section):
         return self
 
 
+class PartSearchSettings(_Section):
+    """부품 속성 검색(CR-005 4.4절). 처음 정한 값이고 운영하며 조정한다. 계약 경계(contracts.SEARCH_SCHEMA_*)를 넘지 않는다."""
+
+    max_criteria: int = Field(ge=1, le=SEARCH_SCHEMA_MAX_CRITERIA, strict=True)  # 조건 수 상한
+    page_size: int = Field(ge=1, strict=True)  # size를 생략했을 때
+    max_page_size: int = Field(ge=1, le=SEARCH_SCHEMA_MAX_PAGE_SIZE, strict=True)  # 쪽 크기 상한
+    max_scan: int = Field(ge=1, strict=True)  # 한 검색이 읽는 후보 품목 상한(넘으면 SEARCH_TOO_BROAD)
+    max_blocking_keys: int = Field(ge=0, strict=True)  # 계열 하나에서 만드는 블로킹 키 수 상한. 0이면 항상 범위 전체
+    similar_min_score: float = Field(gt=0, le=1)  # similar에서 남기는 최소 점수
+    non_key_weight: float = Field(gt=0)  # 핵심 속성이 아닌 조건의 가중치
+    round_digits: int = Field(ge=0, strict=True)  # 점수 반올림 자리
+
+    @model_validator(mode="after")
+    def _page_range(self) -> PartSearchSettings:
+        if self.page_size > self.max_page_size:
+            raise ValueError("part_search.page_size가 max_page_size보다 크다")
+        return self
+
+
+class ReviewQueueSettings(_Section):
+    """검토 대기 목록(CR-004 D9). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    recheck_part_nos_max: int = Field(gt=0, strict=True)  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -219,6 +249,8 @@ class Settings(_Section):
     reconcile: ReconcileSettings
     ontology_proposal: OntologyProposalSettings
     ontology_versions: OntologyVersionsSettings
+    part_search: PartSearchSettings
+    review_queue: ReviewQueueSettings
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
@@ -240,6 +272,14 @@ class Settings(_Section):
         """원본 보관 위치. 절대 경로면 그대로, 상대 경로면 PROJECT_ROOT 기준(resolve하지 않는다)."""
         path = Path(self.SOURCE_STORE_DIR)
         return path if path.is_absolute() else PROJECT_ROOT / path
+
+    @model_validator(mode="after")
+    def _search_text_bound(self) -> Settings:
+        """CR-005 PS22: 검색 값의 길이 상한(normalize.max_value_length)은 요청 스키마 경계 안이어야 뜻이 있다."""
+        if self.normalize.max_value_length > SEARCH_SCHEMA_MAX_TEXT:
+            raise ValueError(f"normalize.max_value_length({self.normalize.max_value_length})가 "
+                             f"검색 요청 스키마 경계 {SEARCH_SCHEMA_MAX_TEXT}를 넘는다")
+        return self
 
     def neo4j_conn(self, target: Neo4jTarget = "main") -> Neo4jConn:
         """접속 정보. 운영 연결이 평가 URI를 가리키면(.env.studio) 평가 DB의 비밀번호를 쓴다."""

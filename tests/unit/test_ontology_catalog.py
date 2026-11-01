@@ -369,12 +369,14 @@ def test_catalog_modules_do_not_write(module: str) -> None:
 _PATH = TypeAdapter(Annotated[str, Field(pattern=VERSION_PATH_PATTERN)])  # FastAPI Path(pattern=…)와 같은 검사기
 
 
-@pytest.mark.parametrize("version", ["0.0.0", "0.3.0", "0.10.0", "999999999.0.1", "1.999999999.999999999"])
+# 앞자리 0은 받는다(원본 SEMVER spec.py와 같은 꼴, CR-007 U2 결정). 부분 10자리 이상은 받지 않는다(int64 경계)
+@pytest.mark.parametrize("version", ["0.0.0", "0.3.0", "0.10.0", "999999999.0.1", "1.999999999.999999999",
+                                     "01.2.3", "1.02.3", "000000000.0.0"])
 def test_path_pattern_accepts(version: str) -> None:
     assert _PATH.validate_python(version) == version
 
 
-@pytest.mark.parametrize("version", ["１.2.3", "1234567890.0.0", "01.2.3", "1.02.3", "1.2.3.4", "1..3", "1.2.", "",
+@pytest.mark.parametrize("version", ["１.2.3", "1.２.3", "1234567890.0.0", "1.0000000000.0", "1.2.3.4", "1..3", "1.2.", "",
                                      "1.2", "a.b.c", "1.2.3\n", " 1.2.3", "-1.2.3"])
 def test_path_pattern_rejects(version: str) -> None:
     with pytest.raises(ValidationError):

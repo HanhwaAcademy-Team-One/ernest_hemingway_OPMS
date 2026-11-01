@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from registry import cli
 from registry.config import PROJECT_ROOT, Settings
-from registry.context import Backend, RegistryContext
+from registry.context import Backend, RegistryContext, memory_ontology_versions
 from registry.contract_examples import spec06_low_confidence
 from registry.ontology import loader
 from registry.ontology.compile import compile_source
@@ -211,7 +211,7 @@ def sync_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: Settings
     def backend(_settings: Settings) -> Backend:
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(None),  # type: ignore[arg-type]
                        open_graph=lambda: nullcontext(None), close=lambda: None,  # type: ignore[arg-type, return-value]
-                       proposals=proposal_deps(ops))
+                       proposals=proposal_deps(ops), ontology_versions=memory_ontology_versions(settings, synced_v4))
 
     def mark(store: Any, current: CompiledOntology) -> synced.SyncedReport:
         calls.marked.append(current.version)

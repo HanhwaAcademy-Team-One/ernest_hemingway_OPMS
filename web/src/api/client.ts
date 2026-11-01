@@ -11,7 +11,11 @@ import type {
   DraftEditsIn,
   DraftView,
   ErrorBody,
+  OntologyDiffView,
   OntologyProposalView,
+  OntologySchemaView,
+  OntologyVersionPage,
+  OntologyVersionView,
   PartExport,
   PartPage,
   PartView,
@@ -128,6 +132,19 @@ export const getReviewHistory = (reviewId: string) => request<ReviewHistoryView>
 // A-21 검토 대기 목록. 필터·탭·개수·쪽 나눔은 서버가 한다. class는 예약어라 키 이름을 문자열로 둔다
 export const listReviewQueue = (params: Partial<ReviewQueueQuery> = {}) =>
   request<ReviewQueuePage>('GET', `/review-queue${qs(params as Record<string, string | number | undefined>)}`);
+
+// CR-007 온톨로지 스키마 버전 열람(읽기 전용). 503 ONTOLOGY_BUSY도 ApiError로 받아 서버 문장을 보인다(자동 재시도 없음)
+// A-29 버전 목록(메타데이터만, semver 내림차순)
+export const listOntologyVersions = (params: { page?: number; size?: number } = {}) =>
+  request<OntologyVersionPage>('GET', `/ontology/versions${qs(params)}`);
+// A-30 버전 하나의 요약과 연결 제안
+export const getOntologyVersion = (version: string) => request<OntologyVersionView>('GET', `/ontology/versions/${seg(version)}`);
+// A-31 버전 하나의 스키마 전체
+export const getOntologySchema = (version: string) =>
+  request<OntologySchemaView>('GET', `/ontology/versions/${seg(version)}/schema`);
+// A-32 두 버전 비교(base → target)
+export const diffOntologyVersions = (base: string, target: string) =>
+  request<OntologyDiffView>('GET', `/ontology/versions/${seg(base)}/diff/${seg(target)}`);
 
 /** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다.
  *  서버 정의(records.IN_FLIGHT_STATUSES)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의 값임은

@@ -7,7 +7,7 @@ import pytest
 from dotenv import dotenv_values
 from pydantic import ValidationError
 
-from registry.config import PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
+from registry.config import MAX_RUNNER_WORKERS, PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
 from registry.normalizing import MAX_DECIMAL_PLACES
 from tests.conftest import TEST_ENV
 
@@ -304,6 +304,74 @@ def test_ontology_versions_section_is_immutable(settings: Settings) -> None:
         settings.ontology_versions.max_diff_changes = 5  # type: ignore[misc]
 
 
+# ---- part_search 절(CR-005 4.4절, PS22)
+
+SEARCH_SECTION = {  # 설계서 4.4절의 처음 값
+    "max_criteria": 12, "page_size": 20, "max_page_size": 100, "max_scan": 5000, "max_blocking_keys": 50,
+    "similar_min_score": 0.5, "non_key_weight": 0.5, "round_digits": 4,
+}
+
+
+def _with_search(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 part_search 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^part_search:.*?(?=^\S|\Z)", lambda _: section, text, flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 part_search 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def _search_yaml(**changes: object) -> str:
+    values = {**SEARCH_SECTION, **changes}
+    return "part_search:\n" + "".join(f"  {k}: {v}\n" for k, v in values.items())
+
+
+def test_part_search_section_has_design_values(settings: Settings) -> None:
+    assert settings.part_search.model_dump() == SEARCH_SECTION
+
+
+def test_valid_part_search_section_is_accepted(tmp_path: Path) -> None:
+    path = _with_search(tmp_path, _search_yaml(max_criteria=64, page_size=1000, max_page_size=1000, max_blocking_keys=0,
+                                               similar_min_score=1, round_digits=0))
+    loaded = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).part_search
+    assert (loaded.max_criteria, loaded.max_page_size, loaded.max_blocking_keys) == (64, 1000, 0)
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("page_size", 101),  # max_page_size보다 크다
+    ("max_page_size", 1001),  # 계약 경계 SEARCH_SCHEMA_MAX_PAGE_SIZE 초과
+    ("max_criteria", 65),  # 계약 경계 SEARCH_SCHEMA_MAX_CRITERIA 초과
+    ("max_criteria", 0), ("page_size", 0), ("max_scan", 0), ("max_blocking_keys", -1), ("round_digits", -1),
+    ("similar_min_score", 0), ("similar_min_score", 1.5), ("non_key_weight", 0), ("max_scan", '"5000"'),
+])
+def test_bad_part_search_value_is_rejected(tmp_path: Path, key: str, value: object) -> None:
+    path = _with_search(tmp_path, _search_yaml(**{key: value}))
+    with pytest.raises(ValidationError, match=key):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [_search_yaml(max_scan_rows=1), "part_search:\n  max_criteria: 12\n", ""])
+def test_part_search_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_search(tmp_path, section)
+    with pytest.raises(ValidationError, match="part_search"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize(("length", "ok"), [(64, True), (256, True), (257, False)])
+def test_max_value_length_must_fit_search_schema_bound(tmp_path: Path, length: int, ok: bool) -> None:
+    """PS22: normalize.max_value_length ≤ contracts.SEARCH_SCHEMA_MAX_TEXT(요청 스키마 경계)."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count("max_value_length: 64") == 1
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.replace("max_value_length: 64", f"max_value_length: {length}"), encoding="utf-8")
+    if ok:
+        assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).normalize.max_value_length == length
+    else:
+        with pytest.raises(ValidationError, match="max_value_length"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
     empty = tmp_path / "settings.yaml"
     empty.write_text("", encoding="utf-8")
@@ -393,3 +461,36 @@ def test_source_store_dir_relative_and_absolute() -> None:
     absolute = Path(PROJECT_ROOT.anchor) / "registry" / "sources"  # Windows면 'D:\registry\sources' 같은 드라이브 문자 경로
     s = load_settings(environ={**TEST_ENV, "SOURCE_STORE_DIR": str(absolute)}, dotenv_path=None)
     assert s.source_store_dir() == absolute
+@pytest.mark.parametrize("value", ["0", "5", '"2"'])
+def test_runner_workers_out_of_range_or_string_is_rejected(tmp_path: Path, value: str) -> None:
+    """api.runner_workers는 1~4 정수(CR-008 P2, 스키마 경계 MAX_RUNNER_WORKERS). 문자열은 받지 않는다(strict)."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count("runner_workers: 1\n") == 1
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(text.replace("runner_workers: 1\n", f"runner_workers: {value}\n"), encoding="utf-8")
+    with pytest.raises(ValidationError, match="runner_workers"):
+        load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
+
+
+@pytest.mark.parametrize("value", [1, 2, 3, MAX_RUNNER_WORKERS])
+def test_runner_workers_in_range_is_accepted(tmp_path: Path, value: int) -> None:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    good = tmp_path / "settings.yaml"
+    good.write_text(text.replace("runner_workers: 1\n", f"runner_workers: {value}\n"), encoding="utf-8")
+    assert load_settings(environ=TEST_ENV, settings_path=good, dotenv_path=None).api.runner_workers == value
+
+
+def test_default_runner_workers_is_one(settings: Settings) -> None:
+    """U2는 1(이전과 같다). 2로 올리는 것은 CR-008 U5의 load 확인 뒤다(P23)."""
+    assert settings.api.runner_workers == 1 and MAX_RUNNER_WORKERS == 4
+
+
+def test_review_queue_section(settings: Settings, tmp_path: Path) -> None:
+    """CR-004 D9: '재확인 필요'에 보일 새 품번 수. 0 이하·모르는 키는 거부한다."""
+    assert settings.review_queue.recheck_part_nos_max == 5
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    for bad in ("recheck_part_nos_max: 0", "recheck_part_nos_max: 5\n  extra: 1"):
+        path = tmp_path / "settings.yaml"
+        path.write_text(text.replace("recheck_part_nos_max: 5", bad, 1), encoding="utf-8")
+        with pytest.raises(ValidationError, match="review_queue"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
