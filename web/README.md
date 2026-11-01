@@ -34,7 +34,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 | `/upload` | S-01 업로드(md·txt·xlsx, 5MB, 파일마다 협력사·협력사 품번) | A-01, A-02, A-14 |
 | `/documents` | S-02 처리 현황(8단계, 상태 7개, 실패 다시 처리) | A-11, A-02 |
 | `/review`, `/review/:reviewId` | S-03 검토 대기·검토(저장 → 서버에 반영 → 승인, 연결 / 신규 / 반려, 클래스 지정) | A-04~A-07, A-12, A-13, A-15, A-16 |
-| `/parts`, `/parts/:partNo` | S-04 부품 목록·상세(클래스 트리 필터, 협력사 품번, 연결 문서, 표준 JSON) | A-08~A-10, A-15 |
+| `/parts`, `/parts/:partNo` | S-04 부품 목록·상세(분류 빠른 버튼·트리 패널 필터, 속성으로 찾기(CR-005), 협력사 품번, 연결 문서, 표준 JSON) | A-08~A-10, A-15, A-22·A-23 |
 | `/ontology/versions`, `/ontology/versions/:version`, `/ontology/versions/:base/diff/:target` | 온톨로지 스키마 버전 목록·상세(스키마 열람)·두 버전 비교(읽기 전용, CR-007) | A-29~A-32 |
 | `/products` | 확장 기능(제품·BOM). `VITE_FEATURE_PRODUCTS=true`일 때만, 데이터는 `productMock.ts` | 확장(서버 없음) |
 

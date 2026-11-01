@@ -86,6 +86,11 @@ api:
     routes:
       - {method: POST, path: /api/v1/documents, max_bytes: 6000000}         # A-01: upload.max_bytes + 폼·multipart 여유 1MB
       - {method: POST, path: /api/v1/upload-batches, max_bytes: 52000000}   # A-26: max(압축, 해제 합) + 여유 2MB
+      # A-22(CR-005) 검색 JSON. 계약 스키마 경계(contracts.SEARCH_SCHEMA_*)에서 정한다. 문자 하나를 JSON 유니코드 이스케이프
+      # 6바이트로 센다(UTF-8은 최대 4바이트라 기본 다국어 평면 문자는 어느 쪽으로 보내도 들어간다):
+      # 조건 64 × (문자열 3개 × 256자 × 6 + 키·구두점 64) + class_code·mode·page·size 2048 = 301,056 → 384KiB(공백 여유 약 30%).
+      # 이를 넘는 본문은 의미 단계 상한(part_search.max_criteria, normalize.max_value_length)에서도 422라 정상 검색을 막지 않는다
+      - {method: POST, path: /api/v1/parts/search, max_bytes: 393216}
   # 실행기 작업 스레드 수(CR-008). 같은 검토 건의 작업은 동시에 돌지 않는다. 1이면 차례대로(이전과 같다).
   # 2 이상은 운영 DB가 SQLite 파일이거나 SQLite가 아닐 때만 된다(메모리 DB면 시작 거부). 범위 1~4.
   # U2는 1로 넣고, U5의 load 확인(uv run pytest -q -m load tests/load)이 통과하면 2로 올린다(CR-008 P23)
