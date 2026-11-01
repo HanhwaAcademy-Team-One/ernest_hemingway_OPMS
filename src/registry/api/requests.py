@@ -25,7 +25,7 @@ from registry.ids import new_ulid
 from registry.lifecycle import RECHECK, resume_actions_for
 from registry.nodes.review import action_id as make_action_id
 from registry.proposals import followup
-from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord
+from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord, TaskStatus
 from registry.uploads import policy
 
 log = logging.getLogger(__name__)
@@ -100,13 +100,23 @@ def task_of_doc(svc: ApiServices, doc_id: str) -> ReviewTaskRecord:
     return task
 
 
+def _not_processable(status: str | None) -> ApiException:
+    return ApiException(409, "INVALID_STATE", "지금 상태에서는 처리할 수 없습니다", {"status": status})
+
+
 def process(svc: ApiServices, doc_id: str) -> DocumentView:
+    """A-02. 대기열 자리를 먼저 잡고(가득 차면 429, 상태 그대로) 그 안에서 읽은 상태 → processing 조건부 전이(CR-008 P10).
+    동시에 온 요청 중 진 쪽은 409 INVALID_STATE(details.status는 다시 읽은 값)이고 자리를 돌려준다."""
     task = task_of_doc(svc, doc_id)
     kind = PROCESSABLE.get(task["status"])
     if kind is None:
-        raise ApiException(409, "INVALID_STATE", "지금 상태에서는 처리할 수 없습니다", {"status": task["status"]})
+        raise _not_processable(task["status"])
     try:
         with svc.runner.slot() as submit:
+            try:
+                service.claim_review(svc.ctx, task["review_id"], from_={task["status"]})
+            except service.ReviewBusy as exc:
+                raise _not_processable(exc.status) from exc
             submit(Job(task["review_id"], kind))  # type: ignore[arg-type]
     except QueueFull as exc:
         raise queue_full(exc) from exc
@@ -202,20 +212,36 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
                 submit(Job(review_id, kind, action_id, record["request"]))
     except QueueFull as exc:
         raise queue_full(exc) from exc
+    if not created and record["kind"] != kind:  # 검사 뒤에 다른 요청이 같은 라운드의 다른 종류를 먼저 만들었다
+        raise ApiException(409, "ACTION_EXISTS", f"이 라운드({round_seen})에는 이미 {record['kind']} 요청이 있습니다",
+                           {"action_id": action_id, "kind": record["kind"]})
     return action_view(record), 202 if created else 200
+
+
+# 웹 재개의 '처리 중' 진입(CR-008 P18): 검토 대기에서만
+RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
 
 
 def _create(svc: ApiServices, review_id: str, kind: JobKind, action_id: str, round_seen: int,
             decision: dict[str, Any]) -> tuple[Any, bool]:
+    """작업 행을 만든다. 같은 운영 DB 트랜잭션에서 in_review → processing 조건부 전이를 한다(CR-008 P18). 그래서 작업 없는
+    processing이 생기지 않고, 반영할 저장분이 없으면(A-12) 전이도 롤백돼 되돌릴 일이 없다. 전이에 지면(다른 요청·CLI가 먼저
+    진입) 같은 action_id·같은 종류의 작업이 있으면 그것을, 없으면 409 INVALID_STATE(details.status는 다시 읽은 값)."""
     ops = require(svc.ctx.ops, "ops")
-    if kind != "apply":
-        return ops.create_action(action_id=action_id, review_id=review_id, review_round=round_seen, kind=kind,
-                                 request=decision)
-    try:  # 한 운영 DB 트랜잭션에서 저장분을 edit 작업에 담고 지운다
+    try:
+        if kind != "apply":
+            return ops.create_action(action_id=action_id, review_id=review_id, review_round=round_seen, kind=kind,
+                                     request=decision, claim=RESUME_FROM)
+        # 한 운영 DB 트랜잭션에서 저장분을 edit 작업에 담고 지운다
         return ops.take_draft_edits_into_action(review_id, action_id=action_id, review_round=round_seen,
-                                                request=decision)
+                                                request=decision, claim=RESUME_FROM)
     except NoDraftEdits as exc:
         raise ApiException(409, "NO_PENDING_EDITS", "반영할 저장분이 없습니다") from exc
+    except service.ReviewBusy as exc:
+        existing = ops.get_action(action_id)
+        if existing is not None and existing["kind"] == kind:
+            return existing, False
+        raise ApiException(409, "INVALID_STATE", "검토 대기 상태가 아닙니다", {"status": exc.status}) from exc
 
 
 def action_of(svc: ApiServices, action_id: str) -> ActionView:

@@ -749,7 +749,7 @@ CR-008 U1이 머지된 뒤 2차 묶음의 모든 CR(과 이후 변경)이 따른
 | R1 | 작업 스레드 2 이상에서 LLM 공급자 rate limit(429). 노드 재시도는 1초·2초로 3회라 몰리면 다 쓰고 실패할 수 있다 | 실패는 failed → A-02로 다시 처리. 실제 모델 측정은 이번에 하지 않으므로(S2) 기본값은 2에서 멈춘다(P23). 4는 실제 측정 뒤에. `Retry-After`를 따르는 재시도는 후속(F3) |
 | R2 | 연결 풀(15)과 API 스레드 풀(40). 몰리면 풀에서 최대 30초 기다린다(지금도 같다) | 작업 스레드 상한 4. 풀 크기 설정은 PostgreSQL 단계(M1)에서 |
 | R3 | WAL은 네트워크 공유 폴더에서 안전하지 않다 | PRD #ops-db에 '로컬 디스크' 전제. 운영 배포는 PostgreSQL(M1) |
-| R4 | CLI와 서버가 같은 검토 건을 동시에 돌리는 경합(D10) | P18로 막는다(운영 DB 조건부 전이). 남는 틈: `--from-processing`은 사람이 '서버가 이 건을 돌리지 않음'을 확인해야 한다(경고 문장). 구조적 해결은 M3 임대 |
+| R4 | CLI와 서버가 같은 검토 건을 동시에 돌리는 경합(D10) | P18로 막는다(운영 DB 조건부 전이). 남는 틈: `--from-processing`은 사람이 '서버가 이 건을 돌리지 않음'을 확인해야 한다(경고 문장). 구조적 해결은 M3 임대. U2 머지 시점(`claim_review` 전)에는 CLI 재개와 웹 작업의 동시 실행이 `runner_workers`와 무관하게 남아 있었다(U2 검토 M3) → U3에서 해소(아래 '구현 중 달라진 점(U3)') |
 | R9 | 긴 쓰기 명령이 운영 DB 쓰기 잠금을 오래 쥐어 API·실행기 쓰기가 5초를 넘긴다 | P21(행마다 커밋), PRD '서버를 끄고 실행', 8.4절 규칙 7·8 |
 | R10 | `SqliteSaver` 내부 잠금 구조가 라이브러리 업그레이드로 바뀔 수 있다 | 체크포인터 잠금 회귀 테스트, DECISIONS '업그레이드 확인'(P5) |
 | R5 | 재시작 때 대기열 유실(D6) | F1 |
@@ -916,6 +916,19 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
 - `take(block=True)`는 닫힌 뒤에도 **자리만 잡은 작업**이 남아 있으면 기다린다(닫기 전에 잡은 자리의 작업이 버려지지 않게). 자리가 돌아오면 깨운다
 - `app.py`: `runner.start()`가 실패하면(그래프 열기, D8) 조립을 닫고 예외를 그대로 올린다(앱 시작 실패)
 - P12 로그의 결과: 파이프라인은 검토 건 상태(실패면 failed), 제안은 결과 상태·failed·skipped(시작하지 않음)·lost(결과를 쓰지 못함), 기록 단계 예외는 error
+
+## 구현 중 달라진 점(U3)
+
+- **U2 시점에 남았던 틈의 해소**(U2 검토 M3): `claim_review` 전에는 CLI `resume`·`retry`가 상태를 보지 않고 그래프를 돌려, 웹 작업과 같은 thread가 `runner_workers`와 무관하게 동시에 돌 수 있었다. 이제 웹(A-02·재개)과 CLI가 모두 운영 DB 조건부 전이로 들어가 한쪽만 이긴다(I6)
+- **웹 재개는 `claim_review`를 부르지 않는다**(후속 지시 'CR-008 v2 db 확인'): 전이와 작업 행(`create_action`, A-12는 `take_draft_edits_into_action`)을 **운영 DB 트랜잭션 하나**에서 한다. 그래서 작업 없는 processing이 없고 P18 ①의 '되돌리기'(`processing → in_review`) 경로가 없다(`NoDraftEdits`면 전이도 롤백). 이를 위해 두 Protocol 메서드에 키워드 인자 `claim: Collection[TaskStatus] | None = None`을 더했다(기본값이 있어 기존 호출은 그대로. 지시가 한 트랜잭션을 요구해 라우트가 세션을 열 수 없으므로 고른 가장 작은 변경. **슈퍼바이저 승인**). `claim`이 있으면 검토 건 행을 먼저 잠그고(PostgreSQL 대비) → 같은 action_id가 있으면 전이 없이 그 작업 → 전이(`_claim`) → 행. 지면 `ReviewBusy`(다시 읽은 상태)
+- `ReviewBusy`는 운영 DB 구현도 던지므로 `stores/ops_repo.py`에 두고 `service.ReviewBusy`로 다시 내보낸다. `transition_review_task`의 문장 조립은 세션 안 도우미 `_transition`으로 나눠 `_claim`과 같이 쓴다
+- 웹 재개에서 진 쪽: `action_id`를 다시 읽어 같은 종류면 200, 아니면 409 `INVALID_STATE`. 검사 뒤에 다른 요청이 같은 라운드의 **다른 종류**를 먼저 만들었으면 지금까지는 그 작업을 200으로 돌려줬는데, 차례로 보낸 경우와 같게 409 `ACTION_EXISTS`로 바꿨다
+- A-02는 설계의 '직접 전이' 대신 `service.claim_review(from_={읽은 상태})`를 부른다(같은 전이, 진 쪽 상태를 다시 읽는 코드가 하나)
+- **실행 함수의 진입(U2가 남긴 것)**: `start_document`·`retry_run`의 무조건 processing 쓰기와 `resume_run`의 전이를 `service._enter(from_)` 하나로 바꿨다(uploaded·failed·in_review/needs_review → processing 조건부, 지면 그대로 진행). claim한 쪽(웹 실행기, CLI)은 이미 processing이라 지고, 진입 없이 바로 부르는 쪽(평가·테스트)은 여기서 processing에 들어간다. 거부는 `claim_review`만 한다. 실행기 `slot()`의 processing 쓰기는 4.3절대로 남겼다(이긴 뒤 같은 값을 다시 쓴다. 대기열에 넣는 순간 processing이라는 기존 테스트 기대값)
+- CLI `resume`은 재개 값 형식 검사(`ReviewDecisionIn`)를 진입 **전**에 한다(잘못된 입력이 processing을 남기지 않게). 없는 검토 건은 traceback 대신 안내와 종료 코드 1
+- **U2 검토 반영**: R1 `_OwnStatuses`는 마지막으로 쓴 상태 하나만 기억한다(`held = {processing, last}`). 노드가 상태를 쓰는 메서드가 `update_review_task`뿐이고 노드가 `transition_review_task`·`claim_review`를 부르지 않음을 AST 정적 검사로 고정했다. 그래서 `claim_review`는 `_OwnStatuses`가 다루지 않는다. Protocol 메서드를 하나씩 옮겨 적는 명시 구현은 하지 않았다: 다른 CR이 `OpsRepo`에 메서드를 더하면 노드가 `AttributeError`로 죽기 때문이다. 대신 모든 Protocol 메서드가 안쪽 구현으로 넘어가는지 테스트한다. R2 `_drive`는 실행 준비(`get_state`·규칙 버전)부터 결과 기록까지를 `except BaseException`으로 감싸 failed를 쓰고 다시 올린다. 기록이 실패하면 로그만 남기고 원래 예외를 올린다(README·PRD #runtime에 `--from-processing` 복구 한 줄). M1 runner 머리말에 `SqliteSaver.lock` 재진입 불가·`list()` 잠금 쥔 채 yield 주의. M2 `shares_one_connection`이 URI 메모리 형식(`file::memory:`·`mode=memory`, `uri=true`)도 메모리로 본다
+- 테스트 파일: 웹 진입·CLI와의 순서는 CR-004 U2와의 병합 충돌을 줄이려고 `test_api.py`·`test_api_flow.py` 대신 새 `tests/unit/test_api_claim.py`에, 저장소·service 수준은 새 `tests/unit/test_claim_review.py`에 두었다. CLI만의 경우는 `test_cli_run.py`
+- **결과 쓰기도 조건부**(슈퍼바이저 지시로 U3에서 고침): `stage_review`가 in_review를 쓴 뒤 `_drive`가 결과를 쓰기 전 사이에 CLI resume·웹 재개가 진입을 이기면 무조건 결과 쓰기가 그 processing을 in_review로 되돌렸다. 이제 `_record_result`가 `transition_review_task(from_=own.held, to=결과 상태, 결과 값)`으로 쓰고, 지면 결과 값을 버리고 경고 로그만 남긴다(그래프 결과·payload는 그대로). 이를 위해 `held`는 '아직 상태를 쓰지 않았으면 processing, 썼으면 마지막 값 하나'로 좁혔다(상태를 쓴 뒤의 processing은 다른 쪽의 진입이다). 노드가 상태를 쓰는 메서드에 `record_registration`(registered)도 있어 `_OwnStatuses`가 함께 감싼다. 운영 DB 구현에서 `status`를 대입하는 메서드 목록을 정적 검사로 고정했다. 테스트는 Event로 review 노드 시작에서 실행 스레드를 붙잡고 `claim_review`를 이긴 뒤 놓는다
 
 ## 변경 이력
 

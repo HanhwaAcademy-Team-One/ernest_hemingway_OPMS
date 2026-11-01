@@ -51,6 +51,16 @@ class NoDraftEdits(LookupError):
     """반영(A-12)할 저장분이 없다."""
 
 
+class ReviewBusy(RuntimeError):
+    """'처리 중' 진입(CR-008 P18)에 졌다. 다른 요청·프로세스가 먼저 processing으로 바꿨거나 상태가 맞지 않는다.
+    status는 진 뒤에 다시 읽은 값(없는 검토 건이면 None). service.ReviewBusy로 다시 내보낸다."""
+
+    def __init__(self, review_id: str, status: str | None) -> None:
+        super().__init__(f"검토 건 {review_id}은(는) 지금 {status} 상태라 처리를 시작하지 않는다")
+        self.review_id = review_id
+        self.status = status
+
+
 class SourceDocRecord(TypedDict):
     doc_id: str
     doc_no: str
@@ -202,8 +212,10 @@ class OpsRepo(Protocol):
 
     # ---- Step 10: 웹 재개 요청과 저장분, 웹 조회
     def create_action(self, *, action_id: str, review_id: str, review_round: int, kind: str,
-                      request: Mapping[str, Any]) -> tuple[ActionRecord, bool]:
-        """멱등. 같은 action_id가 이미 있으면 새로 만들지 않고 (그 작업, False)를 돌려준다. 새로 만들면 (작업, True)."""
+                      request: Mapping[str, Any], claim: Collection[TaskStatus] | None = None) -> tuple[ActionRecord, bool]:
+        """멱등. 같은 action_id가 이미 있으면 새로 만들지 않고 (그 작업, False)를 돌려준다. 새로 만들면 (작업, True).
+        claim이 있으면 같은 트랜잭션에서 검토 건을 claim 중 한 상태에서 processing으로 바꾼 뒤 만든다(CR-008 P18, 웹 재개).
+        전이에 지면 ReviewBusy이고 아무것도 쓰지 않는다. 같은 action_id가 이미 있으면 전이하지 않는다."""
         ...
 
     def get_action(self, action_id: str) -> ActionRecord | None: ...
@@ -219,9 +231,10 @@ class OpsRepo(Protocol):
     def list_draft_edits(self, review_id: str) -> dict[str, DraftEditRecord]: ...
 
     def take_draft_edits_into_action(self, review_id: str, *, action_id: str, review_round: int,
-                                     request: Mapping[str, Any]) -> tuple[ActionRecord, bool]:
+                                     request: Mapping[str, Any],
+                                     claim: Collection[TaskStatus] | None = None) -> tuple[ActionRecord, bool]:
         """A-12. 한 트랜잭션에서 저장분을 읽어 edit 작업(request.edits)에 담고 지운다. 같은 action_id가 있으면 (그 작업, False).
-        저장분이 없으면 NoDraftEdits."""
+        저장분이 없으면 NoDraftEdits. claim은 create_action과 같다(전이에 지면 ReviewBusy). 저장분이 없으면 전이도 롤백된다."""
         ...
 
     def discard_draft_edits(self, review_id: str, into_action_id: str) -> dict[str, Any]:
@@ -712,6 +725,16 @@ def insert_or_ignore(s: Session, row: object) -> bool:
     return True
 
 
+def _is_memory_uri(database: str, query: Mapping[str, Any]) -> bool:
+    """pysqlite URI 형식(uri=true)의 메모리 DB: 경로가 file::memory:이거나 mode=memory(file:이름?mode=memory&uri=true)."""
+    def first(value: Any) -> str:
+        return str(value[-1] if isinstance(value, tuple) else value).lower()
+
+    if first(query.get("uri", "")) != "true":
+        return False
+    return database in ("file::memory:", ":memory:") or first(query.get("mode", "")) == "memory"
+
+
 def _enable_wal(dbapi_conn: Any) -> None:
     """연결마다 WAL을 시도한다(파일에 영구 기록, 이미 WAL이면 그대로). 전환에는 배타 잠금이 필요해 다른 연결이 쥐고 있으면
     실패한다. 그때는 경고만 남기고 이 연결을 그대로 쓴다(정확성은 BEGIN IMMEDIATE가 지킨다). 다음 새 연결이 다시 시도한다."""
@@ -753,9 +776,12 @@ class SqlOpsRepo:
 
     @property
     def shares_one_connection(self) -> bool:
-        """메모리 SQLite(StaticPool, 연결 하나를 모든 스레드가 같이 씀)면 True. 작업 스레드 2개 이상과 함께 쓰지 못한다(P9)."""
+        """메모리 SQLite(StaticPool, 연결 하나를 모든 스레드가 같이 씀)면 True. 작업 스레드 2개 이상과 함께 쓰지 못한다(P9).
+        URI 형식의 메모리 DB(uri=true와 file::memory: 또는 mode=memory)도 메모리다."""
         url = make_url(self.url)
-        return url.get_backend_name() == "sqlite" and url.database in (None, "", ":memory:")
+        if url.get_backend_name() != "sqlite":
+            return False
+        return url.database in (None, "", ":memory:") or _is_memory_uri(url.database or "", url.query)
 
     @property
     def engine(self) -> Engine:
@@ -886,17 +912,8 @@ class SqlOpsRepo:
 
     def transition_review_task(self, review_id: str, *, from_: Collection[TaskStatus], to: TaskStatus,
                                **fields: Any) -> bool:
-        unknown = set(fields) - _TRANSITION_FIELDS
-        if unknown:
-            raise KeyError(f"transition_review_task로 쓸 수 없는 컬럼: {sorted(unknown)}")
-        statuses = set(from_)
-        if not statuses or not statuses <= _TASK_STATUSES or to not in _TASK_STATUSES:
-            raise ValueError(f"알 수 없는 상태: {sorted(statuses)} → {to!r}")
-        stmt = (update(ReviewTaskRow)
-                .where(ReviewTaskRow.review_id == review_id, ReviewTaskRow.status.in_(sorted(statuses)))
-                .values(status=to, updated_at=_now(), **fields))
         with self.write_session() as s:
-            return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
+            return _transition(s, review_id, from_, to, fields)
 
     def record_payload(self, review_id: str, review_round: int, payload: Mapping[str, Any], *,
                        queue_group: str | None = None, dedupe: Mapping[str, Any] | None = None) -> None:
@@ -1055,12 +1072,16 @@ class SqlOpsRepo:
     # ---- Step 10
 
     def create_action(self, *, action_id: str, review_id: str, review_round: int, kind: str,
-                      request: Mapping[str, Any]) -> tuple[ActionRecord, bool]:
+                      request: Mapping[str, Any], claim: Collection[TaskStatus] | None = None) -> tuple[ActionRecord, bool]:
         try:
             with self.write_session() as s:
+                if claim is not None:  # PostgreSQL: 검토 건 행부터 잠가 동시 요청이 아래 작업 확인을 커밋 뒤에 보게 한다
+                    self._lock_task(s, review_id)
                 existing = s.get(ApiActionRow, action_id)
                 if existing is not None:
                     return _action(existing), False
+                if claim is not None:
+                    _claim(s, review_id, claim)
                 return self._add_action(s, action_id, review_id, review_round, kind, request), True
         except IntegrityError:  # 같은 키가 동시에 들어와 기본키가 막았다(트랜잭션은 롤백됐다)
             return self._existing_action(action_id), False
@@ -1132,14 +1153,18 @@ class SqlOpsRepo:
                              "saved_at": r.saved_at} for r in rows}
 
     def take_draft_edits_into_action(self, review_id: str, *, action_id: str, review_round: int,
-                                     request: Mapping[str, Any]) -> tuple[ActionRecord, bool]:
-        """저장분을 쓰기 잠금 안에서 읽어(D3: 그 사이에 커밋된 저장이 지워지지 않는다) 작업에 담고 지운다."""
+                                     request: Mapping[str, Any],
+                                     claim: Collection[TaskStatus] | None = None) -> tuple[ActionRecord, bool]:
+        """저장분을 쓰기 잠금 안에서 읽어(D3: 그 사이에 커밋된 저장이 지워지지 않는다) 작업에 담고 지운다.
+        claim의 전이·저장분 확인·작업 행이 한 트랜잭션이라 저장분이 없으면(NoDraftEdits) 전이도 롤백된다(CR-008 P18)."""
         try:
             with self.write_session() as s:
                 self._lock_task(s, review_id)
                 existing = s.get(ApiActionRow, action_id)
                 if existing is not None:
                     return _action(existing), False
+                if claim is not None:
+                    _claim(s, review_id, claim)
                 drafts = self._drafts(s, review_id)
                 if not drafts:
                     raise NoDraftEdits(review_id)
@@ -1380,6 +1405,28 @@ def _mark_dedupe(task: ReviewTaskRow, dedupe: Mapping[str, Any]) -> None:
         task.dedupe_watermark = int(watermark)
     elif task.dedupe_watermark is None:
         task.dedupe_watermark = 0
+
+
+def _transition(s: Session, review_id: str, from_: Collection[TaskStatus], to: TaskStatus,
+                fields: Mapping[str, Any]) -> bool:
+    """조건부 상태 전이 한 문장(UPDATE … WHERE status IN …). 이긴 쪽만 True. write_session() 안에서만 부른다."""
+    unknown = set(fields) - _TRANSITION_FIELDS
+    if unknown:
+        raise KeyError(f"transition_review_task로 쓸 수 없는 컬럼: {sorted(unknown)}")
+    statuses = set(from_)
+    if not statuses or not statuses <= _TASK_STATUSES or to not in _TASK_STATUSES:
+        raise ValueError(f"알 수 없는 상태: {sorted(statuses)} → {to!r}")
+    stmt = (update(ReviewTaskRow)
+            .where(ReviewTaskRow.review_id == review_id, ReviewTaskRow.status.in_(sorted(statuses)))
+            .values(status=to, updated_at=_now(), **fields))
+    return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
+
+
+def _claim(s: Session, review_id: str, from_: Collection[TaskStatus]) -> None:
+    """'처리 중' 진입(CR-008 P18)을 바깥 쓰기 트랜잭션 안에서 한다. 지면 다시 읽은 상태로 ReviewBusy(바깥 트랜잭션은 롤백된다)."""
+    if not _transition(s, review_id, from_, "processing", {"failed_reason": None}):
+        row = s.get(ReviewTaskRow, review_id, populate_existing=True)
+        raise ReviewBusy(review_id, row.status if row else None)
 
 
 def _duplicates(s: Session, number: InstrumentedAttribute[str], key: InstrumentedAttribute[str]) -> list[tuple[str, str]]:

@@ -13,14 +13,14 @@ from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 import typer
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tracers.langchain import wait_for_all_tracers
-from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import TypeAdapter, ValidationError
 
 from registry import service
 from registry.config import PROJECT_ROOT, Settings, get_settings
-from registry.context import CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, require
-from registry.contracts import COMMENT_MAX_LEN, REVIEWER_MAX_LEN, Comment, Reviewer
-from registry.graph import build_graph
+from registry.context import (
+    CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, open_graph_at, require,
+)
+from registry.contracts import COMMENT_MAX_LEN, REVIEWER_MAX_LEN, Comment, ReviewDecisionIn, Reviewer
 from registry.ops_commands import (
     MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
     PROPOSAL_MARK_SYNCED,
@@ -30,6 +30,7 @@ from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.proposals.records import ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.ops_repo import TaskStatus
 from registry.stores.registry_audit import ProvenanceFindings
 from registry.uploads import policy
 
@@ -72,14 +73,12 @@ def _echo(data: Any) -> None:
 
 @contextmanager
 def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
-    """SqliteSaver(data/checkpoints.sqlite)로 compile한 그래프와 context. 끝나면 trace 전송을 기다린다.
-    원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
-    settings = get_settings()
-    ctx = build_context(settings, check_sources=True)
-    CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
+    """운영 체크포인터(data/checkpoints.sqlite)로 compile한 그래프(context.open_graph_at, 체크포인터를 여는 곳 하나, CR-008 P13)와
+    context. 끝나면 trace 전송을 기다린다. 원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
+    ctx = build_context(get_settings(), check_sources=True)
+    with open_graph_at(CHECKPOINTS_PATH) as graph:
         try:
-            yield build_graph().compile(checkpointer=saver), ctx
+            yield graph, ctx
         finally:
             wait_for_all_tracers()
 
@@ -153,6 +152,31 @@ def _read_upload(path: Path, settings: Settings) -> tuple[str, bytes]:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
 
 
+# CLI의 '처리 중' 진입(CR-008 P18). 서버(웹 실행기)와 같은 운영 DB 조건부 전이라 한쪽만 이긴다
+RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
+RETRY_FROM: frozenset[TaskStatus] = frozenset({"failed"})
+RETRY_FROM_PROCESSING: frozenset[TaskStatus] = RETRY_FROM | {"processing"}
+FROM_PROCESSING_WARNING = ("경고: --from-processing은 processing으로 남은 건(서버 재시작 등)을 이어 간다. "
+                           "서버(웹 실행기)가 이 건을 돌리고 있지 않을 때만 쓴다. 돌고 있으면 같은 thread가 둘이 된다")
+
+
+def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus]) -> str:
+    """review_id|review_no → review_id. 처리 중 진입(service.claim_review)에 지면 지금 상태를 보이고 종료 코드 1.
+    진 경우 운영 DB·체크포인트는 바뀌지 않는다."""
+    try:
+        review_id = service.resolve(ctx, review)
+        service.claim_review(ctx, review_id, from_=from_)
+    except service.ReviewNotFound as exc:
+        typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
+        raise typer.Exit(1) from exc
+    except service.ReviewBusy as exc:
+        allowed = ", ".join(sorted(from_))
+        typer.echo(f"검토 건 {review}은(는) 지금 {exc.status} 상태라 시작하지 않습니다({allowed}일 때만). "
+                   "다른 요청·프로세스(서버 포함)가 처리 중이면 끝난 뒤 다시 시도하세요", err=True)
+        raise typer.Exit(1) from exc
+    return review_id
+
+
 # 웹 요청 모델과 같은 입력 상한(CR-004 D19). 그래프 계약(ReviewDecisionIn)에는 두지 않으므로 CLI 경계에서 검사한다
 _REVIEWER: TypeAdapter[str] = TypeAdapter(Reviewer)
 _COMMENT: TypeAdapter[str] = TypeAdapter(Comment)
@@ -197,15 +221,24 @@ def resume(
     decision |= {k: v for k, v in {"accept_conflicts": accept_conflicts,
                                     "confirm_doc_supplier_part_no": confirm_doc_supplier_part_no,
                                     "comment": comment}.items() if v}
+    ReviewDecisionIn.model_validate(decision)  # 상태를 바꾸기 전에 형식부터 거른다(잘못된 입력이 processing을 남기지 않게)
     with _pipeline() as (graph, ctx), _part_no_errors():
-        _report(service.resume_run(graph, ctx, review, decision))
+        review_id = _claim(ctx, review, RESUME_FROM)
+        _report(service.resume_run(graph, ctx, review_id, decision))
 
 
 @app.command()
-def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")]) -> None:
-    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다."""
+def retry(
+    review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")],
+    from_processing: Annotated[bool, typer.Option(
+        "--from-processing", help="processing으로 남은 건도 이어 간다(서버가 이 건을 돌리고 있지 않을 때만)")] = False,
+) -> None:
+    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다. failed일 때만 시작한다."""
+    if from_processing:
+        typer.echo(FROM_PROCESSING_WARNING, err=True)
     with _pipeline() as (graph, ctx), _part_no_errors():
-        _report(service.retry_run(graph, ctx, review))
+        review_id = _claim(ctx, review, RETRY_FROM_PROCESSING if from_processing else RETRY_FROM)
+        _report(service.retry_run(graph, ctx, review_id))
 
 
 @app.command()

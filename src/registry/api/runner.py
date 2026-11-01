@@ -13,6 +13,9 @@ multiple threads)'고 한다. 이것은 성능 안내이고 정확성 문제가 
 잠금으로 직렬화된다. 체크포인트 쓰기는 작아 LLM 대기(문서당 약 9초)에 비하면 직렬화 비용은 무시할 만하다. 이 판단은 라이브러리
 내부 구조에 기대므로 tests/unit/test_runner.py의 체크포인터 잠금 회귀 테스트가 langgraph-checkpoint-sqlite를 올릴 때마다
 'cursor()가 잠금 안에서 돈다'를 확인한다. 체크포인터는 API 요청 스레드가 쓰지 않는다(CLAUDE.md).
+SqliteSaver.lock은 재진입하지 않는 잠금(threading.Lock)이고 list()는 잠금을 쥔 채 결과를 하나씩 내준다(yield). 그래서
+checkpointer.list·graph.get_state_history를 끝까지 읽지 않고 멈추는 호출(첫 개만 보기 등)은 금지다. 같은 스레드의 다음 접근과
+다른 작업 스레드가 모두 그 잠금에서 멈춘다(교착).
 
 실패 기록(CR-008 P19): 작업이 예외로 끝나면 review_task를 processing일 때만 failed로 바꾼다. 다른 쪽(다른 작업·CLI)이 이미
 in_review·registered로 끝냈으면 덮지 않는다. RunAlreadyStarted(이미 시작된 thread)도 같다.
@@ -125,7 +128,8 @@ class Runner:
                 if submitted:
                     raise RuntimeError("자리 하나에 작업 하나")
                 # 파이프라인 작업을 넣는 순간 processing(9.2절 '상태'). 그래프가 interrupt에서 멈추면 service가 in_review로 되돌린다.
-                # propose는 검토 건을 '처리 중'으로 바꾸지 않는다(E21)
+                # 웹 요청(A-02·재개)은 자리 안에서 조건부 전이(service.claim_review, create_action(claim=…))를 이긴 뒤에만
+                # submit하므로 이 쓰기는 같은 값을 다시 쓰는 것이다(CR-008 P18, 4.3절). propose는 '처리 중'으로 바꾸지 않는다(E21)
                 if job.kind in PIPELINE_KINDS:
                     require(self.ctx.ops, "ops").update_review_task(job.review_id, status="processing", failed_reason=None)
                 put(job)
