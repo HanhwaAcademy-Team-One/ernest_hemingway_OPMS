@@ -21,11 +21,13 @@ from registry.context import Backend, RegistryContext
 from registry.graph import build_graph
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
-from registry.ontology.source import FileOntologySource
+from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.parsing.base import build_parsers
+from registry.proposals.records import ProposalDeps
 from registry.part_no import PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.conftest import TEST_ENV, part_no_format
 
@@ -56,8 +58,11 @@ def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         yield graph, ctx
 
     def backend(_settings: Settings) -> Backend:
+        assert isinstance(ctx.ops, SqlOpsRepo) and isinstance(ctx.ontology, FileOntologySource)
+        proposals = ProposalDeps(store=SqlProposalStore(ctx.ops), history=FileOntologyHistory(ctx.ontology))  # 조립과 같은 짝
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)), upload_dir=tmp_path / "uploads",
-                       open_graph=lambda: nullcontext(graph), close=lambda: None)  # ctx는 픽스처가 닫는다
+                       open_graph=lambda: nullcontext(graph), close=lambda: None,  # ctx는 픽스처가 닫는다
+                       proposals=proposals)
 
     monkeypatch.setattr(cli, "_pipeline", pipeline)
     monkeypatch.setattr(cli, "build_backend", backend)

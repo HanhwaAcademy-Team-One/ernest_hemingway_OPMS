@@ -54,7 +54,7 @@ def test_build_backend_pairs_proposal_deps_with_ops_db_and_driver(tmp_path) -> N
                                           dotenv_path=None))
     try:
         deps = backend.proposals
-        assert deps is not None and deps.generate is None
+        assert deps.generate is None
         assert isinstance(deps.store, SqlProposalStore) and deps.store.ops is backend.ctx.ops
         assert isinstance(deps.history, Neo4jOntologyHistory) and deps.history.client is backend.ctx.neo4j
         assert not db.parent.exists()
@@ -67,7 +67,7 @@ def test_demo_backend_pairs_proposal_deps_with_its_ops_db_and_file_ontology() ->
     backend = build_backend(load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"}, dotenv_path=None))
     try:
         deps = backend.proposals
-        assert deps is not None and deps.generate is None
+        assert deps.generate is None
         assert isinstance(deps.store, SqlProposalStore) and deps.store.ops is backend.ctx.ops
         assert isinstance(deps.history, FileOntologyHistory) and deps.history.source is backend.ctx.ontology
         assert deps.store.list() == []

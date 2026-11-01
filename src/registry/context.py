@@ -104,15 +104,14 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
 class Backend:
     """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다.
-    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. build_backend는 늘 채운다.
-    None은 조립을 거치지 않고 Backend를 직접 만든 경우(제안을 쓰지 않는 테스트)뿐이다."""
+    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 None일 수 있다(E37)."""
 
     ctx: RegistryContext
     audit: RegistryAudit
     upload_dir: Path
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
-    proposals: ProposalDeps | None = None
+    proposals: ProposalDeps
 
 
 def build_backend(settings: Settings) -> Backend:
