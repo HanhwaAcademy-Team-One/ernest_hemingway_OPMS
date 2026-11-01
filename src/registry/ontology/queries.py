@@ -148,3 +148,16 @@ SET v.hash = $hash, v.snapshot = $snapshot, v.git_commit = $git_commit, v.git_di
 # ---- OntologySource(Neo4jOntologySource)
 CURRENT_VERSION_ONLY = "MATCH (v:OntologyVersion {current: true}) RETURN v.version AS version"
 VERSION_SNAPSHOT = "MATCH (v:OntologyVersion {version: $version}) RETURN v.snapshot AS snapshot"
+
+# ---- sync·등록 잠금(CR-003 E8). 현재 :OntologyVersion에 쓰기 잠금만 잡는다(속성은 같은 문장에서 쓰고 지워 남지 않고,
+# 잠금은 트랜잭션 끝까지 간다. LOCK_PART_SEQUENCE와 같은 기법). RETURN이 없다: 잠금을 기다린 뒤에도 MATCH가 잡은 행은
+# 옛 노드일 수 있으므로, 잠근 뒤 CURRENT_VERSION_ONLY(또는 CURRENT_VERSION)를 별도 문장으로 다시 읽어 판정한다.
+# 잠금 순서: register는 이 잠금 → :DedupeLock(신규 경로), sync는 이 잠금만. 순서가 고정이라 교착이 없다
+LOCK_CURRENT_VERSION = """
+MATCH (v:OntologyVersion {current: true})
+SET v._lock = true
+REMOVE v._lock
+"""
+
+# ---- 코드 이력(CR-003 E18·E19). 모든 버전의 스냅샷(되살린 코드 경고, OntologyHistory)
+ALL_VERSION_SNAPSHOTS = "MATCH (v:OntologyVersion) RETURN v.version AS version, v.snapshot AS snapshot ORDER BY v.version"

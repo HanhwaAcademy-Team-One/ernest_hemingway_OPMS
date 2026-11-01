@@ -297,6 +297,7 @@ class Neo4jProductRepo:
         if tx.run(q.ALREADY_REGISTERED, doc_id=r.doc_id, part_no=r.part_no).single() is not None:
             part = self._part(tx, r.part_no)
             return RegisterResult("committed", final_values=dict(part["values"]) if part else {})
+        tx.run(ontology_queries.LOCK_CURRENT_VERSION).consume()  # sync와 직렬화(CR-003 E8). 판정은 다음 줄에서 다시 읽은 버전으로
         current = tx.run(ontology_queries.CURRENT_VERSION_ONLY).single()
         if current is None or current["version"] != r.pinned_version:
             raise rolled_back("ontology_changed", **{"from": r.pinned_version,
