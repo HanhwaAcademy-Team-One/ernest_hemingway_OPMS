@@ -106,6 +106,15 @@ def test_every_code_has_a_short_label() -> None:
     assert labels["missing_required"] == "필수값 누락" and labels["duplicate_appeared"] == "새 중복 등장"
 
 
+def test_registry_labels_match_prd_name_column() -> None:
+    """등록부의 짧은 이름(IssueCode.label)이 PRD 6절 코드표의 '이름' 열과 같다(CR-004 U5)."""
+    text = (PROJECT_ROOT / "docs" / "PRD.md").read_text(encoding="utf-8")
+    section = text.split("### 6. 이슈 모델", 1)[1].split("### 7.", 1)[0]
+    rows = re.findall(r"^\| `([a-z_]+)` \| [a-z_, ]+ \| (?:settings|온톨로지) \| (?:state|feedback) \| ([^|]+?) \|",
+                      section, flags=re.MULTILINE)
+    assert {code: label for code, label in rows} == {code: entry.label for code, entry in ISSUE_CODES.items()}
+
+
 def test_action_labels_include_recheck() -> None:
     from registry.issues import ACTION_LABELS
 

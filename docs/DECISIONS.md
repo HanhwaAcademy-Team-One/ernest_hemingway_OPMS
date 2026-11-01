@@ -87,7 +87,7 @@
 | 문서당 후보 수 | 뼈대는 문서 1개 = 후보 1개. 이후 문서 단계·후보 단계를 나누고 후보마다 별도 thread | State·CLI에 문서 단위 추가 |
 | 품번 형식·순번 | CR-001(10/31)로 바꿨다. 신규·시드 모두 `P-` + 0으로 채운 11자리(`settings.part_no`, `P-00000000001`)이고 의미 없는 단일 순번이다. 순번과 예약은 Neo4j(`:Sequence`, `:PartReservation`), review_id에 묶어 승인 뒤 예약. 쓰이지 않은 예약은 폐기하고 어떤 번호도 재사용하지 않는다. 처음에는 `P-000001`(6자리)과 발표 예시 시드(`B-10234` 등)였다 | 아래 'CR-001 품번 체계', PRD 10.3절 |
 | 식별자 | `review_id`·`doc_id`는 ULID(저장소를 넘나드는 키). `rv-0001`·`doc-0001`은 표시 번호 | 3절 원칙 11, 5절, 10.7절 |
-| 중복 판정 시점 | 검토 전 dedupe + 신규 등록 순간 재확인(`:DedupeLock`, stale). 검토 대기 건끼리의 사전 비교는 하지 않는다 | 7절, 10.7절. 대기 건끼리 미리 경고하려면 운영 DB에 검토 대기 블로킹 키를 두는 확장 |
+| 중복 판정 시점 | 검토 전 dedupe + 신규 등록 순간 재확인(`:DedupeLock`, stale). 검토 대기 건끼리의 사전 비교는 하지 않는다. CR-004(11/01)로 '대기 건 ↔ 새로 등록된 품번'만 더했다: 대기 건의 마지막 dedupe 뒤 같은 조회 범위로 신규 등록된 품번을 '재확인 필요'로 보이고, 담당자가 recheck로 dedupe만 다시 돌린다(운영 DB `new_part_event` + `review_task`의 범위·워터마크, 읽을 때 계산) | 7절, 10.7절('검토 대기 묶음과 재확인'), 11절('재확인 기록'), 아래 'CR-004 검토 흐름'. 대기 건끼리 미리 경고하는 확장은 여전히 하지 않는다 |
 | 협력사 | 코드 목록(`suppliers.yaml`)에 있는 것만. 협력사 품번은 비교 키로 찾고 원래 표기로 보인다. 문서에서 읽은 협력사 품번은 사람 확인 후에만 저장 | 10.1절, 10.3절, 7절 reserve 3 |
 
 **저장소·평가**
@@ -585,6 +585,63 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - **제안: '명령어' 절에 한 줄 추가**(설계서 3절 'CLAUDE.md'의 '명령어에 `registry ontology proposal …`를 더한다'). 문장은 사용자가 정한다. 예: "- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list | show <id> | apply <id> [--edited PATH] | revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)"
 - PRD는 개정이 아니라 보완이다. 개발 순서 끝 '확장 기능: 스키마 자동 추출'과 D2의 방향(초안은 YAML 변경으로만, 사람이 검수)을 그대로 따른다
 
+## CR-004 검토 흐름: 재확인·결정 이력·검토 사유·대기 목록 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-004-review-workflow.md`](changes/CR-004-review-workflow.md)(v2 승인, 결정 D1~D25)다. 원문 이슈는 사용자 이슈 목록 #3(신규 등록 뒤 같은 부품의 검토 대기 건 재확인)·#4(승인·반려 메모를 다시 볼 수 없다)·#5(대기 목록의 검토 사유)·#6(대기 목록을 한눈에)이다. 이 절은 결정 요약만 둔다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: C0(계약, 묶음 공통 `contract_version` "4") → U1(기록 쪽) ‖ U2(recheck 재개) ‖ U4(이력) ‖ W1(대기 화면) ‖ W2(검토 화면) → U3(읽기 쪽, U1 뒤) → U5(문서). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 적었다. PRD에는 맨 앞 'CR-004 변경'과 #graph(간선·문단), #issues(`resume_actions` 함수, 코드표 '이름' 열), #routing(recheck 행), #contract(recheck 재개 예시, `allowed_actions`·`resume_actions` 두 문장, 계약 버전 "4" 기록), #web-api(A-19~A-21 행, '검토 흐름' 문단), #ops-db(새 표·열, '검토 대기 묶음과 재확인'), #runtime(운영 순서, '재확인 기록'과 전제 (a)~(d)), Step 7 4번 보충에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다. API 번호 A-19~A-21은 설계서 가번호가 그대로 확정 번호다(묶음의 다른 번호: CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32).
+
+**승인된 변경**(CLAUDE.md '멈추고 물어볼 것', v2에서 슈퍼바이저가 승인): State `ReviewDecision.action` Literal에 `recheck`(필드 목록은 그대로), resume 형식 `ReviewDecisionIn.action: ResumeAction`, 계약 새 모델·필드·입력 상한, `OpsRepo` 메서드 여섯(`new_part_watermark`·`recheck_hints`·`draft_edit_counts`·`list_review_queue`·`review_queue_counts`·`list_review_payload_issues`)과 기존 메서드 인자 둘(`record_payload`의 `queue_group`·`dedupe`, `record_registration`의 `new_part`)·`list_review_actions` 반환 키 `created_at`, 운영 DB 새 표 `new_part_event`와 `review_task` 열 넷, settings 새 절 `review_queue`(키 하나), `IssueCode.label`, 그래프 간선 `review → dedupe`. 이슈 코드·`ReviewPayload` 필드·`allowed_actions` 값·Neo4j 그래프 모델·`ProductRepo`·의존성·`ontology/`·gold 기대값·`NODE_WRITES`는 그대로다.
+
+### 결정 요약
+
+번호는 설계서 3절의 결정 번호다. 출처: **설계** = 설계서 v2. **구현** = 구현 중 슈퍼바이저가 정하거나 단위가 바꾼 것(사용자 위임, 설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| D1 | '재확인 필요'는 저장된 표지가 아니라 읽을 때 계산한다. 재료는 운영 DB `new_part_event`(신규 품번 등록 사건, id는 이 DB 안의 단조 증가 순번)와 `review_task`의 `dedupe_family`·`dedupe_blocking_key`·`dedupe_watermark`. 지울 표지가 없어 경합에서 어긋나지 않는다 | 설계 |
+| D2 | 범위가 맞다 = 같은 `family_root`이고 (B의 블로킹 키가 null이거나 사건의 키와 같다). dedupe의 조회 규칙(`find_candidates`)을 그대로 옮겼다 | 설계 |
+| D3 | 워터마크는 B의 dedupe 노드가 시작되는 순간 `service._drive`가 읽고(`max(id)`, 없으면 0), interrupt에서 멈추면 payload와 한 트랜잭션에서 쓴다. 범위는 payload를 기록할 때마다 지금 State로 다시 계산하고, 워터마크는 dedupe가 돈 실행에서만 올린다(retry 미탐 방지). **구현**: 추출 전(dedupe가 돌지 않는 상태)이면 범위를 null로 써 옛 범위를 지운다 | 설계 → 구현 |
+| D4 | 사건은 신규 등록이 커밋됐을 때만 등록 순서 7과 한 트랜잭션에서 쓴다. 멱등 키는 `review_id` 고유 제약. reconcile `--apply`도 같은 함수. **구현**: 설계의 `INSERT … ON CONFLICT DO NOTHING` 대신 CR-008 규칙 4의 저장점 + `IntegrityError`(`insert_or_ignore`)로 쓴다(방언별 구문 없음. 결과는 같다: 이미 있으면 사건만 건너뛰고 등록 기록은 커밋) | 설계 → 구현 |
+| D5 | 재확인은 사람이 누르는 재개 조치 `recheck`다. 시스템이 B를 스스로 재개하지 않는다 | 설계 |
+| D6 | `recheck`는 dedupe → stage_review → review만 다시 돈다. `apply_decision`은 모든 재개에 공통인 ①만(다른 State 그대로, `repinned=False`), 라우터는 invalid_decision 검사 다음에 `recheck → dedupe`. 무효화 표에 새 사건 없음. auto 모드는 recheck를 내지 않는다 | 설계 |
+| D7 | `allowed_actions`(payload)에는 `recheck`를 넣지 않는다. 재개 값 검증 기준은 `lifecycle.resume_actions_for(allowed)` = `allowed` + (추출 뒤면 `recheck`), 화면은 `DraftView.resume_actions`만 본다. `allowed_actions` = 승인 흐름의 주 조치(payload에 저장, gold가 고정), `resume_actions` = 재개로 받는 전체 조치(서버가 계산, 저장 안 함) | 설계 |
+| D8 | A-19는 다른 재개와 같은 멱등·검사 규칙에 둘을 더한다: 추출 전이면 409 `INVALID_STATE`(`reason: not_extracted`, 화면과 같은 함수), 저장분이 있으면 409 `PENDING_EDITS`(재확인 문장). 저장분을 버리지 않는다. **구현**: `details`에 `status`도 싣는다(다른 `INVALID_STATE`와 같은 꼴) | 설계 → 구현 |
+| D9 | 보일 새 품번은 사건 순으로 앞의 `review_queue.recheck_part_nos_max`(5)개와 `total`. 품번만(라벨 없음, Neo4j를 읽지 않는다) | 설계 |
+| D10 | 검토 사유(`DocumentView.review_reasons`)는 읽을 때 payload에서 순수 함수로 계산한다. 저장분 수는 쪽 단위로 한 번에 센다. `in_review`가 아니거나 payload가 없으면 null | 설계 |
+| D11 | 묶음 다섯은 서버가 정한 순서(class_pending → blocked → pending_edits → link_required → approvable), `approvable`(bool)은 뒤의 둘 | 설계 |
+| D12 | 탭·묶음 필터와 개수는 서버 SQL로 한다. 묶음 ①②④⑤를 payload와 같은 트랜잭션에서 `review_task.queue_group`에 저장하고 ③은 읽을 때 `EXISTS draft_edit`로 덮는다. 기존 건은 `registry migrate review-queue --apply`. **`group_of`나 그것이 읽는 규칙(issues.py의 종류, lifecycle의 차단 판단)을 바꾸는 변경은 배포 때 `migrate review-queue --apply`가 필수다.** **구현**: `--apply`는 건마다 쓰기 트랜잭션 하나(조건부 쓰기, 결과는 같다. API의 busy_timeout을 막지 않게, 슈퍼바이저 후속) | 설계 → 구현 |
+| D13 | 새 경로 A-21 `GET /review-queue`(쿼리 모델 `ReviewQueueQuery`, 모르는 매개변수 422, 기본 `oldest`·size 50·상한 200). A-11은 그대로 | 설계 |
+| D14 | 대표 이슈는 payload `issues`를 코드별로 묶은 것(코드·등록부 이름·등급·종류·개수), 순서는 승인 차단 → feedback → 그 밖의 error → warning. 이름은 등록부 `IssueCode.label`(27개). 등록부에 없는 옛 코드는 이름 = 코드, 종류 = state. **구현**: `label`은 `IssueCode`의 세 번째 필드(기본값 `""`, 모든 코드가 비지 않은 값을 갖는다는 테스트) | 설계 → 구현 |
+| D15 | 1순위 후보 미리보기는 payload `duplicates[0]`(Neo4j를 읽지 않는다) | 설계 |
+| D16 | 결정 이력 A-20 `GET /reviews/{review_id}/history`. 상태와 무관, 원천은 `review_action`과 `review_payload`뿐 | 설계 |
+| D17 | 결과는 기록에서 유도한다: 다음 payload(r+1)에 review 단계 `invalid_decision` → `not_applied`, reserve·register 단계 이슈 → `returned`, 그 밖 `applied`. 다음 payload가 없으면 registered·rejected·needs_review → `applied`, failed → `failed`, 그 밖 `pending`. `returned_issues`는 다음 payload의 feedback | 설계 |
+| D18 | 이력 항목은 저장된 결정을 계약 타입으로 걸러 만든다. 계약 밖 `action`은 빼고 `omitted`로 센다. 메모는 `COMMENT_MAX_LEN`자로 자르고 `comment_truncated`. **구현**: 항목을 만들 수 없는 행(라운드가 정수가 아니어 검증이 실패하는 등)도 빼고 `omitted`로 센다(응답이 500이 되지 않게). 정렬은 (라운드, `created_at`) | 설계 → 구현 |
+| D19 | 입력 상한은 웹 요청 모델에(`Reviewer` 1~200자·공백만 금지, `Comment` 0~1000자). 금지 문자는 CR-003 `escape_text(keep_printable=True)`의 '안전' 정의와 같고(`str.isprintable()` 거짓 + `HIDDEN_CHARS`), 정의는 새 모듈 `registry/text_safety.py`에 하나로 둔다. 정본은 Python 검증기, JSON Schema `pattern`은 부분집합. `ReviewDecisionIn`(그래프 계약)에는 두지 않는다. CLI `resume`도 같은 타입. **구현**(슈퍼바이저 후속, 25 v2 사소): `Comment`는 탭·줄바꿈에 더해 U+3000(전각 공백)·U+00A0도 허용한다(한국어 IME·붙여넣기). `Reviewer`는 그대로 엄격하다. Python 3.12 문자표에 없는 새 이모지(Cn)를 거부하는 것은 의도다. 금지 정의 둘의 차이: 제안 검사의 `proposals/check.rejected_char`(Cc·Cf·Zl·Zp + `HIDDEN_CHARS`)와 이 입력 검사의 `text_safety.unsafe_chars`(`isprintable` 기준이라 공백 밖 Zs·Cn·Co·Cs도 금지)는 다르고, 제안 검사의 동작을 바꾸지 않으려고 통합하지 않는다 | 설계 → 구현 |
+| D20 | 상한 값 `REVIEWER_MAX_LEN = 200`·`COMMENT_MAX_LEN = 1000`은 contracts.py의 이름 있는 상수(settings가 아님, 계약 스키마가 환경마다 달라지지 않게) | 설계 |
+| D21 | 화면은 사람·LLM 문자열을 텍스트 노드로만, 메모·이름은 `<bdi>`로. 로그·LangSmith 메타데이터에 메모를 새로 넣지 않는다 | 설계 |
+| D22 | 범위 계산은 `similarity.dedupe_scope` 하나(dedupe 노드·`service._drive`·`register.new_part_scope`) | 설계 |
+| D23 | 화면의 새 API 함수 셋과 타입, `fetchStub.draftOf`의 `resume_actions` 기본값은 C0가 더한다 | 설계 |
+| D24 | 새 응답 필드에는 기본값을 준다(C0만 머지돼도 기존 뷰가 돈다) | 설계 |
+| D25 | A-05 저장분의 문자열 값이 `normalize.max_value_length`(64)를 넘으면 422 `INVALID_REQUEST`(`details: {prop_keys, max_length}`, 값 원문 없음). 검사는 `requests.save_edits`, 계약에는 두지 않는다 | 설계 |
+
+### 미탐 없음 논증의 전제(설계서 6.2절)
+
+워터마크 이하 사건은 B의 dedupe 조회가 반드시 보고, 워터마크 뒤 사건은 봤어도 표시한다(오탐만, 미탐 없음). 이 논증은 넷을 전제로 한다(PRD 11절 '재확인 기록').
+- (a) LangGraph `stream_mode="tasks"`의 시작 이벤트가 노드 함수보다 먼저 나온다. **LangGraph를 올릴 때 `tests/unit/test_recheck_watermark.py`의 ⑥(`test_6_event_added_inside_the_dedupe_node_is_shown`)·⑩(`test_10_watermark_and_on_node_come_before_the_dedupe_body`)이 회귀 항목이다**(아래 '남은 일'의 행). 두 테스트는 빼거나 skip하지 않는다
+- (b) `new_part_event.id`는 줄지 않고 다시 쓰이지 않는다(SQLite `sqlite_autoincrement=True`, 추가만 하는 표)
+- (c) PostgreSQL로 옮기면 id 시퀀스는 CACHE 1이다(CR-008의 PostgreSQL 계획에 넣는다)
+- (d) A의 등록 순서 7이 실패하면 reconcile `--apply` 전까지 사건이 없어 그동안 표시되지 않는다(reconcile이 이미 보고한다). 안전망(등록 순간 stale 재판정)은 그대로다
+
+### 남은 위험·후속(설계서 9절)
+
+- 오탐: 블로킹 값이 없는 대기 건은 그 계열의 모든 신규 등록에 표시된다. 잦으면 블로킹 값을 채우는 것이 근본 해결이다
+- **배포 직후(R4)**: 이미 대기 중인 건은 범위·워터마크가 없어 다음 재판정(dedupe가 도는 재개) 전까지 재확인 표시가 없다(이 CR 전과 같다). `migrate review-queue`는 묶음만 채운다
+- 시드·들여오기로 생긴 품번(F1)과 협력사 품번 연결(F2)은 사건을 남기지 않아 표시되지 않는다
+- 이력 비용(R5): 결정이 있는 라운드 + 1의 payload를 읽는다. 라운드가 아주 많아지면 issues만 따로 두는 열을 검토한다(F4)
+- 사이드바 메뉴의 검토 대기 건수가 아직 A-11(`size=200`, 받은 쪽에서 `in_review`를 셈)이다. A-21 `counts.total`로 바꿀지는 후속이다(화면 일관성. 200건을 넘으면 메뉴 수가 작게 보인다)
+- 그 밖의 후속: `review_task(status, queue_group)` 인덱스와 A-21 `recheck=true` 필터(F3), 목록의 행마다 payload 읽기 제거(F4), 검토자 인증 뒤 `reviewer`를 로그인 사용자로(F5), `registry review history` CLI(F6)
+
 ## CR-007 온톨로지 스키마 버전 열람 (11/01)
 
 상세 설계와 근거는 [`docs/changes/CR-007-ontology-versions.md`](changes/CR-007-ontology-versions.md)(v2 승인, 결정 V1~V27)다. 원문 이슈는 #13 "전체 스키마를 버전별로 보관하고 비교·열람할 수 있어야 한다"이다. 보관은 sync가 이미 하고 있었고(`:OntologyVersion.snapshot`), 이 CR은 웹에서 **열람·비교**하는 읽기 전용 길을 더했다. 이 절은 결정 요약만 둔다.
@@ -847,7 +904,10 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 제안 품질 eval(CR-003 2단계) | 제안 품질 평가 세트(기획 7.2, P7). 지금 테스트는 가짜 LLM뿐이고, 실제 모델 결과는 참고로만 본다 | 2단계 |
 | 참고 문서 영향 분석(CR-003 2단계) | `ProposalService`의 `reference_docs`(gold 등 참고 문서의 표기 일치 후보 변화)를 조립에서 넘기지 않는다. 새 표기가 기존 문서의 후보 순위를 바꾸는지는 지금 gold·eval 회귀로만 본다 | 2단계 |
 | 웹 승인(CR-003 2단계) | 승인·반영은 CLI(OS 사용자)뿐이다. 웹 승인·역할 검사·자동 PR은 검토자 식별(SSO) 결정 뒤. 그때 `decided_by`의 뜻을 '인증된 사용자 id'로 바꾼다(표 구조는 그대로) | SSO 뒤 |
-| 기존 reviewer 필드 길이 | `ProposalRequestIn.reviewer`만 1~200자·공백만 거부(R3)다. 기존 `reviewer` 필드들(A-05~A-07·A-12·A-13, 운영 DB `String(200)` 컬럼 포함)에는 같은 제약이 없다 | 후속 |
+| 기존 reviewer 필드 길이 | `ProposalRequestIn.reviewer`만 1~200자·공백만 거부(R3)였다. CR-004 D19로 했다: 웹 요청 모델 전부(A-05~A-07·A-12·A-13·A-17·A-19)의 `reviewer`가 `Reviewer`, `comment`가 `Comment` 타입이고 CLI `resume`도 같은 타입으로 검사한다. 그래프 계약 `ReviewDecisionIn`에는 두지 않는다 | 끝 |
+| LangGraph 올림(CR-004 6.2 (a)) | 재확인 표시의 미탐 없음 논증은 `stream_mode="tasks"`의 시작 이벤트가 노드 함수보다 먼저라는 전제에 기댄다. LangGraph(지금 1.2.18)를 올릴 때 `tests/unit/test_recheck_watermark.py`의 ⑥·⑩이 회귀 항목이다('CR-004 검토 흐름'의 전제 (a)). 깨지면 워터마크를 읽는 자리를 다시 정한다 | LangGraph를 올릴 때 |
+| 사이드바 검토 대기 건수(CR-004) | `Layout`의 메뉴 배지가 아직 A-11(`size=200`)로 받은 쪽의 `in_review`를 센다. A-21 `counts.total`로 바꿀지 정한다(200건을 넘으면 작게 보인다) | 후속(웹) |
+| 재확인 표시 시작(CR-004 R4) | 배포 전부터 대기 중인 건은 범위·워터마크가 없어 다음 재판정(dedupe가 도는 재개) 전까지 재확인 표시가 없다. `migrate review-queue`는 묶음만 채운다(블로킹 키를 추정하지 않는다) | 그대로(다음 재판정 뒤 자연 해소) |
 | 등록 직렬화 확장(CR-003 S1) | 등록 전체가 `:OntologyVersion` 쓰기 잠금 하나로 직렬화된다. 등록이 많아지면 (a) sync 진행 중 표시 + register는 잠금 없이 재확인 (b) register 잠금 구간을 버전 확인과 커밋 직전 재확인으로 나눔 중 하나를 고른다(설계서 9절) | 등록량이 늘 때 |
 | sync가 모든 스냅샷을 읽는 비용 | 되살린 코드 경고와 `Neo4jOntologyHistory`가 `ALL_VERSION_SNAPSHOTS`로 모든 버전의 스냅샷 JSON을 읽어 컴파일 결과로 되살린다. 버전이 많아지면 sync·제안 생성이 느려진다. 코드 이력을 따로 저장하는 방식은 그때 검토한다. 웹의 버전 열람(CR-007, A-29~A-32)은 이 비용을 늘리지 않는다: 목록·메타데이터는 `snapshot`을 참조하지 않는 쿼리(`VERSION_LIST`·`VERSION_META`·`VERSION_PREVIOUS`)로 메타데이터만 읽고, 스냅샷은 상세·스키마·비교가 필요한 버전만 상한 있는 캐시로 읽으며, `ALL_VERSION_SNAPSHOTS`를 부르지 않는다(정적 테스트) | 버전이 많아질 때 |
 | 충돌한 approved 정리(CR-003 U7) | 새 코드가 서로 겹치는 approved는 mark-synced·`reconcile --apply`가 자동으로 표시하지 않고 검사 9가 '충돌'로 보고만 한다. 사람이 git 기록으로 반영된 제안을 확인한 뒤 특정 제안을 applied·superseded로 표시하는 CLI는 아직 없다(지금은 커밋 전이면 revert·reject로 정리) | 후속 |

@@ -41,9 +41,9 @@ def test_prd_payload_example_validates() -> None:
 
 def test_prd_resume_examples_validate() -> None:
     lines = _strip_comments(_prd_contract_jsons()[1])
-    assert len(lines) == 7
-    for line in lines:
-        c.ReviewDecisionIn.model_validate_json(line)
+    assert len(lines) == 8  # CR-004 U5: recheck 예시 한 줄을 더했다
+    actions = [c.ReviewDecisionIn.model_validate_json(line).action for line in lines]
+    assert "recheck" in actions  # 재개 값 ResumeAction의 recheck도 PRD 예시가 계약을 통과한다
 
 
 def test_review_decision_in_has_no_auto_hold() -> None:
