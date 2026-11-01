@@ -5,6 +5,7 @@ Step 10은 api_action(웹 재개 요청의 멱등 키와 진행 상태)·draft_e
 CR-003은 ontology_proposal(온톨로지 제안) 행 모델을 더한다. 그 표의 읽기·쓰기는 ProposalStore(stores/proposal_store.py)가 한다.
 CR-004는 new_part_event(신규 품번 사건)와 review_task의 대기열 열(queue_group·dedupe_*)과 대기열 조회를 더한다.
 CR-006은 upload_batch(묶음 업로드)와 source_doc의 storage_key·batch_id·relative_path, 인덱스 둘을 더한다.
+CR-010은 ontology_proposal_decision(웹 등록 판단 기록, 덧붙이기만) 행 모델을 더한다. 새 표라 create_all이 만든다(기존 파일에도).
 이력(evidence_event, review_action)은 결정적 키로 추가만 한다. 같은 키가 있으면 아무것도 하지 않는다(재실행 멱등).
 DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 프로세스 실행을 전제한다.
 
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict, get_args
 
 from sqlalchemy import (
-    JSON, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, String, UniqueConstraint, and_, case,
+    JSON, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case,
     create_engine, delete, event, func, inspect, or_, select, text, update,
 )
 from sqlalchemy.engine import make_url
@@ -549,6 +550,29 @@ class OntologyProposalRow(Base):
     superseded_by: Mapped[str | None] = mapped_column(String(26))
     trace_id: Mapped[str | None] = mapped_column(String(64))
     updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
+
+
+class OntologyProposalDecisionRow(Base):
+    """CR-010 웹 등록 판단 기록(J4). 덧붙이기만 한다. 순서는 제안별 순번 seq(UPDATE가 제안 행을 잠근 뒤 max + 1)이고
+    UNIQUE(proposal_id, seq) 하나가 외래 키 조회·마지막 판단·이력을 덮는다. 닫힌 값(decision·channel·from_status·to_status)에
+    CHECK를 두지 않고 reconcile 검사 14가 본다(db R3). server_default를 두지 않는다(CR-009 G40, 모든 쓰기가 ORM).
+    고유 제약 이름은 CR-009 이름 규칙(naming_convention)이 붙인다. 읽기·쓰기는 SqlProposalStore가 한다."""
+
+    __tablename__ = "ontology_proposal_decision"
+    __table_args__ = (UniqueConstraint("proposal_id", "seq"),)
+
+    decision_id: Mapped[str] = mapped_column(String(26), primary_key=True)  # ULID(조건부 UPDATE가 이긴 뒤 만든다)
+    proposal_id: Mapped[str] = mapped_column(String(26), ForeignKey("ontology_proposal.proposal_id"))
+    seq: Mapped[int]  # 제안별 1부터
+    decision: Mapped[str] = mapped_column(String(16))  # accept·decline
+    from_status: Mapped[str] = mapped_column(String(16))
+    to_status: Mapped[str] = mapped_column(String(16))
+    reviewer: Mapped[str] = mapped_column(String(200))  # = contracts.REVIEWER_MAX_LEN. 본인 확인 안 됨
+    comment: Mapped[str] = mapped_column(Text, default="")
+    channel: Mapped[str] = mapped_column(String(8), default="web")
+    content_digest: Mapped[str] = mapped_column(String(80))  # "v1:" + 64자. 판이 늘어도 여유
+    basis_version: Mapped[str | None] = mapped_column(String(32))
+    decided_at: Mapped[str] = mapped_column(default=_now)
 
 
 class UploadBatchRow(Base):

@@ -76,7 +76,8 @@ def test_same_key_returns_the_same_row_without_new_work(store: SqlProposalStore,
     assert ops.row_counts()["ontology_proposal"] == 1
 
 
-@pytest.mark.parametrize("status", ["running", "draft", "invalid", "approved", "applied", "rejected", "superseded"])
+@pytest.mark.parametrize("status", ["running", "draft", "invalid", "accepted", "declined", "approved", "applied", "rejected",
+                                    "superseded"])  # CR-010 J14: declined도 같은 키면 기존 행을 돌려준다
 def test_same_key_in_any_non_failed_status_is_returned(store: SqlProposalStore, ops: SqlOpsRepo,
                                                        status: ProposalStatus) -> None:
     row, _ = request(store, ops)
