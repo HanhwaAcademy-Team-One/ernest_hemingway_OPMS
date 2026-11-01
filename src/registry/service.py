@@ -242,10 +242,11 @@ class ProposalFindings:
     synced_not_marked: list[dict[str, Any]] = field(default_factory=list)  # approved인데 새 코드가 이미 현재에 다 있다(--apply)
     in_flight: list[dict[str, Any]] = field(default_factory=list)  # queued·running(보고만)
     stale_approved: list[dict[str, Any]] = field(default_factory=list)  # approved, 현재가 목표 버전보다 높은데 코드가 없다(보고만)
+    conflicts: list[dict[str, Any]] = field(default_factory=list)  # new_codes가 서로 겹치는 approved(보고만, 자동 표시 안 함)
 
     @property
     def count(self) -> int:
-        return len(self.synced_not_marked) + len(self.in_flight) + len(self.stale_approved)
+        return len(self.synced_not_marked) + len(self.in_flight) + len(self.stale_approved) + len(self.conflicts)
 
 
 def _proposal_row(record: ProposalRecord) -> dict[str, Any]:
@@ -262,13 +263,15 @@ def audit_proposals(store: ProposalStore, ctx: RegistryContext) -> ProposalFindi
         return ProposalFindings()
     codes = synced.current_codes(current)  # type: ignore[arg-type]  # 운영 구현은 CompiledOntology
     approved = store.list({"approved"})
-    marked = {r.proposal_id for r in synced.applied_candidates(approved, codes)}
+    marked = {r.proposal_id for r in synced.applied_candidates(approved, codes)}  # 충돌은 빠져 있다
+    conflicts = synced.approved_conflicts(approved)
     stale = [r for r in approved if r.proposal_id not in marked and r.target_version
              and bump_of(r.target_version, current.version) in ("patch", "minor", "major")]
     return ProposalFindings(
         synced_not_marked=[_proposal_row(r) for r in approved if r.proposal_id in marked],
         in_flight=[_proposal_row(r) for r in store.list(set(IN_FLIGHT_STATUSES))],
-        stale_approved=[_proposal_row(r) for r in stale])
+        stale_approved=[_proposal_row(r) for r in stale],
+        conflicts=[_proposal_row(r) for r in conflicts])
 
 
 @dataclass(frozen=True)
@@ -299,7 +302,7 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     - 출처 검사 6·7·8(stores.registry_audit.audit_provenance). 보고만 한다
     - 제안 검사 9(CR-003): --apply는 approved이면서 현재 스냅샷에 새 코드가 모두 있는 제안을 applied로 바꾼다(sync 뒤 표시가
       실패했을 때. mark-synced와 같은 판정 synced.applied_candidates). queued·running, 목표 버전보다 현재가 높은데 코드가 없는
-      approved는 보고만 한다
+      approved, new_codes가 서로 겹치는 approved(충돌. mark-synced와 --apply 모두 자동으로 표시하지 않는다)는 보고만 한다
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
     proposals는 ctx.ops와 같은 운영 DB의 제안 저장(Backend.proposals.store). 기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")

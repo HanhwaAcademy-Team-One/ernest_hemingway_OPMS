@@ -1,22 +1,29 @@
 """사람이 승인한 온톨로지 제안을 원본(ontology/)에 결정적으로 덧붙인다(CR-003 4.3·4.4절, E7·E13·E25·E26·E34·E38).
 
-`registry ontology proposal apply`(·`--revert`·`--edited`)만 부른다. 웹 API와 실행기는 이 모듈을 import하지 않는다(E41).
-순서: 잠금 → 대상·원본 상태 확인 → 제안 검사 다시 → 계획 → 임시 복사본 검증 → 실제 쓰기·검증·원복 → 해시 재확인 → 운영 DB 기록.
-커밋하지 않는다. 커밋 메시지를 돌려주고, 커밋·PR·머지·sync는 사람이 한다(E26).
+`registry ontology proposal apply`(·`revert`·`apply --revert`·`--edited`)만 부른다. 이 모듈을 import하는 곳은 cli.py뿐이다
+(src/registry 전체 정적 검사, E41). 웹 API와 실행기는 어떤 경로로도 이 모듈을 올리지 않는다.
+순서: 잠금 → 대상·원본 상태 확인 → 제안 검사 다시 → 계획 → 임시 복사본 검증 → 실제 쓰기·검증·원복 → 해시 재확인 →
+Neo4j 현재 버전 재조회 → 운영 DB 기록. 커밋하지 않는다. 커밋 메시지를 돌려주고, 커밋·PR·머지·sync는 사람이 한다(E26).
+잠금(ontology/.proposal.lock)은 작업 폴더 하나 안의 동시 실행만 막는다. 다른 작업 폴더(worktree·다른 PC)의 apply는 막지 못하고,
+그 경우는 운영 DB의 조건부 전이(draft → approved)와 Neo4j 현재 버전 재조회가 막는다(U7 R2c).
 
 쓰기 규칙(4.4절)
 - YAML·CSV는 덧붙이기만 한다. 유일한 치환은 ontology.yaml의 version 한 줄이다(minor + 1, 줄 끝 보존)
-- 형식 전제: UTF-8(BOM이면 거부), 0열의 주석 아닌 줄은 최상위 키 한 줄뿐, 항목 들여쓰기 2칸, 탭·`---`·`...` 없음,
-  CSV는 첫 비주석 줄이 정해진 머리글. 어기면 아무것도 쓰지 않는다
-- 줄 끝은 원본을 따른다(\\r\\n이 있으면 CRLF). 파일이 줄바꿈으로 끝나지 않으면 하나 더한다(기존 바이트에 붙는 유일한 예외)
+- 형식 전제: UTF-8(BOM이면 거부), 파일은 줄바꿈으로 끝난다, 0열의 주석 아닌 줄은 최상위 키 한 줄뿐, 항목 들여쓰기 2칸,
+  탭·`---`·`...` 없음, CSV는 첫 비주석 줄이 정해진 머리글. 어기면 아무것도 쓰지 않는다(기존 바이트는 한 바이트도 바꾸지 않는다)
+- 줄 끝은 원본을 따른다(\\r\\n이 있으면 CRLF)
 - 쓰기 전에 새 키가 기존 파싱 결과에 없음을 확인한다(pyyaml은 중복 키를 조용히 덮어쓴다)
 - YAML 조각은 `# CR-003 제안 <proposal_id>` 주석 한 줄로 시작하고 None 필드를 뺀 dict를 safe_dump한다. CSV에는 주석 행이 없다
 - 검증 셋: ① 새 바이트가 옛 바이트를 접두로 가진다(version 파일은 바뀐 줄이 하나) ② 다시 읽은 파싱 결과가 (옛 + 제안)과 같다
-  ③ 컴파일 해시가 임시 복사본의 해시 H와 같다. 하나라도 어긋나면 모든 대상 파일을 원래 바이트로 되돌린다
+  ③ 컴파일 해시가 임시 복사본의 해시 H와 같다. 하나라도 어긋나면 원복한다
+- 원복은 '지금 바이트 == 이번에 쓴 바이트'인 파일만 원래 바이트로 되돌린다. 다른 바이트가 된 파일(다른 프로세스·사람의 변경)은
+  두고 오류 메시지에 목록을 적는다(U7 db F2)
 
-원본 상태(4.3절 3): (a) 커밋하지 않은 변경이 없고 컴파일 해시·version이 Neo4j 현재와 같다(처음 반영) 또는 (b) 지금 원본이
-'Neo4j 현재 원본 + 이 제안의 조각'과 바이트까지 같다(파일은 썼고 운영 DB 기록만 실패한 재실행). 조각을 잘라 낸 원본이 Neo4j
-현재와 같은 해시인지로 판단한다. --revert도 같은 판단을 쓰고, 커밋하지 않은 변경이 조각 파일 밖에 있으면 거부한다.
+원본 상태(4.3절 3): (a) 커밋하지 않은 변경이 없고 컴파일 해시·version이 Neo4j 현재와 같다(처음 반영) 또는 (b) 커밋하지 않은
+변경이 이 제안의 대상 파일 안에만 있고, 지금 원본이 'Neo4j 현재 원본 + 이 제안의 조각'과 바이트까지 같다(파일은 썼고 운영 DB
+기록만 실패한 재실행). 조각을 잘라 낸 원본이 Neo4j 현재와 같은 해시인지로 판단한다.
+revert(커밋 전 취소)는 대상 파일이 모두 커밋하지 않은 변경이고 그 밖에는 변경이 없을 때만 한다. 이미 커밋했으면 git revert로
+되돌린다(U7 db F1).
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -45,7 +53,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import Change, diff_compiled
 from registry.ontology.spec import SourceError, SourceFiles, read_source
 from registry.proposals.check import HANGUL, SIBLING_MARKERS, ProposalCheck, apply_draft, check_proposal
-from registry.proposals.draft import ProposalDraft, escape_target, escape_text
+from registry.ontology.terms import normalize_term
+from registry.proposals.draft import ProposalDraft, escape_target, escape_text, is_hidden
 from registry.proposals.draft import new_codes as draft_new_codes
 from registry.proposals.records import OntologyHistory, ProposalRecord, ProposalStatus, ProposalStore
 
@@ -61,6 +70,7 @@ VERSION_LINE = re.compile(r"^version:\s*(\d+\.\d+\.\d+)\s*$")
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 DOC_MARKER = re.compile(r"^(---|\.\.\.)(\s|$)")
 MESSAGE_CHARS = 1000  # 오류 메시지에 옮기는 컴파일·검증 원문의 길이(나머지는 "..."). 형식 규칙이지 운영 임계값이 아니다
+OPERATOR_MAX_CHARS = 200  # 승인자·반려자 이름의 상한(A-17 요청자 ProposalRequestIn.reviewer와 같은 형식 규칙, U7 R4)
 
 META_FILE = "ontology.yaml"
 CLASSES = ("classes.yaml", "classes")  # (파일, 최상위 키)
@@ -94,13 +104,15 @@ class FilePlan:
 
 @dataclass(frozen=True)
 class ApplyEnv:
-    """apply·revert의 주입 묶음. current는 Neo4j 현재 스냅샷, changed_files는 src_dir 아래 커밋하지 않은 변경(상대 경로).
+    """apply·revert의 주입 묶음. current는 시작할 때 읽은 Neo4j 현재 스냅샷, current_version은 운영 DB에 기록하기 직전에
+    Neo4j 현재 버전을 다시 읽는 함수(U7 R2b), changed_files는 src_dir 아래 커밋하지 않은 변경(상대 경로).
     replace는 파일 교체(테스트가 실패를 주입한다)."""
 
     src_dir: Path
     store: ProposalStore
     history: OntologyHistory
     current: CompiledOntology
+    current_version: Callable[[], str]
     settings: Settings
     changed_files: Callable[[], set[str]]
     replace: Replace = os.replace
@@ -133,21 +145,27 @@ def proposal_lock(src_dir: Path) -> Iterator[Path]:
         raise ApplyError(f"{LOCK_MESSAGE}: {path}") from exc
     except OSError as exc:
         raise ApplyError(f"잠금 파일을 만들지 못했다({type(exc).__name__}): {path}") from exc
-    try:
-        os.write(fd, f"pid {os.getpid()} {now_iso()}\n".encode("ascii"))
-    finally:
-        os.close(fd)
-    try:
+    try:  # 내용 쓰기가 실패해도 만든 잠금 파일은 지운다(U7 R6)
+        try:
+            os.write(fd, f"pid {os.getpid()} {now_iso()}\n".encode("ascii"))
+        finally:
+            os.close(fd)
         yield path
     finally:
         path.unlink(missing_ok=True)
 
 
 def require_operator(decided_by: str | None) -> str:
-    """승인자는 공백이 아닌 문자열이어야 한다(U5 db 보강 3)."""
+    """승인자·반려자(--decided-by, 기본 OS 사용자). 앞뒤 공백을 뺀 값이 비어 있지 않고, OPERATOR_MAX_CHARS자 이하이며,
+    출력 가능한 문자(str.isprintable)뿐이고 보이지 않는 문자(draft.HIDDEN_CHARS)가 없어야 한다(U5 db 보강 3, U7 R4)."""
     if not isinstance(decided_by, str) or not decided_by.strip():
         raise ApplyError("승인자(decided_by)를 알 수 없다. --decided-by로 이름을 넘긴다")
-    return decided_by.strip()
+    name = decided_by.strip()
+    if len(name) > OPERATOR_MAX_CHARS:
+        raise ApplyError(f"승인자(decided_by)가 {len(name)}자라 상한 {OPERATOR_MAX_CHARS}자를 넘는다")
+    if not name.isprintable() or any(is_hidden(ch) for ch in name):
+        raise ApplyError(f"승인자(decided_by)에 출력할 수 없거나 보이지 않는 문자가 있다: {escape_text(name, None)}")
+    return name
 
 
 def minor_bump(version: str) -> str:
@@ -254,8 +272,10 @@ def _lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
-def _terminated(text: str, eol: str) -> str:
-    return text if not text or text.endswith("\n") else text + eol
+def _check_terminated(rel: str, text: str) -> None:
+    """형식 전제: 파일은 줄바꿈으로 끝난다(빈 파일도 거부). 기존 바이트에 줄바꿈을 더하지 않고 거부한다(U7 25 F1)."""
+    if not text.endswith("\n"):
+        raise ApplyError(f"{rel}: 파일이 줄바꿈으로 끝나지 않는다(형식 전제. 끝에 줄바꿈을 넣어 커밋한 뒤 다시 실행한다)")
 
 
 def _check_yaml_layout(rel: str, text: str, key: str) -> None:
@@ -309,6 +329,7 @@ def _yaml_fragment(entries: Mapping[str, Mapping[str, Any]], proposal_id: str, e
 def _yaml_plan(rel: str, key: str, data: bytes, entries: Mapping[str, Mapping[str, Any]],
                proposal_id: str) -> FilePlan:
     text = _text(rel, data)
+    _check_terminated(rel, text)
     _check_yaml_layout(rel, text, key)
     section = _section(rel, text, key)
     duplicated = sorted(set(entries) & set(section))
@@ -316,7 +337,7 @@ def _yaml_plan(rel: str, key: str, data: bytes, entries: Mapping[str, Mapping[st
         raise ApplyError(f"{rel}: 이미 있는 키 {[escape_text(k) for k in duplicated]}에 덧붙이지 않는다"
                          "(pyyaml은 중복 키를 조용히 덮어쓴다)")
     eol = _eol(text)
-    after = _terminated(text, eol) + _yaml_fragment(entries, proposal_id, eol)
+    after = text + _yaml_fragment(entries, proposal_id, eol)
     return FilePlan(rel, "yaml", data, after.encode("utf-8"), {key: {**section, **entries}})
 
 
@@ -329,6 +350,7 @@ def csv_rows(text: str) -> list[dict[str, str]]:
 def _csv_plan(rel: str, header: Sequence[str], data: bytes, rows: list[dict[str, str]],
               key: Callable[[Mapping[str, str]], tuple[str, ...]]) -> FilePlan:
     text = _text(rel, data)
+    _check_terminated(rel, text)
     first = next((line for line in _lines(text) if line.strip() and not line.lstrip().startswith("#")), None)
     if first is None or [c.strip() for c in first.split(",")] != list(header):
         raise ApplyError(f"{rel}: 첫 비주석 줄이 머리글 {','.join(header)}이 아니다")
@@ -342,12 +364,13 @@ def _csv_plan(rel: str, header: Sequence[str], data: bytes, rows: list[dict[str,
     writer = csv.writer(buf, lineterminator=eol)
     for row in rows:
         writer.writerow([row[c] for c in header])
-    after = _terminated(text, eol) + buf.getvalue()
+    after = text + buf.getvalue()
     return FilePlan(rel, "csv", data, after.encode("utf-8"), [*old, *rows])
 
 
 def _version_plan(rel: str, data: bytes, base: str, target: str) -> FilePlan:
     text = _text(rel, data)
+    _check_terminated(rel, text)
     lines = text.split("\n")  # 줄 끝의 \r은 줄에 남긴다(CRLF 보존)
     found = [i for i, line in enumerate(lines) if VERSION_LINE.match(line.removesuffix("\r"))]
     if len(found) != 1:
@@ -440,9 +463,7 @@ def verify_file(src_dir: Path, plan: FilePlan) -> None:
         if len(plan.before.split(b"\n")) != len(data.split(b"\n")) or len(changed) != 1:
             raise ApplyError(f"{plan.rel}: 바뀐 줄이 하나가 아니다")
     else:
-        prefix = plan.before
-        if not data.startswith(prefix) or (prefix and not prefix.endswith(b"\n") and data[len(prefix):][:1] not in (
-                b"\n", b"\r")):
+        if not data.startswith(plan.before):  # 옛 바이트는 줄바꿈으로 끝난다(형식 전제)
             raise ApplyError(f"{plan.rel}: 새 바이트가 옛 바이트를 접두로 갖지 않는다")
     text = data.decode("utf-8")
     if plan.kind == "csv":
@@ -470,11 +491,40 @@ def _write_all(src_dir: Path, contents: Mapping[str, bytes], replace: Replace) -
 
 
 def _restore(src_dir: Path, originals: Mapping[str, bytes]) -> None:
-    """모든 대상 파일을 원래 바이트로(실제 os.replace로). 실패하면 git으로 되돌리라고 알린다."""
+    """주어진 파일을 원래 바이트로(실제 os.replace로). 실패하면 git으로 되돌리라고 알린다."""
     try:
         _write_all(src_dir, originals, os.replace)
     except OSError as exc:
         raise ApplyError(f"원복에도 실패했다({type(exc).__name__}). git으로 {sorted(originals)}을(를) 되돌린다") from exc
+
+
+def _undo(src_dir: Path, written: Mapping[str, bytes], originals: Mapping[str, bytes]) -> list[str]:
+    """지금 바이트가 이번에 쓴 바이트(written) 그대로인 파일만 원래 바이트(originals)로 되돌린다(U7 db F2).
+    이미 원래 바이트인 파일(쓰기 전에 실패)은 그대로 둔다. 그 밖의 바이트가 된 파일(다른 프로세스·사람이 바꿨거나 지웠다)은
+    건드리지 않고 목록으로 돌려준다."""
+    back: dict[str, bytes] = {}
+    foreign: list[str] = []
+    for rel, data in written.items():
+        try:
+            now = (src_dir / rel).read_bytes()
+        except OSError:
+            foreign.append(rel)
+            continue
+        if now == originals[rel]:
+            continue
+        if now == data:
+            back[rel] = originals[rel]
+        else:
+            foreign.append(rel)
+    _restore(src_dir, back)
+    return sorted(foreign)
+
+
+def _kept_note(foreign: Sequence[str]) -> str:
+    """_undo가 남긴 파일의 안내(없으면 빈 문자열)."""
+    if not foreign:
+        return ""
+    return f". 이번에 쓴 바이트가 아니어서 되돌리지 않은 파일 {list(foreign)}은(는) git으로 확인한다"
 
 
 def _compile(src_dir: Path, settings: Settings, new_classes: frozenset[str] = frozenset()) -> CompiledOntology:
@@ -520,11 +570,39 @@ def _content(record: ProposalRecord, edited: Mapping[str, Any] | None) -> Propos
     if raw is None:
         raise ApplyError("제안 내용(draft)이 없다")
     try:
-        return ProposalDraft.model_validate(raw)
+        draft = ProposalDraft.model_validate(raw)
     except ValidationError as exc:
         problems = "; ".join(escape_text(f"{'.'.join(map(str, e['loc']))}: {e['msg']}", 120, keep_printable=True)
                              for e in exc.errors()[:10])
         raise ApplyError(f"제안 내용이 정규형(ProposalDraft)이 아니다: {problems}") from exc
+    overlaps = _overlaps(draft)
+    if overlaps:
+        raise ApplyError(f"제안 내용이 정규형(ProposalDraft)이 아니다: 겹치는 항목 {'; '.join(overlaps)}")
+    return draft
+
+
+def _repeated(keys: Sequence[str]) -> list[str]:
+    counts = Counter(keys)
+    return sorted(k for k, n in counts.items() if n > 1)
+
+
+def _overlaps(draft: ProposalDraft) -> list[str]:
+    """정규형은 클래스 code, 속성 key, 개념 code, 제약 (class_code, prop), 클래스별 표기(normalize_term 기준)가 겹치지 않는다
+    (후처리 build_draft가 만드는 모양). 관리자 수정본(--edited)이 어기면 거부한다(U7 25 A1). 값은 escape_text를 거친다."""
+    out: list[str] = []
+    for what, keys in (("클래스 code", [c.code for c in draft.classes]), ("속성 key", [p.key for p in draft.properties]),
+                       ("개념 code", [k.code for k in draft.concepts]),
+                       ("제약 (class_code, prop)", [f"{c.class_code}.{c.prop}" for c in draft.constraints])):
+        repeated = _repeated(keys)
+        if repeated:
+            out.append(f"{what} {[escape_text(k) for k in repeated]}")
+    for c in draft.classes:
+        norms = [normalize_term(t) for t in c.terms]
+        repeated = _repeated(norms)
+        if repeated:
+            texts = sorted({t for t, n in zip(c.terms, norms, strict=True) if n in repeated})
+            out.append(f"Class:{escape_text(c.code)} 표기 {[escape_text(t) for t in texts]}")
+    return out
 
 
 def _record(store: ProposalStore, proposal_id: str) -> ProposalRecord:
@@ -549,13 +627,13 @@ class _Prepared:
     base: CompiledOntology  # 반영 전 원본의 컴파일 결과(Neo4j 현재와 같은 해시)
     base_src: SourceFiles
     target: str
-    files: dict[str, bytes]  # 지금 ontology/의 대상 파일
-    base_files: dict[str, bytes]  # 반영 전 대상 파일(처음 반영이면 files와 같다)
+    base_files: dict[str, bytes]  # 반영 전 대상 파일(처음 반영이면 지금 바이트). 원복(_undo)은 이 바이트로 되돌린다
     fresh: bool  # 4.3절 3(a)
 
 
-def _prepare(env: ApplyEnv, record: ProposalRecord, draft: ProposalDraft) -> _Prepared:
-    """원본 상태(4.3절 3)를 판정한다. (a)도 (b)도 아니면 ApplyError(아무것도 쓰지 않음)."""
+def _prepare(env: ApplyEnv, record: ProposalRecord, draft: ProposalDraft, edited: bool) -> _Prepared:
+    """원본 상태(4.3절 3)를 판정한다. (a)도 (b)도 아니면 ApplyError(아무것도 쓰지 않음).
+    (b)는 커밋하지 않은 변경이 이 제안의 대상 파일 안에만 있을 때만 본다(revert와 같은 조건, U7 25 A4)."""
     current = env.current
     target = minor_bump(current.version)
     files = read_files(env.src_dir, needed_files(draft))
@@ -564,17 +642,21 @@ def _prepare(env: ApplyEnv, record: ProposalRecord, draft: ProposalDraft) -> _Pr
     here = _compile(env.src_dir, env.settings)
     dirty = env.changed_files() - {LOCK_NAME}
     if not dirty and here.hash == current.hash and here.version == current.version:
-        return _Prepared(record, draft, here, _source(env.src_dir), target, files, files, fresh=True)
-    base_files = strip_plan(files, draft, record.proposal_id, current.version, target)
+        return _Prepared(record, draft, here, _source(env.src_dir), target, files, fresh=True)
+    outside = sorted(dirty - set(files))
+    base_files = None if outside else strip_plan(files, draft, record.proposal_id, current.version, target)
     if base_files is not None:
         with _scratch(env.src_dir, base_files) as copy:
             base = _compile(copy, env.settings)
             base_src = _source(copy)
         if base.hash == current.hash and base.version == current.version and here.version == target:
-            return _Prepared(record, draft, base, base_src, target, files, base_files, fresh=False)
+            return _Prepared(record, draft, base, base_src, target, base_files, fresh=False)
+    # 3(b) 재실행인데 --edited를 빠뜨렸으면 저장된 draft의 조각과 맞지 않아 여기로 온다(U7 25 사소)
+    hint = ". --edited로 반영했다면 같은 수정본을 다시 넘긴다" if dirty and not outside and not edited else ""
     raise ApplyError(
         f"ontology/가 배포된 원본(Neo4j 현재 {current.version})도, 이 제안을 그 위에 적용한 결과도 아니다"
-        f"(커밋하지 않은 변경 {sorted(dirty) or '없음'}, 원본 version {here.version}). 정리한 뒤 다시 실행한다")
+        f"(커밋하지 않은 변경 {sorted(dirty) or '없음'}, 그중 이 제안의 대상 파일 밖 {outside or '없음'}, "
+        f"원본 version {here.version}). 정리한 뒤 다시 실행한다{hint}")
 
 
 def _check(env: ApplyEnv, p: _Prepared) -> ProposalCheck:
@@ -605,19 +687,37 @@ def _virtual(env: ApplyEnv, p: _Prepared, plans: list[FilePlan]) -> CompiledOnto
     return virtual
 
 
+def _written(plans: Sequence[FilePlan]) -> dict[str, bytes]:
+    return {fp.rel: fp.after for fp in plans}
+
+
 def _write_and_verify(env: ApplyEnv, p: _Prepared, plans: list[FilePlan], h: str) -> None:
-    """4.3절 7. 하나라도 어긋나면 모든 대상 파일을 원래 바이트로 되돌린다."""
+    """4.3절 7. 하나라도 어긋나면 이번에 쓴 바이트 그대로인 파일을 원래 바이트로 되돌린다(_undo)."""
     try:
-        _write_all(env.src_dir, {fp.rel: fp.after for fp in plans}, env.replace)
+        _write_all(env.src_dir, _written(plans), env.replace)
         for fp in plans:
             verify_file(env.src_dir, fp)
         if _compile(env.src_dir, env.settings).hash != h:
             raise ApplyError("쓴 원본의 컴파일 해시가 임시 복사본과 다르다")
     except Exception as exc:
-        _restore(env.src_dir, p.files)
-        log.warning("제안 %s 반영 중 실패해 원복했다: %s", p.record.proposal_id, exc)
-        raise ApplyError(f"원본 쓰기·검증에 실패해 모든 대상 파일을 원복했다: {escape_text(str(exc), 300, keep_printable=True)}"
-                         ) from exc
+        foreign = _undo(env.src_dir, _written(plans), p.base_files)
+        log.warning("제안 %s 반영 중 실패해 원복했다(남긴 파일 %s): %s", p.record.proposal_id, foreign, exc)
+        raise ApplyError(f"원본 쓰기·검증에 실패해 이번에 쓴 파일을 원복했다{_kept_note(foreign)}: "
+                         f"{escape_text(str(exc), 300, keep_printable=True)}") from exc
+
+
+def _hash_now(env: ApplyEnv) -> str | None:
+    """지금 원본의 컴파일 해시. 컴파일이 안 되면 None(해시 불일치로 다룬다)."""
+    try:
+        return _compile(env.src_dir, env.settings).hash
+    except ApplyError:
+        return None
+
+
+def _neo4j_moved(env: ApplyEnv) -> str | None:
+    """기록 직전에 Neo4j 현재 버전을 다시 읽어, 시작할 때와 다르면 그 버전(U7 R2b)."""
+    now = env.current_version()
+    return None if now == env.current.version else now
 
 
 # ---------------------------------------------------------------- 진입점
@@ -632,7 +732,7 @@ def apply_proposal(env: ApplyEnv, proposal_id: str, *, decided_by: str | None,
         if record.status not in (DRAFT, APPROVED):
             raise ApplyError(f"제안 상태가 {record.status}라 반영하지 않는다(draft만. approved는 기록 재실행)")
         draft = _content(record, edited)
-        p = _prepare(env, record, draft)
+        p = _prepare(env, record, draft, edited is not None)
         if record.status == APPROVED and p.fresh:
             raise ApplyError("운영 DB에는 approved인데 ontology/에 이 제안의 조각이 없다. git 기록을 확인한다")
         check = _check(env, p)
@@ -652,16 +752,24 @@ def apply_proposal(env: ApplyEnv, proposal_id: str, *, decided_by: str | None,
 
 def _record_approval(env: ApplyEnv, p: _Prepared, plans: list[FilePlan], h: str, operator: str,
                      check: ProposalCheck, edited: bool) -> ApplyMode:
-    """4.3절 8. 해시를 다시 보고 draft → approved. 전이에 지면 이 제안의 조각을 걷어 낸다(E38)."""
+    """4.3절 8. 해시와 Neo4j 현재 버전을 다시 보고 draft → approved. 전이에 지면 이 제안의 조각을 걷어 낸다(E38).
+    걷어 내는 것은 지금 바이트가 조각을 붙인 바이트 그대로인 파일뿐이다(_undo). 해시·버전이 달라졌을 때는 이번 실행에서
+    쓴 경우(3(a))에만 걷어 낸다(3(b)는 앞선 실행이 쓴 파일이라 그대로 둔다)."""
     record = p.record
-    if _compile(env.src_dir, env.settings).hash != h:
-        if p.fresh:
-            _restore(env.src_dir, p.files)
-        raise ApplyError("운영 DB에 기록하기 직전 원본의 컴파일 해시가 달라졌다(다른 변경이 끼어들었다). 기록하지 않았다")
+    written = _written(plans)
+    if _hash_now(env) != h:
+        foreign = _undo(env.src_dir, written, p.base_files) if p.fresh else []
+        raise ApplyError("운영 DB에 기록하기 직전 원본의 컴파일 해시가 달라졌다(다른 변경이 끼어들었다). 기록하지 않았다"
+                         f"{_kept_note(foreign)}")
     if record.status == APPROVED:
         if record.target_version != p.target:
             raise ApplyError(f"이미 approved인데 목표 버전이 {record.target_version}이다(지금 계산 {p.target})")
         return "unchanged"
+    moved = _neo4j_moved(env)
+    if moved is not None:
+        foreign = _undo(env.src_dir, written, p.base_files) if p.fresh else []
+        raise ApplyError(f"운영 DB에 기록하기 직전 Neo4j 현재 버전이 {env.current.version}에서 {escape_text(moved)}로 "
+                         f"바뀌었다(다른 곳에서 sync했다). 기록하지 않았다{_kept_note(foreign)}")
     fields: dict[str, Any] = {"decided_by": operator, "decided_at": now_iso(), "target_version": p.target}
     if edited:  # 수정본 기준으로 새 코드·목표 클래스·검사 결과를 다시 쓴다(class_suggestion이 수정본을 따른다, R2)
         fields |= {"edited": p.draft.model_dump(mode="json"), "new_codes": list(draft_new_codes(p.draft, p.base)),
@@ -669,14 +777,15 @@ def _record_approval(env: ApplyEnv, p: _Prepared, plans: list[FilePlan], h: str,
     if env.store.transition(record.proposal_id, from_={DRAFT}, to=APPROVED, **fields):
         return "applied" if p.fresh else "recorded"
     latest = env.store.get(record.proposal_id)
-    _restore(env.src_dir, p.base_files)
+    foreign = _undo(env.src_dir, written, p.base_files)
     raise ApplyError(f"운영 DB 전이(draft → approved)에 실패했다(지금 상태 {latest.status if latest else '없음'}). "
-                     "다른 프로세스가 상태를 바꿨다. 덧붙인 조각을 모두 걷어 냈다")
+                     f"다른 프로세스가 상태를 바꿨다. 덧붙인 조각을 걷어 냈다{_kept_note(foreign)}")
 
 
 def revert_proposal(env: ApplyEnv, proposal_id: str) -> ApplyResult:
-    """apply --revert(커밋 전 취소): 조각을 잘라 원래 파일로 되돌리고 approved → draft(decided_by·decided_at·target_version을
-    비운다). ontology/의 커밋하지 않은 변경이 정확히 이 제안의 조각뿐일 때만 한다(2R13)."""
+    """revert(= apply --revert, 커밋 전 취소): 조각을 잘라 원래 파일로 되돌리고 approved → draft(저장소가 decided_by·
+    decided_at·target_version을 비운다, U7 R1). 이 제안의 대상 파일이 모두 커밋하지 않은 변경이고 그 밖에는 커밋하지 않은
+    변경이 없을 때만 한다(2R13, U7 db F1). 이미 커밋했으면 git revert로 되돌린다."""
     with proposal_lock(env.src_dir):
         record = _record(env.store, proposal_id)
         if record.status != APPROVED:
@@ -688,12 +797,17 @@ def revert_proposal(env: ApplyEnv, proposal_id: str) -> ApplyResult:
             raise ApplyError(f"목표 버전 {record.target_version}이(가) Neo4j 현재 {current.version}에서 올린 {target}이 아니다"
                              "(이미 sync했으면 되돌리지 않는다)")
         files = read_files(env.src_dir, needed_files(draft))
+        dirty = env.changed_files() - {LOCK_NAME}
+        committed = sorted(set(files) - dirty)
+        if committed:
+            raise ApplyError(f"대상 파일 {committed}에 커밋하지 않은 변경이 없다(이미 커밋했다). 커밋한 반영은 이 명령으로 "
+                             "되돌리지 않는다. git revert로 되돌린다")
+        outside = sorted(dirty - set(files))
+        if outside:
+            raise ApplyError(f"커밋하지 않은 변경이 조각 밖에도 있다: {outside}")
         base_files = strip_plan(files, draft, proposal_id, current.version, target)
         if base_files is None:
             raise ApplyError("ontology/가 이 제안을 적용한 결과가 아니다(조각이 없거나 조각 뒤에 다른 변경이 있다)")
-        outside = sorted(env.changed_files() - {LOCK_NAME} - set(files))
-        if outside:
-            raise ApplyError(f"커밋하지 않은 변경이 조각 밖에도 있다: {outside}")
         with _scratch(env.src_dir, base_files) as copy:
             if _compile(copy, env.settings).hash != current.hash:
                 raise ApplyError("조각을 잘라 낸 원본이 Neo4j 현재와 같지 않다")
@@ -704,14 +818,20 @@ def revert_proposal(env: ApplyEnv, proposal_id: str) -> ApplyResult:
             if _compile(env.src_dir, env.settings).hash != current.hash:
                 raise ApplyError("되돌린 원본의 컴파일 해시가 Neo4j 현재와 다르다")
         except Exception as exc:
-            _restore(env.src_dir, files)
-            raise ApplyError(f"되돌리기에 실패해 반영된 상태로 원복했다: {escape_text(str(exc), 300, keep_printable=True)}"
-                             ) from exc
-        if not env.store.transition(proposal_id, from_={APPROVED}, to=DRAFT, decided_by=None, decided_at=None,
-                                    target_version=None):
-            _restore(env.src_dir, files)
-            raise ApplyError("운영 DB 전이(approved → draft)에 실패했다(다른 프로세스가 상태를 바꿨다). 파일을 반영된 상태로 원복했다")
-        left = sorted(env.changed_files() - {LOCK_NAME})
+            foreign = _undo(env.src_dir, base_files, files)
+            raise ApplyError(f"되돌리기에 실패해 반영된 상태로 원복했다{_kept_note(foreign)}: "
+                             f"{escape_text(str(exc), 300, keep_printable=True)}") from exc
+        moved = _neo4j_moved(env)
+        if moved is not None:
+            foreign = _undo(env.src_dir, base_files, files)
+            raise ApplyError(f"운영 DB에 기록하기 직전 Neo4j 현재 버전이 {current.version}에서 {escape_text(moved)}로 "
+                             f"바뀌었다(다른 곳에서 sync했다). 파일을 반영된 상태로 원복했다{_kept_note(foreign)}")
+        if not env.store.transition(proposal_id, from_={APPROVED}, to=DRAFT):
+            foreign = _undo(env.src_dir, base_files, files)
+            raise ApplyError("운영 DB 전이(approved → draft)에 실패했다(다른 프로세스가 상태를 바꿨다). "
+                             f"파일을 반영된 상태로 원복했다{_kept_note(foreign)}")
+        # 되돌린 대상 파일은 반영 전 바이트다. git이 아직 변경으로 보는 것(줄 끝 변환 등)은 경고에서 뺀다(U7 db F1)
+        left = sorted(env.changed_files() - {LOCK_NAME} - set(base_files))
     warnings = [f"되돌린 뒤에도 커밋하지 않은 변경이 남았다: {left}"] if left else []
     return ApplyResult(proposal_id=proposal_id, mode="reverted", base_version=current.version, target_version=target,
                        files=sorted(base_files), new_codes=record.new_codes, warnings=warnings)

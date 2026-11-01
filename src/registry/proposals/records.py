@@ -42,11 +42,12 @@ STATUS_GROUPS: Mapping[str, frozenset[ProposalStatus]] = {
 }
 IN_FLIGHT_STATUSES = STATUS_GROUPS["in_flight"]
 TERMINAL_STATUSES = STATUS_GROUPS["closed"]
-# 사람이 승인했을 수 있는 상태. class_suggestion 후보를 고르는 첫 거름이다(E23, draft는 아니다).
-# superseded는 draft·invalid에서도 오므로, 승인에서 온 것(decided_by가 공백 아닌 것)만 대상이다. 판정은
-# proposals/followup.human_approved 한 곳이다(U5, db U4 F1). decided_by는 approve·reject 때만 기록되고 rejected는
-# superseded가 될 수 없으므로, decided_by가 있는 superseded는 승인에서 온 것뿐이다
-HUMAN_APPROVED_STATUSES: frozenset[ProposalStatus] = frozenset({"approved", "applied", "superseded"})
+# class_suggestion 후보를 고르는 첫 거름(E23, draft는 아니다). 이 상태라고 모두 사람이 승인한 것은 아니다.
+# approved·applied는 늘 승인에서 오지만, superseded는 draft·invalid에서도 오므로 decided_by가 공백 아닌 것(승인에서 온 것)만
+# 대상이다. 그 조건까지 합친 판정은 proposals/followup.human_approved 한 곳이다(U5 db U4 F1, U7 이름 변경). decided_by는
+# approve·reject 때만 기록되고(revert가 비운다) rejected는 superseded가 될 수 없으므로, decided_by가 있는 superseded는 승인에서
+# 온 것뿐이다
+SUGGESTION_BASE_STATUSES: frozenset[ProposalStatus] = frozenset({"approved", "applied", "superseded"})
 
 # 전이 표(3절 '상태 전이'). (없음) → queued는 ProposalStore.request만 한다. 이 표 밖의 전이는 transition이 거부한다
 TRANSITIONS: Mapping[ProposalStatus, frozenset[ProposalStatus]] = {
@@ -163,7 +164,9 @@ class ProposalStore(Protocol):
 
     def transition(self, proposal_id: str, *, from_: set[ProposalStatus], to: ProposalStatus,
                    **fields: Any) -> bool:
-        """조건부 UPDATE(WHERE status IN from_). rowcount == 1이면 True. TRANSITIONS 밖이면 ValueError."""
+        """조건부 UPDATE(WHERE status IN from_). rowcount == 1이면 True. TRANSITIONS 밖이면 ValueError.
+        decided_by는 approved·rejected로 갈 때만 쓰고, approved → draft(revert)는 decided_by·decided_at·target_version을
+        저장소가 비운다(그 셋에 값을 넘기면 ValueError, U7 R1)."""
         ...
 
     def fail_stale(self, *, error_code: ProposalErrorCode) -> int:

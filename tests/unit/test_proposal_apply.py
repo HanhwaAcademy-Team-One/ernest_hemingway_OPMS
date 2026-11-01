@@ -20,10 +20,10 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.proposals import followup
 from registry.proposals.apply import (
-    LOCK_MESSAGE, LOCK_NAME, TMP_SUFFIX, ApplyEnv, ApplyError, apply_proposal, build_plan, minor_bump, needed_files,
-    revert_proposal,
+    LOCK_MESSAGE, LOCK_NAME, OPERATOR_MAX_CHARS, TMP_SUFFIX, ApplyEnv, ApplyError, apply_proposal, build_plan,
+    minor_bump, needed_files, proposal_lock, require_operator, revert_proposal,
 )
-from registry.proposals.draft import ProposalDraft, ProposedClass
+from registry.proposals.draft import ProposalDraft, ProposalQuote, ProposedClass, ProposedConcept
 from registry.proposals.records import ProposalStatus
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
@@ -33,6 +33,7 @@ from tests.proposal_util import (
 )
 
 EOLS = ("lf", "crlf")
+RLO, HANGUL_FILLER, ZWSP = chr(0x202E), chr(0x3164), chr(0x200B)  # 양방향 제어·한글 채움·제로폭 공백
 
 
 @pytest.fixture
@@ -69,9 +70,12 @@ class Dirty:
 
 
 def make_env(src: Path, store: Any, base: CompiledOntology, settings: Settings, dirty: Dirty | None = None,
-             replace: Callable[[Path, Path], None] = os.replace) -> ApplyEnv:
+             replace: Callable[[Path, Path], None] = os.replace,
+             current_version: Callable[[], str] | None = None) -> ApplyEnv:
+    """current_version은 기록 직전 Neo4j 현재 버전 재조회의 대역(기본: 시작할 때와 같다)."""
     return ApplyEnv(src_dir=src, store=store, history=FileOntologyHistory(FileOntologySource(FIXTURE_DIR)),
-                    current=base, settings=settings, changed_files=dirty or Dirty(), replace=replace)
+                    current=base, current_version=current_version or (lambda: base.version), settings=settings,
+                    changed_files=dirty or Dirty(), replace=replace)
 
 
 def staged(store: SqlProposalStore, ops: SqlOpsRepo, draft: ProposalDraft, base: CompiledOntology,
@@ -168,6 +172,13 @@ BREAKS: dict[str, tuple[Callable[[Path], None], str]] = {
     "csv_header": (lambda src: (src / "vocab/terms.csv").write_bytes(
         (src / "vocab/terms.csv").read_bytes().replace(b"target_type,target_code,text,lang",
                                                        b'"target_type",target_code,text,lang', 1)), "머리글"),
+    # 파일은 줄바꿈으로 끝난다(U7 25 F1). 기존 바이트에 줄바꿈을 더하지 않고 거부한다
+    "no_final_newline_yaml": (lambda src: (src / "classes.yaml").write_bytes(
+        (src / "classes.yaml").read_bytes().rstrip(b"\n")), "줄바꿈으로 끝나지 않는다"),
+    "no_final_newline_csv": (lambda src: (src / "vocab/terms.csv").write_bytes(
+        (src / "vocab/terms.csv").read_bytes().rstrip(b"\n")), "줄바꿈으로 끝나지 않는다"),
+    "no_final_newline_version": (lambda src: (src / "ontology.yaml").write_bytes(
+        (src / "ontology.yaml").read_bytes().rstrip(b"\n")), "줄바꿈으로 끝나지 않는다"),
 }
 
 
@@ -198,11 +209,17 @@ def test_duplicate_key_refused_before_writing(draft: ProposalDraft) -> None:
         build_plan(terms, draft, PROPOSAL_ID, "0.3.0", "0.4.0")
 
 
-def test_file_without_trailing_newline_gets_one(draft: ProposalDraft) -> None:
-    files = {rel: (FIXTURE_DIR / rel).read_bytes() for rel in needed_files(draft)}
-    files["classes.yaml"] = files["classes.yaml"].rstrip(b"\n")
-    plan = {p.rel: p for p in build_plan(files, draft, PROPOSAL_ID, "0.3.0", "0.4.0")}
-    assert plan["classes.yaml"].after == expected_files("lf")["classes.yaml"]  # 줄바꿈 하나만 더해진다
+@pytest.mark.parametrize("rel", ["classes.yaml", "vocab/terms.csv", "ontology.yaml"])
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"])
+def test_file_without_trailing_newline_is_refused(draft: ProposalDraft, rel: str, ending: bytes) -> None:
+    """형식 전제 '파일은 줄바꿈으로 끝난다'(U7 25 F1). 예전에는 줄바꿈을 하나 더했지만 기존 바이트를 바꾸지 않는 원칙대로 거부한다."""
+    files = {r: (FIXTURE_DIR / r).read_bytes().replace(b"\n", ending) for r in needed_files(draft)}
+    files[rel] = files[rel].removesuffix(ending)
+    with pytest.raises(ApplyError, match=f"{rel}: 파일이 줄바꿈으로 끝나지 않는다"):
+        build_plan(files, draft, PROPOSAL_ID, "0.3.0", "0.4.0")
+    files[rel] = b""
+    with pytest.raises(ApplyError, match="줄바꿈으로 끝나지 않는다"):  # 빈 파일도 같다
+        build_plan(files, draft, PROPOSAL_ID, "0.3.0", "0.4.0")
 
 
 # ---------------------------------------------------------------- 실패 주입 → 모든 파일 원복
@@ -229,22 +246,79 @@ def test_failure_while_replacing_restores_every_file(tmp_path: Path, fail_at: in
     assert store.get(pid).status == "draft"  # type: ignore[union-attr]
 
 
+FOREIGN_PROPERTY = b"  injected: {label: {ko: x}, datatype: string}\n"  # 다른 프로세스·사람이 끼워 넣은 줄(해시가 바뀐다)
+
+
 def test_corrupted_write_is_caught_by_verification_and_restored(tmp_path: Path, store: SqlProposalStore,
                                                                 ops: SqlOpsRepo, draft: ProposalDraft,
                                                                 base: CompiledOntology, settings: Settings) -> None:
-    """교체는 됐지만 내용이 계획과 다르면(다른 프로세스가 끼어든 경우 등) 검증 ①②가 잡고 모두 원복한다."""
+    """교체는 됐지만 내용이 계획과 다르면(다른 프로세스가 끼어든 경우 등) 검증 ①②가 잡는다. 원복은 이번에 쓴 바이트 그대로인
+    파일만 하고, 남이 바꾼 파일은 그 바이트를 두고 목록으로 알린다(U7 db F2)."""
     src = copy_source(tmp_path / "ontology")
     before = snapshot_bytes(src)
+    meddled: dict[str, bytes] = {}
 
     def corrupt(tmp: Path, path: Path) -> None:
         os.replace(tmp, path)
         if path.name == "properties.yaml":
-            path.write_bytes(path.read_bytes() + b"  injected: {label: {ko: x}, datatype: string}\n")
+            path.write_bytes(path.read_bytes() + FOREIGN_PROPERTY)
+            meddled["properties.yaml"] = path.read_bytes()
 
     pid = staged(store, ops, draft, base)
-    with pytest.raises(ApplyError, match="원복"):
+    with pytest.raises(ApplyError, match=r"원복.*\['properties.yaml'\].*git으로 확인"):
         apply_proposal(make_env(src, store, base, settings, replace=corrupt), pid, decided_by="admin")
+    assert snapshot_bytes(src) == {**before, **meddled}  # 남의 바이트는 그대로, 나머지는 원래 바이트
+    assert not list(src.rglob(f"*{TMP_SUFFIX}"))
+    assert store.get(pid).status == "draft"  # type: ignore[union-attr]
+
+
+def test_change_between_write_and_record_keeps_foreign_bytes(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                             draft: ProposalDraft, base: CompiledOntology,
+                                                             settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """쓰기·검증이 끝난 뒤 기록 전에 다른 변경이 파일 하나에 끼어들면(해시 재확인 직전 주입) 기록하지 않는다. 그 파일은 남의
+    바이트를 두고, 나머지 대상 파일만 원래 바이트로 되돌린다. 상태는 draft 그대로다(U7 db F2)."""
+    from registry.proposals import apply as apply_mod
+
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    original = apply_mod._hash_now
+
+    def meddle(env: ApplyEnv) -> str | None:
+        path = src / "properties.yaml"
+        path.write_bytes(path.read_bytes() + FOREIGN_PROPERTY)
+        return original(env)
+
+    monkeypatch.setattr(apply_mod, "_hash_now", meddle)
+    pid = staged(store, ops, draft, base)
+    with pytest.raises(ApplyError, match=r"해시가 달라졌다.*\['properties.yaml'\].*git으로 확인"):
+        apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
+    after = snapshot_bytes(src)
+    assert after["properties.yaml"].endswith(FOREIGN_PROPERTY)  # 남의 바이트(우리 조각 + 끼워 넣은 줄)
+    assert {rel: data for rel, data in after.items() if rel != "properties.yaml"} == {
+        rel: data for rel, data in before.items() if rel != "properties.yaml"}
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by) == ("draft", None)
+
+
+def test_neo4j_moved_before_record_refuses_and_restores(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                        draft: ProposalDraft, base: CompiledOntology,
+                                                        settings: Settings) -> None:
+    """기록 직전에 Neo4j 현재 버전을 다시 읽어 시작할 때와 다르면(다른 작업 폴더에서 sync) 기록하지 않고 이번에 쓴 파일을
+    되돌린다(U7 R2b)."""
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    pid = staged(store, ops, draft, base)
+    reads: list[str] = []
+
+    def moved() -> str:
+        reads.append("0.4.0")
+        return "0.4.0"
+
+    with pytest.raises(ApplyError, match="Neo4j 현재 버전이 0.3.0에서 0.4.0로 바뀌었다"):
+        apply_proposal(make_env(src, store, base, settings, current_version=moved), pid, decided_by="admin")
+    assert reads == ["0.4.0"]  # 쓰기·해시 재확인 뒤 한 번
     assert_untouched(src, before)
+    assert store.get(pid).status == "draft"  # type: ignore[union-attr]
 
 
 class LosingStore:
@@ -274,6 +348,29 @@ def test_transition_lost_restores_files(tmp_path: Path, store: SqlProposalStore,
     assert store.get(pid).status == "rejected"  # type: ignore[union-attr]
 
 
+def test_transition_lost_keeps_files_someone_else_changed(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                          draft: ProposalDraft, base: CompiledOntology,
+                                                          settings: Settings) -> None:
+    """전이에 졌을 때도 걷어 내는 것은 조각을 붙인 바이트 그대로인 파일뿐이다. 그사이 사람이 고친 파일은 둔다(U7 db F2)."""
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    pid = staged(store, ops, draft, base)
+    edited: dict[str, bytes] = {}
+
+    class Meddling(LosingStore):
+        def transition(self, proposal_id: str, *, from_: set[ProposalStatus], to: ProposalStatus,
+                       **fields: Any) -> bool:
+            path = src / "classes.yaml"
+            path.write_bytes(path.read_bytes() + "  # 사람이 고침\n".encode())
+            edited["classes.yaml"] = path.read_bytes()
+            return False  # 다른 프로세스에 졌다(상태는 draft 그대로)
+
+    with pytest.raises(ApplyError, match=r"지금 상태 draft.*\['classes.yaml'\].*git으로 확인"):
+        apply_proposal(make_env(src, Meddling(store), base, settings), pid, decided_by="admin")
+    assert snapshot_bytes(src) == {**before, **edited}
+    assert store.get(pid).status == "draft"  # type: ignore[union-attr]
+
+
 # ---------------------------------------------------------------- 전제(잠금·승인자·상태·원본 상태)
 
 
@@ -291,15 +388,36 @@ def test_existing_lock_refuses_and_is_left_alone(tmp_path: Path, store: SqlPropo
     assert snapshot_bytes(src) == before  # 남의 잠금은 지우지 않는다
 
 
-@pytest.mark.parametrize("operator", [None, "", "   "])
-def test_blank_approver_is_refused(tmp_path: Path, operator: str | None, store: SqlProposalStore, ops: SqlOpsRepo,
-                                   draft: ProposalDraft, base: CompiledOntology, settings: Settings) -> None:
+def test_lock_is_removed_when_writing_its_content_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """잠금 파일을 만든 뒤 내용 쓰기가 실패해도 잠금 파일을 남기지 않는다(U7 R6)."""
+    from registry.proposals import apply as apply_mod
+
+    def broken(_fd: int, _data: bytes) -> int:
+        raise OSError("디스크 가득(주입)")
+
+    monkeypatch.setattr(apply_mod.os, "write", broken)
+    with pytest.raises(OSError, match="주입"), proposal_lock(tmp_path):
+        pytest.fail("잠금 안으로 들어오지 않는다")
+    assert not (tmp_path / LOCK_NAME).exists()
+
+
+@pytest.mark.parametrize("operator", [None, "", "   ", "a" * (OPERATOR_MAX_CHARS + 1), "kim\nlee", f"kim{RLO}lee",
+                                      f"kim{HANGUL_FILLER}", f"kim{ZWSP}"])
+def test_bad_approver_is_refused(tmp_path: Path, operator: str | None, store: SqlProposalStore, ops: SqlOpsRepo,
+                                 draft: ProposalDraft, base: CompiledOntology, settings: Settings) -> None:
+    """승인자는 공백 아닌 OPERATOR_MAX_CHARS자 이하이고, 출력 가능하며 보이지 않는 문자가 없어야 한다(U7 R4)."""
     src = copy_source(tmp_path / "ontology")
     before = snapshot_bytes(src)
     pid = staged(store, ops, draft, base)
     with pytest.raises(ApplyError, match="승인자"):
         apply_proposal(make_env(src, store, base, settings), pid, decided_by=operator)
     assert_untouched(src, before)
+    assert RLO not in str(pytest.raises(ApplyError, require_operator, operator).value)  # 메시지는 이스케이프
+
+
+def test_approver_rules() -> None:
+    assert require_operator("  김검토 ") == "김검토"
+    assert require_operator("a" * OPERATOR_MAX_CHARS) == "a" * OPERATOR_MAX_CHARS
 
 
 @pytest.mark.parametrize("status", ["invalid", "rejected", "applied"])
@@ -374,6 +492,42 @@ def test_rerun_after_db_failure_records_only(tmp_path: Path, store: SqlProposalS
     assert third.commit_message == first.commit_message
 
 
+def test_rerun_refused_when_changes_outside_target_files(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                         draft: ProposalDraft, base: CompiledOntology,
+                                                         settings: Settings) -> None:
+    """3(b)도 커밋하지 않은 변경이 이 제안의 대상 파일 안에만 있어야 한다(revert와 같은 조건, U7 25 A4)."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    dirty = Dirty()
+    env = make_env(src, store, base, settings, dirty)
+    first = apply_proposal(env, pid, decided_by="admin")
+    assert store.transition(pid, from_={"approved"}, to="draft")
+    (src / "units.csv").write_bytes((src / "units.csv").read_bytes() + b"# local\n")  # 해시는 그대로인 조각 밖 변경
+    dirty.paths = {*first.files, "units.csv"}
+    applied = snapshot_bytes(src)
+    with pytest.raises(ApplyError, match=r"대상 파일 밖 \['units.csv'\]"):
+        apply_proposal(env, pid, decided_by="admin")
+    assert snapshot_bytes(src) == applied and store.get(pid).status == "draft"  # type: ignore[union-attr]
+
+
+def test_rerun_without_edited_hints_to_pass_it_again(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                     draft: ProposalDraft, base: CompiledOntology,
+                                                     settings: Settings) -> None:
+    """--edited로 반영한 뒤 기록만 실패해 다시 실행할 때 --edited를 빠뜨리면 거부하고, 같은 수정본을 다시 넘기라고 안내한다
+    (U7 25 사소). 같은 수정본을 넘기면 기록만 한다."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    dirty = Dirty()
+    env = make_env(src, store, base, settings, dirty)
+    edited = edited_nut(draft)
+    first = apply_proposal(env, pid, decided_by="admin", edited=edited)
+    dirty.paths = set(first.files)
+    assert store.transition(pid, from_={"approved"}, to="draft", edited=None)  # 기록이 빠진 상태를 흉내 낸다
+    with pytest.raises(ApplyError, match="--edited로 반영했다면 같은 수정본을 다시 넘긴다"):
+        apply_proposal(env, pid, decided_by="admin")
+    assert apply_proposal(env, pid, decided_by="admin", edited=edited).mode == "recorded"
+
+
 def test_approved_without_fragment_is_refused(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
                                               draft: ProposalDraft, base: CompiledOntology,
                                               settings: Settings) -> None:
@@ -402,6 +556,7 @@ def test_revert_restores_original_bytes_and_clears_decision(tmp_path: Path, eol:
     dirty.paths = set(applied.files)
     result = revert_proposal(env, pid)
     assert result.mode == "reverted" and snapshot_bytes(src) == original
+    assert result.warnings == []  # git 대역이 아직 대상 파일을 변경으로 보여도 되돌린 파일은 '남은 변경'에 넣지 않는다(U7 db F1)
     row = store.get(pid)
     assert row is not None and (row.status, row.decided_by, row.decided_at, row.target_version) == (
         "draft", None, None, None)
@@ -410,6 +565,40 @@ def test_revert_restores_original_bytes_and_clears_decision(tmp_path: Path, eol:
     dirty.paths = set()  # git이 보기에도 깨끗하다
     again = apply_proposal(env, pid, decided_by="admin")  # 되돌린 뒤 다시 반영할 수 있다
     assert again.mode == "applied" and snapshot_bytes(src) != original
+
+
+@pytest.mark.parametrize("uncommitted", [set(), {"classes.yaml", "properties.yaml"}])
+def test_revert_refused_when_already_committed(tmp_path: Path, uncommitted: set[str], store: SqlProposalStore,
+                                               ops: SqlOpsRepo, draft: ProposalDraft, base: CompiledOntology,
+                                               settings: Settings) -> None:
+    """조각은 있는데 대상 파일(조각 파일과 ontology.yaml)이 모두 커밋하지 않은 변경은 아니면(이미 커밋했다) git revert로
+    되돌리라고 안내하고 거부한다. 바이트는 그대로, 상태는 approved 그대로다(U7 db F1)."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    dirty = Dirty()
+    env = make_env(src, store, base, settings, dirty)
+    apply_proposal(env, pid, decided_by="admin")
+    dirty.paths = set(uncommitted)
+    applied = snapshot_bytes(src)
+    with pytest.raises(ApplyError, match="git revert로 되돌린다"):
+        revert_proposal(env, pid)
+    assert snapshot_bytes(src) == applied
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by) == ("approved", "admin")
+
+
+def test_revert_neo4j_moved_puts_fragment_back(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                               draft: ProposalDraft, base: CompiledOntology, settings: Settings) -> None:
+    """revert도 기록 직전에 Neo4j 현재 버전을 다시 읽는다. 바뀌었으면 조각을 되살리고 approved로 둔다."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    dirty = Dirty()
+    applied = apply_proposal(make_env(src, store, base, settings, dirty), pid, decided_by="admin")
+    dirty.paths = set(applied.files)
+    with_fragment = snapshot_bytes(src)
+    with pytest.raises(ApplyError, match="Neo4j 현재 버전"):
+        revert_proposal(make_env(src, store, base, settings, dirty, current_version=lambda: "0.4.0"), pid)
+    assert snapshot_bytes(src) == with_fragment and store.get(pid).status == "approved"  # type: ignore[union-attr]
 
 
 def test_revert_refused_when_other_changes_exist(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
@@ -519,3 +708,77 @@ def test_edited_must_be_a_valid_draft(tmp_path: Path, store: SqlProposalStore, o
     assert_untouched(src, before)
     row = store.get(pid)
     assert row is not None and row.status == "draft" and row.edited is None
+
+
+def _duplicated(draft: ProposalDraft, what: str) -> dict[str, Any]:
+    data = draft.model_dump(mode="json")
+    if what == "class":
+        data["classes"].append({**data["classes"][1], "label_ko": "또 육각너트"})
+    elif what == "property":
+        data["properties"].append({**data["properties"][0], "label_ko": "또 높이"})
+    elif what == "concept":
+        data["concepts"] = [dict(SUS410), {**SUS410, "pref_label": "또"}]
+    elif what == "constraint":
+        data["constraints"].append({**data["constraints"][0], "required": True})
+    else:  # 같은 클래스의 표기가 normalize_term 기준으로 겹친다
+        data["classes"][1]["terms"] = ["6각너트", "6각 너트"]
+    return data
+
+
+@pytest.mark.parametrize("what", ["class", "property", "concept", "constraint", "terms"])
+def test_edited_with_overlaps_is_not_canonical(tmp_path: Path, what: str, store: SqlProposalStore, ops: SqlOpsRepo,
+                                               draft: ProposalDraft, base: CompiledOntology,
+                                               settings: Settings) -> None:
+    """--edited 정규형 검증은 겹침을 거부한다: 클래스 code, 속성 key, 개념 code, (class_code, prop), 클래스별 표기(U7 25 A1)."""
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    pid = staged(store, ops, draft, base)
+    with pytest.raises(ApplyError, match=r"정규형\(ProposalDraft\)이 아니다: 겹치는 항목"):
+        apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin", edited=_duplicated(draft, what))
+    assert_untouched(src, before)
+    assert store.get(pid).status == "draft"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("field", ["label_ko", "definition", "terms"])
+def test_edited_text_with_surrounding_spaces_is_rejected(tmp_path: Path, field: str, store: SqlProposalStore,
+                                                         ops: SqlOpsRepo, draft: ProposalDraft, base: CompiledOntology,
+                                                         settings: Settings) -> None:
+    """--edited 문장의 앞뒤 공백은 말없이 고치지 않고 제안 검사 text_rejected로 거부한다(U7 25 A2)."""
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    pid = staged(store, ops, draft, base)
+    edited = draft.model_dump(mode="json")
+    hex_nut = edited["classes"][1]
+    if field == "terms":
+        hex_nut["terms"] = [" 6각너트"]
+    else:
+        hex_nut[field] = hex_nut[field] + " "
+    with pytest.raises(ApplyError, match="text_rejected Class:HexNut: .*앞뒤에 공백이 있다"):
+        apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin", edited=edited)
+    assert_untouched(src, before)
+
+
+# ---------------------------------------------------------------- concepts.csv(U7 25 A3)
+
+# 기존 체계에 개념 하나. pref_label에 쉼표가 있어 CSV 인용이 필요하다
+SUS410: dict[str, Any] = {"scheme": "material", "code": "SUS410", "pref_label": "SUS410, 마르텐사이트계",
+                          "broader": "Stainless", "quote": {"block_id": "b6", "quote": "재질 SUS410"}}
+
+
+@pytest.mark.parametrize("eol", EOLS)
+def test_concept_row_bytes(tmp_path: Path, eol: str, store: SqlProposalStore, ops: SqlOpsRepo, draft: ProposalDraft,
+                           base: CompiledOntology, settings: Settings) -> None:
+    """개념 1개를 더한 제안: concepts.csv에는 옛 바이트 뒤에 정해진 열 순서의 행 하나만 붙는다(인용·줄 끝 보존)."""
+    src = copy_source(tmp_path / "ontology", crlf=eol == "crlf")
+    before = snapshot_bytes(src)
+    with_concept = draft.model_copy(update={"concepts": [ProposedConcept(
+        **{**SUS410, "quote": ProposalQuote(**SUS410["quote"])})]})
+    pid = staged(store, ops, with_concept, base)
+    result = apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
+    newline = b"\r\n" if eol == "crlf" else b"\n"
+    row = 'material,SUS410,"SUS410, 마르텐사이트계",Stainless,true,false'.encode()
+    assert (src / "vocab/concepts.csv").read_bytes() == before["vocab/concepts.csv"] + row + newline
+    assert "vocab/concepts.csv" in result.files and "Concept:SUS410" in result.new_codes
+    concept = compiled(src, settings).concepts["SUS410"]
+    assert (concept.pref_label, concept.broader, concept.selectable, concept.is_none) == (
+        "SUS410, 마르텐사이트계", "Stainless", True, False)

@@ -76,3 +76,33 @@ def test_api_process_never_loads_apply() -> None:
     assert not loaded & NEVER_IN_API_PROCESS
     assert loaded <= ALLOWED_IN_API_PROCESS, sorted(loaded - ALLOWED_IN_API_PROCESS)
     assert "registry.proposals.records" in loaded  # 검사가 실제로 무언가를 보고 있다
+
+
+# ---------------------------------------------------------------- apply를 import하는 곳(U7 R3)
+
+SRC_DIR = PROJECT_ROOT / "src" / "registry"
+APPLY_MODULE = "registry.proposals.apply"
+APPLY_IMPORTERS = frozenset({SRC_DIR / "cli.py"})  # 원본(ontology/)을 바꾸는 유일한 경로를 부르는 곳
+
+
+def imports_apply(path: Path) -> bool:
+    """함수 안의 import와 TYPE_CHECKING 블록까지(ast.walk) 본다. `from registry.proposals import apply`도 잡는다."""
+    return any(n == APPLY_MODULE or n.startswith(APPLY_MODULE + ".") for n in imported(path))
+
+
+def test_only_cli_imports_apply() -> None:
+    files = sorted(SRC_DIR.rglob("*.py"))
+    assert SRC_DIR / "proposals" / "apply.py" in files and len(files) > 50  # 검사가 실제로 소스 전체를 본다
+    importers = {p for p in files if p.name != "apply.py" and imports_apply(p)}
+    assert importers == APPLY_IMPORTERS, sorted(str(p.relative_to(SRC_DIR)) for p in importers ^ APPLY_IMPORTERS)
+
+
+def test_apply_checker_sees_nested_imports(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("def f():\n    from registry.proposals.apply import apply_proposal\n",
+                 "if True:\n    import registry.proposals.apply as a\n",
+                 "def g():\n    from registry.proposals import apply\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert imports_apply(sample), code
+    sample.write_text("from registry.proposals import applyx, records\n", encoding="utf-8")
+    assert not imports_apply(sample)

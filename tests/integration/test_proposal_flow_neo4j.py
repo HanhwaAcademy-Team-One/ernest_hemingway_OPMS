@@ -120,8 +120,8 @@ def test_proposal_flow_from_low_confidence_to_new_part(clean_neo4j: Neo4jClient,
     store, ontology = api.services.proposals.store, api.services.ctx.ontology
     assert isinstance(ontology, Neo4jOntologySource)
     env = ApplyEnv(src_dir=src, store=store, history=Neo4jOntologyHistory(clean_neo4j),
-                   current=ontology.load(ontology.current_version()), settings=settings,
-                   changed_files=lambda: git_changes(src))
+                   current=ontology.load(ontology.current_version()), current_version=ontology.current_version,
+                   settings=settings, changed_files=lambda: git_changes(src))
     result = apply_proposal(env, pid, decided_by="admin")
     assert (result.mode, result.target_version) == ("applied", "0.4.0") and git_changes(src) == set(result.files)
     assert api.draft(rid)["class_suggestion"] is None  # 승인했지만 아직 sync 전이라 현재 스냅샷에 HexNut이 없다

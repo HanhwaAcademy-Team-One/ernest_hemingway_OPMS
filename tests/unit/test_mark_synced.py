@@ -152,6 +152,22 @@ def test_nothing_happens_before_the_codes_exist(store: SqlProposalStore, ops: Sq
     assert status_of(store, approved.proposal_id)[0] == "approved"
 
 
+def test_overlapping_approved_are_left_for_a_person(store: SqlProposalStore, ops: SqlOpsRepo, draft: ProposalDraft,
+                                                    base: CompiledOntology, synced_v4: CompiledOntology) -> None:
+    """새 코드가 서로 겹치는 approved가 둘 이상이면 어느 쪽도 applied·superseded로 자동 표시하지 않는다(U7 R2a).
+    겹치지 않는 approved와 draft는 평소대로 표시하고, 보고에 충돌 id를 남긴다."""
+    first = row(store, ops, draft, base, "01A", "approved")
+    second = row(store, ops, draft, base, "01B", "approved")
+    waiting = row(store, ops, draft, base, "01C", "draft")
+    report = synced.mark_synced(store, synced_v4)
+    assert report.conflicts == [first.proposal_id, second.proposal_id]
+    assert (report.applied, report.superseded) == ([], [(waiting.proposal_id, None)])
+    assert status_of(store, first.proposal_id)[0] == status_of(store, second.proposal_id)[0] == "approved"
+    assert any("코드가 겹치는 approved 2건은 표시하지 않았다" in line for line in report.lines())
+    assert [r.proposal_id for r in synced.approved_conflicts(store.list({"approved"}))] == ["01A", "01B"]
+    assert synced.applied_candidates(store.list({"approved"}), synced.current_codes(synced_v4)) == []
+
+
 # ---------------------------------------------------------------- 부르는 곳(E40)
 
 

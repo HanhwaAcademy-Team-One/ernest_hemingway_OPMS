@@ -457,7 +457,7 @@ def test_check9_reports_and_apply_marks_synced_approved(env: Env) -> None:
     synced = proposal(env, "approved", ("Class:HexBolt",), target="0.3.0")
     queued, running = proposal(env, "queued", ()), proposal(env, "running", ())
     stale = proposal(env, "approved", ("Class:HexNut",), target="0.2.0")
-    waiting = proposal(env, "approved", ("Class:HexNut",), target="0.4.0")
+    waiting = proposal(env, "approved", ("Class:FlangeNut",), target="0.4.0")  # stale과 코드가 겹치지 않는다(겹치면 충돌)
     report = env.reconcile()
     found = report.proposals
     assert [r["proposal_id"] for r in found.synced_not_marked] == [synced]
@@ -482,3 +482,20 @@ def test_check9_reports_and_apply_marks_synced_approved(env: Env) -> None:
     assert store.get(waiting).status == store.get(stale).status == "approved"  # type: ignore[union-attr]
     again = env.reconcile(apply=True)
     assert again.marked_applied == [] and again.proposals.synced_not_marked == []
+
+
+def test_check9_overlapping_approved_is_a_conflict_not_marked(env: Env) -> None:
+    """새 코드가 서로 겹치는 approved가 둘 이상이면 --apply도 applied로 바꾸지 않고 '충돌'로 보고한다(U7 R2a)."""
+    first = proposal(env, "approved", ("Class:HexBolt",), target="0.3.0")
+    second = proposal(env, "approved", ("Class:HexBolt", "Property:pitch"), target="0.3.0")
+    report = env.reconcile(apply=True)
+    found = report.proposals
+    assert sorted(r["proposal_id"] for r in found.conflicts) == sorted([first, second])
+    assert found.synced_not_marked == [] and report.marked_applied == [] and report.problems == 2
+    store = proposal_deps(env.ops).store
+    assert {store.get(p).status for p in (first, second)} == {"approved"}  # type: ignore[union-attr]
+    from registry import cli
+
+    lines = cli._reconcile_lines(report, apply=True)
+    assert any(line.startswith("- 9 충돌: 새 코드가 서로 겹치는 approved 제안 2건") and first in line and second in line
+               for line in lines)
