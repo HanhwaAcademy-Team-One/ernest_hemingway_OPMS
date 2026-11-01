@@ -30,6 +30,7 @@ from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
 from registry.api.gates import ConcurrencyGate
+from registry.api.guards import RequestGuardMiddleware
 from registry.api.runner import Runner
 from registry.config import get_settings
 from registry.context import build_backend
@@ -72,10 +73,14 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app(services: ApiServices | None = None) -> FastAPI:
-    app = FastAPI(title="parts-registry API", version=CONTRACT_VERSION, docs_url="/docs", lifespan=_lifespan)
+    # strict_content_type: Content-Type 없는 본문을 JSON으로 읽지 않는다(FastAPI 0.162 기본값이지만 BUG-006 전제라 적어 둔다)
+    app = FastAPI(title="parts-registry API", version=CONTRACT_VERSION, docs_url="/docs", lifespan=_lifespan,
+                  strict_content_type=True)
     app.state.services = services
     app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
     app.add_middleware(BodyLimitMiddleware)  # CR-006 H44. 경로별 본문 상한(settings api.body_limit)을 요청 때 읽는다
+    # BUG-006. Host·Origin·Content-Type 검사(settings api.request_guard). 가장 바깥이라 거부된 요청은 본문 상한·CORS·앱에 닿지 않는다
+    app.add_middleware(RequestGuardMiddleware)
     install_error_handlers(app)
 
     @app.get("/api/health", response_model=Health, tags=["health"])

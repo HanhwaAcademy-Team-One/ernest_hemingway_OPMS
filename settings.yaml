@@ -96,6 +96,17 @@ api:
   # 2는 U5의 load 확인(uv run pytest -q -m load tests/load, 데모 백엔드·파일 SQLite, 작업 스레드 2·4)을 통과한 값이다(CR-008 P23).
   # 4는 실제 모델 측정(공급자 rate limit) 전에는 쓰지 않는다
   runner_workers: 2
+  # BUG-006. 인증 없는 로컬 API를 다른 사이트의 페이지가 부르지 못하게 하는 검사(api/guards.py)
+  request_guard:
+    # Host 머리의 호스트(포트 제외)가 이 중 하나여야 한다(DNS rebinding 방지). 다르면 400 INVALID_HOST.
+    # Vite 개발 프록시는 changeOrigin으로 Host를 대상(127.0.0.1:8000, REGISTRY_API_URL)으로 바꿔 보낸다. 대상을 다른 이름으로
+    # 바꾸면 그 이름을 여기에 더한다.
+    # testserver는 Starlette TestClient의 기본 Host다. 점 없는 사설 이름이라 공개 DNS로 남의 페이지가 이 이름을 쓰게 할 수 없다
+    allowed_hosts: ["127.0.0.1", "localhost", "testserver"]
+    # 쓰기 요청(POST·PUT·PATCH·DELETE)에 Origin이 있으면 Host와 같은 출처이거나 이 목록에 있어야 한다(아니면 403 FORBIDDEN_ORIGIN).
+    # Swagger(/docs)는 같은 출처라 적지 않는다. 아래는 Vite 개발 서버 화면의 출처다. 프록시는 Origin을 바꾸지 않고 넘기고,
+    # 화면이 API를 바로 부를 때(VITE_API_BASE)도 같다. app.py의 CORS 허용 출처(DEV_ORIGINS)와 같다(test_request_guard가 확인)
+    allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 part_no:               # 신규 품번 형식(CR-001). 첫 발급 뒤에는 바꾸지 않는다(:Sequence에 기록해 검사)
   prefix: "P-"

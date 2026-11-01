@@ -503,3 +503,25 @@ def test_review_queue_section(settings: Settings, tmp_path: Path) -> None:
         path.write_text(text.replace("recheck_part_nos_max: 5", bad, 1), encoding="utf-8")
         with pytest.raises(ValidationError, match="review_queue"):
             load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+# ---------------------------------------------------------------- 요청 출처 검사(BUG-006)
+
+
+def test_bug006_request_guard_values(settings: Settings) -> None:
+    guard = settings.api.request_guard
+    assert guard.allowed_hosts == ("127.0.0.1", "localhost", "testserver")
+    assert guard.allowed_origins == ("http://localhost:5173", "http://127.0.0.1:5173")
+
+
+@pytest.mark.parametrize("old, new", [
+    ('allowed_hosts: ["127.0.0.1", "localhost", "testserver"]', "allowed_hosts: []"),
+    ('allowed_hosts: ["127.0.0.1", "localhost", "testserver"]', 'allowed_hosts: ["*"]'),
+    ('allowed_hosts: ["127.0.0.1", "localhost", "testserver"]', 'allowed_hosts: ["localhost:8000"]'),
+    ('allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]', 'allowed_origins: ["null"]'),
+    ('allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]', 'allowed_origins: ["http://localhost:5173/"]'),
+])
+def test_bad_request_guard_is_rejected(tmp_path: Path, old: str, new: str) -> None:
+    path = _with_text(tmp_path, old, new)
+    with pytest.raises(ValidationError, match="request_guard"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
