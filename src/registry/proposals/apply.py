@@ -54,9 +54,11 @@ from registry.ontology.diff import Change, diff_compiled
 from registry.ontology.spec import SourceError, SourceFiles, read_source
 from registry.proposals.check import HANGUL, SIBLING_MARKERS, ProposalCheck, apply_draft, check_proposal
 from registry.ontology.terms import normalize_term
+from registry.ops_commands import PROPOSAL_MARK_SYNCED
 from registry.proposals.draft import ProposalDraft, escape_target, escape_text, is_hidden
 from registry.proposals.draft import new_codes as draft_new_codes
 from registry.proposals.records import OntologyHistory, ProposalRecord, ProposalStatus, ProposalStore
+from registry.proposals.synced import current_codes
 
 log = logging.getLogger(__name__)
 
@@ -720,6 +722,11 @@ def _neo4j_moved(env: ApplyEnv) -> str | None:
     return None if now == env.current.version else now
 
 
+def _already_synced(env: ApplyEnv, record: ProposalRecord) -> bool:
+    """새 코드가 모두 Neo4j 현재 스냅샷에 있다(mark-synced의 applied 판정과 같은 기준, BUG-002). 새 코드가 없으면 False."""
+    return bool(record.new_codes) and set(record.new_codes) <= current_codes(env.current)
+
+
 # ---------------------------------------------------------------- 진입점
 
 
@@ -731,6 +738,10 @@ def apply_proposal(env: ApplyEnv, proposal_id: str, *, decided_by: str | None,
         record = _record(env.store, proposal_id)
         if record.status not in (DRAFT, APPROVED):
             raise ApplyError(f"제안 상태가 {record.status}라 반영하지 않는다(draft만. approved는 기록 재실행)")
+        if record.status == APPROVED and _already_synced(env, record):
+            raise ApplyError(f"이 제안의 새 코드가 이미 Neo4j 현재 {env.current.version}에 있다(sync는 끝났고 applied 표시만 "
+                             f"남았다. 예: --allow-dirty sync). 다시 apply하지 않는다. 반영을 커밋했으면 "
+                             f"`{PROPOSAL_MARK_SYNCED}`로 표시한다(커밋 전이면 커밋 먼저)")
         draft = _content(record, edited)
         p = _prepare(env, record, draft, edited is not None)
         if record.status == APPROVED and p.fresh:

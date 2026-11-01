@@ -18,6 +18,7 @@ from registry.config import Settings
 from registry.contract_examples import spec06_low_confidence
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
+from registry.ops_commands import PROPOSAL_MARK_SYNCED
 from registry.proposals import followup
 from registry.proposals.apply import (
     LOCK_MESSAGE, LOCK_NAME, OPERATOR_MAX_CHARS, TMP_SUFFIX, ApplyEnv, ApplyError, apply_proposal, build_plan,
@@ -538,6 +539,27 @@ def test_approved_without_fragment_is_refused(tmp_path: Path, store: SqlProposal
     with pytest.raises(ApplyError, match="조각이 없다"):
         apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
     assert_untouched(src, before)
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "uncommitted"])
+def test_approved_already_synced_hints_mark_synced(tmp_path: Path, committed: bool, store: SqlProposalStore,
+                                                   ops: SqlOpsRepo, draft: ProposalDraft, base: CompiledOntology,
+                                                   settings: Settings) -> None:
+    """BUG-002: sync는 끝났는데 mark-synced를 하지 않은(예: --allow-dirty) approved를 다시 apply하면 '조각이 없다'나 일반 원본
+    오류 대신 mark-synced를 안내한다. 커밋 여부와 상관없고, 아무것도 쓰지 않는다."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    applied = apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
+    synced = compiled(src, settings)  # sync 뒤 Neo4j 현재(0.4.0, 이 제안의 코드가 있다)
+    assert synced.version == "0.4.0"
+    dirty = Dirty()
+    dirty.paths = set() if committed else set(applied.files)
+    before, row_before = snapshot_bytes(src), store.get(pid)
+    with pytest.raises(ApplyError, match="mark-synced") as caught:
+        apply_proposal(make_env(src, store, synced, settings, dirty), pid, decided_by="admin")
+    assert PROPOSAL_MARK_SYNCED in str(caught.value) and "조각이 없다" not in str(caught.value)
+    assert_untouched(src, before)
+    assert store.get(pid) == row_before
 
 
 # ---------------------------------------------------------------- --revert

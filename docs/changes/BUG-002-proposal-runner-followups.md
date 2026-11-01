@@ -80,7 +80,8 @@ CR-003 교차 검토에서 남긴 결함 1건과 사소한 문제 3건을 묶었
 
 ### 수정
 - `apply_proposal`에서 상태가 approved이고 `new_codes`가 비어 있지 않으며 모두 Neo4j 현재 스냅샷에 있으면(`synced.current_codes`.
-  mark-synced의 applied 판정과 같은 기준) `_prepare` 전에 멈추고 `ops_commands.PROPOSAL_MARK_SYNCED`를 안내한다. 아무것도 쓰지 않는다
+  mark-synced의 applied 판정과 같은 기준) `_prepare` 전에 멈추고 `ops_commands.PROPOSAL_MARK_SYNCED`를 안내한다. 아무것도 쓰지 않는다.
+  E40(커밋 안 된 반영을 운영 기록으로 남기지 않는다)에 맞춰 '커밋 전이면 커밋 먼저'를 함께 적는다. PRD 11절 apply 항목에 한 문장 더한다
 - 바꾸지 않는 것: 조각이 정말 없는 경우(git으로 되돌림)의 기존 문구와 거부
 
 ### 테스트(`tests/unit/test_proposal_apply.py`)
