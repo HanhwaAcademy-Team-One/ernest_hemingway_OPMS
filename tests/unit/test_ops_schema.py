@@ -13,7 +13,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from registry.stores import ops_repo
-from registry.stores.ops_repo import Base, OntologyProposalRow, SourceDocRow, SqlOpsRepo, UploadBatchRow
+from registry.stores.ops_repo import (
+    Base, OntologyProposalDecisionRow, OntologyProposalRow, SourceDocRow, SqlOpsRepo, UploadBatchRow,
+)
 
 
 def _schema(engine: Engine) -> dict[str, Any]:
@@ -189,3 +191,94 @@ def test_upload_batch_ddl_is_portable_to_postgresql() -> None:
             str(CreateIndex(index).compile(dialect=postgresql.dialect()))
     for ddl in ops_repo._ADD_INDEXES:  # 기존 파일용 고정 DDL은 SQLite·PostgreSQL 공통 문법이다
         assert ddl.startswith(("CREATE INDEX IF NOT EXISTS ", "CREATE UNIQUE INDEX IF NOT EXISTS "))
+
+
+# ---------------------------------------------------------------- CR-010 4.6절: ontology_proposal_decision
+
+DECISION_COLUMNS = ["decision_id", "proposal_id", "seq", "decision", "from_status", "to_status", "reviewer", "comment",
+                    "channel", "content_digest", "basis_version", "decided_at"]
+
+
+def test_decision_table_shape(tmp_path: Path) -> None:
+    """기본 키 decision_id, UNIQUE(proposal_id, seq) 하나(외래 키 조회·마지막 판단·이력을 덮는다), proposal_id 외래 키.
+    CHECK·따로 둔 인덱스는 없다(db R3·사소 1)."""
+    table = _new_db(tmp_path / "ops.sqlite")["ontology_proposal_decision"]
+    assert [c[0] for c in table["columns"]] == DECISION_COLUMNS
+    assert table["pk"] == ["decision_id"]
+    assert [u[1] for u in table["unique"]] == [("proposal_id", "seq")]
+    assert table["fks"] == [(("proposal_id",), "ontology_proposal")]
+    assert [i for i in table["indexes"] if not i[0].startswith("sqlite_autoindex")] == []
+    nullable = {c[0]: c[2] for c in table["columns"]}
+    assert [name for name, ok in nullable.items() if ok] == ["basis_version"]
+    constraints = OntologyProposalDecisionRow.__table__.constraints  # type: ignore[attr-defined]
+    assert sorted(type(c).__name__ for c in constraints) == [
+        "ForeignKeyConstraint", "PrimaryKeyConstraint", "UniqueConstraint"]  # CHECK 없음(reconcile 14가 본다)
+
+
+def test_decision_table_has_no_server_default(tmp_path: Path) -> None:
+    """CR-009 G40: 새 표는 server_default를 두지 않는다(기본값은 파이썬 쪽: comment "", channel "web", decided_at _now)."""
+    table = OntologyProposalDecisionRow.__table__
+    assert [c.name for c in table.columns if c.server_default is not None] == []  # type: ignore[attr-defined]
+    defaults = {c.name: c.default.arg for c in table.columns if c.default is not None}  # type: ignore[attr-defined]
+    assert defaults["comment"] == "" and defaults["channel"] == "web" and callable(defaults["decided_at"])
+    assert set(defaults) == {"comment", "channel", "decided_at"}
+    ops = SqlOpsRepo(_url(tmp_path / "ops.sqlite"))
+    try:
+        found = inspect(ops.engine).get_columns("ontology_proposal_decision")
+    finally:
+        ops.close()
+    assert [c["name"] for c in found if c.get("default") is not None] == []
+    ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))  # type: ignore[arg-type]
+    assert "DEFAULT" not in ddl.upper()
+
+
+def test_decision_table_ddl_is_portable_to_postgresql() -> None:
+    ddl = str(CreateTable(OntologyProposalDecisionRow.__table__).compile(  # type: ignore[arg-type]
+        dialect=postgresql.dialect()))
+    assert "UNIQUE (proposal_id, seq)" in ddl and "FOREIGN KEY(proposal_id) REFERENCES ontology_proposal" in ddl
+    assert "AUTOINCREMENT" not in ddl and "CHECK" not in ddl
+
+
+def test_decision_seq_is_unique_per_proposal(tmp_path: Path) -> None:
+    ops = SqlOpsRepo(_url(tmp_path / "ops.sqlite"))
+    try:
+        ops.add_source_doc(doc_id="D1", doc_no="doc-1", filename="a", path="a", sha256="x", size_bytes=1, supplier=None)
+        ops.create_review_task(review_id="R1", review_no="rv-1", doc_id="D1", status="in_review")
+        with ops.write_session() as s:
+            s.add(OntologyProposalRow(proposal_id="P1", proposal_key="k", review_id="R1", doc_id="D1", review_round=1,
+                                      base_version="0.3.0", prompt_version="1", status="accepted", requested_by="kim",
+                                      last_requested_by="kim"))
+
+        def row(decision_id: str, seq: int, proposal_id: str = "P1") -> OntologyProposalDecisionRow:
+            return OntologyProposalDecisionRow(decision_id=decision_id, proposal_id=proposal_id, seq=seq,
+                                               decision="accept", from_status="draft", to_status="accepted",
+                                               reviewer="kim", content_digest="v1:" + "0" * 64, basis_version=None)
+
+        with ops.write_session() as s:
+            s.add(row("A", 1))
+        with pytest.raises(IntegrityError), ops.write_session() as s:
+            s.add(row("B", 1))
+        with ops.write_session() as s:
+            s.add(row("C", 2))
+        with ops.read_session() as s:
+            saved = s.get(OntologyProposalDecisionRow, "A")
+            assert saved is not None and (saved.comment, saved.channel) == ("", "web") and saved.decided_at
+    finally:
+        ops.close()
+
+
+def test_existing_file_without_the_decision_table_gets_it(tmp_path: Path) -> None:
+    """CR-010 전 파일(표 없음)을 열면 create_all이 표를 만든다(새 표라 _ADD_COLUMNS가 필요 없다). 다시 열어도 같다."""
+    path = tmp_path / "old.sqlite"
+    fresh = _new_db(tmp_path / "fresh.sqlite")
+    _new_db(path)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("DROP TABLE ontology_proposal_decision")
+        conn.commit()
+    finally:
+        conn.close()
+    assert "ontology_proposal_decision" not in _schema_of(path)
+    migrated = _new_db(path)
+    assert migrated["ontology_proposal_decision"] == fresh["ontology_proposal_decision"]
+    assert _new_db(path) == migrated

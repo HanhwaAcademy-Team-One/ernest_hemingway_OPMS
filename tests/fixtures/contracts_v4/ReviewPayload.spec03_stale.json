@@ -1,0 +1,347 @@
+{
+  "contract_version": "4",
+  "review_kind": "register",
+  "review_id": "01JBX9R2D4F6H8K0M2P4S6V8XA",
+  "review_no": "rv-0009",
+  "doc_id": "01JBX9R2C3E5G7J9N1Q3T5W7YB",
+  "doc_no": "doc-0009",
+  "ontology_version": "0.3.0",
+  "review_round": 3,
+  "class": {
+    "code": "HexBolt",
+    "label": "육각볼트",
+    "confidence": 0.9,
+    "signals": {
+      "direct_term": true,
+      "distinguishing_ok": true,
+      "competing": [],
+      "sibling_evidence": []
+    },
+    "reason": "'BOLT, HEX' 표기와 M8-30 규격이 육각볼트를 가리킨다.",
+    "path": [
+      "MechanicalPart",
+      "Fastener",
+      "Bolt",
+      "HexBolt"
+    ],
+    "path_labels": [
+      "기계 부품",
+      "체결 부품",
+      "볼트",
+      "육각볼트"
+    ],
+    "candidates": [
+      {
+        "code": "HexFlangeBolt",
+        "label": "육각플랜지볼트",
+        "rank_score": 0.0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "text",
+      "text": "설계팀 BOM 발췌",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "BOLT, HEX M8-30 STS Zn",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "properties": [
+    {
+      "prop_key": "threadSize",
+      "label": "나사 규격",
+      "value": "M8",
+      "unit": null,
+      "raw_value": "M8",
+      "candidates": null,
+      "raw_text": "BOLT, HEX M8-30 STS Zn",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "string",
+      "canonical_unit": null,
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "length",
+      "label": "길이",
+      "value": 30.0,
+      "unit": "mm",
+      "raw_value": "30",
+      "candidates": null,
+      "raw_text": "BOLT, HEX M8-30 STS Zn",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "material",
+      "label": "재질",
+      "value": "SUS316",
+      "unit": null,
+      "raw_value": "SUS316",
+      "candidates": null,
+      "raw_text": "BOLT, HEX M8-30 STS Zn",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "human",
+        "code"
+      ],
+      "confidence": 1.0,
+      "required": true,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "allowed": [
+        {
+          "code": "SUS304",
+          "label": "SUS304"
+        },
+        {
+          "code": "SUS316",
+          "label": "SUS316"
+        },
+        {
+          "code": "SCM435",
+          "label": "SCM435"
+        }
+      ],
+      "source": "override",
+      "status": "ok"
+    },
+    {
+      "prop_key": "surfaceTreatment",
+      "label": "표면처리",
+      "value": "ZincPlated",
+      "unit": null,
+      "raw_value": "Zn",
+      "candidates": null,
+      "raw_text": "BOLT, HEX M8-30 STS Zn",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.9,
+      "required": true,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "allowed": [
+        {
+          "code": "ZincPlated",
+          "label": "아연도금"
+        },
+        {
+          "code": "ZincChromate",
+          "label": "아연도금+크로메이트"
+        },
+        {
+          "code": "Plain",
+          "label": "무처리"
+        }
+      ],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "pitch",
+      "label": "피치",
+      "value": null,
+      "unit": null,
+      "raw_value": null,
+      "candidates": null,
+      "raw_text": null,
+      "block_id": null,
+      "presence": "not_found",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.0,
+      "required": false,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "strengthGrade",
+      "label": "강도 등급",
+      "value": "A4-80",
+      "unit": null,
+      "raw_value": "A4-80",
+      "candidates": null,
+      "raw_text": "BOLT, HEX M8-30 STS Zn",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "human",
+        "code"
+      ],
+      "confidence": 1.0,
+      "required": true,
+      "datatype": "string",
+      "canonical_unit": null,
+      "allowed": [],
+      "source": "override",
+      "status": "ok"
+    },
+    {
+      "prop_key": "widthAcrossFlats",
+      "label": "이면폭",
+      "value": null,
+      "unit": null,
+      "raw_value": null,
+      "candidates": null,
+      "raw_text": null,
+      "block_id": null,
+      "presence": "not_found",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.0,
+      "required": false,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    }
+  ],
+  "issues": [
+    {
+      "stage": "dedupe",
+      "level": "warning",
+      "prop_key": null,
+      "code": "duplicate_confirmed",
+      "message": "P-00000000004와 같은 부품으로 판정됐다. 승인하려면 P-00000000004에 연결해야 한다",
+      "data": {
+        "part_no": "P-00000000004"
+      }
+    },
+    {
+      "stage": "register",
+      "level": "error",
+      "prop_key": null,
+      "code": "duplicate_appeared",
+      "message": "검토 중 같은 부품이 P-00000000004로 먼저 등록돼 신규 등록을 되돌렸다",
+      "data": {
+        "part_no": "P-00000000004"
+      }
+    }
+  ],
+  "duplicates": [
+    {
+      "part_no": "P-00000000004",
+      "label": "육각볼트 M8 30mm SUS316 아연도금",
+      "class_code": "HexBolt",
+      "score": 1.0,
+      "verdict": "confirmed",
+      "capped": false,
+      "via": "key_props",
+      "supplier_part_source": null,
+      "key_values": {
+        "threadSize": {
+          "doc": "M8",
+          "part": "M8"
+        },
+        "length": {
+          "doc": 30.0,
+          "part": 30.0
+        },
+        "material": {
+          "doc": "SUS316",
+          "part": "SUS316"
+        },
+        "surfaceTreatment": {
+          "doc": "ZincPlated",
+          "part": "ZincPlated"
+        }
+      },
+      "matched": {
+        "threadSize": true,
+        "length": true,
+        "material": true,
+        "surfaceTreatment": true
+      },
+      "conflicts": {}
+    },
+    {
+      "part_no": "P-00000000001",
+      "label": "육각볼트 M8 30mm SUS304 아연도금",
+      "class_code": "HexBolt",
+      "score": 0.75,
+      "verdict": "suspected",
+      "capped": false,
+      "via": "key_props",
+      "supplier_part_source": null,
+      "key_values": {
+        "threadSize": {
+          "doc": "M8",
+          "part": "M8"
+        },
+        "length": {
+          "doc": 30.0,
+          "part": 30.0
+        },
+        "material": {
+          "doc": "SUS316",
+          "part": "SUS304"
+        },
+        "surfaceTreatment": {
+          "doc": "ZincPlated",
+          "part": "ZincPlated"
+        }
+      },
+      "matched": {
+        "threadSize": true,
+        "length": true,
+        "material": false,
+        "surfaceTreatment": true
+      },
+      "conflicts": {
+        "material": {
+          "doc": "SUS316",
+          "part": "SUS304"
+        }
+      }
+    }
+  ],
+  "allowed_actions": [
+    "approve",
+    "edit",
+    "set_class",
+    "reject"
+  ],
+  "approve_blockers": []
+}

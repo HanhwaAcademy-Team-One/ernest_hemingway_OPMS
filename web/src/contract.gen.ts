@@ -11,6 +11,7 @@ export interface RegistryApi {
   RecheckIn?: RecheckIn;
   ReviewQueueQuery?: ReviewQueueQuery;
   PartSearchIn?: PartSearchIn;
+  ProposalDecisionIn?: ProposalDecisionIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -36,6 +37,9 @@ export interface RegistryApi {
   OntologyVersionView?: OntologyVersionView;
   OntologySchemaView?: OntologySchemaView;
   OntologyDiffView?: OntologyDiffView;
+  ProposalGraphView?: ProposalGraphView;
+  ProposalDecisionResult?: ProposalDecisionResult;
+  OntologyProposalPage?: OntologyProposalPage;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -188,13 +192,26 @@ export interface RangeCriterionIn {
   max?: string;
 }
 /**
+ * A-35 요청. decline이면 comment가 공백이 아니어야 한다(422). expected_digest는 A-34가 준 content_digest 그대로다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalDecisionIn".
+ */
+export interface ProposalDecisionIn {
+  reviewer: string;
+  decision: "accept" | "decline";
+  expected_status: "draft" | "accepted" | "declined";
+  expected_digest: string;
+  comment?: string;
+}
+/**
  * review 노드가 interrupt(payload)로 내보내는 값.
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ReviewPayload".
  */
 export interface ReviewPayload {
-  contract_version: "4";
+  contract_version: "5";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -342,7 +359,7 @@ export interface KeyValuePair {
  * via the `definition` "DraftView".
  */
 export interface DraftView {
-  contract_version: "4";
+  contract_version: "5";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -388,7 +405,9 @@ export interface DocumentView {
   failed_reason: string | null;
   last_action: ActionView | null;
   duplicate_of: DocumentRef | null;
-  proposal_state: ("requested" | "ready" | "invalid" | "failed" | "approved" | "applied" | "rejected") | null;
+  proposal_state:
+    | ("requested" | "ready" | "invalid" | "failed" | "accepted" | "declined" | "approved" | "applied" | "rejected")
+    | null;
   uploaded_at: string;
   updated_at: string;
   review_reasons: ReviewReasons | null;
@@ -512,7 +531,18 @@ export interface OntologyProposalView {
   proposal_id: string;
   review_id: string;
   review_round: number;
-  status: "queued" | "running" | "failed" | "draft" | "invalid" | "approved" | "applied" | "rejected" | "superseded";
+  status:
+    | "queued"
+    | "running"
+    | "failed"
+    | "draft"
+    | "invalid"
+    | "accepted"
+    | "declined"
+    | "approved"
+    | "applied"
+    | "rejected"
+    | "superseded";
   base_version: string;
   requested_by: string;
   requested_at: string;
@@ -540,6 +570,7 @@ export interface OntologyProposalView {
       )
     | null;
   error: string | null;
+  last_decision: ProposalDecisionView | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -629,6 +660,47 @@ export interface ProposalCheckItem {
   code: string;
   target: string | null;
   message: string;
+}
+/**
+ * 판단 기록 한 줄(운영 DB ontology_proposal_decision). 이름·메모는 본인 확인 안 된 입력이다. 텍스트로만 그린다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalDecisionView".
+ */
+export interface ProposalDecisionView {
+  decision_id: string;
+  seq: number;
+  decision: "accept" | "decline";
+  from_status:
+    | "queued"
+    | "running"
+    | "failed"
+    | "draft"
+    | "invalid"
+    | "accepted"
+    | "declined"
+    | "approved"
+    | "applied"
+    | "rejected"
+    | "superseded";
+  to_status:
+    | "queued"
+    | "running"
+    | "failed"
+    | "draft"
+    | "invalid"
+    | "accepted"
+    | "declined"
+    | "approved"
+    | "applied"
+    | "rejected"
+    | "superseded";
+  reviewer: string;
+  comment: string;
+  content_digest: string;
+  basis_version: string | null;
+  decided_at: string;
+  current: boolean;
 }
 /**
  * 사람이 승인한 제안이 현재 스냅샷에 반영돼 이 검토 건에 권하는 클래스(E23). 진행은 A-13 set_class.
@@ -804,7 +876,7 @@ export interface ErrorBody {
  */
 export interface Health {
   status: "ok";
-  contract_version: "4";
+  contract_version: "5";
 }
 /**
  * A-21. 쪽은 in_review 검토 건의 DocumentView(review_reasons·recheck를 채운 것).
@@ -1303,4 +1375,204 @@ export interface OntologyChangeView {
   target: string;
   before_json: string | null;
   after_json: string | null;
+}
+/**
+ * A-34. 화면은 이 값만 그린다(노드·간선·상태·배치 칸·판단 가능 여부).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalGraphView".
+ */
+export interface ProposalGraphView {
+  proposal: OntologyProposalView;
+  review_no: string | null;
+  content_digest: string;
+  basis: ProposalGraphBasis;
+  nodes: GraphNodeView[];
+  edges: GraphEdgeView[];
+  truncated: boolean;
+  findings: GraphFinding[];
+  changes: OntologyChangeView[];
+  total_changes: number;
+  changes_truncated: boolean;
+  decision: ProposalDecisionState;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalGraphBasis".
+ */
+export interface ProposalGraphBasis {
+  base_version: string;
+  basis_version: string;
+  stale: boolean;
+  virtual_compiled: boolean;
+  check_ok: boolean;
+  required_bump: ("none" | "patch" | "minor" | "major") | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "GraphNodeView".
+ */
+export interface GraphNodeView {
+  id: string;
+  kind: "class" | "property" | "scheme" | "concept" | "term" | "more";
+  code: string;
+  label: string;
+  status: "new" | "changed" | "existing";
+  lane: "class" | "property" | "concept" | "term";
+  layer: number | null;
+  slot: number | null;
+  order: number;
+  flags: (
+    | "target"
+    | "family_root"
+    | "leaf"
+    | "ancestor"
+    | "sibling"
+    | "key"
+    | "blocking"
+    | "distinguishing"
+    | "sibling_marker"
+    | "required"
+    | "reused"
+    | "already_present"
+    | "selectable"
+    | "none_concept"
+    | "collision"
+  )[];
+  definition: string | null;
+  datatype: ("string" | "decimal" | "concept") | null;
+  canonical_unit: string | null;
+  scheme: string | null;
+  quote: ProposalQuote | null;
+  hidden_count: number | null;
+  effective: GraphEffectiveProperty[] | null;
+  effective_partial: boolean;
+  findings: GraphFinding[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "GraphEffectiveProperty".
+ */
+export interface GraphEffectiveProperty {
+  prop: string;
+  label: string;
+  required: boolean;
+  min: number | null;
+  max: number | null;
+  declared_at: string;
+  key: boolean;
+  blocking: boolean;
+  distinguishing: boolean;
+  status: "new" | "changed" | "existing";
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "GraphFinding".
+ */
+export interface GraphFinding {
+  source: "check_basis" | "check_base";
+  severity: "error" | "warning";
+  code: string;
+  target: string | null;
+  message: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "GraphEdgeView".
+ */
+export interface GraphEdgeView {
+  id: string;
+  kind:
+    | "subclass_of"
+    | "declares"
+    | "key_property"
+    | "distinguished_by"
+    | "uses_scheme"
+    | "in_scheme"
+    | "broader"
+    | "labels"
+    | "collides_with";
+  source: string;
+  target: string;
+  status: "new" | "changed" | "existing";
+  required: boolean | null;
+  blocking: boolean | null;
+}
+/**
+ * 판단 가능 여부(J7·J8). 화면은 이 값만 보고 단추를 그린다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalDecisionState".
+ */
+export interface ProposalDecisionState {
+  enabled: boolean;
+  demo: boolean;
+  allowed: ("accept" | "decline")[];
+  blockers: ("web_decisions_disabled" | "invalid_proposal" | "status_not_decidable" | "basis_check_failed")[];
+  history: ProposalDecisionView[];
+}
+/**
+ * A-35 응답(X2). 그래프는 싣지 않는다. 화면은 A-34를 다시 읽는다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalDecisionResult".
+ */
+export interface ProposalDecisionResult {
+  proposal: OntologyProposalView;
+  decision: ProposalDecisionView;
+  replayed: boolean;
+  content_digest: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyProposalPage".
+ */
+export interface OntologyProposalPage {
+  items: OntologyProposalSummary[];
+  total: number;
+  page: number;
+  size: number;
+}
+/**
+ * A-33 목록 한 줄. target_label은 제안 본문의 라벨(LLM 문자열, 텍스트로만).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyProposalSummary".
+ */
+export interface OntologyProposalSummary {
+  proposal_id: string;
+  review_id: string;
+  review_no: string | null;
+  status:
+    | "queued"
+    | "running"
+    | "failed"
+    | "draft"
+    | "invalid"
+    | "accepted"
+    | "declined"
+    | "approved"
+    | "applied"
+    | "rejected"
+    | "superseded";
+  base_version: string;
+  target_class: string | null;
+  target_label: string | null;
+  requested_by: string;
+  requested_at: string;
+  updated_at: string;
+  counts: ProposalSummaryCounts;
+  last_decision: ProposalDecisionView | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalSummaryCounts".
+ */
+export interface ProposalSummaryCounts {
+  classes: number;
+  properties: number;
+  concepts: number;
+  terms: number;
+  check_errors: number;
+  check_warnings: number;
 }

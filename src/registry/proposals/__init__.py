@@ -7,6 +7,8 @@
 - followup.py: 관계 연결과 읽을 때 계산하는 화면 값(request_state·class_suggestion·proposal_state·class_assignment). 순수 함수
 - apply.py: 사람이 승인한 제안을 ontology/ YAML·CSV에 덧붙이는 유일한 경로(관리자 CLI apply·revert). 커밋하지 않는다.
   웹 API와 실행기는 import하지 않는다
+- digest.py: 제안 내용 지문(CR-010 G13). 판단 행·A-35 동시성 키·그래프 캐시 키·apply 경고·reconcile 14가 쓴다. 순수 함수
+- graph_types.py: 제안 관계 그래프의 접점(CR-010 C10-0). BuiltGraph·ProposalGraphBuilder·ProposalNotReady·GraphBusy
 - synced.py: sync 뒤 반영 표시(mark-synced: approved → applied, 겹친 제안 → superseded). sync CLI·reconcile 검사 9가 부른다
 - 구현: stores/proposal_store.py(SqlProposalStore), ontology/source.py(FileOntologyHistory·Neo4jOntologyHistory).
   조립은 context.py 한 곳(Backend.proposals, generate = ProposalService)

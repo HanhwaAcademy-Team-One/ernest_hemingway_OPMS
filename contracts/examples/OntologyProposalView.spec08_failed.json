@@ -19,5 +19,6 @@
   "applied_version": null,
   "superseded_by": null,
   "error_code": "llm_error",
-  "error": "모델 호출이 실패했습니다. 잠시 뒤 다시 요청하세요."
+  "error": "모델 호출이 실패했습니다. 잠시 뒤 다시 요청하세요.",
+  "last_decision": null
 }

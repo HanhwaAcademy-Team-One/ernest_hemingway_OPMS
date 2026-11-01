@@ -167,14 +167,15 @@ def _part_view_example() -> dict[str, typing.Any]:
 
 
 OLD_PAYLOADS = {"2": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v2",  # CR-003 전 사본
-                "3": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v3"}  # 2차 묶음(CR-004~CR-007) 전 사본
+                "3": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v3",  # 2차 묶음(CR-004~CR-007) 전 사본
+                "4": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v4"}  # CR-010 전 사본
 
 
-def test_contract_version_is_4() -> None:
-    """2차 묶음(CR-004~CR-007)이 "3" → "4"를 한 번 올린다."""
-    assert c.CONTRACT_VERSION == "4"
-    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("4",)
-    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("4",)
+def test_contract_version_is_5() -> None:
+    """CR-010(웹 등록 판단·제안 그래프)이 "4" → "5"를 올린다. 저장되는 ReviewPayload는 버전 값만 바뀐다(4.10절)."""
+    assert c.CONTRACT_VERSION == "5"
+    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("5",)
+    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("5",)
 
 
 def test_proposal_literals_match_records() -> None:
@@ -182,6 +183,14 @@ def test_proposal_literals_match_records() -> None:
     assert typing.get_args(c.ProposalStatus) == typing.get_args(records.ProposalStatus) == records.STATUSES
     assert typing.get_args(c.ProposalErrorCode) == typing.get_args(records.ProposalErrorCode) == records.ERROR_CODES
     assert typing.get_args(c.OntologyProposalView.model_fields["status"].annotation) == records.STATUSES
+    # CR-010: 웹 판단 값과 판단 기록의 상태도 같은 정의다
+    assert typing.get_args(c.ProposalDecision) == records.DECISIONS == tuple(records.WEB_DECISIONS)
+    for name in ("from_status", "to_status"):
+        assert typing.get_args(c.ProposalDecisionView.model_fields[name].annotation) == records.STATUSES
+    sources = set().union(*(src for src, _ in records.WEB_DECISIONS.values()))
+    assert set(typing.get_args(c.DecidableStatus)) == sources
+    # 목록 요약: 표에 없는 상태는 이름 그대로 나간다(followup.proposal_state)
+    assert {"accepted", "declined"} <= set(typing.get_args(c.ProposalState))
 
 
 @pytest.mark.parametrize("version", sorted(OLD_PAYLOADS))
@@ -218,14 +227,22 @@ def test_old_payload_validates_with_version_only(version: str, name: str, payloa
 
 
 def test_plan_payloads_upgrades_every_old_copy() -> None:
-    """v2·v3 사본 모두 버전 값만 바꿔 v4로 올린다(v3 → v4 규칙도 버전 값뿐이다)."""
+    """v2·v3·v4 사본 모두 버전 값만 바꿔 v5로 올린다(v4 → v5 규칙도 버전 값뿐이다, CR-010 4.10절)."""
     rows = [{"review_id": f"v{version}/{name}", "review_round": payload["review_round"], "payload": payload}
             for version, name, payload in _old_payloads()]
     plan = plan_payloads(rows)
     assert (plan.current, plan.invalid, plan.skipped) == (0, [], [])
     assert [r["review_id"] for r in plan.upgrade] == [r["review_id"] for r in rows]
-    assert all(r["after"] == {**r["before"], "contract_version": "4"} for r in plan.upgrade)
-    assert {r["from_version"] for r in plan.upgrade} == {"2", "3"}
+    assert all(r["after"] == {**r["before"], "contract_version": "5"} for r in plan.upgrade)
+    assert {r["from_version"] for r in plan.upgrade} == {"2", "3", "4"}
+
+
+def test_v4_copies_are_the_previous_examples_with_only_the_version_changed() -> None:
+    """v4 사본은 지금 예시와 contract_version만 다르다(CR-010은 저장 payload의 필드를 바꾸지 않는다)."""
+    for path in sorted(OLD_PAYLOADS["4"].glob("ReviewPayload.*.json")):
+        old = json.loads(path.read_text(encoding="utf-8"))
+        now = json.loads((CONTRACTS_DIR / "examples" / path.name).read_text(encoding="utf-8"))
+        assert {**old, "contract_version": c.CONTRACT_VERSION} == now, path.name
 
 
 def test_proposal_error_examples_use_fixed_messages() -> None:
@@ -271,8 +288,9 @@ def _patterns(node: typing.Any) -> list[str]:
     return []
 
 
-REVIEWER_MODELS = ("DraftEditsIn", "ApplyIn", "ApproveIn", "RejectIn", "SetClassIn", "RecheckIn", "ProposalRequestIn")
-COMMENT_MODELS = ("ApproveIn", "RejectIn", "SetClassIn", "RecheckIn")
+REVIEWER_MODELS = ("DraftEditsIn", "ApplyIn", "ApproveIn", "RejectIn", "SetClassIn", "RecheckIn", "ProposalRequestIn",
+                   "ProposalDecisionIn")
+COMMENT_MODELS = ("ApproveIn", "RejectIn", "SetClassIn", "RecheckIn", "ProposalDecisionIn")
 COMMENT_ALLOW = frozenset("\t\n\r\u3000\u00A0")
 
 
@@ -458,3 +476,105 @@ def test_history_example_outcomes_follow_d17() -> None:
     assert outcomes == ["applied", "returned", "not_applied", "applied"]
     assert data["entries"][1]["comment"] and data["entries"][-1]["link_to"] == data["part_no"]
     assert {i["code"] for e in data["entries"] for i in e["returned_issues"]} == {"duplicate_unresolved", "invalid_decision"}
+
+
+# ---------------------------------------------------------------- CR-010 계약 v5(웹 판단·제안 그래프)
+
+DIGEST = "v1:" + "0" * 64
+
+
+def _decision_in(**changes: typing.Any) -> dict[str, typing.Any]:
+    return {"reviewer": "kim", "decision": "accept", "expected_status": "draft", "expected_digest": DIGEST, **changes}
+
+
+def test_content_digest_pattern_is_the_digest_module_format() -> None:
+    """A-35 expected_digest의 형식은 proposals/digest.py가 만드는 꼴과 같다(판 표지 v1: + sha256 64자)."""
+    from registry.proposals import digest
+
+    assert digest.DIGEST_PATTERN == "^v1:[0-9a-f]{64}$"
+    schema = _schema()["$defs"]["ProposalDecisionIn"]["properties"]["expected_digest"]
+    assert schema["pattern"] == digest.DIGEST_PATTERN
+
+
+@pytest.mark.parametrize("bad", ["", "0" * 64, "v2:" + "0" * 64, "v1:" + "0" * 63, "v1:" + "0" * 65, "v1:" + "A" * 64,
+                                 "sha256:" + "0" * 64])
+def test_decision_in_rejects_bad_digest(bad: str) -> None:
+    with pytest.raises(ValueError):
+        c.ProposalDecisionIn.model_validate(_decision_in(expected_digest=bad))
+
+
+def test_decision_in_decline_needs_a_comment() -> None:
+    """J6: decline은 공백 아닌 메모가 필요하다(422). accept는 메모가 없어도 된다."""
+    assert c.ProposalDecisionIn.model_validate(_decision_in()).comment == ""
+    for blank in ("", "   ", "\n\t"):
+        with pytest.raises(ValueError, match="메모"):
+            c.ProposalDecisionIn.model_validate(_decision_in(decision="decline", comment=blank))
+    assert c.ProposalDecisionIn.model_validate(_decision_in(decision="decline", comment="근거 부족")).decision == "decline"
+
+
+@pytest.mark.parametrize("changes", [{"expected_status": "invalid"}, {"expected_status": "approved"},
+                                     {"decision": "approve"}, {"reviewer": "   "}, {"unknown": 1}])
+def test_decision_in_rejects_other_values(changes: dict[str, typing.Any]) -> None:
+    with pytest.raises(ValueError):
+        c.ProposalDecisionIn.model_validate(_decision_in(**changes))
+
+
+def test_last_decision_defaults_for_existing_views() -> None:
+    """C10-0만 머지돼도 기존 proposal_view가 돈다(기본값 None). 응답 스키마에서는 필수다."""
+    assert c.OntologyProposalView.model_fields["last_decision"].default is None
+    assert "last_decision" in _schema()["$defs"]["OntologyProposalView"]["required"]
+
+
+def _graph_examples() -> list[tuple[str, dict[str, typing.Any]]]:
+    paths = sorted((CONTRACTS_DIR / "examples").glob("ProposalGraphView.*.json"))
+    assert len(paths) == 4
+    return [(p.name, json.loads(p.read_text(encoding="utf-8"))) for p in paths]
+
+
+LANES = typing.get_args(c.GraphLane)
+
+
+@pytest.mark.parametrize(("name", "graph"), _graph_examples())
+def test_graph_examples_follow_the_view_rules(name: str, graph: dict[str, typing.Any]) -> None:
+    """예시도 4.1절 규칙을 지킨다: 노드는 차선 순서·차선 안 order, 간선은 id순이고 끝이 모두 노드, id 꼴, 플래그 Literal 순서,
+    class 차선만 layer·slot, 같은 layer의 slot은 늘어난다. 웹 테스트 대역이 이 예시를 응답으로 쓴다."""
+    nodes, edges = graph["nodes"], graph["edges"]
+    keys = [(LANES.index(n["lane"]), n["order"]) for n in nodes]
+    assert keys == sorted(keys) and len(set(keys)) == len(keys), name
+    ids = {n["id"] for n in nodes}
+    assert len(ids) == len(nodes)
+    assert [e["id"] for e in edges] == sorted(e["id"] for e in edges)
+    flag_order = typing.get_args(c.GraphNodeFlag)
+    for node in nodes:
+        assert node["id"].split(":", 1)[1] == node["code"] or node["kind"] == "more", node["id"]
+        assert node["flags"] == sorted(node["flags"], key=flag_order.index), node["id"]
+        assert (node["layer"] is None) == (node["slot"] is None) == (node["lane"] != "class"), node["id"]
+        assert (node["hidden_count"] is not None) == (node["kind"] == "more"), node["id"]
+    for edge in edges:
+        assert edge["id"] == f"{edge['kind']}:{edge['source']}->{edge['target']}"
+        assert {edge["source"], edge["target"]} <= ids, edge["id"]
+    by_layer: dict[int, list[float]] = {}
+    for node in sorted((n for n in nodes if n["lane"] == "class"), key=lambda n: n["order"]):
+        by_layer.setdefault(node["layer"], []).append(node["slot"])
+    assert all(slots == sorted(slots) and len(set(slots)) == len(slots) for slots in by_layer.values())
+    from registry.proposals.digest import DIGEST_PATTERN
+
+    assert re.fullmatch(DIGEST_PATTERN, graph["content_digest"])
+
+
+def test_decision_examples_follow_j7_and_j15() -> None:
+    """판단 이력은 seq 내림차순이고, current는 to_status·지문이 지금과 같을 때만 참이다. 판단 단추는 서버 값뿐이다."""
+    graphs = dict(_graph_examples())
+    accepted = graphs["ProposalGraphView.nut_accepted_history.json"]
+    history = accepted["decision"]["history"]
+    assert [h["seq"] for h in history] == sorted((h["seq"] for h in history), reverse=True)
+    for h in history:
+        expected = h["to_status"] == accepted["proposal"]["status"] and h["content_digest"] == accepted["content_digest"]
+        assert h["current"] is expected
+    assert any(not h["current"] for h in history)  # '이전 판단' 한 줄
+    assert accepted["proposal"]["last_decision"] == history[0]
+    for graph in graphs.values():
+        decision = graph["decision"]
+        assert list(decision["allowed"]) == [d for d in typing.get_args(c.ProposalDecision) if d in decision["allowed"]]
+        assert decision["blockers"] == sorted(decision["blockers"],
+                                              key=typing.get_args(c.ProposalDecisionBlocker).index)

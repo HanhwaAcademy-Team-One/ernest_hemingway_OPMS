@@ -4,6 +4,8 @@
 값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(P-00000000001, P-00000000002, P-00000000003)를 따른다.
 온톨로지 제안 예시(CR-003, spec_08 너트)는 화면 설명용이다. 볼트 계열에 너트가 없다는 사례만 보이고, 제안 내용은 실제 검사 결과가 아니다.
 2차 묶음(계약 v4) 예시: 검토 사유·재확인·이력(CR-004), 원본 보관·묶음 업로드(CR-006), 온톨로지 버전 열람(CR-007)도 화면 설명용이다.
+계약 v5(CR-010) 예시: 제안 관계 그래프·웹 판단·제안 목록도 화면 설명용이다. 노드·간선·배치 칸·내용 지문은 그래프 빌더(C10-1)·
+지문 함수가 실제로 계산한 값이 아니다(웹 테스트 대역이 응답으로 쓴다).
 부품 속성 검색(CR-005)은 예외로 시드·ontology/에서 A-22·A-23이 실제로 내는 응답과 같다(테스트가 고정한다).
 사유의 짧은 이름(ReasonItem.label)·버전 개수 같은 값은 실제 등록부·스냅샷에서 계산한 값이 아니다(각 구현 단위가 실제 값을 낸다).
 """
@@ -858,6 +860,225 @@ def ontology_diff_truncated() -> dict[str, Any]:
                  sections=[{"section": "class", "added": 2, "removed": 0, "changed": 1}])
 
 
+# ---------------------------------------------------------------- CR-010 제안 그래프·웹 판단(계약 v5)
+
+NUT_DIGEST = "v1:" + "3f9a1c2e" * 8  # 내용 지문 꼴(v1: + 64자). 실제 계산값이 아니다
+NUT_DECIDED_AT = "2026-11-02T01:20:00+00:00"
+WASHER_PROPOSAL_ID = "01JBX9F2H4K6M8P0R2T4W6Y8B1"
+
+
+def decision_view(seq: int, decision: str, from_status: str, to_status: str, *, current: bool, comment: str = "",
+                  reviewer: str = "kim", decided_at: str = NUT_DECIDED_AT, basis_version: str | None = ONTOLOGY_VERSION,
+                  digest: str = NUT_DIGEST) -> dict[str, Any]:
+    return {"decision_id": f"01JBX9D{seq:019d}", "seq": seq, "decision": decision, "from_status": from_status,
+            "to_status": to_status, "reviewer": reviewer, "comment": comment, "content_digest": digest,
+            "basis_version": basis_version, "decided_at": decided_at, "current": current}
+
+
+# 판단 이력: 반려했다가(seq 1) 다시 등록 승인(seq 2). 지금 상태 accepted라 seq 1은 '이전 판단'(J15)
+NUT_DECLINED = decision_view(1, "decline", "draft", "declined", current=False, comment="근거 문장이 짧아 보류",
+                             decided_at="2026-11-02T01:10:00+00:00")
+NUT_ACCEPTED = decision_view(2, "accept", "declined", "accepted", current=True, comment="높이 근거 확인")
+
+
+def _node(id_: str, kind: str, label: str, status: str, lane: str, order: int, *, layer: int | None = None,
+          slot: float | None = None, flags: tuple[str, ...] = (), **fields: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "id": id_, "kind": kind, "code": id_.split(":", 1)[1], "label": label, "status": status, "lane": lane,
+        "layer": layer, "slot": slot, "order": order, "flags": list(flags), "definition": None, "datatype": None,
+        "canonical_unit": None, "scheme": None, "quote": None, "hidden_count": None, "effective": None,
+        "effective_partial": False, "findings": [],
+    }
+    return {**base, **fields}
+
+
+def _edge(kind: str, source: str, target: str, status: str, *, required: bool | None = None,
+          blocking: bool | None = None) -> dict[str, Any]:
+    return {"id": f"{kind}:{source}->{target}", "kind": kind, "source": source, "target": target, "status": status,
+            "required": required, "blocking": blocking}
+
+
+def _effective(prop: str, label: str, declared_at: str, *, required: bool, key: bool = False, blocking: bool = False,
+               distinguishing: bool = False, status: str = "new") -> dict[str, Any]:
+    return {"prop": prop, "label": label, "required": required, "min": None, "max": None, "declared_at": declared_at,
+            "key": key, "blocking": blocking, "distinguishing": distinguishing, "status": status}
+
+
+def _finding(source: str, severity: str, code: str, target: str | None, message: str) -> dict[str, Any]:
+    return {"source": source, "severity": severity, "code": code, "target": target, "message": message}
+
+
+NUT_EFFECTIVE = [
+    _effective("threadSize", "나사 규격", "Nut", required=True, key=True, blocking=True),
+    _effective("material", "재질", "Nut", required=False, key=True),
+]
+HEX_NUT_EFFECTIVE = [*NUT_EFFECTIVE, _effective("nutHeight", "너트 높이", "HexNut", required=True, distinguishing=True)]
+TOLERANCE_WARNING = _finding("check_base", "warning", "tolerance_missing", "Class:Nut", "decimal 핵심 속성에 tolerance가 없다")
+
+
+def _nut_class_nodes(*, partial: bool = False, bolt_status: str = "existing") -> list[dict[str, Any]]:
+    """클래스 차선: 루트까지의 상위 경로, 부모(Fastener)의 기존 자식(Bolt), 새 클래스(Nut → HexNut). 칸은 4.3절 알고리즘 결과."""
+    nut = nut_proposal()["classes"]
+    return [
+        _node("Class:MechanicalPart", "class", "기계 부품", "existing", "class", 0, layer=0, slot=0.5, flags=("ancestor",)),
+        _node("Class:Fastener", "class", "체결 부품", "existing", "class", 1, layer=1, slot=0.5, flags=("ancestor",)),
+        _node("Class:Bolt", "class", "볼트", bolt_status, "class", 2, layer=2, slot=0.0, flags=("family_root", "sibling")),
+        _node("Class:Nut", "class", "너트", "new", "class", 3, layer=2, slot=1.0, flags=("family_root", "ancestor"),
+              definition=nut[0]["definition"], quote=nut[0]["quote"], effective=NUT_EFFECTIVE, effective_partial=partial,
+              findings=[TOLERANCE_WARNING]),
+        _node("Class:HexNut", "class", "육각너트", "new", "class", 4, layer=3, slot=1.0, flags=("target", "leaf"),
+              definition=nut[1]["definition"], quote=nut[1]["quote"], effective=HEX_NUT_EFFECTIVE,
+              effective_partial=partial),
+    ]
+
+
+def _nut_side_nodes(*, height_status: str = "new", height_flags: tuple[str, ...] = ("distinguishing", "required"),
+                    height_findings: list[dict[str, Any]] | None = None,
+                    concepts: tuple[str, ...] = ("SCM435", "SUS304", "SUS316"), more: int = 0) -> list[dict[str, Any]]:
+    """옆 차선: 속성(목표 계열 핵심 속성 → 나머지 유효 속성), 개념(체계 → 개념 → more), 표기."""
+    height = nut_proposal()["properties"][0]
+    nodes = [
+        _node("Property:threadSize", "property", "나사 규격", "existing", "property", 0,
+              flags=("key", "blocking", "required", "reused"), datatype="string"),
+        _node("Property:material", "property", "재질", "existing", "property", 1, flags=("key", "reused"),
+              datatype="concept", scheme="Material"),
+        _node("Property:nutHeight", "property", "너트 높이", height_status, "property", 2, flags=height_flags,
+              datatype="decimal", canonical_unit="mm", quote=height["quote"] if height_status == "new" else None,
+              findings=height_findings or []),
+        _node("Scheme:Material", "scheme", "재질", "existing", "concept", 0),
+    ]
+    nodes += [_node(f"Concept:{code}", "concept", code, "existing", "concept", n + 1, flags=("selectable",),
+                    scheme="Material") for n, code in enumerate(concepts)]
+    if more:
+        nodes.append(_node("More:Scheme:Material:concept", "more", f"외 {more}개", "existing", "concept",
+                           len(concepts) + 1, hidden_count=more))
+    nodes.append(_node("Term:육각너트", "term", "육각 너트", "new", "term", 0))
+    return nodes
+
+
+def _nut_edges(concepts: tuple[str, ...] = ("SCM435", "SUS304", "SUS316"), *,
+               height_status: str = "new") -> list[dict[str, Any]]:
+    edges = [
+        _edge("subclass_of", "Class:Fastener", "Class:MechanicalPart", "existing"),
+        _edge("subclass_of", "Class:Bolt", "Class:Fastener", "existing"),
+        _edge("subclass_of", "Class:Nut", "Class:Fastener", "new"),
+        _edge("subclass_of", "Class:HexNut", "Class:Nut", "new"),
+        _edge("declares", "Class:Nut", "Property:threadSize", "new", required=True),
+        _edge("declares", "Class:Nut", "Property:material", "new", required=False),
+        _edge("declares", "Class:HexNut", "Property:nutHeight", "new", required=True),
+        _edge("key_property", "Class:Nut", "Property:threadSize", "new", blocking=True),
+        _edge("key_property", "Class:Nut", "Property:material", "new", blocking=False),
+        _edge("distinguished_by", "Class:HexNut", "Property:nutHeight", height_status),
+        _edge("uses_scheme", "Property:material", "Scheme:Material", "existing"),
+        _edge("labels", "Term:육각너트", "Class:HexNut", "new"),
+    ]
+    edges += [_edge("in_scheme", f"Concept:{code}", "Scheme:Material", "existing") for code in concepts]
+    return sorted(edges, key=lambda e: e["id"])
+
+
+NUT_GRAPH_CHANGES = [
+    _change("class", "Nut", None, "added", "minor", "Class:Nut", None, '{"label":"너트","parent":"Fastener"}'),
+    _change("class", "HexNut", None, "added", "minor", "Class:HexNut", None, '{"label":"육각너트","parent":"Nut"}'),
+    _change("property", "nutHeight", None, "added", "minor", "Property:nutHeight", None,
+            '{"canonical_unit":"mm","datatype":"decimal","label":"너트 높이"}'),
+    _change("term", "육각너트", None, "added", "minor", "Term:육각너트", None, '[{"code":"HexNut","type":"class"}]'),
+]
+
+
+def _decision_state(allowed: list[str], blockers: list[str], history: list[dict[str, Any]] | None = None,
+                    **fields: Any) -> dict[str, Any]:
+    return {"enabled": True, "demo": False, "allowed": allowed, "blockers": blockers, "history": history or [],
+            **fields}
+
+
+def _graph(proposal: dict[str, Any], nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
+           decision: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "proposal": proposal, "review_no": SPEC08["review_no"], "content_digest": NUT_DIGEST,
+        "basis": {"base_version": ONTOLOGY_VERSION, "basis_version": ONTOLOGY_VERSION, "stale": False,
+                  "virtual_compiled": True, "check_ok": True, "required_bump": "minor"},
+        "nodes": nodes, "edges": edges, "truncated": False, "findings": [], "changes": NUT_GRAPH_CHANGES,
+        "total_changes": len(NUT_GRAPH_CHANGES), "changes_truncated": False, "decision": decision,
+    }
+    return {**base, **fields}
+
+
+def nut_graph_draft() -> dict[str, Any]:
+    """A-34: 너트 제안(draft). 새 계열 루트 Nut과 목표 리프 HexNut, 새 속성 nutHeight. 등록 승인·반려 둘 다 할 수 있다."""
+    return _graph(nut_proposal(), _nut_class_nodes() + _nut_side_nodes(), _nut_edges(),
+                  _decision_state(["accept", "decline"], []))
+
+
+def nut_graph_accepted() -> dict[str, Any]:
+    """A-34: 반려(seq 1) 뒤 다시 등록 승인(seq 2)된 제안. 관리자 반영 대기. 반려로만 바꿀 수 있다."""
+    proposal = nut_proposal("accepted", last_decision=NUT_ACCEPTED)
+    return _graph(proposal, _nut_class_nodes() + _nut_side_nodes(), _nut_edges(),
+                  _decision_state(["decline"], ["status_not_decidable"], [NUT_ACCEPTED, NUT_DECLINED]))
+
+
+def nut_graph_invalid() -> dict[str, Any]:
+    """A-34 덮어 그리기 모드(G10): 가상 적용 컴파일이 실패해 새 클래스의 유효 속성은 부분이고 변경 목록이 없다."""
+    error = {"code": "compile", "target": "Class:HexNut", "message": "부모 클래스의 핵심 속성을 다시 정의할 수 없다"}
+    proposal = nut_proposal("invalid", check={"errors": [error], "warnings": [], "impacts": []})
+    nodes = _nut_class_nodes(partial=True) + _nut_side_nodes()
+    nodes[4] = {**nodes[4], "findings": [_finding("check_basis", "error", **error)]}
+    return _graph(proposal, nodes, _nut_edges(), _decision_state([], ["invalid_proposal"]),
+                  basis={"base_version": ONTOLOGY_VERSION, "basis_version": ONTOLOGY_VERSION, "stale": False,
+                         "virtual_compiled": False, "check_ok": False, "required_bump": None},
+                  findings=[_finding("check_basis", "error", "compile", None, "가상 적용 컴파일 실패(1건)")],
+                  changes=[], total_changes=0)
+
+
+def nut_graph_stale() -> dict[str, Any]:
+    """A-34: 제안 뒤 규칙이 0.4.0으로 바뀌었고 그 사이 nutHeight가 이미 생겼다(already_present + not_additive).
+    현재 기준 검사에 오류가 있어 등록 승인은 막히고 반려만 된다. 체계의 기존 개념은 상한으로 접혔다(more)."""
+    not_additive = _finding("check_basis", "error", "not_additive", "Property:nutHeight",
+                            "이미 있는 속성을 다시 정의한다(추가만 허용)")
+    concepts = ("SUS304", "SUS316")
+    nodes = (_nut_class_nodes(bolt_status="changed")
+             + _nut_side_nodes(height_status="existing",
+                               height_flags=("distinguishing", "required", "already_present"),
+                               height_findings=[not_additive], concepts=concepts, more=1))
+    changes = [c for c in NUT_GRAPH_CHANGES if c["section"] != "property"] + [
+        _change("class", "Bolt", "sibling_markers", "changed", "patch", "Class:Bolt.sibling_markers", "[]",
+                '["nutHeight"]')]
+    return _graph(nut_proposal(), nodes, _nut_edges(concepts, height_status="existing"),
+                  _decision_state(["decline"], ["basis_check_failed"]),
+                  basis={"base_version": ONTOLOGY_VERSION, "basis_version": NUT_APPLIED, "stale": True,
+                         "virtual_compiled": True, "check_ok": False, "required_bump": "minor"},
+                  changes=changes, total_changes=len(changes))
+
+
+def nut_decision_result() -> dict[str, Any]:
+    """A-35 응답: draft에서 등록 승인. 그래프는 싣지 않는다(X2)."""
+    view = decision_view(1, "accept", "draft", "accepted", current=True, comment="높이 근거 확인")
+    return {"proposal": nut_proposal("accepted", last_decision=view), "decision": view, "replayed": False,
+            "content_digest": NUT_DIGEST}
+
+
+def _summary_counts(classes: int, properties: int, concepts: int, terms: int, errors: int,
+                    warnings: int) -> dict[str, int]:
+    return {"classes": classes, "properties": properties, "concepts": concepts, "terms": terms, "check_errors": errors,
+            "check_warnings": warnings}
+
+
+def ontology_proposal_page() -> dict[str, Any]:
+    """A-33 첫 쪽(기본 상태 draft·invalid·accepted·declined). 정렬은 요청 시각 최신 먼저."""
+    washer = {
+        "proposal_id": WASHER_PROPOSAL_ID, "review_id": "01JBX9F0A2C4E6G8J0M2P4S6V8", "review_no": "rv-0012",
+        "status": "draft", "base_version": ONTOLOGY_VERSION, "target_class": "FlatWasher", "target_label": "평와셔",
+        "requested_by": "lee", "requested_at": "2026-11-02T02:00:00+09:00", "updated_at": "2026-11-02T02:00:40+09:00",
+        "counts": _summary_counts(2, 1, 0, 1, 0, 0), "last_decision": None,
+    }
+    nut = {
+        "proposal_id": NUT_PROPOSAL_ID, "review_id": SPEC08["review_id"], "review_no": SPEC08["review_no"],
+        "status": "accepted", "base_version": ONTOLOGY_VERSION, "target_class": "HexNut", "target_label": "육각너트",
+        "requested_by": "kim", "requested_at": "2026-11-01T10:00:00+09:00", "updated_at": NUT_DECIDED_AT,
+        "counts": _summary_counts(2, 1, 0, 1, 0, 1), "last_decision": NUT_ACCEPTED,
+    }
+    return {"items": [washer, nut], "total": 2, "page": 1, "size": 20}
+
+
 def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     """파일 이름("<모델>.<이름>") → (모델, 데이터)."""
     from registry import contracts as c
@@ -929,6 +1150,28 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         "OntologyDiffView.v0_3_0_to_v0_4_0": (c.OntologyDiffView, ontology_diff_nut()),
         "OntologyDiffView.hidden_difference": (c.OntologyDiffView, ontology_diff_hidden()),
         "OntologyDiffView.truncated": (c.OntologyDiffView, ontology_diff_truncated()),
+        # CR-010
+        "ProposalGraphView.nut_draft": (c.ProposalGraphView, nut_graph_draft()),
+        "ProposalGraphView.nut_accepted_history": (c.ProposalGraphView, nut_graph_accepted()),
+        "ProposalGraphView.nut_invalid_overlay": (c.ProposalGraphView, nut_graph_invalid()),
+        "ProposalGraphView.nut_stale_already_present": (c.ProposalGraphView, nut_graph_stale()),
+        "ProposalDecisionIn.accept": (c.ProposalDecisionIn, {
+            "reviewer": "kim", "decision": "accept", "expected_status": "draft", "expected_digest": NUT_DIGEST,
+            "comment": "높이 근거 확인"}),
+        "ProposalDecisionIn.decline": (c.ProposalDecisionIn, {
+            "reviewer": "kim", "decision": "decline", "expected_status": "accepted", "expected_digest": NUT_DIGEST,
+            "comment": "너트는 다음 분기에 반영"}),
+        "ProposalDecisionResult.accepted": (c.ProposalDecisionResult, nut_decision_result()),
+        "OntologyProposalView.spec08_accepted": (OntologyProposalView, nut_proposal("accepted", last_decision=NUT_ACCEPTED)),
+        "OntologyProposalPage.default": (c.OntologyProposalPage, ontology_proposal_page()),
+        "ApiError.proposal_state_changed": (c.ApiError, {"error": {
+            "code": "PROPOSAL_STATE_CHANGED", "message": "다른 곳에서 제안의 상태나 내용이 바뀌었습니다. 다시 불러오세요",
+            "details": {"status": "accepted", "content_digest": NUT_DIGEST},
+        }}),
+        "ApiError.decision_not_allowed": (c.ApiError, {"error": {
+            "code": "DECISION_NOT_ALLOWED", "message": "이 제안은 지금 이 판단을 받을 수 없습니다",
+            "details": {"blockers": ["basis_check_failed"]},
+        }}),
     }
     for name, data in RESUME_EXAMPLES.items():
         out[f"ReviewDecisionIn.{name}"] = (ReviewDecisionIn, data)

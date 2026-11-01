@@ -15,6 +15,7 @@ from registry.config import (
     load_settings,
     node_budget_seconds,
 )
+from registry.contracts import PAGE_MAX
 from registry.normalizing import MAX_DECIMAL_PLACES
 from tests.conftest import TEST_ENV
 
@@ -654,3 +655,86 @@ def test_env_example_database_urls_pass_dialect_check() -> None:
     s = load_settings(environ={**TEST_ENV, "DATABASE_URL": example["DATABASE_URL"],
                                "EVAL_DATABASE_URL": example["EVAL_DATABASE_URL"]}, dotenv_path=None)
     assert s.DATABASE_URL.startswith("postgresql+psycopg://") and s.EVAL_DATABASE_URL.startswith("postgresql+psycopg://")
+
+
+# ---- proposal_review 절(CR-010 4.4절)
+
+REVIEW_SECTION = {  # 설계서 4.4절의 처음 값
+    "web_decisions": True, "max_siblings": 12, "max_concepts_per_scheme": 20, "max_nodes": 150, "max_edges": 400,
+    "max_decisions_shown": 20, "max_waiting_reported": 50, "default_page_size": 20, "max_page_size": 100,
+    "graph_cache_size": 16, "max_concurrent_graphs": 2, "graph_wait_seconds": 10.0,
+}
+REVIEW_INT_KEYS = ("max_siblings", "max_concepts_per_scheme", "max_nodes", "max_edges", "max_decisions_shown",
+                   "max_waiting_reported", "default_page_size", "max_page_size", "graph_cache_size",
+                   "max_concurrent_graphs")
+
+
+def _with_review(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 proposal_review 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^proposal_review:.*?(?=^\S|\Z)", lambda _: section, text,
+                              flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 proposal_review 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def _review_yaml(**changes: object) -> str:
+    values = {**REVIEW_SECTION, **changes}
+    lines = "".join(f"  {k}: {str(v).lower() if isinstance(v, bool) else v}\n" for k, v in values.items())
+    return "proposal_review:\n" + lines
+
+
+def test_proposal_review_section_has_design_values(settings: Settings) -> None:
+    assert settings.proposal_review.model_dump() == REVIEW_SECTION
+
+
+def test_valid_proposal_review_section_is_accepted(tmp_path: Path) -> None:
+    path = _with_review(tmp_path, _review_yaml(web_decisions=False, default_page_size=100, graph_wait_seconds=0.5,
+                                               max_page_size=PAGE_MAX))
+    loaded = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).proposal_review
+    assert (loaded.web_decisions, loaded.default_page_size, loaded.graph_wait_seconds) == (False, 100, 0.5)
+
+
+@pytest.mark.parametrize("key", REVIEW_INT_KEYS)
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"2"', "true", "null"])
+def test_bad_proposal_review_int_is_rejected(tmp_path: Path, key: str, value: str) -> None:
+    path = _with_review(tmp_path, _review_yaml(**{key: value}))
+    with pytest.raises(ValidationError, match=key):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("graph_wait_seconds", "0"), ("graph_wait_seconds", "-1"), ("graph_wait_seconds", '"soon"'),
+    ("graph_wait_seconds", "null"), ("web_decisions", '"yes"'), ("web_decisions", "1"), ("web_decisions", "null"),
+])
+def test_bad_proposal_review_value_is_rejected(tmp_path: Path, key: str, value: str) -> None:
+    path = _with_review(tmp_path, _review_yaml(**{key: value}))
+    with pytest.raises(ValidationError, match=key):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_proposal_review_page_bounds(tmp_path: Path) -> None:
+    """max_page_size는 계약 경계 PAGE_MAX 이하, default_page_size는 max_page_size 이하."""
+    for changes, match in (({"max_page_size": PAGE_MAX + 1}, "max_page_size"),
+                           ({"default_page_size": 101}, "default_page_size")):
+        path = _with_review(tmp_path, _review_yaml(**changes))
+        with pytest.raises(ValidationError, match=match):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [
+    _review_yaml(max_graph_depth=3),  # 모르는 키
+    "proposal_review:\n  web_decisions: true\n",  # 키가 빠짐
+    "",  # 절 자체가 없음
+])
+def test_proposal_review_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_review(tmp_path, section)
+    with pytest.raises(ValidationError, match="proposal_review"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_proposal_review_section_is_immutable(settings: Settings) -> None:
+    with pytest.raises(ValidationError):
+        settings.proposal_review.web_decisions = False  # type: ignore[misc]
