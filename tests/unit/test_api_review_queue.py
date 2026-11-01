@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from registry.api.app import create_app
 from registry.api.deps import ApiServices
+from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import load_settings
 from registry.context import Backend, build_backend
@@ -38,8 +39,9 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     settings = load_settings(environ=GOLD_ENV, dotenv_path=None)
     backend = build_backend(settings)
     runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
-    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
-                      proposals=backend.proposals, ontology_versions=backend.ontology_versions)
+    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
+                      ontology_versions=backend.ontology_versions,
+                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
