@@ -2,14 +2,21 @@
 
 자료형별 규칙은 nodes/normalize.py 머리말과 같다. 결과는 Result이고, 이슈는 (code, message, data) 튜플로만 남긴다
 (이슈 객체로 바꾸는 make_issue는 노드에 있다). 이 모듈은 langgraph·registry.nodes·registry.context·
-registry.state·registry.issues를 import하지 않는다(import 경계 테스트). 설정·스냅샷은 타입 힌트로만 참조한다.
+registry.state·registry.issues를 import하지 않는다(import 경계 테스트). 설정·스냅샷은 타입 힌트로만 참조한다
+(registry.config가 이 모듈의 상수로 정밀도를 검사하므로 실행 시 import하면 순환이 된다).
+
+큰 수(BUG-003, PS21): 저장 형이 float(Neo4j float64)라 정수부가 MAX_INTEGER_DIGITS(15)자리를 넘는 값은 정확히 담기지
+않아 부품 치수로 뜻이 없다. 읽은 숫자나 단위를 바꾼 값이 그 상한을 넘으면 숫자로 읽지 않고 원문을 그대로 둔다.
+그러면 validate가 기존 format("숫자가 아닙니다")으로 알린다. 새 이슈 코드는 없다.
 """
 
 from __future__ import annotations
 
+import math
 import re
+import sys
 import unicodedata
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -18,6 +25,15 @@ if TYPE_CHECKING:
 
 # "30", "30.0", "30 mm", "L=30mm", "길이: 0.98 inch" — 앞의 이름표(= 또는 :)는 버리고 숫자와 단위만 읽는다
 NUMBER_WITH_UNIT = re.compile(r"(?:[^\W\d_][\w ]*?\s*[=:]\s*)?([-+]?\d+(?:\.\d+)?)\s*([^\d\s].*?)?")
+
+# 정수부 자릿수 상한. float가 손실 없이 담는 십진 자릿수(플랫폼 상수)라 튜닝 대상이 아니다(settings에 두지 않는다)
+MAX_INTEGER_DIGITS = sys.float_info.dig
+# 소수 자리 상한. float의 유효 자릿수를 넘는 소수 자리는 담기지 않는다. config가 normalize.decimal_places를 이 값으로 검사한다
+MAX_DECIMAL_PLACES = sys.float_info.dig
+# 반올림 문맥. 스레드별로 바뀔 수 있는 decimal.getcontext()에 기대지 않는다. 반올림 올림수로 정수부가 한 자리 늘 수
+# 있어(999…9.996 → 1000…0.00) 한 자리를 더 둔다
+ROUND_CONTEXT = Context(prec=MAX_INTEGER_DIGITS + MAX_DECIMAL_PLACES + 1, rounding=ROUND_HALF_UP)
+TOO_LARGE_NOTE = f"정수부가 {MAX_INTEGER_DIGITS}자리를 넘어 숫자로 읽지 않았습니다"
 
 
 class Result:
@@ -39,8 +55,25 @@ def is_null_token(text: str, cfg: NormalizeSettings) -> bool:
     return text.casefold() in {t.casefold() for t in cfg.null_tokens}
 
 
+def is_too_large(value: float) -> bool:
+    """정수부가 MAX_INTEGER_DIGITS자리를 넘거나 유한하지 않다. 문자열이 아니라 수로 판정한다(앞 0, 지수 표기에 흔들리지 않음)."""
+    return not math.isfinite(value) or abs(value) >= 10**MAX_INTEGER_DIGITS
+
+
+def fits_round_context(places: int) -> bool:
+    """상한 아래 값을 places 자리로 반올림해도 ROUND_CONTEXT 정밀도 안에 든다(올림수 한 자리 포함). config가 시작할 때 검사한다."""
+    return MAX_INTEGER_DIGITS + 1 + places <= ROUND_CONTEXT.prec
+
+
 def round_value(value: float, places: int) -> float:
-    return float(Decimal(str(value)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+    """places 자리로 반올림(ROUND_HALF_UP). is_too_large가 아닌 값만 받는다(정밀도는 ROUND_CONTEXT가 보장)."""
+    return float(Decimal(str(value)).quantize(Decimal(1).scaleb(-places), context=ROUND_CONTEXT))
+
+
+def _too_large(text: str) -> Result:
+    result = Result(text)  # 원문 그대로. validate가 format으로 알린다
+    result.notes.append(TOO_LARGE_NOTE)
+    return result
 
 
 def normalize_decimal(text: str, raw_unit: str | None, spec: dict[str, Any], snapshot: CompiledOntology,
@@ -49,6 +82,8 @@ def normalize_decimal(text: str, raw_unit: str | None, spec: dict[str, Any], sna
     if match is None:
         return Result(text)  # 숫자가 아니면 원문 그대로. validate가 format으로 알린다
     number, unit = float(match.group(1)), raw_unit or match.group(2)
+    if is_too_large(number):
+        return _too_large(text)
     canonical, label = spec["canonical_unit"], spec["label"]
     if canonical is None:
         return Result(round_value(number, cfg.decimal_places), unit)
@@ -65,6 +100,8 @@ def normalize_decimal(text: str, raw_unit: str | None, spec: dict[str, Any], sna
         result.issues.append(("unit_unconvertible", f"{label}의 단위 '{unit}'을(를) {canonical}로 바꿀 수 없습니다",
                               {"unit": unit, "canonical_unit": canonical}))
         return result
+    if is_too_large(converted):
+        return _too_large(text)
     return Result(round_value(converted, cfg.decimal_places), canonical)
 
 

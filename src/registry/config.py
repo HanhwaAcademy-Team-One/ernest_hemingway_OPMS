@@ -17,6 +17,7 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +60,13 @@ class NormalizeSettings(_Section):
     null_tokens: tuple[str, ...]
     decimal_places: int
     max_value_length: int
+
+    @model_validator(mode="after")
+    def _decimal_places_fit_rounding(self) -> NormalizeSettings:
+        """BUG-003: 정수부 상한 + decimal_places가 반올림 정밀도(normalizing.ROUND_CONTEXT) 안에 들어야 quantize가 실패하지 않는다."""
+        if not fits_round_context(self.decimal_places):
+            raise ValueError(f"normalize.decimal_places({self.decimal_places})가 상한 {MAX_DECIMAL_PLACES}을 넘는다")
+        return self
 
 
 class DedupeSettings(_Section):

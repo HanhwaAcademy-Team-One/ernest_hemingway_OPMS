@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import math
+import sys
+from decimal import localcontext
 from typing import Any
 
 import pytest
 
 from registry.config import NormalizeSettings, Settings
-from registry.normalizing import (clean_text, is_null_token, normalize_concept, normalize_decimal, normalize_string,
-                                  round_value)
+from registry.normalizing import (MAX_DECIMAL_PLACES, MAX_INTEGER_DIGITS, TOO_LARGE_NOTE, clean_text,
+                                  fits_round_context, is_null_token, is_too_large, normalize_concept, normalize_decimal,
+                                  normalize_string, round_value)
 from tests.ontology_util import BASE
 
 SPECS = {s["prop_key"]: s for s in BASE.property_specs("HexBolt")}
@@ -104,3 +108,57 @@ def test_value_pattern_inference() -> None:
 def test_string_not_matching_any_pattern_is_left_for_format() -> None:
     result = normalize_string("eight", SPECS["threadSize"], BASE)
     assert (result.value, result.issues) == ("eight", [])
+
+
+# ---------------------------------------------------------------------------- 큰 수(BUG-003, PS21)
+
+TOO_LARGE = 10**MAX_INTEGER_DIGITS  # 정수부 16자리의 가장 작은 값
+
+
+def test_integer_digit_limit_is_the_float_digit_count() -> None:
+    assert MAX_INTEGER_DIGITS == sys.float_info.dig == 15
+
+
+@pytest.mark.parametrize(("text", "expected"), [("999999999999999", 999999999999999.0),
+                                                ("-999999999999999 mm", -999999999999999.0),
+                                                ("0000000000000001234.5", 1234.5),  # 앞 0은 자릿수가 아니다
+                                                ("999999999999 m", 999999999999000.0)])  # 변환 뒤 15자리
+def test_up_to_15_integer_digits_is_a_number(cfg: NormalizeSettings, text: str, expected: float) -> None:
+    assert decimal(text, cfg)[:3] == (expected, "mm", [])
+
+
+@pytest.mark.parametrize("text", [str(TOO_LARGE), f"-{TOO_LARGE} mm", "1" + "0" * 26 + " mm", "9" * 64,
+                                  "99999999999999 m",  # 정수부 14자리 m → mm 17자리
+                                  "1000000000000 m",  # 변환 뒤 정확히 10**15
+                                  "999999999999999 m"])
+def test_over_15_integer_digits_is_left_as_text(cfg: NormalizeSettings, text: str) -> None:
+    value, unit, issues, notes = decimal(text, cfg)
+    assert (value, unit, issues) == (text, None, [])  # 원문 그대로. validate가 format으로 알린다
+    assert notes == [TOO_LARGE_NOTE] and "15자리" in TOO_LARGE_NOTE
+
+
+def test_large_number_without_canonical_unit_is_left_as_text(cfg: NormalizeSettings) -> None:
+    assert decimal(f"{TOO_LARGE} N", cfg, canonical_unit=None)[:3] == (f"{TOO_LARGE} N", None, [])
+
+
+@pytest.mark.parametrize("value", [float(TOO_LARGE), -float(TOO_LARGE), 1e300, math.inf, -math.inf, math.nan])
+def test_is_too_large_by_number_not_string(value: float) -> None:
+    assert is_too_large(value)
+
+
+@pytest.mark.parametrize("value", [999999999999999.0, -999999999999999.0, 0.0, 1e-300])
+def test_is_not_too_large(value: float) -> None:
+    assert not is_too_large(value)
+
+
+def test_round_value_does_not_depend_on_thread_context() -> None:
+    with localcontext() as local:
+        local.prec = 3  # 스레드 문맥을 바꿔도 반올림 정밀도는 ROUND_CONTEXT가 정한다
+        assert round_value(123456.789, 2) == 123456.79
+        assert round_value(999999999999999.9, 0) == float(TOO_LARGE)  # 올림수로 16자리가 되어도 예외 없음
+        assert round_value(999999999999999.9, MAX_DECIMAL_PLACES) == 999999999999999.9
+
+
+def test_round_context_fits_max_decimal_places() -> None:
+    assert fits_round_context(MAX_DECIMAL_PLACES) and fits_round_context(0)
+    assert not fits_round_context(MAX_DECIMAL_PLACES + 1)
