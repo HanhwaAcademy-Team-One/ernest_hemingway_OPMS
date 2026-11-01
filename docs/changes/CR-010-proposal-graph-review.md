@@ -1,6 +1,6 @@
 # CR-010 온톨로지 제안 그래프 보기와 웹 등록 판단
 
-- 상태: **v2(교차 검토 25·db 반영, 슈퍼바이저 결정 반영, 2026-11-02)**. 3차 묶음 지침(`D:\opms_wt\batch3-brief.md`)을 따른다
+- 상태: **v2.1 승인(슈퍼바이저 opms-56, 2026-11-02)**. v2(교차 검토 25·db 반영)에 v2 재검토(`CR-010-review-25-v2.md` 사소 4, `CR-010-review-db-v2.md` 권고 2·사소 5)를 반영했다. `ProposalStore` 여섯 메서드 확장 승인. 3차 묶음 지침(`D:\opms_wt\batch3-brief.md`)을 따른다
 - 작성: 2026-11-02, 3차 묶음 설계 세션(슈퍼바이저 opms-56 지시)
 - 원문(사용자, 11/02): "웹에서 제안받은 온톨로지를 그래프로 보고 관계를 보고 등록할지 말지 판단할 수 있게 해줘."
 - 기준: test/temp(BUG-005·CR-011·demo_seed 머지 뒤, 이 브랜치의 `git merge test/temp`), docs/PRD.md(앵커로 참조), CLAUDE.md, CR-003 설계서·기획, CR-007 설계서, web/docs/DESIGN.md
@@ -98,8 +98,8 @@ CR-003은 제안을 만들고(웹 버튼), 관리자가 CLI로 검사·반영한
 | G10 | **덮어 그리기 모드**(가상 적용 컴파일 실패): 현재 스냅샷 + 제안 본문으로 그린다. 새 클래스의 유효 속성은 부모의 유효 속성 + 제안 제약으로만 보이고 `effective_partial = true`. 변경 목록은 비운다 | 검사를 통과하지 못한 제안도 왜 안 되는지 관계로 볼 수 있어야 한다. 실패한 결과를 지어내지 않는다(원칙 4) | 그래프 없이 오류만 |
 | G11 | **배치 칸은 서버가, 픽셀은 화면이 정한다.** 노드마다 `lane`(class·property·concept·term), 클래스 차선은 `layer`(경로 깊이)와 `slot`(정수 또는 .5), 옆 차선은 `order`. 칸 매기기는 4.3절 알고리즘 하나. 정렬 기준은 **모두 코드순**(새 자식도 코드순, 25 S6)이라 입력 순서와 무관하다 | 같은 제안은 늘 같은 그림이다. 글꼴·폭에 기대는 픽셀 계산은 화면에 | 서버 픽셀 좌표, 화면 Sugiyama, d3·elkjs·dagre(새 라이브러리 금지) |
 | G12 | **노드 상세는 응답 안에 있다.** 새 클래스·목표 클래스에는 `effective`(유효 속성 표: 필수·범위·선언한 클래스·핵심·블로킹·구분·상태)를, 속성 노드는 자료형·기준 단위·체계를, 새 요소는 근거 인용을 싣는다 | 노드를 고를 때마다 API를 부르지 않는다 | 노드별 상세 API |
-| G13 | **내용 지문 `content_digest`**(슈퍼바이저 결정 2, 25 R2·R3, db D1·R5) = `sha256(canonical_json({"body": edited or draft, "check_result": check_result, "new_codes": new_codes, "target_class": target_of(record)}))`(정렬 키, 공백 없는 구분자, `ensure_ascii=False`, UTF-8). 순수 함수 `proposals/digest.py`의 `content_digest(record)` 하나. 그래프 캐시 키, 판단 행, A-35 동시성 키, apply 경고, reconcile 14가 모두 이 값을 쓴다 | 초 단위 `updated_at`은 같은 초의 두 변경을 구별하지 못하고(db D1), decide는 본문을 바꾸지 않는데 `updated_at`을 바꾼다(25 R3). revert는 본문이 수정본인 draft를 남긴다(db R5) | `updated_at`(v1), 본문만(검사 결과 변화를 놓침) |
-| G14 | **`ProposalGraphService`**(새 `proposals/graph_service.py`): 키 `(content_digest, basis.hash)`의 LRU(`graph_cache_size`)와 동시 계산 슬롯(`max_concurrent_graphs`). 순서는 기준 읽기(스냅샷 적재 대기는 카탈로그의 `snapshot_wait_seconds`) → 캐시 확인 → 슬롯 획득(`graph_wait_seconds`, 넘으면 `GraphBusy`) → **캐시 다시 확인**(db R4 a) → 계산 → 해제 → 저장. 슬롯 안에서 다른 세마포어를 잡지 않는다. `codes_ever()`는 `basis.hash` 키로 하나만 캐시한다(새 버전이 나오면 현재 해시도 바뀐다). 503 `Retry-After`는 그 예외의 대기 값(그래프면 `graph_wait_seconds`, 스냅샷이면 `snapshot_wait_seconds`, db R4 c) | 같은 제안의 동시 첫 요청이 두 번 계산하지 않는다. 최악 대기는 스냅샷 대기 + 그래프 대기 둘뿐이다(db R4 b). `ALL_VERSION_SNAPSHOTS` 비용을 요청마다 내지 않는다 | 캐시 없음, 비교 세마포어 중첩(v1) |
+| G13 | **내용 지문 `content_digest`**(슈퍼바이저 결정 2, 25 R2·R3, db D1·R5) = `"v1:" + sha256(canonical_json({"body": edited or draft, "check_result": check_result, "new_codes": new_codes, "target_class": target_of(record)})).hexdigest()`(정렬 키, 공백 없는 구분자, `ensure_ascii=False`, UTF-8). 접두 `v1:`은 지문 규칙의 판 표지다. 입력·정규화 규칙을 바꾸면 `v2:`로 올리고, reconcile 14 ③은 판이 다른 지문을 '판이 달라 비교하지 않음'으로 따로 센다(db v2 사소 2). 순수 함수 `proposals/digest.py`의 `content_digest(record)` 하나. 그래프 캐시 키, 판단 행, A-35 동시성 키, apply 경고, reconcile 14가 모두 이 값을 쓴다 | 초 단위 `updated_at`은 같은 초의 두 변경을 구별하지 못하고(db D1), decide는 본문을 바꾸지 않는데 `updated_at`을 바꾼다(25 R3). revert는 본문이 수정본인 draft를 남긴다(db R5) | `updated_at`(v1), 본문만(검사 결과 변화를 놓침) |
+| G14 | **`ProposalGraphService`**(새 `proposals/graph_service.py`): 키 `(content_digest, basis.hash)`의 LRU(`graph_cache_size`)와 동시 계산 슬롯(`max_concurrent_graphs`). 순서는 기준 읽기(스냅샷 적재 대기는 카탈로그의 `snapshot_wait_seconds`) → 캐시 확인 → 슬롯 획득(`graph_wait_seconds`, 넘으면 `GraphBusy`) → **캐시 다시 확인**(db R4 a) → 계산 → 해제 → 저장. 슬롯 안에서 다른 세마포어를 잡지 않는다. `codes_ever()`는 `basis.hash` 키로 하나만 캐시한다(새 버전이 나오면 현재 해시도 바뀐다). 마지막으로 계산하거나 캐시에서 돌려준 기준 버전을 `last_basis_version()`으로 메모리에 둔다(decline 기록용, Neo4j 호출 없음). 503 `Retry-After`는 그 예외의 대기 값(그래프면 `graph_wait_seconds`, 스냅샷이면 `snapshot_wait_seconds`, db R4 c) | 같은 제안의 동시 첫 요청이 두 번 계산하지 않는다. 최악 대기는 스냅샷 대기 + 그래프 대기 둘뿐이다(db R4 b). `ALL_VERSION_SNAPSHOTS` 비용을 요청마다 내지 않는다 | 캐시 없음, 비교 세마포어 중첩(v1) |
 | G15 | 그래프를 만드는 쪽은 **Neo4j 드라이버·YAML·체크포인터를 직접 쓰지 않는다.** 스냅샷은 카탈로그, 이력은 `OntologyHistory`, 제안은 운영 DB. `proposals/graph.py`·`graph_service.py`·`digest.py`·`judgement.py`는 `neo4j`·`sqlalchemy`·`registry.ontology.loader`를 import하지 않는다(정적 테스트) | 원칙 2·9, '체크포인터를 읽지 않는다' | |
 
 ### 3.2 판단(상태 기계·저장)
@@ -134,7 +134,7 @@ CR-003은 제안을 만들고(웹 버튼), 관리자가 CLI로 검사·반영한
 | X6 | **신뢰할 수 없는 문자열**은 SVG `<text>`·`<title>`과 HTML 텍스트 노드로만 그린다. `dangerouslySetInnerHTML`·`innerHTML`·`foreignObject`를 쓰지 않는다(정적 검사 + vitest) | E42와 같은 원칙 | 라벨에 HTML 서식 |
 | X7 | **CONTRACT_VERSION "5"**(CR-010 단독). 저장 payload는 버전 값만 바뀐다(E24 방식). 배포 순서는 4.10절 | 응답 Literal 값이 늘고 새 모델이 생긴다 | 버전 유지 |
 | X8 | **데모**: `GoldLibrary`가 데모 전용 짝 `data/demo/proposals/`(사양서 + `.llm.json`, `tests/fixtures/proposals/nut_spec.*`의 사본)도 읽는다. 데모에서 너트 사양서를 올리면 저신뢰 → 제안 요청 → 그래프 → 웹 판단(accepted)까지 간다. apply 이후는 안 된다(E30). **데모 판단은 서버를 끄면 사라진다**는 문구를 판단 패널(서버 값 `decision.demo`)과 `data/demo/README.md`에 둔다(db R7) | 데모가 Neo4j·LLM 없이 그래프를 보여야 한다. `data/gold`·`data/specs`는 gold 입력이라 건드리지 않는다. 너트 사양서 해시는 `data/specs`와 겹치지 않는다(db R7 확인) | 시작 때 제안 행 주입, `data/gold`에 추가 |
-| X9 | **reconcile 검사 14**(보고만. 검사 13은 CR-009 몫): `SqlProposalStore.decision_audit()` 집합 질의 하나(accepted·declined 제안 LEFT JOIN 마지막 판단 `max(seq)`, db R6). ① 판단 행이 없거나 마지막 `to_status` ≠ 지금 상태 ② 판단 행의 `decision`·`channel`·`from_status`·`to_status`가 닫힌 값 밖(CHECK 대신, db R3) ③ **판단 뒤 본문이 바뀐 accepted**(마지막 판단 지문 ≠ 지금 지문, 슈퍼바이저 결정 2) ④ accepted 대기 목록(정보, 개수 + 앞 `max_waiting_reported`건). ①②③은 어긋남 수에 넣고 ④는 넣지 않는다. `from_status`가 직전 판단의 `to_status`와 이어지는지는 보지 않는다(apply·revert가 사이에 낀다) | 감사 불변식을 운영에서 확인하고 대기열을 놓치지 않는다. 제안마다 조회하는 N+1을 없앤다 | 검사 없음, --apply 수정 |
+| X9 | **reconcile 검사 14**(보고만. 검사 13은 CR-009 몫): `SqlProposalStore.decision_audit()` 집합 질의 하나(accepted·declined 제안 LEFT JOIN 마지막 판단 `max(seq)`, db R6). ① 판단 행이 없거나 마지막 `to_status` ≠ 지금 상태 ② 판단 행의 `decision`·`channel`·`from_status`·`to_status`가 닫힌 값 밖(CHECK 대신, db R3)이거나 **짝이 틀림**(`accept`면 `to_status = accepted`, `decline`이면 `declined`, `(from_status, to_status)`가 `WEB_DECISIONS` 안, db v2 사소 3) ③ **판단 뒤 본문이 바뀐 accepted**(마지막 판단 지문 ≠ 지금 지문, 슈퍼바이저 결정 2) ④ accepted 대기 목록(정보, 개수 + 앞 `max_waiting_reported`건). ①②③은 어긋남 수에 넣고 ④는 넣지 않는다. `from_status`가 직전 판단의 `to_status`와 이어지는지는 보지 않는다(apply·revert가 사이에 낀다) | 감사 불변식을 운영에서 확인하고 대기열을 놓치지 않는다. 제안마다 조회하는 N+1을 없앤다 | 검사 없음, --apply 수정 |
 | X10 | 목록 A-33은 **`ProposalStore.page`**가 한 읽기 세션에서 `(요약 행, 총수, 마지막 판단)`을 돌려준다(db R1). 요약 행은 `llm_output`을 읽지 않는다(`load_only`, db R2). 정렬은 `requested_at DESC, proposal_id DESC`로 `_latest_first`와 같다(db 사소 2). 검토 번호는 `OpsRepo.documents_by_ids` 한 번 | `list()`는 큰 JSON 열을 전부 읽는다. 총수·행·판단이 같은 시점이어야 한다(PostgreSQL 스냅샷 격리는 CR-009 몫) | `list()` 후 자르기, 따로 읽기 |
 
 ---
@@ -161,7 +161,7 @@ ProposalDecisionBlocker = Literal[
     "basis_check_failed",       # 현재 기준 check_proposal 오류(accept만 막는다, 25 D1)
 ]
 DecidableStatus = Literal["draft", "accepted", "declined"]
-ContentDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+ContentDigest = Annotated[str, Field(pattern=r"^v1:[0-9a-f]{64}$")]   # 판 표지 + sha256(db v2 사소 2). 어기면 422
 
 
 class ProposalDecisionView(ContractModel):
@@ -373,6 +373,8 @@ while 노드 수 > max_nodes 또는 간선 수 > max_edges:
     남은 B가 가장 많은 묶음(동률은 묶음 id순)에서 코드순 뒤 하나를 more로 옮긴다
     남은 B가 없으면 truncated = true로 두고 멈춘다(A는 자르지 않는다)
 접힌 노드에 걸린 간선은 more 노드로 옮기지 않고 뺀다(more는 개수만 보인다)
+등급 B는 위 세 묶음뿐이고, 그 밖의 노드는 모두 등급 A다(목표 클래스의 핵심·블로킹·구분 속성, 체계 노드,
+새 개념의 broader 사슬, more 노드 포함, 25 v2 S3)
 ```
 
 **클래스 차선 칸 매기기**(`class_layout(roots, children) -> {id: (layer, slot, order)}`):
@@ -476,15 +478,17 @@ class OntologyProposalDecisionRow(Base):
     from_status: Mapped[str] = mapped_column(String(16))
     to_status: Mapped[str] = mapped_column(String(16))
     reviewer: Mapped[str] = mapped_column(String(200))                        # = REVIEWER_MAX_LEN
-    comment: Mapped[str] = mapped_column(Text, default="", server_default="")
-    channel: Mapped[str] = mapped_column(String(8), default="web", server_default="web")
-    content_digest: Mapped[str] = mapped_column(String(64))
+    comment: Mapped[str] = mapped_column(Text, default="")                   # server_default 없음(CR-009 G40)
+    channel: Mapped[str] = mapped_column(String(8), default="web")
+    content_digest: Mapped[str] = mapped_column(String(80))                 # "v1:" + 64자. 판이 늘어도 여유
     basis_version: Mapped[str | None] = mapped_column(String(32))
     decided_at: Mapped[str] = mapped_column(default=_now)
 ```
 
 - **인덱스**: `UNIQUE(proposal_id, seq)` 하나가 FK 조회·마지막 판단·이력을 덮는다(db 사소 1). PostgreSQL은 FK 열을 자동 색인하지 않지만 앞 열이 `proposal_id`다
-- **CHECK 없음**: 닫힌 값(`decision`·`channel`·`from_status`·`to_status`)은 다른 표처럼 CHECK 없이 두고 reconcile 14 ②가 보고한다(상태 Literal이 바뀔 때마다 개정이 생기지 않게, db R3)
+- **CHECK 없음**: 닫힌 값(`decision`·`channel`·`from_status`·`to_status`)은 다른 표처럼 CHECK 없이 두고 reconcile 14 ②가 값과 짝을 보고한다(상태 Literal이 바뀔 때마다 개정이 생기지 않게, db R3)
+- **server_default 없음**: CR-009 G40(기준·새 개정은 `server_default`를 두지 않고, 이미 행이 있는 표에 NOT NULL 열을 더할 때만 둔다)을 따른다. 모든 쓰기가 ORM이라 파이썬 기본값으로 충분하다(db v2 R2)
+- **제약 이름**: 두 열 고유 제약 이름 규칙(`column_0_N_name`)은 CR-009에 전달됐다. CR-010은 그 규약을 따른다
 - **이전 방식**(슈퍼바이저 결정 6 + 추가 결정): CR-009가 Alembic 기준 개정 **0001(현 스키마)**·**0002_job**과 `MetaData(naming_convention=…)`(ix·uq·fk·pk·ck)를 먼저 넣는다. CR-010의 새 표는 **개정 0003 하나**(`0003_proposal_decision`)로 더하고, SQLite 개발 경로는 CR-009가 정한 방식(`create_all` 또는 고정 DDL)을 따른다. 제약 이름은 naming_convention이 정하므로 CR-010은 이름을 직접 쓰지 않는다. 완료 기준에 'metadata ↔ DB 비교(`alembic check` 또는 CR-009의 같은 도구)가 빈 차이'를 둔다. CR-009 설계서가 나오면 슈퍼바이저가 개정 번호와 SQLite 경로를 최종 확인한다
 - **삭제 순서**: 지금 제안 행을 지우는 경로는 없다. CR-009가 평가 DB 정리·reset에서 표를 지우게 되면 `ontology_proposal_decision`을 먼저 지운다(PostgreSQL은 FK를 강제한다, db R3)
 - **시각 열**: `decided_at`은 다른 표처럼 `_now()` 문자열이다. CR-009가 시각 열 형식(`timestamptz`)이나 키 열 콜레이션(`COLLATE "C"`)을 바꾸면 이 표도 같은 개정에 넣는다(db 사소 2·6)
@@ -506,12 +510,14 @@ class ProposalSummaryRecord:   # records.py. llm_output을 읽지 않는다(load
     check_result: dict[str, Any] | None
 
 def decide(self, proposal_id: str, *, decision: Literal["accept", "decline"], expected: ProposalStatus,
-           reviewer: str, comment: str, content_digest: str, basis_version: str | None) -> DecisionRecord | None:
+           reviewer: str, comment: str, expected_digest: str, basis_version: str | None) -> DecisionRecord | None:
     """WEB_DECISIONS[decision]의 출발 상태에 expected가 없으면 ValueError. 한 write_session에서
     ① UPDATE ontology_proposal SET status=도착, updated_at WHERE proposal_id=:id AND status=:expected
-    ② rowcount == 1이면 SELECT coalesce(max(seq), 0) + 1 … WHERE proposal_id=:id(행 잠금 뒤라 직렬)
-    ③ decision_id = new_ulid()로 판단 행 INSERT → 그 행. ①이 0이면 아무것도 쓰지 않고 None(J3·J4).
-    content_digest는 호출자가 expected_digest와 대조를 마친 값이다(4.7)."""
+    ② rowcount == 1이면 같은 트랜잭션에서 그 행(draft·edited·check_result·new_codes·target_class)을 다시 읽어
+       digest.content_digest로 계산한다. expected_digest와 다르면 DigestMismatch를 던져 롤백한다(db v2 R1)
+    ③ SELECT coalesce(max(seq), 0) + 1 … WHERE proposal_id=:id(행 잠금 뒤라 직렬)
+    ④ decision_id = new_ulid()로 판단 행 INSERT(content_digest = expected_digest) → 그 행.
+    ①이 0이면 아무것도 쓰지 않고 None(J3·J4)."""
 
 def state(self, proposal_id: str) -> tuple[ProposalRecord, DecisionRecord | None] | None: ...  # 한 읽기 세션
 def decisions(self, proposal_id: str, limit: int) -> list[DecisionRecord]: ...        # seq 내림차순
@@ -560,9 +566,9 @@ class ProposalGraphBuilder(Protocol):
 4. 상태 ≠ `expected_status` 또는 `digest` ≠ `expected_digest`면 409 `PROPOSAL_STATE_CHANGED`(`details: {status, content_digest}`)
 5. 허용 판정
    - accept: `built = graph_service.build(record)`(캐시, X3 오류 매핑) → `decision_options(status, built.basis.check_ok, enabled)`. `basis_version = built.basis.basis_version`
-   - decline: `decision_options(status, None, enabled)`(기준 불필요, 25 R1). `basis_version = ctx.ontology.current_version()`이고 `UNAVAILABLE_ERRORS`·`OntologyVersionNotFound`면 null
+   - decline: `decision_options(status, None, enabled)`(기준 불필요, 25 R1). `basis_version = graph_service.last_basis_version()`이다. 이 프로세스가 마지막으로 계산하거나 캐시에서 돌려준 그래프의 기준 버전(메모리 값)이고 Neo4j를 부르지 않는다. 없으면 null(25 v2 S2, db v2 사소 4)
    - 요청 판단이 `allowed`에 없으면 409 `DECISION_NOT_ALLOWED`(`details.blockers`)
-6. `store.decide(..., expected=expected_status, content_digest=digest, basis_version=…)`. None이면 1부터 한 번 더 판정해 3이면 200, 아니면 409
+6. `store.decide(..., expected=expected_status, expected_digest=body.expected_digest, basis_version=…)`. None이면 1부터 한 번 더 판정해 3이면 200, 아니면 409. `DigestMismatch`(5에서 기다리는 사이 본문이 바뀜)면 행 0이고 409 `PROPOSAL_STATE_CHANGED`(db v2 R1)
 7. 200 `ProposalDecisionResult`(다시 읽은 제안 + 판단 행). 그래프는 싣지 않는다(X2)
 
 쓰기 트랜잭션 안에는 컴파일·Neo4j 대기가 없다(5가 6보다 먼저 끝난다, CR-008 8.4절 규칙 7).
@@ -645,7 +651,9 @@ class ProposalGraphBuilder(Protocol):
 | 웹 accept와 CLI apply | apply 전이 `from_={draft, accepted}`. 웹이 먼저면 accepted → approved, apply가 먼저면 웹 409 |
 | apply가 파일을 쓴 뒤 웹 decline | apply 마지막 전이 실패 → 조각 걷어 냄(E38) |
 | apply 도중 ABA | apply 성공, 판단 행 셋이 남음(J11) |
-| 판단 중 sync | 판단은 상태만 바꾼다. `basis_version`이 본 그림을 남긴다 |
+| 판단 중 sync | 판단은 상태만 바꾼다. `basis_version`이 판단 때의 기준을 남긴다 |
+| A-34를 본 뒤 sync가 일어나고 accept | accept는 **새 기준**(apply가 볼 기준)으로 다시 판정한다. 새 기준에서 검사가 실패하면 409 `DECISION_NOT_ALLOWED`, 통과하면 accepted이고 판단 행의 `basis_version`은 새 기준이라 화면이 보여 준 기준과 다를 수 있다. 요청에 `expected_basis_version`은 받지 않는다(판정은 새 기준이 맞고, 기록이 그 사실을 남긴다, 25 v2 S4) |
+| 5단계 대기 중 본문이 바뀜(apply --edited 후 --revert) | `decide`가 트랜잭션 안에서 지문을 다시 계산해 롤백, 409(db v2 R1) |
 | Neo4j 재시작 중 A-34·accept | 503 `ONTOLOGY_BUSY` + Retry-After(X3). decline은 기준 없이 진행(`basis_version` null) |
 | 그래프 계산 몰림 | 슬롯 + 대기 시한 → 503, 슬롯 뒤 캐시 재확인. 최악 대기 = 스냅샷 대기 + 그래프 대기 |
 | 판단 커밋 뒤 그래프 실패 | A-35는 이미 200(X2). 화면이 A-34를 다시 읽는다 |
@@ -731,20 +739,20 @@ CR-009 C9-0(Alembic 0001·0002, naming_convention) ─▶ C10-0 접점 ─┬─
 | 파일 | 사례 |
 |---|---|
 | `test_records.py`(추가) | 상태 군이 모든 상태를 서로소로 덮음, `judged`의 나가는 전이, 종결 상태에서 나가는 전이 없음, `WEB_DECISIONS`가 전이 표 안 |
-| `test_proposal_digest.py` | 같은 내용 → 같은 지문(키·dict 순서 무관), 본문·check_result·new_codes·target_class 중 하나만 바꿔도 다름, `edited` 우선 |
-| `test_proposal_store.py`(추가) | `decide` 성공 → 상태·`updated_at`·판단 행(seq 1), 기대 상태 불일치 → None·행 0, 출발 상태 밖 → ValueError, `transition(to=accepted)` → ValueError, 같은 초 안 accept → decline → seq 1·2이고 마지막이 decline, 차례로 같은 기대 상태 `decide` → 둘째 None, `state` 한 세션, `decisions` seq 내림차순·상한, `last_decisions` 한 쿼리(문장 수), `page` 총수·순서(`requested_at DESC, proposal_id DESC`, CLI `list`와 같음)·마지막 판단·**SQL에 `llm_output` 없음**(문장 기록, db R2)·한 세션, `decision_audit` 집합 질의(①②③④ 사례) |
-| `test_ops_schema.py`(추가) | 새 표·고유 제약·server_default, metadata ↔ DB 비교가 빈 차이(CR-009 도구) |
+| `test_proposal_digest.py` | 같은 내용 → 같은 지문(키·dict 순서 무관), 본문·check_result·new_codes·target_class 중 하나만 바꿔도 다름, `edited` 우선, `v1:` 접두와 길이, 계약 `ContentDigest` 정규식과 같은 꼴 |
+| `test_proposal_store.py`(추가) | `decide` 성공 → 상태·`updated_at`·판단 행(seq 1), UPDATE 뒤 다시 읽은 지문 ≠ `expected_digest` → `DigestMismatch`·상태 그대로·행 0, 기대 상태 불일치 → None·행 0, 출발 상태 밖 → ValueError, `transition(to=accepted)` → ValueError, 같은 초 안 accept → decline → seq 1·2이고 마지막이 decline, 차례로 같은 기대 상태 `decide` → 둘째 None, `state` 한 세션, `decisions` seq 내림차순·상한, `last_decisions` 한 쿼리(문장 수), `page` 총수·순서(`requested_at DESC, proposal_id DESC`, CLI `list`와 같음)·마지막 판단·**SQL에 `llm_output` 없음**(문장 기록, db R2)·한 세션, `decision_audit` 집합 질의(①②③④ 사례) |
+| `test_ops_schema.py`(추가) | 새 표·고유 제약, `server_default` 없음(CR-009 G40), metadata ↔ DB 비교가 빈 차이(CR-009 도구) |
 | `test_proposal_graph.py` | 너트 제안(`tests/fixtures/ontology`): MechanicalPart·Fastener(ancestor), Bolt(sibling), Nut(new, family_root), HexNut(new, target, leaf). threadSize existing + key·blocking·reused, nutHeight new. 형제 리프 변경 → changed(`compare`와 같음). 표기 충돌 → `collision`·`collides_with`. **현재에 이미 있는 nutHeight(두 버전 픽스처) → existing + `already_present` + `not_additive` 항목, `check_ok = false`**(25 D1). 검사 출처: 현재 기준 항목은 `check_basis`, 저장된 것 중 다른 것만 `check_base`. edited 우선. 컴파일 실패 → 덮어 그리기. **상한을 넘어도 new·changed·collision·조상·target은 남고 형제·기존 개념부터 more로 접힘, 고아 노드 없음, slot 구멍 없음**(25 D2). 입력 순서를 섞어도 같은 JSON(25 S6). `changes` = `compare.compare(current, virtual)` |
-| `test_proposal_check.py`(추가) | `check_with_virtual`의 첫 값이 `check_proposal`과 같음(기존 사례 전부), 가상 스냅샷이 apply의 가상 결과와 같은 해시 |
+| `test_proposal_check.py`(추가) | `check_with_virtual`의 첫 값이 `check_proposal`과 같음(기존 사례 전부), 가상 스냅샷이 apply의 가상 결과와 같은 해시, **원본 동치**: 실제 `ontology/`·`tests/fixtures/ontology`를 읽은 `SourceFiles`와 `source_of(compile(같은 원본))`로 너트 제안을 검사하면 errors·warnings가 같다(lint가 `SourceFiles`의 key_properties·definition을 읽으므로 G3 전제를 고정, 25 v2 S1) |
 | `test_proposal_layout.py` | 같은 layer slot 엄격 증가, 부모 = 자식 가운데, 리프 연속 정수, 자식 순서(기존 → 새 → more, 각 코드순), 루트 여럿, 무작위 트리 속성 테스트(고정 시드) |
 | `test_proposal_judgement.py` | (상태 11 × enabled 2 × check_ok 셋(참·거짓·None)) 표: allowed·blockers. decline은 check_ok와 무관, invalid → `invalid_proposal` |
 | `test_proposal_graph_service.py` | 같은 지문·같은 기준 → 빌드 1회, 지문만 바뀌면(같은 초) 다시 빌드(db D1), **decide 뒤 같은 지문 → 빌드 0회**, 슬롯 가득 → `GraphBusy`(이벤트로 순서, sleep 없음), 슬롯을 기다린 뒤 다른 요청이 넣은 결과로 적중(db R4 a), `codes_ever` 기준 해시당 1회 |
-| `test_api_proposal_review.py` | A-33 기본 상태·필터·쪽·422·검토 번호 일괄. A-34 200/404/409(NOT_READY·SNAPSHOT_UNREADABLE·NOT_SYNCED)/503(GraphBusy·SnapshotBusy, **Neo4j `ServiceUnavailable`** → Retry-After, db D2). A-35: accept·decline 200, 같은 판단 두 번 → 행 1·`replayed`, 기대 상태 불일치 409, **기대 지문 불일치 409**(revert로 본문이 수정본이 된 사례, db R5), 허용 밖 409(blockers), 꺼짐 403, decline 메모 없음 422, 지문 형식 422, **decline은 Neo4j 장애 중에도 200(`basis_version` null)**(25 R1), accept는 그때 503이고 행 0, 동기 모드에서 CLI reject 먼저 → 409. 체크포인터·실행기를 쓰면 실패하는 대역으로 '쓰지 않음' 고정 |
+| `test_api_proposal_review.py` | A-33 기본 상태·필터·쪽·422·검토 번호 일괄. A-34 200/404/409(NOT_READY·SNAPSHOT_UNREADABLE·NOT_SYNCED)/503(GraphBusy·SnapshotBusy, **Neo4j `ServiceUnavailable`** → Retry-After, db D2). A-35: accept·decline 200, 같은 판단 두 번 → 행 1·`replayed`, 기대 상태 불일치 409, **기대 지문 불일치 409**(revert로 본문이 수정본이 된 사례, db R5), 허용 밖 409(blockers), 꺼짐 403, decline 메모 없음 422, 지문 형식 422(`v1:` 없음·길이), **decline은 Neo4j 장애 중에도 200이고 Neo4j를 부르지 않음(`basis_version`은 마지막 그래프 기준 또는 null)**(25 R1·v2 S2), **1단계 뒤·`decide` 앞에 가짜 저장소가 본문을 바꿈 → 409·행 0**(db v2 R1), accept는 그때 503이고 행 0, 동기 모드에서 CLI reject 먼저 → 409. 체크포인터·실행기를 쓰면 실패하는 대역으로 '쓰지 않음' 고정 |
 | `test_api_ontology.py`(회귀) | 공통화 뒤 A-29~A-32 오류 응답이 그대로 |
 | `test_proposal_apply.py`(추가) | accepted에서 apply → approved, declined → 쓰기 전 거부, 파일을 쓴 뒤 상태를 declined로 바꾸는 가짜 저장소 → 원복, ABA → 성공, 출력에 마지막 웹 판단 '(본인 확인 안 됨)', **지문이 다른 accepted·`--edited` → 경고 후 계속** |
 | `test_proposal_cli.py`(추가) | `list --status accepted`(마지막 판단), `show`의 판단 이력(`json.dumps`, C1 이스케이프, 지문 일치 여부), reject가 accepted·declined에서 됨 |
 | `test_mark_synced.py`(추가) | accepted·declined → superseded, 웹 판단과 겹쳐 건너뛴 행 보고, `human_approved`가 accepted 출신 superseded에 거짓(J13) |
-| `test_reconcile.py`(추가) | 검사 14 ① 판단 행 없는 accepted·to_status 불일치 ② 모르는 decision·channel 값 ③ 판단 뒤 지문이 바뀐 accepted ④ 대기 목록 상한·개수, ①②③만 어긋남 수 |
+| `test_reconcile.py`(추가) | 검사 14 ① 판단 행 없는 accepted·to_status 불일치 ② 모르는 decision·channel 값, decision↔to_status 짝 틀림 ③ 판단 뒤 지문이 바뀐 accepted ④ 대기 목록 상한·개수, ①②③만 어긋남 수 |
 | `test_contracts.py`(추가) | `CONTRACT_VERSION == "5"`, Literal들이 records·judgement와 같음(`get_args`), 새 예시 스키마, v4 payload 사본이 버전만 올려 v5로 통과하고 `plan_payloads`가 모두 upgrade |
 | `test_import_boundaries.py`(추가) | `registry.api.*`·`api/runner.py`가 `proposals.apply`·`proposals.synced`를 import하지 않음(유지), `graph.py`·`graph_service.py`·`digest.py`·`judgement.py`가 `neo4j`·`sqlalchemy`·`registry.ontology.loader`를 import하지 않음 |
 | `test_gold_llm.py`(추가) | `extra` 응답을 해시로 찾음, 해시 중복 → ValueError |
@@ -800,7 +808,7 @@ gold 기대값은 바뀌지 않는다. 파이프라인 노드·State·이슈를 
 | # | 내용 | 시점 |
 |---|---|---|
 | F1 | SSO 뒤: 판단자 = 인증된 사용자 id, 역할(검토자 / 온톨로지 관리자) 검사, `web_decisions` 기본값 재검토, apply 게이트(accepted 필수) 재판단 | SSO 결정 뒤 |
-| F3 | CLI apply·reject도 판단 표에 `channel=cli` 행을 남겨 감사 이력을 한 곳에 | 후속 |
+| F3 | CLI apply·reject도 판단 표에 `channel=cli` 행을 남겨 감사 이력을 한 곳에. 이때도 **제안 행을 먼저 조건부 UPDATE(행 잠금)한 뒤** 같은 트랜잭션에서 seq를 정한다(J4 직렬성, db v2 사소 5) | 후속 |
 | F4 | 웹 승인 출신 superseded를 `human_approved`에 넣을지(J13) | 요구가 생기면 |
 | F5 | 버전 비교 화면(A-32)에 같은 그래프 컴포넌트로 클래스 트리 변화를 그림 | 후속 |
 | F6 | 큰 온톨로지에서 그래프 계산을 실행기 작업으로 옮기고 결과를 운영 DB에 캐시 | 규모가 커지면 |
@@ -852,7 +860,7 @@ gold 기대값은 바뀌지 않는다. 파이프라인 노드·State·이슈를 
 | db D3 | 마지막 판단 순서 미정 | J4(`seq`, 잠금 뒤 순번·ULID), 4.6 표·`decide`, 10.1 `test_proposal_store.py` |
 | db R1 | page·마지막 판단 한 세션, 스냅샷 격리 | X10, 4.6(`page` 반환형, CR-009 몫 명시) |
 | db R2 | page가 큰 JSON 읽음 | X10, 4.6 `ProposalSummaryRecord`, 10.1 |
-| db R3 | naming_convention·server_default·흡수 | 4.6(이름은 CR-009 규약, server_default, CHECK 없음 + reconcile, 삭제 순서, 완료 기준 빈 차이) |
+| db R3 | naming_convention·server_default·흡수 | 4.6(이름은 CR-009 규약, CHECK 없음 + reconcile, 삭제 순서, 완료 기준 빈 차이). server_default는 v2.1에서 뺐다(db v2 R2) |
 | db R4 | 세마포어 중첩·재확인 | G9(VersionComparer 세마포어 안 거침), G14(순서·재확인·Retry-After) |
 | db R5 | 본문 바뀐 뒤 판단 | G13, J6(`expected_digest`), 4.7 4, 6절 |
 | db R6 | reconcile 집합 질의·모르는 값·상한 | X9(검사 14), 4.4 `max_waiting_reported`, 4.6 `decision_audit` |
@@ -865,3 +873,18 @@ gold 기대값은 바뀌지 않는다. 파이프라인 노드·State·이슈를 
 | db 사소 6 | 시각 열 형식 | 4.6 시각 열 |
 | db 사소 7 | 요청마다 Neo4j 두 번 | 확인만(X1 유지, 지금 규모 문제 없음) |
 | 슈퍼바이저 추가 | 검사 번호 14, 개정 0003, naming_convention은 CR-009, 계약 "5" 단독 | X9, 4.6, 4.10, 9절, 13절 |
+
+## 검토 반영(v2.1)
+
+| 지적 | 요지 | 반영 위치 |
+|---|---|---|
+| 25 v2 S1 | 실제 원본 대 `source_of` 검사 동치 | 10.1 `test_proposal_check.py` |
+| 25 v2 S2 · db v2 사소 4 | decline의 `current_version()` 대기 | 4.7 5(decline은 `graph_service.last_basis_version()`, Neo4j 호출 없음, 없으면 null), 10.1 |
+| 25 v2 S3 | 등급이 비어 있는 노드 | 4.3 '접기'(그 밖은 모두 A) |
+| 25 v2 S4 | A-34 뒤 기준이 바뀐 accept | 6절 표 행 추가. `expected_basis_version`은 받지 않는다 |
+| db v2 R1 | `decide`가 지문을 트랜잭션 안에서 다시 보지 않음 | 4.6 `decide`(UPDATE 뒤 행을 읽어 다시 계산, 다르면 롤백, 인자 `expected_digest`), 4.7 6, 6절, 10.1 |
+| db v2 R2 | `server_default`가 CR-009 G40과 어긋남 | 4.6 행 모델·목록(뺐다), 10.1 `test_ops_schema.py` |
+| db v2 사소 1 | 두 열 고유 제약 이름 | CR-009 쪽 `column_0_N_name` 검토로 전달됨(슈퍼바이저). 4.6 '제약 이름' |
+| db v2 사소 2 | 지문 판 표지 | G13(`v1:` 접두), 4.1 `ContentDigest`(422 형식), 4.6 `String(80)`, X9 ③ |
+| db v2 사소 3 | reconcile 14 ② 짝 검사 | X9 ②, 4.6 'CHECK 없음', 10.1 `test_reconcile.py` |
+| db v2 사소 5 | F3 cli 판단 행의 직렬성 | 12절 F3 |
