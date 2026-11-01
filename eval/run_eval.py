@@ -79,7 +79,7 @@ def open_eval_ops(settings: Settings) -> tuple[SqlOpsRepo | None, list[str]]:
     from registry.stores import eval_ops_db
 
     try:
-        problems = eval_ops_db.check(settings.EVAL_DATABASE_URL, settings.postgres)
+        problems = eval_ops_db.check(settings.EVAL_DATABASE_URL, settings.DATABASE_URL, settings.postgres)
     except eval_ops_db.EvalOpsRefused as exc:
         return None, [str(exc)]
     if problems:

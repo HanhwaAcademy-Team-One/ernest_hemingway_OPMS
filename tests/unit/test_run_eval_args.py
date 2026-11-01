@@ -157,6 +157,33 @@ def test_cli_eval_prepare_without_eval_database_url_does_neo4j_only(monkeypatch:
     assert called == ["neo4j"] and "EVAL_DATABASE_URL이 비어 있어 건너뜀" in result.output
 
 
+def test_cli_eval_prepare_says_the_eval_dbs_are_out_of_step_when_postgres_refuses_after_neo4j(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """db R4: 미리 보기는 통과했는데 Neo4j 평가 DB를 비운 뒤 평가 PostgreSQL이 거부되면(잠금 안 재확인·잠금 대기 시한) 두 평가 DB가
+    서로 맞지 않는다고 분명히 말하고 종료 코드 1."""
+    monkeypatch.setattr(cli, "get_settings", lambda: settings_with(DATABASE_URL=PG, EVAL_DATABASE_URL=PG_EVAL))
+    monkeypatch.setattr(cli, "Neo4jClient", FakeNeo4j)
+    monkeypatch.setattr(eval_db, "preflight_ops_db", lambda _s: True)
+    monkeypatch.setattr(eval_db, "prepare", lambda *_a, **_k: eval_db.PrepareReport(
+        deleted=0, marker_created=False, ontology_version="v1", ontology_hash="h", seed_parts=3))
+
+    def refused(_settings: Settings) -> None:
+        raise eval_db.EvalRefused("잠금을 얻지 못했다")
+
+    monkeypatch.setattr(eval_db, "prepare_ops_db", refused)
+    result = CliRunner().invoke(cli.app, ["eval", "prepare"])
+    assert result.exit_code == 1 and cli.EVAL_DBS_OUT_OF_STEP in result.output
+
+
+def test_eval_check_compares_urls_before_connecting() -> None:
+    """db R5: run_eval --ops-db eval의 확인도 prepare와 같은 URL 비교를 먼저 한다(접속 전)."""
+    from registry.stores import eval_ops_db
+
+    pg = settings_with().postgres
+    assert any("같은 DB" in p for p in eval_ops_db.check(PG, PG, pg))
+    assert any("PostgreSQL" in p for p in eval_ops_db.check("sqlite:///data/eval.sqlite", PG, pg))
+
+
 def test_eval_db_wrappers_skip_without_eval_database_url() -> None:
     settings = settings_with()
     assert eval_db.preflight_ops_db(settings) is False and eval_db.prepare_ops_db(settings) is None

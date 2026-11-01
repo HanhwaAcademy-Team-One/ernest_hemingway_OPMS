@@ -251,3 +251,137 @@ def test_check12_and_check13_on_postgres(pg_ops: SqlOpsRepo) -> None:
     assert {r["review_id"] for r in service.audit_processing(pg_ops, audit)} == {idle}
     found = audit.findings()
     assert [r["review_id"] for r in found.expired_running] == [live] and found.count == 1
+
+
+# ---------------------------------------------------------------- B3-FIX-B(CR-009 마무리 검토): PostgreSQL에서 같은 결과
+
+
+def _approve(ctx: RegistryContext, runner: Runner, review_id: str) -> str:
+    action_id = f"{review_id}-r1"
+    decision = {"action": "approve", "reviewer": "kim", "review_round": 1}
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    with runner.slot() as submit:
+        ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="approve",
+                              request=decision, claim={"in_review"})
+        submit(Job(review_id, "approve", action_id, decision))
+    return action_id
+
+
+def test_recovered_start_settles_and_a_web_approve_keeps_its_processing(postgres: PostgresTestDB,
+                                                                       pg_ctx: RegistryContext, pg_ops: SqlOpsRepo,
+                                                                       spec: Path) -> None:
+    """db D1 on PostgreSQL(PostgresSaver·실제 연결): 첫 시도가 검토 대기까지 기록하고 done 전에 죽음 → 재시작한 서버에서 회수보다
+    먼저 승인 → 회수된 start는 진입하지 않고(settled), 승인 작업이 그 processing을 이어 registered까지 간다."""
+    from registry.api.runner import SETTLED
+
+    location, clock = _location(postgres), Clock()
+    old_queue = make_queue(pg_ops, clock)
+    old = _runner(pg_ctx, location, old_queue, sync=True)
+    review_id = _submit_start(pg_ctx, old, spec)
+    job = old_queue.take(block=False)
+    assert job is not None
+    with open_graph_at(location) as graph:
+        assert old.execute(graph, job) == "in_review"  # done을 부르지 않는다(죽음)
+    old.close()
+    new_queue = make_queue(pg_ops, clock.later(LEASE + 1))
+    new = _runner(pg_ctx, location, new_queue, sync=True)
+    action_id = _approve(pg_ctx, new, review_id)
+    first = new_queue.take(block=False)
+    assert first is not None and (first.kind, first.attempt) == ("start", 2)
+    with open_graph_at(location) as graph:
+        assert new.execute(graph, first) == SETTLED
+    new_queue.done(first)
+    assert pg_ops.get_review_task(review_id)["status"] == "processing"  # type: ignore[index]
+    assert new.run_pending() == 1
+    new.close()
+    task, action = pg_ops.get_review_task(review_id), pg_ops.get_action(action_id)
+    assert task is not None and task["status"] == "registered"
+    assert action is not None and action["status"] == "done"
+    assert [(r["kind"], r["status"]) for r in jobs_of(pg_ops, review_id)] == [("start", "done"), ("approve", "done")]
+
+
+def test_recovered_entry_yields_to_a_later_live_job_on_postgres(pg_ops: SqlOpsRepo) -> None:
+    rid = review(pg_ops, "in_review")
+    clock = Clock()
+    old = make_queue(pg_ops, clock)
+    put(old, Job(rid, "start"))
+    assert old.take(block=False) is not None
+    new = make_queue(pg_ops, clock.later(LEASE + 1))
+    put(new, Job(rid, "approve", action_id="a1"))
+    assert pg_ops.transition_review_task(rid, from_={"in_review"}, to="processing")
+    again = new.take(block=False)
+    assert again is not None and again.attempt == 2
+    assert new.enter_recovered(again, frozenset({"in_review", "processing"})) is False
+    new.done(again)
+    alone = review(pg_ops, "in_review")
+    put(old, Job(alone, "start"))
+    assert old.take(block=False) is not None
+    later = make_queue(pg_ops, clock.later(2 * (LEASE + 1)))
+    recovered = later.take(block=False)
+    assert recovered is not None and recovered.review_id == alone
+    assert later.enter_recovered(recovered, frozenset({"in_review", "processing"})) is True
+    assert pg_ops.get_review_task(alone)["status"] == "processing"  # type: ignore[index]
+
+
+def test_cli_entry_refuses_then_takes_over_a_leftover_row_on_postgres(pg_ops: SqlOpsRepo,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 D1 on PostgreSQL: done 쓰기에 실패하고 죽은 서버의 running 행. CLI resume 진입(in_review → processing)은 임대 안이면
+    ServerBusy, 끝났으면 넘겨받고 claim. 다시 켠 서버는 회수할 것이 없다."""
+    from registry.stores.job_store import SqlJobQueue
+
+    rid = review(pg_ops)
+    clock = Clock()
+    server = make_queue(pg_ops, clock)
+    put(server, Job(rid, "start"))
+    job = server.take(block=False)
+    assert job is not None
+    assert pg_ops.transition_review_task(rid, from_={"processing"}, to="in_review")
+
+    def broken(_self: Any, _job: Job) -> None:
+        raise OSError("done 쓰기 실패")
+
+    monkeypatch.setattr(SqlJobQueue, "_finish", broken)
+    server.done(job)
+    monkeypatch.undo()
+    with pytest.raises(ServerBusy):
+        supersede_for_cli(pg_ops, rid, from_={"in_review"}, settings=job_settings(), wall=clock.later(10).wall)
+    assert supersede_for_cli(pg_ops, rid, from_={"in_review"}, settings=job_settings(),
+                             wall=clock.later(LEASE + 1).wall) == 1
+    assert make_queue(pg_ops, clock.later(LEASE + 100)).take(block=False) is None
+    assert pg_ops.get_review_task(rid)["status"] == "processing"  # type: ignore[index]
+
+
+def test_done_retry_and_conditional_cleanup_on_postgres(pg_ops: SqlOpsRepo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 D1 ② + 25 S1 on PostgreSQL: done 쓰기 실패는 다음 하트비트가 다시 쓰고, 상한 실패의 정리는 나중에 넣은 살아 있는
+    작업이 있으면 검토 건을 failed로 바꾸지 않는다(회수와 같은 트랜잭션)."""
+    from registry.stores.job_store import SqlJobQueue
+
+    clock = Clock()
+    first_id = review(pg_ops)
+    queue = make_queue(pg_ops, clock)
+    put(queue, Job(first_id, "start"))
+    job = queue.take(block=False)
+    assert job is not None
+
+    def broken(_self: Any, _job: Job) -> None:
+        raise OSError("done 쓰기 실패")
+
+    monkeypatch.setattr(SqlJobQueue, "_finish", broken)
+    queue.done(job)
+    monkeypatch.undo()
+    assert queue.held == {job.job_id}
+    clock.advance(15)
+    queue.beat()
+    assert queue.held == frozenset() and [r["status"] for r in jobs_of(pg_ops, first_id)] == ["done"]
+
+    rid = review(pg_ops)
+    capped = make_queue(pg_ops, clock, max_attempts=1)
+    put(capped, Job(rid, "start"))
+    assert capped.take(block=False) is not None
+    later = make_queue(pg_ops, clock.later(LEASE + 1), max_attempts=1)
+    put(later, Job(rid, "retry"))
+    following = later.take(block=False)
+    assert following is not None and following.kind == "retry"
+    task = pg_ops.get_review_task(rid)
+    assert task is not None and task["status"] == "processing"
+    assert [(r["kind"], r["status"]) for r in jobs_of(pg_ops, rid)] == [("start", "failed"), ("retry", "running")]

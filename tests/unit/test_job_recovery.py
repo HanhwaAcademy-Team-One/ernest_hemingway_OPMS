@@ -21,7 +21,15 @@ def test_kinds_are_covered() -> None:
 @pytest.mark.parametrize(("has_thread", "expected"), [(False, "start"), (True, "retry")])
 def test_start(has_thread: bool, expected: str) -> None:
     assert plan("start", RecoveryFacts(has_thread=has_thread)) == expected
-    assert plan("start", RecoveryFacts(has_thread=has_thread, paused_round=1)) == expected
+
+
+@pytest.mark.parametrize("kind", ["start", "retry"])
+@pytest.mark.parametrize("paused", [0, 1, 3])
+def test_start_and_retry_already_paused_for_review_settle(kind: JobKind, paused: int) -> None:
+    """B3-FIX-B(CR-009 마무리 db D1·25 D1): 그래프가 이미 review interrupt에서 멈췄으면 다시 돌릴 것이 없다(settle). 진입하지 않고
+    빠진 기록(그 라운드 payload·결과 필드)만 체크포인트에서 채운다. 다시 돌리면(retry) 그 사이 다른 쪽이 잡은 processing을 가져간다."""
+    assert plan(kind, RecoveryFacts(has_thread=True, paused_round=paused)) == "settle"
+    assert plan(kind, RecoveryFacts(has_thread=True, paused_round=paused, job_round=paused)) == "settle"
 
 
 @pytest.mark.parametrize("kind", RESUME)
@@ -35,9 +43,13 @@ def test_resume_kinds(kind: JobKind, paused: int | None, job_round: int | None, 
     assert plan(kind, RecoveryFacts(has_thread=True, paused_round=paused, job_round=job_round)) == expected
 
 
-@pytest.mark.parametrize("facts", [RecoveryFacts(has_thread=False), RecoveryFacts(has_thread=True, paused_round=1)])
-def test_retry_and_propose(facts: RecoveryFacts) -> None:
+@pytest.mark.parametrize("facts", [RecoveryFacts(has_thread=False), RecoveryFacts(has_thread=True)])
+def test_retry_without_a_paused_graph_retries(facts: RecoveryFacts) -> None:
     assert plan("retry", facts) == "retry"
+
+
+@pytest.mark.parametrize("facts", [RecoveryFacts(has_thread=False), RecoveryFacts(has_thread=True, paused_round=1)])
+def test_propose(facts: RecoveryFacts) -> None:
     assert plan("propose", facts) == "fail_proposal"
 
 

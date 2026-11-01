@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from registry import service
 from registry.api import app as app_module
-from registry.api.runner import ABANDONED, Runner
+from registry.api.runner import ABANDONED, SETTLED, SKIPPED, Runner
 from registry.config import PROJECT_ROOT, load_settings
 from registry.context import RegistryContext, build_backend, clean_up_at_start
 from registry.graph import NODES, build_graph
@@ -30,7 +30,7 @@ from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
-from registry.proposals.records import GenerateFailed, ProposalDeps, ProposalRecord
+from registry.proposals.records import GenerateFailed, GenerateResult, ProposalDeps, ProposalRecord
 from registry.service import Graph
 from registry.stores.job_store import SqlJobAudit, SqlJobQueue
 from registry.stores.memory_product_repo import InMemoryProductRepo
@@ -257,6 +257,155 @@ def test_recovered_start_does_not_start_when_entry_loses(world: World) -> None:
     assert world.runner(world.queue(later=LATER), on_stage=lambda _r, s: stages.append(s)).run_pending() == 1
     assert stages == [] and world.task(review_id)["status"] == "failed"
     assert jobs_of(ops_of(world.ctx), review_id)[-1]["status"] == "done"
+
+
+# ---------------------------------------------------------------- B3-FIX-B: 회수된 작업이 다른 쪽의 processing을 가져가지 않는다
+
+
+def thread_of(review_id: str) -> Any:
+    return {"configurable": {"thread_id": review_id}}
+
+
+def finished_without_done(world: World, queue: SqlJobQueue) -> Job:
+    """옛 인스턴스가 작업 하나를 끝까지 돌려 결과·payload를 기록했지만 done을 쓰기 전에 죽었다('done() 쓰기 실패'와 같은 모양)."""
+    job = queue.take(block=False)
+    assert job is not None
+    assert world.runner(queue).execute(world.graph, job) == "in_review"
+    return job
+
+
+def test_recovered_start_already_paused_does_not_take_a_web_approves_processing(world: World, tmp_path: Path) -> None:
+    """db D1 재현(동기 모드): 첫 시도가 검토 대기까지 기록하고 done 전에 죽는다 → 재시작 뒤 회수보다 먼저 사용자가 승인한다
+    (in_review → processing, 승인 작업 queued) → 먼저 넣은 회수된 start가 먼저 꺼내져도 진입하지 않고(settled) 그 processing을
+    두며, 승인 작업이 이어 회수 없이 돌린 것과 같은 결과로 끝난다(I6: processing으로 바꾸는 쪽은 하나)."""
+    old = world.queue()
+    review_id = world.submit_start(world.runner(old))
+    finished_without_done(world, old)
+    new = world.queue(later=LATER)
+    runner = world.runner(new)
+    action_id = world.submit_approve(runner, review_id)
+    assert world.task(review_id)["status"] == "processing"
+    first = new.take(block=False)
+    assert first is not None and (first.kind, first.attempt) == ("start", 2)
+    stages: list[str] = []
+    assert world.runner(new, on_stage=lambda _r, s: stages.append(s)).execute(world.graph, first) == SETTLED
+    assert stages == [] and world.task(review_id)["status"] == "processing"  # 승인이 잡은 processing 그대로
+    new.done(first)
+    assert runner.run_pending() == 1
+    task, action = world.task(review_id), ops_of(world.ctx).get_action(action_id)
+    assert (task["status"], task["review_round"]) == control_status(tmp_path, "approve")
+    assert action is not None and action["status"] == "done" and action["result"]["review_status"] == task["status"]
+    assert [(r["kind"], r["status"]) for r in jobs_of(ops_of(world.ctx), review_id)] == [("start", "done"),
+                                                                                         ("approve", "done")]
+
+
+def test_recovered_start_paused_before_its_payload_was_recorded_fills_it_without_rerunning(
+        world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 보완: 첫 시도가 interrupt에서 멈춘 뒤 record_payload 전에 죽었다(그 라운드 payload·결과 필드가 없다). 회수된 start는
+    그래프를 다시 돌리지 않고 체크포인트의 interrupt 값으로 payload를 기록하고 결과 필드를 맞춘다(방법 A). 그 뒤 CLI 재개가 된다."""
+    ops = ops_of(world.ctx)
+    old = world.queue()
+    review_id = world.submit_start(world.runner(old))
+
+    def die(*_a: Any, **_k: Any) -> None:
+        raise LeaseLost("프로세스가 죽음(record_payload 앞)")
+
+    monkeypatch.setattr(ops, "record_payload", die)
+    job = old.take(block=False)
+    assert job is not None and world.runner(old).execute(world.graph, job) == ABANDONED
+    monkeypatch.undo()
+    assert world.graph.get_state(thread_of(review_id)).interrupts
+    assert world.task(review_id)["status"] == "in_review" and ops.current_payload(review_id) is None
+    with pytest.raises(service.ReviewNotPaused):
+        service.claim_resume(world.ctx, review_id)
+    stages: list[str] = []
+    assert world.runner(world.queue(later=LATER), on_stage=lambda _r, s: stages.append(s)).run_pending() == 1
+    assert stages == []  # 그래프를 다시 돌리지 않았다
+    task = world.task(review_id)
+    assert (task["status"], task["review_round"]) == control_status(tmp_path, "start")
+    payload = ops.current_payload(review_id)
+    assert payload is not None and payload["review_round"] == 1 and task["queue_group"] is not None
+    service.claim_resume(world.ctx, review_id)  # 이제 그 라운드를 재개할 수 있다
+
+
+def test_recovered_start_does_not_enter_when_a_later_live_job_owns_the_review(world: World) -> None:
+    """회수된 작업은 같은 검토 건에 자기보다 나중에 넣은 살아 있는 작업이 있으면 진입하지 않는다(그 작업이 다음 단계를 쥔다).
+    표본: 첫 시도가 실패를 기록한 뒤 done 전에 죽음 → 사용자가 웹에서 다시 처리(failed → processing, retry queued) → 재시작."""
+    ops = ops_of(world.ctx)
+    old = world.queue()
+    review_id = world.submit_start(world.runner(old))
+    run_and_die(world, old, die_at("extract"))
+    assert ops.transition_review_task(review_id, from_={"processing"}, to="failed", failed_reason="첫 시도 실패")
+    new = world.queue(later=LATER)
+    runner = world.runner(new)
+    with runner.slot() as submit:
+        service.claim_review(world.ctx, review_id, from_={"failed"})
+        submit(Job(review_id, "retry"))
+    first = new.take(block=False)
+    assert first is not None and (first.kind, first.attempt) == ("start", 2)
+    stages: list[str] = []
+    assert world.runner(new, on_stage=lambda _r, s: stages.append(s)).execute(world.graph, first) == SKIPPED
+    assert stages == [] and world.task(review_id)["status"] == "processing"
+    new.done(first)
+    assert runner.run_pending() == 1 and world.task(review_id)["status"] == "in_review"
+    assert [(r["kind"], r["status"]) for r in jobs_of(ops, review_id)] == [("start", "done"), ("retry", "done")]
+
+
+def test_fence_db_error_before_the_failure_record_still_records_failed(ctx: RegistryContext,
+                                                                        spies: list[str]) -> None:
+    """db R1: 노드 예외 뒤 실패 기록 앞 펜스에서 DB 소유 확인 자체가 실패해도(연결 끊김) LeaseLost가 아니라 시간 조건으로 판정해
+    _record_failed까지 간다(검토 건이 processing으로 남고 작업 행만 done이 되지 않게)."""
+    from sqlalchemy.exc import OperationalError
+
+    holder: dict[str, SqlJobQueue] = {}
+
+    def normalize(_state: Any, runtime: Any) -> dict[str, Any]:
+        def broken(_job: Job) -> bool:
+            raise OperationalError("SELECT job_id FROM job", {}, ConnectionError("연결 끊김"))
+
+        holder["queue"]._owns = broken  # type: ignore[method-assign]
+        raise ConnectionError("운영 DB 연결 끊김")
+
+    world = world_of(ctx, {"normalize": normalize})
+    holder["queue"] = queue = world.queue()
+    runner = world.runner(queue)
+    review_id = world.submit_start(runner)
+    assert runner.run_pending() == 1
+    task = world.task(review_id)
+    assert task["status"] == "failed" and "ConnectionError" in (task["failed_reason"] or "")
+    assert "_record_failed" in spies
+    assert [r["status"] for r in jobs_of(ops_of(world.ctx), review_id)] == ["done"]
+
+
+def test_old_proposal_worker_does_not_overwrite_a_new_requests_run(world: World) -> None:
+    """25 R1: 옛 작업자가 생성하는 사이 다른 인스턴스가 회수해 failed(server_restarted)로 만들고 사용자가 다시 요청해 새 실행이
+    running이 됐다. 깨어난 옛 작업자는 결과 전이 앞의 펜스에 져 아무것도 쓰지 않는다(새 실행의 running이 그대로)."""
+    ops = ops_of(world.ctx)
+    store = SqlProposalStore(ops)
+    review_id = world.upload()
+    record, _ = store.request(proposal_id=new_ulid(), proposal_key=f"{review_id}|r1|0.3.0|1", review_id=review_id,
+                              doc_id=world.task(review_id)["doc_id"], review_round=1, base_version="0.3.0",
+                              prompt_version="1", requested_by="kim")
+    pid = record.proposal_id
+
+    def generate(_record: ProposalRecord) -> GenerateResult:
+        recovered = Runner(world.ctx, lambda: nullcontext(world.graph), max_queue=10, sync=True,
+                           queue=world.queue(later=LATER), proposals=fake_proposals(ops))
+        assert recovered.run_pending() == 1  # 회수 → failed(server_restarted)
+        assert store.transition(pid, from_={"failed"}, to="queued")  # 사용자가 다시 요청(A-17)
+        assert store.transition(pid, from_={"queued"}, to="running")  # 새 실행이 시작됨
+        return GenerateResult(status="draft", draft={"classes": []}, check_result={}, llm_output=None, new_codes=(),
+                              target_class=None, trace_id="old-run")
+
+    old = world.queue()
+    put(old, Job(review_id, "propose", proposal_id=pid))
+    runner = Runner(world.ctx, lambda: nullcontext(world.graph), max_queue=10, sync=True, queue=old,
+                    proposals=fake_proposals(ops, generate=generate))
+    job = old.take(block=False)
+    assert job is not None and runner.execute(None, job) == ABANDONED
+    old.done(job, abandoned=True)
+    after = store.get(pid)
+    assert after is not None and after.status == "running" and after.trace_id is None
 
 
 # ---------------------------------------------------------------- ④ LeaseLost는 포기(25 D3)

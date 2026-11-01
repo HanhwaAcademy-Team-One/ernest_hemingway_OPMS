@@ -11,9 +11,11 @@ service 함수다. 노드가 시작될 때마다 9.2절 단계 이름으로 revi
 첫 쓰기(api_action running) 앞, service 실행 함수의 fence 인자(노드 시작·payload·결과·실패 기록 앞), 결과 뒤 자기 쓰기 앞,
 실패 기록(_record_failure·update_action(failed)) 앞. LeaseLost는 실패가 아니라 포기다(G42): 아무것도 쓰지 않고
 queue.done(job, abandoned=True)만 부른다. 다른 예외로 끝났더라도 실패 기록 앞의 펜스가 LeaseLost를 내면 같은 포기다.
-다시 꺼낸 작업(attempt ≥ 2, 회수·포기 뒤)은 job_recovery.plan이 정한 대로 돌리고, 파이프라인이면 먼저
+다시 꺼낸 작업(attempt ≥ 2, 회수·포기 뒤)은 job_recovery.plan이 정한 대로 돌린다. 그래프가 이미 review interrupt에서 멈춘
+start·retry는 다시 돌리지 않고 진입도 하지 않는다(settle: 빠진 payload·결과 필드만 체크포인트에서 채운다, B3-FIX-B). 그 밖의
+파이프라인 작업은 queue.enter_recovered로 쓰기 세션 하나에서 펜스·'같은 검토 건에 나중에 넣은 살아 있는 작업 없음'·
 {in_review, processing} → processing 조건부 진입을 한다(G25 ④. 지면 시작하지 않는다). propose는 다시 돌리지 않고 제안을
-failed(server_restarted)로 바꾼다.
+failed(server_restarted)로 바꾼다. propose도 제안 행을 쓰기 앞마다 펜스를 부른다(25 R1).
 
 그래프·체크포인터(CR-008 P5): start()에서 한 번 열고 모든 작업 스레드가 같이 쓴다. 열기에 실패하면 start()가 그 예외를
 그대로 올린다(앱 시작 실패, D8). SqliteSaver의 안내문은 '가벼운 동기용이고 여러 스레드로 확장되지 않는다(does not scale to
@@ -84,7 +86,9 @@ RESULT_STATUSES: frozenset[ProposalStatus] = frozenset({"draft", "invalid"})
 # 저장분을 버리고 review_action.payload에 남기는 작업(A-07·A-13)
 DISCARDS_DRAFTS: frozenset[JobKind] = frozenset({"reject", "class"})
 ABANDONED = "abandoned"  # 임대를 잃어 포기한 작업의 결과(P12 로그, CR-009 G42). 실행기는 done(job, abandoned=True)를 부른다
-SKIPPED = "skipped"  # 시작하지 않은 작업(진입에 짐)
+SKIPPED = "skipped"  # 시작하지 않은 작업(진입에 짐, 또는 나중에 넣은 살아 있는 작업이 그 검토 건을 쥠)
+# 회수된 start·retry인데 그래프가 이미 review interrupt에서 멈춰 있었다(B3-FIX-B): 진입하지 않고 빠진 기록만 채웠다
+SETTLED = "settled"
 # 회수된 파이프라인 작업의 진입 출발 상태(G25 ④): 첫 시도의 stage_review가 interrupt 전에 in_review를 쓴 뒤 죽었을 수 있다
 RECOVERED_FROM: frozenset[TaskStatus] = frozenset({"in_review", "processing"})
 
@@ -234,10 +238,15 @@ class Runner:
         how: job_recovery.Plan | None = None
         if job.attempt > 1:  # 회수·포기 뒤 다시 꺼낸 작업(G25 ④)
             how = job_recovery.plan(job.kind, self._recovery_facts(graph, job))
-            if not ops.transition_review_task(job.review_id, from_=RECOVERED_FROM, to="processing"):
+            if how == "settle":  # 그래프가 이미 검토 대기로 멈췄다: 진입하지 않고 빠진 기록만(B3-FIX-B)
+                wrote = service.settle_paused(graph, self.ctx, job.review_id, fence=fence)
+                log.warning("회수한 작업은 이미 검토 대기로 멈춘 thread라 다시 돌리지 않는다(빠진 기록 %s): %s %s 꺼냄 %d회",
+                            "채움" if wrote else "없음", job.kind, job.review_id, job.attempt)
+                return SETTLED
+            if not self._queue.enter_recovered(job, RECOVERED_FROM):  # 펜스·나중 작업 확인·진입이 쓰기 세션 하나
                 task_row = ops.get_review_task(job.review_id)
-                log.warning("회수한 작업을 시작하지 않음(진입에 짐, 지금 %s): %s %s", task_row["status"] if task_row else None,
-                            job.kind, job.review_id)
+                log.warning("회수한 작업을 시작하지 않음(진입에 짐 또는 나중에 넣은 작업이 쥠, 지금 %s): %s %s",
+                            task_row["status"] if task_row else None, job.kind, job.review_id)
                 return SKIPPED
             log.warning("회수한 작업을 %s(으)로 잇는다: %s %s 꺼냄 %d회", how, job.kind, job.review_id, job.attempt)
         if job.action_id:
@@ -322,15 +331,20 @@ class Runner:
         pid = job.proposal_id
         if job.attempt > 1 and job_recovery.plan(job.kind, job_recovery.RecoveryFacts(has_thread=False)) == "fail_proposal":
             return self._fail_recovered_proposal(job, pid)
+        self._queue.assert_held(job)  # 첫 쓰기 앞(G42)
         if not self.proposals.store.transition(pid, from_={"queued"}, to="running"):
             log.warning("제안 작업을 시작하지 않음(이미 다른 상태): %s 검토 %s", pid, job.review_id)
             return SKIPPED
         try:
             return self._finish_proposal(job, pid)
+        except LeaseLost:  # 포기(G42): 새 소유자의 running을 failed로 덮지 않는다
+            raise
         except Exception:  # 행이 running에 갇히지 않게 한다(BUG-002)
             log.exception("제안 작업 기록 중 예외: %s 검토 %s", pid, job.review_id)
             try:
                 self._fail_proposal(job, "internal")
+            except LeaseLost:
+                raise
             except Exception:
                 log.exception("제안 실패도 쓰지 못함. 서버 시작 정리나 `%s`로 정리한다: %s 검토 %s",
                               PROPOSAL_RESET, pid, job.review_id)
@@ -339,6 +353,7 @@ class Runner:
     def _fail_recovered_proposal(self, job: Job, pid: str) -> str:
         """회수된 제안 작업은 다시 돌리지 않는다(G25 ④): queued·running → failed(server_restarted). 사용자가 다시 요청한다
         (failed → queued, A-17). 이미 다른 상태면 시작하지 않는다."""
+        self._queue.assert_held(job)
         if self.proposals.store.transition(pid, from_={"queued", "running"}, to="failed", error_code="server_restarted",
                                            error=ERROR_MESSAGES["server_restarted"]):
             log.warning("회수한 제안 작업을 다시 돌리지 않고 failed(server_restarted)로 바꿨다: %s 검토 %s", pid, job.review_id)
@@ -367,6 +382,7 @@ class Runner:
             log.error("생성 함수가 결과 상태가 아닌 값을 냈다: %s 검토 %s %r", pid, job.review_id, result.status)
             self._fail_proposal(job, "internal")
             return "failed"
+        self._queue.assert_held(job)  # 결과 전이 앞(25 R1): 회수 뒤 다시 요청된 새 실행의 running을 이기지 않는다
         written = store.transition(pid, from_={"running"}, to=result.status, draft=result.draft,
                                    check_result=result.check_result, llm_output=result.llm_output,
                                    new_codes=list(result.new_codes), target_class=result.target_class,
@@ -378,6 +394,7 @@ class Runner:
 
     def _fail_proposal(self, job: Job, code: ProposalErrorCode) -> None:
         assert job.proposal_id is not None
+        self._queue.assert_held(job)  # 실패 기록 앞(G42 ②, 25 R1)
         if not self.proposals.store.transition(job.proposal_id, from_={"running"}, to="failed", error_code=code,
                                                error=ERROR_MESSAGES[code]):
             log.warning("제안 실패를 쓰지 않음(reset·시작 정리에 짐): %s 검토 %s", job.proposal_id, job.review_id)

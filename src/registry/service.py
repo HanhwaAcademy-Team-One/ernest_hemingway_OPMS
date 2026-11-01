@@ -259,15 +259,51 @@ def _record_result(own: _OwnStatuses, review_id: str, status: TaskStatus, values
     stage_review가 in_review를 쓴 뒤 payload를 기록하기 전(그래프가 아직 멈추지 않음)에는 어느 쪽도 진입하지 못한다:
     CLI resume은 claim_resume이 '이번 라운드 payload가 기록되고 그 라운드 결정이 없음'을 보고(B2-FIX R1), 웹 재개는 payload
     라운드·action_id 검사가 막는다. 그래서 진입이 이기는 틈은 payload 기록과 이 결과 쓰기 사이뿐이다."""
-    fields = {"review_round": values.get("review_round", 0), "class_code": values.get("class_code"),
-              "ontology_version": values.get("ontology_version"),
-              "part_no": values.get("part_no") if status == "registered" else None, "failed_reason": None}
-    if own.transition_review_task(review_id, from_=own.held, to=status, **fields):
+    if own.transition_review_task(review_id, from_=own.held, to=status, **result_fields(status, values)):
         own.last = status
         return
     task = own.get_review_task(review_id)
     log.warning("실행 결과 상태를 쓰지 않음(다른 쪽이 이미 이어 감, 지금 %s, 결과 %s): %s",
                 task["status"] if task else None, status, review_id)
+
+
+def result_fields(status: TaskStatus, values: Mapping[str, Any]) -> dict[str, Any]:
+    """결과 상태와 함께 쓰는 review_task 필드(_record_result·settle_paused가 같이 쓴다)."""
+    return {"review_round": values.get("review_round", 0), "class_code": values.get("class_code"),
+            "ontology_version": values.get("ontology_version"),
+            "part_no": values.get("part_no") if status == "registered" else None, "failed_reason": None}
+
+
+def settle_paused(graph: Graph, ctx: RegistryContext, review_id: str, *, fence: Fence | None = None) -> bool:
+    """회수된 start·retry 작업인데 그래프가 이미 review interrupt에서 멈춰 있다(job_recovery.plan의 settle, B3-FIX-B).
+    그래프를 다시 돌리지 않고 검토 건을 processing으로 바꾸지도 않는다. 첫 시도가 interrupt 뒤 기록 전에 죽었을 수 있으므로
+    _drive_steps의 두 기록만 같은 순서로 채운다: ① 그 라운드 payload가 운영 DB에 없고 검토 건이 아직 in_review면 체크포인트의
+    interrupt 값으로 record_payload(같은 queue_group·dedupe 인자, 워터마크는 None: 저장된 값을 둔다) ② 결과 필드를
+    in_review → in_review 조건부 전이로 맞춘다(그 사이 사람이 재개해 processing이 됐으면 지고 그대로 둔다).
+    각 쓰기 앞에 fence. 작업 스레드에서만 부른다(체크포인터를 읽는다). 무엇이라도 썼으면 True."""
+    ops = require(ctx.ops, "ops")
+    check = fence or _no_fence
+    snapshot = graph.get_state(_thread(review_id))
+    if not snapshot.interrupts:
+        raise RuntimeError(f"settle_paused는 interrupt에서 멈춘 thread에만 부른다: {review_id}")
+    payload = dict(snapshot.interrupts[0].value)
+    values = dict(snapshot.values)
+    task = _task(ops, review_id)
+    recorded = ops.current_payload(review_id)
+    wrote = False
+    if task["status"] == "in_review" and (recorded is None or recorded["review_round"] < payload["review_round"]):
+        check()
+        ops.record_payload(review_id, payload["review_round"], payload, queue_group=review_queue.group_of(payload),
+                           dedupe=dedupe_mark(ctx, values, None))
+        wrote = True
+    status: TaskStatus = values.get("status", "in_review")
+    if status != "in_review":  # review interrupt에서 멈춘 State는 늘 in_review다(stage_review). 아니면 쓰지 않는다
+        log.warning("멈춘 thread의 상태가 in_review가 아니라 결과 필드를 맞추지 않음(%s): %s", status, review_id)
+        return wrote
+    check()
+    if ops.transition_review_task(review_id, from_={"in_review"}, to=status, **result_fields(status, values)):
+        wrote = True
+    return wrote
 
 
 def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
@@ -417,18 +453,26 @@ def paused_round(ops: OpsRepo, review_id: str) -> int | None:
     return rnd
 
 
-def claim_resume(ctx: RegistryContext, review_id: str) -> None:
+Claim = Callable[[Collection[TaskStatus]], None]  # '처리 중' 진입 하나(from_ → processing, 지면 ReviewBusy)
+
+
+def claim_resume(ctx: RegistryContext, review_id: str, *, claim: Claim | None = None) -> None:
     """CLI resume의 '처리 중' 진입(B2-FIX R1). claim_review(RESUME_FROM)에 '이번 라운드 payload가 기록됨(paused_round)'을 더한다.
     stage_review는 interrupt 체크포인트 전에 in_review를 쓰므로 상태만 보면 그래프가 아직 도는 중에 재개 값이 들어갈 수 있다.
 
-    순서: 검토 대기인데 멈추지 않았으면 쓰지 않고 ReviewNotPaused → claim_review(진 쪽은 ReviewBusy) → 다시 확인. 확인과 진입
-    사이에 다른 쪽이 이 라운드를 재개하고 다음 라운드의 in_review까지 썼으면, 진입을 processing → in_review로 되돌리고
-    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개는 payload 라운드·action_id 검사로 막힌다."""
+    순서: 검토 대기인데 멈추지 않았으면 쓰지 않고 ReviewNotPaused → claim(기본 claim_review, 진 쪽은 ReviewBusy) → 다시 확인. 확인과
+    진입 사이에 다른 쪽이 이 라운드를 재개하고 다음 라운드의 in_review까지 썼으면, 진입을 processing → in_review로 되돌리고
+    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개는 payload 라운드·action_id 검사로 막힌다.
+    claim은 조립 지점(CLI)이 고른다: 영속 작업 큐면 job_store.supersede_for_cli(같은 검토 건의 작업 행 확인·넘겨받기와 같은 쓰기
+    세션의 진입, B3-FIX-B)다."""
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     if task["status"] in RESUME_FROM and paused_round(ops, review_id) is None:
         raise ReviewNotPaused(review_id, task["status"])
-    claim_review(ctx, review_id, from_=RESUME_FROM)
+    if claim is None:
+        claim_review(ctx, review_id, from_=RESUME_FROM)
+    else:
+        claim(RESUME_FROM)
     if paused_round(ops, review_id) is None:
         ops.transition_review_task(review_id, from_={"processing"}, to="in_review")
         raise ReviewNotPaused(review_id, "in_review")

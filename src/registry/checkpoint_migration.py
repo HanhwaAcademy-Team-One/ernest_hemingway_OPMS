@@ -1,7 +1,9 @@
 """SQLite 체크포인트 → PostgreSQL 체크포인터 한 번 옮기기(CR-009 G31). `registry migrate checkpoints --from <경로> [--apply]`가 쓴다.
 
 - 원본(data/checkpoints.sqlite)은 읽기 전용 연결(sqlite3 URI mode=ro)의 SqliteSaver로 읽는다. 이 명령이 그 저장기의 유일한 사용자라
-  list()를 thread마다 **끝까지** 읽는다(끝까지 읽지 않으면 저장기 잠금이 남는다).
+  list()를 thread마다 **끝까지** 읽는다(끝까지 읽지 않으면 저장기 잠금이 남는다). 저장기의 setup()(PRAGMA journal_mode=WAL,
+  CREATE TABLE, task_path 열 더하기)은 돌리지 않는다: 읽기 전용 연결에서 WAL이 아닌 파일(백업 사본 등)·task_path 없는 옛 파일은
+  그 쓰기가 실패한다(db R2). 표가 있는지는 source_checkpoint_path가 먼저 보고, task_path 유무는 SourceIndex가 본다.
 - 대상은 운영 DB와 같은 PostgreSQL의 스키마 langgraph다. context.open_graph_at(PgCheckpointLocation)으로 연다(풀·개정 확인이 같다).
   연결 이름만 registry-migrate다(G9). 대상에 운영 표지 표 registry_ops_marker가 있어야 한다(G43).
 - 옮기기: thread마다 오래된 체크포인트부터 PostgresSaver.put(config = 원본의 thread_id·checkpoint_ns·부모 checkpoint_id,
@@ -40,7 +42,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-ThreadState = Literal["pending", "complete", "partial"]  # 옮길 것, 완료(원본과 같음), 부분 이전(대상에 있으나 다름)
+# 옮길 것, 완료(원본과 같음), 대상이 앞섬(원본 체크포인트를 모두 갖고 그 뒤로 더 진행됨: 서버가 켜진 뒤 다시 돌린 경우, db 사소 3),
+# 부분 이전(대상에 있으나 다름)
+ThreadState = Literal["pending", "complete", "ahead", "partial"]
 # 원본 SQLite(SqliteSaver의 표)를 읽는 고정 문장(조립 없음)
 _HAS_CHECKPOINTS = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('checkpoints', 'writes')"
 _THREAD_IDS = "SELECT DISTINCT thread_id FROM checkpoints ORDER BY thread_id"
@@ -82,13 +86,13 @@ class SourceIndex:
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
-        self._has_task_path = "task_path" in {row[0] for row in conn.execute(_WRITES_COLUMNS)}
+        self.has_task_path = "task_path" in {row[0] for row in conn.execute(_WRITES_COLUMNS)}
 
     def thread_ids(self) -> list[str]:
         return [str(row[0]) for row in self._conn.execute(_THREAD_IDS)]
 
     def task_paths(self, thread_id: str, checkpoint_ns: str, checkpoint_id: str) -> dict[str, str]:
-        if not self._has_task_path:
+        if not self.has_task_path:
             return {}
         rows = self._conn.execute(_TASK_PATHS, (thread_id, checkpoint_ns, checkpoint_id))
         return {str(task_id): str(task_path) for task_id, task_path in rows}
@@ -103,9 +107,19 @@ def open_source_graph(path: Path) -> Iterator[tuple[Graph, SourceIndex]]:
 
     conn = _read_only(path)
     try:
-        yield build_graph().compile(checkpointer=SqliteSaver(conn)), SourceIndex(conn)
+        index = SourceIndex(conn)
+        yield build_graph().compile(checkpointer=_read_only_saver(SqliteSaver(conn), index)), index
     finally:
         conn.close()
+
+
+def _read_only_saver(saver: Any, index: SourceIndex) -> Any:
+    """setup()을 건너뛴 SqliteSaver(db R2). is_setup을 미리 참으로, 옛 파일이면 _has_task_path를 거짓으로 둔다(setup이 읽기 전용
+    옛 파일에서 정하는 값과 같다). 둘 다 라이브러리 속성이라 langgraph-checkpoint-sqlite를 올릴 때
+    tests/unit/test_checkpoint_migration.py의 DELETE 저널·옛 스키마 원본 테스트가 회귀 항목이다(DECISIONS '업그레이드 확인')."""
+    saver.is_setup = True
+    saver._has_task_path = index.has_task_path
+    return saver
 
 
 def target_location(url: str, pg: PostgresSettings) -> PgCheckpointLocation:
@@ -214,11 +228,15 @@ class CheckpointsReport:
 
     def lines(self) -> list[str]:
         mode = "적용(옮김)" if self.applied else ("거부(쓰지 않음)" if self.problems else "dry run(쓰지 않음)")
-        by_state = {state: [t for t in self.threads if t.state == state] for state in ("pending", "complete", "partial")}
+        by_state = {state: [t for t in self.threads if t.state == state]
+                    for state in ("pending", "complete", "ahead", "partial")}
         lines = [f"원본(읽기 전용): {self.source}", f"대상: {self.target} (스키마 {dburl.CHECKPOINT_SCHEMA})", f"{mode}.",
                  f"  thread {len(self.threads)}개, 체크포인트 {sum(t.checkpoints for t in self.threads)}개",
                  f"  옮길 것 {len(by_state['pending'])}, 완료(대상이 원본과 같음) {len(by_state['complete'])}, "
                  f"부분 이전 {len(by_state['partial'])}"]
+        if by_state["ahead"]:
+            lines.append(f"  대상이 앞섬(원본 뒤로 더 진행됨, 옮기지 않음) {len(by_state['ahead'])}개: "
+                         + ", ".join(t.thread_id for t in by_state["ahead"]))
         if self.applied:
             lines.append(f"  이번에 옮김 {len(self.copied)}개 thread(옮긴 뒤 원본과 비교해 같음)")
         lines.extend(f"  부분 이전: {t.thread_id}" for t in by_state["partial"])
@@ -235,14 +253,24 @@ class Outcome:
     wrote: bool = False  # --apply가 쓰기 단계까지 갔는가(부분 이전이 있으면 False)
 
 
+def _state_of(found: Fingerprint, want: Fingerprint) -> ThreadState:
+    if not found.chain:
+        return "pending"
+    if found == want:
+        return "complete"
+    links = {link[:3] for link in want.chain}  # (ns, id, 부모). 쓰기 수는 대상이 더 진행하며 늘 수 있어 빼고 본다
+    if links < {link[:3] for link in found.chain}:
+        return "ahead"
+    return "partial"
+
+
 def migrate(source: Graph, index: SourceIndex, target: Graph, *, apply: bool) -> Outcome:
     """thread마다 대상과 비교한다. 부분 이전이 있으면 쓰지 않는다. --apply면 옮길 thread를 옮기고 다시 비교한다(다르면 문제)."""
     expected: dict[str, Fingerprint] = {}
     results: list[ThreadResult] = []
     for thread_id in index.thread_ids():
         want = expected[thread_id] = fingerprint(source, thread_id)
-        found = fingerprint(target, thread_id)
-        state: ThreadState = "pending" if not found.chain else ("complete" if found == want else "partial")
+        state = _state_of(fingerprint(target, thread_id), want)
         results.append(ThreadResult(thread_id, len(want.chain), state))
     partial = [r.thread_id for r in results if r.state == "partial"]
     if partial:

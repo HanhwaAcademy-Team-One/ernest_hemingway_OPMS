@@ -6,10 +6,15 @@ PostgreSQL에서만 의미가 있는 FOR UPDATE SKIP LOCKED 경합은 tests/post
 넣기(G22): 넣는 쪽이 '처리 중' 진입(트랜잭션 1)을 커밋한 뒤 slot 안의 submit이 작업 행을 쓴다(트랜잭션 2).
 꺼내기(G23): 읽기 세션의 사전 검사(queued 있음 또는 다른 인스턴스의 만료 running 있음)가 참일 때만 쓰기 세션(G7 잠금)을 열고,
 그 안에서 ① 회수(G25) ② 꺼내기(돌고 있지 않은 검토 건의 가장 먼저 넣은 queued, FOR UPDATE SKIP LOCKED)를 한다.
-결과 정리(회수가 failed로 만든 작업의 검토 건·api_action·제안)는 그 쓰기 세션을 커밋한 뒤에 한다(중첩 쓰기 금지, G25 ③).
+결과 정리(회수·포기가 상한에서 failed로 만든 작업의 검토 건·api_action·제안)는 **같은 쓰기 세션**의 문장으로 한다(B3-FIX-B:
+G25 ③의 '커밋 뒤 정리'는 그 틈에 CLI가 잡은 processing을 덮을 수 있었다. 세션 도우미만 쓰므로 중첩 쓰기는 없다).
+검토 건의 processing → failed는 그 검토 건에 이 행 말고 살아 있는 파이프라인 작업 행이 없을 때만이다(25 S1).
 임대(G24): 이 인스턴스가 쥔 작업마다 하트비트 스레드가 heartbeat_at을 갱신하고, assert_held가 시간 조건과 DB 소유를 함께 본다.
 인스턴스 표지 claimed_by는 프로세스 시작(이 객체 생성)마다 새 ULID를 넣어, 같은 호스트에서 다시 켠 서버도 다른 인스턴스다.
 회수는 다른 인스턴스의 행만 한다(G25 ①). 자기 작업은 하트비트가 '잃음'으로 표시하고 작업자가 다음 펜스에서 포기한다.
+done()의 쓰기가 DB 오류로 실패하면 그 행을 '끝내는 중'으로 쥔 채 두고 하트비트 회차마다 다시 쓴다(B3-FIX-B, 25 D1 ②).
+시계: 임대·넘겨받기의 신선/만료 판정은 각 프로세스의 벽시계와 DB의 heartbeat_at(쓴 쪽 벽시계)을 비교한다. 서버와 CLI가 같은
+호스트(시계 하나)라는 전제이고, 다중 호스트는 DB 시계로 바꾼다(DECISIONS F6, db R6 (a)).
 
 '살아 있는 작업 행'의 판정은 is_live(row)와 SQL 조건 LIVE_STATUSES 하나다(G27 ①). 검사 12·시작 정리·orphans가 모두 이것을 쓴다.
 행은 지우지 않는다(G28).
@@ -37,7 +42,7 @@ from registry.ids import new_ulid
 from registry.jobs import PIPELINE_KINDS, Job, JobKind, LeaseLost, QueueClosed, QueueFull
 from registry.proposals.records import ERROR_MESSAGES, IN_FLIGHT_STATUSES
 from registry.stores.ops_repo import (
-    ApiActionRow, JobRow, OntologyProposalRow, ReviewTaskRow, SqlOpsRepo, TaskStatus, _claim, _now,
+    ApiActionRow, JobRow, OntologyProposalRow, ReviewTaskRow, SqlOpsRepo, TaskStatus, _claim, _now, _transition,
 )
 
 if TYPE_CHECKING:
@@ -49,7 +54,7 @@ JobStatus = Literal["queued", "running", "done", "failed"]
 LIVE_STATUSES: tuple[JobStatus, ...] = ("queued", "running")  # '살아 있는 작업 행'(G27 ①). is_live와 SQL 조건이 이 상수 하나를 쓴다
 LEASE_EXPIRED = "lease_expired"  # 회수가 상한에서 failed로 만든 작업(G25 ②)
 LEASE_ABANDONED = "lease_abandoned"  # 포기가 상한에서 failed로 만든 작업(G24 ⑥)
-SUPERSEDED_BY_CLI = "superseded_by_cli"  # retry --from-processing이 넘겨받은 작업(G27 ③)
+SUPERSEDED_BY_CLI = "superseded_by_cli"  # CLI resume·retry가 넘겨받은 작업(G27 ③, B3-FIX-B)
 EXHAUSTED_ERRORS: tuple[str, ...] = (LEASE_EXPIRED, LEASE_ABANDONED)
 ATTEMPTS_EXHAUSTED = "job_attempts_exhausted"  # 회수 상한으로 실패한 검토 건의 failed_reason(G25 ③)
 ACTION_IN_FLIGHT: tuple[str, ...] = ("queued", "running")  # 진행 중인 api_action(시작 정리·검사 13)
@@ -82,6 +87,13 @@ def is_live(row: Mapping[str, Any]) -> bool:
 def _live() -> ColumnElement[bool]:
     """is_live의 SQL판(같은 상수)."""
     return JobRow.status.in_(LIVE_STATUSES)
+
+
+def _ready(row: Any = JobRow) -> ColumnElement[bool]:
+    """꺼낼 수 있는 queued(G23 ②): 같은 검토 건에 running이 없다. 꺼내기(_claim)와 사전 검사(_worth_locking)가 같이 쓴다."""
+    running = aliased(JobRow)
+    busy = exists().where(running.review_id == row.review_id, running.status == "running")
+    return and_(row.status == "queued", ~busy)
 
 
 def _utc_now() -> datetime:
@@ -134,24 +146,34 @@ def _fail_proposal(s: Session, proposal_id: str) -> bool:
     return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
 
 
+def _others_live(s: Session, review_id: str, job_id: str) -> bool:
+    """그 검토 건에 이 행 말고 살아 있는 파이프라인 작업 행이 있는가(그 행이 processing을 쥔다, 25 S1)."""
+    other = and_(JobRow.review_id == review_id, JobRow.job_id != job_id, _live(), JobRow.kind.in_(sorted(PIPELINE_KINDS)))
+    return bool(s.scalar(select(exists().where(other))))
+
+
+def _clean_up(s: Session, record: Mapping[str, Any]) -> None:
+    """상한에서 failed가 된 작업 하나의 결과 정리(G25 ③). 그 작업 행을 failed로 바꾼 **같은 쓰기 세션**에서 부른다(B3-FIX-B).
+    파이프라인: 검토 건 processing → failed(job_attempts_exhausted)는 그 검토 건에 다른 살아 있는 파이프라인 작업 행이 없을 때만
+    (있으면 그 작업이 processing을 쥔다), 재개면 자기 api_action failed. propose: 제안 failed(server_restarted). 모두 조건부·멱등이다.
+    여기서 난 예외는 세션째 롤백된다(회수·포기도 되돌아가 다음 회차가 다시 한다)."""
+    if record["kind"] == "propose":
+        if record["proposal_id"]:
+            _fail_proposal(s, record["proposal_id"])
+        return
+    if _others_live(s, record["review_id"], record["job_id"]):
+        log.warning("상한 실패 작업의 검토 건을 failed로 바꾸지 않음(다른 살아 있는 작업이 쥠): %s %s",
+                    record["review_id"], record["job_id"])
+    else:
+        _transition(s, record["review_id"], {"processing"}, "failed", {"failed_reason": ATTEMPTS_EXHAUSTED})
+    if record["action_id"]:
+        _fail_action(s, record["action_id"], ATTEMPTS_EXHAUSTED)
+
+
 def clean_up_failed(ops: SqlOpsRepo, record: Mapping[str, Any]) -> None:
-    """회수·포기가 상한에서 failed로 만든 작업 하나의 결과 정리(G25 ③). 각자 쓰기 세션 하나, 모두 조건부·멱등이다.
-    파이프라인: 검토 건 processing → failed(job_attempts_exhausted), 재개면 api_action failed. propose: 제안 failed(server_restarted).
-    실패는 로그만 남긴다(검사 13이 '정리 실패'로 보고한다). 쓰기 세션 안에서 부르지 않는다(중첩 쓰기)."""
-    try:
-        if record["kind"] == "propose":
-            if record["proposal_id"]:
-                with ops.write_session() as s:
-                    _fail_proposal(s, record["proposal_id"])
-            return
-        ops.transition_review_task(record["review_id"], from_={"processing"}, to="failed",
-                                   failed_reason=ATTEMPTS_EXHAUSTED)
-        if record["action_id"]:
-            with ops.write_session() as s:
-                _fail_action(s, record["action_id"], ATTEMPTS_EXHAUSTED)
-    except Exception:
-        log.exception("작업 상한 실패의 결과 정리를 쓰지 못함(검사 13이 보고한다): %s %s %s", record["kind"],
-                      record["review_id"], record["job_id"])
+    """_clean_up을 쓰기 세션 하나로(Protocol 밖 도구). 회수·포기는 이것이 아니라 자기 세션에서 _clean_up을 부른다."""
+    with ops.write_session() as s:
+        _clean_up(s, record)
 
 
 # ---------------------------------------------------------------- 대기열
@@ -166,6 +188,9 @@ class _Held:
     beat_wall: datetime  # 같은 때의 벽시계
     node_mono: float  # 작업자가 마지막으로 알린 노드 시작(펜스)의 단조 시각
     lost: bool = False  # 하트비트가 펜스에 졌다(다른 쪽이 가져감)
+    finishing: bool = False  # done()의 쓰기가 실패해 하트비트 회차마다 다시 쓴다(B3-FIX-B). 하트비트 갱신은 하지 않는다
+    abandoned: bool = False  # finishing일 때: 포기(done(abandoned=True))를 다시 쓴다
+    ending: Job | None = None  # finishing일 때: 다시 쓸 작업
 
 
 class SqlJobQueue:
@@ -186,6 +211,7 @@ class SqlJobQueue:
         self.monotonic = monotonic
         self.claimed_by = instance_id()  # 프로세스 시작마다 새 값(G24 ①)
         self.heartbeat_failures = 0  # 예외로 끝난 하트비트 갱신 수(로그·테스트용)
+        self.take_failures = 0  # 예외로 끝난 꺼내기 수(작업 스레드 모드, 로그·테스트용)
         self._cond = threading.Condition()
         self._reserved = 0
         self._closed = False
@@ -283,7 +309,14 @@ class SqlJobQueue:
                 if self._closed:
                     return None  # 남은 queued는 다음 시작으로 넘긴다(G26)
                 generation = self._generation
-            job = self._take_once()
+            try:
+                job = self._take_once()
+            except Exception:
+                if not block:
+                    raise  # 동기 모드: 부르는 쪽(테스트)이 본다
+                self.take_failures += 1  # 작업 스레드를 죽이지 않는다. 롤백됐으니 다음 폴링이 다시 한다
+                log.warning("작업 꺼내기 실패(다음 폴링에 다시): %s", self.claimed_by, exc_info=True)
+                job = None
             if job is not None or not block:
                 return job
             with self._cond:
@@ -293,10 +326,11 @@ class SqlJobQueue:
                     self._cond.wait(timeout=self.settings.poll_seconds)
 
     def _worth_locking(self, cutoff: str) -> bool:
-        """사전 검사(G23, 25 D4): queued가 있거나 다른 인스턴스의 만료 running이 있을 때만 쓰기 잠금을 잡는다."""
+        """사전 검사(G23, 25 D4): 꺼낼 수 있는 queued(같은 검토 건이 running이 아닌 것, _claim과 같은 조건)가 있거나 다른 인스턴스의
+        만료 running이 있을 때만 쓰기 잠금을 잡는다(db 사소 1: 같은 검토 건 뒤에서 기다리는 queued만 있으면 잡지 않는다)."""
         expired = and_(JobRow.status == "running", JobRow.claimed_by != self.claimed_by, JobRow.heartbeat_at < cutoff)
         with self.ops.read_session() as s:
-            return bool(s.scalar(select(or_(exists().where(JobRow.status == "queued"), exists().where(expired)))))
+            return bool(s.scalar(select(or_(exists().where(_ready(aliased(JobRow))), exists().where(expired)))))
 
     def _take_once(self) -> Job | None:
         mono, now = self.monotonic(), self.wall()
@@ -306,23 +340,20 @@ class SqlJobQueue:
         for _ in range(MAX_CLAIM_TRIES):
             try:
                 with self.ops.write_session() as s:
-                    failed = self._recover(s, now, cutoff)
+                    self._recover(s, now, cutoff)
                     claimed = self._claim(s, now)
             except IntegrityError:  # 같은 검토 건의 running 둘(부분 고유 인덱스). 롤백됐으니 다시 꺼낸다(G23)
                 log.warning("작업 꺼내기가 고유 인덱스에 막혀 다시 시도한다(%s)", self.claimed_by, exc_info=True)
                 continue
-            for record in failed:  # 회수 커밋 뒤에 정리한다(G25 ③)
-                clean_up_failed(self.ops, record)
             return self._hold(claimed, mono, now) if claimed is not None else None
         return None
 
-    def _recover(self, s: Session, now: datetime, cutoff: str) -> list[JobRecord]:
-        """G25 ①②: 다른 인스턴스의 만료 running을 next_state로. 상한에 닿아 failed가 된 작업 행을 돌려준다(정리는 커밋 뒤)."""
+    def _recover(self, s: Session, now: datetime, cutoff: str) -> None:
+        """G25 ①②: 다른 인스턴스의 만료 running을 next_state로. 상한에 닿아 failed가 되면 같은 세션에서 결과를 정리한다(_clean_up)."""
         stmt = (select(*_COLUMNS)
                 .where(JobRow.status == "running", JobRow.claimed_by != self.claimed_by, JobRow.heartbeat_at < cutoff)
                 .order_by(JobRow.created_at, JobRow.job_id)
                 .with_for_update(skip_locked=True))
-        failed: list[JobRecord] = []
         for row in s.execute(stmt).mappings().all():
             state = job_recovery.next_state(row["attempts"], self.settings.max_attempts)
             values: dict[str, Any] = {"status": state, "updated_at": iso(now)}
@@ -333,15 +364,13 @@ class SqlJobQueue:
             log.warning("만료된 작업을 회수했다(%s): %s %s %s 꺼냄 %d회 이전 %s", state, row["kind"], row["review_id"],
                         row["job_id"], row["attempts"], row["claimed_by"])
             if state == "failed":
-                failed.append(_record({**row, **values}))
-        return failed
+                _clean_up(s, {**row, **values})
 
     def _claim(self, s: Session, now: datetime) -> JobRecord | None:
         """G23 ②: 돌고 있지 않은 검토 건의 가장 먼저 넣은 queued 하나를 running으로(FOR UPDATE SKIP LOCKED, RETURNING)."""
-        pick_row, running = aliased(JobRow), aliased(JobRow)
-        busy = exists().where(running.review_id == pick_row.review_id, running.status == "running")
+        pick_row = aliased(JobRow)
         pick = (select(pick_row.job_id)
-                .where(pick_row.status == "queued", ~busy)
+                .where(_ready(pick_row))
                 .order_by(pick_row.created_at, pick_row.job_id)
                 .limit(1)
                 .with_for_update(skip_locked=True)
@@ -369,7 +398,9 @@ class SqlJobQueue:
 
     def assert_held(self, job: Job) -> None:
         """G24 ③: ⓐ 하트비트가 '잃음'으로 표시했거나 ⓑ 마지막 성공 뒤 경과(max(단조, 벽시계))가 fence_seconds 이상이거나
-        ⓒ DB의 작업 행이 이 인스턴스·이 회차의 running이 아니면 LeaseLost. 통과하면 '현재 노드 시작'을 지금으로 적는다."""
+        ⓒ DB의 작업 행이 이 인스턴스·이 회차의 running이 아니면 LeaseLost. 통과하면 '현재 노드 시작'을 지금으로 적는다.
+        ⓒ의 읽기 자체가 DB 오류면 LeaseLost를 내지 않고 ⓐⓑ만으로 판정한다(db R1: 실패 기록 앞 펜스가 DB 오류로 _record_failed를
+        건너뛰면 검토 건이 processing에 남는다. 시간 조건이 통과했으면 아직 다른 쪽이 가져갈 수 없다)."""
         if job.job_id is None:
             raise LeaseLost(f"영속 큐에서 꺼낸 작업이 아니다: {job.kind} {job.review_id}")
         mono, now = self.monotonic(), self.wall()
@@ -379,7 +410,13 @@ class SqlJobQueue:
             if elapsed >= self.fence_seconds:
                 held.lost = True
                 raise LeaseLost(f"임대 시간이 모자란다(마지막 하트비트 {elapsed:.1f}초 전): {job.kind} {job.review_id}")
-        if not self._owns(job):
+        try:
+            owned = self._owns(job)
+        except Exception:  # db R1: 소유 읽기 자체의 DB 오류는 '잃음'의 증거가 아니다. 시간 조건(위)만으로 판정한다
+            log.warning("펜스의 DB 소유 확인이 실패해 시간 조건만으로 판정한다(쥔 것으로 본다): %s %s", job.kind, job.job_id,
+                        exc_info=True)
+            owned = True
+        if not owned:
             with self._cond:
                 if (held := self._held.get(job.job_id)) is not None:
                     held.lost = True
@@ -390,6 +427,24 @@ class SqlJobQueue:
                     log.warning("직전 노드가 node_budget(%.0f초)을 넘겨 %.0f초 걸렸다: %s %s", self.node_budget_seconds,
                                 mono - held.node_mono, job.kind, job.review_id)
                 held.node_mono = mono
+
+    def enter_recovered(self, job: Job, from_: Collection[str]) -> bool:
+        """JobQueue.enter_recovered(B3-FIX-B, db D1). 시간 조건 펜스(assert_held) 뒤 쓰기 세션 하나에서: 이 작업 행이 아직 이
+        인스턴스·이 회차의 running인가(아니면 LeaseLost) → 같은 검토 건에 이 행보다 나중에 넣은(created_at이 큰) 살아 있는
+        파이프라인 작업 행이 있으면 진입하지 않는다(False) → 검토 건 from_ → processing 조건부 전이(지면 False)."""
+        self.assert_held(job)
+        assert job.job_id is not None
+        with self.ops.write_session() as s:
+            mine = s.scalar(select(JobRow.created_at).where(_held_by(job.job_id, self.claimed_by, job.attempt)))
+            if mine is None:
+                raise LeaseLost(f"작업 행을 다른 쪽이 가져갔다: {job.kind} {job.review_id} {job.job_id}")
+            later = and_(JobRow.review_id == job.review_id, JobRow.job_id != job.job_id, JobRow.created_at > mine, _live(),
+                         JobRow.kind.in_(sorted(PIPELINE_KINDS)))
+            if s.scalar(select(exists().where(later))):
+                log.warning("회수한 작업보다 나중에 넣은 살아 있는 작업이 있어 진입하지 않는다: %s %s", job.kind, job.review_id)
+                return False
+            statuses: set[TaskStatus] = set(from_)  # type: ignore[arg-type]  # 부르는 쪽이 TaskStatus만 넘긴다
+            return _transition(s, job.review_id, statuses, "processing", {})
 
     def _lease(self, job: Job) -> _Held:
         """_cond 안에서 부른다."""
@@ -409,11 +464,17 @@ class SqlJobQueue:
     def beat(self) -> None:
         """하트비트 한 회차(G24 ②). 쥔 작업마다 펜스 조건으로 heartbeat_at을 갱신한다. rowcount 0이면 '잃음'.
         예외는 그 작업의 이번 회차 실패로만 센다(스레드를 죽이지 않는다). 현재 노드가 node_limit_seconds를 넘긴 작업은
-        갱신하지 않는다(경고 로그). 그러면 시한 없는 호출에 걸린 작업도 임대가 끝나 검사 13이 보고하고 다음 시작이 회수한다."""
+        갱신하지 않는다(경고 로그). 그러면 시한 없는 호출에 걸린 작업도 임대가 끝나 검사 13이 보고하고 다음 시작이 회수한다
+        (그때까지 running으로 남는다: 자기 인스턴스는 회수하지 않는다. 처치는 서버 재시작, db R6 (b)).
+        먼저 '끝내는 중'(done 쓰기가 실패한 행)의 done을 다시 쓴다(B3-FIX-B). 그 행은 하트비트를 갱신하지 않는다."""
+        self._retry_ends()
         mono, now = self.monotonic(), self.wall()
         with self._cond:
-            snapshot = [(job_id, h.attempt, h.node_mono) for job_id, h in self._held.items() if not h.lost]
+            snapshot = [(job_id, h.attempt, h.node_mono) for job_id, h in self._held.items()
+                        if not h.lost and not h.finishing]
             for job_id, held in self._held.items():
+                if held.finishing:
+                    continue
                 # 자기 작업이 임대를 넘겼으면(절전·정지 뒤 깨어남) 갱신하지 않고 '잃음'으로만 표시한다(G25 ①). 작업자가 다음
                 # 펜스에서 포기(done(abandoned=True))한 뒤에야 다시 꺼낸다. 자기 인스턴스는 회수하지 않는다
                 elapsed = max(mono - held.beat_mono, (now - held.beat_wall).total_seconds())
@@ -460,25 +521,46 @@ class SqlJobQueue:
 
     def done(self, job: Job, *, abandoned: bool = False) -> None:
         """G24 ⑥. 펜스 조건으로 done(또는 포기면 next_state)을 쓴다. 펜스에 지면 아무것도 하지 않는다(경고만).
-        DB 오류는 로그만 남기고 지역 상태는 늘 정리한다(실행기의 작업 스레드를 죽이지 않는다)."""
+        DB 오류면 예외를 올리지 않고(실행기의 작업 스레드를 죽이지 않는다) 그 행을 '끝내는 중'으로 쥔 채 둔다. 하트비트 회차마다
+        같은 쓰기를 다시 하고, 써지거나 펜스에 지면 놓는다(B3-FIX-B, 25 D1 ②: 실패 한 번으로 재시작까지 running이 남지 않게).
+        그동안 같은 검토 건의 다음 작업은 꺼내지 않는다(DB 행이 running이다)."""
         with self._cond:
             held = self._held.get(job.job_id or "")
-            if held is None or held.attempt != job.attempt:
+            if held is None or held.attempt != job.attempt or held.finishing:
                 raise RuntimeError(f"꺼내지 않은 작업이다: {job.kind} {job.review_id}")
-        failed: JobRecord | None = None
+        if self._end(job, abandoned=abandoned):
+            self._release(job.job_id or "")
+            return
+        with self._cond:
+            held.finishing, held.abandoned, held.ending = True, abandoned, job
+
+    def _end(self, job: Job, *, abandoned: bool) -> bool:
+        """done의 쓰기 한 번. 썼거나 펜스에 졌으면 True, DB 오류면 False(로그)."""
         try:
-            failed = self._abandon(job) if abandoned else self._finish(job)
+            if abandoned:
+                self._abandon(job)
+            else:
+                self._finish(job)
         except Exception:
-            log.exception("작업 끝을 job 표에 쓰지 못함(임대가 끝나면 다음 시작이 회수한다): %s %s", job.kind, job.job_id)
-        finally:
-            with self._cond:
-                self._held.pop(job.job_id or "", None)
-                self._generation += 1
-                self._cond.notify_all()
-                if self._closed and not self._held:
-                    self._stop.set()
-        if failed is not None:
-            clean_up_failed(self.ops, failed)
+            log.exception("작업 끝을 job 표에 쓰지 못함(쥔 채 하트비트 회차마다 다시 쓴다): %s %s", job.kind, job.job_id)
+            return False
+        return True
+
+    def _release(self, job_id: str) -> None:
+        with self._cond:
+            self._held.pop(job_id, None)
+            self._generation += 1
+            self._cond.notify_all()
+            if self._closed and not self._held:
+                self._stop.set()
+
+    def _retry_ends(self) -> None:
+        with self._cond:
+            ending = [(h.ending, h.abandoned) for h in self._held.values() if h.finishing and h.ending is not None]
+        for job, abandoned in ending:
+            if self._end(job, abandoned=abandoned):
+                log.warning("끝내는 중이던 작업의 끝을 다시 써 놓았다: %s %s", job.kind, job.job_id)
+                self._release(job.job_id or "")
 
     def _finish(self, job: Job) -> None:
         assert job.job_id is not None
@@ -489,9 +571,9 @@ class SqlJobQueue:
                 log.warning("작업 끝(done)을 쓰지 않음(다른 쪽이 가져감. 결과는 이미 운영 DB에 있다): %s %s", job.kind,
                             job.job_id)
 
-    def _abandon(self, job: Job) -> JobRecord | None:
+    def _abandon(self, job: Job) -> None:
         """포기(G42): next_state가 queued면 claimed_by를 비우고 attempts는 그대로, failed면 lease_abandoned.
-        failed가 됐으면 그 행을 돌려준다(정리는 커밋 뒤)."""
+        failed가 됐으면 같은 세션에서 결과를 정리한다(_clean_up, B3-FIX-B)."""
         assert job.job_id is not None
         state = job_recovery.next_state(job.attempt, self.settings.max_attempts)
         values: dict[str, Any] = {"status": state, "updated_at": iso(self.wall())}
@@ -500,11 +582,12 @@ class SqlJobQueue:
             stmt = (update(JobRow).where(_held_by(job.job_id, self.claimed_by, job.attempt)).values(**values)
                     .returning(*_COLUMNS))
             row = s.execute(stmt).mappings().first()
+            if row is not None and state == "failed":
+                _clean_up(s, _record(row))
         if row is None:
             log.warning("포기한 작업을 돌려놓지 않음(다른 쪽이 이미 가져감): %s %s", job.kind, job.job_id)
-            return None
+            return
         log.warning("임대를 잃어 작업을 포기했다(%s): %s %s 꺼냄 %d회", state, job.kind, job.review_id, job.attempt)
-        return _record(row) if state == "failed" else None
 
     def close(self) -> None:
         """새 자리를 받지 않고 기다리는 take를 깨워 None을 돌려준다. 남은 queued는 비우지 않는다(다음 시작이 잇는다, G26).
@@ -661,23 +744,46 @@ def fail_orphans(ops: SqlOpsRepo) -> Orphans:
     return Orphans(proposal_ids=proposals, action_ids=actions)
 
 
-class ServerBusy(RuntimeError):
-    """그 검토 건의 작업을 서버가 지금 돌리고 있다(임대가 살아 있는 running, G27 ③ⓑ). last_heartbeat_seconds_ago를 든다
-    (None이면 그사이 작업 행이 바뀌었다: 서버가 다시 꺼냈다)."""
+BusyReason = Literal["running", "retaken", "alive"]
 
-    def __init__(self, review_id: str, last_heartbeat_seconds_ago: float | None) -> None:
+
+class ServerBusy(RuntimeError):
+    """CLI가 그 검토 건에 들어가지 않는다(G27 ③ⓑ, B3-FIX-B). reason:
+    - running: 임대가 살아 있는 running이 있다(서버가 돌리는 중). last_heartbeat_seconds_ago는 그 행의 마지막 하트비트
+    - retaken: 넘겨받는 사이 작업 행이 바뀌었다(방금 서버가 다시 꺼냈다, 25 S2). last_heartbeat_seconds_ago는 None
+    - alive: 그 행의 임대는 끝났지만 그 행을 쥔 서버 프로세스(claimed_by)가 다른 작업의 하트비트를 임대 안에 썼다(프로세스가
+      살아 있고 이 건의 노드가 시간 한도를 넘겨 멈췄다. 걸린 노드가 돌아오면 체크포인트를 쓸 수 있다, 25 R2).
+      last_heartbeat_seconds_ago는 그 프로세스의 마지막 하트비트"""
+
+    def __init__(self, review_id: str, last_heartbeat_seconds_ago: float | None, *, reason: BusyReason = "running") -> None:
         shown = "알 수 없음" if last_heartbeat_seconds_ago is None else f"{last_heartbeat_seconds_ago:.0f}초 전"
-        super().__init__(f"서버가 이 건을 처리 중(마지막 하트비트 {shown}): {review_id}")
+        message = {
+            "running": f"서버가 이 건을 처리 중(마지막 하트비트 {shown}): {review_id}",
+            "retaken": f"방금 서버가 이 건을 다시 꺼냈다(넘겨받는 사이 작업 행이 바뀜): {review_id}",
+            "alive": (f"이 건을 쥔 서버 프로세스가 살아 있다(그 프로세스의 마지막 하트비트 {shown}, 이 건의 노드가 시간 한도를 "
+                      f"넘겨 멈춤): {review_id}"),
+        }[reason]
+        super().__init__(message)
         self.review_id = review_id
         self.last_heartbeat_seconds_ago = last_heartbeat_seconds_ago
+        self.reason = reason
+
+
+def _seconds_since(now: datetime, moment: str) -> float:
+    return max((now - datetime.fromisoformat(moment)).total_seconds(), 0.0)
 
 
 def supersede_for_cli(ops: SqlOpsRepo, review_id: str, *, from_: Collection[TaskStatus], settings: JobSettings,
                       wall: Callable[[], datetime] = _utc_now) -> int:
-    """retry --from-processing(G27 ③, v2.1). Protocol이 아니라 저장소 함수다(조립 지점 cli.py가 영속 큐일 때 부른다).
-    ops.write_session() 하나(G7 잠금)에서: ⓐ 그 검토 건의 살아 있는 파이프라인 작업 행 읽기 → ⓑ 임대가 살아 있는 running이 있으면
-    ServerBusy(아무것도 쓰지 않음) → ⓒ ops_repo._claim(s, …)으로 claim(지면 ReviewBusy, 롤백) → ⓓ queued와 만료 running만
-    attempts 펜스로 failed(superseded_by_cli). 펜스에 지면 ServerBusy(None)로 claim까지 롤백한다. 넘겨받은 작업 수를 돌려준다."""
+    """CLI의 파이프라인 진입(resume·retry·retry --from-processing, G27 ③, v2.1, B3-FIX-B). Protocol이 아니라 저장소 함수다(조립 지점
+    cli.py가 영속 큐일 때 부른다). ops.write_session() 하나(G7 잠금)에서: ⓐ 그 검토 건의 살아 있는 파이프라인 작업 행 읽기 →
+    ⓑ 임대가 살아 있는 running이 있으면 ServerBusy(running, 아무것도 쓰지 않음) → ⓑ' 만료 running을 쥔 서버 프로세스가 다른 작업의
+    하트비트를 임대 안에 썼으면 ServerBusy(alive, 25 R2) → ⓒ ops_repo._claim(s, …)으로 claim(지면 ReviewBusy, 롤백) → ⓓ queued와
+    만료 running만 attempts 펜스로 failed(superseded_by_cli). 펜스에 지면 ServerBusy(retaken)로 claim까지 롤백한다.
+    넘겨받은 작업 수를 돌려준다. 그러면 CLI가 쥔 processing 아래에 회수될 작업 행이 남지 않는다(25 D1).
+    시계: 신선/만료는 이 프로세스의 벽시계와 서버가 쓴 heartbeat_at의 비교다. 같은 호스트 전제(F6까지, db R6 (a)).
+    남은 위험(25 R2): 노드가 멈춘 서버 프로세스가 그 작업 하나만 쥐고 있으면 살아 있다는 증거가 없어 넘겨받는다. 그 노드가 나중에
+    돌아오면 체크포인트를 한 번 쓸 수 있다(G42 ③). CLI 안내가 '서버가 살아 있으면 서버를 끈 뒤'를 말한다."""
     now = wall()
     cutoff = iso(now - timedelta(seconds=settings.lease_seconds))
     with ops.write_session() as s:
@@ -685,15 +791,20 @@ def supersede_for_cli(ops: SqlOpsRepo, review_id: str, *, from_: Collection[Task
                                                  JobRow.kind.in_(sorted(PIPELINE_KINDS)))).mappings().all()
         fresh = [r for r in rows if r["status"] == "running" and (r["heartbeat_at"] or "") >= cutoff]
         if fresh:
-            last = max(datetime.fromisoformat(r["heartbeat_at"]) for r in fresh)
-            raise ServerBusy(review_id, max((now - last).total_seconds(), 0.0))
+            raise ServerBusy(review_id, _seconds_since(now, max(r["heartbeat_at"] for r in fresh)))
+        owners = sorted({r["claimed_by"] for r in rows if r["status"] == "running" and r["claimed_by"]})
+        if owners:
+            alive = s.scalar(select(func.max(JobRow.heartbeat_at)).where(
+                JobRow.claimed_by.in_(owners), JobRow.status == "running", JobRow.heartbeat_at >= cutoff))
+            if alive is not None:
+                raise ServerBusy(review_id, _seconds_since(now, alive), reason="alive")
         _claim(s, review_id, from_)
         for row in rows:
             stmt = (update(JobRow)
                     .where(JobRow.job_id == row["job_id"], JobRow.attempts == row["attempts"], _live())
                     .values(status="failed", error=SUPERSEDED_BY_CLI, updated_at=iso(now)))
             if s.execute(stmt).rowcount != 1:  # type: ignore[attr-defined]
-                raise ServerBusy(review_id, None)
+                raise ServerBusy(review_id, None, reason="retaken")
     return len(rows)
 
 

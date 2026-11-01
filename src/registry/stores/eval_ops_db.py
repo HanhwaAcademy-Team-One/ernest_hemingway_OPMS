@@ -13,6 +13,8 @@
 트랜잭션에서 다시 만든다 → 커밋 → schema.apply(marker=registry_eval_marker)(Alembic upgrade head + 체크포인터 표).
 표지를 비우기와 같은 트랜잭션에서 다시 만드는 것은 apply가 중간에 실패해도(체크포인터 setup 등) 다음 prepare가 '표지 없음 + 표 있음'으로
 막히지 않게 하려는 것이다(구현 중 정함). 표 목록을 조립하는 TRUNCATE·DROP TABLE은 쓰지 않는다(원칙 12).
+`CREATE SCHEMA public`이 만든 public의 소유자는 접속 사용자다(PostgreSQL 15+ 새 DB의 기본은 pg_database_owner). 평가 DB는 사용자
+하나라 권한 차이는 없다. public에 확장(extension)이 있었다면 CASCADE로 함께 지워진다(평가 DB에는 두지 않는다, db 사소 5).
 비밀번호는 출력하지 않는다(dburl.shown, schema._safe_error, G36).
 """
 
@@ -173,12 +175,17 @@ def prepare(eval_url: str, ops_url: str, pg: PostgresSettings) -> OpsPrepareRepo
     finally:
         engine.dispose()
     report = schema.apply(eval_url, pg, marker=schema.EVAL_MARKER)
-    return OpsPrepareReport(url=shown, dropped=len(found.tables), marker_created=not found.eval_marked,
+    dropped = [t for t in found.tables if t != ("public", schema.EVAL_MARKER)]  # 다시 만든 표지 표는 세지 않는다(db 사소 6)
+    return OpsPrepareReport(url=shown, dropped=len(dropped), marker_created=not found.eval_marked,
                             schema_report=report)
 
 
-def check(eval_url: str, pg: PostgresSettings) -> list[str]:
-    """run_eval.py --ops-db eval이 시작할 때 본다: 평가 표지가 있고 운영 표지가 없으며 개정이 HEAD다. 비어 있으면 평가해도 된다."""
+def check(eval_url: str, ops_url: str, pg: PostgresSettings) -> list[str]:
+    """run_eval.py --ops-db eval이 시작할 때 본다: ① URL(prepare와 같은 url_problems, 접속 전, db R5) ② 평가 표지가 있고 운영 표지가
+    없으며 개정이 HEAD다. 비어 있으면 평가해도 된다."""
+    problems = url_problems(eval_url, ops_url)
+    if problems:
+        return problems
     engine = _check_engine(eval_url, pg)
     try:
         with _connection_errors(eval_url), engine.connect() as conn:

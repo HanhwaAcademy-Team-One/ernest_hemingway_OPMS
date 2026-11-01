@@ -1,7 +1,7 @@
 # CR-009 PostgreSQL 도입: 운영 DB·체크포인터·영속 작업 큐(CR-008 9.2절 M1~M3 구체화)
 
 - 상태: **v2.1(v2 재검토 [25 v2]·[db v2] 반영, 2026-11-02)**. 3차 묶음 공통 지침(`D:\opms_wt\batch3-brief.md`)을 따른다
-- 구현: C9-U0·U1·U2를 test/temp에 머지했고(`c73850e`), C9-U5(평가·Studio·문서)는 `c9-u5`, C9-U3·U4는 병렬 진행 중이다. 본문과 달라진 점은 끝의 '구현 중 달라진 점'이고, 본문은 승인본 그대로 둔다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절이다
+- 구현: C9-U0·U1·U2를 test/temp에 머지했고(`c73850e`), C9-U5(`3ed48b5`)·U4(`75a2a83`)·U3(`b4f2dd6`)도 머지했다. 마무리 교차 검토(25·db) 반영은 B3-FIX-B다. 본문과 달라진 점은 끝의 '구현 중 달라진 점'이고, 본문은 승인본 그대로 둔다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절이다
 - 검토: `D:\opms_wt\reviews\CR-009-review-25.md`(이하 25, 결함 D·권고 R·사소 S), `D:\opms_wt\reviews\CR-009-review-db.md`(이하 db). 슈퍼바이저가 모든 지적을 권고대로 반영하고 겹치는 것을 하나로 합치라고 결정했다. 지적 → 반영 위치는 끝의 '검토 반영(v2)' 표
 - v2.1 변경 요약(재검토 `CR-009-review-25-v2.md`(이하 25 v2)·`CR-009-review-db-v2.md`(이하 db v2), 슈퍼바이저가 권고대로 반영하라고 결정):
   1. **넘겨받기 범위**: `retry --from-processing`은 queued와 **임대가 끝난** running만 넘겨받고, 신선한 running이 있으면 거부한다(v1 동작 복원). claim은 세션을 받는 `_transition(s, …)`, 함수는 `JobAudit` 밖 `job_store.supersede_for_cli`(25 v2 D1 = db v2 D2, 25 v2 S2, db v2 사소 1. G27 ③)
@@ -832,7 +832,7 @@ C9-U0 기반(의존성·compose·설정·테스트 골격) ─▶ C9-U1 운영 D
 
 ## 구현 중 달라진 점
 
-C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것을 모았다. 본문은 승인본 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절, 구현 기준 문안은 PRD #ops-db·#runtime·#layout·12절 '평가 격리'다. C9-U3(작업 큐)의 행은 C9-U3이 채웠다. C9-U4(이전 도구)의 행은 그 단위가 머지될 때 슈퍼바이저가 채운다.
+C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것을 모았다. 본문은 승인본 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절, 구현 기준 문안은 PRD #ops-db·#runtime·#layout·12절 '평가 격리'다. C9-U3(작업 큐)의 행은 C9-U3이 채웠다. C9-U4(이전 도구)의 행과 마무리 교차 검토(25·db) 반영 행(B3-FIX-B)은 B3-FIX-B가 채웠다.
 
 | 단위 | 내용 | 이유 |
 |---|---|---|
@@ -866,13 +866,27 @@ C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것
 | C9-U3 | 검사 13(`JobFindings`): 어긋남 = 임대가 끝난 running + 상한 실패(`lease_expired`·`lease_abandoned`) 중 정리가 빠진 것(검토 건 processing이고 살아 있는 작업 없음, `api_action`·제안이 아직 진행 중) + 작업 행 없는 진행 중 제안·`api_action`. 정보 = queued 수, 상한 실패 누계. PRD 초안의 '종결된 검토 건의 살아 있는 작업'은 넣지 않았다 | 작업 행은 지우지 않으므로(G28) 상한 실패를 모두 어긋남으로 세면 reconcile이 영영 깨끗해지지 않는다. 종결된 검토 건의 살아 있는 작업은 꺼내면 진입에 져서 `skipped`로 끝난다 |
 | C9-U3 | 하트비트: 자기 작업의 마지막 성공 뒤 경과가 `lease_seconds` 이상이면 갱신하지 않고 '잃음'으로만 표시한다. 하트비트 스레드는 처음 `take(block=True)`에서 띄우고(동기 모드는 `beat()`를 부르는 쪽이), 닫힌 뒤 쥔 작업이 없으면 멈춘다. 펜스에서 직전 노드가 `node_budget`을 넘었으면 경고 로그(db R1) | G25 ① '하트비트가 잃음으로만 표시'의 구체화. 테스트는 시계를 주입하고 실제 시간을 기다리지 않는다 |
 | C9-U3 | `created_at`은 인스턴스 안에서 단조 증가(벽시계가 같거나 뒤로 가면 마이크로초를 민다) | Windows의 벽시계 해상도(약 15ms)에서 같은 시각의 두 행이 job_id(ULID 무작위 부분) 순으로 뒤바뀌어 '넣은 순서'(P3)가 깨진다 |
-| C9-U3 | `done()`은 DB 오류를 로그로만 남기고 지역 상태를 늘 정리한다(작업 스레드를 죽이지 않는다). 그 행은 running으로 남아 임대가 끝나면 다음 시작(다른 인스턴스)이 회수하고, 그때까지 검사 13이 보고하며 같은 검토 건의 다음 작업은 꺼내지 않는다 | 자기 인스턴스는 회수하지 않는다(G25 ①). 남은 위험으로 보고 |
+| C9-U3 | `done()`은 DB 오류를 로그로만 남기고 작업 스레드를 죽이지 않는다. **B3-FIX-B로 바뀜**: 지역 상태를 버리지 않고 그 행을 '끝내는 중'으로 쥔 채 두고, 하트비트 회차마다 같은 done(포기면 포기) 쓰기를 다시 한다. 써지거나 펜스에 지면(다른 쪽이 가져감) 놓는다. 그동안 그 행은 하트비트를 갱신하지 않고, DB 행이 running이라 같은 검토 건의 다음 작업은 꺼내지 않는다. DB가 계속 실패해 프로세스가 끝나면 임대가 끝난 뒤 다른 인스턴스가 회수한다(회수된 작업의 settle·진입 규칙이 다른 쪽의 processing을 지킨다) | 자기 인스턴스는 회수하지 않는다(G25 ①). C9-U3판은 실패 한 번으로 재시작까지 행이 running에 남아 마무리 검토 25 D1의 전제가 됐다(25 D1 ②) |
 | C9-U3 | 실행기는 첫 쓰기(`api_action` running) 앞과 결과 뒤 자기 쓰기(처리 단계·저장분·`api_action` done) 앞에도 펜스를 부른다. `Runner.execute`는 결과 문자열을 돌려주고 `ABANDONED`면 `done(job, abandoned=True)`. 회수된 propose는 `job_recovery.plan`(`fail_proposal`)대로 queued·running → `failed(server_restarted)` | G42 ①의 '자기 쓰기 앞'을 지점으로 고정 |
 | C9-U3 | `PIPELINE_KINDS`(와 새 `RESUME_KINDS`)를 `registry/jobs.py`로 옮기고 `api/runner.py`가 다시 내보낸다. 넘겨받기의 claim은 `ops_repo._claim`(→ `_transition`, 지면 `ReviewBusy`), 펜스 `attempts`가 어긋나면 `ServerBusy(None)`로 claim까지 롤백 | `stores/job_store.py`가 `api/`를 import하지 않게(G20). `_claim`은 `_transition`에 '지면 다시 읽은 상태로 ReviewBusy'를 더한 같은 규칙 |
 | C9-U3 | CLI는 영속 큐 여부를 `context.uses_durable_queue(settings)`(서버 조립과 같은 판정)로 정하고, 영속 큐의 `--from-processing` 경고 문장은 '서버가 돌리는 중이면 거부, 대기·만료 작업은 넘겨받음'으로 바꿨다 | 같은 thread 둘을 경고하던 문장은 영속 큐에서는 거부로 대신한다 |
 | C9-U3 | `job` 표의 시각·error 열은 길이 없는 `String()`(PostgreSQL `VARCHAR`)이다(4.3절 표는 TEXT) | 다른 표의 시각 열과 같은 형(G12). 길이 제한 없음은 같다 |
 | C9-U3 | 실행기 + 영속 큐 테스트는 `tests/unit/test_runner.py`·`test_api.py`가 아니라 새 `tests/unit/test_runner_durable.py`에 모았고(수명 주기 시작 정리 포함), 공용 도구는 `tests/job_util.py`(주입 시계·문장 기록) | 기존 파일은 메모리 큐 동작을 그대로 지키는 회귀로 남긴다 |
 | C9-U3 | 완료 기준의 '로컬 PostgreSQL에서 서버를 띄워 강제 종료 → 재시작' 확인은 testcontainers 종단 테스트(`test_job_store_pg.py`의 재시작 회수·실행기 닫기 뒤 새 실행기)로 대신했다 | 이 단위는 사용자 로컬 서비스와 `.env`를 쓰지 않는다(슈퍼바이저 지시) |
+| C9-U4 | **낡은 원본**: 이 코드의 `SqlOpsRepo`가 아직 열지 않은 SQLite 파일에 없는 표는 0행, 없는 널 허용 열은 NULL로 옮긴다(그 파일을 열 때 `create_all`·`_ADD_COLUMNS`가 만드는 것과 같다). 없는 NOT NULL 열, 모델에 없는 열, 행이 있는 모델 밖 표는 거부한다 | 설계는 '원본 = 현행 스키마'를 가정했다. dev-reset 백업(10/31)처럼 CR-004·CR-006 열이 없는 파일을 옮길 수 있어야 한다. 값을 지어내지 않고 잃지 않는 범위만 받는다 |
+| C9-U4 | `migrate checkpoints`도 대상에 운영 표지 표(`registry_ops_marker`)를 요구한다 | G43은 `migrate ops-db`만 적었다. 체크포인트도 운영 DB로 준비된 곳에만 옮긴다 |
+| C9-U4 | 원본 SQLite는 두 명령 모두 읽기 전용 URI(`mode=ro`)로 연다(ops-db는 NullPool + BEGIN 하나로 검사·복사가 같은 스냅숏) | 원본을 만들거나 고치지 않는다(WAL 전환·`create_all` 없음) |
+| C9-U4 | 종료 코드: DB 오류는 1, 인자 오류(원본 없음·SQLite 아님·대상이 PostgreSQL 아님)는 2 | 운영자가 '다시 시도'와 '명령을 고침'을 구별한다 |
+| C9-U4 | 완료 기준: 백업(`D:\opms_backup\20261102-dev-reset`)의 **사본**(복사본으로만)으로 확인했다. ops-db 13표 검증, checkpoints 45 thread·351 체크포인트(U4 보고) | 백업 원본은 읽지도 고치지도 않는다 |
+| B3-FIX-B | **회수된 작업이 다른 쪽의 processing을 가져가지 않는다**(마무리 검토 db D1·25 D1): ① `job_recovery.plan`의 `settle`(그래프가 이미 review interrupt에서 멈춘 start·retry는 다시 돌리지 않고 진입하지 않으며, `service.settle_paused`가 빠진 그 라운드 payload를 체크포인트의 interrupt 값으로 기록하고 결과 필드를 in_review → in_review로 맞춘다) ② 그 밖의 회수된 파이프라인 작업의 진입은 `JobQueue.enter_recovered`(새 선언): 쓰기 세션 하나에서 펜스 → 같은 검토 건에 나중에 넣은 살아 있는 작업이 있으면 진입하지 않음 → `{in_review, processing} → processing` ③ CLI의 모든 파이프라인 진입(resume·retry·retry --from-processing)이 `supersede_for_cli` 규칙(신선한 running 거부, queued·만료 running 넘겨받기) | G25 ④의 `{in_review, processing}` 진입은 processing의 소유자를 구별하지 못해, done 전에 죽은 첫 시도의 행이 재시작 뒤 웹 승인(I6)이나 CLI resume(I1)이 잡은 processing에 들어갔다. 웹 쪽은 ②가, CLI 쪽은 ③이 실제 방어선이다(CLI는 작업 행이 없어 ②로는 보이지 않는다). 25 보완(방법 A·B): A를 택했다(G42 행 근거) |
+| B3-FIX-B | 상한 실패의 결과 정리는 회수·포기와 **같은 쓰기 세션**이고, 검토 건 processing → failed는 다른 살아 있는 파이프라인 작업 행이 없을 때만이다. 정리 쓰기가 실패하면 회수도 롤백되고 다음 꺼내기가 다시 한다 | 25 S1. 커밋 뒤 정리는 그 틈에 `retry --from-processing`이 잡은 processing을 덮을 수 있었다. 세션 도우미(`_transition`·`_fail_action`·`_fail_proposal`)만 쓰므로 중첩 쓰기는 없다(G25 ③의 이유는 그대로 지킨다) |
+| B3-FIX-B | `done()` 쓰기 실패는 '끝내는 중'으로 쥐고 하트비트 회차마다 다시 쓴다(위 C9-U3 행) | 25 D1 ② |
+| B3-FIX-B | 펜스의 DB 소유 읽기가 DB 오류면 시간 조건만으로 판정한다(LeaseLost 아님) | db R1: 실패 기록 앞 펜스가 같은 오류를 내 `_record_failed`를 건너뛰고 검토 건이 processing에 남았다. 시간 조건을 통과했으면 다른 쪽이 아직 가져갈 수 없다 |
+| B3-FIX-B | `ServerBusy` 사유 셋(`running`·`retaken`·`alive`). `alive`: 만료 running을 쥔 서버 프로세스가 다른 작업의 하트비트를 임대 안에 썼으면 넘겨받지 않는다. 그 프로세스가 그 작업 하나만 쥐었으면 구별하지 못해 남은 위험(DECISIONS 위험 R15)으로 두고 `--from-processing` 안내에 '서버를 끈 뒤'를 넣었다 | 25 R2·S2. 같은 `claimed_by`의 다른 running 행 하트비트는 그 프로세스가 살아 있다는 확실한 증거다(인스턴스 ULID는 시작마다 새 값). 반대로 증거가 없는 경우까지 막으면 서버가 죽은 뒤의 정상 복구가 막힌다 |
+| B3-FIX-B | propose도 제안 행 쓰기 앞마다 펜스(25 R1). 꺼내기 사전 검사가 꺼낼 수 있는 queued만 본다(db 사소 1). 작업 스레드 모드의 꺼내기 DB 오류는 스레드를 죽이지 않는다 | 정리를 같은 세션으로 옮기며 꺼내기가 정리 오류도 올리게 됐다. 그 전에도 일시 DB 오류가 작업 스레드를 끝냈다 |
+| B3-FIX-B | 이전 도구: checkpoints 원본 저장기의 `setup()`을 건너뛴다(`is_setup`·`_has_task_path`, db R2), ops-db dry run이 JSON `NaN`·`Infinity`를 거부 사유로(db R3)·JSON 안 NUL을 참고로(db 사소 2) 보인다, checkpoints의 '대상이 앞섬' 상태(db 사소 3) | 읽기 전용 연결에서 WAL이 아닌 파일·옛 스키마가 실패했다. dry run이 깨끗한데 `--apply`가 중간에 실패하면 안 된다 |
+| B3-FIX-B | 평가: `eval_ops_db.check`도 URL 비교(db R5), Neo4j를 비운 뒤 PostgreSQL이 거부되면 '평가 DB 둘이 맞지 않는다' + 종료 코드 1(db R4), 삭제 표 수에서 평가 표지 표 제외(db 사소 6), `CREATE SCHEMA public` 소유자 docstring(db 사소 5) | 순서를 바꾸지 않은 근거는 DECISIONS G32 행 |
+| B3-FIX-B | 운영 사실 둘을 문서에: 넘겨받기의 신선/만료는 같은 호스트 시계 전제, 노드가 멈춘 작업은 재시작까지 running이고 검사 13이 보고(db R6). `ops_db_migration._IN_FLIGHT` 머리 주석의 지난 계획 문장을 지움(25 S3) | PRD #runtime '재실행', README, `job_store` 머리 docstring |
 | C9-U5 | Studio(G33): 코드 변경 없음. `.env.studio` 머리말 주석과, `.env`가 PostgreSQL이어도 `.env.studio`의 SQLite가 이기고 체크포인트 위치가 SQLite 파일 쪽임을 보는 단위 테스트(`test_context.py`)를 더했다 | 설계대로 |
 
 **문서(C9-U5)**: PRD 머리말 'CR-009 변경' 상자, '이 문서의 쓰임', 2절 표(Compose·운영 DB·인터페이스·API·테스트 행), #ops-db(백엔드·스키마 관리·PostgreSQL 전용 객체·동시성 규칙·`job` 표 행·PostgreSQL 전제·백업·체크포인터), #runtime(재실행·검사 12·검사 13·운영 순서·한 번뿐인 이전·동시성 I2·I3·I7·I8·체크포인터 주의·시작 정리·재확인 논증), 12절 '평가 격리', #layout, #done, 개발 순서 끝 문단. DECISIONS 'CR-009' 절(결정 요약 G1~G43, 운영 순서와 처음 설치, 업그레이드 확인, 남은 위험·후속 F1~F12. F2에 기존 SQLite 파일의 이름 없는 제약 목록), CR-008 계획·후속 표의 'M1~M3 완료' 갱신. README(처음 설치, PostgreSQL 절, 명령 표, 평가 절). 3차 묶음 요약 절과 CLAUDE.md(설계서 10절 문안)는 슈퍼바이저 몫으로 두었다. U3·U4 내용은 설계 기준으로 적고 '(U3·U4 구현 반영 예정)'을 붙였다. U3 부분은 C9-U3이 구현 기준으로 채웠다(PRD `job` 행·재실행·검사 12·13·I8·시작 정리, DECISIONS G20~G28·G41·G42)

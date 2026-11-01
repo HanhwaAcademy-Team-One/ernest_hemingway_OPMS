@@ -6,7 +6,7 @@ import dataclasses
 import io
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn
@@ -174,58 +174,69 @@ RETRY_FROM_PROCESSING: frozenset[TaskStatus] = RETRY_FROM | {"processing"}
 FROM_PROCESSING_WARNING = ("경고: --from-processing은 processing으로 남은 건(서버 재시작 등)을 이어 간다. "
                            "서버(웹 실행기)가 이 건을 돌리고 있지 않을 때만 쓴다. 돌고 있으면 같은 thread가 둘이 된다")
 # 영속 작업 큐(PostgreSQL 운영 DB, CR-009 G27 ③)에서는 서버가 돌리는 건(임대가 살아 있는 작업)을 거부하고, 대기 중·임대가 끝난
-# 서버 작업은 같은 트랜잭션에서 넘겨받는다
+# 서버 작업은 같은 트랜잭션에서 넘겨받는다. 노드가 멈춘 채 살아 있는 서버가 그 작업 하나만 쥐었으면 구별하지 못한다(25 R2)
 FROM_PROCESSING_DURABLE_NOTE = ("--from-processing: 서버가 이 건을 돌리는 중이면 거부하고, 대기 중이거나 임대가 끝난 서버 작업은 "
-                                "넘겨받아(failed(superseded_by_cli)) 서버가 다시 꺼내지 않게 한다")
+                                "넘겨받아(failed(superseded_by_cli)) 서버가 다시 꺼내지 않게 한다. 서버가 켜져 있고 이 건의 "
+                                "노드가 멈춘 것이면 서버를 끈 뒤(또는 다시 켠 뒤) 실행한다")
+# ServerBusy 사유별 다음 행동(25 S2)
+SERVER_BUSY_HINTS: dict[str, str] = {
+    "running": "서버 작업이 끝나거나 임대가 끝난 뒤 다시 시도하세요",
+    "retaken": "방금 서버가 이 건을 다시 꺼냈습니다. 서버가 처리하게 두고, 필요하면 잠시 뒤 상태를 확인하세요",
+    "alive": "이 건을 쥔 서버 프로세스가 살아 있습니다. 서버를 끄거나 다시 켠 뒤 시도하세요(재시작이 그 작업을 회수합니다)",
+}
 
 
-def _uses_durable_queue() -> bool:
-    """이 설정의 서버가 영속 작업 큐를 쓰는가(context.uses_durable_queue, CR-009 G21). 테스트가 바꿔 끼운다."""
+def _uses_durable_queue(ctx: RegistryContext) -> bool:
+    """이 설정의 서버가 영속 작업 큐를 쓰는가(context.uses_durable_queue, CR-009 G21). 판정은 CLI가 연 context의 설정으로 한다
+    (같은 설정이 운영 DB를 정한다). 테스트가 바꿔 끼운다."""
     from registry.context import uses_durable_queue
 
-    return uses_durable_queue(get_settings())
+    return uses_durable_queue(require(ctx.settings, "settings"))
 
 
-def _supersede(ctx: RegistryContext, review: str) -> str:
-    """retry --from-processing의 영속 큐 경로(G27 ③): job_store.supersede_for_cli가 쓰기 세션 하나에서 서버 작업 확인 → claim →
-    넘겨받기를 한다. 서버가 돌리는 중(ServerBusy)이거나 진입에 지면(ReviewBusy) 아무것도 바꾸지 않고 종료 코드 1."""
-    from registry.stores.job_store import ServerBusy, supersede_for_cli
+def _durable_claim(ctx: RegistryContext, review_id: str) -> service.Claim:
+    """영속 큐의 CLI 진입(B3-FIX-B, 25 D1): job_store.supersede_for_cli가 쓰기 세션 하나에서 그 검토 건의 작업 행 확인(신선한
+    running·살아 있는 서버 프로세스면 ServerBusy) → claim → queued·만료 running 넘겨받기를 한다. resume·retry 모두 이것이다."""
+    from registry.stores.job_store import supersede_for_cli
     from registry.stores.ops_repo import SqlOpsRepo
 
     ops = require(ctx.ops, "ops")
     if not isinstance(ops, SqlOpsRepo):
         raise TypeError("영속 작업 큐의 넘겨받기는 SqlOpsRepo 운영 DB에서만 한다")
-    try:
-        review_id = service.resolve(ctx, review)
-        taken = supersede_for_cli(ops, review_id, from_=RETRY_FROM_PROCESSING,
-                                  settings=require(ctx.settings, "settings").job)
-    except service.ReviewNotFound as exc:
-        typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
-        raise typer.Exit(1) from exc
-    except ServerBusy as exc:
-        typer.echo(f"검토 건 {review}: {exc}. 서버 작업이 끝나거나 임대가 끝난 뒤 다시 시도하세요", err=True)
-        raise typer.Exit(1) from exc
-    except service.ReviewBusy as exc:
-        allowed = ", ".join(sorted(RETRY_FROM_PROCESSING))
-        typer.echo(f"검토 건 {review}은(는) 지금 {exc.status} 상태라 시작하지 않습니다({allowed}일 때만)", err=True)
-        raise typer.Exit(1) from exc
-    typer.echo(f"서버 작업 {taken}건을 넘겨받았다", err=True)
-    return review_id
+    job_settings = require(ctx.settings, "settings").job
+
+    def claim(from_: Collection[TaskStatus]) -> None:
+        taken = supersede_for_cli(ops, review_id, from_=from_, settings=job_settings)
+        if taken:
+            typer.echo(f"서버 작업 {taken}건을 넘겨받았다", err=True)
+
+    return claim
 
 
 def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus], *, paused: bool = False) -> str:
     """review_id|review_no → review_id. 처리 중 진입(service.claim_review, paused면 service.claim_resume)에 지면 지금 상태를
     보이고 종료 코드 1. 진 경우 운영 DB·체크포인트는 바뀌지 않는다.
+    영속 작업 큐(PostgreSQL 운영 DB)면 진입이 _durable_claim(supersede_for_cli)이다(B3-FIX-B): 서버가 이 건을 돌리는 중이면
+    ServerBusy로 거부하고, 남은 대기·만료 작업 행은 같은 쓰기 세션에서 넘겨받는다(그 행을 재시작이 회수해 CLI의 processing에
+    들어가지 않게, 25 D1).
     이긴 뒤 실행 함수가 _drive에 들어가기 전에 예외가 나면(예: 그래프·운영 DB 오류) 검토 건이 processing으로 남을 수 있다.
     그때는 서버가 그 건을 돌리지 않는 것을 확인하고 `registry retry --from-processing`으로 잇는다(B2-FIX S6)."""
+    from registry.stores.job_store import ServerBusy
+
     try:
         review_id = service.resolve(ctx, review)
+        claim = _durable_claim(ctx, review_id) if _uses_durable_queue(ctx) else None
         if paused:
-            service.claim_resume(ctx, review_id)
+            service.claim_resume(ctx, review_id, claim=claim)
+        elif claim is not None:
+            claim(from_)
         else:
             service.claim_review(ctx, review_id, from_=from_)
     except service.ReviewNotFound as exc:
         typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
+        raise typer.Exit(1) from exc
+    except ServerBusy as exc:
+        typer.echo(f"검토 건 {review}: {exc}. {SERVER_BUSY_HINTS[exc.reason]}", err=True)
         raise typer.Exit(1) from exc
     except service.ReviewNotPaused as exc:
         typer.echo(f"검토 건 {review}은(는) 아직 이번 라운드의 검토 화면을 기록하는 중이라(그래프가 멈추기 전) 시작하지 "
@@ -296,16 +307,12 @@ def retry(
         "--from-processing", help="processing으로 남은 건도 이어 간다(서버가 이 건을 돌리고 있지 않을 때만)")] = False,
 ) -> None:
     """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다. failed일 때만 시작한다.
-    --from-processing은 processing으로 남은 건도 잇는다. 서버가 영속 작업 큐(PostgreSQL 운영 DB)면 서버가 이 건을 돌리는 중일 때
-    거부하고, 대기 중·임대가 끝난 서버 작업을 넘겨받는다(CR-009 G27 ③)."""
-    durable = from_processing and _uses_durable_queue()
-    if from_processing:
-        typer.echo(FROM_PROCESSING_DURABLE_NOTE if durable else FROM_PROCESSING_WARNING, err=True)
+    --from-processing은 processing으로 남은 건도 잇는다. 서버가 영속 작업 큐(PostgreSQL 운영 DB)면 resume·retry 모두 서버가 이 건을
+    돌리는 중일 때 거부하고, 대기 중·임대가 끝난 서버 작업을 넘겨받는다(CR-009 G27 ③, B3-FIX-B)."""
     with _pipeline() as (graph, ctx), _part_no_errors():
-        if durable:
-            review_id = _supersede(ctx, review)
-        else:
-            review_id = _claim(ctx, review, RETRY_FROM_PROCESSING if from_processing else RETRY_FROM)
+        if from_processing:
+            typer.echo(FROM_PROCESSING_DURABLE_NOTE if _uses_durable_queue(ctx) else FROM_PROCESSING_WARNING, err=True)
+        review_id = _claim(ctx, review, RETRY_FROM_PROCESSING if from_processing else RETRY_FROM)
         _report(service.retry_run(graph, ctx, review_id))
 
 
@@ -1006,11 +1013,18 @@ def eval_prepare(
         ops_report = eval_db.prepare_ops_db(settings)
     except eval_db.EvalRefused as exc:
         typer.echo(f"평가 PostgreSQL을 준비하지 않음: {exc}", err=True)
+        typer.echo(EVAL_DBS_OUT_OF_STEP, err=True)
         raise typer.Exit(1) from exc
     assert ops_report is not None
     typer.echo("\n".join(ops_report.lines()))
     if ops_report.problems:
+        typer.echo(EVAL_DBS_OUT_OF_STEP, err=True)
         raise typer.Exit(1)
+
+
+# eval prepare가 Neo4j 평가 DB를 비운 뒤 평가 PostgreSQL에서 거부됐다(잠금 안 재확인·잠금 대기 시한, db R4). 평가 DB끼리라 손실은 없다
+EVAL_DBS_OUT_OF_STEP = ("Neo4j 평가 DB는 이미 새로 준비했지만 평가 PostgreSQL은 준비하지 못해 평가 DB 둘의 상태가 서로 맞지 않는다. "
+                        "원인을 고친 뒤 registry eval prepare를 다시 실행한다(두 평가 DB를 다시 맞춘다)")
 
 
 @migrate_app.command("schema")

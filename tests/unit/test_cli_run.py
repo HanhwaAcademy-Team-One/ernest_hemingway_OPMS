@@ -283,7 +283,7 @@ def test_retry_from_processing_supersedes_an_expired_server_job(shared: service.
                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.job_util import Clock, jobs_of, make_queue
 
-    monkeypatch.setattr(cli, "_uses_durable_queue", lambda: True)
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
     review_id, _old = server_holding(ctx, shared, seconds_ago=400)  # 서버가 죽고 임대가 끝났다
     result = CliRunner().invoke(cli.app, ["retry", "rv-0001", "--from-processing"])
     assert result.exit_code == 0, result.output
@@ -299,7 +299,7 @@ def test_retry_from_processing_refuses_while_the_server_holds_a_fresh_lease(shar
                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.job_util import jobs_of
 
-    monkeypatch.setattr(cli, "_uses_durable_queue", lambda: True)
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
     review_id, _server = server_holding(ctx, shared, seconds_ago=20)
     before = checkpoint_id(shared, review_id)
     result = CliRunner().invoke(cli.app, ["retry", "rv-0001", "--from-processing"])
@@ -309,10 +309,115 @@ def test_retry_from_processing_refuses_while_the_server_holds_a_fresh_lease(shar
     assert [r["status"] for r in jobs_of(ctx.ops, review_id)] == ["running"]
 
 
-def test_retry_without_from_processing_does_not_take_over(shared: service.Graph, ctx: RegistryContext,
-                                                          monkeypatch: pytest.MonkeyPatch) -> None:
-    """--from-processing 없는 retry는 영속 큐여도 지금 그대로(failed일 때만 claim)다."""
-    monkeypatch.setattr(cli, "_uses_durable_queue", lambda: pytest.fail("묻지 않는다"))
+def test_retry_without_a_durable_queue_does_not_read_job_rows(shared: service.Graph, ctx: RegistryContext,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """메모리 큐(SQLite 운영 DB)면 retry는 지금 그대로(failed일 때만 claim)다. 작업 행을 보지 않는다."""
+    from registry.stores import job_store
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: False)
+    monkeypatch.setattr(job_store, "supersede_for_cli", lambda *a, **k: pytest.fail("영속 큐가 아니다"))
     review_id = failed_review(shared, ctx)
     assert CliRunner().invoke(cli.app, ["retry", "rv-0001"]).exit_code == 0
     assert status(ctx, review_id) == "in_review"
+
+
+# ---------------------------------------------------------------- B3-FIX-B: CLI의 모든 파이프라인 진입이 넘겨받기 규칙(25 D1)
+
+
+def leftover_row(ctx: RegistryContext, review_id: str, kind: str, *, seconds_ago: float) -> None:
+    """서버가 이 건의 작업을 꺼낸 뒤 결과는 썼지만 done을 쓰지 못하고 죽어 행이 running으로 남았다. 하트비트는 seconds_ago초 전."""
+    from datetime import UTC, datetime, timedelta
+
+    from registry.jobs import Job
+    from tests.job_util import Clock, make_queue, put
+
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    queue = make_queue(ctx.ops, Clock(wall_now=datetime.now(UTC) - timedelta(seconds=seconds_ago)))
+    put(queue, Job(review_id, kind))  # type: ignore[arg-type]
+    assert queue.take(block=False) is not None
+
+
+def test_resume_refuses_while_a_leftover_server_row_is_fresh(shared: service.Graph, ctx: RegistryContext,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 D1: 남은 running 행의 임대 안이면 CLI resume은 ServerBusy로 거부하고 아무것도 바꾸지 않는다."""
+    from tests.job_util import jobs_of
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
+    review_id = failed_review(shared, ctx)
+    assert CliRunner().invoke(cli.app, ["retry", "rv-0001"]).exit_code == 0  # 작업 행 없음: 그대로 claim
+    leftover_row(ctx, review_id, "retry", seconds_ago=20)
+    before = checkpoint_id(shared, review_id)
+    result = CliRunner().invoke(cli.app, ["resume", "rv-0001", "--action", "reject", "--reject-reason", "OTHER"])
+    assert result.exit_code == 1 and "서버가 이 건을 처리 중(마지막 하트비트" in result.output
+    assert status(ctx, review_id) == "in_review" and checkpoint_id(shared, review_id) == before
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    assert [r["status"] for r in jobs_of(ctx.ops, review_id)] == ["running"]
+
+
+def test_resume_takes_over_an_expired_leftover_row_so_a_restart_cannot_recover_it(
+        shared: service.Graph, ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 D1: 임대가 끝난 남은 행은 CLI resume이 넘겨받은 뒤(failed(superseded_by_cli)) claim한다. 다시 켠 서버가 회수할 행이 없다."""
+    from tests.job_util import Clock, jobs_of, make_queue
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
+    review_id = failed_review(shared, ctx)
+    assert CliRunner().invoke(cli.app, ["retry", "rv-0001"]).exit_code == 0
+    leftover_row(ctx, review_id, "retry", seconds_ago=400)
+    result = CliRunner().invoke(cli.app, ["resume", "rv-0001", "--action", "reject", "--reject-reason", "OTHER"])
+    assert result.exit_code == 0, result.output
+    assert "서버 작업 1건을 넘겨받았다" in result.output and status(ctx, review_id) == "rejected"
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    assert [(r["status"], r["error"]) for r in jobs_of(ctx.ops, review_id)] == [("failed", "superseded_by_cli")]
+    assert make_queue(ctx.ops, Clock()).take(block=False) is None
+
+
+def test_resume_not_paused_is_refused_before_touching_job_rows(shared: service.Graph, ctx: RegistryContext,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """영속 큐여도 claim_resume의 '이번 라운드 payload 기록됨' 확인이 먼저다(작업 행을 넘겨받지 않는다)."""
+    from tests.job_util import jobs_of
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
+    review_id, _ = service.register_document(ctx, SPEC, status="in_review")
+    leftover_row(ctx, review_id, "start", seconds_ago=400)
+    result = CliRunner().invoke(cli.app, ["resume", review_id, "--action", "reject", "--reject-reason", "OTHER"])
+    assert result.exit_code == 1 and "검토 화면을 기록하는 중" in result.output
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    assert [r["status"] for r in jobs_of(ctx.ops, review_id)] == ["running"]
+
+
+def test_retry_from_failed_also_follows_the_takeover_rules(shared: service.Graph, ctx: RegistryContext,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """영속 큐면 --from-processing 없는 retry(failed → processing)도 같은 규칙이다: 신선한 행이면 거부, 만료 행이면 넘겨받는다."""
+    from tests.job_util import jobs_of
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
+    review_id = failed_review(shared, ctx)
+    leftover_row(ctx, review_id, "start", seconds_ago=20)
+    refused = CliRunner().invoke(cli.app, ["retry", "rv-0001"])
+    assert refused.exit_code == 1 and "서버가 이 건을 처리 중" in refused.output and status(ctx, review_id) == "failed"
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    with ctx.ops.write_session() as s:  # 임대가 끝났다
+        from sqlalchemy import update
+
+        from registry.stores.ops_repo import JobRow
+        s.execute(update(JobRow).values(heartbeat_at="2000-01-01T00:00:00.000000+00:00"))
+    result = CliRunner().invoke(cli.app, ["retry", "rv-0001"])
+    assert result.exit_code == 0, result.output
+    assert status(ctx, review_id) == "in_review"
+    assert [(r["status"], r["error"]) for r in jobs_of(ctx.ops, review_id)] == [("failed", "superseded_by_cli")]
+
+
+def test_server_busy_messages_tell_the_reason(shared: service.Graph, ctx: RegistryContext,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 S2: 펜스 패배(None)는 '방금 서버가 다시 꺼냈다', 살아 있는 프로세스는 '서버를 끈 뒤'로 나눠 보인다."""
+    from registry.stores import job_store
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda _ctx: True)
+    failed_review(shared, ctx)
+    for reason, words in (("retaken", "방금 서버가 이 건을 다시 꺼냈"), ("alive", "서버 프로세스가 살아 있")):
+        def busy(*_a: Any, _reason: str = reason, **_k: Any) -> int:
+            raise job_store.ServerBusy("R", None if _reason == "retaken" else 400.0, reason=_reason)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(job_store, "supersede_for_cli", busy)
+        result = CliRunner().invoke(cli.app, ["retry", "rv-0001"])
+        assert result.exit_code == 1 and words in result.output, result.output

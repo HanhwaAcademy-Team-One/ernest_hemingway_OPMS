@@ -158,6 +158,22 @@ def test_values_postgres_would_refuse_are_reported_by_key_without_the_value(sour
     assert "secret" not in problems and "r" * 33 not in problems  # 값(문서에서 온 글)은 보고에 넣지 않는다
 
 
+@pytest.mark.parametrize("raw", ['{"a": NaN}', "[Infinity]", "-Infinity"])
+def test_json_nan_and_infinity_are_reported_in_the_dry_run(source: str, raw: str) -> None:
+    """db R3: json.loads는 NaN·Infinity를 받지만 PostgreSQL json은 거부한다. dry run이 '읽을 수 없는 JSON'으로 보고한다."""
+    execute(source, "UPDATE review_payload SET payload = :raw WHERE rowid = 1", raw=raw)
+    assert "review_payload.payload: 읽을 수 없는 JSON 1행" in _problems(source)
+
+
+def test_nul_inside_json_strings_is_a_note_not_a_problem(source: str) -> None:
+    """db 사소 2: JSON 문자열 안의 NUL(이스케이프)은 PostgreSQL json이 받아 그대로 옮기고, dry run 참고에 건수·키를 보인다."""
+    escaped = "\\" + "u0000"  # JSON 이스케이프 문자열(소스에 보이지 않는 문자를 두지 않는다)
+    execute(source, "UPDATE review_payload SET payload = :raw WHERE rowid = 1", raw='{"k": "a' + escaped + 'b"}')
+    found = _findings(source)
+    assert not any("review_payload" in p for p in found.problems)
+    assert any(n.startswith("review_payload.payload: JSON 안 NUL(0x00) 문자열 1행") for n in found.notes)
+
+
 def test_schema_drift_in_the_source(source: str) -> None:
     execute(source, "ALTER TABLE upload_batch DROP COLUMN skipped", "ALTER TABLE draft_edit ADD COLUMN extra TEXT",
             "CREATE TABLE stray (a TEXT)", "INSERT INTO stray VALUES ('x')", "CREATE TABLE empty_stray (a TEXT)")

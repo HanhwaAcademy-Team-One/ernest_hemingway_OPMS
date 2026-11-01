@@ -93,7 +93,7 @@ uv run registry reconcile [--apply] [--verify-sources]  # 저장소 정합 확�
 
 `run`은 웹 업로드와 같은 정책(확장자 md·txt·xlsx, `settings.upload`의 `max_bytes`·`max_name_chars`)으로 원본을 보관소(`SOURCE_STORE_DIR`, 기본 `data/uploads`)에 복사한 뒤 처리한다(CR-006). 원본 파일을 고치거나 옮겨도 `retry`는 보관본을 읽는다. 원본은 기한 없이 보관하고 지우는 명령은 없다. 운영 DB와 보관 폴더는 함께 백업한다.
 
-`resume`은 in_review이고 그래프가 이번 라운드의 검토 화면을 기록한 뒤에만(기록 중이면 잠시 뒤 다시), `retry`는 failed일 때만 시작한다(서버와 같은 운영 DB 조건부 전이라 한쪽만 이긴다, CR-008 P18). 지면 지금 상태를 보이고 종료 코드 1이다. 검토 건이 processing으로 남았으면(서버 재시작, CLI가 진입한 직후의 예외 등. `registry reconcile` 검사 12가 보고한다) 서버가 그 건을 돌리지 않는 것을 확인하고 `registry retry <review_id|review_no> --from-processing`으로 복구한다. 운영 DB가 PostgreSQL이면 웹 작업은 영속 작업 큐에 있어 서버를 다시 켜면 이어지고, `--from-processing`은 임대가 살아 있는 작업이 있으면 거부한다(CR-009).
+`resume`은 in_review이고 그래프가 이번 라운드의 검토 화면을 기록한 뒤에만(기록 중이면 잠시 뒤 다시), `retry`는 failed일 때만 시작한다(서버와 같은 운영 DB 조건부 전이라 한쪽만 이긴다, CR-008 P18). 지면 지금 상태를 보이고 종료 코드 1이다. 검토 건이 processing으로 남았으면(서버 재시작, CLI가 진입한 직후의 예외 등. `registry reconcile` 검사 12가 보고한다) 서버가 그 건을 돌리지 않는 것을 확인하고 `registry retry <review_id|review_no> --from-processing`으로 복구한다. 운영 DB가 PostgreSQL이면 웹 작업은 영속 작업 큐에 있어 서버를 다시 켜면 이어지고, `resume`·`retry`(`--from-processing` 포함)는 그 건에 임대가 살아 있는 서버 작업이 있으면 거부하고 대기·만료 작업은 넘겨받는다(CR-009, B3-FIX-B). 이 판정은 CLI와 서버가 같은 호스트(시계 하나)라는 전제다. 노드가 멈춘 서버 작업은 서버를 다시 켤 때까지 running으로 남고 `registry reconcile` 검사 13이 보고한다. 처치는 서버 재시작이고, 서버를 켠 채 `--from-processing`으로 넘겨받지 않는다(멈춘 노드가 나중에 체크포인트를 쓸 수 있다).
 
 운영 DB는 `DATABASE_URL`(기본 `data/ops.sqlite`, PostgreSQL이면 compose `postgres`)이고, 체크포인트는 운영 DB를 따라 `data/checkpoints.sqlite`(SQLite) 또는 같은 PostgreSQL의 `langgraph` 스키마다. 규칙 스냅샷은 운영 Neo4j에서 읽으므로 먼저 `registry ontology sync`가 돼 있어야 한다. 아직 review를 뺀 노드는 스텁이라 결과는 고정값이다.
 

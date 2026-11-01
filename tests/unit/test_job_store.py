@@ -8,6 +8,7 @@ import ast
 import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -416,21 +417,13 @@ def test_other_instance_recovers_expired_running_keeping_attempts(ops: SqlOpsRep
     assert row(ops, job)["claimed_by"] == new.claimed_by
 
 
-def test_recovery_cap_fails_job_and_cleans_up_after_commit(ops: SqlOpsRepo, clock: Clock,
-                                                           monkeypatch: pytest.MonkeyPatch) -> None:
-    """상한(3)에 닿은 회수는 failed(lease_expired)이고, 결과 정리는 회수 커밋 뒤다(정리 때 다른 연결이 failed를 본다)."""
+def test_recovery_cap_fails_job_and_cleans_up_in_the_same_transaction(ops: SqlOpsRepo, clock: Clock) -> None:
+    """상한(3)에 닿은 회수는 failed(lease_expired)이고, 결과 정리는 회수와 같은 쓰기 세션이다(B3-FIX-B, 25 S1: 커밋 뒤 따로 정리하면
+    그 틈에 CLI가 잡은 processing을 덮을 수 있다)."""
     rid = review(ops)
     aid = action(ops, rid)
     prid = review(ops, "in_review")
     pid = proposal(ops, prid, "running")
-    seen_at_cleanup: list[str] = []
-    real = job_store.clean_up_failed
-
-    def spy(repo: SqlOpsRepo, record: Any) -> None:
-        seen_at_cleanup.append(row(repo, Job("", "start", job_id=record["job_id"]))["status"])
-        real(repo, record)
-
-    monkeypatch.setattr(job_store, "clean_up_failed", spy)
     first = make_queue(ops, clock)
     put(first, Job(rid, "approve", action_id=aid), Job(prid, "propose", proposal_id=pid))
     for _ in range(2):
@@ -442,9 +435,10 @@ def test_recovery_cap_fails_job_and_cleans_up_after_commit(ops: SqlOpsRepo, cloc
         assert all(j is not None and j.attempt == n + 2 for j in taken)
     clock.wall_now = clock.later(LEASE + 1).wall_now
     last = make_queue(ops, clock)
-    assert last.take(block=False) is None  # 둘 다 상한이라 failed
+    with recorded(ops) as seen:
+        assert last.take(block=False) is None  # 둘 다 상한이라 failed
     assert sorted((r["status"], r["error"]) for r in jobs_of(ops)) == [("failed", "lease_expired")] * 2
-    assert seen_at_cleanup == ["failed", "failed"]  # 커밋된 뒤에 정리했다
+    assert sum(1 for s in seen.seen if s.startswith("BEGIN IMMEDIATE")) == 1  # 회수와 정리가 쓰기 세션 하나
     task, act, prop = ops.get_review_task(rid), ops.get_action(aid), SqlProposalStore(ops).get(pid)
     assert task is not None and (task["status"], task["failed_reason"]) == ("failed", "job_attempts_exhausted")
     assert act is not None and act["status"] == "failed"
@@ -452,7 +446,10 @@ def test_recovery_cap_fails_job_and_cleans_up_after_commit(ops: SqlOpsRepo, cloc
     assert prop.error == ERROR_MESSAGES["server_restarted"]
 
 
-def test_failed_cleanup_is_reported_by_check13(ops: SqlOpsRepo, clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_cleanup_rolls_back_the_recovery_and_the_next_poll_retries(ops: SqlOpsRepo, clock: Clock,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """정리 쓰기가 실패하면 회수도 롤백된다(같은 세션). 그동안 행은 만료 running이라 검사 13이 보고하고, 다음 꺼내기가 다시 한다.
+    정리가 빠진 상한 실패(uncleaned)는 따로 생기지 않는다."""
     rid = review(ops)
     first = make_queue(ops, clock, max_attempts=1)
     put(first, Job(rid, "start"))
@@ -461,13 +458,17 @@ def test_failed_cleanup_is_reported_by_check13(ops: SqlOpsRepo, clock: Clock, mo
     def broken(*_a: Any, **_k: Any) -> bool:
         raise OSError("정리 쓰기 실패")
 
-    monkeypatch.setattr(ops, "transition_review_task", broken)
+    monkeypatch.setattr(job_store, "_transition", broken)
     later = make_queue(ops, clock.later(LEASE + 1), max_attempts=1)
-    assert later.take(block=False) is None  # 정리 실패는 로그만(꺼내기는 계속)
+    with pytest.raises(OSError):
+        later.take(block=False)
     monkeypatch.undo()
     found = SqlJobAudit(ops, job_settings(), wall=clock.later(LEASE + 1).wall).findings()
-    assert [r["review_id"] for r in found.uncleaned] == [rid] and found.exhausted_total == 1
-    assert found.count == 1
+    assert [r["review_id"] for r in found.expired_running] == [rid] and found.uncleaned == []
+    assert later.take(block=False) is None
+    task = ops.get_review_task(rid)
+    assert task is not None and (task["status"], task["failed_reason"]) == ("failed", "job_attempts_exhausted")
+    assert SqlJobAudit(ops, job_settings(), wall=clock.later(LEASE + 1).wall).findings().count == 0
 
 
 def test_own_instance_is_never_recovered(ops: SqlOpsRepo, clock: Clock) -> None:
@@ -717,6 +718,194 @@ def test_supersede_claims_with_the_session_helper_not_the_public_method(ops: Sql
     assert supersede_for_cli(ops, rid, from_={"failed", "processing"}, settings=job_settings(), wall=clock.wall) == 0
     task = ops.get_review_task(rid)
     assert called == [] and task is not None and task["status"] == "processing"
+
+
+# ---------------------------------------------------------------- B3-FIX-B(CR-009 마무리 검토 25·db)
+
+
+def _broken_finish(_self: SqlJobQueue, _job: Job) -> None:
+    raise OSError("done 쓰기 실패")
+
+
+def test_done_write_failure_keeps_the_row_finishing_and_the_next_beat_writes_done(
+        ops: SqlOpsRepo, clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 D1 ②: done()의 _finish가 일시 실패하면 그 행을 '끝내는 중'으로 쥔 채 두고 하트비트 회차마다 done을 다시 쓴다
+    (재시작까지 running으로 남지 않는다). 그동안 같은 검토 건의 다음 작업은 꺼내지 않는다."""
+    rid = review(ops)
+    queue = make_queue(ops, clock)
+    put(queue, Job(rid, "start"), Job(rid, "retry"))
+    job = queue.take(block=False)
+    assert job is not None
+    monkeypatch.setattr(SqlJobQueue, "_finish", _broken_finish)
+    queue.done(job)  # 예외를 올리지 않는다
+    assert row(ops, job)["status"] == "running" and queue.held == {job.job_id}
+    assert queue.take(block=False) is None
+    clock.advance(15)
+    queue.beat()  # 아직 실패: 그대로 쥔다(하트비트 갱신 대신 done을 다시 시도한다)
+    assert row(ops, job)["status"] == "running" and queue.held == {job.job_id}
+    monkeypatch.undo()
+    clock.advance(15)
+    queue.beat()
+    assert row(ops, job)["status"] == "done" and queue.held == frozenset()
+    following = queue.take(block=False)
+    assert following is not None and following.kind == "retry"
+
+
+def test_finishing_row_taken_by_another_instance_is_dropped(ops: SqlOpsRepo, clock: Clock,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = make_queue(ops, clock)
+    put(queue, Job("A", "start"))
+    job = queue.take(block=False)
+    assert job is not None
+    monkeypatch.setattr(SqlJobQueue, "_finish", _broken_finish)
+    queue.done(job)
+    monkeypatch.undo()
+    force(ops, job.job_id or "", claimed_by="other:1:x")  # 그사이 다른 인스턴스가 회수했다
+    queue.beat()
+    assert queue.held == frozenset() and row(ops, job)["status"] == "running"  # 남의 행은 건드리지 않는다
+
+
+def test_recovered_entry_yields_to_a_later_live_job(ops: SqlOpsRepo, clock: Clock) -> None:
+    """db D1: 회수된 작업의 진입은 펜스·'나중에 넣은 살아 있는 파이프라인 작업 없음'·조건부 전이를 쓰기 세션 하나에서 본다."""
+    rid = review(ops, "in_review")
+    old = make_queue(ops, clock)
+    put(old, Job(rid, "start"))
+    assert old.take(block=False) is not None
+    new = make_queue(ops, clock.later(LEASE + 1))
+    put(new, Job(rid, "approve", action_id="a1"))  # 나중에 넣은 웹 승인. 그 진입이 processing을 잡았다
+    assert ops.transition_review_task(rid, from_={"in_review"}, to="processing")
+    again = new.take(block=False)
+    assert again is not None and (again.kind, again.attempt) == ("start", 2)
+    with recorded(ops) as seen:
+        assert new.enter_recovered(again, frozenset({"in_review", "processing"})) is False
+    assert sum(1 for s in seen.seen if s.startswith("BEGIN IMMEDIATE")) == 1
+    task = ops.get_review_task(rid)
+    assert task is not None and task["status"] == "processing"
+
+
+def test_recovered_entry_enters_alone_and_refuses_a_lost_lease(ops: SqlOpsRepo, clock: Clock) -> None:
+    rid = review(ops, "in_review")
+    old = make_queue(ops, clock)
+    put(old, Job(rid, "start"))
+    assert old.take(block=False) is not None
+    new = make_queue(ops, clock.later(LEASE + 1))
+    again = new.take(block=False)
+    assert again is not None and again.attempt == 2
+    assert new.enter_recovered(again, frozenset({"in_review", "processing"})) is True
+    task = ops.get_review_task(rid)
+    assert task is not None and task["status"] == "processing"
+    force(ops, again.job_id or "", claimed_by="other:1:x")
+    with pytest.raises(LeaseLost):
+        new.enter_recovered(again, frozenset({"in_review", "processing"}))
+
+
+def test_memory_queue_never_enters_a_recovered_job() -> None:
+    queue = MemoryJobQueue(3)
+    with pytest.raises(RuntimeError):
+        queue.enter_recovered(Job("A", "start"), frozenset({"processing"}))
+
+
+def test_cli_resume_refuses_or_takes_over_a_leftover_running_row(ops: SqlOpsRepo, clock: Clock,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """25 D1 재현: 서버가 start의 결과(in_review)를 쓴 뒤 done 쓰기에 실패하고 죽어 행이 running으로 남는다. CLI resume의 진입
+    (in_review → processing)은 이제 그 행을 본다: 임대 안이면 ServerBusy(쓰지 않음), 임대가 끝났으면 넘겨받은 뒤 claim한다.
+    그러면 재시작한 서버가 회수해 CLI가 쥔 processing에 들어갈 행이 남지 않는다."""
+    rid = review(ops)
+    server = make_queue(ops, clock)
+    put(server, Job(rid, "start"))
+    job = server.take(block=False)
+    assert job is not None
+    assert ops.transition_review_task(rid, from_={"processing"}, to="in_review")  # 결과 기록
+    monkeypatch.setattr(SqlJobQueue, "_finish", _broken_finish)
+    server.done(job)  # 쓰기 실패. 그 뒤 프로세스가 죽어 다시 시도하지 못한다
+    monkeypatch.undo()
+    with pytest.raises(ServerBusy) as busy:
+        supersede_for_cli(ops, rid, from_={"in_review"}, settings=job_settings(), wall=clock.later(10).wall)
+    assert busy.value.reason == "running"
+    task = ops.get_review_task(rid)
+    assert task is not None and task["status"] == "in_review" and row(ops, job)["status"] == "running"
+    assert supersede_for_cli(ops, rid, from_={"in_review"}, settings=job_settings(),
+                             wall=clock.later(LEASE + 1).wall) == 1
+    assert [(r["status"], r["error"]) for r in jobs_of(ops, rid)] == [("failed", "superseded_by_cli")]
+    assert make_queue(ops, clock.later(LEASE + 100)).take(block=False) is None  # 재시작이 회수할 행이 없다
+    task = ops.get_review_task(rid)
+    assert task is not None and task["status"] == "processing"  # CLI가 쥔 그대로
+
+
+def test_supersede_refuses_while_the_owner_instance_still_beats_other_jobs(ops: SqlOpsRepo, clock: Clock) -> None:
+    """25 R2: 노드가 node_limit을 넘겨 하트비트가 멈춘 작업의 임대가 끝났어도, 같은 서버 프로세스(claimed_by)가 다른 작업의
+    하트비트를 임대 안에 썼으면 그 프로세스가 살아 있다(걸린 노드가 돌아와 체크포인트를 쓸 수 있다). 넘겨받지 않고 거부한다."""
+    stuck_id, other_id = review(ops), review(ops)
+    server = make_queue(ops, clock)
+    put(server, Job(stuck_id, "start"), Job(other_id, "start"))
+    stuck, other = server.take(block=False), server.take(block=False)
+    assert stuck is not None and other is not None and stuck.review_id == stuck_id
+    for _ in range(40):  # 600초: stuck은 node_limit 뒤로 갱신되지 않고, other는 노드를 넘기며 계속 갱신된다
+        clock.advance(15)
+        server.assert_held(other)
+        server.beat()
+    assert row(ops, stuck)["heartbeat_at"] < job_store.iso(clock.wall_now - timedelta(seconds=LEASE))
+    with pytest.raises(ServerBusy, match="살아 있") as busy:
+        supersede_for_cli(ops, stuck_id, from_={"processing"}, settings=job_settings(), wall=clock.wall)
+    assert busy.value.reason == "alive"
+    assert row(ops, stuck)["status"] == "running"
+    server.done(other)  # 다른 running 작업이 없으면 살아 있다는 증거가 없다: 넘겨받는다(남은 위험, DECISIONS)
+    assert supersede_for_cli(ops, stuck_id, from_={"processing"}, settings=job_settings(), wall=clock.wall) == 1
+
+
+def test_server_busy_reasons_have_distinct_messages() -> None:
+    assert "42초 전" in str(ServerBusy("R", 42.0))
+    assert "다시 꺼냈" in str(ServerBusy("R", None, reason="retaken"))
+    assert "살아 있" in str(ServerBusy("R", 400.0, reason="alive"))
+
+
+def test_capped_recovery_does_not_fail_a_review_that_a_later_live_job_holds(ops: SqlOpsRepo, clock: Clock) -> None:
+    """25 S1: 상한 실패의 정리(processing → failed)는 그 검토 건에 이 행 말고 살아 있는 파이프라인 작업이 없을 때만 한다."""
+    rid = review(ops)
+    first = make_queue(ops, clock, max_attempts=1)
+    put(first, Job(rid, "start"))
+    assert first.take(block=False) is not None
+    later = make_queue(ops, clock.later(LEASE + 1), max_attempts=1)
+    put(later, Job(rid, "retry"))  # 나중에 넣은 살아 있는 작업(그 작업이 processing을 쥔다)
+    following = later.take(block=False)  # 회수(상한 → failed)와 retry 꺼내기
+    assert following is not None and following.kind == "retry"
+    task = ops.get_review_task(rid)
+    assert task is not None and task["status"] == "processing" and task["failed_reason"] is None
+    assert [(r["kind"], r["status"], r["error"]) for r in jobs_of(ops, rid)] == [
+        ("start", "failed", "lease_expired"), ("retry", "running", None)]
+
+
+def test_ownership_read_error_falls_back_to_the_time_condition(held: tuple[SqlJobQueue, Job], clock: Clock,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """db R1: 펜스의 DB 소유 확인 자체가 실패(연결 끊김·statement_timeout)하면 LeaseLost가 아니라 시간 조건만으로 판정한다.
+    그래야 실패 기록 앞 펜스가 DB 오류를 내 _record_failed를 건너뛰지 않는다."""
+    from sqlalchemy.exc import OperationalError
+
+    queue, job = held
+
+    def broken(_job: Job) -> bool:
+        raise OperationalError("SELECT job_id FROM job", {}, ConnectionError("연결 끊김"))
+
+    monkeypatch.setattr(queue, "_owns", broken)
+    queue.assert_held(job)  # 시간 조건 안: 쥔 것으로 본다(예외 없음)
+    clock.advance(queue.fence_seconds)
+    with pytest.raises(LeaseLost, match="임대 시간"):
+        queue.assert_held(job)
+
+
+def test_pre_check_skips_the_write_lock_when_queued_jobs_all_wait_behind_running_ones(ops: SqlOpsRepo,
+                                                                                    clock: Clock) -> None:
+    """db 사소 1: queued가 모두 '같은 검토 건이 running'이면 폴링마다 쓰기 잠금을 잡지 않는다."""
+    queue = make_queue(ops, clock)
+    put(queue, Job("A", "start"), Job("A", "retry"))
+    job = queue.take(block=False)
+    assert job is not None
+    with recorded(ops) as seen:
+        assert queue.take(block=False) is None
+    assert seen.writes() == []
+    queue.done(job)
+    following = queue.take(block=False)
+    assert following is not None and following.kind == "retry"
 
 
 # ---------------------------------------------------------------- 조립(G21): 방언으로 고른다
