@@ -2,13 +2,17 @@
 
 웹의 가짜 API(web/src/api/fixtures.ts, pnpm build:fixtures 생성물)는 이 예시의 검토 payload를 그대로 import한다.
 값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(P-00000000001, P-00000000002, P-00000000003)를 따른다.
+온톨로지 제안 예시(CR-003, spec_08 너트)는 화면 설명용이다. 볼트 계열에 너트가 없다는 사례만 보이고, 제안 내용은 실제 검사 결과가 아니다.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from registry.contracts import ContractModel, DocumentView, DraftView, ReviewDecisionIn, ReviewPayload
+from registry.contracts import (
+    ContractModel, DocumentView, DraftView, OntologyProposalView, ProposalRequestIn, ReviewDecisionIn, ReviewPayload,
+)
+from registry.proposals.records import ERROR_MESSAGES
 
 ONTOLOGY_VERSION = "0.3.0"
 BOLT_PATH = ["MechanicalPart", "Fastener", "Bolt"]
@@ -297,6 +301,90 @@ def spec07_no_class() -> dict[str, Any]:
     }
 
 
+SPEC08 = {"review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF", "review_no": "rv-0008", "doc_id": "01JBX8V3W5Z7B9D1F3H5K7N9QJ", "doc_no": "doc-0008"}
+SPEC08_BLOCKS = [_block("b1", "협력사 A 견적 사양"), _block("b2", "육각너트 M8, SUS304, 높이 6.5mm")]
+NUT_PROPOSAL_ID = "01JBX8W0A2C4E6G8J0M2P4S6VK"
+
+
+def spec08_nut_low_confidence() -> dict[str, Any]:
+    """온톨로지에 없는 종류(너트). 가장 가까운 클래스로 저신뢰 매핑돼 추출 전에 멈췄다."""
+    return {
+        **SPEC08, "ontology_version": ONTOLOGY_VERSION, "review_round": 1,
+        "class": _class("HexBolt", 0.35, direct=False, reason="품명이 '육각너트'인데 너트 클래스가 없다. 가장 가까운 클래스는 육각볼트다."),
+        "blocks": SPEC08_BLOCKS,
+        "properties": [],
+        "issues": [
+            {"stage": "map_class", "level": "warning", "prop_key": None, "code": "low_confidence",
+             "message": "매핑 점수 0.35가 임계값 0.70보다 낮다", "data": {"score": 0.35, "threshold": 0.7}},
+        ],
+        "duplicates": [],
+        "allowed_actions": CLASS_ONLY_ACTIONS,
+        "approve_blockers": [],
+    }
+
+
+def _quote(text: str) -> dict[str, str]:
+    return {"block_id": "b2", "quote": text}
+
+
+def nut_proposal(status: str = "draft", **changes: Any) -> dict[str, Any]:
+    """OntologyProposalView 예시. 새 계열 루트(Nut)와 리프(HexNut), 새 속성 하나."""
+    base: dict[str, Any] = {
+        "proposal_id": NUT_PROPOSAL_ID, "review_id": SPEC08["review_id"], "review_round": 1, "status": status,
+        "base_version": ONTOLOGY_VERSION, "requested_by": "kim", "requested_at": "2026-11-01T10:00:00+09:00",
+        "request_count": 1, "target_class": "HexNut",
+        "classes": [
+            {"code": "Nut", "parent": "Fastener", "label_ko": "너트", "label_en": "Nut", "definition": "볼트와 짝을 이루는 암나사 체결 부품",
+             "terms": [], "key_properties": [
+                 {"prop": "threadSize", "blocking": True, "weight": None, "tolerance": None, "tolerance_type": None},
+                 {"prop": "material", "blocking": False, "weight": None, "tolerance": None, "tolerance_type": None},
+             ], "distinguishing": [], "quote": _quote("육각너트 M8")},
+            {"code": "HexNut", "parent": "Nut", "label_ko": "육각너트", "label_en": "Hex nut", "definition": "머리가 육각인 너트",
+             "terms": ["육각 너트"], "key_properties": [], "distinguishing": ["nutHeight"], "quote": _quote("육각너트 M8")},
+        ],
+        "properties": [
+            {"key": "nutHeight", "label_ko": "너트 높이", "label_en": "Nut height", "datatype": "decimal", "canonical_unit": "mm",
+             "scheme": None, "quote": _quote("높이 6.5mm")},
+        ],
+        "constraints": [
+            {"class_code": "Nut", "prop": "threadSize", "required": True, "suggested_required": True, "reused": True},
+            {"class_code": "Nut", "prop": "material", "required": False, "suggested_required": True, "reused": True},
+            {"class_code": "HexNut", "prop": "nutHeight", "required": True, "suggested_required": False, "reused": False},
+        ],
+        "concepts": [],
+        "reason": "문서의 품명이 육각너트이고 기존 온톨로지에는 너트 계열이 없다.",
+        "check": {"errors": [], "warnings": [
+            {"code": "tolerance_missing", "target": "Class:Nut", "message": "decimal 핵심 속성에 tolerance가 없다"},
+        ], "impacts": []},
+        "decided_by": None, "decision_reason": None, "applied_version": None, "superseded_by": None,
+        "error_code": None, "error": None,
+    }
+    return {**base, **changes}
+
+
+def nut_proposal_failed() -> dict[str, Any]:
+    empty = {"target_class": None, "classes": [], "properties": [], "constraints": [], "concepts": [], "reason": None, "check": None}
+    return nut_proposal("failed", **empty, error_code="llm_error", error=ERROR_MESSAGES["llm_error"])
+
+
+def spec08_document() -> dict[str, Any]:
+    return {**spec03_document(), **SPEC08, "filename": "spec_08_hex_nut.txt", "supplier": "SupplierA"}
+
+
+def spec08_draft(proposal: dict[str, Any] | None, *, proposal_state: str | None, can_request: bool = False,
+                 suggestion: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        **spec08_nut_low_confidence(), "document": {**spec08_document(), "proposal_state": proposal_state},
+        "pending_edits": {}, "pending_edits_stale": False,
+        "ontology_proposal": proposal, "class_suggestion": suggestion, "can_request_proposal": can_request,
+        "class_assignment": None,
+    }
+
+
+NUT_APPLIED = "0.4.0"
+NUT_SUGGESTION = {"class_code": "HexNut", "label": "육각너트", "ontology_version": NUT_APPLIED, "proposal_id": NUT_PROPOSAL_ID}
+
+
 RESUME_EXAMPLES: dict[str, dict[str, Any]] = {
     "edit": {"action": "edit", "reviewer": "kim", "review_round": 1, "edits": {"material": "SUS304", "strengthGrade": "A2-70"}},
     "approve_link": {"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "P-00000000001"},
@@ -320,7 +408,7 @@ def spec03_document(status: str = "in_review", round_no: int = 1) -> dict[str, A
     return {
         **SPEC03, "filename": "spec_03_bom_sts.txt", "supplier": None, "supplier_part_no": None,
         "status": status, "current_stage": "review", "stages": stages, "review_round": round_no,
-        "part_no": None, "failed_reason": None, "last_action": None, "duplicate_of": None,
+        "part_no": None, "failed_reason": None, "last_action": None, "duplicate_of": None, "proposal_state": None,
         "uploaded_at": "2026-10-30T10:00:00+09:00", "updated_at": "2026-10-30T10:00:12+09:00",
     }
 
@@ -391,7 +479,19 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         "DraftView.spec03_pending": (DraftView, {
             **spec03_round1(), "document": spec03_document(),
             "pending_edits": {"material": "SUS304"}, "pending_edits_stale": False,
+            "ontology_proposal": None, "class_suggestion": None, "can_request_proposal": False, "class_assignment": None,
         }),
+        "ReviewPayload.spec08_nut_low_confidence": (ReviewPayload, spec08_nut_low_confidence()),
+        "DraftView.spec08_can_request": (DraftView, spec08_draft(None, proposal_state=None, can_request=True)),
+        "DraftView.spec08_proposal_draft": (DraftView, spec08_draft(nut_proposal(), proposal_state="ready")),
+        "DraftView.spec08_class_suggestion": (DraftView, spec08_draft(
+            nut_proposal("applied", decided_by="admin", applied_version=NUT_APPLIED), proposal_state="applied",
+            suggestion=NUT_SUGGESTION)),
+        "OntologyProposalView.spec08_draft": (OntologyProposalView, nut_proposal()),
+        "OntologyProposalView.spec08_queued": (OntologyProposalView, nut_proposal(
+            "queued", target_class=None, classes=[], properties=[], constraints=[], concepts=[], reason=None, check=None)),
+        "OntologyProposalView.spec08_failed": (OntologyProposalView, nut_proposal_failed()),
+        "ProposalRequestIn.spec08": (ProposalRequestIn, {"reviewer": "kim", "review_round": 1}),
         "ActionView.approve_registered": (c.ActionView, approve_action_done()),
         "ActionView.approve_returned": (c.ActionView, approve_action_returned()),
         "PartView.p00000000001": (c.PartView, b10234_part()),

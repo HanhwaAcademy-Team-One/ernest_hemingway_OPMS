@@ -1,19 +1,28 @@
 """운영 DB·제품 마스터 기록 → 9.2절 응답 모델. 판단하지 않고 그래프·스냅샷이 계산한 값을 옮긴다.
 
 처리 단계(stages)는 실행기가 남긴 status·current_stage로만 그린다. 부품 제목·표시값은 스냅샷(part_label·property_specs)이 정한다.
+온톨로지 제안 값(DraftView의 넷, DocumentView.proposal_state)은 운영 DB 제안 행·결정 이력과 현재 스냅샷으로
+proposals/followup.py의 순수 함수가 계산한다(CR-003 E23·E24·E33). 저장된 payload는 바꾸지 않는다.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from registry.api.errors import ApiException
 from registry.contracts import (
-    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, DocumentRef, DocumentView, DraftView, PartExport, PartSummary, PartView,
-    StageView,
+    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
+    OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView, ProposalQuote,
+    ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
+    ProposedPropertyView, StageView,
 )
 from registry.context import RegistryContext, require
 from registry.ontology.compiled import CompiledOntology
+from registry.proposals import followup
+from registry.proposals.records import (
+    ERROR_MESSAGES, HUMAN_APPROVED_STATUSES, ProposalDeps, ProposalRecord, proposal_key,
+)
 from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord
 
 REVIEW = PIPELINE_STAGES.index("review")
@@ -40,7 +49,9 @@ def action_view(record: ActionRecord) -> ActionView:
                                                              "error")})
 
 
-def document_view(ctx: RegistryContext, task: ReviewTaskRecord) -> DocumentView:
+def document_view(ctx: RegistryContext, task: ReviewTaskRecord,
+                  proposal_state: ProposalState | None = None) -> DocumentView:
+    """proposal_state는 proposal_states()·draft_view가 계산한 값을 그대로 받는다(제안이 없으면 None)."""
     ops = require(ctx.ops, "ops")
     doc = ops.get_source_doc(task["doc_id"])
     if doc is None:
@@ -58,7 +69,7 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord) -> DocumentView:
         last_action=action_view(last) if last else None,
         duplicate_of=DocumentRef(doc_id=earlier["doc_id"], doc_no=earlier["doc_no"], filename=earlier["filename"],
                                  uploaded_at=earlier["uploaded_at"]) if earlier else None,
-        uploaded_at=doc["uploaded_at"], updated_at=task["updated_at"],
+        proposal_state=proposal_state, uploaded_at=doc["uploaded_at"], updated_at=task["updated_at"],
     )
 
 
@@ -79,14 +90,140 @@ def check_payload_version(task: ReviewTaskRecord, payload: dict[str, Any]) -> No
         raise PayloadOutdated(task["review_id"], None if stored is None else str(stored))
 
 
-def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, Any]) -> DraftView:
+def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, Any], proposals: ProposalDeps | None,
+               prompt_version: Callable[[], str]) -> DraftView:
     check_payload_version(task, payload)
-    drafts = require(ctx.ops, "ops").list_draft_edits(task["review_id"])
+    ops = require(ctx.ops, "ops")
+    drafts = ops.list_draft_edits(task["review_id"])
+    records = proposals.store.for_review(task["review_id"]) if proposals is not None else []
+    suggestion = suggestion_of(ctx, task, payload, records)
+    document = document_view(ctx, task, followup.proposal_state(records, suggestion))
+    assignment = followup.class_assignment(ops.list_review_actions(task["review_id"]), payload)
     return DraftView.model_validate({
-        **payload, "document": document_view(ctx, task).model_dump(mode="json"),
+        **payload, "document": document.model_dump(mode="json"),
         "pending_edits": {k: d["value"] for k, d in drafts.items()},
         "pending_edits_stale": any(d["review_round"] != payload["review_round"] for d in drafts.values()),
+        "ontology_proposal": proposal_view(records[0]).model_dump(mode="json") if records else None,
+        "class_suggestion": suggestion.model_dump(mode="json") if suggestion else None,
+        "can_request_proposal": can_request_proposal(ctx, task, payload, records, proposals, prompt_version),
+        "class_assignment": assignment.model_dump(mode="json") if assignment else None,
     })
+
+
+# ---------------------------------------------------------------- 온톨로지 제안(CR-003)
+
+
+def current_snapshot(ctx: RegistryContext) -> CompiledOntology:
+    ontology = require(ctx.ontology, "ontology")
+    return ontology.load(ontology.current_version())
+
+
+def proposal_key_of(ctx: RegistryContext, review_id: str, review_round: int,
+                    prompt_version: Callable[[], str]) -> tuple[str, str, str]:
+    """(base_version, prompt_version, proposal_key). base_version은 요청 시점의 현재 버전이다(E22)."""
+    base = require(ctx.ontology, "ontology").current_version()
+    prompt = prompt_version()
+    return base, prompt, proposal_key(review_id, review_round, base, prompt)
+
+
+def generation_ready(proposals: ProposalDeps | None) -> bool:
+    """생성 함수가 조립됐는가(E37). 아니면 A-17은 501이고 버튼은 꺼진다."""
+    return proposals is not None and proposals.generate is not None
+
+
+def can_request_proposal(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping[str, Any],
+                         records: Sequence[ProposalRecord], proposals: ProposalDeps | None,
+                         prompt_version: Callable[[], str]) -> bool:
+    """누르면 새 작업이 생기는가(E2). 생성 함수가 없으면 거짓(누르면 501이라 아무 일도 생기지 않는다)."""
+    if not generation_ready(proposals):
+        return False
+    *_, key = proposal_key_of(ctx, task["review_id"], int(payload["review_round"]), prompt_version)
+    return followup.request_state(task, payload, records, key).outcome == "new"
+
+
+def suggestion_of(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping[str, Any],
+                  records: Sequence[ProposalRecord]) -> ClassSuggestion | None:
+    """사람이 승인한 제안이 있을 때만 현재 스냅샷을 읽는다(판단은 followup.class_suggestion)."""
+    if not any(r.status in HUMAN_APPROVED_STATUSES for r in records):
+        return None
+    return followup.class_suggestion(task, payload, records, current_snapshot(ctx))
+
+
+def proposal_states(ctx: RegistryContext, proposals: ProposalDeps | None,
+                    tasks: Sequence[ReviewTaskRecord]) -> dict[str, ProposalState | None]:
+    """검토 건마다 목록 배지(A-03·A-11). 제안 행은 한 번에 읽고, payload는 승인된 제안이 있는 건만 읽는다."""
+    if proposals is None:
+        return {t["review_id"]: None for t in tasks}
+    by_review = proposals.store.for_reviews([t["review_id"] for t in tasks])
+    ops = require(ctx.ops, "ops")
+    out: dict[str, ProposalState | None] = {}
+    for task in tasks:
+        records = by_review.get(task["review_id"], [])
+        suggestion = None
+        if any(r.status in HUMAN_APPROVED_STATUSES for r in records):
+            payload = ops.current_payload(task["review_id"])
+            suggestion = suggestion_of(ctx, task, payload, records) if payload else None
+        out[task["review_id"]] = followup.proposal_state(records, suggestion)
+    return out
+
+
+def _quote(d: Mapping[str, Any]) -> ProposalQuote:
+    return ProposalQuote(block_id=d["block_id"], quote=d["quote"])
+
+
+def _class(d: Mapping[str, Any]) -> ProposedClassView:
+    keys = [ProposedKeyProperty(prop=k["prop"], blocking=k["blocking"], weight=k.get("weight"),
+                                tolerance=k.get("tolerance"), tolerance_type=k.get("tolerance_type"))
+            for k in d.get("key_properties") or []]
+    return ProposedClassView(code=d["code"], parent=d["parent"], label_ko=d["label_ko"], label_en=d.get("label_en"),
+                             definition=d["definition"], terms=list(d.get("terms") or []), key_properties=keys,
+                             distinguishing=list(d.get("distinguishing") or []), quote=_quote(d["quote"]))
+
+
+def _property(d: Mapping[str, Any]) -> ProposedPropertyView:
+    return ProposedPropertyView(key=d["key"], label_ko=d["label_ko"], label_en=d.get("label_en"), datatype=d["datatype"],
+                                canonical_unit=d.get("canonical_unit"), scheme=d.get("scheme"), quote=_quote(d["quote"]))
+
+
+def _constraint(d: Mapping[str, Any]) -> ProposedConstraintView:
+    return ProposedConstraintView(class_code=d["class_code"], prop=d["prop"], required=d["required"],
+                                  suggested_required=d["suggested_required"], reused=d["reused"])
+
+
+def _concept(d: Mapping[str, Any]) -> ProposedConceptView:
+    return ProposedConceptView(scheme=d["scheme"], code=d["code"], pref_label=d["pref_label"], broader=d.get("broader"),
+                               quote=_quote(d["quote"]))
+
+
+def _check_items(d: Mapping[str, Any], key: str) -> list[ProposalCheckItem]:
+    return [ProposalCheckItem(code=i["code"], target=i.get("target"), message=i["message"]) for i in d.get(key) or []]
+
+
+def _check(d: Mapping[str, Any] | None) -> ProposalCheckView | None:
+    if d is None:
+        return None
+    return ProposalCheckView(errors=_check_items(d, "errors"), warnings=_check_items(d, "warnings"),
+                             impacts=list(d.get("impacts") or []))
+
+
+def proposal_view(record: ProposalRecord) -> OntologyProposalView:
+    """제안 행 → 응답. 내용은 관리자 수정본이 있으면 수정본, 없으면 정규형 제안이다. llm_output(원본)은 내보내지 않는다.
+    계약 필드만 골라 옮긴다(정규형에 계약 밖 키가 있어도 응답에 섞이지 않는다). 오류 문장은 코드별 고정 문장이다(E42)."""
+    body: Mapping[str, Any] = record.edited or record.draft or {}
+    return OntologyProposalView(
+        proposal_id=record.proposal_id, review_id=record.review_id, review_round=record.review_round,
+        status=record.status, base_version=record.base_version, requested_by=record.requested_by,
+        requested_at=record.requested_at, request_count=record.request_count,
+        target_class=followup.target_of(record),
+        classes=[_class(c) for c in body.get("classes") or []],
+        properties=[_property(p) for p in body.get("properties") or []],
+        constraints=[_constraint(c) for c in body.get("constraints") or []],
+        concepts=[_concept(c) for c in body.get("concepts") or []],
+        reason=body.get("reason"), check=_check(record.check_result),
+        decided_by=record.decided_by, decision_reason=record.decision_reason, applied_version=record.applied_version,
+        superseded_by=record.superseded_by, error_code=record.error_code,
+        error=ERROR_MESSAGES[record.error_code] if record.error_code else None,
+    )
 
 
 def _class_parts(snapshot: CompiledOntology, class_code: str) -> tuple[str, list[str], list[str]]:

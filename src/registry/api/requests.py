@@ -2,6 +2,8 @@
 
 여기 있는 것은 웹 API 자체의 규칙뿐이다: 업로드 검사, 처리 시작 가능 상태, 재개 요청의 멱등 키(action_id)와
 라운드 검사, 저장분(draft_edit)의 반영·버림. 승인 가능 여부·허용 조치는 그래프가 계산해 payload에 둔 값을 그대로 쓴다.
+온톨로지 제안 요청(A-17, CR-003 4.1절)은 제안 행 하나를 만들고 실행기 작업(propose)을 넣는다. 받을지는 followup.request_state가
+정한다. review_task는 쓰지 않는다(E21).
 """
 
 from __future__ import annotations
@@ -14,11 +16,16 @@ from registry import service
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.runner import Job, JobKind, QueueFull
-from registry.api.views import action_view, document_view
-from registry.contracts import ActionView, DocumentView
+from registry.api.views import (
+    action_view, check_payload_version, document_view, draft_view, generation_ready, proposal_key_of,
+    proposal_states, proposal_view,
+)
+from registry.contracts import ActionView, DocumentView, DraftView, OntologyProposalView
 from registry.context import require
 from registry.ids import new_ulid
 from registry.nodes.review import action_id as make_action_id
+from registry.proposals import followup
+from registry.proposals.records import ProposalDeps
 from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord
 
 log = logging.getLogger(__name__)
@@ -31,6 +38,25 @@ EDITABLE = ("in_review", "processing")  # 저장(A-05)을 받는 상태. 반영�
 
 def queue_full(exc: QueueFull) -> ApiException:
     return ApiException(429, "QUEUE_FULL", "처리 대기열이 가득 찼습니다. 잠시 뒤 다시 시도해 주세요", {"detail": str(exc)})
+
+
+# ---------------------------------------------------------------- 응답 조립(views에 제안 묶음을 넘긴다)
+
+
+def document(svc: ApiServices, task: ReviewTaskRecord) -> DocumentView:
+    """A-01·A-02·A-03. 제안 요약(proposal_state)을 채운다."""
+    return documents(svc, [task])[0]
+
+
+def documents(svc: ApiServices, tasks: list[ReviewTaskRecord]) -> list[DocumentView]:
+    """A-11. 제안 행은 검토 건 묶음으로 한 번에 읽는다."""
+    states = proposal_states(svc.ctx, svc.proposals, tasks)
+    return [document_view(svc.ctx, t, states[t["review_id"]]) for t in tasks]
+
+
+def draft(svc: ApiServices, review_id: str) -> DraftView:
+    """A-04. 옛 계약 버전 payload면 PayloadOutdated(라우트가 409로 바꾼다)."""
+    return draft_view(svc.ctx, *review_of(svc, review_id), svc.proposals, svc.proposal_prompt_version)
 
 
 # ---------------------------------------------------------------- 문서(A-01·A-02)
@@ -72,7 +98,7 @@ def upload(svc: ApiServices, filename: str | None, stream: BinaryIO, supplier: s
     review_id, _ = service.register_document(svc.ctx, path, filename=name, supplier=supplier,
                                              supplier_part_no=supplier_part_no or None, status="uploaded",
                                              doc_id=doc_id)
-    return document_view(svc.ctx, _task(svc, review_id))
+    return document(svc, _task(svc, review_id))
 
 
 def task_of_doc(svc: ApiServices, doc_id: str) -> ReviewTaskRecord:
@@ -92,7 +118,7 @@ def process(svc: ApiServices, doc_id: str) -> DocumentView:
             submit(Job(task["review_id"], kind))  # type: ignore[arg-type]
     except QueueFull as exc:
         raise queue_full(exc) from exc
-    return document_view(svc.ctx, _task(svc, task["review_id"]))
+    return document(svc, _task(svc, task["review_id"]))
 
 
 # ---------------------------------------------------------------- 검토 초안(A-04·A-05)
@@ -193,3 +219,59 @@ def action_of(svc: ApiServices, action_id: str) -> ActionView:
     if record is None:
         raise ApiException(404, "ACTION_NOT_FOUND", "작업을 찾을 수 없습니다")
     return action_view(record)
+
+
+# ---------------------------------------------------------------- 온톨로지 제안(A-17·A-18, CR-003 4.1절)
+
+REFUSED_MESSAGES: dict[followup.RefuseReason, str] = {
+    "not_in_review": "검토 대기 상태가 아닙니다",
+    "extracted": "이미 속성을 추출한 검토 건입니다. 온톨로지 제안은 추출 전(클래스 미정)에만 요청할 수 있습니다",
+    "no_low_confidence": "클래스 매핑이 저신뢰가 아니라 온톨로지 제안을 요청할 수 없습니다",
+}
+
+
+def _proposals(svc: ApiServices) -> ProposalDeps:
+    """생성 함수가 조립되지 않았으면 501(E37). U5가 조립하면 이 분기는 없어진다."""
+    if not generation_ready(svc.proposals):
+        raise ApiException(501, "NOT_IMPLEMENTED", "온톨로지 제안 생성이 아직 연결되지 않았습니다", {"api": "A-17"})
+    assert svc.proposals is not None
+    return svc.proposals
+
+
+def request_proposal(svc: ApiServices, review_id: str, reviewer: str, round_seen: int) -> tuple[OntologyProposalView, int]:
+    """(제안, HTTP 상태). 202는 새 작업, 200은 같은 키의 기존 행. 체크포인터는 읽지 않고, 쓰기는 제안 행 하나뿐이다.
+
+    순서(4.1절): 옛 payload → 409 PAYLOAD_OUTDATED(PayloadOutdated), 라운드가 다르면 409 STALE_ROUND, 생성 함수가 없으면 501,
+    request_state가 거부하면 409 INVALID_STATE, 기존 행이면 200. 새 작업이면 대기열 자리를 먼저 잡고(가득 차면 429, 쓰지 않음)
+    그 안에서 행을 만든다. 그 사이 다른 요청이 먼저 만들었으면 제출 없이 200."""
+    task, payload = review_of(svc, review_id)
+    check_payload_version(task, payload)
+    if round_seen != payload["review_round"]:
+        raise _stale(round_seen, payload)
+    deps = _proposals(svc)
+    base_version, prompt_version, key = proposal_key_of(svc.ctx, review_id, round_seen, svc.proposal_prompt_version)
+    state = followup.request_state(task, payload, deps.store.for_review(review_id), key)
+    if state.outcome == "refused":
+        assert state.reason is not None
+        raise ApiException(409, "INVALID_STATE", REFUSED_MESSAGES[state.reason],
+                           {"reason": state.reason, "status": task["status"]})
+    if state.existing is not None:
+        return proposal_view(state.existing), 200
+    try:
+        with svc.runner.slot() as submit:
+            record, created = deps.store.request(
+                proposal_id=new_ulid(), proposal_key=key, review_id=review_id, doc_id=task["doc_id"],
+                review_round=round_seen, base_version=base_version, prompt_version=prompt_version,
+                requested_by=reviewer)
+            if created:
+                submit(Job(review_id, "propose", proposal_id=record.proposal_id))
+    except QueueFull as exc:
+        raise queue_full(exc) from exc
+    return proposal_view(record), 202 if created else 200
+
+
+def proposal_of(svc: ApiServices, proposal_id: str) -> OntologyProposalView:
+    record = svc.proposals.store.get(proposal_id) if svc.proposals is not None else None
+    if record is None:
+        raise ApiException(404, "PROPOSAL_NOT_FOUND", "온톨로지 제안을 찾을 수 없습니다", {"proposal_id": proposal_id})
+    return proposal_view(record)

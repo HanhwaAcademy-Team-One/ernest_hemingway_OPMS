@@ -12,6 +12,8 @@ from registry import state
 from registry.config import PROJECT_ROOT
 from registry.contract_export import CONTRACTS_DIR, render
 from registry.origin import ORIGINS
+from registry.payload_migration import plan_payloads
+from registry.proposals import records
 
 
 def _prd_contract_jsons() -> list[str]:
@@ -152,3 +154,62 @@ def _part_view_example() -> dict[str, typing.Any]:
     data: dict[str, typing.Any] = json.loads(
         (CONTRACTS_DIR / "examples" / "PartView.p00000000001.json").read_text(encoding="utf-8"))
     return data
+
+
+# ---------------------------------------------------------------- CR-003 계약 v3
+
+
+V2_PAYLOADS = PROJECT_ROOT / "tests" / "fixtures" / "contracts_v2"
+
+
+def test_contract_version_is_3() -> None:
+    assert c.CONTRACT_VERSION == "3"
+    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("3",)
+    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("3",)
+
+
+def test_proposal_literals_match_records() -> None:
+    """상태 값·오류 코드의 원본은 proposals/records.py 한 곳이다(E20). 계약은 같은 값이어야 한다."""
+    assert typing.get_args(c.ProposalStatus) == typing.get_args(records.ProposalStatus) == records.STATUSES
+    assert typing.get_args(c.ProposalErrorCode) == typing.get_args(records.ProposalErrorCode) == records.ERROR_CODES
+    assert typing.get_args(c.OntologyProposalView.model_fields["status"].annotation) == records.STATUSES
+
+
+def test_stored_payload_shape_is_unchanged() -> None:
+    """E24: 새 정보는 DraftView·DocumentView에만 있다. 저장되는 ReviewPayload의 필드는 v2와 같다."""
+    v2 = json.loads((V2_PAYLOADS / "ReviewPayload.spec03_round1.json").read_text(encoding="utf-8"))
+    assert {f.alias or name for name, f in c.ReviewPayload.model_fields.items()} == set(v2)
+    added = set(c.DraftView.model_fields) - set(c.ReviewPayload.model_fields)
+    assert added == {"document", "pending_edits", "pending_edits_stale", "ontology_proposal", "class_suggestion",
+                     "can_request_proposal", "class_assignment"}
+    assert "proposal_state" in c.DocumentView.model_fields
+
+
+def _v2_payloads() -> list[tuple[str, dict[str, typing.Any]]]:
+    paths = sorted(V2_PAYLOADS.glob("ReviewPayload.*.json"))
+    assert paths, "v2 payload 사본이 없다"
+    return [(p.name, json.loads(p.read_text(encoding="utf-8"))) for p in paths]
+
+
+@pytest.mark.parametrize(("name", "payload"), _v2_payloads())
+def test_v2_payload_validates_as_v3_with_version_only(name: str, payload: dict[str, typing.Any]) -> None:
+    """5.2절: 버전 값만 올리면 v3 ReviewPayload로 통과한다(그래서 migrate review-payloads에 변환 규칙이 필요 없다)."""
+    assert payload["contract_version"] == "2", name
+    with pytest.raises(ValueError):
+        c.ReviewPayload.model_validate(payload)  # 옛 버전 그대로는 통과하지 않는다(409 PAYLOAD_OUTDATED)
+    c.ReviewPayload.model_validate({**payload, "contract_version": "3"})
+
+
+def test_plan_payloads_upgrades_every_v2_copy() -> None:
+    rows = [{"review_id": name, "review_round": payload["review_round"], "payload": payload}
+            for name, payload in _v2_payloads()]
+    plan = plan_payloads(rows)
+    assert (plan.current, plan.invalid, plan.skipped) == (0, [], [])
+    assert [r["review_id"] for r in plan.upgrade] == [name for name, _ in _v2_payloads()]
+    assert all(r["after"] == {**r["before"], "contract_version": "3"} for r in plan.upgrade)
+
+
+def test_proposal_error_examples_use_fixed_messages() -> None:
+    """화면에 보이는 오류는 코드별 고정 문장이다(E42)."""
+    data = json.loads((CONTRACTS_DIR / "examples" / "OntologyProposalView.spec08_failed.json").read_text(encoding="utf-8"))
+    assert data["error"] == records.ERROR_MESSAGES[data["error_code"]]

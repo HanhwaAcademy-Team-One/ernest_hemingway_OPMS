@@ -47,6 +47,7 @@
   "failed_reason": null,
   "last_action": null,
   "duplicate_of": null,
+  "proposal_state": null,
   "uploaded_at": "2026-10-30T10:00:00+09:00",
   "updated_at": "2026-10-30T10:00:12+09:00"
 }

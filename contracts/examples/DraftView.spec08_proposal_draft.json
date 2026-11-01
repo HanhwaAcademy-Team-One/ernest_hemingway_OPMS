@@ -1,0 +1,253 @@
+{
+  "contract_version": "3",
+  "review_kind": "register",
+  "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
+  "review_no": "rv-0008",
+  "doc_id": "01JBX8V3W5Z7B9D1F3H5K7N9QJ",
+  "doc_no": "doc-0008",
+  "ontology_version": "0.3.0",
+  "review_round": 1,
+  "class": {
+    "code": "HexBolt",
+    "label": "육각볼트",
+    "confidence": 0.35,
+    "signals": {
+      "direct_term": false,
+      "distinguishing_ok": true,
+      "competing": [],
+      "sibling_evidence": []
+    },
+    "reason": "품명이 '육각너트'인데 너트 클래스가 없다. 가장 가까운 클래스는 육각볼트다.",
+    "path": [
+      "MechanicalPart",
+      "Fastener",
+      "Bolt",
+      "HexBolt"
+    ],
+    "path_labels": [
+      "기계 부품",
+      "체결 부품",
+      "볼트",
+      "육각볼트"
+    ],
+    "candidates": [
+      {
+        "code": "HexFlangeBolt",
+        "label": "육각플랜지볼트",
+        "rank_score": 0.0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "text",
+      "text": "협력사 A 견적 사양",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "육각너트 M8, SUS304, 높이 6.5mm",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "properties": [],
+  "issues": [
+    {
+      "stage": "map_class",
+      "level": "warning",
+      "prop_key": null,
+      "code": "low_confidence",
+      "message": "매핑 점수 0.35가 임계값 0.70보다 낮다",
+      "data": {
+        "score": 0.35,
+        "threshold": 0.7
+      }
+    }
+  ],
+  "duplicates": [],
+  "allowed_actions": [
+    "set_class",
+    "reject"
+  ],
+  "approve_blockers": [],
+  "document": {
+    "doc_id": "01JBX8V3W5Z7B9D1F3H5K7N9QJ",
+    "doc_no": "doc-0008",
+    "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
+    "review_no": "rv-0008",
+    "filename": "spec_08_hex_nut.txt",
+    "supplier": "SupplierA",
+    "supplier_part_no": null,
+    "status": "in_review",
+    "current_stage": "review",
+    "stages": [
+      {
+        "name": "upload",
+        "state": "done"
+      },
+      {
+        "name": "parse",
+        "state": "done"
+      },
+      {
+        "name": "map_class",
+        "state": "done"
+      },
+      {
+        "name": "extract",
+        "state": "done"
+      },
+      {
+        "name": "validate",
+        "state": "done"
+      },
+      {
+        "name": "dedupe",
+        "state": "done"
+      },
+      {
+        "name": "review",
+        "state": "running"
+      },
+      {
+        "name": "register",
+        "state": "waiting"
+      }
+    ],
+    "review_round": 1,
+    "part_no": null,
+    "failed_reason": null,
+    "last_action": null,
+    "duplicate_of": null,
+    "proposal_state": "ready",
+    "uploaded_at": "2026-10-30T10:00:00+09:00",
+    "updated_at": "2026-10-30T10:00:12+09:00"
+  },
+  "pending_edits": {},
+  "pending_edits_stale": false,
+  "ontology_proposal": {
+    "proposal_id": "01JBX8W0A2C4E6G8J0M2P4S6VK",
+    "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
+    "review_round": 1,
+    "status": "draft",
+    "base_version": "0.3.0",
+    "requested_by": "kim",
+    "requested_at": "2026-11-01T10:00:00+09:00",
+    "request_count": 1,
+    "target_class": "HexNut",
+    "classes": [
+      {
+        "code": "Nut",
+        "parent": "Fastener",
+        "label_ko": "너트",
+        "label_en": "Nut",
+        "definition": "볼트와 짝을 이루는 암나사 체결 부품",
+        "terms": [],
+        "key_properties": [
+          {
+            "prop": "threadSize",
+            "blocking": true,
+            "weight": null,
+            "tolerance": null,
+            "tolerance_type": null
+          },
+          {
+            "prop": "material",
+            "blocking": false,
+            "weight": null,
+            "tolerance": null,
+            "tolerance_type": null
+          }
+        ],
+        "distinguishing": [],
+        "quote": {
+          "block_id": "b2",
+          "quote": "육각너트 M8"
+        }
+      },
+      {
+        "code": "HexNut",
+        "parent": "Nut",
+        "label_ko": "육각너트",
+        "label_en": "Hex nut",
+        "definition": "머리가 육각인 너트",
+        "terms": [
+          "육각 너트"
+        ],
+        "key_properties": [],
+        "distinguishing": [
+          "nutHeight"
+        ],
+        "quote": {
+          "block_id": "b2",
+          "quote": "육각너트 M8"
+        }
+      }
+    ],
+    "properties": [
+      {
+        "key": "nutHeight",
+        "label_ko": "너트 높이",
+        "label_en": "Nut height",
+        "datatype": "decimal",
+        "canonical_unit": "mm",
+        "scheme": null,
+        "quote": {
+          "block_id": "b2",
+          "quote": "높이 6.5mm"
+        }
+      }
+    ],
+    "constraints": [
+      {
+        "class_code": "Nut",
+        "prop": "threadSize",
+        "required": true,
+        "suggested_required": true,
+        "reused": true
+      },
+      {
+        "class_code": "Nut",
+        "prop": "material",
+        "required": false,
+        "suggested_required": true,
+        "reused": true
+      },
+      {
+        "class_code": "HexNut",
+        "prop": "nutHeight",
+        "required": true,
+        "suggested_required": false,
+        "reused": false
+      }
+    ],
+    "concepts": [],
+    "reason": "문서의 품명이 육각너트이고 기존 온톨로지에는 너트 계열이 없다.",
+    "check": {
+      "errors": [],
+      "warnings": [
+        {
+          "code": "tolerance_missing",
+          "target": "Class:Nut",
+          "message": "decimal 핵심 속성에 tolerance가 없다"
+        }
+      ],
+      "impacts": []
+    },
+    "decided_by": null,
+    "decision_reason": null,
+    "applied_version": null,
+    "superseded_by": null,
+    "error_code": null,
+    "error": null
+  },
+  "class_suggestion": null,
+  "can_request_proposal": false,
+  "class_assignment": null
+}

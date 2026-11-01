@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from registry.api import requests
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES
-from registry.api.views import document_view
 from registry.context import require
 from registry.contracts import DocStatus, DocumentPage, DocumentView
 
@@ -34,7 +33,7 @@ def process_document(svc: Services, doc_id: str) -> DocumentView:
 
 @router.get("/{doc_id}/status", response_model=DocumentView, summary="A-03 문서 상태와 단계")
 def document_status(svc: Services, doc_id: str) -> DocumentView:
-    return document_view(svc.ctx, requests.task_of_doc(svc, doc_id))
+    return requests.document(svc, requests.task_of_doc(svc, doc_id))
 
 
 @router.get("", response_model=DocumentPage, summary="A-11 문서 목록")
@@ -45,4 +44,4 @@ def list_documents(
     size: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> DocumentPage:
     rows, total = require(svc.ctx.ops, "ops").list_documents(status=status, page=page, size=size)
-    return DocumentPage(items=[document_view(svc.ctx, t) for t in rows], total=total, page=page, size=size)
+    return DocumentPage(items=requests.documents(svc, rows), total=total, page=page, size=size)
