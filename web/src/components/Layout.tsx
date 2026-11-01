@@ -138,8 +138,9 @@ export default function Layout() {
     <ToastProvider>
       <div className="sb-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
       <aside ref={sidebarRef} id="app-sidebar" aria-label="주 메뉴" {...(mobile && !drawer ? { inert: '' } : {})}
-        className="shell-aside fixed left-0 top-0 h-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col justify-between overflow-y-auto overflow-x-hidden">
-        <div className="flex flex-col min-w-0">
+        className="shell-aside fixed left-0 top-0 h-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col overflow-hidden">
+        {/* 브랜드 줄과 아래 상태 줄은 고정하고 가운데 메뉴만 따로 스크롤한다(BUG-005). 본문 스크롤과는 독립이다 */}
+        <div className="flex flex-col flex-1 min-h-0 min-w-0">
           <div className="sb-brand h-14 px-space-md flex items-center justify-between gap-space-sm bg-surface-container shrink-0">
             <div className="sb-brand-logo flex items-center gap-space-sm min-w-0">
               <Icon name="precision_manufacturing" className="text-primary" size={22} />
@@ -158,7 +159,7 @@ export default function Layout() {
               <Icon name="close" size={20} />
             </button>
           </div>
-          <div className="sb-pad p-space-md">
+          <div id="app-sidebar-menu" className="sb-scroll sb-pad p-space-md flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
             <div className="sb-label px-space-sm py-space-xs font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider truncate">파이프라인 모듈</div>
             <nav className="flex flex-col gap-space-xs mt-space-xs">
               {nav.map((n) => {

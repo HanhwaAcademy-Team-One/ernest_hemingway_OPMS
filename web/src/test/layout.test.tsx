@@ -1,0 +1,67 @@
+// 사이드바 자체 스크롤(BUG-005). jsdom에는 레이아웃이 없어 실제 높이·스크롤을 잴 수 없으므로
+// 구조와 클래스를 본다: 사이드바는 화면 높이에 고정되고, 가운데 메뉴 영역만 따로 스크롤하고, 본문은 문서 스크롤 그대로다.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { renderApp } from './appStub';
+
+const classesOf = (el: Element) => el.className.split(/\s+/);
+
+describe('사이드바 스크롤(BUG-005)', () => {
+  it('사이드바는 화면 높이에 고정되고 바깥 상자는 스크롤하지 않는다', async () => {
+    renderApp('/upload');
+    const aside = await screen.findByRole('complementary', { name: '주 메뉴' });
+    expect(classesOf(aside)).toEqual(expect.arrayContaining(['fixed', 'top-0', 'h-full', 'flex', 'flex-col', 'overflow-hidden']));
+    expect(classesOf(aside)).not.toContain('overflow-y-auto');
+  });
+
+  it('메뉴 영역만 세로로 스크롤하고, 줄어들 수 있게 조상까지 min-h-0이다', async () => {
+    renderApp('/upload');
+    const aside = await screen.findByRole('complementary', { name: '주 메뉴' });
+    // 분류 트리를 펼친 뒤(가장 긴 상태)에도 아래 메뉴가 같은 스크롤 영역 안에 있어야 한다
+    await userEvent.click(screen.getByRole('button', { name: '등록 부품 목록' }));
+    const allClasses = await screen.findByRole('link', { name: /모든 분류/ });
+    const menu = aside.querySelector('#app-sidebar-menu') as HTMLElement;
+    expect(menu).not.toBeNull();
+    expect(classesOf(menu)).toEqual(expect.arrayContaining(['sb-scroll', 'flex-1', 'min-h-0', 'overflow-y-auto', 'overflow-x-hidden', 'overscroll-contain']));
+    for (const item of [
+      screen.getByRole('link', { name: /검토 대기/ }),
+      screen.getByRole('button', { name: '등록 부품 목록' }),
+      allClasses,
+      screen.getByRole('link', { name: '스키마 버전' })
+    ]) expect(menu).toContainElement(item);
+    // 메뉴와 사이드바 사이의 상자도 flex 열 + min-h-0이어야 메뉴가 화면 높이 안으로 줄어든다
+    for (let el = menu.parentElement; el && el !== aside; el = el.parentElement) {
+      expect(classesOf(el)).toEqual(expect.arrayContaining(['flex', 'flex-col', 'flex-1', 'min-h-0']));
+    }
+  });
+
+  it('브랜드 줄(접기 단추)과 아래 상태 줄은 스크롤 영역 밖에 고정된다', async () => {
+    renderApp('/upload');
+    const aside = await screen.findByRole('complementary', { name: '주 메뉴' });
+    const menu = aside.querySelector('#app-sidebar-menu') as HTMLElement;
+    const brand = aside.querySelector('.sb-brand') as HTMLElement;
+    const footer = (aside.querySelector('.sb-user') as HTMLElement).parentElement as HTMLElement;
+    expect(menu).not.toContainElement(screen.getByRole('button', { name: '사이드바 접기' }));
+    for (const el of [brand, footer]) {
+      expect(menu).not.toContainElement(el);
+      expect(classesOf(el)).toContain('shrink-0');
+    }
+  });
+
+  it('본문은 문서 스크롤 그대로다(본문에 스크롤 상자를 만들지 않아 페이지 안 sticky가 그대로 동작한다)', async () => {
+    renderApp('/upload');
+    const main = await screen.findByRole('main');
+    expect(classesOf(main).filter((c) => c.startsWith('overflow') || c.startsWith('h-'))).toEqual([]);
+    expect(screen.getByRole('complementary', { name: '주 메뉴' })).not.toContainElement(main);
+  });
+
+  it('전역 CSS가 스크롤 막대를 지워도 메뉴 영역에는 막대를 보인다', () => {
+    const css = readFileSync(join(__dirname, '../index.css'), 'utf8');
+    expect(css).toMatch(/::-webkit-scrollbar\s*\{\s*display:\s*none;/);
+    expect(css).toMatch(/\.sb-scroll\s*\{[^}]*scrollbar-width:\s*thin;/);
+    expect(css).toMatch(/\.sb-scroll::-webkit-scrollbar\s*\{[^}]*display:\s*block;/);
+  });
+});
