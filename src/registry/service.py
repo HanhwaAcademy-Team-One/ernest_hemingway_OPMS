@@ -228,9 +228,12 @@ def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: Re
 
 
 def _record_result(own: _OwnStatuses, review_id: str, status: TaskStatus, values: Mapping[str, Any]) -> None:
-    """결과 상태를 이 실행이 쥔 상태(own.held)일 때만 쓴다(CR-008 P19). 예: stage_review가 in_review를 쓴 뒤 결과를 쓰기 전에
-    CLI resume·웹 재개가 in_review → processing 진입을 이겼으면, 무조건 쓰기는 그 processing을 in_review로 되돌린다.
-    졌으면 결과 값은 쓰지 않고(다른 쪽이 이미 이어 간다) 로그만 남긴다. 그래프 결과(체크포인트·payload)는 그대로다."""
+    """결과 상태를 이 실행이 쥔 상태(own.held)일 때만 쓴다(CR-008 P19). 예: 그래프가 interrupt에서 멈춰 payload를 기록한 뒤
+    결과를 쓰기 전에 CLI resume·웹 재개가 in_review → processing 진입을 이겼으면, 무조건 쓰기는 그 processing을 in_review로
+    되돌린다. 졌으면 결과 값은 쓰지 않고(다른 쪽이 이미 이어 간다) 로그만 남긴다. 그래프 결과(체크포인트·payload)는 그대로다.
+    stage_review가 in_review를 쓴 뒤 payload를 기록하기 전(그래프가 아직 멈추지 않음)에는 어느 쪽도 진입하지 못한다:
+    CLI resume은 claim_resume이 '이번 라운드 payload가 기록되고 그 라운드 결정이 없음'을 보고(B2-FIX R1), 웹 재개는 payload
+    라운드·action_id 검사가 막는다. 그래서 진입이 이기는 틈은 payload 기록과 이 결과 쓰기 사이뿐이다."""
     fields = {"review_round": values.get("review_round", 0), "class_code": values.get("class_code"),
               "ontology_version": values.get("ontology_version"),
               "part_no": values.get("part_no") if status == "registered" else None, "failed_reason": None}
@@ -365,8 +368,44 @@ def _enter(ctx: RegistryContext, review_id: str, from_: Collection[TaskStatus]) 
     require(ctx.ops, "ops").transition_review_task(review_id, from_=from_, to="processing", failed_reason=None)
 
 
-# 재개 실행이 processing으로 들어가는 상태(검토 대기, auto 보류). 다른 상태면 들어가지 않고 그래프가 판정한다
-RESUMABLE_STATUSES: frozenset[TaskStatus] = frozenset({"in_review", "needs_review"})
+# 재개 실행이 processing으로 들어가는 상태. lifecycle 한 곳의 값을 쓴다(B2-FIX S1, cli·requests도 같은 상수).
+# 다른 상태면 들어가지 않고 그래프가 판정한다
+RESUME_FROM = lifecycle.RESUME_FROM
+
+
+class ReviewNotPaused(ReviewBusy):
+    """CLI resume의 진입(claim_resume)에 졌다: 검토 대기(in_review)지만 그래프가 아직 이번 라운드의 interrupt에서 멈추지
+    않았다(stage_review가 상태를 쓴 뒤 payload를 기록하기 전). ReviewBusy라서 진입에 진 다른 경우와 같이 처리할 수 있다."""
+
+
+def paused_round(ops: OpsRepo, review_id: str) -> int | None:
+    """그래프가 멈춰 결정을 기다리는 라운드. 최신 payload의 라운드 R에 결정(review_action)이 아직 없으면 R, 아니면 None.
+    payload는 그래프가 interrupt에서 멈춘 뒤에만 기록되고(_drive_steps), 라운드 R의 결정은 재개된 review 노드가 다음 라운드의
+    stage_review(in_review)보다 먼저 쓴다. 그래서 다음 라운드를 처리하는 동안에는 '최신 payload R + 결정 R 있음'이라 None이다."""
+    payload = ops.current_payload(review_id)
+    if payload is None:
+        return None
+    rnd = int(payload["review_round"])
+    if any(a["review_round"] == rnd for a in ops.list_review_actions(review_id)):
+        return None
+    return rnd
+
+
+def claim_resume(ctx: RegistryContext, review_id: str) -> None:
+    """CLI resume의 '처리 중' 진입(B2-FIX R1). claim_review(RESUME_FROM)에 '이번 라운드 payload가 기록됨(paused_round)'을 더한다.
+    stage_review는 interrupt 체크포인트 전에 in_review를 쓰므로 상태만 보면 그래프가 아직 도는 중에 재개 값이 들어갈 수 있다.
+
+    순서: 검토 대기인데 멈추지 않았으면 쓰지 않고 ReviewNotPaused → claim_review(진 쪽은 ReviewBusy) → 다시 확인. 확인과 진입
+    사이에 다른 쪽이 이 라운드를 재개하고 다음 라운드의 in_review까지 썼으면, 진입을 processing → in_review로 되돌리고
+    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개는 payload 라운드·action_id 검사로 막힌다."""
+    ops = require(ctx.ops, "ops")
+    task = _task(ops, review_id)
+    if task["status"] in RESUME_FROM and paused_round(ops, review_id) is None:
+        raise ReviewNotPaused(review_id, task["status"])
+    claim_review(ctx, review_id, from_=RESUME_FROM)
+    if paused_round(ops, review_id) is None:
+        ops.transition_review_task(review_id, from_={"processing"}, to="in_review")
+        raise ReviewNotPaused(review_id, "in_review")
 
 
 def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decision: Mapping[str, Any], *,
@@ -374,7 +413,7 @@ def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decisio
     """재개 값은 계약(ReviewDecisionIn) 형식으로 먼저 거른다. 라운드·허용 조치 검사는 그래프(apply_decision)가 한다."""
     ReviewDecisionIn.model_validate(decision)
     review_id = resolve(ctx, review_id_or_no)
-    _enter(ctx, review_id, RESUMABLE_STATUSES)
+    _enter(ctx, review_id, RESUME_FROM)
     return _drive(graph, ctx, review_id, Command(resume=dict(decision)), on_node)
 
 
@@ -424,6 +463,31 @@ def audit_proposals(store: ProposalStore, ctx: RegistryContext) -> ProposalFindi
         conflicts=[_proposal_row(r) for r in conflicts])
 
 
+# 검사 12(B2-FIX): processing 검토 건을 훑는 쪽 크기, 진행 중으로 보는 웹 재개 작업(api_action) 상태
+PROCESSING_SCAN_PAGE = 200
+IN_FLIGHT_ACTIONS: frozenset[str] = frozenset({"queued", "running"})
+
+
+def audit_processing(ops: OpsRepo) -> list[dict[str, Any]]:
+    """검사 12(B2-FIX, 보고만): processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건.
+    대기열은 서버 메모리라 이 프로세스에서 보이지 않으므로, 서버·CLI가 지금 돌리는 처리 시작·다시 처리(작업 행이 없는 작업)도
+    여기 나온다. 서버를 다시 시작해도 processing을 일괄 정리하지 않는다(CLI가 쥔 processing과 구별할 수 없다. CR-008 M3 임대).
+    행은 {review_id, review_no, current_stage, updated_at}."""
+    found: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        tasks, total = ops.list_documents(status="processing", page=page, size=PROCESSING_SCAN_PAGE)
+        for task in tasks:
+            action = ops.latest_action(task["review_id"])
+            if action is not None and action["status"] in IN_FLIGHT_ACTIONS:
+                continue
+            found.append({"review_id": task["review_id"], "review_no": task["review_no"],
+                          "current_stage": task["current_stage"], "updated_at": task["updated_at"]})
+        if not tasks or page * PROCESSING_SCAN_PAGE >= total:
+            return found
+        page += 1
+
+
 @dataclass(frozen=True)
 class ReconcileReport:
     mismatched: list[dict[str, Any]]  # Neo4j에는 등록됐는데 운영 DB 검토 건이 registered가 아님(등록 순서 7 누락)
@@ -436,6 +500,8 @@ class ReconcileReport:
     marked_applied: list[str] = field(default_factory=list)  # --apply로 approved → applied로 바꾼 proposal_id
     # 검사 11(BUG-004, CR-008 P20): 같은 표시 번호를 가진 행. OpsRepo.duplicate_display_numbers() 그대로(보고만)
     display_numbers: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    # 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing, 보고만)
+    idle_processing: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def duplicate_numbers(self) -> int:
@@ -444,10 +510,10 @@ class ReconcileReport:
 
     @property
     def problems(self) -> int:
-        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 표시 번호 검사 11).
+        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 표시 번호 검사 11 + 검사 12).
         다른 운영 DB의 건(unknown)은 세지 않는다."""
         return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
-                + self.duplicate_numbers)
+                + self.duplicate_numbers + len(self.idle_processing))
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
@@ -464,6 +530,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
       approved, new_codes가 서로 겹치는 approved(충돌. mark-synced와 --apply 모두 자동으로 표시하지 않는다)는 보고만 한다
     - 표시 번호 검사 11(BUG-004, CR-008 P20): 같은 rv-·doc- 번호를 가진 검토 건·문서. 보고만 한다(키는 ULID라 데이터는
       그대로이고 번호 정리는 사람이 한다. 중복이 남아 있으면 운영 DB가 고유 인덱스를 만들지 않는다)
+    - 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing). 보고만 한다. 복구는 사람이
+      서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 registry retry --from-processing으로 한다
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
     proposals는 ctx.ops와 같은 운영 DB의 제안 저장(Backend.proposals.store). 기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
@@ -489,7 +557,7 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
                 marked.append(row["proposal_id"])
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
                            voided=voided, provenance=provenance, proposals=found, marked_applied=marked,
-                           display_numbers=ops.duplicate_display_numbers())
+                           display_numbers=ops.duplicate_display_numbers(), idle_processing=audit_processing(ops))
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,

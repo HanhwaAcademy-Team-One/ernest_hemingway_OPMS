@@ -163,6 +163,14 @@ class FakeOps:
         self.asked.append(list(rounds))
         return {r: self.payloads[r] for r in rounds if r in self.payloads}
 
+    def review_history_rows(self, review_id: str, payload_rounds: Any) -> dict[str, Any] | None:
+        """운영 구현은 한 읽기 트랜잭션이다(B2-FIX). 가짜는 위 세 메서드를 차례로 부른다(라운드가 비면 payload를 읽지 않는다)."""
+        if self.task is None:
+            return None
+        rounds = list(payload_rounds(self.actions))
+        issues = self.list_review_payload_issues(review_id, rounds) if rounds else {}
+        return {"task": self.task, "actions": self.actions, "payload_issues": issues}
+
 
 def task(status: str, part_no: str | None = None) -> dict[str, Any]:
     return {"review_id": "R1", "review_no": "rv-0001", "status": status, "part_no": part_no}

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 from registry.issues import issue_kind
 from registry.state import Issue, Stage
+
+if TYPE_CHECKING:
+    from registry.stores.ops_repo import TaskStatus
 
 STAGE_ORDER: tuple[Stage, ...] = get_args(Stage)
 
@@ -15,6 +18,10 @@ CLASS_ONLY_ACTIONS = ["set_class", "reject"]
 RECHECK = "recheck"  # 중복 다시 확인(CR-004 D6·D7). allowed_actions에는 넣지 않고 resume_actions_for가 더한다
 
 _RESUME: tuple[Stage, ...] = ("reserve", "register")
+
+# 재개(웹 A-06·A-07·A-12·A-13·A-19, CLI resume, service.resume_run)가 '처리 중'으로 들어가는 상태(CR-008 P18, B2-FIX S1).
+# 검토 대기 하나뿐이다. needs_review(auto 보류)는 interrupt에서 멈춘 것이 아니라 재개 대상이 아니다
+RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
 
 # 무효화 표: 사건 이름 -> 비울 단계. review 단계는 review가 재개 때마다 자기 단계로 교체하므로 넣지 않는다.
 # 새 사건을 더하면 tests/unit/test_lifecycle.py의 표 기반 테스트에도 한 줄 더한다

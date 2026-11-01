@@ -154,13 +154,15 @@ def test_a20_reads_only_decision_rounds_plus_one(make: ApiFactory, monkeypatch: 
     assert api.ops.list_payload_rounds(rid) == [1, 2, 3]
 
     asked: list[list[int]] = []
-    original = api.ops.list_review_payload_issues
+    original = api.ops.review_history_rows  # 한 읽기 트랜잭션에서 읽는다(B2-FIX). 읽을 라운드를 엿본다
 
-    def spy(review_id: str, rounds: Any) -> dict[int, list[dict[str, Any]]]:
-        asked.append(list(rounds))
+    def spy(review_id: str, payload_rounds: Any) -> Any:
+        def rounds(actions: list[dict[str, Any]]) -> list[int]:
+            asked.append(list(payload_rounds(actions)))
+            return asked[-1]
         return original(review_id, rounds)
 
-    monkeypatch.setattr(api.ops, "list_review_payload_issues", spy)
+    monkeypatch.setattr(api.ops, "review_history_rows", spy)
     view = history(api, rid)
     assert asked == [[2, 3]]  # 결정이 있는 라운드(1·2) + 1. 라운드 1 payload는 읽지 않는다
     assert [(e.action, e.outcome) for e in view.entries] == [("edit", "applied"), ("approve", "returned")]
