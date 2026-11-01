@@ -23,12 +23,14 @@ from openpyxl.worksheet.worksheet import Worksheet
 from registry.config import UploadSettings
 from registry.parsing.base import BlockKind, ParseError
 from registry.parsing.zipdir import (
-    ZipDirectoryInvalid, ZipEntriesExceeded, check_entries, check_member_count, zip_directory,
+    ZipDirectoryInvalid, ZipEntriesExceeded, check_entries, check_member_count, check_start_dir, zip_directory,
 )
 from registry.state import Block
 
 Grid = dict[tuple[int, int], str]  # (행, 열) -> 셀 텍스트(빈 칸 없음)
 NOT_ZIP = "확장자는 xlsx인데 엑셀(ZIP) 파일이 아닙니다"
+# zipfile.ZipFile(path)를 열 때 손상된 압축이 내는 예외(후속 R3). ParseError(NOT_ZIP)로 바꾼다. except Exception은 쓰지 않는다
+ZIP_OPEN_ERRORS = (zipfile.BadZipFile, ValueError, OSError, NotImplementedError, EOFError)
 
 
 def require_defusedxml() -> None:
@@ -91,18 +93,24 @@ class ExcelParser:
             book.close()
 
     def _check_archive(self, path: Path) -> None:
-        """ZIP 판정 → EOCD 선검사(CR-006 H46: 항목 수·중앙 디렉터리 바이트, ZipFile을 열기 전) → 연 뒤 실제 항목 수 → 압축 해제 크기 합."""
+        """ZIP 판정 → EOCD 선검사(CR-006 H46: 항목 수·중앙 디렉터리 바이트, ZipFile을 열기 전) → 열기(손상이면 NOT_ZIP, R3)
+        → zipfile의 중앙 디렉터리 시작이 선검사와 같은지(R2) → 연 뒤 실제 항목 수 → 압축 해제 크기 합."""
         if not zipfile.is_zipfile(path):
             raise ParseError(NOT_ZIP)
         try:
-            check_entries(zip_directory(path), max_entries=self.upload.max_zip_entries,
+            directory = zip_directory(path)
+            check_entries(directory, max_entries=self.upload.max_zip_entries,
                           max_name_chars=self.upload.batch.max_path_chars)
         except ZipDirectoryInvalid as exc:
             raise ParseError(NOT_ZIP) from exc
         except ZipEntriesExceeded as exc:
             raise ParseError(_entries_message(exc, self.upload.max_zip_entries)) from exc
-        with zipfile.ZipFile(path) as archive:
-            infos = archive.infolist()
+        try:
+            with zipfile.ZipFile(path) as archive:
+                infos, start_dir = archive.infolist(), archive.start_dir
+            check_start_dir(start_dir, directory)
+        except (*ZIP_OPEN_ERRORS, ZipDirectoryInvalid) as exc:
+            raise ParseError(NOT_ZIP) from exc
         try:
             check_member_count(len(infos), self.upload.max_zip_entries)
         except ZipEntriesExceeded as exc:

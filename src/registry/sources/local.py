@@ -7,6 +7,8 @@
 - 하드 링크를 지원하지 않는 파일 시스템(링크 미지원 errno뿐: Windows winerror 1·50, POSIX EPERM·ENOTSUP·EOPNOTSUPP·EXDEV)이면
   최종 키를 O_CREAT|O_EXCL로 직접 만들어 쓰고, 쓰기에 실패하면 그 파일을 지운다(배타 생성은 유지). 지원 여부는 보관소마다 한 번
   확인해 기억한다. PermissionError(백신 등)·ENOSPC 같은 다른 오류는 대체 경로로 가지 않고 그대로 실패한다. 시작 거부는 하지 않는다
+- 임시 파일 정리(지우기)가 실패해도(백신·색인기가 잡은 WinError 32 등) put은 실패하지 않는다(최종 파일은 이미 온전하다).
+  로그만 남기고, 남은 임시 파일은 leftovers()로 reconcile 10c에 따로 보고한다(후속 R1)
 """
 
 from __future__ import annotations
@@ -14,19 +16,22 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from registry.ids import new_ulid
+from registry.sources.audit import LeftoverFile, modified_iso
 from registry.sources.store import (
-    ARCHIVE_DIR, KEY_PATTERN, InvalidSourceKey, SourceKeyConflict, SourceMissing, StoredSource, check_key,
+    ARCHIVE_DIR, KEY_PATTERN, ULID_CHARS, InvalidSourceKey, SourceKeyConflict, SourceMissing, StoredSource, check_key,
     sha256_stream, stored_of,
 )
 
 log = logging.getLogger(__name__)
 
 TEMP_SUFFIX = ".tmp-"  # 임시 파일 이름 '{최종 이름}.tmp-{ULID}'. KEY_PATTERN에 맞지 않아 keys()에 나오지 않는다
+TEMP_ID = re.compile(ULID_CHARS)  # 임시 파일 이름의 끝 조각
 LINK_UNSUPPORTED_WINERRORS = frozenset({1, 50})  # ERROR_INVALID_FUNCTION(FAT 등), ERROR_NOT_SUPPORTED
 LINK_UNSUPPORTED_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV})
 EXCLUSIVE_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
@@ -102,7 +107,7 @@ class LocalSourceStore:
                 raise
             return True
         finally:
-            temp.unlink(missing_ok=True)
+            _discard_temp(temp)
 
     @staticmethod
     def _put_exclusive(final: Path, data: bytes) -> bool:
@@ -151,6 +156,11 @@ class LocalSourceStore:
         yield from sorted(_scan(self.root, ""))
         yield from sorted(_scan(self.root / ARCHIVE_DIR, f"{ARCHIVE_DIR}/"))
 
+    def leftovers(self) -> list[LeftoverFile]:
+        """남은 임시 파일('{키}.tmp-{ULID}'). keys()와 같은 두 폴더만 본다(reconcile 10c, sources.audit.LeftoverListing)."""
+        found = _scan_leftovers(self.root, "") + _scan_leftovers(self.root / ARCHIVE_DIR, f"{ARCHIVE_DIR}/")
+        return sorted(found, key=lambda item: item.name)
+
 
 def _scan(folder: Path, prefix: str) -> list[str]:
     try:
@@ -159,3 +169,35 @@ def _scan(folder: Path, prefix: str) -> list[str]:
                     if KEY_PATTERN.fullmatch(prefix + e.name) and e.is_file(follow_symlinks=False)]
     except FileNotFoundError:
         return []
+
+
+def _discard_temp(temp: Path) -> None:
+    """임시 파일을 지운다. 실패는 로그만 남긴다(put의 결과를 바꾸지 않는다. 남은 파일은 leftovers()가 보고한다)."""
+    try:
+        temp.unlink(missing_ok=True)
+    except OSError:
+        log.warning("보관소 임시 파일 %s를 지우지 못했다(reconcile 10c가 남은 임시 파일로 보고한다)", temp, exc_info=True)
+
+
+def is_leftover_name(name: str) -> bool:
+    """'{키}.tmp-{ULID}' 꼴인지. name은 루트 기준 상대 이름('archives/…' 포함)."""
+    key, sep, tail = name.rpartition(TEMP_SUFFIX)
+    return bool(sep) and KEY_PATTERN.fullmatch(key) is not None and TEMP_ID.fullmatch(tail) is not None
+
+
+def _scan_leftovers(folder: Path, prefix: str) -> list[LeftoverFile]:
+    out: list[LeftoverFile] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not is_leftover_name(prefix + entry.name) or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:  # 그 사이 지워졌다(정상 업로드의 정리)
+                    continue
+                out.append(LeftoverFile(name=prefix + entry.name, size_bytes=info.st_size,
+                                        modified_at=modified_iso(info.st_mtime)))
+    except FileNotFoundError:
+        return []
+    return out

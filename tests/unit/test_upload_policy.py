@@ -66,3 +66,13 @@ def test_xlsx_magic(settings: Settings) -> None:
         check_document("a.xlsx", b"plain text", settings.upload)  # 확장자만 바꾼 파일
     assert exc.value.reason == "unsupported_type"
     assert check_document("A.TXT", b"plain", settings.upload) == "txt"
+
+
+def test_display_name_strips_unicode_category_c() -> None:
+    """후속(db 사소): 제어·서식(양방향 제어, 영폭 문자) 문자를 지운다. 확장자 위장을 표시 이름에 남기지 않는다."""
+    rlo, zwsp, bom = chr(0x202E), chr(0x200B), chr(0xFEFF)
+    assert display_name(f"spec{rlo}txt.md") == "spectxt.md"
+    assert display_name(f"{bom}사양{zwsp}서.md") == "사양서.md"
+    assert display_name("a\r\nb.md") == "ab.md"
+    assert display_name(rlo) == "upload"  # 지운 뒤 비면 대체 이름
+    assert display_name("사양서 v2.md") == "사양서 v2.md"  # 공백·한글은 그대로

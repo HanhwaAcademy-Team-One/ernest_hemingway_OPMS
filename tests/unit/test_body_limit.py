@@ -241,3 +241,14 @@ def test_a01_default_settings_allow_the_largest_upload(make: ApiFactory) -> None
     api = make()
     big = api.upload("x.txt", data=b"a" * (api.services.settings.upload.max_bytes + 1))
     assert big.status_code == 413 and big.json()["error"]["code"] == "FILE_TOO_LARGE"  # 미들웨어가 아니라 업로드 정책
+
+
+@pytest.mark.parametrize("value", ["²", "１２", "1²"])
+def test_non_ascii_digit_content_length_is_treated_as_absent(settings: Settings, value: str) -> None:
+    """후속(db 사소): isdigit()만으로는 위 첨자·전각 숫자가 통과해 int()가 실패한다. ASCII 숫자만 길이로 본다."""
+    calls: list[str] = []
+    scope = scope_of(small(settings))
+    scope["headers"] = [(b"content-length", value.encode("utf-8"))]
+    sent = call(reading_app(calls), scope, chunks(b"x" * 11))  # 길이 없음으로 보고 누적 바이트로 막는다
+    assert_too_large(sent, 10)
+    assert calls == ["called"]

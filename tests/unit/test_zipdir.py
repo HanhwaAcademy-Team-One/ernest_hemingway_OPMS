@@ -12,7 +12,7 @@ import pytest
 
 from registry.parsing.zipdir import (
     CD_ENTRY_MIN, EOCD_SIG, MAX_COMMENT, ZIP64_EOCD_SIG, ZIP64_LOCATOR_SIG, ZipDirectory, ZipDirectoryInvalid,
-    ZipEntriesExceeded, cd_byte_cap, check_entries, check_member_count, zip_directory,
+    ZipEntriesExceeded, cd_byte_cap, check_entries, check_member_count, check_start_dir, zip_directory,
 )
 
 
@@ -152,3 +152,52 @@ def test_understated_entry_count_is_caught_after_opening() -> None:
     with pytest.raises(ZipEntriesExceeded):
         check_member_count(count, 10)
     check_member_count(10, 10)
+
+
+# ---------------------------------------------------------------- zipfile과의 동등성(후속 R2)
+
+
+def _zip64_small(monkeypatch: pytest.MonkeyPatch) -> bytes:
+    monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
+    data = make_zip(["a.md", "b.md", "c.md"])
+    monkeypatch.undo()
+    return data
+
+
+def _xlsx_specs() -> list[bytes]:
+    from registry.config import PROJECT_ROOT
+
+    return [p.read_bytes() for p in sorted((PROJECT_ROOT / "data" / "specs").glob("*.xlsx"))]
+
+
+EQUIVALENCE_FIXTURES = {
+    "normal": lambda mp: make_zip(["a.md", "b/c.txt", "d.xlsx"]),
+    "comment_prefix": lambda mp: make_zip(["a.md"], comment="담당자 메모".encode(), prefix=b"junk" * 50),
+    "long_comment": lambda mp: make_zip(["a.md"], comment=b"c" * 60000),
+    "empty": lambda mp: make_zip([]),
+    "many": lambda mp: make_zip([f"f{i}.md" for i in range(300)]),
+    "zip64": _zip64_small,
+    **{f"spec_xlsx_{i}": (lambda mp, d=d: d) for i, d in enumerate(_xlsx_specs())},
+}
+
+
+@pytest.mark.parametrize("name", sorted(EQUIVALENCE_FIXTURES))
+def test_precheck_matches_zipfile_end_record_and_start_dir(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """선검사가 읽은 항목 수·cd_size·EOCD 위치가 이 인터프리터의 zipfile._EndRecData와 같고, cd_offset이 ZipFile.start_dir과
+    같다. 파이썬 패치로 zipfile 규칙이 바뀌면 여기서 먼저 깨진다(운영에서는 check_start_dir가 거부한다)."""
+    data = EQUIVALENCE_FIXTURES[name](monkeypatch)
+    endrec = zipfile._EndRecData(io.BytesIO(data))  # type: ignore[attr-defined]
+    assert endrec is not None
+    found = zip_directory(data)
+    assert found.entries == endrec[zipfile._ECD_ENTRIES_TOTAL]  # type: ignore[attr-defined]
+    assert found.cd_size == endrec[zipfile._ECD_SIZE]  # type: ignore[attr-defined]
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        assert found.cd_offset == zf.start_dir
+        check_start_dir(zf.start_dir, found)
+
+
+def test_check_start_dir_rejects_a_disagreement() -> None:
+    directory = ZipDirectory(entries=1, cd_size=46, cd_offset=100)
+    check_start_dir(100, directory)
+    with pytest.raises(ZipDirectoryInvalid):
+        check_start_dir(101, directory)
