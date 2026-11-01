@@ -51,6 +51,9 @@ def test_route_after_validate(state: dict[str, Any], expected: str) -> None:
     # 되돌아온 이유(reserve·register)는 승인을 막지 않는다(DECISIONS D11). 재개 때 비워지므로 실제로는 남지 않는다
     ({**EXTRACTED, "decision": {"action": "approve"}, "issues_by_stage": _error("reserve", "link_not_found")},
      "reserve_part_no"),
+    # 중복 다시 확인(CR-004 D6): 값은 그대로 두고 dedupe부터. 반영하지 않은 결정이면 invalid_decision 검사가 먼저다
+    ({**EXTRACTED, "decision": {"action": "recheck"}}, "dedupe"),
+    ({"decision": {"action": "recheck"}, "issues_by_stage": _error("review", "invalid_decision")}, "review"),
 ])
 def test_route_after_review(state: dict[str, Any], expected: str) -> None:
     assert routing.route_after_review(state) == expected

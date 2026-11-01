@@ -150,7 +150,7 @@ def _contract_error(state: State, decision: dict[str, Any], pinned: OntologySnap
     except ValidationError as exc:
         return feedback_message("invalid_decision", "contract"), {"errors": [e["msg"] for e in exc.errors()]}
     action = decision["action"]
-    allowed = lifecycle.allowed_actions(state)
+    allowed = lifecycle.resume_actions(state)  # 재개 값 검증 기준(recheck 포함, CR-004 D7)
     if action not in allowed:
         message = feedback_message("invalid_decision", "action", action=ACTION_LABELS.get(action, action),
                                    allowed=", ".join(ACTION_LABELS[a] for a in allowed))
@@ -241,6 +241,7 @@ def apply_decision(state: State, decision: Mapping[str, Any], current_version: s
         _repin(state, delta, current_version, current)
     elif action == "reject":
         delta["status"] = "rejected"
+    # recheck는 ①만 한다(값·명세·사람 수정값을 그대로 두고 라우터가 dedupe로 보낸다, CR-004 D6)
     # ⑥ approve가 아니거나 버전이 같으면 repinned=False(위 기본값)
     return delta
 

@@ -61,6 +61,7 @@ def _decide(state: dict[str, Any], decision: dict[str, Any], source: FakeOntolog
     {"action": "reject", "reviewer": "kim", "reject_reason": "NOT_PART"},
     {"action": "approve", "reviewer": "kim", "review_round": 9},  # 계약 위반이어도 비운다
     {"action": "auto_hold", "reviewer": "auto"},
+    {"action": "recheck", "reviewer": "kim"},
 ])
 def test_every_resume_clears_reserve_and_register(state: dict[str, Any], source: FakeOntologySource,
                                                   decision: dict[str, Any]) -> None:
@@ -380,3 +381,47 @@ def test_payload_label_skips_missing_part_values(state: dict[str, Any]) -> None:
     payload = d.build_payload({**state, "duplicates": [candidate]}, SNAPSHOT, review_no="rv-0001", doc_no="doc-0001")
     assert payload.duplicates[0].label == "육각볼트 M8 SUS304"
     assert payload.duplicates[0].key_values["length"].part is None
+
+
+# ---------------------------------------------------------------- recheck(CR-004 D6·D7)
+
+def test_recheck_after_extract_changes_only_common_part(state: dict[str, Any], source: FakeOntologySource) -> None:
+    decision = {"action": "recheck", "reviewer": "kim", "review_round": 1}
+    delta = _decide(state, decision, source)
+    assert set(delta) == {"issues_by_stage", "repinned", "decision"}  # 값·명세·사람 수정값·클래스·버전은 그대로
+    assert delta["repinned"] is False and delta["decision"] == decision
+    assert delta["issues_by_stage"] == {"reserve": [], "register": [], "review": []}
+
+
+def test_recheck_does_not_repin_on_new_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    source.versions[NEW_VERSION] = with_property(BASE, NEW_VERSION, "HexBolt", "flangeDiameter")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "recheck", "reviewer": "kim"}, source)
+    assert set(delta) == {"issues_by_stage", "repinned", "decision"} and delta["repinned"] is False
+    assert delta["issues_by_stage"]["review"] == []  # 승인 때 기존 repin이 새 버전으로 다시 확인한다(6.4절)
+
+
+def test_recheck_before_extract_is_invalid(state: dict[str, Any], source: FakeOntologySource) -> None:
+    before_extract = {**state, "property_specs": []}
+    delta = _decide(before_extract, {"action": "recheck", "reviewer": "kim"}, source)
+    issue = delta["issues_by_stage"]["review"][0]
+    assert issue["code"] == "invalid_decision" and issue["data"]["allowed_actions"] == ["set_class", "reject"]
+    assert issue["message"] == "지금은 중복 다시 확인을(를) 할 수 없습니다. 할 수 있는 조치: 클래스 지정, 반려"
+
+
+def test_recheck_with_stale_round_is_invalid(state: dict[str, Any], source: FakeOntologySource) -> None:
+    delta = _decide(state, {"action": "recheck", "reviewer": "kim", "review_round": 2}, source)
+    issue = delta["issues_by_stage"]["review"][0]
+    assert issue["code"] == "invalid_decision" and issue["data"] == {"review_round": 2, "current_round": 1}
+
+
+def test_contract_check_uses_resume_actions(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """추출 뒤 recheck는 허용(resume_actions)이고 payload의 allowed_actions에는 여전히 없다(gold 고정, D7)."""
+    assert "recheck" in lifecycle.resume_actions(state)
+    payload = d.build_payload(state, SNAPSHOT, review_no="rv-0001", doc_no="doc-0001")
+    assert payload.allowed_actions == ["approve", "edit", "set_class", "reject"]
+
+
+def test_auto_never_decides_recheck(state: dict[str, Any]) -> None:
+    for extra in ({}, {"issues_by_stage": {}}, {"property_specs": []}):
+        assert d.auto_decide({**state, **extra})["action"] != "recheck"

@@ -28,6 +28,8 @@ def route_after_review(state: State) -> str:
     if lifecycle.has_issue(state, "review", "invalid_decision"):
         return "review"  # 반영하지 않고 다시 멈춘다
     action = (state.get("decision") or {}).get("action")
+    if action == "recheck":
+        return "dedupe"  # 값은 그대로, 후보만 지금 마스터로 다시 계산한다(CR-004 D6)
     if action in ("reject", "auto_hold"):
         return END
     if action == "set_class":

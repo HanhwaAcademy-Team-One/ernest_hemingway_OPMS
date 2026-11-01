@@ -49,8 +49,9 @@ log = logging.getLogger(__name__)
 __all__ = ["DISCARDS_DRAFTS", "PIPELINE_KINDS", "RESULT_STATUSES", "STAGE_AFTER", "STAGE_OF_NODE", "Job", "JobKind",
            "QueueClosed", "QueueFull", "Runner", "action_result", "returned_issues"]
 
-# 파이프라인 작업(그래프를 돌리고 review_task를 processing으로 바꾼다). propose는 여기 없다(E21)
-PIPELINE_KINDS: frozenset[JobKind] = frozenset({"start", "retry", "apply", "approve", "reject", "class"})
+# 파이프라인 작업(그래프를 돌리고 review_task를 processing으로 바꾼다). propose는 여기 없다(E21).
+# recheck(A-19, CR-004)는 다른 재개와 같이 service.resume_run으로 돈다
+PIPELINE_KINDS: frozenset[JobKind] = frozenset({"start", "retry", "apply", "approve", "reject", "class", "recheck"})
 
 # 노드 이름 → 9.2절 처리 단계. normalize는 validate로, 재추출은 extract로, stage_review는 review로, reserve_part_no는 register로
 STAGE_OF_NODE: dict[str, str] = {

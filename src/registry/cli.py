@@ -14,10 +14,12 @@ import typer
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.checkpoint.sqlite import SqliteSaver
+from pydantic import TypeAdapter, ValidationError
 
 from registry import service
 from registry.config import PROJECT_ROOT, Settings, get_settings
 from registry.context import CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, require
+from registry.contracts import COMMENT_MAX_LEN, REVIEWER_MAX_LEN, Comment, Reviewer
 from registry.graph import build_graph
 from registry.ops_commands import (
     MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, PROPOSAL_MARK_SYNCED,
@@ -130,11 +132,33 @@ def run(
             _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no or None))
 
 
+# 웹 요청 모델과 같은 입력 상한(CR-004 D19). 그래프 계약(ReviewDecisionIn)에는 두지 않으므로 CLI 경계에서 검사한다
+_REVIEWER: TypeAdapter[str] = TypeAdapter(Reviewer)
+_COMMENT: TypeAdapter[str] = TypeAdapter(Comment)
+
+
+def _checked(adapter: TypeAdapter[str], value: str) -> str:
+    """맞지 않으면 BadParameter. 메시지에는 검증 오류 문장만 싣고 입력 원문은 싣지 않는다."""
+    try:
+        return adapter.validate_python(value)
+    except ValidationError as exc:
+        raise typer.BadParameter("; ".join(str(e["msg"]) for e in exc.errors())) from exc
+
+
+def _check_reviewer(value: str) -> str:
+    return _checked(_REVIEWER, value)
+
+
+def _check_comment(value: str) -> str:
+    return _checked(_COMMENT, value)
+
+
 @app.command()
 def resume(
     review: Annotated[str, typer.Argument(help="review_id 또는 review_no(rv-0001)")],
-    action: Annotated[str, typer.Option(help="approve|edit|set_class|reject")],
-    reviewer: Annotated[str, typer.Option()] = "cli",
+    action: Annotated[str, typer.Option(help="approve|edit|set_class|reject|recheck(중복 다시 확인: 값은 그대로 두고 "
+                                             "중복만 다시 판정)")],
+    reviewer: Annotated[str, typer.Option(callback=_check_reviewer, help=f"검토자 이름(1~{REVIEWER_MAX_LEN}자)")] = "cli",
     edits: Annotated[str | None, typer.Option(help='JSON. 예: {"material": "SUS304"}')] = None,
     link_to: Annotated[str | None, typer.Option()] = None,
     accept_conflicts: Annotated[bool, typer.Option()] = False,
@@ -142,7 +166,7 @@ def resume(
     class_code: Annotated[str | None, typer.Option()] = None,
     reject_reason: Annotated[str | None, typer.Option(help="KEY_PROPERTY_GAP|LOW_QUALITY|NOT_PART|DUPLICATE_DOC|OTHER")] = None,
     review_round: Annotated[int | None, typer.Option(help="생략하면 현재 라운드")] = None,
-    comment: Annotated[str, typer.Option()] = "",
+    comment: Annotated[str, typer.Option(callback=_check_comment, help=f"메모({COMMENT_MAX_LEN}자 이하)")] = "",
 ) -> None:
     """검토 결정을 넣어 재개한다. 다시 멈추면 payload를 기록하고 출력한다."""
     decision: dict[str, Any] = {"action": action, "reviewer": reviewer}

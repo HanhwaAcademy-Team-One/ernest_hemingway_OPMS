@@ -19,7 +19,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-JobKind = Literal["start", "retry", "apply", "approve", "reject", "class", "propose"]
+JobKind = Literal["start", "retry", "apply", "approve", "reject", "class", "recheck", "propose"]
 
 
 @dataclass(frozen=True)
