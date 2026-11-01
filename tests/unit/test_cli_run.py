@@ -258,3 +258,61 @@ def test_cli_pipeline_opens_the_graph_through_open_graph_at() -> None:
     source = (PROJECT_ROOT / "src" / "registry" / "cli.py").read_text(encoding="utf-8")
     assert "SqliteSaver" not in source and "PostgresSaver" not in source and "CHECKPOINTS_PATH" not in source
     assert "open_graph(settings)" in source
+
+
+# ---------------------------------------------------------------- 영속 작업 큐의 넘겨받기(CR-009 G27 ③, 25 D5 = db D3)
+
+
+def server_holding(ctx: RegistryContext, graph: service.Graph, *, seconds_ago: float) -> tuple[str, Any]:
+    """서버(영속 큐)가 실패했던 건을 다시 처리하려고 작업을 running으로 쥔 채 멈췄다. 하트비트는 seconds_ago초 전."""
+    from datetime import UTC, datetime, timedelta
+
+    from registry.jobs import Job
+    from tests.job_util import Clock, make_queue, put
+
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    review_id = failed_review(graph, ctx)
+    service.claim_review(ctx, review_id, from_={"failed"})
+    queue = make_queue(ctx.ops, Clock(wall_now=datetime.now(UTC) - timedelta(seconds=seconds_ago)))
+    put(queue, Job(review_id, "retry"))
+    assert queue.take(block=False) is not None
+    return review_id, queue
+
+
+def test_retry_from_processing_supersedes_an_expired_server_job(shared: service.Graph, ctx: RegistryContext,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_util import Clock, jobs_of, make_queue
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda: True)
+    review_id, _old = server_holding(ctx, shared, seconds_ago=400)  # 서버가 죽고 임대가 끝났다
+    result = CliRunner().invoke(cli.app, ["retry", "rv-0001", "--from-processing"])
+    assert result.exit_code == 0, result.output
+    assert "서버 작업 1건을 넘겨받았다" in result.output and cli.FROM_PROCESSING_DURABLE_NOTE in result.output
+    assert status(ctx, review_id) == "in_review"
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    assert [(r["status"], r["error"]) for r in jobs_of(ctx.ops, review_id)] == [("failed", "superseded_by_cli")]
+    assert make_queue(ctx.ops, Clock()).take(block=False) is None  # 서버를 다시 켜도 그 건을 꺼내지 않는다
+
+
+def test_retry_from_processing_refuses_while_the_server_holds_a_fresh_lease(shared: service.Graph,
+                                                                          ctx: RegistryContext,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_util import jobs_of
+
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda: True)
+    review_id, _server = server_holding(ctx, shared, seconds_ago=20)
+    before = checkpoint_id(shared, review_id)
+    result = CliRunner().invoke(cli.app, ["retry", "rv-0001", "--from-processing"])
+    assert result.exit_code == 1 and "서버가 이 건을 처리 중(마지막 하트비트" in result.output
+    assert status(ctx, review_id) == "processing" and checkpoint_id(shared, review_id) == before
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    assert [r["status"] for r in jobs_of(ctx.ops, review_id)] == ["running"]
+
+
+def test_retry_without_from_processing_does_not_take_over(shared: service.Graph, ctx: RegistryContext,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """--from-processing 없는 retry는 영속 큐여도 지금 그대로(failed일 때만 claim)다."""
+    monkeypatch.setattr(cli, "_uses_durable_queue", lambda: pytest.fail("묻지 않는다"))
+    review_id = failed_review(shared, ctx)
+    assert CliRunner().invoke(cli.app, ["retry", "rv-0001"]).exit_code == 0
+    assert status(ctx, review_id) == "in_review"

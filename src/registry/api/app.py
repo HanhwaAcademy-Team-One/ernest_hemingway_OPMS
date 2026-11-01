@@ -2,8 +2,10 @@
 
 구현체 조립은 context.build_backend 한 곳이다(REGISTRY_BACKEND=gold면 데모 백엔드). 앱과 라우트에는 분기가 없다.
 앱이 시작될 때 실행기의 작업 스레드를 띄우고, 끝날 때 남은 작업을 마친 뒤 연결을 닫는다.
-실행기를 띄우기 전에 남은 온톨로지 제안 작업(queued·running)을 failed(server_restarted)로 정리한다(CR-003 E36).
-대기열은 메모리라 재시작하면 사라지고, 실행기 프로세스는 하나라는 전제다.
+대기열은 조립(Backend.make_queue)이 정한다(CR-009 G21). 실행기를 띄우기 전에 시작 정리(context.clean_up_at_start)를 한다:
+메모리 큐(SQLite 운영 DB·데모)는 재시작하면 사라지므로 남은 온톨로지 제안 작업(queued·running)을 failed(server_restarted)로
+정리하고(CR-003 E36), 영속 큐(PostgreSQL 운영 DB)는 남은 작업 행을 다음 꺼내기가 잇고 작업 행이 없는 제안·api_action만 정리한다(G26).
+실행기 프로세스는 하나라는 전제다.
 
 uvicorn은 workers 1로만 띄운다(기본값). 시작 정리(fail_stale)는 '다른 실행기가 없다'를 전제로 queued·running을 모두 failed로
 바꾸고, 실행기(작업 스레드 하나·메모리 대기열)도 프로세스 하나에만 있다. workers를 늘리면 한 프로세스의 시작이 다른 프로세스가
@@ -34,7 +36,7 @@ from registry.api.gates import ConcurrencyGate
 from registry.api.guards import RequestGuardMiddleware, body_routes
 from registry.api.runner import Runner
 from registry.config import get_settings
-from registry.context import build_backend
+from registry.context import build_backend, clean_up_at_start
 from registry.contracts import CONTRACT_VERSION, Health
 
 log = logging.getLogger(__name__)
@@ -49,11 +51,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         return
     settings = get_settings()
     backend = build_backend(settings, server=True)  # 서버 풀·registry-api(CR-009 G10)
-    stale = backend.proposals.store.fail_stale(error_code="server_restarted")
-    if stale:
-        log.warning("재시작 전 남은 온톨로지 제안 작업 %d건을 failed(server_restarted)로 정리했다", stale)
+    try:
+        queue = backend.make_queue(settings.api.max_queue)  # CR-009 G21
+        clean_up_at_start(backend, queue)  # G26: 메모리 큐는 fail_stale, 영속 큐는 작업 행 없는 것만
+    except Exception:
+        log.exception("시작 정리를 하지 못했다")
+        backend.close()
+        raise
     runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals,
-                    workers=settings.api.runner_workers)
+                    workers=settings.api.runner_workers, queue=queue)
     try:
         runner.start()
     except Exception:  # 그래프 열기 실패(CR-008 D8): 조용히 넘기지 않는다

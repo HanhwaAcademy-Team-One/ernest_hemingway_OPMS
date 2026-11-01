@@ -35,6 +35,7 @@ from registry.proposals.records import DecisionAudit, DecisionRecord, ProposalRe
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import TaskStatus
 from registry.sources.audit import SourceFindings
+from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.registry_audit import ProvenanceFindings
 from registry.uploads import policy
 
@@ -172,6 +173,44 @@ RETRY_FROM: frozenset[TaskStatus] = frozenset({"failed"})
 RETRY_FROM_PROCESSING: frozenset[TaskStatus] = RETRY_FROM | {"processing"}
 FROM_PROCESSING_WARNING = ("경고: --from-processing은 processing으로 남은 건(서버 재시작 등)을 이어 간다. "
                            "서버(웹 실행기)가 이 건을 돌리고 있지 않을 때만 쓴다. 돌고 있으면 같은 thread가 둘이 된다")
+# 영속 작업 큐(PostgreSQL 운영 DB, CR-009 G27 ③)에서는 서버가 돌리는 건(임대가 살아 있는 작업)을 거부하고, 대기 중·임대가 끝난
+# 서버 작업은 같은 트랜잭션에서 넘겨받는다
+FROM_PROCESSING_DURABLE_NOTE = ("--from-processing: 서버가 이 건을 돌리는 중이면 거부하고, 대기 중이거나 임대가 끝난 서버 작업은 "
+                                "넘겨받아(failed(superseded_by_cli)) 서버가 다시 꺼내지 않게 한다")
+
+
+def _uses_durable_queue() -> bool:
+    """이 설정의 서버가 영속 작업 큐를 쓰는가(context.uses_durable_queue, CR-009 G21). 테스트가 바꿔 끼운다."""
+    from registry.context import uses_durable_queue
+
+    return uses_durable_queue(get_settings())
+
+
+def _supersede(ctx: RegistryContext, review: str) -> str:
+    """retry --from-processing의 영속 큐 경로(G27 ③): job_store.supersede_for_cli가 쓰기 세션 하나에서 서버 작업 확인 → claim →
+    넘겨받기를 한다. 서버가 돌리는 중(ServerBusy)이거나 진입에 지면(ReviewBusy) 아무것도 바꾸지 않고 종료 코드 1."""
+    from registry.stores.job_store import ServerBusy, supersede_for_cli
+    from registry.stores.ops_repo import SqlOpsRepo
+
+    ops = require(ctx.ops, "ops")
+    if not isinstance(ops, SqlOpsRepo):
+        raise TypeError("영속 작업 큐의 넘겨받기는 SqlOpsRepo 운영 DB에서만 한다")
+    try:
+        review_id = service.resolve(ctx, review)
+        taken = supersede_for_cli(ops, review_id, from_=RETRY_FROM_PROCESSING,
+                                  settings=require(ctx.settings, "settings").job)
+    except service.ReviewNotFound as exc:
+        typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
+        raise typer.Exit(1) from exc
+    except ServerBusy as exc:
+        typer.echo(f"검토 건 {review}: {exc}. 서버 작업이 끝나거나 임대가 끝난 뒤 다시 시도하세요", err=True)
+        raise typer.Exit(1) from exc
+    except service.ReviewBusy as exc:
+        allowed = ", ".join(sorted(RETRY_FROM_PROCESSING))
+        typer.echo(f"검토 건 {review}은(는) 지금 {exc.status} 상태라 시작하지 않습니다({allowed}일 때만)", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"서버 작업 {taken}건을 넘겨받았다", err=True)
+    return review_id
 
 
 def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus], *, paused: bool = False) -> str:
@@ -256,11 +295,17 @@ def retry(
     from_processing: Annotated[bool, typer.Option(
         "--from-processing", help="processing으로 남은 건도 이어 간다(서버가 이 건을 돌리고 있지 않을 때만)")] = False,
 ) -> None:
-    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다. failed일 때만 시작한다."""
+    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다. failed일 때만 시작한다.
+    --from-processing은 processing으로 남은 건도 잇는다. 서버가 영속 작업 큐(PostgreSQL 운영 DB)면 서버가 이 건을 돌리는 중일 때
+    거부하고, 대기 중·임대가 끝난 서버 작업을 넘겨받는다(CR-009 G27 ③)."""
+    durable = from_processing and _uses_durable_queue()
     if from_processing:
-        typer.echo(FROM_PROCESSING_WARNING, err=True)
+        typer.echo(FROM_PROCESSING_DURABLE_NOTE if durable else FROM_PROCESSING_WARNING, err=True)
     with _pipeline() as (graph, ctx), _part_no_errors():
-        review_id = _claim(ctx, review, RETRY_FROM_PROCESSING if from_processing else RETRY_FROM)
+        if durable:
+            review_id = _supersede(ctx, review)
+        else:
+            review_id = _claim(ctx, review, RETRY_FROM_PROCESSING if from_processing else RETRY_FROM)
         _report(service.retry_run(graph, ctx, review_id))
 
 
@@ -271,7 +316,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
               verify_sources: Annotated[bool, typer.Option(
         "--verify-sources", help="보관 원본 전체를 읽어 SHA-256을 기록과 비교한다(검사 10b'. 기본은 크기만)")] = False) -> None:
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
-    원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12).
+    원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12, 작업 큐 검사 13(영속 큐일 때)).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate schema --apply → registry migrate reservations --apply →
     registry migrate parts --apply →
@@ -283,7 +328,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
     """
     with _backend() as (graph, backend):
         report = service.reconcile(graph, backend.ctx, audit=backend.audit, proposals=backend.proposals.store,
-                                   apply=apply, verify_sources=verify_sources)
+                                   apply=apply, verify_sources=verify_sources, jobs=backend.jobs)
     found, origin = report.reservations, report.provenance
     _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown,
            "reservations": {"ended_active": found.ended_active, "voided": report.voided,
@@ -300,6 +345,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
                          "conflicts": report.proposals.conflicts},
            "sources": _sources_json(report.sources),
            "display_numbers": report.display_numbers, "idle_processing": report.idle_processing,
+           "jobs": _jobs_json(report.jobs),
            "proposal_decisions": _decisions_json(report.proposal_decisions)})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
@@ -329,7 +375,7 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
                      "`registry retry <review_no>`로 이어 간다")
     return (lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
             + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report)
-            + _decision_lines(report.proposal_decisions) + _waiting_lines(report.proposal_decisions))
+            + _job_lines(report) + _decision_lines(report.proposal_decisions) + _waiting_lines(report.proposal_decisions))
 
 
 def _decisions_json(audit: DecisionAudit) -> dict[str, Any]:
@@ -452,13 +498,45 @@ def _display_number_lines(report: service.ReconcileReport) -> list[str]:
     return lines
 
 
+def _jobs_json(found: JobFindings | None) -> dict[str, Any] | None:
+    """검사 13(CR-009 G27 ②) JSON. 메모리 큐(SQLite 운영 DB)면 None."""
+    if found is None:
+        return None
+    return {"expired_running": found.expired_running, "uncleaned": found.uncleaned,
+            "orphan_proposals": list(found.orphans.proposal_ids), "orphan_actions": list(found.orphans.action_ids),
+            "queued": found.queued, "exhausted_total": found.exhausted_total}
+
+
+def _job_lines(report: service.ReconcileReport) -> list[str]:
+    """검사 13(작업 큐). 모두 보고만 한다(--apply도 고치지 않는다. 서버가 켜지면 회수·시작 정리가 한다)."""
+    found = report.jobs
+    if found is None or not found.count:
+        return []
+    lines: list[str] = []
+    if found.expired_running:
+        shown = ", ".join(f"{_esc(r['review_id'])}({r['kind']}, {r['heartbeat_at']})" for r in found.expired_running)
+        lines.append(f"- 13 임대가 끝난 running 작업 {len(found.expired_running)}건({shown}). 보고만 한다. "
+                     "서버가 꺼져 있었으면 켜면 회수해 잇고, 켜져 있으면 그 서버의 작업이 멈춘 것이다(다시 시작하면 회수한다)")
+    if found.uncleaned:
+        shown = ", ".join(f"{_esc(r['review_id'])}({r['kind']}, {r['error']})" for r in found.uncleaned)
+        lines.append(f"- 13 꺼냄 상한으로 실패한 작업의 정리가 빠짐 {len(found.uncleaned)}건({shown}). 보고만 한다. "
+                     "processing이면 `registry retry <review_no> --from-processing`으로 잇는다")
+    if found.orphans.count:
+        lines.append(f"- 13 작업 행 없이 진행 중인 제안 {len(found.orphans.proposal_ids)}건·웹 재개 작업 "
+                     f"{len(found.orphans.action_ids)}건(보고만. 서버를 다시 시작하면 failed로 정리한다)")
+    lines.append(f"- 13 대기 중인 작업 {found.queued}건, 꺼냄 상한으로 실패한 작업 누계 {found.exhausted_total}건(정보)")
+    return lines
+
+
 def _processing_lines(report: service.ReconcileReport) -> list[str]:
-    """검사 12(B2-FIX). 보고만 한다(서버 시작 때도 일괄 정리하지 않는다)."""
+    """검사 12(B2-FIX). 보고만 한다(서버 시작 때도 일괄 정리하지 않는다). 영속 큐면 '살아 있는 작업 행 없음'(CR-009 G27 ①)."""
     rows = report.idle_processing
     if not rows:
         return []
     shown = ", ".join(f"{row['review_no']}({row['current_stage'] or '-'}, {row['updated_at']})" for row in rows)
-    return [f"- 12 processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건 {len(rows)}건({shown}). "
+    what = ("대기 중·실행 중인 서버 작업(작업 행)" if report.jobs is not None
+            else "진행 중인 웹 재개 작업(api_action queued·running)")
+    return [f"- 12 processing인데 {what}이 없는 검토 건 {len(rows)}건({shown}). "
             "보고만 한다. 서버·CLI가 지금 돌리는 처리일 수 있으니 마지막 갱신 시각을 보고, 돌리고 있지 않으면(서버 재시작 등) "
             "`registry retry <review_no> --from-processing`으로 잇는다"]
 

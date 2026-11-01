@@ -25,6 +25,7 @@ from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.ids import new_ulid
+from registry.jobs import Job
 from registry.ops_commands import MIGRATE_PARTS, MIGRATE_SOURCES, PROPOSAL_ACCEPTED_QUEUE
 from registry.proposals.digest import content_digest
 from registry.origin import ORIGIN_IMPORT, ORIGIN_REVIEW, ORIGIN_SEED
@@ -32,6 +33,7 @@ from registry.part_no import VOID_REASONS, VOID_REJECTED
 from registry.sources.audit import audit_sources
 from registry.sources.local import TEMP_SUFFIX, LocalSourceStore
 from registry.sources.store import archive_key, doc_key
+from registry.stores.job_store import SqlJobAudit
 from registry.stores.memory_product_repo import InMemoryProductRepo, _Part, _Reservation
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SqlOpsRepo, TaskStatus
 from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID
@@ -40,6 +42,7 @@ from registry.stores.registry_audit import (
 )
 from tests.conftest import part_no_format
 from tests.fakes import proposal_deps
+from tests.job_util import Clock, job_settings, jobs_of, make_queue, put
 
 NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
@@ -687,7 +690,7 @@ def test_cli_reconcile_verify_sources_option_and_json(monkeypatch: pytest.Monkey
 
     @contextmanager
     def backend() -> Iterator[tuple[Any, Any]]:
-        yield env.graph, SimpleNamespace(ctx=env.ctx, audit=None, proposals=proposal_deps(env.ops))
+        yield env.graph, SimpleNamespace(ctx=env.ctx, audit=None, proposals=proposal_deps(env.ops), jobs=None)
 
     monkeypatch.setattr(cli, "_backend", backend)
     monkeypatch.setattr(service, "reconcile", fake)
@@ -803,3 +806,83 @@ def test_check14_waiting_list_is_capped_by_settings_and_is_info_only(env: Env) -
     assert report.problems == 0
     lines = cli._reconcile_lines(report, apply=False)
     assert lines[0] == "어긋난 건 없음" and "외 1건" in lines[1] and lines[1].startswith("정보: 웹 등록 승인 반영 대기 3건")
+
+
+# ---------------------------------------------------------------------------- 검사 12·13: 영속 작업 큐(CR-009 G27)
+
+
+def durable(env: Env) -> tuple[Any, Any, Any]:
+    """같은 운영 DB의 영속 큐·감사·시계(메모리 SQLite, 주입 시계)."""
+    assert isinstance(env.ops, SqlOpsRepo)
+    clock = Clock()
+    return make_queue(env.ops, clock), SqlJobAudit(env.ops, job_settings(), wall=clock.wall), clock
+
+
+def test_check12_with_durable_queue_uses_live_job_rows_only(env: Env) -> None:
+    """G27 ①: 영속 큐면 '살아 있는 작업 행 없음' 하나로 판정한다. api_action이 queued여도 작업 행이 없으면 보고한다."""
+    queue, audit, _clock = durable(env)
+    queued, running, gap, cli_held = (env.task("processing") for _ in range(4))
+    env.ops.create_action(action_id=f"{gap}-r1", review_id=gap, review_round=1, kind="approve",
+                          request={"action": "approve", "reviewer": "kim"})  # 넣기 틈: queued api_action만 있다
+    put(queue, Job(queued, "start"), Job(running, "start"), Job(cli_held, "propose", proposal_id="p"))
+    assert queue.take(block=False) is not None and queue.take(block=False) is not None  # queued·running 둘이 꺼내진다
+    report = env.reconcile(jobs=audit)
+    idle = {r["review_id"] for r in report.idle_processing}
+    assert idle == {gap, cli_held}  # propose 작업 행은 파이프라인의 증거가 아니다
+    lines = [line for line in cli._reconcile_lines(report, False) if line.startswith("- 12 ")]
+    assert len(lines) == 1 and "서버 작업(작업 행)" in lines[0]
+
+
+def test_check13_reports_and_apply_changes_nothing(env: Env) -> None:
+    queue, _audit, clock = durable(env)
+    rid = env.task("processing")
+    put(queue, Job(rid, "start"), Job(env.task("processing"), "start"))
+    taken = queue.take(block=False)
+    assert taken is not None
+    orphan = env.task("in_review")
+    env.ops.create_action(action_id=f"{orphan}-r1", review_id=orphan, review_round=1, kind="approve",
+                          request={"action": "approve", "reviewer": "kim"})
+
+    late = SqlJobAudit(env.ops, job_settings(), wall=clock.later(301).wall)  # type: ignore[arg-type]
+    before = jobs_of(env.ops)  # type: ignore[arg-type]
+    for apply in (False, True):
+        report = env.reconcile(apply=apply, jobs=late)
+        assert report.jobs is not None
+        assert [r["review_id"] for r in report.jobs.expired_running] == [rid]
+        assert report.jobs.orphans.action_ids == (f"{orphan}-r1",) and report.jobs.queued == 1
+        assert report.problems == report.jobs.count == 2
+        lines = [line for line in cli._reconcile_lines(report, apply) if line.startswith("- 13 ")]
+        assert len(lines) == 3 and "임대가 끝난 running 작업 1건" in lines[0] and "대기 중인 작업 1건" in lines[-1]
+    assert jobs_of(env.ops) == before  # type: ignore[arg-type]  # 보고만(--apply도 고치지 않는다)
+    action = env.ops.get_action(f"{orphan}-r1")
+    assert action is not None and action["status"] == "queued"
+
+
+def test_check13_is_absent_with_the_memory_queue(env: Env) -> None:
+    report = env.reconcile()
+    assert report.jobs is None and cli._jobs_json(report.jobs) is None
+    assert not [line for line in cli._reconcile_lines(report, False) if line.startswith("- 13 ")]
+
+
+def test_cli_reconcile_passes_the_job_audit_and_prints_check13(monkeypatch: pytest.MonkeyPatch, env: Env) -> None:
+    queue, audit, _clock = durable(env)
+    put(queue, Job("Q", "start"))
+    seen: dict[str, Any] = {}
+    real = service.reconcile
+
+    def fake(graph: Any, ctx: Any, **kwargs: Any) -> service.ReconcileReport:
+        seen.update(kwargs)
+        return real(graph, ctx, audit=InMemoryRegistryAudit(env.repo), proposals=kwargs["proposals"], now=NOW,
+                    jobs=kwargs["jobs"])
+
+    @contextmanager
+    def backend() -> Iterator[tuple[Any, Any]]:
+        yield env.graph, SimpleNamespace(ctx=env.ctx, audit=None, proposals=proposal_deps(env.ops), jobs=audit)
+
+    monkeypatch.setattr(cli, "_backend", backend)
+    monkeypatch.setattr(service, "reconcile", fake)
+    result = CliRunner().invoke(cli.app, ["reconcile"])
+    assert result.exit_code == 0, result.output
+    assert seen["jobs"] is audit
+    payload = json.loads(result.stdout[:result.stdout.rindex("}") + 1])
+    assert payload["jobs"]["queued"] == 1 and payload["jobs"]["expired_running"] == []
