@@ -7,6 +7,8 @@
   LLMCallLimitExceeded(재시도하지 않는 오류). 응답을 받은 호출만 센다(T10). 재시도 정책의 일시 오류(retry.is_transient)로
   실패한 시도는 세지 않고, 그 횟수는 재시도 정책(settings.retry.max_attempts)이 묶는다
 - load_prompt(name): front matter의 version과 본문 해시, '## system'·'## user' 구간의 ChatPromptTemplate
+- PROMPT_NAMES는 검토 건마다 기록되는 파이프라인 프롬프트(prompt_versions), AGENT_PROMPT_NAMES는 그래프 밖 온톨로지 제안
+  서비스의 프롬프트다(CR-003 E27). versions.lock과 잠금 검사는 두 목록 모두를 본다
 """
 
 from __future__ import annotations
@@ -32,7 +34,9 @@ from registry.retry import is_transient
 log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
-PROMPT_NAMES = ("class_mapping", "extract", "extract_retry")
+PROMPT_NAMES = ("class_mapping", "extract", "extract_retry")  # review_task에 기록되는 프롬프트(prompt_versions)
+AGENT_PROMPT_NAMES = ("ontology_proposal",)  # 그래프 밖 서비스의 프롬프트. prompt_versions()에 넣지 않는다(E27)
+LOCKED_PROMPT_NAMES = (*PROMPT_NAMES, *AGENT_PROMPT_NAMES)  # versions.lock이 잠그는 프롬프트
 VERSIONS_LOCK = PROMPT_DIR / "versions.lock"
 REJECTED_PARAM = re.compile(r"Unsupported (?:value|parameter): '(\w+)'")
 BUDGET_MEMORY = 1024  # 호출 수를 기억하는 최근 실행 수(오래된 실행부터 잊는다)
@@ -194,6 +198,7 @@ def load_prompt(name: str) -> Prompt:
 
 
 def prompt_versions() -> dict[str, str]:
+    """검토 건에 기록하는 파이프라인 프롬프트의 version. Agent 프롬프트(AGENT_PROMPT_NAMES)는 넣지 않는다."""
     return {name: load_prompt(name).version for name in PROMPT_NAMES}
 
 
@@ -202,11 +207,15 @@ def prompt_hashes() -> dict[str, str]:
 
 
 def invoke_structured(llm: LLM, budget: CallBudget, run_id: str | None, thread_id: str | None, prompt: Prompt,
-                      schema: type[BaseModel], messages: Any, *, retry_count: int | None = None) -> Any:
+                      schema: type[BaseModel], messages: Any, *, retry_count: int | None = None,
+                      configurable: dict[str, Any] | None = None) -> Any:
     """호출 상한을 검사하고 구조화 출력으로 부른 뒤, 응답을 받았으면 센다. LangSmith에는 프롬프트 이름·version이 metadata로 남는다.
 
     retry_count를 주면(추출: 첫 시도 0, 재추출 1) metadata에 남긴다. 재추출 구간은 extract 프롬프트에 끼워 넣어 prompt 이름만으로는
     첫 추출과 재추출을 나눌 수 없기 때문이다(Step 9 단계별 지연).
+
+    configurable은 그래프 밖에서 부르는 쪽(온톨로지 제안 서비스)이 thread_id(review_id)를 넘길 때 쓴다. 그래프 안의 노드는
+    실행 config를 물려받으므로 넘기지 않는다(데모 백엔드의 GoldLibrary가 thread_id로 검토 건을 찾는다).
 
     일시 오류(타임아웃·연결·429·5xx)는 응답을 받지 못한 시도라 세지 않는다. 노드 재시도 정책이 다시 부른다.
     그 밖의 오류(스키마 불일치, 400류 요청 오류, 거부 응답)는 모델이 답한 호출이라 세고, 재시도하지 않는다.
@@ -216,6 +225,8 @@ def invoke_structured(llm: LLM, budget: CallBudget, run_id: str | None, thread_i
     if retry_count is not None:
         metadata["retry_count"] = retry_count
     config: RunnableConfig = {"run_name": prompt.name, "metadata": metadata}
+    if configurable is not None:
+        config["configurable"] = dict(configurable)
     try:
         out = structured(llm, schema).invoke(messages, config)
     except Exception as exc:
@@ -237,7 +248,7 @@ def read_lock() -> dict[str, dict[str, str]]:
 def lock_problems(lock: dict[str, dict[str, str]]) -> list[str]:
     """본문이 바뀌었는데 version이 그대로인 프롬프트, lock과 다른 프롬프트를 찾는다."""
     problems = []
-    for name in PROMPT_NAMES:
+    for name in LOCKED_PROMPT_NAMES:
         prompt, locked = load_prompt(name), lock.get(name)
         if locked is None:
             problems.append(f"{name}: versions.lock에 없다(registry prompts lock)")
@@ -255,6 +266,7 @@ def write_lock() -> dict[str, dict[str, str]]:
     stale = [p for p in lock_problems(read_lock()) if "version이" in p]
     if stale:
         raise ValueError("\n".join(stale))
-    lock = {name: {"version": load_prompt(name).version, "sha256": load_prompt(name).sha256} for name in PROMPT_NAMES}
+    lock = {name: {"version": load_prompt(name).version, "sha256": load_prompt(name).sha256}
+            for name in LOCKED_PROMPT_NAMES}
     VERSIONS_LOCK.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return lock

@@ -64,3 +64,40 @@ def property_specs_table(snapshot: CompiledOntology, specs: list[dict[str, Any]]
                                 spec["canonical_unit"] or "-", allowed_hint(snapshot, spec["allowed"]),
                                 cell(term_texts(snapshot, spec["terms"]))]))
     return "\n".join(rows)
+
+
+# ---------------------------------------------------------------- 온톨로지 제안(CR-003)이 보는 기존 온톨로지. 고정 열 형식이다
+
+
+def class_tree_table(snapshot: CompiledOntology) -> str:
+    """class_code | 상위 | 라벨 | 리프 | 계열 루트 | 핵심 속성 | 구분 속성 | 표기 | 정의. 루트부터 경로순.
+    핵심 속성은 계열 루트(key_properties를 둔 클래스)에만 적는다."""
+    rows = []
+    for code, cls in sorted(snapshot.classes.items(), key=lambda item: item[1].path):
+        own_keys = cls.key_properties if cls.family_root == code else []
+        keys = [f"{kp.prop}(blocking)" if kp.blocking else kp.prop for kp in own_keys]
+        rows.append(" | ".join([code, cls.parent or "-", cls.label.get("ko") or code, "리프" if cls.leaf else "-",
+                                cls.family_root or "-", cell(keys), cell(cls.own_distinguishing),
+                                cell(term_texts(snapshot, cls.terms)), cls.definition or "-"]))
+    return "\n".join(rows)
+
+
+def ontology_properties_table(snapshot: CompiledOntology) -> str:
+    """prop_key | 라벨 | 자료형 | 기준 단위 | 체계 | 표기"""
+    return "\n".join(" | ".join([key, prop.label.get("ko") or key, prop.datatype, prop.canonical_unit or "-",
+                                 prop.scheme or "-", cell(term_texts(snapshot, prop.terms))])
+                     for key, prop in sorted(snapshot.properties.items()))
+
+
+def concepts_table(snapshot: CompiledOntology) -> str:
+    """scheme | code | pref_label | 상위 | 선택 가능 | 표기. 체계순, 코드순."""
+    return "\n".join(" | ".join([c.scheme, code, c.pref_label, c.broader or "-", "예" if c.selectable else "아니오",
+                                 cell(term_texts(snapshot, c.terms))])
+                     for code, c in sorted(snapshot.concepts.items(), key=lambda item: (item[1].scheme, item[0])))
+
+
+def units_table(snapshot: CompiledOntology) -> str:
+    """차원 | 단위 | 기준 단위. 차원순, 단위순."""
+    return "\n".join(" | ".join([u.dimension, u.unit, u.canonical_unit])
+                     for u in sorted(snapshot.units.values(), key=lambda u: (u.dimension, u.unit)))
+

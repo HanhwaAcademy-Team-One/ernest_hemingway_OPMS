@@ -1,4 +1,4 @@
-"""LLM 구조화 출력 스키마(PRD 부록 A). map_class·extract가 with_structured_output으로 받는다.
+"""LLM 구조화 출력 스키마(PRD 부록 A). map_class·extract와 온톨로지 제안 서비스(CR-003)가 with_structured_output으로 받는다.
 
 OpenAI strict JSON Schema 모드는 모든 필드가 필수여야 하므로 기본값을 두지 않고, 없을 수 있는 값은 X | None으로 둔다.
 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 필드 순서는 생성 순서다(근거가 결론보다 앞).
@@ -50,3 +50,59 @@ class DocFieldOut(BaseModel):
 class ExtractionOutput(BaseModel):
     props: list[ExtractedProp]
     supplier_part_no: DocFieldOut | None  # 문서에 없으면 null
+
+
+# ---------------------------------------------------------------- 온톨로지 제안(CR-003 E3·E4, 3절 'LLM')
+# 추가만 표현할 수 있다. 지우기·바꾸기를 나타낼 필드가 없다(기존 코드를 다시 적으면 제안 검사가 not_additive로 막는다).
+# 자기평가 숫자(confidence 등)와 범위·가중치(min·max·weight·tolerance)는 없다. 핵심 속성의 나머지 필드는 코드가 채운다
+
+
+class ProposedKey(BaseModel):
+    prop: str
+    blocking: bool
+
+
+class ClassProposal(BaseModel):
+    quote: Quote
+    code: str
+    parent: str
+    label_ko: str
+    label_en: str | None
+    definition: str
+    terms: list[str]
+    key_properties: list[ProposedKey]  # 새 계열 루트만, 아니면 빈 목록
+    distinguishing: list[str]
+
+
+class PropertyProposal(BaseModel):
+    quote: Quote
+    key: str
+    label_ko: str
+    label_en: str | None
+    datatype: Literal["string", "decimal", "concept"]
+    canonical_unit: str | None
+    scheme: str | None
+
+
+class ConstraintProposal(BaseModel):
+    class_code: str
+    prop: str
+    required: bool  # 표시용 제안값(suggested_required)으로만 쓴다. 실제 required는 코드가 정한다(E32)
+
+
+class ConceptProposal(BaseModel):
+    quote: Quote
+    scheme: str
+    code: str
+    pref_label: str
+    broader: str | None
+
+
+class OntologyProposalOutput(BaseModel):  # 필드 순서 = 생성 순서. 근거가 결론보다 앞
+    evidence: list[Quote]
+    reason: str
+    target_class: str | None  # 이 문서가 속할 새 리프. null이면 제안 없음
+    classes: list[ClassProposal]
+    properties: list[PropertyProposal]
+    constraints: list[ConstraintProposal]
+    concepts: list[ConceptProposal]

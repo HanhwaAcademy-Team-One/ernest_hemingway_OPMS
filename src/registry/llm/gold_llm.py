@@ -1,6 +1,7 @@
 """고정 LLM 출력을 차례로 돌려주는 가짜 채팅 모델(PRD 13.1절). gold test와 Step 10의 데모 백엔드가 쓴다.
 
-data/gold/<spec>.llm.json의 class_mapping(ClassMappingOutput 1개)과 extract(ExtractionOutput 목록)를
+data/gold/<spec>.llm.json의 class_mapping(ClassMappingOutput 1개)과 extract(ExtractionOutput 목록), 그리고 있으면
+ontology_proposal(OntologyProposalOutput 목록, CR-003 E28)을
 with_structured_output(schema)의 스키마로 골라 앞에서부터 하나씩 준다. 준비된 응답보다 많이 부르면 실패한다
 (재추출 횟수까지 검증된다). 남은 응답은 실패가 아니다(spec_06의 set_class 이후 추출 응답처럼 다음 라운드용일 수 있다).
 """
@@ -17,10 +18,12 @@ from typing import Any
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from pydantic import BaseModel
 
-from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
+from registry.llm.schemas import ClassMappingOutput, ExtractionOutput, OntologyProposalOutput
 
 # 구조화 출력 스키마 -> .llm.json의 키
-RESPONSE_KEYS: dict[type[BaseModel], str] = {ClassMappingOutput: "class_mapping", ExtractionOutput: "extract"}
+RESPONSE_KEYS: dict[type[BaseModel], str] = {ClassMappingOutput: "class_mapping", ExtractionOutput: "extract",
+                                             OntologyProposalOutput: "ontology_proposal"}
+PIPELINE_KEYS = ("class_mapping", "extract")  # 그래프 노드의 응답 키. calls에 늘 있다(나머지 키는 준비했을 때만)
 
 
 class GoldLLMExhausted(RuntimeError):
@@ -31,17 +34,21 @@ class GoldLLM:
     def __init__(self, responses: Mapping[str, list[dict[str, Any]]], name: str = "gold") -> None:
         self.name = name
         self._responses = {key: list(items) for key, items in responses.items()}
-        self.calls: dict[str, int] = {key: 0 for key in RESPONSE_KEYS.values()}
+        self.calls: dict[str, int] = {key: 0 for key in (*PIPELINE_KEYS, *self._responses)}
         self.kwargs: list[dict[str, Any]] = []  # with_structured_output에 넘어온 설정(method 등). 테스트가 확인한다
 
     @classmethod
     def from_file(cls, path: str | Path) -> GoldLLM:
-        """class_mapping은 객체 1개(없으면 null), extract는 목록이다."""
+        """class_mapping은 객체 1개(없으면 null), extract와 ontology_proposal은 목록이다(ontology_proposal은 없어도 된다.
+        없으면 제안 요청이 GoldLLMExhausted로 실패하고, 제안 서비스가 no_prepared_response로 기록한다)."""
         path = Path(path)
         data = json.loads(path.read_text(encoding="utf-8"))
         mapping = data.get("class_mapping")
-        return cls({"class_mapping": [mapping] if mapping is not None else [], "extract": list(data.get("extract") or [])},
-                   name=path.name)
+        responses = {"class_mapping": [mapping] if mapping is not None else [],
+                     "extract": list(data.get("extract") or [])}
+        if "ontology_proposal" in data:
+            responses["ontology_proposal"] = list(data["ontology_proposal"] or [])
+        return cls(responses, name=path.name)
 
     def remaining(self, key: str) -> int:
         return len(self._responses.get(key, [])) - self.calls.get(key, 0)
@@ -61,7 +68,7 @@ class GoldLLM:
 
     def _next(self, key: str) -> dict[str, Any]:
         items = self._responses.get(key, [])
-        index = self.calls[key]
+        index = self.calls.get(key, 0)
         if index >= len(items):
             raise GoldLLMExhausted(f"{self.name}: {key} 응답이 {len(items)}개뿐인데 {index + 1}번째 호출이 왔다")
         self.calls[key] = index + 1
