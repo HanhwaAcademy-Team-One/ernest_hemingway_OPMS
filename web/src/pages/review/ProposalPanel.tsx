@@ -21,7 +21,10 @@ const STATUS_TEXT: Record<Status, [title: string, sub: string, tone: Tone, icon:
   failed: ['제안을 만들지 못했습니다', '', 'err', 'error'],
   draft: ['제안 초안 · 관리자 검토 대기', '온톨로지 관리자가 검사하고 반영합니다. 반영되기 전에는 클래스 목록이 바뀌지 않습니다.', 'review', 'schema'],
   invalid: ['검사를 통과하지 못한 제안', '아래 오류 때문에 이 제안은 그대로 반영할 수 없습니다.', 'err', 'rule'],
-  approved: ['관리자가 승인했습니다', '원본에 반영했고 규칙 반영(sync)을 기다립니다.', 'ok', 'task_alt'],
+  // CR-010: 웹 판단(accepted·declined)은 관리자 CLI 반영 전 단계다. approved(원본에 반영)와 헷갈리지 않게 문구를 나눈다
+  accepted: ['등록 승인됨 · 관리자 반영 대기', '웹에서 등록을 승인했습니다. 관리자가 CLI로 반영하기 전에는 규칙이 바뀌지 않습니다.', 'review', 'how_to_reg'],
+  declined: ['웹에서 반려됨 · 관리자 확인 대기', '웹에서 이 제안을 반려했습니다. 관리자가 확인한 뒤 정리합니다.', 'err', 'block'],
+  approved: ['관리자가 원본에 반영했습니다 · sync 대기', '원본에 반영했고 규칙 반영(sync)을 기다립니다.', 'ok', 'task_alt'],
   applied: ['새 규칙에 반영됐습니다', '', 'ok', 'verified'],
   rejected: ['관리자가 반려했습니다', '', 'err', 'block'],
   superseded: ['다른 제안으로 반영됐습니다', '같은 내용이 다른 승인 제안으로 이미 반영됐습니다.', 'ok', 'verified']
@@ -33,7 +36,9 @@ const BADGE: Record<NonNullable<DocumentView['proposal_state']>, [label: string,
   ready: ['제안 검토 대기', 'review'],
   invalid: ['제안 검사 실패', 'err'],
   failed: ['제안 실패', 'err'],
-  approved: ['제안 승인됨', 'ok'],
+  accepted: ['제안 등록 승인됨', 'review'],
+  declined: ['제안 웹 반려', 'err'],
+  approved: ['제안 원본 반영됨', 'ok'],
   applied: ['새 클래스 반영됨', 'ok'],
   rejected: ['제안 반려', 'err']
 };

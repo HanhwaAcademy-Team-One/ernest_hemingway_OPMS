@@ -87,7 +87,9 @@ describe('온톨로지 제안', () => {
     ['running', {}, '제안을 만드는 중'],
     ['draft', {}, '제안 초안 · 관리자 검토 대기'],
     ['invalid', { check: { errors: [{ code: 'not_additive', target: 'Class:HexBolt', message: '기존 클래스를 바꾼다' }], warnings: [], impacts: [] } }, '검사를 통과하지 못한 제안'],
-    ['approved', {}, '관리자가 승인했습니다'],
+    ['accepted', {}, '등록 승인됨 · 관리자 반영 대기'],
+    ['declined', {}, '웹에서 반려됨 · 관리자 확인 대기'],
+    ['approved', {}, '관리자가 원본에 반영했습니다 · sync 대기'],
     ['applied', { applied_version: '0.4.0' }, '새 규칙에 반영됐습니다'],
     ['rejected', { decision_reason: '너트는 다음 분기에' }, '관리자가 반려했습니다'],
     ['superseded', {}, '다른 제안으로 반영됐습니다']
@@ -166,8 +168,16 @@ describe('온톨로지 제안', () => {
     // 목록은 CR-004 A-21(검토 대기 목록)이다. 필터 선택지(A-14·A-15)는 빈 목록으로 준다
     const page: QueuePage = {
       ...example<QueuePage>('ReviewQueuePage.example'),
-      items: [{ ...doc, proposal_state: 'ready' }, { ...doc, review_id: 'R2', review_no: 'rv-0010', proposal_state: 'applied' }, { ...doc, review_id: 'R3', review_no: 'rv-0011' }],
-      total: 3
+      items: [
+        { ...doc, proposal_state: 'ready' },
+        { ...doc, review_id: 'R2', review_no: 'rv-0010', proposal_state: 'applied' },
+        { ...doc, review_id: 'R3', review_no: 'rv-0011' },
+        // CR-010: 웹 판단 상태(accepted·declined)와 원본 반영(approved)은 다른 문구다
+        { ...doc, review_id: 'R4', review_no: 'rv-0012', proposal_state: 'accepted' },
+        { ...doc, review_id: 'R5', review_no: 'rv-0013', proposal_state: 'declined' },
+        { ...doc, review_id: 'R6', review_no: 'rv-0014', proposal_state: 'approved' }
+      ],
+      total: 6
     };
     stubApi([
       ['GET', /^\/review-queue/, [{ body: page, def: 'ReviewQueuePage' }]],
@@ -177,6 +187,9 @@ describe('온톨로지 제안', () => {
     render(<MemoryRouter><ReviewQueuePage /></MemoryRouter>);
     expect(await screen.findByText('제안 검토 대기')).toBeInTheDocument();
     expect(screen.getByText('새 클래스 반영됨')).toBeInTheDocument();
-    expect(screen.getAllByText(/^제안|^새 클래스/)).toHaveLength(2); // 제안이 없는 건(null)은 배지가 없다
+    expect(screen.getByText('제안 등록 승인됨')).toBeInTheDocument();
+    expect(screen.getByText('제안 웹 반려')).toBeInTheDocument();
+    expect(screen.getByText('제안 원본 반영됨')).toBeInTheDocument();
+    expect(screen.getAllByText(/^제안|^새 클래스/)).toHaveLength(5); // 제안이 없는 건(null)은 배지가 없다
   });
 });
