@@ -1,5 +1,5 @@
 // 확장 기능: 제품과 BOM(PRD D8, 개발 순서 끝 '확장 기능: 제품과 BOM').
-// 계약(contract_version 3)에 아직 없으므로 타입은 여기서 손으로 둔다. 확장을 넣을 때 contracts.py로 옮기고 contract_version 4로 올린다.
+// 계약(contract_version 4)에 아직 없으므로 타입은 여기서 손으로 둔다. 확장을 넣을 때 contracts.py로 옮기고 contract_version 5로 올린다.
 // 서버에 제품 API가 없어서 응답은 팀 목업 데이터(productMock.ts)가 준다. 플래그가 켜졌을 때만 동적 import로 불러,
 // 플래그가 false인 운영 빌드에는 들어가지 않는다.
 import { ApiError } from './client';

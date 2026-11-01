@@ -8,12 +8,17 @@ from pathlib import Path
 import pytest
 
 from registry import contracts as c
-from registry import state
+from registry import state, text_safety
 from registry.config import PROJECT_ROOT
 from registry.contract_export import CONTRACTS_DIR, render
+from registry.ontology import diff
+from registry.ontology.compiled import TermTarget
 from registry.origin import ORIGINS
+from registry.parsing.text import ENCODINGS
 from registry.payload_migration import plan_payloads
-from registry.proposals import records
+from registry.proposals import draft, records
+from registry.proposals.draft import escape_text
+from tests.unit.test_source_chars import source_files
 
 
 def _prd_contract_jsons() -> list[str]:
@@ -159,13 +164,15 @@ def _part_view_example() -> dict[str, typing.Any]:
 # ---------------------------------------------------------------- CR-003 계약 v3
 
 
-V2_PAYLOADS = PROJECT_ROOT / "tests" / "fixtures" / "contracts_v2"
+OLD_PAYLOADS = {"2": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v2",  # CR-003 전 사본
+                "3": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v3"}  # 2차 묶음(CR-004~CR-007) 전 사본
 
 
-def test_contract_version_is_3() -> None:
-    assert c.CONTRACT_VERSION == "3"
-    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("3",)
-    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("3",)
+def test_contract_version_is_4() -> None:
+    """2차 묶음(CR-004~CR-007)이 "3" → "4"를 한 번 올린다."""
+    assert c.CONTRACT_VERSION == "4"
+    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("4",)
+    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("4",)
 
 
 def test_proposal_literals_match_records() -> None:
@@ -175,38 +182,48 @@ def test_proposal_literals_match_records() -> None:
     assert typing.get_args(c.OntologyProposalView.model_fields["status"].annotation) == records.STATUSES
 
 
-def test_stored_payload_shape_is_unchanged() -> None:
-    """E24: 새 정보는 DraftView·DocumentView에만 있다. 저장되는 ReviewPayload의 필드는 v2와 같다."""
-    v2 = json.loads((V2_PAYLOADS / "ReviewPayload.spec03_round1.json").read_text(encoding="utf-8"))
-    assert {f.alias or name for name, f in c.ReviewPayload.model_fields.items()} == set(v2)
+@pytest.mark.parametrize("version", sorted(OLD_PAYLOADS))
+def test_stored_payload_shape_is_unchanged(version: str) -> None:
+    """E24·CR-004~CR-007: 새 정보는 DraftView·DocumentView와 새 응답에만 있다. 저장되는 ReviewPayload의 필드는 v2·v3와 같다."""
+    old = json.loads((OLD_PAYLOADS[version] / "ReviewPayload.spec03_round1.json").read_text(encoding="utf-8"))
+    assert {f.alias or name for name, f in c.ReviewPayload.model_fields.items()} == set(old)
+
+
+def test_draft_and_document_view_fields() -> None:
     added = set(c.DraftView.model_fields) - set(c.ReviewPayload.model_fields)
     assert added == {"document", "pending_edits", "pending_edits_stale", "ontology_proposal", "class_suggestion",
-                     "can_request_proposal", "class_assignment"}
-    assert "proposal_state" in c.DocumentView.model_fields
+                     "can_request_proposal", "class_assignment", "resume_actions"}
+    assert {"proposal_state", "review_reasons", "recheck", "source_kind", "batch", "relative_path"} <= set(
+        c.DocumentView.model_fields)
 
 
-def _v2_payloads() -> list[tuple[str, dict[str, typing.Any]]]:
-    paths = sorted(V2_PAYLOADS.glob("ReviewPayload.*.json"))
-    assert paths, "v2 payload 사본이 없다"
-    return [(p.name, json.loads(p.read_text(encoding="utf-8"))) for p in paths]
+def _old_payloads() -> list[tuple[str, str, dict[str, typing.Any]]]:
+    out = []
+    for version, folder in sorted(OLD_PAYLOADS.items()):
+        paths = sorted(folder.glob("ReviewPayload.*.json"))
+        assert paths, f"v{version} payload 사본이 없다"
+        out += [(version, p.name, json.loads(p.read_text(encoding="utf-8"))) for p in paths]
+    return out
 
 
-@pytest.mark.parametrize(("name", "payload"), _v2_payloads())
-def test_v2_payload_validates_as_v3_with_version_only(name: str, payload: dict[str, typing.Any]) -> None:
-    """5.2절: 버전 값만 올리면 v3 ReviewPayload로 통과한다(그래서 migrate review-payloads에 변환 규칙이 필요 없다)."""
-    assert payload["contract_version"] == "2", name
+@pytest.mark.parametrize(("version", "name", "payload"), _old_payloads())
+def test_old_payload_validates_with_version_only(version: str, name: str, payload: dict[str, typing.Any]) -> None:
+    """버전 값만 올리면 현재 ReviewPayload로 통과한다(그래서 migrate review-payloads에 변환 규칙이 필요 없다)."""
+    assert payload["contract_version"] == version, name
     with pytest.raises(ValueError):
         c.ReviewPayload.model_validate(payload)  # 옛 버전 그대로는 통과하지 않는다(409 PAYLOAD_OUTDATED)
-    c.ReviewPayload.model_validate({**payload, "contract_version": "3"})
+    c.ReviewPayload.model_validate({**payload, "contract_version": c.CONTRACT_VERSION})
 
 
-def test_plan_payloads_upgrades_every_v2_copy() -> None:
-    rows = [{"review_id": name, "review_round": payload["review_round"], "payload": payload}
-            for name, payload in _v2_payloads()]
+def test_plan_payloads_upgrades_every_old_copy() -> None:
+    """v2·v3 사본 모두 버전 값만 바꿔 v4로 올린다(v3 → v4 규칙도 버전 값뿐이다)."""
+    rows = [{"review_id": f"v{version}/{name}", "review_round": payload["review_round"], "payload": payload}
+            for version, name, payload in _old_payloads()]
     plan = plan_payloads(rows)
     assert (plan.current, plan.invalid, plan.skipped) == (0, [], [])
-    assert [r["review_id"] for r in plan.upgrade] == [name for name, _ in _v2_payloads()]
-    assert all(r["after"] == {**r["before"], "contract_version": "3"} for r in plan.upgrade)
+    assert [r["review_id"] for r in plan.upgrade] == [r["review_id"] for r in rows]
+    assert all(r["after"] == {**r["before"], "contract_version": "4"} for r in plan.upgrade)
+    assert {r["from_version"] for r in plan.upgrade} == {"2", "3"}
 
 
 def test_proposal_error_examples_use_fixed_messages() -> None:
@@ -233,3 +250,198 @@ def test_proposal_request_reviewer_limits_are_in_the_schema() -> None:
     for bad in ("", "   ", "a" * 201):
         with pytest.raises(ValueError):
             c.ProposalRequestIn(reviewer=bad, review_round=1)
+
+
+# ---------------------------------------------------------------- 2차 묶음 계약 v4(CR-004~CR-007)
+
+
+def _schema() -> dict[str, typing.Any]:
+    data: dict[str, typing.Any] = json.loads((CONTRACTS_DIR / "registry_api.schema.json").read_text(encoding="utf-8"))
+    return data
+
+
+def _patterns(node: typing.Any) -> list[str]:
+    if isinstance(node, dict):
+        own = [node["pattern"]] if isinstance(node.get("pattern"), str) else []
+        return own + [p for v in node.values() for p in _patterns(v)]
+    if isinstance(node, list):
+        return [p for v in node for p in _patterns(v)]
+    return []
+
+
+REVIEWER_MODELS = ("DraftEditsIn", "ApplyIn", "ApproveIn", "RejectIn", "SetClassIn", "RecheckIn", "ProposalRequestIn")
+COMMENT_MODELS = ("ApproveIn", "RejectIn", "SetClassIn", "RecheckIn")
+COMMENT_ALLOW = frozenset("\t\n\r\u3000\u00A0")
+
+
+def test_input_limits_are_in_the_schema() -> None:
+    """CR-004 D19·D20: 상한 상수가 스키마의 maxLength와 같다. ReviewDecisionIn(그래프 계약)에는 상한이 없다."""
+    defs = _schema()["$defs"]
+    for name in REVIEWER_MODELS:
+        reviewer = defs[name]["properties"]["reviewer"]
+        assert (reviewer["minLength"], reviewer["maxLength"]) == (1, c.REVIEWER_MAX_LEN), name
+    for name in COMMENT_MODELS:
+        assert defs[name]["properties"]["comment"]["maxLength"] == c.COMMENT_MAX_LEN, name
+    decision = defs["ReviewDecisionIn"]["properties"]
+    assert "maxLength" not in decision["reviewer"] and "maxLength" not in decision["comment"]
+
+
+def test_schema_patterns_avoid_engine_specific_syntax() -> None:
+    """JSON Schema 패턴은 Rust regex(pydantic)와 ECMAScript(ajv)가 같게 읽는 문법만 쓴다(D19)."""
+    patterns = _patterns(_schema())
+    assert patterns
+    for pattern in patterns:
+        assert not any(bad in pattern for bad in ("\\s", "(?=", "(?!", "(?<", "\\p{", "\\P{")), pattern
+
+
+# 금지·허용 표본(CR-004 7.1). 테스트 소스에도 보이지 않는 문자 리터럴을 쓰지 않는다(백슬래시 표기)
+BAD_NAMES = ["\uFEFF", "\u200B", "\u200Bkim", "\u200E", "\u2028", "\u00A0", "\u3000", "\u3164", "\uFE0F",
+             "\U000e0041", "kim\u202E", "\x00", "\x7f", "a\tb", "a\nb", "   ", ""]
+GOOD_NAMES = ["kim", "김대영", "Kim O'Neil", "\U0001f600", " kim "]
+
+
+@pytest.mark.parametrize("name", BAD_NAMES, ids=[f"bad{i}" for i in range(len(BAD_NAMES))])
+def test_reviewer_rejects_invisible_and_blank(name: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        c.ApplyIn(reviewer=name, review_round=1)
+    message = "\n".join(str(e["msg"]) for e in caught.value.errors())  # type: ignore[attr-defined]
+    assert not {ch for ch in name if text_safety.is_unsafe(ch)} & set(message)  # 원문 문자를 싣지 않는다(표기만)
+
+
+@pytest.mark.parametrize("name", GOOD_NAMES)
+def test_reviewer_accepts_visible_names(name: str) -> None:
+    assert c.ApplyIn(reviewer=name, review_round=1).reviewer == name
+
+
+def test_reviewer_max_length() -> None:
+    c.ApplyIn(reviewer="a" * c.REVIEWER_MAX_LEN, review_round=1)
+    with pytest.raises(ValueError):
+        c.ApplyIn(reviewer="a" * (c.REVIEWER_MAX_LEN + 1), review_round=1)
+
+
+@pytest.mark.parametrize("comment", ["", "줄 하나\n줄 둘\r\n\t들여쓰기", "전각\u3000공백", "붙여넣은\u00A0공백", "\U0001f600"])
+def test_comment_accepts_text(comment: str) -> None:
+    """메모는 탭·줄바꿈과 U+3000·U+00A0을 허용한다(한국어 IME·붙여넣기, 슈퍼바이저 결정)."""
+    assert c.RecheckIn(reviewer="kim", review_round=1, comment=comment).comment == comment
+
+
+@pytest.mark.parametrize("comment", ["\uFEFF", "a\u200Bb", "\u202E", "\u2028", "\u3164", "\x0b", "\x00",
+                                     "x" * (c.COMMENT_MAX_LEN + 1)])
+def test_comment_rejects_invisible_and_too_long(comment: str) -> None:
+    with pytest.raises(ValueError):
+        c.ApproveIn(reviewer="kim", review_round=1, comment=comment)
+
+
+def test_review_decision_in_has_no_input_limits() -> None:
+    """D19: 그래프 계약에는 상한을 두지 않는다(체크포인트에 든 옛 재개 값)."""
+    c.ReviewDecisionIn.model_validate({"action": "approve", "reviewer": "\u3000", "comment": "x" * 2000})
+
+
+def test_unsafe_chars_is_the_exact_opposite_of_escape_text() -> None:
+    """text_safety.unsafe_chars가 고르는 문자 = escape_text(keep_printable=True)가 바꾸는 문자(D19, 정의 하나)."""
+    samples = [*BAD_NAMES, *GOOD_NAMES, "\\", "\u0378", "\uE000", "\uD7A4"]
+    for text in samples:
+        changed = [f"U+{ord(ch):04X}" for ch in dict.fromkeys(text) if escape_text(ch, None, keep_printable=True) != ch]
+        assert text_safety.unsafe_chars(text) == changed, ascii(text)
+    assert text_safety.unsafe_chars("a\u202Eb\u202Ec\u200B") == ["U+202E", "U+200B"]  # 처음 나온 순, 중복 없음
+    assert text_safety.unsafe_chars("a\tb", allow=frozenset("\t")) == []
+
+
+def test_draft_reexports_the_single_hidden_list() -> None:
+    """CR-003 정의를 text_safety로 옮기고 draft.py는 다시 내보낸다(제안 검사 동작 불변)."""
+    assert draft.HIDDEN_CHARS is text_safety.HIDDEN_CHARS
+    assert draft.is_hidden is text_safety.is_hidden
+
+
+def test_pattern_is_a_subset_of_the_validator() -> None:
+    """화면이 미리 거르는 패턴(ajv)이 막는 문자는 서버 검증기도 막는다(패턴 ⊆ 검증기)."""
+    defs = _schema()["$defs"]
+    name_pattern = re.compile(defs["ApplyIn"]["properties"]["reviewer"]["pattern"])
+    text_pattern = re.compile(defs["ApproveIn"]["properties"]["comment"]["pattern"])
+    for cp in [*range(0x0000, 0x00A1), *range(0x2000, 0x2070), 0x3000, 0xFEFF]:
+        ch = chr(cp)
+        if not name_pattern.fullmatch(f"a{ch}"):
+            assert text_safety.unsafe_chars(ch), f"U+{cp:04X}"
+        if not text_pattern.fullmatch(f"a{ch}"):
+            assert text_safety.unsafe_chars(ch, allow=COMMENT_ALLOW), f"U+{cp:04X}"
+
+
+def test_source_char_check_covers_contract_modules() -> None:
+    """contracts.py·text_safety.py도 보이지 않는 문자 리터럴 정적 검사 대상이다."""
+    names = {p.name for p in source_files()}
+    assert {"contracts.py", "text_safety.py", "contract_examples.py"} <= names
+
+
+def test_resume_action_adds_only_recheck() -> None:
+    """D7: 재개 값(ResumeAction) = allowed_actions(ReviewAction) + recheck. 이력 action은 여기에 auto_hold가 더 있다."""
+    assert set(typing.get_args(c.ResumeAction)) - set(typing.get_args(c.ReviewAction)) == {"recheck"}
+    assert set(typing.get_args(c.HistoryAction)) == set(typing.get_args(c.ResumeAction)) | {"auto_hold"}
+    assert c.ReviewDecisionIn.model_validate({"action": "recheck", "reviewer": "kim", "review_round": 1}).action == "recheck"
+    assert "recheck" in typing.get_args(c.ActionKind)
+
+
+def test_new_response_fields_default_for_existing_views() -> None:
+    """D24: C0만 머지돼도 기존 뷰 함수가 돈다. 새 필드는 기본값이 있고 스키마에서는 필수다(serialization)."""
+    defaults = ("review_reasons", "recheck", "source_kind", "batch", "relative_path")
+    for name in defaults:
+        assert c.DocumentView.model_fields[name].default is None, name
+    assert c.DraftView.model_fields["resume_actions"].default_factory is list
+    assert c.PartDocumentRef.model_fields["source_kind"].default is None
+    defs = _schema()["$defs"]
+    assert set(defaults) <= set(defs["DocumentView"]["required"])
+    assert "resume_actions" in defs["DraftView"]["required"]
+    assert "source_kind" in defs["PartDocumentRef"]["required"]
+
+
+def test_review_queue_query_groups_and_alias() -> None:
+    assert c.QUEUE_TAB_GROUPS["all"] == frozenset(typing.get_args(c.QueueGroup))
+    assert c.QUEUE_TAB_GROUPS["approvable"] | c.QUEUE_TAB_GROUPS["needs_action"] == c.QUEUE_TAB_GROUPS["all"]
+    assert not c.QUEUE_TAB_GROUPS["approvable"] & c.QUEUE_TAB_GROUPS["needs_action"]
+    assert set(c.QUEUE_TAB_GROUPS) == set(typing.get_args(c.QueueTab))
+    query = c.ReviewQueueQuery.model_validate({"class": "Bolt", "tab": "needs_action", "group": "blocked"})
+    assert (query.class_code, query.order, query.page, query.size) == ("Bolt", "oldest", 1, 50)
+    for bad in ({"tab": "approvable", "group": "blocked"}, {"size": 201}, {"page": 0}, {"unknown": "x"},
+                {"class": "x" * 65}):
+        with pytest.raises(ValueError):
+            c.ReviewQueueQuery.model_validate(bad)
+    assert "class" in _schema()["$defs"]["ReviewQueueQuery"]["properties"]
+
+
+def test_part_search_criteria_are_a_discriminated_union() -> None:
+    """CR-005 PS22·PS23: kind로 나뉘는 유니온. range는 min·max 중 하나 이상. 스키마 경계 상수가 스키마에 있다."""
+    body = {"class_code": "Bolt", "criteria": [{"kind": "equals", "prop_key": "threadSize", "value": "M8"},
+                                               {"kind": "range", "prop_key": "length", "min": "25"}]}
+    parsed = c.PartSearchIn.model_validate(body)
+    assert [type(x).__name__ for x in parsed.criteria] == ["EqualsCriterionIn", "RangeCriterionIn"]
+    for bad in ([{"prop_key": "threadSize", "value": "M8"}], [{"kind": "range", "prop_key": "length"}], [],
+                [{"kind": "equals", "prop_key": "x", "value": "v" * (c.SEARCH_SCHEMA_MAX_TEXT + 1)}]):
+        with pytest.raises(ValueError):
+            c.PartSearchIn.model_validate({"class_code": "Bolt", "criteria": bad})
+    with pytest.raises(ValueError):
+        c.PartSearchIn.model_validate({**body, "size": c.SEARCH_SCHEMA_MAX_PAGE_SIZE + 1})
+    defs = _schema()["$defs"]
+    assert defs["PartSearchIn"]["properties"]["criteria"]["maxItems"] == c.SEARCH_SCHEMA_MAX_CRITERIA
+    assert defs["PartSearchIn"]["properties"]["size"]["maximum"] == c.SEARCH_SCHEMA_MAX_PAGE_SIZE
+    assert defs["RangeCriterionIn"]["minProperties"] == 3
+
+
+def test_v4_literals_match_existing_domain_code() -> None:
+    """도메인 코드가 이미 있는 Literal만 여기서 비교한다. 나머지는 각 CR 구현 단위가 더한다(아래 목록)."""
+    assert typing.get_args(c.TextEncoding) == ENCODINGS  # CR-006
+    assert typing.get_args(c.OntologyBump) == typing.get_args(diff.BumpLevel)  # CR-007
+    actual = typing.get_type_hints(diff.bump_of)["return"]
+    assert set(typing.get_args(c.OntologyBumpActual)) == {v for arm in typing.get_args(actual) for v in typing.get_args(arm)}
+    assert typing.get_args(c.TermTargetType) == typing.get_args(TermTarget.model_fields["type"].annotation)
+    # 미룬 비교(구현 단위 몫): CriterionErrorReason = part_search.CRITERION_ERRORS(CR-005 U2),
+    # SourceKind = sources.media.SOURCE_KINDS(CR-006 U1), UploadBatchKind·UploadBatchStatus·BatchSkipReason =
+    # uploads.batch.BATCH_KINDS·BATCH_STATUSES·SKIP_REASONS(CR-006 U3), OntologyDiffSection = diff.DiffSection + ("term",)·
+    # SnapshotProblem = catalog.UnreadableReason(CR-007 U1)
+
+
+def test_history_example_outcomes_follow_d17() -> None:
+    """이력 예시: 되돌아옴(reserve feedback)·반영 안 됨(invalid_decision)·연결 등록이 다 들어 있다."""
+    data = json.loads((CONTRACTS_DIR / "examples" / "ReviewHistoryView.registered.json").read_text(encoding="utf-8"))
+    outcomes = [e["outcome"] for e in data["entries"]]
+    assert outcomes == ["applied", "returned", "not_applied", "applied"]
+    assert data["entries"][1]["comment"] and data["entries"][-1]["link_to"] == data["part_no"]
+    assert {i["code"] for e in data["entries"] for i in e["returned_issues"]} == {"duplicate_unresolved", "invalid_decision"}

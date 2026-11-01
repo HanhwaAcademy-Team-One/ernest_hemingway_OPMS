@@ -6,6 +6,8 @@
 - 검증에 실패한 행과 버전을 읽을 수 없거나 현재보다 높은 행은 쓰지 않고 보고만 한다(사람이 판단한다)
 기본은 dry run이고 아무것도 쓰지 않는다. apply면 한 트랜잭션에서, 읽은 값이 그대로인 행만 바꾼다. 다시 돌리면 0건이다(멱등).
 DraftView는 ReviewPayload에 운영 DB의 다른 표(문서, 저장된 수정)를 더한 응답이라 저장된 payload의 검증 기준은 ReviewPayload다.
+버전별 규칙: 1 → 2(CR-002)·2 → 3(CR-003)·3 → 4(2차 묶음 CR-004~CR-007) 모두 저장되는 ReviewPayload의 모양이 그대로라 버전 값만 바꾼다.
+옛 버전 사본은 tests/fixtures/contracts_v2·contracts_v3에 있고 tests/unit/test_contracts.py가 버전 값만으로 통과함을 고정한다.
 """
 
 from __future__ import annotations

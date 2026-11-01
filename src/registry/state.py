@@ -61,7 +61,7 @@ class DocField(TypedDict):          # 온톨로지 밖 문서 메타데이터
 
 class ReviewDecision(TypedDict, total=False):
     # contracts.ReviewDecisionIn과 필드가 같다(auto_hold만 내부용으로 더 있음). 동기화 테스트로 맞춘다
-    action: Literal["approve", "edit", "set_class", "reject", "auto_hold"]  # auto_hold는 계약에 없다
+    action: Literal["approve", "edit", "set_class", "reject", "recheck", "auto_hold"]  # auto_hold는 계약에 없다. recheck: 중복만 다시(CR-004)
     reviewer: str
     class_code: str                # set_class일 때. 현재 클래스 그대로 진행할 때도 같은 코드로 set_class
     edits: dict[str, str | float | None]       # prop_key -> 값(단위 포함 문자열 허용)

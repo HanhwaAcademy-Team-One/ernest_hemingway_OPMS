@@ -1,0 +1,145 @@
+{
+  "batch_id": "01JBXB0A1C3E5G7J9M1P3S5V7X",
+  "kind": "archive",
+  "filename": "supplier_a_2611.zip",
+  "supplier": "SupplierA",
+  "status": "complete",
+  "archive_stored": true,
+  "documents": [
+    {
+      "doc_id": "01JBXB1A1B3D5F7H9K1N3Q5T7W",
+      "doc_no": "doc-0012",
+      "review_id": "01JBXB1A2C4E6G8J0M2P4S6V8Y",
+      "review_no": "rv-0012",
+      "filename": "hexbolt_m8.md",
+      "supplier": "SupplierA",
+      "supplier_part_no": null,
+      "status": "uploaded",
+      "current_stage": "upload",
+      "stages": [
+        {
+          "name": "upload",
+          "state": "done"
+        },
+        {
+          "name": "parse",
+          "state": "waiting"
+        },
+        {
+          "name": "map_class",
+          "state": "waiting"
+        },
+        {
+          "name": "extract",
+          "state": "waiting"
+        },
+        {
+          "name": "validate",
+          "state": "waiting"
+        },
+        {
+          "name": "dedupe",
+          "state": "waiting"
+        },
+        {
+          "name": "review",
+          "state": "waiting"
+        },
+        {
+          "name": "register",
+          "state": "waiting"
+        }
+      ],
+      "review_round": 0,
+      "part_no": null,
+      "failed_reason": null,
+      "last_action": null,
+      "duplicate_of": null,
+      "proposal_state": null,
+      "uploaded_at": "2026-11-01T09:00:00+09:00",
+      "updated_at": "2026-11-01T09:00:00+09:00",
+      "review_reasons": null,
+      "recheck": null,
+      "source_kind": "text",
+      "batch": {
+        "batch_id": "01JBXB0A1C3E5G7J9M1P3S5V7X",
+        "kind": "archive",
+        "filename": "supplier_a_2611.zip"
+      },
+      "relative_path": "bolts/hexbolt_m8.md"
+    },
+    {
+      "doc_id": "01JBXB2A2B4D6F8H0K2N4Q6T8X",
+      "doc_no": "doc-0013",
+      "review_id": "01JBXB2A3C5E7G9J1M3P5S7V9Z",
+      "review_no": "rv-0013",
+      "filename": "flange_bolts.xlsx",
+      "supplier": "SupplierA",
+      "supplier_part_no": null,
+      "status": "uploaded",
+      "current_stage": "upload",
+      "stages": [
+        {
+          "name": "upload",
+          "state": "done"
+        },
+        {
+          "name": "parse",
+          "state": "waiting"
+        },
+        {
+          "name": "map_class",
+          "state": "waiting"
+        },
+        {
+          "name": "extract",
+          "state": "waiting"
+        },
+        {
+          "name": "validate",
+          "state": "waiting"
+        },
+        {
+          "name": "dedupe",
+          "state": "waiting"
+        },
+        {
+          "name": "review",
+          "state": "waiting"
+        },
+        {
+          "name": "register",
+          "state": "waiting"
+        }
+      ],
+      "review_round": 0,
+      "part_no": null,
+      "failed_reason": null,
+      "last_action": null,
+      "duplicate_of": null,
+      "proposal_state": null,
+      "uploaded_at": "2026-11-01T09:00:00+09:00",
+      "updated_at": "2026-11-01T09:00:00+09:00",
+      "review_reasons": null,
+      "recheck": null,
+      "source_kind": "spreadsheet",
+      "batch": {
+        "batch_id": "01JBXB0A1C3E5G7J9M1P3S5V7X",
+        "kind": "archive",
+        "filename": "supplier_a_2611.zip"
+      },
+      "relative_path": "bolts/flange_bolts.xlsx"
+    }
+  ],
+  "skipped": [
+    {
+      "path": "__MACOSX/bolts/._hexbolt_m8.md",
+      "reason": "system_file"
+    },
+    {
+      "path": "bolts/drawing.pdf",
+      "reason": "unsupported_type"
+    }
+  ],
+  "uploaded_at": "2026-11-01T09:00:00+09:00"
+}

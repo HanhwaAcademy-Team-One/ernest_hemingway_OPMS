@@ -1,4 +1,5 @@
-// 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18)와 contract.gen.ts를 따른다.
+// 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21)와
+// contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
@@ -15,7 +16,11 @@ import type {
   PartPage,
   PartView,
   ProposalRequestIn,
+  RecheckIn,
   RejectIn,
+  ReviewHistoryView,
+  ReviewQueuePage,
+  ReviewQueueQuery,
   SetClassIn,
   SupplierView
 } from '../contract.gen';
@@ -114,6 +119,15 @@ export const requestProposal = (reviewId: string, body: ProposalRequestIn) =>
 // A-18
 export const getProposal = (proposalId: string, signal?: AbortSignal) =>
   request<OntologyProposalView>('GET', `/ontology-proposals/${seg(proposalId)}`, undefined, signal);
+
+// A-19 중복 다시 확인(recheck): 202(새 작업) 또는 200(같은 action_id·같은 종류). 결과는 A-16으로 본다
+export const recheckDraft = (reviewId: string, body: RecheckIn) =>
+  request<ActionView>('POST', `/drafts/${seg(reviewId)}/recheck`, body);
+// A-20 결정 이력(상태와 무관)
+export const getReviewHistory = (reviewId: string) => request<ReviewHistoryView>('GET', `/reviews/${seg(reviewId)}/history`);
+// A-21 검토 대기 목록. 필터·탭·개수·쪽 나눔은 서버가 한다. class는 예약어라 키 이름을 문자열로 둔다
+export const listReviewQueue = (params: Partial<ReviewQueueQuery> = {}) =>
+  request<ReviewQueuePage>('GET', `/review-queue${qs(params as Record<string, string | number | undefined>)}`);
 
 /** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다.
  *  서버 정의(records.IN_FLIGHT_STATUSES)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의 값임은

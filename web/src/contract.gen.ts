@@ -8,6 +8,9 @@ export interface RegistryApi {
   RejectIn?: RejectIn;
   SetClassIn?: SetClassIn;
   ProposalRequestIn?: ProposalRequestIn;
+  RecheckIn?: RecheckIn;
+  ReviewQueueQuery?: ReviewQueueQuery;
+  PartSearchIn?: PartSearchIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -22,15 +25,27 @@ export interface RegistryApi {
   ApiError?: ApiError;
   Health?: Health;
   OntologyProposalView?: OntologyProposalView;
+  ReviewQueuePage?: ReviewQueuePage;
+  ReviewHistoryView?: ReviewHistoryView;
+  SearchPropertyView?: SearchPropertyView;
+  PartSearchPage?: PartSearchPage;
+  CriterionError?: CriterionError;
+  SourceTextView?: SourceTextView;
+  UploadBatchView?: UploadBatchView;
+  OntologyVersionPage?: OntologyVersionPage;
+  OntologyVersionView?: OntologyVersionView;
+  OntologySchemaView?: OntologySchemaView;
+  OntologyDiffView?: OntologyDiffView;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
+ * 입력 상한(Reviewer·Comment)은 두지 않는다: 체크포인트에 든 옛 재개 값이 재실행 때 새 규칙에 걸리지 않게(CR-004 D19).
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ReviewDecisionIn".
  */
 export interface ReviewDecisionIn {
-  action: "approve" | "edit" | "set_class" | "reject";
+  action: "approve" | "edit" | "set_class" | "reject" | "recheck";
   reviewer: string;
   class_code?: string;
   edits?: {
@@ -97,7 +112,7 @@ export interface SetClassIn {
   comment?: string;
 }
 /**
- * A-17 요청. reviewer는 1~200자이고 공백만으로 이뤄지면 안 된다(제안 행 requested_by String(200)).
+ * A-17 요청. reviewer는 Reviewer 타입(1~200자, 공백만·금지 문자 불가. CR-004 D19로 다른 요청과 맞춘다).
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ProposalRequestIn".
@@ -107,13 +122,79 @@ export interface ProposalRequestIn {
   review_round: number;
 }
 /**
+ * A-19 중복 다시 확인(recheck). 값은 그대로 두고 dedupe만 다시 돈다(CR-004 D6).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RecheckIn".
+ */
+export interface RecheckIn {
+  reviewer: string;
+  review_round: number;
+  comment?: string;
+}
+/**
+ * A-21 쿼리(FastAPI 쿼리 매개변수 모델). 모르는 매개변수는 422(extra=forbid).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReviewQueueQuery".
+ */
+export interface ReviewQueueQuery {
+  tab?: "all" | "approvable" | "needs_action";
+  group?: "class_pending" | "blocked" | "pending_edits" | "link_required" | "approvable";
+  class?: string;
+  supplier?: string;
+  order?: "oldest" | "newest";
+  page?: number;
+  size?: number;
+}
+/**
+ * A-22 요청. class_code는 리프 또는 상위 클래스(하위 전부).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSearchIn".
+ */
+export interface PartSearchIn {
+  class_code: string;
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  criteria: [EqualsCriterionIn | RangeCriterionIn, ...(EqualsCriterionIn | RangeCriterionIn)[]];
+  mode?: "all" | "similar";
+  page?: number;
+  size?: number;
+}
+/**
+ * 같음 조건. value는 원문 한 문자열(단위 포함 가능: "30 mm", 개념은 코드나 표기). 정규화는 서버가 추출과 같은 규칙으로.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "EqualsCriterionIn".
+ */
+export interface EqualsCriterionIn {
+  kind: "equals";
+  prop_key: string;
+  value: string;
+}
+/**
+ * 범위 조건(decimal만, 경계 포함, 허용오차 미적용). min·max 중 하나 이상. 각 끝은 원문(단위 포함 가능).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RangeCriterionIn".
+ */
+export interface RangeCriterionIn {
+  kind: "range";
+  prop_key: string;
+  min?: string;
+  max?: string;
+}
+/**
  * review 노드가 interrupt(payload)로 내보내는 값.
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ReviewPayload".
  */
 export interface ReviewPayload {
-  contract_version: "3";
+  contract_version: "4";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -261,7 +342,7 @@ export interface KeyValuePair {
  * via the `definition` "DraftView".
  */
 export interface DraftView {
-  contract_version: "3";
+  contract_version: "4";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -285,6 +366,7 @@ export interface DraftView {
   class_suggestion: ClassSuggestion | null;
   can_request_proposal: boolean;
   class_assignment: ClassAssignment | null;
+  resume_actions: ("approve" | "edit" | "set_class" | "reject" | "recheck")[];
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -309,6 +391,11 @@ export interface DocumentView {
   proposal_state: ("requested" | "ready" | "invalid" | "failed" | "approved" | "applied" | "rejected") | null;
   uploaded_at: string;
   updated_at: string;
+  review_reasons: ReviewReasons | null;
+  recheck: RecheckHint | null;
+  source_kind: ("text" | "spreadsheet") | null;
+  batch: UploadBatchRef | null;
+  relative_path: string | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -325,7 +412,7 @@ export interface StageView {
 export interface ActionView {
   action_id: string;
   review_id: string;
-  kind: "apply" | "approve" | "reject" | "class";
+  kind: "apply" | "approve" | "reject" | "class" | "recheck";
   status: "queued" | "running" | "done" | "failed";
   result: ActionResult | null;
   error: string | null;
@@ -349,6 +436,71 @@ export interface DocumentRef {
   doc_no: string;
   filename: string;
   uploaded_at: string;
+}
+/**
+ * 검토 대기 건이 멈춘 이유. 읽을 때 운영 DB의 현재 라운드 payload와 저장분 수로 계산한다(CR-004 D10·D11).
+ * 화면은 판단하지 않고 group·approvable로 묶고 reasons를 칩으로 그린다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReviewReasons".
+ */
+export interface ReviewReasons {
+  group: "class_pending" | "blocked" | "pending_edits" | "link_required" | "approvable";
+  approvable: boolean;
+  blocker_count: number;
+  pending_edit_count: number;
+  reasons: ReasonItem[];
+  returned: boolean;
+  duplicate_count: number;
+  top_duplicate: DuplicatePreview | null;
+}
+/**
+ * 검토 사유의 대표 이슈 하나. 코드는 issues.py 등록부 그대로다(새 코드 체계가 아니다, CR-004 D14).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReasonItem".
+ */
+export interface ReasonItem {
+  code: string;
+  label: string;
+  level: "error" | "warning";
+  kind: "state" | "feedback";
+  count: number;
+}
+/**
+ * payload duplicates[0](점수 내림차순)의 요약(CR-004 D15).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "DuplicatePreview".
+ */
+export interface DuplicatePreview {
+  part_no: string;
+  label: string;
+  score: number;
+  verdict: "confirmed" | "suspected";
+  via: "supplier_part_no" | "key_props";
+}
+/**
+ * 이 검토 건의 마지막 중복 판정 뒤, 같은 조회 범위(블로킹 키, 없으면 같은 계열)로 다른 검토 건이 신규 등록한 품번(CR-004 D1·D2).
+ * 화면은 '재확인 필요' 배지와 A-19를 보인다. 품번만 있고 라벨은 재확인 뒤 payload의 후보로 본다(D9).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RecheckHint".
+ */
+export interface RecheckHint {
+  part_nos: string[];
+  total: number;
+}
+/**
+ * 문서를 올린 묶음 업로드(CR-006, A-26).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "UploadBatchRef".
+ */
+export interface UploadBatchRef {
+  batch_id: string;
+  kind: "archive" | "folder";
+  filename: string;
 }
 /**
  * A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42).
@@ -584,6 +736,7 @@ export interface PartDocumentRef {
   review_id: string;
   review_no: string;
   linked_at: string;
+  source_kind: ("text" | "spreadsheet") | null;
 }
 /**
  * A-10 표준 JSON. 라벨 없이 코드·값만.
@@ -651,5 +804,503 @@ export interface ErrorBody {
  */
 export interface Health {
   status: "ok";
-  contract_version: "3";
+  contract_version: "4";
+}
+/**
+ * A-21. 쪽은 in_review 검토 건의 DocumentView(review_reasons·recheck를 채운 것).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReviewQueuePage".
+ */
+export interface ReviewQueuePage {
+  items: DocumentView[];
+  total: number;
+  page: number;
+  size: number;
+  counts: ReviewQueueCounts;
+}
+/**
+ * 탭·묶음 필터 적용 전, 클래스·협력사 필터 적용 후의 in_review 건수(CR-004 D13).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReviewQueueCounts".
+ */
+export interface ReviewQueueCounts {
+  total: number;
+  approvable_total: number;
+  needs_action_total: number;
+  class_pending: number;
+  blocked: number;
+  pending_edits: number;
+  link_required: number;
+  approvable: number;
+  unsummarized: number;
+  recheck: number;
+}
+/**
+ * A-20. 상태와 무관하게 읽는다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReviewHistoryView".
+ */
+export interface ReviewHistoryView {
+  review_id: string;
+  review_no: string;
+  status: "uploaded" | "processing" | "in_review" | "needs_review" | "registered" | "rejected" | "failed";
+  part_no: string | null;
+  entries: ReviewHistoryEntry[];
+  omitted: number;
+}
+/**
+ * review_action 한 행(CR-004 D16~D18). 사람 입력 문자열은 화면이 텍스트로만 그린다(D21).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ReviewHistoryEntry".
+ */
+export interface ReviewHistoryEntry {
+  action_id: string;
+  review_round: number;
+  action: "approve" | "edit" | "set_class" | "reject" | "recheck" | "auto_hold";
+  reviewer: string;
+  decided_at: string;
+  comment: string;
+  comment_truncated: boolean;
+  reject_reason: ("KEY_PROPERTY_GAP" | "LOW_QUALITY" | "NOT_PART" | "DUPLICATE_DOC" | "OTHER") | null;
+  class_code: string | null;
+  link_to: string | null;
+  accept_conflicts: boolean;
+  confirm_doc_supplier_part_no: boolean;
+  edits: {
+    [k: string]: string | number | null;
+  };
+  discarded_edits: {
+    [k: string]: string | number | null;
+  };
+  outcome: "applied" | "returned" | "not_applied" | "pending" | "failed";
+  returned_issues: IssueView[];
+}
+/**
+ * A-23 검색 칸 하나. 화면은 이 값으로만 칸을 그린다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SearchPropertyView".
+ */
+export interface SearchPropertyView {
+  prop_key: string;
+  label: string;
+  datatype: "string" | "decimal" | "concept";
+  canonical_unit: string | null;
+  kinds: ("equals" | "range")[];
+  key: boolean;
+  blocking: boolean;
+  partial: boolean;
+  options: SearchOption[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SearchOption".
+ */
+export interface SearchOption {
+  code: string;
+  label: string;
+  expands_to: string[];
+}
+/**
+ * A-22 응답.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSearchPage".
+ */
+export interface PartSearchPage {
+  items: PartSearchHit[];
+  total: number;
+  page: number;
+  size: number;
+  class_code: string;
+  mode: "all" | "similar";
+  criteria: PartSearchCriterionView[];
+  scanned: number;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSearchHit".
+ */
+export interface PartSearchHit {
+  part_no: string;
+  label: string;
+  class_code: string;
+  class_label: string;
+  path_labels: string[];
+  created_at: string;
+  score: number;
+  matched: PartSearchMatchView[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSearchMatchView".
+ */
+export interface PartSearchMatchView {
+  prop_key: string;
+  hit: boolean | null;
+  display: string | null;
+}
+/**
+ * 서버가 해석한 조건. 화면은 display·notes를 그대로 보인다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSearchCriterionView".
+ */
+export interface PartSearchCriterionView {
+  prop_key: string;
+  label: string;
+  datatype: "string" | "decimal" | "concept";
+  kind: "equals" | "range";
+  values: (string | number | null)[];
+  min: number | null;
+  max: number | null;
+  unit: string | null;
+  display: string;
+  notes: string[];
+  inferred: boolean;
+  blocking: boolean;
+}
+/**
+ * 422 INVALID_CRITERIA의 details.errors 원소. ErrorBody.details 안에 오지만 TS 타입을 만들려고 응답 목록에 둔다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "CriterionError".
+ */
+export interface CriterionError {
+  index: number | null;
+  prop_key: string | null;
+  reason:
+    | "too_many_criteria"
+    | "unknown_property"
+    | "duplicate_property"
+    | "range_not_allowed"
+    | "value_too_long"
+    | "empty_value"
+    | "not_a_number"
+    | "unit_unconvertible"
+    | "unresolved_concept"
+    | "min_greater_than_max";
+  message: string;
+}
+/**
+ * A-25. 보관된 텍스트 원본(md·txt)을 파서와 같은 디코딩으로 줄 단위로 준다. 렌더링하지 않은 글자 그대로다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SourceTextView".
+ */
+export interface SourceTextView {
+  doc_id: string;
+  filename: string;
+  encoding: "utf-8-sig" | "cp949";
+  lines: string[];
+  locations: {
+    [k: string]: SourceLineRange;
+  };
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SourceLineRange".
+ */
+export interface SourceLineRange {
+  line_start: number;
+  line_end: number;
+}
+/**
+ * A-26·A-27. 묶음 하나와 그 묶음으로 등록한 문서.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "UploadBatchView".
+ */
+export interface UploadBatchView {
+  batch_id: string;
+  kind: "archive" | "folder";
+  filename: string;
+  supplier: string | null;
+  status: "registering" | "complete";
+  archive_stored: boolean;
+  documents: DocumentView[];
+  skipped: BatchSkipView[];
+  uploaded_at: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "BatchSkipView".
+ */
+export interface BatchSkipView {
+  path: string;
+  reason:
+    | "unsafe_path"
+    | "system_file"
+    | "symlink"
+    | "encrypted"
+    | "unsupported_compression"
+    | "nested_archive"
+    | "unsupported_type"
+    | "name_too_long"
+    | "too_large"
+    | "empty"
+    | "not_xlsx"
+    | "duplicate_path";
+}
+/**
+ * A-29. semver 내림차순(동률은 버전 문자열 내림차순).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyVersionPage".
+ */
+export interface OntologyVersionPage {
+  items: OntologyVersionSummary[];
+  total: number;
+  page: number;
+  size: number;
+}
+/**
+ * A-29 목록 한 줄, A-30·A-32의 버전 머리. :OntologyVersion의 메타데이터만이다(스냅샷을 읽지 않는다).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyVersionSummary".
+ */
+export interface OntologyVersionSummary {
+  version: string;
+  hash: string;
+  current: boolean;
+  applied_at: string | null;
+  applied_by: string | null;
+  git_commit: string | null;
+  git_dirty: boolean | null;
+  compiler_version: string | null;
+  previous_version: string | null;
+}
+/**
+ * A-30. 버전 하나의 요약. 스냅샷을 읽을 수 없으면 counts=null이고 snapshot_problem에 이유가 있다(V7).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyVersionView".
+ */
+export interface OntologyVersionView {
+  summary: OntologyVersionSummary;
+  counts: OntologyCounts | null;
+  snapshot_problem: ("parse_failed" | "hash_mismatch") | null;
+  current_compiler_version: string;
+  proposals: VersionProposalRef[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyCounts".
+ */
+export interface OntologyCounts {
+  classes: number;
+  leaf_classes: number;
+  properties: number;
+  concepts: number;
+  schemes: number;
+  units: number;
+  rules: number;
+  terms: number;
+}
+/**
+ * 그 버전(또는 비교 구간)에 연결된 CR-003 제안(운영 DB ontology_proposal, status=applied). V13.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "VersionProposalRef".
+ */
+export interface VersionProposalRef {
+  proposal_id: string;
+  review_id: string;
+  review_no: string | null;
+  target_class: string | null;
+  new_codes: string[];
+  decided_by: string | null;
+  applied_version: string;
+  introduced: boolean | null;
+}
+/**
+ * A-31. 버전 하나의 스키마 전체(읽기 전용). 순서는 서버가 정한다(V14).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologySchemaView".
+ */
+export interface OntologySchemaView {
+  version: string;
+  hash: string;
+  severity_defaults: {
+    [k: string]: "error" | "warning";
+  };
+  classes: SchemaClassView[];
+  properties: SchemaPropertyView[];
+  concepts: SchemaConceptView[];
+  rules: SchemaRuleView[];
+  units: SchemaUnitView[];
+  terms: SchemaTermView[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaClassView".
+ */
+export interface SchemaClassView {
+  code: string;
+  label: string;
+  label_en: string | null;
+  parent: string | null;
+  depth: number;
+  leaf: boolean;
+  family_root: string | null;
+  definition: string;
+  properties: SchemaEffectivePropertyView[];
+  key_properties: SchemaKeyPropertyView[];
+  distinguishing: string[];
+  own_distinguishing: string[];
+  sibling_markers: string[];
+  rules: string[];
+  terms: string[];
+  declared_json: string;
+}
+/**
+ * 클래스의 유효 속성 하나(조상 경로를 따라 병합한 제약, CompiledClass.properties).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaEffectivePropertyView".
+ */
+export interface SchemaEffectivePropertyView {
+  prop_key: string;
+  required: boolean;
+  min: number | null;
+  max: number | null;
+  severity: {
+    [k: string]: "error" | "warning";
+  };
+}
+/**
+ * 상속된 핵심 식별 속성(CompiledClass.key_properties, part_label 순서).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaKeyPropertyView".
+ */
+export interface SchemaKeyPropertyView {
+  prop: string;
+  blocking: boolean;
+  weight: number;
+  tolerance: number | null;
+  tolerance_type: ("absolute" | "relative") | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaPropertyView".
+ */
+export interface SchemaPropertyView {
+  key: string;
+  label: string;
+  label_en: string | null;
+  datatype: "string" | "decimal" | "concept";
+  canonical_unit: string | null;
+  assume_unit: boolean;
+  scheme: string | null;
+  pattern: string | null;
+  value_patterns_json: string;
+  terms: string[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaConceptView".
+ */
+export interface SchemaConceptView {
+  code: string;
+  scheme: string;
+  pref_label: string;
+  broader: string | null;
+  selectable: boolean;
+  is_none: boolean;
+  terms: string[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaRuleView".
+ */
+export interface SchemaRuleView {
+  rule_id: string;
+  type: string;
+  applies_to: string;
+  severity: "error" | "warning";
+  message: string;
+  spec_json: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaUnitView".
+ */
+export interface SchemaUnitView {
+  key: string;
+  unit: string;
+  dimension: string;
+  canonical_unit: string;
+  factor: number;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaTermView".
+ */
+export interface SchemaTermView {
+  norm: string;
+  text: string;
+  targets: SchemaTermTargetView[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaTermTargetView".
+ */
+export interface SchemaTermTargetView {
+  type: "class" | "concept" | "property";
+  code: string;
+}
+/**
+ * A-32. base → target 비교. 방향은 자유이고 같은 버전이면 변경이 없다(V12).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyDiffView".
+ */
+export interface OntologyDiffView {
+  base: OntologyVersionSummary;
+  target: OntologyVersionSummary;
+  content_equal: boolean;
+  required_bump: "none" | "patch" | "minor" | "major";
+  actual_bump: "none" | "patch" | "minor" | "major" | "lower";
+  bump_sufficient: boolean;
+  compiler_mismatch: boolean;
+  total_changes: number;
+  truncated: boolean;
+  sections: OntologyDiffSectionCount[];
+  changes: OntologyChangeView[];
+  proposals: VersionProposalRef[];
+}
+/**
+ * 절별 개수. 상한 전 전체에서 엔티티(코드) 단위로 센다(V11).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyDiffSectionCount".
+ */
+export interface OntologyDiffSectionCount {
+  section: "class" | "property" | "concept" | "unit" | "rule" | "severity_defaults" | "version" | "term";
+  added: number;
+  removed: number;
+  changed: number;
+}
+/**
+ * 비교 결과 한 건. diff.diff_compiled + compare.term_changes + diff.expand_nested(V8·V9·V23).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyChangeView".
+ */
+export interface OntologyChangeView {
+  section: "class" | "property" | "concept" | "unit" | "rule" | "severity_defaults" | "version" | "term";
+  code: string | null;
+  field: string | null;
+  kind: "added" | "removed" | "changed";
+  level: "patch" | "minor" | "major";
+  target: string;
+  before_json: string | null;
+  after_json: string | null;
 }
