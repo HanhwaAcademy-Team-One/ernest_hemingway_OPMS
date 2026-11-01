@@ -971,3 +971,36 @@ U1은 Agent와 독립인 기존 빈틈 수정이라 먼저 머지할 수 있다(
 
 - E14와 3절 'CLAUDE.md (U6, E14)', 8절 U6 행은 문서 단위가 CLAUDE.md를 고친다고 적었다. 코딩 에이전트는 CLAUDE.md를 고치지 않는다. 그래서 U6은 기획 4.2절 ①~⑤의 개정 문장(개정 전·후)과 '명령어' 절 한 줄 제안을 `docs/DECISIONS.md`의 'CR-003 온톨로지 제안 Agent' → 'CLAUDE.md 개정 필요(사용자 반영 대기)'에 옮겨 두었다. **반영은 사용자가 한다.** 근거: 사용자가 슈퍼바이저에게 온톨로지 Agent 구현을 직접 지시하고 결정을 위임했고(2026-11-01), 개정 문장은 그 위임으로 확정됐다(P4). 7절 U6의 '개정 문장이 기획 4.2와 같은지 사람이 확인'은 사용자가 반영할 때 한다
 - U6은 그 밖에 PRD(맨 앞 'CR-003 변경'과 각 앵커, '확장 기능: 스키마 자동 추출'), DECISIONS, README(명령 몇 줄), `proposals/__init__.py`의 모듈 목록 docstring(records, draft, check, service, followup, apply, synced)을 고쳤다
+
+### U7 정리(U5 교차 검토 반영·문서 대조)
+
+U5(apply·mark-synced·CLI) 교차 검토 둘(opms-db 보안·동시성, opms-25 YAML·CSV 쓰기)의 결함과 권고를 슈퍼바이저가 정한 대로 반영했다. 위 U4·U5 항목 가운데 코드와 다른 문장은 끝의 '앞 항목의 정정'에서 바로잡는다.
+
+- **revert 조건**(db F1, 결함): 4.3절 '취소'와 위 U5 'CLI 하위 명령'은 '커밋 안 된 변경이 정확히 이 제안의 조각뿐'이라 했지만, U5 구현은 조각 밖 변경만 막았다. 그래서 반영을 이미 커밋한 뒤(커밋 안 된 변경이 없다)에도 revert가 조각을 잘라 냈다. 이제 이 제안의 대상 파일(조각 파일과 `ontology.yaml`)이 **모두** 커밋 안 된 변경이고 그 밖에는 커밋 안 된 변경이 없을 때만 한다. 아니면 '`git revert`로 되돌린다'는 안내와 함께 거부하고, 바이트와 `approved`는 그대로다. 되돌린 뒤의 '남은 변경' 경고에서는 되돌린 파일을 뺀다
+- **원복 범위**(db F2, 결함): 4.3절 7·8과 E25·E38은 '모든 대상 파일을 원래 바이트로'라 했다. 쓰기와 원복 사이에 다른 프로세스·사람이 파일을 바꾸면 그 변경을 덮어쓴다. 이제 지금 바이트가 이번에 쓴 바이트 그대로인 파일만 되돌린다(`apply._undo`). 쓰기 전에 실패해 원래 바이트인 파일은 그대로 둔다. 다른 바이트가 된 파일(지워진 파일 포함)은 건드리지 않고, 오류 메시지에 목록과 'git으로 확인한다'를 적는다. 해시 재확인 불일치, 쓰기·검증 실패, 전이 실패, Neo4j 버전 변경(R2b) 경로가 모두 같다. revert의 실패 경로도 같은 규칙으로 반영된 상태를 되살린다
+- **revert의 승인 기록**(R1): `approved → draft`에서 저장소(`SqlProposalStore.transition`)가 `decided_by`·`decided_at`·`target_version`을 직접 비운다. 셋 중 하나에 값을 넘기거나, `approved`와 다른 출발 상태를 섞어 `draft`로 보내면 거부한다. 위 U5 'decided_by 규칙'의 'revert는 비운다'를 부르는 쪽이 아니라 저장소가 지킨다
+- **새 코드가 겹치는 approved**(R2a): 4.5절 2·3은 approved를 하나씩 본다. 다른 작업 폴더에서 같은 버전 위에 각자 반영하면 새 코드가 겹치는 approved가 둘 생길 수 있고, 그대로 두면 둘 다 `applied`가 되거나 한쪽이 `superseded`가 된다. 이제 새 코드가 서로 겹치는 approved가 둘 이상이면 mark-synced(단독·sync 뒤)와 `reconcile --apply`는 그 제안들을 `applied`·`superseded`로 바꾸지 않는다. reconcile 검사 9가 '충돌'로 보고한다(보고만. 어느 제안이 반영됐는지 사람이 git 기록으로 확인한다). 판정은 `synced.approved_conflicts` 한 곳이고, `applied_candidates`는 충돌을 뺀다
+- **Neo4j 버전 재조회**(R2b): 4.3절 8의 해시 재확인 뒤, 운영 DB 전이 직전에 Neo4j 현재 버전을 다시 읽는다(`ApplyEnv.current_version`, CLI는 `OntologySource.current_version`). 시작할 때와 다르면 기록하지 않고 이번 실행이 쓴 파일을 되돌린다(3(b) 재실행이면 앞선 실행이 쓴 파일이라 그대로 둔다). revert도 같다
+- **잠금 범위**(R2c): `ontology/.proposal.lock`은 작업 폴더 하나 안의 동시 실행만 막는다. E38의 잠금은 다른 worktree·PC의 apply를 막지 못한다. 그 경우는 조건부 전이와 버전 재조회가 막고, 그래도 남은 겹침은 R2a가 다룬다. `apply.py` 머리말, PRD 11절 '온톨로지 제안 CLI', DECISIONS E38에 적었다
+- **import 경계**(R3): 위 U5 'import 경계'의 하위 프로세스 검사에 더해, `src/registry` 전체를 AST(`ast.walk`, 함수 안 import와 `TYPE_CHECKING` 블록 포함)로 보아 `proposals.apply`를 import하는 곳이 `cli.py`뿐인지 정적 테스트로 고정했다
+- **승인자 형식**(R4): `--decided-by`(apply·reject, 기본 OS 사용자)는 앞뒤 공백을 뺀 값이 비어 있지 않고 200자 이하(A-17 `ProposalRequestIn.reviewer`와 같은 상한, `apply.OPERATOR_MAX_CHARS`)이며, `str.isprintable`이 참이고 `draft.HIDDEN_CHARS`가 없어야 한다. 거부 메시지의 이름은 이스케이프한다
+- **운영 DB 경로**(R5): E39는 실패 메시지에만 경로를 보였다. `list`와 mark-synced(단독·sync 뒤)의 성공 출력에도 보인다(다른 운영 DB를 보고 '제안 없음'이 나오는 경우를 알아보게). apply·revert 출력에는 U5부터 있었다
+- **정리**(R6): `proposal_lock`은 잠금 파일 내용 쓰기가 실패해도 만든 파일을 지운다. 쓰지 않던 `api/errors.not_implemented`(501)를 지웠다
+- **형식 전제 '파일은 줄바꿈으로 끝난다'**(opms-25 F1, 결함): 4.4절 공통 규칙의 '파일이 줄바꿈으로 끝나지 않으면 하나 더한다. 기존 바이트에 붙는 예외는 이것 하나이고, 검증에서 허용한다'를 정정한다. 이 예외를 없앴다. 대상 파일(`ontology.yaml` 포함)이 줄바꿈으로 끝나지 않으면(빈 파일 포함) 아무것도 쓰지 않고 거부한다. 기존 바이트는 한 바이트도 바꾸지 않는다. 검증 ①의 접두 검사도 이 전제에 맞춰 '새 바이트가 옛 바이트로 시작한다' 하나가 됐다. 현행 `ontology/`와 fixtures는 모두 줄바꿈으로 끝난다
+- **`--edited` 정규형 검증**(opms-25 A1·A2): 겹침을 거부한다. 클래스 code, 속성 key, 개념 code, 제약의 (class_code, prop), 클래스별 표기(`normalize_term` 기준. 후처리와 같은 기준)다. 오류는 `ApplyError`('정규형(ProposalDraft)이 아니다: 겹치는 항목 …')이고 이슈·검사 코드는 늘리지 않았다. 같은 검증이 저장된 draft에도 걸리지만, 후처리가 만든 draft는 겹치지 않는다. 문장의 앞뒤 공백은 말없이 고치지 않고 제안 검사의 `text_rejected`('앞뒤에 공백이 있다')로 거부한다(`check.text_problem`). 후처리(`draft.py`)가 만든 문장은 앞뒤 공백을 벗긴 값이라(상한에서 자른 문장은 이미 `text_rejected`다) 실제로는 수정본에서만 걸린다
+- **concepts.csv 쓰기**(opms-25 A3): 개념 하나를 더한 제안의 `vocab/concepts.csv` 바이트를 LF·CRLF 두 원본으로 고정했다(쉼표가 든 `pref_label`의 CSV 인용, `selectable`·`is_none` 값 포함)
+- **3(b)의 변경 범위**(opms-25 A4): 4.3절 3(b)는 해시만 적었다. 구현(U5)은 지금 원본이 'Neo4j 현재 원본 + 이 제안의 조각'과 바이트까지 같은지(조각을 잘라 낸 원본의 해시·version이 Neo4j 현재와 같은지)로 본다. U7에서 커밋 안 된 변경이 이 제안의 대상 파일 안에만 있어야 한다는 조건을 더했다(revert와 같은 조건). `--edited`로 반영한 뒤의 재실행에서 `--edited`를 빠뜨리면 저장된 draft의 조각과 맞지 않아 거부되는데, 이때 '`--edited`로 반영했다면 같은 수정본을 다시 넘긴다'고 안내한다(opms-25 사소)
+- **상수 이름**: `records.HUMAN_APPROVED_STATUSES`를 `SUGGESTION_BASE_STATUSES`로 바꿨다. 이 상태라고 모두 사람이 승인한 것은 아니다(`superseded`는 `decided_by` 조건이 붙는다. 판정은 `followup.human_approved` 한 곳). 위 U5 '`class_suggestion`의 대상 조건'의 '이름·주석도 맞췄다'는 U5에서는 주석뿐이었고, 이름은 U7에서 바꿨다
+
+앞 항목의 정정(문서 대조)
+
+- **A-17 검사 순서**(위 U4 'A-17 검사 순서'): 구현은 404(검토 건 없음) → `in_review`가 아니면 409 `INVALID_STATE`(`details.reason: not_in_review`) → 404(payload 없음) → 409 `PAYLOAD_OUTDATED` → 409 `STALE_ROUND` → `request_state`(`extracted`·`no_low_confidence`) → 같은 키의 기존 행 200 → 대기열(429) → 202다. `not_in_review`는 라운드뿐 아니라 payload 확인보다도 먼저다(A-05 저장분처럼 상태를 먼저 본다). PRD 9.2절 '온톨로지 제안'을 이 순서로 고쳤다
+- **revert 하위 명령과 `apply --revert`**(위 U5 'CLI 하위 명령'): 4.3절의 `apply --revert`는 없어지지 않았다. `apply <id> --revert`와 `revert <id>`가 같은 동작이다(`--revert`와 `--edited`는 함께 쓰지 않는다). 안내 문구(`ops_commands.PROPOSAL_REVERT`)는 `apply <id> --revert` 꼴이다. 조건은 위 db F1로 바뀌었다
+- **reject**: `reject <id> --reason 사유 [--decided-by 이름]`. 사유는 필수이고(공백만이면 거부), 반려자는 R4 규칙을 따른다. 대상은 `draft`·`invalid`뿐이다
+- **ops_commands 상수**: 제안 쪽은 `ONTOLOGY_SYNC`·`PROPOSAL_APPLY`·`PROPOSAL_REVERT`·`PROPOSAL_RESET`·`PROPOSAL_MARK_SYNCED`·`PROPOSAL_REGRESSION`(반영 뒤 회귀 순서)이다. CLI 안내(reconcile 검사 9, sync 뒤 표시 실패, apply 출력의 회귀 순서)와 mark-synced의 충돌 안내(`RECONCILE`)는 이 모듈의 상수만 쓴다. `PROPOSAL_APPLY`는 정의만 있고 아직 안내에 쓰지 않는다. PRD 11절 '제안 정합'은 셋만 적었던 것을 이 목록으로 고쳤다
+- **reconcile 검사 9 문구**: 보고는 넷(sync로 반영됐는데 approved로 남은 제안, queued·running, 목표 버전보다 현재가 높은데 코드가 없는 approved, 새 코드가 겹치는 approved의 충돌)이고, `--apply`가 고치는 것은 첫째뿐이다(충돌은 빼고). `registry reconcile`의 도움말·`--apply` 설명이 검사 9를 빠뜨리고 있어 고쳤다. JSON 출력의 `proposals`에 `conflicts`가 더해졌다
+- **데모의 너트 제안**(DECISIONS '남은 일'): `GoldLibrary`는 `data/specs`·`data/gold`만 본다. 너트 픽스처 문서는 데모에서 처리부터 되지 않고(같은 `data/specs` 사양서가 없다), `data/specs`의 저신뢰 문서(`spec_06_bolt_generic.md`)는 제안 응답이 없어 `failed(no_prepared_response)`다. '너트 픽스처 문서도 데모에서는 failed(no_prepared_response)'를 이렇게 고쳤다
+- **같은 종류의 문서 여러 건**(DECISIONS 운영 절차 끝): '뒤 검토 건도 그 클래스로 `class_suggestion`을 받는다(승인에서 온 superseded)'는 틀렸다. 뒤 제안이 승인 전(`draft`·`invalid`)에 `superseded`가 되면 `decided_by`가 없어 `class_suggestion`이 없다. 그 검토자는 클래스 목록(현재 버전)에서 고른다. 승인했다가 `superseded`가 된 제안만 이어진다
+- **제안 서비스의 라운드 비교**(U5에서 고친 결함, 위 U3b 항목): 서비스는 payload의 `review_round`와 비교한다. `review_task.review_round`는 끝난 라운드 수라 검토 중에는 1 작고, 그 값과 비교하던 U3b 구현은 실제 검토 건에서 늘 `round_changed`였다(U5 종단 연결 테스트에서 찾음). PRD #runtime '제안 생성 서비스' 1에 적었다
+- **uvicorn worker 1개**(U5 R4): PRD #runtime과 `api/app.py` 머리말에 있다. DECISIONS E36에도 적었다
+- **501**: A-17의 501 분기는 U5에서, 쓰지 않던 `errors.not_implemented`는 U7에서 없앴다. 3절 #web-api·4.1절 2·E37의 501은 더 이상 없다

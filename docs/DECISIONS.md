@@ -526,7 +526,7 @@ CR-002 전에는 `REFERS_TO`를 다시 연결하면 `source`·`review_id`를 덮
 | E22 | 멱등 키 `proposal_key = "{review_id}\|r{review_round}\|{base_version}\|{prompt_version}"`(고유 제약). `base_version`은 요청 시점의 현재 버전. `failed`만 조건부 UPDATE로 다시 넣는다(`request_count`·`last_requested_*`, `requested_by`는 처음 요청자) | P8 + 2R1 + 2R5 |
 | E23 | `class_suggestion`은 읽을 때 순수 함수(`proposals/followup.py`)로 계산한다. 조건은 넷(추출 전 `in_review`, 사람이 승인한 제안, 목표 클래스가 그 제안의 `new_codes`에 있음, 현재 스냅샷의 리프). 라벨은 현재 스냅샷. draft는 대상이 아니다. **구현**: '사람이 승인한 제안'은 `approved`·`applied`, 또는 `superseded`이면서 `decided_by`가 있는 것 | P2 + F3 → 구현 |
 | E24 | 저장되는 `ReviewPayload`의 모양은 바꾸지 않는다. 새 정보는 읽을 때 만드는 `DraftView`·`DocumentView` 필드에만 | 슈퍼바이저 정책 + 설계 |
-| E25 | YAML·CSV에는 덧붙이기만 한다. 확인은 셋(파싱 결과, 바이트 접두, 컴파일 해시). 어긋나면 모든 파일 원복. 의존성 없이 pyyaml `safe_dump`와 표준 csv | P1 + 설계 |
+| E25 | YAML·CSV에는 덧붙이기만 한다. 확인은 셋(파싱 결과, 바이트 접두, 컴파일 해시). 어긋나면 원복. 의존성 없이 pyyaml `safe_dump`와 표준 csv. **구현(U7)**: 원복은 지금 바이트가 이번에 쓴 바이트 그대로인 파일만 원래 바이트로 되돌리고, 그사이 다른 바이트가 된 파일은 두고 오류에 목록을 적는다(남의 변경을 덮어쓰지 않는다) | P1 + 설계 → 구현 |
 | E26 | apply는 커밋하지 않는다. 커밋 메시지(제안 id 포함)를 출력하고, 커밋·PR·머지·sync는 사람이 한다 | 설계 |
 | E27 | Agent 프롬프트는 검토 건마다 기록되는 `PROMPT_NAMES`와 분리한 `AGENT_PROMPT_NAMES`에 둔다. `versions.lock`과 잠금 테스트는 두 목록을 모두 본다 | 점검 6절 |
 | E28 | 테스트는 가짜 LLM(`GoldLLM`에 스키마 키 추가)만. 제안 품질 평가 세트는 2단계 | P7 |
@@ -535,21 +535,21 @@ CR-002 전에는 `REFERS_TO`를 다시 연결하면 `source`·`review_id`를 덮
 | E31 | 제안 검사는 세 묶음뿐: ① 적용 전(`limit`·`text_rejected`·`no_evidence`·`retired_code`·`target_not_new`·`empty`) ② 가상 적용 원본의 compile + lint 결과 그대로 ③ '추가만'(`diff_compiled`의 추가와 `sibling_markers` 변경만 허용, 나머지 `not_additive`) | K2 + F3 |
 | E32 | 제약의 `required`는 코드가 정한다(blocking·구분 속성은 true, 그 밖은 false). LLM 값은 `suggested_required`로 표시만 | 1R1 |
 | E33 | `DraftView.class_assignment`(사람이 지정한 분류)를 운영 DB `review_action`에서 유도한다. `OpsRepo.list_review_actions` 선언 추가(구현은 이미 있음) | 1R7 |
-| E34 | 덧붙일 파일의 형식 전제: 최상위 키 줄 하나, BOM이면 거부, None 필드 제외, CSV 주석 없음, 줄 끝은 원본(LF·CRLF)을 따른다 | 1R4 + 1R5 |
+| E34 | 덧붙일 파일의 형식 전제: 최상위 키 줄 하나, BOM이면 거부, None 필드 제외, CSV 주석 없음, 줄 끝은 원본(LF·CRLF)을 따른다. **구현(U7)**: 파일은 줄바꿈으로 끝나야 한다(어기면 거부. 설계서 4.4절의 '줄바꿈을 하나 더한다' 예외는 없앴다. 기존 바이트를 바꾸지 않는다) | 1R4 + 1R5 → 구현 |
 | E35 | 문자열 거부(`text_rejected`)와 길이 상한은 모든 제안 문자열에. Unicode Cc·Cf·Zl·Zp, URL, `<`·`>` 거부. 인용은 `min_quote_chars` 이상이고 프롬프트에 넣은 블록이어야 한다. `llm_output` 저장은 `max_llm_output_bytes`가 상한 | K5 + 2R7 + 2R8 |
-| E36 | 재시작 정리: API 앱 시작에서 `queued`·`running` 제안을 `failed(server_restarted)`로. `proposal reset`은 `failed(reset)`. 실행기 프로세스가 하나라는 전제 | F2 |
+| E36 | 재시작 정리: API 앱 시작에서 `queued`·`running` 제안을 `failed(server_restarted)`로. `proposal reset`은 `failed(reset)`. 실행기 프로세스가 하나라는 전제(uvicorn worker 1개. `api/app.py` 머리말과 PRD #runtime) | F2 |
 | E37 | 생성 함수는 주입한다(`ProposalGenerator` Protocol, `ProposalDeps.generate`). U5가 조립 지점에서 `ProposalService`를 연결한다. **구현**: U5에서 `generate`를 필수로 바꾸고, 그 전까지 있던 A-17의 501 분기를 없앴다 | F5 → 구현 |
-| E38 | apply·revert는 `ontology/.proposal.lock`을 `O_EXCL`로 잡는다. 운영 DB 전이 직전에 해시를 다시 확인하고, 전이가 `rowcount == 0`이면 모든 파일을 원복한다. 실행기의 결과 전이가 reset에 지면 로그만 | 2R2 |
+| E38 | apply·revert는 `ontology/.proposal.lock`을 `O_EXCL`로 잡는다. 운영 DB 전이 직전에 해시를 다시 확인하고, 전이가 `rowcount == 0`이면 원복한다. 실행기의 결과 전이가 reset에 지면 로그만. **구현(U7)**: 전이 직전에 Neo4j 현재 버전도 다시 읽어 시작할 때와 다르면 기록하지 않는다. 잠금은 작업 폴더 하나 안의 동시 실행만 막는다(다른 worktree·PC는 조건부 전이와 버전 재조회가 막고, 그래도 겹친 approved는 mark-synced가 충돌로 둔다). 원복은 E25 규칙 | 2R2 → 구현 |
 | E39 | apply·revert·reject·reset·mark-synced는 서버와 같은 `DATABASE_URL`로 실행한다. 실패 메시지에 운영 DB 경로, 절대 경로 권장 | 2R12 |
 | E40 | `mark-synced`는 `registry ontology sync` CLI가 성공한 뒤에만 부른다(`loader.sync` 안이 아니다). `--allow-dirty` sync 뒤에는 부르지 않는다 | 2R10 |
-| E41 | import 경계 테스트: `registry.api`와 `api/runner.py`는 `proposals.apply`·`proposals.synced`를 import하지 않는다(서비스도 직접 import하지 않고 주입받는다). **구현**: 하위 프로세스에서 `import registry.api.app` 뒤 `sys.modules`로 `proposals.apply`가 없음을 검사한다. `proposals.synced`는 reconcile 경로라 허용 목록에 두고, 조립 지점(`context.py`)을 거친 `proposals.service`는 간접 경로로 허용한다 | 2R9 → 구현 |
+| E41 | import 경계 테스트: `registry.api`와 `api/runner.py`는 `proposals.apply`·`proposals.synced`를 import하지 않는다(서비스도 직접 import하지 않고 주입받는다). **구현**: 하위 프로세스에서 `import registry.api.app` 뒤 `sys.modules`로 `proposals.apply`가 없음을 검사한다. `proposals.synced`는 reconcile 경로라 허용 목록에 두고, 조립 지점(`context.py`)을 거친 `proposals.service`는 간접 경로로 허용한다. U7에서 정적 검사를 더했다: `src/registry` 전체를 AST(`ast.walk`, 함수 안 import 포함)로 보아 `proposals.apply`를 import하는 곳이 `cli.py`뿐이다 | 2R9 → 구현 |
 | E42 | 화면에 보이는 실패는 닫힌 오류 코드와 고정 문장뿐(원문은 로그). 제안 문자열은 텍스트 노드로만 그린다. CLI `show`는 `json.dumps` 출력(C1 문자도 `\u` 이스케이프) | 2R7 |
 
 ### 교차 검토 반영
 
 - **1차(설계 v1 → v2)**: opms-25 교차 검토와 슈퍼바이저 K1~K6·1R1~1R8·S1·S2. 형제 규칙을 경고(W4)로 내리고 새 리프에만 오류(L5)를 낸다(K1). 제안 검사를 세 묶음으로 줄이고 이력 함수를 `diff.py`로 모았다(K2). 잠금 쿼리에서 RETURN을 빼고 다시 읽는다(K3). 그 밖에 재검증에서 예약 키 제외(K4), Cc·Cf·Zl·Zp 거부(K5), 핵심 속성 정규형(K6), required는 코드가(1R1), YAML 1.1 예약어 금지(1R3), 형식 전제·CRLF 결정성(1R4·1R5), W5(1R6), `class_assignment`(1R7), 등록 직렬화 위험(S1)을 반영했다
 - **2차(v2 승인 전)**: opms-db와 슈퍼바이저 F1~F5·2R1~2R13. propose는 review_task를 쓰지 않고(F1), 시작 정리를 두고(F2), `target_not_new`와 '승인된 제안만'(F3), 잠금 위치(F4), 생성 함수 주입(F5)을 반영했다. 재요청 갱신(2R1), apply 잠금·해시 재확인·원복(2R2), 상태 Literal 한 곳(2R3), 멱등 키의 현재 버전(2R5), 버튼의 뜻(2R6), 고정 오류 문장·텍스트 표시·CLI 이스케이프(2R7), 인용·출력 상한(2R8), import 경계(2R9), mark-synced 위치(2R10), 커밋 먼저 회귀(2R11), `DATABASE_URL` 안내(2R12)도 반영했다
-- **구현 중**: 단위 머지 전 교차 검토에서 나온 결함은 수정 단위로 고쳤다. U2b는 개념 `BROADER` 순환을 컴파일 오류로 하고, 개념 코드 첫 글자를 영문자로, 스냅샷 정렬을 없앴다. U3c는 제안 문자열 보안(URL 경계, 코드 필드 형식, 크기 상한, 이스케이프)을, U4b는 웹 테스트 대역의 배열 스키마 검사 결함을 고쳤다. U5에는 opms-db의 U4 검토(F1 `class_suggestion` 대상 조건, `decided_by` 규칙)와 R1~R7을 넣었다(설계서 '구현 중 달라진 점')
+- **구현 중**: 단위 머지 전 교차 검토에서 나온 결함은 수정 단위로 고쳤다. U2b는 개념 `BROADER` 순환을 컴파일 오류로 하고, 개념 코드 첫 글자를 영문자로, 스냅샷 정렬을 없앴다. U3c는 제안 문자열 보안(URL 경계, 코드 필드 형식, 크기 상한, 이스케이프)을, U4b는 웹 테스트 대역의 배열 스키마 검사 결함을 고쳤다. U5에는 opms-db의 U4 검토(F1 `class_suggestion` 대상 조건, `decided_by` 규칙)와 R1~R7을 넣었다. 정리 단위 U7은 U5 교차 검토 둘(opms-db 보안·동시성, opms-25 YAML·CSV 쓰기)을 반영했다. revert는 대상 파일이 모두 커밋 전일 때만, 원복은 이번에 쓴 바이트 그대로인 파일만, 저장소가 revert의 승인 기록을 직접 비움, 코드가 겹치는 approved는 자동 표시하지 않고 검사 9의 충돌로, 기록 직전 Neo4j 버전 재조회, 승인자 형식, 형식 전제 '파일은 줄바꿈으로 끝난다', `--edited` 겹침·앞뒤 공백 거부, 3(b)의 변경 범위 조건이다(설계서 '구현 중 달라진 점'의 U7)
 
 ### 계약 버전 2 → 3과 저장 payload
 
@@ -562,13 +562,13 @@ CR-002 전에는 `REFERS_TO`를 다시 연결하면 `source`·`review_id`를 덮
 관리자 CLI는 모두 서버와 **같은 `DATABASE_URL`**(절대 경로 권장)로 실행한다. 상대 경로면 다른 폴더에서 실행한 CLI가 빈 운영 DB를 새로 만들어 쓴다(E39). 명령은 실패 메시지에 쓰고 있는 운영 DB 경로를 보인다.
 1. **요청(검토자, 웹)**: 저신뢰 매핑으로 멈춘 검토 화면에서 버튼을 누른다(A-17). 실행기가 제안을 만들고 화면은 A-18로 제안 카드(새 클래스·속성·제약·개념, 근거 인용, 검사 결과)를 본다. 실패(`failed`)면 다시 누를 수 있다
 2. **확인(관리자)**: `uv run registry ontology proposal list` → `show <id>`. `invalid`나 쓸 수 없는 제안은 `reject <id>`(사유를 남긴다). 진행 중으로 멈춘 행은 `reset <id>`
-3. **반영**: `uv run registry ontology proposal apply <id> [--edited PATH]`. 작업 트리의 `ontology/`가 커밋된 상태이고 Neo4j 현재 버전과 같아야 한다. 덧붙이기만 하고 minor 버전을 올리며 커밋하지 않는다. 출력된 커밋 메시지를 쓴다. 커밋 전에 취소하려면 `revert <id>`
+3. **반영**: `uv run registry ontology proposal apply <id> [--edited PATH] [--decided-by 이름]`. 작업 트리의 `ontology/`가 커밋된 상태이고 Neo4j 현재 버전과 같아야 한다. 덧붙이기만 하고 minor 버전을 올리며 커밋하지 않는다. 출력된 커밋 메시지를 쓴다. 커밋 전에 취소하려면 `revert <id>`(= `apply <id> --revert`). 이 제안의 대상 파일이 모두 커밋 전이고 그 밖에 커밋하지 않은 변경이 없을 때만 된다. 이미 커밋했으면 `git revert`로 되돌린다. 반영은 작업 폴더 하나에서 한다(잠금 파일은 그 폴더 안의 동시 실행만 막는다)
 4. **회귀(브랜치에 커밋한 뒤)**: `uv run pytest -q tests/gold` → `uv run registry eval prepare`(깨끗한 트리) → `uv run python eval/run_eval.py --split smoke`. 형제의 `sibling_markers`와 표기 순위가 바뀔 수 있으므로 커밋으로 재현되는 평가를 본다(E12)
 5. **PR·머지**: 사람이 검수하고 머지한다(코딩 에이전트는 대신 적용·커밋하지 않는다)
-6. **sync**: 머지된 트리에서 `uv run registry ontology sync`. 성공하면 같은 프로세스에서 mark-synced가 돌아 `approved` 제안이 `applied`, 같은 코드가 겹친 다른 제안이 `superseded`가 된다. `--allow-dirty`(dev)로 sync했으면 표시하지 않는다. 표시가 실패했으면 `uv run registry ontology proposal mark-synced` 또는 `uv run registry reconcile --apply`(검사 9)로 맞춘다
+6. **sync**: 머지된 트리에서 `uv run registry ontology sync`. 성공하면 같은 프로세스에서 mark-synced가 돌아 `approved` 제안이 `applied`, 같은 코드가 겹친 다른 제안이 `superseded`가 된다. `--allow-dirty`(dev)로 sync했으면 표시하지 않는다. 새 코드가 서로 겹치는 `approved`가 둘 이상이면(다른 작업 폴더에서 같은 버전 위에 각자 반영한 경우) 그 제안들은 표시하지 않고 `uv run registry reconcile`의 검사 9가 충돌로 보고한다. 어느 제안이 반영됐는지 git 기록으로 확인한다. 표시가 실패했으면 `uv run registry ontology proposal mark-synced` 또는 `uv run registry reconcile --apply`(검사 9)로 맞춘다
 7. **연결(검토자, 웹)**: 그 검토 건의 화면에 `class_suggestion`이 보인다. '제안된 클래스로 진행'(A-13 set_class)을 누르면 현재 버전으로 다시 고정돼 추출이 이어진다
 
-같은 종류의 문서 여러 건이 각자 제안을 만들 수 있다. 반영은 한 번에 하나이고(잠금 파일), 앞 제안이 반영되면 뒤 제안은 sync 전까지 apply 전제(해시가 Neo4j 현재와 같음)를 통과하지 못한다. sync 뒤에는 겹치는 코드가 `not_additive`로 막히고 mark-synced가 `superseded`로 닫는다. 뒤 검토 건도 그 클래스로 `class_suggestion`을 받는다(승인에서 온 `superseded`).
+같은 종류의 문서 여러 건이 각자 제안을 만들 수 있다. 반영은 한 번에 하나이고(잠금 파일), 앞 제안이 반영되면 뒤 제안은 sync 전까지 apply 전제(해시가 Neo4j 현재와 같음)를 통과하지 못한다. sync 뒤에는 겹치는 코드가 `not_additive`로 막히고 mark-synced가 `superseded`로 닫는다. 뒤 제안이 승인 전(`draft`·`invalid`)이었으면 `decided_by`가 없어 `class_suggestion`을 만들지 않는다. 그 검토자는 클래스 목록(현재 버전)에서 새 클래스를 골라 A-13으로 진행한다. 승인했다가 `superseded`가 된 제안(승인에서 온 `superseded`)이면 `class_suggestion`이 이어진다.
 
 ### CLAUDE.md 개정 필요(사용자 반영 대기)
 
@@ -800,7 +800,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 기존 reviewer 필드 길이 | `ProposalRequestIn.reviewer`만 1~200자·공백만 거부(R3)다. 기존 `reviewer` 필드들(A-05~A-07·A-12·A-13, 운영 DB `String(200)` 컬럼 포함)에는 같은 제약이 없다 | 후속 |
 | 등록 직렬화 확장(CR-003 S1) | 등록 전체가 `:OntologyVersion` 쓰기 잠금 하나로 직렬화된다. 등록이 많아지면 (a) sync 진행 중 표시 + register는 잠금 없이 재확인 (b) register 잠금 구간을 버전 확인과 커밋 직전 재확인으로 나눔 중 하나를 고른다(설계서 9절) | 등록량이 늘 때 |
 | sync가 모든 스냅샷을 읽는 비용 | 되살린 코드 경고와 `Neo4jOntologyHistory`가 `ALL_VERSION_SNAPSHOTS`로 모든 버전의 스냅샷 JSON을 읽어 컴파일 결과로 되살린다. 버전이 많아지면 sync·제안 생성이 느려진다. 코드 이력을 따로 저장하는 방식은 그때 검토한다 | 버전이 많아질 때 |
-| 데모의 너트 제안(CR-003) | 데모 백엔드의 `GoldLibrary`는 `tests/fixtures`를 읽지 않는다(운영 코드가 `tests/`에 기대지 않음). 그래서 너트 픽스처 문서도 데모에서는 `failed(no_prepared_response)`다. 데모에서 제안 카드를 보이려면 `data/` 쪽에 준비된 응답이 필요하다(gold 변경이라 사양 변경) | 팀 확인 |
+| 데모의 너트 제안(CR-003) | 데모 백엔드의 `GoldLibrary`는 `data/specs`·`data/gold`만 읽고 `tests/fixtures`는 읽지 않는다(운영 코드가 `tests/`에 기대지 않음). 그래서 너트 픽스처 문서는 데모에서 처리부터 되지 않고(같은 `data/specs` 사양서가 없다), `data/specs`의 저신뢰 문서(`spec_06_bolt_generic.md`)는 제안 응답이 없어 `failed(no_prepared_response)`다. 데모에서 제안 카드를 보이려면 `data/` 쪽에 준비된 응답이 필요하다(gold 변경이라 사양 변경) | 팀 확인 |
 | 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
 | reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
 | 체크 디짓 시한(CR-001 D-d) | 넣지 않기로 했다. 넣으려면 형식이 바뀌므로 첫 운영 발급 전에만 바꿀 수 있다 | 첫 운영 발급 전 |
