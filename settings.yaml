@@ -57,7 +57,7 @@ retry:
   backoff: 2.0
 
 llm:
-  # GPT-6.1 Sol은 추론 모델이라 temperature를 받지 않는다. 다른 모델로 비교 실험할 때만 값을 넣는다
+  # GPT-6.1 Terra·Sol은 추론 모델이라 temperature를 받지 않는다(10/30 둘 다 400). 다른 모델로 비교 실험할 때만 값을 넣는다
   temperature: null
   reasoning_effort: low
   max_calls_per_invocation: 3
