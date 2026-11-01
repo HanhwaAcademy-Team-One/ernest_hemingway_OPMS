@@ -1,10 +1,13 @@
-// 업로드 화면(S-01)의 파일 추가 경로(BUG-001). 협력사 목록(A-14)만 대역이 주고, 업로드 요청은 보내지 않는다.
+// 업로드 화면(S-01). 파일 추가 경로(BUG-001)는 협력사 목록(A-14)만 대역이 주고 업로드 요청은 보내지 않는다.
+// 업로드 실행(CR-008 D7)은 A-01·A-02 응답을 차례대로 정해 파일별 성공·실패 처리를 본다.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui';
+import type { DocumentView } from '../contract.gen';
 import UploadPage from '../pages/UploadPage';
-import { stubApi } from './fetchStub';
+import { example, stubApi, type Call, type Reply } from './fetchStub';
 
 async function renderUpload(): Promise<HTMLInputElement> {
   const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]]);
@@ -75,5 +78,133 @@ describe('업로드 화면 파일 추가(BUG-001)', () => {
     fireEvent.drop(zone, { dataTransfer: { files: [fileOf('spec01.md'), fileOf('note.txt')] } });
     expect(await screen.findByText('note.txt')).toBeInTheDocument();
     expect(rowCount()).toBe(2);
+  });
+});
+
+// 업로드 실행(CR-008 D7): 파일은 차례대로 올리고, 한 파일의 실패가 나머지를 멈추지 않는다.
+const docOf = (n: number, name: string): DocumentView => ({
+  ...example<DocumentView>('DocumentView.spec03_in_review'),
+  doc_id: `01JBX3K7PZ8D2F4H6J8K0M2N${String(n).padStart(2, '0')}`, doc_no: `doc-00${n}`, filename: name,
+  status: 'uploaded', current_stage: null, review_round: 0, last_action: null
+});
+const uploaded = (n: number, name: string): Reply => ({ body: docOf(n, name), def: 'DocumentView' });
+const apiError = (status: number, code: string, message: string): Reply => ({ status, body: { error: { code, message, details: null } }, def: 'ApiError' });
+const UNSUPPORTED = '지원하지 않는 형식입니다. md, txt, xlsx 파일만 올릴 수 있어요.';
+const QUEUE_FULL_MSG = '처리 대기열이 가득 찼습니다. 잠시 뒤 다시 시도해 주세요';
+
+async function renderFlow(a01: Reply[], a02: Reply[]): Promise<{ input: HTMLInputElement; calls: Call[] }> {
+  const calls = stubApi([
+    ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]],
+    ['POST', /^\/documents$/, a01],
+    ['POST', /^\/documents\/[^/]+\/process$/, a02]
+  ]);
+  const { container } = render(
+    <ToastProvider>
+      <MemoryRouter initialEntries={['/upload']}>
+        <Routes>
+          <Route path="/upload" element={<UploadPage />} />
+          <Route path="/documents" element={<p>처리 현황 화면</p>} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>
+  );
+  await waitFor(() => expect(calls.some((c) => c.path === '/suppliers')).toBe(true));
+  return { input: container.querySelector<HTMLInputElement>('#file-input') as HTMLInputElement, calls };
+}
+
+const uploads = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path === '/documents');
+const processes = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path.endsWith('/process'));
+const sentName = (c: Call) => ((c.body as FormData).get('file') as File).name;
+const startButton = () => screen.getByRole('button', { name: /업로드 후 처리 시작/ });
+const idle = () => waitFor(() => expect(screen.queryByText('올리는 중…')).not.toBeInTheDocument());
+
+describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
+  it('세 파일 중 둘째 A-01이 415면 첫째·셋째는 올라가 빠지고, 둘째 행에 서버 문장이 남고 이동하지 않는다', async () => {
+    const { input, calls } = await renderFlow(
+      [uploaded(1, 'a.md'), apiError(415, 'UNSUPPORTED_FILE_TYPE', UNSUPPORTED), uploaded(3, 'c.md')],
+      [uploaded(1, 'a.md'), uploaded(3, 'c.md')]
+    );
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md'), fileOf('c.md')]);
+    await userEvent.click(startButton());
+    await idle();
+    expect(uploads(calls).map(sentName)).toEqual(['a.md', 'b.md', 'c.md']);
+    expect(processes(calls)).toHaveLength(2);
+    expect(rowCount()).toBe(1);
+    expect(screen.getByText('b.md')).toBeInTheDocument();
+    expect(screen.queryByText('a.md')).not.toBeInTheDocument();
+    expect(screen.queryByText('c.md')).not.toBeInTheDocument();
+    expect(screen.getByText('올리기 실패')).toBeInTheDocument();
+    expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument();
+    expect(screen.getByText(/올리지 못한 파일 1개가 목록에 남았습니다/)).toBeInTheDocument();
+    expect(screen.queryByText('처리 현황 화면')).not.toBeInTheDocument();
+  });
+
+  it('A-02가 429면 그 파일 행은 빠지고(문서는 올라갔다) 문서 현황 안내가 보이며 이동하지 않는다. 그 밖의 A-02 오류도 서버 문장과 함께 안내한다', async () => {
+    const { input, calls } = await renderFlow(
+      [uploaded(1, 'a.md'), uploaded(2, 'b.md')],
+      [apiError(429, 'QUEUE_FULL', QUEUE_FULL_MSG), apiError(409, 'INVALID_STATE', '지금 상태에서는 처리할 수 없습니다')]
+    );
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md')]);
+    await userEvent.click(startButton());
+    await idle();
+    expect(processes(calls)).toHaveLength(2);
+    expect(rowCount()).toBe(0);
+    expect(screen.getByText('a.md: 올렸지만 처리 대기열이 가득 차 시작하지 못했습니다. 문서 현황에서 처리 시작을 누르세요')).toBeInTheDocument();
+    expect(screen.getByText('b.md: 올렸지만 처리를 시작하지 못했습니다(지금 상태에서는 처리할 수 없습니다). 문서 현황에서 처리 시작을 누르세요')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '문서 현황으로 가기' })).toHaveAttribute('href', '/documents');
+    expect(screen.queryByText('처리 현황 화면')).not.toBeInTheDocument();
+  });
+
+  it('모두 성공하면 토스트를 띄우고 /documents로 이동한다', async () => {
+    const { input, calls } = await renderFlow([uploaded(1, 'a.md'), uploaded(2, 'b.md')], [uploaded(1, 'a.md'), uploaded(2, 'b.md')]);
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md')]);
+    await userEvent.click(startButton());
+    expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('2개 문서를 올리고 처리를 시작했습니다');
+    expect(uploads(calls)).toHaveLength(2);
+    expect(processes(calls)).toHaveLength(2);
+  });
+
+  it('부분 실패 뒤 다시 누르면 실패한 행만 다시 보낸다', async () => {
+    const { input, calls } = await renderFlow(
+      [uploaded(1, 'a.md'), apiError(415, 'UNSUPPORTED_FILE_TYPE', UNSUPPORTED), uploaded(3, 'c.md'), uploaded(2, 'b.md')],
+      [uploaded(1, 'a.md')]
+    );
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md'), fileOf('c.md')]);
+    await userEvent.click(startButton());
+    await idle();
+    expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(1개\)/ })).toBeEnabled();
+    await userEvent.click(startButton());
+    expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
+    expect(uploads(calls).map(sentName)).toEqual(['a.md', 'b.md', 'c.md', 'b.md']);
+    expect(processes(calls)).toHaveLength(3);
+  });
+
+  it('올리는 중에는 행 삭제·파일 선택·끌어다 놓기를 막는다(삭제했는데 올라가는 어긋남 방지)', async () => {
+    const { input } = await renderFlow([uploaded(1, 'a.md'), uploaded(2, 'b.md')], [uploaded(1, 'a.md'), uploaded(2, 'b.md')]);
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md')]);
+    // A-01을 테스트가 풀 때까지 붙잡아 '올리는 중' 상태를 만든다(시간에 기대지 않는다)
+    const stubbed = globalThis.fetch;
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') await gate;
+      return stubbed(url, init);
+    });
+    await userEvent.click(startButton());
+    expect(await screen.findByText('올리는 중…')).toBeInTheDocument();
+    for (const name of ['a.md 빼기', 'b.md 빼기']) {
+      const del = screen.getByRole('button', { name });
+      expect(del).toBeDisabled();
+      expect(del).toHaveAttribute('aria-disabled', 'true');
+    }
+    expect(screen.getByRole('button', { name: '파일 선택' })).toBeDisabled();
+    expect(input).toBeDisabled();
+    const zone = screen.getByRole('heading', { name: '파일을 끌어다 놓거나 선택하세요' }).parentElement as HTMLElement;
+    expect(zone).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.drop(zone, { dataTransfer: { files: [fileOf('late.md')] } });
+    expect(screen.queryByText('late.md')).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
   });
 });

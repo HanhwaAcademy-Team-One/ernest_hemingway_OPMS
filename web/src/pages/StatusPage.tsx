@@ -68,9 +68,9 @@ export default function StatusPage() {
   const polling = !!docs?.some((d) => d.status === 'processing');
   usePolling(() => { void load(); }, POLL_MS, polling);
 
-  async function retry(d: DocumentView) {
+  async function process(d: DocumentView) {
     try {
-      await processDocument(d.doc_id); // A-02: failed면 실패한 노드부터 다시 실행
+      await processDocument(d.doc_id); // A-02: uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
       void load();
     } catch (e) {
       setError(asError(e));
@@ -216,8 +216,14 @@ export default function StatusPage() {
                           <Icon name="rule" size={16} /><span>검토하기</span>
                         </button>
                       )}
+                      {d.status === 'uploaded' && (
+                        <button type="button" onClick={() => void process(d)}
+                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold">
+                          <Icon name="play_arrow" size={14} /><span>처리 시작</span>
+                        </button>
+                      )}
                       {d.status === 'failed' && (
-                        <button type="button" onClick={() => void retry(d)}
+                        <button type="button" onClick={() => void process(d)}
                           className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold">
                           <Icon name="replay" size={14} /><span>다시 처리</span>
                         </button>
