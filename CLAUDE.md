@@ -54,7 +54,7 @@
 
 ## 멈추고 물어볼 것(이 외의 구현 세부는 스스로 정하고 보고에 적는다)
 - State 필드, Issue 코드, interrupt payload·resume 형식(contracts.py) 변경
-- Protocol 시그니처, Neo4j 그래프 모델, 운영 DB 스키마 변경
+- Protocol 시그니처, Neo4j 그래프 모델, 운영 DB 스키마 변경(Alembic 개정 포함)
 - 의존성 추가(이유와 버전을 제시하고 승인 후 설치)
 - settings.yaml 임계값·가중치 변경, ontology/ 내용 변경
 - 온톨로지 제안 기능으로 만든 변경도 코딩 에이전트가 대신 적용·커밋하지 않는다. 적용과 머지는 온톨로지 관리자가 한다.
@@ -63,12 +63,15 @@
 - data/gold/, ontology/, 테스트의 기대값을 바꿔서 테스트를 통과시키지 않는다. 기대값이 틀렸다고 판단되면 근거와 함께 보고한다.
 - 실패한 테스트를 지우거나 skip하지 않는다. gold의 xfail은 그 체크포인트를 맡은 Step에서 GOLD_STAGES에 추가하는 방식으로만 푼다.
 - 프롬프트 본문을 바꾸고 version을 그대로 두지 않는다(versions.lock 테스트가 잡는다).
-- 테스트 컨테이너 밖에서 파괴 명령을 실행하지 않는다: docker compose down -v, MATCH (n) DETACH DELETE n,
-  data/ 삭제. 평가 DB 초기화는 registry eval prepare로만 한다. Studio(langgraph dev)는 .env.studio로만 돌린다.
+- 테스트 컨테이너 밖에서 파괴 명령을 실행하지 않는다: docker compose down -v, docker volume rm(registry-postgres·registry-postgres-eval), MATCH (n) DETACH DELETE n,
+  사람·에이전트가 psql·스크립트로 운영 PostgreSQL에 직접 실행하는 DROP·TRUNCATE·DELETE 문, data/ 삭제. 평가 DB(Neo4j·PostgreSQL) 초기화는 registry eval prepare로만 한다.
+  Studio(langgraph dev)는 .env.studio로만 돌린다.
 - API 요청 스레드에서 체크포인터를 읽지 않는다. 검토 화면 데이터는 운영 DB review_payload에서 읽는다.
 - .env와 비밀 값을 커밋하거나 출력하지 않는다.
 - 뼈대 단계에서 Docling, 인증을 추가하지 않는다. PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
-  Neo4j는 부품·온톨로지의 정본으로 남는다. web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
+  Neo4j는 부품·온톨로지의 정본으로 남는다. 운영 DB 코드에서 방언(sqlite·postgresql)으로 분기하는 곳은 dburl.py·SqlOpsRepo의 엔진 생성·
+  context.py 조립·schema.py뿐이다. 새 표·열·인덱스는 모델·Alembic 개정·(기존 SQLite 파일용) 고정 DDL 표를 함께 바꾼다.
+  web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
 - 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다. 웹의 제안 판단(A-35)은
   제안 상태(accepted·declined)와 판단 기록만 쓴다. 웹·API·실행기에서 apply·sync를 부르지 않는다.
 - 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers)만 본다.
@@ -83,25 +86,32 @@
 
 ## 기술 스택
 - 백엔드: Python 3.12+(requires-python >=3.12, .python-version 3.12), uv, langgraph, langchain-core,
-  langchain(init_chat_model), langchain-openai, langsmith, langgraph-checkpoint-sqlite, neo4j(공식 드라이버), sqlalchemy 2.0, pydantic v2,
+  langchain(init_chat_model), langchain-openai, langsmith, langgraph-checkpoint-sqlite, langgraph-checkpoint-postgres,
+  neo4j(공식 드라이버), sqlalchemy 2.0, alembic, psycopg[binary] 3, psycopg-pool, pydantic v2,
   fastapi, uvicorn[standard], python-multipart, httpx(테스트), openpyxl, defusedxml(openpyxl이 자동 사용), python-ulid,
-  pandas, pyyaml, typer, pytest, testcontainers[neo4j]
+  pandas, pyyaml, typer, pytest, testcontainers[neo4j,postgres]
 - 프론트엔드: 팀 목업에서 전환. Node.js LTS(.nvmrc), pnpm(packageManager로 고정), Vite 5 + React 18 + TypeScript(strict),
   react-router-dom 6, Tailwind 3(K-PLM 토큰), json-schema-to-typescript(타입 생성), vitest + @testing-library/react, ajv(계약 예시 스키마 검사)
-- Neo4j Community(이미지 태그 고정, 플러그인 없음, 고유 제약만). LLM 모델은 .env의 LLM_MODEL로만 주입(기본 openai:gpt-6.1-terra, 비교 기준선 openai:gpt-6.1-sol. CR-011).
+- PostgreSQL(Docker Compose postgres·postgres-eval, 이미지 태그 고정, 127.0.0.1에만 연다)이 운영 DB·체크포인터·작업 큐를 맡는다(CR-009).
+  드라이버는 postgresql+psycopg뿐이다. 단위·gold 테스트, 데모 백엔드, 평가 target 기본, Studio는 SQLite로 돈다.
+  운영 DB 스키마는 PostgreSQL에서 Alembic(src/registry/migrations)만으로 바꾼다.
+- Neo4j Community(이미지 태그 고정, 플러그인 없음, 고유 제약만. neosemantics는 11/02 검토 결과 도입하지 않는다). LLM 모델은 .env의 LLM_MODEL로만 주입(기본 openai:gpt-6.1-terra, 비교 기준선 openai:gpt-6.1-sol. CR-011).
   API 키는 ChatGPT Pro의 API 크레딧이 연결된 OpenAI API 조직의 키(OPENAI_API_KEY)를 쓴다(PRD '가정' 2절 D3·D4).
   추론 강도는 settings의 low·medium·high·xhigh만 쓴다(Sol은 none·minimal을 받지 않는다). 구조화 출력은 method="json_schema"를 명시한다.
   코딩 에이전트(Claude Code)는 각자의 Claude Pro 구독으로 쓴다. 둘은 별개다.
 
 ## 명령어
 - 설치: uv sync
-- Neo4j: docker compose up -d neo4j (Browser http://localhost:7474) / 평가용: docker compose up -d neo4j-eval
+- Neo4j·PostgreSQL: docker compose up -d neo4j postgres (Browser http://localhost:7474) / 평가용: docker compose up -d neo4j-eval postgres-eval
+  (.env에 NEO4J_PASSWORD·NEO4J_EVAL_PASSWORD·POSTGRES_PASSWORD·POSTGRES_EVAL_PASSWORD가 모두 있어야 한다)
+- 운영 DB·체크포인터 스키마 반영(서버·CLI를 끄고, --apply 없이 먼저 확인): uv run registry migrate schema / uv run registry migrate schema --apply
 - 규칙 반영: uv run registry ontology diff / uv run registry ontology sync
 - 시드 적재: uv run registry seed load
 - 단위 테스트: uv run pytest -q -m "not neo4j" (LLM·Docker·네트워크 없이 통과해야 함)
 - gold test: uv run pytest -q tests/gold (LLM·Docker·네트워크 없이)
 - 부하 확인(실행기 작업 스레드 2·4, 데모 백엔드, LLM·Docker 없이. 기본 실행에서 빠진다): uv run pytest -q -m load tests/load
 - 전체 테스트: uv run pytest -q (testcontainers, Docker 필요)
+- PostgreSQL 통합 테스트(Docker 필요, 기본 실행에서 빠진다): uv run pytest -q -m postgres tests/postgres
 - 단건 실행: uv run registry run data/specs/<file> [--supplier X --supplier-part-no Y] (X는 data/seed/suppliers.yaml의 코드.
   원본은 보관소(SOURCE_STORE_DIR)에 복사한 뒤 처리하고, 웹 업로드와 같은 상한(settings.upload의 max_bytes·max_name_chars, 확장자 md·txt·xlsx)을 적용한다)
 - 재개: uv run registry resume <review_id|review_no> --action approve|edit|set_class|reject [--edits '{...}'] [--link-to P]
@@ -111,8 +121,11 @@
 - 저장소 정합 확인: uv run registry reconcile [--apply] [--verify-sources] (--verify-sources는 보관 원본 전체의 SHA-256을 다시 계산한다)
 - 원본 보관 이전(기존 문서에 보관 키 채우기): uv run registry migrate sources / uv run registry migrate sources --apply
 - 검토 대기 묶음 이전: uv run registry migrate review-queue [--apply]
-- 데이터 이전 순서(서버·CLI를 끄고 백업한 뒤, 각 명령을 --apply 없이 먼저 확인): migrate reservations → migrate parts →
+- 데이터 이전 순서(서버·CLI를 끄고 백업한 뒤, 각 명령을 --apply 없이 먼저 확인): migrate schema → migrate reservations → migrate parts →
   migrate review-payloads → migrate review-queue → migrate sources → reconcile
+- SQLite 운영 DB를 PostgreSQL로 한 번 옮기기(DATABASE_URL이 PostgreSQL이고 비어 있을 때, 서버·CLI를 끄고. 서버는 아래 셋을 마친 뒤 켠다):
+  uv run registry migrate ops-db --from sqlite:///data/ops.sqlite [--apply] → uv run registry migrate checkpoints --from data/checkpoints.sqlite [--apply]
+  → uv run registry reconcile
 - 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list [--status accepted(웹 등록 승인 = 반영 대기)] | show <id> | apply <id> [--edited PATH] |
   revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)
 - 그래프 확인(.env.studio: 별도 운영 DB·별도 원본 보관 폴더(data/studio/uploads, Studio 그래프 실행에서는 쓰이지 않고
