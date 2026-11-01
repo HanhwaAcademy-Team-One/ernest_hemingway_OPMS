@@ -23,7 +23,7 @@ function renderReview(reviewId: string) {
   );
 }
 
-const classes: Reply = { body: [example<ClassNode>('ClassNode.tree')], def: 'ClassNode' };
+const classes: Reply = { body: [example<ClassNode>('ClassNode.tree')], def: 'ClassNode[]' };
 const asDraft = (draft: DraftView): Reply => ({ body: draft, def: 'DraftView' });
 const asAction = (view: ActionView, status = 200): Reply => ({ status, body: view, def: 'ActionView' });
 const registered = example<ActionView>('ActionView.approve_registered');
@@ -79,12 +79,19 @@ describe('검토 화면', () => {
     expect(screen.queryByText('추출 속성 검증')).toBeNull();
     expect(screen.getByRole('button', { name: /이 클래스로 진행/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '반려' })).toBeInTheDocument();
+    // 클래스 목록(A-15)이 채워진다. 다른 리프 선택에는 현재 클래스(HexBolt)가 빠진다
+    const panel = screen.getByLabelText('클래스 지정');
+    expect(await within(panel).findByRole('option', { name: '육각플랜지볼트 (HexFlangeBolt)' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('option', { name: '육각볼트 (HexBolt)' })).toBeNull();
   });
 
   it('클래스 없음 payload에서는 이 클래스로 진행이 없다(spec_07)', async () => {
     open([draftOf('spec07_no_class')]);
     const panel = await screen.findByLabelText('클래스 지정');
     expect(within(panel).getByText(/분류 없음/)).toBeInTheDocument();
+    // 클래스 목록(A-15)이 채워진 뒤에도 진행 버튼은 없고, 리프 클래스는 모두 고를 수 있다
+    expect(await within(panel).findByRole('option', { name: '육각볼트 (HexBolt)' })).toBeInTheDocument();
+    expect(within(panel).getByRole('option', { name: '육각플랜지볼트 (HexFlangeBolt)' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /이 클래스로 진행/ })).toBeNull();
   });
 

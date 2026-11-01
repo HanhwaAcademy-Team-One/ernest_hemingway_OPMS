@@ -3,7 +3,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { draftOf, example } from './fetchStub';
+import { draftOf, example, stubApi } from './fetchStub';
 import { assertMatches, type DefName } from './schema';
 
 const examplesDir = join(__dirname, '../../../contracts/examples');
@@ -19,5 +19,26 @@ describe('계약 예시', () => {
     for (const name of ['spec03_round1', 'spec03_round2', 'spec03_stale', 'spec05_doc_supplier_part', 'spec06_low_confidence', 'spec07_no_class']) {
       assertMatches('DraftView', draftOf(name));
     }
+  });
+});
+
+describe('대역의 스키마 검사(U4b)', () => {
+  const tree = example('ClassNode.tree');
+  it('배열 응답은 항목 def에 []를 붙여 검사한다', () => {
+    expect(() => assertMatches('ClassNode[]', [tree])).not.toThrow();
+    expect(() => assertMatches('ClassNode[]', [])).not.toThrow();
+  });
+  it('배열을 항목 def로, 항목을 배열 def로 검사하면 실패한다', () => {
+    expect(() => assertMatches('ClassNode', [tree])).toThrow(/ClassNode 불일치/);
+    expect(() => assertMatches('ClassNode[]', tree)).toThrow(/ClassNode\[\] 불일치/);
+    expect(() => assertMatches('ClassNode[]', [tree, { code: 'X' }])).toThrow(/\/1/);
+  });
+  it.fails('검사에 실패한 응답을 화면이 삼켜도 테스트는 실패한다', async () => {
+    stubApi([['GET', /^\/classes$/, [{ body: [tree], def: 'ClassNode' }]]]);
+    await fetch('/api/v1/classes').catch(() => null); // 화면처럼 실패를 삼킨다
+  });
+  it.fails('정하지 않은 요청을 화면이 삼켜도 테스트는 실패한다', async () => {
+    stubApi([]);
+    await fetch('/api/v1/suppliers').catch(() => null);
   });
 });
