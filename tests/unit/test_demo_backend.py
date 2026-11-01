@@ -46,11 +46,13 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     backend.close()
 
 
-def first_payload(api: Api, stem: str) -> dict[str, Any]:
+def first_draft(api: Api, stem: str) -> dict[str, Any]:
     gold = load_gold(stem)
-    form = {k: v for k, v in gold["inputs"].items() if v}
-    draft = api.start(gold["source"], **form)
-    return {k: v for k, v in draft.items() if k not in {*DRAFT_ONLY, *IDS}}
+    return api.start(gold["source"], **{k: v for k, v in gold["inputs"].items() if v})
+
+
+def first_payload(api: Api, stem: str) -> dict[str, Any]:
+    return {k: v for k, v in first_draft(api, stem).items() if k not in {*DRAFT_ONLY, *IDS}}
 
 
 def test_demo_backend_uses_memory_repo_and_gold_library(demo: tuple[Api, Backend]) -> None:
@@ -160,3 +162,35 @@ def test_demo_ontology_versions_is_one_memory_version(demo: tuple[Api, Backend])
     assert len(schema["classes"]) == len(compiled.classes) and len(schema["terms"]) == len(compiled.terms)
     diff = api.client.get(f"/api/v1/ontology/versions/{version}/diff/{version}").json()
     assert (diff["content_equal"], diff["bump_sufficient"], diff["total_changes"]) == (True, True, 0)
+
+
+# ---------------------------------------------------------------- 검토 흐름(CR-004 A-19·A-20·A-21)
+
+
+def test_demo_review_queue_recheck_and_history(demo: tuple[Api, Backend]) -> None:
+    """데모 백엔드에서 대기 목록(A-21)·중복 다시 확인(A-19)·결정 이력(A-20)이 Neo4j·LLM 없이 돈다."""
+    api, _ = demo
+    blocked = first_draft(api, "spec_03_bom_sts")
+    clean = first_draft(api, "spec_02_hexbolt_variant")
+    page = api.client.get("/api/v1/review-queue").json()
+    assert page["total"] == 2 and page["counts"]["blocked"] == 1 and page["counts"]["approvable"] == 1
+
+    approve = api.post(clean["review_id"], "approve", reviewer="kim", review_round=1, comment="신규 등록")
+    api.run()
+    part_no = api.action(approve.json()["action_id"])["result"]["part_no"]
+    page = api.client.get("/api/v1/review-queue").json()
+    assert [d["recheck"] for d in page["items"]] == [{"part_nos": [part_no], "total": 1}]  # 같은 범위의 새 품번
+
+    recheck = api.post(blocked["review_id"], "recheck", reviewer="lee", review_round=1)
+    assert recheck.status_code == 202, recheck.text
+    api.run()
+    assert api.action(recheck.json()["action_id"])["status"] == "done"
+    after = api.draft(blocked["review_id"])
+    assert after["review_round"] == 2 and after["document"]["recheck"] is None
+    assert part_no in [d["part_no"] for d in after["duplicates"]]
+
+    history = api.client.get(f"/api/v1/reviews/{clean['review_id']}/history").json()
+    assert (history["status"], history["part_no"]) == ("registered", part_no)
+    assert [(e["action"], e["comment"], e["outcome"]) for e in history["entries"]] == [("approve", "신규 등록", "applied")]
+    rechecked = api.client.get(f"/api/v1/reviews/{blocked['review_id']}/history").json()
+    assert [(e["action"], e["reviewer"]) for e in rechecked["entries"]] == [("recheck", "lee")]
