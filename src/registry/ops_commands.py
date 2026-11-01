@@ -23,6 +23,12 @@ RECONCILE_VERIFY_SOURCES = "registry reconcile --verify-sources"  # 보관 원�
 MIGRATE_ORDER = " → ".join((MIGRATE_SCHEMA, MIGRATE_RESERVATIONS, MIGRATE_PARTS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
                             MIGRATE_SOURCES, RECONCILE))
 
+# SQLite → PostgreSQL 한 번만 하는 이전(CR-009 G30·G31). 운영 순서(MIGRATE_ORDER)와 별개다. DATABASE_URL이 PostgreSQL이고 비어 있을 때,
+# 서버·CLI를 끄고 이 순서로 한다. 서버는 두 이전 명령을 마친 뒤 켠다(사이에 켜면 in_review 건의 승인이 체크포인트가 없어 실패한다)
+MIGRATE_OPS_DB = "registry migrate ops-db --from sqlite:///data/ops.sqlite --apply"
+MIGRATE_CHECKPOINTS = "registry migrate checkpoints --from data/checkpoints.sqlite --apply"
+MIGRATE_FROM_SQLITE = " → ".join((MIGRATE_OPS_DB, MIGRATE_CHECKPOINTS, RECONCILE_REPORT))
+
 # 온톨로지 제안(CR-003 4.3~4.5절). apply·reject·reset·mark-synced는 서버와 같은 DATABASE_URL로 실행한다(E39)
 # 안내 문구가 실제로 쓰는 명령만 둔다. apply 명령 자체를 안내하는 곳은 없다(apply의 오류는 이미 apply를 친 사람이 본다, U7)
 ONTOLOGY_SYNC = "registry ontology sync"
