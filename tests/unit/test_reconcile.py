@@ -698,3 +698,39 @@ def test_cli_reconcile_verify_sources_option_and_json(monkeypatch: pytest.Monkey
     payload = json.loads(result.stdout[:result.stdout.rindex("}") + 1])
     assert payload["sources"]["verified"] is True and len(payload["sources"]["not_stored"]) == 1
     assert "- 10 원본을 보관하지 않은 문서 1건" in result.stdout
+
+
+# ---------------------------------------------------------------------------- 검사 12: 작업 없는 processing(B2-FIX)
+
+
+def test_check12_reports_processing_without_an_in_flight_action(env: Env) -> None:
+    idle = env.task("processing")  # 처리 시작·다시 처리이거나 서버 재시작으로 작업이 사라진 건
+    resuming = env.task("processing")
+    env.ops.create_action(action_id=f"{resuming}-r1", review_id=resuming, review_round=1, kind="approve",
+                          request={"action": "approve", "reviewer": "kim"})  # queued 웹 재개 작업이 있다
+    done = env.task("processing")
+    env.ops.create_action(action_id=f"{done}-r1", review_id=done, review_round=1, kind="approve",
+                          request={"action": "approve", "reviewer": "kim"})
+    env.ops.update_action(f"{done}-r1", status="done")
+    env.task("in_review")
+    for apply in (False, True):
+        report = env.reconcile(apply=apply)
+        assert sorted(r["review_id"] for r in report.idle_processing) == sorted([idle, done])
+        assert report.problems == 2
+        lines = cli._reconcile_lines(report, apply)
+        found = [line for line in lines if line.startswith("- 12 ")]
+        assert len(found) == 1 and get_task(env, idle)["review_no"] in found[0]
+        assert "--from-processing" in found[0]
+    assert get_task(env, idle)["status"] == "processing"  # 보고만 한다(--apply도 바꾸지 않는다)
+
+
+def test_check12_scans_every_page(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "PROCESSING_SCAN_PAGE", 2)
+    ids = [env.task("processing") for _ in range(5)]
+    assert sorted(r["review_id"] for r in env.reconcile().idle_processing) == sorted(ids)
+
+
+def test_check12_is_zero_without_processing(env: Env) -> None:
+    env.task("in_review")
+    report = env.reconcile()
+    assert report.idle_processing == [] and report.problems == 0

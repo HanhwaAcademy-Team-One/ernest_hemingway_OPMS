@@ -30,7 +30,7 @@ from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.stores.memory_product_repo import InMemoryProductRepo
-from registry.stores.ops_repo import NoDraftEdits, OpsRepo, SqlOpsRepo
+from registry.stores.ops_repo import NoDraftEdits, OpsRepo, PendingDraftEdits, SqlOpsRepo
 from tests.conftest import TEST_ENV, part_no_format
 
 SPECS = PROJECT_ROOT / "data" / "specs"
@@ -275,8 +275,9 @@ def test_only_known_ops_methods_assign_review_task_status() -> None:
 
 def test_result_does_not_overwrite_a_claim_won_after_stage_review(ctx: RegistryContext, ops: SqlOpsRepo,
                                                                    caplog: pytest.LogCaptureFixture) -> None:
-    """stage_review가 in_review를 쓴 뒤 실행이 결과를 쓰기 전에 CLI resume(claim_review)이 진입을 이기면, 실행은 그
-    processing을 in_review로 되돌리지 않는다. 순서는 Event로 고정한다(review 노드 시작에서 실행 스레드를 붙잡는다)."""
+    """stage_review가 in_review를 쓴 뒤 실행이 결과를 쓰기 전에 다른 쪽(조건만 보는 claim_review)이 진입을 이기면, 실행은 그
+    processing을 in_review로 되돌리지 않는다. 순서는 Event로 고정한다(review 노드 시작에서 실행 스레드를 붙잡는다).
+    CLI resume은 이제 이 틈(payload 기록 전)을 claim_resume으로 막는다(B2-FIX R1, 아래 테스트). 여기서는 결과 쓰기의 보호를 본다."""
     review_id = uploaded(ctx)
     graph = build_graph().compile(checkpointer=InMemorySaver())
     at_review, go = threading.Event(), threading.Event()
@@ -311,3 +312,163 @@ def test_result_is_written_when_the_run_still_holds_the_status(ctx: RegistryCont
     task = ops.get_review_task(review_id)
     assert task is not None and result.status == task["status"] == "in_review"
     assert task["ontology_version"] == result.state["ontology_version"] is not None  # 결과 값까지 썼다
+
+
+# ---------------------------------------------------------------- CLI resume 진입: 그래프가 멈춘 뒤에만(B2-FIX R1)
+
+
+def _hold_run(target: Any, node: str, *, nth: int = 1) -> tuple[threading.Thread, threading.Event, list[Any]]:
+    """target(on_node)을 스레드에서 돌리고 node가 nth번째로 시작할 때 붙잡는다. (스레드, 놓기, 결과)."""
+    arrived, go = threading.Event(), threading.Event()
+    seen = {"n": 0}
+    outcome: list[Any] = []
+
+    def hold(name: str) -> None:
+        if name == node:
+            seen["n"] += 1
+            if seen["n"] == nth:
+                arrived.set()
+                assert go.wait(timeout=30)
+
+    worker = threading.Thread(target=lambda: outcome.append(target(hold)))
+    worker.start()
+    assert arrived.wait(timeout=30)
+    return worker, go, outcome
+
+
+def test_claim_resume_refused_before_the_first_payload_is_recorded(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    """stage_review가 in_review를 쓴 뒤 interrupt 전(review 노드 시작)에는 CLI resume이 진입하지 못하고 아무것도 쓰지 않는다."""
+    review_id = uploaded(ctx)
+    graph = build_graph().compile(checkpointer=InMemorySaver())
+    worker, go, outcome = _hold_run(lambda hold: service.start_document(graph, ctx, review_id, on_node=hold), "review")
+    try:
+        assert status_of(ops, review_id) == "in_review" and ops.current_payload(review_id) is None
+        with pytest.raises(service.ReviewNotPaused) as refused:
+            service.claim_resume(ctx, review_id)
+        assert refused.value.status == "in_review" and status_of(ops, review_id) == "in_review"
+    finally:
+        go.set()
+        worker.join(timeout=60)
+    assert outcome and outcome[0].status == "in_review" and status_of(ops, review_id) == "in_review"
+    assert service.paused_round(ops, review_id) == 1
+    service.claim_resume(ctx, review_id)  # 멈춘 뒤에는 이긴다
+    assert status_of(ops, review_id) == "processing"
+
+
+def test_claim_resume_refused_while_the_next_round_is_being_staged(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    """다음 라운드: 라운드 1 결정(review_action r1) 뒤 stage_review가 in_review를 다시 썼지만 payload r2는 아직이다."""
+    review_id = uploaded(ctx)
+    graph = build_graph().compile(checkpointer=InMemorySaver())
+    service.start_document(graph, ctx, review_id)
+    service.claim_resume(ctx, review_id)
+    decision = {"action": "recheck", "reviewer": "kim", "review_round": 1}
+    worker, go, outcome = _hold_run(
+        lambda hold: service.resume_run(graph, ctx, review_id, decision, on_node=hold), "review", nth=2)
+    try:
+        assert status_of(ops, review_id) == "in_review"
+        payload = ops.current_payload(review_id)
+        assert payload is not None and payload["review_round"] == 1  # 화면은 아직 라운드 1
+        with pytest.raises(service.ReviewNotPaused):
+            service.claim_resume(ctx, review_id)
+        assert status_of(ops, review_id) == "in_review"
+    finally:
+        go.set()
+        worker.join(timeout=60)
+    assert outcome and outcome[0].payload["review_round"] == 2 and status_of(ops, review_id) == "in_review"
+    assert service.paused_round(ops, review_id) == 2
+
+
+def test_claim_resume_reverts_when_the_round_was_resumed_between_check_and_claim(
+        ctx: RegistryContext, ops: SqlOpsRepo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """확인과 진입 사이에 다른 쪽이 라운드 1을 재개(결정 기록)하고 다음 라운드의 in_review까지 썼다 → 진입을 되돌린다."""
+    review_id = uploaded(ctx)
+    graph = build_graph().compile(checkpointer=InMemorySaver())
+    service.start_document(graph, ctx, review_id)
+    real = ops.transition_review_task
+
+    def other_resumed_first(rid: str, **kwargs: Any) -> bool:
+        if kwargs.get("to") == "processing" and not ops.list_review_actions(rid):
+            ops.record_review_action(action_id=f"{rid}-r1", review_id=rid, review_round=1, reviewer="web",
+                                     action="recheck", payload={})
+        return real(rid, **kwargs)
+
+    monkeypatch.setattr(ops, "transition_review_task", other_resumed_first)
+    with pytest.raises(service.ReviewNotPaused):
+        service.claim_resume(ctx, review_id)
+    assert status_of(ops, review_id) == "in_review"  # 작업 없는 processing을 남기지 않았다
+
+
+def test_claim_resume_on_other_status_is_review_busy_with_that_status(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    review_id = uploaded(ctx, "needs_review")  # auto 보류는 재개 진입 상태가 아니다(S1)
+    with pytest.raises(service.ReviewBusy) as lost:
+        service.claim_resume(ctx, review_id)
+    assert not isinstance(lost.value, service.ReviewNotPaused) and lost.value.status == "needs_review"
+    assert status_of(ops, review_id) == "needs_review"
+
+
+# ---------------------------------------------------------------- 재개 진입 상태는 lifecycle 한 곳(B2-FIX S1)
+
+
+def test_resume_from_is_one_constant_without_needs_review() -> None:
+    from registry import cli, lifecycle
+    from registry.api import requests
+
+    assert lifecycle.RESUME_FROM == frozenset({"in_review"})
+    assert service.RESUME_FROM is lifecycle.RESUME_FROM
+    assert cli.RESUME_FROM is lifecycle.RESUME_FROM and requests.RESUME_FROM is lifecycle.RESUME_FROM
+    assert not hasattr(service, "RESUMABLE_STATUSES")
+
+
+def test_resume_entry_does_not_move_needs_review_to_processing(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    review_id = uploaded(ctx, "needs_review")
+    service._enter(ctx, review_id, service.RESUME_FROM)  # resume_run의 진입
+    assert status_of(ops, review_id) == "needs_review"
+
+
+# ---------------------------------------------------------------- 승인·재확인의 저장분 확인은 작업 행과 한 트랜잭션(B2-FIX)
+
+
+def test_create_action_refusing_drafts_rolls_the_claim_back(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    review_id = uploaded(ctx, "in_review")
+    ops.save_draft_edits(review_id, 1, {"material": "SUS316", "length": "30"}, "kim")
+    with pytest.raises(PendingDraftEdits) as pending:
+        _action(ops, review_id, claim={"in_review"}, refuse_drafts=True)
+    assert pending.value.prop_keys == ["length", "material"]
+    assert status_of(ops, review_id) == "in_review" and ops.get_action(f"{review_id}-r1") is None
+    ops.save_draft_edits(review_id, 1, {"material": "", "length": ""}, "kim")  # 저장 취소
+    record, created = _action(ops, review_id, claim={"in_review"}, refuse_drafts=True)
+    assert created and record["status"] == "queued" and status_of(ops, review_id) == "processing"
+
+
+def test_create_action_same_key_is_returned_even_with_drafts(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    """같은 action_id가 있으면(이중 클릭) 저장분과 상관없이 그 작업이다(검사 순서: 같은 요청 → 200이 먼저)."""
+    review_id = uploaded(ctx, "in_review")
+    first, _ = _action(ops, review_id, claim={"in_review"}, refuse_drafts=True)
+    ops.save_draft_edits(review_id, 1, {"material": "SUS316"}, "kim")  # processing 중 저장(A-05)
+    again, created = _action(ops, review_id, claim={"in_review"}, refuse_drafts=True)
+    assert not created and again["action_id"] == first["action_id"]
+
+
+# ---------------------------------------------------------------- 결정 이력은 한 읽기 트랜잭션(B2-FIX)
+
+
+def test_review_history_rows_reads_in_one_read_session(ctx: RegistryContext, ops: SqlOpsRepo,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    review_id = uploaded(ctx, "in_review")
+    ops.record_payload(review_id, 2, {"review_round": 2, "issues": [{"code": "x"}]})
+    ops.record_review_action(action_id=f"{review_id}-r1", review_id=review_id, review_round=1, reviewer="kim",
+                             action="edit", payload={})
+    real = ops.read_session
+    opened = {"n": 0}
+
+    def counting() -> Any:
+        opened["n"] += 1
+        return real()
+
+    monkeypatch.setattr(ops, "read_session", counting)
+    rows = ops.review_history_rows(review_id, lambda actions: [a["review_round"] + 1 for a in actions])
+    assert opened["n"] == 1
+    assert rows is not None and rows["task"]["review_id"] == review_id
+    assert [a["action_id"] for a in rows["actions"]] == [f"{review_id}-r1"]
+    assert rows["payload_issues"] == {2: [{"code": "x"}]}
+    assert ops.review_history_rows("missing-review", lambda actions: []) is None

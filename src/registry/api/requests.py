@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any, BinaryIO
 
 from registry import service
@@ -26,10 +27,10 @@ from registry.contracts import (
 )
 from registry.context import require
 from registry.ids import new_ulid
-from registry.lifecycle import RECHECK, resume_actions_for
+from registry.lifecycle import RECHECK, RESUME_FROM, resume_actions_for
 from registry.nodes.review import action_id as make_action_id
 from registry.proposals import followup
-from registry.stores.ops_repo import NoDraftEdits, ReviewTaskRecord, TaskStatus
+from registry.stores.ops_repo import NoDraftEdits, PendingDraftEdits, ReviewTaskRecord
 from registry.uploads import policy
 
 log = logging.getLogger(__name__)
@@ -123,10 +124,33 @@ def process(svc: ApiServices, doc_id: str) -> DocumentView:
                 service.claim_review(svc.ctx, task["review_id"], from_={task["status"]})
             except service.ReviewBusy as exc:
                 raise _not_processable(exc.status) from exc
-            submit(Job(task["review_id"], kind))  # type: ignore[arg-type]
+            _submit_claimed(svc, submit, Job(task["review_id"], kind), task)  # type: ignore[arg-type]
     except QueueFull as exc:
         raise queue_full(exc) from exc
     return document(svc, _task(svc, task["review_id"]))
+
+
+def _submit_claimed(svc: ApiServices, submit: Callable[[Job], None], job: Job, before: ReviewTaskRecord) -> None:
+    """'처리 중' 진입을 커밋한 뒤 작업을 넣는다. 넣기가 실패하면(B2-FIX, CR-008 U3 위험) 작업 없는 processing을 남기지 않는다:
+    processing일 때만 진입 전 상태(와 실패 사유)로 되돌리고, 재개 작업이면 작업 행을 failed로 쓴 뒤 원래 예외를 올린다.
+    되돌리기·작업 기록이 실패하면 로그만 남긴다(남은 processing은 registry retry --from-processing, reconcile 검사 12)."""
+    try:
+        submit(job)
+    except BaseException as exc:
+        log.exception("작업을 대기열에 넣지 못해 진입을 되돌린다: %s %s", job.kind, job.review_id)
+        _release_claim(svc, job, before, f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def _release_claim(svc: ApiServices, job: Job, before: ReviewTaskRecord, reason: str) -> None:
+    ops = require(svc.ctx.ops, "ops")
+    try:
+        ops.transition_review_task(job.review_id, from_={"processing"}, to=before["status"],
+                                   failed_reason=before["failed_reason"])
+        if job.action_id:
+            ops.update_action(job.action_id, status="failed", error=reason)
+    except Exception:
+        log.exception("진입 되돌리기 실패(processing이 남을 수 있다): %s %s", job.kind, job.review_id)
 
 
 # ---------------------------------------------------------------- 검토 초안(A-04·A-05)
@@ -250,16 +274,16 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
         raise ApiException(409, "INVALID_STATE",
                            "속성을 추출하기 전에는 중복을 다시 확인할 수 없습니다. 클래스를 먼저 지정하세요",
                            {"reason": "not_extracted", "status": task["status"]})
-    if kind in PENDING_EDITS_MESSAGES:
+    if kind in PENDING_EDITS_MESSAGES:  # 자리를 잡기 전의 빠른 거절. 정본 검사는 _create의 트랜잭션 안(refuse_drafts)
         pending = ops.list_draft_edits(review_id)
         if pending:
-            raise ApiException(409, "PENDING_EDITS", PENDING_EDITS_MESSAGES[kind], {"prop_keys": sorted(pending)})
+            raise _pending_edits(kind, sorted(pending))
     decision = {"action": DECISION_ACTION[kind], **body}
     try:
         with svc.runner.slot() as submit:
             record, created = _create(svc, review_id, kind, action_id, round_seen, decision)
             if created:
-                submit(Job(review_id, kind, action_id, record["request"]))
+                _submit_claimed(svc, submit, Job(review_id, kind, action_id, record["request"]), task)
     except QueueFull as exc:
         raise queue_full(exc) from exc
     if not created and record["kind"] != kind:  # 검사 뒤에 다른 요청이 같은 라운드의 다른 종류를 먼저 만들었다
@@ -268,25 +292,32 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
     return action_view(record), 202 if created else 200
 
 
-# 웹 재개의 '처리 중' 진입(CR-008 P18): 검토 대기에서만
-RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
+def _pending_edits(kind: JobKind, prop_keys: list[str]) -> ApiException:
+    return ApiException(409, "PENDING_EDITS", PENDING_EDITS_MESSAGES[kind], {"prop_keys": prop_keys})
+
+
+# 웹 재개의 '처리 중' 진입(CR-008 P18)은 lifecycle.RESUME_FROM(검토 대기에서만, service·cli와 같은 상수)
 
 
 def _create(svc: ApiServices, review_id: str, kind: JobKind, action_id: str, round_seen: int,
             decision: dict[str, Any]) -> tuple[Any, bool]:
     """작업 행을 만든다. 같은 운영 DB 트랜잭션에서 in_review → processing 조건부 전이를 한다(CR-008 P18). 그래서 작업 없는
     processing이 생기지 않고, 반영할 저장분이 없으면(A-12) 전이도 롤백돼 되돌릴 일이 없다. 전이에 지면(다른 요청·CLI가 먼저
-    진입) 같은 action_id·같은 종류의 작업이 있으면 그것을, 없으면 409 INVALID_STATE(details.status는 다시 읽은 값)."""
+    진입) 같은 action_id·같은 종류의 작업이 있으면 그것을, 없으면 409 INVALID_STATE(details.status는 다시 읽은 값).
+    승인·재확인은 같은 트랜잭션에서 저장분이 없음을 확인한다(refuse_drafts, B2-FIX). 바깥 검사 뒤에 커밋된 저장분이 있으면
+    409 PENDING_EDITS이고 전이도 롤백된다."""
     ops = require(svc.ctx.ops, "ops")
     try:
         if kind != "apply":
             return ops.create_action(action_id=action_id, review_id=review_id, review_round=round_seen, kind=kind,
-                                     request=decision, claim=RESUME_FROM)
+                                     request=decision, claim=RESUME_FROM, refuse_drafts=kind in PENDING_EDITS_MESSAGES)
         # 한 운영 DB 트랜잭션에서 저장분을 edit 작업에 담고 지운다
         return ops.take_draft_edits_into_action(review_id, action_id=action_id, review_round=round_seen,
                                                 request=decision, claim=RESUME_FROM)
     except NoDraftEdits as exc:
         raise ApiException(409, "NO_PENDING_EDITS", "반영할 저장분이 없습니다") from exc
+    except PendingDraftEdits as exc:
+        raise _pending_edits(kind, exc.prop_keys) from exc
     except service.ReviewBusy as exc:
         existing = ops.get_action(action_id)
         if existing is not None and existing["kind"] == kind:

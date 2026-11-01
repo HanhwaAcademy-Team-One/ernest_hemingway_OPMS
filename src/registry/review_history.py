@@ -141,14 +141,13 @@ def decision_rounds(actions: Sequence[Mapping[str, Any]]) -> list[int]:
 
 
 def history_view(ops: OpsRepo, review_id: str) -> ReviewHistoryView | None:
-    """A-20. 검토 건이 없으면 None(라우트가 404). 상태와 무관하게(등록·반려·실패 포함) 읽는다."""
-    task = ops.get_review_task(review_id)
-    if task is None:
+    """A-20. 검토 건이 없으면 None(라우트가 404). 상태와 무관하게(등록·반려·실패 포함) 읽는다.
+    검토 건·결정·payload issues는 한 읽기 트랜잭션에서 읽는다(OpsRepo.review_history_rows, B2-FIX)."""
+    rows = ops.review_history_rows(review_id, decision_rounds)
+    if rows is None:
         return None
-    actions = ops.list_review_actions(review_id)
-    rounds = decision_rounds(actions)
-    issues = ops.list_review_payload_issues(review_id, rounds) if rounds else {}
-    entries, omitted = history_entries(actions, issues, task["status"])
+    task, actions = rows["task"], rows["actions"]
+    entries, omitted = history_entries(actions, rows["payload_issues"], task["status"])
     return ReviewHistoryView(
         review_id=task["review_id"], review_no=task["review_no"], status=task["status"],
         part_no=task["part_no"] if task["status"] == "registered" else None, entries=entries, omitted=omitted,

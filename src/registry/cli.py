@@ -154,22 +154,32 @@ def _read_upload(path: Path, settings: Settings) -> tuple[str, bytes]:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
 
 
-# CLI의 '처리 중' 진입(CR-008 P18). 서버(웹 실행기)와 같은 운영 DB 조건부 전이라 한쪽만 이긴다
-RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
+# CLI의 '처리 중' 진입(CR-008 P18). 서버(웹 실행기)와 같은 운영 DB 조건부 전이라 한쪽만 이긴다.
+# 재개는 lifecycle.RESUME_FROM(service·requests와 같은 상수, B2-FIX S1)에 '그래프가 멈춤'을 더한다(service.claim_resume)
+RESUME_FROM: frozenset[TaskStatus] = service.RESUME_FROM
 RETRY_FROM: frozenset[TaskStatus] = frozenset({"failed"})
 RETRY_FROM_PROCESSING: frozenset[TaskStatus] = RETRY_FROM | {"processing"}
 FROM_PROCESSING_WARNING = ("경고: --from-processing은 processing으로 남은 건(서버 재시작 등)을 이어 간다. "
                            "서버(웹 실행기)가 이 건을 돌리고 있지 않을 때만 쓴다. 돌고 있으면 같은 thread가 둘이 된다")
 
 
-def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus]) -> str:
-    """review_id|review_no → review_id. 처리 중 진입(service.claim_review)에 지면 지금 상태를 보이고 종료 코드 1.
-    진 경우 운영 DB·체크포인트는 바뀌지 않는다."""
+def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus], *, paused: bool = False) -> str:
+    """review_id|review_no → review_id. 처리 중 진입(service.claim_review, paused면 service.claim_resume)에 지면 지금 상태를
+    보이고 종료 코드 1. 진 경우 운영 DB·체크포인트는 바뀌지 않는다.
+    이긴 뒤 실행 함수가 _drive에 들어가기 전에 예외가 나면(예: 그래프·운영 DB 오류) 검토 건이 processing으로 남을 수 있다.
+    그때는 서버가 그 건을 돌리지 않는 것을 확인하고 `registry retry --from-processing`으로 잇는다(B2-FIX S6)."""
     try:
         review_id = service.resolve(ctx, review)
-        service.claim_review(ctx, review_id, from_=from_)
+        if paused:
+            service.claim_resume(ctx, review_id)
+        else:
+            service.claim_review(ctx, review_id, from_=from_)
     except service.ReviewNotFound as exc:
         typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
+        raise typer.Exit(1) from exc
+    except service.ReviewNotPaused as exc:
+        typer.echo(f"검토 건 {review}은(는) 아직 이번 라운드의 검토 화면을 기록하는 중이라(그래프가 멈추기 전) 시작하지 "
+                   "않습니다. 잠시 뒤 다시 시도하세요", err=True)
         raise typer.Exit(1) from exc
     except service.ReviewBusy as exc:
         allowed = ", ".join(sorted(from_))
@@ -225,7 +235,7 @@ def resume(
                                     "comment": comment}.items() if v}
     ReviewDecisionIn.model_validate(decision)  # 상태를 바꾸기 전에 형식부터 거른다(잘못된 입력이 processing을 남기지 않게)
     with _pipeline() as (graph, ctx), _part_no_errors():
-        review_id = _claim(ctx, review, RESUME_FROM)
+        review_id = _claim(ctx, review, RESUME_FROM, paused=True)
         _report(service.resume_run(graph, ctx, review_id, decision))
 
 
@@ -250,7 +260,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
               verify_sources: Annotated[bool, typer.Option(
         "--verify-sources", help="보관 원본 전체를 읽어 SHA-256을 기록과 비교한다(검사 10b'. 기본은 크기만)")] = False) -> None:
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
-    원본 보관 검사 10, 표시 번호 중복 검사 11).
+    원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
@@ -277,7 +287,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
                          "stale_approved": report.proposals.stale_approved,
                          "conflicts": report.proposals.conflicts},
            "sources": _sources_json(report.sources),
-           "display_numbers": report.display_numbers})
+           "display_numbers": report.display_numbers, "idle_processing": report.idle_processing})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -305,7 +315,7 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         lines.append(f"- 5 반려 폐기 뒤 운영 DB 기록이 빠진 검토 건 {len(found.rejected_not_recorded)}건({nos}). "
                      "`registry retry <review_no>`로 이어 간다")
     return (lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
-            + _source_lines(report.sources) + _display_number_lines(report))
+            + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report))
 
 
 def _sources_json(found: SourceFindings) -> dict[str, Any]:
@@ -391,6 +401,17 @@ def _display_number_lines(report: service.ReconcileReport) -> list[str]:
         lines.append(f"- 11 같은 표시 번호를 가진 {label} {len(groups)}개 번호({shown}). 보고만 한다. "
                      f"키({key})가 달라 데이터는 그대로이고 번호 정리는 사람이 한다. 그동안 CLI에는 {key}를 넘긴다")
     return lines
+
+
+def _processing_lines(report: service.ReconcileReport) -> list[str]:
+    """검사 12(B2-FIX). 보고만 한다(서버 시작 때도 일괄 정리하지 않는다)."""
+    rows = report.idle_processing
+    if not rows:
+        return []
+    shown = ", ".join(f"{row['review_no']}({row['current_stage'] or '-'}, {row['updated_at']})" for row in rows)
+    return [f"- 12 processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건 {len(rows)}건({shown}). "
+            "보고만 한다. 서버·CLI가 지금 돌리는 처리일 수 있으니 마지막 갱신 시각을 보고, 돌리고 있지 않으면(서버 재시작 등) "
+            "`registry retry <review_no> --from-processing`으로 잇는다"]
 
 
 @app.command()

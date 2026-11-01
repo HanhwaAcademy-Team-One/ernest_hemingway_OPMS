@@ -28,6 +28,7 @@ from registry.config import PROJECT_ROOT, load_settings
 from registry.context import Backend, RegistryContext, build_backend
 from registry.graph import build_graph
 from registry.ids import new_ulid
+from registry.lifecycle import RESUME_FROM
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
 from registry.nodes.stage_review import stage_review
@@ -83,8 +84,9 @@ def test_sync_runner_records_stages_and_stops_in_review(ctx: RegistryContext) ->
                     proposals=fake_proposals(ctx.ops))
     review_id = upload(ctx)
     with runner.slot() as submit:
+        service.claim_review(ctx, review_id, from_={"uploaded"})  # 넣는 쪽(A-02)이 자리 안에서 먼저 진입한다(B2-FIX R2)
         submit(Job(review_id, "start"))
-    assert task(ctx, review_id)["status"] == "processing" and runner.pending == 1  # 넣는 순간 processing, 아직 돌지 않음
+    assert task(ctx, review_id)["status"] == "processing" and runner.pending == 1  # 진입 뒤 넣었고 아직 돌지 않음
     assert runner.run_pending() == 1
     after = task(ctx, review_id)
     assert after["status"] == "in_review" and after["current_stage"] == "review" and runner.pending == 0
@@ -144,7 +146,8 @@ def test_recheck_job_resumes_to_next_round_and_keeps_drafts(ctx: RegistryContext
     runner.run_pending()
     action_id = f"{review_id}-r1"
     decision = {"action": "recheck", "reviewer": "kim", "review_round": 1}
-    ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="recheck", request=decision)
+    ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="recheck", request=decision,
+                          claim=RESUME_FROM)  # 웹 재개처럼 작업 행과 함께 진입한다
     with runner.slot() as submit:
         submit(Job(review_id, "recheck", action_id, decision))
     assert task(ctx, review_id)["status"] == "processing"
@@ -187,7 +190,8 @@ def test_failed_resume_marks_action_failed(ctx: RegistryContext) -> None:
     review_id = upload(ctx)
     action_id = f"{review_id}-r1"
     decision = {"action": "approve", "reviewer": "kim"}
-    ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="approve", request=decision)
+    ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="approve", request=decision,
+                          claim={"uploaded"})  # 진입은 넣는 쪽의 일이다(B2-FIX R2). 잘못된 순서를 흉내 내려고 uploaded에서
     with runner.slot() as submit:  # 그래프를 시작하지 않은 검토 건에 재개를 넣으면(잘못된 순서) 작업이 실패로 남는다
         submit(Job(review_id, "approve", action_id, decision))
     runner.run_pending()
@@ -207,6 +211,27 @@ def test_thread_runner_drains_on_close(ctx: RegistryContext) -> None:
     with pytest.raises(RuntimeError):
         with runner.slot():
             pass
+
+
+def test_submit_does_not_write_the_review_task(ctx: RegistryContext) -> None:
+    """B2-FIX R2(8.4절 규칙 6): submit은 운영 DB에 쓰지 않는다. 진입하지 않고 넣으면 상태·실패 사유가 그대로다."""
+    assert ctx.ops is not None
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    ctx.ops.update_review_task(review_id, status="failed", failed_reason="이전 실패")
+    before = task(ctx, review_id)
+    with runner.slot() as submit:
+        submit(Job(review_id, "retry"))
+    after = task(ctx, review_id)
+    assert (after["status"], after["failed_reason"], after["updated_at"]) == ("failed", "이전 실패", before["updated_at"])
+    assert runner.pending == 1
+    runner.close()
+
+
+def test_runner_source_has_no_unconditional_status_write() -> None:
+    """실행기의 상태 쓰기는 조건부 전이(실패 기록)뿐이다. update_review_task(status=…)를 다시 넣지 않는다."""
+    source = (PROJECT_ROOT / "src" / "registry" / "api" / "runner.py").read_text(encoding="utf-8")
+    assert not re.search(r"update_review_task\([^)]*status=", source)
 
 
 def test_returned_issues_are_feedback_only() -> None:

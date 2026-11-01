@@ -843,6 +843,7 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
   - 작업 결과(review_task·api_action·제안 행)도 같은 펜스 조건 아래 한 트랜잭션에서 쓴다. 임대를 잃은 작업은 결과를 쓰지 않는다
   - **설정 검증**: `job.lease_seconds`는 노드 하나의 최대 시간보다 커야 한다. 최대 시간 = `llm.request_timeout × retry.max_attempts` + 재시도 대기 합(`retry.initial_interval × (backoff^0 + … + backoff^(max_attempts-2))`) + 여유. 설정 모델의 검증기가 이보다 작으면 시작을 거부한다(지금 값으로 60×3 + 1+2 = 183초 → `lease_seconds`는 그보다 크게)
 - D6 해결: 재시작해도 작업이 남고, 작업 표가 '처리 중'의 정본이 된다
+- **워터마크는 커밋 순서 값으로**(B2-FIX, [25] S2): CR-004 재확인 힌트의 `new_part_watermark`(= `max(new_part_event.id)`)는 SQLite에서는 쓰기가 직렬(BEGIN IMMEDIATE)이라 id 순서가 커밋 순서와 같다. PostgreSQL의 시퀀스(IDENTITY·SERIAL)는 **발급 순서이지 커밋 순서가 아니다**: id 10이 먼저 커밋되고 id 9가 늦게 커밋되면, 그 사이에 읽은 워터마크 10이 9를 영영 건너뛴다(힌트 누락). 이전 때 워터마크를 커밋 순서를 지키는 값으로 바꾼다. 후보: 사건 INSERT 트랜잭션이 `new_part_event`용 카운터 행을 `FOR UPDATE`로 올려 그 값을 쓰기(사건 쓰기끼리 직렬, 커밋 순서 = 값 순서), 또는 읽을 때 `pg_snapshot_xmin(pg_current_snapshot())`보다 오래된 트랜잭션의 사건만 워터마크로 인정. M1 이전 테스트에 '늦게 커밋된 작은 id' 경합을 넣는다
 
 #### M4 다중 프로세스
 
@@ -964,6 +965,16 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
 | `runner_workers` 기본값 | 통과하면 2 | **2** | U5 |
 
 **가번호 → 확정 번호**: 본문의 'reconcile 검사 10'(P20·4.5절·6.1절·7절 U1·8.1절 U1·9.2 M1 표 등)은 모두 **검사 11**로 읽는다. 새 API·이슈 코드는 없다.
+
+## 구현 중 달라진 점(B2-FIX-A, 마무리 교차 검토 반영: 실행·재개·진입 정리)
+
+- **CLI resume의 진입에 '그래프가 멈춤'을 더했다**([25] R1): `stage_review`는 interrupt 체크포인트 전에 in_review를 쓰므로, 상태만 보는 진입은 그래프가 아직 도는 중에 이길 수 있었다. `service.claim_resume`은 `claim_review(RESUME_FROM)` 앞뒤로 `paused_round`(최신 payload 라운드 R에 결정 `review_action` R이 아직 없음)를 본다. payload는 그래프가 멈춘 뒤에만 기록되고, 라운드 R의 결정은 다음 라운드의 in_review보다 먼저 쓰이므로 다음 라운드를 처리하는 동안에도 막힌다(`review_task.review_round`는 노드가 쓰지 않아 이 판단에 쓸 수 없다). 확인 → 진입 사이에 다른 쪽이 그 라운드를 재개했으면 진입을 processing → in_review로 되돌리고 `ReviewNotPaused`(`ReviewBusy`의 하위). 노드는 바꾸지 않았다. 남는 틈: 되돌리기 전에 그 다른 실행의 결과 쓰기(`_record_result`)가 지면 결과 값(review_round 등)이 빠진 채 in_review가 되고, 그 실행이 그 틈에 죽으면 failed 대신 in_review가 남는다(둘 다 위 경합의 경합이라 보고만). `_record_result` docstring을 '진입이 이기는 틈은 payload 기록과 결과 쓰기 사이뿐'으로 고쳤다
+- **실행기 `slot()`의 무조건 processing 쓰기를 지웠다**([25] R2, [db] 위험, 8.4절 규칙 6): 모든 파이프라인 진입(A-02 `claim_review`, 재개 `create_action(claim=…)`·`take_draft_edits_into_action(claim=…)`)이 자리 안에서 먼저 조건부 전이를 이긴다. U3에서 '같은 값을 다시 쓰는 것'이라 남겼던 쓰기다. 진입을 커밋한 뒤 넣기가 실패하면 `requests._submit_claimed`가 processing일 때만 진입 전 상태와 실패 사유로 되돌리고, 재개 작업이면 작업 행을 failed로 쓴 뒤 원래 예외를 올린다(500). 반영(A-12)은 저장분이 그 작업 행의 `request.edits`에 남고 같은 라운드에서 다시 반영하면 실패한 작업을 200으로 받는다(D6과 같은 한계, 9.3 F1). 테스트에서 진입 없이 바로 넣던 준비(`test_runner.py` 셋)는 실제 진입처럼 `claim_review`·`create_action(claim=…)`을 먼저 부르게 고쳤다(기대값은 그대로)
+- **승인·재확인의 저장분 확인을 작업 행과 한 트랜잭션에**([db] 위험): `create_action`에 키워드 인자 `refuse_drafts: bool = False`를 더했다(`claim=`과 같은 모양의 가장 작은 변경, 기본값이 있어 기존 호출은 그대로. 슈퍼바이저 지시). 참이면 검토 건 행을 잠그고 → 같은 action_id면 그 작업 → 전이 → 저장분이 있으면 `PendingDraftEdits`(전이도 롤백) → 작업 행. 라우트의 바깥 검사(`list_draft_edits`)는 자리를 잡기 전의 빠른 거절로 남겼다(검사 순서 409 PENDING_EDITS → 429를 바꾸지 않게). 정본은 트랜잭션 안이다
+- **재개 진입 상태를 한 곳에**([25] S1): `lifecycle.RESUME_FROM = {"in_review"}`. `service`(`resume_run`의 `_enter`, 옛 `RESUMABLE_STATUSES`는 지움)·`cli`·`requests`가 같은 객체를 쓴다. needs_review(auto 보류)는 빠졌다: `resume_run`은 needs_review에서 processing으로 들어가지 않는다
+- **결정 이력(A-20)을 한 읽기 트랜잭션에서**([db] 낮음): `OpsRepo.review_history_rows(review_id, payload_rounds)`(새 Protocol 선언. 읽을 라운드 규칙은 `review_history.decision_rounds`를 넘긴다)
+- **서버 시작 때 processing을 일괄 failed로 정리하지 않는다**(슈퍼바이저 결정): CLI가 쥔 processing과 구별할 수 없다(소유자 열은 스키마 변경 → M3 임대). 대신 reconcile **검사 12**(다음 빈 번호, 10=CR-006, 11=U1)가 'processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건'을 보고만 한다(대기열은 서버 메모리라 CLI에서 보이지 않으므로 지금 도는 처리 시작·다시 처리도 나온다. 마지막 갱신 시각을 함께 보인다). 복구는 사람이 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 `registry retry --from-processing`. CLI는 진입을 이긴 뒤 `_drive`의 try 밖(검토 건 해석·진입 직후)에서 예외가 나면 processing이 남을 수 있고([25] S6), 같은 방법으로 잇는다(PRD #runtime, README)
+- M3 계획에 '워터마크는 커밋 순서 값으로'를 더했다([25] S2)
 
 ## 사용자 반영 대기(CLAUDE.md, F7)
 

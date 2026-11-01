@@ -232,3 +232,85 @@ def test_web_approve_first_then_cli_resume_exits_1(api: Api, monkeypatch: pytest
     assert status_of(api, rid) == "processing" and api.ops.list_review_actions(rid) == []
     api.run()
     assert api.action(queued.json()["action_id"])["result"]["review_status"] == "registered"
+
+
+# ---------------------------------------------------------------- 진입 뒤 넣기 실패(B2-FIX R2, CR-008 U3 위험)
+
+
+class _BrokenPut:
+    """자리는 잡히지만 넣기(put)가 실패하는 대기열(실행기 Runner._queue 자리에 끼운다)."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    @contextmanager
+    def slot(self) -> Iterator[Any]:
+        with self.inner.slot():
+            def put(job: Any) -> None:
+                raise OSError("대기열 넣기 실패")
+            yield put
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
+def break_put(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api.services.runner, "_queue", _BrokenPut(api.services.runner._queue))
+
+
+def test_process_put_failure_reverts_the_claim(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    doc = api.upload(f"{SPEC}.md").json()
+    break_put(api, monkeypatch)
+    with pytest.raises(OSError, match="대기열 넣기 실패"):
+        api.process(doc["doc_id"])
+    assert status_of(api, doc["review_id"]) == "uploaded"  # 작업 없는 processing을 남기지 않는다
+    monkeypatch.undo()
+    assert api.services.runner.pending == 0 and api.run() == 0
+
+
+def test_retry_put_failure_restores_failed_with_its_reason(make: ApiFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    api = make(GoldLLM.from_file(GOLD / f"{SPEC}.llm.json"))
+    doc = api.upload(f"{SPEC}.md").json()
+    api.ops.update_review_task(doc["review_id"], status="failed", failed_reason="ValueError: 이전 실패")
+    break_put(api, monkeypatch)
+    with pytest.raises(OSError):
+        api.process(doc["doc_id"])
+    task = api.ops.get_review_task(doc["review_id"])
+    assert task is not None and (task["status"], task["failed_reason"]) == ("failed", "ValueError: 이전 실패")
+
+
+def test_resume_put_failure_reverts_the_claim_and_fails_the_action(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    draft = api.start(f"{SPEC}.md")
+    rid = draft["review_id"]
+    break_put(api, monkeypatch)
+    with pytest.raises(OSError):
+        api.post(rid, "approve", **round_of(draft))
+    assert status_of(api, rid) == "in_review"
+    action = api.ops.get_action(f"{rid}-r{draft['review_round']}")
+    assert action is not None and action["status"] == "failed" and "대기열 넣기 실패" in (action["error"] or "")
+    monkeypatch.undo()
+    assert api.services.runner.pending == 0
+
+
+# ---------------------------------------------------------------- 저장분 확인과 작업 행 사이의 저장(B2-FIX)
+
+
+@pytest.mark.parametrize("kind", ["approve", "recheck"])
+def test_edits_saved_between_check_and_create_are_409_pending_edits(api: Api, monkeypatch: pytest.MonkeyPatch,
+                                                                    kind: str) -> None:
+    """바깥 검사(list_draft_edits)는 저장분 없음을 봤고, 작업 행을 만들기 직전에 다른 요청의 저장(A-05)이 커밋됐다."""
+    draft = api.start(f"{SPEC}.md")
+    rid = draft["review_id"]
+    real = api.ops.create_action
+
+    def save_first(**kwargs: Any) -> Any:
+        api.ops.save_draft_edits(rid, draft["review_round"], {"material": "SUS316"}, "lee")
+        return real(**kwargs)
+
+    monkeypatch.setattr(api.ops, "create_action", save_first)
+    res = api.post(rid, kind, **round_of(draft))
+    assert res.status_code == 409 and code(res) == "PENDING_EDITS"
+    assert res.json()["error"]["details"] == {"prop_keys": ["material"]}
+    assert status_of(api, rid) == "in_review"  # 전이도 함께 롤백됐다
+    assert api.ops.get_action(f"{rid}-r{draft['review_round']}") is None and api.services.runner.pending == 0
+    assert set(api.ops.list_draft_edits(rid)) == {"material"}
