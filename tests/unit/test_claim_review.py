@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -209,7 +210,9 @@ def test_own_statuses_remember_only_the_last_written_status(ctx: RegistryContext
     own.update_review_task(review_id, status="in_review")
     own.update_review_task(review_id, current_stage="review")  # 상태가 없는 쓰기는 기억을 바꾸지 않는다
     own.update_review_task(review_id, status="rejected")
-    assert own.last == "rejected" and own.held == {"processing", "rejected"}
+    assert own.last == "rejected" and own.held == {"rejected"}  # 상태를 쓴 뒤의 processing은 다른 쪽의 진입이다
+    own.record_registration(review_id, "P-00000000009", {}, [])
+    assert own.held == {"registered"} and status_of(ops, review_id) == "registered"
 
 
 def test_own_statuses_forward_every_ops_repo_method(ops: SqlOpsRepo) -> None:
@@ -218,10 +221,13 @@ def test_own_statuses_forward_every_ops_repo_method(ops: SqlOpsRepo) -> None:
     names = [n for n, v in vars(OpsRepo).items() if callable(v) and not n.startswith("_")]
     assert "update_review_task" in names and "create_action" in names
     for name in names:
-        if name == "update_review_task":
-            assert getattr(own, name).__func__ is service._OwnStatuses.update_review_task
+        if name in WRAPPED:
+            assert getattr(own, name).__func__ is getattr(service._OwnStatuses, name)
         else:
             assert getattr(own, name) == getattr(ops, name), name
+
+
+WRAPPED = ("update_review_task", "record_registration")  # 상태를 쓰는 메서드(_OwnStatuses가 감싼다)
 
 
 def _calls(path: Path) -> Iterator[ast.Call]:
@@ -242,6 +248,65 @@ def test_nodes_write_status_only_through_update_review_task() -> None:
             name = call.func.attr  # type: ignore[attr-defined]
             if name in ("transition_review_task", "claim_review"):
                 bad.append(f"{path.name}:{call.lineno} {name}")
-            elif name in ops_methods and name != "update_review_task" and any(k.arg == "status" for k in call.keywords):
+            elif name in ops_methods and name not in WRAPPED and any(k.arg == "status" for k in call.keywords):
                 bad.append(f"{path.name}:{call.lineno} {name}(status=…)")
     assert bad == []
+
+
+def test_only_known_ops_methods_assign_review_task_status() -> None:
+    """운영 DB 구현에서 status를 대입하는 메서드는 정해져 있다. 노드가 부르는 메서드 중 상태를 쓰는 것이 늘면
+    _OwnStatuses가 그것도 감싸야 한다(감싸지 않으면 결과 쓰기·실패 기록이 그 상태를 '자기가 쥔 것'으로 모른다)."""
+    tree = ast.parse((PROJECT_ROOT / "src" / "registry" / "stores" / "ops_repo.py").read_text(encoding="utf-8"))
+    assigning: set[str] = set()
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            targets = node.targets if isinstance(node, ast.Assign) else []
+            flat = [e for t in targets for e in (t.elts if isinstance(t, ast.Tuple) else [t])]
+            if any(isinstance(t, ast.Attribute) and t.attr == "status" for t in flat):
+                assigning.add(fn.name)
+    assert assigning == {"__init__", "record_registration"}  # __init__은 ReviewBusy.status
+
+
+# ---------------------------------------------------------------- 결과 쓰기도 자기가 쥔 상태일 때만(슈퍼바이저 U3 지시)
+
+
+def test_result_does_not_overwrite_a_claim_won_after_stage_review(ctx: RegistryContext, ops: SqlOpsRepo,
+                                                                   caplog: pytest.LogCaptureFixture) -> None:
+    """stage_review가 in_review를 쓴 뒤 실행이 결과를 쓰기 전에 CLI resume(claim_review)이 진입을 이기면, 실행은 그
+    processing을 in_review로 되돌리지 않는다. 순서는 Event로 고정한다(review 노드 시작에서 실행 스레드를 붙잡는다)."""
+    review_id = uploaded(ctx)
+    graph = build_graph().compile(checkpointer=InMemorySaver())
+    at_review, go = threading.Event(), threading.Event()
+    outcome: list[Any] = []
+
+    def hold_at_review(name: str) -> None:
+        if name == "review":  # stage_review는 이미 in_review를 썼다
+            at_review.set()
+            assert go.wait(timeout=30)
+
+    def run() -> None:
+        outcome.append(service.start_document(graph, ctx, review_id, on_node=hold_at_review))
+
+    worker = threading.Thread(target=run)
+    with caplog.at_level(logging.WARNING, logger="registry.service"):
+        worker.start()
+        assert at_review.wait(timeout=30)
+        assert status_of(ops, review_id) == "in_review"
+        service.claim_review(ctx, review_id, from_={"in_review"})  # 다른 프로세스(CLI resume)가 이겼다
+        go.set()
+        worker.join(timeout=60)
+    assert not worker.is_alive() and outcome and outcome[0].status == "in_review"  # 그래프 결과는 그대로
+    assert status_of(ops, review_id) == "processing"  # 덮지 않았다
+    assert ops.current_payload(review_id) is not None
+    assert "실행 결과 상태를 쓰지 않음" in caplog.text
+
+
+def test_result_is_written_when_the_run_still_holds_the_status(ctx: RegistryContext, ops: SqlOpsRepo) -> None:
+    review_id = uploaded(ctx)
+    graph = build_graph().compile(checkpointer=InMemorySaver())
+    result = service.start_document(graph, ctx, review_id)
+    task = ops.get_review_task(review_id)
+    assert task is not None and result.status == task["status"] == "in_review"
+    assert task["ontology_version"] == result.state["ontology_version"] is not None  # 결과 값까지 썼다

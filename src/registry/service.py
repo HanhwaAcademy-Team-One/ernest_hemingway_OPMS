@@ -128,8 +128,9 @@ class _OwnStatuses:
     """운영 DB를 감싸 이 실행이 update_review_task로 마지막에 쓴 status 하나를 기억한다(CR-008 P19 '자기가 쥔 상태').
     stage_review(in_review)·review(rejected·needs_review)는 그래프 안에서 상태를 쓰고, 그 뒤에 노드가 죽을 수 있다.
     그때 지금 상태가 이 마지막 값이면 이 실행이 쥔 것이다(그 뒤에 다른 쪽이 바꿨으면 값이 달라 덮지 않는다).
-    노드가 상태를 쓰는 OpsRepo 메서드는 update_review_task 하나뿐이다(transition_review_task·claim_review는 부르지 않는다.
-    tests/unit/test_claim_review.py의 정적 검사). 나머지 메서드는 그대로 넘긴다. Protocol 메서드를 하나씩 옮겨 적지 않는 것은
+    상태를 한 번 쓴 뒤의 processing은 이 실행의 것이 아니다(다른 요청·CLI가 그 상태에서 '처리 중' 진입을 이겼다).
+    노드가 상태를 쓰는 OpsRepo 메서드는 update_review_task(status=…)와 record_registration(registered) 둘뿐이다
+    (transition_review_task·claim_review는 부르지 않는다. tests/unit/test_claim_review.py의 정적 검사). 나머지 메서드는 그대로 넘긴다. Protocol 메서드를 하나씩 옮겨 적지 않는 것은
     다른 CR이 OpsRepo에 메서드를 더해도 노드가 AttributeError로 죽지 않게 하려는 것이고, 모든 Protocol 메서드가 안쪽 구현으로
     넘어가는지는 같은 테스트가 확인한다."""
 
@@ -142,13 +143,18 @@ class _OwnStatuses:
         if "status" in fields:  # 쓰기가 성공한 값만 기억한다
             self.last = fields["status"]
 
+    def record_registration(self, review_id: str, part_no: str, final_values: Mapping[str, Any],
+                            events: list[Mapping[str, Any]]) -> None:
+        self._inner.record_registration(review_id, part_no, final_values, events)
+        self.last = "registered"  # 등록 순서 7이 review_task를 registered로 쓴다
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
     @property
     def held(self) -> set[TaskStatus]:
-        """이 실행이 쥔 상태: processing과 마지막으로 쓴 값."""
-        return {"processing"} | ({self.last} if self.last is not None else set())
+        """이 실행이 쥔 상태: 아직 상태를 쓰지 않았으면 processing(진입한 값), 썼으면 마지막으로 쓴 값 하나."""
+        return {self.last} if self.last is not None else {"processing"}
 
 
 def _record_failed(ops: OpsRepo, review_id: str, own: _OwnStatuses, exc: BaseException) -> None:
@@ -169,15 +175,15 @@ def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
     task = _task(ops, review_id)
     own = _OwnStatuses(ops)
     try:
-        return _drive_steps(graph, replace(ctx, ops=cast(OpsRepo, own)), task, graph_input, on_node)
+        return _drive_steps(graph, replace(ctx, ops=cast(OpsRepo, own)), own, task, graph_input, on_node)
     except BaseException as exc:
         _record_failed(ops, review_id, own, exc)
         raise
 
 
-def _drive_steps(graph: Graph, ctx: RegistryContext, task: ReviewTaskRecord, graph_input: Any,
+def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: ReviewTaskRecord, graph_input: Any,
                  on_node: OnNode | None) -> RunResult:
-    """_drive의 본체. ctx.ops는 _OwnStatuses다(결과 기록도 그것으로 써 마지막 상태를 기억한다)."""
+    """_drive의 본체. ctx.ops는 own(_OwnStatuses)이다. 결과 상태는 이 실행이 쥔 상태일 때만 쓴다(_record_result)."""
     ops, review_id = require(ctx.ops, "ops"), task["review_id"]
     known = {**(graph_input if isinstance(graph_input, dict) else {}), **graph.get_state(_thread(review_id)).values}
     version = known.get("ontology_version") or require(ctx.ontology, "ontology").current_version()
@@ -187,10 +193,23 @@ def _drive_steps(graph: Graph, ctx: RegistryContext, task: ReviewTaskRecord, gra
     if payload is not None:
         ops.record_payload(review_id, payload["review_round"], payload)
     status = values.get("status", task["status"])
-    ops.update_review_task(review_id, status=status, review_round=values.get("review_round", 0),
-                           class_code=values.get("class_code"), ontology_version=values.get("ontology_version"),
-                           part_no=values.get("part_no") if status == "registered" else None, failed_reason=None)
+    _record_result(own, review_id, status, values)
     return RunResult(review_id=review_id, review_no=task["review_no"], status=status, payload=payload, state=values)
+
+
+def _record_result(own: _OwnStatuses, review_id: str, status: TaskStatus, values: Mapping[str, Any]) -> None:
+    """결과 상태를 이 실행이 쥔 상태(own.held)일 때만 쓴다(CR-008 P19). 예: stage_review가 in_review를 쓴 뒤 결과를 쓰기 전에
+    CLI resume·웹 재개가 in_review → processing 진입을 이겼으면, 무조건 쓰기는 그 processing을 in_review로 되돌린다.
+    졌으면 결과 값은 쓰지 않고(다른 쪽이 이미 이어 간다) 로그만 남긴다. 그래프 결과(체크포인트·payload)는 그대로다."""
+    fields = {"review_round": values.get("review_round", 0), "class_code": values.get("class_code"),
+              "ontology_version": values.get("ontology_version"),
+              "part_no": values.get("part_no") if status == "registered" else None, "failed_reason": None}
+    if own.transition_review_task(review_id, from_=own.held, to=status, **fields):
+        own.last = status
+        return
+    task = own.get_review_task(review_id)
+    log.warning("실행 결과 상태를 쓰지 않음(다른 쪽이 이미 이어 감, 지금 %s, 결과 %s): %s",
+                task["status"] if task else None, status, review_id)
 
 
 def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
