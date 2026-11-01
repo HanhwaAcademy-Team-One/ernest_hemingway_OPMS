@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import unicodedata
 import zipfile
-from collections.abc import Awaitable, Callable, Iterator, MutableMapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
@@ -22,11 +22,11 @@ from registry.api import requests
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.gates import GateBusy
+from registry.api.sources import StoredDownload, stream_stored
 from registry.contracts import BatchSkipView, UploadBatchView
 from registry.context import require
 from registry.ids import new_ulid
-from registry.sources.media import download_headers
-from registry.sources.store import STREAM_CHUNK_BYTES, SourceFileStore, SourceMissing, archive_key, sha256_stream
+from registry.sources.store import archive_key
 from registry.stores.ops_repo import UploadBatchRecord
 from registry.uploads import archive as zips
 from registry.uploads import policy
@@ -37,8 +37,6 @@ from registry.uploads.batch import (
 
 Part = tuple[str | None, BinaryIO]  # (업로드 파일 이름, 내용 스트림)
 Reader = Callable[[int, int], bytes]  # (항목 index, 예산) → 바이트
-Scope = MutableMapping[str, Any]
-Message = MutableMapping[str, Any]
 
 
 @dataclass
@@ -268,57 +266,15 @@ def batch(svc: ApiServices, batch_id: str) -> UploadBatchView:
 # ---------------------------------------------------------------- A-28 압축 원본 내려받기
 
 
-class GatedStreamingResponse(StreamingResponse):
-    """전송이 끝나거나 끊기거나 취소돼도(생성기를 시작하기 전 끊김 포함) 게이트 자리를 놓는 스트림 응답."""
-
-    def __init__(self, content: Iterator[bytes], *, release: Callable[[], None], headers: dict[str, str]) -> None:
-        super().__init__(content, headers=headers)
-        self._release = release
-
-    async def __call__(self, scope: Scope, receive: Callable[[], Awaitable[Message]],
-                       send: Callable[[Message], Awaitable[None]]) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            self._release()
-
-
-def _chunks(store: SourceFileStore, key: str) -> Iterator[bytes]:
-    with store.open(key) as stream:
-        yield from iter(lambda: stream.read(STREAM_CHUNK_BYTES), b"")
-
-
 def archive_source(svc: ApiServices, batch_id: str) -> StreamingResponse:
-    """A-28. 묶음 행 → storage_key(폴더 묶음은 404 SOURCE_NOT_STORED) → 게이트(429) → 스트리밍 해시 비교(404·409) → 청크 전송."""
+    """A-28. 묶음 행 → storage_key(폴더 묶음은 404 SOURCE_NOT_STORED) → 게이트(429) → 스트리밍 해시 비교(404·409) → 청크 전송.
+    게이트·해시·전송은 A-24와 같은 공용 함수(api.sources.stream_stored)다."""
     record = _batch_record(svc, batch_id)
     key = record["storage_key"]
     if key is None:
         raise ApiException(404, "SOURCE_NOT_STORED", "이 묶음에는 보관한 압축 원본이 없습니다(폴더 업로드)",
                            {"batch_id": batch_id})
-    try:
-        release = svc.download_gate.try_enter()
-    except GateBusy as exc:
-        raise ApiException(429, "DOWNLOAD_BUSY", "내려받기가 몰려 있습니다. 잠시 뒤 다시 시도해 주세요",
-                           {"max_concurrent": exc.max_concurrent}) from exc
-    try:
-        store = require(svc.ctx.sources, "sources")
-        sha256, size = _verify(store, key, record)
-        headers = download_headers(record["filename"], key, sha256, size, svc.settings.upload.max_name_chars)
-        return GatedStreamingResponse(_chunks(store, key), release=release, headers=headers)
-    except BaseException:
-        release()
-        raise
-
-
-def _verify(store: SourceFileStore, key: str, record: UploadBatchRecord) -> tuple[str, int]:
-    """보관본을 스트리밍으로 해시해 행의 sha256·size_bytes와 비교한다(H7). 없으면 404, 다르면 409."""
-    try:
-        with store.open(key) as stream:
-            sha256, size = sha256_stream(stream)
-    except SourceMissing as exc:
-        raise ApiException(404, "SOURCE_MISSING", "보관한 압축 원본 파일이 없습니다",
-                           {"batch_id": record["batch_id"]}) from exc
-    if sha256 != record["sha256"] or size != record["size_bytes"]:
-        raise ApiException(409, "SOURCE_MISMATCH", "보관한 압축 원본이 기록과 다릅니다",
-                           {"batch_id": record["batch_id"]})
-    return sha256, size
+    return stream_stored(svc, StoredDownload(
+        key=key, filename=record["filename"], sha256=record["sha256"], size_bytes=record["size_bytes"],
+        missing=ApiException(404, "SOURCE_MISSING", "보관한 압축 원본 파일이 없습니다", {"batch_id": batch_id}),
+        mismatch=ApiException(409, "SOURCE_MISMATCH", "보관한 압축 원본이 기록과 다릅니다", {"batch_id": batch_id})))

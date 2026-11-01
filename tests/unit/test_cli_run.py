@@ -218,6 +218,14 @@ def test_resume_refuses_unless_in_review_and_changes_nothing(shared: service.Gra
     assert json.loads(result.stdout)["status"] == "rejected" and status(ctx, review_id) == "rejected"
 
 
+def test_resume_refuses_in_review_without_a_recorded_payload(shared: service.Graph, ctx: RegistryContext) -> None:
+    """in_review인데 이번 라운드 payload가 아직 없다(그래프가 interrupt에서 멈추기 전, B2-FIX R1) → 종료 코드 1, 쓰기 없음."""
+    review_id, _ = service.register_document(ctx, SPEC, status="in_review")
+    result = CliRunner().invoke(cli.app, ["resume", review_id, "--action", "reject", "--reject-reason", "OTHER"])
+    assert result.exit_code == 1 and "검토 화면을 기록하는 중" in result.output
+    assert status(ctx, review_id) == "in_review"
+
+
 def test_resume_with_invalid_decision_does_not_enter_processing(shared: service.Graph, ctx: RegistryContext) -> None:
     review_id = failed_review(shared, ctx)
     assert CliRunner().invoke(cli.app, ["retry", review_id]).exit_code == 0

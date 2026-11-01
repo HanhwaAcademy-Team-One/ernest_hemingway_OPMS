@@ -119,7 +119,10 @@ class Runner:
     @contextmanager
     def slot(self) -> Iterator[Callable[[Job], None]]:
         """대기열 자리를 먼저 잡는다(가득 차면 QueueFull, 닫혔으면 QueueClosed). 안에서 운영 DB에 쓰고 submit(job)으로 넣는다.
-        submit하지 않고 나가면(예외 포함) 자리를 돌려준다."""
+        submit하지 않고 나가면(예외 포함) 자리를 돌려준다.
+        submit은 운영 DB에 쓰지 않는다(B2-FIX R2, 8.4절 규칙 6). 파이프라인 작업의 '처리 중' 진입은 넣는 쪽이 자리 안에서
+        조건부 전이(service.claim_review, create_action(claim=…))로 먼저 이긴다. 넣기가 실패하면 그 진입을 되돌리는 것도
+        넣는 쪽의 일이다(requests._submit_claimed). propose는 '처리 중'으로 바꾸지 않는다(E21)."""
         with self._queue.slot() as put:
             submitted = False
 
@@ -127,11 +130,6 @@ class Runner:
                 nonlocal submitted
                 if submitted:
                     raise RuntimeError("자리 하나에 작업 하나")
-                # 파이프라인 작업을 넣는 순간 processing(9.2절 '상태'). 그래프가 interrupt에서 멈추면 service가 in_review로 되돌린다.
-                # 웹 요청(A-02·재개)은 자리 안에서 조건부 전이(service.claim_review, create_action(claim=…))를 이긴 뒤에만
-                # submit하므로 이 쓰기는 같은 값을 다시 쓰는 것이다(CR-008 P18, 4.3절). propose는 '처리 중'으로 바꾸지 않는다(E21)
-                if job.kind in PIPELINE_KINDS:
-                    require(self.ctx.ops, "ops").update_review_task(job.review_id, status="processing", failed_reason=None)
                 put(job)
                 submitted = True
 

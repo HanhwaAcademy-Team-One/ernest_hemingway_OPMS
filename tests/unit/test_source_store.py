@@ -202,3 +202,59 @@ def test_sha256_stream(tmp_path: Path) -> None:
     path.write_bytes(data)
     with path.open("rb") as fh:
         assert sha256_stream(fh) == (hashlib.sha256(data).hexdigest(), len(data))
+
+
+def test_temp_cleanup_failure_after_link_does_not_fail_put(store: LocalSourceStore,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """후속 R1: os.link 성공 뒤 임시 파일을 지우지 못해도(WinError 32 등) put은 성공하고, 남은 파일은 leftovers()가 보고한다."""
+    real_unlink = Path.unlink
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if local_module.TEMP_SUFFIX in self.name:
+            raise PermissionError(errno.EACCES, "다른 프로세스가 파일을 사용 중")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    key = doc_key(new_ulid(), "md")
+    stored = store.put(key, b"abc")
+    assert stored.size_bytes == 3 and store.local_path(key).read_bytes() == b"abc"
+    assert list(store.keys()) == [key]  # 임시 파일은 키로 나오지 않는다
+    [left] = store.leftovers()
+    assert left.name.startswith(f"{key}{local_module.TEMP_SUFFIX}") and left.size_bytes == 3
+    assert left.modified_at.endswith("+00:00")
+
+
+def test_temp_cleanup_failure_does_not_hide_the_original_error(store: LocalSourceStore,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken_fsync(fd: int) -> None:
+        raise OSError(errno.EIO, "disk error")
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(errno.EACCES, "잠김")
+
+    monkeypatch.setattr(local_module.os, "fsync", broken_fsync)
+    monkeypatch.setattr(Path, "unlink", locked)
+    with pytest.raises(OSError) as info:
+        store.put(doc_key(new_ulid(), "md"), b"abc")
+    assert info.value.errno == errno.EIO
+
+
+def test_leftovers_list_only_temp_names_in_the_two_folders(store: LocalSourceStore) -> None:
+    key, zkey = doc_key(new_ulid(), "txt"), archive_key(new_ulid())
+    store.put(key, b"x")
+    (store.root / f"{key}{local_module.TEMP_SUFFIX}{new_ulid()}").write_bytes(b"half")
+    (store.root / "archives").mkdir(exist_ok=True)
+    (store.root / f"{zkey}{local_module.TEMP_SUFFIX}{new_ulid()}").write_bytes(b"zz")
+    (store.root / f"{key}{local_module.TEMP_SUFFIX}not-a-ulid").write_bytes(b"?")
+    (store.root / "notes.tmp-x").write_bytes(b"?")
+    deeper = store.root / "archives" / "deep"
+    deeper.mkdir()
+    (deeper / f"{key}{local_module.TEMP_SUFFIX}{new_ulid()}").write_bytes(b"?")
+    names = [item.name for item in store.leftovers()]
+    assert len(names) == 2 and names == sorted(names)
+    assert any(n.startswith(f"{key}.tmp-") for n in names) and any(n.startswith(f"{zkey}.tmp-") for n in names)
+    assert list(store.keys()) == [key]
+
+
+def test_leftovers_of_a_missing_root_is_empty(tmp_path: Path) -> None:
+    assert LocalSourceStore(tmp_path / "none").leftovers() == []

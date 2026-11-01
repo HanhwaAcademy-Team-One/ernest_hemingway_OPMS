@@ -843,6 +843,7 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
   - 작업 결과(review_task·api_action·제안 행)도 같은 펜스 조건 아래 한 트랜잭션에서 쓴다. 임대를 잃은 작업은 결과를 쓰지 않는다
   - **설정 검증**: `job.lease_seconds`는 노드 하나의 최대 시간보다 커야 한다. 최대 시간 = `llm.request_timeout × retry.max_attempts` + 재시도 대기 합(`retry.initial_interval × (backoff^0 + … + backoff^(max_attempts-2))`) + 여유. 설정 모델의 검증기가 이보다 작으면 시작을 거부한다(지금 값으로 60×3 + 1+2 = 183초 → `lease_seconds`는 그보다 크게)
 - D6 해결: 재시작해도 작업이 남고, 작업 표가 '처리 중'의 정본이 된다
+- **워터마크는 커밋 순서 값으로**(B2-FIX, [25] S2): CR-004 재확인 힌트의 `new_part_watermark`(= `max(new_part_event.id)`)는 SQLite에서는 쓰기가 직렬(BEGIN IMMEDIATE)이라 id 순서가 커밋 순서와 같다. PostgreSQL의 시퀀스(IDENTITY·SERIAL)는 **발급 순서이지 커밋 순서가 아니다**: id 10이 먼저 커밋되고 id 9가 늦게 커밋되면, 그 사이에 읽은 워터마크 10이 9를 영영 건너뛴다(힌트 누락). 이전 때 워터마크를 커밋 순서를 지키는 값으로 바꾼다. 후보: 사건 INSERT 트랜잭션이 `new_part_event`용 카운터 행을 `FOR UPDATE`로 올려 그 값을 쓰기(사건 쓰기끼리 직렬, 커밋 순서 = 값 순서), 또는 읽을 때 `pg_snapshot_xmin(pg_current_snapshot())`보다 오래된 트랜잭션의 사건만 워터마크로 인정. M1 이전 테스트에 '늦게 커밋된 작은 id' 경합을 넣는다
 
 #### M4 다중 프로세스
 
@@ -930,7 +931,63 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
 - 테스트 파일: 웹 진입·CLI와의 순서는 CR-004 U2와의 병합 충돌을 줄이려고 `test_api.py`·`test_api_flow.py` 대신 새 `tests/unit/test_api_claim.py`에, 저장소·service 수준은 새 `tests/unit/test_claim_review.py`에 두었다. CLI만의 경우는 `test_cli_run.py`
 - **결과 쓰기도 조건부**(슈퍼바이저 지시로 U3에서 고침): `stage_review`가 in_review를 쓴 뒤 `_drive`가 결과를 쓰기 전 사이에 CLI resume·웹 재개가 진입을 이기면 무조건 결과 쓰기가 그 processing을 in_review로 되돌렸다. 이제 `_record_result`가 `transition_review_task(from_=own.held, to=결과 상태, 결과 값)`으로 쓰고, 지면 결과 값을 버리고 경고 로그만 남긴다(그래프 결과·payload는 그대로). 이를 위해 `held`는 '아직 상태를 쓰지 않았으면 processing, 썼으면 마지막 값 하나'로 좁혔다(상태를 쓴 뒤의 processing은 다른 쪽의 진입이다). 노드가 상태를 쓰는 메서드에 `record_registration`(registered)도 있어 `_OwnStatuses`가 함께 감싼다. 운영 DB 구현에서 `status`를 대입하는 메서드 목록을 정적 검사로 고정했다. 테스트는 Event로 review 노드 시작에서 실행 스레드를 붙잡고 `claim_review`를 이긴 뒤 놓는다
 
+## 구현 중 달라진 점(U4)
+
+- 업로드 중에는 행 삭제·파일 선택·끌어다 놓기를 막는다(올릴 목록은 누른 시점에 정해지므로, 진행 중 삭제한 파일이 올라가는 어긋남을 없앤다). 기존 busy 상태의 disabled·aria-disabled를 쓴다. 설계 5.1절에 없던 것을 더했다(U4 커밋 3)
+- A-02 실패(429 등)는 행마다가 아니라 '문서 현황에서 처리 시작' 안내 하나로 모은다
+
+## 구현 중 달라진 점(U5)
+
+- **부하 확인이 찾은 결함(CR-006 영역)**: 동시 A-01에서 첫 업로드끼리 겹치면 500(`InvalidSourceKey: 보관소 루트 밖을 가리키는 키`)이었다. Windows의 `Path.resolve()`(`ntpath.realpath`, 비엄격)는 경로를 확인하는 사이 다른 스레드가 상위 폴더를 만들면 `\\?\` 접두어를 떼지 못한 값을 돌려준다(처음 오류 코드와 다시 확인할 때의 오류 코드가 달라져서). `LocalSourceStore._path`의 '루트 아래인지' 비교가 그래서 실패했다. 실행기 작업 스레드 수와 상관없는 기존 결함이다(FastAPI `def` 라우트는 스레드 풀에서 동시에 돈다). `put`이 키 형식을 확인한 뒤 키의 폴더를 먼저 만들고 경로를 확인하도록 고쳤다(`sources/local.py`, 한 곳). 결정적 테스트는 새 `tests/unit/test_source_store_race.py`(`_path`를 부르는 순간 키의 폴더가 있다, 잘못된 키는 폴더를 만들지 않는다). CR-006 파일이지만 고치지 않으면 P23 확인을 할 수 없어 가장 작은 변경으로 했다. 읽기(`open`·`local_path`)가 첫 쓰기와 겹치는 경우는 남았다(보관 폴더가 아직 없을 때만, 결과는 '없음' 대신 `InvalidSourceKey`)
+- **부하 확인의 단언**: 7절은 '신규 등록 사양서는 사본 셋 중 정확히 하나만 registered'라고 했지만, spec_02(속성이 덜 채워진 변형)는 사본끼리 suspected라 셋 모두 새 품번으로 등록된다(동기로 차례로 돌려도, 승인 순서를 뒤집어도 같다). 그래서 사양서 이름으로 기대값을 적지 않고, 같은 흐름을 동기 실행기(작업 스레드 하나)로 돌린 기준 결과와 사양서별 결과 묶음(연결 품번·신규·stale 수)을 비교한다. 그 위에 '신규 품번은 서로 다르다', 'stale이 나온 사양서는 신규가 정확히 하나이고 나머지는 duplicate_appeared', '연결은 모두 첫 검토의 확정 중복 품번'을 단언한다. 기준 결과가 신규·stale·연결을 모두 담는지도 따로 확인한다(빈 비교 방지)
+- **작업 스레드 수**: 7절은 `workers=4`만 적었지만 P23의 기준이 2라 2와 4(`MAX_RUNNER_WORKERS`)를 둘 다 돌린다. A-01·A-02와 승인 요청도 요청 스레드 N개로 동시에 보낸다(표시 번호 BUG-004 경로까지 지나게). 대기열 크기는 테스트가 작업 수(24)로 준다(`settings.api.max_queue` 20은 그대로)
+- **결과**: 고친 뒤 연속 17회 통과(작업 스레드 2·4 모두, 1회 약 20초). 측정(12회 평균, 가짜 LLM): 첫 검토까지 24건 동기 3.67초, 2스레드 3.68초, 4스레드 3.61초. CPU만 쓰는 처리라 빨라지지 않는 것이 예상대로이고 실제 이득은 F6에서 잰다. P23대로 `api.runner_workers`를 2로 올렸다. `test_config.py`의 설정 치환 테스트는 기본값 줄을 상수 하나(`DEFAULT_WORKERS_LINE`)로 찾는다
+- **Neo4j 잠금 테스트**: 정적 `tests/unit/test_lock_queries.py`는 쿼리 이름 목록만이 아니라 기록용 가짜 트랜잭션으로 `reserve_in`·`void_active_in`·`_register`(신규·연결)가 **실제로 낸 문장**을 모아 본다(본문에 새 문장이 생기면 답이 없어 실패한다). 예약·폐기는 관계 패턴·DELETE가 없고, 등록은 `LOCK_CURRENT_VERSION` 앞에 쓰기 절이 없으며 `:Sequence`를 잡지 않는다. 검사기가 등록 문장의 관계 쓰기를 잡는다는 대조도 둔다. 통합 `tests/integration/test_lock_order_neo4j.py`는 등록 트랜잭션을 끝까지(공유 노드 셋 모두에 관계) 진행해 쥔 채, 다른 검토 건의 예약·폐기가 시간 제한 5초 트랜잭션 안에 커밋되고, 대조로 다른 등록은 시간 제한으로 실패함을 본다
+- **문서**: PRD는 CR-008 부분만 고쳤다(1절 파이프라인 행, A-02 행, '실행기', 새 문단 ''처리 중' 진입', #ops-db '동시성 규칙', #runtime의 '검토 payload 이전'·'운영 순서'·'동시성' 하위 항목 다섯·'표시 번호 정합'·'시작 정리'·제안 작업의 한 문장, 마지막 절). A-06·A-07·A-12·A-13 **행**은 고치지 않고 ''처리 중' 진입' 문단에 모았다(재개 검사 순서가 이미 문단에 있고, 다른 CR이 같은 행을 고쳐 충돌하지 않게). 맨 앞 'CR-008 변경' 머리말과 #layout 디렉터리 트리(새 파일 `api/job_queue.py`, `tests/load/` 등)는 문서 마무리 단위 몫으로 남겼다(슈퍼바이저 후속 목록)
+
+## 구현 중 달라진 점 정리(U1~U5)
+
+| 항목 | 설계서 본문 | 구현 | 단위 |
+| --- | --- | --- | --- |
+| reconcile 검사 번호 | 검사 10(가번호) | **검사 11**(CR-006 원본 보관이 10). 출력은 `cli.py`의 `display_numbers` | U1 |
+| 읽기 세션 | `flush`·`commit` 금지 | `add`·`add_all`·`delete`·`merge`와 DML 문장도 금지(읽기 엔진 실행 옵션 + `before_cursor_execute`) | U1·U1b |
+| 멱등 INSERT | 고유 제약 + `IntegrityError` | 저장점 도우미 `insert_or_ignore`(먼저 `s.get`) 표준 | U1·U1b |
+| 고유 인덱스 생성 | 엔진 생성 때 | 인덱스마다 트랜잭션 하나, 만들기 실패도 경고만 | U1b |
+| `_drive` 실패 기록 | (담당 없음) | `_OwnStatuses`로 이 실행이 쓴 상태까지만 조건부, 결과 쓰기도 조건부, `BaseException` | U2·U3 |
+| CLI `_pipeline` → `open_graph_at` | U2 | U3(파일 소유) | U3 |
+| 웹 재개의 전이 | `claim_review` + 되돌리기 | `create_action`·`take_draft_edits_into_action`의 `claim` 인자로 한 트랜잭션(되돌리기 없음, 슈퍼바이저 승인) | U3 |
+| 진 쪽이 다른 종류를 만남 | 200 | 409 `ACTION_EXISTS` | U3 |
+| A-02 | 직접 전이 | `service.claim_review` | U3 |
+| 업로드 중 입력 | — | 막는다 | U4 |
+| 부하 확인 단언 | 신규 사양서는 하나만 registered | 동기 기준 결과와 비교(spec_02는 셋 모두 신규) | U5 |
+| 부하 확인 작업 스레드 | 4 | 2와 4 | U5 |
+| 원본 보관 동시 첫 쓰기 | — | `put`이 키 폴더를 먼저 만든다(CR-006 결함) | U5 |
+| `runner_workers` 기본값 | 통과하면 2 | **2** | U5 |
+
+**가번호 → 확정 번호**: 본문의 'reconcile 검사 10'(P20·4.5절·6.1절·7절 U1·8.1절 U1·9.2 M1 표 등)은 모두 **검사 11**로 읽는다. 새 API·이슈 코드는 없다.
+
+## 구현 중 달라진 점(B2-FIX-A, 마무리 교차 검토 반영: 실행·재개·진입 정리)
+
+- **CLI resume의 진입에 '그래프가 멈춤'을 더했다**([25] R1): `stage_review`는 interrupt 체크포인트 전에 in_review를 쓰므로, 상태만 보는 진입은 그래프가 아직 도는 중에 이길 수 있었다. `service.claim_resume`은 `claim_review(RESUME_FROM)` 앞뒤로 `paused_round`(최신 payload 라운드 R에 결정 `review_action` R이 아직 없음)를 본다. payload는 그래프가 멈춘 뒤에만 기록되고, 라운드 R의 결정은 다음 라운드의 in_review보다 먼저 쓰이므로 다음 라운드를 처리하는 동안에도 막힌다(`review_task.review_round`는 노드가 쓰지 않아 이 판단에 쓸 수 없다). 확인 → 진입 사이에 다른 쪽이 그 라운드를 재개했으면 진입을 processing → in_review로 되돌리고 `ReviewNotPaused`(`ReviewBusy`의 하위). 노드는 바꾸지 않았다. 남는 틈: 되돌리기 전에 그 다른 실행의 결과 쓰기(`_record_result`)가 지면 결과 값(review_round 등)이 빠진 채 in_review가 되고, 그 실행이 그 틈에 죽으면 failed 대신 in_review가 남는다(둘 다 위 경합의 경합이라 보고만). `_record_result` docstring을 '진입이 이기는 틈은 payload 기록과 결과 쓰기 사이뿐'으로 고쳤다
+- **실행기 `slot()`의 무조건 processing 쓰기를 지웠다**([25] R2, [db] 위험, 8.4절 규칙 6): 모든 파이프라인 진입(A-02 `claim_review`, 재개 `create_action(claim=…)`·`take_draft_edits_into_action(claim=…)`)이 자리 안에서 먼저 조건부 전이를 이긴다. U3에서 '같은 값을 다시 쓰는 것'이라 남겼던 쓰기다. 진입을 커밋한 뒤 넣기가 실패하면 `requests._submit_claimed`가 processing일 때만 진입 전 상태와 실패 사유로 되돌리고, 재개 작업이면 작업 행을 failed로 쓴 뒤 원래 예외를 올린다(500). 반영(A-12)은 저장분이 그 작업 행의 `request.edits`에 남고 같은 라운드에서 다시 반영하면 실패한 작업을 200으로 받는다(D6과 같은 한계, 9.3 F1). 테스트에서 진입 없이 바로 넣던 준비(`test_runner.py` 셋)는 실제 진입처럼 `claim_review`·`create_action(claim=…)`을 먼저 부르게 고쳤다(기대값은 그대로)
+- **승인·재확인의 저장분 확인을 작업 행과 한 트랜잭션에**([db] 위험): `create_action`에 키워드 인자 `refuse_drafts: bool = False`를 더했다(`claim=`과 같은 모양의 가장 작은 변경, 기본값이 있어 기존 호출은 그대로. 슈퍼바이저 지시). 참이면 검토 건 행을 잠그고 → 같은 action_id면 그 작업 → 전이 → 저장분이 있으면 `PendingDraftEdits`(전이도 롤백) → 작업 행. 라우트의 바깥 검사(`list_draft_edits`)는 자리를 잡기 전의 빠른 거절로 남겼다(검사 순서 409 PENDING_EDITS → 429를 바꾸지 않게). 정본은 트랜잭션 안이다
+- **재개 진입 상태를 한 곳에**([25] S1): `lifecycle.RESUME_FROM = {"in_review"}`. `service`(`resume_run`의 `_enter`, 옛 `RESUMABLE_STATUSES`는 지움)·`cli`·`requests`가 같은 객체를 쓴다. needs_review(auto 보류)는 빠졌다: `resume_run`은 needs_review에서 processing으로 들어가지 않는다
+- **결정 이력(A-20)을 한 읽기 트랜잭션에서**([db] 낮음): `OpsRepo.review_history_rows(review_id, payload_rounds)`(새 Protocol 선언. 읽을 라운드 규칙은 `review_history.decision_rounds`를 넘긴다)
+- **서버 시작 때 processing을 일괄 failed로 정리하지 않는다**(슈퍼바이저 결정): CLI가 쥔 processing과 구별할 수 없다(소유자 열은 스키마 변경 → M3 임대). 대신 reconcile **검사 12**(다음 빈 번호, 10=CR-006, 11=U1)가 'processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건'을 보고만 한다(대기열은 서버 메모리라 CLI에서 보이지 않으므로 지금 도는 처리 시작·다시 처리도 나온다. 마지막 갱신 시각을 함께 보인다). 복구는 사람이 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 `registry retry --from-processing`. CLI는 진입을 이긴 뒤 `_drive`의 try 밖(검토 건 해석·진입 직후)에서 예외가 나면 processing이 남을 수 있고([25] S6), 같은 방법으로 잇는다(PRD #runtime, README)
+- M3 계획에 '워터마크는 커밋 순서 값으로'를 더했다([25] S2)
+
+## 사용자 반영 대기(CLAUDE.md, F7)
+
+코딩 에이전트는 CLAUDE.md를 고치지 않는다. 사용자가 '명령어' 절의 'gold test' 줄 아래에 한 줄을 더한다:
+
+```
+- 부하 확인(실행기 작업 스레드 2·4, 데모 백엔드, LLM·Docker 없이. 기본 실행에서 빠진다): uv run pytest -q -m load tests/load
+```
+
+함께 볼 문장(선택): '코드 규칙'의 "경합 테스트는 실행기 동기 모드로 작업 순서를 테스트가 정한다. 스레드 타이밍(sleep)에 기대지 않는다" 뒤에 "실제 스레드 경합(부하 확인)은 tests/load에 두고 순서와 무관한 결과만 단언한다".
+
 ## 변경 이력
 
 - v1(2026-11-01): 초안. 측정 기록(DECISIONS:771·783) 분석, scratch 재현(D1: 480회 중 고유 77~85, U1 설정으로 480 고유), 결함 D1~D9, 결정 P1~P17, 단위 U1~U5, PostgreSQL 계획 M0~M5
 - v2(2026-11-01): 교차 검토 [25](R1~R4, 사소 2)·[db](B1·B2, R1~R4, 사소 4)와 슈퍼바이저 결정 반영. 머리말 'v2 변경 요약' 13항. 새 절 1.5(BUG-004)·8.4(다른 CR이 따를 규칙). 결함 D10, 결정 P18~P23, U3 범위 확대(웹 재개·CLI), U2→U3 차례, U5 load 마커
+- 구현(2026-11-01): U1·U1b·U2·U3·U4·U5를 batch2에 차례로 구현. 본문은 승인본 그대로 두고 단위마다 '구현 중 달라진 점'을 덧붙였다. U5 부하 확인 통과로 `api.runner_workers` 기본값 2

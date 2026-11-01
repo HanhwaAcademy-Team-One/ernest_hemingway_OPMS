@@ -117,10 +117,11 @@ def test_migrate_order_is_one_line_everywhere() -> None:
     assert cli.MIGRATE_ORDER is ops_commands.MIGRATE_ORDER
     assert cli.MIGRATE_ORDER == ("registry migrate reservations --apply → registry migrate parts --apply → "
                                  "registry migrate review-payloads --apply → registry migrate review-queue --apply → "
-                                 "registry reconcile --apply")  # CR-004 D12: review-queue를 정합 확인 앞에
+                                 "registry migrate sources --apply → registry reconcile --apply")
+    # CR-004 D12: review-queue를 정합 확인 앞에. CR-006 H40: 원본 보관 키(sources)를 review-queue 다음, 정합 확인 앞에
     assert cli.migrate_app.info.help is not None and cli.MIGRATE_ORDER in str(cli.migrate_app.info.help)
     for command in (cli.migrate_reservations, cli.migrate_parts, cli.migrate_review_payloads, cli.migrate_review_queue,
-                    cli.reconcile):
+                    cli.migrate_sources, cli.reconcile):
         assert command.__doc__ is not None and cli.MIGRATE_ORDER in " ".join(command.__doc__.split()), command
 
 
@@ -129,8 +130,8 @@ def test_ops_commands_are_shared_by_api_and_cli() -> None:
     assert routes_parts.MIGRATE_PARTS is ops_commands.MIGRATE_PARTS
     assert routes_drafts.MIGRATE_REVIEW_PAYLOADS is ops_commands.MIGRATE_REVIEW_PAYLOADS
     commands = [ops_commands.MIGRATE_RESERVATIONS, ops_commands.MIGRATE_PARTS, ops_commands.MIGRATE_REVIEW_PAYLOADS,
-                ops_commands.MIGRATE_REVIEW_QUEUE, ops_commands.RECONCILE]
+                ops_commands.MIGRATE_REVIEW_QUEUE, ops_commands.MIGRATE_SOURCES, ops_commands.RECONCILE]
     assert all(c.startswith("registry ") and c.endswith(" --apply") for c in commands)
     assert ops_commands.MIGRATE_ORDER.split(" → ") == commands
     registered = {c.name for c in cli.migrate_app.registered_commands}
-    assert {c.split()[2] for c in commands[:4]} <= registered  # 안내하는 하위 명령이 실제로 있다
+    assert {c.split()[2] for c in commands[:5]} <= registered  # 안내하는 하위 명령이 실제로 있다

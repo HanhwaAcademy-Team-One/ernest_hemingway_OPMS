@@ -26,11 +26,13 @@ from registry.ops_commands import (
     PROPOSAL_MARK_SYNCED,
     PROPOSAL_REGRESSION, PROPOSAL_RESET, PROPOSAL_REVERT, RECONCILE,
 )
+from registry.ops_commands import MIGRATE_SOURCES, RECONCILE_VERIFY_SOURCES  # CR-006
 from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.proposals.records import ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import TaskStatus
+from registry.sources.audit import SourceFindings
 from registry.stores.registry_audit import ProvenanceFindings
 from registry.uploads import policy
 
@@ -152,22 +154,32 @@ def _read_upload(path: Path, settings: Settings) -> tuple[str, bytes]:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
 
 
-# CLI의 '처리 중' 진입(CR-008 P18). 서버(웹 실행기)와 같은 운영 DB 조건부 전이라 한쪽만 이긴다
-RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
+# CLI의 '처리 중' 진입(CR-008 P18). 서버(웹 실행기)와 같은 운영 DB 조건부 전이라 한쪽만 이긴다.
+# 재개는 lifecycle.RESUME_FROM(service·requests와 같은 상수, B2-FIX S1)에 '그래프가 멈춤'을 더한다(service.claim_resume)
+RESUME_FROM: frozenset[TaskStatus] = service.RESUME_FROM
 RETRY_FROM: frozenset[TaskStatus] = frozenset({"failed"})
 RETRY_FROM_PROCESSING: frozenset[TaskStatus] = RETRY_FROM | {"processing"}
 FROM_PROCESSING_WARNING = ("경고: --from-processing은 processing으로 남은 건(서버 재시작 등)을 이어 간다. "
                            "서버(웹 실행기)가 이 건을 돌리고 있지 않을 때만 쓴다. 돌고 있으면 같은 thread가 둘이 된다")
 
 
-def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus]) -> str:
-    """review_id|review_no → review_id. 처리 중 진입(service.claim_review)에 지면 지금 상태를 보이고 종료 코드 1.
-    진 경우 운영 DB·체크포인트는 바뀌지 않는다."""
+def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus], *, paused: bool = False) -> str:
+    """review_id|review_no → review_id. 처리 중 진입(service.claim_review, paused면 service.claim_resume)에 지면 지금 상태를
+    보이고 종료 코드 1. 진 경우 운영 DB·체크포인트는 바뀌지 않는다.
+    이긴 뒤 실행 함수가 _drive에 들어가기 전에 예외가 나면(예: 그래프·운영 DB 오류) 검토 건이 processing으로 남을 수 있다.
+    그때는 서버가 그 건을 돌리지 않는 것을 확인하고 `registry retry --from-processing`으로 잇는다(B2-FIX S6)."""
     try:
         review_id = service.resolve(ctx, review)
-        service.claim_review(ctx, review_id, from_=from_)
+        if paused:
+            service.claim_resume(ctx, review_id)
+        else:
+            service.claim_review(ctx, review_id, from_=from_)
     except service.ReviewNotFound as exc:
         typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
+        raise typer.Exit(1) from exc
+    except service.ReviewNotPaused as exc:
+        typer.echo(f"검토 건 {review}은(는) 아직 이번 라운드의 검토 화면을 기록하는 중이라(그래프가 멈추기 전) 시작하지 "
+                   "않습니다. 잠시 뒤 다시 시도하세요", err=True)
         raise typer.Exit(1) from exc
     except service.ReviewBusy as exc:
         allowed = ", ".join(sorted(from_))
@@ -223,7 +235,7 @@ def resume(
                                     "comment": comment}.items() if v}
     ReviewDecisionIn.model_validate(decision)  # 상태를 바꾸기 전에 형식부터 거른다(잘못된 입력이 processing을 남기지 않게)
     with _pipeline() as (graph, ctx), _part_no_errors():
-        review_id = _claim(ctx, review, RESUME_FROM)
+        review_id = _claim(ctx, review, RESUME_FROM, paused=True)
         _report(service.resume_run(graph, ctx, review_id, decision))
 
 
@@ -244,18 +256,22 @@ def retry(
 @app.command()
 def reconcile(apply: Annotated[bool, typer.Option(
         "--apply", help=("등록 기록이 빠진 건을 다시 쓰고, 종료된 검토 건의 active 예약을 폐기하고(T8), "
-                         "sync로 반영됐는데 approved로 남은 제안을 applied로 표시한다"))] = False) -> None:
+                         "sync로 반영됐는데 approved로 남은 제안을 applied로 표시한다"))] = False,
+              verify_sources: Annotated[bool, typer.Option(
+        "--verify-sources", help="보관 원본 전체를 읽어 SHA-256을 기록과 비교한다(검사 10b'. 기본은 크기만)")] = False) -> None:
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
-    표시 번호 중복 검사 11).
+    원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
     --apply가 고치는 것은 등록 기록 누락, 예약 검사 1(종료된 검토 건의 active 예약), 검사 9의 'sync로 반영됐는데 approved로
     남은 제안'(applied로 표시. 새 코드가 겹치는 approved끼리의 충돌은 빼고)뿐이고 나머지는 보고만 한다.
+    원본 보관 검사 10은 --apply에서도 아무것도 고치지 않는다(--verify-sources면 해시까지 본다).
     """
     with _backend() as (graph, backend):
         report = service.reconcile(graph, backend.ctx, audit=backend.audit, proposals=backend.proposals.store,
-                                   apply=apply)
+                                   apply=apply, verify_sources=verify_sources)
     found, origin = report.reservations, report.provenance
     _echo({"mismatched": report.mismatched, "applied": report.applied, "unknown_in_this_ops_db": report.unknown,
            "reservations": {"ended_active": found.ended_active, "voided": report.voided,
@@ -270,7 +286,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
                          "marked_applied": report.marked_applied, "in_flight": report.proposals.in_flight,
                          "stale_approved": report.proposals.stale_approved,
                          "conflicts": report.proposals.conflicts},
-           "display_numbers": report.display_numbers})
+           "sources": _sources_json(report.sources),
+           "display_numbers": report.display_numbers, "idle_processing": report.idle_processing})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -297,7 +314,40 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         nos = ", ".join(row["review_no"] for row in found.rejected_not_recorded)
         lines.append(f"- 5 반려 폐기 뒤 운영 DB 기록이 빠진 검토 건 {len(found.rejected_not_recorded)}건({nos}). "
                      "`registry retry <review_no>`로 이어 간다")
-    return lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply) + _display_number_lines(report)
+    return (lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
+            + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report))
+
+
+def _sources_json(found: SourceFindings) -> dict[str, Any]:
+    return {"missing": found.missing, "size_mismatch": found.size_mismatch, "hash_mismatch": found.hash_mismatch,
+            "verified": found.verified, "orphans": found.orphans, "leftovers": found.leftovers,
+            "not_stored": found.not_stored, "incomplete_batches": found.incomplete_batches}
+
+
+def _source_lines(found: SourceFindings) -> list[str]:
+    """원본 보관 검사 10(CR-006 H38). 모두 보고만 한다(--apply도 고치지 않는다)."""
+    lines = []
+    if found.missing:
+        lines.append(f"- 10 원본 파일 없음 {len(found.missing)}건(보고만. 키는 있는데 보관소에 파일이 없다)")
+    if found.size_mismatch:
+        lines.append(f"- 10 원본 크기가 기록과 다름 {len(found.size_mismatch)}건(보고만)")
+    if found.hash_mismatch:
+        lines.append(f"- 10 원본 해시가 기록과 다름 {len(found.hash_mismatch)}건(보고만)")
+    if found.orphans:
+        lines.append(f"- 10 보관소에만 있는 파일 {len(found.orphans)}건(보고만. 업로드 중이거나 같은 보관 폴더를 쓰는 "
+                     "다른 운영 DB의 파일일 수 있음)")
+    if found.leftovers:
+        lines.append(f"- 10 보관소에 남은 임시 파일 {len(found.leftovers)}건(보고만. 업로드 중이면 곧 사라진다. 수정 시각이 "
+                     "오래된 것은 쓰기 도중 멈췄거나 지우지 못한 것이라 서버를 멈춘 뒤 사람이 정리한다)")
+    if found.not_stored:
+        lines.append(f"- 10 원본을 보관하지 않은 문서 {len(found.not_stored)}건(`{MIGRATE_SOURCES}`. 그 뒤에도 남으면 "
+                     "원본 파일을 잃은 문서다)")
+    if found.incomplete_batches:
+        lines.append(f"- 10 등록 도중 멈춘 묶음 업로드 {len(found.incomplete_batches)}건(보고만. 등록된 문서는 각자 온전하고, "
+                     "다시 올리면 새 묶음이 된다)")
+    if not found.verified and (found.missing or found.size_mismatch):
+        lines.append(f"  해시까지 확인하려면 `{RECONCILE_VERIFY_SOURCES}`")
+    return lines
 
 
 def _provenance_lines(origin: ProvenanceFindings) -> list[str]:
@@ -351,6 +401,17 @@ def _display_number_lines(report: service.ReconcileReport) -> list[str]:
         lines.append(f"- 11 같은 표시 번호를 가진 {label} {len(groups)}개 번호({shown}). 보고만 한다. "
                      f"키({key})가 달라 데이터는 그대로이고 번호 정리는 사람이 한다. 그동안 CLI에는 {key}를 넘긴다")
     return lines
+
+
+def _processing_lines(report: service.ReconcileReport) -> list[str]:
+    """검사 12(B2-FIX). 보고만 한다(서버 시작 때도 일괄 정리하지 않는다)."""
+    rows = report.idle_processing
+    if not rows:
+        return []
+    shown = ", ".join(f"{row['review_no']}({row['current_stage'] or '-'}, {row['updated_at']})" for row in rows)
+    return [f"- 12 processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건 {len(rows)}건({shown}). "
+            "보고만 한다. 서버·CLI가 지금 돌리는 처리일 수 있으니 마지막 갱신 시각을 보고, 돌리고 있지 않으면(서버 재시작 등) "
+            "`registry retry <review_no> --from-processing`으로 잇는다"]
 
 
 @app.command()
@@ -779,7 +840,8 @@ def migrate_reservations(
 
     기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 한 트랜잭션으로 이전한다. 다시 돌리면 0건이다.
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
     품번 형식은 기록하지 않는다. 형식 기록이 없고 발급 이력이 있는 DB는 초기화한 뒤 시드를 다시 적재한다.
     """
     from registry.stores.reservation_migration import migrate_reservations as run
@@ -802,7 +864,8 @@ def migrate_parts(
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 다시 읽고 분류한 뒤 쓴다. 다시 돌리면 0건이다.
     'seed'는 seed, ULID는 review로 채운다. 그 밖의 값(null, rv-0001 같은 표시 번호)은 쓰지 않고 보고만 한다(사람이 판단).
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
     """
     from registry.stores.part_migration import migrate_parts as run
 
@@ -823,7 +886,8 @@ def migrate_review_payloads(
     검증에 실패한 행과 버전을 읽을 수 없거나 현재보다 높은 행은 쓰지 않고 보고만 한다(사람이 판단).
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 쓴다. 다시 돌리면 0건이다.
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
     """
     from registry.payload_migration import migrate_review_payloads as run
     from registry.stores.ops_repo import SqlOpsRepo
@@ -847,7 +911,8 @@ def migrate_review_queue(
     다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단)을 바꾸면 배포 때 --apply가 필수다.
     dedupe 범위·워터마크는 채우지 않는다(기존 대기 건은 다음 중복 재판정 뒤부터 재확인 표시가 생긴다).
     순서: registry migrate reservations --apply → registry migrate parts --apply →
-    registry migrate review-payloads --apply → registry migrate review-queue --apply → registry reconcile --apply.
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
     """
     from registry.queue_migration import migrate_review_queue as run
     from registry.stores.ops_repo import SqlOpsRepo
@@ -855,6 +920,36 @@ def migrate_review_queue(
     ops = SqlOpsRepo(get_settings().DATABASE_URL)
     try:
         report = run(ops, apply=apply)
+    finally:
+        ops.close()
+    typer.echo("\n".join(report.lines()))
+    typer.echo(f"다음: `{MIGRATE_SOURCES}`(원본 보관 키)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
+@migrate_app.command("sources")
+def migrate_sources(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """원본 보관 키(source_doc.storage_key)가 없는 문서의 원본을 보관소(SOURCE_STORE_DIR)에 두고 키를 채운다(CR-006 H39).
+
+    보관소의 그 키에 파일이 이미 있으면(업로드 폴더의 기존 파일) 해시가 같을 때 키만 채운다. 없으면 행의 path(그대로, 상대 경로면
+    프로젝트 루트 기준도)를 찾아 해시가 같을 때 복사한 뒤 채운다. 파일이 없거나 해시가 다르거나 형식 밖이면 보고만 한다.
+    path는 바꾸지 않는다. 기본은 dry run(아무것도 쓰지 않음), --apply면 행마다 따로 커밋한다. 다시 돌리면 0건이다.
+    이미 시작한 검토 건의 retry는 체크포인트의 원래 위치를 읽는다(보관본은 내려받기·원문 보기·처리 시작 전 문서에 쓰인다).
+    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
+    """
+    from registry.context import check_source_store_dir
+    from registry.sources.local import LocalSourceStore
+    from registry.stores.ops_repo import SqlOpsRepo
+    from registry.stores.source_migration import migrate_sources as run
+
+    settings = get_settings()
+    store = LocalSourceStore(check_source_store_dir(settings))  # 보관 위치 검증(H3, 위반이면 시작 거부)
+    ops = SqlOpsRepo(settings.DATABASE_URL)
+    try:
+        report = run(ops, store, apply=apply)
     finally:
         ops.close()
     typer.echo("\n".join(report.lines()))

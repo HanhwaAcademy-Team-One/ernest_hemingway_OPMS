@@ -642,6 +642,149 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - 사이드바 메뉴의 검토 대기 건수가 아직 A-11(`size=200`, 받은 쪽에서 `in_review`를 셈)이다. A-21 `counts.total`로 바꿀지는 후속이다(화면 일관성. 200건을 넘으면 메뉴 수가 작게 보인다)
 - 그 밖의 후속: `review_task(status, queue_group)` 인덱스와 A-21 `recheck=true` 필터(F3), 목록의 행마다 payload 읽기 제거(F4), 검토자 인증 뒤 `reviewer`를 로그인 사용자로(F5), `registry review history` CLI(F6)
 
+## CR-005 부품 탐색: 속성 검색·분류 필터 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-005-part-search.md`](changes/CR-005-part-search.md)(v2 승인, 결정 PS1~PS24·CF1~CF6, BUG-003)다. 원문 이슈는 #8 "비슷한 속성값을 가진 부품 검색"과 #14 "분류 필터가 많아질 때의 표시"다. '이름이 아니라 정규화된 속성으로 찾는다'를 검색에도 적용해, 추출과 같은 정규화 함수로 입력을 정규형으로 바꿔 비교하는 읽기 전용 API 둘과 화면을 더했고, 부품 목록의 분류 필터를 빠른 버튼과 트리 패널로 바꿨다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(정규화 분리 + BUG-003)·C0(계약, 묶음 공통 `contract_version` "4") → U2(검색 코어) → U3(웹 API) → U5(웹 속성 검색), U4(웹 분류 필터)는 병렬 → U6(문서, 검색 본문 상한 행). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 모았다. PRD에는 맨 앞 'CR-005 변경'과 #web-api(A-22·A-23 행, '부품 속성 검색' 문단), #nodes('정규화(04)의 값 규칙'), #neo4j('부품 속성 검색'), #storage(10.6절 `search_candidates`와 '부품 속성 검색의 정규화와 설정')를 반영했다. State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델·인덱스, 운영 DB 스키마, 의존성, `ontology/`, gold 기대값, A-08은 바꾸지 않았다.
+
+**API 번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다)
+
+| 설계서 가번호 | 확정 번호 | 경로 |
+| --- | --- | --- |
+| A-19 | A-22 | `POST /parts/search` |
+| A-20 | A-23 | `GET /classes/{class_code}/search-properties` |
+
+### 결정 요약
+
+번호는 설계서 3절의 결정 번호다. 출처: **설계** = 설계서 v2. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| PS1·PS16 | 새 읽기 전용 API 둘: A-22 검색(JSON 본문 `PartSearchIn`), A-23 검색 칸 정의. A-08은 바꾸지 않는다. 판단은 `part_search.py`, 표시는 `views.py`, 라우트는 예외를 오류 본문으로 바꾸기만 한다. 운영 DB·체크포인터·실행기를 쓰지 않는다 | 설계 |
+| PS2 | 분류는 필수(리프 또는 상위, 상위면 하위 전부). 스냅샷에 없으면 404 `CLASS_NOT_FOUND`(A-08은 지금처럼 빈 목록) | 설계 |
+| PS3·PS18 | 검색 칸 = 범위 안 리프들의 유효 속성 합집합(일부 리프에만 있으면 `partial`). 라벨·자료형·기준 단위·`kinds`·핵심·블로킹·개념 선택지는 서버가 준다. **구현**: 선택지의 `expands_to`와 조건의 개념 펼침이 `CompiledOntology.selectable_under` 하나를 쓴다 | 설계 → 구현 |
+| PS4 | 입력값은 추출과 같은 순수 함수로 정규화한다. 함수를 `nodes/normalize.py`에서 `normalizing.py`로 옮겨 노드와 검색이 함께 import한다 | 설계 |
+| PS5 | decimal은 같음·범위(경계 포함, 허용오차 미적용, 단위가 없으면 기준 단위로 간주하고 메모), string·concept는 같음만 | 설계 |
+| PS6·PS20 | 블로킹 속성 조건은 정규형 값 정확 일치(`blocking_key()`와 같은 규칙). 그 밖은 concept 코드 집합, string `casefold`, decimal `same_value`(부품 클래스 핵심 속성의 허용오차). 좁힌 결과 = 강제 전체 훑기 결과(메모리·Neo4j 불변식 테스트) | 설계 |
+| PS7·PS8·PS9 | 점수 = Σ(가중치 × 일치) / Σ(가중치), 값 없음은 불일치. `all`(모두 일치)과 `similar`(블로킹 반드시 일치, 점수 ≥ `similar_min_score`). `score_candidates`(dedupe)는 쓰지 않는다 | 설계 |
+| PS10·PS11 | 후보는 계열의 블로킹 속성 전부에 같음 조건이 있으면 블로킹 키로 좁히고, 아니면 `:Class(code)`에서 범위 전체를 읽는다. 새 인덱스는 없다. `max_scan`을 넘으면 조용히 자르지 않고 422 `SEARCH_TOO_BROAD`(`narrow_by`). **구현**: 계열마다 scope 하나, 키 수는 조합 전 곱으로 센다. Neo4j는 LIMIT을 채웠는데 새 품목이 모자라면 LIMIT을 두 배로 다시 읽는다 | 설계 → 구현 |
+| PS12·PS13 | 정렬은 점수 → 등록 시각(`epochMillis`, 없으면 맨 뒤) → 품번. 현재 스냅샷 하나로 해석·계획·점수 | 설계 |
+| PS14·PS19·PS24 | 의미 오류는 모아서 한 번에 422 `INVALID_CRITERIA`(조건 하나의 검사 순서 ①~⑧, 길이는 정규화 전·자르지 않음), concept는 스냅샷 코드 정확 일치를 먼저 본다. **구현**: 길이는 `clean_text` 뒤로 세고, 코드는 대소문자까지 같을 때만 코드다 | 설계 → 구현 |
+| PS15 | 해석 메모는 서버 문장(`criteria[].notes`, `part_search.py` 상수·틀) | 설계 |
+| PS17 | 화면: 속성 조건이 있으면 A-22, 없으면 A-08. 속성 검색 중 검색어 칸을 끄고, 분류를 바꾸면 조건을 지운다. **구현**: '찾기'가 주소의 `q`도 지우고, '속성으로 찾기' 패널을 펼쳤을 때만 A-23을 부른다 | 설계 → 구현 |
+| PS21 | 큰 수(BUG-003, 아래). **구현**: 수로 판정(`is_too_large`), 모듈 반올림 문맥 `ROUND_CONTEXT`, 정밀도 검사는 `NormalizeSettings`(`fits_round_context`) | 설계 → 구현 |
+| PS22 | 요청 스키마 경계(조건 64, 문자열 1~256자, `size` ≤ 1000)와 settings 값 ≤ 경계 검사. **구현(U6)**: 본문 바이트 상한은 CR-006 미들웨어 경로 표의 검색 행 393,216바이트(경계를 채운 본문을 문자당 6바이트로 센 301,056 + 여유) | 설계 → 구현 |
+| PS23 | 조건은 `kind` 판별 유니온(`EqualsCriterionIn \| RangeCriterionIn`), 범위 한쪽 이상은 스키마 `minProperties`와 validator | 설계 |
+| CF1~CF4 | 분류 필터 = '전체' + 부품 수 순 리프 6개(`QUICK_CLASS_COUNT`, 화면 밀도 값이라 웹 상수) + 활성 칩 + '분류 더보기' 트리 패널(disclosure, 상위 분류 선택, 거르기, 새 라이브러리 없음). 긴 라벨은 `truncate` + `title` | 설계 |
+| CF5·CF6 | 사이드바도 같은 빠른 목록과 '모든 분류…'(부품 화면의 트리 패널을 연다). **구현**: 트리 함수·`leafClasses`·`QUICK_CLASS_COUNT`를 `web/src/lib/classTree.ts` 한 곳에 모았다 | 설계 → 구현 |
+
+### BUG-003 큰 숫자 정규화의 `decimal.InvalidOperation`
+
+- **증상**: decimal 값의 정수부가 아주 크면(기본 `decimal_places=2`에서 27자리 이상, 단위 변환으로 커진 값 포함) normalize의 `round_value`에서 `decimal.InvalidOperation`이 나 검토 건이 실패했고, 다시 실행해도 같은 곳에서 실패했다. 검색 입력에서는 같은 함수로 500이 될 뻔했다(설계 검토에서 재현)
+- **원인**: 기본 문맥(정밀도 28)의 `quantize`는 결과 자릿수가 정밀도를 넘으면 실패한다. 문서 값은 신뢰할 수 없는 입력이고 `max_value_length`(64)는 이 길이를 막지 못한다
+- **수정**(CR-005 U1): 읽은 숫자나 단위를 바꾼 값의 정수부가 `sys.float_info.dig`(15)자리를 넘거나 유한하지 않으면 숫자로 읽지 않고 원문 그대로 둔다. validate가 기존 `format`("숫자가 아닙니다")으로 알린다. 새 이슈 코드·등록부 변경 없음. 반올림은 모듈 문맥 `ROUND_CONTEXT`(정밀도 31)로 하고 config가 `decimal_places`를 검사한다. 검색에서는 `not_a_number`다
+- **영향**: 정수부 16자리 이상인 값만 바뀐다(16~26자리는 지금까지 정밀도를 잃은 float로 통과했고 이제 `format` 오류). 부품 치수로 이런 값은 없고 `data/seed`·`data/gold`에도 없다. gold는 그대로 통과한다. 이미 등록된 품목은 다시 정규화하지 않으므로 바뀌지 않는다
+
+### 남은 위험·후속(설계서 9절)
+
+| 항목 | 내용 | 언제 |
+| --- | --- | --- |
+| 대규모 검색 | 좁혀지지 않는 검색은 범위 품목을 다 읽고, 한 분류의 품목이 `max_scan`을 넘으면 블로킹 값을 넣어야 검색된다(422 문장이 알린다). 값 노드(`:PartValue {prop, num, text}` + 고정 복합 인덱스, 그래프 모델 변경) 또는 ERP 쪽 검색 색인 | 규모가 커질 때 |
+| 쪽마다 다시 읽기 | 쪽을 넘길 때마다 후보를 최대 `max_scan`행 다시 읽고 점수를 다시 매긴다. 결과 캐시(스냅샷 버전·조건·마스터 변경 시각을 키로)·커서 | 후속 |
+| 쪽 경계 밀림 | 쪽 넘김 사이의 등록으로 경계가 밀린다(A-08과 같다) | 그대로 둔다 |
+| `blocking_key` 정합 | 좁힌 결과 = 전체 훑기 결과는 `:Part.blocking_key`가 값에서 만든 키와 같다는 전제 위에 있다. 사람이 Neo4j를 직접 고치면 어긋날 수 있다. reconcile 검사 추가 | 후속 |
+| 가중치·임계값 | `part_search.non_key_weight`·`similar_min_score`는 처음 정한 값이다 | 사용 표본 뒤 |
+| 요청 수 제한 | 인증·속도 제한이 없는 뼈대의 공통 위험. 본문 바이트는 CR-006 미들웨어와 검색 행(U6)으로 막았다 | 인증·SSO 뒤 |
+| 검색 의미 확장 | 숫자 거리 점수, '값 없음' 조건, 하위 → 상위 개념 확장, `q`와 속성 조건 함께 쓰기 | 후속 |
+| 다른 곳에서 쓰기 | 검토 화면의 '비슷한 기존 부품'을 A-22로, ERP·MES 대체품 찾기 API(A-22는 코드·정규형 값으로 동작하므로 그대로 쓸 수 있다) | 후속 |
+| 조건 저장·내보내기 | 검색 조건 저장·공유, CSV 내보내기, CLI `registry parts search` | 후속 |
+
+설계서 9절 후속의 첫 줄 'JSON 본문 크기 미들웨어'는 끝났다(CR-006 U1의 `api/body_limit.py`, 검색 행은 CR-005 U6).
+
+## CR-006 업로드 원본 보관·근거 원본 열람·압축·폴더 업로드 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-006-source-storage.md`](changes/CR-006-source-storage.md)(v2 승인, 결정 H1~H51)다. 원문 이슈는 #10 "업로드 원본 보관·근거 원본 열람"과 #11 "압축(zip)·폴더 업로드"다. 업로드 원본을 보관소 Protocol(`SourceFileStore`, 지금은 로컬 볼륨 구현 하나) 뒤에 기한 없이 두고, 원본 내려받기·텍스트 원문 줄 보기·묶음 업로드와 입구 보호(본문 크기 미들웨어, EOCD 선검사)를 더했다. 파이프라인(parse 이후)과 텍스트 파서, 저장되는 `ReviewPayload`는 바꾸지 않았다. 이 절은 결정 요약만 둔다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: C0(계약, 묶음 공통 `contract_version` "4") → U1(보관소·업로드 기반·입구 보호) → U2(열람·정합·이전, U1 diff 검토 반영) ‖ U3(묶음 업로드) ‖ U4(웹) → U5(문서). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 모았다. PRD에는 맨 앞 'CR-006 변경'과 #web-api(A-01 행, A-24~A-28 행, `DocumentView` 필드, '원본 보관·근거 원본 열람·묶음 업로드' 문단과 본문 상한 경로 표), #ops-db(표 `source_doc`·`upload_batch`, CLI `run` 문장, '원본 보관'과 settings), #runtime('원본 보관소 주입', '원본 보관 정합'(검사 10), '원본 보관 이전', '운영 순서'), 개발 순서 끝 '확장 기능: 원본 보관소 S3·MinIO'에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+
+**번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다)
+
+| 설계서 가번호 | 확정 번호 | 경로 |
+| --- | --- | --- |
+| A-23 | A-24 | `GET /documents/{doc_id}/source`(원본 내려받기) |
+| A-24 | A-25 | `GET /documents/{doc_id}/source/text`(텍스트 원문과 블록 줄 범위) |
+| A-25 | A-26 | `POST /upload-batches`(묶음 업로드) |
+| A-26 | A-27 | `GET /upload-batches/{batch_id}`(묶음 조회) |
+| A-27 | A-28 | `GET /upload-batches/{batch_id}/source`(압축 원본 내려받기) |
+| reconcile 검사 10 | 검사 10(그대로) | 원본 보관(CR-008 표시 번호 중복은 11) |
+
+### 결정 요약
+
+번호는 설계서 3절의 결정 번호다. 출처: **설계** = 설계서 v2. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점'). **감독** = 슈퍼바이저 결정(설계 확정 9.1절과 구현 중 후속 결정).
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| H1 | Protocol `SourceFileStore`: `put(key, data)`·`open(key)`(스트림)·`stat(key)`·`local_path(key)`·`keys()`. **delete 없음**. 로컬 `keys()`는 루트와 `archives/` 한 단계만(재귀 없음). **구현**: 남은 임시 파일 목록 `leftovers()`는 로컬 구현만의 선택 기능(`LeftoverListing`)이라 Protocol은 그대로다 | 설계 → 구현 |
+| H2 | 키는 서버가 만든 상대 키뿐(`{doc_id}.{md\|txt\|xlsx}`, `archives/{batch_id}.zip`, `KEY_PATTERN`). 사용자 입력은 키에 들어가지 않고, 로컬 구현이 루트 아래인지 한 번 더 본다 | 설계 |
+| H3 | 보관 위치는 환경 필드 `SOURCE_STORE_DIR`(기본 `data/uploads`). `resolve()` 뒤 프로젝트 루트·그 상위·`ontology/`·운영 DB 폴더·체크포인트 폴더와 같거나 포함하면 시작 거부. **감독**: 검증은 API·CLI 시작 지점(`build_backend`, `build_context(check_sources=True)`, `migrate sources`)에서만 한다. Studio 기본 context(노드 경로)는 보관소를 쓰지 않으므로 검증 실패로 노드가 죽지 않게 했다(함수 이름 `check_source_store_dir`) | 설계 → 감독 |
+| H4 | 주입은 `RegistryContext.sources`. 노드는 읽지 않는다(`nodes/**` AST 정적 테스트) | 설계(감독 확정) |
+| H5 | 생성자는 파일 시스템을 건드리지 않고 첫 `put`에서 폴더를 만든다 | 설계 |
+| H6 | 원자적이고 덮어쓰지 않는 쓰기: 임시 파일 → fsync → `os.link(임시, 최종)` → 임시 삭제. `FileExistsError`면 해시 비교(같으면 멱등, 다르면 `SourceKeyConflict`). **감독(대체 경로 규칙)**: 하드 링크 미지원 오류(Windows winerror 1·50, POSIX `EPERM`·`ENOTSUP`·`EOPNOTSUPP`·`EXDEV`)에서만 최종 키를 `O_CREAT\|O_EXCL`로 직접 만들고, 쓰기에 실패하면 그 파일을 지운다. `PermissionError`(백신)·`ENOSPC`는 그대로 실패(반쪽 파일이 키 이름으로 남지 않게). 지원 여부는 보관소마다 한 번 확인해 기억하고 시작은 거부하지 않는다. **구현(U1 검토 R1)**: 임시 파일 삭제 실패(WinError 32)는 put을 실패시키지 않고 로그만, 남은 임시 파일은 reconcile 10c가 따로 보고한다 | 설계 → 감독·구현 |
+| H6' | **Windows `\\?\` 결함**: `Path.resolve()`(비엄격)가 확인 중 다른 스레드가 폴더를 만들면 확장 경로 접두어를 떼지 못해 동시 첫 업로드가 500(`InvalidSourceKey`)이었다. **CR-008 U5**가 부하 확인에서 찾아 `put`이 키 폴더를 먼저 만든 뒤 경로를 확인하게 고쳤고(`test_source_store_race.py`), CR-006 U2가 키 경로 비교를 접두어·대소문자에 강하게 해 보관 폴더가 없을 때 읽기가 첫 쓰기와 겹쳐도 '없음'이 되게 했다 | 구현(CR-008 U5·CR-006 U2) |
+| H7 | 해시는 `put`이 받은 바이트로 계산해 그대로 기록. 내려받기는 스트리밍으로 다시 계산해 다르면 409 `SOURCE_MISMATCH` | 설계 |
+| H8 | **보존: 기한 없이 보관**. 반려·실패 문서도 지우지 않는다. 디스크 감시·백업은 운영자 몫이고 운영 DB와 보관 폴더를 함께 백업한다 | 설계 |
+| H9 | 모든 업로드 경로(A-01, A-26, CLI `run`)가 보관한다. CLI `run`은 업로드 정책을 거쳐 `register_upload(status=uploaded)` → `start_document`. `start_run`은 gold·평가·테스트 전용(보관하지 않음) | 설계(감독 승인) |
+| H10 | 업로드 검사를 `uploads/policy.py`로 옮겨 API·CLI·묶음이 같은 함수를 쓴다. **구현**: 확장자·이름 길이를 내용을 읽기 전에 보는 `check_name`을 따로 두고, 표시 이름은 범주 C 문자(Cf 포함)를 지운다(U1 검토 사소) | 설계 → 구현 |
+| H11 | 파일 이름 상한 `upload.max_name_chars`(255): A-01·CLI는 거부(422 `FILENAME_TOO_LONG`), 묶음 항목은 `name_too_long`. 이전의 긴 이름은 내려받을 때 자른다. **구현**: 묶음의 압축 파일 이름도 같은 422로 막는다 | 설계(감독 승인) → 구현 |
+| H12 | `source_doc.path`는 대체값, 보관 원본은 `storage_key`. `start_document`는 키가 있으면 `local_path(key)`를 그래프 입력으로 쓴다. 시작한 건의 retry는 체크포인트의 `source_path` | 설계 |
+| H13 | 데모 백엔드는 임시 폴더의 `LocalSourceStore`(닫으면 지움, 검증 대상 아님) | 설계 |
+| H14·H15·H16 | 내려받기(A-24)는 항상 attachment, Content-Type은 키 확장자의 허용 목록(charset 없음), nosniff·CSP sandbox·no-store·ETag·Content-Length. Content-Disposition은 직접 만든다(NFC, 범주 C 제거, 구분자 `_`, 자르기, ASCII 대체 + RFC 5987 `filename*`) | 설계 |
+| H17·H18·H19 | 텍스트 원문(A-25)은 md·txt만, 파서와 같은 디코딩. 줄 범위는 읽을 때 계산하고 **파서는 바꾸지 않는다**: 별도 함수 `split_spans`의 투영이 `split_blocks`와 같고 payload 블록의 kind·text가 같을 때만 준다. payload 버전은 보지 않는다. **구현**: 줄 목록 함수 `normalized_lines`를 더했고, 상한(`max_bytes`)을 넘으면 415 `reason: "too_large"`(기록 크기가 상한 안인데 파일이 크면 409) | 설계 → 구현 |
+| H20 | 원본 종류는 서버 값 `source_kind`(text·spreadsheet·null), 운영 DB 키만 보고 정한다(파일 시스템을 보지 않는다) | 설계 |
+| H21·H22·H23 | 묶음 업로드는 새 경로 하나(A-26, `archive` 또는 `files`+`paths`). 묶음 키 `batch_id`(ULID, 표시 번호 없음). 협력사는 묶음에 하나, 협력사 품번 입력 없음(원칙 16 그대로) | 설계 |
+| H24 | 2단계: 검사·읽기는 메모리에서 끝내고 문제가 없을 때만 보관·기록. 1단계 실패는 아무것도 쓰지 않는다 | 설계 |
+| H25 | 상한: 압축 20MB, ZIP 항목 500(묶음·xlsx 공통), 등록 50, 해제 합 50MB, 경로 1024자, 동시 묶음 2. 항목마다 `min(max_bytes, 남은 합계) + 1`바이트까지만 읽는다 | 설계 |
+| H26 | **압축률 상한은 두지 않는다**(절대 상한이 자원을 묶고, 반복 많은 md 표는 100배 넘게 압축된다) | 감독 |
+| H27 | 압축 안의 압축은 풀지 않는다(`nested_archive`). xlsx는 압축이 아니라 문서(묶음 모듈은 열지 않는다) | 설계 |
+| H28·H29·H30·H31 | 경로 정규화(역슬래시, 위험 문자·비슷한 구분자, 절대·UNC·`:`·`..` 거부, NFC, 길이), 이름 인코딩(0x800 → UTF-8, 아니면 cp437로 되살려 UTF-8 → cp949), 건너뜀 이유 열둘(심볼릭 링크는 `create_system == 3`일 때만), 중복 경로는 모두 건너뜀. **구현**: 위험 문자에 Cs·Zl·Zp와 보이지 않는 문자(`text_safety.HIDDEN_CHARS`)를 더했다 | 설계 → 구현 |
+| H32·H33·H34 | 실패 정책(요청·목록·읽기 단계는 묶음 전체 4xx, 2단계 도중 오류는 등록분이 남고 묶음은 `registering`), 경로 순 등록과 묶음 이름, 처리 시작은 자동으로 하지 않는다(화면이 A-02, 문서 현황에 '처리 시작') | 설계 |
+| H35·H36·H37 | 폴더는 `paths[i]` 마지막 조각 = 표시 이름(422), 동시 묶음 게이트(429 `UPLOAD_BUSY`), 압축 원본도 `archives/`에 보관 | 설계 |
+| H38 | reconcile 검사 10(10a·10b·10b'·10c·10d·10e) 모두 보고만, `--apply`도 고치지 않는다. **감독**: 10d(보관하지 않은 문서)도 어긋남 수에 넣는다. **구현**: 10c에 남은 임시 파일 보고를 더했고 그것도 어긋남 수에 든다 | 설계 → 감독·구현 |
+| H39 | `registry migrate sources [--apply]`(기본 dry run, 멱등, `path`는 그대로). **구현**: 보관소의 그 키를 먼저 보고(있으면 해시가 같을 때 키만), 없으면 `path`를 찾는다. `--apply`는 행마다 커밋(CR-008 규칙), 다른 실행이 먼저 채운 행은 `skipped`. 시작할 때 보관 위치를 검증한다 | 설계 → 구현 |
+| H40 | 운영 순서에 `migrate sources --apply`를 `review-queue` 다음, `reconcile` 앞에 넣는다(`ops_commands.MIGRATE_ORDER`) | 설계 |
+| H41·H49 | 운영 DB: 새 표 `upload_batch`, `source_doc` 열 셋, 인덱스(`uq_source_doc_storage_key` 고유, `ix_source_doc_batch_id`, `uq_upload_batch_storage_key` 고유). 기존 파일은 `_ADD_COLUMNS`와 `_ADD_INDEXES`(IF NOT EXISTS). 외래 키 없음. **감독(CR-008 규칙)**: 쓰기는 `write_session`, 조회는 `read_session` | 설계 → 감독 |
+| H42 | #13(CR-007)과의 연결: 키 체계를 접두사로 넓힐 자리만 적고 이번에는 넓히지 않는다 | 설계 |
+| H43 | 번호: 가번호 A-23~A-27·검사 10 → **확정 A-24~A-28·검사 10**(위 대응표) | 감독 |
+| H44 | 본문 크기 미들웨어(표준 라이브러리 ASGI, 경로별 표 `api.body_limit`). **감독(구현 규칙)**: FastAPI 폼 파싱이 `receive` 예외를 400으로 바꾸므로 '넘침' 표지 + `send`를 감싸 응답 시작을 413으로 바꿔치고 나머지를 버린다. 테스트는 실제 A-01·A-26 라우트로 한다. **구현**: `Content-Length`는 ASCII 숫자만 인정, 413은 CORS보다 바깥이라 CORS 헤더가 없다(기록만, 지금은 같은 출처라 문제 없음) | 설계 → 감독·구현 |
+| H45 | 내려받기는 스트리밍 해시·전송과 동시 게이트(429 `DOWNLOAD_BUSY`). **감독**: 생성기 시작 전 연결이 끊기면 생성기 finally가 돌지 않으므로 응답 객체의 `__call__`을 try/finally로 감싸 놓고, 409 등 앞쪽 종료 경로에서도 놓는다. **구현(U2)**: A-24와 A-28의 게이트·해시·전송을 공용 함수 `stream_stored` 하나로 모았다 | 설계 → 감독·구현 |
+| H46 | EOCD 선검사(`parsing/zipdir.py`, 묶음과 xlsx 공통). **감독(EOCD 규칙)**: zipfile은 EOCD 항목 수가 아니라 `cd_size` 바이트만큼 돌므로 `cd_size`에 바이트 상한(항목 수 상한 × (46 + 경로 최대 바이트 + 여유))을 두고 연 뒤 `len(infolist())`를 다시 본다. EOCD 위치는 zipfile과 같은 규칙(끝 22바이트 → `rfind` 마지막 서명, zip64 위치 표시는 EOCD−20, 중앙 디렉터리 시작 = EOCD 위치 − `cd_size`). **구현(U1 검토 R2)**: 연 뒤 `ZipFile.start_dir`이 선검사 위치와 다르면 거부하고, 픽스처마다 `zipfile._EndRecData`와 같은지 동등성 테스트를 둔다 | 설계 → 감독·구현 |
+| H47 | `zipfile` 예외는 `ARCHIVE_ERRORS`로 넓게 잡고(`except Exception` 없음) 시드 고정 퍼징 200회. **구현(U1 검토 R3)**: xlsx의 `ZipFile` 열기 예외도 `ParseError`(NOT_ZIP)로 바꾼다 | 설계 → 구현 |
+| H48 | Studio 분리: 커밋되는 `.env.studio`에 `SOURCE_STORE_DIR=data/studio/uploads`. **감독(문안)**: Studio 그래프 실행에서는 쓰이지 않고 `.env.studio` 값을 환경에 올려 CLI `run`을 돌릴 때만 의미가 있다고 정확히 적는다(README, 설계서 10절 4) | 설계 → 감독 |
+| H50 | CLAUDE.md는 고치지 않는다. 개정 문안은 설계서 10절(아래) | 설계 |
+| H51 | 본문 상한 경로 표는 공용 설정이다. CR-005가 검색 행(`POST /api/v1/parts/search` 393,216바이트)을 더했다. 표의 모양을 바꾸려면 슈퍼바이저와 정한다 | 설계 |
+
+### 운영 순서와 이전
+
+`registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry migrate review-queue --apply` → **`registry migrate sources --apply`** → `registry reconcile --apply`. 각 명령은 `--apply` 없이 먼저 돌려 본다. 기존 `data/uploads`의 업로드 파일은 이미 `{doc_id}.{확장자}` 꼴이라 옮기지 않고 키만 채운다. 남는 10d는 원본 파일을 잃은 CLI 문서뿐이고 목록으로 보고한다. 보관 위치를 옮기는 절차와 백업은 PRD 10.7절 '원본 보관'.
+
+### CLAUDE.md 개정 필요(사용자 반영 대기)
+
+에이전트는 CLAUDE.md를 고치지 않는다(H50). 문안은 설계서 10절에 있다: ① '명령어'에 `migrate sources` 줄과 `reconcile [--apply] [--verify-sources]` ② '단건 실행' 줄 설명(보관소 복사, 웹 업로드와 같은 상한) ③ 원칙 16 보충(압축·폴더 항목 이름과 경로는 데이터, 풀기 전 상한, 본문 크기 상한) ④ '그래프 확인' 줄의 Studio 보관 폴더(CLI `run`에만 쓰인다는 뜻으로).
+
+### 남은 위험·후속(설계서 9절)
+
+| 항목 | 내용 | 언제 |
+| --- | --- | --- |
+| S3·MinIO | `S3SourceStore`(의존성 승인 필요), 같은 키, `local_path` 캐시, 조건부 쓰기. 조립은 `context.py` 한 곳(PRD '확장 기능: 원본 보관소 S3·MinIO') | 규모·운영 환경이 정해질 때 |
+| 보존·삭제 | 보존 기한·법적 보존·`delete`·reconcile 연동 | 법무·품질 요구가 정해질 때(별도 CR) |
+| 내려받기 권한 | 인증이 없어 누구나 내려받는다(A-04 블록 노출과 같은 범위). A-24·A-25·A-27·A-28을 함께 묶는다 | 인증·SSO 뒤 |
+| 줄 범위 어긋남 | `split_spans`와 `split_blocks`가 어긋나면 A-25 줄 범위가 비지만 파이프라인·gold에는 영향이 없다. 고칠 것은 `split_spans` | 투영 비교 테스트가 잡는다 |
+| 큰 xlsx | 항목 500개를 넘는 정상 엑셀(이미지·차트가 아주 많은 파일)은 failed(ParseError)가 된다. 나오면 `max_zip_entries` 조정 | 사례가 나올 때 |
+| 묶음 직후 처리 | 묶음 50건 뒤 A-02 연속 호출은 대기열 20에서 429. 의도한 동작이고 '처리 시작'으로 잇는다 | 그대로 둔다 |
+| 체크포인트의 옛 경로 | 보관 위치를 옮기면 시작한 건의 체크포인트가 옛 절대 경로를 든다(PRD 절차) | 절차로 운영 |
+| 그 밖 | Info-ZIP 유니코드 경로 확장 필드(0x7075), 폴더 끌어다 놓기, 업로드 멱등 키(클라이언트 ULID), 바이러스 검사 훅, 리버스 프록시 본문 상한(미들웨어와 같은 값), #13 스냅샷 내보내기 키, ERP 첨부·MES 2차 문서, `PartExport`의 연결 문서(계약 변경) | 후속 |
+
 ## CR-007 온톨로지 스키마 버전 열람 (11/01)
 
 상세 설계와 근거는 [`docs/changes/CR-007-ontology-versions.md`](changes/CR-007-ontology-versions.md)(v2 승인, 결정 V1~V27)다. 원문 이슈는 #13 "전체 스키마를 버전별로 보관하고 비교·열람할 수 있어야 한다"이다. 보관은 sync가 이미 하고 있었고(`:OntologyVersion.snapshot`), 이 CR은 웹에서 **열람·비교**하는 읽기 전용 길을 더했다. 이 절은 결정 요약만 둔다.
@@ -691,6 +834,84 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - A-31에 페이지가 없다. 스냅샷이 수 MB 규모가 되면 절별 페이지·검색을 더한다(메모리 추정은 설계서 9절)
 - `introduced`는 코드 집합만 본다. 지웠다 되살린 코드는 다시 생긴 버전을 '도입'으로 본다(기록값과 함께 보여 사람이 판단한다)
 - 원본 SEMVER가 자릿수를 제한하지 않아 부분 10자리 이상 버전은 웹에서 열 수 없다. 좁히는 것은 컴파일 규칙 변경이라 후속
+
+## CR-008 여러 문서 병렬 처리와 PostgreSQL 도입 범위 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-008-parallel-postgres.md`](changes/CR-008-parallel-postgres.md)(v2 승인, 결정 P1~P23)다. 원문 이슈는 #9 "여러 문서를 올리면 한 건씩 차례로 처리된다"와 #12 "PostgreSQL 도입 범위"다. 시간의 97% 이상이 LLM 응답 대기라(10/31 측정, 8건 63.2초) 한 프로세스 안에서 문서를 동시에 처리하고, 그 전제가 되는 결함(D1~D5, D7~D10)을 고쳤다. PostgreSQL은 넣지 않고 이전 계획(M0~M5)만 정했다. 이 절은 결정 요약만 둔다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(운영 DB 동시성·BUG-004, 묶음 맨 앞) → U1b(교차 검토 반영) → U2(실행기 N·`JobQueue`) → U3('처리 중' 진입) ‖ U4(화면) → U5(부하 확인·Neo4j 잠금 테스트·문서·기본값). 계약은 바뀌지 않았다. 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'(U1·U1b·U2·U3·U5)에 적었다. PRD에는 1절 범위 표(파이프라인 행), #web-api(A-02 행, '실행기', ''처리 중' 진입'), #ops-db('동시성 규칙'), #runtime('검토 payload 이전'·'운영 순서'·'동시성'·'표시 번호 정합'·'시작 정리'), 마지막 절(PostgreSQL 순서)에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+
+**번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다): reconcile 검사 가번호 10(표시 번호 중복) → **검사 11**(CR-006 원본 보관이 10). 새 API는 없다.
+
+### 결정 요약
+
+출처: **설계** = 설계서 v2. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| P1 | 병렬의 단위는 문서(검토 건)이고 한 프로세스 안의 작업 스레드 N개다. 노드 병렬·asyncio·다중 프로세스는 버렸다 | 설계 |
+| P2·P23 | `api.runner_workers`(스키마 경계 1~4, `MAX_RUNNER_WORKERS`). U2에서 1로 넣고, U5 부하 확인을 통과해 **기본값 2**로 올렸다. 4는 실제 모델 측정(공급자 rate limit, F6) 뒤 | 설계 → 구현(U5) |
+| P3 | 검토 건별 직렬: 같은 review_id의 작업은 종류와 상관없이 동시에 돌지 않고, 꺼낼 때는 돌고 있지 않은 검토 건의 가장 먼저 넣은 작업 | 설계 |
+| P4 | 대기열 Protocol `JobQueue`와 `MemoryJobQueue`(`api/job_queue.py`). 실행기의 운영 DB 쓰기는 `Runner`에 남긴다. 영속 큐(M3) 때 Protocol을 고친다 | 설계 |
+| P5 | 그래프·체크포인터(`SqliteSaver` 연결 하나 + 저장기 잠금)는 `start()`에서 한 번 열어 모든 작업 스레드가 같이 쓴다. 정확성은 잠금이 지키고 직렬화 비용은 받아들인다(아래 '업그레이드 확인') | 설계 |
+| P6·P7 | SQLite 파일은 WAL, 암묵 BEGIN 끔, 쓰기 `BEGIN IMMEDIATE`·읽기 `BEGIN`. 세션은 `write_session()`·`read_session()`뿐이고 읽고 쓰는 메서드는 부모 행을 `with_for_update`로 읽는다(PostgreSQL 대비). **구현**: 읽기 세션은 `add`·`delete`·`merge`·DML 문장도 막는다(읽기 엔진의 실행 옵션 + `before_cursor_execute`, U1·U1b). 멱등 INSERT는 저장점 도우미 `insert_or_ignore`가 표준(8.4절 규칙 2) | 설계 → 구현 |
+| P8 | `SqlOpsRepo.engine`은 잠금으로 한 번만 만든다 | 설계 |
+| P9 | 작업 스레드 2 이상 + 메모리 SQLite면 `build_backend`가 시작을 거부한다 | 설계 |
+| P10 | A-02는 조건부 전이로 한 번만. **구현**: 직접 전이 대신 `service.claim_review(from_={읽은 상태})`(U3) | 설계 → 구현 |
+| P11 | 화면 업로드는 차례대로, 실패는 파일별. 문서 현황의 `uploaded`에 '처리 시작' | 설계 |
+| P12 | 작업마다 시작·끝 로그(종류, review_id, 스레드, 대기·실행 시간, 결과). 문서 내용은 남기지 않는다 | 설계 |
+| P13 | 데모 체크포인터를 임시 폴더의 `SqliteSaver`로, 체크포인터를 여는 곳은 `context.open_graph_at` 하나. **구현**: CLI `_pipeline`의 전환은 U3가 했다(파일 소유) | 설계 → 구현 |
+| P14 | SQLite에서 다중 프로세스는 지원하지 않는다(uvicorn worker 1개, `fail_stale` 전제 그대로) | 설계 |
+| P15·P16 | PostgreSQL은 이번 묶음에 넣지 않는다. 순서는 M1 운영 DB → M2 체크포인터 → M3 영속 작업 큐 → M4 다중 프로세스 → M5 ERP·MES outbox. Neo4j는 부품·온톨로지 정본으로 남는다. 스키마 이전은 Alembic 권고 | 설계(**승인 필요(의존성)**) |
+| P17 | 계약 변경 없음 | 설계 |
+| P18 | '처리 중' 진입은 모두 조건부 전이다. CLI `resume`은 in_review, `retry`는 failed일 때만, `retry --from-processing`은 processing도. **구현**: 웹 재개는 `claim_review`를 부르지 않고 전이와 작업 행(`create_action`·`take_draft_edits_into_action`의 키워드 인자 `claim`, 슈퍼바이저 승인)을 한 트랜잭션에서 한다(작업 없는 processing·되돌리기 경로가 없다). 진 쪽이 같은 라운드의 다른 종류를 만난 경우는 409 `ACTION_EXISTS`. `ReviewBusy`는 `stores/ops_repo.py`에 있고 service가 다시 내보낸다. CLI `resume`은 재개 값 검사를 진입 전에 한다(U3) | 설계 → 구현 |
+| P19 | 실행기는 자기가 쥔 상태만 실패로 바꾼다. **구현**: `service._drive`도 같은 규칙이다. 그래프 안의 노드가 상태를 쓰므로 `_OwnStatuses`가 이 실행이 마지막으로 쓴 상태를 기억해 `from_={processing 또는 그 상태}`로 실패·결과를 쓰고, 지면 경고만 남긴다(U2·U3). 실행 준비부터 결과 기록까지 `BaseException`도 잡는다 | 설계 → 구현 |
+| P20 | 고유 인덱스 `uq_review_task_review_no`·`uq_source_doc_doc_no`는 중복이 없을 때만 만들고, 있으면 경고 + reconcile **검사 11** 보고. **구현**: 인덱스마다 트랜잭션 하나, 만들기 실패도 경고만(U1b). 출력 줄은 `cli.py`(`display_numbers`) | 설계 → 구현 |
+| P21 | `migrate review-payloads --apply`는 행마다 커밋. 오래 걸릴 수 있는 쓰기 명령(이전, reconcile `--apply`, `proposal apply`)은 서버를 끄고 실행 | 설계 |
+| P22 | 부하 확인은 `tests/load/`·마커 `load`. `testpaths`를 `tests/unit`·`tests/gold`·`tests/integration`으로 좁혀 기본 실행(`-m "not neo4j"` 포함)에서 뺀다. skip을 쓰지 않는다 | 설계 |
+
+### BUG-004 표시 번호 중복(U1에서 고침)
+
+- **증상**: 업로드가 겹치면 서로 다른 문서·검토 건이 같은 `doc-NNNN`·`rv-NNNN`을 받았다. 고유 제약이 없어 오류 없이 저장됐고 `registry resume rv-NNNN`이 다른 건을 고를 수 있었다. 키(ULID)는 영향이 없다
+- **원인**: `next_display_no`의 `with_for_update`를 SQLite가 내지 않고, pysqlite 레거시 트랜잭션이 BEGIN을 UPDATE 직전에야 내서 두 연결이 같은 값을 읽었다(scratch 재현: 스레드 8 × 60 = 480회에 고유 77~85개)
+- **수정**: 쓰기 트랜잭션 `BEGIN IMMEDIATE`(480회 모두 고유), 첫 행 `IntegrityError` 한 번 재시도, 고유 인덱스 둘(P20). 이미 생긴 중복은 검사 11이 보고하고 사람이 정리한다
+
+### 부하 확인 결과와 기본값(U5, P23)
+
+- `uv run pytest -q -m load tests/load`: 데모 백엔드(GoldLibrary, `InMemoryProductRepo`, 임시 SQLite 파일 운영 DB·`SqliteSaver`), 실제 스레드 실행기, 작업 스레드 2와 4. 사양서 8건 × 사본 3 = 24건을 요청 스레드 N개로 A-01·A-02 동시 → `close()` → 승인할 수 있는 12건을 새 실행기로 동시 승인 → `close()`. 순서와 무관한 결과만 본다: failed 0, 첫 검토 payload가 gold 실행과 같다, 표시 번호 고유, 검토 건마다 체크포인트, 사양서별 결과 묶음이 같은 흐름을 동기 실행기로 차례로 돌린 것과 같다, 신규 품번이 서로 다르다, 연결은 모두 확정 중복 품번
+- **결과**: 처음 3회는 모두 실패했다. 원인은 실행기가 아니라 동시 A-01의 원본 보관(CR-006 `LocalSourceStore`)이었다. Windows의 `Path.resolve()`(비엄격)는 확인하는 사이 다른 스레드가 보관 폴더를 만들면 `\\?\` 접두어를 떼지 못한 값을 돌려줘, 첫 업로드끼리 겹치면 500(`InvalidSourceKey`)이었다(scratch 재현 30회 중 13~22회). `put`이 키 형식 확인 뒤 키의 폴더를 먼저 만들고 경로를 확인하도록 고쳤고(결정적 테스트 `test_source_store_race.py`), 그 뒤 연속 17회 모두 통과했다. 그래서 `api.runner_workers`를 **2**로 올렸다
+- **측정**(12회 평균, 가짜 LLM이라 LLM 대기가 없다): 첫 검토까지 24건 동기 3.67초 / 작업 스레드 2 3.68초 / 4 3.61초, 승인 12건 약 1초. CPU만 쓰는 처리라 GIL 아래에서 빨라지지 않는 것이 예상대로다. 실제 이득(LLM I/O 대기의 겹침, 추정 8건 63초 → 2스레드 약 37초)은 실제 모델 측정(F6)으로 확인한다
+- **설계와 다른 점**: 설계 7절은 '신규 등록 사양서는 사본 셋 중 정확히 하나만 registered'라고 했지만 spec_02(속성이 덜 채워진 변형)는 사본끼리 suspected라 셋 모두 새 품번으로 등록된다(차례로 돌려도, 승인 순서를 뒤집어도 같다). 그래서 기대값을 사양서 이름으로 적지 않고 동기 실행기의 기준 결과와 비교하고, stale이 나온 사양서에만 '신규 정확히 하나'를 단언한다
+
+### 업그레이드 확인
+
+라이브러리 내부 동작에 기대는 판단이다. 올릴 때 아래 테스트가 깨지면 그 결정을 다시 판단한다.
+
+| 라이브러리 | 기대는 것 | 테스트 | 결정 |
+| --- | --- | --- | --- |
+| langgraph-checkpoint-sqlite(3.1.2) | `SqliteSaver`의 모든 접근(`get_tuple`·`put`·`put_writes`)이 `cursor()`의 `self.lock` 안에서 돈다. `lock`은 재진입하지 않고 `list()`는 잠금을 쥔 채 yield한다 | `tests/unit/test_runner.py::test_sqlite_saver_cursor_runs_under_its_lock` | P5(체크포인터 공유) |
+| langgraph(1.2.18) | `stream_mode="tasks"`의 시작 이벤트가 노드 본문보다 먼저 온다(`on_node`가 노드 실행 전에 불린다). 실행기의 `current_stage`와, review 노드 시작에서 실행 스레드를 붙잡는 Event 테스트가 이것에 기댄다 | `tests/unit/test_claim_review.py::test_result_does_not_overwrite_a_claim_won_after_stage_review`, `tests/unit/test_runner.py`의 단계 기록 테스트 | P19, 구현 기록 'PRD와 다르게 한 것' 10행(tasks 스트림) |
+
+### 남은 위험(설계서 9.1절)
+
+- 작업 스레드 2 이상에서 LLM 공급자 429(R1). 노드 재시도는 1초·2초로 3회라 몰리면 실패할 수 있다(실패는 A-02로 다시 처리). `Retry-After` 존중은 F3
+- 재시작 때 대기열 유실(D6, R5). processing으로 남은 건은 `registry retry --from-processing`(사람이 서버가 그 건을 돌리지 않음을 확인)
+- WAL은 네트워크 공유 폴더에서 안전하지 않다(R3). 운영 DB 파일은 로컬 디스크
+- 등록은 `:OntologyVersion` 잠금 하나로 직렬(R6, CR-003 S1)
+- 원본 보관소의 읽기(`open`·`local_path`)는 보관 폴더가 아직 없을 때 다른 스레드가 첫 쓰기로 폴더를 만드는 순간과 겹치면 '없음' 대신 `InvalidSourceKey`가 날 수 있다(U5는 쓰기만 고쳤다. 첫 업로드 전의 읽기라 영향이 작다)
+
+### PostgreSQL 이전 계획 — 승인 필요(의존성)
+
+설계서 9.2절이 정본이다. 이번 묶음에서 구현하지 않는다. 의존성 승인(M0)은 **사용자 몫**이다(S4).
+
+| 단계 | 내용 | 승인할 것 |
+| --- | --- | --- |
+| M0 | 의존성 승인: `psycopg[binary]`(3.x), `langgraph-checkpoint-postgres`(설치된 `langgraph-checkpoint`과 맞는 판, `uv add --dry-run` 결과 제시), `alembic`(권고, 대안은 버전 표 + 고정 DDL), Compose `postgres` 서비스(태그 고정), `testcontainers[postgres]` | **승인 필요(의존성)** |
+| M1 | 운영 DB를 PostgreSQL로(프로세스 하나 유지). 표 1:1, JSON은 JSONB 변형, 이전 도구 `registry migrate ops-db --to <URL>`(dry run, 표마다 행 수·해시 비교) | **승인 필요(의존성)** |
+| M2 | 체크포인터를 `PostgresSaver` + 연결 풀로. 비우고 옮기기 또는 `registry migrate checkpoints` | **승인 필요(의존성)** |
+| M3 | 영속 작업 큐 `job` 표(`FOR UPDATE SKIP LOCKED`, 부분 고유 인덱스로 검토 건별 직렬, 임대·하트비트 펜싱, 재시작 회복 = D6 해결). `JobQueue`를 `registry/jobs.py`로 옮기고 넣기를 운영 DB 쓰기와 한 트랜잭션으로 | **승인 필요(의존성)** |
+| M4 | 다중 프로세스(API 프로세스 여럿 + 작업 프로세스 `registry worker`), `fail_stale`을 임대로 대체 | **승인 필요(의존성)** |
+| M5 | ERP·MES outbox `integration_event`(멱등 키 `(review_id, type)`, 등록 순서 7과 같은 트랜잭션) | **승인 필요(의존성)** |
 
 ## 구현 기록 (Step 0~10)
 
@@ -880,7 +1101,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 포트 8000 | 사실: 이 PC의 127.0.0.1:8000은 `python -m http.server 8000 --directory D:\Onto_PDM`(10/23부터)이 쓰고 있다. 웹 개발 서버의 기본 프록시 대상과 같다. 확인은 8010·8011에서 했다 | 사람이 정리(그 서버를 끄거나 REGISTRY_API_URL) |
 | 데모 임시 폴더 | 데모 백엔드를 강제로 끄면(수명 주기 종료 없이) `%TEMP%/registry-demo-*`가 남는다. 정상 종료(Ctrl+C)는 지운다. 시작 시 오래된 폴더 정리는 보류(10/31). 만들 때는 삭제 실패로 다른 서버가 살아 있는지 판단하지 않는다(일부 파일만 지워질 수 있다). 서버가 자기 폴더의 잠금 파일을 잡고 있고, 정리하는 쪽은 그 잠금을 잡을 수 있을 때만 폴더를 지운다 | 보류 |
 | 목업 미리보기 | `web/preview/react-mockup.html`은 가짜 API로 만든 마지막 목업 미리보기다. 만드는 스크립트(`build:preview`)를 지웠으므로 더 갱신하지 않는다. `main.tsx`·`ProductsPage.tsx`의 `VITE_ROUTER=memory` 분기(단일 HTML 미리보기용)는 이제 켜는 곳이 없다. 화면 코드라 정리는 보류(10/31) | 보류 |
-| 부품 검색 범위 | `q`는 품번·속성값만 찾는다. 클래스 라벨로 찾으려면 스냅샷으로 클래스 코드를 먼저 바꾸는 단계가 필요하다 | 팀 확인 |
+| 부품 검색 범위 | `q`는 품번·속성값 부분 일치 그대로다(A-08). 속성값은 CR-005의 A-22(분류 + 같음·범위 조건, 정규형 비교)로 찾고, 클래스 라벨로는 분류 트리 패널(CF3)의 거르기(라벨·코드 부분 일치)로 고른다('CR-005 부품 탐색') | 끝(CR-005) |
 | CLI 협력사 검사 | 웹 업로드(422 UNKNOWN_SUPPLIER)와 CLI `run --supplier`가 같은 `service.check_supplier`로 검사한다. CLI는 아무것도 기록하기 전에 BadParameter(종료 코드 2)로 멈춘다(`test_cli_run.py`, 10/31) | 끝 |
 | PRD Step 10 반영 | 'PRD와 다르게 한 것'의 Step 10 행(source_doc.supplier_part_no·D22, tasks 스트림, 처리 중 저장, 저장분 버리는 시점, 웹 변수·지운 스크립트·productMock 유지, build_backend)을 PRD에 반영한다. 13절 디렉터리의 web/ 줄(package.json scripts, .env.example 변수, scripts/, api/)도 함께 고친다. 이번에는 PRD를 고치지 않았다 | v0.3.9 |
 | Step 9 단계별 지연 | 추출 호출 metadata에 `retry_count`를 넣었다(10/30). 첫 실험에서는 재추출이 한 번도 일어나지 않아 `retry_count=1` 표본은 아직 없다 | 끝 |
@@ -915,6 +1136,13 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
 | reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
 | 체크 디짓 시한(CR-001 D-d) | 넣지 않기로 했다. 넣으려면 형식이 바뀌므로 첫 운영 발급 전에만 바꿀 수 있다 | 첫 운영 발급 전 |
+| 재시작 회복(CR-008 F1) | 시작 때 `processing` 검토 건 → `failed(server_restarted)`, `queued`·`running` 작업 → failed, 실패한 재개 작업을 같은 라운드에 다시 넣기(`failed → queued` 조건부). A-06 등의 동작 변경이라 별도 BUG·CR. 그때까지는 `registry retry --from-processing` | 후속(S3) |
+| PostgreSQL 이전(CR-008 F2) | 'CR-008'의 'PostgreSQL 이전 계획' M0~M5. 의존성 승인이 먼저다 | 사용자 승인 뒤 |
+| LLM 429 `Retry-After`(CR-008 F3) | 노드 재시도 정책이 공급자의 `Retry-After`를 따르게 한다 | 작업 스레드 2를 켠 지금부터 |
+| 대기 중 단계 표시(CR-008 F4) | 다시 처리·재개가 대기 중일 때 `current_stage`가 이전 실행의 값이라 '처리 중' 단계가 실제와 다르다(`views.stages`) | 화면 개선 때 |
+| 체크포인터 `list()` 금지 검사(CR-008 F5) | `get_state_history`·`checkpointer.list`를 끝까지 읽지 않는 호출을 정적 테스트로 막는다 | 다음 실행기 변경 때 |
+| 실제 모델 측정(CR-008 F6) | 작업 스레드 2·4로 실제 모델 측정(공급자 429, 호출 지연). 통과하면 `runner_workers` 4 검토 | 비용·비밀 값을 정한 뒤(S2) |
+| CLAUDE.md 개정(CR-008 F7) | '명령어' 절에 부하 확인 한 줄. 문안은 CR-008 설계서 '사용자 반영 대기' | 사용자가 반영 |
 
 ### 작업 방식
 

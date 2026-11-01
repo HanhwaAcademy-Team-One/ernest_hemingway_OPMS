@@ -51,6 +51,16 @@ class NoDraftEdits(LookupError):
     """반영(A-12)할 저장분이 없다."""
 
 
+class PendingDraftEdits(RuntimeError):
+    """반영하지 않은 저장분이 있어 작업을 만들지 않았다(create_action(refuse_drafts=True), 승인·재확인의 409 PENDING_EDITS).
+    prop_keys는 그 트랜잭션에서 읽은 저장분의 속성 키(정렬)."""
+
+    def __init__(self, review_id: str, prop_keys: list[str]) -> None:
+        super().__init__(f"검토 건 {review_id}에 반영하지 않은 저장분이 있다: {', '.join(prop_keys)}")
+        self.review_id = review_id
+        self.prop_keys = prop_keys
+
+
 class ReviewBusy(RuntimeError):
     """'처리 중' 진입(CR-008 P18)에 졌다. 다른 요청·프로세스가 먼저 processing으로 바꿨거나 상태가 맞지 않는다.
     status는 진 뒤에 다시 읽은 값(없는 검토 건이면 None). service.ReviewBusy로 다시 내보낸다."""
@@ -111,6 +121,13 @@ class DraftEditRecord(TypedDict):
     review_round: int
     saved_by: str
     saved_at: str
+
+
+class ReviewHistoryRows(TypedDict):
+    """결정 이력(A-20)에 읽는 행. 한 읽기 트랜잭션(스냅샷 하나)에서 읽는다(OpsRepo.review_history_rows, B2-FIX)."""
+    task: ReviewTaskRecord
+    actions: list[dict[str, Any]]  # list_review_actions와 같은 모양
+    payload_issues: dict[int, list[dict[str, Any]]]  # list_review_payload_issues와 같은 모양
 
 
 class ReviewTaskRecord(TypedDict):
@@ -212,10 +229,13 @@ class OpsRepo(Protocol):
 
     # ---- Step 10: 웹 재개 요청과 저장분, 웹 조회
     def create_action(self, *, action_id: str, review_id: str, review_round: int, kind: str,
-                      request: Mapping[str, Any], claim: Collection[TaskStatus] | None = None) -> tuple[ActionRecord, bool]:
+                      request: Mapping[str, Any], claim: Collection[TaskStatus] | None = None,
+                      refuse_drafts: bool = False) -> tuple[ActionRecord, bool]:
         """멱등. 같은 action_id가 이미 있으면 새로 만들지 않고 (그 작업, False)를 돌려준다. 새로 만들면 (작업, True).
         claim이 있으면 같은 트랜잭션에서 검토 건을 claim 중 한 상태에서 processing으로 바꾼 뒤 만든다(CR-008 P18, 웹 재개).
-        전이에 지면 ReviewBusy이고 아무것도 쓰지 않는다. 같은 action_id가 이미 있으면 전이하지 않는다."""
+        전이에 지면 ReviewBusy이고 아무것도 쓰지 않는다. 같은 action_id가 이미 있으면 전이하지 않는다.
+        refuse_drafts면 같은 트랜잭션에서(전이 뒤) 저장분이 있는지 보고, 있으면 PendingDraftEdits이고 전이도 롤백된다
+        (승인·재확인, B2-FIX: 확인과 작업 사이에 커밋된 저장분을 놓치지 않는다)."""
         ...
 
     def get_action(self, action_id: str) -> ActionRecord | None: ...
@@ -308,6 +328,13 @@ class OpsRepo(Protocol):
     def list_review_payload_issues(self, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
         """주어진 라운드의 payload issues만(없는 라운드는 키가 없다). 결정 이력의 결과 유도(CR-004 D17)에만 쓴다.
         A-20은 결정이 있는 라운드 + 1만 넘긴다(모든 라운드의 블록을 읽지 않게)."""
+        ...
+
+    def review_history_rows(self, review_id: str,
+                            payload_rounds: Callable[[list[dict[str, Any]]], Sequence[int]]) -> ReviewHistoryRows | None:
+        """결정 이력(A-20)의 검토 건·결정·payload issues를 한 읽기 트랜잭션에서 읽는다(B2-FIX: 세 번 읽는 사이에 결정이
+        더해지면 항목과 결과가 어긋난다). 검토 건이 없으면 None. payload_rounds(결정 행 → 읽을 라운드)는 부르는 쪽의 규칙이다
+        (review_history.decision_rounds). 라운드가 비면 payload를 읽지 않는다."""
         ...
 
     # ---- CR-004 검토 대기열(U1). 재확인 조건·유효 묶음의 정의 문서는 review_queue.matches·effective_group이다
@@ -1021,21 +1048,42 @@ class SqlOpsRepo:
     def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
         """이 메서드만 OpsRepo Protocol에도 선언돼 있다(CR-003 E33, 웹 화면의 class_assignment)."""
         with self.read_session() as s:
-            rows = s.scalars(select(ReviewActionRow).where(ReviewActionRow.review_id == review_id)
-                             .order_by(ReviewActionRow.review_round, ReviewActionRow.created_at))
-            return [{"action_id": r.action_id, "review_round": r.review_round, "reviewer": r.reviewer,
-                     "action": r.action, "payload": r.payload, "created_at": r.created_at} for r in rows]
+            return self._review_actions(s, review_id)
+
+    @staticmethod
+    def _review_actions(s: Session, review_id: str) -> list[dict[str, Any]]:
+        rows = s.scalars(select(ReviewActionRow).where(ReviewActionRow.review_id == review_id)
+                         .order_by(ReviewActionRow.review_round, ReviewActionRow.created_at))
+        return [{"action_id": r.action_id, "review_round": r.review_round, "reviewer": r.reviewer,
+                 "action": r.action, "payload": r.payload, "created_at": r.created_at} for r in rows]
 
     def list_review_payload_issues(self, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
         """CR-004 이력(U4). payload 열은 JSON 한 덩어리라 행을 읽고 issues만 돌려준다(방언 전용 JSON 함수를 쓰지 않는다)."""
+        if not rounds:
+            return {}
+        with self.read_session() as s:
+            return self._payload_issues(s, review_id, rounds)
+
+    @staticmethod
+    def _payload_issues(s: Session, review_id: str, rounds: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
         wanted = sorted(set(rounds))
         if not wanted:
             return {}
-        with self.read_session() as s:
-            rows = s.execute(select(ReviewPayloadRow.review_round, ReviewPayloadRow.payload)
-                             .where(ReviewPayloadRow.review_id == review_id,
-                                    ReviewPayloadRow.review_round.in_(wanted))).all()
+        rows = s.execute(select(ReviewPayloadRow.review_round, ReviewPayloadRow.payload)
+                         .where(ReviewPayloadRow.review_id == review_id,
+                                ReviewPayloadRow.review_round.in_(wanted))).all()
         return {rnd: list((payload or {}).get("issues") or []) for rnd, payload in rows}
+
+    def review_history_rows(self, review_id: str,
+                            payload_rounds: Callable[[list[dict[str, Any]]], Sequence[int]]) -> ReviewHistoryRows | None:
+        with self.read_session() as s:
+            row = s.execute(select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow)
+                            .where(ReviewTaskRow.review_id == review_id)).first()
+            if row is None:
+                return None
+            actions = self._review_actions(s, review_id)
+            return {"task": _task_record(*row), "actions": actions,
+                    "payload_issues": self._payload_issues(s, review_id, payload_rounds(actions))}
 
     def list_payload_rounds(self, review_id: str) -> list[int]:
         with self.read_session() as s:
@@ -1092,16 +1140,19 @@ class SqlOpsRepo:
     # ---- Step 10
 
     def create_action(self, *, action_id: str, review_id: str, review_round: int, kind: str,
-                      request: Mapping[str, Any], claim: Collection[TaskStatus] | None = None) -> tuple[ActionRecord, bool]:
+                      request: Mapping[str, Any], claim: Collection[TaskStatus] | None = None,
+                      refuse_drafts: bool = False) -> tuple[ActionRecord, bool]:
         try:
             with self.write_session() as s:
-                if claim is not None:  # PostgreSQL: 검토 건 행부터 잠가 동시 요청이 아래 작업 확인을 커밋 뒤에 보게 한다
+                if claim is not None or refuse_drafts:  # PostgreSQL: 검토 건 행부터 잠가 동시 요청·저장(A-05)을 직렬로
                     self._lock_task(s, review_id)
                 existing = s.get(ApiActionRow, action_id)
                 if existing is not None:
                     return _action(existing), False
                 if claim is not None:
                     _claim(s, review_id, claim)
+                if refuse_drafts and (drafts := self._drafts(s, review_id)):
+                    raise PendingDraftEdits(review_id, sorted(drafts))
                 return self._add_action(s, action_id, review_id, review_round, kind, request), True
         except IntegrityError:  # 같은 키가 동시에 들어와 기본키가 막았다(트랜잭션은 롤백됐다)
             return self._existing_action(action_id), False
