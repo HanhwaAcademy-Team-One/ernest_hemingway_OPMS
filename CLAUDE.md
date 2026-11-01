@@ -84,9 +84,9 @@
   pandas, pyyaml, typer, pytest, testcontainers[neo4j]
 - 프론트엔드: 팀 목업에서 전환. Node.js LTS(.nvmrc), pnpm(packageManager로 고정), Vite 5 + React 18 + TypeScript(strict),
   react-router-dom 6, Tailwind 3(K-PLM 토큰), json-schema-to-typescript(타입 생성), vitest + @testing-library/react, ajv(계약 예시 스키마 검사)
-- Neo4j Community(이미지 태그 고정, 플러그인 없음, 고유 제약만). LLM 모델은 .env의 LLM_MODEL로만 주입(기본 openai:gpt-6.1-sol).
+- Neo4j Community(이미지 태그 고정, 플러그인 없음, 고유 제약만). LLM 모델은 .env의 LLM_MODEL로만 주입(기본 openai:gpt-6.1-terra, 비교 기준선 openai:gpt-6.1-sol. CR-011).
   API 키는 ChatGPT Pro의 API 크레딧이 연결된 OpenAI API 조직의 키(OPENAI_API_KEY)를 쓴다(PRD '가정' 2절 D3·D4).
-  GPT-6.1 Sol의 추론 강도는 low 이상만 지원한다(none·minimal 없음). 구조화 출력은 method="json_schema"를 명시한다.
+  추론 강도는 settings의 low·medium·high·xhigh만 쓴다(Sol은 none·minimal을 받지 않는다). 구조화 출력은 method="json_schema"를 명시한다.
   코딩 에이전트(Claude Code)는 각자의 Claude Pro 구독으로 쓴다. 둘은 별개다.
 
 ## 명령어
