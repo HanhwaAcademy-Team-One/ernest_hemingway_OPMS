@@ -35,6 +35,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 | `/documents` | S-02 처리 현황(8단계, 상태 7개, 실패 다시 처리) | A-11, A-02 |
 | `/review`, `/review/:reviewId` | S-03 검토 대기·검토(저장 → 서버에 반영 → 승인, 연결 / 신규 / 반려, 클래스 지정) | A-04~A-07, A-12, A-13, A-15, A-16 |
 | `/parts`, `/parts/:partNo` | S-04 부품 목록·상세(클래스 트리 필터, 협력사 품번, 연결 문서, 표준 JSON) | A-08~A-10, A-15 |
+| `/ontology/versions`, `/ontology/versions/:version`, `/ontology/versions/:base/diff/:target` | 온톨로지 스키마 버전 목록·상세(스키마 열람)·두 버전 비교(읽기 전용, CR-007) | A-29~A-32 |
 | `/products` | 확장 기능(제품·BOM). `VITE_FEATURE_PRODUCTS=true`일 때만, 데이터는 `productMock.ts` | 확장(서버 없음) |
 
 화면은 판단하지 않는다. 승인 가능 여부와 버튼은 서버의 `allowed_actions`, `approve_blockers`, `pending_edits`, `issues`만 보고, 재개 결과는 `GET /actions/{action_id}`로만 판정한다.

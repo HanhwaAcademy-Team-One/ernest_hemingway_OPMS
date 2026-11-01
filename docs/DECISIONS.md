@@ -585,6 +585,56 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - **제안: '명령어' 절에 한 줄 추가**(설계서 3절 'CLAUDE.md'의 '명령어에 `registry ontology proposal …`를 더한다'). 문장은 사용자가 정한다. 예: "- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list | show <id> | apply <id> [--edited PATH] | revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)"
 - PRD는 개정이 아니라 보완이다. 개발 순서 끝 '확장 기능: 스키마 자동 추출'과 D2의 방향(초안은 YAML 변경으로만, 사람이 검수)을 그대로 따른다
 
+## CR-007 온톨로지 스키마 버전 열람 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-007-ontology-versions.md`](changes/CR-007-ontology-versions.md)(v2 승인, 결정 V1~V27)다. 원문 이슈는 #13 "전체 스키마를 버전별로 보관하고 비교·열람할 수 있어야 한다"이다. 보관은 sync가 이미 하고 있었고(`:OntologyVersion.snapshot`), 이 CR은 웹에서 **열람·비교**하는 읽기 전용 길을 더했다. 이 절은 결정 요약만 둔다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(도메인·저장소) ‖ C0(계약, 묶음 공통 `contract_version` "4") → U2(웹 API·조립) ‖ U3(웹 화면) → U4(문서). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 적었다. PRD에는 맨 앞 'CR-007 변경'과 #web-api(A-29~A-32 행, '온톨로지 버전 열람' 문단), #neo4j('버전 열람'), #storage(10.5절 `OntologyCatalog`와 settings `ontology_versions`)에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+
+**API 번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다)
+
+| 설계서 가번호 | 확정 번호 | 경로 |
+| --- | --- | --- |
+| A-19 | A-29 | `GET /ontology/versions` |
+| A-20 | A-30 | `GET /ontology/versions/{version}` |
+| A-21 | A-31 | `GET /ontology/versions/{version}/schema` |
+| A-22 | A-32 | `GET /ontology/versions/{base}/diff/{target}` |
+
+### 결정 요약
+
+번호는 설계서 3절의 결정 번호다. 출처: **설계** = 설계서 v2. **구현** = 구현 중 슈퍼바이저가 바꾼 것(사용자 위임, 설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| V1 | 스냅샷의 원본 저장소는 Neo4j `:OntologyVersion.snapshot` 그대로다. 외부 저장·내보내기는 후속(CR-006 파일 저장 위에 `registry ontology export`) | 설계 |
+| V2 | 새 읽기 전용 Protocol `OntologyCatalog`(`page`·`get`·`snapshot`)와 비교 서비스 `VersionComparer`를 묶은 `OntologyVersionDeps`. 웹 API만 주입받는다. `OntologySource`·`RegistryContext`·기존 Protocol 시그니처는 그대로 | 설계 |
+| V3·V4 | 목록·메타데이터는 `snapshot`을 참조하지 않는 고정 쿼리이고, 목록은 한 문장(정렬 → `collect` → `size(rows)`, 조각)이라 개수와 행이 같은 시점이다. semver 내림차순, 동률은 버전 문자열 | 설계 |
+| V5 | `previous_version`은 서버가 준다(semver로 바로 아래 버전) | 설계 |
+| V6·V25 | 스냅샷은 `(version, hash)` 키별 적재: 상한 있는 LRU, 진행 중 `Future` 공유, 실패 음성 캐시(TTL), 대기 시한이면 503 `ONTOLOGY_BUSY`. 맵 잠금만 짧게 잡는다. 파이프라인 캐시는 빌려 쓰지 않는다 | 설계 |
+| V7 | 적재 때 무결성 확인(버전·해시 일치, `content_hash(content())`). 실패는 몰래 고치지 않고 A-30은 200 + `snapshot_problem`, A-31·A-32는 409 `SNAPSHOT_UNREADABLE` | 설계 |
+| V8·V9 | 비교는 `diff_compiled`를 그대로 쓰고(sync·제안 검사 판정 불변) `Change`에 구조 필드(`section`·`code`·`field`·present 플래그)를 더한다. `Diff.add`의 세 값은 기본값 없는 키워드 인자. 중첩 dict는 `expand_nested`로 잎 경로까지 펼친다(표시 변환) | 설계 |
+| V10·V11 | 값은 정규 JSON 문자열(없음 None과 JSON null `"null"` 구분), 응답 상한 `max_diff_changes`와 `truncated`, 절별 개수는 상한 전 엔티티 단위 | 설계 |
+| V12 | 판정은 서버가: `required_bump`(sync 기준), `actual_bump`, `content_equal`, `bump_sufficient`(sync `Report.problems`와 모든 조합에서 같다) | 설계 |
+| V13 | 제안 연결: `applied` 제안 한 번 읽고 코드 집합으로 `introduced`를 판정한다. 늦게 표시된 제안도 실제 도입 버전에 붙는다. 비semver 기록은 건너뛰고 경고. `review_no`는 일괄 조회. **구현**: `new_codes`가 비면 `introduced`는 거짓(모든 버전에 붙지 않게) | 설계 → 구현 |
+| V14 | 스키마 열람(A-31)은 구조화한 한 응답(유효 제약·핵심 속성·표기·등급 기본값 포함), 페이지 없음 | 설계 |
+| V15 | 데모 백엔드는 `MemoryOntologyCatalog`(한 버전) | 설계 |
+| V16 | 사이드바 새 구역 '온톨로지'의 '스키마 버전', 배지 없음 | 설계 |
+| V17 | 경로 버전은 ASCII 정규식으로 검사하고 오프셋을 경계값으로 잘라 큰 `page`도 빈 페이지. **구현**: 정규식을 `^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$`로 넓혀 앞자리 0 버전도 연다(원본 SEMVER와 같은 꼴, 부분 9자리 이하라 int64 안). 부분 10자리 이상 버전은 열 수 없다(목록에는 나온다). 경계 `SLICE_BOUND`는 2**62가 아니라 2**31−1(Cypher 목록 조각 인덱스가 32비트, 테스트 컨테이너에서 확인) | 설계 → 구현 |
+| V18 | 새 오류 코드 셋: `ONTOLOGY_VERSION_NOT_FOUND`(404), `SNAPSHOT_UNREADABLE`(409), `ONTOLOGY_BUSY`(503 + `Retry-After`). **구현**: `ApiException`이 응답 머리(`headers`)를 받는다 | 설계 → 구현 |
+| V19·V21 | 쓰기 없음(`Neo4jClient.read`만, 쓰기 키워드 없는 쿼리, 웹 API가 `ontology.loader`를 import하지 않음 — 셋 다 정적 테스트), 체크포인터·실행기 미사용 | 설계 |
+| V20·V22 | 새 파일로 나눈다(`api/ontology_views.py`·`api/routes_ontology.py`·`ontology/catalog.py`·`ontology/compare.py`). `views.py`·`routes_parts.py`는 그대로. CLI는 바꾸지 않는다 | 설계 |
+| V23 | 표기(`terms`) 절은 비교 서비스에서만 만들고(patch) `required_bump`에 넣지 않는다 | 설계 |
+| V24 | 비교 결과 LRU와 동시 비교 세마포어(대기 시한이면 503) | 설계 |
+| V26 | `applied_at`은 Python에서 UTC 초 단위 ISO로(운영 DB 시각과 같은 꼴) | 설계 |
+| V27 | 상한은 settings 새 절 `ontology_versions`(키 아홉, 처음 정한 값). 기본 스냅샷 캐시 4는 상세(그 버전 + 이전 버전)·비교(둘)를 담는 값 | 설계 |
+
+### 남은 위험(설계서 9절)
+
+- 컴파일러 형식(`COMPILER_VERSION`)이 바뀌면 옛 스냅샷을 읽지 못할 수 있다. 이 CR은 몰래 읽지 않는 것까지만 보장하고, 형식을 올리는 CR이 변환기를 함께 설계한다
+- A-31에 페이지가 없다. 스냅샷이 수 MB 규모가 되면 절별 페이지·검색을 더한다(메모리 추정은 설계서 9절)
+- `introduced`는 코드 집합만 본다. 지웠다 되살린 코드는 다시 생긴 버전을 '도입'으로 본다(기록값과 함께 보여 사람이 판단한다)
+- 원본 SEMVER가 자릿수를 제한하지 않아 부분 10자리 이상 버전은 웹에서 열 수 없다. 좁히는 것은 컴파일 규칙 변경이라 후속
+
 ## 구현 기록 (Step 0~10)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.
@@ -799,7 +849,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 웹 승인(CR-003 2단계) | 승인·반영은 CLI(OS 사용자)뿐이다. 웹 승인·역할 검사·자동 PR은 검토자 식별(SSO) 결정 뒤. 그때 `decided_by`의 뜻을 '인증된 사용자 id'로 바꾼다(표 구조는 그대로) | SSO 뒤 |
 | 기존 reviewer 필드 길이 | `ProposalRequestIn.reviewer`만 1~200자·공백만 거부(R3)다. 기존 `reviewer` 필드들(A-05~A-07·A-12·A-13, 운영 DB `String(200)` 컬럼 포함)에는 같은 제약이 없다 | 후속 |
 | 등록 직렬화 확장(CR-003 S1) | 등록 전체가 `:OntologyVersion` 쓰기 잠금 하나로 직렬화된다. 등록이 많아지면 (a) sync 진행 중 표시 + register는 잠금 없이 재확인 (b) register 잠금 구간을 버전 확인과 커밋 직전 재확인으로 나눔 중 하나를 고른다(설계서 9절) | 등록량이 늘 때 |
-| sync가 모든 스냅샷을 읽는 비용 | 되살린 코드 경고와 `Neo4jOntologyHistory`가 `ALL_VERSION_SNAPSHOTS`로 모든 버전의 스냅샷 JSON을 읽어 컴파일 결과로 되살린다. 버전이 많아지면 sync·제안 생성이 느려진다. 코드 이력을 따로 저장하는 방식은 그때 검토한다 | 버전이 많아질 때 |
+| sync가 모든 스냅샷을 읽는 비용 | 되살린 코드 경고와 `Neo4jOntologyHistory`가 `ALL_VERSION_SNAPSHOTS`로 모든 버전의 스냅샷 JSON을 읽어 컴파일 결과로 되살린다. 버전이 많아지면 sync·제안 생성이 느려진다. 코드 이력을 따로 저장하는 방식은 그때 검토한다. 웹의 버전 열람(CR-007, A-29~A-32)은 이 비용을 늘리지 않는다: 목록·메타데이터는 `snapshot`을 참조하지 않는 쿼리(`VERSION_LIST`·`VERSION_META`·`VERSION_PREVIOUS`)로 메타데이터만 읽고, 스냅샷은 상세·스키마·비교가 필요한 버전만 상한 있는 캐시로 읽으며, `ALL_VERSION_SNAPSHOTS`를 부르지 않는다(정적 테스트) | 버전이 많아질 때 |
 | 충돌한 approved 정리(CR-003 U7) | 새 코드가 서로 겹치는 approved는 mark-synced·`reconcile --apply`가 자동으로 표시하지 않고 검사 9가 '충돌'로 보고만 한다. 사람이 git 기록으로 반영된 제안을 확인한 뒤 특정 제안을 applied·superseded로 표시하는 CLI는 아직 없다(지금은 커밋 전이면 revert·reject로 정리) | 후속 |
 | 데모의 너트 제안(CR-003) | 데모 백엔드의 `GoldLibrary`는 `data/specs`·`data/gold`만 읽고 `tests/fixtures`는 읽지 않는다(운영 코드가 `tests/`에 기대지 않음). 그래서 너트 픽스처 문서는 데모에서 처리부터 되지 않고(같은 `data/specs` 사양서가 없다), `data/specs`의 저신뢰 문서(`spec_06_bolt_generic.md`)는 제안 응답이 없어 `failed(no_prepared_response)`다. 데모에서 제안 카드를 보이려면 `data/` 쪽에 준비된 응답이 필요하다(gold 변경이라 사양 변경) | 팀 확인 |
 | 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
