@@ -513,7 +513,7 @@ CR-002 전에는 `REFERS_TO`를 다시 연결하면 `source`·`review_id`를 덮
 | E4 | 허용 범위는 '추가만'(R-1~R-7). 범위값·가중치·허용오차는 출력 스키마에 없고 핵심 속성은 기본값(None)으로 채운다. 바꾸는 것은 관리자의 `--edited`뿐 | 기획 D-4 + K6 + 1R2 |
 | E5 | set_class는 현재 버전으로 다시 고정하고 현재 스냅샷으로 검증한다. 버전이 바뀌면 review 단계 `ontology_changed`. 독립 단위(U1)로 먼저 | 기획 D-5, P3 |
 | E6 | 제안은 운영 DB 새 표 `ontology_proposal`. 모델은 `ops_repo.py`의 `Base` 한 곳, SQLite 전용 문법 없음 | 기획 D-6, P5 |
-| E7 | 승인·반영은 CLI(`registry ontology proposal apply`)만 | 기획 D-7 |
+| E7 | 승인·반영은 CLI(`registry ontology proposal apply`)만. **보완(CR-010 J1·J5)**: 웹 등록 판단(`accepted`·`declined`, A-35)이 생겼지만 제안 상태와 판단 기록만 바꾸고 반영 조건이 아니다. 승인·반영 주체는 그대로 CLI(OS 사용자 + git 작성자)다 | 기획 D-7 → CR-010 |
 | E8 | sync와 register가 현재 `:OntologyVersion`에 같은 쓰기 잠금(속성을 남기지 않는 SET/REMOVE, RETURN 없음)을 잡고, 잠근 뒤 버전을 다시 읽는다. register는 `ALREADY_REGISTERED` 다음·버전 확인 직전, sync는 현재 스냅샷·사용량을 읽기 전 | 기획 D-8 + K3 + F4 |
 | E9 | SHACL을 쓰지 않는다. 정합성은 compile lint + sync 보호 확장·재검증 보고 + 제안 검사 + gold·eval 회귀 | 기획 D-9 |
 | E10 | 대기 건은 `in_review` 그대로, 새 반려 사유 없음. 제안 행에 요청한 검토자를 남긴다 | 기획 D-10 |
@@ -1069,6 +1069,84 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 | CR-003 | 일괄 제안 모드, 제안 품질 eval, 웹 승인(SSO 뒤), 충돌한 approved 정리 CLI | 2단계 |
 
 '구현 기록'의 '남은 일' 표에도 같은 항목이 행으로 있다(사이드바 검토 대기 건수, 재시작 회복 F1 ~ CLAUDE.md 개정 F7 등).
+
+## CR-010 온톨로지 제안 그래프 보기와 웹 등록 판단 (11/02)
+
+상세 설계와 근거는 [`docs/changes/CR-010-proposal-graph-review.md`](changes/CR-010-proposal-graph-review.md)(v2.1 승인, 결정 G1~G15·J1~J15·X1~X10)다. 원문(사용자, 11/02)은 "웹에서 제안받은 온톨로지를 그래프로 보고 관계를 보고 등록할지 말지 판단할 수 있게 해줘"다. CR-003은 제안을 글 목록으로만 보였고 웹 승인을 'SSO 뒤 2단계'로 미뤘다(E7). 이 CR은 제안을 지금 온톨로지 안의 관계 그래프로 보이고, 웹에서 **1차 판단**(등록 승인·반려)을 남기게 했다. 반영(YAML 쓰기·커밋·sync)은 그대로 관리자 CLI다. 이 절은 결정 요약과 운영 절차만 둔다.
+
+구현은 3차 묶음에서 test/temp 위에 단위로 나눠 했다: C10-0(접점: 계약·상태 기계·지문·운영 DB 표·`ProposalStore` 여섯 메서드·settings) → C10-1(그래프 빌더) ‖ C10-2(API·CLI·reconcile·데모) ‖ C10-3(웹 그래프 컴포넌트) ‖ C10-4(웹 목록·판단·이름 칸) → C10-5(문서). 머지는 `0cbb1b4`(C10-0), `f826541`(C10-3), `85cd456`(C10-4), `1d31f3e`(C10-1), `6d868b0`(C10-2)이다. 계약은 `contract_version` "5"(CR-010 단독)다. 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 적었다. PRD에는 맨 앞 'CR-010 변경', #contract(9.1절 계약 버전 기록), #web-api(A-18·A-33~A-35 행, '온톨로지 제안 그래프·웹 판단' 문단, 목록 상한·입력 상한·CR-003 문단의 상태 수·데모), #storage(10.5절 '제안 관계 그래프'와 settings `proposal_review`), #ops-db(새 표, 상태·전이, `decided_by`, '웹 판단 기록'), #runtime(payload 이전 순서, 제안 CLI, '웹 판단 정합' 검사 14)에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+
+### 결정 요약
+
+출처: **설계** = 설계서 v2.1(교차 검토 25·db 두 차례 반영, 슈퍼바이저 결정 13절). **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| G1·G11 | 그래프는 서버가 계산한다(순수 함수 `proposals/graph.build_graph`). 노드·간선·상태·배치 칸(`lane`·`layer`·`slot`·`order`)·검사 연결을 서버가 정하고 화면은 픽셀만 정한다. 결과는 제안 상태에 기대지 않는다. **구현**: `slot`은 이진 분수(.25 …)일 수 있다 | 설계 → 구현 |
+| G2·G3 | 기준은 Neo4j 현재 버전이고, 검사·가상 적용은 apply와 같은 함수다(`check.check_with_virtual`, `check_proposal`은 그 첫 값으로 동작 불변). '그래프에서 본 것 = apply가 받을 것' | 설계 |
+| G4·G5 | 범위는 이웃만. 상한은 배치 전에 기존 문맥(형제·체계의 기존 개념·물려받은 일반 속성)부터 `more`로 접고 새·변경·충돌·조상·목표는 자르지 않는다. **구현**: 충돌 상대 클래스는 루트까지 경로째 넣고, 간선은 두 끝이 보일 때만(제약·핵심 속성 간선은 제안 클래스의 경로·계열 루트에서만) | 설계 → 구현 |
+| G6·G7·G8 | 노드 id는 `diff.Change.target` 꼴. 상태는 `new`·`changed`·`existing` + `already_present`(현재에 이미 있는 제안 코드, apply가 거부할 것을 숨기지 않는다). 검사는 `check_basis`(현재 기준)와 `check_base`(생성 때만 아는 것) | 설계 |
+| G9·G10·G12 | 변경 목록은 CR-007 `compare.compare` 그대로(`OntologyChangeView`). 가상 적용 컴파일이 실패하면 덮어 그리기 모드. 노드 상세(유효 속성 표·근거 인용)는 응답 안에. **구현**: `change_view`는 `proposals/graph.py`에 한 벌 더 두고 같음을 테스트로 묶었다(`proposals`가 `api`를 import하지 않는다) | 설계 → 구현 |
+| G13 | 내용 지문 `content_digest = "v1:" + sha256(정규 JSON{본문, 검사 결과, new_codes, 목표 클래스})`(`proposals/digest.py`). 캐시 키·판단 행·A-35 동시성 키·apply 경고·reconcile 14가 같은 값. **구현**: 목표 클래스 규칙 `target_of`를 `records.py`로 옮기고, 지문 v1을 문자열 리터럴로 테스트한다(C10-0 db 검토 R2) | 설계 → 구현 |
+| G14·G15 | `ProposalGraphService`: LRU + 동시 계산 슬롯 + 슬롯 뒤 캐시 재확인, `codes_ever` 기준 해시당 1회, `last_basis_version()`. 그래프 모듈은 `neo4j`·`sqlalchemy`·`ontology.loader`를 import하지 않는다. **구현**: 캐시 키에 `base_version`·기준 버전을 더했고, 슬롯을 놓기 전에 캐시에 넣는다. `last_basis_version()`은 `ProposalGraphBuilder` Protocol에도 있다 | 설계 → 구현 |
+| J1·J2·J3 | 새 상태 `accepted`(웹 등록 승인, 관리자 반영 대기)·`declined`(웹 반려), 상태 군 `judged`(종결 아님). 전이: 웹 `draft → accepted·declined`, `accepted ↔ declined`. CLI `apply`는 `draft·accepted → approved`(declined 거부), `reject`는 `draft·invalid·accepted·declined → rejected`, `mark-synced`는 judged도 superseded로. judged로 가는 전이는 `ProposalStore.decide`만(`transition`은 거부) | 설계 |
+| J4 | 판단 기록은 새 표 `ontology_proposal_decision`(덧붙이기만), 순서는 제안별 `seq`(조건부 UPDATE가 행을 잠근 뒤 `max + 1`, `UNIQUE(proposal_id, seq)`). 제안 행의 `decided_by` 등은 CLI 전용 뜻 그대로. **구현**: 표는 Alembic 개정 0003이 아니라 CR-009 기준 개정 `0001_baseline`에 들어갔다(CR-009 G41, C10-0이 먼저 머지) | 설계 → 구현 |
+| J5 | 반영 게이트는 바꾸지 않는다. apply는 draft도 받고, 마지막 웹 판단을 '(본인 확인 안 됨)'과 함께 보이며, accepted인데 지문이 다르거나 `--edited`면 경고하고 계속한다. declined만 거부 | 설계(슈퍼바이저 결정 2) |
+| J6·J10 | 판단 요청은 `expected_status`·`expected_digest`(A-34가 준 값 그대로)를 동시성 키로 받는다. 같은 판단의 반복은 쓰지 않고 200 `replayed`, 그 밖의 어긋남은 409 `PROPOSAL_STATE_CHANGED`. `decide`는 트랜잭션 안에서 지문을 다시 계산해 다르면 롤백(db v2 R1) | 설계 |
+| J7 | 판단 가능 여부는 서버 값(`judgement.decision_options`): accept는 draft·declined이고 현재 기준 검사 오류 없음, decline은 draft·accepted(기준 무관). 막는 이유 닫힌 코드 넷. **구현**: `check_ok`가 `None`(검사 안 함, decline 경로)이면 accept는 허용도 차단도 하지 않는다 | 설계 → 구현 |
+| J8 | SSO 전 보호 장치: `proposal_review.web_decisions`(기본 **true**). false면 판단 단추가 사라지고 A-35는 403 `WEB_DECISION_DISABLED`. 기본 true는 BUG-006의 Host·Origin·본문 형식 검사가 전제다(C10-5에서 근거에 한 줄 더함) | 설계(슈퍼바이저 결정 5) |
+| J9 | 이름 입력은 공용 컴포넌트(`ReviewerNameField`·`reviewerName.ts`, 브라우저 저장소 `kplm.reviewer`)이고 상수 `REVIEWER = '검토자'`를 지웠다. 제안 판단과 검토 화면의 모든 재개·제안 요청이 입력한 이름을 보낸다. 이름은 본인 확인을 하지 않는다(아래 '이름 입력') | 설계(슈퍼바이저 결정 4) |
+| J11·J12·J13 | CLI와의 경합은 기존 조건부 전이·원복(E38)으로 푼다. 반영 절차는 그대로(apply → 커밋 → gold·eval → PR·머지 → sync → mark-synced). accepted에서 온 superseded는 `human_approved`가 아니다 | 설계 |
+| J14·J15 | declined 뒤 같은 키 재요청은 declined 행을 돌려주고 화면이 고정 안내를 보인다. 판단 이력의 '지금 유효'(`current`)는 서버가 정한다 | 설계 |
+| X1·X2 | 새 API 셋: A-33 목록, A-34 그래프·판단 상태·지문, A-35 판단(응답에 그래프 없음, 화면이 A-34를 다시 읽는다). **구현**: `last_decision`은 A-18뿐 아니라 A-17(같은 키 200)·A-04(`DraftView.ontology_proposal`)에도 실린다 | 설계 → 구현 |
+| X3 | 온톨로지 읽기 예외 → 응답 매핑을 `api/ontology_errors.py` 한 곳으로(CR-007 경로와 같이 씀, Neo4j 일시 오류도 503). **구현**: 새 409 `PROPOSAL_BODY_INVALID`(저장된 본문이 정규형이 아님, 원문은 로그에만) | 설계 → 구현 |
+| X4·X5·X6 | 화면 `/ontology/proposals`·`/ontology/proposals/:proposalId`, 사이드바 '온톨로지 제안'(배지 없음). 새 UI 라이브러리 없이 직접 그린 SVG, 키보드·표 보기, 신뢰할 수 없는 문자열은 텍스트로만. **구현**: '전체' 칩은 서버 기본 상태(draft·invalid·accepted·declined), 그래프 링크는 본문 없는 상태에서 숨김, 덮어 그리기·상한 띠는 그래프 컴포넌트가 그린다 | 설계 → 구현 |
+| X7 | `CONTRACT_VERSION` "5"(CR-010 단독). 저장 payload는 버전 값만 | 설계 |
+| X8 | 데모: `GoldLibrary(extra=…)`가 데모 전용 짝 `data/demo/proposals/`(너트 픽스처 사본)를 읽어 제안 → 그래프 → accepted까지. 데모 판단은 서버를 끄면 사라진다(`decision.demo`, `data/demo/README.md`) | 설계 |
+| X9 | reconcile 검사 14(보고만): ① 판단 없는 judged·도착 상태 불일치 ② 닫힌 값·짝 오류 ③ 판단 뒤 내용이 바뀐 accepted ④ accepted 대기(정보). **구현**: 집합 질의 둘, 종류 `orphan`(부모 없는 판단 행, ②), 판이 다른 지문은 `other_digest_version`으로 세기만 | 설계 → 구현 |
+| X10 | 목록은 `ProposalStore.page`가 한 읽기 세션에서 (요약 행, 총수, 마지막 판단)을 주고 `llm_output`을 읽지 않는다. **구현**: 요약 행에 `content_digest`, 목표 클래스는 `target_of` 규칙 | 설계 → 구현 |
+
+### 이름 입력(메모 '1차는 이름 입력 + 브라우저 저장'의 구현)
+
+- 로그인이 없다(T7). 웹 요청의 `reviewer`는 화면의 공용 이름 칸에 입력한 값이고, 서버는 `Reviewer` 형식(1~200자, 금지 문자)만 본다. 그 이름이 실제 그 사람인지는 아무도 확인하지 않는다
+- 그래서 판단 기록의 이름은 감사 참고값이다. 칸 아래 고정 안내('브라우저에 기억합니다 · 본인 확인 안 됨'), 판단 이력의 작은 표기, CLI `list`·`show`·`apply` 출력의 '(본인 확인 안 됨)'이 같은 사실을 보인다
+- 온톨로지 반영의 승인 주체는 그대로 OS 사용자 + git 작성자(CLI `apply`)다(CR-003 E7 보완). SSO가 정해지면 판단자를 인증된 사용자로 바꾸고 `web_decisions` 기본값과 apply 게이트를 다시 판단한다(설계서 F1)
+
+### 운영 절차: 웹 판단 → 반영
+
+1. **판단(검토자, 웹)**: 검토 화면의 '관계 그래프로 보기' 또는 사이드바 '온톨로지 제안'에서 그래프·변경 목록·검사 결과를 보고 '등록 승인'(accepted) 또는 '반려'(declined, 메모 필수). 판단은 아무것도 반영하지 않는다
+2. **대기열 확인(관리자)**: `uv run registry ontology proposal list --status accepted`(줄 끝에 마지막 웹 판단) → `show <id>`(판단 이력과 지문 일치 여부). `uv run registry reconcile`도 accepted 대기 수를 정보로 보인다
+3. **반영**: 지금 절차 그대로 `apply <id>` → 브랜치에 커밋 → `uv run pytest -q tests/gold` → `uv run registry eval prepare` → `uv run python eval/run_eval.py --split smoke` → PR·머지 → `uv run registry ontology sync`(성공하면 mark-synced가 돌아 applied). apply가 '웹 판단과 다른 내용'·'`--edited`' 경고를 내면 관리자가 확인하고 진행한다
+4. **declined**: 반려를 확정하려면 `reject <id> --reason 사유`, 반영하려면 웹에서 accept로 바꾼 뒤 apply(apply는 declined를 거부한다)
+5. **정합**: reconcile 검사 14가 판단 기록의 어긋남을 보고만 한다. 고치지 않는다
+
+### 계약 버전 4 → 5와 저장 payload
+
+- 상태 Literal 둘에 `accepted`·`declined`, 판단·그래프·목록 모델과 `OntologyProposalView.last_decision`(응답 스키마에서 필수)을 더했다. 저장되는 `ReviewPayload`의 필드는 그대로다(E24 방식). v4 payload는 버전 값만 바꾸면 v5로 검증된다(`tests/fixtures/contracts_v4/`)
+- 배포 순서: 코드 배포 → `registry migrate review-payloads --apply` → 웹 사용. 그 사이 열린 검토 화면은 A-04 409 `PAYLOAD_OUTDATED`. CR-009 데이터 이전과 같은 배포면 데이터 이전(CR-009) → payload 이전 → `registry reconcile`
+- 웹 `products.ts` 머리 주석의 다음 계약 버전은 "6"이다
+
+### CLAUDE.md 문장(설계서 7절)
+
+설계서 7절의 다섯 문장(원칙 3·16, '하지 말 것' 두 줄, '명령어' 제안 줄)은 3차 묶음 지침에 따라 슈퍼바이저가 반영한다. 문서 단위(C10-5)는 CLAUDE.md를 고치지 않았다. 설계서 9절 C10-5 행의 '사용자 반영 대기로 DECISIONS에'는 이 지침으로 바뀌었다.
+
+### 남은 위험·후속(설계서 11·12절과 구현)
+
+| 항목 | 언제 |
+| --- | --- |
+| F1 SSO 뒤 판단자 = 인증된 사용자, 역할 검사, `web_decisions` 기본값·apply 게이트(accepted 필수) 재판단 | SSO 결정 뒤 |
+| F3 CLI apply·reject도 판단 표에 `channel=cli` 행(제안 행 조건부 UPDATE 뒤 같은 트랜잭션에서 seq) | 후속 |
+| F4 웹 승인 출신 superseded를 `human_approved`에 넣을지 | 요구가 생기면 |
+| F5 버전 비교 화면(A-32)에 같은 그래프 컴포넌트 | 후속 |
+| F6 큰 온톨로지에서 그래프 계산을 실행기 작업으로, 결과를 운영 DB에 캐시 | 규모가 커지면 |
+| F7 웹에서 관리자 수정본 편집 | 2단계(CR-003) |
+| F8 n10s 채택 시 내보내기(설계서 8절) | n10s 결정 뒤 |
+| F9 `ontology_proposal(status, requested_at)` 복합 인덱스 | 규모가 생기면 |
+| CR-009 U4 `migrate ops-db`의 고아 검사에 `ontology_proposal_decision`(부모 `ontology_proposal`)을 넣는다 | CR-009 U4 |
+| CR-009 F2(SQLite도 Alembic) 때 기존 SQLite 개발 파일의 이름 없는 고유 제약(`sqlite_autoindex_ontology_proposal_decision_1`)을 이름 규칙으로 맞춘다 | CR-009 U5·F2 |
+| `contracts.py`의 `GraphNodeView.slot` 주석('정수 또는 .5')을 '이진 분수'로 고친다(주석뿐, 스키마 변화 없음. 계약 파일이라 다음 계약 변경 때 함께) | 다음 계약 변경 |
+| A-34의 상태·이력 두 읽기 세션(표시만의 차이, 받아들임). 한 세션으로 묶으려면 `ProposalStore` 메서드 추가(Protocol 변경) | 요구가 생기면 |
+| 브라우저 확인(그래프·키보드·판단 패널·이름 칸, 데모 백엔드로 5.1절 흐름) | 사용자 몫 |
 
 ## 구현 기록 (Step 0~10)
 
