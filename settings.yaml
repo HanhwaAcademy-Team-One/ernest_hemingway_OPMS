@@ -119,3 +119,6 @@ part_search:              # 부품 속성 검색(CR-005). 처음 정한 값이�
   similar_min_score: 0.5  # similar에서 남기는 최소 점수(조건 절반 이상이 맞아야 '비슷함'). 0 초과 1 이하
   non_key_weight: 0.5     # 핵심 속성이 아닌 조건의 가중치. 핵심 속성은 온톨로지 weight(지금 모두 1)
   round_digits: 4         # 점수 반올림 자리(정렬·응답)
+
+review_queue:              # 검토 대기 목록(CR-004)
+  recheck_part_nos_max: 5  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다(D9)

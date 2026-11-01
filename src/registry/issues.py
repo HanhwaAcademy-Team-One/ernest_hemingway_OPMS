@@ -20,45 +20,46 @@ IssueKind = Literal["state", "feedback"]
 class IssueCode:
     kind: IssueKind
     stages: tuple[Stage, ...]  # 이 코드를 낼 수 있는 단계(6절 코드표의 '단계')
+    label: str = ""  # 검토 대기 목록의 짧은 이름(CR-004 D14). 등록부의 모든 코드가 비지 않은 이름을 갖는다(테스트가 고정)
 
 
-def _state(*stages: Stage) -> IssueCode:
-    return IssueCode("state", stages)
+def _state(label: str, *stages: Stage) -> IssueCode:
+    return IssueCode("state", stages, label)
 
 
-def _feedback(*stages: Stage) -> IssueCode:
-    return IssueCode("feedback", stages)
+def _feedback(label: str, *stages: Stage) -> IssueCode:
+    return IssueCode("feedback", stages, label)
 
 
-# 6절 코드표. 새 코드는 여기와 등급 출처(settings.issue_levels 또는 온톨로지) 한 곳에 더한다
+# 6절 코드표. 새 코드는 여기와 등급 출처(settings.issue_levels 또는 온톨로지) 한 곳에 더한다. 첫 인자는 짧은 이름(label)
 ISSUE_CODES: dict[str, IssueCode] = {
-    "low_confidence": _state("map_class"),
-    "evidence_mismatch": _state("extract"),
-    "ambiguous": _state("extract", "normalize"),
-    "inferred": _state("normalize"),
-    "unit_unconvertible": _state("normalize"),
-    "unit_assumed": _state("normalize"),
-    "missing_required": _state("validate"),
-    "out_of_range": _state("validate"),
-    "format": _state("validate"),
-    "unresolved_concept": _state("validate"),
-    "not_in_allowed": _state("validate"),
-    "cross_rule": _state("validate"),
-    "unknown_property": _state("validate"),
-    "class_inconsistent": _state("validate"),
-    "duplicate_confirmed": _state("dedupe"),
-    "supplier_part_mismatch": _state("dedupe"),
-    "supplier_unknown": _state("dedupe"),
-    "invalid_decision": _feedback("review"),
-    "ontology_changed": _feedback("review", "register"),
-    "class_removed": _state("review"),
-    "link_not_found": _feedback("reserve"),
-    "link_conflict": _feedback("reserve"),
-    "duplicate_unresolved": _feedback("reserve"),
-    "supplier_part_taken": _feedback("reserve", "register"),
-    "part_no_collision": _feedback("register"),
-    "duplicate_appeared": _feedback("register"),
-    "revalidation_failed": _feedback("register"),
+    "low_confidence": _state("분류 불확실", "map_class"),
+    "evidence_mismatch": _state("근거 불일치", "extract"),
+    "ambiguous": _state("값 모호", "extract", "normalize"),
+    "inferred": _state("추정값", "normalize"),
+    "unit_unconvertible": _state("단위 변환 불가", "normalize"),
+    "unit_assumed": _state("단위 가정", "normalize"),
+    "missing_required": _state("필수값 누락", "validate"),
+    "out_of_range": _state("범위 밖", "validate"),
+    "format": _state("형식 오류", "validate"),
+    "unresolved_concept": _state("개념 미해소", "validate"),
+    "not_in_allowed": _state("허용 값 아님", "validate"),
+    "cross_rule": _state("속성 간 규칙 위반", "validate"),
+    "unknown_property": _state("모르는 속성", "validate"),
+    "class_inconsistent": _state("클래스 불일치", "validate"),
+    "duplicate_confirmed": _state("확정 중복", "dedupe"),
+    "supplier_part_mismatch": _state("협력사 품번 불일치", "dedupe"),
+    "supplier_unknown": _state("협력사 없음", "dedupe"),
+    "invalid_decision": _feedback("결정 반영 안 됨", "review"),
+    "ontology_changed": _feedback("규칙 버전 변경", "review", "register"),
+    "class_removed": _state("클래스 삭제됨", "review"),
+    "link_not_found": _feedback("연결 품번 없음", "reserve"),
+    "link_conflict": _feedback("연결 속성 충돌", "reserve"),
+    "duplicate_unresolved": _feedback("확정 중복 미해결", "reserve"),
+    "supplier_part_taken": _feedback("협력사 품번 사용 중", "reserve", "register"),
+    "part_no_collision": _feedback("품번 충돌", "register"),
+    "duplicate_appeared": _feedback("새 중복 등장", "register"),
+    "revalidation_failed": _feedback("등록 재검증 실패", "register"),
 }
 
 
@@ -93,7 +94,8 @@ FEEDBACK_MESSAGES: dict[tuple[str, str | None], str] = {
     ("revalidation_failed", None): "등록 직전 검사에서 {props} 값이 규칙에 맞지 않아 등록하지 않았습니다. 값을 고친 뒤 다시 승인해 주세요",
 }
 
-ACTION_LABELS = {"approve": "승인", "edit": "수정 반영", "set_class": "클래스 지정", "reject": "반려", "recheck": "중복 다시 확인"}
+ACTION_LABELS = {"approve": "승인", "edit": "수정 반영", "set_class": "클래스 지정", "reject": "반려",
+                 "recheck": "중복 다시 확인"}
 
 
 def feedback_message(code: str, reason: str | None = None, **fields: Any) -> str:

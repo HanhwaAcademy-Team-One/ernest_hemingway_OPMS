@@ -165,3 +165,36 @@ def test_memory_repo_reads_the_seed() -> None:
     repo = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
     assert repo.find_by_supplier_part("SupplierB", "hb0830") == "P-00000000001"
     assert [p["part_no"] for p in repo.find_candidates(["HexBolt"], "Bolt|threadSize=M8")] == ["P-00000000001"]
+
+
+# ---------------------------------------------------------------------------- 조회 범위(CR-004 D22)
+
+
+def test_dedupe_scope_cases() -> None:
+    from registry.similarity import DedupeScope, dedupe_scope
+
+    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8")
+    assert dedupe_scope(BASE, "HexBolt", values(threadSize=nv("threadSize", None))) == DedupeScope("Bolt", None)
+    assert dedupe_scope(BASE, None, values()) is None  # 클래스 없음
+    assert dedupe_scope(BASE, "NoSuchClass", values()) is None  # family_root 없음
+
+
+def test_dedupe_node_queries_with_the_shared_scope(ctx: RegistryContext) -> None:
+    """dedupe 노드는 dedupe_scope로 find_candidates 인자를 만든다(service·register와 같은 범위)."""
+    from registry.similarity import dedupe_scope
+
+    assert isinstance(ctx.products, InMemoryProductRepo)
+    seen: list[tuple[list[str], str | None]] = []
+    real = ctx.products.find_candidates
+
+    def spy(class_codes: list[str], blocking_key: str | None) -> list[dict[str, Any]]:
+        seen.append((list(class_codes), blocking_key))
+        return real(class_codes, blocking_key)
+
+    products = ctx.products
+    products.find_candidates = spy  # type: ignore[method-assign]
+    for normalized in (values(), values(threadSize=nv("threadSize", None))):
+        seen.clear()
+        run(ctx, normalized)
+        found = dedupe_scope(BASE, "HexBolt", normalized)
+        assert found is not None and seen == [(BASE.descendants(found.family_root), found.blocking_key)]

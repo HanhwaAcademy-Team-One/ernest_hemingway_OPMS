@@ -429,3 +429,14 @@ def test_runner_workers_in_range_is_accepted(tmp_path: Path, value: int) -> None
 def test_default_runner_workers_is_one(settings: Settings) -> None:
     """U2는 1(이전과 같다). 2로 올리는 것은 CR-008 U5의 load 확인 뒤다(P23)."""
     assert settings.api.runner_workers == 1 and MAX_RUNNER_WORKERS == 4
+
+
+def test_review_queue_section(settings: Settings, tmp_path: Path) -> None:
+    """CR-004 D9: '재확인 필요'에 보일 새 품번 수. 0 이하·모르는 키는 거부한다."""
+    assert settings.review_queue.recheck_part_nos_max == 5
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    for bad in ("recheck_part_nos_max: 0", "recheck_part_nos_max: 5\n  extra: 1"):
+        path = tmp_path / "settings.yaml"
+        path.write_text(text.replace("recheck_part_nos_max: 5", bad, 1), encoding="utf-8")
+        with pytest.raises(ValidationError, match="review_queue"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)

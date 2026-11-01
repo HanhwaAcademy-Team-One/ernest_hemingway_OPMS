@@ -184,6 +184,12 @@ class PartSearchSettings(_Section):
         return self
 
 
+class ReviewQueueSettings(_Section):
+    """검토 대기 목록(CR-004 D9). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    recheck_part_nos_max: int = Field(gt=0, strict=True)  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -207,6 +213,7 @@ class Settings(_Section):
     ontology_proposal: OntologyProposalSettings
     ontology_versions: OntologyVersionsSettings
     part_search: PartSearchSettings
+    review_queue: ReviewQueueSettings
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
