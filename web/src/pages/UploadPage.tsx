@@ -69,7 +69,7 @@ export default function UploadPage() {
   }, []);
 
   const add = (list: ArrayLike<File> | null) => {
-    if (!list) return;
+    if (!list || busy) return; // 올리는 중에는 목록을 바꾸지 않는다(올릴 목록은 누른 시점에 정해진다)
     const rows = Array.from(list, (f) => checkFile(f)); // input을 비우기 전에 복사한다(FileList는 input과 함께 비워진다)
     setFiles((prev) => [...prev, ...rows]);
   };
@@ -138,7 +138,8 @@ export default function UploadPage() {
         <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'radial-gradient(#737686 1px, transparent 1px)', backgroundSize: '16px 16px' }} />
         <div
           className={`relative w-full max-w-4xl py-space-xl px-space-lg rounded-xl transition-all duration-200 flex flex-col items-center justify-center group border-[1.5px] border-dashed ${dragOver ? 'bg-status-proc-soft border-primary' : 'bg-slate-sunk/60 border-slate-line hover:bg-surface-container-low/70'}`}
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          aria-disabled={busy}
+          onDragOver={(e) => { e.preventDefault(); if (!busy) setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => { e.preventDefault(); setDragOver(false); add(e.dataTransfer.files); }}>
           <div className="relative mb-space-md flex items-center justify-center">
@@ -162,11 +163,11 @@ export default function UploadPage() {
             <span className="px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm">최대 {MAX_BYTES / 1_000_000}MB</span>
           </div>
           <div className="flex items-center gap-space-sm flex-wrap justify-center">
-            <button type="button" onClick={() => input.current?.click()}
-              className="inline-flex items-center gap-space-sm h-9 px-space-xl bg-primary text-on-primary rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-primary-container transition-colors">
+            <button type="button" disabled={busy} aria-disabled={busy} onClick={() => input.current?.click()}
+              className="inline-flex items-center gap-space-sm h-9 px-space-xl bg-primary text-on-primary rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-primary-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
               <Icon name="folder_open" /><span>파일 선택</span>
             </button>
-            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx"
+            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx" disabled={busy}
               onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
           </div>
         </div>
@@ -243,8 +244,8 @@ export default function UploadPage() {
                         )}
                       </td>
                       <td className="py-space-sm px-space-md text-center">
-                        <button type="button" title="항목 삭제" aria-label={`${f.file.name} 빼기`} onClick={() => setFiles((prev) => prev.filter((r) => r.id !== f.id))}
-                          className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft">
+                        <button type="button" title="항목 삭제" aria-label={`${f.file.name} 빼기`} disabled={busy} aria-disabled={busy} onClick={() => setFiles((prev) => prev.filter((r) => r.id !== f.id))}
+                          className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
                           <Icon name="delete" />
                         </button>
                       </td>

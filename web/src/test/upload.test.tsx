@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentView } from '../contract.gen';
 import UploadPage from '../pages/UploadPage';
@@ -178,5 +178,33 @@ describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
     expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
     expect(uploads(calls).map(sentName)).toEqual(['a.md', 'b.md', 'c.md', 'b.md']);
     expect(processes(calls)).toHaveLength(3);
+  });
+
+  it('올리는 중에는 행 삭제·파일 선택·끌어다 놓기를 막는다(삭제했는데 올라가는 어긋남 방지)', async () => {
+    const { input } = await renderFlow([uploaded(1, 'a.md'), uploaded(2, 'b.md')], [uploaded(1, 'a.md'), uploaded(2, 'b.md')]);
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md')]);
+    // A-01을 테스트가 풀 때까지 붙잡아 '올리는 중' 상태를 만든다(시간에 기대지 않는다)
+    const stubbed = globalThis.fetch;
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') await gate;
+      return stubbed(url, init);
+    });
+    await userEvent.click(startButton());
+    expect(await screen.findByText('올리는 중…')).toBeInTheDocument();
+    for (const name of ['a.md 빼기', 'b.md 빼기']) {
+      const del = screen.getByRole('button', { name });
+      expect(del).toBeDisabled();
+      expect(del).toHaveAttribute('aria-disabled', 'true');
+    }
+    expect(screen.getByRole('button', { name: '파일 선택' })).toBeDisabled();
+    expect(input).toBeDisabled();
+    const zone = screen.getByRole('heading', { name: '파일을 끌어다 놓거나 선택하세요' }).parentElement as HTMLElement;
+    expect(zone).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.drop(zone, { dataTransfer: { files: [fileOf('late.md')] } });
+    expect(screen.queryByText('late.md')).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
   });
 });
