@@ -1,4 +1,5 @@
-"""요청 본문 크기 미들웨어(CR-006 H44, 후속 결정: 넘침 표지 + http.response.start 바꿔치기, 실제 A-01 경로로 확인)."""
+"""요청 본문 크기 미들웨어(CR-006 H44, 후속 결정: 넘침 표지 + http.response.start 바꿔치기, 실제 A-01 경로로 확인).
+CR-005 U6: 검색(A-22) JSON 행을 실제 경로로 확인한다."""
 
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ from registry.api.body_limit import (
     BodyLimitMiddleware, BodyTooLarge, Message, Receive, Scope, Send, compile_limits, limit_for,
 )
 from registry.config import BodyLimitRoute, BodyLimitSettings, Settings
-from registry.contracts import ApiError
+from registry.contracts import (
+    SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT, ApiError, PartSearchIn,
+)
 from tests.api_util import Api, ApiFactory, api_factory
 
 DOCS = "/api/v1/documents"
@@ -252,3 +255,65 @@ def test_non_ascii_digit_content_length_is_treated_as_absent(settings: Settings,
     sent = call(reading_app(calls), scope, chunks(b"x" * 11))  # 길이 없음으로 보고 누적 바이트로 막는다
     assert_too_large(sent, 10)
     assert calls == ["called"]
+
+
+# ---------------------------------------------------------------- 실제 A-22 경로(CR-005 U6: 검색 JSON 행)
+
+SEARCH = "/api/v1/parts/search"
+
+
+def largest_search_body(class_code: str = "가" * SEARCH_SCHEMA_MAX_TEXT) -> bytes:
+    """계약 스키마 경계를 모두 채운 검색 본문. 문자열은 기본 다국어 평면 문자이고 유니코드 이스케이프(ensure_ascii)와
+    들여쓰기로 보내 바이트가 가장 크다(settings.yaml 행의 계산 근거와 같은 가정)."""
+    text = "가" * SEARCH_SCHEMA_MAX_TEXT
+    criteria = [{"kind": "range", "prop_key": text, "min": text, "max": text}] * SEARCH_SCHEMA_MAX_CRITERIA
+    body = {"class_code": class_code, "criteria": criteria, "mode": "similar", "page": 10**9,
+            "size": SEARCH_SCHEMA_MAX_PAGE_SIZE}
+    PartSearchIn.model_validate(body)  # 스키마에 맞는 본문이다
+    return json.dumps(body, ensure_ascii=True, indent=2).encode("ascii")
+
+
+def test_deployed_search_row_covers_the_schema_bounds(settings: Settings) -> None:
+    """배포 설정: 검색 행은 스키마 경계를 채운 본문 이상이고 기본 상한보다 작다(경계를 넓히면 이 테스트가 잡는다)."""
+    routes, default = compile_limits(settings.api.body_limit)
+    limit = limit_for("POST", SEARCH, routes, default)
+    assert len(largest_search_body()) <= limit < default
+
+
+def test_a22_schema_max_body_reaches_the_route(make: ApiFactory) -> None:
+    """스키마 경계를 채운 본문은 미들웨어를 지나 라우트에 닿는다(413이 아니라 part_search의 settings 쪽 크기 검사가 낸 422)."""
+    api = make()
+    res = api.client.post(SEARCH, content=largest_search_body("Bolt"), headers={"content-type": "application/json"})
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["code"] == "INVALID_REQUEST"
+    assert res.json()["error"]["details"] == {"size": SEARCH_SCHEMA_MAX_PAGE_SIZE,
+                                              "max_page_size": api.services.settings.part_search.max_page_size}
+
+
+def oversized_search(limit: int) -> bytes:
+    pad = "a" * (limit + 1)
+    criteria = [{"kind": "equals", "prop_key": "threadSize", "value": pad}]
+    return json.dumps({"class_code": "Bolt", "criteria": criteria}).encode()
+
+
+def test_a22_rejects_declared_oversize_as_413(make: ApiFactory) -> None:
+    api = make()
+    limit = limit_for("POST", SEARCH, *compile_limits(api.services.settings.api.body_limit))
+    res = api.client.post(SEARCH, content=oversized_search(limit), headers={"content-type": "application/json"})
+    assert res.status_code == 413, res.text
+    assert ApiError.model_validate(res.json()).error.code == "REQUEST_TOO_LARGE"
+    assert res.json()["error"]["details"] == {"max_bytes": limit}
+
+
+def test_a22_rejects_chunked_oversize_as_413_not_422(make: ApiFactory) -> None:
+    api = make()
+    limit = limit_for("POST", SEARCH, *compile_limits(api.services.settings.api.body_limit))
+    body = oversized_search(limit)
+
+    def stream() -> Iterator[bytes]:
+        for i in range(0, len(body), 65536):  # Content-Length 없이 청크로
+            yield body[i:i + 65536]
+
+    res = api.client.post(SEARCH, content=stream(), headers={"content-type": "application/json"})
+    assert res.status_code == 413, res.text
+    assert res.json()["error"]["code"] == "REQUEST_TOO_LARGE"
