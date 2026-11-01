@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from registry.api import routes_documents, routes_drafts, routes_ontology, routes_parts, routes_proposals
 from registry.api import routes_history  # CR-004 A-20
 from registry.api import routes_queue  # CR-004 A-21
+from registry.api import routes_batches  # CR-006 A-26~A-28
 from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
@@ -59,7 +60,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise
     app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
                                      ontology_versions=backend.ontology_versions,
-                                     download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
+                                     download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
+                                     batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent))
     try:
         yield
     finally:
@@ -84,6 +86,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
         v1.include_router(module.router)
     v1.include_router(routes_history.router)  # CR-004 A-20
     v1.include_router(routes_queue.router)  # CR-004 A-21
+    v1.include_router(routes_batches.router)  # CR-006 A-26~A-28
     app.include_router(v1)
     return app
 
