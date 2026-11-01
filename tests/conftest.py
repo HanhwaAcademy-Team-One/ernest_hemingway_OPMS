@@ -4,10 +4,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from registry.api import guards
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
 from registry.llm.client import CallBudget
@@ -32,6 +34,24 @@ def part_no_format() -> PartNoFormat:
     """테스트가 저장소(InMemoryProductRepo·Neo4jProductRepo)와 seed load에 넘기는 품번 형식. 테스트의 형식은 여기 한 곳에서 얻는다.
     settings.yaml의 part_no 절(TEST_ENV로 읽은 settings 픽스처와 같은 값)이다. 저장소에는 형식의 기본값이 없다."""
     return load_settings(environ=TEST_ENV, dotenv_path=None).part_no.to_format()
+
+
+TEST_CLIENT_HOST = "testserver"  # Starlette TestClient의 기본 Host(base_url http://testserver)
+DEPLOYED_GUARD_CONFIG = guards.guard_config  # 픽스처가 바꾸기 전의 함수. 배포 허용 목록 그대로 보려는 테스트가 되돌려 쓴다
+
+
+@pytest.fixture(autouse=True)
+def _test_client_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BUG-006 D1: 배포 settings.yaml의 allowed_hosts에는 testserver가 없다. 테스트에서만 요청 검사의 허용 Host에 더한다.
+    설정을 어디서 읽었든(서비스의 settings, 서비스가 없을 때의 배포 settings.yaml) 미들웨어가 쓰는 guard_config 한 곳을 감싸므로
+    테스트마다 TestClient의 base_url을 바꿀 필요가 없다. 나머지 값(allowed_origins)은 그대로다."""
+
+    def with_test_host(scope: guards.Scope) -> guards.RequestGuardConfig:
+        cfg = DEPLOYED_GUARD_CONFIG(scope)
+        return SimpleNamespace(allowed_hosts=(*cfg.allowed_hosts, TEST_CLIENT_HOST),  # type: ignore[return-value]
+                               allowed_origins=tuple(cfg.allowed_origins))
+
+    monkeypatch.setattr(guards, "guard_config", with_test_host)
 
 
 @pytest.fixture(autouse=True)

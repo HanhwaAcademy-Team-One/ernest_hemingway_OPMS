@@ -1,8 +1,8 @@
 """요청 출처 검사 미들웨어(BUG-006). 인증 없이 127.0.0.1에 여는 API를 다른 사이트의 페이지가 부르지 못하게 한다.
 
 파이프라인 규칙이 없는 순수 ASGI 미들웨어다. 허용 목록은 요청 때 `app.state.services.settings.api.request_guard`에서 읽는다
-(BodyLimitMiddleware와 같은 방식이라 테스트 설정이 그대로 먹는다). 서비스가 없으면(수명 주기 전) 검사하지 않는다. 실제 서버는
-수명 주기가 서비스를 넣은 뒤에야 요청을 받고, 서비스가 없으면 /api/health 밖의 라우트는 어차피 실패한다.
+(BodyLimitMiddleware와 같은 방식이라 테스트 설정이 그대로 먹는다). 서비스가 없으면(수명 주기 전·후, create_app(services=None)을
+다른 서버에서 쓸 때) 배포 settings.yaml의 값으로 똑같이 검사한다(검사를 끄지 않는다. 검토 25 R1).
 
 검사 순서(앞에서 걸리면 앱을 부르지 않는다):
 1. Host: 머리의 호스트(포트 제외, 소문자)가 allowed_hosts에 있어야 한다. 없거나 다르면 400 INVALID_HOST(DNS rebinding 방지).
@@ -12,9 +12,14 @@
    Origin이 없으면(curl·CLI·테스트 클라이언트) 통과한다
 3. Content-Type(쓰기 메서드이고 본문이 있을 때만): 경로가 JSON 본문을 받으면 application/json·application/*+json,
    폼(File·Form)을 받으면 multipart/form-data·application/x-www-form-urlencoded(FastAPI 폼 파싱과 같다)여야 한다.
-   아니면 415 UNSUPPORTED_MEDIA_TYPE. 경로별 본문 형식은 앱의 OpenAPI 문서(FastAPI가 라우트 선언에서 만든 requestBody)에서
-   한 번 읽는다. 본문을 받지 않는 경로(A-02 등)와 없는 경로(404·405는 앱이 낸다)는 보지 않는다
-오류 본문은 기존 형식 {"error": {"code", "message", "details"}}이다. 이 미들웨어는 가장 바깥에서 돈다(CORS 헤더가 붙지 않는다).
+   아니면 415 UNSUPPORTED_MEDIA_TYPE. 경로별 본문 형식 표는 create_app이 라우트를 모두 붙인 뒤 라우트 선언(body_field)에서 한 번
+   만든다(include_in_schema=False 라우트도 들어간다. 표가 OpenAPI requestBody와 같음은 테스트가 지킨다). 본문을 받지 않는
+   경로(A-02 등)와 없는 경로(404·405는 앱이 낸다)는 보지 않는다
+오류 본문은 기존 형식 {"error": {"code", "message", "details"}}이다. 이 미들웨어는 가장 바깥에서 돌아 CORSMiddleware를 거치지
+않으므로, 요청의 Origin이 allowed_origins에 있을 때만 거부 응답에 Access-Control-Allow-Origin을 직접 붙인다(개발 화면이 API를
+바로 부를 때 415 본문을 읽게. 허용하지 않은 출처에는 붙이지 않는다).
+HTTP만 검사한다. 지금 websocket 라우트는 없다. websocket을 더하면 같은 Host·Origin 검사를 그 scope에도 붙인다
+(교차 사이트 WebSocket 탈취의 첫 방어다).
 """
 
 from __future__ import annotations
@@ -22,14 +27,18 @@ from __future__ import annotations
 import email.message
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Awaitable, Callable, MutableMapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Literal, Protocol
 
+from fastapi import params
+from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
 from registry.api.body_limit import PLACEHOLDER, path_pattern
+from registry.config import load_settings
 from registry.contracts import ApiError, ErrorBody
 
 log = logging.getLogger(__name__)
@@ -75,25 +84,32 @@ def origin_allowed(origin: str, scheme: str, host_header: str, allowed: Sequence
 
 @dataclass(frozen=True)
 class BodyRoute:
-    """본문을 받는 쓰기 경로 하나. OpenAPI 문서의 requestBody에서 읽는다."""
+    """본문을 받는 쓰기 경로 하나."""
 
     method: str
-    path: str  # OpenAPI 경로 틀(/api/v1/drafts/{review_id})
+    path: str  # 경로 틀(/api/v1/drafts/{review_id})
     pattern: re.Pattern[str]
     kind: BodyKind
 
 
-def body_routes(openapi: Mapping[str, Any]) -> list[BodyRoute]:
-    """앱의 OpenAPI 문서에서 본문을 받는 쓰기 경로 표를 만든다. 본문 형식은 FastAPI가 선언한 그대로다
-    (File·Form 매개변수면 multipart/form-data, 모델이면 application/json). 자리 표시가 적은 경로가 먼저다(고정 경로 우선)."""
+def route_kind(route: APIRoute) -> BodyKind | None:
+    """라우트가 받는 본문 종류. FastAPI가 본문을 읽는 규칙(폼 필드면 폼, 아니면 JSON)과 같다. File은 Form의 하위 클래스다."""
+    if route.body_field is None:
+        return None
+    return "form" if isinstance(route.body_field.field_info, params.Form) else "json"
+
+
+def body_routes(routes: Sequence[Any]) -> list[BodyRoute]:
+    """앱 라우트 선언에서 본문을 받는 쓰기 경로 표를 만든다(포함 라우터를 펼친 실제 경로). 고정 경로가 먼저다."""
     rows: list[BodyRoute] = []
-    for path, operations in openapi.get("paths", {}).items():
-        for method, operation in operations.items():
-            content = (operation.get("requestBody") or {}).get("content") or {}
-            if method.upper() not in UNSAFE_METHODS or not content:
-                continue
-            kind: BodyKind = "form" if FORM_TYPES & set(content) else "json"
-            rows.append(BodyRoute(method=method.upper(), path=path, pattern=path_pattern(path), kind=kind))
+    for context in iter_route_contexts(routes):
+        route = context.original_route
+        kind = route_kind(route) if isinstance(route, APIRoute) else None
+        if kind is None:
+            continue
+        path = context.path_format or context.path or ""
+        for method in sorted(set(context.methods or ()) & UNSAFE_METHODS):
+            rows.append(BodyRoute(method=method, path=path, pattern=path_pattern(path), kind=kind))
     return sorted(rows, key=lambda row: len(PLACEHOLDER.findall(row.path)))
 
 
@@ -133,10 +149,18 @@ def error_response(status: int, code: str, message: str, details: dict[str, Any]
     return JSONResponse(body.model_dump(mode="json"), status_code=status)
 
 
-def guard_config(scope: Scope) -> RequestGuardConfig | None:
+@lru_cache(maxsize=1)
+def deployed_guard() -> RequestGuardConfig:
+    """서비스가 없을 때 쓰는 배포 settings.yaml의 request_guard. 이 절에는 환경 값이 없어 .env·환경 변수를 읽지 않는다
+    (get_settings()와 같은 settings.yaml이고, import·테스트에서 .env를 os.environ에 올리지 않는다)."""
+    return load_settings(environ={}, dotenv_path=None).api.request_guard
+
+
+def guard_config(scope: Scope) -> RequestGuardConfig:
+    """요청에 쓸 허용 목록. 서비스의 설정, 없으면 배포 settings.yaml(검사를 끄는 길은 없다)."""
     services = getattr(getattr(scope.get("app"), "state", None), "services", None)
     settings = getattr(services, "settings", None)
-    return None if settings is None else settings.api.request_guard
+    return deployed_guard() if settings is None else settings.api.request_guard
 
 
 def check_host_and_origin(scope: Scope, headers: Headers, cfg: RequestGuardConfig) -> JSONResponse | None:
@@ -167,29 +191,30 @@ def check_content_type(scope: Scope, headers: Headers, routes: Sequence[BodyRout
                           {"expected": expected, "content_type": content_type})
 
 
+def with_cors(response: JSONResponse, headers: Headers, cfg: RequestGuardConfig) -> JSONResponse:
+    """Origin이 allowed_origins에 있으면 거부 응답도 읽을 수 있게 CORS 머리를 붙인다(CORSMiddleware를 거치지 않으므로)."""
+    origin = headers.get("origin")
+    if origin is not None and origin.strip().lower() in cfg.allowed_origins:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers.append("Vary", "Origin")
+    return response
+
+
 class RequestGuardMiddleware:
-    """HTTP 요청만 본다. 허용 목록은 요청마다 scope['app'].state.services.settings.api.request_guard에서 읽는다.
-    본문 경로 표는 처음 쓸 때 scope['app'].openapi()에서 한 번 만든다(라우트는 앱을 만든 뒤 바뀌지 않는다)."""
+    """HTTP 요청만 본다. 허용 목록은 요청마다 guard_config(scope)로 읽고, 본문 경로 표는 생성 때 받는다(create_app이 만든다)."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, routes: Sequence[BodyRoute]) -> None:
         self.app = app
-        self._routes: list[BodyRoute] | None = None
+        self.routes = tuple(routes)
 
-    def _body_routes(self, scope: Scope) -> list[BodyRoute]:
-        if self._routes is None:
-            self._routes = body_routes(scope["app"].openapi())
-        return self._routes
-
-    def _rejection(self, scope: Scope, cfg: RequestGuardConfig) -> JSONResponse | None:
+    def _rejection(self, scope: Scope) -> JSONResponse | None:
+        cfg = guard_config(scope)
         headers = Headers(scope=scope)
-        rejected = check_host_and_origin(scope, headers, cfg)
-        if rejected is not None or scope["method"] not in UNSAFE_METHODS:
-            return rejected
-        return check_content_type(scope, headers, self._body_routes(scope))
+        rejected = check_host_and_origin(scope, headers, cfg) or check_content_type(scope, headers, self.routes)
+        return None if rejected is None else with_cors(rejected, headers, cfg)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        cfg = guard_config(scope) if scope["type"] == "http" else None
-        rejected = None if cfg is None else self._rejection(scope, cfg)
+        rejected = self._rejection(scope) if scope["type"] == "http" else None
         if rejected is None:
             await self.app(scope, receive, send)
             return

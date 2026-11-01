@@ -30,7 +30,7 @@ from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
 from registry.api.gates import ConcurrencyGate
-from registry.api.guards import RequestGuardMiddleware
+from registry.api.guards import RequestGuardMiddleware, body_routes
 from registry.api.runner import Runner
 from registry.config import get_settings
 from registry.context import build_backend
@@ -79,8 +79,6 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app.state.services = services
     app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
     app.add_middleware(BodyLimitMiddleware)  # CR-006 H44. 경로별 본문 상한(settings api.body_limit)을 요청 때 읽는다
-    # BUG-006. Host·Origin·Content-Type 검사(settings api.request_guard). 가장 바깥이라 거부된 요청은 본문 상한·CORS·앱에 닿지 않는다
-    app.add_middleware(RequestGuardMiddleware)
     install_error_handlers(app)
 
     @app.get("/api/health", response_model=Health, tags=["health"])
@@ -94,6 +92,9 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     v1.include_router(routes_queue.router)  # CR-004 A-21
     v1.include_router(routes_batches.router)  # CR-006 A-26~A-28
     app.include_router(v1)
+    # BUG-006. Host·Origin·Content-Type 검사(settings api.request_guard). 라우트를 모두 붙인 뒤에 본문 경로 표를 만들어 넘기고
+    # (표를 만들지 못하면 앱 생성이 실패한다), 마지막에 붙여 가장 바깥에서 돈다(거부된 요청은 본문 상한·CORS·앱에 닿지 않는다)
+    app.add_middleware(RequestGuardMiddleware, routes=body_routes(app.routes))
     return app
 
 
