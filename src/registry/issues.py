@@ -93,7 +93,7 @@ FEEDBACK_MESSAGES: dict[tuple[str, str | None], str] = {
     ("revalidation_failed", None): "등록 직전 검사에서 {props} 값이 규칙에 맞지 않아 등록하지 않았습니다. 값을 고친 뒤 다시 승인해 주세요",
 }
 
-ACTION_LABELS = {"approve": "승인", "edit": "수정 반영", "set_class": "클래스 지정", "reject": "반려"}
+ACTION_LABELS = {"approve": "승인", "edit": "수정 반영", "set_class": "클래스 지정", "reject": "반려", "recheck": "중복 다시 확인"}
 
 
 def feedback_message(code: str, reason: str | None = None, **fields: Any) -> str:
