@@ -1,0 +1,10 @@
+{
+  "class_code": "HexBolt",
+  "criteria": [
+    {
+      "kind": "range",
+      "prop_key": "length",
+      "min": "2.5 cm"
+    }
+  ]
+}

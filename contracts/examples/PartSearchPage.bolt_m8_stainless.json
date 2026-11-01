@@ -1,0 +1,128 @@
+{
+  "items": [
+    {
+      "part_no": "P-00000000001",
+      "label": "육각볼트 M8 30mm SUS304 아연도금",
+      "class_code": "HexBolt",
+      "class_label": "육각볼트",
+      "path_labels": [
+        "기계 부품",
+        "체결 부품",
+        "볼트",
+        "육각볼트"
+      ],
+      "created_at": "2026-10-01T09:00:00+09:00",
+      "score": 1.0,
+      "matched": [
+        {
+          "prop_key": "threadSize",
+          "hit": true,
+          "display": "M8"
+        },
+        {
+          "prop_key": "material",
+          "hit": true,
+          "display": "SUS304"
+        },
+        {
+          "prop_key": "length",
+          "hit": true,
+          "display": "30 mm"
+        }
+      ]
+    },
+    {
+      "part_no": "P-00000000003",
+      "label": "육각플랜지볼트 M8 25mm SUS304 아연도금",
+      "class_code": "HexFlangeBolt",
+      "class_label": "육각플랜지볼트",
+      "path_labels": [
+        "기계 부품",
+        "체결 부품",
+        "볼트",
+        "육각플랜지볼트"
+      ],
+      "created_at": "2026-10-01T09:00:00+09:00",
+      "score": 1.0,
+      "matched": [
+        {
+          "prop_key": "threadSize",
+          "hit": true,
+          "display": "M8"
+        },
+        {
+          "prop_key": "material",
+          "hit": true,
+          "display": "SUS304"
+        },
+        {
+          "prop_key": "length",
+          "hit": true,
+          "display": "25 mm"
+        }
+      ]
+    }
+  ],
+  "total": 2,
+  "page": 1,
+  "size": 20,
+  "class_code": "Bolt",
+  "mode": "all",
+  "criteria": [
+    {
+      "prop_key": "threadSize",
+      "label": "나사 규격",
+      "datatype": "string",
+      "kind": "equals",
+      "values": [
+        "M8"
+      ],
+      "min": null,
+      "max": null,
+      "unit": null,
+      "display": "나사 규격 = M8",
+      "notes": [
+        "블로킹 속성이라 정규형 값이 정확히 같은 품목만 찾습니다"
+      ],
+      "inferred": false,
+      "blocking": true
+    },
+    {
+      "prop_key": "material",
+      "label": "재질",
+      "datatype": "concept",
+      "kind": "equals",
+      "values": [
+        "SUS304",
+        "SUS316"
+      ],
+      "min": null,
+      "max": null,
+      "unit": null,
+      "display": "재질 = SUS304·SUS316",
+      "notes": [
+        "'Stainless'을(를) SUS304·SUS316(으)로 펼쳐 찾습니다"
+      ],
+      "inferred": false,
+      "blocking": false
+    },
+    {
+      "prop_key": "length",
+      "label": "길이",
+      "datatype": "decimal",
+      "kind": "range",
+      "values": [],
+      "min": 25.0,
+      "max": 35.0,
+      "unit": "mm",
+      "display": "길이 25~35 mm",
+      "notes": [
+        "단위 없음, 기준 단위(mm)로 간주",
+        "범위는 허용오차를 적용하지 않습니다(경계 포함)"
+      ],
+      "inferred": false,
+      "blocking": false
+    }
+  ],
+  "scanned": 2
+}

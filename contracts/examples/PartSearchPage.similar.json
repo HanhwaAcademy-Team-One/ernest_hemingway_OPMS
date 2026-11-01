@@ -1,0 +1,126 @@
+{
+  "items": [
+    {
+      "part_no": "P-00000000001",
+      "label": "육각볼트 M8 30mm SUS304 아연도금",
+      "class_code": "HexBolt",
+      "class_label": "육각볼트",
+      "path_labels": [
+        "기계 부품",
+        "체결 부품",
+        "볼트",
+        "육각볼트"
+      ],
+      "created_at": "2026-10-01T09:00:00+09:00",
+      "score": 1.0,
+      "matched": [
+        {
+          "prop_key": "threadSize",
+          "hit": true,
+          "display": "M8"
+        },
+        {
+          "prop_key": "length",
+          "hit": true,
+          "display": "30 mm"
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "hit": true,
+          "display": "아연도금"
+        }
+      ]
+    },
+    {
+      "part_no": "P-00000000003",
+      "label": "육각플랜지볼트 M8 25mm SUS304 아연도금",
+      "class_code": "HexFlangeBolt",
+      "class_label": "육각플랜지볼트",
+      "path_labels": [
+        "기계 부품",
+        "체결 부품",
+        "볼트",
+        "육각플랜지볼트"
+      ],
+      "created_at": "2026-10-01T09:00:00+09:00",
+      "score": 0.6667,
+      "matched": [
+        {
+          "prop_key": "threadSize",
+          "hit": true,
+          "display": "M8"
+        },
+        {
+          "prop_key": "length",
+          "hit": false,
+          "display": "25 mm"
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "hit": true,
+          "display": "아연도금"
+        }
+      ]
+    }
+  ],
+  "total": 2,
+  "page": 1,
+  "size": 20,
+  "class_code": "Bolt",
+  "mode": "similar",
+  "criteria": [
+    {
+      "prop_key": "threadSize",
+      "label": "나사 규격",
+      "datatype": "string",
+      "kind": "equals",
+      "values": [
+        "M8"
+      ],
+      "min": null,
+      "max": null,
+      "unit": null,
+      "display": "나사 규격 = M8",
+      "notes": [
+        "블로킹 속성이라 정규형 값이 정확히 같은 품목만 찾습니다"
+      ],
+      "inferred": false,
+      "blocking": true
+    },
+    {
+      "prop_key": "length",
+      "label": "길이",
+      "datatype": "decimal",
+      "kind": "equals",
+      "values": [
+        30.0
+      ],
+      "min": null,
+      "max": null,
+      "unit": "mm",
+      "display": "길이 = 30 mm",
+      "notes": [
+        "핵심 속성이라 허용오차(±0.2 mm)를 적용합니다"
+      ],
+      "inferred": false,
+      "blocking": false
+    },
+    {
+      "prop_key": "surfaceTreatment",
+      "label": "표면처리",
+      "datatype": "concept",
+      "kind": "equals",
+      "values": [
+        "ZincPlated"
+      ],
+      "min": null,
+      "max": null,
+      "unit": null,
+      "display": "표면처리 = 아연도금",
+      "notes": [],
+      "inferred": false,
+      "blocking": false
+    }
+  ],
+  "scanned": 2
+}

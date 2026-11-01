@@ -17,8 +17,10 @@ from registry.contracts import (
     ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
     ProposedPropertyView, StageView,
 )
+from registry.contracts import PartSearchCriterionView, PartSearchHit, PartSearchPage, SearchPropertyView  # CR-005
 from registry.context import RegistryContext, require
 from registry.ontology.compiled import CompiledOntology
+from registry.part_search import Criterion, SearchResult  # CR-005
 from registry.proposals import followup
 from registry.proposals.records import ERROR_MESSAGES, ProposalDeps, ProposalRecord, proposal_key
 from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord
@@ -285,3 +287,55 @@ def class_tree(snapshot: CompiledOntology, counts: dict[str, int]) -> list[Class
                          part_count=counts.get(code, 0) + sum(k.part_count for k in kids), children=kids)
 
     return [node(code) for code in sorted(children.get(None, []))]
+
+
+# ---------------------------------------------------------------- 부품 속성 검색(CR-005, A-22·A-23)
+# part_search가 계산한 해석·일치·점수를 옮기고 표시 문구만 스냅샷으로 만든다(PS16). 판단하지 않는다
+
+
+def search_property_views(rows: Sequence[Mapping[str, Any]]) -> list[SearchPropertyView]:
+    """A-23. part_search.search_properties가 만든 칸 정의 → 계약 모델(순서 그대로)."""
+    return [SearchPropertyView.model_validate(row) for row in rows]
+
+
+def _criterion_spec(c: Criterion) -> dict[str, Any]:
+    return {"datatype": c.datatype, "canonical_unit": c.unit}
+
+
+def _criterion_display(snapshot: CompiledOntology, c: Criterion) -> str:
+    """예: "재질 = SUS304·SUS316", "길이 25~35 mm", "길이 ≥ 25 mm", "길이 ≤ 35 mm"."""
+    if c.kind == "equals":
+        return f"{c.label} = " + "·".join(_display(_criterion_spec(c), v, snapshot) for v in c.values)
+    unit = f" {c.unit}" if c.unit else ""
+    if c.low is not None and c.high is not None:
+        return f"{c.label} {c.low:g}~{c.high:g}{unit}"
+    if c.low is not None:
+        return f"{c.label} ≥ {c.low:g}{unit}"
+    return f"{c.label} ≤ {c.high:g}{unit}"
+
+
+def _criterion_view(snapshot: CompiledOntology, c: Criterion) -> PartSearchCriterionView:
+    return PartSearchCriterionView.model_validate({
+        "prop_key": c.prop_key, "label": c.label, "datatype": c.datatype, "kind": c.kind, "values": list(c.values),
+        "min": c.low, "max": c.high, "unit": c.unit, "display": _criterion_display(snapshot, c), "notes": list(c.notes),
+        "inferred": c.inferred, "blocking": bool(c.blocking_in)})
+
+
+def _hit_view(snapshot: CompiledOntology, item: Mapping[str, Any], criteria: Sequence[Criterion]) -> PartSearchHit:
+    """행 하나 → PartSummary 필드 + 점수 + 조건별 일치(criteria 순서). 값 표시는 그 부품 클래스의 명세로."""
+    specs = {s["prop_key"]: s for s in snapshot.property_specs(item["class_code"])}
+    matched = []
+    for c, hit in zip(criteria, item["hits"], strict=True):
+        value = item["values"].get(c.prop_key)
+        display = None if value is None else _display(specs.get(c.prop_key, _criterion_spec(c)), value, snapshot)
+        matched.append({"prop_key": c.prop_key, "hit": hit, "display": display})
+    summary = part_summary(snapshot, dict(item))
+    return PartSearchHit.model_validate({**summary.model_dump(), "score": item["score"], "matched": matched})
+
+
+def part_search_page(snapshot: CompiledOntology, result: SearchResult) -> PartSearchPage:
+    """A-22. part_search.search의 결과 → 응답(조건 문구·값 표시를 붙인다)."""
+    return PartSearchPage(
+        items=[_hit_view(snapshot, item, result.criteria) for item in result.items], total=result.total,
+        page=result.page, size=result.size, class_code=result.class_code, mode=result.mode,
+        criteria=[_criterion_view(snapshot, c) for c in result.criteria], scanned=result.scanned)

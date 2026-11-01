@@ -1,4 +1,4 @@
-"""A-08~A-10 부품, A-14 협력사, A-15 클래스 트리. 제목·분류 경로·표시값은 현재 스냅샷으로 만든다."""
+"""A-08~A-10 부품, A-14 협력사, A-15 클래스 트리, A-22·A-23 부품 속성 검색(CR-005). 제목·분류 경로·표시값은 현재 스냅샷으로 만든다."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 
+from registry import part_search  # CR-005
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES, ApiException
 from registry.api.views import ProvenanceMissing, class_tree, part_export, part_summary, part_view
+from registry.api.views import part_search_page, search_property_views  # CR-005
 from registry.context import require
 from registry.contracts import ClassNode, PartExport, PartPage, PartView, SupplierView
+from registry.contracts import PartSearchIn, PartSearchPage, SearchPropertyView  # CR-005
 from registry.ontology.compiled import CompiledOntology
 from registry.ops_commands import MIGRATE_PARTS  # 이전 전 품목을 푸는 운영 명령(CR-002 D11)
 
@@ -68,3 +71,52 @@ def list_suppliers(svc: Services) -> list[SupplierView]:
 @router.get("/classes", response_model=list[ClassNode], summary="A-15 클래스 트리와 부품 수")
 def list_classes(svc: Services) -> list[ClassNode]:
     return class_tree(_snapshot(svc), require(svc.ctx.products, "products").count_by_class())
+
+
+# ---------------------------------------------------------------- 부품 속성 검색(CR-005 PS1·PS2·PS14·PS16, A-22·A-23)
+# 판단은 part_search, 표시는 views. 라우트는 둘을 부르고 예외를 오류 본문으로 바꾸기만 한다(읽기 전용, 운영 DB·체크포인터 없음)
+
+
+SearchError = (part_search.ClassNotFound | part_search.PageTooLarge | part_search.CriteriaInvalid
+               | part_search.SearchTooBroad)
+
+
+def _search_error(exc: SearchError) -> ApiException:
+    """part_search의 예외 → 404 CLASS_NOT_FOUND / 422 INVALID_REQUEST·INVALID_CRITERIA·SEARCH_TOO_BROAD."""
+    if isinstance(exc, part_search.ClassNotFound):  # 분류 정의가 없으면 요청을 해석할 수 없다(PS2)
+        return ApiException(404, "CLASS_NOT_FOUND", "분류를 찾을 수 없습니다", {"class_code": exc.class_code})
+    if isinstance(exc, part_search.PageTooLarge):
+        return ApiException(422, "INVALID_REQUEST", f"쪽 크기는 {exc.max_page_size}까지입니다",
+                            {"size": exc.size, "max_page_size": exc.max_page_size})
+    if isinstance(exc, part_search.CriteriaInvalid):
+        return ApiException(422, "INVALID_CRITERIA", "검색 조건을 해석할 수 없습니다", {"errors": exc.errors})
+    labels = "·".join(n["label"] for n in exc.narrow_by)
+    hint = f"{labels} 값을 넣어 좁히거나 하위 분류를 고르세요" if labels else "하위 분류를 고르세요"
+    return ApiException(422, "SEARCH_TOO_BROAD", f"후보가 {exc.limit}개를 넘습니다. {hint}",
+                        {"class_code": exc.class_code, "limit": exc.limit, "narrow_by": exc.narrow_by})
+
+
+SEARCH_ERRORS = (part_search.ClassNotFound, part_search.PageTooLarge, part_search.CriteriaInvalid,
+                 part_search.SearchTooBroad)  # SearchError와 같은 넷
+
+
+@router.post("/parts/search", response_model=PartSearchPage, summary="A-22 부품 속성 검색")
+def search_parts(svc: Services, body: PartSearchIn) -> PartSearchPage:
+    """현재 스냅샷 하나로 조건을 해석하고 후보를 읽어 일치·점수·정렬·쪽 넘김한다(PS13·4.2절). 쓰기 없음."""
+    snapshot = _snapshot(svc)
+    try:
+        result = part_search.search(snapshot, require(svc.ctx.products, "products"), body, svc.settings)
+    except SEARCH_ERRORS as exc:
+        raise _search_error(exc) from exc
+    return part_search_page(snapshot, result)
+
+
+@router.get("/classes/{class_code}/search-properties", response_model=list[SearchPropertyView],
+            summary="A-23 검색 칸 정의")
+def get_search_properties(svc: Services, class_code: str) -> list[SearchPropertyView]:
+    """그 분류 범위의 검색 칸(PS3·PS18). 화면은 이 값으로만 칸을 그린다."""
+    try:
+        rows = part_search.search_properties(_snapshot(svc), class_code)
+    except part_search.ClassNotFound as exc:
+        raise _search_error(exc) from exc
+    return search_property_views(rows)
