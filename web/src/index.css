@@ -11,6 +11,11 @@ body { overscroll-behavior: none; }
 main > :first-child { margin-top: 0 !important; }
 main > :last-child { margin-bottom: 0 !important; }
 ::-webkit-scrollbar { display: none; }
+/* 사이드바 메뉴(BUG-005): 위 규칙이 막대를 지워 내릴 수 있다는 표시가 없었다. 메뉴 영역에만 얇은 막대를 보인다.
+   표준 속성을 주면 Chrome·Edge 121+와 Firefox는 ::-webkit-scrollbar 규칙을 무시한다. -webkit- 규칙은 그 밖의 WebKit용 */
+.sb-scroll { scrollbar-width: thin; scrollbar-color: theme('colors.slate-line') transparent; }
+.sb-scroll::-webkit-scrollbar { display: block; width: 6px; }
+.sb-scroll::-webkit-scrollbar-thumb { background: theme('colors.slate-line'); border-radius: theme('borderRadius.lg'); }
 
 /* Tailwind의 flex/grid 클래스가 hidden 속성을 이기지 못하게 */
 [hidden] { display: none !important; }
