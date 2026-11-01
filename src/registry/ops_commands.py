@@ -14,8 +14,8 @@ RECONCILE = "registry reconcile --apply"
 MIGRATE_ORDER = " → ".join((MIGRATE_RESERVATIONS, MIGRATE_PARTS, MIGRATE_REVIEW_PAYLOADS, RECONCILE))
 
 # 온톨로지 제안(CR-003 4.3~4.5절). apply·reject·reset·mark-synced는 서버와 같은 DATABASE_URL로 실행한다(E39)
+# 안내 문구가 실제로 쓰는 명령만 둔다. apply 명령 자체를 안내하는 곳은 없다(apply의 오류는 이미 apply를 친 사람이 본다, U7)
 ONTOLOGY_SYNC = "registry ontology sync"
-PROPOSAL_APPLY = "registry ontology proposal apply <proposal_id>"  # 원본에 덧붙이고 draft → approved(커밋하지 않는다)
 PROPOSAL_REVERT = "registry ontology proposal apply <proposal_id> --revert"  # 커밋 전 취소(approved → draft)
 PROPOSAL_RESET = "registry ontology proposal reset <proposal_id>"  # queued·running → failed(reset)
 PROPOSAL_MARK_SYNCED = "registry ontology proposal mark-synced"  # sync 뒤 표시(sync CLI가 성공 뒤 같은 함수를 부른다)

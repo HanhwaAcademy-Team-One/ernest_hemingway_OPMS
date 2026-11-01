@@ -10,8 +10,8 @@ from fastapi.responses import JSONResponse
 
 from registry.contracts import ApiError, ErrorBody
 
-ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
-    status: {"model": ApiError} for status in (400, 404, 409, 413, 415, 422, 429, 501)
+ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {  # 501(미구현)은 돌려주는 경로가 없어 뺐다(CR-003 U7)
+    status: {"model": ApiError} for status in (400, 404, 409, 413, 415, 422, 429)
 }
 
 

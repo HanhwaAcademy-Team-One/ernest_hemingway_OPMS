@@ -800,6 +800,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 기존 reviewer 필드 길이 | `ProposalRequestIn.reviewer`만 1~200자·공백만 거부(R3)다. 기존 `reviewer` 필드들(A-05~A-07·A-12·A-13, 운영 DB `String(200)` 컬럼 포함)에는 같은 제약이 없다 | 후속 |
 | 등록 직렬화 확장(CR-003 S1) | 등록 전체가 `:OntologyVersion` 쓰기 잠금 하나로 직렬화된다. 등록이 많아지면 (a) sync 진행 중 표시 + register는 잠금 없이 재확인 (b) register 잠금 구간을 버전 확인과 커밋 직전 재확인으로 나눔 중 하나를 고른다(설계서 9절) | 등록량이 늘 때 |
 | sync가 모든 스냅샷을 읽는 비용 | 되살린 코드 경고와 `Neo4jOntologyHistory`가 `ALL_VERSION_SNAPSHOTS`로 모든 버전의 스냅샷 JSON을 읽어 컴파일 결과로 되살린다. 버전이 많아지면 sync·제안 생성이 느려진다. 코드 이력을 따로 저장하는 방식은 그때 검토한다 | 버전이 많아질 때 |
+| 충돌한 approved 정리(CR-003 U7) | 새 코드가 서로 겹치는 approved는 mark-synced·`reconcile --apply`가 자동으로 표시하지 않고 검사 9가 '충돌'로 보고만 한다. 사람이 git 기록으로 반영된 제안을 확인한 뒤 특정 제안을 applied·superseded로 표시하는 CLI는 아직 없다(지금은 커밋 전이면 revert·reject로 정리) | 후속 |
 | 데모의 너트 제안(CR-003) | 데모 백엔드의 `GoldLibrary`는 `data/specs`·`data/gold`만 읽고 `tests/fixtures`는 읽지 않는다(운영 코드가 `tests/`에 기대지 않음). 그래서 너트 픽스처 문서는 데모에서 처리부터 되지 않고(같은 `data/specs` 사양서가 없다), `data/specs`의 저신뢰 문서(`spec_06_bolt_generic.md`)는 제안 응답이 없어 `failed(no_prepared_response)`다. 데모에서 제안 카드를 보이려면 `data/` 쪽에 준비된 응답이 필요하다(gold 변경이라 사양 변경) | 팀 확인 |
 | 등록 기록 위치 | 등록 순서 7(`register.record_committed`)을 노드 모듈에서 service 층으로 옮길지 검토한다. reconcile이 노드 모듈을 import하는 의존이 생겼다(CR-001 V2) | 후속 |
 | reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
