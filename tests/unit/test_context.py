@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from dotenv import dotenv_values
+from pathlib import Path
 
-from registry.config import PROJECT_ROOT, load_settings
-from registry.context import Backend, build_backend, build_context
+import pytest
+from dotenv import dotenv_values
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from registry.config import PROJECT_ROOT, Settings, load_settings
+from registry.context import Backend, build_backend, build_context, open_graph_at
 from registry.llm.gold_llm import GoldLibrary
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory
 from registry.proposals.records import ProposalDeps
@@ -86,3 +90,48 @@ def test_demo_backend_pairs_proposal_deps_with_its_ops_db_and_file_ontology() ->
         assert deps.store.list() == []
     finally:
         backend.close()
+
+
+def with_workers(settings: Settings, workers: int) -> Settings:
+    return settings.model_copy(update={"api": settings.api.model_copy(update={"runner_workers": workers})})
+
+
+def test_memory_ops_db_with_two_workers_is_refused() -> None:
+    """조립 검사(CR-008 P9): 메모리 SQLite는 연결 하나를 모든 스레드가 같이 써서 작업 스레드 둘 이상과 함께 못 쓴다."""
+    settings = with_workers(load_settings(environ={**TEST_ENV, "DATABASE_URL": "sqlite://"}, dotenv_path=None), 2)
+    with pytest.raises(ValueError, match="runner_workers"):
+        build_backend(settings)
+    one = build_backend(with_workers(settings, 1))  # 작업 스레드 하나면 그대로 된다
+    one.close()
+
+
+def test_file_ops_db_with_two_workers_is_accepted(tmp_path: Path) -> None:
+    db = tmp_path / "ops.sqlite"
+    settings = load_settings(environ={**TEST_ENV, "DATABASE_URL": f"sqlite:///{db.as_posix()}"}, dotenv_path=None)
+    backend = build_backend(with_workers(settings, 2))
+    try:
+        assert isinstance(backend.ctx.ops, SqlOpsRepo) and not backend.ctx.ops.shares_one_connection
+    finally:
+        backend.close()
+
+
+def test_demo_backend_checkpoints_in_its_temp_folder_and_removes_it_on_close() -> None:
+    """데모의 체크포인터는 임시 폴더의 SqliteSaver(CR-008 P13). 닫는 순서(그래프 → 운영 DB → 폴더) 뒤 폴더가 지워진다(R7)."""
+    backend = build_backend(with_workers(load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"},
+                                                       dotenv_path=None), 2))
+    work = backend.upload_dir.parent
+    with backend.open_graph() as graph:
+        assert isinstance(graph.checkpointer, SqliteSaver)
+        assert graph.checkpointer.get_tuple({"configurable": {"thread_id": "t-1", "checkpoint_ns": ""}}) is None
+        assert (work / "checkpoints.sqlite").is_file()
+    assert backend.ctx.ops is not None and backend.ctx.ops.next_display_no("rv")  # 운영 DB 파일도 같은 폴더
+    backend.close()
+    assert not work.exists()
+
+
+def test_open_graph_at_creates_parent_and_uses_sqlite_saver(tmp_path: Path) -> None:
+    path = tmp_path / "nested" / "checkpoints.sqlite"
+    with open_graph_at(path) as graph:
+        assert isinstance(graph.checkpointer, SqliteSaver)
+        graph.checkpointer.get_tuple({"configurable": {"thread_id": "t-1", "checkpoint_ns": ""}})
+    assert path.is_file()

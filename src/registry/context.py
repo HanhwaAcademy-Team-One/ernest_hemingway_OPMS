@@ -1,7 +1,7 @@
 """LangGraph Runtime context. 구현체 조립은 이 파일(build_context·build_backend)에서만 한다(PRD 11절).
 
 REGISTRY_BACKEND=gold면 데모 백엔드(PRD 9.2절): InMemoryProductRepo(시드) + GoldLibrary(업로드 파일과 SHA-256이 같은
-data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
+data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + 임시 폴더의 SqliteSaver(CR-008 P13). Neo4j·LLM·네트워크 없이 실제 규칙으로 돈다.
 앱과 라우트는 이 선택을 모른다.
 
 reconcile의 운영 도구 읽기(RegistryAudit: 예약·출처 검사)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
@@ -17,7 +17,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from functools import lru_cache
@@ -100,19 +100,28 @@ def _proposal_deps(ctx: RegistryContext, ops: SqlOpsRepo, history: OntologyHisto
 
 @contextmanager
 def open_graph(settings: Settings) -> Iterator[Graph]:
-    """체크포인터를 열고 그 체크포인터로 compile한 그래프. 웹 실행기는 작업 스레드 안에서만 연다(SQLite 연결은 스레드에 묶인다)."""
+    """운영 체크포인터(data/checkpoints.sqlite)로 compile한 그래프(open_graph_at)."""
+    with open_graph_at(CHECKPOINTS_PATH) as graph:
+        yield graph
+
+
+@contextmanager
+def open_graph_at(path: Path) -> Iterator[Graph]:
+    """체크포인터(SqliteSaver, 연결 하나 + 저장기 잠금)를 열고 그것으로 compile한 그래프. 체크포인터를 여는 곳은 여기 하나다.
+    연결은 check_same_thread=False로 열리고 모든 접근이 저장기 잠금 안이라, 웹 실행기는 start()에서 한 번 열어 작업 스레드가
+    같이 쓴다(CR-008 P5, 근거는 api/runner.py 머리말). API 요청 스레드는 쓰지 않는다."""
     from langgraph.checkpoint.sqlite import SqliteSaver
 
     from registry.graph import build_graph
 
-    CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(path)) as saver:
         yield build_graph().compile(checkpointer=saver)
 
 
 @dataclass(frozen=True)
 class Backend:
-    """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
+    """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기가 start()에서 open_graph()로 한 번 연다.
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다.
     proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. 생성 함수는 ProposalService다."""
 
@@ -126,20 +135,33 @@ class Backend:
 
 def build_backend(settings: Settings) -> Backend:
     """운영 백엔드: build_context(Neo4j·LLM·운영 DB) + data/checkpoints.sqlite + data/uploads.
-    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB와 업로드, 닫으면 지운다)."""
+    REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB·업로드·체크포인터, 닫으면 지운다).
+    작업 스레드가 둘 이상(api.runner_workers > 1)인데 운영 DB가 메모리 SQLite면 ValueError로 시작을 거부한다(CR-008 P9)."""
     if settings.REGISTRY_BACKEND not in BACKENDS:
         raise ValueError(f"REGISTRY_BACKEND는 {BACKENDS} 중 하나다: {settings.REGISTRY_BACKEND!r}")
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
-        return _demo_backend(settings)
-    ctx, audit, proposals = _main_context(settings)
-    return Backend(ctx=ctx, audit=audit, upload_dir=PROJECT_ROOT / "data" / "uploads",
-                   open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals)
+        backend = _demo_backend(settings)
+    else:
+        ctx, audit, proposals = _main_context(settings)
+        backend = Backend(ctx=ctx, audit=audit, upload_dir=PROJECT_ROOT / "data" / "uploads",
+                          open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals)
+    try:
+        _check_runner_workers(settings, backend.ctx.ops)
+    except ValueError:
+        backend.close()
+        raise
+    return backend
+
+
+def _check_runner_workers(settings: Settings, ops: OpsRepo | None) -> None:
+    """조립 검사(CR-008 P9). 메모리 SQLite는 연결 하나를 모든 스레드가 같이 써서 작업 스레드 둘 이상이면 트랜잭션이 섞인다."""
+    workers = settings.api.runner_workers
+    if workers > 1 and isinstance(ops, SqlOpsRepo) and ops.shares_one_connection:
+        raise ValueError(f"api.runner_workers={workers}는 메모리 SQLite 운영 DB와 함께 쓰지 못한다. "
+                         "DATABASE_URL을 SQLite 파일(또는 SQLite가 아닌 DB)로 하거나 runner_workers를 1로 둔다")
 
 
 def _demo_backend(settings: Settings) -> Backend:
-    from langgraph.checkpoint.memory import InMemorySaver
-
-    from registry.graph import build_graph
     from registry.llm.gold_llm import GoldLibrary
     from registry.ontology.source import FileOntologySource
     from registry.stores.memory_product_repo import InMemoryProductRepo
@@ -166,16 +188,15 @@ def _demo_backend(settings: Settings) -> Backend:
         review_mode=settings.REVIEW_MODE,
         register_mode=settings.REGISTER_MODE,
     )
-    graph = build_graph().compile(checkpointer=InMemorySaver())  # 실행기 작업 스레드만 쓴다
 
-    def close() -> None:
+    def close() -> None:  # 닫는 순서: 실행기 → 그래프(체크포인터, 실행기가 닫는다) → 운영 DB → 폴더(CR-008 R7)
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
     # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30). 응답은 GoldLibrary(data/gold)에서만 온다
     proposals = _proposal_deps(ctx, ops, FileOntologyHistory(ontology))
     return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), upload_dir=work / "uploads",
-                   open_graph=lambda: nullcontext(graph), close=close, proposals=proposals)
+                   open_graph=lambda: open_graph_at(work / "checkpoints.sqlite"), close=close, proposals=proposals)
 
 
 def close_context(ctx: RegistryContext) -> None:

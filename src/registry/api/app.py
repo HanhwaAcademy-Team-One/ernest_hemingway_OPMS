@@ -8,6 +8,9 @@
 uvicorn은 workers 1로만 띄운다(기본값). 시작 정리(fail_stale)는 '다른 실행기가 없다'를 전제로 queued·running을 모두 failed로
 바꾸고, 실행기(작업 스레드 하나·메모리 대기열)도 프로세스 하나에만 있다. workers를 늘리면 한 프로세스의 시작이 다른 프로세스가
 돌리는 제안을 failed로 만들고, 같은 검토 건의 작업이 두 대기열로 갈린다.
+
+작업 스레드 수는 settings.yaml api.runner_workers다(CR-008). 같은 검토 건의 작업은 직렬이다(대기열이 지킨다). 그래프·체크포인터는
+실행기가 시작할 때 한 번 열고, 열기에 실패하면 앱 시작이 실패한다(조립을 닫고 예외를 그대로 올린다).
 """
 
 from __future__ import annotations
@@ -42,8 +45,14 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     stale = backend.proposals.store.fail_stale(error_code="server_restarted")
     if stale:
         log.warning("재시작 전 남은 온톨로지 제안 작업 %d건을 failed(server_restarted)로 정리했다", stale)
-    runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals)
-    runner.start()
+    runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals,
+                    workers=settings.api.runner_workers)
+    try:
+        runner.start()
+    except Exception:  # 그래프 열기 실패(CR-008 D8): 조용히 넘기지 않는다
+        log.exception("실행기를 시작하지 못했다(그래프·체크포인터 열기 실패)")
+        backend.close()
+        raise
     app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
                                      proposals=backend.proposals)
     try:
