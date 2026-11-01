@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from dotenv import load_dotenv
@@ -134,12 +134,27 @@ class BodyLimitSettings(_Section):
 
 MAX_RUNNER_WORKERS = 4  # 스키마 검증 경계(CR-008 P2). 운영 값은 settings.yaml api.runner_workers
 
+# BUG-006. 허용 호스트는 포트 없는 소문자 호스트 이름 또는 대괄호로 감싼 IPv6다(와일드카드 '*'는 받지 않는다).
+# 허용 출처는 브라우저가 보내는 Origin 직렬화 그대로(소문자 scheme://host[:port], 경로·끝 '/' 없음). 'null'은 받지 않는다
+_GUARD_HOST = r"(?:[a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?|\[[0-9a-f:.]+\])"
+GuardHost = Annotated[str, Field(pattern=rf"^{_GUARD_HOST}$")]
+GuardOrigin = Annotated[str, Field(pattern=rf"^https?://{_GUARD_HOST}(?::[0-9]{{1,5}})?$")]
+
+
+class RequestGuardSettings(_Section):
+    """요청 출처 검사(BUG-006, api/guards.py). Host 머리 허용 목록과 쓰기 요청의 Origin 허용 목록."""
+
+    allowed_hosts: tuple[GuardHost, ...] = Field(min_length=1)
+    # Host와 같은 출처(같은 host:port)의 Origin은 적지 않아도 받는다. 여기에는 다른 출처에서 API를 바로 부르는 화면만 적는다
+    allowed_origins: tuple[GuardOrigin, ...]
+
 
 class ApiSettings(_Section):
     max_queue: int
     max_concurrent_downloads: int = Field(gt=0, strict=True)  # CR-006. 원본 내려받기·원문 보기 동시 수
     body_limit: BodyLimitSettings  # CR-006. 요청 본문 크기 상한(api/body_limit.py)
     runner_workers: int = Field(ge=1, le=MAX_RUNNER_WORKERS, strict=True)  # 실행기 작업 스레드 수(CR-008)
+    request_guard: RequestGuardSettings  # BUG-006. Host·Origin·Content-Type 검사(api/guards.py)
 
 
 class PartNoSettings(_Section):

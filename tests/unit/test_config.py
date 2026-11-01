@@ -503,3 +503,33 @@ def test_review_queue_section(settings: Settings, tmp_path: Path) -> None:
         path.write_text(text.replace("recheck_part_nos_max: 5", bad, 1), encoding="utf-8")
         with pytest.raises(ValidationError, match="review_queue"):
             load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+# ---------------------------------------------------------------- 요청 출처 검사(BUG-006)
+
+
+def test_bug006_request_guard_values(settings: Settings) -> None:
+    guard = settings.api.request_guard
+    assert guard.allowed_hosts == ("127.0.0.1", "localhost")
+    assert guard.allowed_origins == ("http://localhost:5173", "http://127.0.0.1:5173")
+
+
+def test_deployed_settings_have_no_dotless_test_host() -> None:
+    """검토 25 D1: 배포 settings.yaml에 TestClient 기본 Host(testserver)나 점 없는 이름을 두지 않는다(LLMNR·NBT-NS rebinding).
+    localhost는 브라우저·OS가 루프백으로만 푸는 특수 이름이라 예외다. 테스트는 tests/conftest.py 픽스처가 testserver를 더한다."""
+    hosts = load_settings(environ={}, dotenv_path=None).api.request_guard.allowed_hosts
+    assert "testserver" not in hosts
+    assert [h for h in hosts if "." not in h and not h.startswith("[") and h != "localhost"] == []
+
+
+@pytest.mark.parametrize("old, new", [
+    ('allowed_hosts: ["127.0.0.1", "localhost"]', "allowed_hosts: []"),
+    ('allowed_hosts: ["127.0.0.1", "localhost"]', 'allowed_hosts: ["*"]'),
+    ('allowed_hosts: ["127.0.0.1", "localhost"]', 'allowed_hosts: ["localhost:8000"]'),
+    ('allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]', 'allowed_origins: ["null"]'),
+    ('allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]', 'allowed_origins: ["http://localhost:5173/"]'),
+])
+def test_bad_request_guard_is_rejected(tmp_path: Path, old: str, new: str) -> None:
+    path = _with_text(tmp_path, old, new)
+    with pytest.raises(ValidationError, match="request_guard"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
