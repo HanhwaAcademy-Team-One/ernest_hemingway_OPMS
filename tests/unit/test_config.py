@@ -213,6 +213,82 @@ def test_ontology_proposal_section_is_immutable(settings: Settings) -> None:
         settings.ontology_proposal.max_calls = 5  # type: ignore[misc]
 
 
+# ---- ontology_versions 절(CR-007 V6·V11·V17·V24)
+
+VERSIONS_SECTION = {  # 설계서 4.4절의 처음 값
+    "snapshot_cache_size": 4, "snapshot_failure_ttl_seconds": 30.0, "snapshot_wait_seconds": 10.0,
+    "default_page_size": 20, "max_page_size": 100, "max_diff_changes": 2000, "diff_cache_size": 8,
+    "max_concurrent_diffs": 2, "diff_wait_seconds": 10.0,
+}
+VERSIONS_INT_KEYS = ("snapshot_cache_size", "default_page_size", "max_page_size", "max_diff_changes", "diff_cache_size",
+                     "max_concurrent_diffs")
+VERSIONS_FLOAT_KEYS = ("snapshot_failure_ttl_seconds", "snapshot_wait_seconds", "diff_wait_seconds")
+
+
+def _with_versions(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 ontology_versions 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^ontology_versions:.*?(?=^\S|\Z)", lambda _: section, text,
+                              flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 ontology_versions 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def _versions_yaml(**changes: object) -> str:
+    values = {**VERSIONS_SECTION, **changes}
+    return "ontology_versions:\n" + "".join(f"  {k}: {v}\n" for k, v in values.items())
+
+
+def test_ontology_versions_section_has_design_values(settings: Settings) -> None:
+    assert settings.ontology_versions.model_dump() == VERSIONS_SECTION
+
+
+def test_valid_ontology_versions_section_is_accepted(tmp_path: Path) -> None:
+    path = _with_versions(tmp_path, _versions_yaml(default_page_size=100, snapshot_wait_seconds=0.5))
+    loaded = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).ontology_versions
+    assert (loaded.default_page_size, loaded.snapshot_wait_seconds) == (100, 0.5)
+
+
+@pytest.mark.parametrize("key", VERSIONS_INT_KEYS)
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"2"', "true", "null"])
+def test_bad_ontology_versions_int_is_rejected(tmp_path: Path, key: str, value: str) -> None:
+    path = _with_versions(tmp_path, _versions_yaml(**{key: value}))
+    with pytest.raises(ValidationError, match=key):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("key", VERSIONS_FLOAT_KEYS)
+@pytest.mark.parametrize("value", ["0", "-1", "-0.5", '"soon"', "null"])
+def test_bad_ontology_versions_seconds_is_rejected(tmp_path: Path, key: str, value: str) -> None:
+    path = _with_versions(tmp_path, _versions_yaml(**{key: value}))
+    with pytest.raises(ValidationError, match=key):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_default_page_size_above_max_is_rejected(tmp_path: Path) -> None:
+    path = _with_versions(tmp_path, _versions_yaml(default_page_size=101))
+    with pytest.raises(ValidationError, match="default_page_size"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [
+    _versions_yaml(max_snapshot_bytes=1000),  # 모르는 키
+    "ontology_versions:\n  snapshot_cache_size: 4\n",  # 키가 빠짐
+    "",  # 절 자체가 없음
+])
+def test_ontology_versions_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_versions(tmp_path, section)
+    with pytest.raises(ValidationError, match="ontology_versions"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_ontology_versions_section_is_immutable(settings: Settings) -> None:
+    with pytest.raises(ValidationError):
+        settings.ontology_versions.max_diff_changes = 5  # type: ignore[misc]
+
+
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
     empty = tmp_path / "settings.yaml"
     empty.write_text("", encoding="utf-8")
