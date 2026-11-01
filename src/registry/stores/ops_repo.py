@@ -7,13 +7,16 @@ CR-004는 new_part_event(신규 품번 사건)와 review_task의 대기열 열(q
 CR-006은 upload_batch(묶음 업로드)와 source_doc의 storage_key·batch_id·relative_path, 인덱스 둘을 더한다.
 CR-010은 ontology_proposal_decision(웹 등록 판단 기록, 덧붙이기만) 행 모델을 더한다. 새 표라 create_all이 만든다(기존 파일에도).
 이력(evidence_event, review_action)은 결정적 키로 추가만 한다. 같은 키가 있으면 아무것도 하지 않는다(재실행 멱등).
-DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 프로세스 실행을 전제한다.
+DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다(CR-009 M1. 같은 모델·같은 메서드, 방언을 보는 곳은 엔진 생성뿐(G17)).
+뼈대는 단일 프로세스 실행을 전제한다.
 
 동시성(CR-008 U1, 8.4절 '다른 CR이 따를 규칙'):
 - 세션은 write_session()(쓰기, 커밋까지 한 번에)·read_session()(읽기 전용) 두 도우미로만 연다. Session(·.begin(·.connect(·
-  exec_driver_sql은 정해진 함수(두 도우미, 엔진 생성, _tune_sqlite_file, _add_missing_columns, _ensure_unique_indexes) 밖에서
+  exec_driver_sql은 정해진 함수(두 도우미, 엔진 생성 둘, _tune_sqlite_file, _add_missing_columns, _ensure_unique_indexes) 밖에서
   부르지 않는다(tests/unit/test_ops_concurrency.py의 정적 검사)
 - SQLite 파일 DB는 WAL이고, 쓰기 트랜잭션은 BEGIN IMMEDIATE로 시작해 쓰기 잠금을 처음부터 잡는다(잠금 승격 없음, P6)
+- PostgreSQL(CR-009 G7·G8): 쓰기 트랜잭션은 READ COMMITTED이고 첫 문장이 advisory 잠금(OPS_WRITE_LOCK_KEY)이라 BEGIN IMMEDIATE처럼
+  하나씩 쓴다. 읽기 트랜잭션은 REPEATABLE READ READ ONLY(한 읽기 세션 = 한 스냅샷). 스키마는 Alembic(registry/migrations)만 바꾼다
 - 같은 트랜잭션의 다른 쓰기를 지켜야 하는 멱등 INSERT는 insert_or_ignore(저장점 + IntegrityError)로 한다. 방언별 ON CONFLICT 금지
 - 읽기 세션은 읽기 표시(READ_ONLY_OPTION)가 붙은 엔진으로 열고, 엔진 이벤트(before_cursor_execute)가 그 연결의 읽기 아닌 문장을 막는다
 """
@@ -28,18 +31,22 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, TypedDict, get_args
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict, get_args
 
 from sqlalchemy import (
-    JSON, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case,
-    create_engine, delete, event, func, inspect, or_, select, text, update,
+    JSON, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, MetaData, String, Text, UniqueConstraint, and_,
+    case, create_engine, delete, event, func, inspect, or_, select, text, update,
 )
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column
 from sqlalchemy.pool import StaticPool
 
+from registry import dburl
 from registry.review_queue import DRAFT_OVERRIDDEN_GROUPS, PENDING_EDITS, QUEUE_GROUPS
+
+if TYPE_CHECKING:
+    from registry.config import PostgresSettings
 
 log = logging.getLogger(__name__)
 
@@ -374,7 +381,21 @@ class OpsRepo(Protocol):
 # ---------------------------------------------------------------- SQLAlchemy 모델(Step 1분)
 
 
+# 제약·인덱스 이름 규칙(CR-009 G39). 기준 개정(migrations/versions/0001_baseline.py)과 create_all이 같은 이름을 내어 나중 개정이
+# 이름으로 제약을 고칠 수 있다. 고유 제약은 모든 열 이름을 잇고(column_0_N_name: 첫 열이 같은 두 제약이 겹치지 않게),
+# 인덱스는 SQLAlchemy 기본값(column_0_label)이라 index=True의 기존 이름이 바뀌지 않는다. 이름을 손으로 준 제약은 그 이름 그대로다.
+# 규칙이 만드는 이름은 63바이트 이하여야 한다(PostgreSQL 식별자 한계, G38 규칙 16. tests/unit/test_migrations.py)
+NAMING: dict[str, str] = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
 class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING)
     type_annotation_map = {dict[str, Any]: JSON}
 
 
@@ -652,6 +673,22 @@ WAL = "wal"
 # 읽기 세션 표시(엔진 실행 옵션, CR-008 U1b). 실행 옵션은 Connection(체크아웃 하나)에 붙어 같은 풀의 쓰기 연결로 새지 않는다
 READ_ONLY_OPTION = "registry_read_only"
 
+# PostgreSQL 쓰기 직렬화(CR-009 G7): 쓰기 트랜잭션의 첫 문장이 이 키의 트랜잭션 advisory 잠금을 잡는다(BEGIN IMMEDIATE의 대응).
+# 커밋·롤백에서 풀린다. 키는 'registry'의 ASCII 바이트(0x72 65 67 69 73 74 72 79)이고 CLI·서버·migrate schema가 같은 값을 쓴다
+OPS_WRITE_LOCK_KEY = 0x7265676973747279
+WRITE_LOCK_SQL = text("SELECT pg_advisory_xact_lock(:key)")
+# 쓰기는 READ COMMITTED여야 한다(G7, 25 R4: REPEATABLE READ면 잠금 대기 전에 잡힌 스냅샷으로 옛 값을 쓴다).
+# 읽기는 REPEATABLE READ + READ ONLY(G8: 읽기 세션 하나 = 스냅샷 하나, 함수 부수 효과도 DB가 막는다)
+PG_WRITE_ISOLATION = "READ COMMITTED"
+PG_READ_ISOLATION = "REPEATABLE READ"
+# 운영 DB 데이터베이스의 정렬 규칙(G14): builtin 공급자 C.UTF-8(바이트 순서). compose의 POSTGRES_INITDB_ARGS와 같다
+PG_LOCALE = ("b", "C.UTF-8")  # (pg_database.datlocprovider, datlocale)
+PoolRole = Literal["server", "cli"]  # 서버 조립(pool_size + max_overflow)·CLI 조립(cli_pool_size, overflow 0)(G10)
+
+
+class SchemaOutdated(RuntimeError):
+    """PostgreSQL 운영 DB가 이 코드의 스키마(migrations.HEAD)·로캘과 맞지 않는다(CR-009 G11 ①). 엔진 생성(시작)을 거부한다."""
+
 ACTION_FIELDS = frozenset(c.name for c in ApiActionRow.__table__.columns) - {"action_id", "created_at", "updated_at"}
 
 EVIDENCE_FIELDS = frozenset(c.name for c in EvidenceRow.__table__.columns) - {"review_id", "prop_key", "updated_at"}
@@ -736,7 +773,7 @@ _PRAGMA = re.compile(r"\APRAGMA\s+(?:\w+\.)?(\w+)\s*([(=])?", re.IGNORECASE)
 
 
 def _is_read_statement(statement: str) -> bool:
-    """읽기 연결에서 허용하는 문장인가. SELECT, 쓰기 낱말이 없는 WITH … SELECT, 읽기 형태 PRAGMA, 트랜잭션 제어
+    """읽기 연결에서 허용하는 문장인가. SELECT, SHOW(PostgreSQL 설정 조회), 쓰기 낱말이 없는 WITH … SELECT, 읽기 형태 PRAGMA, 트랜잭션 제어
     (BEGIN(IMMEDIATE·EXCLUSIVE 제외)·COMMIT·END·ROLLBACK·SAVEPOINT·RELEASE). 그 밖(INSERT·UPDATE·DELETE·DDL·EXPLAIN 등)은 거절.
     WITH는 문자열 리터럴 안의 쓰기 낱말도 거절한다(보수적). SELECT가 부르는 함수의 부수 효과(nextval 등)는 보지 않는다.
     문장 여럿(끝 아닌 곳의 ';', PostgreSQL 드라이버는 한 번에 낸다)도 거절한다(리터럴 안의 ';'까지, 보수적)."""
@@ -746,7 +783,7 @@ def _is_read_statement(statement: str) -> bool:
         return False
     words = body.split(None, 1)
     word = words[0].upper() if words else ""
-    if word == "SELECT":
+    if word in ("SELECT", "SHOW"):  # SHOW: PostgreSQL 세션 설정 조회(CR-009 G8)
         return True
     if word == "WITH":
         return _DML_WORDS.search(body) is None
@@ -834,12 +871,49 @@ def _tune_sqlite_file(engine: Engine) -> None:
         conn.exec_driver_sql(BEGIN_WRITE if conn.get_execution_options().get(WRITE_OPTION) else BEGIN_READ)
 
 
-class SqlOpsRepo:
-    """엔진은 처음 쓸 때 만든다(build_context가 파일을 만들지 않게). 시작 시 create_all·열 추가·고유 인덱스.
-    엔진 생성은 잠금으로 한 번만 한다(처음 접근이 겹쳐도 엔진은 하나, CR-008 P8·D4)."""
+def _lock_postgres_writes(engine: Engine) -> None:
+    """PostgreSQL 쓰기 세션(WRITE_OPTION)의 첫 문장으로 트랜잭션 advisory 잠금을 잡는다(CR-009 G7, I2).
+    begin 이벤트는 바깥 트랜잭션마다 한 번이다(저장점 insert_or_ignore는 부르지 않는다). 기다림 한계는 연결의 lock_timeout(G9)."""
 
-    def __init__(self, url: str) -> None:
+    @event.listens_for(engine, "begin")
+    def _begin(conn: Connection) -> None:
+        if conn.get_execution_options().get(WRITE_OPTION):
+            conn.execute(WRITE_LOCK_SQL, {"key": OPS_WRITE_LOCK_KEY})
+
+
+def postgres_schema_problems(conn: Connection) -> list[str]:
+    """PostgreSQL 운영 DB가 이 코드와 맞지 않는 까닭(빈 목록이면 맞다, G11 ①). 엔진 생성과 registry ping이 쓴다.
+    ① alembic_version이 migrations.HEAD 하나 ② 데이터베이스 로캘이 builtin C.UTF-8(G14. initdb 인자는 볼륨을 처음 만들 때만 먹는다)."""
+    from registry.migrations import HEAD
+
+    problems: list[str] = []
+    has_version = inspect(conn).has_table("alembic_version")
+    found = list(conn.execute(text("SELECT version_num FROM alembic_version")).scalars()) if has_version else []
+    if found != [HEAD]:
+        problems.append(f"운영 DB 스키마 개정이 {found or '(없음)'}이고 코드는 {HEAD}다. "
+                        "`registry migrate schema --apply`를 먼저 한다")
+    locale = conn.execute(text("SELECT datlocprovider, datlocale FROM pg_database WHERE datname = current_database()")
+                          ).one()
+    if tuple(locale) != PG_LOCALE:
+        problems.append(f"운영 DB 로캘이 {tuple(locale)}이고 {PG_LOCALE}(builtin C.UTF-8, 바이트 순서 정렬)이어야 한다. "
+                        "볼륨을 docker-compose.yml의 POSTGRES_INITDB_ARGS로 다시 만든다")
+    return problems
+
+
+class SqlOpsRepo:
+    """엔진은 처음 쓸 때 만든다(build_context가 파일을 만들지 않게). 엔진 생성은 잠금으로 한 번만 한다(처음 접근이 겹쳐도 엔진은 하나,
+    CR-008 P8·D4).
+    SQLite: 시작 시 create_all·열 추가·고유 인덱스(지금 방식). PostgreSQL(CR-009 G11): 스키마를 바꾸지 않고 개정(HEAD)·로캘만 확인한다
+    (다르면 SchemaOutdated). 스키마는 `registry migrate schema --apply`(schema.py, Alembic)만 바꾼다.
+    pg는 PostgreSQL일 때 필수(settings.postgres: 풀·연결 시한, G9·G10), application_name은 pg_stat_activity의 이름,
+    pool은 서버 조립(pool_size + max_overflow)·CLI 조립(cli_pool_size, overflow 0)이다. SQLite면 셋을 쓰지 않는다."""
+
+    def __init__(self, url: str, *, pg: PostgresSettings | None = None,
+                 application_name: dburl.ApplicationName = "registry-api", pool: PoolRole = "server") -> None:
         self.url = url
+        self._pg = pg
+        self._application_name: dburl.ApplicationName = application_name
+        self._pool: PoolRole = pool
         self._engine: Engine | None = None
         self._reader: Engine | None = None  # engine.execution_options(registry_read_only=True): 읽기 아닌 문장을 막는다
         self._writer: Engine | None = None  # engine.execution_options(registry_write=True): begin 이벤트가 BEGIN IMMEDIATE
@@ -870,6 +944,10 @@ class SqlOpsRepo:
             return self._engine, self._reader, self._writer
 
     def _create_engines(self) -> tuple[Engine, Engine, Engine]:
+        if dburl.is_postgres(self.url):
+            if self._pg is None:
+                raise ValueError("PostgreSQL 운영 DB는 settings.postgres(풀·연결 시한)가 필요하다. context.ops_repo(settings)로 만든다")
+            return self._create_postgres_engines(self._pg)
         url = make_url(self.url)
         if self.shares_one_connection:
             engine = create_engine(self.url, poolclass=StaticPool, connect_args={"check_same_thread": False})
@@ -887,6 +965,30 @@ class SqlOpsRepo:
         _ensure_unique_indexes(writer)
         return engine, reader, writer
 
+    def _create_postgres_engines(self, pg: PostgresSettings) -> tuple[Engine, Engine, Engine]:
+        """PostgreSQL(CR-009 G7~G11). 풀·연결 옵션은 설정에서, 쓰기 = READ COMMITTED + advisory 잠금, 읽기 = REPEATABLE READ READ ONLY.
+        격리 수준·읽기 전용은 실행 옵션(연결 특성)이라 풀에 돌려줄 때 되돌려지고 같은 풀의 다른 세션으로 새지 않는다.
+        스키마는 만들지 않고 HEAD·로캘을 확인만 한다(다르면 엔진을 닫고 SchemaOutdated)."""
+        size, overflow = (pg.pool_size, pg.max_overflow) if self._pool == "server" else (pg.cli_pool_size, 0)
+        engine = create_engine(self.url, pool_size=size, max_overflow=overflow, pool_timeout=pg.pool_timeout_seconds,
+                               pool_pre_ping=True,
+                               connect_args=dburl.ops_connect_args(pg, application_name=self._application_name))
+        _lock_postgres_writes(engine)
+        event.listen(engine, "before_cursor_execute", _refuse_writes_on_read)  # 읽기 표시가 있는 연결만 본다
+        reader = engine.execution_options(**{READ_ONLY_OPTION: True}, isolation_level=PG_READ_ISOLATION,
+                                          postgresql_readonly=True)
+        writer = engine.execution_options(**{WRITE_OPTION: True}, isolation_level=PG_WRITE_ISOLATION)
+        try:
+            with reader.connect() as conn:
+                problems = postgres_schema_problems(conn)
+        except BaseException:
+            engine.dispose()
+            raise
+        if problems:
+            engine.dispose()
+            raise SchemaOutdated(f"{dburl.shown(self.url)}: " + " / ".join(problems))
+        return engine, reader, writer
+
     def close(self) -> None:
         with self._engine_lock:
             if self._engine is not None:  # 만든 적이 없으면 만들지 않는다
@@ -896,13 +998,14 @@ class SqlOpsRepo:
     @contextmanager
     def read_session(self) -> Iterator[Session]:
         """읽기 세션(Protocol 밖, SQL 구현의 도구). 쓰면 RuntimeError(_ReadOnlySession, 읽기 엔진의 문장 검사).
-        읽기 트랜잭션은 BEGIN(스냅샷 하나)."""
+        읽기 트랜잭션은 스냅샷 하나다(SQLite BEGIN, PostgreSQL REPEATABLE READ READ ONLY)."""
         with _ReadOnlySession(self._engines()[1], autoflush=False, expire_on_commit=False) as s:
             yield s
 
     @contextmanager
     def write_session(self) -> Iterator[Session]:
-        """쓰기 세션(Protocol 밖, SQL 구현의 도구). SQLite 파일은 BEGIN IMMEDIATE로 시작해 커밋까지 한 번에 한다.
+        """쓰기 세션(Protocol 밖, SQL 구현의 도구). SQLite 파일은 BEGIN IMMEDIATE, PostgreSQL은 첫 문장 advisory 잠금으로
+        시작해 커밋까지 한 번에 한다(잠금은 첫 문장을 낼 때 잡는다).
         예외면 롤백한다. 안에서 LLM·Neo4j·네트워크·파일 대기를 하지 않는다(8.4절 규칙 7)."""
         with Session(self._engines()[2], expire_on_commit=False) as s, s.begin():
             yield s

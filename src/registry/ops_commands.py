@@ -1,11 +1,13 @@
 """운영자가 실행하는 명령 문자열(CR-002). API 오류 안내(details.command)와 CLI 도움말·안내가 이 모듈만 쓴다.
 
 형식은 `registry …`(uv run 없이)로 통일한다. 이전 운영 순서는 하나로 고정한다(CR-002 D11):
-예약 모델 → 품목 출처 → 저장된 검토 payload의 계약 버전 → 검토 대기 묶음(CR-004) → 원본 보관 키(CR-006) → 정합 확인.
+운영 DB 스키마(CR-009) → 예약 모델 → 품목 출처 → 저장된 검토 payload의 계약 버전 → 검토 대기 묶음(CR-004) → 원본 보관 키(CR-006) → 정합 확인.
 """
 
 from __future__ import annotations
 
+# 운영 DB(PostgreSQL) 스키마 개정과 표지 표(CR-009 G29). 운영 순서의 맨 앞(다른 이전이 그 스키마를 쓴다). SQLite면 할 일이 없다
+MIGRATE_SCHEMA = "registry migrate schema --apply"
 MIGRATE_RESERVATIONS = "registry migrate reservations --apply"  # 예약 노드 이전(CR-001 D20)
 MIGRATE_PARTS = "registry migrate parts --apply"  # 품목 출처 이전(CR-002 D11). A-09 409 PROVENANCE_MISSING이 안내한다
 MIGRATE_REVIEW_PAYLOADS = "registry migrate review-payloads --apply"  # 옛 계약 버전 payload. A-04·A-05 409 PAYLOAD_OUTDATED
@@ -18,7 +20,7 @@ RECONCILE = "registry reconcile --apply"
 RECONCILE_REPORT = "registry reconcile"  # 보고만(A-24·A-25 404 SOURCE_MISSING, CR-006)
 RECONCILE_VERIFY_SOURCES = "registry reconcile --verify-sources"  # 보관 원본 전체 해시 비교(A-24·A-25 409 SOURCE_MISMATCH)
 
-MIGRATE_ORDER = " → ".join((MIGRATE_RESERVATIONS, MIGRATE_PARTS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
+MIGRATE_ORDER = " → ".join((MIGRATE_SCHEMA, MIGRATE_RESERVATIONS, MIGRATE_PARTS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
                             MIGRATE_SOURCES, RECONCILE))
 
 # 온톨로지 제안(CR-003 4.3~4.5절). apply·reject·reset·mark-synced는 서버와 같은 DATABASE_URL로 실행한다(E39)

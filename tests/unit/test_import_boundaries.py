@@ -238,3 +238,26 @@ def test_part_search_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert forbidden_imports(sample, PART_SEARCH_FORBIDDEN), code
     sample.write_text("from registry.stores.product_repo import ProductRepo\nimport neo4jx\n", encoding="utf-8")
     assert not forbidden_imports(sample, PART_SEARCH_FORBIDDEN)
+
+
+# ---------------------------------------------------------------- CR-009 G17: 노드는 PostgreSQL 드라이버·Alembic·스키마 명령을 모른다
+
+NODE_DB_FORBIDDEN = ("psycopg", "psycopg_pool", "alembic", "registry.migrations", "registry.schema", "registry.dburl",
+                     "sqlalchemy", "neo4j")
+
+
+def test_nodes_do_not_import_db_drivers_or_migrations() -> None:
+    files = sorted(NODES_DIR.rglob("*.py"))
+    assert NODES_DIR / "__init__.py" in files and len(files) > 5
+    bad = {path.name: found for path in files if (found := forbidden_imports(path, NODE_DB_FORBIDDEN))}
+    assert bad == {}
+
+
+def test_node_db_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "node.py"
+    for code in ("import psycopg\n", "from alembic import op\n", "from registry.migrations import HEAD\n",
+                 "import registry.schema\n", "from psycopg_pool import ConnectionPool\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, NODE_DB_FORBIDDEN), code
+    sample.write_text("from registry.stores.ops_repo import OpsRepo\n", encoding="utf-8")
+    assert not forbidden_imports(sample, NODE_DB_FORBIDDEN)
