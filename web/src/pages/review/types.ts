@@ -1,6 +1,6 @@
 import type { DraftView, DuplicateView, PropertyView, ReviewHistoryEntry } from '../../contract.gen';
 
-export const REVIEWER = '검토자'; // 뼈대는 로그인이 없다(T7). 인증을 넣을 때 로그인 사용자로 바꾼다
+// 검토자 이름은 상수가 아니라 화면 입력이다(CR-010 J9): lib/reviewerName.ts의 useReviewerName()과 components/ReviewerNameField.tsx
 
 /** 중복 후보 패널의 선택: 기존 품번에 연결 또는 신규 등록(반려는 별도 버튼) */
 export type Choice = { kind: 'new' } | { kind: 'link'; partNo: string };
