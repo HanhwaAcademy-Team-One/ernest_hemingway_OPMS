@@ -14,7 +14,7 @@ from registry.ontology import ddl, queries
 from registry.ontology.compile import COMPILER_VERSION, RESERVED_KEYS
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
-    RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
+    RANK, Diff, PartUsage, bump_of, diff_compiled, history_of, protection_violations, revalidation_impacts, revived_codes,
 )
 from registry.ops_commands import MIGRATE_PARTS
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
@@ -58,7 +58,8 @@ class Report:
     actual: str  # 실제 올림 수준(none·patch·minor·major·lower)
     unchanged: bool  # 해시가 같다
     violations: list[str] = field(default_factory=list)
-    impacts: list[str] = field(default_factory=list)
+    impacts: list[str] = field(default_factory=list)  # 막지 않는 영향(기존 품목 재검증, CR-003 K4)
+    warnings: list[str] = field(default_factory=list)  # 막지 않는 경고(되살린 코드, CR-003 E18)
 
     @property
     def problems(self) -> list[str]:
@@ -85,6 +86,7 @@ class Report:
         out = [f"{head}: 필요한 올림 {self.required}, 실제 {self.actual}"]
         out += [f"  {c.describe()}" for c in self.diff.changes]
         out += [f"  영향: {line}" for line in self.impacts]
+        out += [f"  경고: {line}" for line in self.warnings]
         out += [f"  막힘: {line}" for line in self.problems]
         return out
 
@@ -107,7 +109,15 @@ def _usage(tx: ManagedTransaction) -> PartUsage:
 
 
 def _parts(tx: ManagedTransaction) -> list[tuple[str, str, dict[str, Any]]]:
+    """[(part_no, class_code, :Part 속성 전체)]. 메타 필드(RESERVED_KEYS)는 revalidation_impacts가 뺀다."""
     return [(r["part_no"], r["class_code"], dict(r["values"])) for r in tx.run(queries.PART_VALUES)]
+
+
+def _revived(tx: ManagedTransaction, current: CompiledOntology | None, compiled: CompiledOntology) -> list[str]:
+    """한 번 지워졌던 코드를 새 원본이 다시 쓰면 경고한다(CR-003 E18. 같은 뜻으로 되살리는 정당한 경우가 있어 막지 않는다)."""
+    history = history_of(CompiledOntology.from_json(r["snapshot"]) for r in tx.run(queries.ALL_VERSION_SNAPSHOTS))
+    return [f"지워졌던 코드 {target}을(를) 다시 쓴다(옛 참조가 새 뜻을 가리키지 않는지 확인한다)"
+            for target in revived_codes(history, current, compiled).targets()]
 
 
 def _report(tx: ManagedTransaction, compiled: CompiledOntology) -> Report:
@@ -118,7 +128,8 @@ def _report(tx: ManagedTransaction, compiled: CompiledOntology) -> Report:
         required=diff.level, actual=bump_of(current.version, compiled.version) if current else "none",
         unchanged=current is not None and current.hash == compiled.hash,
         violations=protection_violations(current, compiled, _usage(tx)),
-        impacts=constraint_impacts(current, compiled, _parts(tx)),
+        impacts=revalidation_impacts(current, compiled, _parts(tx)),
+        warnings=_revived(tx, current, compiled),
     )
 
 
@@ -186,6 +197,9 @@ _DENOTES = {"class": queries.LINK_DENOTES_CLASS, "concept": queries.LINK_DENOTES
 
 
 def _apply(tx: ManagedTransaction, compiled: CompiledOntology, git: GitState, applied_by: str) -> Report:
+    # 첫 문장으로 현재 버전을 잠근다(CR-003 E8). 진행 중인 등록이 커밋한 뒤에 스냅샷·사용량을 읽고, 이 sync가 커밋할 때까지
+    # 등록은 버전 확인 앞에서 기다린다. 처음 sync(현재 버전 없음)는 잠글 노드가 없고 등록도 있을 수 없다
+    tx.run(queries.LOCK_CURRENT_VERSION).consume()
     report = _report(tx, compiled)
     if report.problems:
         raise SyncRefused("\n".join(report.problems))  # 트랜잭션 롤백, Neo4j 그대로
