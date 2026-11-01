@@ -113,7 +113,9 @@ export const requestProposal = (reviewId: string, body: ProposalRequestIn) =>
 // A-18
 export const getProposal = (proposalId: string) => request<OntologyProposalView>('GET', `/ontology-proposals/${seg(proposalId)}`);
 
-/** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다 */
+/** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다.
+ *  서버 정의(records.IN_FLIGHT_STATUSES)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의 값임은
+ *  src/test/contract.test.ts가 고정한다 */
 export const PROPOSAL_IN_FLIGHT: readonly OntologyProposalView['status'][] = ['queued', 'running'];
 
 /** 제안 생성(A-17이 넣은 실행기 작업)이 끝날 때까지 A-18을 기다린다. A-16(/actions)은 쓰지 않는다. */

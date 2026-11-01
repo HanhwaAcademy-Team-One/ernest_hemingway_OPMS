@@ -20,7 +20,8 @@ EXTRACTED = spec06_after_set_class()
 
 
 def record(status: ProposalStatus = "draft", *, key: str = KEY, pid: str = "P1", target: str | None = "HexFlangeBolt",
-           new_codes: tuple[str, ...] = ("Class:HexFlangeBolt",), edited: dict[str, Any] | None = None) -> ProposalRecord:
+           new_codes: tuple[str, ...] = ("Class:HexFlangeBolt",), edited: dict[str, Any] | None = None,
+           decided_by: str | None = None) -> ProposalRecord:
     now = "2026-11-01T00:00:00+00:00"
     return ProposalRecord(
         proposal_id=pid, proposal_key=key, review_id=RID, doc_id="D1", review_round=1, base_version=BASE.version,
@@ -28,7 +29,7 @@ def record(status: ProposalStatus = "draft", *, key: str = KEY, pid: str = "P1",
         last_requested_by="kim", last_requested_at=now,
         draft={"target_class": target, "classes": [{"code": target, "label_ko": "LLM이 지은 라벨"}]}, edited=edited,
         check_result=None, llm_output=None, new_codes=new_codes, target_class=target, error_code=None, error=None,
-        decided_by=None, decided_at=None, decision_reason=None, target_version=None, applied_version=None,
+        decided_by=decided_by, decided_at=None, decision_reason=None, target_version=None, applied_version=None,
         superseded_by=None, trace_id=None, updated_at=now)
 
 
@@ -67,9 +68,11 @@ def test_request_state_failed_or_other_key_is_new() -> None:
 # ---------------------------------------------------------------- class_suggestion
 
 
-@pytest.mark.parametrize("status", ["approved", "applied", "superseded"])
-def test_class_suggestion_for_human_approved(status: ProposalStatus) -> None:
-    found = followup.class_suggestion(TASK, LOW, [record(status)], BASE)
+@pytest.mark.parametrize(("status", "decided_by"), [("approved", "admin"), ("applied", "admin"), ("approved", None),
+                                                    ("applied", None), ("superseded", "admin")])
+def test_class_suggestion_for_human_approved(status: ProposalStatus, decided_by: str | None) -> None:
+    """approved·applied는 그대로, superseded는 승인에서 온 것(decided_by가 공백 아님)만 대상이다(U5, db U4 F1)."""
+    found = followup.class_suggestion(TASK, LOW, [record(status, decided_by=decided_by)], BASE)
     assert found is not None
     assert (found.class_code, found.ontology_version, found.proposal_id) == ("HexFlangeBolt", BASE.version, "P1")
     assert found.label == BASE.class_info("HexFlangeBolt")["label"] != "LLM이 지은 라벨"  # 라벨은 현재 스냅샷
@@ -79,6 +82,22 @@ def test_class_suggestion_for_human_approved(status: ProposalStatus) -> None:
 def test_class_suggestion_not_before_human_approval(status: ProposalStatus) -> None:
     """draft를 포함해 사람이 승인하지 않은 제안은 화면의 기본 선택을 바꾸지 못한다(E23)."""
     assert followup.class_suggestion(TASK, LOW, [record(status)], BASE) is None
+
+
+@pytest.mark.parametrize(("origin", "decided_by"), [("invalid", None), ("draft", None), ("draft", "   "), ("draft", "")])
+def test_superseded_without_approval_is_not_suggested(origin: str, decided_by: str | None) -> None:
+    """invalid → superseded, draft → superseded(승인 전, 또는 revert로 decided_by를 비운 뒤)는 None이다. 공백 이름도 승인이 아니다."""
+    superseded = record("superseded", decided_by=decided_by)
+    assert not followup.human_approved(superseded)
+    assert followup.class_suggestion(TASK, LOW, [superseded], BASE) is None
+
+
+def test_human_approved_follows_status_and_decider() -> None:
+    assert followup.human_approved(record("approved", decided_by="admin"))
+    assert followup.human_approved(record("superseded", decided_by="admin"))  # approved → superseded
+    assert not followup.human_approved(record("superseded"))
+    assert not followup.human_approved(record("rejected", decided_by="admin"))  # 반려는 승인이 아니다
+    assert not followup.human_approved(record("draft", decided_by="admin"))
 
 
 def test_class_suggestion_conditions() -> None:

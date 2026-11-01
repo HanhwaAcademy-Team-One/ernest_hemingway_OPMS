@@ -33,7 +33,7 @@ from registry.stores.registry_audit import Neo4jRegistryAudit
 from registry.stores.seed import SEED_SOURCE, read_seed
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC, part_no_format
-from tests.fakes import FakeLLM
+from tests.fakes import FakeLLM, proposal_deps
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
 pytestmark = pytest.mark.neo4j
@@ -562,7 +562,8 @@ def test_runner_sync_two_reviews_get_consecutive_used_numbers(env: Env, tmp_path
     """CR-001 동시성 2(R6)의 Neo4j판: 실행기 동기 모드에서 서로 다른 검토 건 둘의 승인을 테스트가 정한 순서로 돌린다."""
     fmt = part_no_format()
     run_ctx = dataclasses.replace(env.base, llm=sc.two_new_parts_llm())
-    runner = Runner(run_ctx, lambda: nullcontext(env.graph), max_queue=5, sync=True)
+    runner = Runner(run_ctx, lambda: nullcontext(env.graph), max_queue=5, sync=True,
+                    proposals=proposal_deps(run_ctx.ops))
     second_doc = tmp_path / "spec_m8_40.txt"
     second_doc.write_text(sc.SECOND_SPEC_TEXT, encoding="utf-8")
     start = one(env.client, "MATCH (s:Sequence {name: 'part'}) RETURN s.next") or 1

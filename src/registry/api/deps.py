@@ -19,7 +19,7 @@ PROPOSAL_PROMPT = "ontology_proposal"
 
 
 def proposal_prompt_version() -> str:
-    """생성 함수가 조립됐을 때만 부른다(A-17·A-04의 멱등 키). 생성 함수가 None이면 읽지 않는다."""
+    """A-17·A-04의 멱등 키(proposal_key)에 넣는 프롬프트 version."""
     return load_prompt(PROPOSAL_PROMPT).version
 
 
@@ -29,9 +29,8 @@ class ApiServices:
     runner: Runner
     settings: Settings
     upload_dir: Path  # 업로드 파일을 서버가 정한 이름({doc_id}.{확장자})으로 두는 곳
-    # 온톨로지 제안 묶음(CR-003). Backend.proposals와 같은 것을 실행기에도 넘긴다. None이면 제안 기능이 조립되지 않은 것이다
-    # (generate가 None인 것과 같다: A-17은 501, 화면 값은 '제안 없음'·요청 불가)
-    proposals: ProposalDeps | None = None
+    # 온톨로지 제안 묶음(CR-003). Backend.proposals와 같은 것을 실행기에도 넘긴다(테스트는 가짜 생성 함수를 넣는다)
+    proposals: ProposalDeps
     proposal_prompt_version: Callable[[], str] = proposal_prompt_version
 
 

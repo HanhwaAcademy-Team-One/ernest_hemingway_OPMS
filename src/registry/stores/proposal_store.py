@@ -5,6 +5,8 @@ SqlOpsRepo다. SQLite 전용 문법(INSERT OR IGNORE, ON CONFLICT, PRAGMA)을 �
 - insert-or-get: 트랜잭션 안의 INSERT. 같은 키가 동시에 들어와 IntegrityError가 나면 롤백한 뒤 다시 읽는다
 - 상태 전이: UPDATE … WHERE proposal_id = :id AND status IN (:from…), rowcount로 성공을 판단한다
 - new_codes로 겹치는 제안을 찾는 것은 Python에서 한다(JSON 연산자는 DB마다 다르다)
+- 처리한 사람(decided_by, U5 db 보강 2): 도착 상태가 approved·rejected일 때만 쓸 수 있고(공백 아닌 문자열), 지우는 것은
+  approved → draft(apply --revert)뿐이다. mark-synced·reconcile·reset은 decided_by를 건드리지 않는다
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ _CLEARED_ON_REQUEUE: dict[str, Any] = {
     "new_codes": [], "target_class": None, "trace_id": None,
 }
 _STATUSES = frozenset(get_args(ProposalStatus))
+DECIDED_STATUSES: frozenset[ProposalStatus] = frozenset({"approved", "rejected"})  # decided_by를 쓸 수 있는 도착 상태
+REVERT: tuple[ProposalStatus, ProposalStatus] = ("approved", "draft")  # decided_by를 지울 수 있는 유일한 전이
 
 
 def _record(row: OntologyProposalRow) -> ProposalRecord:
@@ -55,6 +59,22 @@ def _latest_first(rows: Iterable[OntologyProposalRow]) -> builtins.list[Proposal
     """최신 먼저: 처음 요청 시각, 같은 초면 proposal_id(ULID)의 역순."""
     ordered = sorted(rows, key=lambda r: (r.requested_at, r.proposal_id), reverse=True)
     return [_record(r) for r in ordered]
+
+
+def _check_decided_by(from_: set[ProposalStatus], to: ProposalStatus, fields: dict[str, Any]) -> None:
+    """decided_by 규칙. 어기면 ValueError(전이 표 밖 전이와 같은 취급)."""
+    if "decided_by" not in fields:
+        return
+    value = fields["decided_by"]
+    if value is None:
+        if (set(from_), to) != ({REVERT[0]}, REVERT[1]):
+            raise ValueError(f"decided_by는 {REVERT[0]} → {REVERT[1]}(apply --revert)에서만 지울 수 있다: "
+                             f"{sorted(from_)} → {to!r}")
+        return
+    if to not in DECIDED_STATUSES:
+        raise ValueError(f"decided_by는 {sorted(DECIDED_STATUSES)}로 갈 때만 쓸 수 있다: {sorted(from_)} → {to!r}")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("decided_by는 공백이 아닌 문자열이어야 한다")
 
 
 def _check_fields(fields: dict[str, Any]) -> dict[str, Any]:
@@ -165,6 +185,7 @@ class SqlProposalStore:
         refused = sorted(f for f in from_ if not can_transition(f, to))
         if refused:
             raise ValueError(f"전이 표 밖의 전이: {refused} → {to!r}")
+        _check_decided_by(set(from_), to, fields)
         values = _check_fields(fields)
         stmt = (update(OntologyProposalRow)
                 .where(OntologyProposalRow.proposal_id == proposal_id, OntologyProposalRow.status.in_(sorted(from_)))

@@ -29,6 +29,7 @@ from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from tests.conftest import TEST_ENV, part_no_format
+from tests.fakes import proposal_deps as fake_proposals
 
 SPEC_03 = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"
 
@@ -65,7 +66,8 @@ def task(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
 
 def test_sync_runner_records_stages_and_stops_in_review(ctx: RegistryContext) -> None:
     seen: list[str] = []
-    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, on_stage=lambda _rid, stage: seen.append(stage))
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, on_stage=lambda _rid, stage: seen.append(stage),
+                    proposals=fake_proposals(ctx.ops))
     review_id = upload(ctx)
     with runner.slot() as submit:
         submit(Job(review_id, "start"))
@@ -78,7 +80,7 @@ def test_sync_runner_records_stages_and_stops_in_review(ctx: RegistryContext) ->
 
 
 def test_queue_full_and_unused_slot_is_released(ctx: RegistryContext) -> None:
-    runner = Runner(ctx, graph_factory(), max_queue=1, sync=True)
+    runner = Runner(ctx, graph_factory(), max_queue=1, sync=True, proposals=fake_proposals(ctx.ops))
     first = upload(ctx)
     with runner.slot() as submit:
         submit(Job(first, "start"))
@@ -98,7 +100,7 @@ def test_queue_full_and_unused_slot_is_released(ctx: RegistryContext) -> None:
 
 def test_resume_action_done_and_reject_keeps_discarded_drafts(ctx: RegistryContext) -> None:
     assert ctx.ops is not None
-    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True)
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
     review_id = upload(ctx)
     with runner.slot() as submit:
         submit(Job(review_id, "start"))
@@ -128,7 +130,8 @@ def test_failure_marks_failed_with_stage_then_retry_continues(ctx: RegistryConte
             raise ValueError("일부러 실패")
         return {"duplicates": [], "issues_by_stage": {"dedupe": []}}
 
-    runner = Runner(ctx, graph_factory({"dedupe": flaky_dedupe}), max_queue=5, sync=True)
+    runner = Runner(ctx, graph_factory({"dedupe": flaky_dedupe}), max_queue=5, sync=True,
+                    proposals=fake_proposals(ctx.ops))
     review_id = upload(ctx)
     with runner.slot() as submit:
         submit(Job(review_id, "start"))
@@ -143,7 +146,7 @@ def test_failure_marks_failed_with_stage_then_retry_continues(ctx: RegistryConte
 
 def test_failed_resume_marks_action_failed(ctx: RegistryContext) -> None:
     assert ctx.ops is not None
-    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True)
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
     review_id = upload(ctx)
     action_id = f"{review_id}-r1"
     decision = {"action": "approve", "reviewer": "kim"}
@@ -157,7 +160,7 @@ def test_failed_resume_marks_action_failed(ctx: RegistryContext) -> None:
 
 
 def test_thread_runner_drains_on_close(ctx: RegistryContext) -> None:
-    runner = Runner(ctx, graph_factory(), max_queue=5)
+    runner = Runner(ctx, graph_factory(), max_queue=5, proposals=fake_proposals(ctx.ops))
     runner.start()
     review_id = upload(ctx)
     with runner.slot() as submit:
@@ -218,13 +221,13 @@ def queued_proposal(ctx: RegistryContext, store: SqlProposalStore) -> tuple[str,
     return review_id, record.proposal_id
 
 
-def proposal_deps(ctx: RegistryContext, generate: FakeGenerate | None) -> ProposalDeps:
+def proposal_deps(ctx: RegistryContext, generate: FakeGenerate) -> ProposalDeps:
     assert isinstance(ctx.ops, SqlOpsRepo)
     return ProposalDeps(store=SqlProposalStore(ctx.ops),
                         history=FileOntologyHistory(FileOntologySource(PROJECT_ROOT / "ontology")), generate=generate)
 
 
-def propose_runner(ctx: RegistryContext, generate: FakeGenerate | None) -> tuple[Runner, SqlProposalStore]:
+def propose_runner(ctx: RegistryContext, generate: FakeGenerate) -> tuple[Runner, SqlProposalStore]:
     deps = proposal_deps(ctx, generate)
     assert isinstance(deps.store, SqlProposalStore)
     return Runner(ctx, no_graph, max_queue=5, sync=True, proposals=deps), deps.store
@@ -279,7 +282,7 @@ def test_propose_failure_keeps_fixed_message_only(ctx: RegistryContext, error: E
 
 def test_propose_result_lost_to_reset_only_logs(ctx: RegistryContext, caplog: pytest.LogCaptureFixture) -> None:
     """생성 도중 관리자가 reset하면(running → failed) 결과 전이가 지고 로그만 남는다(2R2 ②, E38)."""
-    deps = proposal_deps(ctx, None)
+    deps = proposal_deps(ctx, FakeGenerate(DRAFT_RESULT))
 
     def reset(proposal: ProposalRecord) -> None:
         assert deps.store.transition(proposal.proposal_id, from_={"queued", "running"}, to="failed",
@@ -360,3 +363,20 @@ def test_lifespan_fails_stale_proposals_before_runner_starts(monkeypatch: pytest
             "queued": ("failed", "server_restarted"), "running": ("failed", "server_restarted"), "draft": ("draft", None)}
         queued = after["queued"]
         assert queued is not None and queued.error == ERROR_MESSAGES["server_restarted"]
+
+
+def test_propose_result_with_non_result_status_fails_internal(ctx: RegistryContext,
+                                                              caplog: pytest.LogCaptureFixture) -> None:
+    """R6: 생성 함수가 draft·invalid가 아닌 상태를 내면 전이를 시도하지 않고 internal로 실패시킨다(전이 거부를 reset 패배로
+    오해하는 로그를 남기지 않는다)."""
+    odd = GenerateResult(status="approved", draft=None, check_result={}, llm_output=None,  # type: ignore[arg-type]
+                         new_codes=(), target_class=None, trace_id=None)
+    runner, store = propose_runner(ctx, FakeGenerate(odd))
+    review_id, pid = queued_proposal(ctx, store)
+    submit_propose(runner, review_id, pid)
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        runner.run_pending()
+    row = store.get(pid)
+    assert row is not None and (row.status, row.error_code) == ("failed", "internal")
+    assert "결과 상태가 아닌" in caplog.text and "결과를 쓰지 않음" not in caplog.text
+    runner.close()

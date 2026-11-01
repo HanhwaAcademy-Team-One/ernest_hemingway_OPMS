@@ -1,7 +1,8 @@
 """관계 연결과 화면 값(CR-003 4.6절, E2·E23·E33). 읽을 때 계산하는 순수 함수다. 쓰지 않는다.
 
 - request_state: A-17을 받을지(거부·기존 행·새 작업). can_request_proposal은 그 결과가 '새 작업'일 때만 참이다(E2)
-- class_suggestion: 사람이 승인한 제안의 목표 클래스가 현재 스냅샷의 리프면 권한다. draft는 대상이 아니다(E23)
+- class_suggestion: 사람이 승인한 제안의 목표 클래스가 현재 스냅샷의 리프면 권한다. draft는 대상이 아니다(E23).
+  '사람이 승인한'은 human_approved 한 곳이 정한다: approved·applied, 또는 superseded이면서 decided_by가 공백 아닌 것(U5)
 - proposal_state: 목록 배지(A-03·A-11)
 - class_assignment: 사람이 지정한 분류. 결정 이력(review_action)에서 유도한다(E33)
 
@@ -25,6 +26,7 @@ RequestOutcome = Literal["refused", "existing", "new"]
 LOW_CONFIDENCE = ("map_class", "low_confidence")  # (단계, 이슈 코드). 제안을 요청할 수 있는 검토 건의 표지
 CLASS_PREFIX = "Class:"  # new_codes 항목의 클래스 접두(records.ProposalRecord.new_codes)
 SET_CLASS = "set_class"  # review_action.action 값(ReviewAction)
+SUPERSEDED: ProposalStatus = "superseded"  # 승인에서 왔을 때만 class_suggestion 대상이다(human_approved)
 
 # 제안 상태 → 목록 요약. 표에 없는 상태는 이름 그대로다(failed·invalid·approved·rejected)
 _STATE_OF: Mapping[ProposalStatus, ProposalState] = {
@@ -75,13 +77,23 @@ def target_of(proposal: ProposalRecord) -> str | None:
     return proposal.target_class
 
 
+def human_approved(proposal: ProposalRecord) -> bool:
+    """사람이 승인한 제안인가. approved·applied는 그렇다. superseded는 draft·invalid에서도 오므로 decided_by가 공백 아닌
+    문자열일 때만이다(decided_by는 approve·reject 때만 쓰이고 rejected는 superseded가 될 수 없다, U5 db U4 F1)."""
+    if proposal.status not in HUMAN_APPROVED_STATUSES:
+        return False
+    if proposal.status != SUPERSEDED:
+        return True
+    return isinstance(proposal.decided_by, str) and bool(proposal.decided_by.strip())
+
+
 def class_suggestion(task: Mapping[str, Any], payload: Mapping[str, Any], proposals: Sequence[ProposalRecord],
                      current: CompiledOntology) -> ClassSuggestion | None:
     """E23 네 조건. proposals는 이 검토 건의 제안(최신 먼저), current는 현재 스냅샷. 라벨은 현재 스냅샷에서 읽는다."""
     if task.get("status") != "in_review" or not before_extraction(payload):
         return None
     for proposal in proposals:
-        if proposal.status not in HUMAN_APPROVED_STATUSES:
+        if not human_approved(proposal):
             continue
         target = target_of(proposal)
         if not target or f"{CLASS_PREFIX}{target}" not in proposal.new_codes or not current.is_leaf(target):

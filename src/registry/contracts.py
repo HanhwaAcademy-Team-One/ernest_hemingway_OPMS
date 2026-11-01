@@ -325,9 +325,9 @@ class ClassAssignment(ContractModel):
 
 
 class ProposalRequestIn(ContractModel):
-    """A-17 요청."""
+    """A-17 요청. reviewer는 1~200자이고 공백만으로 이뤄지면 안 된다(제안 행 requested_by String(200))."""
 
-    reviewer: str
+    reviewer: str = Field(min_length=1, max_length=200, pattern=r"\S")
     review_round: int
 
 

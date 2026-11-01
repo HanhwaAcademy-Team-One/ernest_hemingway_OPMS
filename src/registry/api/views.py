@@ -20,9 +20,7 @@ from registry.contracts import (
 from registry.context import RegistryContext, require
 from registry.ontology.compiled import CompiledOntology
 from registry.proposals import followup
-from registry.proposals.records import (
-    ERROR_MESSAGES, HUMAN_APPROVED_STATUSES, ProposalDeps, ProposalRecord, proposal_key,
-)
+from registry.proposals.records import ERROR_MESSAGES, ProposalDeps, ProposalRecord, proposal_key
 from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord
 
 REVIEW = PIPELINE_STAGES.index("review")
@@ -90,12 +88,12 @@ def check_payload_version(task: ReviewTaskRecord, payload: dict[str, Any]) -> No
         raise PayloadOutdated(task["review_id"], None if stored is None else str(stored))
 
 
-def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, Any], proposals: ProposalDeps | None,
+def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, Any], proposals: ProposalDeps,
                prompt_version: Callable[[], str]) -> DraftView:
     check_payload_version(task, payload)
     ops = require(ctx.ops, "ops")
     drafts = ops.list_draft_edits(task["review_id"])
-    records = proposals.store.for_review(task["review_id"]) if proposals is not None else []
+    records = proposals.store.for_review(task["review_id"])
     suggestion = suggestion_of(ctx, task, payload, records)
     document = document_view(ctx, task, followup.proposal_state(records, suggestion))
     assignment = followup.class_assignment(ops.list_review_actions(task["review_id"]), payload)
@@ -105,7 +103,7 @@ def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, 
         "pending_edits_stale": any(d["review_round"] != payload["review_round"] for d in drafts.values()),
         "ontology_proposal": proposal_view(records[0]).model_dump(mode="json") if records else None,
         "class_suggestion": suggestion.model_dump(mode="json") if suggestion else None,
-        "can_request_proposal": can_request_proposal(ctx, task, payload, records, proposals, prompt_version),
+        "can_request_proposal": can_request_proposal(ctx, task, payload, records, prompt_version),
         "class_assignment": assignment.model_dump(mode="json") if assignment else None,
     })
 
@@ -126,17 +124,9 @@ def proposal_key_of(ctx: RegistryContext, review_id: str, review_round: int,
     return base, prompt, proposal_key(review_id, review_round, base, prompt)
 
 
-def generation_ready(proposals: ProposalDeps | None) -> bool:
-    """생성 함수가 조립됐는가(E37). 아니면 A-17은 501이고 버튼은 꺼진다."""
-    return proposals is not None and proposals.generate is not None
-
-
 def can_request_proposal(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping[str, Any],
-                         records: Sequence[ProposalRecord], proposals: ProposalDeps | None,
-                         prompt_version: Callable[[], str]) -> bool:
-    """누르면 새 작업이 생기는가(E2). 생성 함수가 없으면 거짓(누르면 501이라 아무 일도 생기지 않는다)."""
-    if not generation_ready(proposals):
-        return False
+                         records: Sequence[ProposalRecord], prompt_version: Callable[[], str]) -> bool:
+    """누르면 새 작업이 생기는가(E2): A-17과 같은 키로 request_state가 '새 작업'인가."""
     *_, key = proposal_key_of(ctx, task["review_id"], int(payload["review_round"]), prompt_version)
     return followup.request_state(task, payload, records, key).outcome == "new"
 
@@ -144,23 +134,21 @@ def can_request_proposal(ctx: RegistryContext, task: ReviewTaskRecord, payload: 
 def suggestion_of(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping[str, Any],
                   records: Sequence[ProposalRecord]) -> ClassSuggestion | None:
     """사람이 승인한 제안이 있을 때만 현재 스냅샷을 읽는다(판단은 followup.class_suggestion)."""
-    if not any(r.status in HUMAN_APPROVED_STATUSES for r in records):
+    if not any(followup.human_approved(r) for r in records):
         return None
     return followup.class_suggestion(task, payload, records, current_snapshot(ctx))
 
 
-def proposal_states(ctx: RegistryContext, proposals: ProposalDeps | None,
+def proposal_states(ctx: RegistryContext, proposals: ProposalDeps,
                     tasks: Sequence[ReviewTaskRecord]) -> dict[str, ProposalState | None]:
     """검토 건마다 목록 배지(A-03·A-11). 제안 행은 한 번에 읽고, payload는 승인된 제안이 있는 건만 읽는다."""
-    if proposals is None:
-        return {t["review_id"]: None for t in tasks}
     by_review = proposals.store.for_reviews([t["review_id"] for t in tasks])
     ops = require(ctx.ops, "ops")
     out: dict[str, ProposalState | None] = {}
     for task in tasks:
         records = by_review.get(task["review_id"], [])
         suggestion = None
-        if any(r.status in HUMAN_APPROVED_STATUSES for r in records):
+        if any(followup.human_approved(r) for r in records):
             payload = ops.current_payload(task["review_id"])
             suggestion = suggestion_of(ctx, task, payload, records) if payload else None
         out[task["review_id"]] = followup.proposal_state(records, suggestion)

@@ -134,7 +134,7 @@ FIELDS = [  # (경로, 대상)
     (("concepts", 0, "pref_label"), "Concept:Brass"),
     (("concepts", 0, "quote", "quote"), "Concept:Brass"),
 ]
-BAD_CHARS = {"Cc": "\x07", "Cf": "​", "Zl": " ", "Zp": " "}
+BAD_CHARS = {"Cc": "\x07", "Cf": "\u200b", "Zl": "\u2028", "Zp": "\u2029"}
 
 
 def with_concept(raw: dict[str, Any]) -> dict[str, Any]:

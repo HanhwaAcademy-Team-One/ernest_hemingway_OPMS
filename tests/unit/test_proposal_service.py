@@ -222,6 +222,17 @@ def test_round_change_fails(payload_round: int, status: str, ops: SqlOpsRepo, bl
     assert exc.value.code == "round_changed" and llm.prompts == []  # 모델을 부르지 않는다
 
 
+def test_round_is_compared_with_the_payload_not_review_task(ops: SqlOpsRepo, blocks: list[Block],
+                                                            settings: Settings) -> None:
+    """파이프라인은 review_task.review_round에 State의 '끝난 라운드 수'(검토 중 payload 라운드 - 1)를 쓴다. 비교는 payload
+    라운드로만 한다(U5 종단 연결에서 찾은 결함: 실제 검토 건은 늘 round_changed였다)."""
+    stage(ops, blocks)
+    ops.update_review_task(REVIEW_ID, review_round=0)  # service._drive가 첫 검토 대기에서 쓰는 값
+    out = OntologyProposalOutput.model_validate(json.loads(NUT_GOLD.read_text(encoding="utf-8"))["ontology_proposal"][0])
+    result = service(ops, ScriptedLLM([out]), settings)(request(ops))
+    assert result.status == "draft"
+
+
 def test_gold_without_a_prepared_response_fails(ops: SqlOpsRepo, blocks: list[Block], settings: Settings) -> None:
     stage(ops, blocks)
     llm = GoldLLM.from_file(PROJECT_ROOT / "data" / "gold" / "spec_01_hexbolt_clean.llm.json")

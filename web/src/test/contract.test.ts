@@ -3,6 +3,8 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import schema from '../../../contracts/registry_api.schema.json';
+import { PROPOSAL_IN_FLIGHT } from '../api/client';
 import { draftOf, example, stubApi } from './fetchStub';
 import { assertMatches, type DefName } from './schema';
 
@@ -40,5 +42,14 @@ describe('대역의 스키마 검사(U4b)', () => {
   it.fails('정하지 않은 요청을 화면이 삼켜도 테스트는 실패한다', async () => {
     stubApi([]);
     await fetch('/api/v1/suppliers').catch(() => null);
+  });
+});
+
+describe('제안 진행 중 상태(CR-003 R7)', () => {
+  const statuses: string[] = schema.$defs.OntologyProposalView.properties.status.enum;
+  it('PROPOSAL_IN_FLIGHT는 계약 ProposalStatus 안의 queued·running이다(서버 IN_FLIGHT_STATUSES는 백엔드 테스트가 묶는다)', () => {
+    expect(PROPOSAL_IN_FLIGHT.every((s) => statuses.includes(s))).toBe(true);
+    expect([...PROPOSAL_IN_FLIGHT].sort()).toEqual(['queued', 'running']);
+    expect(new Set(PROPOSAL_IN_FLIGHT).size).toBe(PROPOSAL_IN_FLIGHT.length);
   });
 });

@@ -308,3 +308,55 @@ def test_store_does_not_create_the_database_until_used(tmp_path: Path) -> None:
     assert store.list() == []
     assert db.exists()
     ops.close()
+
+
+# ---- 처리한 사람(decided_by) 규칙(U5 db 보강 2)
+
+
+def drafted(store: SqlProposalStore, ops: SqlOpsRepo, n: int = 1) -> str:
+    row, _ = request(store, ops, n)
+    assert store.transition(row.proposal_id, from_={"queued"}, to="running")
+    assert store.transition(row.proposal_id, from_={"running"}, to="draft", new_codes=["Class:HexNut"])
+    return row.proposal_id
+
+
+def test_decided_by_only_on_approve_or_reject(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """decided_by는 approved·rejected로 갈 때만 쓸 수 있고 공백이 아닌 문자열이어야 한다. 그 밖은 거부(ValueError)."""
+    pid = drafted(store, ops)
+    with pytest.raises(ValueError, match="decided_by"):
+        store.transition(pid, from_={"draft"}, to="superseded", decided_by="admin")
+    for blank in ("", "   "):
+        with pytest.raises(ValueError, match="공백"):
+            store.transition(pid, from_={"draft"}, to="approved", decided_by=blank)
+    with pytest.raises(ValueError, match="지울 수"):
+        store.transition(pid, from_={"draft"}, to="approved", decided_by=None)
+    assert store.get(pid).status == "draft"  # type: ignore[union-attr]  # 거부는 쓰지 않는다
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin", target_version="0.4.0")
+    with pytest.raises(ValueError, match="decided_by"):
+        store.transition(pid, from_={"approved"}, to="applied", decided_by="sync")  # mark-synced는 처리한 사람을 바꾸지 않는다
+    with pytest.raises(ValueError, match="지울 수"):
+        store.transition(pid, from_={"approved"}, to="applied", decided_by=None)
+    with pytest.raises(ValueError, match="decided_by"):
+        store.transition(pid, from_={"approved"}, to="draft", decided_by="other")  # revert는 지우기만 한다
+
+
+def test_revert_clears_decision(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """approved → draft(apply --revert)만 decided_by를 지울 수 있다. decided_at·target_version도 함께 비운다."""
+    pid = drafted(store, ops)
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin",
+                            decided_at="2026-11-01T00:00:00+00:00", target_version="0.4.0")
+    assert store.transition(pid, from_={"approved"}, to="draft", decided_by=None, decided_at=None, target_version=None)
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by, row.decided_at, row.target_version) == (
+        "draft", None, None, None)
+    with pytest.raises(ValueError, match="지울 수"):  # 반려에서 지우는 것도 거부
+        store.transition(pid, from_={"draft"}, to="rejected", decided_by=None)
+
+
+def test_superseded_and_applied_keep_decided_by(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """mark-synced·reconcile은 decided_by를 넘기지 않으므로 승인한 사람이 남는다."""
+    pid = drafted(store, ops)
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin")
+    assert store.transition(pid, from_={"approved"}, to="superseded", superseded_by=_pid(9))
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by, row.superseded_by) == ("superseded", "admin", _pid(9))

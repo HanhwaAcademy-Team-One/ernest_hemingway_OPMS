@@ -1918,9 +1918,12 @@
     },
     "ProposalRequestIn": {
       "additionalProperties": false,
-      "description": "A-17 요청.",
+      "description": "A-17 요청. reviewer는 1~200자이고 공백만으로 이뤄지면 안 된다(제안 행 requested_by String(200)).",
       "properties": {
         "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "\\S",
           "type": "string"
         },
         "review_round": {

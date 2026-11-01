@@ -18,6 +18,7 @@ from registry.config import load_settings
 from registry.context import Backend, build_backend, build_context
 from registry.contracts import DraftView, ReviewPayload
 from registry.llm.gold_llm import GoldLibrary
+from registry.proposals.records import ERROR_MESSAGES
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.registry_audit import InMemoryRegistryAudit
@@ -35,8 +36,9 @@ DRAFT_ONLY = set(DraftView.model_fields) - set(ReviewPayload.model_fields)  # A-
 def demo() -> Iterator[tuple[Api, Backend]]:
     settings = load_settings(environ=GOLD_ENV, dotenv_path=None)
     backend = build_backend(settings)
-    runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True)
-    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir)
+    runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
+    svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
+                      proposals=backend.proposals)
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
@@ -86,6 +88,23 @@ def test_low_confidence_set_class_then_register_new_part(demo: tuple[Api, Backen
     result = api.action(approve.json()["action_id"])["result"]
     assert result["review_status"] == "registered" and result["part_no"] == "P-00000000004"
     assert api.client.get("/api/v1/parts/P-00000000004").json()["documents"][0]["review_id"] == rid
+
+
+def test_demo_proposal_without_prepared_response_fails(demo: tuple[Api, Backend]) -> None:
+    """E30: 데모의 생성 함수는 GoldLibrary 기반 ProposalService다. data/gold에 제안 응답이 없는 문서는 failed(no_prepared_response)이고
+    고정 문장만 보인다. 버튼은 다시 켜진다(failed는 다시 요청할 수 있다)."""
+    api, _ = demo
+    draft = api.start("spec_06_bolt_generic.md")
+    assert draft["can_request_proposal"] is True
+    res = api.client.post(f"/api/v1/drafts/{draft['review_id']}/ontology-proposals",
+                          json={"reviewer": "kim", "review_round": draft["review_round"]})
+    assert res.status_code == 202, res.text
+    assert api.run() == 1
+    view = api.client.get(f"/api/v1/ontology-proposals/{res.json()['proposal_id']}").json()
+    assert (view["status"], view["error_code"]) == ("failed", "no_prepared_response")
+    assert view["error"] == ERROR_MESSAGES["no_prepared_response"]
+    after = api.draft(draft["review_id"])
+    assert after["can_request_proposal"] is True and after["document"]["proposal_state"] == "failed"
 
 
 def test_close_removes_work_dir() -> None:

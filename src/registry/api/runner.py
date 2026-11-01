@@ -24,7 +24,7 @@ from typing import Any, Literal
 from registry import service
 from registry.context import RegistryContext, require
 from registry.issues import ISSUE_CODES, issue_kind
-from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, ProposalDeps, ProposalErrorCode
+from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, ProposalDeps, ProposalErrorCode, ProposalStatus
 from registry.service import Graph, RunResult
 
 log = logging.getLogger(__name__)
@@ -41,6 +41,8 @@ STAGE_OF_NODE: dict[str, str] = {
 # 작업이 끝난 뒤의 상태 → 처리 단계(멈춘 곳)
 STAGE_AFTER: dict[str, str] = {"in_review": "review", "needs_review": "review", "rejected": "review",
                                "registered": "register"}
+# 생성 함수가 낼 수 있는 결과 상태(running → 이 상태). 그 밖이면 internal로 실패시킨다(R6)
+RESULT_STATUSES: frozenset[ProposalStatus] = frozenset({"draft", "invalid"})
 # 저장분을 버리고 review_action.payload에 남기는 작업(A-07·A-13)
 DISCARDS_DRAFTS: frozenset[JobKind] = frozenset({"reject", "class"})
 
@@ -75,11 +77,11 @@ def action_result(result: RunResult) -> dict[str, Any]:
 
 class Runner:
     def __init__(self, ctx: RegistryContext, open_graph: Callable[[], AbstractContextManager[Graph]], *,
-                 max_queue: int, sync: bool = False, on_stage: Callable[[str, str], None] | None = None,
-                 proposals: ProposalDeps | None = None) -> None:
+                 max_queue: int, proposals: ProposalDeps, sync: bool = False,
+                 on_stage: Callable[[str, str], None] | None = None) -> None:
         self.ctx = ctx
         self.open_graph = open_graph
-        self.proposals = proposals  # 제안 묶음(CR-003). 없으면 propose 작업을 받지 않는다(A-17이 먼저 501로 막는다)
+        self.proposals = proposals  # 제안 묶음(CR-003). propose 작업의 저장·생성 함수
         self.max_queue = max_queue
         self.sync = sync
         self.on_stage = on_stage  # (review_id, stage). 테스트가 작업 중간에 조회할 때 쓴다
@@ -216,15 +218,15 @@ class Runner:
         """queued → running → draft·invalid(또는 failed). 전이에 지면(reset·시작 정리) 로그만 남긴다(E38).
         예외 원문은 로그에만 남기고 행에는 닫힌 오류 코드와 고정 문장만 쓴다(E42)."""
         deps = self.proposals
-        if deps is None or job.proposal_id is None:
-            raise RuntimeError(f"제안 묶음 또는 proposal_id가 없다: {job}")
+        if job.proposal_id is None:
+            raise RuntimeError(f"propose 작업에 proposal_id가 없다: {job}")
         store, pid = deps.store, job.proposal_id
         if not store.transition(pid, from_={"queued"}, to="running"):
             log.warning("제안 작업을 시작하지 않음(이미 다른 상태): %s 검토 %s", pid, job.review_id)
             return
         record = store.get(pid)
-        if deps.generate is None or record is None:
-            log.error("제안 생성 함수 또는 행이 없다: %s", pid)
+        if record is None:
+            log.error("제안 행이 없다: %s", pid)
             self._fail_proposal(job, "internal")
             return
         try:
@@ -237,6 +239,10 @@ class Runner:
             log.exception("제안 생성 중 예외: %s 검토 %s", pid, job.review_id)
             self._fail_proposal(job, "internal")
             return
+        if result.status not in RESULT_STATUSES:  # 전이 거부(ValueError)를 reset 패배로 오해하는 로그를 막는다(R6)
+            log.error("생성 함수가 결과 상태가 아닌 값을 냈다: %s 검토 %s %r", pid, job.review_id, result.status)
+            self._fail_proposal(job, "internal")
+            return
         written = store.transition(pid, from_={"running"}, to=result.status, draft=result.draft,
                                    check_result=result.check_result, llm_output=result.llm_output,
                                    new_codes=list(result.new_codes), target_class=result.target_class,
@@ -245,7 +251,7 @@ class Runner:
             log.warning("제안 결과를 쓰지 않음(reset·시작 정리에 짐): %s 검토 %s", pid, job.review_id)
 
     def _fail_proposal(self, job: Job, code: ProposalErrorCode) -> None:
-        assert self.proposals is not None and job.proposal_id is not None
+        assert job.proposal_id is not None
         if not self.proposals.store.transition(job.proposal_id, from_={"running"}, to="failed", error_code=code,
                                                error=ERROR_MESSAGES[code]):
             log.warning("제안 실패를 쓰지 않음(reset·시작 정리에 짐): %s 검토 %s", job.proposal_id, job.review_id)

@@ -18,7 +18,9 @@ from registry.contracts import (
 )
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologyHistory
-from registry.proposals.records import ERROR_MESSAGES, GenerateResult, ProposalDeps, ProposalRecord, proposal_key
+from registry.proposals.records import (
+    ERROR_MESSAGES, GenerateResult, ProposalDeps, ProposalGenerator, ProposalRecord, proposal_key,
+)
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory
@@ -160,8 +162,8 @@ class Generate:
         return self.result
 
 
-def with_proposals(api: Api, generate: Generate | None, *, max_queue: int = 20) -> tuple[Api, SqlProposalStore]:
-    """같은 운영 DB·그래프에 제안 묶음을 붙인 API(운영 조립은 app._lifespan, 생성 함수는 U5가 연결한다)."""
+def with_proposals(api: Api, generate: ProposalGenerator, *, max_queue: int = 20) -> tuple[Api, SqlProposalStore]:
+    """같은 운영 DB·그래프에 이 생성 함수를 쓰는 제안 묶음을 붙인 API(운영 조립은 context._proposal_deps)."""
     store = SqlProposalStore(api.ops)
     deps = ProposalDeps(store=store, history=FileOntologyHistory(ONTOLOGY), generate=generate)
     old = api.services.runner
@@ -170,9 +172,11 @@ def with_proposals(api: Api, generate: Generate | None, *, max_queue: int = 20) 
     return Api(client=TestClient(create_app(svc)), services=svc), store
 
 
-def low_confidence(make: ApiFactory, generate: Generate | None = None, **kw: Any) -> tuple[Api, SqlProposalStore, dict[str, Any]]:
+def low_confidence(make: ApiFactory, generate: ProposalGenerator | None = None,
+                   **kw: Any) -> tuple[Api, SqlProposalStore, dict[str, Any]]:
     """spec_06(품명이 '볼트'뿐) → map_class 저신뢰, 추출 전에 검토 대기."""
-    api, store = with_proposals(make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json")), generate, **kw)
+    api, store = with_proposals(make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json")), generate or Generate(),
+                                **kw)
     draft = api.start("spec_06_bolt_generic.md")
     assert draft["allowed_actions"] == ["set_class", "reject"]
     return api, store, draft
@@ -301,17 +305,29 @@ def test_propose_429_writes_nothing(make: ApiFactory) -> None:
     assert store.for_review(draft["review_id"]) == []
 
 
-def test_propose_501_without_generator(make: ApiFactory) -> None:
-    """생성 함수를 조립하기 전(U5 전)에는 501이고 버튼은 꺼진다. 제안 묶음이 없어도 같다."""
-    api, store, draft = low_confidence(make, None)
-    assert draft["can_request_proposal"] is False
-    res = propose(api, draft["review_id"])
-    assert res.status_code == 501 and error_code(res) == "NOT_IMPLEMENTED"
+def test_propose_409_not_in_review_before_payload(make: ApiFactory) -> None:
+    """R1: 검토 대기가 아니면 payload가 없거나(업로드만 됨) 라운드가 달라도 409 INVALID_STATE(not_in_review)다(404·STALE_ROUND 아님).
+    저장분(A-05)처럼 상태를 먼저 본다. 없는 검토 건은 404 그대로다."""
+    api, store, _ = low_confidence(make)
+    doc = api.upload("spec_03_bom_sts.txt").json()
+    res = propose(api, doc["review_id"])
+    assert res.status_code == 409 and error_code(res) == "INVALID_STATE"
+    assert res.json()["error"]["details"] == {"reason": "not_in_review", "status": "uploaded"}
+    api.process(doc["doc_id"])  # 대기열에 들어가 processing
+    res = propose(api, doc["review_id"], review_round=7)
+    assert res.status_code == 409 and res.json()["error"]["details"]["reason"] == "not_in_review"
+    assert store.for_review(doc["review_id"]) == []
+    assert error_code(propose(api, "NOPE")) == "DRAFT_NOT_FOUND"
+
+
+@pytest.mark.parametrize("reviewer", ["", "   ", "\t\n", "가" * 201])
+def test_propose_422_when_reviewer_blank_or_too_long(make: ApiFactory, reviewer: str) -> None:
+    """R3: ProposalRequestIn.reviewer는 1~200자, 공백만이면 거부(계약 스키마의 minLength·maxLength·pattern)."""
+    api, store, draft = low_confidence(make)
+    res = propose(api, draft["review_id"], reviewer=reviewer)
+    assert res.status_code == 422
     assert store.for_review(draft["review_id"]) == []
-    bare = make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json"))
-    d = bare.start("spec_06_bolt_generic.md")
-    assert d["can_request_proposal"] is False and d["ontology_proposal"] is None
-    assert propose(bare, d["review_id"]).status_code == 501
+    assert propose(api, draft["review_id"], reviewer="가" * 200).status_code == 202
 
 
 def test_a18_404(make: ApiFactory) -> None:
