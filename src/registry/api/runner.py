@@ -4,6 +4,9 @@ process·apply·approve·reject·class 요청은 모두 작업(Job)으로 넣고
 service 함수다. 그래프와 체크포인터는 작업 스레드 안에서만 연다(API 요청 스레드는 체크포인터에 접근하지 않는다.
 SQLite 연결의 스레드 문제를 구조로 피한다). 노드가 시작될 때마다 9.2절 단계 이름으로 review_task.current_stage를 기록한다.
 
+온톨로지 제안(propose, CR-003 E21)은 파이프라인 작업이 아니다. review_task·api_action·current_stage를 쓰지 않고 그래프·체크포인터를
+열지 않는다. 쓰기는 제안 행의 상태 전이 두 번(queued → running, running → 결과)뿐이다. Job.review_id는 로그용이다.
+
 동기 모드(sync=True)는 테스트용이다. 작업은 대기열에 쌓이기만 하고, 테스트가 run_pending()을 부르는 때 그 스레드에서 돈다.
 그래서 경합 테스트는 작업 순서를 테스트가 정한다(sleep에 기대지 않는다).
 """
@@ -21,11 +24,14 @@ from typing import Any, Literal
 from registry import service
 from registry.context import RegistryContext, require
 from registry.issues import ISSUE_CODES, issue_kind
+from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, ProposalDeps, ProposalErrorCode
 from registry.service import Graph, RunResult
 
 log = logging.getLogger(__name__)
 
-JobKind = Literal["start", "retry", "apply", "approve", "reject", "class"]
+JobKind = Literal["start", "retry", "apply", "approve", "reject", "class", "propose"]
+# 파이프라인 작업(그래프를 돌리고 review_task를 processing으로 바꾼다). propose는 여기 없다(E21)
+PIPELINE_KINDS: frozenset[JobKind] = frozenset({"start", "retry", "apply", "approve", "reject", "class"})
 
 # 노드 이름 → 9.2절 처리 단계. normalize는 validate로, 재추출은 extract로, stage_review는 review로, reserve_part_no는 register로
 STAGE_OF_NODE: dict[str, str] = {
@@ -49,6 +55,7 @@ class Job:
     kind: JobKind
     action_id: str | None = None  # 재개 작업(api_action)의 키. 처리 시작·다시 처리는 None
     decision: dict[str, Any] = field(default_factory=dict)  # 재개 값(ReviewDecisionIn 형식)
+    proposal_id: str | None = None  # propose 작업의 제안 행. 이때 review_id는 로그용이다
 
 
 def returned_issues(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -68,9 +75,11 @@ def action_result(result: RunResult) -> dict[str, Any]:
 
 class Runner:
     def __init__(self, ctx: RegistryContext, open_graph: Callable[[], AbstractContextManager[Graph]], *,
-                 max_queue: int, sync: bool = False, on_stage: Callable[[str, str], None] | None = None) -> None:
+                 max_queue: int, sync: bool = False, on_stage: Callable[[str, str], None] | None = None,
+                 proposals: ProposalDeps | None = None) -> None:
         self.ctx = ctx
         self.open_graph = open_graph
+        self.proposals = proposals  # 제안 묶음(CR-003). 없으면 propose 작업을 받지 않는다(A-17이 먼저 501로 막는다)
         self.max_queue = max_queue
         self.sync = sync
         self.on_stage = on_stage  # (review_id, stage). 테스트가 작업 중간에 조회할 때 쓴다
@@ -107,8 +116,10 @@ class Runner:
             nonlocal submitted
             if submitted:
                 raise RuntimeError("자리 하나에 작업 하나")
-            # 작업을 넣는 순간 processing(9.2절 '상태'). 그래프가 interrupt에서 멈추면 service가 in_review로 되돌린다
-            require(self.ctx.ops, "ops").update_review_task(job.review_id, status="processing", failed_reason=None)
+            # 파이프라인 작업을 넣는 순간 processing(9.2절 '상태'). 그래프가 interrupt에서 멈추면 service가 in_review로 되돌린다.
+            # propose는 검토 건을 '처리 중'으로 바꾸지 않는다(E21)
+            if job.kind in PIPELINE_KINDS:
+                require(self.ctx.ops, "ops").update_review_task(job.review_id, status="processing", failed_reason=None)
             with self._lock:
                 self._reserved -= 1
                 self._jobs.append(job)
@@ -143,23 +154,29 @@ class Runner:
                 self.execute(graph, job)
 
     def run_pending(self) -> int:
-        """동기 모드: 쌓인 작업을 이 스레드에서 차례로 돌린다. 돌린 수를 돌려준다."""
+        """동기 모드: 쌓인 작업을 이 스레드에서 차례로 돌린다. 돌린 수를 돌려준다.
+        그래프(체크포인터)는 파이프라인 작업이 처음 올 때 연다(propose만 돌면 열지 않는다)."""
         if not self.sync:
             raise RuntimeError("run_pending은 동기 모드에서만 쓴다")
-        if self._graph is None:
-            self._graph = self._stack.enter_context(self.open_graph())
         done = 0
         while True:
             with self._lock:
                 if not self._jobs:
                     return done
                 job = self._jobs.popleft()
+            if job.kind in PIPELINE_KINDS and self._graph is None:
+                self._graph = self._stack.enter_context(self.open_graph())
             self.execute(self._graph, job)
             done += 1
 
-    def execute(self, graph: Graph, job: Job) -> None:
+    def execute(self, graph: Graph | None, job: Job) -> None:
         try:
-            self._execute(graph, job)
+            if job.kind in PIPELINE_KINDS:
+                if graph is None:
+                    raise RuntimeError("파이프라인 작업에 그래프가 없다")
+                self._execute(graph, job)
+            else:
+                self._execute_proposal(job)
         except Exception:  # 기록 단계의 실패도 작업 스레드를 멈추지 않는다
             log.exception("작업 기록 실패: %s %s", job.kind, job.review_id)
 
@@ -192,6 +209,48 @@ class Runner:
             ops.discard_draft_edits(job.review_id, job.action_id)
         if job.action_id:
             ops.update_action(job.action_id, status="done", result=action_result(result))
+
+    # ------------------------------------------------------------ 온톨로지 제안(propose)
+
+    def _execute_proposal(self, job: Job) -> None:
+        """queued → running → draft·invalid(또는 failed). 전이에 지면(reset·시작 정리) 로그만 남긴다(E38).
+        예외 원문은 로그에만 남기고 행에는 닫힌 오류 코드와 고정 문장만 쓴다(E42)."""
+        deps = self.proposals
+        if deps is None or job.proposal_id is None:
+            raise RuntimeError(f"제안 묶음 또는 proposal_id가 없다: {job}")
+        store, pid = deps.store, job.proposal_id
+        if not store.transition(pid, from_={"queued"}, to="running"):
+            log.warning("제안 작업을 시작하지 않음(이미 다른 상태): %s 검토 %s", pid, job.review_id)
+            return
+        record = store.get(pid)
+        if deps.generate is None or record is None:
+            log.error("제안 생성 함수 또는 행이 없다: %s", pid)
+            self._fail_proposal(job, "internal")
+            return
+        try:
+            result = deps.generate(record)
+        except GenerateFailed as exc:
+            log.warning("제안 생성 실패: %s 검토 %s %s %s", pid, job.review_id, exc.code, exc.detail)
+            self._fail_proposal(job, exc.code)
+            return
+        except Exception:
+            log.exception("제안 생성 중 예외: %s 검토 %s", pid, job.review_id)
+            self._fail_proposal(job, "internal")
+            return
+        written = store.transition(pid, from_={"running"}, to=result.status, draft=result.draft,
+                                   check_result=result.check_result, llm_output=result.llm_output,
+                                   new_codes=list(result.new_codes), target_class=result.target_class,
+                                   trace_id=result.trace_id)
+        if not written:
+            log.warning("제안 결과를 쓰지 않음(reset·시작 정리에 짐): %s 검토 %s", pid, job.review_id)
+
+    def _fail_proposal(self, job: Job, code: ProposalErrorCode) -> None:
+        assert self.proposals is not None and job.proposal_id is not None
+        if not self.proposals.store.transition(job.proposal_id, from_={"running"}, to="failed", error_code=code,
+                                               error=ERROR_MESSAGES[code]):
+            log.warning("제안 실패를 쓰지 않음(reset·시작 정리에 짐): %s 검토 %s", job.proposal_id, job.review_id)
+
+    # ------------------------------------------------------------ 파이프라인
 
     def _run(self, graph: Graph, job: Job, on_node: service.OnNode) -> RunResult:
         if job.kind == "start":

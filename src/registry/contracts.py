@@ -15,7 +15,7 @@ from typing import Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-CONTRACT_VERSION = "2"
+CONTRACT_VERSION = "3"
 
 Level = Literal["error", "warning"]
 Method = Literal["llm", "code", "human"]
@@ -34,6 +34,11 @@ ActionKind = Literal["apply", "approve", "reject", "class"]
 ActionStatus = Literal["queued", "running", "done", "failed"]
 SupplierPartSource = Literal["input", "document", "seed"]
 PartOrigin = Literal["review", "seed", "import"]  # :Part.record_origin. origin.ORIGINS와 같다(테스트로 고정, CR-002 D10)
+# 온톨로지 제안(CR-003). 상태·오류 코드는 proposals/records.py의 정의와 같다(get_args 비교 테스트로 고정, E20)
+ProposalStatus = Literal["queued", "running", "failed", "draft", "invalid", "approved", "applied", "rejected", "superseded"]
+ProposalState = Literal["requested", "ready", "invalid", "failed", "approved", "applied", "rejected"]  # 목록 요약
+ProposalErrorCode = Literal["round_changed", "llm_error", "budget_exceeded", "no_prepared_response",
+                            "server_restarted", "reset", "internal"]
 Scalar = str | float | None
 
 PIPELINE_STAGES: tuple[PipelineStage, ...] = (
@@ -145,7 +150,7 @@ class DuplicateView(ContractModel):
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
-    contract_version: Literal["2"] = CONTRACT_VERSION
+    contract_version: Literal["3"] = CONTRACT_VERSION
     review_kind: ReviewKind = "register"
     review_id: str
     review_no: str
@@ -211,6 +216,121 @@ class ActionView(ContractModel):
     error: str | None
 
 
+class ProposalQuote(ContractModel):
+    """근거 인용(원문 대조를 통과한 것만)."""
+
+    block_id: str
+    quote: str
+
+
+class ProposedKeyProperty(ContractModel):
+    prop: str
+    blocking: bool
+    weight: float | None  # None = KeyPropertySpec 기본값
+    tolerance: float | None
+    tolerance_type: Literal["absolute", "relative"] | None
+
+
+class ProposedClassView(ContractModel):
+    code: str
+    parent: str
+    label_ko: str
+    label_en: str | None
+    definition: str
+    terms: list[str]
+    key_properties: list[ProposedKeyProperty]  # 새 계열 루트만
+    distinguishing: list[str]
+    quote: ProposalQuote
+
+
+class ProposedPropertyView(ContractModel):
+    key: str
+    label_ko: str
+    label_en: str | None
+    datatype: Datatype
+    canonical_unit: str | None
+    scheme: str | None
+    quote: ProposalQuote
+
+
+class ProposedConstraintView(ContractModel):
+    class_code: str
+    prop: str
+    required: bool  # 코드가 정한 값(E32)
+    suggested_required: bool  # LLM이 낸 값(표시만)
+    reused: bool  # 기존 속성 재사용 여부
+
+
+class ProposedConceptView(ContractModel):
+    scheme: str
+    code: str
+    pref_label: str
+    broader: str | None
+    quote: ProposalQuote
+
+
+class ProposalCheckItem(ContractModel):
+    code: str  # 제안 검사 코드(limit, text_rejected, lint:L1 …)
+    target: str | None  # "Class:HexNut" 등
+    message: str
+
+
+class ProposalCheckView(ContractModel):
+    errors: list[ProposalCheckItem]
+    warnings: list[ProposalCheckItem]
+    impacts: list[str]  # 형제 sibling_markers 변화, 표기 순위 영향
+
+
+class OntologyProposalView(ContractModel):
+    """A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42)."""
+
+    proposal_id: str
+    review_id: str
+    review_round: int
+    status: ProposalStatus
+    base_version: str
+    requested_by: str
+    requested_at: str
+    request_count: int
+    target_class: str | None
+    classes: list[ProposedClassView]
+    properties: list[ProposedPropertyView]
+    constraints: list[ProposedConstraintView]
+    concepts: list[ProposedConceptView]
+    reason: str | None  # 정규화·상한을 거친 LLM 이유(표시만)
+    check: ProposalCheckView | None
+    decided_by: str | None
+    decision_reason: str | None  # 반려 사유
+    applied_version: str | None
+    superseded_by: str | None
+    error_code: ProposalErrorCode | None
+    error: str | None  # 오류 코드별 고정 문장(E42)
+
+
+class ClassSuggestion(ContractModel):
+    """사람이 승인한 제안이 현재 스냅샷에 반영돼 이 검토 건에 권하는 클래스(E23). 진행은 A-13 set_class."""
+
+    class_code: str
+    label: str  # 현재 스냅샷의 라벨
+    ontology_version: str
+    proposal_id: str
+
+
+class ClassAssignment(ContractModel):
+    """사람이 지정한 분류(E33). 결정 이력(review_action)에서 유도한다."""
+
+    class_code: str
+    reviewer: str
+    review_round: int
+
+
+class ProposalRequestIn(ContractModel):
+    """A-17 요청."""
+
+    reviewer: str
+    review_round: int
+
+
 class DocumentRef(ContractModel):
     doc_id: str
     doc_no: str
@@ -234,16 +354,23 @@ class DocumentView(ContractModel):
     failed_reason: str | None
     last_action: ActionView | None
     duplicate_of: DocumentRef | None
+    proposal_state: ProposalState | None  # 이 검토 건의 온톨로지 제안 요약(목록 배지). 제안이 없으면 null
     uploaded_at: str
     updated_at: str
 
 
 class DraftView(ReviewPayload):
-    """A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정."""
+    """A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.
+
+    온톨로지 제안 필드 넷은 읽을 때 운영 DB와 현재 스냅샷으로 만든다(저장되는 ReviewPayload는 그대로, E24)."""
 
     document: DocumentView
     pending_edits: dict[str, Scalar]
     pending_edits_stale: bool
+    ontology_proposal: OntologyProposalView | None  # 이 검토 건의 최신 제안
+    class_suggestion: ClassSuggestion | None
+    can_request_proposal: bool  # 누르면 새 작업이 생긴다(E2)
+    class_assignment: ClassAssignment | None
 
 
 class DraftEditsIn(ContractModel):
@@ -389,14 +516,14 @@ class ApiError(ContractModel):
 
 class Health(ContractModel):
     status: Literal["ok"] = "ok"
-    contract_version: Literal["2"] = CONTRACT_VERSION
+    contract_version: Literal["3"] = CONTRACT_VERSION
 
 
 # 요청(validation 스키마)과 응답(serialization 스키마). export와 테스트가 이 목록을 쓴다
 REQUEST_MODELS: tuple[type[ContractModel], ...] = (
-    ReviewDecisionIn, DraftEditsIn, ApplyIn, ApproveIn, RejectIn, SetClassIn,
+    ReviewDecisionIn, DraftEditsIn, ApplyIn, ApproveIn, RejectIn, SetClassIn, ProposalRequestIn,
 )
 RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ReviewPayload, DraftView, DocumentView, DocumentPage, ActionView, PartSummary, PartPage, PartView,
-    PartExport, SupplierView, ClassNode, ApiError, Health,
+    PartExport, SupplierView, ClassNode, ApiError, Health, OntologyProposalView,
 )

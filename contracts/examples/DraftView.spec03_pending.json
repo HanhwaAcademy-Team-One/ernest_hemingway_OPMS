@@ -1,5 +1,5 @@
 {
-  "contract_version": "2",
+  "contract_version": "3",
   "review_kind": "register",
   "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
   "review_no": "rv-0003",
@@ -408,11 +408,16 @@
     "failed_reason": null,
     "last_action": null,
     "duplicate_of": null,
+    "proposal_state": null,
     "uploaded_at": "2026-10-30T10:00:00+09:00",
     "updated_at": "2026-10-30T10:00:12+09:00"
   },
   "pending_edits": {
     "material": "SUS304"
   },
-  "pending_edits_stale": false
+  "pending_edits_stale": false,
+  "ontology_proposal": null,
+  "class_suggestion": null,
+  "can_request_proposal": false,
+  "class_assignment": null
 }

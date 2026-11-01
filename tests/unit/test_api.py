@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,13 +11,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 from registry.api.app import create_app
+from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT
-from registry.contracts import CONTRACT_VERSION, ApiError, ClassNode, PartPage, PartView, SupplierView
+from registry.contracts import (
+    CONTRACT_VERSION, ApiError, ClassNode, OntologyProposalView, PartPage, PartView, SupplierView,
+)
+from registry.llm.gold_llm import GoldLLM
+from registry.ontology.source import FileOntologyHistory
+from registry.proposals.records import ERROR_MESSAGES, GenerateResult, ProposalDeps, ProposalRecord, proposal_key
 from registry.stores.memory_product_repo import InMemoryProductRepo
+from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory
 from tests.conftest import part_no_format
 
-# 9.2절 표의 경로 전부(A-01~A-16)
+# 9.2절 표의 경로 전부(A-01~A-16)와 CR-003 A-17·A-18
 DECLARED = [
     ("POST", "/api/v1/documents"), ("POST", "/api/v1/documents/{doc_id}/process"),
     ("GET", "/api/v1/documents/{doc_id}/status"), ("GET", "/api/v1/documents"),
@@ -25,6 +33,7 @@ DECLARED = [
     ("POST", "/api/v1/drafts/{review_id}/reject"), ("POST", "/api/v1/drafts/{review_id}/class"),
     ("GET", "/api/v1/actions/{action_id}"), ("GET", "/api/v1/parts"), ("GET", "/api/v1/parts/{part_no}"),
     ("GET", "/api/v1/parts/{part_no}/export"), ("GET", "/api/v1/suppliers"), ("GET", "/api/v1/classes"),
+    ("POST", "/api/v1/drafts/{review_id}/ontology-proposals"), ("GET", "/api/v1/ontology-proposals/{proposal_id}"),
 ]
 
 
@@ -121,3 +130,246 @@ def test_part_without_provenance_is_409_only_on_detail(make: ApiFactory) -> None
     listed = api.client.get("/api/v1/parts")
     assert listed.status_code == 200 and PartPage.model_validate(listed.json()).total == 3
     assert api.client.get("/api/v1/parts/NOPE").status_code == 404
+
+
+# ---------------------------------------------------------------- 온톨로지 제안(A-17·A-18, CR-003)
+
+GOLD = PROJECT_ROOT / "data" / "gold"
+PROMPT_VERSION = "t1"
+NUT_RESULT = GenerateResult(
+    status="draft",
+    draft={"target_class": "HexNut", "reason": "너트 계열이 없다", "evidence": [{"block_id": "b1", "quote": "x"}],
+           "classes": [{"code": "HexNut", "parent": "Fastener", "label_ko": "육각너트", "label_en": None,
+                        "definition": "머리가 육각인 너트", "terms": [], "key_properties": [], "distinguishing": [],
+                        "quote": {"block_id": "b1", "quote": "육각너트"}, "extra_key": 1}],
+           "properties": [], "constraints": [], "concepts": []},
+    check_result={"errors": [], "warnings": [{"code": "tolerance_missing", "target": "Class:HexNut", "message": "m"}],
+                  "impacts": []},
+    llm_output={"raw": "원본"}, new_codes=("Class:HexNut",), target_class="HexNut", trace_id=None)
+
+
+class Generate:
+    def __init__(self, result: GenerateResult | Exception = NUT_RESULT) -> None:
+        self.result = result
+        self.calls: list[ProposalRecord] = []
+
+    def __call__(self, proposal: ProposalRecord) -> GenerateResult:
+        self.calls.append(proposal)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def with_proposals(api: Api, generate: Generate | None, *, max_queue: int = 20) -> tuple[Api, SqlProposalStore]:
+    """같은 운영 DB·그래프에 제안 묶음을 붙인 API(운영 조립은 app._lifespan, 생성 함수는 U5가 연결한다)."""
+    store = SqlProposalStore(api.ops)
+    deps = ProposalDeps(store=store, history=FileOntologyHistory(ONTOLOGY), generate=generate)
+    old = api.services.runner
+    runner = Runner(api.services.ctx, old.open_graph, max_queue=max_queue, sync=True, proposals=deps)
+    svc = dataclasses.replace(api.services, runner=runner, proposals=deps, proposal_prompt_version=lambda: PROMPT_VERSION)
+    return Api(client=TestClient(create_app(svc)), services=svc), store
+
+
+def low_confidence(make: ApiFactory, generate: Generate | None = None, **kw: Any) -> tuple[Api, SqlProposalStore, dict[str, Any]]:
+    """spec_06(품명이 '볼트'뿐) → map_class 저신뢰, 추출 전에 검토 대기."""
+    api, store = with_proposals(make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json")), generate, **kw)
+    draft = api.start("spec_06_bolt_generic.md")
+    assert draft["allowed_actions"] == ["set_class", "reject"]
+    return api, store, draft
+
+
+def propose(api: Api, review_id: str, review_round: int = 1, reviewer: str = "kim") -> Any:
+    return api.client.post(f"/api/v1/drafts/{review_id}/ontology-proposals",
+                           json={"reviewer": reviewer, "review_round": review_round})
+
+
+def test_propose_202_then_poll_a18_until_draft(make: ApiFactory) -> None:
+    generate = Generate()
+    api, store, draft = low_confidence(make, generate)
+    rid = draft["review_id"]
+    assert draft["can_request_proposal"] is True and draft["ontology_proposal"] is None
+    assert draft["document"]["proposal_state"] is None
+
+    res = propose(api, rid)
+    assert res.status_code == 202
+    queued = OntologyProposalView.model_validate(res.json())
+    assert (queued.status, queued.requested_by, queued.review_round, queued.base_version) == (
+        "queued", "kim", 1, ONTOLOGY.current_version())
+    row = store.get(queued.proposal_id)
+    assert row is not None and row.proposal_key == proposal_key(rid, 1, ONTOLOGY.current_version(), PROMPT_VERSION)
+    assert api.ops.get_review_task(rid)["status"] == "in_review"  # type: ignore[index]  # E21: 처리 중으로 바꾸지 않는다
+    assert api.draft(rid)["document"]["proposal_state"] == "requested"
+
+    assert api.run() == 1
+    got = api.client.get(f"/api/v1/ontology-proposals/{queued.proposal_id}")
+    assert got.status_code == 200
+    view = OntologyProposalView.model_validate(got.json())
+    assert view.status == "draft" and view.target_class == "HexNut" and view.error is None
+    assert [c.code for c in view.classes] == ["HexNut"] and view.check is not None
+    assert "llm_output" not in got.json() and "extra_key" not in got.json()["classes"][0]  # 원본·계약 밖 키는 내보내지 않는다
+
+    after = api.draft(rid)
+    assert after["ontology_proposal"]["proposal_id"] == queued.proposal_id
+    assert after["can_request_proposal"] is False  # draft가 있으면 새 작업이 생기지 않는다(E2)
+    assert after["class_suggestion"] is None  # draft는 기본 선택을 바꾸지 못한다(E23)
+    assert after["document"]["proposal_state"] == "ready"
+    listed = api.client.get("/api/v1/documents", params={"status": "in_review"}).json()["items"]
+    assert [d["proposal_state"] for d in listed] == ["ready"]
+    assert api.client.get(f"/api/v1/documents/{draft['doc_id']}/status").json()["proposal_state"] == "ready"
+    assert propose(api, rid).status_code == 200  # 같은 키의 기존 행(새 작업 없음)
+    assert len(generate.calls) == 1
+
+
+def test_double_post_is_one_row_and_one_job(make: ApiFactory) -> None:
+    generate = Generate()
+    api, store, draft = low_confidence(make, generate)
+    first, second = propose(api, draft["review_id"]), propose(api, draft["review_id"], reviewer="lee")
+    assert (first.status_code, second.status_code) == (202, 200)
+    assert first.json()["proposal_id"] == second.json()["proposal_id"]
+    assert len(store.for_review(draft["review_id"])) == 1 and api.services.runner.pending == 1
+    assert api.run() == 1 and len(generate.calls) == 1
+
+
+def test_failed_proposal_can_be_requested_again(make: ApiFactory) -> None:
+    api, store, draft = low_confidence(make, Generate())
+    rid = draft["review_id"]
+    pid = propose(api, rid).json()["proposal_id"]
+    assert store.fail_stale(error_code="server_restarted") == 1  # 재시작으로 대기열을 잃었다
+    failed = api.draft(rid)
+    assert failed["ontology_proposal"]["status"] == "failed" and failed["can_request_proposal"] is True
+    assert failed["ontology_proposal"]["error"] == ERROR_MESSAGES["server_restarted"]
+    assert failed["document"]["proposal_state"] == "failed"
+    again = propose(api, rid, reviewer="lee")
+    assert again.status_code == 202 and again.json()["proposal_id"] == pid  # 같은 행을 다시 queued로
+    assert again.json()["request_count"] == 2 and again.json()["requested_by"] == "kim"
+    assert again.json()["error_code"] is None and again.json()["error"] is None
+
+
+def test_propose_409_reasons(make: ApiFactory) -> None:
+    api, _, draft = low_confidence(make, Generate())
+    rid = draft["review_id"]
+    stale = propose(api, rid, review_round=2)
+    assert stale.status_code == 409 and error_code(stale) == "STALE_ROUND"
+
+    res = api.post(rid, "class", reviewer="kim", review_round=1, class_code="HexBolt")
+    api.run()
+    assert api.action(res.json()["action_id"])["result"]["review_status"] == "in_review"
+    extracted = propose(api, rid, review_round=2)
+    assert extracted.status_code == 409 and error_code(extracted) == "INVALID_STATE"
+    assert extracted.json()["error"]["details"]["reason"] == "extracted"
+
+    clean = with_proposals(make(GoldLLM.from_file(GOLD / "spec_03_bom_sts.llm.json")), Generate())[0]
+    d3 = clean.start("spec_03_bom_sts.txt")
+    assert d3["can_request_proposal"] is False
+    res = propose(clean, d3["review_id"])
+    assert res.status_code == 409 and res.json()["error"]["details"]["reason"] == "extracted"
+
+    rejected_api, _, d6 = low_confidence(make, Generate())
+    res = rejected_api.post(d6["review_id"], "reject", reviewer="kim", review_round=1, reject_reason="NOT_PART")
+    rejected_api.run()
+    res = propose(rejected_api, d6["review_id"])
+    assert res.status_code == 409 and res.json()["error"]["details"]["reason"] == "not_in_review"
+
+
+def test_propose_409_when_not_low_confidence(make: ApiFactory) -> None:
+    api, _, draft = low_confidence(make, Generate())
+    rid = draft["review_id"]
+    payload = api.ops.current_payload(rid)
+    assert payload is not None
+    api.ops.record_payload(rid, 1, {**payload, "issues": []})  # 저신뢰 표지가 없는 추출 전 payload
+    res = propose(api, rid)
+    assert res.status_code == 409 and res.json()["error"]["details"]["reason"] == "no_low_confidence"
+    assert api.draft(rid)["can_request_proposal"] is False
+
+
+def test_propose_409_payload_outdated(make: ApiFactory) -> None:
+    api, store, draft = low_confidence(make, Generate())
+    rid = draft["review_id"]
+    payload = api.ops.current_payload(rid)
+    assert payload is not None
+    api.ops.record_payload(rid, 1, {**payload, "contract_version": "2"})
+    res = propose(api, rid)
+    assert res.status_code == 409 and error_code(res) == "PAYLOAD_OUTDATED"
+    assert store.for_review(rid) == []
+
+
+def test_propose_429_writes_nothing(make: ApiFactory) -> None:
+    api, store, draft = low_confidence(make, Generate(), max_queue=1)
+    with api.services.runner.slot():  # 대기열 자리를 다른 요청이 잡고 있다
+        res = propose(api, draft["review_id"])
+    assert res.status_code == 429 and error_code(res) == "QUEUE_FULL"
+    assert store.for_review(draft["review_id"]) == []
+
+
+def test_propose_501_without_generator(make: ApiFactory) -> None:
+    """생성 함수를 조립하기 전(U5 전)에는 501이고 버튼은 꺼진다. 제안 묶음이 없어도 같다."""
+    api, store, draft = low_confidence(make, None)
+    assert draft["can_request_proposal"] is False
+    res = propose(api, draft["review_id"])
+    assert res.status_code == 501 and error_code(res) == "NOT_IMPLEMENTED"
+    assert store.for_review(draft["review_id"]) == []
+    bare = make(GoldLLM.from_file(GOLD / "spec_06_bolt_generic.llm.json"))
+    d = bare.start("spec_06_bolt_generic.md")
+    assert d["can_request_proposal"] is False and d["ontology_proposal"] is None
+    assert propose(bare, d["review_id"]).status_code == 501
+
+
+def test_a18_404(make: ApiFactory) -> None:
+    api, _, _ = low_confidence(make, Generate())
+    res = api.client.get("/api/v1/ontology-proposals/NOPE")
+    assert res.status_code == 404 and error_code(res) == "PROPOSAL_NOT_FOUND"
+    assert error_code(make().client.get("/api/v1/ontology-proposals/NOPE")) == "PROPOSAL_NOT_FOUND"
+
+
+def approve_and_apply(store: SqlProposalStore, pid: str) -> None:
+    """관리자 apply(draft → approved)와 sync 뒤 표시(approved → applied)를 흉내 낸다."""
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin")
+    assert store.transition(pid, from_={"approved"}, to="applied", applied_version=ONTOLOGY.current_version())
+
+
+def test_class_suggestion_after_applied_and_set_class_assignment(make: ApiFactory) -> None:
+    """승인·반영된 제안의 목표가 현재 스냅샷의 리프면 class_suggestion(라벨은 스냅샷). 진행은 A-13 set_class 그대로다."""
+    flange = dataclasses.replace(NUT_RESULT, target_class="HexFlangeBolt", new_codes=("Class:HexFlangeBolt",))
+    api, store, draft = low_confidence(make, Generate(flange))
+    rid = draft["review_id"]
+    pid = propose(api, rid).json()["proposal_id"]
+    api.run()
+    approve_and_apply(store, pid)
+
+    shown = api.draft(rid)
+    assert shown["class_suggestion"] == {"class_code": "HexFlangeBolt", "label": "육각플랜지볼트",
+                                         "ontology_version": ONTOLOGY.current_version(), "proposal_id": pid}
+    assert shown["document"]["proposal_state"] == "applied" and shown["can_request_proposal"] is False
+    assert shown["class_assignment"] is None
+
+    res = api.post(rid, "class", reviewer="lee", review_round=1, class_code="HexFlangeBolt")
+    api.run()
+    assert api.action(res.json()["action_id"])["result"]["review_status"] == "in_review"
+    after = api.draft(rid)
+    assert after["class"]["code"] == "HexFlangeBolt" and after["class_suggestion"] is None  # 추출 뒤에는 권하지 않는다
+    assert after["class_assignment"] == {"class_code": "HexFlangeBolt", "reviewer": "lee", "review_round": 1}
+    assert after["document"]["proposal_state"] == "applied"
+
+
+def test_draft_view_fields_without_proposals(make: ApiFactory) -> None:
+    api = make(GoldLLM.from_file(GOLD / "spec_03_bom_sts.llm.json"))
+    draft = api.start("spec_03_bom_sts.txt")
+    assert {k: draft[k] for k in ("ontology_proposal", "class_suggestion", "can_request_proposal", "class_assignment")} == {
+        "ontology_proposal": None, "class_suggestion": None, "can_request_proposal": False, "class_assignment": None}
+    assert draft["document"]["proposal_state"] is None
+
+
+def test_unexpected_generator_error_is_internal_without_raw_text(make: ApiFactory) -> None:
+    """보안 검토 R5: 생성 함수가 GenerateFailed가 아닌 예외를 내면 failed·internal이고, 행의 error와 A-18·A-04 응답
+    어디에도 예외 원문이 없다(고정 문장만, 원문은 로그로만)."""
+    api, store, draft = low_confidence(make, Generate(KeyError("<script>alert(1)</script>")))
+    rid = draft["review_id"]
+    pid = propose(api, rid).json()["proposal_id"]
+    api.run()
+    row = store.get(pid)
+    assert row is not None and (row.status, row.error_code, row.error) == ("failed", "internal", ERROR_MESSAGES["internal"])
+    got = api.client.get(f"/api/v1/ontology-proposals/{pid}")
+    assert got.status_code == 200 and got.json()["error"] == ERROR_MESSAGES["internal"]
+    assert "<script>" not in got.text and "alert(1)" not in got.text
+    shown = api.client.get(f"/api/v1/drafts/{rid}")
+    assert "<script>" not in shown.text and shown.json()["ontology_proposal"]["error_code"] == "internal"

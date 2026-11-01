@@ -2,26 +2,32 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
 from registry import service
-from registry.api.runner import Job, QueueFull, Runner, action_result, returned_issues
+from registry.api import app as app_module
+from registry.api.runner import PIPELINE_KINDS, Job, JobKind, QueueFull, Runner, action_result, returned_issues
 from registry.config import PROJECT_ROOT, load_settings
-from registry.context import RegistryContext
+from registry.context import RegistryContext, build_backend
 from registry.graph import build_graph
+from registry.ids import new_ulid
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
-from registry.ontology.source import FileOntologySource
+from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.parsing.base import build_parsers
+from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, GenerateResult, ProposalDeps, ProposalRecord
 from registry.service import Graph
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.proposal_store import SqlProposalStore
 from tests.conftest import TEST_ENV, part_no_format
 
 SPEC_03 = PROJECT_ROOT / "data" / "specs" / "spec_03_bom_sts.txt"
@@ -169,3 +175,188 @@ def test_returned_issues_are_feedback_only() -> None:
     assert [i["code"] for i in returned_issues(payload)] == ["duplicate_unresolved"]
     result = service.RunResult(review_id="R", review_no="rv-1", status="in_review", payload=payload, state={})
     assert action_result(result)["review_round"] == 3
+
+
+# ---------------------------------------------------------------- 온톨로지 제안 작업(propose, CR-003 E21·E36·E38)
+
+
+class FakeGenerate:
+    """ProposalGenerator 대역. 결과를 돌려주거나 예외를 던진다. during은 생성 도중 끼어드는 일(reset 흉내)."""
+
+    def __init__(self, result: GenerateResult | Exception, during: Callable[[ProposalRecord], None] | None = None) -> None:
+        self.result = result
+        self.during = during
+        self.calls: list[ProposalRecord] = []
+
+    def __call__(self, proposal: ProposalRecord) -> GenerateResult:
+        self.calls.append(proposal)
+        if self.during is not None:
+            self.during(proposal)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+DRAFT_RESULT = GenerateResult(status="draft", draft={"target_class": "HexNut", "classes": []},
+                              check_result={"errors": [], "warnings": [], "impacts": []}, llm_output={"reason": "x"},
+                              new_codes=("Class:Nut", "Class:HexNut"), target_class="HexNut", trace_id="t-1")
+
+
+def no_graph() -> AbstractContextManager[Graph]:
+    raise AssertionError("propose 작업은 그래프(체크포인터)를 열지 않는다")
+
+
+def queued_proposal(ctx: RegistryContext, store: SqlProposalStore) -> tuple[str, str]:
+    """검토 대기 중인 검토 건과 그 건의 queued 제안 행."""
+    assert ctx.ops is not None
+    review_id = upload(ctx)
+    ctx.ops.update_review_task(review_id, status="in_review", current_stage="review")
+    record, created = store.request(proposal_id=new_ulid(), proposal_key=f"{review_id}|r1|0.3.0|1", review_id=review_id,
+                                    doc_id=task(ctx, review_id)["doc_id"], review_round=1, base_version="0.3.0",
+                                    prompt_version="1", requested_by="kim")
+    assert created
+    return review_id, record.proposal_id
+
+
+def proposal_deps(ctx: RegistryContext, generate: FakeGenerate | None) -> ProposalDeps:
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    return ProposalDeps(store=SqlProposalStore(ctx.ops),
+                        history=FileOntologyHistory(FileOntologySource(PROJECT_ROOT / "ontology")), generate=generate)
+
+
+def propose_runner(ctx: RegistryContext, generate: FakeGenerate | None) -> tuple[Runner, SqlProposalStore]:
+    deps = proposal_deps(ctx, generate)
+    assert isinstance(deps.store, SqlProposalStore)
+    return Runner(ctx, no_graph, max_queue=5, sync=True, proposals=deps), deps.store
+
+
+def submit_propose(runner: Runner, review_id: str, proposal_id: str) -> None:
+    with runner.slot() as submit:
+        submit(Job(review_id, "propose", proposal_id=proposal_id))
+
+
+def test_propose_job_writes_result_and_never_touches_review_task(ctx: RegistryContext) -> None:
+    """F1: 제출·성공 뒤에도 검토 건은 in_review 그대로다. api_action·current_stage도 쓰지 않는다."""
+    generate = FakeGenerate(DRAFT_RESULT)
+    runner, store = propose_runner(ctx, generate)
+    review_id, pid = queued_proposal(ctx, store)
+    before = task(ctx, review_id)
+    submit_propose(runner, review_id, pid)
+    assert task(ctx, review_id) == before and runner.pending == 1  # 넣어도 processing이 되지 않는다
+    assert runner.run_pending() == 1
+    assert task(ctx, review_id) == before
+    assert ctx.ops is not None and ctx.ops.latest_action(review_id) is None
+    row = store.get(pid)
+    assert row is not None and row.status == "draft"
+    assert (row.new_codes, row.target_class, row.trace_id, row.draft) == (
+        ("Class:HexNut", "Class:Nut"), "HexNut", "t-1", DRAFT_RESULT.draft)
+    assert [c.proposal_id for c in generate.calls] == [pid] and generate.calls[0].status == "running"
+    runner.close()
+
+
+@pytest.mark.parametrize(("error", "code"), [
+    (GenerateFailed("llm_error", "C:/secret/path 문서 원문"), "llm_error"),
+    (GenerateFailed("no_prepared_response"), "no_prepared_response"),
+    (RuntimeError("C:/secret/path 문서 원문"), "internal"),
+    (KeyError("<script>secret</script>"), "internal"),  # 보안 검토 R5: GenerateFailed 밖의 모든 예외는 internal
+])
+def test_propose_failure_keeps_fixed_message_only(ctx: RegistryContext, error: Exception, code: str,
+                                                  caplog: pytest.LogCaptureFixture) -> None:
+    """실패하면 제안 행만 failed(닫힌 코드 + 고정 문장)이고 예외 원문은 로그에만 남는다(E42). 검토 건은 그대로다."""
+    runner, store = propose_runner(ctx, FakeGenerate(error))
+    review_id, pid = queued_proposal(ctx, store)
+    submit_propose(runner, review_id, pid)
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        runner.run_pending()
+    row = store.get(pid)
+    assert row is not None and (row.status, row.error_code) == ("failed", code)
+    assert row.error == ERROR_MESSAGES[row.error_code]  # type: ignore[index]
+    assert task(ctx, review_id)["status"] == "in_review"
+    assert "secret" not in (row.error or "")
+    assert "secret" in caplog.text or code == "no_prepared_response"
+    runner.close()
+
+
+def test_propose_result_lost_to_reset_only_logs(ctx: RegistryContext, caplog: pytest.LogCaptureFixture) -> None:
+    """생성 도중 관리자가 reset하면(running → failed) 결과 전이가 지고 로그만 남는다(2R2 ②, E38)."""
+    deps = proposal_deps(ctx, None)
+
+    def reset(proposal: ProposalRecord) -> None:
+        assert deps.store.transition(proposal.proposal_id, from_={"queued", "running"}, to="failed",
+                                     error_code="reset", error=ERROR_MESSAGES["reset"])
+
+    runner = Runner(ctx, no_graph, max_queue=5, sync=True,
+                    proposals=ProposalDeps(store=deps.store, history=deps.history,
+                                           generate=FakeGenerate(DRAFT_RESULT, during=reset)))
+    assert isinstance(deps.store, SqlProposalStore)
+    review_id, pid = queued_proposal(ctx, deps.store)
+    submit_propose(runner, review_id, pid)
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        runner.run_pending()
+    row = deps.store.get(pid)
+    assert row is not None and (row.status, row.error_code, row.draft) == ("failed", "reset", None)
+    assert "결과를 쓰지 않음" in caplog.text
+    runner.close()
+
+
+def test_propose_not_started_when_reset_while_queued(ctx: RegistryContext, caplog: pytest.LogCaptureFixture) -> None:
+    generate = FakeGenerate(DRAFT_RESULT)
+    runner, store = propose_runner(ctx, generate)
+    review_id, pid = queued_proposal(ctx, store)
+    submit_propose(runner, review_id, pid)
+    assert store.fail_stale(error_code="reset") == 1  # 대기 중에 reset
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        assert runner.run_pending() == 1
+    assert generate.calls == [] and "시작하지 않음" in caplog.text
+    row = store.get(pid)
+    assert row is not None and (row.status, row.error_code) == ("failed", "reset")
+    runner.close()
+
+
+def test_propose_shares_the_queue_with_pipeline_jobs(ctx: RegistryContext) -> None:
+    """propose도 같은 대기열과 max_queue를 쓴다(9절 위험)."""
+    deps = proposal_deps(ctx, FakeGenerate(DRAFT_RESULT))
+    assert isinstance(deps.store, SqlProposalStore)
+    runner = Runner(ctx, graph_factory(), max_queue=1, sync=True, proposals=deps)
+    review_id, pid = queued_proposal(ctx, deps.store)
+    submit_propose(runner, review_id, pid)
+    with pytest.raises(QueueFull):
+        with runner.slot():
+            pass
+    runner.run_pending()
+    assert runner.pending == 0
+    runner.close()
+
+
+def test_pipeline_kinds() -> None:
+    assert PIPELINE_KINDS == {"start", "retry", "apply", "approve", "reject", "class"}
+    assert set(get_args(JobKind)) == {*PIPELINE_KINDS, "propose"}
+
+
+def test_lifespan_fails_stale_proposals_before_runner_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E36: 앱 수명 주기 시작에서 queued·running 제안을 failed(server_restarted)로 정리한다. 다른 상태는 그대로다."""
+    settings = load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"}, dotenv_path=None)
+    backend = build_backend(settings)
+    store = backend.proposals.store
+    rows: dict[str, str] = {}
+    for status in ("queued", "running", "draft"):
+        review_id, _ = service.register_document(backend.ctx, SPEC_03, status="in_review")
+        task_row = backend.ctx.ops.get_review_task(review_id) if backend.ctx.ops else None
+        assert task_row is not None
+        record, _ = store.request(proposal_id=new_ulid(), proposal_key=f"{review_id}|r1|0.3.0|1", review_id=review_id,
+                                  doc_id=task_row["doc_id"], review_round=1, base_version="0.3.0", prompt_version="1",
+                                  requested_by="kim")
+        if status != "queued":
+            assert store.transition(record.proposal_id, from_={"queued"}, to="running")
+        if status == "draft":
+            assert store.transition(record.proposal_id, from_={"running"}, to="draft")
+        rows[status] = record.proposal_id
+    monkeypatch.setattr(app_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings: backend)
+    with TestClient(app_module.create_app()) as client:
+        assert client.get("/api/health").status_code == 200
+        after = {status: store.get(pid) for status, pid in rows.items()}
+        assert {s: (r.status, r.error_code) for s, r in after.items() if r is not None} == {
+            "queued": ("failed", "server_restarted"), "running": ("failed", "server_restarted"), "draft": ("draft", None)}
+        queued = after["queued"]
+        assert queued is not None and queued.error == ERROR_MESSAGES["server_restarted"]

@@ -7,6 +7,7 @@ export interface RegistryApi {
   ApproveIn?: ApproveIn;
   RejectIn?: RejectIn;
   SetClassIn?: SetClassIn;
+  ProposalRequestIn?: ProposalRequestIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -20,6 +21,7 @@ export interface RegistryApi {
   ClassNode?: ClassNode;
   ApiError?: ApiError;
   Health?: Health;
+  OntologyProposalView?: OntologyProposalView;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -95,13 +97,23 @@ export interface SetClassIn {
   comment?: string;
 }
 /**
+ * A-17 요청.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalRequestIn".
+ */
+export interface ProposalRequestIn {
+  reviewer: string;
+  review_round: number;
+}
+/**
  * review 노드가 interrupt(payload)로 내보내는 값.
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ReviewPayload".
  */
 export interface ReviewPayload {
-  contract_version: "2";
+  contract_version: "3";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -243,11 +255,13 @@ export interface KeyValuePair {
 /**
  * A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.
  *
+ * 온톨로지 제안 필드 넷은 읽을 때 운영 DB와 현재 스냅샷으로 만든다(저장되는 ReviewPayload는 그대로, E24).
+ *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "DraftView".
  */
 export interface DraftView {
-  contract_version: "2";
+  contract_version: "3";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -267,6 +281,10 @@ export interface DraftView {
     [k: string]: string | number | null;
   };
   pending_edits_stale: boolean;
+  ontology_proposal: OntologyProposalView | null;
+  class_suggestion: ClassSuggestion | null;
+  can_request_proposal: boolean;
+  class_assignment: ClassAssignment | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -288,6 +306,7 @@ export interface DocumentView {
   failed_reason: string | null;
   last_action: ActionView | null;
   duplicate_of: DocumentRef | null;
+  proposal_state: ("requested" | "ready" | "invalid" | "failed" | "approved" | "applied" | "rejected") | null;
   uploaded_at: string;
   updated_at: string;
 }
@@ -330,6 +349,157 @@ export interface DocumentRef {
   doc_no: string;
   filename: string;
   uploaded_at: string;
+}
+/**
+ * A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "OntologyProposalView".
+ */
+export interface OntologyProposalView {
+  proposal_id: string;
+  review_id: string;
+  review_round: number;
+  status: "queued" | "running" | "failed" | "draft" | "invalid" | "approved" | "applied" | "rejected" | "superseded";
+  base_version: string;
+  requested_by: string;
+  requested_at: string;
+  request_count: number;
+  target_class: string | null;
+  classes: ProposedClassView[];
+  properties: ProposedPropertyView[];
+  constraints: ProposedConstraintView[];
+  concepts: ProposedConceptView[];
+  reason: string | null;
+  check: ProposalCheckView | null;
+  decided_by: string | null;
+  decision_reason: string | null;
+  applied_version: string | null;
+  superseded_by: string | null;
+  error_code:
+    | (
+        | "round_changed"
+        | "llm_error"
+        | "budget_exceeded"
+        | "no_prepared_response"
+        | "server_restarted"
+        | "reset"
+        | "internal"
+      )
+    | null;
+  error: string | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposedClassView".
+ */
+export interface ProposedClassView {
+  code: string;
+  parent: string;
+  label_ko: string;
+  label_en: string | null;
+  definition: string;
+  terms: string[];
+  key_properties: ProposedKeyProperty[];
+  distinguishing: string[];
+  quote: ProposalQuote;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposedKeyProperty".
+ */
+export interface ProposedKeyProperty {
+  prop: string;
+  blocking: boolean;
+  weight: number | null;
+  tolerance: number | null;
+  tolerance_type: ("absolute" | "relative") | null;
+}
+/**
+ * 근거 인용(원문 대조를 통과한 것만).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalQuote".
+ */
+export interface ProposalQuote {
+  block_id: string;
+  quote: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposedPropertyView".
+ */
+export interface ProposedPropertyView {
+  key: string;
+  label_ko: string;
+  label_en: string | null;
+  datatype: "string" | "decimal" | "concept";
+  canonical_unit: string | null;
+  scheme: string | null;
+  quote: ProposalQuote;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposedConstraintView".
+ */
+export interface ProposedConstraintView {
+  class_code: string;
+  prop: string;
+  required: boolean;
+  suggested_required: boolean;
+  reused: boolean;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposedConceptView".
+ */
+export interface ProposedConceptView {
+  scheme: string;
+  code: string;
+  pref_label: string;
+  broader: string | null;
+  quote: ProposalQuote;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalCheckView".
+ */
+export interface ProposalCheckView {
+  errors: ProposalCheckItem[];
+  warnings: ProposalCheckItem[];
+  impacts: string[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalCheckItem".
+ */
+export interface ProposalCheckItem {
+  code: string;
+  target: string | null;
+  message: string;
+}
+/**
+ * 사람이 승인한 제안이 현재 스냅샷에 반영돼 이 검토 건에 권하는 클래스(E23). 진행은 A-13 set_class.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ClassSuggestion".
+ */
+export interface ClassSuggestion {
+  class_code: string;
+  label: string;
+  ontology_version: string;
+  proposal_id: string;
+}
+/**
+ * 사람이 지정한 분류(E33). 결정 이력(review_action)에서 유도한다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ClassAssignment".
+ */
+export interface ClassAssignment {
+  class_code: string;
+  reviewer: string;
+  review_round: number;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -481,5 +651,5 @@ export interface ErrorBody {
  */
 export interface Health {
   status: "ok";
-  contract_version: "2";
+  contract_version: "3";
 }

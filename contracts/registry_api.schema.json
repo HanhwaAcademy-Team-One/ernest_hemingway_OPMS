@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RegistryApi",
-  "x-contract-version": "2",
+  "x-contract-version": "3",
   "type": "object",
   "properties": {
     "ReviewDecisionIn": {
@@ -21,6 +21,9 @@
     },
     "SetClassIn": {
       "$ref": "#/$defs/SetClassIn"
+    },
+    "ProposalRequestIn": {
+      "$ref": "#/$defs/ProposalRequestIn"
     },
     "ReviewPayload": {
       "$ref": "#/$defs/ReviewPayload"
@@ -60,6 +63,9 @@
     },
     "Health": {
       "$ref": "#/$defs/Health"
+    },
+    "OntologyProposalView": {
+      "$ref": "#/$defs/OntologyProposalView"
     }
   },
   "additionalProperties": false,
@@ -313,6 +319,28 @@
       "title": "BlockView",
       "type": "object"
     },
+    "ClassAssignment": {
+      "additionalProperties": false,
+      "description": "사람이 지정한 분류(E33). 결정 이력(review_action)에서 유도한다.",
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "class_code",
+        "reviewer",
+        "review_round"
+      ],
+      "title": "ClassAssignment",
+      "type": "object"
+    },
     "ClassCandidate": {
       "additionalProperties": false,
       "properties": {
@@ -460,6 +488,32 @@
         "sibling_evidence"
       ],
       "title": "ClassSignals",
+      "type": "object"
+    },
+    "ClassSuggestion": {
+      "additionalProperties": false,
+      "description": "사람이 승인한 제안이 현재 스냅샷에 반영돼 이 검토 건에 권하는 클래스(E23). 진행은 A-13 set_class.",
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "ontology_version": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "class_code",
+        "label",
+        "ontology_version",
+        "proposal_id"
+      ],
+      "title": "ClassSuggestion",
       "type": "object"
     },
     "DocumentPage": {
@@ -634,6 +688,25 @@
             }
           ]
         },
+        "proposal_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "ready",
+                "invalid",
+                "failed",
+                "approved",
+                "applied",
+                "rejected"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "uploaded_at": {
           "type": "string"
         },
@@ -657,6 +730,7 @@
         "failed_reason",
         "last_action",
         "duplicate_of",
+        "proposal_state",
         "uploaded_at",
         "updated_at"
       ],
@@ -700,11 +774,11 @@
     },
     "DraftView": {
       "additionalProperties": false,
-      "description": "A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.",
+      "description": "A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.\n\n온톨로지 제안 필드 넷은 읽을 때 운영 DB와 현재 스냅샷으로 만든다(저장되는 ReviewPayload는 그대로, E24).",
       "properties": {
         "contract_version": {
-          "const": "2",
-          "default": "2",
+          "const": "3",
+          "default": "3",
           "type": "string"
         },
         "review_kind": {
@@ -799,6 +873,39 @@
         },
         "pending_edits_stale": {
           "type": "boolean"
+        },
+        "ontology_proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OntologyProposalView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class_suggestion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassSuggestion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_request_proposal": {
+          "type": "boolean"
+        },
+        "class_assignment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassAssignment"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -819,7 +926,11 @@
         "approve_blockers",
         "document",
         "pending_edits",
-        "pending_edits_stale"
+        "pending_edits_stale",
+        "ontology_proposal",
+        "class_suggestion",
+        "can_request_proposal",
+        "class_assignment"
       ],
       "title": "DraftView",
       "type": "object"
@@ -951,8 +1062,8 @@
           "type": "string"
         },
         "contract_version": {
-          "const": "2",
-          "default": "2",
+          "const": "3",
+          "default": "3",
           "type": "string"
         }
       },
@@ -1061,6 +1172,195 @@
         "part"
       ],
       "title": "KeyValuePair",
+      "type": "object"
+    },
+    "OntologyProposalView": {
+      "additionalProperties": false,
+      "description": "A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42).",
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "draft",
+            "invalid",
+            "approved",
+            "applied",
+            "rejected",
+            "superseded"
+          ],
+          "type": "string"
+        },
+        "base_version": {
+          "type": "string"
+        },
+        "requested_by": {
+          "type": "string"
+        },
+        "requested_at": {
+          "type": "string"
+        },
+        "request_count": {
+          "type": "integer"
+        },
+        "target_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "classes": {
+          "items": {
+            "$ref": "#/$defs/ProposedClassView"
+          },
+          "type": "array"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProposedPropertyView"
+          }
+        },
+        "constraints": {
+          "items": {
+            "$ref": "#/$defs/ProposedConstraintView"
+          },
+          "type": "array"
+        },
+        "concepts": {
+          "items": {
+            "$ref": "#/$defs/ProposedConceptView"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalCheckView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decided_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decision_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "superseded_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "enum": [
+                "round_changed",
+                "llm_error",
+                "budget_exceeded",
+                "no_prepared_response",
+                "server_restarted",
+                "reset",
+                "internal"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "proposal_id",
+        "review_id",
+        "review_round",
+        "status",
+        "base_version",
+        "requested_by",
+        "requested_at",
+        "request_count",
+        "target_class",
+        "classes",
+        "properties",
+        "constraints",
+        "concepts",
+        "reason",
+        "check",
+        "decided_by",
+        "decision_reason",
+        "applied_version",
+        "superseded_by",
+        "error_code",
+        "error"
+      ],
+      "title": "OntologyProposalView",
       "type": "object"
     },
     "PartDocumentRef": {
@@ -1540,6 +1840,343 @@
       "title": "PropertyView",
       "type": "object"
     },
+    "ProposalCheckItem": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "target",
+        "message"
+      ],
+      "title": "ProposalCheckItem",
+      "type": "object"
+    },
+    "ProposalCheckView": {
+      "additionalProperties": false,
+      "properties": {
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ProposalCheckItem"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ProposalCheckItem"
+          },
+          "type": "array"
+        },
+        "impacts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "impacts"
+      ],
+      "title": "ProposalCheckView",
+      "type": "object"
+    },
+    "ProposalQuote": {
+      "additionalProperties": false,
+      "description": "근거 인용(원문 대조를 통과한 것만).",
+      "properties": {
+        "block_id": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "block_id",
+        "quote"
+      ],
+      "title": "ProposalQuote",
+      "type": "object"
+    },
+    "ProposalRequestIn": {
+      "additionalProperties": false,
+      "description": "A-17 요청.",
+      "properties": {
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round"
+      ],
+      "title": "ProposalRequestIn",
+      "type": "object"
+    },
+    "ProposedClassView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "label_ko": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "type": "string"
+        },
+        "terms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key_properties": {
+          "items": {
+            "$ref": "#/$defs/ProposedKeyProperty"
+          },
+          "type": "array"
+        },
+        "distinguishing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "quote": {
+          "$ref": "#/$defs/ProposalQuote"
+        }
+      },
+      "required": [
+        "code",
+        "parent",
+        "label_ko",
+        "label_en",
+        "definition",
+        "terms",
+        "key_properties",
+        "distinguishing",
+        "quote"
+      ],
+      "title": "ProposedClassView",
+      "type": "object"
+    },
+    "ProposedConceptView": {
+      "additionalProperties": false,
+      "properties": {
+        "scheme": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "pref_label": {
+          "type": "string"
+        },
+        "broader": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quote": {
+          "$ref": "#/$defs/ProposalQuote"
+        }
+      },
+      "required": [
+        "scheme",
+        "code",
+        "pref_label",
+        "broader",
+        "quote"
+      ],
+      "title": "ProposedConceptView",
+      "type": "object"
+    },
+    "ProposedConstraintView": {
+      "additionalProperties": false,
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "suggested_required": {
+          "type": "boolean"
+        },
+        "reused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "class_code",
+        "prop",
+        "required",
+        "suggested_required",
+        "reused"
+      ],
+      "title": "ProposedConstraintView",
+      "type": "object"
+    },
+    "ProposedKeyProperty": {
+      "additionalProperties": false,
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tolerance_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "absolute",
+                "relative"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prop",
+        "blocking",
+        "weight",
+        "tolerance",
+        "tolerance_type"
+      ],
+      "title": "ProposedKeyProperty",
+      "type": "object"
+    },
+    "ProposedPropertyView": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label_ko": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quote": {
+          "$ref": "#/$defs/ProposalQuote"
+        }
+      },
+      "required": [
+        "key",
+        "label_ko",
+        "label_en",
+        "datatype",
+        "canonical_unit",
+        "scheme",
+        "quote"
+      ],
+      "title": "ProposedPropertyView",
+      "type": "object"
+    },
     "RejectIn": {
       "additionalProperties": false,
       "properties": {
@@ -1656,8 +2293,8 @@
       "description": "review 노드가 interrupt(payload)로 내보내는 값.",
       "properties": {
         "contract_version": {
-          "const": "2",
-          "default": "2",
+          "const": "3",
+          "default": "3",
           "type": "string"
         },
         "review_kind": {

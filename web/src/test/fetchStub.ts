@@ -17,7 +17,10 @@ export function example<T = unknown>(name: string): T {
 export function draftOf(payloadName: string, pending: DraftView['pending_edits'] = {}): DraftView {
   const payload = example<ReviewPayload>(`ReviewPayload.${payloadName}`);
   const document = { ...example<DocumentView>('DocumentView.spec03_in_review'), review_id: payload.review_id, review_round: payload.review_round };
-  return { ...payload, document, pending_edits: pending, pending_edits_stale: false };
+  return {
+    ...payload, document, pending_edits: pending, pending_edits_stale: false,
+    ontology_proposal: null, class_suggestion: null, can_request_proposal: false, class_assignment: null
+  };
 }
 
 export interface Reply {

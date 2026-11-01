@@ -1,0 +1,175 @@
+// 온톨로지 제안(CR-003)이 서버 값만 보고 그려지는지 본다. 버튼(can_request_proposal), 상태별 카드, 고정 오류 문장,
+// 텍스트 노드로만 그리기, class_suggestion의 기본 선택·진행 버튼, class_assignment의 '사람이 지정', 목록 배지.
+// 응답은 계약 예시(contracts/examples)를 주는 fetch 대역(fetchStub.ts)이다. 서버 규칙은 백엔드 테스트가 본다.
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import type { ActionView, ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalView } from '../contract.gen';
+import { ToastProvider } from '../components/ui';
+import ReviewPage from '../pages/ReviewPage';
+import ReviewQueuePage from '../pages/ReviewQueuePage';
+import ProposalPanel from '../pages/review/ProposalPanel';
+import { draftOf, example, stubApi, type Call, type Reply } from './fetchStub';
+import { assertMatches } from './schema';
+
+const asDraft = (draft: DraftView): Reply => ({ body: draft, def: 'DraftView' });
+const asProposal = (p: OntologyProposalView, status = 200): Reply => ({ status, body: p, def: 'OntologyProposalView' });
+const proposalDraft = example<OntologyProposalView>('OntologyProposalView.spec08_draft');
+const proposalQueued = example<OntologyProposalView>('OntologyProposalView.spec08_queued');
+const proposalFailed = example<OntologyProposalView>('OntologyProposalView.spec08_failed');
+
+function leaf(code: string, label: string): ClassNode {
+  return { code, label, leaf: true, part_count: 0, children: [] };
+}
+// 반영 뒤의 클래스 트리(A-15는 현재 규칙): 볼트 둘 + 새 너트
+const treeWithNut: ClassNode = {
+  code: 'MechanicalPart', label: '기계 부품', leaf: false, part_count: 3, children: [{
+    code: 'Fastener', label: '체결 부품', leaf: false, part_count: 3, children: [
+      { code: 'Bolt', label: '볼트', leaf: false, part_count: 3, children: [leaf('HexBolt', '육각볼트'), leaf('HexFlangeBolt', '육각플랜지볼트')] },
+      { code: 'Nut', label: '너트', leaf: false, part_count: 0, children: [leaf('HexNut', '육각너트')] }
+    ]
+  }]
+};
+
+function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = [], tree: ClassNode = example<ClassNode>('ClassNode.tree')): Call[] {
+  const calls = stubApi([
+    ...extra,
+    ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
+    ['GET', /^\/classes$/, [{ body: [tree] }]] // 배열이라 def로 검사하지 않는다(트리 노드는 아래에서 따로 검사)
+  ]);
+  assertMatches('ClassNode', tree);
+  render(
+    <ToastProvider>
+      <MemoryRouter initialEntries={[`/review/${(drafts[0] as DraftView).review_id}`]}>
+        <Routes>
+          <Route path="/review/:reviewId" element={<ReviewPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>
+  );
+  return calls;
+}
+
+const requestButton = () => screen.queryByRole('button', { name: /온톨로지 제안 요청|제안 다시 요청/ });
+
+describe('온톨로지 제안', () => {
+  it('제안 버튼은 can_request_proposal일 때만 그린다', async () => {
+    open([draftOf('spec06_low_confidence')]); // 저신뢰지만 서버가 false(생성 함수 미조립 등)
+    await screen.findByLabelText('클래스 지정');
+    expect(requestButton()).toBeNull();
+    expect(screen.queryByLabelText('온톨로지 제안')).toBeNull();
+  });
+
+  it('버튼을 누르면 A-17을 한 번 보내고, A-18로 끝난 제안을 받아 서버 값으로 다시 그린다', async () => {
+    const user = userEvent.setup();
+    const calls = open(
+      [example<DraftView>('DraftView.spec08_can_request'), example<DraftView>('DraftView.spec08_proposal_draft')],
+      [
+        ['POST', /\/ontology-proposals$/, [asProposal(proposalQueued, 202)]],
+        ['GET', /^\/ontology-proposals\//, [asProposal(proposalDraft)]]
+      ]
+    );
+    await user.click(await screen.findByRole('button', { name: '온톨로지 제안 요청' }));
+    const card = await screen.findByLabelText('온톨로지 제안');
+    await within(card).findByText('제안 초안 · 관리자 검토 대기');
+    expect(within(card).getByText('육각너트')).toBeInTheDocument();
+    expect(within(card).getByText(/tolerance_missing/)).toBeInTheDocument();
+    expect(requestButton()).toBeNull(); // 서버가 can_request_proposal=false(draft가 있다)
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.body).toEqual({ reviewer: '검토자', review_round: 1 });
+    expect(calls.some((c) => c.path.startsWith('/actions'))).toBe(false); // A-16은 쓰지 않는다
+  });
+
+  it.each<[OntologyProposalView['status'], Partial<OntologyProposalView>, string]>([
+    ['queued', {}, '제안을 만드는 중'],
+    ['running', {}, '제안을 만드는 중'],
+    ['draft', {}, '제안 초안 · 관리자 검토 대기'],
+    ['invalid', { check: { errors: [{ code: 'not_additive', target: 'Class:HexBolt', message: '기존 클래스를 바꾼다' }], warnings: [], impacts: [] } }, '검사를 통과하지 못한 제안'],
+    ['approved', {}, '관리자가 승인했습니다'],
+    ['applied', { applied_version: '0.4.0' }, '새 규칙에 반영됐습니다'],
+    ['rejected', { decision_reason: '너트는 다음 분기에' }, '관리자가 반려했습니다'],
+    ['superseded', {}, '다른 제안으로 반영됐습니다']
+  ])('제안 카드는 상태 %s를 고정 문구로 보인다', (status, changes, title) => {
+    render(<ProposalPanel proposal={{ ...proposalDraft, status, ...changes }} canRequest={false} requesting={false} onRequest={() => {}} />);
+    expect(screen.getByText(title)).toBeInTheDocument();
+    if (status === 'invalid') expect(screen.getByText(/기존 클래스를 바꾼다/)).toBeInTheDocument();
+    if (status === 'applied') expect(screen.getByText('규칙 버전 0.4.0에 반영됐습니다.')).toBeInTheDocument();
+    if (status === 'rejected') expect(screen.getByText('반려 사유: 너트는 다음 분기에')).toBeInTheDocument();
+  });
+
+  it('실패는 서버가 준 고정 문장만 보이고 오류 코드나 원문을 보이지 않는다. 다시 요청은 서버가 허용할 때만', () => {
+    const { rerender } = render(<ProposalPanel proposal={proposalFailed} canRequest={false} requesting={false} onRequest={() => {}} />);
+    const card = screen.getByLabelText('온톨로지 제안');
+    expect(within(card).getByText(proposalFailed.error ?? '')).toBeInTheDocument();
+    expect(within(card).queryByText(/llm_error/)).toBeNull();
+    expect(requestButton()).toBeNull();
+    rerender(<ProposalPanel proposal={proposalFailed} canRequest requesting={false} onRequest={() => {}} />);
+    expect(screen.getByRole('button', { name: '제안 다시 요청' })).toBeInTheDocument();
+  });
+
+  it('제안의 문자열은 텍스트 노드로만 그린다(<img onerror>를 넣어도 요소가 생기지 않는다)', () => {
+    const attack = '<img src=x onerror="window.__pwned=1">';
+    const hostile: OntologyProposalView = {
+      ...proposalDraft,
+      reason: `<b>굵게</b>${attack}`,
+      classes: proposalDraft.classes.map((c) => ({ ...c, label_ko: attack, definition: `<script>alert(1)</script>`, terms: [attack] })),
+      properties: proposalDraft.properties.map((p) => ({ ...p, label_ko: attack, quote: { ...p.quote, quote: attack } })),
+      check: { errors: [{ code: 'text_rejected', target: attack, message: attack }], warnings: [], impacts: [attack] }
+    };
+    const { container } = render(<ProposalPanel proposal={hostile} canRequest={false} requesting={false} onRequest={() => {}} />);
+    expect(container.querySelector('img, script, b')).toBeNull();
+    expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
+    expect(container.textContent).toContain(attack);
+    expect(container.textContent).toContain('<script>alert(1)</script>');
+  });
+
+  it('class_suggestion이 있으면 클래스 패널의 기본 선택과 진행 버튼이 그 클래스이고, 진행은 A-13 set_class다', async () => {
+    const user = userEvent.setup();
+    const suggested = example<DraftView>('DraftView.spec08_class_suggestion');
+    const queued: ActionView = { action_id: `${suggested.review_id}-r1`, review_id: suggested.review_id, kind: 'class', status: 'queued', result: null, error: null };
+    const done: ActionView = { ...queued, status: 'done', result: { review_status: 'in_review', review_round: 2, part_no: null, returned_issues: [] } };
+    const calls = open([suggested], [
+      ['POST', /\/class$/, [{ status: 202, body: queued, def: 'ActionView' }]],
+      ['GET', /^\/actions\//, [{ body: done, def: 'ActionView' }]]
+    ], treeWithNut);
+    const panel = await screen.findByLabelText('클래스 지정');
+    await within(panel).findByRole('option', { name: '육각너트 (HexNut)' });
+    expect((within(panel).getByLabelText('다른 클래스 선택') as HTMLSelectElement).value).toBe('HexNut');
+    expect(within(panel).getByRole('group', { name: '반영된 온톨로지 제안' })).toHaveTextContent('규칙 0.4.0');
+    await user.click(within(panel).getByRole('button', { name: '제안된 클래스로 진행 (육각너트)' }));
+    await screen.findAllByLabelText('클래스 지정');
+    expect(calls.find((c) => c.path.endsWith('/class'))?.body).toMatchObject({ class_code: 'HexNut', review_round: 1 });
+  });
+
+  it('class_suggestion이 없으면 기본 선택이 없다', async () => {
+    open([draftOf('spec06_low_confidence')]);
+    const panel = await screen.findByLabelText('클래스 지정');
+    expect((within(panel).getByLabelText('다른 클래스 선택') as HTMLSelectElement).value).toBe('');
+    expect(within(panel).queryByRole('group', { name: '반영된 온톨로지 제안' })).toBeNull();
+  });
+
+  it('class_assignment가 있으면 매핑 점수 대신 "사람이 지정"을 보인다', async () => {
+    const user = userEvent.setup();
+    const assigned: DraftView = { ...draftOf('spec06_after_set_class'), class_assignment: { class_code: 'HexBolt', reviewer: 'kim', review_round: 1 } };
+    open([assigned]);
+    await user.click(await screen.findByRole('button', { name: '클래스 변경' }));
+    const panel = await screen.findByLabelText('클래스 지정');
+    expect(within(panel).getByText(/사람이 지정 · kim · 라운드 1/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/매핑 점수/)).toBeNull();
+  });
+
+  it('검토 대기 목록은 proposal_state 배지를 서버 값대로 보인다', async () => {
+    const doc = example<DocumentView>('DocumentView.spec03_in_review');
+    const page: DocumentPage = {
+      items: [{ ...doc, proposal_state: 'ready' }, { ...doc, review_id: 'R2', review_no: 'rv-0010', proposal_state: 'applied' }, { ...doc, review_id: 'R3', review_no: 'rv-0011' }],
+      total: 3, page: 1, size: 200
+    };
+    stubApi([['GET', /^\/documents/, [{ body: page, def: 'DocumentPage' }]]]);
+    render(<MemoryRouter><ReviewQueuePage /></MemoryRouter>);
+    expect(await screen.findByText('제안 검토 대기')).toBeInTheDocument();
+    expect(screen.getByText('새 클래스 반영됨')).toBeInTheDocument();
+    expect(screen.getAllByText(/^제안|^새 클래스/)).toHaveLength(2); // 제안이 없는 건(null)은 배지가 없다
+  });
+});

@@ -1,0 +1,115 @@
+"""관계 연결과 화면 값(CR-003 4.6절, E2·E23·E33). 읽을 때 계산하는 순수 함수다. 쓰지 않는다.
+
+- request_state: A-17을 받을지(거부·기존 행·새 작업). can_request_proposal은 그 결과가 '새 작업'일 때만 참이다(E2)
+- class_suggestion: 사람이 승인한 제안의 목표 클래스가 현재 스냅샷의 리프면 권한다. draft는 대상이 아니다(E23)
+- proposal_state: 목록 배지(A-03·A-11)
+- class_assignment: 사람이 지정한 분류. 결정 이력(review_action)에서 유도한다(E33)
+
+저장된 payload는 interrupt 시점 값이라 sync 뒤를 모른다. 그래서 payload에 넣지 않고 여기서 매번 계산한다(E24).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from registry.contracts import ClassAssignment, ClassSuggestion, ProposalState
+from registry.lifecycle import CLASS_ONLY_ACTIONS
+from registry.ontology.compiled import CompiledOntology
+from registry.proposals.records import HUMAN_APPROVED_STATUSES, IN_FLIGHT_STATUSES, ProposalRecord, ProposalStatus
+
+RefuseReason = Literal["not_in_review", "extracted", "no_low_confidence"]
+RequestOutcome = Literal["refused", "existing", "new"]
+
+LOW_CONFIDENCE = ("map_class", "low_confidence")  # (단계, 이슈 코드). 제안을 요청할 수 있는 검토 건의 표지
+CLASS_PREFIX = "Class:"  # new_codes 항목의 클래스 접두(records.ProposalRecord.new_codes)
+SET_CLASS = "set_class"  # review_action.action 값(ReviewAction)
+
+# 제안 상태 → 목록 요약. 표에 없는 상태는 이름 그대로다(failed·invalid·approved·rejected)
+_STATE_OF: Mapping[ProposalStatus, ProposalState] = {
+    **{s: "requested" for s in IN_FLIGHT_STATUSES},
+    "draft": "ready",
+    "applied": "applied",
+    "superseded": "applied",  # 같은 코드가 다른 승인 제안으로 이미 반영됐다(mark-synced)
+}
+
+
+@dataclass(frozen=True)
+class RequestState:
+    outcome: RequestOutcome
+    reason: RefuseReason | None = None  # outcome == "refused"
+    existing: ProposalRecord | None = None  # outcome == "existing"
+
+
+def before_extraction(payload: Mapping[str, Any]) -> bool:
+    """추출 전: 허용 조치가 set_class·reject뿐이다(lifecycle.allowed_actions가 정한 값을 그대로 읽는다)."""
+    return set(payload.get("allowed_actions") or ()) <= set(CLASS_ONLY_ACTIONS)
+
+
+def has_low_confidence(payload: Mapping[str, Any]) -> bool:
+    stage, code = LOW_CONFIDENCE
+    return any(i.get("stage") == stage and i.get("code") == code for i in payload.get("issues") or ())
+
+
+def request_state(task: Mapping[str, Any], payload: Mapping[str, Any], proposals: Sequence[ProposalRecord],
+                  proposal_key: str) -> RequestState:
+    """4.1절 3. 검토 대기·추출 전·map_class 저신뢰가 모두 참이고, 같은 키의 행이 없거나 failed면 새 작업이다."""
+    if task.get("status") != "in_review":
+        return RequestState("refused", reason="not_in_review")
+    if not before_extraction(payload):
+        return RequestState("refused", reason="extracted")
+    if not has_low_confidence(payload):
+        return RequestState("refused", reason="no_low_confidence")
+    same = next((p for p in proposals if p.proposal_key == proposal_key), None)
+    if same is not None and same.status != "failed":
+        return RequestState("existing", existing=same)
+    return RequestState("new")
+
+
+def target_of(proposal: ProposalRecord) -> str | None:
+    """제안의 목표 클래스. 관리자 수정본에 목표 클래스가 있으면 그것을 쓴다."""
+    edited = proposal.edited or {}
+    if edited.get("target_class"):
+        return str(edited["target_class"])
+    return proposal.target_class
+
+
+def class_suggestion(task: Mapping[str, Any], payload: Mapping[str, Any], proposals: Sequence[ProposalRecord],
+                     current: CompiledOntology) -> ClassSuggestion | None:
+    """E23 네 조건. proposals는 이 검토 건의 제안(최신 먼저), current는 현재 스냅샷. 라벨은 현재 스냅샷에서 읽는다."""
+    if task.get("status") != "in_review" or not before_extraction(payload):
+        return None
+    for proposal in proposals:
+        if proposal.status not in HUMAN_APPROVED_STATUSES:
+            continue
+        target = target_of(proposal)
+        if not target or f"{CLASS_PREFIX}{target}" not in proposal.new_codes or not current.is_leaf(target):
+            continue
+        info = current.class_info(target) or {}
+        return ClassSuggestion(class_code=target, label=str(info.get("label") or target),
+                               ontology_version=current.version, proposal_id=proposal.proposal_id)
+    return None
+
+
+def proposal_state(proposals: Sequence[ProposalRecord], suggestion: ClassSuggestion | None) -> ProposalState | None:
+    """최신 제안의 요약. class_suggestion이 있으면 applied다(상태 기록이 늦어도 반영은 끝났다). 제안이 없으면 None."""
+    if suggestion is not None:
+        return "applied"
+    if not proposals:
+        return None
+    status = proposals[0].status
+    return _STATE_OF.get(status, status)  # type: ignore[return-value]  # 나머지 상태는 ProposalState와 이름이 같다
+
+
+def class_assignment(actions: Sequence[Mapping[str, Any]], payload: Mapping[str, Any]) -> ClassAssignment | None:
+    """마지막 set_class 결정의 class_code가 payload의 지금 클래스와 같으면 사람이 지정한 분류다."""
+    last = next((a for a in reversed(actions) if a.get("action") == SET_CLASS), None)
+    if last is None:
+        return None
+    code = (last.get("payload") or {}).get("class_code")
+    current = (payload.get("class") or {}).get("code")
+    if not code or code != current:
+        return None
+    return ClassAssignment(class_code=str(code), reviewer=str(last.get("reviewer") or ""),
+                           review_round=int(last["review_round"]))

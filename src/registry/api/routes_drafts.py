@@ -10,7 +10,7 @@ from registry.api import requests
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES, ApiException
 from registry.api.runner import JobKind
-from registry.api.views import PayloadOutdated, check_payload_version, draft_view
+from registry.api.views import PayloadOutdated, check_payload_version
 from registry.contracts import (
     CONTRACT_VERSION, ActionView, ApplyIn, ApproveIn, ContractModel, DraftEditsIn, DraftView, RejectIn, SetClassIn,
 )
@@ -21,7 +21,8 @@ Services = Annotated[ApiServices, Depends(services)]
 
 
 def _outdated(exc: PayloadOutdated) -> ApiException:
-    """저장된 payload가 옛 계약 버전이면 409 PAYLOAD_OUTDATED. 판단은 views가 하고 여기서는 형식만 바꾼다."""
+    """저장된 payload가 옛 계약 버전이면 409 PAYLOAD_OUTDATED. 판단은 views가 하고 여기서는 형식만 바꾼다.
+    A-17(routes_proposals)도 이 함수를 쓴다(같은 형식)."""
     return ApiException(
         409, "PAYLOAD_OUTDATED",
         f"검토 초안이 옛 계약 버전({exc.stored_version})으로 저장돼 있습니다(현재 {CONTRACT_VERSION}). "
@@ -33,7 +34,7 @@ def _outdated(exc: PayloadOutdated) -> ApiException:
 @router.get("/drafts/{review_id}", response_model=DraftView, summary="A-04 검토 초안")
 def get_draft(svc: Services, review_id: str) -> DraftView:
     try:
-        return draft_view(svc.ctx, *requests.review_of(svc, review_id))
+        return requests.draft(svc, review_id)
     except PayloadOutdated as exc:
         raise _outdated(exc) from exc
 
@@ -44,7 +45,7 @@ def save_draft_edits(svc: Services, review_id: str, body: DraftEditsIn) -> Draft
     try:
         check_payload_version(*requests.review_of(svc, review_id))
         requests.save_edits(svc, review_id, body.edits, body.reviewer, body.review_round)
-        return draft_view(svc.ctx, *requests.review_of(svc, review_id))
+        return requests.draft(svc, review_id)
     except PayloadOutdated as exc:
         raise _outdated(exc) from exc
 

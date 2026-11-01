@@ -2,23 +2,28 @@
 
 구현체 조립은 context.build_backend 한 곳이다(REGISTRY_BACKEND=gold면 데모 백엔드). 앱과 라우트에는 분기가 없다.
 앱이 시작될 때 실행기의 작업 스레드를 띄우고, 끝날 때 남은 작업을 마친 뒤 연결을 닫는다.
+실행기를 띄우기 전에 남은 온톨로지 제안 작업(queued·running)을 failed(server_restarted)로 정리한다(CR-003 E36).
+대기열은 메모리라 재시작하면 사라지고, 실행기 프로세스는 하나라는 전제다.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from registry.api import routes_documents, routes_drafts, routes_parts
+from registry.api import routes_documents, routes_drafts, routes_parts, routes_proposals
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
 from registry.api.runner import Runner
 from registry.config import get_settings
 from registry.context import build_backend
 from registry.contracts import CONTRACT_VERSION, Health
+
+log = logging.getLogger(__name__)
 
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
@@ -30,9 +35,13 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         return
     settings = get_settings()
     backend = build_backend(settings)
-    runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue)
+    stale = backend.proposals.store.fail_stale(error_code="server_restarted")
+    if stale:
+        log.warning("재시작 전 남은 온톨로지 제안 작업 %d건을 failed(server_restarted)로 정리했다", stale)
+    runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals)
     runner.start()
-    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir)
+    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
+                                     proposals=backend.proposals)
     try:
         yield
     finally:
@@ -52,7 +61,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
         return Health()
 
     v1 = APIRouter(prefix="/api/v1")
-    for module in (routes_documents, routes_drafts, routes_parts):
+    for module in (routes_documents, routes_drafts, routes_parts, routes_proposals):
         v1.include_router(module.router)
     app.include_router(v1)
     return app

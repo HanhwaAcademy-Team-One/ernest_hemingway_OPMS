@@ -16,6 +16,7 @@ from registry.api.deps import ApiServices
 from registry.api.runner import Runner
 from registry.config import load_settings
 from registry.context import Backend, build_backend, build_context
+from registry.contracts import DraftView, ReviewPayload
 from registry.llm.gold_llm import GoldLibrary
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
@@ -27,6 +28,7 @@ from tests.gold.conftest import load_gold, run_gold
 
 GOLD_ENV = {**TEST_ENV, "REGISTRY_BACKEND": "gold"}
 IDS = ("review_id", "review_no", "doc_id", "doc_no")
+DRAFT_ONLY = set(DraftView.model_fields) - set(ReviewPayload.model_fields)  # A-04가 payload에 더하는 필드(문서·저장분·제안)
 
 
 @pytest.fixture
@@ -44,7 +46,7 @@ def first_payload(api: Api, stem: str) -> dict[str, Any]:
     gold = load_gold(stem)
     form = {k: v for k, v in gold["inputs"].items() if v}
     draft = api.start(gold["source"], **form)
-    return {k: v for k, v in draft.items() if k not in {"document", "pending_edits", "pending_edits_stale", *IDS}}
+    return {k: v for k, v in draft.items() if k not in {*DRAFT_ONLY, *IDS}}
 
 
 def test_demo_backend_uses_memory_repo_and_gold_library(demo: tuple[Api, Backend]) -> None:
