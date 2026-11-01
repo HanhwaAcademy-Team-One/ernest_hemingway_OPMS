@@ -7,7 +7,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { onTestFinished, vi } from 'vitest';
 import type { DocumentView, DraftView, ReviewPayload } from '../contract.gen';
+import { REVIEWER_STORAGE_KEY } from '../lib/reviewerName';
 import { assertMatches, type DefRef } from './schema';
+
+/** 검토 화면 테스트가 쓰는 검토자 이름(CR-010 J9: 이름 칸이 비면 요청을 막는다) */
+export const TEST_REVIEWER = '김검토';
+
+/** 이름 칸의 저장값을 미리 넣는다(null이면 비운다). 테스트 안에서 부르고, 테스트가 끝나면 지운다(화면에서 입력한 값도) */
+export function presetReviewer(name: string | null = TEST_REVIEWER): void {
+  if (name === null) localStorage.removeItem(REVIEWER_STORAGE_KEY);
+  else localStorage.setItem(REVIEWER_STORAGE_KEY, name);
+  onTestFinished(() => localStorage.removeItem(REVIEWER_STORAGE_KEY));
+}
 
 const examplesDir = join(__dirname, '../../../contracts/examples');
 

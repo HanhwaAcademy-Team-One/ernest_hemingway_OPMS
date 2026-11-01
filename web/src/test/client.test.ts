@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyDraft,
   approveDraft,
+  decideProposal,
+  listProposals,
   processDocument,
   rejectDraft,
   requestProposal,
@@ -48,7 +50,8 @@ describe('API 클라이언트 요청 머리(BUG-006)', () => {
     await recheckDraft('R1', anyBody);
     await requestProposal('R1', anyBody);
     await searchParts(anyBody);
-    expect(sent).toHaveLength(8);
+    await decideProposal('P1', anyBody); // CR-010 A-35
+    expect(sent).toHaveLength(9);
     for (const s of sent) {
       expect(s.headers['Content-Type']).toBe('application/json');
       expect(typeof s.body).toBe('string');
@@ -70,5 +73,20 @@ describe('API 클라이언트 요청 머리(BUG-006)', () => {
     const sent = captureFetch();
     await processDocument('D1');
     expect(sent[0]).toEqual({ method: 'POST', headers: {}, body: undefined });
+  });
+});
+
+describe('제안 목록 질의(CR-010 A-33)', () => {
+  it('status는 반복하고, 주지 않으면 빼며, 쪽·크기를 붙인다', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return new Response('{"items":[],"total":0,"page":1,"size":20}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    await listProposals();
+    await listProposals({ status: ['draft', 'accepted'], page: 2, size: 50 });
+    expect(urls.map((u) => u.replace(/^\/api\/v1/, ''))).toEqual([
+      '/ontology-proposals', '/ontology-proposals?status=draft&status=accepted&page=2&size=50'
+    ]);
   });
 });

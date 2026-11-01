@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActionView, ClassNode, DraftView, ReviewHistoryView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
-import { draftOf, example, stubApi, type Call, type Reply } from './fetchStub';
+import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Call, type Reply } from './fetchStub';
 
 function renderReview(reviewId: string) {
   return render(
@@ -34,7 +34,8 @@ const noHistory = (draft: DraftView): Reply => ({
 });
 
 /** 검토 초안(차례대로) + 승인 결과로 대역을 띄우고 화면을 그린다. extra는 기본 응답보다 먼저 본다 */
-function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = []): Call[] {
+function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = [], name: string | null = TEST_REVIEWER): Call[] {
+  presetReviewer(name);
   const calls = stubApi([
     ...extra, // 테스트가 정한 응답을 먼저 본다
     ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
@@ -247,7 +248,7 @@ describe('중복 다시 확인(CR-004 5.2절)', () => {
     expect(screen.queryByRole('region', { name: '재확인 필요' })).toBeNull();
     const order = calls.filter((c) => /\/recheck$|^\/actions\/|^\/drafts\/[^/]+$/.test(c.path)).map((c) => `${c.method} ${c.path.split('/')[1]}`);
     expect(order).toEqual(['GET drafts', 'POST drafts', 'GET actions', 'GET drafts']);
-    expect(calls.find((c) => c.path.endsWith('/recheck'))?.body).toEqual({ reviewer: '검토자', review_round: 2 });
+    expect(calls.find((c) => c.path.endsWith('/recheck'))?.body).toEqual({ reviewer: TEST_REVIEWER, review_round: 2 });
     await waitFor(() => expect(count(calls, 'GET', '/history')).toBe(2)); // 진입 때 한 번, 재개 결과 뒤 한 번
   });
 
@@ -267,3 +268,107 @@ describe('중복 다시 확인(CR-004 5.2절)', () => {
 
 /** 첫 A-04 요청 경로(검토 건 id로 끝난다) */
 const draftPath = (calls: Call[]) => (calls.find((c) => c.method === 'GET' && /^\/drafts\/[^/]+$/.test(c.path)) as Call).path;
+
+describe('검토자 이름(CR-010 J9)', () => {
+  const nameField = () => screen.getByLabelText(/검토자 이름/);
+  /** 재개 요청 하나(202 → A-16 done)의 응답 */
+  const resumed = (draft: DraftView, kind: ActionView['kind'], reviewStatus: 'in_review' | 'rejected' = 'in_review'): [string, RegExp, Reply[]][] => {
+    const queued: ActionView = { action_id: `${draft.review_id}-${kind}`, review_id: draft.review_id, kind, status: 'queued', result: null, error: null };
+    const done: ActionView = { ...queued, status: 'done', result: { review_status: reviewStatus, review_round: draft.review_round + 1, part_no: null, returned_issues: [] } };
+    return [
+      ['POST', new RegExp(`/${kind === 'class' ? 'class' : kind}$`), [asAction(queued, 202)]],
+      ['GET', /^\/actions\//, [asAction(done)]]
+    ];
+  };
+  const posted = (calls: Call[], suffix: string) => calls.find((c) => c.method === 'POST' && c.path.endsWith(suffix))?.body;
+
+  it('이름이 비면 승인 확인 창을 열지 않고 문장과 함께 이름 칸에 초점을 준다. 이름을 넣으면 열린다', async () => {
+    const user = userEvent.setup();
+    const calls = open([draftOf('spec03_round2')], [], null);
+    await screen.findByText('추출 속성 검증');
+    expect(nameField()).toHaveValue('');
+    await user.click(approveButton());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('검토자 이름을 입력해야 요청할 수 있습니다')).toBeInTheDocument();
+    expect(nameField()).toHaveFocus();
+    expect(nameField()).toHaveAttribute('aria-invalid', 'true');
+    await user.type(nameField(), '박검토');
+    expect(screen.queryByText('검토자 이름을 입력해야 요청할 수 있습니다')).toBeNull();
+    await user.click(approveButton());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
+  });
+
+  it('공백뿐인 이름도 비었다고 본다(저장·반영 요청을 보내지 않는다)', async () => {
+    const user = userEvent.setup();
+    const calls = open([draftOf('spec03_round2')], [], null);
+    await screen.findByText('추출 속성 검증');
+    await user.type(nameField(), '   ');
+    await user.clear(screen.getByLabelText('강도 등급 값'));
+    await user.type(screen.getByLabelText('강도 등급 값'), 'A4-80');
+    await user.click(screen.getByRole('button', { name: /^저장/ }));
+    expect(screen.getByText('검토자 이름을 입력해야 요청할 수 있습니다')).toBeInTheDocument();
+    expect(count(calls, 'PATCH', '')).toBe(0);
+  });
+
+  it('수정(A-05 저장·A-12 반영)은 입력한 이름을 보내고, 이름은 브라우저에 기억한다', async () => {
+    const user = userEvent.setup();
+    const d = draftOf('spec03_round2');
+    const calls = open([d, draftOf('spec03_round2')], [
+      ['PATCH', /^\/drafts\/[^/]+$/, [asDraft(draftOf('spec03_round2', { strengthGrade: 'A4-80' }))]],
+      ...resumed(d, 'apply')
+    ], null);
+    await screen.findByText('추출 속성 검증');
+    await user.type(nameField(), '박검토');
+    expect(localStorage.getItem('kplm.reviewer')).toBe('박검토');
+    await user.clear(screen.getByLabelText('강도 등급 값'));
+    await user.type(screen.getByLabelText('강도 등급 값'), 'A4-80');
+    await user.click(screen.getByRole('button', { name: /^저장/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /서버에 반영 \(1\)/ })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /서버에 반영/ }));
+    await waitFor(() => expect(count(calls, 'POST', '/apply')).toBe(1));
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ reviewer: '박검토' });
+    expect(posted(calls, '/apply')).toEqual({ reviewer: '박검토', review_round: 2 });
+  });
+
+  it('승인(A-06)은 입력한 이름을 보낸다(앞뒤 공백은 뺀다)', async () => {
+    const user = userEvent.setup();
+    const calls = open([draftOf('spec03_round2')], [], '  최승인 ');
+    await screen.findByText('추출 속성 검증');
+    expect(nameField()).toHaveValue('  최승인 ');
+    await user.click(approveButton());
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' }));
+    await screen.findByText('부품 상세 화면');
+    expect(posted(calls, '/approve')).toMatchObject({ reviewer: '최승인', review_round: 2 });
+  });
+
+  it('반려(A-07)는 입력한 이름을 보낸다', async () => {
+    const user = userEvent.setup();
+    const d = draftOf('spec03_round2');
+    const calls = open([d], resumed(d, 'reject', 'rejected'), '이반려');
+    await screen.findByText('추출 속성 검증');
+    await user.click(screen.getByRole('button', { name: '반려' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '반려 확정' }));
+    await screen.findByText('처리 현황 화면');
+    expect(posted(calls, '/reject')).toMatchObject({ reviewer: '이반려', review_round: 2 });
+  });
+
+  it('클래스 지정(A-13)은 입력한 이름을 보낸다', async () => {
+    const user = userEvent.setup();
+    const d = draftOf('spec06_low_confidence');
+    const calls = open([d, draftOf('spec06_after_set_class')], resumed(d, 'class'), '정분류');
+    await user.click(await screen.findByRole('button', { name: /이 클래스로 진행/ }));
+    await waitFor(() => expect(count(calls, 'POST', '/class')).toBe(1));
+    expect(posted(calls, '/class')).toMatchObject({ reviewer: '정분류', class_code: 'HexBolt', review_round: d.review_round });
+  });
+
+  it('중복 다시 확인(A-19)은 입력한 이름을 보낸다', async () => {
+    const user = userEvent.setup();
+    const base = draftOf('spec03_round2');
+    const d: DraftView = { ...base, resume_actions: [...base.allowed_actions, 'recheck'] };
+    const calls = open([d, d], resumed(d, 'recheck'), '한재확');
+    await user.click(await screen.findByRole('button', { name: '중복 다시 확인' }));
+    await waitFor(() => expect(count(calls, 'POST', '/recheck')).toBe(1));
+    expect(posted(calls, '/recheck')).toEqual({ reviewer: '한재확', review_round: 2 });
+  });
+});
