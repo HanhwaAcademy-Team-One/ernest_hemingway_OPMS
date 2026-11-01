@@ -17,6 +17,7 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from registry import dburl
 from registry.contracts import SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
 from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
@@ -244,6 +245,29 @@ class ReviewQueueSettings(_Section):
     recheck_part_nos_max: int = Field(gt=0, strict=True)  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다
 
 
+class PostgresSettings(_Section):
+    """운영 DB가 PostgreSQL일 때의 풀·연결 시한(CR-009 G9·G10). 처음 정한 값이고 운영하며 조정한다. SQLite면 쓰지 않는다."""
+
+    pool_size: int = Field(gt=0, strict=True)  # SQLAlchemy QueuePool(서버 조립)
+    max_overflow: int = Field(gt=0, strict=True)
+    pool_timeout_seconds: int = Field(gt=0, strict=True)  # 풀에서 연결을 기다리는 시한. lock_timeout보다 조금 크게
+    cli_pool_size: int = Field(gt=0, strict=True)  # CLI 조립(스레드 하나, max_overflow 0)
+    checkpointer_pool_size: int = Field(gt=0, strict=True)  # PostgresSaver psycopg 풀 최대 크기(min 1)
+    lock_timeout_ms: int = Field(gt=0, strict=True)  # 쓰기 잠금(advisory) 대기 한계. SQLite busy_timeout과 같은 뜻
+    statement_timeout_ms: int = Field(gt=0, strict=True)
+    idle_in_transaction_timeout_ms: int = Field(gt=0, strict=True)
+
+
+class JobSettings(_Section):
+    """영속 작업 큐(CR-009 G23~G25). 운영 DB가 PostgreSQL일 때만 쓴다. 임대 검증은 Settings가 한다(llm·retry가 필요하다)."""
+
+    lease_seconds: int = Field(gt=0, strict=True)  # 하트비트가 이만큼 끊기면 다른 인스턴스가 회수한다
+    safety_seconds: int = Field(gt=0, strict=True)  # 노드의 LLM 밖 시간(Neo4j, 운영 DB lock_timeout, 파서) 여유(G24 ⑤)
+    heartbeat_seconds: int = Field(gt=0, strict=True)
+    poll_seconds: int = Field(gt=0, strict=True)  # 회수·다른 프로세스의 넣기를 보는 폴링 간격
+    max_attempts: int = Field(gt=0, strict=True)  # 회수 포함 꺼낸 횟수 상한. 넘으면 failed
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -251,7 +275,12 @@ class Neo4jConn(_Section):
 
 
 class Settings(_Section):
-    """settings.yaml(소문자 섹션) + 환경 변수(대문자 필드)."""
+    """settings.yaml(소문자 섹션) + 환경 변수(대문자 필드).
+
+    검증 오류 메시지에 입력값을 넣지 않는다(hide_input_in_errors). 입력에는 비밀번호(NEO4J_*_PASSWORD, DB URL)가 있다(CR-009 G36).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     mapping: MappingSettings
     extract: ExtractSettings
@@ -268,11 +297,14 @@ class Settings(_Section):
     ontology_versions: OntologyVersionsSettings
     part_search: PartSearchSettings
     review_queue: ReviewQueueSettings
+    postgres: PostgresSettings  # CR-009 G9·G10
+    job: JobSettings  # CR-009 G23~G25
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
     LLM_MODEL: str = "openai:gpt-6.1-terra"
-    DATABASE_URL: str = "sqlite:///data/ops.sqlite"
+    DATABASE_URL: str = "sqlite:///data/ops.sqlite"  # sqlite 또는 postgresql+psycopg(CR-009 G3)
+    EVAL_DATABASE_URL: str = ""  # CR-009 G32. 평가 PostgreSQL. 비면 평가 PostgreSQL을 쓰지 않는다
     ONTOLOGY_DIR: str = "ontology"
     APP_ENV: str = "dev"
     NEO4J_URI: str = "bolt://localhost:7687"
@@ -298,12 +330,40 @@ class Settings(_Section):
                              f"검색 요청 스키마 경계 {SEARCH_SCHEMA_MAX_TEXT}를 넘는다")
         return self
 
+    @model_validator(mode="after")
+    def _database_urls(self) -> Settings:
+        """CR-009 G3: 운영·평가 DB URL의 드라이버는 sqlite 또는 postgresql+psycopg다. 메시지의 URL은 비밀번호를 가린다."""
+        dburl.backend(self.DATABASE_URL)
+        if self.EVAL_DATABASE_URL:
+            dburl.backend(self.EVAL_DATABASE_URL)
+        return self
+
+    @model_validator(mode="after")
+    def _lease_covers_node(self) -> Settings:
+        """CR-009 G24 ⑤: 임대는 노드 하나(node_budget) + 여유 + 하트비트 두 번보다 길어야 자기 펜싱이 회수보다 먼저 멈춘다."""
+        floor = node_budget_seconds(self) + self.job.safety_seconds + 2 * self.job.heartbeat_seconds
+        if self.job.lease_seconds <= floor:
+            raise ValueError(f"job.lease_seconds({self.job.lease_seconds})가 node_budget + safety_seconds + "
+                             f"2 × heartbeat_seconds({floor:g}) 이하다")
+        return self
+
     def neo4j_conn(self, target: Neo4jTarget = "main") -> Neo4jConn:
         """접속 정보. 운영 연결이 평가 URI를 가리키면(.env.studio) 평가 DB의 비밀번호를 쓴다."""
         if target == "eval" or self.NEO4J_URI == self.NEO4J_EVAL_URI:
             uri = self.NEO4J_EVAL_URI if target == "eval" else self.NEO4J_URI
             return Neo4jConn(uri=uri, user=self.NEO4J_USER, password=self.NEO4J_EVAL_PASSWORD)
         return Neo4jConn(uri=self.NEO4J_URI, user=self.NEO4J_USER, password=self.NEO4J_PASSWORD)
+
+
+def node_budget_seconds(settings: Settings) -> float:
+    """노드 실행 한 번이 LLM에 쓸 수 있는 최대 시간(CR-009 G24 ④): 요청 시한 × 시도 수 + 시도 사이 대기의 합.
+
+    '노드 실행 한 번 = LLM 호출 최대 한 번'을 가정한다. 대기는 settings.retry의 initial_interval × backoff^i(i = 0..시도 수-2)이고,
+    LangGraph RetryPolicy가 대기마다 더하는 지터(0~1초)와 max_interval 상한은 넣지 않는다(LLM 밖 시간과 함께 safety_seconds가 덮는다).
+    """
+    retry = settings.retry
+    waits = sum(retry.initial_interval * retry.backoff ** i for i in range(max(retry.max_attempts - 1, 0)))
+    return settings.llm.request_timeout * retry.max_attempts + waits
 
 
 _ENV_FIELDS = tuple(name for name in Settings.model_fields if name.isupper())

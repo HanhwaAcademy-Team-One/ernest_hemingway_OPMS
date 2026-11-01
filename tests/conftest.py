@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -95,10 +96,25 @@ def clean_ctx(ctx: RegistryContext) -> RegistryContext:
     return dataclasses.replace(ctx, llm=FakeLLM.clean_sample())
 
 
+def compose_services() -> dict[str, dict[str, Any]]:
+    """docker-compose.yml의 services(YAML 병합 키 <<를 푼 값)."""
+    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    return compose["services"]
+
+
 def compose_neo4j_image() -> str:
     """Neo4j 이미지 태그는 docker-compose.yml 한 곳에서만 관리한다."""
-    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    return compose["services"]["neo4j"]["image"]
+    return compose_services()["neo4j"]["image"]
+
+
+def compose_postgres_image() -> str:
+    """PostgreSQL 이미지 태그도 docker-compose.yml 한 곳에서만 관리한다(CR-009 G34)."""
+    return compose_services()["postgres"]["image"]
+
+
+def compose_postgres_initdb_args() -> str:
+    """테스트 컨테이너도 compose와 같은 initdb 인자(builtin C.UTF-8 로캘)로 만든다(CR-009 G14·G34)."""
+    return compose_services()["postgres"]["environment"]["POSTGRES_INITDB_ARGS"]
 
 
 @dataclass(frozen=True)
