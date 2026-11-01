@@ -628,6 +628,7 @@ U1~U6 구현에서 설계 본문과 달라진 것을 모았다. 본문(가번호
 | U6 | PRD #layout(8절 U6) | 디렉터리 트리에 새 파일 | 하지 않았다. 2차 묶음의 새 파일은 묶음 문서 마무리 단위가 한 번에 반영한다(슈퍼바이저 후속 결정) | CR별 문서 단위끼리 같은 트리를 고치는 충돌을 피한다 |
 | U6 | README(8절 U6) | `README.md`에 API 목록이 있으면 한 줄 | 루트 `README.md`에는 API·화면 목록이 없어 `web/README.md` '화면' 표의 `/parts` 행에 A-22·A-23과 속성 검색·분류 필터를 적었다 | 화면 표가 있는 곳(CR-007 U4와 같다) |
 | U6 | DECISIONS 결정 번호 | (정하지 않음) | CR-005 절은 새 번호 없이 이 설계서의 PS·CF·BUG-003을 그대로 쓴다 | 다른 CR이 같은 문서에 동시에 덧붙이므로 접두어 충돌을 피한다 |
+| B2-FIX-B | A-22 상한·후보 읽기 | 게이트·시한 없음, `created_ms = p.created_at.epochMillis`, `page` 상한 없음 | 동시 검색 `ConcurrencyGate(part_search.max_concurrent=4)`, 자리가 없으면 429 `SEARCH_BUSY`(`Retry-After` = `query_timeout_seconds` 올림). 후보 읽기는 `Neo4jClient.read_timed`(`unit_of_work` 시한 `part_search.query_timeout_seconds=10`)이고 넘으면 `SearchTimedOut` → 503 `SEARCH_TIMEOUT`. `created_ms`는 `created_at IS :: ZONED DATETIME`일 때만(아니면 null, 맨 뒤). LIMIT 두 배 재읽기는 INFO 로그. `page`는 1~`PAGE_MAX` | FastAPI 스레드 풀에서 무거운 검색이 몰리면 다른 API까지 막힌다. 문자열 `created_at` 하나가 검색 전체를 실패시켰다. 큰 `page`의 422는 목록 API 공통 규칙이다 |
 
 ### 9절 '슈퍼바이저가 정할 것'의 결과
 

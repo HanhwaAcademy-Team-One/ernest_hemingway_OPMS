@@ -28,6 +28,7 @@ from registry.normalizing import (MAX_INTEGER_DIGITS, Result, clean_text, is_nul
 from registry.ontology.compiled import CompiledOntology
 from registry.similarity import same_value
 from registry.stores.product_repo import CandidateScope, ProductRepo
+from registry.stores.product_repo import SearchTimedOut as SearchTimedOut  # 라우트가 503으로 바꾼다(B2-FIX-B)
 
 # contracts.CriterionErrorReason과 같은 값·같은 순서(tests/unit/test_contracts.py가 고정한다)
 CRITERION_ERRORS: tuple[str, ...] = (
@@ -491,7 +492,8 @@ def unique_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def search(snapshot: CompiledOntology, products: ProductRepo, request: PartSearchIn, settings: Settings) -> SearchResult:
-    """A-22. 스냅샷 하나로 해석·계획·점수를 한다(PS13). 오류는 ClassNotFound·PageTooLarge·CriteriaInvalid·SearchTooBroad."""
+    """A-22. 스냅샷 하나로 해석·계획·점수를 한다(PS13). 오류는 ClassNotFound·PageTooLarge·CriteriaInvalid·SearchTooBroad,
+    후보 읽기 시한 초과는 저장소의 SearchTimedOut(B2-FIX-B)."""
     cfg = settings.part_search
     scope_classes(snapshot, request.class_code)
     size = page_size(request, cfg)

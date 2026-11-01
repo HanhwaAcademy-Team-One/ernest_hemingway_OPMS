@@ -616,6 +616,13 @@ class ClassNode(ContractModel):
 
 T = TypeVar("T")
 
+# 목록 API 쪽 번호 상한(B2-FIX-B). page는 1~PAGE_MAX이고 넘으면 422 INVALID_REQUEST다(A-08·A-11·A-21·A-22·A-29).
+# 오프셋 (PAGE_MAX-1) × 가장 큰 쪽 크기(SEARCH_SCHEMA_MAX_PAGE_SIZE 1000)가 약 1억이라 SQLite OFFSET·Neo4j SKIP(int64)과
+# Neo4j 목록 조각 인덱스(32비트, 2^31-1)보다 한참 아래다(tests/unit/test_contracts.py가 고정). 쪽 크기 200 × 10만 쪽 = 2천만 건이라
+# 운영 목록에는 닿지 않는다. 운영 임계값이 아니라 입력 경계라 settings에 두지 않는다
+PAGE_MAX = 100_000
+PageNumber = Annotated[int, Field(ge=1, le=PAGE_MAX)]
+
 
 class Page(ContractModel, Generic[T]):
     items: list[T]
@@ -643,7 +650,7 @@ class ReviewQueueQuery(ContractModel):
     class_code: str | SkipJsonSchema[None] = Field(default=None, alias="class", max_length=64)  # 리프 또는 상위(하위 전부)
     supplier: str | SkipJsonSchema[None] = Field(default=None, max_length=64)  # 협력사 코드(A-14)
     order: QueueOrder = "oldest"  # 업로드 시각 기준(D13)
-    page: int = Field(default=1, ge=1)
+    page: PageNumber = 1  # 1~PAGE_MAX(B2-FIX-B)
     size: int = Field(default=50, ge=1, le=200)  # A-11과 같은 상한
 
     @model_validator(mode="after")
@@ -773,7 +780,7 @@ class PartSearchIn(ContractModel):
     class_code: SearchText
     criteria: list[PartSearchCriterionIn] = Field(min_length=1, max_length=SEARCH_SCHEMA_MAX_CRITERIA)
     mode: SearchMode = "all"
-    page: int = Field(default=1, ge=1)
+    page: PageNumber = 1  # 1~PAGE_MAX(B2-FIX-B)
     # 생략하면 part_search.page_size. settings 상한(max_page_size) 초과는 422 INVALID_REQUEST
     # 제약을 Annotated 안에 둔다(유니온 바깥 Field의 ge·le는 JSON Schema에 표준 키워드로 나가지 않는다)
     size: Annotated[int, Field(ge=1, le=SEARCH_SCHEMA_MAX_PAGE_SIZE)] | SkipJsonSchema[None] = None

@@ -265,6 +265,24 @@ class OpsRepo(Protocol):
         """최근 올린 문서부터."""
         ...
 
+    # ---- B2-FIX-B: 목록(A-11·A-21)의 쪽 단위 묶음 읽기. 단건 메서드(get_source_doc·current_payload·find_earlier_doc·
+    # latest_action)와 같은 뜻이고 키가 없으면 없는 것이다. 문장 수가 쪽 크기에 따라 늘지 않는다
+    def source_docs_by_ids(self, doc_ids: Sequence[str]) -> dict[str, SourceDocRecord]:
+        """doc_id → 문서. 없는 id는 빠진다."""
+        ...
+
+    def current_payloads(self, review_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """review_id → 가장 큰 라운드의 payload. payload가 없는 건은 빠진다."""
+        ...
+
+    def earlier_docs(self, shas: Mapping[str, str]) -> dict[str, SourceDocRecord]:
+        """{doc_id: sha256} → doc_id마다 같은 sha256인 다른 문서 중 가장 먼저 올린 것(find_earlier_doc과 같은 순서). 없으면 빠진다."""
+        ...
+
+    def latest_actions(self, review_ids: Sequence[str]) -> dict[str, ActionRecord]:
+        """review_id → 마지막 작업(latest_action과 같은 순서). 작업이 없는 건은 빠진다."""
+        ...
+
     def documents_by_ids(self, doc_ids: list[str]) -> list[dict[str, Any]]:
         """부품 상세(A-09)의 연결 문서: [{doc_id, doc_no, filename, review_id, review_no, linked_at, storage_key}].
         이 운영 DB에 없는 문서는 빠진다. storage_key는 views가 source_kind로 바꾸고 응답에서 뺀다(CR-006)."""
@@ -649,6 +667,8 @@ def _action(row: ApiActionRow) -> ActionRecord:
 
 
 _TASK_STATUSES = frozenset(get_args(TaskStatus))
+# 검토 건의 마지막 작업 순서(latest_action·latest_actions). 같은 라운드의 작업이 여럿이면 나중에 만든 것(B2-FIX-B에서 동점 규칙을 더함)
+_LATEST_ACTION_ORDER = (ApiActionRow.review_round.desc(), ApiActionRow.created_at.desc(), ApiActionRow.action_id.desc())
 _TRANSITION_FIELDS = _TASK_FIELDS - {"status"}  # 상태는 to로만 쓴다
 
 
@@ -1159,7 +1179,7 @@ class SqlOpsRepo:
     def latest_action(self, review_id: str) -> ActionRecord | None:
         with self.read_session() as s:
             row = s.scalars(select(ApiActionRow).where(ApiActionRow.review_id == review_id)
-                            .order_by(ApiActionRow.review_round.desc()).limit(1)).first()
+                            .order_by(*_LATEST_ACTION_ORDER).limit(1)).first()
             return _action(row) if row else None
 
     def update_action(self, action_id: str, **fields: Any) -> None:
@@ -1249,6 +1269,59 @@ class SqlOpsRepo:
             rows = s.execute(query.order_by(SourceDocRow.uploaded_at.desc(), ReviewTaskRow.review_id.desc())
                              .offset((page - 1) * size).limit(size)).all()
         return [_task_record(task, doc_no) for task, doc_no in rows], total
+
+    # ---- B2-FIX-B: 목록의 쪽 단위 묶음 읽기(read_session, 각 한 문장)
+
+    def source_docs_by_ids(self, doc_ids: Sequence[str]) -> dict[str, SourceDocRecord]:
+        if not doc_ids:
+            return {}
+        with self.read_session() as s:
+            rows = s.scalars(select(SourceDocRow).where(SourceDocRow.doc_id.in_(sorted(set(doc_ids)))))
+            return {r.doc_id: _doc(r) for r in rows}
+
+    def current_payloads(self, review_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        if not review_ids:
+            return {}
+        ids = sorted(set(review_ids))
+        latest = (select(ReviewPayloadRow.review_id.label("review_id"),
+                         func.max(ReviewPayloadRow.review_round).label("review_round"))
+                  .where(ReviewPayloadRow.review_id.in_(ids)).group_by(ReviewPayloadRow.review_id).subquery())
+        query = (select(ReviewPayloadRow.review_id, ReviewPayloadRow.payload)
+                 .join(latest, and_(ReviewPayloadRow.review_id == latest.c.review_id,
+                                    ReviewPayloadRow.review_round == latest.c.review_round)))
+        with self.read_session() as s:
+            return {review_id: payload for review_id, payload in s.execute(query)}
+
+    def earlier_docs(self, shas: Mapping[str, str]) -> dict[str, SourceDocRecord]:
+        if not shas:
+            return {}
+        # sha256마다 가장 먼저 올린 둘만 남긴다. 첫째가 자기 자신이면 둘째가 '먼저 올린 다른 문서'다(창 함수는 바깥에서 거른다)
+        rn = func.row_number().over(partition_by=SourceDocRow.sha256,
+                                    order_by=(SourceDocRow.uploaded_at, SourceDocRow.doc_id))
+        ranked = (select(SourceDocRow.doc_id.label("doc_id"), rn.label("rn"))
+                  .where(SourceDocRow.sha256.in_(sorted(set(shas.values())))).subquery())
+        query = (select(SourceDocRow).join(ranked, ranked.c.doc_id == SourceDocRow.doc_id).where(ranked.c.rn <= 2)
+                 .order_by(SourceDocRow.sha256, ranked.c.rn))
+        firsts: dict[str, list[SourceDocRecord]] = {}
+        with self.read_session() as s:
+            for row in s.scalars(query):
+                firsts.setdefault(row.sha256, []).append(_doc(row))
+        out: dict[str, SourceDocRecord] = {}
+        for doc_id, sha in shas.items():
+            other = next((d for d in firsts.get(sha, []) if d["doc_id"] != doc_id), None)
+            if other is not None:
+                out[doc_id] = other
+        return out
+
+    def latest_actions(self, review_ids: Sequence[str]) -> dict[str, ActionRecord]:
+        if not review_ids:
+            return {}
+        rn = func.row_number().over(partition_by=ApiActionRow.review_id, order_by=_LATEST_ACTION_ORDER)
+        ranked = (select(ApiActionRow.action_id.label("action_id"), rn.label("rn"))
+                  .where(ApiActionRow.review_id.in_(sorted(set(review_ids)))).subquery())
+        query = select(ApiActionRow).join(ranked, ranked.c.action_id == ApiActionRow.action_id).where(ranked.c.rn == 1)
+        with self.read_session() as s:
+            return {row.review_id: _action(row) for row in s.scalars(query)}
 
     def documents_by_ids(self, doc_ids: list[str]) -> list[dict[str, Any]]:
         if not doc_ids:

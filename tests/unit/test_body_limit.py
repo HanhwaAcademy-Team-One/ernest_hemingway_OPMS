@@ -18,7 +18,7 @@ from registry.api.body_limit import (
 )
 from registry.config import BodyLimitRoute, BodyLimitSettings, Settings
 from registry.contracts import (
-    SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT, ApiError, PartSearchIn,
+    PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT, ApiError, PartSearchIn,
 )
 from tests.api_util import Api, ApiFactory, api_factory
 
@@ -264,10 +264,10 @@ SEARCH = "/api/v1/parts/search"
 
 def largest_search_body(class_code: str = "가" * SEARCH_SCHEMA_MAX_TEXT) -> bytes:
     """계약 스키마 경계를 모두 채운 검색 본문. 문자열은 기본 다국어 평면 문자이고 유니코드 이스케이프(ensure_ascii)와
-    들여쓰기로 보내 바이트가 가장 크다(settings.yaml 행의 계산 근거와 같은 가정)."""
+    들여쓰기로 보내 바이트가 가장 크다(settings.yaml 행의 계산 근거와 같은 가정). page는 계약 상한 PAGE_MAX(B2-FIX-B)."""
     text = "가" * SEARCH_SCHEMA_MAX_TEXT
     criteria = [{"kind": "range", "prop_key": text, "min": text, "max": text}] * SEARCH_SCHEMA_MAX_CRITERIA
-    body = {"class_code": class_code, "criteria": criteria, "mode": "similar", "page": 10**9,
+    body = {"class_code": class_code, "criteria": criteria, "mode": "similar", "page": PAGE_MAX,
             "size": SEARCH_SCHEMA_MAX_PAGE_SIZE}
     PartSearchIn.model_validate(body)  # 스키마에 맞는 본문이다
     return json.dumps(body, ensure_ascii=True, indent=2).encode("ascii")

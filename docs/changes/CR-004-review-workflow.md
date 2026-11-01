@@ -863,6 +863,7 @@ C0·U1~U4·W1·W2 구현에서 설계 본문과 달라진 것을 모았다(각 �
 | W2 | 오류 배너(기존 동작 수정) | — | 재개가 실패한 뒤 다시 읽을 때(`load(keepError)`) 방금 보인 오류 배너(409 등)를 지우지 않는다 | 기존 화면은 실패 직후 다시 읽기가 배너를 지워 409 이유가 사라졌다(설계 7.3 W2 '409 오류 배너' 항목을 지키려면 필요했다) |
 | W2 | `proposal.test.tsx` | — | 대역에 A-20 경로 한 줄(`ReviewHistoryView.registered`). 기대값은 그대로 | 검토 화면이 진입 때 이력을 읽는다 |
 | U5 | PRD 예시 테스트 | — | `test_contracts.py`의 PRD resume 예시 줄 수 7 → 8(recheck 한 줄)과 그 줄이 계약을 통과하는지 확인. `test_issues.py`에 PRD 6절 '이름' 열 = `IssueCode.label` 비교를 더했다 | 설계 8절 U5가 PRD #contract에 recheck 예시를, #issues에 이름 열을 더한다 |
+| B2-FIX-B | 목록 조회(6.6절·D10·D11, 25 S3·db 사소) | `requests.documents`가 행마다 `get_source_doc`·`current_payload`(+`find_earlier_doc`·`latest_action`)를 읽고, 카드 `group`은 payload의 `group_of` | 쪽 단위 묶음 읽기 넷(`OpsRepo.source_docs_by_ids`·`current_payloads`·`earlier_docs`·`latest_actions`, `views.PageReads`)으로 문장 수가 쪽 크기와 무관하다(200건 기준 약 800 → 일정). 카드 `group`은 저장된 `queue_group`(+저장분이면 `pending_edits`)이고 저장값이 없을 때만 payload로 계산한다. `latest_action`은 같은 라운드 동점이면 나중에 만든 것(`created_at`·`action_id` 내림차순). `ReviewQueueQuery.page` 상한 `PAGE_MAX`(10만, 넘으면 422) | 규칙이 바뀌고 `migrate review-queue` 전이면 카드와 탭이 어긋났다. 큰 `page`는 int64 넘침으로 500이었다. 동점 규칙이 없으면 단건·묶음 읽기가 다른 작업을 고를 수 있다 |
 
 ### 남은 일(묶음 후속)
 

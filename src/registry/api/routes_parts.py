@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -9,10 +10,11 @@ from fastapi import APIRouter, Depends, Query
 from registry import part_search  # CR-005
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES, ApiException
+from registry.api.gates import GateBusy  # B2-FIX-B
 from registry.api.views import ProvenanceMissing, class_tree, part_export, part_summary, part_view
 from registry.api.views import part_search_page, search_property_views  # CR-005
 from registry.context import require
-from registry.contracts import ClassNode, PartExport, PartPage, PartView, SupplierView
+from registry.contracts import PAGE_MAX, ClassNode, PartExport, PartPage, PartView, SupplierView
 from registry.contracts import PartSearchIn, PartSearchPage, SearchPropertyView  # CR-005
 from registry.ontology.compiled import CompiledOntology
 from registry.ops_commands import MIGRATE_PARTS  # 이전 전 품목을 푸는 운영 명령(CR-002 D11)
@@ -38,7 +40,7 @@ def list_parts(
     svc: Services,
     q: str | None = None,
     class_code: Annotated[str | None, Query(alias="class", description="리프 또는 상위 클래스(하위 전부 포함)")] = None,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=PAGE_MAX)] = 1,  # B2-FIX-B. 넘으면 422
     size: Annotated[int, Query(ge=1, le=500)] = 20,
 ) -> PartPage:
     snapshot = _snapshot(svc)
@@ -78,11 +80,11 @@ def list_classes(svc: Services) -> list[ClassNode]:
 
 
 SearchError = (part_search.ClassNotFound | part_search.PageTooLarge | part_search.CriteriaInvalid
-               | part_search.SearchTooBroad)
+               | part_search.SearchTooBroad | part_search.SearchTimedOut)
 
 
 def _search_error(exc: SearchError) -> ApiException:
-    """part_search의 예외 → 404 CLASS_NOT_FOUND / 422 INVALID_REQUEST·INVALID_CRITERIA·SEARCH_TOO_BROAD."""
+    """part_search의 예외 → 404 CLASS_NOT_FOUND / 422 INVALID_REQUEST·INVALID_CRITERIA·SEARCH_TOO_BROAD / 503 SEARCH_TIMEOUT."""
     if isinstance(exc, part_search.ClassNotFound):  # 분류 정의가 없으면 요청을 해석할 수 없다(PS2)
         return ApiException(404, "CLASS_NOT_FOUND", "분류를 찾을 수 없습니다", {"class_code": exc.class_code})
     if isinstance(exc, part_search.PageTooLarge):
@@ -90,6 +92,10 @@ def _search_error(exc: SearchError) -> ApiException:
                             {"size": exc.size, "max_page_size": exc.max_page_size})
     if isinstance(exc, part_search.CriteriaInvalid):
         return ApiException(422, "INVALID_CRITERIA", "검색 조건을 해석할 수 없습니다", {"errors": exc.errors})
+    if isinstance(exc, part_search.SearchTimedOut):  # B2-FIX-B. 읽기 전용이라 되돌릴 것이 없다
+        return ApiException(503, "SEARCH_TIMEOUT",
+                            "검색이 시간 안에 끝나지 않았습니다. 조건을 더 넣어 좁히거나 잠시 뒤 다시 시도하세요",
+                            {"timeout_seconds": exc.timeout_seconds})
     labels = "·".join(n["label"] for n in exc.narrow_by)
     hint = f"{labels} 값을 넣어 좁히거나 하위 분류를 고르세요" if labels else "하위 분류를 고르세요"
     return ApiException(422, "SEARCH_TOO_BROAD", f"후보가 {exc.limit}개를 넘습니다. {hint}",
@@ -97,18 +103,34 @@ def _search_error(exc: SearchError) -> ApiException:
 
 
 SEARCH_ERRORS = (part_search.ClassNotFound, part_search.PageTooLarge, part_search.CriteriaInvalid,
-                 part_search.SearchTooBroad)  # SearchError와 같은 넷
+                 part_search.SearchTooBroad, part_search.SearchTimedOut)  # SearchError와 같은 다섯
+
+
+def _search_busy(exc: GateBusy, timeout_seconds: float) -> ApiException:
+    """동시 검색 상한(B2-FIX-B) → 429 SEARCH_BUSY + Retry-After. 자리는 늦어도 후보 읽기 시한 안에 비므로 그 값(초, 올림)을 준다."""
+    wait = math.ceil(timeout_seconds)
+    return ApiException(429, "SEARCH_BUSY", "검색 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요",
+                        {"max_concurrent": exc.max_concurrent, "retry_after_seconds": wait},
+                        headers={"Retry-After": str(wait)})
 
 
 @router.post("/parts/search", response_model=PartSearchPage, summary="A-22 부품 속성 검색")
 def search_parts(svc: Services, body: PartSearchIn) -> PartSearchPage:
-    """현재 스냅샷 하나로 조건을 해석하고 후보를 읽어 일치·점수·정렬·쪽 넘김한다(PS13·4.2절). 쓰기 없음."""
-    snapshot = _snapshot(svc)
+    """현재 스냅샷 하나로 조건을 해석하고 후보를 읽어 일치·점수·정렬·쪽 넘김한다(PS13·4.2절). 쓰기 없음.
+    동시 검색은 search_gate 자리 안에서만 한다(B2-FIX-B, 자리가 없으면 기다리지 않고 429)."""
     try:
-        result = part_search.search(snapshot, require(svc.ctx.products, "products"), body, svc.settings)
-    except SEARCH_ERRORS as exc:
-        raise _search_error(exc) from exc
-    return part_search_page(snapshot, result)
+        release = svc.search_gate.try_enter()
+    except GateBusy as exc:
+        raise _search_busy(exc, svc.settings.part_search.query_timeout_seconds) from exc
+    try:
+        snapshot = _snapshot(svc)
+        try:
+            result = part_search.search(snapshot, require(svc.ctx.products, "products"), body, svc.settings)
+        except SEARCH_ERRORS as exc:
+            raise _search_error(exc) from exc
+        return part_search_page(snapshot, result)
+    finally:
+        release()
 
 
 @router.get("/classes/{class_code}/search-properties", response_model=list[SearchPropertyView],

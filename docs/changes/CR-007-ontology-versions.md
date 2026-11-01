@@ -963,6 +963,7 @@ U1~U4 구현에서 설계 본문과 달라진 것을 모았다. 본문(가번호
 | U3 | 화면 파일(8절 U3 소유 파일) | `VersionsPage.tsx`·`VersionPage.tsx`·`DiffPage.tsx` | 더해 `web/src/pages/ontology/common.tsx`(배지·요약 표·제안 목록·경로 도우미·JSON `<pre>`), `SchemaView.tsx`(상세의 스키마 탭) | 세 화면이 같은 조각을 쓰고, 스키마 탭이 커서 상세 파일에서 나눴다. 새 UI 라이브러리는 없다 |
 | U4 | README(8절 U4) | `README.md`에 웹 화면 목록이 있으면 한 줄 | 루트 `README.md`에는 화면 목록이 없어 `web/README.md`의 '화면' 표에 한 줄 | 화면 표가 있는 곳 |
 | U4 | DECISIONS 결정 번호 | (정하지 않음) | CR-007 절의 결정 요약 표는 새 번호를 만들지 않고 이 설계서의 V 번호를 그대로 쓴다 | 다른 CR이 같은 문서에 동시에 덧붙이므로 접두어 충돌을 피한다 |
+| B2-FIX-B | `page` 상한(V17)·Neo4j 장애(25 S5) | `page ≥ 1`이고 상한 없음(큰 `page`는 빈 쪽). `_meta`·목록의 Neo4j 오류는 처리하지 않음(500) | `page`는 1~`PAGE_MAX`(10만, `contracts.py`, 넘으면 422. 상한 안에서는 그대로 `SLICE_BOUND`로 잘라 빈 쪽). `ServiceUnavailable`·`SessionExpired`·`TransientError`는 목록·메타데이터·스냅샷·비교 어느 단계든 503 `ONTOLOGY_BUSY`(`retry_after_seconds` = `snapshot_wait_seconds`, `Retry-After`) | 목록 API 공통 상한으로 맞췄다(슈퍼바이저 B2-FIX 결정, `test_list_huge_page_is_empty_not_error`의 10**6·10**30은 422 테스트로 옮김). 일시 장애를 500으로 내면 화면이 서버 오류로 보인다. 새 오류 코드 없이 기존 503 관례를 쓴다 |
 
 ### 9절 '슈퍼바이저가 정할 것'의 결과
 
