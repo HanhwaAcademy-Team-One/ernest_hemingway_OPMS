@@ -975,6 +975,8 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 
 코딩 에이전트는 아래를 하지 않는다. 사용자가 확인하고 직접 반영·승인·실행한다.
 
+> **11/02 처리 현황('3차 묶음 요약')**: (a) CLAUDE.md는 B안으로 모두 반영(735874e, 문안 없던 셋 포함). (b) PostgreSQL 의존성은 승인돼 CR-009로 들어갔다. (c) 브라우저 확인은 아직 사람 몫(3차 항목과 함께 '3차 묶음 요약 → 사용자 반영 대기 (b)'). (d) 개발 DB는 이전 대신 초기화했다. (e) 후속은 각 CR 절에 남는다.
+
 #### (a) CLAUDE.md 개정 문안(원문 그대로 모음)
 
 **CR-003**('CR-003 온톨로지 제안 Agent'의 'CLAUDE.md 개정 필요', 기획 4.2절 문장 그대로):
@@ -1069,6 +1071,51 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 | CR-003 | 일괄 제안 모드, 제안 품질 eval, 웹 승인(SSO 뒤), 충돌한 approved 정리 CLI | 2단계 |
 
 '구현 기록'의 '남은 일' 표에도 같은 항목이 행으로 있다(사이드바 검토 대기 건수, 재시작 회복 F1 ~ CLAUDE.md 개정 F7 등).
+
+## 3차 묶음 요약(11/02)
+
+사용자가 11/02에 정한 여덟 가지(초기화, CLAUDE.md B안, 데모 시드 커밋, PostgreSQL 바로 도입, neosemantics 검토, 제안 그래프·웹 판단, 사이드바 스크롤, 모델 낮추기)를 슈퍼바이저(opms-56)가 설계서 → 교차 검토(25·db) → worktree 병렬 구현 → 단위별 diff 검토 → 마무리 교차 검토(B3-FIX-A·B3-FIX-B) 순서로 처리해 test/temp에 반영했다. 계약은 `contract_version` "5"(CR-010), 운영 DB 스키마는 Alembic HEAD `0002_job`, reconcile 검사는 13(작업 큐, CR-009)·14(웹 판단, CR-010)이 더해졌다.
+
+### 지시와 처리
+
+| # | 사용자 지시(11/02) | 처리 | 기록 |
+| --- | --- | --- | --- |
+| 1 | 개발 DB 초기화 | 사용자 지시로 슈퍼바이저가 실행. `data/neo4j`·`data/uploads`·`ops.sqlite`·`checkpoints.sqlite*`를 지우지 않고 `D:\opms_backup61102-dev-reset`로 옮긴 뒤 `ontology sync`(0.3.0) → `seed load`(3품목) → `seed load --seed-dir data/demo_seed`(12품목·협력사 4) → `reconcile` '어긋난 건 없음'. 데모 시드가 있어 이 DB의 신규 품번은 `P-00000000016`부터 | 이 절 |
+| 2 | CLAUDE.md 개정 B안 | 슈퍼바이저가 문안을 고치고 사용자가 권한 화면에서 승인. 2차 묶음 문안 전부와 문안이 없던 셋(735874e), CR-011(9b274e9), CR-010 다섯 문장(9259533), CR-009 기술 스택·명령어·하지 말 것(7de339a) | 각 CR 절 |
+| 3 | 데모 시드·샘플 새 품번으로 커밋 | D-h 규칙대로 `B-10236`~`B-10243`·`F-2002`~`F-2005` → `P-00000000004`~`P-00000000015`, 샘플 파일 이름 6개 변경, `data/samples/README.md`에 대응표(fba86a7). git 밖 원본은 `D:\opms_backup61102-untracked-samples` | 'CR-001 품번 체계' D-h |
+| 4 | PostgreSQL 바로 도입(compose로 neo4j와 함께) | CR-009(M1 운영 DB·M2 체크포인터·M3 영속 작업 큐). compose `postgres`·`postgres-eval`, 의존성 다섯(M0 승인). M4 다중 프로세스·M5 outbox는 밖 | 'CR-009' 절, `docs/changes/CR-009-postgresql.md` |
+| 5 | neosemantics(n10s) 검토 | **도입하지 않는다**(아래 'n10s 검토') | 이 절 |
+| 6 | 제안 온톨로지를 그래프로 보고 웹에서 등록 판단 | CR-010(A-33~A-35, 서버 계산 그래프 + 직접 그린 SVG, accepted·declined, 판단 기록 표, 공용 검토자 이름 입력) | 'CR-010' 절 |
+| 7 | 사이드바를 내리면서 보기 | BUG-005(메뉴 영역만 따로 스크롤, 얇은 막대) | `docs/changes/BUG-005-sidebar-scroll.md` |
+| 8 | 모델을 Terra나 Luna로 | CR-011: 기본 `openai:gpt-6.1-terra`(Sol 단가의 1/2). 'GPT-6.1 Luna'는 공식 문서에 없어 GPT-6 Luna는 평가 후보로만 | D23, `docs/changes/CR-011-llm-model.md` |
+| — | (교차 검토에서) | BUG-006: Host·쓰기 Origin·본문 형식 검사(DNS rebinding 방어). 뒤에 load 테스트 회귀(테스트 Host 허용 패치 범위)를 고침 | `docs/changes/BUG-006-host-and-csrf-guard.md` |
+| — | (마무리 검토) | B3-FIX-A(CR-010: 덮어 그리기 순환 500 등), B3-FIX-B(CR-009: 회수 작업이 남의 processing에 들어가는 경합 등) | 각 설계서 '구현 중 달라진 점' |
+
+### n10s 검토(11/02)
+
+- **결론**: 도입하지 않는다. CLAUDE.md의 'Neo4j 플러그인 없음'을 그대로 둔다(7de339a에 이유 한 줄).
+- **사실(11/02 확인)**: Neo4j 5.26용 릴리스는 `neosemantics-5.26.0.jar`(2025-09-02) 하나이고 jackson 2.18.0을 묶어 Neo4j 시작 실패 보고(#343)가 있다. 고친 5.26.1은 미배포. 2025.06.1은 Neo4j 2025.06.2 대상. Neo4j Labs 프로젝트로 '운영·준운영 환경용이 아님' 고지(2026-10-09). Apache-2.0
+- **시험(임시 컨테이너)**: `n10s.rdf.export.cypher`는 내부 노드 id IRI를 내 표준 OWL·SKOS가 아니다. `n10s.onto.import`는 `code` 없는 `:Class`를 만들어 sync가 지우지 못한다. SHACL은 `xsd:double`을 지원하지 않고 `:Part`의 클래스가 관계라 클래스별 shape를 걸 수 없다
+- **요청과의 관계**: 제안 그래프 보기는 n10s가 필요 없다(제안은 반영 전 운영 DB에만 있고, Neo4j에 넣으면 원칙 2와 sync 삭제에 걸린다). CR-010이 n10s 없이 구현했다
+- **나중에 RDF가 필요하면**: `CompiledOntology`에서 파이썬으로 OWL·SKOS를 내보내는 길(rdflib 승인 필요)이 먼저다. 외부 시스템이 라이브 RDF 끝점을 요구할 때만 내보내기 전용 n10s 컨테이너를 검토한다
+- 사용자가 따로 진행 중인 n10s fork 개선과는 무관하다
+
+### 2차 묶음 미결 지적 3건(25)의 반영
+
+| 지적 | 반영 |
+| --- | --- |
+| stage_review가 interrupt보다 먼저 in_review를 쓰는 틈(CLI resume claim 경합) | B2-FIX-A가 막았다(CLI resume은 그래프가 interrupt에 멈춘 뒤에만 claim). 쓰는 위치는 노드 구조상 그대로. 회수 경로의 같은 틈은 B3-FIX-B `settle`이 막는다 |
+| runner.slot의 무조건 processing 쓰기 | B2-FIX-A에서 제거 |
+| 워터마크가 커밋 순서 id라는 전제(PostgreSQL 시퀀스) | CR-009 G7: 쓰기는 advisory 잠금 하나로 직렬화돼 id 발급 순서 = 커밋 순서 |
+
+### 사용자 반영 대기(3차)
+
+- **(a) Terra 품질 확인**: `.env`에 `OPENAI_API_KEY`·`LANGSMITH_API_KEY`를 넣고 `uv run registry eval prepare` → `uv run python eval/run_eval.py --split smoke --repetitions 3`(기본 Terra). 수용 기준과 Sol 기준선은 D23·CR-011. 결과를 D23의 '실측(11/xx, Terra)'에 적는다. 안 되면 `.env`에 `LLM_MODEL=openai:gpt-6.1-sol`
+- **(b) 브라우저 확인**: 2차 묶음 (c) 목록 + BUG-005(작은 창 높이·접힌 레일), BUG-006(개발 화면 흐름, Swagger 'Try it out', 다른 포트의 페이지에서 쓰기 요청이 403), CR-010(제안 목록 → 그래프·표·키보드 → 판단·검토자 이름, 검토 화면 모든 조치가 입력한 이름으로 기록)
+- **(c) 운영 DB를 PostgreSQL로 바꾸는 시점**: 지금 `.env`의 `DATABASE_URL`은 SQLite다. 바꿀 때: 서버·CLI 끔 → `.env`의 `DATABASE_URL`을 `.env.example`의 PostgreSQL 줄로 → `uv run registry migrate schema --apply` → `uv run registry ping`. 지금 개발 DB는 11/02에 초기화돼 옮길 데이터가 거의 없으므로 새로 시작을 권한다(옮기려면 README의 `migrate ops-db`·`migrate checkpoints` 순서)
+- **(d) 평가 PostgreSQL 실제 확인**: `.env`에 `EVAL_DATABASE_URL`을 넣고 `uv run registry eval prepare` 앞뒤로 운영 DB 행 수가 같은지 본다(에이전트는 사용자 로컬 서비스를 쓰지 않아 testcontainers로만 확인했다)
+- **(e) 운영 배포 때**: `settings.yaml` `api.request_guard.allowed_origins`를 `[]`로(5173은 개발 전용)
+- **(f) 정리**: `D:\opms_backup\`(초기화·샘플 백업), `D:\opms_wt\`(작업 폴더·메모·검토 기록), `D:\ernest_hemingway_OPMS_wt\`
 
 ## CR-009 PostgreSQL 도입: 운영 DB·체크포인터·영속 작업 큐 (11/02)
 
@@ -1443,14 +1490,14 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 인덱스 계획 테스트 | 원인은 계획기가 `:Class(code)`에서 출발하는 계획을 고른 것(가설 A). 쿼리 힌트와 awaitIndexes로 고쳤다(구현 기록 '정한 세부' 7행 '인덱스 계획') | 끝 |
 | CI | GitHub Actions 워크플로는 푸시 후 아직 결과를 확인하지 않았다 | 다음 PR |
 | BUG-001 | 업로드 화면 '파일 선택' 버튼으로 고른 파일이 목록에 추가되지 않던 문제를 고쳐 `test/temp`에 머지했다(db44051). 브라우저 확인은 남았다(`docs/changes/BUG-001-upload-file-input.md`) | 사람이 확인 |
-| 개발 DB 초기화(CR-001 D-g) | CR-001 전에 만든 개발 DB는 형식 기록이 없고 발급 이력이 있어 예약이 `PartNoFormatUnrecorded`로 멈춘다. 'CR-001 품번 체계'의 절차를 사용자가 직접 실행한다(에이전트는 실행하지 않는다) | 사람이 실행 |
-| CLAUDE.md 용어 예시 | 용어 절의 품번 예시(`B-10234`, `P-000001`)가 옛 형식이다. 사용자 영역이라 CR-001에서 고치지 않았다. 새 예시는 `P-00000000001` | 사람이 고침 |
-| 미추적 시드(CR-001 D-h) | `data/demo_seed/`·`data/samples/`는 옛 번호 그대로다. 새 형식으로 바꿀 때의 규칙은 'CR-001 품번 체계'의 '미추적 시드 데이터' | 주인이 커밋할 때 |
+| 개발 DB 초기화(CR-001 D-g) | CR-001 전에 만든 개발 DB는 형식 기록이 없고 발급 이력이 있어 예약이 `PartNoFormatUnrecorded`로 멈춘다. 'CR-001 품번 체계'의 절차를 사용자가 직접 실행한다(에이전트는 실행하지 않는다) | 11/02 사용자 지시로 슈퍼바이저가 초기화('3차 묶음 요약') |
+| CLAUDE.md 용어 예시 | 용어 절의 품번 예시(`B-10234`, `P-000001`)가 옛 형식이다. 사용자 영역이라 CR-001에서 고치지 않았다. 새 예시는 `P-00000000001` | 11/02 반영(B안, 735874e) |
+| 미추적 시드(CR-001 D-h) | `data/demo_seed/`·`data/samples/`는 옛 번호 그대로다. 새 형식으로 바꿀 때의 규칙은 'CR-001 품번 체계'의 '미추적 시드 데이터' | 11/02 `P-00000000004`~`15`로 바꿔 커밋(fba86a7) |
 | CR-002 후보 | `:Part.created_by_review='seed'`와 `REFERS_TO.review_id='seed'` 표지값을 없애고 `:Part`에도 출처를 둔다. CR-002(11/01)로 했다: `:Part.record_origin`, 표지값 제거, 처음 출처 보존, reconcile 검사 6·7·8, `migrate parts`·`migrate review-payloads`, 계약 2('CR-002 출처 기록') | 끝 |
-| 개발 DB 이전·초기화(CR-002) | 개발 DB에 `'seed'` 표지값과 CR-001 이전 모양 예약이 남아 있다. 'CR-002 출처 기록'의 운영 순서로 이전하거나 CR-001 D-g 절차로 초기화한다. 사용자가 고르고 직접 실행한다(에이전트는 실행하지 않는다) | 사람이 실행 |
+| 개발 DB 이전·초기화(CR-002) | 개발 DB에 `'seed'` 표지값과 CR-001 이전 모양 예약이 남아 있다. 'CR-002 출처 기록'의 운영 순서로 이전하거나 CR-001 D-g 절차로 초기화한다. 사용자가 고르고 직접 실행한다(에이전트는 실행하지 않는다) | 11/02 초기화로 끝 |
 | `record_origin` 인덱스 | `record_origin`으로 거르는 쿼리는 reconcile(운영 도구)뿐이고 `:Part` 전체를 훑는다. 지금 규모에서는 필요 없다. 규모가 커지면 일반 인덱스를 검토한다(CR-002 9절 미결) | 규모가 커질 때 |
-| 시드 묶음 구분 | 다른 시드 묶음(`data/seed/`, `data/demo_seed/`)끼리 같은 번호면 둘 다 `seed`라 서로 덮어쓴다. 시드 묶음을 가르는 기록은 CR-002 범위 밖('CR-002 출처 기록'의 '미추적 시드 묶음') | 미추적 시드를 커밋할 때 |
-| CLAUDE.md 개정(CR-003) | 기획 4.2절 ①~⑤ 문장과 '명령어' 절의 `registry ontology proposal` 한 줄('CR-003 온톨로지 제안 Agent'의 'CLAUDE.md 개정 필요'). 코딩 에이전트는 CLAUDE.md를 고치지 않는다 | 사용자가 반영 |
+| 시드 묶음 구분 | 다른 시드 묶음(`data/seed/`, `data/demo_seed/`)끼리 같은 번호면 둘 다 `seed`라 서로 덮어쓴다. 시드 묶음을 가르는 기록은 CR-002 범위 밖('CR-002 출처 기록'의 '미추적 시드 묶음') | 11/02 커밋 때 번호가 겹치지 않게 매김(데모 시드는 4~15). 묶음 구분 기록은 여전히 없음 |
+| CLAUDE.md 개정(CR-003) | 기획 4.2절 ①~⑤ 문장과 '명령어' 절의 `registry ontology proposal` 한 줄('CR-003 온톨로지 제안 Agent'의 'CLAUDE.md 개정 필요'). 코딩 에이전트는 CLAUDE.md를 고치지 않는다 | 11/02 반영(B안: 사용자 지시로 슈퍼바이저가 고치고 사용자가 승인, 735874e) |
 | 일괄 제안 모드(CR-003 2단계) | 반려·저신뢰 건을 묶어 제안한다. '부품이 아님'과 '분류 없음'을 어떻게 가를지(점검 G3)를 그때 정한다 | 2단계 |
 | 제안 품질 eval(CR-003 2단계) | 제안 품질 평가 세트(기획 7.2, P7). 지금 테스트는 가짜 LLM뿐이고, 실제 모델 결과는 참고로만 본다 | 2단계 |
 | 참고 문서 영향 분석(CR-003 2단계) | `ProposalService`의 `reference_docs`(gold 등 참고 문서의 표기 일치 후보 변화)를 조립에서 넘기지 않는다. 새 표기가 기존 문서의 후보 순위를 바꾸는지는 지금 gold·eval 회귀로만 본다 | 2단계 |
@@ -1473,7 +1520,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 체크포인터 `list()` 금지 검사(CR-008 F5) | `get_state_history`·`checkpointer.list`를 끝까지 읽지 않는 호출을 정적 테스트로 막는다 | 다음 실행기 변경 때 |
 | 실제 모델 측정(CR-008 F6) | 작업 스레드 2·4로 실제 모델 측정(공급자 429, 호출 지연). 통과하면 `runner_workers` 4 검토 | 비용·비밀 값을 정한 뒤(S2) |
 | CLAUDE.md 개정(CR-008 F7) | '명령어' 절에 부하 확인 한 줄. 문안은 CR-008 설계서 '사용자 반영 대기' | 사용자가 반영 |
-| CLAUDE.md 개정(CR-006·2차 묶음) | CR-006 설계서 10절 1~4(명령어 `migrate sources`·`reconcile --verify-sources`, 단건 실행 설명, 원칙 16 보충, Studio 보관 폴더)와 문안이 없는 `migrate review-queue`·`retry --from-processing`·이전 순서. 모두 '2차 묶음 요약'의 '사용자 반영 대기 (a)'에 모았다 | 사용자가 반영 |
+| CLAUDE.md 개정(CR-006·2차 묶음) | CR-006 설계서 10절 1~4(명령어 `migrate sources`·`reconcile --verify-sources`, 단건 실행 설명, 원칙 16 보충, Studio 보관 폴더)와 문안이 없는 `migrate review-queue`·`retry --from-processing`·이전 순서. 모두 '2차 묶음 요약'의 '사용자 반영 대기 (a)'에 모았다 | 11/02 반영(735874e) |
 
 ### 작업 방식
 
