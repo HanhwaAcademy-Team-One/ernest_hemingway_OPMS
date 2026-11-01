@@ -15,7 +15,7 @@ from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
@@ -108,6 +108,30 @@ class ReconcileSettings(_Section):
     stale_reservation_days: int = Field(ge=1, strict=True)  # 이보다 오래된 진행 중 검토 건의 active 예약을 보고한다
 
 
+class OntologyProposalSettings(_Section):
+    """온톨로지 제안(CR-003 E11·E35). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    max_calls: int = Field(gt=0, strict=True)  # 제안 1건의 LLM 호출 상한(일시 오류 재시도는 세지 않는다)
+    max_blocks: int = Field(gt=0, strict=True)  # 프롬프트에 넣는 블록 수 상한
+    max_chars: int = Field(gt=0, strict=True)  # 넣는 블록 텍스트 합계 상한
+    max_new_classes: int = Field(gt=0, strict=True)
+    max_new_properties: int = Field(gt=0, strict=True)
+    max_new_concepts: int = Field(gt=0, strict=True)
+    max_terms_per_target: int = Field(gt=0, strict=True)
+    max_label_length: int = Field(gt=0, strict=True)  # 라벨·pref_label·표기
+    max_definition_length: int = Field(gt=0, strict=True)
+    max_reason_length: int = Field(gt=0, strict=True)
+    min_quote_chars: int = Field(gt=0, strict=True)  # 인용 최소 길이(짧은 인용은 아무 데나 맞는다)
+    max_quote_chars: int = Field(gt=0, strict=True)
+    max_llm_output_bytes: int = Field(gt=0, strict=True)  # llm_output 저장 상한
+
+    @model_validator(mode="after")
+    def _quote_range(self) -> OntologyProposalSettings:
+        if self.min_quote_chars > self.max_quote_chars:
+            raise ValueError("ontology_proposal.min_quote_chars가 max_quote_chars보다 크다")
+        return self
+
+
 class Neo4jConn(_Section):
     uri: str
     user: str
@@ -128,6 +152,7 @@ class Settings(_Section):
     api: ApiSettings
     part_no: PartNoSettings
     reconcile: ReconcileSettings
+    ontology_proposal: OntologyProposalSettings
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"

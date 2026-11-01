@@ -3,6 +3,11 @@
 - Neo4jOntologySource: 운영. OntologyVersion.snapshot을 읽어 역직렬화하고 버전 키로 프로세스 안에서 캐시한다
 - FileOntologySource: 테스트·검사 스크립트. 원본을 compile_ontology로 컴파일한다(노드는 원본을 직접 읽지 않는다)
 노드는 load(state["ontology_version"])만 부른다.
+
+반영된 적 있는 코드의 이력(OntologyHistory, CR-003 E19)도 여기서 구현한다. 노드가 보는 OntologySource는 넓히지 않고,
+제안 서비스·CLI만 Backend.proposals.history로 받는다.
+- Neo4jOntologyHistory: 모든 :OntologyVersion 스냅샷의 코드 합집합(diff.history_of). 쿼리 결과의 순서에 기대지 않는다
+- FileOntologyHistory: 원본 디렉터리 하나 = 버전 하나라 그 버전의 코드가 곧 이력이다(데모 백엔드·테스트)
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from registry.ontology.compiled import CompiledOntology
+    from registry.ontology.diff import CodeHistory
     from registry.stores.neo4j_client import Neo4jClient
 
 
@@ -100,3 +106,35 @@ class Neo4jOntologySource:
                 raise OntologyVersionNotFound(f"Neo4j에 온톨로지 버전 {version}이 없다")
             self._cache[version] = CompiledOntology.from_json(record["snapshot"])
         return self._cache[version]
+
+
+class FileOntologyHistory:
+    """FileOntologySource의 버전 하나가 이력 전부다(지운 코드가 생길 수 없다)."""
+
+    def __init__(self, source: FileOntologySource) -> None:
+        self.source = source
+
+    def codes_ever(self) -> CodeHistory:
+        from registry.ontology.diff import history_of
+
+        return history_of([self.source.compiled])
+
+
+class Neo4jOntologyHistory:
+    """매번 모든 :OntologyVersion을 읽는다(sync로 버전이 늘어난다). 스냅샷은 버전이 불변이므로 역직렬화 결과를 캐시한다.
+    합집합(diff.history_of)만 쓰므로 ALL_VERSION_SNAPSHOTS의 순서(버전 문자열 순)에 기대지 않는다."""
+
+    def __init__(self, client: Neo4jClient) -> None:
+        self.client = client
+        self._cache: dict[str, CompiledOntology] = {}
+
+    def codes_ever(self) -> CodeHistory:
+        from registry.ontology import queries
+        from registry.ontology.compiled import CompiledOntology
+        from registry.ontology.diff import history_of
+
+        records = self.client.read(lambda tx: [r.data() for r in tx.run(queries.ALL_VERSION_SNAPSHOTS)])
+        for record in records:
+            if record["version"] not in self._cache:
+                self._cache[record["version"]] = CompiledOntology.from_json(record["snapshot"])
+        return history_of(self._cache[r["version"]] for r in records)

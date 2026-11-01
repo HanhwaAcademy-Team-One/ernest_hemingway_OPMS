@@ -6,6 +6,8 @@ data/specs 사양서의 .llm.json) + 임시 SQLite 운영 DB + InMemorySaver. Ne
 
 reconcile의 운영 도구 읽기(RegistryAudit: 예약·출처 검사)도 제품 저장소를 만드는 같은 자리에서 짝을 맞춰 만든다(Backend.audit). 노드는 쓰지 않으므로
 RegistryContext에는 넣지 않는다.
+온톨로지 제안 묶음(ProposalDeps: 제안 저장·코드 이력·생성 함수, CR-003)도 같은 자리에서 운영 DB·온톨로지와 짝을 맞춰 만든다(Backend.proposals).
+생성 함수(generate)는 아직 조립하지 않는다(None이면 A-17은 501, E37).
 """
 
 from __future__ import annotations
@@ -23,11 +25,13 @@ from langgraph.runtime import Runtime
 
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
 from registry.llm.client import LLM, CallBudget, get_chat_model
-from registry.ontology.source import Neo4jOntologySource, OntologySource
+from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
+from registry.proposals.records import ProposalDeps
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
+from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit, Neo4jRegistryAudit, RegistryAudit
 
 if TYPE_CHECKING:
@@ -63,13 +67,15 @@ def build_context(settings: Settings) -> RegistryContext:
     return _main_context(settings)[0]
 
 
-def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit]:
-    """운영 구현체와, 제품 저장소(Neo4jProductRepo)와 같은 드라이버를 읽는 운영 도구 읽기(예약·출처 검사)."""
+def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit, ProposalDeps]:
+    """운영 구현체와, 제품 저장소(Neo4jProductRepo)와 같은 드라이버를 읽는 운영 도구 읽기(예약·출처 검사),
+    같은 운영 DB 엔진·드라이버를 쓰는 제안 묶음."""
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
+    ops = SqlOpsRepo(settings.DATABASE_URL)
     ctx = RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
         products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format()),
-        ops=SqlOpsRepo(settings.DATABASE_URL),
+        ops=ops,
         parsers=build_parsers(settings.upload),
         llm=get_chat_model(settings),
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
@@ -78,7 +84,8 @@ def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit]:
         register_mode=settings.REGISTER_MODE,
         neo4j=neo4j,
     )
-    return ctx, Neo4jRegistryAudit(neo4j)
+    proposals = ProposalDeps(store=SqlProposalStore(ops), history=Neo4jOntologyHistory(neo4j), generate=None)
+    return ctx, Neo4jRegistryAudit(neo4j), proposals
 
 
 @contextmanager
@@ -96,13 +103,16 @@ def open_graph(settings: Settings) -> Iterator[Graph]:
 @dataclass(frozen=True)
 class Backend:
     """웹 API와 CLI reconcile이 쓰는 구현체 묶음(build_backend). 그래프는 실행기의 작업 스레드가 open_graph()로 연다.
-    audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다."""
+    audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사(reconcile 전용)다.
+    proposals는 ctx.ops와 같은 운영 DB, ctx.ontology와 같은 온톨로지를 읽는 제안 묶음(CR-003)이다. build_backend는 늘 채운다.
+    None은 조립을 거치지 않고 Backend를 직접 만든 경우(제안을 쓰지 않는 테스트)뿐이다."""
 
     ctx: RegistryContext
     audit: RegistryAudit
     upload_dir: Path
     open_graph: Callable[[], AbstractContextManager[Graph]]
     close: Callable[[], None]
+    proposals: ProposalDeps | None = None
 
 
 def build_backend(settings: Settings) -> Backend:
@@ -112,9 +122,9 @@ def build_backend(settings: Settings) -> Backend:
         raise ValueError(f"REGISTRY_BACKEND는 {BACKENDS} 중 하나다: {settings.REGISTRY_BACKEND!r}")
     if settings.REGISTRY_BACKEND == GOLD_BACKEND:
         return _demo_backend(settings)
-    ctx, audit = _main_context(settings)
+    ctx, audit, proposals = _main_context(settings)
     return Backend(ctx=ctx, audit=audit, upload_dir=PROJECT_ROOT / "data" / "uploads",
-                   open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx))
+                   open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals)
 
 
 def _demo_backend(settings: Settings) -> Backend:
@@ -153,8 +163,10 @@ def _demo_backend(settings: Settings) -> Backend:
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
+    # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30)
+    proposals = ProposalDeps(store=SqlProposalStore(ops), history=FileOntologyHistory(ontology), generate=None)
     return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products), upload_dir=work / "uploads",
-                   open_graph=lambda: nullcontext(graph), close=close)
+                   open_graph=lambda: nullcontext(graph), close=close, proposals=proposals)
 
 
 def close_context(ctx: RegistryContext) -> None:
