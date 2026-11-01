@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from registry import service
 from registry.api import app as app_module
-from registry.api.runner import ABANDONED, SETTLED, SKIPPED, Runner
+from registry.api.runner import ABANDONED, RECOVERY_SKIPPED, SETTLED, SKIPPED, Runner
 from registry.config import PROJECT_ROOT, load_settings
 from registry.context import RegistryContext, build_backend, clean_up_at_start
 from registry.graph import NODES, build_graph
@@ -349,6 +349,83 @@ def test_recovered_start_does_not_enter_when_a_later_live_job_owns_the_review(wo
     new.done(first)
     assert runner.run_pending() == 1 and world.task(review_id)["status"] == "in_review"
     assert [(r["kind"], r["status"]) for r in jobs_of(ops, review_id)] == [("start", "done"), ("retry", "done")]
+
+
+def test_recovered_retry_on_a_paused_thread_settles_its_own_processing_to_in_review(world: World,
+                                                                                    tmp_path: Path) -> None:
+    """25 B3-FIX-B 확인 D1 재현: 그래프가 검토 대기로 멈춘 뒤 기록이 실패해 failed가 된 건을 다시 처리한다(failed → processing,
+    retry queued). 첫 꺼냄을 포기해 다시 꺼낸 retry는 settle이고, 넣을 때 잡은 자기 processing을 in_review(결과 필드)로 되돌린다.
+    살아 있는 작업 없이 processing이 남지 않는다(검사 12 깨끗)."""
+    ops = ops_of(world.ctx)
+    first = world.runner(world.queue())
+    review_id = world.submit_start(first)
+    assert first.run_pending() == 1 and world.task(review_id)["status"] == "in_review"
+    assert ops.transition_review_task(review_id, from_={"in_review"}, to="failed", failed_reason="멈춘 뒤 기록 실패")
+    queue = world.queue()
+    runner = world.runner(queue)
+    with runner.slot() as submit:
+        service.claim_review(world.ctx, review_id, from_={"failed"})
+        submit(Job(review_id, "retry"))
+    job = queue.take(block=False)
+    assert job is not None and job.attempt == 1
+    queue.done(job, abandoned=True)  # 첫 펜스의 시간 조건에서 LeaseLost(포기)에 해당
+    again = queue.take(block=False)
+    assert again is not None and (again.kind, again.attempt) == ("retry", 2)
+    stages: list[str] = []
+    assert world.runner(queue, on_stage=lambda _r, s: stages.append(s)).execute(world.graph, again) == SETTLED
+    queue.done(again)
+    assert stages == []  # 그래프를 다시 돌리지 않았다
+    task = world.task(review_id)
+    assert (task["status"], task["review_round"]) == control_status(tmp_path, "start")
+    assert task["failed_reason"] is None and task["ontology_version"] is not None
+    assert [(r["kind"], r["status"]) for r in jobs_of(ops, review_id)] == [("start", "done"), ("retry", "done")]
+    audit = SqlJobAudit(ops, job_settings(), wall=world.clock.wall)
+    assert service.audit_processing(ops, audit) == []
+    service.claim_resume(world.ctx, review_id)  # 그 라운드를 재개할 수 있다
+
+
+def test_recovered_paused_start_leaves_a_web_resume_claim_in_the_insert_gap(world: World) -> None:
+    """settle의 진입은 진행 중인 다른 api_action이 있으면 하지 않는다: 웹 재개는 api_action과 processing 진입을 한 트랜잭션에
+    쓰고 작업 행은 다음 트랜잭션에 쓴다(G22 넣기 틈). 그 틈에 회수된 start가 그 processing을 in_review로 되돌리면 안 된다."""
+    ops = ops_of(world.ctx)
+    old = world.queue()
+    review_id = world.submit_start(world.runner(old))
+    finished_without_done(world, old)
+    ops.create_action(action_id=f"{review_id}-r1", review_id=review_id, review_round=1, kind="approve",
+                      request={"action": "approve", "reviewer": "kim"}, claim=RESUME_FROM)  # 작업 행은 아직 없다
+    new = world.queue(later=LATER)
+    first = new.take(block=False)
+    assert first is not None and (first.kind, first.attempt) == ("start", 2)
+    assert world.runner(new).execute(world.graph, first) == SETTLED
+    assert world.task(review_id)["status"] == "processing"  # 웹 재개가 잡은 processing 그대로
+    action = ops.get_action(f"{review_id}-r1")
+    assert action is not None and action["status"] == "queued"
+
+
+def test_skipped_recovered_resume_job_fails_its_action_at_once(world: World) -> None:
+    """25 사소 S1: 회수된 재개 작업이 진입하지 않으면(나중에 넣은 살아 있는 작업이 쥠) 그 api_action을 바로 failed로 쓴다
+    (A-16 대기가 시한까지 기다리지 않고, 시작 정리·검사 13까지 진행 중으로 남지 않는다)."""
+    ops = ops_of(world.ctx)
+    old = world.queue()
+    runner = world.runner(old)
+    review_id = world.submit_start(runner)
+    runner.run_pending()
+    action_id = world.submit_approve(runner, review_id)
+    run_and_die(world, old)  # 승인 작업을 꺼낸 뒤 바로 죽음
+    assert ops.transition_review_task(review_id, from_={"processing"}, to="failed", failed_reason="다른 쪽이 끝냄")
+    new = world.queue(later=LATER)
+    later_runner = world.runner(new)
+    with later_runner.slot() as submit:
+        service.claim_review(world.ctx, review_id, from_={"failed"})
+        submit(Job(review_id, "retry"))
+    first = new.take(block=False)
+    assert first is not None and (first.kind, first.attempt) == ("approve", 2)
+    assert world.runner(new).execute(world.graph, first) == SKIPPED
+    new.done(first)
+    action = ops.get_action(action_id)
+    assert action is not None and (action["status"], action["error"]) == ("failed", RECOVERY_SKIPPED)
+    assert world.task(review_id)["status"] == "processing"  # retry가 쥔 processing 그대로
+    assert later_runner.run_pending() == 1 and world.task(review_id)["status"] == "in_review"
 
 
 def test_fence_db_error_before_the_failure_record_still_records_failed(ctx: RegistryContext,

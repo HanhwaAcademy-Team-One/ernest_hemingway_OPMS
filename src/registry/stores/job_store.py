@@ -8,6 +8,7 @@ PostgreSQL에서만 의미가 있는 FOR UPDATE SKIP LOCKED 경합은 tests/post
 그 안에서 ① 회수(G25) ② 꺼내기(돌고 있지 않은 검토 건의 가장 먼저 넣은 queued, FOR UPDATE SKIP LOCKED)를 한다.
 결과 정리(회수·포기가 상한에서 failed로 만든 작업의 검토 건·api_action·제안)는 **같은 쓰기 세션**의 문장으로 한다(B3-FIX-B:
 G25 ③의 '커밋 뒤 정리'는 그 틈에 CLI가 잡은 processing을 덮을 수 있었다. 세션 도우미만 쓰므로 중첩 쓰기는 없다).
+정리는 그 세션의 저장점 안이다. 정리가 실패하면 정리만 롤백하고(로그) 회수·포기·꺼내기는 커밋한다. 빠진 정리는 검사 13이 보고한다.
 검토 건의 processing → failed는 그 검토 건에 이 행 말고 살아 있는 파이프라인 작업 행이 없을 때만이다(25 S1).
 임대(G24): 이 인스턴스가 쥔 작업마다 하트비트 스레드가 heartbeat_at을 갱신하고, assert_held가 시간 조건과 DB 소유를 함께 본다.
 인스턴스 표지 claimed_by는 프로세스 시작(이 객체 생성)마다 새 ULID를 넣어, 같은 호스트에서 다시 켠 서버도 다른 인스턴스다.
@@ -156,7 +157,7 @@ def _clean_up(s: Session, record: Mapping[str, Any]) -> None:
     """상한에서 failed가 된 작업 하나의 결과 정리(G25 ③). 그 작업 행을 failed로 바꾼 **같은 쓰기 세션**에서 부른다(B3-FIX-B).
     파이프라인: 검토 건 processing → failed(job_attempts_exhausted)는 그 검토 건에 다른 살아 있는 파이프라인 작업 행이 없을 때만
     (있으면 그 작업이 processing을 쥔다), 재개면 자기 api_action failed. propose: 제안 failed(server_restarted). 모두 조건부·멱등이다.
-    여기서 난 예외는 세션째 롤백된다(회수·포기도 되돌아가 다음 회차가 다시 한다)."""
+    회수·포기는 _clean_up_isolated로 부른다(정리 예외는 저장점까지만 롤백한다)."""
     if record["kind"] == "propose":
         if record["proposal_id"]:
             _fail_proposal(s, record["proposal_id"])
@@ -170,8 +171,21 @@ def _clean_up(s: Session, record: Mapping[str, Any]) -> None:
         _fail_action(s, record["action_id"], ATTEMPTS_EXHAUSTED)
 
 
+def _clean_up_isolated(s: Session, record: Mapping[str, Any]) -> None:
+    """_clean_up을 저장점 안에서(db 검토, B3-FIX-B 뒤). 정리 문장이 실패하면 그 정리만 저장점으로 롤백하고 로그를 남긴다.
+    회수·포기(작업 행 failed)와 같은 세션의 꺼내기는 그대로 커밋된다. 세션째 롤백하면 정리가 매번 실패할 때 다음 폴링이 같은 행을
+    먼저 회수하다 또 실패해 큐 전체가 멈춘다. 정리가 빠진 상한 실패는 검사 13(uncleaned)이 보고한다(G25 ③).
+    PostgreSQL은 실패한 문장이 트랜잭션을 중단 상태로 만들지만 저장점 롤백이 그 상태를 푼다."""
+    try:
+        with s.begin_nested():
+            _clean_up(s, record)
+    except Exception:
+        log.warning("상한 실패 작업의 결과 정리 실패(정리만 롤백, 검사 13이 보고): %s %s %s", record["kind"],
+                    record["review_id"], record["job_id"], exc_info=True)
+
+
 def clean_up_failed(ops: SqlOpsRepo, record: Mapping[str, Any]) -> None:
-    """_clean_up을 쓰기 세션 하나로(Protocol 밖 도구). 회수·포기는 이것이 아니라 자기 세션에서 _clean_up을 부른다."""
+    """_clean_up을 쓰기 세션 하나로(Protocol 밖 도구). 회수·포기는 이것이 아니라 자기 세션에서 _clean_up_isolated를 부른다."""
     with ops.write_session() as s:
         _clean_up(s, record)
 
@@ -349,7 +363,8 @@ class SqlJobQueue:
         return None
 
     def _recover(self, s: Session, now: datetime, cutoff: str) -> None:
-        """G25 ①②: 다른 인스턴스의 만료 running을 next_state로. 상한에 닿아 failed가 되면 같은 세션에서 결과를 정리한다(_clean_up)."""
+        """G25 ①②: 다른 인스턴스의 만료 running을 next_state로. 상한에 닿아 failed가 되면 같은 세션의 저장점에서 결과를 정리한다
+        (_clean_up_isolated: 정리가 실패해도 회수·꺼내기는 커밋된다)."""
         stmt = (select(*_COLUMNS)
                 .where(JobRow.status == "running", JobRow.claimed_by != self.claimed_by, JobRow.heartbeat_at < cutoff)
                 .order_by(JobRow.created_at, JobRow.job_id)
@@ -364,7 +379,7 @@ class SqlJobQueue:
             log.warning("만료된 작업을 회수했다(%s): %s %s %s 꺼냄 %d회 이전 %s", state, row["kind"], row["review_id"],
                         row["job_id"], row["attempts"], row["claimed_by"])
             if state == "failed":
-                _clean_up(s, {**row, **values})
+                _clean_up_isolated(s, {**row, **values})
 
     def _claim(self, s: Session, now: datetime) -> JobRecord | None:
         """G23 ②: 돌고 있지 않은 검토 건의 가장 먼저 넣은 queued 하나를 running으로(FOR UPDATE SKIP LOCKED, RETURNING)."""
@@ -431,7 +446,9 @@ class SqlJobQueue:
     def enter_recovered(self, job: Job, from_: Collection[str]) -> bool:
         """JobQueue.enter_recovered(B3-FIX-B, db D1). 시간 조건 펜스(assert_held) 뒤 쓰기 세션 하나에서: 이 작업 행이 아직 이
         인스턴스·이 회차의 running인가(아니면 LeaseLost) → 같은 검토 건에 이 행보다 나중에 넣은(created_at이 큰) 살아 있는
-        파이프라인 작업 행이 있으면 진입하지 않는다(False) → 검토 건 from_ → processing 조건부 전이(지면 False)."""
+        파이프라인 작업 행이 있으면 진입하지 않는다(False) → 이 작업 것이 아닌 진행 중 api_action이 있어도 진입하지 않는다(False:
+        웹 재개가 api_action과 processing 진입을 커밋했고 작업 행은 아직 없다, 넣기 틈 G22. b3-fc: settle이 그 processing을
+        in_review로 되돌리지 않게) → 검토 건 from_ → processing 조건부 전이(지면 False)."""
         self.assert_held(job)
         assert job.job_id is not None
         with self.ops.write_session() as s:
@@ -442,6 +459,11 @@ class SqlJobQueue:
                          JobRow.kind.in_(sorted(PIPELINE_KINDS)))
             if s.scalar(select(exists().where(later))):
                 log.warning("회수한 작업보다 나중에 넣은 살아 있는 작업이 있어 진입하지 않는다: %s %s", job.kind, job.review_id)
+                return False
+            foreign = and_(ApiActionRow.review_id == job.review_id, ApiActionRow.status.in_(ACTION_IN_FLIGHT),
+                           ApiActionRow.action_id != (job.action_id or ""))
+            if s.scalar(select(exists().where(foreign))):
+                log.warning("회수한 작업의 것이 아닌 진행 중 재개 요청이 있어 진입하지 않는다: %s %s", job.kind, job.review_id)
                 return False
             statuses: set[TaskStatus] = set(from_)  # type: ignore[arg-type]  # 부르는 쪽이 TaskStatus만 넘긴다
             return _transition(s, job.review_id, statuses, "processing", {})
@@ -573,7 +595,7 @@ class SqlJobQueue:
 
     def _abandon(self, job: Job) -> None:
         """포기(G42): next_state가 queued면 claimed_by를 비우고 attempts는 그대로, failed면 lease_abandoned.
-        failed가 됐으면 같은 세션에서 결과를 정리한다(_clean_up, B3-FIX-B)."""
+        failed가 됐으면 같은 세션의 저장점에서 결과를 정리한다(_clean_up_isolated: 정리가 실패해도 포기는 커밋된다)."""
         assert job.job_id is not None
         state = job_recovery.next_state(job.attempt, self.settings.max_attempts)
         values: dict[str, Any] = {"status": state, "updated_at": iso(self.wall())}
@@ -583,7 +605,7 @@ class SqlJobQueue:
                     .returning(*_COLUMNS))
             row = s.execute(stmt).mappings().first()
             if row is not None and state == "failed":
-                _clean_up(s, _record(row))
+                _clean_up_isolated(s, _record(row))
         if row is None:
             log.warning("포기한 작업을 돌려놓지 않음(다른 쪽이 이미 가져감): %s %s", job.kind, job.job_id)
             return
