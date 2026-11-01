@@ -1,5 +1,5 @@
 // 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21,
-// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32)와 contract.gen.ts를 따른다.
+// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35)와 contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
@@ -12,6 +12,7 @@ import type {
   DraftView,
   ErrorBody,
   OntologyDiffView,
+  OntologyProposalPage,
   OntologyProposalView,
   OntologySchemaView,
   OntologyVersionPage,
@@ -21,6 +22,9 @@ import type {
   PartSearchIn,
   PartSearchPage,
   PartView,
+  ProposalDecisionIn,
+  ProposalDecisionResult,
+  ProposalGraphView,
   ProposalRequestIn,
   RecheckIn,
   RejectIn,
@@ -218,6 +222,32 @@ export const getOntologySchema = (version: string) =>
 // A-32 두 버전 비교(base → target)
 export const diffOntologyVersions = (base: string, target: string) =>
   request<OntologyDiffView>('GET', `/ontology/versions/${seg(base)}/diff/${seg(target)}`);
+
+// CR-010 온톨로지 제안 목록·그래프·웹 판단. 그래프(노드·간선·상태·배치 칸)와 판단 가능 여부(allowed·blockers)는 서버가 정한다.
+// 409·403·503도 ApiError로 받아 화면이 서버 문장과 고정 안내를 보인다(자동 재시도 없음)
+/** A-33 목록 질의. status는 여러 번 줄 수 있고, 주지 않으면 서버 기본(draft·invalid·accepted·declined)이다 */
+export interface ProposalListQuery {
+  status?: OntologyProposalView['status'][];
+  page?: number;
+  size?: number;
+}
+function proposalListQs({ status = [], page, size }: ProposalListQuery): string {
+  const p = new URLSearchParams();
+  for (const s of status) p.append('status', s);
+  if (page !== undefined) p.set('page', String(page));
+  if (size !== undefined) p.set('size', String(size));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+// A-33 제안 목록(정렬·쪽 나눔·마지막 판단은 서버가 한다)
+export const listProposals = (query: ProposalListQuery = {}) =>
+  request<OntologyProposalPage>('GET', `/ontology-proposals${proposalListQs(query)}`);
+// A-34 제안 관계 그래프 + 변경 목록 + 판단 상태 + 내용 지문
+export const getProposalGraph = (proposalId: string, signal?: AbortSignal) =>
+  request<ProposalGraphView>('GET', `/ontology-proposals/${seg(proposalId)}/graph`, undefined, signal);
+// A-35 웹 등록 판단(JSON 본문, BUG-006). expected_status·expected_digest는 A-34가 준 값 그대로 보낸다
+export const decideProposal = (proposalId: string, body: ProposalDecisionIn) =>
+  request<ProposalDecisionResult>('POST', `/ontology-proposals/${seg(proposalId)}/decision`, body);
 
 /** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다.
  *  서버 정의(records.IN_FLIGHT_STATUSES)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의 값임은

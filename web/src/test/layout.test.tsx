@@ -30,7 +30,8 @@ describe('사이드바 스크롤(BUG-005)', () => {
       screen.getByRole('link', { name: /검토 대기/ }),
       screen.getByRole('button', { name: '등록 부품 목록' }),
       allClasses,
-      screen.getByRole('link', { name: '스키마 버전' })
+      screen.getByRole('link', { name: '스키마 버전' }),
+      screen.getByRole('link', { name: '온톨로지 제안' }) // CR-010: 맨 아래 메뉴도 같은 스크롤 영역 안
     ]) expect(menu).toContainElement(item);
     // 메뉴와 사이드바 사이의 상자도 flex 열 + min-h-0이어야 메뉴가 화면 높이 안으로 줄어든다
     for (let el = menu.parentElement; el && el !== aside; el = el.parentElement) {
