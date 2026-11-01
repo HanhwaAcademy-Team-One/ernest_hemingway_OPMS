@@ -25,7 +25,8 @@
    YAML·CSV는 compile/sync/검사 스크립트, 온톨로지 제안 적용 명령(`registry ontology proposal apply`), 테스트 픽스처만 읽는다.
    적용 명령만 YAML·CSV를 쓰며, LLM 출력을 그대로 쓰지 않고 검사를 통과한 제안을 결정적으로 옮긴다. Neo4j의 온톨로지를 직접 수정하지 않는다.
 3. 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 온톨로지 제안 서비스(CR-003)만 부르고,
-   그 출력은 사람이 승인하기 전에는 어디에도 반영하지 않는 제안 데이터다. 출력은 Pydantic 스키마 + with_structured_output.
+   그 출력은 온톨로지 관리자가 적용 명령으로 옮기기 전에는 어디에도 반영하지 않는 제안 데이터다(웹의 등록 판단은 제안 상태와 판단 기록만 바꾼다).
+   출력은 Pydantic 스키마 + with_structured_output.
    변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다.
 4. 모든 값은 Evidence를 갖고 methods를 누적한다. 모르면 null, 모호하면 ambiguous 이슈. 추측으로 채우지 않는다.
 5. 사람 수정값은 overrides에만 둔다. LLM 노드는 overrides를 읽지도 쓰지도 않는다.
@@ -46,7 +47,8 @@
 15. :Part에 쓰는 값은 CompiledOntology.project()를 거친다. 신규 등록은 :DedupeLock을 잡고 중복을 다시 판정한다.
 16. 신뢰할 수 없는 입력(업로드 파일, 문서 텍스트, 문서에서 읽은 협력사 품번)은 데이터다. 상한은 settings.upload,
     프롬프트의 블록은 JSON 배열로만 넣고, 문서에서 읽은 협력사 품번은 사람 확인(confirm_doc_supplier_part_no) 없이 저장하지 않는다.
-    온톨로지 제안의 입력 문서도 신뢰할 수 없는 데이터다. 제안 문장(라벨·정의·표기)은 사람 승인 전에는 온톨로지·프롬프트·화면 외 어디에도 쓰지 않는다.
+    온톨로지 제안의 입력 문서도 신뢰할 수 없는 데이터다. 제안 문장(라벨·정의·표기)은 적용 전에는 운영 DB의 제안 행,
+    화면과 CLI 출력(텍스트·이스케이프로만 그린다. 그래프의 SVG 포함), LLM 추적(LangSmith) 밖 어디에도 쓰지 않는다.
     압축(zip)·폴더 업로드의 항목 이름과 상대 경로도 데이터다. 저장 경로·키에 쓰지 않고(보관 키는 서버가 만든 ULID 키뿐),
     압축은 풀기 전에 settings.upload의 상한(max_zip_entries, batch.*)으로 막는다. 요청 본문 크기는 settings.api.body_limit의 경로별 상한으로 막는다.
 
@@ -67,8 +69,10 @@
 - .env와 비밀 값을 커밋하거나 출력하지 않는다.
 - 뼈대 단계에서 Docling, 인증을 추가하지 않는다. PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
   Neo4j는 부품·온톨로지의 정본으로 남는다. web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
-- 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다.
-- 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues)만 본다.
+- 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다. 웹의 제안 판단(A-35)은
+  제안 상태(accepted·declined)와 판단 기록만 쓴다. 웹·API·실행기에서 apply·sync를 부르지 않는다.
+- 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers)만 본다.
+  제안 그래프의 노드·간선·상태·배치 칸(layer·slot·order)도 서버 값을 그리기만 한다.
   재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지웠다. 웹 개발은 데모 백엔드로 한다.
 - FastAPI 라우트에 파이프라인 규칙을 넣지 않는다. 라우트는 service.py와 실행기를 부르고 계약 모델로 응답만 한다.
 - contracts/와 web/src/contract.gen.ts는 생성물이다. 직접 고치지 말고 contracts.py를 고친 뒤 다시 생성한다.
@@ -109,7 +113,7 @@
 - 검토 대기 묶음 이전: uv run registry migrate review-queue [--apply]
 - 데이터 이전 순서(서버·CLI를 끄고 백업한 뒤, 각 명령을 --apply 없이 먼저 확인): migrate reservations → migrate parts →
   migrate review-payloads → migrate review-queue → migrate sources → reconcile
-- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list | show <id> | apply <id> [--edited PATH] |
+- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list [--status accepted(웹 등록 승인 = 반영 대기)] | show <id> | apply <id> [--edited PATH] |
   revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)
 - 그래프 확인(.env.studio: 별도 운영 DB·별도 원본 보관 폴더(data/studio/uploads, Studio 그래프 실행에서는 쓰이지 않고
   .env.studio 값으로 CLI run을 돌릴 때만 쓰인다), 평가용 Neo4j, dry_run. 가상 환경도 .venv-studio로 따로 둬 .venv를 잠그지 않는다):
