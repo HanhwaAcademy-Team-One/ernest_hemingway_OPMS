@@ -32,7 +32,7 @@ def test_issue_levels_have_no_codes_outside_prd(settings: Settings) -> None:
 def test_env_overrides_defaults_and_empty_values_are_ignored() -> None:
     s = load_settings(environ={**TEST_ENV, "REVIEW_MODE": "auto", "LLM_MODEL": ""}, dotenv_path=None)
     assert s.REVIEW_MODE == "auto"
-    assert s.LLM_MODEL == "openai:gpt-6.1-sol"
+    assert s.LLM_MODEL == "openai:gpt-6.1-terra"
 
 
 def test_invalid_mode_is_rejected() -> None:
