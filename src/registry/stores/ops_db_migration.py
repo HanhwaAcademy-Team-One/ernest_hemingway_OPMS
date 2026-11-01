@@ -43,6 +43,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from registry import dburl, schema
 from registry.proposals.records import IN_FLIGHT_STATUSES
 from registry.stores import ops_repo
+from registry.stores.job_store import LIVE_STATUSES
 from registry.stores.ops_repo import Base
 
 if TYPE_CHECKING:
@@ -56,7 +57,7 @@ _IN_FLIGHT: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("review_task", "status", frozenset({"processing"})),
     ("api_action", "status", frozenset({"queued", "running"})),
     ("ontology_proposal", "status", IN_FLIGHT_STATUSES),
-    ("job", "status", frozenset({"queued", "running"})),
+    ("job", "status", frozenset(LIVE_STATUSES)),  # 살아 있는 작업 판정 하나(CR-009 G27 ①, job_store.is_live)
 )
 _SQLITE_OWN_TABLES = frozenset({"sqlite_sequence", "sqlite_stat1", "sqlite_stat4"})  # SQLite가 만드는 표(옮기지 않는다)
 _BATCH_ROWS = 500  # 묶음 읽기·쓰기 크기(메모리 상한). 결과에 영향 없는 구현 상수

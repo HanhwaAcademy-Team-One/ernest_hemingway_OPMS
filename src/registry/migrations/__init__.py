@@ -15,5 +15,5 @@ from __future__ import annotations
 
 from pathlib import Path
 
-HEAD = "0001_baseline"  # 코드가 기대하는 운영 DB 개정. 개정을 더하면 함께 고친다(단위 테스트가 스크립트 디렉터리의 head와 비교한다)
+HEAD = "0002_job"  # 코드가 기대하는 운영 DB 개정. 개정을 더하면 함께 고친다(단위 테스트가 스크립트 디렉터리의 head와 비교한다)
 SCRIPT_DIR = Path(__file__).resolve().parent  # env.py·script.py.mako·versions/

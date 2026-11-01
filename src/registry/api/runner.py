@@ -4,7 +4,16 @@ process·apply·approve·reject·class 요청은 모두 작업(Job)으로 넣고
 service 함수다. 노드가 시작될 때마다 9.2절 단계 이름으로 review_task.current_stage를 기록한다.
 
 병렬(CR-008 P1·P3): 병렬의 단위는 문서(검토 건)다. 같은 review_id의 작업은 종류와 상관없이 동시에 돌지 않는다(I1,
-MemoryJobQueue가 지킨다). 그래서 한 thread_id에 그래프가 둘 돌지 않고, 실행기가 한 검토 건의 운영 DB 행을 동시에 쓰지 않는다.
+대기열이 지킨다). 그래서 한 thread_id에 그래프가 둘 돌지 않고, 실행기가 한 검토 건의 운영 DB 행을 동시에 쓰지 않는다.
+
+대기열(CR-009 G21): 조립이 넘긴다(Runner(queue=…)). 없으면 MemoryJobQueue(테스트·데모·SQLite 운영 DB). PostgreSQL 운영 DB면
+영속 큐(stores/job_store.SqlJobQueue)이고 꺼낸 작업은 임대다. 실행기는 쓰기 앞마다 펜스(queue.assert_held(job))를 부른다:
+첫 쓰기(api_action running) 앞, service 실행 함수의 fence 인자(노드 시작·payload·결과·실패 기록 앞), 결과 뒤 자기 쓰기 앞,
+실패 기록(_record_failure·update_action(failed)) 앞. LeaseLost는 실패가 아니라 포기다(G42): 아무것도 쓰지 않고
+queue.done(job, abandoned=True)만 부른다. 다른 예외로 끝났더라도 실패 기록 앞의 펜스가 LeaseLost를 내면 같은 포기다.
+다시 꺼낸 작업(attempt ≥ 2, 회수·포기 뒤)은 job_recovery.plan이 정한 대로 돌리고, 파이프라인이면 먼저
+{in_review, processing} → processing 조건부 진입을 한다(G25 ④. 지면 시작하지 않는다). propose는 다시 돌리지 않고 제안을
+failed(server_restarted)로 바꾼다.
 
 그래프·체크포인터(CR-008 P5): start()에서 한 번 열고 모든 작업 스레드가 같이 쓴다. 열기에 실패하면 start()가 그 예외를
 그대로 올린다(앱 시작 실패, D8). SqliteSaver의 안내문은 '가벼운 동기용이고 여러 스레드로 확장되지 않는다(does not scale to
@@ -43,24 +52,24 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import Any
 
-from registry import service
-from registry.api.job_queue import Job, JobKind, JobQueue, MemoryJobQueue, QueueClosed, QueueFull
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
+from registry import job_recovery, service
 from registry.context import RegistryContext, require
 from registry.issues import ISSUE_CODES, issue_kind
+from registry.jobs import PIPELINE_KINDS, Job, JobKind, JobQueue, LeaseLost, MemoryJobQueue, QueueClosed, QueueFull
 from registry.ops_commands import PROPOSAL_RESET
 from registry.proposals.records import ERROR_MESSAGES, GenerateFailed, ProposalDeps, ProposalErrorCode, ProposalStatus
 from registry.service import Graph, RunResult
-from registry.stores.ops_repo import OpsRepo
+from registry.stores.ops_repo import OpsRepo, TaskStatus
 
 log = logging.getLogger(__name__)
 
-# Job·JobKind·QueueFull·QueueClosed는 api/job_queue.py에 있다. 여기서 다시 내보낸다(requests.py 등의 import 경로 유지)
-__all__ = ["DISCARDS_DRAFTS", "PIPELINE_KINDS", "RESULT_STATUSES", "STAGE_AFTER", "STAGE_OF_NODE", "Job", "JobKind",
-           "QueueClosed", "QueueFull", "Runner", "action_result", "returned_issues"]
-
-# 파이프라인 작업(그래프를 돌리고 review_task를 processing으로 바꾼다). propose는 여기 없다(E21).
-# recheck(A-19, CR-004)는 다른 재개와 같이 service.resume_run으로 돈다
-PIPELINE_KINDS: frozenset[JobKind] = frozenset({"start", "retry", "apply", "approve", "reject", "class", "recheck"})
+# Job·JobKind·QueueFull·QueueClosed·PIPELINE_KINDS는 registry/jobs.py에 있다(CR-009 G20). 여기서 다시 내보낸다
+# (requests.py 등의 import 경로 유지). PIPELINE_KINDS: 그래프를 돌리고 review_task를 processing으로 바꾸는 작업(propose 제외, E21)
+__all__ = ["ABANDONED", "DISCARDS_DRAFTS", "PIPELINE_KINDS", "RESULT_STATUSES", "STAGE_AFTER", "STAGE_OF_NODE", "Job",
+           "JobKind", "QueueClosed", "QueueFull", "Runner", "action_result", "returned_issues"]
 
 # 노드 이름 → 9.2절 처리 단계. normalize는 validate로, 재추출은 extract로, stage_review는 review로, reserve_part_no는 register로
 STAGE_OF_NODE: dict[str, str] = {
@@ -74,6 +83,10 @@ STAGE_AFTER: dict[str, str] = {"in_review": "review", "needs_review": "review", 
 RESULT_STATUSES: frozenset[ProposalStatus] = frozenset({"draft", "invalid"})
 # 저장분을 버리고 review_action.payload에 남기는 작업(A-07·A-13)
 DISCARDS_DRAFTS: frozenset[JobKind] = frozenset({"reject", "class"})
+ABANDONED = "abandoned"  # 임대를 잃어 포기한 작업의 결과(P12 로그, CR-009 G42). 실행기는 done(job, abandoned=True)를 부른다
+SKIPPED = "skipped"  # 시작하지 않은 작업(진입에 짐)
+# 회수된 파이프라인 작업의 진입 출발 상태(G25 ④): 첫 시도의 stage_review가 interrupt 전에 in_review를 쓴 뒤 죽었을 수 있다
+RECOVERED_FROM: frozenset[TaskStatus] = frozenset({"in_review", "processing"})
 
 
 
@@ -95,7 +108,7 @@ def action_result(result: RunResult) -> dict[str, Any]:
 class Runner:
     def __init__(self, ctx: RegistryContext, open_graph: Callable[[], AbstractContextManager[Graph]], *,
                  max_queue: int, proposals: ProposalDeps, workers: int = 1, sync: bool = False,
-                 on_stage: Callable[[str, str], None] | None = None) -> None:
+                 on_stage: Callable[[str, str], None] | None = None, queue: JobQueue | None = None) -> None:
         if workers < 1:
             raise ValueError("작업 스레드는 하나 이상이다")
         self.ctx = ctx
@@ -105,7 +118,7 @@ class Runner:
         self.workers = workers  # 작업 스레드 수(settings.api.runner_workers). 동기 모드에서는 쓰지 않는다
         self.sync = sync
         self.on_stage = on_stage  # (review_id, stage). 테스트가 작업 중간에 조회할 때 쓴다
-        self._queue: JobQueue = MemoryJobQueue(max_queue)
+        self._queue: JobQueue = queue if queue is not None else MemoryJobQueue(max_queue)  # CR-009 G21
         self._threads: list[threading.Thread] = []
         self._stack = ExitStack()  # 그래프(체크포인터). 스레드 모드는 start(), 동기 모드는 첫 파이프라인 작업 때 연다
         self._graph: Graph | None = None
@@ -116,6 +129,11 @@ class Runner:
     def pending(self) -> int:
         """대기 중인 작업 수(돌고 있는 작업은 빼고, 자리를 잡은 작업은 넣는다)."""
         return self._queue.pending
+
+    @property
+    def queue(self) -> JobQueue:
+        """주입받은 대기열(테스트·관찰용)."""
+        return self._queue
 
     @property
     def worker_names(self) -> tuple[str, ...]:
@@ -156,10 +174,11 @@ class Runner:
 
     def _loop(self) -> None:
         while (job := self._queue.take(block=True)) is not None:
+            abandoned = False
             try:
-                self.execute(self._graph, job)  # 예외를 밖으로 내지 않는다
+                abandoned = self.execute(self._graph, job) == ABANDONED  # 예외를 밖으로 내지 않는다
             finally:
-                self._queue.done(job)  # 실패해도 그 검토 건의 다음 작업이 막히지 않게
+                self._queue.done(job, abandoned=abandoned)  # 실패해도 그 검토 건의 다음 작업이 막히지 않게
 
     def run_pending(self) -> int:
         """동기 모드: 쌓인 작업을 이 스레드에서 차례로 돌린다(같은 검토 건은 넣은 순서). 돌린 수를 돌려준다.
@@ -168,20 +187,23 @@ class Runner:
             raise RuntimeError("run_pending은 동기 모드에서만 쓴다")
         count = 0
         while (job := self._queue.take(block=False)) is not None:
+            abandoned = False
             try:
                 if job.kind in PIPELINE_KINDS and self._graph is None:
                     self._graph = self._stack.enter_context(self.open_graph())
-                self.execute(self._graph, job)
+                abandoned = self.execute(self._graph, job) == ABANDONED
             finally:
-                self._queue.done(job)
+                self._queue.done(job, abandoned=abandoned)
             count += 1
         return count
 
-    def execute(self, graph: Graph | None, job: Job) -> None:
-        """작업 하나. 시작·끝 로그(P12: 종류, review_id, 작업 스레드, 대기·실행 시간, 결과)를 남긴다. 문서 내용은 남기지 않는다."""
+    def execute(self, graph: Graph | None, job: Job) -> str:
+        """작업 하나. 시작·끝 로그(P12: 종류, review_id, 작업 스레드, 대기·실행 시간, 결과)를 남긴다. 문서 내용은 남기지 않는다.
+        결과(로그용)를 돌려준다. ABANDONED면 임대를 잃어 포기했다(부르는 쪽이 done(job, abandoned=True))."""
         began = time.monotonic()
         thread = threading.current_thread().name
-        log.info("작업 시작: %s %s 스레드 %s 대기 %.3f초", job.kind, job.review_id, thread, began - job.enqueued_at)
+        log.info("작업 시작: %s %s 스레드 %s 대기 %.3f초 꺼냄 %d회", job.kind, job.review_id, thread,
+                 began - job.enqueued_at, job.attempt)
         outcome = "error"
         try:
             if job.kind in PIPELINE_KINDS:
@@ -190,15 +212,34 @@ class Runner:
                 outcome = self._execute(graph, job)
             else:
                 outcome = self._execute_proposal(job)
+        except LeaseLost as exc:  # 포기(G42): 아무것도 쓰지 않았다
+            log.warning("임대를 잃어 작업을 포기한다(아무것도 쓰지 않음): %s %s %s", job.kind, job.review_id, exc)
+            outcome = ABANDONED
         except Exception:  # 기록 단계의 실패도 작업 스레드를 멈추지 않는다
             log.exception("작업 기록 실패: %s %s", job.kind, job.review_id)
         finally:
             log.info("작업 끝: %s %s 스레드 %s 대기 %.3f초 실행 %.3f초 결과 %s", job.kind, job.review_id, thread,
                      began - job.enqueued_at, time.monotonic() - began, outcome)
+        return outcome
 
     def _execute(self, graph: Graph, job: Job) -> str:
-        """파이프라인 작업. 결과 상태(검토 건 status, 실패면 failed)를 돌려준다."""
+        """파이프라인 작업. 결과 상태(검토 건 status, 실패면 failed, 시작하지 않았으면 skipped)를 돌려준다.
+        LeaseLost는 잡지 않고 올린다(execute가 포기로 처리한다)."""
         ops = require(self.ctx.ops, "ops")
+
+        def fence() -> None:
+            self._queue.assert_held(job)
+
+        fence()
+        how: job_recovery.Plan | None = None
+        if job.attempt > 1:  # 회수·포기 뒤 다시 꺼낸 작업(G25 ④)
+            how = job_recovery.plan(job.kind, self._recovery_facts(graph, job))
+            if not ops.transition_review_task(job.review_id, from_=RECOVERED_FROM, to="processing"):
+                task_row = ops.get_review_task(job.review_id)
+                log.warning("회수한 작업을 시작하지 않음(진입에 짐, 지금 %s): %s %s", task_row["status"] if task_row else None,
+                            job.kind, job.review_id)
+                return SKIPPED
+            log.warning("회수한 작업을 %s(으)로 잇는다: %s %s 꺼냄 %d회", how, job.kind, job.review_id, job.attempt)
         if job.action_id:
             ops.update_action(job.action_id, status="running")
 
@@ -211,14 +252,23 @@ class Runner:
                 self.on_stage(job.review_id, stage)
 
         try:
-            result = self._run(graph, job, on_node)
+            result = self._run(graph, job, on_node, fence, how)
+        except LeaseLost:
+            raise
         except Exception as exc:  # RunAlreadyStarted 포함. 작업 하나의 실패가 실행기를 멈추지 않는다
+            try:
+                fence()  # 실패 기록 앞(G42 ②). 임대를 잃었으면 새 소유자의 상태를 덮지 않는다
+            except LeaseLost:
+                log.warning("임대를 잃은 뒤의 작업 예외라 실패를 쓰지 않는다(원래 예외 %s: %s): %s %s",
+                            type(exc).__name__, exc, job.kind, job.review_id)
+                raise
             log.exception("작업 실패: %s %s", job.kind, job.review_id)
             reason = f"{type(exc).__name__}: {exc}"
             self._record_failure(ops, job, reason)
             if job.action_id:
                 ops.update_action(job.action_id, status="failed", error=reason)
             return "failed"
+        fence()  # 결과 뒤 자기 쓰기(처리 단계·저장분·api_action) 앞
         stage = STAGE_AFTER.get(result.status)
         if stage is not None:
             ops.update_review_task(job.review_id, current_stage=stage)
@@ -227,6 +277,26 @@ class Runner:
         if job.action_id:
             ops.update_action(job.action_id, status="done", result=action_result(result))
         return result.status
+
+    def _recovery_facts(self, graph: Graph, job: Job) -> job_recovery.RecoveryFacts:
+        """회수 판정의 사실(G25 ④): 체크포인터에 thread가 있는가, 그래프가 멈춘 interrupt의 라운드, 재개 작업의 라운드.
+        작업 스레드에서만 부른다(API 요청 스레드는 체크포인터를 읽지 않는다)."""
+        config: RunnableConfig = {"configurable": {"thread_id": job.review_id}}
+        saver = graph.checkpointer
+        has_thread = isinstance(saver, BaseCheckpointSaver) and saver.get_tuple(config) is not None
+        paused: int | None = None
+        if has_thread:
+            interrupts = graph.get_state(config).interrupts
+            value = interrupts[0].value if interrupts else None
+            if isinstance(value, dict) and "review_round" in value:
+                paused = int(value["review_round"])
+        job_round: int | None = None
+        if job.action_id:
+            action = require(self.ctx.ops, "ops").get_action(job.action_id)
+            job_round = int(action["review_round"]) if action else None
+        if job_round is None and job.decision.get("review_round") is not None:
+            job_round = int(job.decision["review_round"])
+        return job_recovery.RecoveryFacts(has_thread=has_thread, paused_round=paused, job_round=job_round)
 
     @staticmethod
     def _record_failure(ops: OpsRepo, job: Job, reason: str) -> None:
@@ -250,9 +320,11 @@ class Runner:
         if job.proposal_id is None:
             raise RuntimeError(f"propose 작업에 proposal_id가 없다: {job}")
         pid = job.proposal_id
+        if job.attempt > 1 and job_recovery.plan(job.kind, job_recovery.RecoveryFacts(has_thread=False)) == "fail_proposal":
+            return self._fail_recovered_proposal(job, pid)
         if not self.proposals.store.transition(pid, from_={"queued"}, to="running"):
             log.warning("제안 작업을 시작하지 않음(이미 다른 상태): %s 검토 %s", pid, job.review_id)
-            return "skipped"
+            return SKIPPED
         try:
             return self._finish_proposal(job, pid)
         except Exception:  # 행이 running에 갇히지 않게 한다(BUG-002)
@@ -263,6 +335,15 @@ class Runner:
                 log.exception("제안 실패도 쓰지 못함. 서버 시작 정리나 `%s`로 정리한다: %s 검토 %s",
                               PROPOSAL_RESET, pid, job.review_id)
             return "failed"
+
+    def _fail_recovered_proposal(self, job: Job, pid: str) -> str:
+        """회수된 제안 작업은 다시 돌리지 않는다(G25 ④): queued·running → failed(server_restarted). 사용자가 다시 요청한다
+        (failed → queued, A-17). 이미 다른 상태면 시작하지 않는다."""
+        if self.proposals.store.transition(pid, from_={"queued", "running"}, to="failed", error_code="server_restarted",
+                                           error=ERROR_MESSAGES["server_restarted"]):
+            log.warning("회수한 제안 작업을 다시 돌리지 않고 failed(server_restarted)로 바꿨다: %s 검토 %s", pid, job.review_id)
+            return "failed"
+        return SKIPPED
 
     def _finish_proposal(self, job: Job, pid: str) -> str:
         """running인 제안 행을 읽어 생성하고 결과(draft·invalid 또는 failed)를 쓴다."""
@@ -303,12 +384,17 @@ class Runner:
 
     # ------------------------------------------------------------ 파이프라인
 
-    def _run(self, graph: Graph, job: Job, on_node: service.OnNode) -> RunResult:
-        if job.kind == "start":
-            return service.start_document(graph, self.ctx, job.review_id, on_node=on_node)
-        if job.kind == "retry":
-            return service.retry_run(graph, self.ctx, job.review_id, on_node=on_node)
-        return service.resume_run(graph, self.ctx, job.review_id, job.decision, on_node=on_node)
+    def _run(self, graph: Graph, job: Job, on_node: service.OnNode, fence: service.Fence,
+             how: job_recovery.Plan | None = None) -> RunResult:
+        """how: 회수된 작업의 실행 방식(job_recovery.plan). None이면 작업 종류대로(start·retry, 그 밖은 재개)."""
+        how = how or ("start" if job.kind == "start" else "retry" if job.kind == "retry" else "resume")
+        if how == "start":
+            return service.start_document(graph, self.ctx, job.review_id, on_node=on_node, fence=fence)
+        if how == "retry":
+            return service.retry_run(graph, self.ctx, job.review_id, on_node=on_node, fence=fence)
+        if how == "resume":
+            return service.resume_run(graph, self.ctx, job.review_id, job.decision, on_node=on_node, fence=fence)
+        raise RuntimeError(f"파이프라인 작업의 실행 방식이 아니다: {how}")
 
     # ------------------------------------------------------------ 닫기
 

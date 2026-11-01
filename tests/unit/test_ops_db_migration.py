@@ -103,6 +103,7 @@ def test_clean_source_has_no_problems_and_counts_every_table(source: str) -> Non
     ("UPDATE api_action SET status = 'queued'", "진행 중인 건: api_action status queued·running 3행"),
     ("UPDATE api_action SET status = 'running' WHERE rowid = 1", "진행 중인 건: api_action status queued·running 1행"),
     ("UPDATE ontology_proposal SET status = 'running' WHERE rowid = 2", "진행 중인 건: ontology_proposal status queued·running 1행"),
+    ("UPDATE job SET status = 'queued'", "진행 중인 건: job status queued·running 3행"),  # CR-009 U3: LIVE_STATUSES
 ])
 def test_in_flight_rows_are_refused(source: str, statement: str, expected: str) -> None:
     execute(source, statement)

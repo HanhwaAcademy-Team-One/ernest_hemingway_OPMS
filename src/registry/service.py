@@ -28,6 +28,7 @@ from registry import lifecycle, review_queue, similarity
 from registry.contracts import ReviewDecisionIn
 from registry.context import RegistryContext, require
 from registry.ids import new_ulid
+from registry.jobs import LeaseLost
 from registry.llm.client import prompt_hashes, prompt_versions
 from registry.ontology.diff import bump_of
 from registry.ontology.source import OntologySource, OntologyVersionNotFound
@@ -35,6 +36,7 @@ from registry.proposals import synced
 from registry.proposals.records import IN_FLIGHT_STATUSES, DecisionAudit, ProposalRecord, ProposalStore
 from registry.sources.audit import SourceFindings, audit_sources, leftovers_of
 from registry.sources.store import STREAM_CHUNK_BYTES, StoredSource, doc_key
+from registry.stores.job_store import JobAudit, JobFindings
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord, TaskStatus
 # ReviewBusy('처리 중' 진입에 짐, CR-008 P18)는 운영 DB 구현도 던지므로 stores/ops_repo.py에 있다. 여기서 다시 내보낸다
 from registry.stores.ops_repo import ReviewBusy as ReviewBusy
@@ -46,6 +48,8 @@ log = logging.getLogger(__name__)
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
+# 펜스(CR-009 G42): 영속 작업 큐의 임대를 아직 쥐었는지 확인한다(아니면 LeaseLost). 실행기가 queue.assert_held(job)를 넘긴다
+Fence = Callable[[], None]
 DEDUPE_NODE = "dedupe"  # 이 노드가 시작될 때 워터마크를 읽는다(CR-004 D3). graph.py의 노드 이름
 
 
@@ -189,23 +193,36 @@ def dedupe_mark(ctx: RegistryContext, values: Mapping[str, Any], watermark: int 
 
 
 def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
-           on_node: OnNode | None = None) -> RunResult:
+           on_node: OnNode | None = None, fence: Fence | None = None) -> RunResult:
     """그래프를 돌리고 결과를 기록한다. 실행 준비부터 결과 기록까지의 모든 예외(KeyboardInterrupt 등 BaseException 포함)에서
-    자기가 쥔 상태를 failed로 바꾼 뒤 그대로 올린다(processing이 남지 않게)."""
+    자기가 쥔 상태를 failed로 바꾼 뒤 그대로 올린다(processing이 남지 않게).
+    fence(CR-009 G42)를 주면 노드 시작마다, payload·결과 기록 바로 앞에서, 실패 기록 바로 앞에서 부른다. LeaseLost는 실패가 아니라
+    포기다: 아무것도 쓰지 않고 그대로 올린다. 다른 예외로 끝났더라도 실패 기록 앞의 fence가 LeaseLost를 내면 원래 예외는 로그에만
+    남기고 LeaseLost를 올린다(임대를 잃은 작업자가 새 소유자의 processing을 failed로 덮지 않게)."""
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     own = _OwnStatuses(ops)
     try:
-        return _drive_steps(graph, replace(ctx, ops=cast(OpsRepo, own)), own, task, graph_input, on_node)
+        return _drive_steps(graph, replace(ctx, ops=cast(OpsRepo, own)), own, task, graph_input, on_node, fence)
+    except LeaseLost:
+        raise
     except BaseException as exc:
+        if fence is not None:
+            try:
+                fence()
+            except LeaseLost:
+                log.warning("임대를 잃은 뒤의 실행 예외라 실패를 쓰지 않고 포기한다(원래 예외 %s: %s): %s",
+                            type(exc).__name__, exc, review_id)
+                raise
         _record_failed(ops, review_id, own, exc)
         raise
 
 
 def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: ReviewTaskRecord, graph_input: Any,
-                 on_node: OnNode | None) -> RunResult:
+                 on_node: OnNode | None, fence: Fence | None = None) -> RunResult:
     """_drive의 본체. ctx.ops는 own(_OwnStatuses)이다. 결과 상태는 이 실행이 쥔 상태일 때만 쓴다(_record_result)."""
     ops, review_id = require(ctx.ops, "ops"), task["review_id"]
+    check = fence or _no_fence
     known = {**(graph_input if isinstance(graph_input, dict) else {}), **graph.get_state(_thread(review_id)).values}
     version = known.get("ontology_version") or require(ctx.ontology, "ontology").current_version()
     config = run_config(ctx, task, known.get("supplier"), version)
@@ -213,6 +230,7 @@ def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: Re
 
     def started(name: str) -> None:
         nonlocal watermark
+        check()  # 노드를 시작하기 전에(G42 펜스 지점)
         if name == DEDUPE_NODE:  # dedupe가 후보를 조회하기 전에 읽는다(6.2 (a)). 한 실행에서 여러 번 돌면 마지막 값
             watermark = ops.new_part_watermark()
         if on_node is not None:
@@ -221,11 +239,17 @@ def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: Re
     payload = _stream(graph, ctx, graph_input, config, started)
     values = dict(graph.get_state(_thread(review_id)).values)
     if payload is not None:
+        check()
         ops.record_payload(review_id, payload["review_round"], payload, queue_group=review_queue.group_of(payload),
                            dedupe=dedupe_mark(ctx, values, watermark))
     status = values.get("status", task["status"])
+    check()
     _record_result(own, review_id, status, values)
     return RunResult(review_id=review_id, review_no=task["review_no"], status=status, payload=payload, state=values)
+
+
+def _no_fence() -> None:
+    """펜스가 없는 실행(CLI·평가·테스트, 메모리 큐)."""
 
 
 def _record_result(own: _OwnStatuses, review_id: str, status: TaskStatus, values: Mapping[str, Any]) -> None:
@@ -330,7 +354,8 @@ def prepare_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, 
     return review_id, _graph_input(review_id, doc_id, str(Path(source_path)), supplier, supplier_part_no)
 
 
-def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_node: OnNode | None = None) -> RunResult:
+def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_node: OnNode | None = None,
+                   fence: Fence | None = None) -> RunResult:
     """처리 시작(웹 A-02, CLI run): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 진입은 _enter(uploaded → processing).
     그래프 입력 source_path는 보관 원본(storage_key)의 로컬 경로이고, 보관하지 않은 행만 path를 쓴다(_source_path)."""
     _start_guard(graph, review_id)
@@ -342,7 +367,7 @@ def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_nod
     graph_input = _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"],
                                doc["supplier_part_no"])  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
     _enter(ctx, review_id, {"uploaded"})
-    return _drive(graph, ctx, review_id, graph_input, on_node)
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
 
 
 def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
@@ -410,19 +435,20 @@ def claim_resume(ctx: RegistryContext, review_id: str) -> None:
 
 
 def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decision: Mapping[str, Any], *,
-               on_node: OnNode | None = None) -> RunResult:
+               on_node: OnNode | None = None, fence: Fence | None = None) -> RunResult:
     """재개 값은 계약(ReviewDecisionIn) 형식으로 먼저 거른다. 라운드·허용 조치 검사는 그래프(apply_decision)가 한다."""
     ReviewDecisionIn.model_validate(decision)
     review_id = resolve(ctx, review_id_or_no)
     _enter(ctx, review_id, RESUME_FROM)
-    return _drive(graph, ctx, review_id, Command(resume=dict(decision)), on_node)
+    return _drive(graph, ctx, review_id, Command(resume=dict(decision)), on_node, fence)
 
 
-def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None) -> RunResult:
+def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None,
+              fence: Fence | None = None) -> RunResult:
     """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 진입은 _enter(failed → processing)."""
     review_id = resolve(ctx, review_id_or_no)
     _enter(ctx, review_id, {"failed"})
-    return _drive(graph, ctx, review_id, None, on_node)
+    return _drive(graph, ctx, review_id, None, on_node, fence)
 
 
 @dataclass(frozen=True)
@@ -469,18 +495,23 @@ PROCESSING_SCAN_PAGE = 200
 IN_FLIGHT_ACTIONS: frozenset[str] = frozenset({"queued", "running"})
 
 
-def audit_processing(ops: OpsRepo) -> list[dict[str, Any]]:
-    """검사 12(B2-FIX, 보고만): processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건.
-    대기열은 서버 메모리라 이 프로세스에서 보이지 않으므로, 서버·CLI가 지금 돌리는 처리 시작·다시 처리(작업 행이 없는 작업)도
-    여기 나온다. 서버를 다시 시작해도 processing을 일괄 정리하지 않는다(CLI가 쥔 processing과 구별할 수 없다. CR-008 M3 임대).
-    행은 {review_id, review_no, current_stage, updated_at}."""
+def audit_processing(ops: OpsRepo, jobs: JobAudit | None = None) -> list[dict[str, Any]]:
+    """검사 12(B2-FIX, 보고만). 행은 {review_id, review_no, current_stage, updated_at}.
+    - 메모리 큐(jobs=None): processing인데 진행 중인 웹 재개 작업(api_action queued·running)이 없는 검토 건. 대기열은 서버
+      메모리라 이 프로세스에서 보이지 않으므로, 서버·CLI가 지금 돌리는 처리 시작·다시 처리(작업 행이 없는 작업)도 여기 나온다
+    - 영속 큐(jobs, CR-009 G27 ①): processing인데 살아 있는 작업 행(job_store.is_live: queued 또는 running)이 없는 검토 건 하나로
+      판정한다(api_action이 queued여도 살아 있다는 증거가 아니다: 넣기 두 커밋 사이의 틈, G22). CLI가 쥔 processing도 나온다(F7)
+    서버를 다시 시작해도 processing을 일괄 정리하지 않는다(CLI가 쥔 processing과 구별할 수 없다)."""
     found: list[dict[str, Any]] = []
     page = 1
     while True:
         tasks, total = ops.list_documents(status="processing", page=page, size=PROCESSING_SCAN_PAGE)
+        live = jobs.live_reviews([t["review_id"] for t in tasks]) if jobs is not None else set()
         for task in tasks:
-            action = ops.latest_action(task["review_id"])
-            if action is not None and action["status"] in IN_FLIGHT_ACTIONS:
+            if jobs is not None:
+                if task["review_id"] in live:
+                    continue
+            elif (action := ops.latest_action(task["review_id"])) is not None and action["status"] in IN_FLIGHT_ACTIONS:
                 continue
             found.append({"review_id": task["review_id"], "review_no": task["review_no"],
                           "current_stage": task["current_stage"], "updated_at": task["updated_at"]})
@@ -509,6 +540,8 @@ class ReconcileReport:
     idle_processing: list[dict[str, Any]] = field(default_factory=list)
     # 검사 14(CR-010 X9): 웹 판단 기록. problems(①②③·orphan)는 어긋남 수에, accepted 대기(④)는 정보다(보고만)
     proposal_decisions: DecisionAudit = field(default_factory=lambda: EMPTY_DECISION_AUDIT)
+    # 검사 13(CR-009 G27 ②): 작업 큐(영속 큐일 때만, 메모리 큐면 None). count는 어긋남 수에, queued 수·상한 실패 총수는 정보다
+    jobs: JobFindings | None = None
 
     @property
     def duplicate_numbers(self) -> int:
@@ -518,15 +551,16 @@ class ReconcileReport:
     @property
     def problems(self) -> int:
         """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 원본 보관 검사 10
-        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 웹 판단 기록 검사 14의 어긋남). 다른 운영 DB의 건(unknown)과
-        검사 14의 accepted 대기(정보)는 세지 않는다."""
+        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 작업 큐 검사 13 + 웹 판단 기록 검사 14의 어긋남).
+        다른 운영 DB의 건(unknown), 검사 13의 queued 수·상한 실패 총수, 검사 14의 accepted 대기(정보)는 세지 않는다."""
         return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
                 + self.sources.count + self.duplicate_numbers + len(self.idle_processing)
-                + len(self.proposal_decisions.problems))
+                + (self.jobs.count if self.jobs is not None else 0) + len(self.proposal_decisions.problems))
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
-              apply: bool = False, now: datetime | None = None, verify_sources: bool = False) -> ReconcileReport:
+              apply: bool = False, now: datetime | None = None, verify_sources: bool = False,
+              jobs: JobAudit | None = None) -> ReconcileReport:
     """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절, CR-002 D15).
     이전 데이터가 있으면 먼저 ops_commands.MIGRATE_ORDER의 이전 명령들(reservations → parts → review-payloads →
     review-queue)을 돌린다.
@@ -542,8 +576,10 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     - 원본 보관 검사 10(CR-006 H38, sources.audit): 10a 파일 없음, 10b 크기 다름(verify_sources면 10b' 해시까지), 10c 보관소에만
       있는 파일·남은 임시 파일, 10d 보관하지 않은 문서, 10e 등록 중으로 남은 묶음. 모두 보고만 한다(--apply도 고치지 않는다).
       보관소(ctx.sources)가 없으면 require가 실패한다(None 분기 없음)
-    - 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing). 보고만 한다. 복구는 사람이
-      서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 registry retry --from-processing으로 한다
+    - 검사 12(B2-FIX): processing인데 진행 중인 작업이 없는 검토 건(audit_processing. 영속 큐면 '살아 있는 작업 행 없음' 하나).
+      보고만 한다. 복구는 사람이 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 registry retry --from-processing으로 한다
+    - 검사 13(CR-009 G27 ②, 영속 큐 jobs가 있을 때만): 임대가 끝난 running, 상한 실패 작업의 정리 누락, 작업 행 없는 진행 중
+      제안·api_action, queued 수. 보고만 한다(--apply도 고치지 않는다. 서버가 켜지면 회수·시작 정리가 한다)
     - 검사 14(CR-010 X9): 웹 판단 기록(ProposalStore.decision_audit, 집합 질의). ① judged인데 판단 행이 없거나 마지막 판단의
       도착 상태가 다름 ② 판단 행의 닫힌 값·짝이 틀림, 부모 제안이 없는 판단 행(orphan) ③ 판단 뒤 내용이 바뀐 accepted
       ④ accepted 대기(정보, 개수 + 앞 proposal_review.max_waiting_reported건). 보고만 한다(--apply도 고치지 않는다)
@@ -576,8 +612,9 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
                            voided=voided, provenance=provenance, proposals=found, marked_applied=marked,
                            display_numbers=ops.duplicate_display_numbers(), sources=sources,
-                           idle_processing=audit_processing(ops),
-                           proposal_decisions=proposals.decision_audit(settings.proposal_review.max_waiting_reported))
+                           idle_processing=audit_processing(ops, jobs),
+                           proposal_decisions=proposals.decision_audit(settings.proposal_review.max_waiting_reported),
+                           jobs=jobs.findings() if jobs is not None else None)
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,

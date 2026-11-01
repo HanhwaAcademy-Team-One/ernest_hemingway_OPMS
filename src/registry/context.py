@@ -32,7 +32,8 @@ from langgraph.runtime import Runtime
 from sqlalchemy.engine import make_url
 
 from registry import dburl
-from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
+from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings, node_budget_seconds
+from registry.jobs import JobQueue, MemoryJobQueue
 from registry.llm.client import LLM, CallBudget, get_chat_model
 from registry.ontology.catalog import MemoryOntologyCatalog, Neo4jOntologyCatalog, OntologyCatalog, SnapshotCache
 from registry.ontology.compare import OntologyVersionDeps, VersionComparer
@@ -43,6 +44,7 @@ from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.sources.local import LocalSourceStore
 from registry.sources.store import SourceFileStore
+from registry.stores.job_store import JobAudit, SqlJobAudit, SqlJobQueue, fail_orphans
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SchemaOutdated, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
@@ -271,6 +273,10 @@ class Backend:
     ontology_versions: OntologyVersionDeps  # 온톨로지 버전 열람(CR-007 V2). 웹 API만 쓴다(노드는 쓰지 않는다)
     # 제안 관계 그래프(CR-010 G14). ontology_versions의 카탈로그(스냅샷 캐시)와 proposals.history로 만든다. 웹 API만 쓴다
     proposal_graphs: ProposalGraphBuilder
+    # 실행기 대기열 만들기(CR-009 G21). max_queue를 받는다. PostgreSQL 운영 DB면 SqlJobQueue, 아니면 MemoryJobQueue(지금 그대로)
+    make_queue: Callable[[int], JobQueue] = MemoryJobQueue
+    # 작업 큐 감사(G27, reconcile 검사 12·13). 메모리 큐 조립이면 None(검사 12는 지금 그대로)
+    jobs: JobAudit | None = None
 
 
 def build_backend(settings: Settings, *, server: bool = False) -> Backend:
@@ -291,13 +297,49 @@ def build_backend(settings: Settings, *, server: bool = False) -> Backend:
         backend = Backend(ctx=ctx, audit=audit,
                           open_graph=lambda: open_graph(settings, server=server), close=lambda: close_context(ctx),
                           proposals=proposals, ontology_versions=versions,
-                          proposal_graphs=proposal_graph_builder(settings, versions, ctx, proposals.history))
+                          proposal_graphs=proposal_graph_builder(settings, versions, ctx, proposals.history),
+                          **_job_parts(settings, ctx.ops))
     try:
         _check_runner_workers(settings, backend.ctx.ops)
     except ValueError:
         backend.close()
         raise
     return backend
+
+
+def uses_durable_queue(settings: Settings) -> bool:
+    """영속 작업 큐(SqlJobQueue)를 쓰는 조립인가(CR-009 G21): 운영 백엔드이고 운영 DB가 PostgreSQL. SQLite 운영 DB·데모는
+    메모리 큐다(SQLite 영속 큐는 폴링 쓰기가 쓰기 잠금과 다퉈 켜지 않는다, F5). CLI(retry --from-processing)도 이것으로 고른다."""
+    return settings.REGISTRY_BACKEND != GOLD_BACKEND and dburl.is_postgres(settings.DATABASE_URL)
+
+
+def _job_parts(settings: Settings, ops: OpsRepo | None) -> dict[str, Any]:
+    """Backend의 make_queue·jobs(G21·G27). 영속 큐면 같은 운영 DB의 SqlJobQueue·SqlJobAudit, 아니면 기본값(메모리 큐, 감사 없음)."""
+    if not uses_durable_queue(settings) or not isinstance(ops, SqlOpsRepo):
+        return {}
+    budget = node_budget_seconds(settings)
+    return {"make_queue": lambda max_queue: SqlJobQueue(ops, max_queue=max_queue, settings=settings.job,
+                                                        node_budget_seconds=budget),
+            "jobs": SqlJobAudit(ops, settings.job)}
+
+
+def clean_up_at_start(backend: Backend, queue: JobQueue) -> None:
+    """앱 시작 정리(CR-003 E36, CR-009 G26). 실행기를 띄우기 전에 부른다.
+    메모리 큐: 대기열이 사라졌으므로 queued·running 제안을 모두 failed(server_restarted)로(fail_stale).
+    영속 큐: 살아 있는 작업 행이 없는 queued·running 제안·api_action만 failed로(job_store.fail_orphans). 작업 행이 있는 것은
+    다음 꺼내기가 이어 간다(남은 queued·회수)."""
+    if not queue.durable:
+        stale = backend.proposals.store.fail_stale(error_code="server_restarted")
+        if stale:
+            log.warning("재시작 전 남은 온톨로지 제안 작업 %d건을 failed(server_restarted)로 정리했다", stale)
+        return
+    ops = backend.ctx.ops
+    if not isinstance(ops, SqlOpsRepo):
+        raise TypeError("영속 작업 큐는 SqlOpsRepo 운영 DB와 함께 조립한다")
+    cleaned = fail_orphans(ops)
+    if cleaned.count:
+        log.warning("작업 행 없이 남은 제안 %d건·웹 재개 작업 %d건을 failed로 정리했다(넣기 틈·서버가 꺼진 동안)",
+                    len(cleaned.proposal_ids), len(cleaned.action_ids))
 
 
 def _check_runner_workers(settings: Settings, ops: OpsRepo | None) -> None:
