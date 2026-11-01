@@ -254,6 +254,11 @@ export const decideProposal = (proposalId: string, body: ProposalDecisionIn) =>
  *  src/test/contract.test.ts가 고정한다 */
 export const PROPOSAL_IN_FLIGHT: readonly OntologyProposalView['status'][] = ['queued', 'running'];
 
+/** 본문(제안 내용)이 아직 없는 제안 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같아 '관계 그래프로 보기'를 숨긴다.
+ *  서버 정의(전이 표에서 draft·invalid로 가기 전 상태)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의
+ *  값임은 src/test/contract.test.ts가 고정한다(B3-FIX-A S3) */
+export const PROPOSAL_NO_BODY: readonly OntologyProposalView['status'][] = ['queued', 'running', 'failed'];
+
 /** 실행기 작업을 기다리는 간격과 제한 시간(ms). 재개(A-16)는 파이프라인 한 번, 제안(A-18)은 LLM 호출이 있어 더 길게 둔다 */
 export const ACTION_WAIT = { intervalMs: 500, timeoutMs: 120_000 } as const;
 export const PROPOSAL_WAIT = { intervalMs: 1000, timeoutMs: 300_000 } as const;

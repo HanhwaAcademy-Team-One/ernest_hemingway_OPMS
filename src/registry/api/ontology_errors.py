@@ -8,8 +8,9 @@
 - VersionNotFound → 404 ONTOLOGY_VERSION_NOT_FOUND
 - OntologyVersionNotFound(현재 버전 없음: sync 전) → 409 ONTOLOGY_NOT_SYNCED
 - ProposalNotReady(본문 없는 제안: queued·running·failed) → 409 PROPOSAL_NOT_READY
-- pydantic ValidationError(그래프 빌더가 저장된 본문을 정규형 ProposalDraft로 읽지 못함. 요청이 아니라 저장된 데이터의
-  문제다) → 409 PROPOSAL_BODY_INVALID(원문은 로그에만). 이 매핑은 빌더 호출을 감싼 곳에서만 쓴다
+- ProposalBodyInvalid(그래프 빌더가 저장된 본문을 정규형 ProposalDraft로 읽지 못함. 요청이 아니라 저장된 데이터의
+  문제다) → 409 PROPOSAL_BODY_INVALID(원문은 로그에만). pydantic ValidationError 자체는 매핑하지 않는다: 응답 모델·계약 모델을
+  만들다 난 것은 코드·계약 결함이라 500으로 드러나야 한다(B3-FIX-A R1)
 """
 
 from __future__ import annotations
@@ -19,15 +20,13 @@ import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from pydantic import ValidationError
-
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.ontology.catalog import SnapshotBusy, SnapshotUnreadable, VersionNotFound
 from registry.ontology.compare import ComparisonBusy
 from registry.ontology.compile import COMPILER_VERSION
 from registry.ontology.source import OntologyVersionNotFound
-from registry.proposals.graph_types import GraphBusy, ProposalNotReady
+from registry.proposals.graph_types import GraphBusy, ProposalBodyInvalid, ProposalNotReady
 from registry.stores.neo4j_client import UNAVAILABLE_ERRORS  # 라우트는 드라이버를 직접 import하지 않는다
 
 log = logging.getLogger(__name__)
@@ -90,7 +89,7 @@ def ontology_errors(svc: ApiServices) -> Iterator[None]:
         raise busy(exc.wait_seconds) from exc
     except ProposalNotReady as exc:
         raise not_ready(exc) from exc
-    except ValidationError as exc:
-        log.warning("저장된 제안 본문을 정규형으로 읽지 못했다: %s", exc)
+    except ProposalBodyInvalid as exc:
+        log.warning("저장된 제안 본문을 정규형으로 읽지 못했다: %s: %s", exc, exc.__cause__)
         raise ApiException(409, BODY_INVALID, "저장된 제안 내용이 정규형이 아니라 그래프를 그릴 수 없습니다. 관리자가 확인합니다",
-                           {"errors": len(exc.errors())}) from exc
+                           {"errors": exc.errors}) from exc

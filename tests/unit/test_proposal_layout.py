@@ -53,6 +53,15 @@ def test_several_roots_are_laid_out_in_the_given_order() -> None:
     check_properties(layout, roots, children)
 
 
+def test_nodes_unreachable_from_the_roots_still_get_a_slot() -> None:
+    """방어(B3-FIX-A D1): 루트에서 닿지 않는 노드(순환 등)도 코드순으로 루트처럼 방문해 모든 입력 노드에 칸이 있다."""
+    children = {"R": ["R1"], "B": ["A"], "A": ["B"], "S": ["S"]}
+    layout = class_layout(["R"], children)
+    assert [layout[n] for n in ("R", "R1", "A", "B", "S")] == [
+        (0, 0.0, 0), (1, 0.0, 1), (0, 1.0, 2), (1, 1.0, 3), (0, 2.0, 4)]
+    assert set(layout) == {"R", "R1", "A", "B", "S"} and class_layout(["R"], children) == layout
+
+
 def random_forest(rng: random.Random, size: int) -> tuple[list[str], dict[str, list[str]]]:
     nodes = [f"N{i:03d}" for i in range(size)]
     children: dict[str, list[str]] = defaultdict(list)

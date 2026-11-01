@@ -1,9 +1,12 @@
 """제안 관계 그래프 서비스(CR-010 G14). ProposalGraphBuilder(graph_types.py)의 구현이다.
 
 순서(G14): 본문 확인(ProposalNotReady) → 기준 읽기(현재 버전 → 카탈로그 메타 → 스냅샷. 스냅샷 적재 대기는 카탈로그의
-snapshot_wait_seconds) → 캐시 확인 → 계산 슬롯 획득(graph_wait_seconds, 넘으면 GraphBusy) → 캐시 다시 확인(db R4 a) →
-계산(build_graph. 변경 목록은 compare.compare 순수 호출이고 VersionComparer 세마포어를 거치지 않는다, G9) → 캐시 저장 →
-슬롯 해제. 슬롯 안에서 다른 세마포어를 잡지 않는다. 카탈로그·Neo4j 예외는 그대로 올린다(X3이 응답으로 바꾼다).
+snapshot_wait_seconds) → 캐시 확인 → 코드 이력(codes_ever, Neo4j. 슬롯 밖, B3-FIX-A S5) → 계산 슬롯 획득(graph_wait_seconds,
+넘으면 GraphBusy) → 캐시 다시 확인(db R4 a) → 계산(build_graph. 변경 목록은 compare.compare 순수 호출이고 VersionComparer
+세마포어를 거치지 않는다, G9) → 캐시 저장 → 슬롯 해제. 슬롯 안은 순수 계산뿐이고 다른 세마포어·Neo4j를 부르지 않는다.
+카탈로그·Neo4j 예외는 그대로 올린다(X3이 응답으로 바꾼다). 다만 현재 버전의 카탈로그 메타·스냅샷이 없으면(VersionNotFound)
+요청한 버전이 없다는 404가 아니라 sync가 끝나지 않은 상태라 OntologyVersionNotFound(409 ONTOLOGY_NOT_SYNCED)로 바꾼다
+(B3-FIX-A S4. A-34·A-35는 버전을 받지 않는다).
 
 - 캐시 키: (content_digest, 제안의 base_version, 기준 버전, 기준 해시). LRU(graph_cache_size)
 - codes_ever(): 기준 해시 키로 하나만 캐시한다(새 버전이 나오면 현재 해시도 바뀐다)
@@ -22,6 +25,7 @@ from registry.config import Settings
 from registry.ontology.catalog import OntologyCatalog, VersionNotFound
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory
+from registry.ontology.source import OntologyVersionNotFound
 from registry.proposals.digest import content_digest
 from registry.proposals.graph import build_graph
 from registry.proposals.graph_types import BuiltGraph, GraphBusy, ProposalNotReady
@@ -76,18 +80,23 @@ class ProposalGraphService:
 
     def _basis(self) -> CompiledOntology:
         version = self._source.current_version()
-        meta = self._catalog.get(version)
-        if meta is None:
-            raise VersionNotFound(version)
-        return self._catalog.snapshot(meta)
+        try:
+            meta = self._catalog.get(version)
+            if meta is None:
+                raise VersionNotFound(version)
+            return self._catalog.snapshot(meta)  # 메타를 읽은 뒤 사라져도 VersionNotFound다
+        except VersionNotFound as exc:
+            raise OntologyVersionNotFound(
+                f"현재 온톨로지 버전 {version}의 카탈로그 메타·스냅샷이 없다. registry ontology sync를 다시 실행한다") from exc
 
     def _compute(self, key: CacheKey, record: ProposalRecord, basis: CompiledOntology) -> BuiltGraph:
+        history = self._codes_ever(basis.hash)  # Neo4j 읽기는 슬롯 밖에서(슬롯을 쥔 채 기다리지 않는다, B3-FIX-A S5)
         if not self._slots.acquire(timeout=self._wait):
             raise GraphBusy(self._wait)
         try:
             if (hit := self._cached(key)) is not None:
                 return hit
-            built = self._build(record, basis, settings=self._settings, history=self._codes_ever(basis.hash))
+            built = self._build(record, basis, settings=self._settings, history=history)
             self._store(key, built)  # 슬롯을 놓기 전에 넣어, 슬롯을 기다리던 같은 키 요청이 다시 확인할 때 보게 한다
             return built
         finally:

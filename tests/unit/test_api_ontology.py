@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError
+from pydantic import ValidationError
 from sqlalchemy import func, inspect, select, table
 
-from registry.api import ontology_views
+from registry.api import ontology_views, routes_ontology
 from registry.api.app import create_app
 from registry.api.ontology_views import canonical_json, proposal_refs
 from registry.contracts import (
@@ -366,6 +367,25 @@ def test_version_previous_busy_is_503(make: ApiFactory) -> None:
     api = _api(make, _deps(catalog=_Vanishing(MemoryOntologyCatalog([V3, V4], current="0.4.0"),
                                               busy=frozenset({"0.3.0"}))))
     assert api.client.get(f"{URL}/0.4.0").status_code == 503
+
+
+@pytest.mark.parametrize(("view", "path"), [
+    ("version_page", URL), ("version_view", f"{URL}/0.4.0"), ("schema_view", f"{URL}/0.4.0/schema"),
+    ("diff_view", f"{URL}/0.3.0/diff/0.4.0"),
+])
+def test_response_model_error_is_500_not_proposal_body_invalid(api: Api, monkeypatch: pytest.MonkeyPatch, view: str,
+                                                              path: str) -> None:
+    """B3-FIX-A R1: 응답 모델을 만들다 난 pydantic ValidationError는 코드·계약 결함이라 500이다. 제안 본문 문제(409
+    PROPOSAL_BODY_INVALID)로 바꾸지 않는다(그 매핑은 그래프 빌더의 ProposalBodyInvalid만 본다)."""
+    with pytest.raises(ValidationError) as caught:
+        OntologyVersionView.model_validate({})
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise caught.value
+
+    monkeypatch.setattr(routes_ontology, view, broken)
+    res = TestClient(create_app(api.services), raise_server_exceptions=False).get(path)
+    assert res.status_code == 500 and "PROPOSAL_BODY_INVALID" not in res.text
 
 
 # ---------------------------------------------------------------- A-31 스키마

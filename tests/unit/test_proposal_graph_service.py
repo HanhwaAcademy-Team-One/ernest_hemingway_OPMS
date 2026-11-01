@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from registry.config import Settings
-from registry.ontology.catalog import MemoryOntologyCatalog, VersionNotFound
+from registry.ontology.catalog import MemoryOntologyCatalog, VersionMeta, VersionNotFound
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of
 from registry.ontology.source import OntologyVersionNotFound
@@ -216,8 +216,10 @@ def test_basis_errors_pass_through(settings: Settings, base: CompiledOntology, n
     svc, source, _history, build = service(settings, [base], base.version)
     rec = record(nut, base, settings)
     source.version = "9.9.9"  # 카탈로그에 없는 현재 버전
-    with pytest.raises(VersionNotFound):
+    # B3-FIX-A S4: 현재 버전의 메타가 없으면 '그 버전이 없음'(404)이 아니라 sync가 끝나지 않은 상태(409 ONTOLOGY_NOT_SYNCED)다
+    with pytest.raises(OntologyVersionNotFound) as caught:
         svc.build(rec)
+    assert not isinstance(caught.value, VersionNotFound) and isinstance(caught.value.__cause__, VersionNotFound)
     source.version = ""
     with pytest.raises(OntologyVersionNotFound):
         svc.build(rec)
@@ -231,3 +233,43 @@ def test_build_failure_releases_the_slot(settings: Settings, base: CompiledOntol
         svc.build(broken)
     svc.build(record(nut, base, settings))  # 슬롯이 풀려 있다(GraphBusy가 아니다)
     assert build.calls == 2
+
+
+def test_current_snapshot_vanishing_is_not_synced(settings: Settings, base: CompiledOntology,
+                                                  nut: dict[str, Any]) -> None:
+    """B3-FIX-A S4: 메타는 읽었는데 스냅샷 조회 사이에 사라져도(카탈로그의 VersionNotFound) 현재 버전 기준이라 NOT_SYNCED다."""
+    class Vanishing(MemoryOntologyCatalog):
+        def snapshot(self, meta: VersionMeta) -> CompiledOntology:
+            raise VersionNotFound(meta.version)
+
+    svc = ProposalGraphService(source=Source(base.version), catalog=Vanishing([base], current=base.version),
+                               history=History(codes_of(base)), settings=settings)
+    with pytest.raises(OntologyVersionNotFound):
+        svc.build(record(nut, base, settings))
+
+
+def test_codes_ever_is_read_before_taking_a_compute_slot(settings: Settings, base: CompiledOntology,
+                                                         nut: dict[str, Any]) -> None:
+    """B3-FIX-A S5: codes_ever(Neo4j)는 계산 슬롯을 잡기 전에 읽는다. 슬롯 안은 순수 계산뿐이라 Neo4j가 느려도 다른 제안의
+    요청이 graph_wait_seconds 뒤 503이 되지 않는다. 기준 해시당 한 번은 그대로이고, 캐시에 있으면 부르지 않는다."""
+    svc, _source, history, build = service(settings, [base], base.version, slots=1, wait=0.01)
+    free: list[bool] = []
+    real = history.codes_ever
+
+    def probing() -> CodeHistory:
+        # 슬롯이 하나라 다른 요청(다른 지문)이 지금 계산 차례를 얻을 수 있으면 슬롯이 비어 있다
+        other = replace(record(nut, base, settings), check_result={"errors": [], "warnings": [], "impacts": []})
+        history.codes_ever = real  # type: ignore[method-assign]  # 안쪽 요청은 여기서 다시 재지 않는다
+        try:
+            svc.build(other)
+            free.append(True)
+        except GraphBusy:
+            free.append(False)
+        return real()
+
+    history.codes_ever = probing  # type: ignore[method-assign]
+    svc.build(record(nut, base, settings))
+    assert free == [True]
+    assert history.calls == 2 and build.calls == 2  # 바깥 요청이 부른 probing의 real() + 안쪽 요청의 real()
+    svc.build(replace(record(nut, base, settings), check_result={"errors": []}))
+    assert history.calls == 2  # 같은 기준 해시면 다시 부르지 않는다

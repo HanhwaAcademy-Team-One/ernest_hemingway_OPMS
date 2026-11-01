@@ -18,6 +18,7 @@ from registry.contracts import (
 )
 from registry.llm.gold_llm import GoldLLM
 from registry.ontology.source import FileOntologyHistory
+from registry.proposals.digest import content_digest
 from registry.proposals.records import (
     ERROR_MESSAGES, GenerateResult, ProposalDeps, ProposalGenerator, ProposalRecord, proposal_key,
 )
@@ -232,6 +233,40 @@ def test_double_post_is_one_row_and_one_job(make: ApiFactory) -> None:
     assert first.json()["proposal_id"] == second.json()["proposal_id"]
     assert len(store.for_review(draft["review_id"])) == 1 and api.services.runner.pending == 1
     assert api.run() == 1 and len(generate.calls) == 1
+
+
+class HidingStore:
+    """for_review가 빈 목록을 돌려주는 저장소 대역. request_state를 본 뒤 다른 요청이 같은 키의 행을 먼저 만든 경합
+    (store.request가 created=False로 기존 행을 돌려줌)을 순서 그대로 고정한다(sleep 없음)."""
+
+    def __init__(self, inner: SqlProposalStore) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def for_review(self, review_id: str) -> list[ProposalRecord]:
+        return []
+
+
+def test_propose_race_200_carries_the_last_decision(make: ApiFactory) -> None:
+    """B3-FIX-A S1: 경합으로 기존 행을 돌려주는 200도 마지막 웹 판단(last_decision)을 싣는다(기존 행 200 경로와 같은 모양)."""
+    api, store, draft = low_confidence(make, Generate())
+    rid = draft["review_id"]
+    pid = propose(api, rid).json()["proposal_id"]
+    assert api.run() == 1
+    record = store.get(pid)
+    assert record is not None
+    assert store.decide(pid, decision="accept", expected="draft", reviewer="김검토", comment="좋음",
+                        expected_digest=content_digest(record), basis_version=None) is not None
+    deps = dataclasses.replace(api.services.proposals, store=HidingStore(store))
+    racing = TestClient(create_app(dataclasses.replace(api.services, proposals=deps)))
+    res = racing.post(f"/api/v1/drafts/{rid}/ontology-proposals", json={"reviewer": "lee", "review_round": 1})
+    assert res.status_code == 200, res.text
+    view = OntologyProposalView.model_validate(res.json())
+    assert view.proposal_id == pid and view.status == "accepted"
+    assert view.last_decision is not None and (view.last_decision.decision, view.last_decision.current) == ("accept", True)
+    assert propose(api, rid).json()["last_decision"] == res.json()["last_decision"]  # 기존 행 200 경로와 같다
 
 
 def test_failed_proposal_can_be_requested_again(make: ApiFactory) -> None:
