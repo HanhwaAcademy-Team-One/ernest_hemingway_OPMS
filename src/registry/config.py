@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from registry import dburl
-from registry.contracts import SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
+from registry.contracts import PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
 from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
@@ -218,6 +218,30 @@ class OntologyVersionsSettings(_Section):
         return self
 
 
+class ProposalReviewSettings(_Section):
+    """온톨로지 제안 그래프 보기·웹 판단(CR-010 4.4절). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다.
+    변경 목록 상한은 ontology_versions.max_diff_changes를 그대로 쓴다."""
+
+    web_decisions: bool = Field(strict=True)  # false면 A-35가 403 WEB_DECISION_DISABLED, 판단 단추 없음(J8)
+    max_siblings: int = Field(gt=0, strict=True)  # 새 클래스의 부모 아래 기존 형제를 그리는 수(G5 등급 B)
+    max_concepts_per_scheme: int = Field(gt=0, strict=True)  # 체계마다 그리는 기존 선택 가능 개념 수(G5 등급 B)
+    max_nodes: int = Field(gt=0, strict=True)  # 그래프 노드 상한(G5)
+    max_edges: int = Field(gt=0, strict=True)  # 그래프 간선 상한(G5)
+    max_decisions_shown: int = Field(gt=0, strict=True)  # 판단 이력을 응답·CLI show에 싣는 수
+    max_waiting_reported: int = Field(gt=0, strict=True)  # reconcile 검사 14 accepted 대기 목록 길이
+    default_page_size: int = Field(gt=0, strict=True)  # A-33 size 생략 시
+    max_page_size: int = Field(gt=0, le=PAGE_MAX, strict=True)  # A-33 size 상한(계약 경계 PAGE_MAX 이하)
+    graph_cache_size: int = Field(gt=0, strict=True)  # (내용 지문, 기준 해시) 그래프 LRU(G14)
+    max_concurrent_graphs: int = Field(gt=0, strict=True)  # 동시에 계산하는 그래프 수(G14)
+    graph_wait_seconds: float = Field(gt=0)  # 계산 차례를 기다리는 시한. 넘으면 503(G14)
+
+    @model_validator(mode="after")
+    def _page_range(self) -> ProposalReviewSettings:
+        if self.default_page_size > self.max_page_size:
+            raise ValueError("proposal_review.default_page_size가 max_page_size보다 크다")
+        return self
+
+
 class PartSearchSettings(_Section):
     """부품 속성 검색(CR-005 4.4절). 처음 정한 값이고 운영하며 조정한다. 계약 경계(contracts.SEARCH_SCHEMA_*)를 넘지 않는다."""
 
@@ -295,6 +319,7 @@ class Settings(_Section):
     reconcile: ReconcileSettings
     ontology_proposal: OntologyProposalSettings
     ontology_versions: OntologyVersionsSettings
+    proposal_review: ProposalReviewSettings
     part_search: PartSearchSettings
     review_queue: ReviewQueueSettings
     postgres: PostgresSettings  # CR-009 G9·G10
