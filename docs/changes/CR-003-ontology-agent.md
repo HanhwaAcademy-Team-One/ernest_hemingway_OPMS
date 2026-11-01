@@ -897,3 +897,77 @@ U1은 Agent와 독립인 기존 빈틈 수정이라 먼저 머지할 수 있다(
     - 회귀 순서를 커밋 먼저로 바꿨다(2R11, E12)
     - DATABASE_URL 안내를 더했다(2R12, E39)
     - products.ts 주석, revert 조건, max_queue 위험을 반영했다(2R13)
+
+---
+
+## 구현 중 달라진 점
+
+위 본문은 승인본(v2)이라 고치지 않는다. 구현(U1~U5)에서 본문과 달라진 곳과 본문의 오류를 여기에 적는다. PRD와 `docs/DECISIONS.md`('CR-003 온톨로지 제안 Agent' 절)는 구현을 기준으로 썼다. 결정은 모두 슈퍼바이저(opms-56)가 사용자 위임으로 정했다.
+
+### 단위 진행(8절)
+
+- **U1·U2를 병렬로 진행했다.** 8절 그림은 U1 → U2 순차지만, 두 단위의 파일이 겹치지 않아(U1은 `decision.py`와 테스트, U2는 `ontology/`·`product_repo.py`의 잠금 한 줄) 동시에 진행하고 따로 머지했다
+- **수정 단위 셋을 더했다.** 단위를 머지하기 전 교차 검토에서 나온 결함을 같은 단위에 덧대지 않고 따로 고쳤다
+  - **U2b**(U2 뒤): 아래 'U2b'
+  - **U3c**(U3b 뒤): 제안 문자열 보안. URL 꼴 검사의 경계(스킴만 오는 꼴에 앞 글자 경계), 코드 필드 형식(출력 가능한 ASCII와 길이 상한, 어기면 그 요소를 빼고 `text_rejected`), 목록·문장 크기 상한(목록은 앞의 상한 개만 두고 `limit`, 문장은 잘라 `text_rejected`, 정규형 전체가 `max_llm_output_bytes`를 넘으면 빈 제안), 검사 결과의 크기 상한, 보고 문자열의 이스케이프(`draft.escape_text`·`escape_target`). 테스트·소스의 보이지 않는 문자 리터럴은 `\u` 표기로 바꿨다
+  - **U4b**(U4 뒤, U5와 병렬): 웹 테스트 대역(`review.test.tsx`·appStub)의 `/classes` 응답 검사가 배열 본문을 `ClassNode` 정의로 검사해 늘 실패하고, 클래스 목록이 늘 빈 채로 돌던 잠재 결함을 고쳤다. 검사 실패와 정해지지 않은 요청을 테스트 실패로 만들었다
+
+### U1 set_class
+
+- 본문 3절 #nodes 그대로다. 바뀐 점이 없다
+
+### U2·U2b compile 강화
+
+- **개념 `BROADER` 순환을 compile 1단계 오류로 한다**(U2b). 본문의 검사 목록에 없었다. 순환이 있으면 펼친 스냅샷의 하위 개념 탐색이 끝나지 않는다. 2차 방어로 `CompiledOntology._selectable_under`가 지나온 개념 집합(path)을 가지고 돈다. 순환 검사 이전에 만든 스냅샷(`from_json`)에서도 끝나게 하려는 것이다
+- **개념 코드 정규식은 `^[A-Za-z][A-Za-z0-9]{0,63}$`이다**(U2b). 첫 글자가 영문자여야 한다. 3절 #storage lint 표 L2 행(본문 299행)의 개념 `^[A-Za-z0-9]{1,64}$`는 옛 정규식이다. `304`·`0304` 같은 숫자만의 코드는 YAML 1.1이 정수·8진수로 읽어 `rules.yaml`의 `in:`과 시드 값이 어긋난다. 현행 원본과 fixtures에는 숫자로 시작하는 개념 코드가 없다
+- **`ALL_VERSION_SNAPSHOTS`에 `ORDER BY`가 없다**(U2b). 쓰는 곳(되살린 코드 경고, `OntologyHistory`)이 모두 합집합만 계산하므로 순서에 기대지 않는다. 버전 문자열 순은 "0.10.0" < "0.9.0"이라 버전 순도 아니다. 최신은 `current: true`로 찾는다
+- **`constraint_impacts`를 지웠다.** 3절 #neo4j(본문 344행)는 '`constraint_impacts`를 `revalidation_impacts`로 넓힌다'고 썼다. 구현은 `revalidation_impacts`로 바꾸고 옛 함수를 남기지 않았다. 재검증 보고의 키 형식은 `"HexBolt.length(out_of_range)"`, 규칙 위반은 `"HexBolt.pitch(cross_rule, 규칙 m8_pitch)"`로 고정했다
+- **`OntologyHistory` 구현은 합집합만 쓴다.** `FileOntologyHistory`·`Neo4jOntologyHistory`는 스냅샷 순서에 기대지 않는다. 버전 비교가 필요한 곳은 `diff.bump_of`를 쓴다
+
+### U3b 서비스·검사
+
+- **생성 때의 검사 원본은 스냅샷에서 되살린다.** 서비스는 `ontology/`를 읽지 않는다(원칙 2). 그래서 기준 버전 스냅샷에서 원본을 되살린 `check.source_of(snapshot)`(다시 컴파일하면 같은 해시, 테스트로 고정)으로 검사한다. apply(U5)는 `ontology/` 원본을 읽은 `SourceFiles`로 다시 검사한다. 4.3절 4의 '현재 원본'이 두 경우에 다르다
+- **lint 경고는 새로 생긴 것만 낸다.** ②의 `lint:W1`~`W5`는 현재 원본에 없던 경고만 옮긴다(기존 원본의 W4 등이 모든 제안에 붙지 않게)
+- **LLM 클라이언트 `invoke_structured`에 선택 인자 `configurable`을 더했다.** 제안 서비스가 `{"thread_id": review_id}`를 넘긴다. `GoldLibrary`가 검토 건의 업로드 문서를 찾고, LangSmith에서 검토 건으로 묶이게 하려는 것이다. 그래프 노드의 호출은 그대로다. 본문 3절 LLM에는 이 인자가 없다
+- **서비스의 `round_changed`는 검토 건이 `in_review`가 아닐 때도 낸다.** 본문 3절 #runtime '서비스' 1은 라운드만 적었다
+- **응답 형식 오류의 재호출은 호출 수에 든다.** 일시 오류 재시도(`settings.retry`)는 세지 않는다
+- **요청 때와 실제 프롬프트 version이 다르면** 생성은 하되 경고 로그를 남기고 `llm_output.prompt_version`에 실제 version을 적는다(U3c R6). 레코드·스키마는 그대로다
+
+### U4 웹·계약·실행기
+
+- **8절 U4 파일 목록 밖에서 고친 것 넷**
+  - `api/routes_drafts.py`·`api/routes_documents.py`: 응답 조립을 `requests.draft`·`requests.document(s)`로 바꿨다(제안 묶음을 넘기는 호출 변경뿐, 판단 없음). A-17도 `routes_drafts._outdated`(409 `PAYLOAD_OUTDATED` 형식)를 쓴다
+  - `tests/unit/test_demo_backend.py`: 데모 payload와 gold 실행 결과를 비교할 때 뺄 키를 손 목록 대신 `DraftView` 필드 − `ReviewPayload` 필드로 계산한다(새 필드 넷이 생겨서)
+  - `web/src/test/fetchStub.ts`: `draftOf`에 `DraftView` 새 필드의 기본값을 넣었다
+  - `docs/PRD.md` 9절: 제목과 payload 예시의 `contract_version`만 "3"으로(`test_prd_payload_example_validates`가 읽는다). 나머지 PRD는 U6
+- **`proposal_state`에서 `superseded`는 `"applied"`로 보인다.** 4.6절은 'applied이거나 `class_suggestion`이 있으면 applied, 나머지는 같은 이름'이라 했다. `ProposalState`에는 `superseded`가 없다. superseded는 같은 코드가 다른 승인 제안으로 이미 반영된 경우라 목록 배지에서는 반영된 것으로 보인다
+- **A-17 검사 순서**: 4.1절은 payload 버전 → 라운드 → 501 → 키 계산 → `request_state` 순이다. U4 구현은 404 → `PAYLOAD_OUTDATED` → `STALE_ROUND` → 501 → `request_state`(`not_in_review`·`extracted`·`no_low_confidence`) → 기존 행 200 → 대기열(429) → 202였다. U5에서 501을 없애고, `in_review`가 아니면 라운드 검사보다 먼저 `INVALID_STATE`(`details.reason: not_in_review`)로 409를 낸다(R1). 다른 재개 요청의 409와 일관되게 하려는 것이다
+- **`proposal_key`의 `prompt_version` 출처**: `api/deps.py`의 `PROPOSAL_PROMPT`(`"ontology_proposal"`)로 프롬프트 front matter의 `version`을 읽는다(`ApiServices.proposal_prompt_version`로 주입, 테스트는 바꿔 끼운다). 4.1절은 출처를 적지 않았다
+- **`can_request_proposal`은 생성 함수가 없으면 거짓이었다**(U4, 501과 짝). U5에서 생성 함수가 필수가 되면서 이 분기는 없어졌다(아래)
+
+### U5 CLI apply·조립(최종 상태)
+
+- **`ProposalDeps.generate`를 필수로 했다**(`ProposalGenerator`, None 없음). 운영·데모 조립에서 `ProposalService`를 연결하고, A-17의 501(`generate is None`) 분기와 그 테스트를 없앴다. 테스트용·과도기 분기를 운영 코드에 남기지 않는다(원칙 9). `Backend.proposals`·`ApiServices.proposals`·`Runner(proposals=…)`도 필수다. `requests._proposals`·`views.generation_ready`의 None 분기를 없앴다. E37·3절 #web-api의 501, 4.1절 2의 '`deps.generate`가 None이면 501'은 더 이상 없다
+  - 조립: `ProposalService(ops=ctx.ops, ontology=ctx.ontology, history=deps.history, llm=ctx.llm, settings=settings)`. `reference_docs`(참고 문서 영향 분석)는 넘기지 않는다(2단계)
+  - 데모: `GoldLLM` 기반 서비스다. `GoldLibrary`는 `tests/fixtures`를 보지 않는다(운영 코드가 `tests/`에 기대지 않는다). 준비된 응답이 없는 문서는 `failed(no_prepared_response)`(E30 그대로)
+  - import 경계: `context.py`(조립 지점)가 서비스를 import하는 간접 경로는 허용한다. `registry.api`·`api/runner.py`의 직접 import만 금지다. 검사는 하위 프로세스에서 `import registry.api.app` 뒤 `sys.modules`를 본다. `proposals.apply`는 금지, `proposals.synced`는 reconcile 경로라 허용 목록에 둔다(R5). E41의 '`proposals.synced`도 import하지 않음'과 다르다
+- **`class_suggestion`의 대상 조건**(opms-db U4 F1, 결함 수정): `superseded`는 `draft`·`invalid`에서도 온다(mark-synced). 그래서 E23·4.6절의 'approved·applied·superseded'를 '`status ∈ {approved, applied}` 또는 (`status == superseded`이고 `decided_by`가 있음)'으로 바꿨다. `decided_by`는 approve(·reject) 때만 기록되고 `rejected`는 `superseded`가 될 수 없으므로, 승인에서 온 superseded만 남는다(스키마 변경 없음). `records.HUMAN_APPROVED_STATUSES`의 이름·주석도 맞췄다
+- **`decided_by` 규칙**
+  - 저장소의 `transition`이 지킨다. `decided_by`는 `approved`·`rejected`로 가는 전이에서만 쓸 수 있고, `approved → draft`(revert)에서만 지울 수 있다. 그 밖은 거부한다. mark-synced·reconcile·reset은 이 값을 바꾸지 않는다('처리한 사람'이 필요하면 로그나 별도 필드)
+  - revert는 `decided_by`·`decided_at`·`target_version`을 비운다(철회 이력은 로그). 그래서 승인 → revert → 다른 제안의 반영으로 superseded가 된 행은 `class_suggestion`을 만들지 않는다
+  - apply는 공백이 아닌 승인자를 요구한다(OS 사용자를 못 읽으면 멈춘다). followup은 '공백 아닌 문자열'로 판정한다
+- **`apply --edited`**: `new_codes`·`target_class`를 수정본 기준으로 다시 쓴다(R2). 수정본에서 코드를 바꿔도 `class_suggestion`이 사라지지 않는다
+- **`ProposalRequestIn.reviewer`**: 1~200자, 공백만인 값을 거부한다(R3, 422). 기존 `reviewer` 필드들은 후속 백로그다
+- **uvicorn worker 1개 전제**를 `api/app.py` 머리말과 PRD #runtime에 적었다(R4. 시작 정리 `fail_stale`과 실행기)
+- **`_execute_proposal`**: 생성 결과의 `status`가 draft·invalid가 아니면 `internal`로 실패시킨다(R6. 전이 거부를 reset 패배로 오해하는 로그를 막는다)
+- **웹 `PROPOSAL_IN_FLIGHT`**: `web/src/api/client.ts`의 진행 중 상태 목록을 계약의 `ProposalStatus`와 vitest로 묶었다(R7)
+- **종단 연결 테스트**: 실제 `ProposalService` + `GoldLLM`(너트 픽스처)로 A-17 → `run_pending` → A-18·A-04가 draft·check_result를 그린다(U4가 가정한 dict 키와 U3b·U3c의 실제 모양 대조, U3c의 잘림 표시 포함)
+- **CLI 하위 명령**: `registry ontology proposal list·show·apply·revert·reject·reset·mark-synced`. 4.3절의 `apply --revert`는 하위 명령 `revert <id>`다(조건은 같다: `approved`이고 커밋 안 된 변경이 정확히 이 제안의 조각뿐일 때). CLI 출력에 LLM 문자열을 넣을 때는 `draft.escape_text`(기본 모드)를, `show`는 `json.dumps(ensure_ascii=True)`를 쓴다
+- **apply 검사의 원본**: `check_proposal`에 `ontology/` 원본을 읽은 `SourceFiles`를 넘긴다(생성 때는 스냅샷에서 되살린 원본)
+- **결정성 픽스처**: `tests/fixtures/proposals/expected/`(LF·CRLF 두 원본의 기대 바이트)
+- **저장소 정적 테스트**: `src/`·`tests/`·`web/src/`의 소스 파일에 양방향 제어 문자(U+202A~202E, U+2066~2069)와 보이지 않는 문자(`draft.HIDDEN_CHARS`, Cf 범주, U+2028·2029)가 리터럴로 없음을 고정한다. 테스트 픽스처 데이터 파일(.md·.json)은 허용 목록이다. 필요한 곳은 `\u` 표기다
+
+### CLAUDE.md 개정(E14 정정)
+
+- E14와 3절 'CLAUDE.md (U6, E14)', 8절 U6 행은 문서 단위가 CLAUDE.md를 고친다고 적었다. 코딩 에이전트는 CLAUDE.md를 고치지 않는다. 그래서 U6은 기획 4.2절 ①~⑤의 개정 문장(개정 전·후)과 '명령어' 절 한 줄 제안을 `docs/DECISIONS.md`의 'CR-003 온톨로지 제안 Agent' → 'CLAUDE.md 개정 필요(사용자 반영 대기)'에 옮겨 두었다. **반영은 사용자가 한다.** 근거: 사용자가 슈퍼바이저에게 온톨로지 Agent 구현을 직접 지시하고 결정을 위임했고(2026-11-01), 개정 문장은 그 위임으로 확정됐다(P4). 7절 U6의 '개정 문장이 기획 4.2와 같은지 사람이 확인'은 사용자가 반영할 때 한다
+- U6은 그 밖에 PRD(맨 앞 'CR-003 변경'과 각 앵커, '확장 기능: 스키마 자동 추출'), DECISIONS, README(명령 몇 줄), `proposals/__init__.py`의 모듈 목록 docstring(records, draft, check, service, followup, apply, synced)을 고쳤다

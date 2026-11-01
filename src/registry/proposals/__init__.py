@@ -1,5 +1,12 @@
 """온톨로지 제안 Agent(CR-003). 그래프 밖 서비스다. 노드는 이 패키지를 쓰지 않는다(RegistryContext에 넣지 않는다).
 
 - records.py: 제안 레코드 형식, 상태 값·전이 표, 닫힌 오류 코드, 저장·이력·생성 Protocol, ProposalDeps(U3a. 다른 단위는 읽기만 한다)
-- 구현: stores/proposal_store.py(SqlProposalStore), ontology/source.py(FileOntologyHistory·Neo4jOntologyHistory)
+- draft.py: LLM 제안 출력의 후처리 → 정규형 제안(ProposalDraft). 인용 대조, 문자열 정규화·상한, 코드 형식, 이스케이프
+- check.py: 제안 검사(적용 전 검사, 가상 적용 원본의 compile + lint, '추가만' 판정) → draft·invalid
+- service.py: ProposalService(ProposalGenerator 구현). 운영 DB payload → LLM 구조화 출력 1회 → draft.py → check.py. 쓰지 않는다
+- followup.py: 읽을 때 계산하는 화면 값(request_state·class_suggestion·proposal_state·class_assignment). 순수 함수
+- apply.py: 관리자 CLI의 반영(apply·revert). ontology/ YAML·CSV에 덧붙이기만 하고 커밋하지 않는다. 웹 API는 import하지 않는다
+- synced.py: sync 뒤 반영 표시(mark-synced: approved → applied, 겹친 제안 → superseded). sync CLI·reconcile이 부른다
+- 구현: stores/proposal_store.py(SqlProposalStore), ontology/source.py(FileOntologyHistory·Neo4jOntologyHistory).
+  조립은 context.py 한 곳(Backend.proposals, generate = ProposalService)
 """

@@ -2,6 +2,14 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
+> **CR-003 변경(11/01, 온톨로지 제안 Agent)** 승인된 설계 `docs/changes/CR-003-ontology-agent.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-003 절이고, 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 있다. 계약은 `contract_version` "3"으로 올렸다(9.1절). State 필드, 이슈 코드, interrupt payload(`ReviewPayload`)의 필드, resume 형식, Neo4j 그래프 모델, 의존성, `ontology/` 내용, gold 기대값은 바꾸지 않는다. 바뀐 것은 settings 새 절 `ontology_proposal`, 운영 DB 새 표 `ontology_proposal`, 새 Protocol(`ProposalStore`·`OntologyHistory`·`ProposalGenerator`)과 `OpsRepo.list_review_actions` 선언이다.
+> 1. **set_class는 현재 규칙 버전으로 다시 고정한다.** 리프 검사를 현재 스냅샷으로 하고 `ontology_version`을 현재 버전으로 바꾼다. 버전이 달랐으면 review 단계에 `ontology_changed`를 남긴다. 화면의 클래스 목록(A-15, 현재 버전)과 검증 버전이 같아져, sync 뒤 새 클래스를 골라도 `invalid_decision`이 나지 않는다(4절, 7절 review ②·④, 9절).
+> 2. **컴파일 강화(lint).** 컴파일이 상속을 펼친 뒤 lint를 돈다. 오류는 L1~L6(family_root 없는 리프, 명명 규칙, 대소문자만 다른 코드, 클래스 표기 충돌, 엄격 모드의 새 형제 리프, 계열 루트의 핵심 속성 조건)이고 경고는 W1~W5다. 명명 규칙은 `ontology/naming.py` 한 곳에 있고, 개념 코드는 첫 글자가 영문자다. 개념 `BROADER` 순환은 컴파일 오류다(10.2절).
+> 3. **sync 보호 확장·재검증 보고·되살린 코드 경고, sync와 등록의 잠금.** 품목이 쓰는 개념의 selectable true→false를 막는다. 기존 품목이 새 규칙에 맞지 않게 되는 것은 보고만 하고, 지웠던 코드를 다시 쓰면 경고한다. sync와 register가 현재 `:OntologyVersion`에 같은 쓰기 잠금을 잡고, 잠근 뒤 버전을 다시 읽는다(10.3·10.4·10.6·10.7절, 11절 '동시성').
+> 4. **온톨로지 제안 Agent.** 저신뢰 매핑으로 멈춘 검토 건에서 검토자가 버튼(A-17)을 누르면, 실행기 작업 `propose`가 그래프 밖에서 LLM 구조화 출력 1회로 온톨로지 변경 제안(새 클래스·속성·제약·개념·표기)을 만든다. 제안은 결정적 검사를 거쳐 운영 DB `ontology_proposal`에 저장되고, 화면은 A-18로 결과를 본다. 제안은 자동 반영하지 않는다(9.2·10.7절, 11절).
+> 5. **반영은 관리자 CLI.** `registry ontology proposal apply`는 검사를 통과한 제안을 YAML·CSV에 덧붙이기만 하고 커밋하지 않는다. 관리자가 브랜치 커밋 → gold·eval 회귀 → PR·머지 → `registry ontology sync`를 한다. sync CLI가 성공하면 제안 상태를 `applied`로 표시한다(11절, 개발 순서 끝 '확장 기능: 스키마 자동 추출').
+> 6. **관계 연결은 사람이 클릭한다.** 승인된 제안의 새 클래스가 현재 스냅샷의 리프가 되면 A-04가 `class_suggestion`을 내려준다. 검토자는 기존 A-13(set_class)으로 진행한다. 사람이 고른 분류는 `class_assignment`로 보인다(9.2절).
+
 > **CR-002 변경(11/01, 출처 기록)** 승인된 설계 `docs/changes/CR-002-provenance-origin.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-002 절. 계약은 `contract_version` "2"로 올렸다(`PartView`에 필수 필드 `origin`, 9.1절). State 필드, 이슈 코드, interrupt·resume 형식, 운영 DB 스키마, `settings.yaml`, `ontology/`는 바꾸지 않는다.
 > 1. **`:Part`의 출처 `record_origin`.** 값은 예약 `origin`과 같은 목록(`review`·`seed`·`import`, `src/registry/origin.py`)이고 `:Part`를 처음 만들 때만 쓴다. `created_by_review`는 `review`일 때만 있는 ULID다. 컴파일 예약 키에 `record_origin`을 더했다(10.1절 검사, 10.3절).
 > 2. **'seed' 표지값을 없앴다.** 시드 `:Part`의 `created_by_review`와 시드 협력사 품번의 `REFERS_TO.review_id`에 넣던 `'seed'`가 없다. `review_id`·`created_by_review` 자리에는 ULID 아니면 값이 없다(원칙 13). `REFERS_TO.source = "seed"`는 '협력사 품번을 어디서 얻었나'의 값이라 그대로다(10.3·10.4절).
@@ -115,7 +123,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 
 | 구분 | 뼈대에 포함 | 뼈대 이후 |
 | --- | --- | --- |
-| 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 1개(`conditional_in`) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능) |
+| 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 1개(`conditional_in`) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Sol(`openai:gpt-6.1-sol`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(예: GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx` 가상 사양서(웹 업로드 또는 CLI), 문서 1개 = 후보 1개. 크기·시트·행·블록 상한(`settings.upload`) | 디지털 PDF(Docling), 스캔본 OCR, 카탈로그형 표(후보 N개) |
@@ -185,7 +193,7 @@ flowchart TD
   review -->|approve · 규칙 버전 바뀜| normalize
   review -->|approve · 오류 남음 / 허용 안 된 조치| review
   review -->|edit| normalize
-  review -->|set_class| extract
+  review -->|set_class · 현재 버전으로 재고정| extract
   review -->|reject| E1
   review -->|auto 모드 · 오류 남음| E3
   reserve_part_no -->|품번 확보| register
@@ -206,7 +214,7 @@ flowchart TD
 
 보라색은 LLM을 부르는 노드, 주황색은 사람이 판단하는 노드, 초록색은 DB에 쓰는 노드다. 위에서 아래로 ① 읽기·분류 → ② 추출·정규화·검증 → ③ 중복·검토 → ④ 등록 순서로 흐르고, 위로 올라가는 화살표가 재추출·재검토 루프다.
 
-재추출은 회복 가능한 오류에 한해 한 번, 사람이 값을 준 뒤에는 하지 않는다. 매핑이 불확실하면 `stage_review`를 거쳐 곧바로 검토로 가고, 이때는 아직 추출하지 않았으므로 set_class(현재 클래스 그대로 진행 포함)와 reject만 허용한다. 검토에서 수정하면 정규화부터 다시 돌고, 승인은 오류가 0건이고 규칙 버전이 그대로일 때만 품번 예약과 등록으로 이어진다. reserve·register에서 되돌아온 건은 재개할 때 그 단계 이슈가 비워지므로, 담당자가 원인(연결 대상, 값)을 고치면 다시 승인할 수 있다. 검토 중에 같은 부품이 먼저 등록돼 신규 등록 순간 confirmed가 새로 보이면(`stale`) 중복 판정부터 다시 돌아, 담당자는 새 후보가 반영된 화면을 본다. 자동 모드는 오류가 남으면 승인하지 않고 `needs_review`로 끝난다.
+재추출은 회복 가능한 오류에 한해 한 번, 사람이 값을 준 뒤에는 하지 않는다. 매핑이 불확실하면 `stage_review`를 거쳐 곧바로 검토로 가고, 이때는 아직 추출하지 않았으므로 set_class(현재 클래스 그대로 진행 포함)와 reject만 허용한다. set_class는 현재 규칙 버전으로 다시 고정하고 추출한다(CR-003). 검토 중 sync로 생긴 새 클래스도 고를 수 있다. 온톨로지에 맞는 클래스가 없으면 검토자는 온톨로지 제안을 요청할 수 있고(9.2절 A-17), 제안은 그래프 밖에서 만들어지며 관리자가 반영한다(11절). 검토에서 수정하면 정규화부터 다시 돌고, 승인은 오류가 0건이고 규칙 버전이 그대로일 때만 품번 예약과 등록으로 이어진다. reserve·register에서 되돌아온 건은 재개할 때 그 단계 이슈가 비워지므로, 담당자가 원인(연결 대상, 값)을 고치면 다시 승인할 수 있다. 검토 중에 같은 부품이 먼저 등록돼 신규 등록 순간 confirmed가 새로 보이면(`stale`) 중복 판정부터 다시 돌아, 담당자는 새 후보가 반영된 화면을 본다. 자동 모드는 오류가 남으면 승인하지 않고 `needs_review`로 끝난다.
 
 ### 5. State 스키마 {#state}
 
@@ -447,7 +455,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - **stage_review(07)**: `source_doc`, `review_task(status=in_review, class_code, ontology_version, model, prompt_versions)`, `evidence`(최신값), `evidence_event`(현재 라운드의 code 이벤트, 그리고 `extraction_attempts`의 시도마다 llm 이벤트. 키의 `t{n}`은 그 시도의 retry_count)를 upsert한다. 이벤트 키가 결정적이라 재실행해도 중복되지 않는다. 재추출 전 첫 시도의 LLM 값도 이렇게 이력에 남는다.
 - **review(08)**: 노드는 interrupt와 DB 쓰기만 하는 얇은 껍데기이고, 판단은 `src/registry/decision.py`의 순수 함수가 한다.
   - `build_payload(state, snapshot) -> ReviewPayload`: interrupt 앞에서 부른다. State와 스냅샷만 받는 순수 함수이고 저장소를 조회하지 않는다. `allowed_actions`·`approve_blockers`는 `lifecycle.py`에서 받는다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 payload에 보인다(`feedback`이라 승인은 막지 않는다). 중복 후보의 `label = snapshot.part_label(class_code, part_values)`, `key_values[prop] = {doc: 문서 표시값(value가 없으면 raw_value), part: part_values[prop]}`로 계산한다. 스냅샷에 없는 클래스·속성의 라벨은 코드로 대신한다(class_removed 화면에서 실패하지 않게)
-  - `apply_decision(state, decision, current_version, snapshot) -> StateDelta`: 재개 후 부른다. 순서는 ① `lifecycle.invalidate("resume")` ② 계약 검증(action이 `allowed_actions`에 있는가, `edits` 키가 `property_specs`에 있는가, set_class의 클래스가 리프인가, `review_round`가 있으면 현재 라운드와 같은가). `auto_hold`는 auto 모드의 내부 결정이라 이 검증을 거치지 않고 `status=needs_review`만 남긴다. 실패하면 `invalid_decision`만 남기고(`repinned=False`) 나머지는 반영하지 않는다 ③ edit: `overrides`에 키 단위 병합(근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것) ④ set_class: `class_code` 교체, `lifecycle.invalidate("set_class")`, `retry_count=0`, `retry_targets=[]`, `extracted`·`extraction_attempts`·`overrides`·`property_specs` 비움 ⑤ approve: 현재 규칙 버전이 고정 버전과 다르면 재고정(`ontology_version` 갱신, `repinned=True`, `ontology_changed` 경고, 새 스냅샷으로 `property_specs` 재계산). 새 버전에서 클래스가 리프가 아니거나 없으면 `class_removed`(error)를 남기고 `property_specs=[]`, `repinned=False`로 둔다(정규화로 가지 않고 review에서 다시 멈추며, 이후 `allowed_actions`는 set_class·reject). 버전이 같으면 `repinned=False` ⑥ approve가 아닌 action도 `repinned=False`
+  - `apply_decision(state, decision, current_version, snapshot) -> StateDelta`: 재개 후 부른다. 순서는 ① `lifecycle.invalidate("resume")` ② 계약 검증(action이 `allowed_actions`에 있는가, `edits` 키가 `property_specs`에 있는가, set_class의 클래스가 **현재 규칙 버전 스냅샷**의 리프인가(CR-003. 다른 검사는 고정 버전 스냅샷으로 한다), `review_round`가 있으면 현재 라운드와 같은가). `auto_hold`는 auto 모드의 내부 결정이라 이 검증을 거치지 않고 `status=needs_review`만 남긴다. 실패하면 `invalid_decision`만 남기고(`repinned=False`) 나머지는 반영하지 않는다 ③ edit: `overrides`에 키 단위 병합(근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것) ④ set_class: `class_code` 교체, `lifecycle.invalidate("set_class")`, `retry_count=0`, `retry_targets=[]`, `extracted`·`extraction_attempts`·`overrides`·`property_specs` 비움, `ontology_version = current_version`(현재 버전으로 다시 고정, CR-003). 고정 버전과 달랐으면 review 단계를 `[ontology_changed]`(`data: {from, to}`, 사유 review)로 둔다. `repinned`는 False다(set_class는 extract로 가므로 approve의 재고정 분기와 무관하다). 고정 버전에는 있지만 현재 버전에서 사라졌거나 비리프가 된 클래스는 ②에서 `invalid_decision`이다 ⑤ approve: 현재 규칙 버전이 고정 버전과 다르면 재고정(`ontology_version` 갱신, `repinned=True`, `ontology_changed` 경고, 새 스냅샷으로 `property_specs` 재계산). 새 버전에서 클래스가 리프가 아니거나 없으면 `class_removed`(error)를 남기고 `property_specs=[]`, `repinned=False`로 둔다(정규화로 가지 않고 review에서 다시 멈추며, 이후 `allowed_actions`는 set_class·reject). 버전이 같으면 `repinned=False` ⑥ approve가 아닌 action도 `repinned=False`
   - 재개 후의 쓰기(`review_action`, human 이벤트, 반려 상태)는 결정적 키(`action_id = "{review_id}-r{현재 라운드}"`)로 멱등하게 한다
   - 반려면 `record_resume`(운영 DB)보다 먼저 `ProductRepo.void_active_reservation(review_id, "rejected")`로 그 검토 건의 `active` 예약을 폐기한다(CR-001 T6·R3). 폐기할지는 `apply_decision`의 결과로 정하고, 반려 외 조치와 auto 모드(`auto_hold`)는 폐기하지 않는다. 실패와 회복은 11절 '반려의 쓰기 순서와 회복'
   - auto 모드(8절): payload를 만든 뒤 interrupt 대신 `decision.auto_decide(state)`의 결정을 같은 `apply_decision`에 넣는다
@@ -458,6 +466,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   3. 이번 등록에서 저장할 협력사 품번을 정한다. `supplier`가 있고, 협력사 품번이 입력값이거나 문서 출처인데 `confirm_doc_supplier_part_no`가 참일 때만 저장한다(문서 출처인데 확인이 없으면 저장하지 않고 등록은 진행한다). 저장할 협력사 품번이 이미 다른 품번에 연결돼 있고, 그 품번이 `link_to`와 다르면 `supplier_part_taken`(error)
   4. 신규면 `ProductRepo.reserve_part_no(review_id)`가 Neo4j에서 예약된 번호를 돌려주거나 새로 예약하고(10.6절), 운영 DB `review_task.reserved_part_no`에 사본을 남긴다. `link_to`면 예약하지 않는다. 남은 `active` 예약은 연결 커밋 때 폐기된다(10.7절 5, T4)
 - **register(10)**: 10.7절 등록 순서. 결과를 `register_outcome`에 남긴다.
+- **온톨로지 제안은 노드가 아니다**(CR-003): 제안 Agent(`proposals/service.py`)는 그래프 밖 서비스이고 웹 실행기 작업(`propose`)으로만 돈다. 노드 목록·`NODE_WRITES`·라우터·무효화 표는 바뀌지 않았고, 노드는 `registry.proposals`를 쓰지 않는다(`RegistryContext`에도 넣지 않는다). 그래프와 만나는 곳은 set_class(④)뿐이다.
 
 ### 8. 분기 규칙 {#routing}
 
@@ -575,7 +584,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - `duplicates[].label`과 부품 목록의 제목은 `CompiledOntology.part_label(class_code, values)`가 만든다. 부품에는 이름 필드가 없으므로 클래스 라벨과 핵심 속성값을 이어 붙인다(예: "육각볼트 M8 30mm SUS304 아연도금"). `key_values`는 핵심 속성마다 문서 값과 기존 품번 값을 나란히 준다(화면의 비교표). 검토 payload에서는 둘 다 State의 `DupCandidate.part_values`(dedupe가 조회 때 읽은 값)로 계산한다. 구현이 `DuplicateView`에 `part_values` 자리를 이미 두었다면 같은 값으로 채운다(선택 필드, 계약 변경 아님).
 - `reject_reason`(reject일 때 필수): `KEY_PROPERTY_GAP`(핵심 속성은 같지만 다른 부품, D5), `LOW_QUALITY`(문서 품질로 추출 불가), `NOT_PART`(부품 문서가 아님), `DUPLICATE_DOC`(같은 문서를 다시 올림), `OTHER`. 상세는 `comment`.
 - `allowed_actions`와 `approve_blockers`는 `lifecycle.py`가 State에서 계산한다. 저신뢰 매핑 경로처럼 추출 전이면 `["set_class", "reject"]`이고, 화면은 '이 클래스로 진행'(현재 클래스로 set_class)과 '다른 클래스 선택'을 보여 준다.
-- 재개 값은 `ReviewDecisionIn`으로 검증한다. action이 `allowed_actions`에 없거나, `edits`의 키가 `property_specs`에 없거나, `set_class`의 클래스가 리프가 아니거나, `review_round`가 현재 라운드와 다르면 반영하지 않고 `invalid_decision`(error)을 남겨 다시 멈춘다. 웹 API는 이 경우를 그래프에 넣기 전에 409 `STALE_ROUND`로 먼저 거른다(9.2절).
+- 재개 값은 `ReviewDecisionIn`으로 검증한다. action이 `allowed_actions`에 없거나, `edits`의 키가 `property_specs`에 없거나, `set_class`의 클래스가 현재 규칙 버전에서 리프가 아니거나(CR-003), `review_round`가 현재 라운드와 다르면 반영하지 않고 `invalid_decision`(error)을 남겨 다시 멈춘다. 웹 API는 이 경우를 그래프에 넣기 전에 409 `STALE_ROUND`로 먼저 거른다(9.2절).
 - `edits`는 `overrides`에 키 단위로 병합되며 근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것을 유지한다. 값 `null`은 "값 없음으로 확정"이다.
 - confirmed 후보가 있으면 approve에는 confirmed 품번으로의 `link_to`가 필요하다. 신규 등록은 금지이며, `link_to` 없이 승인하면 reserve가 `duplicate_unresolved`로 되돌린다. suspected 후보만 있으면 신규 등록할 수 있다. 협력사 품번이 이미 다른 품번에 연결돼 있으면 그 품번 말고는 연결할 수 없다(`supplier_part_taken`).
 - 담당자가 "핵심 속성은 같지만 다른 부품"이라고 판단하면(예: P-00000000001와 강도 등급만 다른 A4-80) 그 건은 reject하고 사유를 남긴다. 이것은 온톨로지의 핵심 속성이 부품을 구분하기에 부족하다는 신호이므로, 구분 속성을 `key_properties`에 추가하는 규칙 변경(PR → version 올림 → sync) 뒤 다시 등록한다. edit로 핵심 속성 값을 바꿔 confirmed를 피하는 것은 우회이므로 하지 않는다(edit는 문서 값의 교정에만 쓴다).
@@ -583,6 +592,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - `review` 노드는 `interrupt()` 앞에서 DB에 쓰지 않는다. 검토 대기 기록은 `stage_review`가, payload 보관(`review_payload`)은 그래프를 돌린 쪽이 한다.
 - 검토 중 같은 부품이 먼저 등록돼 신규 등록이 `stale`로 되돌아오면, 다음 payload에는 `duplicate_appeared`(register 단계)와 새로 계산한 `duplicates`가 함께 보인다.
 - 검토 중 규칙 버전이 바뀌면, 승인 시 새 버전으로 재고정하고 정규화부터 다시 돌아 같은 건을 다시 보여 준다. 담당자는 항상 지금 규칙으로 판단된 화면을 보고 승인한다.
+- **set_class는 현재 규칙 버전으로 다시 고정한다**(CR-003): 클래스는 현재 스냅샷의 리프여야 하고, 반영하면 `ontology_version`이 현재 버전이 되며 새 버전의 명세로 추출한다. 버전이 바뀌었으면 다음 payload의 review 단계에 `ontology_changed`(feedback)가 보인다. 추출 전이라 잃는 값이 없다(set_class는 원래 추출값·사람 수정값·명세를 비운다). 화면의 클래스 목록(A-15)이 현재 버전이므로, sync 뒤 목록에 보이는 새 클래스를 그대로 고를 수 있다.
 
 #### 9.1 계약 파일과 프론트엔드 타입
 
@@ -590,7 +600,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - 선택 필드와 null 허용을 구분한다. 생략 가능한 필드는 기본값을 주고(`accept_conflicts: bool = False`), 값으로 null을 받는 필드만 `X | None`으로 둔다. 그래야 생성된 TS 타입이 `string | null | undefined`로 흐려지지 않는다.
 - `review_kind`는 검토 건의 종류다. 뼈대는 `"register"`만 쓰고, 확장 기능에서 `"change"`(등록 후 속성 변경)를 더한다. 자리를 미리 두어 확장 때 계약 버전을 올리지 않게 한다. 화면은 모르는 값이 오면 읽기 전용으로 그린다.
 - v0.3.2의 계약 변경(계산되는 `allowed_actions`, `review_kind`)과 v0.3.4의 계약 변경(ULID와 표시 번호, `candidates`, `PropertyView`의 자료형·선택지, 클래스 없음, `review_round`, `supplier_part_source`, `confirm_doc_supplier_part_no`, `ActionView`)은 Step 0w 완료 전 변경이므로 `contract_version`은 "1"을 유지한다. Step 0w 완료 이후의 변경부터 버전을 올린다.
-- **계약 버전 기록**: "1"은 Step 0w부터 CR-001까지다. **"2"는 CR-002(11/01)**다. `PartView`에 필수 필드 `origin`(`"review" | "seed" | "import"`)을 더하고 `created_by_review`를 `str | None`으로 바꿨다. 이전 예시(`origin` 없음)가 새 스키마를 통과하지 못하는 비호환 변경이라 버전을 올렸다(`scripts/check_contract_compat.py`는 버전이 같을 때만 이전 예시를 검사한다). 같이 올라간 것은 `ReviewPayload`·`DraftView`·`Health`의 `contract_version` 값뿐이다. 다음 비호환 변경은 "3"이다.
+- **계약 버전 기록**: "1"은 Step 0w부터 CR-001까지다. **"2"는 CR-002(11/01)**다. `PartView`에 필수 필드 `origin`(`"review" | "seed" | "import"`)을 더하고 `created_by_review`를 `str | None`으로 바꿨다. 이전 예시(`origin` 없음)가 새 스키마를 통과하지 못하는 비호환 변경이라 버전을 올렸다(`scripts/check_contract_compat.py`는 버전이 같을 때만 이전 예시를 검사한다). 같이 올라간 것은 `ReviewPayload`·`DraftView`·`Health`의 `contract_version` 값뿐이다. **"3"은 CR-003(11/01)**이다. 온톨로지 제안 응답 모델(`OntologyProposalView`와 하위 모델, `ClassSuggestion`, `ClassAssignment`, `ProposalRequestIn`, 상태 Literal `ProposalStatus`·`ProposalState`·`ProposalErrorCode`), `DraftView`의 필수 필드 넷, `DocumentView.proposal_state`를 더했다. 저장되는 `ReviewPayload`의 필드는 바꾸지 않았다(9.2절). 그래서 v2로 저장된 payload는 버전 값만 바꾸면 v3 모델로 검증되고, `registry migrate review-payloads --apply`가 변환 규칙 없이 올린다(`tests/fixtures/contracts_v2/`의 v2 사본으로 테스트한다). `ProposalStatus`·`ProposalErrorCode`는 `proposals/records.py`의 정의와 같음을 `get_args` 비교 테스트가 고정한다. 다음 비호환 변경은 "4"다(확장 '등록 후 속성 변경'·'제품과 BOM'도 그때 4).
 - `contract_version`을 올리지 않은 변경은 하위 호환이어야 한다. CI는 이전 커밋의 `contracts/examples/*.json`이 새 스키마를 통과하는지 검사한다.
 - **저장된 검토 payload의 버전**(CR-002): 운영 DB `review_payload`의 payload는 만들 때의 `contract_version`을 그대로 갖는다. A-04·A-05는 저장된 버전이 현재와 다르면 읽을 때 몰래 바꾸지 않고 409 `PAYLOAD_OUTDATED`로 알린다(A-05는 저장하기 전에 멈춘다). 계약 버전을 올리면 운영자가 `registry migrate review-payloads --apply`로 저장된 payload를 올린다(11절). 재개 요청(A-06·A-07·A-12·A-13)은 저장된 payload를 계약 모델로 검증하지 않고 현재 라운드만 읽으며, 재개는 체크포인트로 한다. 그래서 옛 버전 payload여도 재개는 동작한다. 의도한 동작이다(재개 뒤 다시 멈추면 새 라운드의 payload는 현재 버전으로 저장된다).
 - `uv run registry contracts export`가 `contracts/registry_api.schema.json`(모든 모델의 JSON Schema)과 `contracts/examples/*.json`(9절 payload·resume 예시, 9.2절 응답 예시)을 만든다. 둘 다 생성물이므로 직접 고치지 않는다.
@@ -607,13 +617,15 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | A-02 | `POST /documents/{doc_id}/process` | uploaded면 그래프 시작, failed면 `registry retry`와 같은 재실행(실패한 노드부터). 대기열에 넣으며 `status=processing`. 그 밖의 상태는 409 | 실행기 | 202 `DocumentView`, 429 `QUEUE_FULL` |
 | A-03 | `GET /documents/{doc_id}/status` | 상태와 단계 목록 | `OpsRepo` | `DocumentView`(stages 포함) |
 | A-11 | `GET /documents?status=&page=&size=` | 문서 목록(처리 현황·검토 대기) | `OpsRepo` | `Page[DocumentView]` |
-| A-04 | `GET /drafts/{review_id}` | 현재 라운드의 검토 payload + 저장된 수정. 체크포인터는 읽지 않는다 | `OpsRepo.review_payload`, `OpsRepo.draft_edit` | `DraftView` = `ReviewPayload` + `document` + `pending_edits` + `pending_edits_stale`, 409 `PAYLOAD_OUTDATED`(옛 계약 버전으로 저장된 payload) |
+| A-04 | `GET /drafts/{review_id}` | 현재 라운드의 검토 payload + 저장된 수정. 체크포인터는 읽지 않는다 | `OpsRepo.review_payload`, `OpsRepo.draft_edit` | `DraftView` = `ReviewPayload` + `document` + `pending_edits` + `pending_edits_stale` + 온톨로지 제안 필드 넷(`ontology_proposal`·`class_suggestion`·`can_request_proposal`·`class_assignment`, 아래 '온톨로지 제안'), 409 `PAYLOAD_OUTDATED`(옛 계약 버전으로 저장된 payload) |
 | A-05 | `PATCH /drafts/{review_id}` (`edits`, `reviewer`, `review_round`) | 수정 저장. 그래프를 재개하지 않는다. 속성 키 단위로 덮어쓰고, 값 `""`는 저장 취소 | `OpsRepo.draft_edit` | `DraftView`(검증 결과는 그대로, `pending_edits`만 갱신), 409 `PAYLOAD_OUTDATED`(저장하기 전에 멈춤) |
 | A-12 | `POST /drafts/{review_id}/apply` (`reviewer`, `review_round`) | 서버에 반영. 한 운영 DB 트랜잭션에서 저장분을 읽어 edit 작업에 담고, 저장분을 지우고, 작업을 대기열에 넣는다 | 실행기 → `Command(resume=edit)` | 202 `ActionView` |
 | A-06 | `POST /drafts/{review_id}/approve` (`reviewer`, `review_round`, `link_to`?, `accept_conflicts`?, `confirm_doc_supplier_part_no`?) | 승인. 반영하지 않은 저장분이 있으면 409 `PENDING_EDITS` | 실행기 → `Command(resume=approve)` | 202 `ActionView` |
 | A-07 | `POST /drafts/{review_id}/reject` (`reviewer`, `review_round`, `reject_reason`, `comment`?) | 반려. 저장분은 버리고 `review_action.payload`에 남긴다 | 실행기 → `Command(resume=reject)` | 202 `ActionView` |
-| A-13 | `POST /drafts/{review_id}/class` (`reviewer`, `review_round`, `class_code`) | 클래스 지정(set_class). 저신뢰 매핑의 '이 클래스로 진행' 포함. 저장분은 버리고 `review_action.payload`에 남긴다(새 클래스에 없는 속성 키가 남지 않게) | 실행기 → `Command(resume=set_class)` | 202 `ActionView` |
+| A-13 | `POST /drafts/{review_id}/class` (`reviewer`, `review_round`, `class_code`) | 클래스 지정(set_class). 저신뢰 매핑의 '이 클래스로 진행'과 `class_suggestion`의 '제안된 클래스로 진행' 포함. `class_code`는 현재 규칙 버전의 리프여야 하고, 반영하면 검토 건이 현재 버전으로 다시 고정된다(CR-003, 9절). 저장분은 버리고 `review_action.payload`에 남긴다(새 클래스에 없는 속성 키가 남지 않게) | 실행기 → `Command(resume=set_class)` | 202 `ActionView` |
 | A-16 | `GET /actions/{action_id}` | 재개 작업의 진행과 결과 | `OpsRepo.api_action` | `ActionView` {action_id, review_id, kind, status(queued·running·done·failed), result: {review_status, review_round, part_no, returned_issues}, error} |
+| A-17 | `POST /drafts/{review_id}/ontology-proposals` (`reviewer`, `review_round`) | 온톨로지 제안 요청(CR-003). 제안 행 하나를 만들고 실행기 작업 `propose`를 넣는다. review_task·api_action은 쓰지 않는다. 검사 순서는 아래 '온톨로지 제안' | `ProposalStore`, 실행기 | 202 `OntologyProposalView`(새 작업), 200(같은 키의 기존 행, 새 작업 없음), 404 `DRAFT_NOT_FOUND`, 422 `INVALID_REQUEST`(`reviewer`가 비었거나 공백뿐이거나 200자 초과), 409 `INVALID_STATE`(`details.reason`: `not_in_review`·`extracted`·`no_low_confidence`), 409 `STALE_ROUND`, 409 `PAYLOAD_OUTDATED`, 429 `QUEUE_FULL` |
+| A-18 | `GET /ontology-proposals/{proposal_id}` | 제안 한 건의 상태와 내용 | `ProposalStore` | 200 `OntologyProposalView`, 404 `PROPOSAL_NOT_FOUND` |
 | A-08 | `GET /parts?q=&class=&page=&size=` | 부품 목록. `class`는 리프 또는 상위 클래스(하위 전부 포함) | `ProductRepo.list_parts` | `Page[PartSummary]` |
 | A-09 | `GET /parts/{part_no}` | 부품 상세: 분류 경로, 속성값, 협력사 품번, 연결 문서(검토 건), 출처(`origin`) | `ProductRepo.get_part_detail`, `OpsRepo` | `PartView`, 404 `PART_NOT_FOUND`, 409 `PROVENANCE_MISSING`(출처 기록이 없는 이전 전 품목) |
 | A-10 | `GET /parts/{part_no}/export` | 표준 JSON(라벨 없이 코드·값) | 같음 | `PartExport` |
@@ -622,13 +634,22 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 - **상태**: `review_task.status`는 uploaded(웹 업로드 직후, 신규) · processing · in_review · needs_review · registered · rejected · failed다. 목업의 `review`는 `in_review`로 바꾼다. needs_review는 auto 모드(평가)에서만 생긴다. 작업을 대기열에 넣는 순간 processing이 되고, 그래프가 interrupt에서 멈추면 실행기가 in_review로 되돌린다(reserve가 되돌린 경로처럼 stage_review를 거치지 않아도 상태가 바뀐다).
 - **단계**: `DocumentView.stages`는 upload · parse · map_class · extract · validate · dedupe · review · register 여덟 개다. 목업과 달리 분류(map_class)가 추출보다 먼저다. 실행기가 `graph.stream(stream_mode="updates")`에서 노드 이름을 받아 `review_task.current_stage`를 갱신한다(normalize는 validate 단계로, 재추출은 extract로, stage_review는 review로, reserve_part_no는 register로 표시). 노드는 이 값을 쓰지 않는다.
-- **DocumentView**: `doc_id`, `doc_no`, `review_id`, `review_no`, `filename`, `supplier`, `status`, `current_stage`, `stages`, `review_round`, `part_no`, `failed_reason`, `last_action`(가장 최근 `ActionView`), `duplicate_of`(같은 해시의 이전 문서).
-- **실행기**(`api/runner.py`): 단일 프로세스, 작업 스레드 하나와 대기열(`api.max_queue`, 넘으면 429). process·apply·approve·reject·class는 모두 작업으로 넣고 즉시 202를 돌려준다. 작업 본체는 CLI와 같은 `registry/service.py` 함수라, CLI 테스트와 API 테스트가 같은 경로를 탄다. 그래프가 interrupt에서 멈추면 그 payload를 `review_payload`에 남긴다. API의 요청 스레드는 체크포인터에 접근하지 않는다(SQLite 연결의 스레드 문제를 구조적으로 피한다). 테스트를 위해 작업을 즉시 같은 스레드에서 실행하는 동기 모드가 있다.
+- **DocumentView**: `doc_id`, `doc_no`, `review_id`, `review_no`, `filename`, `supplier`, `status`, `current_stage`, `stages`, `review_round`, `part_no`, `failed_reason`, `last_action`(가장 최근 `ActionView`), `duplicate_of`(같은 해시의 이전 문서), `proposal_state`(이 검토 건의 온톨로지 제안 요약, 제안이 없으면 null. CR-003).
+- **실행기**(`api/runner.py`): 단일 프로세스, 작업 스레드 하나와 대기열(`api.max_queue`, 넘으면 429). process·apply·approve·reject·class는 모두 작업으로 넣고 즉시 202를 돌려준다. 작업 본체는 CLI와 같은 `registry/service.py` 함수라, CLI 테스트와 API 테스트가 같은 경로를 탄다. 온톨로지 제안 작업(`propose`, CR-003)도 같은 대기열과 `api.max_queue`를 쓰지만 파이프라인 작업이 아니다(11절 '실행기'). 그래프가 interrupt에서 멈추면 그 payload를 `review_payload`에 남긴다. API의 요청 스레드는 체크포인터에 접근하지 않는다(SQLite 연결의 스레드 문제를 구조적으로 피한다). 테스트를 위해 작업을 즉시 같은 스레드에서 실행하는 동기 모드가 있다.
 - **재개 요청의 멱등성(apply·approve·reject·class)**: 요청은 화면이 본 `review_round`를 보낸다. 서버는 `action_id = "{review_id}-r{review_round}"`(review 노드의 `review_action` 키와 같다)를 멱등 키로 쓴다. 같은 `action_id`의 작업이 이미 있으면 새로 넣지 않고 그 `ActionView`를 200으로 돌려준다(이중 클릭은 무해하다). `review_round`가 `review_payload`의 현재 라운드와 다르면 409 `STALE_ROUND`. 한 라운드에서 받는 재개는 하나뿐이므로, 같은 라운드에 다른 종류의 요청이 오면 409 `ACTION_EXISTS`.
 - **출처·계약 버전 오류(CR-002)**: 둘 다 '자원은 있지만 지금 데이터 상태로는 처리할 수 없고, 재시도가 아니라 운영자의 명령으로만 풀린다'라서 409다. 본문은 기존 오류 형식이고, `details.command`에 풀 명령이 있다. 라우트는 `api/views.py`가 낸 예외를 이 형식으로 바꾸기만 한다(판단하지 않는다).
   - `PROVENANCE_MISSING`(A-09만): `:Part`에 `record_origin`이 없다(이전 전 데이터). 서버는 출처를 추정하지 않는다. `details: {part_no, command: "registry migrate parts --apply"}`. 출처를 읽지 않는 A-08(목록)·A-10(내보내기)·A-15(클래스 트리)는 이전 전에도 200이다. 화면은 기존 오류 표시(서버 `message`)를 쓰고 새 분기가 없다.
   - `PAYLOAD_OUTDATED`(A-04·A-05): 저장된 검토 payload의 `contract_version`이 현재와 다르다(9.1절 '저장된 검토 payload의 버전'). `details: {review_id, stored_version, current_version, command: "registry migrate review-payloads --apply"}`. 재개 요청(A-06·A-07·A-12·A-13)은 이 검사를 하지 않는다.
   - **PartView 출처**: `origin`은 `:Part.record_origin` 그대로이고 null이 오지 않는다. `created_by_review`는 신규 등록한 검토 건(ULID)이고 시드·들여온 품목은 null이다. 화면은 출처 문구를 `origin` 값의 문구 표로만 고른다(판단하지 않는다).
+- **온톨로지 제안(CR-003)**: 저신뢰 매핑으로 멈춘 검토 건에서 검토자가 온톨로지 변경 제안을 요청하고 결과를 본다. 제안은 반영되지 않은 데이터이고, 반영은 관리자 CLI(11절)가 한다. 라우트(`routes_proposals.py`)는 `requests.py`·`views.py`·`proposals/followup.py`를 부르기만 한다.
+  - **A-17 검사 순서**: 검토 건·payload가 없으면 404 → 저장 payload가 옛 계약 버전이면 409 `PAYLOAD_OUTDATED` → `in_review`가 아니면 409 `INVALID_STATE`(`not_in_review`) → `review_round`가 현재 라운드와 다르면 409 `STALE_ROUND` → 멱등 키 계산 → `followup.request_state`가 거부하면 409 `INVALID_STATE`(`extracted`: 추출 뒤, `no_low_confidence`: payload `issues`에 map_class 단계 `low_confidence`가 없음) → 같은 키의 행이 `failed`가 아니면 그 행을 200 → 아니면 `runner.slot()`을 먼저 잡고(가득 차면 429, 아무것도 쓰지 않는다) 그 안에서 `ProposalStore.request`(insert-or-get, `failed`면 조건부 UPDATE로 `queued`)를 부른다. 새 작업이면 `Job(kind="propose", proposal_id=…)`을 넣고 202, 그 사이 다른 요청이 먼저 만들었으면 제출 없이 200이다. 체크포인터는 읽지 않고, 쓰기는 제안 행 하나뿐이다
+  - **멱등 키**: `proposal_key = "{review_id}|r{review_round}|{base_version}|{prompt_version}"`(운영 DB 고유 제약). `base_version`은 요청 시점의 `OntologySource.current_version()`이고, `prompt_version`은 `llm/prompts/ontology_proposal.md`의 front matter `version`이다(`api/deps.py`의 `PROPOSAL_PROMPT`로 읽는다). 이중 클릭·동시 요청은 같은 행을 받는다. 다시 요청할 수 있는 것은 `failed`뿐이다(`request_count`·`last_requested_by`·`last_requested_at`이 바뀌고 `requested_by`는 처음 요청자로 남는다)
+  - **폴링**: 화면은 A-17이 돌려준 `proposal_id`로 A-18을 폴링한다. A-16(`/actions`)은 재개 결과 전용이라 쓰지 않는다. 진행 중 상태는 `queued`·`running`이다
+  - **`OntologyProposalView`**: 제안 상태(`ProposalStatus` 아홉 값), 요청자·횟수, 목표 클래스, 새 클래스·속성·제약·개념(관리자 수정본이 있으면 수정본), 이유(`reason`), 검사 결과(`check`: errors·warnings·impacts), 결정자·반려 사유·반영 버전·`superseded_by`, 실패면 닫힌 오류 코드(`error_code`)와 코드별 고정 문장(`error`)이다. LLM 출력 원본(`llm_output`)과 예외 원문은 내보내지 않는다. 화면은 제안 문자열을 텍스트 노드로만 그린다
+  - **`DraftView` 새 필드**(읽을 때 계산한다. 저장 payload에는 없다): `ontology_proposal`(이 검토 건의 최신 제안 또는 null), `can_request_proposal`(누르면 새 작업이 생기는가. `request_state`가 '새 작업'일 때만 참: `in_review`, 추출 전, map_class `low_confidence`, 같은 키의 행이 없거나 `failed`), `class_suggestion`(아래), `class_assignment`(운영 DB `review_action`의 마지막 set_class 결정의 클래스가 payload의 지금 클래스와 같으면 `{class_code, reviewer, review_round}`. 화면은 매핑 점수 대신 '사람이 지정'을 보인다)
+  - **`class_suggestion`**(관계 연결): 조건은 넷이다. ① 검토 건이 `in_review`이고 payload가 추출 전(`allowed_actions`가 set_class·reject뿐)이다 ② 이 검토 건의 제안 중 사람이 승인한 것이 있다. 상태가 `approved`·`applied`이거나, `superseded`이면서 `decided_by`가 있는 것이다(초안·무효에서 superseded가 된 것은 빠진다) ③ 그 제안의 목표 클래스(수정본이 있으면 수정본의 것)가 그 제안의 `new_codes`에 있다 ④ 그 클래스가 현재 스냅샷의 리프다. 값은 `{class_code, label(현재 스냅샷의 라벨), ontology_version, proposal_id}`다. 승인 전 제안(`draft`)은 화면의 기본 선택을 바꾸지 못한다. 화면은 클래스 선택 패널의 기본 선택과 '제안된 클래스로 진행'(A-13)을 그린다
+  - **`DocumentView.proposal_state`**(A-03·A-11 목록 배지): 최신 제안의 요약. `queued`·`running` → `requested`, `draft` → `ready`, `applied`·`superseded`이거나 `class_suggestion`이 있으면 → `applied`, 나머지(`failed`·`invalid`·`approved`·`rejected`)는 같은 이름이다. 제안이 없으면 null
+  - **데모 백엔드**: 제안 생성까지만 된다. `GoldLLM`에 그 문서의 준비된 응답이 없으면 제안은 `failed(no_prepared_response)`다. 데모의 `FileOntologySource`는 버전이 하나라 apply·sync·`class_suggestion`은 생기지 않는다
 - **승인 결과**: 화면은 202로 받은 `ActionView.action_id`로 A-16을 폴링한다. `done`이면 `result.review_status`가 registered(부품 상세로 이동), in_review(다음 라운드, `returned_issues`를 토스트로 알리고 검토 화면을 다시 그림), rejected 중 하나다. 문서 상태(A-03)로 결과를 추정하지 않는다.
 - **수정 저장과 반영(D9)**: 화면에서 고침 → '저장'(A-05) → '서버에 반영'(A-12). 저장은 운영 DB `draft_edit`에 보관만 하고 라운드·`evidence_event`를 만들지 않는다. 서버에 저장하므로 새로 고치거나 다른 담당자가 열어도 남아 있다. 반영할 때 저장분 전체가 edit 하나로 그래프에 들어가 라운드 1개와 `review_action` 1건이 생긴다. 저장분이 있는 동안 승인 버튼은 비활성이고 서버도 409로 막는다. 화면은 각 칸을 '입력 중(저장 전) / 저장됨(반영 전) / 반영됨' 세 상태로 구분해 그린다. 값과 단위는 한 문자열로 보낸다("30 mm"). 단위 변환과 형식 검사는 서버의 normalize가 한다.
 - **중복 선택(D5)**: 검토 화면의 선택지는 '기존 품번에 연결'(A-06 `link_to`=후보 품번, 핵심 속성 충돌이 있으면 `accept_conflicts` 확인 필요), '신규 등록'(A-06 `link_to` 없음. confirmed 후보가 있으면 비활성이고 서버도 `duplicate_unresolved`로 막는다), '반려'(A-07)다. 목업의 `duplicate_decision`(PATCH)은 없애고 결정을 승인 요청에 담는다.
@@ -838,10 +859,32 @@ parts:
 
 `registry.ontology.compile.compile_ontology(src_dir) -> CompiledOntology`가 원본을 읽어 검사하고, 상속을 펼친 불변 객체를 만든다. sync와 테스트가 같은 함수를 쓴다. 그래서 테스트는 Neo4j 없이도 실제 규칙으로 돌고, 가짜 저장소에 규칙을 다시 구현할 일이 없다.
 
-- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우.
+- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 개념 `BROADER` 순환(CR-003. 펼친 스냅샷의 하위 개념 탐색이 끝나지 않는다. `CompiledOntology`의 하위 개념 탐색도 지나온 개념 집합으로 끝나게 해, 순환 검사 전에 만든 옛 스냅샷에서도 멈추지 않는다), 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우.
 - **펼치기**: 리프 클래스마다 조상 경로를 따라 제약을 필드 단위로 병합한 '유효 속성 명세', 상속된 핵심 속성, `family_root`(가장 가까운 `key_properties` 정의 클래스), 적용 규칙 목록, `sibling_markers`(같은 부모의 다른 리프가 가진 구분 속성 중 이 클래스에 없는 것, 7절 형제 근거 게이트)를 계산한다.
 - **해시**: 파일 바이트가 아니라 컴파일 결과를 키 정렬한 정규 JSON의 SHA-256이다. CSV 행 순서나 주석만 바뀌면 해시가 같다.
 - **버전 올림 기준**: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념 추가, major = 제품 보호 검사(10.4절 3번)에 걸려 마이그레이션이 필요한 변경. `ontology diff`가 이전 스냅샷과 비교해 필요한 최소 올림 수준을 제안하고, 실제 올림이 그보다 낮으면 sync가 실패한다.
+
+- **lint**(CR-003, `ontology/lint.py`): `compile_source`가 펼친 뒤 `lint(src, built, *, new_classes=frozenset())`를 부르고, 오류는 `CompileError`에 합친다(경고는 결과에 남긴다). 손으로 고친 원본도 제안과 같은 기준을 지난다. 현행 `ontology/`와 `tests/fixtures/ontology/`는 오류 0이다.
+
+| 코드 | 종류 | 검사 |
+| --- | --- | --- |
+| L1 | 오류 | 모든 리프에 `family_root`가 있다(없으면 dedupe가 후보 조회를 건너뛰고 등록 잠금 키가 `"family:None"`이 된다) |
+| L2 | 오류 | 명명 규칙(아래)과 금지어 |
+| L3 | 오류 | 같은 종류 안에서 대소문자만 다른 코드가 없다 |
+| L4 | 오류 | 정규화한 클래스 표기(코드·라벨 ko·en·terms)가 서로 다른 두 클래스를 가리키지 않는다 |
+| L5 | 오류(엄격 모드에서 `new_classes`의 리프만) | W4 조건에 걸리는 새 리프 |
+| L6 | 오류 | `key_properties`를 둔 클래스(계열 루트)에 blocking 속성 1개 이상, 핵심 속성 2개 이상이 있고, blocking 속성은 그 루트에서 `required: true`다 |
+| W1 | 경고 | 어느 리프의 유효 속성도 아닌 속성, 어느 속성도 쓰지 않는 체계 |
+| W2 | 경고 | 정의가 빈 클래스 |
+| W3 | 경고 | 선택 가능한 하위가 하나도 없는 선택 불가 개념 |
+| W4 | 경고 | 같은 부모의 리프 중 `own_distinguishing`이 빈 리프가 둘 이상이거나, 형제끼리 `own_distinguishing` 집합이 같다 |
+| W5 | 경고 | 정규화한 속성 표기가 서로 다른 두 속성을 가리킨다 |
+
+- **명명 규칙**(CR-003, `ontology/naming.py`의 `NAME_RULES` 한 곳. lint와 제안 검사가 함께 쓴다): 클래스 `^[A-Z][A-Za-z0-9]{1,63}$`, 속성 `^[a-z][A-Za-z0-9]{1,63}$`, 개념 `^[A-Za-z][A-Za-z0-9]{0,63}$`(첫 글자는 영문자. `304`·`0304` 같은 숫자 코드는 YAML 1.1이 정수·8진수로 읽어 `rules.yaml`의 `in:`과 시드 값이 어긋난다), 체계·규칙 id `^[a-z][a-z0-9_]{1,63}$`. 전체 일치로 본다. YAML 1.1 예약어(yes·no·true·false·on·off·null, 대소문자 무시)와 예약 키(`RESERVED_KEYS`)는 어느 종류의 코드로도 쓰지 않는다(pyyaml이 `On:`·`Null:` 같은 키를 불·null로 읽는다).
+- **코드 이력**(CR-003, `ontology/diff.py`): `codes_of(compiled)`가 클래스·속성·개념·체계 코드 묶음(`CodeHistory`)을 내고, 모든 버전 스냅샷의 합집합이 이력이다(`history_of`). 한 번이라도 반영된 코드는 바꾸거나 지우지 않고, 지워졌던 코드는 다시 쓰지 않는다(ERP·MES의 옛 참조가 새 뜻을 가리키지 않게). `retired_codes(history, current)`는 제안 검사가 막고, `revived_codes(history, previous, new)`는 sync가 경고한다(10.4절). 버전 비교는 `diff.bump_of`이고, 이력 계산은 스냅샷 순서에 기대지 않는다.
+- **온톨로지 제안의 검사**(CR-003, `proposals/check.py`): 정규형 제안을 현재 원본에 가상으로 적용해 본다. 검사는 세 묶음뿐이다. ① 적용 전에만 볼 수 있는 것: `limit`(settings 상한 초과), `text_rejected`(라벨·정의·표기·reason·pref_label·인용의 길이 초과, Unicode 범주 Cc·Cf·Zl·Zp, URL, `<`·`>`, 코드 필드 형식), `no_evidence`(인용이 원문과 맞지 않거나 짧거나 프롬프트에 넣지 않은 블록이라 뺀 요소, 경고), `retired_code`, `target_not_new`(목표 클래스가 이 제안의 새 리프가 아님), `empty`(목표 클래스가 없거나 새 클래스가 없음) ② 가상 적용 원본의 compile + lint(엄격 모드) 결과 그대로: `compile`, `lint:L1`~`lint:L6`(오류), `lint:W1`~`lint:W5`(현재 원본에 없던 경고만), `tolerance_missing`(decimal 핵심 속성에 허용오차 없음, 경고) ③ '추가만': `diff_compiled(현재, 가상 적용)`의 변경 중 추가와 `Class:*.sibling_markers` 변경만 허용하고 나머지는 `not_additive`다(major 수준 변경과 보호 위반도 여기서 걸린다). 오류가 하나라도 있으면 제안은 `invalid`, 없으면 `draft`다. `impacts`에는 형제 `sibling_markers` 변화를 둔다. 메시지·target에 넣는 제안 문자열은 이스케이프하고, 검사 결과 전체의 크기도 `max_llm_output_bytes`가 상한이다. 생성 때는 기준 버전 스냅샷에서 되살린 원본(`check.source_of`, 다시 컴파일하면 같은 해시)으로, apply 때는 `ontology/` 원본을 읽어 다시 검사한다.
+- **원본에 덧붙이기**(CR-003, `registry ontology proposal apply`): YAML·CSV를 쓰는 곳은 이 명령 하나이고, LLM 출력을 그대로 쓰지 않고 검사를 통과한 정규형 제안을 결정적으로 옮긴다. 기존 바이트는 바꾸지 않고 끝에 덧붙이기만 한다(`ontology.yaml`의 `version:` 한 줄 치환만 예외. 목표 버전은 현재의 minor + 1). 대상은 `classes.yaml`·`properties.yaml`·`constraints.yaml`(새 클래스의 제약만)·`vocab/concepts.csv`·`vocab/terms.csv`이고 `units.csv`·`rules.yaml`은 쓰지 않는다. 형식 전제(최상위 키 줄 하나, 2칸 들여쓰기, 탭·`---`·BOM 없음, CSV 머리글)를 어기면 아무것도 쓰지 않고 멈춘다. 새 키가 기존 파싱 결과에 이미 있으면 쓰기 전에 거부한다(pyyaml은 중복 키를 조용히 덮어쓴다). 쓴 뒤 확인은 셋이다. 새 텍스트가 옛 텍스트를 바이트 접두로 갖는지, 다시 읽은 파싱 결과가 (기존 + 제안)과 같은지, 컴파일 해시가 임시 복사본에서 미리 계산한 값과 같은지 본다. 하나라도 어긋나면 모든 대상 파일을 원래 바이트로 되돌린다. 줄 끝은 원본(LF·CRLF)을 따르고, YAML 조각에는 `# CR-003 제안 <proposal_id>` 주석 한 줄을 둔다(CSV에는 주석 행을 넣지 않는다). 같은 제안과 같은 원본이면 같은 바이트다(`tests/fixtures/proposals/expected/`의 LF·CRLF 기대 결과와 바이트 비교).
+- **settings `ontology_proposal`**(CR-003. 모두 0보다 큰 정수, 처음 정한 값이고 운영하며 조정한다): `max_calls` 2(제안 1건의 LLM 호출 상한. 응답을 받은 호출만 센다), `max_blocks` 200·`max_chars` 20000(프롬프트에 넣는 블록 수·텍스트 합계. 넘으면 앞에서부터 넣고 경고), `max_new_classes` 3, `max_new_properties` 8, `max_new_concepts` 12, `max_terms_per_target` 5, `max_label_length` 40(라벨·pref_label·표기), `max_definition_length` 200, `max_reason_length` 500, `min_quote_chars` 4·`max_quote_chars` 300(인용 길이), `max_llm_output_bytes` 65536(`llm_output` 저장 상한. 넘으면 `{"truncated": true, "bytes": n}`만 저장).
 
 ```json
 // CompiledOntology 직렬화 형태(요약)
@@ -903,6 +946,8 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 - **블로킹 키와 인덱스**: 등록·시드 적재 때 `CompiledOntology.blocking_key(class_code, values)`가 `"<family_root>|<prop>=<value>|…"`(속성 이름순)를 계산해 `:Part.blocking_key`에 저장한다. 블로킹 속성 값 중 하나라도 null이면 `blocking_key`도 null이다. 인덱스는 `:Part(blocking_key)` range index 하나이고, 이름이 고정이라 DDL에 쿼리 조립이 필요 없다. 블로킹 속성마다 인덱스를 만들고 `p[k]` 동적 접근으로 찾던 v0.3.1 방식은 인덱스를 쓰지 못해 버렸다.
 - **고정 DDL**: 고유 제약과 인덱스 DDL은 모두 `ontology/ddl.py`의 고정 문자열이다. 쿼리 문자열을 조립하는 예외는 없다. 예전 모델의 제약을 지우는 문장(`DROP CONSTRAINT … IF EXISTS`)을 맨 앞에 둔다. DDL을 실행한 뒤에는 `CALL db.awaitIndexes()`로 인덱스가 모두 ONLINE이 될 때까지 기다린다(만드는 중인 인덱스는 쿼리 계획에 쓰이지 않는다).
 - **표기 정규화**: `normalize_term()`(NFKC, 소문자, 공백·하이픈·구두점 제거) 하나를 컴파일러와 런타임이 함께 쓴다.
+- **sync·등록 잠금**(CR-003): sync와 신규·연결 등록이 현재 `:OntologyVersion` 노드에 같은 쓰기 잠금을 잡는다. 쿼리는 `ontology/queries.py`의 고정 문자열 `LOCK_CURRENT_VERSION`이다(`MATCH (v:OntologyVersion {current: true}) SET v._lock = true REMOVE v._lock`). 속성을 남기지 않고 RETURN도 없다. 잠금을 기다린 뒤에도 MATCH가 잡은 행은 옛 값일 수 있으므로, 잠금 결과로 판정하지 않고 잠근 뒤 현재 버전을 다시 읽어 비교한다. 잠금 순서가 고정이라(register: 이 잠금 → `:DedupeLock`, sync: 이 잠금만) 교착이 없다. `LOCK_PART_SEQUENCE`와 같은 기법이라 그래프 모델(라벨·영속 속성)은 그대로다. 처음 sync(현재 버전 없음)는 잠글 노드가 없고, 그때는 등록도 있을 수 없다.
+- **모든 버전 스냅샷**(CR-003): `ALL_VERSION_SNAPSHOTS`는 모든 `:OntologyVersion`의 `snapshot`을 읽는다. sync의 되살린 코드 경고(10.4절)와 제안의 코드 이력(`Neo4jOntologyHistory`)이 같은 상수를 쓰고, 합집합만 계산하므로 순서(`ORDER BY`)를 두지 않는다. 최신은 `current: true`로 찾는다(버전 문자열 순은 "0.10.0" < "0.9.0"이라 버전 순이 아니다).
 
 #### 10.4 동기화 (`registry ontology sync`)
 
@@ -913,9 +958,11 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
    - `:Part`가 쓰는 개념 삭제, 또는 다른 체계로 이동
    - `:Part`에 값이 있는 속성의 삭제·자료형 변경·이름 변경(= 삭제 + 추가)·`canonical_unit` 변경·`scheme` 변경(30이 30mm에서 30cm로 재해석되는 일을 막는다)
    - `:Part`가 있는 클래스의 `family_root` 변경, 또는 그 계열의 블로킹 속성 집합 변경(저장된 `blocking_key`가 낡는다)
-4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 바뀐 제약에 영향받는 기존 `:Part` 수(예: "length max 300→100: 기존 품목 2건이 범위 밖이 됨"), 필요한 최소 버전 올림 수준(10.2절)을 출력한다.
-5. 고유 제약·인덱스 DDL(`IF EXISTS`·`IF NOT EXISTS`, 10.3절 '고정 DDL')을 문장마다 자동 커밋으로 먼저 실행하고 인덱스를 기다린다(Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다). 나머지 적용은 트랜잭션 하나다. 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
-6. sync는 `:Part`·`:SupplierPart`·`:Supplier`·`:SourceDoc`·`:Sequence`·`:PartReservation`·`:DedupeLock`을 건드리지 않는다.
+   - `:Part`가 쓰는 개념의 `selectable`이 true → false(CR-003. 저장된 값이 '고를 수 없는 값'이 된다). 사용량은 기존 품목 집계(`PartUsage.concepts`)를 쓴다
+4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 필요한 최소 버전 올림 수준(10.2절), 기존 품목 재검증 보고를 출력한다. **재검증 보고**(CR-003, `diff.revalidation_impacts`)는 `:Part`의 값에서 예약 키(`RESERVED_KEYS`)를 빼고 새 스냅샷의 `validate()`에 넣어, 옛 스냅샷에서는 없던 error 등급 위반(필수·범위·pattern·허용 개념·속성 간 규칙)을 '규칙에 맞지 않게 됨'으로 알린다. 항목 형식은 `"HexBolt.length(out_of_range)"`, 규칙 위반은 `"HexBolt.pitch(cross_rule, 규칙 m8_pitch)"`이고 영향 품목 수와 예시 품번을 붙인다. 막지 않는다(보호 위반이 아니라 영향 보고다). **되살린 코드 경고**(CR-003): 모든 버전 스냅샷의 코드 이력에 있고 직전 버전에는 없던 코드를 새 버전이 다시 쓰면(`diff.revived_codes`) 경고한다. 사람이 같은 뜻으로 되살리는 정당한 경우가 있어 막지 않는다.
+5. 고유 제약·인덱스 DDL(`IF EXISTS`·`IF NOT EXISTS`, 10.3절 '고정 DDL')을 문장마다 자동 커밋으로 먼저 실행하고 인덱스를 기다린다(Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다). 나머지 적용은 트랜잭션 하나다. 첫 문장으로 `LOCK_CURRENT_VERSION`을 잡고(CR-003, 10.3절 'sync·등록 잠금'), 그다음 현재 스냅샷·사용량을 읽어 2~4를 판단한다. 이어서 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
+6. sync는 `:Part`·`:SupplierPart`·`:Supplier`·`:SourceDoc`·`:Sequence`·`:PartReservation`·`:DedupeLock`을 건드리지 않는다. 운영 DB도 쓰지 않는다(아래 제안 표시는 sync CLI가 sync 뒤에 한다).
+   - **제안 반영 표시**(CR-003): `registry ontology sync` CLI가 sync에 성공하면 같은 프로세스에서 온톨로지 제안의 반영 표시(mark-synced, 11절)를 부른다. `--allow-dirty`로 sync했으면 부르지 않는다(커밋 안 된 반영을 운영 기록으로 남기지 않는다). `loader.sync` 함수 안에서 부르지 않으므로 `registry eval prepare`·Studio 준비의 sync는 표시하지 않는다. 표시가 실패해도 sync는 끝났으므로 경고만 내고, `registry reconcile` 검사 9가 나중에 맞춘다.
 7. 시드 제품은 `registry seed load`가 적재한다. 시드 값은 정규형(개념은 코드, 숫자는 기준 단위)으로 적고, 현재 스냅샷의 `CompiledOntology.validate()`를 통과해야 적재된다. 쓰기는 `register`와 같은 Cypher 조각(`product_queries.UPSERT_PART`)을 MERGE로 쓰고(멱등), 값은 `CompiledOntology.project()`로 명세 안의 키만 쓴다. 협력사 목록(`suppliers.yaml`)을 `:Supplier`로, 시드 협력사 품번을 `REFERS_TO {source: "seed"}`(`review_id` 없음)로 적재한다. 시드 `:Part`는 `record_origin=seed`이고 `created_by_review`가 없다(CR-002). 출처는 `UPSERT_PART`가 돌려준 `record_origin`으로 확인한다(CR-002 D7): `seed`가 아니면 시드 값으로 덮어쓰지 않고 실패한다. 검토 건·들여온 품목이면 그 품번과 출처를 보이고, 출처 기록이 없으면(이전 전 데이터) `registry migrate parts --apply`를 먼저 하라고 안내한다. 한 트랜잭션이라 아무것도 쓰지 않는다. 품번은 한 트랜잭션에서 다음 규칙을 따른다(CR-001 5절, V1):
    - `:Sequence` 잠금 직후 형식을 판단한다(10.3절 '품번 형식'). `:Sequence`가 없으면 `next = 1`과 현재 형식으로 만든다
    - 현재 형식에 맞는 시드 품번(`data/seed/parts.yaml`의 `P-00000000001`~`P-00000000003`)마다 `origin=seed`, `review_id=null`인 `used` 예약을 MERGE한다(T0). 같은 번호를 검토 건이 이미 예약했으면 seed load를 실패시킨다
@@ -973,7 +1020,7 @@ Cypher는 `src/registry/stores/product_queries.py`에 상수로 두고 모두 �
 - `register_part(...)` → `{outcome, issues}`. 10.7절 2~6을 트랜잭션 하나로 처리. 예약 상태 전환(T3·T4)도 같은 트랜잭션이다
 - 두 구현(`Neo4jProductRepo`, `InMemoryProductRepo`) 모두 생성자로 `PartNoFormat`을 받는다(Protocol 밖). 조립은 `context.build_backend`·데모 백엔드 한 곳이고, seed load도 형식을 받는다
 - 웹 조회(Step 10): `list_parts(class_codes, q, page, size)`, `get_part_detail(part_no)`(값, 협력사 품번, `SourceDoc` 목록, 출처 `record_origin`. 출처 기록이 없는 이전 전 품목이면 추정하지 않고 None을 그대로 주고, 오류로 바꾸는 것은 API 층이다. CR-002), `list_suppliers()`, `count_by_class()`. 모두 읽기 전용
-- `current_ontology_version(tx)` → 등록 트랜잭션 안에서 현재 버전 확인
+- `current_ontology_version(tx)` → 등록 트랜잭션 안에서 현재 버전 확인. 그 직전에 `LOCK_CURRENT_VERSION`으로 sync와 직렬화한다(CR-003, 10.7절 2)
 
 ```cypher
 // FIND_CANDIDATES_BLOCKED: blocking_key 인덱스로 찾고, 고정 버전의 클래스 목록으로 거른다.
@@ -1006,6 +1053,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 | `evidence_event` | `event_key` | review_id, prop_key, stage, review_round, retry_count, actor, value, unit, raw_value, methods, confidence, trace_id, ontology_version, created_at. 추가만 한다 |
 | `review_action` | `action_id` | review_id, review_round, reviewer, action, payload(JSON), created_at |
 | `draft_edit` | (`review_id`, `prop_key`) | review_round, value, saved_by, saved_at. 웹의 '저장'(9.2절 A-05). 반영(A-12)하면 지운다. 이력이 아니라 임시 보관이다 |
+| `ontology_proposal` | `proposal_id`(ULID) | proposal_key(고유 제약 `uq_ontology_proposal_key`), review_id(FK `review_task`, 인덱스), doc_id, review_round, base_version, prompt_version, status(인덱스), requested_by, requested_at, request_count, last_requested_by, last_requested_at, llm_output(JSON), draft(JSON), edited(JSON), check_result(JSON), new_codes(JSON), target_class, error_code, error, decided_by, decided_at, decision_reason, target_version, applied_version, superseded_by, trace_id, updated_at. 온톨로지 제안 한 건(CR-003). 아래 '온톨로지 제안' |
 
 - `event_key = "{review_id}|{prop_key}|{stage}|r{현재 라운드}|t{retry_count}"`(현재 라운드 = `review_round + 1`, 7절). 같은 노드가 다시 실행돼도 같은 키라 `INSERT … ON CONFLICT DO NOTHING`으로 중복되지 않는다.
 - `action_id = "{review_id}-r{현재 라운드}"`. 웹 재개 요청의 멱등 키(`api_action`)와 review 노드의 `review_action` 키가 같다.
@@ -1016,10 +1064,17 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 - `record_payload(review_id, round, payload)`, `current_payload(review_id)`: `review_payload` 테이블.
 - `reserve_part_no`는 운영 DB가 아니라 `ProductRepo`(Neo4j)에 있다(10.6절). 운영 DB에는 `review_task.reserved_part_no`에 사본만 남긴다. 사본은 '이 검토 건이 마지막으로 예약한 번호(이력)'이고 예약 상태(`active`·`used`·`void`)는 Neo4j에만 있다. 운영 DB 스키마는 바꾸지 않는다(CR-001 Q18).
 
+**온톨로지 제안**(CR-003, `ontology_proposal` 표): 감사·상태 전이·화면 조회(API는 체크포인터 대신 운영 DB를 읽는다)를 위해 운영 DB에 둔다. 모델은 `stores/ops_repo.py`의 `Base` 한 곳(`OntologyProposalRow`)이고 `create_all`이 만든다(이미 있으면 그대로, 두 번 돌려도 같다). 저장 Protocol은 `OpsRepo`와 따로 둔 `ProposalStore`이고, 구현 `SqlProposalStore`(`stores/proposal_store.py`)가 같은 엔진을 쓴다. SQLite 전용 문법(`INSERT OR IGNORE`·`ON CONFLICT`·`PRAGMA`)을 쓰지 않는다(PostgreSQL 전환 대비).
+- **상태**(`proposals/records.py`의 `ProposalStatus` 한 곳): 진행 중 `queued`·`running`, 생성 결과 `failed`·`draft`(검사 통과)·`invalid`(검사 오류), 사람 승인 `approved`(원본에 덧붙였고 sync를 기다린다), 종결 `applied`·`rejected`·`superseded`. 실패는 닫힌 오류 코드 `round_changed`·`llm_error`·`budget_exceeded`·`no_prepared_response`·`server_restarted`·`reset`·`internal`과 코드별 고정 문장(`ERROR_MESSAGES`)뿐이고, 예외 원문은 로그에만 남긴다
+- **전이 표**(`records.TRANSITIONS`. 표 밖 전이는 `transition`이 `ValueError`로 거부한다): (없음) → queued(A-17), queued → running(실행기), running → draft·invalid(실행기), queued·running → failed(실행기의 생성 실패, 시작 정리 `server_restarted`, `proposal reset`), failed → queued(A-17 같은 키 재요청), draft → approved(`proposal apply`), approved → draft(`proposal revert`, 커밋 전 취소), draft·invalid → rejected(`proposal reject`), approved → applied(mark-synced, reconcile `--apply`), draft·invalid·approved → superseded(mark-synced. 반영된 버전에 이 제안의 새 코드가 이미 있다)
+- **쓰기**: 전이는 `UPDATE … WHERE proposal_id = :id AND status IN (:from…)`이고 `rowcount == 1`로 성공을 판단한다. insert-or-get은 트랜잭션 안의 INSERT이고, `IntegrityError`가 나면 롤백한 뒤 다시 읽는다. `failed` 재요청은 같은 조건부 UPDATE에서 결과·오류·`new_codes`·`target_class`·`trace_id`를 비우고 `request_count`를 올린다. `new_codes`로 겹치는 제안을 찾는 일은 Python에서 한다(JSON 연산자는 DB마다 다르다)
+- **`decided_by`**: '승인·반려한 사람'이다. `approved`·`rejected`로 가는 전이에서만 쓸 수 있고, `approved → draft`(revert)에서만 지울 수 있다(revert는 `decided_by`·`decided_at`·`target_version`을 비운다). 그 밖의 전이가 이 값을 쓰거나 지우면 저장소가 거부한다. mark-synced·reconcile·reset은 이 값을 바꾸지 않는다. 승인은 공백이 아닌 승인자(OS 사용자)를 요구한다. `rejected`는 `superseded`가 될 수 없으므로 '`decided_by`가 있는 `superseded`'는 승인에서 온 것뿐이다(9.2절 `class_suggestion` ②)
+- **멱등 키**: `proposal_key`(9.2절 '온톨로지 제안')가 고유 제약이다. 새 표에 컬럼을 더할 때는 기존 방식(`_ADD_COLUMNS`의 고정 DDL)을 따른다
+
 **등록 순서(10 register)**: 아래 어느 단계에서든 롤백하면 `register_outcome="rolled_back"`과 해당 이슈(error, 단 `ontology_changed`는 warning)를 남기고 review로 돌아간다. 3-2만 예외로 `register_outcome="stale"`이고 dedupe로 돌아간다.
 
 1. `part_no`는 `reserve_part_no`가 정한 값이다.
-2. Neo4j 쓰기 트랜잭션 시작. 이 검토 건의 `(:SourceDoc {doc_id})-[:DESCRIBES]->(:Part {part_no})`가 이미 있으면 직전 실행이 커밋까지 끝난 재실행이므로, 3~6을 건너뛰고 `register_outcome="committed"`로 7만 한다(그 사이 규칙 버전이 바뀌었어도 이미 등록된 품목을 되돌리지 않는다). `doc_id`가 ULID이므로 다른 검토 건의 문서가 여기 매치되는 일은 없다. 아니면 현재 규칙 버전이 고정 버전과 다를 때 롤백하고 `ontology_changed`.
+2. Neo4j 쓰기 트랜잭션 시작. 이 검토 건의 `(:SourceDoc {doc_id})-[:DESCRIBES]->(:Part {part_no})`가 이미 있으면 직전 실행이 커밋까지 끝난 재실행이므로, 3~6을 건너뛰고 `register_outcome="committed"`로 7만 한다(그 사이 규칙 버전이 바뀌었어도 이미 등록된 품목을 되돌리지 않는다). `doc_id`가 ULID이므로 다른 검토 건의 문서가 여기 매치되는 일은 없다. 아니면 `LOCK_CURRENT_VERSION`으로 현재 `:OntologyVersion`에 쓰기 잠금을 잡고(CR-003. 신규 경로에서는 3-1의 `:DedupeLock`보다 앞이고, 연결 경로에는 `:DedupeLock`이 없다), 잠근 뒤 다시 읽은 현재 규칙 버전이 고정 버전과 다르면 롤백하고 `ontology_changed`. sync가 먼저 잠갔으면 등록은 sync 커밋까지 기다린 뒤 새 버전을 읽어 롤백하고, 등록이 먼저면 sync가 기다린다.
 3. 신규 등록이면:
     1. 잠금: `MERGE (l:DedupeLock {key: $lock_key}) SET l.at = timestamp()`를 첫 쓰기로 실행한다. `lock_key`는 `blocking_key`, 없으면 `"family:<family_root>"`. 같은 블로킹 키의 신규 등록은 이 노드의 쓰기 잠금으로 직렬화된다(다중 프로세스로 가도 유지된다).
     2. 중복 재확인: 같은 트랜잭션에서 `FIND_CANDIDATES_*`를 다시 실행하고 `similarity.score_candidates`로 판정한다. confirmed가 하나라도 있으면 롤백하고 `duplicate_appeared`(error, `data`에 새 후보), `register_outcome="stale"`. 검토 중에 같은 부품이 먼저 등록된 경우다.
@@ -1037,6 +1092,7 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 ### 11. 의존성 주입, 오류 처리, 재실행 {#runtime}
 
 - **Runtime context**: `src/registry/context.py`의 `RegistryContext`(dataclass)에 `ontology`, `products`, `ops`, `parsers`, `llm`, `settings`, `review_mode`, `register_mode`를 담아 LangGraph `context_schema`로 넘긴다. 노드는 `resolve_context(runtime)`로 받는데, context가 비어 있으면(`langgraph dev`) 환경 변수로 만든 기본 context를 쓴다. `review_mode`·`register_mode`도 환경 변수(`REVIEW_MODE`, `REGISTER_MODE`, 기본 interrupt·commit)에서 읽으며, Studio용 `.env.studio`는 `REGISTER_MODE=dry_run`과 별도 저장소를 준다(8절). 구현체 조립은 `build_context(settings)` 한 곳이고, `REGISTRY_BACKEND=gold`면 데모 백엔드 구현체(InMemory·GoldLLM·임시 SQLite)를 고른다(9.2절). 설치한 LangGraph가 Runtime context를 지원하지 않으면 `config["configurable"]["ctx"]`로 같은 객체를 넘기고 `resolve_context`만 바꾼다.
+- **온톨로지 제안 묶음**(CR-003): `ProposalDeps(store, history, generate)`는 노드가 쓰지 않으므로 `RegistryContext`에 넣지 않는다. `build_backend`·데모 백엔드가 같은 운영 DB·온톨로지와 짝을 맞춰 `Backend.proposals`로 만들고, API(`ApiServices.proposals`)·실행기(`Runner(proposals=…)`)·CLI에 넘긴다. 셋 다 필수 인자다(None 분기 없음). 운영은 `SqlProposalStore` + `Neo4jOntologyHistory`, 데모는 `SqlProposalStore` + `FileOntologyHistory`이고, `generate`는 둘 다 `ProposalService(ops=ctx.ops, ontology=ctx.ontology, history=…, llm=ctx.llm, settings=…)`다. 데모의 LLM은 `GoldLLM`이고, 운영 코드는 `tests/`를 읽지 않는다. 참고 문서 영향 분석(`reference_docs`)은 넘기지 않는다(2단계). 서비스를 import하는 곳은 조립 지점(`context.py`)뿐이다. `registry.api`·`api/runner.py`는 `proposals.service`·`proposals.apply`를 직접 import하지 않는다. 또 하위 프로세스에서 `import registry.api.app` 뒤 `sys.modules`에 `proposals.apply`가 없음을 확인한다(웹 API로 원본을 바꾸는 경로가 없다). `proposals.synced`는 reconcile 경로라 허용 목록에 있다.
 - **재시도 정책**: LLM 노드(`map_class`, `extract`)와 Neo4j·DB를 쓰는 노드에 LangGraph 노드 재시도 정책(최대 3회, 지수 백오프, 일시 오류만)을 건다. 횟수·간격은 `settings.retry`, 재시도 대상 예외 목록은 코드(`registry/retry.py`)다(일시 오류의 종류는 라이브러리가 정한다). LLM 쪽은 타임아웃·연결 오류·429·5xx만이고, 스키마 불일치·400류 요청 오류·거부 응답은 재시도하지 않는다. openai SDK 내부 재시도(기본 2회)는 끄고(`max_retries=0`) 재시도를 노드 재시도 정책 한 층으로 모은다(D17). LLM 요청 하나의 타임아웃은 `settings.llm.request_timeout`(D18, 임시 120초. Step 9 뒤 LangSmith 지연 p99로 다시 정한다)이다. 넣지 않으면 SDK가 무제한으로 기다려 타임아웃 오류가 나지 않고 노드 재시도도 돌지 않는다.
 - **호출 상한**: 그래프 실행 한 번(최초 실행 또는 재개 한 번)에서 LLM 호출이 `llm.max_calls_per_invocation`(3: 매핑 1 + 추출 2)을 넘으면 재시도하지 않는 오류로 실패시킨다. 응답을 받은 호출만 세며, 재시도 정책의 일시 오류 재시도는 세지 않는다(그 횟수는 재시도 정책이 묶는다, D17). 상한에 닿은 뒤의 호출은 모델까지 보내지 않는다. 반복 처리 요청이 API 크레딧을 소모하는 것을 막는다.
 - **영구 실패**: 재시도를 다 쓰면 예외가 그래프를 멈춘다. CLI(이후 `service.py`)가 잡아 `review_task.status=failed`, `failed_reason`을 기록한다. 체크포인트는 실패 직전 노드까지 남아 있다.
@@ -1050,7 +1106,36 @@ RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values
 - **품목 출처 이전**(CR-002 D11): `registry migrate parts`는 기존 데이터가 있는 DB의 `:Part`·`REFERS_TO`를 새 모양으로 옮긴다. 기본은 dry run이고, `--apply`면 한 쓰기 트랜잭션에서 다시 읽고 분류한 뒤 쓴다(계획과 적용 사이의 변화를 피한다). 다시 돌리면 대상이 없다(멱등). ① `record_origin`이 없는 `:Part`를 `created_by_review`로 분류한다(분류는 Python): 옛 표지값 `'seed'`면 `record_origin=seed`로 하고 `created_by_review`를 지운다, ULID면 `record_origin=review`(`created_by_review`는 그대로), 그 밖(null, `rv-0001` 같은 표시 번호, 테스트용 키)은 쓰지 않고 보고만 한다(검사 ⑥이 계속 보고한다) ② `record_origin=seed`인데 옛 표지값 `created_by_review='seed'`가 남은 `:Part`(CR-002 구현 중간 단계의 코드로 seed load한 DB)는 `created_by_review`를 지운다 ③ `review_id='seed'`인 `REFERS_TO`는 `source=seed`면 `review_id`를 지우고, 아니면 불일치로 보고만 한다. 이미 덮어쓴 `REFERS_TO.source`(CR-002 이전에는 나중 연결이 출처를 덮어썼다)는 그래프에 이전 값이 없어 되살리지 않는다. 옛 표지값 `'seed'`는 이 이전 모듈에만 남는다.
 - **검토 payload 이전**(CR-002): `registry migrate review-payloads`는 운영 DB `review_payload`에서 `contract_version`이 현재보다 낮은 행을 올린다. 기본은 dry run이고 `--apply`일 때만 쓰며, 멱등하다. 버전 값만 바꾼 결과가 현재 계약 모델로 검증되는 행만 올리고, 검증에 실패하는 행은 바꾸지 않고 보고만 한다(사람이 판단한다). 읽을 때 몰래 변환하지 않으므로(9.1절) 계약 버전을 올린 뒤에는 이 명령이 A-04·A-05의 409 `PAYLOAD_OUTDATED`를 푼다.
 - **운영 순서**(하나로 고정): `registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry reconcile --apply`. 각 명령은 `--apply` 없이 먼저 돌려 바뀔 것을 확인한다. 이전들의 쓰기는 서로 의존하지 않지만, 운영자가 따를 순서가 둘이면 헷갈리므로 한 줄로 둔다. 이 순서와 API 오류의 `details.command` 같은 운영 명령 문자열은 API와 CLI가 한 모듈을 함께 쓰고, 형식은 `registry …`(앞의 `uv run` 없이)다.
-- **동시성**: 뼈대는 단일 프로세스다. register의 버전 확인은 Community의 read committed에서 잠금이 아니므로, 등록과 sync가 동시에 돌면 틈이 있다. 다중 프로세스로 갈 때 `OntologyVersion` 노드에 쓰기 잠금을 거는 것은 뼈대 이후다.
+- **동시성**: 뼈대는 단일 프로세스다. register의 버전 확인은 Community의 read committed에서 잠금이 아니라 등록과 sync 사이에 틈이 있었다. CR-003에서 이 틈을 막았다. sync와 register가 현재 `:OntologyVersion`에 같은 쓰기 잠금을 잡고, 잠근 뒤 버전을 다시 읽는다(10.3절 'sync·등록 잠금', 10.7절 2). 그 대가로 등록 전체가 이 잠금 하나로 직렬화된다. 지금 규모(단일 실행기, 사람 승인 속도)에서는 문제가 없다. 등록이 많아질 때의 확장 경로는 CR-003 설계서 9절(S1)에 있다. `test_sync_lock`(Neo4j)이 두 순서와 연결 경로를 테스트가 정한 순서로 확인한다.
+- **실행기의 온톨로지 제안 작업**(CR-003): `JobKind`에 `propose`가 있고, `Job.proposal_id`가 제안 행을 가리킨다(`Job.review_id`는 로그용). 파이프라인 작업은 `PIPELINE_KINDS`(start·retry·apply·approve·reject·class)다. review_task를 `processing`으로 바꾸는 쓰기와 그래프(체크포인터) 열기는 이 종류에서만 한다. propose는 review_task·api_action·`current_stage`를 쓰지 않고 그래프를 열지 않는다. 그래서 제안이 실패해도 검토 건은 `in_review` 그대로다.
+  - 순서: `queued → running` 조건부 전이(지면 로그만 남기고 끝낸다) → `generate(행)` → `running → draft·invalid` 한 UPDATE. 이 UPDATE가 정규형·검사 결과·LLM 출력·`new_codes`·`target_class`·`trace_id`를 함께 쓴다
+  - 실패: `GenerateFailed`면 그 코드로, 그 밖의 예외는 `internal`로 `failed`가 된다. 원문은 로그에만 남는다. 생성 결과의 상태가 draft·invalid가 아니어도 `internal`로 실패시킨다. 결과 전이가 reset·시작 정리에 지면 로그만 남긴다
+  - 대기열과 `api.max_queue`는 파이프라인 작업과 같이 쓴다. 작업 스레드가 하나라 제안이 파이프라인을 늦출 수 있고, 호출 상한 `ontology_proposal.max_calls`가 그 시간을 묶는다
+- **시작 정리와 프로세스 하나 전제**(CR-003): 대기열은 메모리라 재시작하면 `queued`가 사라진다. API 앱의 수명 주기 시작(`api/app.py` `_lifespan`)에서 실행기를 띄우기 전에 `queued`·`running`인 제안 행을 모두 `failed(server_restarted)`로 바꾼다(`ProposalStore.fail_stale`). 사용자는 `failed`면 다시 요청할 수 있다. 이 정리와 실행기는 **uvicorn worker 1개**(API 프로세스 하나)를 전제한다. worker가 둘이면 한 프로세스의 시작 정리가 다른 프로세스가 돌리는 작업을 실패로 바꾼다. 다중 프로세스는 작업 큐 전환(PostgreSQL 이후)과 함께 다시 정한다.
+- **제안 생성 서비스**(CR-003, `proposals/service.py`의 `ProposalService`, `ProposalGenerator` 구현): 그래프 밖에서 도구 없이 구조화 출력(`OntologyProposalOutput`) 1회를 받는다. 스키마는 strict이고 자기평가 숫자·가중치·범위 필드가 없다.
+  1. review_task와 운영 DB의 현재 payload를 읽는다. 검토 건이 `in_review`가 아니거나 라운드가 요청 때와 다르면 `round_changed`
+  2. payload의 블록을 `max_blocks`·`max_chars` 안에서 앞에서부터 넣고, 넣은 블록을 기억한다. 기준 버전 스냅샷으로 기존 클래스 트리·속성·체계·단위 표를 만든다
+  3. `invoke_structured`로 부른다. 호출 상한은 `CallBudget(max_calls)`이고 응답을 받은 호출만 센다(응답 형식 오류로 다시 부르는 것은 센다). 일시 오류는 `settings.retry`만큼 다시 부른다. 상한을 넘으면 `budget_exceeded`, 그 밖의 모델 오류는 `llm_error`, 가짜 모델에 응답이 없으면 `no_prepared_response`다
+  4. 후처리(`proposals/draft.py`): 인용 대조(프롬프트에 넣은 블록, 원문 부분 문자열, `min_quote_chars` 이상), NFKC·앞뒤 공백 정리, 표기 중복 제거, 상한 초과 자르기, 코드 필드 형식 검사, 결정적 정렬을 한다. 핵심 속성의 `weight`·`tolerance`·`tolerance_type`은 None(= `KeyPropertySpec` 기본값)이다. 제약 `required`는 코드가 정한다(blocking 핵심 속성·구분 속성은 true, 그 밖은 false. LLM 값은 `suggested_required`로만 둔다)
+  5. 검사(10.2절 '온톨로지 제안의 검사') → `draft` 또는 `invalid`. 서비스는 쓰지 않는다(결과 전이는 실행기가 한다)
+  - 프롬프트는 `llm/prompts/ontology_proposal.md`이고, 검토 건마다 기록되는 `PROMPT_NAMES`와 따로 `AGENT_PROMPT_NAMES`에 둔다. `prompt_versions()`는 Agent 프롬프트를 기록하지 않고, `versions.lock`과 잠금 테스트는 두 목록을 모두 본다. 요청 때의 `prompt_version`과 실제 프롬프트 version이 다르면 생성은 하되 경고 로그를 남기고 `llm_output.prompt_version`에 실제 version을 적는다
+  - LLM 클라이언트 `invoke_structured`에 선택 인자 `configurable`이 있다. 제안 서비스는 `{"thread_id": review_id}`를 넘겨, `GoldLibrary`가 검토 건의 문서를 찾고 LangSmith에서 검토 건으로 묶이게 한다. 그래프 노드의 호출은 그대로다(LangGraph가 config를 넘긴다)
+- **온톨로지 제안 CLI**(CR-003, 온톨로지 관리자용 `registry ontology proposal …`): 모든 명령은 서버와 **같은 `DATABASE_URL`**로 실행한다. 상대 경로면 다른 폴더에서 실행한 CLI가 빈 운영 DB를 새로 만들어 쓰므로 절대 경로를 권한다. 실패 메시지에는 쓰고 있는 운영 DB 경로를 보인다. 출력에 넣는 LLM 문자열은 이스케이프한다(`show`는 `json.dumps(ensure_ascii=True)`라 제어 문자·C1 문자가 `\u` 표기로 보인다).
+  - `list`: 제안 목록(새 코드·목표 클래스로 묶어 보인다). `show <id>`: 한 건 전체(JSON)
+  - `apply <id> [--edited PATH]`: 검사를 통과한 `draft`를 `ontology/`에 덧붙인다(10.2절 '원본에 덧붙이기'). 순서는 다음과 같다
+    1. 잠금 파일 `ontology/.proposal.lock`을 `O_EXCL`로 만든다(남아 있으면 안내와 함께 거부. `.gitignore`에 있다)
+    2. 원본 상태를 확인한다. (a) `ontology/`에 커밋 안 된 변경이 없고 컴파일 해시가 Neo4j 현재 버전과 같거나, (b) 해시가 이 제안을 적용한 결과와 같아야 한다((b)는 운영 DB 기록만 실패했던 재실행이라 파일 쓰기를 건너뛴다)
+    3. `ontology/` 원본을 읽어 제안 검사를 다시 돌린다. 오류면 멈춘다
+    4. 임시 복사본에 적용·검증해 결과 해시 H를 계산한다
+    5. 실제 쓰기(파일마다 임시 파일 + `os.replace`)와 검증. 하나라도 어긋나면 모든 대상 파일을 원복한다
+    6. 해시가 H인지 다시 보고 `draft → approved`(승인자 = 공백 아닌 OS 사용자, `decided_at`, `edited`, `target_version`). 전이가 `rowcount == 0`이면 쓴 파일을 모두 원복한다
+    - 목표 버전은 현재의 minor + 1이고, 반영 한 번은 제안 하나다. `--edited`면 그 JSON을 정규형으로 검증하고 검사를 다시 돌리며, `new_codes`·`target_class`도 수정본 기준으로 다시 쓴다
+    - **커밋하지 않는다.** diff 요약·영향·회귀 절차와 커밋 메시지(`온톨로지: <새 코드들> 추가 (제안 <proposal_id>, <base>→<target>)`)를 출력한다. 다시 돌려도 결과가 같다
+  - `revert <id>`: `approved`이고 `ontology/`의 커밋 안 된 변경이 정확히 이 제안의 조각뿐일 때만 한다. 덧붙인 바이트를 잘라 되돌리고 `approved → draft`(결정 기록을 비운다). 잠금은 apply와 같다
+  - `reject <id>`: `draft`·`invalid` → `rejected`(반려 사유를 남긴다). `reset <id>`: `queued`·`running` → `failed(reset)`(멈춘 작업 풀기)
+  - `mark-synced`: 현재 스냅샷의 코드 집합 C와 버전 V를 읽는다. `approved`이고 `new_codes ⊆ C`인 행은 `applied(applied_version=V)`, 나머지 draft·invalid·approved 중 `new_codes ∩ C ≠ ∅`인 행은 `superseded`다(`superseded_by`는 같은 코드를 반영한 제안, 없으면 null). 조건부 전이라 다시 돌려도 같다. `registry ontology sync` CLI가 성공한 뒤 부르는 것과 같은 함수다(10.4절 6, `--allow-dirty`면 부르지 않는다)
+  - 웹 API에는 apply·revert·mark-synced 경로가 없다. 자동 커밋·자동 sync·Neo4j 직접 쓰기 경로를 만들지 않는다
+- **제안 정합**(CR-003, reconcile 검사 9): `registry reconcile`은 제안 상태와 현재 버전의 어긋남을 본다. `--apply`는 `approved`이면서 현재 스냅샷에 새 코드가 모두 있는 행을 `applied`로 바꾼다(sync 뒤 표시가 실패한 경우). `queued`·`running`으로 남은 행과, `approved`인데 목표 버전보다 현재가 높고 코드가 없는 행은 보고만 한다. 운영 명령 문자열(`ops_commands.py`)에 `PROPOSAL_APPLY`·`PROPOSAL_RESET`·`PROPOSAL_MARK_SYNCED`가 있다.
 
 ### 12. LangSmith 연동
 
@@ -1097,15 +1182,18 @@ parts-registry/
 │  ├─ graph.py  routing.py  tracing.py  cli.py
 │  ├─ part_no.py  origin.py   # 품번 형식(CR-001), 출처 목록 review·seed·import(CR-002). 순수 상수·함수
 │  ├─ service.py             # run·resume·retry 본체와 review_payload 기록. CLI와 웹 API가 함께 쓴다(Step 10)
-│  ├─ api/                   # app.py(FastAPI), routes_documents.py, routes_drafts.py, routes_parts.py, runner.py(실행기)
+│  ├─ api/                   # app.py(FastAPI), routes_documents.py, routes_drafts.py, routes_parts.py, routes_proposals.py(A-17·A-18), runner.py(실행기)
+│  ├─ proposals/             # 온톨로지 제안(CR-003, 그래프 밖): records.py, draft.py, check.py, service.py, followup.py, apply.py, synced.py
 │  ├─ nodes/                 # parse, map_class, extract, normalize, validate, dedupe,
 │  │                         # stage_review, review, reserve_part_no, register (노드 하나에 파일 하나)
 │  ├─ ontology/              # terms.py(normalize_term, term_in_text, normalize_part_no), spec.py(원본 스키마), compile.py, compiled.py,
-│  │  │                      # source.py(OntologySource 구현), loader.py(sync·diff·seed), ddl.py, queries.py
+│  │  │                      # source.py(OntologySource·OntologyHistory 구현), loader.py(sync·diff·seed), ddl.py, queries.py,
+│  │  │                      # lint.py·naming.py(컴파일 lint·명명 규칙, CR-003), diff.py(스냅샷 비교·보호·재검증·코드 이력)
 │  │  └─ rules/              # base.py, conditional_in.py
 │  ├─ stores/                # neo4j_client.py, product_repo.py, product_queries.py, ops_repo.py,
 │  │                         # memory_product_repo.py(시드를 읽는 InMemoryProductRepo, 테스트·gold·데모 백엔드용),
-│  │                         # registry_audit.py(reconcile 검사의 읽기), reservation_migration.py·part_migration.py(migrate)
+│  │                         # registry_audit.py(reconcile 검사의 읽기), reservation_migration.py·part_migration.py(migrate),
+│  │                         # proposal_store.py(SqlProposalStore, CR-003)
 │  ├─ parsing/               # base.py(DocParser), text.py, excel.py
 │  └─ llm/                   # client.py, schemas.py, gold_llm.py(GoldLLM, 테스트·데모 백엔드용), prompts/*.md, prompts/versions.lock
 ├─ eval/                     # build_dataset.py, evaluators.py, run_eval.py
@@ -2148,7 +2236,16 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 
 뼈대 다음은 같은 방식으로 이어간다. Docling PDF 파서(`DocParser` 구현체 추가, 업로드 허용 형식에 pdf 추가) → PostgreSQL(`DATABASE_URL`, `PostgresSaver`, 다중 프로세스, 실행기를 작업 큐로) → 인증·권한(T7) → 아래 확장 기능 순서다. 계약이 같으므로 화면 코드는 바꾸지 않는다. 카탈로그형 문서는 문서 단계(parse, 후보 분할)와 후보 단계(map_class 이후)를 나누고 후보마다 별도 thread(review_id)를 만들어, 지금의 검토 계약을 그대로 쓴다. 규칙 편집 화면도 Neo4j를 직접 고치지 않고 YAML 변경(PR)을 만든 뒤 sync하는 흐름을 유지한다.
 
-**확장 기능: 스키마 자동 추출.** 기존 온톨로지로 매핑되지 않는 사양서(저신뢰 매핑이 반복되는 종류)에서 Agent가 새 클래스·속성·표기의 초안을 만든다. 초안은 Neo4j가 아니라 `ontology/`의 YAML·CSV 변경(PR)으로만 나오고, 담당자가 검수해 병합한 뒤 `ontology diff` → version 올리기 → gold 추가 → `ontology sync` 순서로 반영한다. 원칙 2(동기화는 한 방향)와 원칙 4(LLM은 찾아서 옮기기만)를 그대로 지키므로 파이프라인 코드는 바뀌지 않는다. 입력은 `review_task`에서 `low_confidence`로 끝난 건과 반려 건의 블록이다.
+**확장 기능: 스키마 자동 추출.** 기존 온톨로지로 매핑되지 않는 사양서에서 Agent가 새 클래스·속성·표기의 초안을 만든다. 초안은 Neo4j가 아니라 `ontology/`의 YAML·CSV 변경(PR)으로만 나오고, 사람이 검수해 병합한 뒤 sync로 반영한다. 원칙 2(동기화는 한 방향)와 원칙 4(LLM은 찾아서 옮기기만)를 그대로 지키므로 파이프라인 그래프는 바뀌지 않는다.
+
+CR-003(11/01)에서 이 확장의 MVP를 '온톨로지 제안 Agent'로 구현했다. 설계는 `docs/changes/CR-003-ontology-agent.md`, 결정은 `docs/DECISIONS.md` CR-003 절이다. 구현 기준은 다음과 같다.
+- **입력과 트리거**: 저신뢰 매핑(map_class `low_confidence`)으로 추출 전에 멈춘 `in_review` 검토 건 하나다. 검토자가 화면의 버튼을 누를 때만 만든다(A-17, 버튼은 서버 값 `can_request_proposal`). 자동 생성과 반려 건 일괄 입력은 하지 않는다. 문서 블록은 신뢰할 수 없는 데이터이고, 프롬프트에는 JSON 배열로만 넣는다(9.2절, 11절 '제안 생성 서비스')
+- **허용 범위는 추가만**: 새 클래스(기존 리프 아래에는 둘 수 없다. 리프가 비리프가 되는 변경이다)·새 속성·새 클래스의 제약·새 개념·새 대상의 표기다. 기존 요소를 바꾸거나 지우지 않고, 범위값(min·max)·가중치·허용오차는 제안하지 않는다(관리자가 `--edited`로만 정한다). 기존 대상의 표기 추가는 2단계다. 지웠던 코드는 다시 쓰지 않는다(10.2절 '코드 이력')
+- **검사**: 생성 때와 apply 때 같은 결정적 검사(10.2절 '온톨로지 제안의 검사')를 거친다. 오류가 있으면 `invalid`이고 반영할 수 없다. SHACL은 쓰지 않고, 정합성은 compile lint + sync 보호·재검증 보고 + 제안 검사 + gold·eval 회귀로 지킨다
+- **반영**: 온톨로지 관리자가 CLI로 한다(11절 '온톨로지 제안 CLI'). 제안 확인(`list`·`show`) → `apply`(덧붙이기, 커밋하지 않음) → 브랜치에 커밋 → `uv run pytest -q tests/gold` → `registry eval prepare`(깨끗한 트리) → `eval/run_eval.py --split smoke` → PR·머지 → `registry ontology sync`(성공하면 제안 표시가 `applied`) 순서다. 승인 기록은 운영 DB `decided_by`(OS 사용자)와 git 작성자다. 웹 승인·자동 PR은 2단계(인증·SSO 결정 뒤)다
+- **관계 연결**: sync 뒤 그 검토 건의 화면에 `class_suggestion`이 보이고, 검토자가 A-13(set_class)으로 진행하면 현재 버전으로 다시 고정돼 바로 추출된다(9절). 담당자가 다른 클래스를 고를 수도 있다
+- **데모 백엔드**는 제안 생성까지만 된다(9.2절 '온톨로지 제안')
+- **2단계(아직 없음)**: 일괄 제안 모드(반려·저신뢰 건 묶음, '부품이 아님'과 '분류 없음'을 가르는 입력 선별), 제안 품질 평가 세트(eval), 참고 문서(gold 등) 영향 분석, 기존 대상 표기 추가, 웹 승인·역할, 자동 PR·CI
 
 **확장 기능: 등록 후 속성 변경과 이력.** 등록된 품번의 속성값을 고치는 일도 등록과 같은 원칙(사람 검토, 규칙 검증, 멱등 쓰기, 추가만 하는 이력)으로 처리하고, 바뀔 때마다 이전 값을 품번의 개정 이력으로 남긴다. 뼈대가 끝난 뒤, 웹을 실제 그래프에 연결하는 단계와 함께 넣는다(2~3일 예상).
 
@@ -2159,7 +2256,7 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 - **최초 이력**: 뼈대에서 등록된 품번에는 개정 노드가 없다. 확장을 넣을 때 마이그레이션으로 품번마다 rev 1(등록 시점 값, `created_by_review`)을 만든다. 시드·들여온 품목은 rev 1의 요청자가 없고(null), 출처는 `:Part.record_origin`으로 가린다(CR-002. 요청자 자리에 `"seed"` 같은 표지값을 두지 않는다).
 - **조회**: `registry part history <part_no>`가 `:PartRevision`(등록 후 변경)과 `review_task.part_no`로 모은 `evidence_event`(등록까지의 값 출처, 연결된 문서들)를 시간순으로 합쳐 보여 준다. 웹의 '이력 화면'도 같은 조회를 쓴다.
 - **연결(link_to) 때의 값 차이**: 새 문서의 값이 기존 품번과 허용오차 안에서 다르면, 등록 화면에서 '변경 요청 만들기'로 이 흐름을 시작할 수 있게 한다(값을 자동으로 바꾸지는 않는다).
-- **계약**: `review_kind="change"`인 payload에 `part_no`, `base_rev`, 속성별 `before`·`after`를 더한다. `review_kind` 자리는 뼈대에서 이미 두었으므로 필드 추가만으로 확장한다(그때 `contract_version`을 올린다. 지금은 CR-002의 "2"라 다음은 "3").
+- **계약**: `review_kind="change"`인 payload에 `part_no`, `base_rev`, 속성별 `before`·`after`를 더한다. `review_kind` 자리는 뼈대에서 이미 두었으므로 필드 추가만으로 확장한다(그때 `contract_version`을 올린다. 지금은 CR-003의 "3"이라 다음은 "4").
 - **승인 권한**: 요청자와 승인자를 같은 사람으로 할지는 발표의 '유사 판정 UI 권한'(T7)과 함께 정한다.
 
 **확장 기능: 제품과 BOM (D8).** 등록된 부품을 조립하는 상위 '제품'과 그 BOM을 부품 마스터 위에 얹는다. 팀 목업의 제품 목록·상세·BOM 화면이 이 기능의 화면이며, 뼈대 동안은 `VITE_FEATURE_PRODUCTS=false`로 숨겨 둔다. 뼈대 완료 후 3~4일 예상.
@@ -2167,7 +2264,7 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 - **모델(Neo4j)**: `(:Product {product_no, class_code, created_at, record_origin, created_by_review?, <속성값>})-[:INSTANCE_OF]->(:Class)`. 출처 규칙은 `:Part`와 같다(CR-002): `record_origin`은 `ON CREATE`로만 쓰고, `created_by_review`는 `record_origin=review`일 때만 있는 ULID다. 제품의 클래스와 속성(모델번호, 제조사, 정격출력 등)도 `ontology/`에 정의하므로(예: `Product` 계열 아래 `CentrifugalPump`), 제품 사양서는 지금 파이프라인으로 그대로 추출·검증·중복 판정된다. 모델번호·제조사는 제품 클래스의 속성일 뿐 코드에 이름으로 두지 않는다(원칙 1).
 - **BOM**: `(:Product)-[:HAS_BOM_LINE]->(:BomLine {key: "<product_no>#<line_no>", line_no, text, qty, unit, status})-[:REFERS_TO]->(:Part)`. `status`는 resolved(부품 품번에 연결됨) 또는 unresolved(아직 등록되지 않은 부품, 원문만 있음).
 - **흐름**: 제품 사양서를 등록하면 문서 속 BOM 표(또는 함께 올린 CSV·xlsx BOM)의 행마다 부품 후보를 찾는다. 행 텍스트를 부품 클래스로 매핑·추출·정규화한 뒤 dedupe를 그대로 써서, confirmed면 연결 후보로, 아니면 그 행을 부품 등록 검토 건(`review_kind=register`)으로 넘긴다. BOM 행의 연결도 사람이 검토하고 승인한다(제품 검토 화면의 BOM 패널). 미등록 부품 행은 unresolved로 두고 나중에 연결할 수 있다.
-- **계약**: `review_kind`에 `"product"`를 더하고, payload에 `bom_lines`(행 텍스트, 수량, 후보 품번, 상태)를 둔다. 웹 API는 목업의 `/products`·`/products/{product_no}`·`/products/{product_no}/export` 경로를 그대로 쓴다(그때 `contract_version`을 올린다. 지금은 CR-002의 "2"라 다음은 "3").
+- **계약**: `review_kind`에 `"product"`를 더하고, payload에 `bom_lines`(행 텍스트, 수량, 후보 품번, 상태)를 둔다. 웹 API는 목업의 `/products`·`/products/{product_no}`·`/products/{product_no}/export` 경로를 그대로 쓴다(그때 `contract_version`을 올린다. 지금은 CR-003의 "3"이라 다음은 "4").
 - **개정**: BOM이나 제품 속성을 바꾸는 일은 확장 '등록 후 속성 변경과 이력'과 같은 개정 노드 방식(`:ProductRevision`)을 쓴다. 설계 변경 관리(ECO·도면 개정)는 여전히 범위 밖이다.
 - **화면**: 목업의 제품 목록(분류 필터, 등록일), 제품 상세(속성, BOM, 표준 JSON)를 계약에 맞춰 살리고, BOM 행에서 부품 상세로 이동하게 한다.
 
