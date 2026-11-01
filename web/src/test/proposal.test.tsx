@@ -5,7 +5,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { ActionView, ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalView } from '../contract.gen';
+import type { ActionView, ClassNode, DocumentView, DraftView, OntologyProposalView, ReviewQueuePage as QueuePage } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
 import ReviewQueuePage from '../pages/ReviewQueuePage';
@@ -161,11 +161,17 @@ describe('온톨로지 제안', () => {
 
   it('검토 대기 목록은 proposal_state 배지를 서버 값대로 보인다', async () => {
     const doc = example<DocumentView>('DocumentView.spec03_in_review');
-    const page: DocumentPage = {
+    // 목록은 CR-004 A-21(검토 대기 목록)이다. 필터 선택지(A-14·A-15)는 빈 목록으로 준다
+    const page: QueuePage = {
+      ...example<QueuePage>('ReviewQueuePage.example'),
       items: [{ ...doc, proposal_state: 'ready' }, { ...doc, review_id: 'R2', review_no: 'rv-0010', proposal_state: 'applied' }, { ...doc, review_id: 'R3', review_no: 'rv-0011' }],
-      total: 3, page: 1, size: 200
+      total: 3
     };
-    stubApi([['GET', /^\/documents/, [{ body: page, def: 'DocumentPage' }]]]);
+    stubApi([
+      ['GET', /^\/review-queue/, [{ body: page, def: 'ReviewQueuePage' }]],
+      ['GET', /^\/classes$/, [{ body: [], def: 'ClassNode[]' }]],
+      ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
+    ]);
     render(<MemoryRouter><ReviewQueuePage /></MemoryRouter>);
     expect(await screen.findByText('제안 검토 대기')).toBeInTheDocument();
     expect(screen.getByText('새 클래스 반영됨')).toBeInTheDocument();
