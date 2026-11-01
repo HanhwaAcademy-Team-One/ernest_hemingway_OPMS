@@ -253,6 +253,8 @@ def test_unknown_review_exits_1(shared: service.Graph) -> None:
 
 
 def test_cli_pipeline_opens_the_graph_through_open_graph_at() -> None:
-    """체크포인터를 여는 곳은 context.open_graph_at 하나다(CR-008 P13). cli.py는 SqliteSaver를 직접 쓰지 않는다."""
+    """체크포인터를 여는 곳은 context.open_graph_at 하나다(CR-008 P13). cli.py는 저장기를 직접 쓰지 않고, _pipeline은 위치를
+    정하지 않고 context.open_graph(settings)를 쓴다(CR-009 G18: 위치는 checkpoint_location이 운영 DB로 정한다)."""
     source = (PROJECT_ROOT / "src" / "registry" / "cli.py").read_text(encoding="utf-8")
-    assert "SqliteSaver" not in source and "open_graph_at(CHECKPOINTS_PATH)" in source
+    assert "SqliteSaver" not in source and "PostgresSaver" not in source and "CHECKPOINTS_PATH" not in source
+    assert "open_graph(settings)" in source

@@ -19,7 +19,7 @@ from pydantic import TypeAdapter, ValidationError
 from registry import service
 from registry.config import PROJECT_ROOT, Settings, get_settings
 from registry.context import (
-    CHECKPOINTS_PATH, Backend, RegistryContext, build_backend, build_context, open_graph_at, require,
+    Backend, RegistryContext, build_backend, build_context, open_graph, require,
 )
 from registry.contracts import COMMENT_MAX_LEN, REVIEWER_MAX_LEN, Comment, ReviewDecisionIn, Reviewer
 from registry.ops_commands import (
@@ -77,10 +77,12 @@ def _echo(data: Any) -> None:
 
 @contextmanager
 def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
-    """운영 체크포인터(data/checkpoints.sqlite)로 compile한 그래프(context.open_graph_at, 체크포인터를 여는 곳 하나, CR-008 P13)와
-    context. 끝나면 trace 전송을 기다린다. 원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
-    ctx = build_context(get_settings(), check_sources=True)
-    with open_graph_at(CHECKPOINTS_PATH) as graph:
+    """운영 체크포인터(context.open_graph: PostgreSQL 운영 DB면 같은 DB의 langgraph 스키마, 아니면 data/checkpoints.sqlite.
+    체크포인터를 여는 곳은 context.open_graph_at 하나, CR-008 P13·CR-009 G18)로 compile한 그래프와 context. CLI 풀·registry-cli로 연다.
+    끝나면 trace 전송을 기다린다. 원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
+    settings = get_settings()
+    ctx = build_context(settings, check_sources=True)
+    with open_graph(settings) as graph:
         try:
             yield graph, ctx
         finally:
@@ -90,7 +92,8 @@ def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
 @contextmanager
 def _backend() -> Iterator[tuple[service.Graph, Backend]]:
     """조립 결과(build_backend)와 그 체크포인터로 compile한 그래프. 끝나면 닫고 trace 전송을 기다린다.
-    reconcile은 제품 저장소와 짝이 맞는 예약 검사(Backend.audit)가 필요해 context만 주는 _pipeline 대신 이것을 쓴다."""
+    reconcile은 제품 저장소와 짝이 맞는 예약 검사(Backend.audit)가 필요해 context만 주는 _pipeline 대신 이것을 쓴다.
+    CLI 조립이라 server를 넘기지 않는다(CLI 풀·registry-cli, CR-009 G10)."""
     backend = build_backend(get_settings())
     try:
         with backend.open_graph() as graph:
@@ -908,10 +911,12 @@ def eval_prepare(
 def migrate_schema(
     apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
 ) -> None:
-    """운영 DB(PostgreSQL) 스키마를 코드의 개정(HEAD)으로 올리고 표지 표를 만든다(CR-009 G29). SQLite면 할 일이 없다.
+    """운영 DB(PostgreSQL) 스키마를 코드의 개정(HEAD)으로 올리고 체크포인터 표·표지 표를 만든다(CR-009 G29). SQLite면 할 일이 없다.
 
-    기본은 dry run(현재 개정·적용할 개정·표지 표를 보인다), --apply면 Alembic upgrade head(쓰기 잠금 아래 한 트랜잭션) →
-    표지 표 registry_ops_marker 순서로 한다. 데이터베이스 로캘이 builtin C.UTF-8이 아니면 아무것도 하지 않는다(종료 코드 1).
+    기본은 dry run(현재 개정·적용할 개정·체크포인터 표 개정·표지 표를 보인다), --apply면 Alembic upgrade head(쓰기 잠금 아래
+    한 트랜잭션) → 스키마 langgraph와 체크포인터 setup(별도 연결) → 표지 표 registry_ops_marker 순서로 한다.
+    데이터베이스 로캘이 builtin C.UTF-8이 아니거나 다른 표지(평가 DB)가 있으면 아무것도 하지 않는다(종료 코드 1).
+    체크포인터 INVALID 인덱스가 남으면 종료 코드 1(관리자가 지우고 다시 실행).
     서버·CLI를 끄고 실행한다. 다시 돌리면 할 일이 없다.
     순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →

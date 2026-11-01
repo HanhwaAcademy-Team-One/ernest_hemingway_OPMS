@@ -66,8 +66,25 @@ def test_apply_refuses_ops_marker_on_an_eval_db(postgres: PostgresTestDB, empty_
         conn.execute(text(schema._MARKER_DDL[schema.EVAL_MARKER]))
     report = schema.apply(postgres.url, pg_settings)
     assert report.problems and schema.EVAL_MARKER in report.problems[0]
+    assert not report.applied and report.markers == (schema.EVAL_MARKER,)
     with empty_postgres.connect() as conn:
         assert conn.execute(text("SELECT to_regclass('public.registry_ops_marker')")).scalar_one() is None
+        # C9-U1 검토 R2: 표지가 맞지 않는 DB는 개정·체크포인터 표도 건드리지 않는다
+        assert conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar_one() is None
+        assert conn.execute(text("SELECT to_regnamespace('langgraph')")).scalar_one() is None
+
+
+def test_apply_refuses_eval_marker_on_an_ops_db_before_touching_the_revision(
+        postgres: PostgresTestDB, clean_postgres: Engine, pg_settings: PostgresSettings) -> None:
+    """반대 방향(운영 표지가 있는 DB에 평가 apply): alembic_version 그대로, 평가 표지 없음.
+    개정 행을 지워 두면 upgrade가 돌았을 때 행이 다시 생기므로(또는 표가 이미 있어 실패하므로) '돌지 않았음'이 보인다."""
+    with clean_postgres.begin() as conn:
+        conn.execute(text("DELETE FROM alembic_version"))
+    report = schema.apply(postgres.url, pg_settings, marker=schema.EVAL_MARKER)
+    assert not report.applied and report.problems and schema.OPS_MARKER in report.problems[0]
+    with clean_postgres.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM alembic_version")).scalar_one() == 0
+        assert conn.execute(text("SELECT to_regclass('public.registry_eval_marker')")).scalar_one() is None
 
 
 def test_migrate_transaction_releases_session_timeouts_only_inside(postgres: PostgresTestDB, clean_postgres: Engine,
@@ -120,7 +137,9 @@ def test_ping_status_before_and_after_apply(postgres: PostgresTestDB, empty_post
     schema.apply(postgres.url, pg_settings)
     after = schema.ops_db_status(postgres.url, pg_settings)
     assert after == {"url": dburl.shown(postgres.url), "backend": "postgresql", "head": HEAD, "revision": [HEAD],
-                     "locale": ["b", "C.UTF-8"], "markers": [schema.OPS_MARKER], "ok": True, "problems": []}
+                     "locale": ["b", "C.UTF-8"], "markers": [schema.OPS_MARKER], "ok": True, "problems": [],
+                     "checkpointer": {"version": schema.expected_checkpointer_version(),
+                                      "expected": schema.expected_checkpointer_version(), "invalid_indexes": []}}
 
 
 def test_cli_migrate_schema(postgres: PostgresTestDB, empty_postgres: Engine, monkeypatch: pytest.MonkeyPatch) -> None:

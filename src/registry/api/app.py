@@ -48,7 +48,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
         return
     settings = get_settings()
-    backend = build_backend(settings)
+    backend = build_backend(settings, server=True)  # 서버 풀·registry-api(CR-009 G10)
     stale = backend.proposals.store.fail_stale(error_code="server_restarted")
     if stale:
         log.warning("재시작 전 남은 온톨로지 제안 작업 %d건을 failed(server_restarted)로 정리했다", stale)

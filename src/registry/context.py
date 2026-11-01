@@ -22,14 +22,15 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from langgraph.runtime import Runtime
 from sqlalchemy.engine import make_url
 
+from registry import dburl
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings
 from registry.llm.client import LLM, CallBudget, get_chat_model
 from registry.ontology.catalog import MemoryOntologyCatalog, Neo4jOntologyCatalog, OntologyCatalog, SnapshotCache
@@ -42,12 +43,14 @@ from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.sources.local import LocalSourceStore
 from registry.sources.store import SourceFileStore
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
+from registry.stores.ops_repo import OpsRepo, SchemaOutdated, SqlOpsRepo
 from registry.stores.product_repo import Neo4jProductRepo, ProductRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit, Neo4jRegistryAudit, RegistryAudit
 
 if TYPE_CHECKING:
+    from langgraph.checkpoint.postgres import PostgresSaver
+
     from registry.service import Graph
 
 CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
@@ -88,12 +91,41 @@ def build_context(settings: Settings, *, check_sources: bool = False) -> Registr
     return _main_context(settings, server=False)[0]
 
 
+def _application_name(server: bool) -> dburl.ApplicationName:
+    return dburl.API_APP if server else dburl.CLI_APP
+
+
 def ops_repo(settings: Settings, *, server: bool = False) -> SqlOpsRepo:
     """운영 DB 저장소 조립(CR-009 G10). 운영 DB를 여는 곳은 이것 하나다(API·CLI·migrate 명령, 데모·평가·테스트의 임시 SQLite 제외).
     PostgreSQL이면 settings.postgres의 풀·연결 시한을 쓰고, 서버(server=True)는 registry-api·서버 풀, 그 밖(CLI)은 registry-cli·
     CLI 풀(cli_pool_size, overflow 0)이다. SQLite면 두 값을 쓰지 않는다(지금 그대로)."""
     return SqlOpsRepo(settings.DATABASE_URL, pg=settings.postgres,
-                      application_name="registry-api" if server else "registry-cli", pool="server" if server else "cli")
+                      application_name=_application_name(server), pool="server" if server else "cli")
+
+
+@dataclass(frozen=True)
+class PgCheckpointLocation:
+    """PostgreSQL 체크포인터 위치(CR-009 G6·G18): 운영 DB와 같은 데이터베이스의 스키마 langgraph.
+    conninfo는 dburl.checkpointer_connect_args(search_path=langgraph + 시한 셋 + application_name)를 담은 psycopg 연결 문자열이고
+    비밀번호가 들어 있다. repr·로그에 넣지 않는다(G36). 메시지에는 shown(가린 URL)을 쓴다."""
+
+    conninfo: str = field(repr=False)
+    pool_size: int  # settings.postgres.checkpointer_pool_size(psycopg 풀 최대, 최소 1)
+    timeout_seconds: float  # 풀에서 연결을 기다리는 시한·처음 열 때 기다리는 시한(settings.postgres.pool_timeout_seconds)
+    shown: str
+
+
+def checkpoint_location(settings: Settings, *, server: bool = False) -> Path | PgCheckpointLocation:
+    """체크포인터 위치(G18). 운영 DB(DATABASE_URL)가 PostgreSQL이면 같은 DB의 langgraph 스키마, 아니면 CHECKPOINTS_PATH.
+    체크포인터 위치를 따로 정하는 환경 변수는 없다(운영 DB와 체크포인터가 다른 곳을 가리키는 조합을 없앤다).
+    server는 ops_repo와 같은 뜻이다(pg_stat_activity의 이름 registry-api·registry-cli)."""
+    url = settings.DATABASE_URL
+    if not dburl.is_postgres(url):
+        return CHECKPOINTS_PATH
+    pg = settings.postgres
+    args = dburl.checkpointer_connect_args(pg, application_name=_application_name(server))
+    return PgCheckpointLocation(conninfo=dburl.psycopg_conninfo(url, args), pool_size=pg.checkpointer_pool_size,
+                                timeout_seconds=pg.pool_timeout_seconds, shown=dburl.shown(url))
 
 
 def _norm(path: Path) -> Path:
@@ -164,24 +196,57 @@ def _proposal_deps(ctx: RegistryContext, ops: SqlOpsRepo, history: OntologyHisto
 
 
 @contextmanager
-def open_graph(settings: Settings) -> Iterator[Graph]:
-    """운영 체크포인터(data/checkpoints.sqlite)로 compile한 그래프(open_graph_at)."""
-    with open_graph_at(CHECKPOINTS_PATH) as graph:
+def open_graph(settings: Settings, *, server: bool = False) -> Iterator[Graph]:
+    """운영 체크포인터(checkpoint_location: PostgreSQL 운영 DB면 그 DB의 langgraph 스키마, 아니면 data/checkpoints.sqlite)로
+    compile한 그래프(open_graph_at). API 실행기(build_backend(server=True))와 CLI(_pipeline·_backend)가 쓴다."""
+    with open_graph_at(checkpoint_location(settings, server=server)) as graph:
         yield graph
 
 
 @contextmanager
-def open_graph_at(path: Path) -> Iterator[Graph]:
-    """체크포인터(SqliteSaver, 연결 하나 + 저장기 잠금)를 열고 그것으로 compile한 그래프. 체크포인터를 여는 곳은 여기 하나다.
-    연결은 check_same_thread=False로 열리고 모든 접근이 저장기 잠금 안이라, 웹 실행기는 start()에서 한 번 열어 작업 스레드가
-    같이 쓴다(CR-008 P5, 근거는 api/runner.py 머리말). API 요청 스레드는 쓰지 않는다."""
-    from langgraph.checkpoint.sqlite import SqliteSaver
-
+def open_graph_at(location: Path | PgCheckpointLocation) -> Iterator[Graph]:
+    """체크포인터를 열고 그것으로 compile한 그래프. 체크포인터를 여는 곳은 여기 하나다(CR-008 P13, CR-009 G18).
+    Path면 SqliteSaver(연결 하나 + 저장기 잠금), PgCheckpointLocation이면 PostgresSaver(psycopg 풀 + 저장기 잠금, G19).
+    두 저장기 모두 모든 접근이 저장기 잠금 안이라, 웹 실행기는 start()에서 한 번 열어 작업 스레드가 같이 쓴다
+    (CR-008 P5, 근거는 api/runner.py 머리말). API 요청 스레드는 쓰지 않는다."""
     from registry.graph import build_graph
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSaver.from_conn_string(str(path)) as saver:
+    if isinstance(location, PgCheckpointLocation):
+        with _postgres_saver(location) as pg_saver:
+            yield build_graph().compile(checkpointer=pg_saver)
+        return
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    location.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(location)) as saver:
         yield build_graph().compile(checkpointer=saver)
+
+
+@contextmanager
+def _postgres_saver(location: PgCheckpointLocation) -> Iterator[PostgresSaver]:
+    """G19: 자동 커밋·prepare_threshold=0·dict_row 연결의 psycopg 풀(min 1, max pool_size, 끊긴 연결 확인)을 열고
+    체크포인터 표 개정(checkpoint_migrations의 최대 v = len(MIGRATIONS) - 1)을 확인한 뒤 PostgresSaver 하나를 내준다.
+    setup()은 부르지 않는다(`registry migrate schema --apply`만, schema.py). 개정이 다르면 SchemaOutdated(시작 거부).
+    처음 열 때 연결을 기다려(wait) 접속 실패가 시작 실패로 드러난다(CR-008 D8). 닫으면 풀의 연결을 모두 닫는다(R13)."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+
+    from registry import schema
+
+    pool: ConnectionPool[Any] = ConnectionPool(
+        location.conninfo, min_size=1, max_size=location.pool_size, timeout=location.timeout_seconds,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        check=ConnectionPool.check_connection, open=False, name="registry-checkpointer")
+    try:
+        pool.open(wait=True, timeout=location.timeout_seconds)
+        with pool.connection() as conn:
+            problems = schema.checkpointer_status(schema.psycopg_fetch(conn)).version_problems()
+        if problems:
+            raise SchemaOutdated(f"{location.shown}: " + " / ".join(problems))
+        yield PostgresSaver(pool)
+    finally:
+        pool.close()
 
 
 @dataclass(frozen=True)
@@ -201,8 +266,10 @@ class Backend:
     proposal_graphs: ProposalGraphBuilder
 
 
-def build_backend(settings: Settings) -> Backend:
-    """운영 백엔드: build_context(Neo4j·LLM·운영 DB·원본 보관소 SOURCE_STORE_DIR) + data/checkpoints.sqlite.
+def build_backend(settings: Settings, *, server: bool = False) -> Backend:
+    """운영 백엔드: build_context(Neo4j·LLM·운영 DB·원본 보관소 SOURCE_STORE_DIR) + 체크포인터(open_graph, checkpoint_location).
+    server=True는 웹 API 수명 주기만 넘긴다(서버 풀·registry-api). CLI(reconcile·제안 명령)는 기본값으로 CLI 풀·registry-cli를 쓴다
+    (CR-009 G10, C9-U1 검토 R1).
     보관 위치를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부).
     REGISTRY_BACKEND=gold면 데모 백엔드(임시 폴더 하나에 운영 DB·업로드 원본·체크포인터, 닫으면 지운다. 보관 위치 검증 대상이 아니다).
     작업 스레드가 둘 이상(api.runner_workers > 1)인데 운영 DB가 메모리 SQLite면 ValueError로 시작을 거부한다(CR-008 P9)."""
@@ -212,11 +279,11 @@ def build_backend(settings: Settings) -> Backend:
         backend = _demo_backend(settings)
     else:
         check_source_store_dir(settings)
-        ctx, audit, proposals = _main_context(settings, server=True)
+        ctx, audit, proposals = _main_context(settings, server=server)
         versions = neo4j_ontology_versions(settings, require(ctx.neo4j, "neo4j"))
         backend = Backend(ctx=ctx, audit=audit,
-                          open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals,
-                          ontology_versions=versions,
+                          open_graph=lambda: open_graph(settings, server=server), close=lambda: close_context(ctx),
+                          proposals=proposals, ontology_versions=versions,
                           proposal_graphs=proposal_graph_builder(settings, versions, ctx, proposals.history))
     try:
         _check_runner_workers(settings, backend.ctx.ops)

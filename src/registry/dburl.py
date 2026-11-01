@@ -65,6 +65,8 @@ def shown(url: str) -> str:
 
 OPS_SCHEMA = "public"  # 운영 표(G6)
 CHECKPOINT_SCHEMA = "langgraph"  # 체크포인터 표(G6). 스키마를 만드는 곳은 schema.py(G29)
+API_APP: ApplicationName = "registry-api"  # 서버 조립(운영 DB·체크포인터)
+CLI_APP: ApplicationName = "registry-cli"  # CLI 조립(run·resume·retry·reconcile·제안 명령·ping)
 MIGRATE_APP: ApplicationName = "registry-migrate"
 
 

@@ -417,7 +417,7 @@ def test_lifespan_fails_stale_proposals_before_runner_starts(monkeypatch: pytest
             assert store.transition(record.proposal_id, from_={"running"}, to="draft")
         rows[status] = record.proposal_id
     monkeypatch.setattr(app_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(app_module, "build_backend", lambda _settings: backend)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings, **_kw: backend)
     with TestClient(app_module.create_app()) as client:
         assert client.get("/api/health").status_code == 200
         after = {status: store.get(pid) for status, pid in rows.items()}
@@ -847,7 +847,7 @@ def test_lifespan_starts_runner_with_configured_workers(monkeypatch: pytest.Monk
     settings = base.model_copy(update={"api": base.api.model_copy(update={"runner_workers": 2})})
     backend = build_backend(settings)
     monkeypatch.setattr(app_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(app_module, "build_backend", lambda _settings: backend)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings, **_kw: backend)
     app = app_module.create_app()
     with TestClient(app) as client:
         assert client.get("/api/health").status_code == 200
@@ -868,7 +868,7 @@ def test_lifespan_fails_when_graph_cannot_open(monkeypatch: pytest.MonkeyPatch) 
 
     broken = dataclasses.replace(backend, open_graph=OpenCounter(backend.open_graph, fail=True), close=close)
     monkeypatch.setattr(app_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(app_module, "build_backend", lambda _settings: broken)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings, **_kw: broken)
     with pytest.raises(OSError, match="체크포인터"):
         with TestClient(app_module.create_app()):
             pass

@@ -5,8 +5,13 @@ SQLite는 지금처럼 SqlOpsRepo의 엔진 생성(create_all + 고정 DDL)이 �
 
 `--apply`의 순서(G29):
   ① Alembic upgrade head: registry-migrate 연결, 트랜잭션 첫머리에 세션 시한 해제(SET LOCAL, G9)와 쓰기 잠금(G7) → 커밋·연결 반환
-  ② 체크포인터 단계(C9-U2가 끼운다: CREATE SCHEMA langgraph → setup 연결로 PostgresSaver.setup() → indisvalid 확인)
+  ② 체크포인터 단계(C9-U2, G19·G29 ③): 자동 커밋 연결로 CREATE SCHEMA IF NOT EXISTS langgraph → 별도 setup 연결
+     (dburl.setup_connect_args: search_path=langgraph, lock_timeout·application_name만, 시한 없음)에서 PostgresSaver.setup() →
+     langgraph 인덱스의 pg_index.indisvalid 확인(INVALID가 있으면 문제로 보고, 종료 코드 1).
+     setup()의 CREATE INDEX CONCURRENTLY는 같은 DB의 다른 열린 트랜잭션을 기다리므로 ①의 연결을 돌려준 뒤에만 부른다
   ③ 표지 표(운영 registry_ops_marker, 평가 registry_eval_marker. G43·G32): 없으면 만들고 한 행(instance_id ULID, created_at)
+①의 첫 트랜잭션은 로캘과 함께 표지 표를 먼저 본다. 다른 표지(운영 DB에 평가 표지 등)가 있으면 개정도 적용하지 않는다(C9-U1 검토 R2).
+체크포인터 setup()은 앱 시작이 아니라 여기서만 부른다(G19). 앱·CLI는 context.open_graph_at에서 체크포인터 개정만 확인한다.
 표지 표는 Alembic 밖의 고정 DDL이고 어긋남 검사에서 뺀다(include_object). 모델 밖 표시 번호 고유 인덱스 둘(ops_repo._UNIQUE_INDEXES)도
 기준 개정이 만들지만 모델에 없어 비교에서 뺀다.
 비밀번호는 출력하지 않는다(dburl.shown만, G36).
@@ -14,7 +19,7 @@ SQLite는 지금처럼 SqlOpsRepo의 엔진 생성(create_all + 고정 DDL)이 �
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -53,6 +58,17 @@ _MARKER_INSERT: Mapping[Marker, str] = {
 UNMODELED_INDEXES = frozenset(name for name, _column, _ddl in ops_repo._UNIQUE_INDEXES)
 # 긴 명령(registry-migrate)의 트랜잭션 첫머리(G9). SET LOCAL은 트랜잭션 안에서만 먹는다. lock_timeout은 그대로 둔다
 _RELEASE_SESSION_TIMEOUTS = ("SET LOCAL statement_timeout = 0", "SET LOCAL idle_in_transaction_session_timeout = 0")
+# 체크포인터(G6·G19·G29). 스키마를 한정한 고정 문장이라 연결의 search_path와 상관없이 같은 곳을 본다.
+# 바인드 인자가 없어 psycopg·SQLAlchemy 연결에서 같이 쓴다(조립 없음, 원칙 12)
+CHECKPOINT_TABLES = ("checkpoint_blobs", "checkpoint_migrations", "checkpoint_writes", "checkpoints")  # PostgresSaver의 표
+_CREATE_CHECKPOINT_SCHEMA = "CREATE SCHEMA IF NOT EXISTS langgraph"
+_CHECKPOINT_MIGRATIONS_EXISTS = "SELECT to_regclass('langgraph.checkpoint_migrations') IS NOT NULL"
+_CHECKPOINT_VERSION = "SELECT max(v) FROM langgraph.checkpoint_migrations"
+_INVALID_CHECKPOINT_INDEXES = (
+    "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'langgraph' AND NOT i.indisvalid ORDER BY c.relname"
+)
+Fetch = Callable[[str], list[tuple[Any, ...]]]  # 고정 문장 하나를 돌려 행(튜플) 목록을 돌려준다(드라이버마다 감싼다)
 MIGRATE_SCHEMA_NOTE = "서버·CLI를 끄고 실행한다(켜 둔 쓰기는 잠금 대기 {seconds:g}초에서 실패한다)"  # G29 첫 줄(db 사소 7)
 
 
@@ -98,7 +114,8 @@ def current_revisions(connection: Connection) -> tuple[str, ...]:
 
 
 def pending_revisions(current: tuple[str, ...]) -> tuple[str, ...]:
-    """current에서 head까지 적용할 개정(오래된 것부터)."""
+    """current에서 head까지 적용할 개정(오래된 것부터). head가 하나라는 전제(G41, test_migrations)라 current[0]만 본다.
+    DB에 개정이 둘 이상이면 전제가 깨진 것이고, 엔진 생성(postgres_schema_problems)이 SchemaOutdated로 먼저 막는다."""
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(alembic_config())
@@ -149,6 +166,72 @@ def _markers(conn: Connection) -> tuple[Marker, ...]:
     return tuple(m for m in MARKER_TABLES if m in tables)
 
 
+# ---------------------------------------------------------------- 체크포인터(스키마 langgraph, G6·G19·G29)
+
+
+@dataclass(frozen=True)
+class CheckpointerStatus:
+    """체크포인터 표의 상태. version은 langgraph.checkpoint_migrations의 최대 v(표가 없으면 None), expected는 설치된
+    langgraph-checkpoint-postgres의 len(PostgresSaver.MIGRATIONS) - 1이다(라이브러리를 올리면 바뀐다, R7)."""
+
+    version: int | None
+    expected: int
+    invalid_indexes: tuple[str, ...] = ()
+
+    def version_problems(self) -> list[str]:
+        """open_graph_at이 보는 것(G19): 표가 있고 개정이 코드와 같은가."""
+        if self.version is None:
+            return ["체크포인터 표(스키마 langgraph)가 없다. `registry migrate schema --apply`를 먼저 한다"]
+        if self.version != self.expected:
+            return [f"체크포인터 표 개정이 {self.version}이고 코드(langgraph-checkpoint-postgres)는 {self.expected}다. "
+                    "`registry migrate schema --apply`를 먼저 한다"]
+        return []
+
+    def problems(self) -> list[str]:
+        """migrate schema --apply·ping이 보는 것: 개정 + INVALID 인덱스(db v2 R1)."""
+        found = self.version_problems()
+        if self.invalid_indexes:
+            found.append(f"스키마 langgraph에 INVALID 인덱스 {', '.join(self.invalid_indexes)}가 있다(끊긴 CREATE INDEX "
+                         "CONCURRENTLY). 관리자가 DROP INDEX로 지우고 `registry migrate schema --apply`를 다시 실행한다")
+        return found
+
+    def note(self) -> str:
+        shown = "(없음)" if self.version is None else str(self.version)
+        invalid = f", INVALID 인덱스 {len(self.invalid_indexes)}개" if self.invalid_indexes else ""
+        return f"체크포인터 표(스키마 langgraph): 개정 {shown}, 코드 {self.expected}{invalid}"
+
+
+def expected_checkpointer_version() -> int:
+    """설치된 PostgresSaver가 기대하는 체크포인터 표 개정(MIGRATIONS의 마지막 번호)."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    return len(PostgresSaver.MIGRATIONS) - 1
+
+
+def checkpointer_status(fetch: Fetch) -> CheckpointerStatus:
+    """고정 문장 셋으로 체크포인터 표의 상태를 읽는다. fetch는 SQLAlchemy 연결(ping·plan)이나 psycopg 연결(open_graph_at·setup)을 감싼다."""
+    exists = bool(fetch(_CHECKPOINT_MIGRATIONS_EXISTS)[0][0])
+    raw = fetch(_CHECKPOINT_VERSION)[0][0] if exists else None
+    invalid = tuple(str(row[0]) for row in fetch(_INVALID_CHECKPOINT_INDEXES))
+    return CheckpointerStatus(version=None if raw is None else int(raw), expected=expected_checkpointer_version(),
+                              invalid_indexes=invalid)
+
+
+def sqlalchemy_fetch(conn: Connection) -> Fetch:
+    return lambda statement: [tuple(row) for row in conn.execute(text(statement))]
+
+
+def psycopg_fetch(conn: Any) -> Fetch:
+    """psycopg 연결. 연결의 행 모양(dict_row 등)과 상관없이 튜플 커서로 읽는다."""
+    from psycopg.rows import tuple_row
+
+    def fetch(statement: str) -> list[tuple[Any, ...]]:
+        with conn.cursor(row_factory=tuple_row) as cur:
+            return list(cur.execute(statement).fetchall())
+
+    return fetch
+
+
 # ---------------------------------------------------------------- 명령
 
 
@@ -191,28 +274,31 @@ def plan(url: str, pg: PostgresSettings) -> SchemaReport:
             current = current_revisions(conn)
             locale = _locale(conn)
             markers = _markers(conn)
+            checkpointer = checkpointer_status(sqlalchemy_fetch(conn))
     finally:
         engine.dispose()
     return SchemaReport(backend="postgresql", url=dburl.shown(url), current=current, pending=pending_revisions(current),
-                        markers=markers, problems=tuple(_locale_problems(locale)), notes=_checkpointer_notes())
+                        markers=markers, problems=tuple(_locale_problems(locale)), notes=(checkpointer.note(),))
 
 
 def apply(url: str, pg: PostgresSettings, *, marker: Marker = OPS_MARKER) -> SchemaReport:
-    """--apply(G29 ①~③). 로캘이 G14와 다르면 아무것도 하지 않는다(그 DB에 표를 만들면 정렬이 SQLite와 갈린다).
-    다른 표지 표(운영 DB에 평가 표지 등)가 있으면 표지를 만들지 않고 문제로 보고한다."""
+    """--apply(G29 ①~③). 로캘이 G14와 다르거나 다른 표지 표(운영 DB에 평가 표지 등)가 있으면 아무것도 하지 않는다
+    (그 DB에 표를 만들면 정렬이 SQLite와 갈리고, 운영 DB와 평가 DB가 섞인다. C9-U1 검토 R2).
+    체크포인터 표의 개정이 맞지 않거나 INVALID 인덱스가 남으면 문제로 보고한다(종료 코드 1)."""
     if not dburl.is_postgres(url):
         return SchemaReport(backend="sqlite", url=dburl.shown(url))
     engine = migrate_engine(url, pg)
     try:
         with migrate_transaction(engine) as conn:  # ① 개정(G7 잠금·시한 해제 아래). 블록을 나가면 커밋하고 연결을 돌려준다
-            locale_problems = _locale_problems(_locale(conn))
+            refused = _locale_problems(_locale(conn)) + _other_marker_problems(conn, marker)
             before = current_revisions(conn)
-            if not locale_problems:
+            found_markers = _markers(conn)
+            if not refused:
                 upgrade_head(conn)
-        if locale_problems:
+        if refused:
             return SchemaReport(backend="postgresql", url=dburl.shown(url), current=before,
-                                pending=pending_revisions(before), problems=tuple(locale_problems))
-        _checkpointer_step(url, pg)  # ② C9-U2
+                                pending=pending_revisions(before), markers=found_markers, problems=tuple(refused))
+        checkpointer = _checkpointer_step(engine, url, pg)  # ② ①의 연결을 돌려준 뒤(NullPool이라 닫혔다)
         with migrate_transaction(engine) as conn:  # ③ 표지 표
             created, marker_problems = _ensure_marker(conn, marker)
             markers = _markers(conn)
@@ -221,7 +307,7 @@ def apply(url: str, pg: PostgresSettings, *, marker: Marker = OPS_MARKER) -> Sch
         engine.dispose()
     return SchemaReport(backend="postgresql", url=dburl.shown(url), applied=True, current=after,
                         pending=pending_revisions(before), markers=markers, marker_created=created,
-                        problems=tuple(marker_problems), notes=_checkpointer_notes())
+                        problems=tuple(checkpointer.problems() + marker_problems), notes=(checkpointer.note(),))
 
 
 def _locale_problems(locale: tuple[str, str]) -> list[str]:
@@ -231,11 +317,19 @@ def _locale_problems(locale: tuple[str, str]) -> list[str]:
             "볼륨을 docker-compose.yml의 POSTGRES_INITDB_ARGS로 다시 만든다(볼륨을 처음 만들 때만 먹는다)"]
 
 
-def _ensure_marker(conn: Connection, marker: Marker) -> tuple[bool, list[str]]:
-    """표지 표가 없으면 만들고 한 행을 넣는다. 다른 표지 표가 있으면 만들지 않는다(운영·평가 DB를 섞지 않는다)."""
+def _other_marker_problems(conn: Connection, marker: Marker) -> list[str]:
     others = [m for m in _markers(conn) if m != marker]
+    if not others:
+        return []
+    return [f"이 DB에는 {', '.join(others)}가 있어 {marker}를 만들지 않았다(운영 DB와 평가 DB를 섞지 않는다). 개정도 적용하지 않았다"]
+
+
+def _ensure_marker(conn: Connection, marker: Marker) -> tuple[bool, list[str]]:
+    """표지 표가 없으면 만들고 한 행을 넣는다. 다른 표지 표가 있으면 만들지 않는다(운영·평가 DB를 섞지 않는다).
+    apply는 ①에서 이미 걸렀지만 ①과 ③ 사이에 다른 표지가 생겨도 섞지 않게 다시 본다."""
+    others = _other_marker_problems(conn, marker)
     if others:
-        return False, [f"이 DB에는 {', '.join(others)}가 있어 {marker}를 만들지 않았다(운영 DB와 평가 DB를 섞지 않는다)"]
+        return False, others
     conn.execute(text(_MARKER_DDL[marker]))
     if conn.execute(text(_MARKER_COUNT[marker])).scalar_one():
         return False, []
@@ -244,29 +338,41 @@ def _ensure_marker(conn: Connection, marker: Marker) -> tuple[bool, list[str]]:
     return True, []
 
 
-def _checkpointer_step(url: str, pg: PostgresSettings) -> None:
-    """G29 ②: 체크포인터 스키마 langgraph와 PostgresSaver.setup()(C9-U2가 채운다). 지금은 아무것도 하지 않는다."""
-    del url, pg
+def _checkpointer_step(engine: Engine, url: str, pg: PostgresSettings) -> CheckpointerStatus:
+    """G29 ②(G19, v2.1): 자동 커밋 연결로 스키마 langgraph를 만들고, 별도 setup 연결(dburl.setup_connect_args:
+    search_path=langgraph, 시한 없음)에서 PostgresSaver.setup()을 부른 뒤 같은 연결에서 상태(개정·INVALID 인덱스)를 읽는다.
+    부르는 쪽은 열린 트랜잭션이 없어야 한다(setup의 CREATE INDEX CONCURRENTLY가 기다린다).
+    setup은 이미 적용한 MIGRATIONS를 건너뛰므로 다시 불러도 된다."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg import Connection as PgConnection
+    from psycopg.rows import dict_row
 
-
-def _checkpointer_notes() -> tuple[str, ...]:
-    return ("체크포인터 표(스키마 langgraph)는 아직 이 명령이 만들지 않는다(C9-U2)",)
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(text(_CREATE_CHECKPOINT_SCHEMA))
+    conninfo = dburl.psycopg_conninfo(url, dburl.setup_connect_args(pg))
+    with PgConnection.connect(conninfo, autocommit=True, prepare_threshold=0, row_factory=dict_row) as setup_conn:
+        PostgresSaver(setup_conn).setup()
+        return checkpointer_status(psycopg_fetch(setup_conn))
 
 
 def ops_db_status(url: str, pg: PostgresSettings) -> dict[str, Any]:
-    """registry ping의 운영 DB 점검(G29): 연결, 개정이 HEAD인지, 로캘(G11 ①), 표지 표. 체크포인터 점검은 C9-U2가 더한다.
+    """registry ping의 운영 DB 점검(G29): 연결, 개정이 HEAD인지, 로캘(G11 ①), 표지 표, 체크포인터 표(개정·INVALID 인덱스).
     SQLite는 연결하지 않는다(파일을 만들지 않게. 스키마는 엔진 생성 때 맞춘다). 오류 메시지에 비밀번호를 넣지 않는다."""
     shown = dburl.shown(url)
     if not dburl.is_postgres(url):
         return {"url": shown, "backend": "sqlite", "ok": True}
     status: dict[str, Any] = {"url": shown, "backend": "postgresql", "head": HEAD}
-    engine = create_engine(url, poolclass=NullPool, connect_args=dburl.ops_connect_args(pg, application_name="registry-cli"))
+    engine = create_engine(url, poolclass=NullPool, connect_args=dburl.ops_connect_args(pg, application_name=dburl.CLI_APP))
     try:
         with engine.connect() as conn:
             problems = ops_repo.postgres_schema_problems(conn)
             status["revision"] = list(current_revisions(conn))
             status["locale"] = list(_locale(conn))
             markers = _markers(conn)
+            checkpointer = checkpointer_status(sqlalchemy_fetch(conn))
+            status["checkpointer"] = {"version": checkpointer.version, "expected": checkpointer.expected,
+                                      "invalid_indexes": list(checkpointer.invalid_indexes)}
+            problems.extend(checkpointer.problems())
     except Exception as exc:  # 연결 실패 등은 그대로 보여 주고 ping을 계속한다
         return {**status, "ok": False, "error": _safe_error(exc, url)}
     finally:
@@ -277,7 +383,9 @@ def ops_db_status(url: str, pg: PostgresSettings) -> dict[str, Any]:
 
 
 def _safe_error(exc: Exception, url: str) -> str:
-    """예외 메시지(첫 줄). 혹시 비밀번호가 들어 있으면 가린다(G36)."""
+    """예외 메시지(첫 줄). 혹시 비밀번호가 들어 있으면 가린다(G36). psycopg의 연결 실패 메시지는 비밀번호를 담지 않지만
+    연결 문자열 구문 오류는 그 조각을 되풀이할 수 있어 치환을 남긴다(C9-U1 검토 사소 2: 짧은 비밀번호면 다른 글자도 가려질 수 있고,
+    누출은 아니다)."""
     message = f"{type(exc).__name__}: {str(exc).splitlines()[0] if str(exc) else ''}"
     password = dburl.parse(url).password
     return message.replace(password, "***") if password else message
