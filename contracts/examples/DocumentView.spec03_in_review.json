@@ -49,5 +49,52 @@
   "duplicate_of": null,
   "proposal_state": null,
   "uploaded_at": "2026-10-30T10:00:00+09:00",
-  "updated_at": "2026-10-30T10:00:12+09:00"
+  "updated_at": "2026-10-30T10:00:12+09:00",
+  "review_reasons": {
+    "group": "blocked",
+    "approvable": false,
+    "blocker_count": 2,
+    "pending_edit_count": 0,
+    "reasons": [
+      {
+        "code": "unresolved_concept",
+        "label": "개념 미확정",
+        "level": "error",
+        "kind": "state",
+        "count": 1
+      },
+      {
+        "code": "missing_required",
+        "label": "필수 값 없음",
+        "level": "error",
+        "kind": "state",
+        "count": 1
+      },
+      {
+        "code": "ambiguous",
+        "label": "모호한 값",
+        "level": "warning",
+        "kind": "state",
+        "count": 1
+      }
+    ],
+    "returned": false,
+    "duplicate_count": 2,
+    "top_duplicate": {
+      "part_no": "P-00000000001",
+      "label": "육각볼트 M8 30mm SUS304 아연도금",
+      "score": 1.0,
+      "verdict": "suspected",
+      "via": "key_props"
+    }
+  },
+  "recheck": {
+    "part_nos": [
+      "P-00000000004"
+    ],
+    "total": 1
+  },
+  "source_kind": "text",
+  "batch": null,
+  "relative_path": null
 }

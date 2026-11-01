@@ -1,0 +1,219 @@
+{
+  "version": "0.3.0",
+  "hash": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+  "severity_defaults": {
+    "missing_required": "error"
+  },
+  "classes": [
+    {
+      "code": "MechanicalPart",
+      "label": "기계 부품",
+      "label_en": "Mechanical part",
+      "parent": null,
+      "depth": 0,
+      "leaf": false,
+      "family_root": null,
+      "definition": "",
+      "properties": [],
+      "key_properties": [],
+      "distinguishing": [],
+      "own_distinguishing": [],
+      "sibling_markers": [],
+      "rules": [],
+      "terms": [],
+      "declared_json": "{}"
+    },
+    {
+      "code": "Bolt",
+      "label": "볼트",
+      "label_en": "Bolt",
+      "parent": "MechanicalPart",
+      "depth": 1,
+      "leaf": false,
+      "family_root": "Bolt",
+      "definition": "수나사 체결 부품",
+      "properties": [
+        {
+          "prop_key": "length",
+          "required": true,
+          "min": 1.0,
+          "max": 300.0,
+          "severity": {
+            "out_of_range": "error"
+          }
+        },
+        {
+          "prop_key": "threadSize",
+          "required": true,
+          "min": null,
+          "max": null,
+          "severity": {}
+        }
+      ],
+      "key_properties": [
+        {
+          "prop": "threadSize",
+          "blocking": true,
+          "weight": 1.0,
+          "tolerance": null,
+          "tolerance_type": null
+        },
+        {
+          "prop": "length",
+          "blocking": false,
+          "weight": 1.0,
+          "tolerance": 0.5,
+          "tolerance_type": "absolute"
+        }
+      ],
+      "distinguishing": [],
+      "own_distinguishing": [],
+      "sibling_markers": [],
+      "rules": [],
+      "terms": [
+        "볼트"
+      ],
+      "declared_json": "{\"length\":{\"max\":300,\"min\":1,\"required\":true},\"threadSize\":{\"required\":true}}"
+    },
+    {
+      "code": "HexBolt",
+      "label": "육각볼트",
+      "label_en": "Hex bolt",
+      "parent": "Bolt",
+      "depth": 2,
+      "leaf": true,
+      "family_root": "Bolt",
+      "definition": "머리가 육각인 볼트",
+      "properties": [
+        {
+          "prop_key": "length",
+          "required": true,
+          "min": 1.0,
+          "max": 300.0,
+          "severity": {
+            "out_of_range": "error"
+          }
+        },
+        {
+          "prop_key": "threadSize",
+          "required": true,
+          "min": null,
+          "max": null,
+          "severity": {}
+        }
+      ],
+      "key_properties": [
+        {
+          "prop": "threadSize",
+          "blocking": true,
+          "weight": 1.0,
+          "tolerance": null,
+          "tolerance_type": null
+        },
+        {
+          "prop": "length",
+          "blocking": false,
+          "weight": 1.0,
+          "tolerance": 0.5,
+          "tolerance_type": "absolute"
+        }
+      ],
+      "distinguishing": [
+        "headShape"
+      ],
+      "own_distinguishing": [
+        "headShape"
+      ],
+      "sibling_markers": [],
+      "rules": [
+        "R-001"
+      ],
+      "terms": [
+        "육각볼트"
+      ],
+      "declared_json": "{}"
+    }
+  ],
+  "properties": [
+    {
+      "key": "length",
+      "label": "길이",
+      "label_en": "Length",
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "assume_unit": true,
+      "scheme": null,
+      "pattern": null,
+      "value_patterns_json": "[]",
+      "terms": [
+        "길이"
+      ]
+    },
+    {
+      "key": "threadSize",
+      "label": "나사 규격",
+      "label_en": "Thread size",
+      "datatype": "string",
+      "canonical_unit": null,
+      "assume_unit": false,
+      "scheme": null,
+      "pattern": "^M[0-9]+$",
+      "value_patterns_json": "[]",
+      "terms": []
+    }
+  ],
+  "concepts": [
+    {
+      "code": "SUS304",
+      "scheme": "Material",
+      "pref_label": "SUS304",
+      "broader": null,
+      "selectable": true,
+      "is_none": false,
+      "terms": [
+        "sus304"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "R-001",
+      "type": "range",
+      "applies_to": "HexBolt",
+      "severity": "error",
+      "message": "길이는 1~300 mm",
+      "spec_json": "{\"max\":300,\"min\":1,\"prop\":\"length\"}"
+    }
+  ],
+  "units": [
+    {
+      "key": "mm",
+      "unit": "mm",
+      "dimension": "length",
+      "canonical_unit": "mm",
+      "factor": 1.0
+    }
+  ],
+  "terms": [
+    {
+      "norm": "볼트",
+      "text": "볼트",
+      "targets": [
+        {
+          "type": "class",
+          "code": "Bolt"
+        }
+      ]
+    },
+    {
+      "norm": "육각볼트",
+      "text": "육각볼트",
+      "targets": [
+        {
+          "type": "class",
+          "code": "HexBolt"
+        }
+      ]
+    }
+  ]
+}

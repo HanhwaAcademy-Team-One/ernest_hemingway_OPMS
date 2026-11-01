@@ -1,0 +1,62 @@
+{
+  "base": {
+    "version": "0.3.0",
+    "hash": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "current": false,
+    "applied_at": "2026-11-01T01:00:00+00:00",
+    "applied_by": "admin",
+    "git_commit": "4418d2e",
+    "git_dirty": false,
+    "compiler_version": "1",
+    "previous_version": null
+  },
+  "target": {
+    "version": "0.4.0",
+    "hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+    "current": true,
+    "applied_at": "2026-11-01T01:00:00+00:00",
+    "applied_by": "admin",
+    "git_commit": "4418d2e",
+    "git_dirty": false,
+    "compiler_version": "1",
+    "previous_version": "0.3.0"
+  },
+  "content_equal": false,
+  "required_bump": "minor",
+  "actual_bump": "minor",
+  "bump_sufficient": true,
+  "compiler_mismatch": false,
+  "total_changes": 3,
+  "truncated": true,
+  "sections": [
+    {
+      "section": "class",
+      "added": 2,
+      "removed": 0,
+      "changed": 1
+    }
+  ],
+  "changes": [
+    {
+      "section": "class",
+      "code": "Nut",
+      "field": null,
+      "kind": "added",
+      "level": "minor",
+      "target": "Class:Nut",
+      "before_json": null,
+      "after_json": "{\"label\":\"너트\",\"parent\":\"Fastener\"}"
+    },
+    {
+      "section": "class",
+      "code": "HexNut",
+      "field": null,
+      "kind": "added",
+      "level": "minor",
+      "target": "Class:HexNut",
+      "before_json": null,
+      "after_json": "{\"label\":\"육각너트\",\"parent\":\"Nut\"}"
+    }
+  ],
+  "proposals": []
+}

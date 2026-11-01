@@ -1,0 +1,19 @@
+{
+  "doc_id": "01JBX3K7PZ8D2F4H6J8K0M2N4Q",
+  "filename": "spec_03_bom_sts.txt",
+  "encoding": "utf-8-sig",
+  "lines": [
+    "설계팀 BOM 발췌",
+    "BOLT, HEX M8-30 STS Zn"
+  ],
+  "locations": {
+    "b1": {
+      "line_start": 1,
+      "line_end": 1
+    },
+    "b2": {
+      "line_start": 2,
+      "line_end": 2
+    }
+  }
+}

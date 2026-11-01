@@ -1,0 +1,200 @@
+{
+  "items": [
+    {
+      "doc_id": "01JBX3K7PZ8D2F4H6J8K0M2N4Q",
+      "doc_no": "doc-0003",
+      "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+      "review_no": "rv-0003",
+      "filename": "spec_03_bom_sts.txt",
+      "supplier": null,
+      "supplier_part_no": null,
+      "status": "in_review",
+      "current_stage": "review",
+      "stages": [
+        {
+          "name": "upload",
+          "state": "done"
+        },
+        {
+          "name": "parse",
+          "state": "done"
+        },
+        {
+          "name": "map_class",
+          "state": "done"
+        },
+        {
+          "name": "extract",
+          "state": "done"
+        },
+        {
+          "name": "validate",
+          "state": "done"
+        },
+        {
+          "name": "dedupe",
+          "state": "done"
+        },
+        {
+          "name": "review",
+          "state": "running"
+        },
+        {
+          "name": "register",
+          "state": "waiting"
+        }
+      ],
+      "review_round": 1,
+      "part_no": null,
+      "failed_reason": null,
+      "last_action": null,
+      "duplicate_of": null,
+      "proposal_state": null,
+      "uploaded_at": "2026-10-30T10:00:00+09:00",
+      "updated_at": "2026-10-30T10:00:12+09:00",
+      "review_reasons": {
+        "group": "blocked",
+        "approvable": false,
+        "blocker_count": 2,
+        "pending_edit_count": 0,
+        "reasons": [
+          {
+            "code": "unresolved_concept",
+            "label": "개념 미확정",
+            "level": "error",
+            "kind": "state",
+            "count": 1
+          },
+          {
+            "code": "missing_required",
+            "label": "필수 값 없음",
+            "level": "error",
+            "kind": "state",
+            "count": 1
+          },
+          {
+            "code": "ambiguous",
+            "label": "모호한 값",
+            "level": "warning",
+            "kind": "state",
+            "count": 1
+          }
+        ],
+        "returned": false,
+        "duplicate_count": 2,
+        "top_duplicate": {
+          "part_no": "P-00000000001",
+          "label": "육각볼트 M8 30mm SUS304 아연도금",
+          "score": 1.0,
+          "verdict": "suspected",
+          "via": "key_props"
+        }
+      },
+      "recheck": {
+        "part_nos": [
+          "P-00000000004"
+        ],
+        "total": 1
+      },
+      "source_kind": "text",
+      "batch": null,
+      "relative_path": null
+    },
+    {
+      "doc_id": "01JBX5M3K4M6P8S0V2Y4A6C8EF",
+      "doc_no": "doc-0005",
+      "review_id": "01JBX5M3N5P7R9T1V3X5Z7B9DC",
+      "review_no": "rv-0005",
+      "filename": "spec_05_supplier_known.xlsx",
+      "supplier": "SupplierB",
+      "supplier_part_no": null,
+      "status": "in_review",
+      "current_stage": "review",
+      "stages": [
+        {
+          "name": "upload",
+          "state": "done"
+        },
+        {
+          "name": "parse",
+          "state": "done"
+        },
+        {
+          "name": "map_class",
+          "state": "done"
+        },
+        {
+          "name": "extract",
+          "state": "done"
+        },
+        {
+          "name": "validate",
+          "state": "done"
+        },
+        {
+          "name": "dedupe",
+          "state": "done"
+        },
+        {
+          "name": "review",
+          "state": "running"
+        },
+        {
+          "name": "register",
+          "state": "waiting"
+        }
+      ],
+      "review_round": 1,
+      "part_no": null,
+      "failed_reason": null,
+      "last_action": null,
+      "duplicate_of": null,
+      "proposal_state": null,
+      "uploaded_at": "2026-10-30T11:00:00+09:00",
+      "updated_at": "2026-10-30T11:00:09+09:00",
+      "review_reasons": {
+        "group": "link_required",
+        "approvable": true,
+        "blocker_count": 0,
+        "pending_edit_count": 0,
+        "reasons": [
+          {
+            "code": "duplicate_confirmed",
+            "label": "같은 부품 확정",
+            "level": "warning",
+            "kind": "state",
+            "count": 1
+          }
+        ],
+        "returned": false,
+        "duplicate_count": 1,
+        "top_duplicate": {
+          "part_no": "P-00000000001",
+          "label": "육각볼트 M8 30mm SUS304 아연도금",
+          "score": 1.0,
+          "verdict": "confirmed",
+          "via": "supplier_part_no"
+        }
+      },
+      "recheck": null,
+      "source_kind": "spreadsheet",
+      "batch": null,
+      "relative_path": null
+    }
+  ],
+  "total": 2,
+  "page": 1,
+  "size": 50,
+  "counts": {
+    "total": 2,
+    "approvable_total": 1,
+    "needs_action_total": 1,
+    "class_pending": 0,
+    "blocked": 1,
+    "pending_edits": 0,
+    "link_required": 1,
+    "approvable": 0,
+    "unsummarized": 0,
+    "recheck": 1
+  }
+}
