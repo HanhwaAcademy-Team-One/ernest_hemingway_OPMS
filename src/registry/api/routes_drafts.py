@@ -1,4 +1,4 @@
-"""A-04~A-07·A-12·A-13 검토 초안과 A-16 재개 작업."""
+"""A-04~A-07·A-12·A-13·A-19 검토 초안과 A-16 재개 작업."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from registry.api.errors import ERROR_RESPONSES, ApiException
 from registry.api.runner import JobKind
 from registry.api.views import PayloadOutdated, check_payload_version
 from registry.contracts import (
-    CONTRACT_VERSION, ActionView, ApplyIn, ApproveIn, ContractModel, DraftEditsIn, DraftView, RejectIn, SetClassIn,
+    CONTRACT_VERSION, ActionView, ApplyIn, ApproveIn, ContractModel, DraftEditsIn, DraftView, RecheckIn, RejectIn,
+    SetClassIn,
 )
 from registry.ops_commands import MIGRATE_REVIEW_PAYLOADS  # 옛 계약 버전 payload를 푸는 운영 명령
 
@@ -74,6 +75,13 @@ def reject_draft(svc: Services, review_id: str, body: RejectIn, response: Respon
 @router.post("/drafts/{review_id}/class", status_code=202, response_model=ActionView, summary="A-13 클래스 지정")
 def set_draft_class(svc: Services, review_id: str, body: SetClassIn, response: Response) -> ActionView:
     return _resume(svc, review_id, "class", body, response)
+
+
+@router.post("/drafts/{review_id}/recheck", status_code=202, response_model=ActionView,
+             summary="A-19 중복 다시 확인(recheck)")
+def recheck_draft(svc: Services, review_id: str, body: RecheckIn, response: Response) -> ActionView:
+    """값은 그대로 두고 dedupe부터 다시 돌아 다음 라운드로 멈춘다. 저장분을 버리지 않는다(CR-004 D6·D8)."""
+    return _resume(svc, review_id, "recheck", body, response)
 
 
 @router.get("/actions/{action_id}", response_model=ActionView, summary="A-16 재개 작업 결과")

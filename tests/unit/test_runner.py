@@ -125,6 +125,30 @@ def test_resume_action_done_and_reject_keeps_discarded_drafts(ctx: RegistryConte
     runner.close()
 
 
+def test_recheck_job_resumes_to_next_round_and_keeps_drafts(ctx: RegistryContext) -> None:
+    """recheck(A-19, CR-004)는 다른 재개처럼 resume_run으로 돌고, 반려·클래스 지정과 달리 저장분을 버리지 않는다."""
+    assert ctx.ops is not None
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    with runner.slot() as submit:
+        submit(Job(review_id, "start"))
+    runner.run_pending()
+    action_id = f"{review_id}-r1"
+    decision = {"action": "recheck", "reviewer": "kim", "review_round": 1}
+    ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="recheck", request=decision)
+    with runner.slot() as submit:
+        submit(Job(review_id, "recheck", action_id, decision))
+    assert task(ctx, review_id)["status"] == "processing"
+    ctx.ops.save_draft_edits(review_id, 1, {"material": "SUS304"}, "kim")  # 넣은 뒤 실행 전에 저장(A-05 processing)
+    runner.run_pending()
+    action = ctx.ops.get_action(action_id)
+    assert action is not None and action["status"] == "done"
+    assert action["result"]["review_status"] == "in_review" and action["result"]["review_round"] == 2
+    assert [a["action"] for a in ctx.ops.list_review_actions(review_id)] == ["recheck"]
+    assert set(ctx.ops.list_draft_edits(review_id)) == {"material"}
+    runner.close()
+
+
 def test_failure_marks_failed_with_stage_then_retry_continues(ctx: RegistryContext) -> None:
     calls = {"n": 0}
 
@@ -336,7 +360,7 @@ def test_propose_shares_the_queue_with_pipeline_jobs(ctx: RegistryContext) -> No
 
 
 def test_pipeline_kinds() -> None:
-    assert PIPELINE_KINDS == {"start", "retry", "apply", "approve", "reject", "class"}
+    assert PIPELINE_KINDS == {"start", "retry", "apply", "approve", "reject", "class", "recheck"}
     assert set(get_args(JobKind)) == {*PIPELINE_KINDS, "propose"}
 
 
