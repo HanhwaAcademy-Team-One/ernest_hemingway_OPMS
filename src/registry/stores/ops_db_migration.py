@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # 진행 중인 건(G30): 메모리 큐 시절의 queued·running에는 작업 행이 없어 옮기면 영원히 돌지 않는다. (표, 열, 상태). 모델에 없는 표는 건너뛴다.
-# job(C9-U3 영속 큐)은 U3 머지 때 job_store의 '살아 있는 작업' 상태 묶음(LIVE_STATUSES)으로 바꾼다
+# job은 job_store의 '살아 있는 작업' 상태 묶음(LIVE_STATUSES) 하나를 쓴다
 _IN_FLIGHT: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("review_task", "status", frozenset({"processing"})),
     ("api_action", "status", frozenset({"queued", "running"})),
@@ -152,14 +152,35 @@ def _rows(conn: Connection, model: Table, have: frozenset[str] | None = None) ->
         yield [dict(row) for row in part]
 
 
+def _refuse_constant(name: str) -> Any:
+    """json.loads의 parse_constant: NaN·Infinity·-Infinity는 표준 JSON이 아니고 PostgreSQL json이 거부한다(db R3)."""
+    raise ValueError(f"표준 JSON이 아닌 상수 {name}")
+
+
 def _decode_json(raw: Any) -> tuple[bool, Any]:
-    """(읽었는가, 값). None은 SQL NULL. JSON 값은 ('j', 값)으로 감싸 JSON null과 구분한다."""
+    """(읽었는가, 값). None은 SQL NULL. JSON 값은 ('j', 값)으로 감싸 JSON null과 구분한다.
+    NaN·Infinity는 읽지 못한 것으로 본다(dry run이 '읽을 수 없는 JSON'으로 보고하고 --apply를 거부한다. 그대로 두면 쓰기가
+    PostgreSQL에서 DataError로 중간에 롤백된다)."""
     if raw is None:
         return True, None
     try:
-        return True, {"j": json.loads(raw)}
+        return True, {"j": json.loads(raw, parse_constant=_refuse_constant)}
     except (TypeError, ValueError):
         return False, None
+
+
+_NUL = chr(0)  # 소스에 보이지 않는 문자를 두지 않으려고 코드 값으로 만든다
+
+
+def _has_nul(value: Any) -> bool:
+    """JSON 값(풀어 낸 것) 안의 문자열·키에 NUL이 있는가(db 사소 2)."""
+    if isinstance(value, str):
+        return _NUL in value
+    if isinstance(value, dict):
+        return any(_has_nul(k) or _has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_nul(v) for v in value)
+    return False
 
 
 def _canonical(model: Table, row: Mapping[str, Any]) -> bytes:
@@ -279,10 +300,12 @@ def inspect_source(conn: Connection) -> SourceFindings:
             continue
         readable.append(model)
     problems.extend(_unknown_table_problems(conn, set(inspect(conn).get_table_names())))
-    values = _Problems()
+    values, nul_json = _Problems(), _Problems()
     for model in readable:
-        counts[model.name] = _scan_values(conn, model, shape[model.name], values)
+        counts[model.name] = _scan_values(conn, model, shape[model.name], values, nul_json)
     problems.extend(values.lines())
+    notes.extend(f"{line}. 그대로 옮긴다(PostgreSQL json은 받는다). 앱이 그 값을 TEXT 열에 옮겨 쓰면 그때 DataError다(G15)"
+                 for line in nul_json.lines())
     problems.extend(_in_flight_problems(conn, shape))
     problems.extend(_orphan_problems(conn, shape))
     problems.extend(_display_number_problems(conn, shape))
@@ -303,7 +326,9 @@ def _unknown_table_problems(conn: Connection, present: set[str]) -> list[str]:
     return found
 
 
-def _scan_values(conn: Connection, model: Table, have: frozenset[str], problems: _Problems) -> int:
+def _scan_values(conn: Connection, model: Table, have: frozenset[str], problems: _Problems,
+                 nul_json: _Problems) -> int:
+    """값 검사(문제는 problems), JSON 안의 NUL 문자열은 참고(nul_json, 거부하지 않는다)."""
     count = 0
     for batch in _rows(conn, model, have):
         for row in batch:
@@ -312,6 +337,8 @@ def _scan_values(conn: Connection, model: Table, have: frozenset[str], problems:
                 kind = _check_value(model, column, row[column.name])
                 if kind is not None:
                     problems.add(f"{model.name}.{column.name}", kind, _key_of(model, row))
+                elif _is_json(column) and _has_nul(_decode_json(row[column.name])[1]):
+                    nul_json.add(f"{model.name}.{column.name}", "JSON 안 NUL(0x00) 문자열", _key_of(model, row))
     return count
 
 

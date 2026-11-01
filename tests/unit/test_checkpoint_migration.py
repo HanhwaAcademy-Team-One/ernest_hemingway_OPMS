@@ -166,6 +166,73 @@ def test_source_file_is_not_changed(source: tuple[Path, list[str]]) -> None:
     assert hashlib.sha256(source[0].read_bytes()).hexdigest() == before
 
 
+def _rewrite(path: Path, *statements: str) -> None:
+    """테스트 사본을 바꾼다(원본 모양 만들기). 쓰기 연결은 이 함수 안에서만 연다."""
+    conn = sqlite3.connect(path)
+    try:
+        for statement in statements:
+            conn.execute(statement)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _copied_from(path: Path) -> tuple[cm.Outcome, service.Graph, cm.SourceIndex, list[str]]:
+    target = _target()
+    with cm.open_source_graph(cm.source_checkpoint_path(str(path))) as (graph, index):
+        outcome = cm.migrate(graph, index, target, apply=True)
+        threads = index.thread_ids()
+        same = [t for t in threads if cm.fingerprint(target, t) == cm.fingerprint(graph, t)]
+    return outcome, target, index, same
+
+
+def test_a_non_wal_source_is_read_without_setup_writes(source: tuple[Path, list[str]]) -> None:
+    """db R2: 백업 사본처럼 WAL이 아닌(DELETE 저널) 원본. 읽기 전용 연결에서 SqliteSaver.setup의 PRAGMA journal_mode=WAL이
+    쓰기를 시도해 실패했다. setup을 건너뛰고 읽으며 파일은 그대로다(저널 모드도 DELETE 그대로)."""
+    path = source[0]
+    _rewrite(path, "PRAGMA journal_mode=DELETE")
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    outcome, _target_graph, _index, same = _copied_from(path)
+    assert outcome.problems == [] and sorted(outcome.copied) == sorted(source[1]) == sorted(same)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    conn = sqlite3.connect(path)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    finally:
+        conn.close()
+
+
+def test_an_old_source_without_task_path_is_read_and_copied(source: tuple[Path, list[str]]) -> None:
+    """db R2: writes 표에 task_path가 없는 옛 원본(라이브러리가 그 열을 더하기 전). 읽기 전용이라 ALTER도 못 한다. 그대로 읽어
+    옮기고(쓰기의 task_path는 빈 값), 옮긴 뒤 비교가 같다."""
+    path = source[0]
+    _rewrite(path, "PRAGMA journal_mode=DELETE",
+             "CREATE TABLE w2 AS SELECT thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value "
+             "FROM writes", "DROP TABLE writes", "ALTER TABLE w2 RENAME TO writes")
+    outcome, target, index, same = _copied_from(path)
+    assert index.has_task_path is False
+    assert outcome.problems == [] and sorted(outcome.copied) == sorted(source[1]) == sorted(same)
+    waiting = source[1][0]
+    assert target.get_state({"configurable": {"thread_id": waiting}}).interrupts
+
+
+def test_a_target_that_ran_ahead_is_not_a_partial_migration(opened: tuple[service.Graph, cm.SourceIndex],
+                                                            source: tuple[Path, list[str]],
+                                                            clean_ctx: RegistryContext) -> None:
+    """db 사소 3: 옮긴 뒤 서버가 대상에서 그 thread를 더 진행했으면(원본 체크포인트를 모두 갖고 더 있음) '대상이 앞섬'이다.
+    부분 이전으로 보고 다른 thread의 --apply까지 막지 않는다."""
+    graph, index = opened
+    target = _target()
+    cm.migrate(graph, index, target, apply=True)
+    waiting = source[1][0]
+    assert service.resume_run(target, clean_ctx, waiting, APPROVE).status == "registered"
+    again = cm.migrate(graph, index, target, apply=True)
+    assert {r.thread_id: r.state for r in again.results}[waiting] == "ahead"
+    assert again.problems == [] and again.copied == []
+    lines = "\n".join(cm.CheckpointsReport("cp", "t", threads=tuple(again.results)).lines())
+    assert f"대상이 앞섬(원본 뒤로 더 진행됨, 옮기지 않음) 1개: {waiting}" in lines and "부분 이전 0" in lines
+
+
 def test_source_must_be_a_checkpoint_file(tmp_path: Path) -> None:
     with pytest.raises(MigrationArgError, match="없다"):
         cm.source_checkpoint_path(str(tmp_path / "nope.sqlite"))

@@ -20,7 +20,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -87,11 +87,19 @@ class JobQueue(Protocol):
         실행기·service가 쓰기 앞(노드 시작, payload·결과 기록, 실패 기록)마다 부른다(G42 펜스 지점)."""
         ...
 
+    def enter_recovered(self, job: Job, from_: Collection[str]) -> bool:
+        """다시 꺼낸 파이프라인 작업(attempt ≥ 2)의 '처리 중' 진입(G25 ④, B3-FIX-B). 쓰기 세션 하나에서 ① 펜스(이 작업 행이 아직 이
+        인스턴스·이 회차의 running, 아니면 LeaseLost) ② 같은 검토 건에 이 작업보다 **나중에 넣은** 살아 있는 파이프라인 작업이 있으면
+        진입하지 않음(그 작업이 다음 단계를 쥔다: 웹 재개·다시 처리가 이미 processing을 잡았다) ③ 검토 건 from_ → processing 조건부
+        전이를 한다. 들어갔으면 True. 메모리 큐는 작업을 다시 꺼내지 않으므로 RuntimeError."""
+        ...
+
     def done(self, job: Job, *, abandoned: bool = False) -> None:
         """take로 꺼낸 작업이 끝났다(성공·실패 모두). 그 review_id의 다음 작업을 꺼낼 수 있게 깨운다.
         꺼내지 않은 작업이면 RuntimeError. abandoned=True면 LeaseLost로 포기했다(G42): 영속 큐는 펜스 조건으로
         running → queued(attempts 유지)로 돌리고(상한이면 failed), 다른 인스턴스가 이미 가져갔으면 아무것도 하지 않는다.
-        메모리 큐는 abandoned와 상관없이 보통 done과 같다."""
+        영속 큐는 그 쓰기가 DB 오류로 실패해도 예외를 올리지 않고, 행을 '끝내는 중'으로 쥔 채 하트비트 회차마다 다시 쓴다
+        (B3-FIX-B). 메모리 큐는 abandoned와 상관없이 보통 done과 같다."""
         ...
 
     def close(self) -> None:
@@ -173,6 +181,9 @@ class MemoryJobQueue:
 
     def assert_held(self, job: Job) -> None:
         """메모리 큐에는 임대가 없다(프로세스가 곧 소유자다)."""
+
+    def enter_recovered(self, job: Job, from_: Collection[str]) -> bool:
+        raise RuntimeError(f"메모리 큐는 작업을 다시 꺼내지 않는다: {job.kind} {job.review_id}")
 
     def done(self, job: Job, *, abandoned: bool = False) -> None:
         with self._cond:

@@ -174,7 +174,7 @@ def test_prepare_an_empty_db_then_reset_an_eval_marked_one(postgres: PostgresTes
     first = eval_ops_db.prepare(eval_url, postgres.url, pg_settings)
     assert not first.problems and first.marker_created and first.dropped == 0
     assert TEST_PASSWORD not in "\n".join(first.lines())
-    assert eval_ops_db.check(eval_url, pg_settings) == []
+    assert eval_ops_db.check(eval_url, postgres.url, pg_settings) == []
     with eval_engine.connect() as conn:
         assert schema.current_revisions(conn) == (HEAD,)
         assert conn.execute(text("SELECT to_regclass('public.registry_ops_marker')")).scalar() is None
@@ -202,9 +202,9 @@ def test_prepare_an_empty_db_then_reset_an_eval_marked_one(postgres: PostgresTes
 
 def test_check_reports_an_ops_db_and_an_unprepared_db(postgres: PostgresTestDB, ops_db: Engine, eval_url: str,
                                                       pg_settings: PostgresSettings) -> None:
-    on_ops = eval_ops_db.check(postgres.url, pg_settings)
+    on_ops = eval_ops_db.check(postgres.url, SQLITE_OPS, pg_settings)
     assert any(schema.OPS_MARKER in p for p in on_ops) and any(schema.EVAL_MARKER in p for p in on_ops)
-    on_empty = eval_ops_db.check(eval_url, pg_settings)
+    on_empty = eval_ops_db.check(eval_url, postgres.url, pg_settings)
     assert any(schema.EVAL_MARKER in p for p in on_empty) and any("개정" in p for p in on_empty)
 
 
