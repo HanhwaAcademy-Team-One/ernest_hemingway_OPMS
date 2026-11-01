@@ -1,9 +1,11 @@
 """제안 생성 서비스(CR-003 ProposalService): GoldLLM 응답 → draft, 빈 제안 → invalid(empty), 라운드 변경 → round_changed,
-응답 없음 → no_prepared_response, 호출 상한·모델 오류·일시 오류 재시도, 프롬프트에 넣은 블록만 근거가 된다."""
+응답 없음 → no_prepared_response, 호출 상한·모델 오류·일시 오류 재시도, 프롬프트에 넣은 블록만 근거가 된다.
+U3c: 프롬프트 version 불일치 기록(R6), 적대적 문자열이 check_result에 그대로 남지 않음."""
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from typing import Any
 
@@ -14,6 +16,7 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel
 
 from registry.config import PROJECT_ROOT, Settings
+from registry.llm.client import load_prompt
 from registry.llm.gold_llm import GoldLibrary, GoldLLM
 from registry.llm.schemas import OntologyProposalOutput
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
@@ -55,11 +58,11 @@ def stage(ops: SqlOpsRepo, blocks: list[Block], *, round_: int = 1, status: str 
                                            "allowed_actions": ["set_class", "reject"]})
 
 
-def request(ops: SqlOpsRepo, round_: int = 1) -> ProposalRecord:
+def request(ops: SqlOpsRepo, round_: int = 1, prompt_version: str = "1.0.0") -> ProposalRecord:
     record, created = SqlProposalStore(ops).request(
-        proposal_id="P" + "0" * 25, proposal_key=proposal_key(REVIEW_ID, round_, BASE.version, "1.0.0"),
-        review_id=REVIEW_ID, doc_id=DOC_ID, review_round=round_, base_version=BASE.version, prompt_version="1.0.0",
-        requested_by="김검토")
+        proposal_id="P" + "0" * 25, proposal_key=proposal_key(REVIEW_ID, round_, BASE.version, prompt_version),
+        review_id=REVIEW_ID, doc_id=DOC_ID, review_round=round_, base_version=BASE.version,
+        prompt_version=prompt_version, requested_by="김검토")
     assert created
     return record
 
@@ -135,6 +138,47 @@ def test_prompt_carries_the_ontology_tables_and_the_review_id(ops: SqlOpsRepo, b
     assert "HexFlangeBolt | Bolt | 육각플랜지볼트 | 리프 | Bolt" in user and "threadSize(blocking)" in user
     assert "material | SUS304 | SUS304 | Stainless | 예" in user
     assert llm.configs == [{"thread_id": REVIEW_ID}]  # 데모 GoldLibrary가 검토 건을 찾는 키
+
+
+def test_prompt_version_mismatch_is_recorded_in_llm_output(ops: SqlOpsRepo, blocks: list[Block], settings: Settings,
+                                                           caplog: pytest.LogCaptureFixture) -> None:
+    """요청 뒤 프롬프트 version이 바뀌어도 생성은 하고, 실제로 쓴 version을 llm_output.prompt_version에 남긴다(U3c R6)."""
+    stage(ops, blocks)
+    used = load_prompt("ontology_proposal").version
+    with caplog.at_level(logging.WARNING, logger="registry.proposals.service"):
+        result = service(ops, GoldLLM.from_file(NUT_GOLD), settings)(request(ops, prompt_version="0.0.1"))
+    assert result.status == "draft"
+    assert result.llm_output is not None and result.llm_output["prompt_version"] == used != "0.0.1"
+    raw = json.loads(NUT_GOLD.read_text(encoding="utf-8"))["ontology_proposal"][0]
+    assert {k: v for k, v in result.llm_output.items() if k != "prompt_version"} == (
+        OntologyProposalOutput.model_validate(raw).model_dump(mode="json"))
+    assert any("0.0.1" in r.getMessage() and used in r.getMessage() for r in caplog.records)
+
+
+def test_same_prompt_version_adds_no_meta(ops: SqlOpsRepo, blocks: list[Block], settings: Settings) -> None:
+    stage(ops, blocks)
+    used = load_prompt("ontology_proposal").version
+    result = service(ops, GoldLLM.from_file(NUT_GOLD), settings)(request(ops, prompt_version=used))
+    assert result.llm_output is not None and "prompt_version" not in result.llm_output
+
+
+def test_hostile_strings_never_reach_the_check_result_unescaped(ops: SqlOpsRepo, blocks: list[Block],
+                                                                settings: Settings) -> None:
+    """LLM이 코드·라벨·block_id에 제어·서식·보이지 않는 문자를 넣어도 check_result 문자열에는 그대로 남지 않는다(U3c)."""
+    stage(ops, blocks)
+    raw = json.loads(NUT_GOLD.read_text(encoding="utf-8"))["ontology_proposal"][0]
+    raw["classes"][0]["code"] = "Nut\u202e\x1b[2J"
+    raw["classes"][1]["label_ko"] = "육각\u3164너트 | x"
+    raw["properties"][0]["quote"]["block_id"] = "b6\u2028" * 100
+    raw["reason"] = "설명https://evil.example"
+    result = service(ops, ScriptedLLM([raw]), settings)(request(ops))
+    assert result.status == "invalid"
+    errors = {(e["code"], e["target"]) for e in result.check_result["errors"]}
+    assert {("text_rejected", "Class:Nut\\u202e\\x1b[2J"), ("text_rejected", "Class:HexNut"),
+            ("text_rejected", None)} <= errors
+    strings = [s for item in [*result.check_result["errors"], *result.check_result["warnings"]]
+               for s in (item["target"] or "", item["message"])] + result.check_result["impacts"]
+    assert all(ch.isprintable() and ch != "\u3164" for s in strings for ch in s)
 
 
 # ---- 프롬프트에 넣은 블록

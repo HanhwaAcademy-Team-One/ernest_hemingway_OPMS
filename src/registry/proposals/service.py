@@ -6,6 +6,8 @@
 3. invoke_structured(OntologyProposalOutput). 상한을 넘으면 budget_exceeded, 모델 오류는 llm_error,
    가짜 모델(GoldLLM·GoldLibrary)에 응답이 없으면 no_prepared_response
 4. 후처리(draft.py) → 5. 검사(check.py) → GenerateResult(draft 또는 invalid)
+요청 때의 prompt_version과 지금 프롬프트 version이 다르면 생성은 하되 경고 로그를 남기고 llm_output.prompt_version에 실제로 쓴
+version을 적는다(U3c R6).
 쓰기는 하지 않는다. 결과 전이는 실행기가 한다(4.2절). 실패 원문은 로그에만 남기고 화면에는 닫힌 오류 코드만 간다(E42).
 """
 
@@ -23,7 +25,7 @@ from pydantic import ValidationError
 
 from registry.config import OntologyProposalSettings, Settings
 from registry.llm.client import (
-    AGENT_PROMPT_NAMES, LLM, CallBudget, LLMCallLimitExceeded, invoke_structured, load_prompt,
+    AGENT_PROMPT_NAMES, LLM, CallBudget, LLMCallLimitExceeded, Prompt, invoke_structured, load_prompt,
 )
 from registry.llm.gold_llm import GoldLLMExhausted, GoldNotFound
 from registry.llm.render import blocks_json, class_tree_table, concepts_table, ontology_properties_table, units_table
@@ -121,23 +123,30 @@ class ProposalService:
         snapshot = self.ontology.load(proposal.base_version)
         if not isinstance(snapshot, CompiledOntology):
             raise GenerateFailed("internal", f"온톨로지 {proposal.base_version}의 스냅샷이 CompiledOntology가 아니다")
-        out = self._invoke(proposal, snapshot, prompt_blocks)
+        prompt = load_prompt(PROMPT_NAME)
+        out = self._invoke(proposal, prompt, snapshot, prompt_blocks)
         build = build_draft(out, prompt_blocks=prompt_blocks.by_id, current=snapshot, cfg=cfg)
         check = check_proposal(build.draft, src=source_of(snapshot), current=snapshot,
                                history=self.history.codes_ever(), settings=self.settings, dropped=build.dropped,
                                omitted_blocks=prompt_blocks.omitted, reference_docs=self.reference_docs)
         return GenerateResult(status=check.status, draft=build.draft.model_dump(mode="json"),
                               check_result=check.model_dump(mode="json"),
-                              llm_output=cap_llm_output(out, cfg.max_llm_output_bytes),
+                              llm_output=self._llm_output(proposal, prompt, out),
                               new_codes=new_codes(build.draft, snapshot), target_class=build.draft.target_class,
                               trace_id=current_trace_id())
 
-    def _invoke(self, proposal: ProposalRecord, snapshot: CompiledOntology,
+    def _llm_output(self, proposal: ProposalRecord, prompt: Prompt, out: OntologyProposalOutput) -> dict[str, Any]:
+        """llm_output(상한 적용). 요청 때의 prompt_version과 실제로 쓴 프롬프트 version이 다르면 경고 로그를 남기고 실제
+        version을 메타 키 prompt_version으로 덧붙인다(U3c R6. 스키마·레코드는 그대로다)."""
+        capped = cap_llm_output(out, self.settings.ontology_proposal.max_llm_output_bytes)
+        if prompt.version == proposal.prompt_version:
+            return capped
+        log.warning("제안 %s: 요청 때 프롬프트 version %s와 실제로 쓴 version %s가 다르다(llm_output.prompt_version에 남긴다)",
+                    proposal.proposal_id, proposal.prompt_version, prompt.version)
+        return {**capped, "prompt_version": prompt.version}
+
+    def _invoke(self, proposal: ProposalRecord, prompt: Prompt, snapshot: CompiledOntology,
                 prompt_blocks: PromptBlocks) -> OntologyProposalOutput:
-        prompt = load_prompt(PROMPT_NAME)
-        if prompt.version != proposal.prompt_version:
-            log.warning("제안 %s: 요청 시 프롬프트 version %s, 지금 %s", proposal.proposal_id, proposal.prompt_version,
-                        prompt.version)
         cfg = self.settings.ontology_proposal
         messages = prompt.chat().format_messages(
             class_tree=class_tree_table(snapshot), properties=ontology_properties_table(snapshot),

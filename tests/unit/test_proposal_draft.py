@@ -1,5 +1,6 @@
 """제안 후처리(CR-003 draft.py): 인용 대조(원문·최소 길이·넣은 블록), 근거 없는 요소 제외, NFKC, 핵심 속성 기본값,
-required 규칙(E32), 정렬 결정성, llm_output 상한. 출력 스키마에 자기평가 숫자·weight·tolerance가 없음."""
+required 규칙(E32), 정렬 결정성, llm_output 상한. 출력 스키마에 자기평가 숫자·weight·tolerance가 없음.
+U3c: escape_text 규칙, 코드 필드 형식(F2), 목록·문장·바이트 상한(R1), 인용의 Cf 제거(R4)."""
 
 from __future__ import annotations
 
@@ -11,7 +12,10 @@ import pytest
 from registry.config import PROJECT_ROOT, OntologyProposalSettings, Settings
 from registry.llm.schemas import OntologyProposalOutput, ProposedKey
 from registry.parsing.base import build_parsers
-from registry.proposals.draft import DraftBuild, build_draft, cap_llm_output, new_codes
+from registry.proposals.draft import (
+    MAX_CODE_LENGTH, DraftBuild, build_draft, cap_llm_output, code_problem, escape_target, escape_text, new_codes,
+    target_text,
+)
 from registry.state import Block
 from tests.ontology_util import BASE
 
@@ -189,3 +193,198 @@ def test_llm_output_is_capped() -> None:
     size = len(json.dumps(full, ensure_ascii=False).encode("utf-8"))
     assert cap_llm_output(out, size) == full
     assert cap_llm_output(out, size - 1) == {"truncated": True, "bytes": size}
+
+
+# ---- 신뢰할 수 없는 문자열(U3c): escape_text, 코드 필드 형식(F2), 크기 상한(R1), 인용의 Cf(R4)
+
+
+def is_safe_ascii(text: str) -> bool:
+    return text.isascii() and text.isprintable()
+
+
+def report_of(result: DraftBuild, code: str) -> set[tuple[str | None, str]]:
+    return {(d.target, d.message.split(":")[0]) for d in result.dropped if d.code == code}
+
+
+def set_path(raw: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
+    node: Any = raw
+    for step in path[:-1]:
+        node = node[step]
+    node[path[-1]] = value
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("HexNut", "HexNut"),
+    ("육각\u202e너트", "\\uc721\\uac01\\u202e\\ub108\\ud2b8"),
+    ("a\\b\x1b[31m", "a\\\\b\\x1b[31m"),
+    ("\U000e0041\u3164", "\\U000e0041\\u3164"),
+    ("x" * 40, "x" * 32 + "..."),
+])
+def test_escape_text_is_ascii_and_bounded(text: str, expected: str) -> None:
+    assert escape_text(text) == expected and is_safe_ascii(escape_text(text))
+
+
+def test_escape_text_keep_printable_keeps_hangul_but_not_hidden_characters() -> None:
+    assert escape_text("육각\u202e\u3164너트\u2028", None, keep_printable=True) == "육각\\u202e\\u3164너트\\u2028"
+    assert escape_text("가" * 5, 3, keep_printable=True) == "가가가..."
+    assert target_text("Term", "육각\u200b볼트") == "Term:육각\\u200b볼트"
+    assert target_text("Class", "\u0412olt") == "Class:\\u0412olt"  # 코드는 늘 ASCII로(동형 문자를 그대로 보이지 않는다)
+    assert escape_target("Class:" + "A" * 70) == "Class:" + "A" * MAX_CODE_LENGTH + "..."
+
+
+def test_code_problem_accepts_printable_ascii_up_to_the_limit() -> None:
+    assert code_problem("A" * MAX_CODE_LENGTH) is None
+    assert code_problem("A" * (MAX_CODE_LENGTH + 1)) is not None
+    for bad in ("", "\u0412olt", "Hex\u200bNut", "Hex\tNut", "육각너트"):
+        assert code_problem(bad) is not None
+
+
+@pytest.mark.parametrize(("path", "value", "target", "field"), [
+    (("classes", 0, "parent"), "F\u0430stener", "Class:Nut", "parent"),  # 키릴 \u0430
+    (("classes", 0, "key_properties", 1, "prop"), "nutHeight\u2800", "Class:Nut", "key_properties.prop"),
+    (("classes", 0, "distinguishing"), ["A" * (MAX_CODE_LENGTH + 1)], "Class:Nut", "distinguishing"),
+], ids=["parent", "key_properties.prop", "distinguishing"])
+def test_bad_class_code_fields_drop_the_class_and_its_dependents(path: tuple[Any, ...], value: Any, target: str,
+                                                                field: str, blocks: dict[str, Block],
+                                                                cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    set_path(raw, path, value)
+    result = build(raw, blocks, cfg)
+    assert result.draft.classes == [] and result.draft.constraints == []  # Nut이 빠지면 HexNut도 빠진다
+    assert report_of(result, "text_rejected") == {(target, field)}
+    assert any(d.target == "Class:HexNut" and d.message == "빠진 Class:Nut에 기댄다" for d in result.dropped)
+    assert all(is_safe_ascii(d.target or "") for d in result.dropped)
+
+
+def test_bad_class_code_is_rejected_with_an_escaped_target(blocks: dict[str, Block],
+                                                          cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    raw["classes"][0]["code"] = "Nut\u202e"
+    result = build(raw, blocks, cfg)
+    assert [c.code for c in result.draft.classes] == ["HexNut"]  # 부모 Nut이 없는 것은 가상 적용 compile이 잡는다
+    assert report_of(result, "text_rejected") == {("Class:Nut\\u202e", "code")}
+    assert next(d.message for d in result.dropped).endswith("(Nut\\u202e)")
+
+
+def test_bad_property_concept_constraint_and_target_codes_are_rejected(blocks: dict[str, Block],
+                                                                      cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    raw["target_class"] = "Hex\u2028Nut"
+    raw["properties"][0]["canonical_unit"] = "m\u200bm"
+    sus = {"block_id": "b3", "quote": "재질=SUS304"}
+    raw["concepts"] = [
+        {"quote": sus, "scheme": "material\u3164", "code": "Steel", "pref_label": "강", "broader": None},
+        {"quote": sus, "scheme": "material", "code": "Bronze", "pref_label": "청동", "broader": "Steel"}]
+    raw["constraints"].append({"class_code": "Nut", "prop": "x" * (MAX_CODE_LENGTH + 1), "required": False})
+    result = build(raw, blocks, cfg)
+    draft = result.draft
+    assert draft.target_class is None and draft.properties == [] and draft.concepts == []
+    assert draft.classes == [] and draft.constraints == []  # nutHeight가 빠져 Nut·HexNut이 빠졌다
+    assert report_of(result, "text_rejected") == {
+        (None, "target_class"), ("Property:nutHeight", "canonical_unit"), ("Concept:Steel", "scheme"),
+        ("Constraint:Nut." + "x" * (MAX_CODE_LENGTH - 4) + "...", "prop")}
+    assert {d.target for d in result.dropped if d.code == "no_evidence"} == {
+        "Concept:Bronze", "Class:Nut", "Class:HexNut"}
+    assert all(d.message.isprintable() for d in result.dropped)
+    assert next(d.message for d in result.dropped if d.target is None).endswith("(Hex\\u2028Nut)")
+
+
+def test_long_block_id_is_escaped_and_cut_in_the_report(blocks: dict[str, Block],
+                                                        cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    raw["properties"][0]["quote"]["block_id"] = "b\u202e" + "9" * 1000
+    dropped = next(d for d in build(raw, blocks, cfg).dropped if d.target == "Property:nutHeight")
+    assert dropped.message.endswith("(block_id b\\u202e" + "9" * 30 + "...)")
+
+
+def test_lists_over_the_limit_keep_the_first_ones(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    extra = {**raw["classes"][1], "terms": []}
+    raw["classes"] += [{**extra, "code": f"Extra{i}Nut"} for i in range(3)]  # 클래스 5개 > 3
+    raw["classes"][1]["terms"] = [f"육각너트{i}호" for i in range(cfg.max_terms_per_target + 2)]
+    sus = {"block_id": "b3", "quote": "재질=SUS304"}
+    raw["concepts"] = [{"quote": sus, "scheme": "material", "code": f"M{i}", "pref_label": f"재질{i}", "broader": None}
+                       for i in range(cfg.max_new_concepts + 1)]
+    result = build(raw, blocks, cfg)
+    assert [c.code for c in result.draft.classes] == ["Nut", "Extra0Nut", "HexNut"]
+    assert by_code(result)["HexNut"].terms == sorted(f"육각너트{i}호" for i in range(cfg.max_terms_per_target))
+    assert len(result.draft.concepts) == cfg.max_new_concepts
+    limits = {(d.target, d.message) for d in result.dropped if d.code == "limit"}
+    assert limits == {
+        (None, f"제안한 클래스이(가) 5개라 상한 {cfg.max_new_classes}개를 넘어 앞 {cfg.max_new_classes}개만 남겼다"),
+        (None, f"제안한 개념이(가) {cfg.max_new_concepts + 1}개라 상한 {cfg.max_new_concepts}개를 넘어 "
+               f"앞 {cfg.max_new_concepts}개만 남겼다"),
+        ("Class:HexNut", f"표기이(가) {cfg.max_terms_per_target + 2}개라 상한 {cfg.max_terms_per_target}개를 넘어 "
+                         f"앞 {cfg.max_terms_per_target}개만 남겼다")}
+
+
+def test_key_properties_and_constraints_are_bounded(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
+    cap = len(BASE.properties) + cfg.max_new_properties  # 한 클래스가 쓸 수 있는 속성 수
+    raw = nut_output()
+    raw["classes"][0]["key_properties"] += [{"prop": f"p{i}", "blocking": False} for i in range(cap)]
+    raw["constraints"] += [{"class_code": "Nut", "prop": f"p{i}", "required": False}
+                           for i in range(cfg.max_new_classes * cap)]
+    result = build(raw, blocks, cfg)
+    assert len(by_code(result)["Nut"].key_properties) == cap
+    assert len(result.draft.constraints) == cfg.max_new_classes * cap
+    assert {d.target for d in result.dropped if d.code == "limit"} == {"Class:Nut", None}
+
+
+def test_long_sentences_are_cut_at_the_limit(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    raw["reason"] = "가" * (cfg.max_reason_length + 10)
+    raw["classes"][1]["label_ko"] = "나" * (cfg.max_label_length + 1)
+    raw["classes"][1]["definition"] = "다" * (cfg.max_definition_length + 1)
+    raw["classes"][1]["terms"] = ["라" * (cfg.max_label_length + 1)]
+    raw["properties"][0]["label_en"] = "e" * (cfg.max_label_length + 1)
+    result = build(raw, blocks, cfg)
+    hexnut = by_code(result)["HexNut"]
+    assert len(result.draft.reason) == cfg.max_reason_length
+    assert (len(hexnut.label_ko), len(hexnut.definition), len(hexnut.terms[0])) == (
+        cfg.max_label_length, cfg.max_definition_length, cfg.max_label_length)
+    assert report_of(result, "text_rejected") == {
+        (None, "reason"), ("Class:HexNut", "label_ko"), ("Class:HexNut", "definition"), ("Class:HexNut", "terms"),
+        ("Property:nutHeight", "label_en")}
+
+
+def test_long_quote_is_cut_after_matching(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
+    raw = nut_output()
+    raw["classes"][0]["quote"]["quote"] = blocks["b5"]["text"]
+    result = build(raw, blocks, cfg.model_copy(update={"max_quote_chars": 10}))
+    assert len(by_code(result)["Nut"].quote.quote) == 10
+    assert report_of(result, "text_rejected") == {("Class:Nut", "quote"), ("Property:nutHeight", "quote")}
+
+
+def test_draft_over_the_byte_limit_becomes_empty(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
+    result = build(nut_output(), blocks, cfg.model_copy(update={"max_llm_output_bytes": 200}))
+    assert result.draft.model_dump(mode="json") == {"target_class": None, "reason": "", "classes": [], "properties": [],
+                                                    "constraints": [], "concepts": []}
+    assert [d.code for d in result.dropped] == ["limit"]
+
+
+@pytest.mark.parametrize("cf", ["\u200b", "\u00ad", "\u2060", "\U000e0041"], ids=["ZWSP", "SHY", "WJ", "TAG"])
+def test_format_characters_in_a_matching_quote_are_removed(cf: str, blocks: dict[str, Block],
+                                                           cfg: OntologyProposalSettings) -> None:
+    """PDF 블록에는 soft hyphen·제로폭 문자가 섞인다. 원문 대조를 통과하면 Cf를 지운 값으로 두고 막지 않는다(R4)."""
+    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"].replace("육각너트", f"육각{cf}너트", 1)}}
+    raw = nut_output()
+    raw["classes"][1]["quote"]["quote"] = f"품명=육각{cf}너트"
+    result = build(raw, pdf_blocks, cfg)
+    assert result.dropped == () and by_code(result)["HexNut"].quote.quote == "품명=육각너트"
+
+
+def test_quote_of_only_format_characters_is_too_short(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
+    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"] + "\u200b" * 8}}
+    raw = nut_output()
+    raw["classes"][1]["quote"]["quote"] = "\u200b" * 8
+    dropped = build(raw, pdf_blocks, cfg).dropped
+    assert dropped[0].target == "Class:HexNut" and dropped[0].message.startswith("인용이 너무 짧다")
+
+
+def test_other_rejected_characters_in_a_quote_are_left_to_the_check(blocks: dict[str, Block],
+                                                                   cfg: OntologyProposalSettings) -> None:
+    """Cf가 아닌 거부 문자(점자 공백 등)는 지우지 않는다. 제안 검사가 text_rejected로 막는다."""
+    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"].replace("육각너트", "육각\u2800너트", 1)}}
+    raw = nut_output()
+    raw["classes"][1]["quote"]["quote"] = "품명=육각\u2800너트"
+    assert by_code(build(raw, pdf_blocks, cfg))["HexNut"].quote.quote == "품명=육각\u2800너트"

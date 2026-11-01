@@ -10,6 +10,10 @@
 오류가 하나라도 있으면 상태는 invalid, 없으면 draft다. impacts에는 형제 sibling_markers 변화와, 참고 문서(gold 등)를 주면
 그 문서의 표기 일치 후보가 바뀌는지를 적는다.
 
+신뢰할 수 없는 문자열(U3c): target·message에 넣는 제안 문자열과, check_result로 옮기는 compile·lint·diff 메시지는 모두
+draft.escape_text·escape_target을 거친다. check_result 전체의 UTF-8 JSON은 max_llm_output_bytes가 상한이다(넘으면 뒤 항목을
+빼고 limit 오류 하나로 알린다). 후처리(draft.py)가 보고한 것은 no_evidence면 경고, text_rejected·limit이면 오류다.
+
 현재 원본(SourceFiles)은 apply(U5)처럼 ontology/를 읽어 넘기거나, 제안 서비스처럼 기준 스냅샷에서 되살린다(source_of).
 source_of의 결과를 다시 컴파일하면 같은 해시가 나온다(테스트로 고정).
 """
@@ -18,7 +22,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -32,16 +36,24 @@ from registry.ontology.spec import (
     ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, OntologyMeta, PropertySpec, SourceFiles, TermRow,
     UnitRow, ValuePattern,
 )
-from registry.proposals.draft import DroppedItem, ProposalDraft, ProposedClass, draft_codes, new_leaves
+from registry.proposals.draft import (
+    DroppedItem, ProposalDraft, ProposedClass, code_problem, draft_codes, escape_target, escape_text, is_hidden,
+    json_bytes, new_leaves, target_text,
+)
 from registry.state import Block
 
 # 검사 코드(① → ② → ③). lint 코드는 "lint:" + lint.ERROR_CODES·WARNING_CODES
 PRE_CODES = ("limit", "text_rejected", "no_evidence", "retired_code", "target_not_new", "empty")
 COMPILE_CODES = ("compile", "tolerance_missing")
 ADDITIVE_CODES = ("not_additive",)
-REJECTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})  # 제어·서식(제로폭 등)·줄·문단 구분 문자(E35)
-URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://|\bwww\.|\bjavascript:")
+REJECTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})  # 제어·서식(제로폭 등)·줄·문단 구분 문자(E35). 그 밖은 draft.HIDDEN_CHARS
+# 마침표와 마침표 대용 문자(NFKC로 '.'이 되지 않는 U+3002·U+FF61·U+2E3C·U+0701·U+0702 포함). "www\u3002evil.example"을 막는다
+DOTS = ".\u3002\uff0e\uff61\ufe52\u2024\u2e3c\u0701\u0702"
+# "://" 꼴과 www 꼴은 앞에 경계를 두지 않는다("설명https://", "_www."). 스킴만 오는 꼴은 바로 앞이 ASCII 글자가 아닐
+# 때만 잡는다("가javascript:", "1javascript:"는 거부, "profile:", "metadata:"는 통과). 원문과 NFKC 둘 다 본다(U3c F1)
+URL = re.compile(rf"(?i)[a-z][a-z0-9+.-]*://|www[{DOTS}]|(?<![a-z])(?:javascript|vbscript|data|file):")
 MARKUP = frozenset("<>")
+CELL_SEPARATOR = "|"  # 승인 뒤 프롬프트 표(render.py)의 열 구분자. 제안 문장에 두지 않는다(U3c R3)
 SIBLING_MARKERS = re.compile(r"^Class:[^.]+\.sibling_markers$")
 HANGUL = re.compile(r"[ㄱ-ㆎ가-힣]")
 
@@ -170,66 +182,98 @@ def _limits(draft: ProposalDraft, cfg: OntologyProposalSettings, omitted_blocks:
             errors.append(_item("limit", None, f"제안한 {name}이(가) {count}개라 상한 {limit}개를 넘는다"))
     for c in draft.classes:
         if len(c.terms) > cfg.max_terms_per_target:
-            errors.append(_item("limit", f"Class:{c.code}",
+            errors.append(_item("limit", target_text("Class", c.code),
                                 f"표기가 {len(c.terms)}개라 상한 {cfg.max_terms_per_target}개를 넘는다"))
     warnings = [_item("limit", "Document", f"블록 {omitted_blocks}개가 상한(max_blocks·max_chars)을 넘어 프롬프트에서 빠졌다")
                 ] if omitted_blocks else []
     return errors, warnings
 
 
-def text_problem(text: str, max_length: int) -> str | None:
-    """text_rejected 사유. 맞으면 None(E35)."""
+def rejected_char(ch: str) -> bool:
+    """제어·서식·줄 구분·보이지 않는 문자인가(E35, U3c R2)."""
+    return unicodedata.category(ch) in REJECTED_CATEGORIES or is_hidden(ch)
+
+
+def text_problem(text: str, max_length: int, *, table_cell: bool = False) -> str | None:
+    """text_rejected 사유. 맞으면 None(E35). table_cell이면 프롬프트 표 칸에 들어가는 문장이라 '|'도 거부한다(U3c R3)."""
     if len(text) > max_length:
         return f"길이 {len(text)}자가 상한 {max_length}자를 넘는다"
-    bad = sorted({f"U+{ord(ch):04X}" for ch in text if unicodedata.category(ch) in REJECTED_CATEGORIES})
+    bad = sorted({f"U+{ord(ch):04X}" for ch in text if rejected_char(ch)})
     if bad:
-        return f"허용하지 않는 제어·서식·구분 문자({', '.join(bad)})가 있다"
-    if URL.search(text):
+        return f"허용하지 않는 제어·서식·구분·보이지 않는 문자({escape_text(', '.join(bad))})가 있다"
+    forms = (text, unicodedata.normalize("NFKC", text))
+    if any(URL.search(form) for form in forms):
         return "URL이 있다"
-    if MARKUP & set(text):
+    if any(MARKUP & set(form) for form in forms):
         return "마크업 문자(<, >)가 있다"
+    if table_cell and any(CELL_SEPARATOR in form for form in forms):
+        return f"표 구분 문자({CELL_SEPARATOR})가 있다"
     return None
 
 
-def _text_fields(draft: ProposalDraft, cfg: OntologyProposalSettings) -> Iterable[tuple[str | None, str, str, int]]:
-    """(대상, 필드 이름, 값, 상한)."""
+def _text_fields(draft: ProposalDraft, cfg: OntologyProposalSettings
+                 ) -> Iterator[tuple[str | None, str, str, int, bool]]:
+    """(대상, 필드 이름, 값, 상한, 표 칸 문장인가). 인용만 표 칸 문장이 아니다(문서 원문이라 '|'가 있을 수 있다)."""
     label, definition, quote = cfg.max_label_length, cfg.max_definition_length, cfg.max_quote_chars
-    yield None, "reason", draft.reason, cfg.max_reason_length
+    yield None, "reason", draft.reason, cfg.max_reason_length, True
     for c in draft.classes:
-        target = f"Class:{c.code}"
-        yield target, "label_ko", c.label_ko, label
+        target = target_text("Class", c.code)
+        yield target, "label_ko", c.label_ko, label, True
         if c.label_en is not None:
-            yield target, "label_en", c.label_en, label
-        yield target, "definition", c.definition, definition
+            yield target, "label_en", c.label_en, label, True
+        yield target, "definition", c.definition, definition, True
         for i, term in enumerate(c.terms):
-            yield target, f"terms[{i}]", term, label
-        yield target, "quote", c.quote.quote, quote
+            yield target, f"terms[{i}]", term, label, True
+        yield target, "quote", c.quote.quote, quote, False
     for p in draft.properties:
-        target = f"Property:{p.key}"
-        yield target, "label_ko", p.label_ko, label
+        target = target_text("Property", p.key)
+        yield target, "label_ko", p.label_ko, label, True
         if p.label_en is not None:
-            yield target, "label_en", p.label_en, label
-        yield target, "quote", p.quote.quote, quote
+            yield target, "label_en", p.label_en, label, True
+        yield target, "quote", p.quote.quote, quote, False
     for k in draft.concepts:
-        target = f"Concept:{k.code}"
-        yield target, "pref_label", k.pref_label, label
-        yield target, "quote", k.quote.quote, quote
+        target = target_text("Concept", k.code)
+        yield target, "pref_label", k.pref_label, label, True
+        yield target, "quote", k.quote.quote, quote, False
+
+
+def _code_fields(draft: ProposalDraft) -> Iterator[tuple[str | None, str, str | None]]:
+    """(대상, 필드 이름, 코드 값). 후처리를 거치지 않은 정규형(관리자 --edited)에도 같은 형식 규칙을 적용한다(U3c F2)."""
+    yield None, "target_class", draft.target_class
+    for c in draft.classes:
+        target = target_text("Class", c.code)
+        yield from ((target, "code", c.code), (target, "parent", c.parent))
+        yield from ((target, "key_properties.prop", kp.prop) for kp in c.key_properties)
+        yield from ((target, "distinguishing", d) for d in c.distinguishing)
+    for p in draft.properties:
+        target = target_text("Property", p.key)
+        yield from ((target, "key", p.key), (target, "canonical_unit", p.canonical_unit), (target, "scheme", p.scheme))
+    for k in draft.concepts:
+        target = target_text("Concept", k.code)
+        yield from ((target, "code", k.code), (target, "scheme", k.scheme), (target, "broader", k.broader))
+    for r in draft.constraints:
+        target = target_text("Constraint", f"{r.class_code}.{r.prop}")
+        yield from ((target, "class_code", r.class_code), (target, "prop", r.prop))
 
 
 def _texts(draft: ProposalDraft, cfg: OntologyProposalSettings) -> list[ProposalCheckItem]:
     out = []
-    for target, field, value, limit in _text_fields(draft, cfg):
+    for target, field, value, limit, cell in _text_fields(draft, cfg):
         if not value and field in ("label_ko", "pref_label"):
             out.append(_item("text_rejected", target, f"{field}이(가) 비어 있다"))
             continue
-        problem = text_problem(value, limit)
+        problem = text_problem(value, limit, table_cell=cell)
         if problem is not None:
             out.append(_item("text_rejected", target, f"{field}: {problem}"))
+    for target, field, code in _code_fields(draft):
+        problem = code_problem(code) if code is not None else None
+        if problem is not None:
+            out.append(_item("text_rejected", target, f"{field}: 코드가 {problem}({escape_text(code or '')})"))
     return out
 
 
 def _retired(draft: ProposalDraft, current: CompiledOntology, history: CodeHistory) -> list[ProposalCheckItem]:
-    return [_item("retired_code", target, "한 번 반영됐다가 지워진 코드라 다시 쓸 수 없다")
+    return [_item("retired_code", escape_target(target), "한 번 반영됐다가 지워진 코드라 다시 쓸 수 없다")
             for target in (draft_codes(draft) & retired_codes(history, current)).targets()]
 
 
@@ -240,15 +284,20 @@ def _target(draft: ProposalDraft, current: CompiledOntology) -> list[ProposalChe
     if not new_classes:
         return [_item("empty", None, "새 클래스가 없다")]
     if draft.target_class not in new_leaves(draft) - set(current.classes):
-        return [_item("target_not_new", f"Class:{draft.target_class}", "target_class가 이 제안의 새 리프가 아니다")]
+        return [_item("target_not_new", target_text("Class", draft.target_class), "target_class가 이 제안의 새 리프가 아니다")]
     return []
 
 
 # ---------------------------------------------------------------- ② 가상 적용의 compile + lint
 
 
+def _message(text: str) -> str:
+    """compile·lint·diff가 만든 메시지(제안 문자열이 섞여 있다)를 check_result로 옮길 때."""
+    return escape_text(text, None, keep_printable=True)
+
+
 def _finding(f: LintFinding) -> ProposalCheckItem:
-    return _item(f"lint:{f.code}", f.target, f.message)
+    return _item(f"lint:{f.code}", escape_target(f.target), _message(f.message))
 
 
 def _compile(src: SourceFiles, current: CompiledOntology, draft: ProposalDraft, issue_levels: Iterable[str]
@@ -259,18 +308,19 @@ def _compile(src: SourceFiles, current: CompiledOntology, draft: ProposalDraft, 
     try:
         virtual_src = apply_draft(src, draft)
     except ValidationError as exc:
-        return None, [_item("compile", None, f"{'.'.join(map(str, e['loc']))}: {e['msg']}") for e in exc.errors()], []
+        return None, [_item("compile", None, _message(f"{'.'.join(map(str, e['loc']))}: {e['msg']}"))
+                      for e in exc.errors()], []
     try:
         virtual = compile_source(virtual_src, issue_levels=frozenset(issue_levels), new_classes=new_classes)
     except CompileError as exc:
-        errors = [_item("compile", None, message) for message in exc.compile_errors]
+        errors = [_item("compile", None, _message(message)) for message in exc.compile_errors]
         errors += [_finding(f) for f in exc.lint.errors] if exc.lint else []
         warnings = [_finding(f) for f in exc.lint.warnings if f not in before.warnings] if exc.lint else []
         return None, errors, warnings
     after = lint(virtual_src, virtual, new_classes=new_classes)
     lint_texts = set(after.warning_texts())
     warnings = [_finding(f) for f in after.warnings if f not in before.warnings]
-    warnings += [_item("compile", None, w) for w in virtual.warnings
+    warnings += [_item("compile", None, _message(w)) for w in virtual.warnings
                  if w not in current.warnings and w not in lint_texts]
     return virtual, [], warnings
 
@@ -278,8 +328,8 @@ def _compile(src: SourceFiles, current: CompiledOntology, draft: ProposalDraft, 
 def _tolerance(draft: ProposalDraft, current: CompiledOntology) -> list[ProposalCheckItem]:
     datatypes = {k: p.datatype for k, p in current.properties.items()}
     datatypes |= {p.key: p.datatype for p in draft.properties}
-    return [_item("tolerance_missing", f"Class:{c.code}",
-                  f"decimal 핵심 속성 {kp.prop}에 허용 오차(tolerance)가 없다. 관리자가 --edited로 정한다")
+    return [_item("tolerance_missing", target_text("Class", c.code),
+                  f"decimal 핵심 속성 {escape_text(kp.prop)}에 허용 오차(tolerance)가 없다. 관리자가 --edited로 정한다")
             for c in draft.classes for kp in c.key_properties
             if datatypes.get(kp.prop) == "decimal" and kp.tolerance is None]
 
@@ -290,7 +340,7 @@ def _tolerance(draft: ProposalDraft, current: CompiledOntology) -> list[Proposal
 def _additive(draft: ProposalDraft, current: CompiledOntology, virtual: CompiledOntology | None
               ) -> tuple[list[ProposalCheckItem], list[str]]:
     """(not_additive 오류, sibling_markers 영향)."""
-    errors = [_item("not_additive", target, "이미 있는 코드를 다시 적었다(기존 요소는 바꾸지 않는다)")
+    errors = [_item("not_additive", escape_target(target), "이미 있는 코드를 다시 적었다(기존 요소는 바꾸지 않는다)")
               for target in (draft_codes(draft) & codes_of(current)).targets() if not target.startswith("Scheme:")]
     impacts: list[str] = []
     if virtual is None:
@@ -299,9 +349,9 @@ def _additive(draft: ProposalDraft, current: CompiledOntology, virtual: Compiled
         if change.kind == "added":
             continue
         if change.kind == "changed" and SIBLING_MARKERS.match(change.target):
-            impacts.append(f"{change.target}: {change.before} → {change.after}(형제 리프 추가로 구분 근거가 바뀐다)")
+            impacts.append(_message(f"{change.target}: {change.before} → {change.after}(형제 리프 추가로 구분 근거가 바뀐다)"))
             continue
-        errors.append(_item("not_additive", change.target.split(".", 1)[0], change.describe()))
+        errors.append(_item("not_additive", escape_target(change.target.split(".", 1)[0]), _message(change.describe())))
     return errors, impacts
 
 
@@ -317,7 +367,7 @@ def _rank_impacts(current: CompiledOntology, virtual: CompiledOntology | None,
         before, after = ([c["class_code"] for c in rank_candidates(snapshot, list(blocks), limit)
                           if c["rank_score"] > 0] for snapshot in (current, virtual))
         if before != after:
-            out.append(f"참고 문서 {doc}: 표기가 맞는 후보가 {before} → {after}로 바뀐다")
+            out.append(_message(f"참고 문서 {doc}: 표기가 맞는 후보가 {before} → {after}로 바뀐다"))
     return out
 
 
@@ -331,10 +381,28 @@ def check_proposal(draft: ProposalDraft, *, src: SourceFiles, current: CompiledO
     cfg = settings.ontology_proposal
     limit_errors, limit_warnings = _limits(draft, cfg, omitted_blocks)
     pre_errors = [*limit_errors, *_texts(draft, cfg), *_retired(draft, current, history), *_target(draft, current)]
-    pre_warnings = [*limit_warnings, *(_item("no_evidence", d.target, d.message) for d in dropped)]
+    pre_errors += [_item(d.code, d.target, d.message) for d in dropped if d.code != "no_evidence"]
+    pre_warnings = [*limit_warnings, *(_item(d.code, d.target, d.message) for d in dropped if d.code == "no_evidence")]
     virtual, compile_errors, compile_warnings = _compile(src, current, draft, settings.issue_levels)
     additive_errors, impacts = _additive(draft, current, virtual)
     impacts += _rank_impacts(current, virtual, reference_docs or {}, settings.mapping.max_candidates)
-    return ProposalCheck(errors=[*_sorted(pre_errors), *_sorted(compile_errors), *_sorted(additive_errors)],
-                         warnings=[*_sorted(pre_warnings), *_sorted([*compile_warnings, *_tolerance(draft, current)])],
-                         impacts=impacts)
+    return cap_check(ProposalCheck(
+        errors=[*_sorted(pre_errors), *_sorted(compile_errors), *_sorted(additive_errors)],
+        warnings=[*_sorted(pre_warnings), *_sorted([*compile_warnings, *_tolerance(draft, current)])],
+        impacts=impacts), cfg.max_llm_output_bytes)
+
+
+def cap_check(check: ProposalCheck, max_bytes: int) -> ProposalCheck:
+    """check_result의 UTF-8 JSON이 max_bytes를 넘으면 뒤 항목(impacts → warnings → errors 순)을 빼고, 뺀 개수를 limit 오류
+    하나로 맨 앞에 둔다. 그러면 상태는 늘 invalid다(U3c R1)."""
+    if json_bytes(check.model_dump(mode="json")) <= max_bytes:
+        return check
+    kept = {"errors": list(check.errors), "warnings": list(check.warnings), "impacts": list(check.impacts)}
+    total = sum(map(len, kept.values()))
+    while True:
+        omitted = total - sum(map(len, kept.values()))
+        note = _item("limit", None, f"검사 결과가 상한 {max_bytes}바이트를 넘어 항목 {omitted}개를 뺐다")
+        capped = ProposalCheck(errors=[note, *kept["errors"]], warnings=kept["warnings"], impacts=kept["impacts"])
+        if json_bytes(capped.model_dump(mode="json")) <= max_bytes or not any(kept.values()):
+            return capped
+        next(items for items in (kept["impacts"], kept["warnings"], kept["errors"]) if items).pop()
