@@ -22,7 +22,7 @@ from registry.context import (
 )
 from registry.contracts import COMMENT_MAX_LEN, REVIEWER_MAX_LEN, Comment, ReviewDecisionIn, Reviewer
 from registry.ops_commands import (
-    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE,
+    MIGRATE_ORDER, MIGRATE_PARTS, MIGRATE_RESERVATIONS, MIGRATE_REVIEW_PAYLOADS, MIGRATE_REVIEW_QUEUE, MIGRATE_SCHEMA,
     PROPOSAL_MARK_SYNCED,
     PROPOSAL_REGRESSION, PROPOSAL_RESET, PROPOSAL_REVERT, RECONCILE,
 )
@@ -262,7 +262,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
     원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12).
 
-    이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
+    이전 데이터가 있으면 순서대로 돌린다: registry migrate schema --apply → registry migrate reservations --apply →
+    registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     --apply가 고치는 것은 등록 기록 누락, 예약 검사 1(종료된 검토 건의 active 예약), 검사 9의 'sync로 반영됐는데 approved로
@@ -418,7 +419,8 @@ def _processing_lines(report: service.ReconcileReport) -> list[str]:
 def ping(
     llm: Annotated[bool, typer.Option("--llm", help="모델에 1회 호출해 본다(API 비용)")] = False,
 ) -> None:
-    """운영·평가 Neo4j에 ping하고 현재 규칙 버전과 사양서 파싱을 확인한다(LangSmith trace 1건). 기본은 LLM을 부르지 않는다."""
+    """운영·평가 Neo4j에 ping하고 운영 DB(PostgreSQL이면 연결·스키마 개정·로캘·표지 표, CR-009)를 점검하고 현재 규칙 버전과
+    사양서 파싱을 확인한다(LangSmith trace 1건). 기본은 LLM을 부르지 않는다."""
     settings = get_settings()
     result: dict[str, Any] = {"neo4j": {}}
     ok = True
@@ -431,6 +433,11 @@ def ping(
         except Exception as exc:  # 연결 실패 내용을 그대로 보여 주고 계속 진행한다
             ok = False
             result["neo4j"][target] = {"uri": conn.uri, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    from registry import schema
+
+    result["ops_db"] = schema.ops_db_status(settings.DATABASE_URL, settings.postgres)  # CR-009 G29
+    ok = ok and bool(result["ops_db"]["ok"])
 
     ctx = build_context(settings)
     config: RunnableConfig = {"run_name": "registry:ping", "tags": [settings.APP_ENV], "metadata": {"command": "ping"}}
@@ -548,11 +555,11 @@ def _mark_synced_after_sync(settings: Settings) -> None:
 
 def _ops_db(settings: Settings) -> str:
     """메시지에 보이는 운영 DB(E39). 비밀번호는 가리고, SQLite 상대 경로면 실행 폴더 기준임을 알린다."""
-    from sqlalchemy.engine import make_url
+    from registry import dburl
 
-    url = make_url(settings.DATABASE_URL)
-    if url.get_backend_name() != "sqlite":
-        return url.render_as_string(hide_password=True)
+    url = dburl.parse(settings.DATABASE_URL)
+    if url.drivername != "sqlite":
+        return dburl.shown(settings.DATABASE_URL)
     shown = f"{url.drivername}:///{url.database or ''}"  # 경로를 그대로(render_as_string은 ':'를 %3A로 바꾼다)
     if url.database and not Path(url.database).is_absolute():
         shown += f" (상대 경로라 실행 폴더 {Path.cwd()} 기준이다. 서버와 같은 DB인지 확인하고 절대 경로를 권장한다)"
@@ -832,6 +839,31 @@ def eval_prepare(
     typer.echo("\n".join(report.lines()))
 
 
+@migrate_app.command("schema")
+def migrate_schema(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+) -> None:
+    """운영 DB(PostgreSQL) 스키마를 코드의 개정(HEAD)으로 올리고 표지 표를 만든다(CR-009 G29). SQLite면 할 일이 없다.
+
+    기본은 dry run(현재 개정·적용할 개정·표지 표를 보인다), --apply면 Alembic upgrade head(쓰기 잠금 아래 한 트랜잭션) →
+    표지 표 registry_ops_marker 순서로 한다. 데이터베이스 로캘이 builtin C.UTF-8이 아니면 아무것도 하지 않는다(종료 코드 1).
+    서버·CLI를 끄고 실행한다. 다시 돌리면 할 일이 없다.
+    순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
+    registry migrate review-payloads --apply → registry migrate review-queue --apply →
+    registry migrate sources --apply → registry reconcile --apply.
+    """
+    from registry import schema
+
+    settings = get_settings()
+    typer.echo(schema.MIGRATE_SCHEMA_NOTE.format(seconds=settings.postgres.lock_timeout_ms / 1000))
+    run = schema.apply if apply else schema.plan
+    report = run(settings.DATABASE_URL, settings.postgres)
+    typer.echo("\n".join(report.lines()))
+    if report.problems:
+        raise typer.Exit(1)
+    typer.echo(f"다음: `{MIGRATE_RESERVATIONS}`(예약 모델 이전)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
 @migrate_app.command("reservations")
 def migrate_reservations(
     apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
@@ -839,7 +871,7 @@ def migrate_reservations(
     """예약 노드를 번호마다 하나로 옮기고(D20) CR-001 모양으로 맞춘다(origin 채우기 T10, 등록이 끝난 active를 used로 T9).
 
     기본은 dry run(아무것도 쓰지 않음), --apply면 스키마를 맞춘 뒤 한 트랜잭션으로 이전한다. 다시 돌리면 0건이다.
-    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     품번 형식은 기록하지 않는다. 형식 기록이 없고 발급 이력이 있는 DB는 초기화한 뒤 시드를 다시 적재한다.
@@ -863,7 +895,7 @@ def migrate_parts(
     created_by_review='seed'와 시드 협력사 품번 연결(REFERS_TO)의 review_id='seed'를 지운다.
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 다시 읽고 분류한 뒤 쓴다. 다시 돌리면 0건이다.
     'seed'는 seed, ULID는 review로 채운다. 그 밖의 값(null, rv-0001 같은 표시 번호)은 쓰지 않고 보고만 한다(사람이 판단).
-    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
@@ -885,14 +917,14 @@ def migrate_review_payloads(
     contract_version이 현재보다 낮은 행만 대상이고, 버전 값만 바꾼 결과가 현재 계약으로 검증될 때만 올린다.
     검증에 실패한 행과 버전을 읽을 수 없거나 현재보다 높은 행은 쓰지 않고 보고만 한다(사람이 판단).
     기본은 dry run(아무것도 쓰지 않음), --apply면 한 트랜잭션으로 쓴다. 다시 돌리면 0건이다.
-    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
+    from registry.context import ops_repo
     from registry.payload_migration import migrate_review_payloads as run
-    from registry.stores.ops_repo import SqlOpsRepo
 
-    ops = SqlOpsRepo(get_settings().DATABASE_URL)
+    ops = ops_repo(get_settings())
     try:
         report = run(ops, apply=apply)
     finally:
@@ -910,14 +942,14 @@ def migrate_review_queue(
     다른 건만 고친다. 기본은 dry run(아무것도 쓰지 않음), --apply면 건마다 한 트랜잭션으로, 읽은 라운드가 그대로인 건만 쓴다.
     다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단)을 바꾸면 배포 때 --apply가 필수다.
     dedupe 범위·워터마크는 채우지 않는다(기존 대기 건은 다음 중복 재판정 뒤부터 재확인 표시가 생긴다).
-    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
+    from registry.context import ops_repo
     from registry.queue_migration import migrate_review_queue as run
-    from registry.stores.ops_repo import SqlOpsRepo
 
-    ops = SqlOpsRepo(get_settings().DATABASE_URL)
+    ops = ops_repo(get_settings())
     try:
         report = run(ops, apply=apply)
     finally:
@@ -936,18 +968,17 @@ def migrate_sources(
     프로젝트 루트 기준도)를 찾아 해시가 같을 때 복사한 뒤 채운다. 파일이 없거나 해시가 다르거나 형식 밖이면 보고만 한다.
     path는 바꾸지 않는다. 기본은 dry run(아무것도 쓰지 않음), --apply면 행마다 따로 커밋한다. 다시 돌리면 0건이다.
     이미 시작한 검토 건의 retry는 체크포인트의 원래 위치를 읽는다(보관본은 내려받기·원문 보기·처리 시작 전 문서에 쓰인다).
-    순서: registry migrate reservations --apply → registry migrate parts --apply →
+    순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import check_source_store_dir
+    from registry.context import check_source_store_dir, ops_repo
     from registry.sources.local import LocalSourceStore
-    from registry.stores.ops_repo import SqlOpsRepo
     from registry.stores.source_migration import migrate_sources as run
 
     settings = get_settings()
     store = LocalSourceStore(check_source_store_dir(settings))  # 보관 위치 검증(H3, 위반이면 시작 거부)
-    ops = SqlOpsRepo(settings.DATABASE_URL)
+    ops = ops_repo(settings)
     try:
         report = run(ops, store, apply=apply)
     finally:

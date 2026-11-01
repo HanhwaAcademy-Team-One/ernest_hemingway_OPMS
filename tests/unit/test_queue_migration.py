@@ -112,6 +112,7 @@ def test_report_lines() -> None:
 def test_migrate_order_puts_review_queue_before_reconcile() -> None:
     assert ops_commands.MIGRATE_REVIEW_QUEUE == "registry migrate review-queue --apply"
     assert ops_commands.MIGRATE_ORDER == (  # CR-006 H40: review-queue 다음에 원본 보관 키(sources), 그다음 정합 확인
+        "registry migrate schema --apply → "  # CR-009 G29: 운영 DB 스키마가 맨 앞
         "registry migrate reservations --apply → registry migrate parts --apply → "
         "registry migrate review-payloads --apply → registry migrate review-queue --apply → "
         "registry migrate sources --apply → registry reconcile --apply")

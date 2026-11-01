@@ -14,11 +14,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy.engine import URL, make_url
-from sqlalchemy.exc import ArgumentError
-
 if TYPE_CHECKING:
+    from sqlalchemy.engine import URL
+
     from registry.config import PostgresSettings
+
+# sqlalchemy는 함수 안에서만 읽는다: config.py가 이 모듈을 읽으므로 맨 위 import는 registry.config를 읽는 모든 모듈(노드 포함)에
+# sqlalchemy를 싣는다(CLAUDE.md 원칙 9의 경계, tests/unit/test_import_boundaries.py)
 
 Backend = Literal["sqlite", "postgresql"]
 # pg_stat_activity에서 누구의 연결인지 보이게 한다(G9). registry-migrate는 세션 시한을 푸는 긴 명령용이다
@@ -30,6 +32,9 @@ _RESERVED_QUERY = frozenset({"options", "application_name"})  # 설정(postgres 
 
 def parse(url: str) -> URL:
     """SQLAlchemy URL로 읽는다. 읽을 수 없으면 ValueError(메시지에 원문을 넣지 않는다: 비밀번호가 있을 수 있다)."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
     try:
         return make_url(url)
     except ArgumentError:
@@ -53,8 +58,8 @@ def is_postgres(url: str) -> bool:
 def shown(url: str) -> str:
     """사람에게 보이는 URL. 비밀번호를 가린다(G36). 읽을 수 없는 URL은 원문 대신 자리 표시를 돌려준다."""
     try:
-        return make_url(url).render_as_string(hide_password=True)
-    except ArgumentError:
+        return parse(url).render_as_string(hide_password=True)
+    except ValueError:
         return "<읽을 수 없는 DB URL>"
 
 

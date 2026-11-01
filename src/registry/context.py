@@ -81,7 +81,15 @@ def build_context(settings: Settings, *, check_sources: bool = False) -> Registr
         return _demo_backend(settings).ctx
     if check_sources:
         check_source_store_dir(settings)
-    return _main_context(settings)[0]
+    return _main_context(settings, server=False)[0]
+
+
+def ops_repo(settings: Settings, *, server: bool = False) -> SqlOpsRepo:
+    """운영 DB 저장소 조립(CR-009 G10). 운영 DB를 여는 곳은 이것 하나다(API·CLI·migrate 명령, 데모·평가·테스트의 임시 SQLite 제외).
+    PostgreSQL이면 settings.postgres의 풀·연결 시한을 쓰고, 서버(server=True)는 registry-api·서버 풀, 그 밖(CLI)은 registry-cli·
+    CLI 풀(cli_pool_size, overflow 0)이다. SQLite면 두 값을 쓰지 않는다(지금 그대로)."""
+    return SqlOpsRepo(settings.DATABASE_URL, pg=settings.postgres,
+                      application_name="registry-api" if server else "registry-cli", pool="server" if server else "cli")
 
 
 def _norm(path: Path) -> Path:
@@ -120,11 +128,11 @@ def check_source_store_dir(settings: Settings) -> Path:
     return resolved
 
 
-def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit, ProposalDeps]:
+def _main_context(settings: Settings, *, server: bool) -> tuple[RegistryContext, RegistryAudit, ProposalDeps]:
     """운영 구현체와, 제품 저장소(Neo4jProductRepo)와 같은 드라이버를 읽는 운영 도구 읽기(예약·출처 검사),
-    같은 운영 DB 엔진·드라이버를 쓰는 제안 묶음."""
+    같은 운영 DB 엔진·드라이버를 쓰는 제안 묶음. server는 운영 DB 조립(ops_repo)의 서버·CLI 구분이다."""
     neo4j = Neo4jClient.from_conn(settings.neo4j_conn("main"))  # 드라이버는 처음 쿼리할 때 접속한다
-    ops = SqlOpsRepo(settings.DATABASE_URL)
+    ops = ops_repo(settings, server=server)
     ctx = RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
         products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format(),
@@ -198,7 +206,7 @@ def build_backend(settings: Settings) -> Backend:
         backend = _demo_backend(settings)
     else:
         check_source_store_dir(settings)
-        ctx, audit, proposals = _main_context(settings)
+        ctx, audit, proposals = _main_context(settings, server=True)
         backend = Backend(ctx=ctx, audit=audit,
                           open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals,
                           ontology_versions=neo4j_ontology_versions(settings, require(ctx.neo4j, "neo4j")))
