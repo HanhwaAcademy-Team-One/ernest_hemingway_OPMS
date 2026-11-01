@@ -16,13 +16,19 @@ export function example<T = unknown>(name: string): T {
   return JSON.parse(readFileSync(join(examplesDir, `${name}.json`), 'utf8')) as T;
 }
 
-/** 검토 payload 예시 + 문서 예시로 A-04 응답을 만든다(저장분은 테스트가 정한다) */
+/** 검토 payload 예시 + 문서 예시로 A-04 응답을 만든다(저장분은 테스트가 정한다).
+ *  resume_actions는 payload의 allowed_actions 그대로다(recheck 없음). 재확인 표시(document.recheck)도 비운다.
+ *  중복 다시 확인이 필요한 테스트는 둘을 직접 준다(CR-004 D23) */
 export function draftOf(payloadName: string, pending: DraftView['pending_edits'] = {}): DraftView {
   const payload = example<ReviewPayload>(`ReviewPayload.${payloadName}`);
-  const document = { ...example<DocumentView>('DocumentView.spec03_in_review'), review_id: payload.review_id, review_round: payload.review_round };
+  const document = {
+    ...example<DocumentView>('DocumentView.spec03_in_review'), review_id: payload.review_id, review_round: payload.review_round,
+    recheck: null
+  };
   return {
     ...payload, document, pending_edits: pending, pending_edits_stale: false,
-    ontology_proposal: null, class_suggestion: null, can_request_proposal: false, class_assignment: null
+    ontology_proposal: null, class_suggestion: null, can_request_proposal: false, class_assignment: null,
+    resume_actions: [...payload.allowed_actions]
   };
 }
 

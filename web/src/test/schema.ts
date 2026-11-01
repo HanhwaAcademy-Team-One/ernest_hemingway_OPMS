@@ -4,6 +4,9 @@ import schema from '../../../contracts/registry_api.schema.json';
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictTypes: false });
 ajv.addKeyword('x-contract-version');
+// pydantic이 판별 유니온(CR-005 PartSearchCriterionIn)에 붙이는 OpenAPI 표기. 검사는 oneOf와 각 모델의 kind const가 하므로
+// 주석 키워드로만 등록한다(ajv의 discriminator 옵션은 mapping을 지원하지 않는다)
+ajv.addKeyword('discriminator');
 ajv.addSchema(schema, 'registry');
 
 export type DefName = keyof typeof schema.$defs;
