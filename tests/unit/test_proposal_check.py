@@ -190,8 +190,8 @@ def test_empty_label_is_rejected(settings: Settings) -> None:
 
 URL_CASES = [  # 앞 경계(\b) 없이, 스킴을 넓혀, 마침표 대용 문자까지(U3c F1)
     "설명https://evil.example", "1https://evil.example", "가javascript:alert(1)", "_www.evil.example",
-    "data:text/html,x", "www。evil.example", "www｡evil.example", "www．evil.example",
-    "ｗｗｗ.evil.example", "VBScript:msgbox", "file:///etc/passwd", "hｔtps：//evil.example",
+    "data:text/html,x", "www\u3002evil.example", "www\uff61evil.example", "www\uff0eevil.example",
+    "\uff57\uff57\uff57.evil.example", "VBScript:msgbox", "file:///etc/passwd", "h\uff54tps\uff1a//evil.example",
 ]
 
 
@@ -205,7 +205,7 @@ def test_urls_without_a_word_boundary_are_rejected(bad: str, settings: Settings)
         (None, "reason: URL이 있다"), ("Class:HexNut", "definition: URL이 있다")}
 
 
-HIDDEN_SAMPLES = ["ㅤ", "ᅟ", "ᅠ", "ﾠ", "⠀", "͏", "︀", "️", "᠋", "᠏",
+HIDDEN_SAMPLES = ["\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u034f", "\ufe00", "\ufe0f", "\u180b", "\u180f",
                   "\U000e0000", "\U000e0041", "\U000e007f"]
 
 
@@ -228,7 +228,7 @@ def test_hidden_characters_are_rejected(hidden: str, path: tuple[Any, ...], targ
 CELL_FIELDS = [FIELDS[0], FIELDS[1], FIELDS[2], FIELDS[3], FIELDS[4], FIELDS[6], FIELDS[8]]
 
 
-@pytest.mark.parametrize("bar", ["|", "｜"], ids=["ascii", "fullwidth"])
+@pytest.mark.parametrize("bar", ["|", "\uff5c"], ids=["ascii", "fullwidth"])
 @pytest.mark.parametrize(("path", "target"), CELL_FIELDS, ids=[".".join(map(str, p)) for p, _ in CELL_FIELDS])
 def test_table_separator_is_rejected_in_proposal_sentences(bar: str, path: tuple[Any, ...], target: str | None,
                                                            settings: Settings) -> None:
@@ -247,11 +247,11 @@ def test_table_separator_in_a_quote_is_allowed(settings: Settings) -> None:
 
 
 @pytest.mark.parametrize(("path", "value", "target"), [
-    (("target_class",), "Hex‮Nut", None),
-    (("classes", 1, "code"), "Hex‮Nut", "Class:Hex\\u202eNut"),
-    (("classes", 0, "key_properties", 1, "prop"), "nut​Height", "Class:Nut"),
+    (("target_class",), "Hex\u202eNut", None),
+    (("classes", 1, "code"), "Hex\u202eNut", "Class:Hex\\u202eNut"),
+    (("classes", 0, "key_properties", 1, "prop"), "nut\u200bHeight", "Class:Nut"),
     (("properties", 0, "scheme"), "s" * 65, "Property:nutHeight"),
-    (("constraints", 0, "prop"), "Вolt", "Constraint:Nut.\\u0412olt"),
+    (("constraints", 0, "prop"), "\u0412olt", "Constraint:Nut.\\u0412olt"),
 ], ids=["target_class", "class.code", "key_properties.prop", "property.scheme", "constraint.prop"])
 def test_code_fields_of_an_edited_draft_are_checked(path: tuple[Any, ...], value: str, target: str | None,
                                                     settings: Settings) -> None:
@@ -272,8 +272,8 @@ def assert_safe(result: ProposalCheck) -> None:
 
 def test_compile_and_lint_messages_are_escaped(settings: Settings) -> None:
     raw = nut_draft()
-    raw["properties"][0]["canonical_unit"] = "furlong‮"
-    raw["classes"][1]["terms"].append("육각 볼트")
+    raw["properties"][0]["canonical_unit"] = "furlong\u202e"
+    raw["classes"][1]["terms"].append("육각\u2028볼트")
     result = run(raw, settings)
     assert any(i.code == "compile" and "furlong\\u202e" in i.message for i in result.errors)
     assert_safe(result)

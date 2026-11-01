@@ -167,9 +167,9 @@ def test_hostile_strings_never_reach_the_check_result_unescaped(ops: SqlOpsRepo,
     """LLM이 코드·라벨·block_id에 제어·서식·보이지 않는 문자를 넣어도 check_result 문자열에는 그대로 남지 않는다(U3c)."""
     stage(ops, blocks)
     raw = json.loads(NUT_GOLD.read_text(encoding="utf-8"))["ontology_proposal"][0]
-    raw["classes"][0]["code"] = "Nut‮\x1b[2J"
-    raw["classes"][1]["label_ko"] = "육각ㅤ너트 | x"
-    raw["properties"][0]["quote"]["block_id"] = "b6 " * 100
+    raw["classes"][0]["code"] = "Nut\u202e\x1b[2J"
+    raw["classes"][1]["label_ko"] = "육각\u3164너트 | x"
+    raw["properties"][0]["quote"]["block_id"] = "b6\u2028" * 100
     raw["reason"] = "설명https://evil.example"
     result = service(ops, ScriptedLLM([raw]), settings)(request(ops))
     assert result.status == "invalid"
@@ -178,7 +178,7 @@ def test_hostile_strings_never_reach_the_check_result_unescaped(ops: SqlOpsRepo,
             ("text_rejected", None)} <= errors
     strings = [s for item in [*result.check_result["errors"], *result.check_result["warnings"]]
                for s in (item["target"] or "", item["message"])] + result.check_result["impacts"]
-    assert all(ch.isprintable() and ch != "ㅤ" for s in strings for ch in s)
+    assert all(ch.isprintable() and ch != "\u3164" for s in strings for ch in s)
 
 
 # ---- 프롬프트에 넣은 블록

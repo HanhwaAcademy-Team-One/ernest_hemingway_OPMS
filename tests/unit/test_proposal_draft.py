@@ -215,9 +215,9 @@ def set_path(raw: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
 
 @pytest.mark.parametrize(("text", "expected"), [
     ("HexNut", "HexNut"),
-    ("육각‮너트", "\\uc721\\uac01\\u202e\\ub108\\ud2b8"),
+    ("육각\u202e너트", "\\uc721\\uac01\\u202e\\ub108\\ud2b8"),
     ("a\\b\x1b[31m", "a\\\\b\\x1b[31m"),
-    ("\U000e0041ㅤ", "\\U000e0041\\u3164"),
+    ("\U000e0041\u3164", "\\U000e0041\\u3164"),
     ("x" * 40, "x" * 32 + "..."),
 ])
 def test_escape_text_is_ascii_and_bounded(text: str, expected: str) -> None:
@@ -225,23 +225,23 @@ def test_escape_text_is_ascii_and_bounded(text: str, expected: str) -> None:
 
 
 def test_escape_text_keep_printable_keeps_hangul_but_not_hidden_characters() -> None:
-    assert escape_text("육각‮ㅤ너트 ", None, keep_printable=True) == "육각\\u202e\\u3164너트\\u2028"
+    assert escape_text("육각\u202e\u3164너트\u2028", None, keep_printable=True) == "육각\\u202e\\u3164너트\\u2028"
     assert escape_text("가" * 5, 3, keep_printable=True) == "가가가..."
-    assert target_text("Term", "육각​볼트") == "Term:육각\\u200b볼트"
-    assert target_text("Class", "Вolt") == "Class:\\u0412olt"  # 코드는 늘 ASCII로(동형 문자를 그대로 보이지 않는다)
+    assert target_text("Term", "육각\u200b볼트") == "Term:육각\\u200b볼트"
+    assert target_text("Class", "\u0412olt") == "Class:\\u0412olt"  # 코드는 늘 ASCII로(동형 문자를 그대로 보이지 않는다)
     assert escape_target("Class:" + "A" * 70) == "Class:" + "A" * MAX_CODE_LENGTH + "..."
 
 
 def test_code_problem_accepts_printable_ascii_up_to_the_limit() -> None:
     assert code_problem("A" * MAX_CODE_LENGTH) is None
     assert code_problem("A" * (MAX_CODE_LENGTH + 1)) is not None
-    for bad in ("", "Вolt", "Hex​Nut", "Hex\tNut", "육각너트"):
+    for bad in ("", "\u0412olt", "Hex\u200bNut", "Hex\tNut", "육각너트"):
         assert code_problem(bad) is not None
 
 
 @pytest.mark.parametrize(("path", "value", "target", "field"), [
-    (("classes", 0, "parent"), "Fаstener", "Class:Nut", "parent"),  # 키릴 а
-    (("classes", 0, "key_properties", 1, "prop"), "nutHeight⠀", "Class:Nut", "key_properties.prop"),
+    (("classes", 0, "parent"), "F\u0430stener", "Class:Nut", "parent"),  # 키릴 \u0430
+    (("classes", 0, "key_properties", 1, "prop"), "nutHeight\u2800", "Class:Nut", "key_properties.prop"),
     (("classes", 0, "distinguishing"), ["A" * (MAX_CODE_LENGTH + 1)], "Class:Nut", "distinguishing"),
 ], ids=["parent", "key_properties.prop", "distinguishing"])
 def test_bad_class_code_fields_drop_the_class_and_its_dependents(path: tuple[Any, ...], value: Any, target: str,
@@ -259,7 +259,7 @@ def test_bad_class_code_fields_drop_the_class_and_its_dependents(path: tuple[Any
 def test_bad_class_code_is_rejected_with_an_escaped_target(blocks: dict[str, Block],
                                                           cfg: OntologyProposalSettings) -> None:
     raw = nut_output()
-    raw["classes"][0]["code"] = "Nut‮"
+    raw["classes"][0]["code"] = "Nut\u202e"
     result = build(raw, blocks, cfg)
     assert [c.code for c in result.draft.classes] == ["HexNut"]  # 부모 Nut이 없는 것은 가상 적용 compile이 잡는다
     assert report_of(result, "text_rejected") == {("Class:Nut\\u202e", "code")}
@@ -269,11 +269,11 @@ def test_bad_class_code_is_rejected_with_an_escaped_target(blocks: dict[str, Blo
 def test_bad_property_concept_constraint_and_target_codes_are_rejected(blocks: dict[str, Block],
                                                                       cfg: OntologyProposalSettings) -> None:
     raw = nut_output()
-    raw["target_class"] = "Hex Nut"
-    raw["properties"][0]["canonical_unit"] = "m​m"
+    raw["target_class"] = "Hex\u2028Nut"
+    raw["properties"][0]["canonical_unit"] = "m\u200bm"
     sus = {"block_id": "b3", "quote": "재질=SUS304"}
     raw["concepts"] = [
-        {"quote": sus, "scheme": "materialㅤ", "code": "Steel", "pref_label": "강", "broader": None},
+        {"quote": sus, "scheme": "material\u3164", "code": "Steel", "pref_label": "강", "broader": None},
         {"quote": sus, "scheme": "material", "code": "Bronze", "pref_label": "청동", "broader": "Steel"}]
     raw["constraints"].append({"class_code": "Nut", "prop": "x" * (MAX_CODE_LENGTH + 1), "required": False})
     result = build(raw, blocks, cfg)
@@ -292,7 +292,7 @@ def test_bad_property_concept_constraint_and_target_codes_are_rejected(blocks: d
 def test_long_block_id_is_escaped_and_cut_in_the_report(blocks: dict[str, Block],
                                                         cfg: OntologyProposalSettings) -> None:
     raw = nut_output()
-    raw["properties"][0]["quote"]["block_id"] = "b‮" + "9" * 1000
+    raw["properties"][0]["quote"]["block_id"] = "b\u202e" + "9" * 1000
     dropped = next(d for d in build(raw, blocks, cfg).dropped if d.target == "Property:nutHeight")
     assert dropped.message.endswith("(block_id b\\u202e" + "9" * 30 + "...)")
 
@@ -362,7 +362,7 @@ def test_draft_over_the_byte_limit_becomes_empty(blocks: dict[str, Block], cfg: 
     assert [d.code for d in result.dropped] == ["limit"]
 
 
-@pytest.mark.parametrize("cf", ["​", "­", "⁠", "\U000e0041"], ids=["ZWSP", "SHY", "WJ", "TAG"])
+@pytest.mark.parametrize("cf", ["\u200b", "\u00ad", "\u2060", "\U000e0041"], ids=["ZWSP", "SHY", "WJ", "TAG"])
 def test_format_characters_in_a_matching_quote_are_removed(cf: str, blocks: dict[str, Block],
                                                            cfg: OntologyProposalSettings) -> None:
     """PDF 블록에는 soft hyphen·제로폭 문자가 섞인다. 원문 대조를 통과하면 Cf를 지운 값으로 두고 막지 않는다(R4)."""
@@ -374,9 +374,9 @@ def test_format_characters_in_a_matching_quote_are_removed(cf: str, blocks: dict
 
 
 def test_quote_of_only_format_characters_is_too_short(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
-    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"] + "​" * 8}}
+    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"] + "\u200b" * 8}}
     raw = nut_output()
-    raw["classes"][1]["quote"]["quote"] = "​" * 8
+    raw["classes"][1]["quote"]["quote"] = "\u200b" * 8
     dropped = build(raw, pdf_blocks, cfg).dropped
     assert dropped[0].target == "Class:HexNut" and dropped[0].message.startswith("인용이 너무 짧다")
 
@@ -384,7 +384,7 @@ def test_quote_of_only_format_characters_is_too_short(blocks: dict[str, Block], 
 def test_other_rejected_characters_in_a_quote_are_left_to_the_check(blocks: dict[str, Block],
                                                                    cfg: OntologyProposalSettings) -> None:
     """Cf가 아닌 거부 문자(점자 공백 등)는 지우지 않는다. 제안 검사가 text_rejected로 막는다."""
-    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"].replace("육각너트", "육각⠀너트", 1)}}
+    pdf_blocks = {**blocks, "b3": {**blocks["b3"], "text": blocks["b3"]["text"].replace("육각너트", "육각\u2800너트", 1)}}
     raw = nut_output()
-    raw["classes"][1]["quote"]["quote"] = "품명=육각⠀너트"
-    assert by_code(build(raw, pdf_blocks, cfg))["HexNut"].quote.quote == "품명=육각⠀너트"
+    raw["classes"][1]["quote"]["quote"] = "품명=육각\u2800너트"
+    assert by_code(build(raw, pdf_blocks, cfg))["HexNut"].quote.quote == "품명=육각\u2800너트"

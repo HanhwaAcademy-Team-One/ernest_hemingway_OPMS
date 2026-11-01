@@ -47,8 +47,8 @@ PRE_CODES = ("limit", "text_rejected", "no_evidence", "retired_code", "target_no
 COMPILE_CODES = ("compile", "tolerance_missing")
 ADDITIVE_CODES = ("not_additive",)
 REJECTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})  # 제어·서식(제로폭 등)·줄·문단 구분 문자(E35). 그 밖은 draft.HIDDEN_CHARS
-# 마침표와 마침표 대용 문자(NFKC로 '.'이 되지 않는 U+3002·U+FF61·U+2E3C·U+0701·U+0702 포함). "www。evil.example"을 막는다
-DOTS = ".。．｡﹒․⸼܁܂"
+# 마침표와 마침표 대용 문자(NFKC로 '.'이 되지 않는 U+3002·U+FF61·U+2E3C·U+0701·U+0702 포함). "www\u3002evil.example"을 막는다
+DOTS = ".\u3002\uff0e\uff61\ufe52\u2024\u2e3c\u0701\u0702"
 # 앞에 \b를 두지 않는다("설명https://", "가javascript:"). 원문과 NFKC 둘 다 본다(U3c F1)
 URL = re.compile(rf"(?i)[a-z][a-z0-9+.-]*://|www[{DOTS}]|(?:javascript|vbscript|data|file):")
 MARKUP = frozenset("<>")
