@@ -18,6 +18,8 @@ import type {
   OntologyVersionView,
   PartExport,
   PartPage,
+  PartSearchIn,
+  PartSearchPage,
   PartView,
   ProposalRequestIn,
   RecheckIn,
@@ -25,6 +27,7 @@ import type {
   ReviewHistoryView,
   ReviewQueuePage,
   ReviewQueueQuery,
+  SearchPropertyView,
   SetClassIn,
   SupplierView
 } from '../contract.gen';
@@ -132,6 +135,13 @@ export const getReviewHistory = (reviewId: string) => request<ReviewHistoryView>
 // A-21 검토 대기 목록. 필터·탭·개수·쪽 나눔은 서버가 한다. class는 예약어라 키 이름을 문자열로 둔다
 export const listReviewQueue = (params: Partial<ReviewQueueQuery> = {}) =>
   request<ReviewQueuePage>('GET', `/review-queue${qs(params as Record<string, string | number | undefined>)}`);
+
+// CR-005 부품 속성 검색(읽기 전용). 조건 해석·일치·점수·정렬은 서버가 한다. 422 INVALID_CRITERIA·SEARCH_TOO_BROAD도 ApiError로 받는다
+// A-22 속성 조건으로 부품 검색
+export const searchParts = (body: PartSearchIn) => request<PartSearchPage>('POST', '/parts/search', body);
+// A-23 그 분류 범위의 검색 칸 정의(화면은 이 값으로만 칸을 그린다)
+export const listSearchProperties = (classCode: string) =>
+  request<SearchPropertyView[]>('GET', `/classes/${seg(classCode)}/search-properties`);
 
 // CR-007 온톨로지 스키마 버전 열람(읽기 전용). 503 ONTOLOGY_BUSY도 ApiError로 받아 서버 문장을 보인다(자동 재시도 없음)
 // A-29 버전 목록(메타데이터만, semver 내림차순)

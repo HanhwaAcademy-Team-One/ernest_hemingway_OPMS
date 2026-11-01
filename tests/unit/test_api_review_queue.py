@@ -41,7 +41,8 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
     svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
                       ontology_versions=backend.ontology_versions,
-                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
+                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
+                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent))
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()

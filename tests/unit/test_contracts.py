@@ -19,6 +19,7 @@ from registry.payload_migration import plan_payloads
 from registry.proposals import draft, records
 from registry.proposals.draft import escape_text
 from registry.sources.media import SOURCE_KINDS
+from registry.uploads import batch
 from tests.unit.test_source_chars import source_files
 
 
@@ -41,9 +42,9 @@ def test_prd_payload_example_validates() -> None:
 
 def test_prd_resume_examples_validate() -> None:
     lines = _strip_comments(_prd_contract_jsons()[1])
-    assert len(lines) == 7
-    for line in lines:
-        c.ReviewDecisionIn.model_validate_json(line)
+    assert len(lines) == 8  # CR-004 U5: recheck 예시 한 줄을 더했다
+    actions = [c.ReviewDecisionIn.model_validate_json(line).action for line in lines]
+    assert "recheck" in actions  # 재개 값 ResumeAction의 recheck도 PRD 예시가 계약을 통과한다
 
 
 def test_review_decision_in_has_no_auto_hold() -> None:
@@ -444,9 +445,10 @@ def test_v4_literals_match_existing_domain_code() -> None:
     assert typing.get_args(c.TermTargetType) == typing.get_args(TermTarget.model_fields["type"].annotation)
     assert typing.get_args(c.OntologyDiffSection) == (*typing.get_args(diff.DiffSection), diff.TERM_SECTION)  # CR-007 U2
     assert typing.get_args(c.SnapshotProblem) == typing.get_args(catalog.UnreadableReason)
-    # 미룬 비교(구현 단위 몫): CriterionErrorReason = part_search.CRITERION_ERRORS(CR-005 U2),
-    # UploadBatchKind·UploadBatchStatus·BatchSkipReason =
-    # uploads.batch.BATCH_KINDS·BATCH_STATUSES·SKIP_REASONS(CR-006 U3)
+    # 미뤘던 비교: CriterionErrorReason = part_search.CRITERION_ERRORS(CR-005 U2, 위 테스트)
+    assert typing.get_args(c.UploadBatchKind) == batch.BATCH_KINDS  # CR-006 U3
+    assert typing.get_args(c.UploadBatchStatus) == batch.BATCH_STATUSES
+    assert typing.get_args(c.BatchSkipReason) == batch.SKIP_REASONS
 
 
 def test_history_example_outcomes_follow_d17() -> None:
