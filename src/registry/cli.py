@@ -167,7 +167,8 @@ def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no
 def reconcile(apply: Annotated[bool, typer.Option(
         "--apply", help=("등록 기록이 빠진 건을 다시 쓰고, 종료된 검토 건의 active 예약을 폐기하고(T8), "
                          "sync로 반영됐는데 approved로 남은 제안을 applied로 표시한다"))] = False) -> None:
-    """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9).
+    """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
+    표시 번호 중복 검사 11).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry reconcile --apply.
@@ -190,7 +191,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
            "proposals": {"synced_not_marked": report.proposals.synced_not_marked,
                          "marked_applied": report.marked_applied, "in_flight": report.proposals.in_flight,
                          "stale_approved": report.proposals.stale_approved,
-                         "conflicts": report.proposals.conflicts}})
+                         "conflicts": report.proposals.conflicts},
+           "display_numbers": report.display_numbers})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -217,7 +219,7 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         nos = ", ".join(row["review_no"] for row in found.rejected_not_recorded)
         lines.append(f"- 5 반려 폐기 뒤 운영 DB 기록이 빠진 검토 건 {len(found.rejected_not_recorded)}건({nos}). "
                      "`registry retry <review_no>`로 이어 간다")
-    return lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
+    return lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply) + _display_number_lines(report)
 
 
 def _provenance_lines(origin: ProvenanceFindings) -> list[str]:
@@ -254,6 +256,22 @@ def _proposal_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
         lines.append(f"- 9 충돌: 새 코드가 서로 겹치는 approved 제안 {len(found.conflicts)}건({ids}). 보고만 하고 "
                      f"applied·superseded로 자동 표시하지 않는다(`{PROPOSAL_MARK_SYNCED}`·--apply 모두). "
                      "어느 제안이 반영됐는지 git 기록으로 확인한다")
+    return lines
+
+
+def _display_number_lines(report: service.ReconcileReport) -> list[str]:
+    """표시 번호 검사 11(BUG-004, CR-008 P20). 보고만 한다."""
+    lines = []
+    for column, key, label in (("review_no", "review_id", "검토 건"), ("doc_no", "doc_id", "문서")):
+        rows = report.display_numbers.get(column, [])
+        if not rows:
+            continue
+        groups: dict[str, list[str]] = {}
+        for row in rows:
+            groups.setdefault(row["no"], []).append(row[key])
+        shown = "; ".join(f"{no}: {', '.join(ids)}" for no, ids in groups.items())
+        lines.append(f"- 11 같은 표시 번호를 가진 {label} {len(groups)}개 번호({shown}). 보고만 한다. "
+                     f"키({key})가 달라 데이터는 그대로이고 번호 정리는 사람이 한다. 그동안 CLI에는 {key}를 넘긴다")
     return lines
 
 

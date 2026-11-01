@@ -284,12 +284,20 @@ class ReconcileReport:
     provenance: ProvenanceFindings = field(default_factory=ProvenanceFindings)  # 출처 검사 6·7·8(CR-002 D15)
     proposals: ProposalFindings = field(default_factory=ProposalFindings)  # 검사 9(CR-003)
     marked_applied: list[str] = field(default_factory=list)  # --apply로 approved → applied로 바꾼 proposal_id
+    # 검사 11(BUG-004, CR-008 P20): 같은 표시 번호를 가진 행. OpsRepo.duplicate_display_numbers() 그대로(보고만)
+    display_numbers: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+
+    @property
+    def duplicate_numbers(self) -> int:
+        """검사 11: 두 행 이상이 같이 가진 표시 번호의 수(review_no·doc_no 합)."""
+        return sum(len({row["no"] for row in rows}) for rows in self.display_numbers.values())
 
     @property
     def problems(self) -> int:
-        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9).
+        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 표시 번호 검사 11).
         다른 운영 DB의 건(unknown)은 세지 않는다."""
-        return len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
+        return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
+                + self.duplicate_numbers)
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
@@ -303,6 +311,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     - 제안 검사 9(CR-003): --apply는 approved이면서 현재 스냅샷에 새 코드가 모두 있는 제안을 applied로 바꾼다(sync 뒤 표시가
       실패했을 때. mark-synced와 같은 판정 synced.applied_candidates). queued·running, 목표 버전보다 현재가 높은데 코드가 없는
       approved, new_codes가 서로 겹치는 approved(충돌. mark-synced와 --apply 모두 자동으로 표시하지 않는다)는 보고만 한다
+    - 표시 번호 검사 11(BUG-004, CR-008 P20): 같은 rv-·doc- 번호를 가진 검토 건·문서. 보고만 한다(키는 ULID라 데이터는
+      그대로이고 번호 정리는 사람이 한다. 중복이 남아 있으면 운영 DB가 고유 인덱스를 만들지 않는다)
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
     proposals는 ctx.ops와 같은 운영 DB의 제안 저장(Backend.proposals.store). 기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
@@ -326,7 +336,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
             if proposals.transition(row["proposal_id"], from_={"approved"}, to="applied", applied_version=version):
                 marked.append(row["proposal_id"])
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
-                           voided=voided, provenance=provenance, proposals=found, marked_applied=marked)
+                           voided=voided, provenance=provenance, proposals=found, marked_applied=marked,
+                           display_numbers=ops.duplicate_display_numbers())
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, *,
