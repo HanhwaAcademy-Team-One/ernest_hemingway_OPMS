@@ -192,7 +192,17 @@ URL_CASES = [  # 앞 경계(\b) 없이, 스킴을 넓혀, 마침표 대용 문�
     "설명https://evil.example", "1https://evil.example", "가javascript:alert(1)", "_www.evil.example",
     "data:text/html,x", "www\u3002evil.example", "www\uff61evil.example", "www\uff0eevil.example",
     "\uff57\uff57\uff57.evil.example", "VBScript:msgbox", "file:///etc/passwd", "h\uff54tps\uff1a//evil.example",
+    "1javascript:x", "설명 data:text/html,x",
 ]
+NOT_URL_CASES = ["profile: 기본", "metadata:값", "Profile: 육각", "datafile 형식"]  # 스킴 이름이 낱말 안에 있을 뿐이다
+
+
+@pytest.mark.parametrize("text", NOT_URL_CASES)
+def test_scheme_names_inside_words_are_not_urls(text: str, settings: Settings) -> None:
+    raw = nut_draft()
+    raw["classes"][1]["definition"] = text
+    raw["reason"] = text
+    assert run(raw, settings).status == "draft"
 
 
 @pytest.mark.parametrize("bad", URL_CASES)

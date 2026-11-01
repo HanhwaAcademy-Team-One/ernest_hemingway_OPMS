@@ -49,8 +49,9 @@ ADDITIVE_CODES = ("not_additive",)
 REJECTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})  # 제어·서식(제로폭 등)·줄·문단 구분 문자(E35). 그 밖은 draft.HIDDEN_CHARS
 # 마침표와 마침표 대용 문자(NFKC로 '.'이 되지 않는 U+3002·U+FF61·U+2E3C·U+0701·U+0702 포함). "www\u3002evil.example"을 막는다
 DOTS = ".\u3002\uff0e\uff61\ufe52\u2024\u2e3c\u0701\u0702"
-# 앞에 \b를 두지 않는다("설명https://", "가javascript:"). 원문과 NFKC 둘 다 본다(U3c F1)
-URL = re.compile(rf"(?i)[a-z][a-z0-9+.-]*://|www[{DOTS}]|(?:javascript|vbscript|data|file):")
+# "://" 꼴과 www 꼴은 앞에 경계를 두지 않는다("설명https://", "_www."). 스킴만 오는 꼴은 바로 앞이 ASCII 글자가 아닐
+# 때만 잡는다("가javascript:", "1javascript:"는 거부, "profile:", "metadata:"는 통과). 원문과 NFKC 둘 다 본다(U3c F1)
+URL = re.compile(rf"(?i)[a-z][a-z0-9+.-]*://|www[{DOTS}]|(?<![a-z])(?:javascript|vbscript|data|file):")
 MARKUP = frozenset("<>")
 CELL_SEPARATOR = "|"  # 승인 뒤 프롬프트 표(render.py)의 열 구분자. 제안 문장에 두지 않는다(U3c R3)
 SIBLING_MARKERS = re.compile(r"^Class:[^.]+\.sibling_markers$")
