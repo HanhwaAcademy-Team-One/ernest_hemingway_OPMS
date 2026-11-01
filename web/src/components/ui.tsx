@@ -169,6 +169,41 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** 받은 Blob을 파일로 저장한다(오브젝트 URL + 임시 <a download>, 바로 해제). 이름은 서버가 준 filename을 쓴다(CR-006) */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** 원본 내려받기 아이콘 버튼(CR-006). fetcher는 api/client의 내려받기 함수다.
+ *  실패(404 SOURCE_MISSING·429 DOWNLOAD_BUSY 등)는 서버 문장을 토스트로 그대로 보인다 */
+export function DownloadButton({ label, fetcher, className = '' }:
+  { label: string; fetcher: () => Promise<{ blob: Blob; filename: string }>; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  async function run() {
+    setBusy(true);
+    try {
+      const { blob, filename } = await fetcher();
+      saveBlob(blob, filename);
+    } catch (e) {
+      toast(asError(e).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button type="button" title={label} aria-label={label} disabled={busy} onClick={() => void run()}
+      className={`inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${className}`}>
+      <Icon name={busy ? 'progress_activity' : 'download'} size={16} className={busy ? 'animate-spin' : ''} />
+    </button>
+  );
+}
+
 // 주기 조회. 화면이 보이는 동안만 돈다.
 export function usePolling(fn: () => void, ms: number, enabled = true) {
   const saved = useRef(fn);

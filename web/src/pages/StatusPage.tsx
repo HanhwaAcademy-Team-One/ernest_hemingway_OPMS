@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { listDocuments, processDocument } from '../api/client';
-import type { DocumentView } from '../contract.gen';
-import { ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError } from '../components/ui';
+import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
+import type { DocumentView, UploadBatchRef } from '../contract.gen';
+import {
+  DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
+} from '../components/ui';
+import BatchModal from './BatchModal';
 
 const POLL_MS = 2000;
 const TOTAL = STAGE_ORDER.length;
@@ -52,6 +55,8 @@ const METRICS: { key: MetricKey; label: string; icon: string; tone: string; bar:
 export default function StatusPage() {
   const [docs, setDocs] = useState<DocumentView[] | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
+  const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
+  const closeBatch = useCallback(() => setBatch(null), []);
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
@@ -187,7 +192,14 @@ export default function StatusPage() {
                     <td className="py-space-md px-space-md">
                       <div className="flex flex-col">
                         <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
+                        {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
                         <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
+                        {d.batch && (
+                          <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
+                            className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
+                            <Icon name={d.batch.kind === 'archive' ? 'folder_zip' : 'folder'} size={12} /><span>{d.batch.filename}</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td className="py-space-md px-space-md">
@@ -210,6 +222,9 @@ export default function StatusPage() {
                     <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>
                     <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>
                     <td className="py-space-md px-space-md text-right whitespace-nowrap">
+                      {d.source_kind !== null && (
+                        <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />
+                      )}
                       {d.status === 'in_review' && (
                         <button type="button" onClick={() => navigate(`/review/${d.review_id}`)}
                           className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
@@ -246,6 +261,7 @@ export default function StatusPage() {
           <span className="font-label-sm text-label-sm text-outline">표시 중: {total} / {total} 문서</span>
         </div>
       </div>
+      {batch && <BatchModal batch={batch} onClose={closeBatch} />}
     </div>
   );
 }

@@ -1,10 +1,10 @@
 // S-04 부품 목록·상세. 왼쪽 목록에서 고르면 오른쪽에 상세가 열린다. (/parts, /parts/:partNo)
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { exportPart, getPart, listClasses, listParts, searchParts } from '../api/client';
+import { downloadDocumentSource, exportPart, getPart, listClasses, listParts, searchParts } from '../api/client';
 import type { ClassNode, CriterionError, PartPage, PartSearchPage, PartView } from '../contract.gen';
 import { ClassFilterBar } from '../components/ClassPicker';
-import { Button, ErrorBanner, Icon, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
+import { Button, DownloadButton, ErrorBanner, Icon, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 import { MatchCell, SearchPanel, SearchSummary, criterionErrors } from './parts/SearchPanel';
 import { clearSearch, readCriteria, readMode, readPage, searchBody, withPage, writeSearch, type CriterionIn, type SearchMode } from './parts/searchQuery';
 
@@ -319,10 +319,11 @@ function PartDetail({ partNo }: { partNo: string }) {
         {p.documents.map((d) => (
           <div key={d.doc_id} className="p-space-sm rounded bg-surface-container-low flex items-center gap-space-sm">
             <Icon name="description" className="text-primary" size={20} />
-            <div className="flex flex-col min-w-0">
+            <div className="flex flex-col min-w-0 flex-1">
               <span className="font-body-md-bold text-body-md-bold text-on-surface truncate">{d.filename}</span>
               <span className="font-label-sm text-label-sm text-on-surface-variant">{d.doc_no} · 검토 {d.review_no} · 연결 {formatDate(d.linked_at)}</span>
             </div>
+            {d.source_kind !== null && <DownloadButton label={`${d.filename} 원본 내려받기`} fetcher={() => downloadDocumentSource(d.doc_id)} />}
           </div>
         ))}
       </div>

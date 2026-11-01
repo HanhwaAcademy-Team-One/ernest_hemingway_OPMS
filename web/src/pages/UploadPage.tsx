@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { listSuppliers, processDocument, uploadDocument } from '../api/client';
-import type { DocumentView, SupplierView } from '../contract.gen';
+import { listSuppliers, processDocument, uploadBatch, uploadDocument } from '../api/client';
+import type { DocumentView, SupplierView, UploadBatchView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
 
 const ALLOWED = ['md', 'txt', 'xlsx'];
@@ -13,19 +13,36 @@ const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
   txt: { label: 'TXT / BOM 발췌', icon: 'description', cls: 'bg-surface-container text-on-surface-variant' },
   xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' }
 };
+// 묶음 행(CR-006 A-26). 압축 해제·건너뜀·크기 판단은 모두 서버가 한다(화면은 행 종류만 고른다)
+const ARCHIVE_EXT = 'zip';
+const BATCH_TYPES: Record<'archive' | 'folder', { label: string; icon: string }> = {
+  archive: { label: '압축 파일 · 서버에서 풀어 문서별로 등록', icon: 'folder_zip' },
+  folder: { label: '폴더 · 서버가 지원 형식만 문서로 등록', icon: 'folder' }
+};
+const BATCH_PART_NO = '묶음은 문서에서 읽음, 검토 때 확인';
 
 const GUIDES = [
   { icon: 'article', color: 'text-primary', title: '사양서 (md · txt)', desc: '문단, "키: 값" 줄, 표 행을 블록으로 나눕니다' },
   { icon: 'table_chart', color: 'text-tertiary', title: 'Excel 스펙시트 (xlsx)', desc: '시트·셀 위치와 함께 행을 읽습니다' },
-  { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` }
+  { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` },
+  { icon: 'folder_zip', color: 'text-primary', title: '압축(zip) · 폴더', desc: '지원 형식만 문서로 등록, OS 파일·숨김 파일은 건너뜀' }
 ];
 const QUEUE_FULL = 'QUEUE_FULL'; // A-02의 429 오류 코드(서버 계약)
 const START_HINT = '문서 현황에서 처리 시작을 누르세요';
 const STEPS = ['문서 수집 & 형식 확인', '파싱 · 분류 · 속성 추출', '정규화 · 검증 · 중복 판정', '담당자 검토 → 등록'];
 
+/** 폴더 묶음의 파일 하나와 그 상대 경로(webkitRelativePath) */
+interface FolderEntry {
+  file: File;
+  path: string;
+}
+
 interface Row {
   id: number;
-  file: File;
+  kind: 'file' | 'archive' | 'folder'; // file은 A-01, archive·folder는 묶음 업로드(A-26)
+  name: string; // 파일 이름(폴더면 폴더 이름)
+  file: File | null; // file·archive. folder는 null
+  entries: FolderEntry[]; // folder만
   ext: string;
   size: number;
   ok: boolean;
@@ -40,6 +57,12 @@ function startFailure(name: string, e: ShownError): string {
   if (e.code === QUEUE_FULL) return `${name}: 올렸지만 처리 대기열이 가득 차 시작하지 못했습니다. ${START_HINT}`;
   return `${name}: 올렸지만 처리를 시작하지 못했습니다(${e.message}). ${START_HINT}`;
 }
+/** 묶음 문서의 처리 시작(A-02)이 QUEUE_FULL에서 멈췄을 때. 남은 문서는 uploaded('처리 대기')로 남는다 */
+const queueFullNotice = (batch: string, left: number) =>
+  `묶음 ${batch}: 처리 대기열이 가득 차 ${left}건은 '처리 대기'로 남았습니다. ${START_HINT}`;
+/** 묶음에 건너뛴 항목이 있을 때(이유는 문서 현황의 묶음 칩에서 서버 값으로 본다) */
+const skippedNotice = (b: UploadBatchView) =>
+  `묶음 ${b.filename}: 문서 ${b.documents.length}건, 건너뜀 ${b.skipped.length}건(문서 현황의 묶음 칩에서 확인)`;
 
 interface Notice {
   failed: number; // 올리기 실패로 목록에 남은 파일 수
@@ -49,8 +72,19 @@ interface Notice {
 let nextId = 1;
 function checkFile(file: File, size = file.size, supplier: string | null = null): Row {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const base = { id: nextId++, name: file.name, file, entries: [], ext, size, failure: null, supplier, supplierPartNo: '' };
+  // 압축 파일은 묶음 행이다. 크기·내용 판단은 서버(413·415·422)가 한다
+  if (ext === ARCHIVE_EXT) return { ...base, kind: 'archive', ok: true, err: null };
   const err = !ALLOWED.includes(ext) ? TYPE_ERROR : size > MAX_BYTES ? SIZE_ERROR : null;
-  return { id: nextId++, file, ext, size, ok: !err, err, failure: null, supplier, supplierPartNo: '' };
+  return { ...base, kind: 'file', ok: !err, err };
+}
+
+/** 폴더 선택(webkitdirectory)으로 받은 파일 전부를 묶음 행 하나로. 거를 파일은 서버가 건너뛰고 이유를 돌려준다 */
+function folderRow(files: File[]): Row {
+  const entries = files.map((file) => ({ file, path: file.webkitRelativePath || file.name }));
+  const name = entries[0]?.path.split('/')[0] || '폴더';
+  const size = files.reduce((s, f) => s + f.size, 0);
+  return { id: nextId++, kind: 'folder', name, file: null, entries, ext: '', size, ok: true, err: null, failure: null, supplier: null, supplierPartNo: '' };
 }
 
 export default function UploadPage() {
@@ -61,6 +95,7 @@ export default function UploadPage() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -73,44 +108,89 @@ export default function UploadPage() {
     const rows = Array.from(list, (f) => checkFile(f)); // input을 비우기 전에 복사한다(FileList는 input과 함께 비워진다)
     setFiles((prev) => [...prev, ...rows]);
   };
+  const addFolder = (list: ArrayLike<File> | null) => {
+    if (!list || busy) return;
+    const picked = Array.from(list); // add()와 같이 input을 비우기 전에 복사한다
+    if (picked.length) setFiles((prev) => [...prev, folderRow(picked)]);
+  };
   const update = (id: number, patch: Partial<Row>) => setFiles((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const okFiles = files.filter((f) => f.ok);
   const badFiles = files.filter((f) => !f.ok);
   const sum = (list: Row[]) => formatSize(list.reduce((s, f) => s + f.size, 0));
 
-  /** 파일을 하나씩 올린다(차례대로, CR-008 P11). 한 파일의 실패가 나머지를 멈추지 않는다(D7):
-   * 올라간 파일은 목록에서 빼고(다시 눌러도 다시 올라가지 않는다), 올리기에 실패한 파일은 서버 문장과 함께 남긴다 */
+  /** 행을 하나씩 올린다(차례대로, CR-008 P11). 한 행의 실패가 나머지를 멈추지 않는다(D7):
+   * 올라간 행은 목록에서 빼고(다시 눌러도 다시 올라가지 않는다), 올리기에 실패한 행은 서버 문장과 함께 남긴다.
+   * 단건은 A-01, 묶음(압축·폴더)은 A-26으로 올리고, 받은 문서마다 A-02로 처리를 시작한다 */
   async function start() {
     setBusy(true);
     setError(null);
     setNotice(null);
     const duplicates: string[] = [];
     const notStarted: string[] = [];
+    const batchNotes: string[] = []; // 묶음의 건너뜀·대기열 가득 참. 토스트로도 알린다
     let failed = 0;
+    let started = 0;
+    const fail = (f: Row, e: unknown) => {
+      failed += 1;
+      update(f.id, { failure: asError(e).message });
+    };
     for (const f of okFiles) {
-      let doc: DocumentView;
+      if (f.kind === 'file' && f.file) {
+        let doc: DocumentView;
+        try {
+          doc = await uploadDocument(f.file, { supplier: f.supplier, supplierPartNo: f.supplierPartNo.trim() || null }); // A-01
+        } catch (e) {
+          fail(f, e);
+          continue;
+        }
+        setFiles((prev) => prev.filter((r) => r.id !== f.id));
+        if (doc.duplicate_of) duplicates.push(`${f.name} → ${doc.duplicate_of.doc_no}`);
+        try {
+          await processDocument(doc.doc_id); // A-02
+          started += 1;
+        } catch (e) {
+          notStarted.push(startFailure(f.name, asError(e)));
+        }
+        continue;
+      }
+      let batch: UploadBatchView;
       try {
-        doc = await uploadDocument(f.file, { supplier: f.supplier, supplierPartNo: f.supplierPartNo.trim() || null }); // A-01
+        batch = await uploadBatch(f.kind === 'archive' && f.file
+          ? { archive: f.file, supplier: f.supplier }
+          : { files: f.entries, supplier: f.supplier }); // A-26
       } catch (e) {
-        failed += 1;
-        update(f.id, { failure: asError(e).message });
+        fail(f, e);
         continue;
       }
       setFiles((prev) => prev.filter((r) => r.id !== f.id));
-      if (doc.duplicate_of) duplicates.push(`${f.file.name} → ${doc.duplicate_of.doc_no}`);
-      try {
-        await processDocument(doc.doc_id); // A-02
-      } catch (e) {
-        notStarted.push(startFailure(f.file.name, asError(e)));
+      if (batch.skipped.length) batchNotes.push(skippedNotice(batch));
+      for (const doc of batch.documents) {
+        if (doc.duplicate_of) duplicates.push(`${doc.relative_path ?? doc.filename} → ${doc.duplicate_of.doc_no}`);
+      }
+      for (const [i, doc] of batch.documents.entries()) {
+        try {
+          await processDocument(doc.doc_id); // A-02
+          started += 1;
+        } catch (e) {
+          const err = asError(e);
+          if (err.code === QUEUE_FULL) { // 대기열이 찼으면 이 묶음의 남은 처리 요청은 보내지 않는다(문서는 이미 올라갔다)
+            const message = queueFullNotice(batch.filename, batch.documents.length - i);
+            notStarted.push(message);
+            batchNotes.push(message);
+            break;
+          }
+          notStarted.push(startFailure(doc.relative_path ?? doc.filename, err));
+        }
       }
     }
     setBusy(false);
-    if (duplicates.length) toast(`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`, 'warn');
+    const warnings = [...(duplicates.length ? [`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`] : []), ...batchNotes];
+    if (warnings.length) toast(warnings.join(' '), 'warn');
     if (failed || notStarted.length) {
       setNotice({ failed, notStarted });
       return;
     }
-    if (!duplicates.length) toast(`${okFiles.length}개 문서를 올리고 처리를 시작했습니다`);
+    if (!warnings.length) toast(`${started}개 문서를 올리고 처리를 시작했습니다`);
     navigate('/documents');
   }
 
@@ -119,7 +199,7 @@ export default function UploadPage() {
       <PageHeader tag="S-01" eyebrow="Ontology Parsing Pipeline" title="문서 업로드 & 사양 자동 추출"
         sub="부품 사양서(md·txt)와 스펙시트(xlsx)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다." />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-space-md">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
         {GUIDES.map((g) => (
           <div key={g.title} className="flex items-start gap-space-md bg-surface-container-lowest p-space-md rounded-lg shadow-sm">
             <div className={`w-9 h-9 rounded bg-surface-container flex items-center justify-center shrink-0 ${g.color}`}><Icon name={g.icon} size={20} /></div>
@@ -152,7 +232,7 @@ export default function UploadPage() {
           </div>
           <h2 className="font-headline-md text-headline-md text-on-surface mb-space-xs">파일을 끌어다 놓거나 선택하세요</h2>
           <p className="font-body-md text-body-md text-on-surface-variant max-w-md mb-space-lg">
-            {`파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지.`}
+            {`파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지. 압축(zip)·폴더는 묶음으로 올립니다.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-space-xs mb-space-lg">
             {[['bg-status-proc', 'MD', '사양서'], ['bg-outline', 'TXT', 'BOM 발췌'], ['bg-status-ok', 'XLSX', '스펙시트']].map(([dot, t, d]) => (
@@ -167,8 +247,14 @@ export default function UploadPage() {
               className="inline-flex items-center gap-space-sm h-9 px-space-xl bg-primary text-on-primary rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-primary-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
               <Icon name="folder_open" /><span>파일 선택</span>
             </button>
-            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx" disabled={busy}
+            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.zip" disabled={busy}
               onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
+            <button type="button" disabled={busy} aria-disabled={busy} onClick={() => folderInput.current?.click()}
+              className="inline-flex items-center gap-space-sm h-9 px-space-lg bg-surface-container-lowest text-on-surface rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-surface-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+              <Icon name="drive_folder_upload" className="text-primary" /><span>폴더 선택</span>
+            </button>
+            <input ref={folderInput} id="folder-input" type="file" multiple hidden disabled={busy} {...{ webkitdirectory: '' }}
+              onChange={(e) => { addFolder(e.target.files); e.target.value = ''; }} />
           </div>
         </div>
       </div>
@@ -204,7 +290,9 @@ export default function UploadPage() {
                   <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">선택한 파일이 없습니다. 위에서 파일을 고르거나 끌어다 놓으세요.</td></tr>
                 )}
                 {files.map((f, i) => {
-                  const t = TYPES[f.ext];
+                  const batchType = f.kind === 'file' ? null : BATCH_TYPES[f.kind];
+                  const t = batchType ? { ...batchType, cls: 'bg-primary/10 text-primary' } : TYPES[f.ext];
+                  const sub = f.kind === 'folder' ? `${BATCH_TYPES.folder.label} · 파일 ${f.entries.length}개` : f.err ?? (t ? t.label : '');
                   return (
                     <tr key={f.id} className={f.ok && !f.failure ? 'hover:bg-slate-bg transition-colors' : 'bg-status-err-soft/30 hover:bg-status-err-soft/50 transition-colors'}>
                       <td className="py-space-sm px-space-md text-center font-tabular-data text-tabular-data text-outline">{String(i + 1).padStart(2, '0')}</td>
@@ -212,13 +300,13 @@ export default function UploadPage() {
                         <div className="flex items-center gap-space-sm">
                           <div className={`w-7 h-7 rounded flex items-center justify-center shrink-0 ${t ? t.cls : 'bg-status-err/10 text-status-err'}`}><Icon name={t ? t.icon : 'warning'} /></div>
                           <div className="flex flex-col min-w-0">
-                            <span className={`font-body-md-bold text-body-md-bold truncate ${f.ok ? 'text-on-surface' : 'text-error line-through'}`}>{f.file.name}</span>
-                            <span className={`font-label-sm text-label-sm ${f.ok ? 'text-outline' : 'text-status-err'}`}>{f.err ?? (t ? t.label : '')}</span>
+                            <span className={`font-body-md-bold text-body-md-bold truncate ${f.ok ? 'text-on-surface' : 'text-error line-through'}`}>{f.name}</span>
+                            <span className={`font-label-sm text-label-sm ${f.ok ? 'text-outline' : 'text-status-err'}`}>{sub}</span>
                           </div>
                         </div>
                       </td>
                       <td className="py-space-sm px-space-md">
-                        <select aria-label={`${f.file.name} 협력사`} disabled={!f.ok} value={f.supplier ?? ''}
+                        <select aria-label={`${f.name} 협력사`} disabled={!f.ok} value={f.supplier ?? ''}
                           onChange={(e) => update(f.id, { supplier: e.target.value || null })}
                           className="w-full h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
                           <option value="">사내 문서 (협력사 없음)</option>
@@ -226,8 +314,10 @@ export default function UploadPage() {
                         </select>
                       </td>
                       <td className="py-space-sm px-space-md">
-                        <input aria-label={`${f.file.name} 협력사 품번`} disabled={!f.ok || !f.supplier} value={f.supplierPartNo}
-                          onChange={(e) => update(f.id, { supplierPartNo: e.target.value })} placeholder={f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
+                        <input aria-label={`${f.name} 협력사 품번`} disabled={!f.ok || !f.supplier || !!batchType} value={f.supplierPartNo}
+                          title={batchType ? BATCH_PART_NO : undefined}
+                          onChange={(e) => update(f.id, { supplierPartNo: e.target.value })}
+                          placeholder={batchType ? BATCH_PART_NO : f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
                           className="w-full h-8 px-2 rounded border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
                       </td>
                       <td className={`py-space-sm px-space-md text-right font-tabular-data text-tabular-data ${f.ok ? 'text-on-surface' : 'text-outline'}`}>{formatSize(f.size)}</td>
@@ -237,6 +327,8 @@ export default function UploadPage() {
                             <span className="inline-flex self-start px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />올리기 실패</span>
                             <span className="font-label-sm text-label-sm text-status-err">{f.failure}</span>
                           </div>
+                        ) : batchType ? (
+                          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm items-center gap-1"><Icon name="cloud_sync" size={12} />묶음 · 서버에서 확인</span>
                         ) : f.ok ? (
                           <span className="inline-flex px-space-xs py-0.5 rounded bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
                         ) : (
@@ -244,7 +336,7 @@ export default function UploadPage() {
                         )}
                       </td>
                       <td className="py-space-sm px-space-md text-center">
-                        <button type="button" title="항목 삭제" aria-label={`${f.file.name} 빼기`} disabled={busy} aria-disabled={busy} onClick={() => setFiles((prev) => prev.filter((r) => r.id !== f.id))}
+                        <button type="button" title="항목 삭제" aria-label={`${f.name} 빼기`} disabled={busy} aria-disabled={busy} onClick={() => setFiles((prev) => prev.filter((r) => r.id !== f.id))}
                           className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
                           <Icon name="delete" />
                         </button>
@@ -282,7 +374,7 @@ export default function UploadPage() {
           <div className="flex flex-col">
             <span className="font-body-md-bold text-body-md-bold text-on-surface">{okFiles.length ? '처리 준비 완료' : '올릴 파일이 없습니다'}</span>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              {okFiles.length ? `파일 ${okFiles.length}개를 올리고 바로 처리를 시작합니다. 제외 파일은 올라가지 않습니다.` : '지원 형식의 파일을 추가하세요.'}
+              {okFiles.length ? `${okFiles.length}개 항목을 올리고 바로 처리를 시작합니다. 제외 파일은 올라가지 않습니다.` : '지원 형식의 파일을 추가하세요.'}
             </p>
           </div>
         </div>
