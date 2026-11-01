@@ -231,7 +231,7 @@ class ProposalReviewSettings(_Section):
     max_waiting_reported: int = Field(gt=0, strict=True)  # reconcile 검사 14 accepted 대기 목록 길이
     default_page_size: int = Field(gt=0, strict=True)  # A-33 size 생략 시
     max_page_size: int = Field(gt=0, le=PAGE_MAX, strict=True)  # A-33 size 상한(계약 경계 PAGE_MAX 이하)
-    graph_cache_size: int = Field(gt=0, strict=True)  # (내용 지문, 기준 해시) 그래프 LRU(G14)
+    graph_cache_size: int = Field(gt=0, strict=True)  # (지문, base_version, 기준 버전, 기준 해시) 그래프 LRU(G14)
     max_concurrent_graphs: int = Field(gt=0, strict=True)  # 동시에 계산하는 그래프 수(G14)
     graph_wait_seconds: float = Field(gt=0)  # 계산 차례를 기다리는 시한. 넘으면 503(G14)
 

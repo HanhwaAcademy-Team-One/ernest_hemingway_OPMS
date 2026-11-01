@@ -4,6 +4,7 @@
 // CR-010: 본문이 있는 제안은 관계 그래프·웹 판단 화면으로 가는 링크를, 마지막 웹 판단(last_decision)은 한 줄로 보인다.
 // '지금 유효한 판단인지'는 서버 값 current만 본다(J15). declined에는 다시 요청하는 길을 고정 안내로 둔다(J14).
 import { Link } from 'react-router-dom';
+import { PROPOSAL_NO_BODY } from '../../api/client';
 import type { DocumentView, OntologyProposalView, ProposalCheckItem } from '../../contract.gen';
 import { Button, Icon, btnClass, formatDate } from '../../components/ui';
 import { DECISION_LABEL, PREVIOUS_DECISION, UNVERIFIED, proposalPath } from '../ontology/proposals/proposalText';
@@ -33,9 +34,6 @@ const STATUS_TEXT: Record<Status, [title: string, sub: string, tone: Tone, icon:
   rejected: ['관리자가 반려했습니다', '', 'err', 'block'],
   superseded: ['다른 제안으로 반영됐습니다', '같은 내용이 다른 승인 제안으로 이미 반영됐습니다.', 'ok', 'verified']
 };
-
-/** 본문(제안 내용)이 아직 없는 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같다(4.2절) */
-const NO_BODY: Status[] = ['queued', 'running', 'failed'];
 
 /** declined 제안의 다시 요청 안내(J14, 고정) */
 export const DECLINED_GUIDE = '다른 제안을 받으려면 클래스를 지정해 라운드를 넘기거나, 규칙 버전이 바뀐 뒤 다시 요청하거나, 관리자에게 reject를 요청하세요';
@@ -215,10 +213,10 @@ export default function ProposalPanel({ proposal, canRequest, requesting, onRequ
           {proposal.status === 'declined' && (
             <p role="note" className="p-space-sm rounded bg-status-err-soft text-on-surface font-body-sm text-body-sm">{DECLINED_GUIDE}</p>
           )}
-          {(proposal.last_decision || !NO_BODY.includes(proposal.status)) && (
+          {(proposal.last_decision || !PROPOSAL_NO_BODY.includes(proposal.status)) && (
             <div className="flex items-center justify-between gap-space-sm flex-wrap">
               {proposal.last_decision ? <LastDecision d={proposal.last_decision} /> : <span />}
-              {!NO_BODY.includes(proposal.status) && (
+              {!PROPOSAL_NO_BODY.includes(proposal.status) && (
                 <Link to={proposalPath(proposal.proposal_id)} className={btnClass('soft')}>
                   <Icon name="account_tree" size={16} /><span>관계 그래프로 보기</span>
                 </Link>

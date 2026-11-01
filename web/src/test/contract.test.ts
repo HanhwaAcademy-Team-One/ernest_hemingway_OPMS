@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import schema from '../../../contracts/registry_api.schema.json';
-import { getReviewHistory, listReviewQueue, PROPOSAL_IN_FLIGHT, recheckDraft } from '../api/client';
+import { getReviewHistory, listReviewQueue, PROPOSAL_IN_FLIGHT, PROPOSAL_NO_BODY, recheckDraft } from '../api/client';
 import type { DocumentView } from '../contract.gen';
 import { draftOf, example, stubApi } from './fetchStub';
 import { assertMatches, type DefName } from './schema';
@@ -52,6 +52,11 @@ describe('제안 진행 중 상태(CR-003 R7)', () => {
     expect(PROPOSAL_IN_FLIGHT.every((s) => statuses.includes(s))).toBe(true);
     expect([...PROPOSAL_IN_FLIGHT].sort()).toEqual(['queued', 'running']);
     expect(new Set(PROPOSAL_IN_FLIGHT).size).toBe(PROPOSAL_IN_FLIGHT.length);
+  });
+  it('PROPOSAL_NO_BODY는 계약 ProposalStatus 안의 queued·running·failed다(서버 정의와 같음은 백엔드 테스트가 묶는다, B3-FIX-A S3)', () => {
+    expect(PROPOSAL_NO_BODY.every((s) => statuses.includes(s))).toBe(true);
+    expect([...PROPOSAL_NO_BODY].sort()).toEqual(['failed', 'queued', 'running']);
+    expect(PROPOSAL_IN_FLIGHT.every((s) => PROPOSAL_NO_BODY.includes(s))).toBe(true);
   });
 });
 

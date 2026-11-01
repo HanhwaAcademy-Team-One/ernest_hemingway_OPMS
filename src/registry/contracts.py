@@ -1228,7 +1228,7 @@ class GraphNodeView(ContractModel):
     status: GraphStatus
     lane: GraphLane
     layer: int | None  # class 차선만
-    slot: float | None  # class 차선만(정수 또는 .5)
+    slot: float | None  # class 차선만. 정수 또는 이진 분수(.5·.25·.75 …: 부모는 첫·끝 자식 slot의 가운데)
     order: int  # 차선 안 순서(class 차선은 깊이 우선 전위 순서)
     flags: list[GraphNodeFlag]  # Literal 순서
     definition: str | None

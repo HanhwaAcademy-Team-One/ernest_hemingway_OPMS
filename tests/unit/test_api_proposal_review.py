@@ -18,14 +18,16 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from registry.api.app import create_app
+from registry.context import proposal_graph_builder
 from registry.contracts import (
-    OntologyProposalPage, OntologyProposalView, ProposalDecisionResult, ProposalGraphView,
+    GraphNodeView, OntologyProposalPage, OntologyProposalView, ProposalDecisionResult, ProposalGraphView,
 )
 from registry.ids import new_ulid
 from registry.ontology.catalog import SnapshotBusy, SnapshotUnreadable, VersionMeta
-from registry.ontology.source import OntologyVersionNotFound
+from registry.ontology.source import FileOntologyHistory, OntologyVersionNotFound
 from registry.proposals.digest import content_digest
 from registry.proposals.draft import ProposalDraft
+from registry.proposals.graph_service import ProposalGraphService
 from registry.proposals.graph_types import GraphBusy
 from registry.proposals.records import ProposalStatus, proposal_key
 from registry.stores.ops_repo import OntologyProposalDecisionRow, OntologyProposalRow, SqlOpsRepo
@@ -84,8 +86,9 @@ class Env:
         return self.with_services(settings=settings)
 
     def stage(self, status: ProposalStatus = "draft", *, requested_at: str | None = None,
-              check: dict[str, Any] | None = None) -> str:
-        """검토 건(문서 포함)과 제안 행 하나. status를 주면 그 상태로 맞춘다(전이 경로는 저장소 테스트가 본다)."""
+              check: dict[str, Any] | None = None, body: dict[str, Any] | None = None) -> str:
+        """검토 건(문서 포함)과 제안 행 하나. status를 주면 그 상태로 맞춘다(전이 경로는 저장소 테스트가 본다).
+        body를 주면 너트 본문 대신 그 본문을 저장한다."""
         review_id, doc_id = stage_review(self.ops)
         pid = new_ulid()
         self.store.request(proposal_id=pid, proposal_key=proposal_key(review_id, 1, "0.3.0", "1"), review_id=review_id,
@@ -93,7 +96,7 @@ class Env:
         if status not in ("queued",):
             assert self.store.transition(pid, from_={"queued"}, to="running")
         if status not in ("queued", "running", "failed"):
-            assert self.store.transition(pid, from_={"running"}, to="draft", draft=nut_body(), check_result=check or CHECK,
+            assert self.store.transition(pid, from_={"running"}, to="draft", draft=body or nut_body(), check_result=check or CHECK,
                                          new_codes=["Class:HexNut", "Class:Nut", "Property:nutHeight"],
                                          target_class="HexNut")
         if status != "draft" or requested_at is not None:
@@ -253,14 +256,73 @@ def test_graph_maps_snapshot_errors_to_409(env: Env, exc: Exception, status: int
 
 
 def test_graph_with_a_non_canonical_stored_body_is_409(env: Env) -> None:
-    """빌더가 저장된 본문을 정규형으로 읽지 못하면(pydantic ValidationError) 500이 아니라 409(저장된 데이터의 문제)."""
-    with pytest.raises(ValidationError) as caught:
-        ProposalDraft.model_validate({"classes": "x"})
-    broken = env.with_services(proposal_graphs=FakeGraphBuilder(raises=caught.value))
-    pid = broken.stage()
+    """빌더가 저장된 본문을 정규형으로 읽지 못하면 500이 아니라 409(저장된 데이터의 문제). B3-FIX-A R1부터 실제 빌더가 내는
+    도메인 예외(ProposalBodyInvalid)로 본다."""
+    broken = real_builder(env)
+    pid = broken.stage(body={"classes": "x"})
     res = broken.client.get(f"{BASE}/{pid}/graph")
     assert res.status_code == 409 and res.json()["error"]["code"] == "PROPOSAL_BODY_INVALID"
+    assert res.json()["error"]["details"]["errors"] >= 1
     assert broken.decide(pid).status_code == 409 and broken.rows() == 0
+
+
+class _Version:
+    def __init__(self, version: str) -> None:
+        self.version = version
+
+    def current_version(self) -> str:
+        return self.version
+
+
+def test_current_version_without_catalog_meta_is_not_synced(env: Env) -> None:
+    """B3-FIX-A S4: 현재 버전은 있는데 카탈로그 메타·스냅샷이 없으면(sync가 끝나지 않은 상태) A-34·A-35 accept는 404
+    ONTOLOGY_VERSION_NOT_FOUND가 아니라 409 ONTOLOGY_NOT_SYNCED다. A-34의 404는 PROPOSAL_NOT_FOUND뿐이다(4.2절)."""
+    svc = env.api.services
+    graphs = ProposalGraphService(source=_Version("9.9.9"), catalog=svc.ontology_versions.catalog,
+                                  history=FileOntologyHistory(ONTOLOGY), settings=svc.settings)
+    broken = env.with_services(proposal_graphs=graphs)
+    pid = broken.stage()
+    for res in (broken.client.get(f"{BASE}/{pid}/graph"), broken.decide(pid)):
+        assert res.status_code == 409 and res.json()["error"]["code"] == "ONTOLOGY_NOT_SYNCED", res.text
+    assert broken.rows() == 0
+
+
+def test_contract_model_error_inside_the_builder_is_500_not_409(env: Env) -> None:
+    """B3-FIX-A R1: 빌더 안에서 계약 모델을 만들다 난 ValidationError는 코드·계약 결함이다. 409 PROPOSAL_BODY_INVALID로
+    가리지 않고 500으로 드러낸다(A-34·A-35 accept 모두)."""
+    with pytest.raises(ValidationError) as caught:
+        GraphNodeView.model_validate({"id": "Class:X"})
+    broken = env.with_services(proposal_graphs=FakeGraphBuilder(raises=caught.value))
+    pid = broken.stage()
+    client = TestClient(broken.client.app, raise_server_exceptions=False)
+    assert client.get(f"{BASE}/{pid}/graph").status_code == 500
+    res = client.post(f"{BASE}/{pid}/decision", json={"reviewer": "김검토", "decision": "accept", "expected_status": "draft",
+                                                      "expected_digest": broken.digest(pid), "comment": ""})
+    assert res.status_code == 500 and broken.rows() == 0
+
+
+def real_builder(env: Env) -> Env:
+    """데모·운영과 같은 조립(context.proposal_graph_builder)의 실제 빌더. 기준은 ONTOLOGY 한 버전이다."""
+    svc = env.api.services
+    return env.with_services(proposal_graphs=proposal_graph_builder(svc.settings, svc.ontology_versions, svc.ctx,
+                                                                    FileOntologyHistory(ONTOLOGY)))
+
+
+@pytest.mark.parametrize("parents", [{"CycA": "CycB", "CycB": "CycA"}, {"SelfP": "SelfP"}], ids=["two", "self"])
+def test_graph_of_an_invalid_parent_cycle_proposal_is_200(env: Env, parents: dict[str, str]) -> None:
+    """B3-FIX-A D1: 클래스 부모 순환은 컴파일 오류(invalid)로 저장된다. 그 행의 A-34는 덮어 그리기 모드로 200이다(500 아님)."""
+    nut = nut_body()
+    klass = {k: v for k, v in nut["classes"][0].items() if k not in ("code", "parent")}
+    body = {**nut, "classes": [{**klass, "code": c, "parent": p, "key_properties": []} for c, p in parents.items()],
+            "constraints": [], "target_class": next(iter(parents))}
+    real = real_builder(env)
+    pid = real.stage("invalid", body=ProposalDraft.model_validate(body).model_dump(mode="json"))
+    res = real.client.get(f"{BASE}/{pid}/graph")
+    assert res.status_code == 200, res.text
+    view = ProposalGraphView.model_validate(res.json())
+    assert not view.basis.virtual_compiled and not view.basis.check_ok
+    assert {f"Class:{c}" for c in parents} <= {n.id for n in view.nodes}
+    assert (view.decision.allowed, view.decision.blockers) == ([], ["invalid_proposal"])
 
 
 @pytest.mark.parametrize(("exc", "retry_after"), [

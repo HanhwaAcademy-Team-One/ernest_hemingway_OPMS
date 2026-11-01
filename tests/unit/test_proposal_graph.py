@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from registry.api.ontology_views import change_view as api_change_view
 from registry.config import Settings
@@ -27,6 +28,7 @@ from registry.proposals.check import apply_draft, check_proposal, check_with_vir
 from registry.proposals.digest import content_digest
 from registry.proposals.draft import ProposalDraft, new_codes
 from registry.proposals.graph import build_graph, change_view
+from registry.proposals import graph_types
 from registry.proposals.graph_types import BuiltGraph, ProposalNotReady
 from registry.proposals.records import ProposalRecord
 from tests.ontology_util import FIXTURE_DIR
@@ -185,6 +187,17 @@ def test_no_body_is_not_ready(nut: dict[str, Any], base: CompiledOntology, setti
         build(rec, base, settings)
 
 
+def test_non_canonical_stored_body_is_a_domain_error(nut: dict[str, Any], base: CompiledOntology,
+                                                     settings: Settings) -> None:
+    """B3-FIX-A R1: 저장된 본문을 정규형으로 읽지 못하면 pydantic ValidationError가 아니라 ProposalBodyInvalid(오류 수)다.
+    API는 이 예외만 409 PROPOSAL_BODY_INVALID로 바꾸고, 그 밖의 ValidationError(계약 모델 조립 결함)는 500으로 둔다."""
+    rec = replace(record(nut, base, settings), draft={"classes": "x"})
+    with pytest.raises(graph_types.ProposalBodyInvalid) as caught:
+        build(rec, base, settings)
+    assert caught.value.proposal_id == rec.proposal_id and caught.value.errors >= 1
+    assert not isinstance(caught.value, ValidationError)
+
+
 # ---------------------------------------------------------------- changed·충돌·이미 있음·이력
 
 
@@ -314,6 +327,29 @@ def test_new_concept_with_broader_chain(nut: dict[str, Any], base: CompiledOntol
     assert material == ["Scheme:material", "Concept:SCM435", "Concept:Stainless", "Concept:SUS430", "Concept:SUS304",
                         "Concept:SUS316"]
     assert_well_formed(g)
+
+
+# ---------------------------------------------------------------- 부모 순환(B3-FIX-A D1)
+
+
+@pytest.mark.parametrize("pairs", [
+    [("CycA", "CycB"), ("CycB", "CycA")],                    # 두 클래스 순환
+    [("SelfP", "SelfP")],                                     # 자기 부모
+    [("CycA", "CycC"), ("CycB", "CycA"), ("CycC", "CycB")],  # 세 클래스 순환
+    [("CycA", "CycB"), ("CycB", "CycA"), ("Kid", "CycA")],   # 순환 아래 자식
+], ids=["two", "self", "three", "child"])
+def test_parent_cycle_is_drawn_in_overlay_mode(nut: dict[str, Any], base: CompiledOntology, settings: Settings,
+                                               pairs: list[tuple[str, str]]) -> None:
+    """LLM이 낸 순환 제안은 컴파일 오류로 invalid로 저장된다. 덮어 그리기 모드가 그 제안을 그려야 한다(500이 아니다).
+    부모를 만들지 못한 클래스는 루트(부모 없음, layer 0)로 두고, 그 클래스 아래는 그 루트에서 이어진다."""
+    body = dict(nut, classes=[new_class(c, p) for c, p in pairs], constraints=[], target_class=pairs[0][0])
+    g = build(record(body, base, settings), base, settings)
+    assert not g.basis.virtual_compiled and not g.basis.check_ok
+    codes = {c for c, _p in pairs}
+    classes = [n for n in nodes(g).values() if n.kind == "class" and n.code in codes]
+    assert {n.code for n in classes} == codes and any(n.layer == 0 for n in classes)
+    assert_well_formed(g)
+    assert dump(g) == dump(build(record(body, base, settings), base, settings))  # 순환을 끊는 자리도 결정적이다
 
 
 # ---------------------------------------------------------------- 접기(G5)

@@ -1,7 +1,7 @@
 """제안 관계 그래프(CR-010 G1~G12, 4.3절). 순수 함수 build_graph(record, basis, *, settings, history) -> BuiltGraph.
 
 순서(4.3절)
-1. 본문 = edited 또는 draft. 없으면 ProposalNotReady
+1. 본문 = edited 또는 draft. 없으면 ProposalNotReady, 정규형 ProposalDraft로 읽지 못하면 ProposalBodyInvalid
 2. check_with_virtual(본문, src=source_of(기준), current=기준, history, settings) → (현재 기준 검사, 가상 적용 또는 None).
    None이면 덮어 그리기 모드(G10): 기준 스냅샷 + 제안 본문으로 만든 읽기용 스냅샷(_overlay)으로 그리고 변경 목록은 비운다
 3. N = draft_codes(본문), P = N ∩ codes_of(기준)(already_present), C = diff_compiled(기준, 가상)의 기존 코드 변경(changed)
@@ -22,6 +22,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, get_args
 
+from pydantic import ValidationError
+
 from registry.config import Settings
 from registry.contracts import (
     GraphEdgeKind, GraphEdgeView, GraphEffectiveProperty, GraphFinding, GraphFindingSeverity, GraphFindingSource,
@@ -37,7 +39,7 @@ from registry.ontology.terms import normalize_term
 from registry.proposals.check import check_with_virtual, source_of
 from registry.proposals.digest import content_digest
 from registry.proposals.draft import ProposalDraft, ProposedClass, draft_codes, new_leaves, target_text
-from registry.proposals.graph_types import BuiltGraph, ProposalNotReady
+from registry.proposals.graph_types import BuiltGraph, ProposalBodyInvalid, ProposalNotReady
 from registry.proposals.records import ProposalRecord
 
 LANES: tuple[GraphLane, ...] = get_args(GraphLane)
@@ -61,7 +63,8 @@ def ordered_children(existing: Iterable[str], new: Iterable[str], more: str | No
 
 def class_layout(roots: Sequence[str], children: Mapping[str, Sequence[str]]) -> Layout:
     """깊이 우선 전위 순서로 order·layer, 리프는 다음 정수 slot, 부모는 첫·끝 자식 slot의 가운데. roots·children은 이미 정렬된
-    순서다(호출자가 코드순·ordered_children으로 정한다). 같은 layer의 slot은 엄격히 늘어난다."""
+    순서다(호출자가 코드순·ordered_children으로 정한다). 같은 layer의 slot은 엄격히 늘어난다. roots에서 닿지 않는 노드도
+    roots 뒤에 코드순으로 루트처럼 방문해, 입력의 모든 노드(children의 키·값)에 칸이 있다."""
     out: Layout = {}
     next_slot = 0
 
@@ -81,6 +84,9 @@ def class_layout(roots: Sequence[str], children: Mapping[str, Sequence[str]]) ->
     for root in roots:
         if root not in out:
             visit(root, 0)
+    for node in sorted({*children, *(k for kids in children.values() for k in kids)}):
+        if node not in out:  # 방어(B3-FIX-A D1): 루트에서 닿지 않는 노드(순환 등)도 코드순으로 루트처럼 둔다
+            visit(node, 0)
     return out
 
 
@@ -93,7 +99,8 @@ def _label(ko: str | None, en: str | None) -> dict[str, str | None]:
 
 def _overlay_class(code: str, c: ProposedClass, parent: CompiledClass | None, current: CompiledOntology,
                    draft: ProposalDraft) -> CompiledClass:
-    """부모의 유효 속성 + 이 제안의 제약으로만 만든 클래스(유효 속성은 부분이다, effective_partial)."""
+    """부모의 유효 속성 + 이 제안의 제약으로만 만든 클래스(유효 속성은 부분이다, effective_partial). 부모를 만들지 못했으면
+    (모르는 부모·순환·자기 부모) parent도 None이라 path([code])와 같은 루트다(B3-FIX-A D1: 칸 매기기는 parent를 본다)."""
     declared: dict[str, dict[str, Any]] = dict(current.classes[code].declared) if code in current.classes else {}
     declared |= {r.prop: {"required": r.required} for r in draft.constraints if r.class_code == code}
     props = dict(parent.properties) if parent else {}
@@ -106,7 +113,8 @@ def _overlay_class(code: str, c: ProposedClass, parent: CompiledClass | None, cu
                         tolerance_type=k.tolerance_type) for k in c.key_properties]
     inherited = list(parent.distinguishing) if parent else []
     return CompiledClass(
-        label=_label(c.label_ko, c.label_en), definition=c.definition, parent=c.parent, leaf=True,
+        label=_label(c.label_ko, c.label_en), definition=c.definition, parent=c.parent if parent is not None else None,
+        leaf=True,
         path=[*(parent.path if parent else []), code], family_root=code if keys else (parent.family_root if parent else None),
         properties=props, declared=declared, key_properties=keys or (list(parent.key_properties) if parent else []),
         distinguishing=[*inherited, *(d for d in c.distinguishing if d not in inherited)],
@@ -115,7 +123,7 @@ def _overlay_class(code: str, c: ProposedClass, parent: CompiledClass | None, cu
 
 def _overlay(current: CompiledOntology, draft: ProposalDraft) -> CompiledOntology:
     """기준 스냅샷 + 제안 본문. 해시·검증이 없는 읽기용이다(그리기만 한다). 부모를 따라 위에서부터 만들고, 모르는 부모나
-    순환이면 그 클래스를 루트로 둔다."""
+    순환이면 그 클래스를 루트(parent None)로 둔다. 순환은 코드순으로 처음 들어간 클래스에서 따라가 되돌아온 자리에서 끊는다."""
     by_code = {c.code: c for c in draft.classes}
     classes: dict[str, CompiledClass] = {k: v for k, v in current.classes.items() if k not in by_code}
 
@@ -773,7 +781,10 @@ def build_graph(record: ProposalRecord, basis: CompiledOntology, *, settings: Se
     body = record.edited or record.draft
     if not body:
         raise ProposalNotReady(record.proposal_id, record.status)
-    draft = ProposalDraft.model_validate(body)
+    try:
+        draft = ProposalDraft.model_validate(body)
+    except ValidationError as exc:  # 저장된 데이터의 문제만 도메인 예외로(B3-FIX-A R1). 그 밖의 ValidationError는 결함이다
+        raise ProposalBodyInvalid(record.proposal_id, exc.error_count()) from exc
     check, virtual = check_with_virtual(draft, src=source_of(basis), current=basis, history=history, settings=settings)
     diff = diff_compiled(basis, virtual).changes if virtual is not None else []
     b = _Builder(draft, basis, virtual if virtual is not None else _overlay(basis, draft), diff, virtual is None)

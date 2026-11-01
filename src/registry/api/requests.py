@@ -392,7 +392,10 @@ def request_proposal(svc: ApiServices, review_id: str, reviewer: str, round_seen
                 submit(Job(review_id, "propose", proposal_id=record.proposal_id))
     except QueueFull as exc:
         raise queue_full(exc) from exc
-    return proposal_view(record), 202 if created else 200
+    if created:
+        return proposal_view(record), 202
+    # 경합으로 기존 행을 돌려받았다. 위 기존 행 경로처럼 마지막 웹 판단을 싣는다(B3-FIX-A S1)
+    return proposal_view(record, deps.store.last_decisions([record.proposal_id]).get(record.proposal_id)), 200
 
 
 def _proposal_not_found(proposal_id: str) -> ApiException:
