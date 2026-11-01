@@ -1,0 +1,702 @@
+{
+  "proposal": {
+    "proposal_id": "01JBX8W0A2C4E6G8J0M2P4S6VK",
+    "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
+    "review_round": 1,
+    "status": "draft",
+    "base_version": "0.3.0",
+    "requested_by": "kim",
+    "requested_at": "2026-11-01T10:00:00+09:00",
+    "request_count": 1,
+    "target_class": "HexNut",
+    "classes": [
+      {
+        "code": "Nut",
+        "parent": "Fastener",
+        "label_ko": "너트",
+        "label_en": "Nut",
+        "definition": "볼트와 짝을 이루는 암나사 체결 부품",
+        "terms": [],
+        "key_properties": [
+          {
+            "prop": "threadSize",
+            "blocking": true,
+            "weight": null,
+            "tolerance": null,
+            "tolerance_type": null
+          },
+          {
+            "prop": "material",
+            "blocking": false,
+            "weight": null,
+            "tolerance": null,
+            "tolerance_type": null
+          }
+        ],
+        "distinguishing": [],
+        "quote": {
+          "block_id": "b2",
+          "quote": "육각너트 M8"
+        }
+      },
+      {
+        "code": "HexNut",
+        "parent": "Nut",
+        "label_ko": "육각너트",
+        "label_en": "Hex nut",
+        "definition": "머리가 육각인 너트",
+        "terms": [
+          "육각 너트"
+        ],
+        "key_properties": [],
+        "distinguishing": [
+          "nutHeight"
+        ],
+        "quote": {
+          "block_id": "b2",
+          "quote": "육각너트 M8"
+        }
+      }
+    ],
+    "properties": [
+      {
+        "key": "nutHeight",
+        "label_ko": "너트 높이",
+        "label_en": "Nut height",
+        "datatype": "decimal",
+        "canonical_unit": "mm",
+        "scheme": null,
+        "quote": {
+          "block_id": "b2",
+          "quote": "높이 6.5mm"
+        }
+      }
+    ],
+    "constraints": [
+      {
+        "class_code": "Nut",
+        "prop": "threadSize",
+        "required": true,
+        "suggested_required": true,
+        "reused": true
+      },
+      {
+        "class_code": "Nut",
+        "prop": "material",
+        "required": false,
+        "suggested_required": true,
+        "reused": true
+      },
+      {
+        "class_code": "HexNut",
+        "prop": "nutHeight",
+        "required": true,
+        "suggested_required": false,
+        "reused": false
+      }
+    ],
+    "concepts": [],
+    "reason": "문서의 품명이 육각너트이고 기존 온톨로지에는 너트 계열이 없다.",
+    "check": {
+      "errors": [],
+      "warnings": [
+        {
+          "code": "tolerance_missing",
+          "target": "Class:Nut",
+          "message": "decimal 핵심 속성에 tolerance가 없다"
+        }
+      ],
+      "impacts": []
+    },
+    "decided_by": null,
+    "decision_reason": null,
+    "applied_version": null,
+    "superseded_by": null,
+    "error_code": null,
+    "error": null,
+    "last_decision": null
+  },
+  "review_no": "rv-0008",
+  "content_digest": "v1:3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e",
+  "basis": {
+    "base_version": "0.3.0",
+    "basis_version": "0.4.0",
+    "stale": true,
+    "virtual_compiled": true,
+    "check_ok": false,
+    "required_bump": "minor"
+  },
+  "nodes": [
+    {
+      "id": "Class:MechanicalPart",
+      "kind": "class",
+      "code": "MechanicalPart",
+      "label": "기계 부품",
+      "status": "existing",
+      "lane": "class",
+      "layer": 0,
+      "slot": 0.5,
+      "order": 0,
+      "flags": [
+        "ancestor"
+      ],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Class:Fastener",
+      "kind": "class",
+      "code": "Fastener",
+      "label": "체결 부품",
+      "status": "existing",
+      "lane": "class",
+      "layer": 1,
+      "slot": 0.5,
+      "order": 1,
+      "flags": [
+        "ancestor"
+      ],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Class:Bolt",
+      "kind": "class",
+      "code": "Bolt",
+      "label": "볼트",
+      "status": "changed",
+      "lane": "class",
+      "layer": 2,
+      "slot": 0.0,
+      "order": 2,
+      "flags": [
+        "family_root",
+        "sibling"
+      ],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Class:Nut",
+      "kind": "class",
+      "code": "Nut",
+      "label": "너트",
+      "status": "new",
+      "lane": "class",
+      "layer": 2,
+      "slot": 1.0,
+      "order": 3,
+      "flags": [
+        "family_root",
+        "ancestor"
+      ],
+      "definition": "볼트와 짝을 이루는 암나사 체결 부품",
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": {
+        "block_id": "b2",
+        "quote": "육각너트 M8"
+      },
+      "hidden_count": null,
+      "effective": [
+        {
+          "prop": "threadSize",
+          "label": "나사 규격",
+          "required": true,
+          "min": null,
+          "max": null,
+          "declared_at": "Nut",
+          "key": true,
+          "blocking": true,
+          "distinguishing": false,
+          "status": "new"
+        },
+        {
+          "prop": "material",
+          "label": "재질",
+          "required": false,
+          "min": null,
+          "max": null,
+          "declared_at": "Nut",
+          "key": true,
+          "blocking": false,
+          "distinguishing": false,
+          "status": "new"
+        }
+      ],
+      "effective_partial": false,
+      "findings": [
+        {
+          "source": "check_base",
+          "severity": "warning",
+          "code": "tolerance_missing",
+          "target": "Class:Nut",
+          "message": "decimal 핵심 속성에 tolerance가 없다"
+        }
+      ]
+    },
+    {
+      "id": "Class:HexNut",
+      "kind": "class",
+      "code": "HexNut",
+      "label": "육각너트",
+      "status": "new",
+      "lane": "class",
+      "layer": 3,
+      "slot": 1.0,
+      "order": 4,
+      "flags": [
+        "target",
+        "leaf"
+      ],
+      "definition": "머리가 육각인 너트",
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": {
+        "block_id": "b2",
+        "quote": "육각너트 M8"
+      },
+      "hidden_count": null,
+      "effective": [
+        {
+          "prop": "threadSize",
+          "label": "나사 규격",
+          "required": true,
+          "min": null,
+          "max": null,
+          "declared_at": "Nut",
+          "key": true,
+          "blocking": true,
+          "distinguishing": false,
+          "status": "new"
+        },
+        {
+          "prop": "material",
+          "label": "재질",
+          "required": false,
+          "min": null,
+          "max": null,
+          "declared_at": "Nut",
+          "key": true,
+          "blocking": false,
+          "distinguishing": false,
+          "status": "new"
+        },
+        {
+          "prop": "nutHeight",
+          "label": "너트 높이",
+          "required": true,
+          "min": null,
+          "max": null,
+          "declared_at": "HexNut",
+          "key": false,
+          "blocking": false,
+          "distinguishing": true,
+          "status": "new"
+        }
+      ],
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Property:threadSize",
+      "kind": "property",
+      "code": "threadSize",
+      "label": "나사 규격",
+      "status": "existing",
+      "lane": "property",
+      "layer": null,
+      "slot": null,
+      "order": 0,
+      "flags": [
+        "key",
+        "blocking",
+        "required",
+        "reused"
+      ],
+      "definition": null,
+      "datatype": "string",
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Property:material",
+      "kind": "property",
+      "code": "material",
+      "label": "재질",
+      "status": "existing",
+      "lane": "property",
+      "layer": null,
+      "slot": null,
+      "order": 1,
+      "flags": [
+        "key",
+        "reused"
+      ],
+      "definition": null,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "scheme": "Material",
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Property:nutHeight",
+      "kind": "property",
+      "code": "nutHeight",
+      "label": "너트 높이",
+      "status": "existing",
+      "lane": "property",
+      "layer": null,
+      "slot": null,
+      "order": 2,
+      "flags": [
+        "distinguishing",
+        "required",
+        "already_present"
+      ],
+      "definition": null,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": [
+        {
+          "source": "check_basis",
+          "severity": "error",
+          "code": "not_additive",
+          "target": "Property:nutHeight",
+          "message": "이미 있는 속성을 다시 정의한다(추가만 허용)"
+        }
+      ]
+    },
+    {
+      "id": "Scheme:Material",
+      "kind": "scheme",
+      "code": "Material",
+      "label": "재질",
+      "status": "existing",
+      "lane": "concept",
+      "layer": null,
+      "slot": null,
+      "order": 0,
+      "flags": [],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Concept:SUS304",
+      "kind": "concept",
+      "code": "SUS304",
+      "label": "SUS304",
+      "status": "existing",
+      "lane": "concept",
+      "layer": null,
+      "slot": null,
+      "order": 1,
+      "flags": [
+        "selectable"
+      ],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": "Material",
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Concept:SUS316",
+      "kind": "concept",
+      "code": "SUS316",
+      "label": "SUS316",
+      "status": "existing",
+      "lane": "concept",
+      "layer": null,
+      "slot": null,
+      "order": 2,
+      "flags": [
+        "selectable"
+      ],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": "Material",
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "More:Scheme:Material:concept",
+      "kind": "more",
+      "code": "Scheme:Material:concept",
+      "label": "외 1개",
+      "status": "existing",
+      "lane": "concept",
+      "layer": null,
+      "slot": null,
+      "order": 3,
+      "flags": [],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": 1,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    },
+    {
+      "id": "Term:육각너트",
+      "kind": "term",
+      "code": "육각너트",
+      "label": "육각 너트",
+      "status": "new",
+      "lane": "term",
+      "layer": null,
+      "slot": null,
+      "order": 0,
+      "flags": [],
+      "definition": null,
+      "datatype": null,
+      "canonical_unit": null,
+      "scheme": null,
+      "quote": null,
+      "hidden_count": null,
+      "effective": null,
+      "effective_partial": false,
+      "findings": []
+    }
+  ],
+  "edges": [
+    {
+      "id": "declares:Class:HexNut->Property:nutHeight",
+      "kind": "declares",
+      "source": "Class:HexNut",
+      "target": "Property:nutHeight",
+      "status": "new",
+      "required": true,
+      "blocking": null
+    },
+    {
+      "id": "declares:Class:Nut->Property:material",
+      "kind": "declares",
+      "source": "Class:Nut",
+      "target": "Property:material",
+      "status": "new",
+      "required": false,
+      "blocking": null
+    },
+    {
+      "id": "declares:Class:Nut->Property:threadSize",
+      "kind": "declares",
+      "source": "Class:Nut",
+      "target": "Property:threadSize",
+      "status": "new",
+      "required": true,
+      "blocking": null
+    },
+    {
+      "id": "distinguished_by:Class:HexNut->Property:nutHeight",
+      "kind": "distinguished_by",
+      "source": "Class:HexNut",
+      "target": "Property:nutHeight",
+      "status": "existing",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "in_scheme:Concept:SUS304->Scheme:Material",
+      "kind": "in_scheme",
+      "source": "Concept:SUS304",
+      "target": "Scheme:Material",
+      "status": "existing",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "in_scheme:Concept:SUS316->Scheme:Material",
+      "kind": "in_scheme",
+      "source": "Concept:SUS316",
+      "target": "Scheme:Material",
+      "status": "existing",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "key_property:Class:Nut->Property:material",
+      "kind": "key_property",
+      "source": "Class:Nut",
+      "target": "Property:material",
+      "status": "new",
+      "required": null,
+      "blocking": false
+    },
+    {
+      "id": "key_property:Class:Nut->Property:threadSize",
+      "kind": "key_property",
+      "source": "Class:Nut",
+      "target": "Property:threadSize",
+      "status": "new",
+      "required": null,
+      "blocking": true
+    },
+    {
+      "id": "labels:Term:육각너트->Class:HexNut",
+      "kind": "labels",
+      "source": "Term:육각너트",
+      "target": "Class:HexNut",
+      "status": "new",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "subclass_of:Class:Bolt->Class:Fastener",
+      "kind": "subclass_of",
+      "source": "Class:Bolt",
+      "target": "Class:Fastener",
+      "status": "existing",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "subclass_of:Class:Fastener->Class:MechanicalPart",
+      "kind": "subclass_of",
+      "source": "Class:Fastener",
+      "target": "Class:MechanicalPart",
+      "status": "existing",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "subclass_of:Class:HexNut->Class:Nut",
+      "kind": "subclass_of",
+      "source": "Class:HexNut",
+      "target": "Class:Nut",
+      "status": "new",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "subclass_of:Class:Nut->Class:Fastener",
+      "kind": "subclass_of",
+      "source": "Class:Nut",
+      "target": "Class:Fastener",
+      "status": "new",
+      "required": null,
+      "blocking": null
+    },
+    {
+      "id": "uses_scheme:Property:material->Scheme:Material",
+      "kind": "uses_scheme",
+      "source": "Property:material",
+      "target": "Scheme:Material",
+      "status": "existing",
+      "required": null,
+      "blocking": null
+    }
+  ],
+  "truncated": false,
+  "findings": [],
+  "changes": [
+    {
+      "section": "class",
+      "code": "Nut",
+      "field": null,
+      "kind": "added",
+      "level": "minor",
+      "target": "Class:Nut",
+      "before_json": null,
+      "after_json": "{\"label\":\"너트\",\"parent\":\"Fastener\"}"
+    },
+    {
+      "section": "class",
+      "code": "HexNut",
+      "field": null,
+      "kind": "added",
+      "level": "minor",
+      "target": "Class:HexNut",
+      "before_json": null,
+      "after_json": "{\"label\":\"육각너트\",\"parent\":\"Nut\"}"
+    },
+    {
+      "section": "term",
+      "code": "육각너트",
+      "field": null,
+      "kind": "added",
+      "level": "minor",
+      "target": "Term:육각너트",
+      "before_json": null,
+      "after_json": "[{\"code\":\"HexNut\",\"type\":\"class\"}]"
+    },
+    {
+      "section": "class",
+      "code": "Bolt",
+      "field": "sibling_markers",
+      "kind": "changed",
+      "level": "patch",
+      "target": "Class:Bolt.sibling_markers",
+      "before_json": "[]",
+      "after_json": "[\"nutHeight\"]"
+    }
+  ],
+  "total_changes": 4,
+  "changes_truncated": false,
+  "decision": {
+    "enabled": true,
+    "demo": false,
+    "allowed": [
+      "decline"
+    ],
+    "blockers": [
+      "basis_check_failed"
+    ],
+    "history": []
+  }
+}

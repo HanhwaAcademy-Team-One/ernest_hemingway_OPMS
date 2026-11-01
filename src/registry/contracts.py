@@ -17,7 +17,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from registry import text_safety  # 표준 라이브러리만 쓰는 모듈이라 순환 import가 없다
 
-CONTRACT_VERSION = "4"
+CONTRACT_VERSION = "5"
 
 Level = Literal["error", "warning"]
 Method = Literal["llm", "code", "human"]
@@ -37,8 +37,11 @@ ActionStatus = Literal["queued", "running", "done", "failed"]
 SupplierPartSource = Literal["input", "document", "seed"]
 PartOrigin = Literal["review", "seed", "import"]  # :Part.record_origin. origin.ORIGINS와 같다(테스트로 고정, CR-002 D10)
 # 온톨로지 제안(CR-003). 상태·오류 코드는 proposals/records.py의 정의와 같다(get_args 비교 테스트로 고정, E20)
-ProposalStatus = Literal["queued", "running", "failed", "draft", "invalid", "approved", "applied", "rejected", "superseded"]
-ProposalState = Literal["requested", "ready", "invalid", "failed", "approved", "applied", "rejected"]  # 목록 요약
+# CR-010: accepted(웹 등록 승인, 관리자 반영 대기)·declined(웹 반려)를 더했다(records.STATUSES와 같은 순서)
+ProposalStatus = Literal["queued", "running", "failed", "draft", "invalid", "accepted", "declined",
+                         "approved", "applied", "rejected", "superseded"]
+ProposalState = Literal["requested", "ready", "invalid", "failed", "accepted", "declined",
+                        "approved", "applied", "rejected"]  # 목록 요약(followup.proposal_state)
 ProposalErrorCode = Literal["round_changed", "llm_error", "budget_exceeded", "no_prepared_response",
                             "server_restarted", "reset", "internal"]
 Scalar = str | float | None
@@ -208,7 +211,7 @@ class DuplicateView(ContractModel):
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
-    contract_version: Literal["4"] = CONTRACT_VERSION
+    contract_version: Literal["5"] = CONTRACT_VERSION
     review_kind: ReviewKind = "register"
     review_id: str
     review_no: str
@@ -340,6 +343,36 @@ class ProposalCheckView(ContractModel):
     impacts: list[str]  # 형제 sibling_markers 변화, 표기 순위 영향
 
 
+# ---------------------------------------------------------------- CR-010 웹 판단(계약 v5)
+
+ProposalDecision = Literal["accept", "decline"]  # records.DECISIONS와 같다(get_args 비교 테스트)
+ProposalDecisionBlocker = Literal[
+    "web_decisions_disabled",   # settings.proposal_review.web_decisions = false
+    "invalid_proposal",         # 상태 invalid: 관리자가 CLI로 reject한다(25 S4)
+    "status_not_decidable",     # 그 밖에 이 판단의 출발 상태가 아니다
+    "basis_check_failed",       # 현재 기준 check_proposal 오류(accept만 막는다, 25 D1)
+]
+DecidableStatus = Literal["draft", "accepted", "declined"]  # A-35 expected_status. WEB_DECISIONS 출발 상태의 합
+# 판 표지 + sha256(proposals/digest.py, G13·db v2 사소 2). 어기면 422
+ContentDigest = Annotated[str, Field(pattern=r"^v1:[0-9a-f]{64}$")]
+
+
+class ProposalDecisionView(ContractModel):
+    """판단 기록 한 줄(운영 DB ontology_proposal_decision). 이름·메모는 본인 확인 안 된 입력이다. 텍스트로만 그린다."""
+
+    decision_id: str  # ULID
+    seq: int  # 제안별 순번(1부터). 순서의 정본(J4)
+    decision: ProposalDecision
+    from_status: ProposalStatus
+    to_status: ProposalStatus
+    reviewer: str  # 본인 확인 안 됨(J9)
+    comment: str
+    content_digest: str  # 판단 때 본 내용 지문(G13)
+    basis_version: str | None  # 판단 때의 현재 버전(decline에서 모르면 null)
+    decided_at: str  # UTC 초 단위 ISO(표시용. 순서는 seq)
+    current: bool  # to_status == 지금 상태이고 지문이 지금 지문과 같다(J15). 거짓이면 '이전 판단'
+
+
 class OntologyProposalView(ContractModel):
     """A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42)."""
 
@@ -364,6 +397,9 @@ class OntologyProposalView(ContractModel):
     superseded_by: str | None
     error_code: ProposalErrorCode | None
     error: str | None  # 오류 코드별 고정 문장(E42)
+    # CR-010: 마지막 웹 판단(J15의 current 포함). 기본값은 C10-0만 머지돼도 기존 뷰 함수가 돌게 하려는 것이고(D24와 같은
+    # 방식), 스키마에서는 필수다(serialization). 채우는 것은 C10-2(api/views.py)
+    last_decision: ProposalDecisionView | None = None
 
 
 class ClassSuggestion(ContractModel):
@@ -1101,6 +1137,180 @@ class OntologyDiffView(ContractModel):
     proposals: list[VersionProposalRef]  # V13 조건(구간 (아래, 위]). proposal_id순
 
 
+# ---------------------------------------------------------------- CR-010 판단 요청·결과(A-35)
+
+
+class ProposalDecisionIn(ContractModel):
+    """A-35 요청. decline이면 comment가 공백이 아니어야 한다(422). expected_digest는 A-34가 준 content_digest 그대로다."""
+
+    reviewer: Reviewer
+    decision: ProposalDecision
+    expected_status: DecidableStatus
+    expected_digest: ContentDigest
+    comment: Comment = ""
+
+    @model_validator(mode="after")
+    def _decline_needs_comment(self) -> ProposalDecisionIn:
+        if self.decision == "decline" and not self.comment.strip():
+            raise ValueError("반려(decline)에는 메모가 필요합니다")
+        return self
+
+
+class ProposalDecisionState(ContractModel):
+    """판단 가능 여부(J7·J8). 화면은 이 값만 보고 단추를 그린다."""
+
+    enabled: bool  # settings.proposal_review.web_decisions
+    demo: bool  # 데모 백엔드(판단이 서버 종료와 함께 사라진다, X8)
+    allowed: list[ProposalDecision]  # 순서 accept, decline
+    blockers: list[ProposalDecisionBlocker]  # allowed에서 빠진 이유(Literal 순서)
+    history: list[ProposalDecisionView]  # seq 내림차순, proposal_review.max_decisions_shown까지
+
+
+class ProposalDecisionResult(ContractModel):
+    """A-35 응답(X2). 그래프는 싣지 않는다. 화면은 A-34를 다시 읽는다."""
+
+    proposal: OntologyProposalView
+    decision: ProposalDecisionView  # 새로 쓴 행. replayed면 같은 내용의 기존 행
+    replayed: bool
+    content_digest: str
+
+
+# ---------------------------------------------------------------- CR-010 그래프(A-34)
+
+GraphNodeKind = Literal["class", "property", "scheme", "concept", "term", "more"]
+GraphStatus = Literal["new", "changed", "existing"]
+GraphLane = Literal["class", "property", "concept", "term"]
+GraphEdgeKind = Literal[
+    "subclass_of",       # 자식 → 부모
+    "declares",          # 클래스 → 속성(그 클래스 원본에 제약이 있다)
+    "key_property",      # 계열 루트 → 핵심 속성
+    "distinguished_by",  # 클래스 → 구분 속성(own_distinguishing)
+    "uses_scheme",       # 개념형 속성 → 체계
+    "in_scheme",         # 개념 → 체계
+    "broader",           # 개념 → 상위 개념
+    "labels",            # 표기 → 대상
+    "collides_with",     # 표기 → 같은 정규화 표기를 이미 가진 다른 대상
+]
+GraphNodeFlag = Literal[
+    "target", "family_root", "leaf", "ancestor", "sibling", "key", "blocking", "distinguishing",
+    "sibling_marker", "required", "reused", "already_present", "selectable", "none_concept", "collision",
+]
+GraphFindingSource = Literal["check_basis", "check_base"]  # G8: 현재 기준 검사 / 저장된 생성 때 검사 중 남은 것
+GraphFindingSeverity = Literal["error", "warning"]
+
+
+class GraphFinding(ContractModel):
+    source: GraphFindingSource
+    severity: GraphFindingSeverity
+    code: str  # 제안 검사 코드("not_additive", "compile", "lint:W4" …)
+    target: str | None  # 노드 id 꼴(이스케이프됨)
+    message: str  # 이스케이프된 문장
+
+
+class GraphEffectiveProperty(ContractModel):
+    prop: str
+    label: str
+    required: bool
+    min: float | None
+    max: float | None
+    declared_at: str  # 이 제약을 적은 가장 가까운 클래스(자신 포함)
+    key: bool
+    blocking: bool
+    distinguishing: bool
+    status: GraphStatus
+
+
+class GraphNodeView(ContractModel):
+    id: str  # "Class:HexNut" 꼴(G6). more 노드는 "More:<부모 id>:<종류>"
+    kind: GraphNodeKind
+    code: str
+    label: str  # 라벨 ko → en → 코드. 새 요소는 LLM 문자열(텍스트로만)
+    status: GraphStatus
+    lane: GraphLane
+    layer: int | None  # class 차선만
+    slot: float | None  # class 차선만(정수 또는 .5)
+    order: int  # 차선 안 순서(class 차선은 깊이 우선 전위 순서)
+    flags: list[GraphNodeFlag]  # Literal 순서
+    definition: str | None
+    datatype: Datatype | None
+    canonical_unit: str | None
+    scheme: str | None
+    quote: ProposalQuote | None  # 새 요소의 근거 인용
+    hidden_count: int | None  # kind == "more"
+    effective: list[GraphEffectiveProperty] | None  # 새 클래스·목표 클래스만(G12)
+    effective_partial: bool  # 덮어 그리기 모드(G10)
+    findings: list[GraphFinding]
+
+
+class GraphEdgeView(ContractModel):
+    id: str  # "{kind}:{source}->{target}"
+    kind: GraphEdgeKind
+    source: str
+    target: str
+    status: GraphStatus
+    required: bool | None  # declares
+    blocking: bool | None  # key_property
+
+
+class ProposalGraphBasis(ContractModel):
+    base_version: str
+    basis_version: str  # 그래프를 계산한 Neo4j 현재 버전
+    stale: bool  # basis_version != base_version
+    virtual_compiled: bool
+    check_ok: bool  # 현재 기준 check_proposal 오류 0(J7)
+    required_bump: OntologyBump | None
+
+
+class ProposalGraphView(ContractModel):
+    """A-34. 화면은 이 값만 그린다(노드·간선·상태·배치 칸·판단 가능 여부)."""
+
+    proposal: OntologyProposalView
+    review_no: str | None
+    content_digest: str  # A-35 expected_digest로 그대로 돌려준다(G13)
+    basis: ProposalGraphBasis
+    nodes: list[GraphNodeView]  # 차선 순서(class, property, concept, term), 차선 안 order
+    edges: list[GraphEdgeView]  # id순
+    truncated: bool  # 등급 A만으로도 상한을 넘었다(G5)
+    findings: list[GraphFinding]  # 노드에 붙지 않은 검사 결과
+    changes: list[OntologyChangeView]  # CR-007 모델 그대로(G9)
+    total_changes: int
+    changes_truncated: bool
+    decision: ProposalDecisionState
+
+
+# ---------------------------------------------------------------- CR-010 목록(A-33)
+
+
+class ProposalSummaryCounts(ContractModel):
+    classes: int
+    properties: int
+    concepts: int
+    terms: int
+    check_errors: int
+    check_warnings: int
+
+
+class OntologyProposalSummary(ContractModel):
+    """A-33 목록 한 줄. target_label은 제안 본문의 라벨(LLM 문자열, 텍스트로만)."""
+
+    proposal_id: str
+    review_id: str
+    review_no: str | None
+    status: ProposalStatus
+    base_version: str
+    target_class: str | None
+    target_label: str | None
+    requested_by: str
+    requested_at: str
+    updated_at: str
+    counts: ProposalSummaryCounts
+    last_decision: ProposalDecisionView | None
+
+
+class OntologyProposalPage(Page[OntologyProposalSummary]):
+    pass
+
+
 class ErrorBody(ContractModel):
     code: str
     message: str
@@ -1113,7 +1323,7 @@ class ApiError(ContractModel):
 
 class Health(ContractModel):
     status: Literal["ok"] = "ok"
-    contract_version: Literal["4"] = CONTRACT_VERSION
+    contract_version: Literal["5"] = CONTRACT_VERSION
 
 
 # 요청(validation 스키마)과 응답(serialization 스키마). export와 테스트가 이 목록을 쓴다
@@ -1121,6 +1331,7 @@ REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     ReviewDecisionIn, DraftEditsIn, ApplyIn, ApproveIn, RejectIn, SetClassIn, ProposalRequestIn,
     RecheckIn, ReviewQueueQuery,  # CR-004
     PartSearchIn,  # CR-005
+    ProposalDecisionIn,  # CR-010
 )
 RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ReviewPayload, DraftView, DocumentView, DocumentPage, ActionView, PartSummary, PartPage, PartView,
@@ -1129,4 +1340,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     SearchPropertyView, PartSearchPage, CriterionError,  # CR-005
     SourceTextView, UploadBatchView,  # CR-006
     OntologyVersionPage, OntologyVersionView, OntologySchemaView, OntologyDiffView,  # CR-007
+    ProposalGraphView, ProposalDecisionResult, OntologyProposalPage,  # CR-010
 )

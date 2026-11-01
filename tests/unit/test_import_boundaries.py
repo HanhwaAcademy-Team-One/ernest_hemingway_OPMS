@@ -58,10 +58,11 @@ def test_checker_catches_forbidden_forms(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- 실제 import 그래프(U5 R5)
 
 # 웹 앱을 import했을 때 올라와도 되는 제안 모듈. synced는 service.reconcile(검사 9)의 판정 경로로, service는 context.py
-# (조립 지점)의 간접 경로로 허용한다. apply(원본을 바꾸는 유일한 경로)는 어떤 경로로도 올라오면 안 된다(E41)
+# (조립 지점)의 간접 경로로 허용한다. digest(CR-010 내용 지문, 순수 함수)는 stores/proposal_store.decide의 지문 대조 경로다.
+# apply(원본을 바꾸는 유일한 경로)는 어떤 경로로도 올라오면 안 된다(E41)
 ALLOWED_IN_API_PROCESS = frozenset({
     "registry.proposals", "registry.proposals.records", "registry.proposals.followup", "registry.proposals.draft",
-    "registry.proposals.check", "registry.proposals.service", "registry.proposals.synced",
+    "registry.proposals.check", "registry.proposals.service", "registry.proposals.synced", "registry.proposals.digest",
 })
 NEVER_IN_API_PROCESS = frozenset({"registry.proposals.apply"})
 
