@@ -579,8 +579,8 @@ def test_add_missing_columns_reraises_when_the_column_is_still_missing(repo: Sql
 
 # 운영 DB 코드 파일과 그 안에서 세션·연결·트랜잭션을 직접 열어도 되는 함수(8.4절 규칙 1). 새 파일은 여기에 더한다
 OPS_DB_FILES: dict[str, frozenset[str]] = {
-    "ops_repo.py": frozenset({"read_session", "write_session", "_create_engines", "_tune_sqlite_file",
-                              "_add_missing_columns", "_ensure_unique_indexes"}),
+    "ops_repo.py": frozenset({"read_session", "write_session", "_create_engines", "_create_postgres_engines",
+                              "_tune_sqlite_file", "_add_missing_columns", "_ensure_unique_indexes"}),
     "proposal_store.py": frozenset(),
 }
 FORBIDDEN_NAMES = frozenset({"Session", "_ReadOnlySession", "sessionmaker"})  # 호출하면 세션을 만든다
@@ -640,6 +640,58 @@ def test_static_check_flags_direct_calls_but_not_savepoints() -> None:
     )
     assert forbidden_calls(source, frozenset({"write_session"})) == [
         ("bad", "Session"), ("bad", "begin"), ("bad", "connect"), ("bad", "exec_driver_sql")]
+
+
+# ---------------------------------------------------------------------------- 정적: 방언 분기는 조립 지점에만(CR-009 G17)
+
+SRC_DIR = STORES_DIR.parent
+# 방언을 보는 곳(파일 → 그 안의 함수. 빈 집합이면 파일 어디서나). 운영 DB 메서드·개정 파일(migrations/versions)은 방언을 보지 않는다
+DIALECT_PLACES: dict[str, frozenset[str]] = {
+    "dburl.py": frozenset(),
+    "schema.py": frozenset(),
+    "context.py": frozenset(),
+    "stores/ops_repo.py": frozenset({"_create_engines", "shares_one_connection"}),
+}
+DIALECT_ATTRS = frozenset({"get_backend_name", "get_driver_name"})
+
+
+def dialect_uses(source: str) -> list[tuple[str, str]]:
+    """방언을 보는 표현 [(둘러싼 함수, 표현)]: get_backend_name()·get_driver_name(), X.dialect.name, X.drivername."""
+    found: list[tuple[str, str]] = []
+
+    def visit(node: ast.AST, stack: tuple[str, ...]) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            stack = (*stack, node.name)
+        if isinstance(node, ast.Attribute):
+            hit = node.attr in DIALECT_ATTRS or node.attr == "drivername" or (
+                node.attr == "name" and isinstance(node.value, ast.Attribute) and node.value.attr == "dialect")
+            if hit:
+                found.append((".".join(stack) or "<module>", ast.unparse(node)))
+        for child in ast.iter_child_nodes(node):
+            visit(child, stack)
+
+    visit(ast.parse(source), ())
+    return found
+
+
+def test_dialect_is_seen_only_at_assembly_points() -> None:
+    """G17: 방언 판별은 dburl·schema·context와 SqlOpsRepo의 엔진 생성에서만 한다(cli._ops_db의 표시용 drivername은 SQLite 경로 표기)."""
+    bad: list[str] = []
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        rel = path.relative_to(SRC_DIR).as_posix()
+        allowed = DIALECT_PLACES.get(rel)
+        for func, expr in dialect_uses(path.read_text(encoding="utf-8")):
+            if rel == "cli.py" and func == "_ops_db" and expr == "url.drivername":
+                continue
+            if allowed is None or (allowed and not set(func.split(".")) & allowed):
+                bad.append(f"{rel}:{func}: {expr}")
+    assert bad == []
+
+
+def test_dialect_checker_catches_forms() -> None:
+    source = ("def f(url, conn):\n    url.get_backend_name()\n    conn.dialect.name\n    url.drivername\n"
+              "def g(x):\n    x.name\n")
+    assert [e for _f, e in dialect_uses(source)] == ["url.get_backend_name", "conn.dialect.name", "url.drivername"]
 
 
 # ---------------------------------------------------------------------------- 데모 제품 저장소(D9)
