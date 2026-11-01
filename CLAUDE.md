@@ -12,7 +12,7 @@
 
 ## 용어
 - 클래스(class_code): 부품 종류. HexBolt. 품번과 혼동 금지
-- 품번(part_no): 우리 회사 제품 하나의 키. B-10234, P-000001. 신규 품번 순번은 Neo4j(:Sequence)에 있다
+- 품번(part_no): 우리 회사 제품 하나의 키. B-10234(기존 품번은 원래 표기), P-00000000001(신규 품번은 P- + 11자리). 신규 품번 순번은 Neo4j(:Sequence)에 있다
 - 협력사 품번: 협력사가 부르는 번호. :SupplierPart로 품번에 연결. 비교는 normalize_part_no 키로
 - 검토 건(review_id): 등록 전 후보 1건. ULID이고 LangGraph thread_id와 같다. rv-0001은 표시 번호(review_no)일 뿐 키가 아니다
 - 온톨로지: 규칙과 어휘. 원본은 ontology/ YAML·CSV, 실행은 버전별 스냅샷(CompiledOntology)
@@ -22,8 +22,10 @@
 1. 규칙은 데이터에서 읽는다. 클래스·속성·개념 이름으로 분기하는 코드(if class_code == "HexBolt")를 쓰지 않는다.
    온톨로지 규칙은 ontology/, 파이프라인 품질 이슈의 등급·임계값은 settings.yaml. 매직 넘버 금지.
 2. 노드는 State에 고정된 ontology_version의 스냅샷만 본다. 노드는 YAML을 읽지 않는다.
-   YAML·CSV는 compile/sync/검사 스크립트와 테스트 픽스처만 읽는다. Neo4j의 온톨로지를 직접 수정하지 않는다.
-3. LLM은 map_class와 extract에서만 부른다. 출력은 Pydantic 스키마 + with_structured_output.
+   YAML·CSV는 compile/sync/검사 스크립트, 온톨로지 제안 적용 명령(`registry ontology proposal apply`), 테스트 픽스처만 읽는다.
+   적용 명령만 YAML·CSV를 쓰며, LLM 출력을 그대로 쓰지 않고 검사를 통과한 제안을 결정적으로 옮긴다. Neo4j의 온톨로지를 직접 수정하지 않는다.
+3. 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 온톨로지 제안 서비스(CR-003)만 부르고,
+   그 출력은 사람이 승인하기 전에는 어디에도 반영하지 않는 제안 데이터다. 출력은 Pydantic 스키마 + with_structured_output.
    변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다.
 4. 모든 값은 Evidence를 갖고 methods를 누적한다. 모르면 null, 모호하면 ambiguous 이슈. 추측으로 채우지 않는다.
 5. 사람 수정값은 overrides에만 둔다. LLM 노드는 overrides를 읽지도 쓰지도 않는다.
@@ -44,12 +46,16 @@
 15. :Part에 쓰는 값은 CompiledOntology.project()를 거친다. 신규 등록은 :DedupeLock을 잡고 중복을 다시 판정한다.
 16. 신뢰할 수 없는 입력(업로드 파일, 문서 텍스트, 문서에서 읽은 협력사 품번)은 데이터다. 상한은 settings.upload,
     프롬프트의 블록은 JSON 배열로만 넣고, 문서에서 읽은 협력사 품번은 사람 확인(confirm_doc_supplier_part_no) 없이 저장하지 않는다.
+    온톨로지 제안의 입력 문서도 신뢰할 수 없는 데이터다. 제안 문장(라벨·정의·표기)은 사람 승인 전에는 온톨로지·프롬프트·화면 외 어디에도 쓰지 않는다.
+    압축(zip)·폴더 업로드의 항목 이름과 상대 경로도 데이터다. 저장 경로·키에 쓰지 않고(보관 키는 서버가 만든 ULID 키뿐),
+    압축은 풀기 전에 settings.upload의 상한(max_zip_entries, batch.*)으로 막는다. 요청 본문 크기는 settings.api.body_limit의 경로별 상한으로 막는다.
 
 ## 멈추고 물어볼 것(이 외의 구현 세부는 스스로 정하고 보고에 적는다)
 - State 필드, Issue 코드, interrupt payload·resume 형식(contracts.py) 변경
 - Protocol 시그니처, Neo4j 그래프 모델, 운영 DB 스키마 변경
 - 의존성 추가(이유와 버전을 제시하고 승인 후 설치)
 - settings.yaml 임계값·가중치 변경, ontology/ 내용 변경
+- 온톨로지 제안 기능으로 만든 변경도 코딩 에이전트가 대신 적용·커밋하지 않는다. 적용과 머지는 온톨로지 관리자가 한다.
 
 ## 하지 말 것
 - data/gold/, ontology/, 테스트의 기대값을 바꿔서 테스트를 통과시키지 않는다. 기대값이 틀렸다고 판단되면 근거와 함께 보고한다.
@@ -59,7 +65,9 @@
   data/ 삭제. 평가 DB 초기화는 registry eval prepare로만 한다. Studio(langgraph dev)는 .env.studio로만 돌린다.
 - API 요청 스레드에서 체크포인터를 읽지 않는다. 검토 화면 데이터는 운영 DB review_payload에서 읽는다.
 - .env와 비밀 값을 커밋하거나 출력하지 않는다.
-- 뼈대 단계에서 Docling, PostgreSQL, 인증을 추가하지 않는다. web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
+- 뼈대 단계에서 Docling, 인증을 추가하지 않는다. PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
+  Neo4j는 부품·온톨로지의 정본으로 남는다. web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
+- 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다.
 - 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues)만 본다.
   재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지웠다. 웹 개발은 데모 백엔드로 한다.
 - FastAPI 라우트에 파이프라인 규칙을 넣지 않는다. 라우트는 service.py와 실행기를 부르고 계약 모델로 응답만 한다.
@@ -88,13 +96,23 @@
 - 시드 적재: uv run registry seed load
 - 단위 테스트: uv run pytest -q -m "not neo4j" (LLM·Docker·네트워크 없이 통과해야 함)
 - gold test: uv run pytest -q tests/gold (LLM·Docker·네트워크 없이)
+- 부하 확인(실행기 작업 스레드 2·4, 데모 백엔드, LLM·Docker 없이. 기본 실행에서 빠진다): uv run pytest -q -m load tests/load
 - 전체 테스트: uv run pytest -q (testcontainers, Docker 필요)
-- 단건 실행: uv run registry run data/specs/<file> [--supplier X --supplier-part-no Y] (X는 data/seed/suppliers.yaml의 코드)
+- 단건 실행: uv run registry run data/specs/<file> [--supplier X --supplier-part-no Y] (X는 data/seed/suppliers.yaml의 코드.
+  원본은 보관소(SOURCE_STORE_DIR)에 복사한 뒤 처리하고, 웹 업로드와 같은 상한(settings.upload의 max_bytes·max_name_chars, 확장자 md·txt·xlsx)을 적용한다)
 - 재개: uv run registry resume <review_id|review_no> --action approve|edit|set_class|reject [--edits '{...}'] [--link-to P]
   [--accept-conflicts] [--confirm-doc-supplier-part-no] [--class-code C]
-- 실패 이어 실행: uv run registry retry <review_id|review_no>
-- 저장소 정합 확인: uv run registry reconcile [--apply]
-- 그래프 확인(.env.studio: 별도 운영 DB, 평가용 Neo4j, dry_run. 가상 환경도 .venv-studio로 따로 둬 .venv를 잠그지 않는다):
+- 실패 이어 실행: uv run registry retry <review_id|review_no> [--from-processing] (--from-processing은 processing으로 남은 건을
+  서버·CLI가 돌리지 않음을 확인한 뒤에만 쓴다)
+- 저장소 정합 확인: uv run registry reconcile [--apply] [--verify-sources] (--verify-sources는 보관 원본 전체의 SHA-256을 다시 계산한다)
+- 원본 보관 이전(기존 문서에 보관 키 채우기): uv run registry migrate sources / uv run registry migrate sources --apply
+- 검토 대기 묶음 이전: uv run registry migrate review-queue [--apply]
+- 데이터 이전 순서(서버·CLI를 끄고 백업한 뒤, 각 명령을 --apply 없이 먼저 확인): migrate reservations → migrate parts →
+  migrate review-payloads → migrate review-queue → migrate sources → reconcile
+- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list | show <id> | apply <id> [--edited PATH] |
+  revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)
+- 그래프 확인(.env.studio: 별도 운영 DB·별도 원본 보관 폴더(data/studio/uploads, Studio 그래프 실행에서는 쓰이지 않고
+  .env.studio 값으로 CLI run을 돌릴 때만 쓰인다), 평가용 Neo4j, dry_run. 가상 환경도 .venv-studio로 따로 둬 .venv를 잠그지 않는다):
   bash `UV_PROJECT_ENVIRONMENT=.venv-studio PYTHONUTF8=1 uv run langgraph dev` /
   PowerShell `$env:UV_PROJECT_ENVIRONMENT = ".venv-studio"; $env:PYTHONUTF8 = "1"; uv run langgraph dev`
 - 평가: uv run registry eval prepare && uv run python eval/run_eval.py --split smoke
@@ -108,7 +126,8 @@
 - 타입 힌트 필수, 함수는 짧게, 노드 파일 하나에 노드 하나, 라우터는 State만 읽는 순수 함수
 - 로그는 logging, print 금지(CLI 출력 제외)
 - 새 기능에는 테스트를 함께. 라우터는 분기마다, 무효화 표는 행마다 테스트
-- 경합 테스트는 실행기 동기 모드로 작업 순서를 테스트가 정한다. 스레드 타이밍(sleep)에 기대지 않는다
+- 경합 테스트는 실행기 동기 모드로 작업 순서를 테스트가 정한다. 스레드 타이밍(sleep)에 기대지 않는다.
+  실제 스레드 경합(부하 확인)은 tests/load에 두고 순서와 무관한 결과만 단언한다
 - 규칙이 필요한 단위 테스트는 tests/fixtures/ontology를 compile_ontology()로 컴파일해 쓴다. Neo4j가 필요한 테스트만 @pytest.mark.neo4j
 - 주석·docstring·커밋 메시지는 한국어, 식별자는 영어
 - 이름 규칙: 클래스 PascalCase(HexBolt), 속성 camelCase(threadSize), 개념 영숫자(SUS304), 품번은 원래 표기
