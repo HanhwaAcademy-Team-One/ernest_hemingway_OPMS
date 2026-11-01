@@ -304,6 +304,74 @@ def test_ontology_versions_section_is_immutable(settings: Settings) -> None:
         settings.ontology_versions.max_diff_changes = 5  # type: ignore[misc]
 
 
+# ---- part_search 절(CR-005 4.4절, PS22)
+
+SEARCH_SECTION = {  # 설계서 4.4절의 처음 값
+    "max_criteria": 12, "page_size": 20, "max_page_size": 100, "max_scan": 5000, "max_blocking_keys": 50,
+    "similar_min_score": 0.5, "non_key_weight": 0.5, "round_digits": 4,
+}
+
+
+def _with_search(tmp_path: Path, section: str) -> Path:
+    """settings.yaml의 part_search 절(다음 최상위 키 전까지)만 section으로 바꾼 사본."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(r"^part_search:.*?(?=^\S|\Z)", lambda _: section, text, flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, "settings.yaml에 part_search 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def _search_yaml(**changes: object) -> str:
+    values = {**SEARCH_SECTION, **changes}
+    return "part_search:\n" + "".join(f"  {k}: {v}\n" for k, v in values.items())
+
+
+def test_part_search_section_has_design_values(settings: Settings) -> None:
+    assert settings.part_search.model_dump() == SEARCH_SECTION
+
+
+def test_valid_part_search_section_is_accepted(tmp_path: Path) -> None:
+    path = _with_search(tmp_path, _search_yaml(max_criteria=64, page_size=1000, max_page_size=1000, max_blocking_keys=0,
+                                               similar_min_score=1, round_digits=0))
+    loaded = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).part_search
+    assert (loaded.max_criteria, loaded.max_page_size, loaded.max_blocking_keys) == (64, 1000, 0)
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("page_size", 101),  # max_page_size보다 크다
+    ("max_page_size", 1001),  # 계약 경계 SEARCH_SCHEMA_MAX_PAGE_SIZE 초과
+    ("max_criteria", 65),  # 계약 경계 SEARCH_SCHEMA_MAX_CRITERIA 초과
+    ("max_criteria", 0), ("page_size", 0), ("max_scan", 0), ("max_blocking_keys", -1), ("round_digits", -1),
+    ("similar_min_score", 0), ("similar_min_score", 1.5), ("non_key_weight", 0), ("max_scan", '"5000"'),
+])
+def test_bad_part_search_value_is_rejected(tmp_path: Path, key: str, value: object) -> None:
+    path = _with_search(tmp_path, _search_yaml(**{key: value}))
+    with pytest.raises(ValidationError, match=key):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("section", [_search_yaml(max_scan_rows=1), "part_search:\n  max_criteria: 12\n", ""])
+def test_part_search_section_rejects_unknown_or_missing_keys(tmp_path: Path, section: str) -> None:
+    path = _with_search(tmp_path, section)
+    with pytest.raises(ValidationError, match="part_search"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize(("length", "ok"), [(64, True), (256, True), (257, False)])
+def test_max_value_length_must_fit_search_schema_bound(tmp_path: Path, length: int, ok: bool) -> None:
+    """PS22: normalize.max_value_length ≤ contracts.SEARCH_SCHEMA_MAX_TEXT(요청 스키마 경계)."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count("max_value_length: 64") == 1
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.replace("max_value_length: 64", f"max_value_length: {length}"), encoding="utf-8")
+    if ok:
+        assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).normalize.max_value_length == length
+    else:
+        with pytest.raises(ValidationError, match="max_value_length"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
     empty = tmp_path / "settings.yaml"
     empty.write_text("", encoding="utf-8")
