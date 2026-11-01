@@ -839,9 +839,9 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 
 상세 설계와 근거는 [`docs/changes/CR-008-parallel-postgres.md`](changes/CR-008-parallel-postgres.md)(v2 승인, 결정 P1~P23)다. 원문 이슈는 #9 "여러 문서를 올리면 한 건씩 차례로 처리된다"와 #12 "PostgreSQL 도입 범위"다. 시간의 97% 이상이 LLM 응답 대기라(10/31 측정, 8건 63.2초) 한 프로세스 안에서 문서를 동시에 처리하고, 그 전제가 되는 결함(D1~D5, D7~D10)을 고쳤다. PostgreSQL은 넣지 않고 이전 계획(M0~M5)만 정했다. 이 절은 결정 요약만 둔다.
 
-구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(운영 DB 동시성·BUG-004, 묶음 맨 앞) → U1b(교차 검토 반영) → U2(실행기 N·`JobQueue`) → U3('처리 중' 진입) ‖ U4(화면) → U5(부하 확인·Neo4j 잠금 테스트·문서·기본값). 계약은 바뀌지 않았다. 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'(U1·U1b·U2·U3·U5)에 적었다. PRD에는 1절 범위 표(파이프라인 행), #web-api(A-02 행, '실행기', ''처리 중' 진입'), #ops-db('동시성 규칙'), #runtime('검토 payload 이전'·'운영 순서'·'동시성'·'표시 번호 정합'·'시작 정리'), 마지막 절(PostgreSQL 순서)에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(운영 DB 동시성·BUG-004, 묶음 맨 앞) → U1b(교차 검토 반영) → U2(실행기 N·`JobQueue`) → U3('처리 중' 진입) ‖ U4(화면) → U5(부하 확인·Neo4j 잠금 테스트·문서·기본값). 계약은 바뀌지 않았다. 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'(U1·U1b·U2·U3·U5)에 적었다. PRD에는 1절 범위 표(파이프라인 행), #web-api(A-02 행, '실행기', ''처리 중' 진입'), #ops-db('동시성 규칙'), #runtime('검토 payload 이전'·'운영 순서'·'동시성'·'표시 번호 정합'·'작업 없는 processing'·'시작 정리'), 마지막 절(PostgreSQL 순서)에 반영했고, 맨 앞 'CR-008 변경'과 #layout 디렉터리 트리는 묶음 문서 마무리에서 더했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
 
-**번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다): reconcile 검사 가번호 10(표시 번호 중복) → **검사 11**(CR-006 원본 보관이 10). 새 API는 없다.
+**번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다): reconcile 검사 가번호 10(표시 번호 중복) → **검사 11**(CR-006 원본 보관이 10). B2-FIX-A의 작업 없는 processing은 **검사 12**(아래). 새 API는 없다.
 
 ### 결정 요약
 
@@ -875,6 +875,12 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - **증상**: 업로드가 겹치면 서로 다른 문서·검토 건이 같은 `doc-NNNN`·`rv-NNNN`을 받았다. 고유 제약이 없어 오류 없이 저장됐고 `registry resume rv-NNNN`이 다른 건을 고를 수 있었다. 키(ULID)는 영향이 없다
 - **원인**: `next_display_no`의 `with_for_update`를 SQLite가 내지 않고, pysqlite 레거시 트랜잭션이 BEGIN을 UPDATE 직전에야 내서 두 연결이 같은 값을 읽었다(scratch 재현: 스레드 8 × 60 = 480회에 고유 77~85개)
 - **수정**: 쓰기 트랜잭션 `BEGIN IMMEDIATE`(480회 모두 고유), 첫 행 `IntegrityError` 한 번 재시도, 고유 인덱스 둘(P20). 이미 생긴 중복은 검사 11이 보고하고 사람이 정리한다
+
+### 검사 12 작업 없는 processing(B2-FIX-A)
+
+- 서버 시작 때 processing을 일괄 failed로 정리하지 않는다(슈퍼바이저 결정). CLI가 쥔 processing과 구별할 수 없고, 소유자 열은 스키마 변경이라 M3 임대로 미룬다
+- 대신 reconcile **검사 12**(`service.audit_processing`, JSON `idle_processing`)가 processing인데 진행 중인 웹 재개 작업(`api_action` queued·running)이 없는 검토 건을 표시 번호·현재 단계·마지막 갱신 시각과 함께 보고만 한다. 어긋남 수에 든다. 대기열이 서버 메모리라 지금 도는 처리 시작·다시 처리도 나온다
+- 복구는 사람이 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 `registry retry <review_id> --from-processing`(P18). CLI가 진입을 이긴 뒤 `_drive`의 try 밖에서 예외가 나 processing이 남은 경우도 같다
 
 ### 부하 확인 결과와 기본값(U5, P23)
 
@@ -912,6 +918,152 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 | M3 | 영속 작업 큐 `job` 표(`FOR UPDATE SKIP LOCKED`, 부분 고유 인덱스로 검토 건별 직렬, 임대·하트비트 펜싱, 재시작 회복 = D6 해결). `JobQueue`를 `registry/jobs.py`로 옮기고 넣기를 운영 DB 쓰기와 한 트랜잭션으로 | **승인 필요(의존성)** |
 | M4 | 다중 프로세스(API 프로세스 여럿 + 작업 프로세스 `registry worker`), `fail_stale`을 임대로 대체 | **승인 필요(의존성)** |
 | M5 | ERP·MES outbox `integration_event`(멱등 키 `(review_id, type)`, 등록 순서 7과 같은 트랜잭션) | **승인 필요(의존성)** |
+
+## 2차 묶음 요약(11/01)
+
+사용자 이슈 목록(#1~#14)에서 나온 변경 요청과 결함을 2차 묶음 통합 브랜치 `batch2`에서 구현했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했고, 슈퍼바이저가 설계서(v2)를 승인한 뒤 단위 구현 → 교차 검토 → 마무리 정리(B2-FIX-A·B2-FIX-B)를 거쳤다. 각 CR의 결정은 위의 CR 절, 본문과 달라진 점은 각 설계서 끝 '구현 중 달라진 점'이다. 계약은 묶음 전체가 `contract_version` "4" 하나로 올라갔다(PRD 9.1절 '계약 버전 기록'). 이 절은 묶음 전체를 한눈에 보는 목록이고, 사용자가 직접 할 일을 한곳에 모은다.
+
+### CR·BUG와 이슈 번호
+
+| 이슈 | 변경 | 내용 | 기록 |
+| --- | --- | --- | --- |
+| #1 | BUG-001 | 업로드 화면 '파일 선택'으로 고른 파일이 목록에 추가되지 않음 | `docs/changes/BUG-001-upload-file-input.md`, 10/31 머지(1차) |
+| #2 | CR-001 | 품번 체계(`P-` + 11자리, 예약 상태 기계) | 'CR-001 품번 체계'(1차) |
+| #3·#4·#5·#6 | CR-004 | 재확인(신규 등록 뒤 같은 부품의 대기 건), 결정 이력, 검토 사유, 대기 목록 | 'CR-004 검토 흐름' |
+| #7 | CR-003 | 온톨로지 제안 Agent(클래스 없는 부품) | 'CR-003 온톨로지 제안 Agent'(1차) |
+| #8·#14 | CR-005 | 부품 속성 검색, 분류 필터 표시 | 'CR-005 부품 탐색'. BUG-003(큰 숫자 정규화)을 함께 고침 |
+| #9·#12 | CR-008 | 여러 문서 병렬 처리, PostgreSQL 도입 범위(계획만) | 'CR-008 여러 문서 병렬 처리'. BUG-004(표시 번호 중복)를 함께 고침 |
+| #10·#11 | CR-006 | 업로드 원본 보관·근거 원본 열람, 압축·폴더 업로드 | 'CR-006 업로드 원본 보관' |
+| #13 | CR-007 | 온톨로지 스키마 버전 열람·비교 | 'CR-007 온톨로지 스키마 버전 열람' |
+| — | CR-002 | 출처 기록(`record_origin`, 'seed' 표지값 제거). 이슈 번호 없이 사용자 지시 | 'CR-002 출처 기록'(1차) |
+| — | BUG-002 | CR-003 제안 실행기 후속(결과 기록 실패의 running 고착, 화면 대기 취소·재확인, sync 뒤 apply 안내, 죽은 상수). 11/01 test/temp 머지, 묶음에서 대기 시간 초과 테스트를 가짜 시계로 결정적으로 고침 | `docs/changes/BUG-002-proposal-runner-followups.md` |
+| — | B2-FIX-A | 마무리 교차 검토 반영: CLI resume은 그래프가 멈춘 뒤에만, 실행기 넣기의 무조건 processing 쓰기 제거, 승인·재확인 저장분 확인을 작업 행 트랜잭션 안에, `RESUME_FROM` 한 곳, 이력 한 읽기 트랜잭션, reconcile 검사 12 | CR-008 설계서 '구현 중 달라진 점(B2-FIX-A)' |
+| — | B2-FIX-B | 마무리 교차 검토 반영: 목록 `page` 상한 `PAGE_MAX`, A-22 동시 실행 게이트·시한, 목록 묶음 읽기, 카드 묶음 저장값, 온톨로지 API의 Neo4j 장애 503 | CR-004·CR-005·CR-007 설계서 '구현 중 달라진 점'의 B2-FIX-B 행, PRD #web-api '목록 상한' |
+
+### 가번호 → 확정 번호
+
+설계서 본문은 승인본이라 가번호를 그대로 둔다. 코드·계약·PRD·화면·README는 확정 번호만 쓴다.
+
+| CR | 설계서 가번호 | 확정 번호 | 경로·내용 |
+| --- | --- | --- | --- |
+| CR-004 | A-19 | A-19 | `POST /drafts/{review_id}/recheck`(중복 다시 확인) |
+| CR-004 | A-20 | A-20 | `GET /reviews/{review_id}/history`(결정 이력) |
+| CR-004 | A-21 | A-21 | `GET /review-queue`(검토 대기 목록) |
+| CR-005 | A-19 | A-22 | `POST /parts/search`(부품 속성 검색) |
+| CR-005 | A-20 | A-23 | `GET /classes/{class_code}/search-properties`(검색 칸 정의) |
+| CR-006 | A-23 | A-24 | `GET /documents/{doc_id}/source`(원본 내려받기) |
+| CR-006 | A-24 | A-25 | `GET /documents/{doc_id}/source/text`(텍스트 원문) |
+| CR-006 | A-25 | A-26 | `POST /upload-batches`(묶음 업로드) |
+| CR-006 | A-26 | A-27 | `GET /upload-batches/{batch_id}`(묶음 조회) |
+| CR-006 | A-27 | A-28 | `GET /upload-batches/{batch_id}/source`(압축 원본 내려받기) |
+| CR-007 | A-19 | A-29 | `GET /ontology/versions` |
+| CR-007 | A-20 | A-30 | `GET /ontology/versions/{version}` |
+| CR-007 | A-21 | A-31 | `GET /ontology/versions/{version}/schema` |
+| CR-007 | A-22 | A-32 | `GET /ontology/versions/{base}/diff/{target}` |
+| CR-006 | reconcile 검사 10 | 검사 10 | 원본 보관(10a·10b·10b'·10c·10d·10e) |
+| CR-008 | reconcile 검사 10 | 검사 11 | 표시 번호 중복(BUG-004) |
+| B2-FIX-A | (설계서 없음) | 검사 12 | processing인데 진행 중인 웹 재개 작업이 없는 검토 건 |
+
+reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002), 9 온톨로지 제안(CR-003), 10 원본 보관(CR-006), 11 표시 번호 중복(CR-008), 12 작업 없는 processing(B2-FIX-A). 10·11·12는 모두 보고만 하고 `--apply`로도 고치지 않는다.
+
+### 사용자 반영 대기
+
+코딩 에이전트는 아래를 하지 않는다. 사용자가 확인하고 직접 반영·승인·실행한다.
+
+#### (a) CLAUDE.md 개정 문안(원문 그대로 모음)
+
+**CR-003**('CR-003 온톨로지 제안 Agent'의 'CLAUDE.md 개정 필요', 기획 4.2절 문장 그대로):
+
+| # | 위치 | 개정 전(현행 CLAUDE.md) | 개정 후 |
+| --- | --- | --- | --- |
+| ① | '반드시 지킬 원칙' 3 | "LLM은 map_class와 extract에서만 부른다." | "파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 온톨로지 제안 서비스(CR-003)만 부르고, 그 출력은 사람이 승인하기 전에는 어디에도 반영하지 않는 제안 데이터다." |
+| ② | '반드시 지킬 원칙' 2 | "YAML·CSV는 compile/sync/검사 스크립트와 테스트 픽스처만 읽는다." | "YAML·CSV는 compile/sync/검사 스크립트, 온톨로지 제안 적용 명령(`registry ontology proposal apply`), 테스트 픽스처만 읽는다. 적용 명령만 YAML·CSV를 쓰며, LLM 출력을 그대로 쓰지 않고 검사를 통과한 제안을 결정적으로 옮긴다." |
+| ③ | '멈추고 물어볼 것'(보완. 현행 항목 "settings.yaml 임계값·가중치 변경, ontology/ 내용 변경" 다음) | (없음) | "온톨로지 제안 기능으로 만든 변경도 코딩 에이전트가 대신 적용·커밋하지 않는다. 적용과 머지는 온톨로지 관리자가 한다." |
+| ④ | '반드시 지킬 원칙' 16(추가. 현행 끝 문장 "…문서에서 읽은 협력사 품번은 사람 확인(confirm_doc_supplier_part_no) 없이 저장하지 않는다." 다음) | (없음) | "온톨로지 제안의 입력 문서도 신뢰할 수 없는 데이터다. 제안 문장(라벨·정의·표기)은 사람 승인 전에는 온톨로지·프롬프트·화면 외 어디에도 쓰지 않는다." |
+| ⑤ | '하지 말 것'(추가) | (없음) | "온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다." |
+
+- '명령어' 절에 한 줄(제안, 문장은 사용자가 정한다): "- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list | show <id> | apply <id> [--edited PATH] | revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)"
+
+**CR-006**(설계서 10절 그대로):
+
+1. **'명령어' 절에 더할 줄**
+   - `- 원본 보관 이전(기존 문서에 보관 키 채우기): uv run registry migrate sources / uv run registry migrate sources --apply`
+   - `- 저장소 정합 확인` 줄을 `uv run registry reconcile [--apply] [--verify-sources]`로 바꾼다(`--verify-sources`는 보관 원본 전체의 SHA-256을 다시 계산한다)
+2. **'단건 실행' 줄 설명**: `- 단건 실행: uv run registry run data/specs/<file> [--supplier X --supplier-part-no Y] (X는 data/seed/suppliers.yaml의 코드. 원본은 보관소(SOURCE_STORE_DIR)에 복사한 뒤 처리하고, 웹 업로드와 같은 상한(settings.upload의 max_bytes·max_name_chars, 확장자 md·txt·xlsx)을 적용한다)`
+3. **원칙 16 보충**(문장 끝에 더한다): `압축(zip)·폴더 업로드의 항목 이름과 상대 경로도 데이터다. 저장 경로·키에 쓰지 않고(보관 키는 서버가 만든 ULID 키뿐), 압축은 풀기 전에 settings.upload의 상한(max_zip_entries, batch.*)으로 막는다. 요청 본문 크기는 settings.api.body_limit의 경로별 상한으로 막는다.`
+4. **'그래프 확인(.env.studio …)' 줄 괄호 안**: `별도 운영 DB` 뒤에 `·별도 원본 보관 폴더(data/studio/uploads, Studio 그래프 실행에서는 쓰이지 않고 .env.studio 값으로 CLI run을 돌릴 때만 쓰인다)`를 더한다(U5에서 문안을 고쳤다. 아래 '구현 중 달라진 점' H48)
+
+(4의 '아래'는 CR-006 설계서 안의 위치다.)
+
+**CR-008**(설계서 '사용자 반영 대기(CLAUDE.md, F7)' 그대로): '명령어' 절의 'gold test' 줄 아래에 한 줄을 더한다:
+
+```
+- 부하 확인(실행기 작업 스레드 2·4, 데모 백엔드, LLM·Docker 없이. 기본 실행에서 빠진다): uv run pytest -q -m load tests/load
+```
+
+함께 볼 문장(선택): '코드 규칙'의 "경합 테스트는 실행기 동기 모드로 작업 순서를 테스트가 정한다. 스레드 타이밍(sleep)에 기대지 않는다" 뒤에 "실제 스레드 경합(부하 확인)은 tests/load에 두고 순서와 무관한 결과만 단언한다".
+
+**문안이 없는 것**(이번 정리에서 찾았다. 문장은 사용자가 정한다):
+- CR-004의 `registry migrate review-queue [--apply]`와 B2-FIX-A의 `registry retry <review_id|review_no> --from-processing`이 CLAUDE.md '명령어'에 없다. 예: "- 검토 대기 묶음 이전: uv run registry migrate review-queue [--apply]", '실패 이어 실행' 줄 끝에 "(processing으로 남은 건은 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 --from-processing)"
+- 이전 명령 전체 순서(`ops_commands.MIGRATE_ORDER`, 아래 (d))가 CLAUDE.md에 없다
+- CR-001 이후 남은 것: '용어' 절의 품번 예시(`B-10234`, `P-000001`)가 옛 형식이다(새 형식 `P-00000000001`, '남은 일'의 'CLAUDE.md 용어 예시')
+
+#### (b) 의존성 승인(PostgreSQL M0, CR-008 설계서 9.2절)
+
+이번 묶음은 의존성을 더하지 않았다. PostgreSQL로 가려면 먼저 아래를 승인한다(설치 판은 승인 요청 때 `uv add --dry-run` 결과로 제시한다).
+
+| 의존성 | 용도 | 단계 |
+| --- | --- | --- |
+| `psycopg[binary]`(3.x) | 운영 DB PostgreSQL 드라이버(SQLAlchemy) | M1 |
+| `alembic`(권고. 대안은 버전 표 + 고정 DDL) | 운영 DB 스키마 이전 | M1 |
+| `langgraph-checkpoint-postgres`(설치된 `langgraph-checkpoint`과 맞는 판) | 체크포인터 `PostgresSaver` | M2 |
+| Compose `postgres` 서비스(이미지 태그 고정), `testcontainers[postgres]` | 로컬 실행·통합 테스트 | M1 |
+
+지금 승인할 것은 아니지만 의존성이 필요한 후속: S3·MinIO 원본 보관소(CR-006), Docling PDF 파서(개발 순서 끝).
+
+#### (c) 브라우저 확인(사람이 눈으로)
+
+단위·웹 테스트(vitest)는 통과했지만 실제 브라우저로 끝까지 눌러 본 기록이 없는 것이다. 데모 백엔드(`REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`) + `pnpm --dir web dev`로 본다.
+
+- BUG-001: 업로드 화면 '파일 선택' 버튼으로 고른 파일이 목록에 추가된다(재현 절차는 `BUG-001-upload-file-input.md`)
+- CR-004: 검토 대기(탭·묶음 소제목·클래스·협력사 필터·정렬·쪽 이동, 사유·재확인 배지), 검토 화면의 재확인 띠와 '중복 다시 확인', 결정 이력 패널(등록·반려 뒤에도), 메모 상한 안내
+- CR-005: 부품 목록의 분류 빠른 버튼·'분류 더보기' 트리 패널, 사이드바 '모든 분류…', '속성으로 찾기' 패널(같음·범위, 오류 칸 연결, 쪽 넘김)
+- CR-006: `.DS_Store`·`__MACOSX/`를 넣은 zip과 폴더 업로드 → 묶음 창(문서·건너뜀·압축 원본 내려받기) → 문서 현황 '처리 시작', 검토 화면 '원문' 탭 줄 강조, 원본 내려받기(한글 이름)(설계서 7.4절 수동 확인)
+- CR-007: 사이드바 '온톨로지 → 스키마 버전', 목록·상세·스키마 열람·두 버전 비교
+- CR-008: 여러 파일 동시 업로드의 파일별 실패 안내, 업로드 중 입력 막기, 문서 현황 `uploaded`의 '처리 시작'
+- BUG-002: 제안 대기 중 화면 이탈·검토 건 변경 때 대기가 끊기고, 시간 초과 뒤 '다시 확인'으로 다시 기다린다
+
+#### (d) 개발 DB 이전 순서(사람이 실행)
+
+1. 서버(uvicorn)와 CLI를 모두 끈다. 이전·reconcile `--apply`처럼 오래 걸리는 쓰기 명령은 서버를 끄고 돌린다(CR-008 P21)
+2. 운영 DB(`data/ops.sqlite`, 이미 WAL이면 `ops.sqlite-wal`·`ops.sqlite-shm` 포함), 체크포인트(`data/checkpoints.sqlite`), 보관 폴더(`data/uploads`)를 함께 백업한다
+3. 각 명령을 `--apply` 없이 먼저 돌려 바뀔 것을 보고, 같은 순서로 `--apply`한다(`ops_commands.MIGRATE_ORDER`): `registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply`(계약 "4". 저장된 v3 payload는 이전 전까지 A-04·A-05가 409 `PAYLOAD_OUTDATED`) → **`registry migrate review-queue --apply`**(CR-004, 대기 중인 건의 `queue_group`) → **`registry migrate sources --apply`**(CR-006, 기존 문서의 보관 키) → `registry reconcile --apply`
+4. `registry reconcile`을 다시 돌려 검사 10(남는 10d는 원본을 잃은 CLI 문서뿐), 11(표시 번호 중복이 있으면 사람이 정리하고, 정리한 뒤 다음 시작에서 고유 인덱스가 생긴다), 12(남은 processing은 확인 뒤 `registry retry <review_id> --from-processing`)를 본다
+
+- **WAL**: CR-008 뒤 서버·CLI가 운영 DB 파일을 처음 열 때 WAL로 바뀐다(파일 헤더에 영구 기록, 데이터는 그대로). `-wal`·`-shm` 파일이 생기고 `.gitignore`의 `data/*.sqlite*`가 덮는다. 운영 DB 파일은 로컬 디스크에만 둔다(네트워크 공유 폴더 불가). 되돌리려면 서버·CLI를 모두 끈 뒤 `PRAGMA journal_mode=DELETE`(사람이 실행)
+- 개발 DB를 이전하지 않고 초기화하는 길은 CR-001 D-g 절차다(사용자가 고른다). 파괴 명령(`docker compose down -v`, 데이터 삭제)은 에이전트가 실행하지 않는다
+
+#### (e) 남은 후속(모든 CR)
+
+| 출처 | 항목 | 언제 |
+| --- | --- | --- |
+| CR-004 | 사이드바 메뉴의 검토 대기 건수가 아직 A-11(`size=200`, 받은 쪽에서 `in_review`를 셈)이다. A-21 `counts.total`로 바꿀지 정한다(200건을 넘으면 작게 보인다) | 후속(웹) |
+| CR-004 | `review_task(status, queue_group)` 인덱스와 A-21 `recheck=true` 필터(F3), 이력 비용(F4), 검토자 인증 뒤 `reviewer`(F5), `registry review history` CLI(F6), 시드·들여오기 품번은 재확인 사건을 남기지 않음 | 후속 |
+| CR-004 | LangGraph를 올릴 때 `test_recheck_watermark.py`의 ⑥·⑩이 회귀 항목(전제 (a)) | LangGraph를 올릴 때 |
+| CR-005 | `blocking_key` 정합 reconcile 검사, 쪽마다 다시 읽기(결과 캐시·커서), 가중치·임계값(`non_key_weight`·`similar_min_score`) 조정, 검색 의미 확장 | 후속·사용 표본 뒤 |
+| CR-006 | S3·MinIO 보관소(의존성 승인), 보존·삭제 정책, 내려받기 권한(인증 뒤 A-24·A-25·A-27·A-28을 함께), 413 응답에 CORS 헤더 없음(같은 출처라 지금은 문제 없음) | 운영 환경·법무·SSO가 정해질 때 |
+| CR-007 | 컴파일러 형식(`COMPILER_VERSION`)을 올릴 때 변환기, A-31 페이지, 부분 10자리 이상 버전은 웹에서 열 수 없음 | 후속 |
+| CR-008 F1 | 재시작 회복(시작 때 processing → `failed(server_restarted)`, 작업 → failed, 실패한 재개 작업 다시 넣기). 그때까지 검사 12 + `retry --from-processing` | 별도 BUG·CR |
+| CR-008 F2 | PostgreSQL M1~M5 | 의존성 승인 뒤 |
+| CR-008 F3 | LLM 429 `Retry-After` 존중 | 작업 스레드 2를 켠 지금부터 |
+| CR-008 F4·F5 | 대기 중 단계 표시, 체크포인터 `list()` 사용 금지 정적 테스트 | 화면 개선·다음 실행기 변경 때 |
+| CR-008 F6 | 실제 모델로 작업 스레드 2·4 측정(공급자 429, 호출 지연. 8건 63초 → 2스레드 추정 약 37초를 확인). 통과하면 `runner_workers` 4 검토 | 비용·비밀 값을 정한 뒤 |
+| CR-008 | 보관소 읽기가 보관 폴더의 첫 쓰기와 겹칠 때 '없음' 대신 `InvalidSourceKey`(첫 업로드 전 읽기만) | 후속 |
+| B2-FIX-A | CLI resume 진입 되돌리기와 다른 실행의 결과 쓰기가 겹치는 경합의 경합(결과 값이 빠진 in_review가 남을 수 있음, 보고만) | M3 임대 때 |
+| B2-FIX(db) | `review_task.status` 인덱스, A-20 404 코드(`DRAFT_NOT_FOUND`)가 맞는지 | PostgreSQL 이전 때·후속 |
+| CR-003 | 일괄 제안 모드, 제안 품질 eval, 웹 승인(SSO 뒤), 충돌한 approved 정리 CLI | 2단계 |
+
+'구현 기록'의 '남은 일' 표에도 같은 항목이 행으로 있다(사이드바 검토 대기 건수, 재시작 회복 F1 ~ CLAUDE.md 개정 F7 등).
 
 ## 구현 기록 (Step 0~10)
 
@@ -1143,6 +1295,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 체크포인터 `list()` 금지 검사(CR-008 F5) | `get_state_history`·`checkpointer.list`를 끝까지 읽지 않는 호출을 정적 테스트로 막는다 | 다음 실행기 변경 때 |
 | 실제 모델 측정(CR-008 F6) | 작업 스레드 2·4로 실제 모델 측정(공급자 429, 호출 지연). 통과하면 `runner_workers` 4 검토 | 비용·비밀 값을 정한 뒤(S2) |
 | CLAUDE.md 개정(CR-008 F7) | '명령어' 절에 부하 확인 한 줄. 문안은 CR-008 설계서 '사용자 반영 대기' | 사용자가 반영 |
+| CLAUDE.md 개정(CR-006·2차 묶음) | CR-006 설계서 10절 1~4(명령어 `migrate sources`·`reconcile --verify-sources`, 단건 실행 설명, 원칙 16 보충, Studio 보관 폴더)와 문안이 없는 `migrate review-queue`·`retry --from-processing`·이전 순서. 모두 '2차 묶음 요약'의 '사용자 반영 대기 (a)'에 모았다 | 사용자가 반영 |
 
 ### 작업 방식
 

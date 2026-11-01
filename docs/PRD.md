@@ -2,18 +2,19 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
-> **CR-004 변경(11/01, 검토 흐름: 재확인·결정 이력·검토 사유·대기 목록)** 승인된 설계 `docs/changes/CR-004-review-workflow.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-004 절이고, 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload`의 모양과 `allowed_actions` 값은 그대로). State 필드 목록, 이슈 코드, Neo4j 그래프 모델, `ProductRepo`·`OntologySource`·`DocParser`·`LLM` Protocol, 의존성, `ontology/`, gold 기대값은 바꾸지 않는다. 바뀐 것은 재개 값 하나(`recheck`. `ReviewDecision.action` Literal), 그래프 간선 `review → dedupe`, 운영 DB 새 표 `new_part_event`와 `review_task` 열 넷, `OpsRepo` 메서드 여섯과 기존 메서드 인자 둘, settings 새 절 `review_queue`, 이슈 등록부의 짧은 이름(`IssueCode.label`), 웹 API A-19~A-21, 웹 요청의 `reviewer`·`comment` 입력 상한이다.
-> 1. **재확인 표시와 중복 다시 확인.** 검토 대기 건 B의 마지막 중복 판정 뒤에 B의 후보 조회 범위(블로킹 키, 없으면 같은 계열)로 다른 검토 건이 신규 품번을 등록하면, 목록과 검토 화면에 '재확인 필요'와 그 품번이 보인다. 표시는 저장된 표지가 아니라 읽을 때 운영 DB의 신규 품번 사건(`new_part_event`)과 B의 범위·워터마크로 계산한다. 담당자는 '중복 다시 확인'(재개 `recheck`, A-19)으로 값을 그대로 둔 채 dedupe → stage_review → review만 다시 돌린다(4·8절, 10.7절, 11절).
-> 2. **`allowed_actions`와 `resume_actions`.** payload의 `allowed_actions`는 그대로 넷이다(gold가 고정). 재개로 받는 전체 조치는 서버가 `lifecycle.resume_actions_for`로 계산하는 `resume_actions`이고, 추출 뒤면 `recheck`가 더해진다(6·9절).
-> 3. **결정 이력.** A-20이 검토 건마다 결정(검토자·시각·메모·반려 사유·연결 품번·고친 값·버린 저장분)과 결과(`applied`·`returned`·`not_applied`·`pending`·`failed`)를 상태와 무관하게 보인다. 원천은 운영 DB `review_action`과 다음 라운드 payload뿐이다(9.2절).
-> 4. **검토 사유와 대기 목록.** `DocumentView.review_reasons`(묶음·승인 가능·대표 이슈·1순위 후보)는 읽을 때 payload에서 계산한다. 새 경로 A-21이 탭·묶음·클래스·협력사 필터, 개수, 쪽 나눔을 운영 DB SQL로 한다. 묶음은 payload와 같은 트랜잭션에서 `review_task.queue_group`에 저장하고, 이미 있는 건은 `registry migrate review-queue --apply`로 채운다(9.2절, 10.7절, 11절).
-> 5. **입력 상한.** 웹 요청 모델의 `reviewer`는 1~200자·공백만 금지, `comment`는 0~1000자이고, 출력할 수 없는 문자와 보이지 않는 문자(CR-003과 같은 정의, `registry/text_safety.py`)를 422로 거부한다. A-05 저장분의 문자열 값은 `normalize.max_value_length`자까지다(9.2절).
+> **CR-008 변경(11/01, 여러 문서 병렬 처리·PostgreSQL 도입 범위)** 승인된 설계 `docs/changes/CR-008-parallel-postgres.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-008 절이고, 본문과 달라진 점(설계서의 가번호 reconcile 검사 10 → 확정 검사 11 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 2차 묶음 전체의 번호 대응과 사용자 반영 대기 목록은 `docs/DECISIONS.md`의 '2차 묶음 요약(11/01)'이다. 계약(`contract_version` "4"), State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델, 의존성, `ontology/`, gold 기대값은 바꾸지 않는다. 바뀐 것은 settings `api.runner_workers`(기본 2, 범위 1~4), 새 Protocol `JobQueue`(`api/job_queue.py`), `OpsRepo`의 새 선언(`transition_review_task`·`duplicate_display_numbers`·`review_history_rows`)과 `create_action`·`take_draft_edits_into_action`의 키워드 인자(`claim`, `create_action`만 `refuse_drafts`), 운영 DB 고유 인덱스 둘(`uq_review_task_review_no`·`uq_source_doc_doc_no`)과 SQLite 파일의 WAL, reconcile 검사 11·12다.
+> 1. **문서를 동시에 처리한다.** 실행기가 한 프로세스 안에서 작업 스레드 `api.runner_workers`개(기본 2)로 검토 건을 동시에 처리한다. 같은 review_id의 작업은 대기열(`MemoryJobQueue`)이 동시에 꺼내지 않는다(검토 건별 직렬). 그래프·체크포인터는 한 번 열어 같이 쓴다. 다중 프로세스는 SQLite에서 지원하지 않는다(9.2절 '실행기', 11절 '동시성').
+> 2. **'처리 중' 진입은 조건부 전이 하나.** review_task를 processing으로 바꾸는 길(A-02, 웹 재개, CLI `resume`·`retry`)은 모두 운영 DB 조건부 전이(`claim_review`, 웹 재개는 작업 행과 한 트랜잭션의 `claim`)라 요청·프로세스 사이에서 하나만 이긴다. 승인·재확인의 저장분 확인도 그 트랜잭션 안이다. CLI `resume`은 그래프가 그 라운드의 interrupt에서 멈춘 뒤에만, 재개 진입 상태는 `lifecycle.RESUME_FROM`(in_review) 하나다. 실행·결과 기록은 자기가 쥔 상태만 바꾼다(9.2절 ''처리 중' 진입', 11절 '재실행').
+> 3. **운영 DB 동시성 규칙.** SQLite 파일은 WAL, 쓰기는 `write_session()`(`BEGIN IMMEDIATE`), 읽기는 `read_session()`(쓰기 금지), 멱등 INSERT는 저장점 도우미 `insert_or_ignore`. 이미 있는 `data/ops.sqlite`는 처음 열 때 WAL로 바뀐다(`-wal`·`-shm` 파일, 로컬 디스크 전제). 오래 걸리는 이전·`--apply` 명령은 서버를 끄고 돌린다(10.7절 '동시성 규칙', 11절 '운영 순서').
+> 4. **BUG-004 표시 번호 중복.** 업로드가 겹치면 서로 다른 건이 같은 `rv-`·`doc-` 번호를 받던 결함을 고쳤다(쓰기 트랜잭션 `BEGIN IMMEDIATE`, 고유 인덱스 둘). 이미 생긴 중복은 reconcile 검사 11이 보고만 한다(11절 '표시 번호 정합').
+> 5. **재시작 뒤 남은 processing은 보고만.** 서버 시작 때 processing을 일괄 failed로 바꾸지 않는다(CLI가 쥔 것과 구별할 수 없다). reconcile 검사 12가 '진행 중인 웹 재개 작업이 없는 processing'을 보고하고, 사람이 확인한 뒤 `registry retry <review_id> --from-processing`으로 잇는다(B2-FIX-A, 11절 '재실행').
+> 6. **PostgreSQL은 계획만(승인 필요).** 이번 묶음에 넣지 않는다. 순서는 M1 운영 DB → M2 체크포인터 → M3 영속 작업 큐 → M4 다중 프로세스 → M5 ERP·MES outbox이고, 의존성(`psycopg`, `langgraph-checkpoint-postgres`, Alembic 권고) 승인(M0)이 먼저다(CR-008 설계서 9.2절, 개발 순서 끝).
+> 7. **함께 반영한 정리.** BUG-002(CR-003 제안 실행기 후속: 결과 기록·행 읽기 예외를 `failed(internal)`로 남겨 running 고착을 막고, 화면의 A-18 대기를 화면 이탈 때 끊고 시간 초과 뒤 '다시 확인'으로 잇는다)는 이 실행기 위에서도 그대로다. 묶음 마무리 B2-FIX-B는 쪽 나누는 목록의 `page` 상한(`PAGE_MAX`), A-22 동시 실행 게이트·시한, 온톨로지 API의 Neo4j 장애 503을 더했다(9.2절).
 
-> **CR-005 변경(11/01, 부품 탐색: 속성 검색·분류 필터)** 승인된 설계 `docs/changes/CR-005-part-search.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-005 절이고, 본문과 달라진 점(설계서의 가번호 A-19·A-20 → 확정 번호 A-22·A-23 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload` 모양은 그대로). State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델(새 쿼리는 읽기뿐, 인덱스 변경 없음), 운영 DB 스키마, 의존성, CLI, `ontology/` 내용, gold 기대값, A-08의 동작은 바꾸지 않는다. 바뀐 것은 settings 새 절 `part_search`와 본문 상한 경로 표(`api.body_limit.routes`)의 검색 행, `ProductRepo.search_candidates`(읽기 전용) 선언, 새 모듈 `normalizing.py`·`part_search.py`, 웹 API A-22·A-23과 오류 코드 셋(`CLASS_NOT_FOUND`·`INVALID_CRITERIA`·`SEARCH_TOO_BROAD`), normalize의 큰 수 처리(BUG-003)다.
-> 1. **속성값으로 등록 부품을 찾는다.** 분류를 고르고 같음·범위 조건을 주면 추출과 같은 정규화 함수로 값을 정규형으로 바꿔 비교한다(단위·표기·상위 개념을 서버가 푼다). 방식은 `all`(모두 일치)과 `similar`(블로킹 조건은 반드시 일치, 점수 ≥ `similar_min_score`)이고, 서버가 해석한 조건과 부품마다 조건별 일치를 돌려준다(9.2절 '부품 속성 검색').
-> 2. **좁혀 읽든 전체를 읽든 결과가 같다.** 블로킹 속성 조건은 정규형 값 정확 일치라 블로킹 키 인덱스로 좁힌 결과와 범위 전체를 훑은 결과가 같다(불변식 테스트). 후보가 `part_search.max_scan`을 넘으면 조용히 자르지 않고 422 `SEARCH_TOO_BROAD`다.
-> 3. **분류가 많아도 필터 막대는 한두 줄이다.** '전체' + 부품 수 순 리프 6개 + 활성 칩 + '분류 더보기'(트리 패널, 상위 분류도 선택)이고, 긴 라벨은 잘라 `title`로 보인다.
-> 4. **정수부가 15자리를 넘는 decimal 값은 숫자로 읽지 않는다(BUG-003).** 지금까지는 27자리 이상이면 normalize에서 `decimal.InvalidOperation`이 나 검토 건이 실패했다. 이제 원문을 그대로 두고 validate의 기존 `format`이 알린다(7절).
+> **CR-007 변경(11/01, 온톨로지 스키마 버전 열람)** 승인된 설계 `docs/changes/CR-007-ontology-versions.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-007 절이고, 본문과 달라진 점(설계서의 가번호 A-19~A-22 → 확정 번호 A-29~A-32 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload` 모양은 그대로). State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델(새 쿼리는 읽기뿐), 운영 DB 스키마, 의존성, CLI, `ontology/` 내용, gold 기대값, `registry ontology diff`·`sync`의 판정은 바꾸지 않는다. 바뀐 것은 settings 새 절 `ontology_versions`, 새 읽기 전용 Protocol `OntologyCatalog`, 웹 API A-29~A-32와 오류 코드 셋이다.
+> 1. **웹에서 버전 목록·스키마·두 버전 비교를 본다.** sync가 이미 보관하던 `:OntologyVersion`을 읽기만 한다. 목록과 메타데이터는 `snapshot`을 참조하지 않는 고정 쿼리이고, 스냅샷은 상세·스키마·비교에서만 상한 있는 캐시로 읽는다(9.2절, 10.3절 '버전 열람').
+> 2. **판정은 서버가 한다.** 필요한 올림(`diff_compiled`의 수준, sync 기준과 같음)·실제 올림·충분한지·내용이 같은지, 제안이 그 버전에서 새 코드를 처음 만들었는지(`introduced`)를 서버가 계산하고 화면은 값별 문구로만 옮긴다.
+> 3. **읽을 수 없는 스냅샷을 몰래 고치지 않는다.** 역직렬화 실패·해시 불일치는 상세에서 200 + `snapshot_problem`, 스키마·비교에서 409 `SNAPSHOT_UNREADABLE`이다. 적재·비교 대기 시한을 넘으면 503 `ONTOLOGY_BUSY`(+ `Retry-After`).
 
 > **CR-006 변경(11/01, 업로드 원본 보관·근거 원본 열람·압축·폴더 업로드)** 승인된 설계 `docs/changes/CR-006-source-storage.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-006 절이고, 본문과 달라진 점(설계서의 가번호 A-23~A-27 → 확정 번호 A-24~A-28 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(`DocumentView`·`PartDocumentRef`의 필드 추가와 새 응답 모델뿐, 저장되는 `ReviewPayload`·`BlockView` 모양은 그대로). State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델, 의존성, `ontology/` 내용, gold 기대값, 텍스트 파서(`read_text`·`split_blocks`·`TextParser`)는 바꾸지 않는다. 바뀐 것은 새 Protocol `SourceFileStore`와 `RegistryContext.sources`, 운영 DB 새 표 `upload_batch`·`source_doc` 열 셋·인덱스 둘, `OpsRepo` 메서드 여덟과 `add_source_doc` 인자 셋, settings 새 키(`upload.max_name_chars`·`max_zip_entries`·`batch`, `api.max_concurrent_downloads`·`body_limit`)와 환경 필드 `SOURCE_STORE_DIR`, 웹 API A-24~A-28과 A-01의 422 `FILENAME_TOO_LONG`, reconcile 검사 10, 새 명령 `registry migrate sources`, CLI `run`의 업로드 정책·보관이다.
 > 1. **모든 업로드 원본을 기한 없이 보관한다.** A-01, 묶음 업로드(A-26), CLI `run`이 원본을 보관소(`SOURCE_STORE_DIR`, 기본 `data/uploads`)에 서버가 만든 키(`{doc_id}.{확장자}`, `archives/{batch_id}.zip`)로 덮어쓰지 않고 두고 `source_doc.storage_key`를 남긴다. 삭제 경로는 없다(10.7절 '원본 보관').
@@ -22,10 +23,18 @@ Oct 30, 2026 · @김대영 · v0.3.8
 > 4. **입구 보호.** 요청 본문 크기를 경로별 상한 표(`api.body_limit`)로 앱 입구에서 막는다(413 `REQUEST_TOO_LARGE`). 다른 CR은 표에 한 줄을 더한다(CR-005 검색 행).
 > 5. **정합·이전.** reconcile 검사 10(원본 없음·크기·해시·보관소에만 있는 파일·남은 임시 파일·보관하지 않은 문서·등록 중 멈춘 묶음, 모두 보고만)과 기존 행에 보관 키를 채우는 `registry migrate sources [--apply]`(11절).
 
-> **CR-007 변경(11/01, 온톨로지 스키마 버전 열람)** 승인된 설계 `docs/changes/CR-007-ontology-versions.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-007 절이고, 본문과 달라진 점(설계서의 가번호 A-19~A-22 → 확정 번호 A-29~A-32 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload` 모양은 그대로). State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델(새 쿼리는 읽기뿐), 운영 DB 스키마, 의존성, CLI, `ontology/` 내용, gold 기대값, `registry ontology diff`·`sync`의 판정은 바꾸지 않는다. 바뀐 것은 settings 새 절 `ontology_versions`, 새 읽기 전용 Protocol `OntologyCatalog`, 웹 API A-29~A-32와 오류 코드 셋이다.
-> 1. **웹에서 버전 목록·스키마·두 버전 비교를 본다.** sync가 이미 보관하던 `:OntologyVersion`을 읽기만 한다. 목록과 메타데이터는 `snapshot`을 참조하지 않는 고정 쿼리이고, 스냅샷은 상세·스키마·비교에서만 상한 있는 캐시로 읽는다(9.2절, 10.3절 '버전 열람').
-> 2. **판정은 서버가 한다.** 필요한 올림(`diff_compiled`의 수준, sync 기준과 같음)·실제 올림·충분한지·내용이 같은지, 제안이 그 버전에서 새 코드를 처음 만들었는지(`introduced`)를 서버가 계산하고 화면은 값별 문구로만 옮긴다.
-> 3. **읽을 수 없는 스냅샷을 몰래 고치지 않는다.** 역직렬화 실패·해시 불일치는 상세에서 200 + `snapshot_problem`, 스키마·비교에서 409 `SNAPSHOT_UNREADABLE`이다. 적재·비교 대기 시한을 넘으면 503 `ONTOLOGY_BUSY`(+ `Retry-After`).
+> **CR-005 변경(11/01, 부품 탐색: 속성 검색·분류 필터)** 승인된 설계 `docs/changes/CR-005-part-search.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-005 절이고, 본문과 달라진 점(설계서의 가번호 A-19·A-20 → 확정 번호 A-22·A-23 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload` 모양은 그대로). State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델(새 쿼리는 읽기뿐, 인덱스 변경 없음), 운영 DB 스키마, 의존성, CLI, `ontology/` 내용, gold 기대값, A-08의 동작은 바꾸지 않는다. 바뀐 것은 settings 새 절 `part_search`와 본문 상한 경로 표(`api.body_limit.routes`)의 검색 행, `ProductRepo.search_candidates`(읽기 전용) 선언, 새 모듈 `normalizing.py`·`part_search.py`, 웹 API A-22·A-23과 오류 코드 셋(`CLASS_NOT_FOUND`·`INVALID_CRITERIA`·`SEARCH_TOO_BROAD`), normalize의 큰 수 처리(BUG-003)다.
+> 1. **속성값으로 등록 부품을 찾는다.** 분류를 고르고 같음·범위 조건을 주면 추출과 같은 정규화 함수로 값을 정규형으로 바꿔 비교한다(단위·표기·상위 개념을 서버가 푼다). 방식은 `all`(모두 일치)과 `similar`(블로킹 조건은 반드시 일치, 점수 ≥ `similar_min_score`)이고, 서버가 해석한 조건과 부품마다 조건별 일치를 돌려준다(9.2절 '부품 속성 검색').
+> 2. **좁혀 읽든 전체를 읽든 결과가 같다.** 블로킹 속성 조건은 정규형 값 정확 일치라 블로킹 키 인덱스로 좁힌 결과와 범위 전체를 훑은 결과가 같다(불변식 테스트). 후보가 `part_search.max_scan`을 넘으면 조용히 자르지 않고 422 `SEARCH_TOO_BROAD`다.
+> 3. **분류가 많아도 필터 막대는 한두 줄이다.** '전체' + 부품 수 순 리프 6개 + 활성 칩 + '분류 더보기'(트리 패널, 상위 분류도 선택)이고, 긴 라벨은 잘라 `title`로 보인다.
+> 4. **정수부가 15자리를 넘는 decimal 값은 숫자로 읽지 않는다(BUG-003).** 지금까지는 27자리 이상이면 normalize에서 `decimal.InvalidOperation`이 나 검토 건이 실패했다. 이제 원문을 그대로 두고 validate의 기존 `format`이 알린다(7절).
+
+> **CR-004 변경(11/01, 검토 흐름: 재확인·결정 이력·검토 사유·대기 목록)** 승인된 설계 `docs/changes/CR-004-review-workflow.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-004 절이고, 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload`의 모양과 `allowed_actions` 값은 그대로). State 필드 목록, 이슈 코드, Neo4j 그래프 모델, `ProductRepo`·`OntologySource`·`DocParser`·`LLM` Protocol, 의존성, `ontology/`, gold 기대값은 바꾸지 않는다. 바뀐 것은 재개 값 하나(`recheck`. `ReviewDecision.action` Literal), 그래프 간선 `review → dedupe`, 운영 DB 새 표 `new_part_event`와 `review_task` 열 넷, `OpsRepo` 메서드 여섯과 기존 메서드 인자 둘, settings 새 절 `review_queue`, 이슈 등록부의 짧은 이름(`IssueCode.label`), 웹 API A-19~A-21, 웹 요청의 `reviewer`·`comment` 입력 상한이다.
+> 1. **재확인 표시와 중복 다시 확인.** 검토 대기 건 B의 마지막 중복 판정 뒤에 B의 후보 조회 범위(블로킹 키, 없으면 같은 계열)로 다른 검토 건이 신규 품번을 등록하면, 목록과 검토 화면에 '재확인 필요'와 그 품번이 보인다. 표시는 저장된 표지가 아니라 읽을 때 운영 DB의 신규 품번 사건(`new_part_event`)과 B의 범위·워터마크로 계산한다. 담당자는 '중복 다시 확인'(재개 `recheck`, A-19)으로 값을 그대로 둔 채 dedupe → stage_review → review만 다시 돌린다(4·8절, 10.7절, 11절).
+> 2. **`allowed_actions`와 `resume_actions`.** payload의 `allowed_actions`는 그대로 넷이다(gold가 고정). 재개로 받는 전체 조치는 서버가 `lifecycle.resume_actions_for`로 계산하는 `resume_actions`이고, 추출 뒤면 `recheck`가 더해진다(6·9절).
+> 3. **결정 이력.** A-20이 검토 건마다 결정(검토자·시각·메모·반려 사유·연결 품번·고친 값·버린 저장분)과 결과(`applied`·`returned`·`not_applied`·`pending`·`failed`)를 상태와 무관하게 보인다. 원천은 운영 DB `review_action`과 다음 라운드 payload뿐이다(9.2절).
+> 4. **검토 사유와 대기 목록.** `DocumentView.review_reasons`(묶음·승인 가능·대표 이슈·1순위 후보)는 읽을 때 payload에서 계산한다. 새 경로 A-21이 탭·묶음·클래스·협력사 필터, 개수, 쪽 나눔을 운영 DB SQL로 한다. 묶음은 payload와 같은 트랜잭션에서 `review_task.queue_group`에 저장하고, 이미 있는 건은 `registry migrate review-queue --apply`로 채운다(9.2절, 10.7절, 11절).
+> 5. **입력 상한.** 웹 요청 모델의 `reviewer`는 1~200자·공백만 금지, `comment`는 0~1000자이고, 출력할 수 없는 문자와 보이지 않는 문자(CR-003과 같은 정의, `registry/text_safety.py`)를 422로 거부한다. A-05 저장분의 문자열 값은 `normalize.max_value_length`자까지다(9.2절).
 
 > **CR-003 변경(11/01, 온톨로지 제안 Agent)** 승인된 설계 `docs/changes/CR-003-ontology-agent.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-003 절이고, 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 있다. 계약은 `contract_version` "3"으로 올렸다(9.1절). State 필드, 이슈 코드, interrupt payload(`ReviewPayload`)의 필드, resume 형식, Neo4j 그래프 모델, 의존성, `ontology/` 내용, gold 기대값은 바꾸지 않는다. 바뀐 것은 settings 새 절 `ontology_proposal`, 운영 DB 새 표 `ontology_proposal`, 새 Protocol(`ProposalStore`·`OntologyHistory`·`ProposalGenerator`)과 `OpsRepo.list_review_actions` 선언이다.
 > 1. **set_class는 현재 규칙 버전으로 다시 고정한다.** 리프 검사를 현재 스냅샷으로 하고 `ontology_version`을 현재 버전으로 바꾼다. 버전이 달랐으면 review 단계에 `ontology_changed`를 남긴다. 화면의 클래스 목록(A-15, 현재 버전)과 검증 버전이 같아져, sync 뒤 새 클래스를 골라도 `invalid_decision`이 나지 않는다(4절, 7절 review ②·④, 9절).
@@ -641,7 +650,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - 선택 필드와 null 허용을 구분한다. 생략 가능한 필드는 기본값을 주고(`accept_conflicts: bool = False`), 값으로 null을 받는 필드만 `X | None`으로 둔다. 그래야 생성된 TS 타입이 `string | null | undefined`로 흐려지지 않는다.
 - `review_kind`는 검토 건의 종류다. 뼈대는 `"register"`만 쓰고, 확장 기능에서 `"change"`(등록 후 속성 변경)를 더한다. 자리를 미리 두어 확장 때 계약 버전을 올리지 않게 한다. 화면은 모르는 값이 오면 읽기 전용으로 그린다.
 - v0.3.2의 계약 변경(계산되는 `allowed_actions`, `review_kind`)과 v0.3.4의 계약 변경(ULID와 표시 번호, `candidates`, `PropertyView`의 자료형·선택지, 클래스 없음, `review_round`, `supplier_part_source`, `confirm_doc_supplier_part_no`, `ActionView`)은 Step 0w 완료 전 변경이므로 `contract_version`은 "1"을 유지한다. Step 0w 완료 이후의 변경부터 버전을 올린다.
-- **계약 버전 기록**: "1"은 Step 0w부터 CR-001까지다. **"2"는 CR-002(11/01)**다. `PartView`에 필수 필드 `origin`(`"review" | "seed" | "import"`)을 더하고 `created_by_review`를 `str | None`으로 바꿨다. 이전 예시(`origin` 없음)가 새 스키마를 통과하지 못하는 비호환 변경이라 버전을 올렸다(`scripts/check_contract_compat.py`는 버전이 같을 때만 이전 예시를 검사한다). 같이 올라간 것은 `ReviewPayload`·`DraftView`·`Health`의 `contract_version` 값뿐이다. **"3"은 CR-003(11/01)**이다. 온톨로지 제안 응답 모델(`OntologyProposalView`와 하위 모델, `ClassSuggestion`, `ClassAssignment`, `ProposalRequestIn`, 상태 Literal `ProposalStatus`·`ProposalState`·`ProposalErrorCode`), `DraftView`의 필수 필드 넷, `DocumentView.proposal_state`를 더했다. 저장되는 `ReviewPayload`의 필드는 바꾸지 않았다(9.2절). 그래서 v2로 저장된 payload는 버전 값만 바꾸면 v3 모델로 검증되고, `registry migrate review-payloads --apply`가 변환 규칙 없이 올린다(`tests/fixtures/contracts_v2/`의 v2 사본으로 테스트한다). `ProposalStatus`·`ProposalErrorCode`는 `proposals/records.py`의 정의와 같음을 `get_args` 비교 테스트가 고정한다. 다음 비호환 변경은 "4"다(확장 '등록 후 속성 변경'·'제품과 BOM'도 그때 4). **"4"는 2차 묶음(11/01)**이다. 묶음의 계약 변경(CR-004~CR-007)을 한 번에 올렸다. CR-004분은 재개 값 `recheck`(`ResumeAction` = 기존 넷 + `recheck`. `ReviewDecisionIn.action`의 타입이고 `ActionKind`에도 `recheck`), 웹 요청 모델의 입력 타입 `Reviewer`·`Comment`(상수 `REVIEWER_MAX_LEN = 200`·`COMMENT_MAX_LEN = 1000`. `DraftEditsIn`·`ApplyIn`·`ApproveIn`·`RejectIn`·`SetClassIn`·`RecheckIn`·`ProposalRequestIn`), 새 요청 `RecheckIn`·`ReviewQueueQuery`, `DocumentView.review_reasons`·`recheck`, `DraftView.resume_actions`, 목록·이력 응답(`ReviewQueuePage`·`ReviewQueueCounts`, `ReviewHistoryView`·`ReviewHistoryEntry`)과 그 Literal(`QueueGroup`·`QueueTab`·`QueueOrder`·`HistoryAction`·`HistoryOutcome`)이다. 그래프 계약 `ReviewDecisionIn`에는 입력 상한을 두지 않는다(체크포인트에 든 옛 재개 값이 노드 재실행 때 새 규칙에 걸려 이미 기록한 `review_action`과 어긋나지 않게, CR-004 D19). 저장되는 `ReviewPayload`의 필드·값 규칙(`allowed_actions` 포함)은 그대로라 v3 payload는 버전 값만 바꾸면 v4로 검증된다(`registry migrate review-payloads --apply`, `tests/fixtures/contracts_v3/`).
+- **계약 버전 기록**: "1"은 Step 0w부터 CR-001까지다. **"2"는 CR-002(11/01)**다. `PartView`에 필수 필드 `origin`(`"review" | "seed" | "import"`)을 더하고 `created_by_review`를 `str | None`으로 바꿨다. 이전 예시(`origin` 없음)가 새 스키마를 통과하지 못하는 비호환 변경이라 버전을 올렸다(`scripts/check_contract_compat.py`는 버전이 같을 때만 이전 예시를 검사한다). 같이 올라간 것은 `ReviewPayload`·`DraftView`·`Health`의 `contract_version` 값뿐이다. **"3"은 CR-003(11/01)**이다. 온톨로지 제안 응답 모델(`OntologyProposalView`와 하위 모델, `ClassSuggestion`, `ClassAssignment`, `ProposalRequestIn`, 상태 Literal `ProposalStatus`·`ProposalState`·`ProposalErrorCode`), `DraftView`의 필수 필드 넷, `DocumentView.proposal_state`를 더했다. 저장되는 `ReviewPayload`의 필드는 바꾸지 않았다(9.2절). 그래서 v2로 저장된 payload는 버전 값만 바꾸면 v3 모델로 검증되고, `registry migrate review-payloads --apply`가 변환 규칙 없이 올린다(`tests/fixtures/contracts_v2/`의 v2 사본으로 테스트한다). `ProposalStatus`·`ProposalErrorCode`는 `proposals/records.py`의 정의와 같음을 `get_args` 비교 테스트가 고정한다. 다음 비호환 변경은 "4"다(확장 '등록 후 속성 변경'·'제품과 BOM'도 그때 4). **"4"는 2차 묶음(11/01)**이다. 묶음의 계약 변경(CR-004~CR-007)을 한 번에 올렸다. CR-004분은 재개 값 `recheck`(`ResumeAction` = 기존 넷 + `recheck`. `ReviewDecisionIn.action`의 타입이고 `ActionKind`에도 `recheck`), 웹 요청 모델의 입력 타입 `Reviewer`·`Comment`(상수 `REVIEWER_MAX_LEN = 200`·`COMMENT_MAX_LEN = 1000`. `DraftEditsIn`·`ApplyIn`·`ApproveIn`·`RejectIn`·`SetClassIn`·`RecheckIn`·`ProposalRequestIn`), 새 요청 `RecheckIn`·`ReviewQueueQuery`, `DocumentView.review_reasons`·`recheck`, `DraftView.resume_actions`, 목록·이력 응답(`ReviewQueuePage`·`ReviewQueueCounts`, `ReviewHistoryView`·`ReviewHistoryEntry`)과 그 Literal(`QueueGroup`·`QueueTab`·`QueueOrder`·`HistoryAction`·`HistoryOutcome`)이다. 그래프 계약 `ReviewDecisionIn`에는 입력 상한을 두지 않는다(체크포인트에 든 옛 재개 값이 노드 재실행 때 새 규칙에 걸려 이미 기록한 `review_action`과 어긋나지 않게, CR-004 D19). 저장되는 `ReviewPayload`의 필드·값 규칙(`allowed_actions` 포함)은 그대로라 v3 payload는 버전 값만 바꾸면 v4로 검증된다(`registry migrate review-payloads --apply`, `tests/fixtures/contracts_v3/`). 다음 비호환 변경(확장 '등록 후 속성 변경'·'제품과 BOM' 포함)은 "5"다.
 - `contract_version`을 올리지 않은 변경은 하위 호환이어야 한다. CI는 이전 커밋의 `contracts/examples/*.json`이 새 스키마를 통과하는지 검사한다.
 - **저장된 검토 payload의 버전**(CR-002): 운영 DB `review_payload`의 payload는 만들 때의 `contract_version`을 그대로 갖는다. A-04·A-05는 저장된 버전이 현재와 다르면 읽을 때 몰래 바꾸지 않고 409 `PAYLOAD_OUTDATED`로 알린다(A-05는 저장하기 전에 멈춘다). 계약 버전을 올리면 운영자가 `registry migrate review-payloads --apply`로 저장된 payload를 올린다(11절). 재개 요청(A-06·A-07·A-12·A-13)은 저장된 payload를 계약 모델로 검증하지 않고 현재 라운드만 읽으며, 재개는 체크포인트로 한다. 그래서 옛 버전 payload여도 재개는 동작한다. 의도한 동작이다(재개 뒤 다시 멈추면 새 라운드의 payload는 현재 버전으로 저장된다).
 - `uv run registry contracts export`가 `contracts/registry_api.schema.json`(모든 모델의 JSON Schema)과 `contracts/examples/*.json`(9절 payload·resume 예시, 9.2절 응답 예시)을 만든다. 둘 다 생성물이므로 직접 고치지 않는다.
@@ -1323,6 +1332,7 @@ api:
 - **출처 정합**(CR-002 D15): reconcile은 이어서 `:Part`의 출처를 검사한다. 모두 보고만 하고(`--apply`로 고치지 않는다) 어긋남 수에 넣는다. ⑥ `record_origin`이 없는 `:Part`(이전 전 데이터. `registry migrate parts --apply`를 안내하고, 그 뒤에도 남으면 사람이 판단한다) ⑦a `review`인데 `created_by_review`가 없음 ⑦b `seed`·`import`인데 `created_by_review`가 있음 ⑧ 현재 형식이고 같은 번호의 `used` 예약이 있는 `:Part`인데 예약 출처가 `record_origin`과 다르거나, `review`인데 예약 `review_id`가 `created_by_review`와 다름(`origin`이 없는 이전 예약은 `review`로 본다). 한 품목을 여러 검사에서 겹쳐 세지 않는다: 출처가 없으면 ⑥만, `review`인데 `created_by_review`가 없으면 ⑦a만 보고하고, 예약이 없거나 다른 접두어인 품번은 ⑧에서 빠진다(③의 몫). `created_by_review`의 ULID 형식은 검사하지 않는다. 읽기는 같은 `RegistryAudit`가 하고 비교는 Python이 한다(10.3절 'null 안전 비교').
 - **원본 보관 정합**(CR-006 H38, reconcile 검사 10, `sources/audit.py`의 순수 함수 `audit_sources`): `registry reconcile`은 운영 DB `source_doc`·`upload_batch`(`list_source_docs`·`list_upload_batches`)와 보관소(`ctx.sources`)를 맞춰 본다. **모두 보고만 하고 `--apply`로도 고치지 않는다**(파일은 다시 만들 수 없고, 지우기는 파괴 작업이다). 모두 어긋남 수에 넣는다(10d 포함). 10a 키는 있는데 파일 없음 / 10b 크기가 `size_bytes`와 다름(기본은 `stat`만) / 10b' `--verify-sources`면 보관 원본 전체를 스트리밍으로 읽어 SHA-256 비교 / 10c 보관소에만 있는 키(어느 행도 가리키지 않음. 출력은 "업로드 중이거나 같은 보관 폴더를 쓰는 다른 운영 DB의 파일일 수 있음") / 10c 남은 임시 파일(`{키}.tmp-{ULID}`, 이름·크기·수정 시각. 업로드 중이면 곧 사라지고, 남아 있으면 쓰기 도중 멈췄거나 백신 잠금으로 지우지 못한 것이다. 나이 기준 숫자는 두지 않는다) / 10d `storage_key`가 없는 문서(`registry migrate sources --apply` 안내, 그 뒤에도 남으면 원본 파일을 잃은 문서) / 10e `registering`으로 남은 묶음(등록 도중 멈춤. 등록된 문서는 각자 온전하다). 문서 행과 압축 원본 행을 함께 보고, 한 행을 10a와 10b에 겹쳐 세지 않는다(파일이 없으면 10a만, 크기가 다르면 해시는 보지 않는다). `keys()`는 보관소 루트와 `archives/` 한 단계만 본다(재귀 없음). JSON 출력은 `"sources"`이고 줄 출력은 `- 10 …` 꼴이다. 보관소가 없으면 `require`가 실패한다(None 분기 없음)
 - **표시 번호 정합**(CR-008 P20, BUG-004, reconcile 검사 11): `registry reconcile`은 같은 `rv-`·`doc-` 번호를 가진 검토 건·문서를 번호와 그 review_id·doc_id로 보고한다(`OpsRepo.duplicate_display_numbers`, JSON 출력은 `display_numbers`). 보고만 하고 `--apply`로 고치지 않는다. 어긋남 수에는 중복된 번호의 수가 들어간다. 키는 ULID라 저장소 간 정합은 깨지지 않지만 `registry resume rv-NNNN`이 다른 건을 고를 수 있으므로 사람이 정리하고, 정리한 뒤 다음 시작에서 고유 인덱스가 생긴다(10.7절 '동시성 규칙').
+- **작업 없는 processing**(B2-FIX-A, reconcile 검사 12, `service.audit_processing`): `registry reconcile`은 processing인데 진행 중인 웹 재개 작업(`api_action` queued·running)이 없는 검토 건을 표시 번호·현재 단계·마지막 갱신 시각과 함께 보고한다(JSON 출력은 `idle_processing`). 보고만 하고 `--apply`로 고치지 않으며 어긋남 수에 건수가 들어간다. 대기열은 서버 메모리라 CLI에서 보이지 않으므로 서버·CLI가 지금 돌리는 처리 시작·다시 처리도 나온다. 사람이 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 `registry retry <review_id> --from-processing`으로 잇는다(위 '재실행'). 서버 시작 때 일괄 정리는 하지 않는다(소유자 구별은 CR-008 M3 임대).
 - **예약 이전**: `registry migrate reservations`는 이전 데이터를 지금 모델로 옮긴다. 옛 모양(review_id마다 노드 하나 + `voided` 목록)을 번호마다 노드 하나로 바꾸고(D20), 이어서 같은 트랜잭션에서 `origin`이 없는 예약에 `origin=review`를 채우고(T10), `active`인데 같은 번호의 `:Part`를 그 검토 건이 만든 예약을 `used`로 바꾼다(T9, `used_at = p.created_at`). 기본은 dry run이고 `--apply`일 때만 쓴다. 다시 돌리면 대상이 없다. 형식은 기록하지 않는다. 종료된 검토 건의 `active` 예약은 운영 DB를 봐야 하므로 reconcile이 맡는다.
 - **품목 출처 이전**(CR-002 D11): `registry migrate parts`는 기존 데이터가 있는 DB의 `:Part`·`REFERS_TO`를 새 모양으로 옮긴다. 기본은 dry run이고, `--apply`면 한 쓰기 트랜잭션에서 다시 읽고 분류한 뒤 쓴다(계획과 적용 사이의 변화를 피한다). 다시 돌리면 대상이 없다(멱등). ① `record_origin`이 없는 `:Part`를 `created_by_review`로 분류한다(분류는 Python): 옛 표지값 `'seed'`면 `record_origin=seed`로 하고 `created_by_review`를 지운다, ULID면 `record_origin=review`(`created_by_review`는 그대로), 그 밖(null, `rv-0001` 같은 표시 번호, 테스트용 키)은 쓰지 않고 보고만 한다(검사 ⑥이 계속 보고한다) ② `record_origin=seed`인데 옛 표지값 `created_by_review='seed'`가 남은 `:Part`(CR-002 구현 중간 단계의 코드로 seed load한 DB)는 `created_by_review`를 지운다 ③ `review_id='seed'`인 `REFERS_TO`는 `source=seed`면 `review_id`를 지우고, 아니면 불일치로 보고만 한다. 이미 덮어쓴 `REFERS_TO.source`(CR-002 이전에는 나중 연결이 출처를 덮어썼다)는 그래프에 이전 값이 없어 되살리지 않는다. 옛 표지값 `'seed'`는 이 이전 모듈에만 남는다.
 - **검토 payload 이전**(CR-002): `registry migrate review-payloads`는 운영 DB `review_payload`에서 `contract_version`이 현재보다 낮은 행을 올린다. 기본은 dry run이고 `--apply`일 때만 쓰며, 멱등하다. `--apply`는 한 트랜잭션이 아니라 행마다 커밋한다(조건 '저장된 값이 읽은 값과 같을 때만'은 그대로라 중간에 멈춰도 다시 돌리면 남은 행만 바뀐다, CR-008 P21). 버전 값만 바꾼 결과가 현재 계약 모델로 검증되는 행만 올리고, 검증에 실패하는 행은 바꾸지 않고 보고만 한다(사람이 판단한다). 읽을 때 몰래 변환하지 않으므로(9.1절) 계약 버전을 올린 뒤에는 이 명령이 A-04·A-05의 409 `PAYLOAD_OUTDATED`를 푼다.
@@ -1402,7 +1412,7 @@ parts-registry/
 │  └─ vocab/                 # concepts.csv, terms.csv
 ├─ data/
 │  ├─ seed/                  # parts.yaml, suppliers.yaml
-│  ├─ uploads/               # 웹 업로드 파일(서버가 정한 이름). .gitignore
+│  ├─ uploads/               # 업로드 원본 보관소(SOURCE_STORE_DIR 기본값, {doc_id}.{확장자}·archives/{batch_id}.zip, CR-006). .gitignore
 │  ├─ specs/                 # 가상 사양서
 │  └─ gold/                  # <spec>.json(기대 결과·중간값), <spec>.llm.json(고정 LLM 출력). 13.1절
 ├─ src/registry/
@@ -1410,20 +1420,38 @@ parts-registry/
 │  ├─ graph.py  routing.py  tracing.py  cli.py
 │  ├─ part_no.py  origin.py   # 품번 형식(CR-001), 출처 목록 review·seed·import(CR-002). 순수 상수·함수
 │  ├─ service.py             # run·resume·retry 본체와 review_payload 기록. CLI와 웹 API가 함께 쓴다(Step 10)
-│  ├─ api/                   # app.py(FastAPI), routes_documents.py, routes_drafts.py, routes_parts.py, routes_proposals.py(A-17·A-18), runner.py(실행기)
+│  ├─ evidence.py  history.py  retry.py  # 인용 확인(부록 A), 근거·이력 행(10.7절), 노드 재시도 정책(11절)
+│  ├─ ops_commands.py        # 운영 명령 문자열(MIGRATE_ORDER, API 오류의 details.command). CLI와 API가 함께 쓴다(CR-002)
+│  ├─ payload_migration.py  eval_db.py  contract_export.py  contract_examples.py  # migrate review-payloads, 평가 DB, 계약 생성·예시
+│  ├─ normalizing.py         # 값 정규화 순수 함수. normalize 노드와 부품 속성 검색이 함께 쓴다(CR-005)
+│  ├─ part_search.py         # 부품 속성 검색(A-22·A-23의 판단, ProductRepo를 받는 search 하나, CR-005)
+│  ├─ review_queue.py  review_history.py  queue_migration.py  # 검토 사유·대기 목록(A-21), 결정 이력(A-20), migrate review-queue(CR-004)
+│  ├─ text_safety.py         # 보이지 않는 문자·출력할 수 없는 문자 판정(CR-004 D19 웹 입력 상한, 묶음 경로 검사)
+│  ├─ api/                   # app.py(FastAPI), deps.py, errors.py, requests.py(요청 → 실행기 작업), views.py(응답 모델), runner.py(실행기),
+│  │                         # job_queue.py(JobQueue·MemoryJobQueue, 검토 건별 직렬, CR-008),
+│  │                         # routes_documents.py(A-01~A-03·A-11, 원본 A-24·A-25), routes_drafts.py(A-04~A-07·A-12·A-13·A-16, recheck A-19),
+│  │                         # routes_parts.py(A-08~A-10·A-14·A-15, 검색 A-22·A-23), routes_proposals.py(A-17·A-18),
+│  │                         # routes_history.py(A-20)·routes_queue.py(A-21)(CR-004), routes_batches.py·batches.py(A-26~A-28),
+│  │                         # sources.py(A-24·A-25, A-24·A-28 공용 stream_stored), gates.py(동시 처리 게이트), body_limit.py(본문 크기 미들웨어)(CR-006),
+│  │                         # routes_ontology.py·ontology_views.py(A-29~A-32, CR-007)
+│  ├─ sources/               # 업로드 원본 보관소(CR-006): store.py(SourceFileStore Protocol·키 규칙), local.py(LocalSourceStore),
+│  │                         # media.py(원본 종류·내려받기 헤더), audit.py(reconcile 검사 10)
+│  ├─ uploads/               # 업로드 검사(CR-006): policy.py(단건 정책, API·CLI 공통), batch.py(묶음 항목 규칙), archive.py(zip 읽기)
 │  ├─ proposals/             # 온톨로지 제안(CR-003, 그래프 밖): records.py, draft.py, check.py, service.py, followup.py, apply.py, synced.py
 │  ├─ nodes/                 # parse, map_class, extract, normalize, validate, dedupe,
 │  │                         # stage_review, review, reserve_part_no, register (노드 하나에 파일 하나)
 │  ├─ ontology/              # terms.py(normalize_term, term_in_text, normalize_part_no), spec.py(원본 스키마), compile.py, compiled.py,
 │  │  │                      # source.py(OntologySource·OntologyHistory 구현), loader.py(sync·diff·seed), ddl.py, queries.py,
-│  │  │                      # lint.py·naming.py(컴파일 lint·명명 규칙, CR-003), diff.py(스냅샷 비교·보호·재검증·코드 이력)
+│  │  │                      # lint.py·naming.py(컴파일 lint·명명 규칙, CR-003), diff.py(스냅샷 비교·보호·재검증·코드 이력),
+│  │  │                      # validation.py(validate 본체), catalog.py(OntologyCatalog, 버전 목록·스냅샷 읽기)·compare.py(VersionComparer)(CR-007)
 │  │  └─ rules/              # base.py, conditional_in.py
-│  ├─ stores/                # neo4j_client.py, product_repo.py, product_queries.py, ops_repo.py,
+│  ├─ stores/                # neo4j_client.py, product_repo.py, product_queries.py, ops_repo.py, seed.py(시드 읽기·검사),
 │  │                         # memory_product_repo.py(시드를 읽는 InMemoryProductRepo, 테스트·gold·데모 백엔드용),
 │  │                         # registry_audit.py(reconcile 검사의 읽기), reservation_migration.py·part_migration.py(migrate),
-│  │                         # proposal_store.py(SqlProposalStore, CR-003)
-│  ├─ parsing/               # base.py(DocParser), text.py, excel.py
-│  └─ llm/                   # client.py, schemas.py, gold_llm.py(GoldLLM, 테스트·데모 백엔드용), prompts/*.md, prompts/versions.lock
+│  │                         # source_migration.py(migrate sources, CR-006), proposal_store.py(SqlProposalStore, CR-003)
+│  ├─ parsing/               # base.py(DocParser), text.py, excel.py, zipdir.py(ZIP 중앙 디렉터리 선검사, 묶음·xlsx 공통, CR-006)
+│  └─ llm/                   # client.py, schemas.py, render.py(프롬프트 값 직렬화), gold_llm.py(GoldLLM, 테스트·데모 백엔드용),
+│                            # prompts/*.md, prompts/versions.lock
 ├─ eval/                     # build_dataset.py, evaluators.py, run_eval.py
 ├─ web/                      # 팀 목업을 옮겨 TS 전환. pnpm + Vite + React 18 + TypeScript + Tailwind + react-router
 │  ├─ package.json           # packageManager로 pnpm 고정. scripts: dev, build, typecheck, lint, test, gen:types, build:fixtures, build:preview
@@ -1434,14 +1462,25 @@ parts-registry/
 │  └─ src/
 │     ├─ contract.gen.ts     # 생성물
 │     ├─ api/                # client.ts(화면이 부르는 유일한 곳), mockServer.ts·fixtures.ts(생성물, Step 10에서 삭제)
-│     ├─ components/         # Layout.tsx(사이드바·헤더 셸), ui.tsx
-│     └─ pages/              # UploadPage(S-01), StatusPage(S-02), ReviewQueuePage·ReviewPage(S-03), PartsPage(S-04), ProductsPage(확장, 숨김)
+│     ├─ components/         # Layout.tsx(사이드바·헤더 셸), ui.tsx, ClassPicker.tsx(부품 분류 필터: 빠른 버튼 + 트리 패널, CR-005)
+│     ├─ lib/                # classTree.ts(분류 트리 순수 함수, Layout·ClassPicker·ClassPanel 공용, CR-005)
+│     ├─ test/               # vitest. fetchStub.ts(계약 예시를 응답으로 주는 fetch 대역), 화면별 *.test.tsx
+│     └─ pages/              # UploadPage(S-01), StatusPage(S-02), ReviewQueuePage·ReviewPage(S-03), PartsPage(S-04), ProductsPage(확장, 숨김),
+│        │                   # BatchModal.tsx(묶음 한 건 A-27·A-28, CR-006)
+│        ├─ queue/           # query.ts(주소 ↔ A-21 쿼리), QueueFilters.tsx, QueueRow.tsx(검토 대기, CR-004)
+│        ├─ review/          # ClassPanel·DuplicatePanel·PropertyTable·ProposalPanel·SourcePanel·modals, HistoryPanel.tsx(A-20, CR-004),
+│        │                   # SourceText.tsx(텍스트 원문 A-25, CR-006)
+│        ├─ parts/           # SearchPanel.tsx·searchQuery.ts(부품 속성 검색 A-22·A-23, CR-005)
+│        └─ ontology/        # VersionsPage·VersionPage·SchemaView·DiffPage·common(온톨로지 버전 열람 A-29~A-32, CR-007)
 └─ tests/
    ├─ fixtures/ontology/     # 테스트용 원본(ontology/ 복사본 + 변형). 뼈대 이후 '실행 시 복사 + 패치' 방식으로 바꾼다
+   ├─ fixtures/contracts_v3/ # 계약 버전 3으로 저장된 ReviewPayload 표본(옛 payload 호환 테스트)
    ├─ scenarios.py           # node_overrides용 시나리오 노드
+   ├─ fakes.py  api_util.py  ontology_util.py  proposal_util.py  part_search_util.py  # 가짜 구현·테스트 도우미
    ├─ unit/                  # Neo4j·LLM·네트워크 없이
    ├─ gold/                  # test_gold.py, conftest.py(GOLD_STAGES). Neo4j·LLM·네트워크 없이
-   └─ integration/           # @pytest.mark.neo4j, testcontainers
+   ├─ integration/           # @pytest.mark.neo4j, testcontainers
+   └─ load/                  # 실행기 부하 확인(마커 load. testpaths 밖이라 기본 실행에서 빠진다, CR-008)
 ```
 
 #### 13.1 gold test {#gold}
@@ -2486,7 +2525,7 @@ CR-003(11/01)에서 이 확장의 MVP를 '온톨로지 제안 Agent'로 구현�
 - **최초 이력**: 뼈대에서 등록된 품번에는 개정 노드가 없다. 확장을 넣을 때 마이그레이션으로 품번마다 rev 1(등록 시점 값, `created_by_review`)을 만든다. 시드·들여온 품목은 rev 1의 요청자가 없고(null), 출처는 `:Part.record_origin`으로 가린다(CR-002. 요청자 자리에 `"seed"` 같은 표지값을 두지 않는다).
 - **조회**: `registry part history <part_no>`가 `:PartRevision`(등록 후 변경)과 `review_task.part_no`로 모은 `evidence_event`(등록까지의 값 출처, 연결된 문서들)를 시간순으로 합쳐 보여 준다. 웹의 '이력 화면'도 같은 조회를 쓴다.
 - **연결(link_to) 때의 값 차이**: 새 문서의 값이 기존 품번과 허용오차 안에서 다르면, 등록 화면에서 '변경 요청 만들기'로 이 흐름을 시작할 수 있게 한다(값을 자동으로 바꾸지는 않는다).
-- **계약**: `review_kind="change"`인 payload에 `part_no`, `base_rev`, 속성별 `before`·`after`를 더한다. `review_kind` 자리는 뼈대에서 이미 두었으므로 필드 추가만으로 확장한다(그때 `contract_version`을 올린다. 지금은 CR-003의 "3"이라 다음은 "4").
+- **계약**: `review_kind="change"`인 payload에 `part_no`, `base_rev`, 속성별 `before`·`after`를 더한다. `review_kind` 자리는 뼈대에서 이미 두었으므로 필드 추가만으로 확장한다(그때 `contract_version`을 올린다. 지금은 2차 묶음의 "4"라 다음은 "5").
 - **승인 권한**: 요청자와 승인자를 같은 사람으로 할지는 발표의 '유사 판정 UI 권한'(T7)과 함께 정한다.
 
 **확장 기능: 제품과 BOM (D8).** 등록된 부품을 조립하는 상위 '제품'과 그 BOM을 부품 마스터 위에 얹는다. 팀 목업의 제품 목록·상세·BOM 화면이 이 기능의 화면이며, 뼈대 동안은 `VITE_FEATURE_PRODUCTS=false`로 숨겨 둔다. 뼈대 완료 후 3~4일 예상.
@@ -2494,7 +2533,7 @@ CR-003(11/01)에서 이 확장의 MVP를 '온톨로지 제안 Agent'로 구현�
 - **모델(Neo4j)**: `(:Product {product_no, class_code, created_at, record_origin, created_by_review?, <속성값>})-[:INSTANCE_OF]->(:Class)`. 출처 규칙은 `:Part`와 같다(CR-002): `record_origin`은 `ON CREATE`로만 쓰고, `created_by_review`는 `record_origin=review`일 때만 있는 ULID다. 제품의 클래스와 속성(모델번호, 제조사, 정격출력 등)도 `ontology/`에 정의하므로(예: `Product` 계열 아래 `CentrifugalPump`), 제품 사양서는 지금 파이프라인으로 그대로 추출·검증·중복 판정된다. 모델번호·제조사는 제품 클래스의 속성일 뿐 코드에 이름으로 두지 않는다(원칙 1).
 - **BOM**: `(:Product)-[:HAS_BOM_LINE]->(:BomLine {key: "<product_no>#<line_no>", line_no, text, qty, unit, status})-[:REFERS_TO]->(:Part)`. `status`는 resolved(부품 품번에 연결됨) 또는 unresolved(아직 등록되지 않은 부품, 원문만 있음).
 - **흐름**: 제품 사양서를 등록하면 문서 속 BOM 표(또는 함께 올린 CSV·xlsx BOM)의 행마다 부품 후보를 찾는다. 행 텍스트를 부품 클래스로 매핑·추출·정규화한 뒤 dedupe를 그대로 써서, confirmed면 연결 후보로, 아니면 그 행을 부품 등록 검토 건(`review_kind=register`)으로 넘긴다. BOM 행의 연결도 사람이 검토하고 승인한다(제품 검토 화면의 BOM 패널). 미등록 부품 행은 unresolved로 두고 나중에 연결할 수 있다.
-- **계약**: `review_kind`에 `"product"`를 더하고, payload에 `bom_lines`(행 텍스트, 수량, 후보 품번, 상태)를 둔다. 웹 API는 목업의 `/products`·`/products/{product_no}`·`/products/{product_no}/export` 경로를 그대로 쓴다(그때 `contract_version`을 올린다. 지금은 CR-003의 "3"이라 다음은 "4").
+- **계약**: `review_kind`에 `"product"`를 더하고, payload에 `bom_lines`(행 텍스트, 수량, 후보 품번, 상태)를 둔다. 웹 API는 목업의 `/products`·`/products/{product_no}`·`/products/{product_no}/export` 경로를 그대로 쓴다(그때 `contract_version`을 올린다. 지금은 2차 묶음의 "4"라 다음은 "5").
 - **개정**: BOM이나 제품 속성을 바꾸는 일은 확장 '등록 후 속성 변경과 이력'과 같은 개정 노드 방식(`:ProductRevision`)을 쓴다. 설계 변경 관리(ECO·도면 개정)는 여전히 범위 밖이다.
 - **화면**: 목업의 제품 목록(분류 필터, 등록일), 제품 상세(속성, BOM, 표준 JSON)를 계약에 맞춰 살리고, BOM 행에서 부품 상세로 이동하게 한다.
 
