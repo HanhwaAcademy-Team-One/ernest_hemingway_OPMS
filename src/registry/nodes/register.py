@@ -5,10 +5,12 @@
 - 협력사 품번은 decision.supplier_part_to_write가 정한 것만 저장(트랜잭션 안에서 점유 다시 확인)
 - 저장된 값을 다시 읽어 CompiledOntology.validate로 재검증. dry_run이면 여기서 롤백
 결과는 register_outcome(committed·dry_run·rolled_back·stale)으로 남긴다. 라우터는 이 값만 본다.
+신규 등록이 커밋되면 등록 순서 7과 같은 트랜잭션에서 new_part_event(신규 품번 사건, CR-004 D4)를 남긴다. 연결은 남기지 않는다.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from langgraph.runtime import Runtime
@@ -19,7 +21,7 @@ from registry.history import register_events
 from registry.issues import feedback_message, make_issue
 from registry.nodes.dedupe import inferred_props
 from registry.ontology.compiled import CompiledOntology
-from registry.similarity import score_candidates
+from registry.similarity import dedupe_scope, score_candidates
 from registry.state import Issue, PipelineState
 from registry.stores.ops_repo import OpsRepo
 from registry.stores.product_repo import RegisterRequest, RegisterResult
@@ -67,9 +69,27 @@ def returned_issue(state: PipelineState, ontology_current: str, result: Register
     return make_issue(STAGE, code, None, message, data=dict(data))
 
 
-def record_committed(ops: OpsRepo, state: PipelineState, part_no: str, final_values: dict[str, Any]) -> None:
-    """등록 순서 7. 재실행해도 같은 결과다(멱등 키). reconcile --apply도 이 함수를 쓴다."""
-    ops.record_registration(state["review_id"], part_no, final_values, register_events(state, final_values))
+def new_part_scope(state: PipelineState, snapshot: CompiledOntology) -> dict[str, Any] | None:
+    """신규 등록이면 new_part_event 값({class_code, family_root, blocking_key, ontology_version}), 연결이면 None(CR-004 D4).
+    범위는 dedupe와 같은 similarity.dedupe_scope로, build_request와 같은 project() 뒤 값에서 계산한다(D22).
+    그래서 blocking_key는 :Part에 저장하는 RegisterRequest.blocking_key와 같다(테스트가 고정)."""
+    if (state.get("decision") or {}).get("link_to"):
+        return None
+    class_code = state.get("class_code") or ""
+    normalized = state.get("normalized") or {}
+    kept, _dropped = snapshot.project(class_code, {k: pv.get("value") for k, pv in normalized.items()})
+    scope = dedupe_scope(snapshot, class_code, {k: pv for k, pv in normalized.items() if k in kept})
+    if scope is None:
+        return None
+    return {"class_code": class_code, "family_root": scope.family_root, "blocking_key": scope.blocking_key,
+            "ontology_version": state["ontology_version"]}
+
+
+def record_committed(ops: OpsRepo, state: PipelineState, part_no: str, final_values: dict[str, Any],
+                     new_part: Mapping[str, Any] | None) -> None:
+    """등록 순서 7(+ 신규 등록이면 new_part_event). 재실행해도 같은 결과다(멱등 키). reconcile --apply도 이 함수를 쓴다."""
+    ops.record_registration(state["review_id"], part_no, final_values, register_events(state, final_values),
+                            new_part=new_part)
 
 
 def register(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
@@ -80,7 +100,8 @@ def register(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[st
     request = build_request(state, ctx, snapshot)
     result = products.register_part(request)
     if result.outcome == "committed":
-        record_committed(require(ctx.ops, "ops"), state, request.part_no, result.final_values)
+        record_committed(require(ctx.ops, "ops"), state, request.part_no, result.final_values,
+                         new_part_scope(state, snapshot))
         return {"register_outcome": "committed", "status": "registered", "issues_by_stage": {STAGE: []}}
     if result.outcome == "dry_run":
         return {"register_outcome": "dry_run", "issues_by_stage": {STAGE: []}}
