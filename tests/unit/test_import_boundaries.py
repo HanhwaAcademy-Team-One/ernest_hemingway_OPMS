@@ -106,3 +106,31 @@ def test_apply_checker_sees_nested_imports(tmp_path: Path) -> None:
         assert imports_apply(sample), code
     sample.write_text("from registry.proposals import applyx, records\n", encoding="utf-8")
     assert not imports_apply(sample)
+
+
+# ---------------------------------------------------------------- 정규화 순수 함수(CR-005 PS4·4.7절)
+
+NORMALIZING = SRC_DIR / "normalizing.py"
+# 노드(langgraph)와 검색(part_search)이 함께 쓰는 모듈이라 그래프 쪽 의존을 끌어오지 않는다(TYPE_CHECKING 블록까지 본다)
+NORMALIZING_FORBIDDEN = ("langgraph", "registry.nodes", "registry.context", "registry.state", "registry.issues")
+
+
+def forbidden_imports(path: Path, prefixes: tuple[str, ...]) -> list[str]:
+    return sorted(n for n in imported(path) if any(n == p or n.startswith(p + ".") for p in prefixes))
+
+
+def test_normalizing_does_not_import_graph_side_modules() -> None:
+    assert imported(NORMALIZING)  # 검사가 실제로 파일을 읽었다
+    bad = forbidden_imports(NORMALIZING, NORMALIZING_FORBIDDEN)
+    assert not bad, f"normalizing.py가 {bad}를 import한다"
+
+
+def test_normalizing_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("from registry.state import PropValue\n", "from registry import issues\n",
+                 "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from registry.issues import make_issue\n",
+                 "import langgraph.runtime\n", "from registry.nodes.normalize import normalize\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, NORMALIZING_FORBIDDEN), code
+    sample.write_text("from registry.config import NormalizeSettings\nimport registry.statex\n", encoding="utf-8")
+    assert not forbidden_imports(sample, NORMALIZING_FORBIDDEN)

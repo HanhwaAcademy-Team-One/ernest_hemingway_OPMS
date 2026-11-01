@@ -88,6 +88,18 @@ def test_text_that_is_not_a_number_is_left_for_format(ctx: RegistryContext) -> N
     assert "format:length" in codes(out, "validate")
 
 
+def test_too_many_integer_digits_is_format_without_exception(ctx: RegistryContext) -> None:
+    """BUG-003: 정수부 16자리 이상은 숫자로 읽지 않고(예외 없음) 기존 validate format이 알린다. 새 이슈 코드는 없다."""
+    for text in ("1" + "0" * 15, "1" + "0" * 26 + " mm"):
+        out = run_both(ctx, state_of(pv("length", text)))
+        length = out["normalized"]["length"]
+        assert (length["value"], length["raw_value"]) == (text, text)
+        assert "정수부가 15자리를 넘어" in length["evidence"]["note"]
+        assert codes(out, "normalize") == []
+        formats = [i["message"] for i in out["issues_by_stage"]["validate"] if i["code"] == "format"]
+        assert formats == [f"길이 '{text}'이(가) 숫자가 아닙니다"]
+
+
 # ---------------------------------------------------------------------------- string
 
 

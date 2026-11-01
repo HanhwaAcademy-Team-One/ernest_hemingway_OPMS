@@ -8,6 +8,7 @@ from dotenv import dotenv_values
 from pydantic import ValidationError
 
 from registry.config import PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
+from registry.normalizing import MAX_DECIMAL_PLACES
 from tests.conftest import TEST_ENV
 
 
@@ -211,6 +212,20 @@ def test_ontology_proposal_section_rejects_unknown_or_missing_keys(tmp_path: Pat
 def test_ontology_proposal_section_is_immutable(settings: Settings) -> None:
     with pytest.raises(ValidationError):
         settings.ontology_proposal.max_calls = 5  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(("places", "ok"), [(0, True), (MAX_DECIMAL_PLACES, True), (MAX_DECIMAL_PLACES + 1, False)])
+def test_decimal_places_must_fit_rounding_precision(tmp_path: Path, places: int, ok: bool) -> None:
+    """BUG-003: 정수부 상한 + decimal_places가 normalizing.ROUND_CONTEXT 정밀도 안에 들어야 한다."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count("decimal_places: 2") == 1
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.replace("decimal_places: 2", f"decimal_places: {places}"), encoding="utf-8")
+    if ok:
+        assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).normalize.decimal_places == places
+    else:
+        with pytest.raises(ValidationError, match="decimal_places"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
 
 
 def test_empty_settings_file_is_rejected(tmp_path: Path) -> None:
