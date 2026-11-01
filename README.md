@@ -38,6 +38,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 온톨로지 제안 확인·반영(관리자, 서버와 같은 `DATABASE_URL`. 아래 '온톨로지 제안' 절) | `uv run registry ontology proposal list` / `show <id>` / `apply <id> [--edited PATH]` |
 | 평가(평가 DB 준비 → 데이터셋 → 실험, 아래 평가 절) | `uv run registry eval prepare && uv run python eval/run_eval.py --split smoke` |
 | 예약 노드 이전(D20, 기본 dry run. `--apply`면 스키마를 맞춘 뒤 이전, 다시 돌리면 변화 0) | `uv run registry migrate reservations [--apply]` |
+| 원본 보관 이전(기존 문서에 보관 키 채우기, CR-006. 기본 dry run, `--apply`면 행마다 쓰고 다시 돌리면 0건. 순서는 `review-queue` 다음, `reconcile` 앞) | `uv run registry migrate sources [--apply]` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
 | API | `uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload` (http://127.0.0.1:8000/api/health, /docs) |
 | 데모 백엔드(Neo4j·LLM 없이, data/specs의 사양서만) | `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1` |
@@ -71,8 +72,10 @@ uv run registry run data/specs/<file>            # interrupt에서 멈추면 pay
 uv run registry resume rv-0001 --action approve  # review_id나 review_no. edit는 --edits '{"length": "30"}'
 uv run registry retry rv-0001                    # 실패한 건을 같은 thread에서 이어 실행
 uv run registry retry rv-0001 --from-processing  # processing으로 남은 건(Ctrl-C·서버 재시작 등)을 이어 실행. 서버가 그 건을 돌리지 않을 때만
-uv run registry reconcile [--apply]              # Neo4j 등록과 운영 DB 기록이 어긋난 건 확인(--apply면 다시 기록)
+uv run registry reconcile [--apply] [--verify-sources]  # 저장소 정합 확인(--apply면 등록 기록을 다시 쓴다. 원본 보관 검사 10은 보고만, --verify-sources면 보관 원본 전체의 SHA-256까지)
 ```
+
+`run`은 웹 업로드와 같은 정책(확장자 md·txt·xlsx, `settings.upload`의 `max_bytes`·`max_name_chars`)으로 원본을 보관소(`SOURCE_STORE_DIR`, 기본 `data/uploads`)에 복사한 뒤 처리한다(CR-006). 원본 파일을 고치거나 옮겨도 `retry`는 보관본을 읽는다. 원본은 기한 없이 보관하고 지우는 명령은 없다. 운영 DB와 보관 폴더는 함께 백업한다.
 
 `resume`은 in_review일 때만, `retry`는 failed일 때만 시작한다(서버와 같은 운영 DB 조건부 전이라 한쪽만 이긴다, CR-008 P18). 지면 지금 상태를 보이고 종료 코드 1이다. 검토 건이 processing으로 남았으면 `registry retry <review_id|review_no> --from-processing`으로 복구한다.
 
