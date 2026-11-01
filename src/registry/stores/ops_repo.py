@@ -3,6 +3,7 @@
 Step 1은 id_sequence·source_doc·review_task·review_payload, Step 8은 evidence·evidence_event·review_action과 등록 기록,
 Step 10은 api_action(웹 재개 요청의 멱등 키와 진행 상태)·draft_edit(웹의 '저장')과 웹 조회다.
 CR-003은 ontology_proposal(온톨로지 제안) 행 모델을 더한다. 그 표의 읽기·쓰기는 ProposalStore(stores/proposal_store.py)가 한다.
+CR-006은 upload_batch(묶음 업로드)와 source_doc의 storage_key·batch_id·relative_path, 인덱스 둘을 더한다.
 이력(evidence_event, review_action)은 결정적 키로 추가만 한다. 같은 키가 있으면 아무것도 하지 않는다(재실행 멱등).
 DATABASE_URL만 바꿔 SQLite에서 PostgreSQL로 옮긴다. 뼈대는 단일 프로세스 실행을 전제한다.
 
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict, get_args
 
 from sqlalchemy import (
-    JSON, Connection, Engine, ForeignKey, Integer, String, UniqueConstraint, create_engine, delete, event, func,
+    JSON, Connection, Engine, ForeignKey, Index, Integer, String, UniqueConstraint, create_engine, delete, event, func,
     inspect, select, text, update,
 )
 from sqlalchemy.engine import make_url
@@ -55,6 +56,26 @@ class SourceDocRecord(TypedDict):
     supplier: str | None
     supplier_part_no: str | None
     uploaded_at: str
+    storage_key: str | None  # CR-006. 보관소 키. null이면 보관하지 않은 문서(평가·테스트·이전 전)
+    batch_id: str | None  # CR-006. 묶음 업로드(A-26)로 올린 문서의 묶음
+    relative_path: str | None  # CR-006. 묶음 안의 정규화한 상대 경로
+
+
+class UploadBatchRecord(TypedDict):
+    """묶음 업로드(CR-006 A-26) 한 건. 문서는 source_doc.batch_id로 잇는다."""
+
+    batch_id: str
+    kind: str  # archive·folder
+    filename: str
+    storage_key: str | None  # archive만
+    sha256: str | None
+    size_bytes: int | None
+    supplier: str | None
+    status: str  # registering·complete
+    member_count: int
+    skipped: list[dict[str, str]]  # [{path, reason}], 원래 순서
+    uploaded_at: str
+    updated_at: str
 
 
 class ActionRecord(TypedDict):
@@ -101,8 +122,10 @@ class OpsRepo(Protocol):
         ...
 
     def add_source_doc(self, *, doc_id: str, doc_no: str, filename: str, path: str, sha256: str, size_bytes: int,
-                       supplier: str | None, supplier_part_no: str | None = None) -> None:
-        """supplier_part_no는 업로드 때 받은 입력값이다. 웹은 업로드(A-01)와 처리 시작(A-02) 사이에 이것을 보관한다."""
+                       supplier: str | None, supplier_part_no: str | None = None, storage_key: str | None = None,
+                       batch_id: str | None = None, relative_path: str | None = None) -> None:
+        """supplier_part_no는 업로드 때 받은 입력값이다. 웹은 업로드(A-01)와 처리 시작(A-02) 사이에 이것을 보관한다.
+        storage_key·batch_id·relative_path는 CR-006(보관소 키, 묶음 업로드)."""
         ...
 
     def get_source_doc(self, doc_id: str) -> SourceDocRecord | None: ...
@@ -194,7 +217,40 @@ class OpsRepo(Protocol):
         ...
 
     def documents_by_ids(self, doc_ids: list[str]) -> list[dict[str, Any]]:
-        """부품 상세(A-09)의 연결 문서: [{doc_id, doc_no, filename, review_id, review_no, linked_at}]. 이 운영 DB에 없는 문서는 빠진다."""
+        """부품 상세(A-09)의 연결 문서: [{doc_id, doc_no, filename, review_id, review_no, linked_at, storage_key}].
+        이 운영 DB에 없는 문서는 빠진다. storage_key는 views가 source_kind로 바꾸고 응답에서 뺀다(CR-006)."""
+        ...
+
+    # ---- CR-006: 원본 보관·묶음 업로드
+    def set_storage_key(self, doc_id: str, storage_key: str) -> bool:
+        """storage_key가 null인 행만 바꾼다(조건부, migrate sources). 바꿨으면 True."""
+        ...
+
+    def list_source_docs(self) -> list[SourceDocRecord]:
+        """전체(uploaded_at, doc_id 순). reconcile 검사 10과 migrate sources."""
+        ...
+
+    def add_upload_batch(self, *, batch_id: str, kind: str, filename: str, storage_key: str | None, sha256: str | None,
+                         size_bytes: int | None, supplier: str | None) -> None:
+        """status=registering으로 만든다."""
+        ...
+
+    def finish_upload_batch(self, batch_id: str, *, member_count: int, skipped: list[Mapping[str, str]]) -> None:
+        """status=complete, 등록한 문서 수와 건너뛴 항목을 기록한다. 없는 묶음이면 KeyError."""
+        ...
+
+    def get_upload_batch(self, batch_id: str) -> UploadBatchRecord | None: ...
+
+    def upload_batches_by_ids(self, batch_ids: list[str]) -> dict[str, UploadBatchRecord]:
+        """A-11 문서 목록의 묶음을 한 번에. 없는 id는 빠진다."""
+        ...
+
+    def list_upload_batches(self, *, status: str | None = None) -> list[UploadBatchRecord]:
+        """(uploaded_at, batch_id 순). reconcile 10e는 status=registering."""
+        ...
+
+    def tasks_of_batch(self, batch_id: str) -> list[ReviewTaskRecord]:
+        """A-27. 묶음으로 등록한 문서의 검토 건. relative_path 순(casefold)."""
         ...
 
     def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
@@ -225,6 +281,7 @@ class IdSequenceRow(Base):
 
 class SourceDocRow(Base):
     __tablename__ = "source_doc"
+    __table_args__ = (Index("uq_source_doc_storage_key", "storage_key", unique=True),)  # CR-006 H49. null은 여러 개 허용
     doc_id: Mapped[str] = mapped_column(String(26), primary_key=True)
     doc_no: Mapped[str] = mapped_column(String(32))
     filename: Mapped[str]
@@ -234,6 +291,9 @@ class SourceDocRow(Base):
     supplier: Mapped[str | None]
     supplier_part_no: Mapped[str | None]  # Step 10. 이전 파일에는 _ADD_COLUMNS가 더한다
     uploaded_at: Mapped[str] = mapped_column(default=_now)
+    storage_key: Mapped[str | None] = mapped_column(String(64))  # CR-006. 보관소 키. null이면 보관하지 않은 문서(평가·테스트·이전 전)
+    batch_id: Mapped[str | None] = mapped_column(String(26), index=True)  # CR-006. upload_batch.batch_id(외래 키 없음, H41)
+    relative_path: Mapped[str | None]  # CR-006. 묶음 안의 정규화한 상대 경로
 
 
 class ReviewTaskRow(Base):
@@ -378,9 +438,36 @@ class OntologyProposalRow(Base):
     updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
 
 
-# 이미 있는 운영 DB 파일에 Step 10에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
+class UploadBatchRow(Base):
+    """묶음 업로드(CR-006 A-26). 문서는 source_doc.batch_id로 잇는다. 표시 번호는 두지 않는다(H22)."""
+
+    __tablename__ = "upload_batch"
+    __table_args__ = (Index("uq_upload_batch_storage_key", "storage_key", unique=True),)  # CR-006 H49
+    batch_id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # archive·folder
+    filename: Mapped[str]  # 표시용
+    storage_key: Mapped[str | None] = mapped_column(String(64))  # archive만
+    sha256: Mapped[str | None] = mapped_column(String(64))  # archive만
+    size_bytes: Mapped[int | None]  # archive만(압축 크기)
+    supplier: Mapped[str | None]
+    status: Mapped[str] = mapped_column(String(16), default="registering", index=True)  # registering·complete
+    member_count: Mapped[int] = mapped_column(default=0)  # 등록한 문서 수
+    skipped: Mapped[Any] = mapped_column(JSON, default=list)  # [{path, reason}], 원래 순서
+    uploaded_at: Mapped[str] = mapped_column(default=_now)
+    updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
+
+
+# 이미 있는 운영 DB 파일에 Step 10·CR-006에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
 _ADD_COLUMNS = (
     ("source_doc", "supplier_part_no", "ALTER TABLE source_doc ADD COLUMN supplier_part_no VARCHAR"),
+    ("source_doc", "storage_key", "ALTER TABLE source_doc ADD COLUMN storage_key VARCHAR(64)"),  # CR-006
+    ("source_doc", "batch_id", "ALTER TABLE source_doc ADD COLUMN batch_id VARCHAR(26)"),  # CR-006
+    ("source_doc", "relative_path", "ALTER TABLE source_doc ADD COLUMN relative_path VARCHAR"),  # CR-006
+)
+# 컬럼을 더한 뒤 실행한다(CR-006 H41·H49). 이름은 모델의 인덱스 이름과 같아 create_all로 만든 새 DB에서는 건너뛴다
+_ADD_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_source_doc_batch_id ON source_doc (batch_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_source_doc_storage_key ON source_doc (storage_key)",
 )
 
 # 표시 번호 고유 인덱스(BUG-004 방어, CR-008 P20). (인덱스 이름, 검사할 컬럼, 고정 DDL). 출처는 이 표 하나다(모델 __table_args__에
@@ -408,7 +495,15 @@ _TASK_FIELDS = frozenset(c.name for c in ReviewTaskRow.__table__.columns) - {"re
 def _doc(row: SourceDocRow) -> SourceDocRecord:
     return {"doc_id": row.doc_id, "doc_no": row.doc_no, "filename": row.filename, "path": row.path, "sha256": row.sha256,
             "size_bytes": row.size_bytes, "supplier": row.supplier, "supplier_part_no": row.supplier_part_no,
-            "uploaded_at": row.uploaded_at}
+            "uploaded_at": row.uploaded_at, "storage_key": row.storage_key, "batch_id": row.batch_id,
+            "relative_path": row.relative_path}
+
+
+def _batch(row: UploadBatchRow) -> UploadBatchRecord:
+    return {"batch_id": row.batch_id, "kind": row.kind, "filename": row.filename, "storage_key": row.storage_key,
+            "sha256": row.sha256, "size_bytes": row.size_bytes, "supplier": row.supplier, "status": row.status,
+            "member_count": row.member_count, "skipped": [dict(x) for x in row.skipped or []],
+            "uploaded_at": row.uploaded_at, "updated_at": row.updated_at}
 
 
 def _task_record(task: ReviewTaskRow, doc_no: str) -> ReviewTaskRecord:
@@ -581,10 +676,12 @@ class SqlOpsRepo:
         return value
 
     def add_source_doc(self, *, doc_id: str, doc_no: str, filename: str, path: str, sha256: str, size_bytes: int,
-                       supplier: str | None, supplier_part_no: str | None = None) -> None:
+                       supplier: str | None, supplier_part_no: str | None = None, storage_key: str | None = None,
+                       batch_id: str | None = None, relative_path: str | None = None) -> None:
         with self.write_session() as s:
             s.add(SourceDocRow(doc_id=doc_id, doc_no=doc_no, filename=filename, path=path, sha256=sha256,
-                               size_bytes=size_bytes, supplier=supplier, supplier_part_no=supplier_part_no))
+                               size_bytes=size_bytes, supplier=supplier, supplier_part_no=supplier_part_no,
+                               storage_key=storage_key, batch_id=batch_id, relative_path=relative_path))
 
     def get_source_doc(self, doc_id: str) -> SourceDocRecord | None:
         with self.read_session() as s:
@@ -907,7 +1004,61 @@ class SqlOpsRepo:
             rows = s.execute(select(SourceDocRow, ReviewTaskRow).join(ReviewTaskRow)
                              .where(SourceDocRow.doc_id.in_(doc_ids)).order_by(SourceDocRow.uploaded_at)).all()
         return [{"doc_id": d.doc_id, "doc_no": d.doc_no, "filename": d.filename, "review_id": task.review_id,
-                 "review_no": task.review_no, "linked_at": task.updated_at} for d, task in rows]
+                 "review_no": task.review_no, "linked_at": task.updated_at, "storage_key": d.storage_key}
+                for d, task in rows]
+
+    # ---- CR-006: 원본 보관·묶음 업로드(쓰기는 write_session, 조회는 read_session)
+
+    def set_storage_key(self, doc_id: str, storage_key: str) -> bool:
+        stmt = (update(SourceDocRow).where(SourceDocRow.doc_id == doc_id, SourceDocRow.storage_key.is_(None))
+                .values(storage_key=storage_key))
+        with self.write_session() as s:
+            return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
+
+    def list_source_docs(self) -> list[SourceDocRecord]:
+        with self.read_session() as s:
+            rows = s.scalars(select(SourceDocRow).order_by(SourceDocRow.uploaded_at, SourceDocRow.doc_id))
+            return [_doc(r) for r in rows]
+
+    def add_upload_batch(self, *, batch_id: str, kind: str, filename: str, storage_key: str | None, sha256: str | None,
+                         size_bytes: int | None, supplier: str | None) -> None:
+        with self.write_session() as s:
+            s.add(UploadBatchRow(batch_id=batch_id, kind=kind, filename=filename, storage_key=storage_key,
+                                 sha256=sha256, size_bytes=size_bytes, supplier=supplier, status="registering",
+                                 member_count=0, skipped=[]))
+
+    def finish_upload_batch(self, batch_id: str, *, member_count: int, skipped: list[Mapping[str, str]]) -> None:
+        with self.write_session() as s:
+            row = s.get(UploadBatchRow, batch_id)
+            if row is None:
+                raise KeyError(f"없는 묶음: {batch_id}")
+            row.status, row.member_count, row.skipped = "complete", member_count, [dict(x) for x in skipped]
+
+    def get_upload_batch(self, batch_id: str) -> UploadBatchRecord | None:
+        with self.read_session() as s:
+            row = s.get(UploadBatchRow, batch_id)
+            return _batch(row) if row else None
+
+    def upload_batches_by_ids(self, batch_ids: list[str]) -> dict[str, UploadBatchRecord]:
+        if not batch_ids:
+            return {}
+        with self.read_session() as s:
+            rows = s.scalars(select(UploadBatchRow).where(UploadBatchRow.batch_id.in_(sorted(set(batch_ids)))))
+            return {r.batch_id: _batch(r) for r in rows}
+
+    def list_upload_batches(self, *, status: str | None = None) -> list[UploadBatchRecord]:
+        query = select(UploadBatchRow).order_by(UploadBatchRow.uploaded_at, UploadBatchRow.batch_id)
+        if status is not None:
+            query = query.where(UploadBatchRow.status == status)
+        with self.read_session() as s:
+            return [_batch(r) for r in s.scalars(query)]
+
+    def tasks_of_batch(self, batch_id: str) -> list[ReviewTaskRecord]:
+        with self.read_session() as s:
+            rows = s.execute(select(ReviewTaskRow, SourceDocRow.doc_no, SourceDocRow.relative_path).join(SourceDocRow)
+                             .where(SourceDocRow.batch_id == batch_id)).all()
+        ordered = sorted(rows, key=lambda r: ((r[2] or "").casefold(), r[2] or "", r[0].review_id))
+        return [_task_record(task, doc_no) for task, doc_no, _ in ordered]
 
 
 def _duplicates(s: Session, number: InstrumentedAttribute[str], key: InstrumentedAttribute[str]) -> list[tuple[str, str]]:
@@ -935,6 +1086,9 @@ def _add_missing_columns(engine: Engine, writer: Engine) -> None:
             if not _has_column(engine, table, column):
                 raise
             log.info("다른 연결이 먼저 %s.%s 열을 더했다", table, column)
+    for ddl in _ADD_INDEXES:  # CR-006. IF NOT EXISTS라 새 DB·다른 프로세스가 먼저 만든 경우 건너뛴다
+        with writer.begin() as conn:
+            conn.execute(text(ddl))
 
 
 def _ensure_unique_indexes(writer: Engine) -> None:

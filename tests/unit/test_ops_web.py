@@ -146,6 +146,8 @@ def test_add_missing_columns_is_idempotent(tmp_path: Path, pre_step10: bool) -> 
     open_once(path)
     assert snapshot(path) == first
     assert [c[1] for c in first[1]].count("supplier_part_no") == 1
+    for column in ("storage_key", "batch_id", "relative_path"):  # CR-006 컬럼 셋도 한 번씩
+        assert [c[1] for c in first[1]].count(column) == 1, column
     repo = SqlOpsRepo(f"sqlite:///{path.as_posix()}")
     try:
         doc = repo.get_source_doc("D1")
@@ -153,3 +155,55 @@ def test_add_missing_columns_is_idempotent(tmp_path: Path, pre_step10: bool) -> 
     finally:
         repo.close()
     path.unlink()  # 닫았으므로 지울 수 있다(Windows)
+
+
+# ---------------------------------------------------------------- CR-006: 보관 키·묶음 업로드
+
+
+def test_source_doc_storage_fields_and_conditional_set_storage_key(ops: SqlOpsRepo) -> None:
+    doc_id, _ = add_doc(ops, 1)
+    doc = ops.get_source_doc(doc_id)
+    assert doc is not None and (doc["storage_key"], doc["batch_id"], doc["relative_path"]) == (None, None, None)
+    assert ops.set_storage_key(doc_id, f"{doc_id}.txt") is True
+    assert ops.set_storage_key(doc_id, "OTHER.txt") is False  # null인 행만 바꾼다
+    assert ops.set_storage_key("NOT-IN-THIS-DB", "X.txt") is False
+    doc = ops.get_source_doc(doc_id)
+    assert doc is not None and doc["storage_key"] == f"{doc_id}.txt"
+    assert [r["storage_key"] for r in ops.documents_by_ids([doc_id])] == [f"{doc_id}.txt"]
+    second, _ = add_doc(ops, 2)
+    assert [d["doc_id"] for d in ops.list_source_docs()] == [doc_id, second]
+
+
+def add_batch_doc(ops: SqlOpsRepo, n: int, batch_id: str, relative_path: str) -> str:
+    doc_id, review_id = f"D{n:025d}", f"R{n:025d}"
+    ops.add_source_doc(doc_id=doc_id, doc_no=ops.next_display_no("doc"), filename=relative_path.rsplit("/", 1)[-1],
+                       path=f"p{n}", sha256="s", size_bytes=1, supplier=None, storage_key=f"{doc_id}.md",
+                       batch_id=batch_id, relative_path=relative_path)
+    ops.create_review_task(review_id=review_id, review_no=ops.next_display_no("rv"), doc_id=doc_id, status="uploaded")
+    return review_id
+
+
+def test_upload_batch_lifecycle_and_lookups(ops: SqlOpsRepo) -> None:
+    ops.add_upload_batch(batch_id="B1", kind="archive", filename="pack.zip", storage_key="archives/B1.zip",
+                         sha256="h", size_bytes=10, supplier="SupplierA")
+    ops.add_upload_batch(batch_id="B2", kind="folder", filename="dir", storage_key=None, sha256=None,
+                         size_bytes=None, supplier=None)
+    started = ops.get_upload_batch("B1")
+    assert started is not None and (started["status"], started["member_count"], started["skipped"]) == (
+        "registering", 0, [])
+    later = add_batch_doc(ops, 1, "B1", "pack/b.md")
+    first = add_batch_doc(ops, 2, "B1", "pack/A.md")
+    add_batch_doc(ops, 3, "B2", "dir/c.md")
+    skipped = [{"path": ".DS_Store", "reason": "system_file"}, {"path": "x.pdf", "reason": "unsupported_type"}]
+    ops.finish_upload_batch("B1", member_count=2, skipped=skipped)
+    done = ops.get_upload_batch("B1")
+    assert done is not None and (done["status"], done["member_count"], done["skipped"]) == ("complete", 2, skipped)
+    assert ops.get_upload_batch("NONE") is None
+    assert set(ops.upload_batches_by_ids(["B1", "B2", "NONE", "B1"])) == {"B1", "B2"}
+    assert ops.upload_batches_by_ids([]) == {}
+    assert [b["batch_id"] for b in ops.list_upload_batches(status="registering")] == ["B2"]
+    assert [b["batch_id"] for b in ops.list_upload_batches()] == ["B1", "B2"]
+    assert [t["review_id"] for t in ops.tasks_of_batch("B1")] == [first, later]  # relative_path(casefold) 순
+    assert ops.tasks_of_batch("NONE") == []
+    with pytest.raises(KeyError):
+        ops.finish_upload_batch("NONE", member_count=0, skipped=[])

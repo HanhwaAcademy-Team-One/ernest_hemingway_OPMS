@@ -459,11 +459,15 @@ def test_wal_switch_failure_is_tolerated_and_retried_on_the_next_connection(
 # ---------------------------------------------------------------------------- 고유 인덱스(BUG-004 방어)
 
 
+DISPLAY_NUMBER_INDEXES = frozenset(name for name, _, _ in ops_repo._UNIQUE_INDEXES)  # CR-006 uq_source_doc_storage_key는 뺀다
+
+
 def _unique_indexes(db: Path) -> set[str]:
+    """표시 번호 고유 인덱스(P20) 중 파일에 있는 것."""
     conn = sqlite3.connect(str(db))
     try:
         return {row[1] for table in ("review_task", "source_doc")
-                for row in conn.execute(f"PRAGMA index_list({table})") if row[2] == 1 and row[1].startswith("uq_")}
+                for row in conn.execute(f"PRAGMA index_list({table})") if row[2] == 1 and row[1] in DISPLAY_NUMBER_INDEXES}
     finally:
         conn.close()
 
@@ -530,7 +534,8 @@ def test_add_missing_columns_tolerates_a_column_added_meanwhile(repo: SqlOpsRepo
 
     monkeypatch.setattr(ops_repo, "_has_column", stale_first)
     ops_repo._add_missing_columns(engine, engine.execution_options(**{ops_repo.WRITE_OPTION: True}))
-    assert checks == ["supplier_part_no", "supplier_part_no"]
+    later = [column for _, column, _ in ops_repo._ADD_COLUMNS[1:]]  # CR-006이 더한 열은 이미 있어 한 번씩만 본다
+    assert checks == ["supplier_part_no", "supplier_part_no", *later]
 
 
 def test_add_missing_columns_reraises_when_the_column_is_still_missing(repo: SqlOpsRepo,
