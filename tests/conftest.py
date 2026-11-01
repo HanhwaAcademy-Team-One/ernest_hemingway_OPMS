@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 import pytest
 import yaml
@@ -46,9 +47,11 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-def ctx(settings: Settings) -> RegistryContext:
+def ctx(settings: Settings, tmp_path: Path) -> RegistryContext:
     """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 시드를 읽은 메모리 제품 저장소
-    + 메모리 SQLite 운영 DB + 운영 파서 + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델."""
+    + 메모리 SQLite 운영 DB + 운영 파서 + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델
+    + 임시 폴더의 원본 보관소(reconcile 검사 10이 읽는다. 생성자는 폴더를 만들지 않는다, CR-006)."""
+    from registry.sources.local import LocalSourceStore
     from registry.stores.memory_product_repo import InMemoryProductRepo
     from tests.fakes import FakeLLM
     from tests.ontology_util import BASE, FakeOntologySource
@@ -58,7 +61,8 @@ def ctx(settings: Settings) -> RegistryContext:
                                                                   fmt=part_no_format()),
                            ops=SqlOpsRepo("sqlite://"),
                            parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
-                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
+                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
+                           sources=LocalSourceStore(tmp_path / "ctx-sources"))
 
 
 @pytest.fixture
