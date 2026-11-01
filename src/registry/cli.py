@@ -31,6 +31,7 @@ from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormat
 from registry.proposals.records import ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.registry_audit import ProvenanceFindings
+from registry.uploads import policy
 
 if TYPE_CHECKING:
     from registry.proposals.apply import ApplyEnv, ApplyResult
@@ -71,11 +72,14 @@ def _echo(data: Any) -> None:
 
 @contextmanager
 def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
-    """SqliteSaver(data/checkpoints.sqlite)로 compile한 그래프와 context. 끝나면 trace 전송을 기다린다."""
+    """SqliteSaver(data/checkpoints.sqlite)로 compile한 그래프와 context. 끝나면 trace 전송을 기다린다.
+    원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
+    settings = get_settings()
+    ctx = build_context(settings, check_sources=True)
     CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     with SqliteSaver.from_conn_string(str(CHECKPOINTS_PATH)) as saver:
         try:
-            yield build_graph().compile(checkpointer=saver), build_context(get_settings())
+            yield build_graph().compile(checkpointer=saver), ctx
         finally:
             wait_for_all_tracers()
 
@@ -121,16 +125,32 @@ def run(
     supplier: Annotated[str | None, typer.Option(help="data/seed/suppliers.yaml의 협력사 코드")] = None,
     supplier_part_no: Annotated[str | None, typer.Option(help="협력사 품번")] = None,
 ) -> None:
-    """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다."""
+    """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다.
+    웹 업로드와 같은 정책(확장자 md·txt·xlsx, upload.max_bytes·max_name_chars)을 거쳐 원본을 보관소(SOURCE_STORE_DIR)에 복사한 뒤
+    처리한다(CR-006 H9). 그래서 원본 파일을 고치거나 옮겨도 retry는 보관본을 읽는다."""
     if not path.is_file():
         raise typer.BadParameter(f"파일이 없습니다: {path}")
     with _pipeline() as (graph, ctx):
+        ext, data = _read_upload(path, require(ctx.settings, "settings"))  # 아무것도 기록하기 전에 본다
         try:
             supplier = service.check_supplier(ctx, supplier)  # 웹 업로드(422)와 같은 규칙. 아무것도 기록하기 전에 본다
         except service.UnknownSupplier as exc:
             raise typer.BadParameter(str(exc), param_hint="--supplier") from exc
         with _part_no_errors():
-            _report(service.start_run(graph, ctx, path, supplier=supplier, supplier_part_no=supplier_part_no or None))
+            review_id, _ = service.register_upload(ctx, data, ext=ext, filename=path.name, supplier=supplier,
+                                                   supplier_part_no=supplier_part_no or None, status="uploaded")
+            _report(service.start_document(graph, ctx, review_id))
+
+
+def _read_upload(path: Path, settings: Settings) -> tuple[str, bytes]:
+    """업로드 정책(uploads.policy, 웹 A-01과 같은 함수). 위반이면 BadParameter(종료 코드 2). (확장자, 내용)."""
+    try:
+        policy.check_name(path.name, settings.upload)
+        with path.open("rb") as fh:
+            data = policy.read_capped(fh, settings.upload.max_bytes, path.name)
+        return policy.check_document(path.name, data, settings.upload), data
+    except policy.UploadRejected as exc:
+        raise typer.BadParameter(str(exc), param_hint="PATH") from exc
 
 
 # 웹 요청 모델과 같은 입력 상한(CR-004 D19). 그래프 계약(ReviewDecisionIn)에는 두지 않으므로 CLI 경계에서 검사한다

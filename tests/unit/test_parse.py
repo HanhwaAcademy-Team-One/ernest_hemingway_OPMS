@@ -209,3 +209,64 @@ def test_parse_node_pins_current_version(ctx: RegistryContext) -> None:
     result = service.start_run(graph, ctx, PROJECT_ROOT / "data" / "specs" / "spec_04_flange_inch.md")
     assert result.state["ontology_version"] == require(ctx.ontology, "ontology").current_version()
     assert result.state["blocks"][2]["text"] == "품명: 육각플랜지볼트"
+
+
+# ------------------------------------------------------------------ xlsx EOCD 선검사(CR-006 H46)
+
+
+def _with_members(path: Path, count: int) -> Path:
+    with zipfile.ZipFile(path, "a") as archive:
+        for i in range(count):
+            archive.writestr(f"xl/media/p{i}.bin", b"")
+    return path
+
+
+def test_xlsx_with_too_many_zip_entries_is_refused_before_opening(tmp_path: Path, settings: Settings,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _xlsx(tmp_path / "many.xlsx", {"S": [["Item", "Hex bolt"]]})
+    with zipfile.ZipFile(path) as archive:
+        have = len(archive.infolist())
+    _with_members(path, settings.upload.max_zip_entries - have + 1)
+    opened: list[object] = []
+    real = zipfile.ZipFile
+
+    def watch(*args: object, **kwargs: object) -> zipfile.ZipFile:
+        opened.append(args[0])
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(zipfile, "ZipFile", watch)
+    with pytest.raises(ParseError, match=f"ZIP 항목 {settings.upload.max_zip_entries + 1}개가 상한"):
+        ExcelParser(settings.upload).parse(path)
+    assert opened == []  # ZipFile을 열기 전에 막았다
+
+
+def test_xlsx_at_the_entry_limit_is_parsed(tmp_path: Path, settings: Settings) -> None:
+    path = _xlsx(tmp_path / "edge.xlsx", {"S": [["Item", "Hex bolt"]]})
+    with zipfile.ZipFile(path) as archive:
+        have = len(archive.infolist())
+    _with_members(path, settings.upload.max_zip_entries - have)
+    assert [b["text"] for b in ExcelParser(settings.upload).parse(path)] == ["Item: Hex bolt"]
+
+
+def _patch_eocd_counts(path: Path, count: int) -> None:
+    data = bytearray(path.read_bytes())
+    data[-22 + 8:-22 + 12] = count.to_bytes(2, "little") * 2  # 이 디스크·전체 항목 수
+    path.write_bytes(bytes(data))
+
+
+def test_xlsx_with_broken_eocd_keeps_the_existing_message(tmp_path: Path, settings: Settings) -> None:
+    path = _xlsx(tmp_path / "broken.xlsx", {"S": [["Item", "Hex bolt"]]})
+    _patch_eocd_counts(path, 0xFFFE)  # 항목 수가 중앙 디렉터리 크기와 맞지 않는다
+    assert zipfile.is_zipfile(path)
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_xlsx_understating_its_entry_count_is_caught_after_opening(tmp_path: Path, settings: Settings) -> None:
+    path = _xlsx(tmp_path / "liar.xlsx", {"S": [["Item", "Hex bolt"]]})
+    with zipfile.ZipFile(path) as archive:
+        have = len(archive.infolist())
+    _with_members(path, settings.upload.max_zip_entries - have + 1)
+    _patch_eocd_counts(path, 1)
+    with pytest.raises(ParseError, match="ZIP 항목"):
+        ExcelParser(settings.upload).parse(path)

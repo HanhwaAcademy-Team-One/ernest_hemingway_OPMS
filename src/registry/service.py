@@ -1,8 +1,9 @@
 """run·resume·retry 본체와 review_payload 기록(PRD 10.7절). CLI와 웹 API의 실행기(api/runner.py)가 함께 쓴다.
 
 그래프가 interrupt에서 멈추면 payload를 운영 DB에 남긴다. review 노드는 interrupt 앞에 쓰지 않으므로 이 일은 여기서 한다.
-CLI run은 문서 등록과 실행을 한 번에(start_run), 웹은 업로드(register_document, status=uploaded)와 처리 시작
-(start_document)을 나눠 부른다. 실행기는 on_node로 노드가 시작될 때마다 이름을 받아 처리 단계를 기록한다.
+웹 업로드(A-01)와 CLI run은 원본을 보관소에 두고 문서를 기록한 뒤(register_upload, status=uploaded) 처리를 시작한다
+(start_document, CR-006 H9). 경로를 받는 start_run은 gold·평가·테스트 전용이고 보관하지 않는다(storage_key null).
+실행기는 on_node로 노드가 시작될 때마다 이름을 받아 처리 단계를 기록한다.
 
 CR-004(재확인 표시): dedupe 노드가 시작되는 순간(tasks 모드 시작 이벤트, 노드 함수보다 먼저) 신규 품번 사건의 워터마크를 읽고,
 interrupt에서 멈추면 payload와 한 트랜잭션에서 검토 대기 묶음·dedupe 범위·워터마크를 쓴다(D3, 6.2절).
@@ -31,7 +32,8 @@ from registry.ontology.diff import bump_of
 from registry.ontology.source import OntologySource, OntologyVersionNotFound
 from registry.proposals import synced
 from registry.proposals.records import IN_FLIGHT_STATUSES, ProposalRecord, ProposalStore
-from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, TaskStatus
+from registry.sources.store import STREAM_CHUNK_BYTES, StoredSource, doc_key
+from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord, TaskStatus
 from registry.stores.product_repo import ProductRepo
 from registry.stores.registry_audit import (ProvenanceFindings, RegistryAudit, ReservationFindings, audit_provenance,
                                             audit_reservations)
@@ -99,7 +101,7 @@ def langsmith_thread(ctx: RegistryContext, review_id: str) -> str:
 def sha256_of(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 16), b""):
+        for chunk in iter(lambda: fh.read(STREAM_CHUNK_BYTES), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -218,21 +220,45 @@ def check_supplier(ctx: RegistryContext, supplier: str | None) -> str | None:
 def register_document(ctx: RegistryContext, source_path: str | Path, *, filename: str | None = None,
                       supplier: str | None = None, supplier_part_no: str | None = None,
                       status: TaskStatus = "processing", review_id: str | None = None,
-                      doc_id: str | None = None) -> tuple[str, str]:
+                      doc_id: str | None = None, stored: StoredSource | None = None,
+                      batch_id: str | None = None, relative_path: str | None = None) -> tuple[str, str]:
     """review_id·doc_id(ULID)와 표시 번호를 발급하고 source_doc·review_task를 기록한다. (review_id, doc_id).
-    CLI run은 processing, 웹 업로드(A-01)는 uploaded로 기록한다. filename은 표시용 원래 이름(없으면 파일 이름)."""
+    start_run(gold·평가·테스트)은 processing, 업로드(register_upload)는 uploaded로 기록한다. filename은 표시용 원래 이름
+    (없으면 파일 이름). stored를 주면(CR-006) 파일을 다시 읽지 않고 그 해시·크기와 storage_key를 기록한다."""
     ops = require(ctx.ops, "ops")
     path = Path(source_path)
     review_id = review_id or new_ulid()
-    doc_id = doc_id or new_ulid()  # 웹은 파일을 {doc_id}.{확장자}로 먼저 저장하므로 doc_id를 넘긴다
+    doc_id = doc_id or new_ulid()  # 업로드는 원본을 {doc_id}.{확장자} 키로 먼저 보관하므로 doc_id를 넘긴다
     doc_no = ops.next_display_no("doc")
     review_no = ops.next_display_no("rv")
+    sha256, size = (stored.sha256, stored.size_bytes) if stored else (sha256_of(path), path.stat().st_size)
     ops.add_source_doc(doc_id=doc_id, doc_no=doc_no, filename=filename or path.name, path=str(path),
-                       sha256=sha256_of(path), size_bytes=path.stat().st_size, supplier=supplier,
-                       supplier_part_no=supplier_part_no)
+                       sha256=sha256, size_bytes=size, supplier=supplier, supplier_part_no=supplier_part_no,
+                       storage_key=stored.key if stored else None, batch_id=batch_id, relative_path=relative_path)
     ops.create_review_task(review_id=review_id, review_no=review_no, doc_id=doc_id, status=status)
     ops.update_review_task(review_id, langsmith_thread=langsmith_thread(ctx, review_id))
     return review_id, doc_id
+
+
+def register_upload(ctx: RegistryContext, data: bytes, *, ext: str, filename: str, supplier: str | None,
+                    supplier_part_no: str | None, status: TaskStatus, batch_id: str | None = None,
+                    relative_path: str | None = None) -> tuple[str, str]:
+    """업로드 원본 보관 + 문서 기록(CR-006 H9). doc_id 발급 → 보관소 put(doc_key(doc_id, ext)) → register_document(local_path,
+    stored=...). A-01·묶음 업로드·CLI run이 함께 쓴다. 검사(uploads.policy)는 부르는 쪽이 먼저 한다. (review_id, doc_id).
+    파일을 먼저 쓰고 행을 나중에 쓴다: 중간에 멈추면 '행 없는 파일'(reconcile 10c)은 생겨도 '파일 없는 행'은 생기지 않는다."""
+    sources = require(ctx.sources, "sources")
+    doc_id = new_ulid()
+    stored = sources.put(doc_key(doc_id, ext), data)
+    return register_document(ctx, sources.local_path(stored.key), filename=filename, supplier=supplier,
+                             supplier_part_no=supplier_part_no, status=status, doc_id=doc_id, stored=stored,
+                             batch_id=batch_id, relative_path=relative_path)
+
+
+def _source_path(ctx: RegistryContext, doc: SourceDocRecord) -> str:
+    """start_document의 그래프 입력(H12). storage_key가 있으면 보관소의 local_path, 없으면(평가·이전 전 행) 행의 path."""
+    if doc["storage_key"]:
+        return str(require(ctx.sources, "sources").local_path(doc["storage_key"]))
+    return doc["path"]
 
 
 def _graph_input(review_id: str, doc_id: str, source_path: str, supplier: str | None,
@@ -252,15 +278,17 @@ def prepare_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, 
 
 
 def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_node: OnNode | None = None) -> RunResult:
-    """웹 처리 시작(A-02): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 상태는 processing으로 바꾼다."""
+    """처리 시작(웹 A-02, CLI run): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 상태는 processing으로 바꾼다.
+    그래프 입력 source_path는 보관 원본(storage_key)의 로컬 경로이고, 보관하지 않은 행만 path를 쓴다(_source_path)."""
     _start_guard(graph, review_id)
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     doc = ops.get_source_doc(task["doc_id"])
     if doc is None:
         raise ReviewNotFound(f"검토 건 {review_id}의 문서 {task['doc_id']}가 운영 DB에 없다")
+    graph_input = _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"],
+                               doc["supplier_part_no"])  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
     ops.update_review_task(review_id, status="processing", failed_reason=None)
-    graph_input = _graph_input(review_id, doc["doc_id"], doc["path"], doc["supplier"], doc["supplier_part_no"])
     return _drive(graph, ctx, review_id, graph_input, on_node)
 
 

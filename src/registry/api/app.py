@@ -24,8 +24,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from registry.api import routes_documents, routes_drafts, routes_ontology, routes_parts, routes_proposals
 from registry.api import routes_history  # CR-004 A-20
+from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
+from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import get_settings
 from registry.context import build_backend
@@ -54,8 +56,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.exception("실행기를 시작하지 못했다(그래프·체크포인터 열기 실패)")
         backend.close()
         raise
-    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
-                                     proposals=backend.proposals, ontology_versions=backend.ontology_versions)
+    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
+                                     ontology_versions=backend.ontology_versions,
+                                     download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads))
     try:
         yield
     finally:
@@ -68,6 +71,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app = FastAPI(title="parts-registry API", version=CONTRACT_VERSION, docs_url="/docs", lifespan=_lifespan)
     app.state.services = services
     app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(BodyLimitMiddleware)  # CR-006 H44. 경로별 본문 상한(settings api.body_limit)을 요청 때 읽는다
     install_error_handlers(app)
 
     @app.get("/api/health", response_model=Health, tags=["health"])

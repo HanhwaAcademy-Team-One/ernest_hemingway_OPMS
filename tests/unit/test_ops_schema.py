@@ -1,15 +1,19 @@
-"""운영 DB 스키마(CR-003 #ops-db, 5.1절): 새 표 ontology_proposal과 create_all 멱등."""
+"""운영 DB 스키마(CR-003 #ops-db, 5.1절): 새 표 ontology_proposal과 create_all 멱등. CR-006: upload_batch·source_doc 컬럼."""
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy import Engine, inspect
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from registry.stores.ops_repo import Base, OntologyProposalRow, SqlOpsRepo
+from registry.stores import ops_repo
+from registry.stores.ops_repo import Base, OntologyProposalRow, SourceDocRow, SqlOpsRepo, UploadBatchRow
 
 
 def _schema(engine: Engine) -> dict[str, Any]:
@@ -75,3 +79,113 @@ def test_ontology_proposal_ddl_is_portable_to_postgresql() -> None:
     assert "JSON" in ddl and "AUTOINCREMENT" not in ddl
     for index in table.indexes:  # type: ignore[attr-defined]
         str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+
+
+# ---------------------------------------------------------------- CR-006 4.4절: upload_batch, source_doc 컬럼 셋, 인덱스 둘
+
+NEW_SOURCE_COLUMNS = ("storage_key", "batch_id", "relative_path")
+
+
+def _url(path: Path) -> str:
+    return f"sqlite:///{path.as_posix()}"
+
+
+def _new_db(path: Path) -> dict[str, Any]:
+    ops = SqlOpsRepo(_url(path))
+    schema = _schema(ops.engine)
+    ops.close()
+    return schema
+
+
+def make_v3_file(path: Path) -> None:
+    """CR-006 전(계약 v3) 모양: 새 DB에서 CR-006이 더한 것(표·인덱스 둘·컬럼 셋)을 걷어 낸 파일(문서 1건)."""
+    _new_db(path)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("INSERT INTO source_doc (doc_id, doc_no, filename, path, sha256, size_bytes, uploaded_at) "
+                     "VALUES ('D1', 'doc-0001', 'a.txt', 'a', 'x', 1, '2026-10-30')")
+        for name in ("uq_source_doc_storage_key", "ix_source_doc_batch_id"):
+            conn.execute(f"DROP INDEX {name}")
+        for column in NEW_SOURCE_COLUMNS:
+            conn.execute(f"ALTER TABLE source_doc DROP COLUMN {column}")
+        conn.execute("DROP TABLE upload_batch")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_new_tables_columns_and_indexes(tmp_path: Path) -> None:
+    schema = _new_db(tmp_path / "ops.sqlite")
+    batch = schema["upload_batch"]
+    assert batch["pk"] == ["batch_id"]
+    assert [c[0] for c in batch["columns"]] == ["batch_id", "kind", "filename", "storage_key", "sha256", "size_bytes",
+                                                "supplier", "status", "member_count", "skipped", "uploaded_at",
+                                                "updated_at"]
+    assert ("uq_upload_batch_storage_key", ("storage_key",)) in batch["indexes"]
+    assert batch["fks"] == []
+    doc = schema["source_doc"]
+    assert {c[0] for c in doc["columns"]} >= set(NEW_SOURCE_COLUMNS)
+    assert {("uq_source_doc_storage_key", ("storage_key",)), ("ix_source_doc_batch_id", ("batch_id",))} <= set(
+        doc["indexes"])
+    assert doc["fks"] == []  # batch_id에 외래 키를 두지 않는다(H41)
+
+
+def test_v3_file_gets_the_same_source_doc_schema_and_is_idempotent(tmp_path: Path) -> None:
+    fresh = _new_db(tmp_path / "fresh.sqlite")
+    old = tmp_path / "old.sqlite"
+    make_v3_file(old)
+    assert set(NEW_SOURCE_COLUMNS).isdisjoint(c[0] for c in _schema_of(old)["source_doc"]["columns"])
+    migrated = _new_db(old)
+    again = _new_db(old)
+    assert migrated == again  # 두 번 열어도 같다
+    for table in ("source_doc", "upload_batch"):
+        assert set(migrated[table]["columns"]) == set(fresh[table]["columns"]), table
+        assert migrated[table]["indexes"] == fresh[table]["indexes"], table
+    ops = SqlOpsRepo(_url(old))
+    try:
+        doc = ops.get_source_doc("D1")
+        assert doc is not None and (doc["storage_key"], doc["batch_id"], doc["relative_path"]) == (None, None, None)
+    finally:
+        ops.close()
+
+
+def _schema_of(path: Path) -> dict[str, Any]:
+    from sqlalchemy import create_engine
+
+    engine = create_engine(_url(path))
+    try:
+        return _schema(engine)
+    finally:
+        engine.dispose()
+
+
+def test_storage_key_is_unique_but_null_is_repeatable(tmp_path: Path) -> None:
+    ops = SqlOpsRepo(_url(tmp_path / "ops.sqlite"))
+    try:
+        for n in range(2):  # null 둘
+            ops.add_source_doc(doc_id=f"N{n}", doc_no=f"doc-n{n}", filename="a", path="a", sha256="x", size_bytes=1,
+                               supplier=None)
+        ops.add_source_doc(doc_id="K1", doc_no="doc-k1", filename="a", path="a", sha256="x", size_bytes=1,
+                           supplier=None, storage_key="K.md")
+        with pytest.raises(IntegrityError):
+            ops.add_source_doc(doc_id="K2", doc_no="doc-k2", filename="a", path="a", sha256="x", size_bytes=1,
+                               supplier=None, storage_key="K.md")
+        ops.add_upload_batch(batch_id="B1", kind="archive", filename="a.zip", storage_key="archives/B.zip",
+                             sha256="x", size_bytes=1, supplier=None)
+        with pytest.raises(IntegrityError):
+            ops.add_upload_batch(batch_id="B2", kind="archive", filename="a.zip", storage_key="archives/B.zip",
+                                 sha256="x", size_bytes=1, supplier=None)
+        for n in range(2):
+            ops.add_upload_batch(batch_id=f"F{n}", kind="folder", filename="d", storage_key=None, sha256=None,
+                                 size_bytes=None, supplier=None)
+    finally:
+        ops.close()
+
+
+def test_upload_batch_ddl_is_portable_to_postgresql() -> None:
+    for table in (UploadBatchRow.__table__, SourceDocRow.__table__):
+        str(CreateTable(table).compile(dialect=postgresql.dialect()))  # type: ignore[arg-type]
+        for index in table.indexes:  # type: ignore[attr-defined]
+            str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+    for ddl in ops_repo._ADD_INDEXES:  # 기존 파일용 고정 DDL은 SQLite·PostgreSQL 공통 문법이다
+        assert ddl.startswith(("CREATE INDEX IF NOT EXISTS ", "CREATE UNIQUE INDEX IF NOT EXISTS "))

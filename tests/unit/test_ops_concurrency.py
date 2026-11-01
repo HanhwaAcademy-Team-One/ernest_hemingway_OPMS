@@ -462,11 +462,15 @@ def test_wal_switch_failure_is_tolerated_and_retried_on_the_next_connection(
 # ---------------------------------------------------------------------------- 고유 인덱스(BUG-004 방어)
 
 
+DISPLAY_NUMBER_INDEXES = frozenset(name for name, _, _ in ops_repo._UNIQUE_INDEXES)  # CR-006 uq_source_doc_storage_key는 뺀다
+
+
 def _unique_indexes(db: Path) -> set[str]:
+    """표시 번호 고유 인덱스(P20) 중 파일에 있는 것."""
     conn = sqlite3.connect(str(db))
     try:
         return {row[1] for table in ("review_task", "source_doc")
-                for row in conn.execute(f"PRAGMA index_list({table})") if row[2] == 1 and row[1].startswith("uq_")}
+                for row in conn.execute(f"PRAGMA index_list({table})") if row[2] == 1 and row[1] in DISPLAY_NUMBER_INDEXES}
     finally:
         conn.close()
 
@@ -986,6 +990,7 @@ def test_unique_index_failure_is_retried_on_the_next_start(db: Path, monkeypatch
 
 def _one_column(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ops_repo, "_ADD_COLUMNS", (("source_doc", "extra", "ALTER TABLE source_doc ADD COLUMN extra"),))
+    monkeypatch.setattr(ops_repo, "_ADD_INDEXES", ())  # 열 추가 경로만 본다(CR-006 인덱스 DDL은 가짜 연결이 막는다)
 
 
 def test_add_missing_columns_treats_postgres_duplicate_column_as_re_inspect(monkeypatch: pytest.MonkeyPatch) -> None:
