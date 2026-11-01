@@ -86,6 +86,18 @@ def test_deployed_hosts_reject_the_test_client_host(api: Api, monkeypatch: pytes
     assert TEST_CLIENT_HOST not in deployed_guard().allowed_hosts
 
 
+@pytest.fixture(scope="module")
+def module_scoped_guard() -> Any:
+    """module 범위 픽스처가 만들어질 때 미들웨어가 볼 guard_config(tests/load의 reference 같은 픽스처가 요청을 보내는 시점)."""
+    return guards.guard_config
+
+
+def test_test_client_host_is_allowed_before_module_scoped_fixtures(module_scoped_guard: Any) -> None:
+    """BUG-006 구현 뒤 발견: testserver 허용은 세션 범위라 module 범위 픽스처가 만들어질 때 이미 걸려 있다(load 테스트 회귀)."""
+    assert module_scoped_guard is not DEPLOYED_GUARD_CONFIG
+    assert TEST_CLIENT_HOST in module_scoped_guard({"type": "http"}).allowed_hosts
+
+
 def test_foreign_host_is_rejected_before_the_app_on_writes(api: Api) -> None:
     res = reject(api, {"host": "evil.example:8000", "content-type": "application/json"})
     assert res.status_code == 400 and code(res) == "INVALID_HOST"

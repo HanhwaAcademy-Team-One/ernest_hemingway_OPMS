@@ -108,6 +108,19 @@ Swagger(`/docs`)의 'Try it out'은 같은 출처라 통과한다.
 3. 다른 포트(예: `python -m http.server 9999`)에 `fetch('http://127.0.0.1:8000/api/v1/documents', {method: 'POST', body: form})`를 하는
    페이지를 띄워 403 `FORBIDDEN_ORIGIN`이 오는지(브라우저 개발자 도구 네트워크 탭)
 
+## 구현 뒤 발견: load 테스트 회귀와 수정
+- **증상**: 머지(60f9865) 뒤 `pytest -q -m load tests/load`가 3건 모두 setup ERROR(`INVALID_HOST`). test/temp 6bc1143에서도 같다.
+  load는 기본 실행(testpaths)에서 빠져 단위·gold 실행으로는 드러나지 않았다
+- **원인**: testserver 허용 픽스처 `tests/conftest.py`의 `_test_client_host`가 함수 범위 autouse였다. pytest는 범위가 넓은 픽스처를
+  먼저 만들므로, 픽스처 안에서 TestClient 요청을 보내는 module 범위 `reference`(`tests/load/test_runner_concurrency.py`의
+  `reference` → `run_load` → `upload_and_process`)가 패치 전의 배포 `guard_config`로 돌아 400을 받았다. module 범위 픽스처의
+  실패는 캐시되어 그 픽스처를 쓰는 테스트 3건(parametrize 2 + 1)이 모두 ERROR가 됐다
+- **수정**: 같은 픽스처를 세션 범위 autouse(`pytest.MonkeyPatch.context()`)로 바꿨다. 세션 범위 autouse는 어느 범위의 픽스처보다 먼저
+  서므로 픽스처 범위와 상관없이 testserver가 허용된다. 운영 검사·settings.yaml·환경 변수는 그대로다. 배포 목록을 보는
+  `test_deployed_hosts_reject_the_test_client_host`는 함수 범위 monkeypatch로 `DEPLOYED_GUARD_CONFIG`를 덮고 끝나면 세션 패치로 돌아온다
+- **회귀 검사**: `tests/unit/test_request_guard.py::test_test_client_host_is_allowed_before_module_scoped_fixtures`(module 범위 픽스처가 본
+  `guard_config`가 패치된 것인지). 단위 실행에 들어가므로 load를 돌리지 않아도 범위 회귀를 잡는다
+
 ## 후속
 - CR-010 J8(web_decisions 기본 true) 근거 문단에 '이 BUG-006의 Host·Origin 검사가 전제'라고 적는다(검토 R4 권고, CR-010 문서 몫)
 - 인증이 들어오면 Origin 검사는 남기고(CSRF는 쿠키 인증에서 더 중요해진다) 허용 목록을 배포 설정으로 옮긴다
