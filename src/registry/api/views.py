@@ -8,17 +8,20 @@ proposals/followup.py의 순수 함수가 계산한다(CR-003 E23·E24·E33). �
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
+from registry import review_queue
 from registry.api.errors import ApiException
 from registry.contracts import (
     CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
     OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView, ProposalQuote,
     ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
-    ProposedPropertyView, StageView, UploadBatchRef,
+    ProposedPropertyView, RecheckHint, ResumeAction, ReviewReasons, StageView, UploadBatchRef,
 )
 from registry.contracts import PartSearchCriterionView, PartSearchHit, PartSearchPage, SearchPropertyView  # CR-005
 from registry.context import RegistryContext, require
+from registry.lifecycle import resume_actions_for
 from registry.ontology.compiled import CompiledOntology
 from registry.part_search import Criterion, SearchResult  # CR-005
 from registry.proposals import followup
@@ -64,9 +67,11 @@ def batch_ref(ctx: RegistryContext, doc: SourceDocRecord,
 
 def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: ProposalState | None = None, *,
                   doc: SourceDocRecord | None = None,
-                  batches: Mapping[str, UploadBatchRecord] | None = None) -> DocumentView:
+                  batches: Mapping[str, UploadBatchRecord] | None = None,
+                  queue: QueueFacts | None = None) -> DocumentView:
     """proposal_state는 proposal_states()·draft_view가 계산한 값을 그대로 받는다(제안이 없으면 None).
-    doc·batches는 목록(A-11)이 미리 읽은 값이다. source_kind·batch·relative_path(CR-006)는 항상 채운다(보관 안 함·묶음 아님은 null)."""
+    doc·batches는 목록(A-11)이 미리 읽은 값이다. source_kind·batch·relative_path(CR-006)는 항상 채운다(보관 안 함·묶음 아님은 null).
+    queue는 목록이 쪽 단위로 한 번에 읽은 저장분 수·재확인 힌트다(CR-004 6.6절). 없으면 이 검토 건 하나만 읽는다."""
     ops = require(ctx.ops, "ops")
     doc = doc if doc is not None else ops.get_source_doc(task["doc_id"])
     if doc is None:
@@ -87,6 +92,7 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: 
         proposal_state=proposal_state, uploaded_at=doc["uploaded_at"], updated_at=task["updated_at"],
         source_kind=source_kind_of(doc["storage_key"]), batch=batch_ref(ctx, doc, batches),
         relative_path=doc["relative_path"],
+        **_queue_fields(ctx, task, payload, queue),
     )
 
 
@@ -124,6 +130,7 @@ def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, 
         "class_suggestion": suggestion.model_dump(mode="json") if suggestion else None,
         "can_request_proposal": can_request_proposal(ctx, task, payload, records, prompt_version),
         "class_assignment": assignment.model_dump(mode="json") if assignment else None,
+        "resume_actions": resume_actions(task, payload),
     })
 
 
@@ -357,3 +364,44 @@ def part_search_page(snapshot: CompiledOntology, result: SearchResult) -> PartSe
         items=[_hit_view(snapshot, item, result.criteria) for item in result.items], total=result.total,
         page=result.page, size=result.size, class_code=result.class_code, mode=result.mode,
         criteria=[_criterion_view(snapshot, c) for c in result.criteria], scanned=result.scanned)
+
+
+# ---------------------------------------------------------------- 검토 대기(CR-004 D7·D9·D10)
+
+
+@dataclass(frozen=True)
+class QueueFacts:
+    """쪽 단위로 한 번에 읽은 검토 대기 재료. pending은 저장분 수, hints는 OpsRepo.recheck_hints의 값(없는 건은 키가 없다)."""
+
+    pending: Mapping[str, int] = field(default_factory=dict)
+    hints: Mapping[str, tuple[list[str], int]] = field(default_factory=dict)
+
+
+def queue_facts(ctx: RegistryContext, tasks: Sequence[ReviewTaskRecord]) -> QueueFacts:
+    """in_review 검토 건의 저장분 수(1문장)와 재확인 힌트(1문장, 창 함수). in_review가 없으면 읽지 않는다."""
+    ids = [t["review_id"] for t in tasks if t["status"] == "in_review"]
+    if not ids:
+        return QueueFacts()
+    ops = require(ctx.ops, "ops")
+    cap = require(ctx.settings, "settings").review_queue.recheck_part_nos_max
+    return QueueFacts(pending=ops.draft_edit_counts(ids), hints=ops.recheck_hints(ids, cap))
+
+
+def _queue_fields(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping[str, Any] | None,
+                  queue: QueueFacts | None) -> dict[str, ReviewReasons | RecheckHint | None]:
+    """DocumentView.review_reasons·recheck. in_review가 아니면 둘 다 null, payload가 없으면 사유는 null(D10).
+    판단은 review_queue의 순수 함수가 한다(묶음·사유·재확인 힌트를 옮길 뿐)."""
+    if task["status"] != "in_review":
+        return {"review_reasons": None, "recheck": None}
+    facts = queue if queue is not None else queue_facts(ctx, [task])
+    review_id = task["review_id"]
+    reasons = review_queue.review_reasons(payload, facts.pending.get(review_id, 0)) if payload else None
+    return {"review_reasons": reasons, "recheck": review_queue.recheck_hint(facts.hints.get(review_id))}
+
+
+def resume_actions(task: ReviewTaskRecord, payload: Mapping[str, Any]) -> list[ResumeAction]:
+    """DraftView.resume_actions(D7): in_review면 payload allowed_actions에 lifecycle.resume_actions_for를 적용한 값, 아니면 [].
+    A-19 사전 검사(requests.resume)와 같은 함수다."""
+    if task["status"] != "in_review":
+        return []
+    return resume_actions_for(payload.get("allowed_actions") or [])  # type: ignore[return-value]

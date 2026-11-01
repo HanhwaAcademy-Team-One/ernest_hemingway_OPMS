@@ -66,6 +66,17 @@ ALLOWED_IN_API_PROCESS = frozenset({
 NEVER_IN_API_PROCESS = frozenset({"registry.proposals.apply"})
 
 
+DRIVERS = ("neo4j", "sqlalchemy")
+
+
+@pytest.mark.parametrize("path", sorted(API_DIR.glob("routes_*.py")), ids=lambda p: p.name)
+def test_routes_do_not_import_store_drivers(path: Path) -> None:
+    """라우트는 service·requests·views와 계약 모델만 부른다. 저장소 드라이버는 stores/가 쓴다(CLAUDE.md 원칙 9, CR-004 A-21)."""
+    assert imported(path)  # 검사가 실제로 파일을 읽었다
+    bad = forbidden_imports(path, DRIVERS)
+    assert not bad, f"{path.name}가 {bad}를 import한다"
+
+
 def test_api_process_never_loads_apply() -> None:
     """하위 프로세스에서 registry.api.app을 import한 뒤 sys.modules를 본다(정적 검사가 놓치는 간접 import까지)."""
     code = ("import json, sys; import registry.api.app; "

@@ -190,8 +190,9 @@ ROUTES = [
     ("POST", "/api/v1/drafts/R1/apply", {}, False),  # A-12
     ("POST", "/api/v1/drafts/R1/class", {"class_code": "HexBolt"}, True),  # A-13
     ("POST", "/api/v1/drafts/R1/ontology-proposals", {}, False),  # A-17
+    ("POST", "/api/v1/drafts/R1/recheck", {}, True),  # A-19
 ]
-ROUTE_IDS = ["A-05", "A-06", "A-07", "A-12", "A-13", "A-17"]
+ROUTE_IDS = ["A-05", "A-06", "A-07", "A-12", "A-13", "A-17", "A-19"]
 COMMENT_ROUTES = [r for r in ROUTES if r[3]]
 COMMENT_IDS = [i for i, r in zip(ROUTE_IDS, ROUTES, strict=True) if r[3]]
 
@@ -267,7 +268,7 @@ def test_good_comment_passes_validation(client: TestClient, method: str, path: s
 
 @pytest.mark.parametrize("reviewer", BAD_REVIEWERS, ids=BAD_REVIEWER_IDS)
 def test_recheck_in_rejects_bad_reviewer(reviewer: str) -> None:
-    """A-19 요청 모델(RecheckIn)도 같은 타입이다. 라우트 수준 422는 A-19를 더하는 U2가 같은 표본으로 더한다."""
+    """A-19 요청 모델(RecheckIn)도 같은 타입이다. 라우트 수준 422는 ROUTES의 A-19 행이 같은 표본으로 본다."""
     with pytest.raises(ValueError):
         RecheckIn.model_validate({"reviewer": reviewer, "review_round": 1})
 
