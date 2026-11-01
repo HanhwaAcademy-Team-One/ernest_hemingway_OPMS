@@ -1,4 +1,5 @@
 """A-24 원본 내려받기·A-25 텍스트 원문 보기(CR-006 H14~H19, H45). 라우트(routes_documents.py)는 이 함수를 부르고 응답만 한다.
+A-28(묶음 압축 내려받기, api/batches.py)도 같은 내려받기 공용 함수(stream_stored)를 쓴다.
 
 - 경로의 doc_id로 운영 DB 행을 찾고 그 행의 storage_key로만 읽는다(사용자 입력이 경로가 되지 않는다)
 - 순서: 행 → storage_key → 내려받기 게이트(없으면 429) → 스트리밍 해시 비교(기록과 다르면 409) → 전송
@@ -13,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from typing import Any, BinaryIO, cast
 
 from fastapi.responses import StreamingResponse
@@ -68,23 +70,26 @@ def _mismatch(doc_id: str) -> ApiException:
                         {"doc_id": doc_id, "command": RECONCILE_VERIFY_SOURCES})
 
 
-def _open(store: SourceFileStore, key: str, doc_id: str) -> BinaryIO:
+def _open(store: SourceFileStore, key: str, missing: ApiException) -> BinaryIO:
     try:
         return store.open(key)
     except SourceMissing as exc:
-        raise _missing(doc_id) from exc
+        raise missing from exc
 
 
-def _verify(store: SourceFileStore, doc: SourceDocRecord, key: str) -> None:
-    """스트리밍으로 해시·크기를 다시 계산해 행과 비교한다(H7). 다르면 409, 없으면 404."""
-    with _open(store, key, doc["doc_id"]) as fh:
-        sha256, size = sha256_stream(fh)
-    if sha256 != doc["sha256"] or size != doc["size_bytes"]:
-        log.warning("문서 %s의 보관 원본 %s가 기록과 다르다(크기 %d → %d)", doc["doc_id"], key, doc["size_bytes"], size)
-        raise _mismatch(doc["doc_id"])
+# ---------------------------------------------------------------- 내려받기 공용(A-24 문서·A-28 묶음 압축)
 
 
-# ---------------------------------------------------------------- A-24
+@dataclass(frozen=True)
+class StoredDownload:
+    """내려받을 보관 원본 하나. 오류의 details는 경로마다 달라(doc_id·batch_id) 부르는 쪽이 만들어 넘긴다."""
+
+    key: str
+    filename: str  # 표시 이름(Content-Disposition, sources.media.content_disposition이 정리한다)
+    sha256: str | None  # 운영 DB 기록
+    size_bytes: int | None
+    missing: ApiException  # 404 SOURCE_MISSING
+    mismatch: ApiException  # 409 SOURCE_MISMATCH
 
 
 def _chunks(stream: BinaryIO) -> Iterator[bytes]:
@@ -114,20 +119,29 @@ class GatedStream(StreamingResponse):
             self._release()
 
 
-def download(svc: ApiServices, doc_id: str) -> GatedStream:
-    """A-24. 해시를 먼저 확인하고(다르면 409) 같으면 다시 열어 청크로 보낸다(보관소는 덮어쓰지 않으므로 그 사이 바뀌지 않는다)."""
-    doc, key = _stored_doc(svc, doc_id)
-    store = require(svc.ctx.sources, "sources")
+def _verify(store: SourceFileStore, item: StoredDownload) -> tuple[str, int]:
+    """스트리밍으로 해시·크기를 다시 계산해 기록과 비교한다(H7). 없으면 item.missing(404), 다르면 item.mismatch(409)."""
+    with _open(store, item.key, item.missing) as fh:
+        sha256, size = sha256_stream(fh)
+    if sha256 != item.sha256 or size != item.size_bytes:
+        log.warning("보관 원본 %s가 기록과 다르다(크기 %s → %d)", item.key, item.size_bytes, size)
+        raise item.mismatch
+    return sha256, size
+
+
+def stream_stored(svc: ApiServices, item: StoredDownload) -> GatedStream:
+    """A-24·A-28 공용: 게이트(429) → 스트리밍 해시 비교(404·409) → 다시 열어 청크 전송(보관소는 덮어쓰지 않으므로 그 사이
+    바뀌지 않는다). 응답을 만들기 전에 끝나면 여기서 자리를 놓고, 만든 뒤에는 GatedStream이 놓는다."""
     release = _enter(svc)
     try:
-        _verify(store, doc, key)
-        stream = _open(store, key, doc_id)
+        store = require(svc.ctx.sources, "sources")
+        sha256, size = _verify(store, item)
+        stream = _open(store, item.key, item.missing)
     except BaseException:
         release()
         raise
     try:
-        headers = download_headers(doc["filename"], key, doc["sha256"], doc["size_bytes"],
-                                   require(svc.ctx.settings, "settings").upload.max_name_chars)
+        headers = download_headers(item.filename, item.key, sha256, size, svc.settings.upload.max_name_chars)
         return GatedStream(stream, release, headers)
     except BaseException:
         stream.close()
@@ -135,12 +149,23 @@ def download(svc: ApiServices, doc_id: str) -> GatedStream:
         raise
 
 
+# ---------------------------------------------------------------- A-24
+
+
+def download(svc: ApiServices, doc_id: str) -> GatedStream:
+    """A-24. 문서 행 → storage_key → stream_stored."""
+    doc, key = _stored_doc(svc, doc_id)
+    return stream_stored(svc, StoredDownload(key=key, filename=doc["filename"], sha256=doc["sha256"],
+                                             size_bytes=doc["size_bytes"], missing=_missing(doc_id),
+                                             mismatch=_mismatch(doc_id)))
+
+
 # ---------------------------------------------------------------- A-25
 
 
 def _read_text_source(store: SourceFileStore, doc: SourceDocRecord, key: str, max_bytes: int) -> bytes:
     """max_bytes + 1까지만 읽고 해시를 확인한다. 기록 크기가 상한 안인데 파일이 넘으면 409, 기록부터 상한 밖이면 415."""
-    with _open(store, key, doc["doc_id"]) as fh:
+    with _open(store, key, _missing(doc["doc_id"])) as fh:
         data = fh.read(max_bytes + 1)
     if len(data) > max_bytes:
         if doc["size_bytes"] <= max_bytes:
@@ -183,7 +208,7 @@ def source_text(svc: ApiServices, doc_id: str) -> SourceTextView:
         raise ApiException(415, "SOURCE_NOT_TEXT", "텍스트(md·txt) 원본만 원문으로 볼 수 있습니다",
                            {"doc_id": doc_id, "source_kind": kind})
     store = require(svc.ctx.sources, "sources")
-    max_bytes = require(svc.ctx.settings, "settings").upload.max_bytes
+    max_bytes = svc.settings.upload.max_bytes
     release = _enter(svc)  # 읽기·디코딩·줄 나누기까지 자리 안에서 한다(메모리를 묶는다)
     try:
         text, encoding = _decoded(_read_text_source(store, doc, key, max_bytes), doc_id)
