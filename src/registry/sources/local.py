@@ -32,6 +32,9 @@ log = logging.getLogger(__name__)
 
 TEMP_SUFFIX = ".tmp-"  # 임시 파일 이름 '{최종 이름}.tmp-{ULID}'. KEY_PATTERN에 맞지 않아 keys()에 나오지 않는다
 TEMP_ID = re.compile(ULID_CHARS)  # 임시 파일 이름의 끝 조각
+BACKSLASH = chr(92)  # 소스에 역슬래시 이스케이프를 두지 않으려고 문자 코드로 쓴다
+LONG_PREFIX = BACKSLASH * 2 + "?" + BACKSLASH  # Windows 확장 경로 접두어(resolve()가 경합에서 떼지 못하고 남길 수 있다)
+UNC_LONG_PREFIX = LONG_PREFIX + "UNC" + BACKSLASH  # 확장 경로 꼴의 UNC(서버 공유 폴더)
 LINK_UNSUPPORTED_WINERRORS = frozenset({1, 50})  # ERROR_INVALID_FUNCTION(FAT 등), ERROR_NOT_SUPPORTED
 LINK_UNSUPPORTED_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV})
 EXCLUSIVE_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
@@ -61,10 +64,13 @@ class LocalSourceStore:
     # ---- 키 → 경로
 
     def _path(self, key: str) -> Path:
+        """키 → 경로. resolve() 결과의 Windows 확장 경로 접두어(LONG_PREFIX·UNC_LONG_PREFIX)를 떼고 대소문자를 운영체제 규칙으로
+        맞춰 비교한다. 보관 폴더가 아직 없을 때 읽기(open·stat·local_path)가 다른 스레드의 첫 쓰기(폴더 생성)와 겹치면 resolve()가
+        루트와 키 경로에 서로 다른 꼴을 돌려줄 수 있어, 그대로 비교하면 '없음' 대신 InvalidSourceKey가 났다(CR-008 U5 후속)."""
         check_key(key)
-        root = self.root.resolve()
+        root = plain_path(self.root.resolve())
         path = root.joinpath(*PurePosixPath(key).parts)
-        if not path.resolve().is_relative_to(root):
+        if not is_within(plain_path(path.resolve()), root):
             raise InvalidSourceKey(f"보관소 루트 밖을 가리키는 키입니다: {key!r}")
         return path
 
@@ -173,6 +179,23 @@ def _scan(folder: Path, prefix: str) -> list[str]:
                     if KEY_PATTERN.fullmatch(prefix + e.name) and e.is_file(follow_symlinks=False)]
     except FileNotFoundError:
         return []
+
+
+def plain_path(path: Path) -> Path:
+    """Windows 확장 경로 접두어(LONG_PREFIX, UNC_LONG_PREFIX)를 뗀 경로. UNC 꼴은 역슬래시 둘로 시작하는 보통 UNC 경로로
+    돌린다. 그 밖에는 그대로다(POSIX의 resolve() 결과는 '/'로 시작하므로 해당하지 않는다)."""
+    text = str(path)
+    if text[:len(UNC_LONG_PREFIX)].upper() == UNC_LONG_PREFIX:
+        return Path(BACKSLASH * 2 + text[len(UNC_LONG_PREFIX):])
+    if text.startswith(LONG_PREFIX):
+        return Path(text[len(LONG_PREFIX):])
+    return path
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """path가 root이거나 그 아래인지. 운영체제 규칙(os.path.normcase)으로 대소문자·구분자를 맞춰 비교한다."""
+    target, base = os.path.normcase(str(path)), os.path.normcase(str(root)).rstrip(BACKSLASH + "/")
+    return target == base or any(target.startswith(base + sep) for sep in {os.sep, "/"})
 
 
 def _discard_temp(temp: Path) -> None:
