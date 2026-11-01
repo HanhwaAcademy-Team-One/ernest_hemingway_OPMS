@@ -25,11 +25,11 @@ def _number(value: Any) -> bool:
 
 def same_value(doc: Any, part: Any, key_prop: dict[str, Any], decimal_places: int) -> bool:
     if _number(doc) and _number(part):
-        tolerance = key_prop["tolerance"] or 0
+        tolerance = Decimal(str(key_prop["tolerance"] or 0))
         if key_prop["tolerance_type"] == "relative":
-            tolerance = tolerance * abs(part)
+            tolerance *= abs(Decimal(str(part)))
         gap = abs(Decimal(str(doc)) - Decimal(str(part)))
-        return round(float(gap), decimal_places) <= tolerance
+        return round(gap, decimal_places) <= tolerance
     return doc == part
 
 
