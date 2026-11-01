@@ -7,7 +7,14 @@ import pytest
 from dotenv import dotenv_values
 from pydantic import ValidationError
 
-from registry.config import MAX_RUNNER_WORKERS, PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
+from registry.config import (
+    MAX_RUNNER_WORKERS,
+    PROJECT_ROOT,
+    SETTINGS_PATH,
+    Settings,
+    load_settings,
+    node_budget_seconds,
+)
 from registry.normalizing import MAX_DECIMAL_PLACES
 from tests.conftest import TEST_ENV
 
@@ -533,3 +540,117 @@ def test_bad_request_guard_is_rejected(tmp_path: Path, old: str, new: str) -> No
     path = _with_text(tmp_path, old, new)
     with pytest.raises(ValidationError, match="request_guard"):
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+# ---------------------------------------------------------------- PostgreSQL·영속 작업 큐(CR-009 4.4절, G3·G24)
+
+POSTGRES_SECTION = {  # 설계서 4.4절의 처음 값
+    "pool_size": 5, "max_overflow": 10, "pool_timeout_seconds": 10, "cli_pool_size": 2, "checkpointer_pool_size": 2,
+    "lock_timeout_ms": 5000, "statement_timeout_ms": 30000, "idle_in_transaction_timeout_ms": 60000,
+}
+JOB_SECTION = {"lease_seconds": 300, "safety_seconds": 60, "heartbeat_seconds": 15, "poll_seconds": 15, "max_attempts": 3}
+
+
+def _with_section(tmp_path: Path, name: str, values: dict[str, object]) -> Path:
+    """settings.yaml의 name 절(다음 최상위 키 전까지)만 values로 바꾼 사본."""
+    section = f"{name}:\n" + "".join(f"  {k}: {v}\n" for k, v in values.items())
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    replaced, count = re.subn(rf"^{name}:.*?(?=^\S|\Z)", lambda _: section, text, flags=re.MULTILINE | re.DOTALL)
+    assert count == 1, f"settings.yaml에 {name} 절이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(replaced, encoding="utf-8")
+    return path
+
+
+def test_postgres_and_job_sections_have_design_values(settings: Settings) -> None:
+    assert settings.postgres.model_dump() == POSTGRES_SECTION
+    assert settings.job.model_dump() == JOB_SECTION
+
+
+@pytest.mark.parametrize(("name", "base"), [("postgres", POSTGRES_SECTION), ("job", JOB_SECTION)])
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"5"', "true", "null"])
+def test_bad_postgres_or_job_value_is_rejected(tmp_path: Path, name: str, base: dict[str, int], value: str) -> None:
+    """모두 0보다 큰 정수(strict). 키마다 같은 규칙이다."""
+    for key in base:
+        path = _with_section(tmp_path, name, {**base, key: value})
+        with pytest.raises(ValidationError, match=key):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize(("name", "base"), [("postgres", POSTGRES_SECTION), ("job", JOB_SECTION)])
+def test_postgres_or_job_section_rejects_unknown_or_missing_keys(tmp_path: Path, name: str,
+                                                                 base: dict[str, int]) -> None:
+    first = next(iter(base))
+    for values in ({**base, "extra": 1}, {k: v for k, v in base.items() if k != first}):
+        path = _with_section(tmp_path, name, values)
+        with pytest.raises(ValidationError, match=name):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_node_budget_is_llm_timeout_times_attempts_plus_waits(settings: Settings) -> None:
+    """G24 ④: 60 × 3 + (1 + 2) = 183초(지금 settings.yaml)."""
+    assert node_budget_seconds(settings) == 183
+    changed = settings.model_copy(update={"retry": settings.retry.model_copy(update={"max_attempts": 1})})
+    assert node_budget_seconds(changed) == 60  # 시도 하나면 대기가 없다
+
+
+def _lease_floor(settings: Settings) -> int:
+    floor = node_budget_seconds(settings) + settings.job.safety_seconds + 2 * settings.job.heartbeat_seconds
+    assert floor == int(floor)
+    return int(floor)
+
+
+def test_default_lease_exceeds_floor(settings: Settings) -> None:
+    assert _lease_floor(settings) == 273 < settings.job.lease_seconds == 300
+
+
+@pytest.mark.parametrize(("delta", "ok"), [(0, False), (1, True), (-1, False)])
+def test_lease_must_exceed_node_budget_safety_and_two_heartbeats(tmp_path: Path, settings: Settings,
+                                                                 delta: int, ok: bool) -> None:
+    """G24 ⑤ 경계: lease = node_budget + safety + 2 × heartbeat면 거부, 1 크면 통과."""
+    path = _with_section(tmp_path, "job", {**JOB_SECTION, "lease_seconds": _lease_floor(settings) + delta})
+    if ok:
+        assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).job.lease_seconds == 274
+    else:
+        with pytest.raises(ValidationError, match="lease_seconds"):
+            load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_lease_validator_follows_llm_timeout(tmp_path: Path) -> None:
+    """llm.request_timeout을 올리면 임대 검증기가 다시 계산한다(7.3절: 그 값을 바꾸는 CR은 lease_seconds를 함께 본다)."""
+    path = _with_text(tmp_path, "request_timeout: 60", "request_timeout: 80")  # 80 × 3 + 3 + 60 + 30 = 333 ≥ 300
+    with pytest.raises(ValidationError, match="lease_seconds"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("field", ["DATABASE_URL", "EVAL_DATABASE_URL"])
+@pytest.mark.parametrize("url", ["sqlite://", "sqlite:///data/ops.sqlite",
+                                 "postgresql+psycopg://registry:pw@127.0.0.1:5432/registry"])
+def test_database_url_dialects_accepted(field: str, url: str) -> None:
+    s = load_settings(environ={**TEST_ENV, field: url}, dotenv_path=None)
+    assert getattr(s, field) == url
+
+
+@pytest.mark.parametrize("field", ["DATABASE_URL", "EVAL_DATABASE_URL"])
+@pytest.mark.parametrize("url", ["postgresql://registry:pw-SENTINEL@127.0.0.1/registry",
+                                 "postgresql+psycopg2://registry:pw-SENTINEL@127.0.0.1/registry",
+                                 "mysql://registry:pw-SENTINEL@127.0.0.1/registry", "::pw-SENTINEL::"])
+def test_database_url_other_dialect_is_rejected_without_leaking(field: str, url: str) -> None:
+    """G3: 드라이버를 적지 않은 postgresql://도 거부한다. 오류 메시지에 비밀번호·입력값이 없다(G36)."""
+    with pytest.raises(ValidationError) as info:
+        load_settings(environ={**TEST_ENV, field: url}, dotenv_path=None)
+    assert "pw-SENTINEL" not in str(info.value)
+    assert "main-secret-pw" not in str(info.value)  # 다른 비밀 값(NEO4J_PASSWORD)도 입력 사전으로 새지 않는다
+
+
+def test_eval_database_url_defaults_to_empty(settings: Settings) -> None:
+    assert settings.EVAL_DATABASE_URL == ""
+
+
+def test_env_example_database_urls_pass_dialect_check() -> None:
+    """.env.example의 PostgreSQL URL(비밀번호는 ${...} 보간)이 방언 검증을 통과한다."""
+    example = {k: v for k, v in dotenv_values(PROJECT_ROOT / ".env.example").items() if v is not None}
+    assert {"POSTGRES_PASSWORD", "POSTGRES_EVAL_PASSWORD"} <= set(example)
+    s = load_settings(environ={**TEST_ENV, "DATABASE_URL": example["DATABASE_URL"],
+                               "EVAL_DATABASE_URL": example["EVAL_DATABASE_URL"]}, dotenv_path=None)
+    assert s.DATABASE_URL.startswith("postgresql+psycopg://") and s.EVAL_DATABASE_URL.startswith("postgresql+psycopg://")
