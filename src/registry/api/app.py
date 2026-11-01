@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from registry.api import routes_documents, routes_drafts, routes_parts, routes_proposals
+from registry.api import routes_documents, routes_drafts, routes_ontology, routes_parts, routes_proposals
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
 from registry.api.runner import Runner
@@ -45,7 +45,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals)
     runner.start()
     app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
-                                     proposals=backend.proposals)
+                                     proposals=backend.proposals, ontology_versions=backend.ontology_versions)
     try:
         yield
     finally:
@@ -65,7 +65,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
         return Health()
 
     v1 = APIRouter(prefix="/api/v1")
-    for module in (routes_documents, routes_drafts, routes_parts, routes_proposals):
+    for module in (routes_documents, routes_drafts, routes_parts, routes_proposals, routes_ontology):
         v1.include_router(module.router)
     app.include_router(v1)
     return app

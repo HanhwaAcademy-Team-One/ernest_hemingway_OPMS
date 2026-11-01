@@ -19,7 +19,7 @@ from typer.testing import CliRunner
 
 from registry import cli
 from registry.config import Settings
-from registry.context import Backend, RegistryContext
+from registry.context import Backend, RegistryContext, memory_ontology_versions
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.proposals.apply import LOCK_NAME, git_changes
@@ -68,7 +68,7 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: Settings) -> 
     def backend(_settings: Settings) -> Backend:
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(None), upload_dir=tmp_path,  # type: ignore[arg-type]
                        open_graph=lambda: nullcontext(None), close=lambda: None,  # type: ignore[arg-type, return-value]
-                       proposals=deps)
+                       proposals=deps, ontology_versions=memory_ontology_versions(conf, base))
 
     monkeypatch.setattr(cli, "build_backend", backend)
     monkeypatch.setattr(cli, "get_settings", lambda: conf)

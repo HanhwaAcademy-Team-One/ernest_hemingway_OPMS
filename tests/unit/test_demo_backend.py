@@ -18,6 +18,8 @@ from registry.config import load_settings
 from registry.context import Backend, build_backend, build_context
 from registry.contracts import DraftView, ReviewPayload
 from registry.llm.gold_llm import GoldLibrary
+from registry.ontology.catalog import MemoryOntologyCatalog
+from registry.ontology.compile import COMPILER_VERSION
 from registry.proposals.records import ERROR_MESSAGES
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
@@ -38,7 +40,7 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     backend = build_backend(settings)
     runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
     svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, upload_dir=backend.upload_dir,
-                      proposals=backend.proposals)
+                      proposals=backend.proposals, ontology_versions=backend.ontology_versions)
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
@@ -135,3 +137,26 @@ def test_build_context_picks_demo_and_rejects_unknown_backend() -> None:
     shutil.rmtree(Path(str(make_url(ctx.ops.url).database)).parent)  # build_context로 만든 임시 폴더는 부른 쪽이 지운다
     with pytest.raises(ValueError, match="REGISTRY_BACKEND"):
         build_backend(load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "fake"}, dotenv_path=None))
+
+
+# ---------------------------------------------------------------- 온톨로지 버전 열람(CR-007 V15)
+
+
+def test_demo_ontology_versions_is_one_memory_version(demo: tuple[Api, Backend]) -> None:
+    """데모는 원본 디렉터리 하나 = 버전 하나다(current, git·applied 필드 null, compiler_version은 지금 형식)."""
+    api, backend = demo
+    assert isinstance(backend.ontology_versions.catalog, MemoryOntologyCatalog)
+    assert api.services.ontology_versions is backend.ontology_versions
+    compiled = backend.ctx.ontology.compiled  # type: ignore[union-attr]
+    page = api.client.get("/api/v1/ontology/versions").json()
+    assert page["total"] == 1
+    assert page["items"] == [{"version": compiled.version, "hash": compiled.hash, "current": True, "applied_at": None,
+                              "applied_by": None, "git_commit": None, "git_dirty": None,
+                              "compiler_version": COMPILER_VERSION, "previous_version": None}]
+    version = compiled.version
+    view = api.client.get(f"/api/v1/ontology/versions/{version}").json()
+    assert view["counts"]["classes"] == len(compiled.classes) and view["snapshot_problem"] is None
+    schema = api.client.get(f"/api/v1/ontology/versions/{version}/schema").json()
+    assert len(schema["classes"]) == len(compiled.classes) and len(schema["terms"]) == len(compiled.terms)
+    diff = api.client.get(f"/api/v1/ontology/versions/{version}/diff/{version}").json()
+    assert (diff["content_equal"], diff["bump_sufficient"], diff["total_changes"]) == (True, True, 0)

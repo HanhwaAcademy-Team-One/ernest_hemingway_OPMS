@@ -7,6 +7,9 @@ from dotenv import dotenv_values
 from registry.config import PROJECT_ROOT, load_settings
 from registry.context import Backend, build_backend, build_context
 from registry.llm.gold_llm import GoldLibrary
+from registry.ontology.catalog import MemoryOntologyCatalog, Neo4jOntologyCatalog, SnapshotCache
+from registry.ontology.compare import VersionComparer
+from registry.ontology.compile import COMPILER_VERSION
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory
 from registry.proposals.records import ProposalDeps
 from registry.proposals.service import ProposalService
@@ -84,5 +87,37 @@ def test_demo_backend_pairs_proposal_deps_with_its_ops_db_and_file_ontology() ->
         assert isinstance(deps.store, SqlProposalStore) and deps.store.ops is backend.ctx.ops
         assert isinstance(deps.history, FileOntologyHistory) and deps.history.source is backend.ctx.ontology
         assert deps.store.list() == []
+    finally:
+        backend.close()
+
+
+def test_build_backend_assembles_ontology_versions_on_the_same_driver() -> None:
+    """운영 조립: 같은 드라이버를 읽는 Neo4jOntologyCatalog, 설정값으로 만든 스냅샷 캐시·비교 서비스(CR-007 V2·V6·V24).
+    파이프라인 캐시(Neo4jOntologySource)와는 따로다(V25). 접속하지 않는다."""
+    settings = load_settings(environ=TEST_ENV, dotenv_path=None)
+    conf = settings.ontology_versions
+    backend = build_backend(settings)
+    try:
+        catalog, comparer = backend.ontology_versions.catalog, backend.ontology_versions.comparer
+        assert isinstance(catalog, Neo4jOntologyCatalog) and catalog.client is backend.ctx.neo4j
+        assert isinstance(catalog.cache, SnapshotCache)
+        assert (catalog.cache._size, catalog.cache._ttl, catalog.cache._wait) == (
+            conf.snapshot_cache_size, conf.snapshot_failure_ttl_seconds, conf.snapshot_wait_seconds)
+        assert isinstance(comparer, VersionComparer)
+        assert (comparer._size, comparer._wait, comparer.max_changes) == (
+            conf.diff_cache_size, conf.diff_wait_seconds, conf.max_diff_changes)
+    finally:
+        backend.close()
+
+
+def test_demo_backend_assembles_memory_ontology_catalog() -> None:
+    backend = build_backend(load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"}, dotenv_path=None))
+    try:
+        catalog = backend.ontology_versions.catalog
+        assert isinstance(catalog, MemoryOntologyCatalog)
+        compiled = backend.ctx.ontology.compiled  # type: ignore[union-attr]
+        meta = catalog.get(compiled.version)
+        assert meta is not None and meta.current and meta.compiler_version == COMPILER_VERSION
+        assert catalog.snapshot(meta) is compiled
     finally:
         backend.close()
