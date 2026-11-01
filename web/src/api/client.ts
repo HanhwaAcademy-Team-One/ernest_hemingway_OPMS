@@ -1,4 +1,5 @@
-// 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21, CR-007 A-29~A-32)와
+// 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21, CR-006 A-24~A-28,
+// CR-007 A-29~A-32)와
 // contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
@@ -29,7 +30,9 @@ import type {
   ReviewQueueQuery,
   SearchPropertyView,
   SetClassIn,
-  SupplierView
+  SourceTextView,
+  SupplierView,
+  UploadBatchView
 } from '../contract.gen';
 
 const BASE = import.meta.env.VITE_API_BASE || '/api/v1';
@@ -142,6 +145,67 @@ export const searchParts = (body: PartSearchIn) => request<PartSearchPage>('POST
 // A-23 그 분류 범위의 검색 칸 정의(화면은 이 값으로만 칸을 그린다)
 export const listSearchProperties = (classCode: string) =>
   request<SearchPropertyView[]>('GET', `/classes/${seg(classCode)}/search-properties`);
+
+// CR-006 원본 보관·묶음 업로드. 검사·건너뜀 판정·파일 이름 정리는 모두 서버가 한다(화면은 서버 값과 문장만 보인다)
+
+/** 내려받은 원본. filename은 서버 응답의 Content-Disposition(attachment)에서 읽은 이름이다 */
+export interface Download {
+  blob: Blob;
+  filename: string;
+}
+
+/** Content-Disposition에서 파일 이름을 읽는다. RFC 5987 filename*(UTF-8)을 먼저, 없으면 filename(ASCII 대체 이름) */
+export function dispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim());
+    } catch {
+      // 잘못된 퍼센트 인코딩이면 ASCII 대체 이름으로 간다
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]*)"/i.exec(header) ?? /filename\s*=\s*([^;]+)/i.exec(header);
+  return plain?.[1]?.trim() || null;
+}
+
+/** 바이트 응답(attachment)을 받는다. 실패면 JSON 오류 본문으로 ApiError를 던져 기존 배너·토스트로 보인다 */
+async function requestBlob(path: string): Promise<Download> {
+  const res = await fetch(BASE + path);
+  if (!res.ok) {
+    const data: unknown = await res.json().catch(() => null);
+    throw new ApiError(res.status, errorOf(data));
+  }
+  const blob = await res.blob();
+  return { blob, filename: dispositionFilename(res.headers.get('Content-Disposition')) ?? 'download' };
+}
+
+// A-24 문서 원본 내려받기
+export const downloadDocumentSource = (docId: string) => requestBlob(`/documents/${seg(docId)}/source`);
+// A-25 텍스트 원문(줄)과 블록 → 줄 범위(locations)
+export const getSourceText = (docId: string) => request<SourceTextView>('GET', `/documents/${seg(docId)}/source/text`);
+
+/** 묶음 업로드 본문. archive(zip 하나) 또는 files(폴더의 파일과 webkitRelativePath)를 준다 */
+export interface BatchUpload {
+  archive?: File;
+  files?: { file: File; path: string }[];
+  supplier: string | null;
+}
+// A-26 묶음 업로드(multipart: archive 또는 같은 순서의 files·paths, supplier)
+export function uploadBatch(body: BatchUpload): Promise<UploadBatchView> {
+  const form = new FormData();
+  if (body.archive) form.append('archive', body.archive);
+  for (const { file, path } of body.files ?? []) {
+    form.append('files', file);
+    form.append('paths', path);
+  }
+  if (body.supplier) form.append('supplier', body.supplier);
+  return request('POST', '/upload-batches', form);
+}
+// A-27 묶음 하나(문서·건너뜀)
+export const getUploadBatch = (batchId: string) => request<UploadBatchView>('GET', `/upload-batches/${seg(batchId)}`);
+// A-28 압축 원본 내려받기
+export const downloadBatchSource = (batchId: string) => requestBlob(`/upload-batches/${seg(batchId)}/source`);
 
 // CR-007 온톨로지 스키마 버전 열람(읽기 전용). 503 ONTOLOGY_BUSY도 ApiError로 받아 서버 문장을 보인다(자동 재시도 없음)
 // A-29 버전 목록(메타데이터만, semver 내림차순)
