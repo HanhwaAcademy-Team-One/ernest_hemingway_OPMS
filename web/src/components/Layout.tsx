@@ -5,6 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from
 import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
+import { QUICK_CLASS_COUNT, topClasses } from './ClassPicker';
 import { Icon, ToastProvider, usePolling } from './ui';
 
 type BadgeKey = 'processing' | 'review';
@@ -117,7 +118,8 @@ export default function Layout() {
 
   const currentClass = params.get('class') || 'ALL';
   const totalParts = classes.reduce((s, c) => s + c.part_count, 0);
-  const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...leafClasses(classes).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
+  // 부품 화면의 필터 막대와 같은 빠른 목록(CF5). 나머지 분류는 '모든 분류…'로 부품 화면의 트리 패널을 연다
+  const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...topClasses(classes, QUICK_CLASS_COUNT).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
   const pageLabel = onParts ? '등록 부품 목록' : nav.find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
 
   const onPartsTrigger = () => {
@@ -202,11 +204,18 @@ export default function Layout() {
                     return (
                       <Link key={c.code} to={c.code === 'ALL' ? '/parts' : `/parts?class=${c.code}`} aria-current={on ? 'page' : undefined}
                         className={`flex items-center justify-between gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm transition-colors ${on ? 'text-primary font-body-md-bold bg-primary/10' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}>
-                        <span className="truncate">{c.label}</span>
+                        <span className="truncate" title={c.label}>{c.label}</span>
                         <span className="font-label-sm text-label-sm text-outline shrink-0">{classes.length ? c.count : '-'}</span>
                       </Link>
                     );
                   })}
+                  {classes.length > 0 && (
+                    <Link to="/parts" state={{ openClassPicker: true }}
+                      className="flex items-center gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
+                      <Icon name="account_tree" size={14} className="text-outline shrink-0" />
+                      <span className="truncate">모든 분류…</span>
+                    </Link>
+                  )}
                 </div>
               </div>
             </nav>
