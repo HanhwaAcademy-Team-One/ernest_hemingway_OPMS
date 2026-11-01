@@ -6,6 +6,9 @@ family_root·블로킹 속성 집합 변경). major 변경도 그것을 쓰는 :
 
 코드 이력(CR-003 E18·E19): 한 번이라도 반영된 코드는 지워도 다시 쓰지 않는다. 정의는 codes_of·retired_codes·revived_codes
 하나이고, sync(되살린 코드 경고)·OntologyHistory·제안 검사가 함께 쓴다.
+
+구조 필드(CR-007 V8·V9): Change는 target 문자열과 함께 section·code·field를 갖는다. Diff.add가 세 값을 기본값 없는
+키워드 인자로 받아 늘 채운다. expand_nested는 dict 값의 변경을 잎 경로로 나누는 표시 변환이고 판정(level)은 그대로다.
 """
 
 from __future__ import annotations
@@ -19,6 +22,12 @@ from registry.ontology.compile import RESERVED_KEYS
 from registry.ontology.compiled import CompiledOntology
 
 BumpLevel = Literal["none", "patch", "minor", "major"]
+BumpActual = Literal["none", "patch", "minor", "major", "lower"]  # bump_of의 반환값(낮아졌으면 "lower")
+ChangeKind = Literal["added", "removed", "changed"]
+DiffSection = Literal["class", "property", "concept", "unit", "rule", "severity_defaults", "version"]
+TERM_SECTION = "term"  # compare.term_changes만 쓴다(diff_compiled는 만들지 않는다, CR-007 V23)
+LEAF_TO_BRANCH = "leaf_to_branch"  # 리프→비리프 특수 행의 field(일반 필드 행 "leaf"와 다른 행, V8)
+BLOCKING_SET = "blocking_set"  # 블로킹 집합 변경 특수 행의 field(일반 필드 행 "key_properties"와 다른 행, V8)
 RANK: dict[str, int] = {"none": 0, "patch": 1, "minor": 2, "major": 3}
 
 _CLASS_PATCH = frozenset({"label", "definition", "terms"})
@@ -32,10 +41,15 @@ _RULE_PATCH = frozenset({"message"})
 @dataclass(frozen=True)
 class Change:
     level: BumpLevel
-    kind: Literal["added", "removed", "changed"]
-    target: str  # "Class:HexBolt", "Property:length.max" 등
+    kind: ChangeKind
+    target: str  # "Class:HexBolt", "Property:length.max" 등. 그대로 둔다(제안 검사가 이 문자열을 본다)
     before: Any = None
     after: Any = None
+    section: str | None = None  # DiffSection 또는 TERM_SECTION. Diff.add가 늘 채운다(V8)
+    code: str | None = None  # 클래스·속성·개념 코드, 단위 키, 규칙 id, 표기 norm, 버전. severity_defaults는 None
+    field: str | None = None  # "label", LEAF_TO_BRANCH, BLOCKING_SET, 펼친 뒤 "properties.length.max". 최상위 추가·삭제는 None
+    before_present: bool = True  # 최상위 추가·삭제와 펼친 한쪽에만 있는 키는 False(V10: '그쪽에 없음'과 JSON null 구분)
+    after_present: bool = True
 
     def describe(self) -> str:
         if self.kind == "changed":
@@ -51,66 +65,112 @@ class Diff:
     def level(self) -> BumpLevel:
         return max((c.level for c in self.changes), key=RANK.__getitem__, default="none")
 
-    def add(self, level: BumpLevel, kind: Literal["added", "removed", "changed"], target: str,
-            before: Any = None, after: Any = None) -> None:
-        self.changes.append(Change(level, kind, target, before, after))
+    def add(self, level: BumpLevel, kind: ChangeKind, target: str, before: Any = None, after: Any = None, *,
+            section: str, code: str | None, field: str | None,
+            before_present: bool = True, after_present: bool = True) -> None:
+        """section·code·field는 기본값 없는 키워드 인자다. 호출부가 빠뜨리면 TypeError(조용한 오분류를 막는다, V8)."""
+        self.changes.append(Change(level, kind, target, before, after, section=section, code=code, field=field,
+                                   before_present=before_present, after_present=after_present))
 
 
 def _blocking(compiled: CompiledOntology, code: str) -> list[str]:
     return sorted(kp.prop for kp in compiled.classes[code].key_properties if kp.blocking)
 
 
-def _diff_fields(diff: Diff, target: str, old: dict[str, Any], new: dict[str, Any], levels: dict[str, BumpLevel],
-                 default: BumpLevel) -> None:
+def _diff_fields(diff: Diff, section: DiffSection, code: str, old: dict[str, Any], new: dict[str, Any], *,
+                 target: str, levels: dict[str, BumpLevel], default: BumpLevel) -> None:
     for name in sorted(set(old) | set(new)):
         if old.get(name) != new.get(name):
-            diff.add(levels.get(name, default), "changed", f"{target}.{name}", old.get(name), new.get(name))
+            diff.add(levels.get(name, default), "changed", f"{target}.{name}", old.get(name), new.get(name),
+                     section=section, code=code, field=name)
 
 
-def _diff_section(diff: Diff, kind: str, old: dict[str, Any], new: dict[str, Any], *, removed: BumpLevel,
-                  levels: dict[str, BumpLevel], default: BumpLevel = "minor") -> None:
+def _diff_section(diff: Diff, kind: str, section: DiffSection, old: dict[str, Any], new: dict[str, Any], *,
+                  removed: BumpLevel, levels: dict[str, BumpLevel], default: BumpLevel = "minor") -> None:
     for key in sorted(set(old) - set(new)):
-        diff.add(removed, "removed", f"{kind}:{key}")
+        diff.add(removed, "removed", f"{kind}:{key}", section=section, code=key, field=None,
+                 before_present=False, after_present=False)
     for key in sorted(set(new) - set(old)):
-        diff.add("minor", "added", f"{kind}:{key}")
+        diff.add("minor", "added", f"{kind}:{key}", section=section, code=key, field=None,
+                 before_present=False, after_present=False)
     for key in sorted(set(old) & set(new)):
-        _diff_fields(diff, f"{kind}:{key}", old[key].model_dump(mode="json"), new[key].model_dump(mode="json"),
-                     levels, default)
+        _diff_fields(diff, section, key, old[key].model_dump(mode="json"), new[key].model_dump(mode="json"),
+                     target=f"{kind}:{key}", levels=levels, default=default)
 
 
 def diff_compiled(old: CompiledOntology | None, new: CompiledOntology) -> Diff:
     diff = Diff()
     if old is None:
-        diff.add("minor", "added", f"OntologyVersion:{new.version}")
+        diff.add("minor", "added", f"OntologyVersion:{new.version}", section="version", code=new.version, field=None,
+                 before_present=False, after_present=False)
         return diff
     class_levels: dict[str, BumpLevel] = {name: "patch" for name in _CLASS_PATCH}
     class_levels |= {"family_root": "major", "declared": "minor"}
-    _diff_section(diff, "Class", old.classes, new.classes, removed="major", levels=class_levels)
+    _diff_section(diff, "Class", "class", old.classes, new.classes, removed="major", levels=class_levels)
     for code in sorted(set(old.classes) & set(new.classes)):
         before, after = old.classes[code], new.classes[code]
         if before.leaf and not after.leaf:
-            diff.add("major", "changed", f"Class:{code}.leaf(리프→비리프)", True, False)
+            diff.add("major", "changed", f"Class:{code}.leaf(리프→비리프)", True, False, section="class", code=code,
+                     field=LEAF_TO_BRANCH)
         if before.key_properties and after.key_properties and _blocking(old, code) != _blocking(new, code):
-            diff.add("major", "changed", f"Class:{code}.blocking", _blocking(old, code), _blocking(new, code))
-    _diff_section(diff, "Property", old.properties, new.properties, removed="major",
+            diff.add("major", "changed", f"Class:{code}.blocking", _blocking(old, code), _blocking(new, code),
+                     section="class", code=code, field=BLOCKING_SET)
+    _diff_section(diff, "Property", "property", old.properties, new.properties, removed="major",
                   levels={**{n: "major" for n in _PROPERTY_MAJOR}, **{n: "patch" for n in _PROPERTY_PATCH}})
-    _diff_section(diff, "Concept", old.concepts, new.concepts, removed="major",
+    _diff_section(diff, "Concept", "concept", old.concepts, new.concepts, removed="major",
                   levels={**{n: "major" for n in _CONCEPT_MAJOR}, **{n: "patch" for n in _CONCEPT_PATCH}})
-    _diff_section(diff, "Unit", old.units, new.units, removed="minor", levels={})
-    _diff_section(diff, "Rule", old.rules, new.rules, removed="minor", levels={n: "patch" for n in _RULE_PATCH})
+    _diff_section(diff, "Unit", "unit", old.units, new.units, removed="minor", levels={})
+    _diff_section(diff, "Rule", "rule", old.rules, new.rules, removed="minor", levels={n: "patch" for n in _RULE_PATCH})
     if old.severity_defaults != new.severity_defaults:
-        diff.add("minor", "changed", "severity_defaults", old.severity_defaults, new.severity_defaults)
+        diff.add("minor", "changed", "severity_defaults", old.severity_defaults, new.severity_defaults,
+                 section="severity_defaults", code=None, field=None)
     return diff
 
 
-def _version(text: str) -> tuple[int, int, int]:
-    major, minor, patch = (int(x) for x in text.split("."))
+def expand_nested(changes: Iterable[Change]) -> list[Change]:
+    """dict 값의 변경을 잎 경로로 나눈다(CR-007 V9). 표시 변환이고 판정(level)은 그대로다. 웹 API만 쓴다.
+
+    kind="changed"이고 전후 값이 모두 dict면 키마다 나눈다(키순, 2단 이상도). 새 field는 부모 field가 있으면
+    "{부모}.{키}", None이면(severity_defaults) 키만이다. target은 "{부모 target}.{키}". 한쪽에만 있는 키는 added·removed이고
+    없는 쪽의 present가 False다. 같은 값은 버린다. 목록 값과 dict가 아닌 변경은 그대로 둔다. 수준·section·code는 물려받는다.
+    """
+    out: list[Change] = []
+    for change in changes:
+        out.extend(_expand(change))
+    return out
+
+
+def _expand(change: Change) -> list[Change]:
+    if not (change.kind == "changed" and change.before_present and change.after_present
+            and isinstance(change.before, dict) and isinstance(change.after, dict)):
+        return [change]
+    before, after = change.before, change.after
+    leaves: list[Change] = []
+    for key in sorted(set(before) | set(after), key=str):
+        name = str(key) if change.field is None else f"{change.field}.{key}"
+        common: dict[str, Any] = {"level": change.level, "target": f"{change.target}.{key}",
+                                  "section": change.section, "code": change.code, "field": name}
+        if key not in after:
+            leaves.append(Change(kind="removed", before=before[key], after=None, after_present=False, **common))
+        elif key not in before:
+            leaves.append(Change(kind="added", before=None, after=after[key], before_present=False, **common))
+        elif before[key] != after[key]:
+            leaves.extend(_expand(Change(kind="changed", before=before[key], after=after[key], **common)))
+    return leaves or [change]  # 나눌 잎이 없으면(같다고 비교되는 dict) 원래 변경을 숨기지 않는다
+
+
+def version_key(text: str) -> tuple[int, int, int]:
+    """버전 문자열의 semver 정렬 키(bump_of와 버전 열람이 함께 쓴다). 점으로 나눈 정수 셋이 아니면 ValueError."""
+    parts = text.split(".")
+    if len(parts) != 3:
+        raise ValueError(f"semver가 아니다: {text!r}")
+    major, minor, patch = (int(x) for x in parts)
     return major, minor, patch
 
 
-def bump_of(old_version: str, new_version: str) -> BumpLevel | Literal["lower"]:
+def bump_of(old_version: str, new_version: str) -> BumpActual:
     """실제 올림 수준. 낮아졌으면 "lower"."""
-    old, new = _version(old_version), _version(new_version)
+    old, new = version_key(old_version), version_key(new_version)
     if new < old:
         return "lower"
     if new == old:
@@ -120,6 +180,19 @@ def bump_of(old_version: str, new_version: str) -> BumpLevel | Literal["lower"]:
     if new[1] > old[1]:
         return "minor"
     return "patch"
+
+
+def bump_sufficient(required: BumpLevel, actual: BumpActual, *, same_hash: bool) -> bool:
+    """실제 올림이 필요한 수준에 충분한가(CR-007 V12). loader.Report.problems의 버전 판정과 모든 조합에서 같다.
+
+    해시가 같으면 sync는 아무것도 쓰지 않으므로 참이다. 아니면 낮아졌거나(lower) 그대로(none)면 거짓이고,
+    그 밖에는 RANK[actual] ≥ RANK[required]다.
+    """
+    if same_hash:
+        return True
+    if actual in ("lower", "none"):
+        return False
+    return RANK[actual] >= RANK[required]
 
 
 # ---------------------------------------------------------------- 제품 보호 검사(10.4절 3번)

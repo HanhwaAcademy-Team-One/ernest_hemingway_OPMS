@@ -10,8 +10,8 @@ import pytest
 from registry.ontology import queries
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
-    CodeHistory, Diff, PartUsage, bump_of, codes_of, diff_compiled, history_of, protection_violations,
-    retired_codes, revalidation_impacts, revived_codes,
+    Change, CodeHistory, Diff, PartUsage, bump_of, bump_sufficient, codes_of, diff_compiled, expand_nested, history_of,
+    protection_violations, retired_codes, revalidation_impacts, revived_codes, version_key,
 )
 from registry.ontology.loader import Report, _revived, graph_rows
 from tests.ontology_util import FIXTURE_DIR, compile_dir, copy_fixture, edit_yaml, replace_text
@@ -248,3 +248,162 @@ def test_sync_warns_revived_codes() -> None:
     warnings = _revived(tx, v5, _with_class(BASE, "1.1.0", "Washer"))  # type: ignore[arg-type]
     assert len(warnings) == 1 and "Class:Washer" in warnings[0]
     assert _revived(tx, v5, BASE) == []  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- 구조 필드·펼치기·버전 키·올림 충분(CR-007 V8·V9·V12)
+
+
+def _replace(snapshot: CompiledOntology, **sections: Any) -> CompiledOntology:
+    return snapshot.model_copy(update=sections)
+
+
+def _only(diff: Diff, target: str) -> Change:
+    found = [c for c in diff.changes if c.target == target]
+    assert len(found) == 1, (target, [c.target for c in diff.changes])
+    return found[0]
+
+
+def _fields(change: Change) -> tuple[Any, ...]:
+    return (change.level, change.kind, change.section, change.code, change.field, change.before_present,
+            change.after_present)
+
+
+@pytest.mark.parametrize(("section", "attr", "prefix", "key", "removed_level"), [
+    ("class", "classes", "Class", "HexBolt", "major"),
+    ("property", "properties", "Property", "length", "major"),
+    ("concept", "concepts", "Concept", "SUS304", "major"),
+    ("unit", "units", "Unit", "mm", "minor"),
+    ("rule", "rules", "Rule", "m8_pitch", "minor"),
+])
+def test_top_level_add_remove_have_structured_fields(section: str, attr: str, prefix: str, key: str,
+                                                     removed_level: str) -> None:
+    items = getattr(BASE, attr)
+    added = _replace(BASE, **{attr: {**items, f"{key}X": items[key]}})
+    change = _only(diff_compiled(BASE, added), f"{prefix}:{key}X")
+    assert _fields(change) == ("minor", "added", section, f"{key}X", None, False, False)
+    change = _only(diff_compiled(added, BASE), f"{prefix}:{key}X")
+    assert _fields(change) == (removed_level, "removed", section, f"{key}X", None, False, False)
+
+
+@pytest.mark.parametrize(("section", "attr", "prefix", "key", "name", "value", "level"), [
+    ("class", "classes", "Class", "HexBolt", "definition", "바뀐 정의", "patch"),
+    ("property", "properties", "Property", "length", "canonical_unit", "cm", "major"),
+    ("concept", "concepts", "Concept", "SUS304", "pref_label", "STS304", "patch"),
+    ("unit", "units", "Unit", "mm", "factor", 2.0, "minor"),
+    ("rule", "rules", "Rule", "m8_pitch", "message", "바뀐 메시지", "patch"),
+])
+def test_field_change_has_structured_fields(section: str, attr: str, prefix: str, key: str, name: str, value: Any,
+                                            level: str) -> None:
+    items = getattr(BASE, attr)
+    new = _replace(BASE, **{attr: {**items, key: items[key].model_copy(update={name: value})}})
+    change = _only(diff_compiled(BASE, new), f"{prefix}:{key}.{name}")  # target 문자열은 그대로다
+    assert _fields(change) == (level, "changed", section, key, name, True, True)
+    assert change.after == value
+
+
+def test_leaf_to_branch_gives_two_rows_with_distinct_fields(src: Path) -> None:
+    edit_yaml(src / "classes.yaml", lambda d: d["classes"].__setitem__(
+        "MiniHexBolt", {"parent": "HexBolt", "label": {"ko": "소형육각볼트"}}))
+    changes = diff_compiled(BASE, compile_dir(src)).changes
+    rows = [c for c in changes if c.code == "HexBolt" and c.field in ("leaf", "leaf_to_branch")]
+    assert [(c.field, c.level, c.target) for c in rows] == [
+        ("leaf", "minor", "Class:HexBolt.leaf"), ("leaf_to_branch", "major", "Class:HexBolt.leaf(리프→비리프)")]
+    assert all(c.section == "class" for c in rows)
+
+
+def test_blocking_set_row_is_distinct_from_key_properties_row(src: Path) -> None:
+    edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][2].__setitem__("blocking", True))
+    rows = [c for c in diff_compiled(BASE, compile_dir(src)).changes if c.code == "HexBolt"]
+    assert [(c.field, c.level, c.target) for c in rows] == [
+        ("key_properties", "minor", "Class:HexBolt.key_properties"), ("blocking_set", "major", "Class:HexBolt.blocking")]
+    assert rows[1].before == ["threadSize"] and rows[1].after == ["material", "threadSize"]
+
+
+def test_severity_defaults_and_first_sync_have_structured_fields() -> None:
+    new = _replace(BASE, severity_defaults={**BASE.severity_defaults, "cross_rule": "error"})
+    change = _only(diff_compiled(BASE, new), "severity_defaults")
+    assert _fields(change) == ("minor", "changed", "severity_defaults", None, None, True, True)
+    first = _only(diff_compiled(None, BASE), "OntologyVersion:0.3.0")
+    assert _fields(first) == ("minor", "added", "version", "0.3.0", None, False, False)
+
+
+def test_diff_add_requires_structured_keywords() -> None:
+    with pytest.raises(TypeError):
+        Diff().add("minor", "added", "Class:X")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        Diff().add("minor", "added", "Class:X", section="class", code="X")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        Diff().add("minor", "added", "Class:X", None, None, "class", "X", None)  # type: ignore[misc]
+    diff = Diff()
+    diff.add("minor", "added", "Class:X", section="class", code="X", field=None)
+    assert diff.changes[0].before_present and diff.changes[0].describe() == "[minor] added Class:X"
+
+
+def _changed(before: Any, after: Any, *, name: str | None = "properties", level: str = "minor") -> Change:
+    target = f"Class:HexBolt.{name}" if name else "severity_defaults"
+    return Change(level, "changed", target, before, after, section="class", code="HexBolt",  # type: ignore[arg-type]
+                  field=name)
+
+
+def test_expand_nested_splits_leaves_and_keeps_one_sided_keys() -> None:
+    before = {"length": {"max": 300.0, "min": 3.0}, "pitch": {"max": None}, "old": {"x": 1}}
+    after = {"length": {"max": 100.0, "min": 3.0}, "pitch": {"max": None}, "new": {"x": 2}}
+    out = expand_nested([_changed(before, after)])
+    assert [(c.kind, c.field, c.target, c.before, c.after, c.before_present, c.after_present) for c in out] == [
+        ("changed", "properties.length.max", "Class:HexBolt.properties.length.max", 300.0, 100.0, True, True),
+        ("added", "properties.new", "Class:HexBolt.properties.new", None, {"x": 2}, False, True),
+        ("removed", "properties.old", "Class:HexBolt.properties.old", {"x": 1}, None, True, False),
+    ]
+    assert all((c.level, c.section, c.code) == ("minor", "class", "HexBolt") for c in out)  # 물려받는다
+
+
+def test_expand_nested_keeps_lists_non_dicts_and_order() -> None:
+    lists = _changed(["a"], ["a", "b"], name="rules", level="patch")
+    scalar = _changed("볼트", "육각볼트", name="definition", level="patch")
+    added = Change("minor", "added", "Class:X", section="class", code="X", field=None, before_present=False,
+                   after_present=False)
+    nested = _changed({"b": 1, "a": 1}, {"b": 2, "a": 2})
+    out = expand_nested([lists, scalar, added, nested])
+    assert out[:3] == [lists, scalar, added]
+    assert [c.field for c in out[3:]] == ["properties.a", "properties.b"]  # 입력 순서 안에서 키순
+
+
+def test_expand_nested_two_levels_and_parent_without_field() -> None:
+    deep = expand_nested([_changed({"length": {"severity": {"format": "error"}}},
+                                   {"length": {"severity": {"format": "warning"}}})])
+    assert [(c.field, c.before, c.after) for c in deep] == [("properties.length.severity.format", "error", "warning")]
+    new = _replace(BASE, severity_defaults={**BASE.severity_defaults, "missing_required": "warning"})
+    out = expand_nested(diff_compiled(BASE, new).changes)
+    assert [(c.section, c.code, c.field, c.target, c.level) for c in out] == [
+        ("severity_defaults", None, "missing_required", "severity_defaults.missing_required", "minor")]
+
+
+def test_expand_nested_does_not_change_levels_of_real_diff(src: Path) -> None:
+    edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"]["length"].__setitem__("max", 100))
+    diff = diff_compiled(BASE, compile_dir(src))
+    out = expand_nested(diff.changes)
+    assert {c.level for c in out} == {c.level for c in diff.changes}
+    assert ("Bolt", "properties.length.max", 300.0, 100.0) in [(c.code, c.field, c.before, c.after) for c in out]
+    assert ("Bolt", "declared.length.max") in [(c.code, c.field) for c in out]
+
+
+def test_version_key() -> None:
+    assert version_key("0.10.0") > version_key("0.9.0")
+    assert version_key("1.2.3") == (1, 2, 3)
+    for bad in ("1.2", "1.2.3.4", "a.b.c", "", "1..2"):
+        with pytest.raises(ValueError):
+            version_key(bad)
+
+
+REQUIRED = ("none", "patch", "minor", "major")
+ACTUAL = ("none", "patch", "minor", "major", "lower")
+
+
+@pytest.mark.parametrize("same_hash", [True, False])
+@pytest.mark.parametrize("actual", ACTUAL)
+@pytest.mark.parametrize("required", REQUIRED)
+def test_bump_sufficient_matches_sync_report(required: str, actual: str, same_hash: bool) -> None:
+    """sync의 버전 판정(Report.problems, 보호 위반 없음)과 모든 조합에서 같다: 문제가 없음 ⇔ 참."""
+    report = Report(current_version="0.3.0", new_version="0.4.0", diff=Diff(), required=required, actual=actual,
+                    unchanged=same_hash)
+    assert bump_sufficient(required, actual, same_hash=same_hash) is (report.problems == [])  # type: ignore[arg-type]
