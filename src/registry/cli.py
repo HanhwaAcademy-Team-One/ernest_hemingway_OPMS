@@ -79,14 +79,20 @@ def _echo(data: Any) -> None:
 def _pipeline() -> Iterator[tuple[service.Graph, RegistryContext]]:
     """운영 체크포인터(context.open_graph: PostgreSQL 운영 DB면 같은 DB의 langgraph 스키마, 아니면 data/checkpoints.sqlite.
     체크포인터를 여는 곳은 context.open_graph_at 하나, CR-008 P13·CR-009 G18)로 compile한 그래프와 context. CLI 풀·registry-cli로 연다.
-    끝나면 trace 전송을 기다린다. 원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
+    끝나면 trace 전송을 기다리고 context(운영 DB 엔진·Neo4j 드라이버)를 닫는다. open_graph가 실패해도(SchemaOutdated 등) 닫는다
+    (C9-U2 db 검토 사소 3, _backend와 같은 모양). 원본 보관 위치(SOURCE_STORE_DIR)를 먼저 검증한다(CR-006 H3, 위반이면 ValueError로 시작 거부)."""
+    from registry.context import close_context
+
     settings = get_settings()
     ctx = build_context(settings, check_sources=True)
-    with open_graph(settings) as graph:
-        try:
-            yield graph, ctx
-        finally:
-            wait_for_all_tracers()
+    try:
+        with open_graph(settings) as graph:
+            try:
+                yield graph, ctx
+            finally:
+                wait_for_all_tracers()
+    finally:
+        close_context(ctx)
 
 
 @contextmanager
@@ -888,7 +894,12 @@ def eval_prepare(
     seed_dir: Annotated[Path, typer.Option(help="시드 디렉터리")] = PROJECT_ROOT / "data" / "seed",
     allow_dirty: Annotated[bool, typer.Option(help="커밋하지 않은 온톨로지 변경으로 sync(APP_ENV=dev만)")] = False,
 ) -> None:
-    """평가 전용 Neo4j(NEO4J_EVAL_URI)를 비우고 sync + seed load 한다(PRD 12절). (:EvalMarker)가 있거나 빈 DB에서만 비운다."""
+    """평가 전용 Neo4j(NEO4J_EVAL_URI)를 비우고 sync + seed load 한다(PRD 12절). (:EvalMarker)가 있거나 빈 DB에서만 비운다.
+
+    EVAL_DATABASE_URL이 있으면 평가 PostgreSQL도 비우고 HEAD + 체크포인터 표 + 표지 registry_eval_marker로 맞춘다(CR-009 G32).
+    PostgreSQL이어야 하고 운영 DATABASE_URL과 다른 DB여야 하며, 운영 표지 registry_ops_marker가 있으면 무조건, 평가 표지 없이 표가
+    있으면 거부한다(종료 코드 1). 거부 여부는 Neo4j를 비우기 전에 먼저 본다. 운영 DB는 어떤 경우에도 지우지 않는다.
+    """
     import getpass
 
     from registry import eval_db
@@ -897,6 +908,11 @@ def eval_prepare(
     src_dir, compiled = _compiled_source(src)
     settings = get_settings()
     git = loader.git_state([src_dir, Path(loader.__file__).parent], PROJECT_ROOT)
+    try:
+        with_ops_db = eval_db.preflight_ops_db(settings)
+    except eval_db.EvalRefused as exc:
+        typer.echo(f"평가 DB를 준비하지 않음(평가 PostgreSQL): {exc}", err=True)
+        raise typer.Exit(1) from exc
     with Neo4jClient.from_conn(settings.neo4j_conn("eval")) as client:
         try:
             report = eval_db.prepare(client, settings, compiled, seed_dir, git=git, applied_by=getpass.getuser(),
@@ -905,6 +921,18 @@ def eval_prepare(
             typer.echo(f"평가 DB를 준비하지 않음: {exc}", err=True)
             raise typer.Exit(1) from exc
     typer.echo("\n".join(report.lines()))
+    if not with_ops_db:
+        typer.echo("평가 PostgreSQL: EVAL_DATABASE_URL이 비어 있어 건너뜀(평가 target은 임시 SQLite)")
+        return
+    try:
+        ops_report = eval_db.prepare_ops_db(settings)
+    except eval_db.EvalRefused as exc:
+        typer.echo(f"평가 PostgreSQL을 준비하지 않음: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    assert ops_report is not None
+    typer.echo("\n".join(ops_report.lines()))
+    if ops_report.problems:
+        raise typer.Exit(1)
 
 
 @migrate_app.command("schema")
@@ -925,7 +953,9 @@ def migrate_schema(
     from registry import schema
 
     settings = get_settings()
-    typer.echo(schema.MIGRATE_SCHEMA_NOTE.format(seconds=settings.postgres.lock_timeout_ms / 1000))
+    seconds = settings.postgres.lock_timeout_ms / 1000
+    typer.echo(schema.MIGRATE_SCHEMA_NOTE.format(seconds=seconds))
+    typer.echo(schema.MIGRATE_SCHEMA_INVALID_NOTE.format(seconds=seconds))
     run = schema.apply if apply else schema.plan
     report = run(settings.DATABASE_URL, settings.postgres)
     typer.echo("\n".join(report.lines()))

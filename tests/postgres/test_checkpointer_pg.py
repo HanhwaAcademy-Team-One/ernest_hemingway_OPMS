@@ -107,6 +107,95 @@ def test_setup_runs_on_its_own_connection_after_the_alembic_transaction(
                      "open_xacts": []}]
 
 
+# ---------------------------------------------------------------- setup 직렬화(C9-U2 db 검토 R1)
+
+_HOLDS_SETUP_LOCK = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = {pid} "
+                     "AND classid = {hi} AND objid = {lo} AND objsubid = 1")
+
+
+def _holds_setup_lock_sql(pid: str) -> str:
+    key = schema.CHECKPOINTER_SETUP_LOCK_KEY
+    return _HOLDS_SETUP_LOCK.format(pid=pid, hi=key >> 32, lo=key & 0xFFFFFFFF)  # 테스트 전용 확인 문장(상수만)
+
+
+def test_setup_runs_under_the_session_setup_lock(postgres: PostgresTestDB, clean_postgres: Engine,
+                                                 pg_settings: PostgresSettings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """setup()이 도는 동안 그 연결이 세션 advisory 잠금(CHECKPOINTER_SETUP_LOCK_KEY)을 쥐고 있고, 끝나면 놓는다(pg_locks)."""
+    original = PostgresSaver.setup
+    held: list[int] = []
+
+    def recording_setup(self: PostgresSaver) -> None:
+        with self.conn.cursor() as cur:
+            held.append(cur.execute(_holds_setup_lock_sql("pg_backend_pid()")).fetchone()["count"])  # type: ignore[index]
+        original(self)
+
+    monkeypatch.setattr(PostgresSaver, "setup", recording_setup)
+    report = schema.apply(postgres.url, pg_settings)
+    assert not report.problems and held == [1]
+    assert _scalar(clean_postgres, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'") == 0
+
+
+def test_apply_skips_setup_while_another_apply_holds_the_lock(postgres: PostgresTestDB, clean_postgres: Engine,
+                                                              pg_settings: PostgresSettings,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """다른 apply가 setup 중이면(잠금을 테스트 연결이 쥐어 흉내 낸다) 기다리지 않고 setup을 건너뛰어 문제로 보고한다.
+    기다리는 문장은 열린 트랜잭션이라 상대의 CREATE INDEX CONCURRENTLY가 그것을 기다려 교착이 되기 때문이다. 놓으면 다시 된다."""
+    calls: list[str] = []
+    original = PostgresSaver.setup
+
+    def counting_setup(self: PostgresSaver) -> None:
+        calls.append("setup")
+        original(self)
+
+    monkeypatch.setattr(PostgresSaver, "setup", counting_setup)
+    holder = clean_postgres.execution_options(isolation_level="AUTOCOMMIT").connect()
+    try:
+        holder.execute(text("SELECT pg_advisory_lock(:key)"), {"key": schema.CHECKPOINTER_SETUP_LOCK_KEY})
+        pid = holder.execute(text("SELECT pg_backend_pid()")).scalar_one()
+        assert _scalar(clean_postgres, _holds_setup_lock_sql(str(pid))) == 1
+        busy = schema.apply(postgres.url, pg_settings)
+        assert calls == [] and len(busy.problems) == 1 and "setup 중" in busy.problems[0]
+        assert _scalar(clean_postgres, "SELECT count(*) FROM langgraph.checkpoint_migrations") ==             schema.expected_checkpointer_version() + 1
+        holder.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": schema.CHECKPOINTER_SETUP_LOCK_KEY})
+    finally:
+        holder.close()
+    again = schema.apply(postgres.url, pg_settings)
+    assert calls == ["setup"] and not again.problems
+
+
+def test_two_concurrent_applies_do_not_collide(postgres: PostgresTestDB, empty_postgres: Engine,
+                                               pg_settings: PostgresSettings) -> None:
+    """빈 DB에 apply 둘을 함께 시작한다. 예외가 없고, 문제는 '다른 apply가 setup 중'(겹쳤을 때)과 그에 딸린 개정 문제뿐이며,
+    checkpoint_migrations는 한 벌이고(기본 키 충돌 없음) INVALID 인덱스가 없다. 어느 쪽이 먼저인지는 정하지 않는다."""
+    barrier = threading.Barrier(2)
+    reports: list[schema.SchemaReport] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        barrier.wait()
+        try:
+            reports.append(schema.apply(postgres.url, pg_settings))
+        except BaseException as exc:  # noqa: BLE001  # 스레드 예외를 본 스레드로 옮긴다
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == [] and len(reports) == 2
+    for r in reports:  # 건너뛴 쪽은 'setup 중'과, 상대가 아직 끝내지 않았으면 체크포인터 표 개정 문제를 함께 보고한다
+        assert not r.problems or (any("setup 중" in p for p in r.problems)
+                                  and all("setup 중" in p or "체크포인터 표" in p for p in r.problems)), r.problems
+    assert any(not r.problems for r in reports)
+    assert _scalar(empty_postgres, "SELECT count(*) FROM langgraph.checkpoint_migrations") ==         schema.expected_checkpointer_version() + 1
+    assert _scalar(empty_postgres, "SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                                   "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                                   "WHERE n.nspname = 'langgraph' AND NOT i.indisvalid") == 0
+    final = schema.apply(postgres.url, pg_settings)
+    assert not final.problems, final.lines()
+
+
 @pytest.fixture
 def invalid_index(clean_postgres: Engine) -> str:
     """끊긴 CREATE INDEX CONCURRENTLY가 남긴 INVALID 인덱스를 흉내 낸다(테스트 컨테이너의 슈퍼 사용자만 할 수 있는 카탈로그 수정)."""

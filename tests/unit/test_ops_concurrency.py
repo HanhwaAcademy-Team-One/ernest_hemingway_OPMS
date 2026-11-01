@@ -582,6 +582,7 @@ OPS_DB_FILES: dict[str, frozenset[str]] = {
     "ops_repo.py": frozenset({"read_session", "write_session", "_create_engines", "_create_postgres_engines",
                               "_tune_sqlite_file", "_add_missing_columns", "_ensure_unique_indexes"}),
     "proposal_store.py": frozenset(),
+    "eval_ops_db.py": frozenset({"preflight", "check"}),  # 평가 PostgreSQL 확인 연결(CR-009 G32). 비우기는 schema.migrate_transaction
 }
 FORBIDDEN_NAMES = frozenset({"Session", "_ReadOnlySession", "sessionmaker"})  # 호출하면 세션을 만든다
 FORBIDDEN_ATTRS = frozenset({"begin", "connect", "exec_driver_sql"})  # 정확히 이 이름만(begin_nested는 저장점이라 허용)

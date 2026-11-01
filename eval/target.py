@@ -1,8 +1,11 @@
 """평가 target(PRD 12절 '실험 실행', Step 9).
 
-호출마다 새 임시 SQLite 운영 DB와 새 review_id(ULID)로 그래프를 review_mode="auto", register_mode="dry_run"으로 끝까지 돌린다.
+호출마다 새 임시 SQLite 운영 DB(기본) 또는 같이 쓰는 평가 PostgreSQL 운영 DB(run_eval.py --ops-db eval, CR-009 G32)와
+새 review_id(ULID)로 그래프를 review_mode="auto", register_mode="dry_run"으로 끝까지 돌린다.
 stream_mode=["updates", "values"]로 받아, review 노드의 update가 처음 나타나기 직전의 values(전체 State)를 '첫 검토 시점' 값으로 쓴다.
 updates는 그 단계의 변화분만 주므로 첫 검토 시점의 전체 값(blocks, normalized …)은 values에서만 얻는다.
+체크포인터는 어느 쪽이든 InMemorySaver다(평가 thread는 버린다). 평가 PostgreSQL에서는 target끼리 행이 한 DB에 쌓이지만
+review_id가 ULID라 서로 섞이지 않고, 다음 registry eval prepare가 비운다.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from typing import Any
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from registry import service
+from registry import dburl, service
 from registry.config import PROJECT_ROOT, Settings
 from registry.context import RegistryContext, require
 from registry.graph import build_graph
@@ -23,7 +26,7 @@ from registry.lifecycle import active_issues
 from registry.llm.client import LLM, CallBudget
 from registry.ontology.source import OntologySource
 from registry.parsing.base import build_parsers
-from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import ProductRepo
 
 
@@ -34,6 +37,7 @@ class TargetDeps:
     products: Callable[[], ProductRepo]  # 호출마다 부른다(평가는 같은 Neo4j 저장소, 테스트는 호출마다 새 메모리 저장소)
     llm: Callable[[Mapping[str, Any]], LLM]  # inputs를 받아 모델을 돌려준다(평가는 같은 모델, 테스트는 사양서별 고정 출력)
     work_dir: Path  # 임시 운영 DB 파일을 만드는 곳
+    shared_ops: SqlOpsRepo | None = None  # 평가 PostgreSQL(--ops-db eval). None이면 호출마다 임시 SQLite(기본, 지금 그대로)
 
 
 def issue_codes(state: Mapping[str, Any]) -> list[str]:
@@ -64,10 +68,18 @@ def outputs_of(first: Mapping[str, Any], final: Mapping[str, Any]) -> dict[str, 
     }
 
 
-def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
-    settings = deps.settings
+def _ops_for_call(deps: TargetDeps) -> tuple[OpsRepo, str, SqlOpsRepo | None]:
+    """(이번 호출의 운영 DB, 결과에 남길 위치, 호출 끝에 닫을 저장소). 같이 쓰는 저장소는 닫지 않는다(run_eval이 닫는다)."""
+    if deps.shared_ops is not None:
+        return deps.shared_ops, dburl.shown(deps.shared_ops.url), None
     ops_db = deps.work_dir / f"ops-{new_ulid()}.sqlite"
     ops = SqlOpsRepo(f"sqlite:///{ops_db.as_posix()}")
+    return ops, str(ops_db), ops
+
+
+def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
+    settings = deps.settings
+    ops, ops_db, owned = _ops_for_call(deps)
     ctx = RegistryContext(
         ontology=deps.ontology, products=deps.products(), ops=ops,
         parsers=build_parsers(settings.upload), llm=deps.llm(inputs),
@@ -85,5 +97,6 @@ def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
         stream = graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "values"])
         first, final = first_review_values(stream)
     finally:
-        ops.engine.dispose()  # 임시 SQLite 파일을 닫는다(Windows는 열린 파일을 지우지 못한다)
-    return {**outputs_of(first, final), "review_id": review_id, "ops_db": str(ops_db)}
+        if owned is not None:
+            owned.engine.dispose()  # 임시 SQLite 파일을 닫는다(Windows는 열린 파일을 지우지 못한다)
+    return {**outputs_of(first, final), "review_id": review_id, "ops_db": ops_db}

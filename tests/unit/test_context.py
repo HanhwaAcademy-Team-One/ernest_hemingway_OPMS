@@ -14,6 +14,7 @@ from dotenv import dotenv_values
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from registry import context as context_module
+from registry import dburl
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import (
     CHECKPOINTS_PATH, Backend, PgCheckpointLocation, build_backend, build_context, check_source_store_dir,
@@ -201,6 +202,16 @@ def test_studio_env_uses_a_separate_source_store() -> None:
     assert studio["SOURCE_STORE_DIR"] == "data/studio/uploads"
     studio_root = check_source_store_dir(settings_with(**studio))
     assert studio_root != check_source_store_dir(settings_with())
+
+
+def test_studio_keeps_a_sqlite_ops_db_even_when_the_ops_db_is_postgres() -> None:
+    """CR-009 G33: .env.studio의 DATABASE_URL은 SQLite이고 .env(PostgreSQL)보다 이긴다(langgraph dev가 .env.studio를 먼저 환경에
+    올린다). 체크포인트 위치도 SQLite 파일 쪽이라 우리 조립이 PostgreSQL로 가지 않는다(Studio 자체는 런타임 체크포인터를 쓴다)."""
+    studio = {k: v for k, v in dotenv_values(PROJECT_ROOT / ".env.studio").items() if v is not None}
+    assert dburl.backend(studio["DATABASE_URL"]) == "sqlite"
+    settings = load_settings(environ={**TEST_ENV, "DATABASE_URL": PG_URL, **studio}, dotenv_path=None)
+    assert settings.DATABASE_URL == studio["DATABASE_URL"]
+    assert checkpoint_location(settings) == CHECKPOINTS_PATH
 
 
 def test_build_backend_assembles_ontology_versions_on_the_same_driver() -> None:
