@@ -9,6 +9,8 @@ import pytest
 from registry import decision as d
 from registry import lifecycle
 from registry.issues import make_issue
+from registry.nodes import NODE_WRITES
+from registry.ontology.compiled import CompiledOntology
 from registry.state import merge_issues
 from tests.ontology_util import BASE, FakeOntologySource, with_property, without_class
 from tests.scenarios import PART_VALUES, dup, stub_value
@@ -194,6 +196,77 @@ def test_auto_hold_skips_contract_check(state: dict[str, Any], source: FakeOntol
     delta = _decide(before_extract, {"action": "auto_hold", "reviewer": "auto"}, source)
     assert delta["status"] == "needs_review"
     assert delta["issues_by_stage"]["review"] == []
+
+
+# ---------------------------------------------------------------- ④ set_class 재고정(CR-003 E5)
+
+NEW_CLASS = "HexSocketBolt"
+SET_CLASS_KEYS = {"issues_by_stage", "repinned", "decision", "class_code", "retry_count", "retry_targets", "extracted",
+                  "extraction_attempts", "overrides", "property_specs", "ontology_version"}
+
+
+def with_class_like(snapshot: CompiledOntology, version: str, code: str, like: str) -> CompiledOntology:
+    """like와 같은 자리에 같은 속성을 가진 클래스 하나가 더해진 새 버전(새 버전에만 있는 클래스 시나리오)."""
+    cls = snapshot.classes[like]
+    added = cls.model_copy(update={"path": [*cls.path[:-1], code], "label": {"ko": code, "en": code}, "terms": []})
+    return snapshot.model_copy(update={"version": version, "classes": {**snapshot.classes, code: added}})
+
+
+def test_set_class_repins_to_current_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """(a) 고정 버전에 없고 현재 버전에만 있는 클래스도 고를 수 있고, 현재 버전으로 다시 고정한다."""
+    source.versions[NEW_VERSION] = with_class_like(BASE, NEW_VERSION, NEW_CLASS, "HexBolt")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": NEW_CLASS}, source)
+    assert delta["class_code"] == NEW_CLASS
+    assert delta["ontology_version"] == NEW_VERSION
+    assert delta["repinned"] is False  # set_class는 extract로 가므로 repinned 분기와 무관하다
+    [issue] = delta["issues_by_stage"]["review"]
+    assert issue["code"] == "ontology_changed"
+    assert issue["data"] == {"from": BASE.version, "to": NEW_VERSION}
+    assert issue["message"] == f"검토 중 규칙 버전이 {BASE.version}에서 {NEW_VERSION}(으)로 바뀌어, 새 규칙으로 다시 확인한 화면입니다"
+    for stage in lifecycle.INVALIDATION["set_class"]:
+        assert delta["issues_by_stage"][stage] == []
+
+
+def test_set_class_to_class_only_in_pinned_version_is_invalid(state: dict[str, Any],
+                                                               source: FakeOntologySource) -> None:
+    """(b) 고정 버전에만 있고 현재 버전에서 사라진 클래스는 unknown_class. 다시 고정하지 않는다."""
+    source.versions[NEW_VERSION] = without_class(BASE, NEW_VERSION, "HexFlangeBolt")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
+    assert set(delta) == {"issues_by_stage", "repinned", "decision"}
+    [issue] = delta["issues_by_stage"]["review"]
+    assert issue["code"] == "invalid_decision"
+    assert issue["data"] == {"class_code": "HexFlangeBolt"}
+    assert issue["message"] == "HexFlangeBolt은(는) 없는 분류입니다"
+
+
+def test_set_class_same_version_has_no_ontology_changed(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """(c) 버전이 같으면 ontology_changed를 남기지 않는다."""
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
+    assert delta["ontology_version"] == BASE.version
+    assert delta["issues_by_stage"]["review"] == []
+
+
+@pytest.mark.parametrize("current", [BASE.version, NEW_VERSION])
+def test_set_class_clears_same_keys_plus_version(state: dict[str, Any], source: FakeOntologySource,
+                                                 current: str) -> None:
+    """(d) 비우는 키는 전과 같고 ontology_version만 더해진다. 모두 review가 쓸 수 있는 키다."""
+    source.current = current
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
+    assert set(delta) == SET_CLASS_KEYS
+    assert SET_CLASS_KEYS <= NODE_WRITES["review"]
+    assert delta["extracted"] == {} and delta["extraction_attempts"] == [] and delta["overrides"] == {}
+    assert delta["property_specs"] == [] and delta["retry_count"] == 0 and delta["retry_targets"] == []
+
+
+def test_edit_labels_still_come_from_pinned_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """set_class 밖의 계약 검증은 고정 버전 그대로다. 현재 버전에서 사라진 클래스의 속성 라벨도 고정 버전으로 보인다."""
+    source.versions[NEW_VERSION] = without_class(BASE, NEW_VERSION, "HexFlangeBolt")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "edit", "reviewer": "kim", "edits": {"flangeDiameter": 17}}, source)
+    assert delta["issues_by_stage"]["review"][0]["message"] == (
+        "플랜지 지름은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다")
 
 
 # ---------------------------------------------------------------- auto_decide
