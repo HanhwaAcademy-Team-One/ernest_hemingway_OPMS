@@ -41,18 +41,25 @@ TEST_CLIENT_HOST = "testserver"  # Starlette TestClient의 기본 Host(base_url 
 DEPLOYED_GUARD_CONFIG = guards.guard_config  # 픽스처가 바꾸기 전의 함수. 배포 허용 목록 그대로 보려는 테스트가 되돌려 쓴다
 
 
-@pytest.fixture(autouse=True)
-def _test_client_host(monkeypatch: pytest.MonkeyPatch) -> None:
+def _with_test_host(scope: guards.Scope) -> guards.RequestGuardConfig:
+    cfg = DEPLOYED_GUARD_CONFIG(scope)
+    return SimpleNamespace(allowed_hosts=(*cfg.allowed_hosts, TEST_CLIENT_HOST),  # type: ignore[return-value]
+                           allowed_origins=tuple(cfg.allowed_origins))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _test_client_host() -> Iterator[None]:
     """BUG-006 D1: 배포 settings.yaml의 allowed_hosts에는 testserver가 없다. 테스트에서만 요청 검사의 허용 Host에 더한다.
     설정을 어디서 읽었든(서비스의 settings, 서비스가 없을 때의 배포 settings.yaml) 미들웨어가 쓰는 guard_config 한 곳을 감싸므로
-    테스트마다 TestClient의 base_url을 바꿀 필요가 없다. 나머지 값(allowed_origins)은 그대로다."""
+    테스트마다 TestClient의 base_url을 바꿀 필요가 없다. 나머지 값(allowed_origins)은 그대로다.
 
-    def with_test_host(scope: guards.Scope) -> guards.RequestGuardConfig:
-        cfg = DEPLOYED_GUARD_CONFIG(scope)
-        return SimpleNamespace(allowed_hosts=(*cfg.allowed_hosts, TEST_CLIENT_HOST),  # type: ignore[return-value]
-                               allowed_origins=tuple(cfg.allowed_origins))
-
-    monkeypatch.setattr(guards, "guard_config", with_test_host)
+    세션 범위다: pytest는 범위가 넓은 픽스처를 먼저 만들므로, 함수 범위였을 때는 module·session 범위 픽스처(tests/load의
+    reference처럼 픽스처 안에서 요청을 보내는 것)가 이 패치보다 먼저 돌아 INVALID_HOST가 났다. 세션 범위 autouse는 어느
+    범위의 픽스처보다도 먼저 서고 세션 끝에 되돌린다. 배포 목록 그대로 보려는 테스트는 함수 범위 monkeypatch로
+    DEPLOYED_GUARD_CONFIG를 덮고, 그 테스트가 끝나면 이 패치로 돌아온다."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(guards, "guard_config", _with_test_host)
+        yield
 
 
 @pytest.fixture(autouse=True)
