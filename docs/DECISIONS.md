@@ -702,6 +702,89 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 
 설계서 9절 후속의 첫 줄 'JSON 본문 크기 미들웨어'는 끝났다(CR-006 U1의 `api/body_limit.py`, 검색 행은 CR-005 U6).
 
+## CR-006 업로드 원본 보관·근거 원본 열람·압축·폴더 업로드 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-006-source-storage.md`](changes/CR-006-source-storage.md)(v2 승인, 결정 H1~H51)다. 원문 이슈는 #10 "업로드 원본 보관·근거 원본 열람"과 #11 "압축(zip)·폴더 업로드"다. 업로드 원본을 보관소 Protocol(`SourceFileStore`, 지금은 로컬 볼륨 구현 하나) 뒤에 기한 없이 두고, 원본 내려받기·텍스트 원문 줄 보기·묶음 업로드와 입구 보호(본문 크기 미들웨어, EOCD 선검사)를 더했다. 파이프라인(parse 이후)과 텍스트 파서, 저장되는 `ReviewPayload`는 바꾸지 않았다. 이 절은 결정 요약만 둔다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: C0(계약, 묶음 공통 `contract_version` "4") → U1(보관소·업로드 기반·입구 보호) → U2(열람·정합·이전, U1 diff 검토 반영) ‖ U3(묶음 업로드) ‖ U4(웹) → U5(문서). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 모았다. PRD에는 맨 앞 'CR-006 변경'과 #web-api(A-01 행, A-24~A-28 행, `DocumentView` 필드, '원본 보관·근거 원본 열람·묶음 업로드' 문단과 본문 상한 경로 표), #ops-db(표 `source_doc`·`upload_batch`, CLI `run` 문장, '원본 보관'과 settings), #runtime('원본 보관소 주입', '원본 보관 정합'(검사 10), '원본 보관 이전', '운영 순서'), 개발 순서 끝 '확장 기능: 원본 보관소 S3·MinIO'에 반영했다. 사용자는 미결 결정을 슈퍼바이저(opms-56)에게 위임했다.
+
+**번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다)
+
+| 설계서 가번호 | 확정 번호 | 경로 |
+| --- | --- | --- |
+| A-23 | A-24 | `GET /documents/{doc_id}/source`(원본 내려받기) |
+| A-24 | A-25 | `GET /documents/{doc_id}/source/text`(텍스트 원문과 블록 줄 범위) |
+| A-25 | A-26 | `POST /upload-batches`(묶음 업로드) |
+| A-26 | A-27 | `GET /upload-batches/{batch_id}`(묶음 조회) |
+| A-27 | A-28 | `GET /upload-batches/{batch_id}/source`(압축 원본 내려받기) |
+| reconcile 검사 10 | 검사 10(그대로) | 원본 보관(CR-008 표시 번호 중복은 11) |
+
+### 결정 요약
+
+번호는 설계서 3절의 결정 번호다. 출처: **설계** = 설계서 v2. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점'). **감독** = 슈퍼바이저 결정(설계 확정 9.1절과 구현 중 후속 결정).
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| H1 | Protocol `SourceFileStore`: `put(key, data)`·`open(key)`(스트림)·`stat(key)`·`local_path(key)`·`keys()`. **delete 없음**. 로컬 `keys()`는 루트와 `archives/` 한 단계만(재귀 없음). **구현**: 남은 임시 파일 목록 `leftovers()`는 로컬 구현만의 선택 기능(`LeftoverListing`)이라 Protocol은 그대로다 | 설계 → 구현 |
+| H2 | 키는 서버가 만든 상대 키뿐(`{doc_id}.{md\|txt\|xlsx}`, `archives/{batch_id}.zip`, `KEY_PATTERN`). 사용자 입력은 키에 들어가지 않고, 로컬 구현이 루트 아래인지 한 번 더 본다 | 설계 |
+| H3 | 보관 위치는 환경 필드 `SOURCE_STORE_DIR`(기본 `data/uploads`). `resolve()` 뒤 프로젝트 루트·그 상위·`ontology/`·운영 DB 폴더·체크포인트 폴더와 같거나 포함하면 시작 거부. **감독**: 검증은 API·CLI 시작 지점(`build_backend`, `build_context(check_sources=True)`, `migrate sources`)에서만 한다. Studio 기본 context(노드 경로)는 보관소를 쓰지 않으므로 검증 실패로 노드가 죽지 않게 했다(함수 이름 `check_source_store_dir`) | 설계 → 감독 |
+| H4 | 주입은 `RegistryContext.sources`. 노드는 읽지 않는다(`nodes/**` AST 정적 테스트) | 설계(감독 확정) |
+| H5 | 생성자는 파일 시스템을 건드리지 않고 첫 `put`에서 폴더를 만든다 | 설계 |
+| H6 | 원자적이고 덮어쓰지 않는 쓰기: 임시 파일 → fsync → `os.link(임시, 최종)` → 임시 삭제. `FileExistsError`면 해시 비교(같으면 멱등, 다르면 `SourceKeyConflict`). **감독(대체 경로 규칙)**: 하드 링크 미지원 오류(Windows winerror 1·50, POSIX `EPERM`·`ENOTSUP`·`EOPNOTSUPP`·`EXDEV`)에서만 최종 키를 `O_CREAT\|O_EXCL`로 직접 만들고, 쓰기에 실패하면 그 파일을 지운다. `PermissionError`(백신)·`ENOSPC`는 그대로 실패(반쪽 파일이 키 이름으로 남지 않게). 지원 여부는 보관소마다 한 번 확인해 기억하고 시작은 거부하지 않는다. **구현(U1 검토 R1)**: 임시 파일 삭제 실패(WinError 32)는 put을 실패시키지 않고 로그만, 남은 임시 파일은 reconcile 10c가 따로 보고한다 | 설계 → 감독·구현 |
+| H6' | **Windows `\\?\` 결함**: `Path.resolve()`(비엄격)가 확인 중 다른 스레드가 폴더를 만들면 확장 경로 접두어를 떼지 못해 동시 첫 업로드가 500(`InvalidSourceKey`)이었다. **CR-008 U5**가 부하 확인에서 찾아 `put`이 키 폴더를 먼저 만든 뒤 경로를 확인하게 고쳤고(`test_source_store_race.py`), CR-006 U2가 키 경로 비교를 접두어·대소문자에 강하게 해 보관 폴더가 없을 때 읽기가 첫 쓰기와 겹쳐도 '없음'이 되게 했다 | 구현(CR-008 U5·CR-006 U2) |
+| H7 | 해시는 `put`이 받은 바이트로 계산해 그대로 기록. 내려받기는 스트리밍으로 다시 계산해 다르면 409 `SOURCE_MISMATCH` | 설계 |
+| H8 | **보존: 기한 없이 보관**. 반려·실패 문서도 지우지 않는다. 디스크 감시·백업은 운영자 몫이고 운영 DB와 보관 폴더를 함께 백업한다 | 설계 |
+| H9 | 모든 업로드 경로(A-01, A-26, CLI `run`)가 보관한다. CLI `run`은 업로드 정책을 거쳐 `register_upload(status=uploaded)` → `start_document`. `start_run`은 gold·평가·테스트 전용(보관하지 않음) | 설계(감독 승인) |
+| H10 | 업로드 검사를 `uploads/policy.py`로 옮겨 API·CLI·묶음이 같은 함수를 쓴다. **구현**: 확장자·이름 길이를 내용을 읽기 전에 보는 `check_name`을 따로 두고, 표시 이름은 범주 C 문자(Cf 포함)를 지운다(U1 검토 사소) | 설계 → 구현 |
+| H11 | 파일 이름 상한 `upload.max_name_chars`(255): A-01·CLI는 거부(422 `FILENAME_TOO_LONG`), 묶음 항목은 `name_too_long`. 이전의 긴 이름은 내려받을 때 자른다. **구현**: 묶음의 압축 파일 이름도 같은 422로 막는다 | 설계(감독 승인) → 구현 |
+| H12 | `source_doc.path`는 대체값, 보관 원본은 `storage_key`. `start_document`는 키가 있으면 `local_path(key)`를 그래프 입력으로 쓴다. 시작한 건의 retry는 체크포인트의 `source_path` | 설계 |
+| H13 | 데모 백엔드는 임시 폴더의 `LocalSourceStore`(닫으면 지움, 검증 대상 아님) | 설계 |
+| H14·H15·H16 | 내려받기(A-24)는 항상 attachment, Content-Type은 키 확장자의 허용 목록(charset 없음), nosniff·CSP sandbox·no-store·ETag·Content-Length. Content-Disposition은 직접 만든다(NFC, 범주 C 제거, 구분자 `_`, 자르기, ASCII 대체 + RFC 5987 `filename*`) | 설계 |
+| H17·H18·H19 | 텍스트 원문(A-25)은 md·txt만, 파서와 같은 디코딩. 줄 범위는 읽을 때 계산하고 **파서는 바꾸지 않는다**: 별도 함수 `split_spans`의 투영이 `split_blocks`와 같고 payload 블록의 kind·text가 같을 때만 준다. payload 버전은 보지 않는다. **구현**: 줄 목록 함수 `normalized_lines`를 더했고, 상한(`max_bytes`)을 넘으면 415 `reason: "too_large"`(기록 크기가 상한 안인데 파일이 크면 409) | 설계 → 구현 |
+| H20 | 원본 종류는 서버 값 `source_kind`(text·spreadsheet·null), 운영 DB 키만 보고 정한다(파일 시스템을 보지 않는다) | 설계 |
+| H21·H22·H23 | 묶음 업로드는 새 경로 하나(A-26, `archive` 또는 `files`+`paths`). 묶음 키 `batch_id`(ULID, 표시 번호 없음). 협력사는 묶음에 하나, 협력사 품번 입력 없음(원칙 16 그대로) | 설계 |
+| H24 | 2단계: 검사·읽기는 메모리에서 끝내고 문제가 없을 때만 보관·기록. 1단계 실패는 아무것도 쓰지 않는다 | 설계 |
+| H25 | 상한: 압축 20MB, ZIP 항목 500(묶음·xlsx 공통), 등록 50, 해제 합 50MB, 경로 1024자, 동시 묶음 2. 항목마다 `min(max_bytes, 남은 합계) + 1`바이트까지만 읽는다 | 설계 |
+| H26 | **압축률 상한은 두지 않는다**(절대 상한이 자원을 묶고, 반복 많은 md 표는 100배 넘게 압축된다) | 감독 |
+| H27 | 압축 안의 압축은 풀지 않는다(`nested_archive`). xlsx는 압축이 아니라 문서(묶음 모듈은 열지 않는다) | 설계 |
+| H28·H29·H30·H31 | 경로 정규화(역슬래시, 위험 문자·비슷한 구분자, 절대·UNC·`:`·`..` 거부, NFC, 길이), 이름 인코딩(0x800 → UTF-8, 아니면 cp437로 되살려 UTF-8 → cp949), 건너뜀 이유 열둘(심볼릭 링크는 `create_system == 3`일 때만), 중복 경로는 모두 건너뜀. **구현**: 위험 문자에 Cs·Zl·Zp와 보이지 않는 문자(`text_safety.HIDDEN_CHARS`)를 더했다 | 설계 → 구현 |
+| H32·H33·H34 | 실패 정책(요청·목록·읽기 단계는 묶음 전체 4xx, 2단계 도중 오류는 등록분이 남고 묶음은 `registering`), 경로 순 등록과 묶음 이름, 처리 시작은 자동으로 하지 않는다(화면이 A-02, 문서 현황에 '처리 시작') | 설계 |
+| H35·H36·H37 | 폴더는 `paths[i]` 마지막 조각 = 표시 이름(422), 동시 묶음 게이트(429 `UPLOAD_BUSY`), 압축 원본도 `archives/`에 보관 | 설계 |
+| H38 | reconcile 검사 10(10a·10b·10b'·10c·10d·10e) 모두 보고만, `--apply`도 고치지 않는다. **감독**: 10d(보관하지 않은 문서)도 어긋남 수에 넣는다. **구현**: 10c에 남은 임시 파일 보고를 더했고 그것도 어긋남 수에 든다 | 설계 → 감독·구현 |
+| H39 | `registry migrate sources [--apply]`(기본 dry run, 멱등, `path`는 그대로). **구현**: 보관소의 그 키를 먼저 보고(있으면 해시가 같을 때 키만), 없으면 `path`를 찾는다. `--apply`는 행마다 커밋(CR-008 규칙), 다른 실행이 먼저 채운 행은 `skipped`. 시작할 때 보관 위치를 검증한다 | 설계 → 구현 |
+| H40 | 운영 순서에 `migrate sources --apply`를 `review-queue` 다음, `reconcile` 앞에 넣는다(`ops_commands.MIGRATE_ORDER`) | 설계 |
+| H41·H49 | 운영 DB: 새 표 `upload_batch`, `source_doc` 열 셋, 인덱스(`uq_source_doc_storage_key` 고유, `ix_source_doc_batch_id`, `uq_upload_batch_storage_key` 고유). 기존 파일은 `_ADD_COLUMNS`와 `_ADD_INDEXES`(IF NOT EXISTS). 외래 키 없음. **감독(CR-008 규칙)**: 쓰기는 `write_session`, 조회는 `read_session` | 설계 → 감독 |
+| H42 | #13(CR-007)과의 연결: 키 체계를 접두사로 넓힐 자리만 적고 이번에는 넓히지 않는다 | 설계 |
+| H43 | 번호: 가번호 A-23~A-27·검사 10 → **확정 A-24~A-28·검사 10**(위 대응표) | 감독 |
+| H44 | 본문 크기 미들웨어(표준 라이브러리 ASGI, 경로별 표 `api.body_limit`). **감독(구현 규칙)**: FastAPI 폼 파싱이 `receive` 예외를 400으로 바꾸므로 '넘침' 표지 + `send`를 감싸 응답 시작을 413으로 바꿔치고 나머지를 버린다. 테스트는 실제 A-01·A-26 라우트로 한다. **구현**: `Content-Length`는 ASCII 숫자만 인정, 413은 CORS보다 바깥이라 CORS 헤더가 없다(기록만, 지금은 같은 출처라 문제 없음) | 설계 → 감독·구현 |
+| H45 | 내려받기는 스트리밍 해시·전송과 동시 게이트(429 `DOWNLOAD_BUSY`). **감독**: 생성기 시작 전 연결이 끊기면 생성기 finally가 돌지 않으므로 응답 객체의 `__call__`을 try/finally로 감싸 놓고, 409 등 앞쪽 종료 경로에서도 놓는다. **구현(U2)**: A-24와 A-28의 게이트·해시·전송을 공용 함수 `stream_stored` 하나로 모았다 | 설계 → 감독·구현 |
+| H46 | EOCD 선검사(`parsing/zipdir.py`, 묶음과 xlsx 공통). **감독(EOCD 규칙)**: zipfile은 EOCD 항목 수가 아니라 `cd_size` 바이트만큼 돌므로 `cd_size`에 바이트 상한(항목 수 상한 × (46 + 경로 최대 바이트 + 여유))을 두고 연 뒤 `len(infolist())`를 다시 본다. EOCD 위치는 zipfile과 같은 규칙(끝 22바이트 → `rfind` 마지막 서명, zip64 위치 표시는 EOCD−20, 중앙 디렉터리 시작 = EOCD 위치 − `cd_size`). **구현(U1 검토 R2)**: 연 뒤 `ZipFile.start_dir`이 선검사 위치와 다르면 거부하고, 픽스처마다 `zipfile._EndRecData`와 같은지 동등성 테스트를 둔다 | 설계 → 감독·구현 |
+| H47 | `zipfile` 예외는 `ARCHIVE_ERRORS`로 넓게 잡고(`except Exception` 없음) 시드 고정 퍼징 200회. **구현(U1 검토 R3)**: xlsx의 `ZipFile` 열기 예외도 `ParseError`(NOT_ZIP)로 바꾼다 | 설계 → 구현 |
+| H48 | Studio 분리: 커밋되는 `.env.studio`에 `SOURCE_STORE_DIR=data/studio/uploads`. **감독(문안)**: Studio 그래프 실행에서는 쓰이지 않고 `.env.studio` 값을 환경에 올려 CLI `run`을 돌릴 때만 의미가 있다고 정확히 적는다(README, 설계서 10절 4) | 설계 → 감독 |
+| H50 | CLAUDE.md는 고치지 않는다. 개정 문안은 설계서 10절(아래) | 설계 |
+| H51 | 본문 상한 경로 표는 공용 설정이다. CR-005가 검색 행(`POST /api/v1/parts/search` 393,216바이트)을 더했다. 표의 모양을 바꾸려면 슈퍼바이저와 정한다 | 설계 |
+
+### 운영 순서와 이전
+
+`registry migrate reservations --apply` → `registry migrate parts --apply` → `registry migrate review-payloads --apply` → `registry migrate review-queue --apply` → **`registry migrate sources --apply`** → `registry reconcile --apply`. 각 명령은 `--apply` 없이 먼저 돌려 본다. 기존 `data/uploads`의 업로드 파일은 이미 `{doc_id}.{확장자}` 꼴이라 옮기지 않고 키만 채운다. 남는 10d는 원본 파일을 잃은 CLI 문서뿐이고 목록으로 보고한다. 보관 위치를 옮기는 절차와 백업은 PRD 10.7절 '원본 보관'.
+
+### CLAUDE.md 개정 필요(사용자 반영 대기)
+
+에이전트는 CLAUDE.md를 고치지 않는다(H50). 문안은 설계서 10절에 있다: ① '명령어'에 `migrate sources` 줄과 `reconcile [--apply] [--verify-sources]` ② '단건 실행' 줄 설명(보관소 복사, 웹 업로드와 같은 상한) ③ 원칙 16 보충(압축·폴더 항목 이름과 경로는 데이터, 풀기 전 상한, 본문 크기 상한) ④ '그래프 확인' 줄의 Studio 보관 폴더(CLI `run`에만 쓰인다는 뜻으로).
+
+### 남은 위험·후속(설계서 9절)
+
+| 항목 | 내용 | 언제 |
+| --- | --- | --- |
+| S3·MinIO | `S3SourceStore`(의존성 승인 필요), 같은 키, `local_path` 캐시, 조건부 쓰기. 조립은 `context.py` 한 곳(PRD '확장 기능: 원본 보관소 S3·MinIO') | 규모·운영 환경이 정해질 때 |
+| 보존·삭제 | 보존 기한·법적 보존·`delete`·reconcile 연동 | 법무·품질 요구가 정해질 때(별도 CR) |
+| 내려받기 권한 | 인증이 없어 누구나 내려받는다(A-04 블록 노출과 같은 범위). A-24·A-25·A-27·A-28을 함께 묶는다 | 인증·SSO 뒤 |
+| 줄 범위 어긋남 | `split_spans`와 `split_blocks`가 어긋나면 A-25 줄 범위가 비지만 파이프라인·gold에는 영향이 없다. 고칠 것은 `split_spans` | 투영 비교 테스트가 잡는다 |
+| 큰 xlsx | 항목 500개를 넘는 정상 엑셀(이미지·차트가 아주 많은 파일)은 failed(ParseError)가 된다. 나오면 `max_zip_entries` 조정 | 사례가 나올 때 |
+| 묶음 직후 처리 | 묶음 50건 뒤 A-02 연속 호출은 대기열 20에서 429. 의도한 동작이고 '처리 시작'으로 잇는다 | 그대로 둔다 |
+| 체크포인트의 옛 경로 | 보관 위치를 옮기면 시작한 건의 체크포인트가 옛 절대 경로를 든다(PRD 절차) | 절차로 운영 |
+| 그 밖 | Info-ZIP 유니코드 경로 확장 필드(0x7075), 폴더 끌어다 놓기, 업로드 멱등 키(클라이언트 ULID), 바이러스 검사 훅, 리버스 프록시 본문 상한(미들웨어와 같은 값), #13 스냅샷 내보내기 키, ERP 첨부·MES 2차 문서, `PartExport`의 연결 문서(계약 변경) | 후속 |
+
 ## CR-007 온톨로지 스키마 버전 열람 (11/01)
 
 상세 설계와 근거는 [`docs/changes/CR-007-ontology-versions.md`](changes/CR-007-ontology-versions.md)(v2 승인, 결정 V1~V27)다. 원문 이슈는 #13 "전체 스키마를 버전별로 보관하고 비교·열람할 수 있어야 한다"이다. 보관은 sync가 이미 하고 있었고(`:OntologyVersion.snapshot`), 이 CR은 웹에서 **열람·비교**하는 읽기 전용 길을 더했다. 이 절은 결정 요약만 둔다.

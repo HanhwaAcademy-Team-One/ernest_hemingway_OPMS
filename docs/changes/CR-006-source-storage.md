@@ -1014,4 +1014,87 @@ C0(슈퍼바이저, 묶음 계약) ─▶ U1 보관소·업로드 기반·입구
    - `- 저장소 정합 확인` 줄을 `uv run registry reconcile [--apply] [--verify-sources]`로 바꾼다(`--verify-sources`는 보관 원본 전체의 SHA-256을 다시 계산한다)
 2. **'단건 실행' 줄 설명**: `- 단건 실행: uv run registry run data/specs/<file> [--supplier X --supplier-part-no Y] (X는 data/seed/suppliers.yaml의 코드. 원본은 보관소(SOURCE_STORE_DIR)에 복사한 뒤 처리하고, 웹 업로드와 같은 상한(settings.upload의 max_bytes·max_name_chars, 확장자 md·txt·xlsx)을 적용한다)`
 3. **원칙 16 보충**(문장 끝에 더한다): `압축(zip)·폴더 업로드의 항목 이름과 상대 경로도 데이터다. 저장 경로·키에 쓰지 않고(보관 키는 서버가 만든 ULID 키뿐), 압축은 풀기 전에 settings.upload의 상한(max_zip_entries, batch.*)으로 막는다. 요청 본문 크기는 settings.api.body_limit의 경로별 상한으로 막는다.`
-4. **'그래프 확인(.env.studio …)' 줄 괄호 안**: `별도 운영 DB` 뒤에 `·별도 원본 보관 폴더(data/studio/uploads)`를 더한다
+4. **'그래프 확인(.env.studio …)' 줄 괄호 안**: `별도 운영 DB` 뒤에 `·별도 원본 보관 폴더(data/studio/uploads, Studio 그래프 실행에서는 쓰이지 않고 .env.studio 값으로 CLI run을 돌릴 때만 쓰인다)`를 더한다(U5에서 문안을 고쳤다. 아래 '구현 중 달라진 점' H48)
+
+---
+
+## 구현 중 달라진 점
+
+U1~U3(코드)과 U5(문서)를 2차 묶음 통합 브랜치 `batch2`에서 구현했다. 본문은 승인본 그대로 두고(가번호 포함) 달라진 점을 여기에 모은다. U4(웹)는 병렬로 진행 중이라 화면 구현의 세부는 U4 보고에 있다(PRD #web-api의 화면 문단은 5절 기준으로 적었다).
+
+### 번호 대응(슈퍼바이저 확정)
+
+| 본문 가번호 | 확정 번호 | 경로 |
+| --- | --- | --- |
+| A-23 | **A-24** | `GET /documents/{doc_id}/source` |
+| A-24 | **A-25** | `GET /documents/{doc_id}/source/text` |
+| A-25 | **A-26** | `POST /upload-batches` |
+| A-26 | **A-27** | `GET /upload-batches/{batch_id}` |
+| A-27 | **A-28** | `GET /upload-batches/{batch_id}/source` |
+| reconcile 검사 10 | **검사 10**(그대로) | 원본 보관(CR-008 표시 번호 중복은 11) |
+
+본문의 A-23~A-27은 위 표로 읽는다(예: 4.2절의 'A-25 검사 순서'는 A-26, 'A-27의 200'은 A-28). 코드·계약·테스트·PRD는 확정 번호를 쓴다.
+
+### U1 보관소·업로드 기반·입구 보호
+
+- **H3 검증 위치**(슈퍼바이저 후속): 4.3절은 조립 함수 `context.source_store(settings)`가 검증한다고 했지만, 검증은 `check_source_store_dir(settings)`로 따로 두고 API·CLI 시작 지점(`build_backend`, `build_context(check_sources=True)`(CLI `run`·`resume`·`retry`), `migrate sources`)에서만 부른다. Studio 기본 context(노드 경로)는 보관소를 쓰지 않으므로 검증 실패로 노드가 죽지 않게 했다. 운영 조립은 `LocalSourceStore(source_store_dir().resolve())`다
+- **H6 대체 경로**(슈퍼바이저 후속, db 권고로 결정 변경): 본문의 '그 밖의 OSError면 배타 생성' 대신 링크 미지원 오류(Windows winerror 1·50, POSIX `EPERM`·`ENOTSUP`·`EOPNOTSUPP`·`EXDEV`)에서만 최종 키를 `O_CREAT|O_EXCL`로 직접 만들고, 쓰기에 실패하면 그 파일을 지운다. `PermissionError`·`ENOSPC`는 그대로 실패한다. 지원 여부는 보관소마다 첫 put에서 정해 기억하고, 시작은 거부하지 않는다
+- **EOCD 선검사**(슈퍼바이저 후속): zipfile은 EOCD 항목 수가 아니라 `cd_size` 바이트만큼 돌며 항목을 만든다. 그래서 항목 수 검사만으로는 우회된다. `check_entries`가 `cd_size`에 바이트 상한 `cd_byte_cap = max_zip_entries × (46 + max_path_chars × 4 + 512)`을 두고(넘으면 묶음은 422 `ARCHIVE_INVALID`(`directory_bytes`), xlsx는 ParseError), 연 뒤 `check_member_count(len(infolist()))`를 다시 본다. EOCD 위치는 zipfile(`_EndRecData`)과 같은 규칙이다(끝 22바이트가 주석 없는 EOCD면 그것, 아니면 꼬리 22 + 65535바이트에서 마지막 서명, zip64 위치 표시는 EOCD−20, 중앙 디렉터리 시작 = EOCD 위치 − `cd_size`(zip64면 76바이트 더)). 예외는 `ZipDirectoryInvalid`(손상)와 `ZipEntriesExceeded(reason)`(상한) 둘이다
+- **본문 크기 미들웨어**(슈퍼바이저 후속): `receive`에서 던진 예외를 FastAPI 폼 파싱이 400으로 바꾸므로, '넘침' 표지를 세우고 `send`를 감싸 넘친 뒤의 `http.response.start`를 413으로 바꿔치고 나머지 응답을 버린다. 테스트는 실제 A-01·A-26 라우트로 한다(`test_body_limit.py`·`test_api_flow.py`·`test_api_batches.py`). 미들웨어는 `registry`를 하나도 import하지 않고 설정 모양은 Protocol(`BodyLimitConfig`)로만 안다
+- **업로드 정책**: 내용을 읽기 전에 확장자·이름 길이를 보는 `policy.check_name`을 따로 두었다(A-01 순서: 확장자 → 이름 길이 → 크기 → xlsx 매직 → 협력사). 확장자가 `ARCHIVE_EXTENSION`(zip)이면 415 메시지가 묶음 업로드를 안내한다. 이름이 비면 `upload`(`FALLBACK_NAME`)
+- **A-11 묶음 읽기**: `DocumentView.batch`의 묶음 행은 `views`가 아니라 `requests.documents`가 `upload_batches_by_ids`로 한 번에 읽어 `document_view(..., batches=)`로 넘긴다
+- **CR-008 규칙**: `add_source_doc`·`set_storage_key`·`add_upload_batch`·`finish_upload_batch`는 `write_session`, 조회는 `read_session`이다(슈퍼바이저 후속)
+
+### U2 열람·정합·이전(U1 diff 검토 반영 포함)
+
+- **U1 검토 R1**: `os.link` 성공 뒤 임시 파일 삭제가 실패해도(Windows WinError 32, 백신·색인기) put을 실패시키지 않는다(최종 파일은 이미 온전하다). 로그만 남기고, 남은 임시 파일(`{키}.tmp-{ULID}`)은 `LocalSourceStore.leftovers()`(로컬 구현만의 선택 기능 `LeftoverListing`. `SourceFileStore` Protocol은 그대로)로 reconcile 10c에 따로 보고한다(이름·크기·수정 시각. 나이 기준 숫자는 두지 않는다). `SourceFindings.leftovers`도 어긋남 수에 든다
+- **U1 검토 R2**: zip64 EOCD 위치 규칙이 파이썬 패치에 따라 바뀔 수 있어, `ZipFile`을 연 뒤 `start_dir`이 선검사의 `cd_offset`과 다르면 거부한다(묶음 422 `ARCHIVE_INVALID`(`start_dir`), xlsx NOT_ZIP). 픽스처마다 `zipfile._EndRecData` 결과와 같은지 동등성 테스트를 둔다(`test_zipdir.py`·`test_archive.py`)
+- **U1 검토 R3**: xlsx의 `zipfile.ZipFile(path)` 열기 예외(BadZipFile·ValueError·OSError·NotImplementedError·EOFError 등)를 `ParseError(NOT_ZIP)`로 바꾼다
+- **U1 검토 사소**: `Content-Length`는 `isascii()`와 `isdigit()`가 함께 참일 때만 숫자로 본다. `policy.display_name`이 범주 C(Cf 포함) 문자를 지운다. 413 응답에 CORS 헤더가 없음을 `body_limit.py` 문서에 기록했다(미들웨어가 CORS보다 바깥. 지금 웹은 같은 출처)
+- **게이트 놓기**(슈퍼바이저 후속): 생성기가 시작되기 전에 연결이 끊기면 생성기의 finally가 돌지 않으므로, 응답 객체(`GatedStream`)의 `__call__`을 try/finally로 감싸 파일을 닫고 자리를 놓는다. 응답을 만들기 전에 끝나는 경로(404·409·그 밖의 예외)도 놓는다. 놓는 함수는 한 번만 놓는다
+- **공용 내려받기 함수**: A-24 문서 내려받기와 A-28 묶음 압축 내려받기의 게이트·스트리밍 해시·전송을 `api.sources.stream_stored(svc, StoredDownload)` 하나로 모았다(U3의 별도 구현을 대체, 마무리 교차 검토 후속). 오류 코드·details는 그대로다. A-28의 오류 details는 `{batch_id}`이고 `command`가 없다
+- **A-25 상한**: `max_bytes + 1`까지만 읽어, 넘으면 기록 크기가 상한 안인데 파일이 큰 경우는 409 `SOURCE_MISMATCH`, 기록부터 상한 밖이면 415 `SOURCE_NOT_TEXT`(`reason: "too_large"`, `max_bytes`)다(본문에 없던 분기). 줄 목록은 새 함수 `normalized_lines`(CRLF·CR → LF 뒤 나누기)다. `read_text`·`split_blocks`·`TextParser`는 바뀌지 않았다
+- **reconcile 검사 10**: `audit_sources(docs, batches, store, *, verify, leftovers=())`. `SourceFindings`에 `leftovers`와 `verified`가 더해졌다. 형식이 아닌 키가 운영 DB에 있으면(손으로 고친 행) 10a로 센다. CLI 줄은 `- 10 …` 꼴이고 JSON은 `"sources"`다
+- **migrate sources**(H39와 순서가 다름): 본문은 `path`를 먼저 찾는다고 했지만, 보관소의 그 키를 먼저 본다(지금 `data/uploads`의 파일. 해시가 같으면 `keyed`, 다르면 `changed`로 보고만 하고 덮어쓰지 않는다). 없을 때만 `path`(그대로, 상대면 `PROJECT_ROOT` 기준도)를 찾아 `copied`·`missing`·`changed`다. `--apply`는 행마다 커밋(CR-008 규칙)하고, 그 사이 다른 실행이 채운 행은 `skipped`, 판정 뒤 파일이 바뀌었으면 보관하지 않고 `changed`다. 결과 키에 `skipped`가 더해졌다. 명령은 시작할 때 보관 위치를 검증한다
+- **Windows `\\?\` 경로**: CR-008 U5가 부하 확인에서 동시 첫 업로드의 500(`InvalidSourceKey`)을 찾아 `put`이 키 폴더를 먼저 만든 뒤 경로를 확인하게 고쳤다(CR-008 설계서 '구현 중 달라진 점(U5)', `test_source_store_race.py`). U2는 남은 경우(보관 폴더가 없을 때 읽기가 첫 쓰기와 겹침)를 고쳤다: `_path`가 `resolve()` 결과의 확장 경로 접두어(`\\?\`, `\\?\UNC\`)를 떼고 대소문자를 운영체제 규칙으로 맞춰 비교한다(`plain_path`·`is_within`). 그래서 그 경우 결과가 `InvalidSourceKey`가 아니라 '없음'이다
+
+### U3 묶음 업로드
+
+- **검사 순서 보강**: 압축은 확장자(415) → **압축 파일 이름 길이(422 `FILENAME_TOO_LONG`)** → 크기(413) → 매직(415) → EOCD(413·422) → 열기·목록(422) → 연 뒤 `start_dir`·실제 항목 수(422·413)다. 이름 길이 검사는 본문에 없었다(묶음 이름이 응답과 내려받기 헤더에 쓰이므로 A-01과 같게 했다). 압축에 `paths`가 함께 오면 422 `archive_or_files`다
+- **경로 정규화**: 위험 문자 범주에 본문의 Cc·Cf 말고 Cs·Zl·Zp와 `text_safety.HIDDEN_CHARS`를 더했다(`UNSAFE_CATEGORIES`, 표시 줄을 깨거나 보이지 않는 문자). `unsafe_path` 항목의 표시 경로는 `masked_name`(범주 C를 `?`로, `max_path_chars`로 자름)이다
+- **읽기 판정**: 읽은 항목 하나는 `check_read(upload, read_so_far, data)`가 본다(항목 상한이면 `too_large`, 누적 합계를 넘으면 `BatchLimitExceeded("unpacked_bytes")`). 폴더 파트는 `seek`으로 길이만 재고 읽을 때 예산만큼만 읽는다. `Skip`에 원래 순서 `index`가 있다
+- **모듈 시그니처**: `open_archive(data, directory, upload)`(선검사 결과를 받아 `start_dir`·항목 수를 다시 본다), `read_member(archive, index, budget)`, `ArchiveInvalid(reason)`. Literal 비교(`UploadBatchKind`·`UploadBatchStatus`·`BatchSkipReason` = `uploads.batch` 상수)는 U3이 넣었다
+- **A-28**은 처음에 별도 구현이었고 U2가 공용 함수로 모았다(위)
+
+### U5 문서
+
+- PRD는 CR-006 부분만 고쳤다: 맨 앞 'CR-006 변경', #web-api(A-01 행, A-24~A-28 행, `DocumentView` 필드 목록, '원본 보관·근거 원본 열람·묶음 업로드' 문단: 본문 크기 미들웨어와 경로 표(CR-005 검색 행 포함), A-01·A-25·A-26 검사 순서, 내려받기 공통, 항목 규칙, 화면, 권한, 데모), #ops-db(표 `source_doc`·`upload_batch`, CLI `run` 문장, '원본 보관': Protocol·키·쓰기·보관 위치·보존(기한 없음, 삭제 경로 없음)·백업·위치 옮기기 절차·CLI `run` 정책·운영 DB 변경·settings·xlsx 선검사), #runtime('원본 보관소 주입', '원본 보관 정합'(검사 10a~10e와 남은 임시 파일), '원본 보관 이전', '운영 순서'), 개발 순서 끝 '확장 기능: 원본 보관소 S3·MinIO'. #layout 디렉터리 트리는 문서 마무리 단위 몫이다(슈퍼바이저 후속)
+- DECISIONS에 CR-006 절(번호 대응, H1~H51 요약과 슈퍼바이저 결정, 운영 순서, CLAUDE.md 대기, 남은 위험)을 더했다
+- README: 명령 표에 `migrate sources`, 단건 실행 블록의 `reconcile [--verify-sources]`와 `run`의 보관·상한 문장. Studio 보관 폴더 문장은 U1이 슈퍼바이저 문안대로 넣은 것을 그대로 둔다
+- **H48 문안(10절 4)**: 본문은 '그래프 확인' 줄에 `·별도 원본 보관 폴더(data/studio/uploads)`를 더하라고 했지만, 그 값은 Studio 그래프 실행에서는 쓰이지 않는다(노드는 보관소를 읽지 않는다). 슈퍼바이저 후속대로 '`.env.studio` 값으로 CLI run을 돌릴 때만 쓰인다'를 괄호에 넣었다
+- CLAUDE.md는 고치지 않았다(10절 문안은 사용자 반영 대기)
+
+### 정리
+
+| 항목 | 설계서 본문 | 구현 | 단위 |
+| --- | --- | --- | --- |
+| API 번호 | A-23~A-27 | **A-24~A-28** | C0 |
+| H3 검증 | 조립 함수 안 | 시작 지점(`check_source_store_dir`), Studio 노드 경로는 안 함 | U1 |
+| H6 대체 경로 | 그 밖의 OSError | 링크 미지원 errno만, 최종 키 배타 생성 + 실패 시 삭제, 지원 여부 기억 | U1 |
+| 임시 파일 정리 실패 | put 실패 | 로그만, 10c에 남은 임시 파일 보고 | U2 |
+| EOCD 우회 | 항목 수만 | `cd_size` 바이트 상한 + 연 뒤 항목 수 + `start_dir` 일치 | U1·U2 |
+| xlsx 열기 예외 | (없음) | `ParseError(NOT_ZIP)` | U2 |
+| 본문 413 | 응답 전이면 413 | '넘침' 표지 + 응답 시작 바꿔치기(폼 파싱의 400 대신) | U1 |
+| 게이트 놓기 | 생성기 finally | 응답 `__call__` finally + 앞쪽 경로, 공용 `stream_stored` | U2 |
+| A-25 상한 | `max_bytes + 1`까지 읽음 | 넘으면 409 또는 415 `too_large` | U2 |
+| migrate sources | path 먼저 | 보관소 키 먼저, `skipped`, 행마다 커밋 | U2 |
+| 압축 이름 길이 | (없음) | 422 `FILENAME_TOO_LONG` | U3 |
+| 경로 위험 문자 | Cc·Cf | Cc·Cf·Cs·Zl·Zp + `HIDDEN_CHARS` | U3 |
+| Windows `\\?\` | (없음) | 키 폴더 먼저(CR-008 U5), 접두어·대소문자에 강한 비교(U2) | CR-008 U5·U2 |
+| 10절 4 문안 | 별도 원본 보관 폴더 | CLI run에만 쓰인다고 정확히 | U5 |
+
+## 변경 이력
+
+- v1(2026-11-01): 초안
+- v2(2026-11-01): 교차 검토 25·db와 슈퍼바이저 결정 반영(머리말 'v2 변경 요약')
+- 구현(2026-11-01): C0·U1·U2·U3을 batch2에 구현, U4(웹) 병렬, U5 문서. 본문은 승인본 그대로 두고 '구현 중 달라진 점'을 덧붙였다. 확정 번호 A-24~A-28·검사 10
