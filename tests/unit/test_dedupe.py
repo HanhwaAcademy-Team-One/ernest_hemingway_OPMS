@@ -108,6 +108,14 @@ def test_tolerance_boundary_rounds_before_comparing(doc: float, part: float, hit
     assert same_value(doc, part, key_prop, 2) is hit
 
 
+@pytest.mark.parametrize(("doc", "part", "hit"), [(11.76, 11.2, True), (1.47, 1.4, True), (19.32, 18.4, True),
+                                                  (11.77, 11.2, False)])
+def test_relative_tolerance_boundary_is_exact(doc: float, part: float, hit: bool) -> None:
+    """차이가 정확히 상대 허용오차(0.05 × 11.2 = 0.56)이면 일치. float 곱(0.5599…)으로 경계가 빠지지 않는다."""
+    key_prop = {"prop_key": "widthAcrossFlats", "tolerance": 0.05, "tolerance_type": "relative"}
+    assert same_value(doc, part, key_prop, 2) is hit
+
+
 def test_tolerance_comes_from_the_ontology(ctx: RegistryContext, tmp_path: Path) -> None:
     spec04 = values(length=nv("length", 24.89), material=nv("material", "SUS304"))
     out = run(ctx, spec04, class_code="HexFlangeBolt")
