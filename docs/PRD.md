@@ -2,6 +2,11 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
+> **CR-007 변경(11/01, 온톨로지 스키마 버전 열람)** 승인된 설계 `docs/changes/CR-007-ontology-versions.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-007 절이고, 본문과 달라진 점(설계서의 가번호 A-19~A-22 → 확정 번호 A-29~A-32 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 계약 모델은 2차 묶음의 `contract_version` "4"에 함께 들어갔다(저장되는 `ReviewPayload` 모양은 그대로). State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델(새 쿼리는 읽기뿐), 운영 DB 스키마, 의존성, CLI, `ontology/` 내용, gold 기대값, `registry ontology diff`·`sync`의 판정은 바꾸지 않는다. 바뀐 것은 settings 새 절 `ontology_versions`, 새 읽기 전용 Protocol `OntologyCatalog`, 웹 API A-29~A-32와 오류 코드 셋이다.
+> 1. **웹에서 버전 목록·스키마·두 버전 비교를 본다.** sync가 이미 보관하던 `:OntologyVersion`을 읽기만 한다. 목록과 메타데이터는 `snapshot`을 참조하지 않는 고정 쿼리이고, 스냅샷은 상세·스키마·비교에서만 상한 있는 캐시로 읽는다(9.2절, 10.3절 '버전 열람').
+> 2. **판정은 서버가 한다.** 필요한 올림(`diff_compiled`의 수준, sync 기준과 같음)·실제 올림·충분한지·내용이 같은지, 제안이 그 버전에서 새 코드를 처음 만들었는지(`introduced`)를 서버가 계산하고 화면은 값별 문구로만 옮긴다.
+> 3. **읽을 수 없는 스냅샷을 몰래 고치지 않는다.** 역직렬화 실패·해시 불일치는 상세에서 200 + `snapshot_problem`, 스키마·비교에서 409 `SNAPSHOT_UNREADABLE`이다. 적재·비교 대기 시한을 넘으면 503 `ONTOLOGY_BUSY`(+ `Retry-After`).
+
 > **CR-003 변경(11/01, 온톨로지 제안 Agent)** 승인된 설계 `docs/changes/CR-003-ontology-agent.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-003 절이고, 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 있다. 계약은 `contract_version` "3"으로 올렸다(9.1절). State 필드, 이슈 코드, interrupt payload(`ReviewPayload`)의 필드, resume 형식, Neo4j 그래프 모델, 의존성, `ontology/` 내용, gold 기대값은 바꾸지 않는다. 바뀐 것은 settings 새 절 `ontology_proposal`, 운영 DB 새 표 `ontology_proposal`, 새 Protocol(`ProposalStore`·`OntologyHistory`·`ProposalGenerator`)과 `OpsRepo.list_review_actions` 선언이다.
 > 1. **set_class는 현재 규칙 버전으로 다시 고정한다.** 리프 검사를 현재 스냅샷으로 하고 `ontology_version`을 현재 버전으로 바꾼다. 버전이 달랐으면 review 단계에 `ontology_changed`를 남긴다. 화면의 클래스 목록(A-15, 현재 버전)과 검증 버전이 같아져, sync 뒤 새 클래스를 골라도 `invalid_decision`이 나지 않는다(4절, 7절 review ②·④, 9절).
 > 2. **컴파일 강화(lint).** 컴파일이 상속을 펼친 뒤 lint를 돈다. 오류는 L1~L6(family_root 없는 리프, 명명 규칙, 대소문자만 다른 코드, 클래스 표기 충돌, 엄격 모드의 새 형제 리프, 계열 루트의 핵심 속성 조건)이고 경고는 W1~W5다. 명명 규칙은 `ontology/naming.py` 한 곳에 있고, 개념 코드는 첫 글자가 영문자다. 개념 `BROADER` 순환은 컴파일 오류다(10.2절).
@@ -626,6 +631,10 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | A-16 | `GET /actions/{action_id}` | 재개 작업의 진행과 결과 | `OpsRepo.api_action` | `ActionView` {action_id, review_id, kind, status(queued·running·done·failed), result: {review_status, review_round, part_no, returned_issues}, error} |
 | A-17 | `POST /drafts/{review_id}/ontology-proposals` (`reviewer`, `review_round`) | 온톨로지 제안 요청(CR-003). 제안 행 하나를 만들고 실행기 작업 `propose`를 넣는다. review_task·api_action은 쓰지 않는다. 검사 순서는 아래 '온톨로지 제안' | `ProposalStore`, 실행기 | 202 `OntologyProposalView`(새 작업), 200(같은 키의 기존 행, 새 작업 없음), 404 `DRAFT_NOT_FOUND`, 422 `INVALID_REQUEST`(`reviewer`가 비었거나 공백뿐이거나 200자 초과), 409 `INVALID_STATE`(`details.reason`: `not_in_review`·`extracted`·`no_low_confidence`), 409 `STALE_ROUND`, 409 `PAYLOAD_OUTDATED`, 429 `QUEUE_FULL` |
 | A-18 | `GET /ontology-proposals/{proposal_id}` | 제안 한 건의 상태와 내용 | `ProposalStore` | 200 `OntologyProposalView`, 404 `PROPOSAL_NOT_FOUND` |
+| A-29 | `GET /ontology/versions?page=&size=` | 온톨로지 버전 목록(CR-007). 메타데이터만, semver 내림차순(동률은 버전 문자열 내림차순), 행마다 `previous_version`. 버전이 없거나 `page`가 전체를 넘으면 빈 `items` | `OntologyCatalog.page` | 200 `OntologyVersionPage`, 422 `INVALID_REQUEST`(`page < 1`, `size`가 1~`ontology_versions.max_page_size` 밖. 생략하면 `default_page_size`) |
+| A-30 | `GET /ontology/versions/{version}` | 버전 하나의 요약: 메타데이터, 절별 개수, 그 버전에서 새 코드를 만든 제안(`introduced`). 스냅샷을 읽을 수 없어도 200(`counts=null`, `snapshot_problem`) | `OntologyCatalog.get`·`snapshot`(그 버전과 이전 버전), `ProposalStore.list`, `OpsRepo.documents_by_ids` | 200 `OntologyVersionView`, 404 `ONTOLOGY_VERSION_NOT_FOUND`(조회 사이에 사라진 경우 포함), 422, 503 `ONTOLOGY_BUSY` |
+| A-31 | `GET /ontology/versions/{version}/schema` | 스키마 전체(클래스 트리와 유효 제약·핵심 속성, 속성·개념·규칙·단위·표기·등급 기본값). 순서는 서버가 정한다 | `OntologyCatalog.get`·`snapshot` | 200 `OntologySchemaView`, 404, 409 `SNAPSHOT_UNREADABLE`, 422, 503 |
+| A-32 | `GET /ontology/versions/{base}/diff/{target}` | 임의의 두 버전 비교(방향 자유, 같은 버전이면 변경 0건). 절별 추가·삭제·변경, 올림 판정, 구간 `(아래, 위]`의 제안 | `OntologyCatalog`, `VersionComparer`, `ProposalStore.list`, `OpsRepo.documents_by_ids` | 200 `OntologyDiffView`, 404(`details.version`에 없는 쪽), 409(먼저 읽은 쪽 `base`), 422, 503 |
 | A-08 | `GET /parts?q=&class=&page=&size=` | 부품 목록. `class`는 리프 또는 상위 클래스(하위 전부 포함) | `ProductRepo.list_parts` | `Page[PartSummary]` |
 | A-09 | `GET /parts/{part_no}` | 부품 상세: 분류 경로, 속성값, 협력사 품번, 연결 문서(검토 건), 출처(`origin`) | `ProductRepo.get_part_detail`, `OpsRepo` | `PartView`, 404 `PART_NOT_FOUND`, 409 `PROVENANCE_MISSING`(출처 기록이 없는 이전 전 품목) |
 | A-10 | `GET /parts/{part_no}/export` | 표준 JSON(라벨 없이 코드·값) | 같음 | `PartExport` |
@@ -650,6 +659,15 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   - **`class_suggestion`**(관계 연결): 조건은 넷이다. ① 검토 건이 `in_review`이고 payload가 추출 전(`allowed_actions`가 set_class·reject뿐)이다 ② 이 검토 건의 제안 중 사람이 승인한 것이 있다. 상태가 `approved`·`applied`이거나, `superseded`이면서 `decided_by`가 있는 것이다(초안·무효에서 superseded가 된 것은 빠진다) ③ 그 제안의 목표 클래스(수정본이 있으면 수정본의 것)가 그 제안의 `new_codes`에 있다 ④ 그 클래스가 현재 스냅샷의 리프다. 값은 `{class_code, label(현재 스냅샷의 라벨), ontology_version, proposal_id}`다. 승인 전 제안(`draft`)은 화면의 기본 선택을 바꾸지 못한다. 화면은 클래스 선택 패널의 기본 선택과 '제안된 클래스로 진행'(A-13)을 그린다
   - **`DocumentView.proposal_state`**(A-03·A-11 목록 배지): 최신 제안의 요약. `queued`·`running` → `requested`, `draft` → `ready`, `applied`·`superseded`이거나 `class_suggestion`이 있으면 → `applied`, 나머지(`failed`·`invalid`·`approved`·`rejected`)는 같은 이름이다. 제안이 없으면 null
   - **데모 백엔드**: 제안 생성까지만 된다. `GoldLLM`에 그 문서의 준비된 응답이 없으면 제안은 `failed(no_prepared_response)`다. 데모의 `FileOntologySource`는 버전이 하나라 apply·sync·`class_suggestion`은 생기지 않는다
+- **온톨로지 버전 열람(CR-007)**: sync가 보관한 `:OntologyVersion`을 웹에서 읽기만 한다(A-29~A-32). 모두 GET이고 체크포인터·실행기를 쓰지 않으며 쓰기가 없다. 라우트(`routes_ontology.py`)는 `size` 기본값·상한 검사(설정값) → `api/ontology_views.py`(순수 변환) → 예외(`VersionNotFound`·`SnapshotUnreadable`·`SnapshotBusy`·`ComparisonBusy`)를 오류 응답으로 바꾸는 일만 한다. 의존은 `ApiServices.ontology_versions`(`OntologyVersionDeps(catalog, comparer)`, 10.5절)다.
+  - **경로 버전**: ASCII 정규식 `^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$`(`ontology/catalog.py`의 `VERSION_PATH_PATTERN`, 앞자리 0 허용, 유니코드 숫자 거부)에 맞아야 하고 어긋나면 422 `INVALID_REQUEST`다. 부분마다 9자리 이하라 바인딩하는 정수가 int64 안이다. 부분이 10자리 이상인 버전(원본 SEMVER는 허용)은 목록(A-29)에는 나오지만 상세·스키마·비교를 열 수 없다. `page`는 위 상한이 없고, 오프셋을 `catalog.SLICE_BOUND`(2**31−1, Cypher 목록 조각 인덱스의 32비트 경계. 운영 임계값이 아니다)로 잘라 아주 큰 `page`도 오류 없이 빈 `items`다
+  - **검사 순서(A-30~A-32)**: 경로 형식(422) → `catalog.get`(없으면 404. A-32는 `base` 다음 `target`) → 스냅샷(A-31·A-32는 읽을 수 없으면 409, A-30은 200 + `snapshot_problem`. 메타데이터와 스냅샷 조회 사이에 노드가 사라지면 404. 같은 스냅샷을 다른 요청이 적재 중이면 `snapshot_wait_seconds`까지 기다리고 넘으면 503) → (A-32) 비교 결과 캐시 → 동시 비교 세마포어(`diff_wait_seconds`를 넘으면 503) → 계산. 시한이 지나도 적재·계산은 끝까지 가고 결과는 캐시된다
+  - **오류 `details`**: `ONTOLOGY_VERSION_NOT_FOUND`는 `{version}`. `SNAPSHOT_UNREADABLE`은 `{version, reason, compiler_version, current_compiler_version, git_commit}`(`reason`은 `parse_failed`·`hash_mismatch`)이고 message는 고정 문장("온톨로지 버전 {version}의 스냅샷을 이 서버가 읽을 수 없습니다. 관리자가 git 커밋 {git_commit}의 원본으로 확인해야 합니다"), 예외 원문은 로그에만 남는다. `ONTOLOGY_BUSY`는 `{retry_after_seconds}`(해당 대기 설정값)와 응답 머리 `Retry-After`(초, 올림)다. 503은 `api/errors.py`의 `ERROR_RESPONSES`에 있고, `ApiException`이 응답 머리(`headers`)를 받는다
+  - **스냅샷 무결성**: 적재할 때 스냅샷의 `version`·`hash`가 메타데이터와 같고 `content_hash(content())`가 `hash`와 같은지 본다. 컴파일러 형식이 달라진 옛 스냅샷을 그 자리에서 재컴파일하거나 기본값으로 메워 읽지 않는다. 읽을 수 없는 스냅샷은 `snapshot_failure_ttl_seconds` 동안 다시 역직렬화하지 않고 같은 실패를 돌려준다(연결 오류 같은 다른 예외는 캐시하지 않는다)
+  - **비교(A-32)**: `diff_compiled`를 그대로 쓰므로 sync·제안 검사의 판정은 같다. 화면용으로 `Change`에 구조 필드(`section`·`code`·`field`)가 있고, 중첩 dict 변경은 잎 경로로 펼친다(`diff.expand_nested`, 예: `properties.length.max`). 리프→비리프·블로킹 집합 변경의 특수 행은 `field`가 `leaf_to_branch`·`blocking_set`이다. 최상위 표기(`terms`)의 변화는 비교 서비스만 `section="term"`, 수준 patch로 덧붙이고 `required_bump`에는 넣지 않는다. 값은 정규 JSON 문자열(`before_json`·`after_json`. null은 '그쪽에 없음', `"null"`은 JSON null)이다. 변경은 `max_diff_changes`까지 담고 넘으면 `truncated`이며, `total_changes`와 절별 개수(엔티티 단위)는 상한 전 전체다. 판정: `required_bump` = `Diff.level`(sync 기준), `actual_bump` = `bump_of`(낮아졌으면 `lower`), `content_equal` = 해시가 같음, `bump_sufficient` = `diff.bump_sufficient(required, actual, same_hash=content_equal)`(sync `Report.problems`의 버전 판정과 모든 조합에서 같다), `compiler_mismatch` = 두 버전 메타데이터의 `compiler_version`이 다름. 변경 0건인데 `content_equal`이 거짓이면 화면은 '비교 항목에 나타나지 않는 차이가 있다'를 보인다
+  - **제안 연결(A-30·A-32)**: 운영 DB에서 `ProposalStore.list({"applied"})`를 한 번 읽는다. `introduced`는 대상 스냅샷(그 버전, 또는 구간의 위 버전)의 코드 집합에 `new_codes`가 모두 있고 기준 스냅샷(이전 버전, 또는 구간의 아래 버전. 없으면 보지 않는다)의 코드 집합과 겹치지 않으면 참이다. `new_codes`가 비면 거짓이고, 필요한 스냅샷을 읽을 수 없으면 null이다. A-30은 `applied_version`이 그 버전이거나 `introduced`가 참인 행, A-32는 `applied_version`이 구간 `(아래, 위]` 안이거나 `introduced`가 참인 행을 `proposal_id`순으로 싣는다. 단독 mark-synced·reconcile 검사 9가 늦게 표시해 뒤 버전이 기록된 제안도 실제로 코드를 만든 버전에 붙는다. `applied_version`이 semver가 아니면 그 행은 건너뛰고 경고 로그를 남긴다. `review_no`는 `OpsRepo.documents_by_ids` 한 번으로 채운다
+  - **화면**: 사이드바 '온톨로지' 구역의 '스키마 버전'(`/ontology/versions`, `/ontology/versions/:version`, `/ontology/versions/:base/diff/:target`). 판정 문구는 서버 값(`content_equal`·`bump_sufficient`·`actual_bump`·`compiler_mismatch`·`introduced`·`snapshot_problem`)의 값별 표로만 고른다. 제안의 '늦게 표시됨(기록 {applied_version})' 배지는 상세(A-30)에만 있다(구간 비교에는 '이 버전'이 없다). 라벨·정의·JSON은 텍스트 노드로만 그린다. 503에 자동 재시도는 없다
+  - **데모 백엔드**: `MemoryOntologyCatalog`(`FileOntologySource`의 한 버전, `current=true`, git·applied 필드 null, `compiler_version`은 지금 `COMPILER_VERSION`)다. 목록은 1행이고 비교 링크가 없다. 같은 버전 둘을 비교하면 `content_equal`이다
 - **승인 결과**: 화면은 202로 받은 `ActionView.action_id`로 A-16을 폴링한다. `done`이면 `result.review_status`가 registered(부품 상세로 이동), in_review(다음 라운드, `returned_issues`를 토스트로 알리고 검토 화면을 다시 그림), rejected 중 하나다. 문서 상태(A-03)로 결과를 추정하지 않는다.
 - **수정 저장과 반영(D9)**: 화면에서 고침 → '저장'(A-05) → '서버에 반영'(A-12). 저장은 운영 DB `draft_edit`에 보관만 하고 라운드·`evidence_event`를 만들지 않는다. 서버에 저장하므로 새로 고치거나 다른 담당자가 열어도 남아 있다. 반영할 때 저장분 전체가 edit 하나로 그래프에 들어가 라운드 1개와 `review_action` 1건이 생긴다. 저장분이 있는 동안 승인 버튼은 비활성이고 서버도 409로 막는다. 화면은 각 칸을 '입력 중(저장 전) / 저장됨(반영 전) / 반영됨' 세 상태로 구분해 그린다. 값과 단위는 한 문자열로 보낸다("30 mm"). 단위 변환과 형식 검사는 서버의 normalize가 한다.
 - **중복 선택(D5)**: 검토 화면의 선택지는 '기존 품번에 연결'(A-06 `link_to`=후보 품번, 핵심 속성 충돌이 있으면 `accept_conflicts` 확인 필요), '신규 등록'(A-06 `link_to` 없음. confirmed 후보가 있으면 비활성이고 서버도 `duplicate_unresolved`로 막는다), '반려'(A-07)다. 목업의 `duplicate_decision`(PATCH)은 없애고 결정을 승인 요청에 담는다.
@@ -948,6 +966,12 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 - **표기 정규화**: `normalize_term()`(NFKC, 소문자, 공백·하이픈·구두점 제거) 하나를 컴파일러와 런타임이 함께 쓴다.
 - **sync·등록 잠금**(CR-003): sync와 신규·연결 등록이 현재 `:OntologyVersion` 노드에 같은 쓰기 잠금을 잡는다. 쿼리는 `ontology/queries.py`의 고정 문자열 `LOCK_CURRENT_VERSION`이다(`MATCH (v:OntologyVersion {current: true}) SET v._lock = true REMOVE v._lock`). 속성을 남기지 않고 RETURN도 없다. 잠금을 기다린 뒤에도 MATCH가 잡은 행은 옛 값일 수 있으므로, 잠금 결과로 판정하지 않고 잠근 뒤 현재 버전을 다시 읽어 비교한다. 잠금 순서가 고정이라(register: 이 잠금 → `:DedupeLock`, sync: 이 잠금만) 교착이 없다. `LOCK_PART_SEQUENCE`와 같은 기법이라 그래프 모델(라벨·영속 속성)은 그대로다. 처음 sync(현재 버전 없음)는 잠글 노드가 없고, 그때는 등록도 있을 수 없다.
 - **모든 버전 스냅샷**(CR-003): `ALL_VERSION_SNAPSHOTS`는 모든 `:OntologyVersion`의 `snapshot`을 읽는다. sync의 되살린 코드 경고(10.4절)와 제안의 코드 이력(`Neo4jOntologyHistory`)이 같은 상수를 쓰고, 합집합만 계산하므로 순서(`ORDER BY`)를 두지 않는다. 최신은 `current: true`로 찾는다(버전 문자열 순은 "0.10.0" < "0.9.0"이라 버전 순이 아니다).
+- **버전 열람**(CR-007): 웹 API A-29~A-32(9.2절)가 `ontology/queries.py`의 고정 문자열 넷만 읽는다. 그래프 모델(라벨·속성·인덱스·제약)은 그대로이고, `version` 고유 제약이 메타데이터 조회를 받친다.
+  - `VERSION_LIST`(A-29): **한 문장**이다. semver 내림차순(`split`·`toInteger`, 동률은 끝의 `v.version DESC`) → 메타데이터 `collect` → `size(rows) AS total`, `rows[$offset..$end]`. 한 문장이라 sync와 겹쳐도 개수와 행이 같은 시점이다(read committed에서 두 문장은 어긋날 수 있다). 범위 밖 조각은 오류가 아니라 빈 목록이고, `$offset`·`$end`는 `SLICE_BOUND`(2**31−1)로 자른다. 한 행을 더 읽어(`limit + 1`) 마지막 행의 `previous_version`을 정한다
+  - `VERSION_META`(A-30~A-32): 버전 하나의 메타데이터. 행이 있고 버전이 semver일 때만 같은 읽기 트랜잭션에서 `VERSION_PREVIOUS`(semver로 바로 아래 버전 하나)를 부른다
+  - `VERSION_SNAPSHOT`(기존 상수): 스냅샷이 필요한 요청만 `(version, hash)` 키의 캐시(`ontology_versions.snapshot_cache_size`)를 거쳐 읽는다. 파이프라인의 `Neo4jOntologySource` 캐시와는 따로다
+  - **열람 경로는 메타데이터만 훑는다**: 셋 다 `snapshot`을 참조하지 않으므로 목록·메타데이터 조회에서 스냅샷 JSON이 전송·역직렬화되지 않는다. 이 경로는 `ALL_VERSION_SNAPSHOTS`를 부르지 않는다. 새 상수에 `snapshot`과 쓰기 키워드(`MERGE`·`CREATE`·`SET`·`DELETE`·`DETACH`·`REMOVE`·`CALL`·`LOAD CSV`·`FOREACH`)가 없고, `catalog.py`·`compare.py`에 `.write(`·`.schema(`·`ALL_VERSION_SNAPSHOTS`가 없음을 정적 테스트(`tests/unit/test_ontology_catalog.py`)가 지킨다
+  - semver가 아닌 버전 노드(정상 sync로는 생기지 않는다)는 정렬 키가 null이라 내림차순 앞쪽에 오고, 목록의 `previous_version`(이웃 행)과 상세의 값(`VERSION_PREVIOUS`를 부르지 않아 null)이 다를 수 있다. `applied_at`은 Neo4j `DateTime`을 Python에서 UTC 초 단위 ISO(`2026-11-01T10:00:00+00:00`, 운영 DB 시각과 같은 꼴)로 바꾼다
 
 #### 10.4 동기화 (`registry ontology sync`)
 
@@ -1007,6 +1031,33 @@ class OntologySource(Protocol):
 | 명세 밖 | `unknown_property` | 값의 키가 현재 명세에 없음(`project()`의 `dropped`) |
 
 **규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다. 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다.
+
+**버전 열람의 `OntologyCatalog`**(CR-007): 웹 API(A-29~A-32)만 주입받는 읽기 전용 Protocol이다(`src/registry/ontology/catalog.py`). 노드가 보는 `OntologySource`와 `RegistryContext`는 넓히지 않는다(원칙 2).
+
+```python
+class OntologyCatalog(Protocol):
+    def page(self, offset: int, limit: int) -> tuple[list[VersionMeta], int]: ...  # semver 내림차순 조각과 전체 수(한 문장)
+    def get(self, version: str) -> VersionMeta | None: ...                         # 메타데이터와 previous_version
+    def snapshot(self, meta: VersionMeta) -> CompiledOntology: ...                # (version, hash) 키. 무결성 확인 뒤
+```
+
+- 구현은 `Neo4jOntologyCatalog`(운영, `Neo4jClient.read`만 부른다)와 `MemoryOntologyCatalog`(데모·테스트)다. 예외는 `VersionNotFound`(404), `SnapshotUnreadable(reason)`(`parse_failed`·`hash_mismatch`), `SnapshotBusy`(503)다
+- `SnapshotCache`는 키별 적재다: 상한 있는 LRU, 진행 중 `Future` 표(같은 키의 미스는 한 번만 역직렬화하고 다른 요청은 기다린다), 실패 음성 캐시(TTL). 맵 잠금 하나만 짧게 잡고, 잡은 채 적재·대기를 하지 않는다. 다른 키의 미스는 서로 막지 않는다
+- 비교 서비스는 `src/registry/ontology/compare.py`의 `VersionComparer`(`(base_hash, target_hash)` 결과 LRU + 동시 비교 세마포어, 대기 시한이면 `ComparisonBusy`)다. 둘을 묶은 `OntologyVersionDeps(catalog, comparer)`를 `context.py`가 조립해 `Backend.ontology_versions` → `ApiServices.ontology_versions`로 넘긴다. 운영은 제품 저장소와 같은 드라이버, 데모는 `FileOntologySource`의 한 버전이다
+- 상한은 `settings.yaml`의 새 절이다(`config.OntologyVersionsSettings`, 모두 0보다 커야 하고 `default_page_size ≤ max_page_size`). 처음 정한 값이고 운영하며 조정한다:
+
+```yaml
+ontology_versions:                  # 온톨로지 버전 열람(CR-007). 읽기 전용 웹 API의 상한
+  snapshot_cache_size: 4            # 역직렬화한 스냅샷을 웹 프로세스에 두는 개수(LRU). 상세는 그 버전과 이전 버전, 비교는 둘
+  snapshot_failure_ttl_seconds: 30  # 읽을 수 없는 스냅샷의 실패를 다시 역직렬화하지 않고 돌려주는 시간
+  snapshot_wait_seconds: 10         # 같은 스냅샷을 다른 요청이 적재 중일 때 기다리는 시한. 넘으면 503
+  default_page_size: 20             # 버전 목록(A-29) size를 생략했을 때
+  max_page_size: 100                # 버전 목록 size 상한
+  max_diff_changes: 2000            # 비교(A-32) 응답에 담는 변경 수 상한(펼친 뒤). 넘으면 truncated
+  diff_cache_size: 8                # (base_hash, target_hash) 비교 결과 LRU
+  max_concurrent_diffs: 2           # 동시에 계산하는 비교 수
+  diff_wait_seconds: 10             # 비교 차례를 기다리는 시한. 넘으면 503
+```
 
 #### 10.6 `ProductRepo`
 

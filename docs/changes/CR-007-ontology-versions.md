@@ -930,3 +930,43 @@ C0 계약(슈퍼바이저, 묶음 공통) ─┼─▶ U2 웹 API·조립 ─┐
 2. 계약 예시·Literal 비교 테스트를 C0가 넣을지 U2가 넣을지(Literal 비교는 U1 산출물이 필요하다)
 3. `Backend`·`ApiServices` 필드, `errors.py`의 503, 사이드바 '온톨로지' 구역을 다른 CR과 어떤 순서로 머지할지
 4. `Diff.add` 시그니처 변경이 다른 CR의 온톨로지 코드와 겹치는지
+
+---
+
+## 구현 중 달라진 점
+
+U1~U4 구현에서 설계 본문과 달라진 것을 모았다. 본문(가번호 포함)은 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-007 절, 구현 기준 문안은 PRD #web-api('온톨로지 버전 열람')·#neo4j('버전 열람')·#storage(10.5절)다.
+
+### API 번호: 가번호 → 확정 번호(슈퍼바이저, 9절 '정할 것' 1)
+
+| 본문 가번호 | 확정 번호 | 경로 | 코드 |
+|---|---|---|---|
+| A-19 | A-29 | `GET /ontology/versions?page=&size=` | `routes_ontology.list_versions` |
+| A-20 | A-30 | `GET /ontology/versions/{version}` | `routes_ontology.get_version` |
+| A-21 | A-31 | `GET /ontology/versions/{version}/schema` | `routes_ontology.get_schema` |
+| A-22 | A-32 | `GET /ontology/versions/{base}/diff/{target}` | `routes_ontology.diff_versions` |
+
+코드·계약·웹·PRD·DECISIONS는 확정 번호만 쓴다(라우트 `summary`, `contracts.py` docstring, `web/src/api/client.ts`). 본문 3~8절의 A-19~A-22는 위 표로 읽는다. 묶음의 다른 번호는 CR-004 A-19~A-21, CR-005 A-22·A-23, CR-006 A-24~A-28이다.
+
+### 달라진 점
+
+| 단위 | 자리 | 설계 | 구현 | 이유 |
+|---|---|---|---|---|
+| U1 | 목록 조각 경계(V17, 4.3·4.8절) | `SLICE_BOUND = 2**62` | `SLICE_BOUND = 2**31 - 1`(`ontology/catalog.py`). `$offset`·`$end`를 둘 다 이 값으로 자른다 | Cypher 목록 조각 `rows[$offset..$end]`의 인덱스는 32비트 정수만 받는다. 2**62는 'Expected an integer between -2147483648 and 2147483647' 오류(테스트 컨테이너에서 확인). 운영 임계값이 아니라 저장소 경계라 settings에 두지 않는다 |
+| U1 | `introduced`(V13) | 대상에 모두 있고 기준과 겹치지 않으면 참 | 그 조건에 더해 **`new_codes`가 비면 거짓** | 빈 집합은 어느 버전에서나 '모두 있고 겹치지 않음'이라 모든 버전에 붙는다. apply의 '반영됨' 판정 `bool(new_codes)`와 같게 했다 |
+| U1 | 상세의 이전 버전(4.3절 `get`) | `VERSION_META`에 행이 있으면 `VERSION_PREVIOUS` | 같은 읽기 트랜잭션에서 부르고, 버전이 semver이고 부분이 모두 int64 안일 때만 바인딩한다(`_bindable_key`). 아니면 `previous_version=None` | 정상 sync로는 생기지 않는 버전 노드에서도 바인딩 오류(500)가 나지 않게 |
+| U1·C0 | 실제 올림 Literal(7.5절) | `OntologyBumpActual` = `bump_of`의 반환 | `diff.BumpActual` 이름을 두고 `bump_of`·`bump_sufficient`가 쓴다. 계약 Literal 비교는 이 이름과 한다 | 반환 타입을 이름으로 고정해야 `get_args` 비교가 된다 |
+| U2 | 경로 버전 정규식(V17, 6절) | `^(0\|[1-9][0-9]{0,8})(\.(0\|[1-9][0-9]{0,8})){2}$`(앞자리 0 거부) | `^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$`(ASCII, 앞자리 0 허용). 문자열 그대로 `VERSION_META`에 바인딩한다. 부분이 10자리 이상인 버전은 목록(A-29)에는 나오지만 상세·스키마·비교를 열 수 없다(422) | 슈퍼바이저 결정(25 v2 확인). 원본 SEMVER(`spec.py:18`)가 앞자리 0을 받으므로 sync된 버전을 열 수 있어야 한다. 부분 9자리 이하라 `version_key`가 int64 안이다. 본문 6절에 취소선으로 표시했다 |
+| U2 | 오류 응답 머리(4.2절, `errors.py` "503 한 줄") | `ERROR_RESPONSES`에 503만 | 503에 더해 `ApiException(..., headers=None)` 인자와 `JSONResponse(headers=…)` | `Retry-After` 머리를 실을 길이 없었다. 기본값 None이라 기존 호출은 그대로다. 값은 대기 설정값을 초 단위로 올림한 정수 |
+| U2 | Literal 비교 테스트(9절 '정할 것' 2) | C0 또는 U2 | `OntologyBumpActual` = `diff.BumpActual`은 U1·C0 통합 커밋, `OntologyDiffSection` = `DiffSection` + `"term"`과 `SnapshotProblem` = `UnreadableReason`은 U2가 `tests/unit/test_contracts.py`에 넣었다 | U1 산출물이 있어야 비교할 수 있다(슈퍼바이저 결정) |
+| U3 | 비교 화면의 제안 목록(5.4절) | '구간의 제안: 상세와 같은 목록' | 같은 목록이되 **'늦게 표시됨(기록 {applied_version})' 배지가 없다**. `introduced=false`('기록 버전과 실제 도입 버전이 다름')·`null`('도입 버전 확인 불가') 배지는 같다 | 늦게 표시됨은 '이 버전'과 기록 버전을 비교하는 문구인데 구간에는 기준이 되는 버전 하나가 없다. 구간 조건(`(아래, 위]` 또는 `introduced`)은 서버가 이미 적용했다 |
+| U3 | 화면 파일(8절 U3 소유 파일) | `VersionsPage.tsx`·`VersionPage.tsx`·`DiffPage.tsx` | 더해 `web/src/pages/ontology/common.tsx`(배지·요약 표·제안 목록·경로 도우미·JSON `<pre>`), `SchemaView.tsx`(상세의 스키마 탭) | 세 화면이 같은 조각을 쓰고, 스키마 탭이 커서 상세 파일에서 나눴다. 새 UI 라이브러리는 없다 |
+| U4 | README(8절 U4) | `README.md`에 웹 화면 목록이 있으면 한 줄 | 루트 `README.md`에는 화면 목록이 없어 `web/README.md`의 '화면' 표에 한 줄 | 화면 표가 있는 곳 |
+| U4 | DECISIONS 결정 번호 | (정하지 않음) | CR-007 절의 결정 요약 표는 새 번호를 만들지 않고 이 설계서의 V 번호를 그대로 쓴다 | 다른 CR이 같은 문서에 동시에 덧붙이므로 접두어 충돌을 피한다 |
+
+### 9절 '슈퍼바이저가 정할 것'의 결과
+
+1. 재번호: 위 대응표(A-29~A-32)
+2. 계약 예시는 C0, Literal 비교 테스트는 U2(실제 올림 하나는 U1·C0 통합 커밋)
+3. 머지 순서: U1 → C0(두 단위를 잇는 통합 커밋에서 `OntologyBumpActual` 비교를 `diff.BumpActual`로) → U3 → U2. U2 머지에서 `api/app.py`·`context.py`·`tests/unit/test_context.py`의 겹침(다른 CR의 `Backend`·`ApiServices` 필드와 라우터 등록)을 맞췄다
+4. `Diff.add` 시그니처: 묶음 안에서 `Diff.add`를 부르는 곳은 `diff.py`와 `compare.py`(`term_changes`)뿐이라 겹침이 없었다
