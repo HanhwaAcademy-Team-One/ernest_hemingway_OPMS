@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { listSuppliers, processDocument, uploadDocument } from '../api/client';
-import type { SupplierView } from '../contract.gen';
+import type { DocumentView, SupplierView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
 
 const ALLOWED = ['md', 'txt', 'xlsx'];
@@ -19,6 +19,8 @@ const GUIDES = [
   { icon: 'table_chart', color: 'text-tertiary', title: 'Excel 스펙시트 (xlsx)', desc: '시트·셀 위치와 함께 행을 읽습니다' },
   { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` }
 ];
+const QUEUE_FULL = 'QUEUE_FULL'; // A-02의 429 오류 코드(서버 계약)
+const START_HINT = '문서 현황에서 처리 시작을 누르세요';
 const STEPS = ['문서 수집 & 형식 확인', '파싱 · 분류 · 속성 추출', '정규화 · 검증 · 중복 판정', '담당자 검토 → 등록'];
 
 interface Row {
@@ -28,15 +30,27 @@ interface Row {
   size: number;
   ok: boolean;
   err: string | null;
+  failure: string | null; // A-01이 거절한 이유(서버 오류 문장). 화면은 판단하지 않고 그대로 보인다
   supplier: string | null;
   supplierPartNo: string;
+}
+
+/** 업로드 뒤 처리 시작(A-02)을 못 한 파일의 안내. 문서는 uploaded로 남아 문서 현황에서 이어 간다 */
+function startFailure(name: string, e: ShownError): string {
+  if (e.code === QUEUE_FULL) return `${name}: 올렸지만 처리 대기열이 가득 차 시작하지 못했습니다. ${START_HINT}`;
+  return `${name}: 올렸지만 처리를 시작하지 못했습니다(${e.message}). ${START_HINT}`;
+}
+
+interface Notice {
+  failed: number; // 올리기 실패로 목록에 남은 파일 수
+  notStarted: string[]; // startFailure 문장
 }
 
 let nextId = 1;
 function checkFile(file: File, size = file.size, supplier: string | null = null): Row {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const err = !ALLOWED.includes(ext) ? TYPE_ERROR : size > MAX_BYTES ? SIZE_ERROR : null;
-  return { id: nextId++, file, ext, size, ok: !err, err, supplier, supplierPartNo: '' };
+  return { id: nextId++, file, ext, size, ok: !err, err, failure: null, supplier, supplierPartNo: '' };
 }
 
 export default function UploadPage() {
@@ -44,6 +58,7 @@ export default function UploadPage() {
   const [suppliers, setSuppliers] = useState<SupplierView[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ShownError | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
@@ -63,23 +78,40 @@ export default function UploadPage() {
   const badFiles = files.filter((f) => !f.ok);
   const sum = (list: Row[]) => formatSize(list.reduce((s, f) => s + f.size, 0));
 
+  /** 파일을 하나씩 올린다(차례대로, CR-008 P11). 한 파일의 실패가 나머지를 멈추지 않는다(D7):
+   * 올라간 파일은 목록에서 빼고(다시 눌러도 다시 올라가지 않는다), 올리기에 실패한 파일은 서버 문장과 함께 남긴다 */
   async function start() {
     setBusy(true);
     setError(null);
+    setNotice(null);
     const duplicates: string[] = [];
-    try {
-      for (const f of okFiles) {
-        const doc = await uploadDocument(f.file, { supplier: f.supplier, supplierPartNo: f.supplierPartNo.trim() || null }); // A-01
-        if (doc.duplicate_of) duplicates.push(`${f.file.name} → ${doc.duplicate_of.doc_no}`);
-        await processDocument(doc.doc_id); // A-02
+    const notStarted: string[] = [];
+    let failed = 0;
+    for (const f of okFiles) {
+      let doc: DocumentView;
+      try {
+        doc = await uploadDocument(f.file, { supplier: f.supplier, supplierPartNo: f.supplierPartNo.trim() || null }); // A-01
+      } catch (e) {
+        failed += 1;
+        update(f.id, { failure: asError(e).message });
+        continue;
       }
-      if (duplicates.length) toast(`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`, 'warn');
-      else toast(`${okFiles.length}개 문서를 올리고 처리를 시작했습니다`);
-      navigate('/documents');
-    } catch (e) {
-      setError(asError(e));
-      setBusy(false);
+      setFiles((prev) => prev.filter((r) => r.id !== f.id));
+      if (doc.duplicate_of) duplicates.push(`${f.file.name} → ${doc.duplicate_of.doc_no}`);
+      try {
+        await processDocument(doc.doc_id); // A-02
+      } catch (e) {
+        notStarted.push(startFailure(f.file.name, asError(e)));
+      }
     }
+    setBusy(false);
+    if (duplicates.length) toast(`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`, 'warn');
+    if (failed || notStarted.length) {
+      setNotice({ failed, notStarted });
+      return;
+    }
+    if (!duplicates.length) toast(`${okFiles.length}개 문서를 올리고 처리를 시작했습니다`);
+    navigate('/documents');
   }
 
   return (
@@ -99,6 +131,7 @@ export default function UploadPage() {
         ))}
       </div>
 
+      {notice && <NoticeLine notice={notice} />}
       <ErrorBanner error={error} />
 
       <div className="relative bg-surface-container-lowest rounded-xl shadow-sm p-space-xl overflow-hidden flex flex-col items-center justify-center text-center">
@@ -172,7 +205,7 @@ export default function UploadPage() {
                 {files.map((f, i) => {
                   const t = TYPES[f.ext];
                   return (
-                    <tr key={f.id} className={f.ok ? 'hover:bg-slate-bg transition-colors' : 'bg-status-err-soft/30 hover:bg-status-err-soft/50 transition-colors'}>
+                    <tr key={f.id} className={f.ok && !f.failure ? 'hover:bg-slate-bg transition-colors' : 'bg-status-err-soft/30 hover:bg-status-err-soft/50 transition-colors'}>
                       <td className="py-space-sm px-space-md text-center font-tabular-data text-tabular-data text-outline">{String(i + 1).padStart(2, '0')}</td>
                       <td className="py-space-sm px-space-md">
                         <div className="flex items-center gap-space-sm">
@@ -198,14 +231,19 @@ export default function UploadPage() {
                       </td>
                       <td className={`py-space-sm px-space-md text-right font-tabular-data text-tabular-data ${f.ok ? 'text-on-surface' : 'text-outline'}`}>{formatSize(f.size)}</td>
                       <td className="py-space-sm px-space-md">
-                        {f.ok ? (
+                        {f.failure ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex self-start px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />올리기 실패</span>
+                            <span className="font-label-sm text-label-sm text-status-err">{f.failure}</span>
+                          </div>
+                        ) : f.ok ? (
                           <span className="inline-flex px-space-xs py-0.5 rounded bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
                         ) : (
                           <span className="inline-flex px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />{f.err === SIZE_ERROR ? '크기 초과' : '지원하지 않는 형식'}</span>
                         )}
                       </td>
                       <td className="py-space-sm px-space-md text-center">
-                        <button type="button" title="항목 삭제" aria-label={`${f.file.name} 빼기`} onClick={() => setFiles(files.filter((r) => r.id !== f.id))}
+                        <button type="button" title="항목 삭제" aria-label={`${f.file.name} 빼기`} onClick={() => setFiles((prev) => prev.filter((r) => r.id !== f.id))}
                           className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft">
                           <Icon name="delete" />
                         </button>
@@ -255,6 +293,24 @@ export default function UploadPage() {
             <span>{busy ? '올리는 중…' : `업로드 후 처리 시작 (${okFiles.length}개)`}</span>
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** 업로드가 끝났지만 일부가 실패했거나 처리를 시작하지 못했을 때의 요약(경고 톤). 화면을 옮기지 않고 남겨 둔다 */
+function NoticeLine({ notice }: { notice: Notice }) {
+  return (
+    <div aria-live="polite" className="p-space-md rounded-lg bg-status-review-soft flex items-start gap-space-sm">
+      <Icon name="warning" className="text-status-review" size={20} />
+      <div className="flex flex-col gap-space-xs min-w-0">
+        {notice.failed > 0 && (
+          <span className="font-body-md-bold text-body-md-bold text-on-surface">{`올리지 못한 파일 ${notice.failed}개가 목록에 남았습니다. 다시 누르면 남은 파일만 올립니다.`}</span>
+        )}
+        {notice.notStarted.map((m) => <span key={m} className="font-body-md text-body-md text-on-surface">{m}</span>)}
+        {notice.notStarted.length > 0 && (
+          <Link to="/documents" className="self-start font-body-sm text-body-sm text-primary hover:underline">문서 현황으로 가기</Link>
+        )}
       </div>
     </div>
   );
