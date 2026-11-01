@@ -84,7 +84,7 @@ class RetrySettings(_Section):
 
 class LlmSettings(_Section):
     temperature: float | None  # null이면 모델에 보내지 않는다(D19)
-    # GPT-6.1 Sol API가 받는 값(2026-10-30 확인). none·minimal·max는 400 오류
+    # low~xhigh만 둔다. GPT-6.1 Sol이 none·minimal·max를 400으로 거부했다(10/30). Terra·Luna 모델 페이지는 none~max(11/02 확인)
     reasoning_effort: Literal["low", "medium", "high", "xhigh"]
     max_calls_per_invocation: int
     request_timeout: float = Field(gt=0)  # 초. 없으면 SDK가 무제한으로 기다린다(D18)
@@ -256,7 +256,7 @@ class Settings(_Section):
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
-    LLM_MODEL: str = "openai:gpt-6.1-sol"
+    LLM_MODEL: str = "openai:gpt-6.1-terra"
     DATABASE_URL: str = "sqlite:///data/ops.sqlite"
     ONTOLOGY_DIR: str = "ontology"
     APP_ENV: str = "dev"

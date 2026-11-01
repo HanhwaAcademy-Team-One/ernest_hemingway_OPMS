@@ -2,6 +2,8 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
+> **CR-011 변경(11/02, 기본 LLM 변경)** 설계 `docs/changes/CR-011-llm-model.md`. 파이프라인 기본 LLM을 GPT-6.1 Sol(`openai:gpt-6.1-sol`)에서 GPT-6.1 Terra(`openai:gpt-6.1-terra`)로 낮췄다(사용자 요청, 단가 1/2, 같은 6.1 세대, `reasoning_effort: low`·json_schema 구조화 출력 그대로). Sol은 비교 기준선, GPT-6 Luna(`gpt-6-luna`)는 평가 후보로만 둔다('GPT-6.1 Luna'는 없다, 11/02 확인). 프롬프트·versions.lock·settings 값·계약·의존성은 바뀌지 않았다. smoke 평가 3회가 Sol 기준선(10/30)을 맞춰야 확정하고, 못 맞추면 `.env`의 `LLM_MODEL=openai:gpt-6.1-sol`로 되돌린다(DECISIONS D23).
+
 > **CR-008 변경(11/01, 여러 문서 병렬 처리·PostgreSQL 도입 범위)** 승인된 설계 `docs/changes/CR-008-parallel-postgres.md`(v2)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-008 절이고, 본문과 달라진 점(설계서의 가번호 reconcile 검사 10 → 확정 검사 11 포함)은 설계서 끝 '구현 중 달라진 점'에 있다. 2차 묶음 전체의 번호 대응과 사용자 반영 대기 목록은 `docs/DECISIONS.md`의 '2차 묶음 요약(11/01)'이다. 계약(`contract_version` "4"), State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델, 의존성, `ontology/`, gold 기대값은 바꾸지 않는다. 바뀐 것은 settings `api.runner_workers`(기본 2, 범위 1~4), 새 Protocol `JobQueue`(`api/job_queue.py`), `OpsRepo`의 새 선언(`transition_review_task`·`duplicate_display_numbers`·`review_history_rows`)과 `create_action`·`take_draft_edits_into_action`의 키워드 인자(`claim`, `create_action`만 `refuse_drafts`), 운영 DB 고유 인덱스 둘(`uq_review_task_review_no`·`uq_source_doc_doc_no`)과 SQLite 파일의 WAL, reconcile 검사 11·12다.
 > 1. **문서를 동시에 처리한다.** 실행기가 한 프로세스 안에서 작업 스레드 `api.runner_workers`개(기본 2)로 검토 건을 동시에 처리한다. 같은 review_id의 작업은 대기열(`MemoryJobQueue`)이 동시에 꺼내지 않는다(검토 건별 직렬). 그래프·체크포인터는 한 번 열어 같이 쓴다. 다중 프로세스는 SQLite에서 지원하지 않는다(9.2절 '실행기', 11절 '동시성').
 > 2. **'처리 중' 진입은 조건부 전이 하나.** review_task를 processing으로 바꾸는 길(A-02, 웹 재개, CLI `resume`·`retry`)은 모두 운영 DB 조건부 전이(`claim_review`, 웹 재개는 작업 행과 한 트랜잭션의 `claim`)라 요청·프로세스 사이에서 하나만 이긴다. 승인·재확인의 저장분 확인도 그 트랜잭션 안이다. CLI `resume`은 그래프가 그 라운드의 interrupt에서 멈춘 뒤에만, 재개 진입 상태는 `lifecycle.RESUME_FROM`(in_review) 하나다. 실행·결과 기록은 자기가 쥔 상태만 바꾼다(9.2절 ''처리 중' 진입', 11절 '재실행').
@@ -107,7 +109,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 > 3. **마스터 오염 방지.** confirmed 중복은 기존 품번에 연결(`link_to`)하거나 반려할 수만 있고 신규 등록은 금지한다(팀 결정 D5). 다른 품번에 연결된 협력사 품번은 다른 품번에 연결할 수 없다. 신규 등록의 MERGE가 다른 검토 건의 품목에 매치되면 롤백한다(`part_no_collision`).
 > 4. **고정 버전과 성능.** 중복 후보 조회는 현재 그래프의 계층이 아니라 스냅샷의 클래스 목록으로 하고, 블로킹은 파생 속성 `blocking_key` 하나에 인덱스를 건다(인덱스 DDL의 쿼리 조립 예외가 사라졌다). sync는 값이 있는 속성의 기준 단위·개념 체계, 블로킹 정의 변경도 막는다.
 > 5. **gold test.** `data/ground_truth/`와 손계산 문서(`ground_truth_walkthrough.md`) 대신 `data/gold/`의 기대 결과와 기대 LLM 출력으로, 파이프라인 전체를 LLM·Neo4j 없이 실행해 비교하는 gold test를 둔다. 같은 gold 파일이 LangSmith 데이터셋의 정답이 된다.
-> 6. **팀 결정 반영(10/29).** 입력 데이터는 직접 만들고, 스키마 자동 추출은 확장 기능으로 미뤘다. 파이프라인 LLM은 OpenAI GPT-6.1 Sol이고 비용은 ChatGPT Pro의 월 API 크레딧으로 낸다(가정 2절 D1~D4).
+> 6. **팀 결정 반영(10/29).** 입력 데이터는 직접 만들고, 스키마 자동 추출은 확장 기능으로 미뤘다. 파이프라인 LLM은 OpenAI GPT-6.1 Terra(11/02 CR-011, Sol에서 낮춤)이고 비용은 ChatGPT Pro의 월 API 크레딧으로 낸다(가정 2절 D1~D4).
 
 > **v0.3.1 변경** Python 기준을 3.12+로 올렸다. FastAPI와 웹(pnpm + Vite + React + TypeScript) 골격을 뼈대에 넣고, 검토 계약을 Pydantic 모델과 JSON Schema로 고정해 프론트엔드가 파이프라인과 동시에 개발할 수 있게 했다(새 Step 0w, 9.1절).
 
@@ -159,7 +161,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 | --- | --- | --- |
 | 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 1개(`conditional_in`) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
-| LLM | OpenAI GPT-6.1 Sol(`openai:gpt-6.1-sol`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(예: GPT-6 Luna) |
+| LLM | OpenAI GPT-6.1 Terra(`openai:gpt-6.1-terra`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(Sol 기준선, GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx` 가상 사양서(웹 업로드 또는 CLI), 문서 1개 = 후보 1개. 크기·시트·행·블록 상한(`settings.upload`) | 디지털 PDF(Docling), 스캔본 OCR, 카탈로그형 표(후보 N개) |
 | 파이프라인 | 10개 노드, 라우터 5개, interrupt, 체크포인트, 노드 재시도 정책. 한 프로세스 안의 문서 병렬(실행기 작업 스레드 `api.runner_workers`, CR-008) | LLM tool(표 다시 보기 등), 한 문서 안의 노드 병렬, 다중 프로세스 병렬 |
 | 그래프 DB | Neo4j Community(Docker Compose). 운영용 `neo4j` + 평가 전용 `neo4j-eval` | 운영 배포·백업, 시각화 도구 |
@@ -1379,7 +1381,7 @@ api:
 
 | 항목 | 정한 것 |
 | --- | --- |
-| 환경 변수 | `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=parts-registry-dev`. LLM은 `OPENAI_API_KEY`, `LLM_MODEL=openai:gpt-6.1-sol` |
+| 환경 변수 | `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=parts-registry-dev`. LLM은 `OPENAI_API_KEY`, `LLM_MODEL=openai:gpt-6.1-terra` |
 | 실행 config | `thread_id = review_id`(ULID), `run_name = "registry:{doc_no}"`, `tags = [env]`, `metadata = {thread_id: review_id, review_no, doc_id, supplier, model, prompt_versions, ontology_version}` |
 | thread 묶음 | interrupt 후 resume은 별도 trace가 된다. metadata의 `thread_id`로 LangSmith Threads 화면에서 한 검토 건의 trace를 모아 본다. `review_task.langsmith_thread`에 그 링크를 둔다 |
 | trace_id 저장 | LLM 노드에서 `langsmith.run_helpers.get_current_run_tree()`의 `trace_id`(노드 run의 `id`가 아니다)를 읽어(추적 꺼짐이면 None) 그 노드가 만든 값의 `Evidence.trace_id`에 넣는다 |
@@ -1556,7 +1558,7 @@ parts-registry/
 
 ## 부록 A · 노드 LLM 프롬프트
 
-LLM을 부르는 곳은 클래스 매핑과 속성 추출 두 곳이고, 재추출은 추출 프롬프트에 붙는 추가 구간이다. 세 프롬프트 모두 '원문에 없으면 null, 변환·병합·점수는 코드가 한다'를 가장 강하게 건다. Step 5에서 아래 블록을 `src/registry/llm/prompts/`에 파일로 옮기고, 상단 `version`을 LangSmith metadata로 남긴다. 변수는 `{이름}` 형식이며 `ChatPromptTemplate`으로 읽는다. 생성 설정은 `settings.llm`(추론 강도 low, temperature는 null이라 보내지 않는다. GPT-6.1 Sol은 추론 모델이라 받지 않는다(D19). 다른 모델로 비교 실험할 때만 값을 넣는다)이고, 모델이 지원하지 않는 설정은 `llm/client.py`가 빼고 부른다. 구조화 출력은 OpenAI의 strict JSON Schema 모드(`with_structured_output(..., method="json_schema", strict=True)`)로 받는다. strict 모드는 모든 필드가 필수여야 하므로 아래 스키마에는 기본값을 두지 않고, 없을 수 있는 값은 `X | None`으로 둔다. 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 후보·속성 명세는 고정된 스냅샷에서 만든다. 사양서 블록은 `[{"block_id", "text"}]` JSON 배열로 직렬화(`json.dumps(..., ensure_ascii=False)`)해 `<document>` 태그로 감싼다. JSON 문자열 인코딩은 따옴표를 막지만 `</document>` 같은 글자 그대로의 태그는 막지 못하므로, 직렬화할 때 `<`·`>`·`&`를 `\u003c`·`\u003e`·`\u0026`으로 바꾼다(JSON 표준 이스케이프라 다시 읽으면 원문과 같다). 문서 안에 `</document>`가 있어도 프롬프트의 구획은 하나로 유지된다. 인용 검증은 디코딩한 원문과 비교하고, 모델이 원문 글자(`&` 등)로 인용해도 통과한다(v0.3.4, 레포 구현).
+LLM을 부르는 곳은 클래스 매핑과 속성 추출 두 곳이고, 재추출은 추출 프롬프트에 붙는 추가 구간이다. 세 프롬프트 모두 '원문에 없으면 null, 변환·병합·점수는 코드가 한다'를 가장 강하게 건다. Step 5에서 아래 블록을 `src/registry/llm/prompts/`에 파일로 옮기고, 상단 `version`을 LangSmith metadata로 남긴다. 변수는 `{이름}` 형식이며 `ChatPromptTemplate`으로 읽는다. 생성 설정은 `settings.llm`(추론 강도 low, temperature는 null이라 보내지 않는다. GPT-6.1 Terra·Sol은 추론 모델이라 받지 않는다(D19). 다른 모델로 비교 실험할 때만 값을 넣는다)이고, 모델이 지원하지 않는 설정은 `llm/client.py`가 빼고 부른다. 구조화 출력은 OpenAI의 strict JSON Schema 모드(`with_structured_output(..., method="json_schema", strict=True)`)로 받는다. strict 모드는 모든 필드가 필수여야 하므로 아래 스키마에는 기본값을 두지 않고, 없을 수 있는 값은 `X | None`으로 둔다. 숫자 범위(confidence 0~1)는 스키마가 아니라 코드가 검증한다. 후보·속성 명세는 고정된 스냅샷에서 만든다. 사양서 블록은 `[{"block_id", "text"}]` JSON 배열로 직렬화(`json.dumps(..., ensure_ascii=False)`)해 `<document>` 태그로 감싼다. JSON 문자열 인코딩은 따옴표를 막지만 `</document>` 같은 글자 그대로의 태그는 막지 못하므로, 직렬화할 때 `<`·`>`·`&`를 `\u003c`·`\u003e`·`\u0026`으로 바꾼다(JSON 표준 이스케이프라 다시 읽으면 원문과 같다). 문서 안에 `</document>`가 있어도 프롬프트의 구획은 하나로 유지된다. 인용 검증은 디코딩한 원문과 비교하고, 모델이 원문 글자(`&` 등)로 인용해도 통과한다(v0.3.4, 레포 구현).
 
 ### A.1 클래스 매핑 · `class_mapping.md`
 
@@ -1769,7 +1771,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 0만 진행해라. 끝나면 CLAUDE.md�
    Community 이미지 태그 고정, NEO4J_AUTH는 .env, healthcheck, 플러그인 없음. 포트는 모두 127.0.0.1에만 바인딩한다
    ("127.0.0.1:7474:7474"). data/neo4j*, data/uploads는 .gitignore. 비밀번호가 비어 있거나 기본값(neo4j)이면 ping이 실패한다.
 5. .env.example: LANGSMITH_TRACING=true, LANGSMITH_API_KEY=, LANGSMITH_PROJECT=parts-registry-dev,
-   LLM_MODEL=openai:gpt-6.1-sol, OPENAI_API_KEY=,
+   LLM_MODEL=openai:gpt-6.1-terra, OPENAI_API_KEY=,
    DATABASE_URL=sqlite:///data/ops.sqlite, ONTOLOGY_DIR=ontology, APP_ENV=dev,
    NEO4J_URI=bolt://localhost:7687, NEO4J_USER=neo4j, NEO4J_PASSWORD=,
    NEO4J_EVAL_URI=bolt://localhost:7688, NEO4J_EVAL_PASSWORD=,
@@ -1822,7 +1824,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 0만 진행해라. 끝나면 CLAUDE.md�
   역순 실행(pytest --reverse 또는 동등한 방법)의 결과가 같다
 - docker compose ps에서 포트가 127.0.0.1에만 열려 있다
 보고에 Python 버전(uv run python --version), 고정한 패키지 버전, Neo4j 이미지 태그, Runtime context 지원 여부,
-GPT-6.1 Sol이 받는 reasoning_effort 값을 확인한 결과를 포함한다.
+기본 모델(당시 GPT-6.1 Sol, 11/02부터 GPT-6.1 Terra)이 받는 reasoning_effort 값을 확인한 결과를 포함한다.
 ```
 
 ### Step 0w · 계약 모델, FastAPI 골격, 목업 옮기기와 계약 맞추기
@@ -2214,7 +2216,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 5만 진행해라. 끝나면 보고하�
    설치한 langchain-openai에서 strict 스키마가 거부되면(필드 기본값 등) schemas.py를 PRD 부록 A 규칙대로 고친다.
    load_prompt(name)은 front matter의 version과 '## system' / '## user' 구간을 읽어 ChatPromptTemplate을 돌려준다.
    노드는 모델을 context.llm으로 받는다. 그래프 실행 한 번의 LLM 호출 수를 세어 llm.max_calls_per_invocation을 넘으면
-   재시도하지 않는 오류를 낸다. GPT-6.1 Sol은 reasoning_effort low 이상만 받으므로 settings 값이 그대로 전달되는지 확인한다.
+   재시도하지 않는 오류를 낸다. 기본 모델은 reasoning_effort low를 받으므로(Sol·Terra 공통) settings 값이 그대로 전달되는지 확인한다.
 2. nodes/map_class.py
    - 후보: 스냅샷의 leaf_classes 전부를 rank_score(term_in_text)로 정렬. 걸러내지 않는다(max_candidates 초과 시에만 자름)
    - prompt | llm.with_structured_output(ClassMappingOutput)
