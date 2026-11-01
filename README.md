@@ -34,6 +34,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | Neo4j Browser | http://localhost:7474 (평가용 http://localhost:7475) |
 | 온톨로지 반영(원본 → 컴파일 → Neo4j). 커밋한 뒤 sync한다 | `uv run registry ontology diff` / `uv run registry ontology sync` |
 | 시드 제품 적재(현재 온톨로지 버전으로 검사, 멱등) | `uv run registry seed load` |
+| 온톨로지 제안 확인·반영(관리자, 서버와 같은 `DATABASE_URL`. 아래 '온톨로지 제안' 절) | `uv run registry ontology proposal list` / `show <id>` / `apply <id> [--edited PATH]` |
 | 평가(평가 DB 준비 → 데이터셋 → 실험, 아래 평가 절) | `uv run registry eval prepare && uv run python eval/run_eval.py --split smoke` |
 | 예약 노드 이전(D20, 기본 dry run. `--apply`면 스키마를 맞춘 뒤 이전, 다시 돌리면 변화 0) | `uv run registry migrate reservations [--apply]` |
 | 계약 생성(contracts.py → JSON Schema·예시 → TS 타입) | `uv run registry contracts export && pnpm --dir web gen:types` |
@@ -101,5 +102,21 @@ uv run python eval/run_eval.py --split smoke          # 실험 1건(--repetition
 3. `ontology/vocab/terms.csv`에 표기(동의어)를, 새 개념이 있으면 `vocab/concepts.csv`에 넣는다
 4. `ontology.yaml`의 version을 올리고(클래스 추가는 minor) `tests/fixtures/ontology/`에 같은 변경을 복사한 뒤 `uv run pytest -q`
 5. 커밋 → `uv run registry ontology diff` → `uv run registry ontology sync`
+
+### 온톨로지 제안(CR-003)
+
+저신뢰 매핑으로 멈춘 검토 화면에서 검토자가 '온톨로지 제안'을 누르면, 서버가 그래프 밖에서 새 클래스·속성·개념의 제안을 만들어 운영 DB에 둔다. 제안은 자동 반영되지 않는다. 온톨로지 관리자가 아래 명령으로 확인·반영한다. 모든 명령은 서버와 **같은 `DATABASE_URL`**(절대 경로 권장)로 실행한다. 다르면 빈 운영 DB를 새로 만들어 쓴다.
+
+```bash
+uv run registry ontology proposal list                   # 제안 목록
+uv run registry ontology proposal show <id>              # 한 건 전체(JSON)
+uv run registry ontology proposal apply <id> [--edited PATH]  # ontology/에 덧붙이고 minor 버전을 올린다. 커밋하지 않는다
+uv run registry ontology proposal revert <id>            # 커밋 전 취소(커밋 안 된 변경이 그 제안의 조각뿐일 때만)
+uv run registry ontology proposal reject <id>            # 반려(사유를 남긴다)
+uv run registry ontology proposal reset <id>             # 진행 중으로 멈춘 작업을 failed로
+uv run registry ontology proposal mark-synced            # 반영 표시(보통 sync가 대신 한다)
+```
+
+apply 뒤 순서: 브랜치에 커밋(apply가 커밋 메시지를 출력한다) → `uv run pytest -q tests/gold` → `uv run registry eval prepare` → `uv run python eval/run_eval.py --split smoke` → PR·머지 → `uv run registry ontology sync`. sync가 성공하면 제안이 `applied`로 표시되고(`--allow-dirty`면 표시하지 않는다), 그 검토 건의 화면에 '제안된 클래스로 진행'이 보인다. 자세한 절차는 `docs/DECISIONS.md`의 'CR-003 온톨로지 제안 Agent'.
 
 진행 단계는 PRD의 '개발 순서 프롬프트'를 따른다. 현재 Step 0·0w·1·2a·2b까지 완료.
