@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from sqlalchemy import text
 
-from registry import service
+from registry import cli, service
 from registry.config import ReconcileSettings, Settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
@@ -499,3 +500,48 @@ def test_check9_overlapping_approved_is_a_conflict_not_marked(env: Env) -> None:
     lines = cli._reconcile_lines(report, apply=True)
     assert any(line.startswith("- 9 충돌: 새 코드가 서로 겹치는 approved 제안 2건") and first in line and second in line
                for line in lines)
+
+
+# ---------------------------------------------------------------------------- 검사 11: 표시 번호 중복(BUG-004, CR-008 P20)
+
+
+def _allow_duplicates(ops: OpsRepo) -> None:
+    """고치기 전에 생긴 중복을 흉내 낸다(인덱스를 지운다)."""
+    assert isinstance(ops, SqlOpsRepo)
+    with ops.write_session() as s:
+        s.execute(text("DROP INDEX uq_review_task_review_no"))
+        s.execute(text("DROP INDEX uq_source_doc_doc_no"))
+
+
+def test_check11_reports_duplicate_display_numbers_and_apply_does_not_fix(env: Env) -> None:
+    _allow_duplicates(env.ops)
+    first = env.task("in_review")
+    rv = get_task(env, first)["review_no"]
+    second = env.task("in_review")
+    env.ops.update_review_task(second, review_no=rv)
+    for apply in (False, True):
+        report = env.reconcile(apply=apply)
+        assert report.display_numbers["review_no"] == [{"no": rv, "review_id": r} for r in sorted([first, second])]
+        assert report.display_numbers["doc_no"] == []
+        assert report.duplicate_numbers == 1 and report.problems == 1
+        lines = cli._reconcile_lines(report, apply)
+        assert lines[0] == "어긋난 건 1건"
+        assert any(line.startswith("- 11 ") and rv in line and first in line and second in line for line in lines)
+    assert get_task(env, second)["review_no"] == rv  # --apply도 고치지 않는다(사람이 정리한다)
+
+
+def test_check11_counts_each_duplicated_number_once(env: Env) -> None:
+    _allow_duplicates(env.ops)
+    ids = [env.task("in_review") for _ in range(3)]
+    rv = get_task(env, ids[0])["review_no"]
+    for review_id in ids[1:]:
+        env.ops.update_review_task(review_id, review_no=rv)
+    report = env.reconcile()
+    assert len(report.display_numbers["review_no"]) == 3 and report.duplicate_numbers == 1
+
+
+def test_check11_is_zero_without_duplicates(env: Env) -> None:
+    env.task("in_review")
+    report = env.reconcile()
+    assert report.display_numbers == {"review_no": [], "doc_no": []}
+    assert report.duplicate_numbers == 0 and report.problems == 0

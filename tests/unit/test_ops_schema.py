@@ -40,6 +40,18 @@ def test_create_all_twice_gives_the_same_schema(tmp_path: Path) -> None:
     assert "ontology_proposal" in before
 
 
+def test_display_number_unique_indexes_on_a_new_db(tmp_path: Path) -> None:
+    """BUG-004 방어(CR-008 P20): 새 DB에는 review_no·doc_no 고유 인덱스가 있다. 다시 열어도 그대로다(IF NOT EXISTS)."""
+    url = f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}"
+    for _ in range(2):
+        ops = SqlOpsRepo(url)
+        insp = inspect(ops.engine)
+        found = {(i["name"], tuple(i["column_names"]), bool(i["unique"]))
+                 for table in ("review_task", "source_doc") for i in insp.get_indexes(table)}
+        ops.close()
+        assert {("uq_review_task_review_no", ("review_no",), True), ("uq_source_doc_doc_no", ("doc_no",), True)} <= found
+
+
 def test_ontology_proposal_table_shape(tmp_path: Path) -> None:
     ops = SqlOpsRepo(f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
     table = _schema(ops.engine)["ontology_proposal"]

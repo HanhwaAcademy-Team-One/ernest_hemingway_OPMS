@@ -1,7 +1,8 @@
 """온톨로지 제안 저장(CR-003 E6·E20·E22·E36). ProposalStore의 SQLAlchemy 구현.
 
 SqlOpsRepo와 같은 엔진(같은 DATABASE_URL)을 쓴다. 엔진은 처음 쓸 때 SqlOpsRepo가 만들고(create_all이 표를 만든다), 닫는 것도
-SqlOpsRepo다. SQLite 전용 문법(INSERT OR IGNORE, ON CONFLICT, PRAGMA)을 쓰지 않는다.
+SqlOpsRepo다. 세션은 SqlOpsRepo의 write_session()·read_session()으로만 연다(CR-008 P7, 8.4절 규칙 1).
+SQLite 전용 문법(INSERT OR IGNORE, ON CONFLICT, PRAGMA)을 쓰지 않는다.
 - insert-or-get: 트랜잭션 안의 INSERT. 같은 키가 동시에 들어와 IntegrityError가 나면 롤백한 뒤 다시 읽는다
 - 상태 전이: UPDATE … WHERE proposal_id = :id AND status IN (:from…), rowcount로 성공을 판단한다
 - new_codes로 겹치는 제안을 찾는 것은 Python에서 한다(JSON 연산자는 DB마다 다르다)
@@ -19,7 +20,6 @@ from typing import Any, get_args
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from registry.proposals.records import (
     ERROR_CODES, ERROR_MESSAGES, IN_FLIGHT_STATUSES, ProposalErrorCode, ProposalRecord, ProposalStatus, can_transition,
@@ -110,9 +110,6 @@ class SqlProposalStore:
     def __init__(self, ops: SqlOpsRepo) -> None:
         self.ops = ops
 
-    def _session(self) -> Session:
-        return Session(self.ops.engine, expire_on_commit=False)
-
     # ---- 요청(A-17)
 
     def request(self, *, proposal_id: str, proposal_key: str, review_id: str, doc_id: str, review_round: int,
@@ -134,7 +131,7 @@ class SqlProposalStore:
     def _insert(self, row: OntologyProposalRow) -> ProposalRecord | None:
         """새로 만들면 그 행, 같은 키가 이미 있으면 None."""
         try:
-            with self._session() as s, s.begin():
+            with self.ops.write_session() as s:
                 if s.scalar(select(OntologyProposalRow.proposal_id)
                             .where(OntologyProposalRow.proposal_key == row.proposal_key)) is not None:
                     return None
@@ -151,26 +148,26 @@ class SqlProposalStore:
                 .where(OntologyProposalRow.proposal_id == proposal_id, OntologyProposalRow.status == "failed")
                 .values(status="queued", request_count=OntologyProposalRow.request_count + 1,
                         last_requested_by=requested_by, last_requested_at=now, updated_at=now, **_CLEARED_ON_REQUEUE))
-        with self._session() as s, s.begin():
+        with self.ops.write_session() as s:
             won = s.execute(stmt).rowcount == 1  # type: ignore[attr-defined]  # CursorResult
         found = self.get(proposal_id)
         assert found is not None
         return found, won
 
     def _by_key(self, proposal_key: str) -> ProposalRecord | None:
-        with self._session() as s:
+        with self.ops.read_session() as s:
             row = s.scalars(select(OntologyProposalRow).where(OntologyProposalRow.proposal_key == proposal_key)).first()
             return _record(row) if row else None
 
     # ---- 조회
 
     def get(self, proposal_id: str) -> ProposalRecord | None:
-        with self._session() as s:
+        with self.ops.read_session() as s:
             row = s.get(OntologyProposalRow, proposal_id)
             return _record(row) if row else None
 
     def for_review(self, review_id: str) -> builtins.list[ProposalRecord]:
-        with self._session() as s:
+        with self.ops.read_session() as s:
             return _latest_first(s.scalars(select(OntologyProposalRow)
                                            .where(OntologyProposalRow.review_id == review_id)))
 
@@ -178,7 +175,7 @@ class SqlProposalStore:
         out: dict[str, builtins.list[ProposalRecord]] = {rid: [] for rid in review_ids}
         if not review_ids:
             return out
-        with self._session() as s:
+        with self.ops.read_session() as s:
             rows = _latest_first(s.scalars(select(OntologyProposalRow)
                                            .where(OntologyProposalRow.review_id.in_(review_ids))))
         for record in rows:
@@ -205,7 +202,7 @@ class SqlProposalStore:
         stmt = (update(OntologyProposalRow)
                 .where(OntologyProposalRow.proposal_id == proposal_id, OntologyProposalRow.status.in_(sorted(from_)))
                 .values(status=to, updated_at=_now(), **values))
-        with self._session() as s, s.begin():
+        with self.ops.write_session() as s:
             return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
 
     def fail_stale(self, *, error_code: ProposalErrorCode) -> int:
@@ -214,7 +211,7 @@ class SqlProposalStore:
         stmt = (update(OntologyProposalRow)
                 .where(OntologyProposalRow.status.in_(sorted(IN_FLIGHT_STATUSES)))
                 .values(status="failed", error_code=error_code, error=ERROR_MESSAGES[error_code], updated_at=_now()))
-        with self._session() as s, s.begin():
+        with self.ops.write_session() as s:
             return int(s.execute(stmt).rowcount)  # type: ignore[attr-defined]  # CursorResult
 
     def list(self, statuses: set[ProposalStatus] | None = None) -> builtins.list[ProposalRecord]:
@@ -223,5 +220,5 @@ class SqlProposalStore:
             if not statuses:
                 return []
             query = query.where(OntologyProposalRow.status.in_(sorted(statuses)))
-        with self._session() as s:
+        with self.ops.read_session() as s:
             return _latest_first(s.scalars(query))

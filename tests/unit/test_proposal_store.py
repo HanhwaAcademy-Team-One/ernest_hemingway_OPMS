@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event, insert
-from sqlalchemy.orm import Session
+from sqlalchemy import create_engine, event, false, insert
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from registry.proposals.records import ERROR_MESSAGES, ProposalRecord, ProposalStatus, proposal_key
 from registry.stores.ops_repo import OntologyProposalRow, SqlOpsRepo
@@ -80,7 +80,7 @@ def test_same_key_returns_the_same_row_without_new_work(store: SqlProposalStore,
 def test_same_key_in_any_non_failed_status_is_returned(store: SqlProposalStore, ops: SqlOpsRepo,
                                                        status: ProposalStatus) -> None:
     row, _ = request(store, ops)
-    with ops._session() as s, s.begin():  # 상태만 맞춘다(전이 경로는 다른 테스트가 본다)
+    with ops.write_session() as s:  # 상태만 맞춘다(전이 경로는 다른 테스트가 본다)
         s.get(OntologyProposalRow, row.proposal_id).status = status  # type: ignore[union-attr]
     again, created = request(store, ops, pid=2)
     assert not created and again.status == status and again.request_count == 1
@@ -94,28 +94,36 @@ def test_other_round_or_base_version_is_a_new_key(store: SqlProposalStore, ops: 
 
 
 def test_concurrent_insert_of_the_same_key_is_caught_and_read_back(tmp_path: Path) -> None:
-    """존재 확인과 INSERT 사이에 다른 연결이 같은 키를 넣는다. IntegrityError를 잡아 다시 읽고 (그 행, False)다."""
+    """존재 확인이 다른 연결의 같은 키를 보지 못하고(PostgreSQL read committed의 경합) INSERT가 고유 제약에 막힌다.
+    IntegrityError를 잡아 다시 읽고 (그 행, False)다. SQLite 파일은 쓰기 트랜잭션이 BEGIN IMMEDIATE라(CR-008 P6) 다른 연결이
+    그 사이에 끼어 커밋할 수 없으므로, 다른 연결이 먼저 커밋한 뒤 존재 확인이 그 행을 놓친 것으로 흉내 낸다."""
     url = f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}"
     ops = SqlOpsRepo(url)
     store = SqlProposalStore(ops)
     doc_id, review_id = add_task(ops, 1)
     key = proposal_key(review_id, 1, "0.3.0", "1.0.0")
     other = create_engine(url)
+    with other.begin() as conn:  # 다른 프로세스의 요청이 먼저 커밋했다
+        conn.execute(insert(OntologyProposalRow).values(
+            proposal_id=_pid(7), proposal_key=key, review_id=review_id, doc_id=doc_id, review_round=1,
+            base_version="0.3.0", prompt_version="1.0.0", status="queued", requested_by="다른 사람",
+            last_requested_by="다른 사람", new_codes=[]))
+    other.dispose()
 
-    def race(session: Session, *_: Any) -> None:
-        with other.begin() as conn:  # 다른 프로세스의 요청이 먼저 커밋했다
-            conn.execute(insert(OntologyProposalRow).values(
-                proposal_id=_pid(7), proposal_key=key, review_id=review_id, doc_id=doc_id, review_round=1,
-                base_version="0.3.0", prompt_version="1.0.0", status="queued", requested_by="다른 사람",
-                last_requested_by="다른 사람", new_codes=[]))
+    missed: list[str] = []
 
-    event.listen(Session, "before_flush", race, once=True)
+    def miss(state: ORMExecuteState) -> None:  # 첫 ORM 문장 = _insert의 존재 확인. 그 행을 보지 못하게 한다
+        missed.append(str(state.statement))
+        state.statement = state.statement.where(false())  # type: ignore[attr-defined]  # Select
+
+    event.listen(Session, "do_orm_execute", miss, once=True)
     try:
         row, created = store.request(proposal_id=_pid(1), proposal_key=key, review_id=review_id, doc_id=doc_id,
                                      review_round=1, base_version="0.3.0", prompt_version="1.0.0", requested_by="나")
     finally:
-        other.dispose()
+        event.remove(Session, "do_orm_execute", miss)
         ops.close()
+    assert len(missed) == 1 and "proposal_key" in missed[0]  # 존재 확인을 놓쳐 INSERT가 고유 제약에 막힌 경로다
     assert not created
     assert (row.proposal_id, row.requested_by) == (_pid(7), "다른 사람")
 

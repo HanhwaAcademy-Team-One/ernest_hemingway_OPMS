@@ -3,11 +3,14 @@
 Neo4jProductRepo와 같은 의미다. find_candidates는 고정 버전의 클래스 목록과 blocking_key로 거르고, 예약·순번·등록도 같다.
 register_part는 복사본에 쓰고 성공할 때만 바꿔 넣어 트랜잭션을 흉내 낸다. 규칙 버전 확인은 ontology를 줄 때만 한다.
 예약 상태 전환(T3·T4)도 커밋할 때만 반영한다. sequence_prefix·sequence_digits는 :Sequence에 기록된 형식이다(처음 만들 때 fmt).
+동시성(CR-008 D9): RLock 하나가 예약·폐기·등록을 직렬화한다(Neo4j의 :Sequence·:OntologyVersion 잠금과 같은 의미).
+register_part는 깊은 복사부터 예약 전환까지 메서드 전체를 감싼다(교체만 감싸면 두 등록이 같은 옛 master를 복사해 하나가 사라진다).
 """
 
 from __future__ import annotations
 
 import copy
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -76,6 +79,8 @@ class InMemoryProductRepo:
     seed_reservations: dict[str, _Reservation] = field(default_factory=dict)  # part_no -> origin=seed인 used 예약(T0)
     sequence_prefix: str | None = None  # :Sequence에 기록된 형식. 비우면 처음 만들 때처럼 fmt를 기록한다
     sequence_digits: int | None = None
+    # 예약·폐기·등록의 잠금(D9). 재진입: 등록의 예약 전환(T4)이 void_active_reservation을 부른다
+    _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.sequence_prefix is None and self.sequence_digits is None:
@@ -125,31 +130,33 @@ class InMemoryProductRepo:
         return self._view(part) if part else None
 
     def reserve_part_no(self, review_id: str) -> str:
-        if format_to_record(self.fmt, self.sequence_prefix, self.sequence_digits, self.next_sequence,
-                            lambda: any(self.reservations.values())):
-            self.sequence_prefix, self.sequence_digits = self.fmt.prefix, self.fmt.digits
-        history = self.reservations.setdefault(review_id, [])
-        # Neo4j와 같이 used(T7, D-c)를 먼저, 다음 active(T2)
-        existing = next((r for status in ("used", "active") for r in history if r.status == status), None)
-        if existing is not None:
-            return existing.part_no
-        taken = {r.part_no for rs in self.reservations.values() for r in rs} | set(self.seed_reservations) \
-            | set(self.master.parts)
-        # Neo4j와 같이 순번부터 후보 창에서 예약도 :Part도 없는 첫 번호(R2). 창이 모두 차 있으면 예약하지 않는다
-        candidates = reserve_candidates(self.fmt, self.next_sequence)
-        free = next(((i, p) for i, p in enumerate(candidates) if p not in taken), None)
-        if free is None:
-            raise no_free_number(self.fmt, self.next_sequence)
-        offset, part_no = free
-        check_origin(ORIGIN_REVIEW)
-        self.next_sequence += offset + 1
-        history.append(_Reservation(part_no, "active"))
-        return part_no
+        with self._lock:
+            if format_to_record(self.fmt, self.sequence_prefix, self.sequence_digits, self.next_sequence,
+                                lambda: any(self.reservations.values())):
+                self.sequence_prefix, self.sequence_digits = self.fmt.prefix, self.fmt.digits
+            history = self.reservations.setdefault(review_id, [])
+            # Neo4j와 같이 used(T7, D-c)를 먼저, 다음 active(T2)
+            existing = next((r for status in ("used", "active") for r in history if r.status == status), None)
+            if existing is not None:
+                return existing.part_no
+            taken = {r.part_no for rs in self.reservations.values() for r in rs} | set(self.seed_reservations) \
+                | set(self.master.parts)
+            # Neo4j와 같이 순번부터 후보 창에서 예약도 :Part도 없는 첫 번호(R2). 창이 모두 차 있으면 예약하지 않는다
+            candidates = reserve_candidates(self.fmt, self.next_sequence)
+            free = next(((i, p) for i, p in enumerate(candidates) if p not in taken), None)
+            if free is None:
+                raise no_free_number(self.fmt, self.next_sequence)
+            offset, part_no = free
+            check_origin(ORIGIN_REVIEW)
+            self.next_sequence += offset + 1
+            history.append(_Reservation(part_no, "active"))
+            return part_no
 
     def void_active_reservation(self, review_id: str, reason: str) -> str | None:
-        check_void_reason(reason)
-        voided = [self._void(r, reason) for r in self.reservations.get(review_id, []) if r.status == "active"]
-        return voided[0] if voided else None
+        with self._lock:
+            check_void_reason(reason)
+            voided = [self._void(r, reason) for r in self.reservations.get(review_id, []) if r.status == "active"]
+            return voided[0] if voided else None
 
     @staticmethod
     def _void(reservation: _Reservation, reason: str) -> str:
@@ -168,17 +175,18 @@ class InMemoryProductRepo:
                 if p.record_origin == ORIGIN_REVIEW]
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
-        work = copy.deepcopy(self.master)
-        transitions: list[Callable[[], object]] = []  # 커밋할 때만 반영하는 예약 상태 전환(T3·T4)
-        try:
-            result = self._register(work, request, transitions)
-        except Rollback as rollback:
-            return rollback.result
-        if result.outcome == "committed":
-            self.master = work
-            for transition in transitions:
-                transition()
-        return result
+        with self._lock:  # 깊은 복사 → 다시 판정 → master 교체 → 예약 전환이 한 잠금 안(D9)
+            work = copy.deepcopy(self.master)
+            transitions: list[Callable[[], object]] = []  # 커밋할 때만 반영하는 예약 상태 전환(T3·T4)
+            try:
+                result = self._register(work, request, transitions)
+            except Rollback as rollback:
+                return rollback.result
+            if result.outcome == "committed":
+                self.master = work
+                for transition in transitions:
+                    transition()
+            return result
 
     def _register(self, m: _Master, r: RegisterRequest, transitions: list[Callable[[], object]]) -> RegisterResult:
         if r.part_no in m.source_docs.get(r.doc_id, set()):  # 2 커밋까지 끝난 재실행
