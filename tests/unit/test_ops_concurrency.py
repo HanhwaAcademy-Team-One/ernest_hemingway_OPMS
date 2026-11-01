@@ -583,6 +583,9 @@ OPS_DB_FILES: dict[str, frozenset[str]] = {
                               "_tune_sqlite_file", "_add_missing_columns", "_ensure_unique_indexes"}),
     "proposal_store.py": frozenset(),
     "eval_ops_db.py": frozenset({"preflight", "check"}),  # 평가 PostgreSQL 확인 연결(CR-009 G32). 비우기는 schema.migrate_transaction
+    # SQLite → PostgreSQL 이전(CR-009 G30): 원본 읽기 전용 엔진(sqlite3 연결·BEGIN)과 연결을 여는 명령 함수 하나.
+    # 대상 쓰기는 schema.migrate_transaction(시한 해제 + 쓰기 잠금)만
+    "ops_db_migration.py": frozenset({"read_only_sqlite_engine", "migrate_ops_db"}),
 }
 FORBIDDEN_NAMES = frozenset({"Session", "_ReadOnlySession", "sessionmaker"})  # 호출하면 세션을 만든다
 FORBIDDEN_ATTRS = frozenset({"begin", "connect", "exec_driver_sql"})  # 정확히 이 이름만(begin_nested는 저장점이라 허용)
