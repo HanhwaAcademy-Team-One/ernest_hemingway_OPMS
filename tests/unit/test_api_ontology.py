@@ -5,19 +5,21 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError
 from sqlalchemy import func, inspect, select, table
 
 from registry.api import ontology_views
 from registry.api.app import create_app
 from registry.api.ontology_views import canonical_json, proposal_refs
 from registry.contracts import (
-    ApiError, OntologyDiffView, OntologySchemaView, OntologyVersionPage, OntologyVersionView,
+    PAGE_MAX, ApiError, OntologyDiffView, OntologySchemaView, OntologyVersionPage, OntologyVersionView,
 )
 from registry.ontology import compare as compare_mod
 from registry.ontology.catalog import (
@@ -210,11 +212,19 @@ def test_list_max_size_is_allowed(api: Api) -> None:
     assert res.status_code == 200 and len(res.json()["items"]) == 3
 
 
-@pytest.mark.parametrize("page", [4, 10**6, 10**30])
-def test_list_huge_page_is_empty_not_error(api: Api, page: int) -> None:
+@pytest.mark.parametrize("page", [4, PAGE_MAX])
+def test_list_page_past_the_end_is_empty_not_error(api: Api, page: int) -> None:
+    """전체 수를 넘는 쪽은 상한(PAGE_MAX) 안이면 오류 없이 빈 쪽이다(V17)."""
     res = api.client.get(URL, params={"page": page, "size": 1})
     assert res.status_code == 200, res.text
     assert res.json()["items"] == [] and res.json()["total"] == 3
+
+
+@pytest.mark.parametrize("page", [PAGE_MAX + 1, 10**30])
+def test_list_page_over_page_max_is_422(api: Api, page: int) -> None:
+    """B2-FIX-B: V17의 '쪽 번호 상한 없음'을 목록 API 공통 상한(PAGE_MAX, 넘으면 422)으로 바꿨다."""
+    res = api.client.get(URL, params={"page": page, "size": 1})
+    assert res.status_code == 422 and error(res).code == "INVALID_REQUEST"
 
 
 def test_list_empty_catalog(make: ApiFactory) -> None:
@@ -298,6 +308,47 @@ def test_version_not_found_vanished_and_bad_path(make: ApiFactory) -> None:
         res = api.client.get(path)
         assert (res.status_code, error(res).code) == (status, code), path
     assert error(api.client.get(f"{URL}/9.9.9")).details == {"version": "9.9.9"}
+
+
+@dataclasses.dataclass
+class _Down:
+    """Neo4j에 닿지 못하는 카탈로그(B2-FIX-B, 25 S5). 드라이버가 다시 시도한 뒤 올리는 예외를 그대로 던진다."""
+
+    error: Exception
+
+    def page(self, offset: int, limit: int) -> tuple[list[VersionMeta], int]:
+        raise self.error
+
+    def get(self, version: str) -> VersionMeta | None:
+        raise self.error
+
+    def snapshot(self, meta: VersionMeta) -> CompiledOntology:
+        raise self.error
+
+
+@pytest.mark.parametrize("exc", [ServiceUnavailable("연결 끊김"), SessionExpired("세션 만료"), TransientError("일시 오류")],
+                         ids=["unavailable", "expired", "transient"])
+def test_neo4j_outage_is_503_with_retry_after(make: ApiFactory, exc: Exception) -> None:
+    """목록·메타데이터 읽기(_meta)의 Neo4j 장애는 500이 아니라 503 ONTOLOGY_BUSY + Retry-After(snapshot_wait_seconds)."""
+    api = _api(make, _deps(catalog=_Down(exc)))
+    wait = api.services.settings.ontology_versions.snapshot_wait_seconds
+    for path in (URL, f"{URL}/0.4.0", f"{URL}/0.4.0/schema", f"{URL}/0.3.0/diff/0.4.0"):
+        res = api.client.get(path)
+        assert res.status_code == 503, (path, res.text)
+        assert error(res).code == "ONTOLOGY_BUSY" and error(res).details == {"retry_after_seconds": wait}
+        assert res.headers["Retry-After"] == str(math.ceil(wait))
+
+
+def test_neo4j_outage_while_loading_snapshot_is_503(make: ApiFactory) -> None:
+    """메타데이터는 읽었는데 스냅샷 적재 중에 끊겨도 503이다(SnapshotCache는 연결 오류를 캐시하지 않는다)."""
+    class _SnapshotDown(MemoryOntologyCatalog):
+        def snapshot(self, meta: VersionMeta) -> CompiledOntology:
+            raise ServiceUnavailable("적재 중 끊김")
+
+    api = _api(make, _deps(catalog=_SnapshotDown([V3, V4], current="0.4.0")))
+    for path in (f"{URL}/0.4.0/schema", f"{URL}/0.3.0/diff/0.4.0"):
+        res = api.client.get(path)
+        assert res.status_code == 503 and error(res).code == "ONTOLOGY_BUSY", path
 
 
 def test_version_snapshot_wait_timeout_is_503_with_retry_after(make: ApiFactory) -> None:

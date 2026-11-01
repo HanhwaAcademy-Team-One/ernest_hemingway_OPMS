@@ -127,7 +127,8 @@ def _main_context(settings: Settings) -> tuple[RegistryContext, RegistryAudit, P
     ops = SqlOpsRepo(settings.DATABASE_URL)
     ctx = RegistryContext(
         ontology=Neo4jOntologySource(neo4j),
-        products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format()),
+        products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format(),
+                                  search_timeout_seconds=settings.part_search.query_timeout_seconds),  # B2-FIX-B
         ops=ops,
         parsers=build_parsers(settings.upload),
         llm=get_chat_model(settings),

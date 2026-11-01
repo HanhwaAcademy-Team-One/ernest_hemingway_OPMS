@@ -255,6 +255,8 @@ ORDER BY part_no
 # ---------------------------------------------------------------------------- 부품 속성 검색(CR-005 PS10·PS11). 읽기 전용
 # ORDER BY 없음: 정렬은 part_search가 하고, LIMIT이 넓은 범위에서 일찍 멈추게 한다. 일치 판단은 하지 않는다(Python 한 곳).
 # created_ms는 정렬용 epoch 밀리초(문자열 정렬은 소수 자릿수가 값마다 달라 시간순이 아니다, PS12)
+# created_ms는 created_at이 ZONED DATETIME일 때만 계산한다(B2-FIX-B). 문자열 등 다른 타입이 하나라도 섞이면 .epochMillis가
+# 검색 전체를 실패시키므로 null(정렬 맨 뒤)로 둔다. created_at 자체는 toString으로 그대로 보인다
 
 # 블로킹 키 인덱스에서 출발하고 고정 스냅샷의 클래스 목록으로 거른다(FIND_CANDIDATES_BLOCKED와 같은 이유로 힌트 고정)
 SEARCH_CANDIDATES_BLOCKED = """
@@ -262,7 +264,8 @@ MATCH (p:Part)-[:INSTANCE_OF]->(pc:Class)
 USING INDEX p:Part(blocking_key)
 WHERE p.blocking_key IN $blocking_keys AND pc.code IN $class_codes
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values,
-       toString(p.created_at) AS created_at, p.created_at.epochMillis AS created_ms
+       toString(p.created_at) AS created_at,
+       CASE WHEN p.created_at IS :: ZONED DATETIME THEN p.created_at.epochMillis END AS created_ms
 LIMIT $limit
 """
 
@@ -273,6 +276,7 @@ USING INDEX pc:Class(code)
 WHERE pc.code IN $class_codes
 MATCH (pc)<-[:INSTANCE_OF]-(p:Part)
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values,
-       toString(p.created_at) AS created_at, p.created_at.epochMillis AS created_ms
+       toString(p.created_at) AS created_at,
+       CASE WHEN p.created_at IS :: ZONED DATETIME THEN p.created_at.epochMillis END AS created_ms
 LIMIT $limit
 """

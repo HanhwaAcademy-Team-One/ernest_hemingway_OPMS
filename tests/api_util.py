@@ -112,7 +112,8 @@ class ApiFactory:
         versions = ontology_versions or memory_ontology_versions(conf, ONTOLOGY.compiled)
         svc = ApiServices(ctx=ctx, runner=runner, settings=conf, proposals=proposals, ontology_versions=versions,
                           download_gate=ConcurrencyGate(conf.api.max_concurrent_downloads),
-                          batch_gate=ConcurrencyGate(conf.upload.batch.max_concurrent))
+                          batch_gate=ConcurrencyGate(conf.upload.batch.max_concurrent),
+                          search_gate=ConcurrencyGate(conf.part_search.max_concurrent))
         return Api(client=TestClient(create_app(svc)), services=svc)
 
 

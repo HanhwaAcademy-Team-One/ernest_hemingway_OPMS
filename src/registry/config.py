@@ -213,6 +213,8 @@ class PartSearchSettings(_Section):
     similar_min_score: float = Field(gt=0, le=1)  # similar에서 남기는 최소 점수
     non_key_weight: float = Field(gt=0)  # 핵심 속성이 아닌 조건의 가중치
     round_digits: int = Field(ge=0, strict=True)  # 점수 반올림 자리
+    max_concurrent: int = Field(gt=0, strict=True)  # B2-FIX-B. 동시 검색 수(api/gates.ConcurrencyGate, 넘으면 429)
+    query_timeout_seconds: float = Field(gt=0)  # B2-FIX-B. 후보 읽기 트랜잭션 시한(Neo4j, 넘으면 503)
 
     @model_validator(mode="after")
     def _page_range(self) -> PartSearchSettings:

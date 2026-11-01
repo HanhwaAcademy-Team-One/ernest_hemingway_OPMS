@@ -38,6 +38,8 @@ class ApiServices:
     batch_gate: ConcurrencyGate
     # 온톨로지 버전 열람 묶음(CR-007 V2). Backend.ontology_versions와 같은 것(카탈로그·비교 서비스, 캐시·세마포어를 갖는다)
     ontology_versions: OntologyVersionDeps
+    # 부품 속성 검색(A-22)의 동시 수 게이트(B2-FIX-B). 수명 주기가 settings.part_search.max_concurrent로 만든다
+    search_gate: ConcurrencyGate
     proposal_prompt_version: Callable[[], str] = proposal_prompt_version
 
 

@@ -20,6 +20,7 @@ from registry.api.views import (
     action_view, check_payload_version, current_snapshot, document_view, draft_view, proposal_key_of, proposal_states,
     proposal_view, queue_facts,
 )
+from registry.api.views import page_reads  # B2-FIX-B
 from registry.contracts import (
     QUEUE_TAB_GROUPS, ActionView, DocumentView, DraftView, OntologyProposalView, ReviewQueueCounts, ReviewQueuePage,
     ReviewQueueQuery,
@@ -51,13 +52,16 @@ def document(svc: ApiServices, task: ReviewTaskRecord) -> DocumentView:
 
 
 def documents(svc: ApiServices, tasks: list[ReviewTaskRecord]) -> list[DocumentView]:
-    """A-11·A-21. 제안 행, 저장분 수·재확인 힌트(CR-004), 묶음 업로드(CR-006)는 검토 건 묶음·묶음 id로 한 번에 읽는다."""
+    """A-11·A-21. 제안 행, 저장분 수·재확인 힌트(CR-004), 묶음 업로드(CR-006), 문서·payload·먼저 올린 문서·마지막 작업
+    (B2-FIX-B)은 검토 건 묶음·id로 한 번에 읽는다. 쪽 크기와 상관없이 문장 수가 일정하다."""
     ops = require(svc.ctx.ops, "ops")
-    states = proposal_states(svc.ctx, svc.proposals, tasks)
+    docs = ops.source_docs_by_ids([t["doc_id"] for t in tasks])
+    reads = page_reads(svc.ctx, tasks, docs)
+    states = proposal_states(svc.ctx, svc.proposals, tasks, payloads=reads.payloads)
     queue = queue_facts(svc.ctx, tasks)
-    docs = {t["doc_id"]: ops.get_source_doc(t["doc_id"]) for t in tasks}
-    batches = ops.upload_batches_by_ids(sorted({d["batch_id"] for d in docs.values() if d and d["batch_id"]}))
-    return [document_view(svc.ctx, t, states[t["review_id"]], doc=docs[t["doc_id"]], batches=batches, queue=queue)
+    batches = ops.upload_batches_by_ids(sorted({d["batch_id"] for d in docs.values() if d["batch_id"]}))
+    return [document_view(svc.ctx, t, states[t["review_id"]], doc=docs.get(t["doc_id"]), batches=batches, queue=queue,
+                          reads=reads)
             for t in tasks]
 
 

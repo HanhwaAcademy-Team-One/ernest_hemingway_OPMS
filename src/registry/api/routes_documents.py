@@ -10,7 +10,7 @@ from registry.api import requests
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES
 from registry.context import require
-from registry.contracts import DocStatus, DocumentPage, DocumentView
+from registry.contracts import PAGE_MAX, DocStatus, DocumentPage, DocumentView
 
 router = APIRouter(prefix="/documents", tags=["documents"], responses=ERROR_RESPONSES)
 Services = Annotated[ApiServices, Depends(services)]
@@ -40,7 +40,7 @@ def document_status(svc: Services, doc_id: str) -> DocumentView:
 def list_documents(
     svc: Services,
     status: DocStatus | None = None,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=PAGE_MAX)] = 1,  # B2-FIX-B. 넘으면 422
     size: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> DocumentPage:
     rows, total = require(svc.ctx.ops, "ops").list_documents(status=status, page=page, size=size)

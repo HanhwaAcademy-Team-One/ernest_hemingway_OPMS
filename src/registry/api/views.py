@@ -65,20 +65,46 @@ def batch_ref(ctx: RegistryContext, doc: SourceDocRecord,
     return UploadBatchRef(batch_id=batch["batch_id"], kind=batch["kind"], filename=batch["filename"])  # type: ignore[arg-type]  # DB 문자열
 
 
+@dataclass(frozen=True)
+class PageReads:
+    """목록(A-11·A-21)이 쪽 단위로 한 번에 읽은 값(B2-FIX-B). 키가 없으면 없는 것이다(행마다 다시 읽지 않는다)."""
+
+    payloads: Mapping[str, dict[str, Any]]  # review_id → 현재 라운드 payload
+    earlier: Mapping[str, SourceDocRecord]  # doc_id → 같은 내용을 먼저 올린 다른 문서
+    actions: Mapping[str, ActionRecord]  # review_id → 마지막 작업
+
+
+def page_reads(ctx: RegistryContext, tasks: Sequence[ReviewTaskRecord],
+               docs: Mapping[str, SourceDocRecord]) -> PageReads:
+    """쪽의 payload·먼저 올린 문서·마지막 작업을 각각 한 문장으로 읽는다(OpsRepo 묶음 읽기)."""
+    ops = require(ctx.ops, "ops")
+    ids = [t["review_id"] for t in tasks]
+    return PageReads(payloads=ops.current_payloads(ids),
+                     earlier=ops.earlier_docs({d["doc_id"]: d["sha256"] for d in docs.values()}),
+                     actions=ops.latest_actions(ids))
+
+
 def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: ProposalState | None = None, *,
                   doc: SourceDocRecord | None = None,
                   batches: Mapping[str, UploadBatchRecord] | None = None,
-                  queue: QueueFacts | None = None) -> DocumentView:
+                  queue: QueueFacts | None = None,
+                  reads: PageReads | None = None) -> DocumentView:
     """proposal_state는 proposal_states()·draft_view가 계산한 값을 그대로 받는다(제안이 없으면 None).
     doc·batches는 목록(A-11)이 미리 읽은 값이다. source_kind·batch·relative_path(CR-006)는 항상 채운다(보관 안 함·묶음 아님은 null).
-    queue는 목록이 쪽 단위로 한 번에 읽은 저장분 수·재확인 힌트다(CR-004 6.6절). 없으면 이 검토 건 하나만 읽는다."""
+    queue는 목록이 쪽 단위로 한 번에 읽은 저장분 수·재확인 힌트다(CR-004 6.6절). 없으면 이 검토 건 하나만 읽는다.
+    reads는 목록이 쪽 단위로 읽은 payload·먼저 올린 문서·마지막 작업이다(B2-FIX-B). 없으면 이 검토 건 하나만 읽는다."""
     ops = require(ctx.ops, "ops")
     doc = doc if doc is not None else ops.get_source_doc(task["doc_id"])
     if doc is None:
         raise ApiException(404, "DOCUMENT_NOT_FOUND", "문서를 찾을 수 없습니다")
-    payload = ops.current_payload(task["review_id"])
-    earlier = ops.find_earlier_doc(doc["sha256"], doc["doc_id"])
-    last = ops.latest_action(task["review_id"])
+    if reads is not None:
+        payload = reads.payloads.get(task["review_id"])
+        earlier = reads.earlier.get(doc["doc_id"])
+        last = reads.actions.get(task["review_id"])
+    else:
+        payload = ops.current_payload(task["review_id"])
+        earlier = ops.find_earlier_doc(doc["sha256"], doc["doc_id"])
+        last = ops.latest_action(task["review_id"])
     current = "upload" if task["status"] == "uploaded" else task["current_stage"]
     return DocumentView(
         doc_id=doc["doc_id"], doc_no=doc["doc_no"], review_id=task["review_id"], review_no=task["review_no"],
@@ -165,9 +191,10 @@ def suggestion_of(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping
     return followup.class_suggestion(task, payload, records, current_snapshot(ctx))
 
 
-def proposal_states(ctx: RegistryContext, proposals: ProposalDeps,
-                    tasks: Sequence[ReviewTaskRecord]) -> dict[str, ProposalState | None]:
-    """검토 건마다 목록 배지(A-03·A-11). 제안 행은 한 번에 읽고, payload는 승인된 제안이 있는 건만 읽는다."""
+def proposal_states(ctx: RegistryContext, proposals: ProposalDeps, tasks: Sequence[ReviewTaskRecord], *,
+                    payloads: Mapping[str, dict[str, Any]] | None = None) -> dict[str, ProposalState | None]:
+    """검토 건마다 목록 배지(A-03·A-11). 제안 행은 한 번에 읽고, payload는 승인된 제안이 있는 건만 읽는다.
+    payloads를 주면(목록이 쪽 단위로 읽은 값, B2-FIX-B) 그것에서만 찾는다."""
     by_review = proposals.store.for_reviews([t["review_id"] for t in tasks])
     ops = require(ctx.ops, "ops")
     out: dict[str, ProposalState | None] = {}
@@ -175,7 +202,7 @@ def proposal_states(ctx: RegistryContext, proposals: ProposalDeps,
         records = by_review.get(task["review_id"], [])
         suggestion = None
         if any(followup.human_approved(r) for r in records):
-            payload = ops.current_payload(task["review_id"])
+            payload = payloads.get(task["review_id"]) if payloads is not None else ops.current_payload(task["review_id"])
             suggestion = suggestion_of(ctx, task, payload, records) if payload else None
         out[task["review_id"]] = followup.proposal_state(records, suggestion)
     return out
@@ -395,7 +422,8 @@ def _queue_fields(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping
         return {"review_reasons": None, "recheck": None}
     facts = queue if queue is not None else queue_facts(ctx, [task])
     review_id = task["review_id"]
-    reasons = review_queue.review_reasons(payload, facts.pending.get(review_id, 0)) if payload else None
+    reasons = (review_queue.review_reasons(payload, facts.pending.get(review_id, 0), stored_group=task["queue_group"])
+               if payload else None)
     return {"review_reasons": reasons, "recheck": review_queue.recheck_hint(facts.hints.get(review_id))}
 
 

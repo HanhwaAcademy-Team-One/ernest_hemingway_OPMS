@@ -7,8 +7,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlalchemy import update
 
-from registry.stores.ops_repo import NoDraftEdits, SqlOpsRepo
+from registry.stores.ops_repo import ApiActionRow, NoDraftEdits, SqlOpsRepo
 
 
 @pytest.fixture
@@ -207,3 +208,29 @@ def test_upload_batch_lifecycle_and_lookups(ops: SqlOpsRepo) -> None:
     assert ops.tasks_of_batch("NONE") == []
     with pytest.raises(KeyError):
         ops.finish_upload_batch("NONE", member_count=0, skipped=[])
+
+
+def test_latest_action_ties_in_a_round_pick_the_later_one(ops: SqlOpsRepo) -> None:
+    """같은 라운드의 작업이 여럿이면 나중에 만든 것(B2-FIX-B 동점 규칙). 단건·묶음 읽기가 같은 것을 고른다."""
+    _, rid = add_doc(ops, 1)
+    _, other = add_doc(ops, 2)
+    for action_id, created in ((f"{rid}-b", "2026-11-01T00:00:01+00:00"), (f"{rid}-a", "2026-11-01T00:00:02+00:00"),
+                               (f"{rid}-old", "2026-11-01T00:00:09+00:00")):
+        ops.create_action(action_id=action_id, review_id=rid, review_round=0 if action_id.endswith("old") else 1,
+                          kind="apply", request={})
+        with ops.write_session() as s:  # 만든 시각은 update_action으로 못 바꾼다(테스트가 순서를 정한다)
+            s.execute(update(ApiActionRow).where(ApiActionRow.action_id == action_id).values(created_at=created))
+    latest = ops.latest_action(rid)
+    assert latest is not None and latest["action_id"] == f"{rid}-a"  # 라운드가 먼저, 같은 라운드면 만든 시각
+    assert ops.latest_actions([rid, other]) == {rid: latest}
+
+
+def test_earlier_docs_skips_self_and_picks_the_first_other(ops: SqlOpsRepo) -> None:
+    first, _ = add_doc(ops, 1, sha="same")
+    second, _ = add_doc(ops, 2, sha="same")
+    third, _ = add_doc(ops, 3, sha="same")
+    alone, _ = add_doc(ops, 4, sha="alone")
+    found = ops.earlier_docs({first: "same", second: "same", third: "same", alone: "alone"})
+    assert {k: v["doc_id"] for k, v in found.items()} == {first: second, second: first, third: first}
+    for doc_id, sha in ((first, "same"), (second, "same"), (third, "same")):
+        assert found[doc_id] == ops.find_earlier_doc(sha, doc_id)

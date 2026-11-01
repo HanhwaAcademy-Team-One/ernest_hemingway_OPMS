@@ -12,8 +12,8 @@ from registry.ontology import loader
 from registry.origin import ORIGIN_SEED
 from registry.stores import product_queries as q
 from registry.stores.memory_product_repo import InMemoryProductRepo
-from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.product_repo import CandidateScope, Neo4jProductRepo
+from registry.stores.neo4j_client import Neo4jClient, ReadTimedOut
+from registry.stores.product_repo import CandidateScope, Neo4jProductRepo, SearchTimedOut
 from tests.conftest import part_no_format
 from tests.part_search_util import (MODES, PARTS, REQUESTS, PartRow, eq, memory_repo, outcome, request, search_snapshot,
                                     with_search)
@@ -131,3 +131,41 @@ def test_too_broad_on_neo4j(repos: tuple[Neo4jProductRepo, InMemoryProductRepo],
     assert caught.value.narrow_by == [{"prop_key": "threadSize", "label": "나사 규격"}]
     result = ps.search(SEARCH, repos[0], request("Bolt", [eq("length", "30")], "all"), with_search(settings, max_scan=6))
     assert result.scanned == 6 and [i["part_no"] for i in result.items] == ["T-B4", "T-B2", "T-B1"]
+
+
+# ---------------------------------------------------------------- B2-FIX-B: 타입 가드·읽기 시한
+
+
+def test_string_created_at_does_not_break_search(repos: tuple[Neo4jProductRepo, InMemoryProductRepo],
+                                                 settings: Settings) -> None:
+    """created_at이 문자열인 품목이 하나 섞여도(이전·수동 입력) 검색 전체가 실패하지 않는다. 그 품목은 created_ms가 null이라
+    같은 점수에서 맨 뒤로 가고, created_at은 원문 그대로 보인다."""
+    neo, _ = repos
+    neo.client.write(lambda tx: tx.run("MATCH (p:Part {part_no: 'T-B1'}) SET p.created_at = $at",
+                                       at="2026-10-01T09:00:00Z").consume())
+    rows = {r["part_no"]: r for r in neo.search_candidates([CandidateScope(BOLT_FAMILY, None)], 100)}
+    assert rows["T-B1"]["created_ms"] is None and rows["T-B1"]["created_at"] == "2026-10-01T09:00:00Z"
+    assert rows["T-B2"]["created_ms"] is not None  # 다른 품목은 그대로
+    result = ps.search(SEARCH, neo, request("Bolt", [eq("length", "30")], "all"), settings)
+    assert [i["part_no"] for i in result.items] == ["T-B4", "T-B2", "T-B1"]  # T-B1은 시각이 없는 것처럼 맨 뒤
+
+
+def test_read_timed_raises_read_timed_out(clean_neo4j: Neo4jClient) -> None:
+    """서버 쪽 트랜잭션 시한을 넘으면 ReadTimedOut(드라이버가 다시 시도하지 않는 클라이언트 오류)."""
+    slow = "UNWIND range(1, 10000000000) AS x WITH x WHERE x < 0 RETURN count(x) AS n"
+    with pytest.raises(ReadTimedOut) as caught:
+        clean_neo4j.read_timed(lambda tx: tx.run(slow).single(), 0.5)
+    assert caught.value.timeout_seconds == 0.5
+    assert clean_neo4j.read_timed(lambda tx: tx.run("RETURN 1 AS ok").single()["ok"], 5) == 1
+
+
+def test_search_candidates_times_out_as_search_timed_out(clean_neo4j: Neo4jClient,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """시한을 건 저장소는 후보 읽기의 시한 초과를 SearchTimedOut으로 바꾼다(느린 쿼리를 같은 매개변수로 끼워 실제 서버에서)."""
+    slow = ("UNWIND range(1, 10000000000) AS x WITH x WHERE x < 0 AND size($class_codes) > 0 "
+            "RETURN x AS part_no LIMIT $limit")
+    monkeypatch.setattr(q, "SEARCH_CANDIDATES_SCOPE", slow)
+    repo = Neo4jProductRepo(clean_neo4j, fmt=part_no_format(), search_timeout_seconds=0.5)
+    with pytest.raises(SearchTimedOut) as caught:
+        repo.search_candidates([CandidateScope(BOLT_FAMILY, None)], 10)
+    assert caught.value.timeout_seconds == 0.5

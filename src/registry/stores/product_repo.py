@@ -12,6 +12,7 @@ register_part는 트랜잭션만 맡는다. 중복 재판정(similarity)과 재�
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -24,8 +25,10 @@ from registry.part_no import (
 )
 from registry.state import DupCandidate, Issue
 from registry.stores import product_queries as q
-from registry.stores.neo4j_client import Neo4jClient
+from registry.stores.neo4j_client import Neo4jClient, ReadTimedOut
 from registry.stores.seed import SeedError, supplier_part_key
+
+log = logging.getLogger(__name__)
 
 RESERVATION_NOT_ACTIVE = "reservation_not_active"  # D-b: part_no_collision 롤백의 data.reason
 # 예약할 때 순번부터 한 번에 살피는 후보 번호 수. 정상 운영에서는 순번 자리가 비어 있어 첫 후보로 끝난다.
@@ -69,6 +72,14 @@ class CandidateScope:
 
     class_codes: tuple[str, ...]
     blocking_keys: tuple[str, ...] | None
+
+
+class SearchTimedOut(RuntimeError):
+    """search_candidates의 후보 읽기가 시한(settings part_search.query_timeout_seconds)을 넘었다(B2-FIX-B). 라우트가 503으로 바꾼다."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        super().__init__(f"검색 후보 읽기가 시한 {timeout_seconds}초를 넘었다")
+        self.timeout_seconds = timeout_seconds
 
 
 class Rollback(Exception):
@@ -132,7 +143,7 @@ class ProductRepo(Protocol):
         """[{part_no, class_code, values, created_at, created_ms}](순서 없음, part_no 중복 없음, CR-005 PS10).
         한 읽기 트랜잭션에서 scopes를 차례로 읽고, 중복을 지운 수가 limit개가 되면 더 읽지 않는다(호출하는 쪽이 limit = 상한 + 1로
         '넘침'을 안다). values는 _view와 같이 메타 필드를 뺀다. created_at은 표시 문자열, created_ms는 정렬용 epoch 밀리초(없으면 None).
-        일치·점수 판단은 하지 않는다(part_search가 한다)."""
+        일치·점수 판단은 하지 않는다(part_search가 한다). 시한을 건 구현은 넘으면 SearchTimedOut(B2-FIX-B)."""
 
 
 class ReservationWindowFull(RuntimeError):
@@ -248,15 +259,20 @@ def _read_scope(tx: Any, scope: CandidateScope, limit: int, found: dict[str, dic
             if len(found) >= limit:
                 return
             found.setdefault(record["part_no"], _search_row(record))
-        if len(rows) < window:
+        if len(rows) < window or len(found) >= limit:
             return
         window *= 2
+        # 드문 경로(읽는 사이 클래스가 바뀐 품목이 이 scope에서 겹침). 자주 보이면 동시 등록·이전과 겹친 것이라 남긴다(B2-FIX-B)
+        log.info("검색 후보 scope %s에서 같은 품목이 겹쳐 LIMIT을 %d로 늘려 다시 읽는다(새 품목 %d/%d)",
+                 scope.class_codes, window, len(found), limit)
 
 
 class Neo4jProductRepo:
-    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat) -> None:
+    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat, search_timeout_seconds: float | None = None) -> None:
         self.client = client
         self.fmt = fmt  # 기본값이 없다. 운영은 settings.part_no.to_format(), 테스트는 tests.conftest.part_no_format()
+        # 검색 후보 읽기 시한(B2-FIX-B). 운영은 settings.part_search.query_timeout_seconds(context.build_backend), None이면 서버 기본
+        self.search_timeout_seconds = search_timeout_seconds
 
     def find_by_supplier_part(self, supplier: str, supplier_part_no: str) -> str | None:
         key = supplier_part_key(supplier, supplier_part_no)
@@ -337,7 +353,13 @@ class Neo4jProductRepo:
         return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
 
     def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
-        return self.client.read(lambda tx: _search_in(tx, scopes, limit))
+        timeout = self.search_timeout_seconds
+        if timeout is None:
+            return self.client.read(lambda tx: _search_in(tx, scopes, limit))
+        try:
+            return self.client.read_timed(lambda tx: _search_in(tx, scopes, limit), timeout)
+        except ReadTimedOut as exc:
+            raise SearchTimedOut(exc.timeout_seconds) from exc
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         try:

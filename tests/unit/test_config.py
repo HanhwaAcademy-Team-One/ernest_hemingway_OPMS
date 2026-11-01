@@ -309,6 +309,7 @@ def test_ontology_versions_section_is_immutable(settings: Settings) -> None:
 SEARCH_SECTION = {  # 설계서 4.4절의 처음 값
     "max_criteria": 12, "page_size": 20, "max_page_size": 100, "max_scan": 5000, "max_blocking_keys": 50,
     "similar_min_score": 0.5, "non_key_weight": 0.5, "round_digits": 4,
+    "max_concurrent": 4, "query_timeout_seconds": 10,  # B2-FIX-B에서 더한 두 키(동시 검색 수, 후보 읽기 시한)
 }
 
 
@@ -344,6 +345,7 @@ def test_valid_part_search_section_is_accepted(tmp_path: Path) -> None:
     ("max_criteria", 65),  # 계약 경계 SEARCH_SCHEMA_MAX_CRITERIA 초과
     ("max_criteria", 0), ("page_size", 0), ("max_scan", 0), ("max_blocking_keys", -1), ("round_digits", -1),
     ("similar_min_score", 0), ("similar_min_score", 1.5), ("non_key_weight", 0), ("max_scan", '"5000"'),
+    ("max_concurrent", 0), ("max_concurrent", '"4"'), ("query_timeout_seconds", 0),  # B2-FIX-B
 ])
 def test_bad_part_search_value_is_rejected(tmp_path: Path, key: str, value: object) -> None:
     path = _with_search(tmp_path, _search_yaml(**{key: value}))

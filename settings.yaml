@@ -133,6 +133,8 @@ part_search:              # 부품 속성 검색(CR-005). 처음 정한 값이�
   similar_min_score: 0.5  # similar에서 남기는 최소 점수(조건 절반 이상이 맞아야 '비슷함'). 0 초과 1 이하
   non_key_weight: 0.5     # 핵심 속성이 아닌 조건의 가중치. 핵심 속성은 온톨로지 weight(지금 모두 1)
   round_digits: 4         # 점수 반올림 자리(정렬·응답)
+  max_concurrent: 4       # B2-FIX-B. 프로세스 안 동시 검색(A-22) 수. 넘으면 429 SEARCH_BUSY(기다리지 않는다). 내려받기 상한과 같은 처음 값
+  query_timeout_seconds: 10  # B2-FIX-B. 후보 읽기(Neo4j 읽기 트랜잭션) 시한. 넘으면 503 SEARCH_TIMEOUT. 429의 Retry-After도 이 값(올림)
 
 review_queue:              # 검토 대기 목록(CR-004)
   recheck_part_nos_max: 5  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다(D9)

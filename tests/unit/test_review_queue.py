@@ -136,6 +136,20 @@ def test_review_reasons_pending_edits_do_not_override_class_pending_or_blocked()
     assert review_reasons(payload(blockers=["format:pitch"]), 1).group == "blocked"
 
 
+@pytest.mark.parametrize(("stored", "pending", "group"), [
+    ("blocked", 0, "blocked"),  # payload로는 approvable이지만 저장값(필터·개수의 원천)을 따른다
+    ("link_required", 1, "pending_edits"),  # 저장값에도 저장분 덮기를 똑같이 한다
+    ("class_pending", 1, "class_pending"),
+    (None, 0, "approvable"),  # 저장값이 없으면(이전 전) payload로 계산
+    ("unknown_group", 0, "approvable"),  # 묶음 이름이 아니면 payload로 계산(계약 Literal을 깨지 않는다)
+])
+def test_review_reasons_group_uses_stored_group(stored: str | None, pending: int, group: str) -> None:
+    """B2-FIX-B(25 S3): 카드 group = 저장된 queue_group + 저장분(탭·묶음 필터와 같은 원천). 사유 칩은 payload 그대로."""
+    reasons = review_reasons(payload(), pending, stored_group=stored)
+    assert reasons.group == group and reasons.approvable == (group in QUEUE_TAB_GROUPS["approvable"])
+    assert reasons.reasons == review_reasons(payload(), pending).reasons
+
+
 def test_review_reasons_top_duplicate_is_the_first_candidate() -> None:
     reasons = review_reasons(payload(duplicates=[dup("P-2", "confirmed", 1.0), dup("P-1", "suspected", 0.75)]), 0)
     assert reasons.duplicate_count == 2

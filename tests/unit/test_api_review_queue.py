@@ -7,11 +7,12 @@ gold 사양서의 첫 검토 묶음(4.4절 group_of): 01·02 approvable, 03·08 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from registry.api.app import create_app
 from registry.api.deps import ApiServices
@@ -42,7 +43,8 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
                       ontology_versions=backend.ontology_versions,
                       download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
-                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent))
+                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
+                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent))
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
@@ -298,3 +300,94 @@ def test_save_edits_value_length_limit(demo: tuple[Api, Backend]) -> None:
     assert api.ops.list_draft_edits(draft["review_id"]) == {}  # 일부만 저장하지 않는다
     assert api.client.patch(path, json={**body, "edits": {"material": "가" * limit}}).status_code == 200
     assert api.client.patch(path, json={**body, "edits": {"length": 10.0 ** 80}}).status_code == 200  # 숫자는 검사 밖
+
+
+# ---------------------------------------------------------------- 카드 묶음 = 저장된 묶음(B2-FIX-B, 25 S3)
+
+
+def test_card_group_follows_stored_queue_group_like_tabs(api: Api) -> None:
+    """규칙이 바뀌고 migrate review-queue 전이라 저장된 묶음이 payload 계산과 다르면(낡은 값), 카드의 group도 탭·묶음 필터·
+    개수와 같은 저장값을 쓴다. 사유 칩(reasons)은 payload에서 그대로 계산한다."""
+    drafts = start_all(api, ("spec_01_hexbolt_clean", "spec_03_bom_sts"))
+    rid = drafts["spec_01_hexbolt_clean"]["review_id"]  # payload로는 approvable
+    api.ops.update_review_task(rid, queue_group="blocked")
+    page = queue(api)
+    card = next(d.review_reasons for d in page.items if d.review_id == rid)
+    assert card is not None and (card.group, card.approvable, card.blocker_count) == ("blocked", False, 0)
+    assert (page.counts.blocked, page.counts.approvable) == (2, 0)
+    blocked_tab = queue(api, tab="needs_action", group="blocked")
+    assert rid in ids(blocked_tab)
+    assert {d.review_reasons.group for d in blocked_tab.items if d.review_reasons} == {"blocked"}
+    assert rid not in ids(queue(api, tab="approvable"))
+    status = api.client.get(f"/api/v1/documents/{drafts['spec_01_hexbolt_clean']['document']['doc_id']}/status").json()
+    listed = next(d for d in api.client.get("/api/v1/documents").json()["items"] if d["review_id"] == rid)
+    assert status["review_reasons"]["group"] == listed["review_reasons"]["group"] == "blocked"  # A-03·A-11도 같다
+
+
+def test_stale_stored_group_still_turns_into_pending_edits(api: Api) -> None:
+    """저장분이 있으면 저장 묶음이 승인 가능 쪽일 때 pending_edits로 덮인다(SQL 유효 묶음과 같은 규칙)."""
+    drafts = start_all(api, ("spec_03_bom_sts",))
+    rid = drafts["spec_03_bom_sts"]["review_id"]  # payload로는 blocked
+    api.ops.update_review_task(rid, queue_group="approvable")
+    api.ops.save_draft_edits(rid, 1, {"length": "45"}, "kim")
+    page = queue(api)
+    card = page.items[0].review_reasons
+    assert card is not None and card.group == "pending_edits" and page.counts.pending_edits == 1
+    assert ids(queue(api, tab="needs_action", group="pending_edits")) == [rid]
+
+
+# ---------------------------------------------------------------- 쪽 단위 묶음 읽기(B2-FIX-B)
+
+
+def _statements(api: Api, run: Callable[[], Any]) -> int:
+    """run 동안 운영 DB에 보낸 SQL 문장 수(바탕 엔진의 커서 이벤트, 읽기·쓰기 엔진 모두 같은 풀을 쓴다)."""
+    engine = api.ops._engines()[0]
+    seen: list[str] = []
+
+    def count(*args: Any) -> None:
+        seen.append(args[2])
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        run()
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    return len(seen)
+
+
+def _populate(api: Api) -> dict[str, dict[str, Any]]:
+    """검토 대기 8건 + 등록 1건(작업 기록) + 같은 내용을 다시 올린 문서 1건(먼저 올린 문서)."""
+    drafts = start_all(api)
+    approve(api, drafts["spec_02_hexbolt_variant"])
+    again = api.upload(load_gold("spec_03_bom_sts")["source"], as_name="again.txt")
+    assert again.status_code == 201, again.text
+    return drafts
+
+
+def test_document_list_statement_count_does_not_grow_with_page_size(api: Api) -> None:
+    """A-11·A-21은 쪽 크기와 상관없이 문장 수가 같다(행마다 문서·payload·먼저 올린 문서·마지막 작업을 읽지 않는다)."""
+    _populate(api)
+    for path, total in (("/api/v1/documents", 9), (QUEUE, 7)):
+        small = _statements(api, lambda p=path: api.client.get(p, params={"size": 2}))
+        full = _statements(api, lambda p=path: api.client.get(p, params={"size": total}))
+        assert api.client.get(path, params={"size": total}).json()["total"] == total
+        assert 0 < small == full, (path, small, full)
+
+
+def test_batch_reads_equal_single_reads(api: Api) -> None:
+    """묶음 읽기 넷이 단건 메서드와 같은 값을 돌려준다(없는 것은 키가 없다)."""
+    _populate(api)
+    tasks, _ = api.ops.list_documents(status=None, page=1, size=100)
+    ops = api.ops
+    review_ids = [t["review_id"] for t in tasks] + ["01NOSUCHREVIEW000000000000"]
+    docs = ops.source_docs_by_ids([t["doc_id"] for t in tasks] + ["01NOSUCHDOC0000000000000000"])
+    assert docs == {t["doc_id"]: ops.get_source_doc(t["doc_id"]) for t in tasks}
+    payloads = ops.current_payloads(review_ids)
+    assert payloads == {r: p for r in review_ids if (p := ops.current_payload(r)) is not None}
+    assert len(payloads) == 8  # 처리 전인 다시 올린 문서는 payload가 없다
+    earlier = ops.earlier_docs({d["doc_id"]: d["sha256"] for d in docs.values()})
+    expected = {d["doc_id"]: e for d in docs.values() if (e := ops.find_earlier_doc(d["sha256"], d["doc_id"]))}
+    assert earlier == expected and len(earlier) == 2  # 같은 내용의 두 문서가 서로를(먼저 올린 쪽은 나중 것을) 가리킨다
+    actions = ops.latest_actions(review_ids)
+    assert actions == {r: a for r in review_ids if (a := ops.latest_action(r)) is not None} and len(actions) == 1
+    assert ops.source_docs_by_ids([]) == ops.current_payloads([]) == ops.earlier_docs({}) == ops.latest_actions([]) == {}

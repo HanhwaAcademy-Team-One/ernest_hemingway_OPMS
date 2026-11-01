@@ -90,13 +90,18 @@ def _preview(duplicates: Sequence[Mapping[str, Any]]) -> DuplicatePreview | None
                             via=top["via"])
 
 
-def review_reasons(payload: Mapping[str, Any], pending_edit_count: int) -> ReviewReasons:
-    """검토 대기 건이 멈춘 이유(D10). 현재 라운드 payload와 저장분 수로 계산한다. 화면은 group·approvable만 보고 묶는다."""
+def review_reasons(payload: Mapping[str, Any], pending_edit_count: int, *,
+                   stored_group: str | None = None) -> ReviewReasons:
+    """검토 대기 건이 멈춘 이유(D10). 현재 라운드 payload와 저장분 수로 계산한다. 화면은 group·approvable만 보고 묶는다.
+    group은 저장된 review_task.queue_group(stored_group) + 저장분으로 정한다. 탭·묶음 필터·개수(SQL 유효 묶음)와 같은 원천이라
+    규칙이 바뀌고 migrate review-queue 전이어도 카드와 탭이 어긋나지 않는다(B2-FIX-B, 25 S3). 저장값이 없거나 묶음 이름이
+    아니면(이전 전, D12) payload로 계산한다(사유는 채우기 전에도 보인다)."""
     issues = payload.get("issues") or []
     blockers = payload.get("approve_blockers") or []
     duplicates = payload.get("duplicates") or []
     reasons = reason_items(issues, blockers)
-    group = effective_group(group_of(payload), pending_edit_count > 0)
+    base: QueueGroup = stored_group if stored_group in QUEUE_GROUPS else group_of(payload)  # type: ignore[assignment]
+    group = effective_group(base, pending_edit_count > 0)
     return ReviewReasons(group=group, approvable=group in QUEUE_TAB_GROUPS["approvable"], blocker_count=len(blockers),
                          pending_edit_count=pending_edit_count, reasons=reasons,
                          returned=any(r.kind == "feedback" for r in reasons), duplicate_count=len(duplicates),

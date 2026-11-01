@@ -92,7 +92,8 @@ def web(client: Neo4jClient, tmp_path: Path, settings: Settings, llm: GoldLLM) -
     svc = ApiServices(ctx=ctx, runner=runner, settings=settings, proposals=deps,
                       ontology_versions=neo4j_ontology_versions(settings, client),
                       download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
-                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent))
+                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
+                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent))
     return Api(client=TestClient(create_app(svc)), services=svc)
 
 
