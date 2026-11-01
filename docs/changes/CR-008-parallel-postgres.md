@@ -899,6 +899,17 @@ RETURNING job_id, kind, review_id, action_id, proposal_id, decision
 
 ---
 
+## 구현 중 달라진 점(U2)
+
+- `service._drive`의 실패 기록(후속 지시 'db v2 확인'): 지시는 `from_={"processing"}`였지만 그대로면 기존 테스트(`test_reservation_flow.py::test_reject_rerun_after_writes_changes_nothing`, 반려 쓰기 뒤 노드가 죽으면 failed)가 깨진다. 그래프 안의 노드가 상태를 쓰기 때문이다(stage_review → in_review, review → rejected·needs_review). 그래서 `_drive`는 운영 DB를 감싼 `_OwnStatuses`로 **이 실행의 노드가 쓴 상태**를 기억하고 `from_={"processing", *이 실행이 쓴 상태}`로만 failed를 쓴다. 다른 쪽(실행 밖)이 쓴 상태는 덮지 않는다(P19의 뜻 그대로). 이 단위 표에 `_drive`의 담당이 없어(U3는 `claim_review`·`ReviewBusy`만) U2가 했다
+- `resume_run`은 시작에서 `transition_review_task(from_={"in_review", "needs_review"}, to="processing")`를 한다(`RESUMABLE_STATUSES`). 지더라도 거부하지 않고 지금처럼 그래프를 돌린다. 재개 실행의 실패를 위 조건부 전이로 남기기 위한 것이다(CLI `resume`과 테스트는 processing을 거치지 않았다). 거부(진입 배제)는 U3의 `claim_review`가 맡고, 그때 이 전이는 진다(웹 실행기도 이미 processing이라 진다)
+- 실행기의 실패 기록(`_record_failure`): 전이에 지고 지금 상태가 이미 failed면(그래프 실행 중 예외라 `_drive`가 먼저 썼다) 경고를 남기지 않는다. 그 밖의 상태면 경고
+- CLI `_pipeline` → `open_graph_at`은 하지 않았다. 8.1 단위 표가 `cli.py`(`_pipeline`)를 U3 소유로 두기 때문이다(9.2 M1 표의 'U2에서 이미 제거'는 U3가 한 뒤에 맞다)
+- `MemoryJobQueue.running`(도는 review_id, Protocol 밖)과 `Runner.workers`·`Runner.worker_names`(살아 있는 작업 스레드 이름 `registry-runner-1`…)를 더했다. 테스트·관찰용이다
+- `take(block=True)`는 닫힌 뒤에도 **자리만 잡은 작업**이 남아 있으면 기다린다(닫기 전에 잡은 자리의 작업이 버려지지 않게). 자리가 돌아오면 깨운다
+- `app.py`: `runner.start()`가 실패하면(그래프 열기, D8) 조립을 닫고 예외를 그대로 올린다(앱 시작 실패)
+- P12 로그의 결과: 파이프라인은 검토 건 상태(실패면 failed), 제안은 결과 상태·failed·skipped(시작하지 않음)·lost(결과를 쓰지 못함), 기록 단계 예외는 error
+
 ## 변경 이력
 
 - v1(2026-11-01): 초안. 측정 기록(DECISIONS:771·783) 분석, scratch 재현(D1: 480회 중 고유 77~85, U1 설정으로 480 고유), 결함 D1~D9, 결정 P1~P17, 단위 U1~U5, PostgreSQL 계획 M0~M5
