@@ -10,7 +10,7 @@ import pytest
 from registry.ontology import queries
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
-    CodeHistory, Diff, PartUsage, bump_of, codes_of, constraint_impacts, diff_compiled, history_of, protection_violations,
+    CodeHistory, Diff, PartUsage, bump_of, codes_of, diff_compiled, history_of, protection_violations,
     retired_codes, revalidation_impacts, revived_codes,
 )
 from registry.ontology.loader import Report, _revived, graph_rows
@@ -101,15 +101,16 @@ def test_protection_blocks_blocking_set_change(src: Path) -> None:
                           "품목 1건(예: P-00000000001)"]
 
 
-def test_constraint_impacts_count_parts() -> None:
+def test_revalidation_counts_parts_broken_by_changed_range() -> None:
+    """바뀐 범위 제약에 새로 걸리는 기존 품목만 센다(옛 constraint_impacts 사례를 revalidation_impacts로 옮김).
+    두 버전 모두에서 걸리는 필수 누락(값이 length뿐)은 새로 생긴 위반이 아니라 빠진다."""
     src_parts = [("P-00000000001", "HexBolt", {"length": 30}), ("P-00000000002", "HexBolt", {"length": 40}),
                  ("P-00000000003", "HexFlangeBolt", {"length": 25})]
     new = BASE.model_copy(deep=True)
     hexbolt = new.classes["HexBolt"]
     hexbolt.properties["length"] = hexbolt.properties["length"].model_copy(update={"max": 35.0})
-    impacts = constraint_impacts(BASE, new, src_parts)
-    assert impacts == ["HexBolt.length (required=True, min=3.0, max=300.0 → required=True, min=3.0, max=35.0): "
-                       "기존 품목 1건(예: P-00000000002)이 규칙에 맞지 않게 됨"]
+    impacts = revalidation_impacts(BASE, new, src_parts)
+    assert impacts == ["HexBolt.length(out_of_range): 기존 품목 1건(예: P-00000000002)이 규칙에 맞지 않게 됨"]
 
 
 def test_graph_rows_keep_declared_constraints_and_terms() -> None:
@@ -149,7 +150,7 @@ def test_revalidation_reports_new_pattern_violations(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["threadSize"].__setitem__("pattern", "^M1[0-9]$"))
     parts = [("P-00000000001", "HexBolt", {**GOOD, **META}), ("P-00000000002", "HexBolt", {**GOOD, "threadSize": "M12"})]
     assert revalidation_impacts(BASE, compile_dir(src), parts) == [
-        "HexBolt.threadSize format: 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
+        "HexBolt.threadSize(format): 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
 
 
 def test_revalidation_reports_values_no_longer_allowed(src: Path) -> None:
@@ -157,14 +158,14 @@ def test_revalidation_reports_values_no_longer_allowed(src: Path) -> None:
                  "material,SUS316,SUS316,Stainless,false,false")
     parts = [("P-00000000002", "HexBolt", {**GOOD, "material": "SUS316"}), ("P-00000000001", "HexBolt", GOOD)]
     assert revalidation_impacts(BASE, compile_dir(src), parts) == [
-        "HexBolt.material not_in_allowed: 기존 품목 1건(예: P-00000000002)이 규칙에 맞지 않게 됨"]
+        "HexBolt.material(not_in_allowed): 기존 품목 1건(예: P-00000000002)이 규칙에 맞지 않게 됨"]
 
 
 def test_revalidation_reports_rule_that_became_error(src: Path) -> None:
     edit_yaml(src / "rules.yaml", lambda d: d["rules"][0].__setitem__("severity", "error"))
     parts = [("P-00000000001", "HexBolt", {**GOOD, "pitch": 2.0})]
     assert revalidation_impacts(BASE, compile_dir(src), parts) == [
-        "HexBolt.pitch(규칙 m8_pitch) cross_rule: 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
+        "HexBolt.pitch(cross_rule, 규칙 m8_pitch): 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
 
 
 def test_revalidation_ignores_violations_that_already_existed(src: Path) -> None:
@@ -172,7 +173,7 @@ def test_revalidation_ignores_violations_that_already_existed(src: Path) -> None
     missing = {k: v for k, v in GOOD.items() if k != "strengthGrade"}  # 옛 버전에서도 필수 누락
     parts = [("P-00000000001", "HexBolt", missing), ("P-00000000003", "HexFlangeBolt", {**GOOD, "length": 150.0})]
     assert revalidation_impacts(BASE, compile_dir(src), parts) == [
-        "HexFlangeBolt.length out_of_range: 기존 품목 1건(예: P-00000000003)이 규칙에 맞지 않게 됨"]
+        "HexFlangeBolt.length(out_of_range): 기존 품목 1건(예: P-00000000003)이 규칙에 맞지 않게 됨"]
     assert revalidation_impacts(None, BASE, parts) == []  # 처음 sync는 비교할 옛 버전이 없다
 
 
@@ -186,14 +187,14 @@ def test_revalidation_drops_reserved_keys_before_validate() -> None:
         "classes": {**BASE.classes, "HexBolt": hexbolt.model_copy(
             update={"properties": {**hexbolt.properties, "record_origin": eff}})}})
     impacts = revalidation_impacts(BASE, new, [("P-00000000001", "HexBolt", {**GOOD, **META})])
-    assert impacts == ["HexBolt.record_origin missing_required: 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
+    assert impacts == ["HexBolt.record_origin(missing_required): 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
 
 
 def test_impacts_do_not_block_sync() -> None:
     report = Report(current_version="0.3.0", new_version="0.4.0", diff=Diff(), required="minor", actual="minor",
-                    unchanged=False, impacts=["HexBolt.length out_of_range"], warnings=["지워졌던 코드 Class:Washer"])
+                    unchanged=False, impacts=["HexBolt.length(out_of_range)"], warnings=["지워졌던 코드 Class:Washer"])
     assert report.problems == []
-    assert {"  영향: HexBolt.length out_of_range", "  경고: 지워졌던 코드 Class:Washer"} <= set(report.lines())
+    assert {"  영향: HexBolt.length(out_of_range)", "  경고: 지워졌던 코드 Class:Washer"} <= set(report.lines())
 
 
 # ---------------------------------------------------------------- 코드 이력(CR-003 E18·E19)

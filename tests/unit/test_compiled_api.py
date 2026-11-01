@@ -101,6 +101,16 @@ def test_resolve_term_unresolved(prop: str, text: str) -> None:
     assert BASE.resolve_term(prop, text) == {"code": None, "candidates": [], "ambiguous": False}
 
 
+def test_resolve_term_survives_broader_cycle_in_snapshot() -> None:
+    """순환은 compile이 막는다. 순환 검사 전에 만든 스냅샷(from_json)이 순환을 가져도 resolve_term은 끝난다(2차 방어)."""
+    stainless = BASE.concepts["Stainless"]
+    snapshot = BASE.model_copy(update={"concepts": {
+        **BASE.concepts, "Stainless": stainless.model_copy(update={"broader": "Grp"}),
+        "Grp": stainless.model_copy(update={"broader": "Stainless", "pref_label": "그룹", "terms": []})}})
+    assert snapshot.resolve_term("material", "스텐") == {"code": None, "candidates": ["SUS304", "SUS316"],
+                                                        "ambiguous": True}
+
+
 def test_none_concept() -> None:
     assert BASE.none_concept("surfaceTreatment") == "Plain"
     assert BASE.none_concept("material") is None

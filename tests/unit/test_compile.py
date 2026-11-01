@@ -85,6 +85,15 @@ def test_canonical_unit_missing_from_units(src: Path) -> None:
     assert "units.csv에 없다" in _errors(src)
 
 
+def test_concept_broader_cycle(src: Path) -> None:
+    """Stainless → Grp → Stainless(둘 다 선택 불가). 막지 않으면 resolve_term('material', '스텐')이 RecursionError로 죽는다."""
+    replace_text(src / "vocab" / "concepts.csv", "material,Stainless,스테인리스(강종 미상),,false,false",
+                 "material,Stainless,스테인리스(강종 미상),Grp,false,false\nmaterial,Grp,그룹,Stainless,false,false")
+    errors = _errors(src)
+    assert "concepts.csv: BROADER 순환 Stainless -> Grp -> Stainless" in errors
+    assert "concepts.csv: BROADER 순환 SUS304 -> Stainless -> Grp -> Stainless" in errors
+
+
 def test_two_none_concepts_in_scheme(src: Path) -> None:
     replace_text(src / "vocab" / "concepts.csv", "ZincChromate,아연도금+크로메이트,,true,false",
                  "ZincChromate,아연도금+크로메이트,,true,true")

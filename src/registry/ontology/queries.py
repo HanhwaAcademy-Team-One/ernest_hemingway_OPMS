@@ -160,4 +160,5 @@ REMOVE v._lock
 """
 
 # ---- 코드 이력(CR-003 E18·E19). 모든 버전의 스냅샷(되살린 코드 경고, OntologyHistory)
-ALL_VERSION_SNAPSHOTS = "MATCH (v:OntologyVersion) RETURN v.version AS version, v.snapshot AS snapshot ORDER BY v.version"
+# 순서에 기대지 않는다. 최신은 current:true로 찾는다(version 문자열 순은 "0.10.0" < "0.9.0"이라 버전 순이 아니다)
+ALL_VERSION_SNAPSHOTS = "MATCH (v:OntologyVersion) RETURN v.version AS version, v.snapshot AS snapshot"
