@@ -1,10 +1,12 @@
 // 온톨로지 제안 대기(A-18)의 취소와 시간 초과(BUG-002).
 // A-18 응답을 테스트가 원하는 때 풀어 주려고 fetchStub 대신 이 파일의 작은 대역을 쓴다. 응답은 계약 예시이고 스키마로 검사한다.
-// 화면의 대기 제한 시간은 짧게 바꿔 둔다(vi.mock). 단위 테스트는 실제 함수(vi.importActual)를 부른다.
+// 화면의 대기 간격·제한 시간은 vi.mock으로 바꿔 둔다. 단위 테스트는 실제 함수(vi.importActual)를 부른다.
+// 시간 경과는 테스트가 정한다: Date만 가짜로 두고(setTimeout은 실제라 testing-library 대기는 그대로) A-18 응답 하나마다
+// 시계를 POLL_STEP_MS만큼 옮긴다. 그래서 시간 초과 전 A-18 횟수가 실행 속도와 상관없이 정해진다(병렬 실행에서 흔들리지 않는다).
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as Client from '../api/client';
 import type { ClassNode, DraftView, OntologyProposalView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
@@ -12,7 +14,9 @@ import ReviewPage from '../pages/ReviewPage';
 import { example } from './fetchStub';
 import { assertMatches, type DefRef } from './schema';
 
-const SHORT_WAIT = { intervalMs: 1, timeoutMs: 20 };
+const SHORT_WAIT = { intervalMs: 0, timeoutMs: 1000 };
+const POLL_STEP_MS = 600; // 응답 하나마다 지나는 가짜 시간. 600(≤1000)에서는 다시 묻고 1200(>1000)에서 시간 초과: A-18 정확히 2번
+const POLLS_BEFORE_TIMEOUT = 2;
 
 vi.mock('../api/client', async (importOriginal) => {
   const real = await importOriginal<typeof Client>();
@@ -68,6 +72,13 @@ const draftsById = (byId: Record<string, DraftView>): Handler => (path) => {
   if (!d) throw new Error(`정하지 않은 검토 건 ${id}`);
   return asDraft(d);
 };
+
+/** Date만 가짜로 둔다. 시계는 tick()을 부를 때만 움직인다 */
+function fakeClock(): () => void {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  return () => vi.setSystemTime(Date.now() + POLL_STEP_MS);
+}
+afterEach(() => vi.useRealTimers());
 
 function GoTo({ to }: { to: string }) {
   const navigate = useNavigate();
@@ -133,23 +144,24 @@ describe('온톨로지 제안 대기(A-18) 취소와 시간 초과', () => {
 
   it('제한 시간이 지나면 문구와 "다시 확인"을 보이고, 누르면 A-18을 다시 물어 끝난 제안으로 다시 그린다', async () => {
     const user = userEvent.setup();
+    const tick = fakeClock();
     let done = false;
     const calls = stubFetch([
       ['GET', /^\/drafts\/[^/]+$/, () => asDraft(done ? finishedA : draftA)],
-      ['GET', /^\/ontology-proposals\//, () => asProposal(done ? finished : queued)],
+      ['GET', /^\/ontology-proposals\//, () => { tick(); return asProposal(done ? finished : queued); }],
       ['GET', /^\/classes$/, () => classes]
     ]);
+    const polls = () => calls.filter((c) => c.startsWith('GET /ontology-proposals/')).length;
     renderReview(draftA.review_id);
     expect(await screen.findByText('온톨로지 제안을 기다리다 시간이 지났습니다')).toBeInTheDocument();
     const recheck = within(card()).getByRole('button', { name: '다시 확인' });
-    const polled = calls.filter((c) => c.startsWith('GET /ontology-proposals/')).length;
-    expect(polled).toBeGreaterThan(1);
+    expect(polls()).toBe(POLLS_BEFORE_TIMEOUT);
     await settle();
-    expect(calls.filter((c) => c.startsWith('GET /ontology-proposals/'))).toHaveLength(polled); // 시간이 지나면 더 묻지 않는다
+    expect(polls()).toBe(POLLS_BEFORE_TIMEOUT); // 시간이 지나면 더 묻지 않는다
     done = true;
     await user.click(recheck);
     await within(card()).findByText('제안 초안 · 관리자 검토 대기');
-    expect(calls.filter((c) => c.startsWith('GET /ontology-proposals/')).length).toBe(polled + 1);
+    expect(polls()).toBe(POLLS_BEFORE_TIMEOUT + 1);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(within(card()).queryByRole('button', { name: '다시 확인' })).toBeNull();
   });
@@ -169,9 +181,11 @@ describe('waitForProposal', () => {
 
   it('제한 시간이 지나면 408 PROPOSAL_TIMEOUT', async () => {
     const real = await vi.importActual<typeof Client>('../api/client');
-    stubFetch([['GET', /^\/ontology-proposals\//, () => asProposal(queued)]]);
-    await expect(real.waitForProposal(queued.proposal_id, { intervalMs: 1, timeoutMs: 5 }))
+    const tick = fakeClock();
+    const calls = stubFetch([['GET', /^\/ontology-proposals\//, () => { tick(); return asProposal(queued); }]]);
+    await expect(real.waitForProposal(queued.proposal_id, SHORT_WAIT))
       .rejects.toMatchObject({ status: 408, code: 'PROPOSAL_TIMEOUT' });
+    expect(calls).toHaveLength(POLLS_BEFORE_TIMEOUT);
   });
 
   it('기본 간격·제한 시간은 한곳(PROPOSAL_WAIT·ACTION_WAIT)에 있다', async () => {
