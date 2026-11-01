@@ -26,6 +26,7 @@ uv run registry ping      # 두 Neo4j ping + 그래프 1회 실행(LANGSMITH_TRA
 | 단위 테스트(Docker·LLM·네트워크 없이) | `uv run pytest -q -m "not neo4j"` |
 | 전체 테스트(testcontainers, Docker 필요) | `uv run pytest -q` |
 | gold test(LLM·Docker·네트워크 없이. 맡은 Step 전의 묶음은 xfail) | `uv run pytest -q tests/gold` |
+| 실행기 부하 확인(데모 백엔드·작업 스레드 2·4로 24건 동시, LLM·Docker 없이. 기본 실행에서 빠진다, CR-008) | `uv run pytest -q -m load tests/load` |
 | gold 파일 검사(사양서·gold·llm 짝, 온톨로지 코드, 인용 원문 대조) | `uv run python scripts/check_gold.py` |
 | 실제 모델로 8건 반복 확인(API 비용, gold LLM 출력과 나란히) | `uv run python scripts/try_llm.py --rounds 3` |
 | 실제 모델로 첫 검토까지 돌려 이슈 코드를 gold와 비교(API 비용) | `uv run python scripts/try_issues.py` |

@@ -462,13 +462,18 @@ def test_source_store_dir_relative_and_absolute() -> None:
     absolute = Path(PROJECT_ROOT.anchor) / "registry" / "sources"  # Windows면 'D:\registry\sources' 같은 드라이브 문자 경로
     s = load_settings(environ={**TEST_ENV, "SOURCE_STORE_DIR": str(absolute)}, dotenv_path=None)
     assert s.source_store_dir() == absolute
+
+
+DEFAULT_WORKERS_LINE = "runner_workers: 2\n"  # settings.yaml의 기본값 줄(CR-008 P23)
+
+
 @pytest.mark.parametrize("value", ["0", "5", '"2"'])
 def test_runner_workers_out_of_range_or_string_is_rejected(tmp_path: Path, value: str) -> None:
     """api.runner_workers는 1~4 정수(CR-008 P2, 스키마 경계 MAX_RUNNER_WORKERS). 문자열은 받지 않는다(strict)."""
     text = SETTINGS_PATH.read_text(encoding="utf-8")
-    assert text.count("runner_workers: 1\n") == 1
+    assert text.count(DEFAULT_WORKERS_LINE) == 1
     bad = tmp_path / "settings.yaml"
-    bad.write_text(text.replace("runner_workers: 1\n", f"runner_workers: {value}\n"), encoding="utf-8")
+    bad.write_text(text.replace(DEFAULT_WORKERS_LINE, f"runner_workers: {value}\n"), encoding="utf-8")
     with pytest.raises(ValidationError, match="runner_workers"):
         load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
 
@@ -477,13 +482,14 @@ def test_runner_workers_out_of_range_or_string_is_rejected(tmp_path: Path, value
 def test_runner_workers_in_range_is_accepted(tmp_path: Path, value: int) -> None:
     text = SETTINGS_PATH.read_text(encoding="utf-8")
     good = tmp_path / "settings.yaml"
-    good.write_text(text.replace("runner_workers: 1\n", f"runner_workers: {value}\n"), encoding="utf-8")
+    assert text.count(DEFAULT_WORKERS_LINE) == 1
+    good.write_text(text.replace(DEFAULT_WORKERS_LINE, f"runner_workers: {value}\n"), encoding="utf-8")
     assert load_settings(environ=TEST_ENV, settings_path=good, dotenv_path=None).api.runner_workers == value
 
 
-def test_default_runner_workers_is_one(settings: Settings) -> None:
-    """U2는 1(이전과 같다). 2로 올리는 것은 CR-008 U5의 load 확인 뒤다(P23)."""
-    assert settings.api.runner_workers == 1 and MAX_RUNNER_WORKERS == 4
+def test_default_runner_workers_is_two(settings: Settings) -> None:
+    """CR-008 U5의 load 확인(tests/load, 작업 스레드 2·4)을 통과해 2로 올렸다(P23). 4는 실제 모델 측정 뒤다."""
+    assert settings.api.runner_workers == 2 and MAX_RUNNER_WORKERS == 4
 
 
 def test_review_queue_section(settings: Settings, tmp_path: Path) -> None:

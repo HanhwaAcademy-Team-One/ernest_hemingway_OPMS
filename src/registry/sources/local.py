@@ -74,9 +74,13 @@ class LocalSourceStore:
     # ---- 쓰기
 
     def put(self, key: str, data: bytes) -> StoredSource:
+        # 키 형식을 확인한 뒤 키의 폴더를 먼저 만들고 경로로 바꾼다(CR-008 U5 부하 확인에서 찾음). Windows의 resolve()
+        # (ntpath.realpath, 비엄격)는 확인하는 사이 다른 스레드가 그 폴더를 만들면 '\\?\' 접두어를 떼지 못한 값을 돌려줘,
+        # 첫 업로드끼리 겹치면 루트 밖 키로 거절됐다. 폴더가 이미 있으면 resolve() 값이 흔들리지 않는다
+        check_key(key)
+        self.root.joinpath(*PurePosixPath(key).parts).parent.mkdir(parents=True, exist_ok=True)
         final = self._path(key)
         stored = stored_of(key, data)
-        final.parent.mkdir(parents=True, exist_ok=True)
         if self._link_supported is not False:
             try:
                 created = self._put_linked(final, data)
