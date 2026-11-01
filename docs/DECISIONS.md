@@ -913,7 +913,7 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 
 ### PostgreSQL 이전 계획 — 승인 필요(의존성)
 
-설계서 9.2절이 정본이다. 이번 묶음에서 구현하지 않는다. 의존성 승인(M0)은 **사용자 몫**이다(S4).
+설계서 9.2절이 정본이다. 이번 묶음에서 구현하지 않는다. 의존성 승인(M0)은 **사용자 몫**이다(S4). **갱신(11/02)**: 사용자가 M0을 승인했고 M1~M3은 CR-009로 구현했다(아래 'CR-009' 절). M4·M5는 남았다.
 
 | 단계 | 내용 | 승인할 것 |
 | --- | --- | --- |
@@ -1015,7 +1015,7 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 
 #### (b) 의존성 승인(PostgreSQL M0, CR-008 설계서 9.2절)
 
-이번 묶음은 의존성을 더하지 않았다. PostgreSQL로 가려면 먼저 아래를 승인한다(설치 판은 승인 요청 때 `uv add --dry-run` 결과로 제시한다).
+이번 묶음은 의존성을 더하지 않았다. PostgreSQL로 가려면 먼저 아래를 승인한다(설치 판은 승인 요청 때 `uv add --dry-run` 결과로 제시한다). **갱신(11/02)**: 사용자가 승인했고 CR-009 C9-U0이 설치했다(판은 CR-009 G4).
 
 | 의존성 | 용도 | 단계 |
 | --- | --- | --- |
@@ -1059,7 +1059,7 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 | CR-006 | S3·MinIO 보관소(의존성 승인), 보존·삭제 정책, 내려받기 권한(인증 뒤 A-24·A-25·A-27·A-28을 함께), 413 응답에 CORS 헤더 없음(같은 출처라 지금은 문제 없음) | 운영 환경·법무·SSO가 정해질 때 |
 | CR-007 | 컴파일러 형식(`COMPILER_VERSION`)을 올릴 때 변환기, A-31 페이지, 부분 10자리 이상 버전은 웹에서 열 수 없음 | 후속 |
 | CR-008 F1 | 재시작 회복(시작 때 processing → `failed(server_restarted)`, 작업 → failed, 실패한 재개 작업 다시 넣기). 그때까지 검사 12 + `retry --from-processing` | 별도 BUG·CR |
-| CR-008 F2 | PostgreSQL M1~M5 | 의존성 승인 뒤 |
+| CR-008 F2 | PostgreSQL M1~M5. **M1~M3 완료(CR-009, 11/02)**, M4·M5는 남음(CR-009 F12) | M4·M5는 이음매로 |
 | CR-008 F3 | LLM 429 `Retry-After` 존중 | 작업 스레드 2를 켠 지금부터 |
 | CR-008 F4·F5 | 대기 중 단계 표시, 체크포인터 `list()` 사용 금지 정적 테스트 | 화면 개선·다음 실행기 변경 때 |
 | CR-008 F6 | 실제 모델로 작업 스레드 2·4 측정(공급자 429, 호출 지연. 8건 63초 → 2스레드 추정 약 37초를 확인). 통과하면 `runner_workers` 4 검토 | 비용·비밀 값을 정한 뒤 |
@@ -1069,6 +1069,96 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 | CR-003 | 일괄 제안 모드, 제안 품질 eval, 웹 승인(SSO 뒤), 충돌한 approved 정리 CLI | 2단계 |
 
 '구현 기록'의 '남은 일' 표에도 같은 항목이 행으로 있다(사이드바 검토 대기 건수, 재시작 회복 F1 ~ CLAUDE.md 개정 F7 등).
+
+## CR-009 PostgreSQL 도입: 운영 DB·체크포인터·영속 작업 큐 (11/02)
+
+상세 설계와 근거는 [`docs/changes/CR-009-postgresql.md`](changes/CR-009-postgresql.md)(v2.1 승인, 결정 G1~G43)다. 원문(사용자, 11/02)은 "postgresql은 바로가자. neo4j 띄울 때 도커로 같이 띄우면 될 것 같은데"이고, 의존성 승인(CR-008 M0)도 같은 날 받았다. CR-008 9.2절의 계획 M1(운영 DB)·M2(체크포인터)·M3(영속 작업 큐)을 구현 설계로 바꿔 넣었고, M4(다중 프로세스)·M5(ERP·MES outbox)는 이음매만 남겼다. 교차 검토 두 차례(25·db, v2·v2.1)를 슈퍼바이저가 권고대로 반영하라고 결정했다.
+
+구현은 3차 묶음에서 test/temp 위에 단위로 나눠 했다: C9-U0(의존성·compose·설정·`dburl`·테스트 골격, 단독 먼저) → C9-U1(운영 DB M1: 이름 규칙·PostgreSQL 엔진·Alembic 기준 개정·`migrate schema`·`ping`) → C9-U2(체크포인터 M2) → C9-U3(작업 큐 M3) ‖ C9-U4(이전 도구) ‖ C9-U5(평가·Studio·문서). 단위마다 db 검토를 받았다(`C9-U1-review-db.md`·`C9-U2-review-db.md`, 결함 없음, 권고는 다음 단위가 반영). 계약은 바뀌지 않았다(`contract_version` "5"는 CR-010 몫). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'이다.
+
+**번호**: reconcile 검사 13 = 작업 큐(CR-009, 확정), 14 = CR-010. 새 API는 없다.
+
+### 결정 요약
+
+출처: **설계** = 설계서 v2.1. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점'). U3·U4의 구현 출처는 그 단위 머지 때 슈퍼바이저가 채운다(아래 '(U3·U4 구현 반영 예정)').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| G1 | 범위는 M1·M2·M3. M4(다중 프로세스)·M5(outbox)는 넣지 않고 이음매(G37)만 남긴다 | 설계 |
+| G2 | SQLite는 1급 백엔드로 남는다. `DATABASE_URL` 기본값은 SQLite, `.env.example`이 PostgreSQL URL을 준다. 단위·gold 테스트, 데모 백엔드, 평가 target 기본, Studio는 SQLite | 설계 |
+| G3 | 드라이버 이름은 정확히 `sqlite`·`postgresql+psycopg`만 받는다(설정 검증기, `dburl.backend`). **서술 정정(구현)**: 설계는 '`postgresql://`는 SQLAlchemy가 psycopg2로 해석한다'고 했지만 잠긴 SQLAlchemy 2.1.6은 드라이버를 적지 않은 `postgresql://`를 psycopg(3)으로 매핑한다. 기본 드라이버가 SQLAlchemy 판에 따라 달라진다는 사실은 같으므로 '받지 않는다'는 결정은 그대로다(U0) | 설계 → 구현(서술) |
+| G4 | 의존성 판(2주 이상 지난 판 중 최신): `psycopg[binary]` 3.3.6, `psycopg-pool` 3.3.3, `langgraph-checkpoint-postgres` 3.2.0, `alembic` 1.20.0, 개발 `testcontainers[neo4j,postgres]` 4.15.0. 함께 `psycopg-binary` 3.3.6·`mako` 1.4.3·`markupsafe` 3.0.4. `langgraph-checkpoint-sqlite` 3.1.2는 남긴다 | 설계(사용자 승인 11/02) |
+| G5 | Compose `postgres`·`postgres-eval`(`postgres:18.4-bookworm`, `127.0.0.1:5432`·`5433`, 이름 있는 볼륨 `registry-postgres`·`registry-postgres-eval`, builtin `C.UTF-8` initdb, `pg_isready`, 비밀번호 `:?` 필수 변수) | 설계 |
+| G6 | 운영 DB와 체크포인터는 같은 데이터베이스의 다른 스키마(`public`·`langgraph`). `langgraph`는 Alembic이 아니라 `schema.py`가 만든다 | 설계 |
+| G7 | 쓰기 직렬 = 쓰기 세션 첫 문장 `pg_advisory_xact_lock(OPS_WRITE_LOCK_KEY)`, 격리는 READ COMMITTED여야 한다(REPEATABLE READ면 잠금 전 스냅샷으로 옛 값을 쓴다) | 설계 |
+| G8 | 읽기 = REPEATABLE READ READ ONLY(한 읽기 세션 = 한 스냅샷), 문장 검사에 `SHOW` 허용 | 설계 |
+| G9 | 연결 옵션 묶음 셋(`dburl`): ⓐ 운영(`search_path=public` + 시한 셋 + `application_name`) ⓑ 체크포인터 실행(`search_path=langgraph` + 같은 시한) ⓒ setup(`search_path=langgraph` + `lock_timeout`만). 긴 명령은 `registry-migrate` 연결에서 `SET LOCAL`로 statement·idle 시한만 푼다. **구현**: psycopg 연결 문자열은 `dburl.psycopg_conninfo(url, connect_args)` 하나가 만들고, URL 질의에 `options`·`application_name`이 있으면 거부한다(설정이 정한다), 같은 질의 키가 여러 번 나와도 거부(U0) | 설계 → 구현 |
+| G10 | 풀: 서버 5 + overflow 10, CLI `cli_pool_size` 2(overflow 0), `pool_timeout_seconds` 10, 체크포인터 풀 2. 조립 함수 `context.ops_repo(settings, server=)` 하나. API 수명 주기만 `server=True`(registry-api), CLI는 registry-cli(U1 검토 R1, U2) | 설계 |
+| G11 | PostgreSQL 스키마는 Alembic만(기준 개정 `0001_baseline` = 지금 모델 그대로, 방언 분기 없음, SQLite는 batch 모드), SQLite는 지금 방식. 엔진은 HEAD·로캘만 확인(`SchemaOutdated`). 어긋남 검사(`alembic check`)를 SQLite·PostgreSQL 둘에서. **구현**: 기준 개정에 CR-010 표가 들어가 표 13개(G41). 개정 템플릿 `migrations/script.py.mako`를 더했다(작성 규칙을 머리 주석에). `SchemaOutdated`가 나도 엔진 실패를 기억하지 않아 다음 접근이 다시 확인한다(U1 검토 사소 1, U2가 그대로 둠) | 설계 → 구현 |
+| G12 | 열 형 그대로(JSON은 `json`, 시각은 ISO 문자열, `new_part_event.id`는 `SERIAL` CACHE 1) | 설계 |
+| G13 | 외래 키는 그대로, PostgreSQL만 강제한다. `test_ops_contract_pg.py`가 운영 DB 계약 테스트를 PostgreSQL로 다시 돈다. 부모를 지우는 쓰기는 자식부터. **구현**: 검토 건 없이 payload만 쓰는 Studio 전용 경로 테스트 하나는 PostgreSQL 재실행에서 사유와 함께 뺐다(외래 키로 거부되는 것이 맞다, G33) | 설계 → 구현 |
+| G14 | 정렬은 바이트 순서(builtin `C.UTF-8`). NULL 정렬 규칙(새 쿼리는 NOT NULL 키 또는 `nulls_first/last`). **구현**: `migrate schema --apply`도 로캘이 다르면 개정을 적용하지 않고 거부한다(엔진·ping만이 아니라, U1) | 설계 → 구현 |
+| G15 | NUL·길이 초과는 조용히 고치지 않고 `DataError`로 실패(노드 오류면 재시도 없이 failed). 업로드 단계 거절은 F9 | 설계 |
+| G16 | 표시 번호 발급 코드는 그대로(G7 아래 같은 결과) | 설계 |
+| G17 | 방언을 보는 곳은 `dburl.py`·`schema.py`·`context.py`·`SqlOpsRepo._create_engines`뿐(정적 검사). 개정 파일은 방언을 보지 않는다 | 설계 |
+| G18 | 체크포인터를 여는 곳은 `context.open_graph_at(location)` 하나. `Path`면 SqliteSaver, `PgCheckpointLocation`이면 PostgresSaver. 위치는 운영 DB를 따른다. **구현**: `PgCheckpointLocation`에 `timeout_seconds`(풀 대기·처음 열기 시한 = `pool_timeout_seconds`)와 `shown`(가린 URL, 메시지용)을 더했다. `conninfo`는 `repr=False`. 저장기 생성 위치 정적 검사(`SAVER_PLACES`)에 `schema.py`(setup 연결의 `PostgresSaver`만)와 U4의 `checkpoint_migration.py`를 허용했다(U2) | 설계 → 구현 |
+| G19 | PostgresSaver는 psycopg 풀(`autocommit`·`prepare_threshold=0`·`dict_row`) + 저장기 잠금 하나를 작업 스레드가 같이 쓴다. `setup()`은 `migrate schema --apply`에서만, 별도 setup 연결에서, 뒤에 `indisvalid` 확인. 앱은 개정만 확인. **구현**: 잠금 회귀 테스트는 라이브러리 소스를 읽지 않고 `ConnectionPool`을 상속한 기록 풀로 '연결을 빌릴 때 저장기 잠금을 쥐고 있었는가'를 본다(U2). setup은 세션 advisory 잠금(`CHECKPOINTER_SETUP_LOCK_KEY`, 운영 쓰기 잠금과 다른 키, 시도만) 아래에서만 돌고 `CREATE SCHEMA`도 그 안으로 옮겼다. 잠금을 못 쥐면 setup을 건너뛰고 문제로 보고한다. `open_graph_at`은 INVALID 인덱스를 경고 로그 한 줄로 알린다(U2 검토 R1·사소 2, U5) | 설계 → 구현 |
+| G20~G23 | `SqlJobQueue`가 `JobQueue`를 구현(`durable`, `assert_held`, `done(abandoned=)`, `Job.job_id`·`attempt`), 대기열은 조립 지점에서 방언으로 고른다(`Backend.make_queue`), 넣기는 두 트랜잭션(진입 → 작업 행), 꺼내기는 `FOR UPDATE SKIP LOCKED` + 부분 고유 인덱스로 검토 건별 직렬 | 설계(U3 구현 반영 예정) |
+| G24·G25 | 임대·하트비트·자기 펜싱(인스턴스 ULID가 든 `claimed_by`, 경과 = max(단조, 벽시계), 여유 `safety_seconds`, 하트비트 예외는 그 회차 실패), 회수는 다른 인스턴스의 임대 만료 행만, 다음 상태는 `job_recovery.next_state` 하나(상한이면 `failed(lease_expired)`) | 설계(U3 구현 반영 예정) |
+| G26·G27·G28 | 닫기는 남은 queued를 다음 시작으로 넘긴다. 영속 큐면 시작 정리가 `fail_stale`을 부르지 않고 살아 있는 작업 행이 없는 제안·`api_action`만 실패로. 검사 12는 '살아 있는 작업 행 없음' 하나(`job_store.is_live`), 검사 13(작업 큐), `retry --from-processing`은 queued·만료 running만 `failed(superseded_by_cli)`로 넘겨받는다(`job_store.supersede_for_cli`). 작업 행은 지우지 않는다 | 설계(U3 구현 반영 예정) |
+| G29 | `registry migrate schema [--apply]`: 첫 줄 '서버·CLI를 끄고 실행한다…', ① Alembic → ② 체크포인터 setup → ③ 표지 표. `MIGRATE_ORDER` 맨 앞. `registry ping`이 운영 DB를 점검(연결·HEAD·로캘·체크포인터 개정·INVALID 인덱스·표지 표). **구현**: ①의 첫 트랜잭션이 로캘과 함께 **다른 표지 표**를 먼저 보고, 있으면 개정도 적용하지 않는다(표지 표 둘은 한 DB에 함께 있을 수 없다, U1 검토 R2). 둘째 줄에 'setup의 `lock_timeout`이 CREATE INDEX CONCURRENTLY 대기에도 걸려 서버를 켠 채면 INVALID가 남을 수 있다'를 안내한다(U2 검토 사소 1, U5) | 설계 → 구현 |
+| G30·G31 | `migrate ops-db --from <SQLite URL>`(대상 HEAD·운영 표지·빈 운영 표, 사전 검사, 시퀀스 맞춤, 한 트랜잭션)과 `migrate checkpoints --from <경로>`(thread마다 끝까지 읽어 옮김, 부분 이전 보고·거부). 서버는 두 이전 명령을 모두 마친 뒤 켠다 | 설계(U4 구현 반영 예정) |
+| G32 | 평가 PostgreSQL(`EVAL_DATABASE_URL`). `eval prepare`는 ① PostgreSQL이고 운영 URL과 다르며(보조) ② 운영 표지가 없고 ③ 평가 표지가 있거나 빈 DB일 때만 그 DB 안에서 비운다(`DROP SCHEMA langgraph/public CASCADE` → `CREATE SCHEMA public` → `schema.apply(marker=평가 표지)`). 평가 target 기본은 임시 SQLite, `run_eval.py --ops-db eval`이면 평가 PostgreSQL. **구현**: 거부 판단(①②③)을 Neo4j 평가 DB를 비우기 **전에** 읽기만으로 먼저 하고(거부면 Neo4j도 건드리지 않는다), 비우는 트랜잭션 안(쓰기 잠금 아래)에서 ②③을 다시 본다. 운영 표지는 어느 스키마에 있어도 막는다. 평가 표지를 비우기와 같은 트랜잭션에서 다시 만든다(뒤의 apply가 실패해도 다음 prepare가 막히지 않게). `--ops-db`는 `temp`(기본)·`eval` 두 값이고, `eval`은 시작할 때 평가 표지·운영 표지 없음·HEAD를 확인한다(U5) | 설계 → 구현 |
+| G33 | Studio는 바꾸지 않는다(`.env.studio`의 SQLite, 머리말 주석만) | 설계 |
+| G34 | PostgreSQL 테스트는 `tests/postgres/`, 마커 `postgres`, testpaths 밖, testcontainers(compose와 같은 이미지·initdb 인자), CI 작업 하나. **구현**: 픽스처는 둘로 나눴다. `empty_postgres`는 컨테이너 DB인지 확인한 뒤 스키마만 비우고, `clean_postgres`는 비운 뒤 `schema.apply`(HEAD + 운영 표지)를 돈다(설계의 'clean_postgres = 지우고 migrate 함수'를 비우기와 올리기로 나눠, 빈 DB에서 시작해야 하는 apply·plan 테스트가 쓰게 했다, U1). 사용자 compose 컨테이너와 `.env`는 읽지 않는다 | 설계 → 구현 |
+| G35 | 계약 변경 없음. 운영 DB 장애는 지금처럼 500(503은 F10) | 설계 |
+| G36 | 비밀 값: 출력·예외에는 `dburl.shown`만. **구현**: `Settings`의 검증 오류 메시지에 입력값을 넣지 않는다(`hide_input_in_errors=True`. DB URL·Neo4j 비밀번호가 검증 오류로 새지 않게, U0). `ping`의 오류는 첫 줄만 보이고 비밀번호가 들어 있으면 가린다 | 설계 → 구현 |
+| G37 | M4·M5 이음매(`registry/jobs.py`, `claimed_by`·임대·펜싱·`SKIP LOCKED`, `job.poll_seconds`, 방언 공통 SQL) | 설계 |
+| G38 | 운영 DB 쓰기 규칙에 11~16을 더한다(방언 분기 위치, 새 표·열 = 모델 + Alembic 개정 + SQLite 고정 DDL, `server_default` 규칙, NULL 정렬, JSON 열 비교 금지, 이름 63바이트) | 설계 |
+| G39 | `Base`에 MetaData 이름 규칙(`pk_`·`fk_`·`uq_`·`ix_`·`ck_`). 이미 이름이 있는 것은 그대로 | 설계 |
+| G40 | `server_default`는 두지 않는다(행이 있는 표에 NOT NULL 열을 더할 때만) | 설계 |
+| G41 | Alembic 개정은 한 줄(head 하나). CR-010 판단 표는 기준 개정에 들어갔다(CR-010 C10-0이 먼저 모델에 더했다). `0002_job`(U3)은 기준 개정 뒤에 잇는다 | 설계 → 구현(U3 반영 예정) |
+| G42 | `LeaseLost`는 실패가 아니라 포기. service 실행 함수의 `fence` 인자, 실패 기록 앞에서도 펜스 | 설계(U3 구현 반영 예정) |
+| G43 | 운영 DB 표지 표 `registry_ops_marker`(`migrate schema --apply`가 만든다). `eval prepare`는 이 표가 있으면 무조건 거부, `migrate ops-db`는 이 표가 있어야 한다 | 설계 |
+
+U0의 세부(설계에 없던 것): `node_budget_seconds(settings)`는 요청 시한 × 시도 수 + 시도 사이 대기의 합이고, LangGraph `RetryPolicy`가 대기마다 더하는 지터(0~1초)와 `max_interval` 상한은 넣지 않는다(LLM 밖 시간과 함께 `job.safety_seconds`가 덮는다). `SqlOpsRepo`는 PostgreSQL URL에 `pg`(settings.postgres)가 없으면 생성자가 아니라 엔진을 처음 만들 때 `ValueError`로 거부한다(조립만으로는 접속하지 않는 규칙, U1).
+
+### 운영 순서와 처음 설치
+
+- **처음 설치(개발자)**: `.env`에 `POSTGRES_PASSWORD`·`POSTGRES_EVAL_PASSWORD`(영숫자 권장)와 `DATABASE_URL=postgresql+psycopg://registry:${POSTGRES_PASSWORD}@127.0.0.1:5432/registry` → `docker compose up -d neo4j postgres` → `uv run registry migrate schema --apply` → `uv run registry ping` → `uv run registry ontology sync` → `uv run registry seed load` → 서버. Compose는 파일 전체의 변수를 해석하므로 `neo4j`만 띄울 때도 두 비밀번호가 `.env`에 있어야 한다
+- **`DATABASE_URL`을 SQLite에서 PostgreSQL로 바꾸는 순서**: 서버·CLI를 끈다 → `.env`의 `DATABASE_URL`을 바꾼다 → `registry migrate schema --apply` → (기존 데이터를 옮기려면) `registry migrate ops-db --from sqlite:///…/data/ops.sqlite --apply` → `registry migrate checkpoints --from data/checkpoints.sqlite --apply` → `registry reconcile` → 서버를 켠다. 옮기지 않으면 PostgreSQL은 빈 운영 DB로 시작한다(Neo4j의 품목·예약과 어긋날 수 있으니 개발 DB 초기화 절차 D-g와 함께 정한다). 이 시점은 사용자 몫이다
+- **평가**: `.env`에 `EVAL_DATABASE_URL`(포트 5433, `postgres-eval`)을 두면 `docker compose up -d neo4j-eval postgres-eval` → `registry eval prepare`가 평가 PostgreSQL도 준비한다. 비워 두면 지금처럼 Neo4j만
+- **백업**: `docker compose exec postgres pg_dump -U registry -Fc registry > <파일>`. 이름 있는 볼륨은 `data/` 밖이라 `data/` 백업에 들어가지 않고 `docker compose down -v`로 사라진다(금지 명령)
+
+### 업그레이드 확인
+
+| 라이브러리 | 기대는 것 | 테스트 | 결정 |
+| --- | --- | --- | --- |
+| langgraph-checkpoint-postgres(3.2.0) | `PostgresSaver`의 모든 접근이 저장기 잠금(`threading.Lock`, 재진입 안 함) 안에서 풀 연결을 빌리고, `list()`는 잠금을 쥔 채 yield한다 | `tests/postgres/test_checkpointer_pg.py::test_postgres_saver_cursor_runs_under_its_lock` | G19(저장기 공유) |
+| langgraph-checkpoint-postgres(3.2.0) | `MIGRATIONS`의 길이 = 체크포인터 표 개정(앱 시작 확인), `setup()`의 `CREATE INDEX CONCURRENTLY`와 스키마 한정자 없는 표 이름(`search_path`가 위치를 정한다) | `test_checkpointer_pg.py`의 표 위치·멱등·개정 확인·setup 잠금 테스트 | G19·G29 |
+| alembic(1.20.0) | 개정이 SQLite에서도 돈다(batch 모드), autogenerate 비교가 모델과 같다 | `tests/unit/test_migrations.py`(SQLite `alembic check`), `tests/postgres/test_schema_pg.py` | G11·G38 |
+| SQLAlchemy(2.1.6) | 드라이버를 적지 않은 `postgresql://`의 기본 드라이버(지금 psycopg) — 받지 않으므로 바뀌어도 영향 없음 | `tests/unit/test_dburl.py` | G3 |
+
+### 남은 위험·후속(설계서 8절)
+
+| 번호 | 항목 | 언제 |
+| --- | --- | --- |
+| F1 | PostgreSQL 쓰기 직렬(G7) 완화(읽고-쓰기 메서드 감사, 워터마크를 커밋 순서 값으로) | M4 전 |
+| F2 | SQLite 파일 DB도 Alembic으로(기존 파일 stamp, `_ADD_*` 고정 DDL 제거). 그때 **기존 SQLite 파일의 이름 없는 제약**을 이름 규칙(G39)으로 맞춘다: 외래 키 넷(`review_task.doc_id`, `review_payload.review_id`, `ontology_proposal.review_id`, `ontology_proposal_decision.proposal_id`), 기본 키, 그리고 `ontology_proposal_decision`의 두 열 UNIQUE(`proposal_id`, `seq`. 기존 파일에서는 `sqlite_autoindex_ontology_proposal_decision_1`, 규칙 이름은 `uq_ontology_proposal_decision_proposal_id_seq`). 새로 만든 SQLite 파일은 처음부터 규칙 이름이다 | 다음 스키마 변경 때 |
+| F3 | 시각 열 `timestamptz` 전환 | 비교 코드 감사 뒤 |
+| F4 | SQLite `PRAGMA foreign_keys=ON`(테스트의 부모 없는 쓰기 정리) | U1이 드러낸 목록으로 |
+| F5 | SQLite 운영에서도 영속 큐(선택) | 요구가 생기면 |
+| F6 | 임대 시각을 DB 시계로(다중 호스트) | M4 |
+| F7 | CLI `resume`·`retry`도 작업 행(임대)으로(검사 12의 CLI 몫과 `--from-processing` 제거) | M4 또는 다음 실행기 변경 |
+| F8 | 이미지 `postgres:18.6-bookworm`(2026-11-09 이후) | 다음 묶음 |
+| F9 | NUL이 든 md·txt 업로드 거절 | 슈퍼바이저 결정(Q6) |
+| F10 | 운영 DB 장애의 503 매핑(계약) | 계약 판을 올리는 CR과 함께 |
+| F11 | CR-008 F1 나머지(실패한 재개 작업을 같은 라운드에 다시 넣기) | 별도 BUG·CR |
+| F12 | M4(다중 프로세스)·M5(outbox). M4에서 자기 인스턴스 회수 금지(G25 ①)와 쓰기마다 펜스 토큰 확인을 다시 본다 | 이음매(G37)로 |
+| 위험 R1 | 이름 있는 볼륨은 `docker compose down -v`로 사라진다 | CLAUDE.md 금지 목록(슈퍼바이저 반영), README 백업 |
+| 위험 R3 | compose가 모든 서비스의 비밀번호 변수를 요구한다(`neo4j`만 띄울 때도) | README·`.env.example` |
+| 위험 R7 | PostgresSaver 잠금·`MIGRATIONS` 길이는 라이브러리 내부 구조다 | 위 '업그레이드 확인' |
+| 위험 R13 | Windows에서 psycopg 풀·uvicorn `--reload` 자식 프로세스의 연결 정리 | 닫는 순서(실행기 → 그래프 → 운영 DB), CLI `_pipeline`도 끝에서 context를 닫는다(U5) |
 
 ## CR-010 온톨로지 제안 그래프 보기와 웹 등록 판단 (11/02)
 
@@ -1143,7 +1233,7 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 | F8 n10s 채택 시 내보내기(설계서 8절) | n10s 결정 뒤 |
 | F9 `ontology_proposal(status, requested_at)` 복합 인덱스 | 규모가 생기면 |
 | CR-009 U4 `migrate ops-db`의 고아 검사에 `ontology_proposal_decision`(부모 `ontology_proposal`)을 넣는다 | CR-009 U4 |
-| CR-009 F2(SQLite도 Alembic) 때 기존 SQLite 개발 파일의 이름 없는 고유 제약(`sqlite_autoindex_ontology_proposal_decision_1`)을 이름 규칙으로 맞춘다 | CR-009 U5·F2 |
+| CR-009 F2(SQLite도 Alembic) 때 기존 SQLite 개발 파일의 이름 없는 고유 제약(`sqlite_autoindex_ontology_proposal_decision_1`)을 이름 규칙으로 맞춘다 | CR-009 F2(목록은 CR-009 절 '남은 위험·후속') |
 | `contracts.py`의 `GraphNodeView.slot` 주석('정수 또는 .5')을 '이진 분수'로 고친다(주석뿐, 스키마 변화 없음. 계약 파일이라 다음 계약 변경 때 함께) | 다음 계약 변경 |
 | A-34의 상태·이력 두 읽기 세션(표시만의 차이, 받아들임). 한 세션으로 묶으려면 `ProposalStore` 메서드 추가(Protocol 변경) | 요구가 생기면 |
 | 브라우저 확인(그래프·키보드·판단 패널·이름 칸, 데모 백엔드로 5.1절 흐름) | 사용자 몫 |
@@ -1372,7 +1462,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | reconcile 미검사 | 운영 DB에는 있고 Neo4j에는 없는 예약 사본(`reserved_part_no`), 이 운영 DB에 없는 검토 건의 `active` 예약은 검사하지 않는다(CR-001 검사 1·2·4·5는 운영 DB에 검토 건이 있는 예약만 본다) | 후속 |
 | 체크 디짓 시한(CR-001 D-d) | 넣지 않기로 했다. 넣으려면 형식이 바뀌므로 첫 운영 발급 전에만 바꿀 수 있다 | 첫 운영 발급 전 |
 | 재시작 회복(CR-008 F1) | 시작 때 `processing` 검토 건 → `failed(server_restarted)`, `queued`·`running` 작업 → failed, 실패한 재개 작업을 같은 라운드에 다시 넣기(`failed → queued` 조건부). A-06 등의 동작 변경이라 별도 BUG·CR. 그때까지는 `registry retry --from-processing` | 후속(S3) |
-| PostgreSQL 이전(CR-008 F2) | 'CR-008'의 'PostgreSQL 이전 계획' M0~M5. 의존성 승인이 먼저다 | 사용자 승인 뒤 |
+| PostgreSQL 이전(CR-008 F2) | M0 승인·M1~M3 구현 완료(CR-009, 11/02). 남은 것은 M4·M5(CR-009 F12)와 개발 DB의 `DATABASE_URL` 전환 시점(사용자 몫) | M4·M5는 요구가 생기면 |
 | LLM 429 `Retry-After`(CR-008 F3) | 노드 재시도 정책이 공급자의 `Retry-After`를 따르게 한다 | 작업 스레드 2를 켠 지금부터 |
 | 대기 중 단계 표시(CR-008 F4) | 다시 처리·재개가 대기 중일 때 `current_stage`가 이전 실행의 값이라 '처리 중' 단계가 실제와 다르다(`views.stages`) | 화면 개선 때 |
 | 체크포인터 `list()` 금지 검사(CR-008 F5) | `get_state_history`·`checkpointer.list`를 끝까지 읽지 않는 호출을 정적 테스트로 막는다 | 다음 실행기 변경 때 |

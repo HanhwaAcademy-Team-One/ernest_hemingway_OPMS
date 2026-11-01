@@ -5,9 +5,11 @@ SQLite는 지금처럼 SqlOpsRepo의 엔진 생성(create_all + 고정 DDL)이 �
 
 `--apply`의 순서(G29):
   ① Alembic upgrade head: registry-migrate 연결, 트랜잭션 첫머리에 세션 시한 해제(SET LOCAL, G9)와 쓰기 잠금(G7) → 커밋·연결 반환
-  ② 체크포인터 단계(C9-U2, G19·G29 ③): 자동 커밋 연결로 CREATE SCHEMA IF NOT EXISTS langgraph → 별도 setup 연결
-     (dburl.setup_connect_args: search_path=langgraph, lock_timeout·application_name만, 시한 없음)에서 PostgresSaver.setup() →
-     langgraph 인덱스의 pg_index.indisvalid 확인(INVALID가 있으면 문제로 보고, 종료 코드 1).
+  ② 체크포인터 단계(C9-U2, G19·G29 ③): 별도 setup 연결(자동 커밋, dburl.setup_connect_args: search_path=langgraph,
+     lock_timeout·application_name만, 시한 없음)에서 세션 advisory 잠금(CHECKPOINTER_SETUP_LOCK_KEY, 시도만 하고 기다리지 않는다)
+     → CREATE SCHEMA IF NOT EXISTS langgraph → PostgresSaver.setup() → langgraph 인덱스의 pg_index.indisvalid 확인
+     (INVALID가 있으면 문제로 보고, 종료 코드 1). 잠금은 동시에 돈 두 apply가 checkpoint_migrations에 같은 v를 넣거나
+     같은 CREATE INDEX CONCURRENTLY를 겹쳐 INVALID를 남기지 않게 한다(C9-U2 db 검토 R1). 쥐지 못하면 setup을 건너뛰고 문제로 보고한다.
      setup()의 CREATE INDEX CONCURRENTLY는 같은 DB의 다른 열린 트랜잭션을 기다리므로 ①의 연결을 돌려준 뒤에만 부른다
   ③ 표지 표(운영 registry_ops_marker, 평가 registry_eval_marker. G43·G32): 없으면 만들고 한 행(instance_id ULID, created_at)
 ①의 첫 트랜잭션은 로캘과 함께 표지 표를 먼저 본다. 다른 표지(운영 DB에 평가 표지 등)가 있으면 개정도 적용하지 않는다(C9-U1 검토 R2).
@@ -19,6 +21,7 @@ SQLite는 지금처럼 SqlOpsRepo의 엔진 생성(create_all + 고정 DDL)이 �
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -70,6 +73,15 @@ _INVALID_CHECKPOINT_INDEXES = (
 )
 Fetch = Callable[[str], list[tuple[Any, ...]]]  # 고정 문장 하나를 돌려 행(튜플) 목록을 돌려준다(드라이버마다 감싼다)
 MIGRATE_SCHEMA_NOTE = "서버·CLI를 끄고 실행한다(켜 둔 쓰기는 잠금 대기 {seconds:g}초에서 실패한다)"  # G29 첫 줄(db 사소 7)
+# 둘째 줄(C9-U2 db 검토 사소 1): setup 연결의 lock_timeout은 CREATE INDEX CONCURRENTLY가 앞선 트랜잭션을 기다리는 데에도 걸린다
+MIGRATE_SCHEMA_INVALID_NOTE = ("서버·CLI가 켜져 있어 긴 트랜잭션이 있으면 체크포인터 인덱스 만들기가 {seconds:g}초 뒤 끊겨 "
+                               "INVALID로 남을 수 있다(그때는 안내대로 지우고 다시 실행한다)")
+# 체크포인터 setup 직렬화 키(C9-U2 db 검토 R1). 운영 쓰기 잠금(ops_repo.OPS_WRITE_LOCK_KEY)과 다른 키다: 같은 키면 setup을 쥔 쪽의
+# CREATE INDEX CONCURRENTLY가 그 키를 기다리는 다른 apply의 열린 트랜잭션(①)을 기다리고, 그쪽은 이 잠금을 기다려 교착이 된다.
+# 기다리지 않고 pg_try_advisory_lock만 한다(기다리는 문장도 열린 트랜잭션이라 CIC가 그것을 기다린다). 잠금은 DB마다 따로다
+CHECKPOINTER_SETUP_LOCK_KEY = 0x7265672D73657475  # 'reg-setu'
+_TRY_SETUP_LOCK = "SELECT pg_try_advisory_lock(%s)"
+_SETUP_UNLOCK = "SELECT pg_advisory_unlock(%s)"
 
 
 # ---------------------------------------------------------------- Alembic 설정(env.py가 쓴다)
@@ -177,6 +189,7 @@ class CheckpointerStatus:
     version: int | None
     expected: int
     invalid_indexes: tuple[str, ...] = ()
+    busy: bool = False  # 다른 apply가 setup 잠금을 쥐고 있어 이번에는 setup을 하지 않았다(C9-U2 db 검토 R1)
 
     def version_problems(self) -> list[str]:
         """open_graph_at이 보는 것(G19): 표가 있고 개정이 코드와 같은가."""
@@ -190,6 +203,9 @@ class CheckpointerStatus:
     def problems(self) -> list[str]:
         """migrate schema --apply·ping이 보는 것: 개정 + INVALID 인덱스(db v2 R1)."""
         found = self.version_problems()
+        if self.busy:
+            found.append("다른 `registry migrate schema --apply`(또는 eval prepare)가 같은 DB에서 체크포인터 setup 중이라 "
+                         "이번에는 setup을 하지 않았다. 그것이 끝난 뒤 다시 실행한다")
         if self.invalid_indexes:
             found.append(f"스키마 langgraph에 INVALID 인덱스 {', '.join(self.invalid_indexes)}가 있다(끊긴 CREATE INDEX "
                          "CONCURRENTLY). 관리자가 DROP INDEX로 지우고 `registry migrate schema --apply`를 다시 실행한다")
@@ -298,7 +314,7 @@ def apply(url: str, pg: PostgresSettings, *, marker: Marker = OPS_MARKER) -> Sch
         if refused:
             return SchemaReport(backend="postgresql", url=dburl.shown(url), current=before,
                                 pending=pending_revisions(before), markers=found_markers, problems=tuple(refused))
-        checkpointer = _checkpointer_step(engine, url, pg)  # ② ①의 연결을 돌려준 뒤(NullPool이라 닫혔다)
+        checkpointer = _checkpointer_step(url, pg)  # ② ①의 연결을 돌려준 뒤(NullPool이라 닫혔다)
         with migrate_transaction(engine) as conn:  # ③ 표지 표
             created, marker_problems = _ensure_marker(conn, marker)
             markers = _markers(conn)
@@ -338,21 +354,44 @@ def _ensure_marker(conn: Connection, marker: Marker) -> tuple[bool, list[str]]:
     return True, []
 
 
-def _checkpointer_step(engine: Engine, url: str, pg: PostgresSettings) -> CheckpointerStatus:
-    """G29 ②(G19, v2.1): 자동 커밋 연결로 스키마 langgraph를 만들고, 별도 setup 연결(dburl.setup_connect_args:
-    search_path=langgraph, 시한 없음)에서 PostgresSaver.setup()을 부른 뒤 같은 연결에서 상태(개정·INVALID 인덱스)를 읽는다.
+def _checkpointer_step(url: str, pg: PostgresSettings) -> CheckpointerStatus:
+    """G29 ②(G19, v2.1): 별도 setup 연결(자동 커밋, dburl.setup_connect_args: search_path=langgraph, 시한 없음)에서
+    세션 advisory 잠금을 시도하고(C9-U2 db 검토 R1), 쥐었으면 스키마 langgraph를 만든 뒤 PostgresSaver.setup()을 부르고 같은 연결에서
+    상태(개정·INVALID 인덱스)를 읽는다. 다른 apply가 잠금을 쥐고 있으면 기다리지 않고 busy로 돌려준다(문제로 보고, 종료 코드 1).
+    CREATE SCHEMA IF NOT EXISTS도 동시에 두 번 돌면 pg_namespace 고유 키 충돌이 날 수 있어 잠금 안에 둔다(구현 중 정함. 설계 G29 ②는
+    SQLAlchemy 자동 커밋 연결이었다. 스키마 한정 고정 문장이라 어느 연결이든 같다).
     부르는 쪽은 열린 트랜잭션이 없어야 한다(setup의 CREATE INDEX CONCURRENTLY가 기다린다).
     setup은 이미 적용한 MIGRATIONS를 건너뛰므로 다시 불러도 된다."""
     from langgraph.checkpoint.postgres import PostgresSaver
     from psycopg import Connection as PgConnection
     from psycopg.rows import dict_row
 
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        conn.execute(text(_CREATE_CHECKPOINT_SCHEMA))
     conninfo = dburl.psycopg_conninfo(url, dburl.setup_connect_args(pg))
     with PgConnection.connect(conninfo, autocommit=True, prepare_threshold=0, row_factory=dict_row) as setup_conn:
-        PostgresSaver(setup_conn).setup()
-        return checkpointer_status(psycopg_fetch(setup_conn))
+        if not _try_setup_lock(setup_conn):
+            return dataclasses.replace(checkpointer_status(psycopg_fetch(setup_conn)), busy=True)
+        try:
+            setup_conn.execute(_CREATE_CHECKPOINT_SCHEMA)
+            PostgresSaver(setup_conn).setup()
+            return checkpointer_status(psycopg_fetch(setup_conn))
+        finally:
+            _release_setup_lock(setup_conn)
+
+
+def _try_setup_lock(conn: Any) -> bool:
+    """setup 연결(자동 커밋)에서 세션 advisory 잠금을 시도한다. 세션 잠금은 연결이 닫히면 함께 풀린다."""
+    from psycopg.rows import tuple_row
+
+    with conn.cursor(row_factory=tuple_row) as cur:
+        row = cur.execute(_TRY_SETUP_LOCK, (CHECKPOINTER_SETUP_LOCK_KEY,)).fetchone()
+    return bool(row and row[0])
+
+
+def _release_setup_lock(conn: Any) -> None:
+    if conn.closed:  # 끊긴 연결은 잠금도 이미 풀렸다
+        return
+    with conn.cursor() as cur:
+        cur.execute(_SETUP_UNLOCK, (CHECKPOINTER_SETUP_LOCK_KEY,))
 
 
 def ops_db_status(url: str, pg: PostgresSettings) -> dict[str, Any]:
