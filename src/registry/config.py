@@ -96,8 +96,12 @@ class UploadSettings(_Section):
     max_blocks: int
 
 
+MAX_RUNNER_WORKERS = 4  # 스키마 검증 경계(CR-008 P2). 운영 값은 settings.yaml api.runner_workers
+
+
 class ApiSettings(_Section):
     max_queue: int
+    runner_workers: int = Field(ge=1, le=MAX_RUNNER_WORKERS, strict=True)  # 실행기 작업 스레드 수(CR-008)
 
 
 class PartNoSettings(_Section):

@@ -7,7 +7,7 @@ import pytest
 from dotenv import dotenv_values
 from pydantic import ValidationError
 
-from registry.config import PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
+from registry.config import MAX_RUNNER_WORKERS, PROJECT_ROOT, SETTINGS_PATH, Settings, load_settings
 from registry.normalizing import MAX_DECIMAL_PLACES
 from tests.conftest import TEST_ENV
 
@@ -337,3 +337,27 @@ def test_studio_env_uses_separate_stores_and_dry_run() -> None:
     conn = s.neo4j_conn("main")
     assert conn.uri == s.NEO4J_EVAL_URI
     assert conn.password.get_secret_value() == "eval-secret-pw"
+
+
+@pytest.mark.parametrize("value", ["0", "5", '"2"'])
+def test_runner_workers_out_of_range_or_string_is_rejected(tmp_path: Path, value: str) -> None:
+    """api.runner_workers는 1~4 정수(CR-008 P2, 스키마 경계 MAX_RUNNER_WORKERS). 문자열은 받지 않는다(strict)."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count("runner_workers: 1\n") == 1
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(text.replace("runner_workers: 1\n", f"runner_workers: {value}\n"), encoding="utf-8")
+    with pytest.raises(ValidationError, match="runner_workers"):
+        load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
+
+
+@pytest.mark.parametrize("value", [1, 2, 3, MAX_RUNNER_WORKERS])
+def test_runner_workers_in_range_is_accepted(tmp_path: Path, value: int) -> None:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    good = tmp_path / "settings.yaml"
+    good.write_text(text.replace("runner_workers: 1\n", f"runner_workers: {value}\n"), encoding="utf-8")
+    assert load_settings(environ=TEST_ENV, settings_path=good, dotenv_path=None).api.runner_workers == value
+
+
+def test_default_runner_workers_is_one(settings: Settings) -> None:
+    """U2는 1(이전과 같다). 2로 올리는 것은 CR-008 U5의 load 확인 뒤다(P23)."""
+    assert settings.api.runner_workers == 1 and MAX_RUNNER_WORKERS == 4

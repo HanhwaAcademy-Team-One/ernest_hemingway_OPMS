@@ -10,10 +10,10 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
@@ -119,6 +119,24 @@ def _stream(graph: Graph, ctx: RegistryContext, graph_input: Any, config: Runnab
     return payload
 
 
+class _OwnStatuses:
+    """운영 DB를 감싸 이 실행의 노드가 update_review_task로 쓴 status를 기억한다(CR-008 P19 '자기가 쥔 상태').
+    stage_review(in_review)·review(rejected·needs_review)는 그래프 안에서 상태를 쓰고, 그 뒤에 노드가 죽을 수 있다.
+    나머지 메서드는 그대로 넘긴다."""
+
+    def __init__(self, inner: OpsRepo) -> None:
+        self._inner = inner
+        self.written: set[TaskStatus] = set()
+
+    def update_review_task(self, review_id: str, **fields: Any) -> None:
+        if "status" in fields:
+            self.written.add(fields["status"])
+        self._inner.update_review_task(review_id, **fields)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
            on_node: OnNode | None = None) -> RunResult:
     ops = require(ctx.ops, "ops")
@@ -126,10 +144,14 @@ def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
     known = {**(graph_input if isinstance(graph_input, dict) else {}), **graph.get_state(_thread(review_id)).values}
     version = known.get("ontology_version") or require(ctx.ontology, "ontology").current_version()
     config = run_config(ctx, task, known.get("supplier"), version)
+    own = _OwnStatuses(ops)
     try:
-        payload = _stream(graph, ctx, graph_input, config, on_node)
+        payload = _stream(graph, replace(ctx, ops=cast(OpsRepo, own)), graph_input, config, on_node)
     except Exception as exc:
-        ops.update_review_task(review_id, status="failed", failed_reason=f"{type(exc).__name__}: {exc}")
+        # 자기가 쥔 상태(processing, 이 실행의 노드가 쓴 상태)일 때만 failed(CR-008 P19).
+        # 다른 쪽(다른 작업·CLI)이 끝낸 상태(registered 등)는 덮지 않는다
+        ops.transition_review_task(review_id, from_={"processing", *own.written}, to="failed",
+                                   failed_reason=f"{type(exc).__name__}: {exc}")
         raise
     values = dict(graph.get_state(_thread(review_id)).values)
     if payload is not None:
@@ -221,11 +243,20 @@ def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
     return review_id
 
 
+# 재개 실행이 processing으로 들어가는 상태(검토 대기, auto 보류). 다른 상태면 들어가지 않고 그래프가 판정한다
+RESUMABLE_STATUSES: frozenset[TaskStatus] = frozenset({"in_review", "needs_review"})
+
+
 def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decision: Mapping[str, Any], *,
                on_node: OnNode | None = None) -> RunResult:
     """재개 값은 계약(ReviewDecisionIn) 형식으로 먼저 거른다. 라운드·허용 조치 검사는 그래프(apply_decision)가 한다."""
     ReviewDecisionIn.model_validate(decision)
-    return _drive(graph, ctx, resolve(ctx, review_id_or_no), Command(resume=dict(decision)), on_node)
+    review_id = resolve(ctx, review_id_or_no)
+    # 재개 실행도 processing에서 돈다(실패를 위 조건부 전이로 남기려면). 웹 실행기는 넣을 때 이미 processing이라 이 전이는 진다.
+    # 지더라도 지금처럼 그래프를 돌린다. 진입 배제(지면 거부)는 CR-008 U3의 claim_review가 맡는다
+    require(ctx.ops, "ops").transition_review_task(review_id, from_=RESUMABLE_STATUSES, to="processing",
+                                                   failed_reason=None)
+    return _drive(graph, ctx, review_id, Command(resume=dict(decision)), on_node)
 
 
 def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None) -> RunResult:

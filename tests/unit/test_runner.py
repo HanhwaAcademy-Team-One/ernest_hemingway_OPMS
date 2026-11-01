@@ -2,26 +2,35 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
+import re
+import sqlite3
+import threading
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 from sqlalchemy.exc import OperationalError
 
 from registry import service
 from registry.api import app as app_module
-from registry.api.runner import PIPELINE_KINDS, Job, JobKind, QueueFull, Runner, action_result, returned_issues
+from registry.api.runner import (
+    PIPELINE_KINDS, Job, JobKind, QueueClosed, QueueFull, Runner, action_result, returned_issues,
+)
 from registry.config import PROJECT_ROOT, load_settings
-from registry.context import RegistryContext, build_backend
+from registry.context import Backend, RegistryContext, build_backend
 from registry.graph import build_graph
 from registry.ids import new_ulid
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
+from registry.nodes.stage_review import stage_review
 from registry.ops_commands import PROPOSAL_RESET
 from registry.ontology.source import FileOntologyHistory, FileOntologySource
 from registry.parsing.base import build_parsers
@@ -449,3 +458,369 @@ def test_propose_failure_record_error_only_logs_and_leaves_row_for_reset(
     assert PROPOSAL_RESET in caplog.text and "작업 기록 실패" not in caplog.text
     assert store.fail_stale(error_code="server_restarted") == 1  # 시작 정리가 복구한다
     runner.close()
+
+
+# ---------------------------------------------------------------- 작업 스레드 N개와 대기열(CR-008 U2)
+# 스레드 모드의 순서는 Event로 맞춘다. wait·join의 시간 제한은 실패 판정용이다(sleep에 기대지 않는다)
+
+FAIL_AFTER = 30.0
+SPEC_01 = PROJECT_ROOT / "data" / "specs" / "spec_01_hexbolt_clean.md"
+GOLD_ENV = {**TEST_ENV, "REGISTRY_BACKEND": "gold"}
+
+
+@pytest.fixture
+def demo() -> Iterator[Backend]:
+    """데모 조립(GoldLibrary: 문서마다 gold 응답, 임시 파일 운영 DB, 임시 폴더의 SqliteSaver)."""
+    backend = build_backend(load_settings(environ=GOLD_ENV, dotenv_path=None))
+    yield backend
+    backend.close()
+
+
+def demo_upload(backend: Backend, spec: Path = SPEC_03) -> str:
+    review_id, _ = service.register_document(backend.ctx, spec, status="uploaded")
+    return review_id
+
+
+def demo_task(backend: Backend, review_id: str) -> dict[str, Any]:
+    return task(backend.ctx, review_id)
+
+
+class Gate:
+    """on_stage에서 정한 (검토 건, 단계)에 닿으면 reached를 켜고, hold면 release가 켜질 때까지 그 작업을 붙잡는다."""
+
+    def __init__(self) -> None:
+        self.reached: dict[tuple[str, str], threading.Event] = {}
+        self.hold: set[tuple[str, str]] = set()
+        self.release = threading.Event()
+
+    def at(self, review_id: str, stage: str, *, hold: bool = False) -> threading.Event:
+        event = self.reached.setdefault((review_id, stage), threading.Event())
+        if hold:
+            self.hold.add((review_id, stage))
+        return event
+
+    def __call__(self, review_id: str, stage: str) -> None:
+        key = (review_id, stage)
+        if key in self.reached:
+            self.reached[key].set()
+        if key in self.hold:
+            self.release.wait(FAIL_AFTER)
+
+
+def thread_runner(backend: Backend, gate: Gate, *, workers: int, proposals: ProposalDeps | None = None) -> Runner:
+    return Runner(backend.ctx, backend.open_graph, max_queue=20, workers=workers, on_stage=gate,
+                  proposals=proposals or backend.proposals)
+
+
+def test_workers_run_different_reviews_in_parallel(demo: Backend) -> None:
+    """A를 extract에서 붙잡은 동안 B가 검토 단계까지 간다(작업 스레드가 하나면 B가 오지 않아 실패한다)."""
+    gate = Gate()
+    a, b = demo_upload(demo, SPEC_01), demo_upload(demo)
+    a_held, b_review = gate.at(a, "extract", hold=True), gate.at(b, "review")
+    runner = thread_runner(demo, gate, workers=2)
+    runner.start()
+    try:
+        for review_id in (a, b):
+            with runner.slot() as submit:
+                submit(Job(review_id, "start"))
+        assert a_held.wait(FAIL_AFTER)
+        assert b_review.wait(FAIL_AFTER), "A를 붙잡은 동안 B가 돌지 않았다(병렬 아님)"
+        assert demo_task(demo, a)["status"] == "processing"
+    finally:
+        gate.release.set()
+        runner.close()
+    assert demo_task(demo, a)["status"] == "in_review" and demo_task(demo, b)["status"] == "in_review"
+
+
+def test_same_review_jobs_never_overlap_and_keep_order(demo: Backend) -> None:
+    """A의 처리 시작을 붙잡은 동안 A의 제안 작업은 쉬는 작업 스레드가 있어도 꺼내지 않는다(뒤에 넣은 B는 돈다).
+    놓으면 A의 두 작업이 넣은 순서로 끝난다."""
+    gate = Gate()
+    a, b = demo_upload(demo, SPEC_01), demo_upload(demo)
+    a_held, b_review = gate.at(a, "extract", hold=True), gate.at(b, "review")
+    seen: list[str] = []
+    generate = FakeGenerate(DRAFT_RESULT, during=lambda _p: seen.append(demo_task(demo, a)["status"]))
+    deps = proposal_deps(demo.ctx, generate)
+    assert isinstance(deps.store, SqlProposalStore)
+    record, _ = deps.store.request(proposal_id=new_ulid(), proposal_key=f"{a}|r1|0.3.0|1", review_id=a,
+                                   doc_id=demo_task(demo, a)["doc_id"], review_round=1, base_version="0.3.0",
+                                   prompt_version="1", requested_by="kim")
+    runner = thread_runner(demo, gate, workers=2, proposals=deps)
+    runner.start()
+    try:
+        with runner.slot() as submit:
+            submit(Job(a, "start"))
+        assert a_held.wait(FAIL_AFTER)
+        for job in (Job(a, "propose", proposal_id=record.proposal_id), Job(b, "start")):
+            with runner.slot() as submit:
+                submit(job)
+        assert b_review.wait(FAIL_AFTER)  # 둘째 작업 스레드가 A의 제안을 건너뛰고 B를 꺼냈다
+        assert generate.calls == [] and runner.pending == 1
+    finally:
+        gate.release.set()
+        runner.close()
+    assert seen == ["in_review"]  # 제안은 A의 처리 시작이 끝난 뒤에 돌았다
+    row = deps.store.get(record.proposal_id)
+    assert row is not None and row.status == "draft"
+
+
+class OpenCounter:
+    """open_graph 대역: 연 횟수와 닫힌 횟수를 센다. fail이면 열 때 예외."""
+
+    def __init__(self, inner: Callable[[], AbstractContextManager[Graph]], fail: bool = False) -> None:
+        self.inner, self.fail = inner, fail
+        self.opened = self.closed = 0
+
+    @contextmanager
+    def __call__(self) -> Iterator[Graph]:
+        if self.fail:
+            raise OSError("체크포인터 파일을 열 수 없다")
+        self.opened += 1
+        try:
+            with self.inner() as graph:
+                yield graph
+        finally:
+            self.closed += 1
+
+
+def test_graph_is_opened_once_and_shared_by_all_workers(demo: Backend) -> None:
+    opener = OpenCounter(demo.open_graph)
+    runner = Runner(demo.ctx, opener, max_queue=20, workers=3, proposals=demo.proposals)
+    runner.start()
+    assert opener.opened == 1
+    assert runner.worker_names == ("registry-runner-1", "registry-runner-2", "registry-runner-3")
+    reviews = [demo_upload(demo, spec) for spec in (SPEC_01, SPEC_03, SPEC_01, SPEC_03)]
+    for review_id in reviews:
+        with runner.slot() as submit:
+            submit(Job(review_id, "start"))
+    runner.close()  # 남은 작업을 모두 돌린 뒤 끝난다
+    assert (opener.opened, opener.closed) == (1, 1) and runner.worker_names == ()
+    assert [demo_task(demo, r)["status"] for r in reviews] == ["in_review"] * 4
+
+
+def test_graph_open_failure_fails_start(demo: Backend) -> None:
+    """D8: 그래프 열기 실패가 작업 스레드 안에서 조용히 죽지 않고 start()가 예외를 올린다. 스레드는 뜨지 않는다."""
+    runner = Runner(demo.ctx, OpenCounter(demo.open_graph, fail=True), max_queue=20, workers=2,
+                    proposals=demo.proposals)
+    with pytest.raises(OSError, match="체크포인터"):
+        runner.start()
+    assert runner.worker_names == ()
+    runner.close()
+
+
+def test_workers_must_be_positive(ctx: RegistryContext) -> None:
+    with pytest.raises(ValueError):
+        Runner(ctx, graph_factory(), max_queue=5, workers=0, proposals=fake_proposals(ctx.ops))
+
+
+def test_close_drains_all_jobs_with_two_workers(demo: Backend) -> None:
+    runner = Runner(demo.ctx, demo.open_graph, max_queue=20, workers=2, proposals=demo.proposals)
+    runner.start()
+    reviews = [demo_upload(demo, spec) for spec in (SPEC_01, SPEC_03, SPEC_01)]
+    for review_id in reviews:
+        with runner.slot() as submit:
+            submit(Job(review_id, "start"))
+    runner.close()
+    assert [demo_task(demo, r)["status"] for r in reviews] == ["in_review"] * 3
+    with pytest.raises(QueueClosed):
+        with runner.slot():
+            pass
+
+
+def test_done_runs_even_when_execute_raises(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    """execute가 예외를 밖으로 내도(기록 단계 밖의 결함) 그 검토 건이 '도는 중'에 갇히지 않고 다음 작업이 돈다."""
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    real = runner.execute
+    calls: list[str] = []
+
+    def boom_once(graph: Graph | None, job: Job) -> None:
+        calls.append(job.kind)
+        if len(calls) == 1:
+            raise RuntimeError("실행기 결함")
+        real(graph, job)
+
+    monkeypatch.setattr(runner, "execute", boom_once)
+    for _ in range(2):
+        with runner.slot() as submit:
+            submit(Job(review_id, "start"))
+    with pytest.raises(RuntimeError, match="실행기 결함"):
+        runner.run_pending()
+    assert runner.run_pending() == 1  # 같은 검토 건의 두 번째 작업이 꺼내진다
+    assert calls == ["start", "start"] and task(ctx, review_id)["status"] == "in_review"
+    runner.close()
+
+
+def test_failure_after_other_side_finished_does_not_overwrite(ctx: RegistryContext,
+                                                              caplog: pytest.LogCaptureFixture) -> None:
+    """P19: 작업이 도는 동안 다른 쪽이 검토 건을 in_review로 끝낸 뒤 이 작업이 실패하면 상태를 덮지 않고 경고만 남긴다.
+    service._drive도 같은 조건(processing 또는 이 실행의 노드가 쓴 상태)으로만 failed를 쓴다."""
+    assert ctx.ops is not None
+    ops = ctx.ops
+
+    def other_side_then_fail(state: dict[str, Any]) -> dict[str, Any]:
+        ops.update_review_task(state["review_id"], status="in_review")  # 다른 쪽(이 실행 밖의 운영 DB 쓰기)
+        raise ValueError("일부러 실패")
+
+    runner = Runner(ctx, graph_factory({"dedupe": other_side_then_fail}), max_queue=5, sync=True,
+                    proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    with runner.slot() as submit:
+        submit(Job(review_id, "start"))
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        runner.run_pending()
+    after = task(ctx, review_id)
+    assert after["status"] == "in_review" and after["failed_reason"] is None
+    assert "작업 실패를 상태에 쓰지 않음(이미 다른 상태 in_review)" in caplog.text
+    runner.close()
+
+
+def test_failure_of_own_written_status_is_recorded(ctx: RegistryContext,
+                                                   caplog: pytest.LogCaptureFixture) -> None:
+    """이 실행의 노드가 상태를 쓴 뒤(stage_review → in_review) 죽으면 failed로 남는다(자기가 쥔 상태). 경고는 없다."""
+
+    def stage_then_fail(state: Any, runtime: Any) -> dict[str, Any]:
+        stage_review(state, runtime)
+        raise ValueError("검토 대기 기록 뒤 죽음")
+
+    runner = Runner(ctx, graph_factory({"stage_review": stage_then_fail}), max_queue=5, sync=True,
+                    proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    with runner.slot() as submit:
+        submit(Job(review_id, "start"))
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        runner.run_pending()
+    after = task(ctx, review_id)
+    assert after["status"] == "failed" and "검토 대기 기록 뒤 죽음" in after["failed_reason"]
+    assert "작업 실패를 상태에 쓰지 않음" not in caplog.text
+    runner.close()
+
+
+def test_double_start_does_not_overwrite_finished_review(ctx: RegistryContext,
+                                                         caplog: pytest.LogCaptureFixture) -> None:
+    """D2 흉내: 같은 검토 건의 처리 시작이 둘 들어가면 첫 작업은 in_review로 끝나고, 둘째 작업의 RunAlreadyStarted는
+    상태를 failed로 덮지 않는다(P19)."""
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    for _ in range(2):
+        with runner.slot() as submit:
+            submit(Job(review_id, "start"))
+    with caplog.at_level(logging.WARNING, logger="registry.api.runner"):
+        assert runner.run_pending() == 2
+    after = task(ctx, review_id)
+    assert after["status"] == "in_review" and after["failed_reason"] is None
+    assert "RunAlreadyStarted" in caplog.text and "이미 다른 상태 in_review" in caplog.text
+    runner.close()
+
+
+def test_job_end_log_has_kind_review_thread_and_times(ctx: RegistryContext, caplog: pytest.LogCaptureFixture) -> None:
+    """P12: 작업 끝 로그에 종류·review_id·작업 스레드·대기·실행 시간·결과가 있다."""
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id = upload(ctx)
+    with runner.slot() as submit:
+        submit(Job(review_id, "start"))
+    with caplog.at_level(logging.INFO, logger="registry.api.runner"):
+        runner.run_pending()
+    ends = [r.getMessage() for r in caplog.records if r.getMessage().startswith("작업 끝")]
+    assert len(ends) == 1
+    pattern = (rf"작업 끝: start {review_id} 스레드 {re.escape(threading.current_thread().name)} "
+               r"대기 \d+\.\d{3}초 실행 \d+\.\d{3}초 결과 in_review")
+    assert re.fullmatch(pattern, ends[0]), ends[0]
+    runner.close()
+
+
+class CountingLock:
+    """threading.Lock 대역: 잡은 횟수와 지금 쥐고 있는지를 기록한다."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.acquired = 0
+        self.held = False
+
+    def __enter__(self) -> CountingLock:
+        self._lock.acquire()
+        self.acquired += 1
+        self.held = True
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.held = False
+        self._lock.release()
+
+
+class GuardedConn:
+    """sqlite3 연결 대역: 저장기 잠금을 쥐지 않은 채 연결을 쓰면 기록한다."""
+
+    GUARDED = frozenset({"cursor", "execute", "executescript", "commit"})
+
+    def __init__(self, inner: sqlite3.Connection, lock: CountingLock) -> None:
+        self.inner, self.lock = inner, lock
+        self.unguarded: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self.inner, name)
+        if name not in self.GUARDED:
+            return attr
+
+        def guarded(*args: Any, **kwargs: Any) -> Any:
+            if not self.lock.held:
+                self.unguarded.append(name)
+            return attr(*args, **kwargs)
+
+        return guarded
+
+
+def test_sqlite_saver_cursor_runs_under_its_lock(tmp_path: Path) -> None:
+    """체크포인터 잠금 회귀([25] R1, CR-008 P5). 작업 스레드가 SqliteSaver 하나를 같이 쓰는 판단의 근거:
+    put·put_writes·get_tuple이 매번 저장기 잠금을 지나고, 연결은 잠금 안에서만 쓰이며, 다른 스레드에서도 쓸 수 있다.
+    langgraph-checkpoint-sqlite를 올렸을 때 이 테스트가 깨지면 P5를 다시 판단한다."""
+    with SqliteSaver.from_conn_string(str(tmp_path / "checkpoints.sqlite")) as saver:
+        lock = CountingLock()
+        conn = GuardedConn(saver.conn, lock)
+        saver.lock = lock  # type: ignore[assignment]
+        saver.conn = conn  # type: ignore[assignment]
+        config: Any = {"configurable": {"thread_id": "t-1", "checkpoint_ns": ""}}
+        saved = saver.put(config, empty_checkpoint(), {"source": "input", "step": -1, "parents": {}}, {})
+        assert lock.acquired == 1
+        saver.put_writes(saved, [("status", "processing")], task_id="task-1")
+        assert lock.acquired == 2
+        found: list[Any] = []
+        other = threading.Thread(target=lambda: found.append(saver.get_tuple(saved)))  # 다른 스레드(check_same_thread=False)
+        other.start()
+        other.join(FAIL_AFTER)
+        assert found and found[0] is not None and found[0].pending_writes
+        assert lock.acquired == 3 and conn.unguarded == [] and not lock.held
+
+
+def test_lifespan_starts_runner_with_configured_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """수명 주기가 Runner에 workers=settings.api.runner_workers를 넘긴다. 끝나면 작업 스레드가 모두 닫힌다."""
+    base = load_settings(environ=GOLD_ENV, dotenv_path=None)
+    settings = base.model_copy(update={"api": base.api.model_copy(update={"runner_workers": 2})})
+    backend = build_backend(settings)
+    monkeypatch.setattr(app_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings: backend)
+    app = app_module.create_app()
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+        runner = app.state.services.runner
+        assert runner.workers == 2 and len(runner.worker_names) == 2
+    assert runner.worker_names == () and app.state.services is None
+
+
+def test_lifespan_fails_when_graph_cannot_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D8: 그래프(체크포인터)를 열지 못하면 앱 시작이 실패하고 조립을 닫는다."""
+    settings = load_settings(environ=GOLD_ENV, dotenv_path=None)
+    backend = build_backend(settings)
+    closed: list[bool] = []
+
+    def close() -> None:
+        closed.append(True)
+        backend.close()
+
+    broken = dataclasses.replace(backend, open_graph=OpenCounter(backend.open_graph, fail=True), close=close)
+    monkeypatch.setattr(app_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings: broken)
+    with pytest.raises(OSError, match="체크포인터"):
+        with TestClient(app_module.create_app()):
+            pass
+    assert closed == [True]
