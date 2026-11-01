@@ -826,3 +826,47 @@ C0는 슈퍼바이저의 묶음 계약 단위다. 그 뒤 백엔드 U1·U2·U4�
 3. D19·D20: `Reviewer` 200자·`Comment` 1000자로 확정. `ProposalRequestIn.reviewer`에도 같은 `Reviewer` 타입을 적용한다
 4. D13: A-21 기본 정렬은 `oldest`
 5. 승인: State Literal `recheck`, OpsRepo 메서드·인자(4.4절), `new_part_event` 표, `review_task` 열 넷, settings `review_queue.recheck_part_nos_max`, `IssueCode.label`
+
+---
+
+## 구현 중 달라진 점
+
+C0·U1~U4·W1·W2 구현에서 설계 본문과 달라진 것을 모았다(각 단위 보고와 코드로 대조). 본문은 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-004 절, 구현 기준 문안은 PRD #graph·#issues·#routing·#contract·#web-api('검토 흐름')·#ops-db('검토 대기 묶음과 재확인')·#runtime('재확인 기록')이다.
+
+### API 번호
+
+본문의 가번호 A-19~A-21이 그대로 확정 번호다(슈퍼바이저). 코드·계약·웹·PRD·DECISIONS 모두 이 번호를 쓴다. 묶음의 다른 번호는 CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32다.
+
+### 달라진 점
+
+| 단위 | 자리 | 설계 | 구현 | 이유 |
+|---|---|---|---|---|
+| C0 | `Comment` 허용 문자(D19, 4.1절 `_TEXT_ALLOW`) | 탭·LF·CR | 탭·LF·CR에 더해 U+3000(전각 공백)·U+00A0(줄바꿈 없는 공백). `Reviewer`는 그대로 엄격하다 | 슈퍼바이저 후속(25 v2 사소): 한국어 IME·붙여넣기에서 흔하다. Python 3.12 문자표에 없는 새 이모지(Cn) 거부는 의도로 표본 표에 적었다 |
+| U1 | 사건 쓰기(D4, 4.4절) | 방언별 `INSERT … ON CONFLICT(review_id) DO NOTHING` | CR-008 U1 도우미 `insert_or_ignore`(저장점 `begin_nested` + `IntegrityError`). 이미 있으면 저장점만 되돌리고 등록 기록은 그대로 커밋한다. `record_payload`·`record_registration`은 `write_session`, 대기열 조회는 `read_session` | 슈퍼바이저 결정(CR-008 v2 db 확인, 규칙 4가 이 지시를 대체). 결과(한 건, 등록 기록이 롤백되지 않음)는 같다 |
+| U1 | `dedupe_mark`의 범위(D3, 4.6절) | `dedupe_scope(snapshot(values.ontology_version), class_code, normalized)` | 추출 뒤(`lifecycle.is_extracted`: 클래스와 명세가 있음)이고 버전이 있을 때만 계산한다. 추출 전(저신뢰 매핑 등 dedupe가 돌지 않는 상태)이면 `family_root`·`blocking_key`를 null로 써 옛 범위를 지운다 | dedupe가 돌지 않는 State에서 범위를 만들면 '다시 돌려도 안 보일' 범위가 남는다. set_class 전 저신뢰 경로(7.1 ⑧)에서 표시가 생기지 않게 |
+| U1 | `IssueCode.label`(D14, 4.6절) | 새 필드 `label` | `IssueCode(kind, stages, label="")`의 **세 번째 필드**(기본값 `""`). `_state(label, *stages)`·`_feedback(label, *stages)`가 첫 인자로 받는다. 등록부 27개 코드 모두 비지 않은 고유 이름이고 테스트가 고정한다. PRD 6절 코드표의 '이름' 열은 U5가 더했고 등록부와 같은지 `test_issues.py`가 본다 | 기존 `IssueCode(kind, stages)` 호출을 깨지 않게 기본값을 두었다 |
+| U1 | `migrate review-queue --apply`(4.4절 '이전') | 한 트랜잭션 | 건마다 쓰기 트랜잭션 하나(`replace_queue_group`: 읽은 라운드보다 새 payload가 없고 저장된 값이 읽은 값과 같을 때만). 출력에 '읽은 뒤 바뀌어 건너뜀 n건' | 슈퍼바이저 후속: busy_timeout 5초 동안 API를 막지 않게. 조건부 쓰기라 결과는 같고 다시 돌리면 0건이다 |
+| U1 | `recheck_hints`의 상한(4.4절) | `ROW_NUMBER() … ≤ cap` | 창 함수를 서브쿼리(`.subquery()`) 안에서 매기고 바깥 `WHERE rn <= cap`. `_add_missing_columns`는 열마다 쓰기 엔진의 `begin()`(BEGIN IMMEDIATE)이고 `database is locked`도 다시 살펴보는 경로다 | 슈퍼바이저 후속: 창 함수는 WHERE에 못 쓴다. 동시 시작의 잠금 실패도 duplicate column과 같게 |
+| U1 | 테스트 기대값 변경 | — | `test_part_migration.py`(`MIGRATE_ORDER` 문자열과 하위 명령 목록에 `review-queue`), `test_payload_migration.py`(`review-payloads --apply` 뒤 '다음' 안내가 `MIGRATE_REVIEW_QUEUE`), `test_ops_concurrency.py`(`_add_missing_columns`가 살펴보는 열 목록에 CR-004 열 넷) | 이전 순서에 `review-queue`를 정합 확인 앞에 넣은 설계(4.4절) 그대로의 결과다. 판정 규칙은 바뀌지 않았다 |
+| U1 | 테스트 파일 | `test_register` 계열·`test_ops_web.py`·`test_ops_schema.py` | 새 `test_new_part_event.py`(사건·reconcile·AUTOINCREMENT), `test_ops_review_queue.py`(대기열 SQL·SQL ↔ Python 동등 표본), `test_recheck_watermark.py`(7.1 ①~⑫), `test_review_queue.py`, `test_queue_migration.py` | 기존 파일과 겹치지 않게 |
+| U2 | `ACTION_LABELS`(4.2절, 소유 U1) | U1이 `issues.py`에 `"recheck": "중복 다시 확인"` | U2도 같은 줄을 고쳤다(소유 밖, 값은 같음). 머지에서 U1의 두 줄 형식을 남겼다 | `decision._contract_error`의 `invalid_decision` 메시지가 `ACTION_LABELS`로 조치 이름을 만든다(추출 전 recheck → '지금은 중복 다시 확인을(를) 할 수 없습니다', `test_decision.py`) |
+| U2 | A-19 추출 전 409(D8, 4.3절) | `details.reason: "not_extracted"` | `details: {reason: "not_extracted", status}`(`status`는 검토 건 상태, 이 경로에서는 늘 `in_review`) | 다른 `INVALID_STATE`가 `details.status`를 싣는 꼴과 맞췄다. 화면은 `reason`만 본다 |
+| U2 | 테스트 파일 | `test_api_flow.py`·`test_runner.py`·`test_cli_*` | 새 `test_recheck_api.py`(A-19 흐름·검사 순서·422), `test_runner.py`(recheck 작업), `test_cli_resume.py`(입력 상한 BadParameter) | 기존 파일과 겹치지 않게 |
+| U3 | `document_view` 조립(D10, 4.3절) | `requests.documents`가 쪽 단위 저장분 수·재확인 힌트를 읽어 `DocumentView` | `views.document_view(..., *, queue: QueueFacts \| None = None)` 키워드 인자. 목록(A-11·A-21)은 `views.queue_facts(ctx, tasks)`로 쪽 단위 두 문장(저장분 수, 재확인 힌트)을 읽어 넘기고, 단건(A-01·A-03·A-04)은 없으면 그 검토 건 하나만 읽는다 | 단건 경로를 고치지 않고 목록 비용(6.6절)을 지킨다 |
+| U3 | 테스트 파일 | `test_api.py` | 새 `test_api_review_queue.py`(A-21·사유·`resume_actions`·A-05 값 길이), A-19 라우트 422 표본(`BAD_REVIEWERS`)은 `test_api_history.py`, 데모 백엔드 A-19~A-21은 `test_demo_backend.py`, 라우트의 저장소 드라이버 import 금지는 `test_import_boundaries.py` | 기존 파일과 겹치지 않게. 묶음 통합(batch2 `1300397`)에서 `test_api_review_queue.py` 픽스처를 CR-006의 `upload_dir` 제거·`download_gate`에 맞췄다(기대값 그대로) |
+| U4 | 결과 유도(D17, 4.6절 `review_history.py`) | 다음 payload에 invalid_decision → not_applied, reserve·register 이슈 → returned, 그 밖 applied. 없으면 상태로 | 같은 규칙을 `outcome_of(next_issues, status)`로: `invalid_decision`은 **review 단계**의 것만 보고 reserve·register 이슈보다 먼저 본다(둘 다면 not_applied), 되돌아옴의 단계는 `lifecycle.INVALIDATION["resume"]`. 상태 규칙은 `SETTLED_STATUSES = {registered, rejected, needs_review}` → applied, failed → failed, 그 밖(uploaded·processing·in_review) → pending. 결정이 없는 라운드는 읽지 않는다(`decision_rounds` = 결정 라운드 + 1) | 단계를 함께 봐야 다른 단계의 같은 코드에 흔들리지 않는다 |
+| U4 | 이력 항목 거르기(D18) | 계약 밖 `action`만 빼고 `omitted` | 그에 더해 항목을 만들 수 없는 행(라운드가 정수가 아니어 `ReviewHistoryEntry` 검증 실패 등)도 빼고 `omitted`로 센다(로그는 `action_id`만). 정렬은 (라운드, `created_at`) | 옛 행 하나가 응답 전체를 500으로 만들지 않게(D18의 취지) |
+| U4 | 테스트 파일 | `test_api.py` | 새 `test_api_history.py`(A-20 흐름·입력 상한 422·`details`에 원문 없음)와 `test_review_history.py`(순수 함수) | 기존 파일과 겹치지 않게. 422 처리기는 이미 pydantic 오류의 `input`을 싣지 않아(`loc`·`msg`만) `errors.py`를 고치지 않았다 |
+| W1 | 대기 화면 파일(8절 W1) | `ReviewQueuePage.tsx`, `pages/queue/*`(필요하면) | `pages/queue/QueueFilters.tsx`·`QueueRow.tsx`·`query.ts`로 나눴다. 쿼리 상태는 주소 검색 매개변수에 두되 기본값(`tab=all`, `order=oldest`, `page=1`)은 주소에서 뺀다 | 주소가 짧고 기본 화면의 주소가 하나다. 새 UI 라이브러리 없음 |
+| W1 | `proposal.test.tsx` | — | 목록 제안 배지 테스트의 대역만 A-11 → A-21(`ReviewQueuePage.example` 위에 행 셋, A-14·A-15는 빈 목록)로 바꿨다. 기대값은 그대로 | 검토 대기 화면이 A-11을 부르지 않는다 |
+| W2 | '중복 다시 확인' 보조 버튼 자리(5.2절) | 띠가 없으면 중복 후보 패널 머리의 보조 버튼 | 중복 후보 패널(`DuplicatePanel`) **바로 위 한 줄**(설명 '값은 그대로 두고 중복 후보만 지금 부품 마스터로 다시 찾습니다' + 보조 버튼). 띠가 있으면 띠의 주 버튼만 그린다. 비활성 조건은 저장분(`pending_edits`)에 더해 **저장하지 않은 입력**도('저장하지 않은 입력이 있습니다. 저장하고 반영하거나 입력을 지운 뒤 다시 확인하세요') | `DuplicatePanel`을 고치지 않고 같은 자리에 둔다. 입력 중인 값이 있는데 재확인하면 다음 라운드에서 그 입력의 근거가 바뀐다(서버는 저장분만 안다) |
+| W2 | 오류 배너(기존 동작 수정) | — | 재개가 실패한 뒤 다시 읽을 때(`load(keepError)`) 방금 보인 오류 배너(409 등)를 지우지 않는다 | 기존 화면은 실패 직후 다시 읽기가 배너를 지워 409 이유가 사라졌다(설계 7.3 W2 '409 오류 배너' 항목을 지키려면 필요했다) |
+| W2 | `proposal.test.tsx` | — | 대역에 A-20 경로 한 줄(`ReviewHistoryView.registered`). 기대값은 그대로 | 검토 화면이 진입 때 이력을 읽는다 |
+| U5 | PRD 예시 테스트 | — | `test_contracts.py`의 PRD resume 예시 줄 수 7 → 8(recheck 한 줄)과 그 줄이 계약을 통과하는지 확인. `test_issues.py`에 PRD 6절 '이름' 열 = `IssueCode.label` 비교를 더했다 | 설계 8절 U5가 PRD #contract에 recheck 예시를, #issues에 이름 열을 더한다 |
+
+### 남은 일(묶음 후속)
+
+- 사이드바 메뉴의 검토 대기 건수가 아직 A-11(`size=200`)로 센다. A-21 `counts.total`로 바꿀지 정한다(DECISIONS '남은 일')
+- 배포 전부터 대기 중인 건은 다음 재판정 전까지 재확인 표시가 없다(9절 R4, 의도)
+- LangGraph를 올릴 때 7.1 ⑥·⑩이 회귀 항목이다(6.2 (a), DECISIONS '남은 일')
+- PRD #layout 디렉터리 트리의 새 파일(`review_queue.py`·`review_history.py`·`queue_migration.py`·`text_safety.py`·`api/routes_queue.py`·`api/routes_history.py`·웹 `pages/queue/*`·`review/HistoryPanel.tsx`)은 묶음 문서 마무리 단위가 함께 반영한다
