@@ -1,9 +1,9 @@
 // S-04 부품 목록·상세. 왼쪽 목록에서 고르면 오른쪽에 상세가 열린다. (/parts, /parts/:partNo)
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { exportPart, getPart, listClasses, listParts } from '../api/client';
 import type { ClassNode, PartPage, PartView } from '../contract.gen';
-import { leafClasses } from '../components/Layout';
+import { ClassFilterBar } from '../components/ClassPicker';
 import { Button, ErrorBanner, Icon, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 
 const PREVIEW_ONLY = import.meta.env.VITE_ROUTER === 'memory'; // 미리보기 페이지에서는 파일 저장이 막혀 있다
@@ -12,14 +12,23 @@ export default function PartsPage() {
   const { partNo } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const cls = params.get('class') || 'ALL';
   const q = params.get('q') || '';
   const [qInput, setQInput] = useState(q);
   const [data, setData] = useState<PartPage | null>(null);
   const [tree, setTree] = useState<ClassNode[]>([]);
   const [error, setError] = useState<ShownError | null>(null);
+  // 사이드바 '모든 분류…'가 router state로 트리 패널을 열어 달라고 하면(CF5) 필터 막대를 새로 그려 패널을 연 채로 시작하고 state를 지운다
+  const [pickerOpens, setPickerOpens] = useState(0);
 
   useEffect(() => setQInput(q), [q]);
+
+  useEffect(() => {
+    if ((location.state as { openClassPicker?: boolean } | null)?.openClassPicker !== true) return;
+    setPickerOpens((n) => n + 1);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location.state, location.pathname, location.search, navigate]);
 
   useEffect(() => {
     listClasses().then(setTree, () => setTree([])); // A-15 (필터 버튼과 개수)
@@ -41,10 +50,6 @@ export default function PartsPage() {
     return () => clearTimeout(t);
   }, [qInput]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filters = [
-    { code: 'ALL', label: '전체', count: tree.reduce((s, c) => s + c.part_count, 0) },
-    ...leafClasses(tree).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))
-  ];
   const setCls = (code: string) => {
     const next = new URLSearchParams(params);
     if (code === 'ALL') next.delete('class'); else next.set('class', code);
@@ -72,18 +77,8 @@ export default function PartsPage() {
       </div>
 
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
-        <div className="flex items-center gap-space-xs overflow-x-auto pb-1 lg:pb-0">
-          <span className="font-label-sm text-label-sm text-outline px-space-xs uppercase tracking-wider whitespace-nowrap">분류</span>
-          {filters.map((c) => {
-            const on = c.code === cls;
-            return (
-              <button key={c.code} type="button" onClick={() => setCls(c.code)} aria-pressed={on}
-                className={`flex items-center gap-1.5 h-8 px-space-md rounded font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant'}`}>
-                <span>{c.label}</span>
-                <span className={`px-1.5 rounded-full text-[10px] ${on ? 'bg-white/20' : 'bg-surface-container-highest text-on-surface'}`}>{tree.length ? c.count : '-'}</span>
-              </button>
-            );
-          })}
+        <div className="flex-1 min-w-0">
+          <ClassFilterBar key={pickerOpens} tree={tree} value={cls} onChange={setCls} openInitially={pickerOpens > 0} />
         </div>
         <div className="relative flex items-center flex-1 lg:max-w-md">
           <Icon name="filter_alt" className="absolute left-space-md text-outline" />
@@ -127,7 +122,7 @@ export default function PartsPage() {
                       </td>
                       <td className={`py-space-sm px-space-md font-body-md-bold min-w-[12rem] ${on ? 'text-primary' : 'text-on-surface'}`}>{p.label}</td>
                       <td className="py-space-sm px-space-md">
-                        <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm whitespace-nowrap ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.class_label}</span>
+                        <span title={p.path_labels.join(' › ')} className={`inline-block max-w-[10rem] truncate align-bottom px-space-xs py-0.5 rounded font-label-sm text-label-sm ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.class_label}</span>
                       </td>
                       <td className="py-space-sm px-space-md text-right font-tabular-data text-outline whitespace-nowrap">{formatDate(p.created_at).slice(0, 10)}</td>
                     </tr>

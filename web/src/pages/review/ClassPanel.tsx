@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { listClasses } from '../../api/client';
 import type { ClassAssignment, ClassInfo, ClassNode, ClassSuggestion } from '../../contract.gen';
-import { leafClasses } from '../../components/Layout';
+import { leafClasses } from '../../lib/classTree';
 import { Button, Icon } from '../../components/ui';
 
 interface Props {
