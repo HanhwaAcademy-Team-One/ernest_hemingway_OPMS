@@ -18,7 +18,9 @@ from typing import Any, Literal
 from registry.contracts import ClassAssignment, ClassSuggestion, ProposalState
 from registry.lifecycle import CLASS_ONLY_ACTIONS
 from registry.ontology.compiled import CompiledOntology
-from registry.proposals.records import IN_FLIGHT_STATUSES, SUGGESTION_BASE_STATUSES, ProposalRecord, ProposalStatus
+from registry.proposals.records import (  # target_of는 records에 있다(지문 규칙과 함께, C10-0 db 검토 R2)
+    IN_FLIGHT_STATUSES, SUGGESTION_BASE_STATUSES, ProposalRecord, ProposalStatus, target_of,
+)
 
 RefuseReason = Literal["not_in_review", "extracted", "no_low_confidence"]
 RequestOutcome = Literal["refused", "existing", "new"]
@@ -67,14 +69,6 @@ def request_state(task: Mapping[str, Any], payload: Mapping[str, Any], proposals
     if same is not None and same.status != "failed":
         return RequestState("existing", existing=same)
     return RequestState("new")
-
-
-def target_of(proposal: ProposalRecord) -> str | None:
-    """제안의 목표 클래스. 관리자 수정본에 목표 클래스가 있으면 그것을 쓴다."""
-    edited = proposal.edited or {}
-    if edited.get("target_class"):
-        return str(edited["target_class"])
-    return proposal.target_class
 
 
 def human_approved(proposal: ProposalRecord) -> bool:

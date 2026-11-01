@@ -25,8 +25,9 @@ from registry.proposals.apply import (
     minor_bump, needed_files, proposal_lock, require_operator, revert_proposal,
 )
 from registry.proposals.draft import ProposalDraft, ProposalQuote, ProposedClass, ProposedConcept
+from registry.proposals.digest import content_digest
 from registry.proposals.records import ProposalStatus
-from registry.stores.ops_repo import SqlOpsRepo
+from registry.stores.ops_repo import OntologyProposalRow, SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from tests.ontology_util import FIXTURE_DIR
 from tests.proposal_util import (
@@ -804,3 +805,111 @@ def test_concept_row_bytes(tmp_path: Path, eol: str, store: SqlProposalStore, op
     concept = compiled(src, settings).concepts["SUS410"]
     assert (concept.pref_label, concept.broader, concept.selectable, concept.is_none) == (
         "SUS410, 마르텐사이트계", "Stainless", True, False)
+
+
+# ---------------------------------------------------------------- 웹 판단과 apply(CR-010 J2·J5·J11)
+
+
+def web_decide(store: SqlProposalStore, pid: str, decision: str = "accept", expected: str = "draft",
+               comment: str = "") -> None:
+    record = store.get(pid)
+    assert record is not None
+    assert store.decide(pid, decision=decision, expected=expected, reviewer="웹검토",  # type: ignore[arg-type]
+                        comment=comment, expected_digest=content_digest(record), basis_version="0.3.0") is not None
+
+
+def test_accepted_is_applied_and_reports_the_web_decision(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                         draft: ProposalDraft, base: CompiledOntology,
+                                                         settings: Settings) -> None:
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    web_decide(store, pid, comment="좋음")
+    result = apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
+    assert result.mode == "applied" and result.web_warnings == []
+    assert result.web_decision is not None and (result.web_decision.decision, result.web_decision.reviewer) == (
+        "accept", "웹검토")
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by) == ("approved", "admin")
+
+
+def test_draft_without_web_decision_is_still_applied(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                     draft: ProposalDraft, base: CompiledOntology,
+                                                     settings: Settings) -> None:
+    """웹 판단은 반영 게이트가 아니다(J5)."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    result = apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
+    assert result.mode == "applied" and result.web_decision is None and result.web_warnings == []
+
+
+def test_declined_is_refused_before_writing(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                            draft: ProposalDraft, base: CompiledOntology, settings: Settings) -> None:
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    pid = staged(store, ops, draft, base)
+    web_decide(store, pid, "decline", comment="중복")
+    with pytest.raises(ApplyError, match="declined"):
+        apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin")
+    assert_untouched(src, before)
+    assert store.get(pid).status == "declined"  # type: ignore[union-attr]
+
+
+def test_accepted_with_changed_content_or_edited_warns_and_continues(tmp_path: Path, store: SqlProposalStore,
+                                                                    ops: SqlOpsRepo, draft: ProposalDraft,
+                                                                    base: CompiledOntology,
+                                                                    settings: Settings) -> None:
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    web_decide(store, pid)
+    with ops.write_session() as s:  # 판단 뒤 검사 결과가 바뀌었다(지문이 달라진다)
+        row = s.get(OntologyProposalRow, pid)
+        assert row is not None
+        row.check_result = {"errors": [], "warnings": [], "impacts": ["바뀜"]}
+    result = apply_proposal(make_env(src, store, base, settings), pid, decided_by="admin", edited=edited_nut(draft))
+    assert result.mode == "applied"
+    assert [w.split("(")[0] for w in result.web_warnings] == [
+        "웹 등록 승인", "웹 등록 승인"] and "지문" in result.web_warnings[0] and "--edited" in result.web_warnings[1]
+    assert store.get(pid).status == "approved"  # type: ignore[union-attr]
+
+
+def test_web_decline_after_the_write_restores_files(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                    draft: ProposalDraft, base: CompiledOntology,
+                                                    settings: Settings) -> None:
+    """apply가 파일을 쓴 뒤 웹이 accepted → declined로 바꾸면 마지막 전이가 실패하고 조각을 걷어 낸다(J11, E38)."""
+    src = copy_source(tmp_path / "ontology")
+    before = snapshot_bytes(src)
+    pid = staged(store, ops, draft, base)
+    web_decide(store, pid)
+
+    class WebDeclines(LosingStore):
+        def transition(self, proposal_id: str, *, from_: set[ProposalStatus], to: ProposalStatus,
+                       **fields: Any) -> bool:
+            if to == "approved":
+                web_decide(self.store, proposal_id, "decline", "accepted", comment="다시 보자")
+            return self.store.transition(proposal_id, from_=from_, to=to, **fields)
+
+    with pytest.raises(ApplyError, match=r"draft·accepted → approved.*declined"):
+        apply_proposal(make_env(src, WebDeclines(store), base, settings), pid, decided_by="admin")
+    assert_untouched(src, before)
+    assert store.get(pid).status == "declined"  # type: ignore[union-attr]
+
+
+def test_aba_during_apply_succeeds_and_keeps_every_decision(tmp_path: Path, store: SqlProposalStore, ops: SqlOpsRepo,
+                                                            draft: ProposalDraft, base: CompiledOntology,
+                                                            settings: Settings) -> None:
+    """apply 도중 accepted → declined → accepted(ABA)면 apply는 성공하고 판단 행 셋이 과정을 남긴다(J11, 25 S5)."""
+    src = copy_source(tmp_path / "ontology")
+    pid = staged(store, ops, draft, base)
+    web_decide(store, pid)
+
+    class Aba(LosingStore):
+        def transition(self, proposal_id: str, *, from_: set[ProposalStatus], to: ProposalStatus,
+                       **fields: Any) -> bool:
+            if to == "approved":
+                web_decide(self.store, proposal_id, "decline", "accepted", comment="잠깐")
+                web_decide(self.store, proposal_id, "accept", "declined")
+            return self.store.transition(proposal_id, from_=from_, to=to, **fields)
+
+    assert apply_proposal(make_env(src, Aba(store), base, settings), pid, decided_by="admin").mode == "applied"
+    assert store.get(pid).status == "approved"  # type: ignore[union-attr]
+    assert [d.seq for d in store.decisions(pid, 10)] == [3, 2, 1]

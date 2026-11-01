@@ -29,6 +29,8 @@ ONTOLOGY_SYNC = "registry ontology sync"
 PROPOSAL_REVERT = "registry ontology proposal apply <proposal_id> --revert"  # 커밋 전 취소(approved → draft)
 PROPOSAL_RESET = "registry ontology proposal reset <proposal_id>"  # queued·running → failed(reset)
 PROPOSAL_MARK_SYNCED = "registry ontology proposal mark-synced"  # sync 뒤 표시(sync CLI가 성공 뒤 같은 함수를 부른다)
+# 웹 등록 승인(accepted)의 반영 대기열(CR-010 J12). reconcile 검사 14가 대기 목록과 함께 안내한다
+PROPOSAL_ACCEPTED_QUEUE = "registry ontology proposal list --status accepted"
 # 반영 뒤 회귀(E12): 커밋 먼저, 그다음 gold·평가, 마지막에 PR. sync는 머지된 커밋으로 한다
 PROPOSAL_REGRESSION = " → ".join((
     "브랜치에 커밋(apply가 출력한 메시지)", "uv run pytest -q tests/gold", "registry eval prepare",

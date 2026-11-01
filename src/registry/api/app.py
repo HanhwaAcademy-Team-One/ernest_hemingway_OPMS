@@ -26,6 +26,7 @@ from registry.api import routes_documents, routes_drafts, routes_ontology, route
 from registry.api import routes_history  # CR-004 A-20
 from registry.api import routes_queue  # CR-004 A-21
 from registry.api import routes_batches  # CR-006 A-26~A-28
+from registry.api import routes_proposal_review  # CR-010 A-33~A-35
 from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
@@ -63,7 +64,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                                      ontology_versions=backend.ontology_versions,
                                      download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
                                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
-                                     search_gate=ConcurrencyGate(settings.part_search.max_concurrent))  # B2-FIX-B
+                                     search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
+                                     proposal_graphs=backend.proposal_graphs)  # CR-010
     try:
         yield
     finally:
@@ -91,6 +93,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     v1.include_router(routes_history.router)  # CR-004 A-20
     v1.include_router(routes_queue.router)  # CR-004 A-21
     v1.include_router(routes_batches.router)  # CR-006 A-26~A-28
+    v1.include_router(routes_proposal_review.router)  # CR-010 A-33~A-35
     app.include_router(v1)
     # BUG-006. Host·Origin·Content-Type 검사(settings api.request_guard). 라우트를 모두 붙인 뒤에 본문 경로 표를 만들어 넘기고
     # (표를 만들지 못하면 앱 생성이 실패한다), 마지막에 붙여 가장 바깥에서 돈다(거부된 요청은 본문 상한·CORS·앱에 닿지 않는다)

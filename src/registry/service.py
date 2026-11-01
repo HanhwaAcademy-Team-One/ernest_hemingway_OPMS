@@ -32,7 +32,7 @@ from registry.llm.client import prompt_hashes, prompt_versions
 from registry.ontology.diff import bump_of
 from registry.ontology.source import OntologySource, OntologyVersionNotFound
 from registry.proposals import synced
-from registry.proposals.records import IN_FLIGHT_STATUSES, ProposalRecord, ProposalStore
+from registry.proposals.records import IN_FLIGHT_STATUSES, DecisionAudit, ProposalRecord, ProposalStore
 from registry.sources.audit import SourceFindings, audit_sources, leftovers_of
 from registry.sources.store import STREAM_CHUNK_BYTES, StoredSource, doc_key
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord, TaskStatus
@@ -489,6 +489,9 @@ def audit_processing(ops: OpsRepo) -> list[dict[str, Any]]:
         page += 1
 
 
+EMPTY_DECISION_AUDIT = DecisionAudit(problems=(), waiting_total=0, waiting=(), other_digest_version=0)
+
+
 @dataclass(frozen=True)
 class ReconcileReport:
     mismatched: list[dict[str, Any]]  # Neo4j에는 등록됐는데 운영 DB 검토 건이 registered가 아님(등록 순서 7 누락)
@@ -504,6 +507,8 @@ class ReconcileReport:
     sources: SourceFindings = field(default_factory=SourceFindings)  # 검사 10(CR-006): 원본 보관(보고만)
     # 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing, 보고만)
     idle_processing: list[dict[str, Any]] = field(default_factory=list)
+    # 검사 14(CR-010 X9): 웹 판단 기록. problems(①②③·orphan)는 어긋남 수에, accepted 대기(④)는 정보다(보고만)
+    proposal_decisions: DecisionAudit = field(default_factory=lambda: EMPTY_DECISION_AUDIT)
 
     @property
     def duplicate_numbers(self) -> int:
@@ -513,9 +518,11 @@ class ReconcileReport:
     @property
     def problems(self) -> int:
         """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 원본 보관 검사 10
-        + 표시 번호 검사 11 + 작업 없는 processing 검사 12). 다른 운영 DB의 건(unknown)은 세지 않는다."""
+        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 웹 판단 기록 검사 14의 어긋남). 다른 운영 DB의 건(unknown)과
+        검사 14의 accepted 대기(정보)는 세지 않는다."""
         return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
-                + self.sources.count + self.duplicate_numbers + len(self.idle_processing))
+                + self.sources.count + self.duplicate_numbers + len(self.idle_processing)
+                + len(self.proposal_decisions.problems))
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
@@ -537,6 +544,9 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
       보관소(ctx.sources)가 없으면 require가 실패한다(None 분기 없음)
     - 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing). 보고만 한다. 복구는 사람이
       서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 registry retry --from-processing으로 한다
+    - 검사 14(CR-010 X9): 웹 판단 기록(ProposalStore.decision_audit, 집합 질의). ① judged인데 판단 행이 없거나 마지막 판단의
+      도착 상태가 다름 ② 판단 행의 닫힌 값·짝이 틀림, 부모 제안이 없는 판단 행(orphan) ③ 판단 뒤 내용이 바뀐 accepted
+      ④ accepted 대기(정보, 개수 + 앞 proposal_review.max_waiting_reported건). 보고만 한다(--apply도 고치지 않는다)
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
     proposals는 ctx.ops와 같은 운영 DB의 제안 저장(Backend.proposals.store). 기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
@@ -566,7 +576,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
                            voided=voided, provenance=provenance, proposals=found, marked_applied=marked,
                            display_numbers=ops.duplicate_display_numbers(), sources=sources,
-                           idle_processing=audit_processing(ops))
+                           idle_processing=audit_processing(ops),
+                           proposal_decisions=proposals.decision_audit(settings.proposal_review.max_waiting_reported))
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,

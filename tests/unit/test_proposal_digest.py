@@ -73,7 +73,7 @@ def test_state_and_bookkeeping_do_not_change_the_digest(changes: dict[str, Any])
 
 
 def test_edited_body_and_target_take_precedence() -> None:
-    """수정본이 있으면 본문은 수정본이고, 목표 클래스는 followup.target_of 규칙(수정본의 target_class 먼저)이다."""
+    """수정본이 있으면 본문은 수정본이고, 목표 클래스는 records.target_of 규칙(수정본의 target_class 먼저)이다."""
     edited = {**BODY, "target_class": "Nut"}
     with_edit = record(edited=edited)
     assert content_digest(with_edit) == content_digest(record(draft=edited, target_class="Nut"))
@@ -84,3 +84,21 @@ def test_same_version() -> None:
     assert same_version(content_digest(record()))
     assert not same_version("v2:" + "0" * 64)
     assert not same_version("sha256:" + "0" * 64)
+
+
+# 지문 v1은 판단 행에 영구 저장되고 reconcile 14 ③·apply 경고가 나중에 다시 계산한다. 같은 알고리즘으로 기대값을 다시 계산하면
+# json.dumps의 표기(float 등)나 입력 규칙(records.target_of)이 바뀌어도 잡지 못하므로 문자열 리터럴로 고정한다(C10-0 db 검토 R2)
+FIXED = record(
+    draft={**BODY, "constraints": [{"class_code": "Nut", "prop": "nutHeight", "min": 0.5, "max": 12.25}]},
+    edited={**BODY, "target_class": "Nut", "reason": "관리자 수정 · 너트 높이 0.1 단위",
+            "constraints": [{"class_code": "Nut", "prop": "nutHeight", "min": 0.1, "max": 1e-07}]},
+    target_class="HexNut",
+    check_result={"errors": [], "warnings": [{"code": "tolerance_missing", "target": "Class:Nut", "message": "허용차 없음"}],
+                  "impacts": ["형제 1.5"]})
+FIXED_DIGEST = "v1:8104e65a03a563106a7dd0772a17f0dbb2902dd5c9e2280a7631b730fcd112dd"
+
+
+def test_fixed_record_digest_is_a_stable_literal() -> None:
+    assert content_digest(FIXED) == FIXED_DIGEST, (
+        "지문 v1의 값이 바뀌었다. 정규화·입력 규칙을 바꿨다면 DIGEST_VERSION을 올리고(v2:) reconcile 14가 판이 다른 지문을 "
+        "따로 세게 한다. 저장된 v1 지문이 모두 '판단 뒤 내용이 바뀜'으로 오보되지 않게 한다")

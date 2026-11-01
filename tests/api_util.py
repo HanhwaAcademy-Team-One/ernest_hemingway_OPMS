@@ -31,7 +31,7 @@ from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import ProductRepo
 from tests.conftest import TEST_ENV, part_no_format
-from tests.fakes import proposal_deps
+from tests.fakes import FakeGraphBuilder, proposal_deps
 
 SPECS = PROJECT_ROOT / "data" / "specs"
 ONTOLOGY = FileOntologySource(PROJECT_ROOT / "ontology")
@@ -113,7 +113,8 @@ class ApiFactory:
         svc = ApiServices(ctx=ctx, runner=runner, settings=conf, proposals=proposals, ontology_versions=versions,
                           download_gate=ConcurrencyGate(conf.api.max_concurrent_downloads),
                           batch_gate=ConcurrencyGate(conf.upload.batch.max_concurrent),
-                          search_gate=ConcurrencyGate(conf.part_search.max_concurrent))
+                          search_gate=ConcurrencyGate(conf.part_search.max_concurrent),
+                          proposal_graphs=FakeGraphBuilder())
         return Api(client=TestClient(create_app(svc)), services=svc)
 
 

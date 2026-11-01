@@ -37,6 +37,7 @@ from registry.ontology.compare import OntologyVersionDeps, VersionComparer
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
+from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.sources.local import LocalSourceStore
 from registry.sources.store import SourceFileStore
@@ -51,6 +52,9 @@ if TYPE_CHECKING:
 
 CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 GOLD_BACKEND = "gold"  # REGISTRY_BACKEND 값. 빈 값이면 운영 백엔드
+# 데모 전용 사양서·응답 짝(CR-010 X8): 너트 사양서(tests/fixtures/proposals의 사본)로 제안 → 그래프 → 웹 판단까지 간다.
+# gold 평가 입력(data/specs·data/gold)이 아니다
+DEMO_PROPOSALS = PROJECT_ROOT / "data" / "demo" / "proposals"
 BACKENDS = ("", GOLD_BACKEND)
 
 
@@ -193,6 +197,8 @@ class Backend:
     close: Callable[[], None]
     proposals: ProposalDeps
     ontology_versions: OntologyVersionDeps  # 온톨로지 버전 열람(CR-007 V2). 웹 API만 쓴다(노드는 쓰지 않는다)
+    # 제안 관계 그래프(CR-010 G14). ontology_versions의 카탈로그(스냅샷 캐시)와 proposals.history로 만든다. 웹 API만 쓴다
+    proposal_graphs: ProposalGraphBuilder
 
 
 def build_backend(settings: Settings) -> Backend:
@@ -207,9 +213,11 @@ def build_backend(settings: Settings) -> Backend:
     else:
         check_source_store_dir(settings)
         ctx, audit, proposals = _main_context(settings, server=True)
+        versions = neo4j_ontology_versions(settings, require(ctx.neo4j, "neo4j"))
         backend = Backend(ctx=ctx, audit=audit,
                           open_graph=lambda: open_graph(settings), close=lambda: close_context(ctx), proposals=proposals,
-                          ontology_versions=neo4j_ontology_versions(settings, require(ctx.neo4j, "neo4j")))
+                          ontology_versions=versions,
+                          proposal_graphs=proposal_graph_builder(settings, versions, ctx, proposals.history))
     try:
         _check_runner_workers(settings, backend.ctx.ops)
     except ValueError:
@@ -247,7 +255,8 @@ def _demo_backend(settings: Settings) -> Backend:
         products=products,
         ops=ops,
         parsers=build_parsers(settings.upload),
-        llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review),
+        llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review,
+                        extra=((DEMO_PROPOSALS, DEMO_PROPOSALS),)),  # 너트 사양서 → 온톨로지 제안(CR-010 X8)
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         settings=settings,
         review_mode=settings.REVIEW_MODE,
@@ -259,11 +268,25 @@ def _demo_backend(settings: Settings) -> Backend:
         ops.close()
         shutil.rmtree(work, ignore_errors=True)
 
-    # 데모는 버전 하나(FileOntologySource)라 제안 생성까지만 된다(E30). 응답은 GoldLibrary(data/gold)에서만 온다
+    # 데모는 버전 하나(FileOntologySource)라 제안 생성·그래프·웹 판단까지만 된다(apply 이후는 안 된다, E30·CR-010 X8).
+    # 응답은 GoldLibrary(data/gold, 데모 전용 짝 data/demo/proposals)에서만 온다
     proposals = _proposal_deps(ctx, ops, FileOntologyHistory(ontology))
+    versions = memory_ontology_versions(settings, ontology.compiled)
     return Backend(ctx=ctx, audit=InMemoryRegistryAudit(products),
                    open_graph=lambda: open_graph_at(work / "checkpoints.sqlite"), close=close, proposals=proposals,
-                   ontology_versions=memory_ontology_versions(settings, ontology.compiled))
+                   ontology_versions=versions,
+                   proposal_graphs=proposal_graph_builder(settings, versions, ctx, proposals.history))
+
+
+def proposal_graph_builder(settings: Settings, versions: OntologyVersionDeps, ctx: RegistryContext,
+                           history: OntologyHistory) -> ProposalGraphBuilder:
+    """제안 그래프 빌더의 조립 지점(CR-010 4.6절, 이 함수 하나). 현재 버전은 ctx.ontology, 스냅샷은 versions.catalog(CR-007
+    스냅샷 캐시를 함께 쓴다), 코드 이력은 history다. 운영은 Neo4jOntologySource·Neo4j 카탈로그·Neo4jOntologyHistory,
+    데모는 FileOntologySource·MemoryOntologyCatalog·FileOntologyHistory가 들어온다."""
+    from registry.proposals.graph_service import ProposalGraphService
+
+    return ProposalGraphService(source=require(ctx.ontology, "ontology"), catalog=versions.catalog, history=history,
+                                settings=settings)
 
 
 def ontology_version_deps(settings: Settings, catalog: OntologyCatalog) -> OntologyVersionDeps:

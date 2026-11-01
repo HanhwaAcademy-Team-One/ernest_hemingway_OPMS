@@ -13,6 +13,7 @@ from registry.config import Settings
 from registry.context import RegistryContext
 from registry.llm.client import load_prompt
 from registry.ontology.compare import OntologyVersionDeps
+from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import ProposalDeps
 
 # 온톨로지 제안 프롬프트(llm/prompts/ontology_proposal.md, CR-003 U3b). 멱등 키(proposal_key)의 prompt_version을 여기서 읽는다
@@ -40,6 +41,8 @@ class ApiServices:
     ontology_versions: OntologyVersionDeps
     # 부품 속성 검색(A-22)의 동시 수 게이트(B2-FIX-B). 수명 주기가 settings.part_search.max_concurrent로 만든다
     search_gate: ConcurrencyGate
+    # 온톨로지 제안 관계 그래프(CR-010 A-34, A-35 accept 판정). Backend.proposal_graphs와 같은 것(LRU·계산 슬롯을 갖는다)
+    proposal_graphs: ProposalGraphBuilder
     proposal_prompt_version: Callable[[], str] = proposal_prompt_version
 
 

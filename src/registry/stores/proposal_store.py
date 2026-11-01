@@ -24,16 +24,16 @@ import builtins
 from collections.abc import Iterable
 from typing import Any, get_args
 
-from sqlalchemy import ColumnElement, Subquery, and_, func, not_, or_, select, update
+from sqlalchemy import ColumnElement, Subquery, and_, case, func, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer, load_only
 
 from registry.ids import new_ulid
-from registry.proposals.digest import content_digest, same_version
+from registry.proposals.digest import content_digest, digest_of, same_version
 from registry.proposals.records import (
     DECISION_CHANNELS, ERROR_CODES, ERROR_MESSAGES, IN_FLIGHT_STATUSES, JUDGED_STATUSES, WEB_CHANNEL, WEB_DECISIONS,
     DecisionAudit, DecisionProblem, DecisionRecord, DigestMismatch, ProposalDecision, ProposalErrorCode, ProposalRecord,
-    ProposalStatus, ProposalSummaryRecord, can_transition,
+    ProposalStatus, ProposalSummaryRecord, can_transition, target_from,
 )
 from registry.stores.ops_repo import OntologyProposalDecisionRow, OntologyProposalRow, SqlOpsRepo, _now
 
@@ -83,7 +83,11 @@ _SUMMARY_COLUMNS = load_only(
     OntologyProposalRow.proposal_id, OntologyProposalRow.review_id, OntologyProposalRow.doc_id,
     OntologyProposalRow.status, OntologyProposalRow.base_version, OntologyProposalRow.target_class,
     OntologyProposalRow.requested_by, OntologyProposalRow.requested_at, OntologyProposalRow.updated_at,
-    OntologyProposalRow.draft, OntologyProposalRow.edited, OntologyProposalRow.check_result, raiseload=True)
+    OntologyProposalRow.draft, OntologyProposalRow.edited, OntologyProposalRow.check_result,
+    OntologyProposalRow.new_codes, raiseload=True)  # new_codes는 내용 지문(마지막 판단의 current, J15)용
+# 내용 지문의 입력 열(target_class 밖). reconcile 14 ③이 accepted 행에서만 읽는다
+_DIGEST_COLUMNS = (OntologyProposalRow.draft, OntologyProposalRow.edited, OntologyProposalRow.check_result,
+                   OntologyProposalRow.new_codes)
 # list()·_latest_first와 같은 순서: 처음 요청 시각, 같은 초면 proposal_id(ULID)의 역순(db 사소 2)
 _LATEST_ORDER = (OntologyProposalRow.requested_at.desc(), OntologyProposalRow.proposal_id.desc())
 
@@ -102,9 +106,13 @@ def _summary(row: OntologyProposalRow) -> ProposalSummaryRecord:
     return ProposalSummaryRecord(
         proposal_id=row.proposal_id, review_id=row.review_id, doc_id=row.doc_id,
         status=row.status,  # type: ignore[arg-type]  # DB 문자열(전이 표가 지킨다)
-        base_version=row.base_version, target_class=row.target_class, requested_by=row.requested_by,
+        base_version=row.base_version, target_class=target_from(row.edited, row.target_class),
+        requested_by=row.requested_by,
         requested_at=row.requested_at, updated_at=row.updated_at, body=row.edited or row.draft,
         check_result=row.check_result,
+        content_digest=digest_of(draft=row.draft, edited=row.edited, check_result=row.check_result,
+                                 new_codes=tuple(row.new_codes or ()), target_class=target_from(row.edited,
+                                                                                               row.target_class)),
     )
 
 
@@ -143,9 +151,8 @@ def _web_decision(decision: ProposalDecision, expected: ProposalStatus) -> Propo
     return to
 
 
-def _judged_problem(row: OntologyProposalRow, decided: OntologyProposalDecisionRow | None
-                    ) -> tuple[DecisionProblem | None, int]:
-    """reconcile 14 ①·③ 한 행. (어긋남 또는 None, 판이 달라 지문을 비교하지 않았으면 1)."""
+def _judged_problem(row: Any, decided: OntologyProposalDecisionRow | None) -> tuple[DecisionProblem | None, int]:
+    """reconcile 14 ①·③ 한 행(_judged_query의 결과 행). (어긋남 또는 None, 판이 달라 지문을 비교하지 않았으면 1)."""
     if decided is None:
         return DecisionProblem(kind="no_decision", proposal_id=row.proposal_id, status=row.status, decision_id=None,
                                detail="판단 기록 없음"), 0
@@ -157,7 +164,9 @@ def _judged_problem(row: OntologyProposalRow, decided: OntologyProposalDecisionR
         return None, 0
     if not same_version(decided.content_digest):
         return None, 1
-    if decided.content_digest != content_digest(_record(row, with_llm_output=False)):
+    now = digest_of(draft=row.draft, edited=row.edited, check_result=row.check_result,
+                    new_codes=tuple(row.new_codes or ()), target_class=target_from(row.edited, row.target_class))
+    if decided.content_digest != now:
         return DecisionProblem(kind="digest_changed", proposal_id=row.proposal_id, status=row.status,
                                decision_id=decided.decision_id,
                                detail=f"마지막 판단(seq {decided.seq}) 뒤 내용이 바뀜"), 0
@@ -335,6 +344,8 @@ class SqlProposalStore:
 
     def decide(self, proposal_id: str, *, decision: ProposalDecision, expected: ProposalStatus, reviewer: str,
                comment: str, expected_digest: str, basis_version: str | None) -> DecisionRecord | None:
+        """길이(reviewer·comment·basis_version)는 계약(ProposalDecisionIn)과 부르는 쪽이 지킨다(C10-0 db 검토 사소 3).
+        PostgreSQL에서 넘치면 DataError로 드러난다."""
         to = _web_decision(decision, expected)
         if not isinstance(reviewer, str) or not reviewer.strip():
             raise ValueError("reviewer는 공백이 아닌 문자열이어야 한다")
@@ -399,29 +410,50 @@ class SqlProposalStore:
     def decision_audit(self, waiting_limit: int) -> DecisionAudit:
         if waiting_limit < 0:
             raise ValueError(f"waiting_limit은 0 이상이어야 한다: {waiting_limit}")
-        last = _last_seq()
-        judged = (select(P, D).options(_NO_LLM_OUTPUT)
-                  .outerjoin(last, last.c.proposal_id == P.proposal_id)
-                  .outerjoin(D, and_(D.proposal_id == last.c.proposal_id, D.seq == last.c.max_seq))
-                  .where(P.status.in_(sorted(JUDGED_STATUSES)))
-                  .order_by(P.requested_at, P.proposal_id))
-        bad = (select(D, P.status).join(P, P.proposal_id == D.proposal_id)
-               .where(not_(_valid_decision_row())).order_by(D.proposal_id, D.seq))
         problems: builtins.list[DecisionProblem] = []
         waiting: builtins.list[str] = []
         other_version = 0
         with self.ops.read_session() as s:
-            for row, decided in s.execute(judged):
+            for row in s.execute(_judged_query()):
                 if row.status == ACCEPTED:
                     waiting.append(row.proposal_id)
-                problem, skipped = _judged_problem(row, decided)
+                problem, skipped = _judged_problem(row, row.OntologyProposalDecisionRow)
                 other_version += skipped
                 if problem is not None:
                     problems.append(problem)
-            for decided, status in s.execute(bad):
-                problems.append(DecisionProblem(
-                    kind="bad_value", proposal_id=decided.proposal_id, status=status, decision_id=decided.decision_id,
-                    detail=(f"decision={decided.decision!r} channel={decided.channel!r} "
-                            f"{decided.from_status!r} -> {decided.to_status!r}")))
+            for decided, status in s.execute(_bad_rows_query()):
+                problems.append(_bad_row(decided, status))
         return DecisionAudit(problems=tuple(problems), waiting_total=len(waiting),
                              waiting=tuple(waiting[:waiting_limit]), other_digest_version=other_version)
+
+
+def _accepted_only(column: Any) -> Any:
+    """accepted 행에서만 읽는 본문 열. declined는 지문을 비교하지 않으므로(③은 accepted만) NULL로 둔다(C10-0 db 검토 사소 1)."""
+    return case((P.status == ACCEPTED, column), else_=None).label(column.key)
+
+
+def _judged_query() -> Any:
+    """judged 제안 LEFT JOIN 마지막 판단(max(seq)) 질의 하나(db R6). 처음 요청 시각순(오래된 것 먼저).
+    본문(draft·edited·check_result·new_codes)은 accepted 행만 읽는다."""
+    last = _last_seq()
+    return (select(P.proposal_id, P.status, P.target_class, *(_accepted_only(c) for c in _DIGEST_COLUMNS), D)
+            .outerjoin(last, last.c.proposal_id == P.proposal_id)
+            .outerjoin(D, and_(D.proposal_id == last.c.proposal_id, D.seq == last.c.max_seq))
+            .where(P.status.in_(sorted(JUDGED_STATUSES)))
+            .order_by(P.requested_at, P.proposal_id))
+
+
+def _bad_rows_query() -> Any:
+    """값·짝이 틀린 판단 행과 부모 제안 행이 없는 판단 행(outerjoin, C10-0 db 검토 R1). 제안별·seq순."""
+    return (select(D, P.status).outerjoin(P, P.proposal_id == D.proposal_id)
+            .where(or_(P.proposal_id.is_(None), not_(_valid_decision_row()))).order_by(D.proposal_id, D.seq))
+
+
+def _bad_row(decided: OntologyProposalDecisionRow, status: str | None) -> DecisionProblem:
+    if status is None:
+        return DecisionProblem(kind="orphan", proposal_id=decided.proposal_id, status=None,
+                               decision_id=decided.decision_id, detail=f"제안 행이 없는 판단(seq {decided.seq})")
+    return DecisionProblem(
+        kind="bad_value", proposal_id=decided.proposal_id, status=status, decision_id=decided.decision_id,
+        detail=(f"decision={decided.decision!r} channel={decided.channel!r} "
+                f"{decided.from_status!r} -> {decided.to_status!r}"))

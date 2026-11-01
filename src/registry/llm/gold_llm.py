@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -84,11 +84,22 @@ class GoldLibrary:
 
     호출이 속한 검토 건(config의 thread_id = review_id)의 업로드 파일 SHA-256을 sha_of_review로 받아, 같은 해시의
     data/specs 사양서의 .llm.json 응답을 준다. 검토 건마다 GoldLLM 하나를 두므로 재추출·set_class 뒤 추출도 순서대로 나온다.
+    extra는 (사양서 폴더, 응답 폴더) 짝을 더 준다. 데모 전용 짝 data/demo/proposals(너트 사양서와 온톨로지 제안 응답, CR-010 X8)가
+    쓴다(gold 평가 입력인 data/specs·data/gold는 건드리지 않는다). 서로 다른 사양서가 같은 해시면 시작할 때 ValueError다.
     """
 
-    def __init__(self, specs_dir: Path, gold_dir: Path, sha_of_review: Callable[[str], str | None]) -> None:
-        self._gold_by_sha = {_sha256(spec): gold_dir / f"{spec.stem}.llm.json" for spec in sorted(specs_dir.iterdir())
-                             if spec.is_file() and (gold_dir / f"{spec.stem}.llm.json").is_file()}
+    def __init__(self, specs_dir: Path, gold_dir: Path, sha_of_review: Callable[[str], str | None], *,
+                 extra: Sequence[tuple[Path, Path]] = ()) -> None:
+        self._gold_by_sha: dict[str, Path] = {}
+        for spec_dir, answer_dir in ((specs_dir, gold_dir), *extra):
+            for spec in sorted(spec_dir.iterdir()):
+                answer = answer_dir / f"{spec.stem}.llm.json"
+                if not spec.is_file() or not answer.is_file():
+                    continue
+                sha = _sha256(spec)
+                if sha in self._gold_by_sha:
+                    raise ValueError(f"데모 백엔드: {spec}와 같은 해시의 사양서가 이미 있다({self._gold_by_sha[sha]}의 짝)")
+                self._gold_by_sha[sha] = answer
         self._sha_of_review = sha_of_review
         self._per_review: dict[str, GoldLLM] = {}
         self._lock = threading.Lock()
@@ -99,8 +110,8 @@ class GoldLibrary:
                 sha = self._sha_of_review(review_id)
                 path = self._gold_by_sha.get(sha or "")
                 if path is None:
-                    raise GoldNotFound(f"데모 백엔드: 이 문서(sha256 {sha})와 같은 data/specs 사양서가 없다. "
-                                       "data/specs의 파일을 그대로 올려야 한다")
+                    raise GoldNotFound(f"데모 백엔드: 이 문서(sha256 {sha})와 같은 data/specs(또는 data/demo/proposals) "
+                                       "사양서가 없다. 그 폴더의 파일을 그대로 올려야 한다")
                 self._per_review[review_id] = GoldLLM.from_file(path)
             return self._per_review[review_id]
 

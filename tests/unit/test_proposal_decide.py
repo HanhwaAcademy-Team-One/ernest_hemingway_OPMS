@@ -443,3 +443,39 @@ def test_decision_audit_is_set_queries_in_one_session(ops: SqlOpsRepo, store: Sq
     assert not any("llm_output" in s for s in statements)
     with ops.read_session() as s:  # 판단 행이 실제로 있다(검사 대상이 비어 있지 않다)
         assert len(s.scalars(select(OntologyProposalDecisionRow)).all()) == 3
+
+
+def test_decision_audit_reports_orphan_decision_rows(ops: SqlOpsRepo, store: SqlProposalStore) -> None:
+    """부모 제안 행이 없는 판단 행(SQLite는 외래 키를 강제하지 않는다)은 orphan으로 보고한다(C10-0 db 검토 R1)."""
+    pid = drafted(store, ops, 1)
+    decide(store, pid)
+    with ops.write_session() as s:
+        s.add(OntologyProposalDecisionRow(
+            decision_id="O" * 26, proposal_id="X" * 26, seq=1, decision="accept", from_status="draft",
+            to_status="accepted", reviewer="kim", comment="", channel="web", content_digest="v1:" + "0" * 64,
+            basis_version=None, decided_at="2026-11-02T00:00:00+00:00"))
+    audit = store.decision_audit(waiting_limit=5)
+    assert [(p.kind, p.proposal_id, p.status, p.decision_id) for p in audit.problems] == [
+        ("orphan", "X" * 26, None, "O" * 26)]
+    assert audit.waiting == (pid,)
+
+
+def test_decision_audit_reads_bodies_of_accepted_rows_only(ops: SqlOpsRepo, store: SqlProposalStore) -> None:
+    """declined 행의 본문 열은 NULL로 읽는다(지문은 accepted만 비교, C10-0 db 검토 사소 1). 질의는 여전히 둘이다."""
+    accepted = drafted(store, ops, 1)
+    decide(store, accepted)
+    declined = drafted(store, ops, 2)
+    decide(store, declined, "decline", comment="보류")
+    _force(ops, declined, edited={**BODY, "reason": "판단 뒤 수정"})  # declined는 ③ 대상이 아니다
+    statements = Statements(ops.engine).of(lambda: store.decision_audit(10))
+    judged = next(s for s in statements if s.startswith("SELECT") and "max(" in s and "ontology_proposal.status IN" in s)
+    assert "CASE WHEN" in judged and judged.count("CASE WHEN") == 4
+    assert store.decision_audit(10).problems == ()
+
+
+def test_page_rows_carry_the_content_digest(ops: SqlOpsRepo, store: SqlProposalStore) -> None:
+    """목록 요약의 지문은 content_digest(행)와 같다(수정본의 목표 클래스 포함). 마지막 판단의 current(J15)에 쓴다."""
+    pid = drafted(store, ops, 1)
+    _force(ops, pid, edited={**BODY, "target_class": "Nut", "reason": "수정"})
+    rows, total, _ = store.page({"draft"}, 0, 10)
+    assert total == 1 and rows[0].content_digest == digest_of(store, pid)

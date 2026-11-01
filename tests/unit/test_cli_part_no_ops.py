@@ -31,7 +31,7 @@ from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.conftest import TEST_ENV, part_no_format
-from tests.fakes import no_generate
+from tests.fakes import FakeGraphBuilder, no_generate
 
 SPEC = PROJECT_ROOT / "data" / "specs" / "spec_01_hexbolt_clean.md"
 GOLD = PROJECT_ROOT / "data" / "gold" / "spec_01_hexbolt_clean.llm.json"
@@ -66,7 +66,8 @@ def runner(ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
                                  generate=no_generate)
         return Backend(ctx=ctx, audit=InMemoryRegistryAudit(repo(ctx)),
                        open_graph=lambda: nullcontext(graph), close=lambda: None,  # ctx는 픽스처가 닫는다
-                       proposals=proposals, ontology_versions=memory_ontology_versions(_settings, ctx.ontology.compiled))
+                       proposals=proposals, ontology_versions=memory_ontology_versions(_settings, ctx.ontology.compiled),
+                       proposal_graphs=FakeGraphBuilder())
 
     monkeypatch.setattr(cli, "_pipeline", pipeline)
     monkeypatch.setattr(cli, "build_backend", backend)

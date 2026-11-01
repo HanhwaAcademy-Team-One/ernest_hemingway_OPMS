@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import hashlib
+import shutil
+from pathlib import Path
+
 import pytest
 from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel
 
 from registry.config import PROJECT_ROOT
-from registry.llm.gold_llm import GoldLLM, GoldLLMExhausted
+from registry.llm.gold_llm import GoldLibrary, GoldLLM, GoldLLMExhausted, GoldNotFound
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput, OntologyProposalOutput
 
 GOLD = PROJECT_ROOT / "data" / "gold"
@@ -68,3 +72,27 @@ def test_gold_files_without_proposals_have_no_proposal_response() -> None:
     assert llm.calls == {"class_mapping": 0, "extract": 0} and llm.remaining("ontology_proposal") == 0
     with pytest.raises(GoldLLMExhausted):
         llm.with_structured_output(OntologyProposalOutput).invoke("x")
+
+
+# ---------------------------------------------------------------- 데모 전용 짝(CR-010 X8)
+
+
+def test_library_finds_extra_pairs_by_hash() -> None:
+    demo = PROJECT_ROOT / "data" / "demo" / "proposals"
+    sha = hashlib.sha256((demo / "nut_spec.md").read_bytes()).hexdigest()
+    library = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: sha, extra=((demo, demo),))
+    out = library.for_review("R1").with_structured_output(OntologyProposalOutput).invoke("x")
+    assert out.target_class == "HexNut"
+    plain = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: sha)
+    with pytest.raises(GoldNotFound):
+        plain.for_review("R1")
+
+
+def test_library_refuses_two_specs_with_the_same_hash(tmp_path: Path) -> None:
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    spec = next(p for p in sorted((PROJECT_ROOT / "data" / "specs").iterdir()) if (GOLD / f"{p.stem}.llm.json").is_file())
+    shutil.copy(spec, copy / "same.md")
+    shutil.copy(GOLD / f"{spec.stem}.llm.json", copy / "same.llm.json")
+    with pytest.raises(ValueError, match="같은 해시"):
+        GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: None, extra=((copy, copy),))

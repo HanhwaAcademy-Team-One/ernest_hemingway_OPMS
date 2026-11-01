@@ -15,7 +15,8 @@ from registry import review_queue
 from registry.api.errors import ApiException
 from registry.contracts import (
     CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
-    OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView, ProposalQuote,
+    OntologyProposalSummary, OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView,
+    ProposalDecisionView, ProposalQuote, ProposalSummaryCounts,
     ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
     ProposedPropertyView, RecheckHint, ResumeAction, ReviewReasons, StageView, UploadBatchRef,
 )
@@ -25,7 +26,10 @@ from registry.lifecycle import resume_actions_for
 from registry.ontology.compiled import CompiledOntology
 from registry.part_search import Criterion, SearchResult  # CR-005
 from registry.proposals import followup
-from registry.proposals.records import ERROR_MESSAGES, ProposalDeps, ProposalRecord, proposal_key
+from registry.proposals.digest import content_digest
+from registry.proposals.records import (
+    ERROR_MESSAGES, DecisionRecord, ProposalDeps, ProposalRecord, ProposalSummaryRecord, proposal_key,
+)
 from registry.sources.media import source_kind_of
 from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord, SourceDocRecord, UploadBatchRecord
 
@@ -152,7 +156,7 @@ def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, 
         **payload, "document": document.model_dump(mode="json"),
         "pending_edits": {k: d["value"] for k, d in drafts.items()},
         "pending_edits_stale": any(d["review_round"] != payload["review_round"] for d in drafts.values()),
-        "ontology_proposal": proposal_view(records[0]).model_dump(mode="json") if records else None,
+        "ontology_proposal": latest_proposal_view(proposals, records),
         "class_suggestion": suggestion.model_dump(mode="json") if suggestion else None,
         "can_request_proposal": can_request_proposal(ctx, task, payload, records, prompt_version),
         "class_assignment": assignment.model_dump(mode="json") if assignment else None,
@@ -161,6 +165,14 @@ def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, 
 
 
 # ---------------------------------------------------------------- 온톨로지 제안(CR-003)
+
+
+def latest_proposal_view(proposals: ProposalDeps, records: Sequence[ProposalRecord]) -> dict[str, Any] | None:
+    """A-04의 ontology_proposal: 최신 제안과 그 마지막 웹 판단(CR-010, 쿼리 하나)."""
+    if not records:
+        return None
+    last = proposals.store.last_decisions([records[0].proposal_id]).get(records[0].proposal_id)
+    return proposal_view(records[0], last).model_dump(mode="json")
 
 
 def current_snapshot(ctx: RegistryContext) -> CompiledOntology:
@@ -247,9 +259,19 @@ def _check(d: Mapping[str, Any] | None) -> ProposalCheckView | None:
                              impacts=list(d.get("impacts") or []))
 
 
-def proposal_view(record: ProposalRecord) -> OntologyProposalView:
+def decision_view(decided: DecisionRecord, status: str, digest: str) -> ProposalDecisionView:
+    """판단 행 → 응답. current는 '이 판단이 지금 유효한가'(도착 상태 = 지금 상태이고 지문 = 지금 지문, J15)를 서버가 정한다."""
+    return ProposalDecisionView(
+        decision_id=decided.decision_id, seq=decided.seq, decision=decided.decision, from_status=decided.from_status,
+        to_status=decided.to_status, reviewer=decided.reviewer, comment=decided.comment,
+        content_digest=decided.content_digest, basis_version=decided.basis_version, decided_at=decided.decided_at,
+        current=decided.to_status == status and decided.content_digest == digest)
+
+
+def proposal_view(record: ProposalRecord, last: DecisionRecord | None = None) -> OntologyProposalView:
     """제안 행 → 응답. 내용은 관리자 수정본이 있으면 수정본, 없으면 정규형 제안이다. llm_output(원본)은 내보내지 않는다.
-    계약 필드만 골라 옮긴다(정규형에 계약 밖 키가 있어도 응답에 섞이지 않는다). 오류 문장은 코드별 고정 문장이다(E42)."""
+    계약 필드만 골라 옮긴다(정규형에 계약 밖 키가 있어도 응답에 섞이지 않는다). 오류 문장은 코드별 고정 문장이다(E42).
+    last는 마지막 웹 판단(CR-010, store.state·last_decisions가 읽은 것)이다."""
     body: Mapping[str, Any] = record.edited or record.draft or {}
     return OntologyProposalView(
         proposal_id=record.proposal_id, review_id=record.review_id, review_round=record.review_round,
@@ -264,7 +286,38 @@ def proposal_view(record: ProposalRecord) -> OntologyProposalView:
         decided_by=record.decided_by, decision_reason=record.decision_reason, applied_version=record.applied_version,
         superseded_by=record.superseded_by, error_code=record.error_code,
         error=ERROR_MESSAGES[record.error_code] if record.error_code else None,
+        last_decision=decision_view(last, record.status, content_digest(record)) if last else None,
     )
+
+
+def summary_counts(body: Mapping[str, Any] | None, check: Mapping[str, Any] | None) -> ProposalSummaryCounts:
+    """A-33 목록의 개수. 표기는 새 클래스의 표기 수 합이다."""
+    body = body or {}
+    classes = list(body.get("classes") or [])
+    return ProposalSummaryCounts(
+        classes=len(classes), properties=len(body.get("properties") or []), concepts=len(body.get("concepts") or []),
+        terms=sum(len(c.get("terms") or []) for c in classes),
+        check_errors=len((check or {}).get("errors") or []), check_warnings=len((check or {}).get("warnings") or []))
+
+
+def target_label(body: Mapping[str, Any] | None, target: str | None) -> str | None:
+    """목표 클래스의 라벨(제안 본문의 label_ko, LLM 문자열). 본문에 없는 클래스(기존 클래스 목표)면 None."""
+    for c in (body or {}).get("classes") or []:
+        if c.get("code") == target:
+            return str(c.get("label_ko") or c.get("label_en") or target)
+    return None
+
+
+def proposal_summary(row: ProposalSummaryRecord, review_no: str | None,
+                     last: DecisionRecord | None) -> OntologyProposalSummary:
+    """A-33 목록 한 줄. 목표 클래스(target_of 규칙)와 지문은 저장소가 계산한 값이다."""
+    target = row.target_class
+    return OntologyProposalSummary(
+        proposal_id=row.proposal_id, review_id=row.review_id, review_no=review_no, status=row.status,
+        base_version=row.base_version, target_class=target, target_label=target_label(row.body, target),
+        requested_by=row.requested_by, requested_at=row.requested_at, updated_at=row.updated_at,
+        counts=summary_counts(row.body, row.check_result),
+        last_decision=decision_view(last, row.status, row.content_digest) if last else None)
 
 
 def _class_parts(snapshot: CompiledOntology, class_code: str) -> tuple[str, list[str], list[str]]:
