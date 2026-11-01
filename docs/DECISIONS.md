@@ -585,6 +585,66 @@ CR-003 승인본(E14)은 CLAUDE.md 개정을 문서 단위(U6)가 반영한다�
 - **제안: '명령어' 절에 한 줄 추가**(설계서 3절 'CLAUDE.md'의 '명령어에 `registry ontology proposal …`를 더한다'). 문장은 사용자가 정한다. 예: "- 온톨로지 제안(관리자, 서버와 같은 DATABASE_URL로): uv run registry ontology proposal list | show <id> | apply <id> [--edited PATH] | revert <id> | reject <id> | reset <id> | mark-synced (apply는 커밋하지 않는다. 커밋 → gold·eval → PR·머지 → ontology sync)"
 - PRD는 개정이 아니라 보완이다. 개발 순서 끝 '확장 기능: 스키마 자동 추출'과 D2의 방향(초안은 YAML 변경으로만, 사람이 검수)을 그대로 따른다
 
+## CR-005 부품 탐색: 속성 검색·분류 필터 (11/01)
+
+상세 설계와 근거는 [`docs/changes/CR-005-part-search.md`](changes/CR-005-part-search.md)(v2 승인, 결정 PS1~PS24·CF1~CF6, BUG-003)다. 원문 이슈는 #8 "비슷한 속성값을 가진 부품 검색"과 #14 "분류 필터가 많아질 때의 표시"다. '이름이 아니라 정규화된 속성으로 찾는다'를 검색에도 적용해, 추출과 같은 정규화 함수로 입력을 정규형으로 바꿔 비교하는 읽기 전용 API 둘과 화면을 더했고, 부품 목록의 분류 필터를 빠른 버튼과 트리 패널로 바꿨다.
+
+구현은 2차 묶음 통합 브랜치 `batch2`에서 단위로 나눠 했다: U1(정규화 분리 + BUG-003)·C0(계약, 묶음 공통 `contract_version` "4") → U2(검색 코어) → U3(웹 API) → U5(웹 속성 검색), U4(웹 분류 필터)는 병렬 → U6(문서, 검색 본문 상한 행). 본문과 달라진 점은 설계서 끝 '구현 중 달라진 점'에 모았다. PRD에는 맨 앞 'CR-005 변경'과 #web-api(A-22·A-23 행, '부품 속성 검색' 문단), #nodes('정규화(04)의 값 규칙'), #neo4j('부품 속성 검색'), #storage(10.6절 `search_candidates`와 '부품 속성 검색의 정규화와 설정')를 반영했다. State 필드, 이슈 코드, interrupt payload·resume 형식, Neo4j 그래프 모델·인덱스, 운영 DB 스키마, 의존성, `ontology/`, gold 기대값, A-08은 바꾸지 않았다.
+
+**API 번호 대응**(설계서 본문은 가번호 그대로 둔다. 묶음 전체 번호는 슈퍼바이저가 확정했다)
+
+| 설계서 가번호 | 확정 번호 | 경로 |
+| --- | --- | --- |
+| A-19 | A-22 | `POST /parts/search` |
+| A-20 | A-23 | `GET /classes/{class_code}/search-properties` |
+
+### 결정 요약
+
+번호는 설계서 3절의 결정 번호다. 출처: **설계** = 설계서 v2. **구현** = 구현 중 바꾼 것(설계서 '구현 중 달라진 점').
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| PS1·PS16 | 새 읽기 전용 API 둘: A-22 검색(JSON 본문 `PartSearchIn`), A-23 검색 칸 정의. A-08은 바꾸지 않는다. 판단은 `part_search.py`, 표시는 `views.py`, 라우트는 예외를 오류 본문으로 바꾸기만 한다. 운영 DB·체크포인터·실행기를 쓰지 않는다 | 설계 |
+| PS2 | 분류는 필수(리프 또는 상위, 상위면 하위 전부). 스냅샷에 없으면 404 `CLASS_NOT_FOUND`(A-08은 지금처럼 빈 목록) | 설계 |
+| PS3·PS18 | 검색 칸 = 범위 안 리프들의 유효 속성 합집합(일부 리프에만 있으면 `partial`). 라벨·자료형·기준 단위·`kinds`·핵심·블로킹·개념 선택지는 서버가 준다. **구현**: 선택지의 `expands_to`와 조건의 개념 펼침이 `CompiledOntology.selectable_under` 하나를 쓴다 | 설계 → 구현 |
+| PS4 | 입력값은 추출과 같은 순수 함수로 정규화한다. 함수를 `nodes/normalize.py`에서 `normalizing.py`로 옮겨 노드와 검색이 함께 import한다 | 설계 |
+| PS5 | decimal은 같음·범위(경계 포함, 허용오차 미적용, 단위가 없으면 기준 단위로 간주하고 메모), string·concept는 같음만 | 설계 |
+| PS6·PS20 | 블로킹 속성 조건은 정규형 값 정확 일치(`blocking_key()`와 같은 규칙). 그 밖은 concept 코드 집합, string `casefold`, decimal `same_value`(부품 클래스 핵심 속성의 허용오차). 좁힌 결과 = 강제 전체 훑기 결과(메모리·Neo4j 불변식 테스트) | 설계 |
+| PS7·PS8·PS9 | 점수 = Σ(가중치 × 일치) / Σ(가중치), 값 없음은 불일치. `all`(모두 일치)과 `similar`(블로킹 반드시 일치, 점수 ≥ `similar_min_score`). `score_candidates`(dedupe)는 쓰지 않는다 | 설계 |
+| PS10·PS11 | 후보는 계열의 블로킹 속성 전부에 같음 조건이 있으면 블로킹 키로 좁히고, 아니면 `:Class(code)`에서 범위 전체를 읽는다. 새 인덱스는 없다. `max_scan`을 넘으면 조용히 자르지 않고 422 `SEARCH_TOO_BROAD`(`narrow_by`). **구현**: 계열마다 scope 하나, 키 수는 조합 전 곱으로 센다. Neo4j는 LIMIT을 채웠는데 새 품목이 모자라면 LIMIT을 두 배로 다시 읽는다 | 설계 → 구현 |
+| PS12·PS13 | 정렬은 점수 → 등록 시각(`epochMillis`, 없으면 맨 뒤) → 품번. 현재 스냅샷 하나로 해석·계획·점수 | 설계 |
+| PS14·PS19·PS24 | 의미 오류는 모아서 한 번에 422 `INVALID_CRITERIA`(조건 하나의 검사 순서 ①~⑧, 길이는 정규화 전·자르지 않음), concept는 스냅샷 코드 정확 일치를 먼저 본다. **구현**: 길이는 `clean_text` 뒤로 세고, 코드는 대소문자까지 같을 때만 코드다 | 설계 → 구현 |
+| PS15 | 해석 메모는 서버 문장(`criteria[].notes`, `part_search.py` 상수·틀) | 설계 |
+| PS17 | 화면: 속성 조건이 있으면 A-22, 없으면 A-08. 속성 검색 중 검색어 칸을 끄고, 분류를 바꾸면 조건을 지운다. **구현**: '찾기'가 주소의 `q`도 지우고, '속성으로 찾기' 패널을 펼쳤을 때만 A-23을 부른다 | 설계 → 구현 |
+| PS21 | 큰 수(BUG-003, 아래). **구현**: 수로 판정(`is_too_large`), 모듈 반올림 문맥 `ROUND_CONTEXT`, 정밀도 검사는 `NormalizeSettings`(`fits_round_context`) | 설계 → 구현 |
+| PS22 | 요청 스키마 경계(조건 64, 문자열 1~256자, `size` ≤ 1000)와 settings 값 ≤ 경계 검사. **구현(U6)**: 본문 바이트 상한은 CR-006 미들웨어 경로 표의 검색 행 393,216바이트(경계를 채운 본문을 문자당 6바이트로 센 301,056 + 여유) | 설계 → 구현 |
+| PS23 | 조건은 `kind` 판별 유니온(`EqualsCriterionIn \| RangeCriterionIn`), 범위 한쪽 이상은 스키마 `minProperties`와 validator | 설계 |
+| CF1~CF4 | 분류 필터 = '전체' + 부품 수 순 리프 6개(`QUICK_CLASS_COUNT`, 화면 밀도 값이라 웹 상수) + 활성 칩 + '분류 더보기' 트리 패널(disclosure, 상위 분류 선택, 거르기, 새 라이브러리 없음). 긴 라벨은 `truncate` + `title` | 설계 |
+| CF5·CF6 | 사이드바도 같은 빠른 목록과 '모든 분류…'(부품 화면의 트리 패널을 연다). **구현**: 트리 함수·`leafClasses`·`QUICK_CLASS_COUNT`를 `web/src/lib/classTree.ts` 한 곳에 모았다 | 설계 → 구현 |
+
+### BUG-003 큰 숫자 정규화의 `decimal.InvalidOperation`
+
+- **증상**: decimal 값의 정수부가 아주 크면(기본 `decimal_places=2`에서 27자리 이상, 단위 변환으로 커진 값 포함) normalize의 `round_value`에서 `decimal.InvalidOperation`이 나 검토 건이 실패했고, 다시 실행해도 같은 곳에서 실패했다. 검색 입력에서는 같은 함수로 500이 될 뻔했다(설계 검토에서 재현)
+- **원인**: 기본 문맥(정밀도 28)의 `quantize`는 결과 자릿수가 정밀도를 넘으면 실패한다. 문서 값은 신뢰할 수 없는 입력이고 `max_value_length`(64)는 이 길이를 막지 못한다
+- **수정**(CR-005 U1): 읽은 숫자나 단위를 바꾼 값의 정수부가 `sys.float_info.dig`(15)자리를 넘거나 유한하지 않으면 숫자로 읽지 않고 원문 그대로 둔다. validate가 기존 `format`("숫자가 아닙니다")으로 알린다. 새 이슈 코드·등록부 변경 없음. 반올림은 모듈 문맥 `ROUND_CONTEXT`(정밀도 31)로 하고 config가 `decimal_places`를 검사한다. 검색에서는 `not_a_number`다
+- **영향**: 정수부 16자리 이상인 값만 바뀐다(16~26자리는 지금까지 정밀도를 잃은 float로 통과했고 이제 `format` 오류). 부품 치수로 이런 값은 없고 `data/seed`·`data/gold`에도 없다. gold는 그대로 통과한다. 이미 등록된 품목은 다시 정규화하지 않으므로 바뀌지 않는다
+
+### 남은 위험·후속(설계서 9절)
+
+| 항목 | 내용 | 언제 |
+| --- | --- | --- |
+| 대규모 검색 | 좁혀지지 않는 검색은 범위 품목을 다 읽고, 한 분류의 품목이 `max_scan`을 넘으면 블로킹 값을 넣어야 검색된다(422 문장이 알린다). 값 노드(`:PartValue {prop, num, text}` + 고정 복합 인덱스, 그래프 모델 변경) 또는 ERP 쪽 검색 색인 | 규모가 커질 때 |
+| 쪽마다 다시 읽기 | 쪽을 넘길 때마다 후보를 최대 `max_scan`행 다시 읽고 점수를 다시 매긴다. 결과 캐시(스냅샷 버전·조건·마스터 변경 시각을 키로)·커서 | 후속 |
+| 쪽 경계 밀림 | 쪽 넘김 사이의 등록으로 경계가 밀린다(A-08과 같다) | 그대로 둔다 |
+| `blocking_key` 정합 | 좁힌 결과 = 전체 훑기 결과는 `:Part.blocking_key`가 값에서 만든 키와 같다는 전제 위에 있다. 사람이 Neo4j를 직접 고치면 어긋날 수 있다. reconcile 검사 추가 | 후속 |
+| 가중치·임계값 | `part_search.non_key_weight`·`similar_min_score`는 처음 정한 값이다 | 사용 표본 뒤 |
+| 요청 수 제한 | 인증·속도 제한이 없는 뼈대의 공통 위험. 본문 바이트는 CR-006 미들웨어와 검색 행(U6)으로 막았다 | 인증·SSO 뒤 |
+| 검색 의미 확장 | 숫자 거리 점수, '값 없음' 조건, 하위 → 상위 개념 확장, `q`와 속성 조건 함께 쓰기 | 후속 |
+| 다른 곳에서 쓰기 | 검토 화면의 '비슷한 기존 부품'을 A-22로, ERP·MES 대체품 찾기 API(A-22는 코드·정규형 값으로 동작하므로 그대로 쓸 수 있다) | 후속 |
+| 조건 저장·내보내기 | 검색 조건 저장·공유, CSV 내보내기, CLI `registry parts search` | 후속 |
+
+설계서 9절 후속의 첫 줄 'JSON 본문 크기 미들웨어'는 끝났다(CR-006 U1의 `api/body_limit.py`, 검색 행은 CR-005 U6).
+
 ## CR-007 온톨로지 스키마 버전 열람 (11/01)
 
 상세 설계와 근거는 [`docs/changes/CR-007-ontology-versions.md`](changes/CR-007-ontology-versions.md)(v2 승인, 결정 V1~V27)다. 원문 이슈는 #13 "전체 스키마를 버전별로 보관하고 비교·열람할 수 있어야 한다"이다. 보관은 sync가 이미 하고 있었고(`:OntologyVersion.snapshot`), 이 CR은 웹에서 **열람·비교**하는 읽기 전용 길을 더했다. 이 절은 결정 요약만 둔다.
@@ -823,7 +883,7 @@ PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사�
 | 포트 8000 | 사실: 이 PC의 127.0.0.1:8000은 `python -m http.server 8000 --directory D:\Onto_PDM`(10/23부터)이 쓰고 있다. 웹 개발 서버의 기본 프록시 대상과 같다. 확인은 8010·8011에서 했다 | 사람이 정리(그 서버를 끄거나 REGISTRY_API_URL) |
 | 데모 임시 폴더 | 데모 백엔드를 강제로 끄면(수명 주기 종료 없이) `%TEMP%/registry-demo-*`가 남는다. 정상 종료(Ctrl+C)는 지운다. 시작 시 오래된 폴더 정리는 보류(10/31). 만들 때는 삭제 실패로 다른 서버가 살아 있는지 판단하지 않는다(일부 파일만 지워질 수 있다). 서버가 자기 폴더의 잠금 파일을 잡고 있고, 정리하는 쪽은 그 잠금을 잡을 수 있을 때만 폴더를 지운다 | 보류 |
 | 목업 미리보기 | `web/preview/react-mockup.html`은 가짜 API로 만든 마지막 목업 미리보기다. 만드는 스크립트(`build:preview`)를 지웠으므로 더 갱신하지 않는다. `main.tsx`·`ProductsPage.tsx`의 `VITE_ROUTER=memory` 분기(단일 HTML 미리보기용)는 이제 켜는 곳이 없다. 화면 코드라 정리는 보류(10/31) | 보류 |
-| 부품 검색 범위 | `q`는 품번·속성값만 찾는다. 클래스 라벨로 찾으려면 스냅샷으로 클래스 코드를 먼저 바꾸는 단계가 필요하다 | 팀 확인 |
+| 부품 검색 범위 | `q`는 품번·속성값 부분 일치 그대로다(A-08). 속성값은 CR-005의 A-22(분류 + 같음·범위 조건, 정규형 비교)로 찾고, 클래스 라벨로는 분류 트리 패널(CF3)의 거르기(라벨·코드 부분 일치)로 고른다('CR-005 부품 탐색') | 끝(CR-005) |
 | CLI 협력사 검사 | 웹 업로드(422 UNKNOWN_SUPPLIER)와 CLI `run --supplier`가 같은 `service.check_supplier`로 검사한다. CLI는 아무것도 기록하기 전에 BadParameter(종료 코드 2)로 멈춘다(`test_cli_run.py`, 10/31) | 끝 |
 | PRD Step 10 반영 | 'PRD와 다르게 한 것'의 Step 10 행(source_doc.supplier_part_no·D22, tasks 스트림, 처리 중 저장, 저장분 버리는 시점, 웹 변수·지운 스크립트·productMock 유지, build_backend)을 PRD에 반영한다. 13절 디렉터리의 web/ 줄(package.json scripts, .env.example 변수, scripts/, api/)도 함께 고친다. 이번에는 PRD를 고치지 않았다 | v0.3.9 |
 | Step 9 단계별 지연 | 추출 호출 metadata에 `retry_count`를 넣었다(10/30). 첫 실험에서는 재추출이 한 번도 일어나지 않아 `retry_count=1` 표본은 아직 없다 | 끝 |
