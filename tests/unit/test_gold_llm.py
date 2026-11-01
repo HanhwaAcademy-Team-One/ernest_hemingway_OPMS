@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from registry.config import PROJECT_ROOT
 from registry.llm.gold_llm import GoldLLM, GoldLLMExhausted
-from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
+from registry.llm.schemas import ClassMappingOutput, ExtractionOutput, OntologyProposalOutput
 
 GOLD = PROJECT_ROOT / "data" / "gold"
 
@@ -51,3 +51,20 @@ def test_unknown_schema_is_rejected() -> None:
 
     with pytest.raises(TypeError):
         GoldLLM({}).with_structured_output(Other)
+
+
+def test_ontology_proposal_responses_are_read_when_present() -> None:
+    """CR-003 E28: .llm.json의 ontology_proposal(목록)을 OntologyProposalOutput 응답으로 준다."""
+    llm = GoldLLM.from_file(PROJECT_ROOT / "tests" / "fixtures" / "proposals" / "nut_spec.llm.json")
+    out = llm.with_structured_output(OntologyProposalOutput, method="json_schema", strict=True).invoke("x")
+    assert isinstance(out, OntologyProposalOutput) and out.target_class == "HexNut"
+    assert llm.calls == {"class_mapping": 0, "extract": 0, "ontology_proposal": 1}
+    with pytest.raises(GoldLLMExhausted):
+        llm.with_structured_output(OntologyProposalOutput).invoke("x")
+
+
+def test_gold_files_without_proposals_have_no_proposal_response() -> None:
+    llm = GoldLLM.from_file(GOLD / "spec_07_not_a_part.llm.json")
+    assert llm.calls == {"class_mapping": 0, "extract": 0} and llm.remaining("ontology_proposal") == 0
+    with pytest.raises(GoldLLMExhausted):
+        llm.with_structured_output(OntologyProposalOutput).invoke("x")
