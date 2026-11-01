@@ -33,6 +33,7 @@ from registry.ontology.diff import bump_of
 from registry.ontology.source import OntologySource, OntologyVersionNotFound
 from registry.proposals import synced
 from registry.proposals.records import IN_FLIGHT_STATUSES, ProposalRecord, ProposalStore
+from registry.sources.audit import SourceFindings, audit_sources, leftovers_of
 from registry.sources.store import STREAM_CHUNK_BYTES, StoredSource, doc_key
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord, TaskStatus
 # ReviewBusy('처리 중' 진입에 짐, CR-008 P18)는 운영 DB 구현도 던지므로 stores/ops_repo.py에 있다. 여기서 다시 내보낸다
@@ -500,6 +501,7 @@ class ReconcileReport:
     marked_applied: list[str] = field(default_factory=list)  # --apply로 approved → applied로 바꾼 proposal_id
     # 검사 11(BUG-004, CR-008 P20): 같은 표시 번호를 가진 행. OpsRepo.duplicate_display_numbers() 그대로(보고만)
     display_numbers: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    sources: SourceFindings = field(default_factory=SourceFindings)  # 검사 10(CR-006): 원본 보관(보고만)
     # 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing, 보고만)
     idle_processing: list[dict[str, Any]] = field(default_factory=list)
 
@@ -510,14 +512,14 @@ class ReconcileReport:
 
     @property
     def problems(self) -> int:
-        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 표시 번호 검사 11 + 검사 12).
-        다른 운영 DB의 건(unknown)은 세지 않는다."""
+        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 원본 보관 검사 10
+        + 표시 번호 검사 11 + 작업 없는 processing 검사 12). 다른 운영 DB의 건(unknown)은 세지 않는다."""
         return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
-                + self.duplicate_numbers + len(self.idle_processing))
+                + self.sources.count + self.duplicate_numbers + len(self.idle_processing))
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
-              apply: bool = False, now: datetime | None = None) -> ReconcileReport:
+              apply: bool = False, now: datetime | None = None, verify_sources: bool = False) -> ReconcileReport:
     """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절, CR-002 D15).
     이전 데이터가 있으면 먼저 ops_commands.MIGRATE_ORDER의 이전 명령들(reservations → parts → review-payloads →
     review-queue)을 돌린다.
@@ -530,6 +532,9 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
       approved, new_codes가 서로 겹치는 approved(충돌. mark-synced와 --apply 모두 자동으로 표시하지 않는다)는 보고만 한다
     - 표시 번호 검사 11(BUG-004, CR-008 P20): 같은 rv-·doc- 번호를 가진 검토 건·문서. 보고만 한다(키는 ULID라 데이터는
       그대로이고 번호 정리는 사람이 한다. 중복이 남아 있으면 운영 DB가 고유 인덱스를 만들지 않는다)
+    - 원본 보관 검사 10(CR-006 H38, sources.audit): 10a 파일 없음, 10b 크기 다름(verify_sources면 10b' 해시까지), 10c 보관소에만
+      있는 파일·남은 임시 파일, 10d 보관하지 않은 문서, 10e 등록 중으로 남은 묶음. 모두 보고만 한다(--apply도 고치지 않는다).
+      보관소(ctx.sources)가 없으면 require가 실패한다(None 분기 없음)
     - 검사 12(B2-FIX): processing인데 진행 중인 웹 재개 작업이 없는 검토 건(audit_processing). 보고만 한다. 복구는 사람이
       서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 registry retry --from-processing으로 한다
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
@@ -555,9 +560,13 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
         for row in found.synced_not_marked:  # 조건부 전이라 다른 실행이 먼저 바꿨으면 세지 않는다
             if proposals.transition(row["proposal_id"], from_={"approved"}, to="applied", applied_version=version):
                 marked.append(row["proposal_id"])
+    store = require(ctx.sources, "sources")
+    sources = audit_sources(ops.list_source_docs(), ops.list_upload_batches(), store, verify=verify_sources,
+                            leftovers=leftovers_of(store))
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
                            voided=voided, provenance=provenance, proposals=found, marked_applied=marked,
-                           display_numbers=ops.duplicate_display_numbers(), idle_processing=audit_processing(ops))
+                           display_numbers=ops.duplicate_display_numbers(), sources=sources,
+                           idle_processing=audit_processing(ops))
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,

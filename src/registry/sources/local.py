@@ -7,6 +7,8 @@
 - 하드 링크를 지원하지 않는 파일 시스템(링크 미지원 errno뿐: Windows winerror 1·50, POSIX EPERM·ENOTSUP·EOPNOTSUPP·EXDEV)이면
   최종 키를 O_CREAT|O_EXCL로 직접 만들어 쓰고, 쓰기에 실패하면 그 파일을 지운다(배타 생성은 유지). 지원 여부는 보관소마다 한 번
   확인해 기억한다. PermissionError(백신 등)·ENOSPC 같은 다른 오류는 대체 경로로 가지 않고 그대로 실패한다. 시작 거부는 하지 않는다
+- 임시 파일 정리(지우기)가 실패해도(백신·색인기가 잡은 WinError 32 등) put은 실패하지 않는다(최종 파일은 이미 온전하다).
+  로그만 남기고, 남은 임시 파일은 leftovers()로 reconcile 10c에 따로 보고한다(후속 R1)
 """
 
 from __future__ import annotations
@@ -14,19 +16,25 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from registry.ids import new_ulid
+from registry.sources.audit import LeftoverFile, modified_iso
 from registry.sources.store import (
-    ARCHIVE_DIR, KEY_PATTERN, InvalidSourceKey, SourceKeyConflict, SourceMissing, StoredSource, check_key,
+    ARCHIVE_DIR, KEY_PATTERN, ULID_CHARS, InvalidSourceKey, SourceKeyConflict, SourceMissing, StoredSource, check_key,
     sha256_stream, stored_of,
 )
 
 log = logging.getLogger(__name__)
 
 TEMP_SUFFIX = ".tmp-"  # 임시 파일 이름 '{최종 이름}.tmp-{ULID}'. KEY_PATTERN에 맞지 않아 keys()에 나오지 않는다
+TEMP_ID = re.compile(ULID_CHARS)  # 임시 파일 이름의 끝 조각
+BACKSLASH = chr(92)  # 소스에 역슬래시 이스케이프를 두지 않으려고 문자 코드로 쓴다
+LONG_PREFIX = BACKSLASH * 2 + "?" + BACKSLASH  # Windows 확장 경로 접두어(resolve()가 경합에서 떼지 못하고 남길 수 있다)
+UNC_LONG_PREFIX = LONG_PREFIX + "UNC" + BACKSLASH  # 확장 경로 꼴의 UNC(서버 공유 폴더)
 LINK_UNSUPPORTED_WINERRORS = frozenset({1, 50})  # ERROR_INVALID_FUNCTION(FAT 등), ERROR_NOT_SUPPORTED
 LINK_UNSUPPORTED_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV})
 EXCLUSIVE_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
@@ -56,10 +64,13 @@ class LocalSourceStore:
     # ---- 키 → 경로
 
     def _path(self, key: str) -> Path:
+        """키 → 경로. resolve() 결과의 Windows 확장 경로 접두어(LONG_PREFIX·UNC_LONG_PREFIX)를 떼고 대소문자를 운영체제 규칙으로
+        맞춰 비교한다. 보관 폴더가 아직 없을 때 읽기(open·stat·local_path)가 다른 스레드의 첫 쓰기(폴더 생성)와 겹치면 resolve()가
+        루트와 키 경로에 서로 다른 꼴을 돌려줄 수 있어, 그대로 비교하면 '없음' 대신 InvalidSourceKey가 났다(CR-008 U5 후속)."""
         check_key(key)
-        root = self.root.resolve()
+        root = plain_path(self.root.resolve())
         path = root.joinpath(*PurePosixPath(key).parts)
-        if not path.resolve().is_relative_to(root):
+        if not is_within(plain_path(path.resolve()), root):
             raise InvalidSourceKey(f"보관소 루트 밖을 가리키는 키입니다: {key!r}")
         return path
 
@@ -69,9 +80,13 @@ class LocalSourceStore:
     # ---- 쓰기
 
     def put(self, key: str, data: bytes) -> StoredSource:
+        # 키 형식을 확인한 뒤 키의 폴더를 먼저 만들고 경로로 바꾼다(CR-008 U5 부하 확인에서 찾음). Windows의 resolve()
+        # (ntpath.realpath, 비엄격)는 확인하는 사이 다른 스레드가 그 폴더를 만들면 '\\?\' 접두어를 떼지 못한 값을 돌려줘,
+        # 첫 업로드끼리 겹치면 루트 밖 키로 거절됐다. 폴더가 이미 있으면 resolve() 값이 흔들리지 않는다
+        check_key(key)
+        self.root.joinpath(*PurePosixPath(key).parts).parent.mkdir(parents=True, exist_ok=True)
         final = self._path(key)
         stored = stored_of(key, data)
-        final.parent.mkdir(parents=True, exist_ok=True)
         if self._link_supported is not False:
             try:
                 created = self._put_linked(final, data)
@@ -102,7 +117,7 @@ class LocalSourceStore:
                 raise
             return True
         finally:
-            temp.unlink(missing_ok=True)
+            _discard_temp(temp)
 
     @staticmethod
     def _put_exclusive(final: Path, data: bytes) -> bool:
@@ -151,6 +166,11 @@ class LocalSourceStore:
         yield from sorted(_scan(self.root, ""))
         yield from sorted(_scan(self.root / ARCHIVE_DIR, f"{ARCHIVE_DIR}/"))
 
+    def leftovers(self) -> list[LeftoverFile]:
+        """남은 임시 파일('{키}.tmp-{ULID}'). keys()와 같은 두 폴더만 본다(reconcile 10c, sources.audit.LeftoverListing)."""
+        found = _scan_leftovers(self.root, "") + _scan_leftovers(self.root / ARCHIVE_DIR, f"{ARCHIVE_DIR}/")
+        return sorted(found, key=lambda item: item.name)
+
 
 def _scan(folder: Path, prefix: str) -> list[str]:
     try:
@@ -159,3 +179,52 @@ def _scan(folder: Path, prefix: str) -> list[str]:
                     if KEY_PATTERN.fullmatch(prefix + e.name) and e.is_file(follow_symlinks=False)]
     except FileNotFoundError:
         return []
+
+
+def plain_path(path: Path) -> Path:
+    """Windows 확장 경로 접두어(LONG_PREFIX, UNC_LONG_PREFIX)를 뗀 경로. UNC 꼴은 역슬래시 둘로 시작하는 보통 UNC 경로로
+    돌린다. 그 밖에는 그대로다(POSIX의 resolve() 결과는 '/'로 시작하므로 해당하지 않는다)."""
+    text = str(path)
+    if text[:len(UNC_LONG_PREFIX)].upper() == UNC_LONG_PREFIX:
+        return Path(BACKSLASH * 2 + text[len(UNC_LONG_PREFIX):])
+    if text.startswith(LONG_PREFIX):
+        return Path(text[len(LONG_PREFIX):])
+    return path
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """path가 root이거나 그 아래인지. 운영체제 규칙(os.path.normcase)으로 대소문자·구분자를 맞춰 비교한다."""
+    target, base = os.path.normcase(str(path)), os.path.normcase(str(root)).rstrip(BACKSLASH + "/")
+    return target == base or any(target.startswith(base + sep) for sep in {os.sep, "/"})
+
+
+def _discard_temp(temp: Path) -> None:
+    """임시 파일을 지운다. 실패는 로그만 남긴다(put의 결과를 바꾸지 않는다. 남은 파일은 leftovers()가 보고한다)."""
+    try:
+        temp.unlink(missing_ok=True)
+    except OSError:
+        log.warning("보관소 임시 파일 %s를 지우지 못했다(reconcile 10c가 남은 임시 파일로 보고한다)", temp, exc_info=True)
+
+
+def is_leftover_name(name: str) -> bool:
+    """'{키}.tmp-{ULID}' 꼴인지. name은 루트 기준 상대 이름('archives/…' 포함)."""
+    key, sep, tail = name.rpartition(TEMP_SUFFIX)
+    return bool(sep) and KEY_PATTERN.fullmatch(key) is not None and TEMP_ID.fullmatch(tail) is not None
+
+
+def _scan_leftovers(folder: Path, prefix: str) -> list[LeftoverFile]:
+    out: list[LeftoverFile] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not is_leftover_name(prefix + entry.name) or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:  # 그 사이 지워졌다(정상 업로드의 정리)
+                    continue
+                out.append(LeftoverFile(name=prefix + entry.name, size_bytes=info.st_size,
+                                        modified_at=modified_iso(info.st_mtime)))
+    except FileNotFoundError:
+        return []
+    return out

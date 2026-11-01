@@ -11,6 +11,8 @@
 - 넘치기 전에 응답이 이미 시작됐으면 바꿀 수 없으므로 BodyTooLarge를 다시 던진다(연결이 끊긴다). 업로드 경로는 본문을 다 받은 뒤
   응답하므로 해당하지 않는다
 오류 본문은 기존 형식 {"error": {"code": "REQUEST_TOO_LARGE", "message", "details": {"max_bytes"}}}이다.
+이 미들웨어는 CORS 미들웨어보다 바깥에서 돈다(add_middleware는 나중에 붙인 것이 바깥). 그래서 413 응답에는 CORS 헤더가 없다.
+지금 웹은 같은 출처(Vite 프록시)로 부르므로 문제가 없고, 다른 출처에서 부르면 브라우저는 413 본문 대신 CORS 오류를 본다.
 """
 
 from __future__ import annotations
@@ -111,7 +113,7 @@ def declared_length(scope: Scope) -> int | None:
     for name, value in scope.get("headers", ()):
         if name.lower() == b"content-length":
             text = value.decode("latin-1").strip()
-            return int(text) if text.isdigit() else None
+            return int(text) if text.isascii() and text.isdigit() else None  # '²'·전각 숫자는 isdigit()만으로 통과한다
     return None
 
 

@@ -589,15 +589,50 @@ U4 웹 분류 필터(#14) ──────────────────
 
 ---
 
-## 구현 중 달라진 점(U2)
+## 구현 중 달라진 점
 
-| 자리 | 설계 | 구현 | 이유 |
+U1~U6 구현에서 설계 본문과 달라진 것을 모았다. 본문(가번호 포함)은 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-005 절, 구현 기준 문안은 PRD #web-api('부품 속성 검색')·#nodes('정규화(04)의 값 규칙')·#neo4j('부품 속성 검색')·#storage(10.6절 `search_candidates`와 '부품 속성 검색의 정규화와 설정')다.
+
+### API 번호: 가번호 → 확정 번호(슈퍼바이저, 9절 '정할 것' 1)
+
+| 본문 가번호 | 확정 번호 | 경로 | 코드 |
 |---|---|---|---|
-| 개념 펼침 | PS24 코드 정확 일치의 상위 개념은 `resolve_term`으로 펼침 | `CompiledOntology.selectable_under(code)`(읽기 API 한 줄, `compiled.py`)를 더해 검색 칸 `expands_to`와 조건 펼침이 같은 함수를 쓴다 | `resolve_term(code)`는 표기 표를 거쳐 같은 정규화 표기를 가진 다른 개념까지 합칠 수 있어 화면의 '하위 n종'과 실제 검색이 달라질 수 있다 |
-| Neo4j 후보 읽기 | scope마다 `LIMIT 남은 수` | scope마다 `LIMIT limit`(= 남은 수 + 이미 읽은 수). 행이 LIMIT을 채웠는데 새 품목이 모자라면 LIMIT을 두 배로 다시 읽는다 | 앞 scope에서 읽은 품목이 다시 나오면 '남은 수'만 읽어서는 새 품목을 덜 읽어 `SEARCH_TOO_BROAD`를 놓친다(조용한 잘림) |
-| `fetch_plan` scope 단위 | 계열마다 좁힘 판단 | 계열마다 scope 하나(계열 뿌리 코드순), 계열이 없는 클래스(계열 뿌리 위의 상위 분류 포함)는 맨 뒤 scope 하나. `max_blocking_keys`는 계열마다 적용하고, 키 수는 조합을 만들기 전에 곱으로 센다 | 계열 사이 키가 섞이지 않고, 개념 펼침 조합이 커도 키를 만들지 않는다 |
-| 길이 검사(PS14 ④) | `max_value_length` 초과 | `clean_text`(NFKC·공백 정리)를 거친 길이로 본다 | `normalize_decimal`이 자르는 것은 정리된 문자열이다(NFKC는 길이를 늘릴 수 있다) |
-| 코드 정확 일치(PS24) | 정확 일치 | 대소문자까지 같을 때만 코드다. "NA"는 개념, "na"는 null 표기(`empty_value`) | 화면은 코드를 보내고, 표기 해석은 그다음 단계(`resolve_term`)의 몫이다 |
-| 메모리 `created_ms` | ISO를 밀리초로 | Neo4j `epochMillis`와 같이 밀리초 아래는 버리고, 시간대 없는 값은 UTC, 읽을 수 없거나 빈 값은 None(`created_at`도 None) | 두 저장소의 정렬이 같아야 한다(동등성 테스트) |
-| 테스트 스냅샷 | 계열 둘·계열 없는 클래스·code "NA"·상대 허용오차 | `tests/part_search_util.py`가 픽스처를 복사해 Nut 계열(블로킹 threadSize·material, widthAcrossFlats 상대 0.05)과 개념 NA를 더한다. 계열 없는 클래스는 컴파일 검사(L1)가 막아 `model_copy`로 만든 스냅샷(메모리 단위 테스트만) | `ontology/`·`tests/fixtures/ontology`를 바꾸지 않는다 |
-| 해석 메모 문장 | PS15 항목 | 문장은 `part_search.py` 상수·틀(BLOCKING_NOTE, RANGE_NO_TOLERANCE_NOTE 등). 허용오차가 분류마다 다르면 '분류마다 정한 허용오차' | 화면은 서버 문장을 그대로 보인다(U3·U5) |
+| A-19 | A-22 | `POST /parts/search` (`PartSearchIn`) | `routes_parts.search_parts` |
+| A-20 | A-23 | `GET /classes/{class_code}/search-properties` | `routes_parts.get_search_properties` |
+
+코드·계약·웹·PRD·DECISIONS는 확정 번호만 쓴다(라우트 `summary`, `contracts.py` 주석·docstring, `web/src/api/client.ts`). 본문 3~8절의 A-19·A-20은 위 표로 읽는다. 묶음의 다른 번호는 CR-004 A-19~A-21, CR-006 A-24~A-28, CR-007 A-29~A-32다.
+
+### 달라진 점
+
+| 단위 | 자리 | 설계 | 구현 | 이유 |
+|---|---|---|---|---|
+| U1 | 큰 수 판정(PS21, 10절 '수정') | 정수부 자릿수 `Decimal(str(v)).adjusted() + 1`(1보다 작으면 1)이 상한을 넘으면 | `normalizing.is_too_large(value)`: 유한하지 않거나 `abs(value) >= 10**MAX_INTEGER_DIGITS`. 문자열이 아니라 수로 판정한다 | 자릿수 세기는 앞 0·지수 표기에 흔들린다. inf·nan도 같은 길(원문 그대로 → validate `format`)로 막는다 |
+| U1 | 반올림 문맥(10절 '`round_value`에는 손대지 않고') | 기본 문맥(`decimal.getcontext()`, 정밀도 28) 그대로 | 모듈 문맥 `ROUND_CONTEXT = Context(prec=MAX_INTEGER_DIGITS + MAX_DECIMAL_PLACES + 1, rounding=ROUND_HALF_UP)`(정밀도 31)로 quantize한다. `MAX_DECIMAL_PLACES = sys.float_info.dig` | `getcontext()`는 스레드별이고 바뀔 수 있다(실행기 작업 스레드). 반올림 올림수(999…9.996 → 1000…0.00)로 정수부가 한 자리 늘 수 있어 한 자리를 더 둔다 |
+| U1 | 정밀도 검사 자리(4.4절 `Settings`, 10절) | `Settings`에서 `MAX_INTEGER_DIGITS + decimal_places ≤ decimal.getcontext().prec` | `NormalizeSettings`가 `normalizing.fits_round_context(decimal_places)`로 검사한다(`15 + 1 + decimal_places ≤ 31`, 즉 `decimal_places ≤ 15`). `config.py`가 `normalizing`의 상수를 import하므로 `normalizing.py`는 설정·스냅샷을 타입 힌트로만 참조한다(순환 방지) | 한 절 안의 검사라 절을 넘는 `Settings` 검사가 필요 없고, 기준이 실행 시 문맥이 아니라 `ROUND_CONTEXT`다 |
+| U1 | 테스트 경계(10절 '테스트') | 15자리 숫자, 16자리 원문, 27자리 예외 없음, 변환으로 넘침 | 같고, 앞 0·음수·inf/nan·변환 뒤 정확히 `10**15`(`"1000000000000 m"`)·스레드 문맥과 무관함을 더했다. 27자리(`"1" + "0"*26 + " mm"`)는 옛 `InvalidOperation` 경계(정수부 27 + 소수 2 > 28)의 회귀 표본이다 | 판정을 수로 바꾼 데 따른 경계를 고정한다 |
+| U2 | 개념 펼침 | PS24 코드 정확 일치의 상위 개념은 `resolve_term`으로 펼침 | `CompiledOntology.selectable_under(code)`(읽기 API 한 줄, `compiled.py`)를 더해 검색 칸 `expands_to`와 조건 펼침이 같은 함수를 쓴다 | `resolve_term(code)`는 표기 표를 거쳐 같은 정규화 표기를 가진 다른 개념까지 합칠 수 있어 화면의 '하위 n종'과 실제 검색이 달라질 수 있다 |
+| U2 | Neo4j 후보 읽기 | scope마다 `LIMIT 남은 수` | scope마다 `LIMIT limit`(= 남은 수 + 이미 읽은 수). 행이 LIMIT을 채웠는데 새 품목이 모자라면 LIMIT을 두 배로 다시 읽는다 | 앞 scope에서 읽은 품목이 다시 나오면 '남은 수'만 읽어서는 새 품목을 덜 읽어 `SEARCH_TOO_BROAD`를 놓친다(조용한 잘림) |
+| U2 | `fetch_plan` scope 단위 | 계열마다 좁힘 판단 | 계열마다 scope 하나(계열 뿌리 코드순), 계열이 없는 클래스(계열 뿌리 위의 상위 분류 포함)는 맨 뒤 scope 하나. `max_blocking_keys`는 계열마다 적용하고, 키 수는 조합을 만들기 전에 곱으로 센다 | 계열 사이 키가 섞이지 않고, 개념 펼침 조합이 커도 키를 만들지 않는다 |
+| U2 | 길이 검사(PS14 ④) | `max_value_length` 초과 | `clean_text`(NFKC·공백 정리)를 거친 길이로 본다 | `normalize_decimal`이 자르는 것은 정리된 문자열이다(NFKC는 길이를 늘릴 수 있다) |
+| U2 | 코드 정확 일치(PS24) | 정확 일치 | 대소문자까지 같을 때만 코드다. "NA"는 개념, "na"는 null 표기(`empty_value`) | 화면은 코드를 보내고, 표기 해석은 그다음 단계(`resolve_term`)의 몫이다 |
+| U2 | 메모리 `created_ms` | ISO를 밀리초로 | Neo4j `epochMillis`와 같이 밀리초 아래는 버리고, 시간대 없는 값은 UTC, 읽을 수 없거나 빈 값은 None(`created_at`도 None) | 두 저장소의 정렬이 같아야 한다(동등성 테스트) |
+| U2 | 테스트 스냅샷 | 계열 둘·계열 없는 클래스·code "NA"·상대 허용오차 | `tests/part_search_util.py`가 픽스처를 복사해 Nut 계열(블로킹 threadSize·material, widthAcrossFlats 상대 0.05)과 개념 NA를 더한다. 계열 없는 클래스는 컴파일 검사(L1)가 막아 `model_copy`로 만든 스냅샷(메모리 단위 테스트만) | `ontology/`·`tests/fixtures/ontology`를 바꾸지 않는다 |
+| U2 | 해석 메모 문장 | PS15 항목 | 문장은 `part_search.py` 상수·틀(BLOCKING_NOTE, RANGE_NO_TOLERANCE_NOTE 등). 허용오차가 분류마다 다르면 '분류마다 정한 허용오차' | 화면은 서버 문장을 그대로 보인다(U3·U5) |
+| U3 | 계약 예시(4.1절) | 예시 일곱 | 같은 일곱을 시드 기준으로 만들고(`contract_examples.SEARCH_*`), 실제 라우트 응답과 같음을 테스트로 고정한다(`created_at`만 표시 시각 `SEARCH_CREATED_AT`로 맞춘다) | 예시가 실제 응답과 어긋나지 않게 한다 |
+| U3 | 테스트 파일(7.1절, 8절 U3 소유 파일) | `tests/unit/test_api.py`에 경로·검색 경우 | 새 `tests/unit/test_part_search_api.py`(경로·성공·모양 오류·의미 오류·후보 초과·읽기 전용·A-23). `test_api.py`의 경로 목록(DECLARED)은 9.2절 원래 경로만 갖는다 | 공유 테스트 파일의 충돌을 줄인다 |
+| U4 | 공용 트리 함수 자리(CF2·CF6) | `topClasses`·`findPath`·`filterTree`·`QUICK_CLASS_COUNT`는 `ClassPicker.tsx`, `leafClasses`는 `Layout.tsx` | 모두 새 `web/src/lib/classTree.ts`(`leafClasses` 포함). `Layout`·`ClassPicker`·`review/ClassPanel`·`classPicker.test`가 거기서 import한다 | 리프 순회를 한 벌만 두고 컴포넌트 파일 사이 import를 없앤다. 동작은 같다 |
+| U5 | A-23을 부르는 때(5.2절, 7.3절 "'ALL'이 아닐 때만 A-20") | 분류가 'ALL'이 아니면 | 'ALL'이 아니고 '속성으로 찾기' 패널이 펼쳐졌을 때만(주소에 조건이 있으면 펼친 채 시작) | 패널을 열지 않는 목록 조회마다 칸 정의를 읽지 않는다 |
+| U5 | 검색어(PS17) | 속성 검색 중 검색어(`q`) 칸을 끈다 | 끄는 데 더해 '찾기'가 주소의 `q`를 지운다(`searchQuery.writeSearch`) | 꺼진 칸에 남은 `q`가 숨은 조건이 되지 않게 한다(A-22는 `q`를 받지 않는다) |
+| U5 | 실패한 검색 | (정하지 않음) | 검색이 실패하면 이전 결과를 지운다 | 오류와 옛 결과가 함께 보이지 않게 한다 |
+| U6 | 본문 바이트 상한(PS22 '본문 바이트 상한은 후속', 9절 후속 첫 줄) | JSON 본문 크기 미들웨어는 후속 | CR-006 U1의 미들웨어(`api/body_limit.py`) 경로 표에 검색 행 `POST /api/v1/parts/search` 393,216바이트(settings `api.body_limit.routes`). 계산은 조건 64 × (문자열 3개 × 256자 × 6바이트 + 키·구두점 64) + 바깥 2048 = 301,056 → 384KiB(`settings.yaml` 주석). 테스트(`test_body_limit.py`): 배포 행 ≥ 경계를 채운 본문(유니코드 이스케이프·들여쓰기, 302,373바이트)이고 < 기본 상한, 그 본문은 라우트에 닿고(422), 넘는 본문은 Content-Length·청크 둘 다 413 `REQUEST_TOO_LARGE` | 문자당 6바이트(JSON 유니코드 이스케이프)면 기본 다국어 평면 문자는 어느 인코딩으로 보내도 들어간다. 이보다 큰 본문은 의미 상한(`max_criteria` 12, `max_value_length` 64)에서도 422라 정상 검색을 막지 않는다 |
+| U6 | PRD #layout(8절 U6) | 디렉터리 트리에 새 파일 | 하지 않았다. 2차 묶음의 새 파일은 묶음 문서 마무리 단위가 한 번에 반영한다(슈퍼바이저 후속 결정) | CR별 문서 단위끼리 같은 트리를 고치는 충돌을 피한다 |
+| U6 | README(8절 U6) | `README.md`에 API 목록이 있으면 한 줄 | 루트 `README.md`에는 API·화면 목록이 없어 `web/README.md` '화면' 표의 `/parts` 행에 A-22·A-23과 속성 검색·분류 필터를 적었다 | 화면 표가 있는 곳(CR-007 U4와 같다) |
+| U6 | DECISIONS 결정 번호 | (정하지 않음) | CR-005 절은 새 번호 없이 이 설계서의 PS·CF·BUG-003을 그대로 쓴다 | 다른 CR이 같은 문서에 동시에 덧붙이므로 접두어 충돌을 피한다 |
+
+### 9절 '슈퍼바이저가 정할 것'의 결과
+
+1. 재번호: 위 대응표(A-22·A-23)
+2. C0가 4.1절을 그대로 넣었고 `CONTRACT_VERSION`은 "4"다. C0가 U2보다 먼저 머지돼 U2는 경계 상수를 `registry.contracts`에서 import했다(먼저 둘 필요가 없었다)
+3. `ProductRepo.search_candidates`·`CandidateScope`와 settings `part_search` 값은 설계(4.3·4.4절) 그대로다
+4. U1을 먼저 머지했고, 그 뒤 `nodes/normalize.py`·`normalizing.py`를 고친 다른 CR은 없다
+5. `PartsPage.tsx`는 U4 → U5 순서로 고쳤다. `Layout.tsx`는 U4(사이드바 빠른 목록) 뒤에 CR-007 U3이 다른 구역('온톨로지')을 더했다
