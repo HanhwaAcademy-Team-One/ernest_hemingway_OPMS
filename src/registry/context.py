@@ -17,6 +17,7 @@ Studio 노드 경로(_default_context)는 보관소를 쓰지 않으므로 검�
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import tempfile
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
     from langgraph.checkpoint.postgres import PostgresSaver
 
     from registry.service import Graph
+
+log = logging.getLogger(__name__)
 
 CHECKPOINTS_PATH = PROJECT_ROOT / "data" / "checkpoints.sqlite"
 GOLD_BACKEND = "gold"  # REGISTRY_BACKEND 값. 빈 값이면 운영 백엔드
@@ -241,9 +244,13 @@ def _postgres_saver(location: PgCheckpointLocation) -> Iterator[PostgresSaver]:
     try:
         pool.open(wait=True, timeout=location.timeout_seconds)
         with pool.connection() as conn:
-            problems = schema.checkpointer_status(schema.psycopg_fetch(conn)).version_problems()
+            status = schema.checkpointer_status(schema.psycopg_fetch(conn))
+        problems = status.version_problems()
         if problems:
             raise SchemaOutdated(f"{location.shown}: " + " / ".join(problems))
+        if status.invalid_indexes:  # 쓰기를 막지 않고 읽기만 느려지므로 시작은 거부하지 않고 경고만(C9-U2 db 검토 사소 2)
+            log.warning("체크포인터 스키마 langgraph에 INVALID 인덱스 %s가 있다. 서버를 끄고 관리자가 DROP INDEX 뒤 "
+                        "`registry migrate schema --apply`를 다시 실행한다", ", ".join(status.invalid_indexes))
         yield PostgresSaver(pool)
     finally:
         pool.close()

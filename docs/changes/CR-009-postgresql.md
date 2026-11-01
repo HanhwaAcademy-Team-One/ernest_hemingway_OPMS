@@ -1,6 +1,7 @@
 # CR-009 PostgreSQL 도입: 운영 DB·체크포인터·영속 작업 큐(CR-008 9.2절 M1~M3 구체화)
 
 - 상태: **v2.1(v2 재검토 [25 v2]·[db v2] 반영, 2026-11-02)**. 3차 묶음 공통 지침(`D:\opms_wt\batch3-brief.md`)을 따른다
+- 구현: C9-U0·U1·U2를 test/temp에 머지했고(`c73850e`), C9-U5(평가·Studio·문서)는 `c9-u5`, C9-U3·U4는 병렬 진행 중이다. 본문과 달라진 점은 끝의 '구현 중 달라진 점'이고, 본문은 승인본 그대로 둔다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절이다
 - 검토: `D:\opms_wt\reviews\CR-009-review-25.md`(이하 25, 결함 D·권고 R·사소 S), `D:\opms_wt\reviews\CR-009-review-db.md`(이하 db). 슈퍼바이저가 모든 지적을 권고대로 반영하고 겹치는 것을 하나로 합치라고 결정했다. 지적 → 반영 위치는 끝의 '검토 반영(v2)' 표
 - v2.1 변경 요약(재검토 `CR-009-review-25-v2.md`(이하 25 v2)·`CR-009-review-db-v2.md`(이하 db v2), 슈퍼바이저가 권고대로 반영하라고 결정):
   1. **넘겨받기 범위**: `retry --from-processing`은 queued와 **임대가 끝난** running만 넘겨받고, 신선한 running이 있으면 거부한다(v1 동작 복원). claim은 세션을 받는 `_transition(s, …)`, 함수는 `JobAudit` 밖 `job_store.supersede_for_cli`(25 v2 D1 = db v2 D2, 25 v2 S2, db v2 사소 1. G27 ③)
@@ -826,3 +827,40 @@ C9-U0 기반(의존성·compose·설정·테스트 골격) ─▶ C9-U1 운영 D
 - v1 보강(2026-11-02): 슈퍼바이저 입력(CR-010 DB 검토 R1·R3, BUG-006) 반영. G8에 스냅샷 가정 목록(CR-004 이력·CR-007·CR-010 목록), G13에 삭제 순서, 새 결정 G39(MetaData 이름 규칙)·G40(`server_default` 정리)·G41(Alembic 개정 순서와 CR-010 표), 4.3절과 C9-U1 완료 기준에 `alembic check` 차이 없음, 7.3절에 `api/app.py`는 `_lifespan`만(미들웨어는 BUG-006 몫)·migrations 겹침, Q10. test/temp `5be3aa3`을 들여왔다
 - v2(2026-11-02): 교차 검토 [25](결함 5·권고 7·사소 5)와 [db](결함 3·권고 7·사소 8), 슈퍼바이저 결정·추가 입력 반영. 머리말 'v2 변경 요약', 새 결정 G42(`LeaseLost`는 포기, `fence` 인자)·G43(운영 DB 표지 표), M3 결정 G20~G27 고쳐 씀, G6·G7·G9·G10·G11·G14·G17·G19·G29~G32·G38~G40 보강, 설정 키 `postgres.cli_pool_size`·`job.safety_seconds`, `pool_timeout_seconds` 10, 테스트 계획·위험(R15·R16)·CLAUDE.md 문안 갱신, 끝에 '검토 반영(v2)' 표. test/temp는 `5be3aa3` 그대로(새로 들일 것 없음)
 - v2.1(2026-11-02): v2 재검토 [25 v2](결함 2·권고 1·사소 2)·[db v2](결함 2·권고 2·사소 3) 반영. G24·G25·G27·G42 고쳐 씀(넘겨받기 범위, DB 소유 펜스, 실패 기록 앞 펜스, max 시계, 포기 상한, 오래 걸리는 노드의 하트비트 중단, 회수 실행의 진입), G9·G19·G29(setup 연결·`indisvalid`), G26·G27 ①('살아 있는 작업' 함수 하나), `JobAudit`은 읽기 전용으로 되돌리고 `supersede_for_cli`는 저장소 함수로. 끝 '검토 반영' 표에 v2.1 절, C9-U0 영향 문단
+
+---
+
+## 구현 중 달라진 점
+
+C9-U0·U1·U2(test/temp `c73850e`)와 C9-U5 구현에서 본문과 달라진 것을 모았다. 본문은 승인본 그대로 두고 여기에만 적는다. 결정 요약은 `docs/DECISIONS.md`의 CR-009 절, 구현 기준 문안은 PRD #ops-db·#runtime·#layout·12절 '평가 격리'다. C9-U3(작업 큐)·C9-U4(이전 도구)의 행은 그 단위가 머지될 때 슈퍼바이저가 채운다.
+
+| 단위 | 내용 | 이유 |
+|---|---|---|
+| C9-U0 | **G3 서술 정정**: 잠긴 SQLAlchemy 2.1.6은 드라이버를 적지 않은 `postgresql://`를 psycopg2가 아니라 psycopg(3)으로 매핑한다. 결정('`sqlite`·`postgresql+psycopg`만 받는다')은 그대로다 | 기본 드라이버가 SQLAlchemy 판에 따라 바뀌는 것이 거부의 근거이고, 그 사실은 같다 |
+| C9-U0 | 받는 드라이버 이름은 **정확히** `sqlite`·`postgresql+psycopg` 둘이다(`sqlite+pysqlite`·`postgresql+psycopg2` 등은 거부, `dburl._DRIVERS`) | 방언 판별을 한 표로 고정한다(G17) |
+| C9-U0 | psycopg 연결 문자열은 `dburl.psycopg_conninfo(url, connect_args)` 하나가 만든다. URL 질의의 다른 인자(`sslmode` 등)는 옮기고, `options`·`application_name`이 있거나 같은 키가 여러 번 나오면 거부한다 | 연결 옵션은 `settings.postgres`와 역할 이름이 정한다(G9). URL로 덮으면 시한·`search_path`가 조용히 바뀐다 |
+| C9-U0 | `Settings`(모든 설정 모델)가 `hide_input_in_errors=True`다 | 검증 오류 메시지에 DB URL·Neo4j 비밀번호가 그대로 실리지 않게(G36) |
+| C9-U0 | `node_budget_seconds`는 LangGraph `RetryPolicy`의 지터(대기마다 0~1초)와 `max_interval` 상한을 넣지 않는다 | 지터는 LLM 밖 시간과 함께 `job.safety_seconds`(60초)가 덮는다. 넣으면 임대 검증기가 설정값과 무관한 난수 상한을 가정해야 한다 |
+| C9-U1 | 테스트 픽스처를 `empty_postgres`(컨테이너 DB인지 확인한 뒤 스키마만 비움)와 `clean_postgres`(비운 뒤 `schema.apply`)로 나눴다. G34의 `clean_postgres`는 '지우고 migrate 함수' 하나였다 | 빈 DB에서 시작해야 하는 plan·apply·표지·로캘 테스트가 따로 필요하다 |
+| C9-U1 | `SqlOpsRepo`는 PostgreSQL URL에 `pg`(settings.postgres)가 없으면 생성자가 아니라 엔진을 처음 만들 때 `ValueError`로 거부한다 | 조립만으로는 접속·검사하지 않는 기존 규칙(`build_context`가 파일을 만들지 않게)과 같은 시점 |
+| C9-U1 | `migrate schema --apply`도 로캘이 builtin `C.UTF-8`이 아니면 개정을 적용하지 않고 거부한다(G11 ①은 엔진·ping의 실행 중 확인만 적었다) | 정렬이 SQLite와 다른 DB에 표를 만들면 나중에 볼륨을 다시 만들 때 데이터를 옮겨야 한다 |
+| C9-U1 | 표지 표 둘은 서로 배타다. `apply`의 첫 트랜잭션이 로캘과 함께 다른 표지 표를 보고, 있으면 개정도 체크포인터 setup도 하지 않는다(③에서도 다시 본다) | C9-U1 db 검토 R2: 평가 준비가 운영 DB URL로 `apply(marker=평가)`를 부르면 표지 충돌 보고 전에 운영 DB 스키마가 이미 올라갔다 |
+| C9-U1 | 개정 템플릿 `migrations/script.py.mako`를 더했다(머리 주석에 작성 규칙: 방언 분기 없음, `op.batch_alter_table`, 고정 DDL은 상수, `server_default` 규칙, `downgrade`는 `NotImplementedError`, `HEAD` 함께 고치기) | 7.1절 파일 목록에 없었지만 Alembic이 새 개정 파일을 만들 때 쓴다 |
+| C9-U1 | 운영 DB 계약 재실행(`test_ops_contract_pg.py`)에서 '검토 건 없이 payload만 쓰는' 테스트 하나를 사유와 함께 뺐다 | Studio 전용 경로이고 PostgreSQL은 외래 키로 거부하는 것이 맞다(G13·G33) |
+| C9-U1 | 엔진 생성이 `SchemaOutdated`로 실패해도 그 실패를 기억하지 않아 다음 접근이 다시 확인한다(U1 검토 사소 1, U2도 그대로 둠) | 서버는 시작에서 멈추므로 영향은 CLI·테스트뿐이고, `migrate schema --apply` 뒤 같은 프로세스가 바로 쓸 수 있다 |
+| C9-U2 | `PgCheckpointLocation`에 `timeout_seconds`(= `pool_timeout_seconds`, 풀 대기·처음 열기 시한)와 `shown`(가린 URL)을 더했다. `conninfo`는 `repr=False` | 처음 열 때 기다려 접속 실패를 시작 실패로 드러내고(CR-008 D8), 메시지에는 비밀번호 없는 URL만 쓴다(G36) |
+| C9-U2 | 저장기 생성 위치 정적 검사(`SAVER_PLACES`)가 `context.py` 외에 `schema.py`(setup 연결의 `PostgresSaver`만)와 U4의 `checkpoint_migration.py`를 허용한다 | G18의 '여는 곳 하나'는 실행 그래프 기준이다. setup·이전 도구는 그래프를 열지 않는다 |
+| C9-U2 | 잠금 회귀 테스트는 `ConnectionPool`을 상속한 기록 풀로 '연결을 빌릴 때 저장기 잠금을 쥐고 있었는가'를 본다(라이브러리 소스를 읽지 않는다) | 판 올림 때 내부 구조가 바뀌면 동작으로 드러난다(R7) |
+| C9-U5 | **체크포인터 setup 직렬화**(C9-U2 db 검토 R1): setup 연결이 세션 advisory 잠금을 `pg_try_advisory_lock`으로 **시도만** 하고, 쥐었을 때만 `CREATE SCHEMA IF NOT EXISTS langgraph` → `setup()` → 상태 확인을 한다. 못 쥐면 setup을 건너뛰고 문제('다른 apply가 setup 중')로 보고한다(종료 코드 1). 키는 운영 쓰기 잠금과 **다른** `schema.CHECKPOINTER_SETUP_LOCK_KEY`다. `CREATE SCHEMA`는 G29 ②의 SQLAlchemy 자동 커밋 연결에서 setup 연결의 잠금 안으로 옮겼다 | 같은 키(검토 권고)면 setup을 쥔 쪽의 CREATE INDEX CONCURRENTLY가 그 키를 기다리는 다른 apply의 열린 트랜잭션(①)을 기다려 교착이 된다. 기다리는 `pg_advisory_lock` 문장도 열린 트랜잭션이라 같은 이유로 시도만 한다. 동시에 돈 `CREATE SCHEMA IF NOT EXISTS`도 `pg_namespace` 고유 키 충돌을 낼 수 있다. 테스트: 잠금을 쥔 채 apply하면 건너뜀(pg_locks로 확인), setup 중 그 연결이 잠금을 쥠, 두 apply 동시 실행에서 예외·PK 충돌·INVALID 없음 |
+| C9-U5 | `migrate schema` 출력 **둘째 줄**에 'setup 연결의 `lock_timeout`이 CREATE INDEX CONCURRENTLY 대기에도 걸려, 서버·CLI를 켠 채면 체크포인터 인덱스가 INVALID로 남을 수 있다'를 안내한다(`MIGRATE_SCHEMA_INVALID_NOTE`) | C9-U2 db 검토 사소 1. 첫 줄(G29)은 테스트가 고정한 문장이라 그대로 두고 줄을 더했다 |
+| C9-U5 | `open_graph_at`(PostgreSQL)이 열 때 `langgraph`의 INVALID 인덱스를 경고 로그 한 줄로 알린다(시작은 거부하지 않는다) | C9-U2 db 검토 사소 2. INVALID 인덱스는 쓰기를 막지 않고 읽기만 느리게 한다 |
+| C9-U5 | CLI `_pipeline`이 `open_graph`가 실패해도(`SchemaOutdated` 등) 끝에서 `close_context(ctx)`로 운영 DB 엔진·Neo4j 드라이버를 닫는다 | C9-U2 db 검토 사소 3. `_backend`와 같은 모양 |
+| C9-U5 | 평가 PostgreSQL 코드는 `stores/eval_ops_db.py`(`preflight`·`prepare`·`check`, 거부 판단 순수 함수 `url_problems`·`guard_problem`), `eval_db.py`는 감싸는 함수 둘(`preflight_ops_db`·`prepare_ops_db`, `EvalRefused`로 바꿈)이다 | 7.1절 파일 소유대로. 거부 판단을 순수 함수로 두어 Docker 없이 가짜 URL·가짜 조회 결과로 시험한다 |
+| C9-U5 | `eval prepare`는 평가 PostgreSQL의 거부 판단(①②③)을 Neo4j 평가 DB를 비우기 **전에** 읽기만으로 먼저 하고, 비우는 트랜잭션 안(쓰기 잠금 아래)에서 ②③을 다시 본다. G32는 'Neo4j 준비 뒤'였다 | 거부될 준비를 위해 Neo4j 평가 DB를 먼저 지우지 않는다. 안쪽 재확인이 미리 보기 뒤에 생긴 표지도 막는다 |
+| C9-U5 | 운영 표지는 `public`뿐 아니라 **어느 스키마에 있어도** 거부한다(`pg_class` 전체). 평가 표지는 `public`에 있을 때만 인정한다 | 운영 DB를 지우지 않는 쪽으로 넓게, 지워도 되는 쪽으로 좁게 |
+| C9-U5 | 평가 표지 표를 비우기(`DROP SCHEMA … CASCADE` → `CREATE SCHEMA public`)와 **같은 트랜잭션**에서 다시 만든 뒤 `schema.apply(marker=평가)`를 부른다 | 뒤의 apply가 중간에 실패해도(체크포인터 setup 등) 다음 prepare가 '평가 표지 없음 + 표 있음'으로 막히지 않는다 |
+| C9-U5 | 거부 문장의 연결 실패·잠금 대기 실패(`OperationalError`)도 `EvalRefused`(종료 코드 1, 비밀번호 없는 메시지)로 보인다 | 운영자에게 원인과 대상 URL(가린 것)을 한 줄로 |
+| C9-U5 | `run_eval.py --ops-db`는 `temp`(기본, 호출마다 임시 SQLite)·`eval` 두 값이다. `eval`이면 `EVAL_DATABASE_URL`이 없거나 PostgreSQL이 아니면 접속 전에, 평가 표지 없음·운영 표지 있음·개정이 HEAD가 아니면 Neo4j 확인 뒤에 종료 코드 2로 끝낸다. 저장소는 `SqlOpsRepo(…, application_name="registry-eval", pool="server")` 하나를 target들이 같이 쓰고 실험 metadata에 `ops_db`를 남긴다. `TargetDeps.shared_ops`(기본 None)로 넘긴다 | target이 `max_concurrency` 스레드에서 돈다. 같이 쓰는 저장소는 target이 닫지 않고 run_eval이 닫는다 |
+| C9-U5 | Studio(G33): 코드 변경 없음. `.env.studio` 머리말 주석과, `.env`가 PostgreSQL이어도 `.env.studio`의 SQLite가 이기고 체크포인트 위치가 SQLite 파일 쪽임을 보는 단위 테스트(`test_context.py`)를 더했다 | 설계대로 |
+
+**문서(C9-U5)**: PRD 머리말 'CR-009 변경' 상자, '이 문서의 쓰임', 2절 표(Compose·운영 DB·인터페이스·API·테스트 행), #ops-db(백엔드·스키마 관리·PostgreSQL 전용 객체·동시성 규칙·`job` 표 행·PostgreSQL 전제·백업·체크포인터), #runtime(재실행·검사 12·검사 13·운영 순서·한 번뿐인 이전·동시성 I2·I3·I7·I8·체크포인터 주의·시작 정리·재확인 논증), 12절 '평가 격리', #layout, #done, 개발 순서 끝 문단. DECISIONS 'CR-009' 절(결정 요약 G1~G43, 운영 순서와 처음 설치, 업그레이드 확인, 남은 위험·후속 F1~F12. F2에 기존 SQLite 파일의 이름 없는 제약 목록), CR-008 계획·후속 표의 'M1~M3 완료' 갱신. README(처음 설치, PostgreSQL 절, 명령 표, 평가 절). 3차 묶음 요약 절과 CLAUDE.md(설계서 10절 문안)는 슈퍼바이저 몫으로 두었다. U3·U4 내용은 설계 기준으로 적고 '(U3·U4 구현 반영 예정)'을 붙였다
