@@ -29,6 +29,7 @@ from registry.stores.registry_audit import (
     InMemoryRegistryAudit, PartProvenanceRow, ReservationRow, audit_provenance, audit_reservations, provenance_row,
 )
 from tests.conftest import part_no_format
+from tests.fakes import proposal_deps
 
 NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
@@ -73,6 +74,7 @@ class Env:
     def reconcile(self, *, apply: bool = False, now: datetime = NOW, **kwargs: Any) -> service.ReconcileReport:
         """예약 검사는 조립한 쪽처럼 같은 저장소를 읽는 InMemoryRegistryAudit을 넘긴다(테스트가 audit를 바꿀 수 있다)."""
         kwargs.setdefault("audit", InMemoryRegistryAudit(self.repo))
+        kwargs.setdefault("proposals", proposal_deps(self.ops).store)  # 검사 9(CR-003): 같은 운영 DB의 제안 저장
         return service.reconcile(self.graph, self.ctx, apply=apply, now=now, **kwargs)
 
 
@@ -169,7 +171,7 @@ def test_check2_period_is_read_from_settings(env: Env, settings: Settings) -> No
     env.reserve(review_id)
     created = env.repo.reservations[review_id][0].created_at
     report = service.reconcile(env.graph, ctx, audit=InMemoryRegistryAudit(env.repo),
-                               now=created + timedelta(days=2))
+                               proposals=proposal_deps(env.ops).store, now=created + timedelta(days=2))
     assert [r["review_id"] for r in report.reservations.stale_active] == [review_id]
 
 
@@ -427,3 +429,56 @@ def test_cli_lines_for_provenance_checks() -> None:
     assert lines[4].startswith("- 8 ") and "2건" in lines[4]
     assert cli._reconcile_lines(service.ReconcileReport(mismatched=[], unknown=[], applied=[]), apply=False) == [
         "어긋난 건 없음"]
+
+
+# ---------------------------------------------------------------------------- 검사 9(CR-003 제안 상태)
+
+
+def proposal(env: Env, status: str, new_codes: tuple[str, ...], *, target: str | None = "0.4.0") -> str:
+    """검토 건의 제안 행을 원하는 상태로(queued·running·approved)."""
+    store = proposal_deps(env.ops).store
+    review_id = env.task("in_review")
+    task = get_task(env, review_id)
+    record, _ = store.request(proposal_id=new_ulid(), proposal_key=f"{review_id}|r1|0.3.0|1", review_id=review_id,
+                              doc_id=task["doc_id"], review_round=1, base_version="0.3.0", prompt_version="1",
+                              requested_by="kim")
+    pid = record.proposal_id
+    if status in ("running", "approved"):
+        assert store.transition(pid, from_={"queued"}, to="running")
+    if status == "approved":
+        assert store.transition(pid, from_={"running"}, to="draft", new_codes=list(new_codes))
+        assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin", target_version=target)
+    return pid
+
+
+def test_check9_reports_and_apply_marks_synced_approved(env: Env) -> None:
+    """approved인데 새 코드가 이미 현재 스냅샷(0.3.0)에 다 있다 → --apply가 applied로. queued·running과
+    목표 버전보다 현재가 높은데 코드가 없는 approved는 보고만, 목표 버전을 기다리는 approved는 어긋남이 아니다."""
+    synced = proposal(env, "approved", ("Class:HexBolt",), target="0.3.0")
+    queued, running = proposal(env, "queued", ()), proposal(env, "running", ())
+    stale = proposal(env, "approved", ("Class:HexNut",), target="0.2.0")
+    waiting = proposal(env, "approved", ("Class:HexNut",), target="0.4.0")
+    report = env.reconcile()
+    found = report.proposals
+    assert [r["proposal_id"] for r in found.synced_not_marked] == [synced]
+    assert sorted(r["proposal_id"] for r in found.in_flight) == sorted([queued, running])
+    assert [r["proposal_id"] for r in found.stale_approved] == [stale]
+    assert report.problems == 4 and report.marked_applied == []
+    from registry import cli
+    from registry.ops_commands import PROPOSAL_MARK_SYNCED, PROPOSAL_RESET, PROPOSAL_REVERT
+
+    lines = cli._reconcile_lines(report, apply=False)
+    assert f"- 9 반영됐는데 approved로 남은 제안 1건 (--apply 또는 `{PROPOSAL_MARK_SYNCED}`)" in lines
+    assert any(line.startswith("- 9 queued·running인 제안 2건") and PROPOSAL_RESET in line for line in lines)
+    assert any(line.startswith("- 9 목표 버전보다") and PROPOSAL_REVERT in line for line in lines)
+    store = proposal_deps(env.ops).store
+    assert store.get(synced).status == "approved"  # type: ignore[union-attr]  # 보고만
+
+    applied = env.reconcile(apply=True)
+    assert applied.marked_applied == [synced]
+    row = store.get(synced)
+    assert row is not None and (row.status, row.applied_version, row.decided_by) == ("applied", "0.3.0", "admin")
+    assert {store.get(p).status for p in (queued, running)} == {"queued", "running"}  # type: ignore[union-attr]
+    assert store.get(waiting).status == store.get(stale).status == "approved"  # type: ignore[union-attr]
+    again = env.reconcile(apply=True)
+    assert again.marked_applied == [] and again.proposals.synced_not_marked == []

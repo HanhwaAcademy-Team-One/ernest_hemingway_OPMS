@@ -24,6 +24,7 @@ from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.part_migration import LEGACY_SEED_REVIEW_ID, is_ulid, migrate_parts
 from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.registry_audit import Neo4jRegistryAudit
+from tests.fakes import proposal_deps
 from registry.stores.seed import SEED_SOURCE
 from tests.conftest import part_no_format
 from tests.ontology_util import BASE
@@ -153,11 +154,11 @@ def test_reconcile_check6_until_migrated(legacy_seeded: Neo4jClient, ctx: Regist
         base = dataclasses.replace(ctx, products=Neo4jProductRepo(legacy_seeded, fmt=part_no_format()), ops=ops)
         graph = build_graph().compile(checkpointer=InMemorySaver())
         audit = Neo4jRegistryAudit(legacy_seeded)
-        before = service.reconcile(graph, base, audit=audit)
+        before = service.reconcile(graph, base, audit=audit, proposals=proposal_deps(base.ops).store)
         assert [row["part_no"] for row in before.provenance.missing_origin] == SEED_NOS
         assert before.problems == len(SEED_NOS)
         migrate_parts(legacy_seeded, apply=True)
-        after = service.reconcile(graph, base, audit=audit)
+        after = service.reconcile(graph, base, audit=audit, proposals=proposal_deps(base.ops).store)
         assert after.provenance.count == 0 and after.problems == 0  # 시드 예약(origin=seed)과 출처가 같아 검사 8도 통과
     finally:
         ops.close()
@@ -183,7 +184,7 @@ def test_apply_clears_interim_seed_markers(interim_seeded: Neo4jClient, ctx: Reg
         base = dataclasses.replace(ctx, products=Neo4jProductRepo(client, fmt=part_no_format()), ops=ops)
         graph = build_graph().compile(checkpointer=InMemorySaver())
         audit = Neo4jRegistryAudit(client)
-        before = service.reconcile(graph, base, audit=audit)
+        before = service.reconcile(graph, base, audit=audit, proposals=proposal_deps(base.ops).store)
         assert [row["part_no"] for row in before.provenance.creator_without_review] == SEED_NOS
         assert before.problems == len(SEED_NOS)
 
@@ -196,7 +197,7 @@ def test_apply_clears_interim_seed_markers(interim_seeded: Neo4jClient, ctx: Reg
             assert props["record_origin"] == ORIGIN_SEED and "created_by_review" not in props
         assert all("review_id" not in link["props"] for link in links(client))
 
-        after = service.reconcile(graph, base, audit=audit)
+        after = service.reconcile(graph, base, audit=audit, proposals=proposal_deps(base.ops).store)
         assert after.provenance.count == 0 and after.problems == 0
         assert migrate_parts(client, apply=True).changes == 0
     finally:

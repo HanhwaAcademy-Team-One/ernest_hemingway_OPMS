@@ -23,6 +23,10 @@ from registry.contracts import ReviewDecisionIn
 from registry.context import RegistryContext, require
 from registry.ids import new_ulid
 from registry.llm.client import prompt_hashes, prompt_versions
+from registry.ontology.diff import bump_of
+from registry.ontology.source import OntologyVersionNotFound
+from registry.proposals import synced
+from registry.proposals.records import IN_FLIGHT_STATUSES, ProposalRecord, ProposalStore
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, TaskStatus
 from registry.stores.product_repo import ProductRepo
 from registry.stores.registry_audit import (ProvenanceFindings, RegistryAudit, ReservationFindings, audit_provenance,
@@ -232,6 +236,42 @@ def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_no
 
 
 @dataclass(frozen=True)
+class ProposalFindings:
+    """검사 9(CR-003): 제안 상태와 현재 온톨로지 버전의 어긋남. 행은 {proposal_id, review_id, status, target_version, new_codes}."""
+
+    synced_not_marked: list[dict[str, Any]] = field(default_factory=list)  # approved인데 새 코드가 이미 현재에 다 있다(--apply)
+    in_flight: list[dict[str, Any]] = field(default_factory=list)  # queued·running(보고만)
+    stale_approved: list[dict[str, Any]] = field(default_factory=list)  # approved, 현재가 목표 버전보다 높은데 코드가 없다(보고만)
+
+    @property
+    def count(self) -> int:
+        return len(self.synced_not_marked) + len(self.in_flight) + len(self.stale_approved)
+
+
+def _proposal_row(record: ProposalRecord) -> dict[str, Any]:
+    return {"proposal_id": record.proposal_id, "review_id": record.review_id, "status": record.status,
+            "target_version": record.target_version, "new_codes": list(record.new_codes)}
+
+
+def audit_proposals(store: ProposalStore, ctx: RegistryContext) -> ProposalFindings:
+    """검사 9. 현재 버전이 없으면(sync 전) 판정할 수 없어 빈 결과다."""
+    ontology = require(ctx.ontology, "ontology")
+    try:
+        current = ontology.load(ontology.current_version())
+    except OntologyVersionNotFound:
+        return ProposalFindings()
+    codes = synced.current_codes(current)  # type: ignore[arg-type]  # 운영 구현은 CompiledOntology
+    approved = store.list({"approved"})
+    marked = {r.proposal_id for r in synced.applied_candidates(approved, codes)}
+    stale = [r for r in approved if r.proposal_id not in marked and r.target_version
+             and bump_of(r.target_version, current.version) in ("patch", "minor", "major")]
+    return ProposalFindings(
+        synced_not_marked=[_proposal_row(r) for r in approved if r.proposal_id in marked],
+        in_flight=[_proposal_row(r) for r in store.list(set(IN_FLIGHT_STATUSES))],
+        stale_approved=[_proposal_row(r) for r in stale])
+
+
+@dataclass(frozen=True)
 class ReconcileReport:
     mismatched: list[dict[str, Any]]  # Neo4j에는 등록됐는데 운영 DB 검토 건이 registered가 아님(등록 순서 7 누락)
     unknown: list[dict[str, Any]]  # 이 운영 DB에 검토 건이 없음(운영 DB를 새로 만들었거나 다른 DB의 건)
@@ -239,23 +279,29 @@ class ReconcileReport:
     reservations: ReservationFindings = field(default_factory=ReservationFindings)  # 예약 검사 1~5(CR-001 7절)
     voided: list[dict[str, Any]] = field(default_factory=list)  # --apply로 폐기한 예약(T8) [{review_id, part_no, reason}]
     provenance: ProvenanceFindings = field(default_factory=ProvenanceFindings)  # 출처 검사 6·7·8(CR-002 D15)
+    proposals: ProposalFindings = field(default_factory=ProposalFindings)  # 검사 9(CR-003)
+    marked_applied: list[str] = field(default_factory=list)  # --apply로 approved → applied로 바꾼 proposal_id
 
     @property
     def problems(self) -> int:
-        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8). 다른 운영 DB의 건(unknown)은 세지 않는다."""
-        return len(self.mismatched) + self.reservations.count + self.provenance.count
+        """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9).
+        다른 운영 DB의 건(unknown)은 세지 않는다."""
+        return len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
 
 
-def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, apply: bool = False,
-              now: datetime | None = None) -> ReconcileReport:
+def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
+              apply: bool = False, now: datetime | None = None) -> ReconcileReport:
     """저장소를 넘나들며 어긋난 상태를 찾는다(PRD 11절, CR-001 7절, CR-002 D15).
     이전 데이터가 있으면 먼저 ops_commands.MIGRATE_ORDER의 이전 명령들(reservations → parts → review-payloads)을 돌린다.
 
     - 등록 기록: 검토 건이 만든 :Part(record_origin=review)와 운영 DB 검토 건. --apply면 등록 순서 7을 다시 기록한다(멱등)
     - 예약 검사 1~5(stores.registry_audit). --apply는 1만 고친다(T8: 종료된 검토 건의 active 예약을 폐기). 나머지는 보고만 한다
     - 출처 검사 6·7·8(stores.registry_audit.audit_provenance). 보고만 한다
+    - 제안 검사 9(CR-003): --apply는 approved이면서 현재 스냅샷에 새 코드가 모두 있는 제안을 applied로 바꾼다(sync 뒤 표시가
+      실패했을 때. mark-synced와 같은 판정 synced.applied_candidates). queued·running, 목표 버전보다 현재가 높은데 코드가 없는
+      approved는 보고만 한다
     audit는 ctx.products와 같은 곳을 읽는 예약·출처 검사로, 저장소를 조립한 쪽이 짝을 맞춰 만든다(context.Backend.audit).
-    기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
+    proposals는 ctx.ops와 같은 운영 DB의 제안 저장(Backend.proposals.store). 기본값을 두지 않는다. now는 검사 2의 기준 시각(기본 지금)."""
     ops, products = require(ctx.ops, "ops"), require(ctx.products, "products")
     settings = require(ctx.settings, "settings")
     mismatched, unknown, applied = _reconcile_registrations(graph, ops, products, apply=apply)
@@ -269,8 +315,15 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, apply
             part_no = products.void_active_reservation(row["review_id"], row["reason"])
             if part_no is not None:
                 voided.append({"review_id": row["review_id"], "part_no": part_no, "reason": row["reason"]})
+    found = audit_proposals(proposals, ctx)
+    marked: list[str] = []
+    if apply:
+        version = require(ctx.ontology, "ontology").current_version() if found.synced_not_marked else None
+        for row in found.synced_not_marked:  # 조건부 전이라 다른 실행이 먼저 바꿨으면 세지 않는다
+            if proposals.transition(row["proposal_id"], from_={"approved"}, to="applied", applied_version=version):
+                marked.append(row["proposal_id"])
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
-                           voided=voided, provenance=provenance)
+                           voided=voided, provenance=provenance, proposals=found, marked_applied=marked)
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, *,
