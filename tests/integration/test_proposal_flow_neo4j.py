@@ -22,7 +22,7 @@ from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT, Settings
-from registry.context import RegistryContext, neo4j_ontology_versions
+from registry.context import RegistryContext, neo4j_ontology_versions, proposal_graph_builder
 from registry.graph import build_graph
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
@@ -41,7 +41,6 @@ from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import Api
 from tests.conftest import part_no_format
-from tests.fakes import FakeGraphBuilder
 from tests.proposal_util import NUT_GOLD, NUT_SPEC, copy_source
 
 pytestmark = pytest.mark.neo4j
@@ -90,12 +89,13 @@ def web(client: Neo4jClient, tmp_path: Path, settings: Settings, llm: GoldLLM) -
                         generate=ProposalService(ops=ops, ontology=ontology, history=history, llm=llm, settings=settings))
     graph = build_graph().compile(checkpointer=InMemorySaver())
     runner = Runner(ctx, lambda: nullcontext(graph), max_queue=20, sync=True, proposals=deps)
+    versions = neo4j_ontology_versions(settings, client)
     svc = ApiServices(ctx=ctx, runner=runner, settings=settings, proposals=deps,
-                      ontology_versions=neo4j_ontology_versions(settings, client),
+                      ontology_versions=versions,
                       download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
                       batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                       search_gate=ConcurrencyGate(settings.part_search.max_concurrent),
-                      proposal_graphs=FakeGraphBuilder())
+                      proposal_graphs=proposal_graph_builder(settings, versions, ctx, history))  # 운영 조립(CR-010)
     return Api(client=TestClient(create_app(svc)), services=svc)
 
 
@@ -125,7 +125,17 @@ def test_proposal_flow_from_low_confidence_to_new_part(clean_neo4j: Neo4jClient,
     pid = res.json()["proposal_id"]
     assert api.client.get(f"/api/v1/ontology-proposals/{pid}").json()["status"] == "draft"
 
-    # apply → 사람이 커밋 → sync(0.4.0) → applied
+    # 그래프(Neo4j 현재 0.3.0 기준) → 웹 등록 승인(CR-010 A-34·A-35)
+    view = api.client.get(f"/api/v1/ontology-proposals/{pid}/graph").json()
+    nodes = {n["id"]: n for n in view["nodes"]}
+    assert (nodes["Class:HexNut"]["status"], view["basis"]["basis_version"], view["basis"]["check_ok"]) == (
+        "new", "0.3.0", True)
+    accepted = api.client.post(f"/api/v1/ontology-proposals/{pid}/decision", json={
+        "reviewer": "웹검토", "decision": "accept", "expected_status": "draft", "expected_digest": view["content_digest"]})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["decision"]["basis_version"] == "0.3.0" and accepted.json()["proposal"]["status"] == "accepted"
+
+    # apply(accepted에서) → 사람이 커밋 → sync(0.4.0) → applied
     store, ontology = api.services.proposals.store, api.services.ctx.ontology
     assert isinstance(ontology, Neo4jOntologySource)
     env = ApplyEnv(src_dir=src, store=store, history=Neo4jOntologyHistory(clean_neo4j),
@@ -133,6 +143,7 @@ def test_proposal_flow_from_low_confidence_to_new_part(clean_neo4j: Neo4jClient,
                    settings=settings, changed_files=lambda: git_changes(src))
     result = apply_proposal(env, pid, decided_by="admin")
     assert (result.mode, result.target_version) == ("applied", "0.4.0") and git_changes(src) == set(result.files)
+    assert result.web_decision is not None and result.web_warnings == []
     assert api.draft(rid)["class_suggestion"] is None  # 승인했지만 아직 sync 전이라 현재 스냅샷에 HexNut이 없다
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", result.commit_message)
@@ -145,6 +156,10 @@ def test_proposal_flow_from_low_confidence_to_new_part(clean_neo4j: Neo4jClient,
     assert row is not None and (row.status, row.applied_version, row.decided_by) == ("applied", "0.4.0", "admin")
     assert {r["version"] for r in clean_neo4j.read(lambda tx: list(tx.run(
         "MATCH (v:OntologyVersion) RETURN v.version AS version")))} == {"0.3.0", "0.4.0"}
+    after = api.client.get(f"/api/v1/ontology-proposals/{pid}/graph").json()  # sync 뒤: 이미 있는 코드(G7)
+    hexnut = next(n for n in after["nodes"] if n["id"] == "Class:HexNut")
+    assert (after["basis"]["basis_version"], after["basis"]["stale"], hexnut["status"]) == ("0.4.0", True, "existing")
+    assert "already_present" in hexnut["flags"]
 
     # class_suggestion → set_class → 추출·승인 → 신규 품번
     draft = api.draft(rid)
