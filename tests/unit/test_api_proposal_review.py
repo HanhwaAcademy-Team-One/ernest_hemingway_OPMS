@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from neo4j.exceptions import ServiceUnavailable
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from registry.api.app import create_app
@@ -24,6 +25,7 @@ from registry.ids import new_ulid
 from registry.ontology.catalog import SnapshotBusy, SnapshotUnreadable, VersionMeta
 from registry.ontology.source import OntologyVersionNotFound
 from registry.proposals.digest import content_digest
+from registry.proposals.draft import ProposalDraft
 from registry.proposals.graph_types import GraphBusy
 from registry.proposals.records import ProposalStatus, proposal_key
 from registry.stores.ops_repo import OntologyProposalDecisionRow, OntologyProposalRow, SqlOpsRepo
@@ -248,6 +250,17 @@ def test_graph_maps_snapshot_errors_to_409(env: Env, exc: Exception, status: int
     res = broken.client.get(f"{BASE}/{broken.stage()}/graph")
     assert res.status_code == status and res.json()["error"]["code"] == code
     assert "원문" not in res.text  # 예외 원문은 로그에만(V7)
+
+
+def test_graph_with_a_non_canonical_stored_body_is_409(env: Env) -> None:
+    """빌더가 저장된 본문을 정규형으로 읽지 못하면(pydantic ValidationError) 500이 아니라 409(저장된 데이터의 문제)."""
+    with pytest.raises(ValidationError) as caught:
+        ProposalDraft.model_validate({"classes": "x"})
+    broken = env.with_services(proposal_graphs=FakeGraphBuilder(raises=caught.value))
+    pid = broken.stage()
+    res = broken.client.get(f"{BASE}/{pid}/graph")
+    assert res.status_code == 409 and res.json()["error"]["code"] == "PROPOSAL_BODY_INVALID"
+    assert broken.decide(pid).status_code == 409 and broken.rows() == 0
 
 
 @pytest.mark.parametrize(("exc", "retry_after"), [

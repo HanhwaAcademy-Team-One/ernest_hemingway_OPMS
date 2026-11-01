@@ -37,8 +37,8 @@ from registry.ontology.compare import OntologyVersionDeps, VersionComparer
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import FileOntologyHistory, Neo4jOntologyHistory, Neo4jOntologySource, OntologySource
 from registry.parsing.base import DocParser, build_parsers
-from registry.proposals.graph_types import BuiltGraph, ProposalGraphBuilder
-from registry.proposals.records import OntologyHistory, ProposalDeps, ProposalRecord
+from registry.proposals.graph_types import ProposalGraphBuilder
+from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.sources.local import LocalSourceStore
 from registry.sources.store import SourceFileStore
 from registry.stores.neo4j_client import Neo4jClient
@@ -270,23 +270,15 @@ def _demo_backend(settings: Settings) -> Backend:
                    proposal_graphs=proposal_graph_builder(settings, versions, ctx, proposals.history))
 
 
-class UnwiredGraphBuilder:
-    """C10-1(proposals/graph_service.ProposalGraphService)이 머지되기 전의 자리표시. A-34·A-35 accept는 500이 된다.
-    decline은 그래프 없이 된다(last_basis_version None)."""
-
-    def build(self, record: ProposalRecord) -> BuiltGraph:
-        raise RuntimeError("제안 그래프 빌더가 아직 연결되지 않았다(CR-010 C10-1, context.proposal_graph_builder)")
-
-    def last_basis_version(self) -> str | None:
-        return None
-
-
 def proposal_graph_builder(settings: Settings, versions: OntologyVersionDeps, ctx: RegistryContext,
                            history: OntologyHistory) -> ProposalGraphBuilder:
-    """제안 그래프 빌더의 조립 지점(CR-010 4.6절, 이 함수 하나). 운영은 Neo4j 카탈로그·Neo4jOntologyHistory, 데모는
-    MemoryOntologyCatalog·FileOntologyHistory가 들어온다(versions.catalog, history). 현재 버전은 ctx.ontology가 읽는다.
-    C10-1 머지 때 ProposalGraphService(versions.catalog, ctx.ontology, history, settings.proposal_review …)를 돌려주게 바꾼다."""
-    return UnwiredGraphBuilder()
+    """제안 그래프 빌더의 조립 지점(CR-010 4.6절, 이 함수 하나). 현재 버전은 ctx.ontology, 스냅샷은 versions.catalog(CR-007
+    스냅샷 캐시를 함께 쓴다), 코드 이력은 history다. 운영은 Neo4jOntologySource·Neo4j 카탈로그·Neo4jOntologyHistory,
+    데모는 FileOntologySource·MemoryOntologyCatalog·FileOntologyHistory가 들어온다."""
+    from registry.proposals.graph_service import ProposalGraphService
+
+    return ProposalGraphService(source=require(ctx.ontology, "ontology"), catalog=versions.catalog, history=history,
+                                settings=settings)
 
 
 def ontology_version_deps(settings: Settings, catalog: OntologyCatalog) -> OntologyVersionDeps:

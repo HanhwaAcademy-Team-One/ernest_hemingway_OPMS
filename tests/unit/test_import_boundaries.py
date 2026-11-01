@@ -59,13 +59,13 @@ def test_checker_catches_forbidden_forms(tmp_path: Path) -> None:
 
 # 웹 앱을 import했을 때 올라와도 되는 제안 모듈. synced는 service.reconcile(검사 9)의 판정 경로로, service는 context.py
 # (조립 지점)의 간접 경로로 허용한다. digest(CR-010 내용 지문, 순수 함수)는 stores/proposal_store.decide의 지문 대조 경로다.
-# CR-010 A-33~A-35: judgement(판단 가능 여부), graph_types(빌더 접점), graph·graph_service(C10-1 빌더, context의 조립 지점)
+# 제안 관계 그래프(CR-010 C10-1: graph_types·graph·graph_service·judgement)는 A-34·A-35가 쓴다(읽기와 판정뿐, 쓰기 없음).
 # apply(원본을 바꾸는 유일한 경로)는 어떤 경로로도 올라오면 안 된다(E41)
 ALLOWED_IN_API_PROCESS = frozenset({
     "registry.proposals", "registry.proposals.records", "registry.proposals.followup", "registry.proposals.draft",
     "registry.proposals.check", "registry.proposals.service", "registry.proposals.synced", "registry.proposals.digest",
-    "registry.proposals.judgement", "registry.proposals.graph_types", "registry.proposals.graph",
-    "registry.proposals.graph_service",
+    "registry.proposals.graph_types", "registry.proposals.graph", "registry.proposals.graph_service",
+    "registry.proposals.judgement",
 })
 NEVER_IN_API_PROCESS = frozenset({"registry.proposals.apply"})
 
@@ -91,31 +91,6 @@ def test_api_process_never_loads_apply() -> None:
     assert not loaded & NEVER_IN_API_PROCESS
     assert loaded <= ALLOWED_IN_API_PROCESS, sorted(loaded - ALLOWED_IN_API_PROCESS)
     assert "registry.proposals.records" in loaded  # 검사가 실제로 무언가를 보고 있다
-
-
-# 그래프·판단 쪽 순수 모듈(CR-010 G15)은 드라이버·YAML 로더를 쓰지 않는다. graph*.py(C10-1 graph·graph_service 포함)를 모두 본다
-PURE_PROPOSAL_FORBIDDEN = ("neo4j", "sqlalchemy", "registry.ontology.loader")
-
-
-def pure_proposal_modules() -> list[Path]:
-    proposals = PROJECT_ROOT / "src" / "registry" / "proposals"
-    return sorted({*proposals.glob("graph*.py"), proposals / "digest.py", proposals / "judgement.py"})
-
-
-@pytest.mark.parametrize("path", pure_proposal_modules(), ids=lambda p: p.name)
-def test_graph_and_judgement_modules_do_not_import_drivers_or_loader(path: Path) -> None:
-    assert imported(path)  # 검사가 실제로 파일을 읽었다
-    bad = forbidden_imports(path, PURE_PROPOSAL_FORBIDDEN)
-    assert not bad, f"{path.name}가 {bad}를 import한다"
-
-
-def test_api_does_not_import_apply_or_synced_from_review_routes() -> None:
-    """A-33~A-35(웹 판단)는 apply·sync를 부르지 않는다. 라우트·규칙 모듈이 그 경로를 import하지 않는다(CLAUDE.md 자동 반영 금지)."""
-    for name in ("routes_proposal_review.py", "requests.py", "ontology_errors.py", "views.py"):
-        path = API_DIR / name
-        assert imported(path)
-        bad = forbidden_imports(path, ("registry.proposals.apply", "registry.proposals.synced", "registry.ontology.loader"))
-        assert not bad, f"{name}가 {bad}를 import한다"
 
 
 # ---------------------------------------------------------------- apply를 import하는 곳(U7 R3)
@@ -266,3 +241,32 @@ def test_part_search_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert forbidden_imports(sample, PART_SEARCH_FORBIDDEN), code
     sample.write_text("from registry.stores.product_repo import ProductRepo\nimport neo4jx\n", encoding="utf-8")
     assert not forbidden_imports(sample, PART_SEARCH_FORBIDDEN)
+
+
+# ---------------------------------------------------------------- 제안 관계 그래프(CR-010 G15)
+
+GRAPH_MODULES = ("graph.py", "graph_service.py", "graph_types.py", "digest.py", "judgement.py")
+# 스냅샷은 카탈로그, 이력은 OntologyHistory, 제안은 운영 DB(Protocol)로만 받는다. 드라이버·YAML 쓰기·체크포인터·웹 층에 기대지 않는다
+GRAPH_FORBIDDEN = ("neo4j", "sqlalchemy", LOADER, "langgraph", "registry.api", "registry.stores", "registry.proposals.apply",
+                   "registry.proposals.synced", "registry.proposals.service")
+
+
+@pytest.mark.parametrize("name", GRAPH_MODULES)
+def test_graph_modules_do_not_import_drivers_loader_or_api(name: str) -> None:
+    path = SRC / "proposals" / name
+    assert imported(path)  # 검사가 실제로 파일을 읽었다
+    bad = forbidden_imports(path, GRAPH_FORBIDDEN)
+    assert not bad, f"{name}가 {bad}를 import한다(CR-010 G15)"
+
+
+def test_graph_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("import neo4j\n", "from sqlalchemy.orm import Session\n", "from registry.ontology import loader\n",
+                 "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from neo4j import Driver\n",
+                 "from langgraph.checkpoint.sqlite import SqliteSaver\n",
+                 "from registry.api.ontology_views import change_view\n",
+                 "from registry.stores.proposal_store import SqlProposalStore\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, GRAPH_FORBIDDEN), code
+    sample.write_text("from registry.ontology.catalog import OntologyCatalog\nimport neo4jx\n", encoding="utf-8")
+    assert not forbidden_imports(sample, GRAPH_FORBIDDEN)

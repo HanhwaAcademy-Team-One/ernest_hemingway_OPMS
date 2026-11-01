@@ -16,6 +16,7 @@ draft.escape_text·escape_target을 거친다. check_result 전체의 UTF-8 JSON
 
 현재 원본(SourceFiles)은 apply(U5)처럼 ontology/를 읽어 넘기거나, 제안 서비스처럼 기준 스냅샷에서 되살린다(source_of).
 source_of의 결과를 다시 컴파일하면 같은 해시가 나온다(테스트로 고정).
+check_with_virtual은 같은 검사에 가상 적용 스냅샷을 함께 돌려준다(CR-010 제안 관계 그래프, G3).
 """
 
 from __future__ import annotations
@@ -382,6 +383,16 @@ def check_proposal(draft: ProposalDraft, *, src: SourceFiles, current: CompiledO
                    settings: Settings, dropped: Sequence[DroppedItem] = (), omitted_blocks: int = 0,
                    reference_docs: Mapping[str, Sequence[Block]] | None = None) -> ProposalCheck:
     """src는 current의 원본(source_of(current) 또는 ontology/를 읽은 것), history는 OntologyHistory.codes_ever()."""
+    return check_with_virtual(draft, src=src, current=current, history=history, settings=settings, dropped=dropped,
+                              omitted_blocks=omitted_blocks, reference_docs=reference_docs)[0]
+
+
+def check_with_virtual(draft: ProposalDraft, *, src: SourceFiles, current: CompiledOntology, history: CodeHistory,
+                       settings: Settings, dropped: Sequence[DroppedItem] = (), omitted_blocks: int = 0,
+                       reference_docs: Mapping[str, Sequence[Block]] | None = None
+                       ) -> tuple[ProposalCheck, CompiledOntology | None]:
+    """check_proposal과 같은 검사이고 가상 적용 스냅샷(컴파일 실패면 None)도 돌려준다(CR-010 G3). 제안 관계 그래프가
+    apply와 같은 판정을 보이려고 쓴다. check_proposal은 이 함수의 첫 값이다(동작 불변)."""
     cfg = settings.ontology_proposal
     limit_errors, limit_warnings = _limits(draft, cfg, omitted_blocks)
     pre_errors = [*limit_errors, *_texts(draft, cfg), *_retired(draft, current, history), *_target(draft, current)]
@@ -393,7 +404,7 @@ def check_proposal(draft: ProposalDraft, *, src: SourceFiles, current: CompiledO
     return cap_check(ProposalCheck(
         errors=[*_sorted(pre_errors), *_sorted(compile_errors), *_sorted(additive_errors)],
         warnings=[*_sorted(pre_warnings), *_sorted([*compile_warnings, *_tolerance(draft, current)])],
-        impacts=impacts), cfg.max_llm_output_bytes)
+        impacts=impacts), cfg.max_llm_output_bytes), virtual
 
 
 def cap_check(check: ProposalCheck, max_bytes: int) -> ProposalCheck:

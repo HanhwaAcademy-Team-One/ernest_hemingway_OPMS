@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { diffOntologyVersions, getOntologySchema, getOntologyVersion, listOntologyVersions } from '../api/client';
 import App from '../App';
+import ChangeTable from '../pages/ontology/ChangeTable';
 import type { OntologyDiffView, OntologySchemaView, OntologyVersionPage, OntologyVersionView } from '../contract.gen';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -48,6 +49,24 @@ const ontologyCalls = (calls: Call[], re: RegExp) => calls.filter((c) => re.test
 const rows = () => screen.getAllByTestId('version-row');
 /** 판정 문구(아이콘 글자는 빼고 문장만) */
 const verdictTexts = async () => (await screen.findAllByTestId('verdict')).map((v) => v.lastElementChild?.textContent);
+
+describe('변경 표(ChangeTable, CR-010에서 떼어 냄)', () => {
+  it('절별 개수 없이도 서버 변경을 그대로 그리고 종류 단추로 표시만 거른다(제안 화면 형식)', async () => {
+    const d = diffView();
+    render(<ChangeTable changes={d.changes} total={d.total_changes} truncated={false} />);
+    expect(screen.getAllByTestId('change-row')).toHaveLength(d.changes.length);
+    expect(screen.queryByLabelText('절별 개수')).toBeNull();
+    const kinds = within(screen.getByLabelText('종류'));
+    await userEvent.click(kinds.getByRole('button', { name: '추가' }));
+    expect(screen.queryAllByTestId('change-row')).toHaveLength(d.changes.filter((c) => c.kind === 'added').length);
+  });
+
+  it('잘린 목록이면 서버 total로 "n건 중 m건"을 보인다', () => {
+    const d = diffView();
+    render(<ChangeTable changes={d.changes.slice(0, 1)} total={d.total_changes + 5} truncated />);
+    expect(screen.getByRole('status')).toHaveTextContent(`변경 ${d.total_changes + 5}건 중 1건만 보입니다`);
+  });
+});
 
 describe('메뉴와 클라이언트 함수', () => {
   it('사이드바의 온톨로지 구역에서 스키마 버전으로 가고 머리말 경로에 이름이 보인다', async () => {

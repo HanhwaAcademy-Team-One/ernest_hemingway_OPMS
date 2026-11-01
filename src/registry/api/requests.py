@@ -437,10 +437,11 @@ def _decision_state(svc: ApiServices, record: ProposalRecord, check_ok: bool | N
                     history: Sequence[DecisionRecord]) -> ProposalDecisionState:
     """판단 가능 여부(judgement.decision_options)와 이력. demo는 데모 백엔드(판단이 서버와 함께 사라진다, X8)."""
     enabled = svc.settings.proposal_review.web_decisions
-    allowed, blockers = decision_options(record.status, check_ok, enabled)
+    options = decision_options(record.status, check_ok, enabled)
     digest = content_digest(record)
-    return ProposalDecisionState(enabled=enabled, demo=svc.settings.REGISTRY_BACKEND == GOLD_BACKEND, allowed=allowed,
-                                 blockers=blockers, history=[decision_view(d, record.status, digest) for d in history])
+    return ProposalDecisionState(enabled=enabled, demo=svc.settings.REGISTRY_BACKEND == GOLD_BACKEND,
+                                 allowed=list(options.allowed), blockers=list(options.blockers),
+                                 history=[decision_view(d, record.status, digest) for d in history])
 
 
 def proposal_graph(svc: ApiServices, proposal_id: str) -> ProposalGraphView:
@@ -492,10 +493,10 @@ def _allowed(svc: ApiServices, record: ProposalRecord, decision: ProposalDecisio
         check_ok, basis = built.basis.check_ok, built.basis.basis_version
     elif decision == "decline":
         basis = svc.proposal_graphs.last_basis_version()
-    allowed, blockers = decision_options(record.status, check_ok, enabled)
-    if decision not in allowed:
+    options = decision_options(record.status, check_ok, enabled)
+    if decision not in options.allowed:
         raise ApiException(409, "DECISION_NOT_ALLOWED", "지금 상태에서는 이 판단을 할 수 없습니다",
-                           {"status": record.status, "blockers": list(blockers)})
+                           {"status": record.status, "blockers": list(options.blockers)})
     return basis
 
 

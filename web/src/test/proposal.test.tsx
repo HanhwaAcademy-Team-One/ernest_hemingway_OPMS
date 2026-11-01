@@ -9,8 +9,8 @@ import type { ActionView, ClassNode, DocumentView, DraftView, OntologyProposalVi
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
 import ReviewQueuePage from '../pages/ReviewQueuePage';
-import ProposalPanel from '../pages/review/ProposalPanel';
-import { draftOf, example, stubApi, type Call, type Reply } from './fetchStub';
+import ProposalPanel, { DECLINED_GUIDE } from '../pages/review/ProposalPanel';
+import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Call, type Reply } from './fetchStub';
 
 const asDraft = (draft: DraftView): Reply => ({ body: draft, def: 'DraftView' });
 const asProposal = (p: OntologyProposalView, status = 200): Reply => ({ status, body: p, def: 'OntologyProposalView' });
@@ -32,6 +32,7 @@ const treeWithNut: ClassNode = {
 };
 
 function open(drafts: DraftView[], extra: [string, RegExp, Reply[]][] = [], tree: ClassNode = example<ClassNode>('ClassNode.tree')): Call[] {
+  presetReviewer();
   const calls = stubApi([
     ...extra,
     ['GET', /^\/drafts\/[^/]+$/, drafts.map(asDraft)],
@@ -78,7 +79,7 @@ describe('온톨로지 제안', () => {
     expect(requestButton()).toBeNull(); // 서버가 can_request_proposal=false(draft가 있다)
     const posts = calls.filter((c) => c.method === 'POST');
     expect(posts).toHaveLength(1);
-    expect(posts[0]?.body).toEqual({ reviewer: '검토자', review_round: 1 });
+    expect(posts[0]?.body).toEqual({ reviewer: TEST_REVIEWER, review_round: 1 });
     expect(calls.some((c) => c.path.startsWith('/actions'))).toBe(false); // A-16은 쓰지 않는다
   });
 
@@ -94,15 +95,60 @@ describe('온톨로지 제안', () => {
     ['rejected', { decision_reason: '너트는 다음 분기에' }, '관리자가 반려했습니다'],
     ['superseded', {}, '다른 제안으로 반영됐습니다']
   ])('제안 카드는 상태 %s를 고정 문구로 보인다', (status, changes, title) => {
-    render(<ProposalPanel proposal={{ ...proposalDraft, status, ...changes }} canRequest={false} requesting={false} onRequest={() => {}} />);
+    render(<ProposalPanel proposal={{ ...proposalDraft, status, ...changes }} canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
     expect(screen.getByText(title)).toBeInTheDocument();
     if (status === 'invalid') expect(screen.getByText(/기존 클래스를 바꾼다/)).toBeInTheDocument();
     if (status === 'applied') expect(screen.getByText('규칙 버전 0.4.0에 반영됐습니다.')).toBeInTheDocument();
     if (status === 'rejected') expect(screen.getByText('반려 사유: 너트는 다음 분기에')).toBeInTheDocument();
   });
 
+  it('관계 그래프 링크는 본문이 있는 상태에만 있고 제안 화면으로 간다(CR-010 X4)', () => {
+    const { rerender } = render(<ProposalPanel proposal={proposalDraft} canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
+    expect(screen.getByRole('link', { name: '관계 그래프로 보기' })).toHaveAttribute('href', `/ontology/proposals/${proposalDraft.proposal_id}`);
+    for (const status of ['queued', 'running', 'failed'] as const) {
+      rerender(<ProposalPanel proposal={{ ...proposalDraft, status }} canRequest={false} requesting={false} onRequest={() => {}} />);
+      expect(screen.queryByRole('link', { name: '관계 그래프로 보기' })).toBeNull();
+    }
+    for (const status of ['invalid', 'accepted', 'declined', 'approved', 'applied'] as const) {
+      rerender(<ProposalPanel proposal={{ ...proposalDraft, status }} canRequest={false} requesting={false} onRequest={() => {}} />);
+      expect(screen.getByRole('link', { name: '관계 그래프로 보기' })).toBeInTheDocument();
+    }
+  });
+
+  it('마지막 웹 판단을 한 줄로 보이고, current가 거짓이면 "이전 판단"을 붙인다(J15)', () => {
+    const acceptedP = example<OntologyProposalView>('OntologyProposalView.spec08_accepted');
+    const last = acceptedP.last_decision as NonNullable<OntologyProposalView['last_decision']>;
+    const { rerender } = render(<ProposalPanel proposal={acceptedP} canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
+    const line = screen.getByTestId('last-decision');
+    expect(line).toHaveTextContent('마지막 웹 판단: 등록 승인');
+    expect(line).toHaveTextContent(`${last.reviewer} (본인 확인 안 됨)`);
+    expect(within(line).queryByText('이전 판단')).toBeNull();
+    rerender(<ProposalPanel proposal={{ ...acceptedP, status: 'draft', last_decision: { ...last, current: false } }} canRequest={false} requesting={false} onRequest={() => {}} />);
+    expect(within(screen.getByTestId('last-decision')).getByText('이전 판단')).toBeInTheDocument();
+    rerender(<ProposalPanel proposal={{ ...acceptedP, last_decision: null }} canRequest={false} requesting={false} onRequest={() => {}} />);
+    expect(screen.queryByTestId('last-decision')).toBeNull();
+  });
+
+  it('declined에는 다시 요청하는 길을 고정 안내로 보인다(J14). 다른 상태에는 없다', () => {
+    const { rerender } = render(<ProposalPanel proposal={{ ...proposalDraft, status: 'declined' }} canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
+    expect(screen.getByText(DECLINED_GUIDE)).toBeInTheDocument();
+    expect(DECLINED_GUIDE).toContain('클래스를 지정해 라운드를 넘기거나');
+    rerender(<ProposalPanel proposal={{ ...proposalDraft, status: 'accepted' }} canRequest={false} requesting={false} onRequest={() => {}} />);
+    expect(screen.queryByText(DECLINED_GUIDE)).toBeNull();
+  });
+
+  it('마지막 판단의 이름·메모는 텍스트로만 그린다', () => {
+    const attack = '<img src=x onerror="window.__pwned=1">';
+    const acceptedP = example<OntologyProposalView>('OntologyProposalView.spec08_accepted');
+    const last = acceptedP.last_decision as NonNullable<OntologyProposalView['last_decision']>;
+    const { container } = render(<ProposalPanel proposal={{ ...acceptedP, last_decision: { ...last, reviewer: attack, comment: attack } }}
+      canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('last-decision').textContent).toContain(attack);
+  });
+
   it('실패는 서버가 준 고정 문장만 보이고 오류 코드나 원문을 보이지 않는다. 다시 요청은 서버가 허용할 때만', () => {
-    const { rerender } = render(<ProposalPanel proposal={proposalFailed} canRequest={false} requesting={false} onRequest={() => {}} />);
+    const { rerender } = render(<ProposalPanel proposal={proposalFailed} canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
     const card = screen.getByLabelText('온톨로지 제안');
     expect(within(card).getByText(proposalFailed.error ?? '')).toBeInTheDocument();
     expect(within(card).queryByText(/llm_error/)).toBeNull();
@@ -120,7 +166,7 @@ describe('온톨로지 제안', () => {
       properties: proposalDraft.properties.map((p) => ({ ...p, label_ko: attack, quote: { ...p.quote, quote: attack } })),
       check: { errors: [{ code: 'text_rejected', target: attack, message: attack }], warnings: [], impacts: [attack] }
     };
-    const { container } = render(<ProposalPanel proposal={hostile} canRequest={false} requesting={false} onRequest={() => {}} />);
+    const { container } = render(<ProposalPanel proposal={hostile} canRequest={false} requesting={false} onRequest={() => {}} />, { wrapper: MemoryRouter });
     expect(container.querySelector('img, script, b')).toBeNull();
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
     expect(container.textContent).toContain(attack);

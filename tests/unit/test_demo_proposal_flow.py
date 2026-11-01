@@ -1,9 +1,7 @@
 """데모 백엔드의 온톨로지 제안 흐름(CR-010 X8·4.9절): 너트 사양서 업로드 → 처리 → 저신뢰 → 제안 요청 → draft → 그래프 →
 웹 등록 승인 → accepted. Neo4j·LLM 없이 실제 규칙과 GoldLibrary(data/demo/proposals 짝)로 돈다.
 
-그래프 빌더(C10-1 ProposalGraphService)가 머지되기 전이라 A-34·A-35 accept는 가짜 빌더(FakeGraphBuilder)로 본다.
-C10-1이 머지되면 context.proposal_graph_builder를 실제 빌더로 바꾸고 이 테스트는 backend.proposal_graphs를 그대로 써서
-HexNut(new·target)까지 확인한다.
+그래프는 데모 조립 그대로의 실제 빌더(ProposalGraphService: FileOntologySource·MemoryOntologyCatalog·FileOntologyHistory)다.
 """
 
 from __future__ import annotations
@@ -21,9 +19,9 @@ from registry.api.runner import Runner
 from registry.config import PROJECT_ROOT, load_settings
 from registry.context import DEMO_PROPOSALS, Backend, build_backend
 from registry.contracts import OntologyProposalView, ProposalDecisionResult, ProposalGraphView
+from registry.proposals.graph_service import ProposalGraphService
 from tests.api_util import Api
 from tests.conftest import TEST_ENV
-from tests.fakes import FakeGraphBuilder
 from tests.gold.conftest import GOLD_DIR, load_gold
 from tests.gold.conftest import SPECS as GOLD_SPECS
 from tests.proposal_util import FIXTURES
@@ -42,7 +40,7 @@ def demo() -> Iterator[tuple[Api, Backend]]:
                       download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
                       batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                       search_gate=ConcurrencyGate(settings.part_search.max_concurrent),
-                      proposal_graphs=FakeGraphBuilder(basis_version=backend.ctx.ontology.current_version()))  # type: ignore[union-attr]
+                      proposal_graphs=backend.proposal_graphs)
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
@@ -89,6 +87,10 @@ def test_demo_upload_to_proposal_graph_and_web_accept(demo: tuple[Api, Backend])
     assert graph.status_code == 200, graph.text
     view = ProposalGraphView.model_validate(graph.json())
     assert view.decision.demo is True and view.decision.allowed == ["accept", "decline"]  # '서버를 끄면 사라진다' 문구
+    nodes = {n.id: n for n in view.nodes}
+    assert nodes["Class:HexNut"].status == "new" and "target" in nodes["Class:HexNut"].flags
+    assert nodes["Class:Nut"].status == "new" and view.basis.check_ok and not view.basis.stale
+    assert isinstance(backend.proposal_graphs, ProposalGraphService)
 
     decided = api.client.post(f"/api/v1/ontology-proposals/{pid}/decision", json={
         "reviewer": "데모", "decision": "accept", "expected_status": view.proposal.status,
@@ -96,6 +98,7 @@ def test_demo_upload_to_proposal_graph_and_web_accept(demo: tuple[Api, Backend])
     assert decided.status_code == 200, decided.text
     result = ProposalDecisionResult.model_validate(decided.json())
     assert result.proposal.status == "accepted" and result.decision.current
+    assert result.decision.basis_version == view.basis.basis_version
     shown = api.draft(review_id)["ontology_proposal"]
     assert shown["status"] == "accepted" and shown["last_decision"]["decision"] == "accept"
     assert backend.proposals.store.get(pid).status == "accepted"  # type: ignore[union-attr]

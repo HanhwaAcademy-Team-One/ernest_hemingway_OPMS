@@ -1,8 +1,12 @@
 // 온톨로지 변경 제안(CR-003). 버튼을 켤지(can_request_proposal), 무엇을 보일지(status·error)는 서버 값만 본다.
 // 제안의 문자열(라벨·정의·이유·인용·검사 메시지)은 문서와 LLM에서 온 신뢰할 수 없는 값이다. 모두 텍스트 노드로만 그린다(E42).
 // HTML로 해석하는 경로(innerHTML 등)를 쓰지 않는다.
+// CR-010: 본문이 있는 제안은 관계 그래프·웹 판단 화면으로 가는 링크를, 마지막 웹 판단(last_decision)은 한 줄로 보인다.
+// '지금 유효한 판단인지'는 서버 값 current만 본다(J15). declined에는 다시 요청하는 길을 고정 안내로 둔다(J14).
+import { Link } from 'react-router-dom';
 import type { DocumentView, OntologyProposalView, ProposalCheckItem } from '../../contract.gen';
-import { Button, Icon } from '../../components/ui';
+import { Button, Icon, btnClass, formatDate } from '../../components/ui';
+import { DECISION_LABEL, PREVIOUS_DECISION, UNVERIFIED, proposalPath } from '../ontology/proposals/proposalText';
 
 type Status = OntologyProposalView['status'];
 type Tone = 'proc' | 'review' | 'err' | 'ok';
@@ -29,6 +33,12 @@ const STATUS_TEXT: Record<Status, [title: string, sub: string, tone: Tone, icon:
   rejected: ['관리자가 반려했습니다', '', 'err', 'block'],
   superseded: ['다른 제안으로 반영됐습니다', '같은 내용이 다른 승인 제안으로 이미 반영됐습니다.', 'ok', 'verified']
 };
+
+/** 본문(제안 내용)이 아직 없는 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같다(4.2절) */
+const NO_BODY: Status[] = ['queued', 'running', 'failed'];
+
+/** declined 제안의 다시 요청 안내(J14, 고정) */
+export const DECLINED_GUIDE = '다른 제안을 받으려면 클래스를 지정해 라운드를 넘기거나, 규칙 버전이 바뀐 뒤 다시 요청하거나, 관리자에게 reject를 요청하세요';
 
 // 목록 배지(DocumentView.proposal_state → 고정 문구)
 const BADGE: Record<NonNullable<DocumentView['proposal_state']>, [label: string, tone: Tone]> = {
@@ -143,6 +153,19 @@ function Contents({ p }: { p: OntologyProposalView }) {
   );
 }
 
+/** 마지막 웹 판단 한 줄. 이름은 본인 확인 안 된 입력이라 <bdi>로 감싼다 */
+function LastDecision({ d }: { d: NonNullable<OntologyProposalView['last_decision']> }) {
+  return (
+    <p data-testid="last-decision" className="flex items-center gap-space-xs flex-wrap font-label-sm text-label-sm text-on-surface-variant">
+      <Icon name="gavel" size={14} />
+      <span>마지막 웹 판단: {DECISION_LABEL[d.decision]}</span>
+      {!d.current && <span className="px-1.5 rounded bg-surface-container text-on-surface-variant">{PREVIOUS_DECISION}</span>}
+      <span>· <bdi>{d.reviewer}</bdi> ({UNVERIFIED}) · {formatDate(d.decided_at)}</span>
+      {d.comment && <span className="min-w-0 break-words">· <bdi>{d.comment}</bdi></span>}
+    </p>
+  );
+}
+
 function sub(p: OntologyProposalView): string {
   const [, text] = STATUS_TEXT[p.status];
   if (p.status === 'failed') return p.error ?? ''; // 서버가 준 오류 코드별 고정 문장만 보인다(E42)
@@ -189,6 +212,19 @@ export default function ProposalPanel({ proposal, canRequest, requesting, onRequ
       </div>
       {proposal && (
         <>
+          {proposal.status === 'declined' && (
+            <p role="note" className="p-space-sm rounded bg-status-err-soft text-on-surface font-body-sm text-body-sm">{DECLINED_GUIDE}</p>
+          )}
+          {(proposal.last_decision || !NO_BODY.includes(proposal.status)) && (
+            <div className="flex items-center justify-between gap-space-sm flex-wrap">
+              {proposal.last_decision ? <LastDecision d={proposal.last_decision} /> : <span />}
+              {!NO_BODY.includes(proposal.status) && (
+                <Link to={proposalPath(proposal.proposal_id)} className={btnClass('soft')}>
+                  <Icon name="account_tree" size={16} /><span>관계 그래프로 보기</span>
+                </Link>
+              )}
+            </div>
+          )}
           {proposal.reason && <p className="font-body-sm text-body-sm text-on-surface">{proposal.reason}</p>}
           <Contents p={proposal} />
           {proposal.check && (

@@ -17,7 +17,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of
 from registry.parsing.base import build_parsers
 from registry.proposals.check import (
-    ProposalCheck, ProposalCheckItem, apply_draft, cap_check, check_proposal, rejected_char, source_of,
+    ProposalCheck, ProposalCheckItem, apply_draft, cap_check, check_proposal, check_with_virtual, rejected_char,
+    source_of,
 )
 from registry.proposals.draft import HIDDEN_CHARS, DroppedItem, ProposalDraft, json_bytes
 from tests.ontology_util import BASE
@@ -482,3 +483,71 @@ def test_issue_levels_come_from_settings(settings: Settings) -> None:
     result = check_proposal(ProposalDraft.model_validate(nut_draft()), src=source_of(real), current=real,
                             history=codes_of(real), settings=settings)
     assert result.status == "draft"
+
+
+# ---- check_with_virtual(CR-010 G3): 그래프가 apply와 같은 검사를 본다
+
+
+def variants() -> dict[str, dict[str, Any]]:
+    """검사 결과가 서로 다른 제안들: 통과, 형제 표지 변화, 표기 충돌(L4), 계열 루트 규칙(L6), family_root 없는 리프(L1)."""
+    collision = nut_draft()
+    collision["classes"][1]["terms"] = ["6각너트", "6각볼트"]
+    one_key = nut_draft()
+    one_key["classes"][0]["key_properties"] = one_key["classes"][0]["key_properties"][:1]
+    rootless = {"target_class": "Washer", "reason": "와셔다.", "classes": [new_class("Washer", "Fastener")],
+                "properties": [], "constraints": [], "concepts": []}
+    socket = {"target_class": "SocketBolt", "reason": "육각 구멍 볼트다.",
+              "classes": [new_class("SocketBolt", "Bolt", distinguishing=["socketSize"])],
+              "properties": [{"key": "socketSize", "label_ko": "육각 구멍 크기", "label_en": None, "datatype": "string",
+                              "canonical_unit": None, "scheme": None, "quote": quote()}],
+              "constraints": [constraint("SocketBolt", "socketSize", True)], "concepts": []}
+    return {"nut": nut_draft(), "socket": socket, "collision": collision, "one_key": one_key, "rootless": rootless}
+
+
+@pytest.mark.parametrize("name", list(variants()))
+def test_check_with_virtual_first_value_is_check_proposal(name: str, settings: Settings) -> None:
+    draft = ProposalDraft.model_validate(variants()[name])
+    kwargs: dict[str, Any] = {"src": SRC, "current": BASE, "history": codes_of(BASE), "settings": settings}
+    check, virtual = check_with_virtual(draft, **kwargs)
+    assert check == check_proposal(draft, **kwargs)
+    assert (virtual is None) == (name in ("collision", "one_key", "rootless"))
+    if virtual is not None:  # 가상 스냅샷은 같은 원본의 가상 적용을 컴파일한 것
+        again = compile_source(apply_draft(SRC, draft), issue_levels=settings.issue_levels)
+        assert virtual.hash == again.hash
+
+
+@pytest.mark.parametrize("eol", ["lf", "crlf"])
+def test_virtual_snapshot_has_the_hash_apply_produces(eol: str, settings: Settings, tmp_path: Any) -> None:
+    """apply가 실제로 쓴 원본(기대 바이트)을 컴파일한 해시 = 그래프가 본 가상 적용의 해시(버전 값은 해시 밖)."""
+    import shutil
+
+    from tests.ontology_util import FIXTURE_DIR
+    from tests.proposal_util import nut_draft as fixture_nut_draft
+
+    current = compile_ontology(FIXTURE_DIR, issue_levels=settings.issue_levels)
+    applied = tmp_path / "ontology"
+    shutil.copytree(FIXTURE_DIR, applied)
+    shutil.copytree(FIXTURES / "expected" / eol, applied, dirs_exist_ok=True)
+    after_apply = compile_ontology(applied, issue_levels=settings.issue_levels)
+    _check, virtual = check_with_virtual(fixture_nut_draft(settings, current), src=source_of(current), current=current,
+                                         history=codes_of(current), settings=settings)
+    assert virtual is not None and virtual.hash == after_apply.hash
+
+
+@pytest.mark.parametrize("src_dir", [PROJECT_ROOT / "ontology", PROJECT_ROOT / "tests" / "fixtures" / "ontology"],
+                         ids=["ontology", "fixture"])
+@pytest.mark.parametrize("name", list(variants()))
+def test_real_source_and_source_of_give_the_same_check(src_dir: Any, name: str, settings: Settings) -> None:
+    """원본 동치(25 v2 S1): apply는 ontology/를 읽은 SourceFiles로, 그래프는 source_of(스냅샷)으로 같은 검사를 돈다.
+    lint가 원본의 key_properties·definition을 읽으므로 두 원본의 errors·warnings가 같아야 G3 전제가 선다."""
+    from registry.ontology.spec import read_source
+
+    current = compile_ontology(src_dir, issue_levels=settings.issue_levels)
+    draft = ProposalDraft.model_validate(variants()[name])
+    common: dict[str, Any] = {"current": current, "history": codes_of(current), "settings": settings}
+    real, real_virtual = check_with_virtual(draft, src=read_source(src_dir), **common)
+    restored, restored_virtual = check_with_virtual(draft, src=source_of(current), **common)
+    assert (real.errors, real.warnings) == (restored.errors, restored.warnings)
+    assert (real_virtual is None) == (restored_virtual is None)
+    if real_virtual is not None and restored_virtual is not None:
+        assert real_virtual.hash == restored_virtual.hash

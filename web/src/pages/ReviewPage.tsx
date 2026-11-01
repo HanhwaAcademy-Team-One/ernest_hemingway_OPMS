@@ -4,6 +4,7 @@
 // 클래스 패널의 기본 선택은 서버 값 class_suggestion, '사람이 지정' 표시는 class_assignment만 본다.
 // 중복 다시 확인(CR-004 A-19)은 서버 값 resume_actions에 recheck가 있을 때만 그리고, 재확인 띠는 document.recheck가 있을 때만 그린다.
 // 결정 이력(A-20)은 화면 진입 때와 재개 결과 뒤에 읽는다. 검토 대기가 아닌 상태에서도 펼친 채로 보인다.
+// 모든 재개·제안 요청(A-05·A-06·A-07·A-12·A-13·A-17·A-19)의 reviewer는 머리의 이름 칸 값이다(CR-010 J9). 비면 요청을 막고 칸에 초점을 준다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -11,7 +12,9 @@ import {
   setDraftClass, waitForAction, waitForProposal
 } from '../api/client';
 import type { ActionView, DraftView, IssueView } from '../contract.gen';
+import ReviewerNameField from '../components/ReviewerNameField';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
+import { useReviewerName } from '../lib/reviewerName';
 import ClassPanel from './review/ClassPanel';
 import DuplicatePanel from './review/DuplicatePanel';
 import HistoryPanel from './review/HistoryPanel';
@@ -20,7 +23,7 @@ import PropertyTable from './review/PropertyTable';
 import ProposalPanel from './review/ProposalPanel';
 import SourcePanel from './review/SourcePanel';
 import {
-  REVIEWER, canEdit, defaultChoice, extracted, hasConfirmed, hasConflicts, type Choice, type FieldState, type RejectReason
+  canEdit, defaultChoice, extracted, hasConfirmed, hasConflicts, type Choice, type FieldState, type RejectReason
 } from './review/types';
 
 type Busy = null | 'save' | 'apply' | 'approve' | 'reject' | 'class' | 'recheck';
@@ -53,6 +56,7 @@ export default function ReviewPage() {
   const [waitRound, setWaitRound] = useState(0); // '다시 확인'이 올려 A-18 대기를 다시 시작한다
   const [timedOut, setTimedOut] = useState<string | null>(null); // 기다리다 시간이 지난 제안 id
   const [historyKey, setHistoryKey] = useState(0); // 재개 결과 뒤 올려 A-20을 다시 읽는다
+  const reviewer = useReviewerName();
 
   // keepError: 재개가 실패한 뒤 다시 읽을 때는 방금 보인 오류(409 등)를 지우지 않는다
   const load = useCallback(async (keepError = false) => {
@@ -159,13 +163,15 @@ export default function ReviewPage() {
     }
   }
 
-  async function run(kind: Exclude<Busy, null>, start: () => Promise<ActionView>) {
+  async function run(kind: Exclude<Busy, null>, start: (name: string) => Promise<ActionView>) {
     if (inFlight.current) return;
+    const name = reviewer.require();
+    if (!name) { setModal(null); return; }
     inFlight.current = true;
     setBusy(kind);
     setError(null);
     try {
-      const accepted = await start(); // 202(새 작업) 또는 200(같은 작업)
+      const accepted = await start(name); // 202(새 작업) 또는 200(같은 작업)
       setModal(null);
       const view = await waitForAction(accepted.action_id); // A-16
       setHistoryKey((k) => k + 1); // 결정 이력(A-20)을 다시 읽는다
@@ -182,11 +188,13 @@ export default function ReviewPage() {
 
   async function save() {
     if (inFlight.current || !typingKeys.length) return;
+    const name = reviewer.require();
+    if (!name) return;
     inFlight.current = true;
     setBusy('save');
     try {
       const edits = Object.fromEntries(typingKeys.map((k) => [k, local[k] ?? '']));
-      const next = await saveDraftEdits(reviewId, { edits, reviewer: REVIEWER, review_round: d.review_round }); // A-05
+      const next = await saveDraftEdits(reviewId, { edits, reviewer: name, review_round: d.review_round }); // A-05
       setDraft(next);
       setLocal({});
       setError(null);
@@ -198,26 +206,30 @@ export default function ReviewPage() {
     }
   }
 
-  const round = { reviewer: REVIEWER, review_round: d.review_round };
-  const apply = () => run('apply', () => applyDraft(reviewId, round)); // A-12
-  const approve = (o: { confirmDocSupplierPartNo: boolean; comment: string }) => run('approve', () => approveDraft(reviewId, { // A-06
-    ...round,
+  const round = (name: string) => ({ reviewer: name, review_round: d.review_round });
+  const apply = () => run('apply', (name) => applyDraft(reviewId, round(name))); // A-12
+  const approve = (o: { confirmDocSupplierPartNo: boolean; comment: string }) => run('approve', (name) => approveDraft(reviewId, { // A-06
+    ...round(name),
     link_to: choice.kind === 'link' ? choice.partNo : null,
     accept_conflicts: acceptConflicts,
     confirm_doc_supplier_part_no: o.confirmDocSupplierPartNo,
     comment: o.comment
   }));
-  const reject = (reason: RejectReason, comment: string) => run('reject', () => rejectDraft(reviewId, { ...round, reject_reason: reason, comment })); // A-07
-  const setClass = (code: string) => run('class', () => setDraftClass(reviewId, { ...round, class_code: code })); // A-13
-  const recheck = () => run('recheck', () => recheckDraft(reviewId, round)); // A-19
+  const reject = (reason: RejectReason, comment: string) => run('reject', (name) => rejectDraft(reviewId, { ...round(name), reject_reason: reason, comment })); // A-07
+  const setClass = (code: string) => run('class', (name) => setDraftClass(reviewId, { ...round(name), class_code: code })); // A-13
+  const recheck = () => run('recheck', (name) => recheckDraft(reviewId, round(name))); // A-19
+  /** 승인·반려 확인 창은 이름이 있을 때만 연다(비면 이름 칸에 초점) */
+  const openModal = (m: 'approve' | 'reject') => { if (reviewer.require()) setModal(m); };
 
   async function propose() {
     if (inFlight.current) return;
+    const name = reviewer.require();
+    if (!name) return;
     inFlight.current = true;
     setProposing(true);
     setError(null);
     try {
-      await requestProposal(reviewId, round); // A-17: 202(새 작업) 또는 200(기존 제안)
+      await requestProposal(reviewId, round(name)); // A-17: 202(새 작업) 또는 200(기존 제안)
       setDraft(await getDraft(reviewId)); // 제안 카드·버튼은 서버 값으로 다시 그린다
     } catch (e) {
       setError(asError(e));
@@ -263,6 +275,7 @@ export default function ReviewPage() {
           </div>
         </div>
         <div className="flex items-center gap-space-sm ml-auto flex-wrap">
+          <ReviewerNameField reviewer={reviewer} layout="inline" disabled={!!busy} />
           <div className="hidden sm:flex items-center gap-1.5 px-space-sm py-1 rounded bg-slate-sunk text-on-surface-variant font-label-sm text-label-sm">
             <span className={`w-2 h-2 rounded-full ${busy ? 'bg-status-proc animate-pulse' : pendingKeys.length || typingKeys.length ? 'bg-status-review' : 'bg-status-ok'}`} />
             <span>{busy ? BUSY_TEXT[busy] : typingKeys.length ? `저장 전 입력 ${typingKeys.length}건` : pendingKeys.length ? `반영 전 저장분 ${pendingKeys.length}건` : '모든 수정이 반영됨'}</span>
@@ -270,9 +283,9 @@ export default function ReviewPage() {
           {isExtracted && d.allowed_actions.includes('set_class') && (
             <Button variant="soft" icon="category" disabled={!!busy} onClick={() => setShowClass((s) => !s)}>클래스 변경</Button>
           )}
-          {d.allowed_actions.includes('reject') && <Button variant="danger" icon="cancel" disabled={!!busy} onClick={() => setModal('reject')}>반려</Button>}
+          {d.allowed_actions.includes('reject') && <Button variant="danger" icon="cancel" disabled={!!busy} onClick={() => openModal('reject')}>반려</Button>}
           {d.allowed_actions.includes('approve') && (
-            <Button variant="primary" icon="task_alt" disabled={!canApprove} onClick={() => setModal('approve')}
+            <Button variant="primary" icon="task_alt" disabled={!canApprove} onClick={() => openModal('approve')}
               title={approveReasons.join(' / ')}>승인</Button>
           )}
         </div>
@@ -372,7 +385,7 @@ export default function ReviewPage() {
                 </div>
               )}
               <DuplicatePanel draft={d} choice={choice} acceptConflicts={acceptConflicts} disabled={!!busy}
-                onChoice={(c) => { setChoice(c); setAcceptConflicts(false); }} onAcceptConflicts={setAcceptConflicts} onReject={() => setModal('reject')} />
+                onChoice={(c) => { setChoice(c); setAcceptConflicts(false); }} onAcceptConflicts={setAcceptConflicts} onReject={() => openModal('reject')} />
             </>
           )}
         </div>

@@ -9,6 +9,9 @@
   웹 API와 실행기는 import하지 않는다
 - digest.py: 제안 내용 지문(CR-010 G13). 판단 행·A-35 동시성 키·그래프 캐시 키·apply 경고·reconcile 14가 쓴다. 순수 함수
 - graph_types.py: 제안 관계 그래프의 접점(CR-010 C10-0). BuiltGraph·ProposalGraphBuilder·ProposalNotReady·GraphBusy
+- graph.py: 제안 관계 그래프 빌더(CR-010 C10-1). 현재 기준 check_with_virtual → 후보·상태·등급 → 접기 → 배치 칸. 순수 함수
+- graph_service.py: ProposalGraphBuilder 구현(CR-010 G14). (지문, 기준) LRU, 계산 슬롯, codes_ever 기준 해시당 1회
+- judgement.py: 웹 등록 판단 가능 여부(CR-010 J7·J8, decision_options). 순수 함수
 - synced.py: sync 뒤 반영 표시(mark-synced: approved → applied, 겹친 제안 → superseded). sync CLI·reconcile 검사 9가 부른다
 - 구현: stores/proposal_store.py(SqlProposalStore), ontology/source.py(FileOntologyHistory·Neo4jOntologyHistory).
   조립은 context.py 한 곳(Backend.proposals, generate = ProposalService)
