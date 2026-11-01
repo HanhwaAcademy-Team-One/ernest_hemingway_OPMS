@@ -293,3 +293,13 @@ def test_node_db_checker_catches_forbidden_forms(tmp_path: Path) -> None:
         assert forbidden_imports(sample, NODE_DB_FORBIDDEN), code
     sample.write_text("from registry.stores.ops_repo import OpsRepo\n", encoding="utf-8")
     assert not forbidden_imports(sample, NODE_DB_FORBIDDEN)
+
+
+def test_importing_config_does_not_load_sqlalchemy() -> None:
+    """원칙 9: registry.config(노드도 읽는다)를 import하는 것만으로 sqlalchemy가 실리지 않는다. dburl은 sqlalchemy를 함수 안에서 읽는다.
+    하위 프로세스의 sys.modules로 간접 import까지 본다."""
+    code = ("import json, sys; import registry.config, registry.dburl; "
+            "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] in ('sqlalchemy', 'psycopg', 'alembic'))))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True,
+                         env={**os.environ, "PYTHONUTF8": "1"})
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == []
