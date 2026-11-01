@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  PROPOSAL_IN_FLIGHT, applyDraft, approveDraft, getDraft, rejectDraft, requestProposal, saveDraftEdits, setDraftClass, waitForAction,
-  waitForProposal
+  ApiError, PROPOSAL_IN_FLIGHT, applyDraft, approveDraft, getDraft, isAbort, rejectDraft, requestProposal, saveDraftEdits, setDraftClass,
+  waitForAction, waitForProposal
 } from '../api/client';
 import type { ActionView, DraftView, IssueView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
@@ -41,7 +41,8 @@ export default function ReviewPage() {
   const [showClass, setShowClass] = useState(false);
   const [proposing, setProposing] = useState(false);
   const inFlight = useRef(false); // 이중 클릭 방지: 상태 갱신보다 먼저 막는다
-  const waitingProposal = useRef<string | null>(null);
+  const [waitRound, setWaitRound] = useState(0); // '다시 확인'이 올려 A-18 대기를 다시 시작한다
+  const [timedOut, setTimedOut] = useState<string | null>(null); // 기다리다 시간이 지난 제안 id
 
   const load = useCallback(async () => {
     try {
@@ -58,16 +59,28 @@ export default function ReviewPage() {
   useEffect(() => { void load(); }, [load]);
 
   // 제안 생성은 실행기 작업이다. 진행 중인 제안이 있으면 A-18로 끝나기를 기다린 뒤 서버 값을 다시 읽는다(입력 중인 값은 두고 초안만 바꾼다)
+  // 화면을 떠나거나 검토 건·제안이 바뀌면 대기를 끊고, 끊긴 대기의 결과·오류는 버린다(옛 검토 건으로 화면을 덮지 않는다)
+  // 시간이 지나면 문구를 보이고 제안 카드에 '다시 확인'을 둔다(자동으로 끝없이 다시 묻지 않는다)
   const pendingProposal = draft?.ontology_proposal && PROPOSAL_IN_FLIGHT.includes(draft.ontology_proposal.status)
     ? draft.ontology_proposal.proposal_id : null;
   useEffect(() => {
-    if (!pendingProposal || waitingProposal.current === pendingProposal) return;
-    waitingProposal.current = pendingProposal;
-    waitForProposal(pendingProposal) // A-18
+    if (!pendingProposal) return;
+    const ctrl = new AbortController();
+    const { signal } = ctrl;
+    waitForProposal(pendingProposal, { signal }) // A-18
       .then(() => getDraft(reviewId)) // A-04
-      .then(setDraft, (e: unknown) => setError(asError(e)))
-      .finally(() => { waitingProposal.current = null; });
-  }, [pendingProposal, reviewId]);
+      .then((next) => { if (!signal.aborted) setDraft(next); }, (e: unknown) => {
+        if (signal.aborted || isAbort(e)) return;
+        if (e instanceof ApiError && e.code === 'PROPOSAL_TIMEOUT') setTimedOut(pendingProposal);
+        setError(asError(e));
+      });
+    return () => ctrl.abort();
+  }, [pendingProposal, reviewId, waitRound]);
+  const recheckProposal = () => {
+    setTimedOut(null);
+    setError(null);
+    setWaitRound((n) => n + 1);
+  };
 
   if (error && !draft) return <div className="flex flex-col gap-space-lg"><ErrorBanner error={error} /><Link to="/review" className={btnClass()}>검토 대기 목록</Link></div>;
   if (!draft) return <p className="text-on-surface-variant">불러오는 중…</p>;
@@ -297,7 +310,7 @@ export default function ReviewPage() {
           )}
 
           <ProposalPanel proposal={d.ontology_proposal} canRequest={d.can_request_proposal} requesting={proposing || !!busy}
-            onRequest={() => void propose()} />
+            onRequest={() => void propose()} onRecheck={pendingProposal && timedOut === pendingProposal ? recheckProposal : undefined} />
 
           {isExtracted && (
             <>

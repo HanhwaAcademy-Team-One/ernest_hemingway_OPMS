@@ -43,9 +43,9 @@ from registry.proposals.draft import (
 from registry.state import Block
 
 # 검사 코드(① → ② → ③). lint 코드는 "lint:" + lint.ERROR_CODES·WARNING_CODES
-PRE_CODES = ("limit", "text_rejected", "no_evidence", "retired_code", "target_not_new", "empty")
-COMPILE_CODES = ("compile", "tolerance_missing")
-ADDITIVE_CODES = ("not_additive",)
+# ① 사전: limit, text_rejected, no_evidence, retired_code, target_not_new, empty
+# ② 컴파일: compile, tolerance_missing
+# ③ 추가만: not_additive
 REJECTED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})  # 제어·서식(제로폭 등)·줄·문단 구분 문자(E35). 그 밖은 draft.HIDDEN_CHARS
 # 마침표와 마침표 대용 문자(NFKC로 '.'이 되지 않는 U+3002·U+FF61·U+2E3C·U+0701·U+0702 포함). "www\u3002evil.example"을 막는다
 DOTS = ".\u3002\uff0e\uff61\ufe52\u2024\u2e3c\u0701\u0702"

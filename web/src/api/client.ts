@@ -43,12 +43,13 @@ function errorOf(body: unknown): Partial<ErrorBody> | null {
   return null;
 }
 
-async function request<T>(method: Method, path: string, body?: RequestBody): Promise<T> {
+async function request<T>(method: Method, path: string, body?: RequestBody, signal?: AbortSignal): Promise<T> {
   const isForm = body instanceof FormData;
   const res = await fetch(BASE + path, {
     method,
     headers: body && !isForm ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? (isForm ? body : JSON.stringify(body)) : undefined
+    body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+    signal
   });
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, errorOf(data));
@@ -111,26 +112,65 @@ export const listClasses = () => request<ClassNode[]>('GET', '/classes');
 export const requestProposal = (reviewId: string, body: ProposalRequestIn) =>
   request<OntologyProposalView>('POST', `/drafts/${seg(reviewId)}/ontology-proposals`, body);
 // A-18
-export const getProposal = (proposalId: string) => request<OntologyProposalView>('GET', `/ontology-proposals/${seg(proposalId)}`);
+export const getProposal = (proposalId: string, signal?: AbortSignal) =>
+  request<OntologyProposalView>('GET', `/ontology-proposals/${seg(proposalId)}`, undefined, signal);
 
 /** 실행기가 맡고 있는 제안 상태(서버 전이 표의 queued·running). 이 상태가 끝날 때까지 A-18을 다시 묻는다.
  *  서버 정의(records.IN_FLIGHT_STATUSES)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의 값임은
  *  src/test/contract.test.ts가 고정한다 */
 export const PROPOSAL_IN_FLIGHT: readonly OntologyProposalView['status'][] = ['queued', 'running'];
 
-/** 제안 생성(A-17이 넣은 실행기 작업)이 끝날 때까지 A-18을 기다린다. A-16(/actions)은 쓰지 않는다. */
-export async function waitForProposal(proposalId: string, intervalMs = 1000, timeoutMs = 300_000): Promise<OntologyProposalView> {
+/** 실행기 작업을 기다리는 간격과 제한 시간(ms). 재개(A-16)는 파이프라인 한 번, 제안(A-18)은 LLM 호출이 있어 더 길게 둔다 */
+export const ACTION_WAIT = { intervalMs: 500, timeoutMs: 120_000 } as const;
+export const PROPOSAL_WAIT = { intervalMs: 1000, timeoutMs: 300_000 } as const;
+
+export interface WaitOptions {
+  signal?: AbortSignal; // 끊으면 다음 요청을 보내지 않고 AbortError로 끝난다(화면을 떠날 때)
+  intervalMs?: number;
+  timeoutMs?: number;
+}
+
+/** 신호가 끊겼으면 AbortError를 던진다 */
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new DOMException('대기를 취소했습니다', 'AbortError');
+}
+
+/** ms만큼 기다린다. 신호가 끊기면 바로 AbortError */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('대기를 취소했습니다', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** 대기를 끊어 생긴 오류인지(화면은 이 오류를 보이지 않는다) */
+export const isAbort = (e: unknown): boolean => e instanceof DOMException && e.name === 'AbortError';
+
+/** 제안 생성(A-17이 넣은 실행기 작업)이 끝날 때까지 A-18을 기다린다. A-16(/actions)은 쓰지 않는다.
+ *  제한 시간이 지나면 408 PROPOSAL_TIMEOUT. 그때도 제안은 서버에서 계속될 수 있다(화면이 다시 확인을 제공한다) */
+export async function waitForProposal(proposalId: string, opts: WaitOptions = {}): Promise<OntologyProposalView> {
+  const { signal, intervalMs = PROPOSAL_WAIT.intervalMs, timeoutMs = PROPOSAL_WAIT.timeoutMs } = opts;
   const started = Date.now();
   for (;;) {
-    const view = await getProposal(proposalId);
+    throwIfAborted(signal);
+    const view = await getProposal(proposalId, signal);
+    throwIfAborted(signal);
     if (!PROPOSAL_IN_FLIGHT.includes(view.status)) return view;
     if (Date.now() - started > timeoutMs) throw new ApiError(408, { code: 'PROPOSAL_TIMEOUT', message: '온톨로지 제안을 기다리다 시간이 지났습니다' });
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await pause(intervalMs, signal);
   }
 }
 
 /** 재개 작업(A-16)이 끝날 때까지 기다린다. 결과는 문서 상태가 아니라 이 값으로만 판정한다. */
-export async function waitForAction(actionId: string, intervalMs = 500, timeoutMs = 120_000): Promise<ActionView> {
+export async function waitForAction(actionId: string, intervalMs: number = ACTION_WAIT.intervalMs,
+  timeoutMs: number = ACTION_WAIT.timeoutMs): Promise<ActionView> {
   const started = Date.now();
   for (;;) {
     const view = await getAction(actionId);

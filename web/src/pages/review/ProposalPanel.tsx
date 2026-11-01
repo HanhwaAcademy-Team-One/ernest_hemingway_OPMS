@@ -152,10 +152,12 @@ interface Props {
   canRequest: boolean;
   requesting: boolean;
   onRequest: () => void;
+  /** 주면 '다시 확인'을 그린다. 화면이 진행 중인 제안을 기다리다 시간이 지났을 때만 준다(A-18 대기를 다시 시작) */
+  onRecheck?: () => void;
 }
 
 /** 온톨로지 제안 카드와 요청 버튼(A-17). 제안이 없고 요청도 못 하면 그리지 않는다 */
-export default function ProposalPanel({ proposal, canRequest, requesting, onRequest }: Props) {
+export default function ProposalPanel({ proposal, canRequest, requesting, onRequest, onRecheck }: Props) {
   if (!proposal && !canRequest) return null;
   const head = proposal ? STATUS_TEXT[proposal.status] : null;
   return (
@@ -173,6 +175,7 @@ export default function ProposalPanel({ proposal, canRequest, requesting, onRequ
             </span>
           )}
         </div>
+        {onRecheck && <Button variant="soft" icon="refresh" onClick={onRecheck}>다시 확인</Button>}
         {canRequest && (
           <Button variant="primary" icon="auto_awesome" disabled={requesting} onClick={onRequest}>
             {proposal ? '제안 다시 요청' : '온톨로지 제안 요청'}
