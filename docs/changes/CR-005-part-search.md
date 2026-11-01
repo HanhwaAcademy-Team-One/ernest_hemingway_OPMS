@@ -586,3 +586,18 @@ U4 웹 분류 필터(#14) ──────────────────
 - **수정**(U1, PS21): `normalizing.py`에 `MAX_INTEGER_DIGITS = sys.float_info.dig`를 두고, `normalize_decimal`이 ① 읽은 숫자 ② 단위를 바꾼 값의 정수부 자릿수(`Decimal(str(v)).adjusted() + 1`, 1보다 작으면 1)가 상한을 넘으면 `Result(text)`(원문 그대로)와 메모를 돌려준다. 그러면 validate가 지금 규칙대로 `format`("숫자가 아닙니다", 등급은 온톨로지 `severity`)을 낸다. **새 이슈 코드·등록부 변경 없음**(issues.py `format`은 validate 단계 state 이슈). `round_value`에는 손대지 않고 상한 아래 값만 받게 한다. config는 `MAX_INTEGER_DIGITS + decimal_places ≤ decimal.getcontext().prec`를 검사한다
 - **테스트**: `test_normalizing.py`(15자리 숫자, 16자리 원문, 27자리 예외 없음, 변환으로 넘침), `test_normalize_validate.py`(노드 → validate `format`, 예외 없음), `test_part_search.py`(검색은 `not_a_number`), `test_config.py`(정밀도 검사). gold는 그대로 통과해야 한다(U1 완료 기준)
 - **영향**: 정수부 16자리 이상인 값만 바뀐다. 27자리 이상은 지금까지 늘 실패했고, 16~26자리는 지금까지 float로 읽혀(정밀도를 잃은 채) 통과했으나 이제 `format` 오류가 된다. 부품 치수로 이런 값은 없어야 하고 gold·시드에도 없다. 이미 등록된 품목은 다시 정규화하지 않으므로 바뀌지 않는다. 이전 작업 없음. U1에서 `data/seed/`·gold에 정수부 16자리 이상 값이 없음을 확인하고, 있으면 멈추고 보고한다
+
+---
+
+## 구현 중 달라진 점(U2)
+
+| 자리 | 설계 | 구현 | 이유 |
+|---|---|---|---|
+| 개념 펼침 | PS24 코드 정확 일치의 상위 개념은 `resolve_term`으로 펼침 | `CompiledOntology.selectable_under(code)`(읽기 API 한 줄, `compiled.py`)를 더해 검색 칸 `expands_to`와 조건 펼침이 같은 함수를 쓴다 | `resolve_term(code)`는 표기 표를 거쳐 같은 정규화 표기를 가진 다른 개념까지 합칠 수 있어 화면의 '하위 n종'과 실제 검색이 달라질 수 있다 |
+| Neo4j 후보 읽기 | scope마다 `LIMIT 남은 수` | scope마다 `LIMIT limit`(= 남은 수 + 이미 읽은 수). 행이 LIMIT을 채웠는데 새 품목이 모자라면 LIMIT을 두 배로 다시 읽는다 | 앞 scope에서 읽은 품목이 다시 나오면 '남은 수'만 읽어서는 새 품목을 덜 읽어 `SEARCH_TOO_BROAD`를 놓친다(조용한 잘림) |
+| `fetch_plan` scope 단위 | 계열마다 좁힘 판단 | 계열마다 scope 하나(계열 뿌리 코드순), 계열이 없는 클래스(계열 뿌리 위의 상위 분류 포함)는 맨 뒤 scope 하나. `max_blocking_keys`는 계열마다 적용하고, 키 수는 조합을 만들기 전에 곱으로 센다 | 계열 사이 키가 섞이지 않고, 개념 펼침 조합이 커도 키를 만들지 않는다 |
+| 길이 검사(PS14 ④) | `max_value_length` 초과 | `clean_text`(NFKC·공백 정리)를 거친 길이로 본다 | `normalize_decimal`이 자르는 것은 정리된 문자열이다(NFKC는 길이를 늘릴 수 있다) |
+| 코드 정확 일치(PS24) | 정확 일치 | 대소문자까지 같을 때만 코드다. "NA"는 개념, "na"는 null 표기(`empty_value`) | 화면은 코드를 보내고, 표기 해석은 그다음 단계(`resolve_term`)의 몫이다 |
+| 메모리 `created_ms` | ISO를 밀리초로 | Neo4j `epochMillis`와 같이 밀리초 아래는 버리고, 시간대 없는 값은 UTC, 읽을 수 없거나 빈 값은 None(`created_at`도 None) | 두 저장소의 정렬이 같아야 한다(동등성 테스트) |
+| 테스트 스냅샷 | 계열 둘·계열 없는 클래스·code "NA"·상대 허용오차 | `tests/part_search_util.py`가 픽스처를 복사해 Nut 계열(블로킹 threadSize·material, widthAcrossFlats 상대 0.05)과 개념 NA를 더한다. 계열 없는 클래스는 컴파일 검사(L1)가 막아 `model_copy`로 만든 스냅샷(메모리 단위 테스트만) | `ontology/`·`tests/fixtures/ontology`를 바꾸지 않는다 |
+| 해석 메모 문장 | PS15 항목 | 문장은 `part_search.py` 상수·틀(BLOCKING_NOTE, RANGE_NO_TOLERANCE_NOTE 등). 허용오차가 분류마다 다르면 '분류마다 정한 허용오차' | 화면은 서버 문장을 그대로 보인다(U3·U5) |

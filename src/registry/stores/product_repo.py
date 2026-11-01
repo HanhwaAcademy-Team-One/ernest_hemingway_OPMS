@@ -12,7 +12,7 @@ register_part는 트랜잭션만 맡는다. 중복 재판정(similarity)과 재�
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -61,6 +61,14 @@ class RegisterResult:
     code: str | None = None  # rolled_back·stale이면 register 단계 이슈 코드
     data: dict[str, Any] = field(default_factory=dict)
     final_values: dict[str, Any] = field(default_factory=dict)  # 마스터에 남은 값(link면 기존 품번 값)
+
+
+@dataclass(frozen=True)
+class CandidateScope:
+    """검색 후보 범위 하나(CR-005 PS10). blocking_keys가 None이면 그 클래스들의 품목 전부, 아니면 그 키 중 하나인 것."""
+
+    class_codes: tuple[str, ...]
+    blocking_keys: tuple[str, ...] | None
 
 
 class Rollback(Exception):
@@ -119,6 +127,12 @@ class ProductRepo(Protocol):
 
     def count_by_class(self) -> dict[str, int]:
         """클래스 코드 → 그 클래스에 직접 속한 품목 수(하위 클래스 합은 호출하는 쪽이 낸다)."""
+
+    def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+        """[{part_no, class_code, values, created_at, created_ms}](순서 없음, part_no 중복 없음, CR-005 PS10).
+        한 읽기 트랜잭션에서 scopes를 차례로 읽고, 중복을 지운 수가 limit개가 되면 더 읽지 않는다(호출하는 쪽이 limit = 상한 + 1로
+        '넘침'을 안다). values는 _view와 같이 메타 필드를 뺀다. created_at은 표시 문자열, created_ms는 정렬용 epoch 밀리초(없으면 None).
+        일치·점수 판단은 하지 않는다(part_search가 한다)."""
 
 
 class ReservationWindowFull(RuntimeError):
@@ -203,6 +217,42 @@ def _view(record: Any) -> dict[str, Any]:
     return {"part_no": record["part_no"], "class_code": record["class_code"], "values": values}
 
 
+def _search_row(record: Any) -> dict[str, Any]:
+    ms = record["created_ms"]
+    return {**_view(record), "created_at": record["created_at"], "created_ms": None if ms is None else int(ms)}
+
+
+def _search_in(tx: Any, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+    """search_candidates의 트랜잭션 본문. part_no로 중복을 지우며 limit개가 되면 멈춘다(CR-005 PS10)."""
+    found: dict[str, dict[str, Any]] = {}
+    for scope in scopes:
+        if len(found) >= limit:
+            break
+        _read_scope(tx, scope, limit, found)
+    return list(found.values())
+
+
+def _read_scope(tx: Any, scope: CandidateScope, limit: int, found: dict[str, dict[str, Any]]) -> None:
+    """scope 하나를 LIMIT limit으로 읽는다. 앞 scope에서 읽은 품목이 다시 나와도(read committed에서 클래스가 바뀐 품목)
+    새 품목 limit - len(found)개를 채울 수 있는 크기다. 받은 행이 LIMIT을 채웠는데 새 품목이 모자라면(같은 품목이 이 scope에서
+    두 번 나옴) LIMIT을 두 배로 다시 읽는다. 조용히 덜 읽어 '넘침'을 놓치지 않게 한다."""
+    if scope.blocking_keys is None:
+        query, params = q.SEARCH_CANDIDATES_SCOPE, {"class_codes": list(scope.class_codes)}
+    else:
+        query = q.SEARCH_CANDIDATES_BLOCKED
+        params = {"class_codes": list(scope.class_codes), "blocking_keys": list(scope.blocking_keys)}
+    window = limit
+    while len(found) < limit:
+        rows = list(tx.run(query, **params, limit=window))
+        for record in rows:
+            if len(found) >= limit:
+                return
+            found.setdefault(record["part_no"], _search_row(record))
+        if len(rows) < window:
+            return
+        window *= 2
+
+
 class Neo4jProductRepo:
     def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat) -> None:
         self.client = client
@@ -285,6 +335,9 @@ class Neo4jProductRepo:
 
     def count_by_class(self) -> dict[str, int]:
         return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
+
+    def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+        return self.client.read(lambda tx: _search_in(tx, scopes, limit))
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         try:
