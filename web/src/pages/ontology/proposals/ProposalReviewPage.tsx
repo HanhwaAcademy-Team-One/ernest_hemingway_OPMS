@@ -1,5 +1,6 @@
 // 온톨로지 제안 하나의 관계 그래프와 웹 판단(CR-010 5.1절, A-34·A-35).
 // 그래프(노드·간선·상태·배치 칸), 변경 목록(CR-007 형식), 검사 결과, 판단 가능 여부는 모두 A-34 응답 그대로다. 화면은 그리기만 한다.
+// 덮어 그리기·상한 초과 띠와 노드에 붙지 않은 검사 결과는 그래프 컴포넌트(C10-3)가 그래프 탭 안에 그린다. 페이지는 stale 띠만 둔다.
 // 판단(A-35)이 200이면 A-34를 다시 읽는다. 그 다시 읽기가 실패하면 '판단은 저장됐습니다'를 보이고 판단 단추를 막는다(지난 지문으로 보내지 않게).
 // 제안 문자열(라벨·정의·검사 메시지)은 LLM과 문서에서 온 값이다. 텍스트 노드로만 그린다(X6).
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,8 +21,7 @@ const TABS: [Tab, string][] = [['graph', '관계 그래프'], ['changes', '변�
 /** 고정 안내(서버 값별) */
 export const REVIEW_PAGE_TEXT = {
   stale: '제안 이후 규칙이 바뀌었습니다. 아래는 현재 규칙 기준입니다',
-  overlay: '제안을 현재 규칙에 가상으로 적용하지 못해(컴파일 오류) 현재 규칙 위에 제안 내용을 겹쳐 그렸습니다. 유효 속성은 일부만 보입니다',
-  truncated: '그래프가 상한을 넘었습니다. 새 요소·충돌·상위 경로는 모두 보이고 일부 문맥은 접혔습니다',
+  noChanges: '가상 적용이 컴파일되지 않아 변경 목록이 없습니다',
   savedButReloadFailed: '판단은 저장됐습니다. 그래프를 다시 불러오세요'
 } as const;
 
@@ -56,10 +56,9 @@ function Findings({ view }: { view: ProposalGraphView }) {
   );
 }
 
-function Band({ tone, icon, children }: { tone: 'review' | 'err'; icon: string; children: string }) {
-  const cls = tone === 'err' ? 'bg-status-err-soft text-status-err' : 'bg-status-review-soft text-status-review';
+function Band({ icon, children }: { icon: string; children: string }) {
   return (
-    <div role="status" className={`p-space-sm rounded-lg flex items-center gap-space-sm font-body-md-bold text-body-md-bold ${cls}`}>
+    <div role="status" className="p-space-sm rounded-lg flex items-center gap-space-sm font-body-md-bold text-body-md-bold bg-status-review-soft text-status-review">
       <Icon name={icon} size={18} /><span>{children}</span>
     </div>
   );
@@ -157,9 +156,7 @@ export default function ProposalReviewPage() {
         <span className="font-label-sm text-label-sm text-outline uppercase ml-space-sm">요청</span>
         <span>{p.requested_by}</span>
       </div>
-      {view.basis.stale && <Band tone="review" icon="update">{REVIEW_PAGE_TEXT.stale}</Band>}
-      {!view.basis.virtual_compiled && <Band tone="err" icon="layers">{REVIEW_PAGE_TEXT.overlay}</Band>}
-      {view.truncated && <Band tone="review" icon="unfold_less">{REVIEW_PAGE_TEXT.truncated}</Band>}
+      {view.basis.stale && <Band icon="update">{REVIEW_PAGE_TEXT.stale}</Band>}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
         <div className="lg:col-span-8 flex flex-col gap-space-sm min-w-0">
@@ -176,7 +173,7 @@ export default function ProposalReviewPage() {
             {tab === 'changes' && (
               view.basis.virtual_compiled
                 ? <ChangeTable changes={view.changes} total={view.total_changes} truncated={view.changes_truncated} />
-                : <p className="font-body-md text-body-md text-on-surface-variant">가상 적용이 컴파일되지 않아 변경 목록이 없습니다</p>
+                : <p className="font-body-md text-body-md text-on-surface-variant">{REVIEW_PAGE_TEXT.noChanges}</p>
             )}
             {tab === 'findings' && <Findings view={view} />}
           </div>

@@ -210,9 +210,9 @@ describe('판단 화면 상태(A-34)', () => {
     expect(acceptButton()).toBeNull();
     expect(declineButton()).toBeNull();
     expect(within(p).getByText(BLOCKER_TEXT.invalid_proposal)).toBeInTheDocument();
-    expect(screen.getByText(REVIEW_PAGE_TEXT.overlay)).toBeInTheDocument();
+    expect(screen.getByText(/현재 규칙 위에 제안 본문을 덮어 그렸고/)).toBeInTheDocument(); // 그래프 컴포넌트(C10-3)의 띠
     await user.click(screen.getByRole('tab', { name: /변경 목록/ }));
-    expect(screen.getByText('가상 적용이 컴파일되지 않아 변경 목록이 없습니다')).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_PAGE_TEXT.noChanges)).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: /검사 결과/ }));
     expect(screen.getAllByTestId('finding')).toHaveLength(3);
     expect(within(screen.getByRole('region', { name: '현재 규칙 기준' })).getAllByTestId('finding')).toHaveLength(2);
