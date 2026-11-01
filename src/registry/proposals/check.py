@@ -195,12 +195,16 @@ def rejected_char(ch: str) -> bool:
 
 
 def text_problem(text: str, max_length: int, *, table_cell: bool = False) -> str | None:
-    """text_rejected 사유. 맞으면 None(E35). table_cell이면 프롬프트 표 칸에 들어가는 문장이라 '|'도 거부한다(U3c R3)."""
+    """text_rejected 사유. 맞으면 None(E35). table_cell이면 프롬프트 표 칸에 들어가는 문장이라 '|'도 거부한다(U3c R3).
+    앞뒤 공백도 거부하고 말없이 고치지 않는다(U7 25 A2). 후처리(draft.py)가 만든 문장은 앞뒤 공백을 벗긴 값이라(상한에서 자른
+    문장은 이미 text_rejected다) 실제로는 관리자 수정본(--edited)에서 걸린다."""
     if len(text) > max_length:
         return f"길이 {len(text)}자가 상한 {max_length}자를 넘는다"
     bad = sorted({f"U+{ord(ch):04X}" for ch in text if rejected_char(ch)})
     if bad:
         return f"허용하지 않는 제어·서식·구분·보이지 않는 문자({escape_text(', '.join(bad))})가 있다"
+    if text != text.strip():
+        return "앞뒤에 공백이 있다"
     forms = (text, unicodedata.normalize("NFKC", text))
     if any(URL.search(form) for form in forms):
         return "URL이 있다"

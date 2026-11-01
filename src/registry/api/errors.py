@@ -22,10 +22,6 @@ class ApiException(Exception):
         self.body = ApiError(error=ErrorBody(code=code, message=message, details=details))
 
 
-def not_implemented(api_id: str, step: str = "Step 10") -> ApiException:
-    return ApiException(501, "NOT_IMPLEMENTED", f"아직 구현하지 않음({api_id}). {step}에서 실제 그래프에 연결한다", {"api": api_id})
-
-
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiException)
     async def _api(_: Request, exc: ApiException) -> JSONResponse:

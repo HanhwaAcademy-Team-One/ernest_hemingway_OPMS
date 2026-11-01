@@ -353,6 +353,40 @@ def test_revert_clears_decision(store: SqlProposalStore, ops: SqlOpsRepo) -> Non
         store.transition(pid, from_={"draft"}, to="rejected", decided_by=None)
 
 
+def test_revert_clears_decision_without_being_asked(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """approved → draft는 필드를 넘기지 않아도 저장소가 decided_by·decided_at·target_version을 비운다(U7 R1)."""
+    pid = drafted(store, ops)
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin",
+                            decided_at="2026-11-01T00:00:00+00:00", target_version="0.4.0")
+    assert store.transition(pid, from_={"approved"}, to="draft")
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by, row.decided_at, row.target_version) == (
+        "draft", None, None, None)
+    assert row.new_codes == ("Class:HexNut",)  # 승인 기록만 비운다
+
+
+@pytest.mark.parametrize("field", ["decided_at", "target_version"])
+def test_revert_refuses_to_keep_decision_fields(store: SqlProposalStore, ops: SqlOpsRepo, field: str) -> None:
+    """approved → draft에 decided_at·target_version 값을 넘기면 거부하고 쓰지 않는다(U7 R1)."""
+    pid = drafted(store, ops)
+    assert store.transition(pid, from_={"draft"}, to="approved", decided_by="admin",
+                            decided_at="2026-11-01T00:00:00+00:00", target_version="0.4.0")
+    with pytest.raises(ValueError, match="revert"):
+        store.transition(pid, from_={"approved"}, to="draft", **{field: "x"})
+    row = store.get(pid)
+    assert row is not None and (row.status, row.decided_by, row.target_version) == ("approved", "admin", "0.4.0")
+
+
+def test_revert_does_not_mix_other_origins(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """running → draft(실행기)와 approved → draft(revert)는 한 전이에 섞지 않는다. running → draft는 그대로다."""
+    pid = drafted(store, ops)
+    with pytest.raises(ValueError, match="섞지 않는다"):
+        store.transition(pid, from_={"running", "approved"}, to="draft")
+    other, _ = request(store, ops, 2)
+    assert store.transition(other.proposal_id, from_={"queued"}, to="running")
+    assert store.transition(other.proposal_id, from_={"running"}, to="draft", new_codes=["Class:Washer"])
+
+
 def test_superseded_and_applied_keep_decided_by(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
     """mark-synced·reconcile은 decided_by를 넘기지 않으므로 승인한 사람이 남는다."""
     pid = drafted(store, ops)

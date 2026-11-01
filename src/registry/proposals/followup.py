@@ -18,7 +18,7 @@ from typing import Any, Literal
 from registry.contracts import ClassAssignment, ClassSuggestion, ProposalState
 from registry.lifecycle import CLASS_ONLY_ACTIONS
 from registry.ontology.compiled import CompiledOntology
-from registry.proposals.records import HUMAN_APPROVED_STATUSES, IN_FLIGHT_STATUSES, ProposalRecord, ProposalStatus
+from registry.proposals.records import IN_FLIGHT_STATUSES, SUGGESTION_BASE_STATUSES, ProposalRecord, ProposalStatus
 
 RefuseReason = Literal["not_in_review", "extracted", "no_low_confidence"]
 RequestOutcome = Literal["refused", "existing", "new"]
@@ -80,7 +80,7 @@ def target_of(proposal: ProposalRecord) -> str | None:
 def human_approved(proposal: ProposalRecord) -> bool:
     """사람이 승인한 제안인가. approved·applied는 그렇다. superseded는 draft·invalid에서도 오므로 decided_by가 공백 아닌
     문자열일 때만이다(decided_by는 approve·reject 때만 쓰이고 rejected는 superseded가 될 수 없다, U5 db U4 F1)."""
-    if proposal.status not in HUMAN_APPROVED_STATUSES:
+    if proposal.status not in SUGGESTION_BASE_STATUSES:
         return False
     if proposal.status != SUPERSEDED:
         return True

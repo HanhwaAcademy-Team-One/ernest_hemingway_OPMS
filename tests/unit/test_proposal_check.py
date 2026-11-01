@@ -188,6 +188,18 @@ def test_empty_label_is_rejected(settings: Settings) -> None:
     assert targets(run(raw, settings), "text_rejected") == {"Class:HexNut"}
 
 
+@pytest.mark.parametrize("pad", [(" ", ""), ("", " "), (chr(0x3000), ""), ("", chr(0xA0))])  # 탭(Cc)은 제어 문자로 걸린다
+@pytest.mark.parametrize(("path", "target"), FIELDS, ids=[".".join(map(str, p)) for p, _ in FIELDS])
+def test_surrounding_spaces_are_rejected_not_fixed(pad: tuple[str, str], path: tuple[Any, ...], target: str | None,
+                                                   settings: Settings) -> None:
+    """관리자 수정본(--edited) 문장의 앞뒤 공백은 말없이 벗기지 않고 text_rejected로 거부한다(U7 25 A2)."""
+    raw = with_concept(nut_draft())
+    set_path(raw, path, lambda v: f"{pad[0]}{v}{pad[1]}")
+    result = run(raw, settings)
+    assert result.status == "invalid" and target in targets(result, "text_rejected")
+    assert any(i.message.endswith("앞뒤에 공백이 있다") for i in result.errors if i.code == "text_rejected")
+
+
 URL_CASES = [  # 앞 경계(\b) 없이, 스킴을 넓혀, 마침표 대용 문자까지(U3c F1)
     "설명https://evil.example", "1https://evil.example", "가javascript:alert(1)", "_www.evil.example",
     "data:text/html,x", "www\u3002evil.example", "www\uff61evil.example", "www\uff0eevil.example",

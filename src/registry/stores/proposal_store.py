@@ -6,7 +6,9 @@ SqlOpsRepo다. SQLite 전용 문법(INSERT OR IGNORE, ON CONFLICT, PRAGMA)을 �
 - 상태 전이: UPDATE … WHERE proposal_id = :id AND status IN (:from…), rowcount로 성공을 판단한다
 - new_codes로 겹치는 제안을 찾는 것은 Python에서 한다(JSON 연산자는 DB마다 다르다)
 - 처리한 사람(decided_by, U5 db 보강 2): 도착 상태가 approved·rejected일 때만 쓸 수 있고(공백 아닌 문자열), 지우는 것은
-  approved → draft(apply --revert)뿐이다. mark-synced·reconcile·reset은 decided_by를 건드리지 않는다
+  approved → draft(revert)뿐이다. mark-synced·reconcile·reset은 decided_by를 건드리지 않는다
+- approved → draft(revert)는 저장소가 decided_by·decided_at·target_version을 직접 비운다. 그 셋에 None이 아닌 값을 넘기거나
+  approved와 다른 출발 상태를 섞어 draft로 보내면 거부한다(U7 R1). 철회 이력은 로그에 남긴다
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ _CLEARED_ON_REQUEUE: dict[str, Any] = {
 _STATUSES = frozenset(get_args(ProposalStatus))
 DECIDED_STATUSES: frozenset[ProposalStatus] = frozenset({"approved", "rejected"})  # decided_by를 쓸 수 있는 도착 상태
 REVERT: tuple[ProposalStatus, ProposalStatus] = ("approved", "draft")  # decided_by를 지울 수 있는 유일한 전이
+CLEARED_ON_REVERT: dict[str, Any] = {"decided_by": None, "decided_at": None, "target_version": None}  # U7 R1
 
 
 def _record(row: OntologyProposalRow) -> ProposalRecord:
@@ -75,6 +78,18 @@ def _check_decided_by(from_: set[ProposalStatus], to: ProposalStatus, fields: di
         raise ValueError(f"decided_by는 {sorted(DECIDED_STATUSES)}로 갈 때만 쓸 수 있다: {sorted(from_)} → {to!r}")
     if not isinstance(value, str) or not value.strip():
         raise ValueError("decided_by는 공백이 아닌 문자열이어야 한다")
+
+
+def _revert_fields(from_: set[ProposalStatus], to: ProposalStatus, fields: dict[str, Any]) -> dict[str, Any]:
+    """approved → draft면 승인 기록(CLEARED_ON_REVERT)을 저장소가 비운다. 그 셋에 None이 아닌 값을 넘기면 거부한다."""
+    if REVERT[0] not in from_ or to != REVERT[1]:
+        return fields
+    if from_ != {REVERT[0]}:
+        raise ValueError(f"{REVERT[0]} → {REVERT[1]}(revert)에 다른 출발 상태를 섞지 않는다: {sorted(from_)}")
+    kept = sorted(k for k in CLEARED_ON_REVERT if fields.get(k) is not None)
+    if kept:
+        raise ValueError(f"{REVERT[0]} → {REVERT[1]}(revert)는 {kept}을(를) 비운다(값을 넘기지 않는다)")
+    return {**fields, **CLEARED_ON_REVERT}
 
 
 def _check_fields(fields: dict[str, Any]) -> dict[str, Any]:
@@ -186,7 +201,7 @@ class SqlProposalStore:
         if refused:
             raise ValueError(f"전이 표 밖의 전이: {refused} → {to!r}")
         _check_decided_by(set(from_), to, fields)
-        values = _check_fields(fields)
+        values = _check_fields(_revert_fields(set(from_), to, fields))
         stmt = (update(OntologyProposalRow)
                 .where(OntologyProposalRow.proposal_id == proposal_id, OntologyProposalRow.status.in_(sorted(from_)))
                 .values(status=to, updated_at=_now(), **values))

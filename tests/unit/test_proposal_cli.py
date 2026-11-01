@@ -116,11 +116,12 @@ def test_list_groups_by_target_and_codes_and_escapes(env: Cli) -> None:
     assert only.exit_code == 0 and "01B rejected" in only.stdout and "01A" not in only.stdout
     bad = env.invoke("list", "--status", "nope")
     assert bad.exit_code == 2 and "알 수 없는 상태" in bad.output
+    assert lines[-1] == f"운영 DB: {env.db_url}"  # 성공 출력에도 어느 운영 DB를 봤는지 보인다(U7 R5)
 
 
 def test_list_empty(env: Cli) -> None:
     res = env.invoke("list")
-    assert res.exit_code == 0 and res.stdout.strip() == "제안 없음"
+    assert res.exit_code == 0 and res.stdout.splitlines() == ["제안 없음", f"운영 DB: {env.db_url}"]
 
 
 def test_show_prints_ascii_json(env: Cli) -> None:
@@ -177,6 +178,9 @@ def test_reject_needs_reason_and_decider(env: Cli, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("getpass.getuser", no_user)
     unknown = env.invoke("reject", pid, "--reason", "x")
     assert unknown.exit_code == 1 and "승인자" in unknown.stderr
+    for bad in ("a" * 201, f"kim{RLO}", f"kim{ESC}[2J"):  # 200자 이하, 출력 가능, 보이지 않는 문자 없음(U7 R4)
+        res = env.invoke("reject", pid, "--reason", "x", "--decided-by", bad)
+        assert res.exit_code == 1 and "승인자" in res.stderr and RLO not in res.stderr and ESC not in res.stderr
     assert env.store.get(pid).status == "draft"  # type: ignore[union-attr]
 
 
@@ -222,6 +226,20 @@ def test_apply_then_revert_in_temp_git_repo(env: Cli, repo: Path) -> None:
     assert again.exit_code == 0
     assert env.invoke("revert", pid, "--src", str(src)).exit_code == 0  # 같은 동작의 별칭
     assert snapshot_bytes(src) == original
+
+
+def test_revert_after_commit_is_refused_with_git_revert_hint(env: Cli, repo: Path) -> None:
+    """반영을 커밋한 뒤에는 revert가 거부하고 git revert를 안내한다. 바이트·커밋·상태 모두 그대로다(U7 db F1)."""
+    src = repo / "ontology"
+    pid = env.stage()
+    assert env.invoke("apply", pid, "--src", str(src), "--decided-by", "admin").exit_code == 0
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "반영")
+    committed = snapshot_bytes(src)
+    res = env.invoke("revert", pid, "--src", str(src))
+    assert res.exit_code == 1 and "git revert로 되돌린다" in res.stderr and f"운영 DB: {env.db_url}" in res.stderr
+    assert snapshot_bytes(src) == committed and git_changes(src) == set()
+    assert env.store.get(pid).status == "approved"  # type: ignore[union-attr]
 
 
 def test_apply_refuses_dirty_tree_and_shows_ops_db(env: Cli, repo: Path) -> None:
@@ -274,6 +292,7 @@ def test_mark_synced_command(env: Cli, repo: Path, settings: Settings) -> None:
     res = env.invoke("mark-synced")
     assert res.exit_code == 0, res.output
     assert res.stdout.splitlines()[0] == "제안 표시(온톨로지 0.4.0): applied 1건, superseded 0건"
+    assert res.stdout.splitlines()[-1] == f"운영 DB: {env.db_url}"  # U7 R5
     row = env.store.get(pid)
     assert row is not None and (row.status, row.applied_version, row.decided_by) == ("applied", "0.4.0", "admin")
     assert "applied 0건" in env.invoke("mark-synced").stdout  # 멱등

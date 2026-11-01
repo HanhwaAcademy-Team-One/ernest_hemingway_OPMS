@@ -165,12 +165,14 @@ def retry(review: Annotated[str, typer.Argument(help="review_id 또는 review_no
 
 @app.command()
 def reconcile(apply: Annotated[bool, typer.Option(
-        "--apply", help="등록 기록이 빠진 건을 다시 쓰고, 종료된 검토 건의 active 예약을 폐기한다(T8)")] = False) -> None:
-    """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8).
+        "--apply", help=("등록 기록이 빠진 건을 다시 쓰고, 종료된 검토 건의 active 예약을 폐기하고(T8), "
+                         "sync로 반영됐는데 approved로 남은 제안을 applied로 표시한다"))] = False) -> None:
+    """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry reconcile --apply.
-    --apply가 고치는 것은 등록 기록 누락과 예약 검사 1(종료된 검토 건의 active 예약)뿐이고 나머지는 보고만 한다.
+    --apply가 고치는 것은 등록 기록 누락, 예약 검사 1(종료된 검토 건의 active 예약), 검사 9의 'sync로 반영됐는데 approved로
+    남은 제안'(applied로 표시. 새 코드가 겹치는 approved끼리의 충돌은 빼고)뿐이고 나머지는 보고만 한다.
     """
     with _backend() as (graph, backend):
         report = service.reconcile(graph, backend.ctx, audit=backend.audit, proposals=backend.proposals.store,
@@ -187,7 +189,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
                           "reservation_mismatch": origin.reservation_mismatch},
            "proposals": {"synced_not_marked": report.proposals.synced_not_marked,
                          "marked_applied": report.marked_applied, "in_flight": report.proposals.in_flight,
-                         "stale_approved": report.proposals.stale_approved}})
+                         "stale_approved": report.proposals.stale_approved,
+                         "conflicts": report.proposals.conflicts}})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -234,7 +237,7 @@ def _provenance_lines(origin: ProvenanceFindings) -> list[str]:
 
 
 def _proposal_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
-    """제안 검사 9(CR-003). --apply는 sync 뒤 표시가 빠진 approved만 applied로 바꾼다."""
+    """제안 검사 9(CR-003). --apply는 sync 뒤 표시가 빠진 approved만 applied로 바꾼다(충돌은 빼고)."""
     found, lines = report.proposals, []
     if found.synced_not_marked:
         lines.append(f"- 9 반영됐는데 approved로 남은 제안 {len(found.synced_not_marked)}건" +
@@ -246,6 +249,11 @@ def _proposal_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
     if found.stale_approved:
         lines.append(f"- 9 목표 버전보다 현재 버전이 높은데 새 코드가 없는 approved 제안 {len(found.stale_approved)}건"
                      f"(보고만. 커밋하지 않은 반영이면 `{PROPOSAL_REVERT}`)")
+    if found.conflicts:
+        ids = ", ".join(row["proposal_id"] for row in found.conflicts)
+        lines.append(f"- 9 충돌: 새 코드가 서로 겹치는 approved 제안 {len(found.conflicts)}건({ids}). 보고만 하고 "
+                     f"applied·superseded로 자동 표시하지 않는다(`{PROPOSAL_MARK_SYNCED}`·--apply 모두). "
+                     "어느 제안이 반영됐는지 git 기록으로 확인한다")
     return lines
 
 
@@ -373,7 +381,7 @@ def _mark_synced_after_sync(settings: Settings) -> None:
         typer.echo(f"경고: 온톨로지 제안 표시(mark-synced)에 실패했다({type(exc).__name__}). sync는 끝났다. "
                    f"`{PROPOSAL_MARK_SYNCED}` 또는 `{RECONCILE}`로 맞춘다\n운영 DB: {_ops_db(settings)}", err=True)
         return
-    typer.echo("\n".join(report.lines()))
+    typer.echo("\n".join([*report.lines(), f"운영 DB: {_ops_db(settings)}"]))
 
 
 # ---------------------------------------------------------------- 온톨로지 제안(CR-003 4.3~4.5절)
@@ -478,8 +486,8 @@ def proposal_list(
         records = backend.proposals.store.list(wanted or None)  # type: ignore[arg-type]  # STATUSES로 검사했다
         ops = require(backend.ctx.ops, "ops")
         review_no = {r.review_id: (ops.get_review_task(r.review_id) or {}).get("review_no") for r in records}
-    if not records:
-        typer.echo("제안 없음")
+    if not records:  # 다른 운영 DB를 보고 있을 수 있어 경로를 같이 보인다(E39, U7 R5)
+        typer.echo(f"제안 없음\n운영 DB: {_ops_db(settings)}")
         return
     groups: dict[tuple[str, tuple[str, ...]], list[ProposalRecord]] = {}
     for r in records:
@@ -492,6 +500,7 @@ def proposal_list(
             typer.echo(f"  {_esc(r.proposal_id)} {r.status} {_esc(review_no.get(r.review_id) or r.review_id)} "
                        f"r{r.review_round} 기준 {_esc(r.base_version)} 요청 {_esc(r.requested_by)}({r.request_count}회) "
                        f"{_esc(r.requested_at)}{extra}")
+    typer.echo(f"운영 DB: {_ops_db(settings)}")
 
 
 @proposal_app.command("show")
@@ -509,8 +518,10 @@ def _apply_env(backend: Backend, settings: Settings, src: Path | None) -> ApplyE
     from registry.proposals.apply import ApplyEnv, git_changes
 
     src_dir = src or PROJECT_ROOT / settings.ONTOLOGY_DIR
+    ontology = require(backend.ctx.ontology, "ontology")
     return ApplyEnv(src_dir=src_dir, store=backend.proposals.store, history=backend.proposals.history,
-                    current=_current_snapshot(backend), settings=settings, changed_files=lambda: git_changes(src_dir))
+                    current=_current_snapshot(backend), current_version=ontology.current_version, settings=settings,
+                    changed_files=lambda: git_changes(src_dir))
 
 
 def _apply_lines(result: ApplyResult, settings: Settings) -> list[str]:
@@ -552,14 +563,18 @@ def proposal_apply(
     edited: Annotated[Path | None, typer.Option(
         "--edited", help="관리자 수정본 JSON(정규형 ProposalDraft). 검사를 다시 돌리고 새 코드·목표 클래스를 다시 쓴다")] = None,
     revert: Annotated[bool, typer.Option(
-        "--revert", help="커밋 전 취소: 덧붙인 조각을 걷어 내고 approved → draft(조각 밖 변경이 있으면 거부)")] = False,
-    decided_by: Annotated[str | None, typer.Option(help="승인자(기본 OS 사용자). 비어 있으면 거부")] = None,
+        "--revert", help=("커밋 전 취소(revert와 같다): 덧붙인 조각을 걷어 내고 approved → draft. 조각 밖 변경이 있거나 "
+                          "이미 커밋했으면 거부(커밋한 반영은 git revert)"))] = False,
+    decided_by: Annotated[str | None, typer.Option(help=(
+        "승인자(기본 OS 사용자). 비었거나 200자를 넘거나 출력할 수 없는 문자가 있으면 거부"))] = None,
     src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
 ) -> None:
     """승인한 제안을 원본에 덧붙이고(version minor 올림) draft → approved로 기록한다. 커밋하지 않고 커밋 메시지를 보인다.
 
-    YAML·CSV에는 덧붙이기만 하고(바이트 접두·파싱·컴파일 해시 검증, 하나라도 어긋나면 모두 원복), ontology/.proposal.lock으로
-    동시 실행을 막는다. 파일은 썼는데 운영 DB 기록만 실패했으면 다시 실행해 기록만 한다(멱등).
+    YAML·CSV에는 덧붙이기만 하고(바이트 접두·파싱·컴파일 해시 검증, 하나라도 어긋나면 이번에 쓴 파일을 원복),
+    ontology/.proposal.lock으로 같은 작업 폴더 안의 동시 실행을 막는다. 기록 직전에 Neo4j 현재 버전을 다시 읽어 바뀌었으면
+    기록하지 않는다. 파일은 썼는데 운영 DB 기록만 실패했으면 다시 실행해 기록만 한다(멱등. --edited로 반영했으면 같은 수정본을
+    다시 넘긴다).
     """
     if revert and edited is not None:
         raise typer.BadParameter("--revert와 --edited는 함께 쓰지 않는다", param_hint="--edited")
@@ -571,7 +586,10 @@ def proposal_revert(
     proposal_id: Annotated[str, typer.Argument(help="proposal_id")],
     src: Annotated[Path | None, typer.Option(help="원본 디렉터리(기본 ONTOLOGY_DIR)")] = None,
 ) -> None:
-    """커밋하기 전에 반영을 취소한다(apply --revert와 같다). 조각을 걷어 내고 approved → draft."""
+    """커밋하기 전에 반영을 취소한다(apply --revert와 같다). 조각을 걷어 내고 approved → draft.
+
+    대상 파일이 모두 커밋하지 않은 변경이고 그 밖에는 변경이 없을 때만 한다. 이미 커밋했으면 git revert로 되돌린다.
+    """
     _run_apply(proposal_id, revert=True, src=src)
 
 
@@ -579,7 +597,8 @@ def proposal_revert(
 def proposal_reject(
     proposal_id: Annotated[str, typer.Argument(help="proposal_id")],
     reason: Annotated[str, typer.Option("--reason", help="반려 사유")],
-    decided_by: Annotated[str | None, typer.Option(help="반려한 사람(기본 OS 사용자). 비어 있으면 거부")] = None,
+    decided_by: Annotated[str | None, typer.Option(help=(
+        "반려한 사람(기본 OS 사용자). 비었거나 200자를 넘거나 출력할 수 없는 문자가 있으면 거부"))] = None,
 ) -> None:
     """draft·invalid 제안을 반려한다(rejected). 원본(ontology/)은 건드리지 않는다."""
     from registry.proposals.apply import ApplyError, now_iso, require_operator
@@ -621,13 +640,14 @@ def proposal_mark_synced() -> None:
     """현재 온톨로지 버전의 코드로 approved → applied, 겹치는 나머지 → superseded로 표시한다(멱등).
 
     registry ontology sync가 성공한 뒤 같은 함수를 부른다(--allow-dirty면 부르지 않는다). 표시가 빠졌을 때 단독으로 쓴다.
+    새 코드가 서로 겹치는 approved가 둘 이상이면 그 제안들은 표시하지 않는다(reconcile 검사 9가 충돌로 보고한다).
     """
     from registry.proposals.synced import mark_synced
 
     settings = get_settings()
     with _proposal_backend() as backend, _proposal_errors(settings):
         report = mark_synced(backend.proposals.store, _current_snapshot(backend))
-    typer.echo("\n".join(report.lines()))
+    typer.echo("\n".join([*report.lines(), f"운영 DB: {_ops_db(settings)}"]))
 
 
 @eval_app.command("prepare")

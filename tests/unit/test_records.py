@@ -9,7 +9,7 @@ import pytest
 
 from registry.proposals import records
 from registry.proposals.records import (
-    ERROR_CODES, ERROR_MESSAGES, HUMAN_APPROVED_STATUSES, IN_FLIGHT_STATUSES, STATUS_GROUPS, STATUSES, TERMINAL_STATUSES,
+    ERROR_CODES, ERROR_MESSAGES, IN_FLIGHT_STATUSES, STATUS_GROUPS, STATUSES, SUGGESTION_BASE_STATUSES, TERMINAL_STATUSES,
     TRANSITIONS, GenerateFailed, ProposalErrorCode, ProposalRecord, ProposalStatus, can_transition, proposal_key,
 )
 from registry.stores.ops_repo import OntologyProposalRow
@@ -68,7 +68,7 @@ def test_can_transition_refuses_others(src: ProposalStatus, dst: ProposalStatus)
 def test_named_status_sets() -> None:
     assert IN_FLIGHT_STATUSES == {"queued", "running"}  # 시작 정리(E36)
     assert TERMINAL_STATUSES == {"applied", "rejected", "superseded"}
-    assert HUMAN_APPROVED_STATUSES == {"approved", "applied", "superseded"}  # class_suggestion 대상(E23), draft 아님
+    assert SUGGESTION_BASE_STATUSES == {"approved", "applied", "superseded"}  # class_suggestion 대상(E23), draft 아님
 
 
 def test_error_messages_cover_every_error_code() -> None:
