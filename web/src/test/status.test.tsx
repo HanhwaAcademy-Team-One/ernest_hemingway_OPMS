@@ -1,0 +1,226 @@
+// 문서 현황 화면(S-02)의 행 작업 버튼(CR-008 5.2절). 버튼은 서버가 준 status로만 보이고, 처리 여부의 판단은 서버(A-02의 409·429)가 한다.
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui';
+import type { DocumentPage, DocumentView, UploadBatchView } from '../contract.gen';
+import StatusPage from '../pages/StatusPage';
+import { example, stubApi, type Call, type Reply } from './fetchStub';
+
+type Status = DocumentView['status'];
+const base = example<DocumentView>('DocumentView.spec03_in_review');
+const docOf = (n: number, status: Status, extra: Partial<DocumentView> = {}): DocumentView => ({
+  ...base, doc_id: `01JBX3K7PZ8D2F4H6J8K0M2N${String(n).padStart(2, '0')}`, doc_no: `doc-00${n}`, filename: `spec_${n}.md`,
+  status, ...extra
+});
+const STATUSES: Status[] = ['uploaded', 'failed', 'in_review', 'needs_review', 'rejected', 'registered'];
+const docs = STATUSES.map((s, i) =>
+  docOf(i + 1, s, s === 'failed' ? { failed_reason: '추출 실패' } : s === 'registered' ? { part_no: 'P-00000000001' } : {})
+);
+const page = (items: DocumentView[]): Reply => ({ body: { items, total: items.length, page: 1, size: 200 } satisfies DocumentPage, def: 'DocumentPage' });
+
+async function renderStatus(a02: Reply[]): Promise<Call[]> {
+  const calls = stubApi([
+    ['GET', /^\/documents\?/, [page(docs)]],
+    ['POST', /^\/documents\/[^/]+\/process$/, a02]
+  ]);
+  render(
+    <MemoryRouter initialEntries={['/documents']}>
+      <StatusPage />
+    </MemoryRouter>
+  );
+  await screen.findByText('spec_1.md');
+  return calls;
+}
+
+const rowOf = (n: number) => screen.getByText(`spec_${n}.md`).closest('tr') as HTMLElement;
+const lists = (calls: Call[]) => calls.filter((c) => c.method === 'GET' && c.path.startsWith('/documents?'));
+const processes = (calls: Call[]) => calls.filter((c) => c.method === 'POST');
+
+describe('문서 현황 행 작업(CR-008 D7)', () => {
+  it('uploaded 행에만 처리 시작, failed 행에만 다시 처리가 있고 그 밖의 상태에는 둘 다 없다', async () => {
+    await renderStatus([{ body: docs[0], def: 'DocumentView' }]);
+    STATUSES.forEach((s, i) => {
+      const row = within(rowOf(i + 1));
+      expect(row.queryAllByRole('button', { name: '처리 시작' })).toHaveLength(s === 'uploaded' ? 1 : 0);
+      expect(row.queryAllByRole('button', { name: '다시 처리' })).toHaveLength(s === 'failed' ? 1 : 0);
+    });
+  });
+
+  it('처리 시작을 누르면 그 문서의 A-02를 한 번 부르고 목록을 다시 읽는다', async () => {
+    const calls = await renderStatus([{ body: { ...docs[0], status: 'processing' }, def: 'DocumentView' }]);
+    expect(lists(calls)).toHaveLength(1);
+    await userEvent.click(within(rowOf(1)).getByRole('button', { name: '처리 시작' }));
+    await waitFor(() => expect(lists(calls)).toHaveLength(2));
+    expect(processes(calls).map((c) => c.path)).toEqual([`/documents/${docs[0]?.doc_id}/process`]);
+  });
+
+  it('다시 처리는 지금처럼 failed 문서의 A-02를 부른다', async () => {
+    const calls = await renderStatus([{ body: { ...docs[1], status: 'processing' }, def: 'DocumentView' }]);
+    await userEvent.click(within(rowOf(2)).getByRole('button', { name: '다시 처리' }));
+    await waitFor(() => expect(lists(calls)).toHaveLength(2));
+    expect(processes(calls).map((c) => c.path)).toEqual([`/documents/${docs[1]?.doc_id}/process`]);
+  });
+
+  it('A-02가 429면 서버 문장을 ErrorBanner로 보이고 목록은 다시 읽지 않는다', async () => {
+    const message = '처리 대기열이 가득 찼습니다. 잠시 뒤 다시 시도해 주세요';
+    const calls = await renderStatus([{ status: 429, body: { error: { code: 'QUEUE_FULL', message, details: null } }, def: 'ApiError' }]);
+    await userEvent.click(within(rowOf(1)).getByRole('button', { name: '처리 시작' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('alert')).toHaveTextContent('429 QUEUE_FULL');
+    expect(lists(calls)).toHaveLength(1);
+  });
+});
+
+// 묶음·원본(CR-006 5절 4). 묶음 칩·내려받기 아이콘·relative_path는 서버 값(batch·source_kind·relative_path)으로만 그린다
+describe('문서 현황 묶음·원본(CR-006)', () => {
+  const batchView = example<UploadBatchView>('UploadBatchView.archive');
+  const member = batchView.documents[0] as DocumentView;
+  const plain = docOf(9, 'uploaded', { source_kind: null });
+
+  async function renderBatch(a27: Reply[]): Promise<Call[]> {
+    const calls = stubApi([
+      ['GET', /^\/documents\?/, [page([member, plain])]],
+      ['GET', /^\/upload-batches\/[^/]+$/, a27]
+    ]);
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/documents']}>
+          <StatusPage />
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    await screen.findByText(member.filename);
+    return calls;
+  }
+  const memberRow = () => screen.getByText(member.filename).closest('tr') as HTMLElement;
+
+  it('묶음 문서는 relative_path와 묶음 칩을 보이고, 원본 내려받기 아이콘은 source_kind가 있을 때만 있다', async () => {
+    await renderBatch([{ body: batchView, def: 'UploadBatchView' }]);
+    const row = within(memberRow());
+    expect(row.getByText(member.relative_path as string)).toBeInTheDocument();
+    expect(row.getByRole('button', { name: /supplier_a_2611\.zip/ })).toBeInTheDocument();
+    expect(row.getByRole('button', { name: `${member.filename} 원본 내려받기` })).toBeInTheDocument();
+    const other = within(screen.getByText(plain.filename).closest('tr') as HTMLElement);
+    expect(other.queryByRole('button', { name: /원본 내려받기/ })).not.toBeInTheDocument();
+    expect(other.queryByRole('button', { name: /\.zip/ })).not.toBeInTheDocument();
+  });
+
+  it('묶음 칩을 누르면 A-27로 문서 수, 건너뜀 목록(이유 표시 이름), 압축 원본 내려받기를 보인다', async () => {
+    const calls = await renderBatch([{ body: batchView, def: 'UploadBatchView' }]);
+    await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
+    const dialog = await screen.findByRole('dialog', { name: '묶음 supplier_a_2611.zip' });
+    const view = within(dialog);
+    const summary = await view.findByText('문서', { selector: 'dt' });
+    expect(summary.nextElementSibling).toHaveTextContent('2건');
+    expect(view.getByText('건너뜀', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2건');
+    const skipped = within(view.getByRole('list', { name: '건너뛴 항목' }));
+    expect(skipped.getByText('__MACOSX/bolts/._hexbolt_m8.md')).toBeInTheDocument();
+    expect(skipped.getByText('OS·숨김 파일')).toBeInTheDocument();
+    expect(skipped.getByText('지원하지 않는 형식')).toBeInTheDocument();
+    expect(view.getByRole('button', { name: '압축 원본 내려받기' })).toBeInTheDocument();
+    expect(calls.filter((c) => c.path.startsWith('/upload-batches/')).map((c) => c.path)).toEqual([`/upload-batches/${batchView.batch_id}`]);
+    await userEvent.click(view.getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('archive_stored가 false면(폴더 묶음) 압축 원본 내려받기가 없다', async () => {
+    await renderBatch([{ body: { ...batchView, kind: 'folder', archive_stored: false }, def: 'UploadBatchView' }]);
+    await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('폴더');
+    expect(within(dialog).queryByRole('button', { name: '압축 원본 내려받기' })).not.toBeInTheDocument();
+  });
+
+  it('A-27이 404 BATCH_NOT_FOUND면 창 안에 서버 문장을 보인다', async () => {
+    const message = '묶음을 찾을 수 없습니다';
+    await renderBatch([{ status: 404, body: { error: { code: 'BATCH_NOT_FOUND', message, details: null } }, def: 'ApiError' }]);
+    await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+  });
+});
+
+// 목록(A-11)·처리 시작(A-02)의 순서와 개수. 응답을 늦추는 대역으로 순서를 테스트가 정한다(시간에 기대지 않는다)
+describe('문서 현황 목록 순서·연타·전체 수', () => {
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+  const pageOf = (items: DocumentView[], total = items.length): DocumentPage => ({ items, total, page: 1, size: 200 });
+  const gate = () => {
+    let open: () => void = () => {};
+    const wait = new Promise<void>((r) => { open = r; });
+    return { wait, open };
+  };
+
+  it('처리 시작 뒤 늦게 도착한 이전 목록 응답이 처리 중 상태를 덮지 않고, 자동 갱신도 이어진다', async () => {
+    const slow = gate();
+    let n = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api\/v1/, '');
+      if (path.endsWith('/process') && init?.method === 'POST') return json(docOf(1, 'processing'), 202);
+      n += 1;
+      if (n === 1) return json(pageOf([docOf(1, 'uploaded'), docOf(2, 'processing')]));
+      if (n === 2) { await slow.wait; return json(pageOf([docOf(1, 'uploaded'), docOf(2, 'in_review')])); } // 새로고침: 늦게 온다
+      return json(pageOf([docOf(1, 'processing'), docOf(2, 'in_review')]));
+    });
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+    await userEvent.click(within(rowOf(1)).getByRole('button', { name: '처리 시작' }));
+    await waitFor(() => expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull());
+    slow.open();
+    await new Promise((r) => setTimeout(r, 50)); // 늦은 응답이 처리될 틈
+    expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull();
+    expect(within(rowOf(1)).getByText(/검토 결정을 반영하는 중입니다|처리 중인 단계는/)).toBeInTheDocument();
+    expect(screen.getByText(/자동 갱신 중/)).toBeInTheDocument();
+  });
+
+  it('처리 시작을 연달아 눌러도 A-02는 한 번이고 오류 띠가 없다', async () => {
+    const slow = gate();
+    let state: Status = 'uploaded';
+    let listCount = 0;
+    const posts: number[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api\/v1/, '');
+      if (path.endsWith('/process') && init?.method === 'POST') {
+        if (state !== 'uploaded') {
+          posts.push(409);
+          return json({ error: { code: 'INVALID_STATE', message: '지금 상태(processing)에서는 처리할 수 없습니다', details: null } }, 409);
+        }
+        state = 'processing';
+        posts.push(202);
+        return json(docOf(1, 'processing'), 202);
+      }
+      listCount += 1;
+      if (listCount > 1) await slow.wait; // 처리 시작 뒤 다시 읽기가 늦다
+      return json(pageOf([docOf(1, state)]));
+    });
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    const start = within(rowOf(1)).getByRole('button', { name: '처리 시작' });
+    await userEvent.click(start);
+    await userEvent.click(start);
+    expect(posts).toEqual([202]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    slow.open();
+    await waitFor(() => expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull());
+    expect(posts).toEqual([202]);
+  });
+
+  it('문서가 한 쪽보다 많으면 서버 total을 보이고 다음 쪽으로 갈 수 있다', async () => {
+    const many = Array.from({ length: 3 }, (_, i) => docOf(i + 1, 'in_review')); // 행 수는 줄이고(그리기 시간) 서버 total만 쪽보다 크게
+    const calls = stubApi([
+      ['GET', /^\/documents\?.*page=2/, [{ body: { items: [docOf(201, 'registered')], total: 450, page: 2, size: 200 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?/, [{ body: pageOf(many, 450), def: 'DocumentPage' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    expect(screen.getByText('표시 중: 3 / 450 문서')).toBeInTheDocument();
+    expect(screen.getByText('총 450건')).toBeInTheDocument();
+    expect(screen.getByText(/상태별 수는 이 쪽\(3건\) 기준/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '다음' }));
+    expect(await screen.findByText('spec_201.md')).toBeInTheDocument();
+    expect(screen.getByText('표시 중: 1 / 450 문서')).toBeInTheDocument();
+    expect(lists(calls).map((c) => c.path)).toEqual(['/documents?page=1&size=200', '/documents?page=2&size=200']);
+  });
+});

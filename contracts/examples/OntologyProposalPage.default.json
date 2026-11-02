@@ -1,0 +1,61 @@
+{
+  "items": [
+    {
+      "proposal_id": "01JBX9F2H4K6M8P0R2T4W6Y8B1",
+      "review_id": "01JBX9F0A2C4E6G8J0M2P4S6V8",
+      "review_no": "rv-0012",
+      "status": "draft",
+      "base_version": "0.3.0",
+      "target_class": "FlatWasher",
+      "target_label": "평와셔",
+      "requested_by": "lee",
+      "requested_at": "2026-11-02T02:00:00+09:00",
+      "updated_at": "2026-11-02T02:00:40+09:00",
+      "counts": {
+        "classes": 2,
+        "properties": 1,
+        "concepts": 0,
+        "terms": 1,
+        "check_errors": 0,
+        "check_warnings": 0
+      },
+      "last_decision": null
+    },
+    {
+      "proposal_id": "01JBX8W0A2C4E6G8J0M2P4S6VK",
+      "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
+      "review_no": "rv-0008",
+      "status": "accepted",
+      "base_version": "0.3.0",
+      "target_class": "HexNut",
+      "target_label": "육각너트",
+      "requested_by": "kim",
+      "requested_at": "2026-11-01T10:00:00+09:00",
+      "updated_at": "2026-11-02T01:20:00+00:00",
+      "counts": {
+        "classes": 2,
+        "properties": 1,
+        "concepts": 0,
+        "terms": 1,
+        "check_errors": 0,
+        "check_warnings": 1
+      },
+      "last_decision": {
+        "decision_id": "01JBX9D0000000000000000002",
+        "seq": 2,
+        "decision": "accept",
+        "from_status": "declined",
+        "to_status": "accepted",
+        "reviewer": "kim",
+        "comment": "높이 근거 확인",
+        "content_digest": "v1:3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e",
+        "basis_version": "0.3.0",
+        "decided_at": "2026-11-02T01:20:00+00:00",
+        "current": true
+      }
+    }
+  ],
+  "total": 2,
+  "page": 1,
+  "size": 20
+}

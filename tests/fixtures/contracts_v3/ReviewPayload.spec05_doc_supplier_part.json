@@ -1,0 +1,329 @@
+{
+  "contract_version": "3",
+  "review_kind": "register",
+  "review_id": "01JBX5M3N5P7R9T1V3X5Z7B9DC",
+  "review_no": "rv-0005",
+  "doc_id": "01JBX5M3K4M6P8S0V2Y4A6C8EF",
+  "doc_no": "doc-0005",
+  "ontology_version": "0.3.0",
+  "review_round": 1,
+  "class": {
+    "code": "HexBolt",
+    "label": "육각볼트",
+    "confidence": 0.9,
+    "signals": {
+      "direct_term": true,
+      "distinguishing_ok": true,
+      "competing": [],
+      "sibling_evidence": []
+    },
+    "reason": "'HEX BOLT' 품명이 육각볼트를 가리킨다.",
+    "path": [
+      "MechanicalPart",
+      "Fastener",
+      "Bolt",
+      "HexBolt"
+    ],
+    "path_labels": [
+      "기계 부품",
+      "체결 부품",
+      "볼트",
+      "육각볼트"
+    ],
+    "candidates": [
+      {
+        "code": "HexFlangeBolt",
+        "label": "육각플랜지볼트",
+        "rank_score": 0.0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block_id": "Sheet1!A1",
+      "kind": "kv",
+      "text": "품명: HEX BOLT",
+      "page": null,
+      "sheet": "Sheet1",
+      "cell": "A1"
+    },
+    {
+      "block_id": "Sheet1!A2",
+      "kind": "kv",
+      "text": "Supplier P/N: HB-0830",
+      "page": null,
+      "sheet": "Sheet1",
+      "cell": "A2"
+    },
+    {
+      "block_id": "Sheet1!A3",
+      "kind": "kv",
+      "text": "규격: M8 x 30",
+      "page": null,
+      "sheet": "Sheet1",
+      "cell": "A3"
+    },
+    {
+      "block_id": "Sheet1!A4",
+      "kind": "kv",
+      "text": "재질: SUS304",
+      "page": null,
+      "sheet": "Sheet1",
+      "cell": "A4"
+    },
+    {
+      "block_id": "Sheet1!A5",
+      "kind": "kv",
+      "text": "표면처리: Zn",
+      "page": null,
+      "sheet": "Sheet1",
+      "cell": "A5"
+    },
+    {
+      "block_id": "Sheet1!A6",
+      "kind": "kv",
+      "text": "강도: A2-70",
+      "page": null,
+      "sheet": "Sheet1",
+      "cell": "A6"
+    }
+  ],
+  "properties": [
+    {
+      "prop_key": "threadSize",
+      "label": "나사 규격",
+      "value": "M8",
+      "unit": null,
+      "raw_value": "M8",
+      "candidates": null,
+      "raw_text": "규격: M8 x 30",
+      "block_id": "Sheet1!A3",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.95,
+      "required": true,
+      "datatype": "string",
+      "canonical_unit": null,
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "length",
+      "label": "길이",
+      "value": 30.0,
+      "unit": "mm",
+      "raw_value": "30",
+      "candidates": null,
+      "raw_text": "규격: M8 x 30",
+      "block_id": "Sheet1!A3",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.95,
+      "required": true,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "material",
+      "label": "재질",
+      "value": "SUS304",
+      "unit": null,
+      "raw_value": "SUS304",
+      "candidates": null,
+      "raw_text": "재질: SUS304",
+      "block_id": "Sheet1!A4",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.95,
+      "required": true,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "allowed": [
+        {
+          "code": "SUS304",
+          "label": "SUS304"
+        },
+        {
+          "code": "SUS316",
+          "label": "SUS316"
+        },
+        {
+          "code": "SCM435",
+          "label": "SCM435"
+        }
+      ],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "surfaceTreatment",
+      "label": "표면처리",
+      "value": "ZincPlated",
+      "unit": null,
+      "raw_value": "Zn",
+      "candidates": null,
+      "raw_text": "표면처리: Zn",
+      "block_id": "Sheet1!A5",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.95,
+      "required": true,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "allowed": [
+        {
+          "code": "ZincPlated",
+          "label": "아연도금"
+        },
+        {
+          "code": "ZincChromate",
+          "label": "아연도금+크로메이트"
+        },
+        {
+          "code": "Plain",
+          "label": "무처리"
+        }
+      ],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "pitch",
+      "label": "피치",
+      "value": null,
+      "unit": null,
+      "raw_value": null,
+      "candidates": null,
+      "raw_text": null,
+      "block_id": null,
+      "presence": "not_found",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.0,
+      "required": false,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "strengthGrade",
+      "label": "강도 등급",
+      "value": "A2-70",
+      "unit": null,
+      "raw_value": "A2-70",
+      "candidates": null,
+      "raw_text": "강도: A2-70",
+      "block_id": "Sheet1!A6",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.95,
+      "required": true,
+      "datatype": "string",
+      "canonical_unit": null,
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "widthAcrossFlats",
+      "label": "이면폭",
+      "value": null,
+      "unit": null,
+      "raw_value": null,
+      "candidates": null,
+      "raw_text": null,
+      "block_id": null,
+      "presence": "not_found",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.0,
+      "required": false,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    }
+  ],
+  "issues": [
+    {
+      "stage": "dedupe",
+      "level": "warning",
+      "prop_key": null,
+      "code": "duplicate_confirmed",
+      "message": "문서의 협력사 품번 HB-0830이 P-00000000001에 연결돼 있다. 승인하려면 P-00000000001에 연결해야 한다",
+      "data": {
+        "part_no": "P-00000000001"
+      }
+    }
+  ],
+  "duplicates": [
+    {
+      "part_no": "P-00000000001",
+      "label": "육각볼트 M8 30mm SUS304 아연도금",
+      "class_code": "HexBolt",
+      "score": 1.0,
+      "verdict": "confirmed",
+      "capped": false,
+      "via": "supplier_part_no",
+      "supplier_part_source": "document",
+      "key_values": {
+        "threadSize": {
+          "doc": "M8",
+          "part": "M8"
+        },
+        "length": {
+          "doc": 30.0,
+          "part": 30.0
+        },
+        "material": {
+          "doc": "SUS304",
+          "part": "SUS304"
+        },
+        "surfaceTreatment": {
+          "doc": "ZincPlated",
+          "part": "ZincPlated"
+        }
+      },
+      "matched": {
+        "threadSize": true,
+        "length": true,
+        "material": true,
+        "surfaceTreatment": true
+      },
+      "conflicts": {}
+    }
+  ],
+  "allowed_actions": [
+    "approve",
+    "edit",
+    "set_class",
+    "reject"
+  ],
+  "approve_blockers": []
+}

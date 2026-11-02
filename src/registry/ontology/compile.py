@@ -1,6 +1,7 @@
 """원본 → CompiledOntology(PRD 10.2절). sync와 테스트가 같은 함수를 쓴다.
 
 1단계는 참조·형식 검사(오류를 모두 모아 한 번에 낸다), 2단계는 상속 펼치기와 펼친 뒤에야 알 수 있는 검사다.
+3단계는 펼친 스냅샷의 lint(lint.py, CR-003 E15)다. lint 오류는 2단계 오류와 함께 CompileError로, 경고는 warnings로 낸다.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -22,38 +23,53 @@ from registry.ontology.rules.base import plugins, referenced_props, spec_model
 from registry.ontology.spec import ClassSpec, RuleBase, SourceFiles, read_source
 from registry.ontology.terms import normalize_term
 
+if TYPE_CHECKING:
+    from registry.ontology.lint import LintResult
+
 COMPILER_VERSION = "1"  # 컴파일 결과 형식이 바뀌면 올린다(OntologyVersion.compiler_version)
 # :Part 노드에 쓰는 메타 필드. 속성 키로 쓸 수 없다(10.2절)
-RESERVED_KEYS = frozenset({"part_no", "created_at", "updated_at", "created_by_review", "blocking_key", "review_id", "rev"})
+RESERVED_KEYS = frozenset({
+    "part_no", "created_at", "updated_at", "created_by_review", "record_origin", "blocking_key", "review_id", "rev",
+})
 BLOCKING_DATATYPES = frozenset({"string", "concept"})
 
 
 class CompileError(ValueError):
-    def __init__(self, errors: list[str]) -> None:
-        self.errors = errors
-        super().__init__("온톨로지 컴파일 오류:\n- " + "\n- ".join(errors))
+    """errors는 컴파일 오류(compile_errors) 뒤에 lint 오류 문장을 이어 붙인 전체다. lint는 3단계까지 갔을 때의 결과다."""
+
+    def __init__(self, errors: list[str], *, lint: LintResult | None = None) -> None:
+        self.compile_errors = list(errors)
+        self.lint = lint
+        self.errors = [*errors, *(lint.error_texts() if lint else [])]
+        super().__init__("온톨로지 컴파일 오류:\n- " + "\n- ".join(self.errors))
 
 
-def compile_ontology(src_dir: str | Path, *, issue_levels: Collection[str] | None = None) -> CompiledOntology:
+def compile_ontology(src_dir: str | Path, *, issue_levels: Collection[str] | None = None,
+                     new_classes: frozenset[str] = frozenset()) -> CompiledOntology:
     """issue_levels는 settings.issue_levels의 코드(겹침 검사용). 주지 않으면 settings.yaml에서 읽는다."""
     if issue_levels is None:
         from registry.config import get_settings
 
         issue_levels = get_settings().issue_levels
-    return compile_source(read_source(Path(src_dir)), issue_levels=issue_levels)
+    return compile_source(read_source(Path(src_dir)), issue_levels=issue_levels, new_classes=new_classes)
 
 
-def compile_source(src: SourceFiles, *, issue_levels: Collection[str]) -> CompiledOntology:
+def compile_source(src: SourceFiles, *, issue_levels: Collection[str],
+                   new_classes: frozenset[str] = frozenset()) -> CompiledOntology:
+    """new_classes를 주면 lint를 엄격 모드로 돌린다(제안 검사의 새 클래스, CR-003 E17)."""
+    from registry.ontology.lint import lint  # naming.py가 이 모듈의 RESERVED_KEYS를 읽으므로 여기서 import한다(순환 방지)
+
     errors: list[str] = []
     rules = _check_references(src, set(issue_levels), errors)
     if errors:
         raise CompileError(errors)
     warnings = _term_warnings(src)
-    compiled = _flatten(src, rules, errors)
-    if errors:
-        raise CompileError(errors)
-    draft = CompiledOntology(version=src.meta.version, hash="", warnings=warnings, **compiled)
-    return draft.model_copy(update={"hash": content_hash(draft.content())})
+    draft = CompiledOntology(version=src.meta.version, hash="", warnings=warnings, **_flatten(src, rules, errors))
+    result = lint(src, draft, new_classes=new_classes)
+    if errors or result.errors:
+        raise CompileError(errors, lint=result)
+    return draft.model_copy(update={"hash": content_hash(draft.content()),
+                                    "warnings": [*warnings, *result.warning_texts()]})
 
 
 # ---------------------------------------------------------------- 1단계: 참조·형식 검사
@@ -176,6 +192,16 @@ def _check_concepts(src: SourceFiles, errors: list[str]) -> None:
             errors.append(f"concepts.csv: {concept.code}의 상위 개념 {concept.broader!r}이(가) 없다")
         elif broader is not None and broader.scheme != concept.scheme:
             errors.append(f"concepts.csv: {concept.code}의 상위 개념 {concept.broader}이(가) 다른 체계다")
+    for code in by_code:
+        # BROADER 순환은 펼친 스냅샷의 하위 개념 탐색(compiled._selectable_under)을 끝없이 돌게 한다
+        seen: list[str] = []
+        current: str | None = code
+        while current is not None and current in by_code:
+            if current in seen:
+                errors.append(f"concepts.csv: BROADER 순환 {' -> '.join([*seen, current])}")
+                break
+            seen.append(current)
+            current = by_code[current].broader
     for scheme, codes in none_per_scheme.items():
         if len(codes) > 1:
             errors.append(f"concepts.csv: 체계 {scheme}에 is_none 개념이 둘 이상이다({', '.join(codes)})")

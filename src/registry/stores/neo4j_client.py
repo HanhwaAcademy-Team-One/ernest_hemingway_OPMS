@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any, Self, TypeVar
 
-from neo4j import Driver, GraphDatabase, ManagedTransaction
+from neo4j import Driver, GraphDatabase, ManagedTransaction, unit_of_work
+from neo4j.exceptions import ClientError, ServiceUnavailable, SessionExpired, TransientError
 
 from registry.config import Neo4jConn
 
@@ -17,6 +18,24 @@ AWAIT_INDEXES = "CALL db.awaitIndexes()"
 
 class Neo4jConfigError(RuntimeError):
     """접속 설정이 잘못됨(빈 비밀번호, 기본 비밀번호 등)."""
+
+
+# 서버에 닿지 못했거나 일시적인 오류(드라이버가 관리 트랜잭션 안에서 다시 시도한 뒤 올린 것). 웹 읽기 경로가 503으로 바꾼다
+# (B2-FIX-B, routes_ontology). 라우트가 드라이버를 직접 import하지 않게 여기 둔다(test_import_boundaries)
+UNAVAILABLE_ERRORS: tuple[type[Exception], ...] = (ServiceUnavailable, SessionExpired, TransientError)
+
+
+class ReadTimedOut(RuntimeError):
+    """시한을 건 읽기 트랜잭션(read_timed)을 서버가 시한 초과로 끝냈다(B2-FIX-B). 읽기 전용이라 되돌릴 쓰기가 없다."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        super().__init__(f"읽기 트랜잭션이 시한 {timeout_seconds}초를 넘었다")
+        self.timeout_seconds = timeout_seconds
+
+
+def is_timed_out(exc: ClientError) -> bool:
+    """서버의 트랜잭션 시한 초과 오류인가(Neo.ClientError.Transaction.TransactionTimedOut…). 재시도 대상이 아니다."""
+    return "TransactionTimedOut" in (exc.code or "")
 
 
 class Neo4jClient:
@@ -33,6 +52,17 @@ class Neo4jClient:
     def read(self, fn: Callable[..., T], **kwargs: Any) -> T:
         with self._driver.session() as session:
             return session.execute_read(fn, **kwargs)
+
+    def read_timed(self, fn: Callable[..., T], timeout_seconds: float, **kwargs: Any) -> T:
+        """read와 같되 서버 쪽 트랜잭션 시한을 건다(unit_of_work). 시한을 넘으면 ReadTimedOut(B2-FIX-B, 부품 검색)."""
+        work = unit_of_work(timeout=timeout_seconds)(fn)
+        try:
+            with self._driver.session() as session:
+                return session.execute_read(work, **kwargs)
+        except ClientError as exc:
+            if is_timed_out(exc):
+                raise ReadTimedOut(timeout_seconds) from exc
+            raise
 
     def write(self, fn: Callable[..., T], **kwargs: Any) -> T:
         with self._driver.session() as session:

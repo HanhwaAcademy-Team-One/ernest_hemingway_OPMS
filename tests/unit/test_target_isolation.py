@@ -15,7 +15,7 @@ from registry.config import PROJECT_ROOT, load_settings
 from registry.llm.client import LLM
 from registry.ontology.source import FileOntologySource
 from registry.stores.memory_product_repo import InMemoryProductRepo
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, part_no_format
 from tests.fakes import FakeLLM
 
 EXAMPLES = {e["metadata"]["spec"]: e for e in gold_examples()}
@@ -28,7 +28,8 @@ def deps(work_dir: Path) -> TargetDeps:
         return FakeLLM.from_gold(stem)
 
     return TargetDeps(settings=load_settings(environ=TEST_ENV, dotenv_path=None), ontology=ONTOLOGY,
-                      products=lambda: InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed"),
+                      products=lambda: InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed",
+                                                                     fmt=part_no_format()),
                       llm=llm, work_dir=work_dir)
 
 

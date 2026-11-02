@@ -13,7 +13,7 @@
         "level": "error",
         "prop_key": null,
         "code": "duplicate_unresolved",
-        "message": "confirmed 후보 B-10234가 있어 신규 등록할 수 없다. B-10234에 연결하거나 반려한다",
+        "message": "confirmed 후보 P-00000000001이 있어 신규 등록할 수 없다. P-00000000001에 연결하거나 반려한다",
         "data": null
       }
     ]

@@ -60,7 +60,7 @@ def test_missing_references(src: Path) -> None:
     assert "'Screw'" in errors and "headHeight" in errors and "'SUS999'" in errors
 
 
-@pytest.mark.parametrize("key", ["blocking_key", "created_by_review", "part_no"])
+@pytest.mark.parametrize("key", ["blocking_key", "created_by_review", "part_no", "record_origin"])
 def test_reserved_property_keys(src: Path, key: str) -> None:
     edit_yaml(src / "properties.yaml",
               lambda d: d["properties"].__setitem__(key, {"label": {"ko": "예약"}, "datatype": "string"}))
@@ -83,6 +83,15 @@ def test_decimal_blocking_property(src: Path) -> None:
 def test_canonical_unit_missing_from_units(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["length"].__setitem__("canonical_unit", "furlong"))
     assert "units.csv에 없다" in _errors(src)
+
+
+def test_concept_broader_cycle(src: Path) -> None:
+    """Stainless → Grp → Stainless(둘 다 선택 불가). 막지 않으면 resolve_term('material', '스텐')이 RecursionError로 죽는다."""
+    replace_text(src / "vocab" / "concepts.csv", "material,Stainless,스테인리스(강종 미상),,false,false",
+                 "material,Stainless,스테인리스(강종 미상),Grp,false,false\nmaterial,Grp,그룹,Stainless,false,false")
+    errors = _errors(src)
+    assert "concepts.csv: BROADER 순환 Stainless -> Grp -> Stainless" in errors
+    assert "concepts.csv: BROADER 순환 SUS304 -> Stainless -> Grp -> Stainless" in errors
 
 
 def test_two_none_concepts_in_scheme(src: Path) -> None:

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -24,11 +25,11 @@ def _number(value: Any) -> bool:
 
 def same_value(doc: Any, part: Any, key_prop: dict[str, Any], decimal_places: int) -> bool:
     if _number(doc) and _number(part):
-        tolerance = key_prop["tolerance"] or 0
+        tolerance = Decimal(str(key_prop["tolerance"] or 0))
         if key_prop["tolerance_type"] == "relative":
-            tolerance = tolerance * abs(part)
+            tolerance *= abs(Decimal(str(part)))
         gap = abs(Decimal(str(doc)) - Decimal(str(part)))
-        return round(float(gap), decimal_places) <= tolerance
+        return round(gap, decimal_places) <= tolerance
     return doc == part
 
 
@@ -90,3 +91,24 @@ def score_candidates(snapshot: CompiledOntology, class_code: str, values: Mappin
                     "conflicts": conflicts, "part_values": part_values})
     out.sort(key=lambda c: (-c["score"], c["part_no"]))
     return out[: cfg.top_k]
+
+
+@dataclass(frozen=True)
+class DedupeScope:
+    """dedupe의 후보 조회 범위(CR-004 D2·D22). blocking_key가 None이면 계열 전체를 조회한다."""
+
+    family_root: str
+    blocking_key: str | None
+
+
+def dedupe_scope(snapshot: CompiledOntology, class_code: str | None,
+                 values: Mapping[str, PropValue]) -> DedupeScope | None:
+    """dedupe의 후보 조회 범위. 클래스가 없거나 family_root가 없으면 None(조회하지 않는다).
+    dedupe 노드·service(범위 기록)·register(신규 등록 사건)가 같은 함수를 쓴다(CR-004 D22)."""
+    if not class_code:
+        return None
+    root = snapshot.family_root(class_code)
+    if not root:
+        return None
+    plain = {k: pv.get("value") for k, pv in values.items()}
+    return DedupeScope(family_root=root, blocking_key=snapshot.blocking_key(class_code, plain))

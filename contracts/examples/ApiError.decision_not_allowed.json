@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "DECISION_NOT_ALLOWED",
+    "message": "이 제안은 지금 이 판단을 받을 수 없습니다",
+    "details": {
+      "blockers": [
+        "basis_check_failed"
+      ]
+    }
+  }
+}

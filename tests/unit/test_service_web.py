@@ -19,7 +19,7 @@ from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, part_no_format
 
 SPECS = PROJECT_ROOT / "data" / "specs"
 GOLD = PROJECT_ROOT / "data" / "gold"
@@ -35,7 +35,8 @@ def make_ctx(tmp_path: Path) -> Iterator[Any]:
         ops = SqlOpsRepo(f"sqlite:///{(tmp_path / f'{stem}.sqlite').as_posix()}")
         opened.append(ops)
         return RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
-                               products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed"),
+                               products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
+                                                                      fmt=part_no_format()),
                                llm=GoldLLM.from_file(GOLD / f"{stem}.llm.json"),
                                llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
     yield make

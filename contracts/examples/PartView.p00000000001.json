@@ -1,5 +1,5 @@
 {
-  "part_no": "B-10234",
+  "part_no": "P-00000000001",
   "label": "육각볼트 M8 30mm SUS304 아연도금",
   "class_code": "HexBolt",
   "class_label": "육각볼트",
@@ -72,9 +72,11 @@
       "filename": "spec_03_bom_sts.txt",
       "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
       "review_no": "rv-0003",
-      "linked_at": "2026-10-30T10:05:00+09:00"
+      "linked_at": "2026-10-30T10:05:00+09:00",
+      "source_kind": null
     }
   ],
   "created_at": "2026-10-01T09:00:00+09:00",
-  "created_by_review": "seed"
+  "created_by_review": null,
+  "origin": "seed"
 }

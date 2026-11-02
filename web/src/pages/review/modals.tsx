@@ -1,7 +1,19 @@
 import { useState } from 'react';
 import type { DraftView } from '../../contract.gen';
 import { Button, Modal } from '../../components/ui';
-import { REJECT_REASONS, type Choice, type RejectReason } from './types';
+import { COMMENT_MAX_LEN, REJECT_REASONS, type Choice, type RejectReason } from './types';
+
+/** 메모 칸. 길이 상한은 계약 COMMENT_MAX_LEN(maxLength는 UTF-16 단위라 서버의 문자 수 상한보다 엄격하다)이고 남은 글자 수를 보인다.
+ *  금지 문자는 서버(422)가 판정하고 화면은 그 메시지를 보인다(CR-004 D19) */
+function CommentField({ label, rows, value, onChange }: { label: string; rows: number; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <textarea aria-label={label} rows={rows} value={value} maxLength={COMMENT_MAX_LEN} onChange={(e) => onChange(e.target.value)} placeholder="메모 (선택)"
+        className="p-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary" />
+      <span className="self-end font-label-sm text-label-sm text-outline font-tabular-data">{COMMENT_MAX_LEN - value.length}자 남음</span>
+    </div>
+  );
+}
 
 interface ApproveProps {
   draft: DraftView;
@@ -33,7 +45,7 @@ export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: Approve
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">검토 건</span><span>{draft.review_no} · 라운드 {draft.review_round}</span></div>
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">분류</span><span>{draft.class.label ?? '-'}</span></div>
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">품번</span>
-          <span className="text-primary font-bold">{choice.kind === 'link' ? choice.partNo : '등록 시 발급'}</span></div>
+          <span className="text-primary font-bold whitespace-nowrap">{choice.kind === 'link' ? choice.partNo : '등록 시 발급'}</span></div>
       </div>
       {docSourced && (
         <label className="flex items-start gap-space-xs font-body-sm text-body-sm text-on-surface">
@@ -41,8 +53,7 @@ export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: Approve
           <span>문서에서 읽은 협력사 품번을 확인했고 마스터에 저장합니다. 체크하지 않으면 연결만 하고 협력사 품번은 저장하지 않습니다.</span>
         </label>
       )}
-      <textarea aria-label="승인 메모" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="메모 (선택)"
-        className="p-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary" />
+      <CommentField label="승인 메모" rows={2} value={comment} onChange={setComment} />
     </Modal>
   );
 }
@@ -65,8 +76,7 @@ export function RejectModal({ defaultReason, busy, onClose, onSubmit }:
           className="h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary">
           {REJECT_REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
-        <textarea id="reject-memo" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="메모 (선택)"
-          className="p-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm mt-1 focus:outline-none focus:ring-2 focus:ring-primary" />
+        <div className="mt-1"><CommentField label="반려 메모" rows={3} value={comment} onChange={setComment} /></div>
       </div>
     </Modal>
   );

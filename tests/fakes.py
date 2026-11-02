@@ -15,6 +15,15 @@ from pydantic import BaseModel
 from registry.config import PROJECT_ROOT
 from registry.llm.gold_llm import RESPONSE_KEYS
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
+from registry.ontology.diff import CodeHistory
+from registry.contracts import GraphNodeView, ProposalGraphBasis
+from registry.proposals.digest import content_digest
+from registry.proposals.graph_types import BuiltGraph, ProposalNotReady
+from registry.proposals.records import (
+    GenerateResult, OntologyHistory, ProposalDeps, ProposalGenerator, ProposalRecord, target_of,
+)
+from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
+from registry.stores.proposal_store import SqlProposalStore
 
 
 class FakeLLM:
@@ -56,3 +65,65 @@ class FakeLLM:
             return items[index]
 
         return RunnableLambda(respond)
+
+
+# ---------------------------------------------------------------- 온톨로지 제안 묶음(CR-003). ProposalDeps.generate는 필수다
+
+
+class StaticHistory:
+    """정해 둔 코드 이력(OntologyHistory). 기본은 빈 이력."""
+
+    def __init__(self, codes: CodeHistory | None = None) -> None:
+        self.codes = codes or CodeHistory()
+
+    def codes_ever(self) -> CodeHistory:
+        return self.codes
+
+
+def no_generate(proposal: ProposalRecord) -> GenerateResult:
+    """제안을 만들지 않는 테스트의 생성 함수. 불리면 실패한다(실행기는 internal로 기록한다)."""
+    raise AssertionError(f"이 테스트는 온톨로지 제안을 생성하지 않는다: {proposal.proposal_id}")
+
+
+def proposal_deps(ops: OpsRepo | None, generate: ProposalGenerator = no_generate,
+                  history: OntologyHistory | None = None) -> ProposalDeps:
+    """같은 운영 DB의 제안 저장 + 가짜 생성 함수(테스트 도구가 Runner·ApiServices·Backend에 넘긴다)."""
+    assert isinstance(ops, SqlOpsRepo)
+    return ProposalDeps(store=SqlProposalStore(ops), history=history or StaticHistory(), generate=generate)
+
+
+# ---------------------------------------------------------------- 제안 관계 그래프(CR-010). 실제 빌더는 C10-1 ProposalGraphService
+
+
+class FakeGraphBuilder:
+    """ProposalGraphBuilder의 가짜. 노드 하나(목표 클래스)짜리 그래프를 만든다. check_ok·basis_version·raises로 상황을 정하고
+    builds에 부른 제안 id를 남긴다. 본문이 없으면 실제 빌더처럼 ProposalNotReady."""
+
+    def __init__(self, *, basis_version: str = "0.3.0", check_ok: bool = True,
+                 raises: BaseException | None = None) -> None:
+        self.basis_version = basis_version
+        self.check_ok = check_ok
+        self.raises = raises
+        self.builds: list[str] = []
+        self.last: str | None = None
+
+    def build(self, record: ProposalRecord) -> BuiltGraph:
+        self.builds.append(record.proposal_id)
+        if self.raises is not None:
+            raise self.raises
+        if record.edited is None and record.draft is None:
+            raise ProposalNotReady(record.proposal_id, record.status)
+        self.last = self.basis_version
+        target = target_of(record) or "Unknown"
+        node = GraphNodeView(id=f"Class:{target}", kind="class", code=target, label=target, status="new", lane="class",
+                             layer=0, slot=0, order=0, flags=["target", "leaf"], definition=None, datatype=None,
+                             canonical_unit=None, scheme=None, quote=None, hidden_count=None, effective=None,
+                             effective_partial=False, findings=[])
+        basis = ProposalGraphBasis(base_version=record.base_version, basis_version=self.basis_version,
+                                   stale=record.base_version != self.basis_version, virtual_compiled=True,
+                                   check_ok=self.check_ok, required_bump="minor")
+        return BuiltGraph(content_digest=content_digest(record), basis=basis, nodes=(node,), edges=(), truncated=False,
+                          findings=(), changes=(), total_changes=0, changes_truncated=False)
+
+    def last_basis_version(self) -> str | None:
+        return self.last

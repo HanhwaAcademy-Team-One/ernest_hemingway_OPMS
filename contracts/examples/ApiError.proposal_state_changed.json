@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "PROPOSAL_STATE_CHANGED",
+    "message": "다른 곳에서 제안의 상태나 내용이 바뀌었습니다. 다시 불러오세요",
+    "details": {
+      "status": "accepted",
+      "content_digest": "v1:3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e3f9a1c2e"
+    }
+  }
+}

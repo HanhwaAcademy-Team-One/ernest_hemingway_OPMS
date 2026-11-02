@@ -20,7 +20,8 @@ from registry.state import PipelineState
 from tests import scenarios as sc
 from tests.conftest import SAMPLE_SPEC
 from tests.fakes import FakeLLM
-from tests.ontology_util import BASE, FakeOntologySource
+from tests.ontology_util import BASE, FakeOntologySource, with_property
+from tests.unit.test_decision import NEW_CLASS, NEW_VERSION, with_class_like
 
 FIRST_PASS = ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review"]
 TO_REVIEW = ["normalize", "validate", "dedupe", "stage_review"]
@@ -121,6 +122,31 @@ def test_b_low_confidence_mapping(ctx: RegistryContext) -> None:
     assert run.state["status"] == "registered"
 
 
+def test_b_set_class_repins_to_current_version(ctx: RegistryContext) -> None:
+    """CR-003 E5: 저신뢰로 멈춘 사이 규칙 버전이 바뀌면, 새 버전에만 있는 클래스로 set_class할 수 있고
+    현재 버전으로 다시 고정해 새 명세로 추출한다."""
+    source = FakeOntologySource()
+    run = Runner(dataclasses.replace(ctx, ontology=source), map_class=sc.low_confidence_map_class)
+    assert run.start() == ["parse", "map_class", "stage_review"]
+    assert run.payload["ontology_version"] == BASE.version
+
+    added = with_property(with_class_like(BASE, NEW_VERSION, NEW_CLASS, "HexBolt"), NEW_VERSION, NEW_CLASS,
+                          "flangeDiameter")
+    source.versions[NEW_VERSION] = added
+    source.current = NEW_VERSION
+    assert run.resume("set_class", class_code=NEW_CLASS) == ["review", "extract", *TO_REVIEW]
+    assert run.state["ontology_version"] == NEW_VERSION and run.state["repinned"] is False
+    assert run.payload["ontology_version"] == NEW_VERSION
+    assert run.payload["class"]["code"] == NEW_CLASS
+    assert "ontology_changed" in run.issue_codes() and "low_confidence" not in run.issue_codes()
+    assert [p["prop_key"] for p in run.payload["properties"]] == [s["prop_key"] for s in
+                                                                    added.property_specs(NEW_CLASS)]
+    assert "flangeDiameter" in [p["prop_key"] for p in run.payload["properties"]]  # 새 버전 명세로 추출했다
+
+    assert run.resume("approve") == ["review", *REGISTER]  # 이미 현재 버전이라 다시 고정하지 않는다
+    assert run.state["status"] == "registered"
+
+
 def test_c_reextract_once(gold_sample_ctx: RegistryContext) -> None:
     run = Runner(gold_sample_ctx, validate=sc.validate_required)
     assert run.start() == ["parse", "map_class", "extract", "normalize", "validate", "extract", "normalize",
@@ -188,15 +214,15 @@ def test_h_auto_mode_returned_from_reserve_does_not_repeat(ctx: RegistryContext)
 
 
 def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
-    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("B-10234", "suspected")),
-                 reserve_part_no=sc.Reserve(known={"B-10234"}))
+    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("P-00000000001", "suspected")),
+                 reserve_part_no=sc.Reserve(known={"P-00000000001"}))
     run.start()
     assert run.resume("approve", link_to="B-99999") == ["review", "reserve_part_no"]
     assert "link_not_found" in run.issue_codes()  # 되돌아온 이유는 보이고
     assert run.payload["approve_blockers"] == []  # 승인은 막지 않는다(feedback, D11)
     assert "approve" in run.payload["allowed_actions"]
-    assert run.resume("approve", link_to="B-10234") == ["review", *REGISTER]
-    assert run.state["status"] == "registered" and run.state["part_no"] == "B-10234"
+    assert run.resume("approve", link_to="P-00000000001") == ["review", *REGISTER]
+    assert run.state["status"] == "registered" and run.state["part_no"] == "P-00000000001"
 
 
 def test_i_recover_from_register_rollback(ctx: RegistryContext) -> None:
@@ -241,29 +267,29 @@ def test_k_unknown_edit_key_is_not_applied(gold_sample_ctx: RegistryContext) -> 
 
 
 def test_l_confirmed_duplicate_requires_link(ctx: RegistryContext) -> None:
-    reserve = sc.Reserve(known={"B-10234"})
-    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("B-10234")), reserve_part_no=reserve)
+    reserve = sc.Reserve(known={"P-00000000001"})
+    run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("P-00000000001")), reserve_part_no=reserve)
     run.start()
     assert run.resume("approve") == ["review", "reserve_part_no"]
     assert "duplicate_unresolved" in run.issue_codes()
     assert run.payload["approve_blockers"] == []  # 되돌아온 직후에도 승인을 막지 않는다(D11)
     assert "approve" in run.payload["allowed_actions"]
-    assert run.resume("approve", link_to="B-10234") == ["review", *REGISTER]
-    assert run.state["status"] == "registered" and run.state["part_no"] == "B-10234"
+    assert run.resume("approve", link_to="P-00000000001") == ["review", *REGISTER]
+    assert run.state["status"] == "registered" and run.state["part_no"] == "P-00000000001"
     assert reserve.new_reservations == 0
 
 
 def test_m_duplicate_appears_at_register(ctx: RegistryContext) -> None:
-    appearing = sc.AppearingDuplicate("B-10234")
+    appearing = sc.AppearingDuplicate("P-00000000001")
     run = Runner(ctx, dedupe=appearing.dedupe, register=appearing.register)
     run.start()
     assert run.payload["duplicates"] == []
     assert run.resume("approve") == ["review", *REGISTER, "dedupe", "stage_review"]
     assert "duplicate_appeared" in run.issue_codes()
-    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["B-10234"]
+    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["P-00000000001"]
 
-    # 가짜 추출값의 재질(SUS316)이 B-10234(SUS304)와 달라 충돌을 확인하고 연결한다
-    path = run.resume("approve", link_to="B-10234", accept_conflicts=True)
+    # 가짜 추출값의 재질(SUS316)이 P-00000000001(SUS304)와 달라 충돌을 확인하고 연결한다
+    path = run.resume("approve", link_to="P-00000000001", accept_conflicts=True)
     assert path == ["review", *REGISTER]
     review_update = run.updates[0][1]
     assert review_update["issues_by_stage"]["register"] == []  # 재개하면 duplicate_appeared는 비워진다
@@ -293,3 +319,48 @@ def test_n_failure_after_resume_continues_without_new_interrupt(ctx: RegistryCon
     assert run.updates[0][1]["review_round"] == 1
     assert run.state["overrides"]["threadSize"]["raw_value"] == "M8"
     assert run.payload["review_round"] == 2  # 라운드는 한 번만 넘어갔다
+
+
+class ChangingMaster:
+    """다른 검토 건이 신규 등록하기 전(registered=False)에는 후보가 없고, 그 뒤 dedupe는 그 품번을 suspected로 찾는다."""
+
+    def __init__(self, part_no: str) -> None:
+        self.part_no = part_no
+        self.registered = False
+        self.calls = 0
+
+    def dedupe(self, state: PipelineState) -> dict[str, Any]:
+        self.calls += 1
+        return sc.dedupe_with(*([sc.dup(self.part_no, "suspected")] if self.registered else []))(state)
+
+
+def llm_calls(ctx: RegistryContext) -> int:
+    assert isinstance(ctx.llm, FakeLLM)
+    return sum(ctx.llm.calls.values())
+
+
+def test_o_recheck_reruns_only_dedupe(ctx: RegistryContext) -> None:
+    """CR-004 D6: 중복 다시 확인은 dedupe → stage_review → review만 다시 돈다. LLM·추출·정규화 없음, 사람 수정값 유지."""
+    master = ChangingMaster("P-00000000777")
+    run = Runner(ctx, dedupe=master.dedupe)
+    run.start()
+    run.resume("edit", edits={"length": "30"})
+    assert run.payload["duplicates"] == [] and run.payload["review_round"] == 2
+    overrides, calls, dedupes = run.state["overrides"], llm_calls(ctx), master.calls
+
+    master.registered = True  # 그 사이 다른 검토 건이 같은 범위로 신규 등록했다
+    assert run.resume("recheck") == ["review", "dedupe", "stage_review"]
+    assert master.calls == dedupes + 1
+    assert run.waiting and run.payload["review_round"] == 3
+    assert [dup["part_no"] for dup in run.payload["duplicates"]] == ["P-00000000777"]  # 바뀐 마스터를 반영
+    assert run.payload["allowed_actions"] == ["approve", "edit", "set_class", "reject"]  # payload 값은 그대로(D7)
+    assert run.state["overrides"] == overrides and llm_calls(ctx) == calls
+    assert run.state["decision"]["action"] == "recheck" and run.state["repinned"] is False
+
+
+def test_o_recheck_before_extract_is_not_applied(ctx: RegistryContext) -> None:
+    run = Runner(ctx, map_class=sc.low_confidence_map_class)
+    run.start()
+    assert run.resume("recheck") == ["review"]  # 추출 전에는 resume_actions에 없어 다시 멈춘다(6.4절)
+    assert run.waiting and "invalid_decision" in run.issue_codes()
+    assert run.payload["allowed_actions"] == ["set_class", "reject"]

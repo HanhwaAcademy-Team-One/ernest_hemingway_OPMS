@@ -1,14 +1,25 @@
 """contracts/examples/*.json의 원본. 9절 payload·resume 예시와 9.2절 응답 예시.
 
 웹의 가짜 API(web/src/api/fixtures.ts, pnpm build:fixtures 생성물)는 이 예시의 검토 payload를 그대로 import한다.
-값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(B-10234, B-10235, F-2001)를 따른다.
+값은 PRD 10.1절 온톨로지(볼트 계열)와 시드(P-00000000001, P-00000000002, P-00000000003)를 따른다.
+온톨로지 제안 예시(CR-003, spec_08 너트)는 화면 설명용이다. 볼트 계열에 너트가 없다는 사례만 보이고, 제안 내용은 실제 검사 결과가 아니다.
+2차 묶음(계약 v4) 예시: 검토 사유·재확인·이력(CR-004), 원본 보관·묶음 업로드(CR-006), 온톨로지 버전 열람(CR-007)도 화면 설명용이다.
+계약 v5(CR-010) 예시: 제안 관계 그래프·웹 판단·제안 목록도 화면 설명용이다. 노드·간선·배치 칸·내용 지문은 그래프 빌더(C10-1)·
+지문 함수가 실제로 계산한 값이 아니다(웹 테스트 대역이 응답으로 쓴다).
+부품 속성 검색(CR-005)은 예외로 시드·ontology/에서 A-22·A-23이 실제로 내는 응답과 같다(테스트가 고정한다).
+사유의 짧은 이름(ReasonItem.label)·버전 개수 같은 값은 실제 등록부·스냅샷에서 계산한 값이 아니다(각 구현 단위가 실제 값을 낸다).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from registry.contracts import ContractModel, DocumentView, DraftView, ReviewDecisionIn, ReviewPayload
+from registry.contracts import (
+    ContractModel, DocumentView, DraftView, OntologyProposalView, ProposalRequestIn, ReviewDecisionIn, ReviewPayload,
+)
+from registry import part_search  # CR-005 해석 메모 문장
+from registry.issues import feedback_message
+from registry.proposals.records import ERROR_MESSAGES
 
 ONTOLOGY_VERSION = "0.3.0"
 BOLT_PATH = ["MechanicalPart", "Fastener", "Bolt"]
@@ -147,9 +158,9 @@ def spec03_round1() -> dict[str, Any]:
              "message": "필수 속성 강도 등급의 값이 없다", "data": None},
         ],
         "duplicates": [
-            _dup("B-10234", B10234_LABEL, "HexBolt", 1.0, "suspected", capped=True,
+            _dup("P-00000000001", B10234_LABEL, "HexBolt", 1.0, "suspected", capped=True,
                  doc={**B10234, "material": "STS"}, part=B10234, candidates=STS),
-            _dup("F-2001", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", capped=True,
+            _dup("P-00000000003", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", capped=True,
                  doc={**B10234, "material": "STS"}, part=F2001, candidates=STS),
         ],
         "allowed_actions": FULL_ACTIONS,
@@ -158,7 +169,7 @@ def spec03_round1() -> dict[str, Any]:
 
 
 def spec03_round2() -> dict[str, Any]:
-    """edit(material SUS304, strengthGrade A2-70) 뒤. 오류 0건, B-10234 confirmed."""
+    """edit(material SUS304, strengthGrade A2-70) 뒤. 오류 0건, P-00000000001 confirmed."""
     human = {"source": "override", "raw_text": SPEC03_LINE, "block_id": "b2"}
     values = _spec03_values(
         material={"value": "SUS304", "raw_value": "SUS304", **human},
@@ -169,18 +180,18 @@ def spec03_round2() -> dict[str, Any]:
         "properties": _props(HEX_BOLT_SPECS, values),
         "issues": [
             {"stage": "dedupe", "level": "warning", "prop_key": None, "code": "duplicate_confirmed",
-             "message": "B-10234와 같은 부품으로 판정됐다. 승인하려면 B-10234에 연결해야 한다", "data": {"part_no": "B-10234"}},
+             "message": "P-00000000001과 같은 부품으로 판정됐다. 승인하려면 P-00000000001에 연결해야 한다", "data": {"part_no": "P-00000000001"}},
         ],
         "duplicates": [
-            _dup("B-10234", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234),
-            _dup("F-2001", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", doc=B10234, part=F2001),
+            _dup("P-00000000001", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234),
+            _dup("P-00000000003", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", doc=B10234, part=F2001),
         ],
         "approve_blockers": [],
     }
 
 
 def spec03_stale() -> dict[str, Any]:
-    """같은 부품 문서 B를 신규로 승인했는데 그 사이 A가 P-000001로 먼저 등록됨(register → stale → dedupe → review)."""
+    """같은 부품 문서 B를 신규로 승인했는데 그 사이 A가 P-00000000004로 먼저 등록됨(register → stale → dedupe → review)."""
     p1 = {"threadSize": "M8", "length": 30, "material": "SUS316", "surfaceTreatment": "ZincPlated"}
     human = {"source": "override", "raw_text": SPEC03_LINE, "block_id": "b2"}
     values = _spec03_values(
@@ -192,13 +203,13 @@ def spec03_stale() -> dict[str, Any]:
         "properties": _props(HEX_BOLT_SPECS, values),
         "issues": [
             {"stage": "dedupe", "level": "warning", "prop_key": None, "code": "duplicate_confirmed",
-             "message": "P-000001과 같은 부품으로 판정됐다. 승인하려면 P-000001에 연결해야 한다", "data": {"part_no": "P-000001"}},
+             "message": "P-00000000004와 같은 부품으로 판정됐다. 승인하려면 P-00000000004에 연결해야 한다", "data": {"part_no": "P-00000000004"}},
             {"stage": "register", "level": "error", "prop_key": None, "code": "duplicate_appeared",
-             "message": "검토 중 같은 부품이 P-000001로 먼저 등록돼 신규 등록을 되돌렸다", "data": {"part_no": "P-000001"}},
+             "message": "검토 중 같은 부품이 P-00000000004로 먼저 등록돼 신규 등록을 되돌렸다", "data": {"part_no": "P-00000000004"}},
         ],
         "duplicates": [
-            _dup("P-000001", "육각볼트 M8 30mm SUS316 아연도금", "HexBolt", 1.0, "confirmed", doc=p1, part=p1),
-            _dup("B-10234", B10234_LABEL, "HexBolt", 0.75, "suspected", doc=p1, part=B10234),
+            _dup("P-00000000004", "육각볼트 M8 30mm SUS316 아연도금", "HexBolt", 1.0, "confirmed", doc=p1, part=p1),
+            _dup("P-00000000001", B10234_LABEL, "HexBolt", 0.75, "suspected", doc=p1, part=B10234),
         ],
         # reserve·register 단계 이슈는 재개 때 비워지므로 승인을 막지 않는다(6절 무효화 표)
         "approve_blockers": [],
@@ -230,11 +241,11 @@ def spec05_doc_supplier_part() -> dict[str, Any]:
         }),
         "issues": [
             {"stage": "dedupe", "level": "warning", "prop_key": None, "code": "duplicate_confirmed",
-             "message": "문서의 협력사 품번 HB-0830이 B-10234에 연결돼 있다. 승인하려면 B-10234에 연결해야 한다",
-             "data": {"part_no": "B-10234"}},
+             "message": "문서의 협력사 품번 HB-0830이 P-00000000001에 연결돼 있다. 승인하려면 P-00000000001에 연결해야 한다",
+             "data": {"part_no": "P-00000000001"}},
         ],
         "duplicates": [
-            _dup("B-10234", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234,
+            _dup("P-00000000001", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234,
                  via="supplier_part_no", source="document"),
         ],
         "allowed_actions": FULL_ACTIONS,
@@ -297,17 +308,103 @@ def spec07_no_class() -> dict[str, Any]:
     }
 
 
+SPEC08 = {"review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF", "review_no": "rv-0008", "doc_id": "01JBX8V3W5Z7B9D1F3H5K7N9QJ", "doc_no": "doc-0008"}
+SPEC08_BLOCKS = [_block("b1", "협력사 A 견적 사양"), _block("b2", "육각너트 M8, SUS304, 높이 6.5mm")]
+NUT_PROPOSAL_ID = "01JBX8W0A2C4E6G8J0M2P4S6VK"
+
+
+def spec08_nut_low_confidence() -> dict[str, Any]:
+    """온톨로지에 없는 종류(너트). 가장 가까운 클래스로 저신뢰 매핑돼 추출 전에 멈췄다."""
+    return {
+        **SPEC08, "ontology_version": ONTOLOGY_VERSION, "review_round": 1,
+        "class": _class("HexBolt", 0.35, direct=False, reason="품명이 '육각너트'인데 너트 클래스가 없다. 가장 가까운 클래스는 육각볼트다."),
+        "blocks": SPEC08_BLOCKS,
+        "properties": [],
+        "issues": [
+            {"stage": "map_class", "level": "warning", "prop_key": None, "code": "low_confidence",
+             "message": "매핑 점수 0.35가 임계값 0.70보다 낮다", "data": {"score": 0.35, "threshold": 0.7}},
+        ],
+        "duplicates": [],
+        "allowed_actions": CLASS_ONLY_ACTIONS,
+        "approve_blockers": [],
+    }
+
+
+def _quote(text: str) -> dict[str, str]:
+    return {"block_id": "b2", "quote": text}
+
+
+def nut_proposal(status: str = "draft", **changes: Any) -> dict[str, Any]:
+    """OntologyProposalView 예시. 새 계열 루트(Nut)와 리프(HexNut), 새 속성 하나."""
+    base: dict[str, Any] = {
+        "proposal_id": NUT_PROPOSAL_ID, "review_id": SPEC08["review_id"], "review_round": 1, "status": status,
+        "base_version": ONTOLOGY_VERSION, "requested_by": "kim", "requested_at": "2026-11-01T10:00:00+09:00",
+        "request_count": 1, "target_class": "HexNut",
+        "classes": [
+            {"code": "Nut", "parent": "Fastener", "label_ko": "너트", "label_en": "Nut", "definition": "볼트와 짝을 이루는 암나사 체결 부품",
+             "terms": [], "key_properties": [
+                 {"prop": "threadSize", "blocking": True, "weight": None, "tolerance": None, "tolerance_type": None},
+                 {"prop": "material", "blocking": False, "weight": None, "tolerance": None, "tolerance_type": None},
+             ], "distinguishing": [], "quote": _quote("육각너트 M8")},
+            {"code": "HexNut", "parent": "Nut", "label_ko": "육각너트", "label_en": "Hex nut", "definition": "머리가 육각인 너트",
+             "terms": ["육각 너트"], "key_properties": [], "distinguishing": ["nutHeight"], "quote": _quote("육각너트 M8")},
+        ],
+        "properties": [
+            {"key": "nutHeight", "label_ko": "너트 높이", "label_en": "Nut height", "datatype": "decimal", "canonical_unit": "mm",
+             "scheme": None, "quote": _quote("높이 6.5mm")},
+        ],
+        "constraints": [
+            {"class_code": "Nut", "prop": "threadSize", "required": True, "suggested_required": True, "reused": True},
+            {"class_code": "Nut", "prop": "material", "required": False, "suggested_required": True, "reused": True},
+            {"class_code": "HexNut", "prop": "nutHeight", "required": True, "suggested_required": False, "reused": False},
+        ],
+        "concepts": [],
+        "reason": "문서의 품명이 육각너트이고 기존 온톨로지에는 너트 계열이 없다.",
+        "check": {"errors": [], "warnings": [
+            {"code": "tolerance_missing", "target": "Class:Nut", "message": "decimal 핵심 속성에 tolerance가 없다"},
+        ], "impacts": []},
+        "decided_by": None, "decision_reason": None, "applied_version": None, "superseded_by": None,
+        "error_code": None, "error": None,
+    }
+    return {**base, **changes}
+
+
+def nut_proposal_failed() -> dict[str, Any]:
+    empty = {"target_class": None, "classes": [], "properties": [], "constraints": [], "concepts": [], "reason": None, "check": None}
+    return nut_proposal("failed", **empty, error_code="llm_error", error=ERROR_MESSAGES["llm_error"])
+
+
+def spec08_document() -> dict[str, Any]:
+    return {**spec03_document(), **SPEC08, "filename": "spec_08_hex_nut.txt", "supplier": "SupplierA"}
+
+
+def spec08_draft(proposal: dict[str, Any] | None, *, proposal_state: str | None, can_request: bool = False,
+                 suggestion: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        **spec08_nut_low_confidence(), "document": {**spec08_document(), "proposal_state": proposal_state},
+        "pending_edits": {}, "pending_edits_stale": False,
+        "ontology_proposal": proposal, "class_suggestion": suggestion, "can_request_proposal": can_request,
+        "class_assignment": None,
+        "resume_actions": CLASS_ONLY_ACTIONS,  # 추출 전이라 recheck가 없다(CR-004 D7)
+    }
+
+
+NUT_APPLIED = "0.4.0"
+NUT_SUGGESTION = {"class_code": "HexNut", "label": "육각너트", "ontology_version": NUT_APPLIED, "proposal_id": NUT_PROPOSAL_ID}
+
+
 RESUME_EXAMPLES: dict[str, dict[str, Any]] = {
     "edit": {"action": "edit", "reviewer": "kim", "review_round": 1, "edits": {"material": "SUS304", "strengthGrade": "A2-70"}},
-    "approve_link": {"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "B-10234"},
-    "approve_link_conflicts": {"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "F-2001",
+    "approve_link": {"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "P-00000000001"},
+    "approve_link_conflicts": {"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "P-00000000003",
                                "accept_conflicts": True, "comment": "길이 표기 오류 확인"},
-    "approve_confirm_doc_supplier_part": {"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "B-10234",
+    "approve_confirm_doc_supplier_part": {"action": "approve", "reviewer": "kim", "review_round": 1, "link_to": "P-00000000001",
                                           "confirm_doc_supplier_part_no": True},
     "set_class": {"action": "set_class", "reviewer": "kim", "review_round": 1, "class_code": "HexFlangeBolt"},
     "set_class_same": {"action": "set_class", "reviewer": "kim", "review_round": 1, "class_code": "HexBolt",
                        "comment": "저신뢰 매핑이지만 클래스 맞음, 추출 진행"},
     "reject": {"action": "reject", "reviewer": "kim", "review_round": 1, "reject_reason": "NOT_PART", "comment": "볼트 아님"},
+    "recheck": {"action": "recheck", "reviewer": "kim", "review_round": 1},  # CR-004 D6: 값은 그대로, 중복만 다시
 }
 
 STAGE_NAMES = ["upload", "parse", "map_class", "extract", "validate", "dedupe", "review", "register"]
@@ -320,15 +417,17 @@ def spec03_document(status: str = "in_review", round_no: int = 1) -> dict[str, A
     return {
         **SPEC03, "filename": "spec_03_bom_sts.txt", "supplier": None, "supplier_part_no": None,
         "status": status, "current_stage": "review", "stages": stages, "review_round": round_no,
-        "part_no": None, "failed_reason": None, "last_action": None, "duplicate_of": None,
+        "part_no": None, "failed_reason": None, "last_action": None, "duplicate_of": None, "proposal_state": None,
         "uploaded_at": "2026-10-30T10:00:00+09:00", "updated_at": "2026-10-30T10:00:12+09:00",
+        # CR-004(사유·재확인은 queue_document가 채운다), CR-006(단건 업로드: 텍스트 원본 보관, 묶음 아님)
+        "review_reasons": None, "recheck": None, "source_kind": "text", "batch": None, "relative_path": None,
     }
 
 
 def approve_action_done() -> dict[str, Any]:
     return {
         "action_id": f"{SPEC03['review_id']}-r2", "review_id": SPEC03["review_id"], "kind": "approve", "status": "done",
-        "result": {"review_status": "registered", "review_round": 2, "part_no": "B-10234", "returned_issues": []},
+        "result": {"review_status": "registered", "review_round": 2, "part_no": "P-00000000001", "returned_issues": []},
         "error": None,
     }
 
@@ -338,7 +437,7 @@ def approve_action_returned() -> dict[str, Any]:
         "action_id": f"{SPEC03['review_id']}-r2", "review_id": SPEC03["review_id"], "kind": "approve", "status": "done",
         "result": {"review_status": "in_review", "review_round": 3, "part_no": None, "returned_issues": [
             {"stage": "reserve", "level": "error", "prop_key": None, "code": "duplicate_unresolved",
-             "message": "confirmed 후보 B-10234가 있어 신규 등록할 수 없다. B-10234에 연결하거나 반려한다", "data": None},
+             "message": "confirmed 후보 P-00000000001이 있어 신규 등록할 수 없다. P-00000000001에 연결하거나 반려한다", "data": None},
         ]},
         "error": None,
     }
@@ -350,7 +449,7 @@ def _value(key: str, label: str, datatype: str, value: Any, unit: str | None, di
 
 def b10234_part() -> dict[str, Any]:
     return {
-        "part_no": "B-10234", "label": B10234_LABEL, "class_code": "HexBolt", "class_label": "육각볼트",
+        "part_no": "P-00000000001", "label": B10234_LABEL, "class_code": "HexBolt", "class_label": "육각볼트",
         "path": [*BOLT_PATH, "HexBolt"], "path_labels": [*BOLT_PATH_LABELS, "육각볼트"],
         "values": [
             _value("threadSize", "나사 규격", "string", "M8", None, "M8"),
@@ -362,7 +461,7 @@ def b10234_part() -> dict[str, Any]:
         "supplier_parts": [{"supplier": "SupplierB", "supplier_name": "가상 협력사 B", "supplier_part_no": "HB-0830", "source": "seed"}],
         "documents": [{"doc_id": SPEC03["doc_id"], "doc_no": SPEC03["doc_no"], "filename": "spec_03_bom_sts.txt",
                        "review_id": SPEC03["review_id"], "review_no": SPEC03["review_no"], "linked_at": "2026-10-30T10:05:00+09:00"}],
-        "created_at": "2026-10-01T09:00:00+09:00", "created_by_review": "seed",
+        "created_at": "2026-10-01T09:00:00+09:00", "created_by_review": None, "origin": "seed",
     }
 
 
@@ -373,6 +472,611 @@ def class_tree() -> dict[str, Any]:
     bolt = {"code": "Bolt", "label": "볼트", "leaf": False, "part_count": 3, "children": [leaf("HexBolt", 2), leaf("HexFlangeBolt", 1)]}
     fastener = {"code": "Fastener", "label": "체결 부품", "leaf": False, "part_count": 3, "children": [bolt]}
     return {"code": "MechanicalPart", "label": "기계 부품", "leaf": False, "part_count": 3, "children": [fastener]}
+
+
+# ---------------------------------------------------------------- CR-004 검토 사유·재확인·결정 이력
+
+RECHECK_PART_NO = "P-00000000004"  # spec03을 검토하는 사이 같은 블로킹 키로 다른 검토 건이 신규 등록한 품번
+# 사유 칩의 짧은 이름. 실제 값은 issues.py 등록부 IssueCode.label(CR-004 U1)이 정한다. 예시는 화면 설명용이다
+REASON_LABELS = {"unresolved_concept": "개념 미확정", "missing_required": "필수 값 없음", "ambiguous": "모호한 값",
+                 "duplicate_confirmed": "같은 부품 확정"}
+
+
+def _reason(code: str, level: str, kind: str = "state", count: int = 1) -> dict[str, Any]:
+    return {"code": code, "label": REASON_LABELS[code], "level": level, "kind": kind, "count": count}
+
+
+def _top_duplicate(payload: dict[str, Any]) -> dict[str, Any]:
+    top = payload["duplicates"][0]
+    return {k: top[k] for k in ("part_no", "label", "score", "verdict", "via")}
+
+
+def spec03_reasons() -> dict[str, Any]:
+    """spec03 라운드 1: 승인 차단 오류 둘 → blocked. 순서는 차단(error·state) → feedback → 그 밖의 error → warning(D14)."""
+    payload = spec03_round1()
+    return {
+        "group": "blocked", "approvable": False, "blocker_count": len(payload["approve_blockers"]), "pending_edit_count": 0,
+        "reasons": [_reason("unresolved_concept", "error"), _reason("missing_required", "error"), _reason("ambiguous", "warning")],
+        "returned": False, "duplicate_count": len(payload["duplicates"]), "top_duplicate": _top_duplicate(payload),
+    }
+
+
+def spec05_reasons() -> dict[str, Any]:
+    """spec05: 문서의 협력사 품번이 기존 품번에 연결돼 있다(confirmed) → link_required(연결로만 승인)."""
+    payload = spec05_doc_supplier_part()
+    return {
+        "group": "link_required", "approvable": True, "blocker_count": 0, "pending_edit_count": 0,
+        "reasons": [_reason("duplicate_confirmed", "warning")],
+        "returned": False, "duplicate_count": len(payload["duplicates"]), "top_duplicate": _top_duplicate(payload),
+    }
+
+
+def spec03_queue_document() -> dict[str, Any]:
+    """검토 대기 목록(A-21)에 보이는 spec03: 사유와 재확인 표시를 채운 DocumentView."""
+    return {**spec03_document(), "review_reasons": spec03_reasons(),
+            "recheck": {"part_nos": [RECHECK_PART_NO], "total": 1}}
+
+
+def spec05_queue_document() -> dict[str, Any]:
+    return {
+        **spec03_document(), **SPEC05, "filename": "spec_05_supplier_known.xlsx", "supplier": "SupplierB",
+        "uploaded_at": "2026-10-30T11:00:00+09:00", "updated_at": "2026-10-30T11:00:09+09:00",
+        "source_kind": "spreadsheet", "review_reasons": spec05_reasons(),
+    }
+
+
+def review_queue_page() -> dict[str, Any]:
+    """A-21 '전체' 탭 첫 쪽(오래된 순). 개수는 탭·묶음 필터 전이다(D13)."""
+    return {
+        "items": [spec03_queue_document(), spec05_queue_document()], "total": 2, "page": 1, "size": 50,
+        "counts": {"total": 2, "approvable_total": 1, "needs_action_total": 1, "class_pending": 0, "blocked": 1,
+                   "pending_edits": 0, "link_required": 1, "approvable": 0, "unsummarized": 0, "recheck": 1},
+    }
+
+
+def recheck_action_done() -> dict[str, Any]:
+    """A-19 중복 다시 확인이 끝났다. 값은 그대로, 다음 라운드로 멈춘다(보통 in_review)."""
+    return {
+        "action_id": f"{SPEC03['review_id']}-r1", "review_id": SPEC03["review_id"], "kind": "recheck", "status": "done",
+        "result": {"review_status": "in_review", "review_round": 2, "part_no": None, "returned_issues": []},
+        "error": None,
+    }
+
+
+def _history_entry(round_no: int, action: str, decided_at: str, outcome: str, **fields: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "action_id": f"{SPEC03['review_id']}-r{round_no}", "review_round": round_no, "action": action, "reviewer": "kim",
+        "decided_at": decided_at, "comment": "", "comment_truncated": False, "reject_reason": None, "class_code": None,
+        "link_to": None, "accept_conflicts": False, "confirm_doc_supplier_part_no": False, "edits": {},
+        "discarded_edits": {}, "outcome": outcome, "returned_issues": [],
+    }
+    return {**base, **fields}
+
+
+def review_history_registered() -> dict[str, Any]:
+    """A-20. 수정 반영 → 신규 승인이 예약에서 되돌아옴 → 계약에 맞지 않는 수정(반영 안 됨) → 연결 승인으로 등록(D17)."""
+    unresolved = {"stage": "reserve", "level": "error", "prop_key": None, "code": "duplicate_unresolved",
+                  "message": feedback_message("duplicate_unresolved", part_no="P-00000000001"), "data": {"part_no": "P-00000000001"}}
+    invalid = {"stage": "review", "level": "error", "prop_key": None, "code": "invalid_decision",
+               "message": feedback_message("invalid_decision", "unknown_edit", props="headType"), "data": {"reason": "unknown_edit"}}
+    return {
+        **{k: SPEC03[k] for k in ("review_id", "review_no")}, "status": "registered", "part_no": "P-00000000001",
+        "entries": [
+            _history_entry(1, "edit", "2026-10-30T10:03:00+09:00", "applied",
+                           edits={"material": "SUS304", "strengthGrade": "A2-70"}),
+            _history_entry(2, "approve", "2026-10-30T10:04:00+09:00", "returned", comment="신규 품번으로 등록 요청",
+                           returned_issues=[unresolved]),
+            _history_entry(3, "edit", "2026-10-30T10:05:00+09:00", "not_applied", edits={"headType": "hex"},
+                           returned_issues=[invalid]),
+            _history_entry(4, "approve", "2026-10-30T10:06:00+09:00", "applied", link_to="P-00000000001",
+                           comment="P-00000000001과 같은 부품이라 연결"),
+        ],
+        "omitted": 0,
+    }
+
+
+def invalid_reviewer_error() -> dict[str, Any]:
+    """422 INVALID_REQUEST(검토자 이름이 공백만). details에 입력 원문을 싣지 않는다(CR-004 6.5절)."""
+    return {"error": {
+        "code": "INVALID_REQUEST", "message": "요청 형식이 계약과 맞지 않습니다",
+        "details": {"errors": [{"loc": ["body", "reviewer"], "msg": "Value error, 공백만으로 된 이름은 쓸 수 없습니다"}]},
+    }}
+
+
+# ---------------------------------------------------------------- CR-005 부품 속성 검색(A-22·A-23)
+# 시드(P-00000000001·P-00000000003)와 ontology/로 A-22·A-23이 실제로 내는 응답이다. created_at만 표시용 고정 시각
+# (tests/unit/test_part_search_api.py가 실제 응답과 같은지 고정한다)
+
+SEARCH_CREATED_AT = "2026-10-01T09:00:00+09:00"
+SEARCH_PARTS = {  # 품번 → (제목, 클래스)
+    "P-00000000001": ("육각볼트 M8 30mm SUS304 아연도금", "HexBolt"),
+    "P-00000000003": ("육각플랜지볼트 M8 25mm SUS304 아연도금", "HexFlangeBolt"),
+}
+UNIT_ASSUMED_NOTE = "단위 없음, 기준 단위(mm)로 간주"
+
+
+def _equals(key: str, value: str) -> dict[str, str]:
+    return {"kind": "equals", "prop_key": key, "value": value}
+
+
+SEARCH_BOLT_M8_STAINLESS = {"class_code": "Bolt", "mode": "all", "criteria": [
+    _equals("threadSize", "M8"), _equals("material", "Stainless"),
+    {"kind": "range", "prop_key": "length", "min": "25", "max": "35"}]}
+SEARCH_RANGE_MIN_ONLY = {"class_code": "HexBolt", "criteria": [{"kind": "range", "prop_key": "length", "min": "2.5 cm"}]}
+SEARCH_SIMILAR = {"class_code": "Bolt", "mode": "similar", "criteria": [
+    _equals("threadSize", "m8"), _equals("length", "3 cm"), _equals("surfaceTreatment", "ZincPlated")]}
+SEARCH_INVALID = {"class_code": "Bolt", "criteria": [
+    _equals("headStyle", "M8"), {"kind": "range", "prop_key": "length", "min": "40", "max": "3 cm"}]}
+SEARCH_TOO_BROAD = {"class_code": "Bolt", "criteria": [{"kind": "range", "prop_key": "length", "min": "20"}]}
+
+
+def _criterion_view(key: str, label: str, datatype: str, kind: str, display: str, *, values: list[Any] | None = None,
+                    low: float | None = None, high: float | None = None, unit: str | None = None,
+                    notes: list[str] | None = None, blocking: bool = False) -> dict[str, Any]:
+    return {"prop_key": key, "label": label, "datatype": datatype, "kind": kind, "values": values or [], "min": low,
+            "max": high, "unit": unit, "display": display, "notes": notes or [], "inferred": False, "blocking": blocking}
+
+
+THREAD_M8_VIEW = _criterion_view("threadSize", "나사 규격", "string", "equals", "나사 규격 = M8", values=["M8"],
+                                 notes=[part_search.BLOCKING_NOTE], blocking=True)
+
+
+def _search_hit(part_no: str, score: float, matched: list[tuple[str, bool | None, str | None]]) -> dict[str, Any]:
+    label, class_code = SEARCH_PARTS[part_no]
+    return {"part_no": part_no, "label": label, "class_code": class_code, "class_label": CLASS_LABELS[class_code],
+            "path_labels": [*BOLT_PATH_LABELS, CLASS_LABELS[class_code]], "created_at": SEARCH_CREATED_AT,
+            "score": score, "matched": [{"prop_key": k, "hit": hit, "display": d} for k, hit, d in matched]}
+
+
+def _search_page(mode: str, criteria: list[dict[str, Any]], items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items, "total": len(items), "page": 1, "size": 20, "class_code": "Bolt", "mode": mode,
+            "criteria": criteria, "scanned": 2}
+
+
+def search_page_bolt_m8_stainless() -> dict[str, Any]:
+    """SEARCH_BOLT_M8_STAINLESS의 응답. P-00000000002는 M10이라 블로킹 키로 읽지도 않는다(scanned 2)."""
+    criteria = [THREAD_M8_VIEW,
+                _criterion_view("material", "재질", "concept", "equals", "재질 = SUS304·SUS316",
+                                values=["SUS304", "SUS316"], notes=["'Stainless'을(를) SUS304·SUS316(으)로 펼쳐 찾습니다"]),
+                _criterion_view("length", "길이", "decimal", "range", "길이 25~35 mm", low=25.0, high=35.0, unit="mm",
+                                notes=[UNIT_ASSUMED_NOTE, part_search.RANGE_NO_TOLERANCE_NOTE])]
+    items = [_search_hit(p, 1.0, [("threadSize", True, "M8"), ("material", True, "SUS304"), ("length", True, length)])
+             for p, length in (("P-00000000001", "30 mm"), ("P-00000000003", "25 mm"))]
+    return _search_page("all", criteria, items)
+
+
+def search_page_similar() -> dict[str, Any]:
+    """SEARCH_SIMILAR의 응답. 블로킹(나사 규격)은 반드시 일치, 길이는 핵심 속성 허용오차로 같음, 25 mm는 순위만 뒤."""
+    criteria = [THREAD_M8_VIEW,
+                _criterion_view("length", "길이", "decimal", "equals", "길이 = 30 mm", values=[30.0], unit="mm",
+                                notes=["핵심 속성이라 허용오차(±0.2 mm)를 적용합니다"]),
+                _criterion_view("surfaceTreatment", "표면처리", "concept", "equals", "표면처리 = 아연도금",
+                                values=["ZincPlated"])]
+    items = [_search_hit("P-00000000001", 1.0, [("threadSize", True, "M8"), ("length", True, "30 mm"),
+                                                 ("surfaceTreatment", True, "아연도금")]),
+             _search_hit("P-00000000003", 0.6667, [("threadSize", True, "M8"), ("length", False, "25 mm"),
+                                                    ("surfaceTreatment", True, "아연도금")])]
+    return _search_page("similar", criteria, items)
+
+
+def search_property_material() -> dict[str, Any]:
+    """A-23 Bolt 범위의 재질 칸. 상위 개념 그룹(Stainless) 먼저, 이어서 선택 가능한 개념(코드순)."""
+    plain = [{"code": m["code"], "label": m["label"], "expands_to": [m["code"]]}
+             for m in sorted(MATERIALS, key=lambda m: m["code"])]
+    return {"prop_key": "material", "label": "재질", "datatype": "concept", "canonical_unit": None, "kinds": ["equals"],
+            "key": True, "blocking": False, "partial": False,
+            "options": [{"code": "Stainless", "label": "스테인리스(강종 미상)", "expands_to": ["SUS304", "SUS316"]}, *plain]}
+
+
+def invalid_criteria_error() -> dict[str, Any]:
+    """SEARCH_INVALID의 422. 조건마다 오류를 모아 한 번에(PS14)."""
+    return {"error": {"code": "INVALID_CRITERIA", "message": "검색 조건을 해석할 수 없습니다", "details": {"errors": [
+        {"index": 0, "prop_key": "headStyle", "reason": "unknown_property",
+         "message": "이 분류에서 찾을 수 없는 속성입니다(headStyle)"},
+        {"index": 1, "prop_key": "length", "reason": "min_greater_than_max", "message": "길이의 최소값이 최대값보다 큽니다"},
+    ]}}}
+
+
+def search_too_broad_error(limit: int = 5000) -> dict[str, Any]:
+    """SEARCH_TOO_BROAD의 422(후보가 part_search.max_scan을 넘음). narrow_by는 좁히는 데 쓸 블로킹 속성."""
+    return {"error": {"code": "SEARCH_TOO_BROAD",
+                      "message": f"후보가 {limit}개를 넘습니다. 나사 규격 값을 넣어 좁히거나 하위 분류를 고르세요",
+                      "details": {"class_code": "Bolt", "limit": limit,
+                                  "narrow_by": [{"prop_key": "threadSize", "label": "나사 규격"}]}}}
+
+# ---------------------------------------------------------------- CR-006 원본 보관·묶음 업로드
+
+BATCH_ID = "01JBXB0A1C3E5G7J9M1P3S5V7X"
+
+
+def spec03_source_text() -> dict[str, Any]:
+    """A-25. spec03 텍스트 원본 두 줄과 블록 → 줄 범위."""
+    return {
+        "doc_id": SPEC03["doc_id"], "filename": "spec_03_bom_sts.txt", "encoding": "utf-8-sig",
+        "lines": [block["text"] for block in SPEC03_BLOCKS],
+        "locations": {"b1": {"line_start": 1, "line_end": 1}, "b2": {"line_start": 2, "line_end": 2}},
+    }
+
+
+def _batch_document(ids: dict[str, str], filename: str, path: str, source_kind: str) -> dict[str, Any]:
+    stages = [{"name": n, "state": "done" if n == "upload" else "waiting"} for n in STAGE_NAMES]
+    return {
+        **spec03_document(), **ids, "filename": filename, "supplier": "SupplierA", "status": "uploaded",
+        "current_stage": "upload", "stages": stages, "review_round": 0,
+        "uploaded_at": "2026-11-01T09:00:00+09:00", "updated_at": "2026-11-01T09:00:00+09:00",
+        "source_kind": source_kind, "batch": {"batch_id": BATCH_ID, "kind": "archive", "filename": "supplier_a_2611.zip"},
+        "relative_path": path,
+    }
+
+
+def upload_batch_archive() -> dict[str, Any]:
+    """A-26. 압축 묶음 하나: 문서 2건 등록, 시스템 파일·지원하지 않는 형식 각 1건 건너뜀."""
+    docs = [
+        _batch_document({"review_id": "01JBXB1A2C4E6G8J0M2P4S6V8Y", "review_no": "rv-0012",
+                         "doc_id": "01JBXB1A1B3D5F7H9K1N3Q5T7W", "doc_no": "doc-0012"},
+                        "hexbolt_m8.md", "bolts/hexbolt_m8.md", "text"),
+        _batch_document({"review_id": "01JBXB2A3C5E7G9J1M3P5S7V9Z", "review_no": "rv-0013",
+                         "doc_id": "01JBXB2A2B4D6F8H0K2N4Q6T8X", "doc_no": "doc-0013"},
+                        "flange_bolts.xlsx", "bolts/flange_bolts.xlsx", "spreadsheet"),
+    ]
+    return {
+        "batch_id": BATCH_ID, "kind": "archive", "filename": "supplier_a_2611.zip", "supplier": "SupplierA",
+        "status": "complete", "archive_stored": True, "documents": docs,
+        "skipped": [{"path": "__MACOSX/bolts/._hexbolt_m8.md", "reason": "system_file"},
+                    {"path": "bolts/drawing.pdf", "reason": "unsupported_type"}],
+        "uploaded_at": "2026-11-01T09:00:00+09:00",
+    }
+
+
+# ---------------------------------------------------------------- CR-007 온톨로지 버전 열람
+
+ONTOLOGY_HASH_030 = "sha256:" + "3" * 64
+ONTOLOGY_HASH_040 = "sha256:" + "4" * 64
+
+
+def version_summary(version: str, *, current: bool, previous: str | None, hash_: str,
+                    compiler_version: str = "1") -> dict[str, Any]:
+    return {
+        "version": version, "hash": hash_, "current": current, "applied_at": "2026-11-01T01:00:00+00:00",
+        "applied_by": "admin", "git_commit": "4418d2e", "git_dirty": False, "compiler_version": compiler_version,
+        "previous_version": previous,
+    }
+
+
+V040 = {"version": NUT_APPLIED, "current": True, "previous": ONTOLOGY_VERSION, "hash_": ONTOLOGY_HASH_040}
+V030 = {"version": ONTOLOGY_VERSION, "current": False, "previous": None, "hash_": ONTOLOGY_HASH_030}
+
+
+def nut_version_proposal(applied_version: str = NUT_APPLIED, introduced: bool | None = True) -> dict[str, Any]:
+    return {
+        "proposal_id": NUT_PROPOSAL_ID, "review_id": SPEC08["review_id"], "review_no": SPEC08["review_no"],
+        "target_class": "HexNut", "new_codes": ["Class:HexNut", "Class:Nut"], "decided_by": "admin",
+        "applied_version": applied_version, "introduced": introduced,
+    }
+
+
+def ontology_version_page() -> dict[str, Any]:
+    return {"items": [version_summary(**V040), version_summary(**V030)], "total": 2, "page": 1, "size": 20}
+
+
+ONTOLOGY_COUNTS_040 = {"classes": 7, "leaf_classes": 3, "properties": 9, "concepts": 8, "schemes": 2, "units": 4,
+                       "rules": 2, "terms": 18}
+
+
+def ontology_version_view(**changes: Any) -> dict[str, Any]:
+    base = {"summary": version_summary(**V040), "counts": ONTOLOGY_COUNTS_040, "snapshot_problem": None,
+            "current_compiler_version": "1", "proposals": [nut_version_proposal()]}
+    return {**base, **changes}
+
+
+def ontology_version_unreadable() -> dict[str, Any]:
+    """스냅샷을 읽을 수 없다(V7): 개수 없음, 제안의 introduced는 null."""
+    return ontology_version_view(summary=version_summary(**V040, compiler_version="0"), counts=None,
+                                 snapshot_problem="parse_failed", proposals=[nut_version_proposal(introduced=None)])
+
+
+def ontology_schema_small() -> dict[str, Any]:
+    """손으로 쓴 작은 트리(MechanicalPart → Bolt → HexBolt). 실제 스냅샷과 같지 않다."""
+    def cls(code: str, label: str, parent: str | None, depth: int, leaf: bool, **fields: Any) -> dict[str, Any]:
+        base = {"code": code, "label": label, "label_en": None, "parent": parent, "depth": depth, "leaf": leaf,
+                "family_root": "Bolt" if depth >= 1 else None, "definition": "", "properties": [], "key_properties": [],
+                "distinguishing": [], "own_distinguishing": [], "sibling_markers": [], "rules": [], "terms": [],
+                "declared_json": "{}"}
+        return {**base, **fields}
+
+    length = {"prop_key": "length", "required": True, "min": 1.0, "max": 300.0, "severity": {"out_of_range": "error"}}
+    thread = {"prop_key": "threadSize", "required": True, "min": None, "max": None, "severity": {}}
+    keys = [{"prop": "threadSize", "blocking": True, "weight": 1.0, "tolerance": None, "tolerance_type": None},
+            {"prop": "length", "blocking": False, "weight": 1.0, "tolerance": 0.5, "tolerance_type": "absolute"}]
+    return {
+        "version": ONTOLOGY_VERSION, "hash": ONTOLOGY_HASH_030, "severity_defaults": {"missing_required": "error"},
+        "classes": [
+            cls("MechanicalPart", "기계 부품", None, 0, False, label_en="Mechanical part"),
+            cls("Bolt", "볼트", "MechanicalPart", 1, False, label_en="Bolt", definition="수나사 체결 부품",
+                properties=[length, thread], key_properties=keys, terms=["볼트"],
+                declared_json='{"length":{"max":300,"min":1,"required":true},"threadSize":{"required":true}}'),
+            cls("HexBolt", "육각볼트", "Bolt", 2, True, label_en="Hex bolt", definition="머리가 육각인 볼트",
+                properties=[length, thread], key_properties=keys, distinguishing=["headShape"],
+                own_distinguishing=["headShape"], rules=["R-001"], terms=["육각볼트"]),
+        ],
+        "properties": [
+            {"key": "length", "label": "길이", "label_en": "Length", "datatype": "decimal", "canonical_unit": "mm",
+             "assume_unit": True, "scheme": None, "pattern": None, "value_patterns_json": "[]", "terms": ["길이"]},
+            {"key": "threadSize", "label": "나사 규격", "label_en": "Thread size", "datatype": "string",
+             "canonical_unit": None, "assume_unit": False, "scheme": None, "pattern": "^M[0-9]+$",
+             "value_patterns_json": "[]", "terms": []},
+        ],
+        "concepts": [{"code": "SUS304", "scheme": "Material", "pref_label": "SUS304", "broader": None,
+                      "selectable": True, "is_none": False, "terms": ["sus304"]}],
+        "rules": [{"rule_id": "R-001", "type": "range", "applies_to": "HexBolt", "severity": "error",
+                   "message": "길이는 1~300 mm", "spec_json": '{"max":300,"min":1,"prop":"length"}'}],
+        "units": [{"key": "mm", "unit": "mm", "dimension": "length", "canonical_unit": "mm", "factor": 1.0}],
+        "terms": [
+            {"norm": "볼트", "text": "볼트", "targets": [{"type": "class", "code": "Bolt"}]},
+            {"norm": "육각볼트", "text": "육각볼트", "targets": [{"type": "class", "code": "HexBolt"}]},
+        ],
+    }
+
+
+def _change(section: str, code: str | None, field: str | None, kind: str, level: str, target: str,
+            before: str | None, after: str | None) -> dict[str, Any]:
+    return {"section": section, "code": code, "field": field, "kind": kind, "level": level, "target": target,
+            "before_json": before, "after_json": after}
+
+
+def _diff(changes: list[dict[str, Any]], **fields: Any) -> dict[str, Any]:
+    base = {
+        "base": version_summary(**V030), "target": version_summary(**V040), "content_equal": False,
+        "required_bump": "minor", "actual_bump": "minor", "bump_sufficient": True, "compiler_mismatch": False,
+        "total_changes": len(changes), "truncated": False, "sections": [], "changes": changes, "proposals": [],
+    }
+    return {**base, **fields}
+
+
+def ontology_diff_nut() -> dict[str, Any]:
+    """0.3.0 → 0.4.0: 너트 계열(Nut·HexNut) 추가, 육각볼트의 형제 표지 변경, 표기 하나 추가."""
+    changes = [
+        _change("class", "Nut", None, "added", "minor", "Class:Nut", None, '{"label":"너트","parent":"Fastener"}'),
+        _change("class", "HexNut", None, "added", "minor", "Class:HexNut", None, '{"label":"육각너트","parent":"Nut"}'),
+        _change("class", "HexBolt", "sibling_markers", "changed", "patch", "Class:HexBolt.sibling_markers", "[]",
+                '["nutHeight"]'),
+        _change("term", "육각너트", None, "added", "minor", "Term:육각너트", None, '[{"code":"HexNut","type":"class"}]'),
+    ]
+    sections = [{"section": "class", "added": 2, "removed": 0, "changed": 1},
+                {"section": "term", "added": 1, "removed": 0, "changed": 0}]
+    return _diff(changes, sections=sections, proposals=[nut_version_proposal()])
+
+
+def ontology_diff_hidden() -> dict[str, Any]:
+    """비교로 드러나지 않는 차이: 변경 0건인데 해시가 다르고 컴파일러 형식이 다르다."""
+    return _diff([], target=version_summary(**V040, compiler_version="2"), required_bump="none",
+                 bump_sufficient=True, compiler_mismatch=True)
+
+
+def ontology_diff_truncated() -> dict[str, Any]:
+    """변경 3건 중 상한(max_diff_changes)까지 2건만 싣는다."""
+    changes = ontology_diff_nut()["changes"][:2]
+    return _diff(changes, total_changes=3, truncated=True,
+                 sections=[{"section": "class", "added": 2, "removed": 0, "changed": 1}])
+
+
+# ---------------------------------------------------------------- CR-010 제안 그래프·웹 판단(계약 v5)
+
+NUT_DIGEST = "v1:" + "3f9a1c2e" * 8  # 내용 지문 꼴(v1: + 64자). 실제 계산값이 아니다
+NUT_DECIDED_AT = "2026-11-02T01:20:00+00:00"
+WASHER_PROPOSAL_ID = "01JBX9F2H4K6M8P0R2T4W6Y8B1"
+
+
+def decision_view(seq: int, decision: str, from_status: str, to_status: str, *, current: bool, comment: str = "",
+                  reviewer: str = "kim", decided_at: str = NUT_DECIDED_AT, basis_version: str | None = ONTOLOGY_VERSION,
+                  digest: str = NUT_DIGEST) -> dict[str, Any]:
+    return {"decision_id": f"01JBX9D{seq:019d}", "seq": seq, "decision": decision, "from_status": from_status,
+            "to_status": to_status, "reviewer": reviewer, "comment": comment, "content_digest": digest,
+            "basis_version": basis_version, "decided_at": decided_at, "current": current}
+
+
+# 판단 이력: 반려했다가(seq 1) 다시 등록 승인(seq 2). 지금 상태 accepted라 seq 1은 '이전 판단'(J15)
+NUT_DECLINED = decision_view(1, "decline", "draft", "declined", current=False, comment="근거 문장이 짧아 보류",
+                             decided_at="2026-11-02T01:10:00+00:00")
+NUT_ACCEPTED = decision_view(2, "accept", "declined", "accepted", current=True, comment="높이 근거 확인")
+
+
+def _node(id_: str, kind: str, label: str, status: str, lane: str, order: int, *, layer: int | None = None,
+          slot: float | None = None, flags: tuple[str, ...] = (), **fields: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "id": id_, "kind": kind, "code": id_.split(":", 1)[1], "label": label, "status": status, "lane": lane,
+        "layer": layer, "slot": slot, "order": order, "flags": list(flags), "definition": None, "datatype": None,
+        "canonical_unit": None, "scheme": None, "quote": None, "hidden_count": None, "effective": None,
+        "effective_partial": False, "findings": [],
+    }
+    return {**base, **fields}
+
+
+def _edge(kind: str, source: str, target: str, status: str, *, required: bool | None = None,
+          blocking: bool | None = None) -> dict[str, Any]:
+    return {"id": f"{kind}:{source}->{target}", "kind": kind, "source": source, "target": target, "status": status,
+            "required": required, "blocking": blocking}
+
+
+def _effective(prop: str, label: str, declared_at: str, *, required: bool, key: bool = False, blocking: bool = False,
+               distinguishing: bool = False, status: str = "new") -> dict[str, Any]:
+    return {"prop": prop, "label": label, "required": required, "min": None, "max": None, "declared_at": declared_at,
+            "key": key, "blocking": blocking, "distinguishing": distinguishing, "status": status}
+
+
+def _finding(source: str, severity: str, code: str, target: str | None, message: str) -> dict[str, Any]:
+    return {"source": source, "severity": severity, "code": code, "target": target, "message": message}
+
+
+NUT_EFFECTIVE = [
+    _effective("threadSize", "나사 규격", "Nut", required=True, key=True, blocking=True),
+    _effective("material", "재질", "Nut", required=False, key=True),
+]
+HEX_NUT_EFFECTIVE = [*NUT_EFFECTIVE, _effective("nutHeight", "너트 높이", "HexNut", required=True, distinguishing=True)]
+TOLERANCE_WARNING = _finding("check_base", "warning", "tolerance_missing", "Class:Nut", "decimal 핵심 속성에 tolerance가 없다")
+
+
+def _nut_class_nodes(*, partial: bool = False, bolt_status: str = "existing") -> list[dict[str, Any]]:
+    """클래스 차선: 루트까지의 상위 경로, 부모(Fastener)의 기존 자식(Bolt), 새 클래스(Nut → HexNut). 칸은 4.3절 알고리즘 결과."""
+    nut = nut_proposal()["classes"]
+    return [
+        _node("Class:MechanicalPart", "class", "기계 부품", "existing", "class", 0, layer=0, slot=0.5, flags=("ancestor",)),
+        _node("Class:Fastener", "class", "체결 부품", "existing", "class", 1, layer=1, slot=0.5, flags=("ancestor",)),
+        _node("Class:Bolt", "class", "볼트", bolt_status, "class", 2, layer=2, slot=0.0, flags=("family_root", "sibling")),
+        _node("Class:Nut", "class", "너트", "new", "class", 3, layer=2, slot=1.0, flags=("family_root", "ancestor"),
+              definition=nut[0]["definition"], quote=nut[0]["quote"], effective=NUT_EFFECTIVE, effective_partial=partial,
+              findings=[TOLERANCE_WARNING]),
+        _node("Class:HexNut", "class", "육각너트", "new", "class", 4, layer=3, slot=1.0, flags=("target", "leaf"),
+              definition=nut[1]["definition"], quote=nut[1]["quote"], effective=HEX_NUT_EFFECTIVE,
+              effective_partial=partial),
+    ]
+
+
+def _nut_side_nodes(*, height_status: str = "new", height_flags: tuple[str, ...] = ("distinguishing", "required"),
+                    height_findings: list[dict[str, Any]] | None = None,
+                    concepts: tuple[str, ...] = ("SCM435", "SUS304", "SUS316"), more: int = 0) -> list[dict[str, Any]]:
+    """옆 차선: 속성(목표 계열 핵심 속성 → 나머지 유효 속성), 개념(체계 → 개념 → more), 표기."""
+    height = nut_proposal()["properties"][0]
+    nodes = [
+        _node("Property:threadSize", "property", "나사 규격", "existing", "property", 0,
+              flags=("key", "blocking", "required", "reused"), datatype="string"),
+        _node("Property:material", "property", "재질", "existing", "property", 1, flags=("key", "reused"),
+              datatype="concept", scheme="Material"),
+        _node("Property:nutHeight", "property", "너트 높이", height_status, "property", 2, flags=height_flags,
+              datatype="decimal", canonical_unit="mm", quote=height["quote"] if height_status == "new" else None,
+              findings=height_findings or []),
+        _node("Scheme:Material", "scheme", "재질", "existing", "concept", 0),
+    ]
+    nodes += [_node(f"Concept:{code}", "concept", code, "existing", "concept", n + 1, flags=("selectable",),
+                    scheme="Material") for n, code in enumerate(concepts)]
+    if more:
+        nodes.append(_node("More:Scheme:Material:concept", "more", f"외 {more}개", "existing", "concept",
+                           len(concepts) + 1, hidden_count=more))
+    nodes.append(_node("Term:육각너트", "term", "육각 너트", "new", "term", 0))
+    return nodes
+
+
+def _nut_edges(concepts: tuple[str, ...] = ("SCM435", "SUS304", "SUS316"), *,
+               height_status: str = "new") -> list[dict[str, Any]]:
+    edges = [
+        _edge("subclass_of", "Class:Fastener", "Class:MechanicalPart", "existing"),
+        _edge("subclass_of", "Class:Bolt", "Class:Fastener", "existing"),
+        _edge("subclass_of", "Class:Nut", "Class:Fastener", "new"),
+        _edge("subclass_of", "Class:HexNut", "Class:Nut", "new"),
+        _edge("declares", "Class:Nut", "Property:threadSize", "new", required=True),
+        _edge("declares", "Class:Nut", "Property:material", "new", required=False),
+        _edge("declares", "Class:HexNut", "Property:nutHeight", "new", required=True),
+        _edge("key_property", "Class:Nut", "Property:threadSize", "new", blocking=True),
+        _edge("key_property", "Class:Nut", "Property:material", "new", blocking=False),
+        _edge("distinguished_by", "Class:HexNut", "Property:nutHeight", height_status),
+        _edge("uses_scheme", "Property:material", "Scheme:Material", "existing"),
+        _edge("labels", "Term:육각너트", "Class:HexNut", "new"),
+    ]
+    edges += [_edge("in_scheme", f"Concept:{code}", "Scheme:Material", "existing") for code in concepts]
+    return sorted(edges, key=lambda e: e["id"])
+
+
+NUT_GRAPH_CHANGES = [
+    _change("class", "Nut", None, "added", "minor", "Class:Nut", None, '{"label":"너트","parent":"Fastener"}'),
+    _change("class", "HexNut", None, "added", "minor", "Class:HexNut", None, '{"label":"육각너트","parent":"Nut"}'),
+    _change("property", "nutHeight", None, "added", "minor", "Property:nutHeight", None,
+            '{"canonical_unit":"mm","datatype":"decimal","label":"너트 높이"}'),
+    _change("term", "육각너트", None, "added", "minor", "Term:육각너트", None, '[{"code":"HexNut","type":"class"}]'),
+]
+
+
+def _decision_state(allowed: list[str], blockers: list[str], history: list[dict[str, Any]] | None = None,
+                    **fields: Any) -> dict[str, Any]:
+    return {"enabled": True, "demo": False, "allowed": allowed, "blockers": blockers, "history": history or [],
+            **fields}
+
+
+def _graph(proposal: dict[str, Any], nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
+           decision: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "proposal": proposal, "review_no": SPEC08["review_no"], "content_digest": NUT_DIGEST,
+        "basis": {"base_version": ONTOLOGY_VERSION, "basis_version": ONTOLOGY_VERSION, "stale": False,
+                  "virtual_compiled": True, "check_ok": True, "required_bump": "minor"},
+        "nodes": nodes, "edges": edges, "truncated": False, "findings": [], "changes": NUT_GRAPH_CHANGES,
+        "total_changes": len(NUT_GRAPH_CHANGES), "changes_truncated": False, "decision": decision,
+    }
+    return {**base, **fields}
+
+
+def nut_graph_draft() -> dict[str, Any]:
+    """A-34: 너트 제안(draft). 새 계열 루트 Nut과 목표 리프 HexNut, 새 속성 nutHeight. 등록 승인·반려 둘 다 할 수 있다."""
+    return _graph(nut_proposal(), _nut_class_nodes() + _nut_side_nodes(), _nut_edges(),
+                  _decision_state(["accept", "decline"], []))
+
+
+def nut_graph_accepted() -> dict[str, Any]:
+    """A-34: 반려(seq 1) 뒤 다시 등록 승인(seq 2)된 제안. 관리자 반영 대기. 반려로만 바꿀 수 있다."""
+    proposal = nut_proposal("accepted", last_decision=NUT_ACCEPTED)
+    return _graph(proposal, _nut_class_nodes() + _nut_side_nodes(), _nut_edges(),
+                  _decision_state(["decline"], ["status_not_decidable"], [NUT_ACCEPTED, NUT_DECLINED]))
+
+
+def nut_graph_invalid() -> dict[str, Any]:
+    """A-34 덮어 그리기 모드(G10): 가상 적용 컴파일이 실패해 새 클래스의 유효 속성은 부분이고 변경 목록이 없다."""
+    error = {"code": "compile", "target": "Class:HexNut", "message": "부모 클래스의 핵심 속성을 다시 정의할 수 없다"}
+    proposal = nut_proposal("invalid", check={"errors": [error], "warnings": [], "impacts": []})
+    nodes = _nut_class_nodes(partial=True) + _nut_side_nodes()
+    nodes[4] = {**nodes[4], "findings": [_finding("check_basis", "error", **error)]}
+    return _graph(proposal, nodes, _nut_edges(), _decision_state([], ["invalid_proposal"]),
+                  basis={"base_version": ONTOLOGY_VERSION, "basis_version": ONTOLOGY_VERSION, "stale": False,
+                         "virtual_compiled": False, "check_ok": False, "required_bump": None},
+                  findings=[_finding("check_basis", "error", "compile", None, "가상 적용 컴파일 실패(1건)")],
+                  changes=[], total_changes=0)
+
+
+def nut_graph_stale() -> dict[str, Any]:
+    """A-34: 제안 뒤 규칙이 0.4.0으로 바뀌었고 그 사이 nutHeight가 이미 생겼다(already_present + not_additive).
+    현재 기준 검사에 오류가 있어 등록 승인은 막히고 반려만 된다. 체계의 기존 개념은 상한으로 접혔다(more)."""
+    not_additive = _finding("check_basis", "error", "not_additive", "Property:nutHeight",
+                            "이미 있는 속성을 다시 정의한다(추가만 허용)")
+    concepts = ("SUS304", "SUS316")
+    nodes = (_nut_class_nodes(bolt_status="changed")
+             + _nut_side_nodes(height_status="existing",
+                               height_flags=("distinguishing", "required", "already_present"),
+                               height_findings=[not_additive], concepts=concepts, more=1))
+    changes = [c for c in NUT_GRAPH_CHANGES if c["section"] != "property"] + [
+        _change("class", "Bolt", "sibling_markers", "changed", "patch", "Class:Bolt.sibling_markers", "[]",
+                '["nutHeight"]')]
+    return _graph(nut_proposal(), nodes, _nut_edges(concepts, height_status="existing"),
+                  _decision_state(["decline"], ["basis_check_failed"]),
+                  basis={"base_version": ONTOLOGY_VERSION, "basis_version": NUT_APPLIED, "stale": True,
+                         "virtual_compiled": True, "check_ok": False, "required_bump": "minor"},
+                  changes=changes, total_changes=len(changes))
+
+
+def nut_decision_result() -> dict[str, Any]:
+    """A-35 응답: draft에서 등록 승인. 그래프는 싣지 않는다(X2)."""
+    view = decision_view(1, "accept", "draft", "accepted", current=True, comment="높이 근거 확인")
+    return {"proposal": nut_proposal("accepted", last_decision=view), "decision": view, "replayed": False,
+            "content_digest": NUT_DIGEST}
+
+
+def _summary_counts(classes: int, properties: int, concepts: int, terms: int, errors: int,
+                    warnings: int) -> dict[str, int]:
+    return {"classes": classes, "properties": properties, "concepts": concepts, "terms": terms, "check_errors": errors,
+            "check_warnings": warnings}
+
+
+def ontology_proposal_page() -> dict[str, Any]:
+    """A-33 첫 쪽(기본 상태 draft·invalid·accepted·declined). 정렬은 요청 시각 최신 먼저."""
+    washer = {
+        "proposal_id": WASHER_PROPOSAL_ID, "review_id": "01JBX9F0A2C4E6G8J0M2P4S6V8", "review_no": "rv-0012",
+        "status": "draft", "base_version": ONTOLOGY_VERSION, "target_class": "FlatWasher", "target_label": "평와셔",
+        "requested_by": "lee", "requested_at": "2026-11-02T02:00:00+09:00", "updated_at": "2026-11-02T02:00:40+09:00",
+        "counts": _summary_counts(2, 1, 0, 1, 0, 0), "last_decision": None,
+    }
+    nut = {
+        "proposal_id": NUT_PROPOSAL_ID, "review_id": SPEC08["review_id"], "review_no": SPEC08["review_no"],
+        "status": "accepted", "base_version": ONTOLOGY_VERSION, "target_class": "HexNut", "target_label": "육각너트",
+        "requested_by": "kim", "requested_at": "2026-11-01T10:00:00+09:00", "updated_at": NUT_DECIDED_AT,
+        "counts": _summary_counts(2, 1, 0, 1, 0, 1), "last_decision": NUT_ACCEPTED,
+    }
+    return {"items": [washer, nut], "total": 2, "page": 1, "size": 20}
 
 
 def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
@@ -387,16 +1091,29 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         "ReviewPayload.spec06_low_confidence": (ReviewPayload, spec06_low_confidence()),
         "ReviewPayload.spec06_after_set_class": (ReviewPayload, spec06_after_set_class()),
         "ReviewPayload.spec07_no_class": (ReviewPayload, spec07_no_class()),
-        "DocumentView.spec03_in_review": (DocumentView, spec03_document()),
+        "DocumentView.spec03_in_review": (DocumentView, spec03_queue_document()),
         "DraftView.spec03_pending": (DraftView, {
             **spec03_round1(), "document": spec03_document(),
             "pending_edits": {"material": "SUS304"}, "pending_edits_stale": False,
+            "ontology_proposal": None, "class_suggestion": None, "can_request_proposal": False, "class_assignment": None,
+            "resume_actions": [*FULL_ACTIONS, "recheck"],  # 추출 뒤라 중복 다시 확인을 받는다(CR-004 D7)
         }),
+        "ReviewPayload.spec08_nut_low_confidence": (ReviewPayload, spec08_nut_low_confidence()),
+        "DraftView.spec08_can_request": (DraftView, spec08_draft(None, proposal_state=None, can_request=True)),
+        "DraftView.spec08_proposal_draft": (DraftView, spec08_draft(nut_proposal(), proposal_state="ready")),
+        "DraftView.spec08_class_suggestion": (DraftView, spec08_draft(
+            nut_proposal("applied", decided_by="admin", applied_version=NUT_APPLIED), proposal_state="applied",
+            suggestion=NUT_SUGGESTION)),
+        "OntologyProposalView.spec08_draft": (OntologyProposalView, nut_proposal()),
+        "OntologyProposalView.spec08_queued": (OntologyProposalView, nut_proposal(
+            "queued", target_class=None, classes=[], properties=[], constraints=[], concepts=[], reason=None, check=None)),
+        "OntologyProposalView.spec08_failed": (OntologyProposalView, nut_proposal_failed()),
+        "ProposalRequestIn.spec08": (ProposalRequestIn, {"reviewer": "kim", "review_round": 1}),
         "ActionView.approve_registered": (c.ActionView, approve_action_done()),
         "ActionView.approve_returned": (c.ActionView, approve_action_returned()),
-        "PartView.b10234": (c.PartView, b10234_part()),
-        "PartExport.b10234": (c.PartExport, {
-            "part_no": "B-10234", "class_code": "HexBolt",
+        "PartView.p00000000001": (c.PartView, b10234_part()),
+        "PartExport.p00000000001": (c.PartExport, {
+            "part_no": "P-00000000001", "class_code": "HexBolt",
             "values": {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70"},
             "supplier_parts": [{"supplier": "SupplierB", "supplier_part_no": "HB-0830"}], "doc_ids": [SPEC03["doc_id"]],
         }),
@@ -404,6 +1121,56 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         "ApiError.stale_round": (c.ApiError, {"error": {
             "code": "STALE_ROUND", "message": "화면이 본 라운드(1)가 현재 라운드(2)와 다릅니다. 새로 고쳐 주세요",
             "details": {"review_round": 1, "current_round": 2},
+        }}),
+        # CR-004
+        "RecheckIn.spec03": (c.RecheckIn, {"reviewer": "kim", "review_round": 1,
+                                           "comment": f"{RECHECK_PART_NO} 등록 뒤 중복 다시 확인"}),
+        "ActionView.recheck_done": (c.ActionView, recheck_action_done()),
+        "ReviewQueuePage.example": (c.ReviewQueuePage, review_queue_page()),
+        "ReviewHistoryView.registered": (c.ReviewHistoryView, review_history_registered()),
+        "ApiError.invalid_reviewer": (c.ApiError, invalid_reviewer_error()),
+        # CR-005
+        "PartSearchIn.bolt_m8_stainless": (c.PartSearchIn, SEARCH_BOLT_M8_STAINLESS),
+        "PartSearchIn.range_min_only": (c.PartSearchIn, SEARCH_RANGE_MIN_ONLY),
+        "PartSearchPage.bolt_m8_stainless": (c.PartSearchPage, search_page_bolt_m8_stainless()),
+        "PartSearchPage.similar": (c.PartSearchPage, search_page_similar()),
+        "SearchPropertyView.bolt": (c.SearchPropertyView, search_property_material()),
+        "ApiError.invalid_criteria": (c.ApiError, invalid_criteria_error()),
+        "ApiError.search_too_broad": (c.ApiError, search_too_broad_error()),
+        # CR-006
+        "SourceTextView.spec03": (c.SourceTextView, spec03_source_text()),
+        "UploadBatchView.archive": (c.UploadBatchView, upload_batch_archive()),
+        # CR-007
+        "OntologyVersionPage.two_versions": (c.OntologyVersionPage, ontology_version_page()),
+        "OntologyVersionView.v0_4_0": (c.OntologyVersionView, ontology_version_view()),
+        "OntologyVersionView.late_mark": (c.OntologyVersionView, ontology_version_view(
+            proposals=[nut_version_proposal(applied_version="0.5.0", introduced=True)])),
+        "OntologyVersionView.unreadable": (c.OntologyVersionView, ontology_version_unreadable()),
+        "OntologySchemaView.small": (c.OntologySchemaView, ontology_schema_small()),
+        "OntologyDiffView.v0_3_0_to_v0_4_0": (c.OntologyDiffView, ontology_diff_nut()),
+        "OntologyDiffView.hidden_difference": (c.OntologyDiffView, ontology_diff_hidden()),
+        "OntologyDiffView.truncated": (c.OntologyDiffView, ontology_diff_truncated()),
+        # CR-010
+        "ProposalGraphView.nut_draft": (c.ProposalGraphView, nut_graph_draft()),
+        "ProposalGraphView.nut_accepted_history": (c.ProposalGraphView, nut_graph_accepted()),
+        "ProposalGraphView.nut_invalid_overlay": (c.ProposalGraphView, nut_graph_invalid()),
+        "ProposalGraphView.nut_stale_already_present": (c.ProposalGraphView, nut_graph_stale()),
+        "ProposalDecisionIn.accept": (c.ProposalDecisionIn, {
+            "reviewer": "kim", "decision": "accept", "expected_status": "draft", "expected_digest": NUT_DIGEST,
+            "comment": "높이 근거 확인"}),
+        "ProposalDecisionIn.decline": (c.ProposalDecisionIn, {
+            "reviewer": "kim", "decision": "decline", "expected_status": "accepted", "expected_digest": NUT_DIGEST,
+            "comment": "너트는 다음 분기에 반영"}),
+        "ProposalDecisionResult.accepted": (c.ProposalDecisionResult, nut_decision_result()),
+        "OntologyProposalView.spec08_accepted": (OntologyProposalView, nut_proposal("accepted", last_decision=NUT_ACCEPTED)),
+        "OntologyProposalPage.default": (c.OntologyProposalPage, ontology_proposal_page()),
+        "ApiError.proposal_state_changed": (c.ApiError, {"error": {
+            "code": "PROPOSAL_STATE_CHANGED", "message": "다른 곳에서 제안의 상태나 내용이 바뀌었습니다. 다시 불러오세요",
+            "details": {"status": "accepted", "content_digest": NUT_DIGEST},
+        }}),
+        "ApiError.decision_not_allowed": (c.ApiError, {"error": {
+            "code": "DECISION_NOT_ALLOWED", "message": "이 제안은 지금 이 판단을 받을 수 없습니다",
+            "details": {"blockers": ["basis_check_failed"]},
         }}),
     }
     for name, data in RESUME_EXAMPLES.items():

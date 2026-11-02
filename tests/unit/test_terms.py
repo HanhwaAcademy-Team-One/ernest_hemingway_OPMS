@@ -42,3 +42,10 @@ def test_term_in_text_finds_later_boundary_match() -> None:
 @pytest.mark.parametrize("variant", ["HB-0830", "hb 0830", "HB0830", "hb.08/30", "ＨＢ－０８３０"])
 def test_normalize_part_no(variant: str) -> None:
     assert normalize_part_no(variant) == "HB0830"
+
+
+@pytest.mark.parametrize("variant", ["HB‐0830", "HB‑0830", "HB‒0830", "HB–0830", "HB—0830",
+                                     "HB−0830"])
+def test_normalize_part_no_drops_unicode_dashes(variant: str) -> None:
+    """유니코드 하이픈·대시(Pd)와 마이너스 기호(U+2212, NFKC 뒤에도 남는다)도 하이픈이다."""
+    assert normalize_part_no(variant) == "HB0830"

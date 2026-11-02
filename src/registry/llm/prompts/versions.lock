@@ -10,5 +10,9 @@
   "extract_retry": {
     "version": "0.2.0",
     "sha256": "d6793ef7372ec72533b7a8f5f354d6f97107b52b55b700af3e404d67dc410e37"
+  },
+  "ontology_proposal": {
+    "version": "1.0.0",
+    "sha256": "af50bd2b2307c55edba673114cdbac7fa6e249b04f3de436f694a6486ae1ced4"
   }
 }

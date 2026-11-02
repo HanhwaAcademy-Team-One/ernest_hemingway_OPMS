@@ -14,11 +14,15 @@ from registry.ontology import ddl, queries
 from registry.ontology.compile import COMPILER_VERSION, RESERVED_KEYS
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
-    RANK, Diff, PartUsage, bump_of, constraint_impacts, diff_compiled, protection_violations,
+    RANK, Diff, PartUsage, bump_of, diff_compiled, history_of, protection_violations, revalidation_impacts, revived_codes,
 )
+from registry.ops_commands import MIGRATE_PARTS
+from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
+from registry.part_no import PartNoFormat
 from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.seed import SEED_REVIEW_ID, SEED_SOURCE, SeedError, SeedPlan, plan_seed
+from registry.stores.product_repo import lock_part_sequence, seed_reservation_seqs
+from registry.stores.seed import SEED_SOURCE, PartRow, SeedError, SeedPlan, plan_seed
 
 
 class SyncRefused(RuntimeError):
@@ -54,7 +58,8 @@ class Report:
     actual: str  # 실제 올림 수준(none·patch·minor·major·lower)
     unchanged: bool  # 해시가 같다
     violations: list[str] = field(default_factory=list)
-    impacts: list[str] = field(default_factory=list)
+    impacts: list[str] = field(default_factory=list)  # 막지 않는 영향(기존 품목 재검증, CR-003 K4)
+    warnings: list[str] = field(default_factory=list)  # 막지 않는 경고(되살린 코드, CR-003 E18)
 
     @property
     def problems(self) -> list[str]:
@@ -81,6 +86,7 @@ class Report:
         out = [f"{head}: 필요한 올림 {self.required}, 실제 {self.actual}"]
         out += [f"  {c.describe()}" for c in self.diff.changes]
         out += [f"  영향: {line}" for line in self.impacts]
+        out += [f"  경고: {line}" for line in self.warnings]
         out += [f"  막힘: {line}" for line in self.problems]
         return out
 
@@ -103,7 +109,15 @@ def _usage(tx: ManagedTransaction) -> PartUsage:
 
 
 def _parts(tx: ManagedTransaction) -> list[tuple[str, str, dict[str, Any]]]:
+    """[(part_no, class_code, :Part 속성 전체)]. 메타 필드(RESERVED_KEYS)는 revalidation_impacts가 뺀다."""
     return [(r["part_no"], r["class_code"], dict(r["values"])) for r in tx.run(queries.PART_VALUES)]
+
+
+def _revived(tx: ManagedTransaction, current: CompiledOntology | None, compiled: CompiledOntology) -> list[str]:
+    """한 번 지워졌던 코드를 새 원본이 다시 쓰면 경고한다(CR-003 E18. 같은 뜻으로 되살리는 정당한 경우가 있어 막지 않는다)."""
+    history = history_of(CompiledOntology.from_json(r["snapshot"]) for r in tx.run(queries.ALL_VERSION_SNAPSHOTS))
+    return [f"지워졌던 코드 {target}을(를) 다시 쓴다(옛 참조가 새 뜻을 가리키지 않는지 확인한다)"
+            for target in revived_codes(history, current, compiled).targets()]
 
 
 def _report(tx: ManagedTransaction, compiled: CompiledOntology) -> Report:
@@ -114,7 +128,8 @@ def _report(tx: ManagedTransaction, compiled: CompiledOntology) -> Report:
         required=diff.level, actual=bump_of(current.version, compiled.version) if current else "none",
         unchanged=current is not None and current.hash == compiled.hash,
         violations=protection_violations(current, compiled, _usage(tx)),
-        impacts=constraint_impacts(current, compiled, _parts(tx)),
+        impacts=revalidation_impacts(current, compiled, _parts(tx)),
+        warnings=_revived(tx, current, compiled),
     )
 
 
@@ -182,6 +197,9 @@ _DENOTES = {"class": queries.LINK_DENOTES_CLASS, "concept": queries.LINK_DENOTES
 
 
 def _apply(tx: ManagedTransaction, compiled: CompiledOntology, git: GitState, applied_by: str) -> Report:
+    # 첫 문장으로 현재 버전을 잠근다(CR-003 E8). 진행 중인 등록이 커밋한 뒤에 스냅샷·사용량을 읽고, 이 sync가 커밋할 때까지
+    # 등록은 버전 확인 앞에서 기다린다. 처음 sync(현재 버전 없음)는 잠글 노드가 없고 등록도 있을 수 없다
+    tx.run(queries.LOCK_CURRENT_VERSION).consume()
     report = _report(tx, compiled)
     if report.problems:
         raise SyncRefused("\n".join(report.problems))  # 트랜잭션 롤백, Neo4j 그대로
@@ -217,30 +235,77 @@ def sync(client: Neo4jClient, compiled: CompiledOntology, *, git: GitState, appl
 # ---------------------------------------------------------------- seed load(10.4절 7번)
 
 
-def _write_seed(tx: ManagedTransaction, plan: SeedPlan) -> int:
-    tx.run(product_queries.ENSURE_PART_SEQUENCE).consume()
+def _write_seed(tx: ManagedTransaction, plan: SeedPlan, fmt: PartNoFormat) -> int:
+    # 형식 검사(V1)는 쓰기 전에, 형식 판단은 :Sequence 잠금 직후에(CR-001 5절). 하나라도 실패하면 트랜잭션 전체가 롤백된다
+    seqs = seed_reservation_seqs(fmt, [row.part_no for row in plan.parts])
+    lock_part_sequence(tx, fmt)
     tx.run(product_queries.UPSERT_SUPPLIERS,
            rows=[{"code": c, "name": n} for c, n in sorted(plan.suppliers.items())]).consume()
+    check_origin(ORIGIN_SEED)
+    # 시드 품목에는 소유 검토 건이 없다(created_by_review·REFERS_TO.review_id 없음, CR-002 D3·D8)
+    errors: list[str] = []  # 문제를 모두 모아 한 번에 보고하고 트랜잭션 전체를 롤백한다(출처 문제가 다른 오류에 묻히지 않게)
     for row in plan.parts:
-        record = tx.run(product_queries.UPSERT_PART, part_no=row.part_no, class_code=row.class_code, values=row.values,
-                        blocking_key=row.blocking_key, review_id=SEED_REVIEW_ID).single()
-        if record is None:
-            raise SeedError([f"{row.part_no}: Neo4j에 클래스 {row.class_code}가 없다(ontology sync 먼저)"])
-        linked = tx.run(product_queries.RELINK_CONCEPT_VALUES, part_no=row.part_no, concepts=row.concepts,
-                        concept_props=row.concept_props).single()["linked"]
-        if linked != len(row.concepts):
-            raise SeedError([f"{row.part_no}: Neo4j에 없는 개념을 가리킨다({row.concepts})"])
-        for sp in row.supplier_parts:
-            taken = tx.run(product_queries.LINK_SUPPLIER_PART, part_no=row.part_no, source=SEED_SOURCE,
-                           review_id=SEED_REVIEW_ID, **sp).single()["taken"]
-            if taken:
-                raise SeedError([f"{row.part_no}: 협력사 품번 {sp['supplier_part_no']}이(가) 이미 {taken}에 연결돼 있다"])
+        errors += _write_seed_part(tx, row)
+    if errors:
+        raise SeedError(errors)
+    _reserve_seed_part_nos(tx, seqs)
     return len(plan.parts)
 
 
-def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path) -> SeedPlan:
-    """시드를 현재 스냅샷으로 검사한 뒤 트랜잭션 하나로 MERGE한다(멱등). 오류가 있으면 아무것도 쓰지 않는다."""
+def _write_seed_part(tx: ManagedTransaction, row: PartRow) -> list[str]:
+    """시드 품목 하나를 쓰고 문제 목록을 돌려준다. 출처가 seed가 아닌 기존 :Part(D7)에는 값·연결을 더 쓰지 않는다."""
+    record = tx.run(product_queries.UPSERT_PART, part_no=row.part_no, class_code=row.class_code, values=row.values,
+                    blocking_key=row.blocking_key, review_id=None, origin=ORIGIN_SEED).single()
+    if record is None:
+        return [f"{row.part_no}: Neo4j에 클래스 {row.class_code}가 없다(ontology sync 먼저)"]
+    problem = _seed_origin_problem(row.part_no, record["record_origin"])
+    if problem is not None:
+        return [problem]
+    errors = []
+    linked = tx.run(product_queries.RELINK_CONCEPT_VALUES, part_no=row.part_no, concepts=row.concepts,
+                    concept_props=row.concept_props).single()["linked"]
+    if linked != len(row.concepts):
+        errors.append(f"{row.part_no}: Neo4j에 없는 개념을 가리킨다({row.concepts})")
+    for sp in row.supplier_parts:
+        taken = tx.run(product_queries.LINK_SUPPLIER_PART, part_no=row.part_no, source=SEED_SOURCE,
+                       review_id=None, **sp).single()["taken"]
+        if taken:
+            errors.append(f"{row.part_no}: 협력사 품번 {sp['supplier_part_no']}이(가) 이미 {taken}에 연결돼 있다")
+    return errors
+
+
+def _seed_origin_problem(part_no: str, record_origin: str | None) -> str | None:
+    """UPSERT_PART가 돌려준 출처가 seed가 아니면 그 이유(D7). 검토 건·들여온 품목을 시드 값으로 덮어쓰지 않는다.
+    출처가 없으면 이전 전 데이터라 추정하지 않고 migrate parts를 안내한다. 비교는 Python에서 한다(D4, None도 걸린다)."""
+    if record_origin == ORIGIN_SEED:
+        return None
+    if record_origin is None:
+        return (f"{part_no}: 이미 있는 :Part에 출처 기록(record_origin)이 없다(이전 전 데이터). "
+                f"`{MIGRATE_PARTS}`를 먼저 실행한다")
+    return f"{part_no}: 출처가 {record_origin}인 품목이 이미 있다(시드 값으로 덮어쓰지 않는다)"
+
+
+def _reserve_seed_part_nos(tx: ManagedTransaction, seqs: dict[str, int]) -> None:
+    """T0: 현재 형식의 시드 품번마다 origin=seed, review_id=null인 used 예약을 MERGE하고 순번을 그 다음으로 올린다.
+    같은 번호를 검토 건이 이미 예약했으면(시드와 발급 번호의 충돌) 실패한다."""
+    if not seqs:
+        return
+    check_origin(ORIGIN_SEED)
+    clashes = []
+    for part_no in seqs:
+        record = tx.run(product_queries.MERGE_SEED_RESERVATION, part_no=part_no, origin=ORIGIN_SEED,
+                        review_origin=ORIGIN_REVIEW).single()
+        if record["origin"] != ORIGIN_SEED:
+            clashes.append(f"{part_no}: 검토 건 {record['review_id']}이(가) 이미 예약한 번호다({record['status']})")
+    if clashes:
+        raise SeedError(clashes)
+    tx.run(product_queries.RAISE_PART_SEQUENCE, next=max(seqs.values()) + 1).consume()
+
+
+def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path, *, fmt: PartNoFormat) -> SeedPlan:
+    """시드를 현재 스냅샷과 품번 형식으로 검사한 뒤 트랜잭션 하나로 MERGE한다(멱등). 오류가 있으면 아무것도 쓰지 않는다.
+    fmt는 부르는 쪽이 넘긴다(운영은 settings.part_no.to_format())."""
     plan = plan_seed(snapshot, seed_dir)
     client.schema(ddl.ALL)
-    client.write(_write_seed, plan=plan)
+    client.write(_write_seed, plan=plan, fmt=fmt)
     return plan

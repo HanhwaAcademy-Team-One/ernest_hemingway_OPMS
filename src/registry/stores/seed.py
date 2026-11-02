@@ -16,8 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.terms import normalize_part_no
 
-SEED_REVIEW_ID = "seed"  # 시드 품목의 created_by_review와 REFERS_TO.review_id
-SEED_SOURCE = "seed"
+SEED_SOURCE = "seed"  # 시드 협력사 품번 연결의 REFERS_TO.source(협력사 품번을 어디서 얻었나, CR-002 D8). 출처 상수가 아니다
 
 
 class _Seed(BaseModel):
@@ -66,8 +65,10 @@ class SeedPlan:
     warnings: list[str]
 
 
-def supplier_part_key(supplier: str, supplier_part_no: str) -> str:
-    return f"{supplier}|{normalize_part_no(supplier_part_no)}"
+def supplier_part_key(supplier: str, supplier_part_no: str) -> str | None:
+    """:SupplierPart.key. 비교 키가 빈 협력사 품번('-'·'/')은 협력사 품번이 아니라 None이다(조회·저장하지 않는다)."""
+    key = normalize_part_no(supplier_part_no)
+    return f"{supplier}|{key}" if key else None
 
 
 def read_seed(seed_dir: Path) -> tuple[dict[str, SeedSupplier], list[SeedPart]]:
@@ -110,6 +111,9 @@ def plan_seed(snapshot: CompiledOntology, seed_dir: Path) -> SeedPlan:
                 errors.append(f"{where}: 협력사 {sp.supplier}이(가) suppliers.yaml에 없다")
                 continue
             key = supplier_part_key(sp.supplier, sp.supplier_part_no)
+            if key is None:
+                errors.append(f"{where}: 협력사 품번 {sp.supplier_part_no!r}의 비교 키가 비었다(구분 기호뿐)")
+                continue
             if seen_keys.setdefault(key, part.part_no) != part.part_no:
                 errors.append(f"{where}: 협력사 품번 {sp.supplier_part_no}이(가) {seen_keys[key]}에도 있다")
             supplier_parts.append({"supplier": sp.supplier, "supplier_part_no": sp.supplier_part_no, "key": key})

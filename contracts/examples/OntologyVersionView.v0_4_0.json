@@ -1,0 +1,40 @@
+{
+  "summary": {
+    "version": "0.4.0",
+    "hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+    "current": true,
+    "applied_at": "2026-11-01T01:00:00+00:00",
+    "applied_by": "admin",
+    "git_commit": "4418d2e",
+    "git_dirty": false,
+    "compiler_version": "1",
+    "previous_version": "0.3.0"
+  },
+  "counts": {
+    "classes": 7,
+    "leaf_classes": 3,
+    "properties": 9,
+    "concepts": 8,
+    "schemes": 2,
+    "units": 4,
+    "rules": 2,
+    "terms": 18
+  },
+  "snapshot_problem": null,
+  "current_compiler_version": "1",
+  "proposals": [
+    {
+      "proposal_id": "01JBX8W0A2C4E6G8J0M2P4S6VK",
+      "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
+      "review_no": "rv-0008",
+      "target_class": "HexNut",
+      "new_codes": [
+        "Class:HexNut",
+        "Class:Nut"
+      ],
+      "decided_by": "admin",
+      "applied_version": "0.4.0",
+      "introduced": true
+    }
+  ]
+}

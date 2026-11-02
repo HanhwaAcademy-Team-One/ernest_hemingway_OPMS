@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, get_args
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, get_args
 
 from registry.issues import issue_kind
 from registry.state import Issue, Stage
+
+if TYPE_CHECKING:
+    from registry.stores.ops_repo import TaskStatus
 
 STAGE_ORDER: tuple[Stage, ...] = get_args(Stage)
 
 FULL_ACTIONS = ["approve", "edit", "set_class", "reject"]
 CLASS_ONLY_ACTIONS = ["set_class", "reject"]
+RECHECK = "recheck"  # 중복 다시 확인(CR-004 D6·D7). allowed_actions에는 넣지 않고 resume_actions_for가 더한다
 
 _RESUME: tuple[Stage, ...] = ("reserve", "register")
+
+# 재개(웹 A-06·A-07·A-12·A-13·A-19, CLI resume, service.resume_run)가 '처리 중'으로 들어가는 상태(CR-008 P18, B2-FIX S1).
+# 검토 대기 하나뿐이다. needs_review(auto 보류)는 interrupt에서 멈춘 것이 아니라 재개 대상이 아니다
+RESUME_FROM: frozenset[TaskStatus] = frozenset({"in_review"})
 
 # 무효화 표: 사건 이름 -> 비울 단계. review 단계는 review가 재개 때마다 자기 단계로 교체하므로 넣지 않는다.
 # 새 사건을 더하면 tests/unit/test_lifecycle.py의 표 기반 테스트에도 한 줄 더한다
@@ -77,11 +85,26 @@ def is_extracted(state: Mapping[str, Any]) -> bool:
 
 
 def allowed_actions(state: Mapping[str, Any]) -> list[str]:
-    """payload의 allowed_actions이자 재개 값 검증 기준. 추출 전이면 set_class·reject만.
+    """payload의 allowed_actions: 승인 흐름의 주 조치(payload에 저장, gold가 고정). 추출 전이면 set_class·reject만.
 
+    재개 값 검증 기준은 이 값이 아니라 resume_actions다(CR-004 D7).
     approve가 허용돼도 approve_blockers가 있으면 화면은 approve를 비활성으로 그린다.
     """
     return list(FULL_ACTIONS if is_extracted(state) else CLASS_ONLY_ACTIONS)
+
+
+def resume_actions_for(allowed: Sequence[str]) -> list[str]:
+    """재개로 받는 전체 조치(CR-004 D7). allowed는 allowed_actions(State에서 계산한 값이나 payload에 저장된 값)다.
+
+    중복 다시 확인(recheck)은 추출 뒤(allowed가 FULL_ACTIONS를 모두 포함)에만 더한다.
+    decision(재개 값 검증)·views(DraftView.resume_actions)·requests(A-19 사전 검사)가 이 함수 하나를 쓴다.
+    """
+    return [*allowed, RECHECK] if set(FULL_ACTIONS) <= set(allowed) else list(allowed)
+
+
+def resume_actions(state: Mapping[str, Any]) -> list[str]:
+    """재개 값 검증 기준(State). payload의 allowed_actions(승인 흐름의 주 조치)와 다르다(CR-004 D7)."""
+    return resume_actions_for(allowed_actions(state))
 
 
 def has_issue(state: Mapping[str, Any], stage: Stage, code: str) -> bool:

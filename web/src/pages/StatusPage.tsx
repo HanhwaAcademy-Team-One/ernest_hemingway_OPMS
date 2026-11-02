@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { listDocuments, processDocument } from '../api/client';
-import type { DocumentView } from '../contract.gen';
-import { ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError } from '../components/ui';
+import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
+import type { DocumentPage, DocumentView, UploadBatchRef } from '../contract.gen';
+import {
+  Button, DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
+} from '../components/ui';
+import { partPath, reviewPath } from '../lib/paths';
+import BatchModal from './BatchModal';
 
 const POLL_MS = 2000;
+const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
 const TOTAL = STAGE_ORDER.length;
 type DocStatus = DocumentView['status'];
 
@@ -50,35 +55,56 @@ const METRICS: { key: MetricKey; label: string; icon: string; tone: string; bar:
 ];
 
 export default function StatusPage() {
-  const [docs, setDocs] = useState<DocumentView[] | null>(null);
+  const [data, setData] = useState<DocumentPage | null>(null);
+  const [page, setPage] = useState(1);
   const [error, setError] = useState<ShownError | null>(null);
+  const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
+  const closeBatch = useCallback(() => setBatch(null), []);
   const navigate = useNavigate();
 
+  // 마지막으로 보낸 목록 요청만 화면에 쓴다. 폴링·새로고침·처리 시작 뒤 다시 읽기가 겹치면 늦게 도착한 이전 응답이
+  // 새 목록(처리 중)을 덮고 폴링까지 끄기 때문이다(ProposalReviewPage의 seq와 같은 방식)
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     try {
-      const { items } = await listDocuments({ size: 200 }); // A-11
-      setDocs(items);
+      const next = await listDocuments({ page, size: PAGE_SIZE }); // A-11
+      if (n !== seq.current) return;
+      setData(next);
       setError(null);
     } catch (e) {
-      setError(asError(e));
+      if (n === seq.current) setError(asError(e));
     }
-  }, []);
+  }, [page]);
   useEffect(() => { void load(); }, [load]);
   // 처리 중인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
+  const docs = data?.items ?? null;
   const polling = !!docs?.some((d) => d.status === 'processing');
   usePolling(() => { void load(); }, POLL_MS, polling);
 
-  async function retry(d: DocumentView) {
+  // 처리를 요청 중인 문서. 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
+  // 다시 읽은 목록이 그 행의 새 상태를 보일 때까지 막는다(그 전에 다시 누르면 같은 문서에 A-02가 또 나가 409가 된다)
+  const starting = useRef(new Set<string>());
+  const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(new Set());
+  async function process(d: DocumentView) {
+    if (starting.current.has(d.doc_id)) return;
+    starting.current.add(d.doc_id);
+    setStartingIds(new Set(starting.current));
     try {
-      await processDocument(d.doc_id); // A-02: failed면 실패한 노드부터 다시 실행
-      void load();
+      await processDocument(d.doc_id); // A-02: uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
+      await load();
     } catch (e) {
       setError(asError(e));
+    } finally {
+      starting.current.delete(d.doc_id);
+      setStartingIds(new Set(starting.current));
     }
   }
 
   const list = docs ?? [];
-  const total = list.length;
+  const shown = list.length;
+  const total = data?.total ?? 0; // 전체 문서 수는 서버 total. 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
   const has = (...s: DocStatus[]) => list.filter((d) => s.includes(d.status)).length;
   const count: Record<MetricKey, number> = {
     all: total,
@@ -138,11 +164,17 @@ export default function StatusPage() {
               <span className={`font-body-sm text-body-sm ${m.key === 'all' ? 'text-outline' : m.tone}`}>{m.unit}</span>
             </div>
             <div className={`w-full h-1 rounded mt-space-sm overflow-hidden ${m.soft}`}>
-              <div className={`h-full ${m.bar}`} style={{ width: total ? `${(count[m.key] / total) * 100}%` : 0 }} />
+              <div className={`h-full ${m.bar}`} style={{ width: shown ? `${(m.key === 'all' ? 1 : count[m.key] / shown) * 100}%` : 0 }} />
             </div>
           </div>
         ))}
       </div>
+      {total > shown && (
+        <p className="-mt-space-sm flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
+          <Icon name="info" size={16} className="text-status-proc" />
+          상태별 수는 이 쪽({shown}건) 기준입니다. 전체 {total}건은 아래에서 쪽을 넘겨 보세요
+        </p>
+      )}
 
       <ErrorBanner error={error} />
 
@@ -187,7 +219,14 @@ export default function StatusPage() {
                     <td className="py-space-md px-space-md">
                       <div className="flex flex-col">
                         <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
+                        {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
                         <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
+                        {d.batch && (
+                          <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
+                            className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
+                            <Icon name={d.batch.kind === 'archive' ? 'folder_zip' : 'folder'} size={12} /><span>{d.batch.filename}</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td className="py-space-md px-space-md">
@@ -210,20 +249,30 @@ export default function StatusPage() {
                     <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>
                     <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>
                     <td className="py-space-md px-space-md text-right whitespace-nowrap">
+                      {d.source_kind !== null && (
+                        <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />
+                      )}
                       {d.status === 'in_review' && (
-                        <button type="button" onClick={() => navigate(`/review/${d.review_id}`)}
+                        <button type="button" onClick={() => navigate(reviewPath(d.review_id))}
                           className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
                           <Icon name="rule" size={16} /><span>검토하기</span>
                         </button>
                       )}
+                      {d.status === 'uploaded' && (
+                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.doc_id)}
+                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                          <Icon name="play_arrow" size={14} /><span>처리 시작</span>
+                        </button>
+                      )}
                       {d.status === 'failed' && (
-                        <button type="button" onClick={() => void retry(d)}
-                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold">
+                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.doc_id)}
+                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                           <Icon name="replay" size={14} /><span>다시 처리</span>
                         </button>
                       )}
+                      {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
                       {d.status === 'registered' && d.part_no && (
-                        <Link to={`/parts/${d.part_no}`}
+                        <Link to={partPath(d.part_no)}
                           className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
                           <Icon name="dataset" size={14} /><span>부품 보기</span>
                         </Link>
@@ -236,9 +285,17 @@ export default function StatusPage() {
           </table>
         </div>
         <div className="p-space-md bg-surface-container-lowest flex items-center justify-between gap-space-md">
-          <span className="font-label-sm text-label-sm text-outline">표시 중: {total} / {total} 문서</span>
+          <span className="font-label-sm text-label-sm text-outline">표시 중: {shown} / {total} 문서</span>
+          {data && data.total > data.size && (
+            <nav aria-label="쪽 이동" className="flex items-center gap-space-sm">
+              <Button variant="secondary" icon="chevron_left" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>이전</Button>
+              <span className="font-tabular-data text-on-surface-variant">{data.page} / {pages}</span>
+              <Button variant="secondary" icon="chevron_right" disabled={data.page >= pages} onClick={() => setPage(data.page + 1)}>다음</Button>
+            </nav>
+          )}
         </div>
       </div>
+      {batch && <BatchModal batch={batch} onClose={closeBatch} />}
     </div>
   );
 }

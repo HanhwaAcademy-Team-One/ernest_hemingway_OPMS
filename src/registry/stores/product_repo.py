@@ -1,7 +1,10 @@
 """제품 마스터 저장소(PRD 10.6절). 노드는 ProductRepo Protocol에만 의존한다(원칙 9).
 
-조회(find_by_supplier_part, find_candidates, get_part)는 Step 7, 품번 예약(reserve_part_no, void_reservation)과
+조회(find_by_supplier_part, find_candidates, get_part)는 Step 7, 품번 예약(reserve_part_no, void_active_reservation)과
 등록(register_part, 10.7절 등록 순서 2~6)은 Step 8이다. 테스트·gold·데모 백엔드는 같은 의미의 InMemoryProductRepo를 쓴다.
+
+예약 상태 기계(CR-001 3절 #neo4j): (없음) → active(T1) → used(T3) | void(T4·T5·T6). 형식은 PartNoFormat 하나에서 오고
+:Sequence(name='part')에 기록해 고정한다. 두 구현 모두 생성자로 형식을 받는다(조립은 context.build_backend·_demo_backend).
 
 register_part는 트랜잭션만 맡는다. 중복 재판정(similarity)과 재검증(CompiledOntology.validate)은 호출하는 쪽(register 노드)이
 함수로 넘긴다. 그래서 판단 규칙은 저장소 구현마다 다시 쓰지 않는다.
@@ -9,19 +12,25 @@ register_part는 트랜잭션만 맡는다. 중복 재판정(similarity)과 재�
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-from registry.issues import ISSUE_CODES
 from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
+from registry.origin import ORIGIN_REVIEW, check_origin
+from registry.part_no import (
+    VOID_LINKED, PartNoExhausted, PartNoFormat, PartNoFormatMismatch, PartNoFormatUnrecorded, check_void_reason,
+)
 from registry.state import DupCandidate, Issue
 from registry.stores import product_queries as q
-from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.seed import supplier_part_key
+from registry.stores.neo4j_client import Neo4jClient, ReadTimedOut
+from registry.stores.seed import SeedError, supplier_part_key
 
-PART_NO_FORMAT = "P-{:06d}"  # 신규 품번 형식(가정 3절 '품번 형식·순번')
+log = logging.getLogger(__name__)
+
+RESERVATION_NOT_ACTIVE = "reservation_not_active"  # D-b: part_no_collision 롤백의 data.reason
 # 예약할 때 순번부터 한 번에 살피는 후보 번호 수. 정상 운영에서는 순번 자리가 비어 있어 첫 후보로 끝난다.
 # 순번이 이보다 많이 되돌려졌으면(창 안이 모두 예약됨) 조용히 계속 훑지 않고 멈춘다. :Sequence가 크게 손상된 것이라 사람이 확인해야 하고,
 # 훑는 동안 순번 잠금을 쥐고 있어 다른 예약·등록이 모두 기다린다. 후보 목록은 쿼리 파라미터 하나로 넘긴다(8자 × 1000개)
@@ -57,6 +66,22 @@ class RegisterResult:
     final_values: dict[str, Any] = field(default_factory=dict)  # 마스터에 남은 값(link면 기존 품번 값)
 
 
+@dataclass(frozen=True)
+class CandidateScope:
+    """검색 후보 범위 하나(CR-005 PS10). blocking_keys가 None이면 그 클래스들의 품목 전부, 아니면 그 키 중 하나인 것."""
+
+    class_codes: tuple[str, ...]
+    blocking_keys: tuple[str, ...] | None
+
+
+class SearchTimedOut(RuntimeError):
+    """search_candidates의 후보 읽기가 시한(settings part_search.query_timeout_seconds)을 넘었다(B2-FIX-B). 라우트가 503으로 바꾼다."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        super().__init__(f"검색 후보 읽기가 시한 {timeout_seconds}초를 넘었다")
+        self.timeout_seconds = timeout_seconds
+
+
 class Rollback(Exception):
     """트랜잭션을 되돌리고 결과를 돌려주는 신호(Neo4j 관리 트랜잭션은 예외로 롤백한다)."""
 
@@ -80,17 +105,22 @@ class ProductRepo(Protocol):
         """{part_no, class_code, values} | None."""
 
     def reserve_part_no(self, review_id: str) -> str:
-        """같은 review_id면 활성 예약 번호를 그대로, 없으면 순번을 올려 새로 예약한다."""
+        """같은 review_id면 active 예약 번호(T2)나 used 예약 번호(T7, D-c)를 그대로, 없으면 순번을 올려 새로 예약한다(T1).
+        형식이 :Sequence 기록과 다르면 PartNoFormatMismatch, 기록 없이 발급 이력이 있으면 PartNoFormatUnrecorded,
+        상한을 넘으면 PartNoExhausted. 새 번호는 예약도 :Part도 없는 번호뿐이다(R2)."""
 
-    def void_reservation(self, review_id: str, part_no: str, reason: str) -> None:
-        """예약을 폐기한다(노드·번호는 지우지 않고 voided_at·void_reason을 남긴다). 다음 reserve_part_no는 새 번호를 받는다.
-        reason은 issues.py에 등록된 이슈 코드(예: part_no_collision)."""
+    def void_active_reservation(self, review_id: str, reason: str) -> str | None:
+        """그 검토 건의 active 예약을 폐기하고 그 번호를 돌려준다. 없으면(이미 used·void) 아무것도 하지 않고 None.
+        노드·번호는 지우지 않고 voided_at·void_reason을 남긴다. reason은 part_no.VOID_REASONS 중 하나(아니면 ValueError, 쓰지 않음)."""
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
-        """등록 순서 2~6을 트랜잭션 하나로."""
+        """등록 순서 2~6을 트랜잭션 하나로. 커밋 직전에 신규면 예약을 used로(T3, active가 아니면 part_no_collision 롤백, D-b),
+        연결이면 남은 active 예약을 void(linked)로(T4) 바꾼다. dry_run은 그 뒤에 통째로 롤백한다."""
 
-    def parts_created_by_review(self) -> list[dict[str, str]]:
-        """[{part_no, review_id}]. 검토 건이 신규 등록한 품목(reconcile)."""
+    def parts_created_by_review(self) -> list[dict[str, str | None]]:
+        """[{part_no, review_id}] 품번순. record_origin=review인 품목(검토 건이 신규 등록, reconcile, CR-002 D6).
+        review_id는 그 품목의 created_by_review다(P2 위반이면 None일 수 있다. reconcile 검사 7a가 보고한다).
+        출처가 없는 품목(이전 전)은 추정하지 않고 빠진다."""
 
     # ---- 웹 조회(Step 10). 모두 읽기 전용
     def list_parts(self, class_codes: list[str] | None, q: str | None, page: int,
@@ -99,14 +129,21 @@ class ProductRepo(Protocol):
         q는 품번이나 속성값에 부분 일치(대소문자 무시). 최근 등록부터."""
 
     def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
-        """{part_no, class_code, values, created_at, created_by_review,
-        supplier_parts: [{supplier, supplier_name, supplier_part_no, source}], doc_ids}."""
+        """{part_no, class_code, values, created_at, created_by_review, record_origin,
+        supplier_parts: [{supplier, supplier_name, supplier_part_no, source}], doc_ids}. 품목이 없으면 None.
+        record_origin은 origin.ORIGINS 중 하나이고, 출처 기록이 없는 품목(이전 전)이면 추정하지 않고 None 그대로다(CR-002 D10)."""
 
     def list_suppliers(self) -> list[dict[str, str]]:
         """[{code, name}] 코드순."""
 
     def count_by_class(self) -> dict[str, int]:
         """클래스 코드 → 그 클래스에 직접 속한 품목 수(하위 클래스 합은 호출하는 쪽이 낸다)."""
+
+    def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+        """[{part_no, class_code, values, created_at, created_ms}](순서 없음, part_no 중복 없음, CR-005 PS10).
+        한 읽기 트랜잭션에서 scopes를 차례로 읽고, 중복을 지운 수가 limit개가 되면 더 읽지 않는다(호출하는 쪽이 limit = 상한 + 1로
+        '넘침'을 안다). values는 _view와 같이 메타 필드를 뺀다. created_at은 표시 문자열, created_ms는 정렬용 epoch 밀리초(없으면 None).
+        일치·점수 판단은 하지 않는다(part_search가 한다). 시한을 건 구현은 넘으면 SearchTimedOut(B2-FIX-B)."""
 
 
 class ReservationWindowFull(RuntimeError):
@@ -118,15 +155,67 @@ class ReservationWindowFull(RuntimeError):
         self.start = start
 
 
-def reserve_candidates(start: int) -> list[str]:
-    """순번부터 차례로 RESERVE_SCAN_WINDOW개 후보 번호."""
-    return [PART_NO_FORMAT.format(n) for n in range(start, start + RESERVE_SCAN_WINDOW)]
+def reserve_candidates(fmt: PartNoFormat, start: int) -> list[str]:
+    """순번부터 차례로 RESERVE_SCAN_WINDOW개 후보 번호. 창은 형식의 상한(max)에서 자른다. 순번이 이미 상한을 넘었으면 PartNoExhausted."""
+    if start > fmt.max:
+        raise PartNoExhausted(fmt, start)
+    return [fmt.format(n) for n in range(start, min(start + RESERVE_SCAN_WINDOW, fmt.max + 1))]
 
 
-def check_void_reason(reason: str) -> None:
-    """예약 폐기 이유는 등록된 이슈 코드만(D20)."""
-    if reason not in ISSUE_CODES:
-        raise ValueError(f"예약 폐기 이유는 issues.py에 등록된 이슈 코드여야 한다: {reason!r}")
+def no_free_number(fmt: PartNoFormat, start: int) -> RuntimeError:
+    """후보 창에 빈 번호가 없을 때의 예외. 창이 상한까지 닿았으면 남은 번호가 없는 것이고(PartNoExhausted),
+    아니면 순번이 되돌려진 것이다(ReservationWindowFull)."""
+    if start + RESERVE_SCAN_WINDOW - 1 >= fmt.max:
+        return PartNoExhausted(fmt, fmt.max + 1)
+    return ReservationWindowFull(start)
+
+
+def format_to_record(fmt: PartNoFormat, prefix: str | None, digits: int | None, sequence_next: int,
+                     issued: Callable[[], bool]) -> bool:
+    """:Sequence에 기록된 형식(prefix, digits)과 설정을 비교한다(CR-001 5절). True면 현재 설정을 기록해야 한다.
+    - 둘 다 없음: 순번이 1이고 발급 이력(issued)이 없으면 기록, 아니면 PartNoFormatUnrecorded
+    - 하나만 있음(손상)이거나 설정과 다름: PartNoFormatMismatch"""
+    if prefix is None and digits is None:
+        if sequence_next == 1 and not issued():
+            return True
+        raise PartNoFormatUnrecorded(fmt)
+    if prefix != fmt.prefix or digits != fmt.digits:
+        raise PartNoFormatMismatch(fmt, prefix, digits)
+    return False
+
+
+def lock_part_sequence(tx: Any, fmt: PartNoFormat) -> int:
+    """:Sequence 잠금 → 형식 판단(필요하면 기록) → 순번. 예약과 seed load 트랜잭션의 첫 쓰기다. 형식이 맞지 않으면 쓰기 전에 예외."""
+    seq = tx.run(q.LOCK_PART_SEQUENCE, prefix=fmt.prefix, digits=fmt.digits).single()
+    start = int(seq["next"])
+    if format_to_record(fmt, seq["prefix"], seq["digits"], start,
+                        lambda: bool(tx.run(q.HAS_ISSUED_RESERVATIONS, review_origin=ORIGIN_REVIEW).single()["issued"])):
+        tx.run(q.RECORD_PART_NO_FORMAT, prefix=fmt.prefix, digits=fmt.digits).consume()
+    return start
+
+
+def seed_reservation_seqs(fmt: PartNoFormat, part_nos: list[str]) -> dict[str, int]:
+    """시드 품번 중 현재 형식인 것의 {품번: 순번}(T0 대상). 현재 접두어로 시작하지 않으면 예약 없이 적재한다(D-a2).
+    접두어는 같은데 형식이 틀리면 SeedError(V1). 쓰기 전에 부른다."""
+    seqs: dict[str, int] = {}
+    errors: list[str] = []
+    for part_no in part_nos:
+        seq = fmt.seq_of(part_no)
+        if seq is not None:
+            seqs[part_no] = seq
+        elif part_no.startswith(fmt.prefix):
+            errors.append(f"{part_no}: 품번 접두어({fmt.prefix})는 같은데 형식이 다르다. 기대 형식 예: {fmt.format(1)}")
+    if errors:
+        raise SeedError(errors)
+    return seqs
+
+
+def void_active_in(tx: Any, review_id: str, reason: str) -> str | None:
+    """열린 트랜잭션에서 그 검토 건의 active 예약을 폐기한다(T4·T5·T6). 폐기한 번호, 없으면 None."""
+    check_void_reason(reason)
+    voided = [str(r["part_no"]) for r in tx.run(q.VOID_ACTIVE_RESERVATION, review_id=review_id, reason=reason,
+                                                     review_origin=ORIGIN_REVIEW)]
+    return voided[0] if voided else None
 
 
 def revalidation_errors(issues: list[Issue]) -> list[str]:
@@ -139,12 +228,56 @@ def _view(record: Any) -> dict[str, Any]:
     return {"part_no": record["part_no"], "class_code": record["class_code"], "values": values}
 
 
+def _search_row(record: Any) -> dict[str, Any]:
+    ms = record["created_ms"]
+    return {**_view(record), "created_at": record["created_at"], "created_ms": None if ms is None else int(ms)}
+
+
+def _search_in(tx: Any, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+    """search_candidates의 트랜잭션 본문. part_no로 중복을 지우며 limit개가 되면 멈춘다(CR-005 PS10)."""
+    found: dict[str, dict[str, Any]] = {}
+    for scope in scopes:
+        if len(found) >= limit:
+            break
+        _read_scope(tx, scope, limit, found)
+    return list(found.values())
+
+
+def _read_scope(tx: Any, scope: CandidateScope, limit: int, found: dict[str, dict[str, Any]]) -> None:
+    """scope 하나를 LIMIT limit으로 읽는다. 앞 scope에서 읽은 품목이 다시 나와도(read committed에서 클래스가 바뀐 품목)
+    새 품목 limit - len(found)개를 채울 수 있는 크기다. 받은 행이 LIMIT을 채웠는데 새 품목이 모자라면(같은 품목이 이 scope에서
+    두 번 나옴) LIMIT을 두 배로 다시 읽는다. 조용히 덜 읽어 '넘침'을 놓치지 않게 한다."""
+    if scope.blocking_keys is None:
+        query, params = q.SEARCH_CANDIDATES_SCOPE, {"class_codes": list(scope.class_codes)}
+    else:
+        query = q.SEARCH_CANDIDATES_BLOCKED
+        params = {"class_codes": list(scope.class_codes), "blocking_keys": list(scope.blocking_keys)}
+    window = limit
+    while len(found) < limit:
+        rows = list(tx.run(query, **params, limit=window))
+        for record in rows:
+            if len(found) >= limit:
+                return
+            found.setdefault(record["part_no"], _search_row(record))
+        if len(rows) < window or len(found) >= limit:
+            return
+        window *= 2
+        # 드문 경로(읽는 사이 클래스가 바뀐 품목이 이 scope에서 겹침). 자주 보이면 동시 등록·이전과 겹친 것이라 남긴다(B2-FIX-B)
+        log.info("검색 후보 scope %s에서 같은 품목이 겹쳐 LIMIT을 %d로 늘려 다시 읽는다(새 품목 %d/%d)",
+                 scope.class_codes, window, len(found), limit)
+
+
 class Neo4jProductRepo:
-    def __init__(self, client: Neo4jClient) -> None:
+    def __init__(self, client: Neo4jClient, *, fmt: PartNoFormat, search_timeout_seconds: float | None = None) -> None:
         self.client = client
+        self.fmt = fmt  # 기본값이 없다. 운영은 settings.part_no.to_format(), 테스트는 tests.conftest.part_no_format()
+        # 검색 후보 읽기 시한(B2-FIX-B). 운영은 settings.part_search.query_timeout_seconds(context.build_backend), None이면 서버 기본
+        self.search_timeout_seconds = search_timeout_seconds
 
     def find_by_supplier_part(self, supplier: str, supplier_part_no: str) -> str | None:
         key = supplier_part_key(supplier, supplier_part_no)
+        if key is None:  # 비교 키가 빈 협력사 품번은 '없음'이다. 이전에 저장된 빈 키 노드에도 매치하지 않는다
+            return None
         record = self.client.read(lambda tx: tx.run(q.FIND_BY_SUPPLIER_PART, key=key).single())
         return None if record is None else record["part_no"]
 
@@ -166,30 +299,33 @@ class Neo4jProductRepo:
         return None if record is None else _view(record)
 
     def reserve_part_no(self, review_id: str) -> str:
-        def work(tx: Any) -> str:
-            # 잠금을 확인보다 먼저 잡는다. 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게,
-            # 두 번째 트랜잭션은 여기서 첫 번째의 커밋을 기다린 뒤 active를 확인한다(product_queries의 예약 순서 주석)
-            start = int(tx.run(q.LOCK_PART_SEQUENCE).single()["next"])
-            active = tx.run(q.GET_ACTIVE_RESERVATION, review_id=review_id).single()
-            if active is not None:
-                return str(active["part_no"])
-            # 이미 예약된 번호는 건너뛴다(순번이 되돌려져도 폐기·사용 번호를 다시 내지 않는다). 후보 창을 쿼리 하나로 살핀다
-            free = tx.run(q.FIRST_FREE_PART_NO, part_nos=reserve_candidates(start)).single()
-            if free is None:
-                raise ReservationWindowFull(start)
-            part_no = str(free["part_no"])
-            tx.run(q.SET_PART_SEQUENCE, next=start + int(free["offset"]) + 1).consume()
-            tx.run(q.CREATE_RESERVATION, review_id=review_id, part_no=part_no).consume()
-            return part_no
-        return self.client.write(work)
+        return self.client.write(lambda tx: self.reserve_in(tx, review_id))
 
-    def void_reservation(self, review_id: str, part_no: str, reason: str) -> None:
+    def reserve_in(self, tx: Any, review_id: str) -> str:
+        """예약 트랜잭션 본문(T1·T2·T7). 잠금 확인 테스트가 열린 트랜잭션에서 직접 부른다."""
+        # 잠금을 확인보다 먼저 잡는다. 같은 review_id의 동시 예약이 둘 다 'active 없음'을 보고 번호를 둘 만들지 않게,
+        # 두 번째 트랜잭션은 여기서 첫 번째의 커밋을 기다린 뒤 확인한다(product_queries의 예약 순서 주석)
+        start = lock_part_sequence(tx, self.fmt)
+        existing = tx.run(q.GET_REVIEW_RESERVATION, review_id=review_id, review_origin=ORIGIN_REVIEW).single()
+        if existing is not None:
+            return str(existing["part_no"])
+        # 예약된 번호와 :Part가 있는 번호는 건너뛴다(R2). 후보 창을 쿼리 하나로 살핀다
+        free = tx.run(q.FIRST_FREE_PART_NO, part_nos=reserve_candidates(self.fmt, start)).single()
+        if free is None:
+            raise no_free_number(self.fmt, start)
+        part_no = str(free["part_no"])
+        check_origin(ORIGIN_REVIEW)
+        tx.run(q.SET_PART_SEQUENCE, next=start + int(free["offset"]) + 1).consume()
+        tx.run(q.CREATE_RESERVATION, review_id=review_id, part_no=part_no, origin=ORIGIN_REVIEW).consume()
+        return part_no
+
+    def void_active_reservation(self, review_id: str, reason: str) -> str | None:
         check_void_reason(reason)
-        self.client.write(lambda tx: tx.run(q.VOID_RESERVATION, review_id=review_id, part_no=part_no,
-                                            reason=reason).consume())
+        return self.client.write(lambda tx: void_active_in(tx, review_id, reason))
 
-    def parts_created_by_review(self) -> list[dict[str, str]]:
-        return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW)])
+    def parts_created_by_review(self) -> list[dict[str, str | None]]:
+        return self.client.read(lambda tx: [r.data() for r in tx.run(q.PARTS_CREATED_BY_REVIEW,
+                                                                      review_origin=ORIGIN_REVIEW)])
 
     def list_parts(self, class_codes: list[str] | None, q_text: str | None, page: int,
                    size: int) -> tuple[list[dict[str, Any]], int]:
@@ -207,6 +343,7 @@ class Neo4jProductRepo:
             if r is None:
                 return None
             return {**_view(r), "created_at": r["created_at"], "created_by_review": r["created_by_review"],
+                    "record_origin": r["record_origin"],
                     "supplier_parts": sorted(r["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
                     "doc_ids": list(r["doc_ids"])}
         return self.client.read(read)
@@ -216,6 +353,15 @@ class Neo4jProductRepo:
 
     def count_by_class(self) -> dict[str, int]:
         return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
+
+    def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
+        timeout = self.search_timeout_seconds
+        if timeout is None:
+            return self.client.read(lambda tx: _search_in(tx, scopes, limit))
+        try:
+            return self.client.read_timed(lambda tx: _search_in(tx, scopes, limit), timeout)
+        except ReadTimedOut as exc:
+            raise SearchTimedOut(exc.timeout_seconds) from exc
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         try:
@@ -228,6 +374,7 @@ class Neo4jProductRepo:
         if tx.run(q.ALREADY_REGISTERED, doc_id=r.doc_id, part_no=r.part_no).single() is not None:
             part = self._part(tx, r.part_no)
             return RegisterResult("committed", final_values=dict(part["values"]) if part else {})
+        tx.run(ontology_queries.LOCK_CURRENT_VERSION).consume()  # sync와 직렬화(CR-003 E8). 판정은 다음 줄에서 다시 읽은 버전으로
         current = tx.run(ontology_queries.CURRENT_VERSION_ONLY).single()
         if current is None or current["version"] != r.pinned_version:
             raise rolled_back("ontology_changed", **{"from": r.pinned_version,
@@ -248,6 +395,12 @@ class Neo4jProductRepo:
             raise rolled_back("revalidation_failed", props=errors)
         result = RegisterResult("committed", final_values=dict(part["values"]),
                                 data={"linked_part_errors": errors} if errors else {})
+        # 예약 상태 전환은 커밋과 같은 트랜잭션, dry_run 롤백 지점 앞(Q19). dry_run이면 함께 되돌려진다
+        if r.link:
+            void_active_in(tx, r.review_id, VOID_LINKED)  # T4. active가 없으면 아무것도 하지 않는다
+        elif tx.run(q.MARK_RESERVATION_USED, part_no=r.part_no, review_id=r.review_id,
+                    review_origin=ORIGIN_REVIEW).single() is None:
+            raise rolled_back("part_no_collision", part_no=r.part_no, reason=RESERVATION_NOT_ACTIVE)  # D-b
         if r.dry_run:
             raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))
         return result
@@ -258,12 +411,16 @@ class Neo4jProductRepo:
                     if d["verdict"] == "confirmed"]
         if appeared:  # 3-2 검토 중 같은 부품이 먼저 등록됐다
             raise Rollback(RegisterResult("stale", "duplicate_appeared", {"duplicates": appeared}))
+        check_origin(ORIGIN_REVIEW)
         created = tx.run(q.UPSERT_PART, class_code=r.class_code, part_no=r.part_no, review_id=r.review_id,
-                         values=r.values, blocking_key=r.blocking_key).single()
+                         origin=ORIGIN_REVIEW, values=r.values, blocking_key=r.blocking_key).single()
         if created is None:
             raise rolled_back("revalidation_failed", props=[], reason="class_missing", class_code=r.class_code)
-        if created["created_by_review"] != r.review_id:  # 3-3 다른 검토 건이 만든 품목
-            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=created["created_by_review"])
+        # 3-3 다른 검토 건이 만든 품목. Python !=로 비교해 소유자가 없는 품목(시드·들여옴, None)도 막는다(CR-002 D4·D5).
+        # SET p += $values는 이 확인보다 앞이지만 같은 트랜잭션이 롤백되므로 남지 않는다. record_origin은 진단용
+        if created["created_by_review"] != r.review_id:
+            raise rolled_back("part_no_collision", part_no=r.part_no, created_by_review=created["created_by_review"],
+                              record_origin=created["record_origin"])
         linked = tx.run(q.RELINK_CONCEPT_VALUES, part_no=r.part_no, concept_props=r.concept_props,
                         concepts=r.concepts).single()
         if (linked["linked"] if linked else 0) < len(r.concepts):
@@ -272,10 +429,10 @@ class Neo4jProductRepo:
     @staticmethod
     def _link_supplier_part(tx: Any, r: RegisterRequest) -> None:
         sp = r.supplier_part
-        if sp is None:
+        key = None if sp is None else supplier_part_key(sp["supplier"], sp["supplier_part_no"])
+        if sp is None or key is None:  # 비교 키가 빈 협력사 품번은 '없음'이다
             return
-        taken = tx.run(q.LINK_SUPPLIER_PART, part_no=r.part_no, supplier=sp["supplier"],
-                       key=supplier_part_key(sp["supplier"], sp["supplier_part_no"]),
+        taken = tx.run(q.LINK_SUPPLIER_PART, part_no=r.part_no, supplier=sp["supplier"], key=key,
                        supplier_part_no=sp["supplier_part_no"], source=sp["source"], review_id=r.review_id).single()
         if taken and taken["taken"]:
             raise rolled_back("supplier_part_taken", supplier_part_no=sp["supplier_part_no"], part_no=taken["taken"][0])

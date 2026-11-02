@@ -7,8 +7,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlalchemy import update
 
-from registry.stores.ops_repo import NoDraftEdits, SqlOpsRepo
+from registry.stores.ops_repo import ApiActionRow, NoDraftEdits, SqlOpsRepo
 
 
 @pytest.fixture
@@ -146,6 +147,8 @@ def test_add_missing_columns_is_idempotent(tmp_path: Path, pre_step10: bool) -> 
     open_once(path)
     assert snapshot(path) == first
     assert [c[1] for c in first[1]].count("supplier_part_no") == 1
+    for column in ("storage_key", "batch_id", "relative_path"):  # CR-006 컬럼 셋도 한 번씩
+        assert [c[1] for c in first[1]].count(column) == 1, column
     repo = SqlOpsRepo(f"sqlite:///{path.as_posix()}")
     try:
         doc = repo.get_source_doc("D1")
@@ -153,3 +156,81 @@ def test_add_missing_columns_is_idempotent(tmp_path: Path, pre_step10: bool) -> 
     finally:
         repo.close()
     path.unlink()  # 닫았으므로 지울 수 있다(Windows)
+
+
+# ---------------------------------------------------------------- CR-006: 보관 키·묶음 업로드
+
+
+def test_source_doc_storage_fields_and_conditional_set_storage_key(ops: SqlOpsRepo) -> None:
+    doc_id, _ = add_doc(ops, 1)
+    doc = ops.get_source_doc(doc_id)
+    assert doc is not None and (doc["storage_key"], doc["batch_id"], doc["relative_path"]) == (None, None, None)
+    assert ops.set_storage_key(doc_id, f"{doc_id}.txt") is True
+    assert ops.set_storage_key(doc_id, "OTHER.txt") is False  # null인 행만 바꾼다
+    assert ops.set_storage_key("NOT-IN-THIS-DB", "X.txt") is False
+    doc = ops.get_source_doc(doc_id)
+    assert doc is not None and doc["storage_key"] == f"{doc_id}.txt"
+    assert [r["storage_key"] for r in ops.documents_by_ids([doc_id])] == [f"{doc_id}.txt"]
+    second, _ = add_doc(ops, 2)
+    assert [d["doc_id"] for d in ops.list_source_docs()] == [doc_id, second]
+
+
+def add_batch_doc(ops: SqlOpsRepo, n: int, batch_id: str, relative_path: str) -> str:
+    doc_id, review_id = f"D{n:025d}", f"R{n:025d}"
+    ops.add_source_doc(doc_id=doc_id, doc_no=ops.next_display_no("doc"), filename=relative_path.rsplit("/", 1)[-1],
+                       path=f"p{n}", sha256="s", size_bytes=1, supplier=None, storage_key=f"{doc_id}.md",
+                       batch_id=batch_id, relative_path=relative_path)
+    ops.create_review_task(review_id=review_id, review_no=ops.next_display_no("rv"), doc_id=doc_id, status="uploaded")
+    return review_id
+
+
+def test_upload_batch_lifecycle_and_lookups(ops: SqlOpsRepo) -> None:
+    ops.add_upload_batch(batch_id="B1", kind="archive", filename="pack.zip", storage_key="archives/B1.zip",
+                         sha256="h", size_bytes=10, supplier="SupplierA")
+    ops.add_upload_batch(batch_id="B2", kind="folder", filename="dir", storage_key=None, sha256=None,
+                         size_bytes=None, supplier=None)
+    started = ops.get_upload_batch("B1")
+    assert started is not None and (started["status"], started["member_count"], started["skipped"]) == (
+        "registering", 0, [])
+    later = add_batch_doc(ops, 1, "B1", "pack/b.md")
+    first = add_batch_doc(ops, 2, "B1", "pack/A.md")
+    add_batch_doc(ops, 3, "B2", "dir/c.md")
+    skipped = [{"path": ".DS_Store", "reason": "system_file"}, {"path": "x.pdf", "reason": "unsupported_type"}]
+    ops.finish_upload_batch("B1", member_count=2, skipped=skipped)
+    done = ops.get_upload_batch("B1")
+    assert done is not None and (done["status"], done["member_count"], done["skipped"]) == ("complete", 2, skipped)
+    assert ops.get_upload_batch("NONE") is None
+    assert set(ops.upload_batches_by_ids(["B1", "B2", "NONE", "B1"])) == {"B1", "B2"}
+    assert ops.upload_batches_by_ids([]) == {}
+    assert [b["batch_id"] for b in ops.list_upload_batches(status="registering")] == ["B2"]
+    assert [b["batch_id"] for b in ops.list_upload_batches()] == ["B1", "B2"]
+    assert [t["review_id"] for t in ops.tasks_of_batch("B1")] == [first, later]  # relative_path(casefold) 순
+    assert ops.tasks_of_batch("NONE") == []
+    with pytest.raises(KeyError):
+        ops.finish_upload_batch("NONE", member_count=0, skipped=[])
+
+
+def test_latest_action_ties_in_a_round_pick_the_later_one(ops: SqlOpsRepo) -> None:
+    """같은 라운드의 작업이 여럿이면 나중에 만든 것(B2-FIX-B 동점 규칙). 단건·묶음 읽기가 같은 것을 고른다."""
+    _, rid = add_doc(ops, 1)
+    _, other = add_doc(ops, 2)
+    for action_id, created in ((f"{rid}-b", "2026-11-01T00:00:01+00:00"), (f"{rid}-a", "2026-11-01T00:00:02+00:00"),
+                               (f"{rid}-old", "2026-11-01T00:00:09+00:00")):
+        ops.create_action(action_id=action_id, review_id=rid, review_round=0 if action_id.endswith("old") else 1,
+                          kind="apply", request={})
+        with ops.write_session() as s:  # 만든 시각은 update_action으로 못 바꾼다(테스트가 순서를 정한다)
+            s.execute(update(ApiActionRow).where(ApiActionRow.action_id == action_id).values(created_at=created))
+    latest = ops.latest_action(rid)
+    assert latest is not None and latest["action_id"] == f"{rid}-a"  # 라운드가 먼저, 같은 라운드면 만든 시각
+    assert ops.latest_actions([rid, other]) == {rid: latest}
+
+
+def test_earlier_docs_skips_self_and_picks_the_first_other(ops: SqlOpsRepo) -> None:
+    first, _ = add_doc(ops, 1, sha="same")
+    second, _ = add_doc(ops, 2, sha="same")
+    third, _ = add_doc(ops, 3, sha="same")
+    alone, _ = add_doc(ops, 4, sha="alone")
+    found = ops.earlier_docs({first: "same", second: "same", third: "same", alone: "alone"})
+    assert {k: v["doc_id"] for k, v in found.items()} == {first: second, second: first, third: first}
+    for doc_id, sha in ((first, "same"), (second, "same"), (third, "same")):
+        assert found[doc_id] == ops.find_earlier_doc(sha, doc_id)

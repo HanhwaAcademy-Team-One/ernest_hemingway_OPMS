@@ -17,7 +17,7 @@ from registry.state import DupCandidate, PipelineState, PropValue
 from tests.ontology_util import FakeOntologySource
 
 Node = Callable[..., dict[str, Any]]
-NEW_PART_NO = "P-000001"
+NEW_PART_NO = "P-00000000004"
 
 
 PART_VALUES = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
@@ -143,3 +143,51 @@ class AppearingDuplicate:
                                data={"candidates": [self.part_no]})
             return {"register_outcome": "stale", "issues_by_stage": {"register": [issue]}}
         return register(state, runtime)
+
+
+# ---------------------------------------------------------------------------- CR-001 실행기 동기 모드(서로 다른 검토 건 둘)
+
+SECOND_SPEC_TEXT = "설계팀 BOM 발췌\n\nBOLT, HEX M8-40 STS Zn\n"  # SAMPLE_SPEC과 길이만 다른 사양서
+
+
+def two_new_parts_llm() -> Any:
+    """FakeLLM.clean_sample과 같되 두 번째 추출은 길이 40이다. 먼저 시작한 문서가 첫 출력, 다음 문서가 두 번째 출력을 받는다.
+    두 부품은 핵심 속성(길이)이 달라 서로 confirmed 중복이 아니므로 둘 다 신규로 등록된다."""
+    from registry.llm.schemas import ExtractionOutput
+    from tests.fakes import FakeLLM
+
+    llm = FakeLLM.clean_sample()
+    first = llm.responses[ExtractionOutput][0]
+    second = first.model_copy(deep=True)
+    for prop in second.props:
+        if prop.raw_text == "M8-30":
+            prop.raw_text = "M8-40"
+        if prop.prop_key == "length":
+            prop.value = "40"
+    llm.responses[ExtractionOutput] = [first, second]
+    return llm
+
+
+def approve_two_in_order(runner: Any, ctx: RegistryContext, first_doc: Any, second_doc: Any) -> list[str]:
+    """실행기 동기 모드(sync=True)에서 두 문서를 차례로 시작하고, 승인은 두 번째 문서 → 첫 번째 문서 순서로 넣어
+    run_pending()으로 돌린다. 순서는 테스트가 정한다(스레드 타이밍에 기대지 않는다). 승인 순서대로 review_id를 돌려준다."""
+    from registry import service
+    from registry.api.runner import Job
+
+    assert ctx.ops is not None
+    review_ids = [service.register_document(ctx, doc, status="uploaded")[0] for doc in (first_doc, second_doc)]
+    for review_id in review_ids:
+        with runner.slot() as submit:
+            submit(Job(review_id, "start"))
+        assert runner.run_pending() == 1
+        assert ctx.ops.get_review_task(review_id)["status"] == "in_review"
+    order = list(reversed(review_ids))
+    for review_id in order:
+        decision = {"action": "approve", "reviewer": "kim", "review_round": 1}
+        action_id = f"{review_id}-r1"
+        ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="approve",
+                              request=decision)
+        with runner.slot() as submit:
+            submit(Job(review_id, "approve", action_id, decision))
+    assert runner.run_pending() == 2
+    return order

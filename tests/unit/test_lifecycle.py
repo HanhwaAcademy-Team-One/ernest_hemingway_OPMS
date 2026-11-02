@@ -143,4 +143,22 @@ def test_blockers_follow_issue_kind_not_stage(monkeypatch: pytest.MonkeyPatch) -
     (EXTRACTED, ["approve", "edit", "set_class", "reject"]),
 ])
 def test_allowed_actions(state: dict[str, Any], expected: list[str]) -> None:
-    assert lifecycle.allowed_actions(state) == expected
+    assert lifecycle.allowed_actions(state) == expected  # 추출 뒤에도 넷(gold가 고정, recheck 없음, CR-004 D7)
+
+
+# ---------------------------------------------------------------- resume_actions(CR-004 D7)
+
+@pytest.mark.parametrize(("allowed", "expected"), [
+    (lifecycle.FULL_ACTIONS, ["approve", "edit", "set_class", "reject", "recheck"]),
+    (lifecycle.CLASS_ONLY_ACTIONS, ["set_class", "reject"]),
+    ([], []),
+])
+def test_resume_actions_for(allowed: list[str], expected: list[str]) -> None:
+    assert lifecycle.resume_actions_for(allowed) == expected
+    assert lifecycle.resume_actions_for(allowed) is not allowed  # 받은 목록을 고치지 않는다
+
+
+@pytest.mark.parametrize("state", [{}, {"class_code": "HexBolt", "property_specs": []}, EXTRACTED])
+def test_resume_actions_of_state_follow_allowed_actions(state: dict[str, Any]) -> None:
+    assert lifecycle.resume_actions(state) == lifecycle.resume_actions_for(lifecycle.allowed_actions(state))
+    assert lifecycle.RECHECK not in lifecycle.allowed_actions(state)

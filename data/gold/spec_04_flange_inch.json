@@ -17,12 +17,12 @@
   "expected_issue_codes": [
     "duplicate_confirmed:-"
   ],
-  "duplicate_of": "F-2001",
+  "duplicate_of": "P-00000000003",
   "duplicate_verdict": "confirmed",
   "traps": [
     "하위 클래스 구분 근거(플랜지 지름)",
     "길이 인치 표기(0.98 inch = 24.89 mm)",
-    "허용오차 안에서 F-2001과 일치",
+    "허용오차 안에서 P-00000000003과 일치",
     "피치 표기 없음(속성 간 규칙 평가 안 함)"
   ],
   "checkpoints": {
@@ -140,7 +140,7 @@
       },
       "dedupe": [
         {
-          "part_no": "F-2001",
+          "part_no": "P-00000000003",
           "verdict": "confirmed",
           "score": 1.0,
           "capped": false,
@@ -148,7 +148,7 @@
           "supplier_part_source": null
         },
         {
-          "part_no": "B-10234",
+          "part_no": "P-00000000001",
           "verdict": "suspected",
           "score": 0.75,
           "capped": false,

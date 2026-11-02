@@ -11,11 +11,16 @@ import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+
+from registry import dburl
+from registry.contracts import PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
+from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
+from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_PATH = PROJECT_ROOT / "settings.yaml"
@@ -58,6 +63,13 @@ class NormalizeSettings(_Section):
     decimal_places: int
     max_value_length: int
 
+    @model_validator(mode="after")
+    def _decimal_places_fit_rounding(self) -> NormalizeSettings:
+        """BUG-003: 정수부 상한 + decimal_places가 반올림 정밀도(normalizing.ROUND_CONTEXT) 안에 들어야 quantize가 실패하지 않는다."""
+        if not fits_round_context(self.decimal_places):
+            raise ValueError(f"normalize.decimal_places({self.decimal_places})가 상한 {MAX_DECIMAL_PLACES}을 넘는다")
+        return self
+
 
 class DedupeSettings(_Section):
     confirmed: float
@@ -73,10 +85,23 @@ class RetrySettings(_Section):
 
 class LlmSettings(_Section):
     temperature: float | None  # null이면 모델에 보내지 않는다(D19)
-    # GPT-6.1 Sol API가 받는 값(2026-10-30 확인). none·minimal·max는 400 오류
+    # low~xhigh만 둔다. GPT-6.1 Sol이 none·minimal·max를 400으로 거부했다(10/30). Terra·Luna 모델 페이지는 none~max(11/02 확인)
     reasoning_effort: Literal["low", "medium", "high", "xhigh"]
     max_calls_per_invocation: int
     request_timeout: float = Field(gt=0)  # 초. 없으면 SDK가 무제한으로 기다린다(D18)
+
+
+MULTIPART_MAX_FILES = 1000  # Starlette Request.form 기본 max_files. 폴더 파트 수가 이것을 넘으면 FastAPI가 먼저 400을 낸다(CR-006)
+
+
+class UploadBatchSettings(_Section):
+    """묶음 업로드(CR-006 A-26). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    max_archive_bytes: int = Field(gt=0, strict=True)  # 압축 파일 자체 크기
+    max_members: int = Field(gt=0, strict=True)  # 문서로 등록하는 항목 수
+    max_unpacked_bytes: int = Field(gt=0, strict=True)  # 등록할 항목의 해제 크기 합
+    max_path_chars: int = Field(gt=0, strict=True)  # 정규화한 상대 경로 길이(EOCD 선검사의 중앙 디렉터리 바이트 상한에도 쓴다)
+    max_concurrent: int = Field(gt=0, strict=True)  # 프로세스 안 동시 묶음 처리 수
 
 
 class UploadSettings(_Section):
@@ -84,10 +109,187 @@ class UploadSettings(_Section):
     max_sheets: int
     max_rows_per_sheet: int
     max_blocks: int
+    max_name_chars: int = Field(gt=0, strict=True)  # CR-006. 경로를 뗀 파일 이름 길이
+    max_zip_entries: int = Field(gt=0, le=MULTIPART_MAX_FILES, strict=True)  # CR-006. ZIP 목록 항목 수(묶음·xlsx 공통)
+    batch: UploadBatchSettings
+
+    @model_validator(mode="after")
+    def _members_within_entries(self) -> UploadSettings:
+        if self.batch.max_members > self.max_zip_entries:
+            raise ValueError("upload.batch.max_members가 upload.max_zip_entries보다 크다")
+        return self
+
+
+class BodyLimitRoute(_Section):
+    """요청 본문 크기 상한 표의 한 행(CR-006 H44). path는 정확한 경로이거나 {name} 자리 표시가 있는 틀이다."""
+
+    method: Literal["GET", "POST", "PATCH", "PUT", "DELETE"]
+    path: str = Field(pattern=r"^/[A-Za-z0-9_\-/{}]*$")
+    max_bytes: int = Field(gt=0, strict=True)
+
+
+class BodyLimitSettings(_Section):
+    default_bytes: int = Field(gt=0, strict=True)  # 표에 없는 경로의 상한
+    routes: tuple[BodyLimitRoute, ...]
+
+
+MAX_RUNNER_WORKERS = 4  # 스키마 검증 경계(CR-008 P2). 운영 값은 settings.yaml api.runner_workers
+
+# BUG-006. 허용 호스트는 포트 없는 소문자 호스트 이름 또는 대괄호로 감싼 IPv6다(와일드카드 '*'는 받지 않는다).
+# 허용 출처는 브라우저가 보내는 Origin 직렬화 그대로(소문자 scheme://host[:port], 경로·끝 '/' 없음). 'null'은 받지 않는다
+_GUARD_HOST = r"(?:[a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?|\[[0-9a-f:.]+\])"
+GuardHost = Annotated[str, Field(pattern=rf"^{_GUARD_HOST}$")]
+GuardOrigin = Annotated[str, Field(pattern=rf"^https?://{_GUARD_HOST}(?::[0-9]{{1,5}})?$")]
+
+
+class RequestGuardSettings(_Section):
+    """요청 출처 검사(BUG-006, api/guards.py). Host 머리 허용 목록과 쓰기 요청의 Origin 허용 목록."""
+
+    allowed_hosts: tuple[GuardHost, ...] = Field(min_length=1)
+    # Host와 같은 출처(같은 host:port)의 Origin은 적지 않아도 받는다. 여기에는 다른 출처에서 API를 바로 부르는 화면만 적는다
+    allowed_origins: tuple[GuardOrigin, ...]
 
 
 class ApiSettings(_Section):
     max_queue: int
+    max_concurrent_downloads: int = Field(gt=0, strict=True)  # CR-006. 원본 내려받기·원문 보기 동시 수
+    body_limit: BodyLimitSettings  # CR-006. 요청 본문 크기 상한(api/body_limit.py)
+    runner_workers: int = Field(ge=1, le=MAX_RUNNER_WORKERS, strict=True)  # 실행기 작업 스레드 수(CR-008)
+    request_guard: RequestGuardSettings  # BUG-006. Host·Origin·Content-Type 검사(api/guards.py)
+
+
+class PartNoSettings(_Section):
+    """신규 품번 형식(CR-001). 범위는 스키마 검증 경계이고 운영 임계값이 아니다."""
+
+    prefix: str = Field(pattern=PREFIX_PATTERN)
+    digits: int = Field(ge=MIN_DIGITS, le=MAX_DIGITS, strict=True)
+
+    def to_format(self) -> PartNoFormat:
+        return PartNoFormat(prefix=self.prefix, digits=self.digits)
+
+
+class ReconcileSettings(_Section):
+    """registry reconcile의 보고 기준(CR-001 D-i). 보고 전용이라 예약 동작에는 영향이 없다."""
+
+    stale_reservation_days: int = Field(ge=1, strict=True)  # 이보다 오래된 진행 중 검토 건의 active 예약을 보고한다
+
+
+class OntologyProposalSettings(_Section):
+    """온톨로지 제안(CR-003 E11·E35). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    max_calls: int = Field(gt=0, strict=True)  # 제안 1건의 LLM 호출 상한(일시 오류 재시도는 세지 않는다)
+    max_blocks: int = Field(gt=0, strict=True)  # 프롬프트에 넣는 블록 수 상한
+    max_chars: int = Field(gt=0, strict=True)  # 넣는 블록 텍스트 합계 상한
+    max_new_classes: int = Field(gt=0, strict=True)
+    max_new_properties: int = Field(gt=0, strict=True)
+    max_new_concepts: int = Field(gt=0, strict=True)
+    max_terms_per_target: int = Field(gt=0, strict=True)
+    max_label_length: int = Field(gt=0, strict=True)  # 라벨·pref_label·표기
+    max_definition_length: int = Field(gt=0, strict=True)
+    max_reason_length: int = Field(gt=0, strict=True)
+    min_quote_chars: int = Field(gt=0, strict=True)  # 인용 최소 길이(짧은 인용은 아무 데나 맞는다)
+    max_quote_chars: int = Field(gt=0, strict=True)
+    max_llm_output_bytes: int = Field(gt=0, strict=True)  # llm_output 저장 상한
+
+    @model_validator(mode="after")
+    def _quote_range(self) -> OntologyProposalSettings:
+        if self.min_quote_chars > self.max_quote_chars:
+            raise ValueError("ontology_proposal.min_quote_chars가 max_quote_chars보다 크다")
+        return self
+
+
+class OntologyVersionsSettings(_Section):
+    """온톨로지 버전 열람(CR-007 V6·V11·V17·V24). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    snapshot_cache_size: int = Field(gt=0, strict=True)  # 역직렬화한 스냅샷을 웹 프로세스에 두는 개수(LRU)
+    snapshot_failure_ttl_seconds: float = Field(gt=0)  # 읽을 수 없는 스냅샷의 실패를 다시 역직렬화하지 않고 돌려주는 시간
+    snapshot_wait_seconds: float = Field(gt=0)  # 같은 스냅샷을 다른 요청이 적재 중일 때 기다리는 시한
+    default_page_size: int = Field(gt=0, strict=True)  # 버전 목록 size를 생략했을 때
+    max_page_size: int = Field(gt=0, strict=True)  # 버전 목록 size 상한
+    max_diff_changes: int = Field(gt=0, strict=True)  # 비교 응답에 담는 변경 수 상한(펼친 뒤)
+    diff_cache_size: int = Field(gt=0, strict=True)  # (base_hash, target_hash) 비교 결과 LRU
+    max_concurrent_diffs: int = Field(gt=0, strict=True)  # 동시에 계산하는 비교 수
+    diff_wait_seconds: float = Field(gt=0)  # 비교 차례를 기다리는 시한
+
+    @model_validator(mode="after")
+    def _page_range(self) -> OntologyVersionsSettings:
+        if self.default_page_size > self.max_page_size:
+            raise ValueError("ontology_versions.default_page_size가 max_page_size보다 크다")
+        return self
+
+
+class ProposalReviewSettings(_Section):
+    """온톨로지 제안 그래프 보기·웹 판단(CR-010 4.4절). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다.
+    변경 목록 상한은 ontology_versions.max_diff_changes를 그대로 쓴다."""
+
+    web_decisions: bool = Field(strict=True)  # false면 A-35가 403 WEB_DECISION_DISABLED, 판단 단추 없음(J8)
+    max_siblings: int = Field(gt=0, strict=True)  # 새 클래스의 부모 아래 기존 형제를 그리는 수(G5 등급 B)
+    max_concepts_per_scheme: int = Field(gt=0, strict=True)  # 체계마다 그리는 기존 선택 가능 개념 수(G5 등급 B)
+    max_nodes: int = Field(gt=0, strict=True)  # 그래프 노드 상한(G5)
+    max_edges: int = Field(gt=0, strict=True)  # 그래프 간선 상한(G5)
+    max_decisions_shown: int = Field(gt=0, strict=True)  # 판단 이력을 응답·CLI show에 싣는 수
+    max_waiting_reported: int = Field(gt=0, strict=True)  # reconcile 검사 14 accepted 대기 목록 길이
+    default_page_size: int = Field(gt=0, strict=True)  # A-33 size 생략 시
+    max_page_size: int = Field(gt=0, le=PAGE_MAX, strict=True)  # A-33 size 상한(계약 경계 PAGE_MAX 이하)
+    graph_cache_size: int = Field(gt=0, strict=True)  # (지문, base_version, 기준 버전, 기준 해시) 그래프 LRU(G14)
+    max_concurrent_graphs: int = Field(gt=0, strict=True)  # 동시에 계산하는 그래프 수(G14)
+    graph_wait_seconds: float = Field(gt=0)  # 계산 차례를 기다리는 시한. 넘으면 503(G14)
+
+    @model_validator(mode="after")
+    def _page_range(self) -> ProposalReviewSettings:
+        if self.default_page_size > self.max_page_size:
+            raise ValueError("proposal_review.default_page_size가 max_page_size보다 크다")
+        return self
+
+
+class PartSearchSettings(_Section):
+    """부품 속성 검색(CR-005 4.4절). 처음 정한 값이고 운영하며 조정한다. 계약 경계(contracts.SEARCH_SCHEMA_*)를 넘지 않는다."""
+
+    max_criteria: int = Field(ge=1, le=SEARCH_SCHEMA_MAX_CRITERIA, strict=True)  # 조건 수 상한
+    page_size: int = Field(ge=1, strict=True)  # size를 생략했을 때
+    max_page_size: int = Field(ge=1, le=SEARCH_SCHEMA_MAX_PAGE_SIZE, strict=True)  # 쪽 크기 상한
+    max_scan: int = Field(ge=1, strict=True)  # 한 검색이 읽는 후보 품목 상한(넘으면 SEARCH_TOO_BROAD)
+    max_blocking_keys: int = Field(ge=0, strict=True)  # 계열 하나에서 만드는 블로킹 키 수 상한. 0이면 항상 범위 전체
+    similar_min_score: float = Field(gt=0, le=1)  # similar에서 남기는 최소 점수
+    non_key_weight: float = Field(gt=0)  # 핵심 속성이 아닌 조건의 가중치
+    round_digits: int = Field(ge=0, strict=True)  # 점수 반올림 자리
+    max_concurrent: int = Field(gt=0, strict=True)  # B2-FIX-B. 동시 검색 수(api/gates.ConcurrencyGate, 넘으면 429)
+    query_timeout_seconds: float = Field(gt=0)  # B2-FIX-B. 후보 읽기 트랜잭션 시한(Neo4j, 넘으면 503)
+
+    @model_validator(mode="after")
+    def _page_range(self) -> PartSearchSettings:
+        if self.page_size > self.max_page_size:
+            raise ValueError("part_search.page_size가 max_page_size보다 크다")
+        return self
+
+
+class ReviewQueueSettings(_Section):
+    """검토 대기 목록(CR-004 D9). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    recheck_part_nos_max: int = Field(gt=0, strict=True)  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다
+
+
+class PostgresSettings(_Section):
+    """운영 DB가 PostgreSQL일 때의 풀·연결 시한(CR-009 G9·G10). 처음 정한 값이고 운영하며 조정한다. SQLite면 쓰지 않는다."""
+
+    pool_size: int = Field(gt=0, strict=True)  # SQLAlchemy QueuePool(서버 조립)
+    max_overflow: int = Field(gt=0, strict=True)
+    pool_timeout_seconds: int = Field(gt=0, strict=True)  # 풀에서 연결을 기다리는 시한. lock_timeout보다 조금 크게
+    cli_pool_size: int = Field(gt=0, strict=True)  # CLI 조립(스레드 하나, max_overflow 0)
+    checkpointer_pool_size: int = Field(gt=0, strict=True)  # PostgresSaver psycopg 풀 최대 크기(min 1)
+    lock_timeout_ms: int = Field(gt=0, strict=True)  # 쓰기 잠금(advisory) 대기 한계. SQLite busy_timeout과 같은 뜻
+    statement_timeout_ms: int = Field(gt=0, strict=True)
+    idle_in_transaction_timeout_ms: int = Field(gt=0, strict=True)
+
+
+class JobSettings(_Section):
+    """영속 작업 큐(CR-009 G23~G25). 운영 DB가 PostgreSQL일 때만 쓴다. 임대 검증은 Settings가 한다(llm·retry가 필요하다)."""
+
+    lease_seconds: int = Field(gt=0, strict=True)  # 하트비트가 이만큼 끊기면 다른 인스턴스가 회수한다
+    safety_seconds: int = Field(gt=0, strict=True)  # 노드의 LLM 밖 시간(Neo4j, 운영 DB lock_timeout, 파서) 여유(G24 ⑤)
+    heartbeat_seconds: int = Field(gt=0, strict=True)
+    poll_seconds: int = Field(gt=0, strict=True)  # 회수·다른 프로세스의 넣기를 보는 폴링 간격
+    max_attempts: int = Field(gt=0, strict=True)  # 회수 포함 꺼낸 횟수 상한. 넘으면 failed
 
 
 class Neo4jConn(_Section):
@@ -97,7 +299,12 @@ class Neo4jConn(_Section):
 
 
 class Settings(_Section):
-    """settings.yaml(소문자 섹션) + 환경 변수(대문자 필드)."""
+    """settings.yaml(소문자 섹션) + 환경 변수(대문자 필드).
+
+    검증 오류 메시지에 입력값을 넣지 않는다(hide_input_in_errors). 입력에는 비밀번호(NEO4J_*_PASSWORD, DB URL)가 있다(CR-009 G36).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     mapping: MappingSettings
     extract: ExtractSettings
@@ -108,11 +315,21 @@ class Settings(_Section):
     llm: LlmSettings
     upload: UploadSettings
     api: ApiSettings
+    part_no: PartNoSettings
+    reconcile: ReconcileSettings
+    ontology_proposal: OntologyProposalSettings
+    ontology_versions: OntologyVersionsSettings
+    proposal_review: ProposalReviewSettings
+    part_search: PartSearchSettings
+    review_queue: ReviewQueueSettings
+    postgres: PostgresSettings  # CR-009 G9·G10
+    job: JobSettings  # CR-009 G23~G25
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
-    LLM_MODEL: str = "openai:gpt-6.1-sol"
-    DATABASE_URL: str = "sqlite:///data/ops.sqlite"
+    LLM_MODEL: str = "openai:gpt-6.1-terra"
+    DATABASE_URL: str = "sqlite:///data/ops.sqlite"  # sqlite 또는 postgresql+psycopg(CR-009 G3)
+    EVAL_DATABASE_URL: str = ""  # CR-009 G32. 평가 PostgreSQL. 비면 평가 PostgreSQL을 쓰지 않는다
     ONTOLOGY_DIR: str = "ontology"
     APP_ENV: str = "dev"
     NEO4J_URI: str = "bolt://localhost:7687"
@@ -123,6 +340,37 @@ class Settings(_Section):
     REVIEW_MODE: ReviewMode = "interrupt"
     REGISTER_MODE: RegisterMode = "commit"
     REGISTRY_BACKEND: str = ""
+    SOURCE_STORE_DIR: str = "data/uploads"  # CR-006. 원본 보관 위치(상대면 PROJECT_ROOT 기준). 검증은 context.check_source_store_dir
+
+    def source_store_dir(self) -> Path:
+        """원본 보관 위치. 절대 경로면 그대로, 상대 경로면 PROJECT_ROOT 기준(resolve하지 않는다)."""
+        path = Path(self.SOURCE_STORE_DIR)
+        return path if path.is_absolute() else PROJECT_ROOT / path
+
+    @model_validator(mode="after")
+    def _search_text_bound(self) -> Settings:
+        """CR-005 PS22: 검색 값의 길이 상한(normalize.max_value_length)은 요청 스키마 경계 안이어야 뜻이 있다."""
+        if self.normalize.max_value_length > SEARCH_SCHEMA_MAX_TEXT:
+            raise ValueError(f"normalize.max_value_length({self.normalize.max_value_length})가 "
+                             f"검색 요청 스키마 경계 {SEARCH_SCHEMA_MAX_TEXT}를 넘는다")
+        return self
+
+    @model_validator(mode="after")
+    def _database_urls(self) -> Settings:
+        """CR-009 G3: 운영·평가 DB URL의 드라이버는 sqlite 또는 postgresql+psycopg다. 메시지의 URL은 비밀번호를 가린다."""
+        dburl.backend(self.DATABASE_URL)
+        if self.EVAL_DATABASE_URL:
+            dburl.backend(self.EVAL_DATABASE_URL)
+        return self
+
+    @model_validator(mode="after")
+    def _lease_covers_node(self) -> Settings:
+        """CR-009 G24 ⑤: 임대는 노드 하나(node_budget) + 여유 + 하트비트 두 번보다 길어야 자기 펜싱이 회수보다 먼저 멈춘다."""
+        floor = node_budget_seconds(self) + self.job.safety_seconds + 2 * self.job.heartbeat_seconds
+        if self.job.lease_seconds <= floor:
+            raise ValueError(f"job.lease_seconds({self.job.lease_seconds})가 node_budget + safety_seconds + "
+                             f"2 × heartbeat_seconds({floor:g}) 이하다")
+        return self
 
     def neo4j_conn(self, target: Neo4jTarget = "main") -> Neo4jConn:
         """접속 정보. 운영 연결이 평가 URI를 가리키면(.env.studio) 평가 DB의 비밀번호를 쓴다."""
@@ -130,6 +378,17 @@ class Settings(_Section):
             uri = self.NEO4J_EVAL_URI if target == "eval" else self.NEO4J_URI
             return Neo4jConn(uri=uri, user=self.NEO4J_USER, password=self.NEO4J_EVAL_PASSWORD)
         return Neo4jConn(uri=self.NEO4J_URI, user=self.NEO4J_USER, password=self.NEO4J_PASSWORD)
+
+
+def node_budget_seconds(settings: Settings) -> float:
+    """노드 실행 한 번이 LLM에 쓸 수 있는 최대 시간(CR-009 G24 ④): 요청 시한 × 시도 수 + 시도 사이 대기의 합.
+
+    '노드 실행 한 번 = LLM 호출 최대 한 번'을 가정한다. 대기는 settings.retry의 initial_interval × backoff^i(i = 0..시도 수-2)이고,
+    LangGraph RetryPolicy가 대기마다 더하는 지터(0~1초)와 max_interval 상한은 넣지 않는다(LLM 밖 시간과 함께 safety_seconds가 덮는다).
+    """
+    retry = settings.retry
+    waits = sum(retry.initial_interval * retry.backoff ** i for i in range(max(retry.max_attempts - 1, 0)))
+    return settings.llm.request_timeout * retry.max_attempts + waits
 
 
 _ENV_FIELDS = tuple(name for name in Settings.model_fields if name.isupper())

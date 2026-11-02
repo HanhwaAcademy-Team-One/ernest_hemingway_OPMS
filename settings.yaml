@@ -1,4 +1,6 @@
-# 전역 임계값, 파이프라인 품질 이슈 등급, 재시도, null 표기, 업로드·호출·대기열 상한.
+# 전역 임계값, 파이프라인 품질 이슈 등급, 재시도, null 표기, 업로드·호출·대기열 상한, 신규 품번 형식, reconcile 보고 기준,
+# 온톨로지 제안 상한, 온톨로지 버전 열람 상한, 원본 보관·묶음 업로드·요청 본문 상한(CR-006),
+# PostgreSQL 풀·연결 시한과 영속 작업 큐 임대(CR-009).
 # 온톨로지 규칙(필수·범위·형식·가중치·허용오차, 규칙 위반 등급)은 ontology/에 둔다. 속성 이름이 들어간 설정은 두지 않는다.
 mapping:
   threshold: 0.70
@@ -56,7 +58,7 @@ retry:
   backoff: 2.0
 
 llm:
-  # GPT-6.1 Sol은 추론 모델이라 temperature를 받지 않는다. 다른 모델로 비교 실험할 때만 값을 넣는다
+  # GPT-6.1 Terra·Sol은 추론 모델이라 temperature를 받지 않는다(10/30 둘 다 400). 다른 모델로 비교 실험할 때만 값을 넣는다
   temperature: null
   reasoning_effort: low
   max_calls_per_invocation: 3
@@ -68,6 +70,122 @@ upload:
   max_sheets: 5
   max_rows_per_sheet: 500
   max_blocks: 300
+  max_name_chars: 255        # CR-006. 경로를 뗀 파일 이름 길이. A-01·CLI run은 거부, 묶음 항목은 건너뜀
+  max_zip_entries: 500       # CR-006. ZIP 목록 항목 수(EOCD 선검사). 묶음 업로드와 xlsx 파서가 함께 쓴다
+  batch:                     # 묶음 업로드(CR-006 A-26). 처음 정한 값이고 운영하며 조정한다
+    max_archive_bytes: 20000000   # 압축 파일 자체 크기
+    max_members: 50               # 문서로 등록하는 항목 수
+    max_unpacked_bytes: 50000000  # 등록할 항목의 해제 크기 합(선언값으로 먼저, 읽은 값으로 다시)
+    max_path_chars: 1024          # 정규화한 상대 경로 길이
+    max_concurrent: 2             # 프로세스 안 동시 묶음 처리 수(넘으면 429 UPLOAD_BUSY)
 
 api:
   max_queue: 20
+  max_concurrent_downloads: 4     # CR-006. 원본 내려받기·원문 보기 동시 수(넘으면 429 DOWNLOAD_BUSY). 처음 정한 값
+  body_limit:                     # CR-006. 요청 본문 크기 상한. 경로 표에서 처음 맞는 행, 없으면 default_bytes. 처음 정한 값
+    default_bytes: 1048576        # JSON 요청(저장분·재개·제안)은 수 KB다. Starlette max_part_size(1MiB)와 같다
+    routes:
+      - {method: POST, path: /api/v1/documents, max_bytes: 6000000}         # A-01: upload.max_bytes + 폼·multipart 여유 1MB
+      - {method: POST, path: /api/v1/upload-batches, max_bytes: 52000000}   # A-26: max(압축, 해제 합) + 여유 2MB
+      # A-22(CR-005) 검색 JSON. 계약 스키마 경계(contracts.SEARCH_SCHEMA_*)에서 정한다. 문자 하나를 JSON 유니코드 이스케이프
+      # 6바이트로 센다(UTF-8은 최대 4바이트라 기본 다국어 평면 문자는 어느 쪽으로 보내도 들어간다):
+      # 조건 64 × (문자열 3개 × 256자 × 6 + 키·구두점 64) + class_code·mode·page·size 2048 = 301,056 → 384KiB(공백 여유 약 30%).
+      # 이를 넘는 본문은 의미 단계 상한(part_search.max_criteria, normalize.max_value_length)에서도 422라 정상 검색을 막지 않는다
+      - {method: POST, path: /api/v1/parts/search, max_bytes: 393216}
+  # 실행기 작업 스레드 수(CR-008). 같은 검토 건의 작업은 동시에 돌지 않는다. 1이면 차례대로(이전과 같다).
+  # 2 이상은 운영 DB가 SQLite 파일이거나 SQLite가 아닐 때만 된다(메모리 DB면 시작 거부). 범위 1~4.
+  # 2는 U5의 load 확인(uv run pytest -q -m load tests/load, 데모 백엔드·파일 SQLite, 작업 스레드 2·4)을 통과한 값이다(CR-008 P23).
+  # 4는 실제 모델 측정(공급자 rate limit) 전에는 쓰지 않는다
+  runner_workers: 2
+  # BUG-006. 인증 없는 로컬 API를 다른 사이트의 페이지가 부르지 못하게 하는 검사(api/guards.py)
+  request_guard:
+    # Host 머리의 호스트(포트 제외)가 이 중 하나여야 한다(DNS rebinding 방지). 다르면 400 INVALID_HOST.
+    # Vite 개발 프록시는 changeOrigin으로 Host를 대상(127.0.0.1:8000, REGISTRY_API_URL)으로 바꿔 보낸다. 대상을 다른 이름으로
+    # 바꾸면 그 이름을 여기에 더한다.
+    # 점 없는 이름(testserver 등)은 넣지 않는다. Windows는 LLMNR·NBT-NS로 풀어 같은 LAN의 공격자가 rebinding할 수 있다.
+    # 테스트의 TestClient 기본 Host(testserver)는 tests/conftest.py 픽스처가 테스트에서만 더한다(검토 25 D1)
+    allowed_hosts: ["127.0.0.1", "localhost"]
+    # 쓰기 요청(POST·PUT·PATCH·DELETE)에 Origin이 있으면 Host와 같은 출처이거나 이 목록에 있어야 한다(아니면 403 FORBIDDEN_ORIGIN).
+    # Swagger(/docs)는 같은 출처라 적지 않는다. 아래는 Vite 개발 서버 화면의 출처다. 프록시는 Origin을 바꾸지 않고 넘기고,
+    # 화면이 API를 바로 부를 때(VITE_API_BASE)도 같다. app.py의 CORS 허용 출처(DEV_ORIGINS)와 같다(test_request_guard가 확인).
+    # 개발 전용이다: 같은 PC의 5173 포트에 뜬 아무 개발 서버나 쓰기를 보낼 수 있으므로 운영 배포에서는 비운다([])
+    allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+part_no:               # 신규 품번 형식(CR-001). 첫 발급 뒤에는 바꾸지 않는다(:Sequence에 기록해 검사)
+  prefix: "P-"
+  digits: 11
+
+reconcile:             # registry reconcile의 보고 기준(CR-001 D-i). 보고 전용이라 예약 동작에는 영향이 없다
+  stale_reservation_days: 30   # 이보다 오래된 active 예약(검토 진행 중)을 보고한다. 자동 폐기하지 않는다(Q9)
+
+ontology_proposal:          # 온톨로지 제안(CR-003). 처음 정한 값이고 운영하며 조정한다
+  max_calls: 2              # 제안 1건의 LLM 호출 상한(일시 오류 재시도는 세지 않는다. CallBudget과 같은 방식)
+  max_blocks: 200           # 프롬프트에 넣는 블록 수 상한. 넘으면 앞에서부터 넣고 check 경고
+  max_chars: 20000          # 넣는 블록 텍스트 합계 상한
+  max_new_classes: 3
+  max_new_properties: 8
+  max_new_concepts: 12
+  max_terms_per_target: 5
+  max_label_length: 40      # 라벨·pref_label·표기
+  max_definition_length: 200
+  max_reason_length: 500
+  min_quote_chars: 4        # 인용 최소 길이(짧은 인용은 아무 데나 맞는다)
+  max_quote_chars: 300
+  max_llm_output_bytes: 65536  # llm_output 저장 상한. 넘으면 {"truncated": true, "bytes": n}만 저장
+
+ontology_versions:              # 온톨로지 버전 열람(CR-007). 읽기 전용 웹 API의 상한. 처음 정한 값이고 운영하며 조정한다
+  snapshot_cache_size: 4        # 역직렬화한 스냅샷을 웹 프로세스에 두는 개수(LRU). 상세는 그 버전과 이전 버전, 비교는 둘
+  snapshot_failure_ttl_seconds: 30  # 읽을 수 없는 스냅샷의 실패를 다시 역직렬화하지 않고 돌려주는 시간
+  snapshot_wait_seconds: 10     # 같은 스냅샷을 다른 요청이 적재 중일 때 기다리는 시한. 넘으면 503
+  default_page_size: 20         # 버전 목록 size를 생략했을 때(다른 목록 API 기본값과 같음)
+  max_page_size: 100            # 버전 목록 size 상한
+  max_diff_changes: 2000        # 비교 응답에 담는 변경 수 상한(펼친 뒤). 넘으면 truncated
+  diff_cache_size: 8            # (base_hash, target_hash) 비교 결과 LRU
+  max_concurrent_diffs: 2       # 동시에 계산하는 비교 수
+  diff_wait_seconds: 10         # 비교 차례를 기다리는 시한. 넘으면 503
+
+proposal_review:            # 온톨로지 제안 그래프 보기·웹 판단(CR-010). 처음 정한 값이고 운영하며 조정한다
+  web_decisions: true       # false면 웹 판단(A-35)이 403이고 화면의 판단 단추가 사라진다. SSO 전에 서버를 로컬 밖에 열면 false
+  max_siblings: 12          # 새 클래스의 부모 아래 기존 형제를 그리는 수. 넘으면 '외 n개' 노드
+  max_concepts_per_scheme: 20  # 체계마다 그리는 기존 선택 가능 개념 수(새 개념과 그 상위는 따로 모두)
+  max_nodes: 150            # 그래프 노드 상한. 기존 문맥부터 접고, 새·변경·충돌·조상은 접지 않는다
+  max_edges: 400            # 간선 상한
+  max_decisions_shown: 20   # 판단 이력을 응답·CLI show에 싣는 수(최신 먼저)
+  max_waiting_reported: 50  # reconcile 검사 14의 accepted 대기 목록 길이(개수는 전부 센다)
+  default_page_size: 20     # A-33 size 생략 시
+  max_page_size: 100        # A-33 size 상한. 계약 경계 PAGE_MAX 이하
+  graph_cache_size: 16      # (내용 지문, 제안 base_version, 기준 버전, 기준 해시) 그래프 LRU
+  max_concurrent_graphs: 2  # 동시에 계산하는 그래프 수
+  graph_wait_seconds: 10    # 계산 차례를 기다리는 시한. 넘으면 503
+
+part_search:              # 부품 속성 검색(CR-005). 처음 정한 값이고 운영하며 조정한다. 속성 이름은 두지 않는다
+  max_criteria: 12        # 조건 수 상한(리프당 속성 6~7개의 약 2배. 같은 속성은 한 번뿐이라 실제로는 속성 수가 상한). 계약 경계 64 이하
+  page_size: 20           # 기본 쪽 크기(A-08 라우트 기본값과 같다)
+  max_page_size: 100      # 쪽 크기 상한. 계약 경계 1000 이하
+  max_scan: 5000          # 한 검색이 읽는 후보 품목 상한. 넘으면 422 SEARCH_TOO_BROAD(조용히 자르지 않는다)
+  max_blocking_keys: 50   # 블로킹 키로 좁힐 때 계열 하나에서 만드는 키 수 상한(개념 펼침 조합). 넘으면 그 계열은 범위 전체. 0이면 항상 전체(불변식 테스트·비상 스위치)
+  similar_min_score: 0.5  # similar에서 남기는 최소 점수(조건 절반 이상이 맞아야 '비슷함'). 0 초과 1 이하
+  non_key_weight: 0.5     # 핵심 속성이 아닌 조건의 가중치. 핵심 속성은 온톨로지 weight(지금 모두 1)
+  round_digits: 4         # 점수 반올림 자리(정렬·응답)
+  max_concurrent: 4       # B2-FIX-B. 프로세스 안 동시 검색(A-22) 수. 넘으면 429 SEARCH_BUSY(기다리지 않는다). 내려받기 상한과 같은 처음 값
+  query_timeout_seconds: 10  # B2-FIX-B. 후보 읽기(Neo4j 읽기 트랜잭션) 시한. 넘으면 503 SEARCH_TIMEOUT. 429의 Retry-After도 이 값(올림)
+
+review_queue:              # 검토 대기 목록(CR-004)
+  recheck_part_nos_max: 5  # '재확인 필요'에 보일 새 품번 수. 나머지는 total로만 센다(D9)
+
+postgres:                         # 운영 DB가 PostgreSQL일 때만 쓴다(CR-009 G9·G10). 처음 정한 값이고 운영하며 조정한다
+  pool_size: 5                    # SQLAlchemy QueuePool. SQLite 때의 기본값과 같다(CR-008 R2)
+  max_overflow: 10
+  pool_timeout_seconds: 10        # lock_timeout(5초)보다 조금 크게. 쓰기 몰림에 읽기가 오래 묶이지 않게
+  cli_pool_size: 2                # CLI 조립(스레드 하나, max_overflow 0). CLI를 여럿 띄워도 max_connections에 닿지 않게
+  checkpointer_pool_size: 2       # PostgresSaver는 저장기 잠금으로 연결 하나씩 쓴다. 2는 끊긴 연결 교체 여유
+  lock_timeout_ms: 5000           # 쓰기 잠금 대기 한계. SQLite busy_timeout(5초)과 같은 뜻
+  statement_timeout_ms: 30000
+  idle_in_transaction_timeout_ms: 60000
+
+job:                              # 영속 작업 큐(CR-009 G23~G25). 운영 DB가 PostgreSQL일 때만 쓴다. 처음 정한 값이고 운영하며 조정한다
+  lease_seconds: 300              # > node_budget(llm.request_timeout × retry.max_attempts + 재시도 대기) + safety + 하트비트 2회(검증기)
+  safety_seconds: 60              # 노드의 LLM 밖 시간(Neo4j, 운영 DB lock_timeout, 파서) 여유(G24 ⑤)
+  heartbeat_seconds: 15
+  poll_seconds: 15                # 같은 프로세스의 넣기는 바로 깨운다. 폴링은 회수·다른 프로세스 몫
+  max_attempts: 3                 # 회수 포함 꺼낸 횟수 상한. 넘으면 failed

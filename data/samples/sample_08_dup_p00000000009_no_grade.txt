@@ -1,0 +1,3 @@
+설계팀 BOM 발췌 (구동부)
+
+BOLT, HEX M16-100 SCM435 ZnCr

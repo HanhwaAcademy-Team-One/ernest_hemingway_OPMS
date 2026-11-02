@@ -18,3 +18,6 @@
 *.otf binary
 *.zip binary
 *.sqlite binary
+
+# 온톨로지 제안 apply의 CRLF 원본 기대 결과(CR-003 E34·1R5). 바이트 그대로 비교하므로 줄바꿈을 바꾸지 않는다
+tests/fixtures/proposals/expected/crlf/** -text

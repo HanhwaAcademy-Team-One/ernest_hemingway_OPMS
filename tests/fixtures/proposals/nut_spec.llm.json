@@ -1,0 +1,67 @@
+{
+  "class_mapping": {
+    "evidence": [{"block_id": "b3", "quote": "품명=육각너트"}],
+    "reason": "문서는 육각너트를 설명하지만 후보 클래스는 모두 볼트다.",
+    "class_code": null,
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [],
+  "ontology_proposal": [
+    {
+      "evidence": [
+        {"block_id": "b3", "quote": "품명=육각너트 | 나사 규격=M10"},
+        {"block_id": "b5", "quote": "볼트와 짝을 이루어 부품끼리 고정하는 암나사 체결 부품"}
+      ],
+      "reason": "문서의 부품은 볼트와 짝을 이루는 육각너트다. 지금 온톨로지에는 너트 계열이 없어 체결 부품 아래에 너트 계열과 육각너트를 더한다.",
+      "target_class": "HexNut",
+      "classes": [
+        {
+          "quote": {"block_id": "b5", "quote": "볼트와 짝을 이루어 부품끼리 고정하는 암나사 체결 부품"},
+          "code": "Nut",
+          "parent": "Fastener",
+          "label_ko": "너트",
+          "label_en": "Nut",
+          "definition": "볼트와 짝을 이루어 부품끼리 고정하는 암나사 체결 부품",
+          "terms": [],
+          "key_properties": [
+            {"prop": "threadSize", "blocking": true},
+            {"prop": "nutHeight", "blocking": false},
+            {"prop": "material", "blocking": false},
+            {"prop": "surfaceTreatment", "blocking": false}
+          ],
+          "distinguishing": []
+        },
+        {
+          "quote": {"block_id": "b3", "quote": "품명=육각너트"},
+          "code": "HexNut",
+          "parent": "Nut",
+          "label_ko": "육각너트",
+          "label_en": "Hex nut",
+          "definition": "육각 형태의 너트",
+          "terms": ["6각너트", "HEX NUT"],
+          "key_properties": [],
+          "distinguishing": []
+        }
+      ],
+      "properties": [
+        {
+          "quote": {"block_id": "b6", "quote": "너트 높이(두께)는 8 mm"},
+          "key": "nutHeight",
+          "label_ko": "너트 높이",
+          "label_en": "Nut height",
+          "datatype": "decimal",
+          "canonical_unit": "mm",
+          "scheme": null
+        }
+      ],
+      "constraints": [
+        {"class_code": "Nut", "prop": "threadSize", "required": true},
+        {"class_code": "Nut", "prop": "nutHeight", "required": true},
+        {"class_code": "Nut", "prop": "material", "required": true},
+        {"class_code": "Nut", "prop": "surfaceTreatment", "required": false}
+      ],
+      "concepts": []
+    }
+  ]
+}

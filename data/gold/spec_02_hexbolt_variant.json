@@ -17,7 +17,7 @@
   "expected_issue_codes": [
     "inferred:threadSize"
   ],
-  "duplicate_of": "B-10234",
+  "duplicate_of": "P-00000000001",
   "duplicate_verdict": "suspected",
   "traps": [
     "표기 변형",
@@ -142,7 +142,7 @@
       },
       "dedupe": [
         {
-          "part_no": "B-10234",
+          "part_no": "P-00000000001",
           "verdict": "suspected",
           "score": 1.0,
           "capped": true,
@@ -150,7 +150,7 @@
           "supplier_part_source": null
         },
         {
-          "part_no": "F-2001",
+          "part_no": "P-00000000003",
           "verdict": "suspected",
           "score": 0.75,
           "capped": true,

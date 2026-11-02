@@ -1,5 +1,5 @@
 {
-  "contract_version": "1",
+  "contract_version": "5",
   "review_kind": "register",
   "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
   "review_no": "rv-0003",
@@ -274,7 +274,7 @@
   ],
   "duplicates": [
     {
-      "part_no": "B-10234",
+      "part_no": "P-00000000001",
       "label": "육각볼트 M8 30mm SUS304 아연도금",
       "class_code": "HexBolt",
       "score": 1.0,
@@ -309,7 +309,7 @@
       "conflicts": {}
     },
     {
-      "part_no": "F-2001",
+      "part_no": "P-00000000003",
       "label": "육각플랜지볼트 M8 25mm SUS304 아연도금",
       "class_code": "HexFlangeBolt",
       "score": 0.75,
@@ -408,11 +408,28 @@
     "failed_reason": null,
     "last_action": null,
     "duplicate_of": null,
+    "proposal_state": null,
     "uploaded_at": "2026-10-30T10:00:00+09:00",
-    "updated_at": "2026-10-30T10:00:12+09:00"
+    "updated_at": "2026-10-30T10:00:12+09:00",
+    "review_reasons": null,
+    "recheck": null,
+    "source_kind": "text",
+    "batch": null,
+    "relative_path": null
   },
   "pending_edits": {
     "material": "SUS304"
   },
-  "pending_edits_stale": false
+  "pending_edits_stale": false,
+  "ontology_proposal": null,
+  "class_suggestion": null,
+  "can_request_proposal": false,
+  "class_assignment": null,
+  "resume_actions": [
+    "approve",
+    "edit",
+    "set_class",
+    "reject",
+    "recheck"
+  ]
 }

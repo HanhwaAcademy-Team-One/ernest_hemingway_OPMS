@@ -1,0 +1,22 @@
+{
+  "error": {
+    "code": "INVALID_CRITERIA",
+    "message": "검색 조건을 해석할 수 없습니다",
+    "details": {
+      "errors": [
+        {
+          "index": 0,
+          "prop_key": "headStyle",
+          "reason": "unknown_property",
+          "message": "이 분류에서 찾을 수 없는 속성입니다(headStyle)"
+        },
+        {
+          "index": 1,
+          "prop_key": "length",
+          "reason": "min_greater_than_max",
+          "message": "길이의 최소값이 최대값보다 큽니다"
+        }
+      ]
+    }
+  }
+}

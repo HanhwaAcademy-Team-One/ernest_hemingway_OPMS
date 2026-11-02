@@ -1,0 +1,108 @@
+{
+  "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+  "review_no": "rv-0003",
+  "status": "registered",
+  "part_no": "P-00000000001",
+  "entries": [
+    {
+      "action_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC-r1",
+      "review_round": 1,
+      "action": "edit",
+      "reviewer": "kim",
+      "decided_at": "2026-10-30T10:03:00+09:00",
+      "comment": "",
+      "comment_truncated": false,
+      "reject_reason": null,
+      "class_code": null,
+      "link_to": null,
+      "accept_conflicts": false,
+      "confirm_doc_supplier_part_no": false,
+      "edits": {
+        "material": "SUS304",
+        "strengthGrade": "A2-70"
+      },
+      "discarded_edits": {},
+      "outcome": "applied",
+      "returned_issues": []
+    },
+    {
+      "action_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC-r2",
+      "review_round": 2,
+      "action": "approve",
+      "reviewer": "kim",
+      "decided_at": "2026-10-30T10:04:00+09:00",
+      "comment": "신규 품번으로 등록 요청",
+      "comment_truncated": false,
+      "reject_reason": null,
+      "class_code": null,
+      "link_to": null,
+      "accept_conflicts": false,
+      "confirm_doc_supplier_part_no": false,
+      "edits": {},
+      "discarded_edits": {},
+      "outcome": "returned",
+      "returned_issues": [
+        {
+          "stage": "reserve",
+          "level": "error",
+          "prop_key": null,
+          "code": "duplicate_unresolved",
+          "message": "같은 부품으로 확정된 기존 품번 P-00000000001이(가) 있어 신규로 등록할 수 없습니다. P-00000000001에 연결하거나 반려해 주세요",
+          "data": {
+            "part_no": "P-00000000001"
+          }
+        }
+      ]
+    },
+    {
+      "action_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC-r3",
+      "review_round": 3,
+      "action": "edit",
+      "reviewer": "kim",
+      "decided_at": "2026-10-30T10:05:00+09:00",
+      "comment": "",
+      "comment_truncated": false,
+      "reject_reason": null,
+      "class_code": null,
+      "link_to": null,
+      "accept_conflicts": false,
+      "confirm_doc_supplier_part_no": false,
+      "edits": {
+        "headType": "hex"
+      },
+      "discarded_edits": {},
+      "outcome": "not_applied",
+      "returned_issues": [
+        {
+          "stage": "review",
+          "level": "error",
+          "prop_key": null,
+          "code": "invalid_decision",
+          "message": "headType은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다",
+          "data": {
+            "reason": "unknown_edit"
+          }
+        }
+      ]
+    },
+    {
+      "action_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC-r4",
+      "review_round": 4,
+      "action": "approve",
+      "reviewer": "kim",
+      "decided_at": "2026-10-30T10:06:00+09:00",
+      "comment": "P-00000000001과 같은 부품이라 연결",
+      "comment_truncated": false,
+      "reject_reason": null,
+      "class_code": null,
+      "link_to": "P-00000000001",
+      "accept_conflicts": false,
+      "confirm_doc_supplier_part_no": false,
+      "edits": {},
+      "discarded_edits": {},
+      "outcome": "applied",
+      "returned_issues": []
+    }
+  ],
+  "omitted": 0
+}

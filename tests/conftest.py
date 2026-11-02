@@ -2,14 +2,20 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
 
+from registry.api import guards
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
 from registry.llm.client import CallBudget
 from registry.parsing.base import build_parsers
+from registry.part_no import PartNoFormat
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import SqlOpsRepo
 
@@ -22,6 +28,38 @@ TEST_ENV = {
     "NEO4J_EVAL_URI": "bolt://localhost:7688",
     "NEO4J_EVAL_PASSWORD": "eval-secret-pw",
 }
+
+
+@lru_cache(maxsize=1)
+def part_no_format() -> PartNoFormat:
+    """테스트가 저장소(InMemoryProductRepo·Neo4jProductRepo)와 seed load에 넘기는 품번 형식. 테스트의 형식은 여기 한 곳에서 얻는다.
+    settings.yaml의 part_no 절(TEST_ENV로 읽은 settings 픽스처와 같은 값)이다. 저장소에는 형식의 기본값이 없다."""
+    return load_settings(environ=TEST_ENV, dotenv_path=None).part_no.to_format()
+
+
+TEST_CLIENT_HOST = "testserver"  # Starlette TestClient의 기본 Host(base_url http://testserver)
+DEPLOYED_GUARD_CONFIG = guards.guard_config  # 픽스처가 바꾸기 전의 함수. 배포 허용 목록 그대로 보려는 테스트가 되돌려 쓴다
+
+
+def _with_test_host(scope: guards.Scope) -> guards.RequestGuardConfig:
+    cfg = DEPLOYED_GUARD_CONFIG(scope)
+    return SimpleNamespace(allowed_hosts=(*cfg.allowed_hosts, TEST_CLIENT_HOST),  # type: ignore[return-value]
+                           allowed_origins=tuple(cfg.allowed_origins))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _test_client_host() -> Iterator[None]:
+    """BUG-006 D1: 배포 settings.yaml의 allowed_hosts에는 testserver가 없다. 테스트에서만 요청 검사의 허용 Host에 더한다.
+    설정을 어디서 읽었든(서비스의 settings, 서비스가 없을 때의 배포 settings.yaml) 미들웨어가 쓰는 guard_config 한 곳을 감싸므로
+    테스트마다 TestClient의 base_url을 바꿀 필요가 없다. 나머지 값(allowed_origins)은 그대로다.
+
+    세션 범위다: pytest는 범위가 넓은 픽스처를 먼저 만들므로, 함수 범위였을 때는 module·session 범위 픽스처(tests/load의
+    reference처럼 픽스처 안에서 요청을 보내는 것)가 이 패치보다 먼저 돌아 INVALID_HOST가 났다. 세션 범위 autouse는 어느
+    범위의 픽스처보다도 먼저 서고 세션 끝에 되돌린다. 배포 목록 그대로 보려는 테스트는 함수 범위 monkeypatch로
+    DEPLOYED_GUARD_CONFIG를 덮고, 그 테스트가 끝나면 이 패치로 돌아온다."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(guards, "guard_config", _with_test_host)
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -37,18 +75,22 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-def ctx(settings: Settings) -> RegistryContext:
+def ctx(settings: Settings, tmp_path: Path) -> RegistryContext:
     """LLM·Neo4j 없는 context: 기준 스냅샷(테스트가 버전을 바꿀 수 있음) + 시드를 읽은 메모리 제품 저장소
-    + 메모리 SQLite 운영 DB + 운영 파서 + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델."""
+    + 메모리 SQLite 운영 DB + 운영 파서 + SAMPLE_SPEC(spec_03)의 gold LLM 출력을 되풀이하는 가짜 모델
+    + 임시 폴더의 원본 보관소(reconcile 검사 10이 읽는다. 생성자는 폴더를 만들지 않는다, CR-006)."""
+    from registry.sources.local import LocalSourceStore
     from registry.stores.memory_product_repo import InMemoryProductRepo
     from tests.fakes import FakeLLM
     from tests.ontology_util import BASE, FakeOntologySource
 
     return RegistryContext(settings=settings, ontology=FakeOntologySource(),
-                           products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed"),
+                           products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed",
+                                                                  fmt=part_no_format()),
                            ops=SqlOpsRepo("sqlite://"),
                            parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
-                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation))
+                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
+                           sources=LocalSourceStore(tmp_path / "ctx-sources"))
 
 
 @pytest.fixture
@@ -61,10 +103,25 @@ def clean_ctx(ctx: RegistryContext) -> RegistryContext:
     return dataclasses.replace(ctx, llm=FakeLLM.clean_sample())
 
 
+def compose_services() -> dict[str, dict[str, Any]]:
+    """docker-compose.yml의 services(YAML 병합 키 <<를 푼 값)."""
+    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    return compose["services"]
+
+
 def compose_neo4j_image() -> str:
     """Neo4j 이미지 태그는 docker-compose.yml 한 곳에서만 관리한다."""
-    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    return compose["services"]["neo4j"]["image"]
+    return compose_services()["neo4j"]["image"]
+
+
+def compose_postgres_image() -> str:
+    """PostgreSQL 이미지 태그도 docker-compose.yml 한 곳에서만 관리한다(CR-009 G34)."""
+    return compose_services()["postgres"]["image"]
+
+
+def compose_postgres_initdb_args() -> str:
+    """테스트 컨테이너도 compose와 같은 initdb 인자(builtin C.UTF-8 로캘)로 만든다(CR-009 G14·G34)."""
+    return compose_services()["postgres"]["environment"]["POSTGRES_INITDB_ARGS"]
 
 
 @dataclass(frozen=True)

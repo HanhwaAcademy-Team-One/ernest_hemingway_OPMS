@@ -13,13 +13,16 @@ from langgraph.runtime import Runtime
 from registry.config import PROJECT_ROOT
 from registry.context import RegistryContext
 from registry.graph import build_graph
+from registry.ids import new_ulid
 from registry.nodes.dedupe import dedupe
 from registry.ontology import loader
+from registry.origin import ORIGIN_REVIEW
 from registry.service import start_run
 from registry.stores import product_queries as q
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import Neo4jProductRepo
+from tests.conftest import part_no_format
 from tests.fakes import FakeLLM
 from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, replace_text, set_version
 
@@ -36,7 +39,7 @@ WITH_DEDUPE = ["spec_01_hexbolt_clean", "spec_02_hexbolt_variant", "spec_03_bom_
 @pytest.fixture
 def seeded(clean_neo4j: Neo4jClient) -> Neo4jClient:
     loader.sync(clean_neo4j, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    loader.seed_load(clean_neo4j, BASE, SEED_DIR)
+    loader.seed_load(clean_neo4j, BASE, SEED_DIR, fmt=part_no_format())
     return clean_neo4j
 
 
@@ -54,7 +57,8 @@ def first_review(ctx: RegistryContext, stem: str) -> dict[str, Any]:
 @pytest.mark.parametrize("stem", WITH_DEDUPE)
 def test_gold_first_rank_with_neo4j_and_same_as_memory(seeded: Neo4jClient, ctx: RegistryContext, stem: str) -> None:
     gold = json.loads((GOLD_DIR / f"{stem}.json").read_text(encoding="utf-8"))
-    neo = first_review(dataclasses.replace(ctx, products=Neo4jProductRepo(seeded)), stem)["duplicates"]
+    neo = first_review(dataclasses.replace(ctx, products=Neo4jProductRepo(seeded,
+                                                                          fmt=part_no_format())), stem)["duplicates"]
     memory = first_review(ctx, stem)["duplicates"]
     top = (neo[0]["part_no"], neo[0]["verdict"]) if neo else (None, None)
     assert top == (gold["duplicate_of"], gold["duplicate_verdict"])
@@ -67,17 +71,17 @@ def test_gold_first_rank_with_neo4j_and_same_as_memory(seeded: Neo4jClient, ctx:
                                                            (["HexFlangeBolt"], "Bolt|threadSize=M12")])
 def test_find_candidates_matches_memory_repo(seeded: Neo4jClient, class_codes: list[str],
                                              blocking_key: str | None) -> None:
-    memory = InMemoryProductRepo.from_seed(BASE, SEED_DIR)
-    assert Neo4jProductRepo(seeded).find_candidates(class_codes, blocking_key) == \
+    memory = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_candidates(class_codes, blocking_key) == \
         memory.find_candidates(class_codes, blocking_key)
-    assert Neo4jProductRepo(seeded).get_part("F-2001") == memory.get_part("F-2001")
-    assert Neo4jProductRepo(seeded).find_by_supplier_part("SupplierB", "hb 0830") == "B-10234"
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).get_part("P-00000000003") == memory.get_part("P-00000000003")
+    assert Neo4jProductRepo(seeded, fmt=part_no_format()).find_by_supplier_part("SupplierB", "hb 0830") == "P-00000000001"
 
 
 def test_pinned_version_ignores_a_newer_class_hierarchy(seeded: Neo4jClient, ctx: RegistryContext,
                                                         tmp_path: Path) -> None:
     """버전 B에서 Bolt 아래에 클래스를 더하고 그 클래스의 품목을 넣어도, A에 고정된 State의 후보는 그대로다."""
-    repo = Neo4jProductRepo(seeded)
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
     neo_ctx = dataclasses.replace(ctx, products=repo)
     state = {"ontology_version": BASE.version, "class_code": "HexBolt", "supplier": None, "supplier_part_no": None,
              "doc_supplier_part_no": None, "issues_by_stage": {},
@@ -94,7 +98,8 @@ def test_pinned_version_ignores_a_newer_class_hierarchy(seeded: Neo4jClient, ctx
     set_version(src, "0.4.0")
     newer = compile_dir(src)
     loader.sync(seeded, newer, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
-    seeded.write(lambda tx: tx.run(q.UPSERT_PART, class_code="CarriageBolt", part_no="C-1", review_id="test",
+    seeded.write(lambda tx: tx.run(q.UPSERT_PART, class_code="CarriageBolt", part_no="C-1", review_id=new_ulid(),
+                                   origin=ORIGIN_REVIEW,
                                    values={"threadSize": "M8", "length": 30.0, "material": "SUS304",
                                            "surfaceTreatment": "ZincPlated"},
                                    blocking_key="Bolt|threadSize=M8").consume())
@@ -122,3 +127,14 @@ def test_blocked_query_uses_the_blocking_key_index(seeded: Neo4jClient) -> None:
                                          blocking_key="Bolt|threadSize=M8").consume().plan)
     ops = operators(plan)
     assert any(op.startswith("NodeIndexSeek") and "p:Part(blocking_key)" in details for op, details in ops), ops
+
+
+def test_find_by_supplier_part_reads_unicode_hyphens_and_ignores_blank_keys(seeded: Neo4jClient) -> None:
+    """유니코드 하이픈은 하이픈이다. 비교 키가 빈 협력사 품번('-'·'/')은 이전에 저장된 빈 키 노드가 있어도 찾지 않는다."""
+    seeded.write(lambda tx: tx.run(
+        "MATCH (p:Part {part_no: $p}) CREATE (:SupplierPart {key: $key, supplier_part_no: '-'})"
+        "-[:REFERS_TO {source: 'input'}]->(p)", p="P-00000000002", key="SupplierA|").consume())
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
+    assert repo.find_by_supplier_part("SupplierB", "HB\u20130830") == "P-00000000001"
+    for text in ("-", "/", "."):
+        assert repo.find_by_supplier_part("SupplierA", text) is None

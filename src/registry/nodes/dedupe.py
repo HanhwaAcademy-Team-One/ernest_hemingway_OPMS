@@ -2,7 +2,8 @@
 
 1 협력사 품번(입력값, 없으면 문서에서 읽은 값)이 supplier의 :SupplierPart로 연결돼 있으면 그 품번이 confirmed(점수 1.0)
   입력과 문서 값이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 조회하지 않고 supplier_unknown
-2~5 없으면 고정 버전 스냅샷의 family_root·하위 클래스·blocking_key로 후보를 조회하고 similarity.score_candidates로 판정
+2~5 없으면 고정 버전 스냅샷의 family_root·하위 클래스·blocking_key(similarity.dedupe_scope, CR-004 D22)로 후보를 조회하고
+  similarity.score_candidates로 판정
 6 confirmed가 있으면 duplicate_confirmed  8 후보마다 조회 때 읽은 핵심 속성값을 part_values로 남긴다
 현재 Neo4j의 클래스 계층은 보지 않는다(원칙 3). 점수 계산은 similarity.py(register가 같은 함수로 다시 판정한다).
 """
@@ -16,8 +17,8 @@ from langgraph.runtime import Runtime
 from registry.context import RegistryContext, require, resolve_context
 from registry.issues import make_issue
 from registry.ontology.compiled import CompiledOntology
-from registry.ontology.terms import normalize_part_no
-from registry.similarity import candidate, score_candidates
+from registry.ontology.terms import normalize_part_no, supplier_part_no_or_none
+from registry.similarity import candidate, dedupe_scope, score_candidates
 from registry.state import DupCandidate, Issue, PipelineState, PropValue
 
 RESUBMIT = "입력값이 틀렸으면 반려 후 다시 업로드해 주세요"
@@ -25,8 +26,8 @@ RESUBMIT = "입력값이 틀렸으면 반려 후 다시 업로드해 주세요"
 
 def supplier_part(state: PipelineState) -> tuple[str | None, str | None, list[Issue]]:
     """(쓸 협력사 품번, 출처 input·document, 이슈)."""
-    given = state.get("supplier_part_no")
-    doc = (state.get("doc_supplier_part_no") or {}).get("value")
+    given = supplier_part_no_or_none(state.get("supplier_part_no"))
+    doc = supplier_part_no_or_none((state.get("doc_supplier_part_no") or {}).get("value"))
     issues: list[Issue] = []
     if given and doc and normalize_part_no(given) != normalize_part_no(doc):
         issues.append(make_issue("dedupe", "supplier_part_mismatch", None,
@@ -69,9 +70,8 @@ def dedupe(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
         if part is not None:
             duplicates = [by_supplier_part(snapshot, class_code, values, part, source or "input",
                                            settings.normalize.decimal_places)]
-    if not duplicates and class_code and (root := snapshot.family_root(class_code)):
-        plain = {k: pv.get("value") for k, pv in values.items()}
-        found_parts = products.find_candidates(snapshot.descendants(root), snapshot.blocking_key(class_code, plain))
+    if not duplicates and class_code and (scope := dedupe_scope(snapshot, class_code, values)):
+        found_parts = products.find_candidates(snapshot.descendants(scope.family_root), scope.blocking_key)
         duplicates = score_candidates(snapshot, class_code, values, found_parts, cfg=settings.dedupe,
                                       decimal_places=settings.normalize.decimal_places, inferred=inferred_props(state))
     confirmed = [d["part_no"] for d in duplicates if d["verdict"] == "confirmed"]

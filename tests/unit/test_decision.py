@@ -9,6 +9,8 @@ import pytest
 from registry import decision as d
 from registry import lifecycle
 from registry.issues import make_issue
+from registry.nodes import NODE_WRITES
+from registry.ontology.compiled import CompiledOntology
 from registry.state import merge_issues
 from tests.ontology_util import BASE, FakeOntologySource, with_property, without_class
 from tests.scenarios import PART_VALUES, dup, stub_value
@@ -59,6 +61,7 @@ def _decide(state: dict[str, Any], decision: dict[str, Any], source: FakeOntolog
     {"action": "reject", "reviewer": "kim", "reject_reason": "NOT_PART"},
     {"action": "approve", "reviewer": "kim", "review_round": 9},  # 계약 위반이어도 비운다
     {"action": "auto_hold", "reviewer": "auto"},
+    {"action": "recheck", "reviewer": "kim"},
 ])
 def test_every_resume_clears_reserve_and_register(state: dict[str, Any], source: FakeOntologySource,
                                                   decision: dict[str, Any]) -> None:
@@ -196,6 +199,77 @@ def test_auto_hold_skips_contract_check(state: dict[str, Any], source: FakeOntol
     assert delta["issues_by_stage"]["review"] == []
 
 
+# ---------------------------------------------------------------- ④ set_class 재고정(CR-003 E5)
+
+NEW_CLASS = "HexSocketBolt"
+SET_CLASS_KEYS = {"issues_by_stage", "repinned", "decision", "class_code", "retry_count", "retry_targets", "extracted",
+                  "extraction_attempts", "overrides", "property_specs", "ontology_version"}
+
+
+def with_class_like(snapshot: CompiledOntology, version: str, code: str, like: str) -> CompiledOntology:
+    """like와 같은 자리에 같은 속성을 가진 클래스 하나가 더해진 새 버전(새 버전에만 있는 클래스 시나리오)."""
+    cls = snapshot.classes[like]
+    added = cls.model_copy(update={"path": [*cls.path[:-1], code], "label": {"ko": code, "en": code}, "terms": []})
+    return snapshot.model_copy(update={"version": version, "classes": {**snapshot.classes, code: added}})
+
+
+def test_set_class_repins_to_current_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """(a) 고정 버전에 없고 현재 버전에만 있는 클래스도 고를 수 있고, 현재 버전으로 다시 고정한다."""
+    source.versions[NEW_VERSION] = with_class_like(BASE, NEW_VERSION, NEW_CLASS, "HexBolt")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": NEW_CLASS}, source)
+    assert delta["class_code"] == NEW_CLASS
+    assert delta["ontology_version"] == NEW_VERSION
+    assert delta["repinned"] is False  # set_class는 extract로 가므로 repinned 분기와 무관하다
+    [issue] = delta["issues_by_stage"]["review"]
+    assert issue["code"] == "ontology_changed"
+    assert issue["data"] == {"from": BASE.version, "to": NEW_VERSION}
+    assert issue["message"] == f"검토 중 규칙 버전이 {BASE.version}에서 {NEW_VERSION}(으)로 바뀌어, 새 규칙으로 다시 확인한 화면입니다"
+    for stage in lifecycle.INVALIDATION["set_class"]:
+        assert delta["issues_by_stage"][stage] == []
+
+
+def test_set_class_to_class_only_in_pinned_version_is_invalid(state: dict[str, Any],
+                                                               source: FakeOntologySource) -> None:
+    """(b) 고정 버전에만 있고 현재 버전에서 사라진 클래스는 unknown_class. 다시 고정하지 않는다."""
+    source.versions[NEW_VERSION] = without_class(BASE, NEW_VERSION, "HexFlangeBolt")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
+    assert set(delta) == {"issues_by_stage", "repinned", "decision"}
+    [issue] = delta["issues_by_stage"]["review"]
+    assert issue["code"] == "invalid_decision"
+    assert issue["data"] == {"class_code": "HexFlangeBolt"}
+    assert issue["message"] == "HexFlangeBolt은(는) 없는 분류입니다"
+
+
+def test_set_class_same_version_has_no_ontology_changed(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """(c) 버전이 같으면 ontology_changed를 남기지 않는다."""
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
+    assert delta["ontology_version"] == BASE.version
+    assert delta["issues_by_stage"]["review"] == []
+
+
+@pytest.mark.parametrize("current", [BASE.version, NEW_VERSION])
+def test_set_class_clears_same_keys_plus_version(state: dict[str, Any], source: FakeOntologySource,
+                                                 current: str) -> None:
+    """(d) 비우는 키는 전과 같고 ontology_version만 더해진다. 모두 review가 쓸 수 있는 키다."""
+    source.current = current
+    delta = _decide(state, {"action": "set_class", "reviewer": "kim", "class_code": "HexFlangeBolt"}, source)
+    assert set(delta) == SET_CLASS_KEYS
+    assert SET_CLASS_KEYS <= NODE_WRITES["review"]
+    assert delta["extracted"] == {} and delta["extraction_attempts"] == [] and delta["overrides"] == {}
+    assert delta["property_specs"] == [] and delta["retry_count"] == 0 and delta["retry_targets"] == []
+
+
+def test_edit_labels_still_come_from_pinned_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """set_class 밖의 계약 검증은 고정 버전 그대로다. 현재 버전에서 사라진 클래스의 속성 라벨도 고정 버전으로 보인다."""
+    source.versions[NEW_VERSION] = without_class(BASE, NEW_VERSION, "HexFlangeBolt")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "edit", "reviewer": "kim", "edits": {"flangeDiameter": 17}}, source)
+    assert delta["issues_by_stage"]["review"][0]["message"] == (
+        "플랜지 지름은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다")
+
+
 # ---------------------------------------------------------------- auto_decide
 
 def _clean(state: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -215,15 +289,15 @@ def test_auto_holds_on_blockers_or_without_approve(state: dict[str, Any]) -> Non
 
 
 def test_auto_links_top_confirmed(state: dict[str, Any]) -> None:
-    out = d.auto_decide(_clean(state, duplicates=[dup("F-1", "suspected"), dup("B-10234"), dup("B-2")]))
-    assert out == {"action": "approve", "link_to": "B-10234", "reviewer": "auto", "review_round": 1}
+    out = d.auto_decide(_clean(state, duplicates=[dup("F-1", "suspected"), dup("P-00000000001"), dup("B-2")]))
+    assert out == {"action": "approve", "link_to": "P-00000000001", "reviewer": "auto", "review_round": 1}
 
 
 def test_auto_holds_document_supplier_part_confirmed(state: dict[str, Any]) -> None:
-    out = d.auto_decide(_clean(state, duplicates=[dup("B-10234", via="supplier_part_no", source="document")]))
+    out = d.auto_decide(_clean(state, duplicates=[dup("P-00000000001", via="supplier_part_no", source="document")]))
     assert out["action"] == "auto_hold"
-    out = d.auto_decide(_clean(state, duplicates=[dup("B-10234", via="supplier_part_no", source="input")]))
-    assert out["link_to"] == "B-10234"
+    out = d.auto_decide(_clean(state, duplicates=[dup("P-00000000001", via="supplier_part_no", source="input")]))
+    assert out["link_to"] == "P-00000000001"
 
 
 def test_auto_registers_new_otherwise(state: dict[str, Any]) -> None:
@@ -247,6 +321,19 @@ DOC = {"value": "SP-9", "raw_text": "SP-9", "block_id": "b1", "confidence": 0.9}
     ({"supplier": "ACME"}, None),
 ])
 def test_supplier_part_to_write(extra: dict[str, Any], expected: dict[str, str] | None) -> None:
+    assert d.supplier_part_to_write(extra) == expected
+
+
+@pytest.mark.parametrize(("extra", "expected"), [
+    ({"supplier": "ACME", "supplier_part_no": "-"}, None),
+    ({"supplier": "ACME", "supplier_part_no": "/", "doc_supplier_part_no": DOC,
+      "decision": {"confirm_doc_supplier_part_no": True}},
+     {"supplier": "ACME", "supplier_part_no": "SP-9", "source": "document"}),
+    ({"supplier": "ACME", "doc_supplier_part_no": {**DOC, "value": "."},
+      "decision": {"confirm_doc_supplier_part_no": True}}, None),
+])
+def test_separator_only_supplier_part_no_is_not_written(extra: dict[str, Any], expected: dict[str, str] | None) -> None:
+    """비교 키가 빈 협력사 품번('-'·'/'·'.')은 저장하지 않는다. 입력이 그렇다면 확인된 문서값을 쓴다."""
     assert d.supplier_part_to_write(extra) == expected
 
 
@@ -284,8 +371,8 @@ def test_payload_duplicates_match_prd_section9_example(state: dict[str, Any]) ->
         "material": _pv("material", None, raw="STS", candidates=["SUS304", "SUS316"]),
         "surfaceTreatment": _pv("surfaceTreatment", "ZincPlated"),
     }
-    b10234 = {**dup("B-10234", "suspected"), "capped": True}
-    f2001 = {**dup("F-2001", "suspected", class_code="HexFlangeBolt", part_values={**PART_VALUES, "length": 25.0}),
+    b10234 = {**dup("P-00000000001", "suspected"), "capped": True}
+    f2001 = {**dup("P-00000000003", "suspected", class_code="HexFlangeBolt", part_values={**PART_VALUES, "length": 25.0}),
              "matched": {"threadSize": True, "length": False, "material": True, "surfaceTreatment": True},
              "conflicts": {"length": {"doc": 30, "part": 25}}}
     payload = d.build_payload({**state, "duplicates": [b10234, f2001]}, SNAPSHOT, review_no="rv-0003",
@@ -307,3 +394,47 @@ def test_payload_label_skips_missing_part_values(state: dict[str, Any]) -> None:
     payload = d.build_payload({**state, "duplicates": [candidate]}, SNAPSHOT, review_no="rv-0001", doc_no="doc-0001")
     assert payload.duplicates[0].label == "육각볼트 M8 SUS304"
     assert payload.duplicates[0].key_values["length"].part is None
+
+
+# ---------------------------------------------------------------- recheck(CR-004 D6·D7)
+
+def test_recheck_after_extract_changes_only_common_part(state: dict[str, Any], source: FakeOntologySource) -> None:
+    decision = {"action": "recheck", "reviewer": "kim", "review_round": 1}
+    delta = _decide(state, decision, source)
+    assert set(delta) == {"issues_by_stage", "repinned", "decision"}  # 값·명세·사람 수정값·클래스·버전은 그대로
+    assert delta["repinned"] is False and delta["decision"] == decision
+    assert delta["issues_by_stage"] == {"reserve": [], "register": [], "review": []}
+
+
+def test_recheck_does_not_repin_on_new_version(state: dict[str, Any], source: FakeOntologySource) -> None:
+    source.versions[NEW_VERSION] = with_property(BASE, NEW_VERSION, "HexBolt", "flangeDiameter")
+    source.current = NEW_VERSION
+    delta = _decide(state, {"action": "recheck", "reviewer": "kim"}, source)
+    assert set(delta) == {"issues_by_stage", "repinned", "decision"} and delta["repinned"] is False
+    assert delta["issues_by_stage"]["review"] == []  # 승인 때 기존 repin이 새 버전으로 다시 확인한다(6.4절)
+
+
+def test_recheck_before_extract_is_invalid(state: dict[str, Any], source: FakeOntologySource) -> None:
+    before_extract = {**state, "property_specs": []}
+    delta = _decide(before_extract, {"action": "recheck", "reviewer": "kim"}, source)
+    issue = delta["issues_by_stage"]["review"][0]
+    assert issue["code"] == "invalid_decision" and issue["data"]["allowed_actions"] == ["set_class", "reject"]
+    assert issue["message"] == "지금은 중복 다시 확인을(를) 할 수 없습니다. 할 수 있는 조치: 클래스 지정, 반려"
+
+
+def test_recheck_with_stale_round_is_invalid(state: dict[str, Any], source: FakeOntologySource) -> None:
+    delta = _decide(state, {"action": "recheck", "reviewer": "kim", "review_round": 2}, source)
+    issue = delta["issues_by_stage"]["review"][0]
+    assert issue["code"] == "invalid_decision" and issue["data"] == {"review_round": 2, "current_round": 1}
+
+
+def test_contract_check_uses_resume_actions(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """추출 뒤 recheck는 허용(resume_actions)이고 payload의 allowed_actions에는 여전히 없다(gold 고정, D7)."""
+    assert "recheck" in lifecycle.resume_actions(state)
+    payload = d.build_payload(state, SNAPSHOT, review_no="rv-0001", doc_no="doc-0001")
+    assert payload.allowed_actions == ["approve", "edit", "set_class", "reject"]
+
+
+def test_auto_never_decides_recheck(state: dict[str, Any]) -> None:
+    for extra in ({}, {"issues_by_stage": {}}, {"property_specs": []}):
+        assert d.auto_decide({**state, **extra})["action"] != "recheck"

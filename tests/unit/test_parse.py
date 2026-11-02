@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import zipfile
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from registry.context import RegistryContext, require
 from registry.graph import build_graph
 from registry.parsing.base import ParseError, ParserRegistry, build_parsers
 from registry.parsing.excel import ExcelParser
-from registry.parsing.text import split_blocks
+from registry.parsing.text import decode_text, normalized_lines, split_blocks, split_spans
 
 SPECS = sorted(p for p in (PROJECT_ROOT / "data" / "specs").iterdir() if p.suffix in {".md", ".txt", ".xlsx"})
 
@@ -209,3 +210,291 @@ def test_parse_node_pins_current_version(ctx: RegistryContext) -> None:
     result = service.start_run(graph, ctx, PROJECT_ROOT / "data" / "specs" / "spec_04_flange_inch.md")
     assert result.state["ontology_version"] == require(ctx.ontology, "ontology").current_version()
     assert result.state["blocks"][2]["text"] == "품명: 육각플랜지볼트"
+
+
+# ------------------------------------------------------------------ xlsx EOCD 선검사(CR-006 H46)
+
+
+def _with_members(path: Path, count: int) -> Path:
+    with zipfile.ZipFile(path, "a") as archive:
+        for i in range(count):
+            archive.writestr(f"xl/media/p{i}.bin", b"")
+    return path
+
+
+def test_xlsx_with_too_many_zip_entries_is_refused_before_opening(tmp_path: Path, settings: Settings,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _xlsx(tmp_path / "many.xlsx", {"S": [["Item", "Hex bolt"]]})
+    with zipfile.ZipFile(path) as archive:
+        have = len(archive.infolist())
+    _with_members(path, settings.upload.max_zip_entries - have + 1)
+    opened: list[object] = []
+    real = zipfile.ZipFile
+
+    def watch(*args: object, **kwargs: object) -> zipfile.ZipFile:
+        opened.append(args[0])
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(zipfile, "ZipFile", watch)
+    with pytest.raises(ParseError, match=f"ZIP 항목 {settings.upload.max_zip_entries + 1}개가 상한"):
+        ExcelParser(settings.upload).parse(path)
+    assert opened == []  # ZipFile을 열기 전에 막았다
+
+
+def test_xlsx_at_the_entry_limit_is_parsed(tmp_path: Path, settings: Settings) -> None:
+    path = _xlsx(tmp_path / "edge.xlsx", {"S": [["Item", "Hex bolt"]]})
+    with zipfile.ZipFile(path) as archive:
+        have = len(archive.infolist())
+    _with_members(path, settings.upload.max_zip_entries - have)
+    assert [b["text"] for b in ExcelParser(settings.upload).parse(path)] == ["Item: Hex bolt"]
+
+
+def _patch_eocd_counts(path: Path, count: int) -> None:
+    data = bytearray(path.read_bytes())
+    data[-22 + 8:-22 + 12] = count.to_bytes(2, "little") * 2  # 이 디스크·전체 항목 수
+    path.write_bytes(bytes(data))
+
+
+def test_xlsx_with_broken_eocd_keeps_the_existing_message(tmp_path: Path, settings: Settings) -> None:
+    path = _xlsx(tmp_path / "broken.xlsx", {"S": [["Item", "Hex bolt"]]})
+    _patch_eocd_counts(path, 0xFFFE)  # 항목 수가 중앙 디렉터리 크기와 맞지 않는다
+    assert zipfile.is_zipfile(path)
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_xlsx_understating_its_entry_count_is_caught_after_opening(tmp_path: Path, settings: Settings) -> None:
+    path = _xlsx(tmp_path / "liar.xlsx", {"S": [["Item", "Hex bolt"]]})
+    with zipfile.ZipFile(path) as archive:
+        have = len(archive.infolist())
+    _with_members(path, settings.upload.max_zip_entries - have + 1)
+    _patch_eocd_counts(path, 1)
+    with pytest.raises(ParseError, match="ZIP 항목"):
+        ExcelParser(settings.upload).parse(path)
+
+
+# ------------------------------------------------------------------ xlsx 열기 예외·중앙 디렉터리 시작(후속 R2·R3)
+
+
+@pytest.mark.parametrize("error", [zipfile.BadZipFile("bad"), ValueError("bad"), OSError("bad"),
+                                   NotImplementedError("bad"), EOFError("bad")])
+def test_xlsx_zipfile_open_errors_become_not_zip(tmp_path: Path, settings: Settings,
+                                                 monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """R3: 선검사를 통과한 뒤 zipfile.ZipFile이 내는 예외는 ParseError(NOT_ZIP)다(500이 아니라 failed로 끝난다)."""
+    path = _xlsx(tmp_path / "x.xlsx", {"S": [["Item", "Hex bolt"]]})
+
+    def broken(*args: object, **kwargs: object) -> zipfile.ZipFile:
+        raise error
+
+    monkeypatch.setattr(zipfile, "ZipFile", broken)
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_xlsx_with_a_broken_central_directory_entry_is_not_zip(tmp_path: Path, settings: Settings) -> None:
+    """R3 실제 손상: 중앙 디렉터리 첫 항목의 서명을 지우면 EOCD 선검사는 통과하고 ZipFile이 BadZipFile을 낸다."""
+    from registry.parsing.zipdir import zip_directory
+
+    path = _xlsx(tmp_path / "cd.xlsx", {"S": [["Item", "Hex bolt"]]})
+    data = bytearray(path.read_bytes())
+    start = zip_directory(bytes(data)).cd_offset
+    data[start:start + 4] = b"XXXX"
+    path.write_bytes(bytes(data))
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_xlsx_start_dir_disagreeing_with_the_precheck_is_not_zip(tmp_path: Path, settings: Settings,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """R2: zipfile이 계산한 중앙 디렉터리 시작이 선검사 값과 다르면(위치 규칙이 바뀐 파이썬 등) 상한을 믿지 않고 거부한다."""
+    from dataclasses import replace
+
+    from registry.parsing import excel as excel_module
+
+    path = _xlsx(tmp_path / "shift.xlsx", {"S": [["Item", "Hex bolt"]]})
+    real = excel_module.zip_directory
+    monkeypatch.setattr(excel_module, "zip_directory", lambda p: replace(real(p), cd_offset=real(p).cd_offset + 1))
+    with pytest.raises(ParseError, match=r"엑셀\(ZIP\) 파일이 아닙니다"):
+        ExcelParser(settings.upload).parse(path)
+
+
+def test_spec_xlsx_files_still_parse_after_the_extra_checks(parsers: ParserRegistry) -> None:
+    for spec in (p for p in SPECS if p.suffix == ".xlsx"):
+        assert parsers.parse(spec)
+
+
+# ------------------------------------------------------------------ 원문 줄 범위(CR-006 H18, split_spans·decode_text)
+
+
+def _projection(text: str) -> list[tuple[str, str]]:
+    return [(kind, body) for kind, body, _, _ in split_spans(text)]
+
+
+def test_split_spans_projection_matches_split_blocks_for_every_spec() -> None:
+    for spec in (p for p in SPECS if p.suffix in {".md", ".txt"}):
+        text, _ = decode_text(spec.read_bytes())
+        assert _projection(text) == split_blocks(text), spec.name
+
+
+SPAN_LINES = ["", " ", "\t", " \t ", chr(0x3000), "\x0c", chr(0x3000) + " ", "| 품명 | 규격 |", "|---|---|",
+              "| :--- | ---: |", "| 볼트 | M8 |", "|  |  |", "|", "품명: 육각볼트", "길이 = 30", "L=30mm",
+              "설명 줄", "# 제목", "  들여쓴 줄  ", "http://x.y 콜론", "키:값", "a | b"]
+SPAN_BREAKS = ["\n", "\r\n", "\r"]
+
+
+def test_split_spans_projection_matches_split_blocks_on_random_text() -> None:
+    import random
+
+    rng = random.Random(20261101)
+    for _ in range(2000):
+        parts = [rng.choice(SPAN_LINES) for _ in range(rng.randint(0, 14))]
+        text = "".join(line + rng.choice(SPAN_BREAKS) for line in parts)
+        if rng.random() < 0.5:
+            text = text.rstrip("\r\n")
+        assert _projection(text) == split_blocks(text), repr(text)
+
+
+def test_split_spans_line_ranges() -> None:
+    text = ("# 제목\r\n\r\n설명 첫 줄\r\n" + chr(0x3000) + "\r\n설명 둘째 줄\r\n품명: 육각볼트\r\n\r\n"
+            "| 품명 | 규격 |\r| --- | --- |\r| 볼트 | M8 |\r\n \t \n길이 = 30")
+    assert split_spans(text) == [
+        ("text", "# 제목", 1, 1),
+        ("text", "설명 첫 줄\n설명 둘째 줄", 3, 5),  # 사이의 전각 공백 줄(4)은 문단 경계가 아니고 범위에 든다
+        ("kv", "품명: 육각볼트", 6, 6),
+        ("table_row", "품명=볼트 | 규격=M8", 10, 10),
+        ("kv", "길이 = 30", 12, 12),
+    ]
+    assert normalized_lines(text)[9] == "| 볼트 | M8 |" and len(normalized_lines(text)) == 12
+
+
+def test_split_spans_text_block_ranges_cover_their_lines() -> None:
+    for spec in (p for p in SPECS if p.suffix in {".md", ".txt"}):
+        text, _ = decode_text(spec.read_bytes())
+        lines = normalized_lines(text)
+        for kind, body, start, end in split_spans(text):
+            assert 1 <= start <= end <= len(lines)
+            if kind == "text":
+                assert body == "\n".join(line.strip() for line in lines[start - 1:end] if line.strip()), spec.name
+            elif kind == "kv":
+                assert start == end and lines[start - 1].strip() == body, spec.name
+            else:  # 표 행은 머리글과 합친 텍스트라 그 줄이 표 행인지만 본다
+                assert start == end and lines[start - 1].strip().startswith("|"), spec.name
+
+
+def test_decode_text_returns_the_encoding_in_parser_order() -> None:
+    assert decode_text((chr(0xFEFF) + "품명: 볼트").encode("utf-8")) == ("품명: 볼트", "utf-8-sig")
+    assert decode_text("품명: 볼트".encode("cp949")) == ("품명: 볼트", "cp949")
+    with pytest.raises(ParseError, match="인코딩"):
+        decode_text(b"\xff\xfe\xfa")
+
+
+def test_text_encoding_literal_matches_parser_encodings() -> None:
+    from typing import get_args
+
+    from registry.contracts import TextEncoding
+    from registry.parsing.text import ENCODINGS
+
+    assert get_args(TextEncoding) == ENCODINGS
+
+
+# ------------------------------------------------------------------ 긴 줄(원칙 16, CR-006 H18·H45)
+# 상한 안의 텍스트는 길이에 비례하는 시간에 나뉘어야 한다. 키 뒤에 공백이 길게 이어지는 한 줄이 정규식 역추적으로
+# 요청 스레드(A-25)와 parse 노드를 묶으면 안 된다. 선형이면 수 밀리초, 2차 역추적이면 수십 초라 제한을 넉넉히 둔다.
+LONG_LINE_SECONDS = 1.0
+
+
+@pytest.mark.parametrize(("line", "kind"), [("a" + " " * 10_000 + "x", "text"), ("a" + " " * 10_000 + "=x", "text"),
+                                            ("키" + " " * 10_000 + ":", "text"), ("a" + " " * 10_000 + "= x", "kv")])
+def test_long_whitespace_line_splits_in_linear_time(line: str, kind: str) -> None:
+    import time
+
+    started = time.perf_counter()
+    blocks, spans = split_blocks(line), split_spans(line)
+    assert time.perf_counter() - started < LONG_LINE_SECONDS
+    assert blocks == [(k, body) for k, body, _, _ in spans] == [(kind, line)]
+
+
+def test_kv_line_classifies_lines_like_the_original_rule() -> None:
+    """역추적을 없앤 KV_LINE이 예전 규칙(키 1~40자, 뒤 공백, ': ' 또는 ' = ', 값)과 같은 줄을 kv로 본다."""
+    import random
+    import re
+
+    from registry.parsing.text import KV_LINE, MAX_KEY_LENGTH
+
+    original = re.compile(rf"^(?P<key>[^:=|]{{1,{MAX_KEY_LENGTH}}}?)\s*(?::\s+|\s+=\s+)(?P<value>\S.*)$")
+    rng = random.Random(20261102)
+    for _ in range(20000):
+        line = "".join(rng.choice(["a", "키", " ", "\t", chr(0x3000), ":", "=", "|"])
+                       for _ in range(rng.randint(0, MAX_KEY_LENGTH + 6)))
+        old, new = original.match(line), KV_LINE.match(line)
+        assert (old and old.groupdict()) == (new and new.groupdict()), repr(line)
+
+
+def test_many_paragraphs_get_line_ranges_in_linear_time() -> None:
+    """A-25 줄 범위도 문단 수에 비례해야 한다(문단마다 처음부터 줄을 세면 문단 수의 제곱이다). 선형이면 0.1초대다."""
+    import time
+
+    count = 100_000
+    text = "a\n\n" * count
+    started = time.perf_counter()
+    spans = split_spans(text)
+    assert time.perf_counter() - started < 2 * LONG_LINE_SECONDS
+    assert len(spans) == count and spans[-1] == ("text", "a", 2 * count - 1, 2 * count - 1)
+
+
+# ------------------------------------------------------------------ 희소 셀·병합 범위(원칙 16, 시트당 행 상한)
+# 값이 있는 셀이 몇 개뿐인 작은 xlsx가 빈 격자(최대 행 × 최대 열)나 병합 범위 전체를 만들게 하면 안 된다.
+# 값 셀 수에 비례하면 수 밀리초이고 격자를 만들면 수십 초·수 GB라 제한을 넉넉히 둔다.
+EXCEL_SECONDS = 3.0
+
+
+def _with_merged_range(path: Path, ref: str) -> Path:
+    """첫 시트 XML의 sheetData 뒤에 병합 범위 하나를 넣는다(openpyxl로 만들면 만드는 쪽이 범위 전체를 채운다)."""
+    member = "xl/worksheets/sheet1.xml"
+    with zipfile.ZipFile(path) as archive:
+        items = [(info, archive.read(info)) for info in archive.infolist()]
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for info, data in items:
+            if info.filename == member:
+                data = data.replace(b"</sheetData>", f'</sheetData><mergeCells count="1"><mergeCell ref="{ref}"/>'
+                                    f"</mergeCells>".encode())
+            archive.writestr(info, data)
+    return path
+
+
+def test_sparse_xlsx_parses_in_time_proportional_to_its_values(tmp_path: Path, parsers: ParserRegistry) -> None:
+    path = tmp_path / "sparse.xlsx"
+    book = openpyxl.Workbook()
+    book.active["A1"] = "품명"
+    book.active.cell(row=20_000, column=200, value="x")
+    book.save(path)
+    started = time.perf_counter()
+    blocks = parsers.parse(path)
+    assert time.perf_counter() - started < EXCEL_SECONDS
+    assert [(b["block_id"], b["text"]) for b in blocks] == [("Sheet!A1", "품명"), ("Sheet!A20000", "x")]
+
+
+def test_xlsx_merged_range_over_the_row_limit_is_refused_quickly(tmp_path: Path, settings: Settings,
+                                                                 parsers: ParserRegistry) -> None:
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), "A1:AX20000")
+    assert settings.upload.max_rows_per_sheet < 20_000
+    started = time.perf_counter()
+    with pytest.raises(ParseError, match="행"):
+        parsers.parse(path)
+    assert time.perf_counter() - started < EXCEL_SECONDS
+
+
+def test_xlsx_merged_range_within_the_row_limit_still_fills_its_cells(tmp_path: Path,
+                                                                      parsers: ParserRegistry) -> None:
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명", "규격"], ["볼트", "M8"], [None, "M10"]]}),
+                              "A2:A3")
+    assert [b["text"] for b in parsers.parse(path)] == ["품명: 규격", "볼트: M8", "볼트: M10"]
+
+
+@pytest.mark.parametrize("ref", ["A:A", "1:3"])
+def test_xlsx_with_an_unbounded_merged_range_is_a_parse_error(ref: str, tmp_path: Path,
+                                                              parsers: ParserRegistry) -> None:
+    """openpyxl이 열 수 없는 병합 범위(열·행 전체)는 TypeError로 새지 않고 재시도하지 않는 ParseError다."""
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), ref)
+    with pytest.raises(ParseError):
+        parsers.parse(path)

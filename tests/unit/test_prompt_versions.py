@@ -9,7 +9,16 @@ from pathlib import Path
 import pytest
 
 from registry.llm import client
-from registry.llm.client import PROMPT_NAMES, load_prompt, lock_problems, read_lock
+from registry.llm.client import (
+    AGENT_PROMPT_NAMES,
+    PROMPT_NAMES,
+    load_prompt,
+    lock_problems,
+    prompt_hashes,
+    prompt_versions,
+    read_lock,
+    write_lock,
+)
 
 
 def test_versions_lock_matches_prompts() -> None:
@@ -46,4 +55,27 @@ def test_body_change_with_version_bump_needs_only_a_new_lock(prompt_dir: Path) -
 
 
 def test_every_prompt_is_locked() -> None:
-    assert set(read_lock()) == set(PROMPT_NAMES)
+    """파이프라인 프롬프트와 Agent 프롬프트(CR-003 E27) 모두 잠근다."""
+    assert set(read_lock()) == {*PROMPT_NAMES, *AGENT_PROMPT_NAMES}
+
+
+def test_agent_prompt_body_change_without_version_bump_fails(prompt_dir: Path) -> None:
+    lock = read_lock()
+    _edit(prompt_dir / "ontology_proposal.md", "더하기만 한다.", "더하기만 한다!")
+    assert any("ontology_proposal: 본문이 바뀌었는데 version이" in p for p in lock_problems(lock))
+    with pytest.raises(ValueError, match="ontology_proposal"):
+        write_lock()
+
+
+def test_write_lock_covers_agent_prompts(prompt_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client, "VERSIONS_LOCK", prompt_dir / "versions.lock")
+    (prompt_dir / "versions.lock").unlink()
+    assert set(write_lock()) == {*PROMPT_NAMES, *AGENT_PROMPT_NAMES}
+    assert lock_problems(read_lock()) == []
+
+
+def test_review_task_records_pipeline_prompts_only() -> None:
+    """prompt_versions()는 모든 review_task에 기록된다. 그래프 밖 Agent 프롬프트는 넣지 않는다(E27)."""
+    assert set(prompt_versions()) == set(prompt_hashes()) == set(PROMPT_NAMES)
+    assert not set(AGENT_PROMPT_NAMES) & set(PROMPT_NAMES)
+    assert load_prompt("ontology_proposal").version == read_lock()["ontology_proposal"]["version"]

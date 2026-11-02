@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": "INVALID_REQUEST",
+    "message": "요청 형식이 계약과 맞지 않습니다",
+    "details": {
+      "errors": [
+        {
+          "loc": [
+            "body",
+            "reviewer"
+          ],
+          "msg": "Value error, 공백만으로 된 이름은 쓸 수 없습니다"
+        }
+      ]
+    }
+  }
+}

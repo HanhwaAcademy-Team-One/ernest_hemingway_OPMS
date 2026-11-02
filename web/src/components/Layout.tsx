@@ -5,6 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from
 import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
+import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
 import { Icon, ToastProvider, usePolling } from './ui';
 
 type BadgeKey = 'processing' | 'review';
@@ -22,6 +23,11 @@ const NAV: NavItem[] = [
   { to: '/review', icon: 'assignment_late', label: '검토 대기', badge: 'review' }
 ];
 const PRODUCTS_NAV: NavItem = { to: '/products', icon: 'inventory_2', label: '제품 (확장)', meta: 'BETA' };
+// 기준 정보(파이프라인 단계가 아닌 전역 모듈) 구역. 배지가 없다(CR-007 V16, 제안 판단은 폴링을 늘리지 않으려고 배지 없음 CR-010 X4)
+const ONTOLOGY_NAV: NavItem[] = [
+  { to: '/ontology/versions', icon: 'history', label: '스키마 버전', meta: 'READ' },
+  { to: '/ontology/proposals', icon: 'account_tree', label: '온톨로지 제안', meta: 'REVIEW' }
+];
 const BADGE: Record<BadgeKey, { text: (n: number) => string; cls: string; dot: string }> = {
   processing: { text: (n) => `처리중 ${n}`, cls: 'bg-status-proc-soft text-status-proc', dot: 'bg-status-proc' },
   review: { text: (n) => `대기 ${n}`, cls: 'bg-status-review-soft text-status-review', dot: 'bg-status-review' }
@@ -34,11 +40,6 @@ const mobileQuery = () => window.matchMedia('(max-width: 767.98px)');
 const readSaved = () => {
   try { return localStorage.getItem('kplm.sidebar') === 'collapsed'; } catch { return false; }
 };
-
-/** 트리에서 리프 클래스만 순서대로 */
-export function leafClasses(nodes: ClassNode[]): ClassNode[] {
-  return nodes.flatMap((n) => (n.leaf ? [n] : leafClasses(n.children)));
-}
 
 export default function Layout() {
   const location = useLocation();
@@ -102,11 +103,11 @@ export default function Layout() {
 
   const refresh = useCallback(async () => {
     try {
-      const [docs, tree] = await Promise.all([listDocuments({ size: 200 }), listClasses()]); // A-11, A-15
-      setCounts({
-        processing: docs.items.filter((d) => d.status === 'processing').length,
-        review: docs.items.filter((d) => d.status === 'in_review').length
-      });
+      // 상태로 거른 A-11의 서버 total로 센다(한 쪽 200건 안에서 세면 문서가 많을 때 숫자가 틀린다). 문서는 한 건만 받는다
+      const [processing, review, tree] = await Promise.all([
+        listDocuments({ status: 'processing', size: 1 }), listDocuments({ status: 'in_review', size: 1 }), listClasses() // A-11, A-15
+      ]);
+      setCounts({ processing: processing.total, review: review.total });
       setClasses(tree);
     } catch {
       /* 메뉴 숫자는 실패해도 화면을 막지 않는다 */
@@ -117,8 +118,9 @@ export default function Layout() {
 
   const currentClass = params.get('class') || 'ALL';
   const totalParts = classes.reduce((s, c) => s + c.part_count, 0);
-  const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...leafClasses(classes).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
-  const pageLabel = onParts ? '등록 부품 목록' : nav.find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
+  // 부품 화면의 필터 막대와 같은 빠른 목록(CF5). 나머지 분류는 '모든 분류…'로 부품 화면의 트리 패널을 연다
+  const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...topClasses(classes, QUICK_CLASS_COUNT).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
+  const pageLabel = onParts ? '등록 부품 목록' : [...nav, ...ONTOLOGY_NAV].find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
 
   const onPartsTrigger = () => {
     if (!mobile && collapsed) {
@@ -139,8 +141,9 @@ export default function Layout() {
     <ToastProvider>
       <div className="sb-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
       <aside ref={sidebarRef} id="app-sidebar" aria-label="주 메뉴" {...(mobile && !drawer ? { inert: '' } : {})}
-        className="shell-aside fixed left-0 top-0 h-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col justify-between overflow-y-auto overflow-x-hidden">
-        <div className="flex flex-col min-w-0">
+        className="shell-aside fixed left-0 top-0 h-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col overflow-hidden">
+        {/* 브랜드 줄과 아래 상태 줄은 고정하고 가운데 메뉴만 따로 스크롤한다(BUG-005). 본문 스크롤과는 독립이다 */}
+        <div className="flex flex-col flex-1 min-h-0 min-w-0">
           <div className="sb-brand h-14 px-space-md flex items-center justify-between gap-space-sm bg-surface-container shrink-0">
             <div className="sb-brand-logo flex items-center gap-space-sm min-w-0">
               <Icon name="precision_manufacturing" className="text-primary" size={22} />
@@ -159,7 +162,7 @@ export default function Layout() {
               <Icon name="close" size={20} />
             </button>
           </div>
-          <div className="sb-pad p-space-md">
+          <div id="app-sidebar-menu" className="sb-scroll sb-pad p-space-md flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
             <div className="sb-label px-space-sm py-space-xs font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider truncate">파이프라인 모듈</div>
             <nav className="flex flex-col gap-space-xs mt-space-xs">
               {nav.map((n) => {
@@ -202,13 +205,35 @@ export default function Layout() {
                     return (
                       <Link key={c.code} to={c.code === 'ALL' ? '/parts' : `/parts?class=${c.code}`} aria-current={on ? 'page' : undefined}
                         className={`flex items-center justify-between gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm transition-colors ${on ? 'text-primary font-body-md-bold bg-primary/10' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}>
-                        <span className="truncate">{c.label}</span>
+                        <span className="truncate" title={c.label}>{c.label}</span>
                         <span className="font-label-sm text-label-sm text-outline shrink-0">{classes.length ? c.count : '-'}</span>
                       </Link>
                     );
                   })}
+                  {classes.length > 0 && (
+                    <Link to="/parts" state={{ openClassPicker: true }}
+                      className="flex items-center gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
+                      <Icon name="account_tree" size={14} className="text-outline shrink-0" />
+                      <span className="truncate">모든 분류…</span>
+                    </Link>
+                  )}
                 </div>
               </div>
+            </nav>
+            <div className="sb-label px-space-sm py-space-xs mt-space-md font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider truncate">온톨로지</div>
+            <nav aria-label="온톨로지" className="flex flex-col gap-space-xs mt-space-xs">
+              {ONTOLOGY_NAV.map((n) => (
+                <NavLink key={n.to} to={n.to} title={n.label} aria-label={n.label}
+                  className={({ isActive }) => `${ITEM} ${isActive ? ACTIVE : INACTIVE}`}>
+                  {({ isActive }) => (<>
+                  <div className="flex items-center gap-space-sm min-w-0">
+                    <Icon name={n.icon} />
+                    <span className="sb-label font-body-md text-body-md truncate">{n.label}</span>
+                  </div>
+                  <span className={`sb-label font-label-sm text-label-sm shrink-0 ${isActive ? 'text-on-primary-container/70' : 'text-outline'}`}>{n.meta}</span>
+                  </>)}
+                </NavLink>
+              ))}
             </nav>
           </div>
         </div>
@@ -250,7 +275,7 @@ export default function Layout() {
           <div className="relative w-full flex items-center">
             <Icon name="search" className="absolute left-space-md text-outline" />
             <input type="search" id="global-search" aria-label="등록 부품 검색" value={q} onChange={(e) => setQ(e.target.value)}
-              placeholder="품번 또는 규격 검색 (예: B-10234, M8)"
+              placeholder="품번 또는 규격 검색 (예: P-00000000001, M8)"
               className="w-full h-8 pl-9 pr-space-md bg-surface-container-lowest rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary shadow-[0_1px_8px_rgba(0,0,0,0.04)]" />
           </div>
         </form>

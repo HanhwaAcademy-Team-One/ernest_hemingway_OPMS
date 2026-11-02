@@ -14,6 +14,8 @@ from registry.contracts import (
 )
 from registry.issues import ACTION_LABELS, feedback_message, make_issue
 from registry.ontology.source import OntologySnapshot
+from registry.ontology.terms import supplier_part_no_or_none
+from registry.part_no import VOID_REJECTED
 from registry.state import Issue, PropValue, ReviewDecision
 
 State = Mapping[str, Any]
@@ -137,14 +139,19 @@ def _prop_label(snapshot: OntologySnapshot, key: str) -> str:
     return key
 
 
-def _contract_error(state: State, decision: dict[str, Any], snapshot: OntologySnapshot) -> tuple[str, dict] | None:
-    """② 계약 검증. 맞으면 None, 아니면 (담당자용 메시지, data)."""
+def _contract_error(state: State, decision: dict[str, Any], pinned: OntologySnapshot,
+                    current: OntologySnapshot) -> tuple[str, dict] | None:
+    """② 계약 검증. 맞으면 None, 아니면 (담당자용 메시지, data).
+
+    set_class는 현재 버전으로 다시 고정하므로 현재 스냅샷(current)으로 리프인지 본다. 화면의 클래스 목록(A-15)과 같은
+    버전이다. edit의 속성 검사 등 나머지는 고정 버전(pinned)으로 본다.
+    """
     try:
         ReviewDecisionIn.model_validate(decision)
     except ValidationError as exc:
         return feedback_message("invalid_decision", "contract"), {"errors": [e["msg"] for e in exc.errors()]}
     action = decision["action"]
-    allowed = lifecycle.allowed_actions(state)
+    allowed = lifecycle.resume_actions(state)  # 재개 값 검증 기준(recheck 포함, CR-004 D7)
     if action not in allowed:
         message = feedback_message("invalid_decision", "action", action=ACTION_LABELS.get(action, action),
                                    allowed=", ".join(ACTION_LABELS[a] for a in allowed))
@@ -153,11 +160,11 @@ def _contract_error(state: State, decision: dict[str, Any], snapshot: OntologySn
         known = {s["prop_key"] for s in state.get("property_specs") or []}
         unknown = sorted(set(decision["edits"]) - known)
         if unknown:
-            props = ", ".join(_prop_label(snapshot, k) for k in unknown)
+            props = ", ".join(_prop_label(pinned, k) for k in unknown)
             return feedback_message("invalid_decision", "unknown_edit", props=props), {"unknown": unknown}
-    if action == "set_class" and not snapshot.is_leaf(decision["class_code"]):
+    if action == "set_class" and not current.is_leaf(decision["class_code"]):
         code = decision["class_code"]
-        info = snapshot.class_info(code)
+        info = current.class_info(code)
         message = (feedback_message("invalid_decision", "not_leaf", class_label=info["label"], class_code=code) if info
                    else feedback_message("invalid_decision", "unknown_class", class_code=code))
         return message, {"class_code": code}
@@ -178,14 +185,19 @@ def _human_value(key: str, value: Any, base: Mapping[str, Any] | None) -> PropVa
     }
 
 
+def _ontology_changed(state: State, current_version: str) -> Issue:
+    """고정 버전에서 현재 버전으로 다시 고정했다는 review 단계 이슈(⑤ 승인, ④ set_class 공통)."""
+    before = state["ontology_version"]
+    return make_issue("review", "ontology_changed", None,
+                      feedback_message("ontology_changed", "review", before=before, after=current_version),
+                      data={"from": before, "to": current_version})
+
+
 def _repin(state: State, delta: dict[str, Any], current_version: str, snapshot: OntologySnapshot) -> None:
     """⑤ 승인 시 규칙 버전이 바뀌었으면 새 버전으로 다시 고정한다."""
     code = state.get("class_code")
     delta["ontology_version"] = current_version
-    review = [make_issue("review", "ontology_changed", None,
-                         feedback_message("ontology_changed", "review", before=state["ontology_version"],
-                                          after=current_version),
-                         data={"from": state["ontology_version"], "to": current_version})]
+    review = [_ontology_changed(state, current_version)]
     if code and snapshot.is_leaf(code):
         delta["repinned"] = True
         delta["property_specs"] = snapshot.property_specs(code)
@@ -207,7 +219,9 @@ def apply_decision(state: State, decision: Mapping[str, Any], current_version: s
     if decision.get("action") == "auto_hold":
         delta["status"] = "needs_review"
         return delta
-    error = _contract_error(state, decision, load_snapshot(state["ontology_version"]))
+    pinned = load_snapshot(state["ontology_version"])
+    current = pinned if current_version == state["ontology_version"] else load_snapshot(current_version)
+    error = _contract_error(state, decision, pinned, current)
     if error is not None:
         return _invalid(delta, *error)
 
@@ -218,16 +232,28 @@ def apply_decision(state: State, decision: Mapping[str, Any], current_version: s
         for key, value in decision["edits"].items():
             overrides[key] = _human_value(key, value, extracted.get(key) or overrides.get(key))
         delta["overrides"] = overrides
-    elif action == "set_class":  # ④
+    elif action == "set_class":  # ④ 현재 버전으로 다시 고정한다. 비우는 값이 같아 잃는 것이 없다
         delta["issues_by_stage"].update(lifecycle.invalidate("set_class"))
         delta.update(class_code=decision["class_code"], retry_count=0, retry_targets=[], extracted={},
-                     extraction_attempts=[], overrides={}, property_specs=[])
+                     extraction_attempts=[], overrides={}, property_specs=[], ontology_version=current_version)
+        if current_version != state["ontology_version"]:
+            delta["issues_by_stage"]["review"] = [_ontology_changed(state, current_version)]
     elif action == "approve" and current_version != state["ontology_version"]:  # ⑤
-        _repin(state, delta, current_version, load_snapshot(current_version))
+        _repin(state, delta, current_version, current)
     elif action == "reject":
         delta["status"] = "rejected"
+    # recheck는 ①만 한다(값·명세·사람 수정값을 그대로 두고 라우터가 dedupe로 보낸다, CR-004 D6)
     # ⑥ approve가 아니거나 버전이 같으면 repinned=False(위 기본값)
     return delta
+
+
+def reservation_void_reason(delta: Mapping[str, Any]) -> str | None:
+    """apply_decision의 결과로 이 검토 건의 active 예약을 폐기할 사유(CR-001 T6). 폐기하지 않으면 None.
+
+    반려로 끝날 때(status=rejected)만 폐기한다. 계약에 맞지 않아 반영하지 않은 반려(invalid_decision)는 status가 없어
+    폐기하지 않는다. needs_review(auto 보류)는 종료가 아니라서 폐기하지 않고, 다음 승인 때 같은 번호를 다시 쓴다(4절).
+    """
+    return VOID_REJECTED if delta.get("status") == "rejected" else None
 
 
 # ---------------------------------------------------------------- auto 모드와 협력사 품번
@@ -256,9 +282,9 @@ def supplier_part_to_write(state: State) -> dict[str, str] | None:
     supplier = state.get("supplier")
     if not supplier:
         return None
-    if state.get("supplier_part_no"):
-        return {"supplier": supplier, "supplier_part_no": state["supplier_part_no"], "source": "input"}
-    doc = state.get("doc_supplier_part_no") or {}
-    if doc.get("value") and (state.get("decision") or {}).get("confirm_doc_supplier_part_no"):
-        return {"supplier": supplier, "supplier_part_no": doc["value"], "source": "document"}
+    if given := supplier_part_no_or_none(state.get("supplier_part_no")):
+        return {"supplier": supplier, "supplier_part_no": given, "source": "input"}
+    doc = supplier_part_no_or_none((state.get("doc_supplier_part_no") or {}).get("value"))
+    if doc and (state.get("decision") or {}).get("confirm_doc_supplier_part_no"):
+        return {"supplier": supplier, "supplier_part_no": doc, "source": "document"}
     return None

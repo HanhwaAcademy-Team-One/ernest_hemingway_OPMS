@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RegistryApi",
-  "x-contract-version": "1",
+  "x-contract-version": "5",
   "type": "object",
   "properties": {
     "ReviewDecisionIn": {
@@ -21,6 +21,21 @@
     },
     "SetClassIn": {
       "$ref": "#/$defs/SetClassIn"
+    },
+    "ProposalRequestIn": {
+      "$ref": "#/$defs/ProposalRequestIn"
+    },
+    "RecheckIn": {
+      "$ref": "#/$defs/RecheckIn"
+    },
+    "ReviewQueueQuery": {
+      "$ref": "#/$defs/ReviewQueueQuery"
+    },
+    "PartSearchIn": {
+      "$ref": "#/$defs/PartSearchIn"
+    },
+    "ProposalDecisionIn": {
+      "$ref": "#/$defs/ProposalDecisionIn"
     },
     "ReviewPayload": {
       "$ref": "#/$defs/ReviewPayload"
@@ -60,6 +75,51 @@
     },
     "Health": {
       "$ref": "#/$defs/Health"
+    },
+    "OntologyProposalView": {
+      "$ref": "#/$defs/OntologyProposalView"
+    },
+    "ReviewQueuePage": {
+      "$ref": "#/$defs/ReviewQueuePage"
+    },
+    "ReviewHistoryView": {
+      "$ref": "#/$defs/ReviewHistoryView"
+    },
+    "SearchPropertyView": {
+      "$ref": "#/$defs/SearchPropertyView"
+    },
+    "PartSearchPage": {
+      "$ref": "#/$defs/PartSearchPage"
+    },
+    "CriterionError": {
+      "$ref": "#/$defs/CriterionError"
+    },
+    "SourceTextView": {
+      "$ref": "#/$defs/SourceTextView"
+    },
+    "UploadBatchView": {
+      "$ref": "#/$defs/UploadBatchView"
+    },
+    "OntologyVersionPage": {
+      "$ref": "#/$defs/OntologyVersionPage"
+    },
+    "OntologyVersionView": {
+      "$ref": "#/$defs/OntologyVersionView"
+    },
+    "OntologySchemaView": {
+      "$ref": "#/$defs/OntologySchemaView"
+    },
+    "OntologyDiffView": {
+      "$ref": "#/$defs/OntologyDiffView"
+    },
+    "ProposalGraphView": {
+      "$ref": "#/$defs/ProposalGraphView"
+    },
+    "ProposalDecisionResult": {
+      "$ref": "#/$defs/ProposalDecisionResult"
+    },
+    "OntologyProposalPage": {
+      "$ref": "#/$defs/OntologyProposalPage"
     }
   },
   "additionalProperties": false,
@@ -122,7 +182,8 @@
             "apply",
             "approve",
             "reject",
-            "class"
+            "class",
+            "recheck"
           ],
           "type": "string"
         },
@@ -201,6 +262,9 @@
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
           "type": "string"
         },
         "review_round": {
@@ -218,6 +282,9 @@
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
           "type": "string"
         },
         "review_round": {
@@ -244,6 +311,8 @@
         },
         "comment": {
           "default": "",
+          "maxLength": 1000,
+          "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]*$",
           "type": "string"
         }
       },
@@ -252,6 +321,37 @@
         "review_round"
       ],
       "title": "ApproveIn",
+      "type": "object"
+    },
+    "BatchSkipView": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "unsafe_path",
+            "system_file",
+            "symlink",
+            "encrypted",
+            "unsupported_compression",
+            "nested_archive",
+            "unsupported_type",
+            "name_too_long",
+            "too_large",
+            "empty",
+            "not_xlsx",
+            "duplicate_path"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ],
+      "title": "BatchSkipView",
       "type": "object"
     },
     "BlockView": {
@@ -311,6 +411,28 @@
         "cell"
       ],
       "title": "BlockView",
+      "type": "object"
+    },
+    "ClassAssignment": {
+      "additionalProperties": false,
+      "description": "사람이 지정한 분류(E33). 결정 이력(review_action)에서 유도한다.",
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "class_code",
+        "reviewer",
+        "review_round"
+      ],
+      "title": "ClassAssignment",
       "type": "object"
     },
     "ClassCandidate": {
@@ -460,6 +582,84 @@
         "sibling_evidence"
       ],
       "title": "ClassSignals",
+      "type": "object"
+    },
+    "ClassSuggestion": {
+      "additionalProperties": false,
+      "description": "사람이 승인한 제안이 현재 스냅샷에 반영돼 이 검토 건에 권하는 클래스(E23). 진행은 A-13 set_class.",
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "ontology_version": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "class_code",
+        "label",
+        "ontology_version",
+        "proposal_id"
+      ],
+      "title": "ClassSuggestion",
+      "type": "object"
+    },
+    "CriterionError": {
+      "additionalProperties": false,
+      "description": "422 INVALID_CRITERIA의 details.errors 원소. ErrorBody.details 안에 오지만 TS 타입을 만들려고 응답 목록에 둔다.",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prop_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "enum": [
+            "too_many_criteria",
+            "unknown_property",
+            "duplicate_property",
+            "range_not_allowed",
+            "value_too_long",
+            "empty_value",
+            "not_a_number",
+            "unit_unconvertible",
+            "unresolved_concept",
+            "min_greater_than_max"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "prop_key",
+        "reason",
+        "message"
+      ],
+      "title": "CriterionError",
       "type": "object"
     },
     "DocumentPage": {
@@ -634,11 +834,91 @@
             }
           ]
         },
+        "proposal_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "ready",
+                "invalid",
+                "failed",
+                "accepted",
+                "declined",
+                "approved",
+                "applied",
+                "rejected"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "uploaded_at": {
           "type": "string"
         },
         "updated_at": {
           "type": "string"
+        },
+        "review_reasons": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewReasons"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "recheck": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecheckHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "text",
+                "spreadsheet"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "batch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UploadBatchRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "relative_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -657,8 +937,14 @@
         "failed_reason",
         "last_action",
         "duplicate_of",
+        "proposal_state",
         "uploaded_at",
-        "updated_at"
+        "updated_at",
+        "review_reasons",
+        "recheck",
+        "source_kind",
+        "batch",
+        "relative_path"
       ],
       "title": "DocumentView",
       "type": "object"
@@ -684,6 +970,9 @@
           "type": "object"
         },
         "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
           "type": "string"
         },
         "review_round": {
@@ -700,11 +989,11 @@
     },
     "DraftView": {
       "additionalProperties": false,
-      "description": "A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.",
+      "description": "A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.\n\n온톨로지 제안 필드 넷은 읽을 때 운영 DB와 현재 스냅샷으로 만든다(저장되는 ReviewPayload는 그대로, E24).",
       "properties": {
         "contract_version": {
-          "const": "1",
-          "default": "1",
+          "const": "5",
+          "default": "5",
           "type": "string"
         },
         "review_kind": {
@@ -799,6 +1088,52 @@
         },
         "pending_edits_stale": {
           "type": "boolean"
+        },
+        "ontology_proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OntologyProposalView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class_suggestion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassSuggestion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_request_proposal": {
+          "type": "boolean"
+        },
+        "class_assignment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassAssignment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resume_actions": {
+          "items": {
+            "enum": [
+              "approve",
+              "edit",
+              "set_class",
+              "reject",
+              "recheck"
+            ],
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -819,9 +1154,52 @@
         "approve_blockers",
         "document",
         "pending_edits",
-        "pending_edits_stale"
+        "pending_edits_stale",
+        "ontology_proposal",
+        "class_suggestion",
+        "can_request_proposal",
+        "class_assignment",
+        "resume_actions"
       ],
       "title": "DraftView",
+      "type": "object"
+    },
+    "DuplicatePreview": {
+      "additionalProperties": false,
+      "description": "payload duplicates[0](점수 내림차순)의 요약(CR-004 D15).",
+      "properties": {
+        "part_no": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "score": {
+          "type": "number"
+        },
+        "verdict": {
+          "enum": [
+            "confirmed",
+            "suspected"
+          ],
+          "type": "string"
+        },
+        "via": {
+          "enum": [
+            "supplier_part_no",
+            "key_props"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "part_no",
+        "label",
+        "score",
+        "verdict",
+        "via"
+      ],
+      "title": "DuplicatePreview",
       "type": "object"
     },
     "DuplicateView": {
@@ -912,6 +1290,33 @@
       "title": "DuplicateView",
       "type": "object"
     },
+    "EqualsCriterionIn": {
+      "additionalProperties": false,
+      "description": "같음 조건. value는 원문 한 문자열(단위 포함 가능: \"30 mm\", 개념은 코드나 표기). 정규화는 서버가 추출과 같은 규칙으로.",
+      "properties": {
+        "kind": {
+          "const": "equals",
+          "type": "string"
+        },
+        "prop_key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "prop_key",
+        "value"
+      ],
+      "title": "EqualsCriterionIn",
+      "type": "object"
+    },
     "ErrorBody": {
       "additionalProperties": false,
       "properties": {
@@ -942,6 +1347,383 @@
       "title": "ErrorBody",
       "type": "object"
     },
+    "GraphEdgeView": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "subclass_of",
+            "declares",
+            "key_property",
+            "distinguished_by",
+            "uses_scheme",
+            "in_scheme",
+            "broader",
+            "labels",
+            "collides_with"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "new",
+            "changed",
+            "existing"
+          ],
+          "type": "string"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source",
+        "target",
+        "status",
+        "required",
+        "blocking"
+      ],
+      "title": "GraphEdgeView",
+      "type": "object"
+    },
+    "GraphEffectiveProperty": {
+      "additionalProperties": false,
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "declared_at": {
+          "type": "string"
+        },
+        "key": {
+          "type": "boolean"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "distinguishing": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "new",
+            "changed",
+            "existing"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "prop",
+        "label",
+        "required",
+        "min",
+        "max",
+        "declared_at",
+        "key",
+        "blocking",
+        "distinguishing",
+        "status"
+      ],
+      "title": "GraphEffectiveProperty",
+      "type": "object"
+    },
+    "GraphFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "check_basis",
+            "check_base"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "severity",
+        "code",
+        "target",
+        "message"
+      ],
+      "title": "GraphFinding",
+      "type": "object"
+    },
+    "GraphNodeView": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "class",
+            "property",
+            "scheme",
+            "concept",
+            "term",
+            "more"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "new",
+            "changed",
+            "existing"
+          ],
+          "type": "string"
+        },
+        "lane": {
+          "enum": [
+            "class",
+            "property",
+            "concept",
+            "term"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slot": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "type": "integer"
+        },
+        "flags": {
+          "items": {
+            "enum": [
+              "target",
+              "family_root",
+              "leaf",
+              "ancestor",
+              "sibling",
+              "key",
+              "blocking",
+              "distinguishing",
+              "sibling_marker",
+              "required",
+              "reused",
+              "already_present",
+              "selectable",
+              "none_concept",
+              "collision"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "definition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datatype": {
+          "anyOf": [
+            {
+              "enum": [
+                "string",
+                "decimal",
+                "concept"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalQuote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effective": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/GraphEffectiveProperty"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effective_partial": {
+          "type": "boolean"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/GraphFinding"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "code",
+        "label",
+        "status",
+        "lane",
+        "layer",
+        "slot",
+        "order",
+        "flags",
+        "definition",
+        "datatype",
+        "canonical_unit",
+        "scheme",
+        "quote",
+        "hidden_count",
+        "effective",
+        "effective_partial",
+        "findings"
+      ],
+      "title": "GraphNodeView",
+      "type": "object"
+    },
     "Health": {
       "additionalProperties": false,
       "properties": {
@@ -951,8 +1733,8 @@
           "type": "string"
         },
         "contract_version": {
-          "const": "1",
-          "default": "1",
+          "const": "5",
+          "default": "5",
           "type": "string"
         }
       },
@@ -1063,6 +1845,822 @@
       "title": "KeyValuePair",
       "type": "object"
     },
+    "OntologyChangeView": {
+      "additionalProperties": false,
+      "description": "비교 결과 한 건. diff.diff_compiled + compare.term_changes + diff.expand_nested(V8·V9·V23).",
+      "properties": {
+        "section": {
+          "enum": [
+            "class",
+            "property",
+            "concept",
+            "unit",
+            "rule",
+            "severity_defaults",
+            "version",
+            "term"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "added",
+            "removed",
+            "changed"
+          ],
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "patch",
+            "minor",
+            "major"
+          ],
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "before_json": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_json": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "section",
+        "code",
+        "field",
+        "kind",
+        "level",
+        "target",
+        "before_json",
+        "after_json"
+      ],
+      "title": "OntologyChangeView",
+      "type": "object"
+    },
+    "OntologyCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "type": "integer"
+        },
+        "leaf_classes": {
+          "type": "integer"
+        },
+        "properties": {
+          "type": "integer"
+        },
+        "concepts": {
+          "type": "integer"
+        },
+        "schemes": {
+          "type": "integer"
+        },
+        "units": {
+          "type": "integer"
+        },
+        "rules": {
+          "type": "integer"
+        },
+        "terms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "classes",
+        "leaf_classes",
+        "properties",
+        "concepts",
+        "schemes",
+        "units",
+        "rules",
+        "terms"
+      ],
+      "title": "OntologyCounts",
+      "type": "object"
+    },
+    "OntologyDiffSectionCount": {
+      "additionalProperties": false,
+      "description": "절별 개수. 상한 전 전체에서 엔티티(코드) 단위로 센다(V11).",
+      "properties": {
+        "section": {
+          "enum": [
+            "class",
+            "property",
+            "concept",
+            "unit",
+            "rule",
+            "severity_defaults",
+            "version",
+            "term"
+          ],
+          "type": "string"
+        },
+        "added": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "changed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "section",
+        "added",
+        "removed",
+        "changed"
+      ],
+      "title": "OntologyDiffSectionCount",
+      "type": "object"
+    },
+    "OntologyDiffView": {
+      "additionalProperties": false,
+      "description": "A-32. base → target 비교. 방향은 자유이고 같은 버전이면 변경이 없다(V12).",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/OntologyVersionSummary"
+        },
+        "target": {
+          "$ref": "#/$defs/OntologyVersionSummary"
+        },
+        "content_equal": {
+          "type": "boolean"
+        },
+        "required_bump": {
+          "enum": [
+            "none",
+            "patch",
+            "minor",
+            "major"
+          ],
+          "type": "string"
+        },
+        "actual_bump": {
+          "enum": [
+            "none",
+            "patch",
+            "minor",
+            "major",
+            "lower"
+          ],
+          "type": "string"
+        },
+        "bump_sufficient": {
+          "type": "boolean"
+        },
+        "compiler_mismatch": {
+          "type": "boolean"
+        },
+        "total_changes": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/OntologyDiffSectionCount"
+          },
+          "type": "array"
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/OntologyChangeView"
+          },
+          "type": "array"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/VersionProposalRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "base",
+        "target",
+        "content_equal",
+        "required_bump",
+        "actual_bump",
+        "bump_sufficient",
+        "compiler_mismatch",
+        "total_changes",
+        "truncated",
+        "sections",
+        "changes",
+        "proposals"
+      ],
+      "title": "OntologyDiffView",
+      "type": "object"
+    },
+    "OntologyProposalPage": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/OntologyProposalSummary"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "size"
+      ],
+      "title": "OntologyProposalPage",
+      "type": "object"
+    },
+    "OntologyProposalSummary": {
+      "additionalProperties": false,
+      "description": "A-33 목록 한 줄. target_label은 제안 본문의 라벨(LLM 문자열, 텍스트로만).",
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "draft",
+            "invalid",
+            "accepted",
+            "declined",
+            "approved",
+            "applied",
+            "rejected",
+            "superseded"
+          ],
+          "type": "string"
+        },
+        "base_version": {
+          "type": "string"
+        },
+        "target_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_by": {
+          "type": "string"
+        },
+        "requested_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/ProposalSummaryCounts"
+        },
+        "last_decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalDecisionView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "proposal_id",
+        "review_id",
+        "review_no",
+        "status",
+        "base_version",
+        "target_class",
+        "target_label",
+        "requested_by",
+        "requested_at",
+        "updated_at",
+        "counts",
+        "last_decision"
+      ],
+      "title": "OntologyProposalSummary",
+      "type": "object"
+    },
+    "OntologyProposalView": {
+      "additionalProperties": false,
+      "description": "A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42).",
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "draft",
+            "invalid",
+            "accepted",
+            "declined",
+            "approved",
+            "applied",
+            "rejected",
+            "superseded"
+          ],
+          "type": "string"
+        },
+        "base_version": {
+          "type": "string"
+        },
+        "requested_by": {
+          "type": "string"
+        },
+        "requested_at": {
+          "type": "string"
+        },
+        "request_count": {
+          "type": "integer"
+        },
+        "target_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "classes": {
+          "items": {
+            "$ref": "#/$defs/ProposedClassView"
+          },
+          "type": "array"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProposedPropertyView"
+          }
+        },
+        "constraints": {
+          "items": {
+            "$ref": "#/$defs/ProposedConstraintView"
+          },
+          "type": "array"
+        },
+        "concepts": {
+          "items": {
+            "$ref": "#/$defs/ProposedConceptView"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalCheckView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decided_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decision_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "superseded_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "enum": [
+                "round_changed",
+                "llm_error",
+                "budget_exceeded",
+                "no_prepared_response",
+                "server_restarted",
+                "reset",
+                "internal"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalDecisionView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "proposal_id",
+        "review_id",
+        "review_round",
+        "status",
+        "base_version",
+        "requested_by",
+        "requested_at",
+        "request_count",
+        "target_class",
+        "classes",
+        "properties",
+        "constraints",
+        "concepts",
+        "reason",
+        "check",
+        "decided_by",
+        "decision_reason",
+        "applied_version",
+        "superseded_by",
+        "error_code",
+        "error",
+        "last_decision"
+      ],
+      "title": "OntologyProposalView",
+      "type": "object"
+    },
+    "OntologySchemaView": {
+      "additionalProperties": false,
+      "description": "A-31. 버전 하나의 스키마 전체(읽기 전용). 순서는 서버가 정한다(V14).",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "severity_defaults": {
+          "additionalProperties": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "classes": {
+          "items": {
+            "$ref": "#/$defs/SchemaClassView"
+          },
+          "type": "array"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SchemaPropertyView"
+          }
+        },
+        "concepts": {
+          "items": {
+            "$ref": "#/$defs/SchemaConceptView"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/SchemaRuleView"
+          },
+          "type": "array"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/SchemaUnitView"
+          },
+          "type": "array"
+        },
+        "terms": {
+          "items": {
+            "$ref": "#/$defs/SchemaTermView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "version",
+        "hash",
+        "severity_defaults",
+        "classes",
+        "properties",
+        "concepts",
+        "rules",
+        "units",
+        "terms"
+      ],
+      "title": "OntologySchemaView",
+      "type": "object"
+    },
+    "OntologyVersionPage": {
+      "additionalProperties": false,
+      "description": "A-29. semver 내림차순(동률은 버전 문자열 내림차순).",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/OntologyVersionSummary"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "size"
+      ],
+      "title": "OntologyVersionPage",
+      "type": "object"
+    },
+    "OntologyVersionSummary": {
+      "additionalProperties": false,
+      "description": "A-29 목록 한 줄, A-30·A-32의 버전 머리. :OntologyVersion의 메타데이터만이다(스냅샷을 읽지 않는다).",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "applied_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "git_commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "git_dirty": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compiler_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "hash",
+        "current",
+        "applied_at",
+        "applied_by",
+        "git_commit",
+        "git_dirty",
+        "compiler_version",
+        "previous_version"
+      ],
+      "title": "OntologyVersionSummary",
+      "type": "object"
+    },
+    "OntologyVersionView": {
+      "additionalProperties": false,
+      "description": "A-30. 버전 하나의 요약. 스냅샷을 읽을 수 없으면 counts=null이고 snapshot_problem에 이유가 있다(V7).",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/OntologyVersionSummary"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OntologyCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "snapshot_problem": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse_failed",
+                "hash_mismatch"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current_compiler_version": {
+          "type": "string"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/VersionProposalRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary",
+        "counts",
+        "snapshot_problem",
+        "current_compiler_version",
+        "proposals"
+      ],
+      "title": "OntologyVersionView",
+      "type": "object"
+    },
     "PartDocumentRef": {
       "additionalProperties": false,
       "properties": {
@@ -1083,6 +2681,21 @@
         },
         "linked_at": {
           "type": "string"
+        },
+        "source_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "text",
+                "spreadsheet"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1091,7 +2704,8 @@
         "filename",
         "review_id",
         "review_no",
-        "linked_at"
+        "linked_at",
+        "source_kind"
       ],
       "title": "PartDocumentRef",
       "type": "object"
@@ -1171,6 +2785,302 @@
         "size"
       ],
       "title": "PartPage",
+      "type": "object"
+    },
+    "PartSearchCriterionView": {
+      "additionalProperties": false,
+      "description": "서버가 해석한 조건. 화면은 display·notes를 그대로 보인다.",
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "equals",
+            "range"
+          ],
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display": {
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "inferred": {
+          "type": "boolean"
+        },
+        "blocking": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "prop_key",
+        "label",
+        "datatype",
+        "kind",
+        "values",
+        "min",
+        "max",
+        "unit",
+        "display",
+        "notes",
+        "inferred",
+        "blocking"
+      ],
+      "title": "PartSearchCriterionView",
+      "type": "object"
+    },
+    "PartSearchHit": {
+      "additionalProperties": false,
+      "properties": {
+        "part_no": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "class_label": {
+          "type": "string"
+        },
+        "path_labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "score": {
+          "type": "number"
+        },
+        "matched": {
+          "items": {
+            "$ref": "#/$defs/PartSearchMatchView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "part_no",
+        "label",
+        "class_code",
+        "class_label",
+        "path_labels",
+        "created_at",
+        "score",
+        "matched"
+      ],
+      "title": "PartSearchHit",
+      "type": "object"
+    },
+    "PartSearchIn": {
+      "additionalProperties": false,
+      "description": "A-22 요청. class_code는 리프 또는 상위 클래스(하위 전부).",
+      "properties": {
+        "class_code": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "criteria": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "equals": "#/$defs/EqualsCriterionIn",
+                "range": "#/$defs/RangeCriterionIn"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/EqualsCriterionIn"
+              },
+              {
+                "$ref": "#/$defs/RangeCriterionIn"
+              }
+            ]
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "mode": {
+          "default": "all",
+          "enum": [
+            "all",
+            "similar"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "size": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "class_code",
+        "criteria"
+      ],
+      "title": "PartSearchIn",
+      "type": "object"
+    },
+    "PartSearchMatchView": {
+      "additionalProperties": false,
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "hit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prop_key",
+        "hit",
+        "display"
+      ],
+      "title": "PartSearchMatchView",
+      "type": "object"
+    },
+    "PartSearchPage": {
+      "additionalProperties": false,
+      "description": "A-22 응답.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/PartSearchHit"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "all",
+            "similar"
+          ],
+          "type": "string"
+        },
+        "criteria": {
+          "items": {
+            "$ref": "#/$defs/PartSearchCriterionView"
+          },
+          "type": "array"
+        },
+        "scanned": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "size",
+        "class_code",
+        "mode",
+        "criteria",
+        "scanned"
+      ],
+      "title": "PartSearchPage",
       "type": "object"
     },
     "PartSummary": {
@@ -1343,6 +3253,21 @@
           "type": "string"
         },
         "created_by_review": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "enum": [
+            "review",
+            "seed",
+            "import"
+          ],
           "type": "string"
         }
       },
@@ -1357,7 +3282,8 @@
         "supplier_parts",
         "documents",
         "created_at",
-        "created_by_review"
+        "created_by_review",
+        "origin"
       ],
       "title": "PartView",
       "type": "object"
@@ -1524,10 +3450,838 @@
       "title": "PropertyView",
       "type": "object"
     },
+    "ProposalCheckItem": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "target",
+        "message"
+      ],
+      "title": "ProposalCheckItem",
+      "type": "object"
+    },
+    "ProposalCheckView": {
+      "additionalProperties": false,
+      "properties": {
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ProposalCheckItem"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ProposalCheckItem"
+          },
+          "type": "array"
+        },
+        "impacts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "impacts"
+      ],
+      "title": "ProposalCheckView",
+      "type": "object"
+    },
+    "ProposalDecisionIn": {
+      "additionalProperties": false,
+      "description": "A-35 요청. decline이면 comment가 공백이 아니어야 한다(422). expected_digest는 A-34가 준 content_digest 그대로다.",
+      "properties": {
+        "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "accept",
+            "decline"
+          ],
+          "type": "string"
+        },
+        "expected_status": {
+          "enum": [
+            "draft",
+            "accepted",
+            "declined"
+          ],
+          "type": "string"
+        },
+        "expected_digest": {
+          "pattern": "^v1:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "comment": {
+          "default": "",
+          "maxLength": 1000,
+          "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviewer",
+        "decision",
+        "expected_status",
+        "expected_digest"
+      ],
+      "title": "ProposalDecisionIn",
+      "type": "object"
+    },
+    "ProposalDecisionResult": {
+      "additionalProperties": false,
+      "description": "A-35 응답(X2). 그래프는 싣지 않는다. 화면은 A-34를 다시 읽는다.",
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/OntologyProposalView"
+        },
+        "decision": {
+          "$ref": "#/$defs/ProposalDecisionView"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "content_digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "proposal",
+        "decision",
+        "replayed",
+        "content_digest"
+      ],
+      "title": "ProposalDecisionResult",
+      "type": "object"
+    },
+    "ProposalDecisionState": {
+      "additionalProperties": false,
+      "description": "판단 가능 여부(J7·J8). 화면은 이 값만 보고 단추를 그린다.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "demo": {
+          "type": "boolean"
+        },
+        "allowed": {
+          "items": {
+            "enum": [
+              "accept",
+              "decline"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "blockers": {
+          "items": {
+            "enum": [
+              "web_decisions_disabled",
+              "invalid_proposal",
+              "status_not_decidable",
+              "basis_check_failed"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/ProposalDecisionView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "demo",
+        "allowed",
+        "blockers",
+        "history"
+      ],
+      "title": "ProposalDecisionState",
+      "type": "object"
+    },
+    "ProposalDecisionView": {
+      "additionalProperties": false,
+      "description": "판단 기록 한 줄(운영 DB ontology_proposal_decision). 이름·메모는 본인 확인 안 된 입력이다. 텍스트로만 그린다.",
+      "properties": {
+        "decision_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "decision": {
+          "enum": [
+            "accept",
+            "decline"
+          ],
+          "type": "string"
+        },
+        "from_status": {
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "draft",
+            "invalid",
+            "accepted",
+            "declined",
+            "approved",
+            "applied",
+            "rejected",
+            "superseded"
+          ],
+          "type": "string"
+        },
+        "to_status": {
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "draft",
+            "invalid",
+            "accepted",
+            "declined",
+            "approved",
+            "applied",
+            "rejected",
+            "superseded"
+          ],
+          "type": "string"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "content_digest": {
+          "type": "string"
+        },
+        "basis_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decided_at": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "decision_id",
+        "seq",
+        "decision",
+        "from_status",
+        "to_status",
+        "reviewer",
+        "comment",
+        "content_digest",
+        "basis_version",
+        "decided_at",
+        "current"
+      ],
+      "title": "ProposalDecisionView",
+      "type": "object"
+    },
+    "ProposalGraphBasis": {
+      "additionalProperties": false,
+      "properties": {
+        "base_version": {
+          "type": "string"
+        },
+        "basis_version": {
+          "type": "string"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "virtual_compiled": {
+          "type": "boolean"
+        },
+        "check_ok": {
+          "type": "boolean"
+        },
+        "required_bump": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "patch",
+                "minor",
+                "major"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "base_version",
+        "basis_version",
+        "stale",
+        "virtual_compiled",
+        "check_ok",
+        "required_bump"
+      ],
+      "title": "ProposalGraphBasis",
+      "type": "object"
+    },
+    "ProposalGraphView": {
+      "additionalProperties": false,
+      "description": "A-34. 화면은 이 값만 그린다(노드·간선·상태·배치 칸·판단 가능 여부).",
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/OntologyProposalView"
+        },
+        "review_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_digest": {
+          "type": "string"
+        },
+        "basis": {
+          "$ref": "#/$defs/ProposalGraphBasis"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/GraphNodeView"
+          },
+          "type": "array"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/GraphEdgeView"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/GraphFinding"
+          },
+          "type": "array"
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/OntologyChangeView"
+          },
+          "type": "array"
+        },
+        "total_changes": {
+          "type": "integer"
+        },
+        "changes_truncated": {
+          "type": "boolean"
+        },
+        "decision": {
+          "$ref": "#/$defs/ProposalDecisionState"
+        }
+      },
+      "required": [
+        "proposal",
+        "review_no",
+        "content_digest",
+        "basis",
+        "nodes",
+        "edges",
+        "truncated",
+        "findings",
+        "changes",
+        "total_changes",
+        "changes_truncated",
+        "decision"
+      ],
+      "title": "ProposalGraphView",
+      "type": "object"
+    },
+    "ProposalQuote": {
+      "additionalProperties": false,
+      "description": "근거 인용(원문 대조를 통과한 것만).",
+      "properties": {
+        "block_id": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "block_id",
+        "quote"
+      ],
+      "title": "ProposalQuote",
+      "type": "object"
+    },
+    "ProposalRequestIn": {
+      "additionalProperties": false,
+      "description": "A-17 요청. reviewer는 Reviewer 타입(1~200자, 공백만·금지 문자 불가. CR-004 D19로 다른 요청과 맞춘다).",
+      "properties": {
+        "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round"
+      ],
+      "title": "ProposalRequestIn",
+      "type": "object"
+    },
+    "ProposalSummaryCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "type": "integer"
+        },
+        "properties": {
+          "type": "integer"
+        },
+        "concepts": {
+          "type": "integer"
+        },
+        "terms": {
+          "type": "integer"
+        },
+        "check_errors": {
+          "type": "integer"
+        },
+        "check_warnings": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "classes",
+        "properties",
+        "concepts",
+        "terms",
+        "check_errors",
+        "check_warnings"
+      ],
+      "title": "ProposalSummaryCounts",
+      "type": "object"
+    },
+    "ProposedClassView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "label_ko": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "type": "string"
+        },
+        "terms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key_properties": {
+          "items": {
+            "$ref": "#/$defs/ProposedKeyProperty"
+          },
+          "type": "array"
+        },
+        "distinguishing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "quote": {
+          "$ref": "#/$defs/ProposalQuote"
+        }
+      },
+      "required": [
+        "code",
+        "parent",
+        "label_ko",
+        "label_en",
+        "definition",
+        "terms",
+        "key_properties",
+        "distinguishing",
+        "quote"
+      ],
+      "title": "ProposedClassView",
+      "type": "object"
+    },
+    "ProposedConceptView": {
+      "additionalProperties": false,
+      "properties": {
+        "scheme": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "pref_label": {
+          "type": "string"
+        },
+        "broader": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quote": {
+          "$ref": "#/$defs/ProposalQuote"
+        }
+      },
+      "required": [
+        "scheme",
+        "code",
+        "pref_label",
+        "broader",
+        "quote"
+      ],
+      "title": "ProposedConceptView",
+      "type": "object"
+    },
+    "ProposedConstraintView": {
+      "additionalProperties": false,
+      "properties": {
+        "class_code": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "suggested_required": {
+          "type": "boolean"
+        },
+        "reused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "class_code",
+        "prop",
+        "required",
+        "suggested_required",
+        "reused"
+      ],
+      "title": "ProposedConstraintView",
+      "type": "object"
+    },
+    "ProposedKeyProperty": {
+      "additionalProperties": false,
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tolerance_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "absolute",
+                "relative"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prop",
+        "blocking",
+        "weight",
+        "tolerance",
+        "tolerance_type"
+      ],
+      "title": "ProposedKeyProperty",
+      "type": "object"
+    },
+    "ProposedPropertyView": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label_ko": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quote": {
+          "$ref": "#/$defs/ProposalQuote"
+        }
+      },
+      "required": [
+        "key",
+        "label_ko",
+        "label_en",
+        "datatype",
+        "canonical_unit",
+        "scheme",
+        "quote"
+      ],
+      "title": "ProposedPropertyView",
+      "type": "object"
+    },
+    "RangeCriterionIn": {
+      "additionalProperties": false,
+      "description": "범위 조건(decimal만, 경계 포함, 허용오차 미적용). min·max 중 하나 이상. 각 끝은 원문(단위 포함 가능).",
+      "minProperties": 3,
+      "properties": {
+        "kind": {
+          "const": "range",
+          "type": "string"
+        },
+        "prop_key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "min": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "max": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "prop_key"
+      ],
+      "title": "RangeCriterionIn",
+      "type": "object"
+    },
+    "ReasonItem": {
+      "additionalProperties": false,
+      "description": "검토 사유의 대표 이슈 하나. 코드는 issues.py 등록부 그대로다(새 코드 체계가 아니다, CR-004 D14).",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "state",
+            "feedback"
+          ],
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "level",
+        "kind",
+        "count"
+      ],
+      "title": "ReasonItem",
+      "type": "object"
+    },
+    "RecheckHint": {
+      "additionalProperties": false,
+      "description": "이 검토 건의 마지막 중복 판정 뒤, 같은 조회 범위(블로킹 키, 없으면 같은 계열)로 다른 검토 건이 신규 등록한 품번(CR-004 D1·D2).\n화면은 '재확인 필요' 배지와 A-19를 보인다. 품번만 있고 라벨은 재확인 뒤 payload의 후보로 본다(D9).",
+      "properties": {
+        "part_nos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "part_nos",
+        "total"
+      ],
+      "title": "RecheckHint",
+      "type": "object"
+    },
+    "RecheckIn": {
+      "additionalProperties": false,
+      "description": "A-19 중복 다시 확인(recheck). 값은 그대로 두고 dedupe만 다시 돈다(CR-004 D6).",
+      "properties": {
+        "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "comment": {
+          "default": "",
+          "maxLength": 1000,
+          "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviewer",
+        "review_round"
+      ],
+      "title": "RecheckIn",
+      "type": "object"
+    },
     "RejectIn": {
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
           "type": "string"
         },
         "review_round": {
@@ -1545,6 +4299,8 @@
         },
         "comment": {
           "default": "",
+          "maxLength": 1000,
+          "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]*$",
           "type": "string"
         }
       },
@@ -1558,14 +4314,15 @@
     },
     "ReviewDecisionIn": {
       "additionalProperties": false,
-      "description": "Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).",
+      "description": "Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).\n입력 상한(Reviewer·Comment)은 두지 않는다: 체크포인트에 든 옛 재개 값이 재실행 때 새 규칙에 걸리지 않게(CR-004 D19).",
       "properties": {
         "action": {
           "enum": [
             "approve",
             "edit",
             "set_class",
-            "reject"
+            "reject",
+            "recheck"
           ],
           "type": "string"
         },
@@ -1635,13 +4392,212 @@
       "title": "ReviewDecisionIn",
       "type": "object"
     },
+    "ReviewHistoryEntry": {
+      "additionalProperties": false,
+      "description": "review_action 한 행(CR-004 D16~D18). 사람 입력 문자열은 화면이 텍스트로만 그린다(D21).",
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "review_round": {
+          "type": "integer"
+        },
+        "action": {
+          "enum": [
+            "approve",
+            "edit",
+            "set_class",
+            "reject",
+            "recheck",
+            "auto_hold"
+          ],
+          "type": "string"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "decided_at": {
+          "type": "string"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "comment_truncated": {
+          "type": "boolean"
+        },
+        "reject_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "KEY_PROPERTY_GAP",
+                "LOW_QUALITY",
+                "NOT_PART",
+                "DUPLICATE_DOC",
+                "OTHER"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accept_conflicts": {
+          "type": "boolean"
+        },
+        "confirm_doc_supplier_part_no": {
+          "type": "boolean"
+        },
+        "edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "discarded_edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "outcome": {
+          "enum": [
+            "applied",
+            "returned",
+            "not_applied",
+            "pending",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "returned_issues": {
+          "items": {
+            "$ref": "#/$defs/IssueView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "action_id",
+        "review_round",
+        "action",
+        "reviewer",
+        "decided_at",
+        "comment",
+        "comment_truncated",
+        "reject_reason",
+        "class_code",
+        "link_to",
+        "accept_conflicts",
+        "confirm_doc_supplier_part_no",
+        "edits",
+        "discarded_edits",
+        "outcome",
+        "returned_issues"
+      ],
+      "title": "ReviewHistoryEntry",
+      "type": "object"
+    },
+    "ReviewHistoryView": {
+      "additionalProperties": false,
+      "description": "A-20. 상태와 무관하게 읽는다.",
+      "properties": {
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "uploaded",
+            "processing",
+            "in_review",
+            "needs_review",
+            "registered",
+            "rejected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "part_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/ReviewHistoryEntry"
+          },
+          "type": "array"
+        },
+        "omitted": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "review_id",
+        "review_no",
+        "status",
+        "part_no",
+        "entries",
+        "omitted"
+      ],
+      "title": "ReviewHistoryView",
+      "type": "object"
+    },
     "ReviewPayload": {
       "additionalProperties": false,
       "description": "review 노드가 interrupt(payload)로 내보내는 값.",
       "properties": {
         "contract_version": {
-          "const": "1",
-          "default": "1",
+          "const": "5",
+          "default": "5",
           "type": "string"
         },
         "review_kind": {
@@ -1736,10 +4692,760 @@
       "title": "ReviewPayload",
       "type": "object"
     },
+    "ReviewQueueCounts": {
+      "additionalProperties": false,
+      "description": "탭·묶음 필터 적용 전, 클래스·협력사 필터 적용 후의 in_review 건수(CR-004 D13).",
+      "properties": {
+        "total": {
+          "type": "integer"
+        },
+        "approvable_total": {
+          "type": "integer"
+        },
+        "needs_action_total": {
+          "type": "integer"
+        },
+        "class_pending": {
+          "type": "integer"
+        },
+        "blocked": {
+          "type": "integer"
+        },
+        "pending_edits": {
+          "type": "integer"
+        },
+        "link_required": {
+          "type": "integer"
+        },
+        "approvable": {
+          "type": "integer"
+        },
+        "unsummarized": {
+          "type": "integer"
+        },
+        "recheck": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "approvable_total",
+        "needs_action_total",
+        "class_pending",
+        "blocked",
+        "pending_edits",
+        "link_required",
+        "approvable",
+        "unsummarized",
+        "recheck"
+      ],
+      "title": "ReviewQueueCounts",
+      "type": "object"
+    },
+    "ReviewQueuePage": {
+      "additionalProperties": false,
+      "description": "A-21. 쪽은 in_review 검토 건의 DocumentView(review_reasons·recheck를 채운 것).",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DocumentView"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "counts": {
+          "$ref": "#/$defs/ReviewQueueCounts"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "size",
+        "counts"
+      ],
+      "title": "ReviewQueuePage",
+      "type": "object"
+    },
+    "ReviewQueueQuery": {
+      "additionalProperties": false,
+      "description": "A-21 쿼리(FastAPI 쿼리 매개변수 모델). 모르는 매개변수는 422(extra=forbid).",
+      "properties": {
+        "tab": {
+          "default": "all",
+          "enum": [
+            "all",
+            "approvable",
+            "needs_action"
+          ],
+          "type": "string"
+        },
+        "group": {
+          "enum": [
+            "class_pending",
+            "blocked",
+            "pending_edits",
+            "link_required",
+            "approvable"
+          ],
+          "type": "string"
+        },
+        "class": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "supplier": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "order": {
+          "default": "oldest",
+          "enum": [
+            "oldest",
+            "newest"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "size": {
+          "default": 50,
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "title": "ReviewQueueQuery",
+      "type": "object"
+    },
+    "ReviewReasons": {
+      "additionalProperties": false,
+      "description": "검토 대기 건이 멈춘 이유. 읽을 때 운영 DB의 현재 라운드 payload와 저장분 수로 계산한다(CR-004 D10·D11).\n화면은 판단하지 않고 group·approvable로 묶고 reasons를 칩으로 그린다.",
+      "properties": {
+        "group": {
+          "enum": [
+            "class_pending",
+            "blocked",
+            "pending_edits",
+            "link_required",
+            "approvable"
+          ],
+          "type": "string"
+        },
+        "approvable": {
+          "type": "boolean"
+        },
+        "blocker_count": {
+          "type": "integer"
+        },
+        "pending_edit_count": {
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/ReasonItem"
+          },
+          "type": "array"
+        },
+        "returned": {
+          "type": "boolean"
+        },
+        "duplicate_count": {
+          "type": "integer"
+        },
+        "top_duplicate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DuplicatePreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "group",
+        "approvable",
+        "blocker_count",
+        "pending_edit_count",
+        "reasons",
+        "returned",
+        "duplicate_count",
+        "top_duplicate"
+      ],
+      "title": "ReviewReasons",
+      "type": "object"
+    },
+    "SchemaClassView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "leaf": {
+          "type": "boolean"
+        },
+        "family_root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "type": "string"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SchemaEffectivePropertyView"
+          }
+        },
+        "key_properties": {
+          "items": {
+            "$ref": "#/$defs/SchemaKeyPropertyView"
+          },
+          "type": "array"
+        },
+        "distinguishing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "own_distinguishing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sibling_markers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "terms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "declared_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "label_en",
+        "parent",
+        "depth",
+        "leaf",
+        "family_root",
+        "definition",
+        "properties",
+        "key_properties",
+        "distinguishing",
+        "own_distinguishing",
+        "sibling_markers",
+        "rules",
+        "terms",
+        "declared_json"
+      ],
+      "title": "SchemaClassView",
+      "type": "object"
+    },
+    "SchemaConceptView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "scheme": {
+          "type": "string"
+        },
+        "pref_label": {
+          "type": "string"
+        },
+        "broader": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selectable": {
+          "type": "boolean"
+        },
+        "is_none": {
+          "type": "boolean"
+        },
+        "terms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "scheme",
+        "pref_label",
+        "broader",
+        "selectable",
+        "is_none",
+        "terms"
+      ],
+      "title": "SchemaConceptView",
+      "type": "object"
+    },
+    "SchemaEffectivePropertyView": {
+      "additionalProperties": false,
+      "description": "클래스의 유효 속성 하나(조상 경로를 따라 병합한 제약, CompiledClass.properties).",
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "additionalProperties": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "prop_key",
+        "required",
+        "min",
+        "max",
+        "severity"
+      ],
+      "title": "SchemaEffectivePropertyView",
+      "type": "object"
+    },
+    "SchemaKeyPropertyView": {
+      "additionalProperties": false,
+      "description": "상속된 핵심 식별 속성(CompiledClass.key_properties, part_label 순서).",
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "weight": {
+          "type": "number"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tolerance_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "absolute",
+                "relative"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prop",
+        "blocking",
+        "weight",
+        "tolerance",
+        "tolerance_type"
+      ],
+      "title": "SchemaKeyPropertyView",
+      "type": "object"
+    },
+    "SchemaPropertyView": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assume_unit": {
+          "type": "boolean"
+        },
+        "scheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value_patterns_json": {
+          "type": "string"
+        },
+        "terms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "label_en",
+        "datatype",
+        "canonical_unit",
+        "assume_unit",
+        "scheme",
+        "pattern",
+        "value_patterns_json",
+        "terms"
+      ],
+      "title": "SchemaPropertyView",
+      "type": "object"
+    },
+    "SchemaRuleView": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "applies_to": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "spec_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id",
+        "type",
+        "applies_to",
+        "severity",
+        "message",
+        "spec_json"
+      ],
+      "title": "SchemaRuleView",
+      "type": "object"
+    },
+    "SchemaTermTargetView": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "class",
+            "concept",
+            "property"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "code"
+      ],
+      "title": "SchemaTermTargetView",
+      "type": "object"
+    },
+    "SchemaTermView": {
+      "additionalProperties": false,
+      "properties": {
+        "norm": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/SchemaTermTargetView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "norm",
+        "text",
+        "targets"
+      ],
+      "title": "SchemaTermView",
+      "type": "object"
+    },
+    "SchemaUnitView": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "dimension": {
+          "type": "string"
+        },
+        "canonical_unit": {
+          "type": "string"
+        },
+        "factor": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "key",
+        "unit",
+        "dimension",
+        "canonical_unit",
+        "factor"
+      ],
+      "title": "SchemaUnitView",
+      "type": "object"
+    },
+    "SearchOption": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "expands_to": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "expands_to"
+      ],
+      "title": "SearchOption",
+      "type": "object"
+    },
+    "SearchPropertyView": {
+      "additionalProperties": false,
+      "description": "A-23 검색 칸 하나. 화면은 이 값으로만 칸을 그린다.",
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kinds": {
+          "items": {
+            "enum": [
+              "equals",
+              "range"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "boolean"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/SearchOption"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "prop_key",
+        "label",
+        "datatype",
+        "canonical_unit",
+        "kinds",
+        "key",
+        "blocking",
+        "partial",
+        "options"
+      ],
+      "title": "SearchPropertyView",
+      "type": "object"
+    },
     "SetClassIn": {
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
           "type": "string"
         },
         "review_round": {
@@ -1750,6 +5456,8 @@
         },
         "comment": {
           "default": "",
+          "maxLength": 1000,
+          "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]*$",
           "type": "string"
         }
       },
@@ -1759,6 +5467,65 @@
         "class_code"
       ],
       "title": "SetClassIn",
+      "type": "object"
+    },
+    "SourceLineRange": {
+      "additionalProperties": false,
+      "properties": {
+        "line_start": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "line_end": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line_start",
+        "line_end"
+      ],
+      "title": "SourceLineRange",
+      "type": "object"
+    },
+    "SourceTextView": {
+      "additionalProperties": false,
+      "description": "A-25. 보관된 텍스트 원본(md·txt)을 파서와 같은 디코딩으로 줄 단위로 준다. 렌더링하지 않은 글자 그대로다.",
+      "properties": {
+        "doc_id": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "utf-8-sig",
+            "cp949"
+          ],
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "locations": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceLineRange"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "doc_id",
+        "filename",
+        "encoding",
+        "lines",
+        "locations"
+      ],
+      "title": "SourceTextView",
       "type": "object"
     },
     "StageView": {
@@ -1826,6 +5593,172 @@
         "name"
       ],
       "title": "SupplierView",
+      "type": "object"
+    },
+    "UploadBatchRef": {
+      "additionalProperties": false,
+      "description": "문서를 올린 묶음 업로드(CR-006, A-26).",
+      "properties": {
+        "batch_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "archive",
+            "folder"
+          ],
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "batch_id",
+        "kind",
+        "filename"
+      ],
+      "title": "UploadBatchRef",
+      "type": "object"
+    },
+    "UploadBatchView": {
+      "additionalProperties": false,
+      "description": "A-26·A-27. 묶음 하나와 그 묶음으로 등록한 문서.",
+      "properties": {
+        "batch_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "archive",
+            "folder"
+          ],
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "supplier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "registering",
+            "complete"
+          ],
+          "type": "string"
+        },
+        "archive_stored": {
+          "type": "boolean"
+        },
+        "documents": {
+          "items": {
+            "$ref": "#/$defs/DocumentView"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/BatchSkipView"
+          },
+          "type": "array"
+        },
+        "uploaded_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "batch_id",
+        "kind",
+        "filename",
+        "supplier",
+        "status",
+        "archive_stored",
+        "documents",
+        "skipped",
+        "uploaded_at"
+      ],
+      "title": "UploadBatchView",
+      "type": "object"
+    },
+    "VersionProposalRef": {
+      "additionalProperties": false,
+      "description": "그 버전(또는 비교 구간)에 연결된 CR-003 제안(운영 DB ontology_proposal, status=applied). V13.",
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_codes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decided_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied_version": {
+          "type": "string"
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "proposal_id",
+        "review_id",
+        "review_no",
+        "target_class",
+        "new_codes",
+        "decided_by",
+        "applied_version",
+        "introduced"
+      ],
+      "title": "VersionProposalRef",
       "type": "object"
     }
   }

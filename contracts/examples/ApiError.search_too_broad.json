@@ -1,0 +1,16 @@
+{
+  "error": {
+    "code": "SEARCH_TOO_BROAD",
+    "message": "후보가 5000개를 넘습니다. 나사 규격 값을 넣어 좁히거나 하위 분류를 고르세요",
+    "details": {
+      "class_code": "Bolt",
+      "limit": 5000,
+      "narrow_by": [
+        {
+          "prop_key": "threadSize",
+          "label": "나사 규격"
+        }
+      ]
+    }
+  }
+}

@@ -12,9 +12,14 @@ from typing import Any
 import pytest
 
 from registry.config import PROJECT_ROOT
-from registry.contracts import ActionView, DocumentView, DraftView
+from registry.contracts import CONTRACT_VERSION, ActionView, DocumentView, DraftView
 from registry.llm.gold_llm import GoldLLM
-from tests.api_util import Api, ApiFactory, api_factory
+from registry.ops_commands import MIGRATE_REVIEW_PAYLOADS
+from registry.payload_migration import migrate_review_payloads
+from registry import service
+from registry.service import sha256_of
+from registry.stores.ops_repo import SourceDocRow
+from tests.api_util import SPECS, Api, ApiFactory, api_factory
 
 GOLD = PROJECT_ROOT / "data" / "gold"
 NEW_SPEC03 = {"material": "SUS304", "strengthGrade": "A2-70"}
@@ -75,19 +80,19 @@ def test_spec03_save_apply_link_approve(make: ApiFactory) -> None:
 
     draft = api.draft(review_id)
     assert draft["review_round"] == 2 and draft["approve_blockers"] == []
-    assert (draft["duplicates"][0]["part_no"], draft["duplicates"][0]["verdict"]) == ("B-10234", "confirmed")
+    assert (draft["duplicates"][0]["part_no"], draft["duplicates"][0]["verdict"]) == ("P-00000000001", "confirmed")
 
-    before = len(api.client.get("/api/v1/parts/B-10234").json()["documents"])
-    approve = api.post(review_id, "approve", **round_of(draft), link_to="B-10234")
+    before = len(api.client.get("/api/v1/parts/P-00000000001").json()["documents"])
+    approve = api.post(review_id, "approve", **round_of(draft), link_to="P-00000000001")
     assert approve.status_code == 202
     api.run()
     done = ActionView.model_validate(api.action(approve.json()["action_id"]))
     assert done.status == "done" and done.result is not None
-    assert (done.result.review_status, done.result.part_no) == ("registered", "B-10234")
-    part = api.client.get("/api/v1/parts/B-10234").json()
+    assert (done.result.review_status, done.result.part_no) == ("registered", "P-00000000001")
+    part = api.client.get("/api/v1/parts/P-00000000001").json()
     assert len(part["documents"]) == before + 1 and part["documents"][-1]["review_id"] == review_id
     final = DocumentView.model_validate(api.client.get(f"/api/v1/documents/{doc_id}/status").json())
-    assert final.status == "registered" and final.part_no == "B-10234" and final.last_action is not None
+    assert final.status == "registered" and final.part_no == "P-00000000001" and final.last_action is not None
     assert all(s.state == "done" for s in final.stages)
 
 
@@ -162,7 +167,7 @@ def test_stale_round_after_round_moved(make: ApiFactory) -> None:
     api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": NEW_SPEC03})
     api.post(rid, "apply", **round_of(draft))
     api.run()  # 그 사이 라운드 2가 됐다
-    res = api.post(rid, "approve", **round_of(draft), link_to="B-10234")  # 라운드 1 화면에서 승인
+    res = api.post(rid, "approve", **round_of(draft), link_to="P-00000000001")  # 라운드 1 화면에서 승인
     assert res.status_code == 409 and code(res) == "STALE_ROUND"
     assert res.json()["error"]["details"] == {"review_round": 1, "current_round": 2}
     stale_save = api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": {"material": "SUS316"}})
@@ -213,8 +218,13 @@ def test_upload_checks(make: ApiFactory) -> None:
     sneaky = api.upload("spec_03_bom_sts.txt", as_name="../../etc/spec.txt")
     assert sneaky.status_code == 201 and sneaky.json()["filename"] == "spec.txt"
     stored = api.ops.get_source_doc(sneaky.json()["doc_id"])
-    assert stored is not None and Path(stored["path"]).name == f"{sneaky.json()['doc_id']}.txt"
-    assert Path(stored["path"]).parent == api.services.upload_dir
+    sources = api.services.ctx.sources
+    assert stored is not None and sources is not None
+    assert stored["storage_key"] == f"{sneaky.json()['doc_id']}.txt"  # 키는 서버가 만든다(CR-006 H2)
+    assert Path(stored["path"]) == sources.local_path(stored["storage_key"])
+    assert Path(stored["path"]).read_bytes() == (SPECS / "spec_03_bom_sts.txt").read_bytes()
+    assert stored["sha256"] == sha256_of(SPECS / "spec_03_bom_sts.txt")
+    assert sneaky.json()["source_kind"] == "text" and sneaky.json()["batch"] is None
 
     big = api.upload("x.txt", data=b"a" * (api.services.settings.upload.max_bytes + 1))
     assert big.status_code == 413 and code(big) == "FILE_TOO_LARGE"
@@ -225,10 +235,36 @@ def test_upload_checks(make: ApiFactory) -> None:
     assert unknown.status_code == 422 and code(unknown) == "UNKNOWN_SUPPLIER"
     real_xlsx = api.upload("spec_02_hexbolt_variant.xlsx", supplier="SupplierB", supplier_part_no="X-1")
     assert real_xlsx.status_code == 201 and real_xlsx.json()["supplier_part_no"] == "X-1"
+    assert real_xlsx.json()["source_kind"] == "spreadsheet"
+    archive = api.upload("bundle.zip", data=bytes.fromhex("504b0506") + bytes(18))
+    assert archive.status_code == 415 and code(archive) == "UNSUPPORTED_FILE_TYPE"
+    assert "묶음 업로드" in archive.json()["error"]["message"]
+    limit = api.services.settings.upload.max_name_chars
+    long_name = api.upload("x.txt", as_name="a" * (limit - 3) + ".txt", data=b"Item: bolt")  # 256자
+    assert long_name.status_code == 422 and code(long_name) == "FILENAME_TOO_LONG"
+    assert long_name.json()["error"]["details"] == {"max_chars": limit}
+    assert api.upload("x.txt", as_name="a" * (limit - 4) + ".txt", data=b"Item: bolt").status_code == 201  # 255자
+    body_limit = api.services.settings.api.body_limit.routes[0].max_bytes
+    huge = api.client.post("/api/v1/documents", files={"file": ("h.txt", b"a" * (body_limit + 1))})
+    assert huge.status_code == 413 and code(huge) == "REQUEST_TOO_LARGE"
 
     again = api.upload("spec_03_bom_sts.txt")
     assert again.status_code == 201
     assert again.json()["duplicate_of"]["doc_id"] == sneaky.json()["doc_id"]  # 업로드는 막지 않는다
+
+
+def test_process_reads_the_stored_original_not_the_row_path(make: ApiFactory) -> None:
+    """A-02의 그래프 입력은 storage_key의 local_path다(H12). 행의 path가 다른 곳을 가리켜도 보관본으로 처리한다."""
+    api = make(gold("spec_03_bom_sts"))
+    doc = api.upload("spec_03_bom_sts.txt").json()
+    with api.ops.write_session() as s:
+        row = s.get(SourceDocRow, doc["doc_id"])
+        assert row is not None
+        row.path = str(Path("no") / "such" / "file.txt")
+    assert api.process(doc["doc_id"]).status_code == 202
+    api.run()
+    status = api.client.get(f"/api/v1/documents/{doc['doc_id']}/status").json()
+    assert status["status"] == "in_review", status["failed_reason"]
 
 
 def test_queue_full_is_429(make: ApiFactory) -> None:
@@ -272,3 +308,69 @@ def test_document_list(make: ApiFactory) -> None:
     page = api.client.get("/api/v1/documents", params={"status": "in_review"}).json()
     assert page["total"] == 1 and page["items"][0]["status"] == "in_review"
     assert api.client.get("/api/v1/documents").json()["total"] == 2
+
+
+def test_outdated_payload_is_409_and_current_is_200(make: ApiFactory) -> None:
+    """저장된 payload가 옛 계약 버전("1")이면 A-04·A-05가 409 PAYLOAD_OUTDATED다. 읽을 때 몰래 바꾸지 않고,
+    A-05는 저장하기 전에 멈춘다. 현재 버전이면 200이다."""
+    api = make(gold("spec_03_bom_sts"))
+    draft = api.start("spec_03_bom_sts.txt")
+    review_id = draft["review_id"]
+    assert draft["contract_version"] == CONTRACT_VERSION  # 지금 버전으로 저장된 payload는 200
+    stored = api.ops.current_payload(review_id)
+    assert stored is not None
+    api.ops.record_payload(review_id, stored["review_round"], {**stored, "contract_version": "1"})
+
+    res = api.client.get(f"/api/v1/drafts/{review_id}")
+    assert res.status_code == 409 and code(res) == "PAYLOAD_OUTDATED"
+    assert res.json()["error"]["details"] == {
+        "review_id": review_id, "stored_version": "1", "current_version": CONTRACT_VERSION,
+        "command": MIGRATE_REVIEW_PAYLOADS}
+    assert MIGRATE_REVIEW_PAYLOADS == "registry migrate review-payloads --apply"  # 운영 명령 형식은 `registry …`
+    saved = api.client.patch(f"/api/v1/drafts/{review_id}", json={**round_of(draft), "edits": NEW_SPEC03})
+    assert saved.status_code == 409 and code(saved) == "PAYLOAD_OUTDATED"
+    assert api.ops.list_draft_edits(review_id) == {}  # 쓰기 전에 멈춤
+
+
+def test_migrate_review_payloads_clears_payload_outdated(make: ApiFactory) -> None:
+    """409 PAYLOAD_OUTDATED가 안내한 명령(migrate review-payloads --apply)을 돌리면 같은 초안이 200이 된다."""
+    api = make(gold("spec_03_bom_sts"))
+    draft = api.start("spec_03_bom_sts.txt")
+    review_id = draft["review_id"]
+    stored = api.ops.current_payload(review_id)
+    assert stored is not None
+    api.ops.record_payload(review_id, stored["review_round"], {**stored, "contract_version": "1"})
+    assert api.client.get(f"/api/v1/drafts/{review_id}").status_code == 409
+    assert migrate_review_payloads(api.ops, apply=False).changes == 1  # dry run은 쓰지 않는다
+    assert api.client.get(f"/api/v1/drafts/{review_id}").status_code == 409
+    assert migrate_review_payloads(api.ops, apply=True).changes == 1
+    res = api.client.get(f"/api/v1/drafts/{review_id}")
+    assert res.status_code == 200 and res.json() == draft
+    assert migrate_review_payloads(api.ops, apply=True).changes == 0  # 멱등
+
+
+def test_document_views_always_carry_source_kind_batch_and_relative_path(make: ApiFactory) -> None:
+    """CR-006: DocumentView의 새 필드 셋은 응답에 항상 채워진다(보관 안 함·묶음 아님은 null). A-03·A-11이 같은 값을 준다."""
+    api = make(gold("spec_03_bom_sts"))
+    text = api.upload("spec_03_bom_sts.txt").json()
+    sheet = api.upload("spec_02_hexbolt_variant.xlsx").json()
+    ctx = api.services.ctx
+    _, unstored = service.register_document(ctx, SPECS / "spec_03_bom_sts.txt", status="uploaded")  # start_run 경로(보관 안 함)
+    ops = api.ops
+    ops.add_upload_batch(batch_id="01JBATCH000000000000000000", kind="archive", filename="pack.zip",
+                         storage_key=None, sha256=None, size_bytes=None, supplier=None)
+    _, in_batch = service.register_upload(ctx, b"Item: Hex bolt", ext="md", filename="a.md", supplier=None,
+                                          supplier_part_no=None, status="uploaded",
+                                          batch_id="01JBATCH000000000000000000", relative_path="pack/a.md")
+    expected = {
+        text["doc_id"]: ("text", None, None), sheet["doc_id"]: ("spreadsheet", None, None),
+        unstored: (None, None, None),
+        in_batch: ("text", {"batch_id": "01JBATCH000000000000000000", "kind": "archive", "filename": "pack.zip"},
+                   "pack/a.md"),
+    }
+    listed = api.client.get("/api/v1/documents").json()["items"]
+    assert {d["doc_id"]: (d["source_kind"], d["batch"], d["relative_path"]) for d in listed} == expected
+    for doc_id, fields in expected.items():
+        status = api.client.get(f"/api/v1/documents/{doc_id}/status").json()
+        assert (status["source_kind"], status["batch"], status["relative_path"]) == fields
+        assert {"source_kind", "batch", "relative_path"} <= set(status)

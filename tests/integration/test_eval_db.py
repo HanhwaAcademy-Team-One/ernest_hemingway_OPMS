@@ -56,7 +56,7 @@ def test_other_uri_is_refused(clean_neo4j: Neo4jClient) -> None:
 def test_contamination_is_detected_then_prepare_restores(clean_neo4j: Neo4jClient) -> None:
     prepare(clean_neo4j)
     clean_neo4j.write(lambda tx: tx.run(
-        "MATCH (c:Class {code: 'HexBolt'}) CREATE (:Part {part_no: 'P-000001', threadSize: 'M6'})-[:INSTANCE_OF]->(c)").consume())
+        "MATCH (c:Class {code: 'HexBolt'}) CREATE (:Part {part_no: 'P-00000000004', threadSize: 'M6'})-[:INSTANCE_OF]->(c)").consume())
     problems = eval_db.check(clean_neo4j, BASE, SEED_DIR)
     assert any("시드 지문" in p for p in problems)
     report = prepare(clean_neo4j)

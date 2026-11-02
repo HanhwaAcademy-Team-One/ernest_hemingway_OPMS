@@ -68,7 +68,7 @@ class _Any(dict):
     """템플릿 필드에 무엇이 와도 채우는 값(문장 모양만 본다)."""
 
     def __missing__(self, key: str) -> str:
-        return "B-10234"
+        return "P-00000000001"
 
 
 def test_every_feedback_code_has_message() -> None:
@@ -88,3 +88,34 @@ def test_feedback_message_fails_on_missing_field() -> None:
     with pytest.raises(KeyError):
         feedback_message("link_not_found")
     assert "B-99999" in feedback_message("link_not_found", part_no="B-99999")
+
+
+def test_link_not_found_bad_format_message() -> None:
+    """CR-001 Q14: 정확히 일치하는 품번이 없고 형식도 맞지 않을 때의 문구. 형식 예시를 함께 보인다."""
+    message = feedback_message("link_not_found", "bad_format", part_no="X-1", example="P-00000000001")
+    assert message == "X-1은(는) 품번 형식(P-00000000001)이 아닙니다. 연결할 품번을 다시 확인해 주세요"
+    with pytest.raises(KeyError):
+        feedback_message("link_not_found", "bad_format", part_no="X-1")  # 예시가 빠지면 실패
+
+
+def test_every_code_has_a_short_label() -> None:
+    """검토 대기 목록의 사유 칩 이름(CR-004 D14). 등록부의 모든 코드가 비지 않은 이름을 갖고 이름이 서로 다르다."""
+    labels = {code: entry.label for code, entry in ISSUE_CODES.items()}
+    assert len(labels) == 27 and all(label.strip() for label in labels.values()), labels
+    assert len(set(labels.values())) == len(labels)
+    assert labels["missing_required"] == "필수값 누락" and labels["duplicate_appeared"] == "새 중복 등장"
+
+
+def test_registry_labels_match_prd_name_column() -> None:
+    """등록부의 짧은 이름(IssueCode.label)이 PRD 6절 코드표의 '이름' 열과 같다(CR-004 U5)."""
+    text = (PROJECT_ROOT / "docs" / "PRD.md").read_text(encoding="utf-8")
+    section = text.split("### 6. 이슈 모델", 1)[1].split("### 7.", 1)[0]
+    rows = re.findall(r"^\| `([a-z_]+)` \| [a-z_, ]+ \| (?:settings|온톨로지) \| (?:state|feedback) \| ([^|]+?) \|",
+                      section, flags=re.MULTILINE)
+    assert {code: label for code, label in rows} == {code: entry.label for code, entry in ISSUE_CODES.items()}
+
+
+def test_action_labels_include_recheck() -> None:
+    from registry.issues import ACTION_LABELS
+
+    assert ACTION_LABELS["recheck"] == "중복 다시 확인"
