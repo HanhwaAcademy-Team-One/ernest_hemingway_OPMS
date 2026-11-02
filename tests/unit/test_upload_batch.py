@@ -197,6 +197,22 @@ def test_duplicate_wins_over_other_reasons(upload: UploadSettings) -> None:
     assert plan.accepted == [] and {s.reason for s in plan.skipped} == {"duplicate_path"}
 
 
+@pytest.mark.parametrize("names", [
+    ("d/spec.md", "d./spec.md"),  # 폴더 조각 끝의 점
+    ("d/spec.md", "d /spec.md"),  # 폴더 조각 끝의 공백
+    ("spec.md", "spec.md."),  # 파일 이름 끝의 점: 한쪽은 확장자로 unsupported_type이지만 풀면 spec.md를 덮는다
+    ("spec.md", "spec.md . "),
+    ("a/spec.md", "a/.../spec.md"),  # 점만 있는 조각은 풀면 사라진다
+    ("a_b.md", "a?b.md"),  # Windows 금지 문자는 풀 때 '_'가 된다
+])
+def test_paths_that_extract_to_the_same_windows_file_are_all_skipped(names: tuple[str, str],
+                                                                     upload: UploadSettings) -> None:
+    """H31: 같은 이름 항목 밀반입. Windows는 조각 끝의 점·공백을 지우고 금지 문자를 바꿔 풀므로 둘 중 무엇이 남을지 도구마다 다르다."""
+    plan = plan_entries(entries(*names), upload)
+    assert plan.accepted == []
+    assert [(s.index, s.reason) for s in plan.skipped] == [(0, "duplicate_path"), (1, "duplicate_path")]
+
+
 def test_same_content_different_names_are_both_accepted(upload: UploadSettings) -> None:
     plan = plan_entries(entries("a.md", "b.md"), upload)
     assert [p for _, p in plan.accepted] == ["a.md", "b.md"]
