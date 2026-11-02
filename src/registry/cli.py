@@ -33,7 +33,7 @@ from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.proposals.records import DecisionAudit, DecisionRecord, ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.ops_repo import TaskStatus
+from registry.stores.ops_repo import SqlOpsRepo, TaskStatus
 from registry.sources.audit import SourceFindings
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.registry_audit import ProvenanceFindings
@@ -1113,14 +1113,10 @@ def migrate_review_payloads(
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import ops_repo
     from registry.payload_migration import migrate_review_payloads as run
 
-    ops = ops_repo(get_settings())
-    try:
+    with _migration_ops(get_settings(), apply=apply) as ops:
         report = run(ops, apply=apply)
-    finally:
-        ops.close()
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{MIGRATE_REVIEW_QUEUE}`(검토 대기 묶음)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
@@ -1138,14 +1134,10 @@ def migrate_review_queue(
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import ops_repo
     from registry.queue_migration import migrate_review_queue as run
 
-    ops = ops_repo(get_settings())
-    try:
+    with _migration_ops(get_settings(), apply=apply) as ops:
         report = run(ops, apply=apply)
-    finally:
-        ops.close()
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{MIGRATE_SOURCES}`(원본 보관 키)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
@@ -1164,19 +1156,54 @@ def migrate_sources(
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import check_source_store_dir, ops_repo
+    from registry.context import check_source_store_dir
     from registry.sources.local import LocalSourceStore
     from registry.stores.source_migration import migrate_sources as run
 
     settings = get_settings()
     store = LocalSourceStore(check_source_store_dir(settings))  # 보관 위치 검증(H3, 위반이면 시작 거부)
-    ops = ops_repo(settings)
-    try:
+    with _migration_ops(settings, apply=apply) as ops:
         report = run(ops, store, apply=apply)
-    finally:
-        ops.close()
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{RECONCILE}`" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
+@contextmanager
+def _migration_ops(settings: Settings, *, apply: bool) -> Iterator[SqlOpsRepo]:
+    """운영 DB를 여는 이전 명령의 저장소. --apply면 운영 조립(ops_repo)이다. dry run은 아무것도 쓰지 않는다: SQLite 파일은 여는 것만으로
+    SqlOpsRepo가 스키마를 맞추고 WAL로 바꾸므로, 원본을 읽기 전용(mode=ro)으로 임시 사본에 떠서 사본으로 계산한다(--apply가 스키마를
+    맞춘 뒤 볼 값과 같다). 파일이 없으면 만들지 않고 종료 코드 1. PostgreSQL·메모리 DB는 여는 것이 아무것도 바꾸지 않아 그대로 연다."""
+    import sqlite3
+    import tempfile
+
+    from registry import dburl
+    from registry.context import ops_repo
+
+    url = settings.DATABASE_URL
+    if apply or dburl.is_postgres(url) or SqlOpsRepo(url).shares_one_connection:
+        ops = ops_repo(settings)
+        try:
+            yield ops
+        finally:
+            ops.close()
+        return
+    path = Path(str(dburl.parse(url).database))
+    if not path.is_file():
+        typer.echo(f"운영 DB 파일이 없다: {path}. dry run은 만들지 않는다(DATABASE_URL을 확인한다)", err=True)
+        raise typer.Exit(1)
+    with tempfile.TemporaryDirectory(prefix="registry-dry-run-") as tmp:
+        copy = Path(tmp) / path.name
+        source, target = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True), sqlite3.connect(copy)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        ops = SqlOpsRepo(f"sqlite:///{copy.as_posix()}")
+        try:
+            yield ops
+        finally:
+            ops.close()
 
 
 @migrate_app.command("ops-db")
