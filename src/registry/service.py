@@ -257,8 +257,9 @@ def _record_result(own: _OwnStatuses, review_id: str, status: TaskStatus, values
     결과를 쓰기 전에 CLI resume·웹 재개가 in_review → processing 진입을 이겼으면, 무조건 쓰기는 그 processing을 in_review로
     되돌린다. 졌으면 결과 값은 쓰지 않고(다른 쪽이 이미 이어 간다) 로그만 남긴다. 그래프 결과(체크포인트·payload)는 그대로다.
     stage_review가 in_review를 쓴 뒤 payload를 기록하기 전(그래프가 아직 멈추지 않음)에는 어느 쪽도 진입하지 못한다:
-    CLI resume은 claim_resume이 '이번 라운드 payload가 기록되고 그 라운드 결정이 없음'을 보고(B2-FIX R1), 웹 재개는 payload
-    라운드·action_id 검사가 막는다. 그래서 진입이 이기는 틈은 payload 기록과 이 결과 쓰기 사이뿐이다."""
+    CLI resume은 claim_resume이 '이번 라운드 payload가 기록되고 그 라운드 결정이 없음'(paused_round)을 보고(B2-FIX R1), 웹 재개도
+    같은 paused_round를 진입 앞과 진입 뒤에 본다(requests.resume·_confirm_paused. 직전 라운드를 CLI가 결정했으면 api_action이
+    없어 payload 라운드·action_id 검사만으로는 막지 못한다). 그래서 진입이 이기는 틈은 payload 기록과 이 결과 쓰기 사이뿐이다."""
     if own.transition_review_task(review_id, from_=own.held, to=status, **result_fields(status, values)):
         own.last = status
         return
@@ -315,10 +316,15 @@ def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, su
     return _drive(graph, ctx, review_id, graph_input)
 
 
-def _start_guard(graph: Graph, review_id: str) -> None:
+def _has_thread(graph: Graph, review_id: str) -> bool:
+    """체크포인터에 이 검토 건의 thread가 있는가. 작업 스레드·CLI에서만 부른다(API 요청 스레드는 체크포인터를 읽지 않는다)."""
     if graph.checkpointer is None:
         raise RuntimeError("체크포인터 없이 compile한 그래프로는 실행하지 않는다")
-    if graph.checkpointer.get_tuple(_thread(review_id)) is not None:
+    return graph.checkpointer.get_tuple(_thread(review_id)) is not None
+
+
+def _start_guard(graph: Graph, review_id: str) -> None:
+    if _has_thread(graph, review_id):
         raise RunAlreadyStarted(f"체크포인터에 thread {review_id}가 이미 있다")
 
 
@@ -396,15 +402,19 @@ def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_nod
     """처리 시작(웹 A-02, CLI run): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 진입은 _enter(uploaded → processing).
     그래프 입력 source_path는 보관 원본(storage_key)의 로컬 경로이고, 보관하지 않은 행만 path를 쓴다(_source_path)."""
     _start_guard(graph, review_id)
+    graph_input = _document_input(ctx, review_id)  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
+    _enter(ctx, review_id, {"uploaded"})
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
+
+
+def _document_input(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
+    """처음부터 시작하는 그래프 입력. 운영 DB에 기록해 둔 문서(source_doc)에서만 만든다(start_document·retry_run)."""
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     doc = ops.get_source_doc(task["doc_id"])
     if doc is None:
         raise ReviewNotFound(f"검토 건 {review_id}의 문서 {task['doc_id']}가 운영 DB에 없다")
-    graph_input = _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"],
-                               doc["supplier_part_no"])  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
-    _enter(ctx, review_id, {"uploaded"})
-    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
+    return _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"], doc["supplier_part_no"])
 
 
 def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
@@ -463,7 +473,7 @@ def claim_resume(ctx: RegistryContext, review_id: str, *, claim: Claim | None = 
 
     순서: 검토 대기인데 멈추지 않았으면 쓰지 않고 ReviewNotPaused → claim(기본 claim_review, 진 쪽은 ReviewBusy) → 다시 확인. 확인과
     진입 사이에 다른 쪽이 이 라운드를 재개하고 다음 라운드의 in_review까지 썼으면, 진입을 processing → in_review로 되돌리고
-    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개는 payload 라운드·action_id 검사로 막힌다.
+    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개도 같은 순서다(requests.resume).
     claim은 조립 지점(CLI)이 고른다: 영속 작업 큐면 job_store.supersede_for_cli(같은 검토 건의 작업 행 확인·넘겨받기와 같은 쓰기
     세션의 진입, B3-FIX-B)다."""
     ops = require(ctx.ops, "ops")
@@ -490,10 +500,14 @@ def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decisio
 
 def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None,
               fence: Fence | None = None) -> RunResult:
-    """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 진입은 _enter(failed → processing)."""
+    """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 진입은 _enter(failed → processing).
+    체크포인터에 thread가 없으면(그래프의 첫 체크포인트 전에 실패했거나 처리 시작이 그래프를 시작하기 전에 사라졌다) 이을 노드가
+    없으므로 처리 시작과 같은 입력(_document_input)으로 처음부터 돈다. 입력 없는 실행은 빈 thread에서 EmptyInputError로 끝나
+    다시 처리로는 영영 복구되지 않는다. 회수된 retry 작업(job_recovery.plan: thread가 없어도 retry)도 이 길로 시작한다."""
     review_id = resolve(ctx, review_id_or_no)
+    graph_input = None if _has_thread(graph, review_id) else _document_input(ctx, review_id)
     _enter(ctx, review_id, {"failed"})
-    return _drive(graph, ctx, review_id, None, on_node, fence)
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
 
 
 @dataclass(frozen=True)

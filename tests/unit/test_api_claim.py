@@ -102,6 +102,32 @@ def test_process_failed_claims_and_queues_a_retry(make: ApiFactory) -> None:
     assert api.run() == 1 and status_of(api, doc["review_id"]) == "in_review"
 
 
+def test_process_after_failure_before_the_first_checkpoint_starts_over(make: ApiFactory,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """처리 시작이 그래프의 첫 체크포인트 전에 일시 오류로 실패했다(이을 thread가 없다). 오류가 지나간 뒤의 다시 처리(A-02)는
+    처음부터 처리해 검토 대기로 간다."""
+    api = make(GoldLLM.from_file(GOLD / f"{SPEC}.llm.json"))
+    ontology = api.services.ctx.ontology
+    assert ontology is not None
+    real = ontology.current_version
+    calls = {"n": 0}
+
+    def flaky() -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("온톨로지 원천 일시 장애")
+        return real()
+
+    monkeypatch.setattr(ontology, "current_version", flaky)
+    doc = api.upload(f"{SPEC}.md").json()
+    assert api.process(doc["doc_id"]).status_code == 202
+    api.run()
+    assert status_of(api, doc["review_id"]) == "failed"
+    assert api.process(doc["doc_id"]).status_code == 202
+    assert api.run() == 1 and status_of(api, doc["review_id"]) == "in_review"
+    assert api.draft(doc["review_id"])["review_round"] == 1
+
+
 # ---------------------------------------------------------------- 재개(A-06·A-07·A-12·A-13)
 
 
@@ -232,6 +258,52 @@ def test_web_approve_first_then_cli_resume_exits_1(api: Api, monkeypatch: pytest
     assert status_of(api, rid) == "processing" and api.ops.list_review_actions(rid) == []
     api.run()
     assert api.action(queued.json()["action_id"])["result"]["review_status"] == "registered"
+
+
+def test_web_resume_while_the_cli_graph_has_not_paused_yet_is_409(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CLI resume이 직전 라운드를 결정했고(웹 api_action 없음) 그 그래프가 다음 라운드의 stage_review로 in_review를 쓴 뒤
+    아직 interrupt에서 멈추지 않았다(이번 라운드 payload 기록 전). 화면이 본 직전 라운드로 온 웹 재개는 진입하지 못한다(CR-008 I1):
+    409 INVALID_STATE, 작업 없음. CLI 그래프는 다음 라운드에서 멈춘다."""
+    draft = api.start(f"{SPEC}.md")
+    rid = draft["review_id"]
+    web: list[Any] = []
+    calls = {"n": 0}
+
+    def review_while_web_asks(state: dict[str, Any], runtime: Any) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 2:  # 다음 라운드의 review 노드, interrupt 앞
+            web.append(api.post(rid, "approve", **round_of(draft)))
+        return NODES["review"](state, runtime)
+
+    runner = use_cli(api, monkeypatch, {"review": review_while_web_asks})
+    result = runner.invoke(cli.app, ["resume", rid, "--action", "recheck"])
+    assert result.exit_code == 0, result.output
+    assert len(web) == 1 and web[0].status_code == 409 and code(web[0]) == "INVALID_STATE"
+    assert api.services.runner.pending == 0 and api.run() == 0
+    assert status_of(api, rid) == "in_review" and api.draft(rid)["review_round"] == draft["review_round"] + 1
+
+
+def test_web_resume_that_wins_the_claim_after_another_side_decided_the_round_backs_out(
+        api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """검사(그래프가 이 라운드에서 멈춤)와 진입 사이에 다른 쪽(CLI)이 이 라운드를 재개해 결정을 남기고 다음 라운드의 in_review까지
+    썼다. 진입을 이겨도 작업을 넣지 않고 되돌린다(409 INVALID_STATE, 검토 건 in_review, 진행 중 작업 없음)."""
+    draft = api.start(f"{SPEC}.md")
+    rid = draft["review_id"]
+    rnd = draft["review_round"]
+    real = api.ops.create_action
+
+    def other_side_decides_first(**kwargs: Any) -> Any:
+        api.ops.record_review_action(action_id=f"{rid}-r{rnd}", review_id=rid, review_round=rnd, reviewer="cli",
+                                     action="recheck", payload={"action": "recheck", "reviewer": "cli"})
+        return real(**kwargs)
+
+    monkeypatch.setattr(api.ops, "create_action", other_side_decides_first)
+    res = api.post(rid, "approve", **round_of(draft))
+    assert res.status_code == 409 and code(res) == "INVALID_STATE"
+    assert status_of(api, rid) == "in_review"
+    assert api.services.runner.pending == 0 and api.run() == 0
+    action = api.ops.get_action(f"{rid}-r{rnd}")
+    assert action is None or action["status"] not in ("queued", "running")
 
 
 # ---------------------------------------------------------------- 진입 뒤 넣기 실패(B2-FIX R2, CR-008 U3 위험)

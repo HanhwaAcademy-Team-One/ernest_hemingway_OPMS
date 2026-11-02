@@ -37,7 +37,10 @@ PostgresSaver도 저장기 잠금(threading.Lock, 재진입 안 함) 하나를 �
 tests/postgres/test_checkpointer_pg.py의 잠금 회귀 테스트가 langgraph-checkpoint-postgres를 올릴 때마다 확인한다.
 
 실패 기록(CR-008 P19): 작업이 예외로 끝나면 review_task를 processing일 때만 failed로 바꾼다. 다른 쪽(다른 작업·CLI)이 이미
-in_review·registered로 끝냈으면 덮지 않는다. RunAlreadyStarted(이미 시작된 thread)도 같다.
+in_review·registered로 끝냈으면 덮지 않는다. RunAlreadyStarted(이미 시작된 thread)도 같다. 첫 쓰기(api_action running)의 실패도
+같은 실패 기록을 탄다. 그래프가 끝난 뒤 실행기 자신의 쓰기(처리 단계·저장분·api_action done)가 실패하면 검토 건 상태는 결과
+그대로 두고 api_action만 failed로 쓴다(재개 결과는 GET /actions로만 판정한다). 실패 기록마저 쓰지 못하면(UNRECORDED) 작업 행을
+done으로 끝내지 않고 포기처럼 돌려놓는다(영속 큐는 회수가 잇는다).
 
 온톨로지 제안(propose, CR-003 E21)은 파이프라인 작업이 아니다. review_task·api_action·current_stage를 쓰지 않고 그래프·체크포인터를
 쓰지 않는다. 쓰기는 제안 행의 상태 전이 두 번(queued → running, running → 결과)뿐이다. 같은 검토 건의 파이프라인 작업과는
@@ -72,8 +75,9 @@ log = logging.getLogger(__name__)
 
 # Job·JobKind·QueueFull·QueueClosed·PIPELINE_KINDS는 registry/jobs.py에 있다(CR-009 G20). 여기서 다시 내보낸다
 # (requests.py 등의 import 경로 유지). PIPELINE_KINDS: 그래프를 돌리고 review_task를 processing으로 바꾸는 작업(propose 제외, E21)
-__all__ = ["ABANDONED", "DISCARDS_DRAFTS", "PIPELINE_KINDS", "RESULT_STATUSES", "STAGE_AFTER", "STAGE_OF_NODE", "Job",
-           "JobKind", "QueueClosed", "QueueFull", "Runner", "action_result", "returned_issues"]
+__all__ = ["ABANDONED", "DISCARDS_DRAFTS", "GIVEN_UP", "PIPELINE_KINDS", "RESULT_STATUSES", "STAGE_AFTER",
+           "STAGE_OF_NODE", "UNRECORDED", "Job", "JobKind", "QueueClosed", "QueueFull", "Runner", "action_result",
+           "returned_issues"]
 
 # 노드 이름 → 9.2절 처리 단계. normalize는 validate로, 재추출은 extract로, stage_review는 review로, reserve_part_no는 register로
 STAGE_OF_NODE: dict[str, str] = {
@@ -88,6 +92,11 @@ RESULT_STATUSES: frozenset[ProposalStatus] = frozenset({"draft", "invalid"})
 # 저장분을 버리고 review_action.payload에 남기는 작업(A-07·A-13)
 DISCARDS_DRAFTS: frozenset[JobKind] = frozenset({"reject", "class"})
 ABANDONED = "abandoned"  # 임대를 잃어 포기한 작업의 결과(P12 로그, CR-009 G42). 실행기는 done(job, abandoned=True)를 부른다
+# 결과도 실패도 운영 DB에 쓰지 못한 작업(실패 기록마저 DB 오류). 끝난 작업 행이면 검토 건 processing·api_action queued가 남아도
+# 아무도 다시 꺼내지 않으므로, 포기처럼 done(job, abandoned=True)로 돌려놓아 회수(job_recovery.plan·enter_recovered)가 잇는다.
+# 메모리 큐는 abandoned와 상관없이 같은 done이다(다시 꺼내지 않는다. 남은 것은 시작 정리 fail_stale가 정리한다)
+UNRECORDED = "unrecorded"
+GIVEN_UP: frozenset[str] = frozenset({ABANDONED, UNRECORDED})  # done(job, abandoned=True)로 끝내는 결과
 SKIPPED = "skipped"  # 시작하지 않은 작업(진입에 짐, 또는 나중에 넣은 살아 있는 작업이 그 검토 건을 쥠)
 # 회수된 start·retry인데 그래프가 이미 review interrupt에서 멈춰 있었다(B3-FIX-B): 다시 돌리지 않았다(진입했으면 빠진 기록을
 # 채우고 in_review로 되돌렸다, 진입에 졌으면 아무것도 쓰지 않았다)
@@ -185,7 +194,7 @@ class Runner:
         while (job := self._queue.take(block=True)) is not None:
             abandoned = False
             try:
-                abandoned = self.execute(self._graph, job) == ABANDONED  # 예외를 밖으로 내지 않는다
+                abandoned = self.execute(self._graph, job) in GIVEN_UP  # 예외를 밖으로 내지 않는다
             finally:
                 self._queue.done(job, abandoned=abandoned)  # 실패해도 그 검토 건의 다음 작업이 막히지 않게
 
@@ -200,7 +209,7 @@ class Runner:
             try:
                 if job.kind in PIPELINE_KINDS and self._graph is None:
                     self._graph = self._stack.enter_context(self.open_graph())
-                abandoned = self.execute(self._graph, job) == ABANDONED
+                abandoned = self.execute(self._graph, job) in GIVEN_UP
             finally:
                 self._queue.done(job, abandoned=abandoned)
             count += 1
@@ -208,7 +217,8 @@ class Runner:
 
     def execute(self, graph: Graph | None, job: Job) -> str:
         """작업 하나. 시작·끝 로그(P12: 종류, review_id, 작업 스레드, 대기·실행 시간, 결과)를 남긴다. 문서 내용은 남기지 않는다.
-        결과(로그용)를 돌려준다. ABANDONED면 임대를 잃어 포기했다(부르는 쪽이 done(job, abandoned=True))."""
+        결과(로그용)를 돌려준다. GIVEN_UP(ABANDONED: 임대를 잃어 포기, UNRECORDED: 결과도 실패도 쓰지 못함)이면 부르는 쪽이
+        done(job, abandoned=True)를 부른다."""
         began = time.monotonic()
         thread = threading.current_thread().name
         log.info("작업 시작: %s %s 스레드 %s 대기 %.3f초 꺼냄 %d회", job.kind, job.review_id, thread,
@@ -225,7 +235,8 @@ class Runner:
             log.warning("임대를 잃어 작업을 포기한다(아무것도 쓰지 않음): %s %s %s", job.kind, job.review_id, exc)
             outcome = ABANDONED
         except Exception:  # 기록 단계의 실패도 작업 스레드를 멈추지 않는다
-            log.exception("작업 기록 실패: %s %s", job.kind, job.review_id)
+            log.exception("작업 기록 실패(결과도 실패도 쓰지 못함, 작업을 돌려놓는다): %s %s", job.kind, job.review_id)
+            outcome = UNRECORDED
         finally:
             log.info("작업 끝: %s %s 스레드 %s 대기 %.3f초 실행 %.3f초 결과 %s", job.kind, job.review_id, thread,
                      began - job.enqueued_at, time.monotonic() - began, outcome)
@@ -252,8 +263,6 @@ class Runner:
             if how == "settle":  # 그래프가 이미 검토 대기로 멈췄다: 다시 돌리지 않고 자기 processing을 맞춘다
                 return self._settle(graph, ops, job, fence)
             log.warning("회수한 작업을 %s(으)로 잇는다: %s %s 꺼냄 %d회", how, job.kind, job.review_id, job.attempt)
-        if job.action_id:
-            ops.update_action(job.action_id, status="running")
 
         def on_node(name: str) -> None:
             stage = STAGE_OF_NODE.get(name)
@@ -264,6 +273,8 @@ class Runner:
                 self.on_stage(job.review_id, stage)
 
         try:
+            if job.action_id:  # 첫 쓰기도 작업의 일이다: 실패하면 아래에서 진입한 processing·api_action을 실패로 끝낸다
+                ops.update_action(job.action_id, status="running")
             result = self._run(graph, job, on_node, fence, how)
         except LeaseLost:
             raise
@@ -281,6 +292,26 @@ class Runner:
                 ops.update_action(job.action_id, status="failed", error=reason)
             return "failed"
         fence()  # 결과 뒤 자기 쓰기(처리 단계·저장분·api_action) 앞
+        try:
+            self._record_result(ops, job, result)
+        except LeaseLost:
+            raise
+        except Exception as exc:  # 그래프 결과(검토 건 상태·payload)는 이미 썼다. api_action이 running으로 남지 않게 한다
+            try:
+                fence()  # 실패 기록 앞(G42 ②)
+            except LeaseLost:
+                log.warning("임대를 잃은 뒤의 결과 기록 예외라 실패를 쓰지 않는다(원래 예외 %s: %s): %s %s",
+                            type(exc).__name__, exc, job.kind, job.review_id)
+                raise
+            log.exception("작업 결과 기록 실패(검토 건은 결과 %s 그대로): %s %s", result.status, job.kind, job.review_id)
+            if job.action_id:
+                ops.update_action(job.action_id, status="failed", error=f"{type(exc).__name__}: {exc}")
+            return "failed"
+        return result.status
+
+    @staticmethod
+    def _record_result(ops: OpsRepo, job: Job, result: RunResult) -> None:
+        """그래프가 끝난 뒤 실행기 자신의 쓰기: 처리 단계, 버릴 저장분(A-07·A-13), api_action done."""
         stage = STAGE_AFTER.get(result.status)
         if stage is not None:
             ops.update_review_task(job.review_id, current_stage=stage)
@@ -288,7 +319,6 @@ class Runner:
             ops.discard_draft_edits(job.review_id, job.action_id)
         if job.action_id:
             ops.update_action(job.action_id, status="done", result=action_result(result))
-        return result.status
 
     def _settle(self, graph: Graph, ops: OpsRepo, job: Job, fence: Callable[[], None]) -> str:
         """enter_recovered로 processing에 들어간 뒤 부른다(b3-fc). 빠진 payload를 채우고 processing → in_review(결과 필드).
