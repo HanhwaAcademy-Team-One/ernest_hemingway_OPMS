@@ -114,7 +114,8 @@ export const rejectDraft = (reviewId: string, body: RejectIn) => request<ActionV
 // A-13
 export const setDraftClass = (reviewId: string, body: SetClassIn) => request<ActionView>('POST', `/drafts/${seg(reviewId)}/class`, body);
 // A-16
-export const getAction = (actionId: string) => request<ActionView>('GET', `/actions/${seg(actionId)}`);
+export const getAction = (actionId: string, signal?: AbortSignal) =>
+  request<ActionView>('GET', `/actions/${seg(actionId)}`, undefined, signal);
 // A-08
 export const listParts = (params: { q?: string; class?: string; page?: number; size?: number } = {}) =>
   request<PartPage>('GET', `/parts${qs(params)}`);
@@ -307,14 +308,17 @@ export async function waitForProposal(proposalId: string, opts: WaitOptions = {}
   }
 }
 
-/** 재개 작업(A-16)이 끝날 때까지 기다린다. 결과는 문서 상태가 아니라 이 값으로만 판정한다. */
-export async function waitForAction(actionId: string, intervalMs: number = ACTION_WAIT.intervalMs,
-  timeoutMs: number = ACTION_WAIT.timeoutMs): Promise<ActionView> {
+/** 재개 작업(A-16)이 끝날 때까지 기다린다. 결과는 문서 상태가 아니라 이 값으로만 판정한다.
+ *  신호가 끊기면(화면을 떠나면) 다음 요청을 보내지 않고 AbortError로 끝난다(waitForProposal과 같다) */
+export async function waitForAction(actionId: string, opts: WaitOptions = {}): Promise<ActionView> {
+  const { signal, intervalMs = ACTION_WAIT.intervalMs, timeoutMs = ACTION_WAIT.timeoutMs } = opts;
   const started = Date.now();
   for (;;) {
-    const view = await getAction(actionId);
+    throwIfAborted(signal);
+    const view = await getAction(actionId, signal);
+    throwIfAborted(signal);
     if (view.status === 'done' || view.status === 'failed') return view;
     if (Date.now() - started > timeoutMs) throw new ApiError(408, { code: 'ACTION_TIMEOUT', message: '작업 결과를 기다리다 시간이 지났습니다' });
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await pause(intervalMs, signal);
   }
 }

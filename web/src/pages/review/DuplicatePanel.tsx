@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { DraftView, DuplicateView } from '../../contract.gen';
 import { Icon } from '../../components/ui';
+import { partPath } from '../../lib/paths';
 import { hasConfirmed, hasConflicts, propByKey, type Choice } from './types';
 
 const fmt = (v: string | number | null) => (v === null ? '—' : String(v));
@@ -40,7 +41,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
               <input type="radio" name="dup-choice" aria-label={`${d.part_no}에 연결`} checked={selected(d)} disabled={disabled}
                 onChange={() => onChoice({ kind: 'link', partNo: d.part_no })} className="w-4 h-4 mt-0.5 accent-primary" />
               <span className="flex flex-col min-w-0">
-                <span className="font-body-md-bold text-body-md-bold text-on-surface">기존 품번에 연결 · <Link to={`/parts/${d.part_no}`} className="font-tabular-data text-secondary underline whitespace-nowrap">{d.part_no}</Link></span>
+                <span className="font-body-md-bold text-body-md-bold text-on-surface">기존 품번에 연결 · <Link to={partPath(d.part_no)} className="font-tabular-data text-secondary underline whitespace-nowrap">{d.part_no}</Link></span>
                 <span className="font-label-sm text-label-sm text-on-surface-variant truncate">{d.label}</span>
                 {d.via === 'supplier_part_no' && (
                   <span className="font-label-sm text-label-sm text-status-proc">

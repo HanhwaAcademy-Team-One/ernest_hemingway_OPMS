@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { PRODUCT_CATEGORIES as CATEGORIES, exportProduct, getProduct, listProducts, type ProductPage, type ProductView } from '../api/products';
 import { Button, ErrorBanner, Icon, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
+import { productPath } from '../lib/paths';
 
 const PREVIEW_ONLY = import.meta.env.VITE_ROUTER === 'memory'; // 미리보기 페이지에서는 파일 저장이 막혀 있다
 
@@ -48,9 +49,9 @@ export default function ProductsPage() {
   const setCat = (code: string) => {
     const next = new URLSearchParams(params);
     if (code === 'ALL') next.delete('cat'); else next.set('cat', code);
-    navigate(`/products${productId ? `/${productId}` : ''}?${next}`);
+    navigate(`${productId ? productPath(productId) : '/products'}?${next}`);
   };
-  const open = (id: string) => navigate(`/products/${id}${params.toString() ? `?${params}` : ''}`);
+  const open = (id: string) => navigate(`${productPath(id)}${params.toString() ? `?${params}` : ''}`);
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
@@ -270,7 +271,7 @@ function ProductDetail({ productId }: { productId: string }) {
                 <Icon name={b.product_id ? 'link' : 'settings'} className={b.product_id ? 'text-primary' : 'text-outline'} />
                 <span className="font-body-md-bold text-body-md-bold text-on-surface">{b.component}</span>
                 {b.product_id && (
-                  <Link to={`/products/${b.product_id}`} className="flex items-center gap-0.5 px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm hover:underline">
+                  <Link to={productPath(b.product_id)} className="flex items-center gap-0.5 px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm hover:underline">
                     {b.product_id} 보기
                   </Link>
                 )}

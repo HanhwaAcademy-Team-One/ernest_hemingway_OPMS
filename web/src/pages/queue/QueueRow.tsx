@@ -2,6 +2,7 @@
 import { Link } from 'react-router-dom';
 import type { DocumentView, DuplicatePreview, ReasonItem, RecheckHint } from '../../contract.gen';
 import { Icon, btnClass, formatDate } from '../../components/ui';
+import { reviewPath } from '../../lib/paths';
 import { ProposalBadge } from '../review/ProposalPanel';
 
 /** 사유 칩을 몇 개까지 보이고 나머지를 +n으로 줄이는가(화면 밀도 값) */
@@ -94,7 +95,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       <td className="py-space-md px-space-md text-center font-tabular-data">{doc.review_round}</td>
       <td className="py-space-md px-space-md font-tabular-data text-label-md text-on-surface-variant whitespace-nowrap">{formatDate(doc.uploaded_at)}</td>
       <td className="py-space-md px-space-md text-right">
-        <Link to={`/review/${doc.review_id}`} className={btnClass('primary')}><Icon name="rule" size={16} />검토하기</Link>
+        <Link to={reviewPath(doc.review_id)} className={btnClass('primary')}><Icon name="rule" size={16} />검토하기</Link>
       </td>
     </tr>
   );

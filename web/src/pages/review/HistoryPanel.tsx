@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { getReviewHistory } from '../../api/client';
 import type { ReviewHistoryEntry, ReviewHistoryView } from '../../contract.gen';
 import { ErrorBanner, Icon, asError, formatDate, type ShownError } from '../../components/ui';
+import { partPath } from '../../lib/paths';
 import { HISTORY_OUTCOMES, historyActionText, rejectReasonLabel } from './types';
 
 interface Props {
@@ -102,7 +103,7 @@ export default function HistoryPanel({ reviewId, reloadKey = 0, defaultOpen = fa
           <span>검토 이력{count !== undefined ? ` ${count}건` : error ? ' (불러오지 못함)' : ''}</span>
         </button>
         {showPartLink && history?.status === 'registered' && history.part_no && (
-          <Link to={`/parts/${history.part_no}`} className="ml-auto inline-flex items-center gap-space-xs font-body-sm text-body-sm text-primary underline">
+          <Link to={partPath(history.part_no)} className="ml-auto inline-flex items-center gap-space-xs font-body-sm text-body-sm text-primary underline">
             <Icon name="dataset" size={14} />부품 상세 {history.part_no}
           </Link>
         )}

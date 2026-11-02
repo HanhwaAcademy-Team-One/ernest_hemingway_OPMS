@@ -2,10 +2,13 @@
 // 구조와 클래스를 본다: 사이드바는 화면 높이에 고정되고, 가운데 메뉴 영역만 따로 스크롤하고, 본문은 문서 스크롤 그대로다.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import App from '../App';
 import { renderApp } from './appStub';
+import { example, stubApi, type Reply } from './fetchStub';
 
 const classesOf = (el: Element) => el.className.split(/\s+/);
 
@@ -64,5 +67,22 @@ describe('사이드바 스크롤(BUG-005)', () => {
     expect(css).toMatch(/::-webkit-scrollbar\s*\{\s*display:\s*none;/);
     expect(css).toMatch(/\.sb-scroll\s*\{[^}]*scrollbar-width:\s*thin;/);
     expect(css).toMatch(/\.sb-scroll::-webkit-scrollbar\s*\{[^}]*display:\s*block;/);
+  });
+});
+
+describe('사이드바 메뉴 숫자', () => {
+  it('처리 중·검토 대기 수는 A-11 한 쪽이 아니라 상태별 서버 total이다', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+    const pageOf = (total: number): Reply => ({ body: { items: [], total, page: 1, size: 1 }, def: 'DocumentPage' });
+    stubApi([
+      ['GET', /^\/documents\?.*status=processing/, [pageOf(230)]],
+      ['GET', /^\/documents\?.*status=in_review/, [pageOf(450)]],
+      ['GET', /^\/documents/, [{ body: { items: [], total: 0, page: 1, size: 200 }, def: 'DocumentPage' }]],
+      ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
+      ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/upload']}><App /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '처리 현황, 처리중 230건' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '검토 대기, 대기 450건' })).toBeInTheDocument();
   });
 });
