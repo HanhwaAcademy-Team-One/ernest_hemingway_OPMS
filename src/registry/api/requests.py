@@ -266,7 +266,9 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
     """(ActionView, HTTP 상태). 같은 action_id의 같은 종류는 이미 있는 작업을 200으로(이중 클릭은 무해하다).
 
     검사 순서: 같은 요청 → 200, 라운드가 다르면 409 STALE_ROUND, 같은 라운드의 다른 종류면 409 ACTION_EXISTS,
-    검토 대기가 아니면 409 INVALID_STATE, 재확인인데 추출 전이면 409 INVALID_STATE(reason not_extracted),
+    검토 대기가 아니면 409 INVALID_STATE, 그래프가 이 라운드에서 멈춰 있지 않으면(service.paused_round: 이 라운드 결정이 이미 있다.
+    CLI 등 다른 쪽이 재개해 다음 라운드를 처리 중이고 stage_review가 in_review를 먼저 썼다) 409 INVALID_STATE(CR-008 I1. 진입을
+    이긴 뒤에도 _confirm_paused가 다시 본다), 재확인인데 추출 전이면 409 INVALID_STATE(reason not_extracted),
     승인·재확인인데 저장분이 있으면 409 PENDING_EDITS, 반영인데 저장분이 없으면 409 NO_PENDING_EDITS.
     재확인 가능 여부는 화면의 DraftView.resume_actions와 같은 함수(lifecycle.resume_actions_for)로 본다(CR-004 D8).
     다른 종류의 허용 조치 검사는 그래프에 맡긴다(invalid_decision)."""
@@ -284,6 +286,8 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
                            {"action_id": action_id, "kind": existing["kind"]})
     if task["status"] != "in_review":
         raise ApiException(409, "INVALID_STATE", "검토 대기 상태가 아닙니다", {"status": task["status"]})
+    if service.paused_round(ops, review_id) != round_seen:
+        raise _not_paused(task)
     if kind == "recheck" and RECHECK not in resume_actions_for(payload["allowed_actions"]):
         raise ApiException(409, "INVALID_STATE",
                            "속성을 추출하기 전에는 중복을 다시 확인할 수 없습니다. 클래스를 먼저 지정하세요",
@@ -297,7 +301,9 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
         with svc.runner.slot() as submit:
             record, created = _create(svc, review_id, kind, action_id, round_seen, decision)
             if created:
-                _submit_claimed(svc, submit, Job(review_id, kind, action_id, record["request"]), task)
+                job = Job(review_id, kind, action_id, record["request"])
+                _confirm_paused(svc, job, task, round_seen)
+                _submit_claimed(svc, submit, job, task)
     except QueueFull as exc:
         raise queue_full(exc) from exc
     if not created and record["kind"] != kind:  # 검사 뒤에 다른 요청이 같은 라운드의 다른 종류를 먼저 만들었다
@@ -308,6 +314,23 @@ def resume(svc: ApiServices, review_id: str, kind: JobKind, body: dict[str, Any]
 
 def _pending_edits(kind: JobKind, prop_keys: list[str]) -> ApiException:
     return ApiException(409, "PENDING_EDITS", PENDING_EDITS_MESSAGES[kind], {"prop_keys": prop_keys})
+
+
+def _not_paused(task: ReviewTaskRecord) -> ApiException:
+    return ApiException(409, "INVALID_STATE", "이 라운드는 다른 곳(CLI 등)에서 이미 결정해 처리 중입니다. 잠시 뒤 새로 고쳐 주세요",
+                        {"status": task["status"]})
+
+
+def _confirm_paused(svc: ApiServices, job: Job, before: ReviewTaskRecord, round_seen: int) -> None:
+    """진입(create_action의 in_review → processing)을 이긴 뒤 그래프가 아직 이 라운드에서 멈춰 있는지 다시 본다(CLI의
+    service.claim_resume과 같은 순서). 검사와 진입 사이에 다른 쪽이 이 라운드를 재개해 다음 라운드의 in_review까지 썼으면 그
+    그래프는 아직 돈다: 작업을 넣지 않고 진입을 되돌린 뒤(api_action failed) 409. 진입을 쥔 뒤라 이 확인이 맞으면 그래프는
+    작업이 돌 때까지 이 라운드에서 멈춰 있다(I1)."""
+    if service.paused_round(require(svc.ctx.ops, "ops"), job.review_id) == round_seen:
+        return
+    exc = service.ReviewNotPaused(job.review_id, before["status"])
+    _release_claim(svc, job, before, f"{type(exc).__name__}: {exc}")
+    raise _not_paused(before) from exc
 
 
 # 웹 재개의 '처리 중' 진입(CR-008 P18)은 lifecycle.RESUME_FROM(검토 대기에서만, service·cli와 같은 상수)

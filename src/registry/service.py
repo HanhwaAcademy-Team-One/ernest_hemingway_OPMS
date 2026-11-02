@@ -257,8 +257,9 @@ def _record_result(own: _OwnStatuses, review_id: str, status: TaskStatus, values
     결과를 쓰기 전에 CLI resume·웹 재개가 in_review → processing 진입을 이겼으면, 무조건 쓰기는 그 processing을 in_review로
     되돌린다. 졌으면 결과 값은 쓰지 않고(다른 쪽이 이미 이어 간다) 로그만 남긴다. 그래프 결과(체크포인트·payload)는 그대로다.
     stage_review가 in_review를 쓴 뒤 payload를 기록하기 전(그래프가 아직 멈추지 않음)에는 어느 쪽도 진입하지 못한다:
-    CLI resume은 claim_resume이 '이번 라운드 payload가 기록되고 그 라운드 결정이 없음'을 보고(B2-FIX R1), 웹 재개는 payload
-    라운드·action_id 검사가 막는다. 그래서 진입이 이기는 틈은 payload 기록과 이 결과 쓰기 사이뿐이다."""
+    CLI resume은 claim_resume이 '이번 라운드 payload가 기록되고 그 라운드 결정이 없음'(paused_round)을 보고(B2-FIX R1), 웹 재개도
+    같은 paused_round를 진입 앞과 진입 뒤에 본다(requests.resume·_confirm_paused. 직전 라운드를 CLI가 결정했으면 api_action이
+    없어 payload 라운드·action_id 검사만으로는 막지 못한다). 그래서 진입이 이기는 틈은 payload 기록과 이 결과 쓰기 사이뿐이다."""
     if own.transition_review_task(review_id, from_=own.held, to=status, **result_fields(status, values)):
         own.last = status
         return
@@ -472,7 +473,7 @@ def claim_resume(ctx: RegistryContext, review_id: str, *, claim: Claim | None = 
 
     순서: 검토 대기인데 멈추지 않았으면 쓰지 않고 ReviewNotPaused → claim(기본 claim_review, 진 쪽은 ReviewBusy) → 다시 확인. 확인과
     진입 사이에 다른 쪽이 이 라운드를 재개하고 다음 라운드의 in_review까지 썼으면, 진입을 processing → in_review로 되돌리고
-    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개는 payload 라운드·action_id 검사로 막힌다.
+    ReviewNotPaused(작업 없는 processing을 남기지 않는다). 노드는 바꾸지 않는다. 웹 재개도 같은 순서다(requests.resume).
     claim은 조립 지점(CLI)이 고른다: 영속 작업 큐면 job_store.supersede_for_cli(같은 검토 건의 작업 행 확인·넘겨받기와 같은 쓰기
     세션의 진입, B3-FIX-B)다."""
     ops = require(ctx.ops, "ops")
