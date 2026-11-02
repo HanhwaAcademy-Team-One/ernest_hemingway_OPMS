@@ -15,6 +15,7 @@ import pytest
 from click.testing import Result
 from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import OperationalError
 from typer.testing import CliRunner
 
 from registry import checkpoint_migration as cm
@@ -115,6 +116,40 @@ def test_partial_migration_is_reported_and_apply_is_refused(postgres: PostgresTe
     refused = _migrate(monkeypatch, postgres.url, "checkpoints", source, apply=True)
     assert refused.exit_code == 1 and "거부(쓰지 않음)" in refused.output and "관리자 SQL" in refused.output
     assert _thread_count(clean_postgres) == 1  # 다른 thread도 옮기지 않았다
+
+
+
+class _FailingReviewWrite:
+    """review 노드의 운영 DB 쓰기만 실패하는 운영 저장소(lock_timeout 같은 일시 오류)."""
+
+    def __init__(self, inner: SqlOpsRepo) -> None:
+        self._inner = inner
+
+    def record_review_action(self, **kwargs: Any) -> None:
+        raise OperationalError("UPDATE", {}, Exception("canceling statement due to lock timeout"))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def test_rerun_after_a_failed_resume_is_ahead_not_partial(postgres: PostgresTestDB, clean_postgres: Engine,
+                                                          ops_moved: FlowSource, pg_settings: PostgresSettings,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """db 사소 3: 서버를 켠 뒤 다시 돌려도 안전하다. 대상에서 재개가 첫 노드에서 실패해 쓰기만 는 thread는 '대상이 앞섬'이고
+    부분 이전이 아니다(관리자 SQL로 지우라고 하지 않고 종료 코드 0)."""
+    source = str(ops_moved.checkpoints)
+    assert _migrate(monkeypatch, postgres.url, "checkpoints", source, apply=True).exit_code == 0
+    pg_ops = SqlOpsRepo(postgres.url, pg=pg_settings, application_name="registry-cli", pool="cli")
+    try:
+        ctx = dataclasses.replace(ops_moved.waiting_ctx, ops=_FailingReviewWrite(pg_ops))
+        with open_graph_at(cm.target_location(postgres.url, pg_settings)) as graph:
+            with pytest.raises(OperationalError):
+                service.resume_run(graph, ctx, ops_moved.waiting, {"action": "approve", "reviewer": "kim"})
+    finally:
+        pg_ops.close()
+    again = _migrate(monkeypatch, postgres.url, "checkpoints", source, apply=True)
+    assert again.exit_code == 0, again.output
+    assert "부분 이전 0" in again.output and f"대상이 앞섬(원본 뒤로 더 진행됨, 옮기지 않음) 1개: {ops_moved.waiting}"         in again.output and "관리자 SQL" not in again.output
 
 
 def test_rows_keep_parent_namespace_and_task_path(postgres: PostgresTestDB, clean_postgres: Engine,

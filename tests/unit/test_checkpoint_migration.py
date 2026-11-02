@@ -5,6 +5,7 @@ PostgresSaver 대상(풀·스키마 langgraph, put 인자 모양, 재시작 뒤 
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import sqlite3
 from collections.abc import Iterator
@@ -231,6 +232,57 @@ def test_a_target_that_ran_ahead_is_not_a_partial_migration(opened: tuple[servic
     assert again.problems == [] and again.copied == []
     lines = "\n".join(cm.CheckpointsReport("cp", "t", threads=tuple(again.results)).lines())
     assert f"대상이 앞섬(원본 뒤로 더 진행됨, 옮기지 않음) 1개: {waiting}" in lines and "부분 이전 0" in lines
+
+
+
+class _FailingReviewWrite:
+    """review 노드의 운영 DB 쓰기만 실패하는 운영 저장소(PostgreSQL lock_timeout 같은 일시 오류)."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def record_review_action(self, **kwargs: Any) -> None:
+        raise _Stops("lock timeout")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def test_a_failed_resume_on_the_target_is_ahead_not_partial(opened: tuple[service.Graph, cm.SourceIndex],
+                                                            source: tuple[Path, list[str]],
+                                                            clean_ctx: RegistryContext) -> None:
+    """db 사소 3: 옮긴 뒤 대상에서 재개가 첫 노드에서 실패하면 새 체크포인트 없이 쓰기만 는다(원본 쓰기는 모두 남음).
+    이것도 '대상이 앞섬'이다. 부분 이전으로 보고 다른 thread의 --apply까지 막지 않는다."""
+    graph, index = opened
+    target = _target()
+    cm.migrate(graph, index, target, apply=True)
+    waiting = source[1][0]
+    failing = dataclasses.replace(clean_ctx, ops=_FailingReviewWrite(clean_ctx.ops))
+    with pytest.raises(_Stops):
+        service.resume_run(target, failing, waiting, APPROVE)
+    assert [link[:3] for link in cm.fingerprint(target, waiting).chain] ==         [link[:3] for link in cm.fingerprint(graph, waiting).chain]  # 체크포인트는 그대로, 쓰기만 늘었다
+    again = cm.migrate(graph, index, target, apply=True)
+    assert {r.thread_id: r.state for r in again.results}[waiting] == "ahead"
+    assert again.problems == [] and again.wrote is True
+
+
+def test_a_target_missing_an_original_write_is_partial_even_if_it_ran_ahead(
+        opened: tuple[service.Graph, cm.SourceIndex], source: tuple[Path, list[str]],
+        clean_ctx: RegistryContext) -> None:
+    """앞섬은 원본 체크포인트와 그 쓰기를 대상이 모두 가질 때만이다. 원본에 있는 쓰기가 대상에 없으면(그 쓰기의 put_writes 전에
+    멈춘 이전) 뒤로 더 진행된 thread라도 부분 이전이다."""
+    graph, index = opened
+    target = _target()
+    cm.migrate(graph, index, target, apply=True)
+    waiting = source[1][0]
+    assert service.resume_run(target, clean_ctx, waiting, APPROVE).status == "registered"
+    saver = target.checkpointer
+    assert isinstance(saver, InMemorySaver)
+    ns, checkpoint_id = next((ns, cid) for ns, cid, _parent, count in cm.fingerprint(graph, waiting).chain if count)
+    writes = saver.writes[(waiting, ns, checkpoint_id)]
+    del writes[next(iter(writes))]
+    again = cm.migrate(graph, index, target, apply=False)
+    assert {r.thread_id: r.state for r in again.results}[waiting] == "partial"
 
 
 def test_source_must_be_a_checkpoint_file(tmp_path: Path) -> None:
