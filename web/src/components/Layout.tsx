@@ -103,11 +103,11 @@ export default function Layout() {
 
   const refresh = useCallback(async () => {
     try {
-      const [docs, tree] = await Promise.all([listDocuments({ size: 200 }), listClasses()]); // A-11, A-15
-      setCounts({
-        processing: docs.items.filter((d) => d.status === 'processing').length,
-        review: docs.items.filter((d) => d.status === 'in_review').length
-      });
+      // 상태로 거른 A-11의 서버 total로 센다(한 쪽 200건 안에서 세면 문서가 많을 때 숫자가 틀린다). 문서는 한 건만 받는다
+      const [processing, review, tree] = await Promise.all([
+        listDocuments({ status: 'processing', size: 1 }), listDocuments({ status: 'in_review', size: 1 }), listClasses() // A-11, A-15
+      ]);
+      setCounts({ processing: processing.total, review: review.total });
       setClasses(tree);
     } catch {
       /* 메뉴 숫자는 실패해도 화면을 막지 않는다 */

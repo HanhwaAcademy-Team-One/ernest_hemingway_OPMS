@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
-import type { DocumentView, UploadBatchRef } from '../contract.gen';
+import type { DocumentPage, DocumentView, UploadBatchRef } from '../contract.gen';
 import {
-  DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
+  Button, DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
 } from '../components/ui';
 import { partPath, reviewPath } from '../lib/paths';
 import BatchModal from './BatchModal';
 
 const POLL_MS = 2000;
+const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
 const TOTAL = STAGE_ORDER.length;
 type DocStatus = DocumentView['status'];
 
@@ -54,7 +55,8 @@ const METRICS: { key: MetricKey; label: string; icon: string; tone: string; bar:
 ];
 
 export default function StatusPage() {
-  const [docs, setDocs] = useState<DocumentView[] | null>(null);
+  const [data, setData] = useState<DocumentPage | null>(null);
+  const [page, setPage] = useState(1);
   const [error, setError] = useState<ShownError | null>(null);
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
   const closeBatch = useCallback(() => setBatch(null), []);
@@ -66,16 +68,17 @@ export default function StatusPage() {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
-      const { items } = await listDocuments({ size: 200 }); // A-11
+      const next = await listDocuments({ page, size: PAGE_SIZE }); // A-11
       if (n !== seq.current) return;
-      setDocs(items);
+      setData(next);
       setError(null);
     } catch (e) {
       if (n === seq.current) setError(asError(e));
     }
-  }, []);
+  }, [page]);
   useEffect(() => { void load(); }, [load]);
   // 처리 중인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
+  const docs = data?.items ?? null;
   const polling = !!docs?.some((d) => d.status === 'processing');
   usePolling(() => { void load(); }, POLL_MS, polling);
 
@@ -99,7 +102,9 @@ export default function StatusPage() {
   }
 
   const list = docs ?? [];
-  const total = list.length;
+  const shown = list.length;
+  const total = data?.total ?? 0; // 전체 문서 수는 서버 total. 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
   const has = (...s: DocStatus[]) => list.filter((d) => s.includes(d.status)).length;
   const count: Record<MetricKey, number> = {
     all: total,
@@ -159,11 +164,17 @@ export default function StatusPage() {
               <span className={`font-body-sm text-body-sm ${m.key === 'all' ? 'text-outline' : m.tone}`}>{m.unit}</span>
             </div>
             <div className={`w-full h-1 rounded mt-space-sm overflow-hidden ${m.soft}`}>
-              <div className={`h-full ${m.bar}`} style={{ width: total ? `${(count[m.key] / total) * 100}%` : 0 }} />
+              <div className={`h-full ${m.bar}`} style={{ width: shown ? `${(m.key === 'all' ? 1 : count[m.key] / shown) * 100}%` : 0 }} />
             </div>
           </div>
         ))}
       </div>
+      {total > shown && (
+        <p className="-mt-space-sm flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
+          <Icon name="info" size={16} className="text-status-proc" />
+          상태별 수는 이 쪽({shown}건) 기준입니다. 전체 {total}건은 아래에서 쪽을 넘겨 보세요
+        </p>
+      )}
 
       <ErrorBanner error={error} />
 
@@ -274,7 +285,14 @@ export default function StatusPage() {
           </table>
         </div>
         <div className="p-space-md bg-surface-container-lowest flex items-center justify-between gap-space-md">
-          <span className="font-label-sm text-label-sm text-outline">표시 중: {total} / {total} 문서</span>
+          <span className="font-label-sm text-label-sm text-outline">표시 중: {shown} / {total} 문서</span>
+          {data && data.total > data.size && (
+            <nav aria-label="쪽 이동" className="flex items-center gap-space-sm">
+              <Button variant="secondary" icon="chevron_left" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>이전</Button>
+              <span className="font-tabular-data text-on-surface-variant">{data.page} / {pages}</span>
+              <Button variant="secondary" icon="chevron_right" disabled={data.page >= pages} onClick={() => setPage(data.page + 1)}>다음</Button>
+            </nav>
+          )}
         </div>
       </div>
       {batch && <BatchModal batch={batch} onClose={closeBatch} />}
