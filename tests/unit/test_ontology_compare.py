@@ -138,6 +138,12 @@ def test_introduced(codes: list[str], target_has: list[str], base_has: list[str]
     assert introduced(codes, target, base) is expected
 
 
+def test_introduced_ignores_a_scheme_another_proposal_added_first() -> None:
+    """제안 기준 버전 뒤에 다른 제안이 같은 새 체계를 먼저 반영했어도, 이 제안의 클래스가 처음 생긴 버전에 붙는다(maint-1 B1).
+    체계는 제안 검사(not_additive)도 겹침으로 보지 않는다."""
+    assert introduced(["Class:HexNut", "Scheme:material"], _with_class(BASE, "HexNut"), BASE)
+
+
 def test_introduced_without_base_only_checks_target() -> None:
     assert introduced(["Class:HexBolt", "Concept:SUS304", "Scheme:material", "Property:length"], BASE, None)
     assert not introduced(["Class:Nut"], BASE, None)

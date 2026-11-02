@@ -23,7 +23,7 @@ from registry.ontology.diff import Diff
 from registry.proposals import followup, synced
 from registry.proposals.check import apply_draft, source_of
 from registry.proposals.digest import content_digest
-from registry.proposals.draft import ProposalDraft
+from registry.proposals.draft import ProposalDraft, ProposalQuote, ProposedClass, ProposedConcept
 from registry.proposals.records import ProposalRecord, ProposalStatus
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
@@ -167,6 +167,55 @@ def test_overlapping_approved_are_left_for_a_person(store: SqlProposalStore, ops
     assert any("코드가 겹치는 approved 2건은 표시하지 않았다" in line for line in report.lines())
     assert [r.proposal_id for r in synced.approved_conflicts(store.list({"approved"}))] == ["01A", "01B"]
     assert synced.applied_candidates(store.list({"approved"}), synced.current_codes(synced_v4)) == []
+
+
+# ---------------------------------------------------------------- 새 체계만 겹치는 제안(maint-1 B1)
+
+QUOTE = ProposalQuote(block_id="b1", quote="xxxxxxxxxxxx")
+
+
+def nut_with_nickel(draft: ProposalDraft) -> ProposalDraft:
+    """너트 제안 + 새 체계 coating의 개념 Nickel."""
+    return draft.model_copy(update={"concepts": [
+        ProposedConcept(scheme="coating", code="Nickel", pref_label="니켈도금", broader=None, quote=QUOTE)]})
+
+
+def carriage_with_zinc() -> ProposalDraft:
+    """다른 클래스(CarriageBolt) + 같은 새 체계 coating의 다른 개념 Zinc."""
+    return ProposalDraft(target_class="CarriageBolt", reason="r", classes=[ProposedClass(
+        code="CarriageBolt", parent="Bolt", label_ko="캐리지볼트", label_en=None, definition="둥근 머리 볼트", terms=[],
+        key_properties=[], distinguishing=["pitch"], quote=QUOTE)], properties=[], constraints=[],
+        concepts=[ProposedConcept(scheme="coating", code="Zinc", pref_label="아연", broader=None, quote=QUOTE)])
+
+
+def synced_with(base: CompiledOntology, settings: Settings, *drafts: ProposalDraft) -> CompiledOntology:
+    src = source_of(base)
+    for d in drafts:
+        src = apply_draft(src, d)
+    return compile_source(src.model_copy(update={"meta": src.meta.model_copy(update={"version": "0.4.0"})}),
+                          issue_levels=settings.issue_levels)
+
+
+def test_sharing_only_a_new_scheme_does_not_supersede(store: SqlProposalStore, ops: SqlOpsRepo, draft: ProposalDraft,
+                                                      base: CompiledOntology, settings: Settings) -> None:
+    """같은 새 체계를 쓰는 다른 제안이 반영돼도 이 제안의 클래스·속성·개념은 아직 없다. 제안 검사도 체계 재사용을 막지
+    않으므로(not_additive는 체계를 뺀다) 아직 반영할 수 있는 draft로 남는다."""
+    waiting = row(store, ops, nut_with_nickel(draft), base, "01A", "draft")
+    winner = row(store, ops, carriage_with_zinc(), base, "01B", "approved")
+    assert "Scheme:coating" in waiting.new_codes and "Scheme:coating" in winner.new_codes
+    report = synced.mark_synced(store, synced_with(base, settings, carriage_with_zinc()))
+    assert (report.applied, report.superseded) == ([winner.proposal_id], [])
+    assert status_of(store, waiting.proposal_id)[0] == "draft"
+
+
+def test_approved_sharing_only_a_new_scheme_are_both_applied(store: SqlProposalStore, ops: SqlOpsRepo,
+                                                              draft: ProposalDraft, base: CompiledOntology,
+                                                              settings: Settings) -> None:
+    """둘 다 반영됐고 겹치는 것이 새 체계뿐이면 충돌이 아니다. 둘 다 applied다."""
+    first = row(store, ops, nut_with_nickel(draft), base, "01A", "approved")
+    second = row(store, ops, carriage_with_zinc(), base, "01B", "approved")
+    report = synced.mark_synced(store, synced_with(base, settings, carriage_with_zinc(), nut_with_nickel(draft)))
+    assert (report.applied, report.superseded, report.conflicts) == ([first.proposal_id, second.proposal_id], [], [])
 
 
 # ---------------------------------------------------------------- 부르는 곳(E40)
