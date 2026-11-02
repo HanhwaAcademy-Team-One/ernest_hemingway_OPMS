@@ -151,6 +151,26 @@ describe('버전 목록(A-29)', () => {
     expect(ontologyCalls(calls, /^\/ontology/)).toEqual(['/ontology/versions?page=1', '/ontology/versions?page=2']);
   });
 
+  it('쪽을 넘겨도 고른 기준·대상이 선택 상자에 그대로 보이고, 비교는 보이는 그 값으로 간다', async () => {
+    const first = { ...versions(), total: 21, size: 20 };
+    const one = first.items[0] as OntologyVersionPage['items'][number];
+    const second: OntologyVersionPage = { items: [{ ...one, version: '0.1.0', current: false, previous_version: null }], total: 21, page: 2, size: 20 };
+    renderAt('/ontology/versions', { list: [ok(first, 'OntologyVersionPage'), ok(second, 'OntologyVersionPage')] });
+    await screen.findAllByTestId('version-row');
+    await userEvent.selectOptions(screen.getByLabelText('기준 버전'), '0.3.0');
+    await userEvent.selectOptions(screen.getByLabelText('대상 버전'), '0.4.0');
+    await userEvent.click(screen.getByRole('button', { name: '다음' }));
+    expect(await screen.findByRole('link', { name: '0.1.0' })).toBeInTheDocument();
+    const shown = (label: string) => {
+      const select = screen.getByLabelText(label) as HTMLSelectElement;
+      return select.options[select.selectedIndex]?.text;
+    };
+    expect(shown('기준 버전')).toBe('0.3.0');
+    expect(shown('대상 버전')).toBe('0.4.0');
+    await userEvent.click(screen.getByRole('button', { name: '비교' }));
+    expect(await screen.findByRole('heading', { name: '0.3.0 → 0.4.0' })).toBeInTheDocument();
+  });
+
   it('목록 오류는 서버 문장을 ErrorBanner로 보인다', async () => {
     renderAt('/ontology/versions', { list: [fail(422, 'INVALID_REQUEST', '요청 형식이 맞지 않습니다')] });
     expect(await screen.findByRole('alert')).toHaveTextContent('요청 형식이 맞지 않습니다');
