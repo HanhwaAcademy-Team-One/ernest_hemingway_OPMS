@@ -79,12 +79,22 @@ export default function StatusPage() {
   const polling = !!docs?.some((d) => d.status === 'processing');
   usePolling(() => { void load(); }, POLL_MS, polling);
 
+  // 처리를 요청 중인 문서. 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
+  // 다시 읽은 목록이 그 행의 새 상태를 보일 때까지 막는다(그 전에 다시 누르면 같은 문서에 A-02가 또 나가 409가 된다)
+  const starting = useRef(new Set<string>());
+  const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(new Set());
   async function process(d: DocumentView) {
+    if (starting.current.has(d.doc_id)) return;
+    starting.current.add(d.doc_id);
+    setStartingIds(new Set(starting.current));
     try {
       await processDocument(d.doc_id); // A-02: uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
-      void load();
+      await load();
     } catch (e) {
       setError(asError(e));
+    } finally {
+      starting.current.delete(d.doc_id);
+      setStartingIds(new Set(starting.current));
     }
   }
 
@@ -238,14 +248,14 @@ export default function StatusPage() {
                         </button>
                       )}
                       {d.status === 'uploaded' && (
-                        <button type="button" onClick={() => void process(d)}
-                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold">
+                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.doc_id)}
+                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                           <Icon name="play_arrow" size={14} /><span>처리 시작</span>
                         </button>
                       )}
                       {d.status === 'failed' && (
-                        <button type="button" onClick={() => void process(d)}
-                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold">
+                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.doc_id)}
+                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                           <Icon name="replay" size={14} /><span>다시 처리</span>
                         </button>
                       )}
