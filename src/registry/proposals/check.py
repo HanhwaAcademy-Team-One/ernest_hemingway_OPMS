@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from registry.config import OntologyProposalSettings, Settings
 from registry.ontology.compile import CompileError, compile_source
 from registry.ontology.compiled import CompiledOntology
-from registry.ontology.diff import CodeHistory, codes_of, diff_compiled, retired_codes
+from registry.ontology.diff import CodeHistory, codes_of, diff_compiled, is_owned_code, retired_codes
 from registry.ontology.lint import LintFinding, lint
 from registry.ontology.spec import (
     ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, OntologyMeta, PropertySpec, SourceFiles, TermRow,
@@ -346,7 +346,7 @@ def _additive(draft: ProposalDraft, current: CompiledOntology, virtual: Compiled
               ) -> tuple[list[ProposalCheckItem], list[str]]:
     """(not_additive 오류, sibling_markers 영향)."""
     errors = [_item("not_additive", escape_target(target), "이미 있는 코드를 다시 적었다(기존 요소는 바꾸지 않는다)")
-              for target in (draft_codes(draft) & codes_of(current)).targets() if not target.startswith("Scheme:")]
+              for target in (draft_codes(draft) & codes_of(current)).targets() if is_owned_code(target)]
     impacts: list[str] = []
     if virtual is None:
         return errors, impacts

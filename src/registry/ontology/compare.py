@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, get_args
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     TERM_SECTION, BumpLevel, Change, Diff, DiffSection, codes_of, diff_compiled, expand_nested,
+    owned_codes,
 )
 
 if TYPE_CHECKING:
@@ -91,14 +92,15 @@ def compare(base: CompiledOntology, target: CompiledOntology, *, max_changes: in
 
 
 def introduced(new_codes: Iterable[str], target: CompiledOntology, base: CompiledOntology | None) -> bool:
-    """new_codes ⊆ codes(target) 이고 (base가 없거나) new_codes ∩ codes(base) = ∅(V13). 코드는 CodeHistory.targets() 꼴.
+    """new_codes ⊆ codes(target) 이고 (base가 없거나) owned(new_codes) ∩ codes(base) = ∅(V13). 코드는 CodeHistory.targets() 꼴.
+    체계는 겹침에서 뺀다(diff.is_owned_code). 다른 제안이 같은 새 체계를 먼저 반영한 버전에 붙지 않으면 안 된다.
 
-    new_codes가 비면 거짓이다(모든 버전에 붙지 않게. apply의 '반영됨' 판정 bool(new_codes)과 같다).
+    겹침을 따질 코드가 없으면 거짓이다(모든 버전에 붙지 않게. apply의 '반영됨' 판정 bool(new_codes)과 같다).
     """
-    codes = set(new_codes)
-    if not codes or not codes <= set(codes_of(target).targets()):
+    codes, owned = set(new_codes), owned_codes(new_codes)
+    if not owned or not codes <= set(codes_of(target).targets()):
         return False
-    return base is None or not codes & set(codes_of(base).targets())
+    return base is None or not owned & set(codes_of(base).targets())
 
 
 class VersionComparer:

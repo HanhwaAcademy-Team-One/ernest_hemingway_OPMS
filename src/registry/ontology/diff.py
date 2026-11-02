@@ -315,6 +315,21 @@ class CodeHistory:
                 for code in sorted(codes)]
 
 
+SHARED_PREFIX = "Scheme:"  # 겹침에서 빼는 targets() 접두(is_owned_code)
+
+
+def is_owned_code(target: str) -> bool:
+    """제안끼리, 제안과 스냅샷의 '겹침'을 따지는 코드인가(targets() 꼴). 체계는 필드 없이 개념·속성이 쓰면 생기는 이름이라
+    이미 있는 체계를 다시 쓰거나 다른 제안이 같은 새 체계를 먼저 반영해도 덮어쓰는 것이 없다. 제안 검사 not_additive,
+    mark-synced(superseded·충돌), introduced가 이 정의 하나를 쓴다."""
+    return not target.startswith(SHARED_PREFIX)
+
+
+def owned_codes(targets: Iterable[str]) -> frozenset[str]:
+    """targets 중 겹침을 따지는 코드(is_owned_code)."""
+    return frozenset(filter(is_owned_code, targets))
+
+
 def codes_of(compiled: CompiledOntology) -> CodeHistory:
     """한 스냅샷의 클래스·속성·개념·체계 코드. 체계는 개념이 속한 것과 속성이 참조하는 것."""
     schemes = {c.scheme for c in compiled.concepts.values()} | {p.scheme for p in compiled.properties.values() if p.scheme}

@@ -4,6 +4,7 @@
 `registry ontology proposal mark-synced`. loader.sync 안에 두지 않는다(eval prepare·Studio도 loader.sync를 부른다).
 reconcile 검사 9(service.reconcile)는 approved → applied 판정(applied_candidates)과 충돌 판정(approved_conflicts)을 같이 쓴다.
 
+'겹침'은 체계를 뺀 코드로 따진다(diff.owned_codes. 제안 검사 not_additive가 체계 재사용을 막지 않는 것과 같은 정의).
 0. 충돌: new_codes가 서로 겹치는 approved가 둘 이상이면 그 제안들은 자동으로 표시하지 않는다(applied·superseded 모두).
    어느 것이 반영됐는지 사람이 git 기록으로 판단하고, reconcile 검사 9가 '충돌'로 보고한다(U7 R2a)
 1. 현재 스냅샷의 코드 집합 C와 버전 V
@@ -20,7 +21,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from registry.ontology.compiled import CompiledOntology
-from registry.ontology.diff import codes_of
+from registry.ontology.diff import codes_of, owned_codes
 from registry.ops_commands import RECONCILE
 from registry.proposals.records import ProposalRecord, ProposalStatus, ProposalStore
 
@@ -58,11 +59,15 @@ def current_codes(current: CompiledOntology) -> frozenset[str]:
     return frozenset(codes_of(current).targets())
 
 
+def _overlap(a: ProposalRecord, b: ProposalRecord) -> bool:
+    """다른 제안이고 체계를 뺀 새 코드가 겹친다."""
+    return a.proposal_id != b.proposal_id and bool(owned_codes(a.new_codes) & owned_codes(b.new_codes))
+
+
 def approved_conflicts(records: Iterable[ProposalRecord]) -> list[ProposalRecord]:
     """approved 중 new_codes가 다른 approved와 겹치는 제안(proposal_id순). 자동 표시에서 뺀다(U7 R2a)."""
     approved = [r for r in records if r.status == APPROVED and r.new_codes]
-    return sorted((r for r in approved if any(o.proposal_id != r.proposal_id and set(o.new_codes) & set(r.new_codes)
-                                              for o in approved)), key=lambda r: r.proposal_id)
+    return sorted((r for r in approved if any(_overlap(o, r) for o in approved)), key=lambda r: r.proposal_id)
 
 
 def applied_candidates(records: Iterable[ProposalRecord], codes: frozenset[str]) -> list[ProposalRecord]:
@@ -75,8 +80,7 @@ def applied_candidates(records: Iterable[ProposalRecord], codes: frozenset[str])
 
 
 def _superseded_by(record: ProposalRecord, applied: list[ProposalRecord]) -> str | None:
-    overlap = [a.proposal_id for a in applied if a.proposal_id != record.proposal_id
-               and set(a.new_codes) & set(record.new_codes)]
+    overlap = [a.proposal_id for a in applied if _overlap(a, record)]
     return min(overlap) if overlap else None
 
 
@@ -91,7 +95,7 @@ def mark_synced(store: ProposalStore, current: CompiledOntology) -> SyncedReport
             report.applied.append(record.proposal_id)
     applied_here = [r for r in store.list({APPLIED}) if r.applied_version == current.version]
     for record in sorted(store.list(set(SUPERSEDABLE)), key=lambda r: r.proposal_id):
-        if not set(record.new_codes) & codes or record.proposal_id in conflicted:
+        if not owned_codes(record.new_codes) & codes or record.proposal_id in conflicted:
             continue
         by = _superseded_by(record, applied_here)
         if store.transition(record.proposal_id, from_={record.status}, to=SUPERSEDED, superseded_by=by):

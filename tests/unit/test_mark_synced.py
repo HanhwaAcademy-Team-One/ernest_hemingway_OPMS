@@ -215,7 +215,8 @@ def test_approved_sharing_only_a_new_scheme_are_both_applied(store: SqlProposalS
     first = row(store, ops, nut_with_nickel(draft), base, "01A", "approved")
     second = row(store, ops, carriage_with_zinc(), base, "01B", "approved")
     report = synced.mark_synced(store, synced_with(base, settings, carriage_with_zinc(), nut_with_nickel(draft)))
-    assert (report.applied, report.superseded, report.conflicts) == ([first.proposal_id, second.proposal_id], [], [])
+    assert (sorted(report.applied), report.superseded, report.conflicts) == (
+        [first.proposal_id, second.proposal_id], [], [])
 
 
 # ---------------------------------------------------------------- 부르는 곳(E40)
