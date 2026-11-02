@@ -411,3 +411,19 @@ def test_long_whitespace_line_splits_in_linear_time(line: str, kind: str) -> Non
     blocks, spans = split_blocks(line), split_spans(line)
     assert time.perf_counter() - started < LONG_LINE_SECONDS
     assert blocks == [(k, body) for k, body, _, _ in spans] == [(kind, line)]
+
+
+def test_kv_line_classifies_lines_like_the_original_rule() -> None:
+    """역추적을 없앤 KV_LINE이 예전 규칙(키 1~40자, 뒤 공백, ': ' 또는 ' = ', 값)과 같은 줄을 kv로 본다."""
+    import random
+    import re
+
+    from registry.parsing.text import KV_LINE, MAX_KEY_LENGTH
+
+    original = re.compile(rf"^(?P<key>[^:=|]{{1,{MAX_KEY_LENGTH}}}?)\s*(?::\s+|\s+=\s+)(?P<value>\S.*)$")
+    rng = random.Random(20261102)
+    for _ in range(20000):
+        line = "".join(rng.choice(["a", "키", " ", "\t", chr(0x3000), ":", "=", "|"])
+                       for _ in range(rng.randint(0, MAX_KEY_LENGTH + 6)))
+        old, new = original.match(line), KV_LINE.match(line)
+        assert (old and old.groupdict()) == (new and new.groupdict()), repr(line)
