@@ -206,3 +206,12 @@ def test_dedupe_node_queries_with_the_shared_scope(ctx: RegistryContext) -> None
         run(ctx, normalized)
         found = dedupe_scope(BASE, "HexBolt", normalized)
         assert found is not None and seen == [(BASE.descendants(found.family_root), found.blocking_key)]
+
+
+@pytest.mark.parametrize("blank", ["-", "/", ".", " "])
+def test_separator_only_supplier_part_no_is_treated_as_absent(ctx: RegistryContext, blank: str) -> None:
+    """비교 키가 빈 협력사 품번은 협력사 품번이 없는 것과 같다(협력사 없음·불일치 이슈도 없다)."""
+    out = run(ctx, values(), supplier_part_no=blank)
+    assert issue_codes(out) == ["duplicate_confirmed"] and out["duplicates"][0]["via"] == "key_props"
+    out = run(ctx, values(), supplier="SupplierB", supplier_part_no="HB-0830", doc_supplier_part_no=doc_spn(blank))
+    assert issue_codes(out) == ["duplicate_confirmed"] and out["duplicates"][0]["via"] == "supplier_part_no"
