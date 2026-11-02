@@ -315,10 +315,15 @@ def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, su
     return _drive(graph, ctx, review_id, graph_input)
 
 
-def _start_guard(graph: Graph, review_id: str) -> None:
+def _has_thread(graph: Graph, review_id: str) -> bool:
+    """체크포인터에 이 검토 건의 thread가 있는가. 작업 스레드·CLI에서만 부른다(API 요청 스레드는 체크포인터를 읽지 않는다)."""
     if graph.checkpointer is None:
         raise RuntimeError("체크포인터 없이 compile한 그래프로는 실행하지 않는다")
-    if graph.checkpointer.get_tuple(_thread(review_id)) is not None:
+    return graph.checkpointer.get_tuple(_thread(review_id)) is not None
+
+
+def _start_guard(graph: Graph, review_id: str) -> None:
+    if _has_thread(graph, review_id):
         raise RunAlreadyStarted(f"체크포인터에 thread {review_id}가 이미 있다")
 
 
@@ -396,15 +401,19 @@ def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_nod
     """처리 시작(웹 A-02, CLI run): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 진입은 _enter(uploaded → processing).
     그래프 입력 source_path는 보관 원본(storage_key)의 로컬 경로이고, 보관하지 않은 행만 path를 쓴다(_source_path)."""
     _start_guard(graph, review_id)
+    graph_input = _document_input(ctx, review_id)  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
+    _enter(ctx, review_id, {"uploaded"})
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
+
+
+def _document_input(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
+    """처음부터 시작하는 그래프 입력. 운영 DB에 기록해 둔 문서(source_doc)에서만 만든다(start_document·retry_run)."""
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     doc = ops.get_source_doc(task["doc_id"])
     if doc is None:
         raise ReviewNotFound(f"검토 건 {review_id}의 문서 {task['doc_id']}가 운영 DB에 없다")
-    graph_input = _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"],
-                               doc["supplier_part_no"])  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
-    _enter(ctx, review_id, {"uploaded"})
-    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
+    return _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"], doc["supplier_part_no"])
 
 
 def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
@@ -490,10 +499,14 @@ def resume_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, decisio
 
 def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_node: OnNode | None = None,
               fence: Fence | None = None) -> RunResult:
-    """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 진입은 _enter(failed → processing)."""
+    """같은 thread를 입력 없이 다시 실행해 실패한 노드부터 잇는다. 진입은 _enter(failed → processing).
+    체크포인터에 thread가 없으면(그래프의 첫 체크포인트 전에 실패했거나 처리 시작이 그래프를 시작하기 전에 사라졌다) 이을 노드가
+    없으므로 처리 시작과 같은 입력(_document_input)으로 처음부터 돈다. 입력 없는 실행은 빈 thread에서 EmptyInputError로 끝나
+    다시 처리로는 영영 복구되지 않는다. 회수된 retry 작업(job_recovery.plan: thread가 없어도 retry)도 이 길로 시작한다."""
     review_id = resolve(ctx, review_id_or_no)
+    graph_input = None if _has_thread(graph, review_id) else _document_input(ctx, review_id)
     _enter(ctx, review_id, {"failed"})
-    return _drive(graph, ctx, review_id, None, on_node, fence)
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
 
 
 @dataclass(frozen=True)
