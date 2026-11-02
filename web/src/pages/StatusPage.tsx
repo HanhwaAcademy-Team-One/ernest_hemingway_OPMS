@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
 import type { DocumentView, UploadBatchRef } from '../contract.gen';
@@ -60,13 +60,18 @@ export default function StatusPage() {
   const closeBatch = useCallback(() => setBatch(null), []);
   const navigate = useNavigate();
 
+  // 마지막으로 보낸 목록 요청만 화면에 쓴다. 폴링·새로고침·처리 시작 뒤 다시 읽기가 겹치면 늦게 도착한 이전 응답이
+  // 새 목록(처리 중)을 덮고 폴링까지 끄기 때문이다(ProposalReviewPage의 seq와 같은 방식)
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     try {
       const { items } = await listDocuments({ size: 200 }); // A-11
+      if (n !== seq.current) return;
       setDocs(items);
       setError(null);
     } catch (e) {
-      setError(asError(e));
+      if (n === seq.current) setError(asError(e));
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
