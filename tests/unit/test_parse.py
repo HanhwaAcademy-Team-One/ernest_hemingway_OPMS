@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import zipfile
 from pathlib import Path
 
@@ -439,3 +440,52 @@ def test_many_paragraphs_get_line_ranges_in_linear_time() -> None:
     spans = split_spans(text)
     assert time.perf_counter() - started < 2 * LONG_LINE_SECONDS
     assert len(spans) == count and spans[-1] == ("text", "a", 2 * count - 1, 2 * count - 1)
+
+
+# ------------------------------------------------------------------ 희소 셀·병합 범위(원칙 16, 시트당 행 상한)
+# 값이 있는 셀이 몇 개뿐인 작은 xlsx가 빈 격자(최대 행 × 최대 열)나 병합 범위 전체를 만들게 하면 안 된다.
+# 값 셀 수에 비례하면 수 밀리초이고 격자를 만들면 수십 초·수 GB라 제한을 넉넉히 둔다.
+EXCEL_SECONDS = 3.0
+
+
+def _with_merged_range(path: Path, ref: str) -> Path:
+    """첫 시트 XML의 sheetData 뒤에 병합 범위 하나를 넣는다(openpyxl로 만들면 만드는 쪽이 범위 전체를 채운다)."""
+    member = "xl/worksheets/sheet1.xml"
+    with zipfile.ZipFile(path) as archive:
+        items = [(info, archive.read(info)) for info in archive.infolist()]
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for info, data in items:
+            if info.filename == member:
+                data = data.replace(b"</sheetData>", f'</sheetData><mergeCells count="1"><mergeCell ref="{ref}"/>'
+                                    f"</mergeCells>".encode())
+            archive.writestr(info, data)
+    return path
+
+
+def test_sparse_xlsx_parses_in_time_proportional_to_its_values(tmp_path: Path, parsers: ParserRegistry) -> None:
+    path = tmp_path / "sparse.xlsx"
+    book = openpyxl.Workbook()
+    book.active["A1"] = "품명"
+    book.active.cell(row=20_000, column=200, value="x")
+    book.save(path)
+    started = time.perf_counter()
+    blocks = parsers.parse(path)
+    assert time.perf_counter() - started < EXCEL_SECONDS
+    assert [(b["block_id"], b["text"]) for b in blocks] == [("Sheet!A1", "품명"), ("Sheet!A20000", "x")]
+
+
+def test_xlsx_merged_range_over_the_row_limit_is_refused_quickly(tmp_path: Path, settings: Settings,
+                                                                 parsers: ParserRegistry) -> None:
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), "A1:AX20000")
+    assert settings.upload.max_rows_per_sheet < 20_000
+    started = time.perf_counter()
+    with pytest.raises(ParseError, match="행"):
+        parsers.parse(path)
+    assert time.perf_counter() - started < EXCEL_SECONDS
+
+
+def test_xlsx_merged_range_within_the_row_limit_still_fills_its_cells(tmp_path: Path,
+                                                                      parsers: ParserRegistry) -> None:
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명", "규격"], ["볼트", "M8"], [None, "M10"]]}),
+                              "A2:A3")
+    assert [b["text"] for b in parsers.parse(path)] == ["품명: 규격", "볼트: M8", "볼트: M10"]
