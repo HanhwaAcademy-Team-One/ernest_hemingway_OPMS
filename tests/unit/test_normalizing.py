@@ -180,4 +180,3 @@ def test_decimal_at_max_value_length_is_read(cfg: NormalizeSettings) -> None:
     tail = ": 125 mm"
     text = "L" * (cfg.max_value_length - len(tail)) + tail
     assert decimal(text, cfg)[:3] == (125.0, "mm", [])
-
