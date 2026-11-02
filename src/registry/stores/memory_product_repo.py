@@ -141,7 +141,8 @@ class InMemoryProductRepo:
         return self.master.parts
 
     def find_by_supplier_part(self, supplier: str, supplier_part_no: str) -> str | None:
-        return self.master.supplier_parts.get(supplier_part_key(supplier, supplier_part_no))
+        key = supplier_part_key(supplier, supplier_part_no)
+        return None if key is None else self.master.supplier_parts.get(key)
 
     def find_candidates(self, class_codes: list[str], blocking_key: str | None) -> list[dict[str, Any]]:
         return self._candidates(self.master, class_codes, blocking_key)
@@ -275,9 +276,9 @@ class InMemoryProductRepo:
     @staticmethod
     def _link_supplier_part(m: _Master, r: RegisterRequest) -> None:
         sp = r.supplier_part
-        if sp is None:
+        key = None if sp is None else supplier_part_key(sp["supplier"], sp["supplier_part_no"])
+        if sp is None or key is None:  # 비교 키가 빈 협력사 품번은 '없음'이다
             return
-        key = supplier_part_key(sp["supplier"], sp["supplier_part_no"])
         owner = m.supplier_parts.setdefault(key, r.part_no)
         if owner != r.part_no:
             raise rolled_back("supplier_part_taken", supplier_part_no=sp["supplier_part_no"], part_no=owner)

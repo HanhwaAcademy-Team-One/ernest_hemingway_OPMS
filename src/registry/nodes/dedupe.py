@@ -17,7 +17,7 @@ from langgraph.runtime import Runtime
 from registry.context import RegistryContext, require, resolve_context
 from registry.issues import make_issue
 from registry.ontology.compiled import CompiledOntology
-from registry.ontology.terms import normalize_part_no
+from registry.ontology.terms import normalize_part_no, supplier_part_no_or_none
 from registry.similarity import candidate, dedupe_scope, score_candidates
 from registry.state import DupCandidate, Issue, PipelineState, PropValue
 
@@ -26,8 +26,8 @@ RESUBMIT = "입력값이 틀렸으면 반려 후 다시 업로드해 주세요"
 
 def supplier_part(state: PipelineState) -> tuple[str | None, str | None, list[Issue]]:
     """(쓸 협력사 품번, 출처 input·document, 이슈)."""
-    given = state.get("supplier_part_no")
-    doc = (state.get("doc_supplier_part_no") or {}).get("value")
+    given = supplier_part_no_or_none(state.get("supplier_part_no"))
+    doc = supplier_part_no_or_none((state.get("doc_supplier_part_no") or {}).get("value"))
     issues: list[Issue] = []
     if given and doc and normalize_part_no(given) != normalize_part_no(doc):
         issues.append(make_issue("dedupe", "supplier_part_mismatch", None,

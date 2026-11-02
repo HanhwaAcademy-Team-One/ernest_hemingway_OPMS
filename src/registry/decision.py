@@ -14,6 +14,7 @@ from registry.contracts import (
 )
 from registry.issues import ACTION_LABELS, feedback_message, make_issue
 from registry.ontology.source import OntologySnapshot
+from registry.ontology.terms import supplier_part_no_or_none
 from registry.part_no import VOID_REJECTED
 from registry.state import Issue, PropValue, ReviewDecision
 
@@ -281,9 +282,9 @@ def supplier_part_to_write(state: State) -> dict[str, str] | None:
     supplier = state.get("supplier")
     if not supplier:
         return None
-    if state.get("supplier_part_no"):
-        return {"supplier": supplier, "supplier_part_no": state["supplier_part_no"], "source": "input"}
-    doc = state.get("doc_supplier_part_no") or {}
-    if doc.get("value") and (state.get("decision") or {}).get("confirm_doc_supplier_part_no"):
-        return {"supplier": supplier, "supplier_part_no": doc["value"], "source": "document"}
+    if given := supplier_part_no_or_none(state.get("supplier_part_no")):
+        return {"supplier": supplier, "supplier_part_no": given, "source": "input"}
+    doc = supplier_part_no_or_none((state.get("doc_supplier_part_no") or {}).get("value"))
+    if doc and (state.get("decision") or {}).get("confirm_doc_supplier_part_no"):
+        return {"supplier": supplier, "supplier_part_no": doc, "source": "document"}
     return None

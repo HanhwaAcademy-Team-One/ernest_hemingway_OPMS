@@ -276,6 +276,8 @@ class Neo4jProductRepo:
 
     def find_by_supplier_part(self, supplier: str, supplier_part_no: str) -> str | None:
         key = supplier_part_key(supplier, supplier_part_no)
+        if key is None:  # 비교 키가 빈 협력사 품번은 '없음'이다. 이전에 저장된 빈 키 노드에도 매치하지 않는다
+            return None
         record = self.client.read(lambda tx: tx.run(q.FIND_BY_SUPPLIER_PART, key=key).single())
         return None if record is None else record["part_no"]
 
@@ -427,10 +429,10 @@ class Neo4jProductRepo:
     @staticmethod
     def _link_supplier_part(tx: Any, r: RegisterRequest) -> None:
         sp = r.supplier_part
-        if sp is None:
+        key = None if sp is None else supplier_part_key(sp["supplier"], sp["supplier_part_no"])
+        if sp is None or key is None:  # 비교 키가 빈 협력사 품번은 '없음'이다
             return
-        taken = tx.run(q.LINK_SUPPLIER_PART, part_no=r.part_no, supplier=sp["supplier"],
-                       key=supplier_part_key(sp["supplier"], sp["supplier_part_no"]),
+        taken = tx.run(q.LINK_SUPPLIER_PART, part_no=r.part_no, supplier=sp["supplier"], key=key,
                        supplier_part_no=sp["supplier_part_no"], source=sp["source"], review_id=r.review_id).single()
         if taken and taken["taken"]:
             raise rolled_back("supplier_part_taken", supplier_part_no=sp["supplier_part_no"], part_no=taken["taken"][0])

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import unicodedata
 
-_PART_NO_DROP = frozenset(" \t\r\n-./")
+# U+2212(마이너스 기호)는 Pd가 아니고 NFKC 뒤에도 남지만 품번에서는 하이픈으로 쓰인다
+_PART_NO_DROP = frozenset(" \t\r\n-./\u2212")
 
 
 def _dropped(ch: str) -> bool:
@@ -17,9 +18,22 @@ def normalize_term(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKC", text).lower() if not _dropped(ch))
 
 
+def _part_no_dropped(ch: str) -> bool:
+    """공백·하이픈(유니코드 대시 Pd 포함)·점·슬래시."""
+    return ch in _PART_NO_DROP or ch.isspace() or unicodedata.category(ch) == "Pd"
+
+
 def normalize_part_no(text: str) -> str:
-    """협력사 품번 비교 키. NFKC, 대문자, 공백·하이픈·점·슬래시 제거. "hb 0830" == "HB-0830"."""
-    return "".join(ch for ch in unicodedata.normalize("NFKC", text).upper() if ch not in _PART_NO_DROP and not ch.isspace())
+    """협력사 품번 비교 키. NFKC, 대문자, 공백·하이픈·점·슬래시 제거. "hb 0830" == "HB–0830" == "HB-0830"."""
+    return "".join(ch for ch in unicodedata.normalize("NFKC", text).upper() if not _part_no_dropped(ch))
+
+
+def supplier_part_no_or_none(text: str | None) -> str | None:
+    """비교 키가 비지 않는 협력사 품번이면 그 표기, 아니면 None.
+
+    '-'·'/'처럼 구분 기호뿐인 칸은 '협력사 품번 없음'이다(원칙 4). 빈 키를 실제 키로 쓰면 무관한 품목끼리 묶인다.
+    """
+    return text if text and normalize_part_no(text) else None
 
 
 def _char_kind(ch: str) -> str:
