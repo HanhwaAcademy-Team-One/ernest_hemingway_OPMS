@@ -247,6 +247,18 @@ def test_retry_only_from_failed_unless_from_processing(shared: service.Graph, ct
     assert again.exit_code == 1 and "in_review" in again.output
 
 
+def test_retry_from_processing_starts_a_review_whose_graph_never_started(runner: CliRunner,
+                                                                       ctx: RegistryContext) -> None:
+    """처리 시작(uploaded → processing)이 그래프를 시작하기 전에 사라졌다(서버 재시작 등, 이을 thread가 없다).
+    retry --from-processing은 문서를 처음부터 처리해 검토 대기로 간다."""
+    review_id, _ = service.register_upload(ctx, SPEC.read_bytes(), ext="xlsx", filename=SPEC.name, supplier=None,
+                                           supplier_part_no=None, status="uploaded")
+    service.claim_review(ctx, review_id, from_={"uploaded"})
+    result = runner.invoke(cli.app, ["retry", review_id, "--from-processing"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["status"] == "in_review" and status(ctx, review_id) == "in_review"
+
+
 def test_unknown_review_exits_1(shared: service.Graph) -> None:
     result = CliRunner().invoke(cli.app, ["retry", "rv-9999"])
     assert result.exit_code == 1 and "rv-9999" in result.output

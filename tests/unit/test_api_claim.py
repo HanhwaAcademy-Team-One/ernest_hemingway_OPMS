@@ -102,6 +102,32 @@ def test_process_failed_claims_and_queues_a_retry(make: ApiFactory) -> None:
     assert api.run() == 1 and status_of(api, doc["review_id"]) == "in_review"
 
 
+def test_process_after_failure_before_the_first_checkpoint_starts_over(make: ApiFactory,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """처리 시작이 그래프의 첫 체크포인트 전에 일시 오류로 실패했다(이을 thread가 없다). 오류가 지나간 뒤의 다시 처리(A-02)는
+    처음부터 처리해 검토 대기로 간다."""
+    api = make(GoldLLM.from_file(GOLD / f"{SPEC}.llm.json"))
+    ontology = api.services.ctx.ontology
+    assert ontology is not None
+    real = ontology.current_version
+    calls = {"n": 0}
+
+    def flaky() -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("온톨로지 원천 일시 장애")
+        return real()
+
+    monkeypatch.setattr(ontology, "current_version", flaky)
+    doc = api.upload(f"{SPEC}.md").json()
+    assert api.process(doc["doc_id"]).status_code == 202
+    api.run()
+    assert status_of(api, doc["review_id"]) == "failed"
+    assert api.process(doc["doc_id"]).status_code == 202
+    assert api.run() == 1 and status_of(api, doc["review_id"]) == "in_review"
+    assert api.draft(doc["review_id"])["review_round"] == 1
+
+
 # ---------------------------------------------------------------- 재개(A-06·A-07·A-12·A-13)
 
 
