@@ -42,6 +42,9 @@ UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 DRIVE_OR_STREAM = ":"  # 드라이브 문자(C:)·NTFS 대체 스트림(a.md:x)
 MASK_CHAR = "?"  # 정규화할 수 없던 이름을 건너뜀 목록에 보일 때 범주 C 문자를 바꾸는 글자
 FOLDER_FALLBACK_NAME = "폴더"  # 폴더 묶음의 경로들이 공유하는 첫 조각이 없을 때
+# Windows에서 풀 때 '_'로 바뀌는 금지 문자(zipfile._sanitize_windows_name·7-Zip). ':'는 normalize_path가 이미 거부한다
+WINDOWS_ILLEGAL = str.maketrans({ch: "_" for ch in '<>|"?*'})
+WINDOWS_TRIMMED = " ."  # Windows가 경로 조각 끝에서 지우는 문자
 
 
 @dataclass(frozen=True)
@@ -109,8 +112,15 @@ def masked_name(name: str, max_path_chars: int) -> str:
 
 
 def path_key(path: str) -> str:
-    """중복·순서 판단 키(H31·H33). 정규화 경로는 이미 NFC다."""
+    """순서 판단 키(H33). 정규화 경로는 이미 NFC다."""
     return path.casefold()
+
+
+def extracted_key(path: str) -> str:
+    """중복 판단 키(H31): 풀었을 때 같은 파일이 되는 경로는 같은 키다. Windows는 조각 끝의 점·공백을 지우고(빈 조각은 사라진다)
+    금지 문자를 '_'로 바꾸며, Windows·macOS는 대소문자를 구분하지 않는다. 확장자 판정(H28)은 이 규칙을 흉내 내지 않는다."""
+    parts = (part.translate(WINDOWS_ILLEGAL).rstrip(WINDOWS_TRIMMED) for part in path.split("/"))
+    return "/".join(part for part in parts if part).casefold()
 
 
 def _is_system(parts: Sequence[str]) -> bool:
@@ -138,13 +148,13 @@ def entry_reason(entry: Entry, path: str, upload: UploadSettings) -> SkipReason 
 def plan_entries(entries: Sequence[Entry], upload: UploadSettings) -> Plan:
     """항목 계획(H25·H28·H30·H31). 디렉터리 항목은 조용히 무시한다(항목 수에는 센다).
 
-    중복 경로(NFC + casefold)는 다른 이유보다 먼저 보고 모두 건너뛴다(도구마다 다른 것을 풀 수 있어 어느 쪽도 고르지 않는다).
+    중복 경로(extracted_key: NFC + Windows 풀기 규칙 + casefold)는 다른 이유보다 먼저 보고 모두 건너뛴다(도구마다 다른 것을 풀 수 있어 어느 쪽도 고르지 않는다).
     상한: 항목 수(max_zip_entries), 받을 항목 수(max_members), 받을 항목의 선언 크기 합(max_unpacked_bytes). 넘으면
     BatchLimitExceeded. 경계값(같음)은 통과한다."""
     _check_limit("entries", upload.max_zip_entries, len(entries))
     files = [e for e in entries if not e.is_dir]
     paths = {e.index: normalize_path(e.name, upload.batch.max_path_chars) for e in files}
-    counts = Counter(path_key(p) for p in paths.values() if p is not None)
+    counts = Counter(extracted_key(p) for p in paths.values() if p is not None)
     accepted: list[tuple[Entry, str]] = []
     skipped: list[Skip] = []
     for entry in files:
@@ -152,7 +162,7 @@ def plan_entries(entries: Sequence[Entry], upload: UploadSettings) -> Plan:
         if path is None:
             skipped.append(Skip(entry.index, masked_name(entry.name, upload.batch.max_path_chars), "unsafe_path"))
             continue
-        reason: SkipReason | None = "duplicate_path" if counts[path_key(path)] > 1 else entry_reason(entry, path, upload)
+        reason: SkipReason | None = "duplicate_path" if counts[extracted_key(path)] > 1 else entry_reason(entry, path, upload)
         if reason is None:
             accepted.append((entry, path))
         else:
