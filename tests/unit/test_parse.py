@@ -394,3 +394,20 @@ def test_text_encoding_literal_matches_parser_encodings() -> None:
     from registry.parsing.text import ENCODINGS
 
     assert get_args(TextEncoding) == ENCODINGS
+
+
+# ------------------------------------------------------------------ 긴 줄(원칙 16, CR-006 H18·H45)
+# 상한 안의 텍스트는 길이에 비례하는 시간에 나뉘어야 한다. 키 뒤에 공백이 길게 이어지는 한 줄이 정규식 역추적으로
+# 요청 스레드(A-25)와 parse 노드를 묶으면 안 된다. 선형이면 수 밀리초, 2차 역추적이면 수십 초라 제한을 넉넉히 둔다.
+LONG_LINE_SECONDS = 1.0
+
+
+@pytest.mark.parametrize(("line", "kind"), [("a" + " " * 10_000 + "x", "text"), ("a" + " " * 10_000 + "=x", "text"),
+                                            ("키" + " " * 10_000 + ":", "text"), ("a" + " " * 10_000 + "= x", "kv")])
+def test_long_whitespace_line_splits_in_linear_time(line: str, kind: str) -> None:
+    import time
+
+    started = time.perf_counter()
+    blocks, spans = split_blocks(line), split_spans(line)
+    assert time.perf_counter() - started < LONG_LINE_SECONDS
+    assert blocks == [(k, body) for k, body, _, _ in spans] == [(kind, line)]
