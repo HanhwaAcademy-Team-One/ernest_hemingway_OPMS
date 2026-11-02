@@ -2,17 +2,36 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
 
 from registry.api import batches
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES
 from registry.contracts import UploadBatchView
 
-router = APIRouter(prefix="/upload-batches", tags=["upload-batches"], responses=ERROR_RESPONSES)
+
+class BatchFormRoute(APIRoute):
+    """폼 본문이 있는 라우트(A-26)는 FastAPI가 기본 한도(1000)로 폼을 읽기 전에 batches.read_form이 상한으로 먼저 읽는다."""
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+        if self.body_field is None:
+            return handler
+
+        async def limited(request: Request) -> Response:
+            await batches.read_form(request, services(request).settings.upload)
+            return await handler(request)
+
+        return limited
+
+
+router = APIRouter(prefix="/upload-batches", tags=["upload-batches"], responses=ERROR_RESPONSES,
+                   route_class=BatchFormRoute)
 Services = Annotated[ApiServices, Depends(services)]
 BINARY = {200: {"content": {"application/octet-stream": {}}, "description": "압축 원본(application/zip)"}}
 
