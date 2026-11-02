@@ -127,3 +127,14 @@ def test_blocked_query_uses_the_blocking_key_index(seeded: Neo4jClient) -> None:
                                          blocking_key="Bolt|threadSize=M8").consume().plan)
     ops = operators(plan)
     assert any(op.startswith("NodeIndexSeek") and "p:Part(blocking_key)" in details for op, details in ops), ops
+
+
+def test_find_by_supplier_part_reads_unicode_hyphens_and_ignores_blank_keys(seeded: Neo4jClient) -> None:
+    """유니코드 하이픈은 하이픈이다. 비교 키가 빈 협력사 품번('-'·'/')은 이전에 저장된 빈 키 노드가 있어도 찾지 않는다."""
+    seeded.write(lambda tx: tx.run(
+        "MATCH (p:Part {part_no: $p}) CREATE (:SupplierPart {key: $key, supplier_part_no: '-'})"
+        "-[:REFERS_TO {source: 'input'}]->(p)", p="P-00000000002", key="SupplierA|").consume())
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
+    assert repo.find_by_supplier_part("SupplierB", "HB\u20130830") == "P-00000000001"
+    for text in ("-", "/", "."):
+        assert repo.find_by_supplier_part("SupplierA", text) is None
