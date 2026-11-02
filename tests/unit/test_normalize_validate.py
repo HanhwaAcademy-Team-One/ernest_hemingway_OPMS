@@ -100,6 +100,14 @@ def test_too_many_integer_digits_is_format_without_exception(ctx: RegistryContex
         assert formats == [f"길이 '{text}'이(가) 숫자가 아닙니다"]
 
 
+def test_decimal_over_max_value_length_is_format_not_a_truncated_number(ctx: RegistryContext) -> None:
+    """상한(normalize.max_value_length)을 넘는 값을 잘라 읽으면 inch가 사라져 1.5 mm가 된다. 원문을 두고 format으로 알린다."""
+    text = "Overall nominal length measured from under the head to tip: 1.5 inch"
+    out = run_both(ctx, state_of(pv("length", text)))
+    assert (out["normalized"]["length"]["value"], out["normalized"]["length"]["unit"]) == (text, None)
+    assert "format:length" in codes(out, "validate")
+
+
 # ---------------------------------------------------------------------------- string
 
 
