@@ -32,6 +32,8 @@ export default function VersionsPage() {
   const items = data?.items ?? [];
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
   const go = (n: number) => setParams(n > 1 ? { page: String(n) } : {});
+  // 고른 값이 지금 쪽 목록에 없어도(다른 쪽에서 골랐다) 선택 상자가 그 값을 보이게 한다. 비교는 보이는 값으로 간다(QueueFilters와 같은 방식)
+  const missing = (v: string) => v !== '' && !items.some((x) => x.version === v);
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-space-xl">
@@ -44,6 +46,7 @@ export default function VersionsPage() {
           <select aria-label="기준 버전" value={base} onChange={(e) => setBase(e.target.value)}
             className="h-8 px-space-sm rounded bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
             <option value="">선택</option>
+            {missing(base) && <option value={base}>{base}</option>}
             {items.map((v) => <option key={v.version} value={v.version}>{v.version}</option>)}
           </select>
         </label>
@@ -52,6 +55,7 @@ export default function VersionsPage() {
           <select aria-label="대상 버전" value={target} onChange={(e) => setTarget(e.target.value)}
             className="h-8 px-space-sm rounded bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
             <option value="">선택</option>
+            {missing(target) && <option value={target}>{target}</option>}
             {items.map((v) => <option key={v.version} value={v.version}>{v.version}</option>)}
           </select>
         </label>
