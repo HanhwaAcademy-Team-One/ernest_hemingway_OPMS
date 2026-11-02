@@ -1,8 +1,9 @@
 // 부품 상세(S-04)가 출처 문구를 서버의 origin 값으로만 고르는지, 이전 전 품목(A-09 409)을 기존 오류 표시로 보이는지 본다.
 // 응답은 계약 예시(contracts/examples)를 주는 fetch 대역(fetchStub.ts)이다. 출처 판단과 409 변환은 백엔드 테스트가 본다(CR-002 D10).
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ClassNode, PartExport, PartView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import PartsPage from '../pages/PartsPage';
@@ -70,5 +71,73 @@ describe('부품 상세 연결 문서 원본 내려받기(CR-006)', () => {
     expect(await screen.findByRole('button', { name: 'stored.md 원본 내려받기' })).toBeInTheDocument();
     expect(screen.getByText('legacy.md')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'legacy.md 원본 내려받기' })).not.toBeInTheDocument();
+  });
+});
+
+// 목록에서 부품을 고르면 그 품번의 상세(A-09)·표준 JSON(A-10)만 보인다
+describe('부품 고르기', () => {
+  function Where() {
+    const l = useLocation();
+    return <output data-testid="where">{l.pathname}</output>;
+  }
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const summary = (part_no: string, label: string) => ({
+    part_no, label, class_code: seedPart.class_code, class_label: seedPart.class_label, path_labels: seedPart.path_labels, created_at: '2026-10-01T00:00:00Z'
+  });
+  const exported = example<PartExport>('PartExport.p00000000001');
+
+  /** 목록(A-08)은 items, 상세·내보내기는 detail이 정한다. 부른 경로를 돌려준다 */
+  function openList(items: ReturnType<typeof summary>[], detail: (path: string) => Promise<Response>): string[] {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = url.replace(/^\/api\/v1/, '');
+      calls.push(path);
+      if (path === '/classes') return json([example<ClassNode>('ClassNode.tree')]);
+      if (path.startsWith('/parts?')) return json({ items, total: items.length, page: 1, size: 200 });
+      return detail(path);
+    });
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/parts']}>
+          <Where />
+          <Routes>
+            <Route path="/parts" element={<PartsPage />} />
+            <Route path="/parts/:partNo" element={<PartsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    return calls;
+  }
+
+  it('A를 고른 뒤 B를 고르면 늦게 도착한 A의 상세·JSON이 B를 덮지 않는다', async () => {
+    let releaseA: () => void = () => {};
+    const gateA = new Promise<void>((r) => { releaseA = r; });
+    const A = 'P-00000000001';
+    const B = 'P-00000000002';
+    openList([summary(A, '부품 A'), summary(B, '부품 B')], async (path) => {
+      if (path.startsWith(`/parts/${A}`)) await gateA;
+      const partNo = path.startsWith(`/parts/${A}`) ? A : B;
+      if (path.endsWith('/export')) return json({ ...exported, part_no: partNo });
+      return json({ ...seedPart, part_no: partNo, label: partNo === A ? '부품 A 상세' : '부품 B 상세' });
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('부품 A'));
+    await user.click(screen.getByText('부품 B'));
+    await screen.findByRole('heading', { name: '부품 B 상세' });
+    await waitFor(() => expect(document.getElementById('json-pre')).toHaveTextContent(`"part_no": "${B}"`));
+    releaseA();
+    await new Promise((r) => setTimeout(r, 50)); // 늦은 A 응답이 처리될 틈
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('부품 B 상세');
+    expect(document.getElementById('json-pre')).toHaveTextContent(`"part_no": "${B}"`);
+  });
+
+  it("품번에 '#'·'/' 같은 주소 예약 문자가 있어도 그 품번의 상세를 부른다", async () => {
+    const calls = openList([summary('HB#08/30', '샵 품번 부품')], async (path) =>
+      path.endsWith('/export') ? json({ ...exported, part_no: 'HB#08/30' }) : json({ ...seedPart, part_no: 'HB#08/30', label: '샵 품번 상세' }));
+    await userEvent.click(await screen.findByText('샵 품번 부품'));
+    expect(await screen.findByRole('heading', { name: '샵 품번 상세' })).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/parts/HB%2308%2F30');
+    expect(calls.filter((c) => /^\/parts\/[^?]/.test(c))).toEqual(['/parts/HB%2308%2F30', '/parts/HB%2308%2F30/export']);
   });
 });

@@ -60,6 +60,11 @@ describe('결정 이력 패널', () => {
     expect(screen.getByRole('link', { name: /부품 상세 P-00000000001/ })).toHaveAttribute('href', '/parts/P-00000000001');
   });
 
+  it("품번에 '#'이 있어도 부품 상세 링크는 그 품번으로 간다", async () => {
+    openReview(finished('registered', 'HB#0830'), historyReply({ ...registeredHistory, part_no: 'HB#0830' }));
+    expect(await screen.findByRole('link', { name: /부품 상세 HB#0830/ })).toHaveAttribute('href', '/parts/HB%230830');
+  });
+
   it('항목마다 라운드·조치 문구·결과 칩·검토자·메모·고친 값·되돌아온 이유를 보인다', async () => {
     openReview(finished('registered', 'P-00000000001'), historyReply(registeredHistory));
     await screen.findByRole('button', { name: /검토 이력 4건/ });
