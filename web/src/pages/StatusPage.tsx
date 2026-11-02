@@ -5,6 +5,7 @@ import type { DocumentView, UploadBatchRef } from '../contract.gen';
 import {
   DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
 } from '../components/ui';
+import { partPath, reviewPath } from '../lib/paths';
 import BatchModal from './BatchModal';
 
 const POLL_MS = 2000;
@@ -226,7 +227,7 @@ export default function StatusPage() {
                         <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />
                       )}
                       {d.status === 'in_review' && (
-                        <button type="button" onClick={() => navigate(`/review/${d.review_id}`)}
+                        <button type="button" onClick={() => navigate(reviewPath(d.review_id))}
                           className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
                           <Icon name="rule" size={16} /><span>검토하기</span>
                         </button>
@@ -243,9 +244,9 @@ export default function StatusPage() {
                           <Icon name="replay" size={14} /><span>다시 처리</span>
                         </button>
                       )}
-                      {(d.status === 'registered' || d.status === 'rejected') && <Link to={`/review/${d.review_id}`} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
+                      {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
                       {d.status === 'registered' && d.part_no && (
-                        <Link to={`/parts/${d.part_no}`}
+                        <Link to={partPath(d.part_no)}
                           className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
                           <Icon name="dataset" size={14} /><span>부품 보기</span>
                         </Link>

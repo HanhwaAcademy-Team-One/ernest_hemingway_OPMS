@@ -5,6 +5,7 @@ import { downloadDocumentSource, exportPart, getPart, listClasses, listParts, se
 import type { ClassNode, CriterionError, PartPage, PartSearchPage, PartView } from '../contract.gen';
 import { ClassFilterBar } from '../components/ClassPicker';
 import { Button, DownloadButton, ErrorBanner, Icon, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
+import { partPath } from '../lib/paths';
 import { MatchCell, SearchPanel, SearchSummary, criterionErrors } from './parts/SearchPanel';
 import { clearSearch, readCriteria, readMode, readPage, searchBody, withPage, writeSearch, type CriterionIn, type SearchMode } from './parts/searchQuery';
 
@@ -78,10 +79,10 @@ export default function PartsPage() {
   const setCls = (code: string) => {
     const next = clearSearch(params); // 분류를 바꾸면 속성 조건·방식·쪽을 지운다(조건은 그 분류의 검색 칸에 묶여 있다)
     if (code === 'ALL') next.delete('class'); else next.set('class', code);
-    navigate(`/parts${partNo ? `/${partNo}` : ''}?${next}`);
+    navigate(`${partNo ? partPath(partNo) : '/parts'}?${next}`);
   };
-  const open = (id: string) => navigate(`/parts/${id}${params.toString() ? `?${params}` : ''}`);
-  const go = (next: URLSearchParams) => navigate(`/parts${partNo ? `/${partNo}` : ''}${next.toString() ? `?${next}` : ''}`);
+  const open = (id: string) => navigate(`${partPath(id)}${params.toString() ? `?${params}` : ''}`);
+  const go = (next: URLSearchParams) => navigate(`${partNo ? partPath(partNo) : '/parts'}${next.toString() ? `?${next}` : ''}`);
   const runSearch = (criteria: CriterionIn[], mode: SearchMode) => go(writeSearch(params, criteria, mode));
   const result = data && 'criteria' in data ? data : null; // A-22 응답이면 해석한 조건·일치 칸·쪽 넘김을 보인다
   const cols = result ? 5 : 4;

@@ -15,6 +15,7 @@ import type { ActionView, DraftView, IssueView } from '../contract.gen';
 import ReviewerNameField from '../components/ReviewerNameField';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
 import { useReviewerName } from '../lib/reviewerName';
+import { partPath } from '../lib/paths';
 import ClassPanel from './review/ClassPanel';
 import DuplicatePanel from './review/DuplicatePanel';
 import HistoryPanel from './review/HistoryPanel';
@@ -161,7 +162,7 @@ export default function ReviewPage() {
     const r = view.result;
     if (r.review_status === 'registered') {
       toast(`${r.part_no}에 등록했습니다`);
-      navigate(`/parts/${r.part_no}`);
+      navigate(r.part_no ? partPath(r.part_no) : '/parts');
     } else if (r.review_status === 'rejected') {
       toast(`${d.review_no}를 반려했습니다`);
       navigate('/documents');
