@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 import typer
 import typer.main
+from sqlalchemy import text
 from typer.testing import CliRunner
 
 from registry import cli
@@ -57,3 +59,25 @@ def test_resume_input_limits_are_bad_parameter(runner: CliRunner, ctx: RegistryC
     assert "Traceback" not in result.output
     assert _round(ctx, review_id) == 1  # 재개하지 않았다
     assert ctx.ops is not None and ctx.ops.list_review_actions(review_id) == []
+
+
+@pytest.mark.parametrize("command", [["resume", "rv-0001", "--action", "approve", "--reviewer", "kim"],
+                                     ["retry", "rv-0001"]])
+def test_a_duplicated_review_no_is_refused_with_a_message(runner: CliRunner, ctx: RegistryContext,  # noqa: F811
+                                                          command: list[str]) -> None:
+    """정리 전의 표시 번호 중복(BUG-004 전 파일)에서 표시 번호로 고르면 한 건을 몰래 고르지 않고 review_id로 지정하라고 한다."""
+    review_id = start(runner)
+    assert ctx.ops is not None
+    task: Any = ctx.ops.get_review_task(review_id)
+    assert task["review_no"] == "rv-0001"
+    with ctx.ops.write_session() as s:  # type: ignore[attr-defined]
+        s.execute(text("DROP INDEX uq_review_task_review_no"))
+        s.execute(text("INSERT INTO review_task (review_id, review_no, kind, doc_id, status, review_round, created_at, "
+                       "updated_at) VALUES ('01JZZZZZZZZZZZZZZZZZZZZZZZ', 'rv-0001', 'register', :doc, 'failed', 1, "
+                       ":at, :at)"), {"doc": task["doc_id"], "at": "2026-11-01T00:00:00+00:00"})
+    result = runner.invoke(cli.app, command)
+    assert result.exit_code == 1, result.output
+    assert "rv-0001" in result.output and "여러 건" in result.output and "review_id" in result.output
+    assert "Traceback" not in result.output
+    assert ctx.ops.get_review_task(review_id)["status"] == "in_review"  # type: ignore[index]  # 고르지 않았다
+    assert ctx.ops.list_review_actions(review_id) == []

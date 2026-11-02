@@ -547,6 +547,30 @@ def test_duplicates_block_the_index_with_a_warning_until_cleaned(db: Path, caplo
     assert _unique_indexes(db) == {"uq_review_task_review_no", "uq_source_doc_doc_no"}
 
 
+
+@pytest.mark.parametrize("first_wins", [True, False])
+def test_a_duplicated_review_no_does_not_resolve_to_either_review(db: Path, first_wins: bool) -> None:
+    """정리 전의 표시 번호 중복(BUG-004 전 파일). 표시 번호로는 어느 건인지 모르므로 삽입 순서와 무관하게 거부한다(원칙 13).
+    review_id로는 그대로 찾고, 중복이 아닌 표시 번호도 그대로 찾는다."""
+    ops = SqlOpsRepo(_url(db))
+    with ops.write_session() as s:
+        s.execute(text("DROP INDEX uq_review_task_review_no"))
+    pair = [add_task(ops, review_no="rv-0007"), add_task(ops, review_no="rv-0007")]
+    other = add_task(ops)
+    ops.close()
+    ops = SqlOpsRepo(_url(db))
+    try:
+        with pytest.raises(LookupError, match="rv-0007.*여러 건"):
+            ops.resolve_review_id("rv-0007")
+        first = pair[0] if first_wins else pair[1]
+        assert ops.resolve_review_id(first) == first
+        task = ops.get_review_task(other)
+        assert task is not None and ops.resolve_review_id(task["review_no"]) == other
+        assert ops.resolve_review_id("rv-9999") is None
+    finally:
+        ops.close()
+
+
 # ---------------------------------------------------------------------------- 열 추가의 다시 살펴보기
 
 

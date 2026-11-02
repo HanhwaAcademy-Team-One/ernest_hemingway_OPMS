@@ -108,6 +108,43 @@ def ops_repo(settings: Settings, *, server: bool = False) -> SqlOpsRepo:
                       application_name=_application_name(server), pool="server" if server else "cli")
 
 
+class OpsDbMissing(FileNotFoundError):
+    """dry run 이전 명령이 열 운영 DB 파일이 없다(만들지 않는다)."""
+
+
+@contextmanager
+def migration_ops_repo(settings: Settings, *, apply: bool) -> Iterator[SqlOpsRepo]:
+    """운영 DB를 여는 이전 명령의 저장소. --apply면 ops_repo다. dry run은 아무것도 쓰지 않는다: SQLite 파일은 여는 것만으로
+    SqlOpsRepo가 스키마를 맞추고 WAL로 바꾸므로, 원본을 읽기 전용(mode=ro)으로 임시 사본에 떠서 사본으로 계산한다(--apply가 스키마를
+    맞춘 뒤 볼 값과 같다). 파일이 없으면 만들지 않고 OpsDbMissing. PostgreSQL·메모리 DB는 여는 것이 아무것도 바꾸지 않아 그대로 연다."""
+    import sqlite3
+
+    url = settings.DATABASE_URL
+    if apply or dburl.is_postgres(url) or SqlOpsRepo(url).shares_one_connection:
+        ops = ops_repo(settings)
+        try:
+            yield ops
+        finally:
+            ops.close()
+        return
+    path = Path(str(dburl.parse(url).database))
+    if not path.is_file():
+        raise OpsDbMissing(f"운영 DB 파일이 없다: {path}. dry run은 만들지 않는다(DATABASE_URL을 확인한다)")
+    with tempfile.TemporaryDirectory(prefix="registry-dry-run-") as tmp:
+        copy = Path(tmp) / path.name
+        source, target = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True), sqlite3.connect(copy)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        ops = SqlOpsRepo(f"sqlite:///{copy.as_posix()}")
+        try:
+            yield ops
+        finally:
+            ops.close()
+
+
 @dataclass(frozen=True)
 class PgCheckpointLocation:
     """PostgreSQL 체크포인터 위치(CR-009 G6·G18): 운영 DB와 같은 데이터베이스의 스키마 langgraph.

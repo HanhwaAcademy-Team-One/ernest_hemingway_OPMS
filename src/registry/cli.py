@@ -33,7 +33,7 @@ from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.proposals.records import DecisionAudit, DecisionRecord, ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.ops_repo import TaskStatus
+from registry.stores.ops_repo import AmbiguousDisplayNo, SqlOpsRepo, TaskStatus
 from registry.sources.audit import SourceFindings
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.registry_audit import ProvenanceFindings
@@ -234,6 +234,9 @@ def _claim(ctx: RegistryContext, review: str, from_: frozenset[TaskStatus], *, p
             service.claim_review(ctx, review_id, from_=from_)
     except service.ReviewNotFound as exc:
         typer.echo(f"검토 건을 찾을 수 없습니다: {review}", err=True)
+        raise typer.Exit(1) from exc
+    except AmbiguousDisplayNo as exc:
+        typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
     except ServerBusy as exc:
         typer.echo(f"검토 건 {review}: {exc}. {SERVER_BUSY_HINTS[exc.reason]}", err=True)
@@ -1113,14 +1116,10 @@ def migrate_review_payloads(
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import ops_repo
     from registry.payload_migration import migrate_review_payloads as run
 
-    ops = ops_repo(get_settings())
-    try:
+    with _migration_ops(get_settings(), apply=apply) as ops:
         report = run(ops, apply=apply)
-    finally:
-        ops.close()
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{MIGRATE_REVIEW_QUEUE}`(검토 대기 묶음)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
@@ -1138,14 +1137,10 @@ def migrate_review_queue(
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import ops_repo
     from registry.queue_migration import migrate_review_queue as run
 
-    ops = ops_repo(get_settings())
-    try:
+    with _migration_ops(get_settings(), apply=apply) as ops:
         report = run(ops, apply=apply)
-    finally:
-        ops.close()
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{MIGRATE_SOURCES}`(원본 보관 키)" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
 
@@ -1164,19 +1159,29 @@ def migrate_sources(
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
     registry migrate sources --apply → registry reconcile --apply.
     """
-    from registry.context import check_source_store_dir, ops_repo
+    from registry.context import check_source_store_dir
     from registry.sources.local import LocalSourceStore
     from registry.stores.source_migration import migrate_sources as run
 
     settings = get_settings()
     store = LocalSourceStore(check_source_store_dir(settings))  # 보관 위치 검증(H3, 위반이면 시작 거부)
-    ops = ops_repo(settings)
-    try:
+    with _migration_ops(settings, apply=apply) as ops:
         report = run(ops, store, apply=apply)
-    finally:
-        ops.close()
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{RECONCILE}`" if apply else f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
+@contextmanager
+def _migration_ops(settings: Settings, *, apply: bool) -> Iterator[SqlOpsRepo]:
+    """context.migration_ops_repo. dry run에서 운영 DB 파일이 없으면 만들지 않고 종료 코드 1."""
+    from registry.context import OpsDbMissing, migration_ops_repo
+
+    try:
+        with migration_ops_repo(settings, apply=apply) as ops:
+            yield ops
+    except OpsDbMissing as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
 
 
 @migrate_app.command("ops-db")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -178,3 +180,53 @@ def test_cli_migrate_review_payloads(monkeypatch: pytest.MonkeyPatch, settings: 
     payload = check.current_payload(review_id)
     check.close()
     assert payload is not None and payload["contract_version"] == (CONTRACT_VERSION if args else "1")
+
+
+# 운영 DB(SQLite)를 여는 이전 명령. dry run은 아무것도 쓰지 않는다(파일·스키마·저널 모드 그대로)
+OPS_DRY_RUN_COMMANDS = ["review-payloads", "review-queue", "sources"]
+
+
+def _use_ops_db(monkeypatch: pytest.MonkeyPatch, settings: Settings, tmp_path: Path, path: Path) -> None:
+    monkeypatch.setattr(cli, "get_settings", lambda: settings.model_copy(
+        update={"DATABASE_URL": f"sqlite:///{path.as_posix()}", "SOURCE_STORE_DIR": str(tmp_path / "uploads")}))
+
+
+@pytest.mark.parametrize("command", OPS_DRY_RUN_COMMANDS)
+def test_cli_dry_run_does_not_create_a_missing_ops_db(monkeypatch: pytest.MonkeyPatch, settings: Settings,
+                                                      tmp_path: Path, command: str) -> None:
+    """없는 SQLite 운영 DB를 dry run이 만들지 않는다(폴더도). 잘못 준 경로일 수 있어 0이 아닌 종료 코드로 알린다."""
+    path = tmp_path / "missing" / "ops.sqlite"
+    _use_ops_db(monkeypatch, settings, tmp_path, path)
+    result = CliRunner().invoke(cli.app, ["migrate", command])
+    assert result.exit_code == 1, result.output
+    assert "운영 DB 파일이 없다" in result.output
+    assert not path.parent.exists()
+
+
+@pytest.mark.parametrize("command", OPS_DRY_RUN_COMMANDS)
+def test_cli_dry_run_leaves_an_old_ops_db_unchanged(monkeypatch: pytest.MonkeyPatch, settings: Settings,
+                                                    tmp_path: Path, command: str) -> None:
+    """뒤에 생긴 열·표가 없고 DELETE 저널인 옛 운영 DB. dry run은 결과를 보이되 열·표·저널 모드를 바꾸지 않는다(파일 바이트 그대로)."""
+    path = tmp_path / "db" / "ops.sqlite"
+    path.parent.mkdir()
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE source_doc (doc_id VARCHAR(26) PRIMARY KEY, doc_no VARCHAR(32), filename VARCHAR, "
+                     "path VARCHAR, sha256 VARCHAR(64), size_bytes INTEGER, supplier VARCHAR, uploaded_at VARCHAR)")
+        conn.execute("CREATE TABLE review_task (review_id VARCHAR(26) PRIMARY KEY, review_no VARCHAR(32), kind VARCHAR, "
+                     "doc_id VARCHAR, status VARCHAR, review_round INTEGER, created_at VARCHAR, updated_at VARCHAR)")
+        conn.commit()
+    finally:
+        conn.close()
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    _use_ops_db(monkeypatch, settings, tmp_path, path)
+    result = CliRunner().invoke(cli.app, ["migrate", command])
+    assert result.exit_code == 0, result.output
+    assert "쓰려면 --apply" in result.output
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    assert sorted(p.name for p in path.parent.iterdir()) == ["ops.sqlite"]  # -wal·-shm도 남기지 않았다
+    conn = sqlite3.connect(path)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    finally:
+        conn.close()

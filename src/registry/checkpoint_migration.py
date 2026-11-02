@@ -9,7 +9,8 @@
 - 옮기기: thread마다 오래된 체크포인트부터 PostgresSaver.put(config = 원본의 thread_id·checkpoint_ns·부모 checkpoint_id,
   new_versions = 그 체크포인트의 channel_versions 전체) → put_writes(task별 쓰기, 원본 writes 표의 task_path).
 - PostgresSaver는 put마다 커밋되므로 중단된 이전은 thread 일부만 남긴다. 그래서 대상에 같은 thread가 이미 있으면 건너뛰지 않고
-  원본과 비교한다: 체크포인트 목록(ns·id·부모·쓰기 수)과 get_state의 values·next·interrupts가 같으면 '완료', 다르면 '부분 이전'.
+  원본과 비교한다: 체크포인트 목록(ns·id·부모·쓰기 수), 체크포인트별 쓰기(task_id·channel), get_state의 values·next·interrupts가
+  같으면 '완료', 원본의 체크포인트와 쓰기를 대상이 모두 갖고 더 있으면 '대상이 앞섬', 그 밖은 '부분 이전'.
   부분 이전이 하나라도 있으면 --apply를 거부한다(지우는 방법은 운영 문서의 관리자 SQL로만, 명령으로 두지 않는다). 옮긴 뒤에도 thread마다
   같은 비교를 한다.
 - 순서: migrate ops-db → migrate checkpoints → reconcile. 서버는 두 이전 명령을 마친 뒤 켠다(사이에 켜면 in_review 건의 승인이
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -42,7 +44,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# 옮길 것, 완료(원본과 같음), 대상이 앞섬(원본 체크포인트를 모두 갖고 그 뒤로 더 진행됨: 서버가 켜진 뒤 다시 돌린 경우, db 사소 3),
+# 옮길 것, 완료(원본과 같음), 대상이 앞섬(원본 체크포인트와 그 쓰기를 모두 갖고 더 진행됨: 서버가 켜진 뒤 다시 돌린 경우, db 사소 3.
+# 실패한 재개처럼 새 체크포인트 없이 쓰기만 는 경우도 포함),
 # 부분 이전(대상에 있으나 다름)
 ThreadState = Literal["pending", "complete", "ahead", "partial"]
 # 원본 SQLite(SqliteSaver의 표)를 읽는 고정 문장(조립 없음)
@@ -152,9 +155,10 @@ def _thread(thread_id: str) -> RunnableConfig:
 @dataclass
 class Fingerprint:
     """thread 하나의 비교 값(== 로 비교, values는 해시할 수 없어 frozen이 아니다). chain은 (ns, checkpoint_id, 부모 id, 쓰기 수)를
-    ns·id 순으로."""
+    ns·id 순으로. writes는 같은 순서로 체크포인트마다 쓰기의 (task_id, channel) 정렬 목록(앞섬 판정에 쓴다)."""
 
     chain: tuple[tuple[str, str, str | None, int], ...]
+    writes: tuple[tuple[tuple[str, str], ...], ...] = ()
     values: Any = None
     next: tuple[str, ...] = ()
     interrupts: tuple[Any, ...] = ()
@@ -166,14 +170,19 @@ def _link(tup: CheckpointTuple) -> tuple[str, str, str | None, int]:
     return str(conf.get("checkpoint_ns", "")), str(conf["checkpoint_id"]), parent, len(tup.pending_writes or [])
 
 
+def _write_keys(tup: CheckpointTuple) -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((str(task_id), str(channel)) for task_id, channel, _value in tup.pending_writes or []))
+
+
 def fingerprint(graph: Graph, thread_id: str) -> Fingerprint:
     saver = _saver(graph)
-    chain = tuple(sorted(_link(tup) for tup in list(saver.list(_thread(thread_id)))))  # 끝까지 읽는다(저장기 잠금)
-    if not chain:
+    tuples = sorted(((_link(tup), _write_keys(tup)) for tup in list(saver.list(_thread(thread_id)))),
+                    key=lambda pair: pair[0])  # 끝까지 읽는다(저장기 잠금)
+    if not tuples:
         return Fingerprint(chain=())
     snapshot = graph.get_state(_thread(thread_id))
-    return Fingerprint(chain=chain, values=snapshot.values, next=tuple(snapshot.next),
-                       interrupts=tuple(snapshot.interrupts))
+    return Fingerprint(chain=tuple(link for link, _ in tuples), writes=tuple(keys for _, keys in tuples),
+                       values=snapshot.values, next=tuple(snapshot.next), interrupts=tuple(snapshot.interrupts))
 
 
 def _saver(graph: Graph) -> BaseCheckpointSaver[Any]:
@@ -253,13 +262,20 @@ class Outcome:
     wrote: bool = False  # --apply가 쓰기 단계까지 갔는가(부분 이전이 있으면 False)
 
 
+def _writes_by_link(fp: Fingerprint) -> dict[tuple[str, str, str | None], Counter[tuple[str, str]]]:
+    return {link[:3]: Counter(keys) for link, keys in zip(fp.chain, fp.writes, strict=True)}
+
+
 def _state_of(found: Fingerprint, want: Fingerprint) -> ThreadState:
     if not found.chain:
         return "pending"
     if found == want:
         return "complete"
-    links = {link[:3] for link in want.chain}  # (ns, id, 부모). 쓰기 수는 대상이 더 진행하며 늘 수 있어 빼고 본다
-    if links < {link[:3] for link in found.chain}:
+    # 앞섬: 원본의 체크포인트(ns, id, 부모)와 그 쓰기를 대상이 모두 갖고 체크포인트나 쓰기가 더 있다. 실패한 재개는 새 체크포인트 없이
+    # 쓰기(재개 값·오류)만 늘린다. 원본 쓰기가 하나라도 없으면 put_writes 전에 멈춘 이전이라 부분 이전이다.
+    have, need = _writes_by_link(found), _writes_by_link(want)
+    covers = all(link in have and keys <= have[link] for link, keys in need.items())
+    if covers and have != need:
         return "ahead"
     return "partial"
 
