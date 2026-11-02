@@ -59,6 +59,17 @@ class NoDraftEdits(LookupError):
     """반영(A-12)할 저장분이 없다."""
 
 
+class AmbiguousDisplayNo(LookupError):
+    """표시 번호가 여러 검토 건과 맞는다(BUG-004 전에 생겨 아직 정리하지 않은 중복). 표시 번호는 키가 아니라(원칙 13) 어느 건인지
+    고르지 않는다. 중복은 registry reconcile 검사 11이 보고하고 사람이 정리한다."""
+
+    def __init__(self, display_no: str, review_ids: list[str]) -> None:
+        super().__init__(f"표시 번호 {display_no}이(가) 여러 건이다({', '.join(review_ids)}). review_id로 지정한다"
+                         "(중복은 registry reconcile 검사 11로 확인해 정리한다)")
+        self.display_no = display_no
+        self.review_ids = review_ids
+
+
 class PendingDraftEdits(RuntimeError):
     """반영하지 않은 저장분이 있어 작업을 만들지 않았다(create_action(refuse_drafts=True), 승인·재확인의 409 PENDING_EDITS).
     prop_keys는 그 트랜잭션에서 읽은 저장분의 속성 키(정렬)."""
@@ -187,7 +198,8 @@ class OpsRepo(Protocol):
     def get_review_task(self, review_id: str) -> ReviewTaskRecord | None: ...
 
     def resolve_review_id(self, review_id_or_no: str) -> str | None:
-        """review_id(ULID)나 review_no(rv-0001)를 받아 review_id를 돌려준다(CLI resume·retry)."""
+        """review_id(ULID)나 review_no(rv-0001)를 받아 review_id를 돌려준다(CLI resume·retry). 없으면 None,
+        표시 번호가 여러 건과 맞으면(정리 전 중복) AmbiguousDisplayNo."""
         ...
 
     def update_review_task(self, review_id: str, **fields: Any) -> None: ...
@@ -1109,7 +1121,11 @@ class SqlOpsRepo:
         with self.read_session() as s:
             if s.get(ReviewTaskRow, review_id_or_no) is not None:
                 return review_id_or_no
-            return s.scalar(select(ReviewTaskRow.review_id).where(ReviewTaskRow.review_no == review_id_or_no))
+            found = list(s.scalars(select(ReviewTaskRow.review_id).where(ReviewTaskRow.review_no == review_id_or_no)
+                                   .order_by(ReviewTaskRow.review_id)))
+        if len(found) > 1:
+            raise AmbiguousDisplayNo(review_id_or_no, found)
+        return found[0] if found else None
 
     def update_review_task(self, review_id: str, **fields: Any) -> None:
         unknown = set(fields) - _TASK_FIELDS
