@@ -148,3 +148,11 @@ def test_n6_record_origin_is_not_a_value(repo: InMemoryProductRepo) -> None:
     assert rows and all("record_origin" not in r["values"] for r in rows)
     assert repo.list_parts(None, ORIGIN_SEED, 1, 50) == ([], 0)  # 'seed'로 검색해도 시드가 걸리지 않는다
     assert repo.list_parts(None, ORIGIN_REVIEW, 1, 50) == ([], 0)
+
+
+def test_separator_only_supplier_part_no_is_not_stored_or_found(repo: InMemoryProductRepo) -> None:
+    """'-'·'/'처럼 비교 키가 빈 협력사 품번은 '없음'이다. 저장하지 않고, 다른 구분 기호로 남의 품번을 찾지 않는다."""
+    part_no = register_new(repo, new_ulid(), {"supplier": "SupplierA", "supplier_part_no": "-", "source": "input"})
+    assert sources(repo, part_no) == []
+    for text in ("-", "/", ".", " "):
+        assert repo.find_by_supplier_part("SupplierA", text) is None

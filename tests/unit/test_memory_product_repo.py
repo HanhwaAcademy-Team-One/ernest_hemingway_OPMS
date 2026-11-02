@@ -203,3 +203,15 @@ def test_search_candidates_rows_drop_meta_fields_and_carry_times(repo: InMemoryP
 ])
 def test_epoch_millis(text: str | None, expected: int | None) -> None:
     assert epoch_millis(text) == expected
+
+
+def test_find_by_supplier_part_matches_unicode_hyphens(repo: InMemoryProductRepo) -> None:
+    for text in ("HB‐0830", "HB–0830", "HB−0830"):
+        assert repo.find_by_supplier_part("SupplierB", text) == "P-00000000001"
+
+
+def test_seed_with_separator_only_supplier_part_no_fails(seed: Path) -> None:
+    """'-'처럼 비교 키가 빈 협력사 품번은 협력사 품번이 아니다. 시드는 조용히 빼지 않고 오류로 알린다."""
+    edit_yaml(seed / "parts.yaml", lambda d: d["parts"][0]["supplier_parts"][0].__setitem__("supplier_part_no", "-"))
+    with pytest.raises(SeedError, match="협력사 품번"):
+        plan_seed(BASE, seed)

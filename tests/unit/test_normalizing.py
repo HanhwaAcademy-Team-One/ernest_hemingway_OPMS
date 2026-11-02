@@ -162,3 +162,22 @@ def test_round_value_does_not_depend_on_thread_context() -> None:
 def test_round_context_fits_max_decimal_places() -> None:
     assert fits_round_context(MAX_DECIMAL_PLACES) and fits_round_context(0)
     assert not fits_round_context(MAX_DECIMAL_PLACES + 1)
+
+
+# ---------------------------------------------------------------------------- 길이 상한(max_value_length)
+
+LONG_LABEL = "Overall nominal length measured from under the head to tip"
+
+
+@pytest.mark.parametrize("text", [f"{LONG_LABEL}: 1.5 inch", f"{LONG_LABEL}: 125 mm", f"{LONG_LABEL} e: 125 mm"])
+def test_decimal_over_max_value_length_is_left_as_text_not_truncated(cfg: NormalizeSettings, text: str) -> None:
+    """상한을 넘는 원문은 잘라 읽지 않는다(잘리면 단위·숫자가 사라진 값이 된다). 원문 그대로 두고 validate가 format으로 알린다."""
+    assert len(text) > cfg.max_value_length
+    assert decimal(text, cfg)[:3] == (text, None, [])
+
+
+def test_decimal_at_max_value_length_is_read(cfg: NormalizeSettings) -> None:
+    tail = ": 125 mm"
+    text = "L" * (cfg.max_value_length - len(tail)) + tail
+    assert decimal(text, cfg)[:3] == (125.0, "mm", [])
+

@@ -324,6 +324,19 @@ def test_supplier_part_to_write(extra: dict[str, Any], expected: dict[str, str] 
     assert d.supplier_part_to_write(extra) == expected
 
 
+@pytest.mark.parametrize(("extra", "expected"), [
+    ({"supplier": "ACME", "supplier_part_no": "-"}, None),
+    ({"supplier": "ACME", "supplier_part_no": "/", "doc_supplier_part_no": DOC,
+      "decision": {"confirm_doc_supplier_part_no": True}},
+     {"supplier": "ACME", "supplier_part_no": "SP-9", "source": "document"}),
+    ({"supplier": "ACME", "doc_supplier_part_no": {**DOC, "value": "."},
+      "decision": {"confirm_doc_supplier_part_no": True}}, None),
+])
+def test_separator_only_supplier_part_no_is_not_written(extra: dict[str, Any], expected: dict[str, str] | None) -> None:
+    """비교 키가 빈 협력사 품번('-'·'/'·'.')은 저장하지 않는다. 입력이 그렇다면 확인된 문서값을 쓴다."""
+    assert d.supplier_part_to_write(extra) == expected
+
+
 # ---------------------------------------------------------------- build_payload
 
 def test_payload_shows_returned_issues_but_does_not_block(state: dict[str, Any]) -> None:

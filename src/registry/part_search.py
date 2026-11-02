@@ -265,7 +265,7 @@ def _string(text: str, spec: dict[str, Any], snapshot: CompiledOntology, parsed:
 
 
 def _parse(crit: Any, spec: dict[str, Any], snapshot: CompiledOntology, normalize: NormalizeSettings) -> _Parsed:
-    """PS14 ④~⑧. 길이 검사가 정규화보다 먼저다(normalize_decimal은 max_value_length로 잘라 읽는다)."""
+    """PS14 ④~⑧. 길이 검사가 정규화보다 먼저다(normalize_decimal은 max_value_length를 넘는 값을 숫자로 읽지 않는다)."""
     texts = _texts(crit)
     given = [t for t in texts if t is not None]
     if any(len(t) > normalize.max_value_length for t in given):  # ④ 자르지 않고 거절한다

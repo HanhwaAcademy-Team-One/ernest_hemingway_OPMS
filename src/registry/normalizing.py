@@ -8,6 +8,9 @@ registry.state·registry.issues를 import하지 않는다(import 경계 테스�
 큰 수(BUG-003, PS21): 저장 형이 float(Neo4j float64)라 정수부가 MAX_INTEGER_DIGITS(15)자리를 넘는 값은 정확히 담기지
 않아 부품 치수로 뜻이 없다. 읽은 숫자나 단위를 바꾼 값이 그 상한을 넘으면 숫자로 읽지 않고 원문을 그대로 둔다.
 그러면 validate가 기존 format("숫자가 아닙니다")으로 알린다. 새 이슈 코드는 없다.
+
+긴 숫자 값: 정규식 역추적을 막으려고 normalize.max_value_length를 넘는 값은 숫자 정규식에 넣지 않는다. 잘라서 읽으면
+단위·숫자가 잘린 다른 값이 되므로(원칙 4) 숫자로 읽지 않고 원문을 그대로 둔다. 검색은 이 길이에서 value_too_long으로 거절한다.
 """
 
 from __future__ import annotations
@@ -70,6 +73,12 @@ def round_value(value: float, places: int) -> float:
     return float(Decimal(str(value)).quantize(Decimal(1).scaleb(-places), context=ROUND_CONTEXT))
 
 
+def _too_long(text: str, limit: int) -> Result:
+    result = Result(text)  # 원문 그대로. validate가 format으로 알린다
+    result.notes.append(f"{limit}자를 넘어 숫자로 읽지 않았습니다")
+    return result
+
+
 def _too_large(text: str) -> Result:
     result = Result(text)  # 원문 그대로. validate가 format으로 알린다
     result.notes.append(TOO_LARGE_NOTE)
@@ -78,7 +87,9 @@ def _too_large(text: str) -> Result:
 
 def normalize_decimal(text: str, raw_unit: str | None, spec: dict[str, Any], snapshot: CompiledOntology,
                       cfg: NormalizeSettings) -> Result:
-    match = NUMBER_WITH_UNIT.fullmatch(text[: cfg.max_value_length])
+    if len(text) > cfg.max_value_length:
+        return _too_long(text, cfg.max_value_length)
+    match = NUMBER_WITH_UNIT.fullmatch(text)
     if match is None:
         return Result(text)  # 숫자가 아니면 원문 그대로. validate가 format으로 알린다
     number, unit = float(match.group(1)), raw_unit or match.group(2)
