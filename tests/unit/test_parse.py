@@ -489,3 +489,12 @@ def test_xlsx_merged_range_within_the_row_limit_still_fills_its_cells(tmp_path: 
     path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명", "규격"], ["볼트", "M8"], [None, "M10"]]}),
                               "A2:A3")
     assert [b["text"] for b in parsers.parse(path)] == ["품명: 규격", "볼트: M8", "볼트: M10"]
+
+
+@pytest.mark.parametrize("ref", ["A:A", "1:3"])
+def test_xlsx_with_an_unbounded_merged_range_is_a_parse_error(ref: str, tmp_path: Path,
+                                                              parsers: ParserRegistry) -> None:
+    """openpyxl이 열 수 없는 병합 범위(열·행 전체)는 TypeError로 새지 않고 재시도하지 않는 ParseError다."""
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), ref)
+    with pytest.raises(ParseError):
+        parsers.parse(path)
