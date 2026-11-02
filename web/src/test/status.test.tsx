@@ -2,7 +2,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentPage, DocumentView, UploadBatchView } from '../contract.gen';
 import StatusPage from '../pages/StatusPage';
@@ -139,5 +139,88 @@ describe('문서 현황 묶음·원본(CR-006)', () => {
     await userEvent.click(within(memberRow()).getByRole('button', { name: /supplier_a_2611\.zip/ }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+  });
+});
+
+// 목록(A-11)·처리 시작(A-02)의 순서와 개수. 응답을 늦추는 대역으로 순서를 테스트가 정한다(시간에 기대지 않는다)
+describe('문서 현황 목록 순서·연타·전체 수', () => {
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+  const pageOf = (items: DocumentView[], total = items.length): DocumentPage => ({ items, total, page: 1, size: 200 });
+  const gate = () => {
+    let open: () => void = () => {};
+    const wait = new Promise<void>((r) => { open = r; });
+    return { wait, open };
+  };
+
+  it('처리 시작 뒤 늦게 도착한 이전 목록 응답이 처리 중 상태를 덮지 않고, 자동 갱신도 이어진다', async () => {
+    const slow = gate();
+    let n = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api\/v1/, '');
+      if (path.endsWith('/process') && init?.method === 'POST') return json(docOf(1, 'processing'), 202);
+      n += 1;
+      if (n === 1) return json(pageOf([docOf(1, 'uploaded'), docOf(2, 'processing')]));
+      if (n === 2) { await slow.wait; return json(pageOf([docOf(1, 'uploaded'), docOf(2, 'in_review')])); } // 새로고침: 늦게 온다
+      return json(pageOf([docOf(1, 'processing'), docOf(2, 'in_review')]));
+    });
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+    await userEvent.click(within(rowOf(1)).getByRole('button', { name: '처리 시작' }));
+    await waitFor(() => expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull());
+    slow.open();
+    await new Promise((r) => setTimeout(r, 50)); // 늦은 응답이 처리될 틈
+    expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull();
+    expect(within(rowOf(1)).getByText(/검토 결정을 반영하는 중입니다|처리 중인 단계는/)).toBeInTheDocument();
+    expect(screen.getByText(/자동 갱신 중/)).toBeInTheDocument();
+  });
+
+  it('처리 시작을 연달아 눌러도 A-02는 한 번이고 오류 띠가 없다', async () => {
+    const slow = gate();
+    let state: Status = 'uploaded';
+    let listCount = 0;
+    const posts: number[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api\/v1/, '');
+      if (path.endsWith('/process') && init?.method === 'POST') {
+        if (state !== 'uploaded') {
+          posts.push(409);
+          return json({ error: { code: 'INVALID_STATE', message: '지금 상태(processing)에서는 처리할 수 없습니다', details: null } }, 409);
+        }
+        state = 'processing';
+        posts.push(202);
+        return json(docOf(1, 'processing'), 202);
+      }
+      listCount += 1;
+      if (listCount > 1) await slow.wait; // 처리 시작 뒤 다시 읽기가 늦다
+      return json(pageOf([docOf(1, state)]));
+    });
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    const start = within(rowOf(1)).getByRole('button', { name: '처리 시작' });
+    await userEvent.click(start);
+    await userEvent.click(start);
+    expect(posts).toEqual([202]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    slow.open();
+    await waitFor(() => expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull());
+    expect(posts).toEqual([202]);
+  });
+
+  it('문서가 한 쪽보다 많으면 서버 total을 보이고 다음 쪽으로 갈 수 있다', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => docOf(i + 1, 'in_review'));
+    const calls = stubApi([
+      ['GET', /^\/documents\?.*page=2/, [{ body: { items: [docOf(201, 'registered')], total: 450, page: 2, size: 200 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?/, [{ body: pageOf(many, 450), def: 'DocumentPage' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    expect(screen.getByText('표시 중: 200 / 450 문서')).toBeInTheDocument();
+    expect(screen.getByText('총 450건')).toBeInTheDocument();
+    expect(screen.getByText(/상태별 수는 이 쪽\(200건\) 기준/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '다음' }));
+    expect(await screen.findByText('spec_201.md')).toBeInTheDocument();
+    expect(screen.getByText('표시 중: 1 / 450 문서')).toBeInTheDocument();
+    expect(lists(calls).map((c) => c.path)).toEqual(['/documents?page=1&size=200', '/documents?page=2&size=200']);
   });
 });
