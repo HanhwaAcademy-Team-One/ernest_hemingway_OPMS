@@ -121,11 +121,12 @@ def normalized_lines(text: str) -> list[str]:
 def _paragraphs(normalized: str) -> list[tuple[str, int]]:
     """split_blocks와 같은 PARAGRAPH_BREAK로 나눈 (문단, 문단 첫 줄 번호)."""
     out: list[tuple[str, int]] = []
-    start = 0
+    start, line = 0, 1
     for match in PARAGRAPH_BREAK.finditer(normalized):
-        out.append((normalized[start:match.start()], normalized.count("\n", 0, start) + 1))
+        out.append((normalized[start:match.start()], line))
+        line += normalized.count("\n", start, match.end())  # 앞 문단부터 이어 센다(처음부터 세면 문단 수의 제곱)
         start = match.end()
-    out.append((normalized[start:], normalized.count("\n", 0, start) + 1))
+    out.append((normalized[start:], line))
     return out
 
 
