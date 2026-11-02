@@ -208,16 +208,16 @@ describe('문서 현황 목록 순서·연타·전체 수', () => {
   });
 
   it('문서가 한 쪽보다 많으면 서버 total을 보이고 다음 쪽으로 갈 수 있다', async () => {
-    const many = Array.from({ length: 200 }, (_, i) => docOf(i + 1, 'in_review'));
+    const many = Array.from({ length: 3 }, (_, i) => docOf(i + 1, 'in_review')); // 행 수는 줄이고(그리기 시간) 서버 total만 쪽보다 크게
     const calls = stubApi([
       ['GET', /^\/documents\?.*page=2/, [{ body: { items: [docOf(201, 'registered')], total: 450, page: 2, size: 200 } satisfies DocumentPage, def: 'DocumentPage' }]],
       ['GET', /^\/documents\?/, [{ body: pageOf(many, 450), def: 'DocumentPage' }]]
     ]);
     render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
     await screen.findByText('spec_1.md');
-    expect(screen.getByText('표시 중: 200 / 450 문서')).toBeInTheDocument();
+    expect(screen.getByText('표시 중: 3 / 450 문서')).toBeInTheDocument();
     expect(screen.getByText('총 450건')).toBeInTheDocument();
-    expect(screen.getByText(/상태별 수는 이 쪽\(200건\) 기준/)).toBeInTheDocument();
+    expect(screen.getByText(/상태별 수는 이 쪽\(3건\) 기준/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '다음' }));
     expect(await screen.findByText('spec_201.md')).toBeInTheDocument();
     expect(screen.getByText('표시 중: 1 / 450 문서')).toBeInTheDocument();
