@@ -427,3 +427,15 @@ def test_kv_line_classifies_lines_like_the_original_rule() -> None:
                        for _ in range(rng.randint(0, MAX_KEY_LENGTH + 6)))
         old, new = original.match(line), KV_LINE.match(line)
         assert (old and old.groupdict()) == (new and new.groupdict()), repr(line)
+
+
+def test_many_paragraphs_get_line_ranges_in_linear_time() -> None:
+    """A-25 줄 범위도 문단 수에 비례해야 한다(문단마다 처음부터 줄을 세면 문단 수의 제곱이다). 선형이면 0.1초대다."""
+    import time
+
+    count = 100_000
+    text = "a\n\n" * count
+    started = time.perf_counter()
+    spans = split_spans(text)
+    assert time.perf_counter() - started < 2 * LONG_LINE_SECONDS
+    assert len(spans) == count and spans[-1] == ("text", "a", 2 * count - 1, 2 * count - 1)
