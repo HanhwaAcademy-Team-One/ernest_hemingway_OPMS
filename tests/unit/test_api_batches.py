@@ -199,6 +199,20 @@ def test_folder_part_count_over_entries_is_413_before_reading(api: Api) -> None:
     assert error(res)["details"] == {"limit": "entries", "max": 2, "actual": 3}
 
 
+@pytest.mark.parametrize(("files", "paths"), [(2001, 2001), (2001, 1), (1, 2001)])
+def test_folder_with_thousands_of_parts_is_413_archive_limit(api: Api, files: int, paths: int) -> None:
+    """A-26 4: 파트 수가 몇 개든 상한(max_zip_entries)을 넘으면 프로젝트 오류 형식의 413 ARCHIVE_LIMIT다. 폼 파서는 상한+1번째
+    파트에서 멈추므로 actual은 상한 + 1이다(그 뒤 파트는 읽지 않는다). 폼 파서 기본 한도(1000)에 걸려 400이 되면 안 된다."""
+    limit = api.services.settings.upload.max_zip_entries
+    assert max(files, paths) > limit
+    res = api.client.post(BATCHES, files=[("files", (f"s{i}.md", b"x", "text/markdown")) for i in range(files)],
+                          data={"paths": [f"d/s{i}.md" for i in range(paths)]})
+    assert res.status_code == 413, res.text[:200]
+    assert error(res)["code"] == "ARCHIVE_LIMIT"
+    assert error(res)["details"] == {"limit": "entries", "max": limit, "actual": limit + 1}
+    assert written(api) == NOTHING
+
+
 # ---------------------------------------------------------------- A-26 오류(아무것도 쓰지 않는다)
 
 

@@ -20,7 +20,11 @@ from registry.state import Block
 
 ENCODINGS = ("utf-8-sig", "cp949")  # 국내 협력사 문서는 cp949인 경우가 있다
 MAX_KEY_LENGTH = 40  # 콜론이 든 긴 문장을 kv로 보지 않게 하는 키 길이 상한
-KV_LINE = re.compile(rf"^(?P<key>[^:=|]{{1,{MAX_KEY_LENGTH}}}?)\s*(?::\s+|\s+=\s+)(?P<value>\S.*)$")
+# 키(1~MAX_KEY_LENGTH자)는 공백이 아닌 글자로 끝나고(한 글자 키는 예외) 키 뒤 공백은 소유 수량자로 한 번에 먹는다. 키와 공백,
+# 공백과 공백이 같은 글자를 나눠 가질 수 없어 역추적이 줄 길이의 제곱이 되지 않는다(원칙 16). 맞는 줄과 key 그룹은 예전 꼴
+# ^(?P<key>[^:=|]{1,40}?)\s*(?::\s+|\s+=\s+)(?P<value>\S.*)$ 와 같다.
+KV_LINE = re.compile(rf"^(?P<key>[^:=|](?:[^:=|]{{0,{MAX_KEY_LENGTH - 2}}}[^:=|\s])?)"
+                     r"(?:\s*+:|\s++=)\s++(?P<value>\S.*)$")
 TABLE_SEPARATOR = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$")
 PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
 
@@ -117,11 +121,12 @@ def normalized_lines(text: str) -> list[str]:
 def _paragraphs(normalized: str) -> list[tuple[str, int]]:
     """split_blocks와 같은 PARAGRAPH_BREAK로 나눈 (문단, 문단 첫 줄 번호)."""
     out: list[tuple[str, int]] = []
-    start = 0
+    start, line = 0, 1
     for match in PARAGRAPH_BREAK.finditer(normalized):
-        out.append((normalized[start:match.start()], normalized.count("\n", 0, start) + 1))
+        out.append((normalized[start:match.start()], line))
+        line += normalized.count("\n", start, match.end())  # 앞 문단부터 이어 센다(처음부터 세면 문단 수의 제곱)
         start = match.end()
-    out.append((normalized[start:], normalized.count("\n", 0, start) + 1))
+    out.append((normalized[start:], line))
     return out
 
 

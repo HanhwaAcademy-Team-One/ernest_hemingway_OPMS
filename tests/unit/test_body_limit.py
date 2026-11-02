@@ -234,6 +234,22 @@ def test_a01_rejects_chunked_oversize_as_413_not_400(make: ApiFactory) -> None:
     assert nothing_written(api)
 
 
+def test_a26_chunked_oversize_is_413_even_though_the_form_is_read_before_the_handler(make: ApiFactory) -> None:
+    """A-26은 처리기보다 먼저 파트 수 상한으로 폼을 읽는다(batches.read_form). 그래도 본문 넘침은 400이 아니라 413이다."""
+    api = limited(make(), 200)  # A-26은 기본 상한(1000)을 쓴다
+    body, content_type = multipart(b"a" * 2000, name="a.zip")
+    body = body.replace(b'name="file"', b'name="archive"')
+
+    def stream() -> Iterator[bytes]:
+        for i in range(0, len(body), 64):
+            yield body[i:i + 64]
+
+    res = api.client.post("/api/v1/upload-batches", content=stream(), headers={"content-type": content_type})
+    assert res.status_code == 413, res.text
+    assert res.json()["error"]["code"] == "REQUEST_TOO_LARGE" and res.json()["error"]["details"] == {"max_bytes": 1000}
+    assert nothing_written(api)
+
+
 def test_a01_under_the_limit_still_works(make: ApiFactory) -> None:
     api = limited(make(), 2000)
     res = api.upload("x.txt", data=b"Item: Hex bolt")

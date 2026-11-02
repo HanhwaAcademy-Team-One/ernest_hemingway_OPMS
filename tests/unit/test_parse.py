@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import zipfile
 from pathlib import Path
 
@@ -394,3 +395,106 @@ def test_text_encoding_literal_matches_parser_encodings() -> None:
     from registry.parsing.text import ENCODINGS
 
     assert get_args(TextEncoding) == ENCODINGS
+
+
+# ------------------------------------------------------------------ 긴 줄(원칙 16, CR-006 H18·H45)
+# 상한 안의 텍스트는 길이에 비례하는 시간에 나뉘어야 한다. 키 뒤에 공백이 길게 이어지는 한 줄이 정규식 역추적으로
+# 요청 스레드(A-25)와 parse 노드를 묶으면 안 된다. 선형이면 수 밀리초, 2차 역추적이면 수십 초라 제한을 넉넉히 둔다.
+LONG_LINE_SECONDS = 1.0
+
+
+@pytest.mark.parametrize(("line", "kind"), [("a" + " " * 10_000 + "x", "text"), ("a" + " " * 10_000 + "=x", "text"),
+                                            ("키" + " " * 10_000 + ":", "text"), ("a" + " " * 10_000 + "= x", "kv")])
+def test_long_whitespace_line_splits_in_linear_time(line: str, kind: str) -> None:
+    import time
+
+    started = time.perf_counter()
+    blocks, spans = split_blocks(line), split_spans(line)
+    assert time.perf_counter() - started < LONG_LINE_SECONDS
+    assert blocks == [(k, body) for k, body, _, _ in spans] == [(kind, line)]
+
+
+def test_kv_line_classifies_lines_like_the_original_rule() -> None:
+    """역추적을 없앤 KV_LINE이 예전 규칙(키 1~40자, 뒤 공백, ': ' 또는 ' = ', 값)과 같은 줄을 kv로 본다."""
+    import random
+    import re
+
+    from registry.parsing.text import KV_LINE, MAX_KEY_LENGTH
+
+    original = re.compile(rf"^(?P<key>[^:=|]{{1,{MAX_KEY_LENGTH}}}?)\s*(?::\s+|\s+=\s+)(?P<value>\S.*)$")
+    rng = random.Random(20261102)
+    for _ in range(20000):
+        line = "".join(rng.choice(["a", "키", " ", "\t", chr(0x3000), ":", "=", "|"])
+                       for _ in range(rng.randint(0, MAX_KEY_LENGTH + 6)))
+        old, new = original.match(line), KV_LINE.match(line)
+        assert (old and old.groupdict()) == (new and new.groupdict()), repr(line)
+
+
+def test_many_paragraphs_get_line_ranges_in_linear_time() -> None:
+    """A-25 줄 범위도 문단 수에 비례해야 한다(문단마다 처음부터 줄을 세면 문단 수의 제곱이다). 선형이면 0.1초대다."""
+    import time
+
+    count = 100_000
+    text = "a\n\n" * count
+    started = time.perf_counter()
+    spans = split_spans(text)
+    assert time.perf_counter() - started < 2 * LONG_LINE_SECONDS
+    assert len(spans) == count and spans[-1] == ("text", "a", 2 * count - 1, 2 * count - 1)
+
+
+# ------------------------------------------------------------------ 희소 셀·병합 범위(원칙 16, 시트당 행 상한)
+# 값이 있는 셀이 몇 개뿐인 작은 xlsx가 빈 격자(최대 행 × 최대 열)나 병합 범위 전체를 만들게 하면 안 된다.
+# 값 셀 수에 비례하면 수 밀리초이고 격자를 만들면 수십 초·수 GB라 제한을 넉넉히 둔다.
+EXCEL_SECONDS = 3.0
+
+
+def _with_merged_range(path: Path, ref: str) -> Path:
+    """첫 시트 XML의 sheetData 뒤에 병합 범위 하나를 넣는다(openpyxl로 만들면 만드는 쪽이 범위 전체를 채운다)."""
+    member = "xl/worksheets/sheet1.xml"
+    with zipfile.ZipFile(path) as archive:
+        items = [(info, archive.read(info)) for info in archive.infolist()]
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for info, data in items:
+            if info.filename == member:
+                data = data.replace(b"</sheetData>", f'</sheetData><mergeCells count="1"><mergeCell ref="{ref}"/>'
+                                    f"</mergeCells>".encode())
+            archive.writestr(info, data)
+    return path
+
+
+def test_sparse_xlsx_parses_in_time_proportional_to_its_values(tmp_path: Path, parsers: ParserRegistry) -> None:
+    path = tmp_path / "sparse.xlsx"
+    book = openpyxl.Workbook()
+    book.active["A1"] = "품명"
+    book.active.cell(row=20_000, column=200, value="x")
+    book.save(path)
+    started = time.perf_counter()
+    blocks = parsers.parse(path)
+    assert time.perf_counter() - started < EXCEL_SECONDS
+    assert [(b["block_id"], b["text"]) for b in blocks] == [("Sheet!A1", "품명"), ("Sheet!A20000", "x")]
+
+
+def test_xlsx_merged_range_over_the_row_limit_is_refused_quickly(tmp_path: Path, settings: Settings,
+                                                                 parsers: ParserRegistry) -> None:
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), "A1:AX20000")
+    assert settings.upload.max_rows_per_sheet < 20_000
+    started = time.perf_counter()
+    with pytest.raises(ParseError, match="행"):
+        parsers.parse(path)
+    assert time.perf_counter() - started < EXCEL_SECONDS
+
+
+def test_xlsx_merged_range_within_the_row_limit_still_fills_its_cells(tmp_path: Path,
+                                                                      parsers: ParserRegistry) -> None:
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명", "규격"], ["볼트", "M8"], [None, "M10"]]}),
+                              "A2:A3")
+    assert [b["text"] for b in parsers.parse(path)] == ["품명: 규격", "볼트: M8", "볼트: M10"]
+
+
+@pytest.mark.parametrize("ref", ["A:A", "1:3"])
+def test_xlsx_with_an_unbounded_merged_range_is_a_parse_error(ref: str, tmp_path: Path,
+                                                              parsers: ParserRegistry) -> None:
+    """openpyxl이 열 수 없는 병합 범위(열·행 전체)는 TypeError로 새지 않고 재시도하지 않는 ParseError다."""
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), ref)
+    with pytest.raises(ParseError):
+        parsers.parse(path)

@@ -144,24 +144,26 @@ def run(
     if not path.is_file():
         raise typer.BadParameter(f"파일이 없습니다: {path}")
     with _pipeline() as (graph, ctx):
-        ext, data = _read_upload(path, require(ctx.settings, "settings"))  # 아무것도 기록하기 전에 본다
+        name, ext, data = _read_upload(path, require(ctx.settings, "settings"))  # 아무것도 기록하기 전에 본다
         try:
             supplier = service.check_supplier(ctx, supplier)  # 웹 업로드(422)와 같은 규칙. 아무것도 기록하기 전에 본다
         except service.UnknownSupplier as exc:
             raise typer.BadParameter(str(exc), param_hint="--supplier") from exc
         with _part_no_errors():
-            review_id, _ = service.register_upload(ctx, data, ext=ext, filename=path.name, supplier=supplier,
+            review_id, _ = service.register_upload(ctx, data, ext=ext, filename=name, supplier=supplier,
                                                    supplier_part_no=supplier_part_no or None, status="uploaded")
             _report(service.start_document(graph, ctx, review_id))
 
 
-def _read_upload(path: Path, settings: Settings) -> tuple[str, bytes]:
-    """업로드 정책(uploads.policy, 웹 A-01과 같은 함수). 위반이면 BadParameter(종료 코드 2). (확장자, 내용)."""
+def _read_upload(path: Path, settings: Settings) -> tuple[str, str, bytes]:
+    """업로드 정책(uploads.policy, 웹 A-01과 같은 함수·순서: 표시 이름 정리 → 이름 검사 → 내용). 위반이면 BadParameter
+    (종료 코드 2). (표시 이름, 확장자, 내용)."""
+    name = policy.display_name(path.name)
     try:
-        policy.check_name(path.name, settings.upload)
+        policy.check_name(name, settings.upload)
         with path.open("rb") as fh:
-            data = policy.read_capped(fh, settings.upload.max_bytes, path.name)
-        return policy.check_document(path.name, data, settings.upload), data
+            data = policy.read_capped(fh, settings.upload.max_bytes, name)
+        return name, policy.check_document(name, data, settings.upload), data
     except policy.UploadRejected as exc:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
 

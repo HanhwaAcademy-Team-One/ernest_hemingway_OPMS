@@ -15,7 +15,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
+from fastapi import Request
 from fastapi.responses import StreamingResponse
+from starlette.exceptions import HTTPException
+from starlette.formparsers import MultiPartException
 
 from registry import service
 from registry.api import requests
@@ -23,6 +26,7 @@ from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.gates import GateBusy
 from registry.api.sources import StoredDownload, stream_stored
+from registry.config import UploadSettings
 from registry.contracts import BatchSkipView, UploadBatchView
 from registry.context import require
 from registry.ids import new_ulid
@@ -36,6 +40,11 @@ from registry.uploads.batch import (
 )
 
 Part = tuple[str | None, BinaryIO]  # (업로드 파일 이름, 내용 스트림)
+# A-26 폼에서 파트 수와 함께 늘지 않는 글자 필드(paths는 files와 같은 수라 항목 상한에 든다)
+FORM_SCALAR_FIELDS = ("supplier",)
+# starlette 폼 파서가 파일·필드 수 한도를 넘었을 때의 문구 머리(starlette 버전은 uv.lock이 고정한다)
+FORM_COUNT_MESSAGES = ("Too many files", "Too many fields")
+FORM_PARSE_ERROR = "There was an error parsing the body"  # FastAPI 요청 처리기와 같은 400 문구
 Reader = Callable[[int, int], bytes]  # (항목 index, 예산) → 바이트
 
 
@@ -86,6 +95,25 @@ def _not_zip(name: str) -> ApiException:
 
 def _skip_view(skip: Skip) -> dict[str, str]:
     return {"path": skip.path, "reason": skip.reason}
+
+
+# ---------------------------------------------------------------- A-26 폼 읽기(라우트 처리기보다 먼저)
+
+
+async def read_form(request: Request, upload: UploadSettings) -> None:
+    """A-26 4: 폼을 파트 수 상한(파일 max_zip_entries, 필드 + FORM_SCALAR_FIELDS)으로 읽어 요청에 남긴다(FastAPI가 같은 폼을 다시
+    쓴다). 상한 + 1번째 파트에서 읽기를 멈추고 413 ARCHIVE_LIMIT(entries, actual = 상한 + 1)다. 그 밖의 오류는 FastAPI와 같게
+    다룬다(본문 크기 미들웨어가 넘침을 413 REQUEST_TOO_LARGE로 바꾼다)."""
+    limit = upload.max_zip_entries
+    try:
+        await request.form(max_files=limit, max_fields=limit + len(FORM_SCALAR_FIELDS))
+    except HTTPException as exc:
+        cause = exc.__context__
+        if isinstance(cause, MultiPartException) and cause.message.startswith(FORM_COUNT_MESSAGES):
+            raise _limit(BatchLimitExceeded("entries", limit, limit + 1)) from exc
+        raise
+    except Exception as exc:  # FastAPI 요청 처리기와 같은 변환(폼을 읽다 난 오류는 400)
+        raise HTTPException(status_code=400, detail=FORM_PARSE_ERROR) from exc
 
 
 # ---------------------------------------------------------------- A-26 묶음 업로드

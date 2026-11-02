@@ -116,6 +116,18 @@ def test_run_stores_the_original_and_reads_the_stored_copy(runner: CliRunner, ct
     assert stored.read_bytes() == SPEC.read_bytes()
 
 
+def test_run_records_the_same_display_name_as_the_web_upload(runner: CliRunner, ctx: RegistryContext,
+                                                             tmp_path: Path) -> None:
+    """CR-006 H10: CLI run도 A-01과 같은 표시 이름 정리(policy.display_name)를 거친다. 양방향 제어 문자로 확장자를 위장한
+    이름('spec' + U+202E + 'txt.xlsx', 화면에는 'specxslx.txt'처럼 보인다)이 그대로 기록되면 안 된다."""
+    path = tmp_path / f"spec{chr(0x202E)}txt.xlsx"
+    path.write_bytes(SPEC.read_bytes())
+    result = runner.invoke(cli.app, ["run", str(path), "--supplier", "SupplierB"])
+    assert result.exit_code == 0, result.output
+    assert ctx.ops is not None
+    assert [doc["filename"] for doc in ctx.ops.list_source_docs()] == ["spectxt.xlsx"]
+
+
 @pytest.mark.parametrize("name, data", [
     ("spec.pdf", b"%PDF-1.7"),  # 지원하지 않는 확장자
     ("fake.xlsx", b"not a zip"),  # 확장자만 바꾼 파일
