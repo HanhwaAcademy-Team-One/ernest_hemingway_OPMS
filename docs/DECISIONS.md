@@ -1072,6 +1072,53 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 
 '구현 기록'의 '남은 일' 표에도 같은 항목이 행으로 있다(사이드바 검토 대기 건수, 재시작 회복 F1 ~ CLAUDE.md 개정 F7 등).
 
+## 유지보수 1차 요약(11/02)
+
+사용자 지시("pstack으로 현재 브랜치 검토하고 유지보수 한 사이클")로 opms-16이 3차 묶음 뒤의 test/temp를 검토하고 고쳤다. 기준은 test/temp `e15733a`(중간에 b3-fd `46d7360`을 합침), 작업 브랜치 `maint-1`(57커밋)이다. 방식은 pstack interrogate → bug-fix다. 공격자 여섯이 범위별로 test/temp를 깨 보고 **실행으로 증명한 결함만** 보고했다. 범위는 ① 실행기·재개·회수 ② 운영 DB·PostgreSQL·이전 ③ 업로드·원본·API 경계 ④ 온톨로지 제안·버전 ⑤ 품번·등록·검색·정규화 ⑥ 웹·계약이다. 리더(opms-16)는 모든 재현 명령을 다시 돌려 재현된 것만 남겼다. 수정 담당 여섯(A~F)이 별도 worktree에서 결함마다 실패 테스트 커밋을 먼저 하고 근본 원인 수정을 그 위에 쌓았다. 리더는 각 테스트 커밋에서 실패를, 수정 커밋에서 통과를 다시 확인한 뒤 합쳤다. 계약·State·Issue 코드·Protocol 시그니처·운영 DB 스키마·settings·ontology·의존성·data/gold는 바꾸지 않았다. `job_store.py`의 결함 1건(CLI 넘겨받기의 api_action)은 슈퍼바이저가 b3-fd로 고쳤다.
+
+### 고친 결함(23건)
+
+| # | 증상 | 근본 원인 | 수정 위치 | 회귀 테스트 |
+| --- | --- | --- | --- | --- |
+| 1 | 차이가 정확히 상대 허용오차(0.05 × 11.2)인 같은 부품이 중복 후보·검색에서 빠짐 | 허용오차를 float로 곱해 0.5599… | `similarity.same_value`(Decimal) | `test_dedupe.py::test_relative_tolerance_boundary_is_exact` |
+| 2 | 유니코드 하이픈(U+2010 등) 협력사 품번을 못 찾고, '-'·'/'만 적은 품번이 빈 키로 무관한 부품을 confirmed 중복으로 묶어 신규 등록을 막음 | `normalize_part_no`가 ASCII 하이픈만 지움, 빈 키를 거르는 곳 없음 | `ontology/terms.py`(Pd·U+2212, `supplier_part_no_or_none`), `seed.supplier_part_key`, dedupe·decision·두 product_repo | `test_terms`·`test_dedupe`·`test_decision`·`test_memory_product_repo`·`test_provenance`, `test_dedupe_neo4j` |
+| 3 | 64자를 넘는 숫자 원문이 잘린 채 이슈 없이 저장(1.5 inch → 1.5 mm, 125 → 12) | `normalize_decimal`이 `max_value_length`로 자른 뒤 읽음 | `normalizing.py`(넘으면 숫자로 읽지 않고 원문, validate가 format) | `test_normalizing`·`test_normalize_validate` |
+| 4 | 새 체계 하나만 겹쳐도 mark-synced가 반영 안 된 제안을 superseded로 끝내고, 둘 다 반영된 approved를 충돌로 묶음. 버전 화면 introduced도 틀림 | 겹침 정의가 검사(체계 제외)와 synced·compare(체계 포함)로 갈림 | `ontology/diff.py`(`is_owned_code`·`owned_codes`), `proposals/check.py`·`synced.py`, `ontology/compare.introduced` | `test_mark_synced`·`test_ontology_compare` |
+| 5 | 엑셀 셀 안 줄바꿈을 그대로 옮긴 정확한 인용이 제안을 invalid로 만듦 | 인용 저장값에 줄바꿈·탭이 남는데 검사는 Cc를 거부 | `proposals/draft.py`(`flatten_breaks`, 저장 직전 한 곳) | `test_proposal_draft` |
+| 6 | 체크포인트 이전을 다시 돌리면 재개가 실패한 thread를 '부분 이전'으로 보고 지우라고 안내 | '앞섬'을 링크 진부분집합으로만 판정(쓰기만 는 경우 누락) | `checkpoint_migration.py`(링크별 쓰기 포함) | `test_checkpoint_migration`, `test_migrate_checkpoints`(postgres) |
+| 7 | `--apply` 없는 migrate review-payloads·review-queue·sources가 SQLite 운영 DB를 만들고 열·저널을 바꿈 | dry run도 `SqlOpsRepo`로 열어 스키마를 맞춤 | `context.migration_ops_repo`(읽기 전용 사본, 파일 없으면 종료 코드 1), cli 세 명령 | `test_payload_migration` |
+| 8 | 표시 번호 중복이 남은 DB에서 `resume rv-NNNN`이 아무 건이나 골라 다른 건을 등록 | `resolve_review_id`가 개수를 보지 않음 | `ops_repo.resolve_review_id`(`AmbiguousDisplayNo`), cli `_claim` | `test_ops_concurrency`·`test_cli_resume` |
+| 9 | 그래프 첫 체크포인트 전에 실패한 건은 다시 처리·`retry --from-processing`·회수 모두 EmptyInputError로 영영 failed | `retry_run`이 빈 thread를 입력 없이 재개 | `service.retry_run`(thread 없으면 `_document_input`으로 처음부터) | `test_api_claim`·`test_cli_run` |
+| 10 | 직전 라운드를 CLI가 결정했으면 CLI 그래프가 아직 도는 동안 웹 재개가 진입해 한 thread에 그래프 둘(I1) | 웹 진입이 api_action·payload 라운드만 봄 | `api/requests.resume`(진입 앞·뒤 `service.paused_round`) | `test_api_claim` |
+| 11 | 실행기 첫 쓰기·결과 뒤 쓰기의 일시 오류로 검토 건이 processing, api_action이 queued·running에 갇히고 영속 작업 행은 done | 쓰기가 try 밖, 일반 예외를 삼키고 done | `api/runner.py`(실패 기록 안으로, `UNRECORDED`면 `done(abandoned=True)`) | `test_runner`·`test_runner_durable` |
+| 12 | 재개·업로드를 기다리는 중 화면을 떠나도 늦은 결과가 사용자를 끌고 감 | `waitForAction`에 신호 없음, 무조건 navigate | `api/client.ts`, `ReviewPage`, `UploadPage` | `review.test`·`upload.test` |
+| 13 | 부품 상세에서 늦게 온 이전 품번 응답이 새 상세·내보낼 JSON을 덮음 | 효과에 live 가드 없음 | `PartsPage` | `parts.test` |
+| 14 | '#' 등이 든 품번·id로 화면이 다른 주소를 요청 | 화면 주소를 인코딩 없이 만듦 | 새 `lib/paths.ts`, 화면 8곳 | `parts.test`·`history.test` |
+| 15 | 처리 현황에서 이전 폴링 응답이 새 목록을 덮고 폴링이 멈춤 | 목록 요청 순번 가드 없음 | `StatusPage`(seq) | `status.test` |
+| 16 | '처리 시작' 연타 시 A-02 두 번, 성공인데 409 오류 띠 | 진행 중 막기 없음 | `StatusPage` | `status.test` |
+| 17 | 문서가 200건을 넘으면 처리 현황·사이드바 숫자가 틀림 | 한 쪽 안에서 셈 | `StatusPage`(서버 total·쪽 넘김), `Layout`(상태 필터 total) | `status.test`·`layout.test` |
+| 18 | 스키마 버전 목록 쪽을 넘기면 고른 값이 '선택'으로 보이는데 비교는 숨은 값으로 감 | option을 현재 쪽에서만 만듦 | `ontology/VersionsPage` | `ontology.test` |
+| 19 | 10KB 텍스트 한 줄로 A-25·parse가 수십 초(2차 역추적). 문단이 많으면 split_spans도 제곱 | `KV_LINE`의 공백 겹침, 문단마다 처음부터 줄 셈 | `parsing/text.py` | `test_parse` |
+| 20 | 값 2칸짜리 4.8KB xlsx가 60초·4.5GB, 병합 범위는 77초·2.9GB, 열 전체 병합은 TypeError | `iter_rows`의 빈 격자, openpyxl이 열면서 병합 칸을 만듦 | `parsing/excel.py`(파일에 있는 셀만, 열기 전 병합 행 검사) | `test_parse` |
+| 21 | 묶음에서 Windows로 풀면 같은 파일(끝 점·공백, 점만 있는 조각, 금지 문자)을 다른 항목으로 받아 내용이 도구마다 갈림(H31) | 중복 키가 NFC + casefold뿐 | `uploads/batch.py`(`extracted_key`) | `test_upload_batch` |
+| 22 | CLI run이 표시 이름 정리를 건너뛰어 양방향 제어 문자가 저장(H10) | `path.name`을 그대로 씀 | cli run `_read_upload` | `test_cli_run` |
+| 23 | 폴더 업로드 파트가 1000개를 넘으면 413 ARCHIVE_LIMIT 대신 프로젝트 형식이 아닌 400 | starlette 폼 기본 한도가 라우트보다 먼저 터짐 | `api/batches.read_form`, `routes_batches.BatchFormRoute`(상한 = `max_zip_entries`) | `test_api_batches`·`test_body_limit` |
+
+### 사용자 반영 대기(유지보수 1차)
+
+- **(m1) 먼저 올린 문서의 `duplicate_of`가 나중 문서를 가리킨다**: PRD는 '같은 해시의 이전 문서'인데 `ops_repo.find_earlier_doc`·`earlier_docs`가 '자기 말고 가장 먼저'를 고른다. `tests/unit/test_ops_web.py:228`이 지금 동작을 기대값으로 고정해 고치지 않았다(기대값 변경 금지). PRD대로 고칠지 정한다
+- **(m2) 문자열 value_patterns도 64자에서 자른 뒤 적용한다**(`compiled.apply_value_patterns`, 예: `'m ' + '1'*62 + 'x'` → `M111…1`). `test_compiled_api.py::test_apply_value_patterns_truncates_long_input`이 잘린 결과를 기대값으로 고정해 고치지 않았다. 숫자(#3)처럼 원문 유지로 바꿀지 정한다
+- **(m3) 행 500 안의 넓은 병합 범위**(A1:XFD500, 4.8KB 파일)가 154.6초·3.8GB를 쓴다. 막으려면 `settings.upload`에 병합 칸 수 또는 열 수 상한이 필요하다
+- **(m4) 처리 현황의 상태별 칩**은 계약(DocumentPage)에 상태별 개수가 없어 쪽이 나뉘면 '이 쪽 기준' 안내만 한다. 정확한 수가 필요하면 계약에 상태별 개수를 더한다
+- **(m5) 재개 값을 쓰기 전에 실패한 라운드는 웹에서 다시 결정할 수 없다**(같은 라운드 api_action이 failed로 남아 같은 종류 200·다른 종류 409 ACTION_EXISTS, CLI resume만 됨). 기존 문제이고 PRD #web-api A-06 멱등 규칙(failed action_id를 다시 만들지)을 정해야 한다
+- **(m6) 이미 저장된 `:SupplierPart.key`**: 유니코드 대시가 든 키와 빈 키(`X|`) 노드는 #2 뒤 조회에 쓰이지 않는다. 읽기 전용 확인: `MATCH (sp:SupplierPart)-[:OF_SUPPLIER]->(s:Supplier) RETURN s.code, sp.supplier_part_no, sp.key`를 `stores.seed.supplier_part_key(code, supplier_part_no)`와 비교한다. 다르면 재계산 대상(두 노드가 같은 새 키가 되면 사람이 판단). 11/02에 초기화한 개발 DB는 ASCII 시드뿐이라 해당 없음
+- **(m7) 작은 남은 것**: A-01 폼도 starlette 기본 한도(필드 1000·파트 1MB)를 넘으면 프로젝트 형식이 아닌 400. 업로드·CLI의 협력사 품번 '-'는 운영 DB `document.supplier_part_no`에 그대로 남아 화면에 보인다(파이프라인은 '없음'으로 다룸). 메모리 큐에서 실패 기록마저 실패한 작업은 processing을 남기고 재시작 때 `fail_stale`이 정리한다. `NUMBER_WITH_UNIT`에도 같은 공백 겹침이 있으나 64자 상한 안이라 위험이 낮다
+- **(m8) 정리**: 공격자 실수로 생긴 `D:\c\`(계약 사본 65개, 지워도 됨). worktree `D:\opms_wt\maint1`·`m1a`~`m1f`와 브랜치 `maint-1`·`maint-1a`~`maint-1f`(모두 test/temp에 반영됨). 나머지 정리는 '사용자 반영 대기(3차)' (f)
+
+### 검증(maint-1, testcontainers만, 로컬 DB·.env 미사용)
+
+unit 4164, gold 76, neo4j 191, postgres 217, load 3, web 366(typecheck·lint·build 통과), `git diff --check` 0, 커밋 표시 줄 0. 기준선(e15733a·46d7360)은 unit 4089, gold 76, neo4j 190, postgres 216, load 3, web 356.
+
 ## 3차 묶음 요약(11/02)
 
 사용자가 11/02에 정한 여덟 가지(초기화, CLAUDE.md B안, 데모 시드 커밋, PostgreSQL 바로 도입, neosemantics 검토, 제안 그래프·웹 판단, 사이드바 스크롤, 모델 낮추기)를 슈퍼바이저(opms-56)가 설계서 → 교차 검토(25·db) → worktree 병렬 구현 → 단위별 diff 검토 → 마무리 교차 검토(B3-FIX-A·B3-FIX-B) 순서로 처리해 test/temp에 반영했다. 계약은 `contract_version` "5"(CR-010), 운영 DB 스키마는 Alembic HEAD `0002_job`, reconcile 검사는 13(작업 큐, CR-009)·14(웹 판단, CR-010)이 더해졌다.
