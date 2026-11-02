@@ -11,7 +11,9 @@ import pytest
 
 from registry.config import PROJECT_ROOT, OntologyProposalSettings, Settings
 from registry.llm.schemas import OntologyProposalOutput, ProposedKey
+from registry.ontology.diff import codes_of
 from registry.parsing.base import build_parsers
+from registry.proposals.check import ProposalCheck, check_proposal, source_of
 from registry.proposals.draft import (
     MAX_CODE_LENGTH, DraftBuild, build_draft, cap_llm_output, code_problem, escape_target, escape_text, new_codes,
     target_text,
@@ -388,3 +390,35 @@ def test_other_rejected_characters_in_a_quote_are_left_to_the_check(blocks: dict
     raw = nut_output()
     raw["classes"][1]["quote"]["quote"] = "품명=육각\u2800너트"
     assert by_code(build(raw, pdf_blocks, cfg))["HexNut"].quote.quote == "품명=육각\u2800너트"
+
+
+def _check(result: DraftBuild, settings: Settings) -> ProposalCheck:
+    return check_proposal(result.draft, src=source_of(BASE), current=BASE, history=codes_of(BASE),
+                          settings=settings.model_copy(update={"issue_levels": {}}), dropped=result.dropped)
+
+
+@pytest.mark.parametrize("brk", ["\n", "\r\n", "\t", " \n ", "\u2028"], ids=["LF", "CRLF", "TAB", "SP-LF-SP", "LS"])
+def test_line_breaks_in_a_matching_quote_become_one_space(brk: str, blocks: dict[str, Block],
+                                                          cfg: OntologyProposalSettings, settings: Settings) -> None:
+    """엑셀 셀 안 줄바꿈(Alt+Enter)처럼 원문에 있는 줄바꿈·탭을 그대로 옮긴 인용은 원문 대조를 통과한 근거다.
+    제안 검사가 그 인용 때문에 제안 전체를 invalid로 만들지 않는다(maint-1 B2)."""
+    doc = {**blocks, "b5": {**blocks["b5"], "text": blocks["b5"]["text"].replace("부품끼리 고정", f"부품끼리{brk}고정", 1)}}
+    raw = nut_output()
+    raw["classes"][0]["quote"]["quote"] = f"볼트와 짝을 이루어 부품끼리{brk}고정하는 암나사 체결 부품"
+    result = build(raw, doc, cfg)
+    check = _check(result, settings)
+    assert (check.status, [(e.code, e.target, e.message) for e in check.errors]) == ("draft", [])
+    assert by_code(result)["Nut"].quote.quote == "볼트와 짝을 이루어 부품끼리 고정하는 암나사 체결 부품"  # 한 칸 공백
+
+
+def test_other_control_characters_in_a_matching_quote_are_still_rejected(blocks: dict[str, Block],
+                                                                         cfg: OntologyProposalSettings,
+                                                                         settings: Settings) -> None:
+    """줄바꿈·탭이 아닌 제어 문자(NUL 등)는 원문에 있어도 바꾸지 않고 제안 검사가 text_rejected로 막는다."""
+    doc = {**blocks, "b5": {**blocks["b5"], "text": blocks["b5"]["text"].replace("부품끼리 고정", "부품끼리\x00고정", 1)}}
+    raw = nut_output()
+    raw["classes"][0]["quote"]["quote"] = "볼트와 짝을 이루어 부품끼리\x00고정하는 암나사 체결 부품"
+    check = _check(build(raw, doc, cfg), settings)
+    assert check.status == "invalid"
+    assert [(e.code, e.target) for e in check.errors] == [("text_rejected", "Class:Nut")]
+    assert "U+0000" in check.errors[0].message
