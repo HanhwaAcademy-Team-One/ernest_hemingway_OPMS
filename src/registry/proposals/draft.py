@@ -10,7 +10,8 @@
 - 인용 대조: block_id가 프롬프트에 실제로 넣은 블록이고, 인용이 그 블록 원문의 부분 문자열(evidence.in_block)이며,
   공백·서식 문자(Cf)를 뺀 길이가 min_quote_chars 이상이어야 한다. 아니면 그 요소를 버린다. 버린 요소에 기대는 요소(하위 클래스,
   버린 속성을 쓰는 클래스·제약, 버린 상위 개념의 하위 개념)도 버린다. 버린 목록은 제안 검사가 no_evidence 경고로 낸다
-- 문자열 정규화: NFKC, 앞뒤 공백 제거. 인용은 대조를 통과한 뒤 Cf 문자(제로폭·soft hyphen 등)를 지운 값으로 둔다(U3c R4).
+- 문자열 정규화: NFKC, 앞뒤 공백 제거. 인용은 대조를 통과한 뒤 Cf 문자(제로폭·soft hyphen 등)를 지우고 줄바꿈·탭이 낀
+  공백 연속을 한 칸 공백으로 바꾼 값으로 둔다(U3c R4, 제안 검사가 Cc·Zl·Zp를 거부하므로 저장값에 남기지 않는다).
   표기는 라벨·코드와 같은 표기와 중복을 뺀다(normalize_term 기준)
 - 핵심 속성은 {prop, blocking, weight, tolerance, tolerance_type}이고 weight·tolerance·tolerance_type은 None(= KeyPropertySpec
   기본값)이다. 바꾸는 것은 관리자의 --edited뿐이다(E4)
@@ -24,6 +25,7 @@ escape_text를 거친다.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -58,6 +60,10 @@ ESCAPE_CHARS = 32  # 보고·메시지에 넣는 LLM 문자열 조각의 기본 
 # 보이지 않는 문자 표(HIDDEN_CHARS)와 is_hidden은 registry/text_safety.py로 옮겼고 여기서 다시 내보낸다(CR-004 D19)
 # 표기(문장)를 가리키는 target 접두어(lint의 "Term:육각볼트"). 나머지 접두어 뒤는 코드라 ASCII로 이스케이프한다
 TEXT_TARGET_KINDS = frozenset({"Term"})
+# 인용 저장값에서 한 칸 공백으로 바꾸는 줄바꿈·탭(str.split이 나누는 공백 중 제안 검사가 거부하는 Cc·Zl·Zp). 정보 구분 문자
+# U+001C~001F는 str.split이 나누지만 배치 문자가 아니라 넣지 않는다(검사가 막는다)
+QUOTE_BREAKS = "\t\n\v\f\r\x85\u2028\u2029"
+QUOTE_BREAK_RUN = re.compile(f"[ {QUOTE_BREAKS}]*[{QUOTE_BREAKS}][ {QUOTE_BREAKS}]*")
 
 
 def escape_text(text: str, limit: int | None = ESCAPE_CHARS, *, keep_printable: bool = False) -> str:
@@ -214,6 +220,12 @@ def strip_format(text: str) -> str:
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
+def flatten_breaks(text: str) -> str:
+    """줄바꿈·탭(QUOTE_BREAKS)이 낀 공백 연속을 한 칸 공백으로(인용 저장용). 엑셀 셀 안 줄바꿈처럼 원문에 있는 것이고
+    대조(in_block)는 공백을 무시하므로 뜻이 같다. 그 밖의 거부 문자(NUL 등)는 그대로 두어 제안 검사가 막는다."""
+    return QUOTE_BREAK_RUN.sub(" ", text)
+
+
 def quote_problem(quote: Quote, prompt_blocks: Mapping[str, Block], min_chars: int) -> QuoteProblem | None:
     if quote.block_id not in prompt_blocks:
         return "not_in_prompt"
@@ -279,9 +291,10 @@ class _Builder:
         return ok
 
     def quote(self, quote: Quote, key: Key) -> ProposalQuote:
-        """인용은 정규화 전 원문으로 나중에 대조한다. 저장값은 Cf를 지우고 상한에서 자른 것이다."""
+        """인용은 정규화 전 원문으로 나중에 대조한다. 저장값은 Cf를 지우고 줄바꿈을 한 칸 공백으로 바꿔 상한에서 자른 것이다."""
         self.raw_quotes[key] = quote
-        text = self.text(strip_format(clean(quote.quote)).strip(), self.cfg.max_quote_chars, target_text(*key), "quote")
+        text = self.text(flatten_breaks(strip_format(clean(quote.quote))).strip(), self.cfg.max_quote_chars,
+                         target_text(*key), "quote")
         return ProposalQuote(block_id=quote.block_id, quote=text)
 
     def terms(self, raw: list[str], own: list[str | None], target: str) -> list[str]:
