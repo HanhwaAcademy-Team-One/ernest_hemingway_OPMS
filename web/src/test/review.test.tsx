@@ -2,10 +2,11 @@
 // 응답은 계약 예시(contracts/examples)를 주는 fetch 대역(fetchStub.ts)이다. 서버 규칙은 백엔드 테스트가 본다.
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ActionView, ClassNode, DraftView, ReviewHistoryView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
+import { ACTION_WAIT } from '../api/client';
 import ReviewPage from '../pages/ReviewPage';
 import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -370,5 +371,48 @@ describe('검토자 이름(CR-010 J9)', () => {
     await user.click(await screen.findByRole('button', { name: '중복 다시 확인' }));
     await waitFor(() => expect(count(calls, 'POST', '/recheck')).toBe(1));
     expect(posted(calls, '/recheck')).toEqual({ reviewer: '한재확', review_round: 2 });
+  });
+});
+
+describe('재개 대기 중 화면을 떠나면', () => {
+  function Where() {
+    return <output data-testid="where">{useLocation().pathname}</output>;
+  }
+
+  it('늦게 끝난 승인 결과가 사용자를 부품 상세로 끌고 가지 않고, A-16 대기도 멈춘다', async () => {
+    presetReviewer();
+    const draft = draftOf('spec03_round2');
+    const running: ActionView = { ...registered, status: 'running', result: null };
+    const calls = stubApi([
+      ['GET', /^\/drafts\/[^/]+$/, [asDraft(draft)]],
+      ['GET', /^\/classes$/, [classes]],
+      ['GET', /^\/reviews\/[^/]+\/history$/, [noHistory(draft)]],
+      ['POST', /\/approve$/, [asAction(running, 202)]],
+      ['GET', /^\/actions\//, [asAction(running), asAction(registered)]] // 첫 확인은 진행 중, 다음은 등록 완료
+    ]);
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={[`/review/${draft.review_id}`]}>
+          <Link to="/elsewhere">다른 화면</Link>
+          <Where />
+          <Routes>
+            <Route path="/review/:reviewId" element={<ReviewPage />} />
+            <Route path="/elsewhere" element={<p>다른 화면 본문</p>} />
+            <Route path="/parts/:partNo" element={<p>부품 상세 화면</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    await screen.findByText('추출 속성 검증');
+    await user.click(approveButton());
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '최종 승인' }));
+    await waitFor(() => expect(count(calls, 'GET', registered.action_id)).toBe(1)); // 첫 A-16(진행 중)을 받았다
+    await user.click(screen.getByRole('link', { name: '다른 화면' }));
+    // 대기 간격(ACTION_WAIT.intervalMs)보다 오래 기다려도 다음 A-16을 보내지 않고 이동하지 않는다
+    await new Promise((r) => setTimeout(r, ACTION_WAIT.intervalMs * 2));
+    expect(screen.getByTestId('where')).toHaveTextContent('/elsewhere');
+    expect(screen.queryByText('부품 상세 화면')).toBeNull();
+    expect(count(calls, 'GET', registered.action_id)).toBe(1);
   });
 });

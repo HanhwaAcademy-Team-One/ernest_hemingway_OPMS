@@ -2,7 +2,7 @@
 // 업로드 실행(CR-008 D7)은 A-01·A-02 응답을 차례대로 정해 파일별 성공·실패 처리를 본다.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentView, UploadBatchView } from '../contract.gen';
@@ -360,5 +360,44 @@ describe('묶음 업로드(CR-006)', () => {
     expect(folder).toBeDisabled();
     release();
     expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
+  });
+});
+
+describe('올리는 중 화면을 떠나면', () => {
+  function Where() {
+    return <output data-testid="where">{useLocation().pathname}</output>;
+  }
+
+  it('올리기가 늦게 끝나도 처리 현황으로 끌고 가지 않고, 결과는 토스트로 알린다', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api\/v1/, '');
+      if (path === '/suppliers') return json([]);
+      if (path === '/documents' && init?.method === 'POST') { await gate; return json(docOf(1, 'a.md'), 201); }
+      if (path.endsWith('/process')) return json({ ...docOf(1, 'a.md'), status: 'processing' }, 202);
+      throw new Error(`정하지 않은 요청 ${path}`);
+    });
+    const { container } = render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/upload']}>
+          <Link to="/elsewhere">다른 화면</Link>
+          <Where />
+          <Routes>
+            <Route path="/upload" element={<UploadPage />} />
+            <Route path="/elsewhere" element={<p>다른 화면 본문</p>} />
+            <Route path="/documents" element={<p>처리 현황 화면</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    await userEvent.upload(container.querySelector('#file-input') as HTMLInputElement, fileOf('a.md'));
+    await userEvent.click(startButton());
+    await userEvent.click(screen.getByRole('link', { name: '다른 화면' }));
+    release();
+    expect(await screen.findByText('1개 문서를 올리고 처리를 시작했습니다')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/elsewhere');
+    expect(screen.queryByText('처리 현황 화면')).toBeNull();
   });
 });
