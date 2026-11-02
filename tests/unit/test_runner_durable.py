@@ -616,6 +616,39 @@ def test_abandon_requeues_and_the_same_instance_takes_it_again(world: World) -> 
     assert [(r["status"], r["attempts"]) for r in jobs_of(ops_of(world.ctx), review_id)] == [("done", 2)]
 
 
+def test_job_that_could_not_record_its_failure_is_taken_again(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """운영 DB 장애로 첫 쓰기(api_action running)도 그 실패 기록(processing → failed)도 실패했다. 아무 결과도 쓰지 못한 작업의
+    작업 행을 done으로 끝내면 검토 건은 processing, api_action은 queued로 남고 누구도 다시 꺼내지 않는다. 다시 꺼내 이어야 한다."""
+    from sqlalchemy.exc import OperationalError
+
+    ops = ops_of(world.ctx)
+    runner = world.runner(world.queue())
+    review_id = world.submit_start(runner)
+    runner.run_pending()
+    action_id = world.submit_approve(runner, review_id)
+    real_update, real_transition = ops.update_action, ops.transition_review_task
+    down = {"running": 1, "failed": 1}
+
+    def update_action(aid: str, **fields: Any) -> None:
+        if fields.get("status") == "running" and down["running"]:
+            down["running"] -= 1
+            raise OperationalError("UPDATE api_action", {}, ConnectionError("운영 DB 장애"))
+        real_update(aid, **fields)
+
+    def transition(rid: str, **fields: Any) -> bool:
+        if fields.get("to") == "failed" and down["failed"]:
+            down["failed"] -= 1
+            raise OperationalError("UPDATE review_task", {}, ConnectionError("운영 DB 장애"))
+        return real_transition(rid, **fields)
+
+    monkeypatch.setattr(ops, "update_action", update_action)
+    monkeypatch.setattr(ops, "transition_review_task", transition)
+    runner.run_pending()
+    action = ops.get_action(action_id)
+    assert action is not None and action["status"] == "done"
+    assert world.task(review_id)["status"] == action["result"]["review_status"]
+
+
 # ---------------------------------------------------------------- 회수된 제안 작업(G25 ④)
 
 

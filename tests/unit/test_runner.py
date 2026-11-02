@@ -200,6 +200,73 @@ def test_failed_resume_marks_action_failed(ctx: RegistryContext) -> None:
     assert task(ctx, review_id)["status"] == "failed"
 
 
+def paused_with_approve(ctx: RegistryContext, runner: Runner) -> tuple[str, str]:
+    """처리 시작 → 검토 대기, 그리고 웹 승인(A-06)처럼 작업 행과 함께 진입한 승인 작업을 넣는다(아직 돌지 않음)."""
+    assert ctx.ops is not None
+    review_id = upload(ctx)
+    with runner.slot() as submit:
+        service.claim_review(ctx, review_id, from_={"uploaded"})
+        submit(Job(review_id, "start"))
+    runner.run_pending()
+    action_id = f"{review_id}-r1"
+    decision = {"action": "approve", "reviewer": "kim", "review_round": 1}
+    with runner.slot() as submit:
+        ctx.ops.create_action(action_id=action_id, review_id=review_id, review_round=1, kind="approve",
+                              request=decision, claim=RESUME_FROM)
+        submit(Job(review_id, "approve", action_id, decision))
+    return review_id, action_id
+
+
+def fail_action_write_once(ops: SqlOpsRepo, monkeypatch: pytest.MonkeyPatch, status: str) -> None:
+    """api_action을 status로 쓰는 첫 호출이 운영 DB 일시 오류(잠금)로 실패한다."""
+    real = ops.update_action
+    left = {"n": 1}
+
+    def flaky(action_id: str, **fields: Any) -> None:
+        if fields.get("status") == status and left["n"]:
+            left["n"] -= 1
+            raise OperationalError("UPDATE api_action", {}, Exception("database is locked"))
+        real(action_id, **fields)
+
+    monkeypatch.setattr(ops, "update_action", flaky)
+
+
+def test_first_write_error_fails_the_review_and_the_action_then_retry_continues(
+        ctx: RegistryContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    """실행기의 첫 쓰기(api_action running)가 운영 DB 일시 오류로 실패해도 작업 실패로 기록한다(CR-008 P19): 검토 건은
+    failed(다시 처리 가능), api_action은 failed. processing·queued에 갇히지 않는다."""
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id, action_id = paused_with_approve(ctx, runner)
+    fail_action_write_once(ctx.ops, monkeypatch, "running")
+    runner.run_pending()
+    failed = task(ctx, review_id)
+    action = ctx.ops.get_action(action_id)
+    assert failed["status"] == "failed" and "database is locked" in failed["failed_reason"]
+    assert action is not None and action["status"] == "failed" and "database is locked" in (action["error"] or "")
+    with runner.slot() as submit:  # 다시 처리(A-02)
+        service.claim_review(ctx, review_id, from_={"failed"})
+        submit(Job(review_id, "retry"))
+    runner.run_pending()
+    assert task(ctx, review_id)["status"] == "in_review"
+    runner.close()
+
+
+def test_result_write_error_does_not_leave_the_action_running(ctx: RegistryContext,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """그래프가 끝난 뒤 api_action done 쓰기가 일시 오류로 실패해도 api_action이 running으로 남지 않는다(재개 결과는
+    GET /actions로만 판정한다). 검토 건은 그래프 결과 그대로다."""
+    assert isinstance(ctx.ops, SqlOpsRepo)
+    runner = Runner(ctx, graph_factory(), max_queue=5, sync=True, proposals=fake_proposals(ctx.ops))
+    review_id, action_id = paused_with_approve(ctx, runner)
+    fail_action_write_once(ctx.ops, monkeypatch, "done")
+    runner.run_pending()
+    action = ctx.ops.get_action(action_id)
+    assert action is not None and action["status"] in ("done", "failed")
+    assert task(ctx, review_id)["status"] not in ("processing", "failed")
+    runner.close()
+
+
 def test_thread_runner_drains_on_close(ctx: RegistryContext) -> None:
     runner = Runner(ctx, graph_factory(), max_queue=5, proposals=fake_proposals(ctx.ops))
     runner.start()
