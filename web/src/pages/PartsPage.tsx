@@ -218,11 +218,13 @@ function PartDetail({ partNo }: { partNo: string }) {
   const toast = useToast();
 
   useEffect(() => {
+    let alive = true; // 다른 품번을 고른 뒤 도착한 이전 품번의 응답이 상세·내보낼 JSON을 덮지 않게
     setP(null);
     setJson(null);
     setError(null);
-    getPart(partNo).then(setP, (e: unknown) => setError(asError(e))); // A-09
-    exportPart(partNo).then((j) => setJson(JSON.stringify(j, null, 2)), () => {}); // A-10
+    getPart(partNo).then((v) => { if (alive) setP(v); }, (e: unknown) => { if (alive) setError(asError(e)); }); // A-09
+    exportPart(partNo).then((j) => { if (alive) setJson(JSON.stringify(j, null, 2)); }, () => {}); // A-10
+    return () => { alive = false; };
   }, [partNo]);
 
   async function copy() {
