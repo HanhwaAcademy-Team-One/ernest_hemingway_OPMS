@@ -309,7 +309,7 @@ def retry(
     from_processing: Annotated[bool, typer.Option(
         "--from-processing", help="processing으로 남은 건도 이어 간다(서버가 이 건을 돌리고 있지 않을 때만)")] = False,
 ) -> None:
-    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다. failed일 때만 시작한다.
+    """실패한 검토 건을 같은 thread에서 입력 없이 다시 실행한다(thread가 없으면 문서 입력으로 처음부터). failed일 때만 시작한다.
     --from-processing은 processing으로 남은 건도 잇는다. 서버가 영속 작업 큐(PostgreSQL 운영 DB)면 resume·retry 모두 서버가 이 건을
     돌리는 중일 때 거부하고, 대기 중·임대가 끝난 서버 작업을 넘겨받는다(CR-009 G27 ③, B3-FIX-B)."""
     with _pipeline() as (graph, ctx), _part_no_errors():

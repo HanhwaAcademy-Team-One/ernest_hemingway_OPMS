@@ -42,7 +42,7 @@ def plan(kind: JobKind, facts: RecoveryFacts) -> Plan:
     """G25 ④의 표(B3-FIX-B로 settle을 더했다).
     - start·retry: 그래프가 이미 review interrupt에서 멈춰 있으면 settle(첫 시도가 할 일을 다 했다. 다시 돌리면 그 사이 사람이
       재개해 다른 쪽이 잡은 processing을 가져간다, CR-009 마무리 db D1). 아니면 thread가 있으면 retry, 없으면 start(retry 작업은
-      thread가 없어도 retry: 같은 thread를 입력 없이 잇는다)
+      thread가 없어도 retry: service.retry_run이 thread가 있으면 입력 없이 잇고, 없으면 문서 입력으로 처음부터 돈다(maint-1))
     - 재개(apply·approve·reject·class·recheck): 그래프가 아직 그 라운드의 interrupt에서 멈춰 있으면 resume(재개 값을 아직
       소비하지 않았다), 아니면 retry(이미 소비했다. 같은 thread를 입력 없이 잇는다)
     - propose: fail_proposal"""

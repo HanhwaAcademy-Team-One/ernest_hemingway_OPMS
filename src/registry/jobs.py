@@ -97,7 +97,8 @@ class JobQueue(Protocol):
 
     def done(self, job: Job, *, abandoned: bool = False) -> None:
         """take로 꺼낸 작업이 끝났다(성공·실패 모두). 그 review_id의 다음 작업을 꺼낼 수 있게 깨운다.
-        꺼내지 않은 작업이면 RuntimeError. abandoned=True면 LeaseLost로 포기했다(G42): 영속 큐는 펜스 조건으로
+        꺼내지 않은 작업이면 RuntimeError. abandoned=True면 LeaseLost로 포기했거나(G42) 결과도 실패도 운영 DB에 쓰지 못했다
+        (runner.UNRECORDED, maint-1): 영속 큐는 펜스 조건으로
         running → queued(attempts 유지)로 돌리고(상한이면 failed), 다른 인스턴스가 이미 가져갔으면 아무것도 하지 않는다.
         영속 큐는 그 쓰기가 DB 오류로 실패해도 예외를 올리지 않고, 행을 '끝내는 중'으로 쥔 채 하트비트 회차마다 다시 쓴다
         (B3-FIX-B). 메모리 큐는 abandoned와 상관없이 보통 done과 같다."""
