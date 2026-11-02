@@ -98,6 +98,12 @@ export default function UploadPage() {
   const folderInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const toast = useToast();
+  // 화면을 떠나면 거짓. 올리기는 누른 목록대로 끝까지 하되, 늦게 끝나도 이미 다른 화면에 있는 사용자를 끌고 가지 않는다
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => { onPage.current = false; };
+  }, []);
 
   useEffect(() => {
     listSuppliers().then(setSuppliers, (e: unknown) => setError(asError(e))); // A-14
@@ -187,11 +193,12 @@ export default function UploadPage() {
     const warnings = [...(duplicates.length ? [`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`] : []), ...batchNotes];
     if (warnings.length) toast(warnings.join(' '), 'warn');
     if (failed || notStarted.length) {
-      setNotice({ failed, notStarted });
+      if (onPage.current) setNotice({ failed, notStarted });
+      else toast([...(failed ? [`${failed}개 파일을 올리지 못했습니다.`] : []), ...notStarted].join(' '), 'warn'); // 안내 줄이 없으니 토스트로
       return;
     }
     if (!warnings.length) toast(`${started}개 문서를 올리고 처리를 시작했습니다`);
-    navigate('/documents');
+    if (onPage.current) navigate('/documents');
   }
 
   return (

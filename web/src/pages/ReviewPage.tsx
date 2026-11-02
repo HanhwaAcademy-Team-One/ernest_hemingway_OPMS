@@ -73,6 +73,15 @@ export default function ReviewPage() {
   }, [reviewId]);
   useEffect(() => { void load(); }, [load]);
 
+  // 화면을 떠나거나 검토 건이 바뀌면 끊는다. 재개 대기(A-16)는 이 신호로 멈추고, 끊긴 뒤 도착한 결과로는 이동하지 않는다
+  // (늦게 끝난 결과가 이미 다른 화면에 있는 사용자를 끌고 가지 않게. 제안 대기와 같은 방식)
+  const pageCtrl = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    pageCtrl.current = ctrl;
+    return () => ctrl.abort();
+  }, [reviewId]);
+
   // 제안 생성은 실행기 작업이다. 진행 중인 제안이 있으면 A-18로 끝나기를 기다린 뒤 서버 값을 다시 읽는다(입력 중인 값은 두고 초안만 바꾼다)
   // 화면을 떠나거나 검토 건·제안이 바뀌면 대기를 끊고, 끊긴 대기의 결과·오류는 버린다(옛 검토 건으로 화면을 덮지 않는다)
   // 시간이 지나면 문구를 보이고 제안 카드에 '다시 확인'을 둔다(자동으로 끝없이 다시 묻지 않는다)
@@ -170,13 +179,15 @@ export default function ReviewPage() {
     inFlight.current = true;
     setBusy(kind);
     setError(null);
+    const signal = pageCtrl.current?.signal;
     try {
       const accepted = await start(name); // 202(새 작업) 또는 200(같은 작업)
       setModal(null);
-      const view = await waitForAction(accepted.action_id); // A-16
+      const view = await waitForAction(accepted.action_id, { signal }); // A-16
       setHistoryKey((k) => k + 1); // 결정 이력(A-20)을 다시 읽는다
       onResult(view);
     } catch (e) {
+      if (isAbort(e)) return; // 화면을 떠났다(결과는 처리 현황·결정 이력에서 본다)
       setModal(null);
       setError(asError(e));
       void load(true);
