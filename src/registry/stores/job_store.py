@@ -801,7 +801,8 @@ def supersede_for_cli(ops: SqlOpsRepo, review_id: str, *, from_: Collection[Task
     cli.py가 영속 큐일 때 부른다). ops.write_session() 하나(G7 잠금)에서: ⓐ 그 검토 건의 살아 있는 파이프라인 작업 행 읽기 →
     ⓑ 임대가 살아 있는 running이 있으면 ServerBusy(running, 아무것도 쓰지 않음) → ⓑ' 만료 running을 쥔 서버 프로세스가 다른 작업의
     하트비트를 임대 안에 썼으면 ServerBusy(alive, 25 R2) → ⓒ ops_repo._claim(s, …)으로 claim(지면 ReviewBusy, 롤백) → ⓓ queued와
-    만료 running만 attempts 펜스로 failed(superseded_by_cli). 펜스에 지면 ServerBusy(retaken)로 claim까지 롤백한다.
+    만료 running만 attempts 펜스로 failed(superseded_by_cli). 그 행의 api_action이 아직 진행 중이면 같은 세션에서 failed(superseded_by_cli)
+    (b3-fd). 펜스에 지면 ServerBusy(retaken)로 claim까지 롤백한다.
     넘겨받은 작업 수를 돌려준다. 그러면 CLI가 쥔 processing 아래에 회수될 작업 행이 남지 않는다(25 D1).
     시계: 신선/만료는 이 프로세스의 벽시계와 서버가 쓴 heartbeat_at의 비교다. 같은 호스트 전제(F6까지, db R6 (a)).
     남은 위험(25 R2): 노드가 멈춘 서버 프로세스가 그 작업 하나만 쥐고 있으면 살아 있다는 증거가 없어 넘겨받는다. 그 노드가 나중에
@@ -827,6 +828,8 @@ def supersede_for_cli(ops: SqlOpsRepo, review_id: str, *, from_: Collection[Task
                     .values(status="failed", error=SUPERSEDED_BY_CLI, updated_at=iso(now)))
             if s.execute(stmt).rowcount != 1:  # type: ignore[attr-defined]
                 raise ServerBusy(review_id, None, reason="retaken")
+            if row["action_id"]:  # b3-fd: 넘겨받은 재개 작업의 api_action도 끝낸다(GET /actions가 끝나고 enter_recovered를 막지 않게)
+                _fail_action(s, row["action_id"], SUPERSEDED_BY_CLI)
     return len(rows)
 
 

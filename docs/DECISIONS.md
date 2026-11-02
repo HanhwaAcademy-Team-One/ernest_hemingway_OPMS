@@ -1110,10 +1110,12 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 
 ### 사용자 반영 대기(3차)
 
+남은 것: (a)·(b)·(e)·(f). (c)·(d)는 11/02에 처리했다.
+
 - **(a) Terra 품질 확인**: `.env`에 `OPENAI_API_KEY`·`LANGSMITH_API_KEY`를 넣고 `uv run registry eval prepare` → `uv run python eval/run_eval.py --split smoke --repetitions 3`(기본 Terra). 수용 기준과 Sol 기준선은 D23·CR-011. 결과를 D23의 '실측(11/xx, Terra)'에 적는다. 안 되면 `.env`에 `LLM_MODEL=openai:gpt-6.1-sol`
 - **(b) 브라우저 확인**: 2차 묶음 (c) 목록 + BUG-005(작은 창 높이·접힌 레일), BUG-006(개발 화면 흐름, Swagger 'Try it out', 다른 포트의 페이지에서 쓰기 요청이 403), CR-010(제안 목록 → 그래프·표·키보드 → 판단·검토자 이름, 검토 화면 모든 조치가 입력한 이름으로 기록)
-- **(c) 운영 DB를 PostgreSQL로 바꾸는 시점**: 지금 `.env`의 `DATABASE_URL`은 SQLite다. 바꿀 때: 서버·CLI 끔 → `.env`의 `DATABASE_URL`을 `.env.example`의 PostgreSQL 줄로 → `uv run registry migrate schema --apply` → `uv run registry ping`. 지금 개발 DB는 11/02에 초기화돼 옮길 데이터가 거의 없으므로 새로 시작을 권한다(옮기려면 README의 `migrate ops-db`·`migrate checkpoints` 순서)
-- **(d) 평가 PostgreSQL 실제 확인**: `.env`에 `EVAL_DATABASE_URL`을 넣고 `uv run registry eval prepare` 앞뒤로 운영 DB 행 수가 같은지 본다(에이전트는 사용자 로컬 서비스를 쓰지 않아 testcontainers로만 확인했다)
+- **(c) 운영 DB를 PostgreSQL로 전환 — 11/02 처리(사용자 지시로 슈퍼바이저 실행)**: 서버·CLI가 꺼진 것을 확인 → `.env`의 `DATABASE_URL`을 `.env.example`의 PostgreSQL 줄로 바꾸고 **비밀번호 줄 아래로 옮김**(`${POSTGRES_PASSWORD}`는 python-dotenv가 위에서부터 채우므로 앞에 있으면 빈 값이 된다) → `migrate schema --apply`(0001_baseline → 0002_job, 표지 `registry_ops_marker`, 체크포인터 개정 9) → `migrate ops-db --from sqlite:///data/ops.sqlite --apply`(14표 모두 0행, 행 수·SHA-256 검증 통과) → `data/checkpoints.sqlite`는 0바이트라 `migrate checkpoints`를 건너뜀(돌리면 '체크포인트 파일이 아니다' 종료 코드 2) → `migrate reservations`·`parts`·`review-payloads`·`review-queue`·`sources` dry run 모두 0건 → `ping` ok(로캘 builtin `C.UTF-8`, HEAD `0002_job`) → `reconcile` '어긋난 건 없음' → API를 잠깐 띄워 `/api/health` ok 확인 뒤 끔. 되돌리기는 `.env`에 남긴 주석대로 `DATABASE_URL=sqlite:///data/ops.sqlite`(SQLite 파일은 읽기 전용으로만 열었다). 단위·gold 테스트는 `.env`와 무관하게 SQLite다(전환 뒤 다시 돌려 통과)
+- **(d) 평가 PostgreSQL 실제 확인 — 11/02 처리**: `.env`에 `EVAL_DATABASE_URL`(5433, `registry_eval`) → `registry eval prepare`(평가 Neo4j 노드 91개 삭제 뒤 온톨로지 0.3.0·시드 3품목, 평가 PostgreSQL 0002_job·`registry_eval_marker`). 앞뒤로 운영 PostgreSQL 20표(public·langgraph)의 정확한 행 수와 운영 Neo4j `:Part` 15개가 같았다
 - **(e) 운영 배포 때**: `settings.yaml` `api.request_guard.allowed_origins`를 `[]`로(5173은 개발 전용)
 - **(f) 정리**: `D:\opms_backup\`(초기화·샘플 백업), `D:\opms_wt\`(작업 폴더·메모·검토 기록), `D:\ernest_hemingway_OPMS_wt\`
 

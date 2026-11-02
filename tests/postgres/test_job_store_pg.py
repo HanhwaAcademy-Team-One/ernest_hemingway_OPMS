@@ -130,6 +130,21 @@ def test_supersede_on_postgres(pg_ops: SqlOpsRepo) -> None:
     assert [(r["status"], r["error"]) for r in jobs_of(pg_ops)] == [("failed", "superseded_by_cli")]
 
 
+def test_supersede_fails_the_action_of_a_taken_over_resume_on_postgres(pg_ops: SqlOpsRepo) -> None:
+    """b3-fd: 넘겨받은 재개 작업의 api_action도 같은 트랜잭션에서 failed(superseded_by_cli)."""
+    rid = review(pg_ops)
+    clock = Clock()
+    server = make_queue(pg_ops, clock)
+    decision = {"action": "approve", "reviewer": "kim", "review_round": 1}
+    pg_ops.create_action(action_id=f"{rid}-r1", review_id=rid, review_round=1, kind="approve", request=decision)
+    put(server, Job(rid, "approve", f"{rid}-r1", decision))
+    assert supersede_for_cli(pg_ops, rid, from_={"failed", "processing"}, settings=job_settings(),
+                             wall=clock.wall) == 1
+    action = pg_ops.get_action(f"{rid}-r1")
+    assert action is not None and (action["status"], action["error"]) == ("failed", "superseded_by_cli")
+    assert SqlJobAudit(pg_ops, job_settings(), wall=clock.wall).findings().orphans.action_ids == ()
+
+
 # ---------------------------------------------------------------- 실행기: 재시작을 넘어 잇기(PostgresSaver)
 
 
