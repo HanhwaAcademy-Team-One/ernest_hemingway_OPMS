@@ -1,0 +1,14 @@
+{
+  "source": "sample_23_hex_nut.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": null,
+  "props": {},
+  "expected_issue_codes": [
+    "low_confidence:-"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

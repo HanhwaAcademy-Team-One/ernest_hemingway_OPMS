@@ -1,0 +1,20 @@
+{
+  "source": "sample_03_new_hexbolt_en.xlsx",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 70.0,
+    "material": "SCM435",
+    "threadSize": "M14",
+    "strengthGrade": "8.8",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

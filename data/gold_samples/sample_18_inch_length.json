@@ -1,0 +1,20 @@
+{
+  "source": "sample_18_inch_length.md",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 19.99,
+    "material": "SUS304",
+    "threadSize": "M6",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "ZincPlated",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

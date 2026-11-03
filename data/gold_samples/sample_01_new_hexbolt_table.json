@@ -1,0 +1,20 @@
+{
+  "source": "sample_01_new_hexbolt_table.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 45.0,
+    "material": "SUS316",
+    "threadSize": "M8",
+    "strengthGrade": "A4-80",
+    "surfaceTreatment": "ZincPlated",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

@@ -1,0 +1,20 @@
+{
+  "source": "sample_04_new_flange_kv.md",
+  "inputs": {
+    "supplier": "SupplierC",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "pitch": null,
+    "length": 25.0,
+    "material": "SUS304",
+    "threadSize": "M10",
+    "strengthGrade": "A2-70",
+    "flangeDiameter": 21.0,
+    "surfaceTreatment": "ZincPlated"
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

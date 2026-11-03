@@ -1,0 +1,22 @@
+{
+  "source": "sample_16_m8_pitch_warning.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": 1.5,
+    "length": 35.0,
+    "material": "SUS304",
+    "threadSize": "M8",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "ZincPlated",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "cross_rule:pitch"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

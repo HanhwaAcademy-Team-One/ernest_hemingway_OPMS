@@ -1,0 +1,14 @@
+{
+  "source": "sample_24_price_notice.txt",
+  "inputs": {
+    "supplier": "SupplierD",
+    "supplier_part_no": null
+  },
+  "class_code": null,
+  "props": {},
+  "expected_issue_codes": [
+    "low_confidence:-"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

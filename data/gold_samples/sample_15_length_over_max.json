@@ -1,0 +1,22 @@
+{
+  "source": "sample_15_length_over_max.md",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 350.0,
+    "material": "SCM435",
+    "threadSize": "M20",
+    "strengthGrade": "8.8",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "out_of_range:length"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

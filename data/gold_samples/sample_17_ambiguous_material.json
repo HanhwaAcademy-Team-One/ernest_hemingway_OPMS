@@ -1,0 +1,23 @@
+{
+  "source": "sample_17_ambiguous_material.txt",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 30.0,
+    "material": null,
+    "threadSize": "M10",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "ambiguous:material",
+    "unresolved_concept:material"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}
