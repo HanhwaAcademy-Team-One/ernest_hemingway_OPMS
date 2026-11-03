@@ -55,7 +55,9 @@ def experiment_prefix(settings: Settings) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=["smoke", "full"], default="smoke")
+    # [2차] samples: 화면 테스트용 가상 사양서 15건(중복 case 제외). data/gold_samples 정답을
+    # build_dataset.py --split samples --gold-dir data/gold_samples --source-dir data/samples 로 올린 분할
+    parser.add_argument("--split", choices=["smoke", "full", "samples"], default="smoke")
     parser.add_argument("--repetitions", type=int, default=1, help="반복 수(기본 1, 발표용 수치만 3)")
     parser.add_argument("--max-concurrency", type=int, default=2)
     parser.add_argument("--ops-db", choices=OPS_DB_CHOICES, default="temp",
