@@ -1362,6 +1362,7 @@ api:
       - {method: POST, path: /api/v1/parts/search, max_bytes: 393216}     # CR-005
 ```
 
+- **xlsx의 병합 칸 상한**(KAN-79, `upload.max_merged_cells: 250000`, 0보다 큰 정수): openpyxl은 파일을 열면서 병합 범위의 모든 칸을 만들므로, `ExcelParser._check_merged_ranges`가 열기 전에 모든 ZIP 항목의 병합 범위(`mergeCell ref`)를 읽어 범위마다 행 수 × 열 수를 구하고 **파일 전체(모든 시트)**의 합계를 상한과 비교한다. 겹치는 범위도 범위마다 더한다. 넘으면 `ParseError`(검토 건 failed, 재시도하지 않음)다. 시트 수 상한은 연 뒤에 검사하므로 시트당이 아니라 파일 전체로 센다(시트를 나눠 우회하지 못한다). 기존 시트당 행 상한 검사(병합 범위가 덮는 행 수)는 그대로다. 처음 정한 값이고 운영하며 조정한다
 - **xlsx의 EOCD 선검사**: xlsx도 ZIP이라 `ExcelParser._check_archive`가 `ZipFile`을 열기 전에 같은 선검사(`parsing/zipdir.py`)를 한다. 항목 수가 `max_zip_entries`를 넘으면 `ParseError`(검토 건 failed), EOCD가 깨졌거나 `ZipFile` 열기가 실패하면 기존 메시지 '확장자는 xlsx인데 엑셀(ZIP) 파일이 아닙니다'다. 나머지 크기 합 검사는 그대로이고 gold xlsx는 상한 안이다. 선검사 규칙: EOCD 위치는 zipfile과 같은 규칙(끝 22바이트, 아니면 꼬리 22 + 65535바이트에서 마지막 서명, zip64 위치 표시는 EOCD 앞 20바이트), 중앙 디렉터리 시작 = EOCD 위치 − `cd_size`. zipfile은 EOCD 항목 수가 아니라 `cd_size` 바이트만큼 돌며 항목을 만들므로 `cd_size`에도 바이트 상한(항목 수 상한 × (46 + 경로 최대 글자 × 4 + 여유 512))을 두고, 연 뒤 `len(infolist())`와 zipfile의 `start_dir`이 선검사 값과 같은지 다시 본다
 
 **등록 순서(10 register)**: 아래 어느 단계에서든 롤백하면 `register_outcome="rolled_back"`과 해당 이슈(error, 단 `ontology_changed`는 warning)를 남기고 review로 돌아간다. 3-2만 예외로 `register_outcome="stale"`이고 dedupe로 돌아간다.
@@ -1871,7 +1872,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 0만 진행해라. 끝나면 CLAUDE.md�
                   supplier_part_taken: error, part_no_collision: error, duplicate_appeared: error, revalidation_failed: error}
    retry: {max_attempts: 3, initial_interval: 1.0, backoff: 2.0}
    llm: {temperature: null, reasoning_effort: low, max_calls_per_invocation: 3, request_timeout: 120}  # temperature null = 보내지 않음(D19), request_timeout은 임시값(D18)
-   upload: {max_bytes: 5000000, max_sheets: 5, max_rows_per_sheet: 500, max_blocks: 300}
+   upload: {max_bytes: 5000000, max_sheets: 5, max_rows_per_sheet: 500, max_merged_cells: 250000, max_blocks: 300}  # max_merged_cells는 KAN-79에서 더함
    api: {max_queue: 20}
    part_no: {prefix: "P-", digits: 11}   # CR-001에서 더함. 첫 발급 뒤에는 바꾸지 않는다(:Sequence에 기록해 검사, 10.3절)
    reconcile: {stale_reservation_days: 30}   # CR-001에서 더함. 보고 전용(11절 '예약 정합' ②)

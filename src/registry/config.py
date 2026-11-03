@@ -108,6 +108,7 @@ class UploadSettings(_Section):
     max_bytes: int
     max_sheets: int
     max_rows_per_sheet: int
+    max_merged_cells: int = Field(gt=0, strict=True)  # KAN-79. 파일 전체 병합 범위가 덮는 칸 합계(xlsx 열기 전 검사)
     max_blocks: int
     max_name_chars: int = Field(gt=0, strict=True)  # CR-006. 경로를 뗀 파일 이름 길이
     max_zip_entries: int = Field(gt=0, le=MULTIPART_MAX_FILES, strict=True)  # CR-006. ZIP 목록 항목 수(묶음·xlsx 공통)
