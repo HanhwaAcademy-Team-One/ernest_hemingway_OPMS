@@ -69,6 +69,7 @@ upload:
   max_bytes: 5000000
   max_sheets: 5
   max_rows_per_sheet: 500
+  max_merged_cells: 250000   # KAN-79. 파일 전체(모든 시트) 병합 범위가 덮는 칸(행 × 열) 합계. 열기 전 검사. 처음 정한 값이고 운영하며 조정한다
   max_blocks: 300
   max_name_chars: 255        # CR-006. 경로를 뗀 파일 이름 길이. A-01·CLI run은 거부, 묶음 항목은 건너뜀
   max_zip_entries: 500       # CR-006. ZIP 목록 항목 수(EOCD 선검사). 묶음 업로드와 xlsx 파서가 함께 쓴다

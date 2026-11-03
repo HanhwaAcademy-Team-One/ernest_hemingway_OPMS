@@ -448,18 +448,33 @@ def test_many_paragraphs_get_line_ranges_in_linear_time() -> None:
 EXCEL_SECONDS = 3.0
 
 
-def _with_merged_range(path: Path, ref: str) -> Path:
-    """첫 시트 XML의 sheetData 뒤에 병합 범위 하나를 넣는다(openpyxl로 만들면 만드는 쪽이 범위 전체를 채운다)."""
-    member = "xl/worksheets/sheet1.xml"
+def _with_merged_range(path: Path, *refs: str, sheet: int = 1) -> Path:
+    """sheet번째 시트 XML의 sheetData 뒤에 병합 범위들을 넣는다(openpyxl로 만들면 만드는 쪽이 범위 전체를 채운다)."""
+    member = f"xl/worksheets/sheet{sheet}.xml"
+    cells = "".join(f'<mergeCell ref="{ref}"/>' for ref in refs)
     with zipfile.ZipFile(path) as archive:
         items = [(info, archive.read(info)) for info in archive.infolist()]
+    assert member in {info.filename for info, _ in items}, member
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for info, data in items:
             if info.filename == member:
-                data = data.replace(b"</sheetData>", f'</sheetData><mergeCells count="1"><mergeCell ref="{ref}"/>'
+                data = data.replace(b"</sheetData>", f'</sheetData><mergeCells count="{len(refs)}">{cells}'
                                     f"</mergeCells>".encode())
             archive.writestr(info, data)
     return path
+
+
+@pytest.fixture
+def refuse_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    """열기 전에 거부되는지 본다. 시간을 재지 않고 load_workbook이 불리면 실패하게 한다(KAN-79)."""
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("병합 칸 상한은 openpyxl로 열기 전에 거부해야 한다")
+
+    monkeypatch.setattr(openpyxl, "load_workbook", refuse)
+
+
+def _merged_cells_parser(settings: Settings, max_merged_cells: int) -> ExcelParser:
+    return ExcelParser(settings.upload.model_copy(update={"max_merged_cells": max_merged_cells}))
 
 
 def test_sparse_xlsx_parses_in_time_proportional_to_its_values(tmp_path: Path, parsers: ParserRegistry) -> None:
@@ -489,6 +504,55 @@ def test_xlsx_merged_range_within_the_row_limit_still_fills_its_cells(tmp_path: 
     path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명", "규격"], ["볼트", "M8"], [None, "M10"]]}),
                               "A2:A3")
     assert [b["text"] for b in parsers.parse(path)] == ["품명: 규격", "볼트: M8", "볼트: M10"]
+
+
+def test_xlsx_wide_merged_range_within_the_row_limit_is_refused_before_opening(tmp_path: Path, settings: Settings,
+                                                                               parsers: ParserRegistry,
+                                                                               refuse_open: None) -> None:
+    """A1:XFD500(4.8KB 파일, 약 819만 칸)은 시트당 행 상한(500) 안이라 행 검사를 지나므로 칸 합계가 막는다(m3, KAN-79)."""
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), "A1:XFD500")
+    assert 500 <= settings.upload.max_rows_per_sheet and 500 * 16_384 > settings.upload.max_merged_cells
+    with pytest.raises(ParseError, match="칸 8,192,000개가 파일 상한"):
+        parsers.parse(path)
+
+
+def test_xlsx_with_full_row_merged_titles_still_parses(tmp_path: Path, settings: Settings,
+                                                       parsers: ParserRegistry) -> None:
+    """엑셀에서 줄 전체를 골라 병합한 제목 줄(A1:XFD1, 16,384칸)이 여러 개인 정상 파일은 통과한다(KAN-79 상한 근거)."""
+    refs = [f"A{r}:XFD{r}" for r in range(1, 6)]
+    assert len(refs) * 16_384 <= settings.upload.max_merged_cells
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["제목"], [], [], [], [], ["품명", "볼트"]]}), *refs)
+    assert [b["text"] for b in parsers.parse(path)] == ["제목=품명 | 제목=볼트"]
+
+
+@pytest.mark.parametrize("limit, refused", [(2, False), (1, True)])
+def test_xlsx_merged_cells_at_the_limit_pass_and_above_it_are_refused(limit: int, refused: bool, tmp_path: Path,
+                                                                     settings: Settings) -> None:
+    """A2:A3은 2칸이다. 합계가 상한과 같으면 통과하고 넘으면 거부한다."""
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명", "규격"], ["볼트", "M8"], [None, "M10"]]}),
+                              "A2:A3")
+    parser = _merged_cells_parser(settings, limit)
+    if refused:
+        with pytest.raises(ParseError, match="칸 2개가 파일 상한 1개"):
+            parser.parse(path)
+    else:
+        assert [b["text"] for b in parser.parse(path)] == ["품명: 규격", "볼트: M8", "볼트: M10"]
+
+
+def test_xlsx_merged_cells_are_summed_across_sheets(tmp_path: Path, settings: Settings, refuse_open: None) -> None:
+    """시트마다 상한 아래(4칸 ≤ 7)여도 파일 합계(8칸)가 넘으면 거부한다. 시트 수는 연 뒤에 검사하므로 시트를 늘려 우회하지 못한다."""
+    path = _xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]], "T": [["규격"]]})
+    path = _with_merged_range(_with_merged_range(path, "A1:B2", sheet=1), "A1:B2", sheet=2)
+    with pytest.raises(ParseError, match="칸 8개가 파일 상한 7개"):
+        _merged_cells_parser(settings, 7).parse(path)
+
+
+def test_xlsx_overlapping_merged_ranges_are_counted_each(tmp_path: Path, settings: Settings,
+                                                         refuse_open: None) -> None:
+    """겹치는 병합 범위도 openpyxl이 범위마다 칸을 만들므로 범위마다 더한다(합집합이 아니다)."""
+    path = _with_merged_range(_xlsx(tmp_path / "merged.xlsx", {"S": [["품명"]]}), "A1:B2", "A1:B2")
+    with pytest.raises(ParseError, match="칸 8개가 파일 상한 7개"):
+        _merged_cells_parser(settings, 7).parse(path)
 
 
 @pytest.mark.parametrize("ref", ["A:A", "1:3"])

@@ -4,9 +4,10 @@
 - 그 밖에는 값이 있는 첫 행을 머리글로 보고 그 아래 행마다 kind=table_row, text "머리글=값 | …"(빈 칸은 뺀다)
 - block_id는 "시트명!A3"처럼 표의 첫 열에 있는 그 행의 셀. sheet·cell을 채운다. 병합 셀은 왼쪽 위 값으로 채운다
 - 상한: ZIP 항목 수(settings.upload.max_zip_entries, 여는 앞의 EOCD 선검사 parsing/zipdir.py, CR-006), 압축 해제 크기 합
-  (settings.upload.max_bytes를 함께 쓴다), 시트 수, 시트당 값이 있는 행 수
+  (settings.upload.max_bytes를 함께 쓴다), 시트 수, 시트당 값이 있는 행 수, 파일 전체 병합 칸 수(max_merged_cells, KAN-79)
 - 격자를 만들지 않는다(원칙 16): 셀은 파일에 있는 것만 보고(최대 행 × 최대 열의 빈 셀을 만들지 않는다), openpyxl이 열면서
-  병합 범위의 모든 칸을 만들기 때문에 병합 범위가 덮는 행 수는 열기 전에 시트 XML에서 읽어 시트당 행 상한으로 막는다
+  병합 범위의 모든 칸을 만들기 때문에 병합 범위가 덮는 행 수(시트당 행 상한)와 칸 수 합계(파일 상한)는 열기 전에 시트 XML에서
+  읽어 막는다
 openpyxl은 defusedxml이 설치돼 있으면 XML 공격(엔티티 확장 등) 방어에 자동으로 쓴다. 파서를 만들 때 이를 확인한다.
 """
 
@@ -90,8 +91,9 @@ def merge_refs(source: IO[bytes]) -> list[str]:
     return refs
 
 
-def merged_row_span(ref: str) -> tuple[int, int]:
-    """병합 범위의 (첫 행, 끝 행). openpyxl이 열 수 없는 범위(열·행 전체, 거꾸로 된 범위 등)는 ParseError."""
+def merged_span(ref: str) -> tuple[int, int, int]:
+    """병합 범위의 (첫 행, 끝 행, 덮는 칸 수 = 행 수 × 열 수). openpyxl이 열 수 없는 범위(열·행 전체, 거꾸로 된 범위 등)는
+    ParseError."""
     try:
         min_col, min_row, max_col, max_row = range_boundaries(ref)
     except (ValueError, TypeError) as exc:
@@ -99,7 +101,7 @@ def merged_row_span(ref: str) -> tuple[int, int]:
     bounds = (min_col, min_row, max_col, max_row)
     if None in bounds or not (1 <= min_row <= max_row and 1 <= min_col <= max_col):
         raise ParseError(BAD_MERGE)
-    return min_row, max_row
+    return min_row, max_row, (max_row - min_row + 1) * (max_col - min_col + 1)
 
 
 def covered_rows(spans: list[tuple[int, int]]) -> int:
@@ -125,7 +127,7 @@ class ExcelParser:
 
     def parse(self, path: Path) -> list[Block]:
         self._check_archive(path)
-        self._check_merged_rows(path)
+        self._check_merged_ranges(path)
         try:
             book = openpyxl.load_workbook(path, data_only=True, keep_links=False)
         except (InvalidFileException, zipfile.BadZipFile, KeyError, ValueError, OSError) as exc:
@@ -164,10 +166,13 @@ class ExcelParser:
         if unpacked > self.upload.max_bytes:
             raise ParseError(f"압축을 푼 크기 {unpacked:,}바이트가 상한 {self.upload.max_bytes:,}바이트를 넘습니다")
 
-    def _check_merged_rows(self, path: Path) -> None:
-        """열기 전에 항목마다 병합 범위가 덮는 행 수를 시트당 행 상한과 비교한다. openpyxl은 열면서 병합 범위의 모든 칸을
-        만들어 상한 검사(_sheet_blocks)에 닿기 전에 시간·메모리를 다 쓴다. 시트 경로는 workbook 관계가 정하므로 모든 항목을 본다
-        (압축 해제 크기 합은 _check_archive가 이미 막았다). 값이 없는 병합 범위도 openpyxl이 칸을 만들므로 함께 센다."""
+    def _check_merged_ranges(self, path: Path) -> None:
+        """열기 전에 항목마다 병합 범위가 덮는 행 수를 시트당 행 상한과, 모든 항목의 병합 범위가 덮는 칸 수 합계를 파일 상한
+        (max_merged_cells, KAN-79)과 비교한다. openpyxl은 열면서 병합 범위의 모든 칸을 만들어 상한 검사(_sheet_blocks)에 닿기
+        전에 시간·메모리를 다 쓴다. 행 상한 안의 넓은 범위(A1:XFD500)나 시트를 나눈 범위는 칸 합계가 막는다(시트 수는 연 뒤에
+        검사하므로 시트당이 아니라 파일 전체로 센다). 겹치는 범위도 openpyxl이 범위마다 칸을 만들므로 범위마다 더한다.
+        시트 경로는 workbook 관계가 정하므로 모든 항목을 본다(압축 해제 크기 합은 _check_archive가 이미 막았다).
+        값이 없는 병합 범위도 openpyxl이 칸을 만들므로 함께 센다."""
         per_member: list[list[str]] = []
         try:
             with zipfile.ZipFile(path) as archive:
@@ -176,11 +181,15 @@ class ExcelParser:
                         per_member.append(merge_refs(stream))
         except ZIP_READ_ERRORS as exc:  # load_workbook이 같은 항목을 풀다 실패할 때와 같은 문구
             raise ParseError(f"엑셀 파일을 읽지 못했습니다({type(exc).__name__})") from exc
-        limit = self.upload.max_rows_per_sheet
+        limit, cell_limit, cells = self.upload.max_rows_per_sheet, self.upload.max_merged_cells, 0
         for refs in per_member:
-            rows = covered_rows([merged_row_span(ref) for ref in refs])
+            spans = [merged_span(ref) for ref in refs]
+            rows = covered_rows([(low, high) for low, high, _ in spans])
             if rows > limit:
                 raise ParseError(f"병합 셀 범위가 덮는 행 {rows}개가 시트당 행 상한 {limit}개를 넘습니다")
+            cells += sum(count for _, _, count in spans)
+        if cells > cell_limit:
+            raise ParseError(f"병합 셀 범위가 덮는 칸 {cells:,}개가 파일 상한 {cell_limit:,}개를 넘습니다")
 
     def _sheet_blocks(self, ws: Worksheet) -> list[Block]:
         grid = sheet_grid(ws)
