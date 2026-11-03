@@ -416,3 +416,60 @@ describe('재개 대기 중 화면을 떠나면', () => {
     expect(count(calls, 'GET', registered.action_id)).toBe(1);
   });
 });
+
+describe('빈 칸 저장·반영(D24: 빈 칸은 null = 근거 부족으로 값 없음)', () => {
+  /** 반영 요청 하나(202 → A-16 done)의 응답 */
+  const applied = (d: DraftView): [string, RegExp, Reply[]][] => {
+    const queued: ActionView = { action_id: `${d.review_id}-apply`, review_id: d.review_id, kind: 'apply', status: 'queued', result: null, error: null };
+    const done: ActionView = { ...queued, status: 'done', result: { review_status: 'in_review', review_round: d.review_round + 1, part_no: null, returned_issues: [] } };
+    return [['POST', /\/apply$/, [asAction(queued, 202)]], ['GET', /-apply$/, [asAction(done)]]];
+  };
+  /** 저장(A-05)은 그 키의 null 저장분을 돌려준다 */
+  const savedBlank = (key: string): [string, RegExp, Reply[]] =>
+    ['PATCH', /^\/drafts\/[^/]+$/, [asDraft(draftOf('spec03_round2', { [key]: null }))]];
+  const edits = (calls: Call[]) => (calls.find((c) => c.method === 'PATCH')?.body as { edits: unknown } | undefined)?.edits;
+  const saveAndWait = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: /^저장/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /서버에 반영 \(1\)/ })).toBeEnabled());
+  };
+
+  it('숫자 칸을 비우고 저장하면 ""가 아니라 null을 보내고, 반영 버튼이 켜진다', async () => {
+    const user = userEvent.setup();
+    const calls = open([draftOf('spec03_round2')], [savedBlank('length')]);
+    await screen.findByText('추출 속성 검증');
+    await user.clear(screen.getByLabelText('길이 값'));
+    await saveAndWait(user);
+    expect(edits(calls)).toEqual({ length: null });
+    expect(count(calls, 'POST', '/apply')).toBe(0);
+  });
+
+  it('공백만 넣고 저장해도 null을 보낸다', async () => {
+    const user = userEvent.setup();
+    const calls = open([draftOf('spec03_round2')], [savedBlank('length')]);
+    await screen.findByText('추출 속성 검증');
+    await user.clear(screen.getByLabelText('길이 값'));
+    await user.type(screen.getByLabelText('길이 값'), '   ');
+    await saveAndWait(user);
+    expect(edits(calls)).toEqual({ length: null });
+  });
+
+  it("개념형 칸에서 '선택 안 함'을 고르면 null을 보낸다(is_none 개념으로 바꾸지 않는다)", async () => {
+    const user = userEvent.setup();
+    const calls = open([draftOf('spec03_round2')], [savedBlank('surfaceTreatment')]);
+    await screen.findByText('추출 속성 검증');
+    await user.selectOptions(screen.getByLabelText('표면처리 값'), '');
+    await saveAndWait(user);
+    expect(edits(calls)).toEqual({ surfaceTreatment: null });
+  });
+
+  it('null 저장분을 반영하면 A-12를 한 번 보내고 검토 초안(A-04)을 다시 읽는다', async () => {
+    const user = userEvent.setup();
+    const withBlank = draftOf('spec03_round2', { length: null });
+    const calls = open([withBlank, draftOf('spec03_round2')], applied(withBlank));
+    await screen.findByText('추출 속성 검증');
+    await user.click(screen.getByRole('button', { name: /서버에 반영 \(1\)/ }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && /^\/drafts\/[^/]+$/.test(c.path))).toHaveLength(2));
+    expect(count(calls, 'POST', '/apply')).toBe(1);
+    expect(count(calls, 'PATCH', '')).toBe(0);
+  });
+});

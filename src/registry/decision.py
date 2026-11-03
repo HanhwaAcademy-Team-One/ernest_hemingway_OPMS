@@ -179,7 +179,7 @@ def _human_value(key: str, value: Any, base: Mapping[str, Any] | None) -> PropVa
     evidence = (base or {}).get("evidence") or {}
     return {
         "prop_key": key, "value": value, "unit": None, "raw_value": None if value is None else str(value),
-        "raw_unit": None, "candidates": None, "presence": "stated_none" if value is None else "stated",
+        "raw_unit": None, "candidates": None, "presence": "not_found" if value is None else "stated",
         "evidence": {"raw_text": evidence.get("raw_text"), "block_id": evidence.get("block_id"), "methods": ["human"],
                      "confidence": 1.0, "trace_id": None, "note": None},
     }

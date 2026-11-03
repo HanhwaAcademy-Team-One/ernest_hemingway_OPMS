@@ -165,7 +165,7 @@ def test_edits_merge_by_key_over_two_rounds(state: dict[str, Any], source: FakeO
     assert set(overrides) == {"length", "material"}
     assert overrides["material"]["raw_value"] == "SUS316"
     assert overrides["length"]["value"] is None
-    assert overrides["length"]["presence"] == "stated_none"  # null은 '값 없음으로 확정'
+    assert overrides["length"]["presence"] == "not_found"  # null은 '근거 부족으로 값 없음'(D24)
     assert overrides["length"]["evidence"]["methods"] == ["human"]
     assert overrides["length"]["evidence"]["confidence"] == 1.0
 

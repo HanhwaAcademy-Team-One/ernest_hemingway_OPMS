@@ -205,7 +205,10 @@ export default function ReviewPage() {
     inFlight.current = true;
     setBusy('save');
     try {
-      const edits = Object.fromEntries(typingKeys.map((k) => [k, local[k] ?? '']));
+      const edits = Object.fromEntries(typingKeys.map((k) => {
+        const v = local[k] ?? '';
+        return [k, v.trim() === '' ? null : v];
+      }));
       const next = await saveDraftEdits(reviewId, { edits, reviewer: name, review_round: d.review_round }); // A-05
       setDraft(next);
       setLocal({});
