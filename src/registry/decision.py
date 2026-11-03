@@ -22,6 +22,7 @@ State = Mapping[str, Any]
 AUTO_REVIEWER = "auto"
 _LEVEL_RANK = {"ok": 0, "warning": 1, "error": 2}
 _EMPTY_SIGNALS = {"direct_term": False, "distinguishing_ok": False, "competing": [], "sibling_evidence": []}
+HUMAN_BLANK_NOTE = "검토자가 비움"
 
 
 def current_round(state: State) -> int:
@@ -176,12 +177,16 @@ def _contract_error(state: State, decision: dict[str, Any], pinned: OntologySnap
 
 
 def _human_value(key: str, value: Any, base: Mapping[str, Any] | None) -> PropValue:
+    """사람 값. null(비운 칸)은 not_found라 원문 인용(raw_text)을 남기지 않는다(Evidence 불변식, D24).
+    block_id는 검토자가 무엇을 보고 비웠는지 원문에서 찾게 남기고, note로 표시한다. 비운 이유는 승인·반려 메모가 맡는다."""
     evidence = (base or {}).get("evidence") or {}
+    blank = value is None
     return {
-        "prop_key": key, "value": value, "unit": None, "raw_value": None if value is None else str(value),
-        "raw_unit": None, "candidates": None, "presence": "stated_none" if value is None else "stated",
-        "evidence": {"raw_text": evidence.get("raw_text"), "block_id": evidence.get("block_id"), "methods": ["human"],
-                     "confidence": 1.0, "trace_id": None, "note": None},
+        "prop_key": key, "value": value, "unit": None, "raw_value": None if blank else str(value),
+        "raw_unit": None, "candidates": None, "presence": "not_found" if blank else "stated",
+        "evidence": {"raw_text": None if blank else evidence.get("raw_text"), "block_id": evidence.get("block_id"),
+                     "methods": ["human"], "confidence": 1.0, "trace_id": None,
+                     "note": HUMAN_BLANK_NOTE if blank else None},
     }
 
 

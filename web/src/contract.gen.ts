@@ -63,7 +63,7 @@ export interface ReviewDecisionIn {
   comment?: string;
 }
 /**
- * A-05. 속성 키 단위로 덮어쓴다. 값 ""는 저장 취소, null은 '값 없음으로 확정'.
+ * A-05. 속성 키 단위로 덮어쓴다. 값 ""는 저장 취소, null은 '근거 부족으로 값 없음'(not_found).
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "DraftEditsIn".

@@ -189,6 +189,17 @@ def test_human_values_go_through_the_same_rules(ctx: RegistryContext) -> None:
     assert "out_of_range:length" in codes(out, "validate")
 
 
+def test_human_blank_concept_is_not_the_none_concept(ctx: RegistryContext) -> None:
+    """D24: 검토자가 비운 개념형 칸(null, not_found)은 is_none 개념(Plain)으로 채우지 않고 필수값 누락으로 남긴다.
+    원문의 '해당 없음'(LLM stated_none → Plain)은 test_stated_none_concept_is_the_none_concept가 본다."""
+    blank = pv("surfaceTreatment", None, presence="not_found", method="human", block=None)
+    out = run_both(ctx, state_of(pv("surfaceTreatment", "Zn"), overrides={"surfaceTreatment": blank}))
+    treatment = out["normalized"]["surfaceTreatment"]
+    assert treatment["value"] is None and treatment["presence"] == "not_found"
+    assert treatment["evidence"]["methods"][0] == "human"
+    assert "missing_required:surfaceTreatment" in codes(out, "validate")
+
+
 def test_property_outside_the_specs_passes_through_to_unknown_property(ctx: RegistryContext) -> None:
     out = run_both(ctx, state_of(pv("flangeDiameter", "17", "mm")))  # HexBolt에는 없는 속성
     assert out["normalized"]["flangeDiameter"]["value"] == "17"
