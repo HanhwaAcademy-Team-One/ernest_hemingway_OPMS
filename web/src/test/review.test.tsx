@@ -472,4 +472,19 @@ describe('빈 칸 저장·반영(D24: 빈 칸은 null = 근거 부족으로 값 
     expect(count(calls, 'POST', '/apply')).toBe(1);
     expect(count(calls, 'PATCH', '')).toBe(0);
   });
+
+  it("사람 값은 '검토자 입력', 비운 칸은 '검토자가 비움', LLM이 못 찾은 칸은 '원문에 없음'으로 보인다", async () => {
+  const d = draftOf('spec03_round2');
+  const blanked: DraftView = {
+    ...d,
+    properties: d.properties.map((p) => p.prop_key === 'surfaceTreatment'
+      ? { ...p, value: null, raw_value: null, raw_text: null, presence: 'not_found', source: 'override', methods: ['human'], confidence: 1 }
+      : p)
+  };
+  open([blanked]);
+  await screen.findByText('추출 속성 검증');
+  expect(screen.getByText(/검토자가 비움/)).toBeInTheDocument();
+  expect(screen.getAllByText(/원문에 없음/)).toHaveLength(2); // LLM이 못 찾은 피치·이면폭은 그대로
+  expect(screen.getAllByText(/검토자 입력/)).toHaveLength(2); // 예시의 사람 값인 재질·강도 등급
+  });
 });

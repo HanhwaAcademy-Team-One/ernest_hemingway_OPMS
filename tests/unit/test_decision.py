@@ -8,6 +8,7 @@ import pytest
 
 from registry import decision as d
 from registry import lifecycle
+from registry.decision import HUMAN_BLANK_NOTE
 from registry.issues import make_issue
 from registry.nodes import NODE_WRITES
 from registry.ontology.compiled import CompiledOntology
@@ -175,6 +176,15 @@ def test_edit_keeps_evidence_location_of_extracted_value(state: dict[str, Any], 
     delta = _decide(state, {"action": "edit", "reviewer": "kim", "edits": {"length": "30"}}, source)
     assert delta["overrides"]["length"]["evidence"]["raw_text"] == "M8-30"
     assert delta["overrides"]["length"]["evidence"]["block_id"] == "b2"
+
+
+def test_blank_edit_drops_quote_but_keeps_location(state: dict[str, Any], source: FakeOntologySource) -> None:
+    """D24: 비운 칸은 not_found라 원문 인용을 남기지 않는다(Evidence 불변식). 위치(block_id)는 남기고 note로 표시한다."""
+    state["extracted"]["length"]["evidence"] |= {"raw_text": "M8-30", "block_id": "b2"}
+    delta = _decide(state, {"action": "edit", "reviewer": "kim", "edits": {"length": None}}, source)
+    evidence = delta["overrides"]["length"]["evidence"]
+    assert (evidence["raw_text"], evidence["block_id"]) == (None, "b2")
+    assert evidence["note"] == HUMAN_BLANK_NOTE
 
 
 def test_set_class_clears_per_invalidation_table(state: dict[str, Any], source: FakeOntologySource) -> None:

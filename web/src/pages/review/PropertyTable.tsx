@@ -13,6 +13,12 @@ const FIELD: Record<Exclude<FieldState, 'none'>, [text: string, cls: string]> = 
   applied: ['반영됨', 'bg-status-ok-soft text-status-ok']
 };
 const PRESENCE: Record<PropertyView['presence'], string> = { stated: '원문에 있음', stated_none: '해당 없음 명시', not_found: '원문에 없음' };
+/** 사람 값(override)은 원문 여부 대신 검토자가 정했음을 보인다: 비우면 '검토자가 비움', 값을 넣으면 '검토자 입력'(D24).
+ *  사람 값의 presence(stated)는 '사람이 값을 정함'이지 '원문에 있음'이 아니다. 서버 값(source·presence)만 본다 */
+function presenceLabel(p: PropertyView): string {
+  if (p.source !== 'override') return PRESENCE[p.presence];
+  return p.presence === 'not_found' ? '검토자가 비움' : '검토자 입력';
+}
 
 function ConfidenceChip({ value, human }: { value: number; human: boolean }) {
   if (human) return <span className="px-1.5 py-0.5 rounded bg-status-ok-soft font-tabular-data text-label-sm text-status-ok">담당자</span>;
@@ -92,7 +98,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
                   </div>
                   <div className="col-span-2 flex flex-col min-w-0" title={p.raw_text ?? ''}>
                     <span className="font-label-sm text-label-sm text-on-surface truncate">{p.raw_text ?? '-'}</span>
-                    <span className="font-label-sm text-[10px] text-outline">{PRESENCE[p.presence]} · {p.methods.join('→')}</span>
+                    <span className="font-label-sm text-[10px] text-outline">{presenceLabel(p)} · {p.methods.join('→')}</span>
                   </div>
                   <div className="col-span-1 text-center"><ConfidenceChip value={p.confidence} human={p.source === 'override'} /></div>
                   <div className={`col-span-2 flex items-center justify-end gap-1 font-label-md text-label-md text-right ${cls}`}>
