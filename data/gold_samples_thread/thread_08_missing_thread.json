@@ -1,0 +1,22 @@
+{
+  "source": "thread_08_missing_thread.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 50.0,
+    "material": "SUS304",
+    "threadSize": null,
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "missing_required:threadSize"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

@@ -1,0 +1,22 @@
+{
+  "source": "diverse_02_m8_pitch_rule.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": 1.5,
+    "length": 25.0,
+    "material": "SCM435",
+    "threadSize": "M8",
+    "strengthGrade": "8.8",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "cross_rule:pitch"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

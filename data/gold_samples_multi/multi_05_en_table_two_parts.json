@@ -1,0 +1,46 @@
+{
+  "source": "multi_05_en_table_two_parts.md",
+  "inputs": {
+    "supplier": "SupplierA"
+  },
+  "parts": [
+    {
+      "part_no": 1,
+      "class_code": "HexBolt",
+      "props": {
+        "pitch": null,
+        "length": 50.0,
+        "material": "SUS316",
+        "threadSize": "M10",
+        "strengthGrade": "A4-70",
+        "surfaceTreatment": "Plain",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "block_ids": [
+        "b2"
+      ]
+    },
+    {
+      "part_no": 2,
+      "class_code": "HexFlangeBolt",
+      "props": {
+        "flangeDiameter": 25.0,
+        "length": 35.0,
+        "material": "SUS304",
+        "pitch": null,
+        "strengthGrade": "A2-70",
+        "surfaceTreatment": "ZincPlated",
+        "threadSize": "M12"
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "block_ids": [
+        "b3"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "source": "thread_03_ko_nasagyeong_space.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 80.0,
+    "material": "SCM435",
+    "threadSize": "M16",
+    "strengthGrade": "10.9",
+    "surfaceTreatment": "ZincChromate",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "inferred:threadSize"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

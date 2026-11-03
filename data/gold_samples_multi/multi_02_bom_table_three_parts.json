@@ -1,0 +1,65 @@
+{
+  "source": "multi_02_bom_table_three_parts.md",
+  "inputs": {
+    "supplier": "SupplierA"
+  },
+  "parts": [
+    {
+      "part_no": 1,
+      "class_code": "HexBolt",
+      "props": {
+        "pitch": null,
+        "length": 40.0,
+        "material": "SUS304",
+        "threadSize": "M10",
+        "strengthGrade": "A2-70",
+        "surfaceTreatment": "ZincPlated",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "block_ids": [
+        "b2"
+      ]
+    },
+    {
+      "part_no": 2,
+      "class_code": "HexFlangeBolt",
+      "props": {
+        "flangeDiameter": 21.0,
+        "length": 30.0,
+        "material": "SUS304",
+        "pitch": null,
+        "strengthGrade": "A2-70",
+        "surfaceTreatment": "Plain",
+        "threadSize": "M10"
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "block_ids": [
+        "b3"
+      ]
+    },
+    {
+      "part_no": 3,
+      "class_code": "HexBolt",
+      "props": {
+        "pitch": null,
+        "length": 70.0,
+        "material": "SCM435",
+        "threadSize": "M12",
+        "strengthGrade": "10.9",
+        "surfaceTreatment": "ZincChromate",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "block_ids": [
+        "b4"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "source": "diverse_09_missing_length_and_surface.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": null,
+    "material": "SUS316",
+    "threadSize": "M10",
+    "strengthGrade": "A4-70",
+    "surfaceTreatment": null,
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "missing_required:length",
+    "missing_required:surfaceTreatment"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

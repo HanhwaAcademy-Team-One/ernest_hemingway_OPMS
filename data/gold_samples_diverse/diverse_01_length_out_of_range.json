@@ -1,0 +1,22 @@
+{
+  "source": "diverse_01_length_out_of_range.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 350.0,
+    "material": "SUS304",
+    "threadSize": "M10",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "out_of_range:length"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

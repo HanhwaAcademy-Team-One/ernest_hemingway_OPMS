@@ -1,0 +1,29 @@
+﻿분할(split),gold 폴더,case,유형,부품 수,정답 클래스,기대 이슈,terms 동의어(개선 ①)
+thread,gold_samples_thread,thread_01_ko_hochingyeong,나사 규격 라벨 변형: 호칭경(mm),1,HexBolt,inferred:threadSize,추가(호칭경)
+thread,gold_samples_thread,thread_02_ko_nasa_hocing_M,라벨 변형: 나사 호칭(M표기),1,HexBolt,없음,보류(나사 호칭)
+thread,gold_samples_thread,thread_03_ko_nasagyeong_space,라벨 변형: 나사경(띄어쓴 mm),1,HexBolt,inferred:threadSize,보류(나사경)
+thread,gold_samples_thread,thread_04_en_thread_diameter,영문 라벨 변형: Thread diameter(mm),1,HexBolt,inferred:threadSize,추가(Thread diameter)
+thread,gold_samples_thread,thread_05_en_nominal_size_M,영문 라벨 변형: Nominal size(M표기),1,HexBolt,없음,보류(Nominal size)
+thread,gold_samples_thread,thread_06_ko_table,"표 형식, 라벨 변형: 나사 지름",1,HexBolt,inferred:threadSize,추가(나사 지름)
+thread,gold_samples_thread,thread_07_ko_sentence,"문장형, 라벨 변형: 나사 지름",1,HexBolt,inferred:threadSize,추가(나사 지름)
+thread,gold_samples_thread,thread_08_missing_thread,나사 규격 없음(오류),1,HexBolt,missing_required:threadSize,해당 없음
+thread,gold_samples_thread,thread_09_ko_label_exact_mm,대조군: 온톨로지 라벨 '나사 규격' + mm,1,HexBolt,inferred:threadSize,원래 있음(나사 규격)
+thread,gold_samples_thread,thread_10_en_label_exact_mm,대조군: 영문 라벨 'Thread size' + mm,1,HexBolt,inferred:threadSize,원래 있음(Thread size)
+diverse,gold_samples_diverse,diverse_01_length_out_of_range,범위 초과(길이 350),1,HexBolt,out_of_range:length,-
+diverse,gold_samples_diverse,diverse_02_m8_pitch_rule,M8 피치 규칙(1.5),1,HexBolt,cross_rule:pitch,-
+diverse,gold_samples_diverse,diverse_03_length_no_unit,길이 단위 생략,1,HexBolt,없음,-
+diverse,gold_samples_diverse,diverse_04_length_inch,길이 inch 환산,1,HexBolt,없음,-
+diverse,gold_samples_diverse,diverse_05_width_no_unit,이면폭 단위 생략,1,HexBolt,unit_assumed:widthAcrossFlats,-
+diverse,gold_samples_diverse,diverse_06_flange_complete,플랜지볼트 정상,1,HexFlangeBolt,없음,-
+diverse,gold_samples_diverse,diverse_07_flange_missing_diameter,플랜지 경 누락,1,HexFlangeBolt,missing_required:flangeDiameter,-
+diverse,gold_samples_diverse,diverse_08_missing_material,재질 누락,1,HexBolt,missing_required:material,-
+diverse,gold_samples_diverse,diverse_09_missing_length_and_surface,길이·표면처리 누락,1,HexBolt,"missing_required:length,missing_required:surfaceTreatment",-
+diverse,gold_samples_diverse,diverse_10_missing_strength_grade,강도 등급 누락,1,HexBolt,missing_required:strengthGrade,-
+diverse,gold_samples_diverse,diverse_11_en_flange,영문 플랜지볼트,1,HexFlangeBolt,없음,-
+diverse,gold_samples_diverse,diverse_12_ko_synonyms,한글 동의어(STS304·생지·6각볼트),1,HexBolt,없음,-
+diverse,gold_samples_diverse,diverse_13_en_synonyms,영문 동의어(Stainless 304·BOLT HEX),1,HexBolt,없음,-
+multi,gold_samples_multi,multi_01_text_two_parts,"텍스트, 품목 구역 2개",2,HexBolt/HexBolt,부품1: 없음; 부품2: 없음,-
+multi,gold_samples_multi,multi_02_bom_table_three_parts,BOM 표 3행(볼트·플랜지·볼트),3,HexBolt/HexFlangeBolt/HexBolt,부품1: 없음; 부품2: 없음; 부품3: 없음,-
+multi,gold_samples_multi,multi_03_bom_one_part_incomplete,"BOM 표 2행, 한 행 재질 누락",2,HexBolt/HexBolt,부품1: 없음; 부품2: missing_required:material,-
+multi,gold_samples_multi,multi_04_text_two_parts_with_notes,문장형 2품목 + 납기·배송 줄,2,HexBolt/HexFlangeBolt,부품1: inferred:threadSize; 부품2: 없음,-
+multi,gold_samples_multi,multi_05_en_table_two_parts,영문 BOM 표 2행,2,HexBolt/HexFlangeBolt,부품1: 없음; 부품2: 없음,-

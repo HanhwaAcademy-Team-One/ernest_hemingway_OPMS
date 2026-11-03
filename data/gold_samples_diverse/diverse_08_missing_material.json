@@ -1,0 +1,22 @@
+{
+  "source": "diverse_08_missing_material.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 60.0,
+    "material": null,
+    "threadSize": "M12",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "missing_required:material"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

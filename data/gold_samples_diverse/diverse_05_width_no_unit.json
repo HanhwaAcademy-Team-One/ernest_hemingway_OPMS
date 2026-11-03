@@ -1,0 +1,22 @@
+{
+  "source": "diverse_05_width_no_unit.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 45.0,
+    "material": "SUS304",
+    "threadSize": "M10",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": 17.0
+  },
+  "expected_issue_codes": [
+    "unit_assumed:widthAcrossFlats"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

@@ -1,0 +1,20 @@
+{
+  "source": "diverse_04_length_inch.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 50.8,
+    "material": "SUS304",
+    "threadSize": "M10",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "ZincPlated",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

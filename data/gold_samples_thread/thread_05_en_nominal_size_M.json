@@ -1,0 +1,20 @@
+{
+  "source": "thread_05_en_nominal_size_M.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 35.0,
+    "material": "SUS316",
+    "threadSize": "M10",
+    "strengthGrade": "A4-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

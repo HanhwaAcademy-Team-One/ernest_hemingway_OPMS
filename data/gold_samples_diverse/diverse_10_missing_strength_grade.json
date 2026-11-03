@@ -1,0 +1,22 @@
+{
+  "source": "diverse_10_missing_strength_grade.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 40.0,
+    "material": "SUS304",
+    "threadSize": "M12",
+    "strengthGrade": null,
+    "surfaceTreatment": "ZincPlated",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "missing_required:strengthGrade"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

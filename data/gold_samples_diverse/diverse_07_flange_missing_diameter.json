@@ -1,0 +1,22 @@
+{
+  "source": "diverse_07_flange_missing_diameter.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "flangeDiameter": null,
+    "length": 30.0,
+    "material": "SUS304",
+    "pitch": null,
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "threadSize": "M10"
+  },
+  "expected_issue_codes": [
+    "missing_required:flangeDiameter"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}
