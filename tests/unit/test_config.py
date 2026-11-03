@@ -445,6 +445,17 @@ def test_members_above_zip_entries_is_rejected(tmp_path: Path) -> None:
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
 
 
+def test_max_merged_cells_has_design_value(settings: Settings) -> None:
+    assert settings.upload.max_merged_cells == 250_000  # KAN-77·KAN-79: 파일 전체 합계 25만 칸
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"250000"'])
+def test_bad_max_merged_cells_is_rejected(tmp_path: Path, value: str) -> None:
+    path = _with_text(tmp_path, "  max_merged_cells: 250000 ", f"  max_merged_cells: {value} ")
+    with pytest.raises(ValidationError, match="max_merged_cells"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
 @pytest.mark.parametrize("value", ["0", "1001", "1.5", '"500"'])
 def test_bad_max_zip_entries_is_rejected(tmp_path: Path, value: str) -> None:
     path = _with_text(tmp_path, "  max_zip_entries: 500 ", f"  max_zip_entries: {value} ")

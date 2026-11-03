@@ -1108,7 +1108,7 @@ reconcile 검사 번호 전체: 1~5 예약(CR-001), 6·7a·7b·8 출처(CR-002),
 
 - **(m1) 먼저 올린 문서의 `duplicate_of`가 나중 문서를 가리킨다**: PRD는 '같은 해시의 이전 문서'인데 `ops_repo.find_earlier_doc`·`earlier_docs`가 '자기 말고 가장 먼저'를 고른다. `tests/unit/test_ops_web.py:228`이 지금 동작을 기대값으로 고정해 고치지 않았다(기대값 변경 금지). PRD대로 고칠지 정한다
 - **(m2) 문자열 value_patterns도 64자에서 자른 뒤 적용한다**(`compiled.apply_value_patterns`, 예: `'m ' + '1'*62 + 'x'` → `M111…1`). `test_compiled_api.py::test_apply_value_patterns_truncates_long_input`이 잘린 결과를 기대값으로 고정해 고치지 않았다. 숫자(#3)처럼 원문 유지로 바꿀지 정한다
-- **(m3) 행 500 안의 넓은 병합 범위**(A1:XFD500, 4.8KB 파일)가 154.6초·3.8GB를 쓴다. 막으려면 `settings.upload`에 병합 칸 수 또는 열 수 상한이 필요하다
+- **(m3) 행 500 안의 넓은 병합 범위**(A1:XFD500, 4.8KB 파일)가 154.6초·3.8GB를 쓴다. 막으려면 `settings.upload`에 병합 칸 수 또는 열 수 상한이 필요하다. → KAN-77·KAN-79(11/03)에서 파일 전체 병합 칸 수 합계 상한 `upload.max_merged_cells: 250000`(열기 전 검사)으로 반영했다
 - **(m4) 처리 현황의 상태별 칩**은 계약(DocumentPage)에 상태별 개수가 없어 쪽이 나뉘면 '이 쪽 기준' 안내만 한다. 정확한 수가 필요하면 계약에 상태별 개수를 더한다
 - **(m5) 재개 값을 쓰기 전에 실패한 라운드는 웹에서 다시 결정할 수 없다**(같은 라운드 api_action이 failed로 남아 같은 종류 200·다른 종류 409 ACTION_EXISTS, CLI resume만 됨). 기존 문제이고 PRD #web-api A-06 멱등 규칙(failed action_id를 다시 만들지)을 정해야 한다
 - **(m6) 이미 저장된 `:SupplierPart.key`**: 유니코드 대시가 든 키와 빈 키(`X|`) 노드는 #2 뒤 조회에 쓰이지 않는다. 읽기 전용 확인: `MATCH (sp:SupplierPart)-[:OF_SUPPLIER]->(s:Supplier) RETURN s.code, sp.supplier_part_no, sp.key`를 `stores.seed.supplier_part_key(code, supplier_part_no)`와 비교한다. 다르면 재계산 대상(두 노드가 같은 새 키가 되면 사람이 판단). 11/02에 초기화한 개발 DB는 ASCII 시드뿐이라 해당 없음
