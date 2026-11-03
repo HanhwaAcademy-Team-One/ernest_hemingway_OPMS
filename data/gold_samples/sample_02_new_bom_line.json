@@ -6,11 +6,12 @@
   },
   "class_code": "HexBolt",
   "props": {
-    "pitch": null,
     "length": 40.0,
     "material": "SCM435",
-    "threadSize": "M12",
+    "pitch": null,
     "strengthGrade": "10.9",
+    "surfaceTreatment": "ZincChromate",
+    "threadSize": "M12",
     "widthAcrossFlats": null
   },
   "expected_issue_codes": [],
