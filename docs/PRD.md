@@ -848,7 +848,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.3.0
+version: 0.4.0
 severity_defaults:
   missing_required: error
   out_of_range: error
