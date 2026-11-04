@@ -914,6 +914,7 @@ constraints:
   HexFlangeBolt:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
+    widthAcrossFlats: {required: false}
 
 # ontology/rules.yaml
 rules:

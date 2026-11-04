@@ -59,7 +59,7 @@ def test_parent_class_is_the_union_of_leaves_with_partial() -> None:
     order = [p["prop_key"] for p in ps.search_properties(BASE, "Bolt")]
     assert order[:4] == ["threadSize", "length", "material", "surfaceTreatment"]
     assert order.index("widthAcrossFlats") < order.index("flangeDiameter")  # HexBolt(코드순 앞) 먼저
-    assert props["flangeDiameter"]["partial"] and props["widthAcrossFlats"]["partial"]
+    assert props["flangeDiameter"]["partial"] and not props["widthAcrossFlats"]["partial"]  # 이면폭은 두 리프 모두에 있다
     assert not props["strengthGrade"]["partial"] and not props["threadSize"]["partial"]
 
 
@@ -86,7 +86,7 @@ def test_concept_options_list_groups_first_then_selectable() -> None:
 def test_blocking_flag_is_any_leaf_in_scope() -> None:
     props = {p["prop_key"]: p for p in ps.search_properties(SEARCH, "Fastener")}
     assert props["material"]["blocking"]  # Nut에서만 블로킹
-    assert props["widthAcrossFlats"]["key"] and props["widthAcrossFlats"]["partial"]
+    assert props["widthAcrossFlats"]["key"] and not props["widthAcrossFlats"]["partial"]  # Nut에서만 핵심, 리프 모두에 있다
 
 
 def test_unknown_class_is_class_not_found() -> None:

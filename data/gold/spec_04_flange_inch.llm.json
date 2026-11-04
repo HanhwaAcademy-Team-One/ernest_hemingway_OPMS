@@ -102,6 +102,17 @@
           "confidence": 0.95,
           "ambiguous": false,
           "note": null
+        },
+        {
+          "prop_key": "widthAcrossFlats",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
         }
       ],
       "supplier_part_no": null

@@ -13,6 +13,7 @@ constraints:
   HexFlangeBolt:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
+    widthAcrossFlats: {required: false}
   # CR-003 제안 01JD3A9Z8K7M6N5P4Q3R2S1T0V
   Nut:
     material:
