@@ -1,0 +1,15 @@
+﻿model,field,n,accuracy_mean
+before,length,30,1.0
+before,material,30,1.0
+before,pitch,30,1.0
+before,strengthgrade,30,1.0
+before,surfacetreatment,30,1.0
+before,threadsize,30,0.7667
+before,widthacrossflats,29,1.0
+after,length,30,1.0
+after,material,30,1.0
+after,pitch,30,1.0
+after,strengthgrade,30,1.0
+after,surfacetreatment,30,1.0
+after,threadsize,30,1.0
+after,widthacrossflats,30,1.0

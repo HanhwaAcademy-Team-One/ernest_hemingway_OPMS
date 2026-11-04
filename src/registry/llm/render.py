@@ -56,13 +56,25 @@ def allowed_hint(snapshot: CompiledOntology, allowed: list[dict[str, str]]) -> s
     return " / ".join(hints) or "-"
 
 
+# [CR-0XX 추가] 아래 format_hint 함수 전체: 온톨로지의 값 형식 규칙을 속성 표 마지막 열로 만든다
+def format_hint(snapshot: CompiledOntology, prop_key: str) -> str:
+    """온톨로지의 값 형식 규칙(string 속성의 pattern·value_patterns). 코드가 받아들이는 입력 형태를 모델에 알려 준다(CR-0XX).
+    예: "정규형 ^M[0-9]+(\\.[0-9]+)?$ ; 변환 입력 ^([0-9]+(\\.[0-9]+)?)\\s*mm$"."""
+    prop = snapshot.properties.get(prop_key)
+    if prop is None or prop.datatype != "string" or not (prop.pattern or prop.value_patterns):
+        return "-"
+    parts = ([f"정규형 {prop.pattern}"] if prop.pattern else []) + [f"변환 입력 {vp['match']}" for vp in prop.value_patterns]
+    return " ; ".join(parts).replace("|", "\\|")
+
+
 def property_specs_table(snapshot: CompiledOntology, specs: list[dict[str, Any]]) -> str:
-    """prop_key | 라벨 | 필수/선택 | 자료형 | 기준 단위 | 허용값(힌트) | 원문 표기 예(힌트)"""
+    """prop_key | 라벨 | 필수/선택 | 자료형 | 기준 단위 | 허용값(힌트) | 원문 표기 예(힌트) | 값 형식(온톨로지)"""  # [CR-0XX 변경] 마지막 열 추가
     rows = []
     for spec in specs:
         rows.append(" | ".join([spec["prop_key"], spec["label"], "필수" if spec["required"] else "선택", spec["datatype"],
                                 spec["canonical_unit"] or "-", allowed_hint(snapshot, spec["allowed"]),
-                                cell(term_texts(snapshot, spec["terms"]))]))
+                                cell(term_texts(snapshot, spec["terms"])),
+                                format_hint(snapshot, spec["prop_key"])]))  # [CR-0XX 변경] 마지막 열 값
     return "\n".join(rows)
 
 
@@ -100,4 +112,3 @@ def units_table(snapshot: CompiledOntology) -> str:
     """차원 | 단위 | 기준 단위. 차원순, 단위순."""
     return "\n".join(" | ".join([u.dimension, u.unit, u.canonical_unit])
                      for u in sorted(snapshot.units.values(), key=lambda u: (u.dimension, u.unit)))
-

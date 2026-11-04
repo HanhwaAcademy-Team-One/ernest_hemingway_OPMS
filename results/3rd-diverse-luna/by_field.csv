@@ -1,0 +1,17 @@
+﻿model,field,n,accuracy_mean
+before,flangediameter,9,1.0
+before,length,39,0.9231
+before,material,39,0.9231
+before,pitch,38,1.0
+before,strengthgrade,38,0.9211
+before,surfacetreatment,39,0.9231
+before,threadsize,39,0.9231
+before,widthacrossflats,29,1.0
+after,flangediameter,9,1.0
+after,length,39,0.9231
+after,material,39,0.9231
+after,pitch,38,1.0
+after,strengthgrade,38,0.9211
+after,surfacetreatment,39,0.9231
+after,threadsize,38,0.9211
+after,widthacrossflats,29,1.0

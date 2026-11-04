@@ -1,0 +1,15 @@
+﻿model,field,n,accuracy_mean
+luna,length,18,1.0
+luna,material,18,1.0
+luna,pitch,18,1.0
+luna,strengthgrade,18,1.0
+luna,surfacetreatment,18,1.0
+luna,threadsize,18,1.0
+luna,widthacrossflats,18,1.0
+terra,length,17,1.0
+terra,material,17,1.0
+terra,pitch,18,1.0
+terra,strengthgrade,18,1.0
+terra,surfacetreatment,18,1.0
+terra,threadsize,18,1.0
+terra,widthacrossflats,18,1.0

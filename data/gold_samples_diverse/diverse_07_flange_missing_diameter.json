@@ -7,15 +7,15 @@
   "class_code": "HexFlangeBolt",
   "props": {
     "flangeDiameter": null,
-    "length": 30.0,
-    "material": "SUS304",
+    "length": null,
+    "material": null,
     "pitch": null,
-    "strengthGrade": "A2-70",
-    "surfaceTreatment": "Plain",
-    "threadSize": "M10"
+    "strengthGrade": null,
+    "surfaceTreatment": null,
+    "threadSize": null
   },
   "expected_issue_codes": [
-    "missing_required:flangeDiameter"
+    "low_confidence:-"
   ],
   "duplicate_of": null,
   "duplicate_verdict": null

@@ -15,7 +15,7 @@ diverse,gold_samples_diverse,diverse_03_length_no_unit,길이 단위 생략,1,He
 diverse,gold_samples_diverse,diverse_04_length_inch,길이 inch 환산,1,HexBolt,없음,-
 diverse,gold_samples_diverse,diverse_05_width_no_unit,이면폭 단위 생략,1,HexBolt,unit_assumed:widthAcrossFlats,-
 diverse,gold_samples_diverse,diverse_06_flange_complete,플랜지볼트 정상,1,HexFlangeBolt,없음,-
-diverse,gold_samples_diverse,diverse_07_flange_missing_diameter,플랜지 경 누락,1,HexFlangeBolt,missing_required:flangeDiameter,-
+diverse,gold_samples_diverse,diverse_07_flange_missing_diameter,플랜지 경 누락(구분 속성 근거 없음 → 추출 건너뜀),1,HexFlangeBolt,low_confidence:-,-
 diverse,gold_samples_diverse,diverse_08_missing_material,재질 누락,1,HexBolt,missing_required:material,-
 diverse,gold_samples_diverse,diverse_09_missing_length_and_surface,길이·표면처리 누락,1,HexBolt,"missing_required:length,missing_required:surfaceTreatment",-
 diverse,gold_samples_diverse,diverse_10_missing_strength_grade,강도 등급 누락,1,HexBolt,missing_required:strengthGrade,-

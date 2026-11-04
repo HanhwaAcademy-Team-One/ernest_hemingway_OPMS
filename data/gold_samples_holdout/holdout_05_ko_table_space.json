@@ -1,0 +1,22 @@
+{
+  "source": "holdout_05_ko_table_space.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 100.0,
+    "material": "SUS304",
+    "threadSize": "M10",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "inferred:threadSize"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

@@ -1,0 +1,22 @@
+{
+  "source": "holdout_02_en_exact_label_space.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 65.0,
+    "material": "SUS304",
+    "threadSize": "M18",
+    "strengthGrade": "A2-70",
+    "surfaceTreatment": "Plain",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "inferred:threadSize"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

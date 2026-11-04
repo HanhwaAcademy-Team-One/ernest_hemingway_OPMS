@@ -1,0 +1,22 @@
+{
+  "source": "holdout_04_en_nominal_diameter_space.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "pitch": null,
+    "length": 75.0,
+    "material": "SUS316",
+    "threadSize": "M14",
+    "strengthGrade": "A4-70",
+    "surfaceTreatment": "ZincPlated",
+    "widthAcrossFlats": null
+  },
+  "expected_issue_codes": [
+    "inferred:threadSize"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null
+}

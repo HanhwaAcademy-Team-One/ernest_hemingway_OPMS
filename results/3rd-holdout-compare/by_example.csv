@@ -1,0 +1,13 @@
+﻿model,spec,n_repeats,errors,stable,distinct_outputs,class_code_out,issue_codes_out,cost_mean_usd,latency_mean_s,llm_calls_mean,class_match,prop_accuracy,issue_f1,duplicate_verdict_accuracy,no_fabrication,delta_class_match,delta_prop_accuracy,delta_issue_f1,delta_duplicate_verdict_accuracy,delta_no_fabrication
+luna,holdout_01_ko_exact_label_space,3,0,1,1,HexBolt,inferred:threadSize,0.000593,7.9381,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+terra,holdout_01_ko_exact_label_space,3,0,1,1,HexBolt,inferred:threadSize,0.005071,7.5398,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+luna,holdout_02_en_exact_label_space,3,0,1,1,HexBolt,inferred:threadSize,0.000632,9.3654,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+terra,holdout_02_en_exact_label_space,3,0,1,1,HexBolt,inferred:threadSize,0.005093,7.9137,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+luna,holdout_03_ko_jireum_space,3,0,1,1,HexBolt,inferred:threadSize,0.000617,8.0116,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+terra,holdout_03_ko_jireum_space,3,0,1,1,HexBolt,inferred:threadSize,0.005278,8.2999,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+luna,holdout_04_en_nominal_diameter_space,3,0,1,1,HexBolt,inferred:threadSize,0.000597,7.9686,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+terra,holdout_04_en_nominal_diameter_space,3,0,1,1,HexBolt,inferred:threadSize,0.005381,9.4041,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+luna,holdout_05_ko_table_space,3,0,1,1,HexBolt,inferred:threadSize,0.000576,7.4181,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+terra,holdout_05_ko_table_space,3,0,1,1,HexBolt,inferred:threadSize,0.005076,7.9123,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+luna,holdout_06_en_sentence_space,3,0,1,1,HexBolt,inferred:threadSize,0.000643,9.5561,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0
+terra,holdout_06_en_sentence_space,3,0,1,1,HexBolt,inferred:threadSize,0.00506,8.8906,2.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0

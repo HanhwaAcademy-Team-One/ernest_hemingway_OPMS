@@ -1,0 +1,17 @@
+﻿model,field,n,accuracy_mean
+luna,flangediameter,9,1.0
+luna,length,39,1.0
+luna,material,39,1.0
+luna,pitch,37,1.0
+luna,strengthgrade,39,1.0
+luna,surfacetreatment,39,1.0
+luna,threadsize,39,1.0
+luna,widthacrossflats,30,1.0
+terra,flangediameter,9,1.0
+terra,length,39,1.0
+terra,material,39,1.0
+terra,pitch,39,1.0
+terra,strengthgrade,38,1.0
+terra,surfacetreatment,39,1.0
+terra,threadsize,38,1.0
+terra,widthacrossflats,29,1.0

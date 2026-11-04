@@ -44,20 +44,25 @@ def experiment_metadata(settings: Settings, ontology_version: str, args: argpars
         "temperature": settings.llm.temperature, "reasoning_effort": settings.llm.reasoning_effort,
         "request_timeout": settings.llm.request_timeout,
         "repetitions": args.repetitions, "split": args.split, "dataset": DATASET,
-        "ops_db": args.ops_db,
+        "ops_db": args.ops_db, "tag": args.tag,
     }
 
 
-def experiment_prefix(settings: Settings) -> str:
+def experiment_prefix(settings: Settings, tag: str | None = None) -> str:
     v = prompt_versions()
-    return f"{settings.LLM_MODEL}-cm{v['class_mapping']}-ex{v['extract']}-rt{v['extract_retry']}"
+    base = f"{settings.LLM_MODEL}-cm{v['class_mapping']}-ex{v['extract']}-rt{v['extract_retry']}"
+    return f"{base}-{tag}" if tag else base
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     # [2차] samples: 화면 테스트용 가상 사양서 15건(중복 case 제외). data/gold_samples 정답을
     # build_dataset.py --split samples --gold-dir data/gold_samples --source-dir data/samples 로 올린 분할
-    parser.add_argument("--split", choices=["smoke", "full", "samples"], default="smoke")
+    # [3차] thread: 나사 규격(threadSize) 표기 변형 10건, diverse: 오류·누락·동의어 등 다양한 case 13건
+    # (data/gold_samples_thread|diverse + data/samples_thread|diverse), holdout: 개선 확인용 새 case 6건(data/*_holdout). 다중 품목(multi)은 State가 품목 1개 기준이라 아직 없다
+    parser.add_argument("--split", choices=["smoke", "full", "samples", "thread", "diverse", "holdout"], default="smoke")
+    parser.add_argument("--tag", default=None,
+                        help="실험 이름 끝에 붙일 꼬리표(예: before / after). 개선 전후 실험을 이름으로 구분한다")
     parser.add_argument("--repetitions", type=int, default=1, help="반복 수(기본 1, 발표용 수치만 3)")
     parser.add_argument("--max-concurrency", type=int, default=2)
     parser.add_argument("--ops-db", choices=OPS_DB_CHOICES, default="temp",
@@ -130,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
                                   llm=lambda _inputs: llm, work_dir=Path(work), shared_ops=shared_ops)
                 results = evaluate(
                     lambda inputs: run_target(inputs, deps), data=examples, evaluators=EVALUATORS,
-                    experiment_prefix=experiment_prefix(settings),
+                    experiment_prefix=experiment_prefix(settings, args.tag),
                     metadata=experiment_metadata(settings, compiled.version, args),
                     num_repetitions=args.repetitions, max_concurrency=args.max_concurrency, client=client)
         finally:
