@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { downloadDocumentSource } from '../../api/client';
 import type { BlockView, DocumentView } from '../../contract.gen';
 import { DownloadButton, Icon } from '../../components/ui';
-import SourceText from './SourceText';
+import SourceText, { ERROR_BG } from './SourceText';
 
 const position = (b: BlockView) => (b.sheet ? `${b.sheet}!${b.cell ?? ''}` : b.page ? `p${b.page}·${b.block_id}` : b.block_id);
 const groupOf = (b: BlockView) => (b.sheet ? `SHEET ${b.sheet}` : b.page ? `PAGE ${String(b.page).padStart(2, '0')}` : '원문');
@@ -63,14 +63,14 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
               <div className="flex flex-col font-label-md text-label-md text-on-surface leading-relaxed gap-1">
                 {rows.map((b) => {
                   const isHover = hover === b.block_id;
-                  const isErr = !hover && errorBlocks.has(b.block_id);
+                  const isErr = errorBlocks.has(b.block_id); // 다른 블록을 강조해도 오류 위치 문구·바탕색은 남긴다
                   return (
                     <div key={b.block_id} data-block={b.block_id} onMouseEnter={() => onHover(b.block_id)} onMouseLeave={() => onHover(null)}
-                      className={`p-1.5 rounded transition-colors flex items-baseline gap-space-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? 'bg-doc-highlight/70 text-slate-ink' : 'hover:bg-surface-container'}`}>
-                      <span className={`font-tabular-data text-[10px] w-14 shrink-0 truncate ${isErr ? 'text-status-review font-bold' : 'text-outline'}`}>{position(b)}</span>
+                      className={`p-1.5 rounded transition-colors flex items-baseline gap-space-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? ERROR_BG : 'hover:bg-surface-container'}`}>
+                      <span className={`font-tabular-data text-[10px] w-14 shrink-0 truncate ${isErr ? 'text-status-err font-bold' : 'text-outline'}`}>{position(b)}</span>
                       <div className="flex flex-col gap-0.5 min-w-0">
                         <span className="break-words">{b.text}</span>
-                        {isErr && <span className="font-body-sm text-body-sm text-status-review font-medium">※ 오류가 있는 속성의 근거 위치입니다</span>}
+                        {isErr && <span className="font-body-sm text-body-sm text-status-err font-medium">※ 오류가 있는 속성의 근거 위치입니다</span>}
                       </div>
                     </div>
                   );
