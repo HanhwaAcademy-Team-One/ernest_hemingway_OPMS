@@ -285,6 +285,10 @@ class OpsRepo(Protocol):
         """최근 올린 문서부터."""
         ...
 
+    def oldest_uploaded(self, limit: int) -> list[ReviewTaskRecord]:
+        """시작 대기(uploaded) 검토 건. 먼저 올린 문서부터 limit건(자동 시작, KAN-96)."""
+        ...
+
     # ---- B2-FIX-B: 목록(A-11·A-21)의 쪽 단위 묶음 읽기. 단건 메서드(get_source_doc·current_payload·find_earlier_doc·
     # latest_action)와 같은 뜻이고 키가 없으면 없는 것이다. 문장 수가 쪽 크기에 따라 늘지 않는다
     def source_docs_by_ids(self, doc_ids: Sequence[str]) -> dict[str, SourceDocRecord]:
@@ -1450,6 +1454,14 @@ class SqlOpsRepo:
             rows = s.execute(query.order_by(SourceDocRow.uploaded_at.desc(), ReviewTaskRow.review_id.desc())
                              .offset((page - 1) * size).limit(size)).all()
         return [_task_record(task, doc_no) for task, doc_no in rows], total
+
+    def oldest_uploaded(self, limit: int) -> list[ReviewTaskRecord]:
+        query = (select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow)
+                 .where(ReviewTaskRow.status == "uploaded")
+                 .order_by(SourceDocRow.uploaded_at, ReviewTaskRow.review_id).limit(limit))
+        with self.read_session() as s:
+            rows = s.execute(query).all()
+        return [_task_record(task, doc_no) for task, doc_no in rows]
 
     # ---- B2-FIX-B: 목록의 쪽 단위 묶음 읽기(read_session, 각 한 문장)
 

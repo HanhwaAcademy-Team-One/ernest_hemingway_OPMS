@@ -29,6 +29,7 @@ from registry.api import routes_history  # CR-004 A-20
 from registry.api import routes_queue  # CR-004 A-21
 from registry.api import routes_batches  # CR-006 A-26~A-28
 from registry.api import routes_proposal_review  # CR-010 A-33~A-35
+from registry.api.auto_start import AutoStarter  # KAN-96
 from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
@@ -72,9 +73,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
                                      proposal_graphs=backend.proposal_graphs)  # CR-010
+    starter = AutoStarter(app.state.services, settings.api.auto_start) if settings.api.auto_start.enabled else None
+    if starter is not None:
+        runner.subscribe(starter.wake)
+        starter.start()
     try:
         yield
     finally:
+        if starter is not None:
+            starter.close()  # 실행기보다 먼저(닫힌 대기열에 넣지 않게)
         runner.close()
         backend.close()
         app.state.services = None

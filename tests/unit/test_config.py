@@ -749,3 +749,35 @@ def test_proposal_review_section_rejects_unknown_or_missing_keys(tmp_path: Path,
 def test_proposal_review_section_is_immutable(settings: Settings) -> None:
     with pytest.raises(ValidationError):
         settings.proposal_review.web_decisions = False  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------- KAN-96 api.auto_start
+
+
+def _with_max_waiting(tmp_path: Path, value: str) -> Path:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    assert text.count("    max_waiting: 2\n") == 1, "settings.yaml에 api.auto_start.max_waiting이 하나 있어야 함"
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.replace("    max_waiting: 2\n", f"    max_waiting: {value}\n"), encoding="utf-8")
+    return path
+
+
+def test_auto_start_section_has_design_values(settings: Settings) -> None:
+    assert settings.api.auto_start.model_dump() == {"enabled": True, "max_waiting": 2, "retry_seconds": 30}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"2"', "true", "null"])
+def test_bad_max_waiting_is_rejected(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ValidationError, match="max_waiting"):
+        load_settings(environ=TEST_ENV, settings_path=_with_max_waiting(tmp_path, value), dotenv_path=None)
+
+
+@pytest.mark.parametrize(("value", "ok"), [("19", True), ("20", False), ("21", False)])
+def test_max_waiting_must_leave_room_in_the_queue(tmp_path: Path, value: str, ok: bool) -> None:
+    """자동 시작이 대기열(max_queue 20)을 다 채우면 사람 작업이 429를 받는다."""
+    path = _with_max_waiting(tmp_path, value)
+    if ok:
+        assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).api.auto_start.max_waiting == 19
+        return
+    with pytest.raises(ValidationError, match="max_queue"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)

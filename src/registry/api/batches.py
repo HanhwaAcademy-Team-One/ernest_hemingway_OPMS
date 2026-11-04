@@ -266,6 +266,7 @@ def _register(svc: ApiServices, source: _Source, prepared: _Prepared, supplier: 
                                 supplier_part_no=None, status="uploaded", batch_id=batch_id, relative_path=path)
     ops.finish_upload_batch(batch_id, member_count=len(prepared.members),
                             skipped=[_skip_view(s) for s in prepared.skipped])
+    svc.runner.notify()  # 자동 시작을 깨운다(KAN-96)
     return batch(svc, batch_id)
 
 

@@ -151,12 +151,29 @@ class RequestGuardSettings(_Section):
     allowed_origins: tuple[GuardOrigin, ...]
 
 
+class AutoStartSettings(_Section):
+    """시작 대기 문서 자동 시작(KAN-96, api/auto_start.py)."""
+
+    enabled: bool = Field(strict=True)
+    max_waiting: int = Field(ge=1, strict=True)
+    retry_seconds: float = Field(gt=0)  # 회차가 오류로 끝난 뒤 다시 볼 간격
+
+
 class ApiSettings(_Section):
     max_queue: int
     max_concurrent_downloads: int = Field(gt=0, strict=True)  # CR-006. 원본 내려받기·원문 보기 동시 수
     body_limit: BodyLimitSettings  # CR-006. 요청 본문 크기 상한(api/body_limit.py)
     runner_workers: int = Field(ge=1, le=MAX_RUNNER_WORKERS, strict=True)  # 실행기 작업 스레드 수(CR-008)
     request_guard: RequestGuardSettings  # BUG-006. Host·Origin·Content-Type 검사(api/guards.py)
+    auto_start: AutoStartSettings  # KAN-96. 시작 대기 문서 자동 시작
+
+    @model_validator(mode="after")
+    def _auto_start_leaves_room(self) -> ApiSettings:
+        """자동 시작이 대기열을 다 채우면 사람 작업이 429를 받는다. 자리를 남기도록 max_queue보다 작아야 한다."""
+        if self.auto_start.max_waiting >= self.max_queue:
+            raise ValueError(f"api.auto_start.max_waiting({self.auto_start.max_waiting})은 "
+                             f"api.max_queue({self.max_queue})보다 작아야 한다")
+        return self
 
 
 class PartNoSettings(_Section):
