@@ -12,7 +12,8 @@
     "surfaceTreatment": "ZincPlated",
     "flangeDiameter": 17.0,
     "pitch": null,
-    "strengthGrade": "A2-70"
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
   },
   "expected_issue_codes": [
     "duplicate_confirmed:-"
@@ -124,6 +125,12 @@
           "value": "A2-70",
           "unit": null,
           "raw_value": "A2-70",
+          "raw_unit": null
+        },
+        "widthAcrossFlats": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
           "raw_unit": null
         }
       },
