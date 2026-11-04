@@ -111,7 +111,9 @@ def upload(svc: ApiServices, filename: str | None, stream: BinaryIO, supplier: s
         raise ApiException(422, "UNKNOWN_SUPPLIER", str(exc), {"supplier": exc.supplier}) from exc
     review_id, _ = service.register_upload(svc.ctx, data, ext=ext, filename=name, supplier=supplier,
                                            supplier_part_no=supplier_part_no or None, status="uploaded")
-    return document(svc, _task(svc, review_id))
+    view = document(svc, _task(svc, review_id))
+    svc.runner.notify()  # 자동 시작을 깨운다(KAN-96). 응답은 기록한 그대로(uploaded)
+    return view
 
 
 def task_of_doc(svc: ApiServices, doc_id: str) -> ReviewTaskRecord:
@@ -126,22 +128,27 @@ def _not_processable(status: str | None) -> ApiException:
 
 
 def process(svc: ApiServices, doc_id: str) -> DocumentView:
-    """A-02. 대기열 자리를 먼저 잡고(가득 차면 429, 상태 그대로) 그 안에서 읽은 상태 → processing 조건부 전이(CR-008 P10).
-    동시에 온 요청 중 진 쪽은 409 INVALID_STATE(details.status는 다시 읽은 값)이고 자리를 돌려준다."""
+    """A-02. 넣기는 submit_start(자동 시작과 같은 경로). 진입에 지면 409 INVALID_STATE(details.status는 다시 읽은 값),
+    대기열이 가득 차면 429(상태 그대로)."""
     task = task_of_doc(svc, doc_id)
-    kind = PROCESSABLE.get(task["status"])
-    if kind is None:
+    if task["status"] not in PROCESSABLE:
         raise _not_processable(task["status"])
     try:
-        with svc.runner.slot() as submit:
-            try:
-                service.claim_review(svc.ctx, task["review_id"], from_={task["status"]})
-            except service.ReviewBusy as exc:
-                raise _not_processable(exc.status) from exc
-            _submit_claimed(svc, submit, Job(task["review_id"], kind), task)  # type: ignore[arg-type]
+        submit_start(svc, task)
+    except service.ReviewBusy as exc:
+        raise _not_processable(exc.status) from exc
     except QueueFull as exc:
         raise queue_full(exc) from exc
     return document(svc, _task(svc, task["review_id"]))
+
+
+def submit_start(svc: ApiServices, task: ReviewTaskRecord) -> None:
+    """A-02와 자동 시작(api/auto_start.py, KAN-96)이 함께 쓰는 넣기. 대기열 자리를 먼저 잡고(가득 차면 QueueFull, 상태 그대로)
+    그 안에서 읽은 상태 → processing 조건부 전이(CR-008 P10). 진 쪽은 service.ReviewBusy이고 자리를 돌려준다."""
+    kind = PROCESSABLE[task["status"]]
+    with svc.runner.slot() as submit:
+        service.claim_review(svc.ctx, task["review_id"], from_={task["status"]})
+        _submit_claimed(svc, submit, Job(task["review_id"], kind), task)  # type: ignore[arg-type]
 
 
 def _submit_claimed(svc: ApiServices, submit: Callable[[Job], None], job: Job, before: ReviewTaskRecord) -> None:

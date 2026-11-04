@@ -152,6 +152,12 @@ def run(
         with _part_no_errors():
             review_id, _ = service.register_upload(ctx, data, ext=ext, filename=name, supplier=supplier,
                                                    supplier_part_no=supplier_part_no or None, status="uploaded")
+            try:  # 서버 자동 시작(KAN-96)과 같은 조건부 전이로 먼저 진입한다. 지면 서버가 이 문서를 처리한다
+                service.claim_review(ctx, review_id, from_={"uploaded"})
+            except service.ReviewBusy as exc:
+                typer.echo(f"검토 건 {review_id}은(는) 서버가 먼저 처리를 시작했습니다(지금 {exc.status}). "
+                           "문서 현황에서 확인하세요", err=True)
+                raise typer.Exit(1) from exc
             _report(service.start_document(graph, ctx, review_id))
 
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { listSuppliers, processDocument, uploadBatch, uploadDocument } from '../api/client';
+import { useNavigate } from 'react-router-dom';
+import { listSuppliers, uploadBatch, uploadDocument } from '../api/client';
 import type { DocumentView, SupplierView, UploadBatchView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
 
@@ -27,8 +27,7 @@ const GUIDES = [
   { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` },
   { icon: 'folder_zip', color: 'text-primary', title: '압축(zip) · 폴더', desc: '지원 형식만 문서로 등록, OS 파일·숨김 파일은 건너뜀' }
 ];
-const QUEUE_FULL = 'QUEUE_FULL'; // A-02의 429 오류 코드(서버 계약)
-const START_HINT = '문서 현황에서 처리 시작을 누르세요';
+const AUTO_START_HINT = '대기열에 자리가 나면 자동으로 처리를 시작합니다'; // 서버 자동 시작(KAN-96)
 const STEPS = ['문서 수집 & 형식 확인', '파싱 · 분류 · 속성 추출', '정규화 · 검증 · 중복 판정', '담당자 검토 → 등록'];
 
 /** 폴더 묶음의 파일 하나와 그 상대 경로(webkitRelativePath) */
@@ -52,21 +51,12 @@ interface Row {
   supplierPartNo: string;
 }
 
-/** 업로드 뒤 처리 시작(A-02)을 못 한 파일의 안내. 문서는 uploaded로 남아 문서 현황에서 이어 간다 */
-function startFailure(name: string, e: ShownError): string {
-  if (e.code === QUEUE_FULL) return `${name}: 올렸지만 처리 대기열이 가득 차 시작하지 못했습니다. ${START_HINT}`;
-  return `${name}: 올렸지만 처리를 시작하지 못했습니다(${e.message}). ${START_HINT}`;
-}
-/** 묶음 문서의 처리 시작(A-02)이 QUEUE_FULL에서 멈췄을 때. 남은 문서는 uploaded('처리 대기')로 남는다 */
-const queueFullNotice = (batch: string, left: number) =>
-  `묶음 ${batch}: 처리 대기열이 가득 차 ${left}건은 '처리 대기'로 남았습니다. ${START_HINT}`;
 /** 묶음에 건너뛴 항목이 있을 때(이유는 문서 현황의 묶음 칩에서 서버 값으로 본다) */
 const skippedNotice = (b: UploadBatchView) =>
   `묶음 ${b.filename}: 문서 ${b.documents.length}건, 건너뜀 ${b.skipped.length}건(문서 현황의 묶음 칩에서 확인)`;
 
 interface Notice {
   failed: number; // 올리기 실패로 목록에 남은 파일 수
-  notStarted: string[]; // startFailure 문장
 }
 
 let nextId = 1;
@@ -126,16 +116,15 @@ export default function UploadPage() {
 
   /** 행을 하나씩 올린다(차례대로, CR-008 P11). 한 행의 실패가 나머지를 멈추지 않는다(D7):
    * 올라간 행은 목록에서 빼고(다시 눌러도 다시 올라가지 않는다), 올리기에 실패한 행은 서버 문장과 함께 남긴다.
-   * 단건은 A-01, 묶음(압축·폴더)은 A-26으로 올리고, 받은 문서마다 A-02로 처리를 시작한다 */
+   * 단건은 A-01, 묶음(압축·폴더)은 A-26으로 올린다. 처리 시작은 서버가 자동으로 한다(KAN-96) */
   async function start() {
     setBusy(true);
     setError(null);
     setNotice(null);
     const duplicates: string[] = [];
-    const notStarted: string[] = [];
-    const batchNotes: string[] = []; // 묶음의 건너뜀·대기열 가득 참. 토스트로도 알린다
+    const batchNotes: string[] = []; // 묶음의 건너뜀. 토스트로도 알린다
     let failed = 0;
-    let started = 0;
+    let uploaded = 0;
     const fail = (f: Row, e: unknown) => {
       failed += 1;
       update(f.id, { failure: asError(e).message });
@@ -150,13 +139,8 @@ export default function UploadPage() {
           continue;
         }
         setFiles((prev) => prev.filter((r) => r.id !== f.id));
+        uploaded += 1;
         if (doc.duplicate_of) duplicates.push(`${f.name} → ${doc.duplicate_of.doc_no}`);
-        try {
-          await processDocument(doc.doc_id); // A-02
-          started += 1;
-        } catch (e) {
-          notStarted.push(startFailure(f.name, asError(e)));
-        }
         continue;
       }
       let batch: UploadBatchView;
@@ -169,35 +153,21 @@ export default function UploadPage() {
         continue;
       }
       setFiles((prev) => prev.filter((r) => r.id !== f.id));
+      uploaded += batch.documents.length;
       if (batch.skipped.length) batchNotes.push(skippedNotice(batch));
       for (const doc of batch.documents) {
         if (doc.duplicate_of) duplicates.push(`${doc.relative_path ?? doc.filename} → ${doc.duplicate_of.doc_no}`);
-      }
-      for (const [i, doc] of batch.documents.entries()) {
-        try {
-          await processDocument(doc.doc_id); // A-02
-          started += 1;
-        } catch (e) {
-          const err = asError(e);
-          if (err.code === QUEUE_FULL) { // 대기열이 찼으면 이 묶음의 남은 처리 요청은 보내지 않는다(문서는 이미 올라갔다)
-            const message = queueFullNotice(batch.filename, batch.documents.length - i);
-            notStarted.push(message);
-            batchNotes.push(message);
-            break;
-          }
-          notStarted.push(startFailure(doc.relative_path ?? doc.filename, err));
-        }
       }
     }
     setBusy(false);
     const warnings = [...(duplicates.length ? [`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`] : []), ...batchNotes];
     if (warnings.length) toast(warnings.join(' '), 'warn');
-    if (failed || notStarted.length) {
-      if (onPage.current) setNotice({ failed, notStarted });
-      else toast([...(failed ? [`${failed}개 파일을 올리지 못했습니다.`] : []), ...notStarted].join(' '), 'warn'); // 안내 줄이 없으니 토스트로
+    if (failed) {
+      if (onPage.current) setNotice({ failed });
+      else toast(`${failed}개 파일을 올리지 못했습니다.`, 'warn'); // 안내 줄이 없으니 토스트로
       return;
     }
-    if (!warnings.length) toast(`${started}개 문서를 올리고 처리를 시작했습니다`);
+    if (!warnings.length) toast(`${uploaded}개 문서를 올렸습니다. ${AUTO_START_HINT}`);
     if (onPage.current) navigate('/documents');
   }
 
@@ -398,20 +368,12 @@ export default function UploadPage() {
   );
 }
 
-/** 업로드가 끝났지만 일부가 실패했거나 처리를 시작하지 못했을 때의 요약(경고 톤). 화면을 옮기지 않고 남겨 둔다 */
+/** 업로드가 끝났지만 일부를 올리지 못했을 때의 요약(경고 톤). 화면을 옮기지 않고 남겨 둔다 */
 function NoticeLine({ notice }: { notice: Notice }) {
   return (
     <div aria-live="polite" className="p-space-md rounded-lg bg-status-review-soft flex items-start gap-space-sm">
       <Icon name="warning" className="text-status-review" size={20} />
-      <div className="flex flex-col gap-space-xs min-w-0">
-        {notice.failed > 0 && (
-          <span className="font-body-md-bold text-body-md-bold text-on-surface">{`올리지 못한 파일 ${notice.failed}개가 목록에 남았습니다. 다시 누르면 남은 파일만 올립니다.`}</span>
-        )}
-        {notice.notStarted.map((m) => <span key={m} className="font-body-md text-body-md text-on-surface">{m}</span>)}
-        {notice.notStarted.length > 0 && (
-          <Link to="/documents" className="self-start font-body-sm text-body-sm text-primary hover:underline">문서 현황으로 가기</Link>
-        )}
-      </div>
+      <span className="font-body-md-bold text-body-md-bold text-on-surface">{`올리지 못한 파일 ${notice.failed}개가 목록에 남았습니다. 다시 누르면 남은 파일만 올립니다.`}</span>
     </div>
   );
 }

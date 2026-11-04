@@ -28,7 +28,7 @@ function detail(d: DocumentView): [string, string] {
   const n = STAGE_ORDER.indexOf(stage) + 1;
   switch (d.status) {
     case 'processing': return [`${n}/${TOTAL} ${STAGE_LABELS[stage]} 중`, d.last_action ? '검토 결정을 반영하는 중입니다' : '처리 중인 단계는 2초마다 갱신됩니다'];
-    case 'uploaded': return ['처리 대기', '처리 요청 전입니다'];
+    case 'uploaded': return ['처리 대기', '대기열에 자리가 나면 자동으로 시작합니다'];
     case 'failed': return [`${n}/${TOTAL} ${STAGE_LABELS[stage]} 실패`, `"${d.failed_reason ?? '원인 미상'}"`];
     case 'in_review': return [`${n}/${TOTAL} 담당자 검토 대기`, `검토 라운드 ${d.review_round} · 검토 화면에서 확인 후 승인하세요`];
     case 'needs_review': return ['자동 평가에서 보류', '오류가 남아 승인하지 않았습니다'];
@@ -45,9 +45,11 @@ function progress(d: DocumentView): [string, string] {
   return [`Stage ${Math.min(done + 1, TOTAL)} / ${TOTAL}`, `${Math.round((done / TOTAL) * 100)}%`];
 }
 
-type MetricKey = 'all' | 'processing' | 'review' | 'registered' | 'failed';
-const METRICS: { key: MetricKey; label: string; icon: string; tone: string; bar: string; soft: string; unit: string }[] = [
-  { key: 'all', label: '전체 문서', icon: 'folder_open', tone: 'text-on-surface', bar: 'bg-primary', soft: 'bg-surface-container', unit: '건' },
+type MetricKey = 'all' | 'waiting' | 'processing' | 'review' | 'registered' | 'failed';
+const METRICS: { key: MetricKey; label: string; icon: string; tone: string; head?: string; bar: string; soft: string; unit: string }[] = [
+  { key: 'all', label: '전체 문서', icon: 'folder_open', tone: 'text-on-surface', head: 'text-on-surface-variant', bar: 'bg-primary', soft: 'bg-surface-container', unit: '건' },
+  // 처리 요청 전(uploaded). 대기열에 자리가 나면 서버가 자동으로 시작하므로(KAN-96) 처리 중과 따로 센다
+  { key: 'waiting', label: '시작 대기', icon: 'hourglass_empty', tone: 'text-outline', head: 'text-on-surface-variant', bar: 'bg-outline', soft: 'bg-slate-sunk', unit: '대기열' },
   { key: 'processing', label: '처리 중', icon: 'autorenew', tone: 'text-status-proc', bar: 'bg-status-proc', soft: 'bg-status-proc-soft', unit: '자동 진행' },
   { key: 'review', label: '검토 대기', icon: 'assignment_late', tone: 'text-status-review', bar: 'bg-status-review', soft: 'bg-status-review-soft', unit: '검토 필요' },
   { key: 'registered', label: '등록 완료', icon: 'check_circle', tone: 'text-status-ok', bar: 'bg-status-ok', soft: 'bg-status-ok-soft', unit: '부품 등록' },
@@ -77,9 +79,9 @@ export default function StatusPage() {
     }
   }, [page]);
   useEffect(() => { void load(); }, [load]);
-  // 처리 중인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
+  // 처리 중이거나 시작 대기(서버가 자동으로 시작한다, KAN-96)인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
   const docs = data?.items ?? null;
-  const polling = !!docs?.some((d) => d.status === 'processing');
+  const polling = !!docs?.some((d) => d.status === 'processing' || d.status === 'uploaded');
   usePolling(() => { void load(); }, POLL_MS, polling);
 
   // 처리를 요청 중인 문서. 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
@@ -94,7 +96,10 @@ export default function StatusPage() {
       await processDocument(d.doc_id); // A-02: uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
       await load();
     } catch (e) {
-      setError(asError(e));
+      const err = asError(e);
+      // 자동 시작(KAN-96)이나 다른 화면이 먼저 시작했으면 409다. 다시 읽은 목록이 새 상태를 보이므로 오류로 띄우지 않는다
+      if (err.code === 'INVALID_STATE') await load();
+      else setError(err);
     } finally {
       starting.current.delete(d.doc_id);
       setStartingIds(new Set(starting.current));
@@ -108,7 +113,8 @@ export default function StatusPage() {
   const has = (...s: DocStatus[]) => list.filter((d) => s.includes(d.status)).length;
   const count: Record<MetricKey, number> = {
     all: total,
-    processing: has('processing', 'uploaded'),
+    waiting: has('uploaded'),
+    processing: has('processing'),
     review: has('in_review', 'needs_review'),
     registered: has('registered'),
     failed: has('failed', 'rejected')
@@ -152,10 +158,10 @@ export default function StatusPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-space-md">
-        {METRICS.map((m, i) => (
-          <div key={m.key} className={`p-space-md rounded bg-surface-container-lowest shadow-sm flex flex-col justify-between ${i === 4 ? 'col-span-2 md:col-span-1' : ''}`}>
-            <div className={`flex items-center justify-between ${m.key === 'all' ? 'text-on-surface-variant' : m.tone}`}>
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-space-md">
+        {METRICS.map((m) => (
+          <div key={m.key} className="p-space-md rounded bg-surface-container-lowest shadow-sm flex flex-col justify-between">
+            <div className={`flex items-center justify-between ${m.head ?? m.tone}`}>
               <span className="font-label-sm text-label-sm uppercase font-semibold">{m.label}</span>
               <Icon name={m.icon} className={m.key === 'processing' && count.processing ? 'animate-spin' : ''} />
             </div>

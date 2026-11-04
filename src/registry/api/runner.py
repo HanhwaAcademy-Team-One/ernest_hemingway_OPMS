@@ -140,6 +140,7 @@ class Runner:
         self._threads: list[threading.Thread] = []
         self._stack = ExitStack()  # 그래프(체크포인터). 스레드 모드는 start(), 동기 모드는 첫 파이프라인 작업 때 연다
         self._graph: Graph | None = None
+        self._listeners: list[Callable[[], None]] = []  # 자리가 났거나 시작 대기 문서가 생겼을 때 부를 함수(KAN-96)
 
     # ------------------------------------------------------------ 넣기
 
@@ -157,6 +158,18 @@ class Runner:
     def worker_names(self) -> tuple[str, ...]:
         """살아 있는 작업 스레드 이름(start 전·close 뒤·동기 모드는 빈 값)."""
         return tuple(t.name for t in self._threads if t.is_alive())
+    
+    def subscribe(self, listener: Callable[[], None]) -> None:
+        """notify 때 부를 함수를 더한다. 자동 시작(api/auto_start.py)이 깨우기에 쓴다(KAN-96). 가볍고 막히지 않아야 한다."""
+        self._listeners.append(listener)
+
+    def notify(self) -> None:
+        """작업이 끝났거나(_loop) 업로드가 문서를 기록했다(A-01·A-26). 듣는 함수의 예외는 로그만 남긴다."""
+        for listener in self._listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("실행기 알림 처리 실패")
 
     @contextmanager
     def slot(self) -> Iterator[Callable[[Job], None]]:
@@ -197,6 +210,7 @@ class Runner:
                 abandoned = self.execute(self._graph, job) in GIVEN_UP  # 예외를 밖으로 내지 않는다
             finally:
                 self._queue.done(job, abandoned=abandoned)  # 실패해도 그 검토 건의 다음 작업이 막히지 않게
+            self.notify()  # 작업 스레드가 비었다(자동 시작이 다음 문서를 넣는다, KAN-96)
 
     def run_pending(self) -> int:
         """동기 모드: 쌓인 작업을 이 스레드에서 차례로 돌린다(같은 검토 건은 넣은 순서). 돌린 수를 돌려준다.

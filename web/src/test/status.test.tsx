@@ -224,3 +224,40 @@ describe('문서 현황 목록 순서·연타·전체 수', () => {
     expect(lists(calls).map((c) => c.path)).toEqual(['/documents?page=1&size=200', '/documents?page=2&size=200']);
   });
 });
+
+// 시작 대기(uploaded)는 서버가 대기열에 자리가 나면 자동으로 시작한다(KAN-96). 화면은 수를 따로 세고 진행을 보여 주기만 한다
+describe('문서 현황 시작 대기(KAN-96)', () => {
+  const render1 = async (lists: Reply[], a02: Reply[] = []): Promise<Call[]> => {
+    const calls = stubApi([
+      ['GET', /^\/documents\?/, lists],
+      ['POST', /^\/documents\/[^/]+\/process$/, a02]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    return calls;
+  };
+  const metric = (unit: string) => screen.getByText(unit, { selector: 'span' }).previousElementSibling;
+
+  it('시작 대기를 처리 중과 따로 센다', async () => {
+    await render1([page([docOf(1, 'uploaded'), docOf(2, 'uploaded'), docOf(3, 'processing')])]);
+    expect(metric('대기열')).toHaveTextContent('2');
+    expect(metric('자동 진행')).toHaveTextContent('1');
+  });
+
+  it('시작 대기만 있어도 자동 갱신하고, 행에 자동으로 시작한다고 안내한다', async () => {
+    await render1([page([docOf(1, 'uploaded')])]);
+    expect(screen.getByText(/자동 갱신 중/)).toBeInTheDocument();
+    expect(within(rowOf(1)).getByText('대기열에 자리가 나면 자동으로 시작합니다')).toBeInTheDocument();
+  });
+
+  it('처리 시작이 409면(자동 시작이 먼저 시작했다) 오류 띠 없이 목록을 다시 읽는다', async () => {
+    const calls = await render1(
+      [page([docOf(1, 'uploaded')]), page([docOf(1, 'processing')])],
+      [{ status: 409, body: { error: { code: 'INVALID_STATE', message: '지금 상태에서는 처리할 수 없습니다', details: null } }, def: 'ApiError' }]
+    );
+    await userEvent.click(within(rowOf(1)).getByRole('button', { name: '처리 시작' }));
+    await waitFor(() => expect(within(rowOf(1)).queryByRole('button', { name: '처리 시작' })).toBeNull());
+    expect(lists(calls)).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

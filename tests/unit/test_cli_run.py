@@ -445,3 +445,27 @@ def test_server_busy_messages_tell_the_reason(shared: service.Graph, ctx: Regist
         monkeypatch.setattr(job_store, "supersede_for_cli", busy)
         result = CliRunner().invoke(cli.app, ["retry", "rv-0001"])
         assert result.exit_code == 1 and words in result.output, result.output
+
+
+# ---------------------------------------------------------------- KAN-96: 서버 자동 시작과 같은 조건부 전이로 진입한다
+
+
+def test_run_stops_when_the_server_started_the_document_first(runner: CliRunner, ctx: RegistryContext,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """기록과 진입 사이에 서버 자동 시작이 먼저 processing을 잡으면 CLI는 그래프를 돌리지 않고 끝난다(같은 thread가 둘이 되지 않게)."""
+    assert ctx.ops is not None
+    ops = ctx.ops
+    real = service.register_upload
+
+    def server_wins(*args: Any, **kwargs: Any) -> tuple[str, str]:
+        review_id, doc_id = real(*args, **kwargs)
+        assert ops.transition_review_task(review_id, from_={"uploaded"}, to="processing")
+        return review_id, doc_id
+
+    monkeypatch.setattr(service, "register_upload", server_wins)
+    result = runner.invoke(cli.app, ["run", str(SPEC), "--supplier", "SupplierB"])
+    assert result.exit_code == 1, result.output
+    assert "서버가 먼저 처리를 시작했습니다(지금 processing)" in result.output
+    [task] = ops.list_documents(status=None, page=1, size=10)[0]
+    assert task["status"] == "processing"  # 서버 것이다. CLI는 덮지 않았다
+    assert ops.current_payload(task["review_id"]) is None  # 그래프를 돌리지 않았다
