@@ -74,14 +74,15 @@ describe('근거 패널 원문 탭(A-25)', () => {
     expect(textCalls(calls)[0]?.path).toBe(`/documents/${textDoc.doc_id}/source/text`);
   });
 
-  it('속성 행에 올린 block_id의 줄 범위(locations)를 강조하고 scrollIntoView를 부른다. 그 밖에는 오류 블록 줄을 옅게 칠한다', async () => {
+  it('속성 행에 올린 block_id의 줄 범위(locations)를 강조하고 scrollIntoView를 부른다. 오류 블록 줄은 강조 중에도 오류 바탕색으로 남는다', async () => {
     const panel = renderPanel(textDoc);
     await userEvent.click(screen.getByRole('tab', { name: '원문' }));
     await screen.findByText('BOLT, HEX M8-30 STS Zn');
-    expect(lineOf(2).className).toContain('bg-doc-highlight/70'); // 오류 블록 b2(옅게)
+    expect(lineOf(2).className).toContain('bg-status-err-soft/40'); // 오류 블록 b2(속성 표 오류 행과 같은 바탕색)
     panel.rerender('b1');
     await waitFor(() => expect(lineOf(1)).toHaveAttribute('data-highlight', 'true'));
     expect(lineOf(2)).not.toHaveAttribute('data-highlight');
+    expect(lineOf(2).className).toContain('bg-status-err-soft/40'); // 다른 줄을 강조해도 오류 위치는 남는다
     expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
     expect(screen.queryByText('이 블록의 원문 위치를 확인하지 못했습니다')).not.toBeInTheDocument();
   });
@@ -155,6 +156,40 @@ describe('Content-Disposition 이름 읽기', () => {
     expect(dispositionFilename("attachment; filename=\"x.md\"; filename*=UTF-8''%E0%A4%A")).toBe('x.md'); // 잘못된 인코딩
     expect(dispositionFilename('attachment')).toBeNull();
     expect(dispositionFilename(null)).toBeNull();
+  });
+});
+
+describe('오류 위치 표시(KAN-95): 오류 바탕색과 문구는 강조와 상관없이 남는다', () => {
+  const NOTICE = '※ 오류가 있는 속성의 근거 위치입니다';
+  const ERROR_BG = 'bg-status-err-soft/40'; // 속성 표의 오류 행과 같은 바탕색
+  const blockOf = (id: string) => document.querySelector<HTMLElement>(`[data-block="${id}"]`) as HTMLElement;
+
+  it('파싱 결과: 오류 블록은 오류 바탕색과 문구를 보이고, 다른 블록을 강조하는 동안에도 그대로 남는다', () => {
+    const panel = renderPanel(textDoc);
+    expect(blockOf('b2').className).toContain(ERROR_BG);
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    panel.rerender('b1');
+    expect(blockOf('b1').className).toContain('bg-doc-highlight');
+    expect(blockOf('b2').className).toContain(ERROR_BG);
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+  });
+
+  it('파싱 결과: 오류 블록 자체를 강조하면 다른 강조와 같은 노랑이 되고, 문구는 남는다', () => {
+    const panel = renderPanel(textDoc);
+    panel.rerender('b2');
+    expect(blockOf('b2').className).toContain('bg-doc-highlight');
+    expect(blockOf('b2').className).not.toContain(ERROR_BG);
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+  });
+
+  it('원문: 오류 블록 줄 자체를 강조하면 다른 강조와 같은 노랑이 된다', async () => {
+    const panel = renderPanel(textDoc);
+    await userEvent.click(screen.getByRole('tab', { name: '원문' }));
+    await screen.findByText('BOLT, HEX M8-30 STS Zn');
+    panel.rerender('b2');
+    await waitFor(() => expect(lineOf(2)).toHaveAttribute('data-highlight', 'true'));
+    expect(lineOf(2).className).toContain('bg-doc-highlight');
+    expect(lineOf(2).className).not.toContain(ERROR_BG);
   });
 });
 

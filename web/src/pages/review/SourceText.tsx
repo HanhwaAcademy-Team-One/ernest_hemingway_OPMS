@@ -7,6 +7,9 @@ import type { SourceLineRange, SourceTextView } from '../../contract.gen';
 import { ErrorBanner, asError, type ShownError } from '../../components/ui';
 
 const inRange = (n: number, r: SourceLineRange | undefined) => !!r && n >= r.line_start && n <= r.line_end;
+/** 오류가 있는 속성의 근거 위치. 속성 표의 오류 행과 같은 바탕색이고, 다른 근거를 강조하는 중에도 남는다.
+ *  오류 위치 자체를 강조하면 다른 강조와 같은 노랑이 된다 */
+export const ERROR_BG = 'bg-status-err-soft/40';
 
 /** 마운트될 때 A-25를 한 번 부른다. hover는 속성 행에서 올린 block_id */
 export default function SourceText({ docId, hover, errorBlocks }: { docId: string; hover: string | null; errorBlocks: Set<string> }) {
@@ -49,10 +52,10 @@ export default function SourceText({ docId, hover, errorBlocks }: { docId: strin
         {view.lines.map((text, i) => {
           const n = i + 1;
           const isHover = inRange(n, hoverRange);
-          const isErr = !hover && errorRanges.some((r) => inRange(n, r));
+          const isErr = errorRanges.some((r) => inRange(n, r)); // 다른 줄을 강조해도 오류 위치는 남긴다
           return (
             <div key={n} data-line={n} data-highlight={isHover || undefined}
-              className={`flex items-baseline gap-space-sm px-1 rounded-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? 'bg-doc-highlight/70 text-slate-ink' : ''}`}>
+              className={`flex items-baseline gap-space-sm px-1 rounded-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? ERROR_BG : ''}`}>
               <span className="font-tabular-data text-[10px] w-8 shrink-0 text-right text-outline select-none">{n}</span>
               <span className="whitespace-pre-wrap break-words min-w-0 min-h-[1em]">{text}</span>
             </div>
