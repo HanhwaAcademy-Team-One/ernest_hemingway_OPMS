@@ -14,15 +14,19 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from registry.api import app as app_module
 from registry.api import auto_propose
 from registry.api.app import create_app
 from registry.api.deps import ApiServices
-from registry.api.runner import Job
+from registry.api.runner import Job, Runner
+from registry.config import load_settings
+from registry.context import build_backend
 from registry.llm.gold_llm import GoldLLM
 from registry.proposals import followup
 from registry.proposals.records import GenerateFailed, proposal_key
 from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory, settings
+from tests.conftest import TEST_ENV
 from tests.unit.test_api import GOLD, PROMPT_VERSION, Generate, propose, with_proposals
 
 LOW_CONF = "spec_06_bolt_generic"  # 품명이 '볼트'뿐 → map_class 저신뢰, 추출 전에 검토 대기
@@ -34,22 +38,23 @@ def make(tmp_path: Path) -> Iterator[ApiFactory]:
     yield from api_factory(tmp_path)
 
 
-def _auto_off(svc: ApiServices) -> ApiServices:
+def _with_auto(svc: ApiServices, enabled: bool) -> ApiServices:
     conf = svc.settings
-    proposal = conf.ontology_proposal.model_copy(update={"auto_request": False})
+    proposal = conf.ontology_proposal.model_copy(update={"auto_request": enabled})
     return dataclasses.replace(svc, settings=conf.model_copy(update={"ontology_proposal": proposal}))
 
 
 def auto_api(make: ApiFactory, stem: str, generate: Generate, *, enabled: bool = True,
              max_queue: int = 20) -> tuple[Api, SqlProposalStore]:
     api, store = with_proposals(make(GoldLLM.from_file(GOLD / f"{stem}.llm.json")), generate, max_queue=max_queue)
-    svc = api.services if enabled else _auto_off(api.services)
+    svc = _with_auto(api.services, enabled)  # settings.yaml 기본값(false)과 무관하게 테스트가 정한다
     auto_propose.install(svc)
     return Api(client=TestClient(create_app(svc)), services=svc), store
 
 
-def test_settings_turn_auto_request_on() -> None:
-    assert settings().ontology_proposal.auto_request is True
+def test_settings_keep_auto_request_off_by_default() -> None:
+    """D26(11/05 PR #15 리뷰 뒤): 제안 품질을 고칠 때까지 기본은 꺼짐이다. 켜면 아래 테스트들의 흐름이 된다."""
+    assert settings().ontology_proposal.auto_request is False
 
 
 def test_low_confidence_review_gets_a_proposal_without_the_button(make: ApiFactory) -> None:
@@ -106,7 +111,7 @@ def test_queue_full_writes_nothing_and_leaves_the_button(make: ApiFactory) -> No
     api, store = auto_api(make, LOW_CONF, generate, enabled=False, max_queue=1)
     draft = api.start(f"{LOW_CONF}.md")
     rid = draft["review_id"]
-    on = dataclasses.replace(api.services, settings=settings())  # 같은 실행기·저장소에 설정만 켠다(auto_request true)
+    on = _with_auto(api.services, True)  # 같은 실행기·저장소에 설정만 켠다
     with api.services.runner.slot() as submit:  # 자리 하나를 다른 작업이 쥔다
         submit(Job("OTHER", "propose", proposal_id="P-OTHER"))
     assert auto_propose.request_auto_proposal(on, rid) is None
@@ -131,3 +136,30 @@ def test_runner_calls_review_listener_only_for_pipeline_jobs_ending_in_review(ma
     assert seen == [draft["review_id"]]  # start 한 번(뒤따른 propose 끝에는 부르지 않는다)
     assert any("검토 대기 알림 처리 실패" in r.message for r in caplog.records)
     assert len(generate.calls) == 1  # 앞서 건 자동 요청은 그대로 돌았다
+
+
+def test_lifespan_installs_auto_request_before_the_runner_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR #15 리뷰 1: 수명 주기는 실행기를 시작하기 전에 자동 요청을 건다. 시작하자마자 회수된 작업이 검토 대기로 끝나도
+    듣는 함수가 이미 있고(재시작 시나리오, test_runner_durable의 settled 알림), 작업 스레드가 도는 동안 목록이 바뀌지 않는다."""
+    base = load_settings(environ={**TEST_ENV, "REGISTRY_BACKEND": "gold"}, dotenv_path=None)
+    on = base.ontology_proposal.model_copy(update={"auto_request": True})
+    conf = base.model_copy(update={"ontology_proposal": on})
+    backend = build_backend(conf)
+    events: list[str] = []
+    real_install, real_start = auto_propose.install, Runner.start
+
+    def install(svc: ApiServices) -> None:
+        events.append("install")
+        real_install(svc)
+
+    def start(runner: Runner) -> None:
+        events.append(f"start(listeners={len(runner._review_listeners)})")
+        real_start(runner)
+
+    monkeypatch.setattr(auto_propose, "install", install)
+    monkeypatch.setattr(Runner, "start", start)
+    monkeypatch.setattr(app_module, "get_settings", lambda: conf)
+    monkeypatch.setattr(app_module, "build_backend", lambda _settings, **_kw: backend)
+    with TestClient(app_module.create_app()) as client:
+        assert client.get("/api/health").status_code == 200
+    assert events == ["install", "start(listeners=1)"]
