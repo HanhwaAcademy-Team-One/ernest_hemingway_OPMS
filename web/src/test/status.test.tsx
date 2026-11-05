@@ -261,3 +261,78 @@ describe('문서 현황 시작 대기(KAN-96)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+
+// 상태 거르기(KAN-98). 거르기는 서버(A-11 status)가 하고, 상단 카드는 늘 거르지 않은 목록에서 센다
+describe('문서 현황 상태 거르기(KAN-98)', () => {
+  const reg = docOf(3, 'registered', { part_no: 'P-00000000001' });
+  const all = [docOf(1, 'uploaded'), docOf(2, 'processing'), reg];
+  const renderAt = async (path: string, filtered: Reply[], unfiltered: Reply[] = [page(all)]): Promise<Call[]> => {
+    const calls = stubApi([
+      ['GET', /^\/documents\?status=/, filtered],
+      ['GET', /^\/documents\?/, unfiltered]
+    ]);
+    render(<MemoryRouter initialEntries={[path]}><StatusPage /></MemoryRouter>);
+    await waitFor(() => expect(lists(calls).length).toBeGreaterThan(0));
+    return calls;
+  };
+  const paths = (calls: Call[]) => lists(calls).map((c) => c.path);
+  const select = () => screen.getByLabelText('상태');
+  const metric = (unit: string) => screen.getByText(unit, { selector: 'span' }).previousElementSibling;
+
+  it('드롭다운은 전체와 카드 순서의 상태이고, 고르면 표는 그 상태만 읽고 카드는 전체를 센다', async () => {
+    const calls = await renderAt('/documents', [page([reg])]);
+    await screen.findByText('spec_1.md');
+    expect(within(select()).getAllByRole('option').map((o) => (o as HTMLOptionElement).value))
+      .toEqual(['', 'uploaded', 'processing', 'in_review', 'registered', 'rejected', 'failed']);
+    expect(paths(calls)).toEqual(['/documents?page=1&size=200']); // 전체면 한 번만 읽는다
+    await userEvent.selectOptions(select(), 'registered');
+    await waitFor(() => expect(screen.queryByText('spec_1.md')).toBeNull());
+    expect(screen.getByText('spec_3.md')).toBeInTheDocument();
+    expect(paths(calls).slice(1, 3)).toEqual(['/documents?status=registered&page=1&size=200', '/documents?size=200']);
+    expect(metric('건')).toHaveTextContent('3');
+    expect(metric('대기열')).toHaveTextContent('1');
+    expect(metric('자동 진행')).toHaveTextContent('1');
+    expect(metric('부품 등록')).toHaveTextContent('1');
+    expect(screen.getByText('총 1건')).toBeInTheDocument(); // 표의 수는 걸러진 수
+  });
+
+  it('주소의 status로 첫 요청부터 거르고, 빈 목록이면 전체 보기로 거르기를 푼다', async () => {
+    const calls = await renderAt('/documents?status=failed', [page([])]);
+    expect(await screen.findByText('이 상태의 문서가 없습니다')).toBeInTheDocument();
+    expect(select()).toHaveValue('failed');
+    expect(paths(calls).slice(0, 2)).toEqual(['/documents?status=failed&page=1&size=200', '/documents?size=200']);
+    await userEvent.click(screen.getByRole('button', { name: '전체 보기' }));
+    expect(await screen.findByText('spec_1.md')).toBeInTheDocument();
+    expect(select()).toHaveValue('');
+    expect(paths(calls).at(-1)).toBe('/documents?page=1&size=200');
+  });
+
+  it('끝난 상태로 걸러도 전체에 처리 중·시작 대기가 있으면 자동 갱신한다', async () => {
+    await renderAt('/documents?status=registered', [page([reg])]);
+    await screen.findByText('spec_3.md');
+    expect(screen.getByText(/자동 갱신 중/)).toBeInTheDocument();
+  });
+
+  it('전체에도 처리 중·시작 대기가 없으면 자동 갱신하지 않는다', async () => {
+    await renderAt('/documents?status=registered', [page([reg])], [page([reg])]);
+    await screen.findByText('spec_3.md');
+    expect(screen.getByText('처리 중인 문서 없음')).toBeInTheDocument();
+  });
+
+  it('다른 쪽을 보다가 상태를 고르면 1쪽부터 읽는다', async () => {
+    const many = Array.from({ length: 3 }, (_, i) => docOf(i + 1, 'in_review'));
+    const calls = stubApi([
+      ['GET', /^\/documents\?status=/, [page([docOf(4, 'registered', { part_no: 'P-00000000001' })])]],
+      ['GET', /^\/documents\?page=2/, [{ body: { items: [docOf(201, 'registered', { part_no: 'P-00000000001' })], total: 450, page: 2, size: 200 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?/, [{ body: { items: many, total: 450, page: 1, size: 200 } satisfies DocumentPage, def: 'DocumentPage' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    await userEvent.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByText('spec_201.md');
+    await userEvent.selectOptions(select(), 'registered');
+    expect(await screen.findByText('spec_4.md')).toBeInTheDocument();
+    expect(paths(calls)).toContain('/documents?status=registered&page=1&size=200');
+  });
+});

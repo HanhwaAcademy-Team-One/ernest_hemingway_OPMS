@@ -94,7 +94,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       <td className="py-space-md px-space-md text-on-surface-variant">{doc.supplier ?? '사내 문서'}</td>
       <td className="py-space-md px-space-md text-center font-tabular-data">{doc.review_round}</td>
       <td className="py-space-md px-space-md font-tabular-data text-label-md text-on-surface-variant whitespace-nowrap">{formatDate(doc.uploaded_at)}</td>
-      <td className="py-space-md px-space-md text-right">
+      <td className="py-space-md px-space-md text-right whitespace-nowrap">
         <Link to={reviewPath(doc.review_id)} className={btnClass('primary')}><Icon name="rule" size={16} />검토하기</Link>
       </td>
     </tr>

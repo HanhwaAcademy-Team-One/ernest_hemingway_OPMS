@@ -76,13 +76,27 @@ describe('묶음(D11)', () => {
     expect(screen.getByRole('button', { name: '승인 가능 31' })).toBeInTheDocument();
   });
 
-  it('소제목을 누르면 그 묶음만 요청하고, 묶음 해제로 되돌린다', async () => {
+  it('소제목을 누르면 그 묶음만 요청하고(탭은 그대로), 묶음 드롭다운의 전체로 되돌린다', async () => {
     const calls = await renderQueue([pageOf(base.items)], '/review?tab=approvable');
     await userEvent.click(await screen.findByRole('button', { name: /^기존 품번 연결 필요/ }));
     await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required'));
-    await userEvent.click(await screen.findByRole('button', { name: '묶음 해제' }));
+    expect(screen.getByLabelText('묶음')).toHaveValue('link_required');
+    expect(screen.queryByRole('button', { name: '묶음 해제' })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('묶음'), '');
     await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=approvable'));
   });
+
+  it('묶음 드롭다운은 counts의 개수를 보이고, 고르면 탭을 전체로 두고 1쪽부터 그 묶음만 요청한다', async () => {
+    const counts = { class_pending: 2, blocked: 17, pending_edits: 0, link_required: 4, approvable: 31 };
+    const calls = await renderQueue([pageOf(base.items, {}, counts)], '/review?tab=approvable&page=2');
+    await screen.findByRole('option', { name: '오류 해결 필요 (17)' });
+    const options = within(screen.getByLabelText('묶음')).getAllByRole('option').map((o) => o.textContent);
+    expect(options).toEqual(['전체', '클래스 지정 필요 (2)', '오류 해결 필요 (17)', '저장분 반영 필요 (0)', '기존 품번 연결 필요 (4)', '승인 가능 (31)']);
+    await userEvent.selectOptions(screen.getByLabelText('묶음'), 'blocked');
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?group=blocked'));
+    expect(screen.getByRole('tab', { name: /^전체/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
 
   it('review_reasons가 없는 행은 끝의 사유 미계산 아래에 둔다', async () => {
     const raw = docOf(2, { review_reasons: null, recheck: null });

@@ -1,4 +1,4 @@
-// K-PLM 앱 셸: kplm-frontend/assets/js/shell.js 를 React로 옮긴 것.
+// OPMS 앱 셸: kplm-frontend/assets/js/shell.js 를 React로 옮긴 것.
 // 사이드바 접기(Ctrl/⌘+B), 모바일 드로어, 등록 부품 하위 분류(A-15 클래스 트리), 메뉴 배지(A-11)를 담당한다.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -7,6 +7,7 @@ import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
 import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
 import { Icon, ToastProvider, usePolling } from './ui';
+import logoUrl from '../assets/opms-mark.svg';
 
 type BadgeKey = 'processing' | 'review';
 interface NavItem {
@@ -146,10 +147,10 @@ export default function Layout() {
         <div className="flex flex-col flex-1 min-h-0 min-w-0">
           <div className="sb-brand h-14 px-space-md flex items-center justify-between gap-space-sm bg-surface-container shrink-0">
             <div className="sb-brand-logo flex items-center gap-space-sm min-w-0">
-              <Icon name="precision_manufacturing" className="text-primary" size={22} />
+              <img src={logoUrl} alt="" width={28} height={28} className="shrink-0" />
               <div className="flex flex-col min-w-0">
-                <span className="font-headline-sm text-headline-sm text-on-surface leading-tight truncate">K-PLM 온톨로지</span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant truncate">부품 사양 등록</span>
+                <span className="font-headline-sm text-headline-sm text-on-surface leading-tight truncate">OPMS</span>
+                <span className="font-label-sm text-label-sm text-on-surface-variant truncate">v1.0.0</span>
               </div>
             </div>
             <button type="button" onClick={toggle} aria-controls="app-sidebar" aria-expanded={!collapsed}
