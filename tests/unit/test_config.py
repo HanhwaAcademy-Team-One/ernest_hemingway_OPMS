@@ -164,6 +164,7 @@ PROPOSAL_SECTION = {  # 설계서 3절 #storage의 처음 값
     "max_calls": 2, "max_blocks": 200, "max_chars": 20000, "max_new_classes": 3, "max_new_properties": 8,
     "max_new_concepts": 12, "max_terms_per_target": 5, "max_label_length": 40, "max_definition_length": 200,
     "max_reason_length": 500, "min_quote_chars": 4, "max_quote_chars": 300, "max_llm_output_bytes": 65536,
+    "auto_request": False,  # KAN-88(D26, 승인된 사양 변경으로 더한 키. 11/05 리뷰 뒤 기본 꺼짐)
 }
 
 
@@ -198,6 +199,18 @@ def test_bad_ontology_proposal_limit_is_rejected(tmp_path: Path, value: str) -> 
     path = _with_proposal(tmp_path, _proposal_yaml(max_calls=value))
     with pytest.raises(ValidationError, match="max_calls"):
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+@pytest.mark.parametrize("value", ['"true"', "1", "null"])
+def test_auto_request_must_be_bool(tmp_path: Path, value: str) -> None:
+    path = _with_proposal(tmp_path, _proposal_yaml(auto_request=value))
+    with pytest.raises(ValidationError, match="auto_request"):
+        load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_auto_request_can_be_turned_on(tmp_path: Path) -> None:
+    path = _with_proposal(tmp_path, _proposal_yaml(auto_request="true"))
+    assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).ontology_proposal.auto_request is True
 
 
 def test_min_quote_chars_above_max_is_rejected(tmp_path: Path) -> None:

@@ -1,6 +1,7 @@
 """관계 연결과 화면 값(CR-003 4.6절, E2·E23·E33). 읽을 때 계산하는 순수 함수다. 쓰지 않는다.
 
 - request_state: A-17을 받을지(거부·기존 행·새 작업). can_request_proposal은 그 결과가 '새 작업'일 때만 참이다(E2)
+- auto_request_allowed: 서버의 자동 요청(KAN-88, E2 개정)을 할지. 제안이 없는 검토 건에서 request_state가 '새 작업'일 때
 - class_suggestion: 사람이 승인한 제안의 목표 클래스가 현재 스냅샷의 리프면 권한다. draft는 대상이 아니다(E23).
   '사람이 승인한'은 human_approved 한 곳이 정한다: approved·applied, 또는 superseded이면서 decided_by가 공백 아닌 것(U5)
 - proposal_state: 목록 배지(A-03·A-11)
@@ -28,6 +29,8 @@ RequestOutcome = Literal["refused", "existing", "new"]
 LOW_CONFIDENCE = ("map_class", "low_confidence")  # (단계, 이슈 코드). 제안을 요청할 수 있는 검토 건의 표지
 CLASS_PREFIX = "Class:"  # new_codes 항목의 클래스 접두(records.ProposalRecord.new_codes)
 SET_CLASS = "set_class"  # review_action.action 값(ReviewAction)
+# 자동 요청(KAN-88)의 requested_by. 화면의 '요청 …' 자리에 사람 이름 대신 그대로 보인다(이름은 본인 확인 없는 감사 참고값이다)
+AUTO_REQUESTER = "자동"
 SUPERSEDED: ProposalStatus = "superseded"  # 승인에서 왔을 때만 class_suggestion 대상이다(human_approved)
 
 # 제안 상태 → 목록 요약. 표에 없는 상태는 이름 그대로다(failed·invalid·approved·rejected)
@@ -69,6 +72,13 @@ def request_state(task: Mapping[str, Any], payload: Mapping[str, Any], proposals
     if same is not None and same.status != "failed":
         return RequestState("existing", existing=same)
     return RequestState("new")
+
+
+def auto_request_allowed(task: Mapping[str, Any], payload: Mapping[str, Any], proposals: Sequence[ProposalRecord],
+                         proposal_key: str) -> bool:
+    """자동 요청(KAN-88)을 할까. 이 검토 건의 제안이 하나도 없고(검토 건마다 처음 한 번. 실패한 제안도 다시 하지 않는다)
+    A-17과 같은 판정(request_state)이 '새 작업'일 때만 참이다. 그 밖(실패 재요청, 다음 라운드)은 검토자가 버튼으로 한다."""
+    return not proposals and request_state(task, payload, proposals, proposal_key).outcome == "new"
 
 
 def human_approved(proposal: ProposalRecord) -> bool:
