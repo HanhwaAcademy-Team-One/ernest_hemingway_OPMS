@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
 import type { DocumentPage, DocumentView, UploadBatchRef } from '../contract.gen';
 import {
-  Button, DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
+  Button, DownloadButton, ErrorBanner, Icon, PageHeader, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
 } from '../components/ui';
 import { partPath, reviewPath } from '../lib/paths';
 import BatchModal from './BatchModal';
@@ -123,24 +123,12 @@ export default function StatusPage() {
   return (
     <div className="flex flex-col w-full gap-space-lg pb-space-xl">
       <div className="flex flex-col gap-space-md">
-        <div className="flex flex-wrap items-center justify-between gap-space-md">
-          <div className="flex flex-col gap-space-xs">
-            <div className="flex items-center gap-space-sm">
-              <span className="font-label-sm text-label-sm uppercase tracking-wider px-space-xs py-0.5 rounded bg-surface-container-high text-primary font-bold">STAGE S-02</span>
-              <span className="font-label-md text-label-md text-on-surface-variant">PIPELINE MONITOR</span>
-            </div>
-            <div className="flex items-baseline gap-space-sm flex-wrap">
-              <h1 className="font-headline-lg text-headline-lg text-on-surface">처리 현황</h1>
-              <span className="font-label-sm text-label-sm text-outline">문서별 {TOTAL}단계 진행 상태</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-space-sm">
-            <button type="button" onClick={() => void load()} className={btnClass('soft')}>
-              <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
-            </button>
-            <Link to="/upload" className={btnClass('primary')}><Icon name="upload_file" size={16} /><span>문서 더 올리기</span></Link>
-          </div>
-        </div>
+        <PageHeader title="처리 현황" sub={`문서별 ${TOTAL}단계 진행 상태를 나타냅니다.`}>
+          <button type="button" onClick={() => void load()} className={btnClass('soft')}>
+            <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
+          </button>
+          <Link to="/upload" className={btnClass('primary')}><Icon name="upload_file" size={16} /><span>문서 더 올리기</span></Link>
+        </PageHeader>
 
         <div className="w-full bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-space-md">
           <div className="flex items-center gap-space-sm">

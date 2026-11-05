@@ -18,15 +18,15 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
-  { to: '/upload', icon: 'cloud_upload', label: '문서 업로드', meta: 'STEP 01' },
+  { to: '/upload', icon: 'cloud_upload', label: '문서 업로드' },
   { to: '/documents', icon: 'sync_alt', label: '처리 현황', badge: 'processing' },
   { to: '/review', icon: 'assignment_late', label: '검토 대기', badge: 'review' }
 ];
-const PRODUCTS_NAV: NavItem = { to: '/products', icon: 'inventory_2', label: '제품 (확장)', meta: 'BETA' };
+const PRODUCTS_NAV: NavItem = { to: '/products', icon: 'inventory_2', label: '제품 (확장)' };
 // 기준 정보(파이프라인 단계가 아닌 전역 모듈) 구역. 배지가 없다(CR-007 V16, 제안 판단은 폴링을 늘리지 않으려고 배지 없음 CR-010 X4)
 const ONTOLOGY_NAV: NavItem[] = [
-  { to: '/ontology/versions', icon: 'history', label: '스키마 버전', meta: 'READ' },
-  { to: '/ontology/proposals', icon: 'account_tree', label: '온톨로지 제안', meta: 'REVIEW' }
+  { to: '/ontology/versions', icon: 'history', label: '스키마 버전' },
+  { to: '/ontology/proposals', icon: 'account_tree', label: '온톨로지 제안' }
 ];
 const BADGE: Record<BadgeKey, { text: (n: number) => string; cls: string; dot: string }> = {
   processing: { text: (n) => `처리중 ${n}`, cls: 'bg-status-proc-soft text-status-proc', dot: 'bg-status-proc' },
