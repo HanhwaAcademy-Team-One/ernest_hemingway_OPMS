@@ -61,7 +61,7 @@ export default function ReviewQueuePage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
-      <PageHeader tag="S-03" eyebrow="Human-in-the-Loop" title="검토 대기" sub="분류·추출·검증·중복 판정이 끝나 담당자 판단을 기다리는 문서입니다. 검토할 문서를 고르세요." />
+      <PageHeader title="검토 대기" sub="분류·추출·검증·중복 판정이 끝나 담당자 판단을 기다리는 문서입니다. 검토할 문서를 고르세요." />
       <ErrorBanner error={error} />
       <div className="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
         <div className="flex flex-col gap-space-md p-space-md border-b border-surface-container">

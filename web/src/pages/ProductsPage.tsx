@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { PRODUCT_CATEGORIES as CATEGORIES, exportProduct, getProduct, listProducts, type ProductPage, type ProductView } from '../api/products';
-import { Button, ErrorBanner, Icon, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
+import { Button, ErrorBanner, Icon, PageHeader, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 import { productPath } from '../lib/paths';
 
 const PREVIEW_ONLY = import.meta.env.VITE_ROUTER === 'memory'; // 미리보기 페이지에서는 파일 저장이 막혀 있다
@@ -55,22 +55,14 @@ export default function ProductsPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
-        <div className="flex flex-col gap-space-xs">
-          <div className="flex items-center gap-space-sm flex-wrap">
-            <span className="px-space-sm py-0.5 rounded bg-primary-container text-on-primary-container font-label-sm text-label-sm">S-04</span>
-            <h1 className="font-headline-md text-headline-md text-on-surface">제품 목록 및 상세 사양</h1>
-          </div>
-          <p className="font-body-sm text-body-sm text-on-surface-variant">검토를 거쳐 등록된 제품과 BOM 부품을 조회하고 표준 JSON으로 내보냅니다.</p>
+      <PageHeader title="제품 목록 및 상세 사양" sub="검토를 거쳐 등록된 제품과 BOM 부품을 조회하고 표준 JSON으로 내보냅니다.">
+        <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
+          <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
+          <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
         </div>
-        <div className="flex items-center gap-space-sm self-stretch md:self-auto justify-end">
-          <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
-            <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
-          </div>
-          <Link to="/upload" className={btnClass('primary', 'h-9')}><Icon name="add_circle" /><span>새 문서 등록</span></Link>
-        </div>
-      </div>
+        <Link to="/upload" className={btnClass('primary', 'h-9')}><Icon name="add_circle" /><span>새 문서 등록</span></Link>
+      </PageHeader>
+
 
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
         <div className="flex items-center gap-space-xs overflow-x-auto pb-1 lg:pb-0">
