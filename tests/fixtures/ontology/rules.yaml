@@ -6,3 +6,10 @@ rules:
     then: {prop: pitch, in: [1.25, 1.0]}
     severity: warning
     message: M8의 피치는 1.25(보통) 또는 1.0(가는)   # 설명용 예시 값
+  - id: length_over_300
+    type: max_warn
+    applies_to: Bolt
+    prop: length
+    max: 300
+    severity: warning
+    message: "길이 300mm 초과: 특수 규격인지 확인하세요"

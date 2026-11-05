@@ -84,7 +84,7 @@ def test_sync_builds_graph_and_is_idempotent(clean_neo4j: Neo4jClient, src: Path
     sev = clean_neo4j.read(lambda tx: tx.run(
         "MATCH (:Class {code: 'Bolt'})-[r:HAS_PROPERTY]->(:Property {key: 'length'}) RETURN r.min AS min, r.max AS max"
     ).single().data())
-    assert sev == {"min": 3.0, "max": 300.0}
+    assert sev == {"min": 3.0, "max": None}
 
     before = _count(clean_neo4j, "MATCH (n) RETURN count(n)"), _count(clean_neo4j, "MATCH ()-[r]->() RETURN count(r)")
     second = _sync(clean_neo4j, compiled)

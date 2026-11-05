@@ -127,7 +127,7 @@ def test_l6_blocking_property_must_be_required_at_root(src: Path) -> None:
 def test_compile_error_keeps_compile_and_lint_errors_apart(src: Path) -> None:
     """펼친 뒤의 오류(min>max)와 lint 오류(L1)가 한 CompileError에 함께 실린다."""
     _add_class(src, "Washer", {"parent": "Fastener", "label": {"ko": "와셔"}, "definition": "판"})
-    edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"]["length"].__setitem__("min", 500))
+    edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"]["length"].update({"min": 500, "max": 300}))
     with pytest.raises(CompileError) as exc:
         compile_ontology(src, issue_levels=TEST_ISSUE_LEVELS)
     assert exc.value.compile_errors and all("min" in e for e in exc.value.compile_errors)

@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.4.0"
+    assert compiled.version == "0.6.0"
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 
@@ -129,7 +129,7 @@ def test_child_constraint_overrides_only_written_fields(src: Path) -> None:
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["HexBolt"].__setitem__("length", {"max": 100}))
     length = compile_dir(src).classes["HexBolt"].properties["length"]
     assert (length.required, length.min, length.max) == (True, 3, 100)
-    assert compile_dir(src).classes["HexFlangeBolt"].properties["length"].max == 300
+    assert compile_dir(src).classes["HexFlangeBolt"].properties["length"].max is None
 
 
 def test_family_root_and_inherited_key_properties() -> None:
@@ -148,7 +148,7 @@ def test_required_properties_and_rules_per_leaf() -> None:
     assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade"}
     flange = {p for p, e in compiled.classes["HexFlangeBolt"].properties.items() if e.required}
     assert flange == required | {"flangeDiameter"}
-    assert compiled.classes["HexBolt"].rules == ["m8_pitch"]
+    assert compiled.classes["HexBolt"].rules == ["length_over_300", "m8_pitch"]
 
 
 def test_terms_include_codes_labels_and_csv() -> None:

@@ -1,7 +1,7 @@
 """A-21 검토 대기 목록과 읽기 쪽 필드(CR-004 U3: DocumentView.review_reasons·recheck, DraftView.resume_actions, A-05 값 길이).
 
 여러 사양서를 한 운영 DB에 올려야 하므로 데모 백엔드 조립(GoldLibrary, 메모리 제품 저장소, 임시 SQLite)을 동기 실행기로 쓴다.
-gold 사양서의 첫 검토 묶음(4.4절 group_of): 01·02 approvable, 03·08 blocked, 04·05 link_required, 06·07 class_pending.
+gold 사양서의 첫 검토 묶음(4.4절 group_of): 01·02·08 approvable, 03 blocked, 04·05 link_required, 06·07 class_pending.
 07은 클래스가 정해지지 않았다(review_task.class_code null). 01은 블로킹 M10, 02~05·08은 M8(같은 Bolt 계열).
 """
 
@@ -31,7 +31,7 @@ QUEUE = "/api/v1/review-queue"
 GROUP_OF = {"spec_01_hexbolt_clean": "approvable", "spec_02_hexbolt_variant": "approvable",
             "spec_03_bom_sts": "blocked", "spec_04_flange_inch": "link_required",
             "spec_05_supplier_known": "link_required", "spec_06_bolt_generic": "class_pending",
-            "spec_07_not_a_part": "class_pending", "spec_08_rule_violations": "blocked"}
+            "spec_07_not_a_part": "class_pending", "spec_08_rule_violations": "approvable"}
 M8 = ("spec_03_bom_sts", "spec_04_flange_inch", "spec_05_supplier_known", "spec_08_rule_violations")
 
 
@@ -97,8 +97,8 @@ def test_default_is_all_tab_oldest_first_with_counts(api: Api) -> None:
     assert ids(page) == [d["review_id"] for d in drafts.values()]  # 업로드 순(oldest)
     assert [d.review_reasons.group for d in page.items if d.review_reasons] == list(GROUP_OF.values())
     counts = page.counts.model_dump()
-    assert counts == {"total": 8, "approvable_total": 4, "needs_action_total": 4, "class_pending": 2, "blocked": 2,
-                      "pending_edits": 0, "link_required": 2, "approvable": 2, "unsummarized": 0, "recheck": 0}
+    assert counts == {"total": 8, "approvable_total": 5, "needs_action_total": 3, "class_pending": 2, "blocked": 1,
+                      "pending_edits": 0, "link_required": 2, "approvable": 3, "unsummarized": 0, "recheck": 0}
     newest = queue(api, order="newest")
     assert ids(newest) == list(reversed(ids(page)))
 
@@ -109,7 +109,7 @@ def test_tabs_and_groups_filter_rows_but_not_counts(api: Api) -> None:
     everything = queue(api).counts
     approvable = queue(api, tab="approvable")
     assert sorted(ids(approvable)) == sorted(by_group["approvable"] + by_group["link_required"])
-    assert approvable.total == 4 and approvable.counts == everything  # counts는 탭·묶음 필터 전 값
+    assert approvable.total == 5 and approvable.counts == everything  # counts는 탭·묶음 필터 전 값
     needs = queue(api, tab="needs_action")
     assert sorted(ids(needs)) == sorted(by_group["class_pending"] + by_group["blocked"])
     assert all(d.review_reasons and not d.review_reasons.approvable for d in needs.items)

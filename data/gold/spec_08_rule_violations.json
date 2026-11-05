@@ -15,15 +15,15 @@
     "widthAcrossFlats": 13.0
   },
   "expected_issue_codes": [
+    "cross_rule:length",
     "cross_rule:pitch",
-    "out_of_range:length",
     "unit_assumed:widthAcrossFlats"
   ],
   "duplicate_of": null,
   "duplicate_verdict": null,
   "traps": [
     "키-값 표",
-    "길이 범위 밖(400mm)",
+    "길이 300mm 초과 특수 규격(400mm, 경고)",
     "M8 피치 1.5(속성 간 규칙)",
     "이면폭 단위 생략",
     "표면처리 '무처리'(stated_none)",
@@ -145,8 +145,8 @@
           "unit_assumed:widthAcrossFlats"
         ],
         "validate": [
-          "cross_rule:pitch",
-          "out_of_range:length"
+          "cross_rule:length",
+          "cross_rule:pitch"
         ]
       }
     },

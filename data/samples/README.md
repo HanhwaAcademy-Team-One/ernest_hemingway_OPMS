@@ -34,7 +34,7 @@ gold test가 쓰는 `data/seed`와 데모 백엔드에는 들어가지 않습니
 | sample_12_doc_supplier_pn.md | SupplierD | 문서에서 읽은 협력사 품번 DH-16100(P-00000000009). 사람 확인 후에만 저장 |
 | sample_13_near_p00000000006_length.md | SupplierA | P-00000000006과 길이만 50.1(허용 오차 안) |
 | sample_14_near_p00000000006_finish.md | SupplierA | P-00000000006과 표면처리만 다름(아연도금) → 중복 후보, 판단은 사람 |
-| sample_15_length_over_max.md | SupplierB | 길이 350mm(최대 300 초과) → 범위 오류 |
+| sample_15_length_over_max.md | SupplierB | 길이 350mm(300 초과 특수 규격) → 경고, 승인 가능(KAN-102) |
 | sample_16_m8_pitch_warning.md | SupplierA | M8에 피치 1.5 → 규칙 경고(M8은 1.25 또는 1.0) |
 | sample_17_ambiguous_material.txt | 비워 둠 | 재질 '스텐'(강종 미상) → 모호, 사람이 SUS304·SUS316 선택 |
 | sample_18_inch_length.md | SupplierB | 길이 0.787 inch(약 20mm) → 단위 변환, P-00000000004와 비교 |

@@ -116,7 +116,7 @@ def test_revalidation_counts_parts_broken_by_changed_range() -> None:
 def test_graph_rows_keep_declared_constraints_and_terms() -> None:
     rows = graph_rows(BASE)
     length = next(r for r in rows["has_property"] if r["class_code"] == "Bolt" and r["prop"] == "length")
-    assert length["props"] == {"required": True, "min": 3.0, "max": 300.0}
+    assert length["props"] == {"required": True, "min": 3.0}
     assert {"class_code": "Bolt", "prop": "threadSize",
             "props": {"blocking": True, "weight": 1.0, "tolerance": None, "tolerance_type": None}} in rows["key_property"]
     assert not any(r["class_code"] == "HexBolt" for r in rows["key_property"])  # 정의한 클래스에만
@@ -383,7 +383,7 @@ def test_expand_nested_does_not_change_levels_of_real_diff(src: Path) -> None:
     diff = diff_compiled(BASE, compile_dir(src))
     out = expand_nested(diff.changes)
     assert {c.level for c in out} == {c.level for c in diff.changes}
-    assert ("Bolt", "properties.length.max", 300.0, 100.0) in [(c.code, c.field, c.before, c.after) for c in out]
+    assert ("Bolt", "properties.length.max", None, 100.0) in [(c.code, c.field, c.before, c.after) for c in out]
     assert ("Bolt", "declared.length.max") in [(c.code, c.field) for c in out]
 
 

@@ -72,17 +72,17 @@ def test_spec03_ambiguous_material_and_absent_grade_are_not_reextracted(ctx: Reg
 
 def test_spec08_rule_violations(ctx: RegistryContext) -> None:
     run = Run(ctx, "spec_08_rule_violations.md")
-    assert run.active() == ["cross_rule:pitch", "out_of_range:length", "unit_assumed:widthAcrossFlats"]
+    assert run.active() == ["cross_rule:length", "cross_rule:pitch", "unit_assumed:widthAcrossFlats"]
     assert run.state["retry_targets"] == [] and run.extract_calls() == 1
 
 
 def test_human_out_of_range_value_is_kept_without_reextraction(ctx: RegistryContext) -> None:
     run = Run(ctx, "spec_01_hexbolt_clean.md")
     calls = run.extract_calls()
-    assert run.resume("edit", edits={"length": 400}) == ["review", *TO_REVIEW]
+    assert run.resume("edit", edits={"length": 2}) == ["review", *TO_REVIEW]
     assert run.extract_calls() == calls
-    assert run.state["overrides"]["length"]["raw_value"] == "400"
-    assert run.state["normalized"]["length"]["value"] == 400.0
+    assert run.state["overrides"]["length"]["raw_value"] == "2"
+    assert run.state["normalized"]["length"]["value"] == 2.0
     assert "out_of_range:length" in approve_blockers(run.state)
 
 
