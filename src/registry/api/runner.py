@@ -44,7 +44,8 @@ done으로 끝내지 않고 포기처럼 돌려놓는다(영속 큐는 회수가
 
 온톨로지 제안(propose, CR-003 E21)은 파이프라인 작업이 아니다. review_task·api_action·current_stage를 쓰지 않고 그래프·체크포인터를
 쓰지 않는다. 쓰기는 제안 행의 상태 전이 두 번(queued → running, running → 결과)뿐이다. 같은 검토 건의 파이프라인 작업과는
-대기열이 직렬로 돌린다(P3).
+대기열이 직렬로 돌린다(P3). 파이프라인 작업이 검토 대기로 끝나면 작업 행을 끝낸 뒤 subscribe_review로 건 함수를 부른다.
+제안 자동 요청(api/auto_propose.py, KAN-88)이 그 자리에서 propose를 넣는다(실행기는 판단하지 않는다).
 
 동기 모드(sync=True)는 테스트용이다. 작업은 대기열에 쌓이기만 하고, 테스트가 run_pending()을 부르는 때 그 스레드에서 돈다.
 그래서 경합 테스트는 작업 순서를 테스트가 정한다(sleep에 기대지 않는다). 동기 모드의 그래프는 첫 파이프라인 작업 때 연다.
@@ -105,6 +106,8 @@ SETTLED = "settled"
 RECOVERY_SKIPPED = "recovery_skipped"
 # 회수된 파이프라인 작업의 진입 출발 상태(G25 ④): 첫 시도의 stage_review가 interrupt 전에 in_review를 쓴 뒤 죽었을 수 있다
 RECOVERED_FROM: frozenset[TaskStatus] = frozenset({"in_review", "processing"})
+# 검토 대기로 끝난 파이프라인 작업의 결과(subscribe_review를 부른다, KAN-88). settled는 회수된 작업이 이미 멈춘 thread를 맞춘 것
+REVIEW_OUTCOMES: frozenset[str] = frozenset({"in_review", SETTLED})
 
 
 
@@ -141,6 +144,7 @@ class Runner:
         self._stack = ExitStack()  # 그래프(체크포인터). 스레드 모드는 start(), 동기 모드는 첫 파이프라인 작업 때 연다
         self._graph: Graph | None = None
         self._listeners: list[Callable[[], None]] = []  # 자리가 났거나 시작 대기 문서가 생겼을 때 부를 함수(KAN-96)
+        self._review_listeners: list[Callable[[str], None]] = []  # 파이프라인 작업이 검토 대기로 끝났을 때(review_id, KAN-88)
 
     # ------------------------------------------------------------ 넣기
 
@@ -170,6 +174,22 @@ class Runner:
                 listener()
             except Exception:
                 log.exception("실행기 알림 처리 실패")
+
+    def subscribe_review(self, listener: Callable[[str], None]) -> None:
+        """파이프라인 작업이 검토 대기로 끝났을 때(결과 in_review 또는 settled) review_id로 부를 함수를 더한다. 온톨로지 제안
+        자동 요청(api/auto_propose.py)이 쓴다(KAN-88). 작업 행을 끝낸(done) 뒤 그 작업 스레드에서 부르므로 임대·펜스 밖이다.
+        듣는 함수는 상태를 스스로 다시 읽어야 한다(그사이 다른 작업이 상태를 바꿀 수 있다)."""
+        self._review_listeners.append(listener)
+
+    def _after(self, job: Job, outcome: str) -> None:
+        """작업 행을 끝낸 뒤. 검토 대기로 끝난 파이프라인 작업이면 듣는 함수를 부른다. 예외는 로그만 남긴다(작업 스레드를 멈추지 않는다)."""
+        if job.kind not in PIPELINE_KINDS or outcome not in REVIEW_OUTCOMES:
+            return
+        for listener in self._review_listeners:
+            try:
+                listener(job.review_id)
+            except Exception:
+                log.exception("검토 대기 알림 처리 실패: %s %s", job.kind, job.review_id)
 
     @contextmanager
     def slot(self) -> Iterator[Callable[[Job], None]]:
@@ -205,11 +225,12 @@ class Runner:
 
     def _loop(self) -> None:
         while (job := self._queue.take(block=True)) is not None:
-            abandoned = False
+            outcome = "error"
             try:
-                abandoned = self.execute(self._graph, job) in GIVEN_UP  # 예외를 밖으로 내지 않는다
+                outcome = self.execute(self._graph, job)  # 예외를 밖으로 내지 않는다
             finally:
-                self._queue.done(job, abandoned=abandoned)  # 실패해도 그 검토 건의 다음 작업이 막히지 않게
+                self._queue.done(job, abandoned=outcome in GIVEN_UP)  # 실패해도 그 검토 건의 다음 작업이 막히지 않게
+            self._after(job, outcome)  # 검토 대기로 끝났으면 제안 자동 요청(KAN-88)
             self.notify()  # 작업 스레드가 비었다(자동 시작이 다음 문서를 넣는다, KAN-96)
 
     def run_pending(self) -> int:
@@ -219,13 +240,14 @@ class Runner:
             raise RuntimeError("run_pending은 동기 모드에서만 쓴다")
         count = 0
         while (job := self._queue.take(block=False)) is not None:
-            abandoned = False
+            outcome = "error"
             try:
                 if job.kind in PIPELINE_KINDS and self._graph is None:
                     self._graph = self._stack.enter_context(self.open_graph())
-                abandoned = self.execute(self._graph, job) in GIVEN_UP
+                outcome = self.execute(self._graph, job)
             finally:
-                self._queue.done(job, abandoned=abandoned)
+                self._queue.done(job, abandoned=outcome in GIVEN_UP)
+            self._after(job, outcome)  # 자동 요청이 넣은 propose도 이 반복이 이어서 돌린다
             count += 1
         return count
 

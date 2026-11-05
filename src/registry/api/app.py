@@ -29,6 +29,7 @@ from registry.api import routes_history  # CR-004 A-20
 from registry.api import routes_queue  # CR-004 A-21
 from registry.api import routes_batches  # CR-006 A-26~A-28
 from registry.api import routes_proposal_review  # CR-010 A-33~A-35
+from registry.api import auto_propose  # KAN-88
 from registry.api.auto_start import AutoStarter  # KAN-96
 from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
@@ -61,18 +62,22 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise
     runner = Runner(backend.ctx, backend.open_graph, max_queue=settings.api.max_queue, proposals=backend.proposals,
                     workers=settings.api.runner_workers, queue=queue)
+    services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
+                           ontology_versions=backend.ontology_versions,
+                           download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
+                           batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
+                           search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
+                           proposal_graphs=backend.proposal_graphs)  # CR-010
+    # KAN-88. 실행기를 시작하기 전에 건다: 시작 직후 회수된 작업이 검토 대기로 끝나도 알림을 놓치지 않고,
+    # 작업 스레드가 듣는 함수 목록을 도는 동안 목록이 바뀌지 않는다. 설정 ontology_proposal.auto_request가 거짓이면 걸지 않는다
+    auto_propose.install(services)
     try:
         runner.start()
     except Exception:  # 그래프 열기 실패(CR-008 D8): 조용히 넘기지 않는다
         log.exception("실행기를 시작하지 못했다(그래프·체크포인터 열기 실패)")
         backend.close()
         raise
-    app.state.services = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
-                                     ontology_versions=backend.ontology_versions,
-                                     download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
-                                     batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
-                                     search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
-                                     proposal_graphs=backend.proposal_graphs)  # CR-010
+    app.state.services = services
     starter = AutoStarter(app.state.services, settings.api.auto_start) if settings.api.auto_start.enabled else None
     if starter is not None:
         runner.subscribe(starter.wake)

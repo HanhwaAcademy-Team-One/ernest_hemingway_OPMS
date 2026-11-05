@@ -3,7 +3,7 @@
 constraints:
   Bolt:
     threadSize:       {required: true}
-    length:           {required: true, min: 3, max: 300}   # 설명용 예시 값
+    length:           {required: true, min: 3}   # 위 한도 없음. 300 mm 초과 경고는 rules.yaml(length_over_300)
     material:         {required: true}
     surfaceTreatment: {required: true}
     pitch:            {required: false}

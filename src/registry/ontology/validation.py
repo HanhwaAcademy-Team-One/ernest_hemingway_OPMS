@@ -37,6 +37,15 @@ def _fmt(value: Any) -> str:
     return f"{value:g}" if _number(value) else str(value)
 
 
+def _bounds(low: float | None, high: float | None, unit: str) -> str:
+    """허용 범위 문구. 한쪽 한도만 있으면 '3mm 이상'·'300mm 이하'로 쓴다(KAN-102: 길이 위 한도 제거)."""
+    if low is not None and high is not None:
+        return f"{_fmt(low)}~{_fmt(high)}{unit}"
+    if low is not None:
+        return f"{_fmt(low)}{unit} 이상"
+    return f"{_fmt(high)}{unit} 이하"
+
+
 def validate(snapshot: CompiledOntology, class_code: str, props: Mapping[str, Any]) -> list[Issue]:
     cls = snapshot.classes.get(class_code)
     if cls is None:
@@ -61,9 +70,9 @@ def validate(snapshot: CompiledOntology, class_code: str, props: Mapping[str, An
             if not _number(value):
                 issue("format", f"{label} '{value}'이(가) 숫자가 아닙니다")
             elif (eff.min is not None and value < eff.min) or (eff.max is not None and value > eff.max):
-                bounds = f"{_fmt(eff.min) if eff.min is not None else ''}~{_fmt(eff.max) if eff.max is not None else ''}"
                 unit = spec.canonical_unit or ""
-                issue("out_of_range", f"{label} {_fmt(value)}{unit}이(가) 허용 범위({bounds}{unit}) 밖입니다",
+                bounds = _bounds(eff.min, eff.max, unit)
+                issue("out_of_range", f"{label} {_fmt(value)}{unit}이(가) 허용 범위({bounds}) 밖입니다",
                       {"min": eff.min, "max": eff.max})
         elif spec.datatype == "string":
             if spec.pattern is not None and not re.match(spec.pattern, str(value)):
