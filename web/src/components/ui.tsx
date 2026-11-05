@@ -84,6 +84,10 @@ const BTN: Record<Variant, string> = {
 export const btnClass = (variant: Variant = 'secondary', extra = '') =>
   `inline-flex items-center justify-center gap-space-xs h-8 px-space-md rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-primary ${BTN[variant]} ${extra}`;
 
+/** 거르기·정렬 선택 상자의 모양(처리 현황 '상태', 검토 대기 필터). 한곳에 두어 화면마다 같게 한다 */
+export const selectClass = (extra = '') =>
+  `h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary ${extra}`;
+
 export function Button({ variant, icon, children, className = '', ...rest }:
   { variant?: Variant; icon?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (

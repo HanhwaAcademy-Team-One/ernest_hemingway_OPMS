@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
 import type { DocumentPage, DocumentView, UploadBatchRef } from '../contract.gen';
 import {
-  Button, DownloadButton, ErrorBanner, Icon, PageHeader, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
+  Button, DownloadButton, ErrorBanner, Icon, PageHeader, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, selectClass, usePolling, type ShownError
 } from '../components/ui';
 import { partPath, reviewPath } from '../lib/paths';
 import BatchModal from './BatchModal';
@@ -56,9 +56,29 @@ const METRICS: { key: MetricKey; label: string; icon: string; tone: string; head
   { key: 'failed', label: '실패 · 반려', icon: 'error', tone: 'text-status-err', bar: 'bg-status-err', soft: 'bg-status-err-soft', unit: '확인 필요' }
 ];
 
+// '상태' 칸 드롭다운. 순서와 이름은 위 카드와 맞춘다. 거르기는 서버(A-11 status)가 한다
+const FILTERS: { status: DocStatus; label: string }[] = [
+  { status: 'uploaded', label: '시작 대기' },
+  { status: 'processing', label: '처리 중' },
+  { status: 'in_review', label: '검토 대기' },
+  { status: 'registered', label: '등록 완료' },
+  { status: 'rejected', label: '반려' },
+  { status: 'failed', label: '실패' }
+];
+/** 주소의 status 값. 모르는 값이면 '전체'(null)로 본다 */
+const asFilter = (v: string | null): DocStatus | null => FILTERS.find((f) => f.status === v)?.status ?? null;
+const hasActive = (p: DocumentPage | null) => !!p?.items.some((d) => d.status === 'processing' || d.status === 'uploaded');
+
 export default function StatusPage() {
-  const [data, setData] = useState<DocumentPage | null>(null);
-  const [page, setPage] = useState(1);
+  const [params, setParams] = useSearchParams();
+  const status = asFilter(params.get('status'));
+  // 쪽 번호는 state로 두되 고른 상태에 묶는다. 상태가 바뀌면(드롭다운·뒤로 가기) 1쪽부터 본다
+  const [paging, setPaging] = useState<{ status: DocStatus | null; page: number }>({ status: null, page: 1 });
+  const page = paging.status === status ? paging.page : 1;
+  const setPage = (n: number) => setPaging({ status, page: n });
+  const pickStatus = (s: DocStatus | null) => setParams(s ? { status: s } : {});
+  const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태만)
+  const [cardData, setCardData] = useState<DocumentPage | null>(null); // 카드(늘 전체)
   const [error, setError] = useState<ShownError | null>(null);
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
   const closeBatch = useCallback(() => setBatch(null), []);
@@ -70,18 +90,25 @@ export default function StatusPage() {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
-      const next = await listDocuments({ page, size: PAGE_SIZE }); // A-11
+      // 표는 고른 상태만 읽는다. 카드는 늘 전체에서 세므로, 거를 때만 거르지 않은 1쪽을 따로 읽는다
+      const [next, cards] = await Promise.all([
+        listDocuments({ status: status ?? undefined, page, size: PAGE_SIZE }), // A-11
+        status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null) // A-11
+      ]);
       if (n !== seq.current) return;
       setData(next);
+      setCardData(cards ?? next);
       setError(null);
     } catch (e) {
       if (n === seq.current) setError(asError(e));
     }
-  }, [page]);
+  }, [status, page]);
   useEffect(() => { void load(); }, [load]);
   // 처리 중이거나 시작 대기(서버가 자동으로 시작한다, KAN-96)인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
+  // 끝난 상태로 걸러 봐도 카드는 전체를 세므로 전체 쪽을 기준으로 삼고, 표에만 있는 처리 중 문서(카드 1쪽 밖)도 함께 본다
   const docs = data?.items ?? null;
-  const polling = !!docs?.some((d) => d.status === 'processing' || d.status === 'uploaded');
+  const cardDocs = cardData?.items ?? null;
+  const polling = hasActive(cardData) || hasActive(data);
   usePolling(() => { void load(); }, POLL_MS, polling);
 
   // 처리를 요청 중인 문서. 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
@@ -108,11 +135,15 @@ export default function StatusPage() {
 
   const list = docs ?? [];
   const shown = list.length;
-  const total = data?.total ?? 0; // 전체 문서 수는 서버 total. 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
+  const total = data?.total ?? 0; // 표의 수(고른 상태)
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
-  const has = (...s: DocStatus[]) => list.filter((d) => s.includes(d.status)).length;
+  // 카드는 전체 문서 기준. 전체 수는 서버 total, 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
+  const cardList = cardDocs ?? [];
+  const cardShown = cardList.length;
+  const cardTotal = cardData?.total ?? 0;
+  const has = (...s: DocStatus[]) => cardList.filter((d) => s.includes(d.status)).length;
   const count: Record<MetricKey, number> = {
-    all: total,
+    all: cardTotal,
     waiting: has('uploaded'),
     processing: has('processing'),
     review: has('in_review', 'needs_review'),
@@ -129,21 +160,6 @@ export default function StatusPage() {
           </button>
           <Link to="/upload" className={btnClass('primary')}><Icon name="upload_file" size={16} /><span>문서 더 올리기</span></Link>
         </PageHeader>
-
-        <div className="w-full bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-space-md">
-          <div className="flex items-center gap-space-sm">
-            <Icon name="account_tree" className="text-primary" size={20} />
-            <span className="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-on-surface">Standard Pipeline</span>
-          </div>
-          <div className="flex-1 grid grid-cols-4 md:grid-cols-8 gap-space-xs">
-            {STAGE_ORDER.map((s, i) => (
-              <div key={s} className="flex flex-col items-center text-center p-space-xs rounded bg-surface-container-low min-w-0">
-                <span className="font-label-sm text-label-sm font-semibold text-on-surface truncate max-w-full">{String(i + 1).padStart(2, '0')} {STAGE_LABELS[s]}</span>
-                <span className="font-tabular-data text-label-sm text-outline truncate max-w-full">{s}</span>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-space-md">
@@ -154,21 +170,37 @@ export default function StatusPage() {
               <Icon name={m.icon} className={m.key === 'processing' && count.processing ? 'animate-spin' : ''} />
             </div>
             <div className="flex items-baseline gap-space-xs mt-space-sm">
-              <span className={`font-headline-lg text-headline-lg font-bold font-tabular-data ${m.tone}`}>{docs ? count[m.key] : '-'}</span>
+              <span className={`font-headline-lg text-headline-lg font-bold font-tabular-data ${m.tone}`}>{cardDocs ? count[m.key] : '-'}</span>
               <span className={`font-body-sm text-body-sm ${m.key === 'all' ? 'text-outline' : m.tone}`}>{m.unit}</span>
             </div>
             <div className={`w-full h-1 rounded mt-space-sm overflow-hidden ${m.soft}`}>
-              <div className={`h-full ${m.bar}`} style={{ width: shown ? `${(m.key === 'all' ? 1 : count[m.key] / shown) * 100}%` : 0 }} />
+              <div className={`h-full ${m.bar}`} style={{ width: cardShown ? `${(m.key === 'all' ? 1 : count[m.key] / cardShown) * 100}%` : 0 }} />
             </div>
           </div>
         ))}
       </div>
-      {total > shown && (
+      {cardTotal > cardShown && (
         <p className="-mt-space-sm flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
           <Icon name="info" size={16} className="text-status-proc" />
-          상태별 수는 이 쪽({shown}건) 기준입니다. 전체 {total}건은 아래에서 쪽을 넘겨 보세요
+          {status
+            ? `상태별 수는 최근 올린 ${cardShown}건 기준입니다(전체 ${cardTotal}건)`
+            : `상태별 수는 이 쪽(${cardShown}건) 기준입니다. 전체 ${cardTotal}건은 아래에서 쪽을 넘겨 보세요`}
         </p>
       )}
+      <div className="w-full bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-space-md">
+        <div className="flex items-center gap-space-sm">
+          <Icon name="account_tree" className="text-primary" size={20} />
+          <span className="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-on-surface">진행 상태 ({TOTAL} stages)</span>
+        </div>
+        <div className="flex-1 grid grid-cols-4 md:grid-cols-8 gap-space-xs">
+          {STAGE_ORDER.map((s, i) => (
+            <div key={s} className="flex flex-col items-center text-center p-space-xs rounded bg-surface-container-low min-w-0">
+              <span className="font-label-sm text-label-sm font-semibold text-on-surface truncate max-w-full">{String(i + 1).padStart(2, '0')} {STAGE_LABELS[s]}</span>
+              <span className="font-tabular-data text-label-sm text-outline truncate max-w-full">{s}</span>
+            </div>
+          ))}
+        </div>
+      </div>
 
       <ErrorBanner error={error} />
 
@@ -192,14 +224,31 @@ export default function StatusPage() {
                 <th className="py-space-sm px-space-md font-semibold">파일명</th>
                 <th className="py-space-sm px-space-md font-semibold w-64">진행 상태 ({TOTAL} STAGES)</th>
                 <th className="py-space-sm px-space-md font-semibold">현재 단계</th>
-                <th className="py-space-sm px-space-md font-semibold text-center">상태</th>
+                <th className="py-space-sm px-space-md font-semibold text-center">
+                  <label className="inline-flex items-center gap-space-xs whitespace-nowrap">
+                    <span>상태</span>
+                    <select className={selectClass('normal-case')} value={status ?? ''} onChange={(e) => pickStatus(asFilter(e.target.value))}>
+                      <option value="">전체</option>
+                      {FILTERS.map((f) => <option key={f.status} value={f.status}>{f.label}</option>)}
+                    </select>
+                  </label>
+                </th>
                 <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>
                 <th className="py-space-sm px-space-md font-semibold text-right">작업</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-container text-body-md font-body-md">
               {!docs && <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
-              {docs?.length === 0 && <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">올린 문서가 없습니다.</td></tr>}
+              {docs?.length === 0 && (
+                <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">
+                  {status ? (
+                    <span className="inline-flex items-center gap-space-sm flex-wrap justify-center">
+                      이 상태의 문서가 없습니다
+                      <Button variant="secondary" icon="filter_alt_off" onClick={() => pickStatus(null)}>전체 보기</Button>
+                    </span>
+                  ) : '올린 문서가 없습니다.'}
+                </td></tr>
+              )}
               {list.map((d) => {
                 const r = ROW[d.status];
                 const [title, sub] = detail(d);

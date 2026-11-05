@@ -90,16 +90,11 @@ export default function ReviewQueuePage() {
               일부 검토 건의 사유 묶음이 아직 계산되지 않았습니다(관리자: registry migrate review-queue --apply)
             </div>
           )}
-          <div className="flex items-start justify-between gap-space-md flex-wrap">
-            <QueueFilters classes={classes} suppliers={suppliers} classCode={state.classCode} supplier={state.supplier} order={state.order}
-              onClass={(classCode) => update({ classCode })} onSupplier={(supplier) => update({ supplier })} onOrder={(order) => update({ order })} />
-            {state.group && (
-              <span className="inline-flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant">
-                묶음: <strong className="text-on-surface">{GROUP_LABELS[state.group]}</strong>
-                <Button variant="soft" icon="close" onClick={() => update({ group: null })}>묶음 해제</Button>
-              </span>
-            )}
-          </div>
+          {/* 묶음은 한 탭에만 속하므로, 고르면 탭을 '전체'로 둬도 결과가 같고 탭 밖 묶음(422)이 생기지 않는다 */}
+          <QueueFilters classes={classes} suppliers={suppliers} counts={counts}
+            group={state.group} classCode={state.classCode} supplier={state.supplier} order={state.order}
+            onGroup={(group) => update(group ? { tab: 'all', group } : { group: null })}
+            onClass={(classCode) => update({ classCode })} onSupplier={(supplier) => update({ supplier })} onOrder={(order) => update({ order })} />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -110,7 +105,7 @@ export default function ReviewQueuePage() {
                 <th className="py-space-sm px-space-md">검토 사유</th>
                 <th className="py-space-sm px-space-md">1순위 후보</th>
                 <th className="py-space-sm px-space-md">협력사</th>
-                <th className="py-space-sm px-space-md text-center">라운드</th>
+                <th className="py-space-sm px-space-md text-center whitespace-nowrap">라운드</th>
                 <th className="py-space-sm px-space-md">업로드 일시</th>
                 <th className="py-space-sm px-space-md text-right">작업</th>
               </tr>
