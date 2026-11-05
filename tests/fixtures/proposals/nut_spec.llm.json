@@ -56,10 +56,10 @@
         }
       ],
       "constraints": [
-        {"class_code": "Nut", "prop": "threadSize", "required": true},
-        {"class_code": "Nut", "prop": "nutHeight", "required": true},
-        {"class_code": "Nut", "prop": "material", "required": true},
-        {"class_code": "Nut", "prop": "surfaceTreatment", "required": false}
+        {"class_code": "Nut", "prop": "threadSize", "is_required": true},
+        {"class_code": "Nut", "prop": "nutHeight", "is_required": true},
+        {"class_code": "Nut", "prop": "material", "is_required": true},
+        {"class_code": "Nut", "prop": "surfaceTreatment", "is_required": false}
       ],
       "concepts": []
     }

@@ -12,7 +12,7 @@
     "sha256": "d6793ef7372ec72533b7a8f5f354d6f97107b52b55b700af3e404d67dc410e37"
   },
   "ontology_proposal": {
-    "version": "1.0.0",
-    "sha256": "af50bd2b2307c55edba673114cdbac7fa6e249b04f3de436f694a6486ae1ced4"
+    "version": "1.1.0",
+    "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
   }
 }

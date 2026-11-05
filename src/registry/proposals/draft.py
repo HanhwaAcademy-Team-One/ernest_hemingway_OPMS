@@ -381,7 +381,7 @@ def _constraints(b: _Builder, out: OntologyProposalOutput, classes: list[Propose
             continue
         built[(class_code, prop)] = ProposedConstraint(
             class_code=class_code, prop=prop, required=prop in forced.get(class_code, set()),
-            suggested_required=c.required, reused=prop in current.properties,
+            suggested_required=c.is_required, reused=prop in current.properties,
         ) if b.codes_ok(("Constraint", f"{class_code}.{prop}"), [("class_code", class_code), ("prop", prop)]) else None
     return [c for c in built.values() if c is not None]
 
