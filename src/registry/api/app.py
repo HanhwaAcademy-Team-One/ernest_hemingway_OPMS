@@ -29,6 +29,7 @@ from registry.api import routes_history  # CR-004 A-20
 from registry.api import routes_queue  # CR-004 A-21
 from registry.api import routes_batches  # CR-006 A-26~A-28
 from registry.api import routes_proposal_review  # CR-010 A-33~A-35
+from registry.api import auto_propose  # KAN-88
 from registry.api.auto_start import AutoStarter  # KAN-96
 from registry.api.body_limit import BodyLimitMiddleware
 from registry.api.deps import ApiServices
@@ -73,7 +74,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                                      batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                                      search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
                                      proposal_graphs=backend.proposal_graphs)  # CR-010
-    starter = AutoStarter(app.state.services, settings.api.auto_start) if settings.api.auto_start.enabled else None
+    auto_propose.install(app.state.services)  # KAN-88. 설정 ontology_proposal.auto_request가 거짓이면 걸지 않는다
+    starter =AutoStarter(app.state.services, settings.api.auto_start) if settings.api.auto_start.enabled else None
     if starter is not None:
         runner.subscribe(starter.wake)
         starter.start()

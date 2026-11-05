@@ -1004,3 +1004,7 @@ U5(apply·mark-synced·CLI) 교차 검토 둘(opms-db 보안·동시성, opms-25
 - **제안 서비스의 라운드 비교**(U5에서 고친 결함, 위 U3b 항목): 서비스는 payload의 `review_round`와 비교한다. `review_task.review_round`는 끝난 라운드 수라 검토 중에는 1 작고, 그 값과 비교하던 U3b 구현은 실제 검토 건에서 늘 `round_changed`였다(U5 종단 연결 테스트에서 찾음). PRD #runtime '제안 생성 서비스' 1에 적었다
 - **uvicorn worker 1개**(U5 R4): PRD #runtime과 `api/app.py` 머리말에 있다. DECISIONS E36에도 적었다
 - **501**: A-17의 501 분기는 U5에서, 쓰지 않던 `errors.not_implemented`와 라우트 공통 응답 목록(`api/errors.ERROR_RESPONSES`, OpenAPI 문서)의 501은 U7에서 없앴다. 3절 #web-api·4.1절 2·E37의 501은 더 이상 없다. 계약 생성물(`contracts/`, `web/src/contract.gen.ts`)은 응답 모델만 담아 바뀌지 않는다
+
+## 승인 뒤 개정: 제안 자동 요청(KAN-88, 11/05)
+
+승인본 본문(E2, 4.1절 3, 4.6절)은 고치지 않는다. E2의 '트리거는 검토자 버튼만'은 `docs/DECISIONS.md` D26(사용자 승인 11/05)이 대신한다: 파이프라인 작업이 검토 대기로 끝나면 서버가 A-17과 같은 키·같은 조건으로 첫 제안을 자동으로 요청한다(`api/auto_propose.py`). 검토 건마다 처음 한 번이고, 실패 재요청·다음 라운드는 그대로 버튼이다. `can_request_proposal`의 뜻('누르면 새 작업이 생긴다')과 반영 경로(CLI apply → 커밋 → gold·eval → PR·머지 → sync)는 바뀌지 않는다. 끄기는 settings `ontology_proposal.auto_request: false`.
