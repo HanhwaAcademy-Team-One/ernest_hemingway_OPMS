@@ -181,10 +181,10 @@ def test_unknown_concept_text_is_unresolved_without_normalize_issue(ctx: Registr
 
 
 def test_human_values_go_through_the_same_rules(ctx: RegistryContext) -> None:
-    state = state_of(pv("length", "30", "mm"), overrides={"length": pv("length", 400, method="human")})
+    state = state_of(pv("length", "30", "mm"), overrides={"length": pv("length", 2, method="human")})
     out = run_both(ctx, state)
     length = out["normalized"]["length"]
-    assert (length["value"], length["raw_value"]) == (400.0, "400")
+    assert (length["value"], length["raw_value"]) == (2.0, "2")
     assert length["evidence"]["methods"] == ["human", "code"]
     assert "out_of_range:length" in codes(out, "validate")
 
@@ -254,7 +254,7 @@ def test_format_errors_and_evidence_mismatch_warnings_are_retried(ctx: RegistryC
 
 
 def test_unresolved_concept_and_out_of_range_are_not_retried(ctx: RegistryContext) -> None:
-    out = run_both(ctx, state_of(pv("threadSize", "M10"), pv("length", "400"), pv("material", "STS"),
+    out = run_both(ctx, state_of(pv("threadSize", "M10"), pv("length", "2"), pv("material", "STS"),
                                  pv("surfaceTreatment", "Zn"), pv("strengthGrade", "A4-80"), retry_count=0))
     assert {"out_of_range:length", "unresolved_concept:material"} <= set(codes(out, "validate"))
     assert out["retry_targets"] == []

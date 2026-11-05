@@ -41,7 +41,7 @@ def test_property_specs_put_key_properties_first_and_list_allowed_concepts() -> 
     assert material["allowed"] == [{"code": "SCM435", "label": "SCM435"}, {"code": "SUS304", "label": "SUS304"},
                                    {"code": "SUS316", "label": "SUS316"}]
     length = next(s for s in specs if s["prop_key"] == "length")
-    assert (length["canonical_unit"], length["assume_unit"], length["min"], length["max"]) == ("mm", True, 3, 300)
+    assert (length["canonical_unit"], length["assume_unit"], length["min"], length["max"]) == ("mm", True, 3, None)
     assert BASE.property_specs("Nope") == []
 
 
@@ -178,17 +178,32 @@ def test_cross_rule_and_null_skip() -> None:
 
 
 def test_format_and_range() -> None:
-    issues = BASE.validate("HexBolt", {**B10234, "threadSize": "8MM", "length": 400.0})
+    issues = BASE.validate("HexBolt", {**B10234, "threadSize": "8MM", "length": 2.0})
     assert [(i["code"], i["prop_key"], i["level"]) for i in issues] == [
         ("out_of_range", "length", "error"), ("format", "threadSize", "error")]
     assert _codes(BASE.validate("HexBolt", {**B10234, "length": "삼십"})) == ["format:length"]
+
+
+@pytest.mark.parametrize(("bounds", "length", "text"), [
+    ({}, 2.0, "길이 2mm이(가) 허용 범위(3mm 이상) 밖입니다"),                      # 지금 원본: 아래 한도만
+    ({"max": 300}, 400.0, "길이 400mm이(가) 허용 범위(3~300mm) 밖입니다"),        # 양쪽 한도
+    ({"min": None, "max": 300}, 400.0, "길이 400mm이(가) 허용 범위(300mm 이하) 밖입니다"),  # 위 한도만
+])
+def test_range_message_names_only_the_bounds_that_exist(tmp_path: Path, bounds: dict[str, Any], length: float,
+                                                         text: str) -> None:
+    """KAN-102: 위 한도를 지운 뒤 '허용 범위(3~mm)'처럼 빈 쪽이 보이지 않게 한다."""
+    src = copy_fixture(tmp_path / "ontology")
+    edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"]["length"].update(bounds))
+    [issue] = [i for i in compile_dir(src).validate("HexBolt", {**B10234, "length": length})
+               if i["code"] == "out_of_range"]
+    assert issue["message"] == text
 
 
 def test_constraint_severity_override(tmp_path: Path) -> None:
     src = copy_fixture(tmp_path / "ontology")
     edit_yaml(src / "constraints.yaml",
               lambda d: d["constraints"]["HexBolt"].__setitem__("length", {"severity": {"out_of_range": "warning"}}))
-    issues = compile_dir(src).validate("HexBolt", {**B10234, "length": 400.0})
+    issues = compile_dir(src).validate("HexBolt", {**B10234, "length": 2.0})
     assert [(i["code"], i["level"]) for i in issues] == [("out_of_range", "warning")]
 
 

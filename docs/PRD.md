@@ -171,7 +171,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 
 | 구분 | 뼈대에 포함 | 뼈대 이후 |
 | --- | --- | --- |
-| 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 1개(`conditional_in`) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
+| 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Terra(`openai:gpt-6.1-terra`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(Sol 기준선, GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx` 가상 사양서(웹 업로드 또는 CLI), 문서 1개 = 후보 1개. 크기·시트·행·블록 상한(`settings.upload`) | 디지털 PDF(Docling), 스캔본 OCR, 카탈로그형 표(후보 N개) |
@@ -841,7 +841,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `ontology/classes.yaml` | 분류 트리, 라벨, 정의, 구분 속성, 핵심 식별 속성(블로킹·가중치·허용오차) | `HexBolt: {parent: Bolt, …}` |
 | `ontology/properties.yaml` | 자료형(`string`·`decimal`·`concept`), 기준 단위, 단위 생략 시 기준 단위 간주(`assume_unit`), 값 체계, 형식 패턴, 값 형식 변환(`value_patterns`) | `length: {datatype: decimal, canonical_unit: mm, assume_unit: true}` |
 | `ontology/units.csv` | 물리 단위 변환표: 단위 표기, 차원, 기준 단위, 계수 | `length,inch,mm,25.4` |
-| `ontology/constraints.yaml` | 클래스별 속성 제약: 필수, 최소·최대, 등급 덮어쓰기(필드 단위 상속) | `Bolt: {length: {required: true, min: 3, max: 300}}` |
+| `ontology/constraints.yaml` | 클래스별 속성 제약: 필수, 최소·최대, 등급 덮어쓰기(필드 단위 상속) | `Bolt: {length: {required: true, min: 3}}` |
 | `ontology/rules.yaml` | 속성 간 규칙(뼈대는 `conditional_in`) | M8이면 피치 1.25 또는 1.0 |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
@@ -850,7 +850,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.4.0
+version: 0.6.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -906,7 +906,7 @@ properties:
 constraints:
   Bolt:
     threadSize:       {required: true}
-    length:           {required: true, min: 3, max: 300}   # 설명용 예시 값
+    length:           {required: true, min: 3}   # 위 한도 없음. 300 mm 초과 경고는 rules.yaml(length_over_300)
     material:         {required: true}
     surfaceTreatment: {required: true}
     pitch:            {required: false}
@@ -927,6 +927,13 @@ rules:
     then: {prop: pitch, in: [1.25, 1.0]}
     severity: warning
     message: M8의 피치는 1.25(보통) 또는 1.0(가는)   # 설명용 예시 값
+  - id: length_over_300            # KAN-102: 300 mm 초과는 특수 규격. 막지 않고 확인을 요청한다(승인 가능)
+    type: max_warn
+    applies_to: Bolt
+    prop: length
+    max: 300
+    severity: warning
+    message: "길이 300mm 초과: 특수 규격인지 확인하세요"
 ```
 
 ```csv
@@ -1168,7 +1175,7 @@ class OntologySource(Protocol):
 | 속성 간 | `cross_rule` | 규칙 플러그인 판정. `prop_key`는 규칙의 결과 쪽 속성 |
 | 명세 밖 | `unknown_property` | 값의 키가 현재 명세에 없음(`project()`의 `dropped`) |
 
-**규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다. 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다.
+**규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다(예: `max_warn`은 값이 `max`를 넘으면 규칙 등급으로 알린다. 허용 범위 `out_of_range`와 별개로, 막지 않고 확인을 요청하는 기준). 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다.
 
 **버전 열람의 `OntologyCatalog`**(CR-007): 웹 API(A-29~A-32)만 주입받는 읽기 전용 Protocol이다(`src/registry/ontology/catalog.py`). 노드가 보는 `OntologySource`와 `RegistryContext`는 넓히지 않는다(원칙 2).
 
@@ -1610,7 +1617,7 @@ parts-registry/
 }
 ```
 
-- **사양서 8건**: spec_01~05(정상 매핑된 볼트), spec_06(표기만으로는 클래스를 확정할 수 없는 저신뢰 매핑), spec_07(부품이 아닌 문서, 클래스 없음), spec_08(규칙 위반 묶음: 범위 밖, 속성 간 규칙, 단위 생략). 저신뢰·비부품·규칙 위반 경로를 gold로 고정한다(Step 3).
+- **사양서 8건**: spec_01~05(정상 매핑된 볼트), spec_06(표기만으로는 클래스를 확정할 수 없는 저신뢰 매핑), spec_07(부품이 아닌 문서, 클래스 없음), spec_08(규칙 위반 묶음: 특수 규격 길이 경고, 속성 간 규칙, 단위 생략). 저신뢰·비부품·규칙 위반 경로를 gold로 고정한다(Step 3).
 - **실행 환경**: `FileOntologySource(ontology/)`(테스트 픽스처가 아니라 실제 원본), `InMemoryProductRepo(data/seed/parts.yaml)`, 임시 SQLite 운영 DB, `InMemorySaver`, `review_mode="interrupt"`. LLM 자리에는 `<spec>.llm.json`을 차례로 돌려주는 `GoldLLM`을 넣고, 준비된 응답보다 많이 부르면 실패한다(재추출 횟수까지 검증된다).
 - **범위**: 첫 검토 interrupt까지다. 검토 이후(edit·approve·등록)는 Step 8의 Neo4j e2e 테스트가 맡는다.
 - **단계적 활성화**: 정답지의 `checkpoints`는 묶음(parse·llm·normalize·dedupe)별로 체크포인트를 담는다. 기준은 하나다: **각 체크포인트는 그 기대값이 처음 참이 되는 Step의 묶음에 둔다.** 한 번 켠 묶음은 이후 Step에서도 계속 검사되므로, 뒤 Step의 회귀도 잡힌다. 그 결과는 이렇다: parse(Step 4), llm(Step 5: 매핑, 첫 추출 시도, map_class·extract 단계 이슈, 재추출이 없는 사양서의 LLM 호출 수 1·retry_count 0), normalize(Step 6: 정규화 값, normalize·validate 단계 이슈, 재추출이 일어나는 사양서의 호출 수·retry_count·두 번째 시도 값), dedupe(Step 7: 중복 후보, dedupe 단계 이슈). `issues_by_stage`는 이슈를 만드는 단계에 따라 묶음별로 나눠 담는다. 저신뢰 경로처럼 정규화·중복 단계를 지나지 않는 사양서(spec_06·07)에는 그 묶음을 두지 않는다. path·allowed_actions·최종 정답(`final_answers`)은 그 사양서가 첫 검토 전에 지나는 마지막 묶음에서 검사한다. 테스트는 정답지에 있는 (사양서, 묶음) 쌍만 돌고, `tests/gold/conftest.py`의 `GOLD_STAGES`에 없는 묶음은 `xfail(strict=True)`로 둔다. 예외 목록은 두지 않는다. 각 Step은 자기 묶음을 `GOLD_STAGES`에 추가하는 것으로 끝난다(엄격 xfail이라 몰래 통과하면 실패한다). 위 예시의 키 이름은 설명용이고, 실제 형식은 레포의 `data/gold/`와 `scripts/check_gold.py`가 기준이다.
@@ -2222,7 +2229,8 @@ gold를 계산하고, 사양서가 아직 없으면 아래 의도대로 초안�
 7. spec_07_not_a_part.txt — 협력사 B의 납기 일정·견적 요청 안내문. 부품 사양이 없다. gold의 class_mapping 응답은
    class_code null → 점수 0, low_confidence, payload의 class는 '클래스 없음'(9절). 최종 처리는 reject(NOT_PART)
 8. spec_08_rule_violations.md — 협력사 A, "육각볼트" M8, 전장 400mm, 피치 1.5, SCM435, 무처리, 강도 구분 8.8, 이면폭 13(단위 없음).
-   out_of_range:length(error), cross_rule:pitch(warning), unit_assumed:widthAcrossFlats(warning, 이면폭은 assume_unit이 아님).
+   cross_rule:length(warning, 300 mm 초과 특수 규격, KAN-102 전에는 out_of_range:length(error)), cross_rule:pitch(warning),
+   unit_assumed:widthAcrossFlats(warning, 이면폭은 assume_unit이 아님). 오류가 없어 그대로 승인할 수 있다.
    길이·피치는 assume_unit이라 단위가 있든 없든 이슈 없음. 재추출 대상 없음. 후보 없음(핵심 속성 1개만 일치, 0.25).
    이후 edit(length 40)로 오류를 없애 신규 등록하는 경로가 Step 8 e2e다
 
@@ -2367,7 +2375,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 6만 진행해라. 끝나면 보고하�
      "Na2"처럼 null_token과 부분만 겹치는 값은 그대로
    - spec_03: 이슈 = ambiguous:material, unresolved_concept:material, missing_required:strengthGrade. normalized.material은
      value=None, raw_value="STS", candidates=[SUS304, SUS316]. 재추출하지 않고(extract 1회) dedupe로 간다
-   - spec_08: 이슈 = unit_assumed:widthAcrossFlats, out_of_range:length, cross_rule:pitch. 길이·피치에는 단위 이슈가 없다
+   - spec_08: 이슈 = unit_assumed:widthAcrossFlats, cross_rule:length, cross_rule:pitch. 길이·피치에는 단위 이슈가 없다
    - 사람이 재질을 "Stainless"로 edit하면 value=None·candidates=[SUS304, SUS316]이고 unresolved_concept가 approve_blockers에
      남는다(원문이 개념 코드와 같아도 선택 불가 개념은 value가 되지 않는다)
    - spec_01: 가짜 모델이 첫 호출에서 strengthGrade를 not_found로 주면 재추출(extract 2회), 두 번째에 A4-80을 주면 오류 0건
