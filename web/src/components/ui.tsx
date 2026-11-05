@@ -56,14 +56,16 @@ export function StageBar({ stages, status }: { stages: StageView[]; status: DocS
   );
 }
 
-export function PageHeader({ tag, title, sub, eyebrow, children }: { tag: string; title: string; sub?: string; eyebrow?: string; children?: ReactNode }) {
+export function PageHeader({ tag, title, sub, eyebrow, children }: { tag?: string; title: string; sub?: string; eyebrow?: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
       <div className="flex flex-col gap-space-xs min-w-0">
-        <div className="flex items-center gap-space-sm flex-wrap">
-          <span className="px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm">{tag}</span>
-          {eyebrow && <span className="font-label-md text-label-md text-on-surface-variant tracking-wider uppercase">{eyebrow}</span>}
-        </div>
+        {(tag || eyebrow) && (
+          <div className="flex items-center gap-space-sm flex-wrap">
+            {tag && <span className="px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm">{tag}</span>}
+            {eyebrow && <span className="font-label-md text-label-md text-on-surface-variant tracking-wider uppercase">{eyebrow}</span>}
+          </div>
+        )}
         <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">{title}</h1>
         {sub && <p className="font-body-md text-body-md text-on-surface-variant max-w-2xl">{sub}</p>}
       </div>

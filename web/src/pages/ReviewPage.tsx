@@ -272,7 +272,6 @@ export default function ReviewPage() {
     <div className="flex flex-col w-full gap-space-lg pb-16">
       <header className="flex flex-wrap items-center justify-between gap-space-md p-space-md rounded-lg bg-surface-container-lowest shadow-sm">
         <div className="flex items-center gap-space-md min-w-0">
-          <span className="inline-flex items-center px-space-sm py-0.5 rounded bg-primary text-on-primary font-label-md text-label-md font-semibold tracking-wider whitespace-nowrap">S-03 검토</span>
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-space-xs text-on-surface font-body-md-bold text-body-md-bold min-w-0">
               <span className="font-tabular-data text-primary">{d.review_no}</span>

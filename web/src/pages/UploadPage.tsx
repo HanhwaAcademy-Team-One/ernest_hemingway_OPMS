@@ -173,7 +173,7 @@ export default function UploadPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
-      <PageHeader tag="S-01" eyebrow="Ontology Parsing Pipeline" title="문서 업로드 & 사양 자동 추출"
+      <PageHeader title="문서 업로드 & 사양 자동 추출"
         sub="부품 사양서(md·txt)와 스펙시트(xlsx)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다." />
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">

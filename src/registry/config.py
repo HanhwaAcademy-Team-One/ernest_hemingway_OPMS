@@ -208,6 +208,9 @@ class OntologyProposalSettings(_Section):
     min_quote_chars: int = Field(gt=0, strict=True)  # 인용 최소 길이(짧은 인용은 아무 데나 맞는다)
     max_quote_chars: int = Field(gt=0, strict=True)
     max_llm_output_bytes: int = Field(gt=0, strict=True)  # llm_output 저장 상한
+    # 자동 요청(KAN-88, api/auto_propose.py). 참이면 파이프라인 작업이 검토 대기로 끝날 때 서버가 제안을 요청한다(버튼 조건과
+    # 같고, 이 검토 건의 제안이 하나도 없을 때만). 생성까지만 자동이고 반영(apply·sync)은 그대로 관리자가 한다
+    auto_request: bool = Field(strict=True)
 
     @model_validator(mode="after")
     def _quote_range(self) -> OntologyProposalSettings:

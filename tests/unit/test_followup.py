@@ -65,6 +65,23 @@ def test_request_state_failed_or_other_key_is_new() -> None:
     assert followup.request_state(TASK, LOW, [other], KEY).outcome == "new"
 
 
+# ---------------------------------------------------------------- auto_request_allowed(KAN-88)
+
+
+def test_auto_request_only_for_first_proposal_of_review() -> None:
+    """버튼(request_state)이 '새 작업'이어도 이 검토 건에 제안이 하나라도 있으면(실패·다른 키 포함) 자동으로 하지 않는다."""
+    assert followup.auto_request_allowed(TASK, LOW, [], KEY) is True
+    assert followup.auto_request_allowed(TASK, LOW, [record("failed")], KEY) is False
+    other_round = record("draft", key=proposal_key(RID, 2, BASE.version, "1"))
+    assert followup.request_state(TASK, LOW, [other_round], KEY).outcome == "new"
+    assert followup.auto_request_allowed(TASK, LOW, [other_round], KEY) is False
+
+
+@pytest.mark.parametrize(("task", "payload"), [({**TASK, "status": "registered"}, LOW), (TASK, EXTRACTED)])
+def test_auto_request_follows_request_state_refusals(task: dict[str, Any], payload: dict[str, Any]) -> None:
+    assert followup.auto_request_allowed(task, payload, [], KEY) is False
+
+
 # ---------------------------------------------------------------- class_suggestion
 
 

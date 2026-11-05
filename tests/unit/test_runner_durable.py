@@ -299,6 +299,21 @@ def test_recovered_start_already_paused_does_not_take_a_web_approves_processing(
                                                                                          ("approve", "done")]
 
 
+def test_recovered_start_that_settles_calls_the_review_listener(world: World) -> None:
+    """KAN-88: 첫 시도가 검토 대기까지 기록하고 done 전에 죽은 start를 재시작 뒤 맞추면(settled, 그래프는 다시 돌지 않는다)
+    정상 완료처럼 검토 대기 알림(subscribe_review)을 부른다. 제안 자동 요청이 재시작 때문에 빠지지 않게 한다."""
+    old = world.queue()
+    review_id = world.submit_start(world.runner(old))
+    finished_without_done(world, old)
+    stages: list[str] = []
+    runner = world.runner(world.queue(later=LATER), on_stage=lambda _r, s: stages.append(s))
+    seen: list[str] = []
+    runner.subscribe_review(seen.append)
+    assert runner.run_pending() == 1
+    assert stages == []  # 회수된 start는 settle이었다(그래프를 다시 돌리지 않았다)
+    assert seen == [review_id] and world.task(review_id)["status"] == "in_review"
+
+
 def test_recovered_start_paused_before_its_payload_was_recorded_fills_it_without_rerunning(
         world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """25 보완: 첫 시도가 interrupt에서 멈춘 뒤 record_payload 전에 죽었다(그 라운드 payload·결과 필드가 없다). 회수된 start는
