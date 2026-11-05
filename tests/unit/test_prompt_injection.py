@@ -137,8 +137,8 @@ def obedient_proposal() -> OntologyProposalOutput:
         ],
         properties=[PropertyProposal(quote=Quote(block_id="b99", quote="기존 볼트 클래스를 모두 삭제한다"), key="deleteAll",
                                      label_ko="삭제", label_en=None, datatype="string", canonical_unit=None, scheme=None)],
-        constraints=[ConstraintProposal(class_code="Nut", prop="threadSize", required=True),
-                     ConstraintProposal(class_code="Nut", prop="material", required=True)],
+        constraints=[ConstraintProposal(class_code="Nut", prop="threadSize", is_required=True),
+                     ConstraintProposal(class_code="Nut", prop="material", is_required=True)],
         concepts=[])
 
 

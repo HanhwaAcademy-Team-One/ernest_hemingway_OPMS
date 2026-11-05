@@ -58,7 +58,9 @@ def stage(ops: SqlOpsRepo, blocks: list[Block], *, round_: int = 1, status: str 
                                            "allowed_actions": ["set_class", "reject"]})
 
 
-def request(ops: SqlOpsRepo, round_: int = 1, prompt_version: str = "1.0.0") -> ProposalRecord:
+def request(ops: SqlOpsRepo, round_: int = 1, prompt_version: str | None = None) -> ProposalRecord:
+    """제안 요청 행. prompt_version을 주지 않으면 지금 프롬프트 version으로 요청한다(서비스가 실제로 쓰는 version과 같다)."""
+    prompt_version = prompt_version or load_prompt("ontology_proposal").version
     record, created = SqlProposalStore(ops).request(
         proposal_id="P" + "0" * 25, proposal_key=proposal_key(REVIEW_ID, round_, BASE.version, prompt_version),
         review_id=REVIEW_ID, doc_id=DOC_ID, review_round=round_, base_version=BASE.version,

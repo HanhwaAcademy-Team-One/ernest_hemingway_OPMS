@@ -87,7 +87,9 @@ class PropertyProposal(BaseModel):
 class ConstraintProposal(BaseModel):
     class_code: str
     prop: str
-    required: bool  # 표시용 제안값(suggested_required)으로만 쓴다. 실제 required는 코드가 정한다(E32)
+    # 표시용 제안값(suggested_required)으로만 쓴다. 실제 required는 코드가 정한다(E32).
+    # 칸 이름을 required로 두면 JSON Schema의 필수 목록 키워드와 겹쳐 그 앞에서 출력이 흔들렸다(이름 깨짐·응답 없음, KAN-103)
+    is_required: bool
 
 
 class ConceptProposal(BaseModel):
