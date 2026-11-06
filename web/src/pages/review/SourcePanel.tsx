@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { downloadDocumentSource } from '../../api/client';
 import type { BlockView, DocumentView } from '../../contract.gen';
-import { COMMON_BG, CommonBadge } from '../../components/CandidateTag';
+import BlockRow from '../../components/BlockRow';
 import { DownloadButton, Icon } from '../../components/ui';
-import SourceText, { ERROR_BG } from './SourceText';
+import { position } from '../../lib/blocks';
+import SourceText from './SourceText';
 
-export const position = (b: BlockView) => (b.sheet ? `${b.sheet}!${b.cell ?? ''}` : b.page ? `p${b.page}·${b.block_id}` : b.block_id);
 const groupOf = (b: BlockView) => (b.sheet ? `SHEET ${b.sheet}` : b.page ? `PAGE ${String(b.page).padStart(2, '0')}` : '원문');
 const groups = (blocks: BlockView[]) => [...new Set(blocks.map(groupOf))];
 
@@ -62,23 +62,11 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
                 <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">{g}</span>
                 <span className="font-label-sm text-label-sm text-outline">{position(rows[0] as BlockView)} - {position(rows[rows.length - 1] as BlockView)}</span>
               </header>
-              <div className="flex flex-col font-label-md text-label-md text-on-surface leading-relaxed gap-1">
-                {rows.map((b) => {
-                  const isHover = hover === b.block_id;
-                  const isErr = errorBlocks.has(b.block_id); // 다른 블록을 강조해도 오류 위치 문구·바탕색은 남긴다
-                  const isCommon = common.has(b.block_id);
-                  return (
-                    <div key={b.block_id} data-block={b.block_id} onMouseEnter={() => onHover(b.block_id)} onMouseLeave={() => onHover(null)}
-                      className={`p-1.5 rounded transition-colors flex items-baseline gap-space-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? ERROR_BG : isCommon ? COMMON_BG : 'hover:bg-surface-container'}`}>
-                      <span className={`font-tabular-data text-[10px] w-14 shrink-0 truncate ${isErr ? 'text-status-err font-bold' : 'text-outline'}`}>{position(b)}</span>
-                      <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="break-words">{b.text}</span>
-                        {isCommon && <span className="self-start"><CommonBadge /></span>}
-                        {isErr && <span className="font-body-sm text-body-sm text-status-err font-medium">※ 오류가 있는 속성의 근거 위치입니다</span>}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="flex flex-col font-label-md text-label-md text-on-surface gap-1">
+                {rows.map((b) => (
+                  // 다른 블록을 강조해도 오류 위치 문구·바탕색은 남긴다
+                  <BlockRow key={b.block_id} block={b} hover={hover === b.block_id} error={errorBlocks.has(b.block_id)} common={common.has(b.block_id)} onHover={onHover} />
+                ))}
               </div>
             </article>
           );

@@ -6,11 +6,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { decideSplit, getSplitProposal } from '../api/client';
 import type { BlockView, SplitDecisionIn, SplitOptionView, SplitProposalView } from '../contract.gen';
-import { COMMON_BG, CommonBadge } from '../components/CandidateTag';
+import BlockRow from '../components/BlockRow';
 import ReviewerNameField from '../components/ReviewerNameField';
 import { Button, ErrorBanner, Icon, PageHeader, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 import { useReviewerName } from '../lib/reviewerName';
-import { position } from './review/SourcePanel';
 
 type View = 'proposal' | 'alternative' | 'single';
 type SplitAllowed = SplitProposalView['allowed'][number];
@@ -35,16 +34,6 @@ const optionOf = (v: SplitProposalView, view: View): SplitOptionView | null =>
 function recommendation(v: SplitProposalView): string {
   if (v.recommended === 'single' || !v.proposal) return '규칙은 나누지 않기를 권합니다';
   return `규칙은 부품 ${v.proposal.candidates.length}개로 나누기를 권합니다`;
-}
-
-function BlockLine({ block, common = false }: { block: BlockView; common?: boolean }) {
-  return (
-    <div data-block={block.block_id} className={`p-1.5 rounded flex items-baseline gap-space-sm font-label-md text-label-md ${common ? COMMON_BG : 'text-on-surface'}`}>
-      <span className="font-tabular-data text-[10px] w-14 shrink-0 truncate text-outline">{position(block)}</span>
-      <span className="break-words whitespace-pre-wrap min-w-0 flex-1">{block.text}</span>
-      {common && <CommonBadge />}
-    </div>
-  );
 }
 
 function Card({ dim = false, header, children }: { dim?: boolean; header: ReactNode; children: ReactNode }) {
@@ -100,8 +89,6 @@ export default function SplitPage() {
 
   const byId = new Map(data.blocks.map((b) => [b.block_id, b]));
   const blocksOf = (ids: string[]) => ids.map((id) => byId.get(id)).filter((b): b is BlockView => !!b);
-  const covered = new Set(option ? [...option.common_block_ids, ...option.candidates.flatMap((c) => c.block_ids)] : data.blocks.map((b) => b.block_id));
-  const rest = data.blocks.filter((b) => !covered.has(b.block_id));
 
   const toggle = (no: number) => setExcluded((prev) => {
     const next = new Set(prev);
@@ -163,9 +150,9 @@ export default function SplitPage() {
       )}
 
       {views.length > 1 && (
-        <div role="tablist" aria-label="분할안" className="flex items-center gap-space-xs">
+        <div role="group" aria-label="분할안" className="flex items-center gap-space-xs">
           {views.map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={v === view} onClick={() => pickView(v)}
+            <button key={v} type="button" aria-pressed={v === view} onClick={() => pickView(v)}
               className={`inline-flex items-center h-8 px-space-md rounded font-body-md-bold text-body-md-bold transition-colors ${v === view ? 'bg-primary text-on-primary' : 'bg-surface text-on-surface-variant hover:bg-surface-container'}`}>
               {VIEW_LABEL[v]}
             </button>
@@ -176,12 +163,12 @@ export default function SplitPage() {
       <div className="rounded-xl bg-slate-sunk p-space-md flex flex-col gap-space-md shadow-sm border-[1.5px] border-dashed border-slate-line">
         {!option && (
           <Card header={<span>문서 전체 (부품 하나로 처리)</span>}>
-            {data.blocks.map((b) => <BlockLine key={b.block_id} block={b} />)}
+            {data.blocks.map((b) => <BlockRow key={b.block_id} block={b} />)}
           </Card>
         )}
         {option && option.common_block_ids.length > 0 && (
           <Card header={<><span>공통 블록</span><span className="font-label-sm text-label-sm text-on-surface-variant font-normal">모든 후보에 함께 들어갑니다</span></>}>
-            {blocksOf(option.common_block_ids).map((b) => <BlockLine key={b.block_id} block={b} common />)}
+            {blocksOf(option.common_block_ids).map((b) => <BlockRow key={b.block_id} block={b} common />)}
           </Card>
         )}
         {option?.candidates.map((c) => {
@@ -198,15 +185,10 @@ export default function SplitPage() {
                 {off && <span className="font-label-sm text-label-sm text-on-surface-variant font-normal">후보에서 뺌 · 블록은 공통 블록이 됩니다</span>}
               </>
             }>
-              {blocksOf(c.block_ids).map((b) => <BlockLine key={b.block_id} block={b} />)}
+              {blocksOf(c.block_ids).map((b) => <BlockRow key={b.block_id} block={b} />)}
             </Card>
           );
         })}
-        {rest.length > 0 && (
-          <Card header={<span>그 밖의 블록</span>}>
-            {rest.map((b) => <BlockLine key={b.block_id} block={b} />)}
-          </Card>
-        )}
       </div>
 
       {(splitAllowed || noSplitAllowed) && (

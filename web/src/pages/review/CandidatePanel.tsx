@@ -41,7 +41,8 @@ function CandidateTable({ candidates, currentReviewId }: { candidates: Candidate
   );
 }
 
-/** 문서 단위 뷰(A-03)를 읽어 후보 표를 보인다. docId가 바뀌면 다시 읽는다. 후보가 2개 미만으로 오면 아무것도 그리지 않는다 */
+/** 문서 단위 뷰(A-03)를 읽어 후보 표를 보인다. docId가 바뀌면 다시 읽는다.
+ *  그릴지는 부모가 서버 값 candidate(후보 2개 이상일 때만 채워진다)로 정한다 */
 export default function CandidatePanel({ docId, currentReviewId }: { docId: string; currentReviewId: string }) {
   const [candidates, setCandidates] = useState<CandidateSummary[] | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
@@ -57,7 +58,6 @@ export default function CandidatePanel({ docId, currentReviewId }: { docId: stri
     return () => { alive = false; };
   }, [docId]);
 
-  if (candidates && candidates.length < 2 && !error) return null;
   return (
     <section aria-label="같은 문서의 후보" className="rounded-lg bg-surface-container-lowest shadow-sm overflow-hidden">
       <div className="flex items-center gap-space-xs p-space-md font-body-md-bold text-body-md-bold text-on-surface">

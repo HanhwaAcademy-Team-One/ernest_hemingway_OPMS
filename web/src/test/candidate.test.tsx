@@ -48,7 +48,7 @@ describe('문서 현황의 후보 표시', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
-  it('같은 문서의 두 줄은 React 키가 겹치지 않고, 한 줄의 처리 요청이 형제 줄을 시작 중으로 막지 않는다', async () => {
+  it('같은 문서의 두 줄을 경고 없이 그리고, 한 줄의 처리 요청이 형제 줄을 시작 중으로 막지 않는다', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     let release: () => void = () => {};
     const held = new Promise<void>((r) => { release = r; });
@@ -72,7 +72,7 @@ describe('문서 현황의 후보 표시', () => {
     expect(posts).toHaveLength(1);
     release();
     await waitFor(() => expect(within(row('후보 1/2 · 부품 1')).getByRole('button', { name: '이 문서 처리' })).toBeEnabled());
-    expect(errors.mock.calls.flat().join('\n')).not.toMatch(/same key|unique "key"/);
+    expect(errors).not.toHaveBeenCalled(); // 같은 doc_id의 두 줄이 콘솔 경고(중복 키 등) 없이 그려진다
     errors.mockRestore();
   });
 });
@@ -157,11 +157,6 @@ describe('검토 화면의 후보 표시', () => {
     expect(row2.getAllByText('-').length).toBeGreaterThan(0); // 클래스·품번이 아직 없다
   });
 
-  it('A-03이 후보를 2개 미만으로 주면 후보 표를 그리지 않는다', async () => {
-    open(info, []);
-    await screen.findByText('추출 속성 검증');
-    await waitFor(() => expect(screen.queryByRole('region', { name: '같은 문서의 후보' })).toBeNull());
-  });
 });
 
 describe('묶음 창의 후보 표시', () => {

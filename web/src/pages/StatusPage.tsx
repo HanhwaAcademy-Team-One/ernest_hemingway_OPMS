@@ -85,7 +85,6 @@ export default function StatusPage() {
   const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태만)
   const [cardData, setCardData] = useState<DocumentPage | null>(null); // 카드(늘 전체)
   const [pendingSplit, setPendingSplit] = useState(0); // 분할 확인 대기 문서 수(A-11 plan_state=proposed의 total)
-  const [splitDocId, setSplitDocId] = useState<string | null>(null); // A-02가 409 SPLIT_CONFIRM_REQUIRED로 막은 문서(확인 화면 링크용)
   const [error, setError] = useState<ShownError | null>(null);
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
   const closeBatch = useCallback(() => setBatch(null), []);
@@ -98,21 +97,33 @@ export default function StatusPage() {
     const n = ++seq.current;
     try {
       // 표는 고른 상태만 읽는다. 카드는 늘 전체에서 세므로, 거를 때만 거르지 않은 1쪽을 따로 읽는다
-      const [next, cards, pending] = await Promise.all([
+      const [next, cards] = await Promise.all([
         listDocuments({ status: status ?? undefined, page, size: PAGE_SIZE }), // A-11
-        status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null), // A-11
-        listDocuments({ plan_state: 'proposed', size: 1 }) // A-11: 개수만 쓴다
+        status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null) // A-11
       ]);
       if (n !== seq.current) return;
       setData(next);
       setCardData(cards ?? next);
-      setPendingSplit(pending.total);
       setError(null);
     } catch (e) {
       if (n === seq.current) setError(asError(e));
     }
   }, [status, page]);
+  // 분할 확인 대기 문서 수(A-11 plan_state=proposed의 total, 개수만 쓴다). 사람이 확인해야 바뀌므로 2초 폴링에는 싣지 않고
+  // 첫 로드·새로고침·사용자의 작업 뒤에만 읽는다. 목록과 따로 두어 폴링 응답이 이 수의 갱신을 버리지 않게 한다
+  const pendingSeq = useRef(0);
+  const loadPending = useCallback(async () => {
+    const n = ++pendingSeq.current;
+    try {
+      const pending = await listDocuments({ plan_state: 'proposed', size: 1 });
+      if (n === pendingSeq.current) setPendingSplit(pending.total);
+    } catch (e) {
+      if (n === pendingSeq.current) setError(asError(e));
+    }
+  }, []);
+  const reload = useCallback(() => Promise.all([load(), loadPending()]), [load, loadPending]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void loadPending(); }, [loadPending]);
   // 처리 중이거나 시작 대기(서버가 자동으로 시작한다, KAN-96)인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
   // 끝난 상태로 걸러 봐도 카드는 전체를 세므로 전체 쪽을 기준으로 삼고, 표에만 있는 처리 중 문서(카드 1쪽 밖)도 함께 본다
   const docs = data?.items ?? null;
@@ -122,7 +133,8 @@ export default function StatusPage() {
 
   // 처리를 요청 중인 줄(검토 건). 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
   // 다시 읽은 목록이 그 행의 새 상태를 보일 때까지 막는다(그 전에 다시 누르면 같은 문서에 A-02가 또 나가 409가 된다).
-  // 한 문서의 후보가 여러 줄이므로 키는 doc_id가 아니라 review_id다(한 줄의 시작이 형제 줄까지 '시작 중'으로 보이지 않게)
+  // A-02는 문서 단위라 한 문서의 후보 줄이 모두 시작되지만, 줄마다 단추가 있으므로 키는 review_id다(눌린 줄만 '시작 중'으로 막는다).
+  // 형제 줄을 이어서 누르면 서버가 409 INVALID_STATE를 주고, 아래에서 오류 없이 목록만 다시 읽는다
   const starting = useRef(new Set<string>());
   const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(new Set());
   async function process(d: DocumentView) {
@@ -131,15 +143,14 @@ export default function StatusPage() {
     setStartingIds(new Set(starting.current));
     try {
       await processDocument(d.doc_id); // A-02: 문서 단위. uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
-      await load();
+      await reload();
     } catch (e) {
       const err = asError(e);
       // 자동 시작(KAN-96)이나 다른 화면이 먼저 시작했으면 409다. 다시 읽은 목록이 새 상태를 보이므로 오류로 띄우지 않는다
-      if (err.code === 'INVALID_STATE') await load();
+      if (err.code === 'INVALID_STATE') await reload();
       else if (err.code === 'SPLIT_CONFIRM_REQUIRED') {
-        // 분할 확인 대기 문서다. 목록을 다시 읽어 줄에 '분할 확인'을 보이고, 서버 문장과 확인 화면 링크를 남긴다
-        await load();
-        setSplitDocId(d.doc_id);
+        // 분할 확인 대기 문서다. 다시 읽은 목록이 줄에 '분할 확인'을 보이므로, 서버 문장만 남긴다
+        await reload();
         setError(err);
       } else setError(err);
     } finally {
@@ -170,7 +181,7 @@ export default function StatusPage() {
     <div className="flex flex-col w-full gap-space-lg pb-space-xl">
       <div className="flex flex-col gap-space-md">
         <PageHeader title="처리 현황" sub={`문서별 ${TOTAL}단계 진행 상태를 나타냅니다.`}>
-          <button type="button" onClick={() => void load()} className={btnClass('soft')}>
+          <button type="button" onClick={() => void reload()} className={btnClass('soft')}>
             <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
           </button>
           <Link to="/upload" className={btnClass('primary')}><Icon name="upload_file" size={16} /><span>문서 더 올리기</span></Link>
@@ -218,9 +229,6 @@ export default function StatusPage() {
       </div>
 
       <ErrorBanner error={error} />
-      {error?.code === 'SPLIT_CONFIRM_REQUIRED' && splitDocId && (
-        <Link to={splitPath(splitDocId)} className={`self-start ${btnClass('primary')}`}><Icon name="call_split" size={16} /><span>분할 확인 화면으로</span></Link>
-      )}
       {pendingSplit > 0 && (
         <p role="status" className="flex items-center gap-space-xs font-body-md text-body-md text-status-review">
           <Icon name="call_split" size={18} />분할 확인이 필요한 문서 {pendingSplit}건 · 확인하기 전에는 처리하지 않습니다
