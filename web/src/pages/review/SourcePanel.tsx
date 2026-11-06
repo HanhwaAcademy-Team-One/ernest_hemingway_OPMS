@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { downloadDocumentSource } from '../../api/client';
 import type { BlockView, DocumentView } from '../../contract.gen';
+import { COMMON_BG, CommonBadge } from '../../components/CandidateTag';
 import { DownloadButton, Icon } from '../../components/ui';
 import SourceText, { ERROR_BG } from './SourceText';
 
-const position = (b: BlockView) => (b.sheet ? `${b.sheet}!${b.cell ?? ''}` : b.page ? `p${b.page}·${b.block_id}` : b.block_id);
+export const position = (b: BlockView) => (b.sheet ? `${b.sheet}!${b.cell ?? ''}` : b.page ? `p${b.page}·${b.block_id}` : b.block_id);
 const groupOf = (b: BlockView) => (b.sheet ? `SHEET ${b.sheet}` : b.page ? `PAGE ${String(b.page).padStart(2, '0')}` : '원문');
 const groups = (blocks: BlockView[]) => [...new Set(blocks.map(groupOf))];
 
@@ -19,6 +20,7 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
   const [tab, setTab] = useState<Tab>('parsed');
   const [textOpened, setTextOpened] = useState(false); // 처음 열 때만 A-25를 부르고, 탭을 오가도 다시 부르지 않는다
   const hasText = document.source_kind === 'text';
+  const common = new Set(document.candidate?.common_block_ids ?? []); // 여러 부품 문서의 공통 블록(서버 값)을 흐리게 그린다
   const open = (t: Tab) => {
     setTab(t);
     if (t === 'text') setTextOpened(true);
@@ -64,12 +66,14 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
                 {rows.map((b) => {
                   const isHover = hover === b.block_id;
                   const isErr = errorBlocks.has(b.block_id); // 다른 블록을 강조해도 오류 위치 문구·바탕색은 남긴다
+                  const isCommon = common.has(b.block_id);
                   return (
                     <div key={b.block_id} data-block={b.block_id} onMouseEnter={() => onHover(b.block_id)} onMouseLeave={() => onHover(null)}
-                      className={`p-1.5 rounded transition-colors flex items-baseline gap-space-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? ERROR_BG : 'hover:bg-surface-container'}`}>
+                      className={`p-1.5 rounded transition-colors flex items-baseline gap-space-sm ${isHover ? 'bg-doc-highlight text-slate-ink' : isErr ? ERROR_BG : isCommon ? COMMON_BG : 'hover:bg-surface-container'}`}>
                       <span className={`font-tabular-data text-[10px] w-14 shrink-0 truncate ${isErr ? 'text-status-err font-bold' : 'text-outline'}`}>{position(b)}</span>
                       <div className="flex flex-col gap-0.5 min-w-0">
                         <span className="break-words">{b.text}</span>
+                        {isCommon && <span className="self-start"><CommonBadge /></span>}
                         {isErr && <span className="font-body-sm text-body-sm text-status-err font-medium">※ 오류가 있는 속성의 근거 위치입니다</span>}
                       </div>
                     </div>

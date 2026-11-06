@@ -1,6 +1,7 @@
 // 검토 대기 목록의 행과 칩(CR-004 5.1절). 사유·후보·재확인은 서버가 계산한 값(review_reasons, recheck)을 그대로 그린다.
 import { Link } from 'react-router-dom';
 import type { DocumentView, DuplicatePreview, ReasonItem, RecheckHint } from '../../contract.gen';
+import CandidateTag from '../../components/CandidateTag';
 import { Icon, btnClass, formatDate } from '../../components/ui';
 import { reviewPath } from '../../lib/paths';
 import { ProposalBadge } from '../review/ProposalPanel';
@@ -78,6 +79,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       <td className="py-space-md px-space-md font-body-md-bold">
         <div className="flex items-center gap-space-xs flex-wrap">
           <span className="break-all">{doc.filename}</span>
+          <CandidateTag candidate={doc.candidate} />
           <ProposalBadge state={doc.proposal_state} />
           <RecheckBadge hint={doc.recheck} />
           {reasons?.returned && (
