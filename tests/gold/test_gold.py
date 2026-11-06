@@ -18,7 +18,6 @@ final_answers는 정답 필드(class_code, props …)를 그 묶음에서 검사
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from typing import Any
 
@@ -195,17 +194,6 @@ def candidate_params() -> list[tuple[str, int | None]]:
             *((spec, int(item["candidate_no"])) for spec in MULTI_SPECS for item in gold_candidates(spec))]
 
 
-HEADING_MARK = re.compile(r"^#{1,6}\s+")  # 마크다운 제목 표시(분할이 제목 섹션 후보의 표시 이름에서 떼는 부분)
-
-
-def plan_expected(plan: dict[str, Any]) -> dict[str, Any]:
-    """gold plan을 실제 분할이 내는 표시 이름에 맞춘다. gold는 후보의 첫 블록 텍스트(`## 육각볼트`)를 적었고, 분할은 제목 섹션
-    후보의 이름을 제목 글자(`육각볼트`)로 낸다(표 행 후보는 첫 블록 텍스트 그대로). 다른 값은 gold 그대로다."""
-    if plan["method"] != "sections":
-        return plan
-    return {**plan, "candidates": [{**c, "label": HEADING_MARK.sub("", c["label"])} for c in plan["candidates"]]}
-
-
 def plan_actual(run: MultiGoldRun) -> dict[str, Any]:
     """운영 DB에 기록된 분할안(확인 전)을 gold plan과 같은 모양으로 꾸민다. method·후보는 권고한 안(split)이다."""
     option = run.proposal.split
@@ -249,7 +237,10 @@ def test_multi_plan_matches_the_parsed_document(spec: str) -> None:
         run = GoldRun(gold=item, llm=GoldLLM({}), state={"blocks": visible}, payload=None, path=[])
         assert check_bundle(run, "parse") == []
         first = next(b for b in blocks if b["block_id"] == row["block_ids"][0])
-        assert row["label"] == first["text"][:settings.split.label_max_chars]  # 3.3절 표시 이름(제어 문자 없는 텍스트)
+        if gold["plan"]["method"] == "table_rows":  # 표 행 후보의 표시 이름은 첫 블록 텍스트. 제목 섹션 후보는 제목 글자(test_gold_plan이 본다)
+            assert row["label"] == first["text"][:settings.split.label_max_chars]
+        else:
+            assert row["label"] in first["text"]
 
 
 @pytest.mark.parametrize(("spec", "number"), candidate_params(),
@@ -288,7 +279,7 @@ def test_multi_spec_waits_for_confirmation_before_anything_is_created(
 def test_gold_plan(spec: str, gold_multi_run: Callable[[str], MultiGoldRun]) -> None:
     """plan 묶음: 실제 분할안(방법·후보 수·블록 id·reasons·확인 필요·표시 이름)이 gold plan과 같고, 확정 계획의 후보가 분할안의 안과 같다."""
     run = gold_multi_run(spec)
-    errors = diff(plan_expected(run.gold["plan"]), plan_actual(run), "plan")
+    errors = diff(run.gold["plan"], plan_actual(run), "plan")
     assert run.proposal.split is not None and run.plan.candidates == run.proposal.split.candidates
     assert (run.plan.method, len(run.plan.candidates)) == (run.gold["plan"]["method"], run.gold["plan"]["candidate_count"])
     assert not errors, f"{spec} · plan 묶음\n" + "\n".join(errors)
