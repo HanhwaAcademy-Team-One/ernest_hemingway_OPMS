@@ -1084,6 +1084,7 @@ def ontology_proposal_page() -> dict[str, Any]:
 SPEC09 = {"review_id": "01JC1A4M6P8R0T2W4Y6A8C0E2G", "review_no": "rv-0010", "doc_id": "01JC1A4K5N7Q9S1V3X5Z7B9D1F", "doc_no": "doc-0010"}
 SPEC10 = {"doc_id": "01JC1B7R9T1W3Y5A7C9E1G3J5M", "doc_no": "doc-0011"}
 SINGLE_SECTIONS = {"doc_id": "01JC1C2V4X6Z8B0D2F4H6K8N0Q", "doc_no": "doc-0012"}
+UNCLASSIFIED_TABLE = {"doc_id": "01JC1D5X7Z9B1D3F5H7K9N1Q3S", "doc_no": "doc-0013"}
 SPLIT_DECIDED_AT = "2026-11-05T02:10:00+00:00"
 
 SPEC09_BLOCKS = [
@@ -1154,6 +1155,28 @@ def split_view_ambiguous_single() -> dict[str, Any]:
         "doc_id": SINGLE_SECTIONS["doc_id"], "doc_no": SINGLE_SECTIONS["doc_no"], "filename": "bolt_m10_spec.md", "plan_state": "proposed",
         "recommended": "single", "proposal": None, "alternative": alternative,
         "reasons": [{"code": "no_shared_property", "message": "섹션들이 같은 속성을 함께 말하지 않아 부품 하나의 사양서일 수 있습니다"}],
+        "blocks": blocks, "allowed": ["split_alternative", "no_split"], "decision": None,
+    }
+
+
+def split_view_unclassified_table() -> dict[str, Any]:
+    """부품 이름 칸을 찾지 못한 표(머리글 '내역'): 규칙은 나누지 않았고(single), 데이터 행마다 후보인 안을 alternative로 남겼다."""
+    blocks = [
+        _block("t1", "협력사: 한빛정밀", "kv"),
+        _block("t3", "내역=육각볼트 M10x50 SUS304 | 수량=100 | 단가=120", "table_row"),
+        _block("t4", "내역=스프링와셔 M8 | 수량=200 | 단가=20", "table_row"),
+        _block("t5", "내역=육각너트 M10 | 수량=100 | 단가=35", "table_row"),
+    ]
+    alternative = {
+        "method": "table_rows", "common_block_ids": ["t1"],
+        "candidates": [_split_candidate(1, "내역=육각볼트 M10x50 SUS304", "t3"), _split_candidate(2, "내역=스프링와셔 M8", "t4"),
+                       _split_candidate(3, "내역=육각너트 M10", "t5")],
+    }
+    return {
+        "doc_id": UNCLASSIFIED_TABLE["doc_id"], "doc_no": UNCLASSIFIED_TABLE["doc_no"], "filename": "quote_unnamed_columns.md",
+        "plan_state": "proposed", "recommended": "single", "proposal": None, "alternative": alternative,
+        "reasons": [{"code": "unclassified_table_rows",
+                     "message": "표에 데이터 행이 여럿 있지만 부품 이름 칸을 찾지 못해 나누지 않았습니다. 행마다 다른 부품인지 확인해 주세요."}],
         "blocks": blocks, "allowed": ["split_alternative", "no_split"], "decision": None,
     }
 
@@ -1281,6 +1304,7 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     out["SplitProposalView.spec09_table_rows"] = (c.SplitProposalView, split_view_table_rows())
     out["SplitProposalView.spec10_sections_confirmed"] = (c.SplitProposalView, split_view_sections_confirmed())
     out["SplitProposalView.ambiguous_single"] = (c.SplitProposalView, split_view_ambiguous_single())
+    out["SplitProposalView.unclassified_table"] = (c.SplitProposalView, split_view_unclassified_table())
     for name, data in SPLIT_DECISIONS.items():
         out[f"SplitDecisionIn.{name}"] = (c.SplitDecisionIn, data)
     for name, data in RESUME_EXAMPLES.items():
