@@ -15,6 +15,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from registry import schema
+from registry.contracts import REVIEWER_MAX_LEN
 from registry.ids import new_ulid
 from registry.stores.doc_plan import PLAN_CONFIRMED, PLAN_PROPOSED, DocPlanRecord
 from registry.stores.ops_repo import SqlOpsRepo
@@ -30,7 +31,7 @@ NEW_TASK_COLUMNS = {"candidate_no", "candidate_block_ids", "common_block_ids", "
 
 def columns(engine: Engine, table: str) -> dict[str, dict[str, Any]]:
     with engine.connect() as conn:
-        rows = conn.execute(text("SELECT column_name, is_nullable, column_default, data_type FROM information_schema.columns "
+        rows = conn.execute(text("SELECT column_name, is_nullable, column_default, data_type, character_maximum_length FROM information_schema.columns "
                                  "WHERE table_schema = 'public' AND table_name = :t"), {"t": table}).mappings().all()
     return {row["column_name"]: dict(row) for row in rows}
 
@@ -57,6 +58,7 @@ def test_upgrade_0003_keeps_existing_rows_and_adds_the_columns_and_the_index(emp
     assert doc["supplier_part_no_withheld"]["is_nullable"] == "NO" and doc["supplier_part_no_withheld"]["column_default"] == "false"
     assert all(doc[c]["is_nullable"] == "YES" for c in NEW_DOC_COLUMNS - {"supplier_part_no_withheld"})
     assert all(task[c]["is_nullable"] == "YES" and task[c]["column_default"] is None for c in NEW_TASK_COLUMNS)
+    assert doc["plan_decided_by"]["character_maximum_length"] == REVIEWER_MAX_LEN  # 검토자 이름 상한(계약)과 같다
     with empty_postgres.connect() as conn:
         row = conn.execute(text("SELECT doc_no, filename, supplier_part_no_withheld, plan_status, plan_method, plan_signals "
                                 "FROM source_doc")).one()
@@ -66,6 +68,15 @@ def test_upgrade_0003_keeps_existing_rows_and_adds_the_columns_and_the_index(emp
         index = conn.execute(text("SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_review_task_doc_candidate'")).scalar_one()
         assert "UNIQUE" in index and "(doc_id, candidate_no)" in index
         schema.check(conn)  # 모델과 어긋남이 없다
+
+
+def test_confirm_plan_keeps_a_reviewer_name_of_the_contract_limit(pg_ops: SqlOpsRepo, clean_postgres: Engine) -> None:
+    """검토자 이름 상한(200자)의 이름으로 확인해도 value too long이 나지 않는다(plan_decided_by는 String(200))."""
+    doc_id, review_id = proposed_doc(pg_ops)
+    reviewer = "가" * REVIEWER_MAX_LEN
+    assert pg_ops.confirm_plan(doc_id, review_id, plan(), [], decided_by=reviewer, decision={"action": "no_split"})
+    with clean_postgres.connect() as conn:
+        assert conn.execute(text("SELECT plan_decided_by FROM source_doc")).scalar_one() == reviewer
 
 
 def test_new_columns_json_types_and_none_as_null(pg_ops: SqlOpsRepo, clean_postgres: Engine) -> None:

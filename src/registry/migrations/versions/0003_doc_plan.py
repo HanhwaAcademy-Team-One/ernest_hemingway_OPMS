@@ -32,7 +32,7 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("supplier_part_no_withheld", sa.Boolean(), server_default=sa.false(), nullable=False))
         batch_op.add_column(sa.Column("plan_status", sa.String(length=16), nullable=True))
         batch_op.add_column(sa.Column("plan_proposal", sa.JSON(none_as_null=True), nullable=True))
-        batch_op.add_column(sa.Column("plan_decided_by", sa.String(length=64), nullable=True))
+        batch_op.add_column(sa.Column("plan_decided_by", sa.String(length=200), nullable=True))
         batch_op.add_column(sa.Column("plan_decided_at", sa.String(), nullable=True))
     with op.batch_alter_table("review_task", schema=None) as batch_op:
         batch_op.add_column(sa.Column("candidate_no", sa.Integer(), nullable=True))

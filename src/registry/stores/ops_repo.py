@@ -507,7 +507,7 @@ class SourceDocRow(Base):
     supplier_part_no_withheld: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     plan_status: Mapped[str | None] = mapped_column(String(16))  # proposed(확인 대기)·confirmed
     plan_proposal: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))  # 분할안과 확인 뒤의 decision
-    plan_decided_by: Mapped[str | None] = mapped_column(String(64))  # 확인한 사람 이름(표시용, 키 아님)
+    plan_decided_by: Mapped[str | None] = mapped_column(String(200))  # 확인한 사람 이름(표시용, 키 아님). = contracts.REVIEWER_MAX_LEN
     plan_decided_at: Mapped[str | None]  # 확인 시각(ISO, 다른 시각 열과 같은 형식)
 
 
@@ -789,7 +789,7 @@ _ADD_COLUMNS = (
      "ALTER TABLE source_doc ADD COLUMN supplier_part_no_withheld BOOLEAN NOT NULL DEFAULT 0"),
     ("source_doc", "plan_status", "ALTER TABLE source_doc ADD COLUMN plan_status VARCHAR(16)"),
     ("source_doc", "plan_proposal", "ALTER TABLE source_doc ADD COLUMN plan_proposal JSON"),
-    ("source_doc", "plan_decided_by", "ALTER TABLE source_doc ADD COLUMN plan_decided_by VARCHAR(64)"),
+    ("source_doc", "plan_decided_by", "ALTER TABLE source_doc ADD COLUMN plan_decided_by VARCHAR(200)"),
     ("source_doc", "plan_decided_at", "ALTER TABLE source_doc ADD COLUMN plan_decided_at VARCHAR"),
     ("review_task", "candidate_no", "ALTER TABLE review_task ADD COLUMN candidate_no INTEGER"),
     ("review_task", "candidate_block_ids", "ALTER TABLE review_task ADD COLUMN candidate_block_ids JSON"),
