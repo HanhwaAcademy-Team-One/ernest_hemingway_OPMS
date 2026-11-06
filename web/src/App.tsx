@@ -10,6 +10,7 @@ import PartsPage from './pages/PartsPage';
 import ProductsPage from './pages/ProductsPage';
 import ReviewPage from './pages/ReviewPage';
 import ReviewQueuePage from './pages/ReviewQueuePage';
+import SplitPage from './pages/SplitPage';
 import StatusPage from './pages/StatusPage';
 import UploadPage from './pages/UploadPage';
 
@@ -20,6 +21,7 @@ export default function App() {
         <Route path="/" element={<Navigate to="/upload" replace />} />
         <Route path="/upload" element={<UploadPage />} />
         <Route path="/documents" element={<StatusPage />} />
+        <Route path="/documents/:docId/split" element={<SplitPage />} />
         <Route path="/review" element={<ReviewQueuePage />} />
         <Route path="/review/:reviewId" element={<ReviewPage />} />
         <Route path="/parts" element={<PartsPage />} />
