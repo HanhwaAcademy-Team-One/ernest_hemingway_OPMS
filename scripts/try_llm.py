@@ -27,6 +27,7 @@ from registry.context import RegistryContext, require
 from registry.evidence import in_block, squash
 from registry.issues import make_issue
 from registry.llm.client import CallBudget, SettingsChatModel, get_chat_model
+from registry.llm.gold_llm import single_form_stems
 from registry.llm.schemas import ExtractionOutput
 from registry.nodes.extract import extract, safeguard
 from registry.nodes.map_class import map_class
@@ -75,14 +76,6 @@ def compare_props(stem: str, gold: list[dict[str, Any]], got: dict[str, Any],
 
 def ambiguous_keys(result: dict[str, Any]) -> set[str]:
     return {i["prop_key"] for i in result["issues_by_stage"]["extract"] if i["code"] == "ambiguous"}
-
-
-def single_form_stems(stems: list[str]) -> list[str]:
-    """다중 후보 gold(최상위 candidates, CR-012 4.9절)는 이 도구가 문서 하나 기준이라 건너뛰고 이름을 출력한다."""
-    multi = [s for s in stems if "candidates" in json.loads((GOLD_DIR / f"{s}.json").read_text(encoding="utf-8"))]
-    if multi:
-        print(f"다중 후보 사양서는 건너뜀: {', '.join(multi)}")
-    return [s for s in stems if s not in multi]
 
 
 def shown(pv: dict[str, Any]) -> tuple[Any, ...]:
@@ -164,7 +157,7 @@ def main() -> int:
     model = ctx.llm
     assert isinstance(model, SettingsChatModel)
     stems = single_form_stems(args.spec or sorted(p.name.removesuffix(".json") for p in GOLD_DIR.glob("*.json")
-                                                  if ".llm." not in p.name))
+                                                  if ".llm." not in p.name), GOLD_DIR, print)
     print(f"모델 {model.model}, 설정 {model.params}, {len(stems)}건 × {args.rounds}회")
     passed: dict[str, int] = {}
     try:

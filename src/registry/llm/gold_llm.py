@@ -23,6 +23,25 @@ from pydantic import BaseModel
 
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput, OntologyProposalOutput
 
+def is_multi_candidate(data: Mapping[str, Any]) -> bool:
+    """gold .json·.llm.json이 한 문서에 부품이 여럿인 다중 후보 형식인가(최상위에 candidates, CR-012 4.9절).
+    gold를 읽는 모든 곳(응답 고르기, 평가 데이터셋, gold 테스트·검사, 시험 스크립트)이 이 판정 하나를 쓴다."""
+    return "candidates" in data
+
+
+def is_multi_candidate_file(path: str | Path) -> bool:
+    return is_multi_candidate(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def single_form_stems(stems: Sequence[str], gold_dir: Path, notify: Callable[[str], None]) -> list[str]:
+    """단일 형식 gold의 이름만 남긴다(순서 그대로). 다중 후보 gold는 문서 하나 기준인 시험 도구가 처리하지 못하므로 건너뛰고
+    notify로 알린다(CLI 도구는 print를 넘긴다)."""
+    multi = [s for s in stems if is_multi_candidate_file(gold_dir / f"{s}.json")]
+    if multi:
+        notify(f"다중 후보 사양서는 건너뜀: {', '.join(multi)}")
+    return [s for s in stems if s not in multi]
+
+
 # 구조화 출력 스키마 -> .llm.json의 키
 RESPONSE_KEYS: dict[type[BaseModel], str] = {ClassMappingOutput: "class_mapping", ExtractionOutput: "extract",
                                              OntologyProposalOutput: "ontology_proposal"}
@@ -49,7 +68,7 @@ class GoldLLM:
         후보를 빼거나 나누지 않으면 번호가 바뀌어 항목과 후보가 어긋난다. candidates가 없는 파일은 번호를 무시한다."""
         path = Path(path)
         data = json.loads(path.read_text(encoding="utf-8"))
-        if "candidates" in data:
+        if is_multi_candidate(data):
             items = data["candidates"]
             if planned_count is not None and planned_count != len(items):
                 raise GoldLLMExhausted(f"{path.name}: 확정된 후보 {planned_count}개와 준비된 응답의 후보 {len(items)}개가 다르다"

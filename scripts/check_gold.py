@@ -28,6 +28,7 @@ from pydantic import BaseModel, ValidationError
 from registry.config import PROJECT_ROOT
 from registry.graph import NODES
 from registry.issues import ISSUE_CODES
+from registry.llm.gold_llm import is_multi_candidate
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
 from registry.ontology.compile import compile_ontology
 from registry.ontology.compiled import CompiledOntology
@@ -377,7 +378,7 @@ def gold_form(gold: dict[str, Any]) -> str:
         return "single"
     if keys == GOLD_MULTI_KEYS:
         return "multi"
-    if "candidates" in gold and set(keys) & set(GOLD_KEYS[2:]):
+    if is_multi_candidate(gold) and set(keys) & set(GOLD_KEYS[2:]):
         return "mixed"
     return "unknown"
 

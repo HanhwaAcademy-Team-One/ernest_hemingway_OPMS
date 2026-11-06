@@ -25,7 +25,7 @@ from registry.config import PROJECT_ROOT, load_settings
 from registry.context import RegistryContext
 from registry.graph import build_graph
 from registry.llm.client import CallBudget
-from registry.llm.gold_llm import GoldLLM
+from registry.llm.gold_llm import GoldLLM, is_multi_candidate, is_multi_candidate_file
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.service import Graph, RunResult, confirm_split, start_document, start_run
@@ -47,7 +47,7 @@ GOLD_FILES = sorted(p.name.removesuffix(".json") for p in GOLD_DIR.glob("*.json"
 
 def is_multi(stem: str) -> bool:
     """한 문서에 부품이 여럿인 사양서의 gold인가(최상위에 candidates, CR-012 4.9절)."""
-    return "candidates" in json.loads((GOLD_DIR / f"{stem}.json").read_text(encoding="utf-8"))
+    return is_multi_candidate_file(GOLD_DIR / f"{stem}.json")
 
 
 SPECS = [stem for stem in GOLD_FILES if not is_multi(stem)]  # 단일 형식: 사양서 하나 = 정답 하나
@@ -94,7 +94,7 @@ def load_gold(stem: str) -> dict[str, Any]:
 def gold_candidates(stem: str) -> list[dict[str, Any]]:
     """후보별 기대값(정답 필드와 checkpoints를 가진 항목, 후보 번호 순). 단일 형식 사양서는 gold 자신 하나다."""
     gold = load_gold(stem)
-    return gold["candidates"] if "candidates" in gold else [gold]
+    return gold["candidates"] if is_multi_candidate(gold) else [gold]
 
 
 def node_path(graph: Graph, review_id: str) -> list[str]:

@@ -9,7 +9,9 @@ from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel
 
 from registry.config import PROJECT_ROOT
-from registry.llm.gold_llm import GoldLibrary, GoldLLM, GoldLLMExhausted, GoldNotFound
+from registry.llm.gold_llm import (
+    GoldLibrary, GoldLLM, GoldLLMExhausted, GoldNotFound, is_multi_candidate, is_multi_candidate_file, single_form_stems,
+)
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput, OntologyProposalOutput
 
 GOLD = PROJECT_ROOT / "data" / "gold"
@@ -116,6 +118,18 @@ def test_candidate_file_gives_each_candidate_its_own_responses() -> None:
 def test_candidate_file_without_that_candidate_is_exhausted(candidate_no: int | None) -> None:
     with pytest.raises(GoldLLMExhausted):
         GoldLLM.from_file(MULTI, candidate_no)
+
+
+def test_gold_form_is_decided_in_one_place() -> None:
+    """다중 후보 형식 판정(최상위 candidates): 파일·딕셔너리·시험 도구의 단일 형식 거르기가 같은 함수를 쓴다."""
+    assert is_multi_candidate({"candidates": []}) and not is_multi_candidate({"class_mapping": None, "extract": []})
+    assert is_multi_candidate_file(MULTI) and not is_multi_candidate_file(GOLD / "spec_01_hexbolt_clean.llm.json")
+    notes: list[str] = []
+    stems = ["spec_01_hexbolt_clean", "spec_09_mixed_table", "spec_10_mixed_sections", "spec_03_bom_sts"]
+    assert single_form_stems(stems, GOLD, notes.append) == ["spec_01_hexbolt_clean", "spec_03_bom_sts"]
+    assert notes == ["다중 후보 사양서는 건너뜀: spec_09_mixed_table, spec_10_mixed_sections"]
+    notes.clear()
+    assert single_form_stems(["spec_01_hexbolt_clean"], GOLD, notes.append) == ["spec_01_hexbolt_clean"] and notes == []
 
 
 def test_single_file_ignores_the_candidate_number() -> None:
