@@ -5,6 +5,10 @@
 (start_document, CR-006 H9). 경로를 받는 start_run은 gold·평가·테스트 전용이고 보관하지 않는다(storage_key null).
 실행기는 on_node로 노드가 시작될 때마다 이름을 받아 처리 단계를 기록한다.
 
+CR-012(한 문서 여러 부품): 시작(start_document·start_run·thread 없는 retry_run)은 그래프 앞에서 계획 단계(planning.plan_document)를
+지난다. 여러 부품일 수 있는 문서는 분할 확인 대기(RunResult.plan_pending)로 끝나고 그래프를 돌리지 않는다. 확인(confirm_split)이
+형제 검토 건을 만든다. 평가 target이 쓰는 prepare_run은 계획을 지나지 않는다.
+
 CR-004(재확인 표시): dedupe 노드가 시작되는 순간(tasks 모드 시작 이벤트, 노드 함수보다 먼저) 신규 품번 사건의 워터마크를 읽고,
 interrupt에서 멈추면 payload와 한 트랜잭션에서 검토 대기 묶음·dedupe 범위·워터마크를 쓴다(D3, 6.2절).
 """
@@ -32,24 +36,33 @@ from registry.jobs import LeaseLost
 from registry.llm.client import prompt_hashes, prompt_versions
 from registry.ontology.diff import bump_of
 from registry.ontology.source import OntologySource, OntologyVersionNotFound
+# 문서 계획 실행·분할 확인(CR-012)은 planning.py에 있다. 여기서 다시 내보낸다(API·CLI·gold가 service.* 로 부른다)
+from registry.planning import Fence as Fence
+from registry.planning import PlanPending as PlanPending
+from registry.planning import SplitNotPending as SplitNotPending
+from registry.planning import confirm_split as confirm_split
+from registry.planning import plan_document as plan_document
+from registry.planning import planned_input, source_path_of
 from registry.proposals import synced
 from registry.proposals.records import IN_FLIGHT_STATUSES, DecisionAudit, ProposalRecord, ProposalStore
 from registry.sources.audit import SourceFindings, audit_sources, leftovers_of
 from registry.sources.store import STREAM_CHUNK_BYTES, StoredSource, doc_key
 from registry.stores.job_store import JobAudit, JobFindings
+from registry.stores.plan_audit import PlanFindings, audit_doc_plans
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord, TaskStatus
 # ReviewBusy('처리 중' 진입에 짐, CR-008 P18)는 운영 DB 구현도 던지므로 stores/ops_repo.py에 있다. 여기서 다시 내보낸다
 from registry.stores.ops_repo import ReviewBusy as ReviewBusy
 from registry.stores.product_repo import ProductRepo
 from registry.stores.registry_audit import (ProvenanceFindings, RegistryAudit, ReservationFindings, audit_provenance,
                                             audit_reservations)
+from registry.tracing import thread_location
 
 log = logging.getLogger(__name__)
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 OnNode = Callable[[str], None]  # 노드가 시작될 때 그 이름으로 불린다(실행기의 처리 단계 기록)
-# 펜스(CR-009 G42): 영속 작업 큐의 임대를 아직 쥐었는지 확인한다(아니면 LeaseLost). 실행기가 queue.assert_held(job)를 넘긴다
-Fence = Callable[[], None]
+# 계획 단계(CR-012): _drive가 실패 기록 범위 안에서 부른다. 그래프 입력을 돌려주거나, 분할 확인 대기면 PlanPending을 돌려준다
+Prepare = Callable[[RegistryContext, ReviewTaskRecord, Fence | None], dict[str, Any] | PlanPending]
 DEDUPE_NODE = "dedupe"  # 이 노드가 시작될 때 워터마크를 읽는다(CR-004 D3). graph.py의 노드 이름
 
 
@@ -76,6 +89,7 @@ class RunResult:
     status: str
     payload: dict[str, Any] | None  # interrupt에서 멈췄으면 그 payload
     state: dict[str, Any]
+    plan_pending: bool = False  # 분할 확인 대기로 그래프를 돌리지 않고 끝났다(CR-012, 내부 값. 계약 아님). status는 uploaded
 
 
 def _thread(review_id: str) -> RunnableConfig:
@@ -103,9 +117,8 @@ def run_config(ctx: RegistryContext, task: ReviewTaskRecord, supplier: str | Non
 
 
 def langsmith_thread(ctx: RegistryContext, review_id: str) -> str:
-    """LangSmith에서 이 검토 건을 찾는 위치: 프로젝트의 Threads 화면에서 metadata thread_id = review_id.
-    조직·프로젝트 id를 몰라 URL은 만들지 않는다(네트워크 없이 기록한다)."""
-    return f"{require(ctx.settings, 'settings').LANGSMITH_PROJECT}/threads/{review_id}"
+    """LangSmith에서 이 검토 건을 찾는 위치(tracing.thread_location). 계획의 형제 검토 건도 같은 함수로 기록한다."""
+    return thread_location(require(ctx.settings, "settings").LANGSMITH_PROJECT, review_id)
 
 
 def sha256_of(path: Path) -> str:
@@ -193,9 +206,12 @@ def dedupe_mark(ctx: RegistryContext, values: Mapping[str, Any], watermark: int 
 
 
 def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
-           on_node: OnNode | None = None, fence: Fence | None = None) -> RunResult:
+           on_node: OnNode | None = None, fence: Fence | None = None, *, prepare: Prepare | None = None) -> RunResult:
     """그래프를 돌리고 결과를 기록한다. 실행 준비부터 결과 기록까지의 모든 예외(KeyboardInterrupt 등 BaseException 포함)에서
     자기가 쥔 상태를 failed로 바꾼 뒤 그대로 올린다(processing이 남지 않게).
+    prepare(CR-012 계획 단계)를 주면 그 안에서(실패 기록 범위, 감싸지 않은 ctx로) 먼저 부르고 그 결과를 그래프 입력으로 쓴다.
+    PlanPending이면(분할 확인 대기) 그래프를 돌리지 않는다: 상태 전이는 record_proposal이 이미 했으므로 _record_result를 거치지
+    않고, 이 실행이 쥔 상태를 uploaded로 맞춘다(own.last).
     fence(CR-009 G42)를 주면 노드 시작마다, payload·결과 기록 바로 앞에서, 실패 기록 바로 앞에서 부른다. LeaseLost는 실패가 아니라
     포기다: 아무것도 쓰지 않고 그대로 올린다. 다른 예외로 끝났더라도 실패 기록 앞의 fence가 LeaseLost를 내면 원래 예외는 로그에만
     남기고 LeaseLost를 올린다(임대를 잃은 작업자가 새 소유자의 processing을 failed로 덮지 않게)."""
@@ -203,6 +219,11 @@ def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
     task = _task(ops, review_id)
     own = _OwnStatuses(ops)
     try:
+        if prepare is not None:
+            prepared = prepare(ctx, task, fence)  # record_plan·record_proposal은 감싸지 않은 ops로 쓴다(own은 이 실행의 전이만 안다)
+            if isinstance(prepared, PlanPending):
+                return _plan_pending(ops, own, task, prepared)
+            graph_input = prepared
         return _drive_steps(graph, replace(ctx, ops=cast(OpsRepo, own)), own, task, graph_input, on_node, fence)
     except LeaseLost:
         raise
@@ -216,6 +237,17 @@ def _drive(graph: Graph, ctx: RegistryContext, review_id: str, graph_input: Any,
                 raise
         _record_failed(ops, review_id, own, exc)
         raise
+
+
+def _plan_pending(ops: OpsRepo, own: _OwnStatuses, task: ReviewTaskRecord, pending: PlanPending) -> RunResult:
+    """분할 확인 대기로 끝난 실행. 이 실행이 분할안을 기록했으면 record_proposal이 후보 1을 uploaded로 돌려놓았다. 이미 있던
+    분할안을 읽은 것이면(pending.recorded가 false) 이 검토 건은 아직 processing이라 여기서 돌려놓는다(자기가 쥔 상태일 때만).
+    기록한 쪽은 다시 쓰지 않는다: 그 사이 확인과 자동 시작이 후보 1을 다시 processing으로 가져갔을 수 있다."""
+    if not pending.recorded:
+        ops.transition_review_task(task["review_id"], from_={"processing"}, to="uploaded", current_stage=None)
+    own.last = "uploaded"
+    return RunResult(review_id=task["review_id"], review_no=task["review_no"], status="uploaded", payload=None, state={},
+                     plan_pending=True)
 
 
 def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: ReviewTaskRecord, graph_input: Any,
@@ -310,10 +342,11 @@ def settle_paused(graph: Graph, ctx: RegistryContext, review_id: str, *, fence: 
 
 def start_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
               supplier_part_no: str | None = None, review_id: str | None = None) -> RunResult:
-    """review_id·doc_id(ULID)와 표시 번호를 발급하고 source_doc·review_task(processing)를 기록한 뒤 그래프를 시작한다."""
+    """review_id·doc_id(ULID)와 표시 번호를 발급하고 source_doc·review_task(processing)를 기록한 뒤 그래프를 시작한다.
+    start_document와 같이 계획 단계(CR-012)를 지난다. 확인 대기 문서면 RunResult.plan_pending으로 끝난다(gold·테스트)."""
     review_id, graph_input = prepare_run(graph, ctx, source_path, supplier=supplier, supplier_part_no=supplier_part_no,
                                          review_id=review_id)
-    return _drive(graph, ctx, review_id, graph_input)
+    return _drive(graph, ctx, review_id, graph_input, prepare=_planned(graph_input))
 
 
 def _has_thread(graph: Graph, review_id: str) -> bool:
@@ -374,11 +407,15 @@ def register_upload(ctx: RegistryContext, data: bytes, *, ext: str, filename: st
                              batch_id=batch_id, relative_path=relative_path)
 
 
-def _source_path(ctx: RegistryContext, doc: SourceDocRecord) -> str:
-    """start_document의 그래프 입력(H12). storage_key가 있으면 보관소의 local_path, 없으면(평가·이전 전 행) 행의 path."""
-    if doc["storage_key"]:
-        return str(require(ctx.sources, "sources").local_path(doc["storage_key"]))
-    return doc["path"]
+def _planned(base: dict[str, Any]) -> Prepare:
+    """계획 단계(CR-012 M2): 문서를 계획하고(plan_document) 확정된 계획으로 그래프 입력을 만든다(planned_input). 확인 대기면
+    PlanPending. start_document·retry_run(thread 없음)·start_run이 _drive에 넘긴다. prepare_run(평가 target)은 거치지 않는다."""
+
+    def prepare(ctx: RegistryContext, task: ReviewTaskRecord, fence: Fence | None) -> dict[str, Any] | PlanPending:
+        planned = plan_document(ctx, task, fence)
+        return planned if isinstance(planned, PlanPending) else planned_input(ctx, base)
+
+    return prepare
 
 
 def _graph_input(review_id: str, doc_id: str, source_path: str, supplier: str | None,
@@ -389,7 +426,8 @@ def _graph_input(review_id: str, doc_id: str, source_path: str, supplier: str | 
 
 def prepare_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, supplier: str | None = None,
                 supplier_part_no: str | None = None, review_id: str | None = None) -> tuple[str, dict[str, Any]]:
-    """start_run의 앞부분(시작 가드, id 발급, source_doc·review_task 기록). 그래프 입력을 돌려준다(평가 target도 쓴다)."""
+    """start_run의 앞부분(시작 가드, id 발급, source_doc·review_task 기록). 그래프 입력을 돌려준다(평가 target도 쓴다).
+    계획 단계(CR-012)는 지나지 않는다: 평가 데이터셋에는 다중 후보 문서가 없다(4.9절)."""
     review_id = review_id or new_ulid()
     _start_guard(graph, review_id)
     review_id, doc_id = register_document(ctx, source_path, supplier=supplier, supplier_part_no=supplier_part_no,
@@ -400,21 +438,24 @@ def prepare_run(graph: Graph, ctx: RegistryContext, source_path: str | Path, *, 
 def start_document(graph: Graph, ctx: RegistryContext, review_id: str, *, on_node: OnNode | None = None,
                    fence: Fence | None = None) -> RunResult:
     """처리 시작(웹 A-02, CLI run): 업로드로 기록해 둔 문서(source_doc)로 그래프를 시작한다. 진입은 _enter(uploaded → processing).
-    그래프 입력 source_path는 보관 원본(storage_key)의 로컬 경로이고, 보관하지 않은 행만 path를 쓴다(_source_path)."""
+    그래프 입력 source_path는 보관 원본(storage_key)의 로컬 경로이고, 보관하지 않은 행만 path를 쓴다(source_path_of).
+    계획 단계(CR-012)는 _drive 안에서 한다: 여러 부품일 수 있는 문서는 분할 확인 대기(RunResult.plan_pending)로 끝나고 그래프를
+    돌리지 않는다."""
     _start_guard(graph, review_id)
     graph_input = _document_input(ctx, review_id)  # 상태를 바꾸기 전에(보관소가 없으면 여기서 실패한다)
     _enter(ctx, review_id, {"uploaded"})
-    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence, prepare=_planned(graph_input))
 
 
 def _document_input(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
-    """처음부터 시작하는 그래프 입력. 운영 DB에 기록해 둔 문서(source_doc)에서만 만든다(start_document·retry_run)."""
+    """처음부터 시작하는 기본 그래프 입력(계획 전). 운영 DB에 기록해 둔 문서(source_doc)에서만 만든다(start_document·retry_run).
+    확정된 계획의 후보 열은 계획 단계(_planned)가 더한다."""
     ops = require(ctx.ops, "ops")
     task = _task(ops, review_id)
     doc = ops.get_source_doc(task["doc_id"])
     if doc is None:
         raise ReviewNotFound(f"검토 건 {review_id}의 문서 {task['doc_id']}가 운영 DB에 없다")
-    return _graph_input(review_id, doc["doc_id"], _source_path(ctx, doc), doc["supplier"], doc["supplier_part_no"])
+    return _graph_input(review_id, doc["doc_id"], source_path_of(ctx, doc), doc["supplier"], doc["supplier_part_no"])
 
 
 def resolve(ctx: RegistryContext, review_id_or_no: str) -> str:
@@ -507,7 +548,9 @@ def retry_run(graph: Graph, ctx: RegistryContext, review_id_or_no: str, *, on_no
     review_id = resolve(ctx, review_id_or_no)
     graph_input = None if _has_thread(graph, review_id) else _document_input(ctx, review_id)
     _enter(ctx, review_id, {"failed"})
-    return _drive(graph, ctx, review_id, graph_input, on_node, fence)
+    # thread가 없으면 처음부터 도는 것이라 계획 단계를 지난다(계획 전에 실패했으면 다시 계획한다. 확정된 계획이 있으면 그것을 읽는다)
+    prepare = _planned(graph_input) if graph_input is not None else None
+    return _drive(graph, ctx, review_id, graph_input, on_node, fence, prepare=prepare)
 
 
 @dataclass(frozen=True)
@@ -601,6 +644,8 @@ class ReconcileReport:
     proposal_decisions: DecisionAudit = field(default_factory=lambda: EMPTY_DECISION_AUDIT)
     # 검사 13(CR-009 G27 ②): 작업 큐(영속 큐일 때만, 메모리 큐면 None). count는 어긋남 수에, queued 수·상한 실패 총수는 정보다
     jobs: JobFindings | None = None
+    # 검사 15(CR-012 4.6절): 문서 계획. count(어긋남)는 problems에 들어가고, 확인을 잊은 문서 목록(15e)은 알림이라 세지 않는다
+    doc_plans: PlanFindings = field(default_factory=PlanFindings)
 
     @property
     def duplicate_numbers(self) -> int:
@@ -610,11 +655,13 @@ class ReconcileReport:
     @property
     def problems(self) -> int:
         """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 원본 보관 검사 10
-        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 작업 큐 검사 13 + 웹 판단 기록 검사 14의 어긋남).
-        다른 운영 DB의 건(unknown), 검사 13의 queued 수·상한 실패 총수, 검사 14의 accepted 대기(정보)는 세지 않는다."""
+        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 작업 큐 검사 13 + 웹 판단 기록 검사 14 + 문서 계획 검사 15의 어긋남).
+        다른 운영 DB의 건(unknown), 검사 13의 queued 수·상한 실패 총수, 검사 14의 accepted 대기, 검사 15e의 오래된 확인 대기
+        (정보)는 세지 않는다."""
         return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
                 + self.sources.count + self.duplicate_numbers + len(self.idle_processing)
-                + (self.jobs.count if self.jobs is not None else 0) + len(self.proposal_decisions.problems))
+                + (self.jobs.count if self.jobs is not None else 0) + len(self.proposal_decisions.problems)
+                + self.doc_plans.count)
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
@@ -639,6 +686,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
       보고만 한다. 복구는 사람이 서버·CLI가 그 건을 돌리지 않음을 확인한 뒤 registry retry --from-processing으로 한다
     - 검사 13(CR-009 G27 ②, 영속 큐 jobs가 있을 때만): 임대가 끝난 running, 상한 실패 작업의 정리 누락, 작업 행 없는 진행 중
       제안·api_action, queued 수. 보고만 한다(--apply도 고치지 않는다. 서버가 켜지면 회수·시작 정리가 한다)
+    - 검사 15(CR-012 4.6절, stores.plan_audit): 문서 계획. 확정 문서의 검토 건 수·후보 번호·후보 블록 열, 확인 대기 문서의 모양과
+      split.confirm_stale_days를 넘은 확인 대기(15e, 알림). 보고만 한다(--apply도 고치지 않는다. 사람이 판단한다)
     - 검사 14(CR-010 X9): 웹 판단 기록(ProposalStore.decision_audit, 집합 질의). ① judged인데 판단 행이 없거나 마지막 판단의
       도착 상태가 다름 ② 판단 행의 닫힌 값·짝이 틀림, 부모 제안이 없는 판단 행(orphan) ③ 판단 뒤 내용이 바뀐 accepted
       ④ accepted 대기(정보, 개수 + 앞 proposal_review.max_waiting_reported건). 보고만 한다(--apply도 고치지 않는다)
@@ -666,14 +715,17 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
             if proposals.transition(row["proposal_id"], from_={"approved"}, to="applied", applied_version=version):
                 marked.append(row["proposal_id"])
     store = require(ctx.sources, "sources")
-    sources = audit_sources(ops.list_source_docs(), ops.list_upload_batches(), store, verify=verify_sources,
-                            leftovers=leftovers_of(store))
+    docs = ops.list_source_docs()
+    sources = audit_sources(docs, ops.list_upload_batches(), store, verify=verify_sources, leftovers=leftovers_of(store))
+    # 계획이 있는 문서(single 확정 포함, 새 문서는 모두)마다 tasks_of_doc 한 번(N+1). Protocol은 그대로 둔다(문서 수가 커지면 집합 질의로)
+    doc_plans = audit_doc_plans(docs, ops.tasks_of_doc, stale_days=settings.split.confirm_stale_days,
+                                now=now or datetime.now(UTC))
     return ReconcileReport(mismatched=mismatched, unknown=unknown, applied=applied, reservations=findings,
                            voided=voided, provenance=provenance, proposals=found, marked_applied=marked,
                            display_numbers=ops.duplicate_display_numbers(), sources=sources,
                            idle_processing=audit_processing(ops, jobs),
                            proposal_decisions=proposals.decision_audit(settings.proposal_review.max_waiting_reported),
-                           jobs=jobs.findings() if jobs is not None else None)
+                           jobs=jobs.findings() if jobs is not None else None, doc_plans=doc_plans)
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,
