@@ -80,10 +80,10 @@ def test_gold_files_without_proposals_have_no_proposal_response() -> None:
 def test_library_finds_extra_pairs_by_hash() -> None:
     demo = PROJECT_ROOT / "data" / "demo" / "proposals"
     sha = hashlib.sha256((demo / "nut_spec.md").read_bytes()).hexdigest()
-    library = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: sha, extra=((demo, demo),))
+    library = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: (sha, None), extra=((demo, demo),))
     out = library.for_review("R1").with_structured_output(OntologyProposalOutput).invoke("x")
     assert out.target_class == "HexNut"
-    plain = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: sha)
+    plain = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: (sha, None))
     with pytest.raises(GoldNotFound):
         plain.for_review("R1")
 
@@ -95,4 +95,41 @@ def test_library_refuses_two_specs_with_the_same_hash(tmp_path: Path) -> None:
     shutil.copy(spec, copy / "same.md")
     shutil.copy(GOLD / f"{spec.stem}.llm.json", copy / "same.llm.json")
     with pytest.raises(ValueError, match="같은 해시"):
-        GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: None, extra=((copy, copy),))
+        GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: (None, None), extra=((copy, copy),))
+
+
+# ---------------------------------------------------------------- 여러 부품 사양서(CR-012 4.9절)
+
+MULTI = GOLD / "spec_09_mixed_table.llm.json"
+
+
+def test_candidate_file_gives_each_candidate_its_own_responses() -> None:
+    first, fourth, fifth = (GoldLLM.from_file(MULTI, no) for no in (1, 4, 5))
+    assert first.with_structured_output(ClassMappingOutput).invoke("x").class_code == "HexBolt"
+    assert fourth.with_structured_output(ClassMappingOutput).invoke("x").class_code == "HexFlangeBolt"
+    assert fifth.with_structured_output(ClassMappingOutput).invoke("x").class_code is None
+    assert first.remaining("extract") == 1 and fifth.remaining("extract") == 0
+    assert {first.name, fourth.name} == {"spec_09_mixed_table.llm.json#1", "spec_09_mixed_table.llm.json#4"}
+
+
+@pytest.mark.parametrize("candidate_no", [None, 0, 6])
+def test_candidate_file_without_that_candidate_is_exhausted(candidate_no: int | None) -> None:
+    with pytest.raises(GoldLLMExhausted):
+        GoldLLM.from_file(MULTI, candidate_no)
+
+
+def test_single_file_ignores_the_candidate_number() -> None:
+    llm = GoldLLM.from_file(GOLD / "spec_01_hexbolt_clean.llm.json", 3)
+    assert llm.with_structured_output(ClassMappingOutput).invoke("x").class_code == "HexBolt"
+
+
+def test_library_picks_the_candidate_of_the_review() -> None:
+    sha = hashlib.sha256((PROJECT_ROOT / "data" / "specs" / "spec_09_mixed_table.csv").read_bytes()).hexdigest()
+    sources = {"R1": (sha, 1), "R4": (sha, 4), "R9": (sha, 9), "R0": (sha, None)}
+    library = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: sources[review_id])
+    one, four = (library.for_review(r).with_structured_output(ClassMappingOutput).invoke("x") for r in ("R1", "R4"))
+    assert (one.class_code, four.class_code) == ("HexBolt", "HexFlangeBolt")
+    assert library.for_review("R1") is library.for_review("R1")  # 검토 건마다 하나, 응답을 순서대로 쓴다
+    for review_id in ("R9", "R0"):
+        with pytest.raises(GoldLLMExhausted):
+            library.for_review(review_id)

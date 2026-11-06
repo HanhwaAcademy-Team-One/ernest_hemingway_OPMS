@@ -47,7 +47,7 @@ def _xlsx(path: Path, sheets: dict[str, list[list[object]]]) -> Path:
 # ------------------------------------------------------------------ 사양서 8건
 
 def test_every_spec_yields_blocks(parsers: ParserRegistry) -> None:
-    assert len(SPECS) == 8
+    assert len(SPECS) == 9  # 8건 + spec_10_mixed_sections.md(CR-012). spec_09는 csv라 위 확장자 목록 밖이다
     for spec in SPECS:
         blocks = parsers.parse(spec)
         assert blocks, spec.name

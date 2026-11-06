@@ -32,6 +32,14 @@ SPEC_DIR = PROJECT_ROOT / "data" / "specs"
 SEED_DIR = PROJECT_ROOT / "data" / "seed"
 
 
+def single_form_stems(stems: list[str]) -> list[str]:
+    """다중 후보 gold(최상위 candidates, CR-012 4.9절)는 이 도구가 문서 하나 기준이라 건너뛰고 이름을 출력한다."""
+    multi = [s for s in stems if "candidates" in json.loads((GOLD_DIR / f"{s}.json").read_text(encoding="utf-8"))]
+    if multi:
+        print(f"다중 후보 사양서는 건너뜀: {', '.join(multi)}")
+    return [s for s in stems if s not in multi]
+
+
 def in_scope(code_prop: str, skip: set[str]) -> bool:
     code = code_prop.split(":", 1)[0]
     return not set(ISSUE_CODES[code].stages) <= skip
@@ -62,7 +70,8 @@ def main() -> int:
     parser.add_argument("--skip-stages", default="dedupe", help="비교에서 뺄 단계(쉼표로 구분)")
     args = parser.parse_args()
     skip = {s for s in args.skip_stages.split(",") if s}
-    stems = args.spec or sorted(p.stem for p in GOLD_DIR.glob("*.json") if not p.name.endswith(".llm.json"))
+    stems = single_form_stems(args.spec or sorted(p.stem for p in GOLD_DIR.glob("*.json")
+                                                  if not p.name.endswith(".llm.json")))
     print(f"모델 {get_settings().LLM_MODEL}, {len(stems)}건 × {args.rounds}회, 비교에서 뺀 단계: {sorted(skip) or '없음'}")
     print("| 사양서 | 회 | gold | 실제 | 일치 |\n| --- | --- | --- | --- | --- |")
     mismatches = 0

@@ -12,7 +12,7 @@ import pytest
 
 from registry.issues import ISSUE_CODES
 from registry.llm.gold_llm import GoldLLM
-from tests.gold.conftest import GOLD_DIR, SPECS, GoldRun, load_gold
+from tests.gold.conftest import GOLD_DIR, MULTI_SPECS, SPECS, GoldRun, gold_candidates, load_gold
 from tests.gold.test_gold import check_bundle
 
 
@@ -36,11 +36,12 @@ def _issue(stage: str, code_prop: str) -> dict[str, Any]:
             "message": "", "data": None}
 
 
-def gold_shaped_run(gold: dict[str, Any], stem: str) -> GoldRun:
-    """gold의 기대값으로 첫 검토 시점 State를 꾸민다(그래프를 돌리지 않는다)."""
+def gold_shaped_run(gold: dict[str, Any], stem: str, candidate_no: int | None = None) -> GoldRun:
+    """gold의 기대값으로 첫 검토 시점 State를 꾸민다(그래프를 돌리지 않는다).
+    다중 후보 사양서는 gold에 후보 항목(gold_candidates)을 주고 후보 번호를 준다."""
     cp = merged(gold["checkpoints"])
     extract = cp["extract"]
-    llm = GoldLLM.from_file(GOLD_DIR / f"{stem}.llm.json")
+    llm = GoldLLM.from_file(GOLD_DIR / f"{stem}.llm.json", candidate_no)
     llm.calls = {"class_mapping": 1, "extract": extract.get("llm_calls", 0)}
     spn = extract.get("doc_supplier_part_no")
     attempts = extract.get("attempts") or {}
@@ -77,6 +78,18 @@ def test_gold_shaped_state_passes_every_bundle(spec: str) -> None:
     gold = load_gold(spec)
     run = gold_shaped_run(gold, spec)
     for bundle in gold["checkpoints"]:
+        assert check_bundle(run, bundle) == [], bundle
+
+
+MULTI_CASES = [pytest.param(spec, item["candidate_no"], id=f"{spec}-c{item['candidate_no']}")
+               for spec in MULTI_SPECS for item in gold_candidates(spec)]
+
+
+@pytest.mark.parametrize(("spec", "candidate_no"), MULTI_CASES)
+def test_gold_shaped_state_passes_every_bundle_of_a_candidate(spec: str, candidate_no: int) -> None:
+    item = gold_candidates(spec)[candidate_no - 1]
+    run = gold_shaped_run(item, spec, candidate_no)
+    for bundle in item["checkpoints"]:
         assert check_bundle(run, bundle) == [], bundle
 
 
