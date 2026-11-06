@@ -19,21 +19,16 @@ from registry.api.errors import ApiException
 from registry.api.runner import Job, JobKind, QueueFull
 from registry.api.split_views import split_proposal_view  # CR-012
 from registry.api.views import (
-    action_view, candidate_summaries, check_payload_version, current_snapshot, document_view, draft_view, proposal_key_of, proposal_states,
-    proposal_view, queue_facts,
+    action_view, candidate_summaries, check_payload_version, current_snapshot, decision_view, document_view, draft_view,
+    page_reads, proposal_key_of, proposal_states, proposal_summary, proposal_view, queue_facts,
 )
-from registry.api.views import page_reads  # B2-FIX-B
-from registry.api.views import decision_view, proposal_summary  # CR-010
 from registry.api.ontology_errors import ontology_errors  # CR-010 X3
 from registry.contracts import (
-    QUEUE_TAB_GROUPS, ActionView, DocumentView, DraftView, OntologyProposalView, ReviewQueueCounts, ReviewQueuePage,
-    ReviewQueueQuery,
-)
-from registry.contracts import (  # CR-010
-    OntologyProposalPage, ProposalDecisionIn, ProposalDecisionResult, ProposalDecisionState, ProposalGraphView,
+    QUEUE_TAB_GROUPS, ActionView, DocumentView, DraftView, OntologyProposalPage, OntologyProposalView, ProposalDecisionIn,
+    ProposalDecisionResult, ProposalDecisionState, ProposalGraphView, ReviewQueueCounts, ReviewQueuePage, ReviewQueueQuery,
+    SplitDecisionIn, SplitProposalView,
 )
 from registry.context import GOLD_BACKEND, require
-from registry.contracts import SplitDecisionIn, SplitProposalView  # CR-012 v1.4
 from registry.ids import new_ulid
 from registry.lifecycle import RECHECK, RESUME_FROM, resume_actions_for
 from registry.nodes.review import action_id as make_action_id
