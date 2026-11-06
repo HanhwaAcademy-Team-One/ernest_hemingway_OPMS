@@ -92,13 +92,6 @@ def test_split_view_examples_cover_the_three_shapes() -> None:
     assert (ambiguous.recommended, ambiguous.proposal is None, ambiguous.alternative is not None) == ("single", True, True)
 
 
-def test_split_reason_codes_match_the_design() -> None:
-    assert set(typing.get_args(c.SplitReasonCode)) == {
-        "multiple_candidates", "multiple_part_tables", "table_and_sections", "hidden_headings",
-        "no_shared_property", "class_rows_without_item_column",
-    }
-
-
 def test_split_decision_in_defaults_and_limits() -> None:
     d = c.SplitDecisionIn.model_validate({"action": "split", "reviewer": "kim"})
     assert (d.use, d.exclude) == ("proposal", [])

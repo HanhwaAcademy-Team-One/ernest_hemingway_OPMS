@@ -131,7 +131,7 @@ def test_candidate_ranking_ignores_common_block_terms(ctx: RegistryContext) -> N
     assert '"block_id": "c1"' in llm.prompts[0][1].content  # 프롬프트에는 공통 블록도 들어간다
 
 
-def test_direct_term_and_sibling_evidence_come_from_own_blocks(ctx: RegistryContext) -> None:
+def test_direct_term_and_sibling_evidence_come_from_own_only_blocks(ctx: RegistryContext) -> None:
     out = output("HexBolt", quotes=[("b1", "육각볼트")])
     with_common, _ = run(ctx, [COMMON, OWN], out)
     own_only, _ = run(ctx, [COMMON, OWN], out, common_block_ids=["c1"])

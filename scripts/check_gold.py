@@ -19,7 +19,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import openpyxl
 import yaml
@@ -31,6 +31,7 @@ from registry.issues import ISSUE_CODES
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
 from registry.ontology.compile import compile_ontology
 from registry.ontology.compiled import CompiledOntology
+from registry.split.model import OptionMethod
 
 GOLD_KEYS = ["source", "inputs", "class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict",
              "traps", "checkpoints"]
@@ -38,7 +39,7 @@ GOLD_MULTI_KEYS = ["source", "inputs", "plan", "candidates"]  # 다중 후보 �
 CANDIDATE_KEYS = ["candidate_no", *GOLD_KEYS[2:]]  # candidates 항목의 키: 단일 형식의 정답 필드와 checkpoints
 PLAN_KEYS = ["method", "candidate_count", "recommended", "reasons", "needs_confirmation", "candidates"]
 PLAN_CANDIDATE_KEYS = ["candidate_no", "block_ids", "common_block_ids", "label"]
-PLAN_METHODS = {"table_rows", "sections"}
+PLAN_METHODS = set(get_args(OptionMethod))  # 분할로 나뉘는 방법(single 제외). split.model이 원본이다
 LLM_SINGLE_KEYS = {"class_mapping", "extract"}
 BUNDLES = ["parse", "llm", "normalize", "dedupe"]
 # 단계별 이슈를 검사하는 묶음(그 단계를 맡은 Step). 정답지에 그 묶음이 없으면(저신뢰 경로) 마지막 묶음에 둔다

@@ -44,7 +44,7 @@ def score(cfg: MappingSettings, direct: bool, distinguishing_ok: bool, competing
     return round(value, w.round_digits)
 
 
-def own_blocks(state: PipelineState) -> list[Block]:
+def own_only_blocks(state: PipelineState) -> list[Block]:
     """표기 신호(후보 정렬·직접 표기·형제 근거)를 볼 블록. 모든 후보가 함께 읽는 공통 블록은 뺀다(CR-012 M7)."""
     common = set(state.get("common_block_ids") or [])
     return [b for b in state["blocks"] if b["block_id"] not in common]
@@ -88,7 +88,7 @@ def map_class(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[s
     cfg = require(ctx.settings, "settings").mapping
     snapshot = require(ctx.ontology, "ontology").load(state["ontology_version"])
     blocks = state["blocks"]
-    own = own_blocks(state)
+    own = own_only_blocks(state)
     candidates = rank_candidates(snapshot, own, cfg.max_candidates)
     prompt = load_prompt("class_mapping")
     messages = prompt.chat().format_messages(candidates=candidates_table(snapshot, candidates), blocks_json=blocks_json(blocks))

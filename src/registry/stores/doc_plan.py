@@ -1,4 +1,4 @@
-"""문서 계획(CR-012 4.6절)의 저장 형태와 상수. 계산(분할 규칙)은 하지 않는다(split.py의 몫).
+"""문서 계획(CR-012 4.6절)의 저장 형태와 상수. 계산(분할 규칙)은 하지 않는다(split/ 패키지의 몫).
 
 운영 DB의 source_doc 계획 열(plan_*)과 review_task 후보 열을 읽고 쓰는 레코드 타입, 계획 상태·방법 문자열의 한 곳이다.
 ops_repo가 이 모듈을 가져와 쓰고, 같은 이름으로 다시 내보낸다(레코드 타입은 ops_repo.* 에서 가져와도 된다).
@@ -11,9 +11,8 @@ from typing import Any, NotRequired, TypedDict
 # source_doc.plan_status. null이면 계획 전(이 CR 전 문서 포함). proposed = 분할 확인 대기(v1.4, M17), confirmed = 확정
 PLAN_PROPOSED = "proposed"
 PLAN_CONFIRMED = "confirmed"
-PLAN_STATUSES = (PLAN_PROPOSED, PLAN_CONFIRMED)
 
-# source_doc.plan_method(확정일 때만 채운다). split.SplitMethod와 같은 값이다
+# source_doc.plan_method(확정일 때만 채운다). split.SplitMethod와 같은 값이다(tests/unit/test_split_decide.py가 get_args로 비교한다)
 PLAN_SINGLE = "single"
 PLAN_TABLE_ROWS = "table_rows"
 PLAN_SECTIONS = "sections"
