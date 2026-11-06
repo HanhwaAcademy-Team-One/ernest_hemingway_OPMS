@@ -247,14 +247,15 @@ def test_confirm_run_keeps_going_and_exits_one_when_a_candidate_fails(runner: Cl
 
 def test_report_escapes_text_from_the_document() -> None:
     hostile = "\x1b[31m빨강\u202e뒤집힘\nnewline"
-    doc: Any = {"doc_no": "doc-0001", "doc_id": "01JDOC", "filename": hostile, "plan_status": "proposed",
-                "plan_proposal": None, "plan_decided_by": None, "plan_decided_at": None}
+    doc: Any = {"doc_no": "doc-0001", "doc_id": "01JDOC", "filename": hostile}
     option = {"method": "table_rows", "candidates": [CandidatePlan(1, ["r1"], [], hostile).to_dict(),
                                                     CandidatePlan(2, ["r2"], [], "정상").to_dict()]}
     proposal = SplitProposal.from_dict({"version": "v", "recommended": "table_rows", "split": option, "alternative": None,
                                         "reasons": ["multiple_candidates"], "blocks": []})
-    text = "\n".join(split_report.proposal_lines(doc, proposal))
-    assert "\x1b" not in text and "\u202e" not in text and text.count("\n") == len(split_report.proposal_lines(doc, proposal)) - 1
+    plan: Any = {"plan_status": "proposed", "plan_proposal": proposal.to_dict(), "plan_decided_by": None, "plan_decided_at": None}
+    lines = split_report.proposal_lines(doc, plan)
+    text = "\n".join(lines)
+    assert "\x1b" not in text and "\u202e" not in text and text.count("\n") == len(lines) - 1
     assert "빨강" in text and "정상" in text  # 한글은 그대로 보인다
     rows = split_report.candidate_lines([{"candidate_no": 1, "review_no": "rv-0001", "candidate_label": hostile,  # type: ignore[list-item]
                                           "status": "uploaded", "class_code": None}])

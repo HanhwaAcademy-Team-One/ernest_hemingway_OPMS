@@ -8,11 +8,12 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
 from registry.config import PROJECT_ROOT
+from registry.split.model import OptionMethod
 
 
 def _load_script() -> ModuleType:
@@ -24,6 +25,10 @@ def _load_script() -> ModuleType:
 
 
 check_gold = _load_script()
+
+
+def test_plan_methods_come_from_the_split_model() -> None:
+    assert check_gold.PLAN_METHODS == set(get_args(OptionMethod))
 
 
 def test_repository_gold_passes() -> None:

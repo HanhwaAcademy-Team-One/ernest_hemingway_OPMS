@@ -8,9 +8,14 @@ proposals/draft.py는 HIDDEN_CHARS·is_hidden을 여기서 다시 내보낸다(�
   계약 Reviewer·Comment 검증기와 draft.escape_text(keep_printable=True)가 이 기준이다(escape_text가 '안전'으로 두는 문자와
   정확히 반대). 그래서 U+00A0·U+3000(공백 밖의 Zs)과 Python 3.12 유니코드 표에 없는 새 문자(Cn, 새 이모지 등)도 걸린다
 - proposals/check.py rejected_char(제안 검사 text_rejected): 범주 Cc·Cf·Zl·Zp + HIDDEN_CHARS. Zs·Cn·Co·Cs는 거르지 않는다
+
+이름을 정리할 때는 위와 다른 기준이다: is_category_c / strip_category_c는 유니코드 일반 범주가 C로 시작하는 문자(Cc·Cf·Cs·Co·Cn)다.
+업로드 표시 이름(display_name), 보관 이름(safe_filename), 묶음 표시값, 분할 후보 표시 이름이 이 함수를 같이 쓴다
 """
 
 from __future__ import annotations
+
+import unicodedata
 
 # 범주가 Cc·Cf·Zl·Zp가 아닌데 보이지 않는 문자(Default_Ignorable_Code_Point 성격, CR-003 U3c R2). 명시 목록은 여기 한 곳이다
 HIDDEN_CHARS: tuple[tuple[int, int], ...] = (
@@ -37,6 +42,16 @@ def is_hidden(ch: str) -> bool:
 def is_unsafe(ch: str) -> bool:
     """출력할 수 없거나(str.isprintable 거짓) HIDDEN_CHARS에 드는 문자인가."""
     return not ch.isprintable() or is_hidden(ch)
+
+
+def is_category_c(ch: str) -> bool:
+    """유니코드 일반 범주가 C(제어·서식·서로게이트·사용자 정의·미지정)인 문자인가."""
+    return unicodedata.category(ch).startswith("C")
+
+
+def strip_category_c(text: str) -> str:
+    """범주 C 문자를 지운다(문자만 지우고 나머지는 그대로)."""
+    return "".join(ch for ch in text if not is_category_c(ch))
 
 
 def char_label(ch: str) -> str:

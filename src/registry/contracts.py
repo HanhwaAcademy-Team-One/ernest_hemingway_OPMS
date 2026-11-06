@@ -536,7 +536,7 @@ class DocumentView(ContractModel):
     source_kind: SourceKind | None = None  # 보관된 원본의 종류. null이면 보관되지 않았다(A-24·A-25는 404 SOURCE_NOT_STORED, CR-006)
     batch: UploadBatchRef | None = None  # 묶음 업로드(A-26)로 올린 문서면 그 묶음. 단건 업로드(A-01)·CLI는 null
     relative_path: str | None = None  # 묶음 안의 정규화한 상대 경로(표시용, '/' 구분). 묶음이 아니면 null
-    # CR-012(다중 후보). 값은 U3의 views.py가 채운다
+    # CR-012(다중 후보). 값은 api/views.py·split_views.py가 채운다
     candidate: CandidateInfo | None = None  # 후보가 2개 이상인 문서만. 계획 전·이전 문서·single은 null
     candidates: list[CandidateSummary] = Field(default_factory=list)  # A-03에서만, 후보가 2개 이상일 때만(목록 A-11은 빈 목록)
     plan_state: Literal["proposed", "confirmed"] | None = None  # 문서의 분할 계획 상태. proposed면 화면이 '분할 확인 필요'(v1.4)

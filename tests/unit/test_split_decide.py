@@ -9,7 +9,7 @@ from typing import get_args
 
 import pytest
 
-from registry import contracts
+from registry import cli, contracts
 from registry.config import Settings, SplitSettings
 from registry.parsing.base import ParserRegistry, build_parsers
 from registry.split import (
@@ -23,7 +23,8 @@ from registry.split import (
     needs_confirmation,
     propose,
 )
-from registry.split.model import FORMAT_VERSION
+from registry.split.model import FORMAT_VERSION, OptionMethod, SplitMethod, SplitUse, unowned_block_ids
+from registry.stores.doc_plan import PLAN_METHODS, PLAN_SECTIONS, PLAN_SINGLE, PLAN_TABLE_ROWS
 from tests.ontology_util import BASE
 
 VERSION = "test-v1"
@@ -254,6 +255,25 @@ def test_to_dict_has_a_format_version(make) -> None:  # noqa: ANN001
 
 def test_reason_codes_match_the_contract() -> None:
     assert get_args(SplitReason) == get_args(contracts.SplitReasonCode)
+
+
+def test_split_method_strings_agree_across_model_store_and_contract() -> None:
+    """분할 방법 문자열이 split.model(원본)·stores.doc_plan·contracts에 따로 있다: 어긋나면 여기서 잡는다(check_gold는 tests/gold/test_check_gold.py)."""
+    assert set(PLAN_METHODS) == set(get_args(SplitMethod))
+    assert (PLAN_TABLE_ROWS, PLAN_SECTIONS, PLAN_SINGLE) == ("table_rows", "sections", "single")
+    assert get_args(contracts.CandidateSplitMethod) == get_args(OptionMethod)  # 계약에는 single이 나오지 않는다
+    assert set(get_args(OptionMethod)) | {PLAN_SINGLE} == set(get_args(SplitMethod))
+
+
+def test_unowned_block_ids_keep_the_document_order() -> None:
+    """공통 블록 = 어느 후보도 갖지 않은 블록(규칙·확인 결정·화면이 같은 함수를 쓴다)."""
+    assert unowned_block_ids(["b1", "b2", "b3", "b4"], [["b4"], ["b2"]]) == ["b1", "b3"]
+    assert unowned_block_ids(iter(["b1", "b2"]), []) == ["b1", "b2"]
+    assert unowned_block_ids([], [["b1"]]) == []
+
+
+def test_cli_use_choices_are_the_split_use_values() -> None:
+    assert [c.value for c in cli.SplitUseChoice] == list(get_args(SplitUse))
 
 
 def test_every_reason_code_has_a_korean_message() -> None:

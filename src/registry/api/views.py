@@ -9,16 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from registry import review_queue
 from registry.api.errors import ApiException
 from registry.api.split_views import candidate_info  # CR-012
 from registry.contracts import (
-    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
+    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, CandidateSummary, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
     OntologyProposalSummary, OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView,
     ProposalDecisionView, ProposalQuote, ProposalSummaryCounts,
-    ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
+    PipelineStage, ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
     ProposedPropertyView, RecheckHint, ResumeAction, ReviewReasons, StageView, UploadBatchRef,
 )
 from registry.contracts import PartSearchCriterionView, PartSearchHit, PartSearchPage, SearchPropertyView  # CR-005
@@ -35,6 +35,20 @@ from registry.sources.media import source_kind_of
 from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord, SourceDocRecord, UploadBatchRecord
 
 REVIEW = PIPELINE_STAGES.index("review")
+
+
+def display_stage(status: str, current_stage: str | None) -> PipelineStage | None:
+    """화면에 보일 지금 단계. 업로드만 끝난 건(uploaded)은 upload, 나머지는 실행기가 기록한 단계다(DocumentView·후보 줄 공통)."""
+    return "upload" if status == "uploaded" else cast(PipelineStage | None, current_stage)
+
+
+def candidate_summaries(tasks: Sequence[ReviewTaskRecord]) -> list[CandidateSummary]:
+    """A-03의 candidates: 같은 문서의 검토 건을 후보 번호 순(tasks_of_doc 순서 그대로)으로 한 줄씩."""
+    return [CandidateSummary(
+        review_id=t["review_id"], review_no=t["review_no"], candidate_no=t["candidate_no"],
+        label=t["candidate_label"] or None, status=t["status"], current_stage=display_stage(t["status"], t["current_stage"]),
+        class_code=t["class_code"], part_no=t["part_no"] if t["status"] == "registered" else None)
+        for t in tasks if t["candidate_no"] is not None]
 
 
 def stages(status: str, current_stage: str | None) -> list[StageView]:
@@ -110,11 +124,11 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: 
         payload = ops.current_payload(task["review_id"])
         earlier = ops.find_earlier_doc(doc["sha256"], doc["doc_id"])
         last = ops.latest_action(task["review_id"])
-    current = "upload" if task["status"] == "uploaded" else task["current_stage"]
+    current = display_stage(task["status"], task["current_stage"])
     return DocumentView(
         doc_id=doc["doc_id"], doc_no=doc["doc_no"], review_id=task["review_id"], review_no=task["review_no"],
         filename=doc["filename"], supplier=doc["supplier"], supplier_part_no=doc["supplier_part_no"],
-        status=task["status"], current_stage=current, stages=stages(task["status"], current),  # type: ignore[arg-type]
+        status=task["status"], current_stage=current, stages=stages(task["status"], current),
         review_round=payload["review_round"] if payload else 0,
         part_no=task["part_no"] if task["status"] == "registered" else None, failed_reason=task["failed_reason"],
         last_action=action_view(last) if last else None,

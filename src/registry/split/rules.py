@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,8 +14,12 @@ from typing import Protocol
 from registry.config import SplitSettings
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.terms import term_in_text
-from registry.parsing.base import DocLayout, ParseError, TableLayout
-from registry.split.model import CandidatePlan, OptionMethod, SplitOption, SplitReason
+from registry.parsing.base import DocLayout, HeadingLayout, ParseError, TableLayout
+from registry.split.model import CandidatePlan, OptionMethod, SplitOption, SplitReason, unowned_block_ids
+from registry.text_safety import strip_category_c
+
+ATTRIBUTE_FIRST_COLUMN_RATIO = 0.5
+"""첫 열 값이 property_terms에 맞는 행의 비율이 이 값 이상이면 '항목 | 값' 속성표라 부품 목록이 아니다(CR-012 3.3절 '절반 미만')."""
 
 
 @dataclass(frozen=True)
@@ -60,14 +63,12 @@ def hits(terms: Sequence[str], text: str) -> bool:
 def candidate_label(text: str, max_chars: int) -> str:
     """표시 이름: 줄바꿈을 공백으로, 유니코드 범주 C(제어·서식·양방향) 문자를 지우고(policy.display_name과 같은 기준) 자른다."""
     one_line = " ".join(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
-    cleaned = "".join(ch for ch in one_line if not unicodedata.category(ch).startswith("C"))
-    return cleaned.strip()[:max_chars]
+    return strip_category_c(one_line).strip()[:max_chars]
 
 
 def build_option(ctx: RuleContext, method: OptionMethod, owned: list[list[str]], labels: list[str]) -> SplitOption:
     """자기 블록 목록으로 분할안을 만든다. 자기 블록이 아닌 블록은 모든 후보의 공통 블록이다(상한은 보지 않는다)."""
-    taken = {block_id for ids in owned for block_id in ids}
-    common = [b["block_id"] for b in ctx.layout.blocks if b["block_id"] not in taken]
+    common = unowned_block_ids((b["block_id"] for b in ctx.layout.blocks), owned)
     candidates = [CandidatePlan(candidate_no=no, block_ids=list(ids), common_block_ids=list(common),
                                 label=candidate_label(label, ctx.cfg.label_max_chars))
                   for no, (ids, label) in enumerate(zip(owned, labels, strict=True), start=1)]
@@ -99,7 +100,7 @@ def _list_rows(ctx: RuleContext, table: TableLayout) -> list[str] | None:
     if not (named or by_properties):
         return None
     attribute_rows = sum(hits(ctx.property_terms, cell) for cell in table.first_cells)
-    if attribute_rows * 2 >= len(table.first_cells):  # 첫 열이 속성 이름인 '항목 | 값' 표
+    if attribute_rows >= ATTRIBUTE_FIRST_COLUMN_RATIO * len(table.first_cells):  # 첫 열이 속성 이름인 '항목 | 값' 표
         return None
     rows = ([bid for bid, cell in zip(table.block_ids, table.item_cells, strict=True) if cell.strip()]
             if named else list(table.block_ids))
@@ -142,16 +143,24 @@ def _share_a_property(ctx: RuleContext, option: SplitOption) -> bool:
     return any(sum(key in seen for seen in found) >= 2 for key in set().union(*found))
 
 
+def _candidate_headings(ctx: RuleContext) -> list[HeadingLayout] | None:
+    """후보가 될 제목들(원문 순서). 얕은 수준부터 내려가며 '같은 수준 제목이 2개 이상이고 그중 클래스 표기 제목이 2개 이상'인
+    첫 수준을 고른다. 문서 제목·'1. 개요' 같은 얕은 수준 제목이 반복돼도 그 수준에 클래스 표기가 없으면 더 깊은 수준을 본다."""
+    for level, n in sorted(Counter(h.level for h in ctx.layout.headings).items()):
+        if n < 2:
+            continue
+        same = sorted((h for h in ctx.layout.headings if h.level == level), key=lambda h: ctx.position[h.block_id])
+        if sum(hits(ctx.class_terms, h.text) for h in same) >= 2:
+            return same
+    return None
+
+
 def sections_rule(ctx: RuleContext) -> RuleOutcome | None:
     layout = ctx.layout
-    count = Counter(h.level for h in layout.headings)
-    repeated = [level for level, n in count.items() if n >= 2]
-    if not repeated:
+    same = _candidate_headings(ctx)
+    if same is None:
         return None
-    level = min(repeated)  # 같은 수준 제목이 2개 이상인 가장 얕은 수준
-    same = sorted((h for h in layout.headings if h.level == level), key=lambda h: ctx.position[h.block_id])
-    if sum(hits(ctx.class_terms, h.text) for h in same) < 2:
-        return None
+    level = same[0].level
     starts = [ctx.position[h.block_id] for h in same]
     # 숨은 제목은 경계가 될 수 없고, 얕은 수준 제목이 후보 제목 뒤에 다시 나오면 구조가 예상 밖이다: 나누지 않는다
     if layout.hidden_headings or any(h.level < level and ctx.position[h.block_id] > starts[0] for h in layout.headings):

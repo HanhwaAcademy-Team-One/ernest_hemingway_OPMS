@@ -73,9 +73,13 @@ def task_of(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
 
 
 def doc_of(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
-    doc = require(ctx.ops, "ops").get_source_doc(task_of(ctx, review_id)["doc_id"])
-    assert doc is not None
-    return dict(doc)
+    """문서 행 + 분할안. 분할안(plan_proposal)은 get_source_doc에 실리지 않아 doc_plan으로 읽어 덧붙인다."""
+    ops = require(ctx.ops, "ops")
+    doc_id = task_of(ctx, review_id)["doc_id"]
+    doc = ops.get_source_doc(doc_id)
+    assert doc is not None and "plan_proposal" not in doc
+    plan = ops.doc_plan(doc_id)
+    return {**doc, "plan_proposal": plan["plan_proposal"] if plan else None}
 
 
 def tasks(ctx: RegistryContext, review_id: str) -> list[dict[str, Any]]:
@@ -313,6 +317,22 @@ def test_multi_candidate_input_withholds_the_supplier_part_no_but_keeps_the_supp
     service.start_document(graph, ctx, review_id)
     values = graph_values(graph, review_id)
     assert values["supplier_part_no"] is None and values["supplier"] == "SupplierB" and values["doc_supplier_part_no"] is None
+
+
+@pytest.mark.parametrize("decision", [SplitDecision(action="split"), SplitDecision(action="split", exclude=(3,)),
+                                      SplitDecision(action="no_split")], ids=["all", "one-excluded", "no-split"])
+def test_the_two_m9_criteria_always_agree(graph: service.Graph, ctx: RegistryContext, decision: SplitDecision) -> None:
+    """M9 판단 기준이 둘이다: 입력 쪽은 계획의 supplier_part_no_withheld 플래그(planned_input), 노드 쪽은 입력에 후보 블록이
+    있는가(extract). 확정 계획의 모든 후보에서 둘이 같아야 한다(후보가 2개 이상 ⇔ 둘 다 참)."""
+    review_id = pending(graph, ctx, supplier="SupplierB", supplier_part_no="HB-0830")
+    plan = confirm(ctx, review_id, decision)
+    withheld = doc_of(ctx, review_id)["supplier_part_no_withheld"]
+    assert withheld is (len(plan.candidates) >= 2)
+    for row in tasks(ctx, review_id):
+        planned = planned_input(ctx, service._document_input(ctx, row["review_id"]))
+        by_flag = planned["supplier_part_no"] is None
+        by_blocks = bool(planned.get("candidate_block_ids"))
+        assert by_flag is by_blocks is withheld, row["candidate_no"]
 
 
 def test_input_and_plan_disagreement_fails_instead_of_guessing(graph: service.Graph, ctx: RegistryContext) -> None:

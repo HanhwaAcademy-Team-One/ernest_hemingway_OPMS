@@ -6,11 +6,13 @@ SplitProposal은 운영 DB(source_doc.plan_proposal, JSON)에 저장되므로 to
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 SplitMethod = Literal["table_rows", "sections", "single"]
 OptionMethod = Literal["table_rows", "sections"]  # single이 아닌 분할 방법
+SplitUse = Literal["proposal", "alternative"]  # 확인 때 고르는 안: 규칙의 분할안 / 규칙이 물러난 안
 SplitReason = Literal[
     "multiple_candidates", "multiple_part_tables", "table_and_sections", "hidden_headings",
     "no_shared_property", "class_rows_without_item_column",
@@ -18,6 +20,12 @@ SplitReason = Literal[
 BlockKind = Literal["text", "kv", "table_row"]
 
 FORMAT_VERSION = 1
+
+
+def unowned_block_ids(all_block_ids: Iterable[str], owned: Iterable[Sequence[str]]) -> list[str]:
+    """공통 블록: 어느 후보도 자기 블록으로 갖지 않은 블록(all_block_ids의 순서 = 원문 순서). 규칙·확인 결정·화면이 같은 계산을 쓴다."""
+    taken = {block_id for ids in owned for block_id in ids}
+    return [block_id for block_id in all_block_ids if block_id not in taken]
 
 
 class SplitError(ValueError):
@@ -129,5 +137,5 @@ class SplitProposal:
 @dataclass(frozen=True)
 class SplitDecision:
     action: Literal["split", "no_split"]
-    use: Literal["proposal", "alternative"] = "proposal"
+    use: SplitUse = "proposal"
     exclude: tuple[int, ...] = ()  # 분할안(고른 안)의 후보 번호

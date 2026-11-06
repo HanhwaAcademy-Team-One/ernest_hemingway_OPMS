@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 PLAN_MISMATCH = "문서 분할 기록과 원본이 맞지 않습니다"
 
 
-def own_blocks(blocks: list[Block], state: PipelineState) -> list[Block]:
+def blocks_for_candidate(blocks: list[Block], state: PipelineState) -> list[Block]:
     """후보 자신의 블록과 공통 블록만 원문 순서로 남긴다. 기록한 id가 하나라도 원본에 없으면 ParseError."""
     wanted = set(state.get("candidate_block_ids") or []) | set(state.get("common_block_ids") or [])
     if not wanted <= {b["block_id"] for b in blocks}:
@@ -37,7 +37,7 @@ def parse(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, 
     ctx = resolve_context(runtime)
     blocks = require(ctx.parsers, "parsers").parse(Path(state["source_path"]))
     if state.get("candidate_block_ids"):
-        blocks = own_blocks(blocks, state)
+        blocks = blocks_for_candidate(blocks, state)
     ontology = require(ctx.ontology, "ontology")
     version = state.get("ontology_version") or ontology.current_version()
     ontology.load(version)  # 고정할 버전의 스냅샷이 실제로 있는지 확인한다(없으면 OntologyVersionNotFound)

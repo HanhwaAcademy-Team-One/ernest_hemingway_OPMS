@@ -44,6 +44,7 @@ from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.sources.local import LocalSourceStore
 from registry.sources.store import SourceFileStore
+from registry.stores.doc_plan import PLAN_CONFIRMED
 from registry.stores.job_store import JobAudit, SqlJobAudit, SqlJobQueue, fail_orphans
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import OpsRepo, SchemaOutdated, SqlOpsRepo
@@ -402,6 +403,12 @@ def _demo_backend(settings: Settings) -> Backend:
         doc = ops.get_source_doc(task["doc_id"]) if task else None
         return (doc["sha256"] if doc else None), (task.get("candidate_no") if task else None)
 
+    def planned_count_of_review(review_id: str) -> int | None:
+        """확정된 계획의 후보 수. gold 응답의 후보 수와 다르면 번호가 어긋난 것이라 GoldLibrary가 실패시킨다."""
+        task = ops.get_review_task(review_id)
+        doc = ops.get_source_doc(task["doc_id"]) if task else None
+        return doc["candidate_count"] if doc and doc["plan_status"] == PLAN_CONFIRMED else None
+
     products = InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology,
                                              fmt=settings.part_no.to_format())
     ctx = RegistryContext(
@@ -410,6 +417,7 @@ def _demo_backend(settings: Settings) -> Backend:
         ops=ops,
         parsers=build_parsers(settings.upload, settings.split),
         llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", source_of_review,
+                        planned_count_of_review=planned_count_of_review,
                         extra=((DEMO_PROPOSALS, DEMO_PROPOSALS),)),  # 너트 사양서 → 온톨로지 제안(CR-010 X8)
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         settings=settings,

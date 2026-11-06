@@ -20,8 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from registry import dburl
 from registry.contracts import PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
 from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
-from registry.ontology.compiled import MIN_TERM_LENGTH
-from registry.ontology.terms import normalize_term
+from registry.ontology.terms import MIN_TERM_LENGTH, normalize_term
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]

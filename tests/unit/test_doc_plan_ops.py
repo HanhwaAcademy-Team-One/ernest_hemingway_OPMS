@@ -14,11 +14,14 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
+from registry.contracts import REVIEWER_MAX_LEN
 from registry.ids import new_ulid
 from registry.stores.doc_plan import (
     FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SECTIONS, PLAN_SINGLE, PLAN_TABLE_ROWS, DocPlanRecord, SiblingTask,
 )
-from registry.stores.ops_repo import AmbiguousDisplayNo, ReviewTaskRow, SourceDocRow, SqlOpsRepo
+from registry.stores.ops_repo import (
+    _ADD_COLUMNS, AmbiguousDisplayNo, OntologyProposalDecisionRow, ReviewTaskRow, SourceDocRow, SqlOpsRepo,
+)
 
 
 @pytest.fixture
@@ -209,6 +212,18 @@ def proposed_doc(ops: SqlOpsRepo, **kw: Any) -> tuple[str, str]:
     return doc_id, review_id
 
 
+def test_doc_reads_do_not_carry_the_proposal_but_doc_plan_does(ops: SqlOpsRepo) -> None:
+    """분할안 사본(plan_proposal)은 문서를 읽을 때마다 따라다니지 않는다. doc_plan(doc_id)만 싣는다."""
+    doc_id, _ = proposed_doc(ops)
+    twin_id, _ = add_doc(ops, name="b.csv")  # 같은 sha256의 다른 문서(먼저 올린 문서 조회 경로)
+    reads = [ops.get_source_doc(doc_id), ops.source_docs_by_ids([doc_id])[doc_id], ops.list_source_docs()[0],
+             ops.find_earlier_doc("0" * 64, twin_id), ops.earlier_docs({twin_id: "0" * 64}).get(twin_id)]
+    assert all(read is not None and "plan_proposal" not in read for read in reads)
+    assert ops.get_source_doc(doc_id)["plan_status"] == PLAN_PROPOSED  # type: ignore[index]  # 나머지 계획 열은 그대로
+    stored = ops.doc_plan(doc_id)
+    assert stored is not None and stored["plan_proposal"] == {"version": "0.3.0", "recommended": "table_rows"}
+
+
 def test_doc_plan_confirm_plan_writes_everything_once(ops: SqlOpsRepo) -> None:
     doc_id, review_id = proposed_doc(ops)
     s2, s3 = sibling(2), sibling(3)
@@ -228,6 +243,23 @@ def test_doc_plan_confirm_plan_writes_everything_once(ops: SqlOpsRepo) -> None:
     assert ops.row_counts() == before
     again = ops.doc_plan(doc_id)
     assert again is not None and again["plan_decided_by"] == "김담당"
+
+
+def test_doc_plan_confirm_plan_keeps_a_reviewer_name_of_the_contract_limit(ops: SqlOpsRepo) -> None:
+    """검토자 이름은 REVIEWER_MAX_LEN자까지 받는다(계약). plan_decided_by가 더 짧으면 PostgreSQL에서 value too long으로 실패한다."""
+    doc_id, review_id = proposed_doc(ops)
+    reviewer = "가" * REVIEWER_MAX_LEN
+    assert ops.confirm_plan(doc_id, review_id, plan(), [], decided_by=reviewer, decision={"action": "no_split"}) is True
+    got = ops.doc_plan(doc_id)
+    assert got is not None and got["plan_decided_by"] == reviewer
+
+
+def test_doc_plan_decided_by_column_is_as_long_as_the_reviewer_name_limit() -> None:
+    """모델 열과 낡은 SQLite 파일용 고정 DDL이 계약의 상한과 같다(같은 이름을 담는 판단 기록의 reviewer와 같은 상한)."""
+    assert SourceDocRow.__table__.c.plan_decided_by.type.length == REVIEWER_MAX_LEN
+    assert OntologyProposalDecisionRow.__table__.c.reviewer.type.length == REVIEWER_MAX_LEN
+    ddl = {(table, column): sql for table, column, sql in _ADD_COLUMNS}
+    assert ddl[("source_doc", "plan_decided_by")].endswith(f"VARCHAR({REVIEWER_MAX_LEN})")
 
 
 def test_doc_plan_confirm_plan_no_split_writes_candidate_one_only(ops: SqlOpsRepo) -> None:

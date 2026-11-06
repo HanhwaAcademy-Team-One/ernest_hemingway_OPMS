@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from registry.llm.gold_llm import is_multi_candidate  # noqa: E402  # ROOT를 sys.path에 넣은 뒤에 가져온다
+
 log = logging.getLogger(__name__)
 
 DATASET = "spec-extraction-v0"
@@ -31,7 +33,7 @@ def gold_examples(gold_dir: Path = GOLD_DIR) -> list[dict[str, Any]]:
     examples = []
     for path in sorted(p for p in gold_dir.glob("*.json") if not p.name.endswith(".llm.json")):
         gold = json.loads(path.read_text(encoding="utf-8"))
-        if "candidates" in gold:
+        if is_multi_candidate(gold):
             log.info("다중 후보 gold는 데이터셋에 넣지 않는다: %s", path.name)
             continue
         inputs = {**gold["inputs"], "source_path": f"data/specs/{gold['source']}"}

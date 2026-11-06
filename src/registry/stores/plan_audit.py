@@ -16,10 +16,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from registry.stores.doc_plan import PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SINGLE
+from registry.stores.doc_plan import AWAITING_FIRST_STATUS, PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SINGLE
 from registry.stores.ops_repo import ReviewTaskRecord, SourceDocRecord
-
-AWAITING_FIRST_STATUS = "uploaded"  # 확인 대기 문서의 후보 1이 있어야 하는 상태(OpsRepo.record_proposal이 돌려놓는다)
 
 
 @dataclass(frozen=True)

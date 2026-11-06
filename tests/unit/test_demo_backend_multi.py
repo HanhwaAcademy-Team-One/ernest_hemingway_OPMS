@@ -129,3 +129,22 @@ def test_demo_flow_through_the_split_api(demo: tuple[Api, Backend], stem: str, t
         want = expected.run_of(number).payload
         assert want is not None
         assert {k: v for k, v in draft.items() if k in want and k not in IDS} == {k: v for k, v in want.items() if k not in IDS}, number
+
+
+def test_demo_fails_clearly_when_the_confirmed_plan_no_longer_matches_the_prepared_candidates(
+        demo: tuple[Api, Backend]) -> None:
+    """후보를 빼면 번호가 바뀌어 다른 행의 gold 응답을 줄 수 있다: 데모는 조용히 틀리지 않고 그 후보를 failed로 둔다."""
+    api, backend = demo
+    gold = load_gold("spec_09_mixed_table")
+    doc = api.upload(gold["source"], **{k: v for k, v in gold["inputs"].items() if v})
+    doc_id = doc.json()["doc_id"]
+    starter = AutoStarter(api.services, AutoStartSettings(enabled=True, max_waiting=20, retry_seconds=30))
+    assert starter.feed_once() == 1
+    api.run()
+    plan = service.confirm_split(backend.ctx, doc_id, SplitDecision("split", exclude=(5,)), decided_by="gold")
+    assert len(plan.candidates) == len(gold["plan"]["candidates"]) - 1
+    assert starter.feed_once() == len(plan.candidates)
+    api.run()
+    tasks = api.ops.tasks_of_doc(doc_id)
+    assert [t["status"] for t in tasks] == ["failed"] * len(tasks)
+    assert all("GoldLLMExhausted" in (t["failed_reason"] or "") and "후보" in (t["failed_reason"] or "") for t in tasks)

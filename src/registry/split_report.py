@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 from registry.proposals.draft import escape_text
 from registry.split import REASON_MESSAGES, CandidatePlan, SplitOption, SplitProposal
+from registry.stores.doc_plan import FIRST_CANDIDATE_NO, PLAN_PROPOSED, DocPlanRecord
 from registry.stores.ops_repo import ReviewTaskRecord, SourceDocRecord
 
 LABEL_SHOWN_CHARS = 60  # 표시 이름을 출력에 싣는 상한(저장된 이름은 split.label_max_chars로 이미 잘려 있다)
@@ -34,9 +35,15 @@ def _row(candidate: CandidatePlan) -> str:
     return f"{candidate.candidate_no} | {_text(candidate.label, LABEL_SHOWN_CHARS)} | {len(candidate.block_ids)}"
 
 
-def proposal_lines(doc: SourceDocRecord, proposal: SplitProposal) -> list[str]:
-    """분할안 표(권고, 이유, 후보 번호·표시 이름·자기 블록 수), 확인했으면 결정, 확인 대기면 다음 명령."""
-    state = "확인 대기" if doc["plan_status"] == "proposed" else "확인됨"
+def proposal_lines(doc: SourceDocRecord, plan: DocPlanRecord) -> list[str]:
+    """분할안 표(권고, 이유, 후보 번호·표시 이름·자기 블록 수), 확인했으면 결정, 확인 대기면 다음 명령.
+    plan은 ops.doc_plan(doc_id)의 계획 열이고 plan_proposal이 비어 있지 않아야 한다(분할안을 읽는 유일한 경로)."""
+    stored = plan.get("plan_proposal")
+    if not stored:
+        raise ValueError(f"문서 {doc['doc_id']}에는 분할안이 없습니다")
+    proposal = SplitProposal.from_dict(stored)
+    pending = plan.get("plan_status") == PLAN_PROPOSED
+    state = "확인 대기" if pending else "확인됨"
     lines = [f"문서 {doc['doc_no']}({doc['doc_id']}) {_text(doc['filename'], FILENAME_SHOWN_CHARS)}: 분할 {state}",
              f"권고: {RECOMMENDATION[proposal.recommended]}"]
     lines += [f"이유: {REASON_MESSAGES[code]}" for code in proposal.reasons]
@@ -46,12 +53,12 @@ def proposal_lines(doc: SourceDocRecord, proposal: SplitProposal) -> list[str]:
         lines += _option_lines("나눠 보기(--use alternative)", proposal.alternative)
     if proposal.split is None and proposal.alternative is None:
         lines.append("나눌 안이 없습니다(--no-split만 고를 수 있다)")
-    decision = (doc["plan_proposal"] or {}).get("decision")
+    decision = stored.get("decision")
     if decision:
         picked = "나누지 않기" if decision.get("action") == "no_split" else f"나누기({decision.get('use')})"
         excluded = ", ".join(str(n) for n in decision.get("exclude", [])) or "없음"
-        lines.append(f"결정: {picked}, 뺀 후보 {excluded} - {_text(doc['plan_decided_by'], 80)} {doc['plan_decided_at']}")
-    elif doc["plan_status"] == "proposed":
+        lines.append(f"결정: {picked}, 뺀 후보 {excluded} - {_text(plan.get('plan_decided_by'), 80)} {plan.get('plan_decided_at')}")
+    elif pending:
         lines.append(f"확인: {CONFIRM_USAGE.format(doc=doc['doc_no'])}")
     return lines
 
@@ -60,6 +67,6 @@ def candidate_lines(tasks: Sequence[ReviewTaskRecord]) -> list[str]:
     """후보 표(번호·review_no·표시 이름·상태·클래스). 후보 번호 순으로 받는다."""
     lines = ["후보 | review_no | 표시 이름 | 상태 | 클래스"]
     for task in tasks:
-        lines.append(f"{task['candidate_no'] or 1} | {task['review_no']} | {_text(task['candidate_label'], LABEL_SHOWN_CHARS)} | "
+        lines.append(f"{task['candidate_no'] or FIRST_CANDIDATE_NO} | {task['review_no']} | {_text(task['candidate_label'], LABEL_SHOWN_CHARS)} | "
                      f"{task['status']} | {task['class_code'] or '-'}")
     return lines
