@@ -45,7 +45,7 @@ SCRIPT_CALL_LIMIT = 10_000  # 스크립트는 노드를 직접 부른다. 실행
 def make_context() -> RegistryContext:
     settings = get_settings()
     return RegistryContext(settings=settings, ontology=FileOntologySource(PROJECT_ROOT / "ontology"),
-                           parsers=build_parsers(settings.upload), llm=get_chat_model(settings),
+                           parsers=build_parsers(settings.upload, settings.split), llm=get_chat_model(settings),
                            llm_budget=CallBudget(SCRIPT_CALL_LIMIT))
 
 

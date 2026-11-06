@@ -466,7 +466,7 @@ def test_new_sibling_leaf_changes_sibling_markers_and_is_allowed(settings: Setti
 
 
 def test_rank_impacts_on_reference_documents(settings: Settings) -> None:
-    blocks = build_parsers(settings.upload).parse(FIXTURES / "nut_spec.md")
+    blocks = build_parsers(settings.upload, settings.split).parse(FIXTURES / "nut_spec.md")
     result = run(nut_draft(), settings, reference_docs={"nut_spec": blocks})
     assert result.impacts == ["참고 문서 nut_spec: 표기가 맞는 후보가 [] → ['HexNut']로 바뀐다"]
 

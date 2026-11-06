@@ -80,7 +80,7 @@ def web(client: Neo4jClient, tmp_path: Path, settings: Settings, llm: GoldLLM) -
     """운영 조립(context._main_context·_proposal_deps)과 같은 짝. 실행기는 동기 모드."""
     ontology = Neo4jOntologySource(client)
     ops = SqlOpsRepo(f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
-    ctx = RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
+    ctx = RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload, settings.split),
                           products=Neo4jProductRepo(client, fmt=part_no_format()), llm=llm,
                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
                           sources=LocalSourceStore(tmp_path / "sources"))

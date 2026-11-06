@@ -53,7 +53,7 @@ def ctx(tmp_path: Path) -> Iterator[RegistryContext]:
     settings = load_settings(environ=TEST_ENV, dotenv_path=None)
     ontology = FileOntologySource(PROJECT_ROOT / "ontology")
     ops = SqlOpsRepo(f"sqlite:///{(tmp_path / 'ops.sqlite').as_posix()}")
-    yield RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
+    yield RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload, settings.split),
                           products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
                                                                  fmt=part_no_format()),
                           llm=GoldLLM.from_file(PROJECT_ROOT / "data" / "gold" / "spec_03_bom_sts.llm.json"),

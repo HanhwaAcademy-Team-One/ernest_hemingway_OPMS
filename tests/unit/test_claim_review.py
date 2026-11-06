@@ -49,7 +49,7 @@ def ops(tmp_path: Path) -> Iterator[SqlOpsRepo]:
 def ctx(ops: SqlOpsRepo) -> RegistryContext:
     settings = load_settings(environ=TEST_ENV, dotenv_path=None)
     ontology = FileOntologySource(PROJECT_ROOT / "ontology")
-    return RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
+    return RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload, settings.split),
                            products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
                                                                   fmt=part_no_format()),
                            llm=GoldLLM.from_file(GOLD / "spec_03_bom_sts.llm.json"),

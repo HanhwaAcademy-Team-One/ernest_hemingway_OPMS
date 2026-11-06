@@ -30,7 +30,7 @@ SPECS = sorted(p for p in (PROJECT_ROOT / "data" / "specs").iterdir() if p.suffi
 
 @pytest.fixture
 def parsers(settings: Settings) -> ParserRegistry:
-    return build_parsers(settings.upload)
+    return build_parsers(settings.upload, settings.split)
 
 
 def _xlsx(path: Path, sheets: dict[str, list[list[object]]]) -> Path:
@@ -189,7 +189,7 @@ def test_limits_and_bad_files_raise_parse_error(case: str, tmp_path: Path, setti
 
 
 def test_file_size_limit(tmp_path: Path, settings: Settings) -> None:
-    small = build_parsers(settings.upload.model_copy(update={"max_bytes": 10}))
+    small = build_parsers(settings.upload.model_copy(update={"max_bytes": 10}), settings.split)
     path = tmp_path / "big.txt"
     path.write_text("품명: 육각볼트입니다", encoding="utf-8")
     with pytest.raises(ParseError, match="파일 크기"):

@@ -82,7 +82,7 @@ def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
     ops, ops_db, owned = _ops_for_call(deps)
     ctx = RegistryContext(
         ontology=deps.ontology, products=deps.products(), ops=ops,
-        parsers=build_parsers(settings.upload), llm=deps.llm(inputs),
+        parsers=build_parsers(settings.upload, settings.split), llm=deps.llm(inputs),
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation), settings=settings,
         review_mode="auto", register_mode="dry_run",
     )
