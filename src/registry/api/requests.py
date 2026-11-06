@@ -17,9 +17,9 @@ from registry import service
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.runner import Job, JobKind, QueueFull
-from registry.api.split_views import candidate_summaries, split_proposal_view  # CR-012
+from registry.api.split_views import split_proposal_view  # CR-012
 from registry.api.views import (
-    action_view, check_payload_version, current_snapshot, document_view, draft_view, proposal_key_of, proposal_states,
+    action_view, candidate_summaries, check_payload_version, current_snapshot, document_view, draft_view, proposal_key_of, proposal_states,
     proposal_view, queue_facts,
 )
 from registry.api.views import page_reads  # B2-FIX-B

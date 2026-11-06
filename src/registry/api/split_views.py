@@ -1,6 +1,6 @@
-"""CR-012 다중 후보 응답 조립: DocumentView의 후보 정보(candidate·candidates)와 분할안 뷰(A-36).
+"""CR-012 다중 후보 응답 조립: DocumentView의 후보 정보(candidate)와 분할안 뷰(A-36).
 
-운영 DB의 문서·검토 건 행(source_doc 계획 열, review_task 후보 열)만 옮긴다. 체크포인터와 원본 파일은 읽지 않는다(API 요청
+후보 줄(candidates)은 views.candidate_summaries가 만든다. 운영 DB의 문서·검토 건 행(source_doc 계획 열, review_task 후보 열)만 옮긴다. 체크포인터와 원본 파일은 읽지 않는다(API 요청
 스레드 규칙). 후보 정보는 이미 읽은 행에서 만들므로 목록(A-11·A-21)이 행마다 읽는 문장을 늘리지 않는다(B2-FIX-B).
 허용 동작(allowed)은 여기서 서버가 정한다. 분할 규칙·결정은 registry.split의 몫이고 여기서는 하지 않는다.
 문서 텍스트(블록 text, 후보 표시 이름)는 그대로 데이터다. 화면이 텍스트로만 그린다.
@@ -13,7 +13,7 @@ from typing import cast
 
 from registry.api.errors import ApiException
 from registry.contracts import (
-    BlockView, CandidateInfo, CandidateSplitMethod, CandidateSummary, SplitAllowed, SplitCandidateView,
+    BlockView, CandidateInfo, CandidateSplitMethod, SplitAllowed, SplitCandidateView,
     SplitDecisionRecord, SplitOptionView, SplitProposalView, SplitReason as SplitReasonView,
 )
 from registry.split import REASON_MESSAGES, SplitOption, SplitProposal
@@ -34,16 +34,6 @@ def candidate_info(task: ReviewTaskRecord, doc: SourceDocRecord) -> CandidateInf
                          split_method=cast(CandidateSplitMethod, doc["plan_method"]),
                          common_block_ids=list(task["common_block_ids"] or []),
                          supplier_part_no_withheld=doc["supplier_part_no_withheld"])
-
-
-def candidate_summaries(tasks: Sequence[ReviewTaskRecord]) -> list[CandidateSummary]:
-    """A-03의 candidates: 같은 문서의 검토 건을 후보 번호 순(tasks_of_doc 순서 그대로)으로 한 줄씩."""
-    return [CandidateSummary(
-        review_id=t["review_id"], review_no=t["review_no"], candidate_no=t["candidate_no"],
-        label=t["candidate_label"] or None, status=t["status"],
-        current_stage="upload" if t["status"] == "uploaded" else t["current_stage"],  # type: ignore[arg-type]  # DocumentView와 같다
-        class_code=t["class_code"], part_no=t["part_no"] if t["status"] == "registered" else None)
-        for t in tasks if t["candidate_no"] is not None]
 
 
 # ---------------------------------------------------------------- A-36
