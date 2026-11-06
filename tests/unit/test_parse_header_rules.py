@@ -11,6 +11,7 @@ import openpyxl
 import pytest
 
 from registry.config import Settings
+from registry.ontology.terms import normalize_term
 from registry.parsing import header as header_module
 from registry.parsing.base import ParseError, ParserRegistry, build_parsers
 from registry.parsing.csv import CsvParser, read_csv
@@ -58,6 +59,25 @@ def shape(blocks: list[Block]) -> list[tuple[str, str, str]]:
 ])
 def test_a_header_cell_is_the_whole_cell_or_the_word_with_a_bracket_supplement(words: list[str], cell: str, expected: bool) -> None:
     assert (item_column([cell], words) == 0) is expected
+
+
+@pytest.mark.parametrize("cell", [
+    "품명 및 규격", "품명/규격", "품명 규격", "품목 및 규격", "자재 품명", "자재명 및 규격", "부품명 및 규격",
+    "Product Name", "Material Name", "Part Description", "Description of goods", "description  of Goods",
+])
+def test_common_korean_and_english_name_headers_are_name_columns(words: list[str], cell: str) -> None:
+    assert item_column(["No", cell, "수량"], words) == 1
+
+
+@pytest.mark.parametrize("cell", ["규격", "품번", "Part No.", "Material", "자재", "Goods"])
+def test_dimension_number_and_material_cells_alone_are_not_name_columns(words: list[str], cell: str) -> None:
+    """치수·번호·재질 칸은 부품 이름이 아닌 값이 많아 목록에 넣지 않았다(CR-012 Q6)."""
+    assert item_column([cell, "수량"], words) is None
+
+
+def test_the_name_header_words_have_no_duplicate_normalized_key(words: list[str]) -> None:
+    keys = [normalize_term(w) for w in words]
+    assert len(keys) == len(set(keys))
 
 
 def test_the_markdown_table_uses_the_same_cell_rule(words: list[str]) -> None:
