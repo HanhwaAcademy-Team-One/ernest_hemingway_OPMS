@@ -1,0 +1,79 @@
+{
+  "doc_id": "01JC1B7R9T1W3Y5A7C9E1G3J5M",
+  "doc_no": "doc-0011",
+  "filename": "spec_10_mixed_sections.md",
+  "plan_state": "confirmed",
+  "recommended": "sections",
+  "proposal": {
+    "method": "sections",
+    "candidates": [
+      {
+        "candidate_no": 1,
+        "label": "## 육각볼트",
+        "block_ids": [
+          "b3"
+        ]
+      },
+      {
+        "candidate_no": 2,
+        "label": "## 육각플랜지볼트",
+        "block_ids": [
+          "b4"
+        ]
+      }
+    ],
+    "common_block_ids": [
+      "b1",
+      "b2"
+    ]
+  },
+  "alternative": null,
+  "reasons": [
+    {
+      "code": "multiple_candidates",
+      "message": "같은 수준의 제목 섹션에서 부품 후보 2개를 찾았습니다. 나눌 부품을 확인해 주세요"
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "kv",
+      "text": "협력사: 한빛정밀",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "육각볼트·육각플랜지볼트 견적 사양. 전 품목 재질 SUS304",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b3",
+      "kind": "text",
+      "text": "## 육각볼트\n나사 규격 M10, 길이 50mm",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b4",
+      "kind": "text",
+      "text": "## 육각플랜지볼트\n나사 규격 M8, 길이 30mm, 플랜지 지름 17mm",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "allowed": [],
+  "decision": {
+    "action": "split",
+    "use": "proposal",
+    "exclude": [],
+    "reviewer": "kim",
+    "decided_at": "2026-11-05T02:10:00+00:00"
+  }
+}

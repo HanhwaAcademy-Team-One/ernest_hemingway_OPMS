@@ -1,0 +1,92 @@
+{
+  "doc_id": "01JC1A4K5N7Q9S1V3X5Z7B9D1F",
+  "doc_no": "doc-0010",
+  "review_id": "01JC1A4M6P8R0T2W4Y6A8C0E2G",
+  "review_no": "rv-0010",
+  "filename": "spec_09_mixed_table.csv",
+  "supplier": "SupplierB",
+  "supplier_part_no": null,
+  "status": "in_review",
+  "current_stage": "review",
+  "stages": [
+    {
+      "name": "upload",
+      "state": "done"
+    },
+    {
+      "name": "parse",
+      "state": "done"
+    },
+    {
+      "name": "map_class",
+      "state": "done"
+    },
+    {
+      "name": "extract",
+      "state": "done"
+    },
+    {
+      "name": "validate",
+      "state": "done"
+    },
+    {
+      "name": "dedupe",
+      "state": "done"
+    },
+    {
+      "name": "review",
+      "state": "running"
+    },
+    {
+      "name": "register",
+      "state": "waiting"
+    }
+  ],
+  "review_round": 1,
+  "part_no": null,
+  "failed_reason": null,
+  "last_action": null,
+  "duplicate_of": null,
+  "proposal_state": null,
+  "uploaded_at": "2026-10-30T10:00:00+09:00",
+  "updated_at": "2026-10-30T10:00:12+09:00",
+  "review_reasons": null,
+  "recheck": null,
+  "source_kind": "text",
+  "batch": null,
+  "relative_path": null,
+  "candidate": {
+    "candidate_no": 1,
+    "candidate_count": 2,
+    "label": "품명=육각볼트 | 규격=M10x50",
+    "split_method": "table_rows",
+    "common_block_ids": [
+      "r1",
+      "r2"
+    ],
+    "supplier_part_no_withheld": true
+  },
+  "candidates": [
+    {
+      "review_id": "01JC1A4M6P8R0T2W4Y6A8C0E2G",
+      "review_no": "rv-0010",
+      "candidate_no": 1,
+      "label": "품명=육각볼트 | 규격=M10x50",
+      "status": "in_review",
+      "current_stage": "review",
+      "class_code": "HexBolt",
+      "part_no": null
+    },
+    {
+      "review_id": "01JC1A4M7Q9S1V3X5Z7B9D1F3H",
+      "review_no": "rv-0011",
+      "candidate_no": 2,
+      "label": "품명=육각볼트 | 규격=M8x30",
+      "status": "uploaded",
+      "current_stage": null,
+      "class_code": null,
+      "part_no": null
+    }
+  ],
+  "plan_state": "confirmed"
+}

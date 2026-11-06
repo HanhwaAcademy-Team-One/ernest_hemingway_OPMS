@@ -96,5 +96,8 @@
   },
   "source_kind": "text",
   "batch": null,
-  "relative_path": null
+  "relative_path": null,
+  "candidate": null,
+  "candidates": [],
+  "plan_state": null
 }

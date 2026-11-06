@@ -37,6 +37,9 @@
     "ProposalDecisionIn": {
       "$ref": "#/$defs/ProposalDecisionIn"
     },
+    "SplitDecisionIn": {
+      "$ref": "#/$defs/SplitDecisionIn"
+    },
     "ReviewPayload": {
       "$ref": "#/$defs/ReviewPayload"
     },
@@ -120,6 +123,9 @@
     },
     "OntologyProposalPage": {
       "$ref": "#/$defs/OntologyProposalPage"
+    },
+    "SplitProposalView": {
+      "$ref": "#/$defs/SplitProposalView"
     }
   },
   "additionalProperties": false,
@@ -411,6 +417,143 @@
         "cell"
       ],
       "title": "BlockView",
+      "type": "object"
+    },
+    "CandidateInfo": {
+      "additionalProperties": false,
+      "description": "한 문서에서 나온 여러 후보 중 이 검토 건의 자리(CR-012). 후보가 2개 이상인 문서만 채운다.",
+      "properties": {
+        "candidate_no": {
+          "type": "integer"
+        },
+        "candidate_count": {
+          "type": "integer"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "split_method": {
+          "enum": [
+            "table_rows",
+            "sections"
+          ],
+          "type": "string"
+        },
+        "common_block_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "supplier_part_no_withheld": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "candidate_no",
+        "candidate_count",
+        "label",
+        "split_method",
+        "common_block_ids",
+        "supplier_part_no_withheld"
+      ],
+      "title": "CandidateInfo",
+      "type": "object"
+    },
+    "CandidateSummary": {
+      "additionalProperties": false,
+      "description": "A-03에서 같은 문서의 후보를 한 줄로 보인다(CR-012).",
+      "properties": {
+        "review_id": {
+          "type": "string"
+        },
+        "review_no": {
+          "type": "string"
+        },
+        "candidate_no": {
+          "type": "integer"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "uploaded",
+            "processing",
+            "in_review",
+            "needs_review",
+            "registered",
+            "rejected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "current_stage": {
+          "anyOf": [
+            {
+              "enum": [
+                "upload",
+                "parse",
+                "map_class",
+                "extract",
+                "validate",
+                "dedupe",
+                "review",
+                "register"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part_no": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "review_id",
+        "review_no",
+        "candidate_no",
+        "label",
+        "status",
+        "current_stage",
+        "class_code",
+        "part_no"
+      ],
+      "title": "CandidateSummary",
       "type": "object"
     },
     "ClassAssignment": {
@@ -919,6 +1062,38 @@
             }
           ],
           "default": null
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CandidateInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/CandidateSummary"
+          },
+          "type": "array"
+        },
+        "plan_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "proposed",
+                "confirmed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -944,7 +1119,10 @@
         "recheck",
         "source_kind",
         "batch",
-        "relative_path"
+        "relative_path",
+        "candidate",
+        "candidates",
+        "plan_state"
       ],
       "title": "DocumentView",
       "type": "object"
@@ -5526,6 +5704,272 @@
         "locations"
       ],
       "title": "SourceTextView",
+      "type": "object"
+    },
+    "SplitCandidateView": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_no": {
+          "type": "integer"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "block_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "candidate_no",
+        "label",
+        "block_ids"
+      ],
+      "title": "SplitCandidateView",
+      "type": "object"
+    },
+    "SplitDecisionIn": {
+      "additionalProperties": false,
+      "description": "A-37 요청.",
+      "properties": {
+        "action": {
+          "enum": [
+            "split",
+            "no_split"
+          ],
+          "type": "string"
+        },
+        "use": {
+          "default": "proposal",
+          "enum": [
+            "proposal",
+            "alternative"
+          ],
+          "type": "string"
+        },
+        "exclude": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "reviewer": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "reviewer"
+      ],
+      "title": "SplitDecisionIn",
+      "type": "object"
+    },
+    "SplitDecisionRecord": {
+      "additionalProperties": false,
+      "description": "확인된 분할안에서 무엇을 골랐는지·누가·언제.",
+      "properties": {
+        "action": {
+          "enum": [
+            "split",
+            "no_split"
+          ],
+          "type": "string"
+        },
+        "use": {
+          "enum": [
+            "proposal",
+            "alternative"
+          ],
+          "type": "string"
+        },
+        "exclude": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "decided_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "use",
+        "exclude",
+        "reviewer",
+        "decided_at"
+      ],
+      "title": "SplitDecisionRecord",
+      "type": "object"
+    },
+    "SplitOptionView": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "enum": [
+            "table_rows",
+            "sections"
+          ],
+          "type": "string"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/SplitCandidateView"
+          },
+          "type": "array"
+        },
+        "common_block_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "method",
+        "candidates",
+        "common_block_ids"
+      ],
+      "title": "SplitOptionView",
+      "type": "object"
+    },
+    "SplitProposalView": {
+      "additionalProperties": false,
+      "description": "A-36. 여러 부품일 수 있는 문서의 분할안(운영 DB plan_proposal).",
+      "properties": {
+        "doc_id": {
+          "type": "string"
+        },
+        "doc_no": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "plan_state": {
+          "enum": [
+            "proposed",
+            "confirmed"
+          ],
+          "type": "string"
+        },
+        "recommended": {
+          "enum": [
+            "table_rows",
+            "sections",
+            "single"
+          ],
+          "type": "string"
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitOptionView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alternative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitOptionView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/SplitReason"
+          },
+          "type": "array"
+        },
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BlockView"
+          },
+          "type": "array"
+        },
+        "allowed": {
+          "items": {
+            "enum": [
+              "split_proposal",
+              "split_alternative",
+              "no_split"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitDecisionRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "doc_id",
+        "doc_no",
+        "filename",
+        "plan_state",
+        "recommended",
+        "proposal",
+        "alternative",
+        "reasons",
+        "blocks",
+        "allowed",
+        "decision"
+      ],
+      "title": "SplitProposalView",
+      "type": "object"
+    },
+    "SplitReason": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "multiple_candidates",
+            "multiple_part_tables",
+            "table_and_sections",
+            "hidden_headings",
+            "no_shared_property",
+            "class_rows_without_item_column"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "SplitReason",
       "type": "object"
     },
     "StageView": {

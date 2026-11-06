@@ -66,7 +66,10 @@
         "kind": "archive",
         "filename": "supplier_a_2611.zip"
       },
-      "relative_path": "bolts/hexbolt_m8.md"
+      "relative_path": "bolts/hexbolt_m8.md",
+      "candidate": null,
+      "candidates": [],
+      "plan_state": null
     },
     {
       "doc_id": "01JBXB2A2B4D6F8H0K2N4Q6T8X",
@@ -128,7 +131,10 @@
         "kind": "archive",
         "filename": "supplier_a_2611.zip"
       },
-      "relative_path": "bolts/flange_bolts.xlsx"
+      "relative_path": "bolts/flange_bolts.xlsx",
+      "candidate": null,
+      "candidates": [],
+      "plan_state": null
     }
   ],
   "skipped": [
