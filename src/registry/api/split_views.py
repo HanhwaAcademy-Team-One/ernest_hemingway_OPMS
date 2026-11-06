@@ -1,7 +1,7 @@
 """CR-012 다중 후보 응답 조립: DocumentView의 후보 정보(candidate)와 분할안 뷰(A-36).
 
-후보 줄(candidates)은 views.candidate_summaries가 만든다. 운영 DB의 문서·검토 건 행(source_doc 계획 열, review_task 후보 열)만 옮긴다. 체크포인터와 원본 파일은 읽지 않는다(API 요청
-스레드 규칙). 후보 정보는 이미 읽은 행에서 만들므로 목록(A-11·A-21)이 행마다 읽는 문장을 늘리지 않는다(B2-FIX-B).
+후보 줄(candidates)은 views.candidate_summaries가 만든다. 운영 DB의 문서·검토 건 행(source_doc 계획 열, review_task 후보 열)만
+옮긴다. 체크포인터와 원본 파일은 읽지 않는다(API 요청 스레드 규칙). 후보 정보는 이미 읽은 행에서 만들므로 목록(A-11·A-21)이 행마다 읽는 문장을 늘리지 않는다(B2-FIX-B).
 허용 동작(allowed)은 여기서 서버가 정한다. 분할 규칙·결정은 registry.split의 몫이고 여기서는 하지 않는다.
 문서 텍스트(블록 text, 후보 표시 이름)는 그대로 데이터다. 화면이 텍스트로만 그린다.
 """
@@ -17,6 +17,7 @@ from registry.contracts import (
     SplitDecisionRecord, SplitOptionView, SplitProposalView, SplitReason as SplitReasonView,
 )
 from registry.split import REASON_MESSAGES, SplitOption, SplitProposal
+from registry.split.model import unowned_block_ids
 from registry.stores.doc_plan import PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SECTIONS, PLAN_TABLE_ROWS, DocPlanRecord
 from registry.stores.ops_repo import ReviewTaskRecord, SourceDocRecord
 
@@ -41,12 +42,11 @@ def candidate_info(task: ReviewTaskRecord, doc: SourceDocRecord) -> CandidateInf
 
 def _option_view(option: SplitOption, block_ids: Sequence[str]) -> SplitOptionView:
     """안 하나. 공통 블록은 어느 후보도 갖지 않은 블록이다(split.decide와 같은 계산, 원문 순서)."""
-    owned = {block_id for c in option.candidates for block_id in c.block_ids}
     return SplitOptionView(
         method=option.method,
         candidates=[SplitCandidateView(candidate_no=c.candidate_no, label=c.label or None, block_ids=list(c.block_ids))
                     for c in option.candidates],
-        common_block_ids=[b for b in block_ids if b not in owned])
+        common_block_ids=unowned_block_ids(block_ids, [c.block_ids for c in option.candidates]))
 
 
 def _allowed(proposal: SplitProposal) -> list[SplitAllowed]:

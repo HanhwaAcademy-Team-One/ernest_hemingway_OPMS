@@ -6,6 +6,7 @@ SplitProposal은 운영 DB(source_doc.plan_proposal, JSON)에 저장되므로 to
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -19,6 +20,12 @@ SplitReason = Literal[
 BlockKind = Literal["text", "kv", "table_row"]
 
 FORMAT_VERSION = 1
+
+
+def unowned_block_ids(all_block_ids: Iterable[str], owned: Iterable[Sequence[str]]) -> list[str]:
+    """공통 블록: 어느 후보도 자기 블록으로 갖지 않은 블록(all_block_ids의 순서 = 원문 순서). 규칙·확인 결정·화면이 같은 계산을 쓴다."""
+    taken = {block_id for ids in owned for block_id in ids}
+    return [block_id for block_id in all_block_ids if block_id not in taken]
 
 
 class SplitError(ValueError):

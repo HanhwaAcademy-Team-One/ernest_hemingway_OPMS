@@ -23,7 +23,7 @@ from registry.split import (
     needs_confirmation,
     propose,
 )
-from registry.split.model import FORMAT_VERSION, OptionMethod, SplitMethod, SplitUse
+from registry.split.model import FORMAT_VERSION, OptionMethod, SplitMethod, SplitUse, unowned_block_ids
 from registry.stores.doc_plan import PLAN_METHODS, PLAN_SECTIONS, PLAN_SINGLE, PLAN_TABLE_ROWS
 from tests.ontology_util import BASE
 
@@ -263,6 +263,13 @@ def test_split_method_strings_agree_across_model_store_and_contract() -> None:
     assert (PLAN_TABLE_ROWS, PLAN_SECTIONS, PLAN_SINGLE) == ("table_rows", "sections", "single")
     assert get_args(contracts.CandidateSplitMethod) == get_args(OptionMethod)  # 계약에는 single이 나오지 않는다
     assert set(get_args(OptionMethod)) | {PLAN_SINGLE} == set(get_args(SplitMethod))
+
+
+def test_unowned_block_ids_keep_the_document_order() -> None:
+    """공통 블록 = 어느 후보도 갖지 않은 블록(규칙·확인 결정·화면이 같은 함수를 쓴다)."""
+    assert unowned_block_ids(["b1", "b2", "b3", "b4"], [["b4"], ["b2"]]) == ["b1", "b3"]
+    assert unowned_block_ids(iter(["b1", "b2"]), []) == ["b1", "b2"]
+    assert unowned_block_ids([], [["b1"]]) == []
 
 
 def test_cli_use_choices_are_the_split_use_values() -> None:

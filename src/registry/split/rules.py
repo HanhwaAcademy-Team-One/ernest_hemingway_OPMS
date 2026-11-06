@@ -16,7 +16,7 @@ from registry.config import SplitSettings
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.terms import term_in_text
 from registry.parsing.base import DocLayout, HeadingLayout, ParseError, TableLayout
-from registry.split.model import CandidatePlan, OptionMethod, SplitOption, SplitReason
+from registry.split.model import CandidatePlan, OptionMethod, SplitOption, SplitReason, unowned_block_ids
 
 ATTRIBUTE_FIRST_COLUMN_RATIO = 0.5
 """첫 열 값이 property_terms에 맞는 행의 비율이 이 값 이상이면 '항목 | 값' 속성표라 부품 목록이 아니다(CR-012 3.3절 '절반 미만')."""
@@ -69,8 +69,7 @@ def candidate_label(text: str, max_chars: int) -> str:
 
 def build_option(ctx: RuleContext, method: OptionMethod, owned: list[list[str]], labels: list[str]) -> SplitOption:
     """자기 블록 목록으로 분할안을 만든다. 자기 블록이 아닌 블록은 모든 후보의 공통 블록이다(상한은 보지 않는다)."""
-    taken = {block_id for ids in owned for block_id in ids}
-    common = [b["block_id"] for b in ctx.layout.blocks if b["block_id"] not in taken]
+    common = unowned_block_ids((b["block_id"] for b in ctx.layout.blocks), owned)
     candidates = [CandidatePlan(candidate_no=no, block_ids=list(ids), common_block_ids=list(common),
                                 label=candidate_label(label, ctx.cfg.label_max_chars))
                   for no, (ids, label) in enumerate(zip(owned, labels, strict=True), start=1)]
