@@ -287,7 +287,8 @@ def test_a25_old_contract_version_payload_still_works(make: ApiFactory, monkeypa
     doc = uploaded(api, "spec_03_bom_sts.txt")
     text, _ = decode_text((SPECS / "spec_03_bom_sts.txt").read_bytes())
     blocks = [{"block_id": f"b{i}", "kind": k, "text": t} for i, (k, t) in enumerate(split_blocks(text), start=1)]
-    monkeypatch.setattr(api.ops, "current_payload", lambda review_id: {"contract_version": "1", "blocks": blocks})
+    monkeypatch.setattr(api.ops, "current_payloads",
+                        lambda review_ids: {r: {"contract_version": "1", "blocks": blocks} for r in review_ids})
     assert set(_text_view(api, doc["doc_id"]).locations) == {b["block_id"] for b in blocks}
 
 
@@ -297,7 +298,7 @@ def test_a25_spans_disagreeing_with_the_parser_give_no_locations(make: ApiFactor
     doc = uploaded(api, "spec_03_bom_sts.txt")
     text, _ = decode_text((SPECS / "spec_03_bom_sts.txt").read_bytes())
     blocks = [{"block_id": f"b{i}", "kind": k, "text": t} for i, (k, t) in enumerate(split_blocks(text), start=1)]
-    monkeypatch.setattr(api.ops, "current_payload", lambda review_id: {"blocks": blocks})
+    monkeypatch.setattr(api.ops, "current_payloads", lambda ids: {r: {"blocks": blocks} for r in ids})
     monkeypatch.setattr(api_sources, "split_spans", lambda t: [("text", "다른 분할", 1, 1)])
     view = _text_view(api, doc["doc_id"])
     assert view.locations == {} and view.lines  # 틀린 줄을 가리키지 않고 비운다
@@ -316,7 +317,7 @@ def test_a24_a25_csv_is_a_text_source_with_record_start_end_lines(make: ApiFacto
     source = tmp_path / "quote.csv"
     source.write_bytes(data)
     blocks = [dict(b) for b in build_parsers(settings.upload, settings.split).parse(source)]
-    monkeypatch.setattr(api.ops, "current_payload", lambda review_id: {"blocks": blocks})
+    monkeypatch.setattr(api.ops, "current_payloads", lambda ids: {r: {"blocks": blocks} for r in ids})
     view = _text_view(api, doc["doc_id"])
     assert view.lines == ["품명,규격,비고", '"육각볼트",M10,"첫 줄', '둘째 줄"', "", "너트,M8,x", ""]
     assert {k: (v.line_start, v.line_end) for k, v in view.locations.items()} == {"r2": (2, 3), "r5": (5, 5)}

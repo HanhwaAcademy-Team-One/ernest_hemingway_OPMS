@@ -96,7 +96,7 @@ class ApiFactory:
                  ontology_versions: OntologyVersionDeps | None = None) -> Api:
         conf = settings()
         ctx = RegistryContext(
-            settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload),
+            settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload, conf.split),
             ops=SqlOpsRepo(f"sqlite:///{(self.work_dir / f'ops-{len(self.opened)}.sqlite').as_posix()}"),
             products=products or InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed",
                                                                fmt=part_no_format()),

@@ -17,6 +17,7 @@ from registry import service
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
 from registry.api.runner import Job, JobKind, QueueFull
+from registry.api.split_views import candidate_summaries, split_proposal_view  # CR-012
 from registry.api.views import (
     action_view, check_payload_version, current_snapshot, document_view, draft_view, proposal_key_of, proposal_states,
     proposal_view, queue_facts,
@@ -32,6 +33,7 @@ from registry.contracts import (  # CR-010
     OntologyProposalPage, ProposalDecisionIn, ProposalDecisionResult, ProposalDecisionState, ProposalGraphView,
 )
 from registry.context import GOLD_BACKEND, require
+from registry.contracts import SplitDecisionIn, SplitProposalView  # CR-012 v1.4
 from registry.ids import new_ulid
 from registry.lifecycle import RECHECK, RESUME_FROM, resume_actions_for
 from registry.nodes.review import action_id as make_action_id
@@ -41,7 +43,9 @@ from registry.proposals.judgement import decision_options
 from registry.proposals.records import (
     WEB_DECISIONS, DecisionRecord, DigestMismatch, ProposalDecision, ProposalRecord, ProposalStatus, is_replay,
 )
-from registry.stores.ops_repo import NoDraftEdits, PendingDraftEdits, ReviewTaskRecord
+from registry.split import InvalidSplitDecision, SplitDecision, SplitTooFew
+from registry.stores.doc_plan import PLAN_PROPOSED
+from registry.stores.ops_repo import NoDraftEdits, PendingDraftEdits, ReviewTaskRecord, SourceDocRecord
 from registry.uploads import policy
 
 log = logging.getLogger(__name__)
@@ -60,6 +64,15 @@ def queue_full(exc: QueueFull) -> ApiException:
 def document(svc: ApiServices, task: ReviewTaskRecord) -> DocumentView:
     """A-01·A-02·A-03. 제안 요약(proposal_state)을 채운다."""
     return documents(svc, [task])[0]
+
+
+def document_detail(svc: ApiServices, doc_id: str) -> DocumentView:
+    """A-03. task_of_doc(후보 번호가 가장 작은 검토 건)의 뷰에 같은 문서의 후보 줄(candidates)을 더한다. 후보가 2개 이상으로
+    확정된 문서(candidate가 있는 뷰)만 채우고, 아니면 빈 목록이다."""
+    view = document(svc, task_of_doc(svc, doc_id))
+    if view.candidate is None:
+        return view
+    return view.model_copy(update={"candidates": candidate_summaries(require(svc.ctx.ops, "ops").tasks_of_doc(doc_id))})
 
 
 def documents(svc: ApiServices, tasks: list[ReviewTaskRecord]) -> list[DocumentView]:
@@ -128,18 +141,35 @@ def _not_processable(status: str | None) -> ApiException:
 
 
 def process(svc: ApiServices, doc_id: str) -> DocumentView:
-    """A-02. 넣기는 submit_start(자동 시작과 같은 경로). 진입에 지면 409 INVALID_STATE(details.status는 다시 읽은 값),
-    대기열이 가득 차면 429(상태 그대로)."""
-    task = task_of_doc(svc, doc_id)
-    if task["status"] not in PROCESSABLE:
-        raise _not_processable(task["status"])
-    try:
-        submit_start(svc, task)
-    except service.ReviewBusy as exc:
-        raise _not_processable(exc.status) from exc
-    except QueueFull as exc:
-        raise queue_full(exc) from exc
-    return document(svc, _task(svc, task["review_id"]))
+    """A-02(문서 단위). 분할 확인 대기 문서면 409 SPLIT_CONFIRM_REQUIRED(작업을 넣지 않는다). 아니면 처리 가능한(uploaded·failed)
+    검토 건을 후보 번호 순으로 대기열 자리가 있는 만큼 submit_start한다. 하나도 못 넣었으면 409 INVALID_STATE(처리 가능한
+    검토 건이 없거나 모두 진입에서 졌다. details.status는 다시 읽은 값)나 429(대기열이 가득 참, 상태 그대로)다.
+    응답은 task_of_doc(후보 1)의 뷰다."""
+    ops = require(svc.ctx.ops, "ops")
+    tasks = ops.tasks_of_doc(doc_id)
+    if not tasks:
+        raise ApiException(404, "DOCUMENT_NOT_FOUND", "문서를 찾을 수 없습니다")
+    first = tasks[0]  # task_of_doc과 같다: 후보 번호가 가장 작은 검토 건
+    doc = ops.get_source_doc(doc_id)
+    if doc is not None and doc["plan_status"] == PLAN_PROPOSED:
+        raise ApiException(409, "SPLIT_CONFIRM_REQUIRED", "여러 부품일 수 있는 문서라 분할안을 확인한 뒤에 처리할 수 있습니다",
+                           {"doc_id": doc_id})
+    todo = [t for t in tasks if t["status"] in PROCESSABLE]
+    if not todo:
+        raise _not_processable(first["status"])
+    submitted, refusal = 0, None
+    for task in todo:
+        try:
+            submit_start(svc, task)
+            submitted += 1
+        except service.ReviewBusy as exc:  # 진입에 졌다(다른 요청·자동 시작이 먼저 시작). 다음 후보를 본다
+            refusal = refusal or _not_processable(exc.status)
+        except QueueFull as exc:  # 자리가 없다. 뒤 후보도 넣을 수 없다
+            refusal = queue_full(exc)
+            break
+    if not submitted and refusal is not None:
+        raise refusal
+    return document(svc, _task(svc, first["review_id"]))
 
 
 def submit_start(svc: ApiServices, task: ReviewTaskRecord) -> None:
@@ -172,6 +202,40 @@ def _release_claim(svc: ApiServices, job: Job, before: ReviewTaskRecord, reason:
             ops.update_action(job.action_id, status="failed", error=reason)
     except Exception:
         log.exception("진입 되돌리기 실패(processing이 남을 수 있다): %s %s", job.kind, job.review_id)
+
+
+# ---------------------------------------------------------------- 분할 확인(A-36·A-37, CR-012 v1.4)
+
+
+def _source_doc(svc: ApiServices, doc_id: str) -> SourceDocRecord:
+    doc = require(svc.ctx.ops, "ops").get_source_doc(doc_id)
+    if doc is None:
+        raise ApiException(404, "DOCUMENT_NOT_FOUND", "문서를 찾을 수 없습니다")
+    return doc
+
+
+def split_proposal(svc: ApiServices, doc_id: str) -> SplitProposalView:
+    """A-36. 운영 DB의 문서 행(plan_proposal)만 읽는다(체크포인터·원본 파일을 읽지 않는다)."""
+    return split_proposal_view(_source_doc(svc, doc_id))
+
+
+def confirm_split(svc: ApiServices, doc_id: str, body: SplitDecisionIn) -> DocumentView:
+    """A-37. service.confirm_split을 부르고 실행기를 깨운다(자동 시작이 후보 1부터 형제까지 처리한다). 결정 적용은 service·split의
+    몫이다: 확인 대기가 아니거나 후보 1이 처리 중이거나 다른 확인에 졌으면 409 SPLIT_NOT_PENDING, 남은 후보가 2개 미만이면
+    422 SPLIT_TOO_FEW, 없는 후보 번호·고를 수 없는 안이면 422 INVALID_REQUEST. 응답은 후보 1의 뷰다."""
+    _source_doc(svc, doc_id)
+    decision = SplitDecision(action=body.action, use=body.use, exclude=tuple(body.exclude))
+    try:
+        service.confirm_split(svc.ctx, doc_id, decision, decided_by=body.reviewer)
+    except service.SplitNotPending as exc:
+        raise ApiException(409, "SPLIT_NOT_PENDING", "이미 확인됐거나 지금 확인할 수 없는 문서입니다. 새로 고쳐 주세요",
+                           {"doc_id": exc.doc_id}) from exc
+    except SplitTooFew as exc:
+        raise ApiException(422, "SPLIT_TOO_FEW", f"{exc}. '나누지 않기'를 고르세요", {"doc_id": doc_id}) from exc
+    except InvalidSplitDecision as exc:
+        raise ApiException(422, "INVALID_REQUEST", str(exc), {"doc_id": doc_id}) from exc
+    svc.runner.notify()
+    return document(svc, task_of_doc(svc, doc_id))
 
 
 # ---------------------------------------------------------------- 검토 초안(A-04·A-05)
@@ -461,8 +525,8 @@ def proposal_page(svc: ApiServices, statuses: Sequence[ProposalStatus], page: in
     size = size or conf.default_page_size
     rows, total, last = svc.proposals.store.page(set(statuses) or set(DEFAULT_LIST_STATUSES), (page - 1) * size, size)
     docs = require(svc.ctx.ops, "ops").documents_by_ids(sorted({r.doc_id for r in rows})) if rows else []
-    review_no = {d["doc_id"]: d["review_no"] for d in docs}
-    return OntologyProposalPage(items=[proposal_summary(r, review_no.get(r.doc_id), last.get(r.proposal_id))
+    review_no = {d["review_id"]: d["review_no"] for d in docs}  # CR-012 v1.3: 문서 하나에 검토 건이 여럿일 수 있다
+    return OntologyProposalPage(items=[proposal_summary(r, review_no.get(r.review_id), last.get(r.proposal_id))
                                        for r in rows], total=total, page=page, size=size)
 
 

@@ -202,12 +202,17 @@ def _locate(by_id: Mapping[str, tuple[str, str, int, int]], blocks: list[Mapping
 
 
 def _payload_blocks(svc: ApiServices, doc_id: str) -> list[Mapping[str, Any]]:
-    """현재 검토 payload의 blocks(운영 DB review_payload). payload가 없으면(uploaded·processing) 빈 목록."""
+    """문서의 모든 검토 건(후보) 현재 payload blocks의 합집합(운영 DB review_payload, 한 문장). 후보마다 자기 블록과 공통 블록만
+    갖고 있어, 한 후보만 보면 다른 후보의 블록은 줄 범위를 못 얻는다(CR-012 A-25). payload가 없으면(uploaded·processing) 건너뛴다."""
     ops = require(svc.ctx.ops, "ops")
-    task = ops.task_of_doc(doc_id)
-    payload = ops.current_payload(task["review_id"]) if task else None
-    blocks = payload.get("blocks") if isinstance(payload, Mapping) else None
-    return [b for b in blocks if isinstance(b, Mapping)] if isinstance(blocks, list) else []
+    payloads = ops.current_payloads([t["review_id"] for t in ops.tasks_of_doc(doc_id)])
+    union: dict[str, Mapping[str, Any]] = {}
+    for payload in payloads.values():
+        blocks = payload.get("blocks")
+        for block in blocks if isinstance(blocks, list) else []:
+            if isinstance(block, Mapping):
+                union.setdefault(str(block.get("block_id")), block)  # 공통 블록은 후보마다 같다
+    return list(union.values())
 
 
 def source_text(svc: ApiServices, doc_id: str) -> SourceTextView:

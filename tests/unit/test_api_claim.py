@@ -67,14 +67,14 @@ def other_side_wins_first(api: Api, monkeypatch: pytest.MonkeyPatch, method: str
 def test_process_loser_is_409_with_current_status_and_releases_the_slot(api: Api,
                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
     doc = api.upload(f"{SPEC}.md").json()
-    real = api.ops.task_of_doc
+    real = api.ops.tasks_of_doc
 
     def read_then_lose(doc_id: str) -> Any:
-        task = real(doc_id)  # 이 요청은 uploaded를 읽었다
+        tasks = real(doc_id)  # 이 요청은 uploaded를 읽었다
         api.ops.transition_review_task(doc["review_id"], from_={"uploaded"}, to="processing")  # 다른 요청이 먼저 이김
-        return task
+        return tasks
 
-    monkeypatch.setattr(api.ops, "task_of_doc", read_then_lose)
+    monkeypatch.setattr(api.ops, "tasks_of_doc", read_then_lose)
     res = api.process(doc["doc_id"])
     assert res.status_code == 409 and code(res) == "INVALID_STATE"
     assert res.json()["error"]["details"] == {"status": "processing"}  # 다시 읽은 값

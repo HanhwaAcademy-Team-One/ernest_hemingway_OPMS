@@ -13,6 +13,7 @@ from typing import Any
 
 from registry import review_queue
 from registry.api.errors import ApiException
+from registry.api.split_views import candidate_info  # CR-012
 from registry.contracts import (
     CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
     OntologyProposalSummary, OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView,
@@ -122,6 +123,7 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: 
         proposal_state=proposal_state, uploaded_at=doc["uploaded_at"], updated_at=task["updated_at"],
         source_kind=source_kind_of(doc["storage_key"]), batch=batch_ref(ctx, doc, batches),
         relative_path=doc["relative_path"],
+        candidate=candidate_info(task, doc), plan_state=doc["plan_status"],  # type: ignore[arg-type]  # CR-012. DB 문자열
         **_queue_fields(ctx, task, payload, queue),
     )
 
@@ -360,8 +362,10 @@ def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str
                "display": _display(spec, detail["values"][spec["prop_key"]], snapshot)}
               for spec in snapshot.property_specs(detail["class_code"])
               if detail["values"].get(spec["prop_key"]) is not None]
+    # CR-006: 키 대신 원본 종류. CR-012 v1.3: 그 품번으로 등록·연결된 검토 건만
+    linked = require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"], part_no=detail["part_no"])
     documents = [{**{k: v for k, v in d.items() if k != "storage_key"}, "source_kind": source_kind_of(d["storage_key"])}
-                 for d in require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"])]  # CR-006: 키 대신 원본 종류
+                 for d in linked]
     return PartView.model_validate({
         "part_no": detail["part_no"], "label": snapshot.part_label(detail["class_code"], detail["values"]),
         "class_code": detail["class_code"], "class_label": label, "path": path, "path_labels": path_labels,
