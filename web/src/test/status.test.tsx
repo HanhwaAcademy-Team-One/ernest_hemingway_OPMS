@@ -1,10 +1,10 @@
 // 문서 현황 화면(S-02)의 행 작업 버튼(CR-008 5.2절). 버튼은 서버가 준 status로만 보이고, 처리 여부의 판단은 서버(A-02의 409·429)가 한다.
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
-import type { DocumentPage, DocumentView, UploadBatchView } from '../contract.gen';
+import type { DocumentPage, DocumentView, SplitProposalView, UploadBatchView } from '../contract.gen';
 import StatusPage from '../pages/StatusPage';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -338,5 +338,110 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
     await userEvent.selectOptions(select(), 'registered');
     expect(await screen.findByText('spec_4.md')).toBeInTheDocument();
     expect(paths(calls)).toContain('/documents?status=registered&page=1&size=200');
+  });
+});
+
+// 분할 확인(CR-012 v1.4). 표시는 서버 값 plan_state와 A-11 plan_state=proposed의 total만 본다
+describe('문서 현황의 분할 확인(CR-012)', () => {
+  const table = example<SplitProposalView>('SplitProposalView.spec09_table_rows');
+  const multi = example<DocumentView>('DocumentView.multi_candidate');
+  const pending = (extra: Partial<DocumentView> = {}): DocumentView => ({
+    ...multi, doc_id: table.doc_id, filename: table.filename, status: 'uploaded', current_stage: null, review_round: 0, last_action: null,
+    plan_state: 'proposed', candidate: null, candidates: [], ...extra
+  });
+  const pageOf = (items: DocumentView[], total = items.length): Reply => ({ body: { items, total, page: 1, size: 200 } satisfies DocumentPage, def: 'DocumentPage' });
+  const apiError = (status: number, code: string, message: string): Reply => ({ status, body: { error: { code, message, details: null } }, def: 'ApiError' });
+
+  function renderStatus(routes: Parameters<typeof stubApi>[0]) {
+    const calls = stubApi(routes);
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/documents']}>
+          <Routes>
+            <Route path="/documents" element={<StatusPage />} />
+            <Route path="/documents/:docId/split" element={<p>분할 확인 화면</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    return calls;
+  }
+
+  it('plan_state가 proposed인 줄에 분할 확인 필요 배지와 분할 확인 버튼을 그리고, 이 문서 처리는 그리지 않는다', async () => {
+    renderStatus([
+      ['GET', /^\/documents\?plan_state=proposed/, [pageOf([pending()], 3)]],
+      ['GET', /^\/documents\?/, [pageOf([pending(), { ...pending(), doc_id: '01JC1A4K5N7Q9S1V3X5Z7B9D77', review_id: '01JC1A4M6P8R0T2W4Y6A8C0E77', filename: 'plain.md', plan_state: null }])]]
+    ]);
+    const row = within((await screen.findByText(table.filename)).closest('tr') as HTMLElement);
+    expect(row.getByText('분할 확인 필요')).toBeInTheDocument();
+    expect(row.queryByRole('button', { name: '이 문서 처리' })).toBeNull();
+    expect(row.getByText('분할 확인 대기')).toBeInTheDocument();
+    expect(row.getByRole('link', { name: '분할 확인' })).toHaveAttribute('href', `/documents/${table.doc_id}/split`);
+    const plain = within(screen.getByText('plain.md').closest('tr') as HTMLElement);
+    expect(plain.getByRole('button', { name: '이 문서 처리' })).toBeInTheDocument();
+    expect(plain.queryByText('분할 확인 필요')).toBeNull();
+  });
+
+  it('목록 위에 확인 대기 문서 수를 보인다(A-11 plan_state=proposed의 total). 0이면 줄이 없다', async () => {
+    const calls = renderStatus([
+      ['GET', /^\/documents\?plan_state=proposed/, [pageOf([], 3)]],
+      ['GET', /^\/documents\?/, [pageOf([pending()])]]
+    ]);
+    expect(await screen.findByText(/분할 확인이 필요한 문서 3건/)).toBeInTheDocument();
+    expect(calls.map((c) => c.path)).toContain('/documents?plan_state=proposed&size=1');
+  });
+
+  it('확인 대기가 0건이면 안내 줄이 없다', async () => {
+    renderStatus([
+      ['GET', /^\/documents\?plan_state=proposed/, [pageOf([], 0)]],
+      ['GET', /^\/documents\?/, [pageOf([{ ...pending(), plan_state: null }])]]
+    ]);
+    await screen.findByText(table.filename);
+    expect(screen.queryByText(/분할 확인이 필요한 문서/)).toBeNull();
+  });
+
+  it('A-02가 409 SPLIT_CONFIRM_REQUIRED면 서버 문장을 보이고, 다시 읽은 줄의 분할 확인 링크로 갈 수 있다', async () => {
+    const message = '분할 확인이 필요한 문서입니다';
+    renderStatus([
+      ['POST', /\/process$/, [apiError(409, 'SPLIT_CONFIRM_REQUIRED', message)]],
+      ['GET', /^\/documents\?plan_state=proposed/, [pageOf([], 1)]],
+      ['GET', /^\/documents\?/, [pageOf([{ ...pending(), plan_state: null }]), pageOf([pending()])]]
+    ]);
+    await userEvent.click(within((await screen.findByText(table.filename)).closest('tr') as HTMLElement).getByRole('button', { name: '이 문서 처리' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    await userEvent.click(await screen.findByRole('link', { name: '분할 확인' }));
+    expect(await screen.findByText('분할 확인 화면')).toBeInTheDocument();
+  });
+
+  it('분할 확인 대기 문서만 있으면 자동 갱신하지 않는다(사람이 확인해야 움직인다)', async () => {
+    renderStatus([
+      ['GET', /^\/documents\?plan_state=proposed/, [pageOf([], 1)]],
+      ['GET', /^\/documents\?/, [pageOf([pending()])]]
+    ]);
+    await screen.findByText(table.filename);
+    await waitFor(() => expect(screen.getByText('처리 중인 문서 없음')).toBeInTheDocument());
+  });
+
+  it('2초 갱신은 목록만 다시 읽고 확인 대기 수는 읽지 않는다. 새로고침은 둘 다 읽는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calls = renderStatus([
+        ['GET', /^\/documents\?plan_state=proposed/, [pageOf([], 1)]],
+        ['GET', /^\/documents\?/, [pageOf([{ ...pending(), plan_state: null }])]]
+      ]);
+      const counts = () => ({
+        list: calls.filter((c) => c.path.startsWith('/documents?') && !c.path.includes('plan_state=')).length,
+        pending: calls.filter((c) => c.path.includes('plan_state=')).length
+      });
+      await screen.findByText(table.filename);
+      expect(counts()).toEqual({ list: 1, pending: 1 });
+      await vi.advanceTimersByTimeAsync(4100); // 시작 대기 문서가 있어 자동 갱신 중
+      expect(counts().list).toBeGreaterThanOrEqual(3);
+      expect(counts().pending).toBe(1);
+      await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+      await waitFor(() => expect(counts().pending).toBe(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
