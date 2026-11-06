@@ -54,7 +54,7 @@ def run_once(stem: str, skip: set[str]) -> tuple[list[str], list[str]]:
                                                                 fmt=settings.part_no.to_format()),
                           ops=SqlOpsRepo("sqlite://"),
                           llm=get_chat_model(settings), llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
-                          parsers=build_parsers(settings.upload), review_mode="interrupt")
+                          parsers=build_parsers(settings.upload, settings.split), review_mode="interrupt")
     graph = build_graph().compile(checkpointer=InMemorySaver())
     result = start_run(graph, ctx, SPEC_DIR / gold["source"], supplier=gold["inputs"]["supplier"],
                        supplier_part_no=gold["inputs"]["supplier_part_no"])

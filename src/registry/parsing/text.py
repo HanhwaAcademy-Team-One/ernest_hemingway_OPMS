@@ -14,7 +14,6 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from itertools import zip_longest
 from pathlib import Path
 
 from registry.parsing.base import BlockKind, DocLayout, HeadingLayout, ParseError, TableLayout
@@ -50,8 +49,9 @@ def table_cells(line: str) -> list[str]:
 
 
 def table_row_text(header: list[str], cells: list[str]) -> str:
-    pairs = [(h or f"열{i + 1}", v) for i, (h, v) in enumerate(zip_longest(header, cells, fillvalue=""))]
-    return " | ".join(f"{h}={v}" for h, v in pairs if v)
+    """행의 칸마다 "머리글=값"(빈 값은 뺀다). 머리글이 없거나 빈 칸이면 "열N". 행의 칸만 돌고 머리글은 인덱스로 찾는다
+    (머리글이 수십만 칸이어도 행마다 머리글 전체를 돌지 않는다, 원칙 16)."""
+    return " | ".join(f"{(header[i] if i < len(header) else '') or f'열{i + 1}'}={v}" for i, v in enumerate(cells) if v)
 
 
 def split_blocks(text: str) -> list[tuple[BlockKind, str]]:

@@ -4,10 +4,12 @@
   줄 끝을 바꾸지 않고 읽어 따옴표 안 줄바꿈을 지킨다
 - 칸 수는 끝의 빈 칸을 뗀 길이다(엑셀이 저장한 CSV는 모든 행 뒤에 빈 칸을 채운다). 값이 하나도 없는 레코드는 빈 레코드다
 - 구분자는 고정 후보(, 탭 ; |)마다 처음 20개 레코드를 읽어 정한다: 값 있는 칸이 2개 이상인 레코드 수 → 그 레코드들의 칸 수
-  최빈값 비율 → 목록 순서. 모두 0이면 한 칸 파일이라 레코드마다 text다(csv.Sniffer는 짧은 파일에서 흔들려 쓰지 않는다)
+  최빈값 비율 → 목록 순서. 모두 0이면 한 칸 파일이라 레코드마다 text다(csv.Sniffer는 짧은 파일에서 흔들려 쓰지 않는다).
+  후보로 읽다 csv.Error가 나면 그 후보의 점수만 0이다(고른 구분자로 읽을 때만 ParseError)
 - 값 있는 열이 정확히 2개면 키-값 파일이다(엑셀 규칙 그대로): 레코드마다 두 값이 다 있으면 kv "키: 값", 하나면 text
-- 그 밖에는 표다. 머리글 = 품명 단어(settings.split.item_name_headers)가 든 칸이 있는 첫 레코드, 없으면 칸 수가 표의 칸 수 W
-  (값이 2개 이상인 레코드의 칸 수 최빈값, 같으면 큰 값)인 첫 레코드. 머리글 앞 레코드는 메타 줄(값이 정확히 2개면 kv, 아니면 text),
+- 그 밖에는 표다. 머리글 = 품명 단어(settings.split.item_name_headers)에 맞는 칸(칸 전체 일치, header.py)이 있고 칸 수가 표의 칸 수 W
+  (값이 2개 이상인 레코드의 칸 수 최빈값, 같으면 큰 값) 이상인 첫 레코드(앞쪽 HEADER_SEARCH_ROWS개만 본다), 없으면 값이 2개 이상이고
+  칸 수가 W 이상인 첫 레코드. 머리글 앞 레코드는 메타 줄(값이 정확히 2개면 kv, 아니면 text),
   뒤 레코드는 table_row(text는 md 표와 같은 "머리글=값 | …", 빈 칸은 뺀다). 머리글을 되풀이한 레코드는 블록이 아니다
 - block_id는 r{레코드의 시작 줄 번호}(1부터). 따옴표 안에 줄바꿈이 있으면 레코드 하나가 여러 줄이다. 같은 파일이면 같은 id가 나온다
 """
@@ -24,14 +26,12 @@ from pathlib import Path
 
 from registry.config import UploadSettings
 from registry.parsing.base import BlockKind, DocLayout, ParseError, TableLayout
-from registry.parsing.header import first_item_header, item_column, preamble_block
+from registry.parsing.header import PAIR_VALUES, first_item_header, item_column, preamble_block
 from registry.parsing.text import decode_text, table_row_text
 from registry.state import Block
 
 DELIMITERS = (",", "\t", ";", "|")  # 고정 후보. 같은 점수면 이 순서
 SNIFF_RECORDS = 20  # 구분자를 고를 때 읽는 레코드 수(빈 레코드는 세지 않는다)
-MIN_TABLE_VALUES = 2  # 표 레코드·구분자 판정에서 '여러 칸'으로 보는 값의 개수
-KV_COLUMNS = 2  # 값 있는 열이 이 개수면 표가 아니라 키-값 파일이다(엑셀 규칙)
 
 CsvSpan = tuple[BlockKind, str, int, int]  # (kind, text, line_start, line_end). 줄은 1부터, 포함
 
@@ -70,8 +70,12 @@ def iter_records(text: str, delimiter: str) -> Iterator[Record]:
 
 
 def _score(text: str, delimiter: str) -> tuple[int, float]:
-    """(값 있는 칸이 2개 이상인 레코드 수, 그 레코드들에서 칸 수 최빈값의 비율)."""
-    multi = [r for r in islice(iter_records(text, delimiter), SNIFF_RECORDS) if len(r.values) >= MIN_TABLE_VALUES]
+    """(값 있는 칸이 2개 이상인 레코드 수, 그 레코드들에서 칸 수 최빈값의 비율). 이 구분자로 읽다 csv.Error가 나면 (0, 0.0)이다:
+    고르지 않을 후보로 읽다 닫히지 않은 따옴표를 만나도 파일 전체를 실패시키지 않는다(고른 구분자로 읽을 때만 오류다)."""
+    try:
+        multi = [r for r in islice(iter_records(text, delimiter), SNIFF_RECORDS) if len(r.values) >= PAIR_VALUES]
+    except csv.Error:
+        return 0, 0.0
     if not multi:
         return 0, 0.0
     return len(multi), Counter(len(r.cells) for r in multi).most_common(1)[0][1] / len(multi)
@@ -93,7 +97,7 @@ def _plain_spans(records: list[Record], value_columns: int) -> list[tuple[Record
     """표가 아닌 파일. 값 있는 열이 2개면 키-값(두 값이 다 있으면 kv, 하나면 text), 그 밖에는 한 칸 파일이다."""
     out: list[tuple[Record, BlockKind, str]] = []
     for r in records:
-        if value_columns == KV_COLUMNS and len(r.values) == KV_COLUMNS:
+        if value_columns == PAIR_VALUES and len(r.values) == PAIR_VALUES:
             out.append((r, "kv", f"{r.values[0]}: {r.values[1]}"))
         else:
             out.append((r, "text", " | ".join(r.values)))
@@ -102,14 +106,17 @@ def _plain_spans(records: list[Record], value_columns: int) -> list[tuple[Record
 
 def _table_width(records: list[Record]) -> int:
     """W = 값이 2개 이상인 레코드의 칸 수 최빈값(같으면 큰 값)."""
-    widths = Counter(len(r.cells) for r in records if len(r.values) >= MIN_TABLE_VALUES)
+    widths = Counter(len(r.cells) for r in records if len(r.values) >= PAIR_VALUES)
     return max(widths, key=lambda w: (widths[w], w))
 
 
 def _header_index(records: list[Record], width: int, words: Sequence[str]) -> int:
-    """품명 단어가 든 칸이 있는 첫 레코드, 없으면 칸 수가 W인 첫 레코드."""
-    found = first_item_header([r.cells for r in records], words)
-    return found if found is not None else next(i for i, r in enumerate(records) if len(r.cells) == width)
+    """칸 수가 W 이상이고 품명 단어에 맞는 칸이 있는 첫 레코드, 없으면 값이 2개 이상이고 칸 수가 W 이상인 첫 레코드.
+    (끝 빈 칸을 뗀 칸 수라 머리글보다 짧은 데이터 행이 폴백 머리글이 되지 않는다. W는 값이 2개 이상인 레코드의 최빈값이므로 폴백은 항상 있다.)"""
+    found = first_item_header([r.cells for r in records], words, width)
+    if found is not None:
+        return found
+    return next(i for i, r in enumerate(records) if len(r.cells) >= width and len(r.values) >= PAIR_VALUES)
 
 
 def _table_doc(records: list[Record], words: Sequence[str]) -> tuple[list[tuple[Record, BlockKind, str]], TableLayout | None, int]:
@@ -146,7 +153,7 @@ def read_csv(text: str, words: Sequence[str] = (), max_rows: int | None = None) 
     columns = {i for r in records for i, cell in enumerate(r.cells) if cell}
     table: TableLayout | None = None
     repeats = 0
-    if len(columns) != KV_COLUMNS and any(len(r.values) >= MIN_TABLE_VALUES for r in records):
+    if len(columns) != PAIR_VALUES and any(len(r.values) >= PAIR_VALUES for r in records):
         entries, table, repeats = _table_doc(records, words)
     else:
         entries = _plain_spans(records, len(columns))

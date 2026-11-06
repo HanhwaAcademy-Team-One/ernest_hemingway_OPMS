@@ -1,7 +1,8 @@
 """엑셀 파서(.xlsx, openpyxl).
 
 - 시트마다 값이 있는 열이 두 개뿐이면 키-값 표로 보고 행마다 kind=kv, text "키: 값"(머리글 행도 한 행으로 낸다)
-- 그 밖에는 머리글을 찾는다: 품명 단어(settings.split.item_name_headers)가 든 칸이 있는 첫 행, 없으면 값이 있는 첫 행(CR-012).
+- 그 밖에는 머리글을 찾는다: 품명 단어(settings.split.item_name_headers)에 맞는 칸(칸 전체 일치, header.py)이 있고 값 있는 칸 수가
+  표의 칸 수 W(값이 2개 이상인 행의 값 있는 칸 수 최빈값) 이상인 첫 행(앞쪽 HEADER_SEARCH_ROWS개만 본다), 없으면 값이 있는 첫 행(CR-012).
   머리글 아래 행마다 kind=table_row, text "머리글=값 | …"(빈 칸은 뺀다). 머리글 위 행(메타 줄)은 값이 정확히 2개면 kv, 아니면 text
 - block_id는 "시트명!A3"처럼 표의 첫 열에 있는 그 행의 셀. sheet·cell을 채운다. 병합 셀은 왼쪽 위 값으로 채운다
 - 상한: ZIP 항목 수(settings.upload.max_zip_entries, 여는 앞의 EOCD 선검사 parsing/zipdir.py, CR-006), 압축 해제 크기 합
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import zipfile
 import zlib
+from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time
 from pathlib import Path
@@ -29,7 +31,7 @@ from openpyxl.xml.functions import iterparse
 
 from registry.config import UploadSettings
 from registry.parsing.base import BlockKind, DocLayout, ParseError, TableLayout
-from registry.parsing.header import first_item_header, item_column, preamble_block
+from registry.parsing.header import HEADER_SEARCH_ROWS, PAIR_VALUES, first_item_header, item_column, preamble_block
 from registry.parsing.zipdir import (
     ZipDirectoryInvalid, ZipEntriesExceeded, check_entries, check_member_count, check_start_dir, zip_directory,
 )
@@ -231,12 +233,21 @@ class ExcelParser:
             return out, None
         return self._table_parts(grid, rows, cols, block)
 
+    @staticmethod
+    def _table_width(grid: Grid) -> int:
+        """W = 값이 2개 이상인 행의 값 있는 칸 수 최빈값(같으면 큰 값). 그런 행이 없으면 0."""
+        per_row = Counter(r for r, _ in grid)
+        widths = Counter(count for count in per_row.values() if count >= PAIR_VALUES)
+        return max(widths, key=lambda w: (widths[w], w)) if widths else 0
+
     def _table_parts(self, grid: Grid, rows: list[int], cols: list[int],
                      block: Callable[[int, BlockKind, str], Block]) -> SheetParts:
-        """표 시트. 머리글 = 품명 단어가 든 칸이 있는 첫 행(없으면 값 있는 첫 행). 머리글 위 행은 메타 줄(kv·text)이다."""
-        cells = [[grid.get((r, c), "") for c in cols] for r in rows]
-        found = first_item_header(cells, self.item_name_headers)
+        """표 시트. 머리글 = 값 있는 칸 수가 표의 칸 수 W 이상이고 품명 단어에 맞는 칸이 있는 첫 행(없으면 값 있는 첫 행).
+        W는 값이 2개 이상인 행의 값 있는 칸 수 최빈값(같으면 큰 값)이다. 머리글 위 행은 메타 줄(kv·text)이다."""
+        values = [[grid[(r, c)] for c in cols if (r, c) in grid] for r in rows[:HEADER_SEARCH_ROWS]]
+        found = first_item_header(values, self.item_name_headers, self._table_width(grid))
         head = 0 if found is None else found
+        header = [grid.get((rows[head], c), "") for c in cols]
         out = [block(r, *preamble_block([grid[(r, c)] for c in cols if (r, c) in grid])) for r in rows[:head]]
         names = {c: grid.get((rows[head], c)) or get_column_letter(c) for c in cols}
         data_rows = rows[head + 1:]
@@ -244,9 +255,9 @@ class ExcelParser:
             out.append(block(r, "table_row", " | ".join(f"{names[c]}={grid[(r, c)]}" for c in cols if (r, c) in grid)))
         if not data_rows:
             return out, None
-        item = item_column(cells[head], self.item_name_headers)
+        item = item_column(header, self.item_name_headers)
         table = TableLayout(
-            header=cells[head], block_ids=[b["block_id"] for b in out[head:]], first_cells=[grid.get((r, cols[0]), "") for r in data_rows],
+            header=header, block_ids=[b["block_id"] for b in out[head:]], first_cells=[grid.get((r, cols[0]), "") for r in data_rows],
             item_col=item, item_cells=[] if item is None else [grid.get((r, cols[item]), "") for r in data_rows],
             column_mismatch=0)  # 격자라 칸 수가 맞지 않는 행이 없다(빈 칸은 빈 칸일 뿐)
         return out, table

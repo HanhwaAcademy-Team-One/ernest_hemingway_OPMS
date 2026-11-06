@@ -50,7 +50,7 @@ def make_ctx(path: Path) -> RegistryContext:
     settings = load_settings(environ=TEST_ENV, dotenv_path=None)
     ontology = FileOntologySource(PROJECT_ROOT / "ontology")
     return RegistryContext(settings=settings, ontology=ontology,
-                           ops=SqlOpsRepo(f"sqlite:///{path.as_posix()}"), parsers=build_parsers(settings.upload),
+                           ops=SqlOpsRepo(f"sqlite:///{path.as_posix()}"), parsers=build_parsers(settings.upload, settings.split),
                            products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
                                                                   fmt=part_no_format()),
                            llm=GoldLLM.from_file(GOLD_03), llm_budget=CallBudget(settings.llm.max_calls_per_invocation))

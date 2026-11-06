@@ -51,7 +51,7 @@ def nut_output() -> OntologyProposalOutput:
 
 def nut_draft(settings: Settings, current: CompiledOntology) -> ProposalDraft:
     """너트 사양서를 운영 파서로 읽은 블록과 가짜 LLM 응답으로 만든 정규형(서비스가 만드는 것과 같다)."""
-    blocks = build_parsers(settings.upload).parse(NUT_SPEC)
+    blocks = build_parsers(settings.upload, settings.split).parse(NUT_SPEC)
     return build_draft(nut_output(), prompt_blocks={b["block_id"]: b for b in blocks}, current=current,
                        cfg=settings.ontology_proposal).draft
 

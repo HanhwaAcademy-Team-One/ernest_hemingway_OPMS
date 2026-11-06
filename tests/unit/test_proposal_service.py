@@ -43,7 +43,7 @@ def ops() -> Iterator[SqlOpsRepo]:
 
 @pytest.fixture
 def blocks(settings: Settings) -> list[Block]:
-    return build_parsers(settings.upload).parse(FIXTURES / "nut_spec.md")
+    return build_parsers(settings.upload, settings.split).parse(FIXTURES / "nut_spec.md")
 
 
 def stage(ops: SqlOpsRepo, blocks: list[Block], *, round_: int = 1, status: str = "in_review") -> None:

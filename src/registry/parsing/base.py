@@ -108,14 +108,13 @@ class ParserRegistry:
         return blocks
 
 
-def build_parsers(upload: UploadSettings, split: SplitSettings | None = None) -> ParserRegistry:
+def build_parsers(upload: UploadSettings, split: SplitSettings) -> ParserRegistry:
     """운영 파서 조립(build_context가 부른다). PDF·Docling은 뼈대 범위가 아니다.
-    split의 item_name_headers(품명 칸 머리글 단어)를 표 머리글을 찾는 파서(엑셀·csv)와 텍스트 layout에 넘긴다.
-    생략하면 품명 단어가 없는 것으로 본다(머리글은 값 있는 첫 행)."""
+    split의 item_name_headers(품명 칸 머리글 단어)를 표 머리글을 찾는 파서(엑셀·csv)와 텍스트 layout에 넘긴다."""
     from registry.parsing.csv import CsvParser
     from registry.parsing.excel import ExcelParser
     from registry.parsing.text import TextParser
 
-    words = split.item_name_headers if split is not None else ()
+    words = split.item_name_headers
     text = TextParser(words)
     return ParserRegistry(upload, {".md": text, ".txt": text, ".xlsx": ExcelParser(upload, words), ".csv": CsvParser(upload, words)})
