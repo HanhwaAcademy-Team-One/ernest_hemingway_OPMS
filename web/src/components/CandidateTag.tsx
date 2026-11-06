@@ -3,9 +3,6 @@
 // 표시 이름은 문서 텍스트라 React 텍스트 노드로만 그린다(원칙 16).
 import type { CandidateInfo } from '../contract.gen';
 
-/** 공통 블록의 바탕색. 검토 화면 원문 패널과 분할 확인 화면이 같게 쓴다 */
-export const COMMON_BG = 'bg-slate-sunk text-on-surface-variant';
-
 /** '후보 n/N · 표시 이름'. showLabel을 끄면 '후보 n/N'만 */
 export default function CandidateTag({ candidate, showLabel = true }: { candidate: CandidateInfo | null; showLabel?: boolean }) {
   if (!candidate) return null;

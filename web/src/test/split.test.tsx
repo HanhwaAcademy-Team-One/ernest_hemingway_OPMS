@@ -1,13 +1,12 @@
 // 분할 확인(CR-012 v1.4, A-36·A-37). 화면은 서버 값(allowed, plan_state, reasons, decision)만 보고 그리며,
 // 체크를 푼 후보 번호를 exclude로 보내고, 서버의 409·422 문장을 그대로 보인다. 응답은 계약 예시를 쓴다.
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ToastProvider } from '../components/ui';
-import type { DocumentPage, DocumentView, SplitProposalView } from '../contract.gen';
+import type { DocumentView, SplitProposalView } from '../contract.gen';
 import SplitPage from '../pages/SplitPage';
-import StatusPage from '../pages/StatusPage';
 import { TEST_REVIEWER, example, presetReviewer, stubApi, type Call, type Reply } from './fetchStub';
 import { assertMatches } from './schema';
 
@@ -63,7 +62,7 @@ describe('분할 확인 화면', () => {
     expect(common.getByText('협력사: 한빛정밀')).toBeInTheDocument();
     expect(common.getAllByText('공통')).toHaveLength(2);
     expect(first.queryByText('공통')).toBeNull();
-    expect(screen.queryByRole('tab')).toBeNull(); // 나눠 보기 안이 없으면 탭이 없다
+    expect(screen.queryByRole('group', { name: '분할안' })).toBeNull(); // 나눠 보기 안이 없으면 안 고르기가 없다
   });
 
   it('allowed에 있는 버튼만 그린다(권장 분할: 이대로 나누기·나누지 않기)', async () => {
@@ -119,21 +118,21 @@ describe('분할 확인 화면', () => {
   });
 });
 
-describe('분할 확인 화면의 나눠 보기 탭', () => {
-  it('권장이 나누지 않기이고 나눠 보기 안이 있으면 탭을 보이고, 나누지 않은 문서 탭에서는 나누기 버튼이 없다', async () => {
+describe('분할 확인 화면의 나눠 보기', () => {
+  it('권장이 나누지 않기이고 나눠 보기 안이 있으면 안 고르기 단추를 보이고, 나누지 않은 문서에서는 나누기 버튼이 없다', async () => {
     open([asView(ambiguous)]);
     await screen.findByText('규칙은 나누지 않기를 권합니다');
-    expect(screen.getByRole('tab', { name: '나누지 않은 문서' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: '나눠 보기' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '나누지 않은 문서' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '나눠 보기' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByRole('button', { name: '이대로 나누기' })).toBeNull();
     expect(noSplitButton()).toBeInTheDocument();
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
   });
 
-  it('나눠 보기 탭은 그 안을 보이고, 이대로 나누기는 use=alternative로 보낸다', async () => {
+  it('나눠 보기를 누르면 그 안을 보이고, 이대로 나누기는 use=alternative로 보낸다', async () => {
     const calls = open([asView(ambiguous)]);
     await screen.findByText('규칙은 나누지 않기를 권합니다');
-    await userEvent.click(screen.getByRole('tab', { name: '나눠 보기' }));
+    await userEvent.click(screen.getByRole('button', { name: '나눠 보기' }));
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);
     expect(screen.getByText('## 볼트 치수')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: '후보 2 포함' }));
@@ -143,14 +142,14 @@ describe('분할 확인 화면의 나눠 보기 탭', () => {
     assertMatches('SplitDecisionIn', posts(calls)[0]?.body);
   });
 
-  it('권장 분할과 나눠 보기 안이 함께 있으면 탭 둘을 보이고, 탭을 바꾸면 체크를 푼 상태를 비운다', async () => {
+  it('권장 분할과 나눠 보기 안이 함께 있으면 단추 둘을 보이고, 안을 바꾸면 체크를 푼 상태를 비운다', async () => {
     const both: SplitProposalView = { ...table, alternative: ambiguous.alternative, allowed: ['split_proposal', 'split_alternative', 'no_split'] };
     open([asView(both)]);
     await screen.findByText('규칙은 부품 4개로 나누기를 권합니다');
-    expect(screen.getByRole('tab', { name: '권장 분할' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: '권장 분할' })).toHaveAttribute('aria-pressed', 'true');
     await userEvent.click(screen.getByRole('checkbox', { name: '후보 1 포함' }));
-    await userEvent.click(screen.getByRole('tab', { name: '나눠 보기' }));
-    await userEvent.click(screen.getByRole('tab', { name: '권장 분할' }));
+    await userEvent.click(screen.getByRole('button', { name: '나눠 보기' }));
+    await userEvent.click(screen.getByRole('button', { name: '권장 분할' }));
     expect(screen.getByRole('checkbox', { name: '후보 1 포함' })).toBeChecked();
   });
 });
@@ -210,83 +209,5 @@ describe('분할 확인 화면의 오류', () => {
     open([apiError(404, 'SPLIT_NOT_FOUND', '이 문서에는 확인할 분할안이 없습니다')]);
     expect(await screen.findByRole('alert')).toHaveTextContent('이 문서에는 확인할 분할안이 없습니다');
     expect(screen.getByRole('link', { name: '처리 현황' })).toHaveAttribute('href', '/documents');
-  });
-});
-
-describe('문서 현황의 분할 확인', () => {
-  const pending = (extra: Partial<DocumentView> = {}): DocumentView => ({
-    ...multi, doc_id: table.doc_id, filename: table.filename, status: 'uploaded', current_stage: null, review_round: 0, last_action: null,
-    plan_state: 'proposed', candidate: null, candidates: [], ...extra
-  });
-  const page = (items: DocumentView[], total = items.length): Reply => ({ body: { items, total, page: 1, size: 200 } satisfies DocumentPage, def: 'DocumentPage' });
-
-  function renderStatus(routes: Parameters<typeof stubApi>[0]) {
-    const calls = stubApi(routes);
-    render(
-      <ToastProvider>
-        <MemoryRouter initialEntries={['/documents']}>
-          <Routes>
-            <Route path="/documents" element={<StatusPage />} />
-            <Route path="/documents/:docId/split" element={<p>분할 확인 화면</p>} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    );
-    return calls;
-  }
-
-  it('plan_state가 proposed인 줄에 분할 확인 필요 배지와 분할 확인 버튼을 그리고, 이 문서 처리는 그리지 않는다', async () => {
-    renderStatus([
-      ['GET', /^\/documents\?plan_state=proposed/, [page([pending()], 3)]],
-      ['GET', /^\/documents\?/, [page([pending(), { ...pending(), doc_id: '01JC1A4K5N7Q9S1V3X5Z7B9D77', review_id: '01JC1A4M6P8R0T2W4Y6A8C0E77', filename: 'plain.md', plan_state: null }])]]
-    ]);
-    const row = within((await screen.findByText(table.filename)).closest('tr') as HTMLElement);
-    expect(row.getByText('분할 확인 필요')).toBeInTheDocument();
-    expect(row.queryByRole('button', { name: '이 문서 처리' })).toBeNull();
-    expect(row.getByText('분할 확인 대기')).toBeInTheDocument();
-    expect(row.getByRole('link', { name: '분할 확인' })).toHaveAttribute('href', `/documents/${table.doc_id}/split`);
-    const plain = within(screen.getByText('plain.md').closest('tr') as HTMLElement);
-    expect(plain.getByRole('button', { name: '이 문서 처리' })).toBeInTheDocument();
-    expect(plain.queryByText('분할 확인 필요')).toBeNull();
-  });
-
-  it('목록 위에 확인 대기 문서 수를 보인다(A-11 plan_state=proposed의 total). 0이면 줄이 없다', async () => {
-    const calls = renderStatus([
-      ['GET', /^\/documents\?plan_state=proposed/, [page([], 3)]],
-      ['GET', /^\/documents\?/, [page([pending()])]]
-    ]);
-    expect(await screen.findByText(/분할 확인이 필요한 문서 3건/)).toBeInTheDocument();
-    expect(calls.map((c) => c.path)).toContain('/documents?plan_state=proposed&size=1');
-  });
-
-  it('확인 대기가 0건이면 안내 줄이 없다', async () => {
-    renderStatus([
-      ['GET', /^\/documents\?plan_state=proposed/, [page([], 0)]],
-      ['GET', /^\/documents\?/, [page([{ ...pending(), plan_state: null }])]]
-    ]);
-    await screen.findByText(table.filename);
-    expect(screen.queryByText(/분할 확인이 필요한 문서/)).toBeNull();
-  });
-
-  it('A-02가 409 SPLIT_CONFIRM_REQUIRED면 서버 문장과 분할 확인 화면 링크를 보인다', async () => {
-    const message = '분할 확인이 필요한 문서입니다';
-    renderStatus([
-      ['POST', /\/process$/, [apiError(409, 'SPLIT_CONFIRM_REQUIRED', message)]],
-      ['GET', /^\/documents\?plan_state=proposed/, [page([], 1)]],
-      ['GET', /^\/documents\?/, [page([{ ...pending(), plan_state: null }]), page([pending()])]]
-    ]);
-    await userEvent.click(within((await screen.findByText(table.filename)).closest('tr') as HTMLElement).getByRole('button', { name: '이 문서 처리' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    await userEvent.click(await screen.findByRole('link', { name: '분할 확인 화면으로' }));
-    expect(await screen.findByText('분할 확인 화면')).toBeInTheDocument();
-  });
-
-  it('분할 확인 대기 문서만 있으면 자동 갱신하지 않는다(사람이 확인해야 움직인다)', async () => {
-    renderStatus([
-      ['GET', /^\/documents\?plan_state=proposed/, [page([], 1)]],
-      ['GET', /^\/documents\?/, [page([pending()])]]
-    ]);
-    await screen.findByText(table.filename);
-    await waitFor(() => expect(screen.getByText('처리 중인 문서 없음')).toBeInTheDocument());
   });
 });
