@@ -31,12 +31,12 @@ def output(class_code: str | None, *, quotes: list[tuple[str, str]] = (), flange
         if flange else [], competing=list(competing))
 
 
-def run(ctx: RegistryContext, blocks: list[Block], out: ClassMappingOutput) -> tuple[dict[str, Any], FakeLLM]:
+def run(ctx: RegistryContext, blocks: list[Block], out: ClassMappingOutput, **state: Any) -> tuple[dict[str, Any], FakeLLM]:
     llm = FakeLLM({ClassMappingOutput: [out]})
     runtime = Runtime(context=dataclasses.replace(ctx, llm=llm),
                       execution_info=ExecutionInfo(checkpoint_id="c", checkpoint_ns="", task_id="t", thread_id="th",
                                                    run_id=str(uuid.uuid4())))
-    return map_class({"blocks": blocks, "ontology_version": BASE.version}, runtime), llm
+    return map_class({"blocks": blocks, "ontology_version": BASE.version, **state}, runtime), llm
 
 
 def threshold(ctx: RegistryContext) -> float:
@@ -104,3 +104,50 @@ def test_competing_candidates_lower_the_score(ctx: RegistryContext) -> None:
     result, _ = run(ctx, [block("육각볼트 M8")], output("HexBolt", competing=["HexFlangeBolt", "HexBolt"]))
     assert result["class_signals"]["competing"] == ["HexFlangeBolt"]  # 자기 자신은 빼고 센다
     assert result["class_confidence"] == 0.75
+
+
+# ------------------------------------------------------------------ 공통 블록(CR-012 M7)
+
+COMMON = block("육각볼트 육각플랜지볼트 견적서. 전 품목 플랜지 지름 17mm", "c1")
+OWN = block("품명: 육각볼트 M8", "b1")
+
+
+def test_without_common_blocks_values_are_identical(ctx: RegistryContext) -> None:
+    """공통 블록이 없으면(키가 없거나 비었거나 None, 블록에 없는 id) 지금과 같은 값·같은 프롬프트다."""
+    blocks = [block("HEX BOLT W/ FLANGE M8×25"), block("플랜지 지름 17mm", "b2")]
+    base, base_llm = run(ctx, blocks, output("HexBolt", quotes=[("b1", "HEX BOLT")]))
+    for extra in ({"common_block_ids": []}, {"common_block_ids": None}, {"common_block_ids": ["nope"]}):
+        result, llm = run(ctx, blocks, output("HexBolt", quotes=[("b1", "HEX BOLT")]), **extra)
+        assert result == base and llm.prompts[0][1].content == base_llm.prompts[0][1].content, extra
+    assert base["class_signals"]["sibling_evidence"] == ["flangeDiameter"]
+
+
+def test_candidate_ranking_ignores_common_block_terms(ctx: RegistryContext) -> None:
+    both, _ = run(ctx, [COMMON, OWN], output("HexBolt"))
+    own_only, llm = run(ctx, [COMMON, OWN], output("HexBolt"), common_block_ids=["c1"])
+    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0]
+    assert [(c["class_code"], c["rank_score"]) for c in own_only["class_candidates"]] == [("HexBolt", 1.0),
+                                                                                          ("HexFlangeBolt", 0.0)]
+    assert '"block_id": "c1"' in llm.prompts[0][1].content  # 프롬프트에는 공통 블록도 들어간다
+
+
+def test_direct_term_and_sibling_evidence_come_from_own_blocks(ctx: RegistryContext) -> None:
+    out = output("HexBolt", quotes=[("b1", "육각볼트")])
+    with_common, _ = run(ctx, [COMMON, OWN], out)
+    own_only, _ = run(ctx, [COMMON, OWN], out, common_block_ids=["c1"])
+    assert with_common["class_signals"]["sibling_evidence"] == ["flangeDiameter"]  # 공통 블록의 플랜지 지름
+    assert own_only["class_signals"]["sibling_evidence"] == [] and own_only["class_signals"]["direct_term"] is True
+    assert own_only["class_confidence"] > with_common["class_confidence"]
+
+
+def test_class_term_only_in_common_block_is_not_a_direct_term(ctx: RegistryContext) -> None:
+    result, _ = run(ctx, [COMMON, block("품명: 볼트 M8", "b1")], output("HexBolt"), common_block_ids=["c1"])
+    assert result["class_signals"]["direct_term"] is False
+
+
+def test_quotes_from_common_blocks_are_valid_evidence(ctx: RegistryContext) -> None:
+    own = block("품명: 플랜지볼트 M8", "b1")
+    good, _ = run(ctx, [COMMON, own], output("HexFlangeBolt", flange=("c1", "플랜지 지름 17mm")), common_block_ids=["c1"])
+    bad, _ = run(ctx, [COMMON, own], output("HexFlangeBolt", flange=("c1", "플랜지 지름 99mm")), common_block_ids=["c1"])
+    assert good["class_signals"]["distinguishing_ok"] is True
+    assert bad["class_signals"]["distinguishing_ok"] is False

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 import zipfile
 from pathlib import Path
@@ -9,14 +10,20 @@ from pathlib import Path
 import openpyxl
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.runtime import Runtime
 
 from registry import service
 from registry.config import PROJECT_ROOT, Settings
 from registry.context import RegistryContext, require
 from registry.graph import build_graph
+from registry.nodes.parse import parse
+from registry.ontology.compiled import CompiledOntology
+from registry.ontology.source import OntologyVersionNotFound
 from registry.parsing.base import ParseError, ParserRegistry, build_parsers
 from registry.parsing.excel import ExcelParser
 from registry.parsing.text import decode_text, normalized_lines, split_blocks, split_spans
+from registry.retry import is_transient
+from tests.ontology_util import BASE
 
 SPECS = sorted(p for p in (PROJECT_ROOT / "data" / "specs").iterdir() if p.suffix in {".md", ".txt", ".xlsx"})
 
@@ -210,6 +217,78 @@ def test_parse_node_pins_current_version(ctx: RegistryContext) -> None:
     result = service.start_run(graph, ctx, PROJECT_ROOT / "data" / "specs" / "spec_04_flange_inch.md")
     assert result.state["ontology_version"] == require(ctx.ontology, "ontology").current_version()
     assert result.state["blocks"][2]["text"] == "품명: 육각플랜지볼트"
+
+
+# ------------------------------------------------------------------ 여러 부품 문서의 후보(CR-012 M5·M6)
+
+class PinnedSource:
+    """current_version과 load가 다른 버전을 말하는 OntologySource. 입력 버전이 현재 버전을 이기는지, 존재 확인을 하는지 본다."""
+
+    def __init__(self, known: set[str], current: str) -> None:
+        self.known, self.current = known, current
+
+    def current_version(self) -> str:
+        return self.current
+
+    def load(self, version: str) -> CompiledOntology:
+        if version not in self.known:
+            raise OntologyVersionNotFound(version)
+        return BASE.model_copy(update={"version": version})
+
+
+@pytest.fixture
+def five_blocks(tmp_path: Path) -> Path:
+    path = tmp_path / "five.md"
+    path.write_text("\n\n".join(f"문단 {n}" for n in range(1, 6)), encoding="utf-8")
+    return path
+
+
+def _run_parse(ctx: RegistryContext, path: Path, **state: object) -> dict[str, object]:
+    return parse({"source_path": str(path), **state}, Runtime(context=ctx))  # type: ignore[arg-type]
+
+
+def test_parse_keeps_all_blocks_without_candidate(ctx: RegistryContext, five_blocks: Path) -> None:
+    every = require(ctx.parsers, "parsers").parse(five_blocks)
+    assert len(every) == 5
+    for extra in ({}, {"candidate_block_ids": [], "common_block_ids": ["b1"]}, {"candidate_block_ids": None}):
+        assert _run_parse(ctx, five_blocks, **extra)["blocks"] == every, extra
+
+
+def test_parse_keeps_own_and_common_blocks_in_source_order(ctx: RegistryContext, five_blocks: Path) -> None:
+    every = require(ctx.parsers, "parsers").parse(five_blocks)
+    ids = [b["block_id"] for b in every]
+    # 입력 순서가 뒤섞여 있어도 원문 순서를 지킨다
+    result = _run_parse(ctx, five_blocks, candidate_block_ids=[ids[3], ids[2]], common_block_ids=[ids[0]])
+    assert [b["block_id"] for b in result["blocks"]] == [ids[0], ids[2], ids[3]]  # type: ignore[union-attr]
+    assert result["blocks"] == [every[0], every[2], every[3]]
+    assert set(result) == {"blocks", "ontology_version"}
+
+
+def test_parse_candidate_without_common_blocks(ctx: RegistryContext, five_blocks: Path) -> None:
+    ids = [b["block_id"] for b in require(ctx.parsers, "parsers").parse(five_blocks)]
+    result = _run_parse(ctx, five_blocks, candidate_block_ids=ids[1:3])
+    assert [b["block_id"] for b in result["blocks"]] == ids[1:3]  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("extra", [{"candidate_block_ids": ["b2", "b99"]}, {"candidate_block_ids": ["b2"], "common_block_ids": ["b99"]}])
+def test_parse_unknown_block_id_is_a_non_retried_parse_error(ctx: RegistryContext, five_blocks: Path,
+                                                             extra: dict[str, list[str]]) -> None:
+    with pytest.raises(ParseError, match="문서 분할 기록과 원본이 맞지 않습니다"):
+        _run_parse(ctx, five_blocks, **extra)
+    assert is_transient(ParseError("x")) is False  # 재시도 없이 바로 failed
+
+
+def test_parse_pins_input_version_when_given(ctx: RegistryContext, five_blocks: Path) -> None:
+    pinned = dataclasses.replace(ctx, ontology=PinnedSource({"v-old", "v-now"}, current="v-now"))
+    assert _run_parse(pinned, five_blocks, ontology_version="v-old")["ontology_version"] == "v-old"
+    assert _run_parse(pinned, five_blocks)["ontology_version"] == "v-now"  # 입력이 없으면 지금처럼 현재 버전
+    assert _run_parse(pinned, five_blocks, ontology_version=None)["ontology_version"] == "v-now"
+
+
+def test_parse_input_version_must_exist(ctx: RegistryContext, five_blocks: Path) -> None:
+    pinned = dataclasses.replace(ctx, ontology=PinnedSource({"v-now"}, current="v-now"))
+    with pytest.raises(OntologyVersionNotFound):
+        _run_parse(pinned, five_blocks, ontology_version="v-gone")
 
 
 # ------------------------------------------------------------------ xlsx EOCD 선검사(CR-006 H46)

@@ -131,3 +131,32 @@ def test_unflagged_unselectable_concept_is_left_to_normalize(ctx: RegistryContex
     result, _ = run(ctx, {"blocks": blocks}, out)
     assert codes(result) == [] and result["extracted"]["material"]["value"] == "Stainless"
     assert BASE.resolve_term("material", "Stainless") == {"code": None, "candidates": ["SUS304", "SUS316"], "ambiguous": True}
+
+
+# ------------------------------------------------------------------ 여러 부품 문서의 협력사 품번(CR-012 M9)
+
+def _spn_out() -> ExtractionOutput:
+    return ExtractionOutput(props=[], supplier_part_no=DocFieldOut(value="HB-0830", raw_text="HB-0830", block_id="Sheet1!A2"))
+
+
+def test_multi_candidate_document_drops_supplier_part_no(ctx: RegistryContext) -> None:
+    """후보 블록이 기록된 입력이면 LLM이 문서에서 읽은 협력사 품번을 State에 남기지 않는다."""
+    blocks = blocks_of(ctx, "spec_05_supplier_known.xlsx")
+    result, _ = run(ctx, {"blocks": blocks, "candidate_block_ids": [b["block_id"] for b in blocks]}, _spn_out())
+    assert result["doc_supplier_part_no"] is None
+    plain, _ = run(ctx, {"blocks": blocks}, _spn_out())
+    assert plain["doc_supplier_part_no"]["value"] == "HB-0830"  # 후보가 하나인 문서는 지금과 같다
+
+
+def test_multi_candidate_reextract_and_after_set_class_also_drop_it(ctx: RegistryContext) -> None:
+    blocks = blocks_of(ctx, "spec_05_supplier_known.xlsx")
+    multi = {"blocks": blocks, "candidate_block_ids": [b["block_id"] for b in blocks]}
+    stale = {"value": "HB-0830", "raw_text": "HB-0830", "block_id": "Sheet1!A2", "confidence": 1.0}
+    reextract, _ = run(ctx, {**multi, "retry_targets": ["length"], "doc_supplier_part_no": stale, "extracted": {}},
+                       _spn_out())  # 재추출: 앞 시도의 값이 있어도 비운다
+    assert reextract["doc_supplier_part_no"] is None
+    after_set_class, _ = run(ctx, {**multi, "class_code": "HexFlangeBolt", "doc_supplier_part_no": None}, _spn_out())
+    assert after_set_class["doc_supplier_part_no"] is None
+    single, _ = run(ctx, {"blocks": blocks, "retry_targets": ["length"], "doc_supplier_part_no": stale, "extracted": {}},
+                    _spn_out())
+    assert single["doc_supplier_part_no"] == stale  # 후보가 하나면 재추출이 기존 값을 지킨다(지금 동작)

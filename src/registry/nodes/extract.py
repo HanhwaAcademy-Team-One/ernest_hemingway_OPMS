@@ -146,6 +146,8 @@ def extract(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str
         doc_spn = state.get("doc_supplier_part_no") or doc_supplier_part_no(out, blocks)
     else:
         extracted, doc_spn = props, doc_supplier_part_no(out, blocks)
+    if state.get("candidate_block_ids"):  # 여러 부품 문서는 문서에서 읽은 협력사 품번을 쓰지 않는다(CR-012 M9)
+        doc_spn = None
     return {
         "property_specs": specs,
         "extracted": extracted,
