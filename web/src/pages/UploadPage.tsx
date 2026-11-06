@@ -4,14 +4,15 @@ import { listSuppliers, uploadBatch, uploadDocument } from '../api/client';
 import type { DocumentView, SupplierView, UploadBatchView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
 
-const ALLOWED = ['md', 'txt', 'xlsx'];
+const ALLOWED = ['md', 'txt', 'xlsx', 'csv'];
 const MAX_BYTES = 5_000_000; // 서버 settings.upload.max_bytes와 같은 값. 서버가 최종 판단한다(413)
-const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx 파일만 올릴 수 있어요.';
+const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요.';
 const SIZE_ERROR = `파일이 ${MAX_BYTES / 1_000_000}MB를 넘습니다.`;
 const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
   md: { label: 'MD / 사양서', icon: 'article', cls: 'bg-status-proc/10 text-status-proc' },
   txt: { label: 'TXT / BOM 발췌', icon: 'description', cls: 'bg-surface-container text-on-surface-variant' },
-  xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' }
+  xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' },
+  csv: { label: 'CSV / 견적서·BOM', icon: 'table_view', cls: 'bg-status-review/10 text-status-review' }
 };
 // 묶음 행(CR-006 A-26). 압축 해제·건너뜀·크기 판단은 모두 서버가 한다(화면은 행 종류만 고른다)
 const ARCHIVE_EXT = 'zip';
@@ -23,7 +24,7 @@ const BATCH_PART_NO = '묶음은 문서에서 읽음, 검토 때 확인';
 
 const GUIDES = [
   { icon: 'article', color: 'text-primary', title: '사양서 (md · txt)', desc: '문단, "키: 값" 줄, 표 행을 블록으로 나눕니다' },
-  { icon: 'table_chart', color: 'text-tertiary', title: 'Excel 스펙시트 (xlsx)', desc: '시트·셀 위치와 함께 행을 읽습니다' },
+  { icon: 'table_chart', color: 'text-tertiary', title: 'Excel 스펙시트 (xlsx) · CSV', desc: '시트·셀 위치(CSV는 줄)와 함께 행을 읽습니다. 여러 부품이 든 표는 나눌지 확인합니다' },
   { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` },
   { icon: 'folder_zip', color: 'text-primary', title: '압축(zip) · 폴더', desc: '지원 형식만 문서로 등록, OS 파일·숨김 파일은 건너뜀' }
 ];
@@ -174,7 +175,7 @@ export default function UploadPage() {
   return (
     <div className="flex flex-col w-full gap-space-lg">
       <PageHeader title="문서 업로드 & 사양 자동 추출"
-        sub="부품 사양서(md·txt)와 스펙시트(xlsx)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다." />
+        sub="부품 사양서(md·txt)와 스펙시트(xlsx·csv)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다." />
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
         {GUIDES.map((g) => (
@@ -212,7 +213,7 @@ export default function UploadPage() {
             {`파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지. 압축(zip)·폴더는 묶음으로 올립니다.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-space-xs mb-space-lg">
-            {[['bg-status-proc', 'MD', '사양서'], ['bg-outline', 'TXT', 'BOM 발췌'], ['bg-status-ok', 'XLSX', '스펙시트']].map(([dot, t, d]) => (
+            {[['bg-status-proc', 'MD', '사양서'], ['bg-outline', 'TXT', 'BOM 발췌'], ['bg-status-ok', 'XLSX', '스펙시트'], ['bg-status-review', 'CSV', '견적서']].map(([dot, t, d]) => (
               <span key={t} className="px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface font-label-md text-label-md shadow-sm flex items-center gap-1">
                 <span className={`w-2 h-2 rounded-full ${dot}`} />{t} <span className="text-outline font-label-sm text-label-sm">({d})</span>
               </span>
@@ -224,7 +225,7 @@ export default function UploadPage() {
               className="inline-flex items-center gap-space-sm h-9 px-space-xl bg-primary text-on-primary rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-primary-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
               <Icon name="folder_open" /><span>파일 선택</span>
             </button>
-            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.zip" disabled={busy}
+            <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.csv,.zip" disabled={busy}
               onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
             <button type="button" disabled={busy} aria-disabled={busy} onClick={() => folderInput.current?.click()}
               className="inline-flex items-center gap-space-sm h-9 px-space-lg bg-surface-container-lowest text-on-surface rounded font-body-md-bold text-body-md-bold shadow-sm hover:bg-surface-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
