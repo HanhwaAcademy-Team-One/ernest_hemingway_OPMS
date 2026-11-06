@@ -54,6 +54,19 @@ class ValuePattern(_Spec):
     inferred: bool = False
 
 
+class LookupSpec(_Spec):
+    """다른 속성(key) 값에 딸린 값 표(KAN-104). 예: 나사 규격별 피치(보통·가는 나사).
+
+    table은 {key 값: {열 개념 코드: [값, …]}}다. 열은 scheme 체계의 개념이고, 원문이 '세목'처럼 열 이름만 주면
+    그 열의 값으로 고른다. 원문에 값이 없으면 default 열의 값을 관례로 채운다(그 열에 값이 하나일 때만).
+    """
+
+    key: str
+    scheme: str
+    default: str | None = None
+    table: dict[str, dict[str, list[float]]]
+
+
 class PropertySpec(_Spec):
     label: Label
     datatype: Datatype
@@ -62,6 +75,7 @@ class PropertySpec(_Spec):
     scheme: str | None = None
     pattern: str | None = None
     value_patterns: list[ValuePattern] = []
+    lookup: LookupSpec | None = None
 
 
 class ConstraintSpec(_Spec):

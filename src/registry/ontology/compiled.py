@@ -58,6 +58,15 @@ class CompiledClass(_Frozen):
     terms: list[str]  # normalize_term한 표기
 
 
+class CompiledLookup(_Frozen):
+    """spec.LookupSpec를 그대로 옮긴 것. table의 값 목록은 컴파일러가 정렬해 둔다."""
+
+    key: str
+    scheme: str
+    default: str | None
+    table: dict[str, dict[str, list[float]]]
+
+
 class CompiledProperty(_Frozen):
     label: dict[str, str | None]
     datatype: Literal["string", "decimal", "concept"]
@@ -67,6 +76,8 @@ class CompiledProperty(_Frozen):
     pattern: str | None
     value_patterns: list[dict[str, Any]]
     terms: list[str]
+    # KAN-104에서 더한 필드. 없으면(None) content()에서 빼서 옛 스냅샷(0.6.0 이하)의 해시가 그대로다
+    lookup: CompiledLookup | None = None
 
 
 class CompiledConcept(_Frozen):
@@ -116,7 +127,11 @@ class CompiledOntology(_Frozen):
     warnings: list[str] = []  # 컴파일 경고. 해시에 넣지 않는다
 
     def content(self) -> dict[str, Any]:
-        return self.model_dump(mode="json", exclude={"version", "hash", "warnings"})
+        data = self.model_dump(mode="json", exclude={"version", "hash", "warnings"})
+        for prop in data["properties"].values():
+            if prop.get("lookup") is None:  # 나중에 더한 필드는 값이 있을 때만 해시에 넣는다(옛 스냅샷 무결성 확인)
+                prop.pop("lookup", None)
+        return data
 
     def to_json(self) -> str:
         return self.model_dump_json()
@@ -261,6 +276,23 @@ class CompiledOntology(_Frozen):
         if not candidates:
             return unresolved
         return {"code": None, "candidates": candidates, "ambiguous": True}
+
+    def lookup_row(self, prop_key: str, key_value: Any) -> dict[str, list[float]] | None:
+        """값 표(lookup)에서 key 값의 줄 {열 코드: [값, …]}. 표가 없거나 그 key 값이 표에 없으면 None."""
+        spec = self.properties.get(prop_key)
+        if spec is None or spec.lookup is None or key_value is None:
+            return None
+        return spec.lookup.table.get(str(key_value))
+
+    def lookup_column(self, prop_key: str, text: str) -> str | None:
+        """원문 표기가 값 표의 열 이름(체계 개념, 예: '세목' -> Fine) 하나를 가리키면 그 개념 코드."""
+        spec = self.properties.get(prop_key)
+        entry = self.terms.get(normalize_term(text))
+        if spec is None or spec.lookup is None or entry is None:
+            return None
+        hits = sorted({t.code for t in entry.targets
+                       if t.type == "concept" and self.concepts[t.code].scheme == spec.lookup.scheme})
+        return hits[0] if len(hits) == 1 else None
 
     def none_concept(self, prop_key: str) -> str | None:
         spec = self.properties.get(prop_key)

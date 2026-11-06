@@ -6,3 +6,5 @@ material,SCM435,SCM435,,true,false
 surface_treatment,ZincPlated,아연도금,,true,false
 surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
 surface_treatment,Plain,무처리,,true,true
+thread_series,Coarse,보통 나사,,true,false
+thread_series,Fine,가는 나사,,true,false

@@ -141,3 +141,52 @@ def normalize_string(text: str, spec: dict[str, Any], snapshot: CompiledOntology
         result.issues.append(("inferred", f"{spec['label']} '{text}'을(를) {applied['value']}(으)로 추정했습니다",
                               {"from": text, "to": applied["value"]}))
     return result
+
+
+def _mm(value: float, unit: str | None) -> str:
+    return f"{value:g}{unit or ''}"
+
+
+def apply_lookup(result: Result, *, prop_key: str, raw: str | None, key_value: Any, blank_by_human: bool,
+                 snapshot: CompiledOntology) -> Result:
+    """값 표(KAN-104)로 정규화 결과를 보탠다. 표가 없거나 key 값이 표에 없으면 result 그대로.
+
+    - 원문에 값이 없으면(raw None) default 열의 값이 하나일 때 그 값을 관례로 채운다(note만, 이슈 없음).
+      사람이 일부러 비운 값(blank_by_human)은 채우지 않는다(원칙 5).
+    - 원문이 열 이름(예: '세목')이면 그 열의 값으로 고른다. 하나면 값(default 열이 아니면 inferred), 여럿이면
+      값을 비우고 ambiguous(후보는 data.candidates). 숫자가 온 경우는 그대로 두고 validate가 표와 대조한다.
+    """
+    spec = snapshot.properties.get(prop_key)
+    row = snapshot.lookup_row(prop_key, key_value)
+    if spec is None or spec.lookup is None or row is None:
+        return result
+    label, unit, lookup = spec.label.get("ko") or prop_key, spec.canonical_unit, spec.lookup
+    if raw is None:
+        values = row.get(lookup.default or "") or []
+        if result.value is not None or blank_by_human or len(values) != 1:
+            return result
+        filled = Result(values[0], unit)
+        filled.notes.append(f"{label} 생략: {key_value}의 {_column(snapshot, lookup.default)} {_mm(values[0], unit)}(관례)")
+        return filled
+    column = snapshot.lookup_column(prop_key, raw) if isinstance(result.value, str) else None
+    if column is None or column not in row:
+        return result
+    values = row[column]
+    name = _column(snapshot, column)
+    if len(values) > 1:
+        out = Result(None)
+        shown = ", ".join(_mm(v, unit) for v in values)
+        out.issues.append(("ambiguous", f"{label} '{raw}'은(는) {key_value}의 {name} {shown} 중 하나입니다",
+                           {"candidates": list(values), "column": column, "key": lookup.key, "key_value": key_value}))
+        return out
+    out = Result(values[0], unit)
+    out.notes.append(f"'{raw}'을(를) {key_value}의 {name} {_mm(values[0], unit)}로 읽음")
+    if column != lookup.default:
+        out.issues.append(("inferred", f"{label} '{raw}'을(를) {key_value}의 {name} {_mm(values[0], unit)}로 추정했습니다",
+                           {"from": raw, "to": values[0], "column": column}))
+    return out
+
+
+def _column(snapshot: CompiledOntology, code: str | None) -> str:
+    concept = snapshot.concepts.get(code or "")
+    return concept.pref_label if concept else str(code)

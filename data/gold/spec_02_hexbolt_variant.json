@@ -10,7 +10,7 @@
     "length": 30.0,
     "material": "SUS304",
     "surfaceTreatment": "ZincPlated",
-    "pitch": null,
+    "pitch": 1.25,
     "strengthGrade": "A2-70",
     "widthAcrossFlats": null
   },
@@ -111,8 +111,8 @@
           "raw_unit": null
         },
         "pitch": {
-          "value": null,
-          "unit": null,
+          "value": 1.25,
+          "unit": "mm",
           "raw_value": null,
           "raw_unit": null
         },

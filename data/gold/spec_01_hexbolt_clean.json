@@ -10,7 +10,7 @@
     "length": 50.0,
     "material": "SUS316",
     "surfaceTreatment": "ZincPlated",
-    "pitch": null,
+    "pitch": 1.5,
     "strengthGrade": "A4-80",
     "widthAcrossFlats": 16.0
   },
@@ -109,8 +109,8 @@
           "raw_unit": null
         },
         "pitch": {
-          "value": null,
-          "unit": null,
+          "value": 1.5,
+          "unit": "mm",
           "raw_value": null,
           "raw_unit": null
         },
