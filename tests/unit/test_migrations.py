@@ -135,8 +135,12 @@ def test_revision_has_no_dialect_branch_and_no_create_schema(path: Path) -> None
     source = path.read_text(encoding="utf-8")
     for word in ("dialect", "get_backend_name", "get_bind", "CREATE SCHEMA"):
         assert word not in source, f"{path.name}: {word}"
-    keywords = [k.arg for call in _calls(path) for k in call.keywords]
-    assert "server_default" not in keywords  # G40
+    # G40: server_default는 행이 있는 표에 NOT NULL 열을 더할 때만(0003_doc_plan의 supplier_part_no_withheld, CR-012 4.6절)
+    for call in _calls(path):
+        keywords = {k.arg: k.value for k in call.keywords}
+        if "server_default" in keywords:
+            nullable = keywords.get("nullable")
+            assert isinstance(nullable, ast.Constant) and nullable.value is False, f"{path.name}:{call.lineno}"
 
 
 @pytest.mark.parametrize("path", VERSIONS, ids=lambda p: p.name)
@@ -201,10 +205,11 @@ def test_unique_naming_uses_every_column() -> None:
     assert {c.name for c in t.constraints if isinstance(c, UniqueConstraint)} == {"uq_t_a_b", "uq_t_a_c"}
 
 
-def test_models_have_no_server_default() -> None:
-    """G40: 기본값은 모두 Python 쪽이다(모델과 기준 개정이 같아야 alembic check가 빈다)."""
+def test_models_have_no_server_default_except_the_added_not_null_column() -> None:
+    """G40: 기본값은 모두 Python 쪽이다(모델과 기준 개정이 같아야 alembic check가 빈다). 예외는 행이 있는 표에 NOT NULL 열을 더한
+    source_doc.supplier_part_no_withheld 하나다(CR-012 4.6절. DB 기본값이 없으면 열 추가와 migrate ops-db에서 막힌다)."""
     assert [f"{t.name}.{c.name}" for t in Base.metadata.tables.values() for c in t.columns
-            if c.server_default is not None] == []
+            if c.server_default is not None] == ["source_doc.supplier_part_no_withheld"]
 
 
 # ---------------------------------------------------------------- 읽기 문장 검사·오류 분류(G8·G15)

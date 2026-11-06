@@ -198,6 +198,29 @@ def test_older_source_missing_nullable_columns_copies_them_as_null(source: str, 
     target.dispose()
 
 
+def test_older_source_without_the_plan_columns_copies_the_db_default_for_the_not_null_one(source: str,
+                                                                                        tmp_path: Path) -> None:
+    """CR-012 4.6절: supplier_part_no_withheld는 NOT NULL이지만 DB 기본값(false)이 있어 막히지 않는다. 열이 없는 원본은 SqlOpsRepo가
+    그 파일을 열 때 더하는 값(false)으로, 나머지 계획 열은 NULL로 옮긴다."""
+    doc_columns = ["plan_method", "plan_version", "candidate_count", "plan_signals", "supplier_part_no_withheld",
+                   "plan_status", "plan_proposal", "plan_decided_by", "plan_decided_at"]
+    task_columns = ["candidate_no", "candidate_block_ids", "common_block_ids", "candidate_label"]
+    execute(source, "DROP INDEX uq_review_task_doc_candidate",
+            *[f"ALTER TABLE source_doc DROP COLUMN {c}" for c in doc_columns],
+            *[f"ALTER TABLE review_task DROP COLUMN {c}" for c in task_columns])
+    found = _findings(source)
+    assert found.problems == ()
+    assert any("원본 source_doc에 NOT NULL 열 supplier_part_no_withheld가 없다(DB 기본값으로 옮긴다" in n for n in found.notes)
+    assert any("원본 review_task에 열 candidate_no, candidate_block_ids, common_block_ids, candidate_label가 없다"
+               "(NULL로 옮긴다" in n for n in found.notes)
+    target = _target(tmp_path)
+    _copy(source, target)  # 행 수·해시 검증까지 통과한다
+    assert _raw(target, "SELECT count(*) FROM source_doc WHERE supplier_part_no_withheld = 0 AND plan_status IS NULL "
+                        "AND plan_signals IS NULL") == [(ROWS_PER_TABLE,)]
+    assert _raw(target, "SELECT count(*) FROM review_task WHERE candidate_no IS NULL") == [(ROWS_PER_TABLE,)]
+    target.dispose()
+
+
 def test_a_table_missing_in_an_older_source_counts_as_empty(source: str) -> None:
     execute(source, "DROP TABLE ontology_proposal_decision")
     found = _findings(source)
