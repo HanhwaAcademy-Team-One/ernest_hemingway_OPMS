@@ -78,10 +78,11 @@ def assert_invariants(repo: InMemoryProductRepo, before: Snapshot | None = None,
         assert part_no not in before.parts, f"불변식 6: {part_no}는 :Part가 있던 번호다"
 
 
-def request(review_id: str, part_no: str, *, link: bool = False, dry_run: bool = False) -> RegisterRequest:
-    """검사를 모두 통과하는 최소 등록 요청(중복 재판정·재검증은 빈 결과)."""
+def request(review_id: str, part_no: str, *, link: bool = False, dry_run: bool = False,
+            doc_id: str | None = None) -> RegisterRequest:
+    """검사를 모두 통과하는 최소 등록 요청(중복 재판정·재검증은 빈 결과). doc_id를 주면 같은 문서의 다른 검토 건을 흉내 낸다."""
     return RegisterRequest(
-        review_id=review_id, doc_id=f"doc-{review_id}", part_no=part_no, class_code="HexBolt", link=link,
+        review_id=review_id, doc_id=doc_id or f"doc-{review_id}", part_no=part_no, class_code="HexBolt", link=link,
         values={"threadSize": "M12", "length": 50.0}, concepts=[], concept_props=[], blocking_key="Bolt|threadSize=M12",
         lock_key="Bolt|threadSize=M12", class_codes=["HexBolt"], supplier_part=None, pinned_version=BASE.version,
         dry_run=dry_run, rescore=lambda _candidates: [], revalidate=lambda _cls, _values: [])
@@ -192,6 +193,46 @@ def test_t4_link_without_active_does_nothing(repo: InMemoryProductRepo) -> None:
     assert repo.register_part(request("01A", OTHER_PREFIX_SEED[0], link=True)).outcome == "committed"
     assert repo.reservations.get("01A") in (None, [])
     assert_invariants(repo, before)
+
+
+def sibling_linked_repo(repo: InMemoryProductRepo) -> tuple[str, str]:
+    """CR-012 M15의 상황: 같은 문서의 검토 건 01A가 기존 품번을 먼저 잇고, 01B는 신규 품번 P2를 예약해 둔 채다. (P1, P2)."""
+    linked = OTHER_PREFIX_SEED[0]
+    assert repo.register_part(request("01A", linked, link=True, doc_id="docX")).outcome == "committed"
+    return linked, repo.reserve_part_no("01B")
+
+
+def test_m15_link_to_a_part_already_linked_by_a_sibling_voids_the_reservation(repo: InMemoryProductRepo) -> None:
+    """등록 확인 키가 (doc_id, part_no)라 같은 문서의 다른 검토 건이 먼저 이은 품번에 연결하면 '이미 등록됨' 경로로 들어간다.
+    그 경로에서도 연결이면 이 검토 건의 active 예약을 void(linked)로 바꾼다(M15). 예약이 남지 않는다."""
+    linked, reserved = sibling_linked_repo(repo)
+    before = snapshot(repo)
+    result = repo.register_part(request("01B", linked, link=True, doc_id="docX"))
+    assert result.outcome == "committed" and result.final_values == repo.parts[linked].values
+    assert review_reservation(repo, "01B", reserved) == ("review", "void", "linked")
+    assert_invariants(repo, before)
+
+
+def test_m15_real_rerun_of_the_same_link_is_unchanged(repo: InMemoryProductRepo) -> None:
+    linked, reserved = sibling_linked_repo(repo)
+    assert repo.register_part(request("01B", linked, link=True, doc_id="docX")).outcome == "committed"
+    before = snapshot(repo)
+    assert repo.register_part(request("01B", linked, link=True, doc_id="docX")).outcome == "committed"  # 같은 검토 건 두 번째
+    assert review_reservation(repo, "01B", reserved) == ("review", "void", "linked") and len(repo.reservations["01B"]) == 1
+    assert_invariants(repo, before)
+
+
+def test_m15_dry_run_keeps_the_reservation_active(repo: InMemoryProductRepo) -> None:
+    linked, reserved = sibling_linked_repo(repo)
+    assert repo.register_part(request("01B", linked, link=True, dry_run=True, doc_id="docX")).outcome == "dry_run"
+    assert review_reservation(repo, "01B", reserved) == ("review", "active", None)
+
+
+def test_m15_new_registration_rerun_does_not_touch_the_used_reservation(repo: InMemoryProductRepo) -> None:
+    part_no = repo.reserve_part_no("01A")
+    assert repo.register_part(request("01A", part_no, doc_id="docX")).outcome == "committed"
+    assert repo.register_part(request("01A", part_no, doc_id="docX")).outcome == "committed"  # 신규 등록의 재실행
+    assert review_reservation(repo, "01A", part_no) == ("review", "used", None)
 
 
 def test_t5_collision_rolls_back_then_void_gives_a_new_number(repo: InMemoryProductRepo, fmt: PartNoFormat) -> None:

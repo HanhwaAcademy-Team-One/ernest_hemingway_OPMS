@@ -226,7 +226,14 @@ class InMemoryProductRepo:
 
     def _register(self, m: _Master, r: RegisterRequest, transitions: list[Callable[[], object]]) -> RegisterResult:
         if r.part_no in m.source_docs.get(r.doc_id, set()):  # 2 커밋까지 끝난 재실행
-            return RegisterResult("committed", final_values=dict(m.parts[r.part_no].values))
+            result = RegisterResult("committed", final_values=dict(m.parts[r.part_no].values))
+            if not r.link:
+                return result
+            # M15(CR-012): Neo4j와 같이 연결이면 이 검토 건의 남은 active 예약을 푼다(커밋할 때만 반영). dry_run이면 되돌린다
+            transitions.append(lambda: self.void_active_reservation(r.review_id, VOID_LINKED))
+            if r.dry_run:
+                raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))
+            return result
         current = self.ontology.current_version() if self.ontology is not None else r.pinned_version
         if current != r.pinned_version:
             raise rolled_back("ontology_changed", **{"from": r.pinned_version, "to": current})

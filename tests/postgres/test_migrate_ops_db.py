@@ -115,6 +115,26 @@ def test_real_flow_source_round_trip(postgres: PostgresTestDB, clean_postgres: E
     assert _next_id(clean_postgres) == 2  # 등록 사건 하나
 
 
+def test_older_source_without_the_plan_columns_moves_with_the_db_default(
+        postgres: PostgresTestDB, clean_postgres: Engine, filled: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CR-012 4.6절: CR-012 전 SQLite 파일(계획 열 없음)이 막히지 않는다. NOT NULL인 supplier_part_no_withheld는 DB 기본값(false)으로,
+    나머지 계획 열은 NULL로 옮긴다."""
+    doc_columns = ["plan_method", "plan_version", "candidate_count", "plan_signals", "supplier_part_no_withheld",
+                   "plan_status", "plan_proposal", "plan_decided_by", "plan_decided_at"]
+    task_columns = ["candidate_no", "candidate_block_ids", "common_block_ids", "candidate_label"]
+    execute(filled, "DROP INDEX uq_review_task_doc_candidate",
+            *[f"ALTER TABLE source_doc DROP COLUMN {c}" for c in doc_columns],
+            *[f"ALTER TABLE review_task DROP COLUMN {c}" for c in task_columns])
+    dry = migrate(monkeypatch, postgres.url, filled)
+    assert dry.exit_code == 0, dry.output
+    result = migrate(monkeypatch, postgres.url, filled, apply=True)
+    assert result.exit_code == 0, result.output
+    with clean_postgres.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM source_doc WHERE supplier_part_no_withheld = false "
+                                 "AND plan_status IS NULL AND plan_signals IS NULL")).scalar_one() == ROWS_PER_TABLE
+        assert conn.execute(text("SELECT count(*) FROM review_task WHERE candidate_no IS NULL")).scalar_one()             == ROWS_PER_TABLE
+
+
 def test_empty_new_part_event_keeps_the_sequence(postgres: PostgresTestDB, clean_postgres: Engine, filled: str,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     execute(filled, "DELETE FROM new_part_event")
