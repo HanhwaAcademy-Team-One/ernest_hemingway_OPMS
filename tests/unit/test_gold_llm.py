@@ -133,3 +133,25 @@ def test_library_picks_the_candidate_of_the_review() -> None:
     for review_id in ("R9", "R0"):
         with pytest.raises(GoldLLMExhausted):
             library.for_review(review_id)
+
+
+def test_planned_count_must_match_the_prepared_candidates() -> None:
+    """후보 빼기·나누지 않기로 번호가 바뀐 문서는 다른 후보의 응답을 조용히 받지 않고 실패한다."""
+    assert GoldLLM.from_file(MULTI, 2, planned_count=5).name.endswith("#2")  # 맞으면 그대로
+    assert GoldLLM.from_file(MULTI, 2, planned_count=None).name.endswith("#2")  # 모르면 검사하지 않는다
+    for planned in (1, 4):
+        with pytest.raises(GoldLLMExhausted, match="후보"):
+            GoldLLM.from_file(MULTI, 2, planned_count=planned)
+    GoldLLM.from_file(GOLD / "spec_01_hexbolt_clean.llm.json", 1, planned_count=1)  # 단일 파일은 후보 수를 보지 않는다
+
+
+def test_library_refuses_a_plan_whose_candidate_count_differs() -> None:
+    sha = hashlib.sha256((PROJECT_ROOT / "data" / "specs" / "spec_09_mixed_table.csv").read_bytes()).hexdigest()
+    counts: dict[str, int | None] = {"R5": 5, "R3": 3, "R1": 1, "RN": None}
+    library = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: (sha, 2),
+                          planned_count_of_review=lambda review_id: counts[review_id])
+    for ok in ("R5", "RN"):
+        assert library.for_review(ok).name.endswith("#2")
+    for bad in ("R3", "R1"):
+        with pytest.raises(GoldLLMExhausted):
+            library.for_review(bad)
