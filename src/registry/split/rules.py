@@ -20,6 +20,8 @@ from registry.text_safety import strip_category_c
 
 ATTRIBUTE_FIRST_COLUMN_RATIO = 0.5
 """첫 열 값이 property_terms에 맞는 행의 비율이 이 값 이상이면 '항목 | 값' 속성표라 부품 목록이 아니다(CR-012 3.3절 '절반 미만')."""
+MIN_TABLE_ROWS = 2
+"""표를 '여러 행'으로 보는 데이터 행 수. 이 수 미만(한 행뿐인 표)은 부품 하나의 사양 표라 나눌지 묻지 않는다."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,12 @@ def fallback_option(ctx: RuleContext, option: SplitOption) -> SplitOption | None
 # ---------------------------------------------------------------- 규칙 1: 표 행
 
 
+def _is_attribute_table(ctx: RuleContext, table: TableLayout) -> bool:
+    """첫 열이 속성 이름인 '항목 | 값' 표(부품 목록이 아니다)."""
+    attribute_rows = sum(hits(ctx.property_terms, cell) for cell in table.first_cells)
+    return attribute_rows >= ATTRIBUTE_FIRST_COLUMN_RATIO * len(table.first_cells)
+
+
 def _list_rows(ctx: RuleContext, table: TableLayout) -> list[str] | None:
     """부품 목록형 표면 후보 행의 블록 id, 아니면 None(데이터 행 2개 미만, 속성표, 후보 행 2개 미만 포함)."""
     if len(table.block_ids) < 2:
@@ -99,8 +107,7 @@ def _list_rows(ctx: RuleContext, table: TableLayout) -> list[str] | None:
     by_properties = sum(hits(ctx.property_terms, cell) for cell in table.header) >= ctx.cfg.min_header_property_terms
     if not (named or by_properties):
         return None
-    attribute_rows = sum(hits(ctx.property_terms, cell) for cell in table.first_cells)
-    if attribute_rows >= ATTRIBUTE_FIRST_COLUMN_RATIO * len(table.first_cells):  # 첫 열이 속성 이름인 '항목 | 값' 표
+    if _is_attribute_table(ctx, table):
         return None
     rows = ([bid for bid, cell in zip(table.block_ids, table.item_cells, strict=True) if cell.strip()]
             if named else list(table.block_ids))
@@ -171,4 +178,25 @@ def sections_rule(ctx: RuleContext) -> RuleOutcome | None:
     return RuleOutcome(split=primary_option(ctx, option))
 
 
-DEFAULT_RULES: tuple[SplitRule, ...] = (table_rows_rule, sections_rule)
+# ---------------------------------------------------------------- 규칙 3: 이름 칸을 못 찾은 표
+
+
+def _unclassified_rows(ctx: RuleContext, table: TableLayout) -> list[str] | None:
+    """품명 칸이 없고 부품 목록형도 속성표도 아닌 표의 데이터 행(여러 부품일 수 있는 구조), 아니면 None.
+    품명 칸이 있는 표(행이 하나뿐이거나 이름이 빈 행뿐인 경우 포함)는 규칙 1이 판정한 것이라 여기서 다시 묻지 않는다."""
+    if table.item_col is not None or len(table.block_ids) < MIN_TABLE_ROWS or _is_attribute_table(ctx, table):
+        return None
+    return list(table.block_ids)
+
+
+def unclassified_table_rule(ctx: RuleContext) -> RuleOutcome | None:
+    """모르면 사람에게 묻는다: 이름 칸을 찾지 못한 표에 데이터 행이 여럿이면 나누지 않되 확인을 받는다.
+    제목 섹션 규칙이 이미 나누거나 확인을 받는 문서는 그 규칙이 정한다. 표가 둘 이상이면 어느 표인지 몰라 안을 남기지 않는다."""
+    found = [rows for table in ctx.layout.tables if (rows := _unclassified_rows(ctx, table)) is not None]
+    if not found:
+        return None
+    alternative = fallback_option(ctx, _rows_option(ctx, found[0])) if len(found) == 1 else None
+    return RuleOutcome(alternative=alternative, reasons=("unclassified_table_rows",))
+
+
+DEFAULT_RULES: tuple[SplitRule, ...] = (table_rows_rule, sections_rule, unclassified_table_rule)

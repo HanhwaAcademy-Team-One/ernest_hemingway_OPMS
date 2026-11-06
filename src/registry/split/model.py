@@ -15,7 +15,7 @@ OptionMethod = Literal["table_rows", "sections"]  # single이 아닌 분할 방�
 SplitUse = Literal["proposal", "alternative"]  # 확인 때 고르는 안: 규칙의 분할안 / 규칙이 물러난 안
 SplitReason = Literal[
     "multiple_candidates", "multiple_part_tables", "table_and_sections", "hidden_headings",
-    "no_shared_property", "class_rows_without_item_column",
+    "no_shared_property", "class_rows_without_item_column", "unclassified_table_rows",
 ]  # contracts.SplitReasonCode와 같다(테스트가 get_args로 비교한다)
 BlockKind = Literal["text", "kv", "table_row"]
 

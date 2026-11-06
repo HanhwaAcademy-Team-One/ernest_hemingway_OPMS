@@ -801,6 +801,7 @@ def test_split_section_has_the_cr012_defaults(settings: Settings) -> None:
     assert (s.enabled, s.max_candidates, s.min_header_property_terms, s.label_max_chars, s.confirm_stale_days) == (True, 50, 2, 40, 7)
     assert {"품명", "자재명", "제품명", "Item Name"} <= set(s.item_name_headers)  # Q6
     assert not {"규격", "품번", "Part No.", "Material"} & set(s.item_name_headers)  # 치수·번호·재질 칸이 많다
+    assert {"품명 및 규격", "품명/규격", "Product Name", "Description of goods"} <= set(s.item_name_headers)  # 칸 전체 일치 판정용 확장
 
 
 @pytest.mark.parametrize("words", ["[]", "[품명, '-']", "[a]"])

@@ -1674,7 +1674,8 @@ export interface SplitReason {
     | "table_and_sections"
     | "hidden_headings"
     | "no_shared_property"
-    | "class_rows_without_item_column";
+    | "class_rows_without_item_column"
+    | "unclassified_table_rows";
   message: string;
 }
 /**

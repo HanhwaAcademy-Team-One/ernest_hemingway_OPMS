@@ -16,6 +16,7 @@ SPLIT_VIEWS = {
     "spec09_table_rows": ex.split_view_table_rows,
     "spec10_sections_confirmed": ex.split_view_sections_confirmed,
     "ambiguous_single": ex.split_view_ambiguous_single,
+    "unclassified_table": ex.split_view_unclassified_table,
 }
 
 

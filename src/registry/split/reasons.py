@@ -12,4 +12,5 @@ REASON_MESSAGES: dict[SplitReason, str] = {
                        "제목으로 나누지 못했습니다.",
     "no_shared_property": "제목 구역마다 다루는 속성이 서로 달라(치수 구역·재질 구역처럼) 부품 하나의 사양서일 수 있어 나누지 않았습니다.",
     "class_rows_without_item_column": "품명 칸이 없는 표에 부품 이름이 든 행이 여럿 있어 나누지 않았습니다.",
+    "unclassified_table_rows": "표에 데이터 행이 여럿 있지만 부품 이름 칸을 찾지 못해 나누지 않았습니다. 행마다 다른 부품인지 확인해 주세요.",
 }

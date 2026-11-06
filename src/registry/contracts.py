@@ -546,7 +546,7 @@ class DocumentView(ContractModel):
 SPLIT_EXCLUDE_MAX = 50  # settings split.max_candidates와 같다(테스트가 비교한다)
 SplitReasonCode = Literal[
     "multiple_candidates", "multiple_part_tables", "table_and_sections", "hidden_headings",
-    "no_shared_property", "class_rows_without_item_column",
+    "no_shared_property", "class_rows_without_item_column", "unclassified_table_rows",
 ]  # split.SplitReason(U2c)과 같다(get_args 비교 테스트)
 SplitAllowed = Literal["split_proposal", "split_alternative", "no_split"]
 

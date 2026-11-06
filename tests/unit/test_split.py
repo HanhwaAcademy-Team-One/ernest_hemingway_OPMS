@@ -15,7 +15,7 @@ import pytest
 from registry.config import PROJECT_ROOT, Settings, SplitSettings
 from registry.parsing.base import DocLayout, ParseError, ParserRegistry, build_parsers
 from registry.parsing.text import TextParser
-from registry.split import DocPlan, SplitProposal, needs_confirmation, plan_candidates, propose
+from registry.split import DocPlan, SplitDecision, SplitProposal, decide, needs_confirmation, plan_candidates, propose
 from registry.split.rules import candidate_label
 from tests.ontology_util import BASE
 
@@ -162,6 +162,102 @@ def test_class_rows_in_a_table_without_item_column_stay_ambiguous(parsers: Parse
     assert [len(c.block_ids) for c in proposal.alternative.candidates] == [1, 1]  # 클래스 표기 행만 후보, 나머지는 공통
     assert len(proposal.alternative.candidates[0].common_block_ids) == 1
     assert needs_confirmation(proposal)
+
+
+UNNAMED_TABLE = ("| 내역 | 수량 | 단가 |\n| --- | --- | --- |\n| 육각볼트 M10x50 | 100 | 120 |\n"
+                 "| 스프링와셔 M8 | 200 | 20 |\n| 육각너트 M10 | 100 | 35 |\n")
+
+
+def test_table_rows_without_a_name_column_wait_for_confirmation(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """이름 칸을 못 찾은 표에 데이터 행이 여럿이면 모르는 채로 한 부품이라 하지 않고 묻는다(데이터 행마다 후보인 안을 남긴다)."""
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "unnamed.md", f"협력사: 한빛정밀\n\n{UNNAMED_TABLE}"))
+    assert proposal.recommended == "single" and proposal.split is None
+    assert proposal.reasons == ["unclassified_table_rows"] and proposal.signals["ambiguous"] is True and needs_confirmation(proposal)
+    assert proposal.alternative is not None and proposal.alternative.method == "table_rows"
+    assert [len(c.block_ids) for c in proposal.alternative.candidates] == [1, 1, 1]
+    assert texts(proposal, proposal.alternative.candidates[0].common_block_ids) == ["협력사: 한빛정밀"]
+
+
+def test_two_data_rows_are_enough_and_one_is_not(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    two = "| 내역 | 수량 |\n| --- | --- |\n| 육각볼트 M10 | 100 |\n| 스프링와셔 M8 | 200 |\n"
+    one = "| 내역 | 수량 |\n| --- | --- |\n| 육각볼트 M10 | 100 |\n"
+    assert proposal_of(parsers, cfg, write(tmp_path, "two.md", two)).reasons == ["unclassified_table_rows"]
+    single = proposal_of(parsers, cfg, write(tmp_path, "one.md", one))
+    assert single.recommended == "single" and single.reasons == [] and not needs_confirmation(single)
+
+
+def test_attribute_table_with_an_unknown_header_is_not_asked_about(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """첫 열이 속성 이름이면 머리글을 몰라도 한 부품의 속성표다."""
+    path = write(tmp_path, "attrs.md", "| 구분 | 내용 |\n| --- | --- |\n| 길이 | 50 |\n| 재질 | SUS304 |\n| 나사 규격 | M10 |\n")
+    proposal = proposal_of(parsers, cfg, path)
+    assert proposal.recommended == "single" and proposal.reasons == [] and not needs_confirmation(proposal)
+
+
+def test_a_table_with_a_name_column_keeps_the_existing_path(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """품명 칸이 있으면 규칙 1이 판정한다: 이름이 있는 행이 하나뿐이면 새 이유로 되묻지 않는다."""
+    path = write(tmp_path, "one-named.md", "| 품명 | 비고 |\n| --- | --- |\n| 육각볼트 | M10 |\n|  | 전 품목 SUS304 |\n")
+    proposal = proposal_of(parsers, cfg, path)
+    assert proposal.recommended == "single" and proposal.reasons == [] and not needs_confirmation(proposal)
+
+
+def test_class_rows_reason_wins_over_the_unclassified_rows_reason(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    path = write(tmp_path, "bom.md", "| 구분 | 내용 | 수량 |\n| --- | --- | --- |\n| 1 | 육각볼트 M10 | 100 |\n"
+                 "| 2 | 육각플랜지볼트 M8 | 50 |\n| 3 | 비고 | 1 |\n")
+    assert proposal_of(parsers, cfg, path).reasons == ["class_rows_without_item_column"]
+
+
+def test_sections_that_split_win_over_a_small_unnamed_table(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """제목 섹션이 나누는 문서는 그대로 sections로 확인한다(섹션 안의 작은 표가 이유를 바꾸지 않는다)."""
+    table = "| 내역 | 수량 |\n| --- | --- |\n| 가 | 1 |\n| 나 | 2 |\n"
+    text = MIXED_SECTIONS.replace("길이: 50", f"길이: 50\n\n{table}")
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "sections.md", text))
+    assert proposal.recommended == "sections" and proposal.reasons == ["multiple_candidates"]
+
+
+def test_two_unnamed_tables_are_asked_about_without_an_alternative(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "two.md", f"{UNNAMED_TABLE}\n중간 문단\n\n{UNNAMED_TABLE}"))
+    assert proposal.recommended == "single" and proposal.reasons == ["unclassified_table_rows"] and proposal.alternative is None
+
+
+def test_too_many_unnamed_rows_are_asked_about_without_failing(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """나누지 않는 안이라 상한을 넘어도 실패시키지 않는다(안만 남기지 않는다)."""
+    rows = "".join(f"| 내역{i:03d} | {i} |\n" for i in range(cfg.max_candidates + 1))
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "many.md", f"| 내역 | 수량 |\n| --- | --- |\n{rows}"))
+    assert proposal.reasons == ["unclassified_table_rows"] and proposal.alternative is None
+
+
+def test_disabled_split_does_not_ask_about_unnamed_tables(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    off = cfg.model_copy(update={"enabled": False})
+    proposal = propose(parsers.layout(write(tmp_path, "unnamed.md", UNNAMED_TABLE)), BASE, off, VERSION)
+    assert proposal.reasons == [] and not needs_confirmation(proposal)
+
+
+def test_unnamed_csv_and_excel_tables_are_asked_about_too(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    csv_path = write(tmp_path, "unnamed.csv", "내역,수량,단가\n육각볼트 M10x50,100,120\n스프링와셔 M8,200,20\n")
+    xlsx_path = tmp_path / "unnamed.xlsx"
+    book = openpyxl.Workbook()
+    for row in (["내역", "수량", "단가"], ["육각볼트 M10x50", 100, 120], ["스프링와셔 M8", 200, 20]):
+        book.active.append(row)
+    book.save(xlsx_path)
+    for path in (csv_path, xlsx_path):
+        proposal = proposal_of(parsers, cfg, path)
+        assert proposal.reasons == ["unclassified_table_rows"], path.name
+        assert proposal.alternative is not None and len(proposal.alternative.candidates) == 2, path.name
+
+
+def test_the_unnamed_table_alternative_can_be_chosen(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "unnamed.md", UNNAMED_TABLE))
+    plan = decide(proposal, SplitDecision("split", use="alternative"))
+    assert plan.method == "table_rows" and [c.candidate_no for c in plan.candidates] == [1, 2, 3]
+    assert decide(proposal, SplitDecision("no_split")).method == "single"
+
+
+def test_new_header_words_make_a_name_column(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """칸 전체 일치 판정에 필요한 흔한 머리글('품명 및 규격' 등)은 품명 칸이라 바로 나뉜다(확인은 받는다)."""
+    for word in ("품명 및 규격", "품명/규격", "Product Name", "Description of goods"):
+        path = write(tmp_path, "quote.md", f"| {word} | 수량 |\n| --- | --- |\n| 스프링와셔 M8 | 10 |\n| 평와셔 M8 | 20 |\n")
+        proposal = proposal_of(parsers, cfg, path)
+        assert proposal.recommended == "table_rows" and proposal.reasons == ["multiple_candidates"], word
 
 
 def test_two_part_list_tables_are_ambiguous(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:

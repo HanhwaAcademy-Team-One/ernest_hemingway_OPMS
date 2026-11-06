@@ -1408,6 +1408,19 @@ State 그래프 입력 키 셋(`candidate_no`·`candidate_block_ids`·`common_bl
 | `tests/unit/test_upload_batch.py` | 허용 확장자 집합에 `csv` | 업로드 형식 추가 |
 | `tests/api_util.py` | 파서 조립에 `settings.split` | `build_parsers(upload, split)`로 시그니처가 넓어졌다 |
 
+### 분할 규칙 보강: 모르면 사람에게 묻는다 (11/06)
+
+사용자는 자유 양식 문서를 유동적으로 처리하길 원한다. 결정(11/06): **부품이 여럿일 수 있는 구조는 모두 분할 확인으로 보낸다.** 확인은 클릭 한 번이고 틀려도 고칠 수 있으며, 확인 없이 섞여 등록되는 쪽이 더 위험하다. 승인된 변경은 셋이다: ① settings `split.item_name_headers` 확장 ② `contracts.SplitReasonCode`에 일곱째 이유 코드 `unclassified_table_rows` 추가(계약 변경, 호환 검사 통과로 계약 버전 "5" 유지) ③ 분할 규칙 변경. State·Protocol·운영 DB 스키마·의존성은 바꾸지 않았다.
+
+| # | 결정 | 근거 |
+| --- | --- | --- |
+| R1 | 품명 칸이 없고 부품 목록형도 속성표도 아닌 표에 데이터 행이 2개 이상이면 `single` + `ambiguous` + `unclassified_table_rows`(확인 대기), 데이터 행마다 후보인 `table_rows` 안을 `alternative`로 남긴다. 규칙은 `DEFAULT_RULES`의 마지막(`unclassified_table_rule`)이라 `class_rows_without_item_column`·제목 섹션 판단이 먼저다 | 규칙 1의 부품 목록형 판정(품명 칸 단어·속성 머리글 2개)을 못 넘는 자유 양식 표가 조용히 부품 하나로 처리되던 구멍. 제목 섹션이 나누는 문서까지 이 이유로 바꾸지 않으려고 마지막에 뒀다 |
+| R2 | 측정: 기존 문서 33건(`data/specs` 8 + `data/samples` 25)과 `tests/fixtures` 문서 4건 중 새로 확인 대기가 되는 문서 0건 | 표가 있는 문서는 데이터 행 1개짜리 8건(+ fixtures 1건)과 속성표 3건뿐이라 임계값(새 settings 키)을 두지 않았다. 행 수 하한 2는 모듈 상수 `MIN_TABLE_ROWS`(`ATTRIBUTE_FIRST_COLUMN_RATIO`와 같은 방식) |
+| R3 | 이유 문구는 코드별 고정 문구(`REASON_MESSAGES`)라 행 수(N)를 넣지 않고 '여럿'이라 쓴다 | 문구를 요청마다 만들면 문구 표와 계약 예시·get_args 동기 테스트의 틀이 달라진다. 행 수는 확인 화면이 `alternative`의 후보 수로 보인다 |
+| R4 | 표가 둘 이상 걸리면 `alternative`를 남기지 않고, 후보 수가 `split.max_candidates`를 넘으면 안만 버린다 | 어느 표인지 정할 수 없고, 나누지 않는 안이라 상한 초과가 `ParseError`가 되면 안 된다 |
+| R5 | `split.item_name_headers`에 '품명 및 규격'·'품명/규격'·'품목 및 규격'·'자재 품명'·'자재명 및 규격'·'부품명 및 규격'·'Product Name'·'Material Name'·'Part Description'·'Description of goods' 열 개를 더했다. '규격'·'품번'·'Part No.'·'Material' 단독은 그대로 넣지 않는다(Q6) | 머리글 판정이 칸 전체 일치라 흔한 복합 머리글을 목록에 둬야 한다. 정규화(`normalize_term`) 뒤 같은 표기는 하나만 둔다 |
+| R6 | 줄글 문서(표·제목 없음)는 이번에도 `single`이다 | 규칙으로 알 수 없다. LLM 분할 보조는 후속 CR(LLM 출력도 같은 분할 확인을 지난다) |
+
 ### 분할 확인 운영 절차
 
 1. 업로드(A-01·A-26·CLI `run`)는 지금처럼 검토 건 하나(후보 1, `uploaded`)를 만든다. 처리 시작(자동 시작·A-02·CLI)의 계획 단계가 분할안을 만든다.
