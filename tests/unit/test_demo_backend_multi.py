@@ -89,3 +89,43 @@ def test_demo_waits_for_confirmation_then_each_candidate_gets_its_own_gold_revie
         want = expected.run_of(number).payload
         assert want is not None
         assert stored_payload(api, task["review_id"]) == {k: v for k, v in want.items() if k not in IDS}, number
+
+
+@pytest.mark.parametrize("stem", MULTI_SPECS)
+def test_demo_flow_through_the_split_api(demo: tuple[Api, Backend], stem: str, tmp_path: Path) -> None:
+    """화면과 같은 길: 업로드 → 자동 시작 → 목록의 확인 대기 → A-36 → A-37 → 후보마다 A-04가 gold와 같다."""
+    api, _ = demo
+    gold = load_gold(stem)
+    doc = api.upload(gold["source"], **{k: v for k, v in gold["inputs"].items() if v})
+    assert doc.status_code == 201, doc.text
+    doc_id = doc.json()["doc_id"]
+    starter = AutoStarter(api.services, AutoStartSettings(enabled=True, max_waiting=20, retry_seconds=30))
+    assert starter.feed_once() == 1
+    api.run()
+
+    pending = api.client.get("/api/v1/documents", params={"plan_state": "proposed"}).json()
+    assert [d["doc_id"] for d in pending["items"]] == [doc_id] and pending["items"][0]["plan_state"] == "proposed"
+    assert api.process(doc_id).status_code == 409  # SPLIT_CONFIRM_REQUIRED
+
+    view = api.client.get(f"/api/v1/documents/{doc_id}/split").json()
+    assert view["plan_state"] == "proposed" and view["allowed"] == ["split_proposal", "no_split"]
+    assert [c["candidate_no"] for c in view["proposal"]["candidates"]] == [c["candidate_no"] for c in gold["plan"]["candidates"]]
+
+    done = api.client.post(f"/api/v1/documents/{doc_id}/split", json={"action": "split", "reviewer": "kim"})
+    assert done.status_code == 200, done.text
+    assert api.client.get(f"/api/v1/documents/{doc_id}/split").json()["allowed"] == []  # 확인됨: 읽기 전용
+    assert api.client.post(f"/api/v1/documents/{doc_id}/split", json={"action": "split", "reviewer": "kim"}).status_code == 409
+    assert starter.feed_once() == len(gold["plan"]["candidates"])
+    api.run()
+
+    expected = run_gold_multi(stem, tmp_path)
+    detail = api.client.get(f"/api/v1/documents/{doc_id}/status").json()
+    assert [c["candidate_no"] for c in detail["candidates"]] == [c["candidate_no"] for c in gold["plan"]["candidates"]]
+    for summary in detail["candidates"]:
+        number = summary["candidate_no"]
+        draft = api.draft(summary["review_id"])
+        assert draft["document"]["candidate"]["candidate_no"] == number
+        assert draft["document"]["candidate"]["candidate_count"] == len(detail["candidates"])
+        want = expected.run_of(number).payload
+        assert want is not None
+        assert {k: v for k, v in draft.items() if k in want and k not in IDS} == {k: v for k, v in want.items() if k not in IDS}, number
