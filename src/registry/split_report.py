@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from registry.proposals.draft import escape_text
 from registry.split import REASON_MESSAGES, CandidatePlan, SplitOption, SplitProposal
-from registry.stores.doc_plan import PLAN_PROPOSED, DocPlanRecord
+from registry.stores.doc_plan import FIRST_CANDIDATE_NO, PLAN_PROPOSED, DocPlanRecord
 from registry.stores.ops_repo import ReviewTaskRecord, SourceDocRecord
 
 LABEL_SHOWN_CHARS = 60  # 표시 이름을 출력에 싣는 상한(저장된 이름은 split.label_max_chars로 이미 잘려 있다)
@@ -67,6 +67,6 @@ def candidate_lines(tasks: Sequence[ReviewTaskRecord]) -> list[str]:
     """후보 표(번호·review_no·표시 이름·상태·클래스). 후보 번호 순으로 받는다."""
     lines = ["후보 | review_no | 표시 이름 | 상태 | 클래스"]
     for task in tasks:
-        lines.append(f"{task['candidate_no'] or 1} | {task['review_no']} | {_text(task['candidate_label'], LABEL_SHOWN_CHARS)} | "
+        lines.append(f"{task['candidate_no'] or FIRST_CANDIDATE_NO} | {task['review_no']} | {_text(task['candidate_label'], LABEL_SHOWN_CHARS)} | "
                      f"{task['status']} | {task['class_code'] or '-'}")
     return lines

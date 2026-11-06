@@ -8,8 +8,9 @@ import json
 import sys
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, cast
 
 import typer
 from langchain_core.runnables import RunnableConfig, RunnableLambda
@@ -36,6 +37,7 @@ from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import AmbiguousDisplayNo, SourceDocRecord, SqlOpsRepo, TaskStatus
 from registry.sources.audit import SourceFindings
 from registry.split import InvalidSplitDecision, SplitDecision, SplitTooFew
+from registry.split.model import SplitUse
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.plan_audit import PlanFindings  # CR-012 검사 15
 from registry.stores.registry_audit import ProvenanceFindings
@@ -63,6 +65,15 @@ migrate_app = typer.Typer(no_args_is_help=True, help=f"저장된 데이터 모�
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
+
+
+class SplitUseChoice(str, Enum):
+    """split confirm --use의 선택지. 값은 split.model.SplitUse와 같다(Typer가 검사한다, 테스트가 get_args로 비교한다)."""
+
+    proposal = "proposal"
+    alternative = "alternative"
+
+
 split_app = typer.Typer(no_args_is_help=True, help="분할 확인(CR-012): 한 문서에 부품이 여럿일 수 있을 때 나눌지 확인한다")
 app.add_typer(split_app, name="split")
 
@@ -391,7 +402,7 @@ def split_confirm(
     document: Annotated[str, typer.Argument(help="doc_id 또는 doc_no(doc-0001)")],
     reviewer: Annotated[str, typer.Option(callback=_check_reviewer, help=f"확인하는 사람 이름(1~{REVIEWER_MAX_LEN}자)")],
     no_split: Annotated[bool, typer.Option("--no-split", help="나누지 않는다(문서 전체가 후보 1개)")] = False,
-    use: Annotated[str, typer.Option(help="proposal|alternative. 규칙이 물러난 안으로 나누려면 alternative")] = "proposal",
+    use: Annotated[SplitUseChoice, typer.Option(help="규칙이 물러난 안으로 나누려면 alternative")] = SplitUseChoice.proposal,
     exclude: Annotated[str, typer.Option(help="나누는 안에서 뺄 후보 번호(쉼표). 뺀 후보의 블록은 모든 후보의 공통 블록이 된다")] = "",
     run: Annotated[bool, typer.Option("--run", help="확정한 뒤 이 문서의 uploaded 검토 건을 후보 번호 순으로 바로 처리한다")] = False,
 ) -> None:
@@ -399,9 +410,7 @@ def split_confirm(
 
     확정하면 형제 검토 건이 uploaded로 생긴다. 서버 자동 시작이 켜져 있으면 서버가 이어서 처리하고, --run이면 이 명령이
     후보 번호 순으로 직접 처리한다(서버가 먼저 잡은 건은 건너뛴다)."""
-    if use not in ("proposal", "alternative"):
-        raise typer.BadParameter("proposal 또는 alternative여야 합니다", param_hint="--use")
-    decision = SplitDecision(action="no_split" if no_split else "split", use=use,  # type: ignore[arg-type]
+    decision = SplitDecision(action="no_split" if no_split else "split", use=cast(SplitUse, use.value),
                              exclude=_exclude_numbers(exclude))
     with _pipeline() as (graph, ctx), _part_no_errors():
         doc = _split_doc(ctx, document)

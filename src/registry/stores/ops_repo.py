@@ -45,7 +45,7 @@ from sqlalchemy.pool import StaticPool
 from registry import dburl
 from registry.review_queue import DRAFT_OVERRIDDEN_GROUPS, PENDING_EDITS, QUEUE_GROUPS
 from registry.stores.doc_plan import (
-    FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_METHODS, PLAN_PROPOSED, DocPlanRecord, SiblingTask,
+    AWAITING_FIRST_STATUS, FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_METHODS, PLAN_PROPOSED, DocPlanRecord, SiblingTask,
 )
 
 if TYPE_CHECKING:
@@ -1665,7 +1665,7 @@ class SqlOpsRepo:
     def confirm_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord, siblings: Sequence[SiblingTask], *,
                      decided_by: str, decision: dict[str, Any]) -> bool:
         return self._write_plan(doc_id, first_review_id, plan, siblings, awaiting=(decided_by, decision),
-                                first_status="uploaded")
+                                first_status=AWAITING_FIRST_STATUS)
 
     def _write_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord, siblings: Sequence[SiblingTask], *,
                     awaiting: tuple[str, dict[str, Any]] | None, first_status: TaskStatus | None) -> bool:
@@ -1700,7 +1700,7 @@ class SqlOpsRepo:
             with self.write_session() as s:
                 if s.execute(stmt).rowcount != 1:  # type: ignore[attr-defined]
                     return False
-                if not _transition(s, first_review_id, ["processing"], "uploaded", {"current_stage": None}):
+                if not _transition(s, first_review_id, ["processing"], AWAITING_FIRST_STATUS, {"current_stage": None}):
                     raise _PlanLost
         except _PlanLost:
             return False

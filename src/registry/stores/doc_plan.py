@@ -19,6 +19,7 @@ PLAN_SECTIONS = "sections"
 PLAN_METHODS = (PLAN_TABLE_ROWS, PLAN_SECTIONS, PLAN_SINGLE)
 
 FIRST_CANDIDATE_NO = 1  # 업로드 때 만든 검토 건이 후보 1이다(M1)
+AWAITING_FIRST_STATUS = "uploaded"  # 확인 대기(proposed) 문서의 후보 1이 있어야 하는 상태(record_proposal이 돌려놓고 confirm_plan이 요구한다)
 
 
 class CandidateColumns(TypedDict):

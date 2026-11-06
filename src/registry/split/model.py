@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 SplitMethod = Literal["table_rows", "sections", "single"]
 OptionMethod = Literal["table_rows", "sections"]  # single이 아닌 분할 방법
+SplitUse = Literal["proposal", "alternative"]  # 확인 때 고르는 안: 규칙의 분할안 / 규칙이 물러난 안
 SplitReason = Literal[
     "multiple_candidates", "multiple_part_tables", "table_and_sections", "hidden_headings",
     "no_shared_property", "class_rows_without_item_column",
@@ -129,5 +130,5 @@ class SplitProposal:
 @dataclass(frozen=True)
 class SplitDecision:
     action: Literal["split", "no_split"]
-    use: Literal["proposal", "alternative"] = "proposal"
+    use: SplitUse = "proposal"
     exclude: tuple[int, ...] = ()  # 분할안(고른 안)의 후보 번호

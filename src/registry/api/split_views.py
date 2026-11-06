@@ -17,7 +17,7 @@ from registry.contracts import (
     SplitDecisionRecord, SplitOptionView, SplitProposalView, SplitReason as SplitReasonView,
 )
 from registry.split import REASON_MESSAGES, SplitOption, SplitProposal
-from registry.stores.doc_plan import PLAN_PROPOSED, PLAN_SECTIONS, PLAN_TABLE_ROWS, DocPlanRecord
+from registry.stores.doc_plan import PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SECTIONS, PLAN_TABLE_ROWS, DocPlanRecord
 from registry.stores.ops_repo import ReviewTaskRecord, SourceDocRecord
 
 MIN_CANDIDATES = 2  # 후보가 이 수 이상인 문서만 candidate를 채운다(후보 1/1은 보이지 않는다, v1.3)
@@ -91,7 +91,7 @@ def split_proposal_view(doc: SourceDocRecord, plan: DocPlanRecord | None) -> Spl
     pending = plan.get("plan_status") == PLAN_PROPOSED
     return SplitProposalView(
         doc_id=doc["doc_id"], doc_no=doc["doc_no"], filename=doc["filename"],
-        plan_state="proposed" if pending else "confirmed", recommended=proposal.recommended,
+        plan_state=PLAN_PROPOSED if pending else PLAN_CONFIRMED, recommended=proposal.recommended,
         proposal=_option_view(proposal.split, block_ids) if proposal.split else None,
         alternative=_option_view(proposal.alternative, block_ids) if proposal.alternative else None,
         reasons=[SplitReasonView(code=code, message=REASON_MESSAGES[code]) for code in proposal.reasons],

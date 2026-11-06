@@ -23,7 +23,7 @@ from registry.ontology.compiled import CompiledOntology
 from registry.parsing.base import DocLayoutSource
 from registry.split import CandidatePlan, DocPlan, SplitDecision, SplitMethod, SplitProposal, decide, needs_confirmation, propose
 from registry.stores.doc_plan import (
-    FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SINGLE, CandidateColumns, DocPlanRecord, SiblingTask,
+    AWAITING_FIRST_STATUS, FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SINGLE, CandidateColumns, DocPlanRecord, SiblingTask,
 )
 from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord
 from registry.tracing import thread_location
@@ -161,7 +161,7 @@ def confirm_split(ctx: RegistryContext, doc_id: str, decision: SplitDecision, *,
         raise SplitNotPending(doc_id)
     plan = decide(SplitProposal.from_dict(proposal_json), decision)
     tasks = ops.tasks_of_doc(doc_id)
-    if len(tasks) != 1 or tasks[0]["status"] != "uploaded":  # 확인 대기의 문서는 uploaded인 후보 1뿐이다
+    if len(tasks) != 1 or tasks[0]["status"] != AWAITING_FIRST_STATUS:  # 확인 대기의 문서는 후보 1뿐이다
         raise SplitNotPending(doc_id)
     project = require(ctx.settings, "settings").LANGSMITH_PROJECT
     siblings: list[SiblingTask] = []
