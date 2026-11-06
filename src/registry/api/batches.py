@@ -244,7 +244,7 @@ def _prepare(svc: ApiServices, source: _Source) -> _Prepared:
         raise _archive_invalid(exc) from exc
     skipped.sort(key=lambda s: s.index)
     if not members:
-        raise ApiException(422, "ARCHIVE_EMPTY", "등록할 문서가 없습니다(지원 형식은 md, txt, xlsx입니다)",
+        raise ApiException(422, "ARCHIVE_EMPTY", "등록할 문서가 없습니다(지원 형식은 md, txt, xlsx, csv입니다)",
                            {"skipped": [_skip_view(s) for s in skipped]})
     paths = [path for _, path in plan.accepted] + [s.path for s in plan.skipped if s.reason != "unsafe_path"]
     return _Prepared(members=members, skipped=skipped, paths=paths)

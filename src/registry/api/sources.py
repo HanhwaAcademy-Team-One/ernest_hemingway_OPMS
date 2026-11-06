@@ -27,9 +27,10 @@ from registry.contracts import SourceLineRange, SourceTextView, TextEncoding
 from registry.context import require
 from registry.ops_commands import MIGRATE_SOURCES, RECONCILE_REPORT, RECONCILE_VERIFY_SOURCES
 from registry.parsing.base import ParseError
+from registry.parsing.csv import CsvSpan, csv_spans
 from registry.parsing.text import TextSpan, decode_text, normalized_lines, split_blocks, split_spans
 from registry.sources.media import download_headers, source_kind_of
-from registry.sources.store import STREAM_CHUNK_BYTES, SourceFileStore, SourceMissing, sha256_stream
+from registry.sources.store import STREAM_CHUNK_BYTES, SourceFileStore, SourceMissing, ext_of_key, sha256_stream
 from registry.stores.ops_repo import SourceDocRecord
 
 log = logging.getLogger(__name__)
@@ -182,7 +183,16 @@ def block_locations(spans: list[TextSpan], text: str, blocks: list[Mapping[str, 
     블록에만 줄 범위를 준다. 투영이 다르면 빈 dict(틀린 줄을 가리키지 않는다)."""
     if [(kind, body) for kind, body, _, _ in spans] != split_blocks(text):
         return {}
-    by_id = {f"b{i}": span for i, span in enumerate(spans, start=1)}
+    return _locate({f"b{i}": span for i, span in enumerate(spans, start=1)}, blocks)
+
+
+def csv_block_locations(spans: list[CsvSpan], blocks: list[Mapping[str, Any]]) -> dict[str, SourceLineRange]:
+    """csv: 블록 id가 r{시작 줄}이므로 csv_spans(CsvParser와 같은 읽기)의 span을 id로 찾는다. 시작~끝 줄이 줄 범위다
+    (따옴표 안 줄바꿈이 있는 레코드는 여러 줄). payload 블록의 kind·text가 span과 같은 블록에만 범위를 준다."""
+    return _locate({f"r{span[2]}": span for span in spans}, blocks)
+
+
+def _locate(by_id: Mapping[str, tuple[str, str, int, int]], blocks: list[Mapping[str, Any]]) -> dict[str, SourceLineRange]:
     out: dict[str, SourceLineRange] = {}
     for block in blocks:
         span = by_id.get(str(block.get("block_id")))
@@ -201,22 +211,33 @@ def _payload_blocks(svc: ApiServices, doc_id: str) -> list[Mapping[str, Any]]:
 
 
 def source_text(svc: ApiServices, doc_id: str) -> SourceTextView:
-    """A-25. md·txt만(엑셀은 415). 파서와 같은 디코딩(ENCODINGS)으로 줄 목록을 주고 블록 → 줄 범위는 서버가 계산한다."""
+    """A-25. md·txt·csv만(엑셀은 415). 파서와 같은 디코딩(ENCODINGS)으로 줄 목록을 주고 블록 → 줄 범위는 서버가 계산한다."""
     doc, key = _stored_doc(svc, doc_id)
     kind = source_kind_of(key)
     if kind != "text":
-        raise ApiException(415, "SOURCE_NOT_TEXT", "텍스트(md·txt) 원본만 원문으로 볼 수 있습니다",
+        raise ApiException(415, "SOURCE_NOT_TEXT", "텍스트(md·txt·csv) 원본만 원문으로 볼 수 있습니다",
                            {"doc_id": doc_id, "source_kind": kind})
     store = require(svc.ctx.sources, "sources")
     max_bytes = svc.settings.upload.max_bytes
     release = _enter(svc)  # 읽기·디코딩·줄 나누기까지 자리 안에서 한다(메모리를 묶는다)
     try:
         text, encoding = _decoded(_read_text_source(store, doc, key, max_bytes), doc_id)
-        locations = block_locations(split_spans(text), text, _payload_blocks(svc, doc_id))
+        locations = _locations(svc, key, text, _payload_blocks(svc, doc_id))
         return SourceTextView(doc_id=doc_id, filename=doc["filename"], encoding=cast(TextEncoding, encoding),
                               lines=normalized_lines(text), locations=locations)
     finally:
         release()
+
+
+def _locations(svc: ApiServices, key: str, text: str, blocks: list[Mapping[str, Any]]) -> dict[str, SourceLineRange]:
+    """원본 형식별 블록 → 줄 범위. csv는 파서와 같은 상한·품명 단어로 읽고, 읽지 못하면 범위를 비운다(틀린 줄을 가리키지 않는다)."""
+    if ext_of_key(key) != "csv":
+        return block_locations(split_spans(text), text, blocks)
+    try:
+        spans = csv_spans(text, svc.settings.split.item_name_headers, svc.settings.upload.max_rows_per_sheet)
+    except ParseError:
+        return {}
+    return csv_block_locations(spans, blocks)
 
 
 def _decoded(data: bytes, doc_id: str) -> tuple[str, str]:

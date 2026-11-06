@@ -296,6 +296,7 @@ def test_nothing_to_register_is_422_with_the_skips(api: Api) -> None:
     assert error(res)["details"] == {"skipped": [{"path": ".DS_Store", "reason": "system_file"},
                                                  {"path": "a.pdf", "reason": "unsupported_type"}]}
     assert error(post_archive(api, make_zip([])))["code"] == "ARCHIVE_EMPTY"
+    assert "csv" in error(post_archive(api, make_zip([])))["message"]
     assert written(api) == NOTHING
 
 
