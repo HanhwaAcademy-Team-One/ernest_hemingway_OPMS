@@ -14,10 +14,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from registry.ontology.terms import normalize_term, term_in_text
+from registry.ontology.terms import MIN_TERM_LENGTH, normalize_term, term_in_text  # MIN_TERM_LENGTH는 이 경로로도 가져온다
 
 Level = Literal["error", "warning"]
-MIN_TERM_LENGTH = 2  # property_seen이 무시하는 짧은 표기의 기준(PRD 10.5절 '정규화 후 2자 미만')
 
 
 class _Frozen(BaseModel):
