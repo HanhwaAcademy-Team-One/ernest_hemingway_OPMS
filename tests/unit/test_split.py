@@ -21,8 +21,9 @@ from tests.ontology_util import BASE
 
 VERSION = "test-v1"
 DATA = PROJECT_ROOT / "data"
+MULTI_SPECS = ("spec_09_mixed_table.csv", "spec_10_mixed_sections.md")  # 여러 부품 사양서(CR-012 gold). 나머지는 모두 single
 CORPUS = sorted(p for d in ("specs", "samples") for p in (DATA / d).iterdir()
-                if p.suffix in {".md", ".txt", ".xlsx"} and p.name != "README.md")
+                if p.suffix in {".md", ".txt", ".xlsx"} and p.name != "README.md" and p.name not in MULTI_SPECS)
 
 
 @pytest.fixture
@@ -375,6 +376,15 @@ def test_every_existing_document_stays_single_without_ambiguity(parsers: ParserR
 
 def test_the_corpus_is_not_empty() -> None:
     assert len(CORPUS) == 8 + 25
+
+
+@pytest.mark.parametrize(("name", "method", "count"), [("spec_09_mixed_table.csv", "table_rows", 5),
+                                                      ("spec_10_mixed_sections.md", "sections", 2)])
+def test_the_multi_part_specs_wait_for_confirmation(parsers: ParserRegistry, cfg: SplitSettings,
+                                                    name: str, method: str, count: int) -> None:
+    proposal = propose(parsers.layout(DATA / "specs" / name), BASE, cfg, VERSION)
+    assert proposal.recommended == method and needs_confirmation(proposal)
+    assert proposal.split is not None and len(proposal.split.candidates) == count
 
 
 def test_rules_never_name_classes_or_properties() -> None:
