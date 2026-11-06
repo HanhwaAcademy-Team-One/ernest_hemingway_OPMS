@@ -88,6 +88,7 @@ def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
     )
     graph = build_graph().compile(checkpointer=InMemorySaver())
     source = PROJECT_ROOT / str(inputs["source_path"])
+    # prepare_run은 문서 계획(분할 확인)을 지나지 않는다: 평가 데이터셋에는 다중 후보 문서가 없다(CR-012 4.9절)
     review_id, graph_input = service.prepare_run(graph, ctx, source, supplier=inputs.get("supplier"),
                                                  supplier_part_no=inputs.get("supplier_part_no"))
     task = require(ctx.ops, "ops").get_review_task(review_id)

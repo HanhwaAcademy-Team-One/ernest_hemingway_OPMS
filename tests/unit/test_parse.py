@@ -207,7 +207,9 @@ def test_graph_records_failed_with_reason(case: str, tmp_path: Path, settings: S
     task = require(ctx.ops, "ops").get_review_task(review_id)
     assert task is not None and task["status"] == "failed"
     assert task["failed_reason"].startswith("ParseError:") and reason in task["failed_reason"]
-    assert graph.get_state({"configurable": {"thread_id": review_id}}).next == ("parse",)  # 이어 실행하면 parse부터
+    # CR-012: 계획 단계(분할 확인 판단)가 그래프 앞에서 문서를 읽으므로 읽기 실패는 그래프가 시작되기 전에 난다.
+    # 체크포인트가 없으면 retry_run이 문서 입력으로 처음부터(계획 단계부터) 다시 돈다
+    assert graph.get_state({"configurable": {"thread_id": review_id}}).next == ()
 
 
 # ------------------------------------------------------------------ 노드
