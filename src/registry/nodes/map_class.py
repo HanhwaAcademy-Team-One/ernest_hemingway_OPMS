@@ -44,8 +44,16 @@ def score(cfg: MappingSettings, direct: bool, distinguishing_ok: bool, competing
     return round(value, w.round_digits)
 
 
+def own_blocks(state: PipelineState) -> list[Block]:
+    """표기 신호(후보 정렬·직접 표기·형제 근거)를 볼 블록. 모든 후보가 함께 읽는 공통 블록은 뺀다(CR-012 M7)."""
+    common = set(state.get("common_block_ids") or [])
+    return [b for b in state["blocks"] if b["block_id"] not in common]
+
+
 def postprocess(snapshot: CompiledOntology, blocks: list[Block], candidates: list[dict[str, Any]],
-                out: ClassMappingOutput, cfg: MappingSettings) -> dict[str, Any]:
+                out: ClassMappingOutput, cfg: MappingSettings, own: list[Block] | None = None) -> dict[str, Any]:
+    """blocks는 인용 검증용(모든 블록), own은 직접 표기·형제 근거를 볼 블록(없으면 blocks)."""
+    own = blocks if own is None else own
     by_id = {b["block_id"]: b for b in blocks}
     codes = {c["class_code"] for c in candidates}
     chosen = out.class_code if out.class_code in codes else None  # ①
@@ -58,8 +66,8 @@ def postprocess(snapshot: CompiledOntology, blocks: list[Block], candidates: lis
     found = {d.prop_key for d in out.distinguishing_found  # ②·③
              if d.prop_key in distinguishing and in_block(by_id, d.quote.block_id, d.quote.quote)}
     distinguishing_ok = all(p in found for p in distinguishing)
-    direct = any(term_in_text(t, b["text"]) for t in leaf["terms"] for b in blocks)  # ⑤
-    sibling_evidence = [p for p in snapshot.sibling_markers(chosen) if snapshot.property_seen(p, blocks)]
+    direct = any(term_in_text(t, b["text"]) for t in leaf["terms"] for b in own)  # ⑤
+    sibling_evidence = [p for p in snapshot.sibling_markers(chosen) if snapshot.property_seen(p, own)]
     signals = {"direct_term": direct, "distinguishing_ok": distinguishing_ok, "competing": competing,
                "sibling_evidence": sibling_evidence}
     return {"class_code": chosen, "class_signals": signals,
@@ -80,13 +88,14 @@ def map_class(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[s
     cfg = require(ctx.settings, "settings").mapping
     snapshot = require(ctx.ontology, "ontology").load(state["ontology_version"])
     blocks = state["blocks"]
-    candidates = rank_candidates(snapshot, blocks, cfg.max_candidates)
+    own = own_blocks(state)
+    candidates = rank_candidates(snapshot, own, cfg.max_candidates)
     prompt = load_prompt("class_mapping")
     messages = prompt.chat().format_messages(candidates=candidates_table(snapshot, candidates), blocks_json=blocks_json(blocks))
     info = runtime.execution_info
     out: ClassMappingOutput = invoke_structured(
         require(ctx.llm, "llm"), require(ctx.llm_budget, "llm_budget"), info.run_id if info else None,
         info.thread_id if info else None, prompt, ClassMappingOutput, messages)
-    result = postprocess(snapshot, blocks, candidates, out, cfg)
+    result = postprocess(snapshot, blocks, candidates, out, cfg, own)
     return {**result, "class_candidates": candidates, "class_reason": out.reason,
             "issues_by_stage": {"map_class": low_confidence(result["class_confidence"], cfg.threshold)}}
