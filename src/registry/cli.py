@@ -35,7 +35,7 @@ from registry.proposals.records import DecisionAudit, DecisionRecord, ProposalRe
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.ops_repo import AmbiguousDisplayNo, SourceDocRecord, SqlOpsRepo, TaskStatus
 from registry.sources.audit import SourceFindings
-from registry.split import InvalidSplitDecision, SplitDecision, SplitProposal, SplitTooFew
+from registry.split import InvalidSplitDecision, SplitDecision, SplitTooFew
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.plan_audit import PlanFindings  # CR-012 검사 15
 from registry.stores.registry_audit import ProvenanceFindings
@@ -175,9 +175,10 @@ def _finish(ctx: RegistryContext, result: service.RunResult) -> None:
     ops = require(ctx.ops, "ops")
     task = ops.get_review_task(result.review_id)
     doc = ops.get_source_doc(task["doc_id"]) if task else None
-    if doc is None or not doc["plan_proposal"]:
+    plan = ops.doc_plan(doc["doc_id"]) if doc else None
+    if doc is None or plan is None or not plan.get("plan_proposal"):
         raise RuntimeError(f"검토 건 {result.review_id}의 분할안을 운영 DB에서 읽을 수 없다")
-    for line in split_report.proposal_lines(doc, SplitProposal.from_dict(doc["plan_proposal"])):
+    for line in split_report.proposal_lines(doc, plan):
         typer.echo(line)
 
 
@@ -370,10 +371,11 @@ def split_show(document: Annotated[str, typer.Argument(help="doc_id 또는 doc_n
     """분할안(권고, 이유, 후보 번호·표시 이름·자기 블록 수)을 보인다. 확인했으면 결정도 보인다."""
     with _pipeline() as (_graph, ctx):
         doc = _split_doc(ctx, document)
-        if not doc["plan_proposal"]:
+        plan = require(ctx.ops, "ops").doc_plan(doc["doc_id"])
+        if plan is None or not plan.get("plan_proposal"):
             typer.echo(f"문서 {doc['doc_no']}에는 분할안이 없습니다(확인이 필요 없었거나 아직 계획하지 않았다)", err=True)
             raise typer.Exit(1)
-        for line in split_report.proposal_lines(doc, SplitProposal.from_dict(doc["plan_proposal"])):
+        for line in split_report.proposal_lines(doc, plan):
             typer.echo(line)
 
 

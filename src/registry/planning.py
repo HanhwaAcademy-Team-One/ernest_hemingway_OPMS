@@ -155,10 +155,11 @@ def confirm_split(ctx: RegistryContext, doc_id: str, decision: SplitDecision, *,
     형제의 review_id(ULID)·review_no·langsmith_thread를 기록 전에 발급한다. 지면 쓰이지 않은 표시 번호에 빈칸이 생긴다(6.3절).
     저장하는 결정은 {action, use, exclude, reviewer}이고 시각은 source_doc.plan_decided_at이다."""
     ops = require(ctx.ops, "ops")
-    doc = ops.get_source_doc(doc_id)
-    if doc is None or doc["plan_status"] != PLAN_PROPOSED or not doc["plan_proposal"]:
+    stored = ops.doc_plan(doc_id)  # 분할안(plan_proposal)을 읽는 유일한 경로
+    proposal_json = stored.get("plan_proposal") if stored else None
+    if stored is None or stored["plan_status"] != PLAN_PROPOSED or not proposal_json:
         raise SplitNotPending(doc_id)
-    plan = decide(SplitProposal.from_dict(doc["plan_proposal"]), decision)
+    plan = decide(SplitProposal.from_dict(proposal_json), decision)
     tasks = ops.tasks_of_doc(doc_id)
     if len(tasks) != 1 or tasks[0]["status"] != "uploaded":  # 확인 대기의 문서는 uploaded인 후보 1뿐이다
         raise SplitNotPending(doc_id)

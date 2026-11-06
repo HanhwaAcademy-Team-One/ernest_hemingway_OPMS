@@ -73,9 +73,13 @@ def task_of(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
 
 
 def doc_of(ctx: RegistryContext, review_id: str) -> dict[str, Any]:
-    doc = require(ctx.ops, "ops").get_source_doc(task_of(ctx, review_id)["doc_id"])
-    assert doc is not None
-    return dict(doc)
+    """문서 행 + 분할안. 분할안(plan_proposal)은 get_source_doc에 실리지 않아 doc_plan으로 읽어 덧붙인다."""
+    ops = require(ctx.ops, "ops")
+    doc_id = task_of(ctx, review_id)["doc_id"]
+    doc = ops.get_source_doc(doc_id)
+    assert doc is not None and "plan_proposal" not in doc
+    plan = ops.doc_plan(doc_id)
+    return {**doc, "plan_proposal": plan["plan_proposal"] if plan else None}
 
 
 def tasks(ctx: RegistryContext, review_id: str) -> list[dict[str, Any]]:

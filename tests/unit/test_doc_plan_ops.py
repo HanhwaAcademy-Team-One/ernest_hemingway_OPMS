@@ -212,6 +212,18 @@ def proposed_doc(ops: SqlOpsRepo, **kw: Any) -> tuple[str, str]:
     return doc_id, review_id
 
 
+def test_doc_reads_do_not_carry_the_proposal_but_doc_plan_does(ops: SqlOpsRepo) -> None:
+    """분할안 사본(plan_proposal)은 문서를 읽을 때마다 따라다니지 않는다. doc_plan(doc_id)만 싣는다."""
+    doc_id, _ = proposed_doc(ops)
+    twin_id, _ = add_doc(ops, name="b.csv")  # 같은 sha256의 다른 문서(먼저 올린 문서 조회 경로)
+    reads = [ops.get_source_doc(doc_id), ops.source_docs_by_ids([doc_id])[doc_id], ops.list_source_docs()[0],
+             ops.find_earlier_doc("0" * 64, twin_id), ops.earlier_docs({twin_id: "0" * 64}).get(twin_id)]
+    assert all(read is not None and "plan_proposal" not in read for read in reads)
+    assert ops.get_source_doc(doc_id)["plan_status"] == PLAN_PROPOSED  # type: ignore[index]  # 나머지 계획 열은 그대로
+    stored = ops.doc_plan(doc_id)
+    assert stored is not None and stored["plan_proposal"] == {"version": "0.3.0", "recommended": "table_rows"}
+
+
 def test_doc_plan_confirm_plan_writes_everything_once(ops: SqlOpsRepo) -> None:
     doc_id, review_id = proposed_doc(ops)
     s2, s3 = sibling(2), sibling(3)

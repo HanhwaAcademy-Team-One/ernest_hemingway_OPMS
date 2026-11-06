@@ -215,8 +215,9 @@ def _source_doc(svc: ApiServices, doc_id: str) -> SourceDocRecord:
 
 
 def split_proposal(svc: ApiServices, doc_id: str) -> SplitProposalView:
-    """A-36. 운영 DB의 문서 행(plan_proposal)만 읽는다(체크포인터·원본 파일을 읽지 않는다)."""
-    return split_proposal_view(_source_doc(svc, doc_id))
+    """A-36. 운영 DB의 문서 행과 계획(doc_plan의 plan_proposal)만 읽는다(체크포인터·원본 파일을 읽지 않는다)."""
+    doc = _source_doc(svc, doc_id)
+    return split_proposal_view(doc, require(svc.ctx.ops, "ops").doc_plan(doc_id))
 
 
 def confirm_split(svc: ApiServices, doc_id: str, body: SplitDecisionIn) -> DocumentView:

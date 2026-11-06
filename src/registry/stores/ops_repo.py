@@ -39,7 +39,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
-from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column
+from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column, undefer
 from sqlalchemy.pool import StaticPool
 
 from registry import dburl
@@ -106,14 +106,14 @@ class SourceDocRecord(TypedDict):
     storage_key: str | None  # CR-006. 보관소 키. null이면 보관하지 않은 문서(평가·테스트·이전 전)
     batch_id: str | None  # CR-006. 묶음 업로드(A-26)로 올린 문서의 묶음
     relative_path: str | None  # CR-006. 묶음 안의 정규화한 상대 경로
-    # CR-012 문서 계획(stores/doc_plan.py DocPlanRecord와 같은 열). plan_status가 null이면 계획 전(이 CR 전 문서 포함)
+    # CR-012 문서 계획(stores/doc_plan.py DocPlanRecord의 열). plan_status가 null이면 계획 전(이 CR 전 문서 포함).
+    # plan_proposal(분할안 전체 사본)은 싣지 않는다: 문서를 읽을 때마다 따라다니지 않게 doc_plan(doc_id)로만 읽는다
     plan_method: str | None
     plan_version: str | None
     candidate_count: int | None
     plan_signals: dict[str, Any] | None
     supplier_part_no_withheld: bool
     plan_status: str | None
-    plan_proposal: dict[str, Any] | None
     plan_decided_by: str | None
     plan_decided_at: str | None
 
@@ -339,7 +339,8 @@ class OpsRepo(Protocol):
 
     # ---- CR-012: 문서 계획(4.6절). 쓰기는 모두 조건부 갱신 + 한 트랜잭션이고, 지면 아무것도 쓰지 않고 False다
     def doc_plan(self, doc_id: str) -> DocPlanRecord | None:
-        """문서의 계획 열. 문서가 없거나 계획 전(plan_status null)이면 None. proposed면 plan_method·plan_version 등은 None이다."""
+        """문서의 계획 열. 문서가 없거나 계획 전(plan_status null)이면 None. proposed면 plan_method·plan_version 등은 None이다.
+        분할안(plan_proposal)을 읽는 유일한 경로다(get_source_doc 등 문서 조회는 싣지 않는다)."""
         ...
 
     def record_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord,
@@ -506,7 +507,8 @@ class SourceDocRow(Base):
     # M9. DB 기본값이 있어야 행이 있는 표에 열을 더할 때와 migrate ops-db(없는 NOT NULL 열)에서 막히지 않는다(G40의 유일한 예외)
     supplier_part_no_withheld: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     plan_status: Mapped[str | None] = mapped_column(String(16))  # proposed(확인 대기)·confirmed
-    plan_proposal: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))  # 분할안과 확인 뒤의 decision
+    # 분할안과 확인 뒤의 decision. 크기가 커서 문서를 읽을 때 따라오지 않는다(deferred). 읽기는 doc_plan(undefer)뿐이다
+    plan_proposal: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), deferred=True)
     plan_decided_by: Mapped[str | None] = mapped_column(String(200))  # 확인한 사람 이름(표시용, 키 아님). = contracts.REVIEWER_MAX_LEN
     plan_decided_at: Mapped[str | None]  # 확인 시각(ISO, 다른 시각 열과 같은 형식)
 
@@ -851,11 +853,10 @@ def _doc(row: SourceDocRow) -> SourceDocRecord:
 
 
 def _plan_fields(row: SourceDocRow) -> dict[str, Any]:
-    """source_doc의 계획 열 아홉(SourceDocRecord·DocPlanRecord의 읽기 형태)."""
+    """source_doc의 계획 열 여덟(plan_proposal 제외. SourceDocRecord·DocPlanRecord의 읽기 형태)."""
     return {"plan_method": row.plan_method, "plan_version": row.plan_version, "candidate_count": row.candidate_count,
             "plan_signals": row.plan_signals, "supplier_part_no_withheld": row.supplier_part_no_withheld,
-            "plan_status": row.plan_status, "plan_proposal": row.plan_proposal, "plan_decided_by": row.plan_decided_by,
-            "plan_decided_at": row.plan_decided_at}
+            "plan_status": row.plan_status, "plan_decided_by": row.plan_decided_by, "plan_decided_at": row.plan_decided_at}
 
 
 def _batch(row: UploadBatchRow) -> UploadBatchRecord:
@@ -1652,8 +1653,10 @@ class SqlOpsRepo:
 
     def doc_plan(self, doc_id: str) -> DocPlanRecord | None:
         with self.read_session() as s:
-            row = s.get(SourceDocRow, doc_id)
-        return None if row is None or row.plan_status is None else _plan_fields(row)  # type: ignore[return-value]
+            row = s.get(SourceDocRow, doc_id, options=[undefer(SourceDocRow.plan_proposal)])
+            if row is None or row.plan_status is None:
+                return None
+            return {**_plan_fields(row), "plan_proposal": row.plan_proposal}  # type: ignore[return-value]
 
     def record_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord,
                     siblings: Sequence[SiblingTask]) -> bool:

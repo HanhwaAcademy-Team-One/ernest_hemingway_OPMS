@@ -388,7 +388,7 @@ def test_documents_with_one_candidate_keep_candidate_null_after_processing(make:
 
 def payloads_by_candidate(api: Api, doc_id: str) -> dict[str, dict[str, Any]]:
     """후보마다 자기 블록 + 공통 블록만 가진 payload(검토 건이 처리됐을 때의 모양)."""
-    stored = api.ops.get_source_doc(doc_id)
+    stored = api.ops.doc_plan(doc_id)
     assert stored is not None and stored["plan_proposal"]
     blocks = {b["block_id"]: b for b in stored["plan_proposal"]["blocks"]}
     return {t["review_id"]: {"blocks": [blocks[i] for i in sorted(blocks, key=list(blocks).index)

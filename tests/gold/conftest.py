@@ -153,9 +153,9 @@ def run_gold_multi(stem: str, work_dir: Path, **ctx_changes: Any) -> MultiGoldRu
     assert first.plan_pending and first.status == "uploaded", f"{stem}: 분할 확인 대기로 끝나야 한다({first.status})"
     task = ops.get_review_task(first.review_id)
     assert task is not None
-    doc = ops.get_source_doc(task["doc_id"])
-    assert doc is not None and doc["plan_proposal"], f"{stem}: 분할안이 기록되지 않았다"
-    proposal = SplitProposal.from_dict(doc["plan_proposal"])
+    stored = ops.doc_plan(task["doc_id"])
+    assert stored is not None and stored["plan_proposal"], f"{stem}: 분할안이 기록되지 않았다"
+    proposal = SplitProposal.from_dict(stored["plan_proposal"])
     tasks_before, thread_before = len(ops.tasks_of_doc(task["doc_id"])), has_thread(graph, first.review_id)
     plan = confirm_split(ctx, task["doc_id"], SplitDecision(action="split"), decided_by="gold")
     runs: list[GoldRun] = []
