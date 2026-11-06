@@ -1,6 +1,7 @@
 // 검토 대기 화면(S-03, CR-004 5.1절)의 쿼리 상태. 주소 검색 매개변수 ↔ A-21 쿼리(ReviewQueueQuery)만 바꾼다.
 // 탭·묶음·정렬 값의 뜻과 거르기는 서버가 한다. 여기 문구표는 화면 텍스트일 뿐 판단이 아니다(StatusChip과 같은 방식).
 import type { ReviewQueueQuery, ReviewReasons } from '../../contract.gen';
+import { FEATURE_SUPPLIERS } from '../../lib/features';
 
 export type QueueTab = NonNullable<ReviewQueueQuery['tab']>;
 export type QueueGroup = ReviewReasons['group'];
@@ -40,7 +41,7 @@ export function parseQueueParams(params: URLSearchParams): QueueState {
     tab: pick(TAB_LABELS, params.get('tab')) ?? 'all',
     group: pick(GROUP_LABELS, params.get('group')),
     classCode: params.get('class') || null,
-    supplier: params.get('supplier') || null,
+    supplier: FEATURE_SUPPLIERS ? params.get('supplier') || null : null, // 협력사를 숨기면 옛 주소의 값도 보내지 않는다(KAN-105)
     order: pick(ORDER_LABELS, params.get('order')) ?? 'oldest',
     page: Number.isInteger(page) && page >= 1 ? page : 1
   };

@@ -10,6 +10,9 @@ import type { DocumentView, UploadBatchView } from '../contract.gen';
 import UploadPage from '../pages/UploadPage';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
+// 이 파일은 협력사를 켠 상태의 업로드를 본다. 끈 상태는 suppliersOff.test.tsx(KAN-105)
+vi.hoisted(() => vi.stubEnv('VITE_FEATURE_SUPPLIERS', 'true'));
+
 async function renderUpload(): Promise<HTMLInputElement> {
   const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]]);
   const { container } = render(

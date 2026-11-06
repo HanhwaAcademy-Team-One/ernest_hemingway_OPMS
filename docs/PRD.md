@@ -457,7 +457,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `class_inconsistent` | validate | settings | state | 클래스 불일치 | 고른 클래스의 구분 속성이 추출 결과에 없음. 그 속성이 필수가 아닐 때만 낸다(필수면 `missing_required`가 같은 사실을 알린다) | |
 | `duplicate_confirmed` | dedupe | settings | state | 확정 중복 | confirmed 후보가 있음. 승인하려면 confirmed 품번에 `link_to`해야 한다는 안내(신규 등록 금지) | |
 | `supplier_part_mismatch` | dedupe | settings | state | 협력사 품번 불일치 | 입력 협력사 품번과 문서에서 읽은 협력사 품번이 다름(입력값을 쓴다). 뼈대에서는 검토 중 고칠 수 없으므로 메시지에 '입력값이 틀렸으면 반려 후 다시 업로드'를 적는다 | |
-| `supplier_unknown` | dedupe | settings | state | 협력사 없음 | 협력사 품번은 있으나 `supplier`가 없어 협력사 품번 조회·연결을 하지 않음. 메시지는 위와 같다 | |
+| `supplier_unknown` | dedupe | settings | state | 협력사 없음 | 협력사 품번은 있으나 `supplier`가 없어 협력사 품번 조회·연결을 하지 않음. 메시지는 위와 같다. `settings.dedupe.report_supplier_unknown`이 false면 내지 않는다(KAN-105) | |
 | `invalid_decision` | review | settings | feedback | 결정 반영 안 됨 | 재개 값이 계약에 맞지 않음(명세 밖 속성, `allowed_actions`에 없는 action, 리프가 아닌 클래스 등) | |
 | `ontology_changed` | review, register | settings | feedback | 규칙 버전 변경 | 판단 중 규칙 버전이 바뀜(표시용. 분기는 `repinned`·`register_outcome`으로) | |
 | `class_removed` | review | settings | state | 클래스 삭제됨 | 재고정한 새 버전에서 현재 클래스가 리프가 아니거나 없음. set_class·reject만 허용 | |
@@ -504,7 +504,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - **재추출 대상(05)**: `retry_count < max_retry`이고 `overrides`가 비어 있을 때(사람이 값을 주기 전)만 계산한다. set_class 직후의 첫 추출은 사람이 값을 준 것이 아니므로 재추출할 수 있다. 오류 이슈 중 코드가 `extract.retryable_codes`에 있는 속성, `evidence_mismatch` 경고가 있는 속성을 모은다. `missing_required`는 그 속성의 라벨·표기가 블록 텍스트에 있을 때만 포함한다. 문서에 흔적이 없는 값을 다시 묻는 것은 날조를 부르기 때문이다.
 - **정규화(04)의 값 규칙**(CR-005): 자료형별 순수 함수(`normalize_decimal`·`normalize_concept`·`normalize_string`·`round_value` 등)는 `src/registry/normalizing.py`에 있고 노드(`nodes/normalize.py`, 원문 고르기와 이슈 변환만)와 부품 속성 검색(`part_search.py`)이 함께 쓴다. **큰 수(BUG-003)**: 읽은 숫자나 단위를 바꾼 값의 정수부가 `MAX_INTEGER_DIGITS`(`sys.float_info.dig`, 15)자리를 넘거나 유한하지 않으면(`is_too_large`, 문자열이 아니라 수로 판정) 숫자로 읽지 않고 원문 그대로 두며 메모 "정수부가 15자리를 넘어 숫자로 읽지 않았습니다"를 남긴다. validate가 기존 `format`("숫자가 아닙니다")으로 알린다(새 이슈 코드 없음). 반올림은 스레드별 `decimal.getcontext()`가 아니라 모듈 문맥 `ROUND_CONTEXT`(정밀도 15 + 15 + 1)로 하고, config가 `normalize.decimal_places`가 그 안에 드는지(`fits_round_context`) 시작할 때 검사한다
 - **유사도(06)**:
-  1. 협력사 품번은 입력값, 없으면 `doc_supplier_part_no`를 쓴다. 둘 다 있고 다르면 입력값을 쓰고 `supplier_part_mismatch`(warning). `supplier`가 없으면 협력사 품번 조회를 하지 않고 `supplier_unknown`(warning). 조회는 비교 키(`normalize_part_no`, 10.3절)로 한다. `:SupplierPart`로 연결된 품번이 있으면 점수 1.0, confirmed, `via=supplier_part_no`, `supplier_part_source`(input·document)로 끝낸다. 문서 출처 confirmed도 담당자에게는 그대로 보이지만, auto 모드는 이것으로 자동 연결하지 않고, 마스터 저장은 사람 확인을 거친다(reserve 3, 10.7절 4).
+  1. 협력사 품번은 입력값, 없으면 `doc_supplier_part_no`를 쓴다. 둘 다 있고 다르면 입력값을 쓰고 `supplier_part_mismatch`(warning). `supplier`가 없으면 협력사 품번 조회를 하지 않고 `supplier_unknown`(warning)(`settings.dedupe.report_supplier_unknown`이 false면 내지 않는다). 조회는 비교 키(`normalize_part_no`, 10.3절)로 한다. `:SupplierPart`로 연결된 품번이 있으면 점수 1.0, confirmed, `via=supplier_part_no`, `supplier_part_source`(input·document)로 끝낸다. 문서 출처 confirmed도 담당자에게는 그대로 보이지만, auto 모드는 이것으로 자동 연결하지 않고, 마스터 저장은 사람 확인을 거친다(reserve 3, 10.7절 4).
   2. 없으면 스냅샷에서 클래스의 `family_root`(핵심 속성을 정의한 조상 클래스, 볼트는 `Bolt`), 그 하위 클래스 코드 목록(`descendants(family_root)`, 형제 클래스 포함), 블로킹 키를 읽는다. 현재 Neo4j의 클래스 계층은 보지 않는다(고정 버전 원칙). 블로킹 키 값이 모두 있으면 `blocking_key`(10.3절)가 같은 `:Part`를, 하나라도 없으면 블로킹 없이 그 클래스 목록 전체를 조회한다.
   3. 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 `KEY_PROPERTY` 값이다. 숫자는 차이를 `normalize.decimal_places` 자리로 반올림한 뒤 허용오차 이하이면 일치(부동소수 경계 방지: 반올림하지 않으면 40 대 39.8의 차가 0.20000000000000284가 되어 0.2를 넘는다), 개념·문자열은 코드 일치. 새 문서 값이 null이고 `candidates`도 없으면 비교에서 뺀다. 모호(`candidates` 있음)면 후보 코드 중 하나가 기존 값과 같을 때 일치로 본다.
   4. 핵심 속성 중 하나라도 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다.
@@ -1873,7 +1873,7 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 0만 진행해라. 끝나면 CLAUDE.md�
    extract: {max_retry: 1, retryable_codes: [format, missing_required, evidence_mismatch],
              retry_missing_only_if_seen: true, evidence_mismatch_confidence_cap: 0.3}
    normalize: {null_tokens: ["none", "null", "n/a", "na", "-", "—", "해당없음"], decimal_places: 2, max_value_length: 64}
-   dedupe: {confirmed: 0.95, suspected: 0.70, top_k: 5}
+   dedupe: {confirmed: 0.95, suspected: 0.70, top_k: 5, report_supplier_unknown: false}
    issue_levels: {low_confidence: warning, evidence_mismatch: warning, ambiguous: warning, inferred: warning,
                   unit_unconvertible: error, unit_assumed: warning, class_inconsistent: warning, unknown_property: warning,
                   duplicate_confirmed: warning, supplier_part_mismatch: warning, supplier_unknown: warning,

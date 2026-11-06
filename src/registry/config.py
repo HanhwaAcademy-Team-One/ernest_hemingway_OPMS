@@ -75,6 +75,7 @@ class DedupeSettings(_Section):
     confirmed: float
     suspected: float
     top_k: int
+    report_supplier_unknown: bool  # 협력사 없이 협력사 품번만 있을 때 supplier_unknown을 낼지(KAN-105)
 
 
 class RetrySettings(_Section):

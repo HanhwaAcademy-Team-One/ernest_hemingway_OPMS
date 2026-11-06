@@ -3,12 +3,15 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ActionView, ClassNode, DraftView, ReviewHistoryView } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import { ACTION_WAIT } from '../api/client';
 import ReviewPage from '../pages/ReviewPage';
 import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Call, type Reply } from './fetchStub';
+
+// 이 파일은 협력사를 켠 상태의 검토 화면을 본다. 끈 상태는 suppliersOff.test.tsx(KAN-105)
+vi.hoisted(() => vi.stubEnv('VITE_FEATURE_SUPPLIERS', 'true'));
 
 function renderReview(reviewId: string) {
   return render(

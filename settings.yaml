@@ -28,6 +28,9 @@ dedupe:
   confirmed: 0.95
   suspected: 0.70
   top_k: 5
+  # 협력사가 없는데 협력사 품번이 있을 때 supplier_unknown(협력사 없음)을 낼지. 협력사를 쓰지 않는 동안은 false(KAN-105)
+  # false여도 협력사가 있으면 협력사 품번 조회는 그대로 한다. 웹의 VITE_FEATURE_SUPPLIERS와 함께 켜고 끈다
+  report_supplier_unknown: false
 
 issue_levels:
   low_confidence: warning

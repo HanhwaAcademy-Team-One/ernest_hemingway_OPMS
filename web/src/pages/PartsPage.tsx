@@ -6,6 +6,7 @@ import type { ClassNode, CriterionError, PartPage, PartSearchPage, PartView } fr
 import { ClassFilterBar } from '../components/ClassPicker';
 import { Button, DownloadButton, ErrorBanner, Icon, PageHeader, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 import { partPath } from '../lib/paths';
+import { FEATURE_SUPPLIERS } from '../lib/features';
 import { MatchCell, SearchPanel, SearchSummary, criterionErrors } from './parts/SearchPanel';
 import { clearSearch, readCriteria, readMode, readPage, searchBody, withPage, writeSearch, type CriterionIn, type SearchMode } from './parts/searchQuery';
 
@@ -89,7 +90,7 @@ export default function PartsPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
-      <PageHeader title="부품 목록 및 상세 사양" sub="검토를 거쳐 등록된 부품과 협력사 품번, 연결 문서를 조회하고 표준 JSON으로 내보냅니다.">
+      <PageHeader title="부품 목록 및 상세 사양" sub={`검토를 거쳐 등록된 부품과 ${FEATURE_SUPPLIERS ? '협력사 품번, ' : ''}연결 문서를 조회하고 표준 JSON으로 내보냅니다.`}>
         <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
           <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
@@ -179,7 +180,7 @@ export default function PartsPage() {
             <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
               <Icon name="ads_click" className="text-outline" size={32} />
               <span className="font-body-md-bold text-body-md-bold text-on-surface">부품을 고르세요</span>
-              <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 부품을 누르면 속성값, 협력사 품번, 연결 문서, 표준 JSON이 여기에 표시됩니다.</span>
+              <span className="font-body-sm text-body-sm text-on-surface-variant">{`왼쪽 목록에서 부품을 누르면 속성값, ${FEATURE_SUPPLIERS ? '협력사 품번, ' : ''}연결 문서, 표준 JSON이 여기에 표시됩니다.`}</span>
             </div>
           )}
         </div>
@@ -286,19 +287,21 @@ function PartDetail({ partNo }: { partNo: string }) {
         </div>
       </div>
 
-      <div className="flex flex-col gap-space-xs">
-        <div className="flex items-center gap-space-xs">
-          <span className="font-body-md-bold text-body-md-bold text-on-surface">협력사 품번</span>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.supplier_parts.length}건</span>
-        </div>
-        {p.supplier_parts.length === 0 && <span className="font-body-sm text-body-sm text-on-surface-variant">연결된 협력사 품번이 없습니다.</span>}
-        {p.supplier_parts.map((s) => (
-          <div key={`${s.supplier}-${s.supplier_part_no}`} className="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
-            <span className="font-body-md-bold text-body-md-bold text-on-surface">{s.supplier_name} <span className="font-tabular-data text-primary">{s.supplier_part_no}</span></span>
-            <span className="font-label-sm text-label-sm text-outline">{{ input: '입력값', document: '문서에서 읽음(확인됨)', seed: '초기 데이터' }[s.source]}</span>
+      {FEATURE_SUPPLIERS && (
+        <div className="flex flex-col gap-space-xs">
+          <div className="flex items-center gap-space-xs">
+            <span className="font-body-md-bold text-body-md-bold text-on-surface">협력사 품번</span>
+            <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.supplier_parts.length}건</span>
           </div>
-        ))}
-      </div>
+          {p.supplier_parts.length === 0 && <span className="font-body-sm text-body-sm text-on-surface-variant">연결된 협력사 품번이 없습니다.</span>}
+          {p.supplier_parts.map((s) => (
+            <div key={`${s.supplier}-${s.supplier_part_no}`} className="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
+              <span className="font-body-md-bold text-body-md-bold text-on-surface">{s.supplier_name} <span className="font-tabular-data text-primary">{s.supplier_part_no}</span></span>
+              <span className="font-label-sm text-label-sm text-outline">{{ input: '입력값', document: '문서에서 읽음(확인됨)', seed: '초기 데이터' }[s.source]}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center gap-space-xs">

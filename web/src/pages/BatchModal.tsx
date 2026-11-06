@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { downloadBatchSource, getUploadBatch } from '../api/client';
 import type { BatchSkipView, UploadBatchRef, UploadBatchView } from '../contract.gen';
 import { Button, DownloadButton, ErrorBanner, Modal, asError, formatDate, type ShownError } from '../components/ui';
+import { FEATURE_SUPPLIERS } from '../lib/features';
 
 /** 건너뜀 이유의 표시 이름(계약 BatchSkipReason 전부) */
 export const SKIP_REASON_LABELS: Record<BatchSkipView['reason'], string> = {
@@ -44,7 +45,7 @@ export default function BatchModal({ batch, onClose }: { batch: UploadBatchRef; 
         <div className="flex flex-col gap-space-sm">
           <dl className="grid grid-cols-[auto_1fr] gap-x-space-md gap-y-1 font-body-sm text-body-sm">
             <dt className="text-outline">종류</dt><dd className="text-on-surface">{view.kind === 'archive' ? '압축 파일' : '폴더'}</dd>
-            <dt className="text-outline">협력사</dt><dd className="text-on-surface">{view.supplier ?? '사내 문서'}</dd>
+            {FEATURE_SUPPLIERS && <><dt className="text-outline">협력사</dt><dd className="text-on-surface">{view.supplier ?? '사내 문서'}</dd></>}
             <dt className="text-outline">상태</dt><dd className="text-on-surface">{STATUS_LABEL[view.status]}</dd>
             <dt className="text-outline">올린 시각</dt><dd className="text-on-surface font-tabular-data">{formatDate(view.uploaded_at)}</dd>
             <dt className="text-outline">문서</dt><dd className="text-on-surface font-semibold">{view.documents.length}건</dd>

@@ -7,6 +7,7 @@ import {
 } from '../components/ui';
 import { partPath, reviewPath } from '../lib/paths';
 import BatchModal from './BatchModal';
+import { FEATURE_SUPPLIERS } from '../lib/features';
 
 const POLL_MS = 2000;
 const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
@@ -263,7 +264,7 @@ export default function StatusPage() {
                       <div className="flex flex-col">
                         <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
                         {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
-                        <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
+                        {FEATURE_SUPPLIERS && <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>}
                         {d.batch && (
                           <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
                             className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">

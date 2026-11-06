@@ -1,7 +1,8 @@
 """06 dedupe. 이름이 아니라 정규화된 핵심 속성으로 기존 품번과의 중복·유사를 찾는다(PRD 7절 '유사도' 1~8, Step 7).
 
 1 협력사 품번(입력값, 없으면 문서에서 읽은 값)이 supplier의 :SupplierPart로 연결돼 있으면 그 품번이 confirmed(점수 1.0)
-  입력과 문서 값이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 조회하지 않고 supplier_unknown
+  입력과 문서 값이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 조회하지 않고
+  supplier_unknown(settings.dedupe.report_supplier_unknown이 true일 때만. false면 이슈 없이 조회만 하지 않는다, KAN-105)
 2~5 없으면 고정 버전 스냅샷의 family_root·하위 클래스·blocking_key(similarity.dedupe_scope, CR-004 D22)로 후보를 조회하고
   similarity.score_candidates로 판정
 6 confirmed가 있으면 duplicate_confirmed  8 후보마다 조회 때 읽은 핵심 속성값을 part_values로 남긴다
@@ -62,9 +63,10 @@ def dedupe(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
     supplier = state.get("supplier")
     duplicates: list[DupCandidate] = []
     if spn and not supplier:
-        issues.append(make_issue("dedupe", "supplier_unknown", None,
-                                 f"협력사 품번 {spn}은(는) 있으나 협력사가 없어 협력사 품번으로 찾지 않았습니다. {RESUBMIT}",
-                                 data={"supplier_part_no": spn}))
+        if settings.dedupe.report_supplier_unknown:  # 협력사를 쓰지 않는 동안은 끈다. 꺼도 아래 조회는 하지 않는다(KAN-105)
+            issues.append(make_issue("dedupe", "supplier_unknown", None,
+                                     f"협력사 품번 {spn}은(는) 있으나 협력사가 없어 협력사 품번으로 찾지 않았습니다. {RESUBMIT}",
+                                     data={"supplier_part_no": spn}))
     elif spn and supplier and class_code and (found := products.find_by_supplier_part(supplier, spn)):
         part = products.get_part(found)
         if part is not None:

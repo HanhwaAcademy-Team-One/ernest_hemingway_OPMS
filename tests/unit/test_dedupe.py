@@ -53,6 +53,13 @@ def issue_codes(out: dict[str, Any]) -> list[str]:
     return [i["code"] for i in out["issues_by_stage"]["dedupe"]]
 
 
+def supplier_unknown_on(ctx: RegistryContext) -> RegistryContext:
+    """supplier_unknown을 내는 설정(협력사를 쓸 때의 동작). 운영 기본값은 끔이다(KAN-105)"""
+    assert ctx.settings is not None
+    dedupe_cfg = ctx.settings.dedupe.model_copy(update={"report_supplier_unknown": True})
+    return dataclasses.replace(ctx, settings=ctx.settings.model_copy(update={"dedupe": dedupe_cfg}))
+
+
 def test_exact_key_props_are_confirmed_with_seed_part_values(ctx: RegistryContext) -> None:
     out = run(ctx, values())
     assert ranked(out)[0] == ("P-00000000001", "confirmed", 1.0, False)
@@ -159,9 +166,17 @@ def test_input_wins_over_a_different_document_value(ctx: RegistryContext) -> Non
 
 
 def test_without_supplier_the_supplier_part_no_is_not_looked_up(ctx: RegistryContext) -> None:
-    out = run(ctx, values(length=nv("length", 40.0)), doc_supplier_part_no=doc_spn("HB-0830"))
+    out = run(supplier_unknown_on(ctx), values(length=nv("length", 40.0)), doc_supplier_part_no=doc_spn("HB-0830"))
     assert out["duplicates"] and all(d["via"] == "key_props" for d in out["duplicates"])
     assert issue_codes(out) == ["supplier_unknown"]
+
+
+def test_without_supplier_and_report_off_there_is_no_supplier_unknown(ctx: RegistryContext) -> None:
+    """협력사를 쓰지 않는 동안(report_supplier_unknown=false, KAN-105)은 이슈 없이 협력사 품번 조회만 하지 않는다"""
+    assert ctx.settings is not None and not ctx.settings.dedupe.report_supplier_unknown  # settings.yaml 기본값
+    out = run(ctx, values(length=nv("length", 40.0)), doc_supplier_part_no=doc_spn("HB-0830"))
+    assert out["duplicates"] and all(d["via"] == "key_props" for d in out["duplicates"])
+    assert issue_codes(out) == []
 
 
 def test_unknown_supplier_part_no_falls_back_to_key_props(ctx: RegistryContext) -> None:

@@ -4,6 +4,7 @@
 import type { ClassNode, ReviewQueueCounts, SupplierView } from '../../contract.gen';
 import { Icon, selectClass } from '../../components/ui';
 import { GROUP_LABELS, GROUP_ORDER, ORDER_LABELS, type QueueGroup, type QueueOrder } from './query';
+import { FEATURE_SUPPLIERS } from '../../lib/features';
 
 export interface ClassOption {
   code: string;
@@ -57,14 +58,16 @@ export function QueueFilters({ classes, suppliers, counts, group, classCode, sup
             {classes.map((c) => <option key={c.code} value={c.code}>{optionText(c)}</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant">
-          협력사
-          <select aria-label="협력사" className={SELECT} value={supplier ?? ''} onChange={(e) => onSupplier(e.target.value || null)}>
-            <option value="">전체</option>
-            {supplierMissing && <option value={supplier}>{supplier}</option>}
-            {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
-          </select>
-        </label>
+        {FEATURE_SUPPLIERS && (
+          <label className="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant">
+            협력사
+            <select aria-label="협력사" className={SELECT} value={supplier ?? ''} onChange={(e) => onSupplier(e.target.value || null)}>
+              <option value="">전체</option>
+              {supplierMissing && <option value={supplier}>{supplier}</option>}
+              {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant">
           정렬
           <select aria-label="정렬" className={SELECT} value={order} onChange={(e) => onOrder(e.target.value as QueueOrder)}>

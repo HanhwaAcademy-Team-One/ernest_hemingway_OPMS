@@ -11,6 +11,7 @@ import {
   GROUP_LABELS, GROUP_ORDER, INITIAL_STATE, TAB_LABELS, hasFilter, parseQueueParams, toQuery, toQueueParams,
   type QueueGroup, type QueueState, type QueueTab
 } from './queue/query';
+import { FEATURE_SUPPLIERS } from '../lib/features';
 
 const TAB_COUNT: Record<QueueTab, keyof ReviewQueueCounts> = {
   all: 'total', approvable: 'approvable_total', needs_action: 'needs_action_total'
@@ -41,7 +42,7 @@ export default function ReviewQueuePage() {
   useEffect(() => {
     // 필터 선택지. 못 읽으면 '전체'만 남기고 목록은 그대로 쓴다
     listClasses().then((tree) => setClasses(flattenClasses(tree)), () => setClasses([])); // A-15
-    listSuppliers().then(setSuppliers, () => setSuppliers([])); // A-14
+    if (FEATURE_SUPPLIERS) listSuppliers().then(setSuppliers, () => setSuppliers([])); // A-14. 협력사를 숨기면 읽지 않는다(KAN-105)
   }, []);
 
   useEffect(() => {
@@ -104,7 +105,7 @@ export default function ReviewQueuePage() {
                 <th className="py-space-sm px-space-md">파일명</th>
                 <th className="py-space-sm px-space-md">검토 사유</th>
                 <th className="py-space-sm px-space-md">1순위 후보</th>
-                <th className="py-space-sm px-space-md">협력사</th>
+                {FEATURE_SUPPLIERS && <th className="py-space-sm px-space-md">협력사</th>}
                 <th className="py-space-sm px-space-md text-center whitespace-nowrap">라운드</th>
                 <th className="py-space-sm px-space-md">업로드 일시</th>
                 <th className="py-space-sm px-space-md text-right">작업</th>

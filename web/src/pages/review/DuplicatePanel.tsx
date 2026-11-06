@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { DraftView, DuplicateView } from '../../contract.gen';
 import { Icon } from '../../components/ui';
 import { partPath } from '../../lib/paths';
+import { FEATURE_SUPPLIERS } from '../../lib/features';
 import { hasConfirmed, hasConflicts, propByKey, type Choice } from './types';
 
 const fmt = (v: string | number | null) => (v === null ? '—' : String(v));
@@ -43,7 +44,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
               <span className="flex flex-col min-w-0">
                 <span className="font-body-md-bold text-body-md-bold text-on-surface">기존 품번에 연결 · <Link to={partPath(d.part_no)} className="font-tabular-data text-secondary underline whitespace-nowrap">{d.part_no}</Link></span>
                 <span className="font-label-sm text-label-sm text-on-surface-variant truncate">{d.label}</span>
-                {d.via === 'supplier_part_no' && (
+                {FEATURE_SUPPLIERS && d.via === 'supplier_part_no' && (
                   <span className="font-label-sm text-label-sm text-status-proc">
                     {d.supplier_part_source === 'document' ? '문서에서 읽은 협력사 품번으로 찾음' : '입력한 협력사 품번으로 찾음'}
                   </span>

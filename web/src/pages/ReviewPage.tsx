@@ -16,6 +16,7 @@ import ReviewerNameField from '../components/ReviewerNameField';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
 import { useReviewerName } from '../lib/reviewerName';
 import { partPath } from '../lib/paths';
+import { FEATURE_SUPPLIERS } from '../lib/features';
 import ClassPanel from './review/ClassPanel';
 import DuplicatePanel from './review/DuplicatePanel';
 import HistoryPanel from './review/HistoryPanel';
@@ -284,7 +285,7 @@ export default function ReviewPage() {
               {d.class.path_labels.length ? d.class.path_labels.map((p, i, arr) => (
                 <span key={p} className={i === arr.length - 1 ? 'text-on-surface font-medium' : ''}>{p}{i < arr.length - 1 && <span className="ml-space-xs">›</span>}</span>
               )) : <span>분류 없음</span>}
-              <span className="text-outline">· 규칙 {d.ontology_version} · {d.document.supplier ?? '사내 문서'}</span>
+              <span className="text-outline">· 규칙 {d.ontology_version}{FEATURE_SUPPLIERS && ` · ${d.document.supplier ?? '사내 문서'}`}</span>
             </div>
           </div>
         </div>

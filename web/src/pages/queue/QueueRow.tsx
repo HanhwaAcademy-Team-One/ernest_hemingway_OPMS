@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import type { DocumentView, DuplicatePreview, ReasonItem, RecheckHint } from '../../contract.gen';
 import { Icon, btnClass, formatDate } from '../../components/ui';
 import { reviewPath } from '../../lib/paths';
+import { FEATURE_SUPPLIERS } from '../../lib/features';
 import { ProposalBadge } from '../review/ProposalPanel';
 
 /** 사유 칩을 몇 개까지 보이고 나머지를 +n으로 줄이는가(화면 밀도 값) */
 export const REASON_CHIPS_MAX = 3;
-export const QUEUE_COLUMNS = 8;
+export const QUEUE_COLUMNS = FEATURE_SUPPLIERS ? 8 : 7;
 
 const CHIP = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap';
 const LEVEL_TONE: Record<ReasonItem['level'], string> = {
@@ -91,7 +92,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       <td className="py-space-md px-space-md">
         {reasons ? <TopDuplicate top={reasons.top_duplicate} count={reasons.duplicate_count} /> : <span className="text-outline">-</span>}
       </td>
-      <td className="py-space-md px-space-md text-on-surface-variant">{doc.supplier ?? '사내 문서'}</td>
+      {FEATURE_SUPPLIERS && <td className="py-space-md px-space-md text-on-surface-variant">{doc.supplier ?? '사내 문서'}</td>}
       <td className="py-space-md px-space-md text-center font-tabular-data">{doc.review_round}</td>
       <td className="py-space-md px-space-md font-tabular-data text-label-md text-on-surface-variant whitespace-nowrap">{formatDate(doc.uploaded_at)}</td>
       <td className="py-space-md px-space-md text-right whitespace-nowrap">

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { listSuppliers, uploadBatch, uploadDocument } from '../api/client';
 import type { DocumentView, SupplierView, UploadBatchView } from '../contract.gen';
 import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
+import { FEATURE_SUPPLIERS } from '../lib/features';
 
 const ALLOWED = ['md', 'txt', 'xlsx'];
 const MAX_BYTES = 5_000_000; // 서버 settings.upload.max_bytes와 같은 값. 서버가 최종 판단한다(413)
@@ -96,6 +97,7 @@ export default function UploadPage() {
   }, []);
 
   useEffect(() => {
+    if (!FEATURE_SUPPLIERS) return; // 협력사를 숨기면 목록도 읽지 않는다(KAN-105)
     listSuppliers().then(setSuppliers, (e: unknown) => setError(asError(e))); // A-14
   }, []);
 
@@ -209,7 +211,7 @@ export default function UploadPage() {
           </div>
           <h2 className="font-headline-md text-headline-md text-on-surface mb-space-xs">파일을 끌어다 놓거나 선택하세요</h2>
           <p className="font-body-md text-body-md text-on-surface-variant max-w-md mb-space-lg">
-            {`파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. 파일당 ${MAX_BYTES / 1_000_000}MB까지. 압축(zip)·폴더는 묶음으로 올립니다.`}
+            {`${FEATURE_SUPPLIERS ? '파일마다 협력사와 협력사 품번(선택)을 지정할 수 있습니다. ' : ''}파일당 ${MAX_BYTES / 1_000_000}MB까지. 압축(zip)·폴더는 묶음으로 올립니다.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-space-xs mb-space-lg">
             {[['bg-status-proc', 'MD', '사양서'], ['bg-outline', 'TXT', 'BOM 발췌'], ['bg-status-ok', 'XLSX', '스펙시트']].map(([dot, t, d]) => (
@@ -255,8 +257,8 @@ export default function UploadPage() {
                 <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
                   <th className="py-space-sm px-space-md w-12 text-center">NO</th>
                   <th className="py-space-sm px-space-md">파일</th>
-                  <th className="py-space-sm px-space-md w-40">협력사</th>
-                  <th className="py-space-sm px-space-md w-40">협력사 품번 (선택)</th>
+                  {FEATURE_SUPPLIERS && <th className="py-space-sm px-space-md w-40">협력사</th>}
+                  {FEATURE_SUPPLIERS && <th className="py-space-sm px-space-md w-40">협력사 품번 (선택)</th>}
                   <th className="py-space-sm px-space-md w-24 text-right">크기</th>
                   <th className="py-space-sm px-space-md w-40">형식 확인</th>
                   <th className="py-space-sm px-space-md w-16 text-center">관리</th>
@@ -264,7 +266,7 @@ export default function UploadPage() {
               </thead>
               <tbody className="divide-y divide-surface-container-low font-body-md text-body-md text-on-surface">
                 {files.length === 0 && (
-                  <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">선택한 파일이 없습니다. 위에서 파일을 고르거나 끌어다 놓으세요.</td></tr>
+                  <tr><td colSpan={FEATURE_SUPPLIERS ? 7 : 5} className="py-space-lg px-space-md text-center text-on-surface-variant">선택한 파일이 없습니다. 위에서 파일을 고르거나 끌어다 놓으세요.</td></tr>
                 )}
                 {files.map((f, i) => {
                   const batchType = f.kind === 'file' ? null : BATCH_TYPES[f.kind];
@@ -282,21 +284,25 @@ export default function UploadPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-space-sm px-space-md">
-                        <select aria-label={`${f.name} 협력사`} disabled={!f.ok} value={f.supplier ?? ''}
-                          onChange={(e) => update(f.id, { supplier: e.target.value || null })}
-                          className="w-full h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
-                          <option value="">사내 문서 (협력사 없음)</option>
-                          {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
-                        </select>
-                      </td>
-                      <td className="py-space-sm px-space-md">
-                        <input aria-label={`${f.name} 협력사 품번`} disabled={!f.ok || !f.supplier || !!batchType} value={f.supplierPartNo}
-                          title={batchType ? BATCH_PART_NO : undefined}
-                          onChange={(e) => update(f.id, { supplierPartNo: e.target.value })}
-                          placeholder={batchType ? BATCH_PART_NO : f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
-                          className="w-full h-8 px-2 rounded border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
-                      </td>
+                      {FEATURE_SUPPLIERS && (
+                        <>
+                          <td className="py-space-sm px-space-md">
+                            <select aria-label={`${f.name} 협력사`} disabled={!f.ok} value={f.supplier ?? ''}
+                              onChange={(e) => update(f.id, { supplier: e.target.value || null })}
+                              className="w-full h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
+                              <option value="">사내 문서 (협력사 없음)</option>
+                              {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
+                            </select>
+                          </td>
+                          <td className="py-space-sm px-space-md">
+                            <input aria-label={`${f.name} 협력사 품번`} disabled={!f.ok || !f.supplier || !!batchType} value={f.supplierPartNo}
+                              title={batchType ? BATCH_PART_NO : undefined}
+                              onChange={(e) => update(f.id, { supplierPartNo: e.target.value })}
+                              placeholder={batchType ? BATCH_PART_NO : f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
+                              className="w-full h-8 px-2 rounded border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
+                          </td>
+                        </>
+                      )}
                       <td className={`py-space-sm px-space-md text-right font-tabular-data text-tabular-data ${f.ok ? 'text-on-surface' : 'text-outline'}`}>{formatSize(f.size)}</td>
                       <td className="py-space-sm px-space-md">
                         {f.failure ? (

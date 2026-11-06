@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { DraftView } from '../../contract.gen';
 import { Button, Modal } from '../../components/ui';
+import { FEATURE_SUPPLIERS } from '../../lib/features';
 import { COMMENT_MAX_LEN, REJECT_REASONS, type Choice, type RejectReason } from './types';
 
 /** 메모 칸. 길이 상한은 계약 COMMENT_MAX_LEN(maxLength는 UTF-16 단위라 서버의 문자 수 상한보다 엄격하다)이고 남은 글자 수를 보인다.
@@ -27,7 +28,8 @@ export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: Approve
   const [confirmDoc, setConfirmDoc] = useState(false);
   const [comment, setComment] = useState('');
   const target = choice.kind === 'link' ? draft.duplicates.find((d) => d.part_no === choice.partNo) : undefined;
-  const docSourced = target?.supplier_part_source === 'document';
+  // 협력사를 숨기면 체크를 보이지 않아 confirmDoc은 늘 false다(문서에서 읽은 품번은 저장하지 않는 기본 동작, KAN-105)
+  const docSourced = FEATURE_SUPPLIERS && target?.supplier_part_source === 'document';
   return (
     <Modal icon="verified" title={choice.kind === 'link' ? '기존 품번에 연결 승인' : '신규 품번 등록 승인'} onClose={onClose}
       footer={<>
