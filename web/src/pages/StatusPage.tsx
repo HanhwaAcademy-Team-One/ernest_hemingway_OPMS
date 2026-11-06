@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { downloadDocumentSource, listDocuments, processDocument } from '../api/client';
 import type { DocumentPage, DocumentView, UploadBatchRef } from '../contract.gen';
+import CandidateTag from '../components/CandidateTag';
 import {
   Button, DownloadButton, ErrorBanner, Icon, PageHeader, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, selectClass, usePolling, type ShownError
 } from '../components/ui';
-import { partPath, reviewPath } from '../lib/paths';
+import { partPath, reviewPath, splitPath } from '../lib/paths';
 import BatchModal from './BatchModal';
 
 const POLL_MS = 2000;
@@ -24,6 +25,8 @@ const ROW: Record<DocStatus, { icon: string; iconCls: string; rowCls: string; to
 };
 
 function detail(d: DocumentView): [string, string] {
+  // 분할 확인 대기 문서의 후보 1은 uploaded지만 자동으로 시작하지 않는다(서버 plan_state)
+  if (d.status === 'uploaded' && d.plan_state === 'proposed') return ['분할 확인 대기', '여러 부품일 수 있어 분할안을 확인한 뒤 처리합니다'];
   const stage = d.current_stage ?? 'upload';
   const n = STAGE_ORDER.indexOf(stage) + 1;
   switch (d.status) {
@@ -67,7 +70,9 @@ const FILTERS: { status: DocStatus; label: string }[] = [
 ];
 /** 주소의 status 값. 모르는 값이면 '전체'(null)로 본다 */
 const asFilter = (v: string | null): DocStatus | null => FILTERS.find((f) => f.status === v)?.status ?? null;
-const hasActive = (p: DocumentPage | null) => !!p?.items.some((d) => d.status === 'processing' || d.status === 'uploaded');
+// 분할 확인 대기 문서는 사람이 확인해야 움직이므로 자동 갱신 대상이 아니다
+const hasActive = (p: DocumentPage | null) =>
+  !!p?.items.some((d) => d.status === 'processing' || (d.status === 'uploaded' && d.plan_state !== 'proposed'));
 
 export default function StatusPage() {
   const [params, setParams] = useSearchParams();
@@ -79,6 +84,8 @@ export default function StatusPage() {
   const pickStatus = (s: DocStatus | null) => setParams(s ? { status: s } : {});
   const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태만)
   const [cardData, setCardData] = useState<DocumentPage | null>(null); // 카드(늘 전체)
+  const [pendingSplit, setPendingSplit] = useState(0); // 분할 확인 대기 문서 수(A-11 plan_state=proposed의 total)
+  const [splitDocId, setSplitDocId] = useState<string | null>(null); // A-02가 409 SPLIT_CONFIRM_REQUIRED로 막은 문서(확인 화면 링크용)
   const [error, setError] = useState<ShownError | null>(null);
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
   const closeBatch = useCallback(() => setBatch(null), []);
@@ -91,13 +98,15 @@ export default function StatusPage() {
     const n = ++seq.current;
     try {
       // 표는 고른 상태만 읽는다. 카드는 늘 전체에서 세므로, 거를 때만 거르지 않은 1쪽을 따로 읽는다
-      const [next, cards] = await Promise.all([
+      const [next, cards, pending] = await Promise.all([
         listDocuments({ status: status ?? undefined, page, size: PAGE_SIZE }), // A-11
-        status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null) // A-11
+        status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null), // A-11
+        listDocuments({ plan_state: 'proposed', size: 1 }) // A-11: 개수만 쓴다
       ]);
       if (n !== seq.current) return;
       setData(next);
       setCardData(cards ?? next);
+      setPendingSplit(pending.total);
       setError(null);
     } catch (e) {
       if (n === seq.current) setError(asError(e));
@@ -111,24 +120,30 @@ export default function StatusPage() {
   const polling = hasActive(cardData) || hasActive(data);
   usePolling(() => { void load(); }, POLL_MS, polling);
 
-  // 처리를 요청 중인 문서. 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
-  // 다시 읽은 목록이 그 행의 새 상태를 보일 때까지 막는다(그 전에 다시 누르면 같은 문서에 A-02가 또 나가 409가 된다)
+  // 처리를 요청 중인 줄(검토 건). 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
+  // 다시 읽은 목록이 그 행의 새 상태를 보일 때까지 막는다(그 전에 다시 누르면 같은 문서에 A-02가 또 나가 409가 된다).
+  // 한 문서의 후보가 여러 줄이므로 키는 doc_id가 아니라 review_id다(한 줄의 시작이 형제 줄까지 '시작 중'으로 보이지 않게)
   const starting = useRef(new Set<string>());
   const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(new Set());
   async function process(d: DocumentView) {
-    if (starting.current.has(d.doc_id)) return;
-    starting.current.add(d.doc_id);
+    if (starting.current.has(d.review_id)) return;
+    starting.current.add(d.review_id);
     setStartingIds(new Set(starting.current));
     try {
-      await processDocument(d.doc_id); // A-02: uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
+      await processDocument(d.doc_id); // A-02: 문서 단위. uploaded면 처리 시작, failed면 실패한 노드부터 다시 실행. 판단은 서버(409·429)
       await load();
     } catch (e) {
       const err = asError(e);
       // 자동 시작(KAN-96)이나 다른 화면이 먼저 시작했으면 409다. 다시 읽은 목록이 새 상태를 보이므로 오류로 띄우지 않는다
       if (err.code === 'INVALID_STATE') await load();
-      else setError(err);
+      else if (err.code === 'SPLIT_CONFIRM_REQUIRED') {
+        // 분할 확인 대기 문서다. 목록을 다시 읽어 줄에 '분할 확인'을 보이고, 서버 문장과 확인 화면 링크를 남긴다
+        await load();
+        setSplitDocId(d.doc_id);
+        setError(err);
+      } else setError(err);
     } finally {
-      starting.current.delete(d.doc_id);
+      starting.current.delete(d.review_id);
       setStartingIds(new Set(starting.current));
     }
   }
@@ -203,6 +218,14 @@ export default function StatusPage() {
       </div>
 
       <ErrorBanner error={error} />
+      {error?.code === 'SPLIT_CONFIRM_REQUIRED' && splitDocId && (
+        <Link to={splitPath(splitDocId)} className={`self-start ${btnClass('primary')}`}><Icon name="call_split" size={16} /><span>분할 확인 화면으로</span></Link>
+      )}
+      {pendingSplit > 0 && (
+        <p role="status" className="flex items-center gap-space-xs font-body-md text-body-md text-status-review">
+          <Icon name="call_split" size={18} />분할 확인이 필요한 문서 {pendingSplit}건 · 확인하기 전에는 처리하지 않습니다
+        </p>
+      )}
 
       <div className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
         <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
@@ -254,14 +277,17 @@ export default function StatusPage() {
                 const [title, sub] = detail(d);
                 const [stageText, pct] = progress(d);
                 return (
-                  <tr key={d.doc_id} className={`hover:bg-slate-bg transition-colors ${r.rowCls}`}>
+                  <tr key={d.review_id} className={`hover:bg-slate-bg transition-colors ${r.rowCls}`}>
                     <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
                       <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
                       <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
                     </td>
                     <td className="py-space-md px-space-md">
                       <div className="flex flex-col">
-                        <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
+                        <div className="flex items-center gap-space-xs flex-wrap">
+                          <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
+                          <CandidateTag candidate={d.candidate} />
+                        </div>
                         {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
                         <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
                         {d.batch && (
@@ -301,14 +327,22 @@ export default function StatusPage() {
                           <Icon name="rule" size={16} /><span>검토하기</span>
                         </button>
                       )}
-                      {d.status === 'uploaded' && (
-                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.doc_id)}
+                      {d.plan_state === 'proposed' && (
+                        <>
+                          <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
+                            <Icon name="call_split" size={12} />분할 확인 필요
+                          </span>
+                          <Link to={splitPath(d.doc_id)} className={btnClass('primary')}><Icon name="rule" size={16} /><span>분할 확인</span></Link>
+                        </>
+                      )}
+                      {d.status === 'uploaded' && d.plan_state !== 'proposed' && (
+                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
                           className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
-                          <Icon name="play_arrow" size={14} /><span>처리 시작</span>
+                          <Icon name="play_arrow" size={14} /><span>이 문서 처리</span>
                         </button>
                       )}
-                      {d.status === 'failed' && (
-                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.doc_id)}
+                      {d.status === 'failed' && d.plan_state !== 'proposed' && (
+                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
                           className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                           <Icon name="replay" size={14} /><span>다시 처리</span>
                         </button>
