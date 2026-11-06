@@ -5,11 +5,11 @@
 
 from __future__ import annotations
 
-import unicodedata
 from pathlib import PurePosixPath
 from typing import BinaryIO, Literal
 
 from registry.config import UploadSettings
+from registry.text_safety import strip_category_c
 
 ALLOWED_EXTENSIONS = ("md", "txt", "xlsx", "csv")  # sources.store.DOC_EXTENSIONS와 같다(테스트로 고정)
 XLSX_MAGIC = b"PK\x03\x04"  # xlsx는 ZIP 파일이다
@@ -42,7 +42,7 @@ def _message(reason: RejectReason, filename: str, limit: int | None) -> str:
 def display_name(filename: str | None) -> str:
     """표시용 원래 이름. 유니코드 범주 C(제어·서식(Cf: 양방향 제어·영폭 문자)·서로게이트·사용자 정의·미지정) 문자를 지우고
     경로 부분은 버린다(저장 경로는 서버가 정한다). 확장자 위장('spec\u202etxt.md')과 헤더·로그 오염을 막는다."""
-    cleaned = "".join(ch for ch in (filename or "") if not unicodedata.category(ch).startswith("C"))
+    cleaned = strip_category_c(filename or "")
     name = PurePosixPath(cleaned.replace("\\", "/")).name
     return name or FALLBACK_NAME
 

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.terms import term_in_text
 from registry.parsing.base import DocLayout, HeadingLayout, ParseError, TableLayout
 from registry.split.model import CandidatePlan, OptionMethod, SplitOption, SplitReason, unowned_block_ids
+from registry.text_safety import strip_category_c
 
 ATTRIBUTE_FIRST_COLUMN_RATIO = 0.5
 """첫 열 값이 property_terms에 맞는 행의 비율이 이 값 이상이면 '항목 | 값' 속성표라 부품 목록이 아니다(CR-012 3.3절 '절반 미만')."""
@@ -63,8 +63,7 @@ def hits(terms: Sequence[str], text: str) -> bool:
 def candidate_label(text: str, max_chars: int) -> str:
     """표시 이름: 줄바꿈을 공백으로, 유니코드 범주 C(제어·서식·양방향) 문자를 지우고(policy.display_name과 같은 기준) 자른다."""
     one_line = " ".join(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
-    cleaned = "".join(ch for ch in one_line if not unicodedata.category(ch).startswith("C"))
-    return cleaned.strip()[:max_chars]
+    return strip_category_c(one_line).strip()[:max_chars]
 
 
 def build_option(ctx: RuleContext, method: OptionMethod, owned: list[list[str]], labels: list[str]) -> SplitOption:
