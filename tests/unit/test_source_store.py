@@ -27,6 +27,15 @@ def test_doc_extensions_match_upload_policy() -> None:
     assert DOC_EXTENSIONS == ALLOWED_EXTENSIONS
 
 
+def test_csv_originals_get_a_key_and_are_listed(store: LocalSourceStore) -> None:
+    """KEY_PATTERN이 csv를 빠뜨리면 doc_key가 InvalidSourceKey라 모든 csv 업로드가 보관 단계에서 실패한다(CR-012 4.4절)."""
+    key = doc_key(new_ulid(), "CSV")
+    assert key.endswith(".csv") and ext_of_key(key) == "csv"
+    store.put(key, "품명,규격\n".encode())
+    assert list(store.keys()) == [key]
+    assert "csv" in DOC_EXTENSIONS
+
+
 def test_constructor_does_not_create_the_folder(tmp_path: Path) -> None:
     LocalSourceStore(tmp_path / "nested" / "sources")
     assert not (tmp_path / "nested").exists()

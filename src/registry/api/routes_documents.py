@@ -20,7 +20,7 @@ Services = Annotated[ApiServices, Depends(services)]
 @router.post("", status_code=201, response_model=DocumentView, summary="A-01 문서 업로드")
 def upload_document(
     svc: Services,
-    file: Annotated[UploadFile, File(description="md·txt·xlsx")],
+    file: Annotated[UploadFile, File(description="md·txt·xlsx·csv")],
     supplier: Annotated[str | None, Form(description="GET /suppliers의 코드. 없으면 사내 문서")] = None,
     supplier_part_no: Annotated[str | None, Form()] = None,
 ) -> DocumentView:

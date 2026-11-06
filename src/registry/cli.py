@@ -139,7 +139,7 @@ def run(
     supplier_part_no: Annotated[str | None, typer.Option(help="협력사 품번")] = None,
 ) -> None:
     """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다.
-    웹 업로드와 같은 정책(확장자 md·txt·xlsx, upload.max_bytes·max_name_chars)을 거쳐 원본을 보관소(SOURCE_STORE_DIR)에 복사한 뒤
+    웹 업로드와 같은 정책(확장자 md·txt·xlsx·csv, upload.max_bytes·max_name_chars)을 거쳐 원본을 보관소(SOURCE_STORE_DIR)에 복사한 뒤
     처리한다(CR-006 H9). 그래서 원본 파일을 고치거나 옮겨도 retry는 보관본을 읽는다."""
     if not path.is_file():
         raise typer.BadParameter(f"파일이 없습니다: {path}")

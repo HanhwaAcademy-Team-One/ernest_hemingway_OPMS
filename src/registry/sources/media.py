@@ -30,6 +30,7 @@ MEDIA: dict[str, Media] = {
     "md": Media("text", "text/markdown"),
     "txt": Media("text", "text/plain"),
     "xlsx": Media("spreadsheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "csv": Media("text", "text/csv"),
     "zip": Media(None, "application/zip"),
 }
 

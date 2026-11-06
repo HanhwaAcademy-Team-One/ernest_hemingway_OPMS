@@ -11,7 +11,7 @@ from typing import BinaryIO, Literal
 
 from registry.config import UploadSettings
 
-ALLOWED_EXTENSIONS = ("md", "txt", "xlsx")  # sources.store.DOC_EXTENSIONS와 같다(테스트로 고정)
+ALLOWED_EXTENSIONS = ("md", "txt", "xlsx", "csv")  # sources.store.DOC_EXTENSIONS와 같다(테스트로 고정)
 XLSX_MAGIC = b"PK\x03\x04"  # xlsx는 ZIP 파일이다
 ARCHIVE_EXTENSION = "zip"  # 단건 업로드가 받지 않고 묶음 업로드로 안내하는 확장자
 FALLBACK_NAME = "upload"
@@ -35,8 +35,8 @@ def _message(reason: RejectReason, filename: str, limit: int | None) -> str:
     if reason == "name_too_long":
         return f"파일 이름이 {limit}자를 넘습니다"
     if ext_of(filename) == ARCHIVE_EXTENSION:
-        return "압축(zip) 파일은 묶음 업로드로 올려 주세요. 단건 업로드는 md, txt, xlsx 파일만 받습니다."
-    return "지원하지 않는 형식입니다. md, txt, xlsx 파일만 올릴 수 있어요."
+        return "압축(zip) 파일은 묶음 업로드로 올려 주세요. 단건 업로드는 md, txt, xlsx, csv 파일만 받습니다."
+    return "지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요."
 
 
 def display_name(filename: str | None) -> str:
