@@ -216,7 +216,7 @@ def _main_context(settings: Settings, *, server: bool) -> tuple[RegistryContext,
         products=Neo4jProductRepo(neo4j, fmt=settings.part_no.to_format(),
                                   search_timeout_seconds=settings.part_search.query_timeout_seconds),  # B2-FIX-B
         ops=ops,
-        parsers=build_parsers(settings.upload),
+        parsers=build_parsers(settings.upload, settings.split),
         llm=get_chat_model(settings),
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         settings=settings,
@@ -407,7 +407,7 @@ def _demo_backend(settings: Settings) -> Backend:
         ontology=ontology,
         products=products,
         ops=ops,
-        parsers=build_parsers(settings.upload),
+        parsers=build_parsers(settings.upload, settings.split),
         llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review,
                         extra=((DEMO_PROPOSALS, DEMO_PROPOSALS),)),  # 너트 사양서 → 온톨로지 제안(CR-010 X8)
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
