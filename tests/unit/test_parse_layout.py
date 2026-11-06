@@ -45,7 +45,7 @@ def test_layout_blocks_are_the_parse_blocks(parsers: ParserRegistry, path: Path)
 
 
 def test_the_corpus_has_every_format_that_is_projected() -> None:
-    assert {p.suffix for p in DOCS} == {".md", ".txt", ".xlsx"} and len(DOCS) == 8 + 25
+    assert {p.suffix for p in DOCS} == {".md", ".txt", ".xlsx"} and len(DOCS) == 9 + 25  # data/specs 9건(spec_10_mixed_sections.md 포함, csv는 확장자 필터 밖) + samples 25건
 
 
 TEXTS = [

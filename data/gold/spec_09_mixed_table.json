@@ -1,0 +1,745 @@
+{
+  "source": "spec_09_mixed_table.csv",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "plan": {
+    "method": "table_rows",
+    "candidate_count": 5,
+    "recommended": "table_rows",
+    "reasons": [
+      "multiple_candidates"
+    ],
+    "needs_confirmation": true,
+    "candidates": [
+      {
+        "candidate_no": 1,
+        "block_ids": [
+          "r4"
+        ],
+        "common_block_ids": [
+          "r1",
+          "r2",
+          "r9"
+        ],
+        "label": "품명=육각볼트 | 규격=M12×60 | 재질=SUS304 | 도금처리=생"
+      },
+      {
+        "candidate_no": 2,
+        "block_ids": [
+          "r5"
+        ],
+        "common_block_ids": [
+          "r1",
+          "r2",
+          "r9"
+        ],
+        "label": "품명=육각볼트 | 규격=M16×80 | 재질=SCM435 | 도금처리=아"
+      },
+      {
+        "candidate_no": 3,
+        "block_ids": [
+          "r6"
+        ],
+        "common_block_ids": [
+          "r1",
+          "r2",
+          "r9"
+        ],
+        "label": "품명=육각볼트 | 규격=M12 x 60 | 재질=STS304 | 도금처리"
+      },
+      {
+        "candidate_no": 4,
+        "block_ids": [
+          "r7"
+        ],
+        "common_block_ids": [
+          "r1",
+          "r2",
+          "r9"
+        ],
+        "label": "품명=육각플랜지볼트 | 규격=M10×30 / 플랜지 지름 21mm | 재"
+      },
+      {
+        "candidate_no": 5,
+        "block_ids": [
+          "r8"
+        ],
+        "common_block_ids": [
+          "r1",
+          "r2",
+          "r9"
+        ],
+        "label": "품명=스프링와셔 | 규격=M12용 | 재질=SUS304 | 도금처리=생지"
+      }
+    ]
+  },
+  "candidates": [
+    {
+      "candidate_no": 1,
+      "class_code": "HexBolt",
+      "props": {
+        "threadSize": "M12",
+        "length": 60.0,
+        "material": "SUS304",
+        "surfaceTreatment": "Plain",
+        "pitch": null,
+        "strengthGrade": "A2-70",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "traps": [
+        "머리글 앞 협력사 줄·견적번호 메타 줄(머리글과 칸 수가 같다)이 머리글이 되지 않는다(품명 칸이 있는 줄이 머리글)",
+        "품명 칸이 빈 비고 행(r9)과 메타 줄은 모든 후보의 공통 블록",
+        "규격 칸의 복합 표기 M12×60에서 나사 규격과 길이를 나눈다",
+        "도금·강도 열 이름은 온톨로지 표기가 아니다(속성 표기는 재질 하나뿐인 머리글)"
+      ],
+      "checkpoints": {
+        "parse": {
+          "parse": {
+            "min_blocks": 4,
+            "must_contain": [
+              {
+                "block_id": "r1",
+                "text_has": "협력사: 가온파스너(주)"
+              },
+              {
+                "block_id": "r2",
+                "text_has": "견적번호 | Q-1105 | 견적일 | 2026-11-05 | 유효기간 | 30일 | VAT 별도"
+              },
+              {
+                "block_id": "r4",
+                "text_has": "품명=육각볼트 | 규격=M12×60 | 재질=SUS304 | 도금처리=생지 | 강도=A2-70 | 수량=200 | 단가=310"
+              },
+              {
+                "block_id": "r9",
+                "text_has": "규격=※ 단가는 운송비 포함 가격입니다 / 납기 발주 후 7일"
+              }
+            ]
+          }
+        },
+        "llm": {
+          "map_class": {
+            "class_code": "HexBolt",
+            "class_confidence": 0.9,
+            "signals": {
+              "direct_term": true,
+              "competing": [],
+              "sibling_evidence": [],
+              "distinguishing_ok": true
+            }
+          },
+          "extract": {
+            "llm_calls": 1,
+            "retry_count": 0,
+            "doc_supplier_part_no": null
+          },
+          "issues_by_stage": {
+            "map_class": [],
+            "extract": []
+          }
+        },
+        "normalize": {
+          "normalize": {
+            "threadSize": {
+              "value": "M12",
+              "unit": null,
+              "raw_value": "M12",
+              "raw_unit": null
+            },
+            "length": {
+              "value": 60.0,
+              "unit": "mm",
+              "raw_value": "60",
+              "raw_unit": null
+            },
+            "material": {
+              "value": "SUS304",
+              "unit": null,
+              "raw_value": "SUS304",
+              "raw_unit": null
+            },
+            "surfaceTreatment": {
+              "value": "Plain",
+              "unit": null,
+              "raw_value": "생지",
+              "raw_unit": null
+            },
+            "pitch": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "strengthGrade": {
+              "value": "A2-70",
+              "unit": null,
+              "raw_value": "A2-70",
+              "raw_unit": null
+            },
+            "widthAcrossFlats": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            }
+          },
+          "issues_by_stage": {
+            "normalize": [],
+            "validate": []
+          }
+        },
+        "dedupe": {
+          "issues_by_stage": {
+            "dedupe": []
+          },
+          "dedupe": [],
+          "path": [
+            "parse",
+            "map_class",
+            "extract",
+            "normalize",
+            "validate",
+            "dedupe",
+            "stage_review",
+            "review"
+          ],
+          "allowed_actions": [
+            "approve",
+            "edit",
+            "set_class",
+            "reject"
+          ],
+          "final_answers": [
+            "class_code",
+            "props",
+            "expected_issue_codes",
+            "duplicate_of",
+            "duplicate_verdict"
+          ]
+        }
+      }
+    },
+    {
+      "candidate_no": 2,
+      "class_code": "HexBolt",
+      "props": {
+        "threadSize": "M16",
+        "length": 80.0,
+        "material": "SCM435",
+        "surfaceTreatment": "ZincPlated",
+        "pitch": null,
+        "strengthGrade": "10.9",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "traps": [
+        "후보 1과 품명은 같지만 나사 규격·재질이 다른 별개 부품",
+        "공통 블록(r9)의 비고를 이 후보의 값으로 읽지 않는다"
+      ],
+      "checkpoints": {
+        "parse": {
+          "parse": {
+            "min_blocks": 4,
+            "must_contain": [
+              {
+                "block_id": "r1",
+                "text_has": "협력사: 가온파스너(주)"
+              },
+              {
+                "block_id": "r2",
+                "text_has": "견적번호 | Q-1105 | 견적일 | 2026-11-05 | 유효기간 | 30일 | VAT 별도"
+              },
+              {
+                "block_id": "r5",
+                "text_has": "품명=육각볼트 | 규격=M16×80 | 재질=SCM435 | 도금처리=아연도금 | 강도=10.9 | 수량=100 | 단가=480"
+              },
+              {
+                "block_id": "r9",
+                "text_has": "규격=※ 단가는 운송비 포함 가격입니다 / 납기 발주 후 7일"
+              }
+            ]
+          }
+        },
+        "llm": {
+          "map_class": {
+            "class_code": "HexBolt",
+            "class_confidence": 0.9,
+            "signals": {
+              "direct_term": true,
+              "competing": [],
+              "sibling_evidence": [],
+              "distinguishing_ok": true
+            }
+          },
+          "extract": {
+            "llm_calls": 1,
+            "retry_count": 0,
+            "doc_supplier_part_no": null
+          },
+          "issues_by_stage": {
+            "map_class": [],
+            "extract": []
+          }
+        },
+        "normalize": {
+          "normalize": {
+            "threadSize": {
+              "value": "M16",
+              "unit": null,
+              "raw_value": "M16",
+              "raw_unit": null
+            },
+            "length": {
+              "value": 80.0,
+              "unit": "mm",
+              "raw_value": "80",
+              "raw_unit": null
+            },
+            "material": {
+              "value": "SCM435",
+              "unit": null,
+              "raw_value": "SCM435",
+              "raw_unit": null
+            },
+            "surfaceTreatment": {
+              "value": "ZincPlated",
+              "unit": null,
+              "raw_value": "아연도금",
+              "raw_unit": null
+            },
+            "pitch": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "strengthGrade": {
+              "value": "10.9",
+              "unit": null,
+              "raw_value": "10.9",
+              "raw_unit": null
+            },
+            "widthAcrossFlats": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            }
+          },
+          "issues_by_stage": {
+            "normalize": [],
+            "validate": []
+          }
+        },
+        "dedupe": {
+          "issues_by_stage": {
+            "dedupe": []
+          },
+          "dedupe": [],
+          "path": [
+            "parse",
+            "map_class",
+            "extract",
+            "normalize",
+            "validate",
+            "dedupe",
+            "stage_review",
+            "review"
+          ],
+          "allowed_actions": [
+            "approve",
+            "edit",
+            "set_class",
+            "reject"
+          ],
+          "final_answers": [
+            "class_code",
+            "props",
+            "expected_issue_codes",
+            "duplicate_of",
+            "duplicate_verdict"
+          ]
+        }
+      }
+    },
+    {
+      "candidate_no": 3,
+      "class_code": "HexBolt",
+      "props": {
+        "threadSize": "M12",
+        "length": 60.0,
+        "material": "SUS304",
+        "surfaceTreatment": "Plain",
+        "pitch": null,
+        "strengthGrade": "A2-70",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "traps": [
+        "후보 1과 같은 값(표기만 다름: M12 x 60, STS304)",
+        "이 문서의 첫 검토 시점에는 마스터에 후보 1이 없어 중복 없음. 후보 1을 먼저 신규 등록하면 이 후보의 신규 등록은 stale → dedupe 재판정 → 후보 1의 품번 confirmed(suspected가 아니다)",
+        "그 품번에 연결 승인하면 registered이고 이 후보의 active 예약이 남지 않는다(M15)"
+      ],
+      "checkpoints": {
+        "parse": {
+          "parse": {
+            "min_blocks": 4,
+            "must_contain": [
+              {
+                "block_id": "r1",
+                "text_has": "협력사: 가온파스너(주)"
+              },
+              {
+                "block_id": "r2",
+                "text_has": "견적번호 | Q-1105 | 견적일 | 2026-11-05 | 유효기간 | 30일 | VAT 별도"
+              },
+              {
+                "block_id": "r6",
+                "text_has": "품명=육각볼트 | 규격=M12 x 60 | 재질=STS304 | 도금처리=생지 | 강도=A2-70 | 수량=50 | 단가=310"
+              },
+              {
+                "block_id": "r9",
+                "text_has": "규격=※ 단가는 운송비 포함 가격입니다 / 납기 발주 후 7일"
+              }
+            ]
+          }
+        },
+        "llm": {
+          "map_class": {
+            "class_code": "HexBolt",
+            "class_confidence": 0.9,
+            "signals": {
+              "direct_term": true,
+              "competing": [],
+              "sibling_evidence": [],
+              "distinguishing_ok": true
+            }
+          },
+          "extract": {
+            "llm_calls": 1,
+            "retry_count": 0,
+            "doc_supplier_part_no": null
+          },
+          "issues_by_stage": {
+            "map_class": [],
+            "extract": []
+          }
+        },
+        "normalize": {
+          "normalize": {
+            "threadSize": {
+              "value": "M12",
+              "unit": null,
+              "raw_value": "M12",
+              "raw_unit": null
+            },
+            "length": {
+              "value": 60.0,
+              "unit": "mm",
+              "raw_value": "60",
+              "raw_unit": null
+            },
+            "material": {
+              "value": "SUS304",
+              "unit": null,
+              "raw_value": "STS304",
+              "raw_unit": null
+            },
+            "surfaceTreatment": {
+              "value": "Plain",
+              "unit": null,
+              "raw_value": "생지",
+              "raw_unit": null
+            },
+            "pitch": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "strengthGrade": {
+              "value": "A2-70",
+              "unit": null,
+              "raw_value": "A2-70",
+              "raw_unit": null
+            },
+            "widthAcrossFlats": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            }
+          },
+          "issues_by_stage": {
+            "normalize": [],
+            "validate": []
+          }
+        },
+        "dedupe": {
+          "issues_by_stage": {
+            "dedupe": []
+          },
+          "dedupe": [],
+          "path": [
+            "parse",
+            "map_class",
+            "extract",
+            "normalize",
+            "validate",
+            "dedupe",
+            "stage_review",
+            "review"
+          ],
+          "allowed_actions": [
+            "approve",
+            "edit",
+            "set_class",
+            "reject"
+          ],
+          "final_answers": [
+            "class_code",
+            "props",
+            "expected_issue_codes",
+            "duplicate_of",
+            "duplicate_verdict"
+          ]
+        }
+      }
+    },
+    {
+      "candidate_no": 4,
+      "class_code": "HexFlangeBolt",
+      "props": {
+        "threadSize": "M10",
+        "length": 30.0,
+        "material": "SUS304",
+        "surfaceTreatment": "ZincPlated",
+        "flangeDiameter": 21.0,
+        "pitch": null,
+        "strengthGrade": "A2-70",
+        "widthAcrossFlats": null
+      },
+      "expected_issue_codes": [],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "traps": [
+        "품명이 육각플랜지볼트인 행은 하위 클래스(HexFlangeBolt)로 분류",
+        "구분 근거(플랜지 지름)가 규격 칸 안에 같이 적혀 있다",
+        "다른 후보 행의 육각볼트 표기가 이 후보의 경쟁 클래스로 새지 않는다"
+      ],
+      "checkpoints": {
+        "parse": {
+          "parse": {
+            "min_blocks": 4,
+            "must_contain": [
+              {
+                "block_id": "r1",
+                "text_has": "협력사: 가온파스너(주)"
+              },
+              {
+                "block_id": "r2",
+                "text_has": "견적번호 | Q-1105 | 견적일 | 2026-11-05 | 유효기간 | 30일 | VAT 별도"
+              },
+              {
+                "block_id": "r7",
+                "text_has": "품명=육각플랜지볼트 | 규격=M10×30 / 플랜지 지름 21mm | 재질=SUS304 | 도금처리=아연도금 | 강도=A2-70 | 수량=300 | 단가=420"
+              },
+              {
+                "block_id": "r9",
+                "text_has": "규격=※ 단가는 운송비 포함 가격입니다 / 납기 발주 후 7일"
+              }
+            ]
+          }
+        },
+        "llm": {
+          "map_class": {
+            "class_code": "HexFlangeBolt",
+            "class_confidence": 0.9,
+            "signals": {
+              "direct_term": true,
+              "competing": [],
+              "sibling_evidence": [],
+              "distinguishing_ok": true
+            }
+          },
+          "extract": {
+            "llm_calls": 1,
+            "retry_count": 0,
+            "doc_supplier_part_no": null
+          },
+          "issues_by_stage": {
+            "map_class": [],
+            "extract": []
+          }
+        },
+        "normalize": {
+          "normalize": {
+            "threadSize": {
+              "value": "M10",
+              "unit": null,
+              "raw_value": "M10",
+              "raw_unit": null
+            },
+            "length": {
+              "value": 30.0,
+              "unit": "mm",
+              "raw_value": "30",
+              "raw_unit": null
+            },
+            "material": {
+              "value": "SUS304",
+              "unit": null,
+              "raw_value": "SUS304",
+              "raw_unit": null
+            },
+            "surfaceTreatment": {
+              "value": "ZincPlated",
+              "unit": null,
+              "raw_value": "아연도금",
+              "raw_unit": null
+            },
+            "flangeDiameter": {
+              "value": 21.0,
+              "unit": "mm",
+              "raw_value": "21",
+              "raw_unit": "mm"
+            },
+            "pitch": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "strengthGrade": {
+              "value": "A2-70",
+              "unit": null,
+              "raw_value": "A2-70",
+              "raw_unit": null
+            },
+            "widthAcrossFlats": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            }
+          },
+          "issues_by_stage": {
+            "normalize": [],
+            "validate": []
+          }
+        },
+        "dedupe": {
+          "issues_by_stage": {
+            "dedupe": []
+          },
+          "dedupe": [],
+          "path": [
+            "parse",
+            "map_class",
+            "extract",
+            "normalize",
+            "validate",
+            "dedupe",
+            "stage_review",
+            "review"
+          ],
+          "allowed_actions": [
+            "approve",
+            "edit",
+            "set_class",
+            "reject"
+          ],
+          "final_answers": [
+            "class_code",
+            "props",
+            "expected_issue_codes",
+            "duplicate_of",
+            "duplicate_verdict"
+          ]
+        }
+      }
+    },
+    {
+      "candidate_no": 5,
+      "class_code": null,
+      "props": {},
+      "expected_issue_codes": [
+        "low_confidence:-"
+      ],
+      "duplicate_of": null,
+      "duplicate_verdict": null,
+      "traps": [
+        "온톨로지에 없는 부품(스프링와셔)도 품명 칸에 값이 있으면 자기 후보",
+        "클래스 없음(점수 0): 저신뢰 매핑 경로, 추출 전에 검토 대기 → 온톨로지 제안(A-17) 가능",
+        "공통 블록에 클래스 표기가 없어 다른 후보의 값이 새어 들어오지 않는다"
+      ],
+      "checkpoints": {
+        "parse": {
+          "parse": {
+            "min_blocks": 4,
+            "must_contain": [
+              {
+                "block_id": "r1",
+                "text_has": "협력사: 가온파스너(주)"
+              },
+              {
+                "block_id": "r2",
+                "text_has": "견적번호 | Q-1105 | 견적일 | 2026-11-05 | 유효기간 | 30일 | VAT 별도"
+              },
+              {
+                "block_id": "r8",
+                "text_has": "품명=스프링와셔 | 규격=M12용 | 재질=SUS304 | 도금처리=생지 | 수량=500 | 단가=12"
+              },
+              {
+                "block_id": "r9",
+                "text_has": "규격=※ 단가는 운송비 포함 가격입니다 / 납기 발주 후 7일"
+              }
+            ]
+          }
+        },
+        "llm": {
+          "map_class": {
+            "class_code": null,
+            "class_confidence": 0.0,
+            "signals": {
+              "direct_term": false,
+              "competing": [],
+              "sibling_evidence": [],
+              "distinguishing_ok": false
+            }
+          },
+          "extract": {
+            "llm_calls": 0,
+            "retry_count": 0,
+            "doc_supplier_part_no": null
+          },
+          "path": [
+            "parse",
+            "map_class",
+            "stage_review",
+            "review"
+          ],
+          "allowed_actions": [
+            "set_class",
+            "reject"
+          ],
+          "final_answers": [
+            "class_code",
+            "props",
+            "expected_issue_codes",
+            "duplicate_of",
+            "duplicate_verdict"
+          ]
+        }
+      }
+    }
+  ]
+}

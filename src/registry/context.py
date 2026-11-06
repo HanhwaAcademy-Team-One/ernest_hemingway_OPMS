@@ -396,10 +396,11 @@ def _demo_backend(settings: Settings) -> Backend:
     ontology = FileOntologySource(PROJECT_ROOT / settings.ONTOLOGY_DIR)
     ops = SqlOpsRepo(f"sqlite:///{(work / 'ops.sqlite').as_posix()}")
 
-    def sha_of_review(review_id: str) -> str | None:
+    def source_of_review(review_id: str) -> tuple[str | None, int | None]:
+        """(원본 SHA-256, 후보 번호). 여러 부품 사양서는 후보마다 다른 gold 응답을 쓴다(CR-012 4.9절)."""
         task = ops.get_review_task(review_id)
         doc = ops.get_source_doc(task["doc_id"]) if task else None
-        return doc["sha256"] if doc else None
+        return (doc["sha256"] if doc else None), (task.get("candidate_no") if task else None)
 
     products = InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", ontology=ontology,
                                              fmt=settings.part_no.to_format())
@@ -408,7 +409,7 @@ def _demo_backend(settings: Settings) -> Backend:
         products=products,
         ops=ops,
         parsers=build_parsers(settings.upload, settings.split),
-        llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", sha_of_review,
+        llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", source_of_review,
                         extra=((DEMO_PROPOSALS, DEMO_PROPOSALS),)),  # 너트 사양서 → 온톨로지 제안(CR-010 X8)
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         settings=settings,

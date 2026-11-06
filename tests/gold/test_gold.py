@@ -19,9 +19,22 @@ from typing import Any
 
 import pytest
 
+from registry.config import load_settings
 from registry.lifecycle import active_issues
+from registry.llm.gold_llm import GoldLLM
+from registry.parsing.base import build_parsers
 from registry.state import Issue
-from tests.gold.conftest import BUNDLES, GOLD_STAGES, SPECS, GoldRun, load_gold
+from tests.conftest import TEST_ENV
+from tests.gold.conftest import (
+    BUNDLES,
+    GOLD_STAGES,
+    MULTI_SPECS,
+    SPEC_DIR,
+    SPECS,
+    GoldRun,
+    gold_candidates,
+    load_gold,
+)
 
 FLOAT_TOLERANCE = 1e-9  # gold의 숫자는 규칙대로 반올림한 값이다. 부동소수 표현 차이만 허용한다
 
@@ -167,17 +180,39 @@ def bundle_params() -> list[Any]:
 
 
 def test_gold_files_exist() -> None:
-    assert len(SPECS) == 8
+    assert (len(SPECS), len(MULTI_SPECS)) == (8, 2)  # 단일 형식 8 + 다중 후보 형식 2(spec_09·spec_10)
 
 
-@pytest.mark.parametrize("spec", SPECS)
+@pytest.mark.parametrize("spec", [*SPECS, *MULTI_SPECS])
 def test_bundles_and_checkpoints_are_known(spec: str) -> None:
-    checkpoints = load_gold(spec)["checkpoints"]
-    assert list(checkpoints) == [b for b in BUNDLES if b in checkpoints]
-    names = [name for bundle in checkpoints.values() for name in bundle]
-    assert set(names) <= set(CHECKS)
-    for once in ("parse", "map_class", "path", "allowed_actions", "final_answers"):
-        assert names.count(once) == 1, once
+    """다중 후보 사양서는 후보마다 같은 검사를 한다."""
+    for item in gold_candidates(spec):
+        checkpoints = item["checkpoints"]
+        assert list(checkpoints) == [b for b in BUNDLES if b in checkpoints]
+        names = [name for bundle in checkpoints.values() for name in bundle]
+        assert set(names) <= set(CHECKS)
+        for once in ("parse", "map_class", "path", "allowed_actions", "final_answers"):
+            assert names.count(once) == 1, once
+
+
+@pytest.mark.parametrize("spec", MULTI_SPECS)
+def test_multi_plan_matches_the_parsed_document(spec: str) -> None:
+    """서비스 없이 본다: gold plan의 블록 id가 실제 파서가 내는 id이고, 자기 블록과 공통 블록이 문서 전체를 나누며,
+    후보가 보는 블록(자기 + 공통, 원문 순서)이 그 후보의 parse 기대값을 만족한다."""
+    gold = load_gold(spec)
+    settings = load_settings(environ=TEST_ENV, dotenv_path=None)
+    blocks = build_parsers(settings.upload, settings.split).parse(SPEC_DIR / gold["source"])
+    ids = [b["block_id"] for b in blocks]
+    rows = gold["plan"]["candidates"]
+    common = rows[0]["common_block_ids"]
+    assert all(row["common_block_ids"] == common for row in rows)
+    assert sorted([*(b for row in rows for b in row["block_ids"]), *common], key=ids.index) == ids
+    for row, item in zip(rows, gold_candidates(spec), strict=True):
+        visible = [b for b in blocks if b["block_id"] in {*row["block_ids"], *row["common_block_ids"]}]
+        run = GoldRun(gold=item, llm=GoldLLM({}), state={"blocks": visible}, payload=None, path=[])
+        assert check_bundle(run, "parse") == []
+        first = next(b for b in blocks if b["block_id"] == row["block_ids"][0])
+        assert row["label"] == first["text"][:settings.split.label_max_chars]  # 3.3절 표시 이름(제어 문자 없는 텍스트)
 
 
 @pytest.mark.parametrize("spec", SPECS)

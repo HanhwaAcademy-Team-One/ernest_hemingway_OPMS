@@ -1,0 +1,223 @@
+{
+  "candidates": [
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "b4",
+            "quote": "육각볼트"
+          }
+        ],
+        "reason": "섹션 제목이 '육각볼트'이고 플랜지 지름이 없다.",
+        "class_code": "HexBolt",
+        "distinguishing_found": [],
+        "competing": []
+      },
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M10",
+              "unit": null,
+              "raw_text": "M10",
+              "block_id": "b5",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "length",
+              "presence": "stated",
+              "value": "45",
+              "unit": "mm",
+              "raw_text": "45 mm",
+              "block_id": "b6",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "SUS304",
+              "unit": null,
+              "raw_text": "SUS304",
+              "block_id": "b3",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "아연도금",
+              "unit": null,
+              "raw_text": "아연도금",
+              "block_id": "b7",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "strengthGrade",
+              "presence": "stated",
+              "value": "A2-70",
+              "unit": null,
+              "raw_text": "A2-70",
+              "block_id": "b8",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "widthAcrossFlats",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
+    },
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "b9",
+            "quote": "육각플랜지볼트"
+          },
+          {
+            "block_id": "b12",
+            "quote": "플랜지 지름: 21 mm"
+          }
+        ],
+        "reason": "섹션 제목이 '육각플랜지볼트'이고 플랜지 지름이 적혀 있다.",
+        "class_code": "HexFlangeBolt",
+        "distinguishing_found": [
+          {
+            "prop_key": "flangeDiameter",
+            "quote": {
+              "block_id": "b12",
+              "quote": "플랜지 지름: 21 mm"
+            }
+          }
+        ],
+        "competing": []
+      },
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M10",
+              "unit": null,
+              "raw_text": "M10",
+              "block_id": "b10",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "length",
+              "presence": "stated",
+              "value": "30",
+              "unit": "mm",
+              "raw_text": "30 mm",
+              "block_id": "b11",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "SUS304",
+              "unit": null,
+              "raw_text": "SUS304",
+              "block_id": "b3",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "아연도금",
+              "unit": null,
+              "raw_text": "아연도금",
+              "block_id": "b13",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "flangeDiameter",
+              "presence": "stated",
+              "value": "21",
+              "unit": "mm",
+              "raw_text": "21 mm",
+              "block_id": "b12",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "strengthGrade",
+              "presence": "stated",
+              "value": "A2-70",
+              "unit": null,
+              "raw_text": "A2-70",
+              "block_id": "b14",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "widthAcrossFlats",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
+    }
+  ]
+}
