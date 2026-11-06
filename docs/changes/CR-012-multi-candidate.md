@@ -841,7 +841,7 @@ split:                     # CR-012. 처음 정한 값이고 운영하며 조정
 
 | # | 설계서 | 구현 | 비고 |
 | --- | --- | --- | --- |
-| 1 | 3.3절 규칙 2: 숨은 제목이 하나라도 있으면 `sections`를 쓰지 않는다 | **클래스 표기가 든 같은 수준 제목이 보이는 것으로 2개 이상일 때만** 숨은 제목이 `sections`를 막는다(`hidden_headings`). 그 조건에 닿지 않는 문서(예: 보이는 제목이 1개뿐이고 다른 곳에 숨은 제목이 있는 문서)는 규칙 2가 해당 없음이라 `single`이며 `ambiguous`가 아니다 | `split/rules.py` `sections_rule`. 후보가 될 수 없는 문서까지 확인을 받게 하지 않으려는 구현 판단 |
+| 1 | 3.3절 규칙 2: 숨은 제목이 하나라도 있으면 `sections`를 쓰지 않는다. 수준은 '같은 수준 제목 2개 이상인 가장 얕은 수준' | **클래스 표기가 든 같은 수준 제목이 보이는 것으로 2개 이상일 때만** 숨은 제목이 `sections`를 막는다(`hidden_headings`). 그 조건에 닿지 않는 문서(예: 보이는 제목이 1개뿐이고 다른 곳에 숨은 제목이 있는 문서)는 규칙 2가 해당 없음이라 `single`이며 `ambiguous`가 아니다. **수준은 얕은 쪽부터 내려가며 '같은 수준 제목 2개 이상 + 클래스 표기 제목 2개 이상'인 첫 수준**을 고른다(설계서대로면 `# 1. 개요 / # 2. 품목 / ## 육각볼트 / ## 육각플랜지볼트`가 이유 없이 확인 없는 `single`이 된다. 코드 리뷰 지적). 얕은 수준에 클래스 표기 제목이 1개뿐이고 더 깊은 수준에 2개 이상이면 `no_shared_property` + `alternative`로 확인을 받는다 | `split/rules.py` `sections_rule`·`_candidate_headings`. 후보가 될 수 없는 문서까지 확인을 받게 하지 않으려는 구현 판단 |
 | 2 | 3.3절 규칙 2: 첫 후보 제목 뒤에 더 얕은 제목이 다시 나오면 나누지 않고 `ambiguous` | 맞는 이유 코드가 없어 **`hidden_headings` 코드와 그 문구로 낸다**. 문구는 '문단 중간에 있는 제목 줄, 또는 더 높은 수준의 제목이 다시 나옴'을 함께 말한다 | 7번째 이유 코드를 더하면 계약 변경이라 하지 않았다(`SplitReasonCode` 여섯 그대로) |
 | 3 | 3.3절 끝: `alternative`는 규칙 3이 `ambiguous`일 때 규칙 1·2가 물러난 분할(부품 목록형이 아닌 표의 클래스 표기 행들, 속성 겹침이 막은 섹션들) | 같은 규칙에 더해 **`table_and_sections`(표와 제목이 모두 나누려 함)일 때 앞 규칙인 표 행 안을 `alternative`로 남긴다**. 확인 화면의 '나눠 보기'가 그 안을 고를 수 있다 | `split/plan.py` `evaluate` |
 | 4 | 3.3절: 후보의 표시 이름은 자기 블록 첫 텍스트 | **제목 섹션 후보의 표시 이름은 제목 글자**(`## ` 표시 제외)이고, 표 행 후보는 자기 블록의 첫 텍스트다. 두 경우 모두 제어·서식·양방향 문자를 지우고 `split.label_max_chars`(40)자로 자른다 | gold `spec_10`의 `plan` label도 이에 맞췄다('육각볼트'·'육각플랜지볼트') |
@@ -852,11 +852,13 @@ split:                     # CR-012. 처음 정한 값이고 운영하며 조정
 
 | # | 설계서 | 구현 | 비고 |
 | --- | --- | --- | --- |
-| 1 | 3.2.1절 규칙 5: 머리글 = 품명 단어가 든 칸이 있는 첫 레코드 | **값이 2개 이상인 줄만 머리글 후보**다(한 칸짜리 제목 줄 '품목 견적서'를 배제). 엑셀 표 시트도 같다. 판정은 `parsing/header.py` 한 곳(csv·엑셀·md·txt 공용) | `first_item_header` |
+| 1 | 3.2.1절 규칙 5: 머리글 = 품명 단어가 든 칸이 있는 첫 레코드 | **값이 2개 이상이고 칸 수가 표의 칸 수 W 이상인 줄만, 앞쪽 50줄(`HEADER_SEARCH_ROWS`) 안에서 머리글 후보**다(메타 줄 '품목 견적서,Q-1105'·'협력사,Item Supply Co'와 데이터 칸 'Item replaced'가 머리글이 되는 것을 막는다). **품명 단어 일치는 '칸 전체 일치'**다: 정규화한 칸(끝 괄호 보충 `()[]` 제외, 100자 이하)이 `split.item_name_headers` 단어와 같아야 한다. 그래서 '품명 및 규격'·'자재 품명' 같은 칸은 품명 칸이 아니다(그런 양식이 나오면 칸 전체를 `item_name_headers`에 더한다). 엑셀 표 시트·md 표도 같은 판정이다. 판정은 `parsing/header.py` 한 곳(csv·엑셀·md·txt 공용) | `first_item_header`·`ItemMatcher`. 설계서의 '문장 속 포함' 일치는 메타 줄 오인식을 부른다는 리뷰 재현을 받아 좁혔다 |
 | 2 | 3.2.1절 규칙 5: W와 칸 수가 다른 데이터 레코드는 `column_mismatch` | **`column_mismatch`는 머리글 칸 수 기준**이다(끝의 빈 칸을 뗀 머리글 칸 수와 다른 데이터 행 수) | `parsing/csv.py` `_table_doc` |
+| 2a | 3.2.1절 규칙 5: 품명 단어가 없으면 칸 수가 W인 첫 레코드 | **값이 2개 이상이고 칸 수가 W 이상인 첫 레코드**. 칸 수를 끝 빈 칸을 뗀 길이로 세므로 마지막 열(비고)이 거의 비면 W가 머리글보다 작아져, 설계서대로면 첫 데이터 행이 머리글이 된다(엑셀로 올린 같은 표와 결과가 달라짐) | `parsing/csv.py` `_header_index` |
 | 3 | 3.2.1절 규칙 4: 키-값 판정은 엑셀 규칙 그대로(값 있는 열이 정확히 2개) | 그대로 구현했고, 그 귀결을 확인했다: **값 있는 열이 정확히 2개인 csv는 키-값 파일이라 2열 부품 목록 csv는 나뉘지 않는다** | 부품 목록 csv는 값 있는 열이 3개 이상이어야 표로 읽힌다 |
 | 4 | 6.1절·4.4절: csv 블록 수는 `max_blocks`가 막는다 | 그에 더해 **csv 레코드 수 상한으로 `upload.max_rows_per_sheet`를 읽는 중에 적용**한다(신뢰할 수 없는 입력, 원칙 16. 새 설정 키 없음). 넘으면 `ParseError` | `read_records` |
 | 5 | 3.2.1절 규칙 6·4.8절 A-25: `split_spans`처럼 `(kind, text)` 투영이 `CsvParser` 블록과 같을 때만 줄 범위를 준다 | **payload 블록의 kind·text가 span과 같은 블록에만 줄 범위를 준다**(블록 단위 비교). 읽지 못하면(`ParseError`) 범위를 비운다 | `api/sources.py` `csv_block_locations` |
+| 5a | 3.2.1절 규칙 3: 구분자 후보로 읽는다 | 선택되지 않을 후보 구분자로 읽다 난 `csv.Error`(닫히지 않은 따옴표 등)는 그 후보의 점수만 0으로 두고, **고른 구분자로 읽을 때 난 오류만** `ParseError`다. 표 행 텍스트는 행의 칸만 돌고(머리글은 인덱스), 머리글 탐색은 단어·칸 정규화를 한 번씩만 해 입력 크기에 선형이다(원칙 16) | `csv.py` `_score`, `text.py` `table_row_text` |
 | 6 | 4.4절: `DocLayout`, `layout(path)` | 레지스트리의 `layout`은 `DocLayoutSource`(`runtime_checkable` Protocol)를 파서가 만족할 때만 부른다. 지원하지 않는 형식은 `ParseError`다. `build_parsers(upload, split)`가 품명 단어를 텍스트·엑셀·csv 파서에 넘긴다 | `parsing/base.py` |
 
 ### F.3 계획·저장·정합·API
@@ -871,6 +873,7 @@ split:                     # CR-012. 처음 정한 값이고 운영하며 조정
 | 6 | 4.8절 A-11: `plan_state=proposed` 필터 | `plan_state` 쿼리는 **`proposed`와 `confirmed` 둘 다** 받는다 | `api/routes_documents.py` |
 | 7 | 4.8절 A-02: 자리가 있는 만큼 넣고 하나도 못 넣었으면 409·429 | 구체화: 후보 번호 순으로 `submit_start`하고, 진입에 진 후보(`ReviewBusy`)는 건너뛰어 다음 후보를 보며, 자리가 없으면(`QueueFull`) 뒤 후보도 넣지 않고 멈춘다. **일부라도 넣었으면 202**이고 응답은 후보 번호가 가장 작은 검토 건의 뷰다 | `api/requests.py` `process` |
 | 8 | 4.6절: 낡은 파일에 NOT NULL 열 | `migrate ops-db`는 낡은 원본에 없는 NOT NULL 열 중 **DB 기본값(`server_default`)이 있는 것을 그 기본값으로 옮기고** 사전 검사가 막지 않는다(`supplier_part_no_withheld`) | `stores/ops_db_migration.py` |
+| 8a | 4.6절: `source_doc.plan_proposal`(전체 블록 사본) | 모든 `SourceDocRecord` 조회(목록·reconcile)에 실리지 않도록 **`SourceDocRecord`에서 키를 빼고 SQLAlchemy 열을 `deferred`로 두었다**. 분할안이 필요한 A-36·`confirm_split`·CLI `split show`는 `OpsRepo.doc_plan(doc_id)`로 읽는다. `plan_decided_by`는 `String(64)`가 아니라 **`String(200)`**(= `REVIEWER_MAX_LEN`)이다(65~200자 이름이 PostgreSQL에서 `value too long`으로 실패하던 문제. `0003_doc_plan`을 직접 고쳤으므로 이미 `0003`을 적용한 개발 DB는 열이 64자로 남는다) | `stores/ops_repo.py`, `0003_doc_plan.py` |
 | 9 | 4.6.1절 M15 | Neo4j·메모리 두 구현에서 연결이면 예약을 푼다. `dry_run`이면 예약 전환을 되돌리고 `dry_run` 결과를 낸다 | `product_repo.py`·`memory_product_repo.py` |
 
 ### F.4 기존 테스트 기대값의 변경(이유 포함)
@@ -893,7 +896,7 @@ split:                     # CR-012. 처음 정한 값이고 운영하며 조정
 | --- | --- | --- |
 | 1 | 5절 '문서 상세(A-03을 쓰는 곳)': 후보 표 | 그런 화면이 코드에 없어 **검토 화면의 `CandidatePanel`이 A-03을 읽는다**(후보가 있는 문서에서만. 각 행에서 그 후보의 검토 화면으로 간다) |
 | 2 | 5절 묶음 결과: 형제 줄에 '후보 n/N', 파일 수 문구 | `BatchModal`에 **묶음 문서 줄 목록을 새로 두었다**(줄마다 상대 경로와 후보 표시). '문서 N건(파일 수 기준)'이고 검토 건 수가 다르면 따로 보인다 |
-| 3 | 5절 문서 현황: 확인 대기 문서 수(A-11 `plan_state=proposed`의 `total`) | `StatusPage`가 **목록을 읽을 때마다 A-11(`plan_state=proposed&size=1`)을 한 번 더 부른다**. 확인 대기 줄은 자동 갱신 대상에서 제외한다(후보 1이 `uploaded`로 남아 있어도 계속 읽지 않는다) |
+| 3 | 5절 문서 현황: 확인 대기 문서 수(A-11 `plan_state=proposed`의 `total`) | `StatusPage`가 **첫 로드·새로고침·처리 시작 뒤에 A-11(`plan_state=proposed&size=1`)을 한 번 더 부른다**(2초 갱신 틱에서는 부르지 않는다). 확인 대기 줄은 자동 갱신 대상에서 제외한다(후보 1이 `uploaded`로 남아 있어도 계속 읽지 않는다) |
 | 4 | 5절 분할 확인 화면 | `SplitPage`(`/documents/:docId/split`). 판단은 서버 값(`allowed`·`plan_state`·`reasons`·`decision`)만 본다 |
 
 ### F.6 바뀌지 않은 것과 후속

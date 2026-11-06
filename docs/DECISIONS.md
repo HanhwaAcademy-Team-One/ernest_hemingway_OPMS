@@ -1364,7 +1364,7 @@ U0의 세부(설계에 없던 것): `node_budget_seconds(settings)`는 요청 �
 | M1 | 후보 하나 = 검토 건 하나. 업로드 때 만든 검토 건이 후보 1이고, 나머지 후보는 같은 `doc_id`로 새 검토 건(`uploaded`)을 만든다. 검토·재개·대기 목록·작업 큐가 모두 `review_id` 단위라서 | 설계 |
 | M2 | 분할(계획)은 그래프 밖 `planning.plan_document`가 한다(`service`가 다시 내보낸다). 형제 생성은 쓰기라 노드에 두면 interrupt 앞 부수 효과다(원칙 8). `_drive`의 실패 기록 범위 안에서 한 번 돈다 | 설계 |
 | M3 | 형제는 `uploaded`로 만들어 자동 시작·A-02·CLI가 기존 길로 처리한다(작업 큐·`Job`·임대 불변). `oldest_uploaded` 정렬은 (올린 시각, 후보 번호 NULL 먼저, `review_id`)이고 NULL 위치는 `nulls_first()`로 명시한다. 결과는 순서에 기대지 않는다 | 설계 |
-| M4 | 분할 규칙은 위에서부터 처음 맞는 하나. 표기는 계획 버전 스냅샷의 `class_terms()`·`property_terms()`와 settings `split.item_name_headers`(문서 양식의 단어)이고 클래스·속성 이름을 코드에 쓰지 않는다. **구현**: 규칙은 `SplitRule` 전략 목록(`split/rules.py` `DEFAULT_RULES`)이라 LLM 분할 보조 같은 규칙을 같은 모양으로 끼울 수 있다. 숨은 제목은 '클래스 표기가 든 같은 수준 제목이 보이는 것으로 2개 이상'일 때만 `sections`를 막고(설계서 3.3 규칙 2는 '하나라도 있으면'), 후보 제목 뒤 얕은 제목 재등장은 전용 이유 코드가 없어 `hidden_headings`로 낸다(7번째 코드는 계약 변경) | 설계 → 구현 |
+| M4 | 분할 규칙은 위에서부터 처음 맞는 하나. 표기는 계획 버전 스냅샷의 `class_terms()`·`property_terms()`와 settings `split.item_name_headers`(문서 양식의 단어)이고 클래스·속성 이름을 코드에 쓰지 않는다. **구현**: 규칙은 `SplitRule` 전략 목록(`split/rules.py` `DEFAULT_RULES`)이라 LLM 분할 보조 같은 규칙을 같은 모양으로 끼울 수 있다. 수준은 얕은 쪽부터 '같은 수준 제목 2개 이상 + 그중 클래스 표기 제목 2개 이상'인 첫 수준을 고르고(코드 리뷰에서 `# 개요 / # 품목 / ## 부품 ×2`가 확인 없이 single로 떨어지는 구멍을 막았다), 숨은 제목은 '클래스 표기가 든 같은 수준 제목이 보이는 것으로 2개 이상'일 때만 `sections`를 막고(설계서 3.3 규칙 2는 '하나라도 있으면'), 후보 제목 뒤 얕은 제목 재등장은 전용 이유 코드가 없어 `hidden_headings`로 낸다(7번째 코드는 계약 변경) | 설계 → 구현 |
 | M5 | 계획 버전을 `source_doc.plan_version`에 남기고 여러 부품 문서의 모든 후보 그래프 입력의 `ontology_version`으로 준다. parse는 입력 버전을 고정한다 | 설계 |
 | M6 | parse는 `candidate_block_ids ∪ common_block_ids`만 원문 순서로 남긴다. 하나라도 없으면 `ParseError`(재시도 없음, 그 검토 건만 failed) | 설계 |
 | M7 | map_class의 후보 정렬·`direct_term`·형제 근거는 공통 블록을 뺀 자기 블록으로, 인용 검증·프롬프트는 모든 블록으로 | 설계 |
@@ -1422,7 +1422,7 @@ State 그래프 입력 키 셋(`candidate_no`·`candidate_block_ids`·`common_bl
 - 규칙: 숨은 제목 규칙의 범위(보이는 클래스 제목 2개 이상일 때만), 얕은 제목 재등장도 `hidden_headings`, `table_and_sections`일 때 표 행 안을 `alternative`로 남김, 후보 표시 이름(제목 섹션은 제목 글자, 표 행은 첫 블록 텍스트).
 - csv: 머리글 후보는 값이 2개 이상인 줄만, `column_mismatch`는 머리글 칸 수 기준, 2열 csv는 키-값, 레코드 수 상한은 `upload.max_rows_per_sheet`, A-25 csv 줄 범위의 투영 비교 방식.
 - 저장·API: `DocPlanRecord.first`와 `SiblingTask`(후보 2..N 전용), 확인 결정의 저장 형태, reconcile 15e는 어긋남 수에 넣지 않음(계획된 문서마다 `tasks_of_doc`을 부르는 N+1), `plan_state`가 확인 없이 진행한 문서도 계획 뒤에는 `confirmed`, A-11의 `plan_state` 필터가 `proposed`·`confirmed` 둘 다 받음, A-02는 문서 단위.
-- 웹: 설계서의 'A-03을 쓰는 문서 상세' 화면이 코드에 없어 검토 화면의 `CandidatePanel`이 A-03을 읽는다. `BatchModal`에 묶음 문서 줄 목록을 새로 두었고, `StatusPage`가 목록을 읽을 때마다 A-11(`plan_state=proposed&size=1`)을 한 번 더 불러 확인 대기 수를 얻으며, 확인 대기 줄은 자동 갱신 대상에서 뺐다.
+- 웹: 설계서의 'A-03을 쓰는 문서 상세' 화면이 코드에 없어 검토 화면의 `CandidatePanel`이 A-03을 읽는다. `BatchModal`에 묶음 문서 줄 목록을 새로 두었고, `StatusPage`가 첫 로드·새로고침·처리 시작 뒤에 A-11(`plan_state=proposed&size=1`)을 한 번 더 불러 확인 대기 수를 얻고(2초 갱신 틱에서는 부르지 않는다), 확인 대기 줄은 자동 갱신 대상에서 뺐다.
 
 ### 남은 위험·후속(설계서 9절)
 
