@@ -258,6 +258,36 @@ def test_shallower_heading_after_the_first_candidate_is_ambiguous(parsers: Parse
     assert proposal.signals["ambiguous"] is True and proposal.alternative is None
 
 
+def test_repeated_shallow_headings_without_class_terms_do_not_hide_the_candidate_level(
+        parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """같은 수준 제목이 2개인 얕은 수준(# 1. 개요 / # 2. 품목)에 클래스 표기가 없어도 더 깊은 수준(##)의 부품 제목으로 나눈다."""
+    doc = ("# 1. 개요\n\n한빛정밀 견적\n\n# 2. 품목\n\n## 육각볼트 M10\n\n나사 규격: M10\n\n"
+           "## 육각플랜지볼트 M8\n\n나사 규격: M8\n")
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "shallow-repeat.md", doc))
+    assert proposal.recommended == "sections" and proposal.reasons == ["multiple_candidates"]
+    assert [c.label for c in proposal.split.candidates] == ["육각볼트 M10", "육각플랜지볼트 M8"]  # type: ignore[union-attr]
+    assert texts(proposal, proposal.split.candidates[0].common_block_ids) == [  # type: ignore[union-attr]
+        "# 1. 개요", "한빛정밀 견적", "# 2. 품목"]
+
+
+def test_shallow_heading_after_deeper_candidates_is_ambiguous_not_silently_single(
+        parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """후보 수준(##)보다 얕은 제목(# 부록)이 후보 뒤에 다시 나오면 구조가 예상 밖이라 확인을 받는다(이유 없는 single이 아니다)."""
+    doc = "# 견적\n\n## 육각볼트 M10\n\n나사 규격: M10\n\n## 육각플랜지볼트 M8\n\n나사 규격: M8\n\n# 부록\n\n메모\n"
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "appendix.md", doc))
+    assert proposal.recommended == "single" and proposal.reasons == ["hidden_headings"]
+    assert proposal.signals["ambiguous"] is True and needs_confirmation(proposal) and proposal.alternative is None
+
+
+def test_deeper_class_headings_below_a_shallow_repeat_with_one_class_term_are_not_dropped(
+        parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """얕은 수준에 클래스 표기가 1개뿐이어도 더 깊은 수준에 클래스 표기 제목이 2개 이상이면 확인 없이 single로 끝나지 않는다."""
+    doc = "# 개요\n\n메모\n\n# 육각볼트 사양\n\n## 육각볼트 치수\n\n나사 규격: M10\n\n## 육각볼트 재질\n\n재질: SUS304\n"
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "deeper.md", doc))
+    assert proposal.recommended == "single" and proposal.reasons == ["no_shared_property"] and needs_confirmation(proposal)
+    assert proposal.alternative is not None and proposal.alternative.method == "sections"
+
+
 @pytest.mark.parametrize("hidden", [
     "재질 SUS304 사용\n## 육각너트 M10\n나사 규격: M12",  # ① 빈 줄 없이 문장 뒤에 온 제목
     "## 육각너트: M10",  # ② 콜론이 있어 kv로 읽힌 제목
