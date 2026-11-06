@@ -1343,6 +1343,101 @@ U0의 세부(설계에 없던 것): `node_budget_seconds(settings)`는 요청 �
 | A-34의 상태·이력 두 읽기 세션(표시만의 차이, 받아들임). 한 세션으로 묶으려면 `ProposalStore` 메서드 추가(Protocol 변경) | 요구가 생기면 |
 | 브라우저 확인(그래프·키보드·판단 패널·이름 칸, 데모 백엔드로 5.1절 흐름) | 사용자 몫 |
 
+## CR-012 한 문서 여러 부품(다중 후보) 처리와 분할 확인 (11/05~11/06)
+
+상세 설계와 근거는 [`docs/changes/CR-012-multi-candidate.md`](changes/CR-012-multi-candidate.md)(v1.4, 결정 M1~M17·Q1~Q6)다. 원문(사용자, 11/05)은 "csv나 md 파일 등에 여러 종류의 부품이 함께 들어올 때 부품마다 처리한다"다. PRD는 '문서 1개 = 후보 1개'였고 '카탈로그형 표(후보 N개)'를 뼈대 이후로 두었는데, 이 CR이 그것을 앞당겼다. 분할은 처음 한 번, 사람이 보지 않고, 되돌릴 수 없는 결정이라 규칙이 계속 늘 수밖에 없어서(설계서 1.3절 '구조 문제'), v1.4에서 **규칙이 분할안을 만들고 사람이 확인한 뒤에야 형제 검토 건을 만드는** 분할 확인 단계(M17)를 넣었다. 이 절은 결정 요약과 운영 절차, 설계서와 달라진 점의 요약만 둔다(달라진 점의 전체는 설계서 끝 '부록 F').
+
+구현은 단위(C0 계약 → U1 파서·업로드 → U2a 계획·저장소 → U2b 노드·gold → U2c 분할 확인 → U3 웹 API·화면 → U4 문서)로 나눠 했고, 문서 단위(U4)의 기준은 모든 구현 단위가 병합된 커밋 `2bcf1eb`다. 계약은 `contract_version` "5"를 유지했다. PRD에는 맨 앞 'CR-012 변경', 1절 범위 표 '입력'·'인터페이스'·'테스트', #graph 끝 문단, #state(후보 입력 키 셋), #nodes(parse·map_class·extract 표와 '한 문서 여러 부품' 문단, 엑셀 표 머리글 규칙), #contract(9.1절 계약 버전 기록), #web-api(A-01~A-04·A-09·A-11·A-21·A-25~A-27·A-33 변경, A-36·A-37 행, '한 문서 여러 부품' 문단), #ops-db(열·인덱스·`0003_doc_plan`·`OpsRepo` 메서드·'문서 계획과 분할 확인', 등록 순서 2의 M15), #runtime(reconcile 검사 15, 분할 확인 CLI), #gold(다중 후보 형식·spec_09/10·`plan` 묶음), #layout, #done을 반영했다.
+
+### 사용자 결정(11/05)
+
+- **여러 부품일 수 있는 문서는 항상 사람이 분할안을 확인한다**(후보 2개 이상, 또는 규칙이 나누지 않았지만 애매함이 남은 경우). 확실히 하나인 문서만 확인 없이 진행한다(M17).
+- **온톨로지에 없다고 빠지면 안 된다**: 품명 칸에 값이 있는 행은 클래스 표기가 없어도 후보이고, 클래스를 못 정한 후보는 저신뢰 검토 → 온톨로지 제안(A-17)으로 간다(M16).
+- **여러 부품 문서는 협력사 품번을 쓰지 않는다**(입력값·문서에서 읽은 값 모두, M9). 협력사 기능 자체는 지우지 않는다(품번 아래 구매처를 잇는 바탕이다). 구매처 연결은 후속 CR이다.
+
+### 결정 요약
+
+출처: **설계** = 설계서 v1.4. **구현** = 구현 중 바뀐 것(설계서 부록 F).
+
+| # | 결정 | 출처 |
+| --- | --- | --- |
+| M1 | 후보 하나 = 검토 건 하나. 업로드 때 만든 검토 건이 후보 1이고, 나머지 후보는 같은 `doc_id`로 새 검토 건(`uploaded`)을 만든다. 검토·재개·대기 목록·작업 큐가 모두 `review_id` 단위라서 | 설계 |
+| M2 | 분할(계획)은 그래프 밖 `planning.plan_document`가 한다(`service`가 다시 내보낸다). 형제 생성은 쓰기라 노드에 두면 interrupt 앞 부수 효과다(원칙 8). `_drive`의 실패 기록 범위 안에서 한 번 돈다 | 설계 |
+| M3 | 형제는 `uploaded`로 만들어 자동 시작·A-02·CLI가 기존 길로 처리한다(작업 큐·`Job`·임대 불변). `oldest_uploaded` 정렬은 (올린 시각, 후보 번호 NULL 먼저, `review_id`)이고 NULL 위치는 `nulls_first()`로 명시한다. 결과는 순서에 기대지 않는다 | 설계 |
+| M4 | 분할 규칙은 위에서부터 처음 맞는 하나. 표기는 계획 버전 스냅샷의 `class_terms()`·`property_terms()`와 settings `split.item_name_headers`(문서 양식의 단어)이고 클래스·속성 이름을 코드에 쓰지 않는다. **구현**: 규칙은 `SplitRule` 전략 목록(`split/rules.py` `DEFAULT_RULES`)이라 LLM 분할 보조 같은 규칙을 같은 모양으로 끼울 수 있다. 숨은 제목은 '클래스 표기가 든 같은 수준 제목이 보이는 것으로 2개 이상'일 때만 `sections`를 막고(설계서 3.3 규칙 2는 '하나라도 있으면'), 후보 제목 뒤 얕은 제목 재등장은 전용 이유 코드가 없어 `hidden_headings`로 낸다(7번째 코드는 계약 변경) | 설계 → 구현 |
+| M5 | 계획 버전을 `source_doc.plan_version`에 남기고 여러 부품 문서의 모든 후보 그래프 입력의 `ontology_version`으로 준다. parse는 입력 버전을 고정한다 | 설계 |
+| M6 | parse는 `candidate_block_ids ∪ common_block_ids`만 원문 순서로 남긴다. 하나라도 없으면 `ParseError`(재시도 없음, 그 검토 건만 failed) | 설계 |
+| M7 | map_class의 후보 정렬·`direct_term`·형제 근거는 공통 블록을 뺀 자기 블록으로, 인용 검증·프롬프트는 모든 블록으로 | 설계 |
+| M8 | 후보가 하나면 아무것도 바꾸지 않는다: `single`이면 `candidate_no=1`만 기록하고 블록 id 열은 null, 그래프 입력에 넣지 않아 State·payload·gold가 이 CR 전과 같다 | 설계 |
+| M9 | 후보가 2개 이상인 문서는 협력사 품번을 쓰지 않는다(서비스가 입력 `supplier_part_no`를 None으로, extract가 `doc_supplier_part_no`를 None으로, `supplier_part_no_withheld`와 `DocumentView.candidate`로 알림). 공통 블록의 품번을 모든 후보가 읽어 서로 다른 부품이 같은 기존 품번과 확정 중복이 되는 것을 한 곳(extract 반환값)에서 끊는다 | 설계(사용자 결정) |
+| M10 | `split.enabled: false`면 새로 계획하는 문서가 모두 `single`이다. 이미 기록된 계획은 바뀌지 않는다 | 설계 |
+| M11 | CSV 파서(`parsing/csv.py`, 표준 라이브러리 `csv`, `csv.Sniffer`는 쓰지 않는다). 구분자는 '값 있는 칸이 2개 이상인 레코드 수'로 고르고 칸 수는 끝의 빈 칸을 뗀 길이로 센다. `block_id`는 레코드의 시작 줄 번호(`r{n}`). **구현**: 머리글 후보는 값이 2개 이상인 줄만 본다(한 칸짜리 제목 줄 배제). `column_mismatch`는 머리글 칸 수 기준이다. 값 있는 열이 정확히 2개인 csv는 엑셀 규칙대로 키-값 파일이라 2열 부품 목록 csv는 나뉘지 않는다. 레코드 수 상한은 `upload.max_rows_per_sheet`를 읽는 중에 적용한다(새 설정 키 없음) | 설계 → 구현 |
+| M12 | 업로드·보관·열람에 csv 추가(`uploads.policy`·`sources.store`의 `DOC_EXTENSIONS`·`KEY_PATTERN`·`sources.media`). A-25는 csv 줄 범위를 `csv_spans`로 계산한다. **구현**: `(kind, text)` 투영 비교 대신 payload 블록의 kind·text가 span과 같은 블록에만 줄 범위를 준다 | 설계 → 구현 |
+| M13 | 문서 구조는 파서 레지스트리의 읽기 전용 `layout(path) -> DocLayout`(블록 + 표 + 제목 + 숨은 제목 수)이다. `Block`을 바꾸지 않는다(`BlockView`·gold 불변). 파이프라인 노드는 `layout`을 부르지 않는다. **구현**: `DocLayoutSource`(`runtime_checkable` Protocol)를 `parsing/base.py`에 두고, 표 머리글 판정은 `parsing/header.py` 한 곳을 csv·엑셀·md·txt가 함께 쓴다 | 설계 → 구현 |
+| M14 | 품질 신호(`plan_signals`)는 기록만 하고 분기·이슈에 쓰지 않는다(기준값을 실제 문서로 보정하기 전) | 설계 |
+| M15 | 등록 확인 경로(`(doc_id, part_no)`가 이미 연결됨)에서도 연결이면 그 검토 건의 `active` 예약을 `void(linked)`로 바꾼다(두 저장소 구현). 같은 문서의 다른 후보가 먼저 그 품번을 이으면 연결이 '재실행'으로 보여 예약이 남던 누수를 막는다. Cypher·그래프 모델 불변 | 설계 |
+| M16 | 품명 칸이 있는 표는 그 칸에 값이 있는 행이 모두 후보이고(온톨로지에 없는 부품 포함), 품명 칸이 빈 행은 공통 블록이다. '합계'·'소계'·'비고' 행도 분할안의 후보가 되고 담당자가 확인 화면에서 뺀다 | 설계(사용자 결정) |
+| M17 | 분할 확인 단계. 후보 2개 이상 또는 `ambiguous`면 분할안만 기록하고 후보 1을 `uploaded`로 돌려 놓은 채 멈춘다(형제 없음, 자동 시작이 건너뜀, A-02는 409). 확인(A-37·CLI)이 계획을 확정하고 형제를 만든다. 확인 동작 1차는 이대로 나누기 / 나누지 않기 / 후보 빼기(뺀 후보의 블록은 공통 블록). **구현**: 저장하는 결정은 `{action, use, exclude, reviewer}`이고 시각은 `source_doc.plan_decided_at`이다. `DocPlanRecord`에 후보 1의 후보 열(`first`)을 두고 `SiblingTask`는 후보 2..N 전용이다. `plan_state`는 `plan_status`를 그대로 내보내므로 확인 없이 진행한 문서도 계획 뒤에는 `confirmed`다 | 설계 → 구현(사용자 결정) |
+
+### 설계서 Q1~Q6의 확정
+
+| # | 질문 | 확정 |
+| --- | --- | --- |
+| Q1 | A-02를 문서 단위로 둘까 | 문서 단위로 구현했다: 처리 가능한 후보를 후보 번호 순으로 자리가 있는 만큼 넣고, 일부라도 넣었으면 202다. 검토 건 단위 시작 API는 두지 않았다(자동 시작이 켜져 있어 충분하다고 본다). 화면 버튼 문구는 '이 문서 처리' |
+| Q2 | 발표 전에 넣을까 | 이 문서가 정하지 않는다(설계서 9절 '일정'의 축소안: 서버·CLI까지 먼저, 웹은 뒤로). 구현은 C0~U4를 모두 병합한 상태다 |
+| Q3 | 계약 버전 | 호환 검사가 통과해 "5"를 유지한다. `migrate review-payloads`는 필요 없다 |
+| Q4 | 클래스 표기가 공통 블록(제목)에만 있는 카탈로그 | M7 그대로(자기 블록만). 그런 카탈로그는 모든 행이 `direct_term=false`로 저신뢰 검토로 간다. 사람이 보는 안전한 쪽이다 |
+| Q5 | 같은 수준의 '비고'·'공통 사항' 제목 | 결정(11/05): 분할안에는 후보로 두고, 확인 화면에서 빼면 그 블록이 모든 후보의 공통 블록이 된다. settings 목록(`split.common_section_headings`)은 두지 않는다 |
+| Q6 | `split.item_name_headers`에 더 넣을 단어 | 결정(11/05): 자재명·제품명·Item Name을 더한다. '규격'·'품번'·'Part No.'·'Material'은 치수·번호·재질 칸인 경우가 많아 넣지 않는다 |
+
+### 승인된 변경 범위(CLAUDE.md '멈추고 물어볼 것')
+
+State 그래프 입력 키 셋(`candidate_no`·`candidate_block_ids`·`common_block_ids`. `NODE_WRITES` 불변), `OpsRepo` 새 메서드 여섯과 뜻이 바뀐 메서드 넷, 파서 레지스트리의 읽기 전용 `layout`, 운영 DB 열 13개·고유 인덱스 1개·Alembic `0003_doc_plan`, settings `split` 절, 엑셀 표 시트 머리글 규칙, `documents_by_ids(part_no)`, 계약의 기본값 있는 필드와 새 모델(`contract_version` "5" 유지), 새 gold 파일 넷과 gold `.json`의 다중 후보 형식, extract의 `doc_supplier_part_no` 한 줄(M9), 상품 저장소 등록 확인 경로(M15). 바꾸지 않은 것: 이슈 코드, `ReviewPayload`·resume 형식, 무효화 표, 프롬프트·`versions.lock`, `ontology/`, Neo4j 그래프 모델·Cypher, 의존성, 그래프의 노드·간선, 작업 큐 `Job` 형식, 기존 gold 기대값, LLM 호출 수(후보 하나당).
+
+### 승인된 사양 변경: 기존 테스트 기대값
+
+기존 gold 파일과 `ontology/`의 기대값은 바꾸지 않았다. 아래 기존 테스트의 기대값은 이 CR의 결과로 바뀌었고, 이유를 함께 적는다(실패를 가리려는 변경이 아니다).
+
+| 테스트 | 바뀐 것 | 이유 |
+| --- | --- | --- |
+| `tests/gold/test_gold.py` | 사양서 수 단언 8 → 단일 8 + 다중 2 | 새 사양서 spec_09·spec_10(다중 후보 형식) |
+| `tests/gold/test_check_gold.py` | `len(stems)` 8 → 10 | 같은 이유 |
+| `tests/unit/test_parse.py` | `len(SPECS)` 8 → 9 | `data/specs`의 md·txt·xlsx 문서에 `spec_10_mixed_sections.md`가 들어온다(spec_09는 csv라 이 확장자 목록 밖). 새 `test_parse_layout.py`는 처음부터 같은 이유로 9(+ `data/samples` 25)를 기대한다 |
+| `tests/unit/test_parse.py::test_graph_records_failed_with_reason` | `graph.get_state(..).next == ("parse",)` → `()` | 계획 단계가 `_drive`의 실패 기록 범위 안에서 그래프 시작 전에 파싱 오류를 내므로 체크포인트가 생기지 않는다(검토 건은 여전히 `failed`와 이유를 기록한다) |
+| `tests/unit/test_migrations.py`의 G40 규칙 테스트 둘 | `server_default`는 `supplier_part_no_withheld` 하나만 허용 | 행이 있는 표에 NOT NULL 열을 더하는 유일한 예외(설계서 4.6절) |
+| `tests/unit/test_upload_batch.py` | 허용 확장자 집합에 `csv` | 업로드 형식 추가 |
+| `tests/api_util.py` | 파서 조립에 `settings.split` | `build_parsers(upload, split)`로 시그니처가 넓어졌다 |
+
+### 분할 확인 운영 절차
+
+1. 업로드(A-01·A-26·CLI `run`)는 지금처럼 검토 건 하나(후보 1, `uploaded`)를 만든다. 처리 시작(자동 시작·A-02·CLI)의 계획 단계가 분할안을 만든다.
+2. 확실히 하나인 문서는 확인 없이 그래프로 간다. 여러 부품일 수 있는 문서는 문서 현황에 '분할 확인 필요'가 보이고 아무것도 처리하지 않는다(A-02 409 `SPLIT_CONFIRM_REQUIRED`, 자동 시작 건너뜀).
+3. 담당자가 확인 화면(`/documents/:docId/split`) 또는 CLI(`registry split show <문서>` → `registry split confirm <문서> --reviewer 이름 [--no-split] [--use alternative] [--exclude 3,5] [--run]`)로 이대로 나누기 / 나누지 않기 / 후보 빼기를 고른다. 확인하면 형제 검토 건이 `uploaded`로 생기고 서버 자동 시작이 후보 번호 순으로 이어 간다(`--run`이면 CLI가 직접 처리한다).
+4. 확인을 잊은 문서는 `registry reconcile`의 15e('정보: 분할 확인 대기가 오래된 문서', `split.confirm_stale_days` 7일)가 알린다. 어긋남 수에는 넣지 않는다.
+5. 확인 뒤에 틀린 것을 알면 후보를 반려하고 다시 올린다(확인한 계획은 바꾸지 않는다. 다시 나누기 명령은 후속). 규칙이 문제를 일으키면 `split.enabled: false`로 새 문서를 `single`로 되돌린다(이미 기록된 계획은 그대로).
+6. PostgreSQL 운영 DB는 서버·CLI를 끄고 `registry migrate schema`(`--apply` 없이 먼저 확인) → `registry migrate schema --apply`로 개정 `0003_doc_plan`을 올린다. SQLite 파일은 열 때 고정 DDL이 열과 인덱스를 더한다. 기존 행은 null·false라 데이터 이전 명령은 없다. 계약 버전이 그대로라 `migrate review-payloads`도 필요 없다.
+
+### 설계서와 달라진 점(요약, 전체는 설계서 부록 F)
+
+- 규칙: 숨은 제목 규칙의 범위(보이는 클래스 제목 2개 이상일 때만), 얕은 제목 재등장도 `hidden_headings`, `table_and_sections`일 때 표 행 안을 `alternative`로 남김, 후보 표시 이름(제목 섹션은 제목 글자, 표 행은 첫 블록 텍스트).
+- csv: 머리글 후보는 값이 2개 이상인 줄만, `column_mismatch`는 머리글 칸 수 기준, 2열 csv는 키-값, 레코드 수 상한은 `upload.max_rows_per_sheet`, A-25 csv 줄 범위의 투영 비교 방식.
+- 저장·API: `DocPlanRecord.first`와 `SiblingTask`(후보 2..N 전용), 확인 결정의 저장 형태, reconcile 15e는 어긋남 수에 넣지 않음(계획된 문서마다 `tasks_of_doc`을 부르는 N+1), `plan_state`가 확인 없이 진행한 문서도 계획 뒤에는 `confirmed`, A-11의 `plan_state` 필터가 `proposed`·`confirmed` 둘 다 받음, A-02는 문서 단위.
+- 웹: 설계서의 'A-03을 쓰는 문서 상세' 화면이 코드에 없어 검토 화면의 `CandidatePanel`이 A-03을 읽는다. `BatchModal`에 묶음 문서 줄 목록을 새로 두었고, `StatusPage`가 목록을 읽을 때마다 A-11(`plan_state=proposed&size=1`)을 한 번 더 불러 확인 대기 수를 얻으며, 확인 대기 줄은 자동 갱신 대상에서 뺐다.
+
+### 남은 위험·후속(설계서 9절)
+
+| 항목 | 내용 | 다음 조치 |
+| --- | --- | --- |
+| LLM 분할 보조 | 표·제목이 없는 줄글 문서는 `single`로 남는다 | 별도 CR. 원칙 3 변경(계획 단계에서 LLM 호출)이 먼저이고, LLM이 분할안을 채우고 같은 확인 단계를 지난다. 근거 자료는 확인 기록(`plan_proposal.decision`) |
+| 확인 화면 2차 | 1차는 '빼기'뿐이다 | 합치기·경계 옮기기. 확인 기록에서 '빼기로 부족했던' 사례가 나오면 |
+| 확인 생략 | 여러 부품 문서는 항상 확인한다 | 확인 기록에서 '늘 그대로 눌렀다'는 패턴이 보이면 그 경우만 자동 확정하는 settings를 승인 받아 넣는다 |
+| 다시 나누기 명령 | 확인한 계획은 바꾸지 않는다 | `registry replan <문서>`(후속 CR. 모든 후보가 등록 전·처리 중 아님일 때만, 형제 행·thread·예약 정리 포함) |
+| 구매처 | M9로 여러 부품 문서의 협력사 품번이 마스터에 연결되지 않는다 | 구매처 후속 CR(근거 블록이 자기 행일 때만 문서 품번 채택, 부품 상세에서 구매처 직접 추가, 구매 정보 칸) |
+| 분할 오판 | 부품 목록형 판정이 실제 협력사 문서에서 틀릴 수 있다 | `plan_signals`로 사례 수집 → `min_header_property_terms`·`item_name_headers` 보정(승인 필요). 2열 부품 목록 csv는 키-값으로 읽히므로 나뉘지 않는다 |
+| reconcile 15의 N+1 | 계획이 있는 문서마다 `tasks_of_doc`을 부른다 | 문서가 많아지면 집합 질의(Protocol 변경이라 승인 필요) |
+| 공통 블록의 구분 근거 | '전 품목 플랜지형' 같은 공통 문구는 모든 후보에서 구분 근거로 인정된다(M7) | 오판 사례가 나오면 구분 근거도 자기 블록만 보게 바꾼다 |
+| 사용자 몫 | 데모 백엔드로 spec_09·spec_10을 올려 분할 확인 → 이대로 나누기 → 후보별 검토 화면을 브라우저에서 확인한다. push·PR·병합은 사람이 한다 | 브라우저 확인 |
+
 ## 구현 기록 (Step 0~10)
 
 PRD에 없어 구현 중 정한 세부와, PRD와 다르게 한 것, 단계 사이에 바뀐 동작이다. 한 줄에 하나씩 적고, 바뀌면 그 줄만 고친다.

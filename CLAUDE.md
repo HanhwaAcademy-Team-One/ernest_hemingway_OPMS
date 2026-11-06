@@ -113,7 +113,12 @@
 - 전체 테스트: uv run pytest -q (testcontainers, Docker 필요)
 - PostgreSQL 통합 테스트(Docker 필요, 기본 실행에서 빠진다): uv run pytest -q -m postgres tests/postgres
 - 단건 실행: uv run registry run data/specs/<file> [--supplier X --supplier-part-no Y] (X는 data/seed/suppliers.yaml의 코드.
-  원본은 보관소(SOURCE_STORE_DIR)에 복사한 뒤 처리하고, 웹 업로드와 같은 상한(settings.upload의 max_bytes·max_name_chars, 확장자 md·txt·xlsx)을 적용한다)
+  원본은 보관소(SOURCE_STORE_DIR)에 복사한 뒤 처리하고, 웹 업로드와 같은 상한(settings.upload의 max_bytes·max_name_chars, 확장자 md·txt·xlsx·csv,
+  csv는 레코드 수도 max_rows_per_sheet로 막는다)을 적용한다. 한 문서에 부품이 여럿일 수 있으면(CR-012) 분할안 표와 다음 명령을 출력하고 종료 코드 0으로 끝난다.
+  사람이 분할안을 확인하기 전에는 아무 검토 건도 처리하지 않는다)
+- 분할안 확인(CR-012): uv run registry split show <doc_id|doc_no> / uv run registry split confirm <doc_id|doc_no> --reviewer 이름
+  [--no-split] [--use alternative] [--exclude 3,5] [--run] (기본은 이대로 나누기, --exclude는 분할안의 후보 번호. --run이면 확정한 뒤
+  같은 문서의 uploaded 검토 건을 후보 번호 순으로 이 명령이 처리하고, 없으면 서버 자동 시작이 이어 간다)
 - 재개: uv run registry resume <review_id|review_no> --action approve|edit|set_class|reject [--edits '{...}'] [--link-to P]
   [--accept-conflicts] [--confirm-doc-supplier-part-no] [--class-code C]
 - 실패 이어 실행: uv run registry retry <review_id|review_no> [--from-processing] (--from-processing은 processing으로 남은 건을
