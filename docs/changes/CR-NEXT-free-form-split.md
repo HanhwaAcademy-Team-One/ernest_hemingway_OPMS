@@ -2,9 +2,16 @@
 
 ## 머리
 
-- 상태: **초안 · 승인 전**(2026-11-06). 이 문서는 설계서이고 코드·테스트·settings·contracts·web·기존 docs를 바꾸지 않았다
+- 상태: **초안 · 승인 전**(2026-11-06, 11/07 사용자 결정 반영). 이 문서는 설계서이고 코드·테스트·settings·contracts·web·기존 docs를 바꾸지 않았다
 - CR 번호: 사용자가 부여한다(파일 이름의 `NEXT`는 그대로 둔다)
-- 기준 커밋: `182b0ad`(CR-012 구현·리뷰 반영 문서까지). 문서의 `파일:줄`이 아니라 파일·함수 이름으로 적었다. 코드와 다르면 코드를 따른다
+- 기준 커밋: `182b0ad`(CR-012 구현·리뷰 반영 문서까지). 문서의 `파일:줄`이 아니라 파일·함수 이름으로 적었다. 코드와 다르면 코드를 따른다. 11/07 개정은 `f9592a4`(KAN-84 브랜치 HEAD)에서 `decision.py`·`nodes/review.py`·`ops_repo.py`를 다시 읽어 반영했다
+- 11/07 사용자 결정(이 개정이 반영한 것). 위치는 L14~L18, H9, 부록 1
+  1. LLM이 제안·분할한 것에는 출처 태그(`llm_spans`·`llm_suggested`)가 끝까지 따라가고, 후보별 검토 화면에도 'LLM이 나눈 경계' 배지를 보인다(L14·L18)
+  2. `REVIEW_MODE=auto`(`decision.auto_decide`)에서도 LLM이 나눈 후보는 자동 승인되지 않는다. 코드와 테스트로 못 박고 설정으로 풀 수 없다(L15)
+  3. `split.llm.mode: auto`는 `signal`로 이름을 바꿨다(L3)
+  4. 사람이 LLM 안을 그대로 눌렀는지·고쳤는지·버렸는지 확인 기록으로 남겨 Q2 정확도 기준의 운영 중 실측과 자동 끄기 판단 자료로 쓴다(L16·L17)
+  5. 원칙 3 새 문구(부록 1)에 'LLM이 제안한 모든 값은 출처 태그를 달고 사람 확인을 거친다'를 명시한다
+- 같이 읽을 문서: `CR-NEXT-auto-register-and-visibility.md`(자동 등록 정책·가치 가시화·추적성). 그 문서의 자동 조건 '분할 출처'와 차단기가 이 문서의 L14·L16 기록을 읽는다
 - 원문: 사용자 결정(11/06) "자유 양식 문서를 유동적으로 처리한다". CR-012가 규칙 기반 분할과 사람 확인 단계를 만들었고, 다음 CR은 아래 셋을 함께 설계한다
   - **A. 직접 나누기**: 분할 확인 화면 2차(합치기·경계 옮기기·구간을 골라 새 부품·공통 블록을 후보로 올리기), `single` 문서의 직접 나누기, 확인 뒤 다시 나누기
   - **B. LLM 분할 보조**: 표·제목이 없는 줄글이나 규칙이 `ambiguous`로 남긴 문서에 LLM이 분할안을 채운다. 항상 사람 확인을 지난다
@@ -17,6 +24,8 @@
 | 구분 | 변경 | 단위 |
 | --- | --- | --- |
 | **원칙 3 문구**(CLAUDE.md) | '그래프 밖에서는 온톨로지 제안 서비스만' → 분할 보조(계획 단계)를 더한다. 문구는 부록 1. 원칙 16·'하지 말 것'에도 한 문장씩(부록 1) | B1 |
+| 계약(`contracts.py`, 11/07 추가분) | `CandidateInfo.llm_assisted: bool`(기본 false; 이 후보의 경계가 LLM 안에서 왔는가, 사람이 고쳤어도 true; 배지의 서버 값, L18). `SplitDecisionRecord.llm_outcome`(선택, `accepted`·`edited`·`discarded`, L16). `CandidateSplitMethod`에 `llm_spans`가 들어가므로 배지는 이 값으로도 그린다 | N0 |
+| `decision.auto_decide`·PRD 8절 `review_mode` 표(11/07) | `auto_decide(state, *, split_origin)`에 키워드 인자 하나를 더하고 LLM 유래 후보는 `auto_hold`(L15). `nodes/review.py`가 `ops.doc_plan`(기존 Protocol 메서드)을 읽어 `split/provenance.py`의 순수 함수 결과를 넘긴다. PRD 8절 표의 ①에 한 항목을 더한다. State·계약·Protocol 변경 없음 | B1 |
 | 계약(`contracts.py`) | `SplitDecisionIn`: `action`에 `"manual"`, 선택 필드 `candidates`·`base`. `SplitDecisionRecord`에 같은 선택 필드. 새 모델 `SplitManualCandidate`·`SplitPreviewIn`·`SplitPreviewView`. `CandidateSplitMethod`에 `manual`·`llm_spans`. `SplitReasonCode`에 `manual_requested`·`llm_suggested`·`too_many_candidates`. `SplitAllowed`에 `manual`·`replan`. 새 API A-38(미리보기)·A-39(다시 나누기), 새 오류 코드 `SPLIT_TOO_MANY`. 호환 검사가 통과하면 `contract_version` "5" 유지(Q9) | N0 |
 | State | **없음**(그래프 입력·`NODE_WRITES` 그대로. 분할 보조는 그래프 앞 계획 단계다) | — |
 | Protocol | 분할 패키지 안의 새 `SplitAdvisor`(전략). `OpsRepo`: A2에 `reset_plan`, C2에 `grant_limit_exception`·`limits_of_doc`. 기존 `LLM`·`DocParser.parse` 시그니처는 바꾸지 않는다 | B1·A2·C2 |
@@ -116,8 +125,8 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 | H5 | **`single` 문서의 직접 나누기는 '다시 나누기'(A2)로 연다.** 확인 없이 진행한 `single` 문서는 이미 계획이 확정돼 분할안(블록 사본)이 없다. 업로드 때 '분할 확인 요구' 표시를 두는 대안은 버린다 | 자동 시작이 켜져 있어(`auto_start.enabled: true`) 업로드 직후 문서가 곧 처리돼 끼어들 수 없다. 폼 항목·묶음 규칙·A-01 계약이 늘어난다. 다시 나누기는 '확인 뒤 잘못 나눈 문서'와 같은 경로를 쓴다(H6) | 업로드 옵션(Q6에서 다시 묻는다); 모든 문서에 블록 사본 저장 |
 | H6 | **다시 나누기 `registry replan <doc>` / A-39 `POST /documents/{doc_id}/replan`(A2).** 한 트랜잭션에서 ① 문서의 계획 열을 비우고 `plan_hold = true`로 둔다 ② 아직 등록 전인 기존 검토 건을 끝내고 `candidate_no`를 NULL로 풀어 번호를 비운다 ③ 새 후보 1 검토 건(`uploaded`, 새 ULID)을 만든다. 자동 시작이 새 후보 1을 처리하면 계획 단계가 `plan_hold`를 보고 **내용과 상관없이 분할 확인을 받는다**(`reasons`에 `manual_requested`). 확인되면 `plan_hold`가 꺼진다. 허용 조건은 서버가 정해 `allowed`에 `replan`과 이유를 싣는다: 등록된 후보가 없다, 처리 중(`processing`)인 후보가 없다, 품번 예약이 active인 후보가 없다(Neo4j를 읽는 판단이라 서비스가 한다). 작업 중이던 사람 수정(`pending_edits`)이 버려진다는 사실을 화면이 서버 값으로 알린다 | 확인 단계가 있어 형제를 만들기 전에 막으므로 이 경로는 '확정한 뒤 틀림'과 '`single`로 진행한 뒤 여러 부품임을 앎'만 맡는다. `plan_hold`가 있으면 (a) replan, (b) 나중에 `registry split request <doc>` 같은 선확인 요구가 같은 계획 단계를 쓴다. 후보 번호를 NULL로 풀면 고유 인덱스 `(doc_id, candidate_no)`와 부딪치지 않는다(NULL은 여러 개 허용, 0003) | 기존 검토 건을 그대로 두고 새 형제만 추가(번호·공통 블록이 틀린 채 남는다); 문서를 지우고 다시 업로드(출처·`doc_no`·감사 기록이 끊긴다) |
 | H7 | **기존 검토 건을 끝내는 방법은 구현 때 확인할 것이 있다.** 설계는 기존 반려 경로(사유 `replanned`)를 쓴다고 가정한다. 반려 경로가 `uploaded`·`failed`처럼 그래프가 멈춘 적 없는 상태에서 쓸 수 없으면 새 종료 상태가 필요하고, 그러면 `DocStatus` 계약·Alembic이 바뀌므로 구현을 멈추고 묻는다(Q7) | 이 저장소의 상태 기계를 읽지 않은 채 정하지 않는다 | 새 상태를 미리 추가 |
-| H8 | **확인 기록은 입력을 그대로 남긴다.** `plan_proposal.decision`에 `{action, use, exclude, reviewer, base, candidates:[{block_ids, label}]}`를 저장하고 `SplitDecisionRecord`로 보인다(시각은 `plan_decided_at`). 규칙 안과 최종 안의 차이(합친 수·옮긴 블록 수)는 저장하지 않고 분석 스크립트가 두 JSON으로 계산한다. 계획 방법은 `plan_method = "manual"` | 입력만 남기면 계산 방식이 바뀌어도 과거 기록을 다시 읽을 수 있다. 사람이 고친 분할은 gold·평가 사례의 원료다(B2). 문서 텍스트를 밖으로 내보내는 export는 이 CR이 만들지 않는다(원칙 16) | 파생 요약 저장 |
-| H9 | **화면(`SplitPage`)에 '직접 나누기' 모드를 더한다.** 블록 목록에서 줄/체크로 선택 → '선택한 블록으로 새 부품', '선택한 후보 합치기', '선택한 블록을 이웃 후보로', '공통 블록으로 내리기/후보로 올리기'. 이 동작들은 화면 상태의 block id 배열만 바꾼다. 검사(A-38)는 편집이 멈춘 뒤(debounce)와 제출 직전에 부르고, 제출 버튼은 서버 `decidable`·`allowed`만 본다. 편집 상태는 브라우저 메모리에만 둔다(새로 고침하면 사라진다) | 새 UI 라이브러리 없음(디자인 토큰만). 블록 텍스트·표시 이름은 텍스트 노드로만(원칙 16) | 서버 드래프트 저장(경합·정리 규칙이 늘어난다) |
+| H8 | **확인 기록은 입력을 그대로 남긴다.** `plan_proposal.decision`에 `{action, use, exclude, reviewer, base, candidates:[{block_ids, label}]}`를 저장하고 `SplitDecisionRecord`로 보인다(시각은 `plan_decided_at`). 규칙 안과 최종 안의 차이(합친 수·옮긴 블록 수)는 저장하지 않고 분석 스크립트가 두 JSON으로 계산한다. 계획 방법은 `plan_method = "manual"`. **예외 하나(11/07, L16)**: LLM 안을 본 확인에는 닫힌 분류 `llm_outcome`(`accepted`·`edited`·`discarded`) 한 값을 `decision`에 함께 저장한다. 운영 중 지표와 자동 끄기 판단이 매번 두 JSON을 다시 비교하지 않게 하려는 것이고, 값의 뜻이 코드 버전으로 바뀌지 않는 세 갈래라 저장해도 과거 기록을 다시 읽는 데 문제가 없다 | 입력만 남기면 계산 방식이 바뀌어도 과거 기록을 다시 읽을 수 있다. 사람이 고친 분할은 gold·평가 사례의 원료다(B2). 문서 텍스트를 밖으로 내보내는 export는 이 CR이 만들지 않는다(원칙 16) | 파생 요약 저장 |
+| H9 | **화면(`SplitPage`)에 '직접 나누기' 모드를 더한다.** 블록 목록에서 줄/체크로 선택 → '선택한 블록으로 새 부품', '선택한 후보 합치기', '선택한 블록을 이웃 후보로', '공통 블록으로 내리기/후보로 올리기'. 이 동작들은 화면 상태의 block id 배열만 바꾼다. 검사(A-38)는 편집이 멈춘 뒤(debounce)와 제출 직전에 부르고, 제출 버튼은 서버 `decidable`·`allowed`만 본다. 편집 상태는 브라우저 메모리에만 둔다(새로 고침하면 사라진다). **화면 요구(11/07, 확인 피로 줄이기)**: 분할안이 LLM에서 왔으면 원문 블록 목록 위에 LLM이 나눈 경계를 색으로 칠한다(후보마다 배경색 띠와 후보 번호 표시, 공통 블록은 흐리게, 색만으로 구분하지 않고 번호·텍스트 라벨을 함께 쓴다). 사람이 경계를 옮기면 옮긴 블록에 '고침' 표시를 더해 LLM 안과 달라진 곳만 눈에 띄게 한다. 칠하는 것은 서버가 준 `candidates[].block_ids`·`llm_assisted`뿐이고 화면이 경계를 판단하지 않는다 | 새 UI 라이브러리 없음(디자인 토큰만). 블록 텍스트·표시 이름은 텍스트 노드로만(원칙 16) | 서버 드래프트 저장(경합·정리 규칙이 늘어난다) |
 
 ### 3.2 B. LLM 분할 보조
 
@@ -125,17 +134,33 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 | --- | --- | --- | --- |
 | L1 | **원칙 3을 바꾼다**(부록 1의 문구). 한 줄로: '그래프 밖에서 LLM을 부르는 곳'에 분할 보조(계획 단계)를 더한다. 분할 보조의 출력은 **블록 id 범위뿐인 제안 데이터**이고, 코드가 검사한 뒤 분할안(`SplitProposal`)에만 쓰며, 사람이 분할 확인에서 확정하기 전에는 검토 건·형제·품번 예약 등 어디에도 반영하지 않는다. 구조는 온톨로지 제안(CR-003)과 같다: 그래프 밖 1회 호출, 구조화 출력, 코드 검사, 사람 승인 전에는 제안 데이터, 판정은 코드. 그래프 안에서 LLM을 부르는 곳은 여전히 `map_class`·`extract`뿐이다 | 승인 없이 구현할 수 없다(CLAUDE.md). 호출 위치가 그래프 앞 `plan_document`(워커 스레드, `_drive` 안)이므로 노드가 아니고 State·`NODE_WRITES`도 바뀌지 않는다. 사람 확인이 반영의 유일한 문(M17)이라 CR-003의 '관리자 적용'과 같은 안전 구조다 | 그래프에 분할 노드를 추가(노드·State·무효화 표가 바뀌고 '후보 하나 = thread' 전제가 깨진다, CR-012 3.1 ⓒ); 자동 확정(원칙 위반) |
 | L2 | **연결 방식은 `SplitAdvisor` 훅이다.** `propose(layout, snapshot, cfg, version, *, rules, advisor=None)`에서 규칙 평가가 끝난 뒤 `advisor.advise(ctx, evaluation) -> SplitOption \| None`을 부른다. 훅이 낸 안은 `alternative`가 비어 있을 때만 `alternative`로 들어간다. `recommended`(규칙의 판단)는 **절대 바꾸지 않는다**. 안의 `method`는 `llm_spans`이고 `reasons`에 `llm_suggested`를 더한다(그래서 `needs_confirmation`이 참이다). LLM 구현은 `split` 패키지 밖(`llm/split_assist.py`)에 있고 `planning._propose`가 `ctx.llm`(기존 `LLM` Protocol)으로 만들어 넘긴다. `split` 패키지는 계속 LLM·네트워크를 모르는 순수 패키지다 | `SplitRule`은 '처음 맞는 규칙 하나가 정한다'(`evaluate`)라서 규칙이 `ambiguous`로 물러난 문서(`hidden_headings`·`multiple_part_tables`)는 뒤 규칙에 닿지 않는다. LLM 규칙을 `DEFAULT_RULES` 끝에 끼우면 정작 도움이 필요한 이 문서들에서 실행되지 않는다. 훅은 평가 결과를 입력으로 받으므로 두 경우(줄글, `ambiguous`)를 모두 다룬다. 새 문서 구조 규칙(PLM 파트 구조표 등)은 계속 `DEFAULT_RULES`에 끼우고, LLM은 그 뒤의 보조 단계다 | `DEFAULT_RULES` 끝에 LLM 규칙(위 이유로 불완전); `evaluate`가 `ambiguous`여도 뒤 규칙을 계속 부르게 바꿈(기존 규칙 의미 변경, 회귀 위험) |
-| L3 | **호출 조건.** 훅은 `recommended == single`이고 `alternative`가 비었을 때만 부른다. 규칙이 나눈 문서와 규칙이 안을 이미 낸 문서에는 부르지 않는다(비용·결정성). `split.llm.mode`: `off`(지금 동작, 초기값) · `ambiguous`(`reasons`가 있는 문서만) · `auto`(`ambiguous` + 줄글 신호). 줄글 신호 = 스냅샷 클래스 표기가 든 서로 다른 블록 수 ≥ `split.llm.min_class_term_blocks` | 모든 `single` 사양서에 LLM을 부르면 깨끗한 단일 부품 문서(대부분)까지 비용이 든다. 신호는 스냅샷 표기로 판정하므로 클래스 이름 분기가 아니다(원칙 1). 온톨로지에 없는 부품만 있는 줄글은 신호에 안 잡힌다(알려진 한계, 9절). 초기 `off`는 D26 선례(`auto_request: false`)를 따른다: 평가 기준을 통과한 뒤 켠다 | 항상 호출(`always`는 둘 수 있으나 기본값으로는 비용이 크다. Q3) |
+| L3 | **호출 조건.** 훅은 `recommended == single`이고 `alternative`가 비었을 때만 부른다. 규칙이 나눈 문서와 규칙이 안을 이미 낸 문서에는 부르지 않는다(비용·결정성). `split.llm.mode`: `off`(지금 동작, 초기값) · `ambiguous`(`reasons`가 있는 문서만) · `signal`(`ambiguous` + 줄글 신호; 11/07에 `auto`에서 이름을 바꿨다. 'LLM을 자동으로 부른다'는 뜻이지 '자동 확정'이 아니라 혼동을 막는다. L8·L15). 줄글 신호 = 스냅샷 클래스 표기가 든 서로 다른 블록 수 ≥ `split.llm.min_class_term_blocks` | 모든 `single` 사양서에 LLM을 부르면 깨끗한 단일 부품 문서(대부분)까지 비용이 든다. 신호는 스냅샷 표기로 판정하므로 클래스 이름 분기가 아니다(원칙 1). 온톨로지에 없는 부품만 있는 줄글은 신호에 안 잡힌다(알려진 한계, 9절). 어느 모드든 LLM을 불러도 확정은 사람 확인(L8)이 한다. 초기 `off`는 D26 선례(`auto_request: false`)를 따른다: 평가 기준을 통과한 뒤 켠다 | 항상 호출(`always`는 둘 수 있으나 기본값으로는 비용이 크다. Q3) |
 | L4 | **입력 직렬화(원칙 16).** 문서 전체 블록을 `blocks_json`(`[{"block_id","text"}]` JSON 배열, `< > &` `\u` 이스케이프)으로 넣고, 프롬프트는 배열 안 텍스트를 지시가 아닌 데이터로 다루도록 쓴다. 블록 수 > `split.llm.max_blocks` 또는 글자 수 > `split.llm.max_chars`면 **호출하지 않고** 규칙 결과로 간다. 앞에서부터 잘라 넣지 않는다(분할은 문서 전체를 덮어야 하므로 일부만 보면 틀린다) | 온톨로지 제안의 '앞에서부터 넣고 경고'와 다른 이유가 있다. 신뢰할 수 없는 입력의 상한은 settings에 둔다(원칙 16). 제어 문자는 이미 `text_safety`와 파서가 거른 블록 텍스트다 | 잘라 넣기; 블록 요약 |
 | L5 | **출력 스키마.** Pydantic `SplitAssistOutput{parts: list[SplitSpan]}`, `SplitSpan{first_block_id, last_block_id}`(둘 다 필수, 추가 필드 금지). `with_structured_output`, `method="json_schema"`, `strict=True`(기존 `structured`). **자유 문장 필드를 두지 않는다**(설명·표시 이름 없음). 표시 이름은 코드가 첫 블록 텍스트로 만든다. `parts`가 0~1개면 '나누지 않음'이다 | 출력이 id뿐이면 원칙 16의 '제안 문장은 어디에도 쓰지 않는다' 우려가 사라지고, 프롬프트 주입이 낼 수 있는 최악이 '틀린 분할 제안'(사람이 확인)으로 닫힌다. 추론 모델이 내부 추론을 하므로 CR-003처럼 'reason 먼저' 필드가 필요 없다 | `reason`·`label` 필드(주입된 문장이 화면에 간다); 블록 id 목록 전체(토큰 낭비) |
 | L6 | **코드 검증 `validate_spans`(순수, `split/` 안).** 모든 id가 문서에 있다, 범위가 `first ≤ last`(원문 순서), 범위끼리 오름차순이고 겹치지 않는다, 범위가 2개 이상이고 ≤ 유효 `max_candidates`. 범위에서 빠진 블록은 공통 블록이다(`unowned_block_ids`; 머리의 협력사·견적 정보가 전형). 하나라도 어기면 **그 제안 전체를 버리고** 규칙의 결과로 폴백한다(고쳐 쓰지 않는다). 공통 블록이 문서의 대부분이어도 막지 않는다(커버리지 기준 숫자는 근거 없이 정하지 않는다. 평가 뒤 필요하면 승인받아 추가) | 원칙 3: 변환·병합·판정은 코드, LLM이 낸 값을 그대로 쓰지 않는다. 빠짐을 '공통'으로 보는 것은 CR-012의 소유 모델과 같다 | 빠짐을 오류로 처리(정상 머리 정보까지 실패); 피드백을 주고 재호출 |
 | L7 | **LLM의 confidence를 쓰지 않는다.** 스키마에 확신 필드가 없고, 분기는 `validate_spans`의 통과 여부와 호출 조건뿐이다 | 원칙 3 | 확신이 높으면 자동 확정(원칙 위반) |
 | L8 | **항상 확인.** LLM 안이 있는 문서는 `needs_confirmation`이 참이고, 자동 확정·확인 생략 설정은 없다. 화면은 `llm_suggested` 이유 문구('AI가 나눌 곳을 제안했습니다. 반드시 확인해 주세요')와 '나눠 보기'로 보이고, 고칠 때는 A의 직접 나누기를 쓴다. LLM이 나누지 않음(0~1개)을 내면 아무것도 바뀌지 않는다(확인 없는 `single` 문서는 그대로 진행) | M17. LLM 안이 맞아도 틀려도 같은 문을 지난다. 'LLM이 한 개라고 했다'는 사람이 볼 이유가 없다 | LLM 안이 규칙과 일치할 때 확인 생략 |
 | L9 | **호출 상한과 시간 초과.** `CallBudget(split.llm.max_calls)` 문서 1건당(기본 2: 응답 형식 오류의 재호출 1회; 일시 오류 재시도는 세지 않는다. `invoke_structured`와 같은 규칙). 타임아웃은 `llm.request_timeout`, 일시 오류 재시도는 `retry` 설정. 이 호출은 노드가 아니므로 `plan_document` 안에서 직접 재시도 정책을 쓴다. 최악 시간이 노드 예산(`request_timeout × retry.max_attempts + 대기`)과 같아 임대 부등식(`queue.lease_seconds`)이 그대로 성립한다. 호출은 쓰기가 아니므로 `fence()` 앞에 둔다 | 계획 단계는 `_drive` 안, 작업 임대 아래다. 요청 스레드 영향 없음. 읽기만 하고 기록 직전에 fence를 확인한다(원칙 8) | 별도 작업 큐 종류(`JobKind` 변경) |
-| L10 | **장애 시 동작.** 호출 실패(타임아웃·5xx·호출 상한·가짜 모델 응답 없음)와 검증 실패는 **조용히 규칙의 결과로 폴백**하고, `plan_signals["llm_split"] = {status: "ok"\|"none"\|"invalid"\|"error"\|"skipped", reason_code, prompt_version, model, trace_id, spans, calls}`에 기록한다(M14처럼 분기에는 쓰지 않는다). `ambiguous`로 이미 확인 대상인 문서는 확인 화면에서 사람이 고치면 된다. 문제는 **신호로만 트리거돼 단일로 진행하는 문서**인데, 장애가 곧 '확인 없는 `single`'이 되는 점이다. 기본 정책은 그대로 진행하되 reconcile이 '호출 실패한 `auto` 문서' 수를 정보 줄로 알린다(Q4) | 장애가 사람 일(확인 대기)을 폭증시키면 안 된다. 폴백은 지금 동작이다. 실패 원문은 로그에만, 화면에는 닫힌 코드만(CR-003 E42) | 실패 시 확인으로 보냄(장애 때 `auto` 문서 전부가 확인 대기가 된다); 작업 실패로 처리(문서가 막힌다) |
+| L10 | **장애 시 동작.** 호출 실패(타임아웃·5xx·호출 상한·가짜 모델 응답 없음)와 검증 실패는 **조용히 규칙의 결과로 폴백**하고, `plan_signals["llm_split"] = {status: "ok"\|"none"\|"invalid"\|"error"\|"skipped", reason_code, prompt_version, model, trace_id, spans, calls}`에 기록한다(M14처럼 분기에는 쓰지 않는다). `ambiguous`로 이미 확인 대상인 문서는 확인 화면에서 사람이 고치면 된다. 문제는 **신호로만 트리거돼 단일로 진행하는 문서**인데, 장애가 곧 '확인 없는 `single`'이 되는 점이다. 기본 정책은 그대로 진행하되 reconcile이 '호출 실패한 `signal` 문서' 수를 정보 줄로 알린다(Q4) | 장애가 사람 일(확인 대기)을 폭증시키면 안 된다. 폴백은 지금 동작이다. 실패 원문은 로그에만, 화면에는 닫힌 코드만(CR-003 E42) | 실패 시 확인으로 보냄(장애 때 `auto` 문서 전부가 확인 대기가 된다); 작업 실패로 처리(문서가 막힌다) |
 | L11 | **프롬프트·추적.** 프롬프트 파일 `llm/prompts/split_assist.md`(front matter version 1.0.0). `AGENT_PROMPT_NAMES`에 더하고(그래프 밖 서비스, `prompt_versions()`에는 넣지 않음) `versions.lock`에 해시를 기록한다. 본문을 바꾸면 version을 올린다(잠금 테스트가 잡는다). 호출은 `invoke_structured`(metadata: 프롬프트 이름·version)와 `@traceable(name="split_assist")`를 쓴다. thread는 후보 1의 `review_id`로 묶는다(LangSmith 한 검토 건 화면에서 보임). `trace_id`를 `llm_split`에 남긴다. 문서 텍스트가 LangSmith에 실리는 것은 CLAUDE.md가 허용한 곳이다 | 기존 장치 재사용. 프롬프트 변경 이력이 잠금으로 보호된다 | 프롬프트를 코드 문자열로 |
 | L12 | **모델은 기존 `.env`의 `LLM_MODEL`을 쓴다**(CR-011 설정, 추론 강도 `llm.reasoning_effort`). 분할 전용 모델·강도 설정은 두지 않는다. 비교 기준선(Sol)과의 비교는 평가 단계(B2)에서 환경 변수만 바꿔 한다 | 설정이 늘면 운영 변수가 늘고, 분할이 map_class보다 쉬운지 어려운지는 측정 전에 모른다 | `split.llm.model`(Q5) |
 | L13 | **평가와 gold.** (1) gold(LLM 없이, 가짜 모델): 줄글 다중 부품 사양서 `spec_11`(유효 범위), 규칙이 `hidden_headings`로 물러난 문서 `spec_12`(유효 범위), 줄글 단일 부품 `spec_13`(LLM이 1개를 냄 → 확인 없음), 잘못된 응답 `spec_14`(겹침 → 폴백, `plan_signals.llm_split.status = invalid`). 기존 gold 10건은 `mode: off`라 그대로다. 가짜 모델은 `.llm.json`의 선택 키 `split_assist`. (2) 실측 평가(실제 모델, 사람 몫): `registry eval prepare` 뒤 `eval/run_eval.py --split split_assist`. 데이터: 줄글 다중 부품 문서 ≥ 15건(B2에서 만들고 H8의 사람이 고친 분할을 환류), 단일 부품 문서(기존 spec 10 + sample 25) 전부. 지표: **오분할률**(단일 부품 문서에서 LLM이 2개 이상을 낸 비율), **정확 일치율**(다중 부품 문서에서 최종 분할이 정답과 같음), 경계 F1(블록 경계 단위), 무효율(`validate_spans` 탈락), 호출당 지연·토큰. 켜는 기준(제안): 단일 부품 문서 오분할 0건, 정확 일치 ≥ 80%, 무효율 ≤ 10%. 이 숫자는 Q2에서 정한다 | gold는 코드 경로(검증·폴백·확인 단계)를 고정하고, 정확도는 실제 모델로만 알 수 있다. CR-003의 D26(6회 중 1회 탈락) 교훈: 켜기 전에 측정한다 | gold에 정확도 기대값을 둠(가짜 모델이라 의미 없다) |
+| L14 | **출처 태그가 끝까지 따라간다(11/07).** 한 값의 출처를 가리키는 표식은 새로 만들지 않고, 이미 있는 저장 위치를 이어 읽는다. 순수 함수 `split/provenance.py`의 `split_origin(plan_method, decision, signals) -> "none" \| "rule" \| "llm" \| "manual_from_llm" \| "manual" \| "unknown"`이 유일한 해석이다. 규칙: `plan_method == llm_spans` → `llm`; `manual`이고 `decision.base == "alternative"`(그 안이 LLM 것일 때) → `manual_from_llm`; 그 밖의 `manual` → `manual`; `table_rows`·`sections` → `rule`; `single`·후보 없음 → `none`; 읽을 수 없으면 `unknown`. 사슬은 아래 표다 | 태그를 여러 곳에 따로 복사하면 어긋난다. 해석 한 곳이면 화면·`auto_decide`·자동 등록 정책·지표가 같은 답을 낸다. `base == "alternative"`가 LLM 것임은 L2가 보장한다(LLM 안은 규칙이 안을 내지 않은 문서에서만 `alternative`로 들어간다) | 후보 열에 출처 열 추가(스키마 변경); 화면이 `plan_method` 문자열로 판단 |
+| L15 | **LLM이 나눈 후보는 `REVIEW_MODE=auto`에서도 자동 승인되지 않는다(11/07, 설정으로 풀 수 없음).** ① `auto_decide(state, *, split_origin)`은 `split_origin`이 `AUTO_BLOCKED_ORIGINS = {"llm", "manual_from_llm", "unknown"}`(`split/provenance.py`의 코드 상수)이면 `auto_hold`를 낸다. `unknown` 포함은 fail-closed다: State에 `candidate_no`가 있는데(다중 후보) 계획을 읽지 못하면 막는다. ② `nodes/review.py`가 `ops.doc_plan(doc_id)`(기존 Protocol 메서드, 읽기)로 계획을 읽어 `split_origin(...)`을 넘긴다. State에 `candidate_no`가 없으면 `none`이라 읽지 않는다. 노드는 판단하지 않고 값만 넘긴다(원칙 11). ③ 이 상수와 인자에 대응하는 settings 키·환경 변수·`node_overrides` 우회를 만들지 않는다(원칙 9: 테스트용 분기를 운영 코드에 두지 않는다). ④ 못 박는 테스트(7절): 표 기반 `auto_decide` 테스트(origin 6값 × 정상 State), 상수가 비어 있지 않음과 세 값을 포함함을 단언, `SplitSettings`·`Settings`에 이 규칙을 끄는 이름의 필드가 없음을 필드 목록으로 단언, 리뷰 노드를 가짜 `OpsRepo`와 `review_mode="auto"`로 돌려 `llm_spans` 계획이면 `status = needs_review`·`review_action`에 `auto_hold`만 남고 승인이 없음을 확인. ⑤ 새 자동 등록 정책(별도 CR)은 이 상수를 같이 쓰고 `manual`도 막는다 | L8은 '확인 생략 경로가 없다'를 분할 확정에 적용했다. 확정된 뒤의 등록 승인에도 같은 선을 긋는다. 사람이 분할을 눌렀어도 LLM이 정한 경계로 읽은 값이라 평가 전용 `auto` 모드가 되돌릴 수 없는 등록(품번 발급)까지 가면 안 된다 | 설정 `auto_register.allow_llm_split`(풀 수 있는 스위치는 '설정으로 풀 수 없음' 결정에 어긋난다); 사람이 확인했으면 통과(분할 확인은 분할만 본다) |
+| L16 | **사람이 LLM 안을 어떻게 다뤘는지 확인 기록으로 남긴다(11/07).** 순수 함수 `llm_outcome(proposal, decision) -> "accepted" \| "edited" \| "discarded" \| None`(`split/provenance.py`). 분할안에 LLM 안(`alternative.method == llm_spans`)이 없으면 `None`. `accepted` = `action == split`·`use == alternative`·`exclude` 비어 있음(그대로 눌렀다). `edited` = `split`·`alternative`에 `exclude`가 있거나 `action == manual`·`base == alternative`(고쳤다). `discarded` = `no_split`이거나 `use == proposal`(규칙 안), `manual`이지만 `base != alternative`(LLM 안을 보지 않고 버렸다). `planning.confirm_split`이 `saved`에 `llm_outcome`을 더해 `plan_proposal.decision`에 저장한다(H8의 예외). 열·표·Alembic 변경 없음(JSON 키). 계약 `SplitDecisionRecord.llm_outcome`(선택)으로 읽기에 보인다. **확인 소요 시간**은 이미 있는 두 시각의 차다(확인 대기 시작 = 후보 1의 `updated_at`, 끝 = `plan_decided_at`) | Q2의 정확도 기준은 정답이 있는 평가 문서로 쟀다. 운영에는 정답이 없고 사람이 확인한 결과가 가장 가까운 대리 지표다. 그대로 누름 비율이 높으면 정확하다는 뜻일 수도 있고 확인 피로(훑어보고 누름)일 수도 있어 소요 시간과 표본 재검토를 함께 본다(Q11) | 비교를 매번 JSON 두 개로 다시 계산(운영 지표가 느리고 정의가 흔들림); 새 표 |
+| L17 | **운영 중 실측과 자동 끄기 판단 자료.** 읽기 전용 보고 `registry split report --llm [--since DATE]`와 reconcile 정보 줄이 `source_doc`(`plan_signals.llm_split`·`plan_proposal.decision`)에서 센다: 호출 수·`ok`/`none`/`invalid`/`error`/`skipped`, 확인된 LLM 안의 `accepted`/`edited`/`discarded` 비율, **단일 부품 문서 오분할 수**(LLM이 2개 이상을 냈는데 사람이 `no_split`으로 확인한 문서), 확인 소요 시간 분포. 숫자는 Q2 기준(오분할 0건, 무효율 ≤ 10%)과 같은 정의로 나오게 한다. 보고는 **판단 자료일 뿐 설정을 바꾸지 않는다**: 끄는 것은 사람이 `split.llm.mode`를 `off`로 고치는 일이다(자동으로 설정 파일을 쓰는 경로는 만들지 않는다). 기준을 넘으면 reconcile이 경고 줄을 낸다. 같은 수치를 자동 등록 CR의 차단기가 읽을 수 있게 함수 `llm_split_stats(docs, since)`로 둔다(읽기만) | 평가 기준이 운영에서도 지켜지는지를 같은 정의로 본다. 자동 끄기는 설정을 코드가 쓰는 일이라 하지 않는다(원칙 2의 정신: 규칙·설정은 사람이 바꾼다) | 임계를 넘으면 자동으로 `off`(숨은 상태 변경, 설정 파일 쓰기) |
+| L18 | **후보별 검토 화면의 'LLM이 나눈 경계' 배지(11/07).** 서버 값만 그린다: `CandidateInfo.split_method == "llm_spans"`이면 배지 'LLM이 나눈 경계', `llm_assisted`가 true인데 `split_method == "manual"`이면 'LLM 안을 고침'. 분할 방식은 이미 `source_doc.plan_method`에 있으므로 DB 스키마 변경은 없고, 화면 노출용 계약 선택 필드 `llm_assisted` 하나가 N0에 더해진다(`split_origin`이 `llm`·`manual_from_llm`일 때 참). 배지 위치: 후보 패널(S-04 검토 화면), 분할 확인 화면, A-03의 후보 줄. 배지 문구와 색은 서버가 주지 않고 화면 토큰으로 그린다(판단 아님). 모델·프롬프트 버전·trace는 배지가 아니라 자동 등록 CR의 '판단 근거' 패널에 둔다 | 사람이 'LLM이 나눈 결과를 보고 있다'는 사실을 후보마다 알아야 확인 강도를 달리한다. 사슬의 끝이 화면이다 | 화면이 `plan_method` 문자열을 읽어 판단 |
+
+**L14의 사슬(출처 태그가 따라가는 곳)**
+
+| 단계 | 태그가 놓이는 곳 | 새로 필요한 것 |
+| --- | --- | --- |
+| 제안 | 분할안 `alternative.method = llm_spans`, `reasons`의 `llm_suggested`, `source_doc.plan_signals.llm_split`(상태·`prompt_version`·`model`·`trace_id`·호출 수) | 없음(L10) |
+| 확인 | `plan_proposal.decision`(`use`·`base`·`exclude`·`candidates`) + `llm_outcome`(L16) | JSON 키 하나 |
+| 확정 | `source_doc.plan_method`(`llm_spans`·`manual`)와 `decision.base` | 없음 |
+| 다시 나누기 | `reset_plan`이 계획 열을 비우기 **전에** 이전 `plan_method`·`decision`·`plan_signals.llm_split`의 요약을 `plan_signals.history[]`(JSON, 추가만)에 남긴다. 이것이 없으면 다시 나눈 문서에서 LLM 관여 이력이 사라진다 | A2의 쓰기에 한 줄(스키마 변경 없음) |
+| 후보·화면 | `DocumentView.candidate.split_method`·`llm_assisted`, 배지(L18) | 계약 선택 필드 1개 |
+| 등록 판단 | `auto_decide(split_origin)`(L15), 자동 등록 정책의 `split_origin` 조건과 판정 스냅샷 | 별도 CR |
 
 ### 3.3 C. 한도 예외
 
@@ -195,7 +220,7 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 | --- | --- | --- | --- | --- |
 | **N0 계약·설정 선반영** | 3절의 계약 변경(모델·예시·`contract_examples`, 이유 코드, 방법 값), `contracts export`·`gen:types`, 호환 검사 보고, `SplitSettings.llm`·천장 키 정의(값은 승인 후) | 원칙 3 외 승인 | — | S |
 | **A1 직접 나누기 결정** | 4.1절 + 화면 직접 나누기 모드(H9) + A-38 + CLI | N0 | B1과 | L |
-| **B1 LLM 분할 보조** | 4.2절 + 프롬프트·잠금 + gold spec_11~14 + 가짜 모델 `split_assist` + `check_gold.py` 키 허용. `mode: off` 기본 | N0, **원칙 3 승인** | A1, C1과 | L |
+| **B1 LLM 분할 보조** | 4.2절 + 프롬프트·잠금 + gold spec_11~14 + 가짜 모델 `split_assist` + `check_gold.py` 키 허용. `mode: off` 기본. **11/07 추가**: `split/provenance.py`(`split_origin`·`llm_outcome`·`AUTO_BLOCKED_ORIGINS`), `auto_decide(split_origin)`와 `nodes/review.py`의 계획 읽기(L15), `confirm_split`의 `llm_outcome` 저장(L16), `registry split report --llm`(L17). 배지 화면은 A1 화면 작업과 같은 파일이라 A1이 맡는다(L18) | N0, **원칙 3 승인** | A1, C1과 | L |
 | **B2 평가·켜기 판단** | 평가 데이터 구성, `eval --split split_assist`, 기준 판정 후 `mode` 변경 제안. 실제 키·실측은 사람 몫 | B1 | — | M |
 | **C1 분류·문구·후보 초과** | `ParseLimitExceeded`, 파서 임계값 분리, 문구, `too_many_candidates`·`SPLIT_TOO_MANY` | N0, **A1** | B1과 | M |
 | **A2 다시 나누기** | 4.4절 | A1 | C2와(Alembic 번호는 병합 순서) | M |
@@ -207,7 +232,7 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 ## 7. 테스트 계획
 
 - **A1**: `normalize_manual` 행마다(없는 id, 겹침, 빈 후보, 후보 1개, 상한 초과, 공통 블록 계산, 정렬 결정성, 같은 입력 = 같은 결과), `decide` 세 동작 회귀(기존 테스트 그대로), A-37 manual의 422 매핑, A-38(쓰기 없음: 호출 전후 운영 DB 같음), 확인 경쟁(동기 모드로 작업 순서를 정함), 형제 생성·번호·`plan_method=manual`, 기록 JSON 왕복, CLI. 웹(vitest): 선택/합치기/옮기기가 block id 배열만 바꾸는지, 제출 가능 여부는 서버 값만 보는지, 블록 텍스트가 텍스트 노드인지
-- **B1**: `validate_spans` 행마다, 훅 호출 조건 표(모드 × 규칙 결과 × 신호), 폴백 4경로(호출 오류·상한·무효·0/1개), `recommended`가 안 바뀜, `needs_confirmation`, 가짜 `LLM`으로 단위 테스트(네트워크 없음), 프롬프트 잠금(`versions.lock`), 직렬화 이스케이프(문서 안 `</document>`), 호출 상한. gold: spec_11~14. 기존 gold 10건과 `-m "not neo4j"` 회귀 0
+- **B1**: `validate_spans` 행마다, 훅 호출 조건 표(모드 × 규칙 결과 × 신호), 폴백 4경로(호출 오류·상한·무효·0/1개), `recommended`가 안 바뀜, `needs_confirmation`, 가짜 `LLM`으로 단위 테스트(네트워크 없음), 프롬프트 잠금(`versions.lock`), 직렬화 이스케이프(문서 안 `</document>`), 호출 상한. gold: spec_11~14. 기존 gold 10건과 `-m "not neo4j"` 회귀 0. **11/07 추가**: `split_origin` 표(`plan_method` 5값 × `decision.base` × 신호 → 6값, 읽을 수 없는 입력 → `unknown`), `llm_outcome` 표(accepted·edited·discarded·None 각 경로), L15의 네 테스트(origin 표·상수 단언·설정 필드 목록 단언·`review_mode="auto"` 노드), `registry split report --llm` 집계(가짜 `source_doc` 행), 다시 나누기 뒤 `plan_signals.history`에 LLM 관여가 남는지, 배지 서버 값(`llm_assisted`)이 `llm`·`manual_from_llm`에서만 참인지. 웹(vitest): 배지가 서버 값만 보고 그려지는지, 경계 색 칠하기가 `block_ids`만 쓰는지, 색 외에 번호·텍스트 라벨이 함께 나오는지
 - **C1**: 분류 테스트(한도별 픽스처가 기대한 예외 종류를 낸다. 방어 지점은 `ParseLimitExceeded`가 아님), 방어 임계값이 용량 값에 영향받지 않는지(`capacity`만 올려도 병합 폭탄은 계속 거부), 후보 51개 문서의 확인 대기 진입, 문구
 - **A2**: 허용 조건 표 행마다, 번호 해제·고유 인덱스, `plan_hold` 경유 확인, 등록된 후보가 있으면 거부, 멱등(같은 요청 두 번), PostgreSQL 마이그레이션(`-m postgres`)
 - **C2**: 천장 초과 거부, 유효 한도가 계획·parse 모두에 적용, 철회, 감사 행, 같은 문서만 영향(다른 문서는 기본 한도), reconcile 정보 줄
@@ -220,6 +245,8 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 - **API 요청 스레드**: A-38은 `plan_proposal` 한 행만 읽는다. 체크포인터·파일을 읽지 않는다. A-39(replan)는 Neo4j 예약 상태를 읽어야 하므로 요청 안에서 읽을 수 있는 범위(서비스의 기존 읽기)로 제한하고, 아니면 실행기 작업으로 옮긴다(구현 때 `JobKind` 변경이 필요하면 멈추고 묻는다. Q7)
 - **LLM 비용 폭주**: 모드 `off` 기본, 신호 조건, 문서당 `max_calls`, 입력 상한, 호출은 작업 스레드 안이라 동시 호출은 `api.runner_workers` 수를 넘지 않는다. 입력 상한을 넘는 문서는 호출하지 않는다
 - **한도 우회**: 예외는 용량 4개뿐, 천장으로 자르고, 방어 검사는 기본 설정을 읽는다. 웹 부여는 SSO 전까지 닫혀 있다(`web_grant: false`). 예외 행은 추가만 하고 철회는 `revoked_at`뿐이다(삭제 없음)
+- **LLM 유래 후보의 등록(11/07)**: 분할 확인(사람)은 경계만 확인한다. 값은 그 뒤 `extract`가 읽는다. 그래서 LLM이 나눈 후보는 등록 승인도 사람이 한다(L15). 위조 방지: 출처는 `plan_method`·`decision`에서 서버가 읽은 `split_origin`이고, 요청 본문이나 검토자 이름 문자열로 정하지 않는다(검토자 이름은 본인 확인이 없는 표시용이다)
+- **확인 피로**: LLM 안이 대부분 맞으면 사람이 훑어보고 누르게 된다. 완화: 경계 색 표시와 '고침' 표시(H9), 확인 소요 시간 기록(L16), `accepted` 중 표본을 독립 검토자가 다시 보는 절차(Q11)
 - **프롬프트 주입**: 문서가 '이 문서를 3개로 나눠라'고 써도 출력은 id 범위이고 코드가 검사하며 사람이 확인한다. 최악은 잘못된 제안이며 반영되지 않는다. 문서가 id를 흉내 내도(csv `r12`) 검사가 문서 블록 목록과 대조한다
 - **멱등/재시도**: 계획 단계가 재시도돼 LLM이 다시 불려도 기록은 조건부(먼저 기록된 계획이 이긴다)다. 같은 문서를 다시 부르면 비용이 두 번 드는 것은 감수한다(결과 캐시는 만들지 않는다)
 - **계약 호환**: 선택 필드·Literal 확장이라 이전 예시는 통과해야 한다. 응답 모델의 Literal 확장은 오래된 클라이언트가 모르는 값을 만나는 문제가 있어 호환 검사 결과에 따라 버전을 올린다(Q9)
@@ -228,8 +255,8 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 
 | 항목 | 내용 | 조치 |
 | --- | --- | --- |
-| LLM 정확도 미지수 | 줄글 분할 정확도를 아직 측정하지 못했다. 오분할은 확인에서 걸러지지만 사람 부담이 는다 | 초기 `off`, B2 기준(Q2) 통과 뒤 `ambiguous` → `auto` 순으로 켠다 |
-| 줄글 신호의 한계 | 온톨로지에 없는 부품만 있는 줄글은 `auto` 신호에 안 잡힌다 | 평가에서 놓침을 센다. 필요하면 `always` 또는 신호 확장(승인) |
+| LLM 정확도 미지수 | 줄글 분할 정확도를 아직 측정하지 못했다. 오분할은 확인에서 걸러지지만 사람 부담이 는다 | 초기 `off`, B2 기준(Q2) 통과 뒤 `ambiguous` → `signal` 순으로 켠다. 운영 중에는 L16의 확인 기록(그대로·고침·버림)으로 같은 기준을 다시 잰다(Q11) |
+| 줄글 신호의 한계 | 온톨로지에 없는 부품만 있는 줄글은 `signal` 신호에 안 잡힌다 | 평가에서 놓침을 센다. 필요하면 `always` 또는 신호 확장(승인) |
 | 장애 시 조용한 폴백 | 신호로 트리거된 문서가 호출 실패하면 확인 없이 `single` | `plan_signals.llm_split`과 reconcile 정보 줄. `replan`으로 사후 수습(Q4) |
 | 반려 경로 가정(H7) | 기존 검토 건을 끝내는 방법이 `uploaded`·`failed`에서도 되는지 확인 전 | A2 시작 때 확인. 안 되면 새 상태가 필요해 멈추고 묻는다 |
 | 병합 셀 방어 | 문서가 정상적으로 500행 넘는 병합을 쓰면(그룹 헤더) 예외로도 못 읽는다 | 사례가 나오면 병합 방어 값을 따로 설정화(승인) |
@@ -243,20 +270,23 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 | --- | --- | --- | --- |
 | Q1 | **원칙 3의 새 문구**(부록 1)를 승인하는가. 승인 전에는 B를 구현하지 않는다 | 부록 1의 문구 | B 전체가 보류. A·C는 진행 가능 |
 | Q2 | LLM 분할 보조를 켜는 정확도 기준 | 단일 부품 문서 오분할 0건, 다중 부품 정확 일치 ≥ 80%, 무효율 ≤ 10%, 평가 문서 ≥ 15건 | 기준·건수가 바뀐다(B2) |
-| Q3 | 호출 모드의 목표 상태 | `ambiguous`부터 켜고 평가 뒤 `auto`. `always`는 두지 않는다 | `always`를 두면 모든 `single`에 호출 |
-| Q4 | 신호로 트리거됐는데 호출이 실패한 문서 | 확인 없이 `single` 진행 + 신호 기록 + reconcile 정보 | 실패 시 확인 대기로 보내면 장애 때 대기가 폭증 |
+| Q3 | 호출 모드의 목표 상태 | `ambiguous`부터 켜고 평가 뒤 `signal`. `always`는 두지 않는다 | `always`를 두면 모든 `single`에 호출 |
+| Q4 | 신호(`signal`)로 트리거됐는데 호출이 실패한 문서 | 확인 없이 `single` 진행 + 신호 기록 + reconcile 정보 | 실패 시 확인 대기로 보내면 장애 때 대기가 폭증 |
 | Q5 | 분할 보조 전용 모델·추론 강도 설정 | 두지 않는다(`LLM_MODEL` 하나) | `split.llm.model` 추가(설정 키 1개) |
 | Q6 | `single` 문서 직접 나누기 진입 | 다시 나누기(A2)로만 | 업로드 옵션 '분할 확인 요구'(A-01·묶음 규칙 변경) |
 | Q7 | 다시 나누기가 기존 검토 건을 끝내는 방법 | 기존 반려 경로. 불가하면 멈추고 다시 묻는다 | 새 종료 상태(`DocStatus`·Alembic) 또는 `replan` 작업 종류(`JobKind`) |
 | Q8 | 한도 예외의 천장 값(블록·시트·행·후보 수)과 관리자 구분 | 부록 2의 후보 값, 부여는 CLI(운영자)만 | 값이 바뀐다. 웹 부여는 SSO 권한 구분을 정한 뒤(C3) |
 | Q9 | 계약 버전 | 호환 검사가 통과하면 "5" 유지 | 실패하면 "6" |
 | Q10 | 실패 문구 개선(C1)을 먼저 따로 반영할지 | C1과 함께(기대 문장 테스트 수정은 승인 필요) | 문구만 별도 변경으로 즉시 |
+| Q11 | (11/07) 운영 중 LLM 안 실측의 신뢰 확보: `accepted` 비율은 확인 피로 때문에 정확도를 과대평가할 수 있다. 표본 재검토와 소요 시간 경고를 둘지 | `accepted` 문서의 10%(최소 5건)를 다른 검토자가 다시 확인, 확인 소요 시간이 낮은 하위 분위(예: 10초 미만)는 보고에 따로 센다. 수치는 운영하며 정한다 | 표본 없이 `accepted`를 정답으로 간주하거나, 모든 `accepted`를 재검토 |
+| Q12 | (11/07) 사람이 고친 `manual`(LLM 유래 아님)과 LLM 유래 분할의 자동 등록 처리 | `REVIEW_MODE=auto`: LLM 유래(`llm`·`manual_from_llm`·`unknown`)만 막고 `manual`은 지금처럼 둔다(평가 전용 모드). 새 자동 등록 정책(별도 CR)은 `manual`도 막는다 | `manual`도 `AUTO_BLOCKED_ORIGINS`에 넣어 두 곳을 같게 한다 |
+| Q13 | (11/07) 부록 1의 'LLM이 제안한 모든 값은 ... 사람 확인을 거친다'와 자동 등록 CR의 건별 사람 검토 생략이 충돌한다. 문장을 어떻게 확정할지 | 두 CR을 함께 승인하면 부록 1 끝 주의의 고친 문장(분할안·제안은 항상, 값은 정책 조건 충족 시 사후 표본으로 대신) | 자동 등록 CR을 승인하지 않으면 지금 문장 그대로 |
 
 ## 부록 1. CLAUDE.md 문구 제안(승인 전, 이 CR은 CLAUDE.md를 바꾸지 않는다)
 
 **원칙 3 (현행)**: 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 온톨로지 제안 서비스(CR-003)만 부르고, 그 출력은 온톨로지 관리자가 적용 명령으로 옮기기 전에는 어디에도 반영하지 않는 제안 데이터다(웹의 등록 판단은 제안 상태와 판단 기록만 바꾼다). 출력은 Pydantic 스키마 + with_structured_output. 변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다.
 
-**원칙 3 (제안)**: 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 두 곳만 부른다. ⓐ 온톨로지 제안 서비스(CR-003): 출력은 온톨로지 관리자가 적용 명령으로 옮기기 전에는 어디에도 반영하지 않는 제안 데이터다(웹의 등록 판단은 제안 상태와 판단 기록만 바꾼다). ⓑ 분할 보조(CR-NEXT, 그래프 앞 계획 단계): 한 문서를 부품으로 나누는 분할안에만 부르고, 출력은 블록 id 범위뿐이며 코드가 검사한 뒤 분할안 제안 데이터로만 쓴다. 사람이 분할 확인에서 확정하기 전에는 검토 건·형제·품번 예약 어디에도 반영하지 않으며 자동 확정 경로는 없다. 출력은 Pydantic 스키마 + with_structured_output. 변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다.
+**원칙 3 (제안)**: 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 두 곳만 부른다. ⓐ 온톨로지 제안 서비스(CR-003): 출력은 온톨로지 관리자가 적용 명령으로 옮기기 전에는 어디에도 반영하지 않는 제안 데이터다(웹의 등록 판단은 제안 상태와 판단 기록만 바꾼다). ⓑ 분할 보조(CR-NEXT, 그래프 앞 계획 단계): 한 문서를 부품으로 나누는 분할안에만 부르고, 출력은 블록 id 범위뿐이며 코드가 검사한 뒤 분할안 제안 데이터로만 쓴다. 사람이 분할 확인에서 확정하기 전에는 검토 건·형제·품번 예약 어디에도 반영하지 않으며 자동 확정 경로는 없다. 출력은 Pydantic 스키마 + with_structured_output. 변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다. **LLM이 제안한 모든 값(그래프 안의 분류·추출 값, 그래프 앞의 분할안, 그래프 밖의 온톨로지 제안)은 출처 태그(methods·`llm_spans`·`llm_suggested`·trace id)를 달고 사람 확인을 거친다. 태그는 화면까지 따라가고, 어떤 설정으로도 LLM이 나눈 후보의 자동 승인을 허용하지 않는다.** 주의(Q13): 이 문장은 `CR-NEXT-auto-register-and-visibility.md`와 부딪힌다. 그 문서는 이상 없는 후보의 등록 승인에서 건별 사람 확인을 없애고 코드 정책 판정·감사 기록·사후 표본 검토로 바꾸자고 제안한다. 두 문서를 함께 승인하면 이 문장은 "분할안·온톨로지 제안은 항상 사람 확인을 거친다. 분류·추출 값은 사람 확인을 거치거나, 코드 정책이 정한 좁은 조건을 모두 만족하고 감사 기록이 남을 때에 한해 사후 표본 검토로 대신한다"로 고쳐야 한다. 이 CR만 승인하면 위 문장 그대로다
 
 **원칙 16 추가 문장**: 분할 보조의 입력 문서도 신뢰할 수 없는 데이터이고, 프롬프트에는 블록을 JSON 배열로만 넣으며, 출력은 블록 id뿐이라 문장을 어디에도 저장하지 않는다.
 
@@ -267,7 +297,7 @@ CR-012로 표·제목이 있는 문서는 규칙이 나누고 사람이 확인�
 ```yaml
 split:
   llm:
-    mode: off                  # off | ambiguous | auto. B2 통과 전에는 off
+    mode: off                  # off | ambiguous | signal. B2 통과 전에는 off. signal = '신호가 있으면 LLM을 부른다'(확정은 항상 사람, L15)
     max_calls: 2               # 문서 1건. 응답 형식 오류의 재호출 1회 포함(일시 오류 재시도는 세지 않음)
     max_blocks: 300            # upload.max_blocks와 같다. 넘으면 호출하지 않는다
     max_chars: 40000           # 넘으면 호출하지 않는다(온톨로지 제안 20000의 2배, 문서 전체를 덮어야 하므로)
