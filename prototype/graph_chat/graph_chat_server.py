@@ -25,6 +25,7 @@ from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
 from pydantic import BaseModel, Field
 
 from graph_layout import MatesGraph
+from load_demo_relations import DEMO_ORIGIN
 from registry.config import get_settings
 from registry.llm.client import get_chat_model, structured
 
@@ -149,9 +150,10 @@ MATCH (ra)-[m:MATES_WITH]-(rb:Class)
 MATCH pb = (bc)-[:SUBCLASS_OF*0..]->(rb)
 WHERE all(k IN m.match_on WHERE a[k] IS NOT NULL AND a[k] = b[k])
 RETURN pair.a AS a, pair.b AS b, pair.preferred AS preferred,
-       [n IN nodes(pa) | {code: n.code, label: n.label_ko}] AS a_chain,
-       [n IN nodes(pb) | {code: n.code, label: n.label_ko}] AS b_chain,
-       startNode(m).code AS rule_from, endNode(m).code AS rule_to, m.match_on AS match_on,
+       coalesce(a.record_origin = $demo_origin, false) AS a_virtual, coalesce(b.record_origin = $demo_origin, false) AS b_virtual,
+       [n IN nodes(pa) | {code: n.code, label: n.label_ko, virtual: coalesce(n.demo, false)}] AS a_chain,
+       [n IN nodes(pb) | {code: n.code, label: n.label_ko, virtual: coalesce(n.demo, false)}] AS b_chain,
+       startNode(m).code AS rule_from, endNode(m).code AS rule_to, coalesce(m.demo, false) AS rule_virtual, m.match_on AS match_on,
        [p = (a)-[h:HAS_VALUE]->(:Concept)-[:BROADER*0..]->(top:Concept)
         WHERE h.prop IN m.prefer_same AND NOT (top)-[:BROADER]->(:Concept)
         | {prop: h.prop, chain: [n IN nodes(p)[1..] | {code: n.code, label: n.pref_label}]}] AS a_values,
@@ -160,6 +162,25 @@ RETURN pair.a AS a, pair.b AS b, pair.preferred AS preferred,
         | {prop: h.prop, chain: [n IN nodes(p)[1..] | {code: n.code, label: n.pref_label}]}] AS b_values
 """
 MAX_GRAPH_PAIRS = 12  # 이보다 많으면 그래프가 읽히지 않아 앞의 쌍만 그린다
+
+# 가상 데이터 판정. 답의 결과 행에 나온 값 중 가상 부품 품번·가상 클래스 코드와 이름·가상 규칙 설명을 고르고,
+# 답 문장에도 나올 수 있는 가상 클래스 이름·코드는 모두 더한다. 무엇이 가상인지는 그래프의 표시가 정한다
+VIRTUAL_TERMS = """
+CALL {
+  UNWIND $values AS v
+  MATCH (p:Part {part_no: v}) WHERE p.record_origin = $demo_origin
+  RETURN v AS term
+  UNION
+  UNWIND $values AS v
+  MATCH ()-[m:MATES_WITH]->() WHERE m.demo AND m.note = v
+  RETURN v AS term
+  UNION
+  MATCH (c:Class) WHERE c.demo UNWIND [c.code, c.label_ko] AS term
+  RETURN term
+}
+RETURN collect(DISTINCT term) AS terms
+"""
+MAX_TERM_VALUES = 500
 
 ANSWER_SYSTEM = """\
 너는 부품 마스터 조회 결과를 한국어로 설명한다.
@@ -203,6 +224,7 @@ class AskOut(BaseModel):
     cypher: str | None
     params: dict[str, Any] | None
     graph: dict[str, Any] | None
+    virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)
     rows: list[dict[str, Any]]
     truncated: bool
     attempts: int
@@ -282,11 +304,30 @@ def mates_graph(driver: Driver, rows: list[dict[str, Any]], prop_labels: dict[st
         return None
     pairs = [{"a": row[FROM_COLUMN], "b": row[TO_COLUMN], "preferred": row[PREFERRED_COLUMN]} for row in rows[:MAX_GRAPH_PAIRS]]
     with driver.session(default_access_mode=READ_ACCESS) as session:
-        records = session.execute_read(lambda tx: [r.data() for r in tx.run(MATES_GRAPH, pairs=pairs)])
+        records = session.execute_read(
+            lambda tx: [r.data() for r in tx.run(MATES_GRAPH, pairs=pairs, demo_origin=DEMO_ORIGIN)])
     graph = MatesGraph(prop_labels)
     for record in records:
         graph.add(record)
     return graph.layout(truncated=len(rows) > MAX_GRAPH_PAIRS)
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def virtual_terms(driver: Driver, rows: list[dict[str, Any]]) -> list[str]:
+    """결과 행과 답 문장에서 가상으로 표시할 값. 화면은 이 목록을 표시만 한다."""
+    values = sorted(set(_strings(rows)))[:MAX_TERM_VALUES]
+    with driver.session(default_access_mode=READ_ACCESS) as session:
+        terms = session.run(VIRTUAL_TERMS, values=values, demo_origin=DEMO_ORIGIN).single()["terms"]
+    return sorted((t for t in terms if t), key=lambda t: (-len(t), t))
 
 
 def _jsonable(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -373,7 +414,8 @@ def ask(question: str) -> AskOut:
     error: str | None = None
 
     def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
-        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "rows": [], "truncated": False}
+        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "rows": [], "truncated": False,
+                                    "virtual_terms": []}
         return AskOut(answer=answer, answerable=plan is not None and plan.route != "none",
                       route=plan.route if plan else "failed", reason=plan.reason if plan else (error or ""),
                       attempts=attempt, seconds=round(time.monotonic() - started, 1), **{**defaults, **result})
@@ -381,7 +423,8 @@ def ask(question: str) -> AskOut:
     for attempt in range(1, MAX_CYPHER_ATTEMPTS + 1):
         plan = write_plan(question, previous, error)
         if plan.route == "none":
-            return out(plan.reason, plan, attempt)
+            # 거절 문장에도 가상 클래스 이름이 나올 수 있어 가상 클래스 이름·코드는 늘 보낸다
+            return out(plan.reason, plan, attempt, virtual_terms=virtual_terms(get_driver(), []))
         try:
             result = execute(plan)
         except (CypherRejected, ToolRejected, CypherSyntaxError, ClientError) as exc:
@@ -392,7 +435,7 @@ def ask(question: str) -> AskOut:
         # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다)
         rows = result["rows"]
         answer = write_answer(question, plan.reason, rows, result["truncated"]) if rows else EMPTY_RESULT_ANSWER
-        return out(answer, plan, attempt, **result)
+        return out(answer, plan, attempt, virtual_terms=virtual_terms(get_driver(), rows), **result)
     return out("조회 계획을 만들지 못해 답하지 못했습니다. 질문을 바꿔 다시 물어봐 주세요.", None, MAX_CYPHER_ATTEMPTS)
 
 

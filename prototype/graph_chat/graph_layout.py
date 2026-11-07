@@ -23,6 +23,7 @@ class GraphNode:
     sub: str  # 작은 보조 표기(클래스 코드, 개념의 속성 이름 등)
     role: str = ""  # 부품: source | target
     preferred: bool | None = None  # 맞는 쪽 부품: 재질 계열 등 prefer_same을 만족하는지
+    virtual: bool = False  # 실험용 가상 데이터(그래프의 demo 표시)
     side: int = 0
     layer: int = 0
     order: int = 0
@@ -34,6 +35,7 @@ class GraphEdge:
     target: str
     kind: str  # instance_of | subclass_of | mates_with | has_value | broader
     label: str = ""
+    virtual: bool = False  # 가상 데이터가 만든 연결(가상 부품·클래스에서 나가는 선, 가상 규칙)
 
 
 class MatesGraph:
@@ -54,34 +56,38 @@ class MatesGraph:
             existing.preferred = True
         return existing
 
-    def _edge(self, source: str, target: str, kind: str, label: str = "") -> None:
-        self.edges.setdefault((source, target, kind), GraphEdge(source, target, kind, label))
+    def _edge(self, source: str, target: str, kind: str, label: str = "", virtual: bool = False) -> None:
+        self.edges.setdefault((source, target, kind), GraphEdge(source, target, kind, label, virtual))
 
     def add(self, record: dict[str, Any]) -> None:
-        """record: a, b, preferred, a_chain, b_chain, rule_from, rule_to, match_on, a_values, b_values."""
-        for role, part_no, chain, values in ((SOURCE, record["a"], record["a_chain"], record["a_values"]),
-                                             (TARGET, record["b"], record["b_chain"], record["b_values"])):
+        """record: a, b, preferred, a_virtual, b_virtual, a_chain, b_chain(원소에 virtual),
+        rule_from, rule_to, rule_virtual, match_on, a_values, b_values."""
+        for role, key in ((SOURCE, "a"), (TARGET, "b")):
             side = SIDE[role]
             preferred = record["preferred"] if role == TARGET else None
-            part = self._node(GraphNode(f"part:{part_no}", "part", part_no, "", role, preferred, side))
-            self._add_chain(part.id, chain, side)
-            self._add_values(part.id, values)
+            virtual = bool(record[f"{key}_virtual"])
+            part = self._node(GraphNode(f"part:{record[key]}", "part", record[key], "", role, preferred, virtual, side))
+            self._add_chain(part.id, record[f"{key}_chain"], side, virtual)
+            self._add_values(part.id, record[f"{key}_values"], virtual)
         rule = "조합 규칙 · " + ", ".join(f"{self.prop_labels.get(k, k)} 같음" for k in record["match_on"])
-        self._edge(f"class:{record['rule_from']}", f"class:{record['rule_to']}", "mates_with", rule)
+        self._edge(f"class:{record['rule_from']}", f"class:{record['rule_to']}", "mates_with", rule, bool(record["rule_virtual"]))
 
-    def _add_chain(self, part_id: str, chain: list[dict[str, str]], side: int) -> None:
+    def _add_chain(self, part_id: str, chain: list[dict[str, Any]], side: int, part_virtual: bool) -> None:
         # chain은 부품의 클래스(맨 아래)부터 규칙이 걸린 클래스(맨 위)까지다
         for index, cls in enumerate(chain):
             node_id = f"class:{cls['code']}"
-            self._node(GraphNode(node_id, "class", cls["label"] or cls["code"], cls["code"], side=side))
+            virtual = bool(cls["virtual"])
+            self._node(GraphNode(node_id, "class", cls["label"] or cls["code"], cls["code"], virtual=virtual, side=side))
             rank = len(chain) - 1 - index
             self._class_rank[node_id] = max(self._class_rank.get(node_id, 0), rank)
             if index == 0:
-                self._edge(part_id, node_id, "instance_of")
+                self._edge(part_id, node_id, "instance_of", virtual=part_virtual)
             else:
-                self._edge(f"class:{chain[index - 1]['code']}", node_id, "subclass_of")
+                # 하위 클래스가 가상이면 그 상위 연결도 가상 데이터가 만든 것이다
+                self._edge(f"class:{chain[index - 1]['code']}", node_id, "subclass_of",
+                           virtual=bool(chain[index - 1]["virtual"]))
 
-    def _add_values(self, part_id: str, values: list[dict[str, Any]]) -> None:
+    def _add_values(self, part_id: str, values: list[dict[str, Any]], part_virtual: bool) -> None:
         # chain은 부품이 가진 개념(맨 앞)부터 가장 위의 상위 개념(맨 뒤)까지다
         for value in values:
             chain = value["chain"]
@@ -93,7 +99,7 @@ class MatesGraph:
                     node.sub = sub  # 어떤 부품이 직접 가진 값이면 속성 이름을 보인다
                 self._concept_step[node_id] = max(self._concept_step.get(node_id, 0), index)
                 if index == 0:
-                    self._edge(part_id, node_id, "has_value")
+                    self._edge(part_id, node_id, "has_value", virtual=part_virtual)
                 else:
                     self._edge(f"concept:{chain[index - 1]['code']}", node_id, "broader")
 

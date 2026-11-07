@@ -70,6 +70,12 @@ LLM이 쓴 Cypher 답에는 그리지 않는다. 경로가 맞는지 보장할 �
 
 배치 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_graph_layout.py`
 
+## 가상 데이터 표시
+화면 상단의 '가상 데이터 표시'(기본 꺼짐, 새로고침하면 다시 꺼짐)를 켜면 실험용 가상 데이터를 주황 점선으로 표시한다.
+무엇이 가상인지는 서버가 그래프의 표시로 정한다: 부품 `record_origin = prototype_demo`, 클래스 `demo = true`, 조합 규칙 `demo = true`.
+그래프의 노드·선, 결과 표의 칸, 답 문장 속 가상 품번·클래스 이름, 카드의 '가상 데이터 포함' 배지에 적용된다.
+프로젝트 온톨로지(볼트 클래스·재질 개념)와 시드 부품(P-)은 가상으로 표시하지 않는다. 다만 시드 부품도 팀이 만든 샘플이다.
+
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.
 2. READ 트랜잭션: 검사를 지나도 쓰기는 Neo4j가 거부한다(`Neo.ClientError.Statement.AccessMode`).

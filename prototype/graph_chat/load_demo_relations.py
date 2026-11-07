@@ -39,7 +39,7 @@ UPSERT_MATES = """
 UNWIND $rows AS row
 MATCH (a:Class {code: row.from}), (b:Class {code: row.to})
 MERGE (a)-[m:MATES_WITH]->(b)
-SET m.match_on = row.match_on, m.prefer_same = row.prefer_same, m.note = row.note
+SET m.match_on = row.match_on, m.prefer_same = row.prefer_same, m.note = row.note, m.demo = true
 """
 
 UPSERT_PARTS = """
