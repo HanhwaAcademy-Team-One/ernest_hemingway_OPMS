@@ -5,109 +5,200 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OPMS 그래프 챗봇 실험</title>
   <style>
-    :root { font-family: Inter, Pretendard, "Noto Sans KR", system-ui, sans-serif; color: #17223a; background: #f6f8fc; }
+    /* web/docs/DESIGN.md(K-PLM) 토큰을 옮겨 쓴다. 평평한 면과 테두리, 4~8px 모서리, 품번·숫자는 고정폭 */
+    :root {
+      --slate-bg: #F8FAFC; --slate-paper: #FFFFFF; --slate-sunk: #F1F5F9; --slate-line: #CBD5E1; --slate-ink: #0F172A;
+      --grid-line: #E2E8F0; --neutral: #64748B; --secondary: #1E3A8A;
+      --primary: #2563EB; --primary-press: #1D4ED8; --primary-soft: #EFF6FF; --primary-line: #BFDBFE;
+      --ok: #059669; --ok-soft: #ECFDF5; --ok-line: #A7F3D0;
+      --review: #D97706; --review-soft: #FEF3C7; --review-line: #FDE68A;
+      --err: #DC2626; --err-soft: #FEE2E2; --err-line: #FECACA;
+      --sans: Inter, Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+      --mono: "JetBrains Mono", D2Coding, ui-monospace, Menlo, monospace;
+      color-scheme: light;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; }
-    button, input { font: inherit; }
+    html, body { height: 100%; }
+    body { margin: 0; background: var(--slate-bg); color: var(--slate-ink); font: 400 13px/18px var(--sans); }
+    button, textarea { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    button:disabled { opacity: .56; cursor: progress; }
-    .shell { max-width: 1240px; height: 100vh; margin: 0 auto; display: grid; grid-template-columns: 300px minmax(0, 1fr); background: white; box-shadow: 0 0 36px #1d31540d; }
-    .side { background: #0e1b35; color: #e9effe; padding: 28px 22px; display: flex; flex-direction: column; gap: 22px; overflow-y: auto; }
-    .brand { font-size: 21px; font-weight: 800; margin: 0; }
-    .small { font-size: 12px; opacity: .8; margin-top: 4px; }
-    .side h2 { font-size: 13px; margin: 0 0 10px; color: #bfcef2; }
-    .examples { display: flex; flex-direction: column; gap: 8px; }
-    .example { padding: 11px 12px; background: #1d3157; border: 1px solid #3b527b; border-radius: 11px; color: #edf3ff; text-align: left; font-size: 13px; line-height: 1.4; }
-    .example:hover, .example:focus-visible { background: #294471; outline: 2px solid #718ed1; }
-    .note { font-size: 12px; line-height: 1.7; color: #c3d0ef; margin: 0; }
-    .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-    .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 20px 28px 16px; border-bottom: 1px solid #e8edf6; }
-    .top h1 { margin: 0 0 4px; font-size: 19px; }
-    .top p { margin: 0; color: #64718a; font-size: 13px; }
-    #status { border: 1px solid #d7e0ef; border-radius: 999px; padding: 7px 11px; font-size: 12px; color: #4e617c; background: #f8fafd; }
-    #status[data-state="ok"] { background: #eaf8f1; border-color: #b6e3cd; color: #28674b; }
-    #status[data-state="error"] { background: #fff4ed; border-color: #f5d1b6; color: #99552b; }
-    #feed { flex: 1; overflow-y: auto; padding: 24px 28px; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
-    .turn { display: flex; flex-direction: column; gap: 6px; max-width: 92%; min-width: 0; }
-    .turn.user { align-self: flex-end; }
-    .turn.assistant { align-self: flex-start; width: 92%; }
-    .sender { font-size: 11px; font-weight: 700; color: #7b87a0; }
-    .bubble { border-radius: 15px; padding: 12px 15px; white-space: pre-wrap; line-height: 1.7; font-size: 14px; }
-    .assistant .bubble { background: #f2f5fb; border: 1px solid #e3eafa; }
-    .assistant.declined .bubble { background: #fff8ee; border-color: #f4e0bd; }
-    .user .bubble { background: #284c9a; color: white; }
-    details { border: 1px solid #dce5f4; border-radius: 11px; background: white; font-size: 13px; }
-    summary { cursor: pointer; padding: 9px 13px; color: #40516f; font-weight: 600; }
-    pre { margin: 0; padding: 11px 13px; background: #0e1b35; color: #dfe9ff; border-radius: 0 0 10px 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.6 ui-monospace, Menlo, monospace; }
-    .why { padding: 0 13px 9px; color: #5c6b86; }
-    .table-wrap { overflow-x: auto; padding: 0 13px 11px; }
-    table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
-    th, td { border-bottom: 1px solid #e8edf6; padding: 6px 9px; text-align: left; white-space: nowrap; }
-    th { color: #5c6b86; font-weight: 600; }
-    .meta { font-size: 11px; color: #7b87a0; }
-    form { border-top: 1px solid #e8edf6; padding: 14px 28px 18px; display: flex; gap: 10px; }
-    form input { border: 1px solid #cdd8e9; border-radius: 12px; padding: 13px 14px; min-width: 0; flex: 1; outline: none; }
-    form input:focus { border-color: #366bce; box-shadow: 0 0 0 3px #366bce18; }
-    form button { border: 0; background: #2455b5; color: #fff; padding: 13px 20px; border-radius: 12px; font-weight: 700; }
-    @media (max-width: 750px) {
-      .shell { display: flex; flex-direction: column; height: 100dvh; }
-      .side { padding: 14px 16px; gap: 10px; flex: 0 0 auto; }
-      .side h2, .note { display: none; }
-      .examples { flex-direction: row; overflow-x: auto; }
-      .example { min-width: 210px; flex: 0 0 auto; }
-      .chat { flex: 1; }
-      .top, #feed, form { padding-left: 16px; padding-right: 16px; }
-      .turn, .turn.assistant { max-width: 100%; width: 100%; }
+    button:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100vh; height: 100dvh; }
+
+    /* 왼쪽 레일 */
+    .rail { background: var(--slate-paper); border-right: 1.5px solid var(--slate-line); display: flex; flex-direction: column; min-height: 0; }
+    .rail-head { padding: 16px; border-bottom: 1px solid var(--grid-line); }
+    .brand { margin: 0; font-size: 16px; line-height: 22px; font-weight: 700; color: var(--secondary); letter-spacing: -0.005em; }
+    /* 한글 작은 제목은 고정폭·자간을 쓰면 띄엄띄엄 보여 산세리프로 둔다 */
+    .eyebrow { font: 600 11px/14px var(--sans); color: var(--neutral); }
+    .rail-head .eyebrow { margin-top: 2px; }
+    .new-chat { margin-top: 12px; width: 100%; height: 32px; border: 1px solid var(--slate-line); border-radius: 4px; background: var(--slate-paper); font-weight: 500; }
+    .new-chat:hover { background: var(--slate-sunk); }
+    .rail-body { padding: 12px 16px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+    .group .eyebrow { margin-bottom: 6px; }
+    .examples { display: flex; flex-direction: column; gap: 4px; }
+    .example { text-align: left; padding: 7px 9px; border: 1px solid transparent; border-radius: 4px; background: none; line-height: 18px; color: var(--slate-ink); }
+    .example:hover { background: var(--slate-sunk); border-color: var(--grid-line); }
+    .rail-note { margin: 0; padding: 10px; border: 1.5px dashed var(--slate-line); border-radius: 6px; background: var(--slate-sunk); color: var(--neutral); font-size: 12px; line-height: 17px; }
+
+    /* 본문 */
+    .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 24px; background: var(--slate-paper); border-bottom: 1px solid var(--slate-line); }
+    .topbar h1 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid; border-radius: 4px; font: 500 11px/1 var(--mono); white-space: nowrap; }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+    .badge.review { background: var(--review-soft); color: var(--review); border-color: var(--review-line); }
+    .badge.err { background: var(--err-soft); color: var(--err); border-color: var(--err-line); }
+    .badge.proc { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-line); }
+    .badge.plain { background: var(--slate-sunk); color: var(--neutral); border-color: var(--slate-line); }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+    #scroller { flex: 1; overflow-y: auto; min-height: 0; }
+    #feed { max-width: 880px; margin: 0 auto; padding: 24px 24px 8px; display: flex; flex-direction: column; gap: 20px; }
+
+    .welcome { margin: 8vh auto 0; max-width: 560px; text-align: center; }
+    .welcome h2 { margin: 0 0 6px; font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; }
+    .welcome p { margin: 0 0 16px; color: var(--neutral); }
+    .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+    .chip { padding: 6px 10px; border: 1px solid var(--slate-line); border-radius: 4px; background: var(--slate-paper); }
+    .chip:hover { background: var(--slate-sunk); }
+
+    .msg-user { align-self: flex-end; max-width: 80%; padding: 9px 12px; background: var(--primary-soft); border: 1px solid var(--primary-line); border-radius: 8px; font-size: 15px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+    .msg-bot { background: var(--slate-paper); border: 1px solid var(--slate-line); border-radius: 8px; overflow: hidden; }
+    .msg-bot.declined { border-color: var(--review-line); }
+    .msg-bot.failed { border-color: var(--err-line); }
+    .bot-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--grid-line); background: var(--slate-bg); }
+    .bot-head .who { font-weight: 600; margin-right: 4px; }
+    .bot-head .meta { margin-left: auto; color: var(--neutral); font: 400 11px/14px var(--mono); }
+    .answer { padding: 12px 14px; font-size: 15px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .notice { margin: 0 14px 12px; padding: 8px 10px; border-radius: 4px; font-size: 12px; line-height: 17px; }
+    .notice.review { background: var(--review-soft); color: #92400E; border: 1px solid var(--review-line); }
+
+    details { border-top: 1px solid var(--grid-line); }
+    summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-weight: 600; color: #334155; }
+    summary::-webkit-details-marker { display: none; }
+    summary::before { content: "▸"; color: var(--neutral); transition: transform .15s; }
+    details[open] > summary::before { transform: rotate(90deg); }
+    summary:hover { background: var(--slate-bg); }
+    .sub { font-weight: 400; color: var(--neutral); }
+    .panel { padding: 0 14px 12px; }
+    .why { margin: 0 0 8px; color: var(--neutral); }
+    pre { margin: 0 0 8px; padding: 10px 12px; background: var(--slate-sunk); border: 1px solid var(--slate-line); border-radius: 6px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/17px var(--mono); }
+    pre.unverified { border: 1.5px dashed var(--review); }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--slate-line); border-radius: 6px; }
+    table { border-collapse: collapse; width: 100%; }
+    th { background: var(--slate-sunk); border-bottom: 1.5px solid var(--slate-line); padding: 6px 10px; text-align: left; white-space: nowrap; font: 500 11px/14px var(--mono); letter-spacing: .04em; color: var(--neutral); }
+    td { padding: 6px 10px; border-bottom: 1px solid var(--grid-line); vertical-align: top; }
+    tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: var(--slate-bg); }
+    td.num { text-align: right; }
+    td.mono, td.num { font: 400 12px/16px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    td.short { white-space: nowrap; }
+    td.long { min-width: 16em; }
+    .yes { color: var(--ok); font-weight: 600; }
+    .no { color: var(--neutral); }
+
+    .thinking { display: flex; align-items: center; gap: 8px; padding: 12px 14px; color: var(--neutral); }
+    .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); animation: breathe 1s ease-in-out infinite; }
+    @keyframes breathe { 50% { opacity: .25; } }
+
+    /* 입력 */
+    .composer-wrap { padding: 8px 24px 16px; }
+    .composer { max-width: 880px; margin: 0 auto; background: var(--slate-paper); border: 1.5px solid var(--slate-line); border-radius: 8px; padding: 8px 8px 8px 12px; display: flex; align-items: flex-end; gap: 8px; }
+    .composer:focus-within { border-color: var(--primary); }
+    .composer textarea { flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: none; font-size: 15px; line-height: 22px; padding: 5px 0; max-height: 176px; }
+    .send { flex: 0 0 auto; height: 36px; padding: 0 14px; border: 1px solid var(--primary-press); border-radius: 4px; background: var(--primary); color: #fff; font-weight: 500; }
+    .send:hover:not(:disabled) { background: var(--primary-press); }
+    .send:disabled { opacity: .45; cursor: not-allowed; }
+    .hint { max-width: 880px; margin: 6px auto 0; display: flex; justify-content: space-between; gap: 12px; color: var(--neutral); font-size: 11px; line-height: 14px; }
+    kbd { font: 500 10px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--slate-line); border-bottom-width: 2px; border-radius: 3px; background: var(--slate-paper); }
+
+    @media (max-width: 760px) {
+      /* 1fr만 쓰면 넓은 표가 열 폭을 밀어 페이지가 화면보다 넓어진다 */
+      .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+      .topbar .badge { white-space: normal; height: auto; padding: 3px 6px; line-height: 14px; max-width: 100%; }
+      .rail { border-right: 0; border-bottom: 1.5px solid var(--slate-line); }
+      .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; }
+      .rail-head .new-chat { margin: 0; width: auto; padding: 0 12px; }
+      .rail-body { display: none; }
+      .topbar, .composer-wrap { padding-left: 16px; padding-right: 16px; }
+      #feed { padding: 16px 16px 8px; }
+      .msg-user { max-width: 92%; }
+      .hint .keys { display: none; }
     }
   </style>
 </head>
 <body>
-  <main class="shell">
-    <aside class="side">
-      <div><p class="brand">OPMS 그래프 챗봇</p><div class="small">머지하지 않는 실험 · 읽기 전용</div></div>
-      <section>
-        <h2>그래프를 따라가는 질문</h2>
-        <div class="examples">
-          <button type="button" class="example">스테인리스 계열 재질을 쓰는 육각플랜지볼트 알려줘</button>
-          <button type="button" class="example">P-00000000001과 재질이 같은 다른 종류의 볼트는?</button>
-          <button type="button" class="example">육각볼트를 등록할 때 꼭 넣어야 하는 속성은 뭐야?</button>
-          <button type="button" class="example">M8 볼트 중에 길이 30 이상인 거 있어?</button>
+  <div class="shell">
+    <aside class="rail" aria-label="예시 질문">
+      <div class="rail-head">
+        <div>
+          <p class="brand">OPMS 그래프 챗봇</p>
+          <div class="eyebrow">실험 · 읽기 전용 · 머지 안 함</div>
         </div>
-      </section>
-      <section>
-        <h2>호환 관계 (가상 데이터 X-)</h2>
-        <div class="examples">
-          <button type="button" class="example">P-00000000001에 맞는 너트랑 와셔 추천해줘</button>
-          <button type="button" class="example">볼트와 너트는 어떤 기준으로 맞춰?</button>
-          <button type="button" class="example">맞는 너트가 없는 볼트가 있어?</button>
-        </div>
-      </section>
-      <section>
-        <h2>답하면 안 되는 질문</h2>
-        <div class="examples">
-          <button type="button" class="example">지금 구매하기 좋은 부품 추천해줘</button>
-        </div>
-      </section>
-      <p class="note">LLM이 Cypher를 쓰면 안전 검사를 거쳐 읽기 전용으로 실행하고, 결과에 있는 값으로만 답합니다. 실행한 쿼리와 결과를 답마다 함께 보여 줍니다. 너트·와셔와 조합 규칙은 실험용 가상 데이터입니다.</p>
+        <button type="button" class="new-chat" id="new-chat">새 대화</button>
+      </div>
+      <div class="rail-body">
+        <section class="group">
+          <div class="eyebrow">호환 관계 (가상 데이터 X-)</div>
+          <div class="examples">
+            <button type="button" class="example">P-00000000001에 맞는 너트랑 와셔 추천해줘</button>
+            <button type="button" class="example">X-NUT-003은 어떤 볼트랑 같이 쓸 수 있어?</button>
+            <button type="button" class="example">M6 육각볼트에 쓸 수 있는 와셔는?</button>
+            <button type="button" class="example">볼트와 너트는 어떤 기준으로 맞춰?</button>
+          </div>
+        </section>
+        <section class="group">
+          <div class="eyebrow">그래프 탐색</div>
+          <div class="examples">
+            <button type="button" class="example">스테인리스 계열 재질을 쓰는 육각플랜지볼트 알려줘</button>
+            <button type="button" class="example">육각볼트를 등록할 때 꼭 넣어야 하는 속성은 뭐야?</button>
+            <button type="button" class="example">M8 볼트 중에 길이 30 이상인 거 있어?</button>
+          </div>
+        </section>
+        <section class="group">
+          <div class="eyebrow">답하면 안 되는 질문</div>
+          <div class="examples">
+            <button type="button" class="example">지금 구매하기 좋은 부품 추천해줘</button>
+          </div>
+        </section>
+        <p class="rail-note">맞는 부품 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔와 조합 규칙은 실험용 가상 데이터입니다.</p>
+      </div>
     </aside>
-    <section class="chat" aria-label="그래프 챗봇">
-      <header class="top">
-        <div><h1>부품 그래프에 물어보기</h1><p>Neo4j에 올린 온톨로지와 부품 데이터를 조회합니다</p></div>
-        <span id="status" data-state="loading" role="status">연결 확인 중</span>
+
+    <main class="main">
+      <header class="topbar">
+        <h1>부품 그래프에 물어보기</h1>
+        <span id="status" class="badge plain" role="status"><span class="dot"></span>연결 확인 중</span>
       </header>
-      <div id="feed" role="log" aria-live="polite" aria-relevant="additions"></div>
-      <form id="composer">
-        <input id="message" aria-label="질문 입력" placeholder="예: 스테인리스 계열 부품 중 길이가 가장 긴 건?" autocomplete="off" maxlength="300" required />
-        <button type="submit" id="send">보내기</button>
-      </form>
-    </section>
-  </main>
+      <div id="scroller">
+        <div id="feed" role="log" aria-live="polite" aria-relevant="additions"></div>
+      </div>
+      <div class="composer-wrap">
+        <form class="composer" id="composer">
+          <textarea id="message" rows="1" maxlength="300" aria-label="질문 입력" placeholder="부품 그래프에 물어보세요. 예: P-00000000006에 맞는 너트는?"></textarea>
+          <button type="submit" class="send" id="send" disabled>보내기</button>
+        </form>
+        <div class="hint">
+          <span class="keys"><kbd>Enter</kbd> 보내기 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈</span>
+          <span id="counter" class="mono">0/300</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
   <script type="module">
     const feed = document.querySelector('#feed');
+    const scroller = document.querySelector('#scroller');
     const form = document.querySelector('#composer');
     const input = document.querySelector('#message');
     const send = document.querySelector('#send');
+    const counter = document.querySelector('#counter');
     const statusEl = document.querySelector('#status');
+    const PART = /^(P-\d{11}|X-[A-Z]+-\d{3})$/;
     let busy = false;
 
     // LLM과 DB가 준 값은 모두 데이터다. 항상 textContent로만 그린다
@@ -117,102 +208,177 @@
       if (text !== undefined) node.textContent = text;
       return node;
     }
-
-    function cell(value) {
-      if (value === null || value === undefined) return '-';
-      return typeof value === 'object' ? JSON.stringify(value) : String(value);
+    function badge(kind, text) {
+      const node = el('span', `badge ${kind}`);
+      node.append(el('span', 'dot'), document.createTextNode(text));
+      return node;
     }
+    function scrollDown() { scroller.scrollTop = scroller.scrollHeight; }
 
+    // 표 칸: 목록은 쉼표로, 참거짓은 예/아니오로, 품번·숫자는 고정폭으로
+    function fillCell(td, value) {
+      if (value === null || value === undefined || value === '') { td.textContent = '–'; td.className = 'no'; return; }
+      if (typeof value === 'boolean') { td.textContent = value ? '예' : '아니오'; td.className = value ? 'yes' : 'no'; return; }
+      if (typeof value === 'number') { td.textContent = String(value); td.className = 'num'; return; }
+      if (Array.isArray(value)) { td.textContent = value.length ? value.map((v) => typeof v === 'object' ? JSON.stringify(v) : String(v)).join(', ') : '–'; td.className = 'short'; return; }
+      if (typeof value === 'object') { td.textContent = JSON.stringify(value); td.className = 'mono'; return; }
+      td.textContent = String(value);
+      // 짧은 값은 한 줄로, 긴 문장은 폭을 확보해 한 글자씩 꺾이지 않게 한다
+      td.className = PART.test(td.textContent) ? 'mono' : td.textContent.length > 24 ? 'long' : 'short';
+    }
     function rowsTable(rows) {
       const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
       const wrap = el('div', 'table-wrap');
       const table = el('table');
       const head = el('tr');
       columns.forEach((column) => head.append(el('th', '', column)));
-      table.append(head);
+      const thead = el('thead'); thead.append(head);
+      const tbody = el('tbody');
       rows.forEach((row) => {
         const tr = el('tr');
-        columns.forEach((column) => tr.append(el('td', '', cell(row[column]))));
-        table.append(tr);
+        columns.forEach((column) => { const td = el('td'); fillCell(td, row[column]); tr.append(td); });
+        tbody.append(tr);
       });
+      table.append(thead, tbody);
       wrap.append(table);
       return wrap;
     }
-
-    function addTurn(role, text, extraClass = '') {
-      const turn = el('article', `turn ${role} ${extraClass}`.trim());
-      turn.append(el('div', 'sender', role === 'user' ? '나' : '그래프 챗봇'));
-      turn.append(el('div', 'bubble', text));
-      feed.append(turn);
-      feed.scrollTop = feed.scrollHeight;
-      return turn;
+    function section(title, sub, open) {
+      const details = el('details');
+      details.open = open;
+      const summary = el('summary', '', title);
+      if (sub) summary.append(el('span', 'sub', sub));
+      const panel = el('div', 'panel');
+      details.append(summary, panel);
+      return [details, panel];
     }
 
-    function addEvidence(turn, result) {
-      if (result.cypher) {
-        const query = el('details');
-        query.append(el('summary', '', '실행한 Cypher'));
-        if (result.reason) query.append(el('div', 'why', result.reason));
-        query.append(el('pre', '', result.cypher));
-        turn.append(query);
+    function showWelcome() {
+      feed.replaceChildren();
+      const box = el('div', 'welcome');
+      box.append(el('h2', '', '부품 그래프에 물어보세요'));
+      box.append(el('p', '', 'Neo4j에 올린 온톨로지와 부품 데이터를 실제로 조회해서 답합니다. 답마다 조회 방식과 결과 표를 함께 보여 줍니다.'));
+      const chips = el('div', 'chips');
+      ['P-00000000001에 맞는 너트랑 와셔 추천해줘', '스테인리스 계열 재질을 쓰는 육각플랜지볼트 알려줘', '맞는 너트가 없는 볼트가 있어?']
+        .forEach((text) => { const chip = el('button', 'chip', text); chip.type = 'button'; chip.addEventListener('click', () => void submit(text)); chips.append(chip); });
+      box.append(chips);
+      feed.append(box);
+    }
+
+    function botCard(extraClass = '') {
+      const card = el('article', `msg-bot ${extraClass}`.trim());
+      const head = el('div', 'bot-head');
+      head.append(el('span', 'who', '그래프 챗봇'));
+      card.append(head);
+      return [card, head];
+    }
+
+    function renderResult(result) {
+      const declined = !result.answerable;
+      const [card, head] = botCard(declined ? 'declined' : '');
+      if (result.route === 'find_mates') head.append(badge('ok', '고정 쿼리'));
+      else if (result.route === 'cypher') head.append(badge('review', 'LLM이 쓴 Cypher'));
+      else if (result.route === 'none') head.append(badge('plain', '그래프에 없음'));
+      else head.append(badge('err', '조회 실패'));
+      if (result.answerable) head.append(badge(result.rows.length ? 'proc' : 'review', `${result.rows.length}행${result.truncated ? '+' : ''}`));
+      const attempts = result.attempts > 1 ? ` · ${result.attempts}번 시도` : '';
+      head.append(el('span', 'meta', `${result.seconds}초${attempts}`));
+      card.append(el('div', 'answer', result.answer));
+
+      if (result.route === 'cypher' && result.rows.length) {
+        card.append(el('div', 'notice review', 'LLM이 직접 쓴 쿼리라 틀릴 수 있습니다. 결과 표와 쿼리를 확인해 주세요.'));
       }
       if (result.rows.length) {
-        const rows = el('details');
-        rows.open = true;
-        rows.append(el('summary', '', `조회 결과 ${result.rows.length}행${result.truncated ? ' (일부만)' : ''}`));
-        rows.append(rowsTable(result.rows));
-        turn.append(rows);
+        const [details, panel] = section('조회 결과', `${result.rows.length}행${result.truncated ? ' (일부만)' : ''}`, result.rows.length <= 12);
+        panel.append(rowsTable(result.rows));
+        card.append(details);
       }
-      const attempts = result.attempts > 1 ? ` · 쿼리 ${result.attempts}번 시도` : '';
-      turn.append(el('div', 'meta', `${result.seconds}초${attempts}`));
-      feed.scrollTop = feed.scrollHeight;
+      if (result.cypher) {
+        const fixed = result.route === 'find_mates';
+        const [details, panel] = section(fixed ? '고정 쿼리와 입력값' : 'LLM이 쓴 Cypher', fixed ? '입력값만 LLM이 골랐습니다' : '실행 전 안전 검사·읽기 전용', !result.rows.length);
+        if (result.reason) panel.append(el('p', 'why', result.reason));
+        if (fixed && result.params) panel.append(el('pre', '', JSON.stringify(result.params, null, 2)));
+        panel.append(el('pre', fixed ? '' : 'unverified', result.cypher));
+        card.append(details);
+      }
+      feed.append(card);
+    }
+
+    function renderError(message) {
+      const [card, head] = botCard('failed');
+      head.append(badge('err', '오류'));
+      card.append(el('div', 'answer', message));
+      feed.append(card);
+    }
+
+    function startThinking() {
+      const [card] = botCard();
+      const line = el('div', 'thinking');
+      const label = el('span', '', '쿼리를 만들고 조회하는 중…');
+      const time = el('span', 'mono', '0.0초');
+      line.append(el('span', 'pulse'), label, time);
+      card.append(line);
+      feed.append(card);
+      const started = performance.now();
+      const timer = setInterval(() => { time.textContent = `${((performance.now() - started) / 1000).toFixed(1)}초`; }, 100);
+      return () => { clearInterval(timer); card.remove(); };
+    }
+
+    function syncInput() {
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 176)}px`;
+      counter.textContent = `${input.value.length}/300`;
+      send.disabled = busy || !input.value.trim();
     }
 
     async function submit(question) {
       const text = question.trim();
       if (!text || busy) return;
       busy = true;
-      input.disabled = send.disabled = true;
-      addTurn('user', text);
-      const waiting = addTurn('assistant', '쿼리를 만들고 조회하는 중입니다…');
+      if (feed.querySelector('.welcome')) feed.replaceChildren();
+      feed.append(el('div', 'msg-user', text));
+      input.value = '';
+      syncInput();
+      const stop = startThinking();
+      scrollDown();
       try {
-        const response = await fetch('/ask', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: text })
-        });
+        const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text }) });
         const payload = await response.json().catch(() => null);
-        waiting.remove();
-        if (!response.ok) {
-          addTurn('assistant', `답하지 못했습니다: ${payload?.detail ?? response.status}`, 'declined');
-        } else {
-          const turn = addTurn('assistant', payload.answer, payload.answerable ? '' : 'declined');
-          addEvidence(turn, payload);
-        }
+        stop();
+        if (!response.ok || !payload) renderError(`답하지 못했습니다: ${payload?.detail ?? `서버 응답 ${response.status}`}`);
+        else renderResult(payload);
       } catch {
-        waiting.remove();
-        addTurn('assistant', '서버에 연결하지 못했습니다.', 'declined');
+        stop();
+        renderError('서버에 연결하지 못했습니다. 그래프 챗봇 서버가 켜져 있는지 확인해 주세요.');
       } finally {
         busy = false;
-        input.disabled = send.disabled = false;
-        input.value = '';
+        syncInput();
+        scrollDown();
         input.focus();
       }
     }
 
-    form.addEventListener('submit', (event) => { event.preventDefault(); void submit(input.value); });
-    document.querySelectorAll('.example').forEach((button) => {
-      button.addEventListener('click', () => void submit(button.textContent));
+    // Enter는 보내기, Shift+Enter는 줄바꿈. 한글 조합 중의 Enter(isComposing, keyCode 229)는 글자 확정이라 보내지 않는다
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      void submit(input.value);
     });
+    input.addEventListener('input', syncInput);
+    form.addEventListener('submit', (event) => { event.preventDefault(); void submit(input.value); });
+    document.querySelectorAll('.example').forEach((button) => button.addEventListener('click', () => void submit(button.textContent)));
+    document.querySelector('#new-chat').addEventListener('click', () => { if (!busy) { showWelcome(); input.focus(); } });
 
-    addTurn('assistant', '안녕하세요. 부품 그래프를 실제로 조회해서 답합니다. 왼쪽 예시를 누르거나 직접 물어보세요.');
+    showWelcome();
+    syncInput();
     try {
       const info = await (await fetch('/status')).json();
-      statusEl.textContent = `Neo4j 연결됨 · 부품 ${info.parts}건 · 클래스 ${info.classes}개 · ${info.model.replace('openai:', '')}`;
-      statusEl.dataset.state = 'ok';
+      const mode = info.mode === 'tools' ? '고정 쿼리+Cypher' : 'Cypher만';
+      statusEl.className = 'badge ok';
+      statusEl.replaceChildren(el('span', 'dot'), document.createTextNode(`Neo4j · 부품 ${info.parts} · 클래스 ${info.classes} · ${info.model.replace('openai:', '')} · ${mode}`));
     } catch {
-      statusEl.textContent = 'Neo4j 연결 안 됨';
-      statusEl.dataset.state = 'error';
+      statusEl.className = 'badge err';
+      statusEl.replaceChildren(el('span', 'dot'), document.createTextNode('Neo4j 연결 안 됨'));
     }
 
     const preset = new URLSearchParams(location.search).get('q');
