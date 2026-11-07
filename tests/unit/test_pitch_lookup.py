@@ -43,8 +43,9 @@ def issue_codes(result: Result) -> list[str]:
     (None, "M8", 1.25, []),
     ("1.25", "M10", 1.25, []),          # 숫자는 그대로(표 대조는 validate)
     ("보통나사", "M12", 1.75, []),       # 기본 열 이름은 관례와 같다
-    ("세목", "M8", 1.0, ["inferred"]),   # 가는 나사가 하나뿐: 고르되 추정 표시
-    ("Fine thread", "M8", 1.0, ["inferred"]),
+    ("세목", "M6", 0.75, ["inferred"]),  # 가는 나사가 하나뿐: 고르되 추정 표시
+    ("Fine thread", "M6", 0.75, ["inferred"]),
+    ("세목", "M8", None, ["ambiguous"]),   # M8 가는 나사는 1.0·0.75 둘(ISO 261)
     ("세목", "M10", None, ["ambiguous"]),  # 가는 나사가 둘(1.25·1.0): 고르지 않는다
     (None, "M11", None, []),            # 표에 없는 규격: 채우지 않는다
     (None, None, None, []),             # 규격을 모르면 채우지 않는다
@@ -65,8 +66,8 @@ def test_convention_fill_leaves_a_note_with_the_basis() -> None:
 def test_ambiguous_column_lists_candidates() -> None:
     [(code, message, data)] = lookup("세목", "M10").issues
     assert code == "ambiguous"
-    assert data == {"candidates": [1.25, 1.0], "column": "Fine", "key": "threadSize", "key_value": "M10"}
-    assert "1.25mm, 1mm" in message
+    assert data == {"candidates": [1.25, 1.0, 0.75], "column": "Fine", "key": "threadSize", "key_value": "M10"}
+    assert "1.25mm, 1mm, 0.75mm" in message
 
 
 def test_human_blank_is_not_refilled() -> None:
@@ -129,6 +130,7 @@ def test_node_reports_ambiguous_series(ctx: RegistryContext) -> None:
 @pytest.mark.parametrize(("thread", "pitch", "warned"), [
     ("M10", 1.5, False), ("M10", 1.25, False), ("M10", 1.0, False), ("M10", 1.75, True),
     ("M8", 1.5, True),        # 예전 m8_pitch 규칙과 같은 판정
+    ("M8", 0.75, False), ("M12", 1.0, False),  # ISO 261 가는 나사(리뷰에서 빠졌다고 짚은 값)
     ("M11", 9.9, False),      # 표에 없는 규격은 검사하지 않는다
     ("M10", None, False),
 ])
@@ -139,8 +141,8 @@ def test_validate_checks_pitch_against_table(thread: str, pitch: float | None, w
 
 def test_off_table_message_and_data() -> None:
     [issue] = BASE.validate("HexBolt", {**BOLT, "pitch": 1.75})
-    assert issue["message"] == "피치 1.75mm은(는) M10의 피치 표(1.5mm, 1.25mm, 1mm)에 없습니다"
-    assert issue["data"] == {"lookup": "threadSize", "key_value": "M10", "allowed": [1.5, 1.25, 1.0]}
+    assert issue["message"] == "피치 1.75mm은(는) M10의 피치 표(1.5mm, 1.25mm, 1mm, 0.75mm)에 없습니다"
+    assert issue["data"] == {"lookup": "threadSize", "key_value": "M10", "allowed": [1.5, 1.25, 1.0, 0.75]}
 
 
 # ---------------------------------------------------------------------------- 컴파일·스냅샷
@@ -149,7 +151,7 @@ def test_off_table_message_and_data() -> None:
 def test_lookup_is_compiled_with_sorted_values() -> None:
     lk = BASE.properties["pitch"].lookup
     assert lk is not None and (lk.key, lk.scheme, lk.default) == ("threadSize", "thread_series", "Coarse")
-    assert lk.table["M12"] == {"Coarse": [1.75], "Fine": [1.5, 1.25]}
+    assert lk.table["M12"] == {"Coarse": [1.75], "Fine": [1.5, 1.25, 1.0]}
     assert BASE.properties["length"].lookup is None
 
 

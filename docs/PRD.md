@@ -452,7 +452,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `format` | validate | 온톨로지 | state | 형식 오류 | 숫자로 읽히지 않거나 `pattern` 불일치 | 예 |
 | `unresolved_concept` | validate | 온톨로지 | state | 개념 미해소 | 개념형인데 `value`가 None이고 `raw_value`가 있음(해소 실패 또는 모호. 5절 불변식) | |
 | `not_in_allowed` | validate | 온톨로지 | state | 허용 값 아님 | 값이 개념 코드이지만 그 체계의 선택 가능한 개념이 아님. 정상 경로에서는 불변식이 막고, 시드·연결 대상·재검증에서 잡힌다 | |
-| `cross_rule` | validate | 온톨로지 | state | 속성 간 규칙 위반 | 속성 간 규칙 위반. `prop_key`는 규칙의 결과 쪽 속성(`conditional_in`이면 `then.prop`) | |
+| `cross_rule` | validate | 온톨로지 | state | 속성 간 규칙 위반 | 속성 간 규칙 위반, 또는 값 표(`lookup`)의 그 줄에 없는 값(KAN-104). `prop_key`는 규칙의 결과 쪽 속성(`conditional_in`이면 `then.prop`, 값 표면 그 속성) | |
 | `unknown_property` | validate | settings | state | 모르는 속성 | 값이 현재 버전의 속성 명세에 없음(버전 재고정으로 빠진 속성 등). 등록 때 버려진다 | |
 | `class_inconsistent` | validate | settings | state | 클래스 불일치 | 고른 클래스의 구분 속성이 추출 결과에 없음. 그 속성이 필수가 아닐 때만 낸다(필수면 `missing_required`가 같은 사실을 알린다) | |
 | `duplicate_confirmed` | dedupe | settings | state | 확정 중복 | confirmed 후보가 있음. 승인하려면 confirmed 품번에 `link_to`해야 한다는 안내(신규 등록 금지) | |
@@ -839,10 +839,10 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | --- | --- | --- |
 | `ontology/ontology.yaml` | 규칙 버전, 규칙 위반 등급 기본값 | `version: 0.3.0` |
 | `ontology/classes.yaml` | 분류 트리, 라벨, 정의, 구분 속성, 핵심 식별 속성(블로킹·가중치·허용오차) | `HexBolt: {parent: Bolt, …}` |
-| `ontology/properties.yaml` | 자료형(`string`·`decimal`·`concept`), 기준 단위, 단위 생략 시 기준 단위 간주(`assume_unit`), 값 체계, 형식 패턴, 값 형식 변환(`value_patterns`) | `length: {datatype: decimal, canonical_unit: mm, assume_unit: true}` |
+| `ontology/properties.yaml` | 자료형(`string`·`decimal`·`concept`), 기준 단위, 단위 생략 시 기준 단위 간주(`assume_unit`), 값 체계, 형식 패턴, 값 형식 변환(`value_patterns`), 값 표(`lookup`: 다른 속성 값에 딸린 값 목록과 관례 기본값, KAN-104) | `length: {datatype: decimal, canonical_unit: mm, assume_unit: true}` |
 | `ontology/units.csv` | 물리 단위 변환표: 단위 표기, 차원, 기준 단위, 계수 | `length,inch,mm,25.4` |
 | `ontology/constraints.yaml` | 클래스별 속성 제약: 필수, 최소·최대, 등급 덮어쓰기(필드 단위 상속) | `Bolt: {length: {required: true, min: 3}}` |
-| `ontology/rules.yaml` | 속성 간 규칙(뼈대는 `conditional_in`) | M8이면 피치 1.25 또는 1.0 |
+| `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`) | 길이 300 mm 초과면 경고(`length_over_300`) |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
 | `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `P-00000000001` |
@@ -850,7 +850,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.6.0
+version: 0.7.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -898,7 +898,31 @@ properties:
   strengthGrade:    {label: {ko: 강도 등급, en: Strength grade}, datatype: string}
   widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
   flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
-  pitch:            {label: {ko: 피치, en: Pitch}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  pitch:
+    label: {ko: 피치, en: Pitch}
+    datatype: decimal
+    canonical_unit: mm
+    assume_unit: true
+    # 나사 규격별 피치 표(KAN-104). ISO 261의 M3~M24 보통·가는 나사 피치 전부(조합은 ISO 724 표와 같다).
+    # 표기 관례: 'M10'처럼 피치를 생략하면 보통 나사(Coarse)다.
+    # 원문에 피치가 없으면 Coarse 값을 관례로 채우고, '세목'처럼 열 이름만 오면 그 열에서 고른다(여럿이면 모호).
+    # 숫자로 온 피치가 이 표에 없으면 경고(cross_rule). 표에 없는 규격은 채우지도 검사하지도 않는다
+    lookup:
+      key: threadSize
+      scheme: thread_series
+      default: Coarse
+      table:
+        M3:  {Coarse: [0.5],  Fine: [0.35]}
+        M4:  {Coarse: [0.7],  Fine: [0.5]}
+        M5:  {Coarse: [0.8],  Fine: [0.5]}
+        M6:  {Coarse: [1.0],  Fine: [0.75]}
+        M8:  {Coarse: [1.25], Fine: [1.0, 0.75]}
+        M10: {Coarse: [1.5],  Fine: [1.25, 1.0, 0.75]}
+        M12: {Coarse: [1.75], Fine: [1.5, 1.25, 1.0]}
+        M14: {Coarse: [2.0],  Fine: [1.5, 1.25, 1.0]}
+        M16: {Coarse: [2.0],  Fine: [1.5, 1.0]}
+        M20: {Coarse: [2.5],  Fine: [2.0, 1.5, 1.0]}
+        M24: {Coarse: [3.0],  Fine: [2.0, 1.5, 1.0]}
 
 # ontology/constraints.yaml
 # 하위 클래스는 상위 제약을 물려받는다. 같은 속성을 다시 적으면 '적은 필드만' 덮어쓴다.
@@ -920,13 +944,7 @@ constraints:
 
 # ontology/rules.yaml
 rules:
-  - id: m8_pitch
-    type: conditional_in
-    applies_to: Bolt
-    when: {prop: threadSize, in: [M8]}
-    then: {prop: pitch, in: [1.25, 1.0]}
-    severity: warning
-    message: M8의 피치는 1.25(보통) 또는 1.0(가는)   # 설명용 예시 값
+  # m8_pitch(M8의 피치는 1.25 또는 1.0)는 KAN-104에서 properties.yaml pitch의 피치 표로 옮겼다(모든 규격을 같은 표로 검사)
   - id: length_over_300            # KAN-102: 300 mm 초과는 특수 규격. 막지 않고 확인을 요청한다(승인 가능)
     type: max_warn
     applies_to: Bolt
@@ -946,6 +964,8 @@ material,SCM435,SCM435,,true,false
 surface_treatment,ZincPlated,아연도금,,true,false
 surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
 surface_treatment,Plain,무처리,,true,true
+thread_series,Coarse,보통 나사,,true,false
+thread_series,Fine,가는 나사,,true,false
 
 # ontology/vocab/terms.csv  (코드와 라벨은 컴파일 때 표기로 자동 등록)
 target_type,target_code,text,lang
@@ -971,10 +991,17 @@ property,strengthGrade,강도 구분,ko
 property,strengthGrade,Property class,en
 property,length,전장,ko
 property,flangeDiameter,플랜지 경,ko
+concept,Coarse,보통나사,ko
+concept,Coarse,병목,ko
+concept,Coarse,Coarse thread,en
+concept,Fine,가는나사,ko
+concept,Fine,세목,ko
+concept,Fine,Fine thread,en
 ```
 
 - `is_none=true` 개념은 원문이 '해당 없음'을 명시했을 때(`presence=stated_none`) 쓰인다. 체계마다 하나까지다.
 - "None", "null" 같은 문자열은 표기로 등록하지 않는다. null 표기는 `settings.normalize.null_tokens`가 정규화 전에 걸러낸다.
+- **값 표(`lookup`, KAN-104, D28)**: 속성 하나에 다른 속성(`key`) 값별 값 목록을 둔다. 열은 `scheme` 체계의 개념이다(피치는 `thread_series`의 `Coarse`·`Fine`). 원문에 값이 없으면 `default` 열의 값이 하나일 때 그 값을 **관례로 채운다**(이슈 없이 `evidence.note`만. 원칙 4의 의도된 예외이고 `lookup`이 있는 속성만 해당한다). 원문이 열 이름('세목')이면 그 열에서 고르고(하나면 `default` 열이 아닐 때 `inferred`, 여럿이면 값을 비우고 `ambiguous`), 숫자 값이 그 줄에 없으면 validate가 `cross_rule` 경고를 낸다. 표에 없는 `key` 값은 채우지도 검사하지도 않는다. 사람이 비운 값·`stated_none`·null 표기는 채우지 않는다. 피치 표 검사의 등급은 `constraints.yaml`의 `severity.cross_rule`로 바꾼다
 - `property` 표기는 추출 프롬프트의 '원문 표기 예' 열과, 재추출 대상 판단(원문에 그 속성의 흔적이 있는가)에 쓰인다.
 
 ```csv
@@ -1052,10 +1079,10 @@ parts:
     "HexBolt": {
       "label": {"ko": "육각볼트", "en": "Hex bolt"}, "leaf": true,
       "path": ["MechanicalPart", "Fastener", "Bolt", "HexBolt"], "family_root": "Bolt",
-      "properties": {"length": {"required": true, "min": 3, "max": 300,
+      "properties": {"length": {"required": true, "min": 3, "max": null,
                                 "severity": {"missing_required": "error", "out_of_range": "error", "format": "error"}}},
       "key_properties": [{"prop": "threadSize", "blocking": true, "weight": 1}],
-      "distinguishing": [], "sibling_markers": ["flangeDiameter"], "rules": ["m8_pitch"],
+      "distinguishing": [], "sibling_markers": ["flangeDiameter"], "rules": ["length_over_300"],
       "terms": ["육각볼트", "hexbolt", "bolthex", "6각볼트"]
     }
   },
@@ -1064,7 +1091,7 @@ parts:
   "units": {"inch": {"canonical_unit": "mm", "factor": 25.4}},
   "concepts": {"SUS304": {"scheme": "material", "selectable": true, "broader": "Stainless", "is_none": false}},
   "terms": {"sts304": [{"type": "concept", "code": "SUS304"}]},
-  "rules": {"m8_pitch": {"type": "conditional_in", "…": "…"}}
+  "rules": {"length_over_300": {"type": "max_warn", "…": "…"}}
 }
 ```
 
@@ -1128,7 +1155,7 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
    - `:Part`에 값이 있는 속성의 삭제·자료형 변경·이름 변경(= 삭제 + 추가)·`canonical_unit` 변경·`scheme` 변경(30이 30mm에서 30cm로 재해석되는 일을 막는다)
    - `:Part`가 있는 클래스의 `family_root` 변경, 또는 그 계열의 블로킹 속성 집합 변경(저장된 `blocking_key`가 낡는다)
    - `:Part`가 쓰는 개념의 `selectable`이 true → false(CR-003. 저장된 값이 '고를 수 없는 값'이 된다). 사용량은 기존 품목 집계(`PartUsage.concepts`)를 쓴다
-4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 필요한 최소 버전 올림 수준(10.2절), 기존 품목 재검증 보고를 출력한다. **재검증 보고**(CR-003, `diff.revalidation_impacts`)는 `:Part`의 값에서 예약 키(`RESERVED_KEYS`)를 빼고 새 스냅샷의 `validate()`에 넣어, 옛 스냅샷에서는 없던 error 등급 위반(필수·범위·pattern·허용 개념·속성 간 규칙)을 '규칙에 맞지 않게 됨'으로 알린다. 항목 형식은 `"HexBolt.length(out_of_range)"`, 규칙 위반은 `"HexBolt.pitch(cross_rule, 규칙 m8_pitch)"`이고 영향 품목 수와 예시 품번을 붙인다. 막지 않는다(보호 위반이 아니라 영향 보고다). **되살린 코드 경고**(CR-003): 모든 버전 스냅샷의 코드 이력에 있고 직전 버전에는 없던 코드를 새 버전이 다시 쓰면(`diff.revived_codes`) 경고한다. 사람이 같은 뜻으로 되살리는 정당한 경우가 있어 막지 않는다.
+4. `registry ontology diff`(= `sync --dry-run`)는 추가·변경·삭제될 노드·관계, 필요한 최소 버전 올림 수준(10.2절), 기존 품목 재검증 보고를 출력한다. **재검증 보고**(CR-003, `diff.revalidation_impacts`)는 `:Part`의 값에서 예약 키(`RESERVED_KEYS`)를 빼고 새 스냅샷의 `validate()`에 넣어, 옛 스냅샷에서는 없던 error 등급 위반(필수·범위·pattern·허용 개념·속성 간 규칙)을 '규칙에 맞지 않게 됨'으로 알린다. 항목 형식은 `"HexBolt.length(out_of_range)"`, 규칙 위반은 `"HexBolt.length(cross_rule, 규칙 length_over_300)"`, 값 표(`lookup`) 위반은 `"HexBolt.pitch(cross_rule)"`이고 영향 품목 수와 예시 품번을 붙인다. 막지 않는다(보호 위반이 아니라 영향 보고다). **되살린 코드 경고**(CR-003): 모든 버전 스냅샷의 코드 이력에 있고 직전 버전에는 없던 코드를 새 버전이 다시 쓰면(`diff.revived_codes`) 경고한다. 사람이 같은 뜻으로 되살리는 정당한 경우가 있어 막지 않는다.
 5. 고유 제약·인덱스 DDL(`IF EXISTS`·`IF NOT EXISTS`, 10.3절 '고정 DDL')을 문장마다 자동 커밋으로 먼저 실행하고 인덱스를 기다린다(Neo4j는 스키마 변경과 데이터 쓰기를 한 트랜잭션에 섞지 못한다). 나머지 적용은 트랜잭션 하나다. 첫 문장으로 `LOCK_CURRENT_VERSION`을 잡고(CR-003, 10.3절 'sync·등록 잠금'), 그다음 현재 스냅샷·사용량을 읽어 2~4를 판단한다. 이어서 온톨로지 노드·관계 `MERGE` → 원본에 없는 온톨로지 노드·관계 삭제 → 새 `OntologyVersion`(`snapshot`, `git_commit`, `git_dirty`, `compiler_version`)을 `current=true`로 기록하고 이전 것은 `false`. 작업 트리가 더러우면(`git_dirty`) 실패한다. `--allow-dirty`는 `APP_ENV=dev`에서만 받으며 기록에 남긴다. 더러운 트리에서 sync한 버전은 git으로 재현할 수 없기 때문이다.
 6. sync는 `:Part`·`:SupplierPart`·`:Supplier`·`:SourceDoc`·`:Sequence`·`:PartReservation`·`:DedupeLock`을 건드리지 않는다. 운영 DB도 쓰지 않는다(아래 제안 표시는 sync CLI가 sync 뒤에 한다).
    - **제안 반영 표시**(CR-003): `registry ontology sync` CLI가 sync에 성공하면 같은 프로세스에서 온톨로지 제안의 반영 표시(mark-synced, 11절)를 부른다. `--allow-dirty`로 sync했으면 부르지 않는다(커밋 안 된 반영을 운영 기록으로 남기지 않는다). `loader.sync` 함수 안에서 부르지 않으므로 `registry eval prepare`·Studio 준비의 sync는 표시하지 않는다. 표시가 실패해도 sync는 끝났으므로 경고만 내고, `registry reconcile` 검사 9가 나중에 맞춘다.
@@ -2360,6 +2387,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 6만 진행해라. 끝나면 보고하�
    - concept: resolve_term → 선택 가능한 개념 코드면 value. ambiguous면 value=None, candidates=후보, raw_value에 원문 +
      ambiguous 이슈(data에 후보). 해소 안 되면 value=None, raw_value에 원문(5절 개념값 불변식. 원문 문자열을 value에 두지 않는다)
    - string: NFKC·공백 정리. pattern에 맞지 않으면 apply_value_patterns. 추정 변환이면 inferred 이슈
+   - 값 표(lookup, KAN-104): lookup이 있는 속성은 key 속성 다음에 처리한다(결과 순서는 그대로). 원문에 값이 없으면 default 열의
+     값을 관례로 채우고(note만), 원문이 열 이름이면 그 열에서 고른다(하나면 inferred, 여럿이면 ambiguous). 규칙은 normalizing.apply_lookup
    - raw_value·raw_unit에 정규화 전 값을 남기고 methods에 "code"를 더한다. human 값도 같은 규칙을 거친다
    - 반환: normalized, issues_by_stage["normalize"]
 2. nodes/validate.py

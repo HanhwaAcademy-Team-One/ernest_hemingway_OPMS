@@ -18,7 +18,8 @@ properties:
     datatype: decimal
     canonical_unit: mm
     assume_unit: true
-    # 나사 규격별 피치 표(KAN-104, ISO 261 미터 나사). 표기 관례: 'M10'처럼 피치를 생략하면 보통 나사(Coarse)다.
+    # 나사 규격별 피치 표(KAN-104). ISO 261의 M3~M24 보통·가는 나사 피치 전부(조합은 ISO 724 표와 같다).
+    # 표기 관례: 'M10'처럼 피치를 생략하면 보통 나사(Coarse)다.
     # 원문에 피치가 없으면 Coarse 값을 관례로 채우고, '세목'처럼 열 이름만 오면 그 열에서 고른다(여럿이면 모호).
     # 숫자로 온 피치가 이 표에 없으면 경고(cross_rule). 표에 없는 규격은 채우지도 검사하지도 않는다
     lookup:
@@ -30,13 +31,13 @@ properties:
         M4:  {Coarse: [0.7],  Fine: [0.5]}
         M5:  {Coarse: [0.8],  Fine: [0.5]}
         M6:  {Coarse: [1.0],  Fine: [0.75]}
-        M8:  {Coarse: [1.25], Fine: [1.0]}
-        M10: {Coarse: [1.5],  Fine: [1.25, 1.0]}
-        M12: {Coarse: [1.75], Fine: [1.5, 1.25]}
-        M14: {Coarse: [2.0],  Fine: [1.5]}
-        M16: {Coarse: [2.0],  Fine: [1.5]}
-        M20: {Coarse: [2.5],  Fine: [2.0, 1.5]}
-        M24: {Coarse: [3.0],  Fine: [2.0]}
+        M8:  {Coarse: [1.25], Fine: [1.0, 0.75]}
+        M10: {Coarse: [1.5],  Fine: [1.25, 1.0, 0.75]}
+        M12: {Coarse: [1.75], Fine: [1.5, 1.25, 1.0]}
+        M14: {Coarse: [2.0],  Fine: [1.5, 1.25, 1.0]}
+        M16: {Coarse: [2.0],  Fine: [1.5, 1.0]}
+        M20: {Coarse: [2.5],  Fine: [2.0, 1.5, 1.0]}
+        M24: {Coarse: [3.0],  Fine: [2.0, 1.5, 1.0]}
   # CR-003 제안 01JD3A9Z8K7M6N5P4Q3R2S1T0V
   nutHeight:
     label:
