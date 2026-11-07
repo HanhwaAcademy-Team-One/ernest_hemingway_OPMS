@@ -1,11 +1,5 @@
 rules:
-  - id: m8_pitch
-    type: conditional_in
-    applies_to: Bolt
-    when: {prop: threadSize, in: [M8]}
-    then: {prop: pitch, in: [1.25, 1.0]}
-    severity: warning
-    message: M8의 피치는 1.25(보통) 또는 1.0(가는)   # 설명용 예시 값
+  # m8_pitch(M8의 피치는 1.25 또는 1.0)는 KAN-104에서 properties.yaml pitch의 피치 표로 옮겼다(모든 규격을 같은 표로 검사)
   - id: length_over_300
     type: max_warn
     applies_to: Bolt

@@ -34,8 +34,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of, diff_compiled, is_owned_code, retired_codes
 from registry.ontology.lint import LintFinding, lint
 from registry.ontology.spec import (
-    ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, OntologyMeta, PropertySpec, SourceFiles, TermRow,
-    UnitRow, ValuePattern,
+    ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, LookupSpec, OntologyMeta, PropertySpec, SourceFiles,
+    TermRow, UnitRow, ValuePattern,
 )
 from registry.proposals.draft import (
     DroppedItem, ProposalDraft, ProposedClass, code_problem, draft_codes, escape_target, escape_text, is_hidden,
@@ -129,7 +129,8 @@ def source_of(compiled: CompiledOntology) -> SourceFiles:
                for code, c in compiled.classes.items()}
     properties = {key: PropertySpec(label=Label(**p.label), datatype=p.datatype, canonical_unit=p.canonical_unit,
                                     assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
-                                    value_patterns=[ValuePattern(**vp) for vp in p.value_patterns])
+                                    value_patterns=[ValuePattern(**vp) for vp in p.value_patterns],
+                                    lookup=LookupSpec(**p.lookup.model_dump()) if p.lookup else None)
                   for key, p in compiled.properties.items()}
     constraints = {code: {prop: ConstraintSpec(**d) for prop, d in c.declared.items()}
                    for code, c in compiled.classes.items() if c.declared}

@@ -162,10 +162,20 @@ def test_revalidation_reports_values_no_longer_allowed(src: Path) -> None:
 
 
 def test_revalidation_reports_rule_that_became_error(src: Path) -> None:
+    """경고 규칙을 오류로 올리면 그 규칙에 걸려 있던 기존 품목을 알린다(rules[0] = length_over_300)."""
     edit_yaml(src / "rules.yaml", lambda d: d["rules"][0].__setitem__("severity", "error"))
-    parts = [("P-00000000001", "HexBolt", {**GOOD, "pitch": 2.0})]
+    parts = [("P-00000000001", "HexBolt", {**GOOD, "length": 400.0})]
     assert revalidation_impacts(BASE, compile_dir(src), parts) == [
-        "HexBolt.pitch(cross_rule, 규칙 m8_pitch): 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
+        "HexBolt.length(cross_rule, 규칙 length_over_300): 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
+
+
+def test_revalidation_reports_pitch_table_that_became_error(src: Path) -> None:
+    """피치 표 검사(KAN-104)의 등급은 constraints의 severity로 올린다. 표에 없는 피치만 알리고 가는 나사(1.0)는 그대로다."""
+    edit_yaml(src / "constraints.yaml",
+              lambda d: d["constraints"]["Bolt"]["pitch"].__setitem__("severity", {"cross_rule": "error"}))
+    parts = [("P-00000000001", "HexBolt", {**GOOD, "pitch": 2.0}), ("P-00000000002", "HexBolt", {**GOOD, "pitch": 1.0})]
+    assert revalidation_impacts(BASE, compile_dir(src), parts) == [
+        "HexBolt.pitch(cross_rule): 기존 품목 1건(예: P-00000000001)이 규칙에 맞지 않게 됨"]
 
 
 def test_revalidation_ignores_violations_that_already_existed(src: Path) -> None:
@@ -209,8 +219,9 @@ def test_codes_of() -> None:
     codes = codes_of(BASE)
     assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt"}
     assert codes.properties == set(BASE.properties) and len(codes.properties) == 8
-    assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain"}
-    assert codes.schemes == {"material", "surface_treatment"}
+    assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
+                              "Coarse", "Fine"}  # 나사 계열(KAN-104, 피치 표의 열)
+    assert codes.schemes == {"material", "surface_treatment", "thread_series"}
     assert CodeHistory(classes=frozenset({"Nut"}), schemes=frozenset({"finish"})).targets() == ["Class:Nut", "Scheme:finish"]
 
 
@@ -273,7 +284,7 @@ def _fields(change: Change) -> tuple[Any, ...]:
     ("property", "properties", "Property", "length", "major"),
     ("concept", "concepts", "Concept", "SUS304", "major"),
     ("unit", "units", "Unit", "mm", "minor"),
-    ("rule", "rules", "Rule", "m8_pitch", "minor"),
+    ("rule", "rules", "Rule", "length_over_300", "minor"),
 ])
 def test_top_level_add_remove_have_structured_fields(section: str, attr: str, prefix: str, key: str,
                                                      removed_level: str) -> None:
@@ -290,7 +301,7 @@ def test_top_level_add_remove_have_structured_fields(section: str, attr: str, pr
     ("property", "properties", "Property", "length", "canonical_unit", "cm", "major"),
     ("concept", "concepts", "Concept", "SUS304", "pref_label", "STS304", "patch"),
     ("unit", "units", "Unit", "mm", "factor", 2.0, "minor"),
-    ("rule", "rules", "Rule", "m8_pitch", "message", "바뀐 메시지", "patch"),
+    ("rule", "rules", "Rule", "length_over_300", "message", "바뀐 메시지", "patch"),
 ])
 def test_field_change_has_structured_fields(section: str, attr: str, prefix: str, key: str, name: str, value: Any,
                                             level: str) -> None:

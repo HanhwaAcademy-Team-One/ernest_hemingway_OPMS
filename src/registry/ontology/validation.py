@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
@@ -16,6 +17,9 @@ from registry.state import Issue
 
 if TYPE_CHECKING:
     from registry.ontology.compiled import CompiledOntology
+
+# 표 값과 같은지 볼 때의 허용 오차. 정규화가 소수 자리로 반올림한 float끼리의 표현 오차만 흡수한다(튜닝 대상이 아니다)
+_TABLE_TOLERANCE = 1e-9
 
 
 def split_value(item: Any) -> tuple[Any, Any]:
@@ -74,6 +78,8 @@ def validate(snapshot: CompiledOntology, class_code: str, props: Mapping[str, An
                 bounds = _bounds(eff.min, eff.max, unit)
                 issue("out_of_range", f"{label} {_fmt(value)}{unit}이(가) 허용 범위({bounds}) 밖입니다",
                       {"min": eff.min, "max": eff.max})
+            if _number(value) and (found := _off_table(snapshot, key, value, props)) is not None:
+                issue("cross_rule", found[0], found[1])
         elif spec.datatype == "string":
             if spec.pattern is not None and not re.match(spec.pattern, str(value)):
                 issue("format", f"{label} '{value}'이(가) 정해진 형식이 아닙니다", {"pattern": spec.pattern})
@@ -87,6 +93,25 @@ def validate(snapshot: CompiledOntology, class_code: str, props: Mapping[str, An
         issues.append(make_issue("validate", "unknown_property", key,
                                  f"{key}은(는) 이 클래스의 속성이 아니라 등록할 때 빠집니다"))
     return issues
+
+
+def _off_table(snapshot: CompiledOntology, key: str, value: float, props: Mapping[str, Any]
+               ) -> tuple[str, dict[str, Any]] | None:
+    """값 표(KAN-104)의 그 key 값 줄에 없는 값이면 (문장, data). 표가 없거나 key 값이 표에 없으면 None(평가하지 않음)."""
+    spec = snapshot.properties[key]
+    if spec.lookup is None:
+        return None
+    key_value = split_value(props.get(spec.lookup.key))[0]
+    row = snapshot.lookup_row(key, key_value)
+    if row is None:
+        return None
+    allowed = sorted({v for values in row.values() for v in values}, reverse=True)
+    if any(math.isclose(value, v, abs_tol=_TABLE_TOLERANCE) for v in allowed):
+        return None
+    label, unit = spec.label.get("ko") or key, spec.canonical_unit or ""
+    shown = ", ".join(f"{_fmt(v)}{unit}" for v in allowed)
+    return (f"{label} {_fmt(value)}{unit}은(는) {key_value}의 {label} 표({shown})에 없습니다",
+            {"lookup": spec.lookup.key, "key_value": key_value, "allowed": allowed})
 
 
 def _cross_rules(snapshot: CompiledOntology, rule_ids: list[str], values: dict[str, Any]) -> list[Issue]:
