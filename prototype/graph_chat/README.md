@@ -62,6 +62,14 @@ uv run python prototype/graph_chat/load_demo_relations.py   # 위의 NEO4J_URI·
   맞는 행은 제대로 설명하지만 틀린 행도 확신 있게 설명한다. 답 문장으로는 틀린 쿼리를 막을 수 없다.
   자주 묻는다면 이것도 고정 쿼리(짝 없는 부품 찾기)로 옮길 후보다.
 
+## 근거 그래프 (11/07)
+맞는 부품 찾기(고정 쿼리) 답에만 그 답이 나온 경로를 그린다. 고정 쿼리 `MATES_GRAPH`가 쌍마다 클래스 계층, 조합 규칙,
+prefer_same 속성의 개념 계층을 읽고, `graph_layout.py`가 층(규칙 클래스 → 하위 클래스 → 부품 → 개념 → 상위 개념)과
+층 안 순서(기준 쪽 왼쪽, 맞는 쪽 오른쪽, 이웃 평균 위치로 정렬)를 정한다. 화면은 그 값으로 SVG를 그리기만 한다(라이브러리 없음).
+LLM이 쓴 Cypher 답에는 그리지 않는다. 경로가 맞는지 보장할 수 없어서다. 쌍이 12개를 넘으면 앞의 12개만 그린다.
+
+배치 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_graph_layout.py`
+
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.
 2. READ 트랜잭션: 검사를 지나도 쓰기는 Neo4j가 거부한다(`Neo.ClientError.Statement.AccessMode`).

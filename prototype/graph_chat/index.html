@@ -101,6 +101,32 @@
     .yes { color: var(--ok); font-weight: 600; }
     .no { color: var(--neutral); }
 
+    /* 근거 그래프. 계층(상위 클래스·상위 개념)은 점선, 소속·값은 실선, 조합 규칙은 굵은 파란 선(DESIGN.md의 선 규칙) */
+    .graph-wrap { overflow-x: auto; border: 1px solid var(--slate-line); border-radius: 6px; background: var(--slate-bg); }
+    .graph-wrap svg { display: block; margin: 0 auto; }
+    .gnode rect { stroke-width: 1.2; }
+    .gnode text { font-size: 12px; fill: var(--slate-ink); pointer-events: none; }
+    .gnode .sub { font: 400 10px var(--mono); fill: var(--neutral); }
+    .gnode.part text { font: 500 11.5px var(--mono); }
+    .gnode.part rect { fill: var(--slate-paper); stroke: var(--slate-line); }
+    .gnode.part.source rect { fill: var(--primary-soft); stroke: var(--primary); stroke-width: 1.5; }
+    .gnode.part.preferred rect { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.5; }
+    .gnode.class rect { fill: #EFF4FF; stroke: var(--primary-line); }
+    .gnode.class text:not(.sub) { font-weight: 600; fill: var(--secondary); }
+    .gnode.concept rect { fill: var(--slate-sunk); stroke: var(--slate-line); }
+    .gedge { fill: none; stroke: #94A3B8; stroke-width: 1.2; }
+    .gedge.subclass_of, .gedge.broader { stroke-dasharray: 2 3; }
+    .gedge.mates_with { stroke: var(--primary); stroke-width: 2.5; }
+    .gedge-label { font: 600 11px var(--sans); fill: var(--primary); paint-order: stroke; stroke: var(--slate-bg); stroke-width: 4px; stroke-linejoin: round; }
+    .gnode, .gedge, .gedge-label { transition: opacity .15s; }
+    svg.focusing .gnode:not(.hot), svg.focusing .gedge:not(.hot), svg.focusing .gedge-label:not(.hot) { opacity: .18; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; color: var(--neutral); font-size: 11px; line-height: 14px; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 14px; height: 10px; border-radius: 2px; border: 1.2px solid; }
+    .line { width: 18px; height: 0; border-top: 1.5px solid #94A3B8; }
+    .line.dotted { border-top-style: dotted; border-top-width: 2px; }
+    .line.rule { border-top: 2.5px solid var(--primary); }
+
     .thinking { display: flex; align-items: center; gap: 8px; padding: 12px 14px; color: var(--neutral); }
     .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); animation: breathe 1s ease-in-out infinite; }
     @keyframes breathe { 50% { opacity: .25; } }
@@ -243,6 +269,116 @@
       wrap.append(table);
       return wrap;
     }
+    // 근거 그래프: 서버가 정한 층(layer)·순서(order)대로 그리기만 한다. 화면에서 관계를 판단하지 않는다
+    const SVG = 'http://www.w3.org/2000/svg';
+    const G = { slot: 148, row: 84, w: 134, h: 40, pad: 16, liftBase: 22, liftStep: 30 };
+    // 규칙 호의 높이. 멀리 있는 노드를 잇는 호일수록 높여 라벨끼리 겹치지 않게 한다
+    const lift = (span) => G.liftBase + G.liftStep * (span - 1);
+    function svgEl(tag, attrs = {}, text) {
+      const node = document.createElementNS(SVG, tag);
+      Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, String(value)));
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function renderGraph(graph) {
+      const widest = Math.max(...graph.layers);
+      const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+      const spans = graph.edges.filter((e) => e.kind === 'mates_with')
+        .map((e) => Math.abs(byId.get(e.source).order - byId.get(e.target).order) || 1);
+      const arcTop = G.pad + 18 + (spans.length ? lift(Math.max(...spans)) : 0);
+      const width = widest * G.slot + G.pad * 2;
+      const height = arcTop + (graph.layers.length - 1) * G.row + G.h + G.pad;
+      const svg = svgEl('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': '근거 그래프' });
+      const defs = svgEl('defs');
+      [['arrow', '#94A3B8'], ['arrow-rule', '#2563EB']].forEach(([id, color]) => {
+        const marker = svgEl('marker', { id, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+        marker.append(svgEl('path', { d: 'M0,0 L8,4 L0,8 z', fill: color }));
+        defs.append(marker);
+      });
+      svg.append(defs);
+
+      const at = new Map();
+      graph.nodes.forEach((n) => {
+        const size = graph.layers[n.layer];
+        const x = G.pad + G.slot / 2 + (n.order + (widest - size) / 2) * G.slot;
+        at.set(n.id, { x, y: arcTop + n.layer * G.row + G.h / 2, node: n });
+      });
+
+      const edgeLayer = svgEl('g');
+      const labelLayer = svgEl('g');
+      graph.edges.forEach((e) => {
+        const a = at.get(e.source), b = at.get(e.target);
+        if (!a || !b) return;
+        let d, label;
+        if (e.kind === 'mates_with') {
+          // 같은 층의 규칙은 위로 휘는 호로 그려 사이의 노드를 가로지르지 않게 한다
+          const top = a.y - G.h / 2, height = lift(Math.abs(b.node.order - a.node.order) || 1);
+          d = `M${a.x},${top} C${a.x},${top - height} ${b.x},${top - height} ${b.x},${top}`;
+          // 3차 베지어의 꼭대기는 제어점 높이의 3/4 지점이다. 라벨은 그 바로 위에 둔다
+          label = svgEl('text', { x: (a.x + b.x) / 2, y: top - height * 0.75 - 5, 'text-anchor': 'middle', class: 'gedge-label' }, e.label);
+        } else {
+          const down = b.y > a.y;
+          const y1 = a.y + (down ? G.h / 2 : -G.h / 2), y2 = b.y + (down ? -G.h / 2 : G.h / 2), mid = (y1 + y2) / 2;
+          d = `M${a.x},${y1} C${a.x},${mid} ${b.x},${mid} ${b.x},${y2}`;
+        }
+        const path = svgEl('path', { d, class: `gedge ${e.kind}`, 'marker-end': `url(#${e.kind === 'mates_with' ? 'arrow-rule' : 'arrow'})` });
+        path.dataset.ends = `${e.source}|${e.target}`;
+        path.append(svgEl('title', {}, { instance_of: '속함', subclass_of: '상위 클래스', has_value: '값', broader: '상위 개념', mates_with: e.label }[e.kind] ?? e.kind));
+        edgeLayer.append(path);
+        if (label) { label.dataset.ends = path.dataset.ends; labelLayer.append(label); }
+      });
+
+      const nodeLayer = svgEl('g');
+      at.forEach(({ x, y, node }) => {
+        const classes = ['gnode', node.kind, node.role, node.preferred ? 'preferred' : ''].filter(Boolean).join(' ');
+        const g = svgEl('g', { class: classes, tabindex: 0 });
+        g.dataset.id = node.id;
+        g.append(svgEl('rect', { x: x - G.w / 2, y: y - G.h / 2, width: G.w, height: G.h, rx: node.kind === 'concept' ? G.h / 2 : node.kind === 'class' ? 6 : 4 }));
+        const hasSub = node.sub && node.sub !== node.label;
+        g.append(svgEl('text', { x, y: hasSub ? y - 2 : y + 4, 'text-anchor': 'middle' }, node.label));
+        if (hasSub) g.append(svgEl('text', { x, y: y + 12, 'text-anchor': 'middle', class: 'sub' }, node.sub));
+        const kindName = { part: '부품', class: '클래스', concept: '개념' }[node.kind];
+        const extra = node.preferred === true ? ' · 재질 계열도 같아 더 적합' : node.preferred === false ? ' · 규칙은 맞지만 재질 계열은 다름' : node.role === 'source' ? ' · 기준' : '';
+        g.append(svgEl('title', {}, `${node.label} (${kindName}${node.kind === 'class' ? ` ${node.sub}` : ''})${extra}`));
+        nodeLayer.append(g);
+      });
+      svg.append(edgeLayer, nodeLayer, labelLayer);
+
+      // 노드에 마우스를 올리거나 초점을 주면 이웃만 남기고 흐리게 한다
+      const focus = (id) => {
+        svg.classList.add('focusing');
+        svg.querySelectorAll('.hot').forEach((n) => n.classList.remove('hot'));
+        const near = new Set([id]);
+        svg.querySelectorAll('[data-ends]').forEach((p) => {
+          const [s, t] = p.dataset.ends.split('|');
+          if (s === id || t === id) { p.classList.add('hot'); near.add(s); near.add(t); }
+        });
+        svg.querySelectorAll('.gnode').forEach((g) => { if (near.has(g.dataset.id)) g.classList.add('hot'); });
+      };
+      const blur = () => { svg.classList.remove('focusing'); svg.querySelectorAll('.hot').forEach((n) => n.classList.remove('hot')); };
+      svg.querySelectorAll('.gnode').forEach((g) => {
+        g.addEventListener('mouseenter', () => focus(g.dataset.id));
+        g.addEventListener('focus', () => focus(g.dataset.id));
+        g.addEventListener('mouseleave', blur);
+        g.addEventListener('blur', blur);
+      });
+
+      const wrap = el('div', 'graph-wrap');
+      wrap.append(svg);
+      const legend = el('div', 'legend');
+      [['swatch', 'background:var(--primary-soft);border-color:var(--primary)', '기준 부품'],
+       ['swatch', 'background:var(--ok-soft);border-color:var(--ok)', '맞음 · 재질 계열도 같음'],
+       ['swatch', 'background:#fff;border-color:var(--slate-line)', '맞음'],
+       ['swatch', 'background:#EFF4FF;border-color:var(--primary-line)', '클래스'],
+       ['swatch', 'background:var(--slate-sunk);border-color:var(--slate-line);border-radius:6px', '개념(값)'],
+       ['line rule', '', '조합 규칙'], ['line', '', '속함 · 값'], ['line dotted', '', '상위 클래스 · 상위 개념']]
+        .forEach(([cls, style, text]) => { const item = el('span'); const mark = el('i', cls); if (style) mark.setAttribute('style', style); item.append(mark, document.createTextNode(text)); legend.append(item); });
+      const box = el('div');
+      box.append(wrap, legend);
+      if (graph.truncated) box.append(el('p', 'why', `결과가 많아 앞의 일부만 그렸습니다.`));
+      return box;
+    }
+
     function section(title, sub, open) {
       const details = el('details');
       details.open = open;
@@ -288,8 +424,13 @@
       if (result.route === 'cypher' && result.rows.length) {
         card.append(el('div', 'notice review', 'LLM이 직접 쓴 쿼리라 틀릴 수 있습니다. 결과 표와 쿼리를 확인해 주세요.'));
       }
+      if (result.graph && result.graph.nodes.length) {
+        const [details, panel] = section('근거 그래프', '노드에 마우스를 올리면 연결된 것만 보입니다', true);
+        panel.append(renderGraph(result.graph));
+        card.append(details);
+      }
       if (result.rows.length) {
-        const [details, panel] = section('조회 결과', `${result.rows.length}행${result.truncated ? ' (일부만)' : ''}`, result.rows.length <= 12);
+        const [details, panel] = section('조회 결과', `${result.rows.length}행${result.truncated ? ' (일부만)' : ''}`, !result.graph && result.rows.length <= 12);
         panel.append(rowsTable(result.rows));
         card.append(details);
       }

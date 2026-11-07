@@ -24,6 +24,7 @@ from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
 from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
 from pydantic import BaseModel, Field
 
+from graph_layout import MatesGraph
 from registry.config import get_settings
 from registry.llm.client import get_chat_model, structured
 
@@ -133,8 +134,32 @@ RETURN a.part_no AS `기준 품번`, ac.label_ko AS `기준 종류`, b.part_no A
 ORDER BY `기준 품번`, `더 적합` DESC, `맞는 품번`
 LIMIT $limit
 """
+# 근거 그래프가 FIND_MATES 결과에서 읽는 열. 위 쿼리의 별칭과 같아야 한다
+FROM_COLUMN, TO_COLUMN, PREFERRED_COLUMN = "기준 품번", "맞는 품번", "더 적합"
 
 PART_EXISTS = "MATCH (p:Part {part_no: $part_no}) RETURN count(p) AS n"
+
+# 근거 그래프용 고정 쿼리. FIND_MATES가 찾은 쌍마다 클래스 계층 경로, 조합 규칙, prefer_same 속성의 개념 계층 경로를 읽는다
+MATES_GRAPH = """
+UNWIND $pairs AS pair
+MATCH (a:Part {part_no: pair.a})-[:INSTANCE_OF]->(ac:Class)
+MATCH (b:Part {part_no: pair.b})-[:INSTANCE_OF]->(bc:Class)
+MATCH pa = (ac)-[:SUBCLASS_OF*0..]->(ra:Class)
+MATCH (ra)-[m:MATES_WITH]-(rb:Class)
+MATCH pb = (bc)-[:SUBCLASS_OF*0..]->(rb)
+WHERE all(k IN m.match_on WHERE a[k] IS NOT NULL AND a[k] = b[k])
+RETURN pair.a AS a, pair.b AS b, pair.preferred AS preferred,
+       [n IN nodes(pa) | {code: n.code, label: n.label_ko}] AS a_chain,
+       [n IN nodes(pb) | {code: n.code, label: n.label_ko}] AS b_chain,
+       startNode(m).code AS rule_from, endNode(m).code AS rule_to, m.match_on AS match_on,
+       [p = (a)-[h:HAS_VALUE]->(:Concept)-[:BROADER*0..]->(top:Concept)
+        WHERE h.prop IN m.prefer_same AND NOT (top)-[:BROADER]->(:Concept)
+        | {prop: h.prop, chain: [n IN nodes(p)[1..] | {code: n.code, label: n.pref_label}]}] AS a_values,
+       [p = (b)-[h:HAS_VALUE]->(:Concept)-[:BROADER*0..]->(top:Concept)
+        WHERE h.prop IN m.prefer_same AND NOT (top)-[:BROADER]->(:Concept)
+        | {prop: h.prop, chain: [n IN nodes(p)[1..] | {code: n.code, label: n.pref_label}]}] AS b_values
+"""
+MAX_GRAPH_PAIRS = 12  # 이보다 많으면 그래프가 읽히지 않아 앞의 쌍만 그린다
 
 ANSWER_SYSTEM = """\
 너는 부품 마스터 조회 결과를 한국어로 설명한다.
@@ -177,6 +202,7 @@ class AskOut(BaseModel):
     reason: str
     cypher: str | None
     params: dict[str, Any] | None
+    graph: dict[str, Any] | None
     rows: list[dict[str, Any]]
     truncated: bool
     attempts: int
@@ -250,6 +276,19 @@ def run_find_mates(driver: Driver, params: dict[str, Any]) -> tuple[list[dict[st
     return _read(driver, FIND_MATES, {**params, "limit": MAX_ROWS + 1})
 
 
+def mates_graph(driver: Driver, rows: list[dict[str, Any]], prop_labels: dict[str, str]) -> dict[str, Any] | None:
+    """FIND_MATES가 찾은 쌍의 조회 경로를 근거 그래프로 만든다. LLM은 관여하지 않는다."""
+    if not rows:
+        return None
+    pairs = [{"a": row[FROM_COLUMN], "b": row[TO_COLUMN], "preferred": row[PREFERRED_COLUMN]} for row in rows[:MAX_GRAPH_PAIRS]]
+    with driver.session(default_access_mode=READ_ACCESS) as session:
+        records = session.execute_read(lambda tx: [r.data() for r in tx.run(MATES_GRAPH, pairs=pairs)])
+    graph = MatesGraph(prop_labels)
+    for record in records:
+        graph.add(record)
+    return graph.layout(truncated=len(rows) > MAX_GRAPH_PAIRS)
+
+
 def _jsonable(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # Neo4j의 날짜 같은 값을 문자열로 바꾼다
     return json.loads(json.dumps(rows, ensure_ascii=False, default=str))
@@ -302,19 +341,22 @@ def write_plan(question: str, previous: str | None, error: str | None) -> Plan:
     return structured(get_chat_model(get_settings()), Plan).invoke(messages)
 
 
-def execute(plan: Plan) -> tuple[list[dict[str, Any]], bool, str, dict[str, Any] | None]:
-    """계획을 실행해 (행, 잘림, 보여 줄 쿼리, 도구 입력)을 돌려준다."""
+def execute(plan: Plan) -> dict[str, Any]:
+    """계획을 실행해 rows·truncated·cypher(보여 줄 쿼리)·params(도구 입력)·graph(근거 그래프)를 돌려준다."""
     driver = get_driver()
     if plan.route == "find_mates":
         if MODE != "tools":
             raise ToolRejected("이 모드에서는 find_mates를 쓸 수 없다. cypher로 내라")
         params = find_mates_params(plan, vocabulary(), driver)
         rows, truncated = run_find_mates(driver, params)
-        return rows, truncated, FIND_MATES.strip(), params
+        prop_labels = {row["key"]: row["label"] or row["key"] for row in vocabulary()["properties"]}
+        return {"rows": rows, "truncated": truncated, "cypher": FIND_MATES.strip(), "params": params,
+                "graph": mates_graph(driver, rows, prop_labels)}
     if not plan.cypher:
         raise CypherRejected("cypher가 비어 있다")
     rows, truncated = run_read(driver, plan.cypher)
-    return rows, truncated, plan.cypher, None
+    # LLM이 쓴 쿼리의 결과에는 근거 그래프를 그리지 않는다. 경로가 맞는지 보장할 수 없다
+    return {"rows": rows, "truncated": truncated, "cypher": plan.cypher, "params": None, "graph": None}
 
 
 def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], truncated: bool) -> str:
@@ -331,7 +373,7 @@ def ask(question: str) -> AskOut:
     error: str | None = None
 
     def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
-        defaults: dict[str, Any] = {"cypher": None, "params": None, "rows": [], "truncated": False}
+        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "rows": [], "truncated": False}
         return AskOut(answer=answer, answerable=plan is not None and plan.route != "none",
                       route=plan.route if plan else "failed", reason=plan.reason if plan else (error or ""),
                       attempts=attempt, seconds=round(time.monotonic() - started, 1), **{**defaults, **result})
@@ -341,15 +383,16 @@ def ask(question: str) -> AskOut:
         if plan.route == "none":
             return out(plan.reason, plan, attempt)
         try:
-            rows, truncated, shown, params = execute(plan)
+            result = execute(plan)
         except (CypherRejected, ToolRejected, CypherSyntaxError, ClientError) as exc:
             log.warning("계획 실패(%s회째): %s", attempt, exc)
             previous, error = plan.model_dump_json(), str(exc)
             continue
         # 결과가 없으면 LLM에게 묻지 않는다. 없는 것을 설명하게 두면 지어낼 수 있다.
         # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다)
-        answer = write_answer(question, plan.reason, rows, truncated) if rows else EMPTY_RESULT_ANSWER
-        return out(answer, plan, attempt, cypher=shown, params=params, rows=rows, truncated=truncated)
+        rows = result["rows"]
+        answer = write_answer(question, plan.reason, rows, result["truncated"]) if rows else EMPTY_RESULT_ANSWER
+        return out(answer, plan, attempt, **result)
     return out("조회 계획을 만들지 못해 답하지 못했습니다. 질문을 바꿔 다시 물어봐 주세요.", None, MAX_CYPHER_ATTEMPTS)
 
 
