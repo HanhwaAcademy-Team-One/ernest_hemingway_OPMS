@@ -33,6 +33,7 @@ MAX_ROWS = 50
 QUERY_TIMEOUT_SECONDS = 5
 MAX_CYPHER_ATTEMPTS = 2
 HERE = Path(__file__).parent
+EMPTY_RESULT_ANSWER = "이 쿼리로 조회한 결과는 0건입니다. 정말 없는 것인지 쿼리가 잘못된 것인지는 아래 Cypher를 확인해 주세요."
 
 # 답변에 쓸 일이 없는 운영용 라벨. 품번 예약·순번·잠금·온톨로지 스냅샷이다
 BLOCKED_LABELS = ("PartReservation", "Sequence", "DedupeLock", "OntologyVersion")
@@ -55,6 +56,8 @@ GRAPH_MODEL = """\
 (:Rule {id, type, severity, message})-[:APPLIES_TO]->(:Class)
 (:SupplierPart {supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})
 (:SupplierPart)-[:REFERS_TO]->(:Part)
+(:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)    조합 규칙. 두 클래스의 부품은 match_on 속성 값이 모두 같을 때 맞고,
+    prefer_same 속성(개념형)의 상위 개념이 같으면 더 낫다. 관계가 있을 때만 그래프에 보인다
 
 쿼리 작성 규칙:
 - 클래스의 부품은 하위 클래스까지 찾는다: (p:Part)-[:INSTANCE_OF]->(:Class)-[:SUBCLASS_OF*0..]->(:Class {code: $상위})
@@ -63,6 +66,8 @@ GRAPH_MODEL = """\
 - 숫자 속성은 canonical_unit 기준의 수다. 예: p.length >= 30
 - 어휘의 part_values는 부품 속성에 실제로 있는 값의 표본이다. 품번 형식이 아닌 값은 part_no가 아니라 비슷한 표본을 가진 속성에서 찾는다
 - 부품을 돌려줄 때는 part_no와 질문에 관련된 속성을 함께 돌려준다
+- 맞는 부품·조합을 물으면 MATES_WITH로 찾는다. 양쪽 클래스는 SUBCLASS_OF*0..로 상위의 규칙을 따른다.
+  근거로 규칙의 note, 맞춘 속성 값, prefer_same을 만족하는지(상위 개념이 같은지)를 함께 돌려준다. MATES_WITH가 없으면 answerable=false
 - 한 문장만, 읽기 전용으로, LIMIT을 붙여 쓴다. 파라미터($)를 쓰지 말고 값을 쿼리에 직접 쓴다
 """
 
@@ -82,6 +87,7 @@ ANSWER_SYSTEM = """\
 너는 부품 마스터 조회 결과를 한국어로 설명한다.
 rows에 있는 값만 쓴다. rows에 없는 사실, 일반 지식, 추천을 덧붙이지 않는다.
 품번·코드는 표기 그대로 쓴다. 건수는 row_count와 rows를 따른다. truncated가 true면 일부만 조회했다고 밝힌다.
+rows에 규칙·근거 값이 있으면 어떤 관계와 값으로 그 결과가 나왔는지 함께 말한다.
 짧게 답한다.
 """
 
@@ -160,6 +166,8 @@ def load_vocabulary(driver: Driver) -> dict[str, Any]:
         "concepts": "MATCH (c:Concept) OPTIONAL MATCH (c)-[:BROADER]->(up:Concept) OPTIONAL MATCH (c)-[:IN_SCHEME]->(s:Scheme) "
                     "RETURN c.code AS code, c.pref_label AS label, up.code AS broader, s.code AS scheme ORDER BY code",
         "terms": "MATCH (t:Term)-[:DENOTES]->(x) RETURN t.text AS text, coalesce(x.code, x.key) AS means ORDER BY means, text",
+        "mates_with": "MATCH (a:Class)-[m:MATES_WITH]->(b:Class) RETURN a.code AS from, b.code AS to, m.match_on AS match_on, "
+                      "m.prefer_same AS prefer_same, m.note AS note ORDER BY from, to",
         # 'M8'이 품번이 아니라 나사 규격 값임을 LLM이 알 수 있게 실제 값을 보여 준다
         "part_values": "MATCH (q:Property) WITH collect(q.key) AS keys MATCH (p:Part) UNWIND keys AS key WITH key, p[key] AS value "
                        "WHERE value IS NOT NULL WITH key, value ORDER BY value "
@@ -211,8 +219,9 @@ def ask(question: str) -> AskOut:
             log.warning("쿼리 실패(%s회째): %s", attempt, exc)
             previous, error = plan.cypher, str(exc)
             continue
-        # 결과가 없으면 LLM에게 묻지 않는다. 없는 것을 설명하게 두면 지어낼 수 있다
-        answer = write_answer(question, rows, truncated) if rows else "조건에 맞는 결과가 없습니다."
+        # 결과가 없으면 LLM에게 묻지 않는다. 없는 것을 설명하게 두면 지어낼 수 있다.
+        # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다)
+        answer = write_answer(question, rows, truncated) if rows else EMPTY_RESULT_ANSWER
         return AskOut(answer=answer, answerable=True, reason=plan.reason, cypher=plan.cypher, rows=rows, truncated=truncated,
                       attempts=attempt, seconds=round(time.monotonic() - started, 1))
     return AskOut(answer="쿼리를 만들지 못해 답하지 못했습니다. 질문을 바꿔 다시 물어봐 주세요.", answerable=True, reason=error or "",

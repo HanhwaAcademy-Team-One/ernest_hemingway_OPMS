@@ -27,11 +27,27 @@ uv run uvicorn graph_chat_server:app --app-dir prototype/graph_chat --host 127.0
 
 안전 검사 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_guard.py`
 
+## 호환 관계 실험(가상 데이터)
+`demo_relations.yaml`의 너트·와셔 클래스와 부품(`X-` 품번), 조합 규칙 `(:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)`를
+일회용 Neo4j에만 넣는다. 규칙은 클래스 사이에 하나씩 두고, 하위 클래스와 재질 상위 개념(BROADER)을 따라 부품 단위로 풀린다.
+```bash
+uv run python prototype/graph_chat/load_demo_relations.py   # 위의 NEO4J_URI·NEO4J_PASSWORD 그대로. 팀 개발·평가 주소면 멈춘다
+```
+서버는 시작할 때 어휘를 읽으므로 적재 뒤에 다시 띄운다.
+
+11/07 확인(질문 9개, 정답은 YAML에서 직접 계산): 7개 맞음, 1개는 맞지만 중복 행, 1개 틀림.
+틀린 것은 "X-NUT-003은 어떤 볼트랑 같이 쓸 수 있어?"로, 규칙을 하위 클래스(HexNut)에서 찾아 0행이 나왔다(정답 3건).
+
+프롬프트에 방향 없는 패턴 예시를 넣자 그 질문은 맞았지만, 맞던 질문 둘(P-00000000007 너트, M6 와셔)과 X-WSH-004 질문이 0행이 됐다.
+세 쿼리 모두 계층 함정이었다: 하위로 내려갈 곳을 위로 올라감, 하위 클래스(HexNut)를 빼고 'Nut'만 찾음,
+한 MATCH에서 같은 SUBCLASS_OF 관계를 두 번 써 Cypher의 관계 중복 금지로 0행. 그래서 앞 프롬프트로 되돌렸다.
+결론: 자주 묻는 조합 질문은 LLM이 Cypher를 쓰게 두지 말고, 고정 쿼리(파라미터: 품번·대상 클래스)로 만드는 편이 맞다.
+
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.
 2. READ 트랜잭션: 검사를 지나도 쓰기는 Neo4j가 거부한다(`Neo.ClientError.Statement.AccessMode`).
 3. 조회 시간 5초, 결과 50행 상한. 질문 300자 상한.
-4. 결과가 0행이면 LLM을 부르지 않고 고정 문구로 답한다.
+4. 결과가 0행이면 LLM을 부르지 않고 고정 문구로 답한다. '없음'으로 단정하지 않고 쿼리를 확인하라고 한다(틀린 쿼리도 0행을 낸다).
 
 ## 알려진 한계
 - 틀린 쿼리는 그럴듯한 오답을 낼 수 있다. 화면의 쿼리와 결과 표로 확인해야 한다.

@@ -1,0 +1,33 @@
+# 호환 관계 실험용 가상 데이터. 일회용 Neo4j에만 넣는다(ontology/와 팀 DB에는 넣지 않는다).
+# 품번은 X-로 시작해 가상임을 드러낸다. record_origin은 prototype_demo다.
+
+classes:
+  - {code: Nut, label_ko: 너트, parent: Fastener, leaf: false}
+  - {code: HexNut, label_ko: 육각너트, parent: Nut, leaf: true}
+  - {code: Washer, label_ko: 와셔, parent: Fastener, leaf: false}
+  - {code: FlatWasher, label_ko: 평와셔, parent: Washer, leaf: true}
+
+# 새 클래스가 쓰는 속성. 기존 :Property를 그대로 연결한다
+class_properties:
+  - {class: Nut, property: threadSize, required: true}
+  - {class: Nut, property: material, required: true}
+  - {class: Nut, property: surfaceTreatment, required: true}
+  - {class: Washer, property: threadSize, required: true}
+  - {class: Washer, property: material, required: true}
+
+# 클래스 사이의 조합 규칙. "볼트는 나사 규격이 같은 너트·와셔와 맞는다. 재질 계열이 같으면 더 낫다"
+mates_with:
+  - {from: Bolt, to: Nut, match_on: [threadSize], prefer_same: [material], note: 나사 규격이 같아야 체결된다. 재질 계열이 같으면 부식에 유리하다}
+  - {from: Bolt, to: Washer, match_on: [threadSize], prefer_same: [material], note: 와셔 호칭이 볼트 나사 규격과 같아야 한다}
+
+parts:
+  - {part_no: X-NUT-001, class: HexNut, props: {threadSize: M6, material: SUS304, surfaceTreatment: Plain}}
+  - {part_no: X-NUT-002, class: HexNut, props: {threadSize: M8, material: SUS304, surfaceTreatment: Plain}}
+  - {part_no: X-NUT-003, class: HexNut, props: {threadSize: M8, material: SCM435, surfaceTreatment: ZincPlated}}
+  - {part_no: X-NUT-004, class: HexNut, props: {threadSize: M8, material: SUS316, surfaceTreatment: Plain}}
+  - {part_no: X-NUT-005, class: HexNut, props: {threadSize: M10, material: SUS304, surfaceTreatment: Plain}}
+  - {part_no: X-NUT-006, class: HexNut, props: {threadSize: M12, material: SCM435, surfaceTreatment: ZincChromate}}
+  - {part_no: X-WSH-001, class: FlatWasher, props: {threadSize: M6, material: SUS316}}
+  - {part_no: X-WSH-002, class: FlatWasher, props: {threadSize: M8, material: SUS304}}
+  - {part_no: X-WSH-003, class: FlatWasher, props: {threadSize: M10, material: SUS304}}
+  - {part_no: X-WSH-004, class: FlatWasher, props: {threadSize: M12, material: SCM435}}
