@@ -52,9 +52,10 @@ def auto_api(make: ApiFactory, stem: str, generate: Generate, *, enabled: bool =
     return Api(client=TestClient(create_app(svc)), services=svc), store
 
 
-def test_settings_keep_auto_request_off_by_default() -> None:
-    """D26(11/05 PR #15 리뷰 뒤): 제안 품질을 고칠 때까지 기본은 꺼짐이다. 켜면 아래 테스트들의 흐름이 된다."""
-    assert settings().ontology_proposal.auto_request is False
+def test_settings_turn_auto_request_on_by_default() -> None:
+    """KAN-88 후속: KAN-103이 제안 품질을 고쳤고 자동 시도 실패는 화면에 보이지 않으므로 기본은 켜짐이다
+    (11/05 PR #15 리뷰 뒤에는 꺼짐이었다). 아래 테스트들은 설정과 무관하게 켜고 끄며 흐름을 본다."""
+    assert settings().ontology_proposal.auto_request is True
 
 
 def test_low_confidence_review_gets_a_proposal_without_the_button(make: ApiFactory) -> None:
