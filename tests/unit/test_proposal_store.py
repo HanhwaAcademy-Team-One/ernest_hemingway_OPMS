@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import create_engine, event, false, insert
 from sqlalchemy.orm import ORMExecuteState, Session
 
-from registry.proposals.records import ERROR_MESSAGES, ProposalRecord, ProposalStatus, proposal_key
+from registry.proposals.records import AUTO_REQUESTER, ERROR_MESSAGES, ProposalRecord, ProposalStatus, proposal_key
 from registry.stores.ops_repo import OntologyProposalRow, SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 
@@ -76,9 +76,11 @@ def test_same_key_returns_the_same_row_without_new_work(store: SqlProposalStore,
     assert ops.row_counts()["ontology_proposal"] == 1
 
 
-@pytest.mark.parametrize("status", ["running", "draft", "invalid", "accepted", "declined", "approved", "applied", "rejected",
-                                    "superseded"])  # CR-010 J14: declined도 같은 키면 기존 행을 돌려준다
-def test_same_key_in_any_non_failed_status_is_returned(store: SqlProposalStore, ops: SqlOpsRepo,
+# CR-010 J14: declined도 같은 키면 기존 행을 돌려준다. invalid는 KAN-88부터 failed처럼 다시 요청된다
+# (test_invalid_row_is_requeued_like_a_failed_one)
+@pytest.mark.parametrize("status", ["running", "draft", "accepted", "declined", "approved", "applied", "rejected",
+                                    "superseded"])
+def test_same_key_in_any_non_requeue_status_is_returned(store: SqlProposalStore, ops: SqlOpsRepo,
                                                        status: ProposalStatus) -> None:
     row, _ = request(store, ops)
     with ops.write_session() as s:  # 상태만 맞춘다(전이 경로는 다른 테스트가 본다)
@@ -160,6 +162,44 @@ def test_failed_row_is_requeued_with_results_and_errors_cleared(store: SqlPropos
     assert (again.new_codes, again.target_class, again.trace_id) == ((), None, None)
     assert (again.request_count, again.last_requested_by, again.requested_by) == (2, "이검토", "김검토")
     assert again.requested_at == row.requested_at  # 처음 요청 시각은 그대로
+
+
+def invalidate(store: SqlProposalStore, proposal_id: str, *, from_: ProposalStatus = "queued") -> None:
+    assert store.transition(proposal_id, from_={from_}, to="running")
+    assert store.transition(proposal_id, from_={"running"}, to="invalid", check_result={"errors": [{"code": "empty"}]},
+                            draft={"classes": []}, llm_output={"raw": 1})
+
+
+def test_invalid_row_is_requeued_like_a_failed_one(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """KAN-88: 검사 탈락도 같은 키로 다시 요청하면 결과를 비우고 queued로 돌아간다."""
+    row, _ = request(store, ops)
+    invalidate(store, row.proposal_id)
+    again, created = request(store, ops, pid=2, by="이검토")
+    assert created and again.proposal_id == row.proposal_id and again.status == "queued"
+    assert (again.draft, again.check_result, again.llm_output) == (None, None, None)
+    assert (again.request_count, again.last_requested_by, again.requested_by) == (2, "이검토", "김검토")
+
+
+def test_page_hides_failures_of_the_automatic_request(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
+    """KAN-88: 마지막 요청자가 자동이고 failed·invalid인 행은 웹 목록(A-33)의 행과 총수에서 빠진다. list(CLI)는 그대로다."""
+    auto_invalid, _ = request(store, ops, 1, by=AUTO_REQUESTER)
+    invalidate(store, auto_invalid.proposal_id)
+    auto_failed, _ = request(store, ops, 2, by=AUTO_REQUESTER)
+    fail(store, auto_failed.proposal_id)
+    auto_draft, _ = request(store, ops, 3, by=AUTO_REQUESTER)
+    assert store.transition(auto_draft.proposal_id, from_={"queued"}, to="running")
+    assert store.transition(auto_draft.proposal_id, from_={"running"}, to="draft", check_result={})
+    person, _ = request(store, ops, 4)
+    invalidate(store, person.proposal_id)
+    retried, _ = request(store, ops, 5, by=AUTO_REQUESTER)  # 자동 실패 뒤 버튼으로 다시 요청했고 또 탈락했다
+    invalidate(store, retried.proposal_id)
+    assert request(store, ops, 5, pid=50, by="이검토")[1]
+    invalidate(store, retried.proposal_id)
+
+    rows, total, _ = store.page({"draft", "invalid", "failed"}, 0, 10)
+    shown = {auto_draft.proposal_id, person.proposal_id, retried.proposal_id}
+    assert {r.proposal_id for r in rows} == shown and total == 3
+    assert len(store.list({"draft", "invalid", "failed"})) == 5
 
 
 def test_concurrent_requeue_wins_only_once(store: SqlProposalStore, ops: SqlOpsRepo) -> None:
