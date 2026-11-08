@@ -5,11 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { getSourceText } from '../../api/client';
 import type { SourceLineRange, SourceTextView } from '../../contract.gen';
 import { ErrorBanner, asError, type ShownError } from '../../components/ui';
+import { ERROR_BG } from '../../lib/blocks';
 
 const inRange = (n: number, r: SourceLineRange | undefined) => !!r && n >= r.line_start && n <= r.line_end;
-/** 오류가 있는 속성의 근거 위치. 속성 표의 오류 행과 같은 바탕색이고, 다른 근거를 강조하는 중에도 남는다.
- *  오류 위치 자체를 강조하면 다른 강조와 같은 노랑이 된다 */
-export const ERROR_BG = 'bg-status-err-soft/40';
 
 /** 마운트될 때 A-25를 한 번 부른다. hover는 속성 행에서 올린 block_id */
 export default function SourceText({ docId, hover, errorBlocks }: { docId: string; hover: string | null; errorBlocks: Set<string> }) {

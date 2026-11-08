@@ -98,7 +98,10 @@
       },
       "source_kind": "text",
       "batch": null,
-      "relative_path": null
+      "relative_path": null,
+      "candidate": null,
+      "candidates": [],
+      "plan_state": null
     },
     {
       "doc_id": "01JBX5M3K4M6P8S0V2Y4A6C8EF",
@@ -179,7 +182,10 @@
       "recheck": null,
       "source_kind": "spreadsheet",
       "batch": null,
-      "relative_path": null
+      "relative_path": null,
+      "candidate": null,
+      "candidates": [],
+      "plan_state": null
     }
   ],
   "total": 2,

@@ -9,15 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from registry import review_queue
 from registry.api.errors import ApiException
+from registry.api.split_views import candidate_info  # CR-012
 from registry.contracts import (
-    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
+    CONTRACT_VERSION, PIPELINE_STAGES, ActionView, CandidateSummary, ClassNode, ClassSuggestion, DocumentRef, DocumentView, DraftView,
     OntologyProposalSummary, OntologyProposalView, PartExport, PartSummary, PartView, ProposalCheckItem, ProposalCheckView,
     ProposalDecisionView, ProposalQuote, ProposalSummaryCounts,
-    ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
+    PipelineStage, ProposalState, ProposedClassView, ProposedConceptView, ProposedConstraintView, ProposedKeyProperty,
     ProposedPropertyView, RecheckHint, ResumeAction, ReviewReasons, StageView, UploadBatchRef,
 )
 from registry.contracts import PartSearchCriterionView, PartSearchHit, PartSearchPage, SearchPropertyView  # CR-005
@@ -34,6 +35,20 @@ from registry.sources.media import source_kind_of
 from registry.stores.ops_repo import ActionRecord, ReviewTaskRecord, SourceDocRecord, UploadBatchRecord
 
 REVIEW = PIPELINE_STAGES.index("review")
+
+
+def display_stage(status: str, current_stage: str | None) -> PipelineStage | None:
+    """화면에 보일 지금 단계. 업로드만 끝난 건(uploaded)은 upload, 나머지는 실행기가 기록한 단계다(DocumentView·후보 줄 공통)."""
+    return "upload" if status == "uploaded" else cast(PipelineStage | None, current_stage)
+
+
+def candidate_summaries(tasks: Sequence[ReviewTaskRecord]) -> list[CandidateSummary]:
+    """A-03의 candidates: 같은 문서의 검토 건을 후보 번호 순(tasks_of_doc 순서 그대로)으로 한 줄씩."""
+    return [CandidateSummary(
+        review_id=t["review_id"], review_no=t["review_no"], candidate_no=t["candidate_no"],
+        label=t["candidate_label"] or None, status=t["status"], current_stage=display_stage(t["status"], t["current_stage"]),
+        class_code=t["class_code"], part_no=t["part_no"] if t["status"] == "registered" else None)
+        for t in tasks if t["candidate_no"] is not None]
 
 
 def stages(status: str, current_stage: str | None) -> list[StageView]:
@@ -109,11 +124,11 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: 
         payload = ops.current_payload(task["review_id"])
         earlier = ops.find_earlier_doc(doc["sha256"], doc["doc_id"])
         last = ops.latest_action(task["review_id"])
-    current = "upload" if task["status"] == "uploaded" else task["current_stage"]
+    current = display_stage(task["status"], task["current_stage"])
     return DocumentView(
         doc_id=doc["doc_id"], doc_no=doc["doc_no"], review_id=task["review_id"], review_no=task["review_no"],
         filename=doc["filename"], supplier=doc["supplier"], supplier_part_no=doc["supplier_part_no"],
-        status=task["status"], current_stage=current, stages=stages(task["status"], current),  # type: ignore[arg-type]
+        status=task["status"], current_stage=current, stages=stages(task["status"], current),
         review_round=payload["review_round"] if payload else 0,
         part_no=task["part_no"] if task["status"] == "registered" else None, failed_reason=task["failed_reason"],
         last_action=action_view(last) if last else None,
@@ -122,6 +137,7 @@ def document_view(ctx: RegistryContext, task: ReviewTaskRecord, proposal_state: 
         proposal_state=proposal_state, uploaded_at=doc["uploaded_at"], updated_at=task["updated_at"],
         source_kind=source_kind_of(doc["storage_key"]), batch=batch_ref(ctx, doc, batches),
         relative_path=doc["relative_path"],
+        candidate=candidate_info(task, doc), plan_state=doc["plan_status"],  # type: ignore[arg-type]  # CR-012. DB 문자열
         **_queue_fields(ctx, task, payload, queue),
     )
 
@@ -362,8 +378,10 @@ def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str
                "display": _display(spec, detail["values"][spec["prop_key"]], snapshot)}
               for spec in snapshot.property_specs(detail["class_code"])
               if detail["values"].get(spec["prop_key"]) is not None]
+    # CR-006: 키 대신 원본 종류. CR-012 v1.3: 그 품번으로 등록·연결된 검토 건만
+    linked = require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"], part_no=detail["part_no"])
     documents = [{**{k: v for k, v in d.items() if k != "storage_key"}, "source_kind": source_kind_of(d["storage_key"])}
-                 for d in require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"])]  # CR-006: 키 대신 원본 종류
+                 for d in linked]
     return PartView.model_validate({
         "part_no": detail["part_no"], "label": snapshot.part_label(detail["class_code"], detail["values"]),
         "class_code": detail["class_code"], "class_label": label, "path": path, "path_labels": path_labels,

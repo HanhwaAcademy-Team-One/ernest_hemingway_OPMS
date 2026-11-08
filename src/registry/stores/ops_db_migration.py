@@ -7,9 +7,9 @@
   읽기 전체가 원본 트랜잭션 하나(BEGIN)라 검사와 복사가 같은 스냅숏을 본다.
 - 표는 Base.metadata.sorted_tables(부모 먼저)를 차례로 돈다. 표 이름으로 분기하지 않아 새 표(C9-U3의 job 등)는 저절로 따라온다.
   표마다 다른 것은 '진행 중인 건' 규칙(_IN_FLIGHT) 하나뿐이다. 모델에 없는 표가 원본에 행을 가지면 거부한다(조용히 버리지 않는다).
-- 낡은 원본(이 코드의 SqlOpsRepo가 아직 열지 않은 파일)에 없는 표는 0행, 없는 널 허용 열은 NULL로 옮긴다(SqlOpsRepo의 create_all·
-  _ADD_COLUMNS가 그 파일에 만드는 것과 같다).
-- 사전 검사(dry run과 --apply가 같다, 하나라도 있으면 --apply 거부): 원본에 없는 NOT NULL 열, 모델에 없는 열·표의 행, 진행 중인 건
+- 낡은 원본(이 코드의 SqlOpsRepo가 아직 열지 않은 파일)에 없는 표는 0행, 없는 널 허용 열은 NULL, 없는 NOT NULL 열 중 DB 기본값
+  (server_default)이 있는 것은 그 기본값으로 옮긴다(SqlOpsRepo의 create_all·_ADD_COLUMNS가 그 파일에 만드는 것과 같다).
+- 사전 검사(dry run과 --apply가 같다, 하나라도 있으면 --apply 거부): 원본에 없는 NOT NULL 열(DB 기본값이 없는 것), 모델에 없는 열·표의 행, 진행 중인 건
   (processing 검토 건, queued·running api_action·제안·작업 행), 고아 행(모든 외래 키, ontology_proposal_decision → ontology_proposal
   포함), 표시 번호 중복(검사 11과 같은 판정: ops_repo._UNIQUE_INDEXES), String(n) 초과·NUL 포함·형이 다른 값·읽을 수 없는 JSON.
   값은 조용히 바꾸지 않는다(G15). 보고에는 키(ULID 등)만 넣고 값(문서에서 온 글)은 넣지 않는다.
@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     JSON, Boolean, Column, Connection, Engine, Float, Integer, MetaData, String, Table, Text, cast, create_engine, event, exists, func,
-    insert, inspect, null, select, table,
+    insert, inspect, null, select, table, text, type_coerce,
 )
 from sqlalchemy.pool import NullPool
 from sqlalchemy.sql.elements import ColumnElement
@@ -139,9 +139,17 @@ Shape = Mapping[str, frozenset[str]]  # 원본에 있는 모델 표 → 원본�
 def _read_columns(model: Table, have: frozenset[str] | None) -> list[ColumnElement[Any]]:
     """JSON 열은 SQL에서 텍스트로 바꿔 원문을 읽는다: SQL NULL(None)과 JSON null('null')을 구분한다.
     (psycopg는 json 열을 스스로 풀어 돌려주므로 SQLAlchemy 쪽 형 바꾸기로는 원문을 얻지 못한다)
-    have(원본에 있는 열)에 없는 널 허용 열은 NULL로 읽는다(낡은 파일, inspect_source가 널 허용인지 먼저 본다)."""
-    return [null().label(c.name) if have is not None and c.name not in have
+    have(원본에 있는 열)에 없는 열은 널 허용이면 NULL, 아니면 DB 기본값으로 읽는다(낡은 파일, inspect_source가 둘 중 하나인지 먼저 본다)."""
+    return [_missing_value(c) if have is not None and c.name not in have
             else cast(c, Text).label(c.name) if _is_json(c) else c for c in model.columns]
+
+
+def _missing_value(column: Column[Any]) -> ColumnElement[Any]:
+    """원본에 없는 열의 값: 널 허용이면 NULL, 아니면 server_default(SqlOpsRepo가 낡은 파일에 열을 더할 때 채우는 값)."""
+    if column.nullable or column.server_default is None:
+        return null().label(column.name)
+    default = column.server_default.arg  # type: ignore[attr-defined]  # DefaultClause
+    return type_coerce(default if isinstance(default, ColumnElement) else text(default), column.type).label(column.name)
 
 
 def _rows(conn: Connection, model: Table, have: frozenset[str] | None = None) -> Iterator[list[dict[str, Any]]]:
@@ -285,12 +293,16 @@ def inspect_source(conn: Connection) -> SourceFindings:
             notes.append(f"원본에 표 {model.name}가 없다(0행으로 본다)")
             continue
         lacking = [c for c in model.columns if c.name not in have]
-        required = [c.name for c in lacking if not c.nullable]
+        required = [c.name for c in lacking if not c.nullable and c.server_default is None]
         optional = [c.name for c in lacking if c.nullable]
+        defaulted = [c.name for c in lacking if not c.nullable and c.server_default is not None]
         extra = sorted(have - {c.name for c in model.columns})
         if optional:
             notes.append(f"원본 {model.name}에 열 {', '.join(optional)}가 없다"
                          "(NULL로 옮긴다. 이 코드가 낡은 SQLite 파일에 더하는 열과 같다)")
+        if defaulted:
+            notes.append(f"원본 {model.name}에 NOT NULL 열 {', '.join(defaulted)}가 없다"
+                         "(DB 기본값으로 옮긴다. 이 코드가 낡은 SQLite 파일에 더하는 열과 같다)")
         if required:
             problems.append(f"원본 {model.name}에 NOT NULL 열 {', '.join(required)}가 없다(옮길 값이 없다)")
         if extra:

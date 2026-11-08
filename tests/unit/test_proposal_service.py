@@ -43,7 +43,7 @@ def ops() -> Iterator[SqlOpsRepo]:
 
 @pytest.fixture
 def blocks(settings: Settings) -> list[Block]:
-    return build_parsers(settings.upload).parse(FIXTURES / "nut_spec.md")
+    return build_parsers(settings.upload, settings.split).parse(FIXTURES / "nut_spec.md")
 
 
 def stage(ops: SqlOpsRepo, blocks: list[Block], *, round_: int = 1, status: str = "in_review") -> None:
@@ -248,7 +248,7 @@ def test_demo_library_without_a_matching_spec_fails(ops: SqlOpsRepo, blocks: lis
     stage(ops, blocks)
     asked: list[str] = []
     library = GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold",
-                          sha_of_review=lambda review_id: asked.append(review_id) or None)
+                          source_of_review=lambda review_id: (asked.append(review_id), (None, None))[1])
     with pytest.raises(GenerateFailed) as exc:
         service(ops, library, settings)(request(ops))
     assert exc.value.code == "no_prepared_response" and asked == [REVIEW_ID]

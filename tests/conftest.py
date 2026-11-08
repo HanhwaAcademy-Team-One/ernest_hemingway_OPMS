@@ -88,7 +88,7 @@ def ctx(settings: Settings, tmp_path: Path) -> RegistryContext:
                            products=InMemoryProductRepo.from_seed(BASE, PROJECT_ROOT / "data" / "seed",
                                                                   fmt=part_no_format()),
                            ops=SqlOpsRepo("sqlite://"),
-                           parsers=build_parsers(settings.upload), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
+                           parsers=build_parsers(settings.upload, settings.split), llm=FakeLLM.from_gold(SAMPLE_SPEC.stem),
                            llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
                            sources=LocalSourceStore(tmp_path / "ctx-sources"))
 

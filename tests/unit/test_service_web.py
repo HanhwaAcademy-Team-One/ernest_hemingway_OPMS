@@ -34,7 +34,7 @@ def make_ctx(tmp_path: Path) -> Iterator[Any]:
         ontology = FileOntologySource(PROJECT_ROOT / "ontology")
         ops = SqlOpsRepo(f"sqlite:///{(tmp_path / f'{stem}.sqlite').as_posix()}")
         opened.append(ops)
-        return RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload),
+        return RegistryContext(settings=settings, ontology=ontology, ops=ops, parsers=build_parsers(settings.upload, settings.split),
                                products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
                                                                       fmt=part_no_format()),
                                llm=GoldLLM.from_file(GOLD / f"{stem}.llm.json"),

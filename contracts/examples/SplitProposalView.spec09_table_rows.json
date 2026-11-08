@@ -1,0 +1,106 @@
+{
+  "doc_id": "01JC1A4K5N7Q9S1V3X5Z7B9D1F",
+  "doc_no": "doc-0010",
+  "filename": "spec_09_mixed_table.csv",
+  "plan_state": "proposed",
+  "recommended": "table_rows",
+  "proposal": {
+    "method": "table_rows",
+    "candidates": [
+      {
+        "candidate_no": 1,
+        "label": "품명=육각볼트 | 규격=M10x50",
+        "block_ids": [
+          "r4"
+        ]
+      },
+      {
+        "candidate_no": 2,
+        "label": "품명=육각볼트 | 규격=M8x30",
+        "block_ids": [
+          "r5"
+        ]
+      },
+      {
+        "candidate_no": 3,
+        "label": "품명=스프링와셔 | 규격=M8",
+        "block_ids": [
+          "r6"
+        ]
+      },
+      {
+        "candidate_no": 4,
+        "label": "품명=합계 | 수량=500",
+        "block_ids": [
+          "r7"
+        ]
+      }
+    ],
+    "common_block_ids": [
+      "r1",
+      "r2"
+    ]
+  },
+  "alternative": null,
+  "reasons": [
+    {
+      "code": "multiple_candidates",
+      "message": "품명 칸이 있는 표에서 부품 후보 4개를 찾았습니다. 나눌 부품을 확인해 주세요"
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "r1",
+      "kind": "kv",
+      "text": "협력사: 한빛정밀",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "r2",
+      "kind": "text",
+      "text": "견적번호 | Q-1105 | 견적일 | 2026-11-05",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "r4",
+      "kind": "table_row",
+      "text": "품명=육각볼트 | 규격=M10x50 | 재질=SUS304 | 수량=100 | 단가=120",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "r5",
+      "kind": "table_row",
+      "text": "품명=육각볼트 | 규격=M8x30 | 재질=SUS304 | 수량=200 | 단가=90",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "r6",
+      "kind": "table_row",
+      "text": "품명=스프링와셔 | 규격=M8 | 수량=200 | 단가=20",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "r7",
+      "kind": "table_row",
+      "text": "품명=합계 | 수량=500 | 단가=40000",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "allowed": [
+    "split_proposal",
+    "no_split"
+  ],
+  "decision": null
+}

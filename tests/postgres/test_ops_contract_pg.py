@@ -15,12 +15,15 @@ import pytest
 from _pytest.fixtures import FixtureFunctionDefinition
 
 from registry.stores.ops_repo import SqlOpsRepo
-from tests.unit import test_claim_review, test_ops_review_queue, test_ops_web, test_proposal_decide, test_proposal_store
+from tests.unit import (
+    test_claim_review, test_doc_plan_ops, test_ops_review_queue, test_ops_web, test_plan_audit, test_proposal_decide,
+    test_proposal_store,
+)
 
 pytestmark = pytest.mark.postgres
 
 MODULES: tuple[ModuleType, ...] = (test_ops_web, test_ops_review_queue, test_proposal_store, test_claim_review,
-                                   test_proposal_decide)
+                                   test_proposal_decide, test_doc_plan_ops, test_plan_audit)
 REPLACED_FIXTURES = frozenset({"ops", "db"})  # ops는 아래 PostgreSQL 판, db(SQLite 파일 경로)는 쓰지 않는다
 SAME_FIXTURES = frozenset({"store"})  # 여러 모듈에 같은 정의(SqlProposalStore(ops))로 있는 픽스처. 처음 것을 쓴다
 # SQLite에서만 뜻이 있는 테스트(이름 → 사유)

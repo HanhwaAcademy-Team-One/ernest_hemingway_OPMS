@@ -38,6 +38,12 @@ def test_source_kind_of() -> None:
     assert source_kind_of("../x.md") is None  # 형식이 아닌 키는 원본 없음으로 본다
 
 
+def test_csv_is_a_text_source_served_as_text_csv() -> None:
+    assert source_kind_of(f"{ULID}.csv") == "text" and MEDIA["csv"].content_type == "text/csv"
+    headers = download_headers("견적.csv", f"{ULID}.csv", "ab" * 32, 10, MAX)
+    assert headers["Content-Type"] == "text/csv" and headers["Content-Disposition"].startswith("attachment; ")
+
+
 def test_ascii_name_is_kept() -> None:
     header = content_disposition("spec_03.txt", "txt", MAX)
     assert header == "attachment; filename=\"spec_03.txt\"; filename*=UTF-8''spec_03.txt"

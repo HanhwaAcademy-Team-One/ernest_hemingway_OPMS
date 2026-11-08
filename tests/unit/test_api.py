@@ -27,7 +27,7 @@ from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory
 from tests.conftest import part_no_format
 
-# 9.2절 표의 경로 전부(A-01~A-16)와 CR-003 A-17·A-18
+# 9.2절 표의 경로 전부(A-01~A-16)와 CR-003 A-17·A-18, CR-012 A-36·A-37
 DECLARED = [
     ("POST", "/api/v1/documents"), ("POST", "/api/v1/documents/{doc_id}/process"),
     ("GET", "/api/v1/documents/{doc_id}/status"), ("GET", "/api/v1/documents"),
@@ -37,6 +37,7 @@ DECLARED = [
     ("GET", "/api/v1/actions/{action_id}"), ("GET", "/api/v1/parts"), ("GET", "/api/v1/parts/{part_no}"),
     ("GET", "/api/v1/parts/{part_no}/export"), ("GET", "/api/v1/suppliers"), ("GET", "/api/v1/classes"),
     ("POST", "/api/v1/drafts/{review_id}/ontology-proposals"), ("GET", "/api/v1/ontology-proposals/{proposal_id}"),
+    ("GET", "/api/v1/documents/{doc_id}/split"), ("POST", "/api/v1/documents/{doc_id}/split"),  # CR-012 A-36·A-37
 ]
 
 

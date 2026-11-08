@@ -389,6 +389,13 @@ def test_unsafe_chars_is_the_exact_opposite_of_escape_text() -> None:
     assert text_safety.unsafe_chars("a\tb", allow=frozenset("\t")) == []
 
 
+def test_category_c_helpers_drop_exactly_the_c_categories() -> None:
+    """이름 정리(업로드·보관·묶음·분할 후보)가 같이 쓰는 범주 C 기준: Cc·Cf·Cs·Co·Cn만 지우고 공백·구두점·한글은 둔다."""
+    assert text_safety.strip_category_c("a\u202eb\u200bc\x00d\ue000e\ud800f\u0378g h-i가") == "abcdefg h-i가"
+    assert text_safety.strip_category_c("") == ""
+    assert [text_safety.is_category_c(ch) for ch in ("\n", "\u202e", " ", "\u3000", "a")] == [True, True, False, False, False]
+
+
 def test_draft_reexports_the_single_hidden_list() -> None:
     """CR-003 정의를 text_safety로 옮기고 draft.py는 다시 내보낸다(제안 검사 동작 불변)."""
     assert draft.HIDDEN_CHARS is text_safety.HIDDEN_CHARS

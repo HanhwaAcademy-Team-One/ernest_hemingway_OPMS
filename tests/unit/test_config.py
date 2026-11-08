@@ -795,3 +795,26 @@ def test_max_waiting_must_leave_room_in_the_queue(tmp_path: Path, value: str, ok
         return
     with pytest.raises(ValidationError, match="max_queue"):
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_split_section_has_the_cr012_defaults(settings: Settings) -> None:
+    s = settings.split
+    assert (s.enabled, s.max_candidates, s.min_header_property_terms, s.label_max_chars, s.confirm_stale_days) == (True, 50, 2, 40, 7)
+    assert {"품명", "자재명", "제품명", "Item Name"} <= set(s.item_name_headers)  # Q6
+    assert not {"규격", "품번", "Part No.", "Material"} & set(s.item_name_headers)  # 치수·번호·재질 칸이 많다
+    assert {"품명 및 규격", "품명/규격", "Product Name", "Description of goods"} <= set(s.item_name_headers)  # 칸 전체 일치 판정용 확장
+
+
+@pytest.mark.parametrize("words", ["[]", "[품명, '-']", "[a]"])
+def test_split_item_name_headers_reject_empty_and_short_words(tmp_path: Path, words: str) -> None:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(re.sub(r"item_name_headers: \[.*?\]", f"item_name_headers: {words}", text, count=1), encoding="utf-8")
+    with pytest.raises(ValidationError, match="item_name_headers"):
+        load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
+
+
+def test_split_max_candidates_matches_the_contract_limit(settings: Settings) -> None:
+    from registry.contracts import SPLIT_EXCLUDE_MAX
+
+    assert settings.split.max_candidates == SPLIT_EXCLUDE_MAX

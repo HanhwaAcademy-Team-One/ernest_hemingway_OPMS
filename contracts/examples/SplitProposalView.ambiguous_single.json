@@ -1,0 +1,67 @@
+{
+  "doc_id": "01JC1C2V4X6Z8B0D2F4H6K8N0Q",
+  "doc_no": "doc-0012",
+  "filename": "bolt_m10_spec.md",
+  "plan_state": "proposed",
+  "recommended": "single",
+  "proposal": null,
+  "alternative": {
+    "method": "sections",
+    "candidates": [
+      {
+        "candidate_no": 1,
+        "label": "## 볼트 치수",
+        "block_ids": [
+          "b2"
+        ]
+      },
+      {
+        "candidate_no": 2,
+        "label": "## 볼트 재질 및 표면처리",
+        "block_ids": [
+          "b3"
+        ]
+      }
+    ],
+    "common_block_ids": [
+      "b1"
+    ]
+  },
+  "reasons": [
+    {
+      "code": "no_shared_property",
+      "message": "섹션들이 같은 속성을 함께 말하지 않아 부품 하나의 사양서일 수 있습니다"
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "text",
+      "text": "# 육각볼트 M10 사양서",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "## 볼트 치수\n나사 규격 M10, 길이 50mm",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b3",
+      "kind": "text",
+      "text": "## 볼트 재질 및 표면처리\n재질 SUS304, 표면처리 아연도금",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "allowed": [
+    "split_alternative",
+    "no_split"
+  ],
+  "decision": null
+}

@@ -1,7 +1,9 @@
 """엑셀 파서(.xlsx, openpyxl).
 
 - 시트마다 값이 있는 열이 두 개뿐이면 키-값 표로 보고 행마다 kind=kv, text "키: 값"(머리글 행도 한 행으로 낸다)
-- 그 밖에는 값이 있는 첫 행을 머리글로 보고 그 아래 행마다 kind=table_row, text "머리글=값 | …"(빈 칸은 뺀다)
+- 그 밖에는 머리글을 찾는다: 품명 단어(settings.split.item_name_headers)에 맞는 칸(칸 전체 일치, header.py)이 있고 값 있는 칸 수가
+  표의 칸 수 W(값이 2개 이상인 행의 값 있는 칸 수 최빈값) 이상인 첫 행(앞쪽 HEADER_SEARCH_ROWS개만 본다), 없으면 값이 있는 첫 행(CR-012).
+  머리글 아래 행마다 kind=table_row, text "머리글=값 | …"(빈 칸은 뺀다). 머리글 위 행(메타 줄)은 값이 정확히 2개면 kv, 아니면 text
 - block_id는 "시트명!A3"처럼 표의 첫 열에 있는 그 행의 셀. sheet·cell을 채운다. 병합 셀은 왼쪽 위 값으로 채운다
 - 상한: ZIP 항목 수(settings.upload.max_zip_entries, 여는 앞의 EOCD 선검사 parsing/zipdir.py, CR-006), 압축 해제 크기 합
   (settings.upload.max_bytes를 함께 쓴다), 시트 수, 시트당 값이 있는 행 수, 파일 전체 병합 칸 수(max_merged_cells, KAN-79)
@@ -15,6 +17,8 @@ from __future__ import annotations
 
 import zipfile
 import zlib
+from collections import Counter
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import IO, Any
@@ -26,7 +30,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.xml.functions import iterparse
 
 from registry.config import UploadSettings
-from registry.parsing.base import BlockKind, ParseError
+from registry.parsing.base import BlockKind, DocLayout, ParseError, TableLayout
+from registry.parsing.header import HEADER_SEARCH_ROWS, PAIR_VALUES, first_item_header, item_column, preamble_block
 from registry.parsing.zipdir import (
     ZipDirectoryInvalid, ZipEntriesExceeded, check_entries, check_member_count, check_start_dir, zip_directory,
 )
@@ -120,12 +125,26 @@ def _entries_message(exc: ZipEntriesExceeded, max_entries: int) -> str:
     return f"ZIP 중앙 디렉터리 {exc.actual:,}바이트가 상한 {exc.maximum:,}바이트(항목 {max_entries}개분)를 넘습니다"
 
 
+SheetParts = tuple[list[Block], TableLayout | None]  # 시트 하나의 블록과, 표 시트면 그 표의 구조
+
+
 class ExcelParser:
-    def __init__(self, upload: UploadSettings) -> None:
+    def __init__(self, upload: UploadSettings, item_name_headers: Sequence[str] = ()) -> None:
+        """item_name_headers: 표 시트의 머리글을 찾는 품명 칸 단어(settings.split.item_name_headers). 생략하면 없는 것으로 본다."""
         require_defusedxml()
         self.upload = upload
+        self.item_name_headers = tuple(item_name_headers)
 
     def parse(self, path: Path) -> list[Block]:
+        return [b for blocks, _ in self._sheets(path) for b in blocks]
+
+    def layout(self, path: Path) -> DocLayout:
+        """parse와 같은 블록에 표 시트마다 표 하나를 더한다(제목이 없다)."""
+        parts = self._sheets(path)
+        tables = [table for _, table in parts if table is not None]
+        return DocLayout(blocks=[b for blocks, _ in parts for b in blocks], tables=tables, headings=[], hidden_headings=0)
+
+    def _sheets(self, path: Path) -> list[SheetParts]:
         self._check_archive(path)
         self._check_merged_ranges(path)
         try:
@@ -135,7 +154,7 @@ class ExcelParser:
         try:
             if len(book.sheetnames) > self.upload.max_sheets:
                 raise ParseError(f"시트 {len(book.sheetnames)}개가 상한 {self.upload.max_sheets}개를 넘습니다")
-            return [b for ws in book.worksheets for b in self._sheet_blocks(ws)]
+            return [self._sheet_parts(ws) for ws in book.worksheets]
         finally:
             book.close()
 
@@ -191,13 +210,13 @@ class ExcelParser:
         if cells > cell_limit:
             raise ParseError(f"병합 셀 범위가 덮는 칸 {cells:,}개가 파일 상한 {cell_limit:,}개를 넘습니다")
 
-    def _sheet_blocks(self, ws: Worksheet) -> list[Block]:
+    def _sheet_parts(self, ws: Worksheet) -> SheetParts:
         grid = sheet_grid(ws)
         rows = sorted({r for r, _ in grid})
         if len(rows) > self.upload.max_rows_per_sheet:
             raise ParseError(f"시트 '{ws.title}'의 행 {len(rows)}개가 상한 {self.upload.max_rows_per_sheet}개를 넘습니다")
         if not rows:
-            return []
+            return [], None
         cols = sorted({c for _, c in grid})
         first = get_column_letter(cols[0])
 
@@ -211,10 +230,34 @@ class ExcelParser:
             for r in rows:
                 key, value = grid.get((r, key_col), ""), grid.get((r, value_col), "")
                 out.append(block(r, "kv", f"{key}: {value}") if key and value else block(r, "text", key or value))
-            return out
-        header = {c: grid.get((rows[0], c)) or get_column_letter(c) for c in cols}
-        out = []
-        for r in rows[1:]:
-            text = " | ".join(f"{header[c]}={grid[(r, c)]}" for c in cols if (r, c) in grid)
-            out.append(block(r, "table_row", text))
-        return out
+            return out, None
+        return self._table_parts(grid, rows, cols, block)
+
+    @staticmethod
+    def _table_width(grid: Grid) -> int:
+        """W = 값이 2개 이상인 행의 값 있는 칸 수 최빈값(같으면 큰 값). 그런 행이 없으면 0."""
+        per_row = Counter(r for r, _ in grid)
+        widths = Counter(count for count in per_row.values() if count >= PAIR_VALUES)
+        return max(widths, key=lambda w: (widths[w], w)) if widths else 0
+
+    def _table_parts(self, grid: Grid, rows: list[int], cols: list[int],
+                     block: Callable[[int, BlockKind, str], Block]) -> SheetParts:
+        """표 시트. 머리글 = 값 있는 칸 수가 표의 칸 수 W 이상이고 품명 단어에 맞는 칸이 있는 첫 행(없으면 값 있는 첫 행).
+        W는 값이 2개 이상인 행의 값 있는 칸 수 최빈값(같으면 큰 값)이다. 머리글 위 행은 메타 줄(kv·text)이다."""
+        values = [[grid[(r, c)] for c in cols if (r, c) in grid] for r in rows[:HEADER_SEARCH_ROWS]]
+        found = first_item_header(values, self.item_name_headers, self._table_width(grid))
+        head = 0 if found is None else found
+        header = [grid.get((rows[head], c), "") for c in cols]
+        out = [block(r, *preamble_block([grid[(r, c)] for c in cols if (r, c) in grid])) for r in rows[:head]]
+        names = {c: grid.get((rows[head], c)) or get_column_letter(c) for c in cols}
+        data_rows = rows[head + 1:]
+        for r in data_rows:
+            out.append(block(r, "table_row", " | ".join(f"{names[c]}={grid[(r, c)]}" for c in cols if (r, c) in grid)))
+        if not data_rows:
+            return out, None
+        item = item_column(header, self.item_name_headers)
+        table = TableLayout(
+            header=header, block_ids=[b["block_id"] for b in out[head:]], first_cells=[grid.get((r, cols[0]), "") for r in data_rows],
+            item_col=item, item_cells=[] if item is None else [grid.get((r, cols[item]), "") for r in data_rows],
+            column_mismatch=0)  # 격자라 칸 수가 맞지 않는 행이 없다(빈 칸은 빈 칸일 뿐)
+        return out, table

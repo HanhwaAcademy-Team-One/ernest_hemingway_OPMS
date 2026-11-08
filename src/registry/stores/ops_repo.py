@@ -34,16 +34,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict, get_args
 
 from sqlalchemy import (
-    JSON, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, MetaData, String, Text, UniqueConstraint, and_,
-    case, create_engine, delete, event, func, inspect, or_, select, text, update,
+    JSON, Boolean, ColumnElement, Connection, Engine, ForeignKey, Index, Integer, MetaData, Select, String, Text,
+    UniqueConstraint, and_, case, create_engine, delete, event, false, func, inspect, or_, select, text, update,
 )
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
-from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column
+from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column, undefer
 from sqlalchemy.pool import StaticPool
 
 from registry import dburl
 from registry.review_queue import DRAFT_OVERRIDDEN_GROUPS, PENDING_EDITS, QUEUE_GROUPS
+from registry.stores.doc_plan import (
+    AWAITING_FIRST_STATUS, FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_METHODS, PLAN_PROPOSED, DocPlanRecord, SiblingTask,
+)
 
 if TYPE_CHECKING:
     from registry.config import PostgresSettings
@@ -60,14 +63,14 @@ class NoDraftEdits(LookupError):
 
 
 class AmbiguousDisplayNo(LookupError):
-    """표시 번호가 여러 검토 건과 맞는다(BUG-004 전에 생겨 아직 정리하지 않은 중복). 표시 번호는 키가 아니라(원칙 13) 어느 건인지
-    고르지 않는다. 중복은 registry reconcile 검사 11이 보고하고 사람이 정리한다."""
+    """표시 번호가 여러 검토 건·문서와 맞는다(BUG-004 전에 생겨 아직 정리하지 않은 중복). 표시 번호는 키가 아니라(원칙 13) 어느 건인지
+    고르지 않는다. 중복은 registry reconcile 검사 11이 보고하고 사람이 정리한다. key_name은 대신 지정할 키 이름이다."""
 
-    def __init__(self, display_no: str, review_ids: list[str]) -> None:
-        super().__init__(f"표시 번호 {display_no}이(가) 여러 건이다({', '.join(review_ids)}). review_id로 지정한다"
+    def __init__(self, display_no: str, review_ids: list[str], key_name: str = "review_id") -> None:
+        super().__init__(f"표시 번호 {display_no}이(가) 여러 건이다({', '.join(review_ids)}). {key_name}로 지정한다"
                          "(중복은 registry reconcile 검사 11로 확인해 정리한다)")
         self.display_no = display_no
-        self.review_ids = review_ids
+        self.review_ids = review_ids  # 문서 번호면 doc_id 목록
 
 
 class PendingDraftEdits(RuntimeError):
@@ -103,6 +106,16 @@ class SourceDocRecord(TypedDict):
     storage_key: str | None  # CR-006. 보관소 키. null이면 보관하지 않은 문서(평가·테스트·이전 전)
     batch_id: str | None  # CR-006. 묶음 업로드(A-26)로 올린 문서의 묶음
     relative_path: str | None  # CR-006. 묶음 안의 정규화한 상대 경로
+    # CR-012 문서 계획(stores/doc_plan.py DocPlanRecord의 열). plan_status가 null이면 계획 전(이 CR 전 문서 포함).
+    # plan_proposal(분할안 전체 사본)은 싣지 않는다: 문서를 읽을 때마다 따라다니지 않게 doc_plan(doc_id)로만 읽는다
+    plan_method: str | None
+    plan_version: str | None
+    candidate_count: int | None
+    plan_signals: dict[str, Any] | None
+    supplier_part_no_withheld: bool
+    plan_status: str | None
+    plan_decided_by: str | None
+    plan_decided_at: str | None
 
 
 class UploadBatchRecord(TypedDict):
@@ -169,6 +182,11 @@ class ReviewTaskRecord(TypedDict):
     dedupe_family: str | None
     dedupe_blocking_key: str | None
     dedupe_watermark: int | None
+    # CR-012 후보 열(stores/doc_plan.py CandidateColumns와 같은 이름). candidate_no가 null이면 계획 전, 블록 id 둘은 single이면 null(M8)
+    candidate_no: int | None
+    candidate_block_ids: list[str] | None
+    common_block_ids: list[str] | None
+    candidate_label: str | None
 
 
 class OpsRepo(Protocol):
@@ -190,7 +208,9 @@ class OpsRepo(Protocol):
         """같은 해시의 이전 문서 중 가장 먼저 올린 것(A-01 duplicate_of). 자기 자신은 빼고 본다."""
         ...
 
-    def task_of_doc(self, doc_id: str) -> ReviewTaskRecord | None: ...
+    def task_of_doc(self, doc_id: str) -> ReviewTaskRecord | None:
+        """tasks_of_doc의 첫 행: 후보 번호가 가장 작은 검토 건(CR-012. 계획 전 문서는 검토 건이 하나라 지금과 같은 결과)."""
+        ...
 
     def create_review_task(self, *, review_id: str, review_no: str, doc_id: str, status: TaskStatus,
                            kind: str = "register") -> None: ...
@@ -281,12 +301,15 @@ class OpsRepo(Protocol):
         """A-07·A-13. 저장분을 review_action(into_action_id).payload의 discarded_edits에 남기고 지운다. 남긴 값을 돌려준다."""
         ...
 
-    def list_documents(self, *, status: str | None, page: int, size: int) -> tuple[list[ReviewTaskRecord], int]:
-        """최근 올린 문서부터."""
+    def list_documents(self, *, status: str | None, page: int, size: int,
+                       plan_state: str | None = None) -> tuple[list[ReviewTaskRecord], int]:
+        """최근 올린 문서부터, 같은 문서 안에서는 후보 번호 순(계획 전 행이 먼저), 같으면 review_id 내림차순.
+        plan_state(CR-012 v1.4, A-11)를 주면 source_doc.plan_status가 그 값인 문서의 검토 건만."""
         ...
 
     def oldest_uploaded(self, limit: int) -> list[ReviewTaskRecord]:
-        """시작 대기(uploaded) 검토 건. 먼저 올린 문서부터 limit건(자동 시작, KAN-96)."""
+        """시작 대기(uploaded) 검토 건. 먼저 올린 문서부터 limit건(자동 시작, KAN-96). 같은 문서 안에서는 후보 번호 순
+        (계획 전 행이 먼저, CR-012 M3). 분할 확인 대기(plan_status=proposed) 문서의 검토 건은 건너뛴다(v1.4)."""
         ...
 
     # ---- B2-FIX-B: 목록(A-11·A-21)의 쪽 단위 묶음 읽기. 단건 메서드(get_source_doc·current_payload·find_earlier_doc·
@@ -307,9 +330,45 @@ class OpsRepo(Protocol):
         """review_id → 마지막 작업(latest_action과 같은 순서). 작업이 없는 건은 빠진다."""
         ...
 
-    def documents_by_ids(self, doc_ids: list[str]) -> list[dict[str, Any]]:
+    def documents_by_ids(self, doc_ids: list[str], *, part_no: str | None = None) -> list[dict[str, Any]]:
         """부품 상세(A-09)의 연결 문서: [{doc_id, doc_no, filename, review_id, review_no, linked_at, storage_key}].
-        이 운영 DB에 없는 문서는 빠진다. storage_key는 views가 source_kind로 바꾸고 응답에서 뺀다(CR-006)."""
+        이 운영 DB에 없는 문서는 빠진다. storage_key는 views가 source_kind로 바꾸고 응답에서 뺀다(CR-006).
+        part_no를 주면 review_task.part_no == part_no인 검토 건(그 품번으로 등록·연결된 건)만 낸다(CR-012 v1.3, A-09).
+        주지 않으면 문서의 검토 건을 모두 낸다(A-33·ontology_views). 순서는 (올린 시각, 후보 번호, review_id)."""
+        ...
+
+    # ---- CR-012: 문서 계획(4.6절). 쓰기는 모두 조건부 갱신 + 한 트랜잭션이고, 지면 아무것도 쓰지 않고 False다
+    def doc_plan(self, doc_id: str) -> DocPlanRecord | None:
+        """문서의 계획 열. 문서가 없거나 계획 전(plan_status null)이면 None. proposed면 plan_method·plan_version 등은 None이다.
+        분할안(plan_proposal)을 읽는 유일한 경로다(get_source_doc 등 문서 조회는 싣지 않는다)."""
+        ...
+
+    def record_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord,
+                    siblings: Sequence[SiblingTask]) -> bool:
+        """확인이 필요 없는 계획(v1.4에서는 single만). plan_status가 비었을 때만 한 트랜잭션으로 쓴다(plan_status=confirmed):
+        문서의 계획 열, 후보 1(first_review_id)의 후보 열(plan["first"], 없으면 candidate_no=1만), 형제 review_task(uploaded)와
+        langsmith_thread. 썼으면 True, 이미 계획·분할안이 있으면 아무것도 쓰지 않고 False."""
+        ...
+
+    def record_proposal(self, doc_id: str, first_review_id: str, proposal: dict[str, Any]) -> bool:
+        """v1.4. plan_status가 비었고 후보 1이 processing일 때만, 한 트랜잭션에서 plan_status=proposed·plan_proposal을 쓰고
+        후보 1을 processing → uploaded(current_stage null)로 바꾼다. 졌으면 아무것도 쓰지 않고 False."""
+        ...
+
+    def confirm_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord, siblings: Sequence[SiblingTask], *,
+                     decided_by: str, decision: dict[str, Any]) -> bool:
+        """v1.4. plan_status == proposed이고 후보 1이 uploaded일 때만, 한 트랜잭션에서 plan_status=confirmed·계획 열·
+        plan_proposal.decision·plan_decided_by/at, 후보 1의 후보 열, 형제 review_task(uploaded)·langsmith_thread를 쓴다.
+        졌으면 아무것도 쓰지 않고 False."""
+        ...
+
+    def resolve_doc_id(self, doc_id_or_no: str) -> str | None:
+        """v1.4. CLI용. doc_id(ULID)나 doc_no(doc-0001)를 받아 doc_id를 돌려준다(resolve_review_id와 같은 방식). 없으면 None,
+        표시 번호가 여러 문서와 맞으면 AmbiguousDisplayNo. 표시 번호는 찾기에만 쓴다(원칙 13)."""
+        ...
+
+    def tasks_of_doc(self, doc_id: str) -> list[ReviewTaskRecord]:
+        """문서의 검토 건 전부. 후보 번호 순(NULL 먼저, nulls_first 명시), 같으면 review_id 순."""
         ...
 
     # ---- CR-006: 원본 보관·묶음 업로드
@@ -341,7 +400,7 @@ class OpsRepo(Protocol):
         ...
 
     def tasks_of_batch(self, batch_id: str) -> list[ReviewTaskRecord]:
-        """A-27. 묶음으로 등록한 문서의 검토 건. relative_path 순(casefold)."""
+        """A-27. 묶음으로 등록한 문서의 검토 건. relative_path 순(casefold), 같은 문서 안에서는 후보 번호 순(NULL 먼저), review_id 순."""
         ...
 
     def list_review_actions(self, review_id: str) -> list[dict[str, Any]]:
@@ -440,10 +499,24 @@ class SourceDocRow(Base):
     storage_key: Mapped[str | None] = mapped_column(String(64))  # CR-006. 보관소 키. null이면 보관하지 않은 문서(평가·테스트·이전 전)
     batch_id: Mapped[str | None] = mapped_column(String(26), index=True)  # CR-006. upload_batch.batch_id(외래 키 없음, H41)
     relative_path: Mapped[str | None]  # CR-006. 묶음 안의 정규화한 상대 경로
+    # CR-012 문서 계획(4.6절). 이전 파일에는 _ADD_COLUMNS가 더한다. plan_status가 null이면 계획 전(이 CR 전 문서 포함)
+    plan_method: Mapped[str | None] = mapped_column(String(16))  # table_rows·sections·single. 확정(confirmed)일 때만 채운다
+    plan_version: Mapped[str | None] = mapped_column(String(32))  # M5. 계획에 쓴 온톨로지 버전
+    candidate_count: Mapped[int | None]
+    plan_signals: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))  # M14
+    # M9. DB 기본값이 있어야 행이 있는 표에 열을 더할 때와 migrate ops-db(없는 NOT NULL 열)에서 막히지 않는다(G40의 유일한 예외)
+    supplier_part_no_withheld: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    plan_status: Mapped[str | None] = mapped_column(String(16))  # proposed(확인 대기)·confirmed
+    # 분할안과 확인 뒤의 decision. 크기가 커서 문서를 읽을 때 따라오지 않는다(deferred). 읽기는 doc_plan(undefer)뿐이다
+    plan_proposal: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), deferred=True)
+    plan_decided_by: Mapped[str | None] = mapped_column(String(200))  # 확인한 사람 이름(표시용, 키 아님). = contracts.REVIEWER_MAX_LEN
+    plan_decided_at: Mapped[str | None]  # 확인 시각(ISO, 다른 시각 열과 같은 형식)
 
 
 class ReviewTaskRow(Base):
     __tablename__ = "review_task"
+    # CR-012. 후보 번호는 문서 안에서 하나씩. null(계획 전)은 여러 개 허용(SQLite·PostgreSQL 공통)
+    __table_args__ = (Index("uq_review_task_doc_candidate", "doc_id", "candidate_no", unique=True),)
     review_id: Mapped[str] = mapped_column(String(26), primary_key=True)
     review_no: Mapped[str] = mapped_column(String(32))
     kind: Mapped[str] = mapped_column(default="register")
@@ -464,6 +537,11 @@ class ReviewTaskRow(Base):
     dedupe_family: Mapped[str | None]  # D3. 마지막 dedupe의 조회 범위(family_root)
     dedupe_blocking_key: Mapped[str | None]  # 그 블로킹 키(None이면 계열 전체)
     dedupe_watermark: Mapped[int | None]  # 마지막 dedupe 노드가 시작될 때의 max(new_part_event.id)
+    # CR-012 후보 열(4.6절). 이전 파일에는 _ADD_COLUMNS가 더한다. candidate_no가 null이면 계획 전, 블록 id 둘은 single이면 null(M8)
+    candidate_no: Mapped[int | None]  # 1부터
+    candidate_block_ids: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    common_block_ids: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    candidate_label: Mapped[str | None] = mapped_column(String(200))  # 화면 표시용
     created_at: Mapped[str] = mapped_column(default=_now)
     updated_at: Mapped[str] = mapped_column(default=_now, onupdate=_now)
 
@@ -704,11 +782,27 @@ _ADD_COLUMNS = (
     ("source_doc", "storage_key", "ALTER TABLE source_doc ADD COLUMN storage_key VARCHAR(64)"),  # CR-006
     ("source_doc", "batch_id", "ALTER TABLE source_doc ADD COLUMN batch_id VARCHAR(26)"),  # CR-006
     ("source_doc", "relative_path", "ALTER TABLE source_doc ADD COLUMN relative_path VARCHAR"),  # CR-006
+    # CR-012 문서 계획(4.6절). 열 하나가 NOT NULL이라 DEFAULT를 함께 준다(SQLite는 기본값 없는 NOT NULL 열을 더하지 못한다)
+    ("source_doc", "plan_method", "ALTER TABLE source_doc ADD COLUMN plan_method VARCHAR(16)"),
+    ("source_doc", "plan_version", "ALTER TABLE source_doc ADD COLUMN plan_version VARCHAR(32)"),
+    ("source_doc", "candidate_count", "ALTER TABLE source_doc ADD COLUMN candidate_count INTEGER"),
+    ("source_doc", "plan_signals", "ALTER TABLE source_doc ADD COLUMN plan_signals JSON"),
+    ("source_doc", "supplier_part_no_withheld",
+     "ALTER TABLE source_doc ADD COLUMN supplier_part_no_withheld BOOLEAN NOT NULL DEFAULT 0"),
+    ("source_doc", "plan_status", "ALTER TABLE source_doc ADD COLUMN plan_status VARCHAR(16)"),
+    ("source_doc", "plan_proposal", "ALTER TABLE source_doc ADD COLUMN plan_proposal JSON"),
+    ("source_doc", "plan_decided_by", "ALTER TABLE source_doc ADD COLUMN plan_decided_by VARCHAR(200)"),
+    ("source_doc", "plan_decided_at", "ALTER TABLE source_doc ADD COLUMN plan_decided_at VARCHAR"),
+    ("review_task", "candidate_no", "ALTER TABLE review_task ADD COLUMN candidate_no INTEGER"),
+    ("review_task", "candidate_block_ids", "ALTER TABLE review_task ADD COLUMN candidate_block_ids JSON"),
+    ("review_task", "common_block_ids", "ALTER TABLE review_task ADD COLUMN common_block_ids JSON"),
+    ("review_task", "candidate_label", "ALTER TABLE review_task ADD COLUMN candidate_label VARCHAR(200)"),
 )
-# 컬럼을 더한 뒤 실행한다(CR-006 H41·H49). 이름은 모델의 인덱스 이름과 같아 create_all로 만든 새 DB에서는 건너뛴다
+# 컬럼을 더한 뒤 실행한다(CR-006 H41·H49, CR-012). 이름은 모델의 인덱스 이름과 같아 create_all로 만든 새 DB에서는 건너뛴다
 _ADD_INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_source_doc_batch_id ON source_doc (batch_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_source_doc_storage_key ON source_doc (storage_key)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_review_task_doc_candidate ON review_task (doc_id, candidate_no)",
 )
 
 # 표시 번호 고유 인덱스(BUG-004 방어, CR-008 P20). (인덱스 이름, 검사할 컬럼, 고정 DDL). 출처는 이 표 하나다(모델 __table_args__에
@@ -755,7 +849,14 @@ def _doc(row: SourceDocRow) -> SourceDocRecord:
     return {"doc_id": row.doc_id, "doc_no": row.doc_no, "filename": row.filename, "path": row.path, "sha256": row.sha256,
             "size_bytes": row.size_bytes, "supplier": row.supplier, "supplier_part_no": row.supplier_part_no,
             "uploaded_at": row.uploaded_at, "storage_key": row.storage_key, "batch_id": row.batch_id,
-            "relative_path": row.relative_path}
+            "relative_path": row.relative_path, **_plan_fields(row)}
+
+
+def _plan_fields(row: SourceDocRow) -> dict[str, Any]:
+    """source_doc의 계획 열 여덟(plan_proposal 제외. SourceDocRecord·DocPlanRecord의 읽기 형태)."""
+    return {"plan_method": row.plan_method, "plan_version": row.plan_version, "candidate_count": row.candidate_count,
+            "plan_signals": row.plan_signals, "supplier_part_no_withheld": row.supplier_part_no_withheld,
+            "plan_status": row.plan_status, "plan_decided_by": row.plan_decided_by, "plan_decided_at": row.plan_decided_at}
 
 
 def _batch(row: UploadBatchRow) -> UploadBatchRecord:
@@ -772,7 +873,9 @@ def _task_record(task: ReviewTaskRow, doc_no: str) -> ReviewTaskRecord:
             "reserved_part_no": task.reserved_part_no, "part_no": task.part_no, "review_round": task.review_round,
             "failed_reason": task.failed_reason, "updated_at": task.updated_at, "queue_group": task.queue_group,
             "dedupe_family": task.dedupe_family, "dedupe_blocking_key": task.dedupe_blocking_key,
-            "dedupe_watermark": task.dedupe_watermark}
+            "dedupe_watermark": task.dedupe_watermark, "candidate_no": task.candidate_no,
+            "candidate_block_ids": task.candidate_block_ids, "common_block_ids": task.common_block_ids,
+            "candidate_label": task.candidate_label}
 
 
 def _action(row: ApiActionRow) -> ActionRecord:
@@ -783,6 +886,9 @@ def _action(row: ApiActionRow) -> ActionRecord:
 
 _TASK_STATUSES = frozenset(get_args(TaskStatus))
 # 검토 건의 마지막 작업 순서(latest_action·latest_actions). 같은 라운드의 작업이 여럿이면 나중에 만든 것(B2-FIX-B에서 동점 규칙을 더함)
+# 같은 문서의 검토 건 순서(CR-012 4.6절): 후보 번호 오름차순, 번호가 없는(계획 전) 행이 먼저. NULL의 기본 위치가 SQLite(앞)와
+# PostgreSQL(뒤)에서 달라 nulls_first()로 명시한다. 같으면 호출하는 쪽이 review_id로 가른다
+_CANDIDATE_ORDER = (ReviewTaskRow.candidate_no.asc().nulls_first(),)
 _LATEST_ACTION_ORDER = (ApiActionRow.review_round.desc(), ApiActionRow.created_at.desc(), ApiActionRow.action_id.desc())
 _TRANSITION_FIELDS = _TASK_FIELDS - {"status"}  # 상태는 to로만 쓴다
 
@@ -1105,9 +1211,17 @@ class SqlOpsRepo:
 
     def task_of_doc(self, doc_id: str) -> ReviewTaskRecord | None:
         with self.read_session() as s:
-            row = s.execute(select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow)
-                            .where(ReviewTaskRow.doc_id == doc_id)).first()
+            row = s.execute(self._doc_tasks(doc_id).limit(1)).first()
             return _task_record(*row) if row else None
+
+    def tasks_of_doc(self, doc_id: str) -> list[ReviewTaskRecord]:
+        with self.read_session() as s:
+            return [_task_record(task, doc_no) for task, doc_no in s.execute(self._doc_tasks(doc_id))]
+
+    @staticmethod
+    def _doc_tasks(doc_id: str) -> Select[tuple[ReviewTaskRow, str]]:
+        return (select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow).where(ReviewTaskRow.doc_id == doc_id)
+                .order_by(*_CANDIDATE_ORDER, ReviewTaskRow.review_id))
 
     def create_review_task(self, *, review_id: str, review_no: str, doc_id: str, status: TaskStatus,
                            kind: str = "register") -> None:
@@ -1444,21 +1558,27 @@ class SqlOpsRepo:
             s.execute(delete(DraftEditRow).where(DraftEditRow.review_id == review_id))
             return drafts
 
-    def list_documents(self, *, status: str | None, page: int, size: int) -> tuple[list[ReviewTaskRecord], int]:
-        query = select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow)
-        counted = select(func.count()).select_from(ReviewTaskRow)
+    def list_documents(self, *, status: str | None, page: int, size: int,
+                       plan_state: str | None = None) -> tuple[list[ReviewTaskRecord], int]:
+        filters: list[ColumnElement[bool]] = []
         if status is not None:
-            query, counted = query.where(ReviewTaskRow.status == status), counted.where(ReviewTaskRow.status == status)
+            filters.append(ReviewTaskRow.status == status)
+        if plan_state is not None:
+            filters.append(SourceDocRow.plan_status == plan_state)
+        query = select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow).where(*filters)
+        counted = select(func.count()).select_from(ReviewTaskRow).join(SourceDocRow).where(*filters)
         with self.read_session() as s:
             total = s.scalar(counted) or 0
-            rows = s.execute(query.order_by(SourceDocRow.uploaded_at.desc(), ReviewTaskRow.review_id.desc())
+            rows = s.execute(query.order_by(SourceDocRow.uploaded_at.desc(), *_CANDIDATE_ORDER,
+                                            ReviewTaskRow.review_id.desc())
                              .offset((page - 1) * size).limit(size)).all()
         return [_task_record(task, doc_no) for task, doc_no in rows], total
 
     def oldest_uploaded(self, limit: int) -> list[ReviewTaskRecord]:
         query = (select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow)
-                 .where(ReviewTaskRow.status == "uploaded")
-                 .order_by(SourceDocRow.uploaded_at, ReviewTaskRow.review_id).limit(limit))
+                 .where(ReviewTaskRow.status == "uploaded",  # NULL(계획 전)은 !=에 맞지 않으므로 is_(None)을 함께 쓴다
+                        or_(SourceDocRow.plan_status.is_(None), SourceDocRow.plan_status != PLAN_PROPOSED))
+                 .order_by(SourceDocRow.uploaded_at, *_CANDIDATE_ORDER, ReviewTaskRow.review_id).limit(limit))
         with self.read_session() as s:
             rows = s.execute(query).all()
         return [_task_record(task, doc_no) for task, doc_no in rows]
@@ -1516,15 +1636,85 @@ class SqlOpsRepo:
         with self.read_session() as s:
             return {row.review_id: _action(row) for row in s.scalars(query)}
 
-    def documents_by_ids(self, doc_ids: list[str]) -> list[dict[str, Any]]:
+    def documents_by_ids(self, doc_ids: list[str], *, part_no: str | None = None) -> list[dict[str, Any]]:
         if not doc_ids:
             return []
+        query = (select(SourceDocRow, ReviewTaskRow).join(ReviewTaskRow).where(SourceDocRow.doc_id.in_(doc_ids))
+                 .order_by(SourceDocRow.uploaded_at, *_CANDIDATE_ORDER, ReviewTaskRow.review_id))
+        if part_no is not None:
+            query = query.where(ReviewTaskRow.part_no == part_no)
         with self.read_session() as s:
-            rows = s.execute(select(SourceDocRow, ReviewTaskRow).join(ReviewTaskRow)
-                             .where(SourceDocRow.doc_id.in_(doc_ids)).order_by(SourceDocRow.uploaded_at)).all()
+            rows = s.execute(query).all()
         return [{"doc_id": d.doc_id, "doc_no": d.doc_no, "filename": d.filename, "review_id": task.review_id,
                  "review_no": task.review_no, "linked_at": task.updated_at, "storage_key": d.storage_key}
                 for d, task in rows]
+
+    # ---- CR-012: 문서 계획(4.6절). 쓰기는 조건부 UPDATE + 한 쓰기 트랜잭션이고, 지면 되돌려 아무것도 남기지 않는다
+
+    def doc_plan(self, doc_id: str) -> DocPlanRecord | None:
+        with self.read_session() as s:
+            row = s.get(SourceDocRow, doc_id, options=[undefer(SourceDocRow.plan_proposal)])
+            if row is None or row.plan_status is None:
+                return None
+            return {**_plan_fields(row), "plan_proposal": row.plan_proposal}  # type: ignore[return-value]
+
+    def record_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord,
+                    siblings: Sequence[SiblingTask]) -> bool:
+        return self._write_plan(doc_id, first_review_id, plan, siblings, awaiting=None, first_status=None)
+
+    def confirm_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord, siblings: Sequence[SiblingTask], *,
+                     decided_by: str, decision: dict[str, Any]) -> bool:
+        return self._write_plan(doc_id, first_review_id, plan, siblings, awaiting=(decided_by, decision),
+                                first_status=AWAITING_FIRST_STATUS)
+
+    def _write_plan(self, doc_id: str, first_review_id: str, plan: DocPlanRecord, siblings: Sequence[SiblingTask], *,
+                    awaiting: tuple[str, dict[str, Any]] | None, first_status: TaskStatus | None) -> bool:
+        """record_plan(awaiting None: plan_status가 비어 있어야 한다)과 confirm_plan(proposed여야 하고 결정을 남긴다)의 공통 몸.
+        문서 갱신이 조건이고(rowcount), 후보 1·형제 쓰기는 그 뒤라 졌으면 아무것도 쓰기 전에 False다. 후보 1이 first_status가 아니면
+        (confirm_plan: uploaded) 문서 갱신까지 되돌린다."""
+        if any(s["review_id"] == first_review_id for s in siblings):
+            raise ValueError("siblings에 후보 1(first_review_id)이 들어 있다. 후보 1의 후보 열은 plan['first']로 준다")
+        try:
+            with self.write_session() as s:
+                if not _claim_plan(s, doc_id, plan, awaiting):
+                    return False
+                first = {"candidate_no": FIRST_CANDIDATE_NO, "candidate_block_ids": None, "common_block_ids": None,
+                         "candidate_label": None, **(plan.get("first") or {})}
+                where = [ReviewTaskRow.review_id == first_review_id, ReviewTaskRow.doc_id == doc_id]
+                if first_status is not None:
+                    where.append(ReviewTaskRow.status == first_status)
+                if s.execute(update(ReviewTaskRow).where(*where).values(**first)).rowcount != 1:  # type: ignore[attr-defined]
+                    if first_status is None:  # 후보 1이 이 문서의 검토 건이 아니다(호출하는 쪽의 실수). 졌다고 숨기지 않는다
+                        raise LookupError(f"문서 {doc_id}에 검토 건 {first_review_id}이(가) 없다")
+                    raise _PlanLost
+                for sibling in siblings:
+                    s.add(ReviewTaskRow(doc_id=doc_id, status="uploaded", kind="register", **sibling))
+        except _PlanLost:
+            return False
+        return True
+
+    def record_proposal(self, doc_id: str, first_review_id: str, proposal: dict[str, Any]) -> bool:
+        stmt = (update(SourceDocRow).where(SourceDocRow.doc_id == doc_id, SourceDocRow.plan_status.is_(None))
+                .values(plan_status=PLAN_PROPOSED, plan_proposal=proposal))
+        try:
+            with self.write_session() as s:
+                if s.execute(stmt).rowcount != 1:  # type: ignore[attr-defined]
+                    return False
+                if not _transition(s, first_review_id, ["processing"], AWAITING_FIRST_STATUS, {"current_stage": None}):
+                    raise _PlanLost
+        except _PlanLost:
+            return False
+        return True
+
+    def resolve_doc_id(self, doc_id_or_no: str) -> str | None:
+        with self.read_session() as s:
+            if s.get(SourceDocRow, doc_id_or_no) is not None:
+                return doc_id_or_no
+            found = list(s.scalars(select(SourceDocRow.doc_id).where(SourceDocRow.doc_no == doc_id_or_no)
+                                   .order_by(SourceDocRow.doc_id)))
+        if len(found) > 1:
+            raise AmbiguousDisplayNo(doc_id_or_no, found, "doc_id")
+        return found[0] if found else None
 
     # ---- CR-006: 원본 보관·묶음 업로드(쓰기는 write_session, 조회는 read_session)
 
@@ -1576,7 +1766,8 @@ class SqlOpsRepo:
         with self.read_session() as s:
             rows = s.execute(select(ReviewTaskRow, SourceDocRow.doc_no, SourceDocRow.relative_path).join(SourceDocRow)
                              .where(SourceDocRow.batch_id == batch_id)).all()
-        ordered = sorted(rows, key=lambda r: ((r[2] or "").casefold(), r[2] or "", r[0].review_id))
+        # 같은 문서(같은 상대 경로) 안에서는 후보 번호 순이다. 후보 번호가 없는 행(계획 전)은 0으로 봐 먼저 둔다(nulls_first와 같다)
+        ordered = sorted(rows, key=lambda r: ((r[2] or "").casefold(), r[2] or "", r[0].candidate_no or 0, r[0].review_id))
         return [_task_record(task, doc_no) for task, doc_no, _ in ordered]
 
     # ---- CR-004 검토 대기열(U1)
@@ -1737,6 +1928,34 @@ def _transition(s: Session, review_id: str, from_: Collection[TaskStatus], to: T
             .where(ReviewTaskRow.review_id == review_id, ReviewTaskRow.status.in_(sorted(statuses)))
             .values(status=to, updated_at=_now(), **fields))
     return s.execute(stmt).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
+
+
+class _PlanLost(Exception):
+    """계획 쓰기에 졌다(조건이 맞지 않음). 쓰기 트랜잭션을 롤백하려고 던지고 바깥에서 False로 바꾼다. 밖으로 새지 않는다."""
+
+
+def _claim_plan(s: Session, doc_id: str, plan: DocPlanRecord, awaiting: tuple[str, dict[str, Any]] | None) -> bool:
+    """문서의 계획 열을 조건부로 쓴다(CR-012 record_plan·confirm_plan). awaiting이 None이면 plan_status가 비었을 때만,
+    (결정자, 결정)이면 proposed일 때만 쓰고(plan_proposal.decision·plan_decided_by/at 포함) 이겼으면 True. 졌으면 아무것도 쓰지 않는다."""
+    if plan["plan_method"] not in PLAN_METHODS:
+        raise ValueError(f"알 수 없는 plan_method: {plan['plan_method']!r}")
+    values: dict[str, Any] = {"plan_method": plan["plan_method"], "plan_version": plan["plan_version"],
+                              "candidate_count": plan["candidate_count"], "plan_signals": plan["plan_signals"],
+                              "supplier_part_no_withheld": plan["supplier_part_no_withheld"],
+                              "plan_status": PLAN_CONFIRMED}
+    if awaiting is None:
+        waiting = SourceDocRow.plan_status.is_(None)
+    else:
+        decided_by, decision = awaiting
+        current = s.execute(select(SourceDocRow.plan_status, SourceDocRow.plan_proposal)
+                            .where(SourceDocRow.doc_id == doc_id)).first()
+        if current is None or current.plan_status != PLAN_PROPOSED:
+            return False
+        waiting = SourceDocRow.plan_status == PLAN_PROPOSED
+        values |= {"plan_proposal": {**(current.plan_proposal or {}), "decision": decision},
+                   "plan_decided_by": decided_by, "plan_decided_at": _now()}
+    return s.execute(update(SourceDocRow).where(SourceDocRow.doc_id == doc_id, waiting)
+                     .values(**values)).rowcount == 1  # type: ignore[attr-defined, no-any-return]  # CursorResult
 
 
 def _claim(s: Session, review_id: str, from_: Collection[TaskStatus]) -> None:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unicodedata
 
+MIN_TERM_LENGTH = 2  # property_seen이 무시하는 짧은 표기의 기준(PRD 10.5절 '정규화 후 2자 미만'). settings 검사도 같은 값을 쓴다
+
 # U+2212(마이너스 기호)는 Pd가 아니고 NFKC 뒤에도 남지만 품번에서는 하이픈으로 쓰인다
 _PART_NO_DROP = frozenset(" \t\r\n-./\u2212")
 

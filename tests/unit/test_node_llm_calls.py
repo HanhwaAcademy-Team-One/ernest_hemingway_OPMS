@@ -74,7 +74,7 @@ def test_each_node_run_calls_the_llm_at_most_once(stem: str, tmp_path: Path) -> 
                           products=InMemoryProductRepo.from_seed(ontology.compiled, SEED_DIR, fmt=part_no_format()),
                           llm=CountingLLM(gold_llm, counter),
                           llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
-                          parsers=build_parsers(settings.upload), review_mode="interrupt")
+                          parsers=build_parsers(settings.upload, settings.split), review_mode="interrupt")
     graph = build_graph({name: counted(name, fn, counter) for name, fn in NODES.items()}).compile(
         checkpointer=InMemorySaver())
     try:

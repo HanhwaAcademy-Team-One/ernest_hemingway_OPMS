@@ -9,6 +9,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from registry.sources.store import KEY_PATTERN, ext_of_key
+from registry.text_safety import strip_category_c
 
 SourceKindName = Literal["text", "spreadsheet"]
 SOURCE_KINDS: tuple[SourceKindName, ...] = ("text", "spreadsheet")  # contracts.SourceKind와 같다(get_args 비교 테스트)
@@ -30,6 +31,7 @@ MEDIA: dict[str, Media] = {
     "md": Media("text", "text/markdown"),
     "txt": Media("text", "text/plain"),
     "xlsx": Media("spreadsheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "csv": Media("text", "text/csv"),
     "zip": Media(None, "application/zip"),
 }
 
@@ -44,7 +46,7 @@ def source_kind_of(storage_key: str | None) -> SourceKindName | None:
 def safe_filename(filename: str, ext: str, max_name_chars: int) -> str:
     """H16: NFC → 범주 C 제거 → 경로 구분자 '_' → 앞뒤 공백·점 제거 → 확장자를 지키며 max_name_chars로 자름 →
     저장 확장자로 끝나지 않으면 붙임 → 비면 download.{ext}."""
-    name = "".join(ch for ch in unicodedata.normalize("NFC", filename) if not unicodedata.category(ch).startswith("C"))
+    name = strip_category_c(unicodedata.normalize("NFC", filename))
     for sep in PATH_SEPARATORS:
         name = name.replace(sep, "_")
     name = EDGE_JUNK.sub("", name)

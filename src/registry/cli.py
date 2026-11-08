@@ -8,15 +8,16 @@ import json
 import sys
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, cast
 
 import typer
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tracers.langchain import wait_for_all_tracers
 from pydantic import TypeAdapter, ValidationError
 
-from registry import service
+from registry import service, split_report
 from registry.config import PROJECT_ROOT, Settings, get_settings
 from registry.context import (
     Backend, RegistryContext, build_backend, build_context, open_graph, require,
@@ -33,9 +34,12 @@ from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
 from registry.proposals.records import DecisionAudit, DecisionRecord, ProposalRecord
 from registry.stores.neo4j_client import Neo4jClient
-from registry.stores.ops_repo import AmbiguousDisplayNo, SqlOpsRepo, TaskStatus
+from registry.stores.ops_repo import AmbiguousDisplayNo, SourceDocRecord, SqlOpsRepo, TaskStatus
 from registry.sources.audit import SourceFindings
+from registry.split import InvalidSplitDecision, SplitDecision, SplitTooFew
+from registry.split.model import SplitUse
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
+from registry.stores.plan_audit import PlanFindings  # CR-012 검사 15
 from registry.stores.registry_audit import ProvenanceFindings
 from registry.uploads import policy
 
@@ -61,6 +65,17 @@ migrate_app = typer.Typer(no_args_is_help=True, help=f"저장된 데이터 모�
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
+
+
+class SplitUseChoice(str, Enum):
+    """split confirm --use의 선택지. 값은 split.model.SplitUse와 같다(Typer가 검사한다, 테스트가 get_args로 비교한다)."""
+
+    proposal = "proposal"
+    alternative = "alternative"
+
+
+split_app = typer.Typer(no_args_is_help=True, help="분할 확인(CR-012): 한 문서에 부품이 여럿일 수 있을 때 나눌지 확인한다")
+app.add_typer(split_app, name="split")
 
 
 @app.callback()
@@ -139,7 +154,8 @@ def run(
     supplier_part_no: Annotated[str | None, typer.Option(help="협력사 품번")] = None,
 ) -> None:
     """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다.
-    웹 업로드와 같은 정책(확장자 md·txt·xlsx, upload.max_bytes·max_name_chars)을 거쳐 원본을 보관소(SOURCE_STORE_DIR)에 복사한 뒤
+    여러 부품일 수 있는 문서(CR-012)는 분할 확인 대기로 멈춘다: 분할안 표와 다음 명령(registry split confirm)을 출력하고 종료 코드 0.
+    웹 업로드와 같은 정책(확장자 md·txt·xlsx·csv, upload.max_bytes·max_name_chars)을 거쳐 원본을 보관소(SOURCE_STORE_DIR)에 복사한 뒤
     처리한다(CR-006 H9). 그래서 원본 파일을 고치거나 옮겨도 retry는 보관본을 읽는다."""
     if not path.is_file():
         raise typer.BadParameter(f"파일이 없습니다: {path}")
@@ -158,7 +174,23 @@ def run(
                 typer.echo(f"검토 건 {review_id}은(는) 서버가 먼저 처리를 시작했습니다(지금 {exc.status}). "
                            "문서 현황에서 확인하세요", err=True)
                 raise typer.Exit(1) from exc
-            _report(service.start_document(graph, ctx, review_id))
+            _finish(ctx, service.start_document(graph, ctx, review_id))
+
+
+def _finish(ctx: RegistryContext, result: service.RunResult) -> None:
+    """run·retry의 출력. 분할 확인 대기(CR-012)로 끝났으면 그래프를 돌리지 않았으므로 payload 대신 분할안 표와 다음 명령을
+    보인다(종료 코드 0: 오류가 아니라 사람의 확인을 기다리는 정상 상태다)."""
+    if not result.plan_pending:
+        _report(result)
+        return
+    ops = require(ctx.ops, "ops")
+    task = ops.get_review_task(result.review_id)
+    doc = ops.get_source_doc(task["doc_id"]) if task else None
+    plan = ops.doc_plan(doc["doc_id"]) if doc else None
+    if doc is None or plan is None or not plan.get("plan_proposal"):
+        raise RuntimeError(f"검토 건 {result.review_id}의 분할안을 운영 DB에서 읽을 수 없다")
+    for line in split_report.proposal_lines(doc, plan):
+        typer.echo(line)
 
 
 def _read_upload(path: Path, settings: Settings) -> tuple[str, str, bytes]:
@@ -324,7 +356,101 @@ def retry(
         if from_processing:
             typer.echo(FROM_PROCESSING_DURABLE_NOTE if _uses_durable_queue(ctx) else FROM_PROCESSING_WARNING, err=True)
         review_id = _claim(ctx, review, RETRY_FROM_PROCESSING if from_processing else RETRY_FROM)
-        _report(service.retry_run(graph, ctx, review_id))
+        _finish(ctx, service.retry_run(graph, ctx, review_id))
+
+
+# ---------------------------------------------------------------- 분할 확인(CR-012 3.4·4.3절)
+
+
+def _split_doc(ctx: RegistryContext, document: str) -> SourceDocRecord:
+    """doc_no(doc-0001) 또는 doc_id → 문서. 표시 번호는 찾기에만 쓴다(원칙 13). 없거나 모호하면 안내와 종료 코드 1."""
+    ops = require(ctx.ops, "ops")
+    try:
+        doc_id = ops.resolve_doc_id(document)
+    except AmbiguousDisplayNo as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    doc = ops.get_source_doc(doc_id) if doc_id else None
+    if doc is None:
+        typer.echo(f"문서를 찾을 수 없습니다: {_esc(document)}", err=True)
+        raise typer.Exit(1)
+    return doc
+
+
+@split_app.command("show")
+def split_show(document: Annotated[str, typer.Argument(help="doc_id 또는 doc_no(doc-0001)")]) -> None:
+    """분할안(권고, 이유, 후보 번호·표시 이름·자기 블록 수)을 보인다. 확인했으면 결정도 보인다."""
+    with _pipeline() as (_graph, ctx):
+        doc = _split_doc(ctx, document)
+        plan = require(ctx.ops, "ops").doc_plan(doc["doc_id"])
+        if plan is None or not plan.get("plan_proposal"):
+            typer.echo(f"문서 {doc['doc_no']}에는 분할안이 없습니다(확인이 필요 없었거나 아직 계획하지 않았다)", err=True)
+            raise typer.Exit(1)
+        for line in split_report.proposal_lines(doc, plan):
+            typer.echo(line)
+
+
+def _exclude_numbers(value: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in value.split(",") if part.strip())
+    except ValueError as exc:
+        raise typer.BadParameter("쉼표로 구분한 후보 번호여야 합니다(예: 3,5)", param_hint="--exclude") from exc
+
+
+@split_app.command("confirm")
+def split_confirm(
+    document: Annotated[str, typer.Argument(help="doc_id 또는 doc_no(doc-0001)")],
+    reviewer: Annotated[str, typer.Option(callback=_check_reviewer, help=f"확인하는 사람 이름(1~{REVIEWER_MAX_LEN}자)")],
+    no_split: Annotated[bool, typer.Option("--no-split", help="나누지 않는다(문서 전체가 후보 1개)")] = False,
+    use: Annotated[SplitUseChoice, typer.Option(help="규칙이 물러난 안으로 나누려면 alternative")] = SplitUseChoice.proposal,
+    exclude: Annotated[str, typer.Option(help="나누는 안에서 뺄 후보 번호(쉼표). 뺀 후보의 블록은 모든 후보의 공통 블록이 된다")] = "",
+    run: Annotated[bool, typer.Option("--run", help="확정한 뒤 이 문서의 uploaded 검토 건을 후보 번호 순으로 바로 처리한다")] = False,
+) -> None:
+    """분할안을 확인한다: 이대로 나누기(기본) / 나누지 않기(--no-split) / 후보 빼기(--exclude).
+
+    확정하면 형제 검토 건이 uploaded로 생긴다. 서버 자동 시작이 켜져 있으면 서버가 이어서 처리하고, --run이면 이 명령이
+    후보 번호 순으로 직접 처리한다(서버가 먼저 잡은 건은 건너뛴다)."""
+    decision = SplitDecision(action="no_split" if no_split else "split", use=cast(SplitUse, use.value),
+                             exclude=_exclude_numbers(exclude))
+    with _pipeline() as (graph, ctx), _part_no_errors():
+        doc = _split_doc(ctx, document)
+        try:
+            service.confirm_split(ctx, doc["doc_id"], decision, decided_by=reviewer)
+        except service.SplitNotPending as exc:
+            typer.echo(f"{exc} (이미 확인했거나, 후보 1이 처리 중이거나, 분할 확인이 필요하지 않은 문서입니다)", err=True)
+            raise typer.Exit(1) from exc
+        except SplitTooFew as exc:
+            typer.echo(f"{exc}. 나누지 않으려면 --no-split을 쓰세요", err=True)
+            raise typer.Exit(1) from exc
+        except InvalidSplitDecision as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+        failed = _run_candidates(graph, ctx, doc["doc_id"]) if run else 0
+        for line in split_report.candidate_lines(require(ctx.ops, "ops").tasks_of_doc(doc["doc_id"])):
+            typer.echo(line)
+        if failed:
+            raise typer.Exit(1)
+
+
+def _run_candidates(graph: service.Graph, ctx: RegistryContext, doc_id: str) -> int:
+    """확정한 문서의 uploaded 검토 건을 후보 번호 순으로 claim_review → start_document 한다(run과 같은 진입). 서버가 먼저 잡은
+    건은 건너뛰고 알린다. 한 후보가 실패해도(그 검토 건은 failed로 기록된다) 다음 후보를 돌린다. 실패한 후보 수를 돌려준다."""
+    failed = 0
+    for task in require(ctx.ops, "ops").tasks_of_doc(doc_id):
+        if task["status"] != "uploaded":
+            continue
+        try:
+            service.claim_review(ctx, task["review_id"], from_={"uploaded"})
+        except service.ReviewBusy as exc:
+            typer.echo(f"{task['review_no']}: 서버가 먼저 처리를 시작했습니다(지금 {exc.status}). 건너뜁니다", err=True)
+            continue
+        try:
+            service.start_document(graph, ctx, task["review_id"])
+        except Exception as exc:  # 그 검토 건은 _drive가 failed로 기록했다. 다음 후보를 이어 돌린다
+            failed += 1
+            typer.echo(f"{task['review_no']}: 처리 실패 {type(exc).__name__}: {_esc(str(exc))[:200]} "
+                       f"(`registry retry {task['review_no']}`로 이어 간다)", err=True)
+    return failed
 
 
 @app.command()
@@ -334,7 +460,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
               verify_sources: Annotated[bool, typer.Option(
         "--verify-sources", help="보관 원본 전체를 읽어 SHA-256을 기록과 비교한다(검사 10b'. 기본은 크기만)")] = False) -> None:
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
-    원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12, 작업 큐 검사 13(영속 큐일 때)).
+    원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12, 작업 큐 검사 13(영속 큐일 때),
+    웹 판단 기록 검사 14, 문서 계획 검사 15(보고만, 분할 확인 대기가 오래된 문서는 정보)).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate schema --apply → registry migrate reservations --apply →
     registry migrate parts --apply →
@@ -364,7 +491,8 @@ def reconcile(apply: Annotated[bool, typer.Option(
            "sources": _sources_json(report.sources),
            "display_numbers": report.display_numbers, "idle_processing": report.idle_processing,
            "jobs": _jobs_json(report.jobs),
-           "proposal_decisions": _decisions_json(report.proposal_decisions)})
+           "proposal_decisions": _decisions_json(report.proposal_decisions),
+           "doc_plans": _doc_plans_json(report.doc_plans)})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -372,7 +500,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
 def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
     found = report.reservations
     if not report.problems:
-        return ["어긋난 건 없음", *_waiting_lines(report.proposal_decisions)]
+        return ["어긋난 건 없음", *_waiting_lines(report.proposal_decisions), *_stale_plan_lines(report.doc_plans)]
     lines = [f"어긋난 건 {report.problems}건"]
     if report.mismatched:
         lines.append(f"- 등록 기록 누락 {len(report.mismatched)}건" + (f", 다시 기록 {len(report.applied)}건" if apply else
@@ -393,7 +521,43 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
                      "`registry retry <review_no>`로 이어 간다")
     return (lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
             + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report)
-            + _job_lines(report) + _decision_lines(report.proposal_decisions) + _waiting_lines(report.proposal_decisions))
+            + _job_lines(report) + _decision_lines(report.proposal_decisions) + _plan_lines(report.doc_plans)
+            + _waiting_lines(report.proposal_decisions) + _stale_plan_lines(report.doc_plans))
+
+
+def _doc_plans_json(found: PlanFindings) -> dict[str, Any]:
+    return {"count_mismatch": found.count_mismatch, "numbering": found.numbering, "missing_blocks": found.missing_blocks,
+            "proposed_shape": found.proposed_shape, "stale_proposals": found.stale_proposals}
+
+
+def _doc_nos(rows: list[dict[str, Any]]) -> str:
+    return ", ".join(_esc(row["doc_no"]) for row in rows)
+
+
+def _plan_lines(found: PlanFindings) -> list[str]:
+    """문서 계획 검사 15a~15d(CR-012). 모두 보고만 한다(--apply도 고치지 않는다. 사람이 판단한다)."""
+    lines = []
+    if found.count_mismatch:
+        lines.append(f"- 15 확정 문서의 검토 건 수가 후보 수와 다름 {len(found.count_mismatch)}건({_doc_nos(found.count_mismatch)}). "
+                     "보고만 한다. 형제를 만드는 쓰기는 한 트랜잭션이라 정상 흐름에서는 생기지 않는다")
+    if found.numbering:
+        lines.append(f"- 15 확정 문서의 후보 번호가 1..N이 아님 {len(found.numbering)}건({_doc_nos(found.numbering)}). 보고만 한다")
+    if found.missing_blocks:
+        lines.append(f"- 15 여러 부품 문서인데 후보 블록이 빈 검토 건이 있음 {len(found.missing_blocks)}건"
+                     f"({_doc_nos(found.missing_blocks)}). 보고만 한다")
+    if found.proposed_shape:
+        lines.append(f"- 15 분할 확인 대기 문서의 모양이 다름(검토 건이 하나가 아니거나 후보 1이 uploaded가 아님) "
+                     f"{len(found.proposed_shape)}건({_doc_nos(found.proposed_shape)}). 보고만 한다")
+    return lines
+
+
+def _stale_plan_lines(found: PlanFindings) -> list[str]:
+    """검사 15e: 확인을 잊은 문서(정보. 어긋남 수에 넣지 않는다)."""
+    if not found.stale_proposals:
+        return []
+    shown = ", ".join(f"{_esc(row['doc_no'])}({row['days']}일)" for row in found.stale_proposals)
+    return [f"정보: 분할 확인 대기가 오래된 문서 {len(found.stale_proposals)}건({shown}). `registry split show <문서>`로 보고 "
+            "`registry split confirm`으로 확인한다"]
 
 
 def _decisions_json(audit: DecisionAudit) -> dict[str, Any]:

@@ -483,6 +483,33 @@ class UploadBatchRef(ContractModel):
     filename: str  # 압축 파일의 표시 이름 또는 폴더 이름(표시용)
 
 
+CandidateSplitMethod = Literal["table_rows", "sections"]  # CR-012 v1.3. 계약에는 single이 나오지 않는다(후보가 하나면 candidate가 null)
+
+
+class CandidateInfo(ContractModel):
+    """한 문서에서 나온 여러 후보 중 이 검토 건의 자리(CR-012). 후보가 2개 이상인 문서만 채운다."""
+
+    candidate_no: int
+    candidate_count: int  # 2 이상
+    label: str | None  # 문서 텍스트에서 만든 표시 이름. 화면은 텍스트로만 그린다
+    split_method: CandidateSplitMethod
+    common_block_ids: list[str]  # 검토 화면이 공통 블록을 흐리게 그린다(판단 아님)
+    supplier_part_no_withheld: bool  # 여러 부품 문서라 협력사 품번(입력값·문서값)을 쓰지 않았다(M9)
+
+
+class CandidateSummary(ContractModel):
+    """A-03에서 같은 문서의 후보를 한 줄로 보인다(CR-012)."""
+
+    review_id: str
+    review_no: str
+    candidate_no: int
+    label: str | None
+    status: DocStatus
+    current_stage: PipelineStage | None
+    class_code: str | None
+    part_no: str | None
+
+
 class DocumentView(ContractModel):
     doc_id: str
     doc_no: str
@@ -509,6 +536,71 @@ class DocumentView(ContractModel):
     source_kind: SourceKind | None = None  # 보관된 원본의 종류. null이면 보관되지 않았다(A-24·A-25는 404 SOURCE_NOT_STORED, CR-006)
     batch: UploadBatchRef | None = None  # 묶음 업로드(A-26)로 올린 문서면 그 묶음. 단건 업로드(A-01)·CLI는 null
     relative_path: str | None = None  # 묶음 안의 정규화한 상대 경로(표시용, '/' 구분). 묶음이 아니면 null
+    # CR-012(다중 후보). 값은 api/views.py·split_views.py가 채운다
+    candidate: CandidateInfo | None = None  # 후보가 2개 이상인 문서만. 계획 전·이전 문서·single은 null
+    candidates: list[CandidateSummary] = Field(default_factory=list)  # A-03에서만, 후보가 2개 이상일 때만(목록 A-11은 빈 목록)
+    plan_state: Literal["proposed", "confirmed"] | None = None  # 문서의 분할 계획 상태. proposed면 화면이 '분할 확인 필요'(v1.4)
+
+
+# CR-012 v1.4 분할 확인(A-36·A-37)
+SPLIT_EXCLUDE_MAX = 50  # settings split.max_candidates와 같다(테스트가 비교한다)
+SplitReasonCode = Literal[
+    "multiple_candidates", "multiple_part_tables", "table_and_sections", "hidden_headings",
+    "no_shared_property", "class_rows_without_item_column", "unclassified_table_rows",
+]  # split.SplitReason(U2c)과 같다(get_args 비교 테스트)
+SplitAllowed = Literal["split_proposal", "split_alternative", "no_split"]
+
+
+class SplitReason(ContractModel):
+    code: SplitReasonCode
+    message: str  # 서버가 만든 문구(화면은 그리기만)
+
+
+class SplitCandidateView(ContractModel):
+    candidate_no: int
+    label: str | None  # 문서 텍스트다. 화면은 텍스트로만 그린다
+    block_ids: list[str]
+
+
+class SplitOptionView(ContractModel):
+    method: CandidateSplitMethod
+    candidates: list[SplitCandidateView]
+    common_block_ids: list[str]
+
+
+class SplitDecisionRecord(ContractModel):
+    """확인된 분할안에서 무엇을 골랐는지·누가·언제."""
+
+    action: Literal["split", "no_split"]
+    use: Literal["proposal", "alternative"]
+    exclude: list[int]
+    reviewer: str
+    decided_at: str  # UTC 초 단위 ISO(표시용)
+
+
+class SplitProposalView(ContractModel):
+    """A-36. 여러 부품일 수 있는 문서의 분할안(운영 DB plan_proposal)."""
+
+    doc_id: str
+    doc_no: str
+    filename: str
+    plan_state: Literal["proposed", "confirmed"]
+    recommended: Literal["table_rows", "sections", "single"]
+    proposal: SplitOptionView | None
+    alternative: SplitOptionView | None
+    reasons: list[SplitReason]
+    blocks: list[BlockView]  # 기존 BlockView 재사용(payload 모양은 그대로)
+    allowed: list[SplitAllowed]  # 서버가 정한 허용 동작
+    decision: SplitDecisionRecord | None  # 확인됐으면 그 기록
+
+
+class SplitDecisionIn(ContractModel):
+    """A-37 요청."""
+
+    action: Literal["split", "no_split"]
+    use: Literal["proposal", "alternative"] = "proposal"
+    exclude: list[int] = Field(default_factory=list, max_length=SPLIT_EXCLUDE_MAX)  # 분할안 후보 번호
+    reviewer: Reviewer  # A-06 등과 같은 타입·검사
 
 
 class DraftView(ReviewPayload):
@@ -1332,6 +1424,7 @@ REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     RecheckIn, ReviewQueueQuery,  # CR-004
     PartSearchIn,  # CR-005
     ProposalDecisionIn,  # CR-010
+    SplitDecisionIn,  # CR-012
 )
 RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ReviewPayload, DraftView, DocumentView, DocumentPage, ActionView, PartSummary, PartPage, PartView,
@@ -1341,4 +1434,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     SourceTextView, UploadBatchView,  # CR-006
     OntologyVersionPage, OntologyVersionView, OntologySchemaView, OntologyDiffView,  # CR-007
     ProposalGraphView, ProposalDecisionResult, OntologyProposalPage,  # CR-010
+    SplitProposalView,  # CR-012
 )

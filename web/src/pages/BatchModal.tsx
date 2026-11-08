@@ -1,8 +1,10 @@
 // 묶음 업로드 한 건(CR-006 A-27)을 보이는 창. 문서 수·건너뜀 목록·압축 원본 내려받기(A-28)는 서버 값으로만 그린다.
 // 건너뜀 판정은 서버가 했다. 화면은 이유 코드를 표시 이름으로 바꿔 보일 뿐이다.
+// 여러 부품이 든 파일은 documents에 검토 건이 여러 줄로 나온다(CR-012). 개수는 파일(doc_id) 기준이고 줄마다 '후보 n/N'을 붙인다.
 import { useEffect, useState } from 'react';
 import { downloadBatchSource, getUploadBatch } from '../api/client';
 import type { BatchSkipView, UploadBatchRef, UploadBatchView } from '../contract.gen';
+import CandidateTag from '../components/CandidateTag';
 import { Button, DownloadButton, ErrorBanner, Modal, asError, formatDate, type ShownError } from '../components/ui';
 
 /** 건너뜀 이유의 표시 이름(계약 BatchSkipReason 전부) */
@@ -35,6 +37,7 @@ export default function BatchModal({ batch, onClose }: { batch: UploadBatchRef; 
     return () => { alive = false; };
   }, [batch.batch_id]);
 
+  const files = view ? new Set(view.documents.map((d) => d.doc_id)).size : 0;
   return (
     <Modal icon={batch.kind === 'archive' ? 'folder_zip' : 'folder'} title={`묶음 ${batch.filename}`} onClose={onClose}
       footer={<Button onClick={onClose}>닫기</Button>}>
@@ -47,7 +50,10 @@ export default function BatchModal({ batch, onClose }: { batch: UploadBatchRef; 
             <dt className="text-outline">협력사</dt><dd className="text-on-surface">{view.supplier ?? '사내 문서'}</dd>
             <dt className="text-outline">상태</dt><dd className="text-on-surface">{STATUS_LABEL[view.status]}</dd>
             <dt className="text-outline">올린 시각</dt><dd className="text-on-surface font-tabular-data">{formatDate(view.uploaded_at)}</dd>
-            <dt className="text-outline">문서</dt><dd className="text-on-surface font-semibold">{view.documents.length}건</dd>
+            <dt className="text-outline">문서</dt><dd className="text-on-surface font-semibold">{files}건 <span className="font-normal text-outline">(파일 수 기준)</span></dd>
+            {view.documents.length !== files && (
+              <><dt className="text-outline">검토 건</dt><dd className="text-on-surface font-semibold">{view.documents.length}건 <span className="font-normal text-outline">(여러 부품이 든 파일은 부품마다 한 건)</span></dd></>
+            )}
             <dt className="text-outline">건너뜀</dt><dd className="text-on-surface font-semibold">{view.skipped.length}건</dd>
           </dl>
           {view.archive_stored && (
@@ -55,6 +61,16 @@ export default function BatchModal({ batch, onClose }: { batch: UploadBatchRef; 
               <span className="font-body-sm text-body-sm text-on-surface">압축 원본 내려받기</span>
               <DownloadButton label="압축 원본 내려받기" fetcher={() => downloadBatchSource(view.batch_id)} />
             </div>
+          )}
+          {view.documents.length > 0 && (
+            <ul aria-label="묶음 문서" className="max-h-48 overflow-y-auto flex flex-col divide-y divide-surface-container rounded bg-slate-sunk">
+              {view.documents.map((d) => (
+                <li key={d.review_id} className="flex items-center justify-between gap-space-sm px-space-sm py-1">
+                  <span className="font-tabular-data text-label-sm text-on-surface break-all min-w-0">{d.relative_path ?? d.filename}</span>
+                  <CandidateTag candidate={d.candidate} showLabel={false} />
+                </li>
+              ))}
+            </ul>
           )}
           {view.skipped.length > 0 && (
             <div className="flex flex-col gap-1">

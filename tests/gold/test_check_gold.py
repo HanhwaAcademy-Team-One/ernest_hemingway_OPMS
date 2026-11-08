@@ -8,11 +8,12 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
 from registry.config import PROJECT_ROOT
+from registry.split.model import OptionMethod
 
 
 def _load_script() -> ModuleType:
@@ -26,10 +27,14 @@ def _load_script() -> ModuleType:
 check_gold = _load_script()
 
 
+def test_plan_methods_come_from_the_split_model() -> None:
+    assert check_gold.PLAN_METHODS == set(get_args(OptionMethod))
+
+
 def test_repository_gold_passes() -> None:
     stems, errors = check_gold.check()
     assert errors == []
-    assert len(stems) == 8
+    assert len(stems) == 10  # 단일 형식 8 + 다중 후보 형식 2(spec_09·spec_10)
 
 
 @pytest.fixture
@@ -69,10 +74,45 @@ BROKEN: dict[str, tuple[str, Callable[[Any], None], str]] = {
     "명세 밖 속성": (LLM, _set_first_extract("prop_key", "headHeight"), "명세에 없는 속성"),
 }
 
+MULTI = "data/gold/spec_09_mixed_table.json"
+MULTI_LLM = "data/gold/spec_09_mixed_table.llm.json"
 
-@pytest.mark.parametrize("case", list(BROKEN))
+
+def _plan_row(index: int, change: Callable[[dict[str, Any]], None]) -> Callable[[Any], None]:
+    def edit(d: Any) -> None:
+        change(d["plan"]["candidates"][index])
+    return edit
+
+
+def _candidate_extract(index: int, field: str, value: Any) -> Callable[[Any], None]:
+    def edit(d: Any) -> None:
+        d["candidates"][index]["extract"][0]["props"][0][field] = value
+    return edit
+
+
+BROKEN_MULTI: dict[str, tuple[str, Callable[[Any], None], str]] = {
+    "다중 형식에 단일 형식 키가 섞임": (MULTI, lambda d: d.update(class_code="HexBolt"), "섞여 있다"),
+    "단일 형식에 candidates가 섞임": (GOLD, lambda d: d.update(candidates=[]), "섞여 있다"),
+    "단일 gold에 다중 llm": (LLM, lambda d: (d.clear(), d.update(candidates=[])), "맞지 않는다"),
+    "다중 gold에 단일 llm": (MULTI_LLM, lambda d: (d.clear(), d.update(class_mapping=None, extract=[])), "맞지 않는다"),
+    "llm 후보 수 불일치": (MULTI_LLM, lambda d: d["candidates"].pop(), "gold candidates 5개와 다르다"),
+    "plan 후보 수 불일치": (MULTI, lambda d: d["plan"].update(candidate_count=4), "plan.candidate_count"),
+    "gold 후보 수가 plan과 다름": (MULTI, lambda d: d["candidates"].pop(), "plan.candidates(5개)와 다르다"),
+    "plan 후보 번호가 1..N이 아님": (MULTI, _plan_row(0, lambda row: row.update(candidate_no=7)), "1..N"),
+    "plan 자기 블록이 겹침": (MULTI, _plan_row(1, lambda row: row["block_ids"].append("r4")), "여러 후보에 겹친다"),
+    "plan 공통 블록이 다른 후보의 자기 블록": (MULTI, _plan_row(0, lambda row: row["common_block_ids"].append("r5")),
+                                 "다른 후보의 자기 블록"),
+    "plan 키가 다름": (MULTI, lambda d: d["plan"].pop("reasons"), "plan 키"),
+    "후보 항목 키가 다름": (MULTI, lambda d: d["candidates"][2].pop("traps"), "후보 항목의 키"),
+    "must_contain이 plan 밖 블록": (MULTI, lambda d: d["candidates"][0]["checkpoints"]["parse"]["parse"]["must_contain"].append(
+        {"block_id": "r5", "text_has": "육각볼트"}), "plan의 자기·공통 블록에 없다"),
+    "후보의 원문에 없는 인용": (MULTI_LLM, _candidate_extract(2, "raw_text", "M99x99"), "spec_09_mixed_table#3"),
+}
+
+
+@pytest.mark.parametrize("case", [*BROKEN, *BROKEN_MULTI])
 def test_broken_gold_is_reported(root: Path, case: str) -> None:
-    rel, change, expected = BROKEN[case]
+    rel, change, expected = (BROKEN | BROKEN_MULTI)[case]
     _edit(root / rel, change)
     _, errors = check_gold.check(root)
     assert any(expected in e for e in errors), errors
@@ -82,4 +122,18 @@ def test_missing_pair_is_reported(root: Path) -> None:
     (root / LLM).unlink()
     stems, errors = check_gold.check(root)
     assert "spec_03_bom_sts" not in stems
+    assert any("짝이 없다" in e for e in errors)
+
+
+def test_multi_candidate_gold_is_checked_per_candidate(root: Path) -> None:
+    """다중 형식은 후보마다 단일 형식과 같은 검사를 돈다: 후보 하나의 정답이 틀리면 그 후보만 지목한다."""
+    _edit(root / MULTI, lambda d: d["candidates"][3]["props"].update(material="Stainless"))
+    _, errors = check_gold.check(root)
+    assert errors and all("spec_09_mixed_table#4" in e for e in errors), errors
+
+
+def test_missing_multi_pair_is_reported(root: Path) -> None:
+    (root / MULTI_LLM).unlink()
+    stems, errors = check_gold.check(root)
+    assert "spec_09_mixed_table" not in stems and "spec_10_mixed_sections" in stems
     assert any("짝이 없다" in e for e in errors)

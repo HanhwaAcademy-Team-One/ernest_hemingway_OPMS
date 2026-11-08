@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from registry import dburl
 from registry.contracts import PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
 from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
+from registry.ontology.terms import MIN_TERM_LENGTH, normalize_term
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -192,6 +193,26 @@ class ReconcileSettings(_Section):
     stale_reservation_days: int = Field(ge=1, strict=True)  # 이보다 오래된 진행 중 검토 건의 active 예약을 보고한다
 
 
+class SplitSettings(_Section):
+    """한 문서 여러 부품(다중 후보) 분할(CR-012 4.10절). 처음 정한 값이고 운영하며 조정한다."""
+
+    enabled: bool  # false면 새로 계획하는 문서를 single로 처리한다(M10). 엑셀 머리글 규칙은 이 값과 무관하다
+    max_candidates: int = Field(gt=0, strict=True)  # 넘으면 그 문서는 failed(일부만 처리하지 않는다)
+    min_header_property_terms: int = Field(gt=0, strict=True)  # 부품 목록형 표: 머리글 칸 중 속성 표기에 맞는 칸 수
+    label_max_chars: int = Field(gt=0, strict=True)  # 후보 표시 이름 길이
+    item_name_headers: tuple[str, ...]  # 품명 칸 머리글 단어(문서 양식의 단어라 온톨로지가 아닌 settings에 둔다)
+    confirm_stale_days: int = Field(ge=1, strict=True)  # 확인 대기가 이 날수를 넘으면 reconcile 검사 15가 보고한다
+
+    @model_validator(mode="after")
+    def _item_name_headers(self) -> SplitSettings:
+        if not self.item_name_headers:
+            raise ValueError("split.item_name_headers가 비었다")
+        short = [w for w in self.item_name_headers if len(normalize_term(w)) < MIN_TERM_LENGTH]
+        if short:
+            raise ValueError(f"split.item_name_headers의 단어가 정규화 뒤 {MIN_TERM_LENGTH}자 미만이다: {short}")
+        return self
+
+
 class OntologyProposalSettings(_Section):
     """온톨로지 제안(CR-003 E11·E35). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
 
@@ -338,6 +359,7 @@ class Settings(_Section):
     api: ApiSettings
     part_no: PartNoSettings
     reconcile: ReconcileSettings
+    split: SplitSettings  # CR-012
     ontology_proposal: OntologyProposalSettings
     ontology_versions: OntologyVersionsSettings
     proposal_review: ProposalReviewSettings

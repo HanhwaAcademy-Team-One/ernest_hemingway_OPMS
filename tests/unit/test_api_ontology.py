@@ -589,9 +589,9 @@ class _CountingOps:
         self.docs = docs
         self.calls: list[list[str]] = []
 
-    def documents_by_ids(self, doc_ids: list[str]) -> list[dict[str, Any]]:
+    def documents_by_ids(self, doc_ids: list[str], *, part_no: str | None = None) -> list[dict[str, Any]]:
         self.calls.append(doc_ids)
-        return [d for d in self.docs if d["doc_id"] in doc_ids]
+        return [d for d in self.docs if d["doc_id"] in doc_ids and (part_no is None or d.get("part_no") == part_no)]
 
 
 def _record(pid: str, *, review_id: str, doc_id: str, codes: tuple[str, ...], applied: str | None,

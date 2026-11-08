@@ -145,6 +145,7 @@ class Runner:
         self._graph: Graph | None = None
         self._listeners: list[Callable[[], None]] = []  # 자리가 났거나 시작 대기 문서가 생겼을 때 부를 함수(KAN-96)
         self._review_listeners: list[Callable[[str], None]] = []  # 파이프라인 작업이 검토 대기로 끝났을 때(review_id, KAN-88)
+        self._proposal_listeners: list[Callable[[str], None]] = []  # 제안(propose) 작업이 끝났을 때(review_id, CR-012 중복 요청 방지)
 
     # ------------------------------------------------------------ 넣기
 
@@ -181,15 +182,24 @@ class Runner:
         듣는 함수는 상태를 스스로 다시 읽어야 한다(그사이 다른 작업이 상태를 바꿀 수 있다)."""
         self._review_listeners.append(listener)
 
+    def subscribe_proposal(self, listener: Callable[[str], None]) -> None:
+        """제안(propose) 작업이 어떤 결과로든 끝났을 때 그 review_id로 부를 함수를 더한다. 같은 문서의 다른 후보 제안 자동 요청을
+        다시 시도하는 데 쓴다(api/auto_propose.py, CR-012 중복 요청 방지). subscribe_review와 같은 자리(작업 행을 끝낸 뒤 그 작업
+        스레드, 임대·펜스 밖)에서 부르고, 듣는 함수가 상태를 스스로 다시 읽는다."""
+        self._proposal_listeners.append(listener)
+
     def _after(self, job: Job, outcome: str) -> None:
-        """작업 행을 끝낸 뒤. 검토 대기로 끝난 파이프라인 작업이면 듣는 함수를 부른다. 예외는 로그만 남긴다(작업 스레드를 멈추지 않는다)."""
-        if job.kind not in PIPELINE_KINDS or outcome not in REVIEW_OUTCOMES:
-            return
-        for listener in self._review_listeners:
+        """작업 행을 끝낸 뒤. 검토 대기로 끝난 파이프라인 작업이면 검토 대기 듣는 함수를, 제안 작업이면 제안 듣는 함수를 부른다.
+        예외는 로그만 남긴다(작업 스레드를 멈추지 않는다)."""
+        if job.kind in PIPELINE_KINDS:
+            listeners, what = (self._review_listeners, "검토 대기") if outcome in REVIEW_OUTCOMES else ([], "")
+        else:
+            listeners, what = self._proposal_listeners, "제안 작업 끝"
+        for listener in listeners:
             try:
                 listener(job.review_id)
             except Exception:
-                log.exception("검토 대기 알림 처리 실패: %s %s", job.kind, job.review_id)
+                log.exception("%s 알림 처리 실패: %s %s", what, job.kind, job.review_id)
 
     @contextmanager
     def slot(self) -> Iterator[Callable[[Job], None]]:

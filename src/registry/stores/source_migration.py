@@ -1,6 +1,6 @@
 """원본 보관 키 채우기(registry migrate sources, CR-006 H39). 운영 DB source_doc.storage_key와 원본 보관소만 다룬다.
 
-- 대상: storage_key가 null인 문서 행. 키는 doc_key(doc_id, 확장자)이고 확장자는 행의 path에서 읽는다(md·txt·xlsx 밖이면 보고만)
+- 대상: storage_key가 null인 문서 행. 키는 doc_key(doc_id, 확장자)이고 확장자는 행의 path에서 읽는다(md·txt·xlsx·csv 밖이면 보고만)
 - 판정(행의 sha256과 비교):
   - 보관소의 그 키에 파일이 이미 있으면(지금 data/uploads의 업로드 파일) 해시가 같을 때 키만 채운다(keyed). 다르면 보고만(changed)
   - 없으면 path를 찾는다(그대로 먼저, 상대 경로면 PROJECT_ROOT 기준도). 없으면 보고만(missing), 해시가 다르면 보고만(changed),
@@ -44,7 +44,7 @@ class SourceMigration:
     copied: list[dict[str, Any]] = field(default_factory=list)  # path에서 보관소로 복사한(복사할) 행
     missing: list[dict[str, Any]] = field(default_factory=list)  # 파일을 찾지 못함(보고만)
     changed: list[dict[str, Any]] = field(default_factory=list)  # 해시가 기록과 다름(보고만)
-    unsupported: list[dict[str, Any]] = field(default_factory=list)  # 확장자가 md·txt·xlsx 밖(보고만)
+    unsupported: list[dict[str, Any]] = field(default_factory=list)  # 확장자가 md·txt·xlsx·csv 밖(보고만)
     skipped: list[dict[str, Any]] = field(default_factory=list)  # apply 중 다른 실행이 먼저 키를 채운 행
 
     def as_dict(self) -> dict[str, list[dict[str, Any]]]:
