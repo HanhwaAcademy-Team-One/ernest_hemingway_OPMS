@@ -74,10 +74,11 @@ START → confirm(interrupt: 사람이 버튼을 누를 때까지 멈춤) → ru
 - 실제 카드 흐름: "rv-0005 다시 검사해줘" → 카드 → 버튼 1회 실행(회차 2), 2회째 "이미 실행한 카드", 없는 카드 거절. LangSmith에서 노드별 기록 확인.
 - 질문 흐름만 옮겼을 때 단위 테스트 107개 통과(기존 78 + 흐름 13 + 분기·모양 16).
 - `eval_followup.py`: 넘김 **12/12**, 안 넘김 1/6(11/08과 같다).
-- `eval_site.py 2`(질문 27개 × 2회): **52/54**. 틀린 2회는 모두 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"다.
-  사이트 API가 `GET /api/v1/parts/P-00000000001`에 500을 낸다. 가격 실험이 넣은 가상 협력사 품번의 `source`가 `prototype_demo`인데
-  사이트 부품 상세(PartView)는 `input`·`document`·`seed`만 받는다. 옮기기 전 코드로 같은 질문을 돌려도 2/2 같은 답이라 포팅과는 무관하다.
-  챗봇은 이 500을 "사이트 API에 연결하지 못해"로 답하는데, 연결 실패와 서버 오류를 나누지 않는 것도 예전 그대로다.
+- `eval_site.py 2`(질문 27개 × 2회): 처음 **52/54**. 틀린 2회는 모두 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"였다.
+  사이트 API가 `GET /api/v1/parts/P-00000000001`에 500을 냈다. 가격 실험이 넣은 가상 협력사 품번의 `REFERS_TO.source`가 `prototype_demo`인데
+  사이트 부품 상세(PartView)는 `input`·`document`·`seed`만 받는다(가격이 붙은 P-00000000001·002·007 모두 500). 옮기기 전 코드도 2/2 같은 답이었다.
+  가상 가격을 챗봇 전용 라벨로 옮긴 뒤(아래 '가상 가격 이력') **54/54**, 가격 질문 4/4(11/08 기록의 네 종류를 다시 만든 질문), 가격 jsdom 8가지 통과.
+- 사이트가 오류 상태 코드(4xx·5xx)를 돌려주면 이제 "사이트 API가 오류(500)를 돌려줘"로 답한다. 예전에는 연결 실패와 같은 문장이라 엉뚱한 곳을 보게 했다.
 
 ## 호환 관계 실험(가상 데이터)
 `demo_relations.yaml`의 너트·와셔 클래스와 부품(`X-` 품번), 조합 규칙 `(:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)`를
@@ -132,11 +133,20 @@ LLM이 쓴 Cypher 답에는 그리지 않는다. 경로가 맞는지 보장할 �
 ## 가상 가격 이력·협력사 비교 (11/08)
 실제 가격을 구하기 전 질문 흐름과 화면을 검증하기 위한 세로 한 조각이다. `demo_prices.yaml`에는 시드 품번 3개,
 품번마다 협력사 3곳, 협력사마다 3개월 관측을 넣었다(총 27건). 일회용 Neo4j에만 적재하며 실제 견적이 아니다.
+가격은 챗봇 전용 라벨에만 둔다(11/09). 사이트가 읽는 `(:SupplierPart)-[:REFERS_TO]->(:Part)`에는 쓰지 않는다.
+```
+(:DemoSupplierOffer {key, supplier_part_no})-[:OFFERS]->(:Part)
+(:DemoSupplierOffer)-[:FROM_SUPPLIER]->(:Supplier)
+(:DemoSupplierOffer)-[:HAS_PRICE]->(:PriceObservation)
+```
+11/08판은 `:SupplierPart`에 가격을 붙이고 `REFERS_TO.source = prototype_demo`를 넣어, 가격이 붙은 부품의 사이트 상세가 500을 냈다.
+`load_demo_prices.py`는 적재 전에 그 옛 모양만 지운다(가상 가격으로 가는 `HAS_PRICE`, 이 스크립트가 만든 `demo = true` 협력사 품번 중 연결이 모두 가상인 것).
+실제 시드 협력사 품번과 그 연결은 남긴다(11/09 정리 뒤 시드 협력사 품번 6개·`REFERS_TO.source = seed` 그대로 확인).
 
 - `price_history`: 정확한 품번 하나의 협력사별 가격 이력을 날짜순으로 보여 준다.
 - `purchase_compare`: 같은 품번의 협력사만 비교한다. 최신 최저가, 직전 관측 대비 변동률, 납기, 최소 주문량을 각각 계산한다.
 - 모델은 route, 품번, 사용자가 말한 우선 기준(`cheapest`, `falling`, `fastest`, `lowest_moq`)만 고른다.
-  고정 쿼리 `PRICE_HISTORY`, 변동률 계산, 비교 결과, 답 문장은 서버 코드가 만든다. `PriceObservation`은 LLM이 쓴 Cypher에서 막는다.
+  고정 쿼리 `PRICE_HISTORY`, 변동률 계산, 비교 결과, 답 문장은 서버 코드가 만든다. `PriceObservation`·`DemoSupplierOffer`는 LLM이 쓴 Cypher에서 막는다.
 - 서로 다른 품번을 임의의 종합 점수로 비교하지 않는다. 우선 기준이 없으면 네 기준을 모두 따로 보여 준다.
 - 답 문장에는 가상 여부를 섞지 않는다. 서버가 `virtual_scope=all`과 안내 문장을 별도 메타데이터로 보내고,
   화면의 **가상 데이터 표시**를 켰을 때만 `가상 데이터 포함` 배지·표 테두리·“실제 견적이나 구매 판단에 사용할 수 없다”는 안내를 표시한다.

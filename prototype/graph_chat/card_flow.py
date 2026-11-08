@@ -28,6 +28,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, interrupt
 
+import chat_graph
 import graph_chat_server as srv
 import site_actions
 import site_tools
@@ -69,7 +70,7 @@ def run_node(state: CardState) -> dict[str, Any]:
         return {"outcome": srv.ExecuteOut(ok=False, text=f"실행하지 못했습니다: {exc}")}
     except httpx.HTTPError as exc:
         log.warning("실행 실패: %s", exc)
-        return {"outcome": srv.ExecuteOut(ok=False, text=srv.SITE_DOWN_ANSWER.format(url=site_tools.SITE_API_URL))}
+        return {"outcome": srv.ExecuteOut(ok=False, text=chat_graph.site_failure_text(exc))}
 
 
 def build_graph(checkpointer: InMemorySaver) -> CompiledStateGraph:

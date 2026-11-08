@@ -75,6 +75,13 @@ def tool_params(plan: srv.Plan) -> dict[str, Any]:
     return {"tool": plan.site_tool, "args": {a.key: a.value for a in plan.site_args}}
 
 
+def site_failure_text(exc: Exception) -> str:
+    """사이트 호출 실패 문장. 연결 실패와 사이트가 돌려준 오류(4xx·5xx)를 나눠 말한다."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return srv.SITE_ERROR_ANSWER.format(status=exc.response.status_code)
+    return srv.SITE_DOWN_ANSWER.format(url=site_tools.SITE_API_URL)
+
+
 def failure_out(state: ChatState, plan: srv.Plan, exc: Exception) -> srv.AskOut:
     """다시 계획해도 나아지지 않는 실행 오류의 답. 짐작해서 채우지 않고 사이트·바깥 호출이 말한 그대로 알린다."""
     if isinstance(exc, site_tools.SiteConflict):
@@ -92,7 +99,7 @@ def failure_out(state: ChatState, plan: srv.Plan, exc: Exception) -> srv.AskOut:
     # 날씨·사이트를 못 불렀으면 짐작해서 답하지 않는다
     log.warning("바깥 호출 실패(route=%s): %s", plan.route, exc)
     if plan.route == "site":
-        return make_out(state, srv.SITE_DOWN_ANSWER.format(url=site_tools.SITE_API_URL), plan)
+        return make_out(state, site_failure_text(exc), plan)
     return make_out(state, f"날씨 정보를 가져오지 못해 답하지 못했습니다({srv.weather_api.SOURCE} 연결 실패). "
                            "잠시 뒤 다시 물어봐 주세요.", plan)
 

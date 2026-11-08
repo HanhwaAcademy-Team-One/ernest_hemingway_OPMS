@@ -128,6 +128,13 @@ def test_outside_call_failure_does_not_guess(monkeypatch: pytest.MonkeyPatch) ->
     assert srv.ask("창원 날씨에 보관 주의할 부품").answer.startswith("날씨 정보를 가져오지 못해")
 
 
+def test_site_error_status_is_not_reported_as_connection_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = httpx.Request("GET", "http://127.0.0.1:8002/api/v1/parts/P-1")
+    error = httpx.HTTPStatusError("500", request=request, response=httpx.Response(500, request=request))
+    Fakes(monkeypatch, [make_plan("site", site_tool="part_detail")], [raises(error)])
+    assert srv.ask("P-1 상세").answer == srv.SITE_ERROR_ANSWER.format(status=500)
+
+
 def test_site_answer_uses_facts_even_without_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     site = {"request": {"path": "/api/reviews"}, "facts": {"검토 대기": 3}, "raw": None}
     fakes = Fakes(monkeypatch, [make_plan("site", site_tool="queue"), make_plan("site", site_tool="queue")],

@@ -62,3 +62,13 @@ def test_price_history_answer_is_code_generated_summary():
     assert PRICE_DEMO_NOTICE not in answer
     assert "가격 관측 9건을 협력사 3곳" in answer
     assert "그린패스너(SupplierA): 890원, 직전 대비 -4.3%" in answer
+
+
+def test_demo_prices_stay_off_site_supplier_parts():
+    """가상 가격은 사이트 부품 상세가 읽는 (:SupplierPart)-[:REFERS_TO]->(:Part)에 쓰지도 읽지도 않는다.
+    11/08판은 거기에 사이트 어휘에 없는 출처 값을 넣어 가격이 붙은 부품의 사이트 상세가 500을 냈다."""
+    from graph_chat_server import PRICE_HISTORY
+    from load_demo_prices import UPSERT
+    for query in (UPSERT, PRICE_HISTORY):
+        assert "SupplierPart" not in query.replace("DemoSupplierOffer", "") and "REFERS_TO" not in query
+        assert "DemoSupplierOffer" in query

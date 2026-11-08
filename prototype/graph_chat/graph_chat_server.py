@@ -63,8 +63,8 @@ if MODE not in ("tools", "cypher"):
 EMPTY_RESULT_ANSWER = "이 쿼리로 조회한 결과는 0건입니다. 정말 없는 것인지 쿼리가 잘못된 것인지는 아래 Cypher를 확인해 주세요."
 
 # 답변에 쓸 일이 없는 운영용 라벨과 고정 가격 도구로만 읽는 라벨.
-# PriceObservation은 LLM이 쓴 Cypher로 우회하지 못하게 하고 서버의 PRICE_HISTORY만 사용한다.
-BLOCKED_LABELS = ("PartReservation", "Sequence", "DedupeLock", "OntologyVersion", "PriceObservation")
+# PriceObservation·DemoSupplierOffer는 LLM이 쓴 Cypher로 우회하지 못하게 하고 서버의 PRICE_HISTORY만 사용한다.
+BLOCKED_LABELS = ("PartReservation", "Sequence", "DedupeLock", "OntologyVersion", "PriceObservation", "DemoSupplierOffer")
 BLOCKED_WORDS = ("CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "DROP", "CALL", "LOAD", "FOREACH", "USE", "SHOW",
                  "GRANT", "DENY", "REVOKE", "TERMINATE", "ALTER", "RENAME", "START", "STOP")
 ALLOWED_FIRST_WORDS = ("MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN")
@@ -84,8 +84,9 @@ GRAPH_MODEL = """\
 (:Rule {id, type, severity, message})-[:APPLIES_TO]->(:Class)
 (:SupplierPart {supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})
 (:SupplierPart)-[:REFERS_TO]->(:Part)
-(:SupplierPart)-[:HAS_PRICE]->(:PriceObservation {id, observed_on, unit_price, currency, min_order_qty, lead_time_days})
-    가격은 실험용 가상 관측이다. 가격 질문은 고정 도구를 쓰고 cypher로 조회하지 않는다
+(:DemoSupplierOffer {supplier_part_no})-[:OFFERS]->(:Part), (:DemoSupplierOffer)-[:FROM_SUPPLIER]->(:Supplier),
+(:DemoSupplierOffer)-[:HAS_PRICE]->(:PriceObservation {id, observed_on, unit_price, currency, min_order_qty, lead_time_days})
+    가격과 그 협력사 품번은 실험용 가상 관측이다. 가격 질문은 고정 도구를 쓰고 cypher로 조회하지 않는다
 (:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)    조합 규칙. 두 클래스의 부품은 match_on 속성 값이 모두 같을 때 맞고,
     prefer_same 속성(개념형)의 상위 개념이 같으면 더 낫다. 관계가 있을 때만 그래프에 보인다
 (:StorageRule {id, factor, op, threshold, risk, advice})-[:CONCERNS]->(:Concept)    보관 주의 규칙. 하위 개념(BROADER)의 부품에도 적용된다.
@@ -239,6 +240,8 @@ STORAGE_PARTS_SHOWN = 5  # 답 문장에 적는 품번 수. 나머지는 결과 
 MAX_SITE_RAW_CHARS = 30000  # 화면에 보여 줄 사이트 API 응답 원문의 길이 상한
 SITE_NOT_FOUND_ANSWER = "사이트에서 찾지 못했습니다: {detail}"
 SITE_DOWN_ANSWER = "사이트 API({url})에 연결하지 못해 답하지 못했습니다. 사이트 API 서버가 켜져 있는지 확인해 주세요."
+# 연결은 됐지만 사이트가 오류 상태 코드를 돌려준 경우. 연결 실패로 안내하면 엉뚱한 곳(서버 켜짐 여부)을 보게 된다
+SITE_ERROR_ANSWER = "사이트 API가 오류({status})를 돌려줘 답하지 못했습니다. 사이트 API 서버 로그를 확인해 주세요."
 NO_STORAGE_RULE_ANSWER = "이 조건의 부품에 해당하는 보관 규칙이 그래프에 없습니다."
 NO_SCOPE_PART_ANSWER = "질문한 조건에 맞는 부품을 그래프에서 찾지 못해 보관 규칙을 확인하지 못했습니다. 아래 입력값을 확인해 주세요."
 PRICE_DEMO_NOTICE = "이 답의 가격 이력과 비교 결과는 실험용 가상 데이터입니다. 실제 견적이나 구매 판단에 사용할 수 없습니다."
@@ -247,7 +250,7 @@ NO_PRICE_ANSWER = "이 품번에는 가격 이력이 없습니다."
 # 가격 실험은 정확한 품번 한 개만 받는다. 서로 다른 부품을 한 점수로 섞지 않고,
 # 같은 품번의 협력사별 관측만 날짜순으로 읽는다. 계산과 비교 문장은 아래 서버 코드가 만든다.
 PRICE_HISTORY = """
-MATCH (p:Part {part_no: $part_no})<-[:REFERS_TO]-(sp:SupplierPart)-[:OF_SUPPLIER]->(s:Supplier)
+MATCH (p:Part {part_no: $part_no})<-[:OFFERS]-(sp:DemoSupplierOffer)-[:FROM_SUPPLIER]->(s:Supplier)
 MATCH (sp)-[:HAS_PRICE]->(q:PriceObservation)
 WHERE q.record_origin = $demo_origin
 RETURN p.part_no AS `품번`, s.code AS `협력사 코드`, coalesce(s.name, s.code) AS `협력사`,

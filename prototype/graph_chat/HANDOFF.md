@@ -10,7 +10,7 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
   `prototype/chatbot-site-tools-1108`의 마지막 커밋(가격 비교)에서 출발했다.
   메인 작업 폴더 `/Users/user/hanwha/ernest_hemingway_OPMS`는 다른 브랜치(KAN-88)라 건드리지 않는다.
 - origin에 push한 것: `prototype/chatbot-site-tools-1108`의 `그래프 챗봇에 가격 비교 실험을 추가한다`까지(11/08, PR 없음).
-- `prototype/chatbot-langgraph-port-1109`는 **로컬에만 있다**(upstream 없음). push는 사용자가 정한다.
+- `prototype/chatbot-langgraph-port-1109`: 11/09 사용자가 "추천대로" 해서 origin에 push했다(PR 없음, upstream 설정). 추가 push는 사용자에게 먼저 묻는다.
 - Jira: KAN-110에 11/08 갱신 댓글을 달았다(OVERVIEW 링크). 11/09 포팅은 OVERVIEW에 적었고 Jira에는 아직 적지 않았다.
 
 ## 최근 끝난 일: 질문 흐름과 확인 카드를 LangGraph로 옮김 (11/09)
@@ -31,25 +31,27 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 - 하지 않기로 한 것: 체크포인터로 앞 대화 관리(지금 설계는 "화면이 최근 3턴을 보내고 서버는 저장하지 않는다", 바꾸면 화면·eval까지 손대야 함),
   Studio(langgraph dev)로 보기(CLAUDE.md "Studio는 .env.studio로만"인데 .env.studio는 평가용 Neo4j라 챗봇용 7689와 맞지 않음). 그림은 OVERVIEW의 mermaid로 대신했다.
 - 순서: 흐름 테스트 `test_chat_flow.py` 13개를 **옮기기 전 `ask()`에서 먼저 통과시킨 뒤** 옮겼다. 분기·그래프 모양 테스트는 `test_chat_graph.py`.
-- 커밋(로컬만): `그래프 챗봇 실험: 인수인계 문서에 압축된 대화에서 빠지기 쉬운 선행 맥락을 적는다`,
+- 커밋(11/09 push): `그래프 챗봇 실험: 인수인계 문서에 압축된 대화에서 빠지기 쉬운 선행 맥락을 적는다`,
   `그래프 챗봇 실험: 질문 흐름(계획 → 실행 → 답)을 LangGraph StateGraph로 옮긴다`, `그래프 챗봇 실험: 인수인계 문서를 LangGraph 포팅 기준으로 고친다`,
-  `그래프 챗봇 실험: 확인 카드를 LangGraph interrupt로 옮긴다`.
+  `그래프 챗봇 실험: 확인 카드를 LangGraph interrupt로 옮긴다`, `그래프 챗봇 실험: 가상 가격을 챗봇 전용 라벨로 옮겨 사이트 부품 상세 오류를 고친다`.
 - 결과(카드까지 옮긴 뒤): 단위 테스트 114개 통과(UserWarning을 오류로 다뤄도 통과), jsdom 6·6·9·6가지 + 가격 8가지 통과,
-  `eval_followup.py` 넘김 12/12·안 넘김 1/6(11/08과 같음), `eval_site.py 2` **52/54**(질문 흐름만 옮겼을 때와 같음).
+  `eval_followup.py` 넘김 12/12·안 넘김 1/6(11/08과 같음), `eval_site.py 2` 52/54(질문 흐름만 옮겼을 때와 같음) → 아래 500을 고친 뒤 **54/54**.
   실제 카드 흐름도 확인했다: "rv-0005 다시 검사해줘" → 버튼 1회 실행(일회용 DB의 rv-0005 회차 2가 됨), 2회째 "이미 실행한 카드", 없는 카드 거절.
   LangSmith `parts-registry-graph-chat`에서 `graph_chat`(질문, 노드별)·`graph_chat_card`(카드, 멈춤과 이어 실행 두 번) 기록을 확인했다.
-- 틀린 2회(포팅과 무관, 처리 방법은 사용자 결정 대기): 질문 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"에서
+- 틀린 2회(포팅과 무관, 11/09 사용자가 "추천대로" 해서 고침): 질문 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"에서
   사이트 API가 `GET /api/v1/parts/P-00000000001`에 500을 낸다. 가격 실험(`load_demo_prices.py`)이 넣은 가상 협력사 품번의 `source`가
   `prototype_demo`인데 사이트 부품 상세(PartView)는 `input`·`document`·`seed`만 받는다(P-00000000005 상세는 200).
   옮기기 전 커밋으로 같은 질문을 돌려도 2/2 같은 답이었다. 11/08 기록 54/54보다 낮은 것은 가격 데이터를 넣은 뒤 생긴 이 문제로 보인다.
   챗봇이 이 500을 "사이트 API에 연결하지 못해"로 답하는 것(연결 실패와 서버 오류를 나누지 않음)도 예전 그대로다.
-  **eval 질문을 바꿔서 통과시키지 않는다.** 후보는 가상 가격을 협력사 품번이 아닌 별도 노드에 두기, 또는 알려진 한계로 적기.
+  **eval 질문은 바꾸지 않았다.** 고친 것: 가상 가격을 챗봇 전용 라벨 `:DemoSupplierOffer`로 옮기고(`load_demo_prices.py`가 옛 모양만 정리,
+  시드 협력사 품번 6개·`REFERS_TO.source = seed`는 그대로 확인), 사이트 오류 상태 코드를 연결 실패와 다른 문장으로 답하게 했다.
+  뒤에 사이트 54/54, 앞 대화 12/12, 가격 질문 4/4(11/08 기록의 네 종류를 다시 만든 질문), 단위 테스트 118개, 가격 jsdom 통과.
+  일회용 Neo4j를 새로 만들면 README 순서대로 `load_demo_prices.py`를 돌리면 새 모양으로 들어간다.
 
 ### 다음 할 일(사용자와 고르기로 함)
 
 - create_agent 비교 실험: 같은 도구를 create_agent에 넘기고 같은 eval로 지금 그래프와 견준다. 서버 시작 옵션으로 고르게 해 지금 방식은 그대로 둔다.
   사용자가 "langchain.agents 사용은 나중에" 하기로 했다.
-- 위 500 처리 방법 정하기, 이 브랜치 push 여부.
 - 11/08에 적어 둔 후보: 챗봇 보안 최신 조사, 챗봇 A2A, 프로젝트 전체 MCP 제공.
 
 ## 그 전에 끝난 일: 가상 가격 이력·협력사 비교 (11/08)
@@ -82,7 +84,7 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 그다음 git status와 git diff를 확인하되 현재 미커밋 변경을 되돌리거나 덮어쓰지 마.
 
 질문 흐름(chat_graph.py)과 확인 카드(card_flow.py)를 LangGraph로 옮기는 작업까지 커밋된 상태야.
-브랜치 prototype/chatbot-langgraph-port-1109는 로컬에만 있어. HANDOFF.md의 현재 상태와 검증 결과를 기준으로 이어가고,
+브랜치 prototype/chatbot-langgraph-port-1109는 origin에 push돼 있어(PR 없음). HANDOFF.md의 현재 상태와 검증 결과를 기준으로 이어가고,
 다음 할 일은 HANDOFF.md '다음 할 일'에서 나와 같이 골라. main 구조는 건드리지 말고 prototype/graph_chat/ 안에서만 작업해.
 허락 없이 push·PR·Jira 댓글을 실행하지 마.
 커밋 메시지와 트레일러에는 AI/LLM/에이전트 이름, 생성 도구, 모델·버전 정보를 기록하지 마.
@@ -90,11 +92,11 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 
 이어받은 세션이 반드시 확인할 현재 기준:
 
-- 브랜치 `prototype/chatbot-langgraph-port-1109`(로컬만). 작업 트리는 깨끗하다.
-- 단위 테스트 114개, jsdom 전부, `eval_followup.py` 12/12, `eval_site.py 2` 52/54(틀린 2회는 위 500 문제).
+- 브랜치 `prototype/chatbot-langgraph-port-1109`(origin에 push됨). 작업 트리는 깨끗하다.
+- 단위 테스트 118개, jsdom 전부, `eval_followup.py` 12/12, `eval_site.py 2` 54/54, 가격 질문 4/4.
 - 8001 챗봇 서버는 11/09에 카드까지 옮긴 코드로 다시 띄웠다. 아래 '챗봇 서버 다시 띄우기'와 같은 설정(`LANGSMITH_TRACING=true`)이다.
   질문 흐름만 옮겼을 때의 첫 시험은 추적이 꺼진 채 돌아 LangSmith에 없고, 카드까지 옮긴 뒤의 확인과 시험은 남아 있다.
-- 아직 하지 않은 외부 작업: 이 브랜치 push, KAN-110 갱신 댓글(가격·포팅).
+- 아직 하지 않은 외부 작업: KAN-110 갱신 댓글(가격·포팅). 팀원에게 보이는 글이라 사용자에게 먼저 보여 준다.
 - 11/08 가격 기능: 단위 테스트(당시 78개), 가격 jsdom 8가지, 실제 가격 질문 4/4 통과. 스크린샷 `screenshots/14-price-compare.png`는 `OVERVIEW.md`에 연결돼 있다.
 
 KAN-110 댓글 초안(아직 게시하지 않음):
@@ -153,10 +155,10 @@ cd /Users/user/hanwha/opms-chatbot-prototype
 node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html /Users/user/hanwha/ernest_hemingway_OPMS/web/node_modules/jsdom
 node prototype/graph_chat/check_price.cjs prototype/graph_chat/index.html /Users/user/hanwha/ernest_hemingway_OPMS/web/node_modules/jsdom
 # 실제 질문 시험(8001·8002가 켜져 있어야 함, LLM 비용 발생). 모델은 CHAT_MODEL로 고른다
-/Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_site.py 2     # 마지막: Terra 52/54(11/09, 질문 27개)
+/Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_site.py 2     # 마지막: Terra 54/54(11/09, 질문 27개)
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_followup.py    # 마지막: 넘김 12/12
 ```
-마지막 결과(11/09, 질문 흐름·확인 카드를 LangGraph로 옮긴 뒤): 단위 테스트 114개 통과, jsdom 6·6·9·6가지 + 가격 8가지 통과. 실제 질문(Terra): 사이트 **52/54**(틀린 2회는 P-00000000001 상세 500, 포팅 전 코드도 같음),
+마지막 결과(11/09, LangGraph로 옮기고 가상 가격 자리를 고친 뒤): 단위 테스트 118개 통과, jsdom 6·6·9·6가지 + 가격 8가지 통과. 실제 질문(Terra): 사이트 **54/54**, 가격 **4/4**,
 앞 대화 **12/12**.
 11/08 결과: jsdom 기존 6·6·9·6가지 + 가격 8가지 통과. 사이트 안내 12/12 + 기존 사이트 기능 42/42 = 54/54.
 가상 가격 실제 질문 4개(가격 추이·최저가·가격/납기 비교·이어 묻기) 4/4.
@@ -174,6 +176,6 @@ node prototype/graph_chat/check_price.cjs prototype/graph_chat/index.html /Users
 - **Jira**(hanhwa-academy-team-one): KAN-110 「[P1·파싱/RAG/에이전트] 챗봇 제작」(이 실험, 11/07·11/08 댓글), KAN-108(멘토 피드백, 출발점),
   KAN-100 「모델 최종 결정」(파이프라인 Luna 확정의 근거와 원칙 "정확도 100%가 우선이고, 그것이 맞으면 최저가"),
   KAN-111(검토 에이전트 자동 승인, 이 실험과 겹칠 수 있음), KAN-107(유사 제품 검색), KAN-109(UI 개선안).
-- **GitHub**: 브랜치 `prototype/chatbot-site-tools-1108`(PR 없음, 11/08까지). 11/09 포팅 브랜치 `prototype/chatbot-langgraph-port-1109`는 아직 push하지 않았다. 11/07판은 `prototype/chatbot-cypher-1107`.
+- **GitHub**: 브랜치 `prototype/chatbot-site-tools-1108`(PR 없음, 11/08까지). 11/09 포팅 브랜치 `prototype/chatbot-langgraph-port-1109`(PR 없음). 11/07판은 `prototype/chatbot-cypher-1107`.
 - **LangSmith**: 챗봇 서버는 전용 프로젝트 `parts-registry-graph-chat`에 추적한다. 질문·답·도구 입력과 결과가 기록되므로
   샘플 데이터와 일회용 DB에서만 실행한다. 2026-11-08에 추적을 켰으며 그 전 호출은 기록되지 않았다.

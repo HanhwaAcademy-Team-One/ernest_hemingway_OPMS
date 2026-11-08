@@ -130,3 +130,17 @@ def test_question_card_starts_after_question_graph(monkeypatch: pytest.MonkeyPat
     out = srv.ask("rv-0001 승인해 줘")
     assert out.action_card == view and "card" not in out.model_dump()
     assert flow.waiting("c9") and site == []
+
+
+def test_site_error_status_during_run_is_reported_as_site_error(monkeypatch: pytest.MonkeyPatch, site: list) -> None:
+    import httpx
+
+    def server_error(*args: Any) -> dict[str, Any]:
+        request = httpx.Request("POST", "http://127.0.0.1:8002/api/v1/drafts/x/approve")
+        raise httpx.HTTPStatusError("500", request=request, response=httpx.Response(500, request=request))
+
+    monkeypatch.setattr(site_actions, "execute", server_error)
+    flow = CardFlow(clock=Clock())
+    flow.start(make_card())
+    out = flow.resume("c1", "김검토", None)
+    assert not out.ok and out.text == srv.SITE_ERROR_ANSWER.format(status=500)
