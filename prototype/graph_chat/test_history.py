@@ -26,3 +26,11 @@ def test_history_limits() -> None:
         Turn(question="q", route="cypher", result_parts=["P-1"] * (MAX_RESULT_PARTS + 1))
     with pytest.raises(ValidationError):
         Turn(question="q", route="cypher", params={"x": "a" * 5000})
+
+
+def test_result_refs_one_per_row_in_display_order() -> None:
+    from graph_chat_server import result_refs
+    rows = [{"문서 번호": "doc-0008", "검토 번호": "rv-0008"}, {"문서 번호": "doc-0007", "검토 번호": "rv-0007"},
+            {"문서 번호": "doc-0009", "검토 번호": None}]
+    # 행마다 하나씩(검토 번호 우선). 섞어 넘기면 '두 번째 건'이 rv-0008을 가리키게 된다
+    assert result_refs(rows, {"검토 번호": "rv-0003"}) == ["rv-0008", "rv-0007", "doc-0009", "rv-0003"]

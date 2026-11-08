@@ -128,6 +128,53 @@ LLM이 쓴 Cypher 답에는 그리지 않는다. 경로가 맞는지 보장할 �
 
 앞 대화 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_history.py`
 
+## 사이트 기능 조회 (11/08, 브랜치 prototype/chatbot-site-tools-1108)
+챗봇에서 부품 등록 사이트의 기능을 쓰게 하는 1단계다. **이번 단계는 조회만 한다.** 쓰기(승인·반려·수정·클래스 지정)는 2단계에서
+"챗봇은 카드만 보여 주고 사람이 확인 버튼을 눌러야 API를 부른다" 방식으로, 업로드는 3단계로 만든다.
+
+챗봇은 웹 화면과 **같은 웹 API**를 부른다(`site_tools.py`). 사이트 규칙을 챗봇에 다시 만들지 않고, 승인 가능 여부·허용 조치는
+서버가 준 값(`allowed_actions`, `approve_blockers`, 검토 대기의 묶음)을 그대로 옮긴다.
+1. LLM은 route `site`와 도구 이름(`site_tool`), 키·값 입력(`site_args`)만 고른다. 예: `review_detail`, `review=rv-0003`.
+2. 서버가 도구별로 허용된 입력인지 본다(없는 도구·입력, 값 목록 밖의 값은 LLM에게 돌려보내 한 번 고치게 한다).
+   경로 입력은 모두 URL 이스케이프한다. 쓰기 API는 도구 목록에 없다.
+3. 검토 건·문서는 표시 번호(rv-0003, doc-0003)나 파일 이름 일부로 받고, 문서 목록에서 실제 키(ULID)로 바꿔 경로에 쓴다.
+   파일 이름이 여러 문서에 걸리면 LLM이 고르게 두지 않고 후보를 보여 주며 묻는다(다음 질문 "두 번째 거"로 고를 수 있다).
+4. 응답은 코드가 표(rows)와 요약(facts)으로 정리하고, LLM은 그걸 문장으로만 옮긴다. 화면에는 요약·결과 표·호출한 API·응답 원문이 보인다.
+5. `similar_parts`(품번으로 비슷한 부품 찾기)만 API를 이어 부른다: 부품 상세 → 검색 칸 정의 → 비슷한 부품 검색(mode=similar).
+
+도구 20개: 검토 대기, 검토 건 초안, 결정 이력, 문서 목록·상태·원문, 부품 목록·상세·속성 검색·비슷한 부품, 검색 칸 정의, 클래스 트리,
+협력사, 온톨로지 버전 목록·요약·비교, 온톨로지 제안 목록·하나, 재개 작업 결과, 묶음 업로드.
+앞 대화에는 품번(result_parts)과 함께 검토 번호·문서 번호(result_refs)를 화면에 보인 순서대로 행마다 하나씩 넘긴다.
+
+### 실행
+챗봇 서버(8001)와 별도로 실제 사이트 API를 8002에 띄운다. 이 폴더의 코드(`src/`)와 일회용 Neo4j(7689), 이 폴더 `data/`의 SQLite를 쓴다
+(`data/*.sqlite`와 `data/uploads`는 git이 무시한다. 팀 DB와 메인 작업 폴더의 data/는 건드리지 않는다).
+```bash
+export PYTHONPATH=$PWD/src NEO4J_URI=bolt://localhost:7689 NEO4J_PASSWORD=$PW LLM_MODEL=openai:gpt-6-luna \
+       DATABASE_URL=sqlite:///$PWD/data/ops.sqlite LANGSMITH_TRACING=false APP_ENV=dev
+uv run uvicorn registry.api.app:app --host 127.0.0.1 --port 8002
+for f in data/specs/*; do uv run registry run "$f"; done   # 검토 대기 건 만들기(문서마다 LLM 호출)
+```
+챗봇은 `SITE_API_URL`(기본 `http://127.0.0.1:8002/api/v1`)로 붙는다.
+
+### 11/08 확인
+`eval_site.py`(질문 14개 × 2회, 정답은 실행할 때 사이트 API에서 직접 읽음, 부른 도구와 결과로 채점): **27/28**.
+- 틀린 1회는 "hexbolt 파일 검토 건 승인할 수 있어?"를 파일 이름이 아니라 육각볼트(HexBolt) 분류로 읽은 경우다.
+  답에 쓴 값은 서버 값 그대로였다. 두 가지로 읽히는 질문이라 기준은 바꾸지 않고 기록한다.
+- 만들면서 고친 것:
+  - "P-00000000001이랑 비슷한 부품"이 Cypher로 가서 0건. 사이트의 비슷한 부품 검색은 품번이 아니라 클래스·값을 받아서다 → `similar_parts`.
+  - "두 번째 거"가 엉뚱한 건을 골랐다. 앞 대화의 번호 목록에 문서 번호와 검토 번호가 섞여 순서가 어긋났다 → 행마다 번호 하나.
+  - "승인할 수 있어?"를 승인 실행 요청으로 보고 거절했다 → 가능 여부·이유를 묻는 것은 조회로 낸다.
+  - 검토 대기 건수에 이름을 따로 지었더니("바로 승인 가능") 질문의 '바로'와 겹쳐 묶음 3건으로 답했다 → 웹 화면의 이름을 그대로 쓴다.
+    웹의 '승인 가능' 탭(5건) 안에는 '승인 가능' 묶음(3건)과 '기존 품번 연결 필요' 묶음(2건)이 있어, 답할 때 묶음별로 나눠 말하게 했다.
+- 사이트 도구 설명이 프롬프트에 들어가자 기존 이어지는 질문 비교가 12/12 → 9/12로 떨어졌다("그중 M8짜리"의 M8을 빠뜨림,
+  "그중 재질 계열이 같은 것만"을 출발 부품으로 넣음). 지시 두 줄을 더해 12/12로 돌아왔다(2회).
+- 사이트 API의 클래스 트리와 부품 목록에는 가상 너트·와셔 클래스가 없다(컴파일된 온톨로지 스냅샷에 없어서). X- 부품은 부품 목록에
+  클래스 이름이 코드(HexNut)로 나온다.
+- 응답 한 번이 33초 걸린 적이 있다(LLM 응답 지연). 보통 3~5초.
+
+사이트 도구 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_site_tools.py`
+
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.
 2. READ 트랜잭션: 검사를 지나도 쓰기는 Neo4j가 거부한다(`Neo.ClientError.Statement.AccessMode`).

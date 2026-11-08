@@ -197,6 +197,15 @@
           </div>
         </section>
         <section class="group">
+          <div class="eyebrow">사이트 기능 (조회)</div>
+          <div class="examples">
+            <button type="button" class="example">검토 대기 중에 바로 승인할 수 있는 건 몇 개야?</button>
+            <button type="button" class="example">rv-0003은 왜 승인이 안 돼?</button>
+            <button type="button" class="example">육각볼트 중에 M8이고 길이 25~40인 부품 찾아줘</button>
+            <button type="button" class="example">지금 온톨로지 버전은 뭐야?</button>
+          </div>
+        </section>
+        <section class="group">
           <div class="eyebrow">날씨와 보관 (가상 규칙)</div>
           <div class="examples">
             <button type="button" class="example">지금 날씨에 보관할 때 조심해야 할 부품 있어?</button>
@@ -218,7 +227,7 @@
             <button type="button" class="example">지금 구매하기 좋은 부품 추천해줘</button>
           </div>
         </section>
-        <p class="rail-note">맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
+        <p class="rail-note">사이트 기능은 웹 화면과 같은 <b>사이트 API</b>로(조회만), 맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
       </div>
     </aside>
 
@@ -495,6 +504,7 @@
       const [card, head] = botCard(declined ? 'declined' : '');
       if (result.route === 'find_mates') head.append(badge('ok', '고정 쿼리'));
       else if (result.route === 'storage_weather') head.append(badge('ok', '고정 쿼리 + 날씨 예보'));
+      else if (result.route === 'site') head.append(badge('ok', '사이트 API'));
       else if (result.route === 'cypher') head.append(badge('review', 'LLM이 쓴 Cypher'));
       else if (result.route === 'none') head.append(badge('plain', '그래프에 없음'));
       else head.append(badge('err', '조회 실패'));
@@ -524,9 +534,26 @@
         card.append(details);
       }
       if (result.weather) card.append(weatherSection(result.weather));
+      const facts = result.site?.facts;
+      if (facts && Object.keys(facts).length) {
+        const [details, panel] = section('요약', '사이트 API가 준 값', true);
+        // 두 칸 표에서 숫자를 오른쪽 정렬하면 옆 칸이 넓을 때 화면 밖으로 밀려 글자로 바꿔 왼쪽에 둔다
+        panel.append(rowsTable(Object.entries(facts).map(([key, value]) => ({ 항목: key, 값: typeof value === 'number' ? String(value) : value })), terms));
+        card.append(details);
+      }
       if (result.rows.length) {
         const [details, panel] = section('조회 결과', `${result.rows.length}행${result.truncated ? ' (일부만)' : ''}`, !result.graph && result.rows.length <= 12);
         panel.append(rowsTable(result.rows, terms));
+        card.append(details);
+      }
+      if (result.site) {
+        const [details, panel] = section('호출한 API', '도구와 입력값만 LLM이 골랐습니다', false);
+        if (result.reason) panel.append(el('p', 'why', result.reason));
+        const req = result.site.request;
+        const one = (r) => `${r.method} ${r.path}${r.query ? `\nquery: ${JSON.stringify(r.query)}` : ''}${r.body ? `\nbody: ${JSON.stringify(r.body, null, 2)}` : ''}`;
+        // 여러 API를 이어 부른 도구(비슷한 부품)는 부른 순서대로 모두 보여 준다
+        panel.append(el('pre', '', req.steps ? req.steps.map((s, i) => `${i + 1}. ${one(s)}`).join('\n') : one(req)));
+        panel.append(el('pre', '', result.site.raw));
         card.append(details);
       }
       if (result.cypher) {
@@ -566,7 +593,7 @@
       history = [...history, {
         question, route: result.route, reason: (result.reason ?? '').slice(0, HISTORY.reason), params: result.params,
         cypher: result.route === 'cypher' && result.cypher ? result.cypher.slice(0, HISTORY.cypher) : null,
-        result_parts: result.result_parts ?? [], row_count: result.rows.length,
+        result_parts: result.result_parts ?? [], result_refs: result.result_refs ?? [], row_count: result.rows.length,
       }].slice(-HISTORY.turns);
     }
 
