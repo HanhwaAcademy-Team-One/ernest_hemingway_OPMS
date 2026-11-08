@@ -1,0 +1,75 @@
+# 인수인계: 그래프 챗봇 실험 (2026-11-08 기준)
+
+다른 코딩 에이전트(Codex 등)가 이어서 작업할 때 **먼저 이 파일과 저장소 루트의 `CLAUDE.md`를 읽는다.**
+CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(이 실험이 어기는 원칙 3·12는 아래 '규칙' 참고).
+무엇을 만들었는지는 `OVERVIEW.md`(팀원용 요약), 기능별 세부와 시험 결과는 `README.md`에 있다.
+
+## 지금 어디까지 했나
+
+- 작업 폴더: `/Users/user/hanwha/opms-chatbot-prototype`(git worktree), 브랜치 `prototype/chatbot-site-tools-1108`.
+  메인 작업 폴더 `/Users/user/hanwha/ernest_hemingway_OPMS`는 다른 브랜치(KAN-88)라 건드리지 않는다.
+- origin에 push한 것: `dc2cc91`까지(11/08, PR 없음). 그 뒤 로컬 커밋 `19dfc30`(웹 화면 바로 가기 링크)은 **아직 push 안 함**.
+- 커밋 안 한 파일: `site_guide.yaml`(사이트 안내 **초안**, 사용자 검토 대기).
+- Jira: KAN-110에 11/08 갱신 댓글을 달았다(OVERVIEW 링크).
+
+## 진행 중인 일: 은행 사이트 챗봇처럼 '사이트 안내' 붙이기
+
+사용자 요청(11/08): FAQ·도움말 답변, 사이트 기능 소개, 그 기능 화면으로 가는 링크.
+1. **바로 가기 링크 — 끝남**(`site_links.py`, 커밋 19dfc30). 주소는 코드가 `web/src/App.tsx` 화면 주소 + 서버 값으로만 만든다. LLM은 주소를 쓰지 않는다.
+   가상 부품(X-)은 웹 상세가 500으로 깨져 링크를 붙이지 않는다.
+2. **안내 문서 — 초안 작성, 사용자 검토 대기**(`site_guide.yaml`). 웹 화면의 실제 문구로만 썼고 출처(source)를 적었다.
+   "확인 필요" 4곳이 남았다(업로드 버튼 이름, 처리 현황의 재실행 버튼 유무, '조치 필요' 탭의 묶음 목록, '새 문서 등록'이 가는 화면).
+   **사용자가 읽고 고칠 곳을 말해 주기 전에는 챗봇에 연결하지 않는다.**
+3. **다음(사용자 승인 뒤):** 안내 도구 연결. 계획 단계 LLM은 `site_guide.yaml`의 항목 id만 고르고, 답 문장은 그 항목 내용으로 **코드가** 만든다
+   (날씨 도구 `storage_answer`와 같은 방식). "확인 필요"가 남은 줄은 답에 쓰지 않는다. 답 아래에 그 화면 링크를 붙인다.
+   도구를 붙이면 아래 두 시험을 다시 돌린다(프롬프트가 길어지면 기존 기능이 흔들린 적이 있다).
+
+그 밖의 후보(우선순위 낮음): 계획 단계를 '영역 고르기 → 그 영역 도구 설명'으로 나누기, 질문을 늘린 모델 비교, 남은 사이트 기능(제안 요청·판단, 여러 건, 협력사 업로드, 원본 내려받기).
+
+## 켜 두는 것(로컬)
+
+| 무엇 | 주소 | 띄우는 법 |
+|---|---|---|
+| 일회용 Neo4j | bolt://localhost:7689 | `docker run ... opms-chatbot-neo4j`(README '실행'). 끄면 데이터가 사라져 README 순서로 다시 만든다 |
+| 챗봇 서버 | http://127.0.0.1:8001 | 아래 |
+| 사이트 API(이 폴더 `src/`, 일회용 운영 DB `data/ops.sqlite`) | http://127.0.0.1:8002 | README '사이트 기능 조회 > 실행' |
+| 웹 화면(이 폴더 `web/`, 8002에 붙음) | http://127.0.0.1:5173 | README '웹 화면 바로 가기' |
+
+챗봇 서버 다시 띄우기(코드를 고치면 필요, `--reload` 없음). 메인 작업 폴더의 `.venv`와 `.env`(OPENAI_API_KEY, LLM_MODEL)를 쓴다:
+```bash
+cd /Users/user/hanwha/ernest_hemingway_OPMS
+pkill -f 'uvicorn graph_chat_server:app'
+export NEO4J_URI=bolt://localhost:7689 LANGSMITH_TRACING=false GRAPH_CHAT_MODE=tools NEO4J_PASSWORD=<일회용 Neo4j 비밀번호>
+nohup .venv/bin/python -m uvicorn graph_chat_server:app --app-dir ../opms-chatbot-prototype/prototype/graph_chat \
+  --host 127.0.0.1 --port 8001 --log-level warning > /tmp/graph-chat-8001.log 2>&1 &
+curl -s http://127.0.0.1:8001/status
+```
+- 일회용 Neo4j 비밀번호는 Claude 세션 임시 폴더의 `neo4j.pw` 파일에 있다(`/private/tmp/claude-501/.../99839b9b-.../scratchpad/graph/neo4j.pw`).
+  **값을 출력하거나 커밋하지 않는다.** 재부팅으로 사라졌으면 Neo4j를 README 순서로 새로 만들고 새 비밀번호를 쓴다.
+- 챗봇 기본 모델은 Terra(`GRAPH_CHAT_DEFAULT_MODEL`). 사이트 파이프라인 모델(`.env`의 `LLM_MODEL`)은 팀 결정(KAN-100)대로 Luna이고 바꾸지 않는다.
+
+## 확인 명령
+
+```bash
+# 단위 테스트(LLM·Neo4j 없이). 메인 폴더에서
+cd /Users/user/hanwha/ernest_hemingway_OPMS
+PYTHONPATH=../opms-chatbot-prototype/prototype/graph_chat .venv/bin/python -m pytest -q --noconftest ../opms-chatbot-prototype/prototype/graph_chat/
+# 화면 확인(jsdom). check_links·check_model_pick·check_card_click·check_upload_click
+cd /Users/user/hanwha/opms-chatbot-prototype
+node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html /Users/user/hanwha/ernest_hemingway_OPMS/web/node_modules/jsdom
+# 실제 질문 시험(8001·8002가 켜져 있어야 함, LLM 비용 발생). 모델은 CHAT_MODEL로 고른다
+/Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_site.py 2     # 마지막: Terra 42/42, Luna 40/42
+/Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_followup.py    # 마지막: 넘김 12/12
+```
+마지막 결과: 단위 테스트 65개 통과, jsdom 4·6·9·6가지 통과.
+
+## 규칙(사용자와 정한 것)
+
+- **머지하지 않는 실험이다.** CLAUDE.md 원칙 3(LLM 호출 위치)·12(Cypher 문자열 금지)에 어긋나 `prototype/graph_chat/` 밖(`src/registry`, `web/`, `ontology/`)은 바꾸지 않는다.
+- **push·PR·Jira 댓글 같은 바깥 행동은 사용자에게 먼저 묻는다.** 팀원에게 보이는 글은 사용자에게 먼저 보여 준다.
+- 커밋 메시지는 한국어, **AI 표기(Co-Authored-By, 모델 이름, Generated with) 없이** 쓴다.
+- 사이트 쓰기는 **일회용 DB(8002)에서만**, 챗봇은 확인 카드만 만들고 사람이 버튼을 눌러야 실행한다.
+- 사이트 값에 새 이름을 짓지 말고 **웹 화면 문구**를 쓴다('바로 승인' 같은 말을 지어냈다가 틀린 적이 있다). 사이트 동작은 짐작하지 말고 실제 상태로 확인한다.
+- 실험에 '시제품·프로토타입·처음' 같은 이름을 붙이지 않는다('일단 만들어 본 실험').
+- 사용자에게는 쉬운 말과 구체적 예시로 먼저 설명하고, 파일·상태값 세부는 뒤에 적는다. 문서 번호(D26 등)만 쓰지 말고 해당 문장을 인용한다.
+- 사용자의 역할: 파싱·LLM 추출 담당. 온톨로지 관리자는 팀원이 아니라 솔루션 사용자다.
