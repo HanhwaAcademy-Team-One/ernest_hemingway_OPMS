@@ -84,3 +84,20 @@ def propose(layout: DocLayout, snapshot: CompiledOntology, cfg: SplitSettings, v
 def needs_confirmation(proposal: SplitProposal) -> bool:
     """recommended가 single이 아니거나 reasons가 있으면 True(M17 '항상')."""
     return proposal.recommended != "single" or bool(proposal.reasons)
+
+
+# 사람 확인 없이 확정해도 되는 분할의 조건(사용자 결정 11/09). 설정으로 넓힐 수 없다: 설정(split.auto_confirm)은 조이기만 한다
+AUTO_CONFIRM_METHODS: frozenset[SplitMethod] = frozenset({"table_rows", "sections"})
+AUTO_CONFIRM_REASONS: frozenset[SplitReason] = frozenset({"multiple_candidates"})  # 다른 이유가 하나라도 섞이면 사람이 본다
+
+
+def can_auto_confirm(proposal: SplitProposal, cfg: SplitSettings) -> bool:
+    """애매함 없이 나뉜 분할안인가: 표 행/제목 구역으로 나뉘어 후보가 2개 이상이고, 확인 이유가 multiple_candidates뿐이며,
+    규칙이 물러난 안(alternative)도 애매함 신호도 없고, 후보 수가 settings.split.auto_confirm.max_candidates 이하다.
+    needs_confirmation이 참인 분할안에만 뜻이 있다(확인이 필요 없는 문서는 확인 단계를 지나지 않는다)."""
+    auto = cfg.auto_confirm
+    option = proposal.split
+    return (auto.enabled and proposal.recommended in AUTO_CONFIRM_METHODS and option is not None
+            and 2 <= len(option.candidates) <= auto.max_candidates
+            and set(proposal.reasons) == AUTO_CONFIRM_REASONS
+            and proposal.alternative is None and not proposal.signals.get("ambiguous"))

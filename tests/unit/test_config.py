@@ -818,3 +818,35 @@ def test_split_max_candidates_matches_the_contract_limit(settings: Settings) -> 
     from registry.contracts import SPLIT_EXCLUDE_MAX
 
     assert settings.split.max_candidates == SPLIT_EXCLUDE_MAX
+
+
+def test_split_auto_confirm_is_on_in_the_deployed_settings() -> None:
+    """운영 기본값은 켠 상태다(사용자 결정 11/09). 테스트의 settings 픽스처는 수동 확인 경로를 보려고 끈다(tests/conftest.with_auto_confirm)."""
+    auto = load_settings(environ=TEST_ENV, dotenv_path=None).split.auto_confirm
+    assert (auto.enabled, auto.max_candidates) == (True, 50)
+
+
+def _with_auto_confirm(tmp_path: Path, block: str) -> Path:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(re.sub(r"  auto_confirm:\n(?:    .*\n)+", block, text, count=1), encoding="utf-8")
+    assert bad.read_text(encoding="utf-8") != text
+    return bad
+
+
+@pytest.mark.parametrize(("block", "match"), [
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 51\n", "split.max_candidates"),  # 후보 상한을 넘을 수 없다
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 0\n", "max_candidates"),
+    ("  auto_confirm:\n    enabled: 1\n    max_candidates: 50\n", "enabled"),
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 50\n    allow_reasons: [hidden_headings]\n", "allow_reasons"),
+    ("  auto_confirm:\n    enabled: true\n", "max_candidates"),
+])
+def test_split_auto_confirm_only_tightens(tmp_path: Path, block: str, match: str) -> None:
+    with pytest.raises(ValidationError, match=match):
+        load_settings(environ=TEST_ENV, settings_path=_with_auto_confirm(tmp_path, block), dotenv_path=None)
+
+
+def test_split_auto_confirm_can_be_tightened(tmp_path: Path) -> None:
+    path = _with_auto_confirm(tmp_path, "  auto_confirm:\n    enabled: false\n    max_candidates: 5\n")
+    auto = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).split.auto_confirm
+    assert (auto.enabled, auto.max_candidates) == (False, 5)
