@@ -84,7 +84,8 @@
 
 ### 판정 함수: `src/registry/agent_review.py`(새 파일)
 
-- `assess(payload: ReviewPayload) -> AgentAssessment`. **저장된 payload만 보는 순수 함수**다.
+- `assess(payload: Mapping[str, Any]) -> AgentAssessment`. **저장된 payload(ReviewPayload 모양의 dict)만 보는 순수 함수**다.
+  `review_queue`의 함수들처럼 dict를 받아 옛 계약 버전의 저장 payload도 모델 검증 없이 판정한다. 규칙 버전은 `RULE_VERSION`("1")
   저장소·State·스냅샷을 읽지 않는다
   - 담당자가 본 화면과 판정 근거가 정확히 같다
   - CR-012 전에 저장된 payload도 같은 함수로 판정한다(소급 판정 구분이 없다)
