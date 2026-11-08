@@ -278,6 +278,24 @@ for f in data/specs/*; do uv run registry run "$f"; done   # 검토 대기 건 �
 
 화면 확인: `node prototype/graph_chat/check_model_pick.cjs prototype/graph_chat/index.html <jsdom 경로>`(6가지)
 
+## 웹 화면 바로 가기 (11/08)
+답 아래에 그 내용을 볼 수 있는 웹 화면 링크를 붙인다(예: "조치가 필요한 검토 건" → **검토 대기 화면**(`/review?tab=needs_action`), **rv-0012 검토 화면**).
+챗봇 안에서 실행하는 대신 원래 화면으로 보내 사람이 거기서 판단하게 하는 길이다.
+- 주소는 `site_links.py`가 `web/src/App.tsx`의 화면 주소와 서버 값(실제 검토 키, 품번, 이미 검사한 도구 입력)으로만 만든다. **LLM은 주소를 쓰지 않는다.**
+  링크 이름은 왼쪽 메뉴 문구(검토 대기·처리 현황·등록 부품 목록·스키마 버전·온톨로지 제안)를 쓴다.
+- 검토 대기·처리 현황·등록 부품 목록·온톨로지 제안 화면은 주소에서 사이트 API와 같은 이름의 거르기(tab·group·class·status 등)를 받아, 챗봇이 본 목록 그대로 열린다.
+- 답 하나에 링크는 6개까지(검토 건·부품 하나하나는 4개까지). 확인 카드·실행 결과·업로드 결과에도 그 검토 건(등록되면 그 부품) 링크가 붙는다.
+- **가상 부품(X-)에는 링크를 붙이지 않는다.** 사이트 온톨로지에 너트·와셔 클래스가 없어 웹 상세 화면이 '요청 실패 (500)'로 깨진다(11/08 확인).
+- 화면은 http(s) 주소만 그리고 링크 이름은 글자로만 넣는다(새 탭, `noopener`).
+
+웹 화면 띄우기(이 작업 폴더의 web, 8002에 붙임. 처음 한 번 `pnpm --dir web install --frozen-lockfile`):
+```bash
+REGISTRY_API_URL=http://127.0.0.1:8002 pnpm --dir web dev --host 127.0.0.1 --port 5173 --strictPort
+```
+챗봇은 `SITE_WEB_URL`(기본 `http://127.0.0.1:5173`)로 링크를 만든다.
+
+화면 확인: `node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html <jsdom 경로>`(4가지)
+
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.
 2. READ 트랜잭션: 검사를 지나도 쓰기는 Neo4j가 거부한다(`Neo.ClientError.Statement.AccessMode`).

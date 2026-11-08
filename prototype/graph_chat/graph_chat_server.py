@@ -28,6 +28,7 @@ from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
 from pydantic import BaseModel, Field, field_validator
 
 import site_actions
+import site_links
 import site_tools
 import weather_api
 from graph_layout import MatesGraph
@@ -358,6 +359,7 @@ class AskOut(BaseModel):
     action_card: dict[str, Any] | None  # site_action의 확인 카드. card_id가 있어야 실행 버튼을 그린다
     followup_parts: list[str]  # 앞 결과로 범위를 좁혔을 때 그 품번(계획의 part_nos)
     virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)
+    links: list[dict[str, str]] = []  # 웹 화면 바로 가기 {label, href}. 서버 값으로 코드가 만든다(site_links)
     rows: list[dict[str, Any]]
     truncated: bool
     attempts: int
@@ -509,6 +511,28 @@ def row_ref(values: list[str]) -> str | None:
     """한 행(또는 요약)을 가리키는 번호 하나. 검토 번호가 있으면 그것, 없으면 문서 번호."""
     return next((v for v in values if site_tools.REVIEW_NO.match(v)), None) or \
         next((v for v in values if site_tools.DOC_NO.match(v)), None)
+
+
+def review_ids(refs: list[str]) -> dict[str, str]:
+    """검토 번호 → 실제 검토 키(문서 목록에서). 링크에만 쓴다. 사이트를 못 읽으면 링크 없이 답한다."""
+    if not any(site_tools.REVIEW_NO.match(r) for r in refs):
+        return {}
+    try:
+        return {d["review_no"]: d["review_id"] for d in site_client()._documents() if d.get("review_no") and d.get("review_id")}
+    except (httpx.HTTPError, site_tools.SiteToolRejected, site_tools.SiteNotFound) as exc:
+        log.warning("링크용 문서 목록 읽기 실패: %s", exc)
+        return {}
+
+
+def web_links(route: str, params: dict[str, Any] | None, site: dict[str, Any] | None, refs: list[str],
+              parts: list[str]) -> list[dict[str, str]]:
+    """답에 붙일 웹 화면 링크: 조회한 화면 → 검토 건 → 부품 순. 주소는 코드가 서버 값으로만 만든다."""
+    page = site_links.tool_links(params["tool"], params["args"], site["request"]["path"]) \
+        if route == "site" and params and site else []
+    ids = review_ids(refs)
+    reviews = [site_links.review_link(r, ids[r]) for r in refs if r in ids][:site_links.MAX_ITEM_LINKS]
+    items = [site_links.part_link(p) for p in parts[:site_links.MAX_ITEM_LINKS]]
+    return site_links.collect(page, reviews, items)
 
 
 CARDS = site_actions.CardStore()
@@ -775,7 +799,9 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
             refs = [d.get("review_no") or d["doc_no"] for d in exc.candidates]
             return out(str(exc), plan, attempt, params={"tool": plan.site_tool, "args": {a.key: a.value for a in plan.site_args}},
                        rows=[{"문서 번호": d["doc_no"], "검토 번호": d.get("review_no"), "파일": d["filename"], "상태": d["status"]}
-                             for d in exc.candidates], result_refs=refs)
+                             for d in exc.candidates], result_refs=refs,
+                       links=site_links.collect([site_links.review_link(d["review_no"], d["review_id"])
+                                                 for d in exc.candidates if d.get("review_no") and d.get("review_id")]))
         except httpx.HTTPError as exc:
             # 날씨·사이트를 못 불렀으면 짐작해서 답하지 않는다
             log.warning("바깥 호출 실패(route=%s): %s", plan.route, exc)
@@ -794,7 +820,8 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
                 NO_STORAGE_RULE_ANSWER if scope_parts else NO_SCOPE_PART_ANSWER)
         elif plan.route == "site_action":
             card = result["action_card"]
-            return out(action_card_answer(card), plan, attempt, result_refs=[card["review_no"]], **result)
+            return out(action_card_answer(card), plan, attempt, result_refs=[card["review_no"]],
+                       links=web_links(plan.route, None, None, [card["review_no"]], []), **result)
         elif plan.route == "site":
             # 사이트 응답은 행이 없어도 요약(건수·상태)이 답이 될 수 있다
             facts = result["site"]["facts"]
@@ -803,8 +830,12 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
         else:
             answer = write_answer(question, plan.reason, rows, result["truncated"], model) if rows else EMPTY_RESULT_ANSWER
         facts = (result.get("site") or {}).get("facts")
-        return out(answer, plan, attempt, virtual_terms=virtual_terms(get_driver(), rows),
-                   result_parts=result_parts(get_driver(), plan.route, rows), result_refs=result_refs(rows, facts), **result)
+        parts, refs = result_parts(get_driver(), plan.route, rows), result_refs(rows, facts)
+        terms = virtual_terms(get_driver(), rows)
+        # 가상 부품(X-)은 사이트 온톨로지에 클래스가 없어 웹 상세 화면이 500으로 깨진다. 링크는 실제 부품에만 붙인다
+        real_parts = [p for p in parts if p not in terms]
+        return out(answer, plan, attempt, virtual_terms=terms, result_parts=parts, result_refs=refs,
+                   links=web_links(plan.route, result.get("params"), result.get("site"), refs, real_parts), **result)
     return out("조회 계획을 만들지 못해 답하지 못했습니다. 질문을 바꿔 다시 물어봐 주세요.", None, MAX_CYPHER_ATTEMPTS)
 
 
@@ -842,6 +873,7 @@ class ExecuteOut(BaseModel):
     recheck: str | None = None
     result_parts: list[str] = []
     result_refs: list[str] = []
+    links: list[dict[str, str]] = []  # 웹 화면 바로 가기
 
 
 def execute_out(action: str, review_no: str, view: dict[str, Any]) -> ExecuteOut:
@@ -855,8 +887,9 @@ def execute_out(action: str, review_no: str, view: dict[str, Any]) -> ExecuteOut
         except (site_tools.SiteToolRejected, site_tools.SiteNotFound, httpx.HTTPError) as exc:  # 실행은 끝났으니 문장만 줄인다
             log.warning("다시 확인 뒤 초안 읽기 실패: %s", exc)
     recheck = f"/execute/{quote(view['action_id'], safe='')}?{urlencode({'action': action, 'review_no': review_no})}" if pending else None
+    links = [site_links.review_link(review_no, view["review_id"])] + ([site_links.part_link(part_no)] if part_no else [])
     return ExecuteOut(ok=view["status"] != "failed", text=site_actions.result_text(action, review_no, view, duplicates),
-                      action=action,
+                      action=action, links=links,
                       review_no=review_no, view=view, pending=pending, recheck=recheck,
                       result_parts=[part_no] if part_no else [], result_refs=[review_no])
 
@@ -866,8 +899,10 @@ def upload_out(action: str, out: dict[str, Any]) -> ExecuteOut:
     doc = out.get("document")
     pending = bool(doc) and doc["status"] not in site_actions.DOC_DONE
     failed = bool(doc) and doc["status"] == "failed"
+    links = [site_links.review_link(doc["review_no"], doc["review_id"])] if doc and doc.get("review_id") and doc.get("review_no") \
+        else [site_links.page_link("documents")]
     return ExecuteOut(ok=not failed, text=text, action=action, review_no=refs[0] if refs else None,
-                      view=doc or out.get("batch"), pending=pending,
+                      view=doc or out.get("batch"), pending=pending, links=links,
                       recheck=f"/upload-status/{quote(doc['doc_id'], safe='')}" if pending else None, result_refs=refs)
 
 

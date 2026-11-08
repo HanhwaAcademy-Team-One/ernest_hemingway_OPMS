@@ -163,6 +163,11 @@
     .btn.danger { background: var(--err); border-color: #B91C1C; color: #fff; }
     .btn:disabled { opacity: .45; cursor: not-allowed; }
     .action-result { margin-top: 10px; font-weight: 600; white-space: pre-wrap; }
+    .links { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 14px 12px; }
+    .action-card .links { margin: 8px 0 0; }
+    .links a { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--primary-line); border-radius: 4px;
+               background: var(--primary-soft); color: inherit; text-decoration: none; font-size: 13px; line-height: 18px; }
+    .links a:hover { text-decoration: underline; }
     .reviewer { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
     .reviewer input { height: 28px; width: 130px; border: 1px solid var(--slate-line); border-radius: 4px; padding: 0 8px; font: inherit; }
     .reviewer input.missing { border-color: var(--err); outline: 2px solid var(--err-soft); }
@@ -611,8 +616,25 @@
       return box;
     }
 
+    // 웹 화면 바로 가기. 주소는 서버가 만든 것만 쓰고, http(s)가 아니면 그리지 않는다. 이름은 글자로만 넣는다
+    function linkRow(links) {
+      const safe = (links ?? []).filter((l) => { try { return ['http:', 'https:'].includes(new URL(l.href).protocol); } catch { return false; } });
+      if (!safe.length) return null;
+      const row = el('div', 'links');
+      row.setAttribute('aria-label', '웹 화면 바로 가기');
+      safe.forEach((l) => {
+        const a = el('a', '', `${l.label} ↗`);
+        a.href = l.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        row.append(a);
+      });
+      return row;
+    }
+
     function showOutcome(box, result, out) {
       result.textContent = out.text;
+      box.querySelector('.links')?.remove();
+      const outLinks = linkRow(out.links);
+      if (outLinks) result.after(outLinks);
       box.classList.remove('done', 'failed', 'pending');
       box.classList.add(!out.ok ? 'failed' : out.pending ? 'pending' : 'done');
       if (out.pending && out.recheck) {
@@ -680,6 +702,8 @@
       const answer = el('div', 'answer');
       markText(answer, result.answer, terms);
       card.append(answer);
+      const links = linkRow(result.links);
+      if (links) card.append(links);
 
       if (result.route === 'cypher' && result.rows.length) {
         card.append(el('div', 'notice review', 'LLM이 직접 쓴 쿼리라 틀릴 수 있습니다. 결과 표와 쿼리를 확인해 주세요.'));
