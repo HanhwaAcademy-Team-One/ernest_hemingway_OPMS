@@ -62,6 +62,15 @@ class Tool:
     project: str = "generic"
 
 
+# 서버 계약 값(contracts.py DocStatus·ProposalStatus·Verdict). 문구는 웹 화면과 같다(proposalText.ts STATUS_BADGE, QueueRow.tsx VERDICT).
+# 값 목록 밖의 값(예: status=pending)은 사이트가 422로 거절해 한 번을 버렸다(11/08)
+DOC_STATUSES = ("uploaded", "processing", "in_review", "needs_review", "registered", "rejected", "failed")
+PROPOSAL_STATUS_LABELS = {"draft": "판단 대기", "invalid": "검사 실패", "accepted": "등록 승인·반영 대기", "declined": "웹 반려",
+                          "approved": "원본 반영됨·sync 대기", "applied": "새 규칙에 반영됨", "rejected": "관리자 반려",
+                          "superseded": "다른 제안으로 반영됨", "queued": "생성 대기", "running": "생성 중", "failed": "생성 실패"}
+VERDICT_LABELS = {"confirmed": "확정 중복", "suspected": "중복 의심"}
+
+
 TOOLS: dict[str, Tool] = {
     "review_queue": Tool("GET", "/review-queue",
                          "검토 대기 목록과 묶음별 건수. 탭 approvable(승인 가능) 안에는 묶음 approvable(승인 가능)과 "
@@ -72,7 +81,7 @@ TOOLS: dict[str, Tool] = {
     "review_detail": Tool("GET", "/drafts/{review}", "검토 건 하나의 초안: 분류, 속성 값, 이슈, 중복 후보, 허용 조치, 승인 차단 사유",
                           path_args=("review",), project="draft"),
     "review_history": Tool("GET", "/reviews/{review}/history", "검토 건의 결정 이력", path_args=("review",)),
-    "documents": Tool("GET", "/documents", "올린 문서 목록과 처리 상태", query_args={"status": None}, project="documents"),
+    "documents": Tool("GET", "/documents", "올린 문서 목록과 처리 상태", query_args={"status": DOC_STATUSES}, project="documents"),
     "document_status": Tool("GET", "/documents/{doc}/status", "문서 하나의 처리 단계와 상태", path_args=("doc",), project="document"),
     "document_text": Tool("GET", "/documents/{doc}/source/text", "문서의 텍스트 원문과 블록", path_args=("doc",)),
     "parts": Tool("GET", "/parts", "등록된 부품 목록. q는 품번·이름의 글자 일부라 속성 조건(나사 규격·재질·길이) 검색에는 쓰지 않는다. "
@@ -94,7 +103,10 @@ TOOLS: dict[str, Tool] = {
     "ontology_versions": Tool("GET", "/ontology/versions", "온톨로지 버전 목록"),
     "ontology_version": Tool("GET", "/ontology/versions/{version}", "온톨로지 버전 하나의 요약", path_args=("version",)),
     "ontology_diff": Tool("GET", "/ontology/versions/{base}/diff/{target}", "두 온톨로지 버전 비교", path_args=("base", "target")),
-    "ontology_proposals": Tool("GET", "/ontology-proposals", "온톨로지 제안 목록", query_args={"status": None}),
+    "ontology_proposals": Tool("GET", "/ontology-proposals",
+                               "온톨로지 제안 목록. status(웹 문구): " + ", ".join(f"{k} {v}" for k, v in PROPOSAL_STATUS_LABELS.items())
+                               + ". 비우면 판단 대기·검사 실패·등록 승인·웹 반려만 나온다",
+                               query_args={"status": tuple(PROPOSAL_STATUS_LABELS)}),
     "ontology_proposal": Tool("GET", "/ontology-proposals/{proposal_id}", "온톨로지 제안 하나", path_args=("proposal_id",)),
     "action_status": Tool("GET", "/actions/{action_id}", "승인·반려 같은 재개 작업의 결과", path_args=("action_id",)),
     "upload_batch": Tool("GET", "/upload-batches/{batch_id}", "묶음 업로드 하나의 문서·건너뜀", path_args=("batch_id",)),
@@ -136,6 +148,8 @@ def check_call(tool: str, args: list[tuple[str, str]]) -> SiteCall:
         if key in given:
             raise SiteToolRejected(f"입력 {key}가 두 번 있다")
         given[key] = value.strip()
+    # 빈 값은 '조건 없음'으로 본다. LLM이 status=''처럼 빈 거르기를 넣으면 사이트가 422로 거절해 한 번을 버렸다(11/08 로그)
+    given = {k: v for k, v in given.items() if v}
     if tool == "part_search":
         if not given.get("class_code"):
             raise SiteToolRejected("part_search에는 class_code가 필요하다")
@@ -333,6 +347,14 @@ def project_queue(raw: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, 
     return rows, facts
 
 
+def recheck_hint_text(hint: dict[str, Any] | None) -> str | None:
+    """웹 재확인 띠의 품번 목록(recheckParts)과 같은 모양. 없으면 None."""
+    if not hint:
+        return None
+    rest = hint["total"] - len(hint["part_nos"])
+    return ", ".join(hint["part_nos"]) + (f" 외 {rest}건" if rest > 0 else "")
+
+
 def project_draft(raw: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     rows = [{"속성": p.get("label") or p["prop_key"], "값": p.get("value"), "단위": p.get("unit"), "원문 값": p.get("raw_value"),
              "근거 원문": p.get("raw_text"), "후보": p.get("candidates"), "방법": p.get("methods")} for p in raw["properties"]]
@@ -342,8 +364,12 @@ def project_draft(raw: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, 
         "검토 회차": raw.get("review_round"), "온톨로지 버전": raw.get("ontology_version"),
         "분류": f"{klass.get('label')} ({klass.get('code')})" if klass.get("code") else None, "분류 근거": klass.get("reason"),
         "이슈": [f"[{i['level']}] {i['code']}: {i['message']}" for i in raw.get("issues", [])],
-        "중복 후보": [f"{d['part_no']} {d.get('label', '')} (판정 {d.get('verdict')}, 점수 {d.get('score')})" for d in raw.get("duplicates", [])],
+        "중복 후보": [f"{d['part_no']} {d.get('label', '')} ({VERDICT_LABELS.get(d.get('verdict'), d.get('verdict'))}, 점수 {d.get('score')})"
+                    for d in raw.get("duplicates", [])],
         "허용 조치(allowed_actions)": raw.get("allowed_actions"), "승인 차단 사유(approve_blockers)": raw.get("approve_blockers"),
+        # 중복 다시 확인(recheck)은 allowed_actions가 아니라 resume_actions에 있다(추출 뒤에만). 웹도 이 값으로 버튼을 그린다
+        "재개 조치(resume_actions, recheck는 중복 다시 확인)": raw.get("resume_actions"),
+        "재확인 필요(검토하는 사이 같은 조회 범위로 등록된 새 품번)": recheck_hint_text((raw.get("document") or {}).get("recheck")),
         "저장된 수정(pending_edits)": raw.get("pending_edits") or None,
     }
     return rows, facts

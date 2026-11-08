@@ -1,4 +1,4 @@
-"""사이트 쓰기 도구(2단계): 승인·반려·수정·클래스 지정. 실험 코드다.
+"""사이트 쓰기 도구(2단계): 승인·반려·수정·클래스 지정·중복 다시 확인. 실험 코드다.
 
 챗봇은 바로 실행하지 않는다. 질문을 받으면 확인 카드만 만들고(쓰기 없음), 사람이 카드의 버튼을 눌러야 웹 API를 부른다.
 - 카드는 서버(이 프로세스)에 저장하고 화면에는 카드 번호만 준다. 화면이 경로·본문을 바꿔 보내도 쓰이지 않는다. 한 번만 쓸 수 있다.
@@ -15,11 +15,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-from site_tools import QUEUE_GROUP_LABELS, SiteClient, SiteNotFound, SiteToolRejected
+from site_tools import QUEUE_GROUP_LABELS, VERDICT_LABELS, SiteClient, SiteNotFound, SiteToolRejected, recheck_hint_text
 
-ACTIONS = ("approve", "reject", "edit", "set_class")
+ACTIONS = ("approve", "reject", "edit", "set_class", "recheck")
 UPLOADS = ("upload", "upload_batch")
-ACTION_LABELS = {"approve": "승인", "reject": "반려", "edit": "수정 반영", "set_class": "클래스 지정", "upload": "업로드",
+ACTION_LABELS = {"approve": "승인", "reject": "반려", "edit": "수정 반영", "set_class": "클래스 지정", "recheck": "중복 다시 확인", "upload": "업로드",
                  "upload_batch": "묶음 업로드"}
 # 업로드 확장자. CLAUDE.md '단건 실행'과 웹 업로드의 허용(md·txt·xlsx), 묶음은 zip
 DOC_EXTENSIONS = (".md", ".txt", ".xlsx")
@@ -31,8 +31,13 @@ SKIP_LABELS = {"unsafe_path": "안전하지 않은 경로", "system_file": "시�
                "unsupported_compression": "지원하지 않는 압축", "nested_archive": "압축 안의 압축", "unsupported_type": "지원하지 않는 형식",
                "name_too_long": "이름이 너무 김", "too_large": "너무 큼", "empty": "빈 파일", "not_xlsx": "xlsx가 아님",
                "duplicate_path": "같은 경로가 두 번"}
-# 서버의 allowed_actions에서 각 조치를 가리키는 이름
-ALLOWED_NAME = {"approve": "approve", "reject": "reject", "edit": "edit", "set_class": "set_class"}
+# 서버의 allowed_actions에서 각 조치를 가리키는 이름. 중복 다시 확인은 웹처럼 resume_actions에서 본다(추출 뒤에만 있다)
+ALLOWED_NAME = {"approve": "approve", "reject": "reject", "edit": "edit", "set_class": "set_class", "recheck": "recheck"}
+# 재개 API 경로(POST /drafts/{review_id}/<경로>). edit는 PATCH 저장 → apply 두 번이라 따로 부른다
+RESUME_PATHS = {"approve": "approve", "reject": "reject", "set_class": "class", "recheck": "recheck"}
+# 웹 검토 화면(ReviewPage.tsx)의 중복 다시 확인 문구
+RECHECK_NOTE = "값은 그대로 두고 중복 후보만 지금 부품 마스터로 다시 찾습니다"
+RECHECK_PENDING = "저장분을 서버에 반영하면 중복도 다시 확인합니다"
 # 반려 사유. 웹(web/src/pages/review/types.ts REJECT_REASONS)과 같은 코드·문구
 REJECT_REASONS = {"KEY_PROPERTY_GAP": "핵심 속성은 같지만 다른 부품", "LOW_QUALITY": "문서 품질이 낮아 추출 불가",
                   "NOT_PART": "부품 문서가 아님", "DUPLICATE_DOC": "같은 문서를 다시 올림", "OTHER": "기타"}
@@ -44,7 +49,8 @@ MAX_REVIEWER_CHARS = 200 - len(REVIEWER_SUFFIX)
 MAX_COMMENT_CHARS = 1000
 CLEAR_VALUES = ("", "(비움)", "null", "없음")
 ARGS = {"approve": ("review", "link_to", "accept_conflicts", "comment"), "reject": ("review", "reject_reason", "comment"),
-        "set_class": ("review", "class_code", "comment"), "edit": ("review",)}  # edit의 나머지 키는 속성 key
+        "set_class": ("review", "class_code", "comment"), "recheck": ("review", "comment"),
+        "edit": ("review",)}  # edit의 나머지 키는 속성 key
 
 
 def action_catalog() -> str:
@@ -55,6 +61,7 @@ def action_catalog() -> str:
         f"  - reject: 반려. 입력 review, reject_reason({reasons} 중 하나. 사용자가 사유를 말하지 않았으면 비운다), comment",
         "  - edit: 속성 값 고치기(저장 후 서버에 반영). 입력 review, 그리고 고칠 속성 key=새 값(개념형은 개념 코드, 지우려면 '(비움)')",
         "  - set_class: 클래스 지정. 입력 review, class_code, comment",
+        f"  - recheck: 중복 다시 확인('다시 검사·중복 다시 봐줘'). {RECHECK_NOTE}. 입력 review, comment",
     ])
 
 
@@ -100,6 +107,12 @@ def blocker_text(draft: dict[str, Any], blocker: str) -> str:
         if f"{issue['code']}:{issue.get('prop_key') or '-'}" == blocker:
             return issue["message"]
     return blocker
+
+
+def duplicate_lines(draft: dict[str, Any]) -> list[str]:
+    """중복 후보 한 줄씩. 판정은 웹 화면의 말로 옮긴다."""
+    return [f"{d['part_no']} ({VERDICT_LABELS.get(d.get('verdict'), d.get('verdict'))}"
+            + (f", 핵심 속성 다름: {', '.join(d['conflicts'])}" if d.get("conflicts") else "") + ")" for d in draft["duplicates"]]
 
 
 def approve_reasons(draft: dict[str, Any], link_to: str | None, accept_conflicts: bool) -> list[str]:
@@ -149,8 +162,9 @@ def prepare(client: SiteClient, action: str, args: dict[str, str], class_codes: 
                             "file": (draft.get("document") or {}).get("filename"), "review_round": draft["review_round"],
                             "class": (draft.get("class") or {}).get("label"), "allowed_actions": draft["allowed_actions"],
                             "approve_blockers": draft["approve_blockers"], "changes": [], "reasons": [], "needs": []}
-    if ALLOWED_NAME[action] not in draft["allowed_actions"]:
-        view["reasons"].append(f"서버가 지금 이 건에 '{ACTION_LABELS[action]}'을 허용하지 않습니다(허용: {', '.join(draft['allowed_actions'])})")
+    allowed = draft["resume_actions"] if action == "recheck" else draft["allowed_actions"]
+    if ALLOWED_NAME[action] not in allowed:
+        view["reasons"].append(f"서버가 지금 이 건에 '{ACTION_LABELS[action]}'을 허용하지 않습니다(허용: {', '.join(allowed)})")
     body: dict[str, Any] = {"review_round": draft["review_round"]}
     comment = args.get("comment", "")
     if action == "approve":
@@ -159,7 +173,7 @@ def prepare(client: SiteClient, action: str, args: dict[str, str], class_codes: 
         body.update({"link_to": link_to, "accept_conflicts": accept, "confirm_doc_supplier_part_no": False, "comment": comment})
         view["reasons"] += approve_reasons(draft, link_to, accept)
         view["changes"].append(f"기존 품번 {link_to}에 연결해 승인" if link_to else "새 품번으로 등록")
-        view["duplicates"] = [f"{d['part_no']} (판정 {d.get('verdict')})" for d in draft["duplicates"]]
+        view["duplicates"] = duplicate_lines(draft)
     elif action == "reject":
         reason = args.get("reject_reason") or None
         if reason is not None and reason not in REJECT_REASONS:
@@ -174,6 +188,15 @@ def prepare(client: SiteClient, action: str, args: dict[str, str], class_codes: 
             raise SiteToolRejected(f"없는 클래스 코드: {code}")
         body.update({"class_code": code, "comment": comment})
         view["changes"].append(f"클래스: {view['class'] or '-'} → {code}")
+    elif action == "recheck":
+        body["comment"] = comment
+        hint = (draft.get("document") or {}).get("recheck")
+        if hint:
+            view["changes"].append(f"검토하는 사이 같은 조회 범위로 새 품번 {recheck_hint_text(hint)}이(가) 등록됐습니다")
+        view["changes"].append(RECHECK_NOTE)
+        view["duplicates"] = duplicate_lines(draft) or ["없음"]
+        if draft.get("pending_edits"):  # 서버도 409 PENDING_EDITS로 막는다
+            view["reasons"].append(f"반영하지 않은 저장분 {len(draft['pending_edits'])}건이 있습니다. {RECHECK_PENDING}")
     else:
         props = {p["prop_key"]: p for p in draft["properties"]}
         edits = {k: v for k, v in args.items() if k != "review"}
@@ -200,8 +223,7 @@ def _request_preview(action: str, review_id: str, body: dict[str, Any]) -> list[
     if action == "edit":
         return [{"method": "PATCH", "path": base, "body": {**body, "reviewer": "(실행할 때 넣음)"}},
                 {"method": "POST", "path": f"{base}/apply", "body": {"review_round": body["review_round"], "reviewer": "(실행할 때 넣음)"}}]
-    path = {"approve": "approve", "reject": "reject", "set_class": "class"}[action]
-    return [{"method": "POST", "path": f"{base}/{path}", "body": {**body, "reviewer": "(실행할 때 넣음)"}}]
+    return [{"method": "POST", "path": f"{base}/{RESUME_PATHS[action]}", "body": {**body, "reviewer": "(실행할 때 넣음)"}}]
 
 
 @dataclass(frozen=True)
@@ -313,8 +335,7 @@ def execute(client: SiteClient, card: Card, reviewer: str, reject_reason: str | 
         client._send("PATCH", base, None, body)  # A-05 저장(재개하지 않음)
         accepted = client._send("POST", f"{base}/apply", None, {"reviewer": who, "review_round": card.review_round})  # A-12
     else:
-        path = {"approve": "approve", "reject": "reject", "set_class": "class"}[card.action]
-        accepted = client._send("POST", f"{base}/{path}", None, body)
+        accepted = client._send("POST", f"{base}/{RESUME_PATHS[card.action]}", None, body)
     return wait_action(client, accepted["action_id"])
 
 
@@ -327,8 +348,13 @@ def wait_action(client: SiteClient, action_id: str, wait_seconds: float = ACTION
     return view
 
 
-def result_text(card_action: str, review_no: str, view: dict[str, Any]) -> str:
-    """실행 결과 문장. 서버의 ActionView 값만 옮긴다."""
+def duplicates_now(client: SiteClient, review_id: str) -> list[str]:
+    """실행 뒤 지금의 중복 후보(중복 다시 확인 결과 문장에 쓴다). 초안을 다시 읽는다."""
+    return duplicate_lines(client._send("GET", f"/drafts/{quote(review_id, safe='')}"))
+
+
+def result_text(card_action: str, review_no: str, view: dict[str, Any], duplicates: list[str] | None = None) -> str:
+    """실행 결과 문장. 서버의 ActionView 값(중복 다시 확인은 다시 읽은 초안의 중복 후보도)만 옮긴다."""
     label = ACTION_LABELS[card_action]
     if view["status"] in ("queued", "running"):
         return f"{review_no} {label}을 실행했고 아직 처리 중입니다. '결과 다시 확인'을 눌러 주세요."
@@ -340,11 +366,16 @@ def result_text(card_action: str, review_no: str, view: dict[str, Any]) -> str:
     if r["review_status"] == "rejected":
         return f"{review_no}을 반려했습니다."
     returned = r.get("returned_issues") or []
+    texts = [i.get("message") or i.get("code") if isinstance(i, dict) else str(i) for i in returned]
+    if card_action == "recheck":  # 다시 확인은 늘 다음 회차로 검토에 돌아온다(웹: '중복을 다시 확인했습니다')
+        found = ("\n" + "\n".join(f"• {d}" for d in duplicates)) if duplicates else \
+            "없음" if duplicates == [] else "다시 읽지 못했습니다. 그 검토 건을 다시 물어봐 주세요"
+        tail = ("\n검토로 되돌아온 이슈: " + " / ".join(texts)) if texts else ""
+        return f"{review_no} 중복을 다시 확인했습니다. 지금 검토 회차는 {r['review_round']}입니다.\n지금 중복 후보: {found}{tail}"
     if returned:
-        texts = [i.get("message") or i.get("code") if isinstance(i, dict) else str(i) for i in returned]
         return f"{review_no} {label}을 반영했지만 검토로 되돌아왔습니다(회차 {r['review_round']}): " + " / ".join(texts)
     return f"{review_no} {label}을 반영했습니다. 지금 검토 회차는 {r['review_round']}입니다."
 
 
-__all__ = ["ACTIONS", "Card", "CardStore", "SiteNotFound", "action_catalog", "approve_reasons", "execute", "prepare",
-           "result_text", "wait_action"]
+__all__ = ["ACTIONS", "Card", "CardStore", "SiteNotFound", "action_catalog", "approve_reasons", "duplicates_now", "execute",
+           "prepare", "result_text", "wait_action"]

@@ -112,12 +112,12 @@ route를 하나 고른다.
   사이트 도구:
 {site_catalog}
   '승인할 수 있어?·왜 승인이 안 돼?'처럼 가능 여부나 이유를 묻는 질문은 조회다. site의 review_detail(한 건)이나 review_queue(여러 건)로 낸다.
-- site_action: '승인해줘·반려해·재질을 SUS304로 고쳐줘·육각볼트로 지정해'처럼 검토 건 하나에 조치를 실행시키는 요청.
+- site_action: '승인해줘·반려해·재질을 SUS304로 고쳐줘·육각볼트로 지정해·중복 다시 확인해줘'처럼 검토 건 하나에 조치를 실행시키는 요청.
   너는 실행하지 않는다. 서버가 확인 카드를 만들고 사람이 버튼을 눌러야 실행된다. site_tool에 쓰기 도구 이름을, site_args에 입력을 쓴다.
   여러 건을 한꺼번에 실행하라는 요청은 아직 안 된다. none으로 내고 reason에 '한 건씩 요청해 달라'고 적는다.
   쓰기 도구:
 {action_catalog}
-  다시 검사·온톨로지 제안 판단을 실행시키는 요청은 아직 할 수 없다. none으로 내고 reason에 그렇게 적는다.
+  온톨로지 제안 요청·판단을 실행시키는 요청은 아직 할 수 없다. none으로 내고 reason에 그렇게 적는다.
   파일을 올려 달라는 요청은 none으로 내고 reason에 '입력창 왼쪽의 파일 버튼으로 파일을 붙여 달라'고 적는다(파일은 대화로 받지 않는다).
 - cypher: 그 밖에 그래프로 답할 수 있는 질문. cypher에 쿼리를 쓰고 도구 입력은 null·빈 목록으로 둔다.
 - none: 모델에 없는 클래스·관계·속성이 필요한 질문.
@@ -269,6 +269,7 @@ rows와 facts에 있는 값만 쓴다. 거기에 없는 사실, 일반 지식, �
 facts는 사이트 API가 준 요약 값이다. 승인할 수 있는지, 무엇을 할 수 있는지는 서버가 준 값으로만 말한다:
 허용 조치(allowed_actions), 승인 차단 사유(approve_blockers), 검토 대기 표의 '승인 가능'·'묶음'·'사유'.
 이슈 등급이나 속성 값을 보고 스스로 판단하지 않는다. 그런 값이 없으면 승인 가능 여부를 말하지 않는다.
+중복 다시 확인(recheck)을 할 수 있는지는 웹 화면처럼 재개 조치(resume_actions)에 recheck가 있고 저장된 수정이 없는지로 말한다.
 검토 대기 건수를 말할 때는 rows의 묶음별로 나눠 함께 말한다(예: 승인 가능 5건, 그중 기존 품번 연결 필요 2건).
 차단 사유 코드(missing_required:strengthGrade 같은 것)는 뜻을 한국어로 풀고 속성 key는 rows의 속성 이름으로 바꿔 쓴다.
 rows는 query_purpose의 조건으로 이미 걸러진 결과다. 행이 있으면 그 조건을 만족한다고 보고 답한다.
@@ -822,8 +823,16 @@ class ExecuteOut(BaseModel):
 def execute_out(action: str, review_no: str, view: dict[str, Any]) -> ExecuteOut:
     part_no = (view.get("result") or {}).get("part_no")
     pending = view["status"] in ("queued", "running")
+    # 중복 다시 확인은 결과에 중복 후보가 없어 초안을 다시 읽는다(끝났을 때만)
+    duplicates = None
+    if action == "recheck" and view["status"] == "done":
+        try:
+            duplicates = site_actions.duplicates_now(site_client(), view["review_id"])
+        except (site_tools.SiteToolRejected, site_tools.SiteNotFound, httpx.HTTPError) as exc:  # 실행은 끝났으니 문장만 줄인다
+            log.warning("다시 확인 뒤 초안 읽기 실패: %s", exc)
     recheck = f"/execute/{quote(view['action_id'], safe='')}?{urlencode({'action': action, 'review_no': review_no})}" if pending else None
-    return ExecuteOut(ok=view["status"] != "failed", text=site_actions.result_text(action, review_no, view), action=action,
+    return ExecuteOut(ok=view["status"] != "failed", text=site_actions.result_text(action, review_no, view, duplicates),
+                      action=action,
                       review_no=review_no, view=view, pending=pending, recheck=recheck,
                       result_parts=[part_no] if part_no else [], result_refs=[review_no])
 

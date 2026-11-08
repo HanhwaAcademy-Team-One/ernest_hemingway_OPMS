@@ -14,7 +14,8 @@ RID = "01M6X1VS6GFZ0246BPHF3BWQP5"
 
 def draft(**over):
     base = {"review_no": "rv-0001", "review_round": 1, "document": {"filename": "a.md"}, "class": {"label": "육각볼트"},
-            "allowed_actions": ["approve", "edit", "set_class", "reject"], "approve_blockers": [], "pending_edits": {},
+            "allowed_actions": ["approve", "edit", "set_class", "reject"],
+            "resume_actions": ["approve", "edit", "set_class", "reject", "recheck"], "approve_blockers": [], "pending_edits": {},
             "duplicates": [], "issues": [], "properties": [{"prop_key": "material", "label": "재질", "value": None, "raw_value": "STS"}]}
     return {**base, **over}
 
@@ -70,7 +71,9 @@ def test_prepare_makes_no_write_and_blocked_card_has_no_id() -> None:
 def test_prepare_rejects_bad_input() -> None:
     client = client_for(draft(), [])
     with pytest.raises(SiteToolRejected):
-        prepare(client, "recheck", {"review": "rv-0001"}, set())
+        prepare(client, "retry", {"review": "rv-0001"}, set())  # 없는 쓰기 도구
+    with pytest.raises(SiteToolRejected):
+        prepare(client, "recheck", {"review": "rv-0001", "link_to": "P-1"}, set())  # recheck가 받지 않는 입력
     with pytest.raises(SiteToolRejected):
         prepare(client, "set_class", {"review": "rv-0001", "class_code": "Nope"}, {"HexBolt"})
     with pytest.raises(SiteToolRejected):
@@ -172,3 +175,38 @@ def test_execute_upload_duplicate_and_batch() -> None:
     card, _ = site_actions.prepare_upload("b.zip", b"zz", LIMITS)
     text, refs = site_actions.upload_text(site_actions.execute_upload(upload_client([]), card))
     assert "문서 1개" in text and "시스템 파일" in text and refs == ["doc-0009"]
+
+
+def test_recheck_card_follows_web_rules() -> None:
+    """웹처럼 resume_actions에 recheck가 있고 저장분이 없을 때만 버튼을 켠다. 중복 후보는 웹 문구로 보인다."""
+    dups = [{"part_no": "P-1", "verdict": "suspected", "conflicts": {"length": {}}}, {"part_no": "P-2", "verdict": "confirmed", "conflicts": {}}]
+    hint = {"part_nos": ["P-7", "P-8"], "total": 3}
+    sent: list = []
+    card, view = prepare(client_for(draft(duplicates=dups, document={"filename": "a.md", "recheck": hint}), sent),
+                         "recheck", {"review": "rv-0001"}, set())
+    assert card is not None and card.body == {"review_round": 1, "comment": ""}
+    assert view["duplicates"] == ["P-1 (중복 의심, 핵심 속성 다름: length)", "P-2 (확정 중복)"]
+    assert "새 품번 P-7, P-8 외 1건이(가) 등록됐습니다" in view["changes"][0]
+    assert view["request"][0]["path"] == f"/drafts/{RID}/recheck" and all(m == "GET" for m, _, _ in sent)
+    card, view = prepare(client_for(draft(resume_actions=["set_class", "reject"]), []), "recheck", {"review": "rv-0001"}, set())
+    assert card is None and "허용하지 않습니다" in view["reasons"][0]
+    card, view = prepare(client_for(draft(pending_edits={"material": {}}), []), "recheck", {"review": "rv-0001"}, set())
+    assert card is None and site_actions.RECHECK_PENDING in view["reasons"][0]
+
+
+def test_execute_recheck_posts_recheck_path() -> None:
+    sent: list = []
+    client = client_for(draft(), sent)
+    card, _ = prepare(client, "recheck", {"review": "rv-0001", "comment": "새 품번 등록됨"}, set())
+    execute(client, card, "김검토", None)
+    posts = [(path, body) for method, path, body in sent if method == "POST"]
+    assert posts == [(f"/api/v1/drafts/{RID}/recheck", {"review_round": 1, "comment": "새 품번 등록됨", "reviewer": "김검토 · 챗봇"})]
+
+
+def test_recheck_result_text_tells_unread_from_none() -> None:
+    view = {"status": "done", "result": {"review_status": "in_review", "review_round": 3, "part_no": None,
+                                         "returned_issues": [{"code": "dup", "message": "중복 의심 1건"}]}}
+    text = result_text("recheck", "rv-0001", view, ["P-1 (중복 의심)"])
+    assert "중복을 다시 확인했습니다" in text and "회차는 3" in text and "• P-1 (중복 의심)" in text and "중복 의심 1건" in text
+    assert "지금 중복 후보: 없음" in result_text("recheck", "rv-0001", view, [])
+    assert "다시 읽지 못했습니다" in result_text("recheck", "rv-0001", view, None)

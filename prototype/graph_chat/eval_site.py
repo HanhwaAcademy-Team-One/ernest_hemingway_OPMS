@@ -66,6 +66,12 @@ CASES: list[tuple[list[str], Check]] = [
     # 실행 시험으로 '조치 필요' 건이 0건이 될 수 있어, 이어지는 질문은 전체 목록으로 본다(데이터 상태에 덜 기대게)
     (["검토 대기 건 보여줘", "그중 두 번째 건은 뭐가 문제야?"],
      lambda d, t: tool(d) == "review_detail" and d["result_refs"][:1] == t["all"][1:2]),
+    # 11/08 중복 다시 확인(A-19)과 제안 상태 값. 다시 확인도 카드만 만들고 실행하지 않는다
+    (["rv-0005 다시 검사해줘"], lambda d, t: d["route"] == "site_action" and (d["params"] or {}).get("tool") == "recheck"
+     and bool((d["action_card"] or {}).get("card_id"))),
+    (["rv-0006 중복 다시 확인할 수 있어?"], lambda d, t: tool(d) == "review_detail"),
+    (["판단 기다리는 온톨로지 제안 있어?"], lambda d, t: tool(d) == "ontology_proposals"
+     and (d["params"] or {}).get("args", {}).get("status") == "draft"),
     (["hexbolt 파일 검토 건 승인할 수 있어?"], lambda d, t: d["route"] == "site" and len(d["result_refs"]) == 2 and "골라" in d["answer"]),
 ]
 

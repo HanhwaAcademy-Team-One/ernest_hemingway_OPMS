@@ -83,3 +83,18 @@ def test_generic_projection_and_catalog() -> None:
     rows, facts = project_generic({"total": 2, "items": [{"a": 1, "b": {"c": 2}}]})
     assert rows == [{"a": 1, "b": '{"c": 2}'}] and facts == {"total": 2}
     assert "review_detail" in tool_catalog()
+
+
+def test_empty_values_mean_no_filter() -> None:
+    """LLM이 빈 거르기(status='')를 넣어도 사이트로 보내지 않는다. 경로 입력은 비면 여전히 거절한다."""
+    assert check_call("ontology_proposals", [("status", " ")]).args == {}
+    with pytest.raises(SiteToolRejected):
+        check_call("review_history", [("review", "")])
+
+
+def test_status_values_follow_server_contract() -> None:
+    """제안·문서 상태는 서버 계약 값만 받는다(status=pending은 사이트가 422로 거절했다)."""
+    with pytest.raises(SiteToolRejected):
+        check_call("ontology_proposals", [("status", "pending")])
+    assert check_call("ontology_proposals", [("status", "accepted")]).args == {"status": "accepted"}
+    assert "accepted 등록 승인·반영 대기" in tool_catalog()
