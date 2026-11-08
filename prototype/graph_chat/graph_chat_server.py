@@ -588,11 +588,16 @@ def guide_web_links(pages: list[str]) -> list[dict[str, str]]:
     return site_links.collect([site_links.page_link(page) for page in pages])
 
 
-CARDS = site_actions.CardStore()
+@lru_cache(maxsize=1)
+def card_flow() -> Any:
+    """확인 카드 흐름(card_flow.CardFlow, LangGraph interrupt). card_flow가 이 모듈을 쓰므로 늦게 가져온다."""
+    import card_flow as flow
+    return flow.CardFlow()
 
 
 def run_site_action(plan: Plan) -> dict[str, Any]:
-    """쓰기 요청은 확인 카드만 만든다(쓰기 없음). 실행은 사람이 카드의 버튼을 눌러 /execute로 한다."""
+    """쓰기 요청은 확인 카드만 만든다(쓰기 없음). 실행은 사람이 카드의 버튼을 눌러 /execute로 한다.
+    카드(card)는 결과에 담아 돌려주고, 질문 그래프가 끝난 뒤 chat_graph.ask가 카드 흐름을 시작한다."""
     if not plan.site_tool:
         raise ToolRejected("site_action에는 site_tool이 필요하다")
     args: dict[str, str] = {}
@@ -602,10 +607,8 @@ def run_site_action(plan: Plan) -> dict[str, Any]:
         args[a.key] = a.value
     class_codes = {row["code"] for row in vocabulary()["classes"]}
     card, view = site_actions.prepare(site_client(), plan.site_tool, args, class_codes)
-    if card is not None:
-        CARDS.add(card)
     return {"rows": [], "truncated": False, "cypher": None, "params": {"tool": plan.site_tool, "args": args}, "graph": None,
-            "action_card": view}
+            "action_card": view, "card": card}
 
 
 def action_card_answer(view: dict[str, Any]) -> str:
@@ -1010,7 +1013,7 @@ async def post_upload_card(file: UploadFile = File(...)) -> AskOut:
     data = await file.read(max(limits.max_bytes, limits.max_archive_bytes) + 1)
     card, view = site_actions.prepare_upload(file.filename or "", data, limits)
     if card is not None:
-        CARDS.add(card)
+        card_flow().start(card)
     answer = (f"{view['file']} {view['label']} 확인 카드입니다. 버튼을 누르면 사이트에 올립니다. 누르기 전에는 아무것도 바뀌지 않습니다."
               if card else f"{view['file'] or '파일'}은 올릴 수 없습니다.\n" + "\n".join(f"• {r}" for r in view["reasons"]))
     return AskOut(answer=answer, answerable=True, route="site_action", reason="파일 업로드", cypher=None, params=None, graph=None,
@@ -1028,18 +1031,12 @@ def get_upload_status(doc_id: str) -> ExecuteOut:
 
 @app.post("/execute", response_model=ExecuteOut)
 def post_execute(body: ExecuteIn) -> ExecuteOut:
-    """사람이 확인 카드의 버튼을 눌렀을 때만 온다. 카드는 서버에 저장한 것만 쓰고, 화면이 보낸 것은 카드 번호·검토자·반려 사유뿐이다."""
+    """사람이 확인 카드의 버튼을 눌렀을 때만 온다. 카드는 서버에 저장한 것만 쓰고, 화면이 보낸 것은 카드 번호·검토자·반려 사유뿐이다.
+    멈춰 있던 카드 thread를 이어 실행한다(card_flow). 사이트 오류는 card_flow가 결과(ok=False)로 돌려준다."""
     try:
-        card = CARDS.take(body.card_id)
-        if card.action in site_actions.UPLOADS:
-            return upload_out(card.action, site_actions.execute_upload(site_client(), card))
-        view = site_actions.execute(site_client(), card, body.reviewer, body.reject_reason)
-        return execute_out(card.action, card.review_no, view)
-    except (site_tools.SiteToolRejected, site_tools.SiteConflict, site_tools.SiteNotFound) as exc:
+        return card_flow().resume(body.card_id, body.reviewer, body.reject_reason)
+    except site_tools.SiteToolRejected as exc:  # 없는 카드·시간이 지난 카드·이미 실행한 카드
         return ExecuteOut(ok=False, text=f"실행하지 못했습니다: {exc}")
-    except httpx.HTTPError as exc:
-        log.warning("실행 실패: %s", exc)
-        return ExecuteOut(ok=False, text=SITE_DOWN_ANSWER.format(url=site_tools.SITE_API_URL))
 
 
 @app.get("/execute/{action_id}", response_model=ExecuteOut)

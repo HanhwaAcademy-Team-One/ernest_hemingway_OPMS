@@ -2,6 +2,7 @@
 
 챗봇은 바로 실행하지 않는다. 질문을 받으면 확인 카드만 만들고(쓰기 없음), 사람이 카드의 버튼을 눌러야 웹 API를 부른다.
 - 카드는 서버(이 프로세스)에 저장하고 화면에는 카드 번호만 준다. 화면이 경로·본문을 바꿔 보내도 쓰이지 않는다. 한 번만 쓸 수 있다.
+  보관·한 번만 실행·시간 제한은 card_flow(LangGraph interrupt)가 맡는다. 이 모듈은 카드 만들기와 실행만 한다.
 - 카드를 만들 때의 검토 회차(review_round)를 본문에 넣는다. 그사이 그 건이 바뀌었으면 사이트 API가 거절한다.
 - 버튼을 켤지는 웹 검토 화면(web/src/pages/ReviewPage.tsx의 approveReasons)과 같은 서버 값으로만 정한다. 여기서 새로 판단하지 않는다.
 - 실행 결과는 GET /actions/{action_id}로만 판정한다.
@@ -75,30 +76,7 @@ class Card:
     body: dict[str, Any]  # reviewer를 뺀 본문. reviewer는 실행할 때 넣는다
     needs: list[str]  # 실행 전에 사람이 정해야 하는 것(reject_reason)
     created: float = field(default_factory=time.monotonic)
-    used: bool = False
     file: tuple[str, bytes] | None = None  # 업로드할 파일(이름, 내용). 카드와 함께 메모리에만 둔다
-
-
-class CardStore:
-    """확인 카드. 이 프로세스 메모리에만 있다(실험). 서버를 다시 띄우면 사라진다."""
-
-    def __init__(self) -> None:
-        self._cards: dict[str, Card] = {}
-
-    def add(self, card: Card) -> None:
-        now = time.monotonic()
-        self._cards = {k: c for k, c in self._cards.items() if now - c.created < CARD_TTL_SECONDS}
-        self._cards[card.card_id] = card
-
-    def take(self, card_id: str) -> Card:
-        """한 번만 꺼낼 수 있다. 실행 요청이 실패해도 카드는 다시 쓰지 않는다(새로 만들게 한다)."""
-        card = self._cards.get(card_id)
-        if card is None or time.monotonic() - card.created >= CARD_TTL_SECONDS:
-            raise SiteToolRejected("카드가 없거나 시간이 지났습니다. 다시 요청해 주세요")
-        if card.used:
-            raise SiteToolRejected("이미 실행한 카드입니다")
-        card.used = True
-        return card
 
 
 def blocker_text(draft: dict[str, Any], blocker: str) -> str:
@@ -377,5 +355,5 @@ def result_text(card_action: str, review_no: str, view: dict[str, Any], duplicat
     return f"{review_no} {label}을 반영했습니다. 지금 검토 회차는 {r['review_round']}입니다."
 
 
-__all__ = ["ACTIONS", "Card", "CardStore", "SiteNotFound", "action_catalog", "approve_reasons", "duplicates_now", "execute",
+__all__ = ["ACTIONS", "Card", "SiteNotFound", "action_catalog", "approve_reasons", "duplicates_now", "execute",
            "prepare", "result_text", "wait_action"]

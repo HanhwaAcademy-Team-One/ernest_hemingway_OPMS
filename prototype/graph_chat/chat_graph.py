@@ -55,6 +55,7 @@ class ChatState(TypedDict, total=False):
     result: dict[str, Any] | None  # execute 결과. 계획이 거절되면 None
     answer: str | None  # code_answer·llm_answer가 만든 답 문장
     out: srv.AskOut | None  # 화면에 돌려줄 최종 응답. 채워지면 끝
+    card: Any  # site_action에서 만든 확인 카드(site_actions.Card). 응답에는 넣지 않고, 그래프가 끝난 뒤 카드 흐름을 시작한다
 
 
 def make_out(state: ChatState, answer: str, plan: srv.Plan | None, **result: Any) -> srv.AskOut:
@@ -135,10 +136,11 @@ def guide_reply_node(state: ChatState) -> dict[str, Any]:
 
 def card_reply_node(state: ChatState) -> dict[str, Any]:
     """확인 카드 문장은 코드가 만든다(실행 가능 여부를 LLM이 말하지 않게). 실행은 사람이 버튼을 눌러 /execute로 한다."""
-    plan, result = state["plan"], state["result"]
-    card = result["action_card"]
-    return {"out": make_out(state, srv.action_card_answer(card), plan, result_refs=[card["review_no"]],
-                            links=srv.web_links(plan.route, None, None, [card["review_no"]], []), **result)}
+    plan, result = state["plan"], dict(state["result"])
+    card = result.pop("card", None)
+    view = result["action_card"]
+    return {"card": card, "out": make_out(state, srv.action_card_answer(view), plan, result_refs=[view["review_no"]],
+                                          links=srv.web_links(plan.route, None, None, [view["review_no"]], []), **result)}
 
 
 def code_answer_node(state: ChatState) -> dict[str, Any]:
@@ -226,7 +228,10 @@ def compiled() -> CompiledStateGraph:
 def ask(question: str, history: list[srv.Turn], model: str) -> srv.AskOut:
     state: ChatState = {"question": question, "history": history, "model": model, "started": time.monotonic(),
                         "attempt": 0, "previous": None, "error": None, "plan": None, "result": None, "answer": None,
-                        "out": None}
+                        "out": None, "card": None}
     # LangSmith에서 질문 한 건이 graph_chat 아래 노드별로 묶여 보인다. LLM 호출의 stage 표시(trace_config)는 그대로다
     final = compiled().invoke(state, config={"run_name": "graph_chat", "tags": ["graph-chat", f"mode:{srv.MODE}"]})
+    if final.get("card") is not None:
+        # 버튼을 기다리는 카드 thread. 이 그래프의 노드 밖에서 시작해야 /execute가 이어 갈 수 있다(card_flow 설명)
+        srv.card_flow().start(final["card"])
     return final["out"]

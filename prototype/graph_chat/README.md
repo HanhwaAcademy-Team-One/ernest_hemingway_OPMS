@@ -51,13 +51,28 @@ START → plan ─(none)→ refuse → END
                      └(맞는 부품·사이트 조회·cypher)→ llm_answer → finish → END
 ```
 LLM은 `plan`과 `llm_answer`에서만 부른다. 노드는 바꾼 State 키만 돌려주고, 분기 함수(`after_plan`·`after_execute`)는 State만 읽는다.
-체크포인터는 쓰지 않는다(앞 대화는 예전처럼 화면이 history로 보낸다). LangSmith에서는 질문 한 건이 `graph_chat` 아래 노드별로 묶인다.
+질문 그래프는 체크포인터를 쓰지 않는다(앞 대화는 예전처럼 화면이 history로 보낸다). LangSmith에서는 질문 한 건이 `graph_chat` 아래 노드별로 묶인다.
 
-테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_chat_flow.py prototype/graph_chat/test_chat_graph.py`
-(`test_chat_flow.py`는 옮기기 전 `ask()`에서 먼저 13개 모두 통과시킨 뒤 옮겼다.)
+확인 카드(`card_flow.py`): 카드 하나가 그래프 실행(thread) 하나이고 thread_id는 card_id다. 예전 `CardStore`를 대신한다.
+```
+START → confirm(interrupt: 사람이 버튼을 누를 때까지 멈춤) → run(사이트 API 실행) → END
+```
+- 정식 파이프라인의 review처럼 `interrupt()`로 멈추고 `/execute`가 `Command(resume=...)`로 잇는다. `/execute`의 입출력은 그대로라 화면은 바꾸지 않았다.
+- 지키는 것은 예전과 같다: 멈추기 전 쓰기 없음, 한 번만 실행(잠금 안에서 카드를 꺼냄), 15분 지나면 거절, 실행이 실패해도 카드를 다시 쓰지 않음.
+  실패는 예외로 두지 않고 결과(ok=False)로 남긴다. 예외로 멈춘 thread는 다시 이어 실행될 수 있어서다.
+- 체크포인터는 InMemorySaver다. 예전처럼 서버를 다시 켜면 카드가 사라진다. 상태에 넣는 사용자 정의 타입은 `Card`·`ExecuteOut` 둘뿐이고
+  직렬화 허용 목록(`allowed_msgpack_modules`)에 적었다. 체크포인트를 거치면 카드 파일의 튜플이 리스트로 돌아와 `run`에서 되돌린다.
+- 질문 그래프의 노드 안에서 카드 그래프를 시작하지 않는다. 노드 안에서 부른 그래프는 하위 그래프로 저장돼 `/execute`에서 이어 갈 수 없다.
+  질문으로 만든 카드는 질문 그래프가 끝난 뒤(`chat_graph.ask`), 업로드 카드는 `/upload-card`에서 시작한다.
+- LangSmith에서는 카드가 `graph_chat_card`로 두 번 기록된다(만들 때 confirm에서 멈춤, 버튼을 누른 뒤 confirm → run).
+
+테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_chat_flow.py prototype/graph_chat/test_chat_graph.py prototype/graph_chat/test_card_flow.py`
+(`test_chat_flow.py`는 옮기기 전 `ask()`에서 먼저 13개 모두 통과시킨 뒤 옮겼다. `test_card_flow.py`에는 예전 CardStore 테스트를 옮겼다.)
 
 11/09 확인(Terra, 8001·8002):
-- 단위 테스트 107개 통과(기존 78 + 흐름 13 + 분기·모양 16).
+- 확인 카드까지 옮긴 뒤 단위 테스트 114개 통과(UserWarning을 오류로 다뤄도 통과), jsdom 6·6·9·6가지 + 가격 8가지 통과.
+- 실제 카드 흐름: "rv-0005 다시 검사해줘" → 카드 → 버튼 1회 실행(회차 2), 2회째 "이미 실행한 카드", 없는 카드 거절. LangSmith에서 노드별 기록 확인.
+- 질문 흐름만 옮겼을 때 단위 테스트 107개 통과(기존 78 + 흐름 13 + 분기·모양 16).
 - `eval_followup.py`: 넘김 **12/12**, 안 넘김 1/6(11/08과 같다).
 - `eval_site.py 2`(질문 27개 × 2회): **52/54**. 틀린 2회는 모두 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"다.
   사이트 API가 `GET /api/v1/parts/P-00000000001`에 500을 낸다. 가격 실험이 넣은 가상 협력사 품번의 `source`가 `prototype_demo`인데

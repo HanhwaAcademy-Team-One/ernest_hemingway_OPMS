@@ -11,11 +11,12 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
   메인 작업 폴더 `/Users/user/hanwha/ernest_hemingway_OPMS`는 다른 브랜치(KAN-88)라 건드리지 않는다.
 - origin에 push한 것: `prototype/chatbot-site-tools-1108`의 `그래프 챗봇에 가격 비교 실험을 추가한다`까지(11/08, PR 없음).
 - `prototype/chatbot-langgraph-port-1109`는 **로컬에만 있다**(upstream 없음). push는 사용자가 정한다.
-- Jira: KAN-110에 11/08 갱신 댓글을 달았다(OVERVIEW 링크). 11/09 포팅은 Jira·OVERVIEW에 아직 적지 않았다.
+- Jira: KAN-110에 11/08 갱신 댓글을 달았다(OVERVIEW 링크). 11/09 포팅은 OVERVIEW에 적었고 Jira에는 아직 적지 않았다.
 
-## 최근 끝난 일: 질문 흐름을 LangGraph StateGraph로 옮김 (11/09)
+## 최근 끝난 일: 질문 흐름과 확인 카드를 LangGraph로 옮김 (11/09)
 
 사용자가 "langchain.agents나 langgraph로 포팅해 보면 어떨까"라고 물었고, 추천안(StateGraph로 그대로 옮기기 먼저)에 동의했다.
+그 뒤 "langchain.agents는 나중에 하고 langgraph로 구현된 것부터 마무리"하기로 해, 확인 카드도 `interrupt()`로 옮겼다(아래 두 번째 항목).
 
 - 무엇을 했나: `graph_chat_server.py`의 `ask()` 안 반복문(계획 → 실행 → 거절되면 다시 계획 → 답)을 `chat_graph.py`의 노드와 분기로 나눴다.
   `ask()`는 이름·인자를 그대로 두고 그래프를 부르기만 한다. 응답 모양(AskOut)과 화면, 동작은 그대로다. 구조 그림과 시험 결과는 README '질문 흐름을 LangGraph로'.
@@ -23,10 +24,20 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
   보관 주의·가격·확인 카드 문장은 코드가 만들기 같은 약속이 LLM 판단으로 넘어가기 때문이다.
 - 사용자 조건: **이 챗봇은 일단 한 번 만들어 본 실험이라 main의 구조를 최대한 해치지 않는다.** 이번 작업도 `prototype/graph_chat/` 안에서만 했고,
   main 파일은 고치지 않았다(`src/registry/graph/`, `langgraph.json`, `pyproject.toml` 그대로, 의존성 추가 없음). main에서는 `registry.config`·`registry.llm.client`·`registry.stores.seed`를 읽기만 한다.
+- 확인 카드: 예전 `CardStore`(서버 메모리 보관함)를 `card_flow.py`로 바꿨다. 카드 하나가 그래프 실행 하나(thread_id = card_id)이고
+  `confirm`에서 `interrupt()`로 멈췄다가 `/execute`가 이어 `run`에서 사이트 API를 부른다. `/execute` 입출력은 그대로라 화면은 바꾸지 않았다.
+  한 번만 실행·15분 제한·멈춤 전 쓰기 없음·실패해도 재사용 금지는 예전과 같다. 체크포인터는 InMemorySaver(서버를 다시 켜면 카드가 사라짐, 예전과 같음).
+  세부와 주의점(질문 그래프 노드 안에서 카드 그래프를 시작하지 않는 이유, 직렬화 허용 목록, 튜플이 리스트로 돌아오는 것)은 README '질문 흐름을 LangGraph로'.
+- 하지 않기로 한 것: 체크포인터로 앞 대화 관리(지금 설계는 "화면이 최근 3턴을 보내고 서버는 저장하지 않는다", 바꾸면 화면·eval까지 손대야 함),
+  Studio(langgraph dev)로 보기(CLAUDE.md "Studio는 .env.studio로만"인데 .env.studio는 평가용 Neo4j라 챗봇용 7689와 맞지 않음). 그림은 OVERVIEW의 mermaid로 대신했다.
 - 순서: 흐름 테스트 `test_chat_flow.py` 13개를 **옮기기 전 `ask()`에서 먼저 통과시킨 뒤** 옮겼다. 분기·그래프 모양 테스트는 `test_chat_graph.py`.
 - 커밋(로컬만): `그래프 챗봇 실험: 인수인계 문서에 압축된 대화에서 빠지기 쉬운 선행 맥락을 적는다`,
-  `그래프 챗봇 실험: 질문 흐름(계획 → 실행 → 답)을 LangGraph StateGraph로 옮긴다`, 그리고 이 인수인계 갱신.
-- 결과: 단위 테스트 107개 통과, `eval_followup.py` 넘김 12/12·안 넘김 1/6(11/08과 같음), `eval_site.py 2` **52/54**.
+  `그래프 챗봇 실험: 질문 흐름(계획 → 실행 → 답)을 LangGraph StateGraph로 옮긴다`, `그래프 챗봇 실험: 인수인계 문서를 LangGraph 포팅 기준으로 고친다`,
+  `그래프 챗봇 실험: 확인 카드를 LangGraph interrupt로 옮긴다`.
+- 결과(카드까지 옮긴 뒤): 단위 테스트 114개 통과(UserWarning을 오류로 다뤄도 통과), jsdom 6·6·9·6가지 + 가격 8가지 통과,
+  `eval_followup.py` 넘김 12/12·안 넘김 1/6(11/08과 같음), `eval_site.py 2` **52/54**(질문 흐름만 옮겼을 때와 같음).
+  실제 카드 흐름도 확인했다: "rv-0005 다시 검사해줘" → 버튼 1회 실행(일회용 DB의 rv-0005 회차 2가 됨), 2회째 "이미 실행한 카드", 없는 카드 거절.
+  LangSmith `parts-registry-graph-chat`에서 `graph_chat`(질문, 노드별)·`graph_chat_card`(카드, 멈춤과 이어 실행 두 번) 기록을 확인했다.
 - 틀린 2회(포팅과 무관, 처리 방법은 사용자 결정 대기): 질문 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"에서
   사이트 API가 `GET /api/v1/parts/P-00000000001`에 500을 낸다. 가격 실험(`load_demo_prices.py`)이 넣은 가상 협력사 품번의 `source`가
   `prototype_demo`인데 사이트 부품 상세(PartView)는 `input`·`document`·`seed`만 받는다(P-00000000005 상세는 200).
@@ -36,8 +47,8 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 
 ### 다음 할 일(사용자와 고르기로 함)
 
-- create_agent 비교 실험: 같은 도구를 create_agent에 넘기고 같은 eval로 지금 그래프와 견준다. 서버 시작 옵션으로 고르게 해 지금 방식은 그대로 둔다(추천했으나 아직 정하지 않음).
-- 확인 카드를 `interrupt()`로, 체크포인터로 앞 대화 관리하기(지금 카드 방식도 동작하므로 우선순위 낮음).
+- create_agent 비교 실험: 같은 도구를 create_agent에 넘기고 같은 eval로 지금 그래프와 견준다. 서버 시작 옵션으로 고르게 해 지금 방식은 그대로 둔다.
+  사용자가 "langchain.agents 사용은 나중에" 하기로 했다.
 - 위 500 처리 방법 정하기, 이 브랜치 push 여부.
 - 11/08에 적어 둔 후보: 챗봇 보안 최신 조사, 챗봇 A2A, 프로젝트 전체 MCP 제공.
 
@@ -70,7 +81,7 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 저장소 루트 CLAUDE.md, prototype/graph_chat/HANDOFF.md를 순서대로 전부 읽어.
 그다음 git status와 git diff를 확인하되 현재 미커밋 변경을 되돌리거나 덮어쓰지 마.
 
-질문 흐름을 LangGraph StateGraph로 옮기는 작업(chat_graph.py)까지 커밋된 상태야.
+질문 흐름(chat_graph.py)과 확인 카드(card_flow.py)를 LangGraph로 옮기는 작업까지 커밋된 상태야.
 브랜치 prototype/chatbot-langgraph-port-1109는 로컬에만 있어. HANDOFF.md의 현재 상태와 검증 결과를 기준으로 이어가고,
 다음 할 일은 HANDOFF.md '다음 할 일'에서 나와 같이 골라. main 구조는 건드리지 말고 prototype/graph_chat/ 안에서만 작업해.
 허락 없이 push·PR·Jira 댓글을 실행하지 마.
@@ -80,8 +91,9 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 이어받은 세션이 반드시 확인할 현재 기준:
 
 - 브랜치 `prototype/chatbot-langgraph-port-1109`(로컬만). 작업 트리는 깨끗하다.
-- 단위 테스트 107개, `eval_followup.py` 12/12, `eval_site.py 2` 52/54(틀린 2회는 위 500 문제).
-- 8001 챗봇 서버는 11/09에 새 코드로 다시 띄웠다(이때 `LANGSMITH_TRACING=false`라 11/09 질문 시험은 LangSmith에 남지 않았다).
+- 단위 테스트 114개, jsdom 전부, `eval_followup.py` 12/12, `eval_site.py 2` 52/54(틀린 2회는 위 500 문제).
+- 8001 챗봇 서버는 11/09에 카드까지 옮긴 코드로 다시 띄웠다. 아래 '챗봇 서버 다시 띄우기'와 같은 설정(`LANGSMITH_TRACING=true`)이다.
+  질문 흐름만 옮겼을 때의 첫 시험은 추적이 꺼진 채 돌아 LangSmith에 없고, 카드까지 옮긴 뒤의 확인과 시험은 남아 있다.
 - 아직 하지 않은 외부 작업: 이 브랜치 push, KAN-110 갱신 댓글(가격·포팅).
 - 11/08 가격 기능: 단위 테스트(당시 78개), 가격 jsdom 8가지, 실제 가격 질문 4/4 통과. 스크린샷 `screenshots/14-price-compare.png`는 `OVERVIEW.md`에 연결돼 있다.
 
@@ -144,8 +156,8 @@ node prototype/graph_chat/check_price.cjs prototype/graph_chat/index.html /Users
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_site.py 2     # 마지막: Terra 52/54(11/09, 질문 27개)
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_followup.py    # 마지막: 넘김 12/12
 ```
-마지막 결과(11/09, LangGraph 포팅 뒤): 단위 테스트 107개 통과. 실제 질문(Terra): 사이트 **52/54**(틀린 2회는 P-00000000001 상세 500, 포팅 전 코드도 같음),
-앞 대화 **12/12**. jsdom은 11/09에 다시 돌리지 않았다(화면 코드는 바꾸지 않음).
+마지막 결과(11/09, 질문 흐름·확인 카드를 LangGraph로 옮긴 뒤): 단위 테스트 114개 통과, jsdom 6·6·9·6가지 + 가격 8가지 통과. 실제 질문(Terra): 사이트 **52/54**(틀린 2회는 P-00000000001 상세 500, 포팅 전 코드도 같음),
+앞 대화 **12/12**.
 11/08 결과: jsdom 기존 6·6·9·6가지 + 가격 8가지 통과. 사이트 안내 12/12 + 기존 사이트 기능 42/42 = 54/54.
 가상 가격 실제 질문 4개(가격 추이·최저가·가격/납기 비교·이어 묻기) 4/4.
 

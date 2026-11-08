@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 import site_actions
-from site_actions import CardStore, approve_reasons, execute, prepare, result_text
+from site_actions import approve_reasons, execute, prepare, result_text
 from site_tools import SiteClient, SiteToolRejected
 
 RID = "01M6X1VS6GFZ0246BPHF3BWQP5"
@@ -80,17 +80,6 @@ def test_prepare_rejects_bad_input() -> None:
         prepare(client, "edit", {"review": "rv-0001", "colour": "red"}, set())
     with pytest.raises(SiteToolRejected):
         prepare(client, "reject", {"review": "rv-0001", "reject_reason": "BAD"}, set())
-
-
-def test_card_is_single_use() -> None:
-    store = CardStore()
-    card, _ = prepare(client_for(draft(), []), "approve", {"review": "rv-0001"}, set())
-    store.add(card)
-    assert store.take(card.card_id) is card
-    with pytest.raises(SiteToolRejected):
-        store.take(card.card_id)
-    with pytest.raises(SiteToolRejected):
-        store.take("unknown")
 
 
 def test_execute_approve_adds_reviewer_and_waits_for_action() -> None:
