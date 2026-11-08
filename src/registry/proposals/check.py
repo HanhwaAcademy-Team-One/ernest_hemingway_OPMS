@@ -57,6 +57,10 @@ MARKUP = frozenset("<>")
 CELL_SEPARATOR = "|"  # 승인 뒤 프롬프트 표(render.py)의 열 구분자. 제안 문장에 두지 않는다(U3c R3)
 SIBLING_MARKERS = re.compile(r"^Class:[^.]+\.sibling_markers$")
 HANGUL = re.compile(r"[ㄱ-ㆎ가-힣]")
+# 오류 lint 코드 중 사람이 할 일을 덧붙이는 고정 문구(제안 문자열이 아니라 이스케이프하지 않는다). 규칙 자체는 lint.py 한 곳에 있다
+LINT_HINTS = {
+    "L5": "같은 부모의 기존 클래스와 구별되는 구분 속성이 필요합니다. 구분 속성을 추가해 제안을 다시 만드세요",
+}
 
 
 class ProposalCheckItem(BaseModel):
@@ -303,7 +307,9 @@ def _message(text: str) -> str:
 
 
 def _finding(f: LintFinding) -> ProposalCheckItem:
-    return _item(f"lint:{f.code}", escape_target(f.target), _message(f.message))
+    hint = LINT_HINTS.get(f.code)
+    message = _message(f.message)
+    return _item(f"lint:{f.code}", escape_target(f.target), f"{message}. {hint}" if hint else message)
 
 
 def _compile(src: SourceFiles, current: CompiledOntology, draft: ProposalDraft, issue_levels: Iterable[str]

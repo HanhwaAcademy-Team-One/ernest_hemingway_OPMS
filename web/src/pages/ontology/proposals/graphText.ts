@@ -1,6 +1,6 @@
 // 제안 관계 그래프(CR-010 5.2·5.3절)의 고정 문구 표. 서버 값(종류·상태·표식·간선 종류·검사 출처)을 문구로 옮기기만 한다.
 // 판단은 하지 않는다. 문자열은 화면에서 텍스트 노드(SVG <text>·<title>, HTML 텍스트)로만 그린다.
-import type { GraphEdgeView, GraphFinding, GraphNodeView } from '../../../contract.gen';
+import type { GraphEdgeView, GraphFinding, GraphNodeView, ProposalGraphView } from '../../../contract.gen';
 
 export type GraphStatus = GraphNodeView['status'];
 export type GraphNodeKind = GraphNodeView['kind'];
@@ -34,6 +34,20 @@ export const EDGE_TEXT: Record<GraphEdgeKind, string> = {
 
 export const FINDING_SOURCE_TEXT: Record<GraphFinding['source'], string> = { check_basis: '현재 기준', check_base: '생성 때' };
 export const SEVERITY_TEXT: Record<GraphFinding['severity'], string> = { error: '오류', warning: '경고' };
+
+/** 가상 적용 컴파일 실패의 이유로 보이는 서버 검사 코드: compile, lint 오류(lint:L1 … lint:L6). 판단 없이 코드로 고르기만 한다 */
+const isCompileReason = (f: GraphFinding) => f.severity === 'error' && (f.code === 'compile' || /^lint:L\d$/.test(f.code));
+
+/** 노드에 붙지 않은 검사 결과와 노드의 검사 결과에서 컴파일 실패 이유를 모은다(같은 항목은 한 번). 서버가 만든 문장 그대로다 */
+export function compileReasons(view: Pick<ProposalGraphView, 'findings' | 'nodes'>): GraphFinding[] {
+  const seen = new Set<string>();
+  return [...view.findings, ...view.nodes.flatMap((n) => n.findings)].filter((f) => {
+    const key = JSON.stringify([f.source, f.code, f.target, f.message]);
+    if (!isCompileReason(f) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 /** 글자 수(코드 포인트)로 자르고 '…'를 붙인다. 전체는 <title>과 상세 패널에 있다 */
 export function clip(text: string, max: number): string {
