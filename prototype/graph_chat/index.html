@@ -197,6 +197,14 @@
           </div>
         </section>
         <section class="group">
+          <div class="eyebrow">날씨와 보관 (가상 규칙)</div>
+          <div class="examples">
+            <button type="button" class="example">지금 날씨에 보관할 때 조심해야 할 부품 있어?</button>
+            <button type="button" class="example">창원 날씨 기준으로 SCM435 부품 보관 괜찮아?</button>
+            <button type="button" class="example">부산에 있는 창고에 아연도금 부품 보관할 때 주의할 점은?</button>
+          </div>
+        </section>
+        <section class="group">
           <div class="eyebrow">그래프 탐색</div>
           <div class="examples">
             <button type="button" class="example">스테인리스 계열 재질을 쓰는 육각플랜지볼트 알려줘</button>
@@ -210,7 +218,7 @@
             <button type="button" class="example">지금 구매하기 좋은 부품 추천해줘</button>
           </div>
         </section>
-        <p class="rail-note">맞는 부품 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔와 조합 규칙은 실험용 가상 데이터입니다.</p>
+        <p class="rail-note">맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
       </div>
     </aside>
 
@@ -218,7 +226,7 @@
       <header class="topbar">
         <h1>부품 그래프에 물어보기</h1>
         <div class="topbar-right">
-          <label class="toggle" title="켜면 실험용 가상 데이터(너트·와셔 클래스, X- 부품, 조합 규칙)를 주황 점선으로 표시합니다">
+          <label class="toggle" title="켜면 실험용 가상 데이터(너트·와셔 클래스, X- 부품, 조합 규칙, 보관 규칙)를 주황 점선으로 표시합니다">
             <input type="checkbox" id="show-virtual" autocomplete="off" /> 가상 데이터 표시
           </label>
           <span id="status" class="badge plain" role="status"><span class="dot"></span>연결 확인 중</span>
@@ -447,13 +455,25 @@
       return [details, panel];
     }
 
+    // 날씨 예보: 서버가 가져온 위치·값을 그대로 보여 준다. 어느 위치를 썼는지 확인할 수 있게 위치를 맨 앞에 둔다
+    function weatherSection(weather) {
+      const place = weather.place;
+      const [details, panel] = section('날씨 예보', `${place.label} · ${weather.source}`, true);
+      const now = weather.current;
+      const where = `${place.label} (위도 ${place.latitude}, 경도 ${place.longitude})${weather.defaulted ? ' · 질문에 도시가 없어 기본 위치를 썼습니다' : ''}`;
+      panel.append(el('p', 'why', where));
+      if (now && now.time) panel.append(el('p', 'why', `지금(${now.time.replace('T', ' ')}): ${now.temperature}℃ · 습도 ${now.humidity}% · 강수 ${now.precipitation}mm`));
+      panel.append(rowsTable(weather.table, new Set()));
+      return details;
+    }
+
     function showWelcome() {
       feed.replaceChildren();
       const box = el('div', 'welcome');
       box.append(el('h2', '', '부품 그래프에 물어보세요'));
       box.append(el('p', '', 'Neo4j에 올린 온톨로지와 부품 데이터를 실제로 조회해서 답합니다. 답마다 조회 방식과 결과 표를 함께 보여 줍니다.'));
       const chips = el('div', 'chips');
-      ['P-00000000001에 맞는 너트랑 와셔 추천해줘', '스테인리스 계열 재질을 쓰는 육각플랜지볼트 알려줘', '맞는 너트가 없는 볼트가 있어?']
+      ['P-00000000001에 맞는 너트랑 와셔 추천해줘', '지금 날씨에 보관할 때 조심해야 할 부품 있어?', '스테인리스 계열 재질을 쓰는 육각플랜지볼트 알려줘', '맞는 너트가 없는 볼트가 있어?']
         .forEach((text) => { const chip = el('button', 'chip', text); chip.type = 'button'; chip.addEventListener('click', () => void submit(text)); chips.append(chip); });
       box.append(chips);
       feed.append(box);
@@ -471,6 +491,7 @@
       const declined = !result.answerable;
       const [card, head] = botCard(declined ? 'declined' : '');
       if (result.route === 'find_mates') head.append(badge('ok', '고정 쿼리'));
+      else if (result.route === 'storage_weather') head.append(badge('ok', '고정 쿼리 + 날씨 예보'));
       else if (result.route === 'cypher') head.append(badge('review', 'LLM이 쓴 Cypher'));
       else if (result.route === 'none') head.append(badge('plain', '그래프에 없음'));
       else head.append(badge('err', '조회 실패'));
@@ -494,13 +515,14 @@
         panel.append(renderGraph(result.graph));
         card.append(details);
       }
+      if (result.weather) card.append(weatherSection(result.weather));
       if (result.rows.length) {
         const [details, panel] = section('조회 결과', `${result.rows.length}행${result.truncated ? ' (일부만)' : ''}`, !result.graph && result.rows.length <= 12);
         panel.append(rowsTable(result.rows, terms));
         card.append(details);
       }
       if (result.cypher) {
-        const fixed = result.route === 'find_mates';
+        const fixed = result.route === 'find_mates' || result.route === 'storage_weather';
         const [details, panel] = section(fixed ? '고정 쿼리와 입력값' : 'LLM이 쓴 Cypher', fixed ? '입력값만 LLM이 골랐습니다' : '실행 전 안전 검사·읽기 전용', !result.rows.length);
         if (result.reason) panel.append(el('p', 'why', result.reason));
         if (fixed && result.params) panel.append(el('pre', '', JSON.stringify(result.params, null, 2)));

@@ -1,4 +1,4 @@
-"""demo_relations.yaml을 일회용 Neo4j에 넣는다(멱등). 쿼리는 파라미터 바인딩 고정 문자열이다.
+"""demo_relations.yaml(호환 관계·보관 규칙)을 일회용 Neo4j에 넣는다(멱등). 쿼리는 파라미터 바인딩 고정 문자열이다.
 
 팀 개발·평가 Neo4j에는 쓰지 않도록, 설정의 기본 개발 주소나 평가 주소면 멈춘다.
 실행: NEO4J_URI=bolt://localhost:7689 NEO4J_PASSWORD=... uv run python prototype/graph_chat/load_demo_relations.py
@@ -59,6 +59,15 @@ MATCH (:Property {key: key})-[:VALUES_FROM]->(s:Scheme)<-[:IN_SCHEME]-(c:Concept
 MERGE (p)-[h:HAS_VALUE {prop: key}]->(c)
 """
 
+# 보관 주의 규칙. 개념에 붙여 두면 하위 개념의 부품에도 적용된다(BROADER를 따라 내려가는 것은 서버의 고정 쿼리가 한다)
+UPSERT_STORAGE_RULES = """
+UNWIND $rows AS row
+MATCH (c:Concept {code: row.concept})
+MERGE (r:StorageRule {id: row.id})
+SET r.factor = row.factor, r.op = row.op, r.threshold = row.threshold, r.risk = row.risk, r.advice = row.advice, r.demo = true
+MERGE (r)-[:CONCERNS]->(c)
+"""
+
 COUNT = "MATCH (p:Part {record_origin: $origin}) RETURN count(p) AS n"
 
 
@@ -77,8 +86,8 @@ def main() -> None:
     with driver, driver.session() as session:
         session.execute_write(lambda tx: _write(tx, data))
         count = session.run(COUNT, origin=DEMO_ORIGIN).single()["n"]
-    log.info("가상 호환 데이터: 클래스 %d개, 조합 규칙 %d개, 부품 %d건(그래프의 %s 부품 %d건)", len(data["classes"]),
-             len(data["mates_with"]), len(data["parts"]), DEMO_ORIGIN, count)
+    log.info("가상 호환 데이터: 클래스 %d개, 조합 규칙 %d개, 부품 %d건(그래프의 %s 부품 %d건), 보관 규칙 %d개", len(data["classes"]),
+             len(data["mates_with"]), len(data["parts"]), DEMO_ORIGIN, count, len(data.get("storage_rules", [])))
 
 
 def _write(tx: Any, data: dict[str, Any]) -> None:
@@ -88,6 +97,7 @@ def _write(tx: Any, data: dict[str, Any]) -> None:
     tx.run(UPSERT_MATES, rows=data["mates_with"]).consume()
     tx.run(UPSERT_PARTS, rows=data["parts"], origin=DEMO_ORIGIN).consume()
     tx.run(LINK_CONCEPT_VALUES, rows=data["parts"]).consume()
+    tx.run(UPSERT_STORAGE_RULES, rows=data.get("storage_rules", [])).consume()
 
 
 if __name__ == "__main__":

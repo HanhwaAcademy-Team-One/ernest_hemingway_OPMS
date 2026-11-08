@@ -31,3 +31,15 @@ parts:
   - {part_no: X-WSH-002, class: FlatWasher, props: {threadSize: M8, material: SUS304}}
   - {part_no: X-WSH-003, class: FlatWasher, props: {threadSize: M10, material: SUS304}}
   - {part_no: X-WSH-004, class: FlatWasher, props: {threadSize: M12, material: SCM435}}
+
+# 보관 주의 규칙(가상). 재질·표면처리 개념에 붙이고, 하위 개념(BROADER)을 따라 부품까지 내려간다.
+# 기준 숫자는 일반적인 방청 상식을 실험용으로 단순화한 값이고 전문가 검토를 거치지 않았다.
+# 재질과 표면처리의 조합(예: 아연도금한 SCM435는 붉은 녹이 덜 생김)은 따지지 않는다.
+# factor: humidity_max(하루 최고 습도 %), temp_range(일교차 ℃), temp_min(최저 기온 ℃), precipitation_sum(하루 강수량 mm)
+storage_rules:
+  - {id: ST-01, concept: SCM435, factor: humidity_max, op: ">=", threshold: 70, risk: 붉은 녹 발생, advice: 방청유를 바르고 밀봉 포장한다. 창고 제습기를 켠다}
+  - {id: ST-02, concept: SCM435, factor: temp_range, op: ">=", threshold: 10, risk: 결로로 인한 녹, advice: 입고 직후 포장을 바로 뜯지 말고 창고 온도에 맞춘 뒤 연다}
+  - {id: ST-03, concept: SCM435, factor: precipitation_sum, op: ">=", threshold: 1, risk: 입출고 중 빗물에 젖음, advice: 덮개가 있는 하역장에서 옮기고 젖은 부품은 바로 말린다}
+  - {id: ST-04, concept: ZincPlated, factor: humidity_max, op: ">=", threshold: 85, risk: 백청(흰 녹) 발생, advice: 바닥에서 띄우고 통풍되게 쌓는다. 젖은 포장은 바로 바꾼다}
+  - {id: ST-05, concept: ZincChromate, factor: humidity_max, op: ">=", threshold: 90, risk: 백청(흰 녹) 발생, advice: 크로메이트 피막이 있어도 오래 젖어 있으면 생긴다. 통풍되게 쌓는다}
+  - {id: ST-06, concept: Stainless, factor: humidity_max, op: ">=", threshold: 85, risk: 오염녹(다른 쇠 가루가 붙어 생기는 녹), advice: 탄소강·합금강 부품과 나눠 보관하고 같은 공구·선반을 함께 쓰지 않는다}

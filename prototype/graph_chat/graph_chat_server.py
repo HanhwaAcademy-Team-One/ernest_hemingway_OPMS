@@ -18,12 +18,14 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
 from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
 from pydantic import BaseModel, Field
 
+import weather_api
 from graph_layout import MatesGraph
 from load_demo_relations import DEMO_ORIGIN
 from registry.config import get_settings
@@ -65,6 +67,8 @@ GRAPH_MODEL = """\
 (:SupplierPart)-[:REFERS_TO]->(:Part)
 (:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)    조합 규칙. 두 클래스의 부품은 match_on 속성 값이 모두 같을 때 맞고,
     prefer_same 속성(개념형)의 상위 개념이 같으면 더 낫다. 관계가 있을 때만 그래프에 보인다
+(:StorageRule {id, factor, op, threshold, risk, advice})-[:CONCERNS]->(:Concept)    보관 주의 규칙. 하위 개념(BROADER)의 부품에도 적용된다.
+    factor는 날씨 값(humidity_max, temp_range, temp_min, precipitation_sum)이다. 날씨 자체는 그래프에 없다
 
 쿼리 작성 규칙:
 - 클래스의 부품은 하위 클래스까지 찾는다: (p:Part)-[:INSTANCE_OF]->(:Class)-[:SUBCLASS_OF*0..]->(:Class {code: $상위})
@@ -85,6 +89,10 @@ route를 하나 고른다.
   source_filters는 [{key: 속성 key, value: 값}] 목록이다. target_class는 찾을 쪽 종류의 클래스 코드이고, 종류를 정하지 않았으면 null이다.
   코드와 key는 어휘에 있는 것만 쓴다. 조합 규칙(MATES_WITH), 하위 클래스, 상위 개념은 도구가 알아서 따른다.
   이 도구는 맞는 짝이 '있는' 부품만 돌려준다. 맞는 짝이 '없는' 부품을 찾는 질문은 cypher로 낸다.
+- storage_weather: 지금·며칠 사이 날씨(습도·기온·비)에서 보관·입출고에 주의할 부품을 묻는 질문은 이 도구를 쓴다. cypher는 null이다.
+  도구가 오늘부터 3일 예보를 가져와 보관 규칙(StorageRule)과 비교한다. city_en은 질문에 나온 도시의 영문 이름(예: 창원 → Changwon)이고,
+  도시가 없으면 null이다. 특정 부품·종류로 좁히면 part_no 또는 source_class·source_filters를 쓰고, 아니면 null·빈 목록으로 둔다.
+  날씨만 묻고 부품과 관계없는 질문(옷차림, 나들이 등)은 none이다.
 - cypher: 그 밖에 그래프로 답할 수 있는 질문. cypher에 쿼리를 쓰고 도구 입력은 null·빈 목록으로 둔다.
 - none: 모델에 없는 클래스·관계·속성이 필요한 질문.
 """
@@ -140,6 +148,28 @@ FROM_COLUMN, TO_COLUMN, PREFERRED_COLUMN = "기준 품번", "맞는 품번", "�
 
 PART_EXISTS = "MATCH (p:Part {part_no: $part_no}) RETURN count(p) AS n"
 
+# 보관 규칙 고정 쿼리(파라미터 바인딩). 규칙마다 그 개념과 하위 개념(BROADER)을 값으로 가진 부품을 모은다.
+# 날씨와 비교하는 것은 서버 코드(weather_api.evaluate)다. 개념·속성 이름은 쓰지 않는다
+# 부품 범위 조건. 개념형 값은 상위 개념으로도 고를 수 있다(material=Stainless → SUS304·SUS316 부품)
+PART_SCOPE = """($part_no IS NULL OR p.part_no = $part_no)
+  AND ($source_class IS NULL OR EXISTS { MATCH (p)-[:INSTANCE_OF]->(:Class)-[:SUBCLASS_OF*0..]->(:Class {code: $source_class}) })
+  AND all(f IN $filters WHERE p[f.key] = f.value OR toString(p[f.key]) = f.value OR p[f.key] = toFloat(f.value)
+          OR EXISTS { MATCH (p)-[h:HAS_VALUE]->(:Concept)-[:BROADER*0..]->(:Concept {code: f.value}) WHERE h.prop = f.key })"""
+STORAGE_RULES = """
+MATCH (r:StorageRule)-[:CONCERNS]->(target:Concept)
+OPTIONAL MATCH (p:Part)-[:HAS_VALUE]->(v:Concept)-[:BROADER*0..]->(target)
+WHERE """ + PART_SCOPE + """
+WITH r, target, p, v ORDER BY p.part_no
+RETURN r.id AS id, r.factor AS factor, r.op AS op, r.threshold AS threshold, r.risk AS risk, r.advice AS advice,
+       target.pref_label AS target, collect(DISTINCT p.part_no) AS parts, collect(DISTINCT v.pref_label) AS values
+ORDER BY id
+"""
+SCOPE_COUNT = "MATCH (p:Part) WHERE " + PART_SCOPE + " RETURN count(p) AS n"
+WEATHER_CACHE_SECONDS = 600  # 같은 도시는 10분 동안 다시 묻지 않는다
+STORAGE_PARTS_SHOWN = 5  # 답 문장에 적는 품번 수. 나머지는 결과 표에 있다
+NO_STORAGE_RULE_ANSWER = "이 조건의 부품에 해당하는 보관 규칙이 그래프에 없습니다."
+NO_SCOPE_PART_ANSWER = "질문한 조건에 맞는 부품을 그래프에서 찾지 못해 보관 규칙을 확인하지 못했습니다. 아래 입력값을 확인해 주세요."
+
 # 근거 그래프용 고정 쿼리. FIND_MATES가 찾은 쌍마다 클래스 계층 경로, 조합 규칙, prefer_same 속성의 개념 계층 경로를 읽는다
 MATES_GRAPH = """
 UNWIND $pairs AS pair
@@ -177,6 +207,10 @@ CALL {
   UNION
   MATCH (c:Class) WHERE c.demo UNWIND [c.code, c.label_ko] AS term
   RETURN term
+  UNION
+  UNWIND $values AS v
+  MATCH (r:StorageRule) WHERE r.demo AND v IN [r.risk, r.advice]
+  RETURN v AS term
 }
 RETURN collect(DISTINCT term) AS terms
 """
@@ -199,11 +233,12 @@ class Filter(BaseModel):
 
 
 class Plan(BaseModel):
-    route: Literal["find_mates", "cypher", "none"]
+    route: Literal["find_mates", "storage_weather", "cypher", "none"]
     part_no: str | None
     source_class: str | None
     source_filters: list[Filter]
     target_class: str | None
+    city_en: str | None = Field(description="storage_weather에서 질문에 나온 도시의 영문 이름. 없으면 null")
     cypher: str | None
     reason: str
 
@@ -224,6 +259,7 @@ class AskOut(BaseModel):
     cypher: str | None
     params: dict[str, Any] | None
     graph: dict[str, Any] | None
+    weather: dict[str, Any] | None  # storage_weather에서 쓴 위치와 예보(출처 포함)
     virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)
     rows: list[dict[str, Any]]
     truncated: bool
@@ -275,11 +311,16 @@ def run_read(driver: Driver, cypher: str) -> tuple[list[dict[str, Any]], bool]:
 
 def find_mates_params(plan: Plan, vocabulary: dict[str, Any], driver: Driver) -> dict[str, Any]:
     """도구 입력을 그래프의 어휘·품번과 맞춰 본다. 틀리면 LLM에게 돌려보내 고치게 한다."""
-    classes = {row["code"] for row in vocabulary["classes"]}
-    keys = {row["key"] for row in vocabulary["properties"]}
     if plan.part_no is None and plan.source_class is None:
         raise ToolRejected("part_no나 source_class 중 하나는 있어야 한다")
-    for code in (plan.source_class, plan.target_class):
+    return {**part_scope_params(plan, vocabulary, driver, plan.target_class), "target_class": plan.target_class}
+
+
+def part_scope_params(plan: Plan, vocabulary: dict[str, Any], driver: Driver, *extra_classes: str | None) -> dict[str, Any]:
+    """부품을 좁히는 입력(품번·클래스·조건)이 그래프에 있는지 본다. 모두 비어 있으면 전체 부품이다."""
+    classes = {row["code"] for row in vocabulary["classes"]}
+    keys = {row["key"] for row in vocabulary["properties"]}
+    for code in (plan.source_class, *extra_classes):
         if code is not None and code not in classes:
             raise ToolRejected(f"어휘에 없는 클래스 코드: {code}")
     unknown = [f.key for f in plan.source_filters if f.key not in keys]
@@ -289,8 +330,70 @@ def find_mates_params(plan: Plan, vocabulary: dict[str, Any], driver: Driver) ->
         with driver.session(default_access_mode=READ_ACCESS) as session:
             if session.run(PART_EXISTS, part_no=plan.part_no).single()["n"] == 0:
                 raise ToolRejected(f"그래프에 없는 품번: {plan.part_no}")
-    return {"part_no": plan.part_no, "source_class": plan.source_class,
-            "filters": [f.model_dump() for f in plan.source_filters], "target_class": plan.target_class}
+    return {"part_no": plan.part_no, "source_class": plan.source_class, "filters": [f.model_dump() for f in plan.source_filters]}
+
+
+_weather_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def cached_weather(city_en: str | None) -> dict[str, Any]:
+    key = (city_en or weather_api.DEFAULT_CITY).strip().lower()
+    hit = _weather_cache.get(key)
+    if hit and time.monotonic() - hit[0] < WEATHER_CACHE_SECONDS:
+        return hit[1]
+    try:
+        weather = weather_api.get_weather(city_en)
+    except weather_api.PlaceNotFound as exc:
+        raise ToolRejected(f"{exc}. 도시 영문 이름을 고쳐서 내라") from exc
+    _weather_cache[key] = (time.monotonic(), weather)
+    return weather
+
+
+def storage_rows(rules: list[dict[str, Any]], days: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """규칙마다 예보와 비교한 결과. 해당 부품이 없는 규칙은 뺀다. 주의할 규칙을 앞에 둔다."""
+    rows = []
+    for rule in rules:
+        if not rule["parts"]:
+            continue
+        hits = weather_api.evaluate(rule["factor"], rule["op"], rule["threshold"], days)
+        rows.append({"주의": bool(hits), "주의할 점": rule["risk"],
+                     "조건": weather_api.condition_text(rule["factor"], rule["op"], rule["threshold"]),
+                     "걸리는 날": weather_api.hit_text(rule["factor"], hits), "규칙 대상": rule["target"],
+                     "부품의 값": rule["values"], "해당 부품": rule["parts"], "조치": rule["advice"], "규칙": rule["id"]})
+    return sorted(rows, key=lambda row: not row["주의"])
+
+
+def storage_answer(weather: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    """보관 규칙 판정 결과를 문장으로 만든다. LLM을 쓰지 않는다."""
+    days = weather["days"]
+    span = f"{days[0]['date'][5:].replace('-', '/')}~{days[-1]['date'][5:].replace('-', '/')}" if days else "예보"
+    where = weather["place"]["label"] + (" (질문에 도시가 없어 기본 위치)" if weather["defaulted"] else "")
+    hit, clear = [r for r in rows if r["주의"]], [r for r in rows if not r["주의"]]
+    if not hit:
+        lines = [f"{where}의 {span} 예보로는 걸리는 보관 규칙이 없습니다."]
+    else:
+        lines = [f"{where}의 {span} 예보 기준으로 주의할 보관 규칙이 {len(hit)}개 있습니다."]
+        for r in hit:
+            parts = r["해당 부품"]
+            shown = ", ".join(parts[:STORAGE_PARTS_SHOWN]) + (f" 외 {len(parts) - STORAGE_PARTS_SHOWN}건" if len(parts) > STORAGE_PARTS_SHOWN else "")
+            lines.append(f"\n• {r['주의할 점']} — {r['조건']}: {', '.join(r['걸리는 날'])}\n"
+                         f"  대상: {r['규칙 대상']} 부품 {len(parts)}건 ({shown})\n  조치: {r['조치']}")
+    if clear:
+        lines.append("\n해당 없음: " + ", ".join(f"{r['주의할 점']}({r['조건']})" for r in clear))
+    return "\n".join(lines)
+
+
+def run_storage_weather(plan: Plan, driver: Driver) -> dict[str, Any]:
+    """보관 규칙 도구. LLM은 도시와 부품 범위만 고르고, 예보 비교와 부품 찾기는 코드와 고정 쿼리가 한다."""
+    params = part_scope_params(plan, vocabulary(), driver)
+    weather = cached_weather(plan.city_en)
+    # '조건에 맞는 부품이 없음'과 '부품은 있지만 규칙이 없음'을 구분한다(앞의 것을 '규칙 없음'으로 답하면 틀린 말이 된다)
+    scope_parts = _read(driver, SCOPE_COUNT, params)[0][0]["n"]
+    rules, _ = _read(driver, STORAGE_RULES, params)
+    rows = storage_rows(rules, weather["days"])
+    return {"rows": rows, "truncated": False, "scope_parts": scope_parts,
+            "cypher": STORAGE_RULES.strip(), "params": {**params, "city_en": plan.city_en},
+            "graph": None, "weather": {**weather, "table": weather_api.weather_table(weather["days"])}}
 
 
 def run_find_mates(driver: Driver, params: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
@@ -393,6 +496,10 @@ def execute(plan: Plan) -> dict[str, Any]:
         prop_labels = {row["key"]: row["label"] or row["key"] for row in vocabulary()["properties"]}
         return {"rows": rows, "truncated": truncated, "cypher": FIND_MATES.strip(), "params": params,
                 "graph": mates_graph(driver, rows, prop_labels)}
+    if plan.route == "storage_weather":
+        if MODE != "tools":
+            raise ToolRejected("이 모드에서는 storage_weather를 쓸 수 없다")
+        return run_storage_weather(plan, driver)
     if not plan.cypher:
         raise CypherRejected("cypher가 비어 있다")
     rows, truncated = run_read(driver, plan.cypher)
@@ -414,8 +521,8 @@ def ask(question: str) -> AskOut:
     error: str | None = None
 
     def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
-        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "rows": [], "truncated": False,
-                                    "virtual_terms": []}
+        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "weather": None, "rows": [],
+                                    "truncated": False, "virtual_terms": []}
         return AskOut(answer=answer, answerable=plan is not None and plan.route != "none",
                       route=plan.route if plan else "failed", reason=plan.reason if plan else (error or ""),
                       attempts=attempt, seconds=round(time.monotonic() - started, 1), **{**defaults, **result})
@@ -428,13 +535,25 @@ def ask(question: str) -> AskOut:
         try:
             result = execute(plan)
         except (CypherRejected, ToolRejected, CypherSyntaxError, ClientError) as exc:
-            log.warning("계획 실패(%s회째): %s", attempt, exc)
+            log.warning("계획 실패(%s회째, route=%s, cypher=%r): %s", attempt, plan.route, plan.cypher, exc)
             previous, error = plan.model_dump_json(), str(exc)
             continue
+        except httpx.HTTPError as exc:
+            # 날씨를 못 가져왔으면 짐작해서 답하지 않는다
+            log.warning("날씨 조회 실패: %s", exc)
+            return out(f"날씨 정보를 가져오지 못해 답하지 못했습니다({weather_api.SOURCE} 연결 실패). 잠시 뒤 다시 물어봐 주세요.",
+                       plan, attempt)
         # 결과가 없으면 LLM에게 묻지 않는다. 없는 것을 설명하게 두면 지어낼 수 있다.
-        # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다)
+        # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다).
+        # 보관 규칙 도구는 고정 쿼리라 0행이면 해당 규칙이 없는 것이다
         rows = result["rows"]
-        answer = write_answer(question, plan.reason, rows, result["truncated"]) if rows else EMPTY_RESULT_ANSWER
+        if plan.route == "storage_weather":
+            # 판정을 코드가 했으니 문장도 코드가 만든다. LLM 요약은 주의 규칙을 빠뜨리곤 했다
+            scope_parts = result.pop("scope_parts")
+            answer = storage_answer(result["weather"], rows) if rows else (
+                NO_STORAGE_RULE_ANSWER if scope_parts else NO_SCOPE_PART_ANSWER)
+        else:
+            answer = write_answer(question, plan.reason, rows, result["truncated"]) if rows else EMPTY_RESULT_ANSWER
         return out(answer, plan, attempt, virtual_terms=virtual_terms(get_driver(), rows), **result)
     return out("조회 계획을 만들지 못해 답하지 못했습니다. 질문을 바꿔 다시 물어봐 주세요.", None, MAX_CYPHER_ATTEMPTS)
 
