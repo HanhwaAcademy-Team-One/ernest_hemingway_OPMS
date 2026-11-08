@@ -17,6 +17,7 @@ LABEL_SHOWN_CHARS = 60  # 표시 이름을 출력에 싣는 상한(저장된 이
 FILENAME_SHOWN_CHARS = 120
 RECOMMENDATION: dict[str, str] = {"table_rows": "표의 행마다 나누기", "sections": "제목 구역마다 나누기", "single": "나누지 않기"}
 CONFIRM_USAGE = ("registry split confirm {doc} --reviewer 이름 [--no-split] [--use alternative] [--exclude 3,5] [--run]")
+RUN_USAGE = "registry split run {doc}"
 
 
 def _text(value: str | None, limit: int) -> str:
@@ -61,6 +62,14 @@ def proposal_lines(doc: SourceDocRecord, plan: DocPlanRecord) -> list[str]:
     elif pending:
         lines.append(f"확인: {CONFIRM_USAGE.format(doc=doc['doc_no'])}")
     return lines
+
+
+def auto_confirmed_lines(doc: SourceDocRecord, plan: DocPlanRecord, tasks: Sequence[ReviewTaskRecord]) -> list[str]:
+    """애매함 없는 분할을 확인 없이 확정했을 때(사용자 결정 11/09)의 출력: 자동 확정 안내, 확정된 분할안과 결정, 후보 표, 다음 명령."""
+    return [f"분할 자동 확정: 애매함 없이 나뉘어 확인 없이 후보 {len(tasks)}개를 만들었습니다. 잘못 나뉜 후보는 검토에서 반려하세요",
+            *proposal_lines(doc, plan), *candidate_lines(tasks),
+            f"처리: 서버 자동 시작이 켜져 있으면 서버가 후보 번호 순으로 이어 처리합니다. 이 명령으로 처리하려면: "
+            f"{RUN_USAGE.format(doc=doc['doc_no'])}"]
 
 
 def candidate_lines(tasks: Sequence[ReviewTaskRecord]) -> list[str]:

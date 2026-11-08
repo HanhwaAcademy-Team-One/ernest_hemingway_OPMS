@@ -2,6 +2,7 @@
 
 - plan_document: 후보 번호가 없는 검토 건의 문서를 계획한다(그래프 밖, 파일을 읽는다). 확정된 계획이 있으면 그것을, 확인 대기면
   PlanPending을, 계획이 없으면 파싱 → layout → split.propose 해서 확인이 필요 없으면 single을 확정 기록하고 필요하면 분할안만 기록한다
+  (애매함 없는 분할안은 이어서 자동으로 확정한다, 사용자 결정 11/09)
 - confirm_split: 분할안에 사람의 결정을 적용해 계획을 확정하고 형제 검토 건(uploaded)을 만든다(운영 DB만 읽고 쓴다. 그래프·
   체크포인터·파일을 읽지 않아 API 요청 스레드에서 불러도 된다)
 - planned_input: 확정된 계획의 후보 열·계획 버전·협력사 품번 보류로 그래프 입력을 만든다(single이면 입력 그대로, M8·M9)
@@ -21,7 +22,9 @@ from registry.context import RegistryContext, require
 from registry.ids import new_ulid
 from registry.ontology.compiled import CompiledOntology
 from registry.parsing.base import DocLayoutSource
-from registry.split import CandidatePlan, DocPlan, SplitDecision, SplitMethod, SplitProposal, decide, needs_confirmation, propose
+from registry.split import (
+    CandidatePlan, DocPlan, SplitDecision, SplitMethod, SplitProposal, can_auto_confirm, decide, needs_confirmation, propose,
+)
 from registry.stores.doc_plan import (
     AWAITING_FIRST_STATUS, FIRST_CANDIDATE_NO, PLAN_CONFIRMED, PLAN_PROPOSED, PLAN_SINGLE, CandidateColumns, DocPlanRecord, SiblingTask,
 )
@@ -29,6 +32,9 @@ from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord
 from registry.tracing import thread_location
 
 log = logging.getLogger(__name__)
+
+# 애매함 없는 분할을 자동 확정할 때 결정 기록(plan_decided_by, 결정 reviewer)에 남기는 이름. 판단 규칙이 바뀌면 버전을 올린다
+AUTO_SPLIT_REVIEWER = "auto-split v1"
 
 # 펜스(CR-009 G42): 영속 작업 큐의 임대를 아직 쥐었는지 확인한다(아니면 LeaseLost). 계획 기록 바로 앞에서 부른다
 Fence = Callable[[], None]
@@ -41,6 +47,7 @@ class PlanPending:
 
     doc_id: str
     recorded: bool = False
+    auto_confirmed: bool = False  # 이 호출이 애매함 없는 분할안을 직접 확정했다(형제 검토 건이 uploaded로 생겼다, 11/09)
 
 
 class SplitNotPending(RuntimeError):
@@ -72,8 +79,9 @@ def plan_document(ctx: RegistryContext, task: ReviewTaskRecord, fence: Fence | N
     - 확정 계획이 있으면(plan_status == confirmed) 그것을 돌려준다(확인 뒤 후보 1의 시작, 회수된 작업, 다시 처리)
     - 확인 대기면(proposed) PlanPending(아무것도 쓰지 않는다. 시작 진입이 먼저 막으므로 정상 경로에서는 오지 않는다)
     - 계획이 없으면 분할안을 만든다. 확인이 필요하면 fence() → record_proposal(분할안 기록 + 후보 1 processing → uploaded) →
-      PlanPending. 아니면 fence() → record_plan(single, 확정) → DocPlan. 두 기록 모두 plan_status가 비었을 때만 쓰는 조건부
-      갱신이라, 진 쪽은 먼저 기록된 계획을 읽는다"""
+      PlanPending. 애매함 없는 분할안(split.can_auto_confirm, 11/09)이면 이어서 사람이 누르는 것과 같은 확정까지 한다
+      (PlanPending.auto_confirmed). 확인이 필요 없으면 fence() → record_plan(single, 확정) → DocPlan. 기록은 모두
+      plan_status가 비었을 때만 쓰는 조건부 갱신이라, 진 쪽은 먼저 기록된 계획을 읽는다"""
     ops = require(ctx.ops, "ops")
     doc = _doc_of(ops, task)
     recorded = _recorded(ops, doc)
@@ -83,6 +91,8 @@ def plan_document(ctx: RegistryContext, task: ReviewTaskRecord, fence: Fence | N
     (fence or _no_fence)()  # 기록 바로 앞(G42). 임대를 잃은 작업자는 계획을 쓰지 않는다
     if needs_confirmation(proposal):
         if ops.record_proposal(doc["doc_id"], task["review_id"], proposal.to_dict()):
+            if can_auto_confirm(proposal, require(ctx.settings, "settings").split):
+                return _auto_confirm(ctx, doc["doc_id"], fence)
             log.info("분할 확인 대기: %s 권고 %s, 이유 %s", doc["doc_id"], proposal.recommended, proposal.reasons)
             return PlanPending(doc["doc_id"], recorded=True)
     else:
@@ -93,6 +103,22 @@ def plan_document(ctx: RegistryContext, task: ReviewTaskRecord, fence: Fence | N
     if recorded is None:
         raise RuntimeError(f"문서 {doc['doc_id']}의 계획을 기록하지 못했다(후보 1 {task['review_id']}의 상태가 바뀌었다)")
     return recorded
+
+
+def _auto_confirm(ctx: RegistryContext, doc_id: str, fence: Fence | None) -> PlanPending:
+    """방금 기록한 분할안을 사람 확인 없이 '이대로 나누기'로 확정한다(사용자 결정 11/09, can_auto_confirm). 사람이 누르는 것과 같은
+    confirm_split을 AUTO_SPLIT_REVIEWER 이름으로 부르므로 조건부 기록(진 쪽은 아무것도 쓰지 않는다)과 결정 기록이 같다.
+    분할안 기록(record_proposal)과 이 확정은 두 번의 쓰기라 사이에서 죽거나 임대를 잃으면 문서는 proposed로 남아 사람이 확인한다
+    (후보 1은 이미 uploaded이고 형제는 아직 없다). 그 사이 사람이 먼저 확인했으면(SplitNotPending) 그 계획을 그대로 둔다.
+    어느 쪽이든 이 작업은 그래프를 돌리지 않고 끝난다: 후보 1과 형제를 자동 시작이 후보 번호 순으로 이어 처리한다."""
+    (fence or _no_fence)()  # 두 번째 기록 앞(G42)
+    try:
+        plan = confirm_split(ctx, doc_id, SplitDecision(action="split"), decided_by=AUTO_SPLIT_REVIEWER)
+    except SplitNotPending:
+        log.info("분할 자동 확정을 건너뜀(그사이 다른 쪽이 확인했다): %s", doc_id)
+        return PlanPending(doc_id, recorded=True)
+    log.info("분할 자동 확정: %s %s 후보 %d개", doc_id, plan.method, len(plan.candidates))
+    return PlanPending(doc_id, recorded=True, auto_confirmed=True)
 
 
 def _doc_of(ops: OpsRepo, task: ReviewTaskRecord) -> SourceDocRecord:
