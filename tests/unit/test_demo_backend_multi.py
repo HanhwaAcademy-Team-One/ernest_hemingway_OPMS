@@ -20,21 +20,19 @@ from registry.api.auto_start import AutoStarter
 from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
-from registry.config import AutoStartSettings, load_settings
+from registry.config import AutoStartSettings, Settings, load_settings
 from registry.context import Backend, build_backend
 from registry.llm.gold_llm import GoldLibrary
 from registry.split import SplitDecision
 from tests.api_util import Api
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, with_auto_confirm
 from tests.gold.conftest import MULTI_SPECS, load_gold, run_gold_multi
 
 GOLD_ENV = {**TEST_ENV, "REGISTRY_BACKEND": "gold"}
 IDS = ("review_id", "review_no", "doc_id", "doc_no")
 
 
-@pytest.fixture
-def demo() -> Iterator[tuple[Api, Backend]]:
-    settings = load_settings(environ=GOLD_ENV, dotenv_path=None)
+def demo_services(settings: Settings) -> Iterator[tuple[Api, Backend]]:
     backend = build_backend(settings)
     runner = Runner(backend.ctx, backend.open_graph, max_queue=20, sync=True, proposals=backend.proposals)
     svc = ApiServices(ctx=backend.ctx, runner=runner, settings=settings, proposals=backend.proposals,
@@ -46,6 +44,18 @@ def demo() -> Iterator[tuple[Api, Backend]]:
     yield Api(client=TestClient(create_app(svc)), services=svc), backend
     runner.close()
     backend.close()
+
+
+@pytest.fixture
+def demo() -> Iterator[tuple[Api, Backend]]:
+    """수동 확인 경로: 자동 확정을 끈다(11/09, tests/conftest.with_auto_confirm)."""
+    yield from demo_services(with_auto_confirm(load_settings(environ=GOLD_ENV, dotenv_path=None), enabled=False))
+
+
+@pytest.fixture
+def demo_auto() -> Iterator[tuple[Api, Backend]]:
+    """settings.yaml 그대로: 애매함 없는 분할은 자동 확정한다."""
+    yield from demo_services(load_settings(environ=GOLD_ENV, dotenv_path=None))
 
 
 def stored_payload(api: Api, review_id: str) -> dict[str, Any]:
@@ -148,3 +158,29 @@ def test_demo_fails_clearly_when_the_confirmed_plan_no_longer_matches_the_prepar
     tasks = api.ops.tasks_of_doc(doc_id)
     assert [t["status"] for t in tasks] == ["failed"] * len(tasks)
     assert all("GoldLLMExhausted" in (t["failed_reason"] or "") and "후보" in (t["failed_reason"] or "") for t in tasks)
+
+
+@pytest.mark.parametrize("stem", MULTI_SPECS)
+def test_demo_confirms_an_unambiguous_split_by_itself_and_each_candidate_gets_its_gold_review(
+        demo_auto: tuple[Api, Backend], stem: str, tmp_path: Path) -> None:
+    """11/09: spec_09·spec_10은 애매함 없는 분할이라 확인 없이 확정된다. 이어서 자동 시작이 후보를 처리해 gold와 같은 첫 검토 payload가 쌓인다."""
+    api, _ = demo_auto
+    gold, ops = load_gold(stem), api.ops
+    doc = api.upload(gold["source"], **{k: v for k, v in gold["inputs"].items() if v})
+    assert doc.status_code == 201, doc.text
+    doc_id = doc.json()["doc_id"]
+    starter = AutoStarter(api.services, AutoStartSettings(enabled=True, max_waiting=20, retry_seconds=30))
+    assert starter.feed_once() == 1
+    api.run()
+    plan = ops.doc_plan(doc_id)
+    assert plan is not None and (plan["plan_status"], plan["plan_decided_by"]) == ("confirmed", "auto-split v1")
+    tasks = ops.tasks_of_doc(doc_id)
+    assert [t["candidate_no"] for t in tasks] == [c["candidate_no"] for c in gold["plan"]["candidates"]]
+    assert all(t["status"] == "uploaded" for t in tasks)
+    assert starter.feed_once() == len(tasks)  # 후보 1과 형제가 후보 번호 순으로 들어간다
+    api.run()
+    expected = run_gold_multi(stem, tmp_path)
+    for task in ops.tasks_of_doc(doc_id):
+        want = expected.run_of(task["candidate_no"]).payload
+        assert want is not None
+        assert stored_payload(api, task["review_id"]) == {k: v for k, v in want.items() if k not in IDS}, task["candidate_no"]
