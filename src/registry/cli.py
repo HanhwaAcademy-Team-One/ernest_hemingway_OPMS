@@ -38,6 +38,7 @@ from registry.stores.ops_repo import AmbiguousDisplayNo, SourceDocRecord, SqlOps
 from registry.sources.audit import SourceFindings
 from registry.split import InvalidSplitDecision, SplitDecision, SplitTooFew
 from registry.split.model import SplitUse
+from registry.stores.doc_plan import PLAN_CONFIRMED
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.plan_audit import PlanFindings  # CR-012 검사 15
 from registry.stores.registry_audit import ProvenanceFindings
@@ -155,6 +156,7 @@ def run(
 ) -> None:
     """사양서 하나를 처리한다. interrupt에서 멈추면 payload를 기록하고 출력한다.
     여러 부품일 수 있는 문서(CR-012)는 분할 확인 대기로 멈춘다: 분할안 표와 다음 명령(registry split confirm)을 출력하고 종료 코드 0.
+    애매함 없이 나뉜 문서는 확인 없이 자동 확정하고(settings.split.auto_confirm) 후보 표와 다음 명령(registry split run)을 출력한다.
     웹 업로드와 같은 정책(확장자 md·txt·xlsx·csv, upload.max_bytes·max_name_chars)을 거쳐 원본을 보관소(SOURCE_STORE_DIR)에 복사한 뒤
     처리한다(CR-006 H9). 그래서 원본 파일을 고치거나 옮겨도 retry는 보관본을 읽는다."""
     if not path.is_file():
@@ -179,7 +181,8 @@ def run(
 
 def _finish(ctx: RegistryContext, result: service.RunResult) -> None:
     """run·retry의 출력. 분할 확인 대기(CR-012)로 끝났으면 그래프를 돌리지 않았으므로 payload 대신 분할안 표와 다음 명령을
-    보인다(종료 코드 0: 오류가 아니라 사람의 확인을 기다리는 정상 상태다)."""
+    보인다(종료 코드 0: 오류가 아니라 사람의 확인을 기다리는 정상 상태다). 분할을 자동 확정했으면(애매함 없는 분할, 또는 애매했지만 규칙의 추천대로 넘김, 11/09) 확정 안내와
+    후보 표를 보인다(종료 코드 0, 후보는 uploaded)."""
     if not result.plan_pending:
         _report(result)
         return
@@ -189,7 +192,11 @@ def _finish(ctx: RegistryContext, result: service.RunResult) -> None:
     plan = ops.doc_plan(doc["doc_id"]) if doc else None
     if doc is None or plan is None or not plan.get("plan_proposal"):
         raise RuntimeError(f"검토 건 {result.review_id}의 분할안을 운영 DB에서 읽을 수 없다")
-    for line in split_report.proposal_lines(doc, plan):
+    if result.plan_auto_confirmed:
+        lines = split_report.auto_confirmed_lines(doc, plan, ops.tasks_of_doc(doc["doc_id"]))
+    else:
+        lines = split_report.proposal_lines(doc, plan)
+    for line in lines:
         typer.echo(line)
 
 
@@ -426,6 +433,22 @@ def split_confirm(
             typer.echo(str(exc), err=True)
             raise typer.Exit(1) from exc
         failed = _run_candidates(graph, ctx, doc["doc_id"]) if run else 0
+        for line in split_report.candidate_lines(require(ctx.ops, "ops").tasks_of_doc(doc["doc_id"])):
+            typer.echo(line)
+        if failed:
+            raise typer.Exit(1)
+
+
+@split_app.command("run")
+def split_run(document: Annotated[str, typer.Argument(help="doc_id 또는 doc_no(doc-0001)")]) -> None:
+    """확정된 문서의 uploaded 검토 건을 후보 번호 순으로 처리한다(자동 확정된 문서를 서버 없이 처리할 때, split confirm --run과 같다).
+    확인 대기 문서는 먼저 split confirm으로 확정해야 한다. 서버가 먼저 잡은 건은 건너뛴다."""
+    with _pipeline() as (graph, ctx), _part_no_errors():
+        doc = _split_doc(ctx, document)
+        if doc["plan_status"] != PLAN_CONFIRMED:
+            typer.echo(f"문서 {doc['doc_no']}의 분할이 확정되지 않았습니다(계획 전이거나 확인 대기). split confirm으로 먼저 확정하세요", err=True)
+            raise typer.Exit(1)
+        failed = _run_candidates(graph, ctx, doc["doc_id"])
         for line in split_report.candidate_lines(require(ctx.ops, "ops").tasks_of_doc(doc["doc_id"])):
             typer.echo(line)
         if failed:

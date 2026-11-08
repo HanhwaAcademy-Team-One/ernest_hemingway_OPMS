@@ -32,7 +32,7 @@ from registry.service import Graph, RunResult, confirm_split, start_document, st
 from registry.split import DocPlan, SplitDecision, SplitProposal
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
-from tests.conftest import TEST_ENV, part_no_format
+from tests.conftest import TEST_ENV, part_no_format, with_auto_confirm
 
 GOLD_STAGES: list[str] = ["parse", "llm", "normalize", "dedupe", "plan"]
 BUNDLES = ("parse", "llm", "normalize", "dedupe")  # 후보(또는 사양서)의 checkpoints 묶음
@@ -110,7 +110,8 @@ def has_thread(graph: Graph, review_id: str) -> bool:
 def gold_context(work_dir: Path, llm: GoldLLM) -> RegistryContext:
     """실제 온톨로지 원본·시드·파일 SQLite 운영 DB(work_dir)·GoldLLM의 context. gold 실행과 등록 시나리오가 함께 쓴다."""
     ontology = FileOntologySource(ONTOLOGY_DIR)
-    settings = load_settings(environ=TEST_ENV, dotenv_path=None)
+    # 자동 확정은 끈다: run_gold_multi는 분할 확인 대기 → 분할안 읽기 → 확인(수동 경로)을 그대로 검증한다(11/09)
+    settings = with_auto_confirm(load_settings(environ=TEST_ENV, dotenv_path=None), enabled=False)
     return RegistryContext(
         settings=settings,
         ontology=ontology,
