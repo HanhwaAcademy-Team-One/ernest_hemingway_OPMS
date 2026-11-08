@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from registry.config import SplitSettings
+from registry.config import SplitAutoConfirmSettings, SplitSettings
 from registry.ontology.compiled import CompiledOntology
 from registry.parsing.base import DocLayout, ParseError
-from registry.split.model import BlockRef, CandidatePlan, DocPlan, SplitMethod, SplitOption, SplitProposal, SplitReason
+from registry.split.model import (
+    BlockRef, CandidatePlan, DocPlan, SplitDecision, SplitMethod, SplitOption, SplitProposal, SplitReason,
+)
 from registry.split.rules import DEFAULT_RULES, RuleContext, SplitRule
 from registry.split.signals import plan_signals
 
@@ -101,3 +103,38 @@ def can_auto_confirm(proposal: SplitProposal, cfg: SplitSettings) -> bool:
             and 2 <= len(option.candidates) <= auto.max_candidates
             and set(proposal.reasons) == AUTO_CONFIRM_REASONS
             and proposal.alternative is None and not proposal.signals.get("ambiguous"))
+
+
+@dataclass(frozen=True)
+class AutoDecision:
+    """사람 확인 없이 내리는 분할 결정. resolved_ambiguity는 '애매함 없음'이 아니었는데 규칙의 추천대로 넘겼다는 뜻이다
+    (서비스가 결정자 이름을 달리 남겨 기록에서 구분한다)."""
+
+    decision: SplitDecision
+    resolved_ambiguity: bool
+
+
+def auto_decision(proposal: SplitProposal, cfg: SplitSettings) -> AutoDecision | None:
+    """확인이 필요한 분할안을 사람 대기 없이 넘길 결정(사용자 결정 11/09). 없으면 None(사람이 확인한다).
+
+    - 애매함 없는 분할(can_auto_confirm)은 이대로 나눈다.
+    - 그 밖(이유가 섞였거나 규칙이 나누지 않은 애매한 분할)은 resolve_ambiguous일 때 규칙의 추천을 그대로 따른다: 추천이 나눔이면
+      나누고(후보 수가 auto_confirm.max_candidates 이하일 때만), 추천이 single이면 문서 전체를 후보 1개로 둔다.
+      물러난 안(alternative)은 고르지 않는다: 고르면 참고용 표가 부품 N개로 쪼개질 수 있어 추천을 따르는 쪽이 예측 가능하다.
+    어느 쪽이든 이유(reasons)와 애매함 신호는 분할안·plan_signals에 그대로 남아 이후 검토와 감사가 쓴다.
+    needs_confirmation이 참인 분할안에만 뜻이 있다(확인이 필요 없는 분할안은 None)."""
+    auto = cfg.auto_confirm
+    if not auto.enabled or not needs_confirmation(proposal):
+        return None
+    if can_auto_confirm(proposal, cfg):
+        return AutoDecision(SplitDecision(action="split"), resolved_ambiguity=False)
+    return _follow_recommendation(proposal, auto) if auto.resolve_ambiguous else None
+
+
+def _follow_recommendation(proposal: SplitProposal, auto: SplitAutoConfirmSettings) -> AutoDecision | None:
+    if proposal.recommended == "single":
+        return AutoDecision(SplitDecision(action="no_split"), resolved_ambiguity=True)
+    option = proposal.split
+    if proposal.recommended in AUTO_CONFIRM_METHODS and option is not None and 2 <= len(option.candidates) <= auto.max_candidates:
+        return AutoDecision(SplitDecision(action="split"), resolved_ambiguity=True)
+    return None

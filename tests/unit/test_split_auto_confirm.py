@@ -50,7 +50,8 @@ def make(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path):  # noqa: 
 def test_the_allowed_methods_and_reasons_are_constants_not_settings() -> None:
     assert AUTO_CONFIRM_METHODS == {"table_rows", "sections"}
     assert AUTO_CONFIRM_REASONS == {"multiple_candidates"}
-    assert set(SplitAutoConfirmSettings.model_fields) == {"enabled", "max_candidates"}  # 설정은 조이는 키 둘뿐이다
+    # 설정은 조이는 키뿐이다: 켜고 끄기, 후보 수 상한, 애매한 분할을 넘길지(허용 이유를 푸는 키는 없다)
+    assert set(SplitAutoConfirmSettings.model_fields) == {"enabled", "max_candidates", "resolve_ambiguous"}
 
 
 @pytest.mark.parametrize(("name", "content", "expected"), [

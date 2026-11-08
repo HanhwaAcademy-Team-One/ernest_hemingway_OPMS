@@ -194,11 +194,13 @@ class ReconcileSettings(_Section):
 
 
 class SplitAutoConfirmSettings(_Section):
-    """애매함 없는 분할의 자동 확정(CR-012 3.4절, 사용자 결정 11/09). 어떤 분할이 '애매함 없음'인지는 코드 상수가 정한다
-    (split.can_auto_confirm). 이 설정은 그 범위 안에서 조이기만 한다."""
+    """분할의 자동 확정(CR-012 3.4절, 사용자 결정 11/09). 어떤 분할이 '애매함 없음'인지는 코드 상수가 정한다
+    (split.can_auto_confirm). 애매한 분할을 규칙의 추천대로 넘기는 것은 resolve_ambiguous가 켜고 끈다(split.auto_decision).
+    이 설정은 코드가 정한 범위 안에서 조이기만 한다."""
 
-    enabled: bool = Field(strict=True)  # false면 후보가 2개 이상인 문서는 항상 사람이 확인한다(M17 그대로)
-    max_candidates: int = Field(ge=1, strict=True)  # 후보가 이 수를 넘으면 사람이 확인한다
+    enabled: bool = Field(strict=True)  # false면 분할 확인이 필요한 문서는 항상 사람이 확인한다(M17 그대로)
+    max_candidates: int = Field(ge=1, strict=True)  # 나누는 후보가 이 수를 넘으면 사람이 확인한다
+    resolve_ambiguous: bool = Field(strict=True)  # false면 애매한 분할(애매함 없음이 아닌 것)은 사람이 확인한다(11/09 이전 단계 동작)
 
 
 class SplitSettings(_Section):
@@ -210,7 +212,7 @@ class SplitSettings(_Section):
     label_max_chars: int = Field(gt=0, strict=True)  # 후보 표시 이름 길이
     item_name_headers: tuple[str, ...]  # 품명 칸 머리글 단어(문서 양식의 단어라 온톨로지가 아닌 settings에 둔다)
     confirm_stale_days: int = Field(ge=1, strict=True)  # 확인 대기가 이 날수를 넘으면 reconcile 검사 15가 보고한다
-    auto_confirm: SplitAutoConfirmSettings  # 애매함 없는 분할은 확인 없이 확정한다(사용자 결정 11/09)
+    auto_confirm: SplitAutoConfirmSettings  # 분할 확인을 사람 대신 넘기는 범위(사용자 결정 11/09)
 
     @model_validator(mode="after")
     def _auto_confirm_within_limit(self) -> SplitSettings:

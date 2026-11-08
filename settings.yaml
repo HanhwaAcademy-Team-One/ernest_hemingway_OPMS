@@ -136,11 +136,15 @@ split:                     # 한 문서 여러 부품 분할(CR-012). 처음 정
   # '규격'·'품번'·'Part No.'·'Material' 단독은 치수·번호·재질 칸이 많아 넣지 않는다(CR-012 Q6)
   item_name_headers: [품명, 품목, 품목명, 부품명, 자재명, 제품명, Item, Item Name, Description, Part name, 품명 및 규격, 품명/규격, 품목 및 규격, 자재 품명, 자재명 및 규격, 부품명 및 규격, Product Name, Material Name, Part Description, Description of goods]
   confirm_stale_days: 7    # 확인 대기가 이 날수를 넘으면 reconcile 검사 15가 목록으로 보고한다(동작은 바꾸지 않는다)
-  # 애매함 없는 분할의 자동 확정(사용자 결정 11/09, M17 변경). 무엇이 '애매함 없음'인지는 코드 상수가 정한다: 표 행/제목 구역으로
-  # 나뉘고 이유가 multiple_candidates뿐이며 물러난 안(alternative)이 없고 후보가 2개 이상. 이 키는 그 범위를 조이기만 한다
+  # 분할의 자동 확정(사용자 결정 11/09, M17 변경). 무엇이 '애매함 없음'인지는 코드 상수가 정한다: 표 행/제목 구역으로
+  # 나뉘고 이유가 multiple_candidates뿐이며 물러난 안(alternative)이 없고 후보가 2개 이상. 이 키들은 그 범위를 조이기만 한다
   auto_confirm:
-    enabled: true          # false면 후보가 2개 이상인 문서는 항상 사람이 확인한다(M17 그대로)
-    max_candidates: 50     # 후보가 이 수를 넘으면 사람이 확인한다(split.max_candidates 이하)
+    enabled: true          # false면 분할 확인이 필요한 문서는 항상 사람이 확인한다(M17 그대로)
+    max_candidates: 50     # 나누는 후보가 이 수를 넘으면 사람이 확인한다(split.max_candidates 이하)
+    # 애매한 분할(이유가 더 있거나 규칙이 나누지 않은 문서)도 사람 대기 없이 넘긴다: 규칙의 추천을 그대로 따른다
+    # (추천이 나눔이면 나누고, 추천이 single이면 문서 전체를 후보 1개로 처리). 물러난 안(alternative)은 고르지 않는다.
+    # 애매함의 이유는 분할안·plan_signals에 남아 후보별 검토에서 사람이 본다. false면 애매한 분할은 사람이 확인한다
+    resolve_ambiguous: true
 
 ontology_proposal:          # 온톨로지 제안(CR-003). 처음 정한 값이고 운영하며 조정한다
   max_calls: 2              # 제안 1건의 LLM 호출 상한(일시 오류 재시도는 세지 않는다. CallBudget과 같은 방식)
