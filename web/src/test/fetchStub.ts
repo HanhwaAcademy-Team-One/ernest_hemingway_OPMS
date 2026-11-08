@@ -39,7 +39,7 @@ export function draftOf(payloadName: string, pending: DraftView['pending_edits']
   return {
     ...payload, document, pending_edits: pending, pending_edits_stale: false,
     ontology_proposal: null, class_suggestion: null, can_request_proposal: false, class_assignment: null,
-    resume_actions: [...payload.allowed_actions]
+    resume_actions: [...payload.allowed_actions], agent_assessment: null
   };
 }
 

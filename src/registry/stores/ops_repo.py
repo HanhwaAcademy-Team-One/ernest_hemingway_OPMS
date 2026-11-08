@@ -386,7 +386,7 @@ class OpsRepo(Protocol):
 
     def review_queue_counts(self, *, class_codes: Sequence[str] | None, supplier: str | None) -> dict[str, int]:
         """유효 묶음별 in_review 건수 + "unsummarized"(queue_group null) + "recheck"(재확인 조건의 EXISTS가 참인 건).
-        키는 QueueGroup 다섯과 unsummarized·recheck. 한 문장(묶음마다 SUM(CASE …))."""
+        키는 QueueGroup 전부(CR-012 뒤 여섯)와 unsummarized·recheck. 한 문장(묶음마다 SUM(CASE …))."""
         ...
 
     def close(self) -> None:

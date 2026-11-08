@@ -12,13 +12,14 @@ export const GROUP_LABELS: Record<QueueGroup, string> = {
   class_pending: '클래스 지정 필요',
   blocked: '오류 해결 필요',
   pending_edits: '저장분 반영 필요',
+  agent_approved: '에이전트 승인',
   link_required: '기존 품번 연결 필요',
   approvable: '승인 가능'
 };
 export const ORDER_LABELS: Record<QueueOrder, string> = { oldest: '오래된 순', newest: '최근 순' };
 
 /** 소제목 표시 순서(5.1절). 서버가 정한 묶음 우선순위와 같은 순서로 그리기만 한다 */
-export const GROUP_ORDER: QueueGroup[] = ['class_pending', 'blocked', 'pending_edits', 'link_required', 'approvable'];
+export const GROUP_ORDER: QueueGroup[] = ['class_pending', 'blocked', 'pending_edits', 'agent_approved', 'link_required', 'approvable'];
 
 /** 화면이 들고 있는 쿼리. 기본값(tab=all, order=oldest, page=1)과 빈 필터는 주소와 요청에서 뺀다 */
 export interface QueueState {

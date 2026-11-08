@@ -228,6 +228,79 @@
       "title": "ActionView",
       "type": "object"
     },
+    "AgentAssessment": {
+      "additionalProperties": false,
+      "description": "에이전트 판정(CR-012). 저장된 검토 payload만 보는 결정적 규칙 판정이고 LLM을 부르지 않는다. 등록하지 않고 표시만 한다.\n저장되는 ReviewPayload는 그대로 두고(E24) 읽을 때 계산해 응답에만 싣는다. 화면은 판단하지 않고 그리기만 한다.",
+      "properties": {
+        "verdict": {
+          "enum": [
+            "agent_approved",
+            "needs_human"
+          ],
+          "type": "string"
+        },
+        "link_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/AgentReason"
+          },
+          "type": "array"
+        },
+        "rule_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "link_to",
+        "basis",
+        "reasons",
+        "rule_version"
+      ],
+      "title": "AgentAssessment",
+      "type": "object"
+    },
+    "AgentReason": {
+      "additionalProperties": false,
+      "description": "사람 검토로 넘기는 사유 하나. issue면 code는 issues.py 등록부 코드, agent면 agent_review.AGENT_REASONS 코드다.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "issue",
+            "agent"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "kind"
+      ],
+      "title": "AgentReason",
+      "type": "object"
+    },
     "AllowedConcept": {
       "additionalProperties": false,
       "properties": {
@@ -1134,6 +1207,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "agent_assessment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentAssessment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1159,7 +1243,8 @@
         "class_suggestion",
         "can_request_proposal",
         "class_assignment",
-        "resume_actions"
+        "resume_actions",
+        "agent_assessment"
       ],
       "title": "DraftView",
       "type": "object"
@@ -4725,6 +4810,10 @@
         },
         "recheck": {
           "type": "integer"
+        },
+        "agent_approved": {
+          "default": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -4737,7 +4826,8 @@
         "link_required",
         "approvable",
         "unsummarized",
-        "recheck"
+        "recheck",
+        "agent_approved"
       ],
       "title": "ReviewQueueCounts",
       "type": "object"
@@ -4793,6 +4883,7 @@
             "class_pending",
             "blocked",
             "pending_edits",
+            "agent_approved",
             "link_required",
             "approvable"
           ],
@@ -4839,6 +4930,7 @@
             "class_pending",
             "blocked",
             "pending_edits",
+            "agent_approved",
             "link_required",
             "approvable"
           ],
@@ -4874,6 +4966,17 @@
               "type": "null"
             }
           ]
+        },
+        "agent_assessment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentAssessment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -4884,7 +4987,8 @@
         "reasons",
         "returned",
         "duplicate_count",
-        "top_duplicate"
+        "top_duplicate",
+        "agent_assessment"
       ],
       "title": "ReviewReasons",
       "type": "object"

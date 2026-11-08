@@ -431,5 +431,6 @@
     "set_class",
     "reject",
     "recheck"
-  ]
+  ],
+  "agent_assessment": null
 }

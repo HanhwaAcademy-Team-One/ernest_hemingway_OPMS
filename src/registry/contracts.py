@@ -6,6 +6,7 @@
   생략은 되지만 null이 뜻이 없는 필드는 `X | SkipJsonSchema[None] = None`으로 스키마에서 null을 뺀다.
 - 응답 모델은 serialization 스키마(기본값 있는 필드도 필수), 요청 모델은 validation 스키마로 내보낸다.
 - 필드를 바꾸면 CONTRACT_VERSION을 올린다. 올리지 않은 변경은 하위 호환이어야 한다(이전 examples가 통과해야 한다).
+  CR-012(에이전트 판정)는 기본값 있는 필드와 Literal 값만 더한 하위 호환 변경이라 "5"를 유지한다.
 """
 
 from __future__ import annotations
@@ -55,7 +56,8 @@ PIPELINE_STAGES: tuple[PipelineStage, ...] = (
 ResumeAction = Literal["approve", "edit", "set_class", "reject", "recheck"]  # 재개 값. allowed_actions(ReviewAction)에는 recheck가 없다(D7)
 HistoryAction = Literal["approve", "edit", "set_class", "reject", "recheck", "auto_hold"]  # review_action.action
 HistoryOutcome = Literal["applied", "returned", "not_applied", "pending", "failed"]  # returned: 예약·등록에서 되돌아옴(D17)
-QueueGroup = Literal["class_pending", "blocked", "pending_edits", "link_required", "approvable"]
+# agent_approved: 에이전트 승인(CR-012). 값을 더한 것이라 하위 호환이고 contract_version은 그대로다
+QueueGroup = Literal["class_pending", "blocked", "pending_edits", "agent_approved", "link_required", "approvable"]
 QueueTab = Literal["all", "approvable", "needs_action"]
 QueueOrder = Literal["oldest", "newest"]
 
@@ -206,6 +208,30 @@ class DuplicateView(ContractModel):
     key_values: dict[str, KeyValuePair]
     matched: dict[str, bool | None]
     conflicts: dict[str, KeyValuePair]
+
+
+# ---------------------------------------------------------------- CR-012 검토 에이전트(에이전트 승인 표시)
+
+AgentVerdict = Literal["agent_approved", "needs_human"]
+
+
+class AgentReason(ContractModel):
+    """사람 검토로 넘기는 사유 하나. issue면 code는 issues.py 등록부 코드, agent면 agent_review.AGENT_REASONS 코드다."""
+
+    code: str
+    label: str  # 등록부·사유 표의 짧은 이름(예: 필수값 누락)
+    kind: Literal["issue", "agent"]
+
+
+class AgentAssessment(ContractModel):
+    """에이전트 판정(CR-012). 저장된 검토 payload만 보는 결정적 규칙 판정이고 LLM을 부르지 않는다. 등록하지 않고 표시만 한다.
+    저장되는 ReviewPayload는 그대로 두고(E24) 읽을 때 계산해 응답에만 싣는다. 화면은 판단하지 않고 그리기만 한다."""
+
+    verdict: AgentVerdict
+    link_to: str | None  # 에이전트 승인이고 기존 품번에 연결하면 그 품번. 신규 등록이거나 needs_human이면 null
+    basis: list[str]  # 판정 근거 문장(서버가 만든다). 화면은 텍스트로만 그린다
+    reasons: list[AgentReason]  # needs_human이면 하나 이상, agent_approved면 빈 목록
+    rule_version: str  # 판정 규칙 버전(agent_review.RULE_VERSION). 같은 payload와 이 버전이면 같은 판정이 다시 나온다
 
 
 class ReviewPayload(ContractModel):
@@ -466,13 +492,14 @@ class ReviewReasons(ContractModel):
     화면은 판단하지 않고 group·approvable로 묶고 reasons를 칩으로 그린다."""
 
     group: QueueGroup
-    approvable: bool  # group ∈ {link_required, approvable}: approve 허용 + 차단 오류 없음 + 저장분 없음
+    approvable: bool  # group ∈ {agent_approved, link_required, approvable}: approve 허용 + 차단 오류 없음 + 저장분 없음
     blocker_count: int  # len(payload.approve_blockers)
     pending_edit_count: int
     reasons: list[ReasonItem]  # D14 순서
     returned: bool  # feedback 이슈가 있다(직전 요청이 반영되지 않았거나 되돌아왔다)
     duplicate_count: int
     top_duplicate: DuplicatePreview | None
+    agent_assessment: AgentAssessment | None = None  # CR-012. DraftView와 같은 값(읽을 때 계산). 기본값은 하위 호환용
 
 
 class UploadBatchRef(ContractModel):
@@ -526,6 +553,9 @@ class DraftView(ReviewPayload):
     # 재개로 받는 전체 조치(CR-004 D7): in_review면 lifecycle.resume_actions_for(allowed_actions), 아니면 []. 저장하지 않는다.
     # allowed_actions(payload에 저장)는 승인 흐름의 주 조치이고 gold가 고정한다. 화면은 'recheck' in resume_actions만 본다
     resume_actions: list[ResumeAction] = Field(default_factory=list)
+    # 에이전트 판정(CR-012): 읽을 때 저장된 payload로 계산한다(저장하지 않는다, E24). 기본값은 계약 단위만 먼저 들어간
+    # 상태에서도 기존 뷰 함수가 돌고 이전 예시가 통과하게(하위 호환) 둔 것이다. 값은 API 단위가 채운다
+    agent_assessment: AgentAssessment | None = None
 
 
 class DraftEditsIn(ContractModel):
@@ -699,7 +729,7 @@ class ReviewQueueQuery(ContractModel):
 # 탭 → 묶음. review_queue.py와 ops 쿼리가 이 표를 쓴다. 검증기는 호출 때 이 이름을 읽으므로 클래스 정의 뒤에 둬도 된다
 QUEUE_TAB_GROUPS: dict[str, frozenset[str]] = {
     "all": frozenset(get_args(QueueGroup)),
-    "approvable": frozenset({"link_required", "approvable"}),
+    "approvable": frozenset({"agent_approved", "link_required", "approvable"}),
     "needs_action": frozenset({"class_pending", "blocked", "pending_edits"}),
 }
 
@@ -708,7 +738,7 @@ class ReviewQueueCounts(ContractModel):
     """탭·묶음 필터 적용 전, 클래스·협력사 필터 적용 후의 in_review 건수(CR-004 D13)."""
 
     total: int  # = approvable_total + needs_action_total + unsummarized
-    approvable_total: int  # link_required + approvable ('승인 가능' 탭)
+    approvable_total: int  # agent_approved + link_required + approvable ('승인 가능' 탭)
     needs_action_total: int  # class_pending + blocked + pending_edits ('조치 필요' 탭. unsummarized는 '전체' 탭에만)
     class_pending: int
     blocked: int
@@ -717,6 +747,7 @@ class ReviewQueueCounts(ContractModel):
     approvable: int
     unsummarized: int  # queue_group이 비어 있는 건(registry migrate review-queue 전, D12). '전체' 탭에만 나온다
     recheck: int  # 재확인 표시가 있는 건
+    agent_approved: int = 0  # 에이전트 승인(CR-012). 기본값은 이전 예시가 통과하게(하위 호환) 둔 것이다
 
 
 class ReviewQueuePage(Page[DocumentView]):

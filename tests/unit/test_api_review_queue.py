@@ -98,7 +98,8 @@ def test_default_is_all_tab_oldest_first_with_counts(api: Api) -> None:
     assert [d.review_reasons.group for d in page.items if d.review_reasons] == list(GROUP_OF.values())
     counts = page.counts.model_dump()
     assert counts == {"total": 8, "approvable_total": 5, "needs_action_total": 3, "class_pending": 2, "blocked": 1,
-                      "pending_edits": 0, "link_required": 2, "approvable": 3, "unsummarized": 0, "recheck": 0}
+                      "pending_edits": 0, "link_required": 2, "approvable": 3, "unsummarized": 0, "recheck": 0,
+                      "agent_approved": 0}
     newest = queue(api, order="newest")
     assert ids(newest) == list(reversed(ids(page)))
 

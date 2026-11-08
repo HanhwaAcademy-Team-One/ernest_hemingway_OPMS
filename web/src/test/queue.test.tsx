@@ -87,11 +87,11 @@ describe('묶음(D11)', () => {
   });
 
   it('묶음 드롭다운은 counts의 개수를 보이고, 고르면 탭을 전체로 두고 1쪽부터 그 묶음만 요청한다', async () => {
-    const counts = { class_pending: 2, blocked: 17, pending_edits: 0, link_required: 4, approvable: 31 };
+    const counts = { class_pending: 2, blocked: 17, pending_edits: 0, agent_approved: 0, link_required: 4, approvable: 31 };
     const calls = await renderQueue([pageOf(base.items, {}, counts)], '/review?tab=approvable&page=2');
     await screen.findByRole('option', { name: '오류 해결 필요 (17)' });
     const options = within(screen.getByLabelText('묶음')).getAllByRole('option').map((o) => o.textContent);
-    expect(options).toEqual(['전체', '클래스 지정 필요 (2)', '오류 해결 필요 (17)', '저장분 반영 필요 (0)', '기존 품번 연결 필요 (4)', '승인 가능 (31)']);
+    expect(options).toEqual(['전체', '클래스 지정 필요 (2)', '오류 해결 필요 (17)', '저장분 반영 필요 (0)', '에이전트 승인 (0)', '기존 품번 연결 필요 (4)', '승인 가능 (31)']);
     await userEvent.selectOptions(screen.getByLabelText('묶음'), 'blocked');
     await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?group=blocked'));
     expect(screen.getByRole('tab', { name: /^전체/ })).toHaveAttribute('aria-selected', 'true');

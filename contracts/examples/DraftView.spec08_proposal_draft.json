@@ -259,5 +259,6 @@
   "resume_actions": [
     "set_class",
     "reject"
-  ]
+  ],
+  "agent_assessment": null
 }

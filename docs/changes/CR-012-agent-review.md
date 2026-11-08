@@ -1,9 +1,10 @@
 # CR-012 검토 에이전트: 정상 건을 '에이전트 승인'으로 표시한다
 
-- 상태: **설계(0단계). 구현 전.** 계약 변경(1단계)은 사용자 승인 뒤에 한다
+- 상태: **1단계(계약) 구현.** 0단계 설계서 커밋 67b0112. 1단계에서 저장 payload를 바꾸지 않는 안(A)으로 고쳤다(아래 '1단계에서 바꾼 결정')
 - 작성: 2026-11-09, 브랜치 `KAN-111-검토-에이전트-생성`
-- 관련: DECISIONS T3(자동 승인 범위) → 구현이 끝나면 D29로 확정, PRD #contract·#web-api·#nodes(`build_payload`), CR-004(검토 대기 묶음)
-- 범위: 판정 순수 함수 1개(새 파일), payload 필드·검토 대기 묶음 값 추가(계약 v5 → v6), API 응답, 웹 표시·필터, 문서.
+- 관련: DECISIONS T3(자동 승인 범위) → 구현이 끝나면 D29로 확정, PRD #contract·#web-api, CR-004(검토 대기 묶음), E24(저장 payload 불변)
+- 범위: 판정 순수 함수 1개(새 파일), 응답 필드·검토 대기 묶음 값 추가(하위 호환, 계약 `contract_version` "5" 유지), API 응답, 웹 표시·필터, 문서.
+  저장되는 `ReviewPayload`는 바꾸지 않는다(E24).
   State·이슈 코드·라우터·무효화 표·노드 동작·운영 DB 스키마·settings·온톨로지·의존성·프롬프트는 바꾸지 않는다
 
 ## 배경
@@ -83,10 +84,10 @@
 
 ### 판정 함수: `src/registry/agent_review.py`(새 파일)
 
-- `assess(payload: ReviewPayload, *, retroactive: bool = False) -> AgentAssessment`. **payload만 보는 순수 함수**다.
+- `assess(payload: ReviewPayload) -> AgentAssessment`. **저장된 payload만 보는 순수 함수**다.
   저장소·State·스냅샷을 읽지 않는다
   - 담당자가 본 화면과 판정 근거가 정확히 같다
-  - 판정 필드가 없는 이전 payload(v5)도 같은 함수로 소급 판정할 수 있다
+  - CR-012 전에 저장된 payload도 같은 함수로 판정한다(소급 판정 구분이 없다)
 - 판단 재료는 모두 payload에 있다. 이슈와 승인 차단 이슈(`lifecycle`이 계산한 값), `allowed_actions`, `review_round`,
   속성의 `presence`·`methods`·`raw_text`, 중복 후보의 `verdict`·`score`·`class_code`·`via`·`matched`·`conflicts`
 - 클래스·속성·개념 이름으로 분기하지 않는다(원칙 1). 핵심 속성 수는 고정하지 않고 후보의 `matched` 키로 본다
@@ -127,11 +128,14 @@
   - 관례로 채운 값: "피치: 관례로 채움". 값이 있는데 `presence == "not_found"`이고 `raw_text`가 없으면 관례로 채운 값으로 본다
     (evidence.note 문장을 문자열로 비교하지 않는다). 속성 이름으로 분기하지 않고 속성 라벨을 쓴다
 
-### 기록: payload에 싣는다
+### 기록: 저장하지 않고 읽을 때 계산한다(E24)
 
-- `decision.build_payload`가 payload를 만든 뒤 `assess`를 불러 `agent_assessment`로 붙인다. 순수 함수이므로 interrupt 앞 부수 효과가 없다(원칙 8)
-- payload는 지금처럼 그래프를 돌린 쪽(`service.py`)이 운영 DB `review_payload`에 라운드마다 남긴다. **판정과 근거가 별도 저장소 없이 감사 기록이 된다**
-- 이전 payload(v5)는 고쳐 쓰지 않는다(감사 기록). 읽을 때 같은 함수로 계산하고 `retroactive=true`로 표시한다
+- 저장되는 `ReviewPayload`는 바꾸지 않는다(E24: 새 정보는 `DraftView`·`DocumentView`와 새 응답에만 둔다. CR-003~CR-010과 같은 방식).
+  `decision.build_payload`와 그래프·노드는 바뀌지 않는다
+- 판정은 API가 읽을 때 저장된 payload로 계산해 `DraftView.agent_assessment`(검토 화면)와 `ReviewReasons.agent_assessment`(검토 대기 목록)에 싣는다
+- 근거의 기록: 판정의 입력인 payload가 운영 DB `review_payload`에 라운드마다 남고, 판정은 그 payload와 `rule_version`(판정 규칙 버전)만으로
+  다시 나온다. 규칙을 바꾸면 `agent_review.RULE_VERSION`을 올린다. 현재 라운드의 판정 결과는 검토 대기 묶음(`review_task.queue_group`)에도 남는다
+- 판정 시점의 값을 따로 저장하지는 않는다. 그 기록이 필요해지면 E24 예외(저장 payload에 필드 추가) 또는 운영 DB 열 추가로 따로 결정한다
 
 ### 표시: 검토 대기 묶음
 
@@ -143,7 +147,7 @@
 ### 화면
 
 - 검토 대기 목록: '에이전트 승인' 필터와 건수, 행 배지, 사람 검토 사유
-- 검토 화면: 판정 배지·근거·사유·소급 판정 표시(`AgentPanel`). 서버 값을 그리기만 한다(화면에서 판단하지 않는다)
+- 검토 화면: 판정 배지·근거·사유·규칙 버전(`AgentPanel`). 서버 값을 그리기만 한다(화면에서 판단하지 않는다)
 - '에이전트 판단대로 승인' 단추: 서버가 준 `link_to`로 일반 승인(`approve`)을 보낸다. 승인자는 사람이고, 등록은 지금 경로
   (reserve → register, `:DedupeLock`과 등록 순간 재판정) 그대로다
 
@@ -152,14 +156,36 @@
 - `review_mode`(`interrupt`)와 평가용 `auto_decide`, 그래프·노드·라우터·무효화 표·`NODE_WRITES`
 - State 필드, 이슈 코드, Protocol 시그니처, Neo4j 그래프 모델, 운영 DB 스키마, settings, 온톨로지, 의존성, 프롬프트
 
-## 계약 변경(승인 필요)
+## 계약 변경(승인됨, 11/09)
 
 - `AgentAssessment`(새 모델): `verdict`(`agent_approved`·`needs_human`), 제안 조치(`approve`, `link_to`), `basis`(문장 목록),
-  `reasons`(코드·이름 목록), `retroactive`
-- `ReviewPayload.agent_assessment`, `contract_version` 5 → 6. 저장된 v5 payload를 읽는 곳이 깨지지 않는지 1단계에서 확인한다
+  `reasons`(코드·이름·종류 목록), `rule_version`. 제안 조치는 늘 승인이라 따로 두지 않고 `link_to`(연결 품번, 신규면 null)만 둔다
+- `DraftView.agent_assessment`, `ReviewReasons.agent_assessment`(기본값 null. 값은 API 단계가 채운다). `ReviewPayload`는 그대로
+- **`contract_version`은 "5"를 유지한다.** PRD 9.1절은 '올리지 않은 변경은 하위 호환'이고 지금까지 버전을 올린 경우(v2·v3)는 모두 비호환이었다.
+  이번 변경은 기본값 있는 필드와 Literal 값만 더해 하위 호환이다(`scripts/check_contract_compat.py`: 이전 예시 64개 통과). 올리면 저장 payload가
+  모두 옛 버전이 되어 A-04·A-05가 409 `PAYLOAD_OUTDATED`로 막히고 `migrate review-payloads`가 필요해진다
 - `QueueGroup`에 `agent_approved`, `QUEUE_TAB_GROUPS["approvable"]`에 포함, `ReviewQueueCounts.agent_approved`
 - 검토 대기 목록 항목에 판정 요약(판정·사유)
 - 생성물: `contracts/`, `web/src/contract.gen.ts`, 계약 예시
+
+## 1단계에서 바꾼 결정(11/09, 사용자 승인)
+
+| # | 처음 설계 | 바꾼 것 | 근거 |
+| --- | --- | --- | --- |
+| 1 | `ReviewPayload.agent_assessment`, `contract_version` 5 → 6 | 저장 payload는 그대로, `DraftView`·`ReviewReasons`에 싣고 버전 "5" 유지 | 버전을 올릴 근거가 없었다(위 '계약 변경'). 저장 payload에 넣으면 E24와 그 테스트(`test_stored_payload_shape_is_unchanged`, `test_v4_copies_are_the_previous_examples_with_only_the_version_changed`)에 어긋난다 |
+| 2 | `build_payload`가 판정을 붙인다(옛 3단계) | 하지 않는다. 옛 3단계를 빼고 단계 번호를 하나씩 당겼다 | 판정을 저장하지 않으므로 그래프 쪽 변경이 없다 |
+| 3 | `retroactive`(소급 판정 표시) | 빼고 `rule_version` | 모든 판정이 읽을 때 계산이라 소급 구분이 없다. 같은 payload와 규칙 버전이면 같은 판정이다 |
+
+**승인된 기대값 변경**(묶음이 다섯에서 여섯이 된 사양 변경. 테스트를 통과시키려는 수정이 아니다, D24·D27과 같은 방식). 기존 값은 그대로이고 새 항목만 더했다.
+
+| 테스트 | 바뀐 기대값 |
+| --- | --- |
+| `tests/unit/test_review_queue.py::test_queue_groups_follow_contract_order` | '승인 가능' 탭 묶음에 `agent_approved` |
+| `tests/unit/test_review_queue.py::test_effective_group` | 저장분이 있으면 `agent_approved`도 `pending_edits`가 덮는다 |
+| `tests/unit/test_api_review_queue.py::test_default_is_all_tab_oldest_first_with_counts` | 건수에 `agent_approved: 0` |
+| `tests/unit/test_ops_review_queue.py::test_review_queue_counts` | 건수에 `agent_approved: 0`(두 곳) |
+| `tests/unit/test_contracts.py::test_draft_and_document_view_fields` | `DraftView`가 더하는 필드에 `agent_assessment` |
+| `web/src/test/queue.test.tsx`(묶음 드롭다운) | 선택지에 '에이전트 승인 (0)' |
 
 ## 구현 순서
 
@@ -168,20 +194,19 @@
 | 단계 | 내용 | 파일 | 확인 |
 | --- | --- | --- | --- |
 | 0 | 설계서 | `docs/changes/CR-012-agent-review.md`(새) | 없음 |
-| 1 | 계약(승인 필요) | `contracts.py`, 생성물 | `registry contracts export`, `pnpm --dir web gen:types`, `test_contracts.py` |
+| 1 | 계약(승인됨) | `contracts.py`, 생성물 | `registry contracts export`, `pnpm --dir web gen:types`, `test_contracts.py` |
 | 2 | 판정 함수 | `agent_review.py`(새), `tests/unit/test_agent_review.py`(새) | 그 테스트 |
-| 3 | payload에 판정 싣기 | `decision.py`(`build_payload`), `test_decision.py` | 단위 테스트, gold |
-| 4 | 검토 대기 묶음 | `review_queue.py`, `stores/ops_repo.py`(건수), 관련 테스트 | 단위 테스트, PostgreSQL 통합 테스트 |
-| 5 | API | `api/views.py`(필요하면 `api/requests.py`), `test_api_review_queue.py`, `test_demo_backend.py` | 단위 테스트, 데모 백엔드 응답 |
-| 6 | 웹: 검토 대기 목록 | `ReviewQueuePage.tsx`, `queue/QueueFilters.tsx`·`QueueRow.tsx`·`query.ts`, `queue.test.tsx` | typecheck·lint·test |
-| 7 | 웹: 검토 화면 | `review/AgentPanel.tsx`(새), `ReviewPage.tsx`, `review.test.tsx` | typecheck·lint·test·build |
-| 8 | 문서·대기 건 재계산 | PRD, DECISIONS(T3 → D29), 이 설계서 | `registry migrate review-queue`(확인 뒤 `--apply`는 다시 묻는다), 전체 확인 |
+| 3 | 검토 대기 묶음 | `review_queue.py`, `stores/ops_repo.py`(건수), 관련 테스트 | 단위 테스트, PostgreSQL 통합 테스트 |
+| 4 | API | `api/views.py`(필요하면 `api/requests.py`), `test_api_review_queue.py`, `test_demo_backend.py` | 단위 테스트, 데모 백엔드 응답 |
+| 5 | 웹: 검토 대기 목록 | `ReviewQueuePage.tsx`, `queue/QueueFilters.tsx`·`QueueRow.tsx`·`query.ts`, `queue.test.tsx` | typecheck·lint·test |
+| 6 | 웹: 검토 화면 | `review/AgentPanel.tsx`(새), `ReviewPage.tsx`, `review.test.tsx` | typecheck·lint·test·build |
+| 7 | 문서·대기 건 재계산 | PRD, DECISIONS(T3 → D29), 이 설계서 | `registry migrate review-queue`(확인 뒤 `--apply`는 다시 묻는다), 전체 확인 |
 
 ## 테스트
 
 - `assess`: 조건·사유마다 통과·탈락. 동점 확정 중복, 충돌, 클래스 다름, 비교하지 않은 속성, 협력사 근거, 라운드 2, 사람 값,
   의심 후보 동반 연결, 확정 중복 2건 이상의 근거 문구, 관례로 채운 값의 근거, 이슈가 있으면 이슈 이름이 사유로
-- 묶음: `agent_approved` 순서, 수정 저장분이 덮음, 판정 필드가 없는 v5 payload의 소급 판정
+- 묶음: `agent_approved` 순서, 수정 저장분이 덮음, CR-012 전 payload도 같은 판정
 - 웹: 필터·배지, 단추가 서버의 `link_to`를 그대로 보냄
 - gold: `data/gold`에 묶음 값이 없어 기대값은 바뀌지 않을 것으로 본다. payload 전체를 비교하는 곳이 있으면 3단계에서 보고한다
 

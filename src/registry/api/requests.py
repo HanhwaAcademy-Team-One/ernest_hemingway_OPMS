@@ -251,7 +251,7 @@ def _queue_groups(query: ReviewQueueQuery) -> set[str] | frozenset[str] | None:
 
 
 def queue_counts(counts: dict[str, int]) -> ReviewQueueCounts:
-    """ops.review_queue_counts(유효 묶음 다섯 + unsummarized + recheck) → 탭 합계를 더한 응답. 탭의 묶음은 계약 표를 쓴다."""
+    """ops.review_queue_counts(유효 묶음 전부 + unsummarized + recheck) → 탭 합계를 더한 응답. 탭의 묶음은 계약 표를 쓴다."""
     approvable = sum(counts[g] for g in QUEUE_TAB_GROUPS["approvable"])
     needs_action = sum(counts[g] for g in QUEUE_TAB_GROUPS["needs_action"])
     return ReviewQueueCounts(total=approvable + needs_action + counts["unsummarized"], approvable_total=approvable,

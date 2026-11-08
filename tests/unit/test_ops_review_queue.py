@@ -340,12 +340,12 @@ def test_review_queue_counts(ops: SqlOpsRepo, queue: dict[str, str]) -> None:
     ops.update_review_task(b, dedupe_family=FAMILY, dedupe_blocking_key=None, dedupe_watermark=0)
     add_event(ops)
     counts = ops.review_queue_counts(class_codes=None, supplier=None)
-    assert counts == {"class_pending": 1, "blocked": 1, "pending_edits": 1, "link_required": 0, "approvable": 1,
-                      "unsummarized": 1, "recheck": 1}
+    assert counts == {"class_pending": 1, "blocked": 1, "pending_edits": 1, "agent_approved": 0, "link_required": 0,
+                      "approvable": 1, "unsummarized": 1, "recheck": 1}
     assert sum(counts[g] for g in GROUPS) + counts["unsummarized"] == 5  # = in_review 전체
     assert ops.review_queue_counts(class_codes=["HexBolt"], supplier="SupplierA") == {
-        "class_pending": 0, "blocked": 0, "pending_edits": 0, "link_required": 0, "approvable": 1,
-        "unsummarized": 1, "recheck": 1}
+        "class_pending": 0, "blocked": 0, "pending_edits": 0, "agent_approved": 0, "link_required": 0,
+        "approvable": 1, "unsummarized": 1, "recheck": 1}
     assert ops.review_queue_counts(class_codes=[], supplier=None) == dict.fromkeys(counts, 0)
 
 

@@ -54,7 +54,7 @@ def test_group_of_never_gives_pending_edits() -> None:
 
 def test_queue_groups_follow_contract_order() -> None:
     assert QUEUE_GROUPS == get_args(QueueGroup)
-    assert DRAFT_OVERRIDDEN_GROUPS == QUEUE_TAB_GROUPS["approvable"] == {"link_required", "approvable"}
+    assert DRAFT_OVERRIDDEN_GROUPS == QUEUE_TAB_GROUPS["approvable"] == {"agent_approved", "link_required", "approvable"}
 
 
 # ---------------------------------------------------------------------------- effective_group(D12)
@@ -63,7 +63,7 @@ def test_queue_groups_follow_contract_order() -> None:
 @pytest.mark.parametrize("group", get_args(QueueGroup))
 @pytest.mark.parametrize("pending", [False, True])
 def test_effective_group(group: QueueGroup, pending: bool) -> None:
-    expected = "pending_edits" if pending and group in ("link_required", "approvable") else group
+    expected = "pending_edits" if pending and group in ("agent_approved", "link_required", "approvable") else group
     assert effective_group(group, pending) == expected
 
 
