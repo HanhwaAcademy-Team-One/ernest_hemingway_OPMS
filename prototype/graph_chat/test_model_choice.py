@@ -3,12 +3,12 @@
 from fastapi.testclient import TestClient
 
 import graph_chat_server
-from graph_chat_server import app, get_settings, model_choices, model_label
+from graph_chat_server import CHAT_DEFAULT_MODEL, app, model_choices, model_label
 
 
 def test_default_model_comes_first_once() -> None:
     choices = model_choices()
-    assert choices[0] == get_settings().LLM_MODEL
+    assert choices[0] == CHAT_DEFAULT_MODEL
     assert len(choices) == len(set(choices))
 
 

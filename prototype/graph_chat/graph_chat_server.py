@@ -50,8 +50,10 @@ MAX_TURN_CYPHER_CHARS = 4000
 HERE = Path(__file__).parent
 # tools: 맞는 부품 질문은 고정 쿼리 도구로(기본). cypher: 모든 질문을 LLM이 쓴 Cypher로(비교 실험용)
 MODE = os.environ.get("GRAPH_CHAT_MODE", "tools")
-# 화면에서 고를 수 있는 모델. 기본은 .env의 LLM_MODEL(팀 결정 KAN-100: Luna)이고, 목록 밖의 값은 받지 않는다(호출 비용이 걸려 있다).
-# 추론 강도 등 나머지 설정은 settings.llm 그대로다(모두 low)
+# 화면에서 고를 수 있는 모델. 목록 밖의 값은 받지 않는다(호출 비용이 걸려 있다). 추론 강도 등 나머지 설정은 settings.llm 그대로다(모두 low).
+# 챗봇 기본은 Terra다(11/08). 파이프라인 모델(.env의 LLM_MODEL, KAN-100 Luna)과 따로 둔다. KAN-100의 원칙 "정확도 100%가 우선이고,
+# 그것이 맞으면 최저가"를 챗봇 시험에 대면 만점(42/42)인 Terra·Sol 중 싼 쪽이 Terra다. Luna는 두 가지로 읽히는 질문을 틀렸다(40/42)
+CHAT_DEFAULT_MODEL = os.environ.get("GRAPH_CHAT_DEFAULT_MODEL", "openai:gpt-6.1-terra")
 MODEL_CHOICES = tuple(m.strip() for m in os.environ.get(
     "GRAPH_CHAT_MODELS", "openai:gpt-6-luna,openai:gpt-6.1-terra,openai:gpt-6.1-sol").split(",") if m.strip())
 if MODE not in ("tools", "cypher"):
@@ -666,8 +668,7 @@ def plan_system_prompt() -> str:
 
 def model_choices() -> tuple[str, ...]:
     """기본 모델이 맨 앞. 기본 모델이 목록에 없어도 넣는다."""
-    default = get_settings().LLM_MODEL
-    return (default, *(m for m in MODEL_CHOICES if m != default))
+    return (CHAT_DEFAULT_MODEL, *(m for m in MODEL_CHOICES if m != CHAT_DEFAULT_MODEL))
 
 
 def model_label(model: str) -> str:
@@ -738,7 +739,7 @@ def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], trunca
 
 
 def ask(question: str, history: list[Turn] | None = None, model: str | None = None) -> AskOut:
-    model = model or get_settings().LLM_MODEL
+    model = model or CHAT_DEFAULT_MODEL
     started = time.monotonic()
     previous: str | None = None
     error: str | None = None
@@ -821,7 +822,7 @@ def status() -> dict[str, Any]:
     with get_driver().session(default_access_mode=READ_ACCESS) as session:
         parts = session.run("MATCH (p:Part) RETURN count(p) AS n").single()["n"]
         classes = session.run("MATCH (c:Class) RETURN count(c) AS n").single()["n"]
-    return {"model": settings.LLM_MODEL, "models": [{"id": m, "label": model_label(m)} for m in model_choices()],
+    return {"model": CHAT_DEFAULT_MODEL, "models": [{"id": m, "label": model_label(m)} for m in model_choices()],
             "parts": parts, "classes": classes, "mode": MODE}
 
 

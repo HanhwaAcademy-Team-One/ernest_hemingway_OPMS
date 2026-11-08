@@ -2,7 +2,7 @@
 
 "머릿속으로만 상상하지 말고 돌아가는 걸 만들어 보고 고민하자"는 실험이다. **머지하지 않는다.**
 
-질문 → Luna가 Cypher 작성 → 안전 검사 → READ 트랜잭션으로 Neo4j 조회 → 결과 행에 있는 값으로만 답변.
+질문 → LLM(챗봇 기본 Terra, 화면에서 고름)이 Cypher 작성 → 안전 검사 → READ 트랜잭션으로 Neo4j 조회 → 결과 행에 있는 값으로만 답변.
 화면에는 답마다 실행한 Cypher와 결과 표를 함께 보여 준다.
 
 ## 규칙과의 관계
@@ -22,7 +22,7 @@ uv run registry seed load --seed-dir data/demo_seed   # data/demo_seed가 있을
 
 uv run uvicorn graph_chat_server:app --app-dir prototype/graph_chat --host 127.0.0.1 --port 8001
 ```
-브라우저: http://127.0.0.1:8001/ (`OPENAI_API_KEY`가 환경에 있어야 하고, 모델은 `.env`의 `LLM_MODEL`을 쓴다.)
+브라우저: http://127.0.0.1:8001/ (`OPENAI_API_KEY`가 환경에 있어야 한다. 챗봇 모델은 아래 '모델 고르기'를 본다. `.env`의 `LLM_MODEL`은 사이트 파이프라인 모델이다.)
 끄기: 서버를 멈추고 `docker stop opms-chatbot-neo4j` (데이터는 함께 사라진다).
 
 안전 검사 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_guard.py`
@@ -251,14 +251,18 @@ for f in data/specs/*; do uv run registry run "$f"; done   # 검토 대기 건 �
 - 화면 jsdom: `check_card_click.cjs` 9가지, `check_upload_click.cjs` 6가지 그대로 통과(화면 코드는 바꾸지 않았다).
 
 ## 모델 고르기 (11/08)
-위쪽 **모델** 칸에서 계획과 답 문장을 쓸 모델을 고른다. 기본은 `.env`의 `LLM_MODEL`(팀 결정 KAN-100: Luna)이고, 고른 값은 이 브라우저에만 기억한다.
+위쪽 **모델** 칸에서 계획과 답 문장을 쓸 모델을 고른다. 고른 값은 이 브라우저에만 기억한다.
+- **챗봇 기본은 Terra**다(`GRAPH_CHAT_DEFAULT_MODEL`로 바꿈). 파이프라인 모델(`.env`의 `LLM_MODEL`, KAN-100에서 Luna로 정함)과 따로 둔다.
+  KAN-100의 원칙 "정확도 100%가 우선이고, 그것이 맞으면 최저가를 쓴다"를 아래 비교에 대면, 만점인 Terra·Sol 중 싼 쪽이 Terra다.
+  질문 하나의 계획 단계 비용(캐시된 프롬프트 약 6천 토큰 기준, 11/08 실측)은 Luna 약 $0.0001, Terra 약 $0.0008, Sol 약 $0.0016이다.
+  캐시가 없으면 Terra도 약 $0.007이다. 사람이 직접 묻는 양이라 월 크레딧에서 차이가 작다. 시험이 작아(차이는 21개 질문 중 1개) 더 많은 질문으로 다시 볼 일이다.
 - 고를 수 있는 모델은 서버가 정한다(`GRAPH_CHAT_MODELS`, 기본 Luna·Terra·Sol). 목록 밖의 모델은 LLM을 부르기 전에 422로 거절한다(호출 비용이 걸려 있다).
 - 추론 강도 등 나머지 설정은 settings.llm 그대로다(셋 다 low). 답 머리에 그 답을 쓴 모델 이름이 보인다.
 - 시험도 모델을 고를 수 있다: `CHAT_MODEL=openai:gpt-6.1-sol python eval_site.py 2`(비우면 기본 모델).
 
 ### 11/08 비교(같은 프롬프트, 같은 데이터)
 
-| | Luna(기본) | Terra | Sol |
+| | Luna | Terra(기본) | Sol |
 |---|---|---|---|
 | `eval_site.py` 42회 | 40/42 | **42/42** | **42/42** |
 | └ "hexbolt 파일 검토 건 승인할 수 있어?" 따로 3회 | 0/3 | 3/3 | 3/3 |

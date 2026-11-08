@@ -16,7 +16,7 @@ import httpx
 CHAT = "http://127.0.0.1:8001/ask"
 SITE = "http://127.0.0.1:8002/api/v1"
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 2
-MODEL = os.environ.get("CHAT_MODEL") or None  # 비우면 서버 기본 모델(Luna). 예: CHAT_MODEL=openai:gpt-6.1-sol
+MODEL = os.environ.get("CHAT_MODEL") or None  # 비우면 챗봇 기본 모델(Terra). 예: CHAT_MODEL=openai:gpt-6-luna
 
 
 def site(path: str) -> Any:
