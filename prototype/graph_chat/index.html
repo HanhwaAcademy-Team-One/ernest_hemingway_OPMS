@@ -257,6 +257,9 @@
     const counter = document.querySelector('#counter');
     const statusEl = document.querySelector('#status');
     const PART = /^(P-\d{11}|X-[A-Z]+-\d{3})$/;
+    // 앞 대화: 최근 턴만 들고 있다가 질문할 때 함께 보낸다. 서버는 저장하지 않는다. 상한은 서버의 AskIn 검사와 같다
+    const HISTORY = { turns: 3, reason: 2000, cypher: 4000 };
+    let history = [];
     let busy = false;
 
     // LLM과 DB가 준 값은 모두 데이터다. 항상 textContent로만 그린다
@@ -496,6 +499,11 @@
       else if (result.route === 'none') head.append(badge('plain', '그래프에 없음'));
       else head.append(badge('err', '조회 실패'));
       if (result.answerable) head.append(badge(result.rows.length ? 'proc' : 'review', `${result.rows.length}행${result.truncated ? '+' : ''}`));
+      if (result.followup_parts?.length) {
+        const scope = badge('plain', `앞 결과 ${result.followup_parts.length}건 안에서`);
+        scope.title = result.followup_parts.join(', ');
+        head.append(scope);
+      }
       const terms = new Set(result.virtual_terms ?? []);
       const virtualBadge = badge('review', '가상 데이터 포함');
       virtualBadge.classList.add('vonly');
@@ -554,10 +562,18 @@
       return () => { clearInterval(timer); card.remove(); };
     }
 
+    function remember(question, result) {
+      history = [...history, {
+        question, route: result.route, reason: (result.reason ?? '').slice(0, HISTORY.reason), params: result.params,
+        cypher: result.route === 'cypher' && result.cypher ? result.cypher.slice(0, HISTORY.cypher) : null,
+        result_parts: result.result_parts ?? [], row_count: result.rows.length,
+      }].slice(-HISTORY.turns);
+    }
+
     function syncInput() {
       input.style.height = 'auto';
       input.style.height = `${Math.min(input.scrollHeight, 176)}px`;
-      counter.textContent = `${input.value.length}/300`;
+      counter.textContent = `${history.length ? `앞 대화 ${history.length}턴 함께 보냄 · ` : ''}${input.value.length}/300`;
       send.disabled = busy || !input.value.trim();
     }
 
@@ -572,11 +588,11 @@
       const stop = startThinking();
       scrollDown();
       try {
-        const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text }) });
+        const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, history }) });
         const payload = await response.json().catch(() => null);
         stop();
-        if (!response.ok || !payload) renderError(`답하지 못했습니다: ${payload?.detail ?? `서버 응답 ${response.status}`}`);
-        else renderResult(payload);
+        if (!response.ok || !payload) renderError(`답하지 못했습니다: ${typeof payload?.detail === 'string' ? payload.detail : `서버 응답 ${response.status}`}`);
+        else { renderResult(payload); remember(text, payload); }
       } catch {
         stop();
         renderError('서버에 연결하지 못했습니다. 그래프 챗봇 서버가 켜져 있는지 확인해 주세요.');
@@ -597,7 +613,7 @@
     input.addEventListener('input', syncInput);
     form.addEventListener('submit', (event) => { event.preventDefault(); void submit(input.value); });
     document.querySelectorAll('.example').forEach((button) => button.addEventListener('click', () => void submit(button.textContent)));
-    document.querySelector('#new-chat').addEventListener('click', () => { if (!busy) { showWelcome(); input.focus(); } });
+    document.querySelector('#new-chat').addEventListener('click', () => { if (!busy) { history = []; showWelcome(); syncInput(); input.focus(); } });
 
     // 기본은 꺼짐. 새로고침 때 브라우저가 이전 체크 상태를 되살리지 않도록 직접 끈다
     const virtualToggle = document.querySelector('#show-virtual');
@@ -616,8 +632,8 @@
       statusEl.replaceChildren(el('span', 'dot'), document.createTextNode('Neo4j 연결 안 됨'));
     }
 
-    const preset = new URLSearchParams(location.search).get('q');
-    if (preset) void submit(preset);
+    // ?q=...&q=... 로 질문을 차례로 묻는다(앞 대화가 이어진다). 시연·스크린샷용
+    for (const preset of new URLSearchParams(location.search).getAll('q')) await submit(preset);
   </script>
 </body>
 </html>
