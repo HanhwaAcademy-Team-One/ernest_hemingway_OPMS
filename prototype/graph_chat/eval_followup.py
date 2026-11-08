@@ -1,5 +1,8 @@
-"""이어지는 질문 비교(앞 대화 넘김 2회 vs 안 넘김 1회). 8001 서버와 일회용 Neo4j가 켜져 있어야 한다. 정답은 부품 목록에서 손으로 계산했다."""
-import json, os, httpx
+"""이어지는 질문 비교(앞 대화 넘김 2회 vs 안 넘김 1회). 8001 서버와 일회용 Neo4j가 켜져 있어야 한다. 정답은 부품 목록에서 손으로 계산했다.
+
+뒤에 A~F를 주면 그 사례만 다시 본다. 예: ``python eval_followup.py C D``.
+"""
+import json, os, sys, httpx
 
 MODEL = os.environ.get("CHAT_MODEL") or None  # 비우면 챗봇 기본 모델(Terra). 예: CHAT_MODEL=openai:gpt-6-luna
 
@@ -50,7 +53,10 @@ def turn(q, d):
 
 def main() -> None:
     summary = {"with": 0, "without": 0, "n_with": 0, "n_without": 0}
+    only = set(sys.argv[1:])
     for name, q1, q2, check in PAIRS:
+        if only and name not in only:
+            continue
         for mode in ("with", "with", "without"):
             hist = []
             if mode == "with":

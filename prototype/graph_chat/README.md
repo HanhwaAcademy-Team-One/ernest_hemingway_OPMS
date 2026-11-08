@@ -294,7 +294,21 @@ REGISTRY_API_URL=http://127.0.0.1:8002 pnpm --dir web dev --host 127.0.0.1 --por
 ```
 챗봇은 `SITE_WEB_URL`(기본 `http://127.0.0.1:5173`)로 링크를 만든다.
 
-화면 확인: `node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html <jsdom 경로>`(4가지)
+화면 확인: `node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html <jsdom 경로>`(6가지)
+
+## 사이트 안내 (11/08)
+"파일은 어떻게 올려?", "조치 필요가 뭐야?", "비슷한 부품은 어디서 찾아?"처럼 사이트 기능·사용법·화면 위치를 묻는 질문은
+`site_guide.yaml`로 답한다. 현재 검토 건·문서·부품의 값과 건수는 기존 사이트 API 도구로, 실제 조치 요청은 확인 카드로 보내 서로 섞지 않는다.
+1. 계획 단계 LLM은 `site_guide.py`가 만든 짧은 목록에서 항목 id만 고른다. 안내서의 답 본문은 프롬프트에 넣지 않는다.
+2. 답 문장은 고른 항목의 YAML 문장으로 코드가 만든다. 이 경로는 답 문장 LLM을 부르지 않는다.
+3. 답 아래 화면 링크도 안내 항목의 `page`와 `site_links.py`의 고정 주소로 코드가 만든다. 검토 건 하나의 키가 없는 일반 검토 안내는
+   검토 대기 화면으로 보낸다.
+4. `확인 필요`가 든 줄은 계획 목록과 답에서 제외한다. 11/08 사용자 검토에서 네 곳을 웹 코드와 대조해 모두 확정했다.
+
+11/08 Terra 확인(`eval_site.py`, 안내 6개 질문 × 2회 추가): 안내 **12/12**, 기존 사이트 기능 **42/42**, 합계 **54/54**.
+`eval_followup.py`는 기존 기준 **12/12**를 유지했다. 첫 실행에서 Open-Meteo 연결이 3회 실패했지만, 연결 회복 뒤 날씨 사례만 다시 돌려 4/4를 확인했다.
+
+안내 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_site_guide.py`
 
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.

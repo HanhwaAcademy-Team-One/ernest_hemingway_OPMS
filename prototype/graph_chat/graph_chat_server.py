@@ -28,6 +28,7 @@ from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
 from pydantic import BaseModel, Field, field_validator
 
 import site_actions
+import site_guide
 import site_links
 import site_tools
 import weather_api
@@ -111,6 +112,12 @@ route를 하나 고른다.
   도구가 오늘부터 3일 예보를 가져와 보관 규칙(StorageRule)과 비교한다. city_en은 질문에 나온 도시의 영문 이름(예: 창원 → Changwon)이고,
   도시가 없으면 null이다. 특정 부품·종류로 좁히면 part_no, part_nos 또는 source_class·source_filters를 쓰고, 아니면 null·빈 목록으로 둔다.
   날씨만 묻고 부품과 관계없는 질문(옷차림, 나들이 등)은 none이다.
+- site_guide: 사이트의 기능이 무엇인지, 어디서 하는지, 어떻게 쓰는지 묻는 FAQ·도움말 질문. guide_ids에 아래 목록의 id만 넣는다.
+  현재 검토 건·문서·부품의 값이나 건수를 묻는 질문은 site이고, 실제 조치를 요청하면 site_action이다.
+  예: '파일은 어떻게 올려?', '조치 필요가 뭐야?', '비슷한 부품은 어디서 찾아?', '사이트에서 뭘 할 수 있어?'.
+  답 문장과 화면 링크는 서버가 안내서 내용으로 만들므로 site_tool·site_args·cypher는 비운다. 한 번에 가장 관련 있는 id만, 필요하면 최대 5개를 고른다.
+  사이트 안내 항목:
+{guide_catalog}
 - site: 부품 등록 사이트의 기능을 조회하는 질문은 이 도구를 쓴다. 검토 대기·검토 건(rv-0001)·결정 이력·올린 문서(doc-0001)·
   문서 처리 상태·온톨로지 버전과 비교·온톨로지 제안·재개 작업 결과·묶음 업로드, 그리고 부품 하나의 상세, 품번·이름으로 찾는 부품 목록,
   한 클래스 안의 속성 검색·비슷한 부품 찾기. site_tool에 도구 이름을, site_args에 [{key, value}] 입력을 쓰고 cypher는 null이다.
@@ -293,7 +300,9 @@ class Filter(BaseModel):
 
 
 class Plan(BaseModel):
-    route: Literal["find_mates", "storage_weather", "site", "site_action", "cypher", "none"]
+    route: Literal["find_mates", "storage_weather", "site_guide", "site", "site_action", "cypher", "none"]
+    guide_ids: list[str] = Field(description="site_guide에서 고른 안내 항목 id. 아니면 빈 목록",
+                                 max_length=site_guide.MAX_GUIDE_ITEMS)
     site_tool: str | None = Field(description="site·site_action에서 부를 도구 이름. 아니면 null")
     site_args: list[Filter] = Field(description="site·site_action 도구 입력 [{key, value}]. 아니면 빈 목록")
     part_no: str | None
@@ -356,6 +365,7 @@ class AskOut(BaseModel):
     result_parts: list[str]  # 이 답의 결과에 나온 품번. 화면이 다음 질문의 앞 대화로 돌려보낸다
     result_refs: list[str]  # 이 답에 나온 검토 번호·문서 번호(rv-·doc-). 앞 대화로 돌려보낸다
     site: dict[str, Any] | None  # site에서 부른 API(request), 요약(facts), 응답 원문(raw, 길이 상한)
+    guide: dict[str, Any] | None  # site_guide에서 고른 안내 항목과 연결할 화면
     action_card: dict[str, Any] | None  # site_action의 확인 카드. card_id가 있어야 실행 버튼을 그린다
     followup_parts: list[str]  # 앞 결과로 범위를 좁혔을 때 그 품번(계획의 part_nos)
     virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)
@@ -507,6 +517,13 @@ def run_site(plan: Plan) -> dict[str, Any]:
             "params": {"tool": call.tool, "args": call.args}, "graph": None, "site": site}
 
 
+def run_site_guide(plan: Plan) -> dict[str, Any]:
+    """사이트 도움말. LLM은 id만 고르고, 답 문장과 화면 종류는 검토한 YAML에서 읽는다."""
+    answer, item_ids, pages = site_guide.select(plan.guide_ids)
+    return {"rows": [], "truncated": False, "cypher": None, "params": {"items": item_ids}, "graph": None,
+            "guide": {"items": item_ids, "pages": pages}, "guide_answer": answer}
+
+
 def row_ref(values: list[str]) -> str | None:
     """한 행(또는 요약)을 가리키는 번호 하나. 검토 번호가 있으면 그것, 없으면 문서 번호."""
     return next((v for v in values if site_tools.REVIEW_NO.match(v)), None) or \
@@ -533,6 +550,11 @@ def web_links(route: str, params: dict[str, Any] | None, site: dict[str, Any] | 
     reviews = [site_links.review_link(r, ids[r]) for r in refs if r in ids][:site_links.MAX_ITEM_LINKS]
     items = [site_links.part_link(p) for p in parts[:site_links.MAX_ITEM_LINKS]]
     return site_links.collect(page, reviews, items)
+
+
+def guide_web_links(pages: list[str]) -> list[dict[str, str]]:
+    """안내 항목이 가리키는 화면. page 값과 주소는 모두 코드에 고정돼 있다."""
+    return site_links.collect([site_links.page_link(page) for page in pages])
 
 
 CARDS = site_actions.CardStore()
@@ -685,7 +707,8 @@ def vocabulary() -> dict[str, Any]:
 @lru_cache(maxsize=1)
 def plan_system_prompt() -> str:
     # ROUTES_TOOLS에는 {key, value} 같은 예시 중괄호가 있어 format 대신 자리 표시만 바꾼다
-    routes = (ROUTES_TOOLS.replace("{site_catalog}", site_tools.tool_catalog())
+    routes = (ROUTES_TOOLS.replace("{guide_catalog}", site_guide.catalog())
+              .replace("{site_catalog}", site_tools.tool_catalog())
               .replace("{action_catalog}", site_actions.action_catalog())) if MODE == "tools" else ROUTES_CYPHER_ONLY
     return PLAN_SYSTEM.format(routes=routes, model=GRAPH_MODEL, vocabulary=json.dumps(vocabulary(), ensure_ascii=False))
 
@@ -718,6 +741,10 @@ def write_plan(question: str, history: list[Turn], previous: str | None, error: 
 
 def execute(plan: Plan) -> dict[str, Any]:
     """계획을 실행해 rows·truncated·cypher(보여 줄 쿼리)·params(도구 입력)·graph(근거 그래프)를 돌려준다."""
+    if plan.route == "site_guide":
+        if MODE != "tools":
+            raise ToolRejected("이 모드에서는 site_guide를 쓸 수 없다")
+        return run_site_guide(plan)
     driver = get_driver()
     if plan.route == "find_mates":
         if MODE != "tools":
@@ -770,7 +797,7 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
 
     def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
         defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "weather": None, "site": None,
-                                    "action_card": None, "rows": [],
+                                    "guide": None, "action_card": None, "rows": [],
                                     "truncated": False, "virtual_terms": [], "result_parts": [], "result_refs": [],
                                     "followup_parts": plan.part_nos if plan and plan.route != "none" else []}
         return AskOut(answer=answer, model=model, answerable=plan is not None and plan.route != "none",
@@ -784,7 +811,8 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
             return out(plan.reason, plan, attempt, virtual_terms=virtual_terms(get_driver(), []))
         try:
             result = execute(plan)
-        except (CypherRejected, ToolRejected, site_tools.SiteToolRejected, CypherSyntaxError, ClientError) as exc:
+        except (CypherRejected, ToolRejected, site_guide.GuideRejected, site_tools.SiteToolRejected,
+                CypherSyntaxError, ClientError) as exc:
             log.warning("계획 실패(%s회째, route=%s, cypher=%r, site=%s %s): %s", attempt, plan.route, plan.cypher,
                         plan.site_tool, plan.site_args, exc)
             previous, error = plan.model_dump_json(), str(exc)
@@ -813,6 +841,9 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
         # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다).
         # 보관 규칙 도구는 고정 쿼리라 0행이면 해당 규칙이 없는 것이다
         rows = result["rows"]
+        if plan.route == "site_guide":
+            answer = result.pop("guide_answer")
+            return out(answer, plan, attempt, links=guide_web_links(result["guide"]["pages"]), **result)
         if plan.route == "storage_weather":
             # 판정을 코드가 했으니 문장도 코드가 만든다. LLM 요약은 주의 규칙을 빠뜨리곤 했다
             scope_parts = result.pop("scope_parts")

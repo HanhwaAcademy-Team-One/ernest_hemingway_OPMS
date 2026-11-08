@@ -8,8 +8,8 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 
 - 작업 폴더: `/Users/user/hanwha/opms-chatbot-prototype`(git worktree), 브랜치 `prototype/chatbot-site-tools-1108`.
   메인 작업 폴더 `/Users/user/hanwha/ernest_hemingway_OPMS`는 다른 브랜치(KAN-88)라 건드리지 않는다.
-- origin에 push한 것: `dc2cc91`까지(11/08, PR 없음). 그 뒤 로컬 커밋 `19dfc30`(웹 화면 바로 가기 링크)은 **아직 push 안 함**.
-- 커밋 안 한 파일: `site_guide.yaml`(사이트 안내 **초안**, 사용자 검토 대기).
+- origin에 push한 것: `dc2cc91`까지(11/08, PR 없음). 그 뒤 로컬 커밋 3개(`19dfc30`·`2fad5d8`·`2bd83f7`)는 **아직 push 안 함**.
+- 커밋 안 한 변경: 사이트 안내 문구 사용자 검토 반영 + 안내 도구 연결(`site_guide.py`, 계획 route `site_guide`, 시험·문서 갱신).
 - Jira: KAN-110에 11/08 갱신 댓글을 달았다(OVERVIEW 링크).
 
 ## 진행 중인 일: 은행 사이트 챗봇처럼 '사이트 안내' 붙이기
@@ -17,12 +17,12 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 사용자 요청(11/08): FAQ·도움말 답변, 사이트 기능 소개, 그 기능 화면으로 가는 링크.
 1. **바로 가기 링크 — 끝남**(`site_links.py`, 커밋 19dfc30). 주소는 코드가 `web/src/App.tsx` 화면 주소 + 서버 값으로만 만든다. LLM은 주소를 쓰지 않는다.
    가상 부품(X-)은 웹 상세가 500으로 깨져 링크를 붙이지 않는다.
-2. **안내 문서 — 초안 작성, 사용자 검토 대기**(`site_guide.yaml`). 웹 화면의 실제 문구로만 썼고 출처(source)를 적었다.
-   "확인 필요" 4곳이 남았다(업로드 버튼 이름, 처리 현황의 재실행 버튼 유무, '조치 필요' 탭의 묶음 목록, '새 문서 등록'이 가는 화면).
-   **사용자가 읽고 고칠 곳을 말해 주기 전에는 챗봇에 연결하지 않는다.**
-3. **다음(사용자 승인 뒤):** 안내 도구 연결. 계획 단계 LLM은 `site_guide.yaml`의 항목 id만 고르고, 답 문장은 그 항목 내용으로 **코드가** 만든다
-   (날씨 도구 `storage_answer`와 같은 방식). "확인 필요"가 남은 줄은 답에 쓰지 않는다. 답 아래에 그 화면 링크를 붙인다.
-   도구를 붙이면 아래 두 시험을 다시 돌린다(프롬프트가 길어지면 기존 기능이 흔들린 적이 있다).
+2. **안내 문서 — 사용자 검토 반영 완료**(`site_guide.yaml`). 웹 코드와 대조해 업로드 버튼, 실패 후 `다시 처리`, '조치 필요' 묶음,
+   '새 문서 등록' 이동 화면을 확정했고 출처(source)를 적었다.
+3. **안내 도구 — 연결 완료(커밋 전).** 계획 단계 LLM은 `site_guide.yaml`에서 만든 짧은 목록의 항목 id만 고르고,
+   답 문장과 화면 링크는 코드가 만든다(`site_guide.py`). 현재 값·건수 조회는 기존 `site`, 실행 요청은 `site_action`으로 분리한다.
+   검토되지 않은 `확인 필요` 문장이 생기면 계획 목록과 답에서 제외한다.
+4. **다음:** 질문 표현을 더 늘려 안내 id 선택을 확인하거나, 계획 단계를 '영역 고르기 → 그 영역 도구 설명'으로 나누는 실험을 검토한다.
 
 그 밖의 후보(우선순위 낮음): 계획 단계를 '영역 고르기 → 그 영역 도구 설명'으로 나누기, 질문을 늘린 모델 비교, 남은 사이트 기능(제안 요청·판단, 여러 건, 협력사 업로드, 원본 내려받기).
 
@@ -61,7 +61,9 @@ node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html /Users
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_site.py 2     # 마지막: Terra 42/42, Luna 40/42
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_followup.py    # 마지막: 넘김 12/12
 ```
-마지막 결과: 단위 테스트 65개 통과, jsdom 4·6·9·6가지 통과.
+마지막 결과: 단위 테스트 72개 통과, jsdom 6·6·9·6가지 통과.
+실제 질문: Terra 사이트 안내 12/12 + 기존 사이트 기능 42/42 = **54/54**. 앞 대화는 **12/12**
+(첫 실행에서 Open-Meteo가 3회 실패했으나 연결 회복 뒤 날씨 사례 4/4 재확인).
 
 ## 이 실험의 규칙
 

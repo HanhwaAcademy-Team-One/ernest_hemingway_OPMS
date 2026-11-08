@@ -1,4 +1,4 @@
-"""사이트 조회 도구 시험. 8001 챗봇과 8002 사이트 API가 켜져 있어야 한다. 정답은 실행할 때 사이트 API에서 직접 읽는다.
+"""사이트 안내·조회 도구 시험. 8001 챗봇과 8002 사이트 API가 켜져 있어야 한다. 조회 정답은 실행할 때 사이트 API에서 직접 읽는다.
 
 질문마다 (부른 도구가 맞는지, 결과가 사이트 API의 값과 같은지)를 본다. 답 문장은 채점하지 않는다(사람이 출력으로 본다).
 """
@@ -31,6 +31,10 @@ def parts(d: dict[str, Any]) -> set[str]:
     return set(d["result_parts"])
 
 
+def guide_ids(d: dict[str, Any]) -> set[str]:
+    return set((d.get("params") or {}).get("items", [])) if d["route"] == "site_guide" else set()
+
+
 def truth() -> dict[str, Any]:
     queue = site("/review-queue")
     needs = site("/review-queue?tab=needs_action")["items"]
@@ -45,6 +49,16 @@ def truth() -> dict[str, Any]:
 
 Check = Callable[[dict[str, Any], dict[str, Any]], bool]
 CASES: list[tuple[list[str], Check]] = [
+    # 사이트 사용법은 API나 Cypher를 부르지 않고, LLM이 고른 id의 검토된 YAML 문장으로 코드가 답한다
+    (["파일은 어떻게 올려?"], lambda d, t: "upload.how" in guide_ids(d) and "업로드 후 처리 시작" in d["answer"]),
+    (["처리가 실패하면 어떻게 다시 해?"],
+     lambda d, t: "documents.faq.1" in guide_ids(d) and "실패한 단계부터 이어서" in d["answer"]),
+    (["검토 대기의 조치 필요는 뭐야?"],
+     lambda d, t: "review_queue.faq.1" in guide_ids(d) and "저장분 반영 필요" in d["answer"]),
+    (["비슷한 부품은 어디서 찾아?"],
+     lambda d, t: "parts.faq.0" in guide_ids(d) and "속성으로 찾기" in d["answer"]),
+    (["이 챗봇으로 뭘 할 수 있어?"], lambda d, t: "chatbot" in guide_ids(d) and "확인 카드" in d["answer"]),
+    (["부품을 등록하는 전체 순서를 알려줘"], lambda d, t: "flow" in guide_ids(d) and "전체 순서" in d["answer"]),
     (["검토 대기 중에 바로 승인할 수 있는 건 몇 개야?"],
      lambda d, t: tool(d) == "review_queue" and len(d["rows"]) == t["approvable"] and str(t["approvable"]) in d["answer"]),
     (["rv-0003은 왜 승인이 안 돼?"],

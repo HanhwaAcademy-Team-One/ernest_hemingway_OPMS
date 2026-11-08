@@ -265,7 +265,7 @@
             <button type="button" class="example">지금 구매하기 좋은 부품 추천해줘</button>
           </div>
         </section>
-        <p class="rail-note">사이트 기능은 웹 화면과 같은 <b>사이트 API</b>로(실행은 확인 카드의 버튼을 눌러야 합니다), 맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
+        <p class="rail-note">사이트 사용법은 검토한 <b>사이트 안내</b>로, 현재 값 조회는 웹 화면과 같은 <b>사이트 API</b>로 답합니다(실행은 확인 카드의 버튼을 눌러야 합니다). 맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
       </div>
     </aside>
 
@@ -680,12 +680,13 @@
       const [card, head] = botCard(declined ? 'declined' : '');
       if (result.route === 'find_mates') head.append(badge('ok', '고정 쿼리'));
       else if (result.route === 'storage_weather') head.append(badge('ok', '고정 쿼리 + 날씨 예보'));
+      else if (result.route === 'site_guide') head.append(badge('ok', '사이트 안내'));
       else if (result.route === 'site') head.append(badge('ok', '사이트 API'));
       else if (result.route === 'site_action') head.append(badge('review', '실행 전 확인'));
       else if (result.route === 'cypher') head.append(badge('review', 'LLM이 쓴 Cypher'));
       else if (result.route === 'none') head.append(badge('plain', '그래프에 없음'));
       else head.append(badge('err', '조회 실패'));
-      if (result.answerable && result.route !== 'site_action') head.append(badge(result.rows.length ? 'proc' : 'review', `${result.rows.length}행${result.truncated ? '+' : ''}`));
+      if (result.answerable && !['site_action', 'site_guide'].includes(result.route)) head.append(badge(result.rows.length ? 'proc' : 'review', `${result.rows.length}행${result.truncated ? '+' : ''}`));
       if (result.followup_parts?.length) {
         const scope = badge('plain', `앞 결과 ${result.followup_parts.length}건 안에서`);
         scope.title = result.followup_parts.join(', ');

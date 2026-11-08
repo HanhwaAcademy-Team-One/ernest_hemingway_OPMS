@@ -3,7 +3,7 @@ const fs = require('fs');
 const { JSDOM } = require(process.argv[3]);
 let html = fs.readFileSync(process.argv[2], 'utf8');
 html = html.replace('<script type="module">', '<script>(async () => {').replace('</script>\n</body>', '})();</script>\n</body>');
-const ask = { answer: '답', model: 'm', answerable: true, route: 'site', reason: '', cypher: null, params: null, graph: null, weather: null, site: null,
+const ask = { answer: '답', model: 'm', answerable: true, route: 'site_guide', reason: '', cypher: null, params: { items: ['upload.how'] }, graph: null, weather: null, site: null, guide: { items: ['upload.how'], pages: ['upload'] },
   action_card: null, result_parts: [], result_refs: [], followup_parts: [], virtual_terms: [], rows: [], truncated: false, attempts: 1, seconds: 1,
   links: [{ label: 'rv-0003 검토 화면', href: 'http://127.0.0.1:5173/review/01ABC' }, { label: '<b>나쁜</b>', href: 'javascript:alert(1)' },
           { label: '<img src=x>', href: 'http://127.0.0.1:5173/parts/P-1' }] };
@@ -25,4 +25,7 @@ const check = (name, ok) => { console.log(`${ok ? 'OK ' : 'BAD'} ${name}`); if (
   check('javascript: 주소는 버린다', !links.some((a) => a.getAttribute('href').startsWith('javascript')));
   check('이름은 글자로만 넣는다', links[1].textContent.startsWith('<img src=x>') && !d.querySelector('.links img'));
   check('새 탭으로 열고 opener를 넘기지 않는다', links.every((a) => a.target === '_blank' && a.rel.includes('noopener')));
+  const badges = [...d.querySelectorAll('.msg-bot .badge')].map((b) => b.textContent);
+  check('사이트 안내 배지를 그린다', badges.includes('사이트 안내'));
+  check('사이트 안내에는 0행 배지를 붙이지 않는다', !badges.some((b) => /행/.test(b)));
 })();
