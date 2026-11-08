@@ -41,7 +41,7 @@ ERROR_MESSAGES: Mapping[ProposalErrorCode, str] = {
 # 상태 군 다섯(서로소, 합치면 모든 상태). 진행 중 → 생성 결과 → 웹 판단 → 사람 승인(원본에 덧붙임) → 종결
 STATUS_GROUPS: Mapping[str, frozenset[ProposalStatus]] = {
     "in_flight": frozenset({"queued", "running"}),            # 실행기가 맡은 작업. 시작 정리·reset의 대상(E36)
-    "generated": frozenset({"failed", "draft", "invalid"}),   # 생성 결과. failed만 다시 요청할 수 있다(E2)
+    "generated": frozenset({"failed", "draft", "invalid"}),   # 생성 결과. failed·invalid는 다시 요청할 수 있다(E2, KAN-88)
     "judged": frozenset({"accepted", "declined"}),            # 웹 판단(CR-010 J1). 관리자 반영·확인 대기. 종결이 아니다
     "approved": frozenset({"approved"}),                      # 원본에 덧붙였고 sync를 기다린다
     "closed": frozenset({"applied", "rejected", "superseded"}),  # 종결. 나가는 전이가 없다
@@ -55,6 +55,12 @@ JUDGED_STATUSES = STATUS_GROUPS["judged"]  # transition()이 도착 상태로 �
 # approve·reject 때만 기록되고(revert가 비운다) rejected는 superseded가 될 수 없으므로, decided_by가 있는 superseded는 승인에서
 # 온 것뿐이다. 웹 판단(decide)은 decided_by를 쓰지 않으므로 accepted에서 온 superseded도 대상이 아니다(CR-010 J4·J13)
 SUGGESTION_BASE_STATUSES: frozenset[ProposalStatus] = frozenset({"approved", "applied", "superseded"})
+# 같은 키로 다시 요청할 수 있는 생성 결과(E2, KAN-88). 실패(failed)와 검사 탈락(invalid)이고, 다시 요청하면 결과를 비우고
+# queued로 돌아간다. 처음엔 failed뿐이었지만, invalid에서 버튼이 꺼지면 검토자가 다시 시도할 길이 없어 KAN-88에서 넓혔다
+REQUEUE_STATUSES: frozenset[ProposalStatus] = frozenset({"failed", "invalid"})
+# 자동 요청(KAN-88)의 요청자 이름(requested_by·last_requested_by). 화면의 '요청 …' 자리에 그대로 보인다.
+# 마지막 요청자가 이 값이고 결과가 REQUEUE_STATUSES인 제안은 '자동 시도 실패'다(followup.visible, 저장소 page가 숨긴다)
+AUTO_REQUESTER = "자동"
 
 # 전이 표(3절 '상태 전이', CR-010 4.5절). (없음) → queued는 ProposalStore.request만 한다. 이 표 밖의 전이는 transition이
 # 거부한다. accepted·declined로 가는 전이(WEB_DECISIONS)는 표에 있지만 decide만 일으킨다
@@ -63,7 +69,7 @@ TRANSITIONS: Mapping[ProposalStatus, frozenset[ProposalStatus]] = {
     "running": frozenset({"draft", "invalid", "failed"}),     # 실행기(검사 결과·생성 실패) / 시작 정리·reset
     "failed": frozenset({"queued"}),                          # A-17 같은 키 재요청
     "draft": frozenset({"accepted", "declined", "approved", "rejected", "superseded"}),  # 웹 / 웹 / apply / reject / mark-synced
-    "invalid": frozenset({"rejected", "superseded"}),         # reject / mark-synced
+    "invalid": frozenset({"queued", "rejected", "superseded"}),  # A-17 같은 키 재요청(KAN-88) / reject / mark-synced
     "accepted": frozenset({"declined", "approved", "rejected", "superseded"}),  # 웹 / apply / CLI reject / mark-synced
     "declined": frozenset({"accepted", "rejected", "superseded"}),              # 웹 / CLI reject / mark-synced
     "approved": frozenset({"draft", "applied", "superseded"}),   # apply --revert / mark-synced·reconcile / mark-synced
@@ -275,8 +281,8 @@ class ProposalStore(Protocol):
 
     def request(self, *, proposal_id: str, proposal_key: str, review_id: str, doc_id: str, review_round: int,
                 base_version: str, prompt_version: str, requested_by: str) -> tuple[ProposalRecord, bool]:
-        """insert-or-get. (행, 새 작업이 필요한가). 같은 키가 failed면 조건부 UPDATE로 queued로 되돌리고
-        결과·오류를 비우고 request_count를 올린다(rowcount == 1일 때만 True, E22)."""
+        """insert-or-get. (행, 새 작업이 필요한가). 같은 키가 REQUEUE_STATUSES(failed·invalid)면 조건부 UPDATE로 queued로
+        되돌리고 결과·오류를 비우고 request_count를 올린다(rowcount == 1일 때만 True, E22·KAN-88)."""
         ...
 
     def get(self, proposal_id: str) -> ProposalRecord | None: ...
@@ -335,7 +341,8 @@ class ProposalStore(Protocol):
     def page(self, statuses: set[ProposalStatus], offset: int, limit: int
              ) -> tuple[builtins.list[ProposalSummaryRecord], int, dict[str, DecisionRecord]]:
         """A-33(X10). (요약 행, 총수, 그 행들의 마지막 판단)을 한 읽기 세션에서. 정렬은 requested_at DESC, proposal_id DESC
-        (list()와 같다). 요약 행은 llm_output을 읽지 않는다."""
+        (list()와 같다). 요약 행은 llm_output을 읽지 않는다. 자동 시도 실패(마지막 요청자가 AUTO_REQUESTER이고 상태가
+        REQUEUE_STATUSES)는 행과 총수에서 뺀다(KAN-88. 관리자 CLI의 list는 그대로 보인다)."""
         ...
 
     def decision_audit(self, waiting_limit: int) -> DecisionAudit:

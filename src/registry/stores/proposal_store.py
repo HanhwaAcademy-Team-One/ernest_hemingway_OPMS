@@ -31,8 +31,8 @@ from sqlalchemy.orm import Session, defer, load_only
 from registry.ids import new_ulid
 from registry.proposals.digest import content_digest, digest_of, same_version
 from registry.proposals.records import (
-    DECISION_CHANNELS, ERROR_CODES, ERROR_MESSAGES, IN_FLIGHT_STATUSES, JUDGED_STATUSES, WEB_CHANNEL, WEB_DECISIONS,
-    DecisionAudit, DecisionProblem, DecisionRecord, DigestMismatch, ProposalDecision, ProposalErrorCode, ProposalRecord,
+    AUTO_REQUESTER, DECISION_CHANNELS, ERROR_CODES, ERROR_MESSAGES, IN_FLIGHT_STATUSES, JUDGED_STATUSES, REQUEUE_STATUSES,
+    WEB_CHANNEL, WEB_DECISIONS, DecisionAudit, DecisionProblem, DecisionRecord, DigestMismatch, ProposalDecision, ProposalErrorCode, ProposalRecord,
     ProposalStatus, ProposalSummaryRecord, can_transition, target_from,
 )
 from registry.stores.ops_repo import OntologyProposalDecisionRow, OntologyProposalRow, SqlOpsRepo, _now
@@ -42,7 +42,8 @@ MUTABLE_FIELDS = frozenset({
     "draft", "edited", "check_result", "llm_output", "new_codes", "target_class", "error_code", "error",
     "decided_by", "decided_at", "decision_reason", "target_version", "applied_version", "superseded_by", "trace_id",
 })
-# 실패 행을 다시 요청할 때 비우는 결과·오류(E22). 실패 행에는 보존할 결과가 없다
+# 실패·검사 탈락 행을 다시 요청할 때 비우는 결과·오류(E22, KAN-88). 실패 행에는 보존할 결과가 없고, 검사 탈락 행의
+# 결과(반영할 수 없는 초안·검사 결과·LLM 출력)는 새 결과로 바뀐다. 탈락 때의 LLM 호출 기록은 추적(LangSmith)에 남는다
 _CLEARED_ON_REQUEUE: dict[str, Any] = {
     "error_code": None, "error": None, "draft": None, "check_result": None, "llm_output": None,
     "new_codes": [], "target_class": None, "trace_id": None,
@@ -239,7 +240,7 @@ class SqlProposalStore:
         existing = self._by_key(proposal_key)
         if existing is None:  # 키 충돌이 아닌 무결성 오류(없는 검토 건 등)
             raise LookupError(f"제안 행을 만들지 못했다: {proposal_key}")
-        if existing.status != "failed":
+        if existing.status not in REQUEUE_STATUSES:
             return existing, False
         return self._requeue(existing.proposal_id, requested_by)
 
@@ -257,10 +258,11 @@ class SqlProposalStore:
             return None
 
     def _requeue(self, proposal_id: str, requested_by: str) -> tuple[ProposalRecord, bool]:
-        """failed → queued 조건부 UPDATE. rowcount == 1일 때만 새 작업이다(동시 재요청은 하나만 이긴다)."""
+        """failed·invalid → queued 조건부 UPDATE. rowcount == 1일 때만 새 작업이다(동시 재요청은 하나만 이긴다)."""
         now = _now()
         stmt = (update(OntologyProposalRow)
-                .where(OntologyProposalRow.proposal_id == proposal_id, OntologyProposalRow.status == "failed")
+                .where(OntologyProposalRow.proposal_id == proposal_id,
+                       OntologyProposalRow.status.in_(sorted(REQUEUE_STATUSES)))
                 .values(status="queued", request_count=OntologyProposalRow.request_count + 1,
                         last_requested_by=requested_by, last_requested_at=now, updated_at=now, **_CLEARED_ON_REQUEUE))
         with self.ops.write_session() as s:
@@ -399,7 +401,8 @@ class SqlProposalStore:
             raise ValueError(f"쪽 범위가 잘못됐다: offset={offset}, limit={limit}")
         if not statuses:
             return [], 0, {}
-        where = P.status.in_(sorted(statuses))
+        auto_failure = and_(P.status.in_(sorted(REQUEUE_STATUSES)), P.last_requested_by == AUTO_REQUESTER)
+        where = and_(P.status.in_(sorted(statuses)), not_(auto_failure))  # 자동 시도 실패는 웹 목록에 없다(KAN-88)
         rows = select(P).options(_SUMMARY_COLUMNS).where(where).order_by(*_LATEST_ORDER).offset(offset).limit(limit)
         with self.ops.read_session() as s:  # 총수·행·마지막 판단이 같은 시점이다(db R1)
             total = int(s.scalar(select(func.count()).select_from(P).where(where)) or 0)

@@ -53,14 +53,16 @@ def test_request_state_refuses(task: dict[str, Any], payload: dict[str, Any], re
     assert (state.outcome, state.reason, state.existing) == ("refused", reason, None)
 
 
-@pytest.mark.parametrize("status", [s for s in STATUSES if s != "failed"])
+@pytest.mark.parametrize("status", [s for s in STATUSES if s not in ("failed", "invalid")])
 def test_request_state_existing_row_for_same_key(status: ProposalStatus) -> None:
     row = record(status)
     assert followup.request_state(TASK, LOW, [row], KEY) == followup.RequestState("existing", existing=row)
 
 
-def test_request_state_failed_or_other_key_is_new() -> None:
-    assert followup.request_state(TASK, LOW, [record("failed")], KEY).outcome == "new"  # 실패 뒤에만 다시 누를 수 있다(E2)
+@pytest.mark.parametrize("status", ["failed", "invalid"])
+def test_request_state_failed_invalid_or_other_key_is_new(status: ProposalStatus) -> None:
+    # 실패·검사 탈락 뒤에만 다시 누를 수 있다(E2, invalid는 KAN-88)
+    assert followup.request_state(TASK, LOW, [record(status)], KEY).outcome == "new"
     other = record("draft", key=proposal_key(RID, 1, "0.2.0", "1"))  # 버전이 바뀌면 키가 바뀐다(E22)
     assert followup.request_state(TASK, LOW, [other], KEY).outcome == "new"
 
@@ -80,6 +82,44 @@ def test_auto_request_only_for_first_proposal_of_review() -> None:
 @pytest.mark.parametrize(("task", "payload"), [({**TASK, "status": "registered"}, LOW), (TASK, EXTRACTED)])
 def test_auto_request_follows_request_state_refusals(task: dict[str, Any], payload: dict[str, Any]) -> None:
     assert followup.auto_request_allowed(task, payload, [], KEY) is False
+
+
+# ---------------------------------------------------------------- visible: 자동 시도 실패 숨김(KAN-88)
+
+
+def by_auto(status: ProposalStatus, *, last: str = followup.AUTO_REQUESTER, pid: str = "P1") -> ProposalRecord:
+    return replace(record(status, pid=pid), requested_by=followup.AUTO_REQUESTER, last_requested_by=last)
+
+
+@pytest.mark.parametrize("status", ["failed", "invalid"])
+def test_auto_failure_is_hidden_and_leaves_the_button(status: ProposalStatus) -> None:
+    row = by_auto(status)
+    assert followup.auto_failure(row) and followup.visible([row]) == []
+    assert followup.proposal_state([row], None) is None  # 목록 배지도 없다
+    assert followup.request_state(TASK, LOW, [row], KEY).outcome == "new"  # 버튼이 켜진다
+    assert followup.auto_request_allowed(TASK, LOW, [row], KEY) is False  # 숨겨도 자동은 처음 한 번뿐이다
+
+
+@pytest.mark.parametrize("status", [s for s in STATUSES if s not in ("failed", "invalid")])
+def test_other_auto_proposals_are_shown(status: ProposalStatus) -> None:
+    row = by_auto(status)
+    assert not followup.auto_failure(row) and followup.visible([row]) == [row]
+
+
+@pytest.mark.parametrize("status", ["failed", "invalid"])
+def test_failure_after_the_button_is_shown(status: ProposalStatus) -> None:
+    """버튼으로 다시 요청하면 마지막 요청자가 사람이 되므로 그 뒤의 실패는 지금처럼 보인다. 처음부터 사람이 요청한 것도 같다."""
+    for row in (by_auto(status, last="kim"), record(status)):
+        assert followup.visible([row]) == [row]
+        assert followup.proposal_state([row], None) == status
+
+
+def test_hidden_auto_failure_does_not_hide_other_proposals() -> None:
+    """다른 키(다음 라운드·새 버전)의 제안은 그대로 보인다. 순서는 최신 먼저 그대로다."""
+    older = record("draft", pid="P0", key=proposal_key(RID, 1, "0.2.0", "1"))
+    rows = [by_auto("invalid", pid="P2"), older]
+    assert followup.visible(rows) == [older]
+    assert followup.proposal_state(rows, None) == "ready"
 
 
 # ---------------------------------------------------------------- class_suggestion

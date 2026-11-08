@@ -184,11 +184,13 @@ def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, 
 
 
 def latest_proposal_view(proposals: ProposalDeps, records: Sequence[ProposalRecord]) -> dict[str, Any] | None:
-    """A-04의 ontology_proposal: 최신 제안과 그 마지막 웹 판단(CR-010, 쿼리 하나)."""
-    if not records:
+    """A-04의 ontology_proposal: 보일 제안 중 최신과 그 마지막 웹 판단(CR-010, 쿼리 하나). 자동 시도 실패만 있으면
+    None이다(followup.visible, KAN-88). 화면은 제안이 없을 때처럼 버튼만 그린다."""
+    shown = followup.visible(records)
+    if not shown:
         return None
-    last = proposals.store.last_decisions([records[0].proposal_id]).get(records[0].proposal_id)
-    return proposal_view(records[0], last).model_dump(mode="json")
+    last = proposals.store.last_decisions([shown[0].proposal_id]).get(shown[0].proposal_id)
+    return proposal_view(shown[0], last).model_dump(mode="json")
 
 
 def current_snapshot(ctx: RegistryContext) -> CompiledOntology:
