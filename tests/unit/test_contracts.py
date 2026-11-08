@@ -262,15 +262,18 @@ def test_web_in_flight_statuses_match_server() -> None:
 
 def test_web_no_body_statuses_match_server() -> None:
     """B3-FIX-A S3: 화면이 '관계 그래프로 보기' 링크를 숨기는 상태(client.ts PROPOSAL_NO_BODY)는 서버에서 본문이 없는 상태
-    (A-34 409 PROPOSAL_NOT_READY)와 같다. 서버 정의는 전이 표에서 유도한다: 본문은 running → draft·invalid에서 생기고 지워지지
-    않으므로, draft·invalid에서 닿을 수 있는 상태 밖이 본문 없는 상태다. 상태가 늘면 이 테스트가 어긋남을 잡는다."""
+    (A-34 409 PROPOSAL_NOT_READY)와 같다. 서버 정의는 전이 표에서 유도한다: 본문은 running → draft·invalid에서 생기고,
+    지워지는 것은 같은 키 재요청(REQUEUE_STATUSES → queued, 저장소가 결과를 비운다. KAN-88부터 invalid도)뿐이다. 그래서
+    재요청 전이를 빼고 draft·invalid에서 닿을 수 있는 상태 밖이 본문 없는 상태다. 상태가 늘면 이 테스트가 어긋남을 잡는다."""
+    requeue = {(src, "queued") for src in records.REQUEUE_STATUSES}
     with_body: set[str] = set()
     todo: list[str] = ["draft", "invalid"]
     while todo:
         status = todo.pop()
         if status not in with_body:
             with_body.add(status)
-            todo.extend(records.TRANSITIONS[status])  # type: ignore[index]
+            todo.extend(dst for dst in records.TRANSITIONS[status]  # type: ignore[index]
+                        if (status, dst) not in requeue)
     server = set(records.STATUSES) - with_body
     assert server == {"queued", "running", "failed"}
     text = (PROJECT_ROOT / "web" / "src" / "api" / "client.ts").read_text(encoding="utf-8")

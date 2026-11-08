@@ -32,7 +32,9 @@ CR010_ROWS = [
     ({"approved"}, "draft", "apply --revert"),
 ]
 CR010_TRANSITIONS = {(src, dst) for sources, dst, _ in CR010_ROWS for src in sources}
-DESIGN_TRANSITIONS = CR003_TRANSITIONS | CR010_TRANSITIONS
+# KAN-88: 검사 탈락(invalid)도 failed처럼 A-17 같은 키로 다시 요청할 수 있다(자동 시도 실패 뒤 버튼을 켜 두려고)
+KAN88_TRANSITIONS = {("invalid", "queued")}
+DESIGN_TRANSITIONS = CR003_TRANSITIONS | CR010_TRANSITIONS | KAN88_TRANSITIONS
 
 
 def _pairs() -> set[tuple[str, str]]:
@@ -90,6 +92,8 @@ def test_named_status_sets() -> None:
     assert TERMINAL_STATUSES == {"applied", "rejected", "superseded"}
     assert SUGGESTION_BASE_STATUSES == {"approved", "applied", "superseded"}  # class_suggestion 대상(E23), draft 아님
     assert JUDGED_STATUSES == {"accepted", "declined"}  # 웹 판단(CR-010 J1). 종결이 아니다
+    assert records.REQUEUE_STATUSES == {"failed", "invalid"}  # A-17 같은 키 재요청(E2, KAN-88)
+    assert all(can_transition(s, "queued") for s in records.REQUEUE_STATUSES)
     assert not JUDGED_STATUSES & (TERMINAL_STATUSES | SUGGESTION_BASE_STATUSES | IN_FLIGHT_STATUSES)
 
 

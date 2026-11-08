@@ -23,11 +23,11 @@ from registry.config import load_settings
 from registry.context import build_backend
 from registry.llm.gold_llm import GoldLLM
 from registry.proposals import followup
-from registry.proposals.records import GenerateFailed, proposal_key
+from registry.proposals.records import GenerateFailed, GenerateResult, proposal_key
 from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory, settings
 from tests.conftest import TEST_ENV
-from tests.unit.test_api import GOLD, PROMPT_VERSION, Generate, propose, with_proposals
+from tests.unit.test_api import GOLD, NUT_RESULT, PROMPT_VERSION, Generate, propose, with_proposals
 
 LOW_CONF = "spec_06_bolt_generic"  # 품명이 '볼트'뿐 → map_class 저신뢰, 추출 전에 검토 대기
 CLEAN = "spec_01_hexbolt_clean"  # 저신뢰 없이 추출까지 간다
@@ -52,9 +52,10 @@ def auto_api(make: ApiFactory, stem: str, generate: Generate, *, enabled: bool =
     return Api(client=TestClient(create_app(svc)), services=svc), store
 
 
-def test_settings_keep_auto_request_off_by_default() -> None:
-    """D26(11/05 PR #15 리뷰 뒤): 제안 품질을 고칠 때까지 기본은 꺼짐이다. 켜면 아래 테스트들의 흐름이 된다."""
-    assert settings().ontology_proposal.auto_request is False
+def test_settings_turn_auto_request_on_by_default() -> None:
+    """KAN-88 후속: KAN-103이 제안 품질을 고쳤고 자동 시도 실패는 화면에 보이지 않으므로 기본은 켜짐이다
+    (11/05 PR #15 리뷰 뒤에는 꺼짐이었다). 아래 테스트들은 설정과 무관하게 켜고 끄며 흐름을 본다."""
+    assert settings().ontology_proposal.auto_request is True
 
 
 def test_low_confidence_review_gets_a_proposal_without_the_button(make: ApiFactory) -> None:
@@ -104,6 +105,51 @@ def test_failed_auto_proposal_is_not_retried_automatically(make: ApiFactory) -> 
     assert draft["can_request_proposal"] is True  # 실패한 키는 버튼으로 다시 요청할 수 있다
     assert auto_propose.request_auto_proposal(api.services, rid) is None
     assert api.run() == 0 and len(generate.calls) == 1
+
+
+# 더할 게 없는 문서에서 LLM이 target_class null로 답한 결과(검사 오류 empty → invalid)
+EMPTY_RESULT = GenerateResult(
+    status="invalid",
+    draft={"target_class": None, "reason": "", "evidence": [], "classes": [], "properties": [], "constraints": [],
+           "concepts": []},
+    check_result={"errors": [{"code": "empty", "target": None, "message": "target_class가 null이다(제안 없음)"}],
+                  "warnings": [], "impacts": []},
+    llm_output={"raw": "원본"}, new_codes=(), target_class=None, trace_id=None)
+
+
+@pytest.mark.parametrize("result", [GenerateFailed("llm_error", "x"), EMPTY_RESULT], ids=["failed", "invalid"])
+def test_auto_failure_looks_like_no_proposal_until_the_button(make: ApiFactory, result: GenerateResult | Exception) -> None:
+    """KAN-88: 자동 시도가 실패하면 검토 화면·목록 배지·관리자 웹 목록은 제안이 없는 것처럼 보이고 버튼이 켜진다.
+    버튼으로 다시 요청한 뒤의 실패는 지금처럼 보이고, 또 다시 요청할 수 있다."""
+    generate = Generate(result)
+    api, store = auto_api(make, LOW_CONF, generate)
+    draft = api.start(f"{LOW_CONF}.md")
+    rid = draft["review_id"]
+    [row] = store.for_review(rid)
+    status = row.status
+    assert row.last_requested_by == followup.AUTO_REQUESTER and len(generate.calls) == 1
+    assert draft["ontology_proposal"] is None and draft["document"]["proposal_state"] is None
+    assert draft["can_request_proposal"] is True
+    assert api.client.get("/api/v1/ontology-proposals").json()["total"] == 0  # 관리자 웹 목록(A-33)에도 없다
+
+    assert propose(api, rid).status_code == 202  # 같은 키의 행을 다시 큐에 넣는다
+    api.run()
+    after = api.draft(rid)
+    assert len(generate.calls) == 2 and [r.proposal_id for r in store.for_review(rid)] == [row.proposal_id]
+    assert after["ontology_proposal"]["status"] == status and after["document"]["proposal_state"] == status
+    assert after["ontology_proposal"]["request_count"] == 2
+    assert after["can_request_proposal"] is True  # 또 다시 요청할 수 있다
+
+
+def test_auto_success_after_the_button_retry_shows_the_proposal(make: ApiFactory) -> None:
+    generate = Generate(EMPTY_RESULT)
+    api, _ = auto_api(make, LOW_CONF, generate)
+    rid = api.start(f"{LOW_CONF}.md")["review_id"]
+    generate.result = NUT_RESULT
+    assert propose(api, rid).status_code == 202
+    api.run()
+    after = api.draft(rid)
+    assert after["ontology_proposal"]["status"] == "draft" and after["can_request_proposal"] is False
 
 
 def test_queue_full_writes_nothing_and_leaves_the_button(make: ApiFactory) -> None:
