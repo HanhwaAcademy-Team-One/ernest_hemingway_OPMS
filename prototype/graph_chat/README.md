@@ -20,6 +20,8 @@ export NEO4J_URI=bolt://localhost:7689 NEO4J_PASSWORD=$PW DATABASE_URL=sqlite://
 uv run registry ontology sync
 uv run registry seed load
 uv run registry seed load --seed-dir data/demo_seed   # data/demo_seed가 있을 때
+uv run python prototype/graph_chat/load_demo_relations.py
+uv run python prototype/graph_chat/load_demo_prices.py # 실험용 가상 가격 27건. 팀 DB 주소면 멈춘다
 
 uv run uvicorn graph_chat_server:app --app-dir prototype/graph_chat --host 127.0.0.1 --port 8001
 ```
@@ -79,6 +81,27 @@ LLM이 쓴 Cypher 답에는 그리지 않는다. 경로가 맞는지 보장할 �
 무엇이 가상인지는 서버가 그래프의 표시로 정한다: 부품 `record_origin = prototype_demo`, 클래스 `demo = true`, 조합 규칙 `demo = true`.
 그래프의 노드·선, 결과 표의 칸, 답 문장 속 가상 품번·클래스 이름, 카드의 '가상 데이터 포함' 배지에 적용된다.
 프로젝트 온톨로지(볼트 클래스·재질 개념)와 시드 부품(P-)은 가상으로 표시하지 않는다. 다만 시드 부품도 팀이 만든 샘플이다.
+가격 결과는 개별 문자열이 아니라 결과 전체가 가상이므로, 이 토글을 켜면 카드의 `가상 데이터 포함` 배지·주황 점선 표·실제 견적에 쓰지 말라는 안내가 함께 보인다.
+
+## 가상 가격 이력·협력사 비교 (11/08)
+실제 가격을 구하기 전 질문 흐름과 화면을 검증하기 위한 세로 한 조각이다. `demo_prices.yaml`에는 시드 품번 3개,
+품번마다 협력사 3곳, 협력사마다 3개월 관측을 넣었다(총 27건). 일회용 Neo4j에만 적재하며 실제 견적이 아니다.
+
+- `price_history`: 정확한 품번 하나의 협력사별 가격 이력을 날짜순으로 보여 준다.
+- `purchase_compare`: 같은 품번의 협력사만 비교한다. 최신 최저가, 직전 관측 대비 변동률, 납기, 최소 주문량을 각각 계산한다.
+- 모델은 route, 품번, 사용자가 말한 우선 기준(`cheapest`, `falling`, `fastest`, `lowest_moq`)만 고른다.
+  고정 쿼리 `PRICE_HISTORY`, 변동률 계산, 비교 결과, 답 문장은 서버 코드가 만든다. `PriceObservation`은 LLM이 쓴 Cypher에서 막는다.
+- 서로 다른 품번을 임의의 종합 점수로 비교하지 않는다. 우선 기준이 없으면 네 기준을 모두 따로 보여 준다.
+- 답 문장에는 가상 여부를 섞지 않는다. 서버가 `virtual_scope=all`과 안내 문장을 별도 메타데이터로 보내고,
+  화면의 **가상 데이터 표시**를 켰을 때만 `가상 데이터 포함` 배지·표 테두리·“실제 견적이나 구매 판단에 사용할 수 없다”는 안내를 표시한다.
+
+11/08 실제 서버에서 확인: 가격 추이, 최저가 협력사, 가격·납기 각각 비교, `그중 어느 협력사가 제일 싸?` 이어 묻기가 모두 의도한 route와 결과로 갔다(4/4).
+단위 테스트는 YAML 27건·중복 없음, 최신/직전 계산, 기준별 선택, 답 문장과 가상 표시 메타데이터의 분리를 확인한다.
+jsdom 8가지는 토글 전후의 배지·경고·표 범위·고정 쿼리 패널을 확인한다.
+실제 브라우저에서도 가상 데이터 표시를 켜 배지·경고·표 테두리를 확인했고 `screenshots/14-price-compare.png`로 남겼다.
+
+가격 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_price.py`
+화면 테스트: `node prototype/graph_chat/check_price.cjs prototype/graph_chat/index.html <jsdom 경로>`
 
 ## 날씨 보관 주의 (11/08)
 "지금 날씨에 보관할 때 조심해야 할 부품 있어?" 같은 질문은 고정 쿼리 도구 `storage_weather`로 답한다.

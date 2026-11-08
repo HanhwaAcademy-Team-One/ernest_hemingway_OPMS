@@ -62,8 +62,9 @@ if MODE not in ("tools", "cypher"):
     raise SystemExit(f"GRAPH_CHAT_MODE는 tools 또는 cypher다: {MODE!r}")
 EMPTY_RESULT_ANSWER = "이 쿼리로 조회한 결과는 0건입니다. 정말 없는 것인지 쿼리가 잘못된 것인지는 아래 Cypher를 확인해 주세요."
 
-# 답변에 쓸 일이 없는 운영용 라벨. 품번 예약·순번·잠금·온톨로지 스냅샷이다
-BLOCKED_LABELS = ("PartReservation", "Sequence", "DedupeLock", "OntologyVersion")
+# 답변에 쓸 일이 없는 운영용 라벨과 고정 가격 도구로만 읽는 라벨.
+# PriceObservation은 LLM이 쓴 Cypher로 우회하지 못하게 하고 서버의 PRICE_HISTORY만 사용한다.
+BLOCKED_LABELS = ("PartReservation", "Sequence", "DedupeLock", "OntologyVersion", "PriceObservation")
 BLOCKED_WORDS = ("CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "DROP", "CALL", "LOAD", "FOREACH", "USE", "SHOW",
                  "GRANT", "DENY", "REVOKE", "TERMINATE", "ALTER", "RENAME", "START", "STOP")
 ALLOWED_FIRST_WORDS = ("MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN")
@@ -83,6 +84,8 @@ GRAPH_MODEL = """\
 (:Rule {id, type, severity, message})-[:APPLIES_TO]->(:Class)
 (:SupplierPart {supplier_part_no})-[:OF_SUPPLIER]->(:Supplier {code, name})
 (:SupplierPart)-[:REFERS_TO]->(:Part)
+(:SupplierPart)-[:HAS_PRICE]->(:PriceObservation {id, observed_on, unit_price, currency, min_order_qty, lead_time_days})
+    가격은 실험용 가상 관측이다. 가격 질문은 고정 도구를 쓰고 cypher로 조회하지 않는다
 (:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)    조합 규칙. 두 클래스의 부품은 match_on 속성 값이 모두 같을 때 맞고,
     prefer_same 속성(개념형)의 상위 개념이 같으면 더 낫다. 관계가 있을 때만 그래프에 보인다
 (:StorageRule {id, factor, op, threshold, risk, advice})-[:CONCERNS]->(:Concept)    보관 주의 규칙. 하위 개념(BROADER)의 부품에도 적용된다.
@@ -112,6 +115,14 @@ route를 하나 고른다.
   도구가 오늘부터 3일 예보를 가져와 보관 규칙(StorageRule)과 비교한다. city_en은 질문에 나온 도시의 영문 이름(예: 창원 → Changwon)이고,
   도시가 없으면 null이다. 특정 부품·종류로 좁히면 part_no, part_nos 또는 source_class·source_filters를 쓰고, 아니면 null·빈 목록으로 둔다.
   날씨만 묻고 부품과 관계없는 질문(옷차림, 나들이 등)은 none이다.
+- price_history: 특정 품번의 가격 이력·가격 추이를 묻는 질문. 정확한 part_no 또는 앞 결과의 품번 한 개가 필요하고 cypher는 null이다.
+  앞 결과를 가리키면 part_no를 복사하지 말고 part_no=null, part_nos=[고른 품번]으로 둔다.
+  가격은 실험용 가상 데이터다. price_preference는 null로 둔다.
+- purchase_compare: 특정 품번을 어느 협력사에서 사는 것이 나은지, 최신 가격·가격 변동·납기·최소 주문량을 비교하는 질문.
+  정확한 part_no 또는 앞 결과의 품번 한 개가 필요하고 cypher는 null이다. 서로 다른 품번을 한 점수로 비교하지 않는다.
+  앞 결과를 가리키면 part_no를 복사하지 말고 part_no=null, part_nos=[고른 품번]으로 둔다.
+  사용자가 가격 우선이면 cheapest, 가격 하락이면 falling, 납기 우선이면 fastest, 최소 주문량이면 lowest_moq를 price_preference에 넣고,
+  기준을 정하지 않았으면 null로 둬서 네 기준을 따로 보여 준다.
 - site_guide: 사이트의 기능이 무엇인지, 어디서 하는지, 어떻게 쓰는지 묻는 FAQ·도움말 질문. guide_ids에 아래 목록의 id만 넣는다.
   현재 검토 건·문서·부품의 값이나 건수를 묻는 질문은 site이고, 실제 조치를 요청하면 site_action이다.
   예: '파일은 어떻게 올려?', '조치 필요가 뭐야?', '비슷한 부품은 어디서 찾아?', '사이트에서 뭘 할 수 있어?'.
@@ -230,6 +241,21 @@ SITE_NOT_FOUND_ANSWER = "사이트에서 찾지 못했습니다: {detail}"
 SITE_DOWN_ANSWER = "사이트 API({url})에 연결하지 못해 답하지 못했습니다. 사이트 API 서버가 켜져 있는지 확인해 주세요."
 NO_STORAGE_RULE_ANSWER = "이 조건의 부품에 해당하는 보관 규칙이 그래프에 없습니다."
 NO_SCOPE_PART_ANSWER = "질문한 조건에 맞는 부품을 그래프에서 찾지 못해 보관 규칙을 확인하지 못했습니다. 아래 입력값을 확인해 주세요."
+PRICE_DEMO_NOTICE = "이 답의 가격 이력과 비교 결과는 실험용 가상 데이터입니다. 실제 견적이나 구매 판단에 사용할 수 없습니다."
+NO_PRICE_ANSWER = "이 품번에는 가격 이력이 없습니다."
+
+# 가격 실험은 정확한 품번 한 개만 받는다. 서로 다른 부품을 한 점수로 섞지 않고,
+# 같은 품번의 협력사별 관측만 날짜순으로 읽는다. 계산과 비교 문장은 아래 서버 코드가 만든다.
+PRICE_HISTORY = """
+MATCH (p:Part {part_no: $part_no})<-[:REFERS_TO]-(sp:SupplierPart)-[:OF_SUPPLIER]->(s:Supplier)
+MATCH (sp)-[:HAS_PRICE]->(q:PriceObservation)
+WHERE q.record_origin = $demo_origin
+RETURN p.part_no AS `품번`, s.code AS `협력사 코드`, coalesce(s.name, s.code) AS `협력사`,
+       sp.supplier_part_no AS `협력사 품번`, toString(q.observed_on) AS `기준일`,
+       q.unit_price AS `단가(원)`, q.min_order_qty AS `최소 주문 수량`, q.lead_time_days AS `납기(일)`,
+       q.id AS `가격 관측`
+ORDER BY `협력사 코드`, `협력사 품번`, `기준일`
+"""
 
 # 근거 그래프용 고정 쿼리. FIND_MATES가 찾은 쌍마다 클래스 계층 경로, 조합 규칙, prefer_same 속성의 개념 계층 경로를 읽는다
 MATES_GRAPH = """
@@ -300,7 +326,8 @@ class Filter(BaseModel):
 
 
 class Plan(BaseModel):
-    route: Literal["find_mates", "storage_weather", "site_guide", "site", "site_action", "cypher", "none"]
+    route: Literal["find_mates", "storage_weather", "price_history", "purchase_compare",
+                   "site_guide", "site", "site_action", "cypher", "none"]
     guide_ids: list[str] = Field(description="site_guide에서 고른 안내 항목 id. 아니면 빈 목록",
                                  max_length=site_guide.MAX_GUIDE_ITEMS)
     site_tool: str | None = Field(description="site·site_action에서 부를 도구 이름. 아니면 null")
@@ -312,6 +339,8 @@ class Plan(BaseModel):
     target_class: str | None
     preferred_only: bool = Field(description="find_mates에서 재질 계열까지 같은(더 적합한) 짝만 찾을 때 true. 아니면 false")
     city_en: str | None = Field(description="storage_weather에서 질문에 나온 도시의 영문 이름. 없으면 null")
+    price_preference: Literal["cheapest", "falling", "fastest", "lowest_moq"] | None = Field(default=None,
+        description="purchase_compare에서 사용자가 말한 비교 기준. 기준이 없거나 다른 route면 null")
     cypher: str | None
     reason: str
 
@@ -369,6 +398,8 @@ class AskOut(BaseModel):
     action_card: dict[str, Any] | None  # site_action의 확인 카드. card_id가 있어야 실행 버튼을 그린다
     followup_parts: list[str]  # 앞 결과로 범위를 좁혔을 때 그 품번(계획의 part_nos)
     virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)
+    virtual_scope: Literal["none", "all"] = "none"  # all이면 결과 전체가 가상. 화면 토글을 켰을 때 카드 전체를 표시한다
+    virtual_notice: str | None = None  # virtual_scope 안내. 답 문장과 분리해 화면 토글을 켰을 때만 보인다
     links: list[dict[str, str]] = []  # 웹 화면 바로 가기 {label, href}. 서버 값으로 코드가 만든다(site_links)
     rows: list[dict[str, Any]]
     truncated: bool
@@ -633,6 +664,95 @@ def run_find_mates(driver: Driver, params: dict[str, Any]) -> tuple[list[dict[st
     return _read(driver, FIND_MATES, {**params, "limit": MAX_ROWS + 1})
 
 
+def price_params(plan: Plan, driver: Driver) -> dict[str, Any]:
+    """가격 도구는 질문이나 앞 결과에서 정확한 품번 한 개만 받는다."""
+    candidates = list(dict.fromkeys(([plan.part_no] if plan.part_no else []) + plan.part_nos))
+    if len(candidates) != 1:
+        raise ToolRejected("가격 조회에는 정확한 품번 한 개가 필요하다")
+    part_no = candidates[0]
+    with driver.session(default_access_mode=READ_ACCESS) as session:
+        if session.run(PART_EXISTS, part_no=part_no).single()["n"] == 0:
+            raise ToolRejected(f"그래프에 없는 품번: {part_no}")
+    return {"part_no": part_no, "price_preference": plan.price_preference}
+
+
+def price_compare_rows(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """같은 협력사 품번의 최신·직전 가격과 변동률을 계산한다. LLM은 계산에 관여하지 않는다."""
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in history:
+        grouped.setdefault((row["협력사 코드"], row["협력사 품번"]), []).append(row)
+    compared = []
+    for values in grouped.values():
+        values.sort(key=lambda row: row["기준일"])
+        latest = values[-1]
+        previous = values[-2] if len(values) > 1 else None
+        previous_price = previous["단가(원)"] if previous else None
+        change = round((latest["단가(원)"] - previous_price) / previous_price * 100, 1) if previous_price else None
+        compared.append({
+            "품번": latest["품번"], "협력사": latest["협력사"], "협력사 코드": latest["협력사 코드"],
+            "협력사 품번": latest["협력사 품번"], "최신 기준일": latest["기준일"],
+            "최신 단가(원)": latest["단가(원)"], "직전 단가(원)": previous_price,
+            "최근 변동률(%)": change, "최소 주문 수량": latest["최소 주문 수량"], "납기(일)": latest["납기(일)"],
+        })
+    return sorted(compared, key=lambda row: (row["최신 단가(원)"], row["협력사 코드"], row["협력사 품번"]))
+
+
+def _won(value: int | float) -> str:
+    return f"{value:,.0f}원"
+
+
+def price_history_answer(rows: list[dict[str, Any]]) -> str:
+    """가격 이력 요약. 가상 여부는 답 문장이 아니라 응답 메타데이터로 표시한다."""
+    if not rows:
+        return NO_PRICE_ANSWER
+    latest = price_compare_rows(rows)
+    lines = [f"{rows[0]['품번']}의 가격 관측 {len(rows)}건을 협력사 {len(latest)}곳에서 찾았습니다."]
+    for row in latest:
+        change = row["최근 변동률(%)"]
+        change_text = "직전 관측 없음" if change is None else f"직전 대비 {change:+.1f}%"
+        lines.append(f"• {row['협력사']}({row['협력사 코드']}): {_won(row['최신 단가(원)'])}, {change_text}, "
+                     f"납기 {row['납기(일)']}일, 최소 {row['최소 주문 수량']}개")
+    return "\n".join(lines)
+
+
+def purchase_compare_answer(rows: list[dict[str, Any]], preference: str | None) -> str:
+    """최저가·최근 하락·납기·최소 주문량을 각각 비교한다. 종합 점수나 숨은 추천 기준은 쓰지 않는다."""
+    if not rows:
+        return NO_PRICE_ANSWER
+    available_change = [row for row in rows if row["최근 변동률(%)"] is not None]
+    picks = {
+        "cheapest": min(rows, key=lambda r: (r["최신 단가(원)"], r["납기(일)"], r["협력사 코드"])),
+        "falling": min(available_change, key=lambda r: (r["최근 변동률(%)"], r["최신 단가(원)"], r["협력사 코드"])) if available_change else None,
+        "fastest": min(rows, key=lambda r: (r["납기(일)"], r["최신 단가(원)"], r["협력사 코드"])),
+        "lowest_moq": min(rows, key=lambda r: (r["최소 주문 수량"], r["최신 단가(원)"], r["협력사 코드"])),
+    }
+    cheapest, fastest, lowest_moq, falling = picks["cheapest"], picks["fastest"], picks["lowest_moq"], picks["falling"]
+    statements = {
+        "cheapest": f"가격 우선: {cheapest['협력사']}({cheapest['협력사 코드']}) {_won(cheapest['최신 단가(원)'])}",
+        "fastest": f"납기 우선: {fastest['협력사']}({fastest['협력사 코드']}) {fastest['납기(일)']}일",
+        "lowest_moq": f"소량 주문 우선: {lowest_moq['협력사']}({lowest_moq['협력사 코드']}) 최소 {lowest_moq['최소 주문 수량']}개",
+    }
+    if falling:
+        statements["falling"] = (f"최근 가격 하락 우선: {falling['협력사']}({falling['협력사 코드']}) "
+                                 f"직전 대비 {falling['최근 변동률(%)']:+.1f}%")
+    order = [preference] if preference in statements else ["cheapest", "falling", "fastest", "lowest_moq"]
+    lines = [f"{rows[0]['품번']}의 협력사 {len(rows)}곳을 같은 기준일의 최신 관측으로 비교했습니다."]
+    lines.extend(f"• {statements[key]}" for key in order if key in statements)
+    if preference:
+        lines.append("다른 기준의 결과는 아래 표에서 함께 확인할 수 있습니다.")
+    return "\n".join(lines)
+
+
+def run_price(plan: Plan, driver: Driver) -> dict[str, Any]:
+    """가격 고정 도구. LLM은 품번과 사용자가 밝힌 우선 기준만 고른다."""
+    params = price_params(plan, driver)
+    history, truncated = _read(driver, PRICE_HISTORY,
+                               {"part_no": params["part_no"], "demo_origin": DEMO_ORIGIN})
+    rows = price_compare_rows(history) if plan.route == "purchase_compare" else history
+    return {"rows": rows, "truncated": truncated, "cypher": PRICE_HISTORY.strip(), "params": params, "graph": None,
+            "virtual_scope": "all", "virtual_notice": PRICE_DEMO_NOTICE}
+
+
 def mates_graph(driver: Driver, rows: list[dict[str, Any]], prop_labels: dict[str, str]) -> dict[str, Any] | None:
     """FIND_MATES가 찾은 쌍의 조회 경로를 근거 그래프로 만든다. LLM은 관여하지 않는다."""
     if not rows:
@@ -765,6 +885,10 @@ def execute(plan: Plan) -> dict[str, Any]:
         if MODE != "tools":
             raise ToolRejected("이 모드에서는 storage_weather를 쓸 수 없다")
         return run_storage_weather(plan, driver)
+    if plan.route in ("price_history", "purchase_compare"):
+        if MODE != "tools":
+            raise ToolRejected("이 모드에서는 가격 도구를 쓸 수 없다")
+        return run_price(plan, driver)
     if plan.route == "site":
         if MODE != "tools":
             raise ToolRejected("이 모드에서는 site를 쓸 수 없다")
@@ -806,7 +930,8 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
     def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
         defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "weather": None, "site": None,
                                     "guide": None, "action_card": None, "rows": [],
-                                    "truncated": False, "virtual_terms": [], "result_parts": [], "result_refs": [],
+                                    "truncated": False, "virtual_terms": [], "virtual_scope": "none", "virtual_notice": None,
+                                    "result_parts": [], "result_refs": [],
                                     "followup_parts": plan.part_nos if plan and plan.route != "none" else []}
         return AskOut(answer=answer, model=model, answerable=plan is not None and plan.route != "none",
                       route=plan.route if plan else "failed", reason=plan.reason if plan else (error or ""),
@@ -857,6 +982,10 @@ def ask(question: str, history: list[Turn] | None = None, model: str | None = No
             scope_parts = result.pop("scope_parts")
             answer = storage_answer(result["weather"], rows) if rows else (
                 NO_STORAGE_RULE_ANSWER if scope_parts else NO_SCOPE_PART_ANSWER)
+        elif plan.route == "price_history":
+            answer = price_history_answer(rows)
+        elif plan.route == "purchase_compare":
+            answer = purchase_compare_answer(rows, plan.price_preference)
         elif plan.route == "site_action":
             card = result["action_card"]
             return out(action_card_answer(card), plan, attempt, result_refs=[card["review_no"]],

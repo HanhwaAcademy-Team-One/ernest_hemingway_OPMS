@@ -32,6 +32,7 @@ def test_읽기_쿼리는_통과한다(cypher: str) -> None:
     "MATCH (p:Part) /* 주석 */ DELETE p",
     "MATCH (r:PartReservation) RETURN r",
     "MATCH (v:`OntologyVersion`) RETURN v.snapshot",
+    "MATCH (q:PriceObservation) RETURN q.unit_price",
     "MATCH (p:Part) FOREACH (x IN [1] | SET p.y = x)",
     "EXPLAIN MATCH (p:Part) RETURN p",
     "// 주석만",

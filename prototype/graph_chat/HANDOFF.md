@@ -8,23 +8,78 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 
 - 작업 폴더: `/Users/user/hanwha/opms-chatbot-prototype`(git worktree), 브랜치 `prototype/chatbot-site-tools-1108`.
   메인 작업 폴더 `/Users/user/hanwha/ernest_hemingway_OPMS`는 다른 브랜치(KAN-88)라 건드리지 않는다.
-- origin에 push한 것: `dc2cc91`까지(11/08, PR 없음). 그 뒤 로컬 커밋 3개(`19dfc30`·`2fad5d8`·`2bd83f7`)는 **아직 push 안 함**.
-- 커밋 안 한 변경: 사이트 안내 문구 사용자 검토 반영 + 안내 도구 연결(`site_guide.py`, 계획 route `site_guide`, 시험·문서 갱신).
+- origin에 push한 것: 현재 로컬 HEAD `그래프 챗봇에 가격 비교 실험을 추가한다`까지(11/08, PR 없음).
+- 로컬과 원격 브랜치는 동기화돼 있다.
+- 커밋 안 한 변경은 없다.
 - Jira: KAN-110에 11/08 갱신 댓글을 달았다(OVERVIEW 링크).
 
-## 진행 중인 일: 은행 사이트 챗봇처럼 '사이트 안내' 붙이기
+## 진행 중인 일: 가상 가격 이력·협력사 비교
 
-사용자 요청(11/08): FAQ·도움말 답변, 사이트 기능 소개, 그 기능 화면으로 가는 링크.
-1. **바로 가기 링크 — 끝남**(`site_links.py`, 커밋 19dfc30). 주소는 코드가 `web/src/App.tsx` 화면 주소 + 서버 값으로만 만든다. LLM은 주소를 쓰지 않는다.
-   가상 부품(X-)은 웹 상세가 500으로 깨져 링크를 붙이지 않는다.
-2. **안내 문서 — 사용자 검토 반영 완료**(`site_guide.yaml`). 웹 코드와 대조해 업로드 버튼, 실패 후 `다시 처리`, '조치 필요' 묶음,
-   '새 문서 등록' 이동 화면을 확정했고 출처(source)를 적었다.
-3. **안내 도구 — 연결 완료(커밋 전).** 계획 단계 LLM은 `site_guide.yaml`에서 만든 짧은 목록의 항목 id만 고르고,
-   답 문장과 화면 링크는 코드가 만든다(`site_guide.py`). 현재 값·건수 조회는 기존 `site`, 실행 요청은 `site_action`으로 분리한다.
-   검토되지 않은 `확인 필요` 문장이 생기면 계획 목록과 답에서 제외한다.
-4. **다음:** 질문 표현을 더 늘려 안내 id 선택을 확인하거나, 계획 단계를 '영역 고르기 → 그 영역 도구 설명'으로 나누는 실험을 검토한다.
+사용자 요청(11/08): 실제 가격을 구하기 전 가상 가격으로 질문 흐름과 화면을 먼저 만든다.
+1. **데이터·적재 — 끝남.** `demo_prices.yaml`에 품번 3개 × 협력사 3곳 × 월별 3건 = 27건. `load_demo_prices.py`는 팀 DB 주소를 거부하고 일회용 Neo4j에 멱등 적재한다.
+2. **고정 도구 — 끝남.** `price_history`는 가격 이력, `purchase_compare`는 같은 품번의 최신 가격·직전 대비 변동률·납기·최소 주문량을 비교한다.
+   모델은 route·품번·우선 기준만 고르고, 쿼리·계산·답 문장은 코드가 만든다. `PriceObservation`은 자유 Cypher에서 막는다.
+3. **화면·경고 — 끝남.** 답 문장은 가상 여부를 말하지 않는다. 가상 표시 토글을 켜면 결과 전체에 배지·주황 점선 표와 “실제 견적이나 구매 판단에 사용할 수 없다”는 안내가 보인다.
+4. **검증 — 코드 경로 끝남.** 단위 테스트 78개, 기존 jsdom + 가격 8가지, 실제 Terra 질문 4개(가격 추이·최저가·가격/납기·이어 묻기)가 통과했다.
+5. **스크린샷 — 끝남.** 실제 브라우저에서 가상 데이터 표시를 켠 가격 비교 화면을 `screenshots/14-price-compare.png`로 남기고 `OVERVIEW.md`에 연결했다.
 
-그 밖의 후보(우선순위 낮음): 계획 단계를 '영역 고르기 → 그 영역 도구 설명'으로 나누기, 질문을 늘린 모델 비교, 남은 사이트 기능(제안 요청·판단, 여러 건, 협력사 업로드, 원본 내려받기).
+현재 기능 구현·화면 확인·커밋·push까지 끝났다. 사용자는 KAN-110 댓글은 나중에 하기로 했다.
+남은 외부 작업은 KAN-110 댓글이며 실행 전에 다시 확인한다.
+
+## Claude Code로 이어받기
+
+새 Claude Code 세션을 `/Users/user/hanwha/opms-chatbot-prototype`에서 열고 아래 문장을 그대로 보낸다.
+
+```text
+/Users/user/hanwha/opms-chatbot-prototype에서 이어서 작업해.
+먼저 Notion 「팀플 개인 메모 (OPMS)」의 「Codex 인수인계: 작업 방식과 진행 중인 일」,
+저장소 루트 CLAUDE.md, prototype/graph_chat/HANDOFF.md를 순서대로 전부 읽어.
+그다음 git status와 git diff를 확인하되 현재 미커밋 변경을 되돌리거나 덮어쓰지 마.
+
+가상 가격 이력·협력사 비교 구현, 테스트, 실제 브라우저 확인, screenshots/14-price-compare.png와
+OVERVIEW.md 반영, 커밋과 push까지 끝난 상태야. HANDOFF.md의 현재 상태와 검증 결과를 기준으로 이어가.
+로컬과 원격은 동기화돼 있고 사용자는 Jira 댓글을 나중에 하기로 했어.
+허락 없이 push·PR·Jira 댓글을 실행하지 마.
+커밋 메시지와 트레일러에는 AI/LLM/에이전트 이름, 생성 도구, 모델·버전 정보를 기록하지 마.
+```
+
+이어받은 세션이 반드시 확인할 현재 기준:
+
+- 브랜치 `prototype/chatbot-site-tools-1108`, 가격 비교 커밋까지 원격에 push돼 있다.
+- 가격 기능 관련 변경은 HEAD에 커밋돼 있고 작업 트리는 깨끗하며 원격과 동기화돼 있다.
+- 단위 테스트 78개, 가격 jsdom 8가지, 실제 가격 질문 4/4 통과.
+- 다음 외부 작업은 아직 하지 않았다: KAN-110 갱신 댓글.
+- 스크린샷은 `prototype/graph_chat/screenshots/14-price-compare.png`이고 `OVERVIEW.md`에 연결돼 있다.
+- 커밋에 포함된 변경 파일: `graph_chat_server.py`, `index.html`, `test_guard.py`, `README.md`, `OVERVIEW.md`, `HANDOFF.md`.
+- 커밋에 포함된 새 파일: `demo_prices.yaml`, `load_demo_prices.py`, `test_price.py`, `check_price.cjs`, `screenshots/14-price-compare.png`.
+- 커밋 전 최종 검토 완료: 위 11개 파일만 대상, `git diff --check` 통과, 실제 비밀번호·API 키와 임시 브라우저 파일 없음.
+
+사용한 커밋 메시지:
+
+```text
+그래프 챗봇에 가격 비교 실험을 추가한다
+```
+
+KAN-110 댓글 초안(아직 게시하지 않음):
+
+사용자 결정: 댓글 게시와 갱신은 나중에 한다. 커밋과 push는 완료했다.
+
+```text
+가상 가격 이력·협력사 비교 실험을 추가했습니다.
+
+- 일회용 Neo4j에 품번 3개 × 협력사 3곳 × 월별 3건, 총 27건의 가상 가격 관측을 넣었습니다.
+- 품번 하나의 가격 추이와 협력사별 최신 단가·직전 대비 변동률·납기·최소 주문량을 고정 쿼리와 코드로 비교합니다.
+- 종합 추천 점수는 만들지 않고 가격·최근 하락·납기·최소 주문량 기준을 각각 보여 줍니다.
+- 가상 데이터 표시를 켜면 배지, 주황 점선 표, 실제 구매 판단용이 아니라는 안내가 보입니다.
+- 단위 테스트 78개, 가격 화면 8가지, 실제 질문 4/4를 통과했고 실제 화면 스크린샷도 OVERVIEW에 추가했습니다.
+
+아직 실제 가격·재고 데이터는 연결하지 않았습니다. 정식 반영 전 가격 원천, 갱신 주기, 권한과 그래프 모델 합의가 필요합니다.
+
+OVERVIEW: https://github.com/HanhwaAcademy-Team-One/ernest_hemingway_OPMS/blob/prototype/chatbot-site-tools-1108/prototype/graph_chat/OVERVIEW.md
+```
+
+그 밖의 후보(우선순위 낮음): 실제 가격 데이터의 원천·갱신 주기·권한 정하기, 계획 단계를 '영역 고르기 → 그 영역 도구 설명'으로 나누기,
+질문을 늘린 모델 비교, 남은 사이트 기능(제안 요청·판단, 여러 건, 협력사 업로드, 원본 내려받기).
 
 ## 켜 두는 것(로컬)
 
@@ -45,8 +100,9 @@ nohup .venv/bin/python -m uvicorn graph_chat_server:app --app-dir ../opms-chatbo
   --host 127.0.0.1 --port 8001 --log-level warning > /tmp/graph-chat-8001.log 2>&1 &
 curl -s http://127.0.0.1:8001/status
 ```
-- 일회용 Neo4j 비밀번호는 Claude 세션 임시 폴더의 `neo4j.pw` 파일에 있다(`/private/tmp/claude-501/.../99839b9b-.../scratchpad/graph/neo4j.pw`).
-  **값을 출력하거나 커밋하지 않는다.** 재부팅으로 사라졌으면 Neo4j를 README 순서로 새로 만들고 새 비밀번호를 쓴다.
+- 일회용 Neo4j 비밀번호는 실행 중인 컨테이너에서 내부 변수로만 읽는다. 화면에 출력하거나 파일·커밋에 남기지 않는다.
+  `chatbot_neo4j_password=$(docker inspect opms-chatbot-neo4j --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^NEO4J_AUTH=neo4j\///p' | head -1)`
+  로 받은 뒤 해당 명령 안에서만 `NEO4J_PASSWORD="$chatbot_neo4j_password"`로 넘긴다. 컨테이너가 없으면 README 순서로 새로 만든다.
 - 챗봇 기본 모델은 Terra(`GRAPH_CHAT_DEFAULT_MODEL`). 사이트 파이프라인 모델(`.env`의 `LLM_MODEL`)은 팀 결정(KAN-100)대로 Luna이고 바꾸지 않는다.
 
 ## 확인 명령
@@ -55,16 +111,18 @@ curl -s http://127.0.0.1:8001/status
 # 단위 테스트(LLM·Neo4j 없이). 메인 폴더에서
 cd /Users/user/hanwha/ernest_hemingway_OPMS
 PYTHONPATH=../opms-chatbot-prototype/prototype/graph_chat .venv/bin/python -m pytest -q --noconftest ../opms-chatbot-prototype/prototype/graph_chat/
-# 화면 확인(jsdom). check_links·check_model_pick·check_card_click·check_upload_click
+# 화면 확인(jsdom). check_links·check_model_pick·check_card_click·check_upload_click·check_price
 cd /Users/user/hanwha/opms-chatbot-prototype
 node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html /Users/user/hanwha/ernest_hemingway_OPMS/web/node_modules/jsdom
+node prototype/graph_chat/check_price.cjs prototype/graph_chat/index.html /Users/user/hanwha/ernest_hemingway_OPMS/web/node_modules/jsdom
 # 실제 질문 시험(8001·8002가 켜져 있어야 함, LLM 비용 발생). 모델은 CHAT_MODEL로 고른다
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_site.py 2     # 마지막: Terra 42/42, Luna 40/42
 /Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/eval_followup.py    # 마지막: 넘김 12/12
 ```
-마지막 결과: 단위 테스트 72개 통과, jsdom 6·6·9·6가지 통과.
+마지막 결과: 단위 테스트 78개 통과, jsdom 기존 6·6·9·6가지 + 가격 8가지 통과.
 실제 질문: Terra 사이트 안내 12/12 + 기존 사이트 기능 42/42 = **54/54**. 앞 대화는 **12/12**
 (첫 실행에서 Open-Meteo가 3회 실패했으나 연결 회복 뒤 날씨 사례 4/4 재확인).
+가상 가격은 실제 질문 4개(가격 추이·최저가·가격/납기 비교·이어 묻기) **4/4**.
 
 ## 이 실험의 규칙
 
