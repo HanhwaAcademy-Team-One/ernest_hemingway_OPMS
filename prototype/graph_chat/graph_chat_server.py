@@ -727,6 +727,13 @@ def chat_model(model: str) -> Any:
     return get_chat_model(get_settings().model_copy(update={"LLM_MODEL": model}))
 
 
+def trace_config(stage: Literal["plan", "answer"]) -> dict[str, Any]:
+    """LangSmith에서 챗봇 단계별 호출과 비용을 나눠 볼 수 있게 표시한다."""
+    return {"run_name": f"graph_chat_{stage}",
+            "tags": ["graph-chat", f"stage:{stage}", f"mode:{MODE}"],
+            "metadata": {"graph_chat_stage": stage, "graph_chat_mode": MODE}}
+
+
 def write_plan(question: str, history: list[Turn], previous: str | None, error: str | None, model: str) -> Plan:
     messages = [("system", plan_system_prompt())]
     if history:
@@ -736,7 +743,7 @@ def write_plan(question: str, history: list[Turn], previous: str | None, error: 
     messages.append(("human", question))
     if previous is not None:
         messages.append(("human", f"앞선 계획이 실패했다. 고쳐서 다시 내라.\n계획: {previous}\n오류: {error}"))
-    return structured(chat_model(model), Plan).invoke(messages)
+    return structured(chat_model(model), Plan).invoke(messages, config=trace_config("plan"))
 
 
 def execute(plan: Plan) -> dict[str, Any]:
@@ -785,7 +792,8 @@ def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], trunca
     if facts:
         data["facts"] = facts
     payload = json.dumps(data, ensure_ascii=False)
-    result = structured(chat_model(model), GraphAnswer).invoke([("system", ANSWER_SYSTEM), ("human", payload)])
+    result = structured(chat_model(model), GraphAnswer).invoke(
+        [("system", ANSWER_SYSTEM), ("human", payload)], config=trace_config("answer"))
     return result.answer
 
 

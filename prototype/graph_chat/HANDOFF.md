@@ -39,7 +39,8 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 ```bash
 cd /Users/user/hanwha/ernest_hemingway_OPMS
 pkill -f 'uvicorn graph_chat_server:app'
-export NEO4J_URI=bolt://localhost:7689 LANGSMITH_TRACING=false GRAPH_CHAT_MODE=tools NEO4J_PASSWORD=<일회용 Neo4j 비밀번호>
+export NEO4J_URI=bolt://localhost:7689 LANGSMITH_TRACING=true LANGSMITH_PROJECT=parts-registry-graph-chat \
+       GRAPH_CHAT_MODE=tools NEO4J_PASSWORD=<일회용 Neo4j 비밀번호>
 nohup .venv/bin/python -m uvicorn graph_chat_server:app --app-dir ../opms-chatbot-prototype/prototype/graph_chat \
   --host 127.0.0.1 --port 8001 --log-level warning > /tmp/graph-chat-8001.log 2>&1 &
 curl -s http://127.0.0.1:8001/status
@@ -79,4 +80,5 @@ node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html /Users
   KAN-100 「모델 최종 결정」(파이프라인 Luna 확정의 근거와 원칙 "정확도 100%가 우선이고, 그것이 맞으면 최저가"),
   KAN-111(검토 에이전트 자동 승인, 이 실험과 겹칠 수 있음), KAN-107(유사 제품 검색), KAN-109(UI 개선안).
 - **GitHub**: 브랜치 `prototype/chatbot-site-tools-1108`(PR 없음). 11/07판은 `prototype/chatbot-cypher-1107`.
-- **LangSmith**: 이 실험은 `LANGSMITH_TRACING=false`로 돌려 추적 기록이 없다. 모델별 비용은 위 README의 실측 값을 본다.
+- **LangSmith**: 챗봇 서버는 전용 프로젝트 `parts-registry-graph-chat`에 추적한다. 질문·답·도구 입력과 결과가 기록되므로
+  샘플 데이터와 일회용 DB에서만 실행한다. 2026-11-08에 추적을 켰으며 그 전 호출은 기록되지 않았다.

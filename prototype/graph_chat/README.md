@@ -14,7 +14,8 @@
 export PW=$(openssl rand -hex 16)
 docker run -d --rm --name opms-chatbot-neo4j -p 127.0.0.1:7689:7687 \
   -e NEO4J_AUTH=neo4j/$PW -e NEO4J_PLUGINS='[]' neo4j:5.26.32-community
-export NEO4J_URI=bolt://localhost:7689 NEO4J_PASSWORD=$PW DATABASE_URL=sqlite:////tmp/graph-chat-ops.sqlite LANGSMITH_TRACING=false
+export NEO4J_URI=bolt://localhost:7689 NEO4J_PASSWORD=$PW DATABASE_URL=sqlite:////tmp/graph-chat-ops.sqlite \
+       LANGSMITH_TRACING=true LANGSMITH_PROJECT=parts-registry-graph-chat
 
 uv run registry ontology sync
 uv run registry seed load
@@ -23,6 +24,9 @@ uv run registry seed load --seed-dir data/demo_seed   # data/demo_seed가 있을
 uv run uvicorn graph_chat_server:app --app-dir prototype/graph_chat --host 127.0.0.1 --port 8001
 ```
 브라우저: http://127.0.0.1:8001/ (`OPENAI_API_KEY`가 환경에 있어야 한다. 챗봇 모델은 아래 '모델 고르기'를 본다. `.env`의 `LLM_MODEL`은 사이트 파이프라인 모델이다.)
+LangSmith에는 질문·답·도구 입력과 결과가 기록된다. 이 실험은 샘플 데이터와 일회용 DB에서만 실행하며,
+기존 파이프라인 기록과 섞이지 않도록 전용 프로젝트 `parts-registry-graph-chat`을 쓴다. LLM 호출에는
+`stage:plan` 또는 `stage:answer` 태그를 붙여 단계별 비용을 나눠 볼 수 있게 한다.
 끄기: 서버를 멈추고 `docker stop opms-chatbot-neo4j` (데이터는 함께 사라진다).
 
 안전 검사 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_guard.py`
