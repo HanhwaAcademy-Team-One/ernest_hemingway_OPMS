@@ -33,6 +33,37 @@ LangSmith에는 질문·답·도구 입력과 결과가 기록된다. 이 실험
 
 안전 검사 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_guard.py`
 
+## 질문 흐름을 LangGraph로 (11/09, 브랜치 prototype/chatbot-langgraph-port-1109)
+질문 한 건은 예전과 똑같이 흘러간다. LLM이 계획표를 한 장 쓰고(예: "B-10234에 맞는 너트?" → `route=find_mates, part_no=B-10234`),
+코드가 실행하고, 결과가 있으면 LLM이 답 문장을, 없으면 코드가 정해 둔 문장을 낸다. 계획이 거절되면 오류를 붙여 한 번 더 쓰게 한다.
+바뀐 것은 이 흐름을 `ask()` 안의 반복문 대신 LangGraph StateGraph(`chat_graph.py`)로 둔 것뿐이다. 응답 모양(AskOut)과 화면은 그대로다.
+`create_agent`(LLM이 도구를 골라 부르고 스스로 끝내는 루프)는 쓰지 않았다. 0행이면 LLM에 보여 주지 않기, 후보가 여럿이면 사람에게 묻기,
+보관 주의·가격·확인 카드 문장은 코드가 만들기 같은 약속이 LLM 판단으로 넘어가기 때문이다. 쓰려면 같은 도구로 따로 비교 실험을 한다.
+
+```
+START → plan ─(none)→ refuse → END
+          └→ execute ─(계획 거절, 횟수 남음)→ plan
+                     ├(계획 거절, 횟수 끝)→ give_up → END
+                     ├(사이트 모호·없음·충돌, 바깥 호출 실패)→ END
+                     ├(site_guide)→ guide_reply → END
+                     ├(site_action)→ card_reply → END
+                     ├(보관 주의·가격)→ code_answer → finish → END
+                     └(맞는 부품·사이트 조회·cypher)→ llm_answer → finish → END
+```
+LLM은 `plan`과 `llm_answer`에서만 부른다. 노드는 바꾼 State 키만 돌려주고, 분기 함수(`after_plan`·`after_execute`)는 State만 읽는다.
+체크포인터는 쓰지 않는다(앞 대화는 예전처럼 화면이 history로 보낸다). LangSmith에서는 질문 한 건이 `graph_chat` 아래 노드별로 묶인다.
+
+테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_chat_flow.py prototype/graph_chat/test_chat_graph.py`
+(`test_chat_flow.py`는 옮기기 전 `ask()`에서 먼저 13개 모두 통과시킨 뒤 옮겼다.)
+
+11/09 확인(Terra, 8001·8002):
+- 단위 테스트 107개 통과(기존 78 + 흐름 13 + 분기·모양 16).
+- `eval_followup.py`: 넘김 **12/12**, 안 넘김 1/6(11/08과 같다).
+- `eval_site.py 2`(질문 27개 × 2회): **52/54**. 틀린 2회는 모두 "P-00000000001이랑 비슷한 부품을 볼트 전체에서 찾아줘"다.
+  사이트 API가 `GET /api/v1/parts/P-00000000001`에 500을 낸다. 가격 실험이 넣은 가상 협력사 품번의 `source`가 `prototype_demo`인데
+  사이트 부품 상세(PartView)는 `input`·`document`·`seed`만 받는다. 옮기기 전 코드로 같은 질문을 돌려도 2/2 같은 답이라 포팅과는 무관하다.
+  챗봇은 이 500을 "사이트 API에 연결하지 못해"로 답하는데, 연결 실패와 서버 오류를 나누지 않는 것도 예전 그대로다.
+
 ## 호환 관계 실험(가상 데이터)
 `demo_relations.yaml`의 너트·와셔 클래스와 부품(`X-` 품번), 조합 규칙 `(:Class)-[:MATES_WITH {match_on, prefer_same, note}]->(:Class)`를
 일회용 Neo4j에만 넣는다. 규칙은 클래스 사이에 하나씩 두고, 하위 클래스와 재질 상위 개념(BROADER)을 따라 부품 단위로 풀린다.

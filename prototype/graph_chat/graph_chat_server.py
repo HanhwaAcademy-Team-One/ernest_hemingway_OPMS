@@ -24,7 +24,7 @@ from urllib.parse import quote, urlencode
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
-from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
+from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, Field, field_validator
 
 import site_actions
@@ -922,89 +922,10 @@ def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], trunca
 
 
 def ask(question: str, history: list[Turn] | None = None, model: str | None = None) -> AskOut:
-    model = model or CHAT_DEFAULT_MODEL
-    started = time.monotonic()
-    previous: str | None = None
-    error: str | None = None
-
-    def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
-        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "weather": None, "site": None,
-                                    "guide": None, "action_card": None, "rows": [],
-                                    "truncated": False, "virtual_terms": [], "virtual_scope": "none", "virtual_notice": None,
-                                    "result_parts": [], "result_refs": [],
-                                    "followup_parts": plan.part_nos if plan and plan.route != "none" else []}
-        return AskOut(answer=answer, model=model, answerable=plan is not None and plan.route != "none",
-                      route=plan.route if plan else "failed", reason=plan.reason if plan else (error or ""),
-                      attempts=attempt, seconds=round(time.monotonic() - started, 1), **{**defaults, **result})
-
-    for attempt in range(1, MAX_CYPHER_ATTEMPTS + 1):
-        plan = write_plan(question, history or [], previous, error, model)
-        if plan.route == "none":
-            # 거절 문장에도 가상 클래스 이름이 나올 수 있어 가상 클래스 이름·코드는 늘 보낸다
-            return out(plan.reason, plan, attempt, virtual_terms=virtual_terms(get_driver(), []))
-        try:
-            result = execute(plan)
-        except (CypherRejected, ToolRejected, site_guide.GuideRejected, site_tools.SiteToolRejected,
-                CypherSyntaxError, ClientError) as exc:
-            log.warning("계획 실패(%s회째, route=%s, cypher=%r, site=%s %s): %s", attempt, plan.route, plan.cypher,
-                        plan.site_tool, plan.site_args, exc)
-            previous, error = plan.model_dump_json(), str(exc)
-            continue
-        except site_tools.SiteConflict as exc:
-            return out(f"사이트가 지금 상태로는 할 수 없다고 했습니다: {exc}", plan, attempt)
-        except site_tools.SiteNotFound as exc:
-            return out(SITE_NOT_FOUND_ANSWER.format(detail=exc), plan, attempt,
-                       params={"tool": plan.site_tool, "args": {a.key: a.value for a in plan.site_args}})
-        except site_tools.SiteAmbiguous as exc:
-            # 여러 개가 걸리면 LLM이 하나를 고르게 두지 않고 사람에게 묻는다. 후보는 다음 질문의 앞 대화로 넘긴다
-            refs = [d.get("review_no") or d["doc_no"] for d in exc.candidates]
-            return out(str(exc), plan, attempt, params={"tool": plan.site_tool, "args": {a.key: a.value for a in plan.site_args}},
-                       rows=[{"문서 번호": d["doc_no"], "검토 번호": d.get("review_no"), "파일": d["filename"], "상태": d["status"]}
-                             for d in exc.candidates], result_refs=refs,
-                       links=site_links.collect([site_links.review_link(d["review_no"], d["review_id"])
-                                                 for d in exc.candidates if d.get("review_no") and d.get("review_id")]))
-        except httpx.HTTPError as exc:
-            # 날씨·사이트를 못 불렀으면 짐작해서 답하지 않는다
-            log.warning("바깥 호출 실패(route=%s): %s", plan.route, exc)
-            if plan.route == "site":
-                return out(SITE_DOWN_ANSWER.format(url=site_tools.SITE_API_URL), plan, attempt)
-            return out(f"날씨 정보를 가져오지 못해 답하지 못했습니다({weather_api.SOURCE} 연결 실패). 잠시 뒤 다시 물어봐 주세요.",
-                       plan, attempt)
-        # 결과가 없으면 LLM에게 묻지 않는다. 없는 것을 설명하게 두면 지어낼 수 있다.
-        # 0행은 '정말 없음'일 수도, '쿼리가 틀림'일 수도 있어 단정하지 않는다(X-NUT-003 질문에서 틀린 쿼리가 0행을 냈다).
-        # 보관 규칙 도구는 고정 쿼리라 0행이면 해당 규칙이 없는 것이다
-        rows = result["rows"]
-        if plan.route == "site_guide":
-            answer = result.pop("guide_answer")
-            return out(answer, plan, attempt, links=guide_web_links(result["guide"]["pages"]), **result)
-        if plan.route == "storage_weather":
-            # 판정을 코드가 했으니 문장도 코드가 만든다. LLM 요약은 주의 규칙을 빠뜨리곤 했다
-            scope_parts = result.pop("scope_parts")
-            answer = storage_answer(result["weather"], rows) if rows else (
-                NO_STORAGE_RULE_ANSWER if scope_parts else NO_SCOPE_PART_ANSWER)
-        elif plan.route == "price_history":
-            answer = price_history_answer(rows)
-        elif plan.route == "purchase_compare":
-            answer = purchase_compare_answer(rows, plan.price_preference)
-        elif plan.route == "site_action":
-            card = result["action_card"]
-            return out(action_card_answer(card), plan, attempt, result_refs=[card["review_no"]],
-                       links=web_links(plan.route, None, None, [card["review_no"]], []), **result)
-        elif plan.route == "site":
-            # 사이트 응답은 행이 없어도 요약(건수·상태)이 답이 될 수 있다
-            facts = result["site"]["facts"]
-            answer = write_answer(question, plan.reason, rows, result["truncated"], model, facts) if rows or facts else \
-                "사이트 API가 빈 결과를 돌려줬습니다."
-        else:
-            answer = write_answer(question, plan.reason, rows, result["truncated"], model) if rows else EMPTY_RESULT_ANSWER
-        facts = (result.get("site") or {}).get("facts")
-        parts, refs = result_parts(get_driver(), plan.route, rows), result_refs(rows, facts)
-        terms = virtual_terms(get_driver(), rows)
-        # 가상 부품(X-)은 사이트 온톨로지에 클래스가 없어 웹 상세 화면이 500으로 깨진다. 링크는 실제 부품에만 붙인다
-        real_parts = [p for p in parts if p not in terms]
-        return out(answer, plan, attempt, virtual_terms=terms, result_parts=parts, result_refs=refs,
-                   links=web_links(plan.route, result.get("params"), result.get("site"), refs, real_parts), **result)
-    return out("조회 계획을 만들지 못해 답하지 못했습니다. 질문을 바꿔 다시 물어봐 주세요.", None, MAX_CYPHER_ATTEMPTS)
+    """질문 한 건의 흐름(계획 → 실행 → 답, 거절되면 다시 계획)은 chat_graph의 LangGraph 그래프가 맡는다.
+    chat_graph가 이 모듈의 함수를 쓰므로 순환을 피해 여기서 늦게 가져온다."""
+    import chat_graph
+    return chat_graph.ask(question, history or [], model or CHAT_DEFAULT_MODEL)
 
 
 app = FastAPI(title="그래프 챗봇 실험")
