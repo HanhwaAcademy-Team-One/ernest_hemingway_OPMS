@@ -6,6 +6,8 @@
   (assume_unit이면 note만, 아니면 unit_assumed). 바꿀 수 없으면 unit_unconvertible. 숫자로 못 읽으면 원문을 두고 validate가 format
 - concept: resolve_term. 선택 가능한 개념 하나면 코드, 모호하면 value=None·candidates + ambiguous, 못 풀면 value=None(5절 불변식)
 - string: NFKC·공백 정리. pattern에 맞지 않으면 value_patterns, 추정 변환이면 inferred
+값 표(lookup, KAN-104)가 있는 속성은 key 속성 다음에 처리한다. 원문에 값이 없으면 default 열의 값을 관례로 채우고(note만),
+원문이 열 이름('세목')이면 그 열에서 고른다(하나면 값, default 열이 아니면 inferred, 여럿이면 ambiguous). 규칙은 normalizing.apply_lookup.
 raw_value·raw_unit에는 정규화 전 값(LLM 또는 사람이 준 그대로)을 남기고 methods에 "code"를 더한다. 사람 값도 같은 규칙을 거친다.
 자료형별 순수 함수는 registry.normalizing에 있다(검색과 같은 규칙, CR-005 PS4). 이 노드는 병합·PropValue·이슈 변환만 한다.
 """
@@ -19,8 +21,8 @@ from langgraph.runtime import Runtime
 from registry.config import NormalizeSettings
 from registry.context import RegistryContext, require, resolve_context
 from registry.issues import make_issue
-from registry.normalizing import (Result, clean_text, is_null_token, normalize_concept, normalize_decimal,
-                                  normalize_string)
+from registry.normalizing import (Result, apply_lookup, clean_text, is_null_token, normalize_concept,
+                                  normalize_decimal, normalize_string)
 from registry.ontology.compiled import CompiledOntology
 from registry.state import Issue, PipelineState, PropValue
 
@@ -56,6 +58,24 @@ def normalize_value(pv: PropValue, spec: dict[str, Any] | None, snapshot: Compil
     return normalize_string(text, spec, snapshot)
 
 
+def has_lookup(snapshot: CompiledOntology, key: str) -> bool:
+    spec = snapshot.properties.get(key)
+    return spec is not None and spec.lookup is not None
+
+
+def lookup_value(pv: PropValue, result: Result, key: str, normalized: dict[str, PropValue],
+                 snapshot: CompiledOntology) -> Result:
+    """값 표 적용. '해당 없음' 명시와 null 표기는 원문의 판단이라 건드리지 않는다."""
+    if pv["presence"] == "stated_none" or result.null_token:
+        return result
+    lookup = snapshot.properties[key].lookup
+    assert lookup is not None
+    key_pv = normalized.get(lookup.key)
+    blank_by_human = pv["presence"] == "not_found" and "human" in pv["evidence"]["methods"]
+    return apply_lookup(result, prop_key=key, raw=raw_of(pv), key_value=key_pv["value"] if key_pv else None,
+                        blank_by_human=blank_by_human, snapshot=snapshot)
+
+
 def to_prop(pv: PropValue, result: Result) -> PropValue:
     evidence = pv["evidence"]
     methods = evidence["methods"] if "code" in evidence["methods"] else [*evidence["methods"], "code"]
@@ -73,10 +93,16 @@ def normalize(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[s
     snapshot = require(ctx.ontology, "ontology").load(state["ontology_version"])
     specs = {s["prop_key"]: s for s in state.get("property_specs") or []}
     merged = {**(state.get("extracted") or {}), **(state.get("overrides") or {})}
-    normalized: dict[str, PropValue] = {}
-    issues: list[Issue] = []
-    for key, pv in merged.items():
+    done: dict[str, PropValue] = {}
+    found: dict[str, list[Issue]] = {}
+    # 값 표(lookup)가 있는 속성은 key 속성의 정규화 값을 보므로 나중에 처리한다(KAN-104). 결과 순서는 원래 키 순서다
+    for key in sorted(merged, key=lambda k: has_lookup(snapshot, k)):
+        pv = merged[key]
         result = normalize_value(pv, specs.get(key), snapshot, cfg)
-        normalized[key] = to_prop(pv, result)
-        issues += [make_issue("normalize", code, key, message, data=data) for code, message, data in result.issues]
+        if key in specs and has_lookup(snapshot, key):
+            result = lookup_value(pv, result, key, done, snapshot)
+        done[key] = to_prop(pv, result)
+        found[key] = [make_issue("normalize", code, key, message, data=data) for code, message, data in result.issues]
+    normalized = {key: done[key] for key in merged}
+    issues = [issue for key in merged for issue in found[key]]
     return {"normalized": normalized, "issues_by_stage": {"normalize": issues}}

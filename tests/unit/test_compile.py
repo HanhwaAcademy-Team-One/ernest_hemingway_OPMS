@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.6.0"
+    assert compiled.version == "0.7.0"
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 
@@ -102,7 +102,10 @@ def test_two_none_concepts_in_scheme(src: Path) -> None:
 
 def test_unknown_rule_type_and_bad_rule_values(src: Path) -> None:
     def break_rules(d: dict[str, Any]) -> None:
-        d["rules"][0]["then"]["in"] = ["보통"]
+        # 원본에 conditional_in 규칙이 없다(KAN-104에서 m8_pitch를 피치 표로 옮김). 값이 틀린 규칙을 직접 넣는다
+        d["rules"].append({"id": "bad_values", "type": "conditional_in", "applies_to": "Bolt", "severity": "warning",
+                           "message": "x", "when": {"prop": "threadSize", "in": ["M8"]},
+                           "then": {"prop": "pitch", "in": ["보통"]}})
         d["rules"].append({"id": "x", "type": "range_between", "applies_to": "Bolt", "severity": "warning",
                            "message": "x"})
 
@@ -148,7 +151,7 @@ def test_required_properties_and_rules_per_leaf() -> None:
     assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade"}
     flange = {p for p, e in compiled.classes["HexFlangeBolt"].properties.items() if e.required}
     assert flange == required | {"flangeDiameter"}
-    assert compiled.classes["HexBolt"].rules == ["length_over_300", "m8_pitch"]
+    assert compiled.classes["HexBolt"].rules == ["length_over_300"]  # m8_pitch는 피치 표로 옮겼다(KAN-104)
 
 
 def test_terms_include_codes_labels_and_csv() -> None:

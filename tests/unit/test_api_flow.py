@@ -180,15 +180,15 @@ def test_patch_after_apply_is_not_mixed_into_apply(make: ApiFactory) -> None:
     rid = draft["review_id"]
     api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": NEW_SPEC03})
     apply = api.post(rid, "apply", **round_of(draft))
-    late = api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": {"pitch": "1.25"}})  # 실행 전
-    assert late.status_code == 200 and late.json()["pending_edits"] == {"pitch": "1.25"}
+    late = api.client.patch(f"/api/v1/drafts/{rid}", json={**round_of(draft), "edits": {"pitch": "1.0"}})  # 실행 전
+    assert late.status_code == 200 and late.json()["pending_edits"] == {"pitch": "1.0"}
     api.run()
     request = api.ops.get_action(apply.json()["action_id"])
     assert request is not None and request["request"]["edits"] == NEW_SPEC03
     after = DraftView.model_validate(api.draft(rid))
-    assert after.review_round == 2 and after.pending_edits == {"pitch": "1.25"} and after.pending_edits_stale
+    assert after.review_round == 2 and after.pending_edits == {"pitch": "1.0"} and after.pending_edits_stale
     pitch = next(p for p in after.properties if p.prop_key == "pitch")
-    assert pitch.value is None  # 반영되지 않았다
+    assert pitch.value == 1.25  # 반영되지 않았다(M8 피치 생략의 관례값 그대로, KAN-104)
 
 
 def test_draft_reads_previous_round_while_job_runs(make: ApiFactory) -> None:

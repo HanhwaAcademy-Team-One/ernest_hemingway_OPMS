@@ -269,7 +269,7 @@ def revalidation_impacts(old: CompiledOntology | None, new: CompiledOntology,
 
 def _error_keys(snapshot: CompiledOntology, class_code: str, values: dict[str, Any]) -> set[str]:
     """error 등급 위반의 식별 문자열. 형식은 "속성(이슈 코드)"로 고정한다("length(out_of_range)",
-    규칙 위반은 "pitch(cross_rule, 규칙 m8_pitch)"). 보고 문장은 그 앞에 "클래스."를 붙인다("HexBolt.length(out_of_range)")."""
+    규칙 위반은 "length(cross_rule, 규칙 length_over_300)", 값 표 위반은 "pitch(cross_rule)"). 보고 문장은 그 앞에 "클래스."를 붙인다("HexBolt.length(out_of_range)")."""
     kept, _ = snapshot.project(class_code, values)
     out: set[str] = set()
     for issue in snapshot.validate(class_code, kept):

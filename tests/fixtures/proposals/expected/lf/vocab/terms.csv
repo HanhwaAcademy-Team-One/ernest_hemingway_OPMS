@@ -21,4 +21,10 @@ property,strengthGrade,강도 구분,ko
 property,strengthGrade,Property class,en
 property,length,전장,ko
 property,flangeDiameter,플랜지 경,ko
+concept,Coarse,보통나사,ko
+concept,Coarse,병목,ko
+concept,Coarse,Coarse thread,en
+concept,Fine,가는나사,ko
+concept,Fine,세목,ko
+concept,Fine,Fine thread,en
 class,HexNut,6각너트,ko

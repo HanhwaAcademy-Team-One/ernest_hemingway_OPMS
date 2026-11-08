@@ -16,7 +16,8 @@ from pydantic import ValidationError
 
 from registry.issues import ISSUE_CODES
 from registry.ontology.compiled import (
-    CompiledClass, CompiledConcept, CompiledOntology, CompiledProperty, CompiledRule, CompiledUnit, EffectiveProperty,
+    CompiledClass, CompiledConcept, CompiledLookup, CompiledOntology, CompiledProperty, CompiledRule, CompiledUnit,
+    EffectiveProperty,
     KeyProperty, TermEntry, TermTarget, content_hash,
 )
 from registry.ontology.rules.base import plugins, referenced_props, spec_model
@@ -112,6 +113,8 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
             _regex_ok(prop.pattern, f"{where}.pattern", errors)
         for i, vp in enumerate(prop.value_patterns):
             _regex_ok(vp.match, f"{where}.value_patterns[{i}]", errors)
+        if prop.lookup is not None:
+            _check_lookup(src, key, errors)
 
     _check_classes(src, errors)
     _check_constraints(src, errors)
@@ -127,6 +130,47 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
             errors.append(f"units.csv: 단위 {unit.unit!r}이(가) {seen_units[norm]!r}와 같은 표기다")
         seen_units[norm] = unit.unit
     return _check_rules(src, errors)
+
+
+def _check_lookup(src: SourceFiles, owner: str, errors: list[str]) -> None:
+    """값 표(KAN-104): 자기 자료형은 decimal, key는 string·concept 속성(concept면 줄 이름은 개념 코드), 열은 scheme의 개념,
+    값은 양수이고 줄 안에서 두 열에 겹치지 않는다."""
+    where = f"properties.{owner}.lookup"
+    lookup = src.properties[owner].lookup
+    assert lookup is not None
+    if src.properties[owner].datatype != "decimal":
+        errors.append(f"{where}: 값 표는 decimal 속성만 쓴다")
+    key_spec = src.properties.get(lookup.key)
+    if key_spec is None or lookup.key == owner:
+        errors.append(f"{where}.key: 속성 {lookup.key!r}을(를) 쓸 수 없다(없거나 자기 자신)")
+    elif key_spec.datatype not in BLOCKING_DATATYPES:
+        errors.append(f"{where}.key: {lookup.key}은(는) string·concept 속성이어야 한다({key_spec.datatype})")
+    columns = {c.code for c in src.concepts if c.scheme == lookup.scheme}
+    if not columns:
+        errors.append(f"{where}.scheme: 개념 체계 {lookup.scheme!r}이(가) concepts.csv에 없다")
+    if lookup.default is not None and lookup.default not in columns:
+        errors.append(f"{where}.default: {lookup.default!r}은(는) 체계 {lookup.scheme}의 개념이 아니다")
+    if not lookup.table:
+        errors.append(f"{where}.table: 비어 있다")
+    for key_value, row in lookup.table.items():
+        _check_lookup_row(src, lookup, f"{where}.table.{key_value}", key_value, row, columns, errors)
+
+
+def _check_lookup_row(src: SourceFiles, lookup: Any, where: str, key_value: str, row: dict[str, list[float]],
+                      columns: set[str], errors: list[str]) -> None:
+    # string key의 형식(pattern)은 보지 않는다(conditional_in의 값 목록과 같다). 형식에 맞지 않는 줄은 쓰이지 않을 뿐이다
+    key_spec = src.properties.get(lookup.key)
+    if key_spec is not None and key_spec.datatype == "concept" and key_value not in {c.code for c in src.concepts}:
+        errors.append(f"{where}: {key_value!r}이(가) 개념 코드가 아니다")
+    seen: set[float] = set()
+    for column, values in row.items():
+        if column not in columns:
+            errors.append(f"{where}: 열 {column!r}은(는) 체계 {lookup.scheme}의 개념이 아니다")
+        if not values or any(v <= 0 for v in values):
+            errors.append(f"{where}.{column}: 값은 양수 하나 이상이다")
+        if seen & set(values):
+            errors.append(f"{where}.{column}: 같은 값이 두 열에 있다({sorted(seen & set(values))})")
+        seen |= set(values)
 
 
 def _check_classes(src: SourceFiles, errors: list[str]) -> None:
@@ -332,6 +376,10 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
 
     for code, data in built.items():
         _check_flattened(code, data, built, rules, errors)
+        for prop in data["properties"]:
+            lookup = src.properties[prop].lookup if prop in src.properties else None
+            if lookup is not None and lookup.key not in data["properties"]:
+                errors.append(f"classes.{code}.{prop}: 값 표의 key {lookup.key}이(가) 이 클래스의 속성이 아니다")
         siblings = [s for s in children.get(data["parent"] or "", []) if s != code and built[s]["leaf"]]
         markers = {p for s in siblings for p in built[s]["distinguishing"]} - set(data["properties"])
         data["sibling_markers"] = sorted(markers) if data["leaf"] else []
@@ -347,6 +395,7 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
                 assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                 value_patterns=[vp.model_dump() for vp in p.value_patterns],
                 terms=_norm_set([key, p.label.ko, p.label.en, *prop_texts.get(key, [])]),
+                lookup=_compiled_lookup(p.lookup),
             ) for key, p in sorted(src.properties.items())
         },
         "concepts": {
@@ -363,6 +412,14 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
             for r in sorted(rules, key=lambda r: r.id)
         },
     }
+
+
+def _compiled_lookup(lookup: Any) -> CompiledLookup | None:
+    """값 표를 정렬해 옮긴다(key 값·열은 키 정렬 JSON이 맡고, 값 목록은 여기서 내림차순)."""
+    if lookup is None:
+        return None
+    table = {k: {col: sorted(set(vals), reverse=True) for col, vals in row.items()} for k, row in lookup.table.items()}
+    return CompiledLookup(key=lookup.key, scheme=lookup.scheme, default=lookup.default, table=table)
 
 
 def _check_flattened(code: str, data: dict[str, Any], built: dict[str, dict[str, Any]], rules: list[RuleBase],
