@@ -30,6 +30,16 @@ TEST_ENV = {
 }
 
 
+def with_auto_confirm(settings: Settings, enabled: bool, **changes: Any) -> Settings:
+    """settings.split.auto_confirm만 바꾼 사본(11/09 분할 자동 확정). 테스트가 쓰는 설정의 기본은 enabled=False다: 다중 후보 문서가
+    분할 확인 대기로 끝나는 수동 확인 경로(M17)를 기본으로 검증하고, 자동 확정을 보는 테스트만 enabled=True로 켠다.
+    resolve_ambiguous도 기본은 끈다: 애매한 분할을 규칙의 추천대로 넘기는 경로(11/09 확장)는 그것을 보는 테스트만 켠다
+    (켜려면 resolve_ambiguous=True). 그래서 enabled만 켠 테스트는 '애매함 없는 분할만 자동 확정'(이전 단계)을 그대로 본다.
+    운영 기본값(settings.yaml은 둘 다 true)은 test_config와 자동 확정 테스트가 따로 본다."""
+    auto = settings.split.auto_confirm.model_copy(update={"enabled": enabled, "resolve_ambiguous": False, **changes})
+    return settings.model_copy(update={"split": settings.split.model_copy(update={"auto_confirm": auto})})
+
+
 @lru_cache(maxsize=1)
 def part_no_format() -> PartNoFormat:
     """테스트가 저장소(InMemoryProductRepo·Neo4jProductRepo)와 seed load에 넘기는 품번 형식. 테스트의 형식은 여기 한 곳에서 얻는다.
@@ -71,7 +81,7 @@ def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def settings() -> Settings:
-    return load_settings(environ=TEST_ENV, dotenv_path=None)
+    return with_auto_confirm(load_settings(environ=TEST_ENV, dotenv_path=None), enabled=False)
 
 
 @pytest.fixture

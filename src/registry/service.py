@@ -7,7 +7,8 @@
 
 CR-012(한 문서 여러 부품): 시작(start_document·start_run·thread 없는 retry_run)은 그래프 앞에서 계획 단계(planning.plan_document)를
 지난다. 여러 부품일 수 있는 문서는 분할 확인 대기(RunResult.plan_pending)로 끝나고 그래프를 돌리지 않는다. 확인(confirm_split)이
-형제 검토 건을 만든다. 평가 target이 쓰는 prepare_run은 계획을 지나지 않는다.
+형제 검토 건을 만든다. 분할 확인이 필요한 문서도 split.auto_decision이 결정을 내면(애매함 없는 분할, 또는 애매하지만 규칙의 추천을 따른다)
+계획 단계가 확인까지 자동으로 하고(plan_auto_confirmed) 그래프를 돌리지 않고 끝난다: 후보 1과 형제는 uploaded로 남아 자동 시작이 이어 처리한다. 평가 target이 쓰는 prepare_run은 계획을 지나지 않는다.
 
 CR-004(재확인 표시): dedupe 노드가 시작되는 순간(tasks 모드 시작 이벤트, 노드 함수보다 먼저) 신규 품번 사건의 워터마크를 읽고,
 interrupt에서 멈추면 payload와 한 트랜잭션에서 검토 대기 묶음·dedupe 범위·워터마크를 쓴다(D3, 6.2절).
@@ -90,6 +91,8 @@ class RunResult:
     payload: dict[str, Any] | None  # interrupt에서 멈췄으면 그 payload
     state: dict[str, Any]
     plan_pending: bool = False  # 분할 확인 대기로 그래프를 돌리지 않고 끝났다(CR-012, 내부 값. 계약 아님). status는 uploaded
+    # 계획 단계에서 분할안을 자동 확정하고(애매함 없는 분할, 또는 애매하지만 규칙의 추천대로 넘김) 그래프를 돌리지 않고 끝났다(11/09). plan_pending도 참이다(문서의 계획이 확정이다)
+    plan_auto_confirmed: bool = False
 
 
 def _thread(review_id: str) -> RunnableConfig:
@@ -247,7 +250,7 @@ def _plan_pending(ops: OpsRepo, own: _OwnStatuses, task: ReviewTaskRecord, pendi
         ops.transition_review_task(task["review_id"], from_={"processing"}, to="uploaded", current_stage=None)
     own.last = "uploaded"
     return RunResult(review_id=task["review_id"], review_no=task["review_no"], status="uploaded", payload=None, state={},
-                     plan_pending=True)
+                     plan_pending=True, plan_auto_confirmed=pending.auto_confirmed)
 
 
 def _drive_steps(graph: Graph, ctx: RegistryContext, own: _OwnStatuses, task: ReviewTaskRecord, graph_input: Any,
