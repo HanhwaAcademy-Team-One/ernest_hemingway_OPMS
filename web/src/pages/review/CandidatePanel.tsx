@@ -7,6 +7,8 @@ import type { CandidateSummary } from '../../contract.gen';
 import { ErrorBanner, Icon, StatusChip, asError, btnClass, type ShownError } from '../../components/ui';
 import { reviewPath } from '../../lib/paths';
 
+const BODY_ID = 'candidate-panel-body';
+
 function CandidateTable({ candidates, currentReviewId }: { candidates: CandidateSummary[]; currentReviewId: string }) {
   return (
     <div className="overflow-x-auto">
@@ -46,6 +48,7 @@ function CandidateTable({ candidates, currentReviewId }: { candidates: Candidate
 export default function CandidatePanel({ docId, currentReviewId }: { docId: string; currentReviewId: string }) {
   const [candidates, setCandidates] = useState<CandidateSummary[] | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
+  const [open, setOpen] = useState(false); // 후보가 많으면 목록이 검토 내용을 밀어내므로 접어 둔다
 
   useEffect(() => {
     let alive = true;
@@ -60,12 +63,19 @@ export default function CandidatePanel({ docId, currentReviewId }: { docId: stri
 
   return (
     <section aria-label="같은 문서의 후보" className="rounded-lg bg-surface-container-lowest shadow-sm overflow-hidden">
-      <div className="flex items-center gap-space-xs p-space-md font-body-md-bold text-body-md-bold text-on-surface">
-        <Icon name="call_split" size={18} className="text-primary" />이 문서의 후보{candidates ? ` ${candidates.length}개` : ''}
-      </div>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={BODY_ID}
+        className="flex w-full items-center gap-space-xs p-space-md text-left font-body-md-bold text-body-md-bold text-on-surface hover:bg-slate-bg transition-colors">
+        <Icon name="call_split" size={18} className="text-primary" />
+        <span className="flex-1">이 문서의 후보{candidates ? ` ${candidates.length}개` : ''}</span>
+        <Icon name={open ? 'expand_less' : 'expand_more'} size={18} className="text-outline" />
+      </button>
       <ErrorBanner error={error} />
-      {!candidates && !error && <p className="px-space-md pb-space-md font-body-sm text-body-sm text-on-surface-variant">불러오는 중…</p>}
-      {candidates && <CandidateTable candidates={candidates} currentReviewId={currentReviewId} />}
+      {open && (
+        <div id={BODY_ID} className="max-h-72 overflow-y-auto">
+          {!candidates && !error && <p className="px-space-md pb-space-md font-body-sm text-body-sm text-on-surface-variant">불러오는 중…</p>}
+          {candidates && <CandidateTable candidates={candidates} currentReviewId={currentReviewId} />}
+        </div>
+      )}
     </section>
   );
 }

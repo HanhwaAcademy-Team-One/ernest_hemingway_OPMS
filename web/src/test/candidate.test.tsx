@@ -144,7 +144,13 @@ describe('검토 화면의 후보 표시', () => {
 
   it('A-03의 candidates가 2개 이상이면 후보 표(번호·표시 이름·상태·클래스·품번)와 각 행의 검토 화면 링크를 보인다', async () => {
     const { calls } = open({ ...info, supplier_part_no_withheld: false }, multi.candidates);
-    const table = within(await screen.findByRole('region', { name: '같은 문서의 후보' }));
+    const panel = await screen.findByRole('region', { name: '같은 문서의 후보' });
+    const toggle = within(panel).getByRole('button', { name: /이 문서의 후보/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false'); // 기본은 접힘: 목록이 길어도 검토 내용을 밀어내지 않는다
+    expect(within(panel).queryByRole('table')).toBeNull();
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const table = within(panel);
     expect(calls.filter((c) => c.path.endsWith('/status'))).toHaveLength(1);
     const [c1, c2] = multi.candidates as [DocumentView['candidates'][number], DocumentView['candidates'][number]];
     const row1 = within(table.getByText(c1.label as string).closest('tr') as HTMLElement);
@@ -155,6 +161,9 @@ describe('검토 화면의 후보 표시', () => {
     const row2 = within(table.getByText(c2.label as string).closest('tr') as HTMLElement);
     expect(row2.getByText('업로드됨')).toBeInTheDocument();
     expect(row2.getAllByText('-').length).toBeGreaterThan(0); // 클래스·품번이 아직 없다
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(panel).queryByRole('table')).toBeNull(); // 다시 접으면 목록이 사라진다
   });
 
 });
