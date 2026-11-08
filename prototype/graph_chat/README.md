@@ -250,6 +250,30 @@ for f in data/specs/*; do uv run registry run "$f"; done   # 검토 대기 건 �
 - `eval_followup.py`: 넘김 **12/12**, 안 넘김 1/6(그대로).
 - 화면 jsdom: `check_card_click.cjs` 9가지, `check_upload_click.cjs` 6가지 그대로 통과(화면 코드는 바꾸지 않았다).
 
+## 모델 고르기 (11/08)
+위쪽 **모델** 칸에서 계획과 답 문장을 쓸 모델을 고른다. 기본은 `.env`의 `LLM_MODEL`(팀 결정 KAN-100: Luna)이고, 고른 값은 이 브라우저에만 기억한다.
+- 고를 수 있는 모델은 서버가 정한다(`GRAPH_CHAT_MODELS`, 기본 Luna·Terra·Sol). 목록 밖의 모델은 LLM을 부르기 전에 422로 거절한다(호출 비용이 걸려 있다).
+- 추론 강도 등 나머지 설정은 settings.llm 그대로다(셋 다 low). 답 머리에 그 답을 쓴 모델 이름이 보인다.
+- 시험도 모델을 고를 수 있다: `CHAT_MODEL=openai:gpt-6.1-sol python eval_site.py 2`(비우면 기본 모델).
+
+### 11/08 비교(같은 프롬프트, 같은 데이터)
+
+| | Luna(기본) | Terra | Sol |
+|---|---|---|---|
+| `eval_site.py` 42회 | 40/42 | **42/42** | **42/42** |
+| └ "hexbolt 파일 검토 건 승인할 수 있어?" 따로 3회 | 0/3 | 3/3 | 3/3 |
+| `eval_followup.py` 넘김 12회 | 12/12 | 12/12 | 11/12(틀린 1회는 날씨 API 연결 실패) |
+| 평균 응답(사이트 시험) | 2.8초 | 3.5초 | 3.3초 |
+
+- 그동안 늘 틀리던 "hexbolt 파일"은 Luna만 육각볼트 분류로 읽었다. Terra·Sol은 파일 이름으로 읽고 맞는 문서 5개를 보여 주며 골라 달라고 했다.
+- 이 질문의 채점이 "후보 2건"으로 고정돼 있어, 업로드로 hexbolt 문서가 5건이 된 뒤에는 맞게 읽어도 틀림이 됐다.
+  다른 질문처럼 실행할 때 사이트 문서 목록에서 세게 고쳤다(위 Terra·Sol 42/42는 고친 채점으로 다시 본 것).
+- Terra·Sol은 동시에 돌려 응답 시간이 조금 부풀었을 수 있다. Sol의 날씨 실패도 두 시험이 동시에 Open-Meteo를 부른 때다.
+- 이 비교는 지금 프롬프트 기준이다. 예전에 프롬프트가 길어지며 이어지는 질문이 9/12로 떨어졌던 일이 모델 탓인지는
+  그 프롬프트로 되돌려 보지 않아 아직 모른다.
+
+화면 확인: `node prototype/graph_chat/check_model_pick.cjs prototype/graph_chat/index.html <jsdom 경로>`(6가지)
+
 ## 안전장치
 1. `check_cypher`: 쓰기·프로시저 키워드, 여러 문장, 내부 라벨(품번 예약·순번·잠금·온톨로지 스냅샷)을 막는다.
 2. READ 트랜잭션: 검사를 지나도 쓰기는 Neo4j가 거부한다(`Neo.ClientError.Statement.AccessMode`).

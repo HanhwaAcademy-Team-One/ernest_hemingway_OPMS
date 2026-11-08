@@ -166,6 +166,7 @@
     .reviewer { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
     .reviewer input { height: 28px; width: 130px; border: 1px solid var(--slate-line); border-radius: 4px; padding: 0 8px; font: inherit; }
     .reviewer input.missing { border-color: var(--err); outline: 2px solid var(--err-soft); }
+    .reviewer select { height: 28px; border: 1px solid var(--slate-line); border-radius: 4px; background: var(--slate-paper); padding: 0 6px; font: inherit; }
 
     .thinking { display: flex; align-items: center; gap: 8px; padding: 12px 14px; color: var(--neutral); }
     .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); animation: breathe 1s ease-in-out infinite; }
@@ -267,6 +268,9 @@
       <header class="topbar">
         <h1>부품 그래프에 물어보기</h1>
         <div class="topbar-right">
+          <label class="reviewer" title="질문의 계획과 답 문장을 쓸 모델입니다. 기본은 팀이 정한 모델이고, 바꾸면 다음 질문부터 적용됩니다">모델
+            <select id="model" disabled><option value="">기본</option></select>
+          </label>
           <label class="reviewer" title="승인·반려 같은 실행에 검토자로 기록됩니다(뒤에 ' · 챗봇'이 붙습니다)">검토자
             <input id="reviewer" maxlength="190" autocomplete="off" placeholder="이름" />
           </label>
@@ -517,6 +521,25 @@
     }
 
     // 검토자 이름: 이 브라우저에만 기억한다(편의). 저장소가 막혀 있어도 화면은 그대로 쓸 수 있다
+    // 모델 고르기. 목록은 서버(/status)가 준 것만 그리고, 고른 값은 이 브라우저에만 기억한다(서버가 다시 검사한다)
+    const modelSelect = document.querySelector('#model');
+    const modelLabels = new Map();
+    function fillModels(models, fallback) {
+      modelSelect.replaceChildren(...models.map((m, i) => {
+        const o = el('option', '', i === 0 ? `${m.label} (기본)` : m.label);
+        o.value = m.id;
+        modelLabels.set(m.id, m.label);
+        return o;
+      }));
+      let saved = null;
+      try { saved = localStorage.getItem('graphchat.model'); } catch { /* 기억이 없으면 기본 */ }
+      modelSelect.value = models.some((m) => m.id === saved) ? saved : fallback;
+      modelSelect.disabled = false;
+    }
+    modelSelect.addEventListener('change', () => {
+      try { localStorage.setItem('graphchat.model', modelSelect.value); } catch { /* 기억하지 못해도 된다 */ }
+    });
+
     const reviewerInput = document.querySelector('#reviewer');
     try { reviewerInput.value = localStorage.getItem('graphchat.reviewer') ?? ''; } catch { /* 저장소를 못 쓰면 빈 칸으로 둔다 */ }
     reviewerInput.addEventListener('input', () => {
@@ -652,7 +675,8 @@
       virtualBadge.hidden = true;
       head.append(virtualBadge);
       const attempts = result.attempts > 1 ? ` · ${result.attempts}번 시도` : '';
-      head.append(el('span', 'meta', `${result.seconds}초${attempts}`));
+      const used = result.model ? `${modelLabels.get(result.model) ?? result.model} · ` : '';
+      head.append(el('span', 'meta', `${used}${result.seconds}초${attempts}`));
       const answer = el('div', 'answer');
       markText(answer, result.answer, terms);
       card.append(answer);
@@ -748,7 +772,7 @@
       const stop = startThinking();
       scrollDown();
       try {
-        const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, history }) });
+        const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, history, model: modelSelect.value || null }) });
         const payload = await response.json().catch(() => null);
         stop();
         if (!response.ok || !payload) renderError(`답하지 못했습니다: ${typeof payload?.detail === 'string' ? payload.detail : `서버 응답 ${response.status}`}`);
@@ -816,7 +840,8 @@
       const info = await (await fetch('/status')).json();
       const mode = info.mode === 'tools' ? '고정 쿼리+Cypher' : 'Cypher만';
       statusEl.className = 'badge ok';
-      statusEl.replaceChildren(el('span', 'dot'), document.createTextNode(`Neo4j · 부품 ${info.parts} · 클래스 ${info.classes} · ${info.model.replace('openai:', '')} · ${mode}`));
+      statusEl.replaceChildren(el('span', 'dot'), document.createTextNode(`Neo4j · 부품 ${info.parts} · 클래스 ${info.classes} · ${mode}`));
+      fillModels(info.models ?? [], info.model);
     } catch {
       statusEl.className = 'badge err';
       statusEl.replaceChildren(el('span', 'dot'), document.createTextNode('Neo4j 연결 안 됨'));

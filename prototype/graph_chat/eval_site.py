@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -15,6 +16,7 @@ import httpx
 CHAT = "http://127.0.0.1:8001/ask"
 SITE = "http://127.0.0.1:8002/api/v1"
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 2
+MODEL = os.environ.get("CHAT_MODEL") or None  # 비우면 서버 기본 모델(Luna). 예: CHAT_MODEL=openai:gpt-6.1-sol
 
 
 def site(path: str) -> Any:
@@ -36,7 +38,9 @@ def truth() -> dict[str, Any]:
     return {"approvable": queue["counts"]["approvable_total"], "needs": [i["review_no"] for i in needs],
             "all": [i["review_no"] for i in queue["items"]],
             "rv3_blockers": site(f"/drafts/{rv3['review_id']}")["approve_blockers"],
-            "version": site("/ontology/versions")["items"][0]["version"]}
+            "version": site("/ontology/versions")["items"][0]["version"],
+            # 파일 이름에 hexbolt가 든 문서 수. 업로드할 때마다 늘어서 고정값(2)으로 두면 맞게 읽어도 틀림이 됐다(11/08, 5건)
+            "hexbolt_docs": sum("hexbolt" in d["filename"].lower() for d in site("/documents?size=100")["items"])}
 
 
 Check = Callable[[dict[str, Any], dict[str, Any]], bool]
@@ -72,12 +76,12 @@ CASES: list[tuple[list[str], Check]] = [
     (["rv-0006 중복 다시 확인할 수 있어?"], lambda d, t: tool(d) == "review_detail"),
     (["판단 기다리는 온톨로지 제안 있어?"], lambda d, t: tool(d) == "ontology_proposals"
      and (d["params"] or {}).get("args", {}).get("status") == "draft"),
-    (["hexbolt 파일 검토 건 승인할 수 있어?"], lambda d, t: d["route"] == "site" and len(d["result_refs"]) == 2 and "골라" in d["answer"]),
+    (["hexbolt 파일 검토 건 승인할 수 있어?"], lambda d, t: d["route"] == "site" and len(d["result_refs"]) == t["hexbolt_docs"] and "골라" in d["answer"]),
 ]
 
 
 def ask(question: str, history: list[dict[str, Any]]) -> dict[str, Any]:
-    response = httpx.post(CHAT, json={"question": question, "history": history}, timeout=120)
+    response = httpx.post(CHAT, json={"question": question, "history": history, "model": MODEL}, timeout=120)
     response.raise_for_status()
     return response.json()
 

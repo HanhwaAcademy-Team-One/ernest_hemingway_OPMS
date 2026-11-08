@@ -1,5 +1,7 @@
 """이어지는 질문 비교(앞 대화 넘김 2회 vs 안 넘김 1회). 8001 서버와 일회용 Neo4j가 켜져 있어야 한다. 정답은 부품 목록에서 손으로 계산했다."""
-import json, httpx
+import json, os, httpx
+
+MODEL = os.environ.get("CHAT_MODEL") or None  # 비우면 서버 기본 모델(Luna). 예: CHAT_MODEL=openai:gpt-6.1-sol
 
 BOLTS = {f"P-{i:011d}" for i in range(1, 16)}
 SCM435 = {"P-00000000002","P-00000000007","P-00000000008","P-00000000009","P-00000000011","P-00000000013","P-00000000014","X-NUT-003","X-NUT-006","X-WSH-004"}
@@ -39,7 +41,7 @@ PAIRS = [
 ]
 
 def ask(q, history):
-    r = httpx.post("http://127.0.0.1:8001/ask", json={"question": q, "history": history}, timeout=120)
+    r = httpx.post("http://127.0.0.1:8001/ask", json={"question": q, "history": history, "model": MODEL}, timeout=120)
     r.raise_for_status(); return r.json()
 
 def turn(q, d):

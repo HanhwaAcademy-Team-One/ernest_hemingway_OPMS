@@ -50,6 +50,10 @@ MAX_TURN_CYPHER_CHARS = 4000
 HERE = Path(__file__).parent
 # tools: 맞는 부품 질문은 고정 쿼리 도구로(기본). cypher: 모든 질문을 LLM이 쓴 Cypher로(비교 실험용)
 MODE = os.environ.get("GRAPH_CHAT_MODE", "tools")
+# 화면에서 고를 수 있는 모델. 기본은 .env의 LLM_MODEL(팀 결정 KAN-100: Luna)이고, 목록 밖의 값은 받지 않는다(호출 비용이 걸려 있다).
+# 추론 강도 등 나머지 설정은 settings.llm 그대로다(모두 low)
+MODEL_CHOICES = tuple(m.strip() for m in os.environ.get(
+    "GRAPH_CHAT_MODELS", "openai:gpt-6-luna,openai:gpt-6.1-terra,openai:gpt-6.1-sol").split(",") if m.strip())
 if MODE not in ("tools", "cypher"):
     raise SystemExit(f"GRAPH_CHAT_MODE는 tools 또는 cypher다: {MODE!r}")
 EMPTY_RESULT_ANSWER = "이 쿼리로 조회한 결과는 0건입니다. 정말 없는 것인지 쿼리가 잘못된 것인지는 아래 Cypher를 확인해 주세요."
@@ -333,10 +337,12 @@ class Turn(BaseModel):
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     history: list[Turn] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
+    model: str | None = Field(default=None, max_length=64)  # 비우면 기본 모델. 값은 model_choices() 안에서만 받는다
 
 
 class AskOut(BaseModel):
     answer: str
+    model: str | None = None  # 계획과 답 문장을 쓴 모델. 업로드 카드처럼 LLM을 부르지 않은 답은 None
     answerable: bool
     route: str
     reason: str
@@ -658,7 +664,22 @@ def plan_system_prompt() -> str:
     return PLAN_SYSTEM.format(routes=routes, model=GRAPH_MODEL, vocabulary=json.dumps(vocabulary(), ensure_ascii=False))
 
 
-def write_plan(question: str, history: list[Turn], previous: str | None, error: str | None) -> Plan:
+def model_choices() -> tuple[str, ...]:
+    """기본 모델이 맨 앞. 기본 모델이 목록에 없어도 넣는다."""
+    default = get_settings().LLM_MODEL
+    return (default, *(m for m in MODEL_CHOICES if m != default))
+
+
+def model_label(model: str) -> str:
+    """openai:gpt-6.1-terra → Terra. 화면 표시용."""
+    return model.rsplit("-", 1)[-1].capitalize()
+
+
+def chat_model(model: str) -> Any:
+    return get_chat_model(get_settings().model_copy(update={"LLM_MODEL": model}))
+
+
+def write_plan(question: str, history: list[Turn], previous: str | None, error: str | None, model: str) -> Plan:
     messages = [("system", plan_system_prompt())]
     if history:
         # 앞 대화는 JSON 블록으로만 넣는다(화면에서 온 값이라 데이터다)
@@ -667,7 +688,7 @@ def write_plan(question: str, history: list[Turn], previous: str | None, error: 
     messages.append(("human", question))
     if previous is not None:
         messages.append(("human", f"앞선 계획이 실패했다. 고쳐서 다시 내라.\n계획: {previous}\n오류: {error}"))
-    return structured(get_chat_model(get_settings()), Plan).invoke(messages)
+    return structured(chat_model(model), Plan).invoke(messages)
 
 
 def execute(plan: Plan) -> dict[str, Any]:
@@ -704,7 +725,7 @@ def execute(plan: Plan) -> dict[str, Any]:
     return {"rows": rows, "truncated": truncated, "cypher": plan.cypher, "params": None, "graph": None}
 
 
-def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], truncated: bool,
+def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], truncated: bool, model: str,
                  facts: dict[str, Any] | None = None) -> str:
     # purpose(조회 계획의 설명)가 없으면 '너트가 없는 볼트'처럼 조건으로 걸러진 행을 보고도 확인할 수 없다고 답한다
     data: dict[str, Any] = {"question": question, "query_purpose": purpose, "row_count": len(rows), "truncated": truncated,
@@ -712,11 +733,12 @@ def write_answer(question: str, purpose: str, rows: list[dict[str, Any]], trunca
     if facts:
         data["facts"] = facts
     payload = json.dumps(data, ensure_ascii=False)
-    result = structured(get_chat_model(get_settings()), GraphAnswer).invoke([("system", ANSWER_SYSTEM), ("human", payload)])
+    result = structured(chat_model(model), GraphAnswer).invoke([("system", ANSWER_SYSTEM), ("human", payload)])
     return result.answer
 
 
-def ask(question: str, history: list[Turn] | None = None) -> AskOut:
+def ask(question: str, history: list[Turn] | None = None, model: str | None = None) -> AskOut:
+    model = model or get_settings().LLM_MODEL
     started = time.monotonic()
     previous: str | None = None
     error: str | None = None
@@ -726,12 +748,12 @@ def ask(question: str, history: list[Turn] | None = None) -> AskOut:
                                     "action_card": None, "rows": [],
                                     "truncated": False, "virtual_terms": [], "result_parts": [], "result_refs": [],
                                     "followup_parts": plan.part_nos if plan and plan.route != "none" else []}
-        return AskOut(answer=answer, answerable=plan is not None and plan.route != "none",
+        return AskOut(answer=answer, model=model, answerable=plan is not None and plan.route != "none",
                       route=plan.route if plan else "failed", reason=plan.reason if plan else (error or ""),
                       attempts=attempt, seconds=round(time.monotonic() - started, 1), **{**defaults, **result})
 
     for attempt in range(1, MAX_CYPHER_ATTEMPTS + 1):
-        plan = write_plan(question, history or [], previous, error)
+        plan = write_plan(question, history or [], previous, error, model)
         if plan.route == "none":
             # 거절 문장에도 가상 클래스 이름이 나올 수 있어 가상 클래스 이름·코드는 늘 보낸다
             return out(plan.reason, plan, attempt, virtual_terms=virtual_terms(get_driver(), []))
@@ -775,10 +797,10 @@ def ask(question: str, history: list[Turn] | None = None) -> AskOut:
         elif plan.route == "site":
             # 사이트 응답은 행이 없어도 요약(건수·상태)이 답이 될 수 있다
             facts = result["site"]["facts"]
-            answer = write_answer(question, plan.reason, rows, result["truncated"], facts) if rows or facts else \
+            answer = write_answer(question, plan.reason, rows, result["truncated"], model, facts) if rows or facts else \
                 "사이트 API가 빈 결과를 돌려줬습니다."
         else:
-            answer = write_answer(question, plan.reason, rows, result["truncated"]) if rows else EMPTY_RESULT_ANSWER
+            answer = write_answer(question, plan.reason, rows, result["truncated"], model) if rows else EMPTY_RESULT_ANSWER
         facts = (result.get("site") or {}).get("facts")
         return out(answer, plan, attempt, virtual_terms=virtual_terms(get_driver(), rows),
                    result_parts=result_parts(get_driver(), plan.route, rows), result_refs=result_refs(rows, facts), **result)
@@ -799,7 +821,8 @@ def status() -> dict[str, Any]:
     with get_driver().session(default_access_mode=READ_ACCESS) as session:
         parts = session.run("MATCH (p:Part) RETURN count(p) AS n").single()["n"]
         classes = session.run("MATCH (c:Class) RETURN count(c) AS n").single()["n"]
-    return {"model": settings.LLM_MODEL, "parts": parts, "classes": classes, "mode": MODE}
+    return {"model": settings.LLM_MODEL, "models": [{"id": m, "label": model_label(m)} for m in model_choices()],
+            "parts": parts, "classes": classes, "mode": MODE}
 
 
 class ExecuteIn(BaseModel):
@@ -907,8 +930,10 @@ def get_execute(action_id: str, action: str, review_no: str) -> ExecuteOut:
 
 @app.post("/ask", response_model=AskOut)
 def post_ask(body: AskIn) -> AskOut:
+    if body.model is not None and body.model not in model_choices():
+        raise HTTPException(status_code=422, detail=f"고를 수 없는 모델입니다: {body.model}")
     try:
-        return ask(body.question, body.history)
+        return ask(body.question, body.history, body.model)
     except Neo4jError as exc:
         log.exception("Neo4j 오류")
         raise HTTPException(status_code=503, detail=f"Neo4j 오류: {exc.code}") from exc
