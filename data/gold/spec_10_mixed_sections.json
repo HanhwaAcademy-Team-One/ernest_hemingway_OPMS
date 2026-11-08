@@ -57,7 +57,7 @@
         "length": 45.0,
         "material": "SUS304",
         "surfaceTreatment": "ZincPlated",
-        "pitch": null,
+        "pitch": 1.5,
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -153,8 +153,8 @@
               "raw_unit": null
             },
             "pitch": {
-              "value": null,
-              "unit": null,
+              "value": 1.5,
+              "unit": "mm",
               "raw_value": null,
               "raw_unit": null
             },
@@ -216,7 +216,7 @@
         "material": "SUS304",
         "surfaceTreatment": "ZincPlated",
         "flangeDiameter": 21.0,
-        "pitch": null,
+        "pitch": 1.5,
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -321,8 +321,8 @@
               "raw_unit": "mm"
             },
             "pitch": {
-              "value": null,
-              "unit": null,
+              "value": 1.5,
+              "unit": "mm",
               "raw_value": null,
               "raw_unit": null
             },

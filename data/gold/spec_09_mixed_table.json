@@ -84,7 +84,7 @@
         "length": 60.0,
         "material": "SUS304",
         "surfaceTreatment": "Plain",
-        "pitch": null,
+        "pitch": 1.75,
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -169,8 +169,8 @@
               "raw_unit": null
             },
             "pitch": {
-              "value": null,
-              "unit": null,
+              "value": 1.75,
+              "unit": "mm",
               "raw_value": null,
               "raw_unit": null
             },
@@ -231,7 +231,7 @@
         "length": 80.0,
         "material": "SCM435",
         "surfaceTreatment": "ZincPlated",
-        "pitch": null,
+        "pitch": 2.0,
         "strengthGrade": "10.9",
         "widthAcrossFlats": null
       },
@@ -314,8 +314,8 @@
               "raw_unit": null
             },
             "pitch": {
-              "value": null,
-              "unit": null,
+              "value": 2.0,
+              "unit": "mm",
               "raw_value": null,
               "raw_unit": null
             },
@@ -376,7 +376,7 @@
         "length": 60.0,
         "material": "SUS304",
         "surfaceTreatment": "Plain",
-        "pitch": null,
+        "pitch": 1.75,
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -460,8 +460,8 @@
               "raw_unit": null
             },
             "pitch": {
-              "value": null,
-              "unit": null,
+              "value": 1.75,
+              "unit": "mm",
               "raw_value": null,
               "raw_unit": null
             },
@@ -523,7 +523,7 @@
         "material": "SUS304",
         "surfaceTreatment": "ZincPlated",
         "flangeDiameter": 21.0,
-        "pitch": null,
+        "pitch": 1.5,
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -613,8 +613,8 @@
               "raw_unit": "mm"
             },
             "pitch": {
-              "value": null,
-              "unit": null,
+              "value": 1.5,
+              "unit": "mm",
               "raw_value": null,
               "raw_unit": null
             },
