@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from registry.planning import AUTO_SPLIT_AMBIGUOUS_REVIEWER
 from registry.proposals.draft import escape_text
 from registry.split import REASON_MESSAGES, CandidatePlan, SplitOption, SplitProposal
 from registry.stores.doc_plan import FIRST_CANDIDATE_NO, PLAN_PROPOSED, DocPlanRecord
@@ -65,11 +66,21 @@ def proposal_lines(doc: SourceDocRecord, plan: DocPlanRecord) -> list[str]:
 
 
 def auto_confirmed_lines(doc: SourceDocRecord, plan: DocPlanRecord, tasks: Sequence[ReviewTaskRecord]) -> list[str]:
-    """애매함 없는 분할을 확인 없이 확정했을 때(사용자 결정 11/09)의 출력: 자동 확정 안내, 확정된 분할안과 결정, 후보 표, 다음 명령."""
-    return [f"분할 자동 확정: 애매함 없이 나뉘어 확인 없이 후보 {len(tasks)}개를 만들었습니다. 잘못 나뉜 후보는 검토에서 반려하세요",
-            *proposal_lines(doc, plan), *candidate_lines(tasks),
+    """분할을 확인 없이 확정했을 때(사용자 결정 11/09)의 출력: 자동 확정 안내, 확정된 분할안과 결정, 후보 표, 다음 명령.
+    애매함을 규칙의 추천대로 넘겼으면(결정자 AUTO_SPLIT_AMBIGUOUS_REVIEWER) 애매했다는 것과 그 이유를 안내에 드러낸다."""
+    return [*_auto_headline(plan, len(tasks)), *proposal_lines(doc, plan), *candidate_lines(tasks),
             f"처리: 서버 자동 시작이 켜져 있으면 서버가 후보 번호 순으로 이어 처리합니다. 이 명령으로 처리하려면: "
             f"{RUN_USAGE.format(doc=doc['doc_no'])}"]
+
+
+def _auto_headline(plan: DocPlanRecord, count: int) -> list[str]:
+    if plan.get("plan_decided_by") != AUTO_SPLIT_AMBIGUOUS_REVIEWER:
+        return [f"분할 자동 확정: 애매함 없이 나뉘어 확인 없이 후보 {count}개를 만들었습니다. 잘못 나뉜 후보는 검토에서 반려하세요"]
+    reasons = ", ".join(SplitProposal.from_dict(plan["plan_proposal"] or {}).reasons)
+    if count == 1:
+        return [f"분할 자동 확정: 애매했지만(이유: {reasons}) 규칙이 나누지 않아 문서 전체를 후보 1개로 넘겼습니다. "
+                "여러 부품이 섞여 있을 수 있으니 검토에서 확인하세요"]
+    return [f"분할 자동 확정: 애매했지만(이유: {reasons}) 규칙의 추천대로 후보 {count}개를 만들었습니다. 잘못 나뉜 후보는 검토에서 반려하세요"]
 
 
 def candidate_lines(tasks: Sequence[ReviewTaskRecord]) -> list[str]:

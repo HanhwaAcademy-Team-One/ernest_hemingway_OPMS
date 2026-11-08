@@ -181,7 +181,7 @@ def run(
 
 def _finish(ctx: RegistryContext, result: service.RunResult) -> None:
     """run·retry의 출력. 분할 확인 대기(CR-012)로 끝났으면 그래프를 돌리지 않았으므로 payload 대신 분할안 표와 다음 명령을
-    보인다(종료 코드 0: 오류가 아니라 사람의 확인을 기다리는 정상 상태다). 애매함 없는 분할을 자동 확정했으면(11/09) 확정 안내와
+    보인다(종료 코드 0: 오류가 아니라 사람의 확인을 기다리는 정상 상태다). 분할을 자동 확정했으면(애매함 없는 분할, 또는 애매했지만 규칙의 추천대로 넘김, 11/09) 확정 안내와
     후보 표를 보인다(종료 코드 0, 후보는 uploaded)."""
     if not result.plan_pending:
         _report(result)
