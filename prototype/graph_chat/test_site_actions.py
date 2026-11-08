@@ -120,3 +120,55 @@ def test_execute_reject_needs_reason_and_reviewer() -> None:
         execute(client, card, "김검토", None)
     with pytest.raises(SiteToolRejected):
         execute(client, card, "  ", "NOT_PART")
+
+
+LIMITS = site_actions.UploadLimits(max_bytes=10, max_name_chars=20, max_archive_bytes=30)
+
+
+def test_prepare_upload_checks_limits_before_sending() -> None:
+    card, view = site_actions.prepare_upload("a.md", b"hello", LIMITS)
+    assert card is not None and card.action == "upload" and card.file == ("a.md", b"hello")
+    card, view = site_actions.prepare_upload("../../etc/b.zip", b"z" * 25, LIMITS)
+    assert card is not None and card.action == "upload_batch" and card.file[0] == "b.zip"  # 경로는 떼고 이름만
+    for name, data, why in [("a.pdf", b"x", "올릴 수 있는"), ("a.md", b"x" * 11, "너무 큽니다"), ("a.md", b"", "빈 파일"),
+                            ("x" * 30 + ".md", b"x", "이름")]:
+        card, view = site_actions.prepare_upload(name, data, LIMITS)
+        assert card is None and "card_id" not in view and any(why in r for r in view["reasons"]), name
+
+
+def upload_client(sent: list, status: str = "in_review", duplicate: bool = False) -> SiteClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path))
+        doc = {"doc_id": "D1", "doc_no": "doc-0009", "filename": "a.md", "status": "uploaded", "review_no": None,
+               "duplicate_of": {"doc_no": "doc-0001", "filename": "a.md"} if duplicate else None}
+        if request.url.path == "/api/v1/documents":
+            return httpx.Response(201, json=doc)
+        if request.url.path == "/api/v1/documents/D1/status":
+            return httpx.Response(200, json={**doc, "status": status, "review_no": "rv-0009",
+                                             "review_reasons": {"group": "link_required"}})
+        if request.url.path == "/api/v1/upload-batches":
+            return httpx.Response(201, json={"filename": "b.zip", "documents": [{**doc, "relative_path": "x/a.md", "review_no": None}],
+                                             "skipped": [{"path": "x/.DS_Store", "reason": "system_file"}]})
+        return httpx.Response(404, json={})
+
+    return SiteClient("http://site/api/v1", httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_execute_upload_waits_and_relays_server_group() -> None:
+    sent: list = []
+    card, _ = site_actions.prepare_upload("a.md", b"hello", LIMITS)
+    out = site_actions.execute_upload(upload_client(sent), card)
+    text, refs = site_actions.upload_text(out)
+    assert sent[0] == ("POST", "/api/v1/documents") and refs == ["rv-0009"]
+    assert "기존 품번 연결 필요" in text and "바로" not in text
+
+
+def test_execute_upload_duplicate_and_batch() -> None:
+    card, _ = site_actions.prepare_upload("a.md", b"hello", LIMITS)
+    sent: list = []
+    text, refs = site_actions.upload_text(site_actions.execute_upload(upload_client(sent, duplicate=True), card))
+    # 중복이어도 사이트는 처리한다(11/08 확인: doc-0010이 rv-0010이 됨). 경고만 붙이고 결과를 기다린다
+    assert "같은 파일이 이미 올라와 있습니다: doc-0001" in text and "rv-0009" in text and any(p.endswith("/status") for _, p in sent)
+    card, _ = site_actions.prepare_upload("b.zip", b"zz", LIMITS)
+    text, refs = site_actions.upload_text(site_actions.execute_upload(upload_client([]), card))
+    assert "문서 1개" in text and "시스템 파일" in text and refs == ["doc-0009"]

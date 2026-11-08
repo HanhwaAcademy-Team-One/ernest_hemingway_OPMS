@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from urllib.parse import quote, urlencode
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
 from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
@@ -115,7 +117,8 @@ route를 하나 고른다.
   여러 건을 한꺼번에 실행하라는 요청은 아직 안 된다. none으로 내고 reason에 '한 건씩 요청해 달라'고 적는다.
   쓰기 도구:
 {action_catalog}
-  다시 검사·업로드·온톨로지 제안 판단을 실행시키는 요청은 아직 할 수 없다. none으로 내고 reason에 그렇게 적는다.
+  다시 검사·온톨로지 제안 판단을 실행시키는 요청은 아직 할 수 없다. none으로 내고 reason에 그렇게 적는다.
+  파일을 올려 달라는 요청은 none으로 내고 reason에 '입력창 왼쪽의 파일 버튼으로 파일을 붙여 달라'고 적는다(파일은 대화로 받지 않는다).
 - cypher: 그 밖에 그래프로 답할 수 있는 질문. cypher에 쿼리를 쓰고 도구 입력은 null·빈 목록으로 둔다.
 - none: 모델에 없는 클래스·관계·속성이 필요한 질문.
 """
@@ -800,7 +803,7 @@ def status() -> dict[str, Any]:
 
 class ExecuteIn(BaseModel):
     card_id: str = Field(min_length=1, max_length=64)
-    reviewer: str = Field(min_length=1, max_length=site_actions.MAX_REVIEWER_CHARS)
+    reviewer: str = Field(default="", max_length=site_actions.MAX_REVIEWER_CHARS)  # 검토 조치에만 필요하다(업로드는 받지 않는다)
     reject_reason: str | None = Field(default=None, max_length=32)
 
 
@@ -809,15 +812,61 @@ class ExecuteOut(BaseModel):
     text: str
     action: str | None = None
     review_no: str | None = None
-    view: dict[str, Any] | None = None  # 사이트 API의 ActionView 그대로
+    view: dict[str, Any] | None = None  # 사이트 API의 ActionView·DocumentView·UploadBatchView 그대로
+    pending: bool = False  # 아직 처리 중이면 화면이 recheck 주소로 다시 확인한다
+    recheck: str | None = None
     result_parts: list[str] = []
     result_refs: list[str] = []
 
 
 def execute_out(action: str, review_no: str, view: dict[str, Any]) -> ExecuteOut:
     part_no = (view.get("result") or {}).get("part_no")
+    pending = view["status"] in ("queued", "running")
+    recheck = f"/execute/{quote(view['action_id'], safe='')}?{urlencode({'action': action, 'review_no': review_no})}" if pending else None
     return ExecuteOut(ok=view["status"] != "failed", text=site_actions.result_text(action, review_no, view), action=action,
-                      review_no=review_no, view=view, result_parts=[part_no] if part_no else [], result_refs=[review_no])
+                      review_no=review_no, view=view, pending=pending, recheck=recheck,
+                      result_parts=[part_no] if part_no else [], result_refs=[review_no])
+
+
+def upload_out(action: str, out: dict[str, Any]) -> ExecuteOut:
+    text, refs = site_actions.upload_text(out)
+    doc = out.get("document")
+    pending = bool(doc) and doc["status"] not in site_actions.DOC_DONE
+    failed = bool(doc) and doc["status"] == "failed"
+    return ExecuteOut(ok=not failed, text=text, action=action, review_no=refs[0] if refs else None,
+                      view=doc or out.get("batch"), pending=pending,
+                      recheck=f"/upload-status/{quote(doc['doc_id'], safe='')}" if pending else None, result_refs=refs)
+
+
+def upload_limits() -> site_actions.UploadLimits:
+    upload = get_settings().upload
+    return site_actions.UploadLimits(max_bytes=upload.max_bytes, max_name_chars=upload.max_name_chars,
+                                     max_archive_bytes=upload.batch.max_archive_bytes)
+
+
+@app.post("/upload-card", response_model=AskOut)
+async def post_upload_card(file: UploadFile = File(...)) -> AskOut:
+    """파일을 붙이면 업로드 확인 카드를 만든다. 사이트로는 아직 보내지 않고 LLM도 부르지 않는다.
+    상한보다 큰 파일은 끝까지 읽지 않는다(상한 + 1바이트까지만 읽고 막는다)."""
+    started = time.monotonic()
+    limits = upload_limits()
+    data = await file.read(max(limits.max_bytes, limits.max_archive_bytes) + 1)
+    card, view = site_actions.prepare_upload(file.filename or "", data, limits)
+    if card is not None:
+        CARDS.add(card)
+    answer = (f"{view['file']} {view['label']} 확인 카드입니다. 버튼을 누르면 사이트에 올립니다. 누르기 전에는 아무것도 바뀌지 않습니다."
+              if card else f"{view['file'] or '파일'}은 올릴 수 없습니다.\n" + "\n".join(f"• {r}" for r in view["reasons"]))
+    return AskOut(answer=answer, answerable=True, route="site_action", reason="파일 업로드", cypher=None, params=None, graph=None,
+                  weather=None, site=None, action_card=view, result_parts=[], result_refs=[], followup_parts=[], virtual_terms=[],
+                  rows=[], truncated=False, attempts=0, seconds=round(time.monotonic() - started, 1))
+
+
+@app.get("/upload-status/{doc_id}", response_model=ExecuteOut)
+def get_upload_status(doc_id: str) -> ExecuteOut:
+    try:
+        return upload_out("upload", {"document": site_actions.wait_document(site_client(), doc_id, wait_seconds=0)})
+    except site_tools.SiteNotFound as exc:
+        return ExecuteOut(ok=False, text=f"문서를 찾지 못했습니다: {exc}")
 
 
 @app.post("/execute", response_model=ExecuteOut)
@@ -825,6 +874,8 @@ def post_execute(body: ExecuteIn) -> ExecuteOut:
     """사람이 확인 카드의 버튼을 눌렀을 때만 온다. 카드는 서버에 저장한 것만 쓰고, 화면이 보낸 것은 카드 번호·검토자·반려 사유뿐이다."""
     try:
         card = CARDS.take(body.card_id)
+        if card.action in site_actions.UPLOADS:
+            return upload_out(card.action, site_actions.execute_upload(site_client(), card))
         view = site_actions.execute(site_client(), card, body.reviewer, body.reject_reason)
         return execute_out(card.action, card.review_no, view)
     except (site_tools.SiteToolRejected, site_tools.SiteConflict, site_tools.SiteNotFound) as exc:

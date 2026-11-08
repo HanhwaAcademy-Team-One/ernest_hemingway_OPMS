@@ -19,6 +19,7 @@ import httpx
 
 SITE_API_URL = os.environ.get("SITE_API_URL", "http://127.0.0.1:8002/api/v1")
 TIMEOUT_SECONDS = 10
+UPLOAD_TIMEOUT_SECONDS = 60  # 묶음(zip) 업로드는 서버가 압축을 검사하느라 오래 걸릴 수 있다
 MAX_ROWS = 50
 LOOKUP_PAGE_SIZE = 100  # 표시 번호(rv-·doc-)를 실제 키로 바꿀 때 문서 목록을 이 크기로 넘긴다
 MAX_LOOKUP_PAGES = 20
@@ -181,6 +182,16 @@ class SiteClient:
         if response.status_code in (400, 422):
             raise SiteToolRejected(f"사이트 API가 입력을 거부했다({response.status_code}): {_detail(response)}")
         if response.status_code == 409:
+            raise SiteConflict(_detail(response))
+        response.raise_for_status()
+        return response.json()
+
+    def _send_file(self, path: str, field_name: str, filename: str, data: bytes) -> Any:
+        """파일 하나를 multipart로 보낸다(업로드). 파일 이름은 사이트가 검사하는 데이터일 뿐이다."""
+        response = self.client.post(self.base_url + path, files={field_name: (filename, data)}, timeout=UPLOAD_TIMEOUT_SECONDS)
+        if response.status_code in (400, 413, 415, 422):
+            raise SiteToolRejected(f"사이트가 파일을 받지 않았습니다({response.status_code}): {_detail(response)}")
+        if response.status_code in (409, 429):
             raise SiteConflict(_detail(response))
         response.raise_for_status()
         return response.json()

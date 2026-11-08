@@ -176,6 +176,8 @@
     .composer { max-width: 880px; margin: 0 auto; background: var(--slate-paper); border: 1.5px solid var(--slate-line); border-radius: 8px; padding: 8px 8px 8px 12px; display: flex; align-items: flex-end; gap: 8px; }
     .composer:focus-within { border-color: var(--primary); }
     .composer textarea { flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: none; font-size: 15px; line-height: 22px; padding: 5px 0; max-height: 176px; }
+    .attach { flex: 0 0 auto; height: 36px; padding: 0 10px; border: 1px solid var(--slate-line); border-radius: 4px; background: var(--slate-paper); font-weight: 500; }
+    .attach:hover:not(:disabled) { background: var(--slate-sunk); }
     .send { flex: 0 0 auto; height: 36px; padding: 0 14px; border: 1px solid var(--primary-press); border-radius: 4px; background: var(--primary); color: #fff; font-weight: 500; }
     .send:hover:not(:disabled) { background: var(--primary-press); }
     .send:disabled { opacity: .45; cursor: not-allowed; }
@@ -279,6 +281,8 @@
       </div>
       <div class="composer-wrap">
         <form class="composer" id="composer">
+          <button type="button" class="attach" id="attach" title="md·txt·xlsx 파일이나 zip 묶음을 붙이면 업로드 확인 카드를 만듭니다">파일</button>
+          <input type="file" id="file" accept=".md,.txt,.xlsx,.zip" hidden />
           <textarea id="message" rows="1" maxlength="300" aria-label="질문 입력" placeholder="부품 그래프에 물어보세요. 예: P-00000000006에 맞는 너트는?"></textarea>
           <button type="submit" class="send" id="send" disabled>보내기</button>
         </form>
@@ -531,7 +535,8 @@
       box.append(el('h3', '', `${view.review_no} ${view.label}${view.card_id ? ' — 실행 전 확인' : ' — 지금은 할 수 없음'}`));
       const dl = el('dl');
       const item = (k, v) => { if (v === null || v === undefined || (Array.isArray(v) && !v.length)) return; dl.append(el('dt', '', k), el('dd', '', Array.isArray(v) ? v.join(', ') : String(v))); };
-      item('파일', view.file); item('검토 회차', view.review_round); item('분류', view.class);
+      item('파일', view.file); item('크기', view.size !== undefined ? `${view.size.toLocaleString()}바이트` : null);
+      item('검토 회차', view.review_round); item('분류', view.class);
       item('바뀌는 것', view.changes); item('중복 후보', view.duplicates);
       item('서버 허용 조치', view.allowed_actions); item('승인 차단 사유', view.approve_blockers);
       box.append(dl);
@@ -561,8 +566,10 @@
         const result = el('div', 'action-result');
         cancel.addEventListener('click', () => { go.disabled = cancel.disabled = true; if (reasonSelect) reasonSelect.disabled = true; result.textContent = '취소했습니다. 아무것도 바뀌지 않았습니다.'; });
         go.addEventListener('click', async () => {
-          const reviewer = requireReviewer();
-          if (!reviewer) { result.textContent = '위쪽 검토자 칸에 이름을 넣어 주세요.'; return; }
+          // 업로드는 검토자를 받지 않는다(사이트 A-01·A-26에 검토자 칸이 없다). 검토 조치만 이름이 필요하다
+          const isUpload = view.action === 'upload' || view.action === 'upload_batch';
+          const reviewer = isUpload ? '' : requireReviewer();
+          if (!isUpload && !reviewer) { result.textContent = '위쪽 검토자 칸에 이름을 넣어 주세요.'; return; }
           go.disabled = cancel.disabled = true;
           if (reasonSelect) reasonSelect.disabled = true;
           result.textContent = '실행 중…';
@@ -583,21 +590,21 @@
 
     function showOutcome(box, result, out) {
       result.textContent = out.text;
-      const status = out.view?.status;
-      box.classList.add(!out.ok ? 'failed' : status === 'done' ? 'done' : 'pending');
-      if (out.view && (status === 'queued' || status === 'running')) {
+      box.classList.remove('done', 'failed', 'pending');
+      box.classList.add(!out.ok ? 'failed' : out.pending ? 'pending' : 'done');
+      if (out.pending && out.recheck) {
+        // 다시 확인할 주소는 서버가 정한다(재개 작업은 GET /actions, 업로드는 문서 상태)
         const again = el('button', 'btn', '결과 다시 확인');
         again.type = 'button';
         again.addEventListener('click', async () => {
-          const q = new URLSearchParams({ action: out.action, review_no: out.review_no });
           again.remove();
-          showOutcome(box, result, await (await fetch(`/execute/${encodeURIComponent(out.view.action_id)}?${q}`)).json());
+          showOutcome(box, result, await (await fetch(out.recheck)).json());
         });
         result.after(again);
       }
       // 실행 결과도 앞 대화에 넣어 '그 부품 보여줘'처럼 이어 물을 수 있게 한다
       if (out.action) {
-        history = [...history, { question: `(버튼) ${out.review_no} ${out.action} 실행`, route: 'site_action_done', reason: out.text.slice(0, HISTORY.reason),
+        history = [...history, { question: `(버튼) ${out.review_no ?? ''} ${out.action} 실행`, route: 'site_action_done', reason: out.text.slice(0, HISTORY.reason),
           params: null, cypher: null, result_parts: out.result_parts ?? [], result_refs: out.result_refs ?? [], row_count: 0 }].slice(-HISTORY.turns);
         syncInput();
       }
@@ -756,6 +763,36 @@
         input.focus();
       }
     }
+
+    // 파일 첨부: 업로드 확인 카드만 만든다(사이트로 보내는 것은 카드의 버튼). 파일 이름은 텍스트로만 그린다
+    const fileInput = document.querySelector('#file');
+    document.querySelector('#attach').addEventListener('click', () => { if (!busy) fileInput.click(); });
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file || busy) return;
+      busy = true;
+      if (feed.querySelector('.welcome')) feed.replaceChildren();
+      feed.append(el('div', 'msg-user', `파일 첨부: ${file.name} (${file.size.toLocaleString()}바이트)`));
+      syncInput();
+      const stop = startThinking();
+      try {
+        const form = new FormData();
+        form.append('file', file, file.name);
+        const response = await fetch('/upload-card', { method: 'POST', body: form });
+        const payload = await response.json().catch(() => null);
+        stop();
+        if (!response.ok || !payload) renderError(`업로드 카드를 만들지 못했습니다: ${typeof payload?.detail === 'string' ? payload.detail : `서버 응답 ${response.status}`}`);
+        else renderResult(payload);
+      } catch {
+        stop();
+        renderError('서버에 연결하지 못했습니다.');
+      } finally {
+        busy = false;
+        syncInput();
+        scrollDown();
+      }
+    });
 
     // Enter는 보내기, Shift+Enter는 줄바꿈. 한글 조합 중의 Enter(isComposing, keyCode 229)는 글자 확정이라 보내지 않는다
     input.addEventListener('keydown', (event) => {

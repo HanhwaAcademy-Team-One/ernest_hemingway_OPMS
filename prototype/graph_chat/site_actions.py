@@ -15,10 +15,22 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-from site_tools import SiteClient, SiteNotFound, SiteToolRejected
+from site_tools import QUEUE_GROUP_LABELS, SiteClient, SiteNotFound, SiteToolRejected
 
 ACTIONS = ("approve", "reject", "edit", "set_class")
-ACTION_LABELS = {"approve": "승인", "reject": "반려", "edit": "수정 반영", "set_class": "클래스 지정"}
+UPLOADS = ("upload", "upload_batch")
+ACTION_LABELS = {"approve": "승인", "reject": "반려", "edit": "수정 반영", "set_class": "클래스 지정", "upload": "업로드",
+                 "upload_batch": "묶음 업로드"}
+# 업로드 확장자. CLAUDE.md '단건 실행'과 웹 업로드의 허용(md·txt·xlsx), 묶음은 zip
+DOC_EXTENSIONS = (".md", ".txt", ".xlsx")
+BATCH_EXTENSIONS = (".zip",)
+DOC_DONE = ("in_review", "needs_review", "registered", "rejected", "failed")  # 처리가 끝난 문서 상태
+UPLOAD_WAIT_SECONDS = 90  # 업로드 뒤 처리 결과를 기다리는 최대 시간(분류·추출에 LLM을 부른다)
+UPLOAD_POLL_SECONDS = 1.0
+SKIP_LABELS = {"unsafe_path": "안전하지 않은 경로", "system_file": "시스템 파일", "symlink": "심볼릭 링크", "encrypted": "암호화됨",
+               "unsupported_compression": "지원하지 않는 압축", "nested_archive": "압축 안의 압축", "unsupported_type": "지원하지 않는 형식",
+               "name_too_long": "이름이 너무 김", "too_large": "너무 큼", "empty": "빈 파일", "not_xlsx": "xlsx가 아님",
+               "duplicate_path": "같은 경로가 두 번"}
 # 서버의 allowed_actions에서 각 조치를 가리키는 이름
 ALLOWED_NAME = {"approve": "approve", "reject": "reject", "edit": "edit", "set_class": "set_class"}
 # 반려 사유. 웹(web/src/pages/review/types.ts REJECT_REASONS)과 같은 코드·문구
@@ -57,6 +69,7 @@ class Card:
     needs: list[str]  # 실행 전에 사람이 정해야 하는 것(reject_reason)
     created: float = field(default_factory=time.monotonic)
     used: bool = False
+    file: tuple[str, bytes] | None = None  # 업로드할 파일(이름, 내용). 카드와 함께 메모리에만 둔다
 
 
 class CardStore:
@@ -189,6 +202,94 @@ def _request_preview(action: str, review_id: str, body: dict[str, Any]) -> list[
                 {"method": "POST", "path": f"{base}/apply", "body": {"review_round": body["review_round"], "reviewer": "(실행할 때 넣음)"}}]
     path = {"approve": "approve", "reject": "reject", "set_class": "class"}[action]
     return [{"method": "POST", "path": f"{base}/{path}", "body": {**body, "reviewer": "(실행할 때 넣음)"}}]
+
+
+@dataclass(frozen=True)
+class UploadLimits:
+    """사이트 settings.upload의 상한. 같은 값으로 먼저 막아 큰 파일을 메모리에 들고 있지 않는다(사이트도 다시 검사한다)."""
+    max_bytes: int
+    max_name_chars: int
+    max_archive_bytes: int
+
+
+def prepare_upload(filename: str, data: bytes, limits: UploadLimits) -> tuple[Card | None, dict[str, Any]]:
+    """업로드 확인 카드. 아직 사이트로 보내지 않는다. 파일 이름은 표시와 multipart 이름에만 쓰는 데이터다."""
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    action = "upload_batch" if ext in BATCH_EXTENSIONS else "upload"
+    cap = limits.max_archive_bytes if action == "upload_batch" else limits.max_bytes
+    reasons = []
+    if ext not in DOC_EXTENSIONS + BATCH_EXTENSIONS:
+        reasons.append(f"올릴 수 있는 파일은 {', '.join(DOC_EXTENSIONS + BATCH_EXTENSIONS)}입니다")
+    if not name or len(name) > limits.max_name_chars:
+        reasons.append(f"파일 이름은 1~{limits.max_name_chars}자여야 합니다")
+    if not data:
+        reasons.append("빈 파일입니다")
+    if len(data) > cap:
+        reasons.append(f"파일이 너무 큽니다({len(data):,}바이트, 상한 {cap:,}바이트)")
+    path = "/upload-batches" if action == "upload_batch" else "/documents"
+    view: dict[str, Any] = {
+        "action": action, "label": ACTION_LABELS[action], "review_no": None, "file": name, "review_round": None, "class": None,
+        "allowed_actions": [], "approve_blockers": [], "needs": [], "reasons": reasons, "size": len(data),
+        "changes": [f"{name}({len(data):,}바이트)을 사이트에 올립니다",
+                    "압축 안의 md·txt·xlsx를 문서로 하나씩 등록하고" if action == "upload_batch" else "문서로 등록하고",
+                    "사이트가 대기열에 자리가 나면 자동으로 처리를 시작합니다(분류·추출에 LLM 호출)"],
+        "request": [{"method": "POST", "path": path, "body": {"archive" if action == "upload_batch" else "file": name}}],
+    }
+    if reasons:
+        return None, view
+    card = Card(card_id=secrets.token_urlsafe(16), action=action, review_id="", review_no="", review_round=0, body={}, needs=[],
+                file=(name, data))
+    view["card_id"] = card.card_id
+    return card, view
+
+
+def execute_upload(client: SiteClient, card: Card) -> dict[str, Any]:
+    """파일을 올리고, 파일 하나면 처리가 끝날 때까지 상태를 본다. 묶음은 등록 결과만 돌려준다(문서마다 따로 처리된다)."""
+    if card.file is None:
+        raise SiteToolRejected("업로드 카드에 파일이 없습니다")
+    name, data = card.file
+    if card.action == "upload_batch":
+        return {"batch": client._send_file("/upload-batches", "archive", name, data)}
+    doc = client._send_file("/documents", "file", name, data)
+    # 같은 파일이 이미 있어도 사이트는 정상으로 올리고 처리한다(웹도 경고만 띄운다). 그래서 중복이어도 결과를 기다린다
+    return {"document": {**wait_document(client, doc["doc_id"]), "duplicate_of": doc.get("duplicate_of")}}
+
+
+def wait_document(client: SiteClient, doc_id: str, wait_seconds: float = UPLOAD_WAIT_SECONDS) -> dict[str, Any]:
+    deadline = time.monotonic() + wait_seconds
+    doc = client._send("GET", f"/documents/{quote(doc_id, safe='')}/status")
+    while doc["status"] not in DOC_DONE and time.monotonic() < deadline:
+        time.sleep(UPLOAD_POLL_SECONDS)
+        doc = client._send("GET", f"/documents/{quote(doc_id, safe='')}/status")
+    return doc
+
+
+def upload_text(out: dict[str, Any]) -> tuple[str, list[str]]:
+    """업로드 결과 문장과 이어 물을 번호(검토 번호 우선). 서버 값만 옮긴다."""
+    if "batch" in out:
+        batch = out["batch"]
+        docs = batch["documents"]
+        lines = [f"{batch['filename']}에서 문서 {len(docs)}개를 올렸습니다. 문서마다 따로 처리됩니다."]
+        lines += [f"• {d['doc_no']} {d.get('relative_path') or d['filename']}"
+                  + (f" (같은 파일이 이미 있음: {d['duplicate_of']['doc_no']})" if d.get("duplicate_of") else "") for d in docs]
+        if batch["skipped"]:
+            lines.append("건너뜀: " + ", ".join(f"{s['path']}({SKIP_LABELS.get(s['reason'], s['reason'])})" for s in batch["skipped"]))
+        return "\n".join(lines), [d.get("review_no") or d["doc_no"] for d in docs]
+    doc = out["document"]
+    who = f"{doc['doc_no']}({doc['filename']})"
+    dup = doc.get("duplicate_of")
+    warn = f"\n주의: 같은 파일이 이미 올라와 있습니다: {dup['doc_no']}({dup['filename']})." if dup else ""
+    refs = [doc.get("review_no") or doc["doc_no"]] + ([dup["doc_no"]] if dup else [])
+    status = doc["status"]
+    if status in ("uploaded", "processing"):
+        return f"{who}을 올렸고 아직 처리 중입니다(단계: {doc.get('current_stage') or status}). '결과 다시 확인'을 눌러 주세요.{warn}", refs
+    if status == "failed":
+        return f"{who}을 올렸지만 처리가 실패했습니다: {doc.get('failed_reason') or '이유 없음'}{warn}", refs
+    # 묶음 이름은 웹 화면과 같은 말로 옮긴다('바로 승인' 같은 말을 새로 짓지 않는다. approvable은 '기존 품번 연결 필요'에서도 참이다)
+    group = (doc.get("review_reasons") or {}).get("group")
+    tail = f" 검토 대기 묶음: {QUEUE_GROUP_LABELS.get(group, group)}." if group else ""
+    return f"{who}을 올렸고 처리가 끝났습니다(상태 {status}, 검토 번호 {doc.get('review_no') or '-'}).{tail}{warn}", refs
 
 
 def check_reviewer(name: str) -> str:
