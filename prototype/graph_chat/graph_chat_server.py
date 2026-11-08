@@ -25,6 +25,7 @@ from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
 from neo4j.exceptions import ClientError, CypherSyntaxError, Neo4jError
 from pydantic import BaseModel, Field, field_validator
 
+import site_actions
 import site_tools
 import weather_api
 from graph_layout import MatesGraph
@@ -96,6 +97,7 @@ route를 하나 고른다.
   source_filters는 [{key: 속성 key, value: 값}] 목록이다. target_class는 찾을 쪽 종류의 클래스 코드이고, 종류를 정하지 않았으면 null이다.
   코드와 key는 어휘에 있는 것만 쓴다. 조합 규칙(MATES_WITH), 하위 클래스, 상위 개념은 도구가 알아서 따른다.
   이 도구는 맞는 짝이 '있는' 부품만 돌려준다. 맞는 짝이 '없는' 부품을 찾는 질문은 cypher로 낸다.
+  재질 계열이 같은(더 적합한) 짝만 원하면 preferred_only=true다.
 - storage_weather: 지금·며칠 사이 날씨(습도·기온·비)에서 보관·입출고에 주의할 부품을 묻는 질문은 이 도구를 쓴다. cypher는 null이다.
   도구가 오늘부터 3일 예보를 가져와 보관 규칙(StorageRule)과 비교한다. city_en은 질문에 나온 도시의 영문 이름(예: 창원 → Changwon)이고,
   도시가 없으면 null이다. 특정 부품·종류로 좁히면 part_no, part_nos 또는 source_class·source_filters를 쓰고, 아니면 null·빈 목록으로 둔다.
@@ -103,12 +105,17 @@ route를 하나 고른다.
 - site: 부품 등록 사이트의 기능을 조회하는 질문은 이 도구를 쓴다. 검토 대기·검토 건(rv-0001)·결정 이력·올린 문서(doc-0001)·
   문서 처리 상태·온톨로지 버전과 비교·온톨로지 제안·재개 작업 결과·묶음 업로드, 그리고 부품 하나의 상세, 품번·이름으로 찾는 부품 목록,
   한 클래스 안의 속성 검색·비슷한 부품 찾기. site_tool에 도구 이름을, site_args에 [{key, value}] 입력을 쓰고 cypher는 null이다.
-  같은 질문을 site로 답할 수 있으면 cypher보다 site를 쓴다. 맞는 부품·날씨 보관은 위의 도구를 쓴다.
+  같은 질문을 site로 답할 수 있으면 cypher보다 site를 쓴다. 속성 조건으로 부품을 찾는 질문은 part_search이고 parts가 아니다.
+  part_search로 안 되는 것(여러 클래스를 걸친 조건, 관계·계층 자체를 묻는 질문)은 cypher다. 맞는 부품·날씨 보관은 위의 도구를 쓴다.
   사이트 도구:
 {site_catalog}
-  '승인해줘·반려해·수정해줘'처럼 승인·반려·수정·클래스 지정·다시 검사·업로드·제안 판단을 실행시키는 요청은 아직 할 수 없다.
-  none으로 내고 reason에 '아직 조회만 할 수 있다'고 적는다. 대상 검토 건을 보여 달라는 뜻이 함께 있으면 site의 review_detail로 낸다.
   '승인할 수 있어?·왜 승인이 안 돼?'처럼 가능 여부나 이유를 묻는 질문은 조회다. site의 review_detail(한 건)이나 review_queue(여러 건)로 낸다.
+- site_action: '승인해줘·반려해·재질을 SUS304로 고쳐줘·육각볼트로 지정해'처럼 검토 건 하나에 조치를 실행시키는 요청.
+  너는 실행하지 않는다. 서버가 확인 카드를 만들고 사람이 버튼을 눌러야 실행된다. site_tool에 쓰기 도구 이름을, site_args에 입력을 쓴다.
+  여러 건을 한꺼번에 실행하라는 요청은 아직 안 된다. none으로 내고 reason에 '한 건씩 요청해 달라'고 적는다.
+  쓰기 도구:
+{action_catalog}
+  다시 검사·업로드·온톨로지 제안 판단을 실행시키는 요청은 아직 할 수 없다. none으로 내고 reason에 그렇게 적는다.
 - cypher: 그 밖에 그래프로 답할 수 있는 질문. cypher에 쿼리를 쓰고 도구 입력은 null·빈 목록으로 둔다.
 - none: 모델에 없는 클래스·관계·속성이 필요한 질문.
 """
@@ -128,8 +135,11 @@ PLAN_SYSTEM = """\
 - 질문이 '그중·거기서·그 부품·위 결과'처럼 앞 결과를 가리키면, 가리키는 턴의 result_parts에서 part_nos를 고른다.
   도구 route면 part_nos가 부품 범위가 된다. cypher route면 쿼리에도 p.part_no IN [...] 조건으로 part_nos를 모두 쓴다.
   part_nos로 좁혀도 질문에 있는 다른 조건(예: 'M8짜리')은 빠뜨리지 않고 source_filters에 함께 넣는다.
-- find_mates의 part_nos는 짝을 찾을 출발 부품이다. '그중 재질 계열이 같은 것만'처럼 앞 결과 안에서 조건으로 다시 고르는 질문은
-  출발 부품이 아니므로 find_mates로 내지 않는다. cypher로 내고 쿼리에 p.part_no IN part_nos 조건을 쓴다.
+- 앞 결과를 가리키는 질문은 셋 중 하나다.
+  ① 앞 결과(또는 그중 조건에 맞는 것)에 맞는 짝을 찾는다('그중 M8짜리에 맞는 너트는?'): find_mates, part_nos=앞 결과, 조건은 source_filters.
+  ② 앞 턴이 find_mates였고 그 짝들 중 재질 계열이 같은 것만 고른다('그중 재질 계열이 같은 것만'): 앞 턴의 입력값을 그대로 이어받고
+     preferred_only=true. 앞 결과(짝)를 출발 부품으로 넣지 않는다.
+  ③ 그 밖에 앞 결과에서 조건으로 고르기만 한다('그중 제일 긴 거'): 도구가 있으면 도구, 없으면 cypher로 내고 p.part_no IN part_nos를 쓴다.
 - 앞 결과를 가리키지 않는 새 질문이면 part_nos는 빈 목록이다.
 - 앞 턴의 조건을 바꿔 다시 묻는 질문(예: 앞에서 창원 날씨를 묻고 '부산은?')은 앞 턴의 route와 입력값을 이어받고 바뀐 것만 고친다.
 none이면 reason에 무엇이 없는지 한국어로 적는다. 비슷한 것으로 바꿔 답하지 않는다.
@@ -148,7 +158,8 @@ MATCH (a:Part)-[:INSTANCE_OF]->(ac:Class)
 WHERE ($part_no IS NULL OR a.part_no = $part_no)
   AND (size($part_nos) = 0 OR a.part_no IN $part_nos)
   AND ($source_class IS NULL OR EXISTS { MATCH (ac)-[:SUBCLASS_OF*0..]->(:Class {code: $source_class}) })
-  AND all(f IN $filters WHERE a[f.key] = f.value OR toString(a[f.key]) = f.value OR a[f.key] = toFloat(f.value))
+  AND all(f IN $filters WHERE a[f.key] = f.value OR toString(a[f.key]) = f.value OR a[f.key] = toFloat(f.value)
+          OR EXISTS { MATCH (a)-[h:HAS_VALUE]->(:Concept)-[:BROADER*0..]->(:Concept {code: f.value}) WHERE h.prop = f.key })
 MATCH (ac)-[:SUBCLASS_OF*0..]->(ra:Class)
 MATCH (ra)-[m:MATES_WITH]-(rb:Class)
 MATCH (bc:Class)-[:SUBCLASS_OF*0..]->(rb)
@@ -160,6 +171,7 @@ WITH DISTINCT a, ac, b, bc, m
 WITH a, ac, b, bc, m,
      [(a)-[ha:HAS_VALUE]->(:Concept)-[:BROADER*0..]->(x:Concept)<-[:BROADER*0..]-(:Concept)<-[hb:HAS_VALUE]-(b)
       WHERE ha.prop = hb.prop AND ha.prop IN m.prefer_same | x.code] AS shared
+WHERE NOT $preferred_only OR size(shared) > 0
 RETURN a.part_no AS `기준 품번`, ac.label_ko AS `기준 종류`, b.part_no AS `맞는 품번`, bc.label_ko AS `종류`,
        [k IN m.match_on | k + '=' + toString(b[k])] AS `일치한 값`,
        [k IN m.prefer_same | k + '=' + coalesce(toString(b[k]), '-')] AS `비교한 값`,
@@ -270,14 +282,15 @@ class Filter(BaseModel):
 
 
 class Plan(BaseModel):
-    route: Literal["find_mates", "storage_weather", "site", "cypher", "none"]
-    site_tool: str | None = Field(description="site에서 부를 사이트 도구 이름. 아니면 null")
-    site_args: list[Filter] = Field(description="site 도구 입력 [{key, value}]. 아니면 빈 목록")
+    route: Literal["find_mates", "storage_weather", "site", "site_action", "cypher", "none"]
+    site_tool: str | None = Field(description="site·site_action에서 부를 도구 이름. 아니면 null")
+    site_args: list[Filter] = Field(description="site·site_action 도구 입력 [{key, value}]. 아니면 빈 목록")
     part_no: str | None
     part_nos: list[str] = Field(description="질문이 앞 결과를 가리킬 때 그 턴의 result_parts에서 고른 품번. 아니면 빈 목록")
     source_class: str | None
     source_filters: list[Filter]
     target_class: str | None
+    preferred_only: bool = Field(description="find_mates에서 재질 계열까지 같은(더 적합한) 짝만 찾을 때 true. 아니면 false")
     city_en: str | None = Field(description="storage_weather에서 질문에 나온 도시의 영문 이름. 없으면 null")
     cypher: str | None
     reason: str
@@ -330,6 +343,7 @@ class AskOut(BaseModel):
     result_parts: list[str]  # 이 답의 결과에 나온 품번. 화면이 다음 질문의 앞 대화로 돌려보낸다
     result_refs: list[str]  # 이 답에 나온 검토 번호·문서 번호(rv-·doc-). 앞 대화로 돌려보낸다
     site: dict[str, Any] | None  # site에서 부른 API(request), 요약(facts), 응답 원문(raw, 길이 상한)
+    action_card: dict[str, Any] | None  # site_action의 확인 카드. card_id가 있어야 실행 버튼을 그린다
     followup_parts: list[str]  # 앞 결과로 범위를 좁혔을 때 그 품번(계획의 part_nos)
     virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)
     rows: list[dict[str, Any]]
@@ -384,7 +398,8 @@ def find_mates_params(plan: Plan, vocabulary: dict[str, Any], driver: Driver) ->
     """도구 입력을 그래프의 어휘·품번과 맞춰 본다. 틀리면 LLM에게 돌려보내 고치게 한다."""
     if plan.part_no is None and plan.source_class is None and not plan.part_nos:
         raise ToolRejected("part_no, part_nos, source_class 중 하나는 있어야 한다")
-    return {**part_scope_params(plan, vocabulary, driver, plan.target_class), "target_class": plan.target_class}
+    return {**part_scope_params(plan, vocabulary, driver, plan.target_class), "target_class": plan.target_class,
+            "preferred_only": plan.preferred_only}
 
 
 def part_scope_params(plan: Plan, vocabulary: dict[str, Any], driver: Driver, *extra_classes: str | None) -> dict[str, Any]:
@@ -482,6 +497,35 @@ def row_ref(values: list[str]) -> str | None:
     """한 행(또는 요약)을 가리키는 번호 하나. 검토 번호가 있으면 그것, 없으면 문서 번호."""
     return next((v for v in values if site_tools.REVIEW_NO.match(v)), None) or \
         next((v for v in values if site_tools.DOC_NO.match(v)), None)
+
+
+CARDS = site_actions.CardStore()
+
+
+def run_site_action(plan: Plan) -> dict[str, Any]:
+    """쓰기 요청은 확인 카드만 만든다(쓰기 없음). 실행은 사람이 카드의 버튼을 눌러 /execute로 한다."""
+    if not plan.site_tool:
+        raise ToolRejected("site_action에는 site_tool이 필요하다")
+    args: dict[str, str] = {}
+    for a in plan.site_args:
+        if a.key in args:
+            raise ToolRejected(f"입력 {a.key}가 두 번 있다")
+        args[a.key] = a.value
+    class_codes = {row["code"] for row in vocabulary()["classes"]}
+    card, view = site_actions.prepare(site_client(), plan.site_tool, args, class_codes)
+    if card is not None:
+        CARDS.add(card)
+    return {"rows": [], "truncated": False, "cypher": None, "params": {"tool": plan.site_tool, "args": args}, "graph": None,
+            "action_card": view}
+
+
+def action_card_answer(view: dict[str, Any]) -> str:
+    """카드 문장. 코드가 만든다(실행 가능 여부를 LLM이 말하지 않게)."""
+    target = f"{view['review_no']}({view['file']})"
+    if view.get("card_id"):
+        need = " 반려 사유를 고른 뒤" if view["needs"] else ""
+        return f"{target} {view['label']} 확인 카드입니다. 아래 내용을 확인하고{need} 버튼을 누르면 실행합니다. 누르기 전에는 아무것도 바뀌지 않습니다."
+    return f"지금은 {target}을 {view['label']}할 수 없습니다.\n" + "\n".join(f"• {r}" for r in view["reasons"])
 
 
 def result_refs(rows: list[dict[str, Any]], facts: dict[str, Any] | None) -> list[str]:
@@ -605,7 +649,8 @@ def vocabulary() -> dict[str, Any]:
 @lru_cache(maxsize=1)
 def plan_system_prompt() -> str:
     # ROUTES_TOOLS에는 {key, value} 같은 예시 중괄호가 있어 format 대신 자리 표시만 바꾼다
-    routes = ROUTES_TOOLS.replace("{site_catalog}", site_tools.tool_catalog()) if MODE == "tools" else ROUTES_CYPHER_ONLY
+    routes = (ROUTES_TOOLS.replace("{site_catalog}", site_tools.tool_catalog())
+              .replace("{action_catalog}", site_actions.action_catalog())) if MODE == "tools" else ROUTES_CYPHER_ONLY
     return PLAN_SYSTEM.format(routes=routes, model=GRAPH_MODEL, vocabulary=json.dumps(vocabulary(), ensure_ascii=False))
 
 
@@ -640,6 +685,10 @@ def execute(plan: Plan) -> dict[str, Any]:
         if MODE != "tools":
             raise ToolRejected("이 모드에서는 site를 쓸 수 없다")
         return run_site(plan)
+    if plan.route == "site_action":
+        if MODE != "tools":
+            raise ToolRejected("이 모드에서는 site_action을 쓸 수 없다")
+        return run_site_action(plan)
     if not plan.cypher:
         raise CypherRejected("cypher가 비어 있다")
     # 앞 결과로 좁힌다고 해 놓고 쿼리에 그 품번을 쓰지 않으면 전체에서 찾아 조용히 틀린다
@@ -669,7 +718,8 @@ def ask(question: str, history: list[Turn] | None = None) -> AskOut:
     error: str | None = None
 
     def out(answer: str, plan: Plan | None, attempt: int, **result: Any) -> AskOut:
-        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "weather": None, "site": None, "rows": [],
+        defaults: dict[str, Any] = {"cypher": None, "params": None, "graph": None, "weather": None, "site": None,
+                                    "action_card": None, "rows": [],
                                     "truncated": False, "virtual_terms": [], "result_parts": [], "result_refs": [],
                                     "followup_parts": plan.part_nos if plan and plan.route != "none" else []}
         return AskOut(answer=answer, answerable=plan is not None and plan.route != "none",
@@ -688,6 +738,8 @@ def ask(question: str, history: list[Turn] | None = None) -> AskOut:
                         plan.site_tool, plan.site_args, exc)
             previous, error = plan.model_dump_json(), str(exc)
             continue
+        except site_tools.SiteConflict as exc:
+            return out(f"사이트가 지금 상태로는 할 수 없다고 했습니다: {exc}", plan, attempt)
         except site_tools.SiteNotFound as exc:
             return out(SITE_NOT_FOUND_ANSWER.format(detail=exc), plan, attempt,
                        params={"tool": plan.site_tool, "args": {a.key: a.value for a in plan.site_args}})
@@ -713,6 +765,9 @@ def ask(question: str, history: list[Turn] | None = None) -> AskOut:
             scope_parts = result.pop("scope_parts")
             answer = storage_answer(result["weather"], rows) if rows else (
                 NO_STORAGE_RULE_ANSWER if scope_parts else NO_SCOPE_PART_ANSWER)
+        elif plan.route == "site_action":
+            card = result["action_card"]
+            return out(action_card_answer(card), plan, attempt, result_refs=[card["review_no"]], **result)
         elif plan.route == "site":
             # 사이트 응답은 행이 없어도 요약(건수·상태)이 답이 될 수 있다
             facts = result["site"]["facts"]
@@ -741,6 +796,53 @@ def status() -> dict[str, Any]:
         parts = session.run("MATCH (p:Part) RETURN count(p) AS n").single()["n"]
         classes = session.run("MATCH (c:Class) RETURN count(c) AS n").single()["n"]
     return {"model": settings.LLM_MODEL, "parts": parts, "classes": classes, "mode": MODE}
+
+
+class ExecuteIn(BaseModel):
+    card_id: str = Field(min_length=1, max_length=64)
+    reviewer: str = Field(min_length=1, max_length=site_actions.MAX_REVIEWER_CHARS)
+    reject_reason: str | None = Field(default=None, max_length=32)
+
+
+class ExecuteOut(BaseModel):
+    ok: bool
+    text: str
+    action: str | None = None
+    review_no: str | None = None
+    view: dict[str, Any] | None = None  # 사이트 API의 ActionView 그대로
+    result_parts: list[str] = []
+    result_refs: list[str] = []
+
+
+def execute_out(action: str, review_no: str, view: dict[str, Any]) -> ExecuteOut:
+    part_no = (view.get("result") or {}).get("part_no")
+    return ExecuteOut(ok=view["status"] != "failed", text=site_actions.result_text(action, review_no, view), action=action,
+                      review_no=review_no, view=view, result_parts=[part_no] if part_no else [], result_refs=[review_no])
+
+
+@app.post("/execute", response_model=ExecuteOut)
+def post_execute(body: ExecuteIn) -> ExecuteOut:
+    """사람이 확인 카드의 버튼을 눌렀을 때만 온다. 카드는 서버에 저장한 것만 쓰고, 화면이 보낸 것은 카드 번호·검토자·반려 사유뿐이다."""
+    try:
+        card = CARDS.take(body.card_id)
+        view = site_actions.execute(site_client(), card, body.reviewer, body.reject_reason)
+        return execute_out(card.action, card.review_no, view)
+    except (site_tools.SiteToolRejected, site_tools.SiteConflict, site_tools.SiteNotFound) as exc:
+        return ExecuteOut(ok=False, text=f"실행하지 못했습니다: {exc}")
+    except httpx.HTTPError as exc:
+        log.warning("실행 실패: %s", exc)
+        return ExecuteOut(ok=False, text=SITE_DOWN_ANSWER.format(url=site_tools.SITE_API_URL))
+
+
+@app.get("/execute/{action_id}", response_model=ExecuteOut)
+def get_execute(action_id: str, action: str, review_no: str) -> ExecuteOut:
+    """처리 중이던 실행 결과를 다시 확인한다(GET /actions/{action_id}). action·review_no는 문장에만 쓴다."""
+    if action not in site_actions.ACTIONS or not site_tools.REVIEW_NO.match(review_no):
+        raise HTTPException(status_code=422, detail="action 또는 review_no가 틀렸다")
+    try:
+        return execute_out(action, review_no, site_actions.wait_action(site_client(), action_id, wait_seconds=0))
+    except site_tools.SiteNotFound as exc:
+        return ExecuteOut(ok=False, text=f"실행 기록을 찾지 못했습니다: {exc}")
 
 
 @app.post("/ask", response_model=AskOut)

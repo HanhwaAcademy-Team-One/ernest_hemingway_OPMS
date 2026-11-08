@@ -146,6 +146,27 @@
     .show-virtual .gedge-label.virtual { fill: #B45309; }
     .swatch.virtual { background: var(--review-soft); border: 1.5px dashed var(--review); }
 
+    /* 확인 카드: 실행 전에는 아무것도 바뀌지 않는다. 버튼은 서버가 카드 번호를 준 때만 그린다 */
+    .action-card { margin: 0 14px 12px; padding: 12px; border: 1.5px solid var(--review-line); border-radius: 6px; background: var(--review-soft); }
+    .action-card.blocked { border-color: var(--err-line); background: var(--err-soft); }
+    .action-card.done { border-color: var(--ok-line); background: var(--ok-soft); }
+    .action-card.failed { border-color: var(--err-line); background: var(--err-soft); }
+    .action-card h3 { margin: 0 0 8px; font-size: 14px; line-height: 20px; }
+    .action-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0 0 10px; }
+    .action-card dt { color: var(--neutral); font-size: 12px; }
+    .action-card dd { margin: 0; overflow-wrap: anywhere; }
+    .action-card ul { margin: 0 0 10px; padding-left: 18px; }
+    .action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .action-row select { height: 32px; border: 1px solid var(--slate-line); border-radius: 4px; background: var(--slate-paper); font: inherit; padding: 0 8px; }
+    .btn { height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--slate-line); background: var(--slate-paper); font-weight: 500; }
+    .btn.primary { background: var(--primary); border-color: var(--primary-press); color: #fff; }
+    .btn.danger { background: var(--err); border-color: #B91C1C; color: #fff; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .action-result { margin-top: 10px; font-weight: 600; white-space: pre-wrap; }
+    .reviewer { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+    .reviewer input { height: 28px; width: 130px; border: 1px solid var(--slate-line); border-radius: 4px; padding: 0 8px; font: inherit; }
+    .reviewer input.missing { border-color: var(--err); outline: 2px solid var(--err-soft); }
+
     .thinking { display: flex; align-items: center; gap: 8px; padding: 12px 14px; color: var(--neutral); }
     .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); animation: breathe 1s ease-in-out infinite; }
     @keyframes breathe { 50% { opacity: .25; } }
@@ -182,7 +203,7 @@
       <div class="rail-head">
         <div>
           <p class="brand">OPMS 그래프 챗봇</p>
-          <div class="eyebrow">실험 · 읽기 전용 · 머지 안 함</div>
+          <div class="eyebrow">실험 · 실행은 확인 버튼으로 · 머지 안 함</div>
         </div>
         <button type="button" class="new-chat" id="new-chat">새 대화</button>
       </div>
@@ -203,6 +224,15 @@
             <button type="button" class="example">rv-0003은 왜 승인이 안 돼?</button>
             <button type="button" class="example">육각볼트 중에 M8이고 길이 25~40인 부품 찾아줘</button>
             <button type="button" class="example">지금 온톨로지 버전은 뭐야?</button>
+          </div>
+        </section>
+        <section class="group">
+          <div class="eyebrow">사이트 기능 (실행, 확인 버튼)</div>
+          <div class="examples">
+            <button type="button" class="example">rv-0001 승인해줘</button>
+            <button type="button" class="example">rv-0003 재질을 SUS304로, 강도 등급을 A2-70으로 고쳐줘</button>
+            <button type="button" class="example">rv-0006을 육각볼트로 지정해줘</button>
+            <button type="button" class="example">rv-0007 반려해줘. 부품 문서가 아니야</button>
           </div>
         </section>
         <section class="group">
@@ -227,7 +257,7 @@
             <button type="button" class="example">지금 구매하기 좋은 부품 추천해줘</button>
           </div>
         </section>
-        <p class="rail-note">사이트 기능은 웹 화면과 같은 <b>사이트 API</b>로(조회만), 맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
+        <p class="rail-note">사이트 기능은 웹 화면과 같은 <b>사이트 API</b>로(실행은 확인 카드의 버튼을 눌러야 합니다), 맞는 부품·날씨 보관 질문은 미리 만든 <b>고정 쿼리</b>로, 그 밖의 질문은 <b>LLM이 쓴 Cypher</b>로 조회합니다. 너트·와셔, 조합 규칙, 보관 규칙은 실험용 가상 데이터입니다. 날씨는 Open-Meteo 예보입니다.</p>
       </div>
     </aside>
 
@@ -235,6 +265,9 @@
       <header class="topbar">
         <h1>부품 그래프에 물어보기</h1>
         <div class="topbar-right">
+          <label class="reviewer" title="승인·반려 같은 실행에 검토자로 기록됩니다(뒤에 ' · 챗봇'이 붙습니다)">검토자
+            <input id="reviewer" maxlength="190" autocomplete="off" placeholder="이름" />
+          </label>
           <label class="toggle" title="켜면 실험용 가상 데이터(너트·와셔 클래스, X- 부품, 조합 규칙, 보관 규칙)를 주황 점선으로 표시합니다">
             <input type="checkbox" id="show-virtual" autocomplete="off" /> 가상 데이터 표시
           </label>
@@ -479,6 +512,97 @@
       return details;
     }
 
+    // 검토자 이름: 이 브라우저에만 기억한다(편의). 저장소가 막혀 있어도 화면은 그대로 쓸 수 있다
+    const reviewerInput = document.querySelector('#reviewer');
+    try { reviewerInput.value = localStorage.getItem('graphchat.reviewer') ?? ''; } catch { /* 저장소를 못 쓰면 빈 칸으로 둔다 */ }
+    reviewerInput.addEventListener('input', () => {
+      reviewerInput.classList.remove('missing');
+      try { localStorage.setItem('graphchat.reviewer', reviewerInput.value.trim()); } catch { /* 기억하지 못해도 된다 */ }
+    });
+    function requireReviewer() {
+      const name = reviewerInput.value.trim();
+      if (!name) { reviewerInput.classList.add('missing'); reviewerInput.focus(); }
+      return name;
+    }
+
+    // 확인 카드. 무엇을 할지·할 수 있는지는 서버가 준 값(view)만 그린다. 버튼은 card_id가 있을 때만 있다
+    function actionCard(view) {
+      const box = el('div', `action-card${view.card_id ? '' : ' blocked'}`);
+      box.append(el('h3', '', `${view.review_no} ${view.label}${view.card_id ? ' — 실행 전 확인' : ' — 지금은 할 수 없음'}`));
+      const dl = el('dl');
+      const item = (k, v) => { if (v === null || v === undefined || (Array.isArray(v) && !v.length)) return; dl.append(el('dt', '', k), el('dd', '', Array.isArray(v) ? v.join(', ') : String(v))); };
+      item('파일', view.file); item('검토 회차', view.review_round); item('분류', view.class);
+      item('바뀌는 것', view.changes); item('중복 후보', view.duplicates);
+      item('서버 허용 조치', view.allowed_actions); item('승인 차단 사유', view.approve_blockers);
+      box.append(dl);
+      if (view.reasons.length) {
+        const ul = el('ul');
+        view.reasons.forEach((r) => ul.append(el('li', '', r)));
+        box.append(ul);
+      }
+      const [details, panel] = section('실행할 API', '버튼을 누르면 이 순서로 부릅니다', false);
+      panel.append(el('pre', '', view.request.map((r, i) => `${i + 1}. ${r.method} ${r.path}\n${JSON.stringify(r.body, null, 2)}`).join('\n')));
+      if (view.card_id) {
+        const row = el('div', 'action-row');
+        let reasonSelect = null;
+        if (view.needs.includes('reject_reason')) {
+          reasonSelect = el('select');
+          reasonSelect.append(el('option', '', '반려 사유 선택'));
+          reasonSelect.firstChild.value = '';
+          Object.entries(view.reject_reasons).forEach(([code, label]) => { const o = el('option', '', label); o.value = code; reasonSelect.append(o); });
+          row.append(reasonSelect);
+        }
+        const go = el('button', `btn ${view.action === 'reject' ? 'danger' : 'primary'}`, `${view.label} 실행`);
+        const cancel = el('button', 'btn', '취소');
+        go.type = cancel.type = 'button';
+        const sync = () => { go.disabled = !!reasonSelect && !reasonSelect.value; };
+        reasonSelect?.addEventListener('change', sync);
+        sync();
+        const result = el('div', 'action-result');
+        cancel.addEventListener('click', () => { go.disabled = cancel.disabled = true; if (reasonSelect) reasonSelect.disabled = true; result.textContent = '취소했습니다. 아무것도 바뀌지 않았습니다.'; });
+        go.addEventListener('click', async () => {
+          const reviewer = requireReviewer();
+          if (!reviewer) { result.textContent = '위쪽 검토자 칸에 이름을 넣어 주세요.'; return; }
+          go.disabled = cancel.disabled = true;
+          if (reasonSelect) reasonSelect.disabled = true;
+          result.textContent = '실행 중…';
+          try {
+            const response = await fetch('/execute', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ card_id: view.card_id, reviewer, reject_reason: reasonSelect?.value || null }) });
+            showOutcome(box, result, await response.json());
+          } catch {
+            result.textContent = '서버에 연결하지 못했습니다. 실행됐는지는 사이트의 결정 이력에서 확인해 주세요.';
+          }
+        });
+        row.append(go, cancel);
+        box.append(row, result);
+      }
+      box.append(details);
+      return box;
+    }
+
+    function showOutcome(box, result, out) {
+      result.textContent = out.text;
+      const status = out.view?.status;
+      box.classList.add(!out.ok ? 'failed' : status === 'done' ? 'done' : 'pending');
+      if (out.view && (status === 'queued' || status === 'running')) {
+        const again = el('button', 'btn', '결과 다시 확인');
+        again.type = 'button';
+        again.addEventListener('click', async () => {
+          const q = new URLSearchParams({ action: out.action, review_no: out.review_no });
+          again.remove();
+          showOutcome(box, result, await (await fetch(`/execute/${encodeURIComponent(out.view.action_id)}?${q}`)).json());
+        });
+        result.after(again);
+      }
+      // 실행 결과도 앞 대화에 넣어 '그 부품 보여줘'처럼 이어 물을 수 있게 한다
+      if (out.action) {
+        history = [...history, { question: `(버튼) ${out.review_no} ${out.action} 실행`, route: 'site_action_done', reason: out.text.slice(0, HISTORY.reason),
+          params: null, cypher: null, result_parts: out.result_parts ?? [], result_refs: out.result_refs ?? [], row_count: 0 }].slice(-HISTORY.turns);
+        syncInput();
+      }
+    }
+
     function showWelcome() {
       feed.replaceChildren();
       const box = el('div', 'welcome');
@@ -505,10 +629,11 @@
       if (result.route === 'find_mates') head.append(badge('ok', '고정 쿼리'));
       else if (result.route === 'storage_weather') head.append(badge('ok', '고정 쿼리 + 날씨 예보'));
       else if (result.route === 'site') head.append(badge('ok', '사이트 API'));
+      else if (result.route === 'site_action') head.append(badge('review', '실행 전 확인'));
       else if (result.route === 'cypher') head.append(badge('review', 'LLM이 쓴 Cypher'));
       else if (result.route === 'none') head.append(badge('plain', '그래프에 없음'));
       else head.append(badge('err', '조회 실패'));
-      if (result.answerable) head.append(badge(result.rows.length ? 'proc' : 'review', `${result.rows.length}행${result.truncated ? '+' : ''}`));
+      if (result.answerable && result.route !== 'site_action') head.append(badge(result.rows.length ? 'proc' : 'review', `${result.rows.length}행${result.truncated ? '+' : ''}`));
       if (result.followup_parts?.length) {
         const scope = badge('plain', `앞 결과 ${result.followup_parts.length}건 안에서`);
         scope.title = result.followup_parts.join(', ');
@@ -534,6 +659,7 @@
         card.append(details);
       }
       if (result.weather) card.append(weatherSection(result.weather));
+      if (result.action_card) card.append(actionCard(result.action_card));
       const facts = result.site?.facts;
       if (facts && Object.keys(facts).length) {
         const [details, panel] = section('요약', '사이트 API가 준 값', true);

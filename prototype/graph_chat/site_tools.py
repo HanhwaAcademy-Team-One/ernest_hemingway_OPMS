@@ -38,6 +38,10 @@ class SiteNotFound(LookupError):
     """사이트 API가 대상을 찾지 못했다(404)."""
 
 
+class SiteConflict(RuntimeError):
+    """사이트 API가 지금 상태로는 할 수 없다고 했다(409: 회차가 바뀜, 저장분 있음 등). 다시 고쳐 낼 문제가 아니라 사람에게 알린다."""
+
+
 class SiteAmbiguous(LookupError):
     """파일 이름 일부에 문서가 여러 개 걸렸다. 사람에게 고르게 한다."""
 
@@ -70,11 +74,12 @@ TOOLS: dict[str, Tool] = {
     "documents": Tool("GET", "/documents", "올린 문서 목록과 처리 상태", query_args={"status": None}, project="documents"),
     "document_status": Tool("GET", "/documents/{doc}/status", "문서 하나의 처리 단계와 상태", path_args=("doc",), project="document"),
     "document_text": Tool("GET", "/documents/{doc}/source/text", "문서의 텍스트 원문과 블록", path_args=("doc",)),
-    "parts": Tool("GET", "/parts", "등록된 부품 목록(q: 품번·이름 일부, class: 클래스 코드)", query_args={"q": None, "class": None},
-                  project="parts"),
+    "parts": Tool("GET", "/parts", "등록된 부품 목록. q는 품번·이름의 글자 일부라 속성 조건(나사 규격·재질·길이) 검색에는 쓰지 않는다. "
+                  "class는 클래스 코드", query_args={"q": None, "class": None}, project="parts"),
     "part_detail": Tool("GET", "/parts/{part_no}", "부품 하나의 상세(속성 값, 협력사 품번 등)", path_args=("part_no",), project="part"),
     "part_search": Tool("POST", "/parts/search",
-                        "클래스 하나 안에서 속성 값으로 부품 검색. class_code 필수, mode=all|similar(비슷한 부품). "
+                        "속성 값으로 부품 검색. 속성 조건으로 부품을 찾는 질문은 이것을 먼저 쓴다. class_code 필수이고 상위 클래스(Bolt)도 된다. "
+                        "개념형 값은 상위 개념(Stainless)으로 줘도 하위 값(SUS304·SUS316)까지 찾는다. mode=all|similar(비슷한 부품). "
                         "그 밖의 키는 속성 key이고 값은 같음(M8), 범위(20..40), 이상(>=30), 이하(<=30)",
                         project="search"),
     "similar_parts": Tool("POST", "/parts/search",
@@ -175,6 +180,8 @@ class SiteClient:
             raise SiteNotFound(_detail(response))
         if response.status_code in (400, 422):
             raise SiteToolRejected(f"사이트 API가 입력을 거부했다({response.status_code}): {_detail(response)}")
+        if response.status_code == 409:
+            raise SiteConflict(_detail(response))
         response.raise_for_status()
         return response.json()
 
@@ -259,9 +266,12 @@ class SiteClient:
 
 
 def _detail(response: httpx.Response) -> str:
+    """오류 응답의 사람이 읽을 문장. 사이트 API는 {error: {code, message}}, FastAPI 검사 오류는 {detail}이다."""
     try:
-        detail = response.json().get("detail", response.text)
-    except ValueError:
+        data = response.json()
+        error = data.get("error") if isinstance(data, dict) else None
+        detail = f"{error.get('message')} ({error.get('code')})" if isinstance(error, dict) else data.get("detail", response.text)
+    except (ValueError, AttributeError):
         detail = response.text
     return json.dumps(detail, ensure_ascii=False)[:MAX_CELL_CHARS] if not isinstance(detail, str) else detail[:MAX_CELL_CHARS]
 
