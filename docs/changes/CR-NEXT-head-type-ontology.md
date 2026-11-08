@@ -2,7 +2,7 @@
 
 - 상태: **초안(승인 전)**. 코드·테스트·settings·`ontology/`·contracts·web·기존 docs는 바꾸지 않았다. 이 문서만 있다. 구현은 아래 '승인이 필요한 변경'과 9절 질문의 답을 받은 뒤에 시작한다
 - 작성: 2026-11-09, 설계 세션. CR 번호는 사용자가 부여한다(그때까지 NEXT)
-- 기준: `origin/main` `1e1ab9e`(PR #22 병합 뒤). 문서의 `파일:줄`은 이 커밋 기준이다. 임시 처방(제안 프롬프트 1.2.0, 별도 브랜치)은 main에 없다
+- 기준: `origin/main` `1e1ab9e`(PR #22 병합 뒤). 문서의 `파일:줄`은 이 커밋 기준이다. 프롬프트의 임시 처방은 만들지 않았다(사용자 결정 11/09). 이 CR이 제안 프롬프트를 처음 바꾼다
 - 원문: 운영 기록과 사용자 결정(11/09). **사용자의 도메인 사실: 속성이 같아도 머리 모양이 다르면 다른 볼트(클래스)다**(육각볼트 ↔ 소켓(렌치)볼트·버튼 렌치볼트·접시 렌치볼트·캐리지볼트·아이볼트·U볼트·앵커볼트). 지금 온톨로지는 형제 리프를 '서로 다른 구분 속성의 존재'로만 구분해서, 새 종류의 볼트 제안이 L5로 탈락(운영 기록 1건)하거나 프롬프트 1.2.0에서 LLM이 '구분할 측정 가능한 치수값이 없다'며 포기했다(21건 중 19건)
 - 근거 문서: CLAUDE.md(원칙 1·2·3·4·16, '멈추고 물어볼 것'), docs/PRD.md #storage·#neo4j·10절 '표기 일치'·컴파일·lint, `docs/changes/CR-003-ontology-agent.md`, `CR-007-ontology-versions.md`, `CR-004`(dedupe 범위 D22)
 - 결정 번호: `H1`~`H22`(3절). 질문: `Q1`~`Q12`(9절)
@@ -56,7 +56,7 @@
 
 **이 사실에서 나온 결론 둘**
 
-1. **머리 모양을 적을 곳이 없다.** 구분 속성은 존재만 말하므로, 같은 속성 집합을 쓰는 리프(육각볼트·소켓볼트·버튼볼트…)는 W4/L5가 되고, 제안 프롬프트는 '리프마다 다른 구분 속성'을 요구하니 LLM이 클래스마다 형태 속성을 새로 만들거나(임시 처방) 포기한다.
+1. **머리 모양을 적을 곳이 없다.** 구분 속성은 존재만 말하므로, 같은 속성 집합을 쓰는 리프(육각볼트·소켓볼트·버튼볼트…)는 W4/L5가 되고, 제안 프롬프트는 '리프마다 다른 구분 속성'을 요구하니 LLM이 클래스마다 형태 속성을 새로 만들거나(우회) 포기한다.
 2. **클래스가 달라도 dedupe는 분리하지 않는다**(4.4절). 계열 전체가 후보이고 점수에 클래스가 없다. 소켓볼트 클래스를 만들면 치수가 같은 육각볼트와 `confirmed` 중복(점수 1.0)이 된다. (같은 이유로 지금도 `HexBolt`와 `HexFlangeBolt`의 핵심 속성이 같으면 확정 중복으로 잡힌다. 코드 읽기로 확인했고 실행하지 않았다. 지금 gold·시드에는 이 경우가 없다)
 
 ---
@@ -101,7 +101,7 @@
 | H14 | **Neo4j는 `declared`가 `:HAS_PROPERTY` 관계 속성 `fixed`로 가는 것 말고 바뀌지 않는다.** 런타임은 `:OntologyVersion.snapshot`(JSON)을 읽으므로 그래프의 `fixed`는 열람·질의용이다. `sync`의 동작(잠금·delete-stale·버전 기록)은 그대로 | 그래프 모델의 변경을 최소로 한다. 원칙 2(노드는 스냅샷만) 유지 | 새 관계 `FIXES_VALUE`(클래스 → 개념): 새 관계 유형·쿼리·delete-stale 한 줄이 생기고 얻는 것이 없다 |
 | H15 | **`diff_compiled`에 고정 값 변경 행을 더한다.** 없음 → 값(좁힘)은 minor, **값 → 다른 값 또는 값 → 없음은 major**(특수 행 `field="fixed_change"`). `protection_violations`는 그런 클래스를 쓰는 `:Part`가 있으면 sync를 막는다 | 이미 등록된 품번의 뜻이 바뀌는 변경이다(블로킹 집합 변경과 같은 급, `diff.py:116`). 새 필드는 일반 필드 행으로도 나오므로 `expand_nested`·버전 열람(CR-007)이 그대로 보인다. 좁힘(마이그레이션)은 `revalidation_impacts`가 보고한다 | 모두 minor: 고정 값을 바꿔도 품번이 조용히 다른 뜻이 된다 |
 | H16 | **제안은 제약 항목 하나로 표현한다.** `ConstraintProposal`에 `fixed_concept: str \| None`(LLM이 개념 코드 또는 null), `ProposedConstraint`에 `fixed: str \| None = None`(정규형, 기본 None이라 옛 제안 행을 그대로 읽는다), 검사 `apply_draft`가 `ConstraintSpec(required=…, fixed=…)`, apply가 `{"required": …, "fixed": …}`를 쓴다. `source_of`는 `declared`로 왕복하므로 코드 변경이 없다 | 새 클래스 + `headType` 고정 값 + (없으면) 새 개념 = 기존 요소 셋뿐이다. '추가만' 판정(`diff` added)에 그대로 들어가고, 기존 클래스·Bolt의 제약은 건드리지 않는다 | `ClassProposal.fixed_values` 필드: 본문이 둘로 갈라진다(H1 대안과 같다) |
-| H17 | **`ontology_proposal` 프롬프트를 다음 판으로 올린다.** 규칙 3('기존 속성 먼저')과 '같은 부모의 리프는 서로 다른 구분 속성' 문장을 고쳐 '머리·형상 차이는 새 속성이 아니라 `headType`(또는 기존 형상 속성)의 값을 `fixed_concept`로 고르고, 없는 값이면 같은 체계(`head_type`)에 새 개념을 더한다'로 바꾼다. 기존 클래스 표에 '고정 값' 열을 더한다 | 임시 처방(1.2.0, 클래스마다 형태 속성)이 이 문장을 대체한다. 본문을 바꾸면 version을 올린다(versions.lock 테스트). 별도 브랜치가 먼저 머지되면 그 위에 올린다(Q9) | 임시 처방 유지: 속성이 클래스 수만큼 늘고 dedupe가 못 쓴다 |
+| H17 | **`ontology_proposal` 프롬프트를 다음 판으로 올린다.** 규칙 3('기존 속성 먼저')과 '같은 부모의 리프는 서로 다른 구분 속성' 문장을 고쳐 '머리·형상 차이는 새 속성이 아니라 `headType`(또는 기존 형상 속성)의 값을 `fixed_concept`로 고르고, 없는 값이면 같은 체계(`head_type`)에 새 개념을 더한다'로 바꾼다. 기존 클래스 표에 '고정 값' 열을 더한다 | 본문을 바꾸면 version을 올린다(versions.lock 테스트) | 프롬프트만 고쳐 클래스마다 형태 속성을 두게 함: 속성이 클래스 수만큼 늘고 dedupe가 못 쓴다 |
 | H18 | **`check.py`는 새 코드를 만들지 않는다.** 존재하지 않거나 선택 불가이거나 체계가 다른 `fixed` 개념, 조상과 모순되는 값은 가상 적용 compile 오류(`compile`)로, 구분 안 됨은 `lint:L5`로 나온다. 초안 후처리가 `fixed_concept`의 코드 형식을 검사하고(`codes_ok`), 그 개념이 제안에서 빠진 요소(근거 없음)면 제약도 뺀다(`_drop_unsupported`에 의존 한 줄) | 규칙은 compile·lint 한 곳에만 있고 check가 같은 규칙을 다시 구현하지 않는다(`check.py` 머리말) | check에 고정 값 전용 검사: 규칙이 둘이 된다 |
 | H19 | **기존 `:Part` 백필은 새 명령 `registry migrate fixed-values [--apply]`.** 현재 스냅샷으로 각 `:Part`의 클래스 `fixed_values`를 채우고 `:HAS_VALUE`를 잇는다. `--apply` 없이 계획만, 멱등, 출처(`record_origin`)·`created_by_review`·`rev`를 건드리지 않는다. 기존 `part_migration.py` 방식을 따른다 | 정합 규칙(원칙 8): 결정적 값, MERGE, 재실행 안전. seed load는 seed 출처가 아닌 품목을 덮어쓰지 않으므로 쓸 수 없다. 백필 전에도 dedupe는 클래스로 분리하므로(H8) 백필은 검색·내보내기 품질용이고 정합 선행 조건이 아니다 | seed 재적재, 읽을 때만 유도(저장 안 함, Q6) |
 | H20 | **온톨로지 변경은 minor 0.8.0**(4.9절). `Bolt.headType`(속성 추가), 개념 추가, `HexBolt`·`HexFlangeBolt`의 `declared` 변경은 모두 minor다. 없음 → 값 변경(H15)도 minor | `diff_compiled` 규칙 그대로 | major: 삭제·자료형 변경이 없다 |
@@ -271,7 +271,7 @@ OpenAI strict 모드는 필드를 모두 필수로 보므로 기본값을 두지
 
 원칙 16: `fixed_concept`는 LLM 출력이므로 코드 형식(ASCII 1~64자) 검사와 `escape_text`를 거친다. 표 칸에 들어가는 '고정 값'은 개념 코드(ASCII)뿐이라 `|`·마크업이 들어갈 수 없다. 제안 문장(개념의 `pref_label`)이 적용 전에는 제안 행·화면·LangSmith 밖에 쓰이지 않는다는 선은 그대로다.
 
-**임시 처방과의 관계**: 지금 별도 브랜치의 프롬프트 1.2.0('클래스마다 형태 속성 하나')은 이 CR의 프롬프트(H17)가 병합될 때 **대체**된다. 이미 그 방식으로 적용된 형태 속성이 `ontology/`에 있으면 그 정리(삭제는 major, 제품 보호 검사 대상)는 관리자가 따로 정한다(Q9). main에는 아직 없다.
+**프롬프트 임시 처방은 두지 않는다**(사용자 결정 11/09). 프롬프트만 고쳐 '클래스마다 형태 속성'을 두게 하면 속성이 클래스 수만큼 늘고 필수(`forced_required`)로 강제되며 `deg` 단위가 없다. 그래서 이 CR이 오기 전에는 렌치볼트 같은 같은 속성·다른 머리 볼트의 제안이 검사에서 탈락할 수 있다(실패 이유는 화면에 보인다).
 
 ### 4.8 계약·화면(읽기 전용 표시)
 
@@ -354,7 +354,7 @@ U1 스키마·컴파일·스냅샷·diff ─┬─▶ U2 lint ──────
 | U9 | **온톨로지 내용(4.9절 초안), gold·시드·eval 갱신, diff·sync·백필** | `ontology/`, `data/gold/`, `data/seed/`·`data/demo_seed/`(필요 시), 관리자 | U1~U8 병합 + 사용자 승인 뒤. **코딩 에이전트는 하지 않는다**(원칙 2, '멈추고 물어볼 것') | 관리자 절차(7절) |
 | U10 | PRD(#neo4j 제약 필드, #storage lint·diff, 10.5절 읽기 API, #nodes normalize·extract, 부록 A.1 프롬프트), DECISIONS, 이 문서 '구현 중 달라진 점' | `docs/` | 마지막 | 문서 검토 |
 
-**겹침**: `llm/render.py`·`versions.lock`(U5·U6), `compiled.py`(U1만), `tests/unit/test_contracts.py`(U7만). 다른 CR이 `lint.py`·`compile.py`·`diff.py`를 고치면 U1·U2와 겹친다(제안 프롬프트 임시 처방 브랜치는 `ontology_proposal.md`·`versions.lock`·관련 테스트만 건드린다고 알고 있다. 병합 순서는 Q9).
+**겹침**: `llm/render.py`·`versions.lock`(U5·U6), `compiled.py`(U1만), `tests/unit/test_contracts.py`(U7만). 다른 CR이 `lint.py`·`compile.py`·`diff.py`를 고치면 U1·U2와 겹친다(다른 CR이 `ontology_proposal.md`를 고치면 U6과 겹친다).
 
 ---
 
@@ -453,7 +453,7 @@ normalize: 고정 값 채움(methods `["code"]`, note), 사람이 준 값은 채
 | 고정 값 없는 클래스가 섞임(마이그레이션 전·새로 만든 클래스) | 한쪽만 고정이면 dedupe 분할이 '고정 없음' 집합에 모인다 | lint가 새 리프를 L5로 막고(H7) 기존은 W4로 보인다. U9의 순서(고정 먼저) |
 | **`headType` 표기 충돌**: '육각'이 Hex도 Socket('육각 구멍')도 가리킬 수 있다 | `resolve_term`이 모호/오해 | 개념 표기는 4.9절 초안처럼 보수적으로 둔다(맨 '육각'을 `Hex`에 걸지 않는다). 클래스 표기(`렌치볼트`·`캡볼트`)는 `rank_candidates`를 위한 것이고 L4가 클래스 간 같은 표기를 막는다. 관리자가 `terms.csv`로 정비 |
 | 클래스 표기의 접두 겹침(`육각볼트`가 `육각볼트(렌치)` 안에 포함) | 순위가 흔들림 | `term_in_text`는 토큰 경계를 보지만 완전 방지는 아니다. gold에 소켓볼트 사양서를 더하는 것을 U9에서 권장 |
-| 임시 처방이 이미 적용돼 형태 속성이 `ontology/`에 생김 | 속성 중복(예: `socketHeadHeight`) | 지우기는 major·제품 보호 대상. 관리자가 정하고(Q9) 새 제안은 H17로 만든다 |
+| 이 CR 전에 누가 형태 속성을 수동 제안·적용해 `ontology/`에 생김 | 속성 중복(예: `socketHeadHeight`) | 지우기는 major·제품 보호 대상. 관리자가 정하고 새 제안은 H17로 만든다 |
 | `:Part.headType`을 지우는 길 없음(롤백) | 되돌리면 값이 남는다 | 남아도 `project()`가 현재 명세 밖 키를 쓰지 않고 읽기 API가 무시한다. 지우는 명령은 필요할 때 후속 |
 | 큰 `declared`·`properties` JSON | 스냅샷이 약간 커진다 | 클래스 하나에 속성 하나 추가 수준. CR-007의 스냅샷 캐시 상한 계산에 영향 없음 |
 | 이 CR을 구현하는 동안 다른 CR이 `lint.py`·`diff.py`·`compile.py`를 고침 | 병합 충돌 | 소유 파일을 단위별로 나누고(5절) U1을 먼저 병합 |
@@ -474,9 +474,9 @@ normalize: 고정 값 채움(methods `["code"]`, note), 사람이 준 값은 채
 | **Q6** | 기존 `:Part` 백필: 새 명령 `registry migrate fixed-values`(채택) vs seed 재적재 vs 저장하지 않고 유도만 | 새 명령(H19). dedupe 정합과 무관하므로 급하지 않고, 멱등 계획→적용이다 |
 | **Q7** | 온톨로지 버전 0.7.0 → **0.8.0**(minor), `COMPILER_VERSION` 유지 | 예(H20·H5). 모든 변경이 추가·`declared` 변경이고 새 필드가 None이면 형식이 같다 |
 | **Q8** | 계약: 읽기 전용 필드 셋에 `fixed`를 더하고 `CONTRACT_VERSION`을 "5" → "6"으로 올리고, 화면은 읽기 전용 칸만 더한다 | 예(관례). 이 CR의 화면 표시를 U7로 분리해 코드 단위보다 늦게 나가도 서버·CLI가 동작한다 |
-| **Q9** | 임시 처방(별도 브랜치, 제안 프롬프트 1.2.0) 폐기 시점과 병합 순서 | 이 CR의 U6이 병합될 때 대체한다. 그 브랜치가 먼저 머지되면 U6이 그 위에 다음 판으로 올리고(프롬프트 규칙 3·구분 속성 문장 교체), 그때까지 적용된 형태 속성이 있으면 관리자가 major로 정리한다(제품 보호 검사 대상) |
+| **Q9** | (결정됨 11/09) 프롬프트 임시 처방 | 만들지 않는다. 이 CR의 U6이 프롬프트를 처음 바꾼다 |
 | **Q10** | `map_class`에 '형제의 고정 값이 원문에 보이면 상한 0.6'(`sibling_evidence` 확장)을 더하는가 | **더하지 않는다**(v1). 후보 표의 '고정 값' 열과 LLM 판단, 클래스 `terms` 순위, 낮은 신뢰 경고로 충분한지 gold·eval 소켓 사양서로 먼저 본다. 모자라면 후속 CR(H13). `ClassSignals.sibling_evidence`는 문자열 목록이라 `headType=Socket` 꼴로 담을 수 있어 계약 변경이 없다 |
 | **Q11** | 고정 값 위반의 등급·코드: `not_in_allowed`(error) 재사용 | 예(H12). `class_inconsistent`(warning)는 승인이 막히지 않는다. 새 코드는 승인 사항이라 쓰지 않는다 |
 | **Q12** | 새 리프가 부모 계열의 고정 속성을 고정하지 않으면 막는가 | lint L5/W4가 '구분 안 됨'일 때만 막는다(H7). '고정 속성을 가진 계열의 모든 리프는 반드시 고정해야 한다'는 새 경고(W6)는 만들지 않는다. 운영하며 필요하면 후속 |
 
-**남은 가정**: 현재 운영 DB에 등록된 `:Part`의 수·분포와 이미 적용된 형태 속성(임시 처방 결과)은 확인하지 못했다. 확인 방법은 `registry ontology diff`·`registry reconcile`이고 관리자가 U9 전에 한다.
+**남은 가정**: 현재 운영 DB에 등록된 `:Part`의 수·분포와 이미 적용된 형태 속성(수동 제안 결과)은 확인하지 못했다. 확인 방법은 `registry ontology diff`·`registry reconcile`이고 관리자가 U9 전에 한다.
