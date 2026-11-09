@@ -28,26 +28,26 @@
 
 ```mermaid
 flowchart TD
-    user[사용자] --> ui[독립 HTML 화면<br/>index.html]
-    ui -->|질문 + 최근 3턴 + 모델| api[FastAPI<br/>graph_chat_server.py]
-    api --> graph[질문 StateGraph<br/>chat_graph.py]
+    user[사용자] --> ui["독립 HTML 화면<br/>index.html"]
+    ui -->|질문 + 최근 3턴 + 모델| api["FastAPI<br/>graph_chat_server.py"]
+    api --> graph["질문 StateGraph<br/>chat_graph.py"]
 
-    graph --> planner[계획 LLM<br/>route와 입력값 선택]
+    graph --> planner["계획 LLM<br/>route와 입력값 선택"]
     planner --> executor[코드 실행]
 
     executor --> guide[검토된 안내 YAML]
     executor --> site[기존 사이트 API :8002]
     executor --> fixed[고정 Neo4j 쿼리]
-    executor --> free[LLM 생성 Cypher<br/>실험 경로]
+    executor --> free["LLM 생성 Cypher<br/>실험 경로"]
     executor --> weather[Open-Meteo]
 
-    site --> ops[(일회용 SQLite<br/>검토·문서·작업 상태)]
+    site --> ops[("일회용 SQLite<br/>검토·문서·작업 상태")]
     site --> neo[(일회용 Neo4j)]
     fixed --> neo
     free --> neo
 
-    seed[온톨로지·seed·demo_seed<br/>저장소 샘플] --> neo
-    virtual[demo_relations.yaml<br/>demo_prices.yaml<br/>명시적 가상 데이터] --> neo
+    seed["온톨로지·seed·demo_seed<br/>저장소 샘플"] --> neo
+    virtual["demo_relations.yaml<br/>demo_prices.yaml<br/>명시적 가상 데이터"] --> neo
 
     guide --> codeAnswer[코드가 답 작성]
     weather --> codeAnswer
@@ -70,9 +70,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    start([질문]) --> plan[plan<br/>LLM이 route와 입력값을 구조화 출력]
+    start([질문]) --> plan["plan<br/>LLM이 route와 입력값을 구조화 출력"]
     plan -->|route = none| refuse[범위 밖 이유를 그대로 응답]
-    plan --> execute[execute<br/>코드가 도구 또는 쿼리 실행]
+    plan --> execute["execute<br/>코드가 도구 또는 쿼리 실행"]
 
     execute -->|입력·쿼리 오류| retry{계획 시도 횟수}
     retry -->|1회 남음| plan
@@ -108,14 +108,14 @@ LLM 호출은 계획과 일부 답 문장 작성, 두 군데에서만 일어난�
 
 ```mermaid
 flowchart LR
-    route[코드에 정의한 route 설명<br/>사이트 도구·실행 도구 목록] --> system[계획 system prompt]
-    schema[그래프 스키마와<br/>Cypher 작성 규칙] --> system
-    vocab[Neo4j에서 읽은 현재 어휘 JSON<br/>클래스·속성·개념·표기·조합 규칙·값 표본] --> system
-    guideIds[안내 YAML에서 만든<br/>항목 id와 짧은 제목] --> system
+    route["코드에 정의한 route 설명<br/>사이트 도구·실행 도구 목록"] --> system[계획 system prompt]
+    schema["그래프 스키마와<br/>Cypher 작성 규칙"] --> system
+    vocab["Neo4j에서 읽은 현재 어휘 JSON<br/>클래스·속성·개념·표기·조합 규칙·값 표본"] --> system
+    guideIds["안내 YAML에서 만든<br/>항목 id와 짧은 제목"] --> system
 
-    history[브라우저가 보낸 최근 3턴<br/>JSON 데이터] --> messages[LLM messages]
+    history["브라우저가 보낸 최근 3턴<br/>JSON 데이터"] --> messages[LLM messages]
     question[현재 질문] --> messages
-    retry[이전 계획 JSON + 거절 오류<br/>재시도 때만] --> messages
+    retry["이전 계획 JSON + 거절 오류<br/>재시도 때만"] --> messages
     system --> messages
     messages --> plan[구조화된 Plan]
 ```

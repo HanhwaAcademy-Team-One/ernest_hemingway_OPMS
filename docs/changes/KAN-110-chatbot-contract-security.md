@@ -40,20 +40,20 @@ LLM은 데이터 출처를 만들거나 바꿀 수 없다.
 
 ```mermaid
 flowchart LR
-    browser[브라우저<br/>신뢰하지 않는 질문·최근 대화] --> guard[Host·Origin·Content-Type<br/>본문 크기 상한]
+    browser["브라우저<br/>신뢰하지 않는 질문·최근 대화"] --> guard["Host·Origin·Content-Type<br/>본문 크기 상한"]
     guard --> route[POST /api/v1/chat/ask]
     route --> service[chat service]
 
-    service --> planner[계획 LLM<br/>구조화 출력]
-    service --> read[ChatReadSource<br/>읽기 전용]
-    read --> existing[기존 service·repo의<br/>서버 계산값]
-    service --> answer[답변 LLM<br/>facts와 표만]
+    service --> planner["계획 LLM<br/>구조화 출력"]
+    service --> read["ChatReadSource<br/>읽기 전용"]
+    read --> existing["기존 service·repo의<br/>서버 계산값"]
+    service --> answer["답변 LLM<br/>facts와 표만"]
 
     existing --> provenance[코드가 출처 부착]
     planner --> service
     answer --> service
     provenance --> service
-    service --> contract[ChatAskOut<br/>답·사실·표·출처·링크]
+    service --> contract["ChatAskOut<br/>답·사실·표·출처·링크"]
     contract --> browser
 
     trace[LangSmith] -. 합성 평가에서만 payload 추적 .-> planner
