@@ -1,15 +1,16 @@
 """질문 한 건의 흐름을 LangGraph StateGraph로 둔다. 동작은 옮기기 전 ask()의 반복문과 같다.
 
-    START → plan ─(none)→ refuse → END
-              └→ execute ─(계획 거절, 횟수 남음)→ plan
-                         ├(계획 거절, 횟수 끝)→ give_up → END
-                         ├(사이트 모호·없음·충돌, 바깥 호출 실패)→ END
-                         ├(site_guide)→ guide_reply → END
-                         ├(site_action)→ card_reply → END
-                         ├(보관 주의·가격)→ code_answer → finish → END
-                         └(맞는 부품·사이트 조회·cypher)→ llm_answer → finish → END
+    START → choose_area → plan ─(none)→ refuse → END
+                            └→ execute ─(계획 거절, 횟수 남음)→ plan
+                                       ├(계획 거절, 횟수 끝)→ give_up → END
+                                       ├(사이트 모호·없음·충돌, 바깥 호출 실패)→ END
+                                       ├(site_guide)→ guide_reply → END
+                                       ├(site_action)→ card_reply → END
+                                       ├(보관 주의·가격)→ code_answer → finish → END
+                                       └(맞는 부품·사이트 조회·cypher)→ llm_answer → finish → END
 
-LLM은 plan(계획)과 llm_answer(답 문장)에서만 부른다. 실행·판정·코드 문장은 graph_chat_server의 함수를 그대로 쓴다.
+LLM은 choose_area(영역), plan(세부 계획), llm_answer(답 문장)에서만 부른다. plan에는 선택한 영역의 상세 도구만 보낸다.
+실행·판정·코드 문장은 graph_chat_server의 함수를 그대로 쓴다.
 graph_chat_server가 이 모듈을 늦게 가져오므로(ask 안에서), 여기서는 모듈을 통째로 읽고 함수는 부를 때 찾는다.
 테스트가 graph_chat_server의 함수를 바꿔 끼우면 그래프에도 그대로 적용된다.
 """
@@ -48,6 +49,7 @@ class ChatState(TypedDict, total=False):
     history: list[srv.Turn]
     model: str
     started: float  # time.monotonic() 기준. 답의 seconds를 잰다
+    area: srv.PlanArea | None  # 질문 영역. 재계획해도 다시 고르지 않는다
     attempt: int  # 지금까지 쓴 계획 수
     previous: str | None  # 거절된 계획(JSON). 다음 계획에 오류와 함께 보낸다
     error: str | None
@@ -106,9 +108,19 @@ def failure_out(state: ChatState, plan: srv.Plan, exc: Exception) -> srv.AskOut:
 
 # ── 노드: 바꾼 State 키만 돌려준다 ──
 
+def choose_area_node(state: ChatState) -> dict[str, Any]:
+    """상세 도구 설명을 보여 주기 전에 질문 영역만 고른다."""
+    choice = srv.choose_area(state["question"], state["history"], state["model"])
+    return {"area": choice.area}
+
+
 def plan_node(state: ChatState) -> dict[str, Any]:
     """LLM이 계획을 쓴다. 앞 계획이 거절됐으면 그 계획과 오류를 함께 보낸다."""
-    plan = srv.write_plan(state["question"], state["history"], state.get("previous"), state.get("error"), state["model"])
+    area = state["area"]
+    if area is None:  # 그래프 모양이 바뀌어 choose_area를 지나지 않으면 조용히 전체 계획으로 가지 않는다
+        raise RuntimeError("질문 영역이 정해지지 않았다")
+    plan = srv.write_plan(area, state["question"], state["history"], state.get("previous"),
+                          state.get("error"), state["model"])
     return {"attempt": state.get("attempt", 0) + 1, "plan": plan, "result": None}
 
 
@@ -212,11 +224,13 @@ def after_execute(state: ChatState) -> str:
 
 def build_graph() -> CompiledStateGraph:
     graph = StateGraph(ChatState)
-    for name, node in (("plan", plan_node), ("refuse", refuse_node), ("execute", execute_node), ("give_up", give_up_node),
+    for name, node in (("choose_area", choose_area_node), ("plan", plan_node), ("refuse", refuse_node),
+                       ("execute", execute_node), ("give_up", give_up_node),
                        ("guide_reply", guide_reply_node), ("card_reply", card_reply_node),
                        ("code_answer", code_answer_node), ("llm_answer", llm_answer_node), ("finish", finish_node)):
         graph.add_node(name, node)
-    graph.add_edge(START, "plan")
+    graph.add_edge(START, "choose_area")
+    graph.add_edge("choose_area", "plan")
     graph.add_conditional_edges("plan", after_plan, ["refuse", "execute"])
     graph.add_conditional_edges("execute", after_execute,
                                 ["plan", "give_up", "guide_reply", "card_reply", "code_answer", "llm_answer", END])
@@ -234,7 +248,8 @@ def compiled() -> CompiledStateGraph:
 
 def ask(question: str, history: list[srv.Turn], model: str) -> srv.AskOut:
     state: ChatState = {"question": question, "history": history, "model": model, "started": time.monotonic(),
-                        "attempt": 0, "previous": None, "error": None, "plan": None, "result": None, "answer": None,
+                        "area": None, "attempt": 0, "previous": None, "error": None, "plan": None,
+                        "result": None, "answer": None,
                         "out": None, "card": None}
     # LangSmith에서 질문 한 건이 graph_chat 아래 노드별로 묶여 보인다. LLM 호출의 stage 표시(trace_config)는 그대로다
     final = compiled().invoke(state, config={"run_name": "graph_chat", "tags": ["graph-chat", f"mode:{srv.MODE}"]})

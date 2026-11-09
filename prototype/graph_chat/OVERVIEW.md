@@ -198,7 +198,8 @@ LLM(고른 모델): 어떤 질문인지 판단하고 도구와 입력값만 고�
 ### LangGraph 흐름 (11/09)
 
 예전에는 이 흐름이 함수 하나 안의 반복문이었습니다. 지금은 단계마다 노드가 있고, 무엇을 할지는 노드가 남긴 결과로 갈립니다.
-LLM은 예전처럼 **계획(plan)과 답 문장(llm_answer) 두 곳에서만** 부릅니다. LLM이 도구를 골라 계속 부르는 에이전트 방식(`create_agent`)은 쓰지 않았습니다.
+LLM은 **영역 선택(choose_area), 세부 계획(plan), 답 문장(llm_answer)**에서만 부릅니다. 영역 선택에는 상세 도구를 보여 주지 않고,
+세부 계획에는 고른 영역의 도구와 입력칸만 보여 줍니다. LLM이 도구를 골라 계속 부르는 에이전트 방식(`create_agent`)은 쓰지 않았습니다.
 그렇게 하면 "결과가 0건이면 LLM에 보여 주지 않는다", "후보가 여럿이면 사람에게 묻는다", "보관 주의·가격·확인 카드 문장은 코드가 쓴다" 같은 약속이
 LLM 판단으로 넘어가기 때문입니다.
 
@@ -206,7 +207,8 @@ LLM 판단으로 넘어가기 때문입니다.
 
 ```mermaid
 graph TD
-  START([질문]) --> plan[plan: LLM이 계획]
+  START([질문]) --> choose_area[choose_area: LLM이 영역 선택]
+  choose_area --> plan[plan: 고른 영역 안에서 LLM이 계획]
   plan -->|정보 없는 질문| refuse[refuse: 거절] --> END([답])
   plan --> execute[execute: 코드가 실행]
   execute -->|계획 거절, 한 번 더| plan

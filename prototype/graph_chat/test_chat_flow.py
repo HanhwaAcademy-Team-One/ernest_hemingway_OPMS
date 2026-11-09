@@ -31,8 +31,12 @@ class Fakes:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, plans: list[Plan], runs: list[Callable[[], dict[str, Any]]]) -> None:
         self.plans, self.runs = list(plans), list(runs)
-        self.plan_calls: list[tuple[str | None, str | None]] = []
+        self.area = {"site_guide": "site_guide", "site": "site", "site_action": "site_action",
+                     "none": "none"}.get(plans[0].route, "graph")
+        self.area_calls = 0
+        self.plan_calls: list[tuple[str, str | None, str | None]] = []
         self.answer_calls: list[dict[str, Any] | None] = []
+        monkeypatch.setattr(srv, "choose_area", self.choose_area)
         monkeypatch.setattr(srv, "write_plan", self.write_plan)
         monkeypatch.setattr(srv, "execute", self.execute)
         monkeypatch.setattr(srv, "write_answer", self.write_answer)
@@ -41,8 +45,13 @@ class Fakes:
         monkeypatch.setattr(srv, "result_parts", lambda driver, route, rows: [r["part_no"] for r in rows if "part_no" in r])
         monkeypatch.setattr(srv, "review_ids", lambda refs: {})
 
-    def write_plan(self, question: str, history: list[Any], previous: str | None, error: str | None, model: str) -> Plan:
-        self.plan_calls.append((previous, error))
+    def choose_area(self, question: str, history: list[Any], model: str) -> srv.AreaChoice:
+        self.area_calls += 1
+        return srv.AreaChoice(area=self.area, reason="테스트 영역")
+
+    def write_plan(self, area: str, question: str, history: list[Any], previous: str | None, error: str | None,
+                   model: str) -> Plan:
+        self.plan_calls.append((area, previous, error))
         return self.plans.pop(0)
 
     def execute(self, plan: Plan) -> dict[str, Any]:
@@ -89,7 +98,8 @@ def test_rejected_plan_is_retried_with_error(monkeypatch: pytest.MonkeyPatch) ->
                   [raises(srv.CypherRejected("쓰기 금지")), lambda: result([{"part_no": "N-1"}])])
     out = srv.ask("너트")
     assert (out.answer, out.attempts) == ("LLM 답", 2)
-    assert fakes.plan_calls == [(None, None), (first.model_dump_json(), "쓰기 금지")]
+    assert fakes.area_calls == 1
+    assert fakes.plan_calls == [("graph", None, None), ("graph", first.model_dump_json(), "쓰기 금지")]
 
 
 def test_gives_up_after_max_attempts(monkeypatch: pytest.MonkeyPatch) -> None:

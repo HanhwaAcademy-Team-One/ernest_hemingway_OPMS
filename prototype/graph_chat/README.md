@@ -28,29 +28,31 @@ uv run uvicorn graph_chat_server:app --app-dir prototype/graph_chat --host 127.0
 브라우저: http://127.0.0.1:8001/ (`OPENAI_API_KEY`가 환경에 있어야 한다. 챗봇 모델은 아래 '모델 고르기'를 본다. `.env`의 `LLM_MODEL`은 사이트 파이프라인 모델이다.)
 LangSmith에는 질문·답·도구 입력과 결과가 기록된다. 이 실험은 샘플 데이터와 일회용 DB에서만 실행하며,
 기존 파이프라인 기록과 섞이지 않도록 전용 프로젝트 `parts-registry-graph-chat`을 쓴다. LLM 호출에는
-`stage:plan` 또는 `stage:answer` 태그를 붙여 단계별 비용을 나눠 볼 수 있게 한다.
+`stage:area`·`stage:plan`·`stage:answer` 태그를 붙여 단계별 비용을 나눠 볼 수 있게 한다.
 끄기: 서버를 멈추고 `docker stop opms-chatbot-neo4j` (데이터는 함께 사라진다).
 
 안전 검사 테스트: `PYTHONPATH=prototype/graph_chat uv run pytest -q --noconftest prototype/graph_chat/test_guard.py`
 
 ## 질문 흐름을 LangGraph로 (11/09, 브랜치 prototype/chatbot-langgraph-port-1109)
-질문 한 건은 예전과 똑같이 흘러간다. LLM이 계획표를 한 장 쓰고(예: "B-10234에 맞는 너트?" → `route=find_mates, part_no=B-10234`),
-코드가 실행하고, 결과가 있으면 LLM이 답 문장을, 없으면 코드가 정해 둔 문장을 낸다. 계획이 거절되면 오류를 붙여 한 번 더 쓰게 한다.
+질문 한 건은 먼저 LLM이 영역만 고르고(그래프 조회·사이트 안내·사이트 조회·사이트 실행·범위 밖), 그다음 선택한 영역의 도구 설명만 보고
+계획표를 쓴다(예: "B-10234에 맞는 너트?" → 그래프 조회 → `route=find_mates, part_no=B-10234`). 코드가 실행하고, 결과가 있으면
+LLM이 답 문장을, 없으면 코드가 정해 둔 문장을 낸다. 계획이 거절되면 영역을 다시 고르지 않고 같은 영역 안에서 오류를 붙여 한 번 더 쓴다.
 바뀐 것은 이 흐름을 `ask()` 안의 반복문 대신 LangGraph StateGraph(`chat_graph.py`)로 둔 것뿐이다. 응답 모양(AskOut)과 화면은 그대로다.
 `create_agent`(LLM이 도구를 골라 부르고 스스로 끝내는 루프)는 쓰지 않았다. 0행이면 LLM에 보여 주지 않기, 후보가 여럿이면 사람에게 묻기,
 보관 주의·가격·확인 카드 문장은 코드가 만들기 같은 약속이 LLM 판단으로 넘어가기 때문이다. 쓰려면 같은 도구로 따로 비교 실험을 한다.
 
 ```
-START → plan ─(none)→ refuse → END
-          └→ execute ─(계획 거절, 횟수 남음)→ plan
-                     ├(계획 거절, 횟수 끝)→ give_up → END
-                     ├(사이트 모호·없음·충돌, 바깥 호출 실패)→ END
-                     ├(site_guide)→ guide_reply → END
-                     ├(site_action)→ card_reply → END
-                     ├(보관 주의·가격)→ code_answer → finish → END
-                     └(맞는 부품·사이트 조회·cypher)→ llm_answer → finish → END
+START → choose_area → plan ─(none)→ refuse → END
+                        └→ execute ─(계획 거절, 횟수 남음)→ plan
+                                   ├(계획 거절, 횟수 끝)→ give_up → END
+                                   ├(사이트 모호·없음·충돌, 바깥 호출 실패)→ END
+                                   ├(site_guide)→ guide_reply → END
+                                   ├(site_action)→ card_reply → END
+                                   ├(보관 주의·가격)→ code_answer → finish → END
+                                   └(맞는 부품·사이트 조회·cypher)→ llm_answer → finish → END
 ```
-LLM은 `plan`과 `llm_answer`에서만 부른다. 노드는 바꾼 State 키만 돌려주고, 분기 함수(`after_plan`·`after_execute`)는 State만 읽는다.
+LLM은 `choose_area`·`plan`·`llm_answer`에서만 부른다. 영역 선택에는 상세 도구를 주지 않고, plan의 프롬프트와 구조화 출력 스키마에는
+고른 영역의 도구·입력칸만 준다. 노드는 바꾼 State 키만 돌려주고, 분기 함수(`after_plan`·`after_execute`)는 State만 읽는다.
 질문 그래프는 체크포인터를 쓰지 않는다(앞 대화는 예전처럼 화면이 history로 보낸다). LangSmith에서는 질문 한 건이 `graph_chat` 아래 노드별로 묶인다.
 
 확인 카드(`card_flow.py`): 카드 하나가 그래프 실행(thread) 하나이고 thread_id는 card_id다. 예전 `CardStore`를 대신한다.
@@ -70,6 +72,8 @@ START → confirm(interrupt: 사람이 버튼을 누를 때까지 멈춤) → ru
 (`test_chat_flow.py`는 옮기기 전 `ask()`에서 먼저 13개 모두 통과시킨 뒤 옮겼다. `test_card_flow.py`에는 예전 CardStore 테스트를 옮겼다.)
 
 11/09 확인(Terra, 8001·8002):
+- 영역 선택과 세부 계획을 나눈 뒤 단위 테스트 134개 통과. 실제 API 점검 11/11 통과(사이트 안내·조회·실행 영역을 각각 고름,
+  rv-0005 중복 다시 확인 회차 7 → 8). 이어 묻기와 전체 사이트 평가는 진행 중이다.
 - 확인 카드까지 옮긴 뒤 단위 테스트 114개 통과(UserWarning을 오류로 다뤄도 통과), jsdom 6·6·9·6가지 + 가격 8가지 통과.
 - 실제 카드 흐름: "rv-0005 다시 검사해줘" → 카드 → 버튼 1회 실행(회차 2), 2회째 "이미 실행한 카드", 없는 카드 거절. LangSmith에서 노드별 기록 확인.
 - 실제 Chrome(헤드리스)에서 카드 버튼 클릭: 실행됨(회차 3), 카드 '완료' 상태, 실행 버튼 꺼짐, 결과 아래 검토 화면 링크.

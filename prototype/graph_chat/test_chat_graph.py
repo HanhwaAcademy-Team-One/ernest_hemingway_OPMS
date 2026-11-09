@@ -53,8 +53,50 @@ def test_every_executable_route_has_a_next_node() -> None:
 
 def test_graph_shape() -> None:
     graph = chat_graph.build_graph().get_graph()
-    assert set(graph.nodes) == {"__start__", "__end__", "plan", "refuse", "execute", "give_up", "guide_reply",
-                                "card_reply", "code_answer", "llm_answer", "finish"}
+    assert set(graph.nodes) == {"__start__", "__end__", "choose_area", "plan", "refuse", "execute", "give_up",
+                                "guide_reply", "card_reply", "code_answer", "llm_answer", "finish"}
     edges = {(e.source, e.target) for e in graph.edges}
-    assert {("__start__", "plan"), ("execute", "plan"), ("code_answer", "finish"), ("llm_answer", "finish"),
+    assert {("__start__", "choose_area"), ("choose_area", "plan"), ("execute", "plan"),
+            ("code_answer", "finish"), ("llm_answer", "finish"),
             ("finish", "__end__"), ("execute", "__end__")} <= edges
+
+
+def test_area_prompt_does_not_contain_detailed_tools() -> None:
+    assert "review_detail" not in srv.AREA_SYSTEM
+    assert "find_mates" not in srv.AREA_SYSTEM
+    assert "SUBCLASS_OF" not in srv.AREA_SYSTEM
+
+
+@pytest.mark.parametrize(("area", "present", "absent"), [
+    ("graph", "find_mates", ("사이트 안내 항목:", "사이트 도구:", "쓰기 도구:")),
+    ("site_guide", "사이트 안내 항목:", ("find_mates", "사이트 도구:", "쓰기 도구:", "(:Part")),
+    ("site", "사이트 도구:", ("find_mates", "사이트 안내 항목:", "쓰기 도구:", "(:Part")),
+    ("site_action", "쓰기 도구:", ("find_mates", "사이트 안내 항목:", "사이트 도구:", "(:Part")),
+])
+def test_plan_prompt_only_contains_selected_area(area: str, present: str, absent: tuple[str, ...]) -> None:
+    prompt = srv.plan_system_prompt(area)
+    assert present in prompt
+    assert all(text not in prompt for text in absent)
+
+
+@pytest.mark.parametrize(("area", "routes"), [
+    ("graph", {"find_mates", "storage_weather", "price_history", "purchase_compare", "cypher", "none"}),
+    ("site_guide", {"site_guide", "none"}),
+    ("site", {"site", "none"}),
+    ("site_action", {"site_action", "none"}),
+    ("none", {"none"}),
+])
+def test_plan_schema_is_limited_to_selected_area(area: str, routes: set[str]) -> None:
+    assert set(get_args(srv.plan_model(area).model_fields["route"].annotation)) == routes
+
+
+@pytest.mark.parametrize(("area", "fields"), [
+    ("graph", {"route", "part_no", "part_nos", "source_class", "source_filters", "target_class",
+               "preferred_only", "city_en", "price_preference", "cypher", "reason"}),
+    ("site_guide", {"route", "guide_ids", "reason"}),
+    ("site", {"route", "site_tool", "site_args", "reason"}),
+    ("site_action", {"route", "site_tool", "site_args", "reason"}),
+    ("none", {"route", "reason"}),
+])
+def test_plan_schema_only_contains_selected_area_fields(area: str, fields: set[str]) -> None:
+    assert set(srv.plan_model(area).model_fields) == fields
