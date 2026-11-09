@@ -553,8 +553,8 @@ class DraftView(ReviewPayload):
     # 재개로 받는 전체 조치(CR-004 D7): in_review면 lifecycle.resume_actions_for(allowed_actions), 아니면 []. 저장하지 않는다.
     # allowed_actions(payload에 저장)는 승인 흐름의 주 조치이고 gold가 고정한다. 화면은 'recheck' in resume_actions만 본다
     resume_actions: list[ResumeAction] = Field(default_factory=list)
-    # 에이전트 판정(CR-012): 읽을 때 저장된 payload로 계산한다(저장하지 않는다, E24). 기본값은 계약 단위만 먼저 들어간
-    # 상태에서도 기존 뷰 함수가 돌고 이전 예시가 통과하게(하위 호환) 둔 것이다. 값은 API 단위가 채운다
+    # 에이전트 판정(CR-012): in_review면 읽을 때 저장된 payload로 계산하고(저장하지 않는다, E24) 아니면 null.
+    # 기본값은 이전 예시가 통과하게(하위 호환) 둔 것이다(views.agent_assessment)
     agent_assessment: AgentAssessment | None = None
 
 

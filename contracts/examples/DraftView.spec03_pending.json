@@ -432,5 +432,32 @@
     "reject",
     "recheck"
   ],
-  "agent_assessment": null
+  "agent_assessment": {
+    "verdict": "needs_human",
+    "link_to": null,
+    "basis": [],
+    "reasons": [
+      {
+        "code": "ambiguous",
+        "label": "값 모호",
+        "kind": "issue"
+      },
+      {
+        "code": "unresolved_concept",
+        "label": "개념 미해소",
+        "kind": "issue"
+      },
+      {
+        "code": "missing_required",
+        "label": "필수값 누락",
+        "kind": "issue"
+      },
+      {
+        "code": "suspected_only",
+        "label": "확정 중복 없이 의심 중복만 있음",
+        "kind": "agent"
+      }
+    ],
+    "rule_version": "1"
+  }
 }

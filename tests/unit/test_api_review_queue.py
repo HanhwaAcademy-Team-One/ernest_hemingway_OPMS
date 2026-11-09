@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
+from registry.agent_review import assess
 from registry.api.app import create_app
 from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
@@ -266,6 +267,30 @@ def test_review_reasons_null_when_not_in_review_or_no_payload(api: Api) -> None:
     api.ops.update_review_task(uploaded["review_id"], status="in_review")  # in_review인데 payload가 없는 건
     status = api.client.get(f"/api/v1/documents/{uploaded['doc_id']}/status").json()
     assert status["status"] == "in_review" and status["review_reasons"] is None and status["recheck"] is None
+
+
+# ---------------------------------------------------------------- 에이전트 판정(CR-012)
+
+
+def test_agent_assessment_same_on_a04_and_a21_and_follows_the_group(api: Api) -> None:
+    """A-04(DraftView)와 A-21(검토 대기 목록)이 같은 판정을 싣고, 그 값은 저장된 payload로 계산한 판정이다.
+    에이전트 승인 묶음이면 판정도 에이전트 승인이다(사양서마다 결과를 고정하지 않는다)."""
+    drafts = start_all(api)
+    rows = {d.review_id: d for d in queue(api).items}
+    for draft in drafts.values():
+        a04 = DraftView.model_validate(api.draft(draft["review_id"]))
+        reasons = rows[draft["review_id"]].review_reasons
+        assert reasons is not None and a04.agent_assessment is not None
+        assert a04.agent_assessment == reasons.agent_assessment == assess(api.draft(draft["review_id"]))
+        assert (reasons.group == "agent_approved") == (a04.agent_assessment.verdict == "agent_approved")
+
+
+def test_agent_assessment_null_when_not_in_review(api: Api) -> None:
+    draft = start(api, "spec_01_hexbolt_clean")
+    approve(api, draft)
+    done = api.draft(draft["review_id"])
+    assert done["document"]["status"] == "registered" and done["agent_assessment"] is None
+    assert done["resume_actions"] == []  # 같은 규칙(in_review가 아니면 비운다)
 
 
 # ---------------------------------------------------------------- DraftView.resume_actions(D7)
