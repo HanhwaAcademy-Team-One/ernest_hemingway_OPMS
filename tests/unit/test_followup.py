@@ -10,7 +10,7 @@ import pytest
 from registry.contract_examples import spec06_after_set_class, spec06_low_confidence
 from registry.proposals import followup
 from registry.proposals.records import STATUSES, ProposalRecord, ProposalStatus, proposal_key
-from tests.ontology_util import BASE
+from tests.proposal_util import BASE  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 
 RID = "01JBX6P8R0T2W4Y6A8C0E2G4JD"
 KEY = proposal_key(RID, 1, BASE.version, "1")

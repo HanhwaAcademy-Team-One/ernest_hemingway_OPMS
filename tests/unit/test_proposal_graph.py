@@ -31,7 +31,7 @@ from registry.proposals.graph import build_graph, change_view
 from registry.proposals import graph_types
 from registry.proposals.graph_types import BuiltGraph, ProposalNotReady
 from registry.proposals.records import ProposalRecord
-from tests.ontology_util import FIXTURE_DIR
+from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 from tests.proposal_util import compiled, nut_draft
 
 QUOTE = {"block_id": "b3", "quote": "품명=육각너트"}

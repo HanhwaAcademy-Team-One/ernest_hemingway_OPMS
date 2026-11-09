@@ -342,7 +342,9 @@ def _effective(src: SourceFiles, path: list[str]) -> dict[str, EffectiveProperty
                 if getattr(c, field) is not None:
                     base[field] = getattr(c, field)
             base["severity"] = {**base["severity"], **(c.severity or {})}
-    return {prop: EffectiveProperty(**{**v, "severity": {**src.meta.severity_defaults, **v["severity"]}})
+    # 등급표는 코드순으로 둔다. 원본 파일 순서를 따르면 source_of로 되살린 원본(코드순)과 문구가 달라진다(해시는 같다)
+    return {prop: EffectiveProperty(**{**v, "severity": dict(sorted({**src.meta.severity_defaults,
+                                                                     **v["severity"]}.items()))})
             for prop, v in sorted(merged.items())}
 
 

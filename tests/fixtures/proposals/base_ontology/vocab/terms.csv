@@ -1,0 +1,29 @@
+target_type,target_code,text,lang
+class,HexBolt,Hex bolt,en
+class,HexBolt,BOLT HEX,en
+class,HexBolt,6각볼트,ko
+class,HexFlangeBolt,Flange bolt,en
+class,HexFlangeBolt,플랜지볼트,ko
+concept,SUS304,STS304,ko
+concept,SUS304,Stainless 304,en
+concept,SUS304,SS304,en
+concept,SUS304,스텐304,ko
+concept,SUS316,STS316,ko
+concept,SUS316,Stainless 316,en
+concept,Stainless,STS,ko
+concept,Stainless,Stainless,en
+concept,Stainless,스텐,ko
+concept,ZincPlated,Zn,en
+concept,ZincPlated,Zn plating,en
+concept,ZincChromate,ZnCr,en
+concept,Plain,생지,ko
+property,strengthGrade,강도 구분,ko
+property,strengthGrade,Property class,en
+property,length,전장,ko
+property,flangeDiameter,플랜지 경,ko
+concept,Coarse,보통나사,ko
+concept,Coarse,병목,ko
+concept,Coarse,Coarse thread,en
+concept,Fine,가는나사,ko
+concept,Fine,세목,ko
+concept,Fine,Fine thread,en

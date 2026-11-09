@@ -142,7 +142,8 @@ def _store(api: Api) -> SqlProposalStore:
 def add_proposal(api: Api, *, codes: tuple[str, ...], applied_version: str | None,
                  status: ProposalStatus = "applied") -> ProposalRecord:
     """검토 건(문서 포함)과 제안 행 하나를 운영 DB에 둔다. 전이 표대로 queued → … → status."""
-    return stage_applied(_store(api), api.ops, codes=codes, applied_version=applied_version, status=status)
+    return stage_applied(_store(api), api.ops, codes=codes, applied_version=applied_version, status=status,
+                         target_class="BlindRivet")
 
 
 def error(res: Any) -> Any:

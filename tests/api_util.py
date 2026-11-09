@@ -97,12 +97,13 @@ class ApiFactory:
                  on_stage: Callable[[str, str], None] | None = None,
                  node_overrides: dict[str, Any] | None = None,
                  ontology_versions: OntologyVersionDeps | None = None, auto_confirm: bool = False,
-                 resolve_ambiguous: bool = False) -> Api:
+                 resolve_ambiguous: bool = False, ontology: FileOntologySource = ONTOLOGY) -> Api:
+        """ontology는 기본이 실제 원본(ONTOLOGY). 제안 흐름 테스트는 너트 없는 기준 사본을 준다(tests/proposal_util)."""
         conf = settings(auto_confirm=auto_confirm, resolve_ambiguous=resolve_ambiguous)
         ctx = RegistryContext(
-            settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload, conf.split),
+            settings=conf, ontology=ontology, parsers=build_parsers(conf.upload, conf.split),
             ops=SqlOpsRepo(f"sqlite:///{(self.work_dir / f'ops-{len(self.opened)}.sqlite').as_posix()}"),
-            products=products or InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed",
+            products=products or InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed",
                                                                fmt=part_no_format()),
             llm=llm, llm_budget=CallBudget(conf.llm.max_calls_per_invocation),
             sources=LocalSourceStore(self.work_dir / f"sources-{len(self.opened)}"),
@@ -113,7 +114,7 @@ class ApiFactory:
         runner = Runner(ctx, lambda: nullcontext(graph), max_queue=max_queue, sync=True, on_stage=on_stage,
                         proposals=proposals)
         # 온톨로지 버전 열람은 기본으로 ONTOLOGY 한 버전(데모와 같은 조립). 여러 버전은 test_api_ontology가 넣는다
-        versions = ontology_versions or memory_ontology_versions(conf, ONTOLOGY.compiled)
+        versions = ontology_versions or memory_ontology_versions(conf, ontology.compiled)
         svc = ApiServices(ctx=ctx, runner=runner, settings=conf, proposals=proposals, ontology_versions=versions,
                           download_gate=ConcurrencyGate(conf.api.max_concurrent_downloads),
                           batch_gate=ConcurrencyGate(conf.upload.batch.max_concurrent),

@@ -30,7 +30,8 @@ from registry.stores.ops_repo import OntologyProposalRow, SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.fakes import FakeGraphBuilder, proposal_deps
-from tests.ontology_util import FIXTURE_DIR, FakeOntologySource
+from tests.ontology_util import FakeOntologySource
+from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 from tests.proposal_util import compiled, copy_source, nut_draft, snapshot_bytes, stage_proposal
 
 ESC, RLO, NEL = chr(0x1B), chr(0x202E), chr(0x85)  # 터미널 이스케이프·양방향 제어·C1 제어 문자

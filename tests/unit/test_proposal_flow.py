@@ -25,7 +25,7 @@ from registry.proposals.records import ProposalDeps
 from registry.proposals.service import ProposalService
 from registry.stores.proposal_store import SqlProposalStore
 from tests.api_util import ONTOLOGY, Api, ApiFactory, api_factory
-from tests.proposal_util import NUT_GOLD, NUT_SPEC
+from tests.proposal_util import BASE_SOURCE, NUT_GOLD, NUT_SPEC
 
 
 @pytest.fixture
@@ -44,13 +44,13 @@ def nut_responses(change: Any = None) -> dict[str, list[dict[str, Any]]]:
 def nut_api(make: ApiFactory, responses: dict[str, list[dict[str, Any]]], **cfg: int) -> tuple[Api, GoldLLM]:
     """조립(context._proposal_deps)과 같은 짝: 같은 운영 DB·온톨로지·LLM으로 만든 실제 생성 서비스."""
     gold = GoldLLM(responses, name="nut_spec")
-    api = make(gold)
+    api = make(gold, ontology=BASE_SOURCE)  # 너트 계열이 없는 기준(제안 대상)
     ctx = api.services.ctx
     assert ctx.ops is not None and ctx.ontology is not None and ctx.settings is not None
     settings = ctx.settings
     if cfg:
         settings = settings.model_copy(update={"ontology_proposal": settings.ontology_proposal.model_copy(update=cfg)})
-    history = FileOntologyHistory(ONTOLOGY)
+    history = FileOntologyHistory(BASE_SOURCE)
     deps = ProposalDeps(store=SqlProposalStore(api.ops), history=history,
                         generate=ProposalService(ops=ctx.ops, ontology=ctx.ontology, history=history, llm=gold,
                                                  settings=settings))
@@ -84,7 +84,7 @@ def test_nut_proposal_end_to_end_without_neo4j(make: ApiFactory) -> None:
     view, after = propose_and_run(api, draft["review_id"])
     proposal = OntologyProposalView.model_validate(view)
     assert (proposal.status, proposal.target_class, proposal.base_version) == ("draft", "HexNut",
-                                                                              ONTOLOGY.current_version())
+                                                                              BASE_SOURCE.current_version())
     assert [c.code for c in proposal.classes] == ["Nut", "HexNut"]  # 부모 먼저
     nut = proposal.classes[0]
     assert [(k.prop, k.blocking, k.weight, k.tolerance) for k in nut.key_properties][:2] == [

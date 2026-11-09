@@ -29,7 +29,8 @@ from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
 from registry.stores.registry_audit import InMemoryRegistryAudit
 from tests.fakes import FakeGraphBuilder, proposal_deps
-from tests.ontology_util import FIXTURE_DIR, FakeOntologySource
+from tests.ontology_util import FakeOntologySource
+from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 from tests.proposal_util import compiled, nut_draft, stage_proposal, stage_review
 
 IN_REVIEW: dict[str, Any] = {"status": "in_review"}

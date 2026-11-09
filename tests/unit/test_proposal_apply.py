@@ -29,7 +29,7 @@ from registry.proposals.digest import content_digest
 from registry.proposals.records import ProposalStatus
 from registry.stores.ops_repo import OntologyProposalRow, SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
-from tests.ontology_util import FIXTURE_DIR
+from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 from tests.proposal_util import (
     EXPECTED, PROPOSAL_ID, compiled, copy_source, nut_draft, snapshot_bytes, stage_proposal,
 )
