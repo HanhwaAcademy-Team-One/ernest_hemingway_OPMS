@@ -335,12 +335,19 @@ def test_agent_approves_a_clean_new_part_and_leaves_the_basis_as_comment(state: 
 
 
 @pytest.mark.parametrize("extra", [
-    {"duplicates": [dup("P-00000000001")]},  # 기존 품번 연결은 범위 밖(사람이 확인)
     {"duplicates": [dup("F-1", "suspected")]},  # 의심 중복만
+    {"duplicates": [dup("P-00000000001"), dup("P-00000000002")]},  # 점수가 같은 확정 중복
     {"review_round": 1},  # 처음 검토가 아님(현재 라운드 2)
 ])
 def test_agent_leaves_everything_else_to_a_human(state: dict[str, Any], extra: dict[str, Any]) -> None:
     assert _agent(_clean(state, **{"duplicates": [], **extra})) is None
+
+
+def test_agent_links_to_the_top_confirmed_duplicate(state: dict[str, Any]) -> None:
+    """11/09 범위 확장: 연결 조건을 지키는 확정 중복이면 그 품번에 연결 승인한다(근거는 연결 문장)."""
+    out = _agent(_clean(state, duplicates=[dup("P-00000000001"), dup("F-1", "suspected")]))
+    assert out is not None and (out["action"], out["link_to"], out["reviewer"]) == ("approve", "P-00000000001", "agent")
+    assert "확정 중복 P-00000000001에 연결" in out["comment"] and "의심 후보 1건 함께 있음" in out["comment"]
 
 
 def test_agent_leaves_issues_to_a_human(state: dict[str, Any]) -> None:

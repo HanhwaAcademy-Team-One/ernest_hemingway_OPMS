@@ -237,11 +237,22 @@ def test_k_agent_mode_registers_a_clean_new_part_without_waiting(ctx: RegistryCo
     assert stored is not None and stored["review_round"] == 1  # 감사 기록: 에이전트가 판정한 그 화면
 
 
-def test_k_agent_mode_waits_for_a_human_on_link(ctx: RegistryContext) -> None:
-    """기존 품번 연결은 범위 밖이라 interrupt 모드와 같이 멈춘다."""
-    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=sc.dedupe_with(sc.dup("P-00000000001")))
-    assert run.start() == FIRST_PASS
-    assert run.waiting and run.payload["review_round"] == 1
+def test_k_agent_mode_links_to_the_confirmed_duplicate_without_waiting(ctx: RegistryContext) -> None:
+    """11/09 범위 확장: 연결 조건을 지키는 확정 중복이면 멈추지 않고 그 품번에 연결 등록한다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=sc.dedupe_with(sc.dup("P-00000000001")),
+                 reserve_part_no=sc.Reserve(known={"P-00000000001"}))
+    assert run.start() == [*FIRST_PASS, "review", *REGISTER]
+    assert not run.waiting
+    assert run.state["status"] == "registered" and run.state["part_no"] == "P-00000000001"
+    assert run.state["decision"]["reviewer"] == "agent" and run.state["decision"]["link_to"] == "P-00000000001"
+
+
+def test_k_agent_mode_hands_a_failed_link_to_a_human(ctx: RegistryContext) -> None:
+    """예약 단계가 연결을 막으면(품번 없음) 라운드 2라 다시 자동으로 하지 않고 사람을 기다린다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=sc.dedupe_with(sc.dup("B-404")),
+                 reserve_part_no=sc.Reserve(known=set()))
+    assert run.start() == [*FIRST_PASS, "review", "reserve_part_no"]
+    assert run.waiting and run.payload["review_round"] == 2 and "link_not_found" in run.issue_codes()
 
 
 def test_k_agent_mode_hands_a_register_rollback_to_a_human(ctx: RegistryContext) -> None:

@@ -281,14 +281,14 @@ def auto_decide(state: State) -> ReviewDecision:
 
 
 def agent_decide(payload: Mapping[str, Any]) -> ReviewDecision | None:
-    """review_mode="agent"(CR-012 8단계). 이 라운드 payload의 에이전트 판정이 '에이전트 승인 · 신규'면 승인 결정, 아니면 None
-    (None이면 노드는 지금처럼 interrupt해 사람을 기다린다). 기존 품번 연결은 범위 밖이라 자동으로 하지 않는다.
-    판정 근거는 메모(comment)로 남겨 결정 이력에서 보인다."""
+    """review_mode="agent"(CR-012 8단계). 이 라운드 payload의 에이전트 판정이 '에이전트 승인'이면 승인 결정(신규면 link_to null,
+    기존 품번 연결이면 판정의 link_to), 아니면 None(노드는 지금처럼 interrupt해 사람을 기다린다). 연결도 reserve가 품번·충돌·
+    협력사 품번 점유를 다시 검사하고, 어긋나면 라운드 2로 사람에게 간다. 판정 근거는 메모(comment)로 남겨 결정 이력에서 보인다."""
     assessment = agent_review.assess(payload)
-    if assessment.verdict != "agent_approved" or assessment.link_to is not None:
+    if assessment.verdict != "agent_approved":
         return None
     note = f"에이전트 자동 등록(규칙 {assessment.rule_version}): " + " / ".join(assessment.basis)
-    return {"action": "approve", "link_to": None, "reviewer": AGENT_REVIEWER,
+    return {"action": "approve", "link_to": assessment.link_to, "reviewer": AGENT_REVIEWER,
             "review_round": int(payload["review_round"]), "comment": note[:COMMENT_MAX_LEN]}
 
 
