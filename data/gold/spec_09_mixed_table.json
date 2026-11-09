@@ -680,6 +680,7 @@
         "freeHeight": null
       },
       "expected_issue_codes": [
+        "missing_required:innerDiameter",
         "missing_required:outerDiameter",
         "missing_required:thickness"
       ],
@@ -688,7 +689,7 @@
       "traps": [
         "품명이 스프링와셔인 행은 SpringWasher로 분류(KAN-115 전에는 온톨로지에 없어 저신뢰였다)",
         "규격 'M12용'의 '용'을 떼어 M12로 읽는다(추정 아님)",
-        "외경·두께는 필수라 치수가 없는 견적서 행은 승인 전에 담당자가 채워야 한다(내경·자유 높이는 선택)",
+        "내경·외경·두께는 필수라 치수가 없는 견적서 행은 승인 전에 담당자가 채워야 한다(자유 높이는 선택)",
         "공통 블록에 클래스 표기가 없어 다른 후보의 값이 새어 들어오지 않는다"
       ],
       "checkpoints": {
@@ -784,6 +785,7 @@
           "issues_by_stage": {
             "normalize": [],
             "validate": [
+              "missing_required:innerDiameter",
               "missing_required:outerDiameter",
               "missing_required:thickness"
             ]
