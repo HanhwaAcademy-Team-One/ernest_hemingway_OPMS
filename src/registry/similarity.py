@@ -5,6 +5,8 @@
 - 문서 값이 null이고 candidates도 없으면 비교에서 뺀다. 모호(candidates)면 후보 중 하나가 기존 값과 같을 때 일치
 - 핵심 속성 중 하나라도 문서 값이 null·모호·추정(inferred)·미해소이거나 기존 품번 값이 없으면 capped이고 판정은 최대 suspected
   (기존 품번 값이 없는 속성은 비교에서 빠지므로 나머지만 같아도 점수가 1.0이 된다. KAN-112)
+- 후보의 클래스가 문서의 클래스와 다르면(같은 계열의 형제) 점수와 관계없이 최대 suspected다. 클래스는 핵심 속성이 아니어서
+  점수에 들지 않으므로, 평와셔 문서와 값이 같은 스프링와셔가 1.0 confirmed가 되는 것을 막는다(KAN-115). capped는 값의 불완전함만 뜻한다
 - confirmed ≥ dedupe.confirmed, suspected ≥ dedupe.suspected, 그 미만은 버린다. 점수순 상위 dedupe.top_k
 """
 
@@ -92,7 +94,8 @@ def score_candidates(snapshot: CompiledOntology, class_code: str, values: Mappin
         if value is None or value < cfg.suspected:
             continue
         is_capped = doc_capped or part_incomplete(part_values, key_props)
-        verdict = "confirmed" if value >= cfg.confirmed and not is_capped else "suspected"
+        same_class = part["class_code"] == class_code
+        verdict = "confirmed" if value >= cfg.confirmed and not is_capped and same_class else "suspected"
         out.append({"part_no": part["part_no"], "class_code": part["class_code"], "score": value, "verdict": verdict,
                     "capped": is_capped, "via": "key_props", "supplier_part_source": None, "matched": matched,
                     "conflicts": conflicts, "part_values": part_values})
