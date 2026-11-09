@@ -21,6 +21,7 @@ from tests.part_search_util import (MODES, REQUESTS, eq, memory_repo, outcome, r
 SEARCH = search_snapshot()
 WASHER = with_washer()
 BOLT_FAMILY = ("Bolt", "HexBolt", "HexFlangeBolt")
+NUT_FAMILY = ("HexFlangeNut", "HexNut", "Nut")  # 원본 온톨로지의 너트 계열(KAN-112)
 
 
 def interpret(settings: Settings, criteria: list[Any], class_code: str = "Bolt",
@@ -85,8 +86,8 @@ def test_concept_options_list_groups_first_then_selectable() -> None:
 
 def test_blocking_flag_is_any_leaf_in_scope() -> None:
     props = {p["prop_key"]: p for p in ps.search_properties(SEARCH, "Fastener")}
-    assert props["material"]["blocking"]  # Nut에서만 블로킹
-    assert props["widthAcrossFlats"]["key"] and not props["widthAcrossFlats"]["partial"]  # Nut에서만 핵심, 리프 모두에 있다
+    assert props["material"]["blocking"]  # Standoff에서만 블로킹
+    assert props["widthAcrossFlats"]["key"] and not props["widthAcrossFlats"]["partial"]  # Standoff에서만 핵심, 리프 모두에 있다
 
 
 def test_unknown_class_is_class_not_found() -> None:
@@ -121,7 +122,7 @@ def test_decimal_without_unit_is_assumed_with_note(settings: Settings) -> None:
 
 
 def test_relative_tolerance_note(settings: Settings) -> None:
-    c = one(settings, eq("widthAcrossFlats", "13"), "Nut", SEARCH)
+    c = one(settings, eq("widthAcrossFlats", "13"), "Standoff", SEARCH)
     assert "핵심 속성이라 허용오차(±5%)를 적용합니다" in c.notes
 
 
@@ -173,8 +174,8 @@ def test_concept_terms_codes_and_groups(settings: Settings) -> None:
 def test_concept_code_matching_a_null_token_is_that_concept(settings: Settings) -> None:
     """PS24: 코드 정확 일치가 null 표기 검사보다 먼저다. 대소문자가 다르면 코드가 아니라 null 표기다."""
     assert "na" in [t.casefold() for t in settings.normalize.null_tokens]
-    assert one(settings, eq("material", "NA"), "Nut", SEARCH).values == ("NA",)
-    assert reasons(settings, [eq("material", "na")], "Nut", SEARCH) == ["empty_value"]
+    assert one(settings, eq("material", "NA"), "Standoff", SEARCH).values == ("NA",)
+    assert reasons(settings, [eq("material", "na")], "Standoff", SEARCH) == ["empty_value"]
 
 
 def test_range_has_no_tolerance_note_only_on_key_property_with_tolerance(settings: Settings) -> None:
@@ -206,9 +207,9 @@ def test_all_errors_are_reported_at_once(settings: Settings) -> None:
 
 def test_blocking_in_is_per_class(settings: Settings) -> None:
     material = one(settings, eq("material", "SUS304"), "Fastener", SEARCH)
-    assert material.blocking_in == frozenset({"Nut"}) and ps.BLOCKING_NOTE in material.notes
+    assert material.blocking_in == frozenset({"Standoff"}) and ps.BLOCKING_NOTE in material.notes
     thread = one(settings, eq("threadSize", "M8"), "Fastener", SEARCH)
-    assert thread.blocking_in == frozenset({*BOLT_FAMILY, "Nut"})
+    assert thread.blocking_in == frozenset({*BOLT_FAMILY, *NUT_FAMILY, "Standoff"})
 
 
 # ---------------------------------------------------------------------------- 일치(PS5·PS6·PS20)
@@ -230,8 +231,8 @@ def test_blocking_string_is_exact_and_non_blocking_string_is_casefold(settings: 
 
 
 def test_blocking_concept_is_exact(settings: Settings) -> None:
-    assert hits(settings, eq("material", "Stainless"), "Nut", {"material": "SUS316"}, "Nut", SEARCH) is True
-    assert hits(settings, eq("material", "Stainless"), "Nut", {"material": "sus316"}, "Nut", SEARCH) is False
+    assert hits(settings, eq("material", "Stainless"), "Standoff", {"material": "SUS316"}, "Standoff", SEARCH) is True
+    assert hits(settings, eq("material", "Stainless"), "Standoff", {"material": "sus316"}, "Standoff", SEARCH) is False
 
 
 @pytest.mark.parametrize(("stored", "expected"), [(30.0, True), (30.2, True), (29.8, True), (30.21, False)])
@@ -261,7 +262,7 @@ def test_non_key_decimal_has_no_tolerance(settings: Settings) -> None:
 @pytest.mark.parametrize(("stored", "expected"), [(13.6, True), (12.4, True), (13.7, False), (12.3, False)])
 def test_relative_tolerance_uses_the_part_value(settings: Settings, stored: float, expected: bool) -> None:
     """상대 허용오차 0.05 × |부품 값|(similarity.same_value): 13.6 → 0.6 ≤ 0.68, 12.4 → 0.6 ≤ 0.62, 13.7 → 0.7 > 0.685."""
-    assert hits(settings, eq("widthAcrossFlats", "13"), "Nut", {"widthAcrossFlats": stored}, "Nut", SEARCH) is expected
+    assert hits(settings, eq("widthAcrossFlats", "13"), "Standoff", {"widthAcrossFlats": stored}, "Standoff", SEARCH) is expected
 
 
 def test_concept_set_missing_and_bad_stored_values(settings: Settings) -> None:
@@ -375,31 +376,33 @@ def test_blocking_condition_gives_the_registration_key(settings: Settings) -> No
 
 
 def test_concept_expansion_gives_several_keys(settings: Settings) -> None:
-    assert plan(settings, [eq("threadSize", "M8"), eq("material", "스텐")], "Nut", SEARCH) == [
-        CandidateScope(("Nut",), ("Nut|material=SUS304|threadSize=M8", "Nut|material=SUS316|threadSize=M8"))]
+    assert plan(settings, [eq("threadSize", "M8"), eq("material", "스텐")], "Standoff", SEARCH) == [
+        CandidateScope(("Standoff",), ("Standoff|material=SUS304|threadSize=M8", "Standoff|material=SUS316|threadSize=M8"))]
 
 
 def test_too_many_keys_or_zero_means_the_whole_scope(settings: Settings) -> None:
     crits = [eq("threadSize", "M8"), eq("material", "스텐")]
-    assert plan(settings, crits, "Nut", SEARCH, max_blocking_keys=1) == [CandidateScope(("Nut",), None)]
-    assert plan(settings, crits, "Nut", SEARCH, max_blocking_keys=2)[0].blocking_keys is not None
+    assert plan(settings, crits, "Standoff", SEARCH, max_blocking_keys=1) == [CandidateScope(("Standoff",), None)]
+    assert plan(settings, crits, "Standoff", SEARCH, max_blocking_keys=2)[0].blocking_keys is not None
     assert plan(settings, [eq("threadSize", "M8")], max_blocking_keys=0) == [CandidateScope(BOLT_FAMILY, None)]
 
 
 def test_without_every_blocking_condition_the_family_is_scanned(settings: Settings) -> None:
     assert plan(settings, [eq("length", "30")]) == [CandidateScope(BOLT_FAMILY, None)]
-    assert plan(settings, [rng("widthAcrossFlats", "1", "20"), eq("threadSize", "M8")], "Nut", SEARCH) == [
-        CandidateScope(("Nut",), None)]  # material이 없다
+    assert plan(settings, [rng("widthAcrossFlats", "1", "20"), eq("threadSize", "M8")], "Standoff", SEARCH) == [
+        CandidateScope(("Standoff",), None)]  # material이 없다
 
 
 def test_two_families_and_a_class_without_family(settings: Settings) -> None:
     assert plan(settings, [eq("threadSize", "M8"), eq("material", "SUS304")], "Fastener", SEARCH) == [
         CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8",)),
-        CandidateScope(("Nut",), ("Nut|material=SUS304|threadSize=M8",)),
+        CandidateScope(NUT_FAMILY, ("Nut|threadSize=M8",)),
+        CandidateScope(("Standoff",), ("Standoff|material=SUS304|threadSize=M8",)),
         CandidateScope(("Fastener",), None),  # 계열 뿌리 위의 분류(그 자신에 속한 품목)는 계열이 없다
     ]
     scopes = plan(settings, [eq("threadSize", "M8")], "Fastener", WASHER)
-    assert scopes == [CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8",)), CandidateScope(("Nut",), None),
+    assert scopes == [CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8",)), CandidateScope(NUT_FAMILY, ("Nut|threadSize=M8",)),
+                      CandidateScope(("Standoff",), None),
                       CandidateScope(("Fastener", "Washer"), None)]
     assert ps.narrow_by(WASHER, scopes) == [{"prop_key": "threadSize", "label": "나사 규격"},
                                             {"prop_key": "material", "label": "재질"}]

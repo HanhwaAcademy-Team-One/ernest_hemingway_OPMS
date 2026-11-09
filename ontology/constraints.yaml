@@ -14,3 +14,13 @@ constraints:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
     widthAcrossFlats: {required: false}
+  Nut:
+    threadSize:       {required: true}
+    pitch:            {required: false}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    strengthGrade:    {required: true}
+    widthAcrossFlats: {required: false}
+    nutHeight:        {required: false}
+  HexFlangeNut:
+    flangeDiameter:   {required: true}

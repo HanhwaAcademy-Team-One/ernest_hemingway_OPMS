@@ -49,7 +49,8 @@ def test_class_navigation() -> None:
     assert BASE.descendants("Bolt") == ["Bolt", "HexBolt", "HexFlangeBolt"]
     assert BASE.family_root("HexFlangeBolt") == "Bolt"
     assert BASE.is_leaf("HexBolt") and not BASE.is_leaf("Bolt") and not BASE.is_leaf("Nope")
-    assert [c["class_code"] for c in BASE.leaf_classes()] == ["HexBolt", "HexFlangeBolt"]
+    assert [c["class_code"] for c in BASE.leaf_classes()] == ["HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut"]
+    assert BASE.descendants("Nut") == ["Nut", "HexFlangeNut", "HexNut"] and BASE.family_root("HexNut") == "Nut"
     info = BASE.class_info("HexBolt")
     assert info is not None and info["path_labels"] == ["기계 부품", "체결 부품", "볼트", "육각볼트"]
     assert BASE.class_info("Nope") is None
