@@ -94,6 +94,20 @@ def _visible_text(value: str) -> str:
 # 웹 요청의 검토자 이름(1~200자, 공백만·금지 문자 불가)과 메모(0~1000자). D19
 Reviewer = Annotated[str, Field(min_length=1, max_length=REVIEWER_MAX_LEN, pattern=rf"^[^{_PATTERN_BAD}]+$"),
                      AfterValidator(_visible_name)]
+
+# CR-013: 자동 판정의 승인자 이름(decision.AUTO_REVIEWER·AGENT_REVIEWER)은 사람이 쓰지 못한다. 일치율 보고(agent_report)와
+# 라우팅(routing.back_to_human)이 승인자 이름으로 자동 승인을 가리므로, 사람이 같은 이름을 쓰면 섞인다(PR 리뷰 요청).
+# 앞뒤 공백을 빼고 대소문자를 무시해 비교한다. 형식·스키마는 그대로고 값 검사만 더한다(웹 요청·CLI --reviewer가 같은 타입)
+RESERVED_REVIEWERS = frozenset({"auto", "agent"})
+
+
+def _not_reserved(value: str) -> str:
+    if value.strip().casefold() in RESERVED_REVIEWERS:
+        raise ValueError("자동 판정용으로 예약된 이름(agent·auto)은 검토자 이름으로 쓸 수 없습니다")  # 원문은 싣지 않는다
+    return value
+
+
+Reviewer = Annotated[Reviewer, AfterValidator(_not_reserved)]  # type: ignore[misc]  # 위 정의에 예약어 검사를 더한다
 Comment = Annotated[str, Field(max_length=COMMENT_MAX_LEN, pattern=rf"^[^{_PATTERN_TEXT_BAD}]*$"),
                     AfterValidator(_visible_text)]
 
