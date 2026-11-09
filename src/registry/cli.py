@@ -66,6 +66,8 @@ migrate_app = typer.Typer(no_args_is_help=True, help=f"저장된 데이터 모�
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
+agent_app = typer.Typer(no_args_is_help=True, help="검토 에이전트(CR-013). 판정과 담당자 결정 비교")
+app.add_typer(agent_app, name="agent")
 
 
 class SplitUseChoice(str, Enum):
@@ -1326,7 +1328,7 @@ def migrate_review_queue(
     """검토 대기 건(in_review)의 묶음(review_task.queue_group)을 현재 payload로 다시 계산해 채운다(CR-004 D12).
 
     다른 건만 고친다. 기본은 dry run(아무것도 쓰지 않음), --apply면 건마다 한 트랜잭션으로, 읽은 라운드가 그대로인 건만 쓴다.
-    다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단)을 바꾸면 배포 때 --apply가 필수다.
+    다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단, 에이전트 판정)을 바꾸면 배포 때 --apply가 필수다.
     dedupe 범위·워터마크는 채우지 않는다(기존 대기 건은 다음 중복 재판정 뒤부터 재확인 표시가 생긴다).
     순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →
@@ -1454,6 +1456,24 @@ def _migration_errors(url: str) -> Iterator[None]:
     except (SQLAlchemyError, PsycopgError, SqliteError, SchemaOutdated, OSError) as exc:
         typer.echo(f"이전하지 않음: {schema._safe_error(exc, url)}", err=True)
         raise typer.Exit(1) from exc
+
+
+@agent_app.command("report")
+def agent_report(
+    show_all: Annotated[bool, typer.Option("--all", help="건별 비교를 모두 보인다(기본은 심각한 불일치·놓친 후보만)")] = False,
+) -> None:
+    """에이전트 판정(첫 라운드 payload를 지금 규칙으로 다시 판정)과 담당자 첫 결정을 비교한다. 운영 DB를 읽기만 한다.
+
+    신규 판정 → 수정 없이 신규 승인·등록이면 일치, 값 수정·기존 품번 연결·클래스 지정·반려면 심각한 불일치.
+    사람 검토 판정인데 첫 라운드에 수정 없이 승인했으면 놓친 후보. 자동 등록(REVIEW_MODE=agent)한 건은 따로 센다.
+    자동 등록을 켜는 기준(대상 수, 허용 불일치)은 팀이 정한다(CR-013).
+    """
+    from registry.agent_report import compare
+    from registry.stores.agent_report_rows import first_round_rows
+
+    with _migration_ops(get_settings(), apply=False) as ops:
+        rows = first_round_rows(ops)
+    typer.echo("\n".join(compare(rows).lines(show_all=show_all)))
 
 
 @seed_app.command("load")

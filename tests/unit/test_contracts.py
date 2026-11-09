@@ -203,7 +203,7 @@ def test_stored_payload_shape_is_unchanged(version: str) -> None:
 def test_draft_and_document_view_fields() -> None:
     added = set(c.DraftView.model_fields) - set(c.ReviewPayload.model_fields)
     assert added == {"document", "pending_edits", "pending_edits_stale", "ontology_proposal", "class_suggestion",
-                     "can_request_proposal", "class_assignment", "resume_actions"}
+                     "can_request_proposal", "class_assignment", "resume_actions", "agent_assessment"}
     assert {"proposal_state", "review_reasons", "recheck", "source_kind", "batch", "relative_path"} <= set(
         c.DocumentView.model_fields)
 

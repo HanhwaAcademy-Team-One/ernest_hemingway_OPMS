@@ -146,7 +146,7 @@ export interface RecheckIn {
  */
 export interface ReviewQueueQuery {
   tab?: "all" | "approvable" | "needs_action";
-  group?: "class_pending" | "blocked" | "pending_edits" | "link_required" | "approvable";
+  group?: "class_pending" | "blocked" | "pending_edits" | "agent_approved" | "link_required" | "approvable";
   class?: string;
   supplier?: string;
   order?: "oldest" | "newest";
@@ -401,6 +401,7 @@ export interface DraftView {
   can_request_proposal: boolean;
   class_assignment: ClassAssignment | null;
   resume_actions: ("approve" | "edit" | "set_class" | "reject" | "recheck")[];
+  agent_assessment: AgentAssessment | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -484,7 +485,7 @@ export interface DocumentRef {
  * via the `definition` "ReviewReasons".
  */
 export interface ReviewReasons {
-  group: "class_pending" | "blocked" | "pending_edits" | "link_required" | "approvable";
+  group: "class_pending" | "blocked" | "pending_edits" | "agent_approved" | "link_required" | "approvable";
   approvable: boolean;
   blocker_count: number;
   pending_edit_count: number;
@@ -492,6 +493,7 @@ export interface ReviewReasons {
   returned: boolean;
   duplicate_count: number;
   top_duplicate: DuplicatePreview | null;
+  agent_assessment: AgentAssessment | null;
 }
 /**
  * 검토 사유의 대표 이슈 하나. 코드는 issues.py 등록부 그대로다(새 코드 체계가 아니다, CR-004 D14).
@@ -518,6 +520,31 @@ export interface DuplicatePreview {
   score: number;
   verdict: "confirmed" | "suspected";
   via: "supplier_part_no" | "key_props";
+}
+/**
+ * 에이전트 판정(CR-013). 저장된 검토 payload만 보는 결정적 규칙 판정이고 LLM을 부르지 않는다. 등록하지 않고 표시만 한다.
+ * 저장되는 ReviewPayload는 그대로 두고(E24) 읽을 때 계산해 응답에만 싣는다. 화면은 판단하지 않고 그리기만 한다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentAssessment".
+ */
+export interface AgentAssessment {
+  verdict: "agent_approved" | "needs_human";
+  link_to: string | null;
+  basis: string[];
+  reasons: AgentReason[];
+  rule_version: string;
+}
+/**
+ * 사람 검토로 넘기는 사유 하나. issue면 code는 issues.py 등록부 코드, agent면 agent_review.AGENT_REASONS 코드다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentReason".
+ */
+export interface AgentReason {
+  code: string;
+  label: string;
+  kind: "issue" | "agent";
 }
 /**
  * 이 검토 건의 마지막 중복 판정 뒤, 같은 조회 범위(블로킹 키, 없으면 같은 계열)로 다른 검토 건이 신규 등록한 품번(CR-004 D1·D2).
@@ -958,6 +985,7 @@ export interface ReviewQueueCounts {
   approvable: number;
   unsummarized: number;
   recheck: number;
+  agent_approved: number;
 }
 /**
  * A-20. 상태와 무관하게 읽는다.

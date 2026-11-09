@@ -79,6 +79,17 @@ def test_apply_fixes_only_different_rows_and_is_idempotent(ops: SqlOpsRepo) -> N
     assert migrate_review_queue(ops, apply=True).changes == 0  # 다시 돌리면 0건
 
 
+def test_apply_moves_a_clean_first_round_to_agent_approved(ops: SqlOpsRepo) -> None:
+    """CR-013: 규칙이 바뀌어(에이전트 승인) 저장된 approvable이 agent_approved로 바뀐다. 이 때문에 배포 때 --apply가 필수다."""
+    props = [{"prop_key": "length", "label": "길이", "value": 20.0, "presence": "stated", "raw_text": "20",
+              "methods": ["llm", "code"], "source": "extracted"}]
+    review_id = put(ops, payload(review_round=1, **{"class": {"code": "HexBolt"}}, properties=props), group="approvable")
+    report = migrate_review_queue(ops, apply=True)
+    assert [(r["review_id"], r["before"], r["after"]) for r in report.changed] == [(review_id, "approvable",
+                                                                                   "agent_approved")]
+    assert group(ops, review_id) == "agent_approved"
+
+
 def test_apply_skips_a_review_with_a_newer_round_after_reading(ops: SqlOpsRepo, monkeypatch: pytest.MonkeyPatch) -> None:
     """읽은 뒤 새 라운드가 생긴 건은 쓰지 않는다(그 라운드는 record_payload가 이미 맞게 썼다)."""
     review_id = put(ops, payload())
