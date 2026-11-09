@@ -12,7 +12,7 @@ from langgraph.runtime import Runtime
 from registry.config import PROJECT_ROOT
 from registry.context import RegistryContext
 from registry.nodes.dedupe import dedupe
-from registry.similarity import same_value
+from registry.similarity import same_value, score_candidates
 from registry.state import PropValue
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from tests.conftest import part_no_format
@@ -100,6 +100,25 @@ def test_low_scores_are_dropped(ctx: RegistryContext) -> None:
     out = run(ctx, values(length=nv("length", 400.0), material=nv("material", "SCM435"),
                           surfaceTreatment=nv("surfaceTreatment", "Plain")))
     assert out["duplicates"] == []
+
+
+@pytest.mark.parametrize(("doc_pitch", "part_pitch", "expected"), [
+    (1.25, 1.25, ("confirmed", 1.0, False)),
+    (1.25, 1.5, ("suspected", 0.8, False)),   # 피치가 다르면 충돌로 점수가 깎인다
+    (None, 1.25, ("suspected", 1.0, True)),   # 문서 쪽이 비었다: 모르니 확정하지 않는다
+    (1.25, None, ("suspected", 1.0, True)),   # 기존 품번 쪽이 비었다: 피치를 비교하지 못했으니 확정하지 않는다(KAN-112)
+    (None, None, ("suspected", 1.0, True)),
+])
+def test_a_key_value_missing_on_either_side_is_never_confirmed(ctx: RegistryContext, doc_pitch: float | None,
+                                                               part_pitch: float | None,
+                                                               expected: tuple[str, float, bool]) -> None:
+    """빈 쪽의 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이다. 문서 쪽이든 기존 품번 쪽이든 비었으면 최대 suspected."""
+    part = {"part_no": "P-OLD", "class_code": "HexBolt", "values": {**B10234, "pitch": part_pitch}}
+    doc = values(pitch=nv("pitch", doc_pitch)) if doc_pitch is not None else {**values(), "pitch": nv("pitch", None)}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, "HexBolt", doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"], found["capped"]) == expected
 
 
 @pytest.mark.parametrize(("doc", "part", "hit"), [(40, 39.8, True), (50, 49.8, True), (8, 7.8, True),
