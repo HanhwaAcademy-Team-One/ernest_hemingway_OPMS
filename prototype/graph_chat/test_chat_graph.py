@@ -85,6 +85,7 @@ def test_area_prompt_states_site_query_boundaries() -> None:
     assert "클래스별 부품 수" in srv.AREA_SYSTEM
     assert "중복 다시 확인할 수 있어?" in srv.AREA_SYSTEM
     assert "'할 수 있어?·가능해?'는 실행 명령이 아니므로 site다" in srv.AREA_SYSTEM
+    assert "챗봇 자체의 기능·범위를 묻는 질문도 site_guide다" in srv.AREA_SYSTEM
 
 
 def test_site_prompt_distinguishes_search_from_search_field_description(prompt_vocabulary: None) -> None:
