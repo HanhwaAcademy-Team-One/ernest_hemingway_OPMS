@@ -6,6 +6,7 @@
 - Jira: [KAN-110](https://hanhwa-academy-team-one.atlassian.net/browse/KAN-110)
 - 목표: 독립 프로토타입에서 검증한 질문 흐름 중 정식 제품에 맞는 부분만 최신 main 구조로 옮긴다.
 - 현재 구현 설명: [KAN-110 현재 챗봇 구현 설명](KAN-110-chatbot-current-implementation.md)
+- C0 설계안: [챗봇 계약·데이터 출처·보안](KAN-110-chatbot-contract-security.md)
 
 ## 1. 결론
 
