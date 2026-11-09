@@ -2,6 +2,8 @@
 
 Oct 30, 2026 · @김대영 · v0.3.8
 
+> **CR-013 PDF 지원 변경안(2026-11-09, KAN-116, 팀 검토 전·main 미병합)**: 마감 전 별도 기능 브랜치에서 텍스트 레이어 PDF와 선이 있는 일반 표를 `pdfplumber==0.11.10`으로 읽는 MVP를 구현했다. 기존 `DocParser` / `Block` 인터페이스를 유지하고 PDF 업로드·보관·API 소스 종류·웹 파일 선택 기능을 확장했다. **스캔 OCR, 이미지 표, 복잡한 표 구조 복원은 제외**하고 Docling은 후속 후보로 남긴다. 변경 이유·기술 선택 과정·보완 사항은 [`docs/changes/CR-013-pdf-support.md`](changes/CR-013-pdf-support.md)와 [`docs/DECISIONS.md`](DECISIONS.md)의 CR-013 절에 기록한다. 이 문구는 **사후 기록·검토안**으로, 의존성 승인이나 최신 main 테스트 통과·실제 LLM E2E 성공을 소급 확정하지 않는다. 본문에 남아 있는 'Step 4에서 PDF 제외'는 **과거 구현 단계 지침**이다.
+
 > **CR-012 변경(11/05 설계·11/06 구현, 한 문서 여러 부품: 분할 확인과 후보별 검토 건)** 승인된 설계 `docs/changes/CR-012-multi-candidate.md`(v1.4)를 구현한 결과를 반영했다. 결정과 근거는 `docs/DECISIONS.md`의 CR-012 절(M1~M17, Q1~Q6)이고, 본문과 달라진 점(숨은 제목 규칙의 범위, 후보 표시 이름, 바뀐 기존 테스트 기대값 목록 포함)은 설계서 끝 '부록 F'에 있다. 계약은 `contract_version` "5" 그대로다(기본값 있는 필드와 새 모델만 더해 `scripts/check_contract_compat.py`를 통과했다. 저장되는 `ReviewPayload`·`BlockView`·resume 형식은 그대로다). 이슈 코드, 무효화 표, 프롬프트·`versions.lock`, `ontology/`, Neo4j 그래프 모델·Cypher 질의, 의존성(CSV는 표준 라이브러리 `csv`), 그래프의 노드·간선(노드 10개), `NODE_WRITES`, 작업 큐 `Job` 형식, 기존 gold 기대값은 바꾸지 않는다. 바뀐 것은 State의 그래프 입력 키 셋, 운영 DB 열 13개와 고유 인덱스 하나(Alembic `0003_doc_plan`), `OpsRepo`의 새 메서드 여섯과 뜻이 바뀐 메서드 넷, 파서 레지스트리의 읽기 전용 `layout`, 새 모듈(`split/`·`planning.py`·`parsing/csv.py`·`parsing/header.py`), settings 새 절 `split`, 웹 API A-36·A-37과 기존 API 열한 개의 변경, reconcile 검사 15, CLI `registry split`, 상품 저장소의 등록 확인 경로(M15), gold 다중 후보 형식이다.
 > 1. **후보 하나 = 검토 건 하나(M1·M3).** 업로드 때 만든 검토 건이 후보 1이 되고, 나머지 후보는 분할을 확인한 뒤 같은 `doc_id`로 새 검토 건(`uploaded`)을 만든다. 작업 큐·자동 시작·재개·재처리·검토 대기 목록은 지금 길을 그대로 쓴다. 후보가 하나인 문서는 State·payload·gold가 이 CR 전과 완전히 같다(M8).
 > 2. **분할은 그래프 밖의 계획 단계가 한다(M2·M17).** 처음 시작하는 검토 건(`start_document`·thread 없는 `retry_run`·`start_run`)은 그래프 앞에서 `planning.plan_document`를 지난다. 규칙(`registry.split`의 순수 함수: 표 행 → 제목 섹션 → 하나)이 분할안을 만들고, 후보가 2개 이상이거나 애매하면(`ambiguous`) **항상** 사람이 확인한다. 확실히 하나인 문서만 확인 없이 `single`로 진행한다. 확인 대기 문서는 후보 1이 `uploaded`로 남고 형제는 없으며, 자동 시작이 건너뛰고 A-02는 409 `SPLIT_CONFIRM_REQUIRED`다. 확인(A-37, CLI `registry split confirm`)이 계획을 확정하고 형제를 만든다. LLM은 분할에 관여하지 않는다(원칙 3).
@@ -184,7 +186,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 | 온톨로지 | 볼트 계열 2개·너트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트, 육각너트, 육각플랜지너트(KAN-112)). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Terra(`openai:gpt-6.1-terra`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(Sol 기준선, GPT-6 Luna) |
-| 입력 | `.md`/`.txt`/`.xlsx`/`.csv` 가상 사양서(웹 업로드 또는 CLI). 문서 1개 = 후보 1개가 기본이고, 한 문서에 부품이 여럿이면(부품 목록 표·제목 구역, CR-012) 사람이 분할안을 확인한 뒤 후보마다 검토 건 1개를 만든다. 크기·시트·행·블록 상한(`settings.upload`)과 후보 상한(`settings.split.max_candidates`) | 디지털 PDF(Docling), 스캔본 OCR, LLM 분할 보조(표·제목이 없는 줄글 문서), 확인 화면 2차(합치기·경계 옮기기), 여러 부품 문서의 협력사 품번 활용 |
+| 입력 | `.md`/`.txt`/`.xlsx`/`.csv` 가상 사양서(웹 업로드 또는 CLI). **KAN-116 미병합 구현안**으로 텍스트 레이어가 있는 `.pdf`와 선이 있는 일반 표(`pdfplumber`)도 지원한다. 문서 1개 = 후보 1개가 기본이고, 한 문서에 부품이 여럿이면(부품 목록 표·제목 구역, CR-012) 사람이 분할안을 확인한 뒤 후보마다 검토 건 1개를 만든다. 크기·시트·행·블록 상한(`settings.upload`)과 후보 상한(`settings.split.max_candidates`) | Docling 기반 PDF 고도화, 스캔본 OCR, 복잡한 표 복원, LLM 분할 보조(표·제목이 없는 줄글 문서), 확인 화면 2차(합치기·경계 옮기기), 여러 부품 문서의 협력사 품번 활용 |
 | 파이프라인 | 10개 노드, 라우터 5개, interrupt, 체크포인트, 노드 재시도 정책. 한 프로세스 안의 문서 병렬(실행기 작업 스레드 `api.runner_workers`, CR-008) | LLM tool(표 다시 보기 등), 한 문서 안의 노드 병렬, 다중 프로세스 병렬 |
 | 그래프 DB | Neo4j Community(Docker Compose). 운영용 `neo4j` + 평가 전용 `neo4j-eval` | 운영 배포·백업, 시각화 도구 |
 | Docker Compose | `neo4j`·`neo4j-eval`·`postgres`·`postgres-eval`(CR-009). 포트는 `127.0.0.1`에만. PostgreSQL은 이름 있는 볼륨 `registry-postgres`·`registry-postgres-eval`(`data/` 밖) | 운영 배포 |
@@ -860,7 +862,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `/products`, `product_id`, `model_number`, `manufacturer` | `/parts`, `part_no`, 없음, 없음 | 제목은 `part_label` |
 | 단계 upload · parse · extract · map · validate | upload · parse · map_class · extract · validate · dedupe · review · register | 순서가 다르고 둘이 더 있다 |
 | 상태 `review` | `in_review` | |
-| 허용 형식 pdf · xlsx · xls · csv | md · txt · xlsx · csv(CR-012) | PDF는 Docling 이후 |
+| 허용 형식 pdf · xlsx · xls · csv | md · txt · xlsx · csv(CR-012) + pdf(KAN-116 미병합 구현안) | Docling/OCR·복잡한 표는 후속 |
 
 ### 10. 온톨로지와 저장소 {#storage}
 
@@ -2716,6 +2718,8 @@ spec_01~08을 브라우저에서 올리면 각각 gold의 첫 검토 화면이 �
 ```
 
 뼈대 다음은 같은 방식으로 이어간다. Docling PDF 파서(`DocParser` 구현체 추가, 업로드 허용 형식에 pdf 추가) → PostgreSQL(M1 운영 DB·M2 `PostgresSaver`·M3 영속 작업 큐는 CR-009로 넣었다. M4 다중 프로세스·M5 ERP·MES outbox는 남았다, CR-008 9.2절·CR-009 G37) → 인증·권한(T7) → 아래 확장 기능 순서다. 계약이 같으므로 화면 코드는 바꾸지 않는다. 카탈로그형 문서는 문서 단계(parse, 후보 분할)와 후보 단계(map_class 이후)를 나누고 후보마다 별도 thread(review_id)를 만들어, 지금의 검토 계약을 그대로 쓴다. 규칙 편집 화면도 Neo4j를 직접 고치지 않고 YAML 변경(PR)을 만든 뒤 sync하는 흐름을 유지한다.
+
+**KAN-116 변경안(2026-11-09, 검토 중):** 위 문장의 Docling PDF 파서 계획 중 *텍스트 PDF 및 선 표 지원* 부분만 `pdfplumber` 구현으로 앞당겼다. `DocParser` / `Block`은 유지했으며 Docling을 활용한 OCR·복잡한 표는 여전히 후속이다. 기능 브랜치는 최신 `main` 재검증과 실제 PDF→LLM→검토 흐름 확인, 팀 승인, PR 리뷰를 거쳐야 병합할 수 있다(CR-013).
 
 **확장 기능: 스키마 자동 추출.** 기존 온톨로지로 매핑되지 않는 사양서에서 Agent가 새 클래스·속성·표기의 초안을 만든다. 초안은 Neo4j가 아니라 `ontology/`의 YAML·CSV 변경(PR)으로만 나오고, 사람이 검수해 병합한 뒤 sync로 반영한다. 원칙 2(동기화는 한 방향)와 원칙 4(LLM은 찾아서 옮기기만)를 그대로 지키므로 파이프라인 그래프는 바뀌지 않는다.
 
