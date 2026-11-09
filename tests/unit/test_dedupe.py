@@ -58,14 +58,14 @@ def test_exact_key_props_are_confirmed_with_seed_part_values(ctx: RegistryContex
     out = run(ctx, values())
     assert ranked(out)[0] == ("P-00000000001", "confirmed", 1.0, False)
     top = out["duplicates"][0]
-    assert top["part_values"] == {**B10234, "pitch": None} and top["via"] == "key_props" and top["conflicts"] == {}
+    assert top["part_values"] == {**B10234, "pitch": 1.25} and top["via"] == "key_props" and top["conflicts"] == {}
     assert issue_codes(out) == ["duplicate_confirmed"]
 
 
 def test_sibling_class_parts_are_candidates(ctx: RegistryContext) -> None:
     out = run(ctx, values())
     flange = next(d for d in out["duplicates"] if d["part_no"] == "P-00000000003")
-    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.75
+    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.8
     assert flange["matched"]["length"] is False and flange["conflicts"]["length"] == {"doc": 30.0, "part": 25}
 
 
@@ -92,7 +92,7 @@ def test_inferred_value_caps(ctx: RegistryContext) -> None:
 
 def test_missing_blocking_value_scans_the_whole_family(ctx: RegistryContext) -> None:
     out = run(ctx, values(threadSize=nv("threadSize", None), length=nv("length", 40.0), material=nv("material", "SCM435"),
-                          surfaceTreatment=nv("surfaceTreatment", "Plain")))
+                          surfaceTreatment=nv("surfaceTreatment", "Plain"), pitch=nv("pitch", 1.5)))
     assert ranked(out)[0] == ("P-00000000002", "suspected", 1.0, True)  # 블로킹 없이 M10 품목도 찾는다
 
 
@@ -129,7 +129,7 @@ def test_tolerance_comes_from_the_ontology(ctx: RegistryContext, tmp_path: Path)
     tight = dataclasses.replace(ctx, ontology=FakeOntologySource(current="0.3.9", versions={"0.3.9": compile_dir(src)}))
     out = run(tight, spec04, class_code="HexFlangeBolt")
     assert [d["part_no"] for d in out["duplicates"] if d["verdict"] == "confirmed"] == []
-    assert ("P-00000000003", "suspected", 0.75, False) in ranked(out)
+    assert ("P-00000000003", "suspected", 0.8, False) in ranked(out)
 
 
 # ---------------------------------------------------------------------------- 협력사 품번
