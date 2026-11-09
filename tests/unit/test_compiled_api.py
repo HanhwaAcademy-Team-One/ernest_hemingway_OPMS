@@ -58,7 +58,7 @@ def test_class_navigation() -> None:
 
 def test_key_properties_and_blocking_key() -> None:
     kps = BASE.key_properties("HexBolt")
-    assert [k["prop_key"] for k in kps] == ["threadSize", "length", "material", "surfaceTreatment"]
+    assert [k["prop_key"] for k in kps] == ["threadSize", "length", "material", "surfaceTreatment", "pitch"]
     assert kps[1] == {"prop_key": "length", "blocking": False, "weight": 1.0, "tolerance": 0.2,
                       "tolerance_type": "absolute"}
     assert BASE.blocking_key("HexBolt", B10234) == "Bolt|threadSize=M8"
@@ -220,7 +220,7 @@ def test_new_class_needs_no_code_change(tmp_path: Path) -> None:
     compiled = compile_dir(src)
     assert compiled.family_root("SocketBolt") == "Bolt"
     assert [k["prop_key"] for k in compiled.key_properties("SocketBolt")] == [
-        "threadSize", "length", "material", "surfaceTreatment"]
+        "threadSize", "length", "material", "surfaceTreatment", "pitch"]
     assert {s["prop_key"] for s in compiled.property_specs("SocketBolt") if s["required"]} == {
         "threadSize", "length", "material", "surfaceTreatment", "strengthGrade"}
     assert "렌치볼트" in compiled.classes["SocketBolt"].terms

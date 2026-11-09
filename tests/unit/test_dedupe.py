@@ -32,7 +32,8 @@ def nv(key: str, value: Any, *, candidates: list[str] | None = None, raw: str | 
 
 def values(**overrides: PropValue | None) -> dict[str, PropValue]:
     base = {"threadSize": nv("threadSize", "M8"), "length": nv("length", 30.0), "material": nv("material", "SUS304"),
-            "surfaceTreatment": nv("surfaceTreatment", "ZincPlated"), "strengthGrade": nv("strengthGrade", "A2-70")}
+            "surfaceTreatment": nv("surfaceTreatment", "ZincPlated"), "strengthGrade": nv("strengthGrade", "A2-70"),
+            "pitch": nv("pitch", 1.25)}  # M8 보통 나사(정규화가 관례로 채운 값과 같다, KAN-104)
     base.update({k: v for k, v in overrides.items() if v is not None})
     return base
 
@@ -57,7 +58,7 @@ def test_exact_key_props_are_confirmed_with_seed_part_values(ctx: RegistryContex
     out = run(ctx, values())
     assert ranked(out)[0] == ("P-00000000001", "confirmed", 1.0, False)
     top = out["duplicates"][0]
-    assert top["part_values"] == B10234 and top["via"] == "key_props" and top["conflicts"] == {}
+    assert top["part_values"] == {**B10234, "pitch": None} and top["via"] == "key_props" and top["conflicts"] == {}
     assert issue_codes(out) == ["duplicate_confirmed"]
 
 

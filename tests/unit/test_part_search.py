@@ -345,7 +345,7 @@ def test_sort_by_score_then_newest_with_missing_time_last_then_part_no() -> None
 
 def test_rounded_scores_tie_and_fall_back_to_time(settings: Settings) -> None:
     cfg = with_search(settings, round_digits=1).part_search
-    cs = criteria(settings, eq("threadSize", "M8"), eq("strengthGrade", "A2-70"), eq("pitch", "1"))
+    cs = criteria(settings, eq("threadSize", "M8"), eq("strengthGrade", "A2-70"), eq("widthAcrossFlats", "13"))
     a = ps.score(BASE, "HexBolt", cs, [True, True, False], cfg=cfg)  # 1.5/2 = 0.75 → 0.8
     b = ps.score(BASE, "HexBolt", cs, [True, False, True], cfg=cfg)  # 같은 0.75
     assert a == b

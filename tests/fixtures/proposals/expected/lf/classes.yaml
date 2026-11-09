@@ -10,6 +10,7 @@ classes:
       - {prop: length, weight: 1, tolerance: 0.2, tolerance_type: absolute}   # 설명용 예시 값
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
+      - {prop: pitch, weight: 1}
   HexBolt:
     parent: Bolt
     label: {ko: 육각볼트, en: Hex bolt}
