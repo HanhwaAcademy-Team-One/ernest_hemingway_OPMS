@@ -30,7 +30,7 @@ LLM은 데이터 출처를 만들거나 바꿀 수 없다.
 |---|---|---|---|
 | D1 | 챗봇 LLM 호출 | 전용 챗봇 service에서 `plan`과 근거 기반 `answer` 두 호출만 원칙 3의 예외로 허용 | CLAUDE.md, PRD, DECISIONS |
 | D2 | API 계약 | `POST /api/v1/chat/ask`, 아래 `ChatAskIn`·`ChatAskOut` 추가 | `contracts.py`, 계약 버전 5 → 6 |
-| D3 | 데이터 출처 계약 | `ChatSource`와 값별 `source_ids`를 필수로 둔다 | 계약·웹 표시 |
+| D3 | 데이터 출처 계약 | `ChatSource`와 값별 `source_ids`를 필수로 두고, 합성 데이터 포함 여부와 출처 상세 표시를 분리한다 | 계약·웹 표시 |
 | D4 | 의존성 경계 | 읽기 전용 `ChatReadSource`와 LLM 경계를 주입한다. 라우트에는 규칙을 두지 않는다 | 새 Protocol·ApiServices 조립 |
 | D5 | 설정 | `chat.enabled=false`, `chat.data_environment=development`, 질문·대화·결과 상한을 설정에 둔다 | `settings.yaml`, `config.py` |
 | D6 | 추적 | 실제 데이터 챗봇 LLM 호출은 기본적으로 LangSmith payload 추적을 끈다. 합성 평가만 전용 프로젝트에서 켠다 | 추적 정책·테스트 |
@@ -220,6 +220,7 @@ class ChatTurnIn(ContractModel):
 class ChatAskIn(ContractModel):
     question: str = Field(min_length=1, max_length=300)
     history: list[ChatTurnIn] = Field(default_factory=list, max_length=3)
+    include_synthetic: bool = False
 ```
 
 현재 프로토타입과 달라지는 점:
@@ -229,6 +230,8 @@ class ChatAskIn(ContractModel):
 - 최근 대화에는 질문·route·서버가 발행한 참조값만 받는다.
 - 참조값은 사용할 때 현재 저장소에서 다시 조회·검사한다.
 - 질문과 최근 질문은 프롬프트에서 JSON 데이터로 넣고 지시로 해석하지 않게 한다.
+- `include_synthetic=false`가 기본이다. 개발·평가·발표 환경에서만 서버 설정이 허용한 합성 데이터 원천을 조회 범위에 넣을 수 있다.
+- 운영 환경은 요청값만 믿지 않는다. 합성 데이터 원천이 비활성이라면 `include_synthetic=true`여도 사용하지 않고 명시적인 경고 또는 오류로 답한다.
 
 요청 본문 상한은 `POST /api/v1/chat/ask`에 **32 KiB**를 제안한다. 의미 상한을 먼저 계산한 뒤 여유를 둔 값이며,
 `settings.yaml api.body_limit.routes`에 명시한다.
@@ -272,6 +275,19 @@ class ChatAskOut(ContractModel):
 - 응답 시간·비용 같은 운영 메타데이터
 
 `href`는 main의 라우트 표와 서버가 확인한 식별자로 코드가 만든다. LLM이 URL을 쓸 수 없다.
+
+### 합성 데이터 선택과 출처 표시
+
+합성 데이터의 **사용 여부**와 합성 데이터라는 **사실의 표시 여부**는 서로 다른 제어다.
+
+- 사용자는 `합성·데모 데이터 포함`을 켜거나 끌 수 있다. 기본값은 꺼짐이다.
+- 서버는 `include_synthetic`와 현재 환경·설정을 함께 검사한 뒤 조회 가능한 원천을 정한다. LLM이 이 범위를 넓힐 수 없다.
+- 웹의 `출처 상세 펼치기`는 이미 받은 `sources` 설명을 접고 펴는 화면 상태일 뿐이다. 서버 응답이나 조회 범위를 바꾸지 않는다.
+- 환경 배너, `NON_PRODUCTION_DATA`·`SYNTHETIC_DATA` 경고, 답·사실·표 셀의 최소 출처 배지는 접거나 끌 수 없다.
+- 합성 데이터가 한 건이라도 답에 사용되면 `SYNTHETIC_DATA` 경고를 반드시 포함한다.
+- 외부 실시간 값과 합성 규칙처럼 성격이 다른 값이 한 답에 섞이면 답 전체를 한 종류로 뭉뚱그리지 않고 각 값의 `source_ids`로 구분한다.
+
+발표 환경에서 합성 데이터 포함을 기본으로 켜는 별도 설정을 두더라도 위 경고와 최소 배지는 그대로 유지한다.
 
 ## 8. 프롬프트 경계
 
@@ -419,15 +435,17 @@ LLM 답을 받은 뒤 서버는 `answer_source_ids`가 실제 `sources`에 있�
 ### U4. React 화면
 
 - 기존 React 안에 답·사실·표·링크 표시
-- `sources`와 `warnings`를 항상 보이게 표시
-- 가상 데이터 표시는 사용자가 켜는 토글에 의존하지 않음
+- `합성·데모 데이터 포함` 토글과 `출처 상세 펼치기`를 별도 제어로 제공
+- 환경 배너, `warnings`, 답·사실·표 셀의 최소 출처 배지는 항상 표시
+- 상세 출처 설명은 접을 수 있지만 합성·비운영 데이터라는 사실은 숨길 수 없음
 - 화면은 서버가 준 출처·권한·경고만 그림
 
 ### U5. 평가
 
 - 기존 사이트 질문 54개와 이어 묻기 12개를 1차 범위에 맞게 정리
 - 최신 main의 문서 분할·다중 후보 질문 추가
-- 합성·개발·운영 출처 표시 회귀 시험
+- 합성 데이터 기본 제외·명시적 포함과 개발·운영 환경 제한 시험
+- 상세 출처를 접어도 환경 경고·최소 출처 배지가 남는 React 회귀 시험
 - 실제 업무 데이터 없이 합성 평가로 LangSmith 품질·비용 비교
 
 ## 14. 승인 체크리스트
@@ -436,7 +454,7 @@ LLM 답을 받은 뒤 서버는 `answer_source_ids`가 실제 `sources`에 있�
 
 - [ ] D1: 챗봇 service의 계획·답변 LLM 호출을 원칙 3의 예외로 허용
 - [ ] D2: `POST /api/v1/chat/ask`와 계약 버전 6 변경 승인
-- [ ] D3: 셀 단위 출처와 환경 경고 계약 승인
+- [ ] D3: 셀 단위 출처, 합성 데이터 선택, 숨길 수 없는 환경 경고·최소 배지 계약 승인
 - [ ] D4: 새 읽기 Protocol과 ApiServices 조립 변경 승인
 - [ ] D5: `settings.yaml`의 `chat` 설정과 32 KiB 본문 상한 승인
 - [ ] D6: 실제 데이터 챗봇 payload 추적 기본 비활성 승인
