@@ -2,9 +2,10 @@
 
 - 상태: **통합 범위·승인 항목 정리(구현 전)**
 - 기준 main: `73db6df`(2026-11-09, CR-012 자동 분할 반영)
-- 실험 기준: `prototype/chatbot-langgraph-port-1109`의 `ab19deb`
+- 실험 기준: `prototype/chatbot-langgraph-port-1109`의 `448e5d8`
 - Jira: [KAN-110](https://hanhwa-academy-team-one.atlassian.net/browse/KAN-110)
 - 목표: 독립 프로토타입에서 검증한 질문 흐름 중 정식 제품에 맞는 부분만 최신 main 구조로 옮긴다.
+- 현재 구현 설명: [KAN-110 현재 챗봇 구현 설명](KAN-110-chatbot-current-implementation.md)
 
 ## 1. 결론
 
