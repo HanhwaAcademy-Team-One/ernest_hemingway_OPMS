@@ -4,10 +4,11 @@ import { downloadDocumentSource, listDocuments, processDocument } from '../api/c
 import type { DocumentPage, DocumentView, UploadBatchRef } from '../contract.gen';
 import CandidateTag from '../components/CandidateTag';
 import {
-  Button, DownloadButton, ErrorBanner, Icon, PageHeader, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, selectClass, usePolling, type ShownError
+  Button, DownloadButton, ErrorBanner, Icon, PageHeader, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
 } from '../components/ui';
 import { partPath, reviewPath, splitPath } from '../lib/paths';
 import BatchModal from './BatchModal';
+import { FacetPanel, FacetRadioGroup, type FacetOption } from './status/FacetPanel';
 
 const POLL_MS = 2000;
 const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
@@ -48,25 +49,15 @@ function progress(d: DocumentView): [string, string] {
   return [`Stage ${Math.min(done + 1, TOTAL)} / ${TOTAL}`, `${Math.round((done / TOTAL) * 100)}%`];
 }
 
-type MetricKey = 'all' | 'waiting' | 'processing' | 'review' | 'registered' | 'failed';
-const METRICS: { key: MetricKey; label: string; icon: string; tone: string; head?: string; bar: string; soft: string; unit: string }[] = [
-  { key: 'all', label: '전체 문서', icon: 'folder_open', tone: 'text-on-surface', head: 'text-on-surface-variant', bar: 'bg-primary', soft: 'bg-surface-container', unit: '건' },
-  // 처리 요청 전(uploaded). 대기열에 자리가 나면 서버가 자동으로 시작하므로(KAN-96) 처리 중과 따로 센다
-  { key: 'waiting', label: '시작 대기', icon: 'hourglass_empty', tone: 'text-outline', head: 'text-on-surface-variant', bar: 'bg-outline', soft: 'bg-slate-sunk', unit: '대기열' },
-  { key: 'processing', label: '처리 중', icon: 'autorenew', tone: 'text-status-proc', bar: 'bg-status-proc', soft: 'bg-status-proc-soft', unit: '자동 진행' },
-  { key: 'review', label: '검토 대기', icon: 'assignment_late', tone: 'text-status-review', bar: 'bg-status-review', soft: 'bg-status-review-soft', unit: '검토 필요' },
-  { key: 'registered', label: '등록 완료', icon: 'check_circle', tone: 'text-status-ok', bar: 'bg-status-ok', soft: 'bg-status-ok-soft', unit: '부품 등록' },
-  { key: 'failed', label: '실패 · 반려', icon: 'error', tone: 'text-status-err', bar: 'bg-status-err', soft: 'bg-status-err-soft', unit: '확인 필요' }
-];
-
-// '상태' 칸 드롭다운. 순서와 이름은 위 카드와 맞춘다. 거르기는 서버(A-11 status)가 한다
-const FILTERS: { status: DocStatus; label: string }[] = [
-  { status: 'uploaded', label: '시작 대기' },
-  { status: 'processing', label: '처리 중' },
-  { status: 'in_review', label: '검토 대기' },
-  { status: 'registered', label: '등록 완료' },
-  { status: 'rejected', label: '반려' },
-  { status: 'failed', label: '실패' }
+// 필터 패널의 '상태' 선택지(KAN-114, 상태 카드를 대신한다). 거르기는 서버(A-11 status)가 한다.
+// 시작 대기(uploaded)는 서버가 대기열에 자리가 나면 자동으로 시작하므로(KAN-96) 처리 중과 따로 센다
+const FILTERS: { status: DocStatus; label: string; dot: string }[] = [
+  { status: 'uploaded', label: '시작 대기', dot: 'bg-outline' },
+  { status: 'processing', label: '처리 중', dot: 'bg-status-proc' },
+  { status: 'in_review', label: '검토 대기', dot: 'bg-status-review' },
+  { status: 'registered', label: '등록 완료', dot: 'bg-status-ok' },
+  { status: 'rejected', label: '반려', dot: 'bg-on-surface-variant' },
+  { status: 'failed', label: '실패', dot: 'bg-status-err' }
 ];
 /** 주소의 status 값. 모르는 값이면 '전체'(null)로 본다 */
 const asFilter = (v: string | null): DocStatus | null => FILTERS.find((f) => f.status === v)?.status ?? null;
@@ -77,13 +68,13 @@ const hasActive = (p: DocumentPage | null) =>
 export default function StatusPage() {
   const [params, setParams] = useSearchParams();
   const status = asFilter(params.get('status'));
-  // 쪽 번호는 state로 두되 고른 상태에 묶는다. 상태가 바뀌면(드롭다운·뒤로 가기) 1쪽부터 본다
+  // 쪽 번호는 state로 두되 고른 상태에 묶는다. 상태가 바뀌면(필터·뒤로 가기) 1쪽부터 본다
   const [paging, setPaging] = useState<{ status: DocStatus | null; page: number }>({ status: null, page: 1 });
   const page = paging.status === status ? paging.page : 1;
   const setPage = (n: number) => setPaging({ status, page: n });
   const pickStatus = (s: DocStatus | null) => setParams(s ? { status: s } : {});
   const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태만)
-  const [cardData, setCardData] = useState<DocumentPage | null>(null); // 카드(늘 전체)
+  const [cardData, setCardData] = useState<DocumentPage | null>(null); // 필터 패널의 상태별 수(늘 전체)
   const [pendingSplit, setPendingSplit] = useState(0); // 분할 확인 대기 문서 수(A-11 plan_state=proposed의 total)
   const [error, setError] = useState<ShownError | null>(null);
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
@@ -96,7 +87,7 @@ export default function StatusPage() {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
-      // 표는 고른 상태만 읽는다. 카드는 늘 전체에서 세므로, 거를 때만 거르지 않은 1쪽을 따로 읽는다
+      // 표는 고른 상태만 읽는다. 상태별 수는 늘 전체에서 세므로, 거를 때만 거르지 않은 1쪽을 따로 읽는다
       const [next, cards] = await Promise.all([
         listDocuments({ status: status ?? undefined, page, size: PAGE_SIZE }), // A-11
         status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null) // A-11
@@ -125,7 +116,7 @@ export default function StatusPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadPending(); }, [loadPending]);
   // 처리 중이거나 시작 대기(서버가 자동으로 시작한다, KAN-96)인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
-  // 끝난 상태로 걸러 봐도 카드는 전체를 세므로 전체 쪽을 기준으로 삼고, 표에만 있는 처리 중 문서(카드 1쪽 밖)도 함께 본다
+  // 끝난 상태로 걸러 봐도 상태별 수는 전체를 세므로 전체 쪽을 기준으로 삼고, 표에만 있는 처리 중 문서(전체 1쪽 밖)도 함께 본다
   const docs = data?.items ?? null;
   const cardDocs = cardData?.items ?? null;
   const polling = hasActive(cardData) || hasActive(data);
@@ -163,69 +154,24 @@ export default function StatusPage() {
   const shown = list.length;
   const total = data?.total ?? 0; // 표의 수(고른 상태)
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
-  // 카드는 전체 문서 기준. 전체 수는 서버 total, 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
+  // 상태별 수는 전체 문서 기준. 전체 수는 서버 total, 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
   const cardList = cardDocs ?? [];
   const cardShown = cardList.length;
   const cardTotal = cardData?.total ?? 0;
-  const has = (...s: DocStatus[]) => cardList.filter((d) => s.includes(d.status)).length;
-  const count: Record<MetricKey, number> = {
-    all: cardTotal,
-    waiting: has('uploaded'),
-    processing: has('processing'),
-    review: has('in_review', 'needs_review'),
-    registered: has('registered'),
-    failed: has('failed', 'rejected')
-  };
+  const facet: FacetOption<DocStatus>[] = [
+    { value: null, label: '전체', count: cardDocs ? cardTotal : null },
+    ...FILTERS.map((f) => ({ value: f.status, label: f.label, dot: f.dot, count: cardDocs ? cardList.filter((d) => d.status === f.status).length : null }))
+  ];
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-space-xl">
       <div className="flex flex-col gap-space-md">
-        <PageHeader title="처리 현황" sub={`문서별 ${TOTAL}단계 진행 상태를 나타냅니다.`}>
+        <PageHeader title="처리 현황" sub="문서별 처리 상태를 보고, 필요한 문서를 처리하거나 검토합니다.">
           <button type="button" onClick={() => void reload()} className={btnClass('soft')}>
             <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
           </button>
           <Link to="/upload" className={btnClass('primary')}><Icon name="upload_file" size={16} /><span>문서 더 올리기</span></Link>
         </PageHeader>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-space-md">
-        {METRICS.map((m) => (
-          <div key={m.key} className="p-space-md rounded bg-surface-container-lowest shadow-sm flex flex-col justify-between">
-            <div className={`flex items-center justify-between ${m.head ?? m.tone}`}>
-              <span className="font-label-sm text-label-sm uppercase font-semibold">{m.label}</span>
-              <Icon name={m.icon} className={m.key === 'processing' && count.processing ? 'animate-spin' : ''} />
-            </div>
-            <div className="flex items-baseline gap-space-xs mt-space-sm">
-              <span className={`font-headline-lg text-headline-lg font-bold font-tabular-data ${m.tone}`}>{cardDocs ? count[m.key] : '-'}</span>
-              <span className={`font-body-sm text-body-sm ${m.key === 'all' ? 'text-outline' : m.tone}`}>{m.unit}</span>
-            </div>
-            <div className={`w-full h-1 rounded mt-space-sm overflow-hidden ${m.soft}`}>
-              <div className={`h-full ${m.bar}`} style={{ width: cardShown ? `${(m.key === 'all' ? 1 : count[m.key] / cardShown) * 100}%` : 0 }} />
-            </div>
-          </div>
-        ))}
-      </div>
-      {cardTotal > cardShown && (
-        <p className="-mt-space-sm flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
-          <Icon name="info" size={16} className="text-status-proc" />
-          {status
-            ? `상태별 수는 최근 올린 ${cardShown}건 기준입니다(전체 ${cardTotal}건)`
-            : `상태별 수는 이 쪽(${cardShown}건) 기준입니다. 전체 ${cardTotal}건은 아래에서 쪽을 넘겨 보세요`}
-        </p>
-      )}
-      <div className="w-full bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-space-md">
-        <div className="flex items-center gap-space-sm">
-          <Icon name="account_tree" className="text-primary" size={20} />
-          <span className="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-on-surface">진행 상태 ({TOTAL} stages)</span>
-        </div>
-        <div className="flex-1 grid grid-cols-4 md:grid-cols-8 gap-space-xs">
-          {STAGE_ORDER.map((s, i) => (
-            <div key={s} className="flex flex-col items-center text-center p-space-xs rounded bg-surface-container-low min-w-0">
-              <span className="font-label-sm text-label-sm font-semibold text-on-surface truncate max-w-full">{String(i + 1).padStart(2, '0')} {STAGE_LABELS[s]}</span>
-              <span className="font-tabular-data text-label-sm text-outline truncate max-w-full">{s}</span>
-            </div>
-          ))}
-        </div>
       </div>
 
       <ErrorBanner error={error} />
@@ -235,149 +181,154 @@ export default function StatusPage() {
         </p>
       )}
 
-      <div className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
-        <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
-          <div className="flex items-center gap-space-sm">
-            <Icon name="table_chart" className="text-on-surface-variant" />
-            <span className="font-headline-sm text-headline-sm text-on-surface">문서 처리 대기열</span>
-            <span className="px-space-xs py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
+      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+        <FacetPanel>
+          <FacetRadioGroup legend="상태" options={facet} value={status} onChange={pickStatus} />
+          {cardTotal > cardShown && (
+            <p className="flex items-start gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
+              <Icon name="info" size={16} className="text-status-proc shrink-0" />
+              {status
+                ? `상태별 수는 최근 올린 ${cardShown}건 기준입니다(전체 ${cardTotal}건)`
+                : `상태별 수는 이 쪽(${cardShown}건) 기준입니다. 전체 ${cardTotal}건은 표에서 쪽을 넘겨 보세요`}
+            </p>
+          )}
+        </FacetPanel>
+        <div className="flex-1 min-w-0 flex flex-col">
+          <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
+            <div className="flex items-center gap-space-sm">
+              <Icon name="table_chart" className="text-on-surface-variant" />
+              <span className="font-headline-sm text-headline-sm text-on-surface">문서 처리 대기열</span>
+              <span className="px-space-xs py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
+            </div>
+            <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+              <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
+              <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
+            </div>
           </div>
-          <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
-            <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
-            <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead>
-              <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
-                <th className="py-space-sm px-space-md font-semibold">문서</th>
-                <th className="py-space-sm px-space-md font-semibold">파일명</th>
-                <th className="py-space-sm px-space-md font-semibold w-64">진행 상태 ({TOTAL} STAGES)</th>
-                <th className="py-space-sm px-space-md font-semibold">현재 단계</th>
-                <th className="py-space-sm px-space-md font-semibold text-center">
-                  <label className="inline-flex items-center gap-space-xs whitespace-nowrap">
-                    <span>상태</span>
-                    <select className={selectClass('normal-case')} value={status ?? ''} onChange={(e) => pickStatus(asFilter(e.target.value))}>
-                      <option value="">전체</option>
-                      {FILTERS.map((f) => <option key={f.status} value={f.status}>{f.label}</option>)}
-                    </select>
-                  </label>
-                </th>
-                <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>
-                <th className="py-space-sm px-space-md font-semibold text-right">작업</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-container text-body-md font-body-md">
-              {!docs && <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
-              {docs?.length === 0 && (
-                <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">
-                  {status ? (
-                    <span className="inline-flex items-center gap-space-sm flex-wrap justify-center">
-                      이 상태의 문서가 없습니다
-                      <Button variant="secondary" icon="filter_alt_off" onClick={() => pickStatus(null)}>전체 보기</Button>
-                    </span>
-                  ) : '올린 문서가 없습니다.'}
-                </td></tr>
-              )}
-              {list.map((d) => {
-                const r = ROW[d.status];
-                const [title, sub] = detail(d);
-                const [stageText, pct] = progress(d);
-                return (
-                  <tr key={d.review_id} className={`hover:bg-slate-bg transition-colors ${r.rowCls}`}>
-                    <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
-                      <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
-                      <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
-                    </td>
-                    <td className="py-space-md px-space-md">
-                      <div className="flex flex-col">
-                        <div className="flex items-center gap-space-xs flex-wrap">
-                          <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
-                          <CandidateTag candidate={d.candidate} />
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+                  <th className="py-space-sm px-space-md font-semibold">문서</th>
+                  <th className="py-space-sm px-space-md font-semibold">파일명</th>
+                  <th className="py-space-sm px-space-md font-semibold w-64">진행 상태 ({TOTAL} STAGES)</th>
+                  <th className="py-space-sm px-space-md font-semibold">현재 단계</th>
+                  <th className="py-space-sm px-space-md font-semibold text-center">상태</th>
+                  <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>
+                  <th className="py-space-sm px-space-md font-semibold text-right">작업</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-container text-body-md font-body-md">
+                {!docs && <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
+                {docs?.length === 0 && (
+                  <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">
+                    {status ? (
+                      <span className="inline-flex items-center gap-space-sm flex-wrap justify-center">
+                        이 상태의 문서가 없습니다
+                        <Button variant="secondary" icon="filter_alt_off" onClick={() => pickStatus(null)}>전체 보기</Button>
+                      </span>
+                    ) : '올린 문서가 없습니다.'}
+                  </td></tr>
+                )}
+                {list.map((d) => {
+                  const r = ROW[d.status];
+                  const [title, sub] = detail(d);
+                  const [stageText, pct] = progress(d);
+                  return (
+                    <tr key={d.review_id} className={`hover:bg-slate-bg transition-colors ${r.rowCls}`}>
+                      <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
+                        <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
+                        <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
+                      </td>
+                      <td className="py-space-md px-space-md">
+                        <div className="flex flex-col">
+                          <div className="flex items-center gap-space-xs flex-wrap">
+                            <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
+                            <CandidateTag candidate={d.candidate} />
+                          </div>
+                          {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
+                          <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
+                          {d.batch && (
+                            <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
+                              className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
+                              <Icon name={d.batch.kind === 'archive' ? 'folder_zip' : 'folder'} size={12} /><span>{d.batch.filename}</span>
+                            </button>
+                          )}
                         </div>
-                        {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
-                        <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
-                        {d.batch && (
-                          <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
-                            className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
-                            <Icon name={d.batch.kind === 'archive' ? 'folder_zip' : 'folder'} size={12} /><span>{d.batch.filename}</span>
+                      </td>
+                      <td className="py-space-md px-space-md">
+                        <div className="flex flex-col gap-space-xs">
+                          <div className="flex items-center justify-between font-label-sm text-label-sm">
+                            <span className={`font-semibold ${r.tone}`}>{stageText}</span>
+                            <span className={`font-tabular-data ${d.status === 'processing' ? 'text-outline' : r.tone}`}>{pct}</span>
+                          </div>
+                          <StageBar stages={d.stages} status={d.status} />
+                        </div>
+                      </td>
+                      <td className="py-space-md px-space-md">
+                        <div className="flex flex-col">
+                          <span className={`font-body-md-bold flex items-center gap-space-xs ${r.tone}`}>
+                            {d.status === 'processing' && <Icon name="refresh" size={16} className="animate-spin" />}{title}
+                          </span>
+                          <span className={`font-label-sm text-label-sm ${d.status === 'failed' ? 'text-status-err' : 'text-outline'}`}>{sub}</span>
+                        </div>
+                      </td>
+                      <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>
+                      <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>
+                      <td className="py-space-md px-space-md text-right whitespace-nowrap">
+                        {d.source_kind !== null && (
+                          <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />
+                        )}
+                        {d.status === 'in_review' && (
+                          <button type="button" onClick={() => navigate(reviewPath(d.review_id))}
+                            className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
+                            <Icon name="rule" size={16} /><span>검토하기</span>
                           </button>
                         )}
-                      </div>
-                    </td>
-                    <td className="py-space-md px-space-md">
-                      <div className="flex flex-col gap-space-xs">
-                        <div className="flex items-center justify-between font-label-sm text-label-sm">
-                          <span className={`font-semibold ${r.tone}`}>{stageText}</span>
-                          <span className={`font-tabular-data ${d.status === 'processing' ? 'text-outline' : r.tone}`}>{pct}</span>
-                        </div>
-                        <StageBar stages={d.stages} status={d.status} />
-                      </div>
-                    </td>
-                    <td className="py-space-md px-space-md">
-                      <div className="flex flex-col">
-                        <span className={`font-body-md-bold flex items-center gap-space-xs ${r.tone}`}>
-                          {d.status === 'processing' && <Icon name="refresh" size={16} className="animate-spin" />}{title}
-                        </span>
-                        <span className={`font-label-sm text-label-sm ${d.status === 'failed' ? 'text-status-err' : 'text-outline'}`}>{sub}</span>
-                      </div>
-                    </td>
-                    <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>
-                    <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>
-                    <td className="py-space-md px-space-md text-right whitespace-nowrap">
-                      {d.source_kind !== null && (
-                        <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />
-                      )}
-                      {d.status === 'in_review' && (
-                        <button type="button" onClick={() => navigate(reviewPath(d.review_id))}
-                          className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
-                          <Icon name="rule" size={16} /><span>검토하기</span>
-                        </button>
-                      )}
-                      {d.plan_state === 'proposed' && (
-                        <>
-                          <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
-                            <Icon name="call_split" size={12} />분할 확인 필요
-                          </span>
-                          <Link to={splitPath(d.doc_id)} className={btnClass('primary')}><Icon name="rule" size={16} /><span>분할 확인</span></Link>
-                        </>
-                      )}
-                      {d.status === 'uploaded' && d.plan_state !== 'proposed' && (
-                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
-                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
-                          <Icon name="play_arrow" size={14} /><span>이 문서 처리</span>
-                        </button>
-                      )}
-                      {d.status === 'failed' && d.plan_state !== 'proposed' && (
-                        <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
-                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
-                          <Icon name="replay" size={14} /><span>다시 처리</span>
-                        </button>
-                      )}
-                      {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
-                      {d.status === 'registered' && d.part_no && (
-                        <Link to={partPath(d.part_no)}
-                          className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
-                          <Icon name="dataset" size={14} /><span>부품 보기</span>
-                        </Link>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <div className="p-space-md bg-surface-container-lowest flex items-center justify-between gap-space-md">
-          <span className="font-label-sm text-label-sm text-outline">표시 중: {shown} / {total} 문서</span>
-          {data && data.total > data.size && (
-            <nav aria-label="쪽 이동" className="flex items-center gap-space-sm">
-              <Button variant="secondary" icon="chevron_left" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>이전</Button>
-              <span className="font-tabular-data text-on-surface-variant">{data.page} / {pages}</span>
-              <Button variant="secondary" icon="chevron_right" disabled={data.page >= pages} onClick={() => setPage(data.page + 1)}>다음</Button>
-            </nav>
-          )}
+                        {d.plan_state === 'proposed' && (
+                          <>
+                            <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
+                              <Icon name="call_split" size={12} />분할 확인 필요
+                            </span>
+                            <Link to={splitPath(d.doc_id)} className={btnClass('primary')}><Icon name="rule" size={16} /><span>분할 확인</span></Link>
+                          </>
+                        )}
+                        {d.status === 'uploaded' && d.plan_state !== 'proposed' && (
+                          <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                            <Icon name="play_arrow" size={14} /><span>이 문서 처리</span>
+                          </button>
+                        )}
+                        {d.status === 'failed' && d.plan_state !== 'proposed' && (
+                          <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                            <Icon name="replay" size={14} /><span>다시 처리</span>
+                          </button>
+                        )}
+                        {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
+                        {d.status === 'registered' && d.part_no && (
+                          <Link to={partPath(d.part_no)}
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
+                            <Icon name="dataset" size={14} /><span>부품 보기</span>
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="p-space-md bg-surface-container-lowest flex items-center justify-between gap-space-md">
+            <span className="font-label-sm text-label-sm text-outline">표시 중: {shown} / {total} 문서</span>
+            {data && data.total > data.size && (
+              <nav aria-label="쪽 이동" className="flex items-center gap-space-sm">
+                <Button variant="secondary" icon="chevron_left" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>이전</Button>
+                <span className="font-tabular-data text-on-surface-variant">{data.page} / {pages}</span>
+                <Button variant="secondary" icon="chevron_right" disabled={data.page >= pages} onClick={() => setPage(data.page + 1)}>다음</Button>
+              </nav>
+            )}
+          </div>
         </div>
       </div>
       {batch && <BatchModal batch={batch} onClose={closeBatch} />}

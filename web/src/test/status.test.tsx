@@ -39,6 +39,9 @@ const rowOf = (n: number) => screen.getByText(`spec_${n}.md`).closest('tr') as H
 // 목록 읽기. 분할 확인 대기 수만 읽는 요청(plan_state=proposed, CR-012)은 따로 센다
 const lists = (calls: Call[]) => calls.filter((c) => c.method === 'GET' && c.path.startsWith('/documents?') && !c.path.includes('plan_state='));
 const processes = (calls: Call[]) => calls.filter((c) => c.method === 'POST');
+// 필터 패널의 '상태' 선택지(KAN-114, 상태 카드·표머리 드롭다운을 대신한다). 이름은 상태 글자, 개수는 설명(aria-describedby)이다
+const facet = () => screen.getByRole('group', { name: '상태' });
+const option = (label: string) => within(facet()).getByRole('radio', { name: label });
 
 describe('문서 현황 행 작업(CR-008 D7)', () => {
   it('uploaded 행에만 처리 시작, failed 행에만 다시 처리가 있고 그 밖의 상태에는 둘 다 없다', async () => {
@@ -240,12 +243,11 @@ describe('문서 현황 시작 대기(KAN-96)', () => {
     await screen.findByText('spec_1.md');
     return calls;
   };
-  const metric = (unit: string) => screen.getByText(unit, { selector: 'span' }).previousElementSibling;
 
   it('시작 대기를 처리 중과 따로 센다', async () => {
     await render1([page([docOf(1, 'uploaded'), docOf(2, 'uploaded'), docOf(3, 'processing')])]);
-    expect(metric('대기열')).toHaveTextContent('2');
-    expect(metric('자동 진행')).toHaveTextContent('1');
+    expect(option('시작 대기')).toHaveAccessibleDescription('2');
+    expect(option('처리 중')).toHaveAccessibleDescription('1');
   });
 
   it('시작 대기만 있어도 자동 갱신하고, 행에 자동으로 시작한다고 안내한다', async () => {
@@ -267,7 +269,7 @@ describe('문서 현황 시작 대기(KAN-96)', () => {
 });
 
 
-// 상태 거르기(KAN-98). 거르기는 서버(A-11 status)가 하고, 상단 카드는 늘 거르지 않은 목록에서 센다
+// 상태 거르기(KAN-98). 거르기는 서버(A-11 status)가 하고, 필터 패널의 상태별 수는 늘 거르지 않은 목록에서 센다(KAN-114)
 describe('문서 현황 상태 거르기(KAN-98)', () => {
   const reg = docOf(3, 'registered', { part_no: 'P-00000000001' });
   const all = [docOf(1, 'uploaded'), docOf(2, 'processing'), reg];
@@ -281,34 +283,34 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
     return calls;
   };
   const paths = (calls: Call[]) => lists(calls).map((c) => c.path);
-  const select = () => screen.getByLabelText('상태');
-  const metric = (unit: string) => screen.getByText(unit, { selector: 'span' }).previousElementSibling;
 
-  it('드롭다운은 전체와 카드 순서의 상태이고, 고르면 표는 그 상태만 읽고 카드는 전체를 센다', async () => {
+  it('상태 선택지는 전체와 처리 순서의 상태이고, 고르면 표는 그 상태만 읽고 상태별 수는 전체를 센다', async () => {
     const calls = await renderAt('/documents', [page([reg])]);
     await screen.findByText('spec_1.md');
-    expect(within(select()).getAllByRole('option').map((o) => (o as HTMLOptionElement).value))
-      .toEqual(['', 'uploaded', 'processing', 'in_review', 'registered', 'rejected', 'failed']);
+    expect(within(facet()).getAllByRole('radio').map((r) => r.getAttribute('aria-label')))
+      .toEqual(['전체', '시작 대기', '처리 중', '검토 대기', '등록 완료', '반려', '실패']);
+    expect(option('전체')).toBeChecked();
     expect(paths(calls)).toEqual(['/documents?page=1&size=200']); // 전체면 한 번만 읽는다
-    await userEvent.selectOptions(select(), 'registered');
+    await userEvent.click(option('등록 완료'));
     await waitFor(() => expect(screen.queryByText('spec_1.md')).toBeNull());
     expect(screen.getByText('spec_3.md')).toBeInTheDocument();
     expect(paths(calls).slice(1, 3)).toEqual(['/documents?status=registered&page=1&size=200', '/documents?size=200']);
-    expect(metric('건')).toHaveTextContent('3');
-    expect(metric('대기열')).toHaveTextContent('1');
-    expect(metric('자동 진행')).toHaveTextContent('1');
-    expect(metric('부품 등록')).toHaveTextContent('1');
+    expect(option('등록 완료')).toBeChecked();
+    expect(option('전체')).toHaveAccessibleDescription('3');
+    expect(option('시작 대기')).toHaveAccessibleDescription('1');
+    expect(option('처리 중')).toHaveAccessibleDescription('1');
+    expect(option('등록 완료')).toHaveAccessibleDescription('1');
     expect(screen.getByText('총 1건')).toBeInTheDocument(); // 표의 수는 걸러진 수
   });
 
   it('주소의 status로 첫 요청부터 거르고, 빈 목록이면 전체 보기로 거르기를 푼다', async () => {
     const calls = await renderAt('/documents?status=failed', [page([])]);
     expect(await screen.findByText('이 상태의 문서가 없습니다')).toBeInTheDocument();
-    expect(select()).toHaveValue('failed');
+    expect(option('실패')).toBeChecked();
     expect(paths(calls).slice(0, 2)).toEqual(['/documents?status=failed&page=1&size=200', '/documents?size=200']);
     await userEvent.click(screen.getByRole('button', { name: '전체 보기' }));
     expect(await screen.findByText('spec_1.md')).toBeInTheDocument();
-    expect(select()).toHaveValue('');
+    expect(option('전체')).toBeChecked();
     expect(paths(calls).at(-1)).toBe('/documents?page=1&size=200');
   });
 
@@ -335,7 +337,7 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
     await screen.findByText('spec_1.md');
     await userEvent.click(screen.getByRole('button', { name: '다음' }));
     await screen.findByText('spec_201.md');
-    await userEvent.selectOptions(select(), 'registered');
+    await userEvent.click(option('등록 완료'));
     expect(await screen.findByText('spec_4.md')).toBeInTheDocument();
     expect(paths(calls)).toContain('/documents?status=registered&page=1&size=200');
   });
@@ -443,5 +445,22 @@ describe('문서 현황의 분할 확인(CR-012)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// 필터 패널(KAN-114). 접고 펴기만 하고, 접어도 고른 상태와 표는 그대로다
+describe('문서 현황 필터 패널(KAN-114)', () => {
+  it('접으면 펴기 단추만 남고 표는 그대로이며, 다시 펴면 고른 상태가 남아 있다', async () => {
+    stubApi([
+      ['GET', /^\/documents\?status=/, [page([docOf(6, 'registered', { part_no: 'P-00000000001' })])]],
+      ['GET', /^\/documents\?/, [page(docs)]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents?status=registered']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_6.md');
+    await userEvent.click(screen.getByRole('button', { name: '필터 접기' }));
+    expect(screen.queryByRole('group', { name: '상태' })).toBeNull();
+    expect(screen.getByText('spec_6.md')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '필터 펴기' }));
+    expect(option('등록 완료')).toBeChecked();
   });
 });
