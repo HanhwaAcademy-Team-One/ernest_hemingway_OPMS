@@ -28,35 +28,35 @@
 
 ```mermaid
 flowchart TD
-    user[사용자] --> ui["독립 HTML 화면<br/>index.html"]
+    user["사용자"] --> ui["독립 HTML 화면<br/>index.html"]
     ui -->|질문 + 최근 3턴 + 모델| api["FastAPI<br/>graph_chat_server.py"]
-    api --> graph["질문 StateGraph<br/>chat_graph.py"]
+    api --> chatGraph["질문 StateGraph<br/>chat_graph.py"]
 
-    graph --> planner["계획 LLM<br/>route와 입력값 선택"]
-    planner --> executor[코드 실행]
+    chatGraph --> planner["계획 LLM<br/>route와 입력값 선택"]
+    planner --> executor["코드 실행"]
 
-    executor --> guide[검토된 안내 YAML]
-    executor --> site[기존 사이트 API :8002]
-    executor --> fixed[고정 Neo4j 쿼리]
+    executor --> guide["검토된 안내 YAML"]
+    executor --> site["기존 사이트 API :8002"]
+    executor --> fixed["고정 Neo4j 쿼리"]
     executor --> free["LLM 생성 Cypher<br/>실험 경로"]
-    executor --> weather[Open-Meteo]
+    executor --> weather["Open-Meteo"]
 
     site --> ops[("일회용 SQLite<br/>검토·문서·작업 상태")]
-    site --> neo[(일회용 Neo4j)]
+    site --> neo[("일회용 Neo4j")]
     fixed --> neo
     free --> neo
 
     seed["온톨로지·seed·demo_seed<br/>저장소 샘플"] --> neo
     virtual["demo_relations.yaml<br/>demo_prices.yaml<br/>명시적 가상 데이터"] --> neo
 
-    guide --> codeAnswer[코드가 답 작성]
+    guide --> codeAnswer["코드가 답 작성"]
     weather --> codeAnswer
-    fixed --> answerRoute{답 작성 방식}
+    fixed --> answerRoute{"답 작성 방식"}
     site --> answerRoute
     free --> answerRoute
-    answerRoute -->|조회 결과 설명| answerLLM[답변 LLM]
+    answerRoute -->|조회 결과 설명| answerLLM["답변 LLM"]
     answerRoute -->|가격·보관·빈 결과 등| codeAnswer
-    answerLLM --> response[표·근거·링크·가상 표시와 함께 응답]
+    answerLLM --> response["표·근거·링크·가상 표시와 함께 응답"]
     codeAnswer --> response
     response --> ui
 ```
@@ -70,29 +70,29 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    start([질문]) --> plan["plan<br/>LLM이 route와 입력값을 구조화 출력"]
-    plan -->|route = none| refuse[범위 밖 이유를 그대로 응답]
+    start(["질문"]) --> plan["plan<br/>LLM이 route와 입력값을 구조화 출력"]
+    plan -->|route = none| refuse["범위 밖 이유를 그대로 응답"]
     plan --> execute["execute<br/>코드가 도구 또는 쿼리 실행"]
 
-    execute -->|입력·쿼리 오류| retry{계획 시도 횟수}
+    execute -->|입력·쿼리 오류| retry{"계획 시도 횟수"}
     retry -->|1회 남음| plan
-    retry -->|2회 실패| giveup[계획 실패 안내]
+    retry -->|2회 실패| giveup["계획 실패 안내"]
 
-    execute -->|사이트 안내| guideReply[검토된 YAML 문장]
-    execute -->|쓰기 요청| cardReply[확인 카드]
-    execute -->|날씨 보관·가격| codeReply[코드가 계산·답 작성]
-    execute -->|사이트 조회·호환 조회·자유 Cypher| rows{결과 행이 있는가}
-    rows -->|있음| llmReply[LLM이 rows와 facts만 설명]
-    rows -->|없음| emptyReply[코드가 0건 안내]
+    execute -->|사이트 안내| guideReply["검토된 YAML 문장"]
+    execute -->|쓰기 요청| cardReply["확인 카드"]
+    execute -->|날씨 보관·가격| codeReply["코드가 계산·답 작성"]
+    execute -->|사이트 조회·호환 조회·자유 Cypher| rows{"결과 행이 있는가"}
+    rows -->|있음| llmReply["LLM이 rows와 facts만 설명"]
+    rows -->|없음| emptyReply["코드가 0건 안내"]
 
-    guideReply --> end
-    cardReply --> end
-    codeReply --> finish[품번·검토 번호·링크·가상 표시 조립]
+    guideReply --> replyEnd
+    cardReply --> replyEnd
+    codeReply --> finish["품번·검토 번호·링크·가상 표시 조립"]
     llmReply --> finish
     emptyReply --> finish
-    refuse --> end([응답])
-    giveup --> end
-    finish --> end
+    refuse --> replyEnd(["응답"])
+    giveup --> replyEnd
+    finish --> replyEnd
 ```
 
 LangGraph는 판단을 대신하는 에이전트가 아니라, 기존의 `계획 → 실행 → 답` 순서를 노드와 분기로 드러내는 오케스트레이터로 사용했다.
@@ -108,16 +108,16 @@ LLM 호출은 계획과 일부 답 문장 작성, 두 군데에서만 일어난�
 
 ```mermaid
 flowchart LR
-    route["코드에 정의한 route 설명<br/>사이트 도구·실행 도구 목록"] --> system[계획 system prompt]
+    route["코드에 정의한 route 설명<br/>사이트 도구·실행 도구 목록"] --> system["계획 system prompt"]
     schema["그래프 스키마와<br/>Cypher 작성 규칙"] --> system
     vocab["Neo4j에서 읽은 현재 어휘 JSON<br/>클래스·속성·개념·표기·조합 규칙·값 표본"] --> system
     guideIds["안내 YAML에서 만든<br/>항목 id와 짧은 제목"] --> system
 
-    history["브라우저가 보낸 최근 3턴<br/>JSON 데이터"] --> messages[LLM messages]
-    question[현재 질문] --> messages
+    history["브라우저가 보낸 최근 3턴<br/>JSON 데이터"] --> messages["LLM messages"]
+    question["현재 질문"] --> messages
     retry["이전 계획 JSON + 거절 오류<br/>재시도 때만"] --> messages
     system --> messages
-    messages --> plan[구조화된 Plan]
+    messages --> plan["구조화된 Plan"]
 ```
 
 system prompt에는 다음이 들어간다.
