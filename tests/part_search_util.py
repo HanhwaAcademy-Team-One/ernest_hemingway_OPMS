@@ -2,7 +2,7 @@
 
 검색용 스냅샷 = tests/fixtures/ontology + 아래 변형(원본은 바꾸지 않는다):
 - Standoff(Fastener 아래 리프): 계열 뿌리. 블로킹 threadSize(string)·material(concept), widthAcrossFlats 상대 허용오차 0.05
-- 계열이 없는 클래스(Washer)는 컴파일이 막으므로(L1) with_washer()가 스냅샷을 고쳐 만든다(메모리 단위 테스트만)
+- 계열이 없는 클래스(Spacer)는 컴파일이 막으므로(L1) with_spacer()가 스냅샷을 고쳐 만든다(메모리 단위 테스트만)
 - material 체계에 code "NA" 개념(settings.normalize.null_tokens의 "na"와 같은 표기, PS24)
 """
 
@@ -45,17 +45,17 @@ def search_snapshot() -> CompiledOntology:
 
 
 @lru_cache(maxsize=1)
-def with_washer() -> CompiledOntology:
-    """search_snapshot + 계열이 없는 리프 Washer(Fastener 아래, 속성 material·length). 컴파일이 막는 상태를 고쳐 만든다."""
+def with_spacer() -> CompiledOntology:
+    """search_snapshot + 계열이 없는 리프 Spacer(Fastener 아래, 속성 material·length). 컴파일이 막는 상태를 고쳐 만든다."""
     snapshot = search_snapshot()
     nut = snapshot.classes["Standoff"]
     props = {k: nut.properties["material"] if k == "material" else snapshot.classes["HexBolt"].properties[k]
              for k in ("material", "length")}
-    washer = nut.model_copy(update={"label": {"ko": "와셔", "en": "Washer"}, "path": ["MechanicalPart", "Fastener", "Washer"],
+    spacer = nut.model_copy(update={"label": {"ko": "스페이서", "en": "Spacer"}, "path": ["MechanicalPart", "Fastener", "Spacer"],
                                     "family_root": None, "key_properties": [], "properties": props, "declared": {},
                                     "distinguishing": [], "own_distinguishing": [], "sibling_markers": [],
                                     "terms": []})
-    return snapshot.model_copy(update={"classes": {**snapshot.classes, "Washer": washer}})
+    return snapshot.model_copy(update={"classes": {**snapshot.classes, "Spacer": spacer}})
 
 
 @dataclass(frozen=True)
@@ -88,8 +88,8 @@ PARTS: tuple[PartRow, ...] = (
     PartRow("T-N3", "Standoff", {"threadSize": "M8", "material": "NA", "widthAcrossFlats": 14.0}, "2026-10-04T09:00:01Z"),
     PartRow("T-N4", "Standoff", {"threadSize": "m8", "material": "SUS304", "widthAcrossFlats": 13.0},
             "2026-10-05T09:00:00Z"),
-    PartRow("T-W1", "Washer", {"material": "SUS304", "length": 2.0}, "2026-10-06T09:00:00Z"),
-    PartRow("T-W2", "Washer", {"material": "SCM435"}, "2026-10-06T09:00:00Z"),
+    PartRow("T-W1", "Spacer", {"material": "SUS304", "length": 2.0}, "2026-10-06T09:00:00Z"),
+    PartRow("T-W2", "Spacer", {"material": "SCM435"}, "2026-10-06T09:00:00Z"),
 )
 
 

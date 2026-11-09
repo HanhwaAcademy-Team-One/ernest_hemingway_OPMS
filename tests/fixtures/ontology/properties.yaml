@@ -14,6 +14,10 @@ properties:
   widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
   flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
   nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm}
+  innerDiameter:    {label: {ko: 내경, en: Inner diameter}, datatype: decimal, canonical_unit: mm}
+  outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm}
+  thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm}
+  freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal

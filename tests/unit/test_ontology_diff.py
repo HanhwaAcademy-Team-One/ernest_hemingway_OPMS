@@ -50,6 +50,8 @@ def test_canonical_unit_change_is_major(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["widthAcrossFlats"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["flangeDiameter"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["nutHeight"].__setitem__("canonical_unit", "cm"))
+    for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight"):  # 와셔 치수(KAN-115)
+        edit_yaml(src / "properties.yaml", lambda d, k=key: d["properties"][k].__setitem__("canonical_unit", "cm"))
     diff = diff_compiled(BASE, compile_dir(src))
     assert diff.level == "major"
     assert any(c.target == "Property:length.canonical_unit" for c in diff.changes)
@@ -203,9 +205,9 @@ def test_revalidation_drops_reserved_keys_before_validate() -> None:
 
 def test_impacts_do_not_block_sync() -> None:
     report = Report(current_version="0.3.0", new_version="0.4.0", diff=Diff(), required="minor", actual="minor",
-                    unchanged=False, impacts=["HexBolt.length(out_of_range)"], warnings=["지워졌던 코드 Class:Washer"])
+                    unchanged=False, impacts=["HexBolt.length(out_of_range)"], warnings=["지워졌던 코드 Class:Spacer"])
     assert report.problems == []
-    assert {"  영향: HexBolt.length(out_of_range)", "  경고: 지워졌던 코드 Class:Washer"} <= set(report.lines())
+    assert {"  영향: HexBolt.length(out_of_range)", "  경고: 지워졌던 코드 Class:Spacer"} <= set(report.lines())
 
 
 # ---------------------------------------------------------------- 코드 이력(CR-003 E18·E19)
@@ -218,8 +220,9 @@ def _with_class(snapshot: CompiledOntology, version: str, code: str) -> Compiled
 
 def test_codes_of() -> None:
     codes = codes_of(BASE)
-    assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt", "Nut", "HexNut", "HexFlangeNut"}
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 9  # nutHeight(KAN-112)
+    assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt", "Nut", "HexNut", "HexFlangeNut",
+                             "Washer", "FlatWasher", "LockWasher", "SpringWasher"}  # 와셔 계열(KAN-115)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 13  # nutHeight(KAN-112), 와셔 치수 4개(KAN-115)
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine"}  # 나사 계열(KAN-104, 피치 표의 열)
     assert codes.schemes == {"material", "surface_treatment", "thread_series"}
@@ -227,18 +230,18 @@ def test_codes_of() -> None:
 
 
 def test_retired_codes() -> None:
-    v4 = _with_class(BASE, "0.4.0", "Washer")
+    v4 = _with_class(BASE, "0.4.0", "Spacer")
     history = history_of([BASE, v4])
     assert retired_codes(history, v4) == CodeHistory()
-    assert retired_codes(history, BASE.model_copy(update={"version": "1.0.0"})).targets() == ["Class:Washer"]
+    assert retired_codes(history, BASE.model_copy(update={"version": "1.0.0"})).targets() == ["Class:Spacer"]
     assert not retired_codes(codes_of(BASE), BASE)
 
 
 def test_revived_codes() -> None:
-    v4, v5 = _with_class(BASE, "0.4.0", "Washer"), BASE.model_copy(update={"version": "1.0.0"})
+    v4, v5 = _with_class(BASE, "0.4.0", "Spacer"), BASE.model_copy(update={"version": "1.0.0"})
     history = history_of([BASE, v4, v5])
-    assert revived_codes(history, v5, _with_class(BASE, "1.1.0", "Washer")).targets() == ["Class:Washer"]
-    assert revived_codes(history, v4, _with_class(BASE, "0.5.0", "Washer")) == CodeHistory()  # 지운 적이 없다
+    assert revived_codes(history, v5, _with_class(BASE, "1.1.0", "Spacer")).targets() == ["Class:Spacer"]
+    assert revived_codes(history, v4, _with_class(BASE, "0.5.0", "Spacer")) == CodeHistory()  # 지운 적이 없다
     assert revived_codes(history, v5, _with_class(BASE, "1.1.0", "Nut")) == CodeHistory()  # 처음 쓰는 코드
     assert revived_codes(CodeHistory(), None, BASE) == CodeHistory()  # 처음 sync
 
@@ -255,10 +258,10 @@ class _SnapshotsTx:
 
 
 def test_sync_warns_revived_codes() -> None:
-    v4, v5 = _with_class(BASE, "0.4.0", "Washer"), BASE.model_copy(update={"version": "1.0.0"})
+    v4, v5 = _with_class(BASE, "0.4.0", "Spacer"), BASE.model_copy(update={"version": "1.0.0"})
     tx = _SnapshotsTx([BASE, v4, v5])
-    warnings = _revived(tx, v5, _with_class(BASE, "1.1.0", "Washer"))  # type: ignore[arg-type]
-    assert len(warnings) == 1 and "Class:Washer" in warnings[0]
+    warnings = _revived(tx, v5, _with_class(BASE, "1.1.0", "Spacer"))  # type: ignore[arg-type]
+    assert len(warnings) == 1 and "Class:Spacer" in warnings[0]
     assert _revived(tx, v5, BASE) == []  # type: ignore[arg-type]
 
 
