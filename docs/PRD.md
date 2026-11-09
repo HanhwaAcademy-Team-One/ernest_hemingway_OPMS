@@ -527,8 +527,8 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - **유사도(06)**:
   1. 협력사 품번은 입력값, 없으면 `doc_supplier_part_no`를 쓴다. 둘 다 있고 다르면 입력값을 쓰고 `supplier_part_mismatch`(warning). `supplier`가 없으면 협력사 품번 조회를 하지 않고 `supplier_unknown`(warning). 조회는 비교 키(`normalize_part_no`, 10.3절)로 한다. `:SupplierPart`로 연결된 품번이 있으면 점수 1.0, confirmed, `via=supplier_part_no`, `supplier_part_source`(input·document)로 끝낸다. 문서 출처 confirmed도 담당자에게는 그대로 보이지만, auto 모드는 이것으로 자동 연결하지 않고, 마스터 저장은 사람 확인을 거친다(reserve 3, 10.7절 4).
   2. 없으면 스냅샷에서 클래스의 `family_root`(핵심 속성을 정의한 조상 클래스, 볼트는 `Bolt`), 그 하위 클래스 코드 목록(`descendants(family_root)`, 형제 클래스 포함), 블로킹 키를 읽는다. 현재 Neo4j의 클래스 계층은 보지 않는다(고정 버전 원칙). 블로킹 키 값이 모두 있으면 `blocking_key`(10.3절)가 같은 `:Part`를, 하나라도 없으면 블로킹 없이 그 클래스 목록 전체를 조회한다.
-  3. 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 `KEY_PROPERTY` 값이다. 숫자는 차이를 `normalize.decimal_places` 자리로 반올림한 뒤 허용오차 이하이면 일치(부동소수 경계 방지: 반올림하지 않으면 40 대 39.8의 차가 0.20000000000000284가 되어 0.2를 넘는다), 개념·문자열은 코드 일치. 새 문서 값이 null이고 `candidates`도 없으면 비교에서 뺀다. 모호(`candidates` 있음)면 후보 코드 중 하나가 기존 값과 같을 때 일치로 본다.
-  4. 핵심 속성 중 하나라도 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다.
+  3. 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 `KEY_PROPERTY` 값이다. 숫자는 차이를 `normalize.decimal_places` 자리로 반올림한 뒤 허용오차 이하이면 일치(부동소수 경계 방지: 반올림하지 않으면 40 대 39.8의 차가 0.20000000000000284가 되어 0.2를 넘는다), 개념·문자열은 코드 일치. 새 문서 값이 null이고 `candidates`도 없거나, 기존 품번 값이 없으면 비교에서 뺀다. 모호(`candidates` 있음)면 후보 코드 중 하나가 기존 값과 같을 때 일치로 본다.
+  4. 핵심 속성 중 하나라도 새 문서 값이 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다. 기존 품번 쪽 핵심 속성 값이 없을 때도 그 후보는 `capped=true`다(KAN-112). 빈 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이 되므로, 피치가 없는 옛 품번에 피치가 다른 새 부품이 확정 연결되는 것을 막는다.
   5. confirmed ≥ 0.95, suspected ≥ 0.70, 그 미만은 버린다. 점수순 상위 `dedupe.top_k`개. 후보마다 `conflicts`(문서와 다른 핵심 속성값)를 함께 준다.
   6. confirmed 후보가 하나라도 있으면 `duplicate_confirmed`(warning)를 남긴다. 승인 조건은 reserve가 강제한다.
   7. 2~5의 점수 계산은 `src/registry/similarity.py`의 순수 함수(`score_candidates(snapshot, class_code, values, candidates)`)다. register가 등록 순간 같은 함수로 다시 판정한다(10.7절).
@@ -883,7 +883,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.8.0
+version: 0.9.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -986,7 +986,7 @@ constraints:
     length:           {required: true, min: 3}   # 위 한도 없음. 300 mm 초과 경고는 rules.yaml(length_over_300)
     material:         {required: true}
     surfaceTreatment: {required: true}
-    pitch:            {required: false}
+    pitch:            {required: true}
   HexBolt:
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}
@@ -996,7 +996,7 @@ constraints:
     widthAcrossFlats: {required: false}
   Nut:
     threadSize:       {required: true}
-    pitch:            {required: false}
+    pitch:            {required: true}
     material:         {required: true}
     surfaceTreatment: {required: true}
     strengthGrade:    {required: true}
@@ -1720,7 +1720,7 @@ parts-registry/
     "dedupe": {
       "issues_by_stage": {"dedupe": []},
       "dedupe": [{"part_no": "P-00000000001", "verdict": "suspected", "capped": true, "score": 1.0},
-                 {"part_no": "P-00000000003", "verdict": "suspected", "capped": true, "score": 0.75}],
+                 {"part_no": "P-00000000003", "verdict": "suspected", "capped": true, "score": 0.8}],
       "path": ["parse", "map_class", "extract", "normalize", "validate", "dedupe", "stage_review", "review"],
       "allowed_actions": ["approve", "edit", "set_class", "reject"],
       "final_answers": true
@@ -2337,7 +2337,7 @@ gold를 계산하고, 사양서가 아직 없으면 아래 의도대로 초안�
 3. spec_03_bom_sts.txt — 설계팀 BOM 한 줄 "BOLT, HEX M8-30 STS Zn". 재질 모호, 강도 등급 표기 자체가 없음(재추출 대상 아님).
    P-00000000001와 suspected(상한)
 4. spec_04_flange_inch.md — "육각플랜지볼트", M8, 길이 0.98 inch(=24.89mm), 플랜지 지름 17mm, SUS304, 아연도금, A2-70.
-   피치 표기 없음(cross_rule 평가 안 함). 클래스 구분 근거 있음 + 단위 변환 + 허용오차 안에서 P-00000000003과 confirmed(duplicate_confirmed 경고)
+   피치 표기 없음(M8 보통 나사 1.25를 관례로 채운다, KAN-104). 클래스 구분 근거 있음 + 단위 변환 + 허용오차 안에서 P-00000000003과 confirmed(duplicate_confirmed 경고)
 5. spec_05_supplier_known.xlsx — 협력사 B 양식, 문서 안에 "Supplier P/N: HB-0830". 입력은 supplier=SupplierB, supplier_part_no=null.
    문서에서 읽은 협력사 품번으로 P-00000000001 즉시 연결(confirmed, via supplier_part_no, supplier_part_source=document,
    duplicate_confirmed 경고)
@@ -2350,7 +2350,7 @@ gold를 계산하고, 사양서가 아직 없으면 아래 의도대로 초안�
 8. spec_08_rule_violations.md — 협력사 A, "육각볼트" M8, 전장 400mm, 피치 1.5, SCM435, 무처리, 강도 구분 8.8, 이면폭 13(단위 없음).
    cross_rule:length(warning, 300 mm 초과 특수 규격, KAN-102 전에는 out_of_range:length(error)), cross_rule:pitch(warning),
    unit_assumed:widthAcrossFlats(warning, 이면폭은 assume_unit이 아님). 오류가 없어 그대로 승인할 수 있다.
-   길이·피치는 assume_unit이라 단위가 있든 없든 이슈 없음. 재추출 대상 없음. 후보 없음(핵심 속성 1개만 일치, 0.25).
+   길이·피치는 assume_unit이라 단위가 있든 없든 이슈 없음. 재추출 대상 없음. 후보 없음(핵심 속성 1개만 일치, 0.2).
    이후 edit(length 40)로 오류를 없애 신규 등록하는 경로가 Step 8 e2e다
 
 할 일
