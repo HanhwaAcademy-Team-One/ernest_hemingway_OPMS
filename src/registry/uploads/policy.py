@@ -11,8 +11,9 @@ from typing import BinaryIO, Literal
 from registry.config import UploadSettings
 from registry.text_safety import strip_category_c
 
-ALLOWED_EXTENSIONS = ("md", "txt", "xlsx", "csv")  # sources.store.DOC_EXTENSIONS와 같다(테스트로 고정)
+ALLOWED_EXTENSIONS = ("md", "txt", "xlsx", "csv", "pdf")  # sources.store.DOC_EXTENSIONS와 같다(테스트로 고정)
 XLSX_MAGIC = b"PK\x03\x04"  # xlsx는 ZIP 파일이다
+PDF_MAGIC = b"%PDF-"
 ARCHIVE_EXTENSION = "zip"  # 단건 업로드가 받지 않고 묶음 업로드로 안내하는 확장자
 FALLBACK_NAME = "upload"
 
@@ -35,8 +36,8 @@ def _message(reason: RejectReason, filename: str, limit: int | None) -> str:
     if reason == "name_too_long":
         return f"파일 이름이 {limit}자를 넘습니다"
     if ext_of(filename) == ARCHIVE_EXTENSION:
-        return "압축(zip) 파일은 묶음 업로드로 올려 주세요. 단건 업로드는 md, txt, xlsx, csv 파일만 받습니다."
-    return "지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요."
+        return "압축(zip) 파일은 묶음 업로드로 올려 주세요. 단건 업로드는 md, txt, xlsx, csv, pdf 파일만 받습니다."
+    return "지원하지 않는 형식입니다. md, txt, xlsx, csv, pdf 파일만 올릴 수 있어요."
 
 
 def display_name(filename: str | None) -> str:
@@ -71,8 +72,10 @@ def check_name(name: str, upload: UploadSettings) -> str:
 
 
 def check_document(name: str, data: bytes, upload: UploadSettings) -> str:
-    """확장자·이름 길이·xlsx 매직(확장자만 바꾼 파일). 통과하면 확장자(소문자)."""
+    """확장자·이름 길이·xlsx/pdf 매직(확장자만 바꾼 파일). 통과하면 확장자(소문자)."""
     ext = check_name(name, upload)
     if ext == "xlsx" and not data.startswith(XLSX_MAGIC):
+        raise UploadRejected("unsupported_type", name)
+    if ext == "pdf" and not data.startswith(PDF_MAGIC):
         raise UploadRejected("unsupported_type", name)
     return ext

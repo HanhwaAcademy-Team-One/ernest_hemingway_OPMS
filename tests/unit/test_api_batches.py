@@ -268,7 +268,7 @@ def test_broken_archive_and_false_declared_size_are_422(api: Api) -> None:
 
 def test_member_count_and_unpacked_sum_are_413(api: Api) -> None:
     few = batch_limits(api, max_members=2)
-    res = post_archive(few, make_zip([("a.md", b"a"), ("b.md", b"b"), ("c.md", b"c"), ("x.pdf", b"p")]))
+    res = post_archive(few, make_zip([("a.md", b"a"), ("b.md", b"b"), ("c.md", b"c"), ("x.docx", b"p")]))
     assert res.status_code == 413 and error(res)["details"] == {"limit": "members", "max": 2, "actual": 3}
     small = batch_limits(api, max_unpacked_bytes=15)
     res = post_archive(small, make_zip([("a.md", b"a" * 8), ("b.md", b"b" * 8)]))

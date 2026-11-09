@@ -1104,7 +1104,8 @@
             {
               "enum": [
                 "text",
-                "spreadsheet"
+                "spreadsheet",
+                "pdf"
               ],
               "type": "string"
             },
@@ -2950,7 +2951,8 @@
             {
               "enum": [
                 "text",
-                "spreadsheet"
+                "spreadsheet",
+                "pdf"
               ],
               "type": "string"
             },

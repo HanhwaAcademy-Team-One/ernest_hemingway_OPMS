@@ -152,7 +152,7 @@ def test_uploads_notify_the_runner(api: Api) -> None:
 def test_rejected_upload_does_not_notify(api: Api) -> None:
     calls: list[str] = []
     api.services.runner.subscribe(lambda: calls.append("wake"))
-    assert api.upload("a.pdf", data=b"%PDF-1.7").status_code == 415
+    assert api.upload("a.docx", data=b"PK").status_code == 415
     assert calls == []
 
 
