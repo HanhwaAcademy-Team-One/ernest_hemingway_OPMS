@@ -216,8 +216,56 @@ P-00000000001 0.75 동반)가 에이전트 승인이 됐다. 정한 기준과 �
 | 3 | 검토 대기 묶음 | `review_queue.py`, `stores/ops_repo.py`(건수), 관련 테스트 | 단위 테스트, PostgreSQL 통합 테스트 |
 | 4 | API | `api/views.py`(필요하면 `api/requests.py`), `test_api_review_queue.py`, `test_demo_backend.py` | 단위 테스트, 데모 백엔드 응답 |
 | 5 | 웹: 검토 대기 목록 | `ReviewQueuePage.tsx`, `queue/QueueFilters.tsx`·`QueueRow.tsx`·`query.ts`, `queue.test.tsx` | typecheck·lint·test |
-| 6 | 웹: 검토 화면 | `review/AgentPanel.tsx`(새), `ReviewPage.tsx`, `review.test.tsx` | typecheck·lint·test·build |
-| 7 | 문서·대기 건 재계산 | PRD, DECISIONS(T3 → D29), 이 설계서 | `registry migrate review-queue`(확인 뒤 `--apply`는 다시 묻는다), 전체 확인 |
+| 6 | ~~웹: 검토 화면~~ **제외**(11/09) | 자동 등록으로 '에이전트 판단대로 승인' 단추가 필요 없어졌다. 근거 패널은 프론트엔드 담당자에게 넘긴다('남은 일') | - |
+| 8 | 자동 등록(신규만) | 아래 '8단계 설계' | 단위 테스트, 그래프 경로 테스트, 실제 API로 샘플 확인 |
+| 7 | 문서·대기 건 재계산·(별건) git 인코딩 | PRD, DECISIONS(T3 → D29), 이 설계서. 8단계 뒤에 한 번에 한다(11/09) | `registry migrate review-queue`(배포 절차, 실행은 다시 묻는다), 전체 확인 |
+
+## 8단계 설계: 자동 등록(신규만) — 승인됨(11/09), 구현
+
+사용자 결정(11/09): 최종 목표는 자동화다. 범위는 **신규 등록만** 먼저 한다(기존 품번 연결은 계속 사람이 확인한다).
+앞의 원칙 '에이전트는 자동 등록하지 않는다'를 이 설정이 켜졌을 때에 한해 바꾼다.
+
+### 동작
+
+| 항목 | 설계 |
+| --- | --- |
+| 켜는 곳 | `.env`의 `REVIEW_MODE`에 새 값 `agent`(기본은 지금처럼 `interrupt`). 평가용 `auto`는 그대로. 환경마다(운영·개발·Studio) 따로 켠다 |
+| 판단 | `decision.agent_decide(payload)`(순수 함수): `agent_review.assess`가 에이전트 승인이고 `link_to`가 없으면(신규) `{action: approve, link_to: null, reviewer: "agent"}`, 아니면 None. 원칙 11(판단은 decision.py 순수 함수) |
+| review 노드 | `review_mode == "agent"`이고 결정이 있으면 interrupt하지 않고 그 결정을 `apply_decision`에 넣는다. 없으면 지금처럼 interrupt(사람 검토) |
+| 등록 | 그 뒤는 지금 경로 그대로: reserve(예약) → register(`:DedupeLock`, 등록 순간 중복 재판정). 라우터·무효화 표·State 그대로 |
+| 실패 | 등록 순간 문제(rolled_back·stale)나 예약 실패면 review로 돌아와 라운드 2가 되고, '처음 검토가 아님'이라 사람에게 간다. 자동으로 다시 시도하지 않는다 |
+| 감사 기록 | 노드가 ① `review_action`(reviewer `agent`, 결정)을 쓰고 ② 그 라운드 payload를 `review_payload`에 쓴다. 담당자가 본 것과 같은 화면이 남고 A-04로 열어 볼 수 있다 |
+| 쓰기 순서 | ①을 ②보다 먼저 쓴다. 웹 재개(CR-008)는 '최신 payload 라운드에 결정이 없을 때'(`service.paused_round`)만 진입하므로, 결정이 먼저 있으면 자동 처리 중인 건에 사람이 끼어들 틈이 없다. 둘 다 결정적 키(action_id, review_id+라운드)라 다시 실행돼도 같다(원칙 8) |
+
+**PRD와 다른 점(승인됨, 11/09)**: PRD #nodes는 'payload는 노드가 아니라 그래프를 돌린 쪽이 interrupt를 받은 뒤 남긴다'이다. 자동 등록은
+interrupt가 없어 그래프를 돌린 쪽이 payload를 받지 못하므로, 이 경로에서만 노드가 결정 뒤에 남긴다(interrupt 앞 부수 효과가 아니다).
+
+### 시험 운영과 일치율 보고
+
+- 판정은 저장된 payload와 `RULE_VERSION`으로 언제든 다시 나오므로, 별도 shadow 모드 없이 **비교 보고 명령**(`registry agent report`, 운영 DB 읽기만)을 둔다
+- 대상: 첫 라운드 판정이 '에이전트 승인 · 신규'인 건. 담당자 결정과 비교한다
+
+| 담당자 결정 | 분류 |
+| --- | --- |
+| 수정 없이 신규 승인, 등록 성공 | 일치 |
+| 값 수정 뒤 승인 / 기존 품번 연결 / 클래스 지정 / 반려 | 심각한 불일치 |
+| 등록 단계에서 되돌아옴 | 참고 |
+
+- 반대 방향(판정은 사람 검토인데 수정 없이 승인)은 '놓친 후보'로 따로 센다
+- 중복 다시 확인(recheck)은 결정이 아니다. 그 뒤 라운드의 결정은 새 후보가 보인 다른 화면을 보고 한 것이라 '참고'로만 센다.
+  자동 등록이었다면 첫 라운드에 등록했고, 그 사이 같은 부품이 생기면 등록 순간 재판정이 잡는다(구현 중 정함, 11/09: 운영 DB의
+  rv-0019가 첫 라운드엔 후보가 없었고 다시 확인 뒤 새로 등록된 P-00000000009에 연결된 경우)
+- 구현: 비교는 `agent_report.py`(순수 함수), 읽기는 `stores/agent_report_rows.py`(`SqlOpsRepo.read_session`, OpsRepo Protocol 밖.
+  job_store·proposal_store와 같은 방식이라 Protocol 시그니처는 그대로), 명령은 `registry agent report [--all]`. 파일 이름은 `escape_text`로만 보인다
+- 운영 DB 첫 실행(11/09, 77건): 신규 판정 14건 중 일치 5·참고 6·결정 전 3, 심각한 불일치 0. 연결 판정 23건은 모두 결정 전.
+  놓친 후보 1건(rv-0013 sample_12, 문서 출처 협력사 품번이라 이번 범위 밖)
+- 켜는 기준은 팀이 정해 DECISIONS에 적는다(정하기 전 예시: 비교 대상 50건 이상이고 심각한 불일치 0건). 코드가 스스로 켜지 않는다
+
+### 위험
+
+- 잘못 자동 등록된 품번을 되돌리는 기능이 없다(D6 확장 기능)
+- 규칙으로 못 잡는 오류(다른 칸 값, 강도 등급 자유 문자열)는 그대로 등록된다
+- 그래서 일치율 보고로 확인한 뒤 운영 환경에서 켠다
 
 ## 테스트
 
@@ -232,4 +280,7 @@ P-00000000001 0.75 동반)가 에이전트 승인이 됐다. 정한 기준과 �
 - 협력사 기능, 한 문서 여러 품목
 - 강도 등급 형식·허용 값(온톨로지 변경)
 - 관례 피치를 null로 둘지(D28 재논의)
-- 에이전트 판정과 담당자 실제 결정의 일치율 보고(payload 판정과 `review_action`으로 계산 가능). 일치율이 쌓이면 자동 등록(T3)을 다시 검토한다
+- 기존 품번 연결의 자동 등록(8단계는 신규만). 일치율 보고에 연결 판정도 함께 세어 근거를 쌓는다
+- 웹 검토 화면의 근거·사유 패널(옛 6단계): 프론트엔드 담당자에게 넘긴다. A-04 `agent_assessment`(판정·`link_to`·근거·사유·규칙 버전)를
+  그리기만 하면 된다. 모양은 `contracts/examples/DraftView.*.json`. '에이전트 판단대로 승인' 단추는 자동 등록으로 대신해 만들지 않는다
+- 처리 현황에서 자동 등록 건을 따로 보는 필터(승인자 `agent`)

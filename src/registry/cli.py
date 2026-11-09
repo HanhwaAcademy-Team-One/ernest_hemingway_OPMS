@@ -61,6 +61,8 @@ migrate_app = typer.Typer(no_args_is_help=True, help=f"저장된 데이터 모�
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
+agent_app = typer.Typer(no_args_is_help=True, help="검토 에이전트(CR-012). 판정과 담당자 결정 비교")
+app.add_typer(agent_app, name="agent")
 
 
 @app.callback()
@@ -1267,6 +1269,24 @@ def _migration_errors(url: str) -> Iterator[None]:
     except (SQLAlchemyError, PsycopgError, SqliteError, SchemaOutdated, OSError) as exc:
         typer.echo(f"이전하지 않음: {schema._safe_error(exc, url)}", err=True)
         raise typer.Exit(1) from exc
+
+
+@agent_app.command("report")
+def agent_report(
+    show_all: Annotated[bool, typer.Option("--all", help="건별 비교를 모두 보인다(기본은 심각한 불일치·놓친 후보만)")] = False,
+) -> None:
+    """에이전트 판정(첫 라운드 payload를 지금 규칙으로 다시 판정)과 담당자 첫 결정을 비교한다. 운영 DB를 읽기만 한다.
+
+    신규 판정 → 수정 없이 신규 승인·등록이면 일치, 값 수정·기존 품번 연결·클래스 지정·반려면 심각한 불일치.
+    사람 검토 판정인데 첫 라운드에 수정 없이 승인했으면 놓친 후보. 자동 등록(REVIEW_MODE=agent)한 건은 따로 센다.
+    자동 등록을 켜는 기준(대상 수, 허용 불일치)은 팀이 정한다(CR-012).
+    """
+    from registry.agent_report import compare
+    from registry.stores.agent_report_rows import first_round_rows
+
+    with _migration_ops(get_settings(), apply=False) as ops:
+        rows = first_round_rows(ops)
+    typer.echo("\n".join(compare(rows).lines(show_all=show_all)))
 
 
 @seed_app.command("load")
