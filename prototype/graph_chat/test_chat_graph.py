@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import get_args
 
 import pytest
@@ -10,6 +11,17 @@ from langgraph.graph import END
 import chat_graph
 import graph_chat_server as srv
 from test_chat_flow import make_plan
+
+
+@pytest.fixture
+def prompt_vocabulary(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    fake = {"classes": [{"code": "HexBolt", "label": "육각볼트"}],
+            "properties": [{"key": "threadSize", "label": "나사 규격"}],
+            "concepts": [], "terms": [], "mates_with": [], "part_values": []}
+    monkeypatch.setattr(srv, "vocabulary", lambda: fake)
+    srv.plan_system_prompt.cache_clear()
+    yield
+    srv.plan_system_prompt.cache_clear()
 
 
 @pytest.mark.parametrize(("route", "expected"), [("none", "refuse"), ("find_mates", "execute"), ("site", "execute")])
@@ -67,13 +79,29 @@ def test_area_prompt_does_not_contain_detailed_tools() -> None:
     assert "SUBCLASS_OF" not in srv.AREA_SYSTEM
 
 
+def test_area_prompt_states_site_query_boundaries() -> None:
+    assert "한 클래스의 속성 조건 검색" in srv.AREA_SYSTEM
+    assert "비슷한 부품 검색" in srv.AREA_SYSTEM
+    assert "클래스별 부품 수" in srv.AREA_SYSTEM
+    assert "중복 다시 확인할 수 있어?" in srv.AREA_SYSTEM
+    assert "'할 수 있어?·가능해?'는 실행 명령이 아니므로 site다" in srv.AREA_SYSTEM
+
+
+def test_site_prompt_distinguishes_search_from_search_field_description(prompt_vocabulary: None) -> None:
+    prompt = srv.plan_system_prompt("site")
+    assert "조건에 맞는 부품을 실제로 찾을 때는 쓰지 않는다" in prompt
+    assert "class_code=HexBolt, threadSize=M8, length=25..40" in prompt
+    assert '"key": "threadSize"' in prompt
+
+
 @pytest.mark.parametrize(("area", "present", "absent"), [
     ("graph", "find_mates", ("사이트 안내 항목:", "사이트 도구:", "쓰기 도구:")),
     ("site_guide", "사이트 안내 항목:", ("find_mates", "사이트 도구:", "쓰기 도구:", "(:Part")),
     ("site", "사이트 도구:", ("find_mates", "사이트 안내 항목:", "쓰기 도구:", "(:Part")),
     ("site_action", "쓰기 도구:", ("find_mates", "사이트 안내 항목:", "사이트 도구:", "(:Part")),
 ])
-def test_plan_prompt_only_contains_selected_area(area: str, present: str, absent: tuple[str, ...]) -> None:
+def test_plan_prompt_only_contains_selected_area(area: str, present: str, absent: tuple[str, ...],
+                                                 prompt_vocabulary: None) -> None:
     prompt = srv.plan_system_prompt(area)
     assert present in prompt
     assert all(text not in prompt for text in absent)
