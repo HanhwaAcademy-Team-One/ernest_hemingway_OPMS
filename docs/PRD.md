@@ -1084,6 +1084,8 @@ class,FlatWasher,평와샤,ko
 class,FlatWasher,Plain washer,en
 class,SpringWasher,스프링와샤,ko
 class,SpringWasher,Spring lock washer,en
+class,FlatWasher,WASHER FLAT,en
+class,SpringWasher,WASHER SPRING,en
 concept,SUS304,STS304,ko
 concept,SUS304,Stainless 304,en
 concept,SUS304,SS304,en
