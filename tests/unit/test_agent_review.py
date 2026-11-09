@@ -182,3 +182,25 @@ def test_contract_examples(name: str, expected: list[str]) -> None:
     out = assess(_example(name))
     assert out.verdict == "needs_human"
     assert [r.code for r in out.reasons] == expected
+
+
+# ---------------------------------------------------------------------------- 옛 계약 버전 payload(PR 리뷰 확인 사항)
+
+OLD_COPIES = sorted(path for version in ("2", "3", "4")
+                    for path in (CONTRACTS_DIR.parent / "tests" / "fixtures" / f"contracts_v{version}").glob("ReviewPayload.*.json"))
+
+
+@pytest.mark.parametrize("path", OLD_COPIES, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_old_contract_payloads_are_assessed_without_errors(path: Any) -> None:
+    """운영 DB에 남은 옛 계약 버전(v2~v4) payload도 키 누락 없이 판정한다(저장 payload 모양은 E24로 그대로였다).
+    이 사본들은 지금 예시와 같은 판정을 낸다."""
+    old = json.loads(path.read_text(encoding="utf-8"))
+    out = assess(old)
+    assert out.verdict in ("agent_approved", "needs_human")
+    now = CONTRACTS_DIR / "examples" / path.name
+    if now.exists():
+        assert out == assess(json.loads(now.read_text(encoding="utf-8")))
+
+
+def test_old_copies_exist() -> None:
+    assert len(OLD_COPIES) >= 20  # v2·v3·v4 사본이 사라지면 위 확인이 비어 버린다
