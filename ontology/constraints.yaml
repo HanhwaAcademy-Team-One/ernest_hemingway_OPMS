@@ -29,7 +29,7 @@ constraints:
     material:         {required: true}
     surfaceTreatment: {required: true}
     innerDiameter:    {required: false}
-    outerDiameter:    {required: false}
-    thickness:        {required: false}
+    outerDiameter:    {required: true}
+    thickness:        {required: true}
   SpringWasher:
     freeHeight:       {required: false}
