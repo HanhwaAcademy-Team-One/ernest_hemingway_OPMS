@@ -181,7 +181,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 
 | 구분 | 뼈대에 포함 | 뼈대 이후 |
 | --- | --- | --- |
-| 온톨로지 | 볼트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
+| 온톨로지 | 볼트 계열 2개·너트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트, 육각너트, 육각플랜지너트(KAN-112)). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Terra(`openai:gpt-6.1-terra`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(Sol 기준선, GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx`/`.csv` 가상 사양서(웹 업로드 또는 CLI). 문서 1개 = 후보 1개가 기본이고, 한 문서에 부품이 여럿이면(부품 목록 표·제목 구역, CR-012) 사람이 분할안을 확인한 뒤 후보마다 검토 건 1개를 만든다. 크기·시트·행·블록 상한(`settings.upload`)과 후보 상한(`settings.split.max_candidates`) | 디지털 PDF(Docling), 스캔본 OCR, LLM 분할 보조(표·제목이 없는 줄글 문서), 확인 화면 2차(합치기·경계 옮기기), 여러 부품 문서의 협력사 품번 활용 |
@@ -760,7 +760,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   - **`DraftView` 새 필드**(읽을 때 계산한다. 저장 payload에는 없다): `ontology_proposal`(이 검토 건의 최신 제안 또는 null), `can_request_proposal`(누르면 새 작업이 생기는가. `request_state`가 '새 작업'일 때만 참: `in_review`, 추출 전, map_class `low_confidence`, 같은 키의 행이 없거나 `failed`), `class_suggestion`(아래), `class_assignment`(운영 DB `review_action`의 마지막 set_class 결정의 클래스가 payload의 지금 클래스와 같으면 `{class_code, reviewer, review_round}`. 화면은 매핑 점수 대신 '사람이 지정'을 보인다)
   - **`class_suggestion`**(관계 연결): 조건은 넷이다. ① 검토 건이 `in_review`이고 payload가 추출 전(`allowed_actions`가 set_class·reject뿐)이다 ② 이 검토 건의 제안 중 사람이 승인한 것이 있다. 상태가 `approved`·`applied`이거나, `superseded`이면서 `decided_by`가 있는 것이다(초안·무효에서 superseded가 된 것은 빠진다) ③ 그 제안의 목표 클래스(수정본이 있으면 수정본의 것)가 그 제안의 `new_codes`에 있다 ④ 그 클래스가 현재 스냅샷의 리프다. 값은 `{class_code, label(현재 스냅샷의 라벨), ontology_version, proposal_id}`다. 승인 전 제안(`draft`)은 화면의 기본 선택을 바꾸지 못한다. 화면은 클래스 선택 패널의 기본 선택과 '제안된 클래스로 진행'(A-13)을 그린다
   - **`DocumentView.proposal_state`**(A-03·A-11 목록 배지): 최신 제안의 요약. `queued`·`running` → `requested`, `draft` → `ready`, `applied`·`superseded`이거나 `class_suggestion`이 있으면 → `applied`, 나머지(`failed`·`invalid`·`accepted`·`declined`·`approved`·`rejected`)는 같은 이름이다(`accepted`·`declined`는 CR-010). 제안이 없으면 null
-  - **데모 백엔드**: 제안 생성까지만 된다. `GoldLLM`에 그 문서의 준비된 응답이 없으면 제안은 `failed(no_prepared_response)`다. 데모의 `FileOntologySource`는 버전이 하나라 apply·sync·`class_suggestion`은 생기지 않는다. CR-010부터 데모 전용 짝 `data/demo/proposals/`(너트 사양서와 응답)로 제안 → 관계 그래프 → 웹 판단(accepted)까지 간다(아래 '온톨로지 제안 그래프·웹 판단')
+  - **데모 백엔드**: 제안 생성까지만 된다. `GoldLLM`에 그 문서의 준비된 응답이 없으면 제안은 `failed(no_prepared_response)`다. 데모의 `FileOntologySource`는 버전이 하나라 apply·sync·`class_suggestion`은 생기지 않는다. CR-010부터 데모 전용 짝 `data/demo/proposals/`(풀림방지너트 사양서와 응답, KAN-112 전에는 육각너트)로 제안 → 관계 그래프 → 웹 판단(accepted)까지 간다(아래 '온톨로지 제안 그래프·웹 판단')
 - **검토 흐름(CR-004)**: 재확인·결정 이력·검토 사유·대기 목록이다. 라우트(`routes_drafts.py`의 A-19, `routes_history.py`, `routes_queue.py`)는 `requests.py`·`review_history.py`를 부르고 응답만 한다(저장소 드라이버를 import하지 않는다. 정적 테스트). 체크포인터는 읽지 않는다.
   - **A-19 검사 순서**(`requests.resume`, 다른 재개와 같은 함수): 같은 `action_id`·같은 종류 → 200 → 라운드가 다르면 409 `STALE_ROUND` → 같은 라운드의 다른 종류 → 409 `ACTION_EXISTS` → `in_review`가 아니면 409 `INVALID_STATE` → `"recheck" not in lifecycle.resume_actions_for(payload["allowed_actions"])`(추출 전)이면 409 `INVALID_STATE`(`details: {reason: "not_extracted", status}`. 화면의 `resume_actions`와 같은 함수) → 반영하지 않은 저장분이 있으면 409 `PENDING_EDITS`(승인과 같은 코드, 문장은 "반영하지 않은 저장분이 있습니다. 서버에 반영하면 중복도 다시 확인합니다") → 실행기 자리(가득 차면 429) → 202. 다른 종류의 허용 조치 검사는 지금처럼 그래프에 맡긴다(`invalid_decision`). 저장분은 버리지 않는다(`DISCARDS_DRAFTS`는 reject·class 그대로). A-16의 `kind`에 `recheck`가 오고, 결과는 보통 `review_status=in_review`(다음 라운드)다
   - **`DraftView.resume_actions`**(A-04): `in_review`면 `lifecycle.resume_actions_for(payload["allowed_actions"])`, 아니면 빈 목록. 읽을 때 계산하고 저장하지 않는다(9절)
@@ -790,7 +790,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   - **검토자 이름은 화면 입력(본인 확인 없음)**: 로그인이 없어(T7) 웹 요청의 `reviewer`는 화면의 공용 이름 칸(`ReviewerNameField`, 브라우저 저장소 `kplm.reviewer`)에 입력한 값이다. 제안 판단(A-35)과 검토 화면의 모든 재개·제안 요청(A-05·A-06·A-07·A-12·A-13·A-17·A-19)이 같은 값을 보낸다. 칸이 비면 화면이 요청을 막고, 서버는 `Reviewer` 형식(1~200자, 금지 문자)만 검사하며 그 이름이 실제 그 사람인지는 확인하지 않는다. 그래서 판단 기록의 이름은 감사 참고값이고, CLI 출력은 '(본인 확인 안 됨)'을 붙인다. 온톨로지 반영의 승인 주체는 여전히 OS 사용자 + git 작성자(CLI `apply`)다
   - **보호 장치**: `proposal_review.web_decisions`(기본 true). false면 `decision.enabled = false`, `allowed = []`, `blockers = [web_decisions_disabled]`이고 A-35는 403이다. 그래프 보기는 끄지 않는다. 기본 true는 위 '요청 출처 검사'(BUG-006: Host 허용 목록, 쓰기 경로의 Origin·본문 형식)와 `127.0.0.1` 바인딩 위에서 성립한다. SSO 전에 서버를 로컬 밖에 열면 false로 둔다
   - **화면**: 사이드바 '온톨로지' 구역의 '온톨로지 제안'. `/ontology/proposals`는 상태 칩(판단 대기·검사 실패·등록 승인·반려, '전체'는 `status`를 보내지 않아 서버 기본 상태)과 표(검토 번호, 목표 클래스, 상태, 새 요소 수, 검사 오류·경고, 마지막 판단, 요청 시각). `/ontology/proposals/:proposalId`는 머리(상태, 검토 건 링크, 기준 → 현재, stale 띠), 탭 '관계 그래프'·'변경 목록'(CR-007 `ChangeTable`)·'검사 결과', 노드 상세, 판단 패널이다. 그래프는 새 라이브러리 없이 직접 그린 SVG이고 키보드(roving tabindex, ↑↓←→·`[`·`]`·Home·End·Esc)와 같은 내용의 표 보기(768px 미만 기본)가 있다. 제안 문자열은 SVG `text`·`title`과 텍스트 노드로만 그린다. 판단 패널은 `allowed`에 있는 단추만, `blockers`는 코드별 고정 문장으로 보이고, `expected_status`·`expected_digest`는 받은 값 그대로 보낸다. 200이면 A-34를 다시 읽고(그것이 503이면 '판단은 저장됐습니다'), 409·403이면 알린 뒤 다시 읽는다. 검토 화면 `ProposalPanel`은 본문이 있는 상태(queued·running·failed가 아닌 것)에서 '관계 그래프로 보기' 링크와 마지막 판단 한 줄, declined 안내를 보인다
-  - **데모 백엔드**: 가짜 LLM의 응답 목록(`llm/gold_llm.GoldLibrary`, 인자 `extra`)이 데모 전용 짝 `data/demo/proposals/`(너트 사양서와 응답, `tests/fixtures/proposals/`의 사본)도 읽는다. 너트 사양서를 올리면 저신뢰 → 제안 요청 → 그래프 → 웹 판단(accepted)까지 간다. apply 이후는 되지 않는다. `decision.demo`가 참이고 판단 패널이 '데모 판단은 서버를 끄면 사라집니다'를 보인다(운영 DB가 임시 폴더다)
+  - **데모 백엔드**: 가짜 LLM의 응답 목록(`llm/gold_llm.GoldLibrary`, 인자 `extra`)이 데모 전용 짝 `data/demo/proposals/`(풀림방지너트 사양서와 응답, `tests/fixtures/proposals/`의 사본)도 읽는다. 풀림방지너트 사양서를 올리면(너트 계열은 있지만 풀림방지너트가 없다. 제안은 Nut 아래 LockNut) 저신뢰 → 제안 요청 → 그래프 → 웹 판단(accepted)까지 간다. apply 이후는 되지 않는다. `decision.demo`가 참이고 판단 패널이 '데모 판단은 서버를 끄면 사라집니다'를 보인다(운영 DB가 임시 폴더다)
 - **한 문서 여러 부품(CR-012, A-36·A-37과 기존 API 변경)**: 한 파일에 부품이 여럿 든 문서(협력사 견적서·카탈로그·BOM 발췌)를 후보마다 검토 건 하나로 처리한다. 분할 규칙은 `registry.split`(순수 함수), 계획 실행·확인은 `planning.py`(`service`가 다시 내보낸다), 구조 읽기는 `parsing/`의 `layout`이다. 라우트는 `requests`와 `service`를 부르고 계약 모델로 응답만 한다.
   - **후보 정보(`DocumentView`)**: `candidate`(`CandidateInfo`: `candidate_no`·`candidate_count`(2 이상)·`label`·`split_method`(`table_rows`·`sections`)·`common_block_ids`·`supplier_part_no_withheld`)는 후보가 2개 이상으로 확정된 문서의 검토 건만 채운다. 계획 전·확인 대기·이 CR 전 문서·`single`은 null이라 '후보 1/1'은 나오지 않는다. 표시 이름 `label`은 문서 텍스트에서 만든 것(제어·서식·양방향 문자를 지우고 `split.label_max_chars`(40)자로 자름)이라 화면은 텍스트로만 그리고 키·판단에 쓰지 않는다. `candidates`(`CandidateSummary`: `review_id`·`review_no`·`candidate_no`·`label`·`status`·`current_stage`·`class_code`·등록된 `part_no`)는 A-03에서만, 후보가 2개 이상일 때만 후보 번호 순으로 채우고 목록(A-11·A-21)에서는 빈 목록이다. `plan_state`는 `source_doc.plan_status`를 그대로 내보내므로(`proposed`·`confirmed`·null) 확인 없이 진행한 문서도 계획 뒤에는 `confirmed`다. 후보 정보는 이미 읽은 운영 DB 행에서 만든다(체크포인터·원본 파일을 읽지 않는다).
   - **분할 확인 흐름(M17)**: ① 업로드 → 후보 1 검토 건(`uploaded`) ② 시작(자동 시작·A-02·CLI)의 계획 단계가 분할안(`SplitProposal`)을 만든다 ③ 확실히 하나(권고가 `single`이고 애매하지 않음)면 확인 없이 `single` 계획을 확정하고(`plan_status=confirmed`) 그래프를 돌린다 ④ 그 밖(후보 2개 이상, 또는 `single`인데 이유 `reasons`가 있음)이면 분할안을 `source_doc.plan_proposal`에 쓰고(`plan_status=proposed`) 후보 1을 `processing` → `uploaded`로 돌려놓은 뒤(한 트랜잭션, `record_proposal`) 그래프를 돌리지 않고 작업을 끝낸다. 실행기는 결과 상태가 처리 단계 표에 없으므로 처리 단계를 쓰지 않는다. 형제는 만들지 않는다 ⑤ 확인 대기 문서는 자동 시작이 건너뛰고 A-02는 409 `SPLIT_CONFIRM_REQUIRED`, 문서 현황은 '분할 확인 필요'를 보인다 ⑥ 담당자가 A-36으로 보고 A-37로 결정한다 ⑦ 확인하면 계획을 확정하고 후보 1의 후보 열을 쓰고 형제를 만든다(`confirm_plan`, 조건부: `proposed`이고 후보 1이 `uploaded`일 때만). 후보 1의 시작은 확정된 계획을 읽어 바로 그래프를 돌린다. ⑧ **자동 확정(사용자 결정 11/09, M17 변경)**: 애매함 없이 나뉜 분할안(`split.can_auto_confirm`: 권고가 `table_rows`·`sections`, 후보 2개 이상, 이유가 `multiple_candidates`뿐, `alternative`·`ambiguous` 없음, 후보 수 ≤ `split.auto_confirm.max_candidates`)은 ④의 기록 뒤 같은 작업이 사람이 누르는 것과 같은 `confirm_split`(결정자 `auto-split v1`, `{action: split, use: proposal, exclude: []}`)을 이어서 불러 ⑦을 한다. 두 쓰기 사이에서 죽거나 임대를 잃으면 문서는 `proposed`로 남아 사람이 확인한다. 이 작업은 그래프를 돌리지 않고 끝나(`RunResult.plan_auto_confirmed`) 후보 1과 형제(`uploaded`)를 자동 시작이 후보 번호 순으로 이어 처리한다. `합계`·`비고` 행 같은 오후보도 후보가 되어 형제가 생기므로 사람이 이후 검토에서 반려한다(M16). ⑨ **애매한 분할의 자동 해소(사용자 결정 11/09, ⑧의 확장)**: ⑧ 밖의 확인 대기 분할안도 `split.auto_decision`이 **규칙의 추천을 그대로 따라** 넘긴다. 추천이 `table_rows`·`sections`이면(이유가 섞였어도 후보 2개 이상 `auto_confirm.max_candidates` 이하) 나누고, 추천이 `single`(애매해서 규칙이 나누지 않음)이면 `no_split`으로 문서 전체를 후보 1개 `single` 계획으로 진행한다. 후보 수가 상한을 넘으면 사람이 확인한다. `alternative`(물러난 안)는 자동으로 고르지 않는다. 결정자는 `auto-split v1 (애매함 자동 해소)`(`planning.AUTO_SPLIT_AMBIGUOUS_REVIEWER`)로 ⑧과 구분되고, 이유(`reasons`)와 `ambiguous` 신호는 분할안·`plan_signals`에 그대로 남아 후보별 검토와 감사가 쓴다. `settings.split.auto_confirm.resolve_ambiguous: false`면 이 경로를 끄고 ⑧까지만 자동이다. 애매한 문서가 후보 1개로 처리되면 여러 부품이 섞인 값이 나올 수 있어 이후 검증 이슈·검토에서 사람이 본다.
@@ -883,7 +883,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.7.0
+version: 0.8.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -905,6 +905,7 @@ classes:
       - {prop: length, weight: 1, tolerance: 0.2, tolerance_type: absolute}   # 설명용 예시 값
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
+      - {prop: pitch, weight: 1}
   HexBolt:
     parent: Bolt
     label: {ko: 육각볼트, en: Hex bolt}
@@ -913,6 +914,24 @@ classes:
     parent: Bolt
     label: {ko: 육각플랜지볼트, en: Hex flange bolt}
     definition: 육각 머리 아래에 원형 플랜지가 붙은 볼트
+    distinguishing_properties: [flangeDiameter]
+  Nut:
+    parent: Fastener
+    label: {ko: 너트, en: Nut}
+    definition: 암나사가 있어 볼트와 맞물리는 체결 부품
+    key_properties:                 # 너트 계열의 뿌리. 피치가 다르면(보통·가는 나사) 서로 맞지 않는 다른 부품이다
+      - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: pitch, weight: 1}
+      - {prop: material, weight: 1}
+      - {prop: surfaceTreatment, weight: 1}
+  HexNut:
+    parent: Nut
+    label: {ko: 육각너트, en: Hex nut}
+    definition: 육각 외형을 가진 너트
+  HexFlangeNut:
+    parent: Nut
+    label: {ko: 육각플랜지너트, en: Hex flange nut}
+    definition: 한쪽 면에 원형 플랜지가 붙은 육각너트
     distinguishing_properties: [flangeDiameter]
 
 # ontology/properties.yaml
@@ -931,6 +950,7 @@ properties:
   strengthGrade:    {label: {ko: 강도 등급, en: Strength grade}, datatype: string}
   widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
   flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
+  nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal
@@ -974,6 +994,16 @@ constraints:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
     widthAcrossFlats: {required: false}
+  Nut:
+    threadSize:       {required: true}
+    pitch:            {required: false}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    strengthGrade:    {required: true}
+    widthAcrossFlats: {required: false}
+    nutHeight:        {required: false}
+  HexFlangeNut:
+    flangeDiameter:   {required: true}
 
 # ontology/rules.yaml
 rules:
@@ -1007,6 +1037,10 @@ class,HexBolt,BOLT HEX,en
 class,HexBolt,6각볼트,ko
 class,HexFlangeBolt,Flange bolt,en
 class,HexFlangeBolt,플랜지볼트,ko
+class,HexNut,6각너트,ko
+class,HexNut,NUT HEX,en
+class,HexFlangeNut,플랜지너트,ko
+class,HexFlangeNut,Flange nut,en
 concept,SUS304,STS304,ko
 concept,SUS304,Stainless 304,en
 concept,SUS304,SS304,en
