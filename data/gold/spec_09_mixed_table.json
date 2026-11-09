@@ -669,16 +669,23 @@
     },
     {
       "candidate_no": 5,
-      "class_code": null,
-      "props": {},
-      "expected_issue_codes": [
-        "low_confidence:-"
-      ],
+      "class_code": "SpringWasher",
+      "props": {
+        "threadSize": "M12",
+        "material": "SUS304",
+        "surfaceTreatment": "Plain",
+        "innerDiameter": null,
+        "outerDiameter": null,
+        "thickness": null,
+        "freeHeight": null
+      },
+      "expected_issue_codes": [],
       "duplicate_of": null,
       "duplicate_verdict": null,
       "traps": [
-        "온톨로지에 없는 부품(스프링와셔)도 품명 칸에 값이 있으면 자기 후보",
-        "클래스 없음(점수 0): 저신뢰 매핑 경로, 추출 전에 검토 대기 → 온톨로지 제안(A-17) 가능",
+        "품명이 스프링와셔인 행은 SpringWasher로 분류(KAN-115 전에는 온톨로지에 없어 저신뢰였다)",
+        "규격 'M12용'의 '용'을 떼어 M12로 읽는다(추정 아님)",
+        "치수(내경·외경·두께·자유 높이)가 없어도 선택 속성이라 승인할 수 있다",
         "공통 블록에 클래스 표기가 없어 다른 후보의 값이 새어 들어오지 않는다"
       ],
       "checkpoints": {
@@ -707,27 +714,93 @@
         },
         "llm": {
           "map_class": {
-            "class_code": null,
-            "class_confidence": 0.0,
+            "class_code": "SpringWasher",
+            "class_confidence": 0.9,
             "signals": {
-              "direct_term": false,
+              "direct_term": true,
               "competing": [],
               "sibling_evidence": [],
-              "distinguishing_ok": false
+              "distinguishing_ok": true
             }
           },
           "extract": {
-            "llm_calls": 0,
+            "llm_calls": 1,
             "retry_count": 0,
             "doc_supplier_part_no": null
           },
+          "issues_by_stage": {
+            "map_class": [],
+            "extract": []
+          }
+        },
+        "normalize": {
+          "normalize": {
+            "threadSize": {
+              "value": "M12",
+              "unit": null,
+              "raw_value": "M12용",
+              "raw_unit": null
+            },
+            "outerDiameter": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "thickness": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "material": {
+              "value": "SUS304",
+              "unit": null,
+              "raw_value": "SUS304",
+              "raw_unit": null
+            },
+            "surfaceTreatment": {
+              "value": "Plain",
+              "unit": null,
+              "raw_value": "생지",
+              "raw_unit": null
+            },
+            "freeHeight": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "innerDiameter": {
+              "value": null,
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            }
+          },
+          "issues_by_stage": {
+            "normalize": [],
+            "validate": []
+          }
+        },
+        "dedupe": {
+          "issues_by_stage": {
+            "dedupe": []
+          },
+          "dedupe": [],
           "path": [
             "parse",
             "map_class",
+            "extract",
+            "normalize",
+            "validate",
+            "dedupe",
             "stage_review",
             "review"
           ],
           "allowed_actions": [
+            "approve",
+            "edit",
             "set_class",
             "reject"
           ],
