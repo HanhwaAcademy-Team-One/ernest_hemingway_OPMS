@@ -129,7 +129,7 @@ def test_run_records_the_same_display_name_as_the_web_upload(runner: CliRunner, 
 
 
 @pytest.mark.parametrize("name, data", [
-    ("spec.pdf", b"%PDF-1.7"),  # 지원하지 않는 확장자
+    ("spec.docx", b"PK"),  # 지원하지 않는 확장자
     ("fake.xlsx", b"not a zip"),  # 확장자만 바꾼 파일
 ])
 def test_run_rejects_policy_violations_before_recording(runner: CliRunner, ctx: RegistryContext, tmp_path: Path,

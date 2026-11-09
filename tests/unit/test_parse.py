@@ -44,6 +44,37 @@ def _xlsx(path: Path, sheets: dict[str, list[list[object]]]) -> Path:
     return path
 
 
+def _pdf(path: Path) -> Path:
+    """외부 생성기 없이 텍스트와 선 표가 있는 1쪽 PDF를 만든다."""
+    content = (b"BT /F1 12 Tf 30 270 Td (Part specification) Tj ET\n"
+               b"30 220 m 270 220 l 270 160 l 30 160 l h S\n"
+               b"30 190 m 270 190 l S 120 220 m 120 160 l S 200 220 m 200 160 l S\n"
+               b"BT /F1 10 Tf 35 200 Td (Item) Tj ET\n"
+               b"BT /F1 10 Tf 125 200 Td (Value) Tj ET\n"
+               b"BT /F1 10 Tf 205 200 Td (Note) Tj ET\n"
+               b"BT /F1 10 Tf 35 170 Td (Length) Tj ET\n"
+               b"BT /F1 10 Tf 125 170 Td (30 mm) Tj ET\n"
+               b"BT /F1 10 Tf 205 170 Td (nominal) Tj ET\n")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"endstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data.extend(f"{number} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(data)
+    data.extend(f"xref\n0 {len(objects) + 1}\n".encode() + b"0000000000 65535 f \n")
+    data.extend(b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets[1:]))
+    data.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    path.write_bytes(data)
+    return path
+
+
 # ------------------------------------------------------------------ 사양서 8건
 
 def test_every_spec_yields_blocks(parsers: ParserRegistry) -> None:
@@ -69,6 +100,17 @@ def test_spec05_has_supplier_part_no_block(parsers: ParserRegistry) -> None:
 def test_same_file_gives_same_block_ids(parsers: ParserRegistry) -> None:
     for spec in SPECS:
         assert [b["block_id"] for b in parsers.parse(spec)] == [b["block_id"] for b in parsers.parse(spec)]
+
+
+def test_pdf_text_and_ruled_table_have_page_blocks(tmp_path: Path, parsers: ParserRegistry) -> None:
+    path = _pdf(tmp_path / "spec.pdf")
+    blocks = parsers.parse(path)
+    assert [(b["block_id"], b["kind"], b["page"], b["text"]) for b in blocks] == [
+        ("p1-b1", "text", 1, "Part specification"),
+        ("p1-b2", "table_row", 1, "Item=Length | Value=30 mm | Note=nominal"),
+    ]
+    layout = parsers.layout(path)
+    assert len(layout.tables) == 1 and layout.tables[0].block_ids == ["p1-b2"]
 
 
 # ------------------------------------------------------------------ 텍스트 분할 규칙
@@ -158,8 +200,14 @@ def _zip_bomb(tmp_path: Path, settings: Settings) -> Path:
 
 
 def _unsupported(tmp_path: Path, settings: Settings) -> Path:
-    path = tmp_path / "spec.pdf"
-    path.write_bytes(b"%PDF-1.7")
+    path = tmp_path / "spec.docx"
+    path.write_bytes(b"PK")
+    return path
+
+
+def _broken_pdf(tmp_path: Path, settings: Settings) -> Path:
+    path = tmp_path / "broken.pdf"
+    path.write_bytes(b"%PDF-1.7\nnot a pdf")
     return path
 
 
@@ -176,6 +224,7 @@ FAILURES = {
     "확장자만 xlsx인 텍스트": (_text_renamed_xlsx, "ZIP"),
     "압축 폭탄 xlsx": (_zip_bomb, "압축을 푼 크기"),
     "지원하지 않는 확장자": (_unsupported, "지원하지 않는 파일 형식"),
+    "손상된 pdf": (_broken_pdf, "PDF 파일을 읽지 못했습니다"),
     "빈 문서": (_empty, "읽을 내용"),
 }
 

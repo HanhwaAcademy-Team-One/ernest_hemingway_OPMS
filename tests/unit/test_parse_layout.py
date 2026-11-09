@@ -211,7 +211,7 @@ def test_registry_layout_uses_the_parse_limits(settings: Settings, tmp_path: Pat
         few.layout(DATA / "specs" / "spec_01_hexbolt_clean.md")
     full = build_parsers(settings.upload, settings.split)
     with pytest.raises(ParseError, match="지원하지 않는"):
-        full.layout(tmp_path / "x.pdf")
+        full.layout(tmp_path / "x.docx")
     with pytest.raises(ParseError, match="파일이 없습니다"):
         full.layout(tmp_path / "missing.md")
     empty = tmp_path / "empty.md"

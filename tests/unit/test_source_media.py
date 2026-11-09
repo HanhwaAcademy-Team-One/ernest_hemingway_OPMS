@@ -34,6 +34,7 @@ def test_media_table_and_kinds_match_contract() -> None:
 def test_source_kind_of() -> None:
     assert source_kind_of(f"{ULID}.md") == "text" and source_kind_of(f"{ULID}.txt") == "text"
     assert source_kind_of(f"{ULID}.xlsx") == "spreadsheet"
+    assert source_kind_of(f"{ULID}.pdf") == "pdf"
     assert source_kind_of(None) is None and source_kind_of(f"archives/{ULID}.zip") is None
     assert source_kind_of("../x.md") is None  # 형식이 아닌 키는 원본 없음으로 본다
 
@@ -42,6 +43,11 @@ def test_csv_is_a_text_source_served_as_text_csv() -> None:
     assert source_kind_of(f"{ULID}.csv") == "text" and MEDIA["csv"].content_type == "text/csv"
     headers = download_headers("견적.csv", f"{ULID}.csv", "ab" * 32, 10, MAX)
     assert headers["Content-Type"] == "text/csv" and headers["Content-Disposition"].startswith("attachment; ")
+
+
+def test_pdf_is_downloaded_as_application_pdf() -> None:
+    headers = download_headers("사양서.pdf", f"{ULID}.pdf", "ab" * 32, 10, MAX)
+    assert source_kind_of(f"{ULID}.pdf") == "pdf" and headers["Content-Type"] == "application/pdf"
 
 
 def test_ascii_name_is_kept() -> None:

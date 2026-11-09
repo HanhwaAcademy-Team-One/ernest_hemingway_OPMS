@@ -11,8 +11,8 @@ from urllib.parse import quote
 from registry.sources.store import KEY_PATTERN, ext_of_key
 from registry.text_safety import strip_category_c
 
-SourceKindName = Literal["text", "spreadsheet"]
-SOURCE_KINDS: tuple[SourceKindName, ...] = ("text", "spreadsheet")  # contracts.SourceKind와 같다(get_args 비교 테스트)
+SourceKindName = Literal["text", "spreadsheet", "pdf"]
+SOURCE_KINDS: tuple[SourceKindName, ...] = ("text", "spreadsheet", "pdf")  # contracts.SourceKind와 같다(get_args 비교 테스트)
 RFC5987_SAFE = "!#$&+-.^_`|~"  # attr-char 중 영숫자 밖의 문자. 나머지는 퍼센트 인코딩(' * 포함)
 ASCII_UNSAFE = frozenset('"\\%')  # filename="..." 대체 이름에서 '_'로 바꾸는 ASCII 문자
 PATH_SEPARATORS = ("/", "\\")
@@ -32,6 +32,7 @@ MEDIA: dict[str, Media] = {
     "txt": Media("text", "text/plain"),
     "xlsx": Media("spreadsheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     "csv": Media("text", "text/csv"),
+    "pdf": Media("pdf", "application/pdf"),
     "zip": Media(None, "application/zip"),
 }
 

@@ -429,7 +429,7 @@ export interface DocumentView {
   updated_at: string;
   review_reasons: ReviewReasons | null;
   recheck: RecheckHint | null;
-  source_kind: ("text" | "spreadsheet") | null;
+  source_kind: ("text" | "spreadsheet" | "pdf") | null;
   batch: UploadBatchRef | null;
   relative_path: string | null;
   candidate: CandidateInfo | null;
@@ -858,7 +858,7 @@ export interface PartDocumentRef {
   review_id: string;
   review_no: string;
   linked_at: string;
-  source_kind: ("text" | "spreadsheet") | null;
+  source_kind: ("text" | "spreadsheet" | "pdf") | null;
 }
 /**
  * A-10 표준 JSON. 라벨 없이 코드·값만.
