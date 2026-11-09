@@ -15,7 +15,7 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
 
 ## 지금 하는 일 (단계를 시작할 때와 끝날 때마다 고친다)
 
-> 마지막 갱신: 2026-11-09 11:40 KST, Claude Code. Claude 사용량이 언제 끊길지 몰라, 끊기면 VS Code의 Codex 확장이 이어받는다.
+> 마지막 갱신: 2026-11-09 11:55 KST, Claude Code. Claude 사용량이 언제 끊길지 몰라, 끊기면 VS Code의 Codex 확장이 이어받는다.
 > 이 칸에 적힌 것이 가장 최신이다. 아래 절들과 다르면 이 칸을 따른다.
 
 - **사용자 결정(11/09): "그래 그럼 포팅 버전으로 하자."** 앞으로 이 브랜치(`prototype/chatbot-langgraph-port-1109`)로 이어 간다. 기존 브랜치는 그대로 둔다.
@@ -33,9 +33,11 @@ CLAUDE.md의 원칙·금지 사항은 이 실험에도 그대로 적용된다(�
   앞으로 이 LangGraph판으로 이어 감(기존 브랜치는 그대로)·머지하지 않는 실험이라는 것만 적었다. 오류 2가지(사이트 상세 500, 업로드 실패)와 11/08 가격 기능은 댓글에 넣지 않았다.
   OVERVIEW 링크는 이 브랜치를 가리키고, OVERVIEW 요약에는 오류 2가지가 그대로 있다.
 - **다음 큰 작업 추천(사용자 미결정):** 계획 단계를 '영역 고르기 → 그 영역 도구만 보고 계획' 두 단계로 나누기(plan 앞에 노드 하나).
-- **진행 중(11/09 11:40, 사용자 "응"): 화면이 부르는 API를 실제 서버에 하나씩 불러 보는 점검 스크립트 `check_endpoints.py`.**
-  이유: 오류 2가지가 오래 숨은 것은 화면 시험(jsdom)이 가짜 응답을 써서다. 비용 추정: 한 번에 약 $0.005(서버 재시작 직후 약 $0.015), 업로드 실제 실행은 옵션(+약 $0.001).
-  끊기면: 스크립트를 이어 쓰고 8001·8002를 켠 채 한 번 돌려 결과를 이 칸에 적는다.
+- **API 점검 스크립트 `check_endpoints.py` 끝남(11/09 11:55, 사용자 "응").** 화면이 부르는 챗봇 API 7개 경로를 실제 서버에 불러 본다(11개 확인).
+  이유: 오류 2가지가 오래 숨은 것은 화면 시험(jsdom)이 가짜 응답을 써서다. 비용: 한 번에 약 $0.005(서버 재시작 직후 약 $0.015), `--upload`면 +약 $0.001.
+  결과: 새 코드 11/11. 옛 코드(50382c3)를 8001에 잠깐 띄워 돌리면 `/upload-card`를 잡아 10/11(업로드 버그를 잡는 것 확인). 지금 8001은 새 코드.
+  **기능을 붙일 때마다 eval과 함께 이 점검을 돌린다.** 오늘 점검들로 일회용 DB rv-0005 회차는 7이 됐다.
+- **상태: 대기.** 다음 할 일은 사용자와 고른다(추천: 계획 단계 두 단계로 나누기). push 안 한 커밋이 있다(이 문서 갱신·점검 스크립트).
 - **마지막 질문(사용자): "기존 챗봇과 비교해서 어때? 정확히 작동해?"** 같은 데이터로 옛 코드(50382c3)와 새 코드(3a43a5c)를 나란히 돌린 결과:
 
   | | 옮기기 전 (50382c3) | LangGraph판 (3a43a5c) |
@@ -196,6 +198,8 @@ curl -s http://127.0.0.1:8001/status
 # 단위 테스트(LLM·Neo4j 없이). 메인 폴더에서
 cd /Users/user/hanwha/ernest_hemingway_OPMS
 PYTHONPATH=../opms-chatbot-prototype/prototype/graph_chat .venv/bin/python -m pytest -q --noconftest ../opms-chatbot-prototype/prototype/graph_chat/
+# 실제 서버 API 점검(8001·8002 켜짐, 약 $0.005, 일회용 DB 회차 +1)
+/Users/user/hanwha/ernest_hemingway_OPMS/.venv/bin/python prototype/graph_chat/check_endpoints.py
 # 화면 확인(jsdom). check_links·check_model_pick·check_card_click·check_upload_click·check_price
 cd /Users/user/hanwha/opms-chatbot-prototype
 node prototype/graph_chat/check_links.cjs prototype/graph_chat/index.html /Users/user/hanwha/ernest_hemingway_OPMS/web/node_modules/jsdom
