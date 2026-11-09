@@ -8,7 +8,6 @@ export function flatten(nodes, parents = []) {
   }
   return output;
 }
-
 export function classMatches(question, classIndex) {
   const condensed = question.replace(/\s+/g, '').toLowerCase();
   return classIndex.filter((node) =>
@@ -65,4 +64,3 @@ export function extractCriteria(question, fields) {
   }
   return [...result.values()];
 }
-
