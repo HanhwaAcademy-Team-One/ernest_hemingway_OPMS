@@ -2,7 +2,7 @@
 // 구조와 클래스를 본다: 사이드바는 화면 높이에 고정되고, 가운데 메뉴 영역만 따로 스크롤하고, 본문은 문서 스크롤 그대로다.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,7 @@ describe('사이드바 스크롤(BUG-005)', () => {
     expect(menu).not.toBeNull();
     expect(classesOf(menu)).toEqual(expect.arrayContaining(['sb-scroll', 'flex-1', 'min-h-0', 'overflow-y-auto', 'overflow-x-hidden', 'overscroll-contain']));
     for (const item of [
-      screen.getByRole('link', { name: /검토 대기/ }),
+      screen.getByRole('link', { name: /처리 현황/ }),
       screen.getByRole('button', { name: '등록 부품 목록' }),
       allClasses,
       screen.getByRole('link', { name: '스키마 버전' }),
@@ -71,7 +71,7 @@ describe('사이드바 스크롤(BUG-005)', () => {
 });
 
 describe('사이드바 메뉴 숫자', () => {
-  it('처리 중·검토 대기 수는 A-11 한 쪽이 아니라 상태별 서버 total이다', async () => {
+  it('처리 중·검토 대기 수는 A-11 한 쪽이 아니라 상태별 서버 total이고, 처리 현황 메뉴에 함께 보인다(KAN-114)', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
     const pageOf = (total: number): Reply => ({ body: { items: [], total, page: 1, size: 1 }, def: 'DocumentPage' });
     stubApi([
@@ -82,8 +82,31 @@ describe('사이드바 메뉴 숫자', () => {
       ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
     ]);
     render(<MemoryRouter initialEntries={['/upload']}><App /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: '처리 현황, 처리중 230건' })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: '검토 대기, 대기 450건' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '처리 현황, 처리중 230건, 대기 450건' })).toBeInTheDocument();
+  });
+
+  it('0인 수는 보이지 않는다', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+    const pageOf = (total: number): Reply => ({ body: { items: [], total, page: 1, size: 1 }, def: 'DocumentPage' });
+    stubApi([
+      ['GET', /^\/documents\?.*status=processing/, [pageOf(0)]],
+      ['GET', /^\/documents\?.*status=in_review/, [pageOf(3)]],
+      ['GET', /^\/documents/, [{ body: { items: [], total: 0, page: 1, size: 200 }, def: 'DocumentPage' }]],
+      ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents']}><App /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '처리 현황, 대기 3건' })).toBeInTheDocument();
+  });
+});
+
+// 업로드·검토 대기 메뉴는 처리 현황 안으로 들어갔다(KAN-114)
+describe('사이드바 파이프라인 메뉴(KAN-114)', () => {
+  it('문서 업로드·검토 대기 메뉴가 없고, 처리 현황 메뉴는 /documents로 간다', async () => {
+    renderApp('/documents');
+    const aside = await screen.findByRole('complementary', { name: '주 메뉴' });
+    expect(within(aside).queryByRole('link', { name: /^문서 업로드/ })).toBeNull();
+    expect(within(aside).queryByRole('link', { name: /^검토 대기/ })).toBeNull();
+    expect(within(aside).getByRole('link', { name: /^처리 현황/ })).toHaveAttribute('href', '/documents');
   });
 });
 
