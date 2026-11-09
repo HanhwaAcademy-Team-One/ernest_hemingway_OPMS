@@ -48,7 +48,8 @@ def assess(payload: Mapping[str, Any]) -> AgentAssessment:
     """저장된 검토 payload(ReviewPayload 모양의 dict) 하나를 판정한다. 사유가 하나라도 있으면 needs_human이다.
 
     사유 순서: 라운드·사람 값·클래스 → 이슈(처음 나온 순) → 중복. 근거는 에이전트 승인일 때만 채운다."""
-    reasons = [*_agent_reasons(payload), *_issue_reasons(payload.get("issues") or [])]
+    reasons = [*_agent_reasons(payload),
+               *_issue_reasons(payload.get("issues") or [], payload.get("approve_blockers") or [])]
     class_code = (payload.get("class") or {}).get("code")
     link_to, dup_basis, dup_reasons = _duplicate_decision(payload.get("duplicates") or [], class_code)
     reasons += dup_reasons
@@ -80,12 +81,12 @@ def _is_human(prop: Mapping[str, Any]) -> bool:
     return HUMAN_METHOD in (prop.get("methods") or []) or prop.get("source") == OVERRIDE_SOURCE
 
 
-def _issue_reasons(issues: Sequence[Mapping[str, Any]]) -> list[AgentReason]:
-    """활성 이슈를 코드별 사유 하나로. 확정 중복 경고는 빼고 중복 판정(_duplicate_decision)이 맡는다.
-    경고도 사유다. 등록부에 없는 옛 코드는 이름 = 코드다(review_queue.reason_items와 같다)."""
+def _issue_reasons(issues: Sequence[Mapping[str, Any]], blockers: Sequence[str]) -> list[AgentReason]:
+    """활성 이슈와 승인 차단 이슈("code:prop_key")를 코드별 사유 하나로. 확정 중복 경고는 빼고 중복 판정(_duplicate_decision)이
+    맡는다. 경고도 사유다. 차단 이슈는 보통 issues에도 있지만 approve_blockers만으로도 사람 검토로 보낸다.
+    등록부에 없는 옛 코드는 이름 = 코드다(review_queue.reason_items와 같다)."""
     out: dict[str, AgentReason] = {}
-    for issue in issues:
-        code = issue["code"]
+    for code in [i["code"] for i in issues] + [key.split(":", 1)[0] for key in blockers]:
         if code == LINK_ISSUE or code in out:
             continue
         registered = ISSUE_CODES.get(code)

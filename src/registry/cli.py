@@ -1139,7 +1139,7 @@ def migrate_review_queue(
     """검토 대기 건(in_review)의 묶음(review_task.queue_group)을 현재 payload로 다시 계산해 채운다(CR-004 D12).
 
     다른 건만 고친다. 기본은 dry run(아무것도 쓰지 않음), --apply면 건마다 한 트랜잭션으로, 읽은 라운드가 그대로인 건만 쓴다.
-    다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단)을 바꾸면 배포 때 --apply가 필수다.
+    다시 돌리면 0건이다. 묶음 규칙(review_queue.group_of, issues.py의 kind, 승인 차단 판단, 에이전트 판정)을 바꾸면 배포 때 --apply가 필수다.
     dedupe 범위·워터마크는 채우지 않는다(기존 대기 건은 다음 중복 재판정 뒤부터 재확인 표시가 생긴다).
     순서: registry migrate schema --apply → registry migrate reservations --apply → registry migrate parts --apply →
     registry migrate review-payloads --apply → registry migrate review-queue --apply →

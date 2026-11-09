@@ -131,6 +131,14 @@ def test_issue_reasons_are_one_per_code_in_order_and_unknown_code_keeps_its_name
                                                         ("missing_required", "필수값 누락")]
 
 
+def test_approve_blockers_alone_send_to_human() -> None:
+    """차단 이슈는 보통 issues에도 있지만, approve_blockers만 있어도 사람 검토다(같은 코드는 사유 하나)."""
+    given = {**payload(issues=[issue("missing_required", "error", "length")]),
+             "approve_blockers": ["missing_required:length", "format:pitch"]}
+    assert codes(given) == ["missing_required", "format"]
+    assert codes({**payload(), "approve_blockers": ["format:pitch"]}) == ["format"]
+
+
 def test_duplicate_confirmed_without_link_conditions_reports_the_link_reason_not_the_issue() -> None:
     out = assess(payload(issues=[issue("duplicate_confirmed")], duplicates=[dup("P-1", class_code="HexFlangeBolt")]))
     assert codes(payload(issues=[issue("duplicate_confirmed")], duplicates=[dup("P-1", class_code="HexFlangeBolt")])) \

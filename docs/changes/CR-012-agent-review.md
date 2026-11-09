@@ -188,6 +188,22 @@
 | `tests/unit/test_contracts.py::test_draft_and_document_view_fields` | `DraftView`가 더하는 필드에 `agent_assessment` |
 | `web/src/test/queue.test.tsx`(묶음 드롭다운) | 선택지에 '에이전트 승인 (0)' |
 
+**3단계(검토 대기 묶음)의 승인된 기대값 변경**(11/09). 판정을 묶음에 연결하자 데모 파이프라인(gold 사양서 8개)에서 spec_01(이슈·후보 없음,
+신규)과 spec_04(플랜지볼트, 0.98 inch → 24.89 mm, P-00000000003과 확정 중복 1.00·충돌 없음·핵심 속성 4개 비교·클래스 같음, 의심 후보
+P-00000000001 0.75 동반)가 에이전트 승인이 됐다. 정한 기준과 알려진 한계(인치 변환·관례 피치 허용) 그대로다. 나머지 6개는 기존 묶음이다.
+특정 사양서의 판정·근거 문장을 고정하는 새 테스트는 두지 않았다(사양서가 늘거나 바뀔 때마다 고쳐야 해서. 기준은 `test_agent_review.py`가 본다).
+
+| 테스트 | 바뀐 기대값 |
+| --- | --- |
+| `tests/unit/test_api_review_queue.py`의 `GROUP_OF`(`test_default_is_all_tab_oldest_first_with_counts` 등이 쓴다) | spec_01 `approvable` → `agent_approved`, spec_04 `link_required` → `agent_approved`. 건수 approvable 3 → 2, link_required 2 → 1, agent_approved 0 → 2(합계 8·승인 가능 탭 5는 그대로) |
+| `test_api_review_queue.py::test_tabs_and_groups_filter_rows_but_not_counts` | '승인 가능' 탭의 건에 `agent_approved` 묶음 포함 |
+| `test_api_review_queue.py::test_unsummarized_rows_only_in_all_tab` | 묶음이 비어 있는 spec_01을 payload로 계산하면 `agent_approved`(묶음 필터에 나오지 않는 것도 그 묶음으로 확인) |
+| `test_api_review_queue.py::test_review_reasons_same_on_a03_a11_a21` | spec_04 `("link_required", True)` → `("agent_approved", True)` |
+| `tests/unit/test_review_queue.py::test_review_reasons_without_issues` | `ReviewReasons` 전체 비교에 새 필드 `agent_assessment`(같은 payload의 판정) |
+
+이 뒤로 이슈 규칙·등급·온톨로지를 바꾸는 변경은 정상 건이 `agent_approved`로 옮겨 갈 수 있다. `GROUP_OF`를 함께 확인하고,
+배포 때 `registry migrate review-queue --apply`가 필요하다.
+
 ## 구현 순서
 
 한 단계씩 진행하고, 단계마다 확인 명령을 돌려 보고한 뒤 멈춘다.

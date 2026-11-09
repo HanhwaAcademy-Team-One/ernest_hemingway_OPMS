@@ -28,8 +28,9 @@ from tests.gold.conftest import load_gold
 
 GOLD_ENV = {**TEST_ENV, "REGISTRY_BACKEND": "gold"}
 QUEUE = "/api/v1/review-queue"
-GROUP_OF = {"spec_01_hexbolt_clean": "approvable", "spec_02_hexbolt_variant": "approvable",
-            "spec_03_bom_sts": "blocked", "spec_04_flange_inch": "link_required",
+# CR-012: 이슈·후보가 없는 spec_01(신규)과 연결 조건을 지키는 spec_04(P-00000000003 연결)는 에이전트 승인(승인된 기대값 변경)
+GROUP_OF = {"spec_01_hexbolt_clean": "agent_approved", "spec_02_hexbolt_variant": "approvable",
+            "spec_03_bom_sts": "blocked", "spec_04_flange_inch": "agent_approved",
             "spec_05_supplier_known": "link_required", "spec_06_bolt_generic": "class_pending",
             "spec_07_not_a_part": "class_pending", "spec_08_rule_violations": "approvable"}
 M8 = ("spec_03_bom_sts", "spec_04_flange_inch", "spec_05_supplier_known", "spec_08_rule_violations")
@@ -98,8 +99,8 @@ def test_default_is_all_tab_oldest_first_with_counts(api: Api) -> None:
     assert [d.review_reasons.group for d in page.items if d.review_reasons] == list(GROUP_OF.values())
     counts = page.counts.model_dump()
     assert counts == {"total": 8, "approvable_total": 5, "needs_action_total": 3, "class_pending": 2, "blocked": 1,
-                      "pending_edits": 0, "link_required": 2, "approvable": 3, "unsummarized": 0, "recheck": 0,
-                      "agent_approved": 0}
+                      "pending_edits": 0, "link_required": 1, "approvable": 2, "unsummarized": 0, "recheck": 0,
+                      "agent_approved": 2}
     newest = queue(api, order="newest")
     assert ids(newest) == list(reversed(ids(page)))
 
@@ -109,7 +110,8 @@ def test_tabs_and_groups_filter_rows_but_not_counts(api: Api) -> None:
     by_group = {g: [drafts[s]["review_id"] for s, gg in GROUP_OF.items() if gg == g] for g in set(GROUP_OF.values())}
     everything = queue(api).counts
     approvable = queue(api, tab="approvable")
-    assert sorted(ids(approvable)) == sorted(by_group["approvable"] + by_group["link_required"])
+    assert sorted(ids(approvable)) == sorted(
+        by_group["agent_approved"] + by_group["approvable"] + by_group["link_required"])
     assert approvable.total == 5 and approvable.counts == everything  # counts는 탭·묶음 필터 전 값
     needs = queue(api, tab="needs_action")
     assert sorted(ids(needs)) == sorted(by_group["class_pending"] + by_group["blocked"])
@@ -181,9 +183,9 @@ def test_unsummarized_rows_only_in_all_tab(api: Api) -> None:
     page = queue(api)
     assert rid in ids(page) and page.counts.unsummarized == 1 and page.counts.total == 2
     assert page.counts.approvable_total + page.counts.needs_action_total == 1
-    assert rid not in ids(queue(api, tab="approvable")) and rid not in ids(queue(api, group="approvable"))
+    assert rid not in ids(queue(api, tab="approvable")) and rid not in ids(queue(api, group="agent_approved"))
     row = next(d for d in page.items if d.review_id == rid)
-    assert row.review_reasons is not None and row.review_reasons.group == "approvable"  # 사유는 payload로 계산한다
+    assert row.review_reasons is not None and row.review_reasons.group == "agent_approved"  # 사유는 payload로 계산한다
 
 
 # ---------------------------------------------------------------- 재확인 표시(D1·D9)
@@ -247,7 +249,7 @@ def test_review_reasons_same_on_a03_a11_a21(api: Api) -> None:
     assert blocked is not None and blocked.group == "blocked" and blocked.blocker_count == 2
     assert [r.code for r in blocked.reasons][:2] == ["unresolved_concept", "missing_required"]  # 승인 차단 먼저
     link = queued.items[1].review_reasons
-    assert link is not None and (link.group, link.approvable) == ("link_required", True)
+    assert link is not None and (link.group, link.approvable) == ("agent_approved", True)  # CR-012: 연결 조건을 지킨다
     assert link.top_duplicate is not None and link.top_duplicate.verdict == "confirmed"
 
 

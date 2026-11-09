@@ -388,7 +388,7 @@ def test_recheck_sql_matches_python_definition(ops: SqlOpsRepo) -> None:
 
 
 def test_effective_group_sql_matches_python_definition(ops: SqlOpsRepo) -> None:
-    """묶음 다섯 × 저장분 있음·없음 × queue_group null에서 SQL 유효 묶음이 review_queue.effective_group과 같다."""
+    """묶음 전부(CR-012 뒤 여섯) × 저장분 있음·없음 × queue_group null에서 SQL 유효 묶음이 review_queue.effective_group과 같다."""
     rows: dict[str, tuple[QueueGroup | None, bool]] = {}
     for group in (*GROUPS, None):
         for pending in (False, True):

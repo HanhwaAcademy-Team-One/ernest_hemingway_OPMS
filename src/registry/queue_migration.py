@@ -6,7 +6,7 @@
 - 다시 돌리면 0건이다(멱등). 중간에 멈춰도 다시 돌리면 남은 건만 바뀐다
 - dedupe 범위·워터마크는 채우지 않는다. 기존 대기 건은 다음 재판정(dedupe가 도는 재개) 뒤부터 재확인 표시가 생긴다(9절 R4).
   payload의 속성값으로 블로킹 키를 다시 만드는 추정을 하지 않는다
-group_of나 그것이 읽는 규칙(issues.py의 kind, lifecycle의 차단 판단)을 바꾸는 변경은 배포 때 이 명령의 --apply가 필수다.
+group_of나 그것이 읽는 규칙(issues.py의 kind, lifecycle의 차단 판단, agent_review의 판정)을 바꾸는 변경은 배포 때 이 명령의 --apply가 필수다.
 """
 
 from __future__ import annotations

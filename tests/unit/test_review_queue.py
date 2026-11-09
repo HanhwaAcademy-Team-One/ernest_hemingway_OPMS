@@ -6,6 +6,7 @@ from typing import Any, get_args
 
 import pytest
 
+from registry.agent_review import assess
 from registry.contracts import QUEUE_TAB_GROUPS, QueueGroup, RecheckHint, ReviewReasons
 from registry.issues import ISSUE_CODES
 from registry.lifecycle import CLASS_ONLY_ACTIONS, FULL_ACTIONS
@@ -43,6 +44,33 @@ def payload(*, allowed: list[str] | None = None, blockers: list[str] | None = No
 ])
 def test_group_of(given: dict[str, Any], group: str) -> None:
     assert group_of(given) == group
+
+
+def clean(**changes: Any) -> dict[str, Any]:
+    """에이전트 판정에 필요한 필드까지 갖춘 첫 라운드 payload(CR-012). 이슈·후보가 없으면 에이전트 승인이다."""
+    props = [{"prop_key": k, "label": k, "value": "x", "presence": "stated", "raw_text": "원문", "methods": ["llm"],
+              "source": "extracted"} for k in ("threadSize", "length")]
+    return {**payload(), "review_round": 1, "class": {"code": "HexBolt"}, "properties": props, **changes}
+
+
+def linkable(part_no: str, class_code: str = "HexBolt") -> dict[str, Any]:
+    return {**dup(part_no, "confirmed", 1.0), "class_code": class_code, "matched": {"threadSize": True, "length": True}}
+
+
+@pytest.mark.parametrize(("given", "group"), [
+    (clean(), "agent_approved"),  # 신규
+    (clean(duplicates=[linkable("P-1")], issues=[issue("duplicate_confirmed", "dedupe", "warning")]),
+     "agent_approved"),  # 연결(확정 중복 경고만 허용)
+    (clean(duplicates=[linkable("P-1", "HexFlangeBolt")]), "link_required"),  # 연결 조건 미충족은 기존 묶음
+    (clean(issues=[issue("unit_assumed", "normalize", "warning", "length")]), "approvable"),  # 경고도 사람 검토
+    (clean(review_round=2), "approvable"),  # 처음 검토가 아님
+    (clean(allowed_actions=CLASS_ONLY_ACTIONS), "class_pending"),  # ①이 앞
+    (clean(approve_blockers=["missing_required:length"]), "blocked"),  # ②가 앞
+])
+def test_group_of_agent_approved(given: dict[str, Any], group: str) -> None:
+    """CR-012: 에이전트 승인은 ①②가 아닐 때 agent_review.assess의 판정을 따른다. 아니면 기존 ④⑤ 그대로."""
+    assert group_of(given) == group
+    assert (group == "agent_approved") == (assess(given).verdict == "agent_approved")
 
 
 def test_group_of_never_gives_pending_edits() -> None:
@@ -116,7 +144,8 @@ def test_review_reasons_feedback_only_is_returned_and_still_approvable() -> None
 def test_review_reasons_without_issues() -> None:
     reasons = review_reasons(payload(), 0)
     assert reasons == ReviewReasons(group="approvable", approvable=True, blocker_count=0, pending_edit_count=0,
-                                    reasons=[], returned=False, duplicate_count=0, top_duplicate=None)
+                                    reasons=[], returned=False, duplicate_count=0, top_duplicate=None,
+                                    agent_assessment=assess(payload()))
 
 
 @pytest.mark.parametrize(("duplicates", "group", "approvable"), [
@@ -129,6 +158,22 @@ def test_review_reasons_pending_edits_override_approvable_groups(duplicates: lis
     assert (clean.group, clean.approvable) == (group, approvable)
     pending = review_reasons(payload(duplicates=duplicates), 2)
     assert (pending.group, pending.approvable, pending.pending_edit_count) == ("pending_edits", False, 2)
+
+
+def test_review_reasons_pending_edits_override_agent_approved() -> None:
+    """CR-012: 사람이 고친 값을 저장한 건은 에이전트 승인 묶음에서 빠진다. 판정은 저장된 payload 그대로 함께 싣는다."""
+    assert review_reasons(clean(), 0).group == "agent_approved"
+    pending = review_reasons(clean(), 1)
+    assert (pending.group, pending.approvable) == ("pending_edits", False)
+    assert pending.agent_assessment == assess(clean())
+
+
+def test_review_reasons_carry_the_agent_assessment_of_the_payload() -> None:
+    given = clean(issues=[issue("supplier_unknown", "dedupe", "warning")])
+    reasons = review_reasons(given, 0)
+    assert reasons.group == "approvable"
+    assert reasons.agent_assessment is not None and reasons.agent_assessment.verdict == "needs_human"
+    assert [r.code for r in reasons.agent_assessment.reasons] == ["supplier_unknown"]
 
 
 def test_review_reasons_pending_edits_do_not_override_class_pending_or_blocked() -> None:
