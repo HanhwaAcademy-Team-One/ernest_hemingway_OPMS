@@ -136,7 +136,10 @@ def test_node_reports_ambiguous_series(ctx: RegistryContext) -> None:
 ])
 def test_validate_checks_pitch_against_table(thread: str, pitch: float | None, warned: bool) -> None:
     issues = BASE.validate("HexBolt", {**BOLT, "threadSize": thread, "pitch": pitch})
-    assert [(i["code"], i["prop_key"], i["level"]) for i in issues] == ([("cross_rule", "pitch", "warning")] if warned else [])
+    expected = [("cross_rule", "pitch", "warning")] if warned else []
+    if pitch is None:  # 피치는 필수다. 값이 없으면 표 대조 없이 필수 누락만
+        expected = [("missing_required", "pitch", "error")]
+    assert [(i["code"], i["prop_key"], i["level"]) for i in issues] == expected
 
 
 def test_off_table_message_and_data() -> None:

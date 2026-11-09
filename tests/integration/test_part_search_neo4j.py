@@ -74,10 +74,10 @@ def test_scope_query_starts_from_the_class_code_index(repos: tuple[Neo4jProductR
 
 SCOPES: list[list[CandidateScope]] = [
     [CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8",))],
-    [CandidateScope(("Nut",), ("Nut|material=SUS304|threadSize=M8", "Nut|material=SUS316|threadSize=M8"))],
-    [CandidateScope(BOLT_FAMILY, None), CandidateScope(("Nut",), None)],
+    [CandidateScope(("Standoff",), ("Standoff|material=SUS304|threadSize=M8", "Standoff|material=SUS316|threadSize=M8"))],
+    [CandidateScope(BOLT_FAMILY, None), CandidateScope(("Standoff",), None)],
     [CandidateScope(("HexBolt",), None), CandidateScope(BOLT_FAMILY, None)],  # 겹치는 scope
-    [CandidateScope(("HexBolt",), ("Bolt|threadSize=m8",)), CandidateScope(("Nut",), ("Bolt|threadSize=M8",))],
+    [CandidateScope(("HexBolt",), ("Bolt|threadSize=m8",)), CandidateScope(("Standoff",), ("Bolt|threadSize=M8",))],
     [CandidateScope(("Fastener",), None)],
 ]
 
@@ -106,7 +106,7 @@ def test_created_ms_is_epoch_millis_and_missing_time_is_none(repos: tuple[Neo4jP
 
 def test_search_candidates_stops_at_limit_after_duplicates(repos: tuple[Neo4jProductRepo, InMemoryProductRepo]) -> None:
     neo, _ = repos
-    assert len(neo.search_candidates([CandidateScope(BOLT_FAMILY, None), CandidateScope(("Nut",), None)], 3)) == 3
+    assert len(neo.search_candidates([CandidateScope(BOLT_FAMILY, None), CandidateScope(("Standoff",), None)], 3)) == 3
     # 앞 scope가 HexBolt 5건을 읽은 뒤 겹치는 scope에서 새 품목(T-B3)까지 6건을 채운다(중복 때문에 덜 읽지 않는다)
     rows = neo.search_candidates([CandidateScope(("HexBolt",), None), CandidateScope(BOLT_FAMILY, None)], 6)
     assert sorted(r["part_no"] for r in rows) == ["T-B1", "T-B2", "T-B3", "T-B4", "T-B5", "T-B6"]

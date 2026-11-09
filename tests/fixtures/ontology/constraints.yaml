@@ -6,7 +6,7 @@ constraints:
     length:           {required: true, min: 3}   # 위 한도 없음. 300 mm 초과 경고는 rules.yaml(length_over_300)
     material:         {required: true}
     surfaceTreatment: {required: true}
-    pitch:            {required: false}
+    pitch:            {required: true}
   HexBolt:
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}
@@ -14,3 +14,13 @@ constraints:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
     widthAcrossFlats: {required: false}
+  Nut:
+    threadSize:       {required: true}
+    pitch:            {required: true}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    strengthGrade:    {required: true}
+    widthAcrossFlats: {required: false}
+    nutHeight:        {required: false}
+  HexFlangeNut:
+    flangeDiameter:   {required: true}

@@ -49,6 +49,7 @@ def test_canonical_unit_change_is_major(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["pitch"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["widthAcrossFlats"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["flangeDiameter"].__setitem__("canonical_unit", "cm"))
+    edit_yaml(src / "properties.yaml", lambda d: d["properties"]["nutHeight"].__setitem__("canonical_unit", "cm"))
     diff = diff_compiled(BASE, compile_dir(src))
     assert diff.level == "major"
     assert any(c.target == "Property:length.canonical_unit" for c in diff.changes)
@@ -217,8 +218,8 @@ def _with_class(snapshot: CompiledOntology, version: str, code: str) -> Compiled
 
 def test_codes_of() -> None:
     codes = codes_of(BASE)
-    assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt"}
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 8
+    assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt", "Nut", "HexNut", "HexFlangeNut"}
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 9  # nutHeight(KAN-112)
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine"}  # 나사 계열(KAN-104, 피치 표의 열)
     assert codes.schemes == {"material", "surface_treatment", "thread_series"}

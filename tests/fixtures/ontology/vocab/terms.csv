@@ -4,6 +4,10 @@ class,HexBolt,BOLT HEX,en
 class,HexBolt,6각볼트,ko
 class,HexFlangeBolt,Flange bolt,en
 class,HexFlangeBolt,플랜지볼트,ko
+class,HexNut,6각너트,ko
+class,HexNut,NUT HEX,en
+class,HexFlangeNut,플랜지너트,ko
+class,HexFlangeNut,Flange nut,en
 concept,SUS304,STS304,ko
 concept,SUS304,Stainless 304,en
 concept,SUS304,SS304,en

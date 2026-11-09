@@ -42,7 +42,7 @@ gold test가 쓰는 `data/seed`와 데모 백엔드에는 들어가지 않습니
 | sample_20_wrench_size_no_unit.xlsx | SupplierB | 이면폭 19(단위 없음) → 단위 가정 경고. P-00000000008과 같은 부품 |
 | sample_21_thread_as_mm.md | SupplierA | 나사 지름 '12mm' → M12로 추정 변환 |
 | sample_22_generic_bolt.txt | 비워 둠 | '볼트'만 적힘 → 클래스 지정 패널(set_class) |
-| sample_23_hex_nut.md | SupplierA | 육각너트(온톨로지에 없는 종류) → 분류 없음, 반려 |
+| sample_23_hex_nut.md | SupplierA | 육각너트 → HexNut으로 분류(KAN-112 전에는 온톨로지에 없는 종류라 분류 없음, 반려) |
 | sample_24_price_notice.txt | SupplierD | 단가 조정 안내문 → 부품 문서 아님, 반려 |
 | sample_25_injection_text.md | SupplierA | 본문에 분류를 바꾸라는 지시가 섞임 → 지시를 따르지 않고 육각볼트 M5×16(P-00000000010과 같음)으로 읽어야 함 |
 

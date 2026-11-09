@@ -58,8 +58,8 @@ def test_out_of_candidate_class_becomes_null_with_zero_score(ctx: RegistryContex
 
 def test_all_leaves_are_candidates_ranked_by_terms(ctx: RegistryContext) -> None:
     result, llm = run(ctx, [block("육각플랜지볼트 M8")], output("HexFlangeBolt"))
-    assert [c["class_code"] for c in result["class_candidates"]] == ["HexFlangeBolt", "HexBolt"]
-    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0, 0.0]
+    assert [c["class_code"] for c in result["class_candidates"]] == ["HexFlangeBolt", "HexBolt", "HexFlangeNut", "HexNut"]
+    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0, 0.0, 0.0, 0.0]
     user = llm.prompts[0][1].content
     assert "HexBolt | 육각볼트 |" in user and "flangeDiameter(플랜지 지름)" in user
 
@@ -125,9 +125,10 @@ def test_without_common_blocks_values_are_identical(ctx: RegistryContext) -> Non
 def test_candidate_ranking_ignores_common_block_terms(ctx: RegistryContext) -> None:
     both, _ = run(ctx, [COMMON, OWN], output("HexBolt"))
     own_only, llm = run(ctx, [COMMON, OWN], output("HexBolt"), common_block_ids=["c1"])
-    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0]
+    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0, 0.0, 0.0]  # 너트 두 리프는 표기가 없다
     assert [(c["class_code"], c["rank_score"]) for c in own_only["class_candidates"]] == [("HexBolt", 1.0),
-                                                                                          ("HexFlangeBolt", 0.0)]
+                                                                                          ("HexFlangeBolt", 0.0),
+                                                                                          ("HexFlangeNut", 0.0), ("HexNut", 0.0)]
     assert '"block_id": "c1"' in llm.prompts[0][1].content  # 프롬프트에는 공통 블록도 들어간다
 
 

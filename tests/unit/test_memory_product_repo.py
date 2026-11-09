@@ -45,8 +45,8 @@ def test_find_candidates_filters_by_class_codes_and_blocking_key(repo: InMemoryP
 def test_get_part_returns_canonical_values(repo: InMemoryProductRepo) -> None:
     part = repo.get_part("P-00000000003")
     assert part == {"part_no": "P-00000000003", "class_code": "HexFlangeBolt",
-                    "values": {"threadSize": "M8", "length": 25.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
-                               "strengthGrade": "A2-70", "flangeDiameter": 17.0}}
+                    "values": {"threadSize": "M8", "pitch": 1.25, "length": 25.0, "material": "SUS304",
+                               "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70", "flangeDiameter": 17.0}}
     assert repo.get_part("B-99999") is None
 
 

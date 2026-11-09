@@ -418,7 +418,7 @@ def _demo_backend(settings: Settings) -> Backend:
         parsers=build_parsers(settings.upload, settings.split),
         llm=GoldLibrary(PROJECT_ROOT / "data" / "specs", PROJECT_ROOT / "data" / "gold", source_of_review,
                         planned_count_of_review=planned_count_of_review,
-                        extra=((DEMO_PROPOSALS, DEMO_PROPOSALS),)),  # 너트 사양서 → 온톨로지 제안(CR-010 X8)
+                        extra=((DEMO_PROPOSALS, DEMO_PROPOSALS),)),  # 풀림방지너트 사양서 → 온톨로지 제안(CR-010 X8)
         llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
         settings=settings,
         review_mode=settings.REVIEW_MODE,
