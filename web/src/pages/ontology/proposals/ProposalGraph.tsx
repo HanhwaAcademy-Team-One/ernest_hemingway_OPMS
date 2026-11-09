@@ -11,7 +11,7 @@ import { FindingList } from './NodeDetail';
 import { GRAPH_VIEW_STORAGE_KEY, type GraphViewMode, type ProposalGraphProps } from './graphProps';
 import { GRAPH_CONSTS, edgesToDraw, graphLayout, type EdgePath, type NodeBox } from './graphLayout';
 import { FindingMarks, Pills, edgeStroke, nodePills, nodeStroke } from './graphParts';
-import { LANE_TEXT, clip, countFindings, nodeAriaLabel } from './graphText';
+import { LANE_TEXT, clip, compileReasons, countFindings, nodeAriaLabel } from './graphText';
 import { initialSelection, isFocusKey, nextFocus, parentOf, relatedIds } from './nextFocus';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
@@ -52,6 +52,31 @@ function Toolbar({ mode, onMode }: { mode: GraphViewMode; onMode: (m: GraphViewM
   );
 }
 
+/** 가상 적용 컴파일 실패 띠. 이유는 서버 검사 결과(compile·lint 오류)의 문장을 텍스트로만 그린다. 이유가 없으면 기존 문구만 보인다 */
+function CompileFailure({ view }: { view: ProposalGraphView }) {
+  const reasons = useMemo(() => compileReasons(view), [view]);
+  return (
+    <div role="note" className="flex flex-col gap-space-xs p-space-sm rounded bg-status-err-soft text-status-err font-body-sm text-body-sm">
+      <p className="flex items-start gap-space-xs">
+        <Icon name="error" size={16} />
+        제안을 현재 규칙에 가상으로 적용하면 컴파일에 실패합니다. 현재 규칙 위에 제안 본문을 덮어 그렸고, 유효 속성은 일부만 보입니다.
+        {reasons.length > 0 && ' 아래 검사 결과에서 이유를 확인하세요.'}
+      </p>
+      {reasons.length > 0 && (
+        <ul aria-label="컴파일 실패 이유" className="flex flex-col gap-space-xs pl-space-lg">
+          {reasons.map((f, i) => (
+            <li key={`${f.code}:${f.target ?? ''}:${i}`} className="flex flex-wrap items-baseline gap-space-xs">
+              <span className="font-label-sm text-label-sm">{f.code}</span>
+              {f.target !== null && <span className="font-label-sm text-label-sm">{f.target}</span>}
+              <span className="break-words">{f.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Banners({ view }: { view: ProposalGraphView }) {
   return (
     <>
@@ -61,12 +86,7 @@ function Banners({ view }: { view: ProposalGraphView }) {
           노드·간선 수가 그래프 상한을 넘었습니다. 기존 문맥은 모두 접었고, 새·변경·충돌·조상 노드와 그 관계는 모두 남겼습니다.
         </p>
       )}
-      {!view.basis.virtual_compiled && (
-        <p role="note" className="flex items-start gap-space-xs p-space-sm rounded bg-status-err-soft text-status-err font-body-sm text-body-sm">
-          <Icon name="error" size={16} />
-          제안을 현재 규칙에 가상으로 적용하면 컴파일에 실패합니다. 현재 규칙 위에 제안 본문을 덮어 그렸고, 유효 속성은 일부만 보입니다.
-        </p>
-      )}
+      {!view.basis.virtual_compiled && <CompileFailure view={view} />}
       {view.findings.length > 0 && (
         <section aria-label="노드에 붙지 않은 검사 결과" className="flex flex-col gap-space-xs p-space-sm rounded border border-slate-line bg-surface-container-lowest">
           <h3 className="font-body-md-bold text-body-md-bold text-on-surface">노드에 붙지 않은 검사 결과</h3>

@@ -79,7 +79,7 @@ def make_ctx(llm: Any, work_dir: Path) -> RegistryContext:
         products=InMemoryProductRepo.from_seed(ontology.compiled, PROJECT_ROOT / "data" / "seed", fmt=part_no_format()),
         ops=SqlOpsRepo(f"sqlite:///{(work_dir / 'ops.sqlite').as_posix()}"),
         llm=llm, llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
-        parsers=build_parsers(settings.upload), review_mode="interrupt",
+        parsers=build_parsers(settings.upload, settings.split), review_mode="interrupt",
     )
 
 

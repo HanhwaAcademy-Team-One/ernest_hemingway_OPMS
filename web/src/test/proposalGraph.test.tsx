@@ -113,6 +113,43 @@ describe('그래프 그리기(서버 값)', () => {
     expect(within(detail()).getByText('부모 클래스의 핵심 속성을 다시 정의할 수 없다')).toBeInTheDocument();
   });
 
+  it('컴파일 실패 띠: 서버 검사 결과(compile·lint 오류)의 이유를 띠 안에 보인다', () => {
+    render(<Harness view={graphOf('nut_invalid_overlay')} />);
+    const note = screen.getByText(/가상으로 적용하면 컴파일에 실패합니다/).closest('[role="note"]') as HTMLElement;
+    expect(within(note).getByText(/아래 검사 결과에서 이유를 확인하세요/)).toBeInTheDocument();
+    const reasons = within(note).getByRole('list', { name: '컴파일 실패 이유' });
+    // 노드에 붙지 않은 항목(target 없음)과 노드에 붙은 항목(target 있음)을 함께 모으고, 같은 항목은 한 번이다
+    expect(within(reasons).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'compile가상 적용 컴파일 실패(1건)', 'compileClass:HexNut부모 클래스의 핵심 속성을 다시 정의할 수 없다']);
+  });
+
+  it('컴파일 실패 띠: L5 같은 lint 오류 문장(사람이 할 일 포함)을 서버가 준 그대로 텍스트로 그린다', () => {
+    const view = graphOf('nut_invalid_overlay');
+    const hint = '같은 부모의 기존 클래스와 구별되는 구분 속성이 필요합니다. 구분 속성을 추가해 제안을 다시 만드세요';
+    const l5 = { source: 'check_basis', severity: 'error', code: 'lint:L5', target: 'Class:HexNut', message: `<b>x</b> 구분 속성이 없다. ${hint}` } as const;
+    render(<Harness view={{ ...view, findings: [], nodes: view.nodes.map((n) => (n.id === 'Class:HexNut' ? { ...n, findings: [l5] } : n)) }} />);
+    const note = screen.getByText(/가상으로 적용하면 컴파일에 실패합니다/).closest('[role="note"]') as HTMLElement;
+    expect(within(note).getByText(`<b>x</b> 구분 속성이 없다. ${hint}`)).toBeInTheDocument();
+    expect(within(note).getByText('lint:L5')).toBeInTheDocument();
+    expect(note.querySelector('b')).toBeNull();
+  });
+
+  it('컴파일 실패 띠: 이유가 되는 검사 결과가 없으면 기존 문구만 보이고, 경고·다른 코드는 이유로 모으지 않는다', () => {
+    const view = graphOf('nut_invalid_overlay');
+    const other = { source: 'check_basis', severity: 'warning', code: 'lint:W2', target: null, message: '정의가 비어 있다' } as const;
+    const text = { source: 'check_basis', severity: 'error', code: 'text_rejected', target: null, message: '길이 초과' } as const;
+    render(<Harness view={{ ...view, findings: [other, text], nodes: view.nodes.map((n) => ({ ...n, findings: [] })) }} />);
+    const note = screen.getByText(/가상으로 적용하면 컴파일에 실패합니다/).closest('[role="note"]') as HTMLElement;
+    expect(note).toHaveTextContent('제안을 현재 규칙에 가상으로 적용하면 컴파일에 실패합니다. 현재 규칙 위에 제안 본문을 덮어 그렸고, 유효 속성은 일부만 보입니다.');
+    expect(within(note).queryByText(/이유를 확인하세요/)).toBeNull();
+    expect(within(note).queryByRole('list')).toBeNull();
+  });
+
+  it('컴파일에 성공한 제안은 컴파일 실패 띠가 없다', () => {
+    render(<Harness view={graphOf('nut_draft')} />);
+    expect(screen.queryByText(/가상으로 적용하면 컴파일에 실패합니다/)).toBeNull();
+  });
+
   it('truncated면 상한 띠를 보인다', () => {
     render(<Harness view={{ ...graphOf('nut_draft'), truncated: true }} />);
     expect(screen.getByText(/그래프 상한을 넘었습니다/)).toBeInTheDocument();

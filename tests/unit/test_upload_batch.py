@@ -168,7 +168,7 @@ def test_xlsx_is_a_document_and_zip_is_nested(upload: UploadSettings) -> None:
     plan = plan_entries(entries("book.xlsx", "inner.zip"), upload)
     assert [p for _, p in plan.accepted] == ["book.xlsx"]
     assert [s.reason for s in plan.skipped] == ["nested_archive"]
-    assert "xlsx" not in b.NESTED_ARCHIVE_EXTENSIONS and set(ALLOWED_EXTENSIONS) == {"md", "txt", "xlsx"}
+    assert "xlsx" not in b.NESTED_ARCHIVE_EXTENSIONS and set(ALLOWED_EXTENSIONS) == {"md", "txt", "xlsx", "csv"}
 
 
 def test_directories_are_ignored_but_counted(upload: UploadSettings) -> None:

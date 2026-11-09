@@ -32,7 +32,7 @@ def nut_output() -> dict[str, Any]:
 
 @pytest.fixture
 def blocks(settings: Settings) -> dict[str, Block]:
-    return {b["block_id"]: b for b in build_parsers(settings.upload).parse(FIXTURES / "nut_spec.md")}
+    return {b["block_id"]: b for b in build_parsers(settings.upload, settings.split).parse(FIXTURES / "nut_spec.md")}
 
 
 @pytest.fixture

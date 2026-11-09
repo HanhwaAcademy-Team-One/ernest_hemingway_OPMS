@@ -242,10 +242,11 @@ def seeded(db: Neo4jClient) -> Neo4jClient:
     return db
 
 
-def request(review_id: str, part_no: str, *, link: bool = False, dry_run: bool = False) -> RegisterRequest:
-    """검사를 모두 통과하는 최소 등록 요청(중복 재판정·재검증은 빈 결과)."""
+def request(review_id: str, part_no: str, *, link: bool = False, dry_run: bool = False,
+            doc_id: str | None = None) -> RegisterRequest:
+    """검사를 모두 통과하는 최소 등록 요청(중복 재판정·재검증은 빈 결과). doc_id를 주면 같은 문서의 다른 검토 건을 흉내 낸다."""
     return RegisterRequest(
-        review_id=review_id, doc_id=f"doc-{review_id}", part_no=part_no, class_code="HexBolt", link=link,
+        review_id=review_id, doc_id=doc_id or f"doc-{review_id}", part_no=part_no, class_code="HexBolt", link=link,
         values={"threadSize": "M12", "length": 50.0}, concepts=[], concept_props=[], blocking_key="Bolt|threadSize=M12",
         lock_key="Bolt|threadSize=M12", class_codes=["HexBolt"], supplier_part=None, pinned_version=BASE.version,
         dry_run=dry_run, rescore=lambda _candidates: [], revalidate=lambda _cls, _values: [])
@@ -293,6 +294,32 @@ def test_t4_link_voids_active_as_linked_and_dry_run_rolls_back(seeded: Neo4jClie
     assert states(seeded, "R1") == [(part_no, "void", "review", "linked")]
     assert repo.register_part(request("R2", "P-00000000001", link=True)).outcome == "committed"  # active가 없으면 그대로
     assert states(seeded, "R2") == []
+
+
+def test_m15_link_to_a_part_a_sibling_already_linked_voids_the_reservation(seeded: Neo4jClient) -> None:
+    """CR-012 M15: (doc_id, part_no) 등록 확인이 맞는 '이미 등록됨' 경로에서도 연결이면 이 검토 건의 active 예약을 void(linked)로 바꾼다.
+    같은 문서의 다른 검토 건(R1)이 먼저 그 품번을 잇고, R2는 신규 품번을 예약해 둔 채 같은 품번에 연결한다."""
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
+    linked = "P-00000000001"
+    assert repo.register_part(request("R1", linked, link=True, doc_id="docX")).outcome == "committed"
+    reserved = repo.reserve_part_no("R2")
+    # dry_run이면 되돌아가 예약이 그대로 active다
+    assert repo.register_part(request("R2", linked, link=True, dry_run=True, doc_id="docX")).outcome == "dry_run"
+    assert states(seeded, "R2") == [(reserved, "active", "review", None)]
+    result = repo.register_part(request("R2", linked, link=True, doc_id="docX"))
+    assert result.outcome == "committed" and result.final_values == repo.get_part(linked)["values"]  # type: ignore[index]
+    assert states(seeded, "R2") == [(reserved, "void", "review", "linked")]
+    assert not part_exists(seeded, reserved)
+    assert repo.register_part(request("R2", linked, link=True, doc_id="docX")).outcome == "committed"  # 진짜 재실행은 그대로
+    assert states(seeded, "R2") == [(reserved, "void", "review", "linked")]
+
+
+def test_m15_rerun_of_a_new_registration_keeps_the_used_reservation(seeded: Neo4jClient) -> None:
+    repo = Neo4jProductRepo(seeded, fmt=part_no_format())
+    part_no = repo.reserve_part_no("R1")
+    assert repo.register_part(request("R1", part_no, doc_id="docX")).outcome == "committed"
+    assert repo.register_part(request("R1", part_no, doc_id="docX")).outcome == "committed"
+    assert states(seeded, "R1") == [(part_no, "used", "review", None)]
 
 
 def test_register_without_active_reservation_rolls_back(seeded: Neo4jClient) -> None:

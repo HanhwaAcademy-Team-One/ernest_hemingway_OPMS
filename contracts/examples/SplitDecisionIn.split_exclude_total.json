@@ -1,0 +1,8 @@
+{
+  "action": "split",
+  "use": "proposal",
+  "exclude": [
+    4
+  ],
+  "reviewer": "kim"
+}

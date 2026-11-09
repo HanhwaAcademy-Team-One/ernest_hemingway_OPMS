@@ -6,6 +6,9 @@ import {
   applyDraft,
   approveDraft,
   decideProposal,
+  decideSplit,
+  getSplitProposal,
+  listDocuments,
   listProposals,
   processDocument,
   rejectDraft,
@@ -88,5 +91,31 @@ describe('제안 목록 질의(CR-010 A-33)', () => {
     expect(urls.map((u) => u.replace(/^\/api\/v1/, ''))).toEqual([
       '/ontology-proposals', '/ontology-proposals?status=draft&status=accepted&page=2&size=50'
     ]);
+  });
+});
+
+describe('분할 확인과 문서 목록 질의(CR-012 A-36·A-37·A-11)', () => {
+  it('A-36은 GET, A-37은 JSON 본문에 Content-Type을 붙인다(BUG-006). 문서 id는 경로 조각으로 인코딩한다', async () => {
+    const seen: { url: string; method: string; type: string | undefined }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      seen.push({ url: url.replace(/^\/api\/v1/, ''), method: init?.method ?? 'GET', type: (init?.headers as Record<string, string> | undefined)?.['Content-Type'] });
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    await getSplitProposal('D/1');
+    await decideSplit('D1', { action: 'no_split', reviewer: 'kim' });
+    expect(seen).toEqual([
+      { url: '/documents/D%2F1/split', method: 'GET', type: undefined },
+      { url: '/documents/D1/split', method: 'POST', type: 'application/json' }
+    ]);
+  });
+
+  it('A-11은 plan_state=proposed 필터를 보낸다', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url.replace(/^\/api\/v1/, ''));
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    await listDocuments({ plan_state: 'proposed', size: 1 });
+    expect(urls).toEqual(['/documents?plan_state=proposed&size=1']);
   });
 });

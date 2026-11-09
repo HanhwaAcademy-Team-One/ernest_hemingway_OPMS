@@ -49,3 +49,17 @@ def test_normalize_part_no(variant: str) -> None:
 def test_normalize_part_no_drops_unicode_dashes(variant: str) -> None:
     """유니코드 하이픈·대시(Pd)와 마이너스 기호(U+2212, NFKC 뒤에도 남는다)도 하이픈이다."""
     assert normalize_part_no(variant) == "HB0830"
+
+
+def test_min_term_length_lives_in_terms_and_settings_does_not_import_the_compiled_ontology() -> None:
+    """설정(config)이 도메인(컴파일된 온톨로지)에 의존하지 않는다: 상수는 terms에 있고 compiled는 같은 값을 다시 내보낸다."""
+    import ast
+
+    from registry import config
+    from registry.config import PROJECT_ROOT
+    from registry.ontology import compiled, terms
+
+    assert compiled.MIN_TERM_LENGTH is terms.MIN_TERM_LENGTH
+    tree = ast.parse((PROJECT_ROOT / "src" / "registry" / "config.py").read_text(encoding="utf-8"))
+    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert "registry.ontology.compiled" not in imported and config.MIN_TERM_LENGTH == terms.MIN_TERM_LENGTH

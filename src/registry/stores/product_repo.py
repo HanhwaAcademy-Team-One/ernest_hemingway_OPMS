@@ -115,7 +115,10 @@ class ProductRepo(Protocol):
 
     def register_part(self, request: RegisterRequest) -> RegisterResult:
         """등록 순서 2~6을 트랜잭션 하나로. 커밋 직전에 신규면 예약을 used로(T3, active가 아니면 part_no_collision 롤백, D-b),
-        연결이면 남은 active 예약을 void(linked)로(T4) 바꾼다. dry_run은 그 뒤에 통째로 롤백한다."""
+        연결이면 남은 active 예약을 void(linked)로(T4) 바꾼다. dry_run은 그 뒤에 통째로 롤백한다.
+        (doc_id, part_no)가 이미 연결돼 있으면 재실행으로 보고 바로 committed다. 단 연결(link)이면 그 검토 건의 남은 active 예약을
+        void(linked)로 바꾼 뒤 돌려준다: 같은 문서의 다른 검토 건이 먼저 그 품번을 잇은 경우의 예약 누수를 막는다(CR-012 M15).
+        신규 등록(not link)의 재실행은 이미 used라 바꾸지 않는다."""
 
     def parts_created_by_review(self) -> list[dict[str, str | None]]:
         """[{part_no, review_id}] 품번순. record_origin=review인 품목(검토 건이 신규 등록, reconcile, CR-002 D6).
@@ -373,7 +376,15 @@ class Neo4jProductRepo:
         # 2 직전 실행이 커밋까지 끝난 재실행이면 그대로 committed(그 사이 규칙 버전이 바뀌었어도 되돌리지 않는다)
         if tx.run(q.ALREADY_REGISTERED, doc_id=r.doc_id, part_no=r.part_no).single() is not None:
             part = self._part(tx, r.part_no)
-            return RegisterResult("committed", final_values=dict(part["values"]) if part else {})
+            result = RegisterResult("committed", final_values=dict(part["values"]) if part else {})
+            if not r.link:
+                return result
+            # M15(CR-012): 같은 문서의 다른 검토 건이 먼저 이 품번을 잇었을 수 있다. 연결이면 이 검토 건의 남은 예약을 푼다
+            # (active가 없으면 아무것도 하지 않으므로 진짜 재실행에도 안전하다). dry_run이면 함께 되돌린다
+            void_active_in(tx, r.review_id, VOID_LINKED)
+            if r.dry_run:
+                raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))
+            return result
         tx.run(ontology_queries.LOCK_CURRENT_VERSION).consume()  # sync와 직렬화(CR-003 E8). 판정은 다음 줄에서 다시 읽은 버전으로
         current = tx.run(ontology_queries.CURRENT_VERSION_ONLY).single()
         if current is None or current["version"] != r.pinned_version:

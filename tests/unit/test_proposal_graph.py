@@ -230,6 +230,19 @@ def test_sibling_leaves_whose_markers_change_are_changed(base: CompiledOntology,
     assert_well_formed(g)
 
 
+def test_virtual_compile_failure_reason_reaches_the_findings(base: CompiledOntology, settings: Settings) -> None:
+    """구분 속성 없는 형제 새 리프: 가상 컴파일 실패의 구체적 이유(L5)가 노드의 검사 결과로 오고 사람이 할 일 문구가 붙는다.
+    웹은 계약을 늘리지 않고 이 findings를 배너에 모아 보인다."""
+    body = socket_bolt()
+    body["classes"][0]["distinguishing"] = []
+    body["constraints"] = []
+    g = build(record(body, base, settings), base, settings)
+    assert not g.basis.virtual_compiled and not g.basis.check_ok
+    reasons = [f for n in g.nodes for f in n.findings if f.code == "lint:L5"] + [f for f in g.findings if f.code == "lint:L5"]
+    assert [(f.source, f.severity, f.target) for f in reasons] == [("check_basis", "error", "Class:SocketBolt")]
+    assert "HexBolt" in reasons[0].message and "구분 속성을 추가해 제안을 다시 만드세요" in reasons[0].message
+
+
 def test_term_collision_draws_the_partner_and_overlays(nut: dict[str, Any], base: CompiledOntology,
                                                        settings: Settings) -> None:
     nut["classes"][1]["terms"] = ["6각너트", "6각볼트"]  # HexBolt의 표기와 같다(L4 → 컴파일 실패)

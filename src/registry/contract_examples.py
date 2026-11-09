@@ -1088,6 +1088,132 @@ def ontology_proposal_page() -> dict[str, Any]:
     return {"items": [washer, nut], "total": 2, "page": 1, "size": 20}
 
 
+# ---------------------------------------------------------------- CR-012 다중 후보(화면 설명용. 분할안·문구는 실제 규칙이 낸 값이 아니다)
+
+SPEC09 = {"review_id": "01JC1A4M6P8R0T2W4Y6A8C0E2G", "review_no": "rv-0010", "doc_id": "01JC1A4K5N7Q9S1V3X5Z7B9D1F", "doc_no": "doc-0010"}
+SPEC10 = {"doc_id": "01JC1B7R9T1W3Y5A7C9E1G3J5M", "doc_no": "doc-0011"}
+SINGLE_SECTIONS = {"doc_id": "01JC1C2V4X6Z8B0D2F4H6K8N0Q", "doc_no": "doc-0012"}
+UNCLASSIFIED_TABLE = {"doc_id": "01JC1D5X7Z9B1D3F5H7K9N1Q3S", "doc_no": "doc-0013"}
+SPLIT_DECIDED_AT = "2026-11-05T02:10:00+00:00"
+
+SPEC09_BLOCKS = [
+    _block("r1", "협력사: 한빛정밀", "kv"),
+    _block("r2", "견적번호 | Q-1105 | 견적일 | 2026-11-05"),
+    _block("r4", "품명=육각볼트 | 규격=M10x50 | 재질=SUS304 | 수량=100 | 단가=120", "table_row"),
+    _block("r5", "품명=육각볼트 | 규격=M8x30 | 재질=SUS304 | 수량=200 | 단가=90", "table_row"),
+    _block("r6", "품명=스프링와셔 | 규격=M8 | 수량=200 | 단가=20", "table_row"),
+    _block("r7", "품명=합계 | 수량=500 | 단가=40000", "table_row"),
+]
+SPEC09_COMMON = ["r1", "r2"]
+
+
+def _split_candidate(no: int, label: str | None, *block_ids: str) -> dict[str, Any]:
+    return {"candidate_no": no, "label": label, "block_ids": list(block_ids)}
+
+
+def split_view_table_rows() -> dict[str, Any]:
+    """spec_09 csv: 품명 칸 표 → 후보 4개(합계 행도 후보, 담당자가 뺀다). 아직 확인 전."""
+    option = {
+        "method": "table_rows", "common_block_ids": SPEC09_COMMON,
+        "candidates": [_split_candidate(1, "품명=육각볼트 | 규격=M10x50", "r4"), _split_candidate(2, "품명=육각볼트 | 규격=M8x30", "r5"),
+                       _split_candidate(3, "품명=스프링와셔 | 규격=M8", "r6"), _split_candidate(4, "품명=합계 | 수량=500", "r7")],
+    }
+    return {
+        "doc_id": SPEC09["doc_id"], "doc_no": SPEC09["doc_no"], "filename": "spec_09_mixed_table.csv", "plan_state": "proposed",
+        "recommended": "table_rows", "proposal": option, "alternative": None,
+        "reasons": [{"code": "multiple_candidates", "message": "품명 칸이 있는 표에서 부품 후보 4개를 찾았습니다. 나눌 부품을 확인해 주세요"}],
+        "blocks": SPEC09_BLOCKS, "allowed": ["split_proposal", "no_split"], "decision": None,
+    }
+
+
+SPEC10_BLOCKS = [
+    _block("b1", "협력사: 한빛정밀", "kv"),
+    _block("b2", "육각볼트·육각플랜지볼트 견적 사양. 전 품목 재질 SUS304"),
+    _block("b3", "## 육각볼트\n나사 규격 M10, 길이 50mm"),
+    _block("b4", "## 육각플랜지볼트\n나사 규격 M8, 길이 30mm, 플랜지 지름 17mm"),
+]
+
+
+def split_view_sections_confirmed() -> dict[str, Any]:
+    """spec_10 md: 제목 섹션 후보 2개를 이대로 나누기로 확인한 뒤."""
+    option = {
+        "method": "sections", "common_block_ids": ["b1", "b2"],
+        "candidates": [_split_candidate(1, "## 육각볼트", "b3"), _split_candidate(2, "## 육각플랜지볼트", "b4")],
+    }
+    return {
+        "doc_id": SPEC10["doc_id"], "doc_no": SPEC10["doc_no"], "filename": "spec_10_mixed_sections.md", "plan_state": "confirmed",
+        "recommended": "sections", "proposal": option, "alternative": None,
+        "reasons": [{"code": "multiple_candidates", "message": "같은 수준의 제목 섹션에서 부품 후보 2개를 찾았습니다. 나눌 부품을 확인해 주세요"}],
+        "blocks": SPEC10_BLOCKS, "allowed": [],
+        "decision": {"action": "split", "use": "proposal", "exclude": [], "reviewer": "kim", "decided_at": SPLIT_DECIDED_AT},
+    }
+
+
+def split_view_ambiguous_single() -> dict[str, Any]:
+    """부품 하나짜리 사양서일 수 있는 문서: 규칙은 나누지 않았고(single), 물러난 분할을 alternative로 남겼다."""
+    blocks = [
+        _block("b1", "# 육각볼트 M10 사양서"),
+        _block("b2", "## 볼트 치수\n나사 규격 M10, 길이 50mm"),
+        _block("b3", "## 볼트 재질 및 표면처리\n재질 SUS304, 표면처리 아연도금"),
+    ]
+    alternative = {
+        "method": "sections", "common_block_ids": ["b1"],
+        "candidates": [_split_candidate(1, "## 볼트 치수", "b2"), _split_candidate(2, "## 볼트 재질 및 표면처리", "b3")],
+    }
+    return {
+        "doc_id": SINGLE_SECTIONS["doc_id"], "doc_no": SINGLE_SECTIONS["doc_no"], "filename": "bolt_m10_spec.md", "plan_state": "proposed",
+        "recommended": "single", "proposal": None, "alternative": alternative,
+        "reasons": [{"code": "no_shared_property", "message": "섹션들이 같은 속성을 함께 말하지 않아 부품 하나의 사양서일 수 있습니다"}],
+        "blocks": blocks, "allowed": ["split_alternative", "no_split"], "decision": None,
+    }
+
+
+def split_view_unclassified_table() -> dict[str, Any]:
+    """부품 이름 칸을 찾지 못한 표(머리글 '내역'): 규칙은 나누지 않았고(single), 데이터 행마다 후보인 안을 alternative로 남겼다."""
+    blocks = [
+        _block("t1", "협력사: 한빛정밀", "kv"),
+        _block("t3", "내역=육각볼트 M10x50 SUS304 | 수량=100 | 단가=120", "table_row"),
+        _block("t4", "내역=스프링와셔 M8 | 수량=200 | 단가=20", "table_row"),
+        _block("t5", "내역=육각너트 M10 | 수량=100 | 단가=35", "table_row"),
+    ]
+    alternative = {
+        "method": "table_rows", "common_block_ids": ["t1"],
+        "candidates": [_split_candidate(1, "내역=육각볼트 M10x50 SUS304", "t3"), _split_candidate(2, "내역=스프링와셔 M8", "t4"),
+                       _split_candidate(3, "내역=육각너트 M10", "t5")],
+    }
+    return {
+        "doc_id": UNCLASSIFIED_TABLE["doc_id"], "doc_no": UNCLASSIFIED_TABLE["doc_no"], "filename": "quote_unnamed_columns.md",
+        "plan_state": "proposed", "recommended": "single", "proposal": None, "alternative": alternative,
+        "reasons": [{"code": "unclassified_table_rows",
+                     "message": "표에 데이터 행이 여럿 있지만 부품 이름 칸을 찾지 못해 나누지 않았습니다. 행마다 다른 부품인지 확인해 주세요."}],
+        "blocks": blocks, "allowed": ["split_alternative", "no_split"], "decision": None,
+    }
+
+
+def multi_candidate_document() -> dict[str, Any]:
+    """spec_09 후보 1의 문서 뷰(A-03). 후보 1은 검토 중이고 후보 2는 대기다."""
+    candidates = [
+        {"review_id": SPEC09["review_id"], "review_no": SPEC09["review_no"], "candidate_no": 1, "label": "품명=육각볼트 | 규격=M10x50",
+         "status": "in_review", "current_stage": "review", "class_code": "HexBolt", "part_no": None},
+        {"review_id": "01JC1A4M7Q9S1V3X5Z7B9D1F3H", "review_no": "rv-0011", "candidate_no": 2, "label": "품명=육각볼트 | 규격=M8x30",
+         "status": "uploaded", "current_stage": None, "class_code": None, "part_no": None},
+    ]
+    return {
+        **spec03_document(), **SPEC09, "filename": "spec_09_mixed_table.csv", "supplier": "SupplierB", "source_kind": "text",
+        "candidate": {"candidate_no": 1, "candidate_count": 2, "label": candidates[0]["label"], "split_method": "table_rows",
+                      "common_block_ids": SPEC09_COMMON, "supplier_part_no_withheld": True},
+        "candidates": candidates, "plan_state": "confirmed",
+    }
+
+
+SPLIT_DECISIONS: dict[str, dict[str, Any]] = {
+    "split": {"action": "split", "reviewer": "kim"},
+    "split_exclude_total": {"action": "split", "use": "proposal", "exclude": [4], "reviewer": "kim"},
+    "split_alternative": {"action": "split", "use": "alternative", "reviewer": "kim"},
+    "no_split": {"action": "no_split", "reviewer": "kim"},
+}
+
+
 def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     """파일 이름("<모델>.<이름>") → (모델, 데이터)."""
     from registry import contracts as c
@@ -1183,6 +1309,14 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
             "details": {"blockers": ["basis_check_failed"]},
         }}),
     }
+    # CR-012
+    out["DocumentView.multi_candidate"] = (DocumentView, multi_candidate_document())
+    out["SplitProposalView.spec09_table_rows"] = (c.SplitProposalView, split_view_table_rows())
+    out["SplitProposalView.spec10_sections_confirmed"] = (c.SplitProposalView, split_view_sections_confirmed())
+    out["SplitProposalView.ambiguous_single"] = (c.SplitProposalView, split_view_ambiguous_single())
+    out["SplitProposalView.unclassified_table"] = (c.SplitProposalView, split_view_unclassified_table())
+    for name, data in SPLIT_DECISIONS.items():
+        out[f"SplitDecisionIn.{name}"] = (c.SplitDecisionIn, data)
     for name, data in RESUME_EXAMPLES.items():
         out[f"ReviewDecisionIn.{name}"] = (ReviewDecisionIn, data)
     return out

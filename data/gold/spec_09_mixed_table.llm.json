@@ -1,0 +1,434 @@
+{
+  "candidates": [
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "r4",
+            "quote": "육각볼트"
+          }
+        ],
+        "reason": "품명이 '육각볼트'이고 플랜지 관련 표기는 없다.",
+        "class_code": "HexBolt",
+        "distinguishing_found": [],
+        "competing": []
+      },
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M12",
+              "unit": null,
+              "raw_text": "M12×60",
+              "block_id": "r4",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "length",
+              "presence": "stated",
+              "value": "60",
+              "unit": null,
+              "raw_text": "M12×60",
+              "block_id": "r4",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "SUS304",
+              "unit": null,
+              "raw_text": "SUS304",
+              "block_id": "r4",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "생지",
+              "unit": null,
+              "raw_text": "생지",
+              "block_id": "r4",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "strengthGrade",
+              "presence": "stated",
+              "value": "A2-70",
+              "unit": null,
+              "raw_text": "A2-70",
+              "block_id": "r4",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "widthAcrossFlats",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
+    },
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "r5",
+            "quote": "육각볼트"
+          }
+        ],
+        "reason": "품명이 '육각볼트'이고 플랜지 관련 표기는 없다.",
+        "class_code": "HexBolt",
+        "distinguishing_found": [],
+        "competing": []
+      },
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M16",
+              "unit": null,
+              "raw_text": "M16×80",
+              "block_id": "r5",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "length",
+              "presence": "stated",
+              "value": "80",
+              "unit": null,
+              "raw_text": "M16×80",
+              "block_id": "r5",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "SCM435",
+              "unit": null,
+              "raw_text": "SCM435",
+              "block_id": "r5",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "아연도금",
+              "unit": null,
+              "raw_text": "아연도금",
+              "block_id": "r5",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "strengthGrade",
+              "presence": "stated",
+              "value": "10.9",
+              "unit": null,
+              "raw_text": "10.9",
+              "block_id": "r5",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "widthAcrossFlats",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
+    },
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "r6",
+            "quote": "육각볼트"
+          }
+        ],
+        "reason": "품명이 '육각볼트'이고 플랜지 관련 표기는 없다.",
+        "class_code": "HexBolt",
+        "distinguishing_found": [],
+        "competing": []
+      },
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M12",
+              "unit": null,
+              "raw_text": "M12 x 60",
+              "block_id": "r6",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "length",
+              "presence": "stated",
+              "value": "60",
+              "unit": null,
+              "raw_text": "M12 x 60",
+              "block_id": "r6",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "STS304",
+              "unit": null,
+              "raw_text": "STS304",
+              "block_id": "r6",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "생지",
+              "unit": null,
+              "raw_text": "생지",
+              "block_id": "r6",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "strengthGrade",
+              "presence": "stated",
+              "value": "A2-70",
+              "unit": null,
+              "raw_text": "A2-70",
+              "block_id": "r6",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "widthAcrossFlats",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
+    },
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "r7",
+            "quote": "육각플랜지볼트"
+          },
+          {
+            "block_id": "r7",
+            "quote": "플랜지 지름 21mm"
+          }
+        ],
+        "reason": "품명이 '육각플랜지볼트'이고 플랜지 지름이 적혀 있다.",
+        "class_code": "HexFlangeBolt",
+        "distinguishing_found": [
+          {
+            "prop_key": "flangeDiameter",
+            "quote": {
+              "block_id": "r7",
+              "quote": "플랜지 지름 21mm"
+            }
+          }
+        ],
+        "competing": []
+      },
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M10",
+              "unit": null,
+              "raw_text": "M10×30",
+              "block_id": "r7",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "length",
+              "presence": "stated",
+              "value": "30",
+              "unit": null,
+              "raw_text": "M10×30",
+              "block_id": "r7",
+              "confidence": 0.8,
+              "ambiguous": false,
+              "note": "복합 표기에서 분해"
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "SUS304",
+              "unit": null,
+              "raw_text": "SUS304",
+              "block_id": "r7",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "아연도금",
+              "unit": null,
+              "raw_text": "아연도금",
+              "block_id": "r7",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "flangeDiameter",
+              "presence": "stated",
+              "value": "21",
+              "unit": "mm",
+              "raw_text": "21mm",
+              "block_id": "r7",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "strengthGrade",
+              "presence": "stated",
+              "value": "A2-70",
+              "unit": null,
+              "raw_text": "A2-70",
+              "block_id": "r7",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "widthAcrossFlats",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
+    },
+    {
+      "class_mapping": {
+        "evidence": [
+          {
+            "block_id": "r8",
+            "quote": "스프링와셔"
+          }
+        ],
+        "reason": "품명이 '스프링와셔'로 볼트가 아니라 이 온톨로지의 어느 클래스에도 맞지 않는다.",
+        "class_code": null,
+        "distinguishing_found": [],
+        "competing": []
+      },
+      "extract": []
+    }
+  ]
+}

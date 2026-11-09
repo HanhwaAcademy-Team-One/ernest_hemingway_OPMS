@@ -30,7 +30,7 @@ from registry.sources.local import LocalSourceStore
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.product_repo import ProductRepo
-from tests.conftest import TEST_ENV, part_no_format
+from tests.conftest import TEST_ENV, part_no_format, with_auto_confirm
 from tests.fakes import FakeGraphBuilder, proposal_deps
 
 SPECS = PROJECT_ROOT / "data" / "specs"
@@ -81,8 +81,11 @@ class Api:
         return self.draft(doc.json()["review_id"])
 
 
-def settings() -> Settings:
-    return load_settings(environ=TEST_ENV, dotenv_path=None)
+def settings(*, auto_confirm: bool = False, resolve_ambiguous: bool = False) -> Settings:
+    """auto_confirm: 애매함 없는 분할의 자동 확정(11/09)을 켠다. resolve_ambiguous: 애매한 분할도 규칙의 추천대로 넘긴다(auto_confirm이
+    켜져 있어야 뜻이 있다). 기본은 둘 다 끈 수동 확인 경로다(tests/conftest.with_auto_confirm)."""
+    return with_auto_confirm(load_settings(environ=TEST_ENV, dotenv_path=None), enabled=auto_confirm,
+                             resolve_ambiguous=resolve_ambiguous)
 
 
 @dataclass
@@ -93,10 +96,11 @@ class ApiFactory:
     def __call__(self, llm: LLM | None = None, *, products: ProductRepo | None = None, max_queue: int = 20,
                  on_stage: Callable[[str, str], None] | None = None,
                  node_overrides: dict[str, Any] | None = None,
-                 ontology_versions: OntologyVersionDeps | None = None) -> Api:
-        conf = settings()
+                 ontology_versions: OntologyVersionDeps | None = None, auto_confirm: bool = False,
+                 resolve_ambiguous: bool = False) -> Api:
+        conf = settings(auto_confirm=auto_confirm, resolve_ambiguous=resolve_ambiguous)
         ctx = RegistryContext(
-            settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload),
+            settings=conf, ontology=ONTOLOGY, parsers=build_parsers(conf.upload, conf.split),
             ops=SqlOpsRepo(f"sqlite:///{(self.work_dir / f'ops-{len(self.opened)}.sqlite').as_posix()}"),
             products=products or InMemoryProductRepo.from_seed(ONTOLOGY.compiled, PROJECT_ROOT / "data" / "seed",
                                                                fmt=part_no_format()),

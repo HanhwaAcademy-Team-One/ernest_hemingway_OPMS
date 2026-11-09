@@ -1,0 +1,82 @@
+{
+  "doc_id": "01JC1D5X7Z9B1D3F5H7K9N1Q3S",
+  "doc_no": "doc-0013",
+  "filename": "quote_unnamed_columns.md",
+  "plan_state": "proposed",
+  "recommended": "single",
+  "proposal": null,
+  "alternative": {
+    "method": "table_rows",
+    "candidates": [
+      {
+        "candidate_no": 1,
+        "label": "내역=육각볼트 M10x50 SUS304",
+        "block_ids": [
+          "t3"
+        ]
+      },
+      {
+        "candidate_no": 2,
+        "label": "내역=스프링와셔 M8",
+        "block_ids": [
+          "t4"
+        ]
+      },
+      {
+        "candidate_no": 3,
+        "label": "내역=육각너트 M10",
+        "block_ids": [
+          "t5"
+        ]
+      }
+    ],
+    "common_block_ids": [
+      "t1"
+    ]
+  },
+  "reasons": [
+    {
+      "code": "unclassified_table_rows",
+      "message": "표에 데이터 행이 여럿 있지만 부품 이름 칸을 찾지 못해 나누지 않았습니다. 행마다 다른 부품인지 확인해 주세요."
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "t1",
+      "kind": "kv",
+      "text": "협력사: 한빛정밀",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "t3",
+      "kind": "table_row",
+      "text": "내역=육각볼트 M10x50 SUS304 | 수량=100 | 단가=120",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "t4",
+      "kind": "table_row",
+      "text": "내역=스프링와셔 M8 | 수량=200 | 단가=20",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "t5",
+      "kind": "table_row",
+      "text": "내역=육각너트 M10 | 수량=100 | 단가=35",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "allowed": [
+    "split_alternative",
+    "no_split"
+  ],
+  "decision": null
+}

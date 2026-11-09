@@ -2,6 +2,7 @@
 // 에이전트 판정(CR-012)도 서버 값(review_reasons.agent_assessment)을 그리기만 한다. 화면은 판정하지 않는다.
 import { Link } from 'react-router-dom';
 import type { AgentAssessment, DocumentView, DuplicatePreview, ReasonItem, RecheckHint } from '../../contract.gen';
+import CandidateTag from '../../components/CandidateTag';
 import { Icon, btnClass, formatDate } from '../../components/ui';
 import { reviewPath } from '../../lib/paths';
 import { ProposalBadge } from '../review/ProposalPanel';
@@ -104,6 +105,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       <td className="py-space-md px-space-md font-body-md-bold">
         <div className="flex items-center gap-space-xs flex-wrap">
           <span className="break-all">{doc.filename}</span>
+          <CandidateTag candidate={doc.candidate} />
           <AgentBadge assessment={reasons?.agent_assessment} />
           <ProposalBadge state={doc.proposal_state} />
           <RecheckBadge hint={doc.recheck} />

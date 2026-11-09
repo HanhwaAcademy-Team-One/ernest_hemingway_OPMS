@@ -68,6 +68,14 @@ def test_xlsx_magic(settings: Settings) -> None:
     assert check_document("A.TXT", b"plain", settings.upload) == "txt"
 
 
+def test_csv_is_accepted_and_named_in_the_rejection_messages(settings: Settings) -> None:
+    assert check_document("견적.CSV", "품명,규격\n".encode(), settings.upload) == "csv"
+    for name in ("a.pdf", "a.zip"):
+        with pytest.raises(UploadRejected) as exc:
+            check_name(name, settings.upload)
+        assert "csv" in str(exc.value)
+
+
 def test_display_name_strips_unicode_category_c() -> None:
     """후속(db 사소): 제어·서식(양방향 제어, 영폭 문자) 문자를 지운다. 확장자 위장을 표시 이름에 남기지 않는다."""
     rlo, zwsp, bom = chr(0x202E), chr(0x200B), chr(0xFEFF)

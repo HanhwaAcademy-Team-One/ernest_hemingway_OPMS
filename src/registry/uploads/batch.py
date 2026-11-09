@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from registry.config import UploadSettings
-from registry.text_safety import is_hidden
+from registry.text_safety import is_category_c, is_hidden
 from registry.uploads.policy import ALLOWED_EXTENSIONS, FALLBACK_NAME, XLSX_MAGIC, ext_of
 
 BatchKind = Literal["archive", "folder"]
@@ -107,7 +107,7 @@ def normalize_path(name: str, max_path_chars: int) -> str | None:
 
 def masked_name(name: str, max_path_chars: int) -> str:
     """정규화할 수 없던 이름의 표시값(BatchSkipView.path): 범주 C 문자를 '?'로 바꾸고 max_path_chars로 자른다."""
-    text = "".join(MASK_CHAR if unicodedata.category(ch).startswith("C") else ch for ch in name)
+    text = "".join(MASK_CHAR if is_category_c(ch) else ch for ch in name)
     return text[:max_path_chars]
 
 

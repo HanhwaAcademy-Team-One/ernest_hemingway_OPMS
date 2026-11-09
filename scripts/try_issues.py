@@ -21,6 +21,7 @@ from registry.graph import build_graph
 from registry.issues import ISSUE_CODES
 from registry.lifecycle import active_issues
 from registry.llm.client import CallBudget, get_chat_model
+from registry.llm.gold_llm import single_form_stems
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.service import start_run
@@ -46,7 +47,7 @@ def run_once(stem: str, skip: set[str]) -> tuple[list[str], list[str]]:
                                                                 fmt=settings.part_no.to_format()),
                           ops=SqlOpsRepo("sqlite://"),
                           llm=get_chat_model(settings), llm_budget=CallBudget(settings.llm.max_calls_per_invocation),
-                          parsers=build_parsers(settings.upload), review_mode="interrupt")
+                          parsers=build_parsers(settings.upload, settings.split), review_mode="interrupt")
     graph = build_graph().compile(checkpointer=InMemorySaver())
     result = start_run(graph, ctx, SPEC_DIR / gold["source"], supplier=gold["inputs"]["supplier"],
                        supplier_part_no=gold["inputs"]["supplier_part_no"])
@@ -62,7 +63,8 @@ def main() -> int:
     parser.add_argument("--skip-stages", default="dedupe", help="비교에서 뺄 단계(쉼표로 구분)")
     args = parser.parse_args()
     skip = {s for s in args.skip_stages.split(",") if s}
-    stems = args.spec or sorted(p.stem for p in GOLD_DIR.glob("*.json") if not p.name.endswith(".llm.json"))
+    stems = single_form_stems(args.spec or sorted(p.stem for p in GOLD_DIR.glob("*.json") if not p.name.endswith(".llm.json")),
+                              GOLD_DIR, print)
     print(f"모델 {get_settings().LLM_MODEL}, {len(stems)}건 × {args.rounds}회, 비교에서 뺀 단계: {sorted(skip) or '없음'}")
     print("| 사양서 | 회 | gold | 실제 | 일치 |\n| --- | --- | --- | --- | --- |")
     mismatches = 0

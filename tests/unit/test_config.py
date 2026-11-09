@@ -164,7 +164,7 @@ PROPOSAL_SECTION = {  # 설계서 3절 #storage의 처음 값
     "max_calls": 2, "max_blocks": 200, "max_chars": 20000, "max_new_classes": 3, "max_new_properties": 8,
     "max_new_concepts": 12, "max_terms_per_target": 5, "max_label_length": 40, "max_definition_length": 200,
     "max_reason_length": 500, "min_quote_chars": 4, "max_quote_chars": 300, "max_llm_output_bytes": 65536,
-    "auto_request": False,  # KAN-88(D26, 승인된 사양 변경으로 더한 키. 11/05 리뷰 뒤 기본 꺼짐)
+    "auto_request": True,  # KAN-88(D26, 승인된 사양 변경으로 더한 키. 11/05 리뷰 뒤 꺼짐 → KAN-88 후속에서 켜짐)
 }
 
 
@@ -208,9 +208,10 @@ def test_auto_request_must_be_bool(tmp_path: Path, value: str) -> None:
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
 
 
-def test_auto_request_can_be_turned_on(tmp_path: Path) -> None:
-    path = _with_proposal(tmp_path, _proposal_yaml(auto_request="true"))
-    assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).ontology_proposal.auto_request is True
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+def test_auto_request_can_be_turned_on_and_off(tmp_path: Path, value: str, expected: bool) -> None:
+    path = _with_proposal(tmp_path, _proposal_yaml(auto_request=value))
+    assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).ontology_proposal.auto_request is expected
 
 
 def test_min_quote_chars_above_max_is_rejected(tmp_path: Path) -> None:
@@ -794,3 +795,61 @@ def test_max_waiting_must_leave_room_in_the_queue(tmp_path: Path, value: str, ok
         return
     with pytest.raises(ValidationError, match="max_queue"):
         load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None)
+
+
+def test_split_section_has_the_cr012_defaults(settings: Settings) -> None:
+    s = settings.split
+    assert (s.enabled, s.max_candidates, s.min_header_property_terms, s.label_max_chars, s.confirm_stale_days) == (True, 50, 2, 40, 7)
+    assert {"품명", "자재명", "제품명", "Item Name"} <= set(s.item_name_headers)  # Q6
+    assert not {"규격", "품번", "Part No.", "Material"} & set(s.item_name_headers)  # 치수·번호·재질 칸이 많다
+    assert {"품명 및 규격", "품명/규격", "Product Name", "Description of goods"} <= set(s.item_name_headers)  # 칸 전체 일치 판정용 확장
+
+
+@pytest.mark.parametrize("words", ["[]", "[품명, '-']", "[a]"])
+def test_split_item_name_headers_reject_empty_and_short_words(tmp_path: Path, words: str) -> None:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(re.sub(r"item_name_headers: \[.*?\]", f"item_name_headers: {words}", text, count=1), encoding="utf-8")
+    with pytest.raises(ValidationError, match="item_name_headers"):
+        load_settings(environ=TEST_ENV, settings_path=bad, dotenv_path=None)
+
+
+def test_split_max_candidates_matches_the_contract_limit(settings: Settings) -> None:
+    from registry.contracts import SPLIT_EXCLUDE_MAX
+
+    assert settings.split.max_candidates == SPLIT_EXCLUDE_MAX
+
+
+def test_split_auto_confirm_is_on_in_the_deployed_settings() -> None:
+    """운영 기본값은 켠 상태다(사용자 결정 11/09). 테스트의 settings 픽스처는 수동 확인 경로를 보려고 끈다(tests/conftest.with_auto_confirm)."""
+    auto = load_settings(environ=TEST_ENV, dotenv_path=None).split.auto_confirm
+    assert (auto.enabled, auto.max_candidates, auto.resolve_ambiguous) == (True, 50, True)
+
+
+def _with_auto_confirm(tmp_path: Path, block: str) -> Path:
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    bad = tmp_path / "settings.yaml"
+    bad.write_text(re.sub(r"  auto_confirm:\n(?:    .*\n)+", block, text, count=1), encoding="utf-8")
+    assert bad.read_text(encoding="utf-8") != text
+    return bad
+
+
+@pytest.mark.parametrize(("block", "match"), [
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 51\n    resolve_ambiguous: true\n", "split.max_candidates"),  # 후보 상한을 넘을 수 없다
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 0\n    resolve_ambiguous: true\n", "max_candidates"),
+    ("  auto_confirm:\n    enabled: 1\n    max_candidates: 50\n    resolve_ambiguous: true\n", "enabled"),
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 50\n    resolve_ambiguous: true\n    allow_reasons: [hidden_headings]\n",
+     "allow_reasons"),
+    ("  auto_confirm:\n    enabled: true\n    resolve_ambiguous: true\n", "max_candidates"),
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 50\n", "resolve_ambiguous"),  # 켜고 끄는 키라 빠뜨릴 수 없다
+    ("  auto_confirm:\n    enabled: true\n    max_candidates: 50\n    resolve_ambiguous: 1\n", "resolve_ambiguous"),
+])
+def test_split_auto_confirm_only_tightens(tmp_path: Path, block: str, match: str) -> None:
+    with pytest.raises(ValidationError, match=match):
+        load_settings(environ=TEST_ENV, settings_path=_with_auto_confirm(tmp_path, block), dotenv_path=None)
+
+
+def test_split_auto_confirm_can_be_tightened(tmp_path: Path) -> None:
+    path = _with_auto_confirm(tmp_path, "  auto_confirm:\n    enabled: false\n    max_candidates: 5\n    resolve_ambiguous: false\n")
+    auto = load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).split.auto_confirm
+    assert (auto.enabled, auto.max_candidates, auto.resolve_ambiguous) == (False, 5, False)

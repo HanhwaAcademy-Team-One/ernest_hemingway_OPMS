@@ -5,6 +5,11 @@
 - checkpoints가 묶음(parse·llm·normalize·dedupe) → 체크포인트 형식이고, 한 번만 나와야 하는 체크포인트가 한 번만 있는가
 - 정답 필드와 checkpoints가 서로 맞는가(props = normalize 값, expected_issue_codes = issues_by_stage, duplicate_of = dedupe 1순위)
 - .llm.json이 schemas.py로 검증되고(모르는 키 없이), 모든 인용·raw_text가 원문과 parse.must_contain의 같은 블록에 있는가
+
+한 문서에 부품이 여럿인 사양서(CR-012 4.9절)의 gold는 다중 후보 형식이다: 최상위는 source·inputs·plan·candidates뿐이고,
+정답 필드와 checkpoints는 candidates의 항목(후보 번호 순)에 있다. plan이 후보 수·번호·블록 id(겹침 없음)를 맞추고,
+후보마다 위의 검사를 그대로 돈다. .llm.json도 {"candidates": [{class_mapping, extract}, …]}이고 항목 수가 .json의 candidates와 같다.
+두 형식은 섞을 수 없다.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import openpyxl
 import yaml
@@ -23,12 +28,20 @@ from pydantic import BaseModel, ValidationError
 from registry.config import PROJECT_ROOT
 from registry.graph import NODES
 from registry.issues import ISSUE_CODES
+from registry.llm.gold_llm import is_multi_candidate
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
 from registry.ontology.compile import compile_ontology
 from registry.ontology.compiled import CompiledOntology
+from registry.split.model import OptionMethod
 
 GOLD_KEYS = ["source", "inputs", "class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict",
              "traps", "checkpoints"]
+GOLD_MULTI_KEYS = ["source", "inputs", "plan", "candidates"]  # 다중 후보 형식의 최상위 키
+CANDIDATE_KEYS = ["candidate_no", *GOLD_KEYS[2:]]  # candidates 항목의 키: 단일 형식의 정답 필드와 checkpoints
+PLAN_KEYS = ["method", "candidate_count", "recommended", "reasons", "needs_confirmation", "candidates"]
+PLAN_CANDIDATE_KEYS = ["candidate_no", "block_ids", "common_block_ids", "label"]
+PLAN_METHODS = set(get_args(OptionMethod))  # 분할로 나뉘는 방법(single 제외). split.model이 원본이다
+LLM_SINGLE_KEYS = {"class_mapping", "extract"}
 BUNDLES = ["parse", "llm", "normalize", "dedupe"]
 # 단계별 이슈를 검사하는 묶음(그 단계를 맡은 Step). 정답지에 그 묶음이 없으면(저신뢰 경로) 마지막 묶음에 둔다
 ISSUE_STAGE_BUNDLE = {"map_class": "llm", "extract": "llm", "normalize": "normalize", "validate": "normalize",
@@ -109,12 +122,16 @@ class GoldChecker:
         gold_dir = self.root / "data" / "gold"
         gold = json.loads((gold_dir / f"{stem}.json").read_text(encoding="utf-8"))
         llm = json.loads((gold_dir / f"{stem}.llm.json").read_text(encoding="utf-8"))
-        if list(gold) != GOLD_KEYS:
+        form = gold_form(gold)
+        if form == "mixed":
+            self.err(stem, f"단일 형식과 다중 후보 형식의 키가 섞여 있다: {list(gold)}")
+            return
+        if form not in ("single", "multi"):
             self.err(stem, f"키가 형식과 다르다: {list(gold)}")
             return
-        if not self.check_bundles(stem, gold["checkpoints"]):
+        if llm_form(llm) != form:
+            self.err(stem, f".llm.json 키 {sorted(llm)}이(가) {form} 형식 gold와 맞지 않는다")
             return
-        gold = {**gold, "checkpoints": merged(gold["checkpoints"])}
         spec_path = self.root / "data" / "specs" / gold["source"]
         if spec_path.stem != stem:
             self.err(stem, f"source {gold['source']}가 파일 이름과 다르다")
@@ -122,14 +139,78 @@ class GoldChecker:
         supplier = gold["inputs"]["supplier"]
         if supplier is not None and supplier not in self.suppliers:
             self.err(stem, f"inputs.supplier {supplier}이(가) suppliers.yaml에 없다")
+        if form == "single":
+            self.check_entry(stem, gold, llm, source_text(spec_path))
+        else:
+            self.check_multi(stem, gold, llm, source_text(spec_path))
+
+    def check_multi(self, stem: str, gold: dict[str, Any], llm: dict[str, Any], source: str) -> None:
+        """다중 후보 형식: plan을 맞추고, 후보마다 단일 형식과 같은 검사를 돈다(오류 위치는 '<사양서>#<후보 번호>')."""
+        entries = gold["candidates"]
+        blocks_of = self.check_plan(stem, gold["plan"], entries)
+        if len(llm["candidates"]) != len(entries):
+            self.err(stem, f".llm.json candidates {len(llm['candidates'])}개가 gold candidates {len(entries)}개와 다르다")
+            return
+        for entry, answers in zip(entries, llm["candidates"], strict=True):
+            where = f"{stem}#{entry.get('candidate_no')}"
+            if list(entry) != CANDIDATE_KEYS:
+                self.err(where, f"후보 항목의 키가 형식과 다르다: {list(entry)}")
+                continue
+            one = {"source": gold["source"], "inputs": gold["inputs"],
+                   **{k: v for k, v in entry.items() if k != "candidate_no"}}
+            self.check_entry(where, one, answers, source)
+            known = blocks_of.get(entry["candidate_no"])
+            if known is not None and (outside := sorted(self.must_contain_ids(one) - known)):
+                self.err(where, f"parse.must_contain의 블록 {outside}이(가) plan의 자기·공통 블록에 없다")
+
+    def check_plan(self, stem: str, plan: dict[str, Any], entries: list[dict[str, Any]]) -> dict[int, set[str]]:
+        """plan의 형식·후보 수·번호(1..N)·블록 id를 본다. 후보 번호 → 그 후보가 보는 블록 id(자기 + 공통)."""
+        if list(plan) != PLAN_KEYS:
+            self.err(stem, f"plan 키가 형식과 다르다: {list(plan)}")
+            return {}
+        if plan["method"] not in PLAN_METHODS:
+            self.err(stem, f"plan.method {plan['method']!r}은(는) {sorted(PLAN_METHODS)} 중 하나여야 한다")
+        if not isinstance(plan["needs_confirmation"], bool) or not isinstance(plan["reasons"], list):
+            self.err(stem, "plan.needs_confirmation은 불리언, plan.reasons는 목록이어야 한다")
+        rows = plan["candidates"]
+        count = len(rows)
+        if plan["candidate_count"] != count:
+            self.err(stem, f"plan.candidate_count {plan['candidate_count']}이(가) plan.candidates {count}개와 다르다")
+        if [r.get("candidate_no") for r in rows] != list(range(1, count + 1)):
+            self.err(stem, "plan.candidates의 번호가 1..N 순서가 아니다")
+        if [e.get("candidate_no") for e in entries] != list(range(1, count + 1)):
+            self.err(stem, f"candidates의 번호·개수({len(entries)}개)가 plan.candidates({count}개)와 다르다")
+        if bad := [r.get("candidate_no") for r in rows if list(r) != PLAN_CANDIDATE_KEYS]:
+            self.err(stem, f"plan.candidates {bad}의 키가 {PLAN_CANDIDATE_KEYS}가 아니다")
+            return {}
+        own = [b for r in rows for b in r["block_ids"]]
+        if dup := sorted({b for b in own if own.count(b) > 1}):
+            self.err(stem, f"plan의 자기 블록 {dup}이(가) 여러 후보에 겹친다")
+        for row in rows:
+            if shared := sorted(set(row["block_ids"]) & set(row["common_block_ids"])):
+                self.err(stem, f"plan 후보 {row['candidate_no']}의 자기 블록과 공통 블록이 겹친다: {shared}")
+            if other := sorted((set(own) & set(row["common_block_ids"])) - set(row["block_ids"])):
+                self.err(stem, f"plan 후보 {row['candidate_no']}의 공통 블록 {other}이(가) 다른 후보의 자기 블록이다")
+        return {r["candidate_no"]: set(r["block_ids"]) | set(r["common_block_ids"]) for r in rows}
+
+    @staticmethod
+    def must_contain_ids(gold: dict[str, Any]) -> set[str]:
+        return {b["block_id"] for bundle in gold["checkpoints"].values()
+                for b in bundle.get("parse", {}).get("must_contain", [])}
+
+    def check_entry(self, where: str, gold: dict[str, Any], llm: dict[str, Any], source: str) -> None:
+        """정답 필드와 checkpoints를 가진 gold 한 건(단일 형식의 사양서 하나, 또는 다중 형식의 후보 하나)."""
+        if not self.check_bundles(where, gold["checkpoints"]):
+            return
+        gold = {**gold, "checkpoints": merged(gold["checkpoints"])}
         class_code = gold["class_code"]
         if class_code is not None and not self.snapshot.is_leaf(class_code):
-            self.err(stem, f"class_code {class_code}이(가) 리프 클래스가 아니다")
+            self.err(where, f"class_code {class_code}이(가) 리프 클래스가 아니다")
             return
         specs = {s["prop_key"]: s for s in self.snapshot.property_specs(class_code)} if class_code else {}
-        self.check_answers(stem, gold, specs)
-        self.check_checkpoints(stem, gold, specs)
-        self.check_llm(stem, gold, llm, specs, source_text(spec_path))
+        self.check_answers(where, gold, specs)
+        self.check_checkpoints(where, gold, specs)
+        self.check_llm(where, gold, llm, specs, source)
 
     def check_bundles(self, stem: str, bundles: dict[str, dict[str, Any]]) -> bool:
         if list(bundles) != [b for b in BUNDLES if b in bundles]:
@@ -288,6 +369,25 @@ class GoldChecker:
                     self.err(where, f"{p.prop_key}: value {p.value!r}이(가) 원문 그대로가 아니다")
             if out.supplier_part_no is not None:
                 quoted(f"{where}.supplier_part_no", out.supplier_part_no.block_id, out.supplier_part_no.raw_text)
+
+
+def gold_form(gold: dict[str, Any]) -> str:
+    """gold .json의 형식: single(정답 필드가 최상위) · multi(candidates 항목) · mixed(두 형식의 키가 섞임) · unknown."""
+    keys = list(gold)
+    if keys == GOLD_KEYS:
+        return "single"
+    if keys == GOLD_MULTI_KEYS:
+        return "multi"
+    if is_multi_candidate(gold) and set(keys) & set(GOLD_KEYS[2:]):
+        return "mixed"
+    return "unknown"
+
+
+def llm_form(llm: dict[str, Any]) -> str:
+    """.llm.json의 형식: 최상위 두 키(single) 또는 candidates 하나(multi)."""
+    if set(llm) == LLM_SINGLE_KEYS:
+        return "single"
+    return "multi" if set(llm) == {"candidates"} else "unknown"
 
 
 def merged(bundles: dict[str, dict[str, Any]]) -> dict[str, Any]:

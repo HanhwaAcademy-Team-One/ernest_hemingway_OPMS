@@ -27,6 +27,7 @@ from registry.context import RegistryContext, require
 from registry.evidence import in_block, squash
 from registry.issues import make_issue
 from registry.llm.client import CallBudget, SettingsChatModel, get_chat_model
+from registry.llm.gold_llm import single_form_stems
 from registry.llm.schemas import ExtractionOutput
 from registry.nodes.extract import extract, safeguard
 from registry.nodes.map_class import map_class
@@ -45,7 +46,7 @@ SCRIPT_CALL_LIMIT = 10_000  # 스크립트는 노드를 직접 부른다. 실행
 def make_context() -> RegistryContext:
     settings = get_settings()
     return RegistryContext(settings=settings, ontology=FileOntologySource(PROJECT_ROOT / "ontology"),
-                           parsers=build_parsers(settings.upload), llm=get_chat_model(settings),
+                           parsers=build_parsers(settings.upload, settings.split), llm=get_chat_model(settings),
                            llm_budget=CallBudget(SCRIPT_CALL_LIMIT))
 
 
@@ -155,7 +156,8 @@ def main() -> int:
     ctx = make_context()
     model = ctx.llm
     assert isinstance(model, SettingsChatModel)
-    stems = args.spec or sorted(p.name.removesuffix(".json") for p in GOLD_DIR.glob("*.json") if ".llm." not in p.name)
+    stems = single_form_stems(args.spec or sorted(p.name.removesuffix(".json") for p in GOLD_DIR.glob("*.json")
+                                                  if ".llm." not in p.name), GOLD_DIR, print)
     print(f"모델 {model.model}, 설정 {model.params}, {len(stems)}건 × {args.rounds}회")
     passed: dict[str, int] = {}
     try:

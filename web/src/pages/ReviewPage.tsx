@@ -4,6 +4,7 @@
 // 클래스 패널의 기본 선택은 서버 값 class_suggestion, '사람이 지정' 표시는 class_assignment만 본다.
 // 중복 다시 확인(CR-004 A-19)은 서버 값 resume_actions에 recheck가 있을 때만 그리고, 재확인 띠는 document.recheck가 있을 때만 그린다.
 // 결정 이력(A-20)은 화면 진입 때와 재개 결과 뒤에 읽는다. 검토 대기가 아닌 상태에서도 펼친 채로 보인다.
+// 여러 부품이 든 문서(CR-012)면 머리에 '후보 n/N', 같은 문서의 후보 표(A-03), 협력사 품번 미사용 안내를 서버 값(document.candidate)으로 그린다.
 // 모든 재개·제안 요청(A-05·A-06·A-07·A-12·A-13·A-17·A-19)의 reviewer는 머리의 이름 칸 값이다(CR-010 J9). 비면 요청을 막고 칸에 초점을 준다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -12,10 +13,12 @@ import {
   setDraftClass, waitForAction, waitForProposal
 } from '../api/client';
 import type { ActionView, DraftView, IssueView } from '../contract.gen';
+import CandidateTag from '../components/CandidateTag';
 import ReviewerNameField from '../components/ReviewerNameField';
 import { Button, ErrorBanner, Icon, asError, btnClass, editableValue, useToast, type ShownError } from '../components/ui';
 import { useReviewerName } from '../lib/reviewerName';
 import { partPath } from '../lib/paths';
+import CandidatePanel from './review/CandidatePanel';
 import ClassPanel from './review/ClassPanel';
 import DuplicatePanel from './review/DuplicatePanel';
 import HistoryPanel from './review/HistoryPanel';
@@ -277,6 +280,7 @@ export default function ReviewPage() {
               <span className="font-tabular-data text-primary">{d.review_no}</span>
               <span className="text-outline">·</span>
               <span className="truncate">{d.document.filename}</span>
+              <CandidateTag candidate={d.document.candidate} />
               <span className="px-1.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {d.review_round}</span>
             </div>
             <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm flex-wrap">
@@ -306,6 +310,17 @@ export default function ReviewPage() {
       </header>
 
       <ErrorBanner error={error} />
+
+      {d.document.candidate && (
+        <>
+          <CandidatePanel docId={d.document.doc_id} currentReviewId={d.review_id} />
+          {d.document.candidate.supplier_part_no_withheld && (
+            <div role="note" className="p-space-md rounded-lg bg-status-proc-soft text-on-surface font-body-sm text-body-sm flex items-center gap-space-sm">
+              <Icon name="info" className="text-status-proc" />여러 부품이 든 문서라 협력사 품번(업로드 입력값·문서 표기)으로 중복을 찾지 않았습니다. 속성으로만 비교했습니다
+            </div>
+          )}
+        </>
+      )}
 
       {d.pending_edits_stale && (
         <div role="status" className="p-space-md rounded-lg bg-status-review-soft text-on-surface font-body-sm text-body-sm flex items-center gap-space-sm">

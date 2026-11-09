@@ -17,8 +17,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of
 from registry.parsing.base import build_parsers
 from registry.proposals.check import (
-    ProposalCheck, ProposalCheckItem, apply_draft, cap_check, check_proposal, check_with_virtual, rejected_char,
-    source_of,
+    LINT_HINTS, ProposalCheck, ProposalCheckItem, apply_draft, cap_check, check_proposal, check_with_virtual,
+    rejected_char, source_of,
 )
 from registry.proposals.draft import HIDDEN_CHARS, DroppedItem, ProposalDraft, json_bytes
 from tests.ontology_util import BASE
@@ -391,6 +391,33 @@ def test_lint_errors_are_reported_as_is(change: Any, code: str, target: str, set
     assert result.status == "invalid" and target in targets(result, code)
 
 
+def wrench_bolt(*, with_marker: bool) -> dict[str, Any]:
+    """기존 리프 HexBolt와 같은 부모(Bolt) 아래의 렌치볼트. 속성은 같고 머리 모양만 다르다. with_marker면 육각 구멍 치수를
+    새 구분 속성(decimal mm)으로 더하고 제약도 둔다(플랜지볼트가 flangeDiameter로 구분되는 방식)."""
+    raw: dict[str, Any] = {"target_class": "HexSocketBolt", "reason": "육각 구멍 볼트다.", "concepts": [], "properties": [],
+                           "classes": [new_class("HexSocketBolt", "Bolt")], "constraints": []}
+    if with_marker:
+        raw["classes"][0]["distinguishing"] = ["socketSize"]
+        raw["properties"] = [{"key": "socketSize", "label_ko": "육각 구멍 치수", "label_en": None, "datatype": "decimal",
+                              "canonical_unit": "mm", "scheme": None, "quote": quote()}]
+        raw["constraints"] = [constraint("HexSocketBolt", "socketSize", True)]
+    return raw
+
+
+def test_sibling_leaf_without_a_new_marker_is_blocked_by_l5_with_a_hint(settings: Settings) -> None:
+    result = run(wrench_bolt(with_marker=False), settings)
+    assert result.status == "invalid" and targets(result, "lint:L5") == {"Class:HexSocketBolt"}
+    (item,) = (i for i in result.errors if i.code == "lint:L5")
+    assert "HexBolt" in item.message and item.message.endswith(LINT_HINTS["L5"])
+    assert "구분 속성을 추가해 제안을 다시 만드세요" in item.message
+
+
+def test_sibling_leaf_with_a_new_marker_passes(settings: Settings) -> None:
+    result = run(wrench_bolt(with_marker=True), settings)
+    assert result.status == "draft" and result.errors == []
+    assert not any(w.code.startswith("lint:L") for w in result.warnings)
+
+
 def test_new_lint_warnings_only(settings: Settings) -> None:
     raw = nut_draft()
     raw["classes"][1]["definition"] = ""
@@ -466,7 +493,7 @@ def test_new_sibling_leaf_changes_sibling_markers_and_is_allowed(settings: Setti
 
 
 def test_rank_impacts_on_reference_documents(settings: Settings) -> None:
-    blocks = build_parsers(settings.upload).parse(FIXTURES / "nut_spec.md")
+    blocks = build_parsers(settings.upload, settings.split).parse(FIXTURES / "nut_spec.md")
     result = run(nut_draft(), settings, reference_docs={"nut_spec": blocks})
     assert result.impacts == ["참고 문서 nut_spec: 표기가 맞는 후보가 [] → ['HexNut']로 바뀐다"]
 

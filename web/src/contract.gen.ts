@@ -12,6 +12,7 @@ export interface RegistryApi {
   ReviewQueueQuery?: ReviewQueueQuery;
   PartSearchIn?: PartSearchIn;
   ProposalDecisionIn?: ProposalDecisionIn;
+  SplitDecisionIn?: SplitDecisionIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -40,6 +41,7 @@ export interface RegistryApi {
   ProposalGraphView?: ProposalGraphView;
   ProposalDecisionResult?: ProposalDecisionResult;
   OntologyProposalPage?: OntologyProposalPage;
+  SplitProposalView?: SplitProposalView;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -203,6 +205,21 @@ export interface ProposalDecisionIn {
   expected_status: "draft" | "accepted" | "declined";
   expected_digest: string;
   comment?: string;
+}
+/**
+ * A-37 요청.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SplitDecisionIn".
+ */
+export interface SplitDecisionIn {
+  action: "split" | "no_split";
+  use?: "proposal" | "alternative";
+  /**
+   * @maxItems 50
+   */
+  exclude?: number[];
+  reviewer: string;
 }
 /**
  * review 노드가 interrupt(payload)로 내보내는 값.
@@ -416,6 +433,9 @@ export interface DocumentView {
   source_kind: ("text" | "spreadsheet") | null;
   batch: UploadBatchRef | null;
   relative_path: string | null;
+  candidate: CandidateInfo | null;
+  candidates: CandidateSummary[];
+  plan_state: ("proposed" | "confirmed") | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -547,6 +567,36 @@ export interface UploadBatchRef {
   batch_id: string;
   kind: "archive" | "folder";
   filename: string;
+}
+/**
+ * 한 문서에서 나온 여러 후보 중 이 검토 건의 자리(CR-012). 후보가 2개 이상인 문서만 채운다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "CandidateInfo".
+ */
+export interface CandidateInfo {
+  candidate_no: number;
+  candidate_count: number;
+  label: string | null;
+  split_method: "table_rows" | "sections";
+  common_block_ids: string[];
+  supplier_part_no_withheld: boolean;
+}
+/**
+ * A-03에서 같은 문서의 후보를 한 줄로 보인다(CR-012).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "CandidateSummary".
+ */
+export interface CandidateSummary {
+  review_id: string;
+  review_no: string;
+  candidate_no: number;
+  label: string | null;
+  status: "uploaded" | "processing" | "in_review" | "needs_review" | "registered" | "rejected" | "failed";
+  current_stage: ("upload" | "parse" | "map_class" | "extract" | "validate" | "dedupe" | "review" | "register") | null;
+  class_code: string | null;
+  part_no: string | null;
 }
 /**
  * A-17·A-18. 온톨로지 변경 제안 한 건(운영 DB ontology_proposal). 화면은 문자열을 텍스트로만 그린다(E42).
@@ -1603,4 +1653,69 @@ export interface ProposalSummaryCounts {
   terms: number;
   check_errors: number;
   check_warnings: number;
+}
+/**
+ * A-36. 여러 부품일 수 있는 문서의 분할안(운영 DB plan_proposal).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SplitProposalView".
+ */
+export interface SplitProposalView {
+  doc_id: string;
+  doc_no: string;
+  filename: string;
+  plan_state: "proposed" | "confirmed";
+  recommended: "table_rows" | "sections" | "single";
+  proposal: SplitOptionView | null;
+  alternative: SplitOptionView | null;
+  reasons: SplitReason[];
+  blocks: BlockView[];
+  allowed: ("split_proposal" | "split_alternative" | "no_split")[];
+  decision: SplitDecisionRecord | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SplitOptionView".
+ */
+export interface SplitOptionView {
+  method: "table_rows" | "sections";
+  candidates: SplitCandidateView[];
+  common_block_ids: string[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SplitCandidateView".
+ */
+export interface SplitCandidateView {
+  candidate_no: number;
+  label: string | null;
+  block_ids: string[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SplitReason".
+ */
+export interface SplitReason {
+  code:
+    | "multiple_candidates"
+    | "multiple_part_tables"
+    | "table_and_sections"
+    | "hidden_headings"
+    | "no_shared_property"
+    | "class_rows_without_item_column"
+    | "unclassified_table_rows";
+  message: string;
+}
+/**
+ * 확인된 분할안에서 무엇을 골랐는지·누가·언제.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SplitDecisionRecord".
+ */
+export interface SplitDecisionRecord {
+  action: "split" | "no_split";
+  use: "proposal" | "alternative";
+  exclude: number[];
+  reviewer: string;
+  decided_at: string;
 }

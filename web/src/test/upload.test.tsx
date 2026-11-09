@@ -360,3 +360,23 @@ describe('올리는 중 화면을 떠나면', () => {
     expect(screen.queryByText('처리 현황 화면')).toBeNull();
   });
 });
+
+// csv 업로드(CR-012 M12). 허용 형식 판단은 서버가 최종이고, 화면은 같은 목록으로 미리 거른다
+describe('업로드 화면 csv 선택(CR-012)', () => {
+  it('파일 선택 칸이 csv를 받고, csv 파일은 지원 형식 행이 된다', async () => {
+    const input = await renderUpload();
+    expect(input.accept.split(',')).toContain('.csv');
+    await userEvent.upload(input, fileOf('quote_2611.csv'));
+    expect(rowCount()).toBe(1);
+    expect(screen.getByText('CSV / 견적서·BOM')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(1개\)/ })).toBeEnabled();
+  });
+
+  it('지원하지 않는 형식은 오류 행이 되고 처리 대상에서 빠진다', async () => {
+    const input = await renderUpload();
+    await userEvent.setup({ applyAccept: false }).upload(input, fileOf('drawing.pdf'));
+    expect(screen.getByText('지원하지 않는 형식')).toBeInTheDocument();
+    expect(screen.getByText('지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(0개\)/ })).toBeDisabled();
+  });
+});

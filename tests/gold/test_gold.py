@@ -5,6 +5,10 @@
 normalize·dedupe 묶음이 없다).
 final_answers는 정답 필드(class_code, props …)를 그 묶음에서 검사하라는 표시다.
 
+여러 부품 사양서(spec_09·10, CR-012 4.9절)는 후보마다 같은 검사를 하고(id `spec_09-c3-dedupe`), 문서 단위 plan 묶음이 확인 전
+분할안(방법·후보 수·블록 id·reasons·확인 필요·표시 이름)을 gold plan과 비교한다. 표시 이름은 표 행 후보가 첫 블록 텍스트, 제목 섹션
+후보가 제목 글자(마크다운 `#` 표시 없이)다.
+
 비교 규칙
 - 객체는 gold에 적은 키만 비교한다(부분 일치). 목록은 길이와 순서까지 같아야 한다
 - normalize는 속성 키 집합이 같아야 한다
@@ -19,9 +23,25 @@ from typing import Any
 
 import pytest
 
+from registry.config import load_settings
 from registry.lifecycle import active_issues
+from registry.llm.gold_llm import GoldLLM
+from registry.parsing.base import build_parsers
+from registry.split import needs_confirmation
 from registry.state import Issue
-from tests.gold.conftest import BUNDLES, GOLD_STAGES, SPECS, GoldRun, load_gold
+from tests.conftest import TEST_ENV
+from tests.gold.conftest import (
+    BUNDLES,
+    GOLD_STAGES,
+    MULTI_SPECS,
+    PLAN_BUNDLE,
+    SPEC_DIR,
+    SPECS,
+    GoldRun,
+    MultiGoldRun,
+    gold_candidates,
+    load_gold,
+)
 
 FLOAT_TOLERANCE = 1e-9  # gold의 숫자는 규칙대로 반올림한 값이다. 부동소수 표현 차이만 허용한다
 
@@ -149,47 +169,117 @@ def check_bundle(run: GoldRun, bundle: str) -> list[str]:
     return [e for name, expected in run.gold["checkpoints"][bundle].items() for e in CHECKS[name](run, expected)]
 
 
-def bundle_label(spec: str, bundle: str) -> str:
-    """실패·XPASS 메시지에 쓰는 '사양서 · 묶음(체크포인트 목록)'."""
-    return f"{spec} · {bundle} 묶음({', '.join(load_gold(spec)['checkpoints'][bundle])})"
+def bundle_label(spec: str, bundle: str, candidate_no: int | None = None) -> str:
+    """실패·XPASS 메시지에 쓰는 '사양서(후보) · 묶음(체크포인트 목록)'."""
+    item = gold_candidates(spec)[0 if candidate_no is None else candidate_no - 1]
+    who = spec if candidate_no is None else f"{spec} 후보 {candidate_no}"
+    return f"{who} · {bundle} 묶음({', '.join(item['checkpoints'][bundle])})"
 
 
 def bundle_params() -> list[Any]:
-    """정답지에 있는 (사양서, 묶음)만. GOLD_STAGES에 없는 묶음은 xfail(strict=True).
+    """정답지에 있는 (사양서, 묶음)만. 여러 부품 사양서는 후보마다(id `spec_09-c3-dedupe`). GOLD_STAGES에 없는 묶음은 xfail(strict=True).
     XPASS(아직 켜지 않은 묶음이 통과)면 어느 체크포인트가 미리 맞았는지 사유에 보인다."""
-    def xfail(spec: str, bundle: str) -> Any:
+    def xfail(spec: str, bundle: str, number: int | None) -> Any:
         return pytest.mark.xfail(
-            strict=True, reason=f"{bundle_label(spec, bundle)}: 아직 이 묶음을 맡은 Step 전(GOLD_STAGES에 없음)")
+            strict=True, reason=f"{bundle_label(spec, bundle, number)}: 아직 이 묶음을 맡은 Step 전(GOLD_STAGES에 없음)")
 
-    return [pytest.param(spec, bundle, id=f"{spec}-{bundle}",
-                         marks=() if bundle in GOLD_STAGES else xfail(spec, bundle))
-            for spec in SPECS for bundle in load_gold(spec)["checkpoints"]]
+    return [pytest.param(spec, bundle, number, id=f"{spec}-{bundle}" if number is None else f"{spec}-c{number}-{bundle}",
+                         marks=() if bundle in GOLD_STAGES else xfail(spec, bundle, number))
+            for spec, number in candidate_params() for bundle in gold_candidates(spec)[0 if number is None else number - 1]["checkpoints"]]
+
+
+def candidate_params() -> list[tuple[str, int | None]]:
+    """(사양서, 후보 번호). 단일 형식 사양서의 후보 번호는 None이다."""
+    return [*((spec, None) for spec in SPECS),
+            *((spec, int(item["candidate_no"])) for spec in MULTI_SPECS for item in gold_candidates(spec))]
+
+
+def plan_actual(run: MultiGoldRun) -> dict[str, Any]:
+    """운영 DB에 기록된 분할안(확인 전)을 gold plan과 같은 모양으로 꾸민다. method·후보는 권고한 안(split)이다."""
+    option = run.proposal.split
+    assert option is not None, "분할안에 나눌 안(split)이 없다"
+    return {"method": option.method, "candidate_count": len(option.candidates), "recommended": run.proposal.recommended,
+            "reasons": list(run.proposal.reasons), "needs_confirmation": needs_confirmation(run.proposal),
+            "candidates": [{"candidate_no": c.candidate_no, "block_ids": c.block_ids, "common_block_ids": c.common_block_ids,
+                            "label": c.label} for c in option.candidates]}
 
 
 def test_gold_files_exist() -> None:
-    assert len(SPECS) == 8
+    assert (len(SPECS), len(MULTI_SPECS)) == (8, 2)  # 단일 형식 8 + 다중 후보 형식 2(spec_09·spec_10)
 
 
-@pytest.mark.parametrize("spec", SPECS)
+@pytest.mark.parametrize("spec", [*SPECS, *MULTI_SPECS])
 def test_bundles_and_checkpoints_are_known(spec: str) -> None:
-    checkpoints = load_gold(spec)["checkpoints"]
-    assert list(checkpoints) == [b for b in BUNDLES if b in checkpoints]
-    names = [name for bundle in checkpoints.values() for name in bundle]
-    assert set(names) <= set(CHECKS)
-    for once in ("parse", "map_class", "path", "allowed_actions", "final_answers"):
-        assert names.count(once) == 1, once
+    """다중 후보 사양서는 후보마다 같은 검사를 한다."""
+    for item in gold_candidates(spec):
+        checkpoints = item["checkpoints"]
+        assert list(checkpoints) == [b for b in BUNDLES if b in checkpoints]
+        names = [name for bundle in checkpoints.values() for name in bundle]
+        assert set(names) <= set(CHECKS)
+        for once in ("parse", "map_class", "path", "allowed_actions", "final_answers"):
+            assert names.count(once) == 1, once
 
 
-@pytest.mark.parametrize("spec", SPECS)
-def test_runs_to_first_review(spec: str, gold_run: Callable[[str], GoldRun]) -> None:
-    """묶음과 상관없이 실행 환경 자체는 항상 동작해야 한다(xfail이 환경 고장을 가리지 않게)."""
-    run = gold_run(spec)
+@pytest.mark.parametrize("spec", MULTI_SPECS)
+def test_multi_plan_matches_the_parsed_document(spec: str) -> None:
+    """서비스 없이 본다: gold plan의 블록 id가 실제 파서가 내는 id이고, 자기 블록과 공통 블록이 문서 전체를 나누며,
+    후보가 보는 블록(자기 + 공통, 원문 순서)이 그 후보의 parse 기대값을 만족한다."""
+    gold = load_gold(spec)
+    settings = load_settings(environ=TEST_ENV, dotenv_path=None)
+    blocks = build_parsers(settings.upload, settings.split).parse(SPEC_DIR / gold["source"])
+    ids = [b["block_id"] for b in blocks]
+    rows = gold["plan"]["candidates"]
+    common = rows[0]["common_block_ids"]
+    assert all(row["common_block_ids"] == common for row in rows)
+    assert sorted([*(b for row in rows for b in row["block_ids"]), *common], key=ids.index) == ids
+    for row, item in zip(rows, gold_candidates(spec), strict=True):
+        visible = [b for b in blocks if b["block_id"] in {*row["block_ids"], *row["common_block_ids"]}]
+        run = GoldRun(gold=item, llm=GoldLLM({}), state={"blocks": visible}, payload=None, path=[])
+        assert check_bundle(run, "parse") == []
+        first = next(b for b in blocks if b["block_id"] == row["block_ids"][0])
+        if gold["plan"]["method"] == "table_rows":  # 표 행 후보의 표시 이름은 첫 블록 텍스트. 제목 섹션 후보는 제목 글자(test_gold_plan이 본다)
+            assert row["label"] == first["text"][:settings.split.label_max_chars]
+        else:
+            assert row["label"] in first["text"]
+
+
+@pytest.mark.parametrize(("spec", "number"), candidate_params(),
+                         ids=[spec if n is None else f"{spec}-c{n}" for spec, n in candidate_params()])
+def test_runs_to_first_review(spec: str, number: int | None, gold_run: Callable[..., GoldRun]) -> None:
+    """묶음과 상관없이 실행 환경 자체는 항상 동작해야 한다(xfail이 환경 고장을 가리지 않게). 여러 부품 사양서는 후보마다.
+    분할 확인(spec_01~08은 확인 없이 처리됨)도 여기서 본다: 그래프를 돌린 실행이 분할 확인 대기로 끝나지 않았다."""
+    run = gold_run(spec, number)
     assert run.payload is not None, "첫 검토 interrupt에서 멈추지 않았다"
     assert run.path[-1] == "review"
     assert run.state["status"] == "in_review"
+    assert not run.plan_pending
+    assert run.candidate_no == number
 
 
-@pytest.mark.parametrize(("spec", "bundle"), bundle_params())
-def test_gold(spec: str, bundle: str, gold_run: Callable[[str], GoldRun]) -> None:
-    errors = check_bundle(gold_run(spec), bundle)
-    assert not errors, f"{bundle_label(spec, bundle)}\n" + "\n".join(errors)
+@pytest.mark.parametrize(("spec", "bundle", "number"), bundle_params())
+def test_gold(spec: str, bundle: str, number: int | None, gold_run: Callable[..., GoldRun]) -> None:
+    errors = check_bundle(gold_run(spec, number), bundle)
+    assert not errors, f"{bundle_label(spec, bundle, number)}\n" + "\n".join(errors)
+
+
+# ---------------------------------------------------------------- 여러 부품 사양서: plan 묶음과 분할 확인(CR-012 4.9절·v1.4)
+
+
+@pytest.mark.parametrize("spec", MULTI_SPECS)
+def test_multi_spec_waits_for_confirmation_before_anything_is_created(
+        spec: str, gold_multi_run: Callable[[str], MultiGoldRun]) -> None:
+    """spec_09·10은 확인 없이 진행하지 않는다: 첫 시작은 확인 대기(uploaded)로 끝나고, 형제 검토 건도 체크포인트도 없다."""
+    run = gold_multi_run(spec)
+    assert (run.first.status, run.first.plan_pending, run.first.payload) == ("uploaded", True, None)
+    assert run.tasks_before_confirm == 1 and not run.thread_before_confirm
+
+
+@pytest.mark.parametrize("spec", [pytest.param(spec, id=spec, marks=() if PLAN_BUNDLE in GOLD_STAGES else pytest.mark.xfail(
+    strict=True, reason=f"{spec} · plan 묶음: 아직 이 묶음을 맡은 Step 전(GOLD_STAGES에 없음)")) for spec in MULTI_SPECS])
+def test_gold_plan(spec: str, gold_multi_run: Callable[[str], MultiGoldRun]) -> None:
+    """plan 묶음: 실제 분할안(방법·후보 수·블록 id·reasons·확인 필요·표시 이름)이 gold plan과 같고, 확정 계획의 후보가 분할안의 안과 같다."""
+    run = gold_multi_run(spec)
+    errors = diff(run.gold["plan"], plan_actual(run), "plan")
+    assert run.proposal.split is not None and run.plan.candidates == run.proposal.split.candidates
+    assert (run.plan.method, len(run.plan.candidates)) == (run.gold["plan"]["method"], run.gold["plan"]["candidate_count"])
+    assert not errors, f"{spec} · plan 묶음\n" + "\n".join(errors)

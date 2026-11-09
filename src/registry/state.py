@@ -85,6 +85,9 @@ class PipelineState(TypedDict, total=False):
     review_id: str                 # = thread_id. ULID("01JBX3…"). 표시 번호 review_no("rv-0001")는 운영 DB에만
     doc_id: str                    # ULID. 표시 번호 doc_no("doc-0001")는 운영 DB에만
     source_path: str
+    candidate_no: int | None       # 그래프 입력(CR-012). 한 문서에서 이 검토 건이 맡은 부품의 번호. 계획이 없거나 single이면 넣지 않는다. 노드는 쓰지 않는다
+    candidate_block_ids: list[str] # 그래프 입력(CR-012). 이 후보 자신의 블록 id(원문 순서). parse가 이 블록과 common_block_ids만 남긴다. 노드는 쓰지 않는다
+    common_block_ids: list[str]    # 그래프 입력(CR-012). 모든 후보가 함께 보는 공통 블록 id. map_class가 표기 신호에서 뺀다. 노드는 쓰지 않는다
     supplier: str | None           # 입력. data/seed/suppliers.yaml의 코드. 사내 문서면 None
     supplier_part_no: str | None   # 입력. 없으면 문서에서 읽은 값을 쓴다
     doc_supplier_part_no: DocField | None       # 03 extract가 문서에서 읽은 값

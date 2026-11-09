@@ -14,10 +14,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from registry.ontology.terms import normalize_term, term_in_text
+from registry.ontology.terms import MIN_TERM_LENGTH, normalize_term, term_in_text  # MIN_TERM_LENGTH는 이 경로로도 가져온다
 
 Level = Literal["error", "warning"]
-MIN_TERM_LENGTH = 2  # property_seen이 무시하는 짧은 표기의 기준(PRD 10.5절 '정규화 후 2자 미만')
 
 
 class _Frozen(BaseModel):
@@ -323,6 +322,14 @@ class CompiledOntology(_Frozen):
         terms = [t for t in spec.terms if len(t) >= MIN_TERM_LENGTH]
         texts = [b["text"] if isinstance(b, dict) else str(b) for b in blocks]
         return any(term_in_text(term, text) for term in terms for text in texts)
+
+    def class_terms(self) -> list[str]:
+        """조상을 포함한 모든 클래스의 표기(정규화된 값, 중복 없이 정렬). 문서 분할이 제목·행의 클래스 언급을 찾는 데 쓴다."""
+        return sorted({t for cls in self.classes.values() for t in cls.terms})
+
+    def property_terms(self) -> list[str]:
+        """모든 속성의 표기(중복 없이 정렬). 정규화 후 MIN_TERM_LENGTH자 미만 표기는 오탐이 많아 뺀다(property_seen과 같은 기준)."""
+        return sorted({t for spec in self.properties.values() for t in spec.terms if len(t) >= MIN_TERM_LENGTH})
 
     def validate(self, class_code: str, props: dict[str, Any]) -> list[Any]:
         """PRD 10.5절 검사표. 반환은 stage=validate 이슈 목록."""
