@@ -1,56 +1,48 @@
-// 처리 현황의 '문서' 보기(KAN-114, 예전 처리 현황 S-02). 상태 거르기는 왼쪽 필터 패널, 거르기 자체는 서버(A-11)가 한다
+// 처리 현황의 '문서' 보기(KAN-114, 예전 처리 현황 S-02). 상태 거르기는 왼쪽 필터 패널, 거르기 자체는 서버(A-11)가 한다.
+// 파일명을 누르면 그 줄의 다음 화면으로 간다(검토·이력·분할 확인·실패). 처리 시작·다시 처리 같은 요청은 작업 칸 단추로만 한다
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { downloadDocumentSource, listDocuments, processDocument } from '../../api/client';
 import type { DocumentPage, DocumentView, UploadBatchRef } from '../../contract.gen';
-import CandidateTag from '../../components/CandidateTag';
 import {
-  Button, DownloadButton, ErrorBanner, Icon, STAGE_LABELS, STAGE_ORDER, StageBar, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
+  Button, DownloadButton, ErrorBanner, Icon, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
 } from '../../components/ui';
-import { partPath, reviewPath, splitPath } from '../../lib/paths';
+import { failurePath, partPath, reviewPath, splitPath } from '../../lib/paths';
 import BatchModal from '../BatchModal';
-import { useColumns, type ColumnDef } from '../../lib/columns';
-import { ColumnMenu } from './ColumnMenu';
 import { FacetPanel, FacetRadioGroup, type FacetOption } from './FacetPanel';
 
 const POLL_MS = 2000;
 const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
-const TOTAL = STAGE_ORDER.length;
+const COLUMNS = 5; // 문서 · 파일명 · 상태 · 업로드 일시 · 작업(빈 줄·불러오는 중 줄의 colSpan)
 type DocStatus = DocumentView['status'];
 
-const ROW: Record<DocStatus, { icon: string; iconCls: string; rowCls: string; tone: string }> = {
-  uploaded: { icon: 'draft', iconCls: 'text-primary', rowCls: '', tone: 'text-status-proc' },
-  processing: { icon: 'draft', iconCls: 'text-primary', rowCls: '', tone: 'text-status-proc' },
-  failed: { icon: 'error_outline', iconCls: 'text-status-err', rowCls: 'bg-status-err-soft/10', tone: 'text-status-err' },
-  in_review: { icon: 'assignment_turned_in', iconCls: 'text-status-review', rowCls: 'bg-status-review-soft/20', tone: 'text-status-review' },
-  needs_review: { icon: 'pause_circle', iconCls: 'text-status-review', rowCls: '', tone: 'text-status-review' },
-  rejected: { icon: 'block', iconCls: 'text-status-err', rowCls: '', tone: 'text-status-err' },
-  registered: { icon: 'verified', iconCls: 'text-status-ok', rowCls: '', tone: 'text-status-ok' }
+const ROW: Record<DocStatus, { icon: string; iconCls: string; rowCls: string }> = {
+  uploaded: { icon: 'draft', iconCls: 'text-primary', rowCls: '' },
+  processing: { icon: 'draft', iconCls: 'text-primary', rowCls: '' },
+  failed: { icon: 'error_outline', iconCls: 'text-status-err', rowCls: 'bg-status-err-soft/10' },
+  in_review: { icon: 'assignment_turned_in', iconCls: 'text-status-review', rowCls: 'bg-status-review-soft/20' },
+  needs_review: { icon: 'pause_circle', iconCls: 'text-status-review', rowCls: '' },
+  rejected: { icon: 'block', iconCls: 'text-status-err', rowCls: '' },
+  registered: { icon: 'verified', iconCls: 'text-status-ok', rowCls: '' }
 };
 
-function detail(d: DocumentView): [string, string] {
-  // 분할 확인 대기 문서의 후보 1은 uploaded지만 자동으로 시작하지 않는다(서버 plan_state)
-  if (d.status === 'uploaded' && d.plan_state === 'proposed') return ['분할 확인 대기', '여러 부품일 수 있어 분할안을 확인한 뒤 처리합니다'];
-  const stage = d.current_stage ?? 'upload';
-  const n = STAGE_ORDER.indexOf(stage) + 1;
+/** 파일명을 눌렀을 때 갈 곳. 화면 이동만 하고, 시작 대기·처리 중은 갈 곳이 없어 일반 글자다.
+ *  실패는 그 줄의 값(실패 단계·오류 문장)을 함께 넘긴다: 여러 후보 문서의 둘째 이후 후보는 다시 읽을 API가 없다(A-03은 첫 후보) */
+function fileLink(d: DocumentView): { to: string; state?: { doc: DocumentView } } | null {
+  if (d.plan_state === 'proposed') return { to: splitPath(d.doc_id) };
   switch (d.status) {
-    case 'processing': return [`${n}/${TOTAL} ${STAGE_LABELS[stage]} 중`, d.last_action ? '검토 결정을 반영하는 중입니다' : '처리 중인 단계는 2초마다 갱신됩니다'];
-    case 'uploaded': return ['처리 대기', '대기열에 자리가 나면 자동으로 시작합니다'];
-    case 'failed': return [`${n}/${TOTAL} ${STAGE_LABELS[stage]} 실패`, `"${d.failed_reason ?? '원인 미상'}"`];
-    case 'in_review': return [`${n}/${TOTAL} 담당자 검토 대기`, `검토 라운드 ${d.review_round} · 검토 화면에서 확인 후 승인하세요`];
-    case 'needs_review': return ['자동 평가에서 보류', '오류가 남아 승인하지 않았습니다'];
-    case 'rejected': return ['반려됨', `검토 ${d.review_no}`];
-    case 'registered': return [`${TOTAL}/${TOTAL} 등록 완료`, d.part_no ? `품번 ${d.part_no}에 등록됨` : ''];
+    case 'in_review':
+    case 'needs_review':
+    case 'registered':
+    case 'rejected':
+      return { to: reviewPath(d.review_id) }; // 검토 대기가 아니면 검토 화면이 이력을 펼쳐 보인다
+    case 'failed':
+      return { to: failurePath(d.doc_id, d.review_id), state: { doc: d } };
+    default:
+      return null;
   }
 }
 
-function progress(d: DocumentView): [string, string] {
-  const done = d.stages.filter((s) => s.state === 'done').length;
-  if (d.status === 'failed') return [`Stage ${done + 1} / ${TOTAL} (중단)`, 'FAIL'];
-  if (d.status === 'in_review') return [`Stage ${done + 1} / ${TOTAL} (검토 필요)`, `${Math.round((done / TOTAL) * 100)}%`];
-  if (d.status === 'registered' || d.status === 'rejected') return [`Stage ${TOTAL} / ${TOTAL} (완료)`, '100%'];
-  return [`Stage ${Math.min(done + 1, TOTAL)} / ${TOTAL}`, `${Math.round((done / TOTAL) * 100)}%`];
-}
 
 // 필터 패널의 '상태' 선택지(KAN-114, 상태 카드를 대신한다). 거르기는 서버(A-11 status)가 한다.
 // 시작 대기(uploaded)는 서버가 대기열에 자리가 나면 자동으로 시작하므로(KAN-96) 처리 중과 따로 센다
@@ -64,17 +56,6 @@ const FILTERS: { status: DocStatus; label: string; dot: string }[] = [
 ];
 /** 주소의 status 값. 모르는 값이면 '전체'(null)로 본다 */
 const asFilter = (v: string | null): DocStatus | null => FILTERS.find((f) => f.status === v)?.status ?? null;
-// 표 칸(KAN-114 칸 설정). 파일명·작업은 행을 알아보고 단추를 누르는 칸이라 숨길 수 없다
-type DocColumn = 'doc' | 'file' | 'progress' | 'stage' | 'status' | 'uploaded' | 'actions';
-const DOC_COLUMNS: ColumnDef<DocColumn>[] = [
-  { key: 'doc', label: '문서' },
-  { key: 'file', label: '파일명', fixed: true },
-  { key: 'progress', label: '진행 상태' },
-  { key: 'stage', label: '현재 단계' },
-  { key: 'status', label: '상태' },
-  { key: 'uploaded', label: '업로드 일시' },
-  { key: 'actions', label: '작업', fixed: true }
-];
 // 분할 확인 대기 문서는 사람이 확인해야 움직이므로 자동 갱신 대상이 아니다
 const hasActive = (p: DocumentPage | null) =>
   !!p?.items.some((d) => d.status === 'processing' || (d.status === 'uploaded' && d.plan_state !== 'proposed'));
@@ -95,7 +76,6 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
   const closeBatch = useCallback(() => setBatch(null), []);
   const navigate = useNavigate();
-  const cols = useColumns('docs', DOC_COLUMNS);
 
   // 마지막으로 보낸 목록 요청만 화면에 쓴다. 폴링·새로고침·처리 시작 뒤 다시 읽기가 겹치면 늦게 도착한 이전 응답이
   // 새 목록(처리 중)을 덮고 폴링까지 끄기 때문이다(ProposalReviewPage의 seq와 같은 방식)
@@ -214,31 +194,26 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
               <span className="font-headline-sm text-headline-sm text-on-surface">문서 처리 대기열</span>
               <span className="px-space-xs py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
             </div>
-            <div className="flex items-center gap-space-md">
-              <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
-                <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
-                <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
-              </div>
-              <ColumnMenu columns={cols} />
+            <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+              <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
+              <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
-                  {cols.shown('doc') && <th className="py-space-sm px-space-md font-semibold">문서</th>}
+                  <th className="py-space-sm px-space-md font-semibold">문서</th>
                   <th className="py-space-sm px-space-md font-semibold">파일명</th>
-                  {cols.shown('progress') && <th className="py-space-sm px-space-md font-semibold w-64">진행 상태 ({TOTAL} STAGES)</th>}
-                  {cols.shown('stage') && <th className="py-space-sm px-space-md font-semibold">현재 단계</th>}
-                  {cols.shown('status') && <th className="py-space-sm px-space-md font-semibold text-center">상태</th>}
-                  {cols.shown('uploaded') && <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>}
+                  <th className="py-space-sm px-space-md font-semibold text-center">상태</th>
+                  <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>
                   <th className="py-space-sm px-space-md font-semibold text-right">작업</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-container text-body-md font-body-md">
-                {!docs && <tr><td colSpan={cols.count} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
+                {!docs && <tr><td colSpan={COLUMNS} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
                 {docs?.length === 0 && (
-                  <tr><td colSpan={cols.count} className="py-space-lg px-space-md text-center text-on-surface-variant">
+                  <tr><td colSpan={COLUMNS} className="py-space-lg px-space-md text-center text-on-surface-variant">
                     {status ? (
                       <span className="inline-flex items-center gap-space-sm flex-wrap justify-center">
                         이 상태의 문서가 없습니다
@@ -249,22 +224,20 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                 )}
                 {list.map((d) => {
                   const r = ROW[d.status];
-                  const [title, sub] = detail(d);
-                  const [stageText, pct] = progress(d);
+                  const link = fileLink(d);
                   return (
                     <tr key={d.review_id} className={`hover:bg-slate-bg transition-colors ${r.rowCls}`}>
-                      {cols.shown('doc') && (
-                        <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
-                          <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
-                          <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
-                        </td>
-                      )}
+                      <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
+                        <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
+                        <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
+                      </td>
                       <td className="py-space-md px-space-md">
                         <div className="flex flex-col">
-                          <div className="flex items-center gap-space-xs flex-wrap">
-                            <span className="font-body-md-bold text-body-md-bold text-on-surface">{d.filename}</span>
-                            <CandidateTag candidate={d.candidate} />
-                          </div>
+                          {link ? (
+                            <Link to={link.to} state={link.state} className="self-start font-body-md-bold text-body-md-bold text-on-surface hover:text-primary hover:underline break-all">{d.filename}</Link>
+                          ) : (
+                            <span className="font-body-md-bold text-body-md-bold text-on-surface break-all">{d.filename}</span>
+                          )}
                           {d.relative_path && <span className="font-tabular-data text-label-sm text-on-surface-variant break-all">{d.relative_path}</span>}
                           <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
                           {d.batch && (
@@ -275,29 +248,8 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                           )}
                         </div>
                       </td>
-                      {cols.shown('progress') && (
-                        <td className="py-space-md px-space-md">
-                          <div className="flex flex-col gap-space-xs">
-                            <div className="flex items-center justify-between font-label-sm text-label-sm">
-                              <span className={`font-semibold ${r.tone}`}>{stageText}</span>
-                              <span className={`font-tabular-data ${d.status === 'processing' ? 'text-outline' : r.tone}`}>{pct}</span>
-                            </div>
-                            <StageBar stages={d.stages} status={d.status} />
-                          </div>
-                        </td>
-                      )}
-                      {cols.shown('stage') && (
-                        <td className="py-space-md px-space-md">
-                          <div className="flex flex-col">
-                            <span className={`font-body-md-bold flex items-center gap-space-xs ${r.tone}`}>
-                              {d.status === 'processing' && <Icon name="refresh" size={16} className="animate-spin" />}{title}
-                            </span>
-                            <span className={`font-label-sm text-label-sm ${d.status === 'failed' ? 'text-status-err' : 'text-outline'}`}>{sub}</span>
-                          </div>
-                        </td>
-                      )}
-                      {cols.shown('status') && <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>}
-                      {cols.shown('uploaded') && <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>}
+                      <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>
+                      <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>
                       <td className="py-space-md px-space-md text-right whitespace-nowrap">
                         {d.source_kind !== null && (
                           <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />

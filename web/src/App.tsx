@@ -9,6 +9,7 @@ import VersionsPage from './pages/ontology/VersionsPage';
 import PartsPage from './pages/PartsPage';
 import ProductsPage from './pages/ProductsPage';
 import ReviewPage from './pages/ReviewPage';
+import FailurePage from './pages/FailurePage';
 import SplitPage from './pages/SplitPage';
 import StatusPage from './pages/StatusPage';
 
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/upload" element={<Navigate to="/documents" replace />} />
         <Route path="/documents" element={<StatusPage />} />
         <Route path="/documents/:docId/split" element={<SplitPage />} />
+        <Route path="/documents/:docId/failure" element={<FailurePage />} />
         <Route path="/review" element={<ReviewQueueRedirect />} />
         <Route path="/review/:reviewId" element={<ReviewPage />} />
         <Route path="/parts" element={<PartsPage />} />

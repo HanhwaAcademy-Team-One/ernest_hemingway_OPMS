@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentPage, DocumentView, ReviewQueuePage as ReviewQueuePageView, SplitProposalView, UploadBatchView } from '../contract.gen';
+import FailurePage from '../pages/FailurePage';
 import StatusPage from '../pages/StatusPage';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -177,7 +178,7 @@ describe('문서 현황 목록 순서·연타·전체 수', () => {
     slow.open();
     await new Promise((r) => setTimeout(r, 50)); // 늦은 응답이 처리될 틈
     expect(within(rowOf(1)).queryByRole('button', { name: '이 문서 처리' })).toBeNull();
-    expect(within(rowOf(1)).getByText(/검토 결정을 반영하는 중입니다|처리 중인 단계는/)).toBeInTheDocument();
+    expect(within(rowOf(1)).getByText('처리 중')).toBeInTheDocument(); // 상태 칩(KAN-114: 현재 단계 칸 삭제)
     expect(screen.getByText(/자동 갱신 중/)).toBeInTheDocument();
   });
 
@@ -250,10 +251,10 @@ describe('문서 현황 시작 대기(KAN-96)', () => {
     expect(option('처리 중')).toHaveAccessibleDescription('1');
   });
 
-  it('시작 대기만 있어도 자동 갱신하고, 행에 자동으로 시작한다고 안내한다', async () => {
+  it('시작 대기만 있어도 자동 갱신한다(행 안내 문구는 현재 단계 칸과 함께 없앴다, KAN-114)', async () => {
     await render1([page([docOf(1, 'uploaded')])]);
     expect(screen.getByText(/자동 갱신 중/)).toBeInTheDocument();
-    expect(within(rowOf(1)).getByText('대기열에 자리가 나면 자동으로 시작합니다')).toBeInTheDocument();
+    expect(within(rowOf(1)).getByText('업로드됨')).toBeInTheDocument();
   });
 
   it('처리 시작이 409면(자동 시작이 먼저 시작했다) 오류 띠 없이 목록을 다시 읽는다', async () => {
@@ -377,8 +378,8 @@ describe('문서 현황의 분할 확인(CR-012)', () => {
     const row = within((await screen.findByText(table.filename)).closest('tr') as HTMLElement);
     expect(row.getByText('분할 확인 필요')).toBeInTheDocument();
     expect(row.queryByRole('button', { name: '이 문서 처리' })).toBeNull();
-    expect(row.getByText('분할 확인 대기')).toBeInTheDocument();
     expect(row.getByRole('link', { name: '분할 확인' })).toHaveAttribute('href', `/documents/${table.doc_id}/split`);
+    expect(row.getByRole('link', { name: table.filename })).toHaveAttribute('href', `/documents/${table.doc_id}/split`); // 파일명도 분할 확인으로(KAN-114)
     const plain = within(screen.getByText('plain.md').closest('tr') as HTMLElement);
     expect(plain.getByRole('button', { name: '이 문서 처리' })).toBeInTheDocument();
     expect(plain.queryByText('분할 확인 필요')).toBeNull();
@@ -564,5 +565,64 @@ describe('문서 현황 보기 전환(KAN-114)', () => {
     await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
     await waitFor(() => expect(queueReads(calls)).toHaveLength(2));
     expect(queueReads(calls).map((c) => c.path)).toEqual(['/review-queue?tab=approvable', '/review-queue?tab=approvable']);
+  });
+});
+
+// 문서 보기의 칸과 파일명(KAN-114 추가 기능 2). 칸은 고정 5칸이고, 파일명은 그 줄의 다음 화면으로 가는 링크다(화면 이동만, 요청은 작업 칸 단추로)
+describe('문서 현황 칸·파일명(KAN-114)', () => {
+  const rows: DocumentView[] = [
+    docOf(1, 'uploaded'), docOf(2, 'processing'), docOf(3, 'in_review'), docOf(4, 'needs_review'),
+    docOf(5, 'registered', { part_no: 'P-00000000001' }), docOf(6, 'rejected'), docOf(7, 'failed', { failed_reason: '추출 실패', current_stage: 'extract' })
+  ];
+  const renderRows = async () => {
+    // 실패 화면은 원문(A-25)·이력(A-20)만 읽는다. A-03(/status) 경로가 없으므로 다시 읽으면 테스트가 실패한다
+    stubApi([
+      ['GET', /^\/documents\?/, [page(rows)]],
+      ['GET', /^\/documents\/[^/]+\/source\/text$/, [{ body: example('SourceTextView.spec03'), def: 'SourceTextView' }]],
+      ['GET', /^\/reviews\/[^/]+\/history$/, [{ body: { review_id: rows[6]?.review_id, review_no: rows[6]?.review_no, status: 'failed', part_no: null, entries: [], omitted: 0 }, def: 'ReviewHistoryView' }]]
+    ]);
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/documents']}>
+          <Routes>
+            <Route path="/documents" element={<StatusPage />} />
+            <Route path="/documents/:docId/failure" element={<FailurePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    await screen.findByText('spec_1.md');
+  };
+  const fileName = (n: number) => within(rowOf(n)).getByText(`spec_${n}.md`);
+
+  it('칸은 문서·파일명·상태·업로드 일시·작업이고, 칸 설정 단추가 없다', async () => {
+    await renderRows();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['문서', '파일명', '상태', '업로드 일시', '작업']);
+    expect(screen.queryByRole('button', { name: '칸' })).toBeNull();
+  });
+
+  it('파일명은 검토 대기·보류·등록·반려면 검토 화면, 실패면 실패 화면으로 가고, 시작 대기·처리 중은 링크가 아니다', async () => {
+    await renderRows();
+    for (const n of [3, 4, 5, 6]) expect(fileName(n).closest('a')).toHaveAttribute('href', `/review/${rows[n - 1]?.review_id}`);
+    const failed = rows[6] as DocumentView;
+    expect(fileName(7).closest('a')).toHaveAttribute('href', `/documents/${failed.doc_id}/failure?review=${failed.review_id}`);
+    expect(fileName(1).closest('a')).toBeNull();
+    expect(fileName(2).closest('a')).toBeNull();
+  });
+
+  it('실패한 파일명을 누르면 그 줄의 실패 단계·오류를 실패 화면에 넘긴다(A-03을 다시 읽지 않는다)', async () => {
+    await renderRows();
+    await userEvent.click(fileName(7));
+    expect(await screen.findByRole('heading', { name: '처리 실패' })).toBeInTheDocument();
+    const box = within(screen.getByRole('region', { name: '실패 내용' }));
+    expect(box.getByText('추출 실패')).toBeInTheDocument();
+    expect(box.getByText('4/8 속성 추출')).toBeInTheDocument();
+  });
+
+  it('파일명 뒤에 후보 표시를 그리지 않는다', async () => {
+    stubApi([['GET', /^\/documents\?/, [page([docOf(1, 'in_review', { candidate: example<DocumentView>('DocumentView.multi_candidate').candidate })])]]]);
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_1.md');
+    expect(screen.queryByText(/후보 \d+\/\d+/)).toBeNull();
   });
 });
