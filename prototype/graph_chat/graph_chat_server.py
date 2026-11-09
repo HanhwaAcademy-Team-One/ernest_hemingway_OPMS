@@ -397,7 +397,7 @@ class AskOut(BaseModel):
     result_parts: list[str]  # 이 답의 결과에 나온 품번. 화면이 다음 질문의 앞 대화로 돌려보낸다
     result_refs: list[str]  # 이 답에 나온 검토 번호·문서 번호(rv-·doc-). 앞 대화로 돌려보낸다
     site: dict[str, Any] | None  # site에서 부른 API(request), 요약(facts), 응답 원문(raw, 길이 상한)
-    guide: dict[str, Any] | None  # site_guide에서 고른 안내 항목과 연결할 화면
+    guide: dict[str, Any] | None = None  # site_guide에서 고른 안내 항목과 연결할 화면. 업로드 카드처럼 안내가 없는 응답은 비운다
     action_card: dict[str, Any] | None  # site_action의 확인 카드. card_id가 있어야 실행 버튼을 그린다
     followup_parts: list[str]  # 앞 결과로 범위를 좁혔을 때 그 품번(계획의 part_nos)
     virtual_terms: list[str]  # 이 답에서 가상 데이터로 표시할 값(품번·클래스 이름과 코드·규칙 설명)

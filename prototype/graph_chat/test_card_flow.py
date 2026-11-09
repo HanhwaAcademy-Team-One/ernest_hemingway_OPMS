@@ -144,3 +144,15 @@ def test_site_error_status_during_run_is_reported_as_site_error(monkeypatch: pyt
     flow.start(make_card())
     out = flow.resume("c1", "김검토", None)
     assert not out.ok and out.text == srv.SITE_ERROR_ANSWER.format(status=500)
+
+
+def test_upload_card_api_returns_card_and_waits(monkeypatch: pytest.MonkeyPatch, site: list) -> None:
+    """/upload-card는 LLM 없이 카드만 만든다. 11/08 사이트 안내 기능 뒤로 응답 조립이 500을 내던 것을 막는다."""
+    flow = CardFlow(clock=Clock())
+    monkeypatch.setattr(srv, "card_flow", lambda: flow)
+    monkeypatch.setattr(srv, "upload_limits", lambda: site_actions.UploadLimits(max_bytes=1000, max_name_chars=100,
+                                                                                max_archive_bytes=1000))
+    response = TestClient(srv.app).post("/upload-card", files={"file": ("a.md", b"# spec")})
+    assert response.status_code == 200
+    view = response.json()["action_card"]
+    assert view["card_id"] and flow.waiting(view["card_id"]) and site == []
