@@ -315,6 +315,38 @@ def test_auto_registers_new_otherwise(state: dict[str, Any]) -> None:
     assert out["action"] == "approve" and out["link_to"] is None
 
 
+# ---------------------------------------------------------------- agent_decide(CR-012 8단계, review_mode="agent")
+
+
+def _agent(state: dict[str, Any]) -> dict[str, Any] | None:
+    """노드와 같이 build_payload의 JSON 모양을 agent_decide에 넣는다."""
+    payload = d.build_payload(state, SNAPSHOT, review_no="rv-0001", doc_no="doc-0001")
+    return d.agent_decide(payload.model_dump(mode="json", by_alias=True))  # type: ignore[return-value]
+
+
+def test_agent_approves_a_clean_new_part_and_leaves_the_basis_as_comment(state: dict[str, Any]) -> None:
+    out = _agent(_clean(state, duplicates=[]))
+    assert out is not None
+    assert {k: out[k] for k in ("action", "link_to", "reviewer", "review_round")} == {
+        "action": "approve", "link_to": None, "reviewer": d.AGENT_REVIEWER, "review_round": 1}
+    assert out["comment"].startswith("에이전트 자동 등록(규칙 1): 중복 후보 0건 → 신규 등록")
+    assert d.apply_decision(_clean(state, duplicates=[]), out, BASE.version, FakeOntologySource().load)[
+        "issues_by_stage"]["review"] == []  # 계약 검증을 통과한다(invalid_decision 없음)
+
+
+@pytest.mark.parametrize("extra", [
+    {"duplicates": [dup("P-00000000001")]},  # 기존 품번 연결은 범위 밖(사람이 확인)
+    {"duplicates": [dup("F-1", "suspected")]},  # 의심 중복만
+    {"review_round": 1},  # 처음 검토가 아님(현재 라운드 2)
+])
+def test_agent_leaves_everything_else_to_a_human(state: dict[str, Any], extra: dict[str, Any]) -> None:
+    assert _agent(_clean(state, **{"duplicates": [], **extra})) is None
+
+
+def test_agent_leaves_issues_to_a_human(state: dict[str, Any]) -> None:
+    assert _agent({**state, "duplicates": []}) is None  # state 픽스처에는 이슈가 있다
+
+
 # ---------------------------------------------------------------- supplier_part_to_write
 
 DOC = {"value": "SP-9", "raw_text": "SP-9", "block_id": "b1", "confidence": 0.9}
