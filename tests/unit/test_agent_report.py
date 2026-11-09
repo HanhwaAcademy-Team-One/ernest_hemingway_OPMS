@@ -1,4 +1,4 @@
-"""registry agent report(CR-012 8단계): 에이전트 판정과 담당자 첫 결정 비교. 운영 DB는 임시 SQLite, Neo4j·LLM 없이."""
+"""registry agent report(CR-013 8단계): 에이전트 판정과 담당자 첫 결정 비교. 운영 DB는 임시 SQLite, Neo4j·LLM 없이."""
 
 from __future__ import annotations
 

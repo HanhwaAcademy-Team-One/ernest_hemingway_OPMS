@@ -66,7 +66,7 @@ migrate_app = typer.Typer(no_args_is_help=True, help=f"저장된 데이터 모�
 app.add_typer(migrate_app, name="migrate")
 prompts_app = typer.Typer(no_args_is_help=True, help="LLM 프롬프트(src/registry/llm/prompts/)")
 app.add_typer(prompts_app, name="prompts")
-agent_app = typer.Typer(no_args_is_help=True, help="검토 에이전트(CR-012). 판정과 담당자 결정 비교")
+agent_app = typer.Typer(no_args_is_help=True, help="검토 에이전트(CR-013). 판정과 담당자 결정 비교")
 app.add_typer(agent_app, name="agent")
 
 
@@ -1466,7 +1466,7 @@ def agent_report(
 
     신규 판정 → 수정 없이 신규 승인·등록이면 일치, 값 수정·기존 품번 연결·클래스 지정·반려면 심각한 불일치.
     사람 검토 판정인데 첫 라운드에 수정 없이 승인했으면 놓친 후보. 자동 등록(REVIEW_MODE=agent)한 건은 따로 센다.
-    자동 등록을 켜는 기준(대상 수, 허용 불일치)은 팀이 정한다(CR-012).
+    자동 등록을 켜는 기준(대상 수, 허용 불일치)은 팀이 정한다(CR-013).
     """
     from registry.agent_report import compare
     from registry.stores.agent_report_rows import first_round_rows

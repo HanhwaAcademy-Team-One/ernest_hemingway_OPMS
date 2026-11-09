@@ -1,4 +1,4 @@
-"""agent_review.assess(CR-012 검토 에이전트) 순수 함수. 운영 DB·그래프·LLM 없이."""
+"""agent_review.assess(CR-013 검토 에이전트) 순수 함수. 운영 DB·그래프·LLM 없이."""
 
 from __future__ import annotations
 

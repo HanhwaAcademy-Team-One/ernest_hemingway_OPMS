@@ -1,4 +1,4 @@
-"""에이전트 판정과 담당자 결정의 일치율 보고(CR-012 8단계, `registry agent report`). 순수 함수다. 운영 DB를 읽는 쪽은
+"""에이전트 판정과 담당자 결정의 일치율 보고(CR-013 8단계, `registry agent report`). 순수 함수다. 운영 DB를 읽는 쪽은
 stores/agent_report_rows.py이고, 여기서는 받은 행만 비교한다.
 
 판정은 저장된 첫 라운드 payload와 agent_review.RULE_VERSION으로 언제든 다시 나오므로(E24) 따로 저장한 값이 없다.

@@ -29,7 +29,7 @@ from tests.gold.conftest import load_gold
 
 GOLD_ENV = {**TEST_ENV, "REGISTRY_BACKEND": "gold"}
 QUEUE = "/api/v1/review-queue"
-# CR-012: 이슈·후보가 없는 spec_01(신규)과 연결 조건을 지키는 spec_04(P-00000000003 연결)는 에이전트 승인(승인된 기대값 변경)
+# CR-013: 이슈·후보가 없는 spec_01(신규)과 연결 조건을 지키는 spec_04(P-00000000003 연결)는 에이전트 승인(승인된 기대값 변경)
 GROUP_OF = {"spec_01_hexbolt_clean": "agent_approved", "spec_02_hexbolt_variant": "approvable",
             "spec_03_bom_sts": "blocked", "spec_04_flange_inch": "agent_approved",
             "spec_05_supplier_known": "link_required", "spec_06_bolt_generic": "class_pending",
@@ -250,7 +250,7 @@ def test_review_reasons_same_on_a03_a11_a21(api: Api) -> None:
     assert blocked is not None and blocked.group == "blocked" and blocked.blocker_count == 2
     assert [r.code for r in blocked.reasons][:2] == ["unresolved_concept", "missing_required"]  # 승인 차단 먼저
     link = queued.items[1].review_reasons
-    assert link is not None and (link.group, link.approvable) == ("agent_approved", True)  # CR-012: 연결 조건을 지킨다
+    assert link is not None and (link.group, link.approvable) == ("agent_approved", True)  # CR-013: 연결 조건을 지킨다
     assert link.top_duplicate is not None and link.top_duplicate.verdict == "confirmed"
 
 
@@ -269,7 +269,7 @@ def test_review_reasons_null_when_not_in_review_or_no_payload(api: Api) -> None:
     assert status["status"] == "in_review" and status["review_reasons"] is None and status["recheck"] is None
 
 
-# ---------------------------------------------------------------- 에이전트 판정(CR-012)
+# ---------------------------------------------------------------- 에이전트 판정(CR-013)
 
 
 def test_agent_assessment_same_on_a04_and_a21_and_follows_the_group(api: Api) -> None:

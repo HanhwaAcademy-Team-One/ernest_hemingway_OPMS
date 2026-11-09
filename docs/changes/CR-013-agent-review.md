@@ -1,6 +1,6 @@
-# CR-012 검토 에이전트: 정상 건을 '에이전트 승인'으로 표시한다
+# CR-013 검토 에이전트: 정상 건을 '에이전트 승인'으로 표시한다
 
-- 상태: **구현 완료(11/09)**. 0~5단계·8단계(8-1~8-5)·7단계(문서) 구현, 6단계는 제외(프론트엔드 이관). 결정은 DECISIONS D29(구 T3), PRD 맨 앞 'CR-012 변경'·#nodes·#routing
+- 상태: **구현 완료(11/09)**. 0~5단계·8단계(8-1~8-5)·7단계(문서) 구현, 6단계는 제외(프론트엔드 이관). 결정은 DECISIONS D29(구 T3), PRD 맨 앞 'CR-013 변경'·#nodes·#routing
 - 작성: 2026-11-09, 브랜치 `KAN-111-검토-에이전트-생성`
 - 관련: DECISIONS T3(자동 승인 범위) → 구현이 끝나면 D29로 확정, PRD #contract·#web-api, CR-004(검토 대기 묶음), E24(저장 payload 불변)
 - 범위: 판정 순수 함수 1개(새 파일), 응답 필드·검토 대기 묶음 값 추가(하위 호환, 계약 `contract_version` "5" 유지), API 응답, 웹 표시·필터, 문서.
@@ -88,7 +88,7 @@
   `review_queue`의 함수들처럼 dict를 받아 옛 계약 버전의 저장 payload도 모델 검증 없이 판정한다. 규칙 버전은 `RULE_VERSION`("1")
   저장소·State·스냅샷을 읽지 않는다
   - 담당자가 본 화면과 판정 근거가 정확히 같다
-  - CR-012 전에 저장된 payload도 같은 함수로 판정한다(소급 판정 구분이 없다)
+  - CR-013 전에 저장된 payload도 같은 함수로 판정한다(소급 판정 구분이 없다)
 - 판단 재료는 모두 payload에 있다. 이슈와 승인 차단 이슈(`lifecycle`이 계산한 값), `allowed_actions`, `review_round`,
   속성의 `presence`·`methods`·`raw_text`, 중복 후보의 `verdict`·`score`·`class_code`·`via`·`matched`·`conflicts`
 - 클래스·속성·개념 이름으로 분기하지 않는다(원칙 1). 핵심 속성 수는 고정하지 않고 후보의 `matched` 키로 본다
@@ -210,7 +210,7 @@ P-00000000001 0.75 동반)가 에이전트 승인이 됐다. 정한 기준과 �
 
 | 단계 | 내용 | 파일 | 확인 |
 | --- | --- | --- | --- |
-| 0 | 설계서 | `docs/changes/CR-012-agent-review.md`(새) | 없음 |
+| 0 | 설계서 | `docs/changes/CR-013-agent-review.md`(새) | 없음 |
 | 1 | 계약(승인됨) | `contracts.py`, 생성물 | `registry contracts export`, `pnpm --dir web gen:types`, `test_contracts.py` |
 | 2 | 판정 함수 | `agent_review.py`(새), `tests/unit/test_agent_review.py`(새) | 그 테스트 |
 | 3 | 검토 대기 묶음 | `review_queue.py`, `stores/ops_repo.py`(건수), 관련 테스트 | 단위 테스트, PostgreSQL 통합 테스트 |
@@ -218,7 +218,7 @@ P-00000000001 0.75 동반)가 에이전트 승인이 됐다. 정한 기준과 �
 | 5 | 웹: 검토 대기 목록 | `ReviewQueuePage.tsx`, `queue/QueueFilters.tsx`·`QueueRow.tsx`·`query.ts`, `queue.test.tsx` | typecheck·lint·test |
 | 6 | ~~웹: 검토 화면~~ **제외**(11/09) | 자동 등록으로 '에이전트 판단대로 승인' 단추가 필요 없어졌다. 근거 패널은 프론트엔드 담당자에게 넘긴다('남은 일') | - |
 | 8 | 자동 등록(신규, 11/09에 기존 품번 연결까지 넓힘) | 아래 '8단계 설계' | 단위 테스트, 그래프 경로 테스트, 실제 API로 샘플 확인 |
-| 7 | 문서(11/09 완료) | PRD 맨 앞 'CR-012 변경'·#nodes(stage_review)·#routing(review_mode `agent`, 예약·등록 뒤 분기), DECISIONS D29(구 T3), `.env.example`(REVIEW_MODE 설명). 기존 대기 건 묶음 재계산은 배포 절차로 남김(`registry migrate review-queue --apply`). git 출력 인코딩 결함은 별건으로 남김 | - |
+| 7 | 문서(11/09 완료) | PRD 맨 앞 'CR-013 변경'·#nodes(stage_review)·#routing(review_mode `agent`, 예약·등록 뒤 분기), DECISIONS D29(구 T3), `.env.example`(REVIEW_MODE 설명). 기존 대기 건 묶음 재계산은 배포 절차로 남김(`registry migrate review-queue --apply`). git 출력 인코딩 결함은 별건으로 남김 | - |
 
 ## 8단계 설계: 자동 등록 — 승인됨(11/09), 구현
 
@@ -287,7 +287,7 @@ interrupt가 없어 그래프를 돌린 쪽이 payload를 받지 못하므로, �
 
 - `assess`: 조건·사유마다 통과·탈락. 동점 확정 중복, 충돌, 클래스 다름, 비교하지 않은 속성, 협력사 근거, 라운드 2, 사람 값,
   의심 후보 동반 연결, 확정 중복 2건 이상의 근거 문구, 관례로 채운 값의 근거, 이슈가 있으면 이슈 이름이 사유로
-- 묶음: `agent_approved` 순서, 수정 저장분이 덮음, CR-012 전 payload도 같은 판정
+- 묶음: `agent_approved` 순서, 수정 저장분이 덮음, CR-013 전 payload도 같은 판정
 - 웹: 필터·배지, 단추가 서버의 `link_to`를 그대로 보냄
 - gold: `data/gold`에 묶음 값이 없어 기대값은 바뀌지 않을 것으로 본다. payload 전체를 비교하는 곳이 있으면 3단계에서 보고한다
 

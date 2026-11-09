@@ -315,7 +315,7 @@ def test_auto_registers_new_otherwise(state: dict[str, Any]) -> None:
     assert out["action"] == "approve" and out["link_to"] is None
 
 
-# ---------------------------------------------------------------- agent_decide(CR-012 8단계, review_mode="agent")
+# ---------------------------------------------------------------- agent_decide(CR-013 8단계, review_mode="agent")
 
 
 def _agent(state: dict[str, Any]) -> dict[str, Any] | None:

@@ -1,5 +1,5 @@
 // 검토 대기 목록의 행과 칩(CR-004 5.1절). 사유·후보·재확인은 서버가 계산한 값(review_reasons, recheck)을 그대로 그린다.
-// 에이전트 판정(CR-012)도 서버 값(review_reasons.agent_assessment)을 그리기만 한다. 화면은 판정하지 않는다.
+// 에이전트 판정(CR-013)도 서버 값(review_reasons.agent_assessment)을 그리기만 한다. 화면은 판정하지 않는다.
 import { Link } from 'react-router-dom';
 import type { AgentAssessment, DocumentView, DuplicatePreview, ReasonItem, RecheckHint } from '../../contract.gen';
 import CandidateTag from '../../components/CandidateTag';

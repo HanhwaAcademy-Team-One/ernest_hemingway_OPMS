@@ -502,7 +502,7 @@ def _queue_fields(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping
 
 
 def agent_assessment(task: ReviewTaskRecord, payload: Mapping[str, Any]) -> dict[str, Any] | None:
-    """DraftView.agent_assessment(CR-012): in_review면 저장된 payload의 에이전트 판정(읽을 때 계산, 저장하지 않는다), 아니면 null.
+    """DraftView.agent_assessment(CR-013): in_review면 저장된 payload의 에이전트 판정(읽을 때 계산, 저장하지 않는다), 아니면 null.
     검토 대기 목록의 review_reasons.agent_assessment와 같은 함수(agent_review.assess)다."""
     if task["status"] != "in_review":
         return None

@@ -522,7 +522,7 @@ export interface DuplicatePreview {
   via: "supplier_part_no" | "key_props";
 }
 /**
- * 에이전트 판정(CR-012). 저장된 검토 payload만 보는 결정적 규칙 판정이고 LLM을 부르지 않는다. 등록하지 않고 표시만 한다.
+ * 에이전트 판정(CR-013). 저장된 검토 payload만 보는 결정적 규칙 판정이고 LLM을 부르지 않는다. 등록하지 않고 표시만 한다.
  * 저장되는 ReviewPayload는 그대로 두고(E24) 읽을 때 계산해 응답에만 싣는다. 화면은 판단하지 않고 그리기만 한다.
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema

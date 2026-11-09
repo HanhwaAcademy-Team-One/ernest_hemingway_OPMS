@@ -47,7 +47,7 @@ def test_group_of(given: dict[str, Any], group: str) -> None:
 
 
 def clean(**changes: Any) -> dict[str, Any]:
-    """에이전트 판정에 필요한 필드까지 갖춘 첫 라운드 payload(CR-012). 이슈·후보가 없으면 에이전트 승인이다."""
+    """에이전트 판정에 필요한 필드까지 갖춘 첫 라운드 payload(CR-013). 이슈·후보가 없으면 에이전트 승인이다."""
     props = [{"prop_key": k, "label": k, "value": "x", "presence": "stated", "raw_text": "원문", "methods": ["llm"],
               "source": "extracted"} for k in ("threadSize", "length")]
     return {**payload(), "review_round": 1, "class": {"code": "HexBolt"}, "properties": props, **changes}
@@ -68,7 +68,7 @@ def linkable(part_no: str, class_code: str = "HexBolt") -> dict[str, Any]:
     (clean(approve_blockers=["missing_required:length"]), "blocked"),  # ②가 앞
 ])
 def test_group_of_agent_approved(given: dict[str, Any], group: str) -> None:
-    """CR-012: 에이전트 승인은 ①②가 아닐 때 agent_review.assess의 판정을 따른다. 아니면 기존 ④⑤ 그대로."""
+    """CR-013: 에이전트 승인은 ①②가 아닐 때 agent_review.assess의 판정을 따른다. 아니면 기존 ④⑤ 그대로."""
     assert group_of(given) == group
     assert (group == "agent_approved") == (assess(given).verdict == "agent_approved")
 
@@ -161,7 +161,7 @@ def test_review_reasons_pending_edits_override_approvable_groups(duplicates: lis
 
 
 def test_review_reasons_pending_edits_override_agent_approved() -> None:
-    """CR-012: 사람이 고친 값을 저장한 건은 에이전트 승인 묶음에서 빠진다. 판정은 저장된 payload 그대로 함께 싣는다."""
+    """CR-013: 사람이 고친 값을 저장한 건은 에이전트 승인 묶음에서 빠진다. 판정은 저장된 payload 그대로 함께 싣는다."""
     assert review_reasons(clean(), 0).group == "agent_approved"
     pending = review_reasons(clean(), 1)
     assert (pending.group, pending.approvable) == ("pending_edits", False)

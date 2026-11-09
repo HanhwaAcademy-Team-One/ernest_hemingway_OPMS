@@ -1,4 +1,4 @@
-"""에이전트 일치율 보고(CR-012 8단계)가 읽는 행. 운영 DB를 읽기만 한다(SqlOpsRepo.read_session, OpsRepo Protocol 밖의 SQL 도구.
+"""에이전트 일치율 보고(CR-013 8단계)가 읽는 행. 운영 DB를 읽기만 한다(SqlOpsRepo.read_session, OpsRepo Protocol 밖의 SQL 도구.
 job_store·proposal_store와 같은 방식). 비교는 registry.agent_report가 한다."""
 
 from __future__ import annotations

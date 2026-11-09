@@ -47,7 +47,7 @@ def route_after_review(state: State) -> str:
 
 
 def back_to_human(state: State) -> Literal["review", "stage_review"]:
-    """예약·등록에서 되돌아와 사람을 기다릴 곳. 에이전트가 자동 승인한 건(CR-012)은 stage_review가 '처리 중'으로 두었으므로
+    """예약·등록에서 되돌아와 사람을 기다릴 곳. 에이전트가 자동 승인한 건(CR-013)은 stage_review가 '처리 중'으로 두었으므로
     stage_review를 거쳐 검토 대기(in_review)로 바꾼 뒤 멈춘다(멈춘 건은 늘 in_review다, service.settle_paused). 사람의 승인은 그대로 review."""
     return "stage_review" if (state.get("decision") or {}).get("reviewer") == AGENT_REVIEWER else "review"
 

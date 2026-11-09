@@ -8,7 +8,7 @@ interrupt 앞에는 부수 효과가 없다. payload를 운영 DB(review_payload
 대기 상태라 registry retry로 깔끔하게 이어진다. 폐기는 active에만 매치하므로 다시 실행하면 None이고 아무것도 하지 않는다.
 폐기할지는 decision.reservation_void_reason(apply_decision의 결과)이 정한다.
 
-review_mode="agent"(CR-012 8단계)는 decision.agent_decide가 결정을 내면 interrupt하지 않는다. 이때는 interrupt를 받는 쪽이
+review_mode="agent"(CR-013 8단계)는 decision.agent_decide가 결정을 내면 interrupt하지 않는다. 이때는 interrupt를 받는 쪽이
 없으므로 노드가 결정 뒤에 그 라운드 payload를 남긴다(감사 기록). 결정(review_action)을 payload보다 먼저 쓴다: 웹 재개는
 '최신 payload 라운드에 결정이 없을 때'(service.paused_round)만 들어오므로, 자동 처리 중인 건에 사람이 끼어들 틈이 없다.
 """

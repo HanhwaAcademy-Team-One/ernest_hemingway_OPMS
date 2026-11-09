@@ -80,7 +80,7 @@ def test_apply_fixes_only_different_rows_and_is_idempotent(ops: SqlOpsRepo) -> N
 
 
 def test_apply_moves_a_clean_first_round_to_agent_approved(ops: SqlOpsRepo) -> None:
-    """CR-012: 규칙이 바뀌어(에이전트 승인) 저장된 approvable이 agent_approved로 바뀐다. 이 때문에 배포 때 --apply가 필수다."""
+    """CR-013: 규칙이 바뀌어(에이전트 승인) 저장된 approvable이 agent_approved로 바뀐다. 이 때문에 배포 때 --apply가 필수다."""
     props = [{"prop_key": "length", "label": "길이", "value": 20.0, "presence": "stated", "raw_text": "20",
               "methods": ["llm", "code"], "source": "extracted"}]
     review_id = put(ops, payload(review_round=1, **{"class": {"code": "HexBolt"}}, properties=props), group="approvable")

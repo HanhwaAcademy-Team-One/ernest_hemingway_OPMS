@@ -167,7 +167,7 @@ describe('행(D14·D15·D1)', () => {
   });
 });
 
-describe('에이전트 판정(CR-012)', () => {
+describe('에이전트 판정(CR-013)', () => {
   const approved = (link_to: string | null, basis: string[]): AgentAssessment => (
     { verdict: 'agent_approved', link_to, basis, reasons: [], rule_version: '1' });
   const agentDoc = (n: number, assessment: AgentAssessment): DocumentView => docOf(n, {

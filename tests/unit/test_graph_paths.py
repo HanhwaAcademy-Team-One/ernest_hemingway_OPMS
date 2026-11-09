@@ -223,7 +223,7 @@ def test_k_agent_mode_waits_for_a_human_on_suspected(ctx: RegistryContext) -> No
 
 
 def test_k_agent_mode_registers_a_clean_new_part_without_waiting(ctx: RegistryContext) -> None:
-    """CR-012 8단계: '에이전트 승인 · 신규'면 멈추지 않고 등록한다. 결정(승인자 agent)을 먼저, 그 라운드 payload를 뒤에 남긴다."""
+    """CR-013 8단계: '에이전트 승인 · 신규'면 멈추지 않고 등록한다. 결정(승인자 agent)을 먼저, 그 라운드 payload를 뒤에 남긴다."""
     run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=NO_CANDIDATES)
     assert run.start() == [*FIRST_PASS, "review", *REGISTER]
     assert not run.waiting
@@ -302,7 +302,7 @@ def logged_run(ctx: RegistryContext, **overrides: sc.Node) -> tuple[Runner, Stat
 
 
 def test_k_agent_auto_approval_never_shows_in_review(ctx: RegistryContext) -> None:
-    """CR-012 B안: 자동 승인 건은 운영 DB 상태가 검토 대기(in_review)를 거치지 않고 처리 중에서 바로 등록됨이 된다."""
+    """CR-013 B안: 자동 승인 건은 운영 DB 상태가 검토 대기(in_review)를 거치지 않고 처리 중에서 바로 등록됨이 된다."""
     run, log = logged_run(ctx, dedupe=NO_CANDIDATES)
     run.start()
     assert not run.waiting and run.state["status"] == "registered"
