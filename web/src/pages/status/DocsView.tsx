@@ -9,6 +9,8 @@ import {
 } from '../../components/ui';
 import { partPath, reviewPath, splitPath } from '../../lib/paths';
 import BatchModal from '../BatchModal';
+import { useColumns, type ColumnDef } from '../../lib/columns';
+import { ColumnMenu } from './ColumnMenu';
 import { FacetPanel, FacetRadioGroup, type FacetOption } from './FacetPanel';
 
 const POLL_MS = 2000;
@@ -62,6 +64,17 @@ const FILTERS: { status: DocStatus; label: string; dot: string }[] = [
 ];
 /** 주소의 status 값. 모르는 값이면 '전체'(null)로 본다 */
 const asFilter = (v: string | null): DocStatus | null => FILTERS.find((f) => f.status === v)?.status ?? null;
+// 표 칸(KAN-114 칸 설정). 파일명·작업은 행을 알아보고 단추를 누르는 칸이라 숨길 수 없다
+type DocColumn = 'doc' | 'file' | 'progress' | 'stage' | 'status' | 'uploaded' | 'actions';
+const DOC_COLUMNS: ColumnDef<DocColumn>[] = [
+  { key: 'doc', label: '문서' },
+  { key: 'file', label: '파일명', fixed: true },
+  { key: 'progress', label: '진행 상태' },
+  { key: 'stage', label: '현재 단계' },
+  { key: 'status', label: '상태' },
+  { key: 'uploaded', label: '업로드 일시' },
+  { key: 'actions', label: '작업', fixed: true }
+];
 // 분할 확인 대기 문서는 사람이 확인해야 움직이므로 자동 갱신 대상이 아니다
 const hasActive = (p: DocumentPage | null) =>
   !!p?.items.some((d) => d.status === 'processing' || (d.status === 'uploaded' && d.plan_state !== 'proposed'));
@@ -82,6 +95,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
   const closeBatch = useCallback(() => setBatch(null), []);
   const navigate = useNavigate();
+  const cols = useColumns('docs', DOC_COLUMNS);
 
   // 마지막으로 보낸 목록 요청만 화면에 쓴다. 폴링·새로고침·처리 시작 뒤 다시 읽기가 겹치면 늦게 도착한 이전 응답이
   // 새 목록(처리 중)을 덮고 폴링까지 끄기 때문이다(ProposalReviewPage의 seq와 같은 방식)
@@ -200,28 +214,31 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
               <span className="font-headline-sm text-headline-sm text-on-surface">문서 처리 대기열</span>
               <span className="px-space-xs py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
             </div>
-            <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
-              <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
-              <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
+            <div className="flex items-center gap-space-md">
+              <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+                <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
+                <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
+              </div>
+              <ColumnMenu columns={cols} />
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
-                  <th className="py-space-sm px-space-md font-semibold">문서</th>
+                  {cols.shown('doc') && <th className="py-space-sm px-space-md font-semibold">문서</th>}
                   <th className="py-space-sm px-space-md font-semibold">파일명</th>
-                  <th className="py-space-sm px-space-md font-semibold w-64">진행 상태 ({TOTAL} STAGES)</th>
-                  <th className="py-space-sm px-space-md font-semibold">현재 단계</th>
-                  <th className="py-space-sm px-space-md font-semibold text-center">상태</th>
-                  <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>
+                  {cols.shown('progress') && <th className="py-space-sm px-space-md font-semibold w-64">진행 상태 ({TOTAL} STAGES)</th>}
+                  {cols.shown('stage') && <th className="py-space-sm px-space-md font-semibold">현재 단계</th>}
+                  {cols.shown('status') && <th className="py-space-sm px-space-md font-semibold text-center">상태</th>}
+                  {cols.shown('uploaded') && <th className="py-space-sm px-space-md font-semibold">업로드 일시</th>}
                   <th className="py-space-sm px-space-md font-semibold text-right">작업</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-container text-body-md font-body-md">
-                {!docs && <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
+                {!docs && <tr><td colSpan={cols.count} className="py-space-lg px-space-md text-center text-on-surface-variant">불러오는 중…</td></tr>}
                 {docs?.length === 0 && (
-                  <tr><td colSpan={7} className="py-space-lg px-space-md text-center text-on-surface-variant">
+                  <tr><td colSpan={cols.count} className="py-space-lg px-space-md text-center text-on-surface-variant">
                     {status ? (
                       <span className="inline-flex items-center gap-space-sm flex-wrap justify-center">
                         이 상태의 문서가 없습니다
@@ -236,10 +253,12 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                   const [stageText, pct] = progress(d);
                   return (
                     <tr key={d.review_id} className={`hover:bg-slate-bg transition-colors ${r.rowCls}`}>
-                      <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
-                        <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
-                        <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
-                      </td>
+                      {cols.shown('doc') && (
+                        <td className="py-space-md px-space-md font-tabular-data text-on-surface font-semibold">
+                          <div className="flex items-center gap-space-xs"><Icon name={r.icon} size={16} className={r.iconCls} /><span>{d.doc_no}</span></div>
+                          <span className="font-label-sm text-label-sm text-outline font-normal">{d.review_no}</span>
+                        </td>
+                      )}
                       <td className="py-space-md px-space-md">
                         <div className="flex flex-col">
                           <div className="flex items-center gap-space-xs flex-wrap">
@@ -256,25 +275,29 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                           )}
                         </div>
                       </td>
-                      <td className="py-space-md px-space-md">
-                        <div className="flex flex-col gap-space-xs">
-                          <div className="flex items-center justify-between font-label-sm text-label-sm">
-                            <span className={`font-semibold ${r.tone}`}>{stageText}</span>
-                            <span className={`font-tabular-data ${d.status === 'processing' ? 'text-outline' : r.tone}`}>{pct}</span>
+                      {cols.shown('progress') && (
+                        <td className="py-space-md px-space-md">
+                          <div className="flex flex-col gap-space-xs">
+                            <div className="flex items-center justify-between font-label-sm text-label-sm">
+                              <span className={`font-semibold ${r.tone}`}>{stageText}</span>
+                              <span className={`font-tabular-data ${d.status === 'processing' ? 'text-outline' : r.tone}`}>{pct}</span>
+                            </div>
+                            <StageBar stages={d.stages} status={d.status} />
                           </div>
-                          <StageBar stages={d.stages} status={d.status} />
-                        </div>
-                      </td>
-                      <td className="py-space-md px-space-md">
-                        <div className="flex flex-col">
-                          <span className={`font-body-md-bold flex items-center gap-space-xs ${r.tone}`}>
-                            {d.status === 'processing' && <Icon name="refresh" size={16} className="animate-spin" />}{title}
-                          </span>
-                          <span className={`font-label-sm text-label-sm ${d.status === 'failed' ? 'text-status-err' : 'text-outline'}`}>{sub}</span>
-                        </div>
-                      </td>
-                      <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>
-                      <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>
+                        </td>
+                      )}
+                      {cols.shown('stage') && (
+                        <td className="py-space-md px-space-md">
+                          <div className="flex flex-col">
+                            <span className={`font-body-md-bold flex items-center gap-space-xs ${r.tone}`}>
+                              {d.status === 'processing' && <Icon name="refresh" size={16} className="animate-spin" />}{title}
+                            </span>
+                            <span className={`font-label-sm text-label-sm ${d.status === 'failed' ? 'text-status-err' : 'text-outline'}`}>{sub}</span>
+                          </div>
+                        </td>
+                      )}
+                      {cols.shown('status') && <td className="py-space-md px-space-md text-center"><StatusChip status={d.status} /></td>}
+                      {cols.shown('uploaded') && <td className="py-space-md px-space-md font-tabular-data text-on-surface-variant text-label-md whitespace-nowrap">{formatDate(d.uploaded_at)}</td>}
                       <td className="py-space-md px-space-md text-right whitespace-nowrap">
                         {d.source_kind !== null && (
                           <DownloadButton label={`${d.filename} 원본 내려받기`} className="mr-space-xs align-middle" fetcher={() => downloadDocumentSource(d.doc_id)} />
