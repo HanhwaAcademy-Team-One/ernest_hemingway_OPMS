@@ -123,9 +123,9 @@ def _with_class(snapshot: CompiledOntology, code: str) -> CompiledOntology:
 
 
 @pytest.mark.parametrize(("codes", "target_has", "base_has", "expected"), [
-    (["Class:HexNut", "Class:Nut"], ["HexNut", "Nut"], [], True),
-    (["Class:HexNut", "Class:Nut"], ["HexNut", "Nut"], ["Nut"], False),  # 기준에 이미 있다
-    (["Class:HexNut", "Class:Nut"], ["HexNut"], [], False),  # 대상에 일부 없다
+    (["Class:BlindRivet", "Class:Rivet"], ["BlindRivet", "Rivet"], [], True),
+    (["Class:BlindRivet", "Class:Rivet"], ["BlindRivet", "Rivet"], ["Rivet"], False),  # 기준에 이미 있다
+    (["Class:BlindRivet", "Class:Rivet"], ["BlindRivet"], [], False),  # 대상에 일부 없다
     (["Class:HexBolt"], [], [], False),  # 기준(BASE)에 이미 있다
     ([], [], [], False),  # 코드가 없는 제안은 어느 버전에도 붙지 않는다
 ])
@@ -141,12 +141,12 @@ def test_introduced(codes: list[str], target_has: list[str], base_has: list[str]
 def test_introduced_ignores_a_scheme_another_proposal_added_first() -> None:
     """제안 기준 버전 뒤에 다른 제안이 같은 새 체계를 먼저 반영했어도, 이 제안의 클래스가 처음 생긴 버전에 붙는다(maint-1 B1).
     체계는 제안 검사(not_additive)도 겹침으로 보지 않는다."""
-    assert introduced(["Class:HexNut", "Scheme:material"], _with_class(BASE, "HexNut"), BASE)
+    assert introduced(["Class:BlindRivet", "Scheme:material"], _with_class(BASE, "BlindRivet"), BASE)
 
 
 def test_introduced_without_base_only_checks_target() -> None:
     assert introduced(["Class:HexBolt", "Concept:SUS304", "Scheme:material", "Property:length"], BASE, None)
-    assert not introduced(["Class:Nut"], BASE, None)
+    assert not introduced(["Class:Rivet"], BASE, None)
 
 
 # ---------------------------------------------------------------- VersionComparer(V24)
@@ -177,7 +177,7 @@ def _comparer(**changes: Any) -> VersionComparer:
     return VersionComparer(**options)
 
 
-V2 = _rehash(_with_class(BASE, "Nut"), "0.4.0")
+V2 = _rehash(_with_class(BASE, "Rivet"), "0.4.0")
 V3 = _rehash(_with_class(V2, "Washer"), "0.5.0")
 
 
@@ -192,7 +192,7 @@ def test_comparer_caches_by_hash_pair(monkeypatch: pytest.MonkeyPatch) -> None:
     comparer.compare(V2, V3)  # 상한 2: 가장 오래된 (BASE, V2)를 내보낸다
     comparer.compare(BASE, V2)
     assert fake.calls == [(BASE.hash, V2.hash), (V2.hash, BASE.hash), (V2.hash, V3.hash), (BASE.hash, V2.hash)]
-    assert [c.code for c in first.changes] == ["Nut"]
+    assert [c.code for c in first.changes] == ["Rivet"]
 
 
 def test_comparer_busy_when_slots_full(monkeypatch: pytest.MonkeyPatch) -> None:

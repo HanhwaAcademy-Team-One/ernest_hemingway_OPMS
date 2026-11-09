@@ -137,7 +137,7 @@ def test_action_not_in_allowed_actions_is_invalid(state: dict[str, Any], source:
 
 @pytest.mark.parametrize(("decision", "message"), [
     ({"action": "set_class", "class_code": "Bolt"}, "볼트(Bolt)은(는) 하위 분류가 있어 고를 수 없습니다"),
-    ({"action": "set_class", "class_code": "Nut"}, "Nut은(는) 없는 분류입니다"),
+    ({"action": "set_class", "class_code": "Rivet"}, "Rivet은(는) 없는 분류입니다"),
     ({"action": "edit", "edits": {"flangeDiameter": 17}},
      "플랜지 지름은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다"),  # 다른 클래스의 속성은 라벨로
     ({"action": "edit", "edits": {"nope": 1}}, "nope은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다"),

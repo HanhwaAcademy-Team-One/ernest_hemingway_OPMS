@@ -36,7 +36,7 @@ from tests.ontology_util import BASE
 from tests.proposal_util import stage_applied
 
 URL = "/api/v1/ontology/versions"
-NUT_CODES = ("Class:HexNut", "Class:Nut")
+NUT_CODES = ("Class:BlindRivet", "Class:Rivet")
 
 
 # ---------------------------------------------------------------- 스냅샷 변형
@@ -49,14 +49,14 @@ def _rehash(snapshot: CompiledOntology, version: str, **update: Any) -> Compiled
 
 
 def _with_nut(snapshot: CompiledOntology, version: str) -> CompiledOntology:
-    """Nut(비리프)·HexNut(리프) 클래스와 표기 hexnut을 더한 버전(minor)."""
+    """Rivet(비리프)·BlindRivet(리프) 클래스와 표기 blindrivet을 더한 버전(minor)."""
     bolt, hexbolt = snapshot.classes["Bolt"], snapshot.classes["HexBolt"]
     root = bolt.path[:-1]
-    nut = bolt.model_copy(update={"label": {"ko": "너트", "en": "Nut"}, "path": [*root, "Nut"], "terms": ["nut"]})
-    hexnut = hexbolt.model_copy(update={"label": {"ko": "육각너트", "en": "Hex nut"}, "parent": "Nut",
-                                        "path": [*root, "Nut", "HexNut"], "terms": ["hexnut"]})
-    terms = {**snapshot.terms, "hexnut": TermEntry(text="Hex nut", targets=[TermTarget(type="class", code="HexNut")])}
-    return _rehash(snapshot, version, classes={**snapshot.classes, "Nut": nut, "HexNut": hexnut}, terms=terms)
+    nut = bolt.model_copy(update={"label": {"ko": "리벳", "en": "Rivet"}, "path": [*root, "Rivet"], "terms": ["rivet"]})
+    blindrivet = hexbolt.model_copy(update={"label": {"ko": "블라인드리벳", "en": "Blind rivet"}, "parent": "Rivet",
+                                        "path": [*root, "Rivet", "BlindRivet"], "terms": ["blindrivet"]})
+    terms = {**snapshot.terms, "blindrivet": TermEntry(text="Blind rivet", targets=[TermTarget(type="class", code="BlindRivet")])}
+    return _rehash(snapshot, version, classes={**snapshot.classes, "Rivet": nut, "BlindRivet": blindrivet}, terms=terms)
 
 
 def _relabel(snapshot: CompiledOntology, version: str, code: str, **label: str | None) -> CompiledOntology:
@@ -142,7 +142,8 @@ def _store(api: Api) -> SqlProposalStore:
 def add_proposal(api: Api, *, codes: tuple[str, ...], applied_version: str | None,
                  status: ProposalStatus = "applied") -> ProposalRecord:
     """검토 건(문서 포함)과 제안 행 하나를 운영 DB에 둔다. 전이 표대로 queued → … → status."""
-    return stage_applied(_store(api), api.ops, codes=codes, applied_version=applied_version, status=status)
+    return stage_applied(_store(api), api.ops, codes=codes, applied_version=applied_version, status=status,
+                         target_class="BlindRivet")
 
 
 def error(res: Any) -> Any:
@@ -252,7 +253,7 @@ def test_version_counts_and_summary(api: Api) -> None:
 def test_version_proposals_follow_v13(api: Api, caplog: pytest.LogCaptureFixture) -> None:
     """기록 버전 == V 이거나 introduced가 참인 applied 행만, proposal_id순(V13)."""
     own = add_proposal(api, codes=NUT_CODES, applied_version="0.4.0")  # V에서 처음 생김
-    late = add_proposal(api, codes=("Class:Nut",), applied_version="0.5.0")  # 늦게 표시됨(기록은 뒤 버전)
+    late = add_proposal(api, codes=("Class:Rivet",), applied_version="0.5.0")  # 늦게 표시됨(기록은 뒤 버전)
     old = add_proposal(api, codes=("Class:HexBolt",), applied_version="0.4.0")  # 기록은 V인데 이전 버전에 이미 있음
     add_proposal(api, codes=NUT_CODES, applied_version=None, status="approved")  # applied가 아님
     add_proposal(api, codes=("Property:length",), applied_version="0.3.0")  # 무관한 버전
@@ -268,7 +269,7 @@ def test_version_proposals_follow_v13(api: Api, caplog: pytest.LogCaptureFixture
     task = api.ops.get_review_task(own.review_id)
     assert task is not None
     assert (ref.review_id, ref.review_no, ref.target_class, ref.new_codes, ref.decided_by, ref.applied_version) == (
-        own.review_id, task["review_no"], "HexNut", list(NUT_CODES), "admin", "0.4.0")
+        own.review_id, task["review_no"], "BlindRivet", list(NUT_CODES), "admin", "0.4.0")
     assert "'dev'" in caplog.text
     later = {r.proposal_id: r.introduced for r in _version(api, "0.5.0").proposals}
     assert later == {late.proposal_id: False, empty.proposal_id: False}  # 기록이 V면 introduced가 거짓이어도 보인다
@@ -398,7 +399,8 @@ def test_schema_classes_depth_first_with_structure(api: Api) -> None:
     assert (schema.version, schema.hash) == ("0.4.0", V4.hash)
     assert [(c.code, c.depth) for c in schema.classes] == [
         ("MechanicalPart", 0), ("Fastener", 1), ("Bolt", 2), ("HexBolt", 3), ("HexFlangeBolt", 3),
-        ("Nut", 2), ("HexNut", 3)]
+        ("Nut", 2), ("HexFlangeNut", 3), ("HexNut", 3),  # 원본의 너트 계열(KAN-112)
+        ("Rivet", 2), ("BlindRivet", 3)]
     hexbolt = next(c for c in schema.classes if c.code == "HexBolt")
     source = V4.classes["HexBolt"]
     assert (hexbolt.label, hexbolt.label_en, hexbolt.parent, hexbolt.leaf) == ("육각볼트", "Hex bolt", "Bolt", True)
@@ -426,8 +428,8 @@ def test_schema_sections_sorted_and_json_fields_canonical(api: Api) -> None:
         assert prop.value_patterns_json == canonical_json(V4.properties[prop.key].value_patterns)
     for rule in schema.rules:
         assert rule.spec_json == canonical_json(V4.rules[rule.rule_id].spec)
-    hexnut = next(t for t in schema.terms if t.norm == "hexnut")
-    assert (hexnut.text, [(x.type, x.code) for x in hexnut.targets]) == ("Hex nut", [("class", "HexNut")])
+    blindrivet = next(t for t in schema.terms if t.norm == "blindrivet")
+    assert (blindrivet.text, [(x.type, x.code) for x in blindrivet.targets]) == ("Blind rivet", [("class", "BlindRivet")])
 
 
 def test_schema_label_falls_back_to_code(make: ApiFactory) -> None:
@@ -457,7 +459,7 @@ def test_schema_unreadable_is_409_without_raw_detail(make: ApiFactory) -> None:
 
 def test_diff_low_to_high(api: Api) -> None:
     own = add_proposal(api, codes=NUT_CODES, applied_version="0.4.0")
-    late = add_proposal(api, codes=("Class:Nut",), applied_version="0.5.0")  # 구간 밖 기록, 구간 안에서 도입
+    late = add_proposal(api, codes=("Class:Rivet",), applied_version="0.5.0")  # 구간 밖 기록, 구간 안에서 도입
     old = add_proposal(api, codes=("Class:HexBolt",), applied_version="0.4.0")  # 구간 안 기록, 도입은 아님
     add_proposal(api, codes=("Class:HexBolt",), applied_version="0.3.0")  # 구간 (아래, 위]의 아래 경계는 빠진다
     view = _diff(api, "0.3.0", "0.4.0")
@@ -467,9 +469,9 @@ def test_diff_low_to_high(api: Api) -> None:
     assert view.compiler_mismatch is False and view.truncated is False
     assert [(s.section, s.added, s.removed, s.changed) for s in view.sections] == [("class", 2, 0, 0), ("term", 1, 0, 0)]
     assert [(c.section, c.code, c.field, c.kind, c.before_json, c.after_json) for c in view.changes] == [
-        ("class", "HexNut", None, "added", None, None), ("class", "Nut", None, "added", None, None),
-        ("term", "hexnut", None, "added", None, None)]
-    assert view.total_changes == 3 and view.changes[0].target == "Class:HexNut"
+        ("class", "BlindRivet", None, "added", None, None), ("class", "Rivet", None, "added", None, None),
+        ("term", "blindrivet", None, "added", None, None)]
+    assert view.total_changes == 3 and view.changes[0].target == "Class:BlindRivet"
     assert {r.proposal_id: r.introduced for r in view.proposals} == {
         own.proposal_id: True, late.proposal_id: True, old.proposal_id: False}
     assert [r.proposal_id for r in view.proposals] == sorted(r.proposal_id for r in view.proposals)
@@ -479,7 +481,7 @@ def test_diff_high_to_low_is_lower_and_insufficient(api: Api) -> None:
     own = add_proposal(api, codes=NUT_CODES, applied_version="0.4.0")
     view = _diff(api, "0.4.0", "0.3.0")
     assert (view.required_bump, view.actual_bump, view.bump_sufficient) == ("major", "lower", False)
-    assert [(c.kind, c.code) for c in view.changes] == [("removed", "HexNut"), ("removed", "Nut"), ("removed", "hexnut")]
+    assert [(c.kind, c.code) for c in view.changes] == [("removed", "BlindRivet"), ("removed", "Rivet"), ("removed", "blindrivet")]
     assert [(r.proposal_id, r.introduced) for r in view.proposals] == [(own.proposal_id, True)]  # 구간은 방향과 무관
 
 
@@ -600,7 +602,7 @@ def _record(pid: str, *, review_id: str, doc_id: str, codes: tuple[str, ...], ap
         proposal_id=pid, proposal_key=f"k-{pid}", review_id=review_id, doc_id=doc_id, review_round=1,
         base_version="0.3.0", prompt_version="1", status=status, requested_by="kim", requested_at="t", request_count=1,
         last_requested_by="kim", last_requested_at="t", draft=None, edited=None, check_result=None, llm_output=None,
-        new_codes=codes, target_class="HexNut", error_code=None, error=None, decided_by="admin", decided_at="t",
+        new_codes=codes, target_class="BlindRivet", error_code=None, error=None, decided_by="admin", decided_at="t",
         decision_reason=None, target_version="0.4.0", applied_version=applied, superseded_by=None, trace_id=None,
         updated_at="t")
 

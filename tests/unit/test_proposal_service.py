@@ -26,7 +26,8 @@ from registry.proposals.service import ProposalService, select_blocks
 from registry.state import Block
 from registry.stores.ops_repo import SqlOpsRepo
 from registry.stores.proposal_store import SqlProposalStore
-from tests.ontology_util import BASE, FIXTURE_DIR, FakeOntologySource
+from tests.ontology_util import FakeOntologySource
+from tests.proposal_util import BASE, BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 
 FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "proposals"
 NUT_GOLD = FIXTURES / "nut_spec.llm.json"
@@ -71,7 +72,8 @@ def request(ops: SqlOpsRepo, round_: int = 1, prompt_version: str | None = None)
 
 def service(ops: SqlOpsRepo, llm: Any, settings: Settings, **kwargs: Any) -> ProposalService:
     history = FileOntologyHistory(FileOntologySource(FIXTURE_DIR))
-    return ProposalService(ops=ops, ontology=FakeOntologySource(), history=history, llm=llm,
+    current = FakeOntologySource(versions={BASE.version: BASE})  # 제안 테스트의 기준(너트 없는 사본)
+    return ProposalService(ops=ops, ontology=current, history=history, llm=llm,
                            settings=settings.model_copy(update={"issue_levels": {}}), **kwargs)
 
 

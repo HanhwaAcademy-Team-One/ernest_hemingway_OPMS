@@ -19,7 +19,7 @@ from registry.proposals.draft import (
     target_text,
 )
 from registry.state import Block
-from tests.ontology_util import BASE
+from tests.proposal_util import BASE  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 
 FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "proposals"
 

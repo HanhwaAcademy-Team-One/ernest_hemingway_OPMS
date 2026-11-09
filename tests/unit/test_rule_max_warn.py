@@ -10,7 +10,8 @@ import pytest
 from registry.ontology.rules import max_warn
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml
 
-BOLT = {"threadSize": "M10", "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70"}
+BOLT = {"threadSize": "M10", "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70",
+        "pitch": 1.5}
 SPEC = max_warn.Spec(id="r", type="max_warn", applies_to="Bolt", severity="warning", message="m", prop="length",
                      max=300)
 

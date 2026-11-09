@@ -81,10 +81,10 @@ def test_gold_files_without_proposals_have_no_proposal_response() -> None:
 
 def test_library_finds_extra_pairs_by_hash() -> None:
     demo = PROJECT_ROOT / "data" / "demo" / "proposals"
-    sha = hashlib.sha256((demo / "nut_spec.md").read_bytes()).hexdigest()
+    sha = hashlib.sha256((demo / "lock_nut_spec.md").read_bytes()).hexdigest()  # 데모 예시(KAN-112)
     library = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: (sha, None), extra=((demo, demo),))
     out = library.for_review("R1").with_structured_output(OntologyProposalOutput).invoke("x")
-    assert out.target_class == "HexNut"
+    assert out.target_class == "LockNut"
     plain = GoldLibrary(PROJECT_ROOT / "data" / "specs", GOLD, lambda review_id: (sha, None))
     with pytest.raises(GoldNotFound):
         plain.for_review("R1")

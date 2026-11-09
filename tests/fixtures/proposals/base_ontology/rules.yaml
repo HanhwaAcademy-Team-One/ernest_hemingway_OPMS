@@ -1,0 +1,9 @@
+rules:
+  # m8_pitch(M8의 피치는 1.25 또는 1.0)는 KAN-104에서 properties.yaml pitch의 피치 표로 옮겼다(모든 규격을 같은 표로 검사)
+  - id: length_over_300
+    type: max_warn
+    applies_to: Bolt
+    prop: length
+    max: 300
+    severity: warning
+    message: "길이 300mm 초과: 특수 규격인지 확인하세요"

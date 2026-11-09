@@ -157,7 +157,7 @@
         {
           "part_no": "P-00000000001",
           "verdict": "suspected",
-          "score": 0.75,
+          "score": 0.8,
           "capped": false,
           "via": "key_props",
           "supplier_part_source": null

@@ -1,0 +1,22 @@
+classes:
+  MechanicalPart: {label: {ko: 기계 부품, en: Mechanical part}, definition: 기계 장치를 이루는 부품}
+  Fastener:       {parent: MechanicalPart, label: {ko: 체결 부품, en: Fastener}, definition: 부품끼리 고정하는 부품}
+  Bolt:
+    parent: Fastener
+    label: {ko: 볼트, en: Bolt}
+    definition: 머리와 수나사부를 가진 체결 부품
+    key_properties:                 # 이 클래스가 계열의 뿌리(family_root)가 된다. 하위 클래스에 상속
+      - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: length, weight: 1, tolerance: 0.2, tolerance_type: absolute}   # 설명용 예시 값
+      - {prop: material, weight: 1}
+      - {prop: surfaceTreatment, weight: 1}
+      - {prop: pitch, weight: 1}
+  HexBolt:
+    parent: Bolt
+    label: {ko: 육각볼트, en: Hex bolt}
+    definition: 육각 머리를 가진 볼트
+  HexFlangeBolt:
+    parent: Bolt
+    label: {ko: 육각플랜지볼트, en: Hex flange bolt}
+    definition: 육각 머리 아래에 원형 플랜지가 붙은 볼트
+    distinguishing_properties: [flangeDiameter]

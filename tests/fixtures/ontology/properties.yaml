@@ -13,6 +13,7 @@ properties:
   strengthGrade:    {label: {ko: 강도 등급, en: Strength grade}, datatype: string}
   widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
   flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
+  nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal

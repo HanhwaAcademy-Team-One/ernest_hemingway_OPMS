@@ -21,7 +21,7 @@ from registry.proposals.check import (
     rejected_char, source_of,
 )
 from registry.proposals.draft import HIDDEN_CHARS, DroppedItem, ProposalDraft, json_bytes
-from tests.ontology_util import BASE
+from tests.proposal_util import BASE  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 
 FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "proposals"
 SRC = source_of(BASE)
@@ -505,9 +505,12 @@ def test_check_result_round_trips_as_json(settings: Settings) -> None:
 
 
 def test_issue_levels_come_from_settings(settings: Settings) -> None:
-    """가상 적용 컴파일은 settings.issue_levels로 겹침 검사를 한다(실제 원본·설정 조합에서 오류 없음)."""
+    """가상 적용 컴파일은 settings.issue_levels로 겹침 검사를 한다(실제 원본·설정 조합에서 오류 없음).
+    실제 원본에는 너트 계열이 있어(KAN-112) 데모 예시인 풀림방지너트 제안으로 본다."""
+    from tests.proposal_util import lock_nut_draft
+
     real = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    result = check_proposal(ProposalDraft.model_validate(nut_draft()), src=source_of(real), current=real,
+    result = check_proposal(lock_nut_draft(settings, real), src=source_of(real), current=real,
                             history=codes_of(real), settings=settings)
     assert result.status == "draft"
 
@@ -548,7 +551,7 @@ def test_virtual_snapshot_has_the_hash_apply_produces(eol: str, settings: Settin
     """apply가 실제로 쓴 원본(기대 바이트)을 컴파일한 해시 = 그래프가 본 가상 적용의 해시(버전 값은 해시 밖)."""
     import shutil
 
-    from tests.ontology_util import FIXTURE_DIR
+    from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본)
     from tests.proposal_util import nut_draft as fixture_nut_draft
 
     current = compile_ontology(FIXTURE_DIR, issue_levels=settings.issue_levels)

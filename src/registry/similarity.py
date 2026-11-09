@@ -3,7 +3,8 @@
 - 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 key_properties
 - 숫자는 차이를 decimal_places 자리로 반올림한 뒤 허용오차 이하면 일치(부동소수 경계 방지), 개념·문자열은 코드 일치
 - 문서 값이 null이고 candidates도 없으면 비교에서 뺀다. 모호(candidates)면 후보 중 하나가 기존 값과 같을 때 일치
-- 핵심 속성 중 하나라도 null·모호·추정(inferred)·미해소면 capped이고 판정은 최대 suspected
+- 핵심 속성 중 하나라도 문서 값이 null·모호·추정(inferred)·미해소이거나 기존 품번 값이 없으면 capped이고 판정은 최대 suspected
+  (기존 품번 값이 없는 속성은 비교에서 빠지므로 나머지만 같아도 점수가 1.0이 된다. KAN-112)
 - confirmed ≥ dedupe.confirmed, suspected ≥ dedupe.suspected, 그 미만은 버린다. 점수순 상위 dedupe.top_k
 """
 
@@ -53,9 +54,14 @@ def compare(values: Mapping[str, PropValue], part_values: Mapping[str, Any], key
 
 
 def capped(values: Mapping[str, PropValue], key_props: list[dict[str, Any]], inferred: Collection[str]) -> bool:
-    """핵심 속성 중 하나라도 null(미해소 포함)·모호·추정이면 확정 연결하지 않는다."""
+    """문서 쪽: 핵심 속성 중 하나라도 null(미해소 포함)·모호·추정이면 확정 연결하지 않는다."""
     return any((values.get(kp["prop_key"]) or {}).get("value") is None or kp["prop_key"] in inferred
                for kp in key_props)
+
+
+def part_incomplete(part_values: Mapping[str, Any], key_props: list[dict[str, Any]]) -> bool:
+    """기존 품번 쪽: 핵심 속성 값이 하나라도 없으면 그 후보는 확정 연결하지 않는다(KAN-112)."""
+    return any(part_values.get(kp["prop_key"]) is None for kp in key_props)
 
 
 def score(matched: Mapping[str, bool | None], key_props: list[dict[str, Any]]) -> float | None:
@@ -78,13 +84,14 @@ def score_candidates(snapshot: CompiledOntology, class_code: str, values: Mappin
                      inferred: Collection[str] = ()) -> list[DupCandidate]:
     """candidates는 ProductRepo.find_candidates의 [{part_no, class_code, values}]. 남는 후보를 점수순으로."""
     key_props = snapshot.key_properties(class_code)
-    is_capped = capped(values, key_props, inferred)
+    doc_capped = capped(values, key_props, inferred)
     out: list[DupCandidate] = []
     for part in candidates:
         matched, conflicts, part_values = candidate(part, values, key_props, decimal_places)
         value = score(matched, key_props)
         if value is None or value < cfg.suspected:
             continue
+        is_capped = doc_capped or part_incomplete(part_values, key_props)
         verdict = "confirmed" if value >= cfg.confirmed and not is_capped else "suspected"
         out.append({"part_no": part["part_no"], "class_code": part["class_code"], "score": value, "verdict": verdict,
                     "capped": is_capped, "via": "key_props", "supplier_part_source": None, "matched": matched,

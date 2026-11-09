@@ -1,4 +1,9 @@
-"""온톨로지 제안 테스트 도구(CR-003 U5): 너트 픽스처의 정규형 제안과, 운영 DB에 그 제안 행을 원하는 상태로 두기."""
+"""온톨로지 제안 테스트 도구(CR-003 U5): 너트 픽스처의 정규형 제안과, 운영 DB에 그 제안 행을 원하는 상태로 두기.
+
+제안 테스트의 기준 온톨로지는 BASE_DIR(tests/fixtures/proposals/base_ontology)다. 너트 계열이 실제로 생긴(KAN-112) 뒤에도
+"없는 클래스를 제안하는 흐름"을 너트 사양서로 시험하려고, 너트를 더하기 전의 tests/fixtures/ontology를 고정해 둔 사본이다.
+실제 원본과 같을 필요는 없다(tests/fixtures/ontology만 원본의 복사본이다). expected/는 이 사본에 너트 제안을 적용한 결과다.
+"""
 
 from __future__ import annotations
 
@@ -12,17 +17,23 @@ from registry.ids import new_ulid
 from registry.llm.schemas import OntologyProposalOutput
 from registry.ontology.compile import compile_ontology
 from registry.ontology.compiled import CompiledOntology
+from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.proposals.draft import ProposalDraft, build_draft, new_codes
 from registry.proposals.records import ProposalRecord, ProposalStatus, proposal_key
 from registry.stores.ops_repo import OpsRepo
 from registry.stores.proposal_store import SqlProposalStore
-from tests.ontology_util import FIXTURE_DIR
+from tests.ontology_util import compile_dir
 
 FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "proposals"
 NUT_SPEC = FIXTURES / "nut_spec.md"
 NUT_GOLD = FIXTURES / "nut_spec.llm.json"
-EXPECTED = FIXTURES / "expected"  # apply 결정성 기대 바이트(lf/·crlf/). 원본은 tests/fixtures/ontology
+LOCK_NUT_SPEC = FIXTURES / "lock_nut_spec.md"  # 너트 계열이 있는 실제 원본에 대한 제안(데모 예시, KAN-112)
+LOCK_NUT_GOLD = FIXTURES / "lock_nut_spec.llm.json"
+BASE_DIR = FIXTURES / "base_ontology"  # 제안 테스트의 기준 온톨로지(너트 계열이 없다)
+BASE_SOURCE = FileOntologySource(BASE_DIR)
+BASE = compile_dir(BASE_DIR)  # 제안 테스트의 기준 스냅샷
+EXPECTED = FIXTURES / "expected"  # apply 결정성 기대 바이트(lf/·crlf/). 원본은 BASE_DIR
 PROPOSAL_ID = "01JD3A9Z8K7M6N5P4Q3R2S1T0V"  # 기대 바이트의 조각 주석에 들어가는 id
 
 
@@ -31,8 +42,8 @@ def compiled(src: Path, settings: Settings) -> CompiledOntology:
 
 
 def copy_source(dst: Path, *, crlf: bool = False) -> Path:
-    """tests/fixtures/ontology를 dst에 복사한다. crlf면 모든 파일의 줄 끝을 CRLF로(Windows 작업 트리, E34)."""
-    shutil.copytree(FIXTURE_DIR, dst)
+    """BASE_DIR를 dst에 복사한다. crlf면 모든 파일의 줄 끝을 CRLF로(Windows 작업 트리, E34)."""
+    shutil.copytree(BASE_DIR, dst)
     if crlf:
         for path in dst.rglob("*"):
             if path.is_file():
@@ -53,6 +64,15 @@ def nut_draft(settings: Settings, current: CompiledOntology) -> ProposalDraft:
     """너트 사양서를 운영 파서로 읽은 블록과 가짜 LLM 응답으로 만든 정규형(서비스가 만드는 것과 같다)."""
     blocks = build_parsers(settings.upload, settings.split).parse(NUT_SPEC)
     return build_draft(nut_output(), prompt_blocks={b["block_id"]: b for b in blocks}, current=current,
+                       cfg=settings.ontology_proposal).draft
+
+
+def lock_nut_draft(settings: Settings, current: CompiledOntology) -> ProposalDraft:
+    """풀림방지너트 사양서 + 가짜 LLM 응답의 정규형 제안(데모 예시와 같은 짝). 실제 원본(너트 계열 있음)에서 draft다."""
+    data = json.loads(LOCK_NUT_GOLD.read_text(encoding="utf-8"))
+    output = OntologyProposalOutput.model_validate(data["ontology_proposal"][0])
+    blocks = build_parsers(settings.upload, settings.split).parse(LOCK_NUT_SPEC)
+    return build_draft(output, prompt_blocks={b["block_id"]: b for b in blocks}, current=current,
                        cfg=settings.ontology_proposal).draft
 
 

@@ -1,7 +1,7 @@
 """부품 속성 검색 테스트(CR-005 U2)가 함께 쓰는 검색용 스냅샷·품목 표·요청 표. 단위(메모리)와 Neo4j 테스트가 같은 표를 쓴다.
 
 검색용 스냅샷 = tests/fixtures/ontology + 아래 변형(원본은 바꾸지 않는다):
-- Nut(Fastener 아래 리프): 계열 뿌리. 블로킹 threadSize(string)·material(concept), widthAcrossFlats 상대 허용오차 0.05
+- Standoff(Fastener 아래 리프): 계열 뿌리. 블로킹 threadSize(string)·material(concept), widthAcrossFlats 상대 허용오차 0.05
 - 계열이 없는 클래스(Washer)는 컴파일이 막으므로(L1) with_washer()가 스냅샷을 고쳐 만든다(메모리 단위 테스트만)
 - material 체계에 code "NA" 개념(settings.normalize.null_tokens의 "na"와 같은 표기, PS24)
 """
@@ -19,7 +19,7 @@ from registry.contracts import EqualsCriterionIn, PartSearchIn, RangeCriterionIn
 from registry.ontology.compiled import CompiledOntology
 from tests.ontology_util import compile_dir, copy_fixture, edit_yaml
 
-NUT = {"parent": "Fastener", "label": {"ko": "너트", "en": "Nut"}, "definition": "암나사를 가진 체결 부품",
+NUT = {"parent": "Fastener", "label": {"ko": "스탠드오프", "en": "Standoff"}, "definition": "육각 기둥에 암나사가 있는 체결 부품",
        "key_properties": [{"prop": "threadSize", "blocking": True, "weight": 1},
                           {"prop": "material", "blocking": True, "weight": 1},
                           {"prop": "widthAcrossFlats", "weight": 1, "tolerance": 0.05, "tolerance_type": "relative"}]}
@@ -27,9 +27,9 @@ NA_CONCEPT = "material,NA,NA 합금,,true,false\n"
 
 
 def _edit(src: Path) -> None:
-    edit_yaml(src / "classes.yaml", lambda d: d["classes"].update({"Nut": NUT}))
+    edit_yaml(src / "classes.yaml", lambda d: d["classes"].update({"Standoff": NUT}))
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"].update({
-        "Nut": {"threadSize": {"required": True}, "material": {"required": True},
+        "Standoff": {"threadSize": {"required": True}, "material": {"required": True},
                 "widthAcrossFlats": {"required": True}, "strengthGrade": {"required": False}},
     }))
     concepts = src / "vocab" / "concepts.csv"
@@ -48,7 +48,7 @@ def search_snapshot() -> CompiledOntology:
 def with_washer() -> CompiledOntology:
     """search_snapshot + 계열이 없는 리프 Washer(Fastener 아래, 속성 material·length). 컴파일이 막는 상태를 고쳐 만든다."""
     snapshot = search_snapshot()
-    nut = snapshot.classes["Nut"]
+    nut = snapshot.classes["Standoff"]
     props = {k: nut.properties["material"] if k == "material" else snapshot.classes["HexBolt"].properties[k]
              for k in ("material", "length")}
     washer = nut.model_copy(update={"label": {"ko": "와셔", "en": "Washer"}, "path": ["MechanicalPart", "Fastener", "Washer"],
@@ -81,12 +81,12 @@ PARTS: tuple[PartRow, ...] = (
     PartRow("T-B5", "HexBolt", {"threadSize": "M10", "length": 40.0, "material": "SCM435", "surfaceTreatment": "Plain",
                                 "strengthGrade": "10.9"}, "2026-10-03T09:00:00.123Z"),
     PartRow("T-B6", "HexBolt", {"threadSize": "M8", "material": "SUS304", "surfaceTreatment": "ZincPlated"}, None),
-    PartRow("T-N1", "Nut", {"threadSize": "M8", "material": "SUS304", "widthAcrossFlats": 13.0},
+    PartRow("T-N1", "Standoff", {"threadSize": "M8", "material": "SUS304", "widthAcrossFlats": 13.0},
             "2026-10-04T09:00:00Z"),
-    PartRow("T-N2", "Nut", {"threadSize": "M8", "material": "SUS316", "widthAcrossFlats": 13.6},
+    PartRow("T-N2", "Standoff", {"threadSize": "M8", "material": "SUS316", "widthAcrossFlats": 13.6},
             "2026-10-04T09:00:00.1Z"),
-    PartRow("T-N3", "Nut", {"threadSize": "M8", "material": "NA", "widthAcrossFlats": 14.0}, "2026-10-04T09:00:01Z"),
-    PartRow("T-N4", "Nut", {"threadSize": "m8", "material": "SUS304", "widthAcrossFlats": 13.0},
+    PartRow("T-N3", "Standoff", {"threadSize": "M8", "material": "NA", "widthAcrossFlats": 14.0}, "2026-10-04T09:00:01Z"),
+    PartRow("T-N4", "Standoff", {"threadSize": "m8", "material": "SUS304", "widthAcrossFlats": 13.0},
             "2026-10-05T09:00:00Z"),
     PartRow("T-W1", "Washer", {"material": "SUS304", "length": 2.0}, "2026-10-06T09:00:00Z"),
     PartRow("T-W2", "Washer", {"material": "SCM435"}, "2026-10-06T09:00:00Z"),
@@ -110,7 +110,7 @@ REQUESTS: tuple[tuple[str, list[Any]], ...] = (
     ("Fastener", [eq("threadSize", "M8"), eq("material", "SUS304")]),
     ("Fastener", [eq("threadSize", "M8"), eq("material", "Stainless")]),
     ("Fastener", [eq("material", "Stainless")]),
-    ("Nut", [eq("threadSize", "M8"), eq("material", "스텐"), eq("widthAcrossFlats", "13")]),
+    ("Standoff", [eq("threadSize", "M8"), eq("material", "스텐"), eq("widthAcrossFlats", "13")]),
     ("MechanicalPart", [eq("material", "SUS304"), rng("length", None, "3 cm")]),
     ("Fastener", [eq("threadSize", "M8"), eq("material", "NA")]),
 )
