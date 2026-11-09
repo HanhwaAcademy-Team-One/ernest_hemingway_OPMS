@@ -1,5 +1,5 @@
 // 문서 현황 화면(S-02)의 행 작업 버튼(CR-008 5.2절). 버튼은 서버가 준 status로만 보이고, 처리 여부의 판단은 서버(A-02의 409·429)가 한다.
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -465,13 +465,8 @@ describe('문서 현황 필터 패널(KAN-114)', () => {
   });
 });
 
-// 업로드 창(KAN-114). 주소 ?upload=1로 열고 닫는다. 파일 고르기·올리기의 세부는 upload.test가 본다
-describe('문서 현황 업로드 창(KAN-114)', () => {
-  const where = () => screen.getByTestId('where').textContent;
-  function Where() {
-    const { pathname, search } = useLocation();
-    return <output data-testid="where">{pathname + search}</output>;
-  }
+// 업로드 대기열(KAN-114 추가 기능 1). 머리의 단추·화면에 끌어다 놓기로 쌓고 보기 위에 보인다. 파일 고르기·올리기의 세부는 upload.test가 본다
+describe('문서 현황 업로드 대기열(KAN-114)', () => {
   const renderAt = async (path: string, a01: Reply[] = []): Promise<Call[]> => {
     const calls = stubApi([
       ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]],
@@ -481,7 +476,6 @@ describe('문서 현황 업로드 창(KAN-114)', () => {
     render(
       <ToastProvider>
         <MemoryRouter initialEntries={[path]}>
-          <Where />
           <StatusPage />
         </MemoryRouter>
       </ToastProvider>
@@ -489,31 +483,30 @@ describe('문서 현황 업로드 창(KAN-114)', () => {
     await screen.findByText('spec_1.md');
     return calls;
   };
+  const queueBox = () => screen.queryByRole('region', { name: '업로드 대기열' });
 
-  it('문서 업로드를 누르면 창이 열리고 주소에 upload=1이 붙으며, 닫기를 누르면 창이 닫히고 주소에서 빠진다', async () => {
-    await renderAt('/documents?status=failed');
-    expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: '문서 업로드' }));
-    const dialog = await screen.findByRole('dialog', { name: '문서 업로드' });
-    expect(where()).toBe('/documents?status=failed&upload=1');
-    await userEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
-    expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull();
-    expect(where()).toBe('/documents?status=failed');
+  it('처음에는 대기열이 없고, 파일을 고르면 보기 전환 위에 나타난다', async () => {
+    const calls = await renderAt('/documents');
+    expect(queueBox()).toBeNull();
+    expect(calls.some((c) => c.path === '/suppliers')).toBe(false);
+    await userEvent.upload(document.querySelector('#file-input') as HTMLInputElement, new File(['# 사양서'], 'new.md'));
+    const box = await screen.findByRole('region', { name: '업로드 대기열' });
+    const tabs = screen.getByRole('tablist', { name: '보기' });
+    expect(box.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('주소에 upload=1이 있으면 처음부터 창이 열려 있다(예전 /upload·새 문서 등록이 오는 주소)', async () => {
-    await renderAt('/documents?upload=1');
-    expect(await screen.findByRole('dialog', { name: '문서 업로드' })).toBeInTheDocument();
+  it('화면 어디에 끌어다 놓아도 대기열에 더한다', async () => {
+    await renderAt('/documents');
+    fireEvent.drop(screen.getByRole('group', { name: '상태' }), { dataTransfer: { files: [new File(['# 사양서'], 'dropped.md')], types: ['Files'] } });
+    expect(await screen.findByText('dropped.md')).toBeInTheDocument();
   });
 
-  it('모두 올리면 창을 닫고 목록을 다시 읽는다', async () => {
-    const calls = await renderAt('/documents?upload=1', [{ body: docOf(9, 'uploaded'), def: 'DocumentView' }]);
-    const dialog = await screen.findByRole('dialog', { name: '문서 업로드' });
-    await userEvent.upload(dialog.querySelector('#file-input') as HTMLInputElement, new File(['# 사양서'], 'new.md'));
+  it('모두 올리면 대기열이 사라지고 지금 보기를 다시 읽는다', async () => {
+    const calls = await renderAt('/documents', [{ body: docOf(9, 'uploaded'), def: 'DocumentView' }]);
+    await userEvent.upload(document.querySelector('#file-input') as HTMLInputElement, new File(['# 사양서'], 'new.md'));
     const before = lists(calls).length;
-    await userEvent.click(within(dialog).getByRole('button', { name: /업로드 후 처리 시작/ }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull());
-    expect(where()).toBe('/documents');
+    await userEvent.click(await screen.findByRole('button', { name: /업로드 후 처리 시작/ }));
+    await waitFor(() => expect(queueBox()).toBeNull());
     await waitFor(() => expect(lists(calls).length).toBeGreaterThan(before));
   });
 });

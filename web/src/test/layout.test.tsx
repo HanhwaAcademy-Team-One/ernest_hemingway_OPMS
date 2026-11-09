@@ -110,18 +110,18 @@ describe('사이드바 파이프라인 메뉴(KAN-114)', () => {
   });
 });
 
-// 업로드 화면은 처리 현황의 업로드 창이 됐다(KAN-114)
+// 업로드 화면은 처리 현황의 업로드 대기열이 됐다(KAN-114)
 describe('예전 업로드 주소(KAN-114)', () => {
-  it('/upload는 업로드 창을 연 처리 현황으로 간다', async () => {
+  it('/upload는 처리 현황으로 가고, 머리에 문서 업로드 단추가 있다', async () => {
     renderApp('/upload');
-    expect(await screen.findByRole('dialog', { name: '문서 업로드' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /문서 업로드/ })).toBeInTheDocument();
   });
 
-  it('첫 화면(/)은 업로드 창 없이 처리 현황이다', async () => {
+  it('첫 화면(/)은 처리 현황이고, 업로드 대기열은 비어 있어 보이지 않는다', async () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '업로드 대기열' })).toBeNull();
   });
 });
 

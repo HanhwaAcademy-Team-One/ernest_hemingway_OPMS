@@ -24,8 +24,8 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to="/documents" replace />} />
-        {/* 업로드 화면은 처리 현황의 업로드 창이 됐다(KAN-114). 예전 주소는 창을 연 처리 현황으로 */}
-        <Route path="/upload" element={<Navigate to="/documents?upload=1" replace />} />
+        {/* 업로드 화면은 처리 현황의 업로드 대기열이 됐다(KAN-114). 예전 주소는 처리 현황으로 */}
+        <Route path="/upload" element={<Navigate to="/documents" replace />} />
         <Route path="/documents" element={<StatusPage />} />
         <Route path="/documents/:docId/split" element={<SplitPage />} />
         <Route path="/review" element={<ReviewQueueRedirect />} />
