@@ -9,6 +9,7 @@ import {
 import { partPath, reviewPath, splitPath } from '../lib/paths';
 import BatchModal from './BatchModal';
 import { FacetPanel, FacetRadioGroup, type FacetOption } from './status/FacetPanel';
+import UploadModal from './status/UploadModal';
 
 const POLL_MS = 2000;
 const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
@@ -73,6 +74,15 @@ export default function StatusPage() {
   const page = paging.status === status ? paging.page : 1;
   const setPage = (n: number) => setPaging({ status, page: n });
   const pickStatus = (s: DocStatus | null) => setParams(s ? { status: s } : {});
+  // 업로드 창(KAN-114)은 주소 ?upload=1로 연다. 예전 /upload 주소와 다른 화면의 '새 문서 등록'이 이 주소로 온다
+  const uploadOpen = params.get('upload') === '1';
+  const setUpload = useCallback((open: boolean) => setParams((p) => {
+    const next = new URLSearchParams(p);
+    if (open) next.set('upload', '1');
+    else next.delete('upload');
+    return next;
+  }), [setParams]);
+  const closeUpload = useCallback(() => setUpload(false), [setUpload]);
   const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태만)
   const [cardData, setCardData] = useState<DocumentPage | null>(null); // 필터 패널의 상태별 수(늘 전체)
   const [pendingSplit, setPendingSplit] = useState(0); // 분할 확인 대기 문서 수(A-11 plan_state=proposed의 total)
@@ -113,6 +123,11 @@ export default function StatusPage() {
     }
   }, []);
   const reload = useCallback(() => Promise.all([load(), loadPending()]), [load, loadPending]);
+  // 모두 올렸으면 창을 닫고 목록을 다시 읽는다(새 문서는 시작 대기로 보이고, 자동 갱신이 이어서 따라간다)
+  const uploaded = useCallback(() => {
+    closeUpload();
+    void reload();
+  }, [closeUpload, reload]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadPending(); }, [loadPending]);
   // 처리 중이거나 시작 대기(서버가 자동으로 시작한다, KAN-96)인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
@@ -170,7 +185,9 @@ export default function StatusPage() {
           <button type="button" onClick={() => void reload()} className={btnClass('soft')}>
             <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
           </button>
-          <Link to="/upload" className={btnClass('primary')}><Icon name="upload_file" size={16} /><span>문서 더 올리기</span></Link>
+          <button type="button" onClick={() => setUpload(true)} className={btnClass('primary')}>
+            <Icon name="add" size={16} /><span>문서 업로드</span>
+          </button>
         </PageHeader>
       </div>
 
@@ -332,6 +349,7 @@ export default function StatusPage() {
         </div>
       </div>
       {batch && <BatchModal batch={batch} onClose={closeBatch} />}
+      {uploadOpen && <UploadModal onClose={closeUpload} onUploaded={uploaded} />}
     </div>
   );
 }

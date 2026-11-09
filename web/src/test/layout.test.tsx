@@ -86,3 +86,18 @@ describe('사이드바 메뉴 숫자', () => {
     expect(await screen.findByRole('link', { name: '검토 대기, 대기 450건' })).toBeInTheDocument();
   });
 });
+
+// 업로드 화면은 처리 현황의 업로드 창이 됐다(KAN-114)
+describe('예전 업로드 주소(KAN-114)', () => {
+  it('/upload는 업로드 창을 연 처리 현황으로 간다', async () => {
+    renderApp('/upload');
+    expect(await screen.findByRole('dialog', { name: '문서 업로드' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
+  });
+
+  it('첫 화면(/)은 업로드 창 없이 처리 현황이다', async () => {
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull();
+  });
+});

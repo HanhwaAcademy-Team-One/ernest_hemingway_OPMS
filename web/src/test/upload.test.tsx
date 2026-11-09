@@ -1,14 +1,22 @@
-// 업로드 화면(S-01). 파일 추가 경로(BUG-001)는 협력사 목록(A-14)만 대역이 주고 업로드 요청은 보내지 않는다.
+// 업로드 창(KAN-114, 예전 업로드 화면 S-01). 파일 추가 경로(BUG-001)는 협력사 목록(A-14)만 대역이 주고 업로드 요청은 보내지 않는다.
 // 업로드 실행(CR-008 D7)은 A-01 응답을 차례대로 정해 파일별 성공·실패 처리를 본다.
 // 처리 시작은 서버가 자동으로 한다(KAN-96). 화면은 A-02를 부르지 않는다(대역에 A-02 경로가 없어 부르면 테스트가 실패한다).
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { useCallback } from 'react';
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentView, UploadBatchView } from '../contract.gen';
-import UploadPage from '../pages/UploadPage';
+import UploadModal from '../pages/status/UploadModal';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
+
+// 창을 연 쪽처럼 닫거나 모두 올리면 처리 현황으로 간다. 처리 현황이 창을 닫고 목록을 다시 읽는 것은 status.test가 본다
+function UploadPage() {
+  const navigate = useNavigate();
+  const toDocuments = useCallback(() => navigate('/documents'), [navigate]);
+  return <UploadModal onClose={toDocuments} onUploaded={toDocuments} />;
+}
 
 async function renderUpload(): Promise<HTMLInputElement> {
   const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]]);

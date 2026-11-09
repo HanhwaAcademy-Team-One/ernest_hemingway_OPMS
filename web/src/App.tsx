@@ -12,14 +12,14 @@ import ReviewPage from './pages/ReviewPage';
 import ReviewQueuePage from './pages/ReviewQueuePage';
 import SplitPage from './pages/SplitPage';
 import StatusPage from './pages/StatusPage';
-import UploadPage from './pages/UploadPage';
 
 export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Navigate to="/upload" replace />} />
-        <Route path="/upload" element={<UploadPage />} />
+        <Route path="/" element={<Navigate to="/documents" replace />} />
+        {/* 업로드 화면은 처리 현황의 업로드 창이 됐다(KAN-114). 예전 주소는 창을 연 처리 현황으로 */}
+        <Route path="/upload" element={<Navigate to="/documents?upload=1" replace />} />
         <Route path="/documents" element={<StatusPage />} />
         <Route path="/documents/:docId/split" element={<SplitPage />} />
         <Route path="/review" element={<ReviewQueuePage />} />
@@ -33,7 +33,7 @@ export default function App() {
         <Route path="/ontology/versions/:base/diff/:target" element={<DiffPage />} />
         <Route path="/ontology/proposals" element={<ProposalsPage />} />
         <Route path="/ontology/proposals/:proposalId" element={<ProposalReviewPage />} />
-        <Route path="*" element={<Navigate to="/upload" replace />} />
+        <Route path="*" element={<Navigate to="/documents" replace />} />
       </Route>
     </Routes>
   );

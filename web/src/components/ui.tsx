@@ -98,8 +98,9 @@ export function Button({ variant, icon, children, className = '', ...rest }:
   );
 }
 
-export function Modal({ icon, iconClass = 'text-primary', title, children, footer, onClose }:
-  { icon: string; iconClass?: string; title: string; children: ReactNode; footer: ReactNode; onClose: () => void }) {
+/** 확인 창. wide면 넓고(목록을 담는 창, KAN-114 업로드) 화면보다 길면 본문만 스크롤한다 */
+export function Modal({ icon, iconClass = 'text-primary', title, children, footer, onClose, wide = false }:
+  { icon: string; iconClass?: string; title: string; children: ReactNode; footer: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('select, textarea, input, button')?.focus();
@@ -110,8 +111,9 @@ export function Modal({ icon, iconClass = 'text-primary', title, children, foote
   return (
     <div className="fixed inset-0 z-[60] bg-slate-ink/40 backdrop-blur-sm flex items-center justify-center p-space-md"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md rounded-xl bg-surface-container-lowest shadow-xl flex flex-col overflow-hidden">
-        <div className="p-space-lg flex flex-col gap-space-md">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title}
+        className={`w-full rounded-xl bg-surface-container-lowest shadow-xl flex flex-col overflow-hidden ${wide ? 'max-w-5xl max-h-full' : 'max-w-md'}`}>
+        <div className={`p-space-lg flex flex-col gap-space-md ${wide ? 'min-h-0 overflow-y-auto' : ''}`}>
           <div className={`flex items-center gap-space-sm ${iconClass}`}>
             <Icon name={icon} size={28} />
             <h2 className="font-headline-sm text-headline-sm text-on-surface">{title}</h2>

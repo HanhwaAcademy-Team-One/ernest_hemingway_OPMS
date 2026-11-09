@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { listSuppliers, uploadBatch, uploadDocument } from '../api/client';
-import type { DocumentView, SupplierView, UploadBatchView } from '../contract.gen';
-import { Button, ErrorBanner, Icon, PageHeader, asError, formatSize, useToast, type ShownError } from '../components/ui';
+// 문서 업로드 창(KAN-114, 예전 업로드 화면 S-01). 처리 현황의 '문서 업로드' 단추와 주소 ?upload=1로 연다.
+// 형식·크기는 미리 보여 주기만 하고 최종 판단은 서버(413·415·422)가 한다. 처리 시작도 서버가 자동으로 한다(KAN-96)
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { listSuppliers, uploadBatch, uploadDocument } from '../../api/client';
+import type { DocumentView, SupplierView, UploadBatchView } from '../../contract.gen';
+import { Button, ErrorBanner, Icon, Modal, asError, formatSize, useToast, type ShownError } from '../../components/ui';
 
 const ALLOWED = ['md', 'txt', 'xlsx', 'csv'];
 const MAX_BYTES = 5_000_000; // 서버 settings.upload.max_bytes와 같은 값. 서버가 최종 판단한다(413)
@@ -22,14 +23,7 @@ const BATCH_TYPES: Record<'archive' | 'folder', { label: string; icon: string }>
 };
 const BATCH_PART_NO = '묶음은 문서에서 읽음, 검토 때 확인';
 
-const GUIDES = [
-  { icon: 'article', color: 'text-primary', title: '사양서 (md · txt)', desc: '문단, "키: 값" 줄, 표 행을 블록으로 나눕니다' },
-  { icon: 'table_chart', color: 'text-tertiary', title: 'Excel 스펙시트 (xlsx) · CSV', desc: '시트·셀 위치(CSV는 줄)와 함께 행을 읽습니다. 여러 부품이 든 표는 나눌지 확인합니다' },
-  { icon: 'verified_user', color: 'text-secondary', title: '형식·크기 사전 확인', desc: `지원 형식, ${MAX_BYTES / 1_000_000}MB 이하만 올립니다` },
-  { icon: 'folder_zip', color: 'text-primary', title: '압축(zip) · 폴더', desc: '지원 형식만 문서로 등록, OS 파일·숨김 파일은 건너뜀' }
-];
 const AUTO_START_HINT = '대기열에 자리가 나면 자동으로 처리를 시작합니다'; // 서버 자동 시작(KAN-96)
-const STEPS = ['문서 수집 & 형식 확인', '파싱 · 분류 · 속성 추출', '정규화 · 검증 · 중복 판정', '담당자 검토 → 등록'];
 
 /** 폴더 묶음의 파일 하나와 그 상대 경로(webkitRelativePath) */
 interface FolderEntry {
@@ -78,7 +72,8 @@ function folderRow(files: File[]): Row {
   return { id: nextId++, kind: 'folder', name, file: null, entries, ext: '', size, ok: true, err: null, failure: null, supplier: null, supplierPartNo: '' };
 }
 
-export default function UploadPage() {
+/** onClose: 닫기(올리는 중에는 닫지 않는다). onUploaded: 모두 올렸을 때(창이 열려 있을 때만) */
+export default function UploadModal({ onClose, onUploaded }: { onClose: () => void; onUploaded: () => void }) {
   const [files, setFiles] = useState<Row[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierView[]>([]);
   const [busy, setBusy] = useState(false);
@@ -87,10 +82,12 @@ export default function UploadPage() {
   const [dragOver, setDragOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const navigate = useNavigate();
   const toast = useToast();
-  // 화면을 떠나면 거짓. 올리기는 누른 목록대로 끝까지 하되, 늦게 끝나도 이미 다른 화면에 있는 사용자를 끌고 가지 않는다
+  // 창이 닫히면(다른 화면으로 가면) 거짓. 올리기는 누른 목록대로 끝까지 하되, 늦게 끝나도 이미 다른 화면에 있는 사용자를 끌고 가지 않는다
   const onPage = useRef(true);
+  // 올리는 중에는 Esc·바깥 누르기·닫기로 창을 닫지 않는다. Modal은 onClose가 바뀔 때마다 초점을 다시 잡으므로 고정된 함수로 넘긴다
+  const busyRef = useRef(false);
+  const close = useCallback(() => { if (!busyRef.current) onClose(); }, [onClose]);
   useEffect(() => {
     onPage.current = true;
     return () => { onPage.current = false; };
@@ -119,6 +116,7 @@ export default function UploadPage() {
    * 올라간 행은 목록에서 빼고(다시 눌러도 다시 올라가지 않는다), 올리기에 실패한 행은 서버 문장과 함께 남긴다.
    * 단건은 A-01, 묶음(압축·폴더)은 A-26으로 올린다. 처리 시작은 서버가 자동으로 한다(KAN-96) */
   async function start() {
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -160,6 +158,7 @@ export default function UploadPage() {
         if (doc.duplicate_of) duplicates.push(`${doc.relative_path ?? doc.filename} → ${doc.duplicate_of.doc_no}`);
       }
     }
+    busyRef.current = false;
     setBusy(false);
     const warnings = [...(duplicates.length ? [`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`] : []), ...batchNotes];
     if (warnings.length) toast(warnings.join(' '), 'warn');
@@ -169,33 +168,36 @@ export default function UploadPage() {
       return;
     }
     if (!warnings.length) toast(`${uploaded}개 문서를 올렸습니다. ${AUTO_START_HINT}`);
-    if (onPage.current) navigate('/documents');
+    if (onPage.current) onUploaded();
   }
 
+  const footer = (
+    <>
+      <span className="mr-auto font-body-sm text-body-sm text-on-surface-variant">
+        {okFiles.length ? `${okFiles.length}개 항목을 올리고 바로 처리를 시작합니다. 제외 파일은 올라가지 않습니다.` : '지원 형식의 파일을 추가하세요.'}
+      </span>
+      <Button disabled={busy} onClick={close}>닫기</Button>
+      <Button icon="close" disabled={!files.length || busy} onClick={() => setFiles([])}>대기열 비우기</Button>
+      <button type="button" disabled={!okFiles.length || busy} onClick={() => void start()}
+        className="h-9 px-space-xl rounded bg-primary text-on-primary hover:bg-primary-container font-body-md-bold text-body-md-bold shadow-md flex items-center gap-space-sm transition-all duration-150 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
+        <Icon name={busy ? 'progress_activity' : 'play_arrow'} className={busy ? 'animate-spin' : ''} />
+        <span>{busy ? '올리는 중…' : `업로드 후 처리 시작 (${okFiles.length}개)`}</span>
+      </button>
+    </>
+  );
+
   return (
-    <div className="flex flex-col w-full gap-space-lg">
-      <PageHeader title="문서 업로드 & 사양 자동 추출"
-        sub="부품 사양서(md·txt)와 스펙시트(xlsx·csv)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다." />
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
-        {GUIDES.map((g) => (
-          <div key={g.title} className="flex items-start gap-space-md bg-surface-container-lowest p-space-md rounded-lg shadow-sm">
-            <div className={`w-9 h-9 rounded bg-surface-container flex items-center justify-center shrink-0 ${g.color}`}><Icon name={g.icon} size={20} /></div>
-            <div className="flex flex-col min-w-0">
-              <span className="font-body-md-bold text-body-md-bold text-on-surface">{g.title}</span>
-              <span className="font-body-sm text-body-sm text-on-surface-variant">{g.desc}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-
+    <Modal wide icon="upload_file" title="문서 업로드" onClose={close} footer={footer}>
+      <p className="-mt-space-xs font-body-md text-body-md text-on-surface-variant">
+        부품 사양서(md·txt)와 스펙시트(xlsx·csv)를 올리면 클래스를 분류하고 속성을 추출해 온톨로지 규칙으로 검증합니다.
+      </p>
       {notice && <NoticeLine notice={notice} />}
       <ErrorBanner error={error} />
 
-      <div className="relative bg-surface-container-lowest rounded-xl shadow-sm p-space-xl overflow-hidden flex flex-col items-center justify-center text-center">
+      <div className="relative bg-surface-container-lowest rounded-xl overflow-hidden flex flex-col items-center justify-center text-center">
         <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'radial-gradient(#737686 1px, transparent 1px)', backgroundSize: '16px 16px' }} />
         <div
-          className={`relative w-full max-w-4xl py-space-xl px-space-lg rounded-xl transition-all duration-200 flex flex-col items-center justify-center group border-[1.5px] border-dashed ${dragOver ? 'bg-status-proc-soft border-primary' : 'bg-slate-sunk/60 border-slate-line hover:bg-surface-container-low/70'}`}
+          className={`relative w-full py-space-lg px-space-lg rounded-xl transition-all duration-200 flex flex-col items-center justify-center group border-[1.5px] border-dashed ${dragOver ? 'bg-status-proc-soft border-primary' : 'bg-slate-sunk/60 border-slate-line hover:bg-surface-container-low/70'}`}
           aria-disabled={busy}
           onDragOver={(e) => { e.preventDefault(); if (!busy) setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
@@ -333,39 +335,7 @@ export default function UploadPage() {
           </div>
         </div>
       </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-space-sm">
-        {STEPS.map((s, i) => (
-          <div key={s} className={`p-space-md rounded-lg bg-surface-container-lowest shadow-sm flex items-center gap-space-sm ${i ? 'opacity-60' : ''}`}>
-            <div className={`w-8 h-8 rounded-full flex items-center justify-center font-label-sm text-label-sm font-bold shrink-0 ${i ? 'bg-surface-container text-on-surface-variant' : 'bg-primary text-on-primary'}`}>{i + 1}</div>
-            <div className="flex flex-col min-w-0">
-              <span className={`text-on-surface truncate ${i ? 'font-body-md text-body-md' : 'font-body-md-bold text-body-md-bold'}`}>{s}</span>
-              <span className={`font-label-sm text-label-sm ${i ? 'text-outline' : 'text-primary'}`}>{i ? '다음 단계' : '현재 단계'}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="sticky bottom-4 z-30 bg-surface-container-lowest p-space-md rounded-xl shadow-lg flex flex-col sm:flex-row items-center justify-between gap-space-md">
-        <div className="flex items-center gap-space-md">
-          <div className="w-10 h-10 rounded bg-primary/10 text-primary flex items-center justify-center shrink-0"><Icon name="terminal" size={24} /></div>
-          <div className="flex flex-col">
-            <span className="font-body-md-bold text-body-md-bold text-on-surface">{okFiles.length ? '처리 준비 완료' : '올릴 파일이 없습니다'}</span>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              {okFiles.length ? `${okFiles.length}개 항목을 올리고 바로 처리를 시작합니다. 제외 파일은 올라가지 않습니다.` : '지원 형식의 파일을 추가하세요.'}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-space-sm w-full sm:w-auto justify-end">
-          <Button icon="close" className="h-9" disabled={!files.length || busy} onClick={() => setFiles([])}>대기열 비우기</Button>
-          <button type="button" disabled={!okFiles.length || busy} onClick={() => void start()}
-            className="h-9 px-space-xl rounded bg-primary text-on-primary hover:bg-primary-container font-body-md-bold text-body-md-bold shadow-md flex items-center gap-space-sm transition-all duration-150 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
-            <Icon name={busy ? 'progress_activity' : 'play_arrow'} className={busy ? 'animate-spin' : ''} />
-            <span>{busy ? '올리는 중…' : `업로드 후 처리 시작 (${okFiles.length}개)`}</span>
-          </button>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
