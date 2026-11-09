@@ -1,11 +1,11 @@
-// 검토 대기 화면(S-03, CR-004 5.1절·7.3절 W1). 탭·묶음·필터·정렬·개수·쪽 나눔은 서버(A-21) 값이고,
+// 처리 현황의 검토 대기 보기(KAN-114, 예전 검토 대기 화면 S-03, CR-004 5.1절·7.3절 W1). 탭·묶음·필터·정렬·개수·쪽 나눔은 서버(A-21) 값이고,
 // 화면은 쿼리를 보내고 받은 값을 그리기만 하는지 본다. 응답은 계약 예시(ReviewQueuePage.example)를 고쳐 쓴다.
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { DocumentView, ReasonItem, ReviewQueueCounts, ReviewQueuePage as QueuePage, ReviewReasons, SupplierView } from '../contract.gen';
-import ReviewQueuePage from '../pages/ReviewQueuePage';
+import QueueView from '../pages/status/QueueView';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
 const base = example<QueuePage>('ReviewQueuePage.example');
@@ -28,7 +28,7 @@ async function renderQueue(replies: Reply[], path = '/review'): Promise<Call[]> 
     ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
     ['GET', /^\/suppliers$/, [{ body: suppliers, def: 'SupplierView[]' }]]
   ]);
-  render(<MemoryRouter initialEntries={[path]}><ReviewQueuePage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[path]}><QueueView refreshKey={0} /></MemoryRouter>);
   await waitFor(() => expect(queries(calls)).toHaveLength(1));
   return calls;
 }

@@ -110,7 +110,7 @@ export default function ReviewPage() {
     setWaitRound((n) => n + 1);
   };
 
-  if (error && !draft) return <div className="flex flex-col gap-space-lg"><ErrorBanner error={error} /><Link to="/review" className={btnClass()}>검토 대기 목록</Link></div>;
+  if (error && !draft) return <div className="flex flex-col gap-space-lg"><ErrorBanner error={error} /><Link to="/documents?view=queue" className={btnClass()}>검토 대기 목록</Link></div>;
   if (!draft) return <p className="text-on-surface-variant">불러오는 중…</p>;
   if (draft.document.status !== 'in_review' && !busy) {
     return (

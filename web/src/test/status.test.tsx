@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
-import type { DocumentPage, DocumentView, SplitProposalView, UploadBatchView } from '../contract.gen';
+import type { DocumentPage, DocumentView, ReviewQueuePage as ReviewQueuePageView, SplitProposalView, UploadBatchView } from '../contract.gen';
 import StatusPage from '../pages/StatusPage';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -515,5 +515,61 @@ describe('문서 현황 업로드 창(KAN-114)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull());
     expect(where()).toBe('/documents');
     await waitFor(() => expect(lists(calls).length).toBeGreaterThan(before));
+  });
+});
+
+// 보기 전환(KAN-114). 문서·검토 대기 보기를 주소 view로 고르고, 보기마다 자기 목록만 읽는다
+describe('문서 현황 보기 전환(KAN-114)', () => {
+  const queuePage = example<ReviewQueuePageView>('ReviewQueuePage.example');
+  const where = () => screen.getByTestId('where').textContent;
+  function Where() {
+    const { pathname, search } = useLocation();
+    return <output data-testid="where">{pathname + search}</output>;
+  }
+  const renderAt = async (path: string): Promise<Call[]> => {
+    const calls = stubApi([
+      ['GET', /^\/review-queue/, [{ body: queuePage, def: 'ReviewQueuePage' }]],
+      ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
+      ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]],
+      ['GET', /^\/documents\?/, [page(docs)]]
+    ]);
+    render(<MemoryRouter initialEntries={[path]}><Where /><StatusPage /></MemoryRouter>);
+    return calls;
+  };
+  const view = (name: string) => within(screen.getByRole('tablist', { name: '보기' })).getByRole('tab', { name });
+  const queueReads = (calls: Call[]) => calls.filter((c) => c.path.startsWith('/review-queue'));
+
+  it('처음에는 문서 보기이고, 검토 대기를 누르면 view=queue로 A-21만 읽으며, 문서를 누르면 돌아온다', async () => {
+    const calls = await renderAt('/documents?status=failed');
+    await screen.findByRole('group', { name: '상태' });
+    expect(view('문서')).toHaveAttribute('aria-selected', 'true');
+    expect(queueReads(calls)).toHaveLength(0);
+    await userEvent.click(view('검토 대기'));
+    expect(await screen.findByText((queuePage.items[0] as DocumentView).filename)).toBeInTheDocument();
+    expect(where()).toBe('/documents?view=queue');
+    expect(view('검토 대기')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('group', { name: '상태' })).toBeNull();
+    const docReads = lists(calls).length;
+    await userEvent.click(view('문서'));
+    expect(where()).toBe('/documents');
+    await screen.findByRole('group', { name: '상태' });
+    await waitFor(() => expect(lists(calls).length).toBeGreaterThan(docReads));
+  });
+
+  it('검토 대기 보기에서 필터를 바꿔도 view=queue가 주소에 남는다', async () => {
+    const calls = await renderAt('/documents?view=queue');
+    await waitFor(() => expect(queueReads(calls)).toHaveLength(1));
+    await userEvent.selectOptions(screen.getByLabelText('정렬'), 'newest');
+    await waitFor(() => expect(queueReads(calls).at(-1)?.path).toBe('/review-queue?order=newest'));
+    expect(where()).toBe('/documents?order=newest&view=queue');
+    expect(lists(calls)).toHaveLength(0); // 문서 목록(A-11)은 읽지 않는다
+  });
+
+  it('검토 대기 보기에서 새로고침을 누르면 같은 쿼리로 A-21을 다시 읽는다', async () => {
+    const calls = await renderAt('/documents?view=queue&tab=approvable');
+    await waitFor(() => expect(queueReads(calls)).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+    await waitFor(() => expect(queueReads(calls)).toHaveLength(2));
+    expect(queueReads(calls).map((c) => c.path)).toEqual(['/review-queue?tab=approvable', '/review-queue?tab=approvable']);
   });
 });

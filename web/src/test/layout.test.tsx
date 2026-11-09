@@ -2,7 +2,7 @@
 // 구조와 클래스를 본다: 사이드바는 화면 높이에 고정되고, 가운데 메뉴 영역만 따로 스크롤하고, 본문은 문서 스크롤 그대로다.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -99,5 +99,14 @@ describe('예전 업로드 주소(KAN-114)', () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: '문서 업로드' })).toBeNull();
+  });
+});
+
+// 검토 대기 화면은 처리 현황의 검토 대기 보기가 됐다(KAN-114)
+describe('예전 검토 대기 주소(KAN-114)', () => {
+  it('/review?…는 쿼리를 그대로 두고 처리 현황의 검토 대기 보기로 간다', async () => {
+    const calls = renderApp('/review?tab=approvable&order=newest');
+    expect(await screen.findByRole('tab', { name: '검토 대기' })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(calls.some((c) => c.path === '/review-queue?tab=approvable&order=newest')).toBe(true));
   });
 });

@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { FEATURE_PRODUCTS } from './api/products';
 import Layout from './components/Layout';
 import DiffPage from './pages/ontology/DiffPage';
@@ -9,9 +9,15 @@ import VersionsPage from './pages/ontology/VersionsPage';
 import PartsPage from './pages/PartsPage';
 import ProductsPage from './pages/ProductsPage';
 import ReviewPage from './pages/ReviewPage';
-import ReviewQueuePage from './pages/ReviewQueuePage';
 import SplitPage from './pages/SplitPage';
 import StatusPage from './pages/StatusPage';
+
+/** 예전 검토 대기 주소(/review?…)는 쿼리를 그대로 두고 처리 현황의 검토 대기 보기로 넘긴다(KAN-114) */
+function ReviewQueueRedirect() {
+  const params = new URLSearchParams(useLocation().search);
+  params.set('view', 'queue');
+  return <Navigate to={`/documents?${params.toString()}`} replace />;
+}
 
 export default function App() {
   return (
@@ -22,7 +28,7 @@ export default function App() {
         <Route path="/upload" element={<Navigate to="/documents?upload=1" replace />} />
         <Route path="/documents" element={<StatusPage />} />
         <Route path="/documents/:docId/split" element={<SplitPage />} />
-        <Route path="/review" element={<ReviewQueuePage />} />
+        <Route path="/review" element={<ReviewQueueRedirect />} />
         <Route path="/review/:reviewId" element={<ReviewPage />} />
         <Route path="/parts" element={<PartsPage />} />
         <Route path="/parts/:partNo" element={<PartsPage />} />

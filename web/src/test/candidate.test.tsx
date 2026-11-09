@@ -8,7 +8,7 @@ import BatchModal from '../pages/BatchModal';
 import { ToastProvider } from '../components/ui';
 import type { CandidateInfo, DocumentPage, DocumentView, ReviewQueuePage as QueuePage, UploadBatchView } from '../contract.gen';
 import ReviewPage from '../pages/ReviewPage';
-import ReviewQueuePage from '../pages/ReviewQueuePage';
+import QueueView from '../pages/status/QueueView';
 import StatusPage from '../pages/StatusPage';
 import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Reply } from './fetchStub';
 
@@ -87,7 +87,7 @@ describe('검토 대기 목록의 후보 표시', () => {
       ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
       ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
     ]);
-    render(<MemoryRouter initialEntries={['/review']}><ReviewQueuePage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/review']}><QueueView refreshKey={0} /></MemoryRouter>);
     const tag = await screen.findByText('후보 2/4 · 플랜지볼트 M8');
     expect(tag.closest('tr')).toHaveTextContent(a.filename);
     expect(screen.getAllByText(NO_CANDIDATE)).toHaveLength(1);
