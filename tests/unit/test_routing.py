@@ -69,6 +69,10 @@ def test_route_after_review_rejects_unknown_action() -> None:
     ({}, "review"),
     ({"part_no": "P-00000000004"}, "register"),
     ({"part_no": "P-00000000001", "issues_by_stage": _error("reserve", "link_conflict")}, "register"),  # part_no로만 분기
+    # CR-013: 에이전트가 자동 승인한 건은 stage_review를 거쳐 검토 대기로 바꾼 뒤 멈춘다
+    ({"part_no": None, "decision": {"action": "approve", "reviewer": "agent"}}, "stage_review"),
+    ({"part_no": None, "decision": {"action": "approve", "reviewer": "kim"}}, "review"),
+    ({"part_no": "P-00000000004", "decision": {"action": "approve", "reviewer": "agent"}}, "register"),
 ])
 def test_route_after_reserve(state: dict[str, Any], expected: str) -> None:
     assert routing.route_after_reserve(state) == expected
@@ -84,6 +88,11 @@ def test_route_after_reserve(state: dict[str, Any], expected: str) -> None:
       "issues_by_stage": {"register": [make_issue("register", "ontology_changed", None, "버전 바뀜")]}}, "review"),
     ({"register_outcome": "committed", "issues_by_stage": _error("register", "revalidation_failed")}, END),
     ({"register_outcome": "stale", "issues_by_stage": {}}, "dedupe"),
+    # CR-013: 에이전트 자동 승인의 되돌림은 stage_review로(검토 대기로 바꾼 뒤 멈춤). stale은 원래 dedupe → stage_review
+    ({"register_outcome": "rolled_back", "decision": {"reviewer": "agent"}}, "stage_review"),
+    ({"register_outcome": "rolled_back", "decision": {"reviewer": "kim"}}, "review"),
+    ({"register_outcome": "committed", "decision": {"reviewer": "agent"}}, END),
+    ({"register_outcome": "stale", "decision": {"reviewer": "agent"}}, "dedupe"),
 ])
 def test_route_after_register(state: dict[str, Any], expected: str) -> None:
     assert routing.route_after_register(state) == expected

@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { DocumentView, ReasonItem, ReviewQueueCounts, ReviewQueuePage as QueuePage, ReviewReasons, SupplierView } from '../contract.gen';
+import type { AgentAssessment, DocumentView, ReasonItem, ReviewQueueCounts, ReviewQueuePage as QueuePage, ReviewReasons, SupplierView } from '../contract.gen';
 import ReviewQueuePage from '../pages/ReviewQueuePage';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -87,11 +87,11 @@ describe('묶음(D11)', () => {
   });
 
   it('묶음 드롭다운은 counts의 개수를 보이고, 고르면 탭을 전체로 두고 1쪽부터 그 묶음만 요청한다', async () => {
-    const counts = { class_pending: 2, blocked: 17, pending_edits: 0, link_required: 4, approvable: 31 };
+    const counts = { class_pending: 2, blocked: 17, pending_edits: 0, agent_approved: 0, link_required: 4, approvable: 31 };
     const calls = await renderQueue([pageOf(base.items, {}, counts)], '/review?tab=approvable&page=2');
     await screen.findByRole('option', { name: '오류 해결 필요 (17)' });
     const options = within(screen.getByLabelText('묶음')).getAllByRole('option').map((o) => o.textContent);
-    expect(options).toEqual(['전체', '클래스 지정 필요 (2)', '오류 해결 필요 (17)', '저장분 반영 필요 (0)', '기존 품번 연결 필요 (4)', '승인 가능 (31)']);
+    expect(options).toEqual(['전체', '클래스 지정 필요 (2)', '오류 해결 필요 (17)', '저장분 반영 필요 (0)', '에이전트 승인 (0)', '기존 품번 연결 필요 (4)', '승인 가능 (31)']);
     await userEvent.selectOptions(screen.getByLabelText('묶음'), 'blocked');
     await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?group=blocked'));
     expect(screen.getByRole('tab', { name: /^전체/ })).toHaveAttribute('aria-selected', 'true');
@@ -164,6 +164,52 @@ describe('행(D14·D15·D1)', () => {
   it('검토하기는 그 검토 건 화면으로 간다', async () => {
     await renderQueue([pageOf([linkDoc])]);
     expect(within(rowOf(linkDoc.filename)).getByRole('link', { name: '검토하기' })).toHaveAttribute('href', `/review/${linkDoc.review_id}`);
+  });
+});
+
+describe('에이전트 판정(CR-013)', () => {
+  const approved = (link_to: string | null, basis: string[]): AgentAssessment => (
+    { verdict: 'agent_approved', link_to, basis, reasons: [], rule_version: '1' });
+  const agentDoc = (n: number, assessment: AgentAssessment): DocumentView => docOf(n, {
+    review_reasons: { ...linkReasons, group: 'agent_approved', reasons: [], agent_assessment: assessment }
+  });
+
+  it('에이전트 승인 건은 소제목 아래에 배지(신규·연결 품번)와 근거 title을 보인다', async () => {
+    const newDoc = agentDoc(7, approved(null, ['중복 후보 0건 → 신규 등록', '피치: 관례로 채움']));
+    const link = agentDoc(8, approved('P-00000000003', ['확정 중복 P-00000000003에 연결(점수 1.00, 핵심 속성 4개 일치)']));
+    await renderQueue([pageOf([newDoc, link], {}, { agent_approved: 2 })]);
+    const section = await screen.findByRole('rowgroup', { name: '에이전트 승인' });
+    expect(within(section).getByRole('button', { name: /에이전트 승인\s*2/ })).toBeInTheDocument();
+    const badge = within(rowOf('queue_7.txt')).getByText(/에이전트 승인 · 신규/);
+    expect(badge).toHaveAttribute('title', '중복 후보 0건 → 신규 등록\n피치: 관례로 채움');
+    expect(within(rowOf('queue_8.txt')).getByText(/에이전트 승인 · P-00000000003 연결/)).toBeInTheDocument();
+    expect(within(rowOf('queue_8.txt')).queryByLabelText('에이전트 사람 검토 사유')).toBeNull();
+  });
+
+  it('사람 검토 건은 배지 없이, 이슈가 아닌 사유만 따로 보인다(이슈 사유는 사유 칩 그대로)', async () => {
+    const human = docOf(9, {
+      review_reasons: {
+        ...blockedReasons, agent_assessment: {
+          verdict: 'needs_human', link_to: null, basis: [], rule_version: '1',
+          reasons: [{ code: 'missing_required', label: '필수값 누락', kind: 'issue' },
+            { code: 'not_first_round', label: '처음 검토가 아님', kind: 'agent' }]
+        }
+      }
+    });
+    await renderQueue([pageOf([human])]);
+    const row = within(rowOf('queue_9.txt'));
+    expect(row.queryByText(/에이전트 승인/)).toBeNull();
+    const own = within(row.getByLabelText('에이전트 사람 검토 사유'));
+    expect(own.getByText('처음 검토가 아님')).toBeInTheDocument();
+    expect(own.queryByText('필수값 누락')).toBeNull();
+  });
+
+  it('판정이 없으면(null) 배지도 사유도 그리지 않는다', async () => {
+    const none = docOf(10, { review_reasons: { ...blockedReasons, agent_assessment: null } });
+    await renderQueue([pageOf([none])]);
+    const row = within(rowOf('queue_10.txt'));
+    expect(row.queryByText(/에이전트 승인/)).toBeNull();
+    expect(row.queryByLabelText('에이전트 사람 검토 사유')).toBeNull();
   });
 });
 

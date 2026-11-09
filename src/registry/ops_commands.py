@@ -12,7 +12,7 @@ MIGRATE_RESERVATIONS = "registry migrate reservations --apply"  # 예약 노드 
 MIGRATE_PARTS = "registry migrate parts --apply"  # 품목 출처 이전(CR-002 D11). A-09 409 PROVENANCE_MISSING이 안내한다
 MIGRATE_REVIEW_PAYLOADS = "registry migrate review-payloads --apply"  # 옛 계약 버전 payload. A-04·A-05 409 PAYLOAD_OUTDATED
 # 검토 대기 묶음(review_task.queue_group, CR-004 D12). review_queue.group_of나 그것이 읽는 규칙(issues.py의 kind,
-# lifecycle의 차단 판단)을 바꾸는 변경은 배포 때 이 명령이 필수다(저장된 묶음이 새 규칙보다 늦는다, v2 25 R3)
+# lifecycle의 차단 판단, agent_review의 판정)을 바꾸는 변경은 배포 때 이 명령이 필수다(저장된 묶음이 새 규칙보다 늦는다, v2 25 R3)
 MIGRATE_REVIEW_QUEUE = "registry migrate review-queue --apply"
 # 원본 보관 키 채우기(CR-006 H39). A-24·A-25 404 SOURCE_NOT_STORED와 reconcile 검사 10d가 안내한다
 MIGRATE_SOURCES = "registry migrate sources --apply"

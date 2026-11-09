@@ -7,6 +7,10 @@ interrupt 앞에는 부수 효과가 없다. payload를 운영 DB(review_payload
 반려로 끝나면 그 검토 건의 active 예약을 record_resume보다 먼저 폐기한다(CR-001 T6·R3). 폐기가 실패하면 운영 DB는 아직
 대기 상태라 registry retry로 깔끔하게 이어진다. 폐기는 active에만 매치하므로 다시 실행하면 None이고 아무것도 하지 않는다.
 폐기할지는 decision.reservation_void_reason(apply_decision의 결과)이 정한다.
+
+review_mode="agent"(CR-013 8단계)는 decision.agent_decide가 결정을 내면 interrupt하지 않는다. 이때는 interrupt를 받는 쪽이
+없으므로 노드가 결정 뒤에 그 라운드 payload를 남긴다(감사 기록). 결정(review_action)을 payload보다 먼저 쓴다: 웹 재개는
+'최신 payload 라운드에 결정이 없을 때'(service.paused_round)만 들어오므로, 자동 처리 중인 건에 사람이 끼어들 틈이 없다.
 """
 
 from __future__ import annotations
@@ -18,7 +22,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from registry.context import RegistryContext, require, resolve_context
-from registry.decision import apply_decision, auto_decide, build_payload, current_round, reservation_void_reason
+from registry.decision import (agent_decide, apply_decision, auto_decide, build_payload, current_round,
+                               reservation_void_reason)
 from registry.history import human_events
 from registry.state import PipelineState
 from registry.stores.ops_repo import OpsRepo
@@ -53,13 +58,19 @@ def review(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
         state, ontology.load(state["ontology_version"]),
         review_no=task["review_no"] if task else state["review_id"], doc_no=task["doc_no"] if task else state["doc_id"],
     )
+    shown = payload.model_dump(mode="json")
+    agent = agent_decide(shown) if ctx.review_mode == "agent" else None
     if ctx.review_mode == "auto":
         decision: Any = auto_decide(state)
+    elif agent is not None:
+        decision = agent
     else:
-        decision = interrupt(payload.model_dump(mode="json"))
+        decision = interrupt(shown)
     delta = apply_decision(state, decision, ontology.current_version(), ontology.load)
     void_reason = reservation_void_reason(delta)
     if void_reason is not None:  # Neo4j 폐기를 운영 DB 기록보다 먼저(R3)
         require(ctx.products, "products").void_active_reservation(state["review_id"], void_reason)
     record_resume(ops, state, decision, delta, rnd)
+    if agent is not None:  # 결정 뒤에 payload(위 독스트링의 쓰기 순서). 같은 라운드는 덮어써 다시 실행돼도 같다
+        ops.record_payload(state["review_id"], rnd, shown)
     return {**delta, "review_round": rnd}

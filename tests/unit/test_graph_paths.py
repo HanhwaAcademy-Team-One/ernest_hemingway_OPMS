@@ -213,6 +213,115 @@ def test_h_auto_mode_returned_from_reserve_does_not_repeat(ctx: RegistryContext)
     assert run.state["status"] == "needs_review"
 
 
+# 깨끗한 표본(spec_03 값)은 시드 P-00000000001과 의심 중복이라 사람에게 간다. 신규 경로는 후보 없는 dedupe로 본다
+NO_CANDIDATES = sc.dedupe_with()
+
+
+def test_k_agent_mode_waits_for_a_human_on_suspected(ctx: RegistryContext) -> None:
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"))
+    assert run.start() == FIRST_PASS and run.waiting
+
+
+def test_k_agent_mode_registers_a_clean_new_part_without_waiting(ctx: RegistryContext) -> None:
+    """CR-013 8단계: '에이전트 승인 · 신규'면 멈추지 않고 등록한다. 결정(승인자 agent)을 먼저, 그 라운드 payload를 뒤에 남긴다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=NO_CANDIDATES)
+    assert run.start() == [*FIRST_PASS, "review", *REGISTER]
+    assert not run.waiting
+    assert run.state["status"] == "registered" and run.state["register_outcome"] == "committed"
+    assert run.state["decision"]["reviewer"] == "agent" and run.state["decision"]["link_to"] is None
+    ops = ctx.ops
+    assert ops is not None
+    [action] = ops.list_review_actions(run.review_id)
+    assert (action["review_round"], action["reviewer"], action["action"]) == (1, "agent", "approve")
+    stored = ops.current_payload(run.review_id)
+    assert stored is not None and stored["review_round"] == 1  # 감사 기록: 에이전트가 판정한 그 화면
+
+
+def test_k_agent_mode_links_to_the_confirmed_duplicate_without_waiting(ctx: RegistryContext) -> None:
+    """11/09 범위 확장: 연결 조건을 지키는 확정 중복이면 멈추지 않고 그 품번에 연결 등록한다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=sc.dedupe_with(sc.dup("P-00000000001")),
+                 reserve_part_no=sc.Reserve(known={"P-00000000001"}))
+    assert run.start() == [*FIRST_PASS, "review", *REGISTER]
+    assert not run.waiting
+    assert run.state["status"] == "registered" and run.state["part_no"] == "P-00000000001"
+    assert run.state["decision"]["reviewer"] == "agent" and run.state["decision"]["link_to"] == "P-00000000001"
+
+
+def test_k_agent_mode_hands_a_failed_link_to_a_human(ctx: RegistryContext) -> None:
+    """예약 단계가 연결을 막으면(품번 없음) 라운드 2라 다시 자동으로 하지 않고 사람을 기다린다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=sc.dedupe_with(sc.dup("B-404")),
+                 reserve_part_no=sc.Reserve(known=set()))
+    assert run.start() == [*FIRST_PASS, "review", "reserve_part_no", "stage_review"]  # 검토 대기로 바꾼 뒤 멈춘다
+    assert run.waiting and run.payload["review_round"] == 2 and "link_not_found" in run.issue_codes()
+    assert run.state["status"] == "in_review"
+
+
+def test_k_agent_mode_hands_a_register_rollback_to_a_human(ctx: RegistryContext) -> None:
+    """등록 순간 되돌아오면 라운드 2라 다시 자동으로 하지 않고 사람을 기다린다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=NO_CANDIDATES,
+                 register=sc.register_revalidates("widthAcrossFlats"))
+    assert run.start() == [*FIRST_PASS, "review", *REGISTER, "stage_review"]  # 검토 대기로 바꾼 뒤 멈춘다
+    assert run.waiting and run.payload["review_round"] == 2 and "revalidation_failed" in run.issue_codes()
+    assert run.state["status"] == "in_review"
+    assert run.resume("edit", edits={"widthAcrossFlats": "13 mm"}) == ["review", *TO_REVIEW]
+    assert run.waiting  # 사람이 고친 값이 있으니 계속 사람이 결정한다
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert run.state["status"] == "registered"
+
+
+class StatusLog:
+    """운영 DB에 쓰인 review_task 상태를 차례로 남긴다(나머지 메서드는 그대로 넘긴다)."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner, self.statuses = inner, []
+
+    def update_review_task(self, review_id: str, **fields: Any) -> None:
+        self.inner.update_review_task(review_id, **fields)
+        if "status" in fields:
+            self.statuses.append(fields["status"])
+
+    def record_registration(self, review_id: str, *args: Any, **kwargs: Any) -> None:
+        self.inner.record_registration(review_id, *args, **kwargs)
+        self.statuses.append("registered")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
+def logged_run(ctx: RegistryContext, **overrides: sc.Node) -> tuple[Runner, StatusLog]:
+    """운영 DB에 검토 건이 있는 실행(웹·CLI와 같이 stage_review가 상태를 쓴다)."""
+    assert ctx.ops is not None
+    log = StatusLog(ctx.ops)
+    run = Runner(dataclasses.replace(ctx, review_mode="agent", ops=log), **overrides)  # type: ignore[arg-type]
+    doc_id = new_ulid()
+    ctx.ops.add_source_doc(doc_id=doc_id, doc_no=ctx.ops.next_display_no("doc"), filename="s.md", path="s.md",
+                           sha256="0" * 64, size_bytes=1, supplier=None)
+    ctx.ops.create_review_task(review_id=run.review_id, review_no=ctx.ops.next_display_no("rv"), doc_id=doc_id,
+                               status="processing")
+    return run, log
+
+
+def test_k_agent_auto_approval_never_shows_in_review(ctx: RegistryContext) -> None:
+    """CR-013 B안: 자동 승인 건은 운영 DB 상태가 검토 대기(in_review)를 거치지 않고 처리 중에서 바로 등록됨이 된다."""
+    run, log = logged_run(ctx, dedupe=NO_CANDIDATES)
+    run.start()
+    assert not run.waiting and run.state["status"] == "registered"
+    assert log.statuses == ["registered"]
+
+
+def test_k_agent_human_case_shows_in_review_as_before(ctx: RegistryContext) -> None:
+    run, log = logged_run(ctx)  # 시드와 의심 중복이라 사람 검토
+    run.start()
+    assert run.waiting and log.statuses == ["in_review"]
+
+
+def test_k_agent_failed_auto_approval_becomes_in_review_before_waiting(ctx: RegistryContext) -> None:
+    """자동 승인 뒤 등록 순간 되돌아오면 그때 검토 대기로 바꾸고 멈춘다(멈춘 건은 늘 in_review, settle_paused 전제)."""
+    run, log = logged_run(ctx, dedupe=NO_CANDIDATES, register=sc.register_revalidates("widthAcrossFlats"))
+    run.start()
+    assert run.waiting and run.state["status"] == "in_review" and log.statuses == ["in_review"]
+
+
 def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
     run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("P-00000000001", "suspected")),
                  reserve_part_no=sc.Reserve(known={"P-00000000001"}))
