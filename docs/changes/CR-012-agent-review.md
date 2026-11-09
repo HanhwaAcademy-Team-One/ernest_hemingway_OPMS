@@ -241,6 +241,18 @@ P-00000000001 0.75 동반)가 에이전트 승인이 됐다. 정한 기준과 �
 | 감사 기록 | 노드가 ① `review_action`(reviewer `agent`, 결정)을 쓰고 ② 그 라운드 payload를 `review_payload`에 쓴다. 담당자가 본 것과 같은 화면이 남고 A-04로 열어 볼 수 있다 |
 | 쓰기 순서 | ①을 ②보다 먼저 쓴다. 웹 재개(CR-008)는 '최신 payload 라운드에 결정이 없을 때'(`service.paused_round`)만 진입하므로, 결정이 먼저 있으면 자동 처리 중인 건에 사람이 끼어들 틈이 없다. 둘 다 결정적 키(action_id, review_id+라운드)라 다시 실행돼도 같다(원칙 8) |
 
+**자동 승인 건은 검토 대기를 거치지 않는다(8-5, 11/09 사용자 결정 'B안')**: 처음 구현(8-2)에서는 stage_review가 늘 상태를 검토 대기(in_review)로
+쓰고 바로 뒤 review가 자동 승인했다. 그래서 처리 현황 화면(처리 중·업로드됨일 때만 2초마다 다시 읽는다)이 잠깐 '검토 대기'를 보고 갱신을 멈춰,
+새로 고침해야 '등록됨'이 보였다. 이제는
+- `stage_review`가 `review_mode="agent"`이면 같은 판단(`agent_decide`, 같은 State)을 먼저 해 보고, 자동 승인할 건이면 상태를 바꾸지 않는다
+  (처리 중 그대로. 클래스·버전·근거 기록은 지금처럼 쓴다). 사람 검토 건은 지금처럼 검토 대기
+- 자동 승인 뒤 예약 실패(part_no 없음)·등록 순간 되돌림(rolled_back)이면 라우터(`routing.back_to_human`)가 승인자가 `agent`인 건만
+  stage_review로 보내 검토 대기로 바꾼 뒤 멈춘다(라운드 2라 자동 승인하지 않는다). 사람이 승인한 건의 분기는 그대로라 gold 경로는 바뀌지 않는다.
+  stale은 원래 dedupe → stage_review
+- 지켜지는 전제: 그래프가 review interrupt에서 멈출 때 상태는 늘 in_review다(`service.settle_paused`). 웹 재개는 in_review에서만 들어오므로
+  자동 승인 건에는 끼어들 수 없다(CR-008)
+- 테스트: 운영 DB에 쓰인 상태 순서(자동 승인 `[registered]`, 사람 검토 `[in_review]`, 자동 승인 뒤 되돌림 `[in_review]`), 라우터 분기, 그래프 경로
+
 **PRD와 다른 점(승인됨, 11/09)**: PRD #nodes는 'payload는 노드가 아니라 그래프를 돌린 쪽이 interrupt를 받은 뒤 남긴다'이다. 자동 등록은
 interrupt가 없어 그래프를 돌린 쪽이 payload를 받지 못하므로, 이 경로에서만 노드가 결정 뒤에 남긴다(interrupt 앞 부수 효과가 아니다).
 

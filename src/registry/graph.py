@@ -64,8 +64,8 @@ def build_graph(node_overrides: Mapping[str, Callable[..., dict[str, Any]]] | No
     builder.add_edge("stage_review", "review")
     builder.add_conditional_edges("review", routing.route_after_review,
                                   ["review", "extract", "normalize", "dedupe", "reserve_part_no", END])
-    builder.add_conditional_edges("reserve_part_no", routing.route_after_reserve, ["review", "register"])
-    builder.add_conditional_edges("register", routing.route_after_register, ["review", "dedupe", END])
+    builder.add_conditional_edges("reserve_part_no", routing.route_after_reserve, ["review", "stage_review", "register"])
+    builder.add_conditional_edges("register", routing.route_after_register, ["review", "stage_review", "dedupe", END])
     return builder
 
 
