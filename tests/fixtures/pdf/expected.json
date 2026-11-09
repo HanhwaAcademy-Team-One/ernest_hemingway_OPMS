@@ -1,0 +1,27 @@
+{
+  "spec_01_hexbolt_clean.pdf": {
+    "source": "data/specs/spec_01_hexbolt_clean.md",
+    "gold": "data/gold/spec_01_hexbolt_clean.json",
+    "llm_gold": "data/gold/spec_01_hexbolt_clean.llm.json",
+    "pages": 1,
+    "blocks": 8,
+    "tables": 1
+  },
+  "spec_02_hexbolt_variant.pdf": {
+    "source": "data/specs/spec_02_hexbolt_variant.xlsx",
+    "gold": "data/gold/spec_02_hexbolt_variant.json",
+    "llm_gold": "data/gold/spec_02_hexbolt_variant.llm.json",
+    "pages": 1,
+    "blocks": 8,
+    "tables": 0
+  },
+  "spec_09_mixed_table.pdf": {
+    "source": "data/specs/spec_09_mixed_table.csv",
+    "gold": "data/gold/spec_09_mixed_table.json",
+    "llm_gold": "data/gold/spec_09_mixed_table.llm.json",
+    "pages": 1,
+    "blocks": 9,
+    "tables": 1,
+    "candidate_count": 5
+  }
+}

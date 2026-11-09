@@ -33,7 +33,13 @@ class PageItem:
 
 
 def _clean(value: object | None) -> str:
-    return "" if value is None else unicodedata.normalize("NFC", str(value)).strip()
+    if value is None:
+        return ""
+    normalized = unicodedata.normalize("NFC", str(value))
+    # Chrome 등 일부 PDF 생성기는 단어 사이 공백을 U+0001 같은 제어문자로 내보낸다.
+    # 의미 없는 제어문자는 공백으로 바꾸고, 셀 안 줄바꿈을 포함한 연속 공백은 하나로 접는다.
+    printable = "".join(" " if unicodedata.category(char).startswith("C") else char for char in normalized)
+    return " ".join(printable.split())
 
 
 def _inside_table(obj: Mapping[str, Any], boxes: Sequence[tuple[float, float, float, float]]) -> bool:
