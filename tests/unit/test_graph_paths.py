@@ -213,6 +213,49 @@ def test_h_auto_mode_returned_from_reserve_does_not_repeat(ctx: RegistryContext)
     assert run.state["status"] == "needs_review"
 
 
+# 깨끗한 표본(spec_03 값)은 시드 P-00000000001과 의심 중복이라 사람에게 간다. 신규 경로는 후보 없는 dedupe로 본다
+NO_CANDIDATES = sc.dedupe_with()
+
+
+def test_k_agent_mode_waits_for_a_human_on_suspected(ctx: RegistryContext) -> None:
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"))
+    assert run.start() == FIRST_PASS and run.waiting
+
+
+def test_k_agent_mode_registers_a_clean_new_part_without_waiting(ctx: RegistryContext) -> None:
+    """CR-012 8단계: '에이전트 승인 · 신규'면 멈추지 않고 등록한다. 결정(승인자 agent)을 먼저, 그 라운드 payload를 뒤에 남긴다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=NO_CANDIDATES)
+    assert run.start() == [*FIRST_PASS, "review", *REGISTER]
+    assert not run.waiting
+    assert run.state["status"] == "registered" and run.state["register_outcome"] == "committed"
+    assert run.state["decision"]["reviewer"] == "agent" and run.state["decision"]["link_to"] is None
+    ops = ctx.ops
+    assert ops is not None
+    [action] = ops.list_review_actions(run.review_id)
+    assert (action["review_round"], action["reviewer"], action["action"]) == (1, "agent", "approve")
+    stored = ops.current_payload(run.review_id)
+    assert stored is not None and stored["review_round"] == 1  # 감사 기록: 에이전트가 판정한 그 화면
+
+
+def test_k_agent_mode_waits_for_a_human_on_link(ctx: RegistryContext) -> None:
+    """기존 품번 연결은 범위 밖이라 interrupt 모드와 같이 멈춘다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=sc.dedupe_with(sc.dup("P-00000000001")))
+    assert run.start() == FIRST_PASS
+    assert run.waiting and run.payload["review_round"] == 1
+
+
+def test_k_agent_mode_hands_a_register_rollback_to_a_human(ctx: RegistryContext) -> None:
+    """등록 순간 되돌아오면 라운드 2라 다시 자동으로 하지 않고 사람을 기다린다."""
+    run = Runner(dataclasses.replace(ctx, review_mode="agent"), dedupe=NO_CANDIDATES,
+                 register=sc.register_revalidates("widthAcrossFlats"))
+    assert run.start() == [*FIRST_PASS, "review", *REGISTER]
+    assert run.waiting and run.payload["review_round"] == 2 and "revalidation_failed" in run.issue_codes()
+    assert run.resume("edit", edits={"widthAcrossFlats": "13 mm"}) == ["review", *TO_REVIEW]
+    assert run.waiting  # 사람이 고친 값이 있으니 계속 사람이 결정한다
+    assert run.resume("approve") == ["review", *REGISTER]
+    assert run.state["status"] == "registered"
+
+
 def test_i_recover_from_reserve_error(ctx: RegistryContext) -> None:
     run = Runner(ctx, dedupe=sc.dedupe_with(sc.dup("P-00000000001", "suspected")),
                  reserve_part_no=sc.Reserve(known={"P-00000000001"}))

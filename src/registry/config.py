@@ -27,7 +27,9 @@ SETTINGS_PATH = PROJECT_ROOT / "settings.yaml"
 DOTENV_PATH = PROJECT_ROOT / ".env"
 
 Level = Literal["error", "warning"]
-ReviewMode = Literal["interrupt", "auto"]
+# interrupt: 모든 건을 사람이 결정한다. auto: 평가 전용(auto_decide). agent: '에이전트 승인 · 신규'만 자동 등록하고
+# 나머지는 interrupt와 같다(CR-012 8단계, decision.agent_decide)
+ReviewMode = Literal["interrupt", "auto", "agent"]
 RegisterMode = Literal["commit", "dry_run"]
 Neo4jTarget = Literal["main", "eval"]
 
