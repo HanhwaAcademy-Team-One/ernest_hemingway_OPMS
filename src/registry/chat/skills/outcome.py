@@ -127,20 +127,22 @@ def _last(entries: Sequence[ReviewHistoryEntry], action: str, *, applied_first: 
 # ---------------------------------------------------------------- 사실
 
 def _facts(draft: Draft, ctx: SkillContext, history: ReviewHistoryView, view: DraftView | None, doc: DocumentView | None) -> None:
+    """사실의 순서가 곧 답 문장이 앞에서부터 말하는 순서다(미리 보기 수 안에 사유가 들도록 사유를 앞에 둔다).
+    반려된 건은 사유(분류·메모·검토자·시각)가 맨 앞이고, 나머지는 상태와 반려 여부가 먼저다(반려를 물었을 때 아니라는 사실이 앞에 온다)."""
     status = history.status
-    draft.fact("검토 번호", history.review_no)
-    if doc is not None:
-        draft.fact("파일명", quote(doc.filename, ctx.quote_max_chars))
-    draft.fact("현재 상태", label_of(DOC_STATUS_LABELS, status))
-    draft.fact("반려 여부", yes_no(status == "rejected"))
     if status == "rejected":
         _rejected_facts(draft, ctx, history)
-    elif status == "failed":
+    draft.fact("현재 상태", label_of(DOC_STATUS_LABELS, status))
+    draft.fact("반려 여부", yes_no(status == "rejected"))
+    if status == "failed":
         _failed_facts(draft, ctx, doc)
     elif status == "registered":
         _registered_facts(draft, ctx, history)
-    else:
-        _pending_facts(draft, ctx, history, view, doc)
+    elif status != "rejected":
+        _pending_facts(draft, history, view, doc)
+    draft.fact("검토 번호", history.review_no)
+    if doc is not None:
+        draft.fact("파일명", quote(doc.filename, ctx.quote_max_chars))
     _requested_rejects(draft, history)
     _context_facts(draft, history, view, doc)
 
@@ -177,7 +179,7 @@ def _registered_facts(draft: Draft, ctx: SkillContext, history: ReviewHistoryVie
         draft.fact("연결한 기존 품번", entry.link_to)
 
 
-def _pending_facts(draft: Draft, ctx: SkillContext, history: ReviewHistoryView, view: DraftView | None, doc: DocumentView | None) -> None:
+def _pending_facts(draft: Draft, history: ReviewHistoryView, view: DraftView | None, doc: DocumentView | None) -> None:
     """아직 끝나지 않은 건: 단계와 서버가 계산한 승인 가능 여부·차단 사유 수(새로 판단하지 않는다)."""
     if doc is not None and doc.current_stage:
         draft.fact("현재 단계", label_of(STAGE_LABELS, doc.current_stage))

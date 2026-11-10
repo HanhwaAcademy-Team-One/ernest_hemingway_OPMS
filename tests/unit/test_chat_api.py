@@ -214,12 +214,29 @@ def test_timeout_is_200_with_the_service_timeout_answer(wire: Any) -> None:
     {"question": "q", "history": [{"question": "a"}] * 4},
     {"question": "q", "history": [{"question": "a", "skill_ids": ["x"] * 6}]},
     {"question": "q", "history": [{"question": "a", "references": [{"kind": "nope", "value": "1"}]}]},
-], ids=["빈 본문", "빈 질문", "301자", "숫자 질문", "모르는 필드", "이어 묻기 4턴", "스킬 6개", "모르는 참조 종류"])
+    {"question": "q", "context": {"screen": "admin", "id": "x"}},
+    {"question": "q", "context": {"screen": "review", "id": "doc-0003"}},
+    {"question": "q", "context": {"screen": "part", "id": "A" * 65}},
+    {"question": "q", "context": {"screen": "review", "id": "rv-0003", "label": "x"}},
+], ids=["빈 본문", "빈 질문", "301자", "숫자 질문", "모르는 필드", "이어 묻기 4턴", "스킬 6개", "모르는 참조 종류",
+        "모르는 화면 종류", "화면과 맞지 않는 id", "긴 id", "컨텍스트의 모르는 필드"])
 def test_invalid_input_is_422_and_never_reaches_the_service(wire: Any, body: dict[str, Any]) -> None:
     chat = FakeChat()
     res = wire(chat, executor_of()).client.post(ASK, json=body)
     assert res.status_code == 422 and code(res) == "INVALID_REQUEST"
     assert chat.asked == []
+
+
+def test_context_reaches_the_service_as_a_validated_model(wire: Any) -> None:
+    """화면 컨텍스트(KAN-130)는 계약 모델로 검증돼 서비스에 닿는다. 없는 요청은 context가 None이다."""
+    chat = FakeChat()
+    app = wire(chat, executor_of(inline=True))
+    body = {"question": "지금 보는 건이 왜 반려야?", "context": {"screen": "review", "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"}}
+    assert app.client.post(ASK, json=body).status_code == 200
+    assert app.client.post(ASK, json=QUESTION).status_code == 200
+    first, second = chat.asked
+    assert first.context is not None and (first.context.screen, first.context.id) == ("review", "01JBX3K7Q2M4V8N6R1T5Y9W0ZC")
+    assert second.context is None
 
 
 def ask_limit(api: Api) -> int:

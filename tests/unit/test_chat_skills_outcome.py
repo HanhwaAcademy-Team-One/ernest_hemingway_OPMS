@@ -202,9 +202,9 @@ def test_registered_review_reports_part_no_and_the_approval() -> None:
 # ---------------------------------------------------------------- 신뢰할 수 없는 글
 
 def test_quote_makes_one_line_strips_hidden_characters_and_cuts_with_an_ellipsis() -> None:
-    assert quote("  첫 줄\n\n둘째\t줄​끝  ", None) == "첫 줄 둘째 줄 끝"
+    assert quote("  첫 줄\n\n둘째\t줄\u200b끝  ", None) == "첫 줄 둘째 줄 끝"
     assert quote("가" * 10, 4) == "가가가가…" and quote("가" * 4, 4) == "가가가가"
-    assert quote("a‮b", None) == "a b"  # 방향 제어 문자
+    assert quote("a\u202eb", None) == "a b"  # 방향 제어 문자
 
 
 def test_memo_is_one_line_cut_and_labeled_as_a_quotation() -> None:
