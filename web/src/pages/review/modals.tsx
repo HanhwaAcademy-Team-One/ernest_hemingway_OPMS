@@ -9,7 +9,7 @@ function CommentField({ label, rows, value, onChange }: { label: string; rows: n
   return (
     <div className="flex flex-col gap-0.5">
       <textarea aria-label={label} rows={rows} value={value} maxLength={COMMENT_MAX_LEN} onChange={(e) => onChange(e.target.value)} placeholder="메모 (선택)"
-        className="p-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary" />
+        className="p-2 rounded-xl border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary" />
       <span className="self-end font-label-sm text-label-sm text-outline font-tabular-data">{COMMENT_MAX_LEN - value.length}자 남음</span>
     </div>
   );
@@ -41,7 +41,7 @@ export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: Approve
           ? <>이 문서를 <strong>{choice.partNo}</strong>에 연결합니다. 기존 품번의 값은 바뀌지 않고 문서 연결만 추가됩니다.</>
           : <>신규 품번을 발급해 등록합니다. 등록 직전에 중복을 다시 확인하며, 그 사이 같은 부품이 등록됐으면 검토로 되돌아옵니다.</>}
       </p>
-      <div className="p-space-sm rounded bg-slate-sunk font-label-md text-label-md flex flex-col gap-1">
+      <div className="p-space-sm rounded-xl bg-slate-sunk font-label-md text-label-md flex flex-col gap-1">
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">검토 건</span><span>{draft.review_no} · 라운드 {draft.review_round}</span></div>
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">분류</span><span>{draft.class.label ?? '-'}</span></div>
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">품번</span>
@@ -67,13 +67,13 @@ export function RejectModal({ defaultReason, busy, onClose, onSubmit }:
       footer={<>
         <Button onClick={onClose} disabled={busy}>취소</Button>
         <button type="button" disabled={busy} onClick={() => onSubmit(reason, comment)}
-          className="px-space-lg h-8 rounded bg-status-err text-on-error font-body-md-bold text-body-md-bold hover:bg-status-err/90 shadow-sm transition-all disabled:opacity-40">반려 확정</button>
+          className="px-space-lg h-8 rounded-xl bg-status-err text-on-error font-body-md-bold text-body-md-bold hover:bg-status-err/90 shadow-sm transition-all disabled:opacity-40">반려 확정</button>
       </>}>
       <p className="font-body-md text-body-md text-on-surface-variant">반려 사유를 고르고, 필요하면 메모를 남기세요. 저장만 하고 반영하지 않은 수정은 기록으로 남고 버려집니다.</p>
       <div className="flex flex-col gap-space-xs">
         <label htmlFor="reject-reason" className="font-label-sm text-label-sm text-on-surface font-medium">반려 사유</label>
         <select id="reject-reason" value={reason} onChange={(e) => setReason(e.target.value as RejectReason)}
-          className="h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary">
+          className="h-8 px-2 rounded-xl border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary">
           {REJECT_REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
         <div className="mt-1"><CommentField label="반려 메모" rows={3} value={comment} onChange={setComment} /></div>

@@ -46,7 +46,7 @@ export default function SourceText({ docId, hover, errorBlocks }: { docId: strin
           <span className="font-body-sm text-body-sm text-on-surface-variant">이 블록의 원문 위치를 확인하지 못했습니다</span>
         )}
       </div>
-      <div ref={box} className="rounded-lg bg-surface-container-lowest shadow-sm p-space-sm flex flex-col font-label-md text-label-md text-on-surface">
+      <div ref={box} className="rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass p-space-sm flex flex-col font-label-md text-label-md text-on-surface">
         {view.lines.map((text, i) => {
           const n = i + 1;
           const isHover = inRange(n, hoverRange);

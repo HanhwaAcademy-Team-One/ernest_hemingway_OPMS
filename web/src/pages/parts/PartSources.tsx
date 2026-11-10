@@ -28,11 +28,11 @@ export default function PartSources({ documents }: { documents: PartDocument[] }
           <Icon name="document_scanner" className="text-primary" size={18} />원문
         </span>
         {docs.length > 1 && (
-          <div role="tablist" aria-label="원문 문서" className="inline-flex flex-wrap rounded bg-surface-container p-0.5">
+          <div role="tablist" aria-label="원문 문서" className="inline-flex flex-wrap gap-0.5 rounded-seg bg-panel-head p-[3px]">
             {docs.map((d) => (
               <button key={d.doc_id} type="button" role="tab" aria-selected={d.doc_id === doc?.doc_id} title={d.filename}
                 onClick={() => setPicked(d.doc_id)}
-                className={`h-6 px-space-sm rounded-sm font-tabular-data text-label-md transition-colors ${d.doc_id === doc?.doc_id ? 'bg-surface-container-lowest text-on-surface font-semibold shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}>
+                className={`h-6 px-space-sm rounded-seg-item font-tabular-data text-label-md transition-colors ${d.doc_id === doc?.doc_id ? 'bg-surface-container-lowest text-on-surface font-semibold shadow-seg' : 'text-on-surface-variant hover:text-on-surface'}`}>
                 {d.doc_no}
               </button>
             ))}

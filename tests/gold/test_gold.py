@@ -205,7 +205,7 @@ def plan_actual(run: MultiGoldRun) -> dict[str, Any]:
 
 
 def test_gold_files_exist() -> None:
-    assert (len(SPECS), len(MULTI_SPECS)) == (8, 2)  # 단일 형식 8 + 다중 후보 형식 2(spec_09·spec_10)
+    assert (len(SPECS), len(MULTI_SPECS)) == (12, 2)  # 단일 형식 12(spec_11은 KAN-115, spec_12~14는 KAN-121) + 다중 후보 형식 2
 
 
 @pytest.mark.parametrize("spec", [*SPECS, *MULTI_SPECS])

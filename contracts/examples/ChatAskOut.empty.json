@@ -1,0 +1,33 @@
+{
+  "answer": "클래스 'Washer'로 등록된 부품이 없습니다. 클래스를 바꾸거나 검색어를 줄여 다시 물어보세요.",
+  "answer_source_ids": [
+    "system_policy:empty_result"
+  ],
+  "outcome": "empty",
+  "skill_ids": [
+    "parts_list"
+  ],
+  "facts": [],
+  "tables": [],
+  "references": [],
+  "links": [],
+  "navigate": null,
+  "sources": [
+    {
+      "source_id": "system_policy:empty_result",
+      "kind": "system_policy",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "시스템 안내",
+      "observed_at": null,
+      "reference": "empty_result"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "NON_PRODUCTION_DATA",
+      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
+    }
+  ],
+  "environment": "development"
+}

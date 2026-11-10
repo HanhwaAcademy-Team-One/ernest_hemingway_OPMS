@@ -109,8 +109,8 @@ def test_candidate_file_gives_each_candidate_its_own_responses() -> None:
     first, fourth, fifth = (GoldLLM.from_file(MULTI, no) for no in (1, 4, 5))
     assert first.with_structured_output(ClassMappingOutput).invoke("x").class_code == "HexBolt"
     assert fourth.with_structured_output(ClassMappingOutput).invoke("x").class_code == "HexFlangeBolt"
-    assert fifth.with_structured_output(ClassMappingOutput).invoke("x").class_code is None
-    assert first.remaining("extract") == 1 and fifth.remaining("extract") == 0
+    assert fifth.with_structured_output(ClassMappingOutput).invoke("x").class_code == "SpringWasher"  # KAN-115 전에는 None
+    assert first.remaining("extract") == 1 and fifth.remaining("extract") == 1
     assert {first.name, fourth.name} == {"spec_09_mixed_table.llm.json#1", "spec_09_mixed_table.llm.json#4"}
 
 

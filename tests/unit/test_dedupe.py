@@ -121,6 +121,68 @@ def test_a_key_value_missing_on_either_side_is_never_confirmed(ctx: RegistryCont
     assert (found["verdict"], found["score"], found["capped"]) == expected
 
 
+@pytest.mark.parametrize(("doc_class", "part_class", "expected"), [
+    ("HexBolt", "HexBolt", ("confirmed", 1.0)),
+    ("HexBolt", "HexFlangeBolt", ("suspected", 1.0)),   # 같은 계열의 형제: 값이 같아도 다른 종류다(KAN-115)
+    ("FlatWasher", "SpringWasher", ("suspected", 1.0)),
+])
+def test_a_candidate_of_another_class_is_never_confirmed(ctx: RegistryContext, doc_class: str, part_class: str,
+                                                         expected: tuple[str, float]) -> None:
+    """클래스는 핵심 속성이 아니라 점수에 들지 않는다. 형제 클래스 후보는 핵심 값이 모두 같아도 최대 suspected이고,
+    값이 불완전한 것이 아니므로 capped는 아니고, 화면에 사유를 보이도록 class_capped다."""
+    keys = [kp["prop_key"] for kp in BASE.key_properties(doc_class)]
+    same = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "pitch": 1.25,
+            "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6}
+    doc = {k: nv(k, same[k]) for k in keys}
+    part = {"part_no": "P-OLD", "class_code": part_class, "values": {k: same[k] for k in keys}}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, doc_class, doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"], found["capped"]) == (*expected, False)
+    assert found["class_capped"] is (doc_class != part_class)
+
+
+
+@pytest.mark.parametrize(("part_inner", "expected", "conflicts"), [
+    (8.4, ("confirmed", 1.0), {}),
+    (9.0, ("suspected", 5 / 6), {"innerDiameter": {"doc": 8.4, "part": 9.0}}),
+])
+def test_a_washer_with_another_hole_is_not_confirmed(ctx: RegistryContext, part_inner: float,
+                                                     expected: tuple[str, float],
+                                                     conflicts: dict[str, Any]) -> None:
+    """내경은 와셔 중복 기준이다. 나머지가 같고 구멍만 다른 비표준 와셔(M8에 9.0)는 표준(8.4)에 확정 연결되지 않는다."""
+    same = {"threadSize": "M8", "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6, "material": "SUS304",
+            "surfaceTreatment": "ZincPlated"}
+    doc = {k: nv(k, v) for k, v in same.items()}
+    part = {"part_no": "P-OLD", "class_code": "FlatWasher", "values": {**same, "innerDiameter": part_inner}}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, "FlatWasher", doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"]) == expected
+    assert found["conflicts"] == conflicts
+
+
+@pytest.mark.parametrize(("part_tooth", "expected", "conflicts"), [
+    ("Internal", ("confirmed", 1.0), {}),
+    ("External", ("suspected", 6 / 7), {"toothType": {"doc": "Internal", "part": "External"}}),
+])
+def test_internal_and_external_tooth_washers_are_not_confirmed(ctx: RegistryContext, part_tooth: str,
+                                                               expected: tuple[str, float],
+                                                               conflicts: dict[str, Any]) -> None:
+    """외치·내치 톱니와셔는 치수가 같아도 다른 부품이다. 톱니와셔는 톱니 종류를 핵심 속성에 더한 자기 계열이라
+    톱니 종류만 다르면 확정되지 않고 비교표에 차이가 보인다(KAN-121)."""
+    assert BASE.family_root("ToothLockWasher") == "ToothLockWasher"
+    same = {"threadSize": "M10", "innerDiameter": 10.5, "outerDiameter": 18.0, "thickness": 0.9, "material": "SS400",
+            "surfaceTreatment": "ZincChromate", "toothType": "Internal"}
+    doc = {k: nv(k, v) for k, v in same.items()}
+    part = {"part_no": "P-OLD", "class_code": "ToothLockWasher", "values": {**same, "toothType": part_tooth}}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, "ToothLockWasher", doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"]) == expected
+    assert found["conflicts"] == conflicts
+
+
 @pytest.mark.parametrize(("doc", "part", "hit"), [(40, 39.8, True), (50, 49.8, True), (8, 7.8, True),
                                                   (25, 24.8, True), (40, 39.79, False)])
 def test_tolerance_boundary_rounds_before_comparing(doc: float, part: float, hit: bool) -> None:

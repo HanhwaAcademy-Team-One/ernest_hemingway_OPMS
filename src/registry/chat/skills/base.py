@@ -1,0 +1,97 @@
+"""스킬 기반 타입(PRD-chatbot 5절). 스킬은 ChatReadSource로 읽고 SkillResult를 돌려주는 읽기 전용 조회다.
+
+- SkillSpec: 계획 LLM이 보는 설명과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
+- SkillContext: 실행에 필요한 읽기 통로·환경·행 수 상한·시계(테스트에서 고정한다)
+- SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다
+- SkillGuard: 이후 보안 검토 확장 지점(before에서 거절, after에서 결과 가공)
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from registry.chat.source import ChatReadSource
+from registry.contracts import (
+    ChatEnvironment, ChatFact, ChatLink, ChatReference, ChatSource, ChatSourceKind, ChatTable, ChatVerification,
+    ChatWarning,
+)
+
+SKILL_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
+DESCRIPTION_MIN_CHARS = 10  # 계획 LLM이 읽는 설명의 길이 범위(사람이 검토한 문장)
+DESCRIPTION_MAX_CHARS = 400
+
+
+class SkillSpec(BaseModel):
+    """스킬 한 개의 명세. 불변."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    skill_id: str = Field(pattern=SKILL_ID_PATTERN)  # 등록부에서 유일
+    description: str = Field(min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS)  # 계획 LLM이 보는 설명
+    input_schema: type[BaseModel]  # model_config extra="forbid" 필수(등록부가 검사한다)
+    data_kinds: tuple[ChatSourceKind, ...]
+    max_rows: int | None = Field(default=None, ge=1)  # None이면 SkillContext.max_rows(settings.skills.default_max_rows)
+    timeout_seconds: float | None = Field(default=None, gt=0)  # None이면 settings.skills.default_timeout_seconds
+    cache_ttl_seconds: int | None = Field(default=None, ge=0)  # 0이면 캐시 없음, None이면 settings 기본값
+
+
+@dataclass(frozen=True)
+class SkillContext:
+    """스킬 실행 환경. 매직 넘버는 여기와 설정에서 받는다."""
+
+    source: ChatReadSource
+    environment: ChatEnvironment
+    max_rows: int
+    now: Callable[[], datetime]  # observed_at용. 테스트에서 고정한다
+
+
+@dataclass(frozen=True)
+class SkillResult:
+    """스킬 한 번의 결과. 0건은 empty, 저장소 장애는 error, 후보가 여럿이면 ambiguous다."""
+
+    outcome: Literal["found", "empty", "ambiguous", "error"]
+    facts: list[ChatFact] = field(default_factory=list)
+    tables: list[ChatTable] = field(default_factory=list)
+    references: list[ChatReference] = field(default_factory=list)
+    links: list[ChatLink] = field(default_factory=list)  # 존재를 확인한 대상만
+    sources: list[ChatSource] = field(default_factory=list)
+    warnings: list[ChatWarning] = field(default_factory=list)
+    reason: str | None = None  # 사람이 읽는 짧은 사유(코드가 정한 문장)
+
+
+class Skill(Protocol):
+    """등록부에 넣는 스킬. spec과 run만 가진다."""
+
+    spec: SkillSpec
+
+    def run(self, args: BaseModel, ctx: SkillContext) -> SkillResult: ...
+
+
+class SkillGuard(Protocol):
+    """이후 보안 검토 확장 지점."""
+
+    def before(self, spec: SkillSpec, args: BaseModel) -> None: ...  # 거절하려면 예외
+
+    def after(self, spec: SkillSpec, result: SkillResult) -> SkillResult: ...
+
+
+def make_source(
+    kind: ChatSourceKind,
+    reference: str,
+    label: str,
+    environment: ChatEnvironment,
+    verification: ChatVerification,
+    observed_at: datetime | str | None = None,
+) -> ChatSource:
+    """출처 한 개를 서버 코드로 만든다. source_id는 f"{kind}:{reference}"이고 LLM 문자열을 쓰지 않는다.
+
+    observed_at은 ISO 8601 문자열이거나 datetime이다(datetime이면 isoformat으로 바꾼다). 정적 안내·정책이면 None.
+    """
+    stamp = observed_at.isoformat() if isinstance(observed_at, datetime) else observed_at
+    return ChatSource(source_id=f"{kind}:{reference}", kind=kind, environment=environment, verification=verification,
+                      label=label, observed_at=stamp, reference=reference)

@@ -39,7 +39,7 @@ def dup(part_no: str, verdict: str = "confirmed", *, via: str = "key_props", sou
         class_code: str = "HexBolt", part_values: dict[str, str | float | None] | None = None) -> DupCandidate:
     values = dict(PART_VALUES if part_values is None else part_values)
     return {"part_no": part_no, "class_code": class_code, "score": 1.0 if verdict == "confirmed" else 0.8,
-            "verdict": verdict, "capped": False, "via": via, "supplier_part_source": source,
+            "verdict": verdict, "capped": False, "class_capped": False, "via": via, "supplier_part_source": source,
             "matched": {k: True for k in values}, "conflicts": {}, "part_values": values}
 
 

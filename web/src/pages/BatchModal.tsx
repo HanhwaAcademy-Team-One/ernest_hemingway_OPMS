@@ -57,13 +57,13 @@ export default function BatchModal({ batch, onClose }: { batch: UploadBatchRef; 
             <dt className="text-outline">건너뜀</dt><dd className="text-on-surface font-semibold">{view.skipped.length}건</dd>
           </dl>
           {view.archive_stored && (
-            <div className="flex items-center justify-between gap-space-sm p-space-sm rounded bg-surface-container-low">
+            <div className="flex items-center justify-between gap-space-sm p-space-sm rounded-xl bg-surface-container-low">
               <span className="font-body-sm text-body-sm text-on-surface">압축 원본 내려받기</span>
               <DownloadButton label="압축 원본 내려받기" fetcher={() => downloadBatchSource(view.batch_id)} />
             </div>
           )}
           {view.documents.length > 0 && (
-            <ul aria-label="묶음 문서" className="max-h-48 overflow-y-auto flex flex-col divide-y divide-surface-container rounded bg-slate-sunk">
+            <ul aria-label="묶음 문서" className="max-h-48 overflow-y-auto flex flex-col divide-y divide-surface-container rounded-xl bg-slate-sunk">
               {view.documents.map((d) => (
                 <li key={d.review_id} className="flex items-center justify-between gap-space-sm px-space-sm py-1">
                   <span className="font-tabular-data text-label-sm text-on-surface break-all min-w-0">{d.relative_path ?? d.filename}</span>
@@ -75,7 +75,7 @@ export default function BatchModal({ batch, onClose }: { batch: UploadBatchRef; 
           {view.skipped.length > 0 && (
             <div className="flex flex-col gap-1">
               <span className="font-body-md-bold text-body-md-bold text-on-surface">건너뛴 항목</span>
-              <ul aria-label="건너뛴 항목" className="max-h-48 overflow-y-auto flex flex-col divide-y divide-surface-container rounded bg-slate-sunk">
+              <ul aria-label="건너뛴 항목" className="max-h-48 overflow-y-auto flex flex-col divide-y divide-surface-container rounded-xl bg-slate-sunk">
                 {view.skipped.map((s, i) => (
                   <li key={`${i}-${s.path}`} className="flex items-baseline justify-between gap-space-sm px-space-sm py-1">
                     <span className="font-tabular-data text-label-sm text-on-surface break-all min-w-0">{s.path}</span>

@@ -16,12 +16,15 @@ from registry.stores.product_repo import CandidateScope
 from tests.conftest import part_no_format
 from tests.ontology_util import BASE
 from tests.part_search_util import (MODES, REQUESTS, eq, memory_repo, outcome, request, rng, search_snapshot,
-                                    with_search, with_washer)
+                                    with_search, with_spacer)
 
 SEARCH = search_snapshot()
-WASHER = with_washer()
-BOLT_FAMILY = ("Bolt", "HexBolt", "HexFlangeBolt")
-NUT_FAMILY = ("HexFlangeNut", "HexNut", "Nut")  # 원본 온톨로지의 너트 계열(KAN-112)
+SPACER = with_spacer()
+BOLT_FAMILY = ("Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "WingBolt")  # 손조임·나비볼트(KAN-121)
+# 원본 온톨로지의 너트 계열(KAN-112), 손조임·나비너트(KAN-121)
+NUT_FAMILY = ("HandTightNut", "HexFlangeNut", "HexNut", "Nut", "WingNut")
+WASHER_FAMILY = ("FlatWasher", "LockWasher", "SpringWasher", "Washer")  # 원본 온톨로지의 와셔 계열(KAN-115)
+TOOTH_FAMILY = ("ToothLockWasher",)  # 톱니 종류까지 비교하는 자기 계열(KAN-121)
 
 
 def interpret(settings: Settings, criteria: list[Any], class_code: str = "Bolt",
@@ -60,7 +63,8 @@ def test_parent_class_is_the_union_of_leaves_with_partial() -> None:
     order = [p["prop_key"] for p in ps.search_properties(BASE, "Bolt")]
     assert order[:4] == ["threadSize", "length", "material", "surfaceTreatment"]
     assert order.index("widthAcrossFlats") < order.index("flangeDiameter")  # HexBolt(코드순 앞) 먼저
-    assert props["flangeDiameter"]["partial"] and not props["widthAcrossFlats"]["partial"]  # 이면폭은 두 리프 모두에 있다
+    # 나비볼트에는 육각 면이 없어 이면폭도 일부 리프에만 있다(KAN-121)
+    assert props["flangeDiameter"]["partial"] and props["widthAcrossFlats"]["partial"] and props["wingSpan"]["partial"]
     assert not props["strengthGrade"]["partial"] and not props["threadSize"]["partial"]
 
 
@@ -76,10 +80,13 @@ def test_kinds_key_blocking_and_units() -> None:
 def test_concept_options_list_groups_first_then_selectable() -> None:
     props = {p["prop_key"]: p for p in ps.search_properties(BASE, "Bolt")}
     assert props["material"]["options"] == [
+        {"code": "CarbonSteel", "label": "탄소강(강종 미상)", "expands_to": ["SS400", "SWCH10A"]},  # KAN-121
         {"code": "Stainless", "label": "스테인리스(강종 미상)", "expands_to": ["SUS304", "SUS316"]},
         {"code": "SCM435", "label": "SCM435", "expands_to": ["SCM435"]},
+        {"code": "SS400", "label": "SS400", "expands_to": ["SS400"]},
         {"code": "SUS304", "label": "SUS304", "expands_to": ["SUS304"]},
         {"code": "SUS316", "label": "SUS316", "expands_to": ["SUS316"]},
+        {"code": "SWCH10A", "label": "SWCH10A", "expands_to": ["SWCH10A"]},
     ]
     assert props["length"]["options"] == props["threadSize"]["options"] == []
 
@@ -87,7 +94,7 @@ def test_concept_options_list_groups_first_then_selectable() -> None:
 def test_blocking_flag_is_any_leaf_in_scope() -> None:
     props = {p["prop_key"]: p for p in ps.search_properties(SEARCH, "Fastener")}
     assert props["material"]["blocking"]  # Standoff에서만 블로킹
-    assert props["widthAcrossFlats"]["key"] and not props["widthAcrossFlats"]["partial"]  # Standoff에서만 핵심, 리프 모두에 있다
+    assert props["widthAcrossFlats"]["key"] and props["widthAcrossFlats"]["partial"]  # Standoff에서만 핵심, 와셔 리프에는 없다(KAN-115)
 
 
 def test_unknown_class_is_class_not_found() -> None:
@@ -209,7 +216,7 @@ def test_blocking_in_is_per_class(settings: Settings) -> None:
     material = one(settings, eq("material", "SUS304"), "Fastener", SEARCH)
     assert material.blocking_in == frozenset({"Standoff"}) and ps.BLOCKING_NOTE in material.notes
     thread = one(settings, eq("threadSize", "M8"), "Fastener", SEARCH)
-    assert thread.blocking_in == frozenset({*BOLT_FAMILY, *NUT_FAMILY, "Standoff"})
+    assert thread.blocking_in == frozenset({*BOLT_FAMILY, *NUT_FAMILY, *WASHER_FAMILY, *TOOTH_FAMILY, "Standoff"})
 
 
 # ---------------------------------------------------------------------------- 일치(PS5·PS6·PS20)
@@ -398,13 +405,17 @@ def test_two_families_and_a_class_without_family(settings: Settings) -> None:
         CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8",)),
         CandidateScope(NUT_FAMILY, ("Nut|threadSize=M8",)),
         CandidateScope(("Standoff",), ("Standoff|material=SUS304|threadSize=M8",)),
+        CandidateScope(TOOTH_FAMILY, ("ToothLockWasher|threadSize=M8",)),
+        CandidateScope(WASHER_FAMILY, ("Washer|threadSize=M8",)),
         CandidateScope(("Fastener",), None),  # 계열 뿌리 위의 분류(그 자신에 속한 품목)는 계열이 없다
     ]
-    scopes = plan(settings, [eq("threadSize", "M8")], "Fastener", WASHER)
+    scopes = plan(settings, [eq("threadSize", "M8")], "Fastener", SPACER)
     assert scopes == [CandidateScope(BOLT_FAMILY, ("Bolt|threadSize=M8",)), CandidateScope(NUT_FAMILY, ("Nut|threadSize=M8",)),
                       CandidateScope(("Standoff",), None),
-                      CandidateScope(("Fastener", "Washer"), None)]
-    assert ps.narrow_by(WASHER, scopes) == [{"prop_key": "threadSize", "label": "나사 규격"},
+                      CandidateScope(TOOTH_FAMILY, ("ToothLockWasher|threadSize=M8",)),
+                      CandidateScope(WASHER_FAMILY, ("Washer|threadSize=M8",)),
+                      CandidateScope(("Fastener", "Spacer"), None)]
+    assert ps.narrow_by(SPACER, scopes) == [{"prop_key": "threadSize", "label": "나사 규격"},
                                             {"prop_key": "material", "label": "재질"}]
 
 
@@ -414,18 +425,18 @@ def test_two_families_and_a_class_without_family(settings: Settings) -> None:
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize(("class_code", "crits"), REQUESTS, ids=lambda v: v if isinstance(v, str) else None)
 def test_narrowed_plan_equals_full_scan(settings: Settings, class_code: str, crits: list[Any], mode: str) -> None:
-    repo = memory_repo(WASHER)
-    narrowed = ps.search(WASHER, repo, request(class_code, crits, mode), settings)
-    full = ps.search(WASHER, repo, request(class_code, crits, mode), with_search(settings, max_blocking_keys=0))
+    repo = memory_repo(SPACER)
+    narrowed = ps.search(SPACER, repo, request(class_code, crits, mode), settings)
+    full = ps.search(SPACER, repo, request(class_code, crits, mode), with_search(settings, max_blocking_keys=0))
     assert outcome(narrowed) == outcome(full)
     assert narrowed.scanned <= full.scanned
 
 
 def test_invariant_table_is_meaningful(settings: Settings) -> None:
     """요청 표가 좁혀지는 경우·결과가 있는 경우·대소문자만 다른 블로킹 값이 빠지는 경우를 실제로 포함한다."""
-    repo = memory_repo(WASHER)
-    results = [ps.search(WASHER, repo, request(c, crits, "similar"), settings) for c, crits in REQUESTS]
-    full = [ps.search(WASHER, repo, request(c, crits, "similar"), with_search(settings, max_blocking_keys=0))
+    repo = memory_repo(SPACER)
+    results = [ps.search(SPACER, repo, request(c, crits, "similar"), settings) for c, crits in REQUESTS]
+    full = [ps.search(SPACER, repo, request(c, crits, "similar"), with_search(settings, max_blocking_keys=0))
             for c, crits in REQUESTS]
     assert sum(r.scanned < f.scanned for r, f in zip(results, full, strict=True)) >= 4
     assert all(r.total for r in results)

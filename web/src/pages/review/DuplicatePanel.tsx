@@ -23,7 +23,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
   const selected = (d: DuplicateView) => choice.kind === 'link' && choice.partNo === d.part_no;
 
   return (
-    <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-md" aria-label="중복 후보">
+    <section className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-md" aria-label="중복 후보">
       <div className="flex items-center gap-space-sm">
         <span className="w-7 h-7 rounded-full bg-status-review/15 flex items-center justify-center text-status-review"><Icon name="find_replace" /></span>
         <div className="flex flex-col">
@@ -51,10 +51,11 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
               </span>
             </span>
             <span className="flex flex-col items-end gap-0.5 shrink-0">
-              <span className={`px-2 py-0.5 rounded font-label-sm text-label-sm font-bold ${d.verdict === 'confirmed' ? 'bg-status-err-soft text-status-err' : 'bg-status-review-soft text-status-review'}`}>
+              <span className={`px-2 py-0.5 rounded-lg font-label-sm text-label-sm font-bold ${d.verdict === 'confirmed' ? 'bg-status-err-soft text-status-err' : 'bg-status-review-soft text-status-review'}`}>
                 {d.verdict === 'confirmed' ? '확정 중복' : '중복 의심'} {Math.round(d.score * 100)}%
               </span>
               {d.capped && <span className="font-label-sm text-[10px] text-outline">불완전한 값이 있어 의심까지만</span>}
+              {d.class_capped && <span className="font-label-sm text-[10px] text-outline">다른 종류(클래스)라 의심까지만</span>}
             </span>
           </label>
           <div className="overflow-x-auto">
@@ -93,7 +94,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
       ))}
 
       <div className="flex flex-col sm:flex-row items-stretch gap-space-md pt-space-xs">
-        <label className={`flex-1 flex items-center gap-space-sm p-space-sm rounded-lg transition-colors ${confirmed ? 'opacity-50 cursor-not-allowed bg-surface' : 'cursor-pointer'} ${choice.kind === 'new' ? 'bg-surface-container ring-[1.5px] ring-primary' : 'bg-surface hover:bg-surface-container'}`}>
+        <label className={`flex-1 flex items-center gap-space-sm p-space-sm rounded-xl transition-colors ${confirmed ? 'opacity-50 cursor-not-allowed bg-surface' : 'cursor-pointer'} ${choice.kind === 'new' ? 'bg-surface-container ring-[1.5px] ring-primary' : 'bg-surface hover:bg-surface-container'}`}>
           <input type="radio" name="dup-choice" aria-label="신규 등록" checked={choice.kind === 'new'} disabled={disabled || confirmed}
             onChange={() => onChoice({ kind: 'new' })} className="w-4 h-4 accent-primary" />
           <span className="flex flex-col">
@@ -104,7 +105,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
           </span>
         </label>
         <button type="button" onClick={onReject} disabled={disabled}
-          className="flex-1 flex items-center gap-space-sm p-space-sm rounded-lg bg-surface hover:bg-status-err-soft text-left transition-colors disabled:opacity-40">
+          className="flex-1 flex items-center gap-space-sm p-space-sm rounded-xl bg-surface hover:bg-status-err-soft text-left transition-colors disabled:opacity-40">
           <Icon name="block" className="text-status-err" />
           <span className="flex flex-col">
             <span className="font-body-md-bold text-body-md-bold text-on-surface">반려</span>

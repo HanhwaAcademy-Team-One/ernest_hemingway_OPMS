@@ -45,10 +45,10 @@ def inferred_props(state: PipelineState) -> set[str]:
 
 def by_supplier_part(snapshot: CompiledOntology, class_code: str, values: dict[str, PropValue], part: dict[str, Any],
                      source: str, decimal_places: int) -> DupCandidate:
-    """협력사 품번으로 찾은 품번은 점수 1.0 confirmed. 비교표(matched·conflicts)는 핵심 속성으로 보인다."""
+    """협력사 품번으로 찾은 품번은 점수 1.0 confirmed(클래스가 달라도 제한하지 않는다). 비교표(matched·conflicts)는 핵심 속성으로 보인다."""
     matched, conflicts, part_values = candidate(part, values, snapshot.key_properties(class_code), decimal_places)
     return {"part_no": part["part_no"], "class_code": part["class_code"], "score": 1.0, "verdict": "confirmed",
-            "capped": False, "via": "supplier_part_no", "supplier_part_source": source, "matched": matched, "conflicts": conflicts, "part_values": part_values}
+            "capped": False, "class_capped": False, "via": "supplier_part_no", "supplier_part_source": source, "matched": matched, "conflicts": conflicts, "part_values": part_values}
 
 
 def dedupe(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:

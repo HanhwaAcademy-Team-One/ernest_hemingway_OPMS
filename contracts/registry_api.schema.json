@@ -40,6 +40,9 @@
     "SplitDecisionIn": {
       "$ref": "#/$defs/SplitDecisionIn"
     },
+    "ChatAskIn": {
+      "$ref": "#/$defs/ChatAskIn"
+    },
     "ReviewPayload": {
       "$ref": "#/$defs/ReviewPayload"
     },
@@ -126,6 +129,9 @@
     },
     "SplitProposalView": {
       "$ref": "#/$defs/SplitProposalView"
+    },
+    "ChatAskOut": {
+      "$ref": "#/$defs/ChatAskOut"
     }
   },
   "additionalProperties": false,
@@ -629,6 +635,420 @@
       "title": "CandidateSummary",
       "type": "object"
     },
+    "ChatAskIn": {
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/ChatTurnIn"
+          },
+          "maxItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "ChatAskIn",
+      "type": "object"
+    },
+    "ChatAskOut": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "answer_source_ids": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "outcome": {
+          "enum": [
+            "found",
+            "empty",
+            "unsupported",
+            "ambiguous",
+            "error"
+          ],
+          "type": "string"
+        },
+        "skill_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/ChatFact"
+          },
+          "type": "array"
+        },
+        "tables": {
+          "items": {
+            "$ref": "#/$defs/ChatTable"
+          },
+          "type": "array"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/ChatReference"
+          },
+          "type": "array"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/ChatLink"
+          },
+          "type": "array"
+        },
+        "navigate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatLinkTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/ChatSource"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ChatWarning"
+          },
+          "type": "array"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "evaluation",
+            "production"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "answer",
+        "answer_source_ids",
+        "outcome",
+        "skill_ids",
+        "facts",
+        "tables",
+        "references",
+        "links",
+        "navigate",
+        "sources",
+        "warnings",
+        "environment"
+      ],
+      "title": "ChatAskOut",
+      "type": "object"
+    },
+    "ChatCell": {
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_ids": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "value",
+        "source_ids"
+      ],
+      "title": "ChatCell",
+      "type": "object"
+    },
+    "ChatFact": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ChatCell"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "title": "ChatFact",
+      "type": "object"
+    },
+    "ChatLink": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/ChatLinkTarget"
+        }
+      },
+      "required": [
+        "label",
+        "target"
+      ],
+      "title": "ChatLink",
+      "type": "object"
+    },
+    "ChatLinkTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "screen": {
+          "enum": [
+            "review_queue",
+            "review",
+            "documents",
+            "document_split",
+            "parts",
+            "part",
+            "ontology_versions",
+            "ontology_version",
+            "ontology_proposals",
+            "ontology_proposal"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "screen",
+        "id"
+      ],
+      "title": "ChatLinkTarget",
+      "type": "object"
+    },
+    "ChatReference": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "part",
+            "review",
+            "document",
+            "proposal",
+            "ontology_version"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "title": "ChatReference",
+      "type": "object"
+    },
+    "ChatSource": {
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "registry_state",
+            "part_master",
+            "ontology",
+            "human_guide",
+            "system_policy",
+            "external_service"
+          ],
+          "type": "string"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "evaluation",
+            "production"
+          ],
+          "type": "string"
+        },
+        "verification": {
+          "enum": [
+            "server_authoritative",
+            "human_reviewed"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "observed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source_id",
+        "kind",
+        "environment",
+        "verification",
+        "label",
+        "observed_at",
+        "reference"
+      ],
+      "title": "ChatSource",
+      "type": "object"
+    },
+    "ChatTable": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "columns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/ChatCell"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "title",
+        "columns",
+        "rows",
+        "truncated"
+      ],
+      "title": "ChatTable",
+      "type": "object"
+    },
+    "ChatTurnIn": {
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        },
+        "skill_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/ChatReference"
+          },
+          "maxItems": 50,
+          "type": "array"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "ChatTurnIn",
+      "type": "object"
+    },
+    "ChatWarning": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "NON_PRODUCTION_DATA",
+            "TRUNCATED_RESULT",
+            "PARTIAL_FAILURE",
+            "STALE_GUIDE"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ChatWarning",
+      "type": "object"
+    },
     "ClassAssignment": {
       "additionalProperties": false,
       "description": "사람이 지정한 분류(E33). 결정 이력(review_action)에서 유도한다.",
@@ -1104,7 +1524,8 @@
             {
               "enum": [
                 "text",
-                "spreadsheet"
+                "spreadsheet",
+                "pdf"
               ],
               "type": "string"
             },
@@ -1490,6 +1911,10 @@
         "capped": {
           "type": "boolean"
         },
+        "class_capped": {
+          "default": false,
+          "type": "boolean"
+        },
         "via": {
           "enum": [
             "supplier_part_no",
@@ -1544,6 +1969,7 @@
         "score",
         "verdict",
         "capped",
+        "class_capped",
         "via",
         "supplier_part_source",
         "key_values",
@@ -2950,7 +3376,8 @@
             {
               "enum": [
                 "text",
-                "spreadsheet"
+                "spreadsheet",
+                "pdf"
               ],
               "type": "string"
             },

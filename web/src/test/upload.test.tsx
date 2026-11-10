@@ -81,7 +81,7 @@ describe('업로드 화면 파일 추가(BUG-001)', () => {
   it('지원하지 않는 형식과 5MB 초과 파일은 오류 행으로 보이고 처리 대상에서 빠진다', async () => {
     const input = await renderUpload();
     const user = userEvent.setup({ applyAccept: false }); // accept 필터를 끄고 화면의 검사만 본다
-    await user.upload(input, [fileOf('spec01.md'), fileOf('drawing.pdf'), fileOf('big.md', 5_000_001)]);
+    await user.upload(input, [fileOf('spec01.md'), fileOf('drawing.docx'), fileOf('big.md', 5_000_001)]);
     expect(rowCount()).toBe(3);
     expect(screen.getByText('지원하지 않는 형식')).toBeInTheDocument();
     expect(screen.getByText('크기 초과')).toBeInTheDocument();
@@ -376,7 +376,7 @@ describe('올리는 중 화면을 떠나면', () => {
 });
 
 // csv 업로드(CR-012 M12). 허용 형식 판단은 서버가 최종이고, 화면은 같은 목록으로 미리 거른다
-describe('업로드 화면 csv 선택(CR-012)', () => {
+describe('업로드 화면 csv·pdf 선택', () => {
   it('파일 선택 칸이 csv를 받고, csv 파일은 지원 형식 행이 된다', async () => {
     const input = await renderUpload();
     expect(input.accept.split(',')).toContain('.csv');
@@ -388,10 +388,18 @@ describe('업로드 화면 csv 선택(CR-012)', () => {
 
   it('지원하지 않는 형식은 오류 행이 되고 처리 대상에서 빠진다', async () => {
     const input = await renderUpload();
-    await userEvent.setup({ applyAccept: false }).upload(input, fileOf('drawing.pdf'));
+    await userEvent.setup({ applyAccept: false }).upload(input, fileOf('drawing.docx'));
     expect(screen.getByText('지원하지 않는 형식')).toBeInTheDocument();
-    expect(screen.getByText('지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요.')).toBeInTheDocument();
+    expect(screen.getByText('지원하지 않는 형식입니다. md, txt, xlsx, csv, pdf 파일만 올릴 수 있어요.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(0개\)/ })).toBeDisabled();
+  });
+
+  it('pdf 파일은 지원 형식 행이 된다', async () => {
+    const input = await renderUpload();
+    expect(input.accept.split(',')).toContain('.pdf');
+    await userEvent.upload(input, fileOf('drawing.pdf'));
+    expect(screen.getByText('PDF / 사양서')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(1개\)/ })).toBeEnabled();
   });
 });
 

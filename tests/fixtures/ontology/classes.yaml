@@ -20,6 +20,14 @@ classes:
     label: {ko: 육각플랜지볼트, en: Hex flange bolt}
     definition: 육각 머리 아래에 원형 플랜지가 붙은 볼트
     distinguishing_properties: [flangeDiameter]
+  HandTightBolt:                    # 손조임 볼트 묶음. 육각볼트와 형제 리프가 아니어서 구분 속성 없이 품명으로 가른다
+    parent: Bolt
+    label: {ko: 손조임볼트, en: Hand-tightened bolt}
+    definition: 공구 없이 손으로 조이는 볼트
+  WingBolt:
+    parent: HandTightBolt
+    label: {ko: 나비볼트, en: Wing bolt}
+    definition: 머리에 나비 모양 손잡이가 있어 공구 없이 손으로 조이는 볼트
   Nut:
     parent: Fastener
     label: {ko: 너트, en: Nut}
@@ -38,3 +46,48 @@ classes:
     label: {ko: 육각플랜지너트, en: Hex flange nut}
     definition: 한쪽 면에 원형 플랜지가 붙은 육각너트
     distinguishing_properties: [flangeDiameter]
+  HandTightNut:                     # 손조임 너트 묶음. 육각너트와 형제 리프가 아니어서 구분 속성 없이 품명으로 가른다
+    parent: Nut
+    label: {ko: 손조임너트, en: Hand-tightened nut}
+    definition: 공구 없이 손으로 조이는 너트
+  WingNut:
+    parent: HandTightNut
+    label: {ko: 나비너트, en: Wing nut}
+    definition: 나비 모양 손잡이가 있어 공구 없이 손으로 조이는 너트
+  Washer:
+    parent: Fastener
+    label: {ko: 와셔, en: Washer}
+    definition: 볼트·너트 아래에 끼워 하중을 나누거나 풀림을 막는 구멍 뚫린 판
+    key_properties:                 # 와셔 계열의 뿌리. 호칭은 맞는 나사의 규격(M8용 = M8). 나사가 없어 피치는 없다
+      - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: innerDiameter, weight: 1}       # 비표준 구멍(M8에 9.0)을 표준(8.4)과 가른다
+      - {prop: outerDiameter, weight: 1}
+      - {prop: thickness, weight: 1}
+      - {prop: material, weight: 1}
+      - {prop: surfaceTreatment, weight: 1}
+  FlatWasher:
+    parent: Washer
+    label: {ko: 평와셔, en: Flat washer}
+    definition: 평평한 원판 모양의 와셔
+  LockWasher:                       # 풀림방지 와셔 묶음. 평와셔와 형제 리프가 아니어서 구분 속성 없이 품명으로 가른다
+    parent: Washer
+    label: {ko: 풀림방지와셔, en: Lock washer}
+    definition: 탄성이나 톱니로 너트·볼트의 풀림을 막는 와셔
+  SpringWasher:
+    parent: LockWasher
+    label: {ko: 스프링와셔, en: Spring washer}
+    definition: 한 곳이 잘려 비틀린 링 모양으로 탄성으로 풀림을 막는 와셔
+  ToothLockWasher:                  # 바깥(외치)·안쪽(내치) 톱니는 서로 다른 부품이다. 분류는 톱니 종류(구분 속성)로,
+                                    # 중복 판정은 톱니 종류를 핵심 속성에 더한 자기 계열로 가른다(와셔 핵심 속성 + toothType)
+    parent: LockWasher
+    label: {ko: 톱니와셔, en: Tooth lock washer}
+    definition: 가장자리에 톱니가 있어 상대 면을 파고들어 풀림을 막는 와셔
+    distinguishing_properties: [toothType]
+    key_properties:
+      - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: innerDiameter, weight: 1}
+      - {prop: outerDiameter, weight: 1}
+      - {prop: thickness, weight: 1}
+      - {prop: material, weight: 1}
+      - {prop: surfaceTreatment, weight: 1}
+      - {prop: toothType, weight: 1}

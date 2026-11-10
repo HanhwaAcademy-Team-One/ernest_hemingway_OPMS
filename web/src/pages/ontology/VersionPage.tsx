@@ -84,7 +84,7 @@ export default function VersionPage() {
           <div role="tablist" aria-label="버전 보기" className="flex gap-space-xs">
             {([['summary', '요약'], ['schema', '스키마']] as [Tab, string][]).map(([t, name]) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={`h-8 px-space-md rounded font-body-md text-body-md transition-colors ${tab === t ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+                className={`h-8 px-space-md rounded-full font-body-md text-body-md transition-colors ${tab === t ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
                 {name}
               </button>
             ))}
@@ -94,7 +94,7 @@ export default function VersionPage() {
         {!view.snapshot_problem && tab === 'summary' && view.counts && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-space-md">
             {COUNTS.map(([k, label]) => (
-              <div key={k} data-testid={`count-${k}`} className="p-space-md rounded bg-surface-container-lowest shadow-sm flex flex-col gap-space-xs">
+              <div key={k} data-testid={`count-${k}`} className="p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass flex flex-col gap-space-xs">
                 <span className="font-label-sm text-label-sm uppercase font-semibold text-on-surface-variant">{label}</span>
                 <span className="font-headline-lg text-headline-lg font-bold font-tabular-data text-on-surface">{view.counts?.[k]}</span>
               </div>

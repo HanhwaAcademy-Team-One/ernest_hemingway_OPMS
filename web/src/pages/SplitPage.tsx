@@ -153,7 +153,7 @@ export default function SplitPage() {
         <div role="group" aria-label="분할안" className="flex items-center gap-space-xs">
           {views.map((v) => (
             <button key={v} type="button" aria-pressed={v === view} onClick={() => pickView(v)}
-              className={`inline-flex items-center h-8 px-space-md rounded font-body-md-bold text-body-md-bold transition-colors ${v === view ? 'bg-primary text-on-primary' : 'bg-surface text-on-surface-variant hover:bg-surface-container'}`}>
+              className={`inline-flex items-center h-8 px-space-md rounded-full font-body-md-bold text-body-md-bold transition-colors ${v === view ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface-variant hover:bg-surface-container'}`}>
               {VIEW_LABEL[v]}
             </button>
           ))}
@@ -192,7 +192,7 @@ export default function SplitPage() {
       </div>
 
       {(splitAllowed || noSplitAllowed) && (
-        <div className="flex flex-wrap items-center justify-end gap-space-md p-space-md rounded-lg bg-surface-container-lowest shadow-sm">
+        <div className="flex flex-wrap items-center justify-end gap-space-md p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass">
           <span className="font-label-sm text-label-sm text-on-surface-variant mr-auto">
             체크를 푼 후보는 후보에서 빼고, 그 블록은 모든 후보의 공통 블록이 됩니다. 나눈 뒤에는 바꿀 수 없습니다.
           </span>

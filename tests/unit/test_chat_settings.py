@@ -1,0 +1,185 @@
+"""챗봇 설정(KAN-110, PRD-chatbot 4절): 기본 로드, 범위·교차 검증, 알 수 없는 키, 추론 강도, CHAT_LLM_MODEL, .env.example."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from dotenv import dotenv_values
+from pydantic import ValidationError
+
+from registry.chat.settings import CHAT_SETTINGS_PATH, DEFAULT_CHAT_LLM_MODEL, ChatSettings, load_chat_settings
+from registry.config import PROJECT_ROOT, load_settings
+from registry.contracts import CHAT_HISTORY_TURNS_MAX, CHAT_QUESTION_MAX, CHAT_SKILLS_MAX
+from tests.conftest import TEST_ENV
+
+RAW = yaml.safe_load(CHAT_SETTINGS_PATH.read_text(encoding="utf-8"))
+
+
+def raw(**changes: Any) -> dict[str, Any]:
+    """chat_settings.yaml 내용을 복사해 'a.b' 키 경로로 값을 바꾼다."""
+    out = copy.deepcopy(RAW)
+    for path, value in changes.items():
+        *head, last = path.split("__")
+        node = out
+        for key in head:
+            node = node[key]
+        node[last] = value
+    return out
+
+
+def test_default_load_reads_the_repo_file() -> None:
+    s = load_chat_settings(environ={})
+    assert s.enabled is True and s.environment == "development"
+    assert s.model.reasoning_effort == "low" and s.model.request_timeout_seconds == 20
+    assert (s.call.max_skills_per_question, s.call.plan_retries, s.call.answer_max_chars) == (5, 1, 800)
+    assert (s.executor.max_concurrency, s.executor.queue_size, s.executor.question_timeout_seconds) == (4, 8, 30)
+    assert (s.input.question_max_chars, s.input.history_turns) == (300, 3)
+    assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
+    assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
+    assert s.tracing.masked_keys == ("supplier_part_no", "source_text", "raw_text", "document_text")
+
+
+def test_values_stay_within_contract_constants() -> None:
+    s = load_chat_settings(environ={})
+    assert s.call.max_skills_per_question <= CHAT_SKILLS_MAX
+    assert s.input.question_max_chars <= CHAT_QUESTION_MAX
+    assert s.input.history_turns <= CHAT_HISTORY_TURNS_MAX
+
+
+def test_settings_are_frozen() -> None:
+    s = load_chat_settings(environ={})
+    with pytest.raises(ValidationError):
+        s.enabled = False  # type: ignore[misc]
+
+
+def test_loading_does_not_touch_config_settings() -> None:
+    """config.Settings와 합치지 않는다: 기존 load_settings는 chat_settings.yaml 없이 같은 값을 낸다."""
+    before = load_settings(environ=TEST_ENV, dotenv_path=None)
+    load_chat_settings(environ={"CHAT_LLM_MODEL": "openai:other"})
+    assert load_settings(environ=TEST_ENV, dotenv_path=None) == before
+    assert "chat" not in type(before).model_fields
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh"])
+def test_reasoning_effort_accepts_the_allowed_values(effort: str) -> None:
+    assert ChatSettings.model_validate(raw(model__reasoning_effort=effort)).model.reasoning_effort == effort
+
+
+@pytest.mark.parametrize("effort", ["none", "minimal", "max", "LOW", ""])
+def test_reasoning_effort_rejects_other_values(effort: str) -> None:
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(raw(model__reasoning_effort=effort))
+
+
+@pytest.mark.parametrize("changes", [
+    {"call__max_skills_per_question": 0}, {"call__max_skills_per_question": 1.5}, {"call__plan_retries": -1},
+    {"call__answer_max_chars": 0}, {"executor__max_concurrency": 0}, {"executor__queue_size": -1},
+    {"executor__question_timeout_seconds": 0}, {"model__request_timeout_seconds": 0},
+    {"model__request_timeout_seconds": -1}, {"input__question_max_chars": 0}, {"input__history_turns": -1},
+    {"skills__default_max_rows": 0}, {"skills__default_timeout_seconds": 0}, {"skills__default_cache_ttl_seconds": -1},
+    {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
+    {"environment": "staging"}, {"call__plan_retries": True},
+], ids=lambda ch: next(iter(ch)))
+def test_out_of_range_or_wrong_type_is_rejected(changes: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(raw(**changes))
+
+
+def test_zero_queue_zero_retries_and_zero_ttl_are_allowed() -> None:
+    s = ChatSettings.model_validate(raw(executor__queue_size=0, call__plan_retries=0, skills__default_cache_ttl_seconds=0))
+    assert s.executor.queue_size == 0 and s.call.plan_retries == 0
+
+
+@pytest.mark.parametrize("changes", [
+    {"call__max_skills_per_question": CHAT_SKILLS_MAX + 1},
+    {"input__question_max_chars": CHAT_QUESTION_MAX + 1},
+    {"input__history_turns": CHAT_HISTORY_TURNS_MAX + 1},
+], ids=lambda ch: next(iter(ch)))
+def test_cross_check_against_contract_constants(changes: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="계약 상수"):
+        ChatSettings.model_validate(raw(**changes))
+
+
+def test_contract_bound_values_themselves_are_allowed() -> None:
+    ChatSettings.model_validate(raw(call__max_skills_per_question=CHAT_SKILLS_MAX, input__question_max_chars=CHAT_QUESTION_MAX,
+                                    input__history_turns=CHAT_HISTORY_TURNS_MAX))
+
+
+def test_question_timeout_must_cover_the_model_request_timeout() -> None:
+    with pytest.raises(ValidationError, match="question_timeout_seconds"):
+        ChatSettings.model_validate(raw(executor__question_timeout_seconds=19, model__request_timeout_seconds=20))
+    ChatSettings.model_validate(raw(executor__question_timeout_seconds=20, model__request_timeout_seconds=20))  # 같으면 된다
+
+
+def test_unknown_keys_are_rejected_at_every_level() -> None:
+    for path in ("surprise", "model__surprise", "call__surprise", "executor__surprise", "input__surprise",
+                 "skills__surprise", "tracing__surprise"):
+        with pytest.raises(ValidationError):
+            ChatSettings.model_validate(raw(**{path: 1}))
+
+
+def test_missing_section_is_rejected() -> None:
+    data = raw()
+    del data["executor"]
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(data)
+
+
+def test_error_message_does_not_echo_the_input() -> None:
+    with pytest.raises(ValidationError) as exc:
+        ChatSettings.model_validate(raw(model__reasoning_effort="SECRET-VALUE"))
+    assert "SECRET-VALUE" not in str(exc.value)
+
+
+# ---------------------------------------------------------------- CHAT_LLM_MODEL
+
+
+def test_chat_llm_model_defaults_to_luna() -> None:
+    assert DEFAULT_CHAT_LLM_MODEL == "openai:gpt-6-luna"
+    assert load_chat_settings(environ={}).CHAT_LLM_MODEL == "openai:gpt-6-luna"
+
+
+def test_chat_llm_model_is_injected_from_environ() -> None:
+    assert load_chat_settings(environ={"CHAT_LLM_MODEL": "openai:gpt-6.1-sol"}).CHAT_LLM_MODEL == "openai:gpt-6.1-sol"
+
+
+def test_empty_chat_llm_model_is_ignored() -> None:
+    assert load_chat_settings(environ={"CHAT_LLM_MODEL": ""}).CHAT_LLM_MODEL == DEFAULT_CHAT_LLM_MODEL
+
+
+def test_chat_llm_model_does_not_use_the_pipeline_llm_model() -> None:
+    s = load_chat_settings(environ={"LLM_MODEL": "openai:gpt-6.1-terra"})
+    assert s.CHAT_LLM_MODEL == DEFAULT_CHAT_LLM_MODEL
+
+
+def test_environ_none_reads_dotenv_but_os_environ_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """environ을 주지 않으면 .env를 환경에 올린(load_dotenv, override=False) 뒤 os.environ을 쓴다. 환경 변수가 .env보다 우선한다."""
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("CHAT_LLM_MODEL=openai:from-dotenv\n", encoding="utf-8")
+    monkeypatch.setattr("registry.chat.settings.DOTENV_PATH", dotenv)
+    monkeypatch.setenv("CHAT_LLM_MODEL", "placeholder")  # 시험 뒤 원래 상태(없음)로 되돌리려고 먼저 기록해 둔다
+    monkeypatch.delenv("CHAT_LLM_MODEL")
+    assert load_chat_settings().CHAT_LLM_MODEL == "openai:from-dotenv"
+    monkeypatch.setenv("CHAT_LLM_MODEL", "openai:from-os")
+    assert load_chat_settings().CHAT_LLM_MODEL == "openai:from-os"
+
+
+def test_custom_path_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "chat.yaml"
+    path.write_text(yaml.safe_dump(raw(enabled=False)), encoding="utf-8")
+    assert load_chat_settings(environ={}, path=path).enabled is False
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="매핑"):
+        load_chat_settings(environ={}, path=path)
+
+
+def test_env_example_lists_chat_llm_model() -> None:
+    values = dotenv_values(PROJECT_ROOT / ".env.example")
+    assert values.get("CHAT_LLM_MODEL") == DEFAULT_CHAT_LLM_MODEL
+    text = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    index = text.index("CHAT_LLM_MODEL=openai:gpt-6-luna")
+    assert text[index - 1].startswith("#"), "CHAT_LLM_MODEL 앞에 설명 주석 한 줄이 있어야 한다"

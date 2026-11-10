@@ -3,8 +3,13 @@ material,Stainless,스테인리스(강종 미상),,false,false
 material,SUS304,SUS304,Stainless,true,false
 material,SUS316,SUS316,Stainless,true,false
 material,SCM435,SCM435,,true,false
+material,CarbonSteel,탄소강(강종 미상),,false,false
+material,SS400,SS400,CarbonSteel,true,false
+material,SWCH10A,SWCH10A,CarbonSteel,true,false
 surface_treatment,ZincPlated,아연도금,,true,false
 surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
 surface_treatment,Plain,무처리,,true,true
 thread_series,Coarse,보통 나사,,true,false
 thread_series,Fine,가는 나사,,true,false
+tooth_type,External,외치,,true,false
+tooth_type,Internal,내치,,true,false

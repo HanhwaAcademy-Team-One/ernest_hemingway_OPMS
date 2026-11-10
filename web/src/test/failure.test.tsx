@@ -92,6 +92,14 @@ describe('실패 화면(KAN-114)', () => {
     expect(calls.some((c) => c.path.endsWith('/source/text'))).toBe(false);
   });
 
+  it('PDF 원본은 PDF 안내를 보이고 A-25를 부르지 않는다', async () => {
+    const calls = await openFailure({ doc: { ...failed, source_kind: 'pdf', filename: 'spec.pdf' } });
+    expect(screen.getByText(/PDF 원본은 이 화면에서 원문 보기를 지원하지 않습니다/)).toBeInTheDocument();
+    expect(screen.queryByText(/스프레드시트\(xlsx\)/)).toBeNull();
+    expect(screen.getByRole('button', { name: '원본 내려받기' })).toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith('/source/text'))).toBe(false);
+  });
+
   it('원본이 보관되지 않은 문서는 원문·내려받기 없이 안내만 보인다', async () => {
     await openFailure({ doc: { ...failed, source_kind: null } });
     expect(screen.getByText('원본이 보관되지 않은 문서라 원문을 볼 수 없습니다.')).toBeInTheDocument();

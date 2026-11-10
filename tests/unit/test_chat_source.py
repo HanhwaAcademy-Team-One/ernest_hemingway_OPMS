@@ -1,0 +1,301 @@
+"""챗봇 읽기 통로 구현(api/chat_source.py, PRD-chatbot 5·9절). 기존 읽기 경로에 위임하고, 못 찾으면 None, 실패는 ChatSourceError다.
+
+tests/api_util.ApiFactory(동기 실행기 + 임시 SQLite + 메모리 제품 저장소 + 실제 온톨로지 원본)로 실제 읽기 경로를 부른다.
+"""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from registry.api import chat_source as module
+from registry.api.chat_source import ApiChatReadSource
+from registry.chat.errors import ChatSourceError
+from registry.chat.source import ChatReadSource
+from registry.config import PROJECT_ROOT
+from registry.contracts import (
+    ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView, OntologyVersionPage,
+    OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewQueuePage, ReviewQueueQuery,
+    SearchPropertyView, SplitProposalView,
+)
+from registry.llm.gold_llm import GoldLLM
+from tests.api_util import Api, ApiFactory, api_factory
+
+GOLD = PROJECT_ROOT / "data" / "gold"
+SEED_PART = "P-00000000001"
+MISSING_ULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"  # 형식만 맞는 없는 ULID
+
+
+@pytest.fixture
+def make(tmp_path: Path) -> Iterator[ApiFactory]:
+    yield from api_factory(tmp_path)
+
+
+@pytest.fixture
+def api(make: ApiFactory) -> Api:
+    return make()
+
+
+@pytest.fixture
+def src(api: Api) -> ApiChatReadSource:
+    return ApiChatReadSource(api.services)
+
+
+@pytest.fixture
+def reviewed(make: ApiFactory) -> tuple[Api, dict[str, Any]]:
+    """spec_03 한 건을 검토 대기(in_review)까지 돌린 API와 그 첫 검토 초안."""
+    api = make(GoldLLM.from_file(GOLD / "spec_03_bom_sts.llm.json"))
+    return api, api.start("spec_03_bom_sts.txt")
+
+
+def refused(call: Callable[[], object]) -> ChatSourceError:
+    with pytest.raises(ChatSourceError) as caught:
+        call()
+    return caught.value
+
+
+# ---------------------------------------------------------------- Protocol 적합성·읽기 전용
+
+
+def test_implements_every_protocol_method_with_the_same_signature() -> None:
+    protocol = {name: inspect.signature(fn) for name, fn in vars(ChatReadSource).items()
+                if callable(fn) and not name.startswith("_")}
+    assert len(protocol) == 16
+    for name, signature in protocol.items():
+        mine = inspect.signature(getattr(ApiChatReadSource, name))
+        assert list(mine.parameters) == list(signature.parameters), name
+        assert [p.kind for p in mine.parameters.values()] == [p.kind for p in signature.parameters.values()], name
+
+
+def test_has_no_public_method_beyond_the_read_protocol() -> None:
+    public = {name for name, fn in vars(ApiChatReadSource).items() if callable(fn) and not name.startswith("_")}
+    assert public == {name for name, fn in vars(ChatReadSource).items() if callable(fn) and not name.startswith("_")}
+    assert not {name for name in public if name.startswith(("save", "set", "write", "update", "delete", "create", "put"))}
+
+
+# ---------------------------------------------------------------- 부품·클래스(제품 저장소)
+
+
+def test_parts_list_filters_by_class_and_text_and_pages(src: ApiChatReadSource) -> None:
+    page = src.parts(q=None, class_code=None, page=1, size=20)
+    assert isinstance(page, PartPage) and page.total == 3
+    flange = src.parts(q=None, class_code="HexFlangeBolt", page=1, size=20)
+    assert [p.part_no for p in flange.items] == ["P-00000000003"]
+    assert src.parts(q="00000000002", class_code=None, page=1, size=20).total == 1
+    assert len(src.parts(q=None, class_code=None, page=2, size=2).items) == 1
+    assert src.parts(q=None, class_code="NoSuchClass", page=1, size=20).total == 0  # A-08과 같다: 모르는 클래스는 0건
+
+
+def test_part_detail_and_missing(src: ApiChatReadSource) -> None:
+    part = src.part(SEED_PART)
+    assert isinstance(part, PartView) and part.part_no == SEED_PART and part.label.startswith("육각볼트")
+    assert src.part("P-99999999999") is None
+
+
+def test_classes_tree(src: ApiChatReadSource) -> None:
+    tree = src.classes()
+    assert all(isinstance(n, ClassNode) for n in tree) and [n.code for n in tree] == ["MechanicalPart"]
+    assert tree[0].part_count == 3
+
+
+def test_search_properties_and_unknown_class(src: ApiChatReadSource) -> None:
+    rows = src.search_properties("Bolt")
+    assert rows and all(isinstance(r, SearchPropertyView) for r in rows)
+    assert src.search_properties("NoSuchClass") is None
+
+
+def test_search_parts_runs_the_server_search(src: ApiChatReadSource) -> None:
+    body = PartSearchIn.model_validate({"class_code": "Bolt", "criteria": [
+        {"kind": "equals", "prop_key": "threadSize", "value": "M8"}]})
+    page = src.search_parts(body)
+    assert isinstance(page, PartSearchPage) and page.total >= 1
+
+
+def test_search_parts_errors_become_chat_source_errors(src: ApiChatReadSource) -> None:
+    body = PartSearchIn.model_validate({"class_code": "NoSuchClass", "criteria": [
+        {"kind": "equals", "prop_key": "x", "value": "1"}]})
+    error = refused(lambda: src.search_parts(body))
+    assert error.code == "CLASS_NOT_FOUND" and "NoSuchClass" not in error.message
+    bad = PartSearchIn.model_validate({"class_code": "Bolt", "criteria": [
+        {"kind": "equals", "prop_key": "noSuchProp", "value": "1"}]})
+    assert refused(lambda: src.search_parts(bad)).code == "INVALID_CRITERIA"
+
+
+def test_search_parts_respects_the_search_gate_and_releases_it(api: Api, src: ApiChatReadSource) -> None:
+    body = PartSearchIn.model_validate({"class_code": "Bolt", "criteria": [
+        {"kind": "equals", "prop_key": "threadSize", "value": "M8"}]})
+    gate = api.services.search_gate
+    held = [gate.try_enter() for _ in range(gate.max_concurrent)]  # 자리를 모두 차지한다
+    assert refused(lambda: src.search_parts(body)).code == "SEARCH_BUSY"
+    for release in held:
+        release()
+    assert src.search_parts(body).total >= 1  # 놓은 뒤에는 된다
+    for _ in range(gate.max_concurrent):  # 위 호출이 자리를 놓았다: 다시 모두 잡을 수 있다
+        gate.try_enter()
+
+
+# ---------------------------------------------------------------- 온톨로지
+
+
+def test_ontology_versions_version_and_schema(api: Api, src: ApiChatReadSource) -> None:
+    versions = src.ontology_versions(page=1, size=10)
+    assert isinstance(versions, OntologyVersionPage) and versions.total == 1
+    current = versions.items[0].version
+    view = src.ontology_version(current)
+    assert isinstance(view, OntologyVersionView) and view.summary.version == current
+    assert src.ontology_version("9.9.9") is None
+    schema = src.ontology_schema(None)  # 현재 버전
+    assert isinstance(schema, OntologySchemaView) and schema.version == current and schema.classes
+    assert src.ontology_schema(current) is not None
+    assert src.ontology_schema("9.9.9") is None
+
+
+def test_ontology_proposals_empty_and_status_validation(src: ApiChatReadSource) -> None:
+    page = src.ontology_proposals(statuses=None, page=1, size=10)
+    assert isinstance(page, OntologyProposalPage) and page.total == 0
+    assert src.ontology_proposals(statuses=["draft", "accepted"], page=1, size=10).total == 0
+    assert refused(lambda: src.ontology_proposals(statuses=["nope"], page=1, size=10)).code == "INVALID_QUERY"
+
+
+def test_page_arguments_are_checked(src: ApiChatReadSource) -> None:
+    for call in (lambda: src.parts(q=None, class_code=None, page=0, size=10),
+                 lambda: src.parts(q=None, class_code=None, page=1, size=0),
+                 lambda: src.documents(status=None, plan_state=None, page=0, size=10),
+                 lambda: src.ontology_versions(page=1, size=0),
+                 lambda: src.ontology_proposals(statuses=None, page=0, size=10)):
+        assert refused(call).code == "INVALID_QUERY"
+
+
+# ---------------------------------------------------------------- 진행 현황(운영 DB)
+
+
+def test_empty_database_reads(src: ApiChatReadSource) -> None:
+    queue = src.review_queue(ReviewQueueQuery())
+    assert isinstance(queue, ReviewQueuePage) and queue.total == 0
+    docs = src.documents(status=None, plan_state=None, page=1, size=10)
+    assert isinstance(docs, DocumentPage) and docs.total == 0
+    assert src.resolve_review("rv-0001") is None and src.resolve_review(MISSING_ULID) is None
+    assert src.resolve_document("doc-0001") is None
+    assert src.review_detail(MISSING_ULID) is None
+    assert src.document(MISSING_ULID) is None
+    assert src.split(MISSING_ULID) is None
+
+
+def test_review_reads_follow_the_server_values(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    api, draft = reviewed
+    src = ApiChatReadSource(api.services)
+    review_id = draft["review_id"]
+    task = api.ops.get_review_task(review_id)
+    assert task is not None
+    assert src.resolve_review(review_id) == review_id
+    assert src.resolve_review(task["review_no"]) == review_id  # 표시 번호는 찾기에만 쓴다
+    view = src.review_detail(review_id)
+    assert isinstance(view, DraftView) and view.review_id == review_id
+    assert view.approve_blockers == draft["approve_blockers"]  # 챗봇이 다시 판단하지 않는다: 서버 값 그대로
+    assert list(view.resume_actions) == draft["resume_actions"]
+
+    queue = src.review_queue(ReviewQueueQuery())
+    assert queue.total == 1 and queue.items[0].review_id == review_id
+    docs = src.documents(status="in_review", plan_state=None, page=1, size=10)
+    assert docs.total == 1 and docs.items[0].review_id == review_id
+    assert src.documents(status="failed", plan_state=None, page=1, size=10).total == 0
+    doc_id = view.document.doc_id
+    assert src.resolve_document(doc_id) == doc_id
+    assert isinstance(src.document(doc_id), DocumentView)
+    assert src.split(doc_id) is None  # 분할안이 없는 문서는 SPLIT_NOT_FOUND(404) → None
+
+
+def test_split_proposal_of_a_multi_part_document(api: Api, src: ApiChatReadSource) -> None:
+    doc = api.upload("spec_09_mixed_table.csv").json()
+    assert api.process(doc["doc_id"]).status_code == 202
+    assert api.run() == 1
+    proposal = src.split(doc["doc_id"])
+    assert isinstance(proposal, SplitProposalView)
+    waiting = src.documents(status=None, plan_state="proposed", page=1, size=10)
+    assert [d.doc_id for d in waiting.items] == [doc["doc_id"]]
+    assert refused(lambda: src.documents(status=None, plan_state="nope", page=1, size=10)).code == "INVALID_QUERY"
+    assert refused(lambda: src.documents(status="nope", plan_state=None, page=1, size=10)).code == "INVALID_QUERY"
+
+
+# ---------------------------------------------------------------- 오류 변환
+
+
+def test_storage_failure_is_a_chat_source_error_without_internal_values(
+        api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    secret = "postgresql://user:hunter2@db/ops"
+
+    def boom(**_: object) -> object:
+        raise RuntimeError(f"connection to {secret} failed")
+
+    monkeypatch.setattr(api.ops, "list_documents", boom)
+    error = refused(lambda: src.documents(status=None, plan_state=None, page=1, size=10))
+    assert error.code == "SOURCE_UNAVAILABLE"
+    assert secret not in error.message and "hunter2" not in str(error) and "connection" not in error.message
+    assert any("hunter2" in r.getMessage() or r.exc_info for r in caplog.records)  # 원문은 로그에만 남는다
+
+
+def test_api_errors_keep_their_code_and_fixed_message(
+        src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    from registry.api.errors import ApiException
+
+    def failing(*_: object) -> object:
+        raise ApiException(409, "INVALID_STATE", "지금 상태에서는 처리할 수 없습니다", {"status": "x", "secret": "y"})
+
+    monkeypatch.setattr(module.requests, "document_detail", failing)
+    error = refused(lambda: src.document(MISSING_ULID))
+    assert (error.code, error.message) == ("INVALID_STATE", "지금 상태에서는 처리할 수 없습니다")
+    assert "secret" not in str(error)
+
+
+def test_provenance_missing_and_payload_outdated_become_chat_source_errors(
+        src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_provenance(*_: object) -> object:
+        raise module.ProvenanceMissing(SEED_PART)
+
+    monkeypatch.setattr(module, "part_view", no_provenance)
+    assert refused(lambda: src.part(SEED_PART)).code == "PROVENANCE_MISSING"
+
+    def outdated(*_: object) -> object:
+        raise module.PayloadOutdated(MISSING_ULID, "1")
+
+    monkeypatch.setattr(module.requests, "draft", outdated)
+    error = refused(lambda: src.review_detail(MISSING_ULID))
+    assert error.code == "PAYLOAD_OUTDATED" and MISSING_ULID not in error.message
+
+
+def test_ambiguous_display_number_is_a_chat_source_error(
+        api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    from registry.stores.ops_repo import AmbiguousDisplayNo
+
+    def ambiguous(_: str) -> str:
+        raise AmbiguousDisplayNo("rv-0001", ["A", "B"])
+
+    monkeypatch.setattr(api.ops, "resolve_review_id", ambiguous)
+    error = refused(lambda: src.resolve_review("rv-0001"))
+    assert error.code == "AMBIGUOUS_DISPLAY_NO" and "A" not in error.message.split()
+
+
+def test_chat_errors_pass_through_unchanged(src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = ChatSourceError("MINE", "그대로")
+
+    def failing(*_: object) -> object:
+        raise original
+
+    monkeypatch.setattr(module.requests, "split_proposal", failing)
+    assert refused(lambda: src.split(MISSING_ULID)) is original
+
+
+def test_ontology_unavailable_becomes_a_chat_source_error(
+        api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    """온톨로지 읽기의 도메인 오류(예: 스냅샷 대기 시한)는 ontology_errors가 ApiException으로 바꾼 코드로 올라온다."""
+    from registry.ontology.catalog import SnapshotBusy
+
+    def busy(*_: object) -> object:
+        raise SnapshotBusy(2.0)
+
+    monkeypatch.setattr(api.services.ontology_versions.catalog, "page", busy)
+    assert refused(lambda: src.ontology_versions(page=1, size=10)).code == "ONTOLOGY_BUSY"

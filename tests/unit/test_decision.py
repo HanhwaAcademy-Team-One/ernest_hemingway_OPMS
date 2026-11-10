@@ -404,7 +404,8 @@ def test_payload_property_status_and_source(state: dict[str, Any]) -> None:
     props = {p.prop_key: p for p in payload.properties}
     assert props["length"].status == "error"
     assert props["material"].source == "override"
-    assert [a.code for a in props["material"].allowed] == ["SCM435", "SUS304", "SUS316"]  # 선택 불가 Stainless 제외
+    assert [a.code for a in props["material"].allowed] == ["SCM435", "SS400", "SUS304", "SUS316",
+                                                           "SWCH10A"]  # 선택 불가 Stainless·CarbonSteel 제외(KAN-121)
 
 
 def _pv(key: str, value: Any, raw: Any = None, candidates: list[str] | None = None) -> dict[str, Any]:
@@ -435,6 +436,14 @@ def test_payload_duplicates_match_prd_section9_example(state: dict[str, Any]) ->
     assert second.label == "육각플랜지볼트 M8 25mm SUS304 아연도금"
     assert second.key_values["length"].model_dump() == {"doc": 30, "part": 25}
     assert second.conflicts["length"].model_dump() == {"doc": 30, "part": 25}
+
+
+def test_payload_class_capped_defaults_for_old_checkpoints(state: dict[str, Any]) -> None:
+    """KAN-115 전 체크포인트의 후보에는 class_capped가 없다. payload는 False로 채우고, 있으면 그대로 보인다."""
+    old = {k: v for k, v in dup("P-00000000001", "suspected").items() if k != "class_capped"}
+    sibling = {**dup("P-00000000003", "suspected", class_code="HexFlangeBolt"), "class_capped": True}
+    payload = d.build_payload({**state, "duplicates": [old, sibling]}, SNAPSHOT, review_no="rv-0003", doc_no="doc-0003")
+    assert [v.class_capped for v in payload.duplicates] == [False, True]
 
 
 def test_payload_label_skips_missing_part_values(state: dict[str, Any]) -> None:

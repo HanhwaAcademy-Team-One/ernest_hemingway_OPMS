@@ -1,0 +1,102 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b4",
+        "quote": "나비너트"
+      },
+      {
+        "block_id": "b1",
+        "quote": "제품 사양서 · 나비너트"
+      }
+    ],
+    "reason": "품명과 제목이 나비너트다. 날개 폭이 적혀 있다.",
+    "class_code": "WingNut",
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M10",
+          "unit": null,
+          "raw_text": "M10",
+          "block_id": "b5",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SUS304",
+          "unit": null,
+          "raw_text": "SUS304",
+          "block_id": "b6",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated",
+          "value": "생지",
+          "unit": null,
+          "raw_text": "생지",
+          "block_id": "b7",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "wingSpan",
+          "presence": "stated",
+          "value": "50",
+          "unit": "mm",
+          "raw_text": "50 mm",
+          "block_id": "b8",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "nutHeight",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

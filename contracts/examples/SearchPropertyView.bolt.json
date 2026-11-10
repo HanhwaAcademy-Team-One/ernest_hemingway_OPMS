@@ -11,6 +11,14 @@
   "partial": false,
   "options": [
     {
+      "code": "CarbonSteel",
+      "label": "탄소강(강종 미상)",
+      "expands_to": [
+        "SS400",
+        "SWCH10A"
+      ]
+    },
+    {
       "code": "Stainless",
       "label": "스테인리스(강종 미상)",
       "expands_to": [
@@ -26,6 +34,13 @@
       ]
     },
     {
+      "code": "SS400",
+      "label": "SS400",
+      "expands_to": [
+        "SS400"
+      ]
+    },
+    {
       "code": "SUS304",
       "label": "SUS304",
       "expands_to": [
@@ -37,6 +52,13 @@
       "label": "SUS316",
       "expands_to": [
         "SUS316"
+      ]
+    },
+    {
+      "code": "SWCH10A",
+      "label": "SWCH10A",
+      "expands_to": [
+        "SWCH10A"
       ]
     }
   ]

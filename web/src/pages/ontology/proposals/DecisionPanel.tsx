@@ -144,7 +144,7 @@ export default function DecisionPanel({ view, onDecided, onStale, locked = false
         <Icon name="terminal" size={16} className="text-outline mt-px" />{APPLY_BY_CLI}
       </p>
       {decision.demo && (
-        <p role="note" className="p-space-sm rounded bg-status-proc-soft text-status-proc font-body-sm text-body-sm flex items-center gap-space-xs">
+        <p role="note" className="p-space-sm rounded-xl bg-status-proc-soft text-status-proc font-body-sm text-body-sm flex items-center gap-space-xs">
           <Icon name="science" size={16} />{DEMO_NOTICE}
         </p>
       )}
@@ -158,7 +158,7 @@ export default function DecisionPanel({ view, onDecided, onStale, locked = false
         </ul>
       )}
       {notice && (
-        <div role={notice.tone === 'ok' ? 'status' : 'alert'} className={`p-space-sm rounded flex flex-col gap-0.5 ${NOTICE_CLS[notice.tone]}`}>
+        <div role={notice.tone === 'ok' ? 'status' : 'alert'} className={`p-space-sm rounded-xl flex flex-col gap-0.5 ${NOTICE_CLS[notice.tone]}`}>
           <span className="font-body-md-bold text-body-md-bold">{notice.text}</span>
           {notice.detail && <span className="font-label-sm text-label-sm text-on-surface-variant">{notice.detail}</span>}
         </div>
@@ -174,7 +174,7 @@ export default function DecisionPanel({ view, onDecided, onStale, locked = false
             <textarea id="decision-comment" ref={commentRef} rows={3} value={comment} maxLength={COMMENT_MAX_LEN} disabled={disabled}
               aria-invalid={showCommentMissing || undefined}
               onChange={(e) => { setComment(e.target.value); if (e.target.value.trim()) setCommentMissing(false); }}
-              className={`p-2 rounded bg-surface-container-lowest font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40 ${showCommentMissing ? 'border-[1.5px] border-status-err bg-status-err-soft' : 'border border-slate-line'}`} />
+              className={`p-2 rounded-xl bg-surface-container-lowest font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40 ${showCommentMissing ? 'border-[1.5px] border-status-err bg-status-err-soft' : 'border border-slate-line'}`} />
             <div className="flex items-center justify-between gap-space-sm">
               <span role={showCommentMissing ? 'alert' : undefined} className="font-label-sm text-label-sm text-status-err">
                 {showCommentMissing ? DECISION_NOTICE.commentRequired : ''}

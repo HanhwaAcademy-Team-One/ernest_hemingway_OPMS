@@ -1,0 +1,17 @@
+{
+  "question": "그중에 승인할 수 있는 건 몇 건이야?",
+  "history": [
+    {
+      "question": "검토 대기 중인 건이 몇 건이야?",
+      "skill_ids": [
+        "review_queue"
+      ],
+      "references": [
+        {
+          "kind": "review",
+          "value": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+        }
+      ]
+    }
+  ]
+}

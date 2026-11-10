@@ -1,0 +1,33 @@
+{
+  "answer": "검토 대기를 조회하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+  "answer_source_ids": [
+    "system_policy:source_error"
+  ],
+  "outcome": "error",
+  "skill_ids": [
+    "review_queue"
+  ],
+  "facts": [],
+  "tables": [],
+  "references": [],
+  "links": [],
+  "navigate": null,
+  "sources": [
+    {
+      "source_id": "system_policy:source_error",
+      "kind": "system_policy",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "시스템 안내",
+      "observed_at": null,
+      "reference": "source_error"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "NON_PRODUCTION_DATA",
+      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
+    }
+  ],
+  "environment": "development"
+}

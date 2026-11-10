@@ -290,6 +290,7 @@
       "score": 1.0,
       "verdict": "confirmed",
       "capped": false,
+      "class_capped": false,
       "via": "supplier_part_no",
       "supplier_part_source": "document",
       "key_values": {
