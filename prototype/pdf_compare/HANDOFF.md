@@ -68,4 +68,10 @@
   - 결과는 RESULTS.md 5절에 있다(분할 후보 수 일치 35/40에서 38/40, twocol은 한계).
   - 재측정 결과 파일: `out/results-pdfplumber-headings.json`. 측정 스크립트는 compare.py에서 ROOT를 headings worktree로 바꾼 사본이다(세션 임시 폴더라 남지 않으므로, 다시 잴 때는 같은 방식으로 sed로 만든다).
 - 11/10 사용자 지시("구색맞추기용이니 md·txt 수준을 고려해 범위를 정하라"): 세로 병합 칸 채우기만 더하고 멈췄다(KAN-116-pdf-headings 63a4248, push함). 범위 판단은 RESULTS.md 5.2절에 있다. 더 하지 않을 것: 2단 편집, OCR, 선 없는 표, 2열 표 모양 통일. 페이지 상한은 팀 결정 사항이다.
+- 11/10 E2E(실제 LLM, Luna), 사용자 승인. 코드는 KAN-116-pdf-headings(63a4248)다.
+  - 환경: 일회용 Neo4j 컨테이너 `opms-e2e-neo4j`(127.0.0.1:7690, --rm, 비밀번호는 세션 임시 폴더 e2e/neo4j.pw), SQLite 운영 DB와 원본 보관 폴더는 세션 임시 폴더, REGISTER_MODE=dry_run.
+  - 평가용 Neo4j(7688)는 포트 7475가 챗봇 Neo4j와 겹쳐 켜지 못했다. 그때 `ernest_hemingway_opms-neo4j-eval-1`이 created 상태로 남았다.
+  - 결과: spec_01(후보 1), spec_09(후보 5, 표 분할), spec_10(후보 2, 제목 분할)의 후보 8개 모두에서 클래스·속성·이슈·중복 판정이 gold와 같다.
+  - rv-0001 승인(dry_run): 승인 기록 1건, 품목 수 3 그대로, new_part_event 0, 상태 in_review(PRD 규칙대로).
+  - spec_01·spec_09의 블록은 KAN-116-pdf-support와 같으므로, 이 결과는 KAN-116 그대로에도 해당한다. spec_10은 보완안이 있어야 나뉜다.
 
