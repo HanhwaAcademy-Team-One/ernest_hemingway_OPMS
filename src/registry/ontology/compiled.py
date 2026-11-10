@@ -391,7 +391,8 @@ class CompiledOntology(_Frozen):
 
         conditions는 [{prop_key, required, a, b, hit}]다. 성립 조건(match)은 정규형 값 정확 일치(blocking_key와 같은 ==),
         권장 조건(prefer)은 개념이면 같은 최상위 개념(SUS304·SUS316 → Stainless)도 일치로 본다.
-        hit은 같으면 True, 다르면 False, 한쪽 값이 없으면 None이다(추측하지 않는다, 원칙 4).
+        hit은 같으면 True, 다르면 False, 한쪽 값이 없거나 자료형이 달라(숫자 1.25와 문자열 "1.25") 비교할 수 없으면
+        None이다(추측하지 않는다, 원칙 4).
         status는 성립 조건 중 하나라도 False면 mismatch, 아니고 None이 있으면 unknown, 모두 True면 match다.
         """
         pair = self.relation_rule(relation, a_class, b_class)
