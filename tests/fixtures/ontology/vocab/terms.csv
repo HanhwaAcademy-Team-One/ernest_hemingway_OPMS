@@ -31,6 +31,10 @@ property,strengthGrade,강도 구분,ko
 property,strengthGrade,Property class,en
 property,length,전장,ko
 property,flangeDiameter,플랜지 경,ko
+property,innerDiameter,안지름,ko
+property,innerDiameter,Inside diameter,en
+property,outerDiameter,바깥지름,ko
+property,outerDiameter,Outside diameter,en
 concept,Coarse,보통나사,ko
 concept,Coarse,병목,ko
 concept,Coarse,Coarse thread,en
