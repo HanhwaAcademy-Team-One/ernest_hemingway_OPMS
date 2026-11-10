@@ -40,7 +40,7 @@
 
 ## 지금 하는 일
 - 11/10 완료
-  - `.venv-docling`을 설치했다(docling 2.149.0, torch 2.15.0, rapidocr 3.10.0, 1.2GB, 모델 캐시 `~/.cache/huggingface` 약 0.5GB).
+  - `.venv-docling`을 설치했다(docling 2.149.0, torch 2.15.0, rapidocr 3.10.0, 1.2GB). `~/.cache/huggingface`(0.5GB)는 10/19부터 있던 것이고 다른 모델(sentence-transformers)도 들어 있어 지우지 않는다.
   - `make_pdfs.py`로 PDF 50개를 만들었다(`out/pdfs/<모양>/`, git 제외).
   - `docling_parser.py`와 `compare.py`를 썼다.
 - pdfplumber 결과: `out/results-pdfplumber.json`. KAN-116에도 해당하는 발견이 둘 있다.
@@ -58,7 +58,7 @@
   - twocol 실패 2건은 Docling이 2열 표를 그림으로 판단한 것이다(어댑터 버그가 아니다).
 - 다음 할 일(사용자 결정 대기)
   - KAN-116 댓글 초안에 '섹션 문서 분할 안 됨'과 '2열 머리글 표'를 더할지
-  - 이 브랜치를 push할지
-  - 실험이 끝나면 `.venv-docling`(1.2GB)과 `~/.cache/huggingface`(0.5GB)를 지울지
+  - 11/10 사용자 승인으로 이 브랜치를 origin에 push했다(PR 없음).
+  - 11/10 사용자 승인으로 `.venv-docling`(1.2GB)을 지웠다. 다시 만드는 법은 RESULTS.md의 마지막 절에 있다.
 - 사용자 우려(11/10): AWS EC2에 배포하는데 Docling 때문에 인스턴스를 키워야 할 수 있는지. 아직 받지 못한 정보는 인스턴스 타입과, Neo4j·PostgreSQL을 같은 인스턴스에 올리는지다.
 - 다시 돌리는 명령: `compare.py` 위쪽 설명을 본다. PDF는 `make_pdfs.py`로 다시 만든다(Chrome 필요).
