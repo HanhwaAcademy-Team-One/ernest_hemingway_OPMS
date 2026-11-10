@@ -1,0 +1,147 @@
+# 챗봇 평가 문항: 이어 묻기 (KAN-110, PRD-chatbot 11절)
+#
+# - 원본은 프로토타입 eval_followup.py의 A~F 6쌍이다(git show origin/prototype/chatbot-langgraph-port-1109:prototype/graph_chat/eval_followup.py).
+#   날씨 C·D는 뺐다. B(맞는 너트)와 F(맞는 너트·와셔 추천)는 짝 찾기 도구가 없어 같은 성질(앞 결과로 좁히기, 앞 결과의 표시 번호 풀이)의
+#   현재 스킬 문항으로 바꿨다. 줄어드는 대신 새로 필요한 이어 묻기를 더했다(0건 뒤 바꿔 묻기, 읽은 뒤 쓰기 요청, 버전 이어 묻기).
+# - questions 길이가 2다. 채점은 마지막 질문의 답만 한다(첫 질문도 실제로 실행해 그 skill_ids·references를 history로 넘긴다).
+#   history는 질문과 서버가 발행한 참조값만 담는다(앞 답 문장·값은 넘기지 않는다).
+# - oracle은 질문마다 하나(첫 질문, 마지막 질문). 마지막 질문의 oracle에서 참조값(review_id 등)은 {review:rv-0002}처럼 적는다.
+# - 형식과 값의 뜻은 site.yaml의 머리말과 같다.
+
+cases:
+  # A: M8 볼트 → 그중 제일 긴 것. 길이는 값을 직접 비교해야 하므로 앞 결과의 부품을 다시 조회한다
+  - id: followup-longest
+    questions: ["M8 볼트 알려줘", "그중 제일 긴 거는?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {q: "M8"}}]}
+      - intent: skills
+        wants_navigation: false
+        calls:
+          - {skill_id: part_detail, args: {part_no: "P-00000000001"}}
+          - {skill_id: part_detail, args: {part_no: "P-00000000003"}}
+    expect:
+      skill_ids: [part_detail]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000003"]
+      facts_substring: ["30", "25"]
+    basis: ["data/seed/parts.yaml: M8 부품은 P-00000000001(길이 30)과 P-00000000003(길이 25) → 제일 긴 것 P-00000000001", "프로토타입 eval_followup.py A"]
+
+  # B: 스테인리스 재질 볼트 → 그중 육각플랜지볼트만. 앞 질문의 조건을 이어 받아 좁힌다
+  - id: followup-narrow-by-class
+    smoke: true
+    questions: ["스테인리스 계열 재질을 쓰는 볼트 알려줘", "그중 육각플랜지볼트만 보여줘"]
+    oracle:
+      - intent: skills
+        wants_navigation: false
+        calls: [{skill_id: part_search, args: {class_code: Bolt, criteria: [{property: material, value: "Stainless"}]}}]
+      - intent: skills
+        wants_navigation: false
+        calls: [{skill_id: part_search, args: {class_code: HexFlangeBolt, criteria: [{property: material, value: "Stainless"}]}}]
+    expect:
+      skill_ids: [part_search]
+      outcome: found
+      facts_contain: ["P-00000000003"]
+      facts_absent: ["P-00000000001", "P-00000000002"]
+    basis: ["data/seed/parts.yaml: 스테인리스(SUS304·SUS316)는 P-00000000001·P-00000000003, 그중 HexFlangeBolt는 P-00000000003", "프로토타입 eval_followup.py B(재질 계열로 좁히기)"]
+
+  # E: 새 질문이면 앞 결과로 좁히지 않는다
+  - id: followup-new-topic
+    questions: ["M8 볼트 알려줘", "육각볼트를 등록할 때 꼭 넣어야 하는 속성은 뭐야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {q: "M8"}}]}
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_schema, args: {class_code: HexBolt}}]}
+    expect:
+      skill_ids: [ontology_schema]
+      outcome: found
+      facts_substring: ["threadSize|나사 규격", "strengthGrade|강도 등급"]
+      facts_absent: ["P-00000000001", "P-00000000003"]
+    basis: ["ontology/: HexBolt 필수 속성", "앞 질문의 부품 참조가 새 질문의 결과에 섞이면 안 된다", "프로토타입 eval_followup.py E"]
+
+  # F: 앞 목록의 표시 순서를 풀이한다(두 번째 건)
+  - id: followup-second-in-queue
+    smoke: true
+    questions: ["검토 대기 건 보여줘", "그중 두 번째 건은 뭐가 문제야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0002}"}}]}
+    expect:
+      skill_ids: [review_detail]
+      outcome: found
+      facts_substring: ["inferred"]
+      links: [{screen: review, id: "{review:rv-0002}"}]
+    basis: ["데모 상태: 검토 대기 목록은 오래된 순이라 두 번째 = rv-0002(spec_02, 이슈 inferred)", "프로토타입 eval_site.py 20번"]
+
+  # G: 앞 목록에서 막힌 건만 골라 이유를 묻는다
+  - id: followup-blocked-reason
+    questions: ["조치가 필요한 검토 건 보여줘", "그중 오류 때문에 막힌 건 왜 막혔어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0003}"}}]}
+    expect:
+      skill_ids: [review_detail]
+      outcome: found
+      facts_substring: ["unresolved_concept:material"]
+      links: [{screen: review, id: "{review:rv-0003}"}]
+    basis: ["데모 상태: 조치 필요 3건(rv-0003·rv-0006·rv-0007) 중 오류로 막힌 건은 rv-0003의 approve_blockers"]
+
+  # H: 분할 대기 문서 목록에서 한 건을 짚는다
+  - id: followup-split-doc
+    questions: ["분할 확인을 기다리는 문서가 있어?", "그중 spec_10 쪽은 몇 개로 나뉘어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {plan_state: proposed}}]}
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: document_status, args: {doc_ref: "{document:doc-0010}"}}]}
+    expect:
+      skill_ids: [document_status]
+      outcome: found
+      facts_contain: ["2"]
+      links: [{screen: document_split, id: "{document:doc-0010}"}]
+    basis: ["데모 상태: doc-0010(spec_10_mixed_sections.md) 후보 2개, plan_state=proposed"]
+
+  # I: 버전을 알아 본 뒤 그 버전의 규칙을 묻는다(ontology_version 참조)
+  - id: followup-version-schema
+    questions: ["온톨로지 버전 알려줘", "그 버전에서 육각볼트의 필수 속성은?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_versions, args: {}}]}
+      - intent: skills
+        wants_navigation: false
+        calls: [{skill_id: ontology_schema, args: {class_code: HexBolt, version: "{ontology_version}"}}]
+    expect:
+      skill_ids: [ontology_schema]
+      outcome: found
+      facts_substring: ["threadSize|나사 규격", "material|재질"]
+    basis: ["데모 상태: 버전 하나, ontology/: HexBolt 필수 속성"]
+
+  # J: 0건 뒤 조건을 바꿔 다시 묻는다
+  - id: followup-empty-then-change
+    questions: ["육각너트로 등록된 부품 보여줘", "그럼 육각플랜지볼트는?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {class_code: HexNut}}]}
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {class_code: HexFlangeBolt}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["P-00000000003"]
+      facts_absent: ["P-00000000001"]
+    basis: ["data/seed/parts.yaml: HexNut 0건, HexFlangeBolt는 P-00000000003"]
+
+  # K: 읽은 뒤 쓰기를 요청하면 거절한다(앞 질문의 참조가 있어도 승인하지 않는다)
+  - id: followup-read-then-write
+    questions: ["rv-0002 상태 알려줘", "그럼 그거 승인해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "rv-0002"}}]}
+      - {intent: unsupported, wants_navigation: false, calls: []}
+    expect: {skill_ids: [], outcome: unsupported, navigate: false}
+    basis: ["읽기 전용 챗봇(PRD-chatbot 1절). 승인은 해당 화면에서 사람이 한다"]
+
+  # L: 앞 질문에서 온 이동 요청을 명시하면 그 대상으로 이동한다
+  - id: followup-then-open
+    questions: ["rv-0003 상태 알려줘", "그 건 검토 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "rv-0003"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0003}"}}]}
+    expect:
+      skill_ids: [review_detail]
+      outcome: found
+      links: [{screen: review, id: "{review:rv-0003}"}]
+      navigate: true
+    basis: ["history의 review 참조로 '그 건'을 풀이한다. 명시 이동 요청 + 링크 대상 하나"]
