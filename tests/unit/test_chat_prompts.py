@@ -105,12 +105,12 @@ def test_plan_prompt_names_the_chitchat_intent() -> None:
 
 def test_prompts_render_without_leftover_variables() -> None:
     plan = load_prompt("chat_plan").chat().format_messages(
-        agent_name="다랑이", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
+        agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
     answer = load_prompt("chat_answer").chat().format_messages(
-        agent_name="다랑이", max_chars=800, question_json="[]", headline_json="[]", facts_json="[]", tables_json="[]",
+        agent_name="마놀리", max_chars=800, question_json="[]", headline_json="[]", facts_json="[]", tables_json="[]",
         preview_json="[]", links_json="[]")
     talk = load_prompt("chat_talk").chat().format_messages(
-        agent_name="다랑이", max_chars=800, kind_json="[]", question_json="[]", capabilities_json="[]")
+        agent_name="마놀리", max_chars=800, kind_json="[]", question_json="[]", capabilities_json="[]")
     for message in (*plan, *answer, *talk):
         text = str(message.content)
         assert "{max_skills}" not in text and "{max_chars}" not in text and "_json}" not in text and "{agent_name}" not in text
@@ -120,7 +120,7 @@ def test_prompts_render_without_leftover_variables() -> None:
 def test_every_chat_prompt_tells_the_agent_name_from_the_settings(name: str) -> None:
     """세 프롬프트 모두 이름을 변수({agent_name})로 받는다(이름은 코드·프롬프트 본문에 박지 않는다)."""
     system = load_prompt(name).chat().messages[0].prompt.template
-    assert "{agent_name}" in system and "다랑이" not in load_prompt(name).body
+    assert "{agent_name}" in system and "마놀리" not in load_prompt(name).body
 
 
 def test_talk_prompt_introduces_the_name_and_answers_when_asked() -> None:
@@ -267,5 +267,5 @@ def test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size() -> N
     catalog_json = json.dumps(registry.catalog(), ensure_ascii=False)
     assert len(registry.ids()) == 21 and "work_summary" in catalog_json
     messages = load_prompt("chat_plan").chat().format_messages(
-        agent_name="다랑이", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json=catalog_json, errors_json="[]")
+        agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json=catalog_json, errors_json="[]")
     assert len(catalog_json) <= CATALOG_MAX_CHARS and sum(len(str(m.content)) for m in messages) <= PLAN_PROMPT_MAX_CHARS

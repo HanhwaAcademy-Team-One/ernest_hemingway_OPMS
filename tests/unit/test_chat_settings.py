@@ -163,16 +163,16 @@ AGENT_NAME_MAX = 20
 
 
 def test_agent_name_is_read_from_the_yaml() -> None:
-    assert RAW["agent_name"] == "다랑이" and load_chat_settings(environ={}).agent_name == "다랑이"
+    assert RAW["agent_name"] == "마놀리" and load_chat_settings(environ={}).agent_name == "마놀리"
 
 
-@pytest.mark.parametrize("name", ["다랑이", "가", "가" * AGENT_NAME_MAX, "Bot 2", "달 봉이"])
+@pytest.mark.parametrize("name", ["마놀리", "가", "가" * AGENT_NAME_MAX, "Bot 2", "달 봉이"])
 def test_agent_name_accepts_one_to_twenty_printable_chars(name: str) -> None:
     assert ChatSettings.model_validate(raw(agent_name=name)).agent_name == name
 
 
 @pytest.mark.parametrize("name", ["", "가" * (AGENT_NAME_MAX + 1), "다랑\n이", "다랑\r이", "다랑\t이", "다랑\x00이", "다랑\x1b[0m이",
-                                  " 다랑이", "다랑이 ", "\n", 3, None, ["다랑이"]], ids=repr)
+                                  " 마놀리", "마놀리 ", "\n", 3, None, ["마놀리"]], ids=repr)
 def test_agent_name_rejects_empty_long_multiline_control_chars_and_non_strings(name: Any) -> None:
     with pytest.raises(ValidationError):
         ChatSettings.model_validate(raw(agent_name=name))

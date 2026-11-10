@@ -124,7 +124,7 @@ function renderChat(start = '/documents') {
 const url = () => screen.getByTestId('url').textContent;
 
 async function ask(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '다랑이 열기' }));
+  await user.click(screen.getByRole('button', { name: '마놀리 열기' }));
   await user.type(screen.getByRole('textbox', { name: '질문' }), '오류 해결 필요 건 화면에서 보여줘{Enter}');
 }
 
