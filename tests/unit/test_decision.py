@@ -404,7 +404,8 @@ def test_payload_property_status_and_source(state: dict[str, Any]) -> None:
     props = {p.prop_key: p for p in payload.properties}
     assert props["length"].status == "error"
     assert props["material"].source == "override"
-    assert [a.code for a in props["material"].allowed] == ["SCM435", "SUS304", "SUS316"]  # 선택 불가 Stainless 제외
+    assert [a.code for a in props["material"].allowed] == ["SCM435", "SS400", "SUS304", "SUS316",
+                                                           "SWCH10A"]  # 선택 불가 Stainless·CarbonSteel 제외(KAN-121)
 
 
 def _pv(key: str, value: Any, raw: Any = None, candidates: list[str] | None = None) -> dict[str, Any]:

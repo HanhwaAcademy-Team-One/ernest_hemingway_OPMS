@@ -74,7 +74,7 @@ def test_sync_builds_graph_and_is_idempotent(clean_neo4j: Neo4jClient, src: Path
     compiled = compile_dir(src)
     first = _sync(clean_neo4j, compiled)
     assert not first.unchanged and first.current_version is None
-    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 12  # 볼트 3 + 너트 3(KAN-112) + 와셔 4(KAN-115) + 상위 2
+    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 17  # 볼트 5 + 너트 5 + 와셔 5 + 상위 2(KAN-112·115·121)
     path = clean_neo4j.read(lambda tx: tx.run(
         "MATCH p = (:Class {code: 'HexBolt'})-[:SUBCLASS_OF*]->(:Class {code: 'MechanicalPart'}) "
         "RETURN [n IN nodes(p) | n.code] AS codes").single()["codes"])

@@ -162,6 +162,27 @@ def test_a_washer_with_another_hole_is_not_confirmed(ctx: RegistryContext, part_
     assert found["conflicts"] == conflicts
 
 
+@pytest.mark.parametrize(("part_tooth", "expected", "conflicts"), [
+    ("Internal", ("confirmed", 1.0), {}),
+    ("External", ("suspected", 6 / 7), {"toothType": {"doc": "Internal", "part": "External"}}),
+])
+def test_internal_and_external_tooth_washers_are_not_confirmed(ctx: RegistryContext, part_tooth: str,
+                                                               expected: tuple[str, float],
+                                                               conflicts: dict[str, Any]) -> None:
+    """외치·내치 톱니와셔는 치수가 같아도 다른 부품이다. 톱니와셔는 톱니 종류를 핵심 속성에 더한 자기 계열이라
+    톱니 종류만 다르면 확정되지 않고 비교표에 차이가 보인다(KAN-121)."""
+    assert BASE.family_root("ToothLockWasher") == "ToothLockWasher"
+    same = {"threadSize": "M10", "innerDiameter": 10.5, "outerDiameter": 18.0, "thickness": 0.9, "material": "SS400",
+            "surfaceTreatment": "ZincChromate", "toothType": "Internal"}
+    doc = {k: nv(k, v) for k, v in same.items()}
+    part = {"part_no": "P-OLD", "class_code": "ToothLockWasher", "values": {**same, "toothType": part_tooth}}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, "ToothLockWasher", doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"]) == expected
+    assert found["conflicts"] == conflicts
+
+
 @pytest.mark.parametrize(("doc", "part", "hit"), [(40, 39.8, True), (50, 49.8, True), (8, 7.8, True),
                                                   (25, 24.8, True), (40, 39.79, False)])
 def test_tolerance_boundary_rounds_before_comparing(doc: float, part: float, hit: bool) -> None:

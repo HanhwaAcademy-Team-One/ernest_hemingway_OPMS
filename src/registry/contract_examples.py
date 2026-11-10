@@ -671,11 +671,13 @@ def search_page_similar() -> dict[str, Any]:
 
 def search_property_material() -> dict[str, Any]:
     """A-23 Bolt 범위의 재질 칸. 상위 개념 그룹(Stainless) 먼저, 이어서 선택 가능한 개념(코드순)."""
+    carbon = [{"code": "SS400", "label": "SS400"}, {"code": "SWCH10A", "label": "SWCH10A"}]  # 탄소강 강종(KAN-121)
     plain = [{"code": m["code"], "label": m["label"], "expands_to": [m["code"]]}
-             for m in sorted(MATERIALS, key=lambda m: m["code"])]
+             for m in sorted([*MATERIALS, *carbon], key=lambda m: m["code"])]
     return {"prop_key": "material", "label": "재질", "datatype": "concept", "canonical_unit": None, "kinds": ["equals"],
             "key": True, "blocking": False, "partial": False,
-            "options": [{"code": "Stainless", "label": "스테인리스(강종 미상)", "expands_to": ["SUS304", "SUS316"]}, *plain]}
+            "options": [{"code": "CarbonSteel", "label": "탄소강(강종 미상)", "expands_to": ["SS400", "SWCH10A"]},
+                        {"code": "Stainless", "label": "스테인리스(강종 미상)", "expands_to": ["SUS304", "SUS316"]}, *plain]}
 
 
 def invalid_criteria_error() -> dict[str, Any]:

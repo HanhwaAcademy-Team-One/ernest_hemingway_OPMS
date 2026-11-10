@@ -93,7 +93,8 @@ def _pdf(path: Path) -> Path:
 # ------------------------------------------------------------------ 사양서 8건
 
 def test_every_spec_yields_blocks(parsers: ParserRegistry) -> None:
-    assert len(SPECS) == 10  # 8건 + spec_10_mixed_sections.md(CR-012) + spec_11_spring_pin.md(KAN-115). spec_09는 csv라 위 확장자 목록 밖이다
+    # 8건 + spec_10_mixed_sections.md(CR-012) + spec_11_spring_pin.md(KAN-115) + spec_12~14(KAN-121). spec_09는 csv라 위 확장자 목록 밖이다
+    assert len(SPECS) == 13
     for spec in SPECS:
         blocks = parsers.parse(spec)
         assert blocks, spec.name

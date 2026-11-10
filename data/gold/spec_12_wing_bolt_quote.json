@@ -1,0 +1,163 @@
+{
+  "source": "spec_12_wing_bolt_quote.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "WingBolt",
+  "props": {
+    "threadSize": "M8",
+    "length": 35.0,
+    "material": null,
+    "surfaceTreatment": "ZincChromate",
+    "pitch": 1.25,
+    "strengthGrade": null,
+    "wingSpan": null
+  },
+  "expected_issue_codes": [
+    "unresolved_concept:material"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "실무 견적서 형식(NO.·품명·규격·재질·수량·단가·금액 가로 표, 기타사항)",
+    "날개 폭이 없어도 나비볼트로 확신(손조임볼트 묶음 아래라 구분 근거 게이트가 없다, D34)",
+    "강도 등급이 없어도 필수 오류가 아니다(나비볼트는 강도 등급 선택)",
+    "재질 '철': 탄소강으로 좁히지 않고 미해소로 남겨 담당자가 고른다(D34)",
+    "표면처리 '황색아연도금'이 표가 아니라 기타사항에만 있다 → ZincChromate",
+    "복합 표기 M8 X 35, 피치 생략 → 보통 나사 1.25mm(D28)",
+    "수량·단가·금액은 속성이 아니다"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 7,
+        "must_contain": [
+          {
+            "block_id": "b4",
+            "text_has": "품명=나비볼트 | 규격=M8 X 35 | 재질=철"
+          },
+          {
+            "block_id": "b6",
+            "text_has": "* 황색아연도금"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": "WingBolt",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "doc_supplier_part_no": null,
+        "attempts": {
+          "0": {
+            "material": {
+              "presence": "stated",
+              "value": "철"
+            },
+            "wingSpan": {
+              "presence": "not_found",
+              "value": null
+            }
+          }
+        }
+      },
+      "issues_by_stage": {
+        "map_class": []
+      }
+    },
+    "normalize": {
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0
+      },
+      "normalize": {
+        "threadSize": {
+          "value": "M8",
+          "unit": null,
+          "raw_value": "M8",
+          "raw_unit": null
+        },
+        "length": {
+          "value": 35.0,
+          "unit": "mm",
+          "raw_value": "35",
+          "raw_unit": null
+        },
+        "material": {
+          "value": null,
+          "unit": null,
+          "raw_value": "철",
+          "raw_unit": null
+        },
+        "surfaceTreatment": {
+          "value": "ZincChromate",
+          "unit": null,
+          "raw_value": "황색아연도금",
+          "raw_unit": null
+        },
+        "pitch": {
+          "value": 1.25,
+          "unit": "mm",
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "wingSpan": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        }
+      },
+      "issues_by_stage": {
+        "normalize": [],
+        "validate": [
+          "unresolved_concept:material"
+        ]
+      }
+    },
+    "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
+      "dedupe": [],
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}
