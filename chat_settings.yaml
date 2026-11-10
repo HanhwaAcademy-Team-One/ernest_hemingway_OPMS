@@ -25,7 +25,7 @@ skills:
   default_timeout_seconds: 5
   default_cache_ttl_seconds: 0
   filter_scan_rows: 400       # review_queue가 조건(제안 상태·중복 후보 등)을 코드로 걸러 내려고 읽는 행 수 상한. 넘으면 일부만 조회했다고 알린다
-  history_scan_reviews: 200   # review_activity가 결정 이력을 건별로 읽는 검토 건 수 상한(최근 업로드한 건 앞쪽부터). 넘으면 앞쪽 N건 안에서만 찾았다고 알린다
+  history_scan_reviews: 1000  # review_activity가 결과(outcome) 조건을 가리려고 따져 보는 결정 건수 상한(최신 결정부터). 결과는 유도값이라 SQL로 못 거른다. 넘으면 최신 N건 안에서만 찾았다고 알린다. outcome 조건이 없으면 쓰이지 않는다(KAN-130 S2. 키 이름은 service.py 배선을 두려고 유지)
   relation_max_depth: 5       # ontology_relations가 관계를 따라가는 단계 수 상한. 질문이 더 깊게 요청해도 이 값으로 줄인다
   relation_max_nodes: 500     # ontology_relations가 한 번에 훑는 항목(노드) 수 상한. 넘으면 탐색을 멈추고 한도에 닿았다고 알린다
 tracing:

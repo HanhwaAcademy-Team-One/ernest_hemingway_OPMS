@@ -56,7 +56,7 @@ class SkillContext:
     timezone: tzinfo = UTC  # 날짜 질문의 현지 날짜 경계·표시 시각의 시간대(settings.timezone). 서버 시각은 UTC다
     preview_rows: int | None = None  # 사실 한 줄이 미리 보여 주는 행 수(settings.call.answer_preview_rows). None이면 max_rows
     preview_facts: int | None = None  # 사실 한 줄이 미리 보여 주는 항목 수(settings.call.answer_preview_facts). None이면 max_rows
-    history_scan_reviews: int | None = None  # 결정 이력을 건별로 읽는 검토 건 수 상한(settings.skills.history_scan_reviews). None이면 filter_scan_rows 또는 max_rows
+    history_scan_reviews: int | None = None  # 결과(outcome) 조건을 가리려고 따져 보는 결정 건수 상한(settings.skills.history_scan_reviews). None이면 filter_scan_rows 또는 max_rows
     relation_max_depth: int | None = None  # 온톨로지 관계 추적의 단계 수 상한(settings.skills.relation_max_depth). None이면 요청한 깊이 그대로
     relation_max_nodes: int | None = None  # 온톨로지 관계 추적이 훑는 항목 수 상한(settings.skills.relation_max_nodes). None이면 스키마 전체
 
