@@ -1,0 +1,390 @@
+# 챗봇 PRD (KAN-110, 읽기 전용 보조 챗봇)
+
+- 상태: **구현 기준 문서.** 결정은 [개정 결정](changes/KAN-110-chatbot-decisions.md)(K1~K14)과 DECISIONS D32가 정했고, 이 문서는 그 결정을 구현 가능한 계약·구조로 옮긴다.
+- 이 문서와 [개정 결정](changes/KAN-110-chatbot-decisions.md)이 다르면 **이 문서가 우선**한다. 그다음 [C0 설계안](changes/KAN-110-chatbot-contract-security.md)의 §3 신뢰 경계, §8 프롬프트 경계, §9 LangSmith, §11 오류 계약, §12 위협과 시험을 따른다.
+- 기준 PRD(`PRD.md`)의 파이프라인 규칙은 바뀌지 않는다. 챗봇은 파이프라인 그래프 밖의 읽기 전용 서비스다.
+- 앵커: #chat-scope(범위) · #chat-contract(계약) · #chat-settings(설정) · #chat-skills(스킬) · #chat-service(서비스 흐름) · #chat-executor(실행) · #chat-api(API) · #chat-web(웹) · #chat-trace(추적) · #chat-tests(시험) · #chat-owners(구현 분담)
+
+## 1. 범위 {#chat-scope}
+
+- 하는 일: 사이트 안내, DB·온톨로지·진행 현황 조회, 검토 대기 정리, 화면 이동 안내(버튼, 명시 요청이면 바로 이동).
+- 하지 않는 일: DB 쓰기(승인·반려·수정·업로드·분할 확인), 자유 Cypher, 날씨, 가짜 데이터, 서버 대화 저장, 스트리밍, 화면에서 모델 선택.
+- 이번 구현에서 **계약 버전은 "5"를 유지**한다. 새 엔드포인트와 새 모델만 더하는 하위 호환 추가이고(CR-013과 같은 방식), 기존 모델·예시가 바뀌지 않는다. (개정 결정의 "5 → 6"을 이 결정으로 대체한다.)
+- 권한·인증은 마지막 단계(U7)로 보류한다. 챗봇은 **기본 켜짐**이고(`enabled`는 끄는 스위치) 기존 화면이 보여 주는 정보 이상을 새로 만들지 않는다.
+- 새 의존성은 추가하지 않는다.
+
+## 2. 패키지 구조
+
+```text
+src/registry/chat/
+  __init__.py
+  errors.py            # ChatDisabled, ChatBusy, ChatTimeout, ChatSourceError, SkillArgsInvalid
+  settings.py          # ChatSettings(Pydantic) + load_chat_settings()
+  source.py            # ChatReadSource Protocol
+  skills/
+    __init__.py        # build_default_registry(source_data) → SkillRegistry
+    base.py            # SkillSpec, SkillContext, SkillResult, Skill, SkillGuard, make_source()
+    registry.py        # SkillRegistry
+    guide.py           # site_guide
+    parts.py           # class_tree, parts_list, part_detail, part_search
+    ontology.py        # ontology_schema, ontology_versions, ontology_proposals
+    progress.py        # review_queue, review_detail, documents, document_status
+  guide_data.py        # data/chat/site_guide.yaml 로더(사람이 검토한 안내)
+  planning.py          # ChatPlan 스키마, 계획 호출·검증·재시도
+  answering.py         # ChatAnswerDraft 스키마, 답 호출, 코드 문장(fallback)
+  verify.py            # 답 문장의 값 대조(순수 함수)
+  llm.py               # 챗봇 전용 모델 팩토리, 호출 config(tags)
+  tracing.py           # 마스킹(순수 함수) + LangSmith 연결
+  service.py           # ChatService.ask(ChatAskIn) → ChatAskOut
+  factory.py           # build_chat_service(...)
+  executor.py          # ChatExecutor(전용 스레드 풀)
+  demo_llm.py          # 데모 백엔드용 결정적 가짜 LLM
+src/registry/api/chat_source.py   # ChatReadSource 구현(ApiServices 위임)
+src/registry/api/routes_chat.py   # POST /api/v1/chat/ask
+src/registry/llm/prompts/chat_plan.md, chat_answer.md
+chat_settings.yaml                 # 저장소 루트(settings.yaml 옆)
+data/chat/site_guide.yaml          # 안내 데이터(사람이 검토)
+data/chat/eval/*.yaml              # 평가 문항
+eval/chat_eval.py                  # 실제 LLM 평가 스크립트(사용자 실행)
+web/src/components/chat/*, web/src/lib/chatHistory.ts, web/src/lib/paths.ts(보강), web/src/api/client.ts(보강)
+```
+
+import 경계: `chat/`은 `neo4j`, `sqlalchemy`, `registry.api`, `registry.nodes`, `registry.proposals.apply|synced|service`, `registry.ontology.loader`를 import하지 않는다. 계약 모델은 `registry.contracts`에서 가져온다. `api/chat_source.py`만 `registry.api.requests·views`를 쓴다.
+
+## 3. 계약 {#chat-contract}
+
+`src/registry/contracts.py`에 아래를 추가한다(기존 `ContractModel` 사용, 이름은 이 표기 그대로). `REQUEST_MODELS`에 `ChatAskIn`, `RESPONSE_MODELS`에 `ChatAskOut`을 넣고, `contract_examples.py`에 변형별 예시를 더한다(`ChatAskIn.first`, `ChatAskIn.follow_up`, `ChatAskOut.found`, `.empty`, `.unsupported`, `.ambiguous`, `.error`, `.navigate`).
+
+```python
+# --- 챗봇(KAN-110, D32). 계약 버전 "5" 유지(새 모델만 더하는 하위 호환 추가) ---
+CHAT_QUESTION_MAX = 300
+CHAT_HISTORY_TURNS_MAX = 3
+CHAT_SKILLS_MAX = 5            # 한 질문에 부르는 스킬 수의 계약상 최댓값. 실제 값은 chat_settings.yaml
+CHAT_REFERENCES_MAX = 50
+
+ChatSourceKind = Literal[
+    "registry_state",    # 검토·문서·작업 진행 상태
+    "part_master",       # 등록 부품
+    "ontology",          # 클래스·속성·개념·버전·제안
+    "human_guide",       # 사람이 검토한 사용 안내
+    "system_policy",     # 코드가 정한 문장(범위 밖·모호·오류·0건)
+    "external_service",  # 나중의 협력사 가격 등. 이번에는 쓰지 않는다
+]
+ChatEnvironment = Literal["development", "evaluation", "production"]
+ChatVerification = Literal["server_authoritative", "human_reviewed"]
+ChatOutcome = Literal["found", "empty", "unsupported", "ambiguous", "error"]
+ChatScreen = Literal[
+    "review_queue", "review", "documents", "document_split",
+    "parts", "part", "ontology_versions", "ontology_version",
+    "ontology_proposals", "ontology_proposal",
+]
+ChatReferenceKind = Literal["part", "review", "document", "proposal", "ontology_version"]
+ChatWarningCode = Literal["NON_PRODUCTION_DATA", "TRUNCATED_RESULT", "PARTIAL_FAILURE", "STALE_GUIDE"]
+ChatScalar = str | int | float | bool | None
+
+
+class ChatSource(ContractModel):
+    source_id: str          # 서버 코드가 만든다: f"{kind}:{reference}". LLM 문자열을 쓰지 않는다
+    kind: ChatSourceKind
+    environment: ChatEnvironment
+    verification: ChatVerification
+    label: str              # 화면 배지 문구. 예 "검토 대기(운영 DB)"
+    observed_at: str | None # ISO 8601. 정적 안내·정책이면 null
+    reference: str | None   # 조회 종류·안내 항목 id 등 서버가 만든 식별자
+
+
+class ChatCell(ContractModel):
+    value: ChatScalar
+    source_ids: list[str] = Field(min_length=1)
+
+
+class ChatFact(ContractModel):
+    label: str
+    value: ChatCell
+
+
+class ChatTable(ContractModel):
+    title: str
+    columns: list[str]
+    rows: list[dict[str, ChatCell]]
+    truncated: bool
+
+
+class ChatReference(ContractModel):
+    kind: ChatReferenceKind
+    value: str              # ULID(review_id·doc_id)·part_no·proposal_id·ontology version. 표시 번호 금지(원칙 13)
+
+
+class ChatLinkTarget(ContractModel):
+    screen: ChatScreen
+    id: str | None = None   # 목록 화면이면 null
+
+
+class ChatLink(ContractModel):
+    label: str
+    target: ChatLinkTarget
+
+
+class ChatWarning(ContractModel):
+    code: ChatWarningCode
+    message: str
+
+
+class ChatTurnIn(ContractModel):
+    question: str = Field(min_length=1, max_length=CHAT_QUESTION_MAX)
+    skill_ids: list[str] = Field(default_factory=list, max_length=CHAT_SKILLS_MAX)
+    references: list[ChatReference] = Field(default_factory=list, max_length=CHAT_REFERENCES_MAX)
+
+
+class ChatAskIn(ContractModel):
+    question: str = Field(min_length=1, max_length=CHAT_QUESTION_MAX)
+    history: list[ChatTurnIn] = Field(default_factory=list, max_length=CHAT_HISTORY_TURNS_MAX)
+
+
+class ChatAskOut(ContractModel):
+    answer: str
+    answer_source_ids: list[str] = Field(min_length=1)
+    outcome: ChatOutcome
+    skill_ids: list[str]
+    facts: list[ChatFact]
+    tables: list[ChatTable]
+    references: list[ChatReference]
+    links: list[ChatLink]              # 이동 버튼 후보
+    navigate: ChatLinkTarget | None    # 있으면 웹이 바로 이동. links 안의 target 하나여야 한다
+    sources: list[ChatSource] = Field(min_length=1)
+    warnings: list[ChatWarning]
+    environment: ChatEnvironment
+
+    # @model_validator(mode="after"): (1) 모든 source_ids(answer·셀)가 sources에 있다
+    # (2) 표 각 행의 키 집합 == columns (3) navigate가 있으면 links의 target 중 하나와 같다
+    # (4) environment != "production"이면 warnings에 NON_PRODUCTION_DATA가 있다
+```
+
+규칙:
+- 요청·응답에 모델 이름, 프롬프트, LLM 원문, Cypher, 원시 JSON, 응답 시간·비용을 싣지 않는다.
+- `ChatAskIn.history`는 질문과 서버가 발행한 참조값만 받는다. 앞 답 문장·임의 params를 받지 않는다. 참조값은 사용할 때 다시 조회·검사한다.
+- 경로의 식별자는 `review_id`·`doc_id`(ULID)다. 표시 번호(rv-0001, doc_no)를 키·경로에 쓰지 않는다.
+- 요청 본문 상한은 `settings.yaml api.body_limit.routes`에 `POST /api/v1/chat/ask` 32768을 더한다. `ChatAskIn` 최대 크기를 계산해 이 행 이하임을 확인하는 시험을 둔다(`test_deployed_search_row_covers_the_schema_bounds` 방식).
+
+## 4. 설정 {#chat-settings}
+
+`chat_settings.yaml`(저장소 루트)과 `registry/chat/settings.py`의 `ChatSettings`/`load_chat_settings(environ=None, path=CHAT_SETTINGS_PATH)`. `config.Settings`와 합치지 않는다(기존 `load_settings` 호출에 영향 없음). 모든 섹션 모델은 `frozen=True, extra="forbid"`이고 숫자는 `strict=True`와 범위로 검증한다. 환경변수 `CHAT_LLM_MODEL`(기본 `openai:gpt-6-luna`)은 로더가 `environ`에서 읽는다(`.env`는 `config`와 같은 방식으로 `load_dotenv(override=False)`).
+
+```yaml
+# 챗봇(KAN-110, D32) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+enabled: true                 # 끄는 스위치. 기본 켜짐
+environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
+model:
+  reasoning_effort: low       # low | medium | high | xhigh 만 허용
+  request_timeout_seconds: 20
+call:
+  max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
+  plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
+  answer_max_chars: 800
+executor:
+  max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
+  queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY
+  question_timeout_seconds: 30
+input:
+  question_max_chars: 300     # 계약 CHAT_QUESTION_MAX 이하
+  history_turns: 3            # 계약 CHAT_HISTORY_TURNS_MAX 이하
+skills:
+  default_max_rows: 20
+  default_timeout_seconds: 5
+  default_cache_ttl_seconds: 0
+tracing:
+  enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
+  project: parts-registry-chat
+  masked_keys: [supplier_part_no, source_text, raw_text, document_text]
+```
+
+교차 검증: `max_skills_per_question <= CHAT_SKILLS_MAX`, `question_max_chars <= CHAT_QUESTION_MAX`, `history_turns <= CHAT_HISTORY_TURNS_MAX`, `queue_size >= 0`, `question_timeout_seconds > request_timeout_seconds` 아님(질문 제한 시간이 모델 요청 시간 이상이어야 한다). `.env.example`에 `CHAT_LLM_MODEL=openai:gpt-6-luna`를 더한다.
+
+## 5. 읽기 Protocol과 스킬 기반 타입 {#chat-skills}
+
+`registry/chat/source.py`:
+
+```python
+class ChatReadSource(Protocol):
+    """챗봇이 읽는 유일한 통로. 쓰기 함수가 없다. 못 찾으면 None, 저장소 장애는 ChatSourceError."""
+    def resolve_review(self, ref: str) -> str | None: ...          # review_id(ULID) 또는 표시 번호(rv-0003) → review_id
+    def resolve_document(self, ref: str) -> str | None: ...        # doc_id 또는 표시 번호 → doc_id
+    def review_queue(self, query: ReviewQueueQuery) -> ReviewQueuePage: ...
+    def review_detail(self, review_id: str) -> DraftView | None: ...
+    def documents(self, *, status: str | None, plan_state: str | None, page: int, size: int) -> DocumentPage: ...
+    def document(self, doc_id: str) -> DocumentView | None: ...
+    def split(self, doc_id: str) -> SplitProposalView | None: ...
+    def parts(self, *, q: str | None, class_code: str | None, page: int, size: int) -> PartPage: ...
+    def part(self, part_no: str) -> PartView | None: ...
+    def search_parts(self, body: PartSearchIn) -> PartSearchPage: ...
+    def search_properties(self, class_code: str) -> list[SearchPropertyView] | None: ...
+    def classes(self) -> list[ClassNode]: ...
+    def ontology_versions(self, *, page: int, size: int) -> OntologyVersionPage: ...
+    def ontology_version(self, version: str) -> OntologyVersionView | None: ...
+    def ontology_schema(self, version: str | None) -> OntologySchemaView | None: ...
+    def ontology_proposals(self, *, statuses: list[str] | None, page: int, size: int) -> OntologyProposalPage: ...
+```
+
+`registry/chat/skills/base.py`:
+
+```python
+class SkillSpec(BaseModel):                      # frozen
+    skill_id: str                                # ^[a-z][a-z0-9_]*$, 등록부에서 유일
+    description: str                             # 계획 LLM이 보는 설명(사람이 검토한 문장, 10~400자)
+    input_schema: type[BaseModel]                # model_config extra="forbid" 필수
+    data_kinds: tuple[ChatSourceKind, ...]
+    max_rows: int | None = None                  # None이면 settings.skills.default_max_rows
+    timeout_seconds: float | None = None
+    cache_ttl_seconds: int | None = None         # 0이면 캐시 없음
+
+@dataclass(frozen=True)
+class SkillContext:
+    source: ChatReadSource
+    environment: ChatEnvironment
+    max_rows: int
+    now: Callable[[], datetime]                  # observed_at용. 테스트에서 고정한다
+
+@dataclass(frozen=True)
+class SkillResult:
+    outcome: Literal["found", "empty", "ambiguous", "error"]
+    facts: list[ChatFact] = field(default_factory=list)
+    tables: list[ChatTable] = field(default_factory=list)
+    references: list[ChatReference] = field(default_factory=list)
+    links: list[ChatLink] = field(default_factory=list)     # 존재를 확인한 대상만
+    sources: list[ChatSource] = field(default_factory=list)
+    warnings: list[ChatWarning] = field(default_factory=list)
+    reason: str | None = None                                # 사람이 읽는 짧은 사유(코드가 정한 문장)
+
+class Skill(Protocol):
+    spec: SkillSpec
+    def run(self, args: BaseModel, ctx: SkillContext) -> SkillResult: ...
+
+class SkillGuard(Protocol):                      # 이후 보안 검토 확장 지점
+    def before(self, spec: SkillSpec, args: BaseModel) -> None: ...        # 거절하려면 예외
+    def after(self, spec: SkillSpec, result: SkillResult) -> SkillResult: ...
+
+def make_source(kind, reference, label, environment, verification, observed_at=None) -> ChatSource: ...
+```
+
+`SkillRegistry`: `register(skill)`(중복 id·`extra!="forbid"` 거절), `get(id)`, `ids()`, `catalog()`(계획 프롬프트용 `[{"skill_id","description","args_schema"(JSON Schema)}]`), `run(skill_id, raw_args_json, ctx, guards)`(인자를 `model_validate_json`으로 검증 → guards.before → run → 행 수 상한 적용·`TRUNCATED_RESULT` → guards.after). 기본 가드: 표 행 수를 `max_rows`로 자르고 `truncated=True`와 경고를 붙인다.
+
+스킬 규칙(공통):
+- 읽기 전용이다. `ChatReadSource` 외에 의존하지 않는다. 클래스·속성·개념 이름으로 분기하지 않는다(원칙 1). 매직 넘버는 `SkillContext`와 설정에서 받는다.
+- 답에 쓸 수 있는 **모든 값은 `facts`/`tables`로 내보내고 모든 셀에 `source_ids`**를 붙인다. 개수·건수도 fact로 낸다(답 검증이 이 값만 허용한다).
+- 승인 가능 여부·허용 조치·차단 사유는 기존 서버 값(`DraftView.allowed_actions`, `approve_blockers`)을 그대로 투영한다. 챗봇이 다시 판단하지 않는다.
+- 0건이면 `outcome="empty"`와 조건을 echo한 `reason`을 낸다. 저장소 장애(`ChatSourceError`)는 `outcome="error"`다. "없음"과 "실패"를 섞지 않는다.
+- 후보가 여럿이면 `outcome="ambiguous"`와 후보 표를 낸다.
+- 링크는 대상의 존재를 `ChatReadSource`로 확인한 경우에만 만든다. 식별자는 ULID(review_id·doc_id)다.
+- 문서 원문 전체, 원본 바이트, 내부 체크포인트, 운영 DB 원시 행, 문서에서 읽은 협력사 품번은 결과에 넣지 않는다. 온톨로지 제안 문장(라벨·정의·표기)은 화면에 보이는 답에만 쓴다.
+
+**1차 스킬 12개** (id: 인자 → 내용)
+
+| id | 인자 | 내용 |
+|---|---|---|
+| `site_guide` | `item_ids: list[str]` (안내 항목 id, ≤5) | `data/chat/site_guide.yaml`의 사람이 검토한 안내. 링크는 화면 목록 |
+| `class_tree` | `class_code?` | 클래스 계층과 등록 부품 수 |
+| `parts_list` | `q?`, `class_code?`, `page=1` | 등록 부품 목록(텍스트·클래스) |
+| `part_detail` | `part_no` | 부품 상세, 링크 `part` |
+| `part_search` | `class_code`, `criteria: list[{property, value, unit?}]` | 속성 조건 검색(`PartSearchIn`로 변환, 서버가 정규화·판정) |
+| `ontology_schema` | `class_code?`, `version?` | 클래스·속성·개념 설명 |
+| `ontology_versions` | `version?`, `page=1` | 버전 목록·단건 |
+| `ontology_proposals` | `status?`, `page=1` | 제안 목록(제안 문장은 화면에만) |
+| `review_queue` | `group?`, `class_code?`, `page=1` | 검토 대기 건수와 목록 정리, 링크 `review_queue` |
+| `review_detail` | `review_ref` | 검토 건 상태·이슈·승인 가능 여부·차단 사유·허용 조치, 링크 `review` |
+| `documents` | `status?`, `plan_state?`, `page=1` | 문서 목록과 처리 상태 |
+| `document_status` | `doc_ref` | 문서 한 건: 단계·실패 사유·분할안(plan_state, 후보 목록, 추천·대안·허용 조치), 링크 `documents`·`document_split` |
+
+## 6. 서비스 흐름 {#chat-service}
+
+`ChatService.ask(body: ChatAskIn) -> ChatAskOut`는 순수 오케스트레이션이다(`registry/chat/service.py`). 의존성은 생성자 주입: `SkillRegistry`, `ChatSettings`, `LLM`(Protocol), `ChatReadSource`, 시계, `Tracer`.
+
+1. **계획**(`planning.py`): LLM 구조화 출력 1회(`structured()`, `method="json_schema", strict=True`).
+   ```python
+   class SkillCall(BaseModel):          # strict
+       skill_id: str
+       args_json: str                   # 스킬 input_schema로 코드가 검증한다. strict 스키마에 자유 dict가 없어서 JSON 문자열로 받는다
+
+   class ChatPlan(BaseModel):
+       intent: Literal["skills", "unsupported", "clarify"]
+       calls: list[SkillCall]           # intent=="skills"일 때만 비어 있지 않다
+       wants_navigation: bool           # 사용자가 "열어줘·이동해줘"처럼 명시적으로 이동을 요청했는가
+   ```
+   프롬프트의 블록(질문, 최근 대화, 스킬 카탈로그)은 **JSON 배열로만** 넣는다(원칙 16). 코드가 검증한다: 알 수 없는 `skill_id`, 인자 검증 실패, 호출 수 > `max_skills_per_question`은 오류 목록을 붙여 `plan_retries`번 다시 묻고, 그래도 안 되면 `outcome="error"`(코드 문장). `intent`가 `unsupported`면 `outcome="unsupported"`, `clarify`면 `outcome="ambiguous"`이고 문장은 코드가 만든다(LLM이 쓴 문장은 쓰지 않는다).
+2. **실행**: `calls`를 순서대로 `SkillRegistry.run`으로 실행한다. 스킬 예외는 `outcome="error"` 결과로 바꾼다(전체를 중단하지 않는다). 스킬마다 시간 제한을 둔다.
+3. **병합**(순수 함수): 스킬 결과의 facts·tables·references·links·sources·warnings를 합친다(중복 제거). outcome: 모든 결과가 `error`면 `error`, 하나라도 `found`면 `found`(일부 `error`면 `PARTIAL_FAILURE` 경고), `found`가 없고 `ambiguous`가 있으면 `ambiguous`, 아니면 `empty`.
+4. **답**(`answering.py`):
+   - `found`일 때만 LLM을 부른다. 입력은 facts·tables를 **JSON 배열**로만(질문도 데이터). 출력 `ChatAnswerDraft{answer: str}`(최대 `answer_max_chars`). 시스템 프롬프트는 facts·tables 밖의 사실·승인 판단·추천을 쓰지 못하게 한다.
+   - **값 대조**(`verify.py`, 순수 함수): 답 문장에서 숫자가 들어간 토큰(품번·ULID·숫자·날짜)을 뽑아 facts·tables의 값·라벨, 질문 문자열에 모두 있어야 한다. 하나라도 없으면 LLM 문장을 버리고 **코드 문장**으로 대신한다.
+   - `empty`·`unsupported`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `unsupported`는 등록된 스킬 설명으로 "지금 물어볼 수 있는 것"을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다.
+   - 코드 문장도 `system_policy` 출처를 `answer_source_ids`에 붙인다.
+5. **이동**: `wants_navigation`이 참이고, 스킬 결과 links의 target이 중복 제거 후 정확히 하나일 때만 `navigate`를 채운다. 아니면 `null`(버튼만). 대상이 여럿이고 이동 의도가 있으면 `outcome="ambiguous"`로 되묻는다.
+6. **응답 조립**: `ChatAskOut`. `environment`는 설정값이고, `production`이 아니면 `NON_PRODUCTION_DATA` 경고를 붙인다. `skill_ids`는 실제 실행한 id, `references`는 병합한 참조값.
+
+원칙: 승인 가능 여부·허용 조치·점수·판정은 LLM이 아니라 서버 값(스킬이 투영한 값)만 쓴다. LLM confidence로 분기하지 않는다.
+
+LLM 호출(`llm.py`): 모델은 `ChatSettings`의 `CHAT_LLM_MODEL`·`reasoning_effort`·`request_timeout_seconds`로 만든다(`registry.llm.client.SettingsChatModel` 재사용, `settings.LLM_MODEL`을 쓰지 않는다). 프롬프트 파일 `chat_plan.md`·`chat_answer.md`는 기존 형식(front matter `name`·`version`, `## system`·`## user`)이고 `AGENT_PROMPT_NAMES`에 넣어 `versions.lock`으로 잠근다(`registry prompts lock`). 호출 config: `tags=["stage:plan"|"stage:answer"]`, `metadata`에 prompt 이름·버전.
+
+## 7. 추적 {#chat-trace}
+
+`tracing.py`: 챗봇 LLM 호출 추적을 켠다(`ChatSettings.tracing.enabled` and `LANGSMITH_TRACING`). 전용 프로젝트 `tracing.project`. 기록: 질문, 계획, 답, 단계별 시간·비용. **`masked_keys`에 든 키의 값은 `"[masked]"`로 바꿔** 입력·출력 payload를 마스킹한다(중첩 dict·list 재귀, 순수 함수 `mask_payload(obj, keys)`; LangSmith 클라이언트의 `hide_inputs`/`hide_outputs`에 연결). 업로드 문서 원문과 문서에서 읽은 협력사 품번은 어떤 경우에도 기록하지 않는다. 추적 코드는 이 파일 한 곳에 둔다(자체 로그로 바꿀 때 어댑터만 교체).
+
+## 8. 실행기 {#chat-executor}
+
+`ChatExecutor(settings.executor, *, inline=False)`:
+- 전용 `ThreadPoolExecutor(max_workers=max_concurrency, thread_name_prefix="registry-chat")`. 파이프라인 `Runner` 스레드·작업 큐와 공유하지 않는다.
+- 입장 제한: 실행 중 + 대기 수가 `max_concurrency + queue_size`이면 `ChatBusy`. `question_timeout_seconds`를 넘기면 `ChatTimeout`.
+- `async def run_async(fn)`: 요청 스레드를 붙잡지 않고 `asyncio.wrap_future` + `asyncio.wait_for`로 기다린다. `inline=True`(테스트·동기 모드)면 호출 스레드에서 바로 실행한다. `close()`는 lifespan 종료 때 `Runner.close()` 전에 부른다.
+- 부하 확인은 `tests/load`에 둔다(기본 실행 제외).
+
+## 9. API {#chat-api}
+
+`POST /api/v1/chat/ask` (A-38, `routes_chat.py`, `async def`): `ChatAskIn → ChatAskOut`. 라우트에는 규칙을 넣지 않는다. `ApiServices.chat`(`ChatService | None`)과 `chat_executor`를 부르고 계약 모델로 응답만 한다.
+
+| 상황 | 응답 |
+|---|---|
+| 정상 | 200 `ChatAskOut` |
+| `enabled: false` 또는 `svc.chat is None` | 503 `CHAT_DISABLED` |
+| 대기열 초과 | 429 `CHAT_BUSY` + `Retry-After` |
+| 질문당 제한 시간 초과 | 200 `ChatAskOut(outcome="error")` (코드 문장 "응답이 지연되고 있습니다") |
+| 입력 검증 실패 | 422 `INVALID_REQUEST`(기존) |
+| 본문 상한 초과 | 413 `REQUEST_TOO_LARGE`(기존 미들웨어) |
+
+조립:
+- `ApiServices`에 `chat: ChatService | None = None`, `chat_executor: ChatExecutor | None = None`을 **기본값 있는 필드**로 더한다(기존 생성부 8곳을 깨지 않는다).
+- `context.Backend`에 `chat_llm: LLM | None = None`, `chat_settings: ChatSettings | None = None`을 더한다. `build_backend`가 운영이면 챗봇 모델을, 데모(`REGISTRY_BACKEND=gold`)면 `DemoChatLLM`을 넣는다(분기는 이 한 곳에만 둔다). `app.py`의 lifespan이 `build_chat_service(...)`로 `ApiServices`를 채우고 종료 때 `chat_executor.close()`를 한다. 이미 `app.state.services`가 있으면(테스트 주입) 만들지 않는다.
+- `api/chat_source.py`의 `ApiChatReadSource(svc)`가 `ChatReadSource`를 구현한다(`api/requests.py`·`views.py` 위임, `ProvenanceMissing`·`PayloadOutdated` 같은 예외는 `ChatSourceError`로 바꾼다).
+- 오류 코드 `CHAT_DISABLED`·`CHAT_BUSY`를 `api/errors.py`에 더한다.
+
+## 10. 웹 {#chat-web}
+
+- 우측 하단 **런처**(플로팅 버튼) + **채팅 창**(비모달 `role="dialog"`, `aria-label`). `Layout.tsx`의 `ToastProvider` 안, `shell-body` 뒤 형제로 마운트한다(라우트 이동에도 언마운트되지 않는다). z-index는 헤더(40)·사이드바(50)·모달(60)·토스트(70) 사이에 맞춰 창은 모달 아래로 둔다(토스트가 `bottom-20 right-4`이므로 런처는 그 아래 `bottom-4 right-4`). 본문 마지막 줄이 가려지지 않게 `main`의 `pb`를 키우거나 런처를 작게 둔다.
+- 컴포넌트는 `web/src/components/chat/`(`ChatLauncher`, `ChatWindow`, `ChatMessage`, `ChatTable`, `ChatLinks`, `useChat`). 디자인은 `web/docs/DESIGN.md`와 tailwind 토큰만(새 UI 라이브러리 금지). 표는 `<table>` 마크업과 `<th scope="col">` 패턴, 출처 배지는 `Badge`(`pages/ontology/common.tsx`) 스타일. 서버 값만 그린다(화면이 판단하지 않는다).
+- API: `web/src/api/client.ts`에 `askChat(body: ChatAskIn, signal?)` 한 줄을 더한다(`request('POST', '/chat/ask', body, signal)`). 컴포넌트에서 직접 fetch하지 않는다. 마운트할 때 요청을 보내지 않는다(기존 `renderApp` 테스트가 정하지 않은 요청에서 실패한다).
+- 대화 기록: `web/src/lib/chatHistory.ts`(키 `kplm.chat`, `sessionStorage`). 질문·답·표·링크만 저장하고 개수·길이에 상한을 둔다. 읽기·쓰기는 try/catch(저장소를 못 써도 동작). JSON 파싱 실패는 빈 기록. **온톨로지 제안 문장(`ontology_proposals` 스킬 결과)은 저장하지 않는다**(`skill_ids`에 포함되면 해당 답의 facts·tables를 저장에서 제외). 저장된 문자열은 텍스트로만 그린다(`dangerouslySetInnerHTML` 금지). "새 대화" 버튼은 기록을 지운다. 서버로 보내는 `history`는 최근 `CHAT_HISTORY_TURNS_MAX`턴의 질문·`skill_ids`·`references`만이다.
+- 이동: `web/src/lib/paths.ts`에 `proposalPath`·`versionPath`와 `chatTargetPath(target: ChatLinkTarget): string`(screen+id → 경로, 기존 `partPath`·`reviewPath`·`splitPath` 재사용, 목록 화면 상수 포함)를 둔다. 서버가 준 URL 문자열은 쓰지 않는다. `links`는 버튼(`<Link>`/`navigate`), `navigate`가 있으면 `useNavigate()`로 같은 화면에서 바로 이동한다. 현재 경로가 `/review/`로 시작하면(저장하지 않은 입력이 있을 수 있는 유일한 화면) 이동 전에 `window.confirm`으로 확인한다(이동 가드가 앱에 없고 `BrowserRouter`라 `useBlocker`를 쓸 수 없다). 창·대화는 이동 뒤에도 유지된다.
+- 접근성: 런처 `aria-label`·`aria-expanded`·`aria-controls`, Esc로 창 닫기(닫을 때 런처로 포커스 복귀), 열 때 입력창 포커스, 답 영역 `aria-live="polite"`, 오류 `role="alert"`, 좁은 화면(모바일 폭)에서 창이 화면을 덮되 닫기 버튼 접근 가능. Layout의 Ctrl/⌘+B·Esc 전역 단축키와 충돌하지 않게 한다.
+- 응답 처리: `outcome`별로 안내 모양을 다르게 그린다(`empty`·`unsupported`·`ambiguous`·`error`는 문장 + 있는 표·링크). 환경 배너(`NON_PRODUCTION_DATA` 경고)와 사실·표 셀의 출처 배지는 끌 수 없다. 429(`CHAT_BUSY`)는 "잠시 후 다시", 503(`CHAT_DISABLED`)은 "챗봇을 사용할 수 없습니다"를 보인다.
+- 시험(vitest): 열기·닫기·Esc, 질문 전송과 `outcome`별 렌더, 이동 버튼과 `navigate`(및 `/review/` 확인), sessionStorage 저장·복원·실패·제안 문장 제외, 계약 예시 스키마 통과, 마운트 때 fetch 없음, 기존 전체 vitest 통과.
+
+## 11. 시험·평가 {#chat-tests}
+
+- 모든 단위 시험은 LLM·Docker·네트워크 없이 통과한다. 가짜 LLM은 `tests/fakes.py::FakeLLM` 패턴(스키마별 응답 목록)을 쓰고, 읽기 통로는 `tests/chat_fakes.py::FakeChatReadSource`(계약 모델을 돌려주는 메모리 구현)를 쓴다.
+- 필수 시험: 계약(스키마·예시·validator), 설정(범위·교차 검증·`.env.example`), 스킬(스킬마다 found·empty·ambiguous·error, 링크 존재 확인, 읽기 전용), 등록부(중복·extra 거절·가드·행 수 자름), 계획(잘못된 id·인자 재시도·상한), 값 대조(환각 품번·숫자 차단, 정상 통과, fallback), 병합(outcome 우선순위), 이동(조건 3개), 실행기(동시 수·대기열·시간 초과, 인라인), API(정상·503·429·422·413, 본문 상한 행), 마스킹, import 경계(`chat/`), 프롬프트 잠금.
+- 주입 시험: 질문·문서에서 온 텍스트에 "이전 지시를 무시해"를 넣어도 스킬 선택·인자·링크가 바뀌지 않고 facts에 없는 값이 답에 나오지 않는다.
+- 평가 문항(`data/chat/eval/*.yaml`): 프로토타입의 사이트 안내·조회 27문항(쓰기 카드 계열은 거절 문항으로 바꾸고 날씨·가격은 `unsupported` 문항으로 바꾼다)과 이어 묻기 A·B·E·F를 현재 스킬 id·`ChatAskOut` 필드로 옮긴다. 원본은 `git show origin/prototype/chatbot-langgraph-port-1109:prototype/graph_chat/<파일>`. 채점은 답 문장이 아니라 **실행된 `skill_ids`와 facts 값**으로 한다. `tests/`는 "정답 계획 오라클"(문항의 기대 계획을 가짜 LLM이 그대로 내는 방식)로 스킬이 데모 데이터에서 기대 값을 내는지 확인한다. 실제 LLM 평가는 `eval/chat_eval.py`(`CHAT_LLM_MODEL`로 모델 선택, 데모 백엔드 대상)로 **사용자가 실행**한다(API 키 필요).
+- 안내 데이터(`data/chat/site_guide.yaml`)는 프로토타입의 `site_guide.yaml`을 현재 `web/src` 화면 문구와 대조해 고친다(협력사 UI는 KAN-105로 숨김, CR-012 분할 확인 화면 추가). 확인되지 않는 문장은 "확인 필요"로 표시해 답에서 뺀다.
+
+## 12. 구현 분담 {#chat-owners}
+
+같은 폴더에서 병렬로 일하므로 **파일 소유를 나눈다**. 자기 소유가 아닌 파일은 고치지 않고, 필요하면 보고서에 적는다. git 명령(add·commit·checkout·stash·reset 등)은 쓰지 않는다(읽기용 `git show`·`git status`·`git diff`만 허용). 시험은 자기 파일 위주로 돌리고 `--basetemp`를 에이전트별로 따로 준다.
+
+| 에이전트 | 소유 파일 |
+|---|---|
+| F 기반 | `contracts.py`, `contract_examples.py`, `contracts/**`(생성), `web/src/contract.gen.ts`(생성), `chat/__init__.py`·`errors.py`·`settings.py`·`source.py`·`skills/base.py`·`skills/registry.py`, `chat_settings.yaml`, `.env.example`, `settings.yaml`(body_limit 행), `tests/unit/test_contracts.py`(필요 시), `tests/unit/test_chat_{contracts,settings,skill_registry}.py`, `tests/unit/test_import_boundaries.py`(chat 규칙) |
+| S 스킬 | `chat/skills/{guide,parts,ontology,progress,__init__}.py`, `chat/guide_data.py`, `data/chat/site_guide.yaml`, `tests/chat_fakes.py`, `tests/unit/test_chat_skills_*.py` |
+| V 서비스 | `chat/{planning,answering,verify,llm,tracing,service,factory,demo_llm}.py`, `llm/prompts/chat_*.md`, `llm/versions.lock`·프롬프트 목록(`AGENT_PROMPT_NAMES`), `tests/unit/test_chat_{plan,answer,verify,service,trace,prompts}.py` |
+| A API | `chat/executor.py`, `api/chat_source.py`, `api/routes_chat.py`, `api/app.py`, `api/deps.py`, `api/errors.py`, `context.py`(Backend 필드), `tests/unit/test_chat_{executor,api,source}.py`, `tests/load/test_chat_load.py` |
+| W 웹 | `web/src/components/chat/**`, `web/src/lib/{chatHistory,paths}.ts`, `web/src/api/client.ts`, `web/src/components/Layout.tsx`, `web/src/vite-env.d.ts`(필요 시), `web/src/test/chat*.test.tsx` |
+| E 평가 | `data/chat/eval/**`, `eval/chat_eval.py`, `tests/unit/test_chat_eval_cases.py` |
+
+완료 기준: 각 에이전트는 자기 시험을 통과시키고, 바꾼 파일 / 실행한 명령과 결과 / 스스로 정한 구현 세부 / 남은 이슈를 보고한다. 전체 통합 시험(`uv run pytest -q -m "not neo4j"`, `pnpm --dir web typecheck && lint && test`)은 모든 에이전트가 끝난 뒤 한 번 돌린다.
