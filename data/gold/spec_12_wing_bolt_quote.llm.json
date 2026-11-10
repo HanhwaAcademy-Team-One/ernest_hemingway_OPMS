@@ -6,7 +6,22 @@
         "quote": "나비볼트"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b4",
+        "quote": "M8 X 35"
+      },
+      {
+        "block_id": "b4",
+        "quote": "철"
+      },
+      {
+        "block_id": "b6",
+        "quote": "* 황색아연도금"
+      }
+    ],
     "reason": "품명이 나비볼트다. 날개 폭은 적혀 있지 않지만 품명만으로 나비볼트다.",
+    "states_part_values": true,
     "class_code": "WingBolt",
     "distinguishing_found": [],
     "competing": []

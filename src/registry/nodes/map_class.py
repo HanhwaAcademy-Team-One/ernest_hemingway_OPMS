@@ -3,6 +3,11 @@
 LLM 출력 후처리: ① 후보 밖 class_code → null ② 원문에 없는 quote 버림 ③ 인용이 버려졌거나 구분 속성이 아닌 구분 근거 버림
 ④ 후보 밖 competing 버림 ⑤ direct_term은 term_in_text로 코드가 판정 ⑥ 7절 공식(구분 근거·형제 근거 게이트, 반올림)
 LLM이 낸 confidence 같은 숫자는 쓰지 않는다(스키마에 없다).
+
+사양서가 아닌 문서(KAN-119): 클래스가 없고, LLM이 부품 값이 없다고 답하고, 값 인용도 원문에서 확인되지 않으면 MappingFailed를
+올린다(재시도하지 않는 오류라 service가 failed와 이유를 기록한다). 하나라도 어긋나면 지금처럼 검토 대기로 간다.
+예외로 끝나면 이 노드의 출력은 State에 합쳐지지 않으므로, 판정 근거(LLM 판단 문장)는 예외 메시지에 싣고 모델·프롬프트 버전은
+예외 직전에 review_task에 쓴다.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from registry.config import MappingSettings
 from registry.context import RegistryContext, require, resolve_context
 from registry.evidence import in_block
 from registry.issues import make_issue
-from registry.llm.client import invoke_structured, load_prompt
+from registry.llm.client import invoke_structured, load_prompt, prompt_versions
 from registry.llm.render import blocks_json, candidates_table
 from registry.llm.schemas import ClassMappingOutput
 from registry.ontology.compiled import CompiledOntology
@@ -75,6 +80,39 @@ def postprocess(snapshot: CompiledOntology, blocks: list[Block], candidates: lis
                                       gated=not distinguishing_ok or bool(sibling_evidence))}
 
 
+class MappingFailed(ValueError):
+    """클래스 매핑을 끝낼 수 없다: 사양서가 아니다(KAN-119). 같은 문서는 다시 해도 같으므로 재시도하지 않는 오류다
+    (retry.TRANSIENT_ERRORS에 없다). service._drive가 failed_reason에 '{예외 이름}: {메시지}'로 남긴다."""
+
+
+NOT_A_SPEC = "사양서가 아닙니다(사양·속성 값이 적힌 부분이 없음)"
+
+
+def non_spec_reason(cfg: MappingSettings, out: ClassMappingOutput, blocks: list[Block], class_code: str | None) -> str | None:
+    """사양서가 아니라고 실패로 끝낼 이유. 아래를 모두 만족할 때만 문구를, 아니면 None(검토 대기로 보낸다).
+    ① 스위치가 켜졌다 ② 후처리 뒤 클래스가 없다 ③ LLM이 부품 값이 없다고 답했다 ④ 값 인용 중 원문에서 확인된 것이 없다.
+    값이 있거나 애매한 문서는 사람이 보고, 실패는 검토 화면에서 구제할 수 없으므로 어긋나는 쪽은 모두 사람에게 보낸다."""
+    if not cfg.fail_non_spec or class_code is not None or out.states_part_values:
+        return None
+    by_id = {b["block_id"]: b for b in blocks}
+    if any(in_block(by_id, q.block_id, q.quote) for q in out.value_evidence):
+        return None
+    judged = " ".join(out.reason.split())
+    if len(judged) > cfg.non_spec_reason_max_chars:
+        judged = judged[:cfg.non_spec_reason_max_chars] + "…"
+    return f"{NOT_A_SPEC}. LLM 판단: {judged}" if judged else NOT_A_SPEC
+
+
+def record_failure_basis(ctx: RegistryContext, state: PipelineState) -> None:
+    """실패 건의 판정 조건(모델·프롬프트 버전·고정 규칙 버전)을 review_task에 남긴다. 같은 값을 덮어쓰므로 다시 실행돼도 같다.
+    운영 DB에 검토 건이 없는 실행(Studio에서 직접 입력)은 쓰지 않는다."""
+    review_id = state.get("review_id")
+    if ctx.ops is None or ctx.settings is None or not review_id or ctx.ops.get_review_task(review_id) is None:
+        return
+    ctx.ops.update_review_task(review_id, ontology_version=state.get("ontology_version"), model=ctx.settings.LLM_MODEL,
+                               prompt_versions=prompt_versions())
+
+
 def low_confidence(confidence: float, threshold: float) -> list[Issue]:
     if confidence >= threshold:
         return []
@@ -97,5 +135,8 @@ def map_class(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[s
         require(ctx.llm, "llm"), require(ctx.llm_budget, "llm_budget"), info.run_id if info else None,
         info.thread_id if info else None, prompt, ClassMappingOutput, messages)
     result = postprocess(snapshot, blocks, candidates, out, cfg, own)
+    if (reason := non_spec_reason(cfg, out, blocks, result["class_code"])) is not None:
+        record_failure_basis(ctx, state)
+        raise MappingFailed(reason)
     return {**result, "class_candidates": candidates, "class_reason": out.reason,
             "issues_by_stage": {"map_class": low_confidence(result["class_confidence"], cfg.threshold)}}
