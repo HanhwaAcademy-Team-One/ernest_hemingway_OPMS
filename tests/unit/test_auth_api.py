@@ -22,6 +22,7 @@ from registry.api.app import create_app
 from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.auth import Account, AuthService, AuthUser, hash_password
+from registry import contracts as contract_models
 from registry.contracts import ContractModel
 from registry.stores.auth_store import SqlAccountStore, SqlSessionStore
 from registry.stores.ops_repo import SqlOpsRepo
@@ -318,11 +319,25 @@ def test_every_route_with_a_reviewer_binds_it_to_the_login_name(env: Env, monkey
     routes = reviewer_routes(client.app)
     assert {name for _, _, name in routes} == set(REVIEWER_BODIES), "새 reviewer 경로면 REVIEWER_BODIES에 본문을 더한다"
     for method, path, name in routes:
-        seen.clear()
-        body = {**REVIEWER_BODIES[name], "reviewer": "남의이름"}
-        res = client.request(method, fill(path), json=body)
-        assert res.status_code == 500, (path, res.status_code, res.text)  # spy가 멈춘 자리
-        assert seen == [(name, "장혁")], path
+        # 남의 이름을 보내도, 이름을 보내지 않아도(KAN-124 선택 칸) 기록되는 이름은 로그인 이름이다
+        for body in ({**REVIEWER_BODIES[name], "reviewer": "남의이름"}, dict(REVIEWER_BODIES[name])):
+            seen.clear()
+            res = client.request(method, fill(path), json=body)
+            assert res.status_code == 500, (path, res.status_code, res.text)  # spy가 멈춘 자리
+            assert seen == [(name, "장혁")], (path, body)
+
+
+def test_reviewer_in_request_bodies_is_optional_and_deprecated() -> None:
+    """KAN-124: 요청 본문의 reviewer는 선택 칸이고 스키마에 deprecated로 보인다. 보내면 형식 검사는 그대로다(옛 화면 호환)."""
+    for name in REVIEWER_BODIES:
+        model = getattr(contract_models, name)
+        assert not model.model_fields["reviewer"].is_required(), name
+        schema = model.model_json_schema()
+        assert "reviewer" not in schema.get("required", []), name
+        assert schema["properties"]["reviewer"].get("deprecated") is True, name
+        assert model.model_validate(REVIEWER_BODIES[name]).reviewer is None  # type: ignore[attr-defined]
+        with pytest.raises(ValueError):
+            model.model_validate({**REVIEWER_BODIES[name], "reviewer": "   "})
 
 
 # ---------------------------------------------------------------- 배포(Nginx 뒤)

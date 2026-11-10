@@ -78,7 +78,11 @@ export interface DraftEditsIn {
   edits: {
     [k: string]: string | number | null;
   };
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
 }
 /**
@@ -86,7 +90,11 @@ export interface DraftEditsIn {
  * via the `definition` "ApplyIn".
  */
 export interface ApplyIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
 }
 /**
@@ -94,7 +102,11 @@ export interface ApplyIn {
  * via the `definition` "ApproveIn".
  */
 export interface ApproveIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
   link_to?: string | null;
   accept_conflicts?: boolean;
@@ -106,7 +118,11 @@ export interface ApproveIn {
  * via the `definition` "RejectIn".
  */
 export interface RejectIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
   reject_reason: "KEY_PROPERTY_GAP" | "LOW_QUALITY" | "NOT_PART" | "DUPLICATE_DOC" | "OTHER";
   comment?: string;
@@ -116,7 +132,11 @@ export interface RejectIn {
  * via the `definition` "SetClassIn".
  */
 export interface SetClassIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
   class_code: string;
   comment?: string;
@@ -128,7 +148,11 @@ export interface SetClassIn {
  * via the `definition` "ProposalRequestIn".
  */
 export interface ProposalRequestIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
 }
 /**
@@ -138,7 +162,11 @@ export interface ProposalRequestIn {
  * via the `definition` "RecheckIn".
  */
 export interface RecheckIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   review_round: number;
   comment?: string;
 }
@@ -204,7 +232,11 @@ export interface RangeCriterionIn {
  * via the `definition` "ProposalDecisionIn".
  */
 export interface ProposalDecisionIn {
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
   decision: "accept" | "decline";
   expected_status: "draft" | "accepted" | "declined";
   expected_digest: string;
@@ -223,7 +255,11 @@ export interface SplitDecisionIn {
    * @maxItems 50
    */
   exclude?: number[];
-  reviewer: string;
+  /**
+   * @deprecated
+   * KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다
+   */
+  reviewer?: string;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema

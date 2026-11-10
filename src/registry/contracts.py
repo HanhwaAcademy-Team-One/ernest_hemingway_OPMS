@@ -108,6 +108,13 @@ def _not_reserved(value: str) -> str:
 
 
 Reviewer = Annotated[Reviewer, AfterValidator(_not_reserved)]  # type: ignore[misc]  # 위 정의에 예약어 검사를 더한다
+# KAN-124: 웹 요청 본문의 검토자 이름은 선택이다. 서버가 로그인 이름으로 채우고(api/auth_guard.bind_reviewer) 보낸 값은 기록하지 않는다.
+# 보내면 Reviewer 형식 검사는 그대로 한다(옛 화면 호환). 스키마에는 deprecated로 표시한다. 재개 값(ReviewDecisionIn)은 그대로 필수다
+# 타입은 Reviewer 그대로이고 기본값만 None이다(Reviewer | None 합집합이면 422 메시지에 'Input should be None' 줄이 붙는다).
+# 기본값은 검사하지 않으므로 생략하면 None, 보낸 null은 422다(생략은 되지만 null이 뜻이 없는 필드와 같다)
+ReviewerIn = Annotated[Reviewer, Field(
+    json_schema_extra={"deprecated": True},
+    description="KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다")]
 Comment = Annotated[str, Field(max_length=COMMENT_MAX_LEN, pattern=rf"^[^{_PATTERN_TEXT_BAD}]*$"),
                     AfterValidator(_visible_text)]
 
@@ -464,7 +471,7 @@ class ClassAssignment(ContractModel):
 class ProposalRequestIn(ContractModel):
     """A-17 요청. reviewer는 Reviewer 타입(1~200자, 공백만·금지 문자 불가. CR-004 D19로 다른 요청과 맞춘다)."""
 
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
 
 
@@ -643,7 +650,7 @@ class SplitDecisionIn(ContractModel):
     action: Literal["split", "no_split"]
     use: Literal["proposal", "alternative"] = "proposal"
     exclude: list[int] = Field(default_factory=list, max_length=SPLIT_EXCLUDE_MAX)  # 분할안 후보 번호
-    reviewer: Reviewer  # A-06 등과 같은 타입·검사
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # A-06 등과 같은 타입·검사(KAN-124 선택)
 
 
 class DraftView(ReviewPayload):
@@ -670,17 +677,17 @@ class DraftEditsIn(ContractModel):
     """A-05. 속성 키 단위로 덮어쓴다. 값 ""는 저장 취소, null은 '근거 부족으로 값 없음'(not_found)."""
 
     edits: dict[str, Scalar]
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
 
 
 class ApplyIn(ContractModel):
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
 
 
 class ApproveIn(ContractModel):
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
     link_to: str | None = None
     accept_conflicts: bool = False
@@ -689,14 +696,14 @@ class ApproveIn(ContractModel):
 
 
 class RejectIn(ContractModel):
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
     reject_reason: RejectReason
     comment: Comment = ""
 
 
 class SetClassIn(ContractModel):
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
     class_code: str
     comment: Comment = ""
@@ -705,7 +712,7 @@ class SetClassIn(ContractModel):
 class RecheckIn(ContractModel):
     """A-19 중복 다시 확인(recheck). 값은 그대로 두고 dedupe만 다시 돈다(CR-004 D6)."""
 
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     review_round: int
     comment: Comment = ""
 
@@ -1282,7 +1289,7 @@ class OntologyDiffView(ContractModel):
 class ProposalDecisionIn(ContractModel):
     """A-35 요청. decline이면 comment가 공백이 아니어야 한다(422). expected_digest는 A-34가 준 content_digest 그대로다."""
 
-    reviewer: Reviewer
+    reviewer: ReviewerIn = None  # type: ignore[assignment]  # 생략하면 None(서버가 로그인 이름으로 채운다)
     decision: ProposalDecision
     expected_status: DecidableStatus
     expected_digest: ContentDigest

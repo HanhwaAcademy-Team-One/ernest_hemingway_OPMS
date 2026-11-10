@@ -107,7 +107,8 @@ def test_split_decision_in_limits_are_in_the_schema() -> None:
     props = _defs()["SplitDecisionIn"]["properties"]
     assert props["exclude"]["maxItems"] == c.SPLIT_EXCLUDE_MAX
     assert (props["reviewer"]["minLength"], props["reviewer"]["maxLength"]) == (1, c.REVIEWER_MAX_LEN)
-    assert "reviewer" in _defs()["SplitDecisionIn"]["required"]
+    # KAN-124: reviewer는 선택 칸이다(서버가 로그인 이름으로 채운다). 보내면 위의 형식 검사는 그대로다
+    assert "reviewer" not in _defs()["SplitDecisionIn"]["required"] and props["reviewer"]["deprecated"] is True
     assert "exclude" not in _defs()["SplitDecisionIn"]["required"]  # 요청은 생략 가능
 
 

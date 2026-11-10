@@ -353,6 +353,8 @@
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -363,7 +365,6 @@
         }
       },
       "required": [
-        "reviewer",
         "review_round"
       ],
       "title": "ApplyIn",
@@ -373,6 +374,8 @@
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -408,7 +411,6 @@
         }
       },
       "required": [
-        "reviewer",
         "review_round"
       ],
       "title": "ApproveIn",
@@ -1669,6 +1671,8 @@
           "type": "object"
         },
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -1680,7 +1684,6 @@
       },
       "required": [
         "edits",
-        "reviewer",
         "review_round"
       ],
       "title": "DraftEditsIn",
@@ -4275,6 +4278,8 @@
       "description": "A-35 요청. decline이면 comment가 공백이 아니어야 한다(422). expected_digest는 A-34가 준 content_digest 그대로다.",
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -4307,7 +4312,6 @@
         }
       },
       "required": [
-        "reviewer",
         "decision",
         "expected_status",
         "expected_digest"
@@ -4627,6 +4631,8 @@
       "description": "A-17 요청. reviewer는 Reviewer 타입(1~200자, 공백만·금지 문자 불가. CR-004 D19로 다른 요청과 맞춘다).",
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -4637,7 +4643,6 @@
         }
       },
       "required": [
-        "reviewer",
         "review_round"
       ],
       "title": "ProposalRequestIn",
@@ -5015,6 +5020,8 @@
       "description": "A-19 중복 다시 확인(recheck). 값은 그대로 두고 dedupe만 다시 돈다(CR-004 D6).",
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -5031,7 +5038,6 @@
         }
       },
       "required": [
-        "reviewer",
         "review_round"
       ],
       "title": "RecheckIn",
@@ -5041,6 +5047,8 @@
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -5067,7 +5075,6 @@
         }
       },
       "required": [
-        "reviewer",
         "review_round",
         "reject_reason"
       ],
@@ -6224,6 +6231,8 @@
       "additionalProperties": false,
       "properties": {
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -6243,7 +6252,6 @@
         }
       },
       "required": [
-        "reviewer",
         "review_round",
         "class_code"
       ],
@@ -6367,6 +6375,8 @@
           "type": "array"
         },
         "reviewer": {
+          "deprecated": true,
+          "description": "KAN-124: 서버가 로그인 계정 이름으로 채운다. 보내지 않아도 되고, 보내도 기록하지 않는다",
           "maxLength": 200,
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
@@ -6374,8 +6384,7 @@
         }
       },
       "required": [
-        "action",
-        "reviewer"
+        "action"
       ],
       "title": "SplitDecisionIn",
       "type": "object"
