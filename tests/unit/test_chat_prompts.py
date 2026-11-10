@@ -23,7 +23,7 @@ from tests.chat_service_util import chat_settings, plan_of
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
 CATALOG_MAX_CHARS = 30_000  # 스킬 21개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
 PLAN_PROMPT_MAX_CHARS = 40_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183)
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.8.0", "chat_answer": "1.3.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.9.0", "chat_answer": "1.3.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -230,15 +230,19 @@ def test_plan_prompt_treats_today_block_as_data() -> None:
 
 
 def test_plan_prompt_separates_lookup_from_navigation() -> None:
-    """'보여줘'는 데이터 조회(이동 아님), 화면·페이지·탭을 열어 달라고 명시할 때만 이동. 조건 있는 이동은 review_queue에 조건을 넣고, 주소·쿼리는 서버가 만든다."""
+    """KAN-130: '알려줘'는 조회, '보여줘'는 이동. 조건 있는 이동은 조회 스킬에 조건을 넣고, 이동을 막는 말이 있으면 조회, 주소·쿼리는 서버가 만든다."""
     system = load_prompt("chat_plan").chat().messages[0].prompt.template.replace("{{", "{").replace("}}", "}")  # 템플릿의 이스케이프된 중괄호
-    for needed in ("데이터 조회", "화면·페이지·탭을 열어 달라거나 이동해 달라고 명시", "조건이 없는 이동 요청", "조건이 있는 이동 요청",
-                   "open_screen이 아니라 review_queue", "이동 주소와 쿼리는 직접 만들지 않는다", "서버가 만든다",
-                   '"오류 해결 필요 건 보여줘" -> review_queue 한 번, args_json {"groups": ["blocked"]}, wants_navigation false',
-                   '"오류 해결 필요 건 화면에서 보여줘" -> 같은 호출 review_queue {"groups": ["blocked"]}, wants_navigation true',
+    for needed in ('"알려줘"는 조회, "보여줘"는 이동', "데이터 조회", "이동 요청이라 wants_navigation이 true", '"이동하지 말고"·"조회만"·"답만"',
+                   "조건 없이 화면 이름만 말하는 이동 요청", "조건이 있는 이동 요청은 open_screen이 아니라 조회 스킬", "이동 주소와 쿼리는 직접 만들지 않는다", "서버가 만든다",
+                   "화면이 거는 조건은 검토 대기(탭·묶음·클래스·정렬 order), 처리 현황(문서 상태 status), 등록 부품 목록(클래스·품번/규격 검색어 q), 온톨로지 제안(상태 status)",
+                   '"오류 해결 필요 건 알려줘" -> review_queue 한 번, args_json {"groups": ["blocked"]}, wants_navigation false',
+                   '"오류 해결 필요 건 보여줘" -> 같은 호출 review_queue {"groups": ["blocked"]}, wants_navigation true',
+                   '"최근에 올린 검토 대기 건 보여줘" -> review_queue 한 번, args_json {"order": "newest"}, wants_navigation true',
+                   '"육각볼트 부품 목록 보여줘" -> parts_list', '"처리 중인 문서 보여줘" -> documents', '"판단 대기 제안 보여줘" -> ontology_proposals',
+                   '"검토 대기 조회만 하고 이동하지 말아줘" -> review_queue 한 번, args_json {}, wants_navigation false',
                    '"검토 대기 화면 열어줘" -> open_screen', '"클래스 지정 필요한 HexBolt 건 화면으로 이동해줘" -> review_queue'):
         assert needed in system, needed
-    assert "화면이 필터로 걸 수 있는 조건은 탭" in system  # 규칙 9: 화면이 표현하지 못하는 조건이 섞이면 '화면에서 보여줘'라도 조회
+    assert "화면이 필터로 걸 수 있는 조건은 탭" in system  # 규칙 9: 화면이 표현하지 못하는 조건이 섞이면 '화면에서 보여줘'라도 조회(서버도 이동하지 않는다)
 
 
 def test_plan_prompt_teaches_work_summary_and_how_it_differs() -> None:

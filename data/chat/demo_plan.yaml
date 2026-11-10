@@ -6,8 +6,10 @@
 # - chitchat_keywords: 규칙에 맞는 것이 없고 하나라도 들어 있으면 intent=chitchat(인사·잡담). chitchat_reply·unsupported_reply는
 #     가짜 LLM이 인사·잡담/범위 밖에 내는 고정 답이다(숫자·품번 없음). 해요체, 첫 줄 결론 + 줄바꿈(블록 문자열)
 #     에이전트 이름은 {agent_name}(이름)·{agent_name_copula}(이름+예요/이에요)·{agent_name_topic}(이름+은/는)으로 적고 chat_settings.yaml의 agent_name으로 채운다
-# - navigation_keywords: 하나라도 들어 있으면 wants_navigation=true
-#     navigation_only: true인 규칙(open_screen)은 이 키워드가 있는 질문에서만 맞는다. 화면 이름 키워드(메인·검토 대기 등)로 screen을 고르고,
+# - navigation_keywords: 하나라도 들어 있으면 wants_navigation=true. "알려줘"는 조회, "보여줘"·"열어줘"·"이동해줘"는 이동이다(KAN-130).
+#     "보여줘"는 조건이 있는 목록·내역이 많아 조회 스킬(review_queue·documents·parts_list …)로 계획하고, 서버가 그 링크의 필터된 화면으로 바로 이동시킨다
+# - open_keywords: 화면을 열어 달라는 명시 표현(열어줘·이동해줘·가줘). explicit_open: true인 규칙(조건 없는 목록 화면 열기)은 이 표현이 있을 때만 맞는다
+#     navigation_only: true인 규칙(open_screen)은 navigation_keywords가 있는 질문에서만 맞는다. 화면 이름 키워드(메인·검토 대기 등)로 screen을 고르고,
 #     상세 화면은 require/history로 ref를 채운다. 이동 요청이 아닌 질문은 아래의 조회·안내 규칙으로 간다
 # - rules: 위에서부터 처음 맞는 규칙 하나로 계획한다. 규칙이 맞으려면 (keywords가 없거나 하나라도 들어 있고) 그리고
 #     require의 모든 인자가 잡혀야 한다(정규식으로 질문에서, 못 잡으면 history로 채운다).
@@ -30,7 +32,8 @@ chitchat_reply: |-
 unsupported_reply: |-
   그건 도와드리기 어려워요.
   {agent_name_topic} 조회와 안내만 할 수 있어요. 등록이나 승인 같은 작업은 화면에서 직접 해 주세요.
-navigation_keywords: [열어, 이동, 가줘, 가 줘, 띄워, 화면에서 보여, 화면으로 보여]
+navigation_keywords: [열어, 열기, 이동, 가줘, 가 줘, 넘어가, 띄워, 보여]
+open_keywords: [열어, 열기, 이동, 가줘, 가 줘, 넘어가]
 
 rules:
   # ---- 화면 열기(open_screen): 이동 요청이 있을 때만. 대상이 있는 상세 화면을 먼저, 목록 화면을 뒤에 둔다
@@ -62,26 +65,31 @@ rules:
 
   - skill_id: open_screen
     navigation_only: true
+    explicit_open: true
     keywords: [검토 대기, 검토 목록, 승인 대기]
     args: {screen: review_queue}
 
   - skill_id: open_screen
     navigation_only: true
+    explicit_open: true
     keywords: [처리 현황, 문서 목록, 문서 화면, 분할 확인]
     args: {screen: documents}
 
   - skill_id: open_screen
     navigation_only: true
+    explicit_open: true
     keywords: [제안]
     args: {screen: ontology_proposals}
 
   - skill_id: open_screen
     navigation_only: true
+    explicit_open: true
     keywords: [버전, 스키마]
     args: {screen: ontology_versions}
 
   - skill_id: open_screen
     navigation_only: true
+    explicit_open: true
     keywords: [부품 목록, 부품 화면, 등록 부품, 부품 페이지]
     args: {screen: parts}
 
@@ -167,6 +175,10 @@ rules:
         에이전트 승인: [agent_approved]
         기존 품번 연결: [link_required]
         승인 가능: [approvable]
+      order:
+        최근: newest
+        최신: newest
+        오래된: oldest
 
   # 업로드 날짜로 묻는 문서 목록: 날짜 말(period)이 있는 질문에만 맞는다. 기간은 업로드한 시각 기준이다
   - skill_id: documents
@@ -177,13 +189,36 @@ rules:
       period: *periods
     require_any: [period, date_from]
 
+  # 문서 상태로 좁힌 목록("처리 중인 문서 보여줘"): 상태 말(status)이 있는 질문에만 맞는다. 서버가 처리 현황의 상태 필터로 이동시킨다
+  - skill_id: documents
+    keywords: [문서]
+    args: {}
+    choices:
+      status: &doc_statuses
+        처리 중: processing
+        시작 대기: uploaded
+        검토 대기: in_review
+        등록 완료: registered
+        반려: rejected
+        실패: failed
+    require_any: [status]
+
   - skill_id: documents
     keywords: [문서 목록, 업로드한 문서, 처리 현황, 분할 확인, 분할안]
     args: {}
+    choices:
+      status: *doc_statuses
 
+  # 온톨로지 제안 목록: 상태 말이 있으면 그 상태로 거른다(제안 화면의 상태 칩)
   - skill_id: ontology_proposals
     keywords: [제안]
     args: {}
+    choices:
+      status:
+        판단 대기: draft
+        검사 실패: invalid
+        등록 승인: accepted
+        반려: declined
 
   - skill_id: ontology_versions
     keywords: [버전, 이력]
@@ -281,6 +316,12 @@ rules:
     keywords: [부품, 볼트, 너트, 와셔, 등록된]
     args: {}
     optional: {q: 'M\d+', class_code: '\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b'}
+    choices:
+      class_code:
+        육각플랜지볼트: HexFlangeBolt
+        육각플랜지너트: HexFlangeNut
+        육각볼트: HexBolt
+        육각너트: HexNut
 
   - skill_id: site_guide
     keywords: [파일, 올려, 업로드]

@@ -64,6 +64,7 @@ class DemoRule(BaseModel):
     require_list: dict[str, DemoListSpec] = Field(default_factory=dict)  # 목록 인자 이름 → 질문에서 값을 여럿 뽑는 방법. 못 채우면 규칙이 맞지 않는다
     require_any: list[str] = Field(default_factory=list)  # 이 인자 중 하나는 값이 정해져야 규칙이 맞는다(날짜 말이 있는 질문에만 맞게 한다)
     navigation_only: bool = False  # true면 이동 요청(navigation_keywords)이 있는 질문에만 맞는다
+    explicit_open: bool = False  # true면 화면을 열어 달라는 명시 표현(open_keywords: 열어줘·이동해줘)이 있는 질문에만 맞는다. "보여줘"는 조회 스킬로 간다(KAN-130)
 
 
 class DemoPlanFile(BaseModel):
@@ -74,7 +75,8 @@ class DemoPlanFile(BaseModel):
     chitchat_keywords: list[str]
     chitchat_reply: str
     unsupported_reply: str
-    navigation_keywords: list[str]
+    navigation_keywords: list[str]  # 하나라도 있으면 wants_navigation=true("보여줘"·"열어줘"·"이동해줘" …)
+    open_keywords: list[str] = Field(default_factory=list)  # 화면을 열어 달라는 명시 표현. 비면 navigation_keywords와 같다
     rules: list[DemoRule]
 
 
@@ -146,12 +148,13 @@ def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]]) 
 
 def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[str], plan: DemoPlanFile) -> ChatPlan:
     wants = any(k in question for k in plan.navigation_keywords)
+    opens = any(k in question for k in (plan.open_keywords or plan.navigation_keywords))
     if any(k in question for k in plan.unsupported_keywords):
         return ChatPlan(intent="unsupported", calls=[], wants_navigation=False)
     if any(k in question for k in plan.identity_keywords):
         return ChatPlan(intent="chitchat", calls=[], wants_navigation=False)
     for rule in plan.rules:
-        applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only)
+        applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only) and (opens or not rule.explicit_open)
         args = rule_args(rule, question, history) if applies else None
         if args is not None:
             call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False))

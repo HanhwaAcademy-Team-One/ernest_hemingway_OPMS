@@ -120,10 +120,13 @@ def test_filtered_example_carries_a_query_and_the_old_examples_still_validate() 
 # ---------------------------------------------------------------- 서버 허용 목록
 
 
-def test_screens_with_query_rules_are_exactly_review_queue_and_documents() -> None:
-    assert set(SCREEN_QUERY_RULES) == {"review_queue", "documents"}
+def test_screens_with_query_rules_are_exactly_the_filterable_list_screens() -> None:
+    """KAN-130: 화면이 URL 쿼리로 필터를 읽는 목록 화면만 있다(검토 대기·처리 현황·등록 부품·온톨로지 제안). 스키마 버전 목록엔 필터가 없다."""
+    assert set(SCREEN_QUERY_RULES) == {"review_queue", "documents", "parts", "ontology_proposals"}
     assert list(SCREEN_QUERY_RULES["review_queue"]) == ["tab", "group", "class", "order"]
     assert list(SCREEN_QUERY_RULES["documents"]) == ["status"]
+    assert list(SCREEN_QUERY_RULES["parts"]) == ["class", "q"]
+    assert list(SCREEN_QUERY_RULES["ontology_proposals"]) == ["status"]
 
 
 def test_every_allowed_value_is_valid_in_the_contract() -> None:
@@ -182,7 +185,9 @@ def test_build_query_keeps_declared_key_order_and_skips_none() -> None:
     ("review_queue", {"class": "Hex Bolt"}), ("review_queue", {"class": ""}), ("review_queue", {"class": "x" * 65}),
     ("review_queue", {"group": "blocked", "evil": "x"}),                          # 일부만 싣지 않는다(모르는 키가 있으면 전부 None)
     ("documents", {"status": "needs_review"}), ("documents", {"group": "blocked"}),
-    ("parts", {"class": "HexBolt"}), ("review", {"group": "blocked"}),            # 조건을 읽지 않는 화면
+    ("ontology_versions", {"status": "draft"}), ("review", {"group": "blocked"}),   # 조건을 읽지 않는 화면
+    ("parts", {"class": "Hex Bolt"}), ("parts", {"q": "육각"}), ("parts", {"q": "M 8"}), ("parts", {"q": "x" * 65}), ("parts", {"status": "x"}),
+    ("ontology_proposals", {"status": "applied"}), ("ontology_proposals", {"status": "queued"}),  # 상태 칩에 없는 상태
 ])
 def test_build_query_refuses_anything_outside_the_allow_list(screen: Any, pairs: dict[str, str | None]) -> None:
     assert build_query(screen, pairs) is None

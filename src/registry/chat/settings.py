@@ -44,6 +44,8 @@ class ChatCallSettings(_Section):
     answer_max_chars: int = Field(ge=1, strict=True)
     answer_preview_rows: int = Field(ge=1, strict=True)  # 코드 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
     answer_preview_facts: int = Field(ge=1, strict=True)  # 코드 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
+    navigate_preview_facts: int = Field(ge=1, strict=True)  # 바로 이동하는 답(KAN-130)이 나열하는 사실의 수(화면이 상세를 보이므로 짧게)
+    navigate_preview_rows: int = Field(ge=1, strict=True)  # 바로 이동하는 답이 표에서 미리 보여 주는 첫 열 값의 수
     suggestion_count: int = Field(ge=1, strict=True)  # 범위 밖·모호·인사 답이 보여 주는 예시 질문 수
 
 

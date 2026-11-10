@@ -35,6 +35,12 @@ DETAIL_KINDS: dict[str, ChatSourceKind] = {
     "ontology_version": "ontology", "ontology_proposal": "ontology",
 }
 OPEN_SUFFIX = " 열기"  # 링크 라벨의 끝말(헤드라인이 대상 이름만 쓰려고 뗀다)
+# 링크가 물은 내역을 담는 화면이 아니라 '관련 화면 버튼'일 뿐인 스킬(KAN-130). "~ 보여줘"여도 이 스킬의 링크로는 바로 이동하지 않는다
+# (예: 클래스 계층을 물었는데 등록 부품 목록으로 가면 물은 것과 다른 화면이다). 서비스(service.navigation_links)가 읽는다.
+RELATED_LINK_SKILLS: frozenset[str] = frozenset({
+    "class_tree", "part_stats", "part_compare", "part_origin", "work_summary", "review_activity",
+    "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations",
+})
 ALL_PROPOSAL_STATUSES: list[str] = list(get_args(ProposalStatus))
 
 

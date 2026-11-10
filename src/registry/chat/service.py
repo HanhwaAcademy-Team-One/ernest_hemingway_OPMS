@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import re
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
 from registry.chat.planning import PlanFailed, SkillCall, plan_question
 from registry.chat.settings import ChatSettings
 from registry.chat.skills.base import SkillContext, SkillResult
+from registry.chat.skills.navigate import RELATED_LINK_SKILLS
 from registry.chat.skills.navigate import SKILL_ID as OPEN_SCREEN_SKILL_ID
 from registry.chat.skills.registry import SkillRegistry
 from registry.chat.source import ChatReadSource
@@ -133,6 +135,20 @@ def merge_results(results: Sequence[SkillResult]) -> Merged:
 
 # ---------------------------------------------------------------------------- 이동(순수 함수)
 
+# '알려줘=조회, 보여줘=이동'(KAN-130). 계획(LLM)이 wants_navigation을 정하되 코드가 다시 검증한다: 이동을 뜻하는 말이 질문에 없으면 끄고,
+# 이동하지 말라는 말(부정)이 있으면 끈다. 켜는 쪽(질문에 말이 없는데 이동)으로는 절대 바꾸지 않는다.
+MOVE_WORDS = re.compile(r"열어|열기|열고|이동|넘어가|(?<![가-힣])가\s*줘|(?<![가-힣])가자|띄워|보여|보기|보이게")
+NO_MOVE_WORDS = re.compile(r"이동\S{0,3}\s*(?:하지|안|말|없이|않)|(?:열|띄우|보여주|가)지\s*(?:말|마)|조회만|답만|말로만|(?:화면|페이지|탭)\S{0,3}\s*(?:열지|없이|말고)")
+
+
+def confirm_navigation(question: str, wants_navigation: bool) -> bool:
+    """계획이 낸 이동 의도를 코드가 확인한다. 이동을 뜻하는 말(보여줘·열어줘·띄워줘·이동해줘 …)이 질문에 있고 이동을 막는 말
+    ("이동하지 말고", "조회만")이 없을 때만 참이다. '알려줘'만 있는 질문은 조회라 계획이 참이라 해도 거짓이다."""
+    if not wants_navigation:
+        return False
+    return MOVE_WORDS.search(question) is not None and NO_MOVE_WORDS.search(question) is None
+
+
 def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
     return dedupe(link.target for link in links)
 
@@ -140,11 +156,19 @@ def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
 def navigation_links(calls: Sequence[SkillCall], results: Sequence[SkillResult], links: Sequence[ChatLink],
                      wants_navigation: bool) -> list[ChatLink]:
     """바로 이동을 정할 때 보는 링크. 이동 요청이 있고 open_screen을 불렀으면 open_screen이 만든 링크만이다
-    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외에는 병합한 링크 전체다."""
-    if not wants_navigation or all(call.skill_id != OPEN_SCREEN_SKILL_ID for call in calls):
+    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외 이동 요청은 물은 내역을 담는 화면의 링크만 본다(KAN-130):
+    관련 화면 버튼일 뿐인 스킬(RELATED_LINK_SKILLS)의 링크는 뺀다. 대상이 하나로 정해져도 그 링크가 조건을 전부 담지 못하면
+    (SkillResult.exact_link가 False) 이동하지 않는다(빈 목록). 이동 요청이 없으면 병합한 링크 전체다."""
+    if not wants_navigation:
         return list(links)
-    return dedupe(link for call, result in zip(calls, results, strict=True)
-                  if call.skill_id == OPEN_SCREEN_SKILL_ID for link in result.links)
+    pairs = list(zip(calls, results, strict=True))
+    if any(call.skill_id == OPEN_SCREEN_SKILL_ID for call, _ in pairs):
+        return dedupe(link for call, result in pairs if call.skill_id == OPEN_SCREEN_SKILL_ID for link in result.links)
+    contributing = [(call, result) for call, result in pairs if result.links and call.skill_id not in RELATED_LINK_SKILLS]
+    chosen = dedupe(link for _, result in contributing for link in result.links)
+    if len(unique_targets(chosen)) == 1 and not all(result.exact_link for _, result in contributing):
+        return []
+    return chosen
 
 
 def decide_navigation(outcome: ChatOutcome, wants_navigation: bool,
@@ -206,8 +230,9 @@ class ChatService:
         skill_ids = list(dict.fromkeys(c.skill_id for c in plan.calls))
         results = [self._run_skill(call) for call in plan.calls]
         merged = merge_results(results)
-        choices = navigation_links(plan.calls, results, merged.links, plan.wants_navigation)
-        navigate, ask_again = decide_navigation(merged.outcome, plan.wants_navigation, choices)
+        wants_navigation = confirm_navigation(body.question, plan.wants_navigation)
+        choices = navigation_links(plan.calls, results, merged.links, wants_navigation)
+        navigate, ask_again = decide_navigation(merged.outcome, wants_navigation, choices)
         outcome: ChatOutcome = "ambiguous" if ask_again else merged.outcome
         answer = self._answer(body, merged, choices if ask_again else [], navigate is not None)
         return self._respond(outcome, answer, skill_ids, merged, navigate)
@@ -223,7 +248,7 @@ class ChatService:
             return self._code(navigation_ambiguous_answer([link.label for link in choices],
                                                           self.settings.call.answer_preview_facts))
         if merged.outcome == "found":
-            return answer_found(self.llm, self.settings, body.question, merged.facts, merged.tables,
+            return answer_found(self.llm, self._answer_settings(navigating), body.question, merged.facts, merged.tables,
                                 [] if navigating else merged.links, self.tracer.callbacks(), merged.headline)
         if merged.outcome == "error":
             return self._code(error_answer(merged.error_reasons))
@@ -231,6 +256,15 @@ class ChatService:
             return self._code(ambiguous_answer(merged.ambiguous_reasons, merged.partial, merged.tables,
                                                self.settings.call.answer_preview_rows))
         return self._code(empty_answer(merged.empty_reasons, merged.partial))
+
+    def _answer_settings(self, navigating: bool) -> ChatSettings:
+        """바로 이동하는 답은 한두 줄 요약이다(KAN-130): 이동한 화면이 상세를 보이므로 미리 보기 한도를 settings.call.navigate_*로 줄인다."""
+        if not navigating:
+            return self.settings
+        call = self.settings.call
+        shorter = call.model_copy(update={"answer_preview_facts": min(call.answer_preview_facts, call.navigate_preview_facts),
+                                          "answer_preview_rows": min(call.answer_preview_rows, call.navigate_preview_rows)})
+        return self.settings.model_copy(update={"call": shorter})
 
     # ---- 스킬 실행
 
@@ -292,4 +326,4 @@ class ChatService:
             sources=sources, warnings=list(merged.warnings) if merged else [], environment=env)
 
 
-__all__ = ["ChatService", "Merged", "decide_navigation", "merge_outcome", "merge_results", "navigation_links", "run_with_timeout"]
+__all__ = ["ChatService", "Merged", "confirm_navigation", "decide_navigation", "merge_outcome", "merge_results", "navigation_links", "run_with_timeout"]

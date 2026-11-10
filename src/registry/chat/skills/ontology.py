@@ -13,8 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, match_text, page_size
 from registry.chat.skills.labels import DATATYPE_LABELS, LEVEL_LABELS, PROPOSAL_STATUS_LABELS, label_of, yes_no
+from registry.chat.skills.links import screen_link
 from registry.contracts import (
-    CHAT_ID_MAX, PAGE_MAX, ChatScalar, OntologySchemaView, OntologyVersionSummary, OntologyVersionView, ProposalStatus,
+    CHAT_ID_MAX, PAGE_MAX, ChatScalar, OntologyProposalSummary, OntologySchemaView, OntologyVersionSummary, OntologyVersionView, ProposalStatus,
     SchemaClassView, SchemaConceptView, SchemaKeyPropertyView, SchemaPropertyView,
 )
 
@@ -284,11 +285,18 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
                     rows, more=page.total > (page.page - 1) * page.size + len(page.items))
         for item in page.items:
             draft.ref("proposal", item.proposal_id)
-        if len(page.items) == 1:
-            draft.link("ontology_proposal", "온톨로지 제안 화면 열기", page.items[0].proposal_id)
-        else:
-            draft.link("ontology_proposals", "온톨로지 제안 화면 열기")
-        return draft.finish(headline=f"{shown} 제안은 {page.total}건이에요.")
+        exact = _proposal_links(draft, args, page.items, page.total)
+        return draft.finish(headline=f"{shown} 제안은 {page.total}건이에요.", exact_link=exact)
+
+
+def _proposal_links(draft: Draft, args: OntologyProposalsArgs, items: Sequence[OntologyProposalSummary], total: int) -> bool:
+    """한 건이면 그 제안 화면, 여럿이면 제안 목록(화면의 상태 칩이 거는 status가 있으면 그 상태가 걸린 목록).
+    돌려주는 값은 링크가 적용한 조건을 전부 담았는지(바로 이동해도 되는지)다(KAN-130): 화면 칩에 없는 상태·2쪽 이상은 담지 못한다."""
+    if len(items) == 1 and total == 1:
+        draft.link("ontology_proposal", "온톨로지 제안 화면 열기", items[0].proposal_id)
+        return True
+    label = f"{label_of(PROPOSAL_STATUS_LABELS, args.status)} 제안 보기" if args.status else ""
+    return screen_link(draft, "ontology_proposals", "온톨로지 제안 화면 열기", label, {"status": args.status}, expressible=args.page == 1)
 
 
 __all__ = ["OntologyProposalsSkill", "OntologySchemaSkill", "OntologyVersionsSkill"]

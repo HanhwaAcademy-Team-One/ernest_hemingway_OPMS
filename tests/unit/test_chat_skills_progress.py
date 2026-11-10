@@ -285,7 +285,7 @@ def test_review_queue_class_is_passed_to_the_server_with_code_side_filters() -> 
 
 @pytest.mark.parametrize("args", [
     {"proposal_include": ["pending"]}, {"proposal_exclude": ["draft"]}, {"groups": ["everything"]}, {"has_duplicate_candidates": "maybe"},
-    {"filename_contains": ""}, {"filename_contains": "   "}, {"filename_contains": "x" * 65}, {"order": "newest"}, {"tab": "all"},
+    {"filename_contains": ""}, {"filename_contains": "   "}, {"filename_contains": "x" * 65}, {"order": "sideways"}, {"tab": "all"},
     {"groups": "class_pending"}, {"page": 0},
 ])
 def test_review_queue_rejects_invalid_filter_arguments(args: dict[str, Any]) -> None:

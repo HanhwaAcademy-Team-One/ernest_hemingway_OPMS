@@ -25,7 +25,7 @@ from registry.chat.skills.labels import (
 from registry.chat.skills.links import add_filtered_link, build_query
 from registry.chat.skills.when import DocumentScan, PeriodArgs, range_of, scan_documents
 from registry.contracts import (
-    CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, QueueGroup, QueueTab,
+    CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, QueueGroup, QueueOrder, QueueTab,
     ReviewQueueCounts, ReviewQueueQuery, SplitOptionView, SplitProposalView,
 )
 
@@ -90,6 +90,8 @@ class ReviewQueueArgs(BaseModel):
         default=None, description="true=저장했지만 아직 반영하지 않은 수정(저장분)이 있는 건만, false=없는 건만. 생략하면 무시.")
     filename_contains: str | None = Field(
         default=None, min_length=1, max_length=CHAT_ID_MAX, description="파일명에 이 글자가 들어 있는 건만(대소문자 무시). 생략하면 무시.")
+    order: QueueOrder | None = Field(
+        default=None, description="정렬. oldest=오래된 순(서버 기본), newest=최근 순(최근에 올린 것부터). 생략하면 오래된 순.")
     page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호(1부터)")
 
     @field_validator("groups", "proposal_include", "proposal_exclude")
@@ -137,40 +139,50 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
                     [_queue_row(d) for d in read.items], more=read.more)
         for doc in read.items:
             draft.ref("review", doc.review_id)
-        _queue_link(draft, plan, read)
-        return draft.finish(headline=_queue_headline(cond, read))
+        exact = _queue_link(draft, plan, read)
+        return draft.finish(headline=_queue_headline(cond, read), exact_link=exact)
 
 
 QUEUE_LINK_LABEL = "검토 대기 화면 열기"
 QUEUE_FILTER_SUFFIX = " 건 보기"
 ALL_TAB = "all"  # 탭 기본값(주소에 싣지 않는다)
+QUEUE_ORDER_LABELS: Mapping[str, str] = {"oldest": "오래된 순", "newest": "최근 순"}  # 검토 대기 화면의 정렬 이름(web/src/pages/queue/query.ts ORDER_LABELS)
 
 
 def _queue_query(plan: _QueuePlan) -> dict[str, str] | None:
     """화면이 표현할 수 있는 조건(탭·묶음·클래스)의 주소 매개변수. 코드가 행마다 거른 조건이 하나라도 있거나 걸 조건이 없으면 None."""
     if plan.rows.active:
         return None
-    return build_query("review_queue", {"tab": None if plan.tab == ALL_TAB else plan.tab, "group": plan.group, "class": plan.class_code})
+    return build_query("review_queue", {"tab": None if plan.tab == ALL_TAB else plan.tab, "group": plan.group, "class": plan.class_code,
+                                        "order": plan.order})
 
 
-def _queue_link(draft: Draft, plan: _QueuePlan, read: _QueueRead) -> None:
+def _queue_link(draft: Draft, plan: _QueuePlan, read: _QueueRead) -> bool:
     """이동 링크 정책. 화면이 표현할 수 있는 조건이 있으면 **건수와 상관없이** 그 조건이 걸린 목록 링크를 낸다(맞는 건이 한 건이어도 그 건의 상세가
     아니라 조건이 걸린 목록으로 보낸다: 사용자가 '조건 검색'을 기대하기 때문이다). 조건이 없거나 화면이 표현하지 못하는 조건
-    (제안 상태·중복 후보·파일명·묶음 여럿)이면 기존 규칙이다: 한 건이면 그 검토 화면, 여럿이면 query 없는 목록."""
+    (제안 상태·중복 후보·파일명·묶음 여럿)이면 기존 규칙이다: 한 건이면 그 검토 화면, 여럿이면 query 없는 목록.
+
+    돌려주는 값은 링크가 맞는 건을 정확히 담는지(바로 이동해도 되는지)다(KAN-130): 조건이 화면 필터로 다 표현됐거나 한 건의 상세면 True,
+    코드가 따로 거른 조건이 있어 query 없는 목록으로만 보내면 False(이동한 화면이 답보다 넓은 결과를 보인다). 쪽 번호(2쪽 이상)는 주소에 싣지 못해 False다."""
     query = _queue_query(plan)
+    first_page = read.page == 1
     if query is not None:
         _filtered_queue_link(draft, plan, query)
-    elif read.matched == 1 and read.complete:
+        return first_page
+    if read.matched == 1 and read.complete:
         draft.link("review", f"{read.items[0].review_no} 검토 화면 열기", read.items[0].review_id)
-    else:
-        draft.link("review_queue", QUEUE_LINK_LABEL)
+        return True
+    draft.link("review_queue", QUEUE_LINK_LABEL)
+    no_screen_condition = plan.group is None and plan.class_code is None and plan.tab == ALL_TAB and plan.order is None
+    return first_page and not plan.rows.active and no_screen_condition
 
 
 def _filtered_queue_link(draft: Draft, plan: _QueuePlan, query: dict[str, str]) -> None:
     """조건이 걸린 검토 대기 링크. 라벨에 조건을 쓴다."""
     parts = [*([label_of(QUEUE_TAB_LABELS, plan.tab)] if plan.tab != ALL_TAB else []),
              *([label_of(QUEUE_GROUP_LABELS, plan.group)] if plan.group else []),
-             *([f"클래스 '{plan.class_code}'"] if plan.class_code else [])]
+             *([f"클래스 '{plan.class_code}'"] if plan.class_code else []),
+             *([QUEUE_ORDER_LABELS[plan.order]] if plan.order else [])]
     add_filtered_link(draft, "review_queue", " · ".join(parts) + QUEUE_FILTER_SUFFIX, query)
 
 
@@ -249,6 +261,7 @@ class _QueuePlan:
     group: QueueGroup | None
     class_code: str | None
     rows: _RowFilter
+    order: QueueOrder | None = None  # 정렬(None이면 서버 기본인 오래된 순)
 
 
 def _plan(args: ReviewQueueArgs, class_code: str | None) -> _QueuePlan:
@@ -269,7 +282,7 @@ def _plan(args: ReviewQueueArgs, class_code: str | None) -> _QueuePlan:
         proposal_exclude=frozenset(args.proposal_exclude), duplicates=args.has_duplicate_candidates,
         blocking=args.has_blocking_errors, pending=args.has_pending_edits,
         name=args.filename_contains.strip().casefold() if args.filename_contains else None)
-    return _QueuePlan(tab=tab, group=group, class_code=class_code, rows=rows)
+    return _QueuePlan(tab=tab, group=group, class_code=class_code, rows=rows, order=args.order)
 
 
 @dataclass(frozen=True)
@@ -294,6 +307,8 @@ def _query(plan: _QueuePlan, page_no: int, size: int) -> ReviewQueueQuery:
         fields["group"] = plan.group
     if plan.class_code is not None:
         fields["class_code"] = plan.class_code
+    if plan.order is not None:
+        fields["order"] = plan.order
     return ReviewQueueQuery(**fields)
 
 
@@ -556,20 +571,22 @@ def _read_page(args: DocumentsArgs, ctx: SkillContext, draft: Draft) -> SkillRes
                 [_document_row(d) for d in page.items], more=_more(page.page, page.size, len(page.items), page.total))
     for doc in page.items:
         draft.ref("document", doc.doc_id)
-    _documents_link(draft, args)
-    return draft.finish(headline=_documents_headline(cond, page.total))
+    exact = _documents_link(draft, args)
+    return draft.finish(headline=_documents_headline(cond, page.total), exact_link=exact)
 
 
 DOCUMENTS_LINK_LABEL = "처리 현황 화면 열기"
 
 
-def _documents_link(draft: Draft, args: DocumentsArgs) -> None:
-    """상태만 건 문서 목록이면 처리 현황의 상태 필터(status)로 보낸다. 화면에 분할 계획 필터가 없어 plan_state가 있으면 query 없이 낸다."""
+def _documents_link(draft: Draft, args: DocumentsArgs) -> bool:
+    """상태만 건 문서 목록이면 처리 현황의 상태 필터(status)로 보낸다. 화면에 분할 계획 필터가 없어 plan_state가 있으면 query 없이 낸다.
+    돌려주는 값은 링크가 적용한 조건을 전부 담았는지(바로 이동해도 되는지)다(KAN-130). 분할 계획 조건·2쪽 이상은 담지 못한다."""
     query = build_query("documents", {"status": args.status}) if args.plan_state is None else None
     if query is None or args.status is None:
         draft.link("documents", DOCUMENTS_LINK_LABEL)
-        return
+        return args.plan_state is None and args.status is None and args.page == 1
     add_filtered_link(draft, "documents", f"{label_of(DOC_FILTER_LABELS, args.status)} 문서 보기", query)
+    return args.page == 1
 
 
 def _documents_headline(cond: str, total: int) -> str:
@@ -644,7 +661,7 @@ def _read_scoped(args: DocumentsArgs, ctx: SkillContext, draft: Draft, when: Dat
     for doc in shown:
         draft.ref("document", doc.doc_id)
     draft.link("documents", "처리 현황 화면 열기")
-    return draft.finish(headline=_scoped_headline(when, rest, count))
+    return draft.finish(headline=_scoped_headline(when, rest, count), exact_link=False)  # 날짜·파일명 조건은 화면이 못 걸어 이동하면 더 넓게 보인다
 
 
 def _scoped_count(matched: Sequence[DocumentView], complete: bool) -> str:
