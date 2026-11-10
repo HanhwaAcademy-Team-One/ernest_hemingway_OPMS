@@ -1,0 +1,20 @@
+# 부품 사이의 관계(KAN-126). 계산형: 부품 사이에 선을 저장하지 않고, 조회할 때 이 규칙으로 판정한다.
+# 하위 클래스는 상위 규칙을 물려받는다(Bolt에 적으면 HexBolt·HexFlangeBolt·WingBolt 모두).
+# match: 성립 조건. 정규형 값이 모두 같아야 관계가 성립한다. 한쪽 값이 없으면 '알 수 없음'(추측하지 않는다)
+# prefer: 권장 조건. 성립 여부에는 쓰지 않고 안내만 한다. 개념은 같은 최상위 개념이면 일치(SUS304·SUS316 → Stainless)
+# 한 클래스 쌍에 맞는 규칙은 하나여야 한다(겹치면 컴파일 오류). 정렬 기준은 여기서 정하지 않는다(조회·챗봇 쪽)
+relations:
+  matesWith:
+    label: {ko: 체결 짝, en: Mates with}
+    definition: 나사가 맞물리거나 같은 나사에 끼워 함께 체결되는 부품
+    symmetric: true                     # 볼트→너트로 적어도 너트→볼트로 조회한다
+    terms: [짝, 짝 부품, 맞는 부품, 체결 상대]
+    pairs:
+      - from: Bolt
+        to: Nut
+        match: [threadSize, pitch]      # 피치가 다르면(보통·가는 나사) 맞물리지 않는다
+        prefer: [material, surfaceTreatment]
+      - from: Bolt
+        to: Washer
+        match: [threadSize]             # 와셔는 나사가 없어 피치를 비교하지 않는다(호칭 M8용 = M8)
+        prefer: [material, surfaceTreatment]

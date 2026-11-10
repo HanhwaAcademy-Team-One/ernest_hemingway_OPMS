@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.11.0"  # 나비볼트·나비너트·톱니와셔(KAN-121)
+    assert compiled.version == "0.12.0"  # 부품 관계 matesWith(KAN-126)
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 
