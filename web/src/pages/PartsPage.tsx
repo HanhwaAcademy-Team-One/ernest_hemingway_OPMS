@@ -6,6 +6,7 @@ import type { ClassNode, CriterionError, PartPage, PartSearchPage, PartView } fr
 import { ClassFilterBar } from '../components/ClassPicker';
 import { Button, DownloadButton, ErrorBanner, Icon, PageHeader, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 import { partPath } from '../lib/paths';
+import PartSources from './parts/PartSources';
 import { MatchCell, SearchPanel, SearchSummary, criterionErrors } from './parts/SearchPanel';
 import { clearSearch, readCriteria, readMode, readPage, searchBody, withPage, writeSearch, type CriterionIn, type SearchMode } from './parts/searchQuery';
 
@@ -179,7 +180,7 @@ export default function PartsPage() {
             <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
               <Icon name="ads_click" className="text-outline" size={32} />
               <span className="font-body-md-bold text-body-md-bold text-on-surface">부품을 고르세요</span>
-              <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 부품을 누르면 속성값, 협력사 품번, 연결 문서, 표준 JSON이 여기에 표시됩니다.</span>
+              <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 부품을 누르면 속성값, 연결 문서, 원문이 여기에 표시됩니다.</span>
             </div>
           )}
         </div>
@@ -201,6 +202,27 @@ function Pager({ page, size, total, onPage }: { page: number; size: number; tota
 }
 
 // 연결 문서가 없을 때의 문구. 서버가 준 출처(origin)의 문구 표일 뿐 판단하지 않는다(CR-002 D10). 그 밖(review)은 기본 문구
+// 상세 단추 글자는 낱말 단위로만 줄을 바꾼다('JSON 복/사'처럼 낱말 가운데서 끊기지 않게). 두 줄이면 높이를 늘린다
+const BTN_TEXT = '!h-auto min-h-8 py-1 break-keep text-center leading-tight';
+
+/** 보이지 않는 글 상자에 넣어 선택한 뒤 execCommand('copy')로 복사한다. 클립보드 API가 막힌 브라우저용 */
+function copyBySelection(text: string): boolean {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.left = '-9999px';
+  document.body.appendChild(area);
+  area.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
 const ORIGIN_NOTE: Partial<Record<PartView['origin'], string>> = { seed: '초기 등록 데이터', import: '들여온 데이터' };
 
 function PartDetail({ partNo }: { partNo: string }) {
@@ -225,15 +247,8 @@ function PartDetail({ partNo }: { partNo: string }) {
       await navigator.clipboard.writeText(json);
       toast('JSON을 복사했습니다');
     } catch {
-      const pre = document.getElementById('json-pre');
-      const sel = getSelection();
-      if (pre && sel) {
-        const r = document.createRange();
-        r.selectNodeContents(pre);
-        sel.removeAllRanges();
-        sel.addRange(r);
-      }
-      toast('복사가 막혀 있어 텍스트를 선택해 두었습니다', 'warn');
+      // 클립보드 API가 막혔으면(권한·비보안 주소) 보이지 않는 글 상자에 JSON을 넣어 선택한 뒤 예전 방식으로 복사해 본다
+      toast(copyBySelection(json) ? 'JSON을 복사했습니다' : '복사하지 못했습니다. 표준 내보내기로 내려받으세요', 'warn');
     }
   }
 
@@ -269,8 +284,8 @@ function PartDetail({ partNo }: { partNo: string }) {
           </div>
         </div>
         <div className="flex items-center gap-space-xs self-start">
-          <Button variant="soft" icon="content_copy" onClick={() => void copy()} disabled={!json}>JSON 복사</Button>
-          {!PREVIEW_ONLY && <Button variant="primary" icon="file_download" onClick={download} disabled={!json}>표준 내보내기</Button>}
+          <Button variant="soft" icon="content_copy" className={BTN_TEXT} onClick={() => void copy()} disabled={!json}>JSON 복사</Button>
+          {!PREVIEW_ONLY && <Button variant="primary" icon="file_download" className={BTN_TEXT} onClick={download} disabled={!json}>표준 내보내기</Button>}
         </div>
       </div>
 
@@ -284,20 +299,6 @@ function PartDetail({ partNo }: { partNo: string }) {
             </div>
           ))}
         </div>
-      </div>
-
-      <div className="flex flex-col gap-space-xs">
-        <div className="flex items-center gap-space-xs">
-          <span className="font-body-md-bold text-body-md-bold text-on-surface">협력사 품번</span>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.supplier_parts.length}건</span>
-        </div>
-        {p.supplier_parts.length === 0 && <span className="font-body-sm text-body-sm text-on-surface-variant">연결된 협력사 품번이 없습니다.</span>}
-        {p.supplier_parts.map((s) => (
-          <div key={`${s.supplier}-${s.supplier_part_no}`} className="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
-            <span className="font-body-md-bold text-body-md-bold text-on-surface">{s.supplier_name} <span className="font-tabular-data text-primary">{s.supplier_part_no}</span></span>
-            <span className="font-label-sm text-label-sm text-outline">{{ input: '입력값', document: '문서에서 읽음(확인됨)', seed: '초기 데이터' }[s.source]}</span>
-          </div>
-        ))}
       </div>
 
       <div className="flex flex-col gap-space-xs">
@@ -322,15 +323,7 @@ function PartDetail({ partNo }: { partNo: string }) {
         ))}
       </div>
 
-      <div className="flex flex-col gap-space-xs">
-        <div className="flex items-center justify-between">
-          <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">표준 JSON 미리보기 (코드·값)</span>
-          <span className="font-label-sm text-label-sm text-outline">A-10</span>
-        </div>
-        <div className="bg-slate-ink p-space-md rounded-lg overflow-x-auto">
-          <pre id="json-pre" className="font-tabular-data text-[11px] leading-relaxed text-slate-300 m-0 max-h-80 overflow-auto">{json || '불러오는 중…'}</pre>
-        </div>
-      </div>
+      <PartSources documents={p.documents} />
     </div>
   );
 }
