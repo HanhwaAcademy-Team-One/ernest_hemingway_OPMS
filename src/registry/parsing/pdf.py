@@ -159,11 +159,37 @@ def paragraph_item(paragraph: Paragraph, levels: Mapping[float, int]) -> PageIte
     return PageItem(paragraph.top, parts, hidden_headings=sum(large))
 
 
+def _center(box: Sequence[float]) -> tuple[float, float]:
+    return (float(box[0]) + float(box[2])) / 2, (float(box[1]) + float(box[3])) / 2
+
+
+def filled_rows(table: Any) -> list[list[str]]:
+    """표의 칸 글. extract()는 병합 범위의 첫 칸에만 글을 두고 나머지를 None으로 낸다.
+    세로로 병합된 칸(위 행에서 시작한 셀이 덮는 칸)은 그 셀의 글로 채운다. 행 블록(table_row)마다 값이 빠지지 않게 하려는 것이다.
+    가로 병합은 채우지 않는다. 같은 행에 글이 이미 한 번 있으므로 잃는 정보가 없고, 채우면 같은 글이 한 행에 반복된다.
+    (엑셀 파서 sheet_grid는 두 방향 모두 채운다. 여기서는 반복 잡음을 피하려고 세로만 맞췄다)"""
+    rows = [[_clean(cell) for cell in row] for row in table.extract()]
+    owners = [(i, box, rows[i][j]) for i, row in enumerate(table.rows) for j, box in enumerate(row.cells) if box is not None]
+    columns: dict[int, float] = {}
+    for row in table.rows:
+        for j, box in enumerate(row.cells):
+            if box is not None and j not in columns:
+                columns[j] = _center(box)[0]
+    for i, row in enumerate(table.rows):
+        cy = _center(row.bbox)[1]
+        for j, box in enumerate(row.cells):
+            if box is None and j in columns:
+                cx = columns[j]
+                rows[i][j] = next((text for start, (x0, top, x1, bottom), text in owners
+                                   if start < i and x0 <= cx <= x1 and top <= cy <= bottom), "")
+    return rows
+
+
 def _table_items(page: Any) -> tuple[list[PageItem], list[tuple[float, float, float, float]]]:
     tables = page.find_tables()
     items: list[PageItem] = []
     for table in tables:
-        rows = [[_clean(cell) for cell in row] for row in table.extract()]
+        rows = filled_rows(table)
         item = _table_item(float(table.bbox[1]), [row for row in rows if any(row)])
         if item is not None and item.parts:
             items.append(item)
