@@ -1,4 +1,4 @@
-"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 24개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
+"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 25개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from tests.chat_fakes import (
 
 SKILL_IDS = [
     "class_tree", "document_status", "documents", "ontology_proposals", "ontology_relations", "ontology_rules", "ontology_schema", "ontology_search",
-    "ontology_versions", "open_screen", "part_compare", "part_detail", "part_extreme", "part_origin", "part_search", "part_stats", "parts_list",
+    "ontology_versions", "open_screen", "part_compare", "part_detail", "part_extreme", "part_mates", "part_origin", "part_search", "part_stats", "parts_list",
     "review_activity", "review_detail", "review_outcome", "review_queue", "site_guide", "supplier_stats", "work_summary",
 ]
 # 스킬마다 데모 데이터에서 found가 나오는 인자
@@ -37,6 +37,7 @@ FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("part_compare", {"part_nos": ["P-00000000001", "P-00000000002"]}),
     ("part_stats", {}),
     ("part_extreme", {"term": "볼트", "prop_key": "길이"}),
+    ("part_mates", {"part_no": "P-00000000001"}),
     ("part_origin", {"part_no": "P-00000000001"}),
     ("supplier_stats", {}),
     ("ontology_schema", {}),
@@ -65,6 +66,15 @@ def pair_source():
                                 blocking=False, partial=False, options=[])  # part_extreme이 비교할 수치 속성
     props = {code: [*base.property_map[code], length] for code in ("HexBolt", "Bolt")}
     return demo_source(part_views={first.part_no: first, second.part_no: second}, search_properties=props)
+
+
+def source_for(skill_id: str, **kw: Any):
+    """스킬마다 found가 나오는 가짜 읽기 통로. part_mates는 짝 규칙이 든 스키마와 너트·와셔가 있는 세계(tests/mates_util)를 쓴다."""
+    if skill_id == "part_mates":
+        from tests.mates_util import MatesWorld
+
+        return MatesWorld(**kw).source
+    return demo_source(**kw) if kw else pair_source()
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +126,7 @@ def test_site_guide_never_touches_the_source(registry) -> None:
 
 @pytest.mark.parametrize(("skill_id", "args"), SOURCE_SKILLS)
 def test_source_skills_only_call_read_methods(registry, skill_id: str, args: dict[str, Any]) -> None:
-    source = pair_source()
+    source = source_for(skill_id)
     run_skill(registry, skill_id, args, skill_ctx(source))
     assert source.calls
     allowed = {n for n in dir(ChatReadSource) if not n.startswith("_")}
@@ -128,7 +138,7 @@ def test_source_skills_only_call_read_methods(registry, skill_id: str, args: dic
 
 @pytest.mark.parametrize(("skill_id", "args"), FOUND_ARGS)
 def test_found_results_are_consistent(registry, skill_id: str, args: dict[str, Any]) -> None:
-    result = run_skill(registry, skill_id, args, skill_ctx(pair_source()))
+    result = run_skill(registry, skill_id, args, skill_ctx(source_for(skill_id)))
     assert result.outcome == "found" and result.facts
     check_result(result)
     assert result.reason is None
@@ -136,7 +146,7 @@ def test_found_results_are_consistent(registry, skill_id: str, args: dict[str, A
 
 @pytest.mark.parametrize(("skill_id", "args"), SOURCE_SKILLS)
 def test_source_stamps_use_the_context_clock_and_environment(registry, skill_id: str, args: dict[str, Any]) -> None:
-    result = run_skill(registry, skill_id, args, skill_ctx(pair_source(), environment="evaluation"))
+    result = run_skill(registry, skill_id, args, skill_ctx(source_for(skill_id), environment="evaluation"))
     assert result.sources and all(s.environment == "evaluation" for s in result.sources)
     # 조회한 출처는 컨텍스트 시계를 찍는다. 정적 출처(human_guide·system_policy: work_summary의 '집계 범위 안내' 등)는 조회 시각이 없다
     assert all(s.observed_at == (None if s.kind in STATIC_SOURCE_KINDS else NOW.isoformat()) for s in result.sources)
@@ -145,7 +155,7 @@ def test_source_stamps_use_the_context_clock_and_environment(registry, skill_id:
 
 @pytest.mark.parametrize(("skill_id", "args"), SOURCE_SKILLS)
 def test_all_skills_survive_a_tiny_row_limit(registry, skill_id: str, args: dict[str, Any]) -> None:
-    result = run_skill(registry, skill_id, args, skill_ctx(pair_source(), max_rows=1))
+    result = run_skill(registry, skill_id, args, skill_ctx(source_for(skill_id), max_rows=1))
     assert all(len(t.rows) <= 1 for t in result.tables)
     cut = [t for t in result.tables if t.truncated]
     assert bool(cut) == any(w.code == "TRUNCATED_RESULT" for w in result.warnings)
@@ -154,7 +164,7 @@ def test_all_skills_survive_a_tiny_row_limit(registry, skill_id: str, args: dict
 
 @pytest.mark.parametrize(("skill_id", "args"), SOURCE_SKILLS)
 def test_storage_failure_is_error_not_empty(registry, skill_id: str, args: dict[str, Any]) -> None:
-    source = demo_source(fail_with=ChatSourceError("DB_DOWN", "저장소를 읽지 못했습니다"))
+    source = source_for(skill_id, fail_with=ChatSourceError("DB_DOWN", "저장소를 읽지 못했습니다"))
     result = run_skill(registry, skill_id, args, skill_ctx(source))
     assert result.outcome == "error"
     assert "조회하지 못했어요" in (result.reason or "") and "DB_DOWN" in (result.reason or "")
