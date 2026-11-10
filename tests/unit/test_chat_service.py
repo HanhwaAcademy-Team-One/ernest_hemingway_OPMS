@@ -539,12 +539,12 @@ def default_registry_or_skip() -> SkillRegistry:
 def test_factory_default_registry_is_the_twenty_four_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 24 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 25 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
 
 
 # ---------------------------------------------------------------------------- 데모 LLM
 
-DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats", "part_extreme",
+DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats", "part_extreme", "part_mates",
             "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals", "review_queue",
             "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome"}
 PLAN = load_demo_plan()
@@ -619,6 +619,34 @@ def test_demo_plan_routes_extreme_questions_to_part_extreme(question: str, expec
 ])
 def test_demo_plan_skips_part_extreme_when_the_question_is_not_a_plain_extreme(question: str) -> None:
     assert "part_extreme" not in [c.skill_id for c in demo_plan(question).calls]
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("P-00000000004랑 맞는 너트 알려줘", [("part_mates", {"part_no": "P-00000000004", "partner_term": "너트"})]),
+    ("P-00000000001에 맞는 너트랑 와셔 알려줘", [("part_mates", {"part_no": "P-00000000001"})]),  # 짝 분류를 둘 말하면 정하지 않는다(모든 짝 분류)
+    ("P-00000000003과 짝인 부품 알려줘", [("part_mates", {"part_no": "P-00000000003"})]),
+    ("P-00000000001에 맞는 육각너트 알려줘", [("part_mates", {"part_no": "P-00000000001", "partner_term": "육각너트"})]),
+    ("볼트에 맞는 너트 알려줘", [("part_mates", {"term": "볼트", "partner_term": "너트"})]),
+    ("너트에 맞는 와셔는?", [("part_mates", {"term": "너트", "partner_term": "와셔"})]),
+])
+def test_demo_plan_routes_mate_questions_to_part_mates(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """품번(또는 클래스)과 짝 말(맞는·짝·호환)이 함께 있으면 part_mates다(KAN-130 S7)."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+def test_demo_plan_fills_the_mate_part_from_the_screen_context_or_history() -> None:
+    history = [{"question": "P-00000000002 상세 알려줘", "skill_ids": ["part_detail"], "references": [{"kind": "part", "value": "P-00000000002"}]}]
+    assert args_of(demo_plan("이 부품에 맞는 와셔는?", history)) == [("part_mates", {"part_no": "P-00000000002", "partner_term": "와셔"})]
+
+
+@pytest.mark.parametrize("question", [
+    "M8 볼트에 맞는 너트와 와셔 알려줘",  # 규격 조건(criteria)은 데모 문법으로 만들 수 없어 클래스 규칙은 건너뛴다(규격을 빼고 답하면 질문과 다른 답이다)
+    "맞는 너트 알려줘",  # 기준이 없다
+    "P-00000000001 상세 알려줘",  # 짝 말이 없다
+])
+def test_demo_plan_skips_part_mates_when_the_question_is_not_a_plain_mate_question(question: str) -> None:
+    assert "part_mates" not in [c.skill_id for c in demo_plan(question).calls]
 
 
 @pytest.mark.parametrize("question, skill", [
