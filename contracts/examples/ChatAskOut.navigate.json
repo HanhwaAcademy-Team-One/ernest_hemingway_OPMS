@@ -1,0 +1,59 @@
+{
+  "answer": "검토 건 rv-0003 화면으로 이동합니다.",
+  "answer_source_ids": [
+    "registry_state:review_detail"
+  ],
+  "outcome": "found",
+  "skill_ids": [
+    "review_detail"
+  ],
+  "facts": [
+    {
+      "label": "검토 번호",
+      "value": {
+        "value": "rv-0003",
+        "source_ids": [
+          "registry_state:review_detail"
+        ]
+      }
+    }
+  ],
+  "tables": [],
+  "references": [
+    {
+      "kind": "review",
+      "value": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+    }
+  ],
+  "links": [
+    {
+      "label": "검토 화면 열기",
+      "target": {
+        "screen": "review",
+        "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+      }
+    }
+  ],
+  "navigate": {
+    "screen": "review",
+    "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+  },
+  "sources": [
+    {
+      "source_id": "registry_state:review_detail",
+      "kind": "registry_state",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "검토 건(운영 DB)",
+      "observed_at": "2026-11-10T09:00:00+09:00",
+      "reference": "review_detail"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "NON_PRODUCTION_DATA",
+      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
+    }
+  ],
+  "environment": "development"
+}

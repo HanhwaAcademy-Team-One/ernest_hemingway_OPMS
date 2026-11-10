@@ -1,0 +1,25 @@
+# 챗봇(KAN-110, D32) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+enabled: true                 # 끄는 스위치. 기본 켜짐
+environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
+model:
+  reasoning_effort: low       # low | medium | high | xhigh 만 허용
+  request_timeout_seconds: 20
+call:
+  max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
+  plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
+  answer_max_chars: 800
+executor:
+  max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
+  queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY
+  question_timeout_seconds: 30
+input:
+  question_max_chars: 300     # 계약 CHAT_QUESTION_MAX 이하
+  history_turns: 3            # 계약 CHAT_HISTORY_TURNS_MAX 이하
+skills:
+  default_max_rows: 20
+  default_timeout_seconds: 5
+  default_cache_ttl_seconds: 0
+tracing:
+  enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
+  project: parts-registry-chat
+  masked_keys: [supplier_part_no, source_text, raw_text, document_text]
