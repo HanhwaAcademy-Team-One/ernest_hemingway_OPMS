@@ -44,17 +44,8 @@ def _xlsx(path: Path, sheets: dict[str, list[list[object]]]) -> Path:
     return path
 
 
-def _pdf(path: Path) -> Path:
-    """외부 생성기 없이 텍스트와 선 표가 있는 1쪽 PDF를 만든다."""
-    content = (b"BT /F1 12 Tf 30 270 Td (Part specification) Tj ET\n"
-               b"30 220 m 270 220 l 270 160 l 30 160 l h S\n"
-               b"30 190 m 270 190 l S 120 220 m 120 160 l S 200 220 m 200 160 l S\n"
-               b"BT /F1 10 Tf 35 200 Td (Item) Tj ET\n"
-               b"BT /F1 10 Tf 125 200 Td (Value) Tj ET\n"
-               b"BT /F1 10 Tf 205 200 Td (Note) Tj ET\n"
-               b"BT /F1 10 Tf 35 170 Td (Length) Tj ET\n"
-               b"BT /F1 10 Tf 125 170 Td (30 mm) Tj ET\n"
-               b"BT /F1 10 Tf 205 170 Td (nominal) Tj ET\n")
+def _write_pdf(path: Path, content: bytes) -> Path:
+    """content 스트림 하나(Helvetica)로 1쪽 PDF를 쓴다."""
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -73,6 +64,20 @@ def _pdf(path: Path) -> Path:
     data.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
     path.write_bytes(data)
     return path
+
+
+def _pdf(path: Path) -> Path:
+    """외부 생성기 없이 텍스트와 선 표가 있는 1쪽 PDF를 만든다."""
+    content = (b"BT /F1 12 Tf 30 270 Td (Part specification) Tj ET\n"
+               b"30 220 m 270 220 l 270 160 l 30 160 l h S\n"
+               b"30 190 m 270 190 l S 120 220 m 120 160 l S 200 220 m 200 160 l S\n"
+               b"BT /F1 10 Tf 35 200 Td (Item) Tj ET\n"
+               b"BT /F1 10 Tf 125 200 Td (Value) Tj ET\n"
+               b"BT /F1 10 Tf 205 200 Td (Note) Tj ET\n"
+               b"BT /F1 10 Tf 35 170 Td (Length) Tj ET\n"
+               b"BT /F1 10 Tf 125 170 Td (30 mm) Tj ET\n"
+               b"BT /F1 10 Tf 205 170 Td (nominal) Tj ET\n")
+    return _write_pdf(path, content)
 
 
 # ------------------------------------------------------------------ 사양서 8건
@@ -111,6 +116,28 @@ def test_pdf_text_and_ruled_table_have_page_blocks(tmp_path: Path, parsers: Pars
     ]
     layout = parsers.layout(path)
     assert len(layout.tables) == 1 and layout.tables[0].block_ids == ["p1-b2"]
+
+
+def _merged_table_pdf(path: Path) -> Path:
+    """선 표: 세로 병합(Material이 Bolt·Flange 두 행을 덮음)과 가로 병합(Washer 행의 Size·Material이 한 칸)."""
+    content = (b"30 220 m 270 220 l 270 100 l 30 100 l h S\n"
+               b"30 190 m 270 190 l S 30 160 m 200 160 l S 30 130 m 270 130 l S\n"
+               b"120 220 m 120 100 l S 200 220 m 200 130 l S\n"
+               b"BT /F1 10 Tf 35 200 Td (Item) Tj ET BT /F1 10 Tf 125 200 Td (Size) Tj ET BT /F1 10 Tf 205 200 Td (Material) Tj ET\n"
+               b"BT /F1 10 Tf 35 170 Td (Bolt) Tj ET BT /F1 10 Tf 125 170 Td (M12) Tj ET BT /F1 10 Tf 205 155 Td (SUS304) Tj ET\n"
+               b"BT /F1 10 Tf 35 140 Td (Flange) Tj ET BT /F1 10 Tf 125 140 Td (M10) Tj ET\n"
+               b"BT /F1 10 Tf 35 110 Td (Washer) Tj ET BT /F1 10 Tf 125 110 Td (Spans two columns) Tj ET\n")
+    return _write_pdf(path, content)
+
+
+def test_pdf_vertically_merged_cells_are_filled_and_horizontal_ones_are_not_repeated(
+        tmp_path: Path, parsers: ParserRegistry) -> None:
+    blocks = parsers.parse(_merged_table_pdf(tmp_path / "merged.pdf"))
+    assert [b["text"] for b in blocks if b["kind"] == "table_row"] == [
+        "Item=Bolt | Size=M12 | Material=SUS304",
+        "Item=Flange | Size=M10 | Material=SUS304",
+        "Item=Washer | Size=Spans two columns",
+    ]
 
 
 # ------------------------------------------------------------------ 텍스트 분할 규칙
