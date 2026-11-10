@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from registry.chat.settings import ChatSettings
 from registry.llm.client import LLM, Prompt, SettingsChatModel
 
-Stage = Literal["plan", "answer"]
+Stage = Literal["plan", "answer", "talk"]
 HTML_SAFE = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}  # 구획 태그(</question> 등)와 같은 글자가 되지 않게 한다
 
 

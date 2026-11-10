@@ -3,7 +3,9 @@
 - found일 때만 LLM이 문장을 쓴다. 입력은 facts·tables를 JSON 배열로(질문도 데이터). 출력은 ChatAnswerDraft{answer}.
 - 값 대조(verify.py): 문장의 숫자·품번이 facts·tables의 값과 라벨, 질문에 없으면 LLM 문장을 버리고 코드 문장으로 대신한다.
   길이(answer_max_chars)가 넘거나 비었거나 LLM 호출이 실패해도 마찬가지다(조회는 성공했으니 오류가 아니다).
-- empty·unsupported·ambiguous·error와 시간 초과는 LLM 없이 코드 문장이다(순수 함수). 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을
+- 인사·잡담(chitchat)과 범위 밖(unsupported)은 LLM이 자연스러운 문장을 쓴다(chat_talk). 사실을 조회하지 않으므로 값 대조의 허용 문자열은
+  질문과 안내 줄뿐이라 숫자·품번이 들어가면 버린다. 길이를 넘거나 비었거나 호출이 실패해도 코드 문장으로 대신한다.
+- empty·ambiguous·error와 시간 초과는 LLM 없이 코드 문장이다(순수 함수). 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을
   안내하며, error는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다. 코드 문장에는 system_policy 출처를 붙여 answer_source_ids에 넣는다.
 - 승인 가능 여부·추천은 문장에 쓰지 않는다. 스킬이 투영한 facts에 있는 말만 전한다.
 """
@@ -14,7 +16,7 @@ import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ConfigDict
@@ -29,12 +31,14 @@ from registry.llm.client import LLM, load_prompt, structured
 log = logging.getLogger(__name__)
 
 ANSWER_PROMPT = "chat_answer"
+TALK_PROMPT = "chat_talk"
 POLICY_KIND = "system_policy"
 POLICY_LABEL = "시스템 안내"
 # system_policy 출처의 reference(코드 문장의 종류)
 REF_EMPTY, REF_UNSUPPORTED, REF_CLARIFY = "empty_result", "unsupported", "clarify"
 REF_AMBIGUOUS, REF_ERROR, REF_FALLBACK = "ambiguous", "source_error", "answer_fallback"
 REF_PLAN_FAILED, REF_TIMEOUT, REF_NAVIGATION = "plan_failed", "timeout", "navigation_ambiguous"
+REF_CHITCHAT = "chitchat"
 
 FALLBACK_FACTS_MAX = 10  # 코드 문장이 나열하는 사실의 수
 GUIDE_LINE_MAX_CHARS = 80  # '지금 물어볼 수 있는 것' 한 줄의 최대 길이(스킬 설명의 첫 문장)
@@ -46,7 +50,17 @@ TIMEOUT_SENTENCE = "응답이 지연되고 있습니다. 잠시 뒤 다시 시�
 PLAN_FAILED_SENTENCE = "질문을 처리하지 못했습니다. 질문을 조금 바꿔서 다시 물어보세요."
 
 
+TalkKind = Literal["chitchat", "unsupported"]
+GREETING_SENTENCE = "안녕하세요. 부품 등록 시스템의 조회 도우미입니다. 궁금한 부품이나 검토 건이 있으면 편하게 물어보세요."
+
+
 class ChatAnswerDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str
+
+
+class ChatTalkDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     answer: str
@@ -161,6 +175,52 @@ def checked_draft(llm: LLM, settings: ChatSettings, question: str, facts: Sequen
     return text
 
 
+# ---------------------------------------------------------------------------- 인사·잡담·범위 밖: LLM 문장 + 대조
+
+def draft_talk(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str, lines: Sequence[str],
+               callbacks: Sequence[BaseCallbackHandler] = ()) -> str:
+    """LLM에게 인사·잡담·범위 밖 답을 쓰게 한다. 입력은 JSON 배열이다. 호출 실패는 그대로 올린다."""
+    prompt = load_prompt(TALK_PROMPT)
+    messages = prompt.chat().format_messages(
+        max_chars=settings.call.answer_max_chars,
+        kind_json=json_array([{"kind": kind}]),
+        question_json=json_array([{"question": question}]),
+        capabilities_json=json_array(lines))
+    draft: ChatTalkDraft = structured(llm, ChatTalkDraft).invoke(messages, call_config("talk", prompt, callbacks))
+    return draft.answer.strip()
+
+
+def talk_answer(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str, lines: Sequence[str],
+                callbacks: Sequence[BaseCallbackHandler] = ()) -> Answer:
+    """인사·잡담(chitchat)·범위 밖(unsupported) 답. LLM 문장이 길이·값 대조를 통과하면 그대로, 아니면 코드 문장이다.
+
+    조회한 사실이 없으므로 허용하는 숫자·품번은 질문과 안내 줄에 있는 것뿐이다(지어낸 값은 버린다).
+    """
+    reference = REF_CHITCHAT if kind == "chitchat" else REF_UNSUPPORTED
+    text = checked_talk(llm, settings, kind, question, lines, callbacks)
+    if text is not None:
+        return Answer(text, [policy_id(reference)], reference)
+    code = greeting_answer(lines) if kind == "chitchat" else unsupported_answer(lines)
+    return Answer(code.text, [policy_id(code.reference)], code.reference)
+
+
+def checked_talk(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str, lines: Sequence[str],
+                 callbacks: Sequence[BaseCallbackHandler]) -> str | None:
+    """길이와 값 대조를 통과한 LLM 문장. 통과하지 못하면(호출 실패 포함) None. 로그에는 이유만 남기고 문장은 남기지 않는다."""
+    try:
+        text = draft_talk(llm, settings, kind, question, lines, callbacks)
+    except Exception as exc:
+        log.warning("챗봇 대화 답 호출 실패, 코드 문장으로 대신한다: %s", type(exc).__name__)
+        return None
+    if not text or len(text) > settings.call.answer_max_chars:
+        log.info("챗봇 대화 답이 비었거나 길이 상한을 넘어 코드 문장으로 대신한다")
+        return None
+    if verify_answer(text, [question, *lines]):
+        log.info("챗봇 대화 답에 근거 없는 값이 있어 코드 문장으로 대신한다")
+        return None
+    return text
+
+
 # ---------------------------------------------------------------------------- 코드 문장(순수 함수)
 
 def found_answer(facts: Sequence[ChatFact], tables: Sequence[ChatTable]) -> CodeAnswer:
@@ -226,6 +286,11 @@ def capability_lines(descriptions: Iterable[str]) -> list[str]:
 
 def guide_block(lines: Sequence[str]) -> str:
     return "\n지금 물어볼 수 있는 것:\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
+
+
+def greeting_answer(lines: Sequence[str]) -> CodeAnswer:
+    """인사·잡담 답을 LLM이 쓰지 못할 때의 코드 문장."""
+    return CodeAnswer(GREETING_SENTENCE + guide_block(lines), REF_CHITCHAT)
 
 
 def unsupported_answer(lines: Sequence[str]) -> CodeAnswer:

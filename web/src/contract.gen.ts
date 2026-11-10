@@ -389,6 +389,7 @@ export interface DuplicateView {
   score: number;
   verdict: "confirmed" | "suspected";
   capped: boolean;
+  class_capped: boolean;
   via: "supplier_part_no" | "key_props";
   supplier_part_source: ("input" | "document") | null;
   key_values: {

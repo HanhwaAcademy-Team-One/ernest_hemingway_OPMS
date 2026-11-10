@@ -14,7 +14,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 > 7. **웹 API·화면.** 새 API A-36(분할안 조회)·A-37(분할 확인)과 오류 코드 `SPLIT_CONFIRM_REQUIRED`·`SPLIT_NOT_PENDING`·`SPLIT_TOO_FEW`·`SPLIT_NOT_FOUND`, A-01·A-02·A-03·A-04·A-09·A-11·A-21·A-25·A-26·A-27·A-33의 변경(9.2절). `DocumentView`에 기본값 있는 필드 셋(`candidate`·`candidates`·`plan_state`)이 더해졌다. 화면은 분할 확인(`/documents/:docId/split`), 문서 현황·검토 대기 목록·검토 화면의 '후보 n/N'과 공통 블록 표시다.
 > 8. **정합과 gold.** reconcile 검사 15(15a~15e, 보고만, 11절), gold 다중 후보 형식(`plan` 묶음, `MULTI_SPECS`, 새 사양서 spec_09·spec_10, 13.1절).
 
-> **KAN-110 변경(11/10, 읽기 전용 챗봇)** 상세 기준은 `docs/PRD-chatbot.md`(앵커 #chat-scope·#chat-contract·#chat-settings·#chat-skills·#chat-service·#chat-executor·#chat-api·#chat-web·#chat-trace·#chat-tests·#chat-owners), 결정은 DECISIONS D32. 파이프라인 규칙은 바뀌지 않는다. 챗봇은 그래프 밖의 읽기 전용 서비스이고 새 API A-38(`POST /api/v1/chat/ask`)과 챗봇 계약 모델만 더한다(계약 버전 "5" 유지).
+> **KAN-110 변경(11/10, 읽기 전용 챗봇)** 상세 기준은 `docs/PRD-chatbot.md`(앵커 #chat-scope·#chat-contract·#chat-settings·#chat-skills·#chat-service·#chat-executor·#chat-api·#chat-web·#chat-trace·#chat-tests·#chat-owners), 결정은 DECISIONS D33. 파이프라인 규칙은 바뀌지 않는다. 챗봇은 그래프 밖의 읽기 전용 서비스이고 새 API A-38(`POST /api/v1/chat/ask`)과 챗봇 계약 모델만 더한다(계약 버전 "5" 유지).
 
 > **CR-011 변경(11/02, 기본 LLM 변경)** 설계 `docs/changes/CR-011-llm-model.md`. 파이프라인 기본 LLM을 GPT-6.1 Sol(`openai:gpt-6.1-sol`)에서 GPT-6.1 Terra(`openai:gpt-6.1-terra`)로 낮췄다(사용자 요청, 단가 1/2, 같은 6.1 세대, `reasoning_effort: low`·json_schema 구조화 출력 그대로). Sol은 비교 기준선, GPT-6 Luna(`gpt-6-luna`)는 평가 후보로만 둔다('GPT-6.1 Luna'는 없다, 11/02 확인). 프롬프트·versions.lock·settings 값·계약·의존성은 바뀌지 않았다. smoke 평가 3회가 Sol 기준선(10/30)을 맞춰야 확정하고, 못 맞추면 `.env`의 `LLM_MODEL=openai:gpt-6.1-sol`로 되돌린다(DECISIONS D23).
 
@@ -185,7 +185,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 
 | 구분 | 뼈대에 포함 | 뼈대 이후 |
 | --- | --- | --- |
-| 온톨로지 | 볼트 계열 2개·너트 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트, 육각너트, 육각플랜지너트(KAN-112)). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
+| 온톨로지 | 볼트 계열 2개·너트 계열 2개·와셔 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트, 육각너트, 육각플랜지너트(KAN-112), 평와셔, 스프링와셔(KAN-115)). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Terra(`openai:gpt-6.1-terra`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(Sol 기준선, GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx`/`.csv` 가상 사양서(웹 업로드 또는 CLI). 문서 1개 = 후보 1개가 기본이고, 한 문서에 부품이 여럿이면(부품 목록 표·제목 구역, CR-012) 사람이 분할안을 확인한 뒤 후보마다 검토 건 1개를 만든다. 크기·시트·행·블록 상한(`settings.upload`)과 후보 상한(`settings.split.max_candidates`) | 디지털 PDF(Docling), 스캔본 OCR, LLM 분할 보조(표·제목이 없는 줄글 문서), 확인 화면 2차(합치기·경계 옮기기), 여러 부품 문서의 협력사 품번 활용 |
@@ -195,7 +195,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 | 운영 DB | SQLAlchemy + PostgreSQL(Docker Compose `postgres`, 운영·개발, CR-009) / SQLite(단위·gold·데모·평가 기본·Studio) | 다중 프로세스 동시 실행(M4) |
 | 관측·평가 | LangSmith 추적(thread 단위), 데이터셋 8건, 평가자 5종, 반복 실행 | 데이터셋 30~50건, 프롬프트·모델 비교 실험, 매핑 점수 보정 |
 | 인터페이스 | CLI(`run`, `resume`, `retry`, `reconcile`, `ontology sync/diff`, `seed load`, `eval prepare`, `ping`, `migrate schema`·`ops-db`·`checkpoints`(CR-009), `split show`·`confirm`(CR-012)), `langgraph dev`(Studio, 운영 저장소와 분리) | 대시보드 |
-| 테스트 | 단위 테스트, gold test(사양서 8건 + 여러 부품 사양서 2건(CR-012), LLM·Neo4j 없이), Neo4j 통합 테스트(testcontainers), PostgreSQL 테스트(마커 `postgres`, `tests/postgres/`, testcontainers, CR-009), 경합 테스트(동기 실행기) | gold 30~50건 |
+| 테스트 | 단위 테스트, gold test(사양서 9건(spec_11은 KAN-115) + 여러 부품 사양서 2건(CR-012), LLM·Neo4j 없이), Neo4j 통합 테스트(testcontainers), PostgreSQL 테스트(마커 `postgres`, `tests/postgres/`, testcontainers, CR-009), 경합 테스트(동기 실행기) | gold 30~50건 |
 | API | FastAPI 웹 API(9.2절): 업로드·처리·상태·검토 초안·수정 저장·서버 반영·승인·반려·부품 조회·작업 결과 조회. 그래프는 단일 프로세스 실행기로 백그라운드 실행(Step 10). `127.0.0.1`에만 바인딩. PostgreSQL이면 실행기 대기열이 운영 DB `job` 표(영속 작업 큐, CR-009) | 인증·권한, 다중 프로세스 작업자(M4) |
 | 웹 | 팀 목업(K-PLM 디자인, 화면 S-01~S-04)을 `web/`으로 옮겨 TypeScript + pnpm으로 전환. 타입은 계약 JSON Schema에서 생성. Step 0w~9는 브라우저 안 가짜 API(개발 빌드 전용), Step 10부터는 실제 API와 데모 백엔드(`REGISTRY_BACKEND=gold`)로 돈다 | 제품·BOM 화면 활성화, 품번 이력 화면, 권한 |
 | 제품·BOM | 목업의 제품·BOM 화면과 가짜 데이터는 남기되 기능 플래그(`VITE_FEATURE_PRODUCTS=false`)로 숨긴다 | 제품 마스터와 BOM(부품 품번 참조). 개발 순서 끝 '확장 기능: 제품과 BOM' |
@@ -336,6 +336,7 @@ class DupCandidate(TypedDict):
     score: float
     verdict: Literal["confirmed", "suspected"]
     capped: bool                   # 불완전 값 때문에 suspected로 제한됐는가
+    class_capped: bool             # 후보 클래스가 문서 클래스와 달라(같은 계열의 형제) suspected로 제한됐는가(KAN-115)
     via: Literal["supplier_part_no", "key_props"]
     supplier_part_source: Literal["input", "document"] | None   # via=supplier_part_no일 때 그 협력사 품번의 출처
     matched: dict[str, bool | None]           # 핵심 속성별 일치. None = 비교 제외
@@ -532,7 +533,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   1. 협력사 품번은 입력값, 없으면 `doc_supplier_part_no`를 쓴다. 둘 다 있고 다르면 입력값을 쓰고 `supplier_part_mismatch`(warning). `supplier`가 없으면 협력사 품번 조회를 하지 않고 `supplier_unknown`(warning). 조회는 비교 키(`normalize_part_no`, 10.3절)로 한다. `:SupplierPart`로 연결된 품번이 있으면 점수 1.0, confirmed, `via=supplier_part_no`, `supplier_part_source`(input·document)로 끝낸다. 문서 출처 confirmed도 담당자에게는 그대로 보이지만, auto 모드는 이것으로 자동 연결하지 않고, 마스터 저장은 사람 확인을 거친다(reserve 3, 10.7절 4).
   2. 없으면 스냅샷에서 클래스의 `family_root`(핵심 속성을 정의한 조상 클래스, 볼트는 `Bolt`), 그 하위 클래스 코드 목록(`descendants(family_root)`, 형제 클래스 포함), 블로킹 키를 읽는다. 현재 Neo4j의 클래스 계층은 보지 않는다(고정 버전 원칙). 블로킹 키 값이 모두 있으면 `blocking_key`(10.3절)가 같은 `:Part`를, 하나라도 없으면 블로킹 없이 그 클래스 목록 전체를 조회한다.
   3. 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 `KEY_PROPERTY` 값이다. 숫자는 차이를 `normalize.decimal_places` 자리로 반올림한 뒤 허용오차 이하이면 일치(부동소수 경계 방지: 반올림하지 않으면 40 대 39.8의 차가 0.20000000000000284가 되어 0.2를 넘는다), 개념·문자열은 코드 일치. 새 문서 값이 null이고 `candidates`도 없거나, 기존 품번 값이 없으면 비교에서 뺀다. 모호(`candidates` 있음)면 후보 코드 중 하나가 기존 값과 같을 때 일치로 본다.
-  4. 핵심 속성 중 하나라도 새 문서 값이 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다. 기존 품번 쪽 핵심 속성 값이 없을 때도 그 후보는 `capped=true`다(KAN-112). 빈 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이 되므로, 피치가 없는 옛 품번에 피치가 다른 새 부품이 확정 연결되는 것을 막는다.
+  4. 핵심 속성 중 하나라도 새 문서 값이 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다. 기존 품번 쪽 핵심 속성 값이 없을 때도 그 후보는 `capped=true`다(KAN-112). 빈 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이 되므로, 피치가 없는 옛 품번에 피치가 다른 새 부품이 확정 연결되는 것을 막는다. 후보의 클래스가 새 문서의 클래스와 다를 때(같은 계열의 형제)도 점수와 관계없이 최대 suspected다(KAN-115). 클래스는 핵심 속성이 아니라 점수에 들지 않아, 평와셔 문서와 값이 같은 스프링와셔가 1.0 confirmed가 되던 것을 막는다. 값이 불완전한 것이 아니므로 `capped`는 거짓이고 `class_capped`가 참이다. 검토 화면은 두 플래그로 '의심까지만'의 사유(불완전한 값 / 다른 종류)를 따로 보인다. 협력사 품번으로 찾은 후보(`via=supplier_part_no`)는 클래스가 달라도 confirmed이고 `class_capped`는 거짓이다.
   5. confirmed ≥ 0.95, suspected ≥ 0.70, 그 미만은 버린다. 점수순 상위 `dedupe.top_k`개. 후보마다 `conflicts`(문서와 다른 핵심 속성값)를 함께 준다.
   6. confirmed 후보가 하나라도 있으면 `duplicate_confirmed`(warning)를 남긴다. 승인 조건은 reserve가 강제한다.
   7. 2~5의 점수 계산은 `src/registry/similarity.py`의 순수 함수(`score_candidates(snapshot, class_code, values, candidates)`)다. register가 등록 순간 같은 함수로 다시 판정한다(10.7절).
@@ -857,7 +858,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `attributes[]` {key, label, value, unit, required, source_line_id, confidence} | `properties[]` {prop_key, label, value, unit, raw_value, candidates, raw_text, block_id, presence, methods, confidence, required, datatype, canonical_unit, allowed, source, status} | 값·단위를 한 칸으로, 개념형은 선택 상자 |
 | `validation.errors[]` {attribute, code, message} | `issues[]` {stage, level, prop_key, code, message, data} | 경고도 온다. level로 구분 |
 | `can_approve` | `allowed_actions`에 approve가 있고 `approve_blockers`와 `pending_edits`가 비어 있음 | 화면이 계산하지 않고 이 세 값만 본다 |
-| `duplicates[]` {product_id, name, similarity, diff[]} | `duplicates[]` {part_no, label, class_code, score, verdict, capped, via, key_values, conflicts} | 비교표 = key_values |
+| `duplicates[]` {product_id, name, similarity, diff[]} | `duplicates[]` {part_no, label, class_code, score, verdict, capped, class_capped, via, key_values, conflicts} | 비교표 = key_values |
 | `duplicate_decision`(PATCH) | 없음. 승인 요청의 `link_to` | D5 |
 | PATCH `attributes` [{key, value, unit}] (0.5초 자동 저장) | PATCH `edits` {prop_key: "값 단위"} + A-12 반영 | D9 |
 | approve {reviewer} → 201 `product_id` | approve {reviewer, review_round, link_to?, accept_conflicts?, confirm_doc_supplier_part_no?} → 202 `ActionView`, A-16 폴링 후 `part_no` | 되돌아올 수 있다. 이중 클릭은 같은 작업 |
@@ -889,7 +890,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.9.0
+version: 0.10.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -939,6 +940,29 @@ classes:
     label: {ko: 육각플랜지너트, en: Hex flange nut}
     definition: 한쪽 면에 원형 플랜지가 붙은 육각너트
     distinguishing_properties: [flangeDiameter]
+  Washer:
+    parent: Fastener
+    label: {ko: 와셔, en: Washer}
+    definition: 볼트·너트 아래에 끼워 하중을 나누거나 풀림을 막는 구멍 뚫린 판
+    key_properties:                 # 와셔 계열의 뿌리. 호칭은 맞는 나사의 규격(M8용 = M8). 나사가 없어 피치는 없다
+      - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: innerDiameter, weight: 1}       # 비표준 구멍(M8에 9.0)을 표준(8.4)과 가른다
+      - {prop: outerDiameter, weight: 1}
+      - {prop: thickness, weight: 1}
+      - {prop: material, weight: 1}
+      - {prop: surfaceTreatment, weight: 1}
+  FlatWasher:
+    parent: Washer
+    label: {ko: 평와셔, en: Flat washer}
+    definition: 평평한 원판 모양의 와셔
+  LockWasher:                       # 풀림방지 와셔 묶음. 평와셔와 형제 리프가 아니어서 구분 속성 없이 품명으로 가른다
+    parent: Washer
+    label: {ko: 풀림방지와셔, en: Lock washer}
+    definition: 탄성이나 톱니로 너트·볼트의 풀림을 막는 와셔
+  SpringWasher:
+    parent: LockWasher
+    label: {ko: 스프링와셔, en: Spring washer}
+    definition: 한 곳이 잘려 비틀린 링 모양으로 탄성으로 풀림을 막는 와셔
 
 # ontology/properties.yaml
 properties:
@@ -948,6 +972,7 @@ properties:
     pattern: "^M[0-9]+(\\.[0-9]+)?$"
     value_patterns:                 # pattern에 맞지 않을 때 위에서부터 시도, 대소문자 무시
       - {match: "^m\\s*([0-9]+(\\.[0-9]+)?)$", to: "M{1}"}
+      - {match: "^m\\s*([0-9]+(\\.[0-9]+)?)\\s*용$", to: "M{1}"}   # 'M12용'(와셔·너트 견적서의 실무 표기, KAN-115). '용'만 떼므로 추정이 아니다
       - {match: "^([0-9]+(\\.[0-9]+)?)\\s*mm$", to: "M{1}", inferred: true}   # 공칭지름 표기로 추정
   # assume_unit: true = 단위가 생략돼도 관례상 기준 단위로 읽는 속성(이슈 없이 note만). 그 외는 unit_assumed 경고
   length:           {label: {ko: 길이, en: Length}, datatype: decimal, canonical_unit: mm, assume_unit: true}
@@ -957,6 +982,10 @@ properties:
   widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
   flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
   nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm}
+  innerDiameter:    {label: {ko: 내경, en: Inner diameter}, datatype: decimal, canonical_unit: mm}
+  outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm}
+  thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm}
+  freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal
@@ -1010,6 +1039,15 @@ constraints:
     nutHeight:        {required: false}
   HexFlangeNut:
     flangeDiameter:   {required: true}
+  Washer:
+    threadSize:       {required: true}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    innerDiameter:    {required: true}
+    outerDiameter:    {required: true}
+    thickness:        {required: true}
+  SpringWasher:
+    freeHeight:       {required: false}
 
 # ontology/rules.yaml
 rules:
@@ -1047,6 +1085,12 @@ class,HexNut,6각너트,ko
 class,HexNut,NUT HEX,en
 class,HexFlangeNut,플랜지너트,ko
 class,HexFlangeNut,Flange nut,en
+class,FlatWasher,평와샤,ko
+class,FlatWasher,Plain washer,en
+class,SpringWasher,스프링와샤,ko
+class,SpringWasher,Spring lock washer,en
+class,FlatWasher,WASHER FLAT,en
+class,SpringWasher,WASHER SPRING,en
 concept,SUS304,STS304,ko
 concept,SUS304,Stainless 304,en
 concept,SUS304,SS304,en
@@ -1064,6 +1108,10 @@ property,strengthGrade,강도 구분,ko
 property,strengthGrade,Property class,en
 property,length,전장,ko
 property,flangeDiameter,플랜지 경,ko
+property,innerDiameter,안지름,ko
+property,innerDiameter,Inside diameter,en
+property,outerDiameter,바깥지름,ko
+property,outerDiameter,Outside diameter,en
 concept,Coarse,보통나사,ko
 concept,Coarse,병목,ko
 concept,Coarse,Coarse thread,en
@@ -1735,11 +1783,11 @@ parts-registry/
 }
 ```
 
-- **사양서 8건**: spec_01~05(정상 매핑된 볼트), spec_06(표기만으로는 클래스를 확정할 수 없는 저신뢰 매핑), spec_07(부품이 아닌 문서, 클래스 없음), spec_08(규칙 위반 묶음: 특수 규격 길이 경고, 속성 간 규칙, 단위 생략). 저신뢰·비부품·규칙 위반 경로를 gold로 고정한다(Step 3).
-- **여러 부품 사양서 2건(CR-012)**: `spec_09_mixed_table.csv`(머리글 앞의 협력사 줄과 견적번호 메타 줄, 머리글은 품명 칸, 부품 행 5개 — 서로 다른 육각볼트 2, 첫 행과 같은 값의 육각볼트 1, 육각플랜지볼트 1, 온톨로지에 없는 스프링와셔 1 — 와 품명 칸이 빈 비고 행 1개)과 `spec_10_mixed_sections.md`(첫 제목 앞 공통 문단, `##` 제목 2개 육각볼트·육각플랜지볼트). 분할안 기대는 spec_09가 `table_rows` 후보 5개(메타 줄·비고 행은 공통 블록, 마지막 후보는 클래스 null이라 저신뢰 매핑 경로), spec_10이 `sections` 후보 2개(각 후보의 `class_signals.competing`이 비고 재질은 공통 블록 근거로 SUS304)이고 둘 다 확인 대기다. 기존 8건의 gold 파일은 한 글자도 바꾸지 않았다.
+- **사양서 8건**: spec_01~05(정상 매핑된 볼트), spec_06(표기만으로는 클래스를 확정할 수 없는 저신뢰 매핑), spec_07(부품이 아닌 문서, 클래스 없음), spec_08(규칙 위반 묶음: 특수 규격 길이 경고, 속성 간 규칙, 단위 생략). 저신뢰·비부품·규칙 위반 경로를 gold로 고정한다(Step 3). KAN-115에서 spec_11(`spec_11_spring_pin.md`, 부품 사양은 갖췄지만 온톨로지에 맞는 클래스가 없는 스프링핀 견적서, 클래스 null·저신뢰, 온톨로지 제안(A-17) 대상)을 더해 단일 형식은 9건이다. spec_09 후보 5가 스프링와셔로 분류되며 빠진 '온톨로지에 없는 부품' 경로를 대신한다.
+- **여러 부품 사양서 2건(CR-012)**: `spec_09_mixed_table.csv`(머리글 앞의 협력사 줄과 견적번호 메타 줄, 머리글은 품명 칸, 부품 행 5개 — 서로 다른 육각볼트 2, 첫 행과 같은 값의 육각볼트 1, 육각플랜지볼트 1, 스프링와셔 1(KAN-115 전에는 온톨로지에 없었다) — 와 품명 칸이 빈 비고 행 1개)과 `spec_10_mixed_sections.md`(첫 제목 앞 공통 문단, `##` 제목 2개 육각볼트·육각플랜지볼트). 분할안 기대는 spec_09가 `table_rows` 후보 5개(메타 줄·비고 행은 공통 블록, 마지막 후보는 스프링와셔. KAN-115 전에는 클래스 null이라 저신뢰 매핑 경로였다), spec_10이 `sections` 후보 2개(각 후보의 `class_signals.competing`이 비고 재질은 공통 블록 근거로 SUS304)이고 둘 다 확인 대기다. 기존 8건의 gold 파일은 한 글자도 바꾸지 않았다.
   - **`.json` 형식**: 최상위 키는 정확히 `source`·`inputs`·`plan`·`candidates`다(`check_gold`의 `GOLD_MULTI_KEYS`). `plan`은 `method`·`candidate_count`·`recommended`·`reasons`·`needs_confirmation`·`candidates[{candidate_no, block_ids, common_block_ids, label}]`이고 `label`은 표 행 후보면 자기 블록 첫 텍스트, 제목 섹션 후보면 제목 글자(`## ` 표시 제외)다. 단일 형식의 최상위 키(`class_code`·`props` 등)를 섞으면 `check_gold`가 거부한다. `.llm.json`의 항목 수는 `.json`의 `candidates` 수와 같아야 한다. `GoldLLM.from_file(path, candidate_no)`가 후보 항목을 쓰고 없는 번호면 `GoldLLMExhausted`다. 데모 백엔드의 `GoldLibrary`는 검토 건의 (원본 SHA-256, 후보 번호)로 응답을 고른다(`source_of_review`).
   - **실행(`tests/gold/conftest.py`의 `run_gold_multi`)**: 서비스의 길 그대로 돈다. `gold_context`가 자동 확정을 끈 설정(`split.auto_confirm.enabled=false`, `tests/conftest.with_auto_confirm`)으로 수동 확인 경로를 본다. `start_run`(후보 1)이 분할 확인 대기로 끝나는지(형제 검토 건과 체크포인트가 없는지) 본 뒤 운영 DB의 분할안을 읽고, `service.confirm_split(SplitDecision("split"), decided_by="gold")`로 이대로 나눈 다음, 같은 문서의 검토 건을 후보 번호 순으로 `start_document`한다. 후보마다 `dataclasses.replace(ctx, llm=GoldLLM.from_file(path, 후보 번호))`로 LLM을 바꾼다(`CallBudget`은 `run_id` 단위라 공유해도 된다).
-  - **묶음**: 문서 단위 새 묶음 `plan`(`GOLD_STAGES`에 추가)이 확인 전 분할안(방법·후보 수·블록 id·`reasons`·확인 필요·표시 이름)을 gold `plan`과 비교하고 확정 계획의 후보가 분할안의 안과 같은지 본다. 기존 묶음(parse·llm·normalize·dedupe)은 여러 부품 사양서에서 후보마다 같은 검사를 한다(테스트 id `spec_09-c3-dedupe`). 테스트 모듈은 `SPECS`(단일 형식 8건)와 `MULTI_SPECS`(다중 형식 2건)를 나눠 쓰고 사양서 수 단언은 '단일 8 + 다중 2'다.
+  - **묶음**: 문서 단위 새 묶음 `plan`(`GOLD_STAGES`에 추가)이 확인 전 분할안(방법·후보 수·블록 id·`reasons`·확인 필요·표시 이름)을 gold `plan`과 비교하고 확정 계획의 후보가 분할안의 안과 같은지 본다. 기존 묶음(parse·llm·normalize·dedupe)은 여러 부품 사양서에서 후보마다 같은 검사를 한다(테스트 id `spec_09-c3-dedupe`). 테스트 모듈은 `SPECS`(단일 형식 8건)와 `MULTI_SPECS`(다중 형식 2건)를 나눠 쓰고 사양서 수 단언은 '단일 9 + 다중 2'다(spec_11은 KAN-115).
   - **등록 시나리오(M15)**: spec_09에서 후보 1을 신규 등록하고, 같은 값의 후보 3을 신규로 승인하면 `stale`(`duplicate_appeared`)로 돌아와 후보 1의 품번이 confirmed로 다시 판정되고, 후보 3을 그 품번에 연결 승인하면 `registered`이며 후보 3이 예약해 둔 품번은 void(linked)다. 끝난 뒤 reconcile 예약 검사 1~5의 어긋남이 0건이다(`tests/gold/test_multi_register.py` 메모리 저장소, `tests/integration/test_multi_candidate_neo4j.py` Neo4j).
   - **평가 데이터셋 제외**: `eval/build_dataset.py`는 최상위에 `candidates`가 있는 gold를 건너뛴다(평가 target은 문서 하나 = 결과 하나다. 건너뛴 파일 이름은 로그에 남는다). 수동 도구 `scripts/try_llm.py`·`try_issues.py`도 다중 형식은 건너뛰고 이름을 출력한다.
 - **실행 환경**: `FileOntologySource(ontology/)`(테스트 픽스처가 아니라 실제 원본), `InMemoryProductRepo(data/seed/parts.yaml)`, 임시 SQLite 운영 DB, `InMemorySaver`, `review_mode="interrupt"`. LLM 자리에는 `<spec>.llm.json`을 차례로 돌려주는 `GoldLLM`을 넣고, 준비된 응답보다 많이 부르면 실패한다(재추출 횟수까지 검증된다).

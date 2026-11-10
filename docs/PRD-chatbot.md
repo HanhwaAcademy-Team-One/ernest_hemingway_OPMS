@@ -1,6 +1,6 @@
 # 챗봇 PRD (KAN-110, 읽기 전용 보조 챗봇)
 
-- 상태: **구현 기준 문서.** 결정은 [개정 결정](changes/KAN-110-chatbot-decisions.md)(K1~K14)과 DECISIONS D32가 정했고, 이 문서는 그 결정을 구현 가능한 계약·구조로 옮긴다.
+- 상태: **구현 기준 문서.** 결정은 [개정 결정](changes/KAN-110-chatbot-decisions.md)(K1~K14)과 DECISIONS D33가 정했고, 이 문서는 그 결정을 구현 가능한 계약·구조로 옮긴다.
 - 이 문서와 [개정 결정](changes/KAN-110-chatbot-decisions.md)이 다르면 **이 문서가 우선**한다. 그다음 [C0 설계안](changes/KAN-110-chatbot-contract-security.md)의 §3 신뢰 경계, §8 프롬프트 경계, §9 LangSmith, §11 오류 계약, §12 위협과 시험을 따른다.
 - 기준 PRD(`PRD.md`)의 파이프라인 규칙은 바뀌지 않는다. 챗봇은 파이프라인 그래프 밖의 읽기 전용 서비스다.
 - 앵커: #chat-scope(범위) · #chat-contract(계약) · #chat-settings(설정) · #chat-skills(스킬) · #chat-service(서비스 흐름) · #chat-executor(실행) · #chat-api(API) · #chat-web(웹) · #chat-trace(추적) · #chat-tests(시험) · #chat-owners(구현 분담)
@@ -56,7 +56,7 @@ import 경계: `chat/`은 `neo4j`, `sqlalchemy`, `registry.api`, `registry.nodes
 `src/registry/contracts.py`에 아래를 추가한다(기존 `ContractModel` 사용, 이름은 이 표기 그대로). `REQUEST_MODELS`에 `ChatAskIn`, `RESPONSE_MODELS`에 `ChatAskOut`을 넣고, `contract_examples.py`에 변형별 예시를 더한다(`ChatAskIn.first`, `ChatAskIn.follow_up`, `ChatAskOut.found`, `.empty`, `.unsupported`, `.ambiguous`, `.error`, `.navigate`).
 
 ```python
-# --- 챗봇(KAN-110, D32). 계약 버전 "5" 유지(새 모델만 더하는 하위 호환 추가) ---
+# --- 챗봇(KAN-110, D33). 계약 버전 "5" 유지(새 모델만 더하는 하위 호환 추가) ---
 CHAT_QUESTION_MAX = 300
 CHAT_HISTORY_TURNS_MAX = 3
 CHAT_SKILLS_MAX = 5            # 한 질문에 부르는 스킬 수의 계약상 최댓값. 실제 값은 chat_settings.yaml
@@ -171,7 +171,7 @@ class ChatAskOut(ContractModel):
 `chat_settings.yaml`(저장소 루트)과 `registry/chat/settings.py`의 `ChatSettings`/`load_chat_settings(environ=None, path=CHAT_SETTINGS_PATH)`. `config.Settings`와 합치지 않는다(기존 `load_settings` 호출에 영향 없음). 모든 섹션 모델은 `frozen=True, extra="forbid"`이고 숫자는 `strict=True`와 범위로 검증한다. 환경변수 `CHAT_LLM_MODEL`(기본 `openai:gpt-6-luna`)은 로더가 `environ`에서 읽는다(`.env`는 `config`와 같은 방식으로 `load_dotenv(override=False)`).
 
 ```yaml
-# 챗봇(KAN-110, D32) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+# 챗봇(KAN-110, D33) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
 enabled: true                 # 끄는 스위치. 기본 켜짐
 environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
 model:

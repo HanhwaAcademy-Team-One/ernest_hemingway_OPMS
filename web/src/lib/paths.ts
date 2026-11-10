@@ -12,6 +12,9 @@ export const partPath = (partNo: string) => `/parts/${encodeURIComponent(partNo)
 export const reviewPath = (reviewId: string) => `/review/${encodeURIComponent(reviewId)}`;
 export const productPath = (productId: string) => `/products/${encodeURIComponent(productId)}`;
 export const splitPath = (docId: string) => `/documents/${encodeURIComponent(docId)}/split`;
+/** 실패한 검토 건(KAN-114). 한 문서에서 여러 후보가 나올 수 있어 검토 건을 쿼리로 붙인다 */
+export const failurePath = (docId: string, reviewId: string) =>
+  `/documents/${encodeURIComponent(docId)}/failure?review=${encodeURIComponent(reviewId)}`;
 
 // 목록 화면 경로(App.tsx의 라우트와 같다)
 export const REVIEW_QUEUE_PATH = '/review';

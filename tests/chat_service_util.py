@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from registry.chat.answering import ChatAnswerDraft
+from registry.chat.answering import ChatAnswerDraft, ChatTalkDraft
 from registry.chat.planning import ChatPlan, SkillCall
 from registry.chat.settings import ChatSettings, load_chat_settings
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec, make_source
@@ -29,9 +29,10 @@ SRC = "registry_state:demo"
 
 @pytest.fixture
 def chat_schemas(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """FakeLLM이 ChatPlan·ChatAnswerDraft를 받게 한다(시험 안에서만)."""
+    """FakeLLM이 ChatPlan·ChatAnswerDraft·ChatTalkDraft를 받게 한다(시험 안에서만)."""
     monkeypatch.setitem(RESPONSE_KEYS, ChatPlan, "chat_plan")
     monkeypatch.setitem(RESPONSE_KEYS, ChatAnswerDraft, "chat_answer")
+    monkeypatch.setitem(RESPONSE_KEYS, ChatTalkDraft, "chat_talk")
     yield
 
 
@@ -117,3 +118,7 @@ def plan_of(intent: str = "skills", calls: list[tuple[str, str]] | None = None, 
 
 def draft_of(text: str) -> ChatAnswerDraft:
     return ChatAnswerDraft(answer=text)
+
+
+def talk_of(text: str) -> ChatTalkDraft:
+    return ChatTalkDraft(answer=text)

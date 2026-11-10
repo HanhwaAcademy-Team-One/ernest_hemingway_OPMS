@@ -1,6 +1,7 @@
 """데모 백엔드(REGISTRY_BACKEND=gold)용 결정적 가짜 챗봇 LLM (PRD-chatbot 9절). 키·네트워크 없이 챗봇이 돈다.
 
 - ChatPlan: 질문의 키워드 → 스킬 매핑. 매핑 표는 코드가 아니라 data/chat/demo_plan.yaml 한 파일이다(규칙은 데이터에서 읽는다).
+- ChatTalkDraft: 인사·잡담이면 정해 둔 인사, 범위 밖이면 정해 둔 정중한 거절 문장(둘 다 data/chat/demo_plan.yaml).
 - ChatAnswerDraft: 프롬프트의 facts를 "라벨: 값" 문장으로 옮긴다. 값은 facts에 있는 것뿐이라 값 대조(verify.py)를 통과한다.
 - 같은 입력이면 같은 출력이다(시계·난수 없음). 실제 LLM의 판단이 아니라 화면·흐름 확인용이다.
 - 프롬프트 변수 블록은 JSON 배열이라(llm.json_array) 구획 태그 사이를 JSON으로 읽는다. 카탈로그에 없는 스킬은 고르지 않는다.
@@ -19,7 +20,7 @@ import yaml
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, ConfigDict, Field
 
-from registry.chat.answering import ChatAnswerDraft, display
+from registry.chat.answering import ChatAnswerDraft, ChatTalkDraft, display
 from registry.chat.planning import ChatPlan, SkillCall
 from registry.config import PROJECT_ROOT
 
@@ -43,6 +44,9 @@ class DemoPlanFile(BaseModel):
 
     answer_facts_max: int = Field(ge=1)
     unsupported_keywords: list[str]
+    chitchat_keywords: list[str]
+    chitchat_reply: str
+    unsupported_reply: str
     navigation_keywords: list[str]
     rules: list[DemoRule]
 
@@ -105,6 +109,8 @@ def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[
         if args is not None:
             call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False))
             return ChatPlan(intent="skills", calls=[call], wants_navigation=wants)
+    if any(k in question for k in plan.chitchat_keywords):
+        return ChatPlan(intent="chitchat", calls=[], wants_navigation=False)
     return ChatPlan(intent="clarify", calls=[], wants_navigation=False)
 
 
@@ -120,7 +126,7 @@ def draft_for(text: str, limit: int) -> ChatAnswerDraft:
 
 
 class DemoChatLLM:
-    """LLM Protocol 구현(with_structured_output). ChatPlan·ChatAnswerDraft만 지원한다."""
+    """LLM Protocol 구현(with_structured_output). ChatPlan·ChatAnswerDraft·ChatTalkDraft만 지원한다."""
 
     def __init__(self, plan: DemoPlanFile | None = None) -> None:
         self.plan = plan or load_demo_plan()
@@ -130,6 +136,8 @@ class DemoChatLLM:
             return RunnableLambda(self._plan)
         if schema is ChatAnswerDraft:
             return RunnableLambda(self._answer)
+        if schema is ChatTalkDraft:
+            return RunnableLambda(self._talk)
         raise TypeError(f"DemoChatLLM은 {schema.__name__} 응답을 만들지 않는다")
 
     def _plan(self, messages: Any) -> ChatPlan:
@@ -138,6 +146,11 @@ class DemoChatLLM:
         catalog_ids = {item["skill_id"] for item in block_items(text, "catalog")}
         question = str(questions[0]["question"]) if questions else ""
         return plan_for(question, block_items(text, "history"), catalog_ids, self.plan)
+
+    def _talk(self, messages: Any) -> ChatTalkDraft:
+        kinds = block_items(user_text(messages), "kind")
+        kind = kinds[0]["kind"] if kinds else "unsupported"
+        return ChatTalkDraft(answer=self.plan.chitchat_reply if kind == "chitchat" else self.plan.unsupported_reply)
 
     def _answer(self, messages: Any) -> ChatAnswerDraft:
         return draft_for(user_text(messages), self.plan.answer_facts_max)

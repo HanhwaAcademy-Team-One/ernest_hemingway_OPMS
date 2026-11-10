@@ -1,4 +1,4 @@
-# 챗봇(KAN-110, D32) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+# 챗봇(KAN-110, D33) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
 enabled: true                 # 끄는 스위치. 기본 켜짐
 environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
 model:

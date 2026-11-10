@@ -38,7 +38,7 @@ from tests.fakes import FakeLLM, proposal_deps
 from tests.unit.test_planning import MIXED_TABLE, has_thread, task_of, tasks, upload
 from tests.unit.test_split_auto_confirm import CLASS_ROWS, HIDDEN_HEADING, NO_SHARED, TABLE_AND_SECTIONS, TWO_TABLES, UNNAMED
 
-UNNAMED_CSV = "내역,수량,단가\n육각볼트 M10x50,100,120\n스프링와셔 M8,200,20\n"
+UNNAMED_CSV = "내역,수량,단가\n육각볼트 M10x50,100,120\n스프링핀 M8,200,20\n"
 NO_SPLIT_DECISION = {"action": "no_split", "use": "proposal", "exclude": [], "reviewer": AUTO_SPLIT_AMBIGUOUS_REVIEWER}
 SPLIT_DECISION = {"action": "split", "use": "proposal", "exclude": [], "reviewer": AUTO_SPLIT_AMBIGUOUS_REVIEWER}
 DOCS = "/api/v1/documents"
@@ -83,7 +83,7 @@ def xlsx_unnamed() -> bytes:
     import io
 
     book = openpyxl.Workbook()
-    for row in (["내역", "수량", "단가"], ["육각볼트 M10x50", 100, 120], ["스프링와셔 M8", 200, 20]):
+    for row in (["내역", "수량", "단가"], ["육각볼트 M10x50", 100, 120], ["스프링핀 M8", 200, 20]):
         book.active.append(row)
     buffer = io.BytesIO()
     book.save(buffer)

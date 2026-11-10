@@ -9,6 +9,7 @@ import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
 import ChatDock from './chat/ChatDock';
 import { Icon, ToastProvider, usePolling } from './ui';
 import logoUrl from '../assets/opms-mark.svg';
+import { UploadQueueProvider } from '../pages/status/UploadQueue';
 
 type BadgeKey = 'processing' | 'review';
 interface NavItem {
@@ -16,14 +17,17 @@ interface NavItem {
   icon: string;
   label: string;
   meta?: string;
-  badge?: BadgeKey;
+  badges?: BadgeKey[];
+  also?: string[]; // 이 경로로 시작하는 화면에서도 이 메뉴를 고른 것으로 그린다
 }
 
+// 업로드·검토 대기는 처리 현황 안의 업로드 창·검토 대기 보기가 됐다(KAN-114). 처리 현황 메뉴가 두 수를 함께 보이고,
+// 검토 화면(/review/:id)에서도 처리 현황 메뉴를 고른 것으로 그린다
 const NAV: NavItem[] = [
-  { to: '/upload', icon: 'cloud_upload', label: '문서 업로드' },
-  { to: '/documents', icon: 'sync_alt', label: '처리 현황', badge: 'processing' },
-  { to: '/review', icon: 'assignment_late', label: '검토 대기', badge: 'review' }
+  { to: '/documents', icon: 'sync_alt', label: '처리 현황', badges: ['processing', 'review'], also: ['/review/'] }
 ];
+// 메뉴 목록에 없는 화면의 머리 이름
+const PAGE_LABELS: { to: string; label: string }[] = [{ to: '/review/', label: '검토' }];
 const PRODUCTS_NAV: NavItem = { to: '/products', icon: 'inventory_2', label: '제품 (확장)' };
 // 기준 정보(파이프라인 단계가 아닌 전역 모듈) 구역. 배지가 없다(CR-007 V16, 제안 판단은 폴링을 늘리지 않으려고 배지 없음 CR-010 X4)
 const ONTOLOGY_NAV: NavItem[] = [
@@ -122,7 +126,7 @@ export default function Layout() {
   const totalParts = classes.reduce((s, c) => s + c.part_count, 0);
   // 부품 화면의 필터 막대와 같은 빠른 목록(CF5). 나머지 분류는 '모든 분류…'로 부품 화면의 트리 패널을 연다
   const subtree = [{ code: 'ALL', label: '전체 부품', count: totalParts }, ...topClasses(classes, QUICK_CLASS_COUNT).map((c) => ({ code: c.code, label: c.label, count: c.part_count }))];
-  const pageLabel = onParts ? '등록 부품 목록' : [...nav, ...ONTOLOGY_NAV].find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
+  const pageLabel = onParts ? '등록 부품 목록' : [...nav, ...ONTOLOGY_NAV, ...PAGE_LABELS].find((n) => location.pathname.startsWith(n.to))?.label || '작업 영역';
 
   const onPartsTrigger = () => {
     if (!mobile && collapsed) {
@@ -168,21 +172,27 @@ export default function Layout() {
             <div className="sb-label px-space-sm py-space-xs font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider truncate">파이프라인 모듈</div>
             <nav className="flex flex-col gap-space-xs mt-space-xs">
               {nav.map((n) => {
-                const count = n.badge ? counts[n.badge] : 0;
-                const b = n.badge ? BADGE[n.badge] : null;
-                const name = n.label + (b && count ? `, ${b.text(count)}건` : '');
+                // 0인 수는 보이지 않는다. 접힌 사이드바의 점은 하나만, 검토 대기가 있으면 그 색으로(사람이 할 일이 먼저)
+                const shown = (n.badges ?? []).filter((k) => counts[k] > 0);
+                const dot = shown.includes('review') ? BADGE.review.dot : shown.length ? BADGE[shown[0] as BadgeKey].dot : null;
+                const name = [n.label, ...shown.map((k) => `${BADGE[k].text(counts[k])}건`)].join(', ');
+                const also = n.also?.some((p) => location.pathname.startsWith(p)) ?? false;
                 return (
                   <NavLink key={n.to} to={n.to} title={name} aria-label={name}
-                    className={({ isActive }) => `${ITEM} ${isActive ? ACTIVE : INACTIVE}`}>
+                    className={({ isActive }) => `${ITEM} ${isActive || also ? ACTIVE : INACTIVE}`}>
                     {({ isActive }) => (<>
                     <div className="flex items-center gap-space-sm min-w-0">
                       <Icon name={n.icon} />
                       <span className="sb-label font-body-md text-body-md truncate">{n.label}</span>
                     </div>
-                    {b ? (count > 0 && <>
-                      <span className={`sb-label px-space-xs py-0.5 rounded font-label-sm text-label-sm shrink-0 whitespace-nowrap ${b.cls}`}>{b.text(count)}</span>
-                      <span className={`sb-dot ${b.dot}`} aria-hidden="true" />
-                    </>) : <span className={`sb-label font-label-sm text-label-sm shrink-0 ${isActive ? 'text-on-primary-container/70' : 'text-outline'}`}>{n.meta}</span>}
+                    {n.badges ? (shown.length > 0 && <>
+                      <span className="sb-label flex items-center gap-1 shrink-0">
+                        {shown.map((k) => (
+                          <span key={k} className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm whitespace-nowrap ${BADGE[k].cls}`}>{BADGE[k].text(counts[k])}</span>
+                        ))}
+                      </span>
+                      {dot && <span className={`sb-dot ${dot}`} aria-hidden="true" />}
+                    </>) : <span className={`sb-label font-label-sm text-label-sm shrink-0 ${isActive || also ? 'text-on-primary-container/70' : 'text-outline'}`}>{n.meta}</span>}
                     </>)}
                   </NavLink>
                 );
@@ -287,7 +297,10 @@ export default function Layout() {
 
       <div className="shell-body">
         <main className="w-full pt-[4.5rem] pb-20 min-h-screen bg-surface px-space-md md:px-space-xl max-w-[1440px] mx-auto">
-          <Outlet />
+          {/* 업로드 대기열은 화면을 옮겨도 남도록 셸에 둔다(처리 현황 화면이 쓴다) */}
+          <UploadQueueProvider>
+            <Outlet />
+          </UploadQueueProvider>
         </main>
       </div>
       <ChatDock />

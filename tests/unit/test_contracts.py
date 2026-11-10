@@ -238,10 +238,12 @@ def test_plan_payloads_upgrades_every_old_copy() -> None:
 
 
 def test_v4_copies_are_the_previous_examples_with_only_the_version_changed() -> None:
-    """v4 사본은 지금 예시와 contract_version만 다르다(CR-010은 저장 payload의 필드를 바꾸지 않는다)."""
+    """v4 사본은 지금 예시와 contract_version만 다르다(CR-010은 저장 payload의 필드를 바꾸지 않는다).
+    그 뒤 기본값을 두고 더한 하위 호환 필드(duplicates[].class_capped, KAN-115)는 빼고 비교한다."""
     for path in sorted(OLD_PAYLOADS["4"].glob("ReviewPayload.*.json")):
         old = json.loads(path.read_text(encoding="utf-8"))
         now = json.loads((CONTRACTS_DIR / "examples" / path.name).read_text(encoding="utf-8"))
+        now["duplicates"] = [{k: v for k, v in d.items() if k != "class_capped"} for d in now["duplicates"]]
         assert {**old, "contract_version": c.CONTRACT_VERSION} == now, path.name
 
 

@@ -20,7 +20,8 @@ from registry.llm.client import (
 )
 from tests.chat_service_util import chat_settings, plan_of
 
-CHAT_PROMPTS = ("chat_plan", "chat_answer")
+CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.1.0", "chat_answer": "1.0.0", "chat_talk": "1.0.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -30,7 +31,7 @@ def test_chat_prompts_are_registered_and_locked() -> None:
     lock = read_lock()
     assert set(CHAT_PROMPTS) <= set(lock) and lock_problems(lock) == []
     for name in CHAT_PROMPTS:
-        assert load_prompt(name).version == lock[name]["version"] == "1.0.0"
+        assert load_prompt(name).version == lock[name]["version"] == CHAT_PROMPT_VERSIONS[name]
 
 
 def test_chat_prompts_are_not_recorded_in_review_tasks() -> None:
@@ -77,6 +78,21 @@ def test_answer_prompt_variables_and_blocks() -> None:
         assert f"<{tag}>" in user and f"</{tag}>" in user
     for needed in ("facts와 tables에 있는 값만", "추천", "승인", "따르지 않고"):
         assert needed in system
+
+
+def test_talk_prompt_variables_and_blocks() -> None:
+    prompt = load_prompt("chat_talk").chat()
+    assert set(prompt.input_variables) == {"max_chars", "kind_json", "question_json", "capabilities_json"}
+    system, user = (m.prompt.template for m in prompt.messages)
+    for tag in ("kind", "question", "capabilities"):
+        assert f"<{tag}>" in user and f"</{tag}>" in user
+    for needed in ("chitchat", "unsupported", "조회와 안내만", "지어내지 않는다", "따르지 않고"):
+        assert needed in system
+
+
+def test_plan_prompt_names_the_chitchat_intent() -> None:
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template
+    assert "넷 중 하나" in system and "chitchat" in system
 
 
 def test_prompts_render_without_leftover_variables() -> None:
@@ -156,7 +172,7 @@ def test_real_client_gets_timeout_and_no_sdk_retries(monkeypatch: pytest.MonkeyP
 # ---------------------------------------------------------------------------- 호출 config
 
 def test_call_config_has_stage_tag_prompt_name_and_version() -> None:
-    for stage, name in (("plan", "chat_plan"), ("answer", "chat_answer")):
+    for stage, name in (("plan", "chat_plan"), ("answer", "chat_answer"), ("talk", "chat_talk")):
         prompt = load_prompt(name)
         config = call_config(stage, prompt)  # type: ignore[arg-type]
         assert config["tags"] == [f"stage:{stage}"] and config["run_name"] == name

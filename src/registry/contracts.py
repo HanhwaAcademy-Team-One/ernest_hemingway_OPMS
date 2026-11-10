@@ -217,6 +217,8 @@ class DuplicateView(ContractModel):
     score: float
     verdict: Verdict
     capped: bool
+    # 후보 클래스가 문서 클래스와 달라 최대 suspected(KAN-115). 기본값이 있어 하위 호환이고 contract_version은 그대로다
+    class_capped: bool = False
     via: Literal["supplier_part_no", "key_props"]
     supplier_part_source: Literal["input", "document"] | None
     key_values: dict[str, KeyValuePair]
@@ -1463,7 +1465,7 @@ class Health(ContractModel):
     contract_version: Literal["5"] = CONTRACT_VERSION
 
 
-# ---------------------------------------------------------------- 챗봇(KAN-110, D32)
+# ---------------------------------------------------------------- 챗봇(KAN-110, D33)
 # 계약 버전 "5"를 유지한다: 새 모델만 더하는 하위 호환 추가이고 기존 모델·예시는 바뀌지 않는다(CR-013과 같은 방식).
 # 설정(chat_settings.yaml)의 상한은 이 상수 이하여야 한다(chat/settings.py가 교차 검증한다).
 

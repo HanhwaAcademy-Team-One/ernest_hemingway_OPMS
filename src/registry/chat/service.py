@@ -1,7 +1,7 @@
 """챗봇 서비스(PRD-chatbot 6절): 계획 → 실행 → 병합 → 답 → 이동 → 응답 조립. 순수 오케스트레이션이다.
 
 - 의존성은 생성자로 받는다: SkillRegistry, ChatSettings, LLM, ChatReadSource, 시계, 추적기. 저장소·웹 층을 모른다.
-- LLM은 계획(planning.py)과 found 답(answering.py)에서만 부른다. 스킬 선택은 계획 검증을 통과한 것만 실행하고,
+- LLM은 계획(planning.py), found 답과 인사·잡담·범위 밖 답(answering.py)에서만 부른다. 스킬 선택은 계획 검증을 통과한 것만 실행하고,
   outcome·이동·경고는 코드가 정한다. 승인 가능 여부·허용 조치는 스킬이 투영한 서버 값(facts)이며 여기서 판단하지 않는다.
 - 스킬 예외·시간 초과는 그 스킬의 error 결과로 바꾼다(전체를 중단하지 않는다). 계획이 끝내 실패하거나 모델 호출이 실패하면
   outcome="error" 코드 문장이다. 응답은 ChatAskOut 검증을 통과해야 하고, 못 하면 안전한 error 응답으로 바꾼다.
@@ -22,8 +22,8 @@ from pydantic import BaseModel, ValidationError
 
 from registry.chat.answering import (
     Answer, CodeAnswer, ambiguous_answer, answer_found, capability_lines, clarify_answer, empty_answer,
-    error_answer, navigation_ambiguous_answer, plan_failed_answer, policy_id, policy_source, timeout_answer,
-    unsupported_answer,
+    error_answer, navigation_ambiguous_answer, plan_failed_answer, policy_id, policy_source, talk_answer,
+    timeout_answer,
 )
 from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
 from registry.chat.planning import PlanFailed, SkillCall, plan_question
@@ -188,8 +188,8 @@ class ChatService:
         except Exception as exc:  # 모델 호출 실패(타임아웃·연결·거부). 종류만 남긴다
             log.warning("챗봇 계획 호출 실패: %s", type(exc).__name__)
             return self._respond("error", self._code(plan_failed_answer()), [])
-        if plan.intent == "unsupported":
-            return self._respond("unsupported", self._code(unsupported_answer(self._capabilities())), [])
+        if plan.intent in ("chitchat", "unsupported"):
+            return self._talk(plan.intent, body)
         if plan.intent == "clarify":
             return self._respond("ambiguous", self._code(clarify_answer(self._capabilities())), [])
         skill_ids = list(dict.fromkeys(c.skill_id for c in plan.calls))
@@ -197,6 +197,11 @@ class ChatService:
         navigate, ask_again = decide_navigation(merged.outcome, plan.wants_navigation, merged.links)
         outcome: ChatOutcome = "ambiguous" if ask_again else merged.outcome
         return self._respond(outcome, self._answer(body, merged, ask_again), skill_ids, merged, navigate)
+
+    def _talk(self, kind: Literal["chitchat", "unsupported"], body: ChatAskIn) -> ChatAskOut:
+        """인사·잡담은 found(조회는 없지만 정상 답), 범위 밖은 unsupported. 문장은 LLM이 쓰고 코드가 대조한다."""
+        answer = talk_answer(self.llm, self.settings, kind, body.question, self._capabilities(), self.tracer.callbacks())
+        return self._respond("found" if kind == "chitchat" else "unsupported", answer, [])
 
     def _answer(self, body: ChatAskIn, merged: Merged, ask_again: bool) -> Answer:
         if ask_again:

@@ -6,9 +6,9 @@ import { renderApp } from './appStub';
 vi.hoisted(() => vi.stubEnv('VITE_FEATURE_PRODUCTS', 'false'));
 
 describe('제품 화면(플래그 false)', () => {
-  it('제품 메뉴가 없고 /products는 업로드 화면으로 간다', async () => {
+  it('제품 메뉴가 없고 /products는 처리 현황으로 간다(모르는 주소, KAN-114)', async () => {
     const calls = renderApp('/products');
-    expect(await screen.findByText('파일을 끌어다 놓거나 선택하세요')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /제품 \(확장\)/ })).toBeNull();
     expect(screen.queryByText('CP-2200 원심펌프')).toBeNull();
     expect(calls.some((c) => c.path.startsWith('/products'))).toBe(false);

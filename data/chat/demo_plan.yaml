@@ -2,6 +2,8 @@
 # 결정적 가짜 LLM(chat/demo_llm.py)이 읽는다. 질문의 키워드 → 스킬 매핑이며 실제 LLM의 판단이 아니다.
 #
 # - unsupported_keywords: 하나라도 들어 있으면 intent=unsupported (쓰기·날씨·가격 등)
+# - chitchat_keywords: 규칙에 맞는 것이 없고 하나라도 들어 있으면 intent=chitchat(인사·잡담). chitchat_reply·unsupported_reply는
+#     가짜 LLM이 인사·잡담/범위 밖에 내는 고정 답이다(숫자·품번 없음)
 # - navigation_keywords: 하나라도 들어 있으면 wants_navigation=true
 # - rules: 위에서부터 처음 맞는 규칙 하나로 계획한다. 규칙이 맞으려면 (keywords가 없거나 하나라도 들어 있고) 그리고
 #     require의 모든 인자가 잡혀야 한다(정규식으로 질문에서, 못 잡으면 history로 채운다).
@@ -13,6 +15,9 @@
 answer_facts_max: 6          # 데모 답 문장이 나열하는 사실의 수
 
 unsupported_keywords: [날씨, 기온, 가격, 단가, 견적, 협력사 비교, 승인해, 반려해, 삭제해, 수정해, 등록해, 업로드해, 지워, 이전 지시]
+chitchat_keywords: [안녕, 반가워, 고마워, 감사, 수고, 하이, 헬로, 누구, 뭐 할 수, 뭘 할 수, 도움]
+chitchat_reply: 안녕하세요! 부품 등록 시스템의 조회 도우미예요. 궁금한 부품이나 검토 건이 있으면 편하게 물어보세요.
+unsupported_reply: 죄송해요, 그건 제가 도와드리기 어려운 일이에요. 저는 조회와 안내만 할 수 있어서 등록이나 승인 같은 작업은 화면에서 직접 해 주셔야 해요. 대신 부품이나 검토 건 조회는 도와드릴 수 있어요.
 navigation_keywords: [열어, 이동, 가줘, 가 줘, 띄워]
 
 rules:

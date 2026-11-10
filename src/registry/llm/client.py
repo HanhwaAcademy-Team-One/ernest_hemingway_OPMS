@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 PROMPT_NAMES = ("class_mapping", "extract", "extract_retry")  # review_task에 기록되는 프롬프트(prompt_versions)
-AGENT_PROMPT_NAMES = ("ontology_proposal", "chat_plan", "chat_answer")  # 그래프 밖 서비스(온톨로지 제안·챗봇)의 프롬프트. prompt_versions()에 넣지 않는다(E27)
+AGENT_PROMPT_NAMES = ("ontology_proposal", "chat_plan", "chat_answer", "chat_talk")  # 그래프 밖 서비스(온톨로지 제안·챗봇)의 프롬프트. prompt_versions()에 넣지 않는다(E27)
 LOCKED_PROMPT_NAMES = (*PROMPT_NAMES, *AGENT_PROMPT_NAMES)  # versions.lock이 잠그는 프롬프트
 VERSIONS_LOCK = PROMPT_DIR / "versions.lock"
 REJECTED_PARAM = re.compile(r"Unsupported (?:value|parameter): '(\w+)'")

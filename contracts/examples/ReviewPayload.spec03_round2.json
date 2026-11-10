@@ -258,6 +258,7 @@
       "score": 1.0,
       "verdict": "confirmed",
       "capped": false,
+      "class_capped": false,
       "via": "key_props",
       "supplier_part_source": null,
       "key_values": {
@@ -293,6 +294,7 @@
       "score": 0.75,
       "verdict": "suspected",
       "capped": false,
+      "class_capped": true,
       "via": "key_props",
       "supplier_part_source": null,
       "key_values": {

@@ -90,7 +90,7 @@ describe('제안 목록(A-33)', () => {
     const rows = await screen.findAllByTestId('proposal-row');
     expect(rows).toHaveLength(2);
     expect(calls[0]?.path).toBe('/ontology-proposals?page=1');
-    expect(within(rows[0] as HTMLElement).getByText('평와셔')).toBeInTheDocument();
+    expect(within(rows[0] as HTMLElement).getByText('스프링핀')).toBeInTheDocument();
     expect(within(rows[0] as HTMLElement).getByText('판단 대기')).toBeInTheDocument();
     expect(within(rows[1] as HTMLElement).getByText('등록 승인 · 반영 대기')).toBeInTheDocument();
     expect(within(rows[1] as HTMLElement).getByText('경고 1')).toBeInTheDocument();

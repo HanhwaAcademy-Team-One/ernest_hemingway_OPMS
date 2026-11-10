@@ -37,7 +37,7 @@ export default function VersionsPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-space-xl">
-      <PageHeader tag="ONTOLOGY" title="스키마 버전" sub="sync로 기록된 온톨로지 버전. 읽기 전용" />
+      <PageHeader tag="ONTOLOGY" title="스키마 버전" />
       <ErrorBanner error={error} />
 
       <div className="bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-wrap items-end gap-space-md">

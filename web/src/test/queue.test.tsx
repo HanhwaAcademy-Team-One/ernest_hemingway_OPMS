@@ -1,18 +1,17 @@
-// 검토 대기 화면(S-03, CR-004 5.1절·7.3절 W1). 탭·묶음·필터·정렬·개수·쪽 나눔은 서버(A-21) 값이고,
+// 처리 현황의 검토 대기 보기(KAN-114, 예전 검토 대기 화면 S-03, CR-004 5.1절·7.3절 W1). 탭·묶음·필터·정렬·개수·쪽 나눔은 서버(A-21) 값이고,
 // 화면은 쿼리를 보내고 받은 값을 그리기만 하는지 본다. 응답은 계약 예시(ReviewQueuePage.example)를 고쳐 쓴다.
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { AgentAssessment, DocumentView, ReasonItem, ReviewQueueCounts, ReviewQueuePage as QueuePage, ReviewReasons, SupplierView } from '../contract.gen';
-import ReviewQueuePage from '../pages/ReviewQueuePage';
+import type { AgentAssessment, DocumentView, ReasonItem, ReviewQueueCounts, ReviewQueuePage as QueuePage, ReviewReasons } from '../contract.gen';
+import QueueView from '../pages/status/QueueView';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
 const base = example<QueuePage>('ReviewQueuePage.example');
 const [blockedDoc, linkDoc] = base.items as [DocumentView, DocumentView];
 const blockedReasons = blockedDoc.review_reasons as ReviewReasons;
 const linkReasons = linkDoc.review_reasons as ReviewReasons;
-const suppliers: SupplierView[] = [{ code: 'SupplierB', name: 'B 정밀' }];
 
 const docOf = (n: number, extra: Partial<DocumentView> = {}): DocumentView => ({
   ...blockedDoc, doc_id: `01JBX3K7PZ8D2F4H6J8K0M2N${String(n).padStart(2, '0')}`, doc_no: `doc-01${n}`,
@@ -25,10 +24,9 @@ const pageOf = (items: DocumentView[], extra: Partial<QueuePage> = {}, counts: P
 async function renderQueue(replies: Reply[], path = '/review'): Promise<Call[]> {
   const calls = stubApi([
     ['GET', /^\/review-queue/, replies],
-    ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
-    ['GET', /^\/suppliers$/, [{ body: suppliers, def: 'SupplierView[]' }]]
-  ]);
-  render(<MemoryRouter initialEntries={[path]}><ReviewQueuePage /></MemoryRouter>);
+    ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]]
+  ]); // 협력사 목록(A-14)은 읽지 않는다(KAN-114 협력사 필터 삭제). 대역에 없으므로 부르면 테스트가 실패한다
+  render(<MemoryRouter initialEntries={[path]}><QueueView refreshKey={0} /></MemoryRouter>);
   await waitFor(() => expect(queries(calls)).toHaveLength(1));
   return calls;
 }
@@ -46,9 +44,9 @@ describe('검토 대기 탭·개수(D13)', () => {
     expect(screen.getByText('재확인 필요 9건')).toBeInTheDocument();
   });
 
-  it('주소의 매개변수를 첫 요청에 그대로 보낸다(새로 고쳐도 남는다)', async () => {
+  it('주소의 매개변수를 첫 요청에 그대로 보낸다(새로 고쳐도 남는다). 예전 주소의 supplier는 싣지 않는다(KAN-114)', async () => {
     const calls = await renderQueue([pageOf([linkDoc])], '/review?tab=approvable&group=link_required&class=Bolt&supplier=SupplierB&order=newest&page=2');
-    expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required&class=Bolt&supplier=SupplierB&order=newest&page=2');
+    expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required&class=Bolt&order=newest&page=2');
     expect(await screen.findByRole('tab', { name: /^승인 가능/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('정렬')).toHaveValue('newest');
   });
@@ -136,14 +134,14 @@ describe('행(D14·D15·D1)', () => {
     expect(chips.getByText('+2')).toHaveAttribute('title', '이름 d, 이름 e');
   });
 
-  it('1순위 후보의 품번·라벨·판정·점수를 보이고, 없으면 후보 없음', async () => {
-    const none = docOf(4, { review_reasons: { ...blockedReasons, top_duplicate: null, duplicate_count: 0 } });
-    await renderQueue([pageOf([linkDoc, none])]);
-    const top = within(within(rowOf(linkDoc.filename)).getByLabelText('1순위 후보'));
-    expect(top.getByText('P-00000000001')).toBeInTheDocument();
-    expect(top.getByText('육각볼트 M8 30mm SUS304 아연도금')).toBeInTheDocument();
-    expect(top.getByText('확정 중복 100%')).toBeInTheDocument();
-    expect(within(rowOf('queue_4.txt')).getByText('후보 없음')).toBeInTheDocument();
+  it('칸은 검토 건·파일명·검토 사유·업로드 일시·작업이고, 칸 설정 단추가 없다(KAN-114: 1순위 후보·협력사·라운드 삭제)', async () => {
+    await renderQueue([pageOf([linkDoc])]);
+    await screen.findByText(linkDoc.filename);
+    const head = screen.getByRole('table').querySelector('thead') as HTMLElement; // 묶음 소제목 줄(th colgroup)은 빼고 머리 줄만 본다
+    expect(within(head).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['검토 건', '파일명', '검토 사유', '업로드 일시', '작업']);
+    expect(rowOf(linkDoc.filename).children).toHaveLength(5);
+    expect(screen.queryByLabelText('1순위 후보')).toBeNull();
+    expect(screen.queryByRole('button', { name: '칸' })).toBeNull();
   });
 
   it('재확인 배지는 새 품번 수와 title(품번, 넘치면 외 n)을 보인다', async () => {
@@ -161,9 +159,11 @@ describe('행(D14·D15·D1)', () => {
     expect(within(rowOf(linkDoc.filename)).queryByText('직전 요청 반영 안 됨')).toBeNull();
   });
 
-  it('검토하기는 그 검토 건 화면으로 간다', async () => {
+  it('검토하기와 파일명은 그 검토 건 화면으로 간다', async () => {
     await renderQueue([pageOf([linkDoc])]);
-    expect(within(rowOf(linkDoc.filename)).getByRole('link', { name: '검토하기' })).toHaveAttribute('href', `/review/${linkDoc.review_id}`);
+    const row = within(rowOf(linkDoc.filename));
+    expect(row.getByRole('link', { name: '검토하기' })).toHaveAttribute('href', `/review/${linkDoc.review_id}`);
+    expect(row.getByRole('link', { name: linkDoc.filename })).toHaveAttribute('href', `/review/${linkDoc.review_id}`); // KAN-114
   });
 });
 
@@ -214,19 +214,25 @@ describe('에이전트 판정(CR-013)', () => {
 });
 
 describe('필터·정렬', () => {
-  it('클래스·협력사·정렬을 바꾸면 쿼리를 바꾸고 1쪽으로 간다', async () => {
+  it('클래스·정렬을 바꾸면 쿼리를 바꾸고 1쪽으로 간다', async () => {
     const calls = await renderQueue([pageOf(base.items)], '/review?page=2');
     const user = userEvent.setup();
     await screen.findByRole('option', { name: /볼트 \(Bolt\)/ });
     await user.selectOptions(screen.getByLabelText('클래스'), 'Bolt');
     await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt'));
-    await screen.findByRole('option', { name: /B 정밀/ });
-    await user.selectOptions(screen.getByLabelText('협력사'), 'SupplierB');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt&supplier=SupplierB'));
     await user.selectOptions(screen.getByLabelText('정렬'), 'newest');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt&supplier=SupplierB&order=newest'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt&order=newest'));
     await user.selectOptions(screen.getByLabelText('클래스'), '');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?supplier=SupplierB&order=newest'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?order=newest'));
+  });
+
+  it('필터는 묶음·클래스·정렬이고 협력사 필터가 없다(KAN-114)', async () => {
+    await renderQueue([pageOf(base.items)]);
+    await screen.findByText(blockedDoc.filename);
+    expect(screen.getByLabelText('묶음')).toBeInTheDocument();
+    expect(screen.getByLabelText('클래스')).toBeInTheDocument();
+    expect(screen.getByLabelText('정렬')).toBeInTheDocument();
+    expect(screen.queryByLabelText('협력사')).toBeNull();
   });
 
   it('클래스 선택 상자는 A-15 트리를 상위부터 펼친다', async () => {

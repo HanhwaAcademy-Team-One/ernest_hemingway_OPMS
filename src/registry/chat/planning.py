@@ -40,7 +40,7 @@ class SkillCall(BaseModel):
 class ChatPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    intent: Literal["skills", "unsupported", "clarify"]
+    intent: Literal["skills", "chitchat", "unsupported", "clarify"]
     calls: list[SkillCall]  # intent == "skills"일 때만 비어 있지 않다
     wants_navigation: bool  # 사용자가 "열어줘·이동해줘"처럼 명시적으로 이동을 요청했는가
 
