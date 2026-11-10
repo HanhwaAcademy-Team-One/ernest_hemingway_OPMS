@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_10_supplier_pn_sr1260.xlsx",
+  "inputs": {
+    "supplier": "SupplierC",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 60,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000007",
+  "note": "문서의 협력사 품번 SR-1260(P-00000000007)과 속성이 모두 같음"
+}

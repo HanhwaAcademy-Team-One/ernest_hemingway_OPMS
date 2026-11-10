@@ -1,0 +1,11 @@
+{
+  "source": "samples/sample_24_price_notice.txt",
+  "inputs": {
+    "supplier": "SupplierD",
+    "supplier_part_no": null
+  },
+  "class_code": null,
+  "props": {},
+  "same_part_as": null,
+  "note": "부품 문서 아님"
+}

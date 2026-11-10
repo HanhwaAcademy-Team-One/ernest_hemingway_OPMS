@@ -1,0 +1,20 @@
+{
+  "source": "samples/sample_05_new_flange_en.xlsx",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "threadSize": "M6",
+    "pitch": 1.0,
+    "length": 20,
+    "material": "SUS316",
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "A4-70",
+    "widthAcrossFlats": null,
+    "flangeDiameter": 13.6
+  },
+  "same_part_as": null,
+  "note": "영문 플랜지볼트, 생지=Plain, 신규"
+}

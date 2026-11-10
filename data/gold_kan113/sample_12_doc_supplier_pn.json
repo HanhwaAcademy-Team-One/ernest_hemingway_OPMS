@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_12_doc_supplier_pn.md",
+  "inputs": {
+    "supplier": "SupplierD",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M16",
+    "pitch": 2.0,
+    "length": 100,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincChromate",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000009",
+  "note": "문서의 협력사 품번 DH-16100(P-00000000009)과 속성이 모두 같음"
+}

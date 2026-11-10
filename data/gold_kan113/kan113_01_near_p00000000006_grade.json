@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113/kan113_01_near_p00000000006_grade.md",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "length": 50,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincChromate",
+    "strengthGrade": "A2-80",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "P-00000000006과 강도 등급만 다름 → 다른 부품(약점: 강도 등급이 중복 키에 없음)"
+}

@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_16_m8_pitch_warning.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M8",
+    "pitch": 1.5,
+    "length": 35,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "M8에 피치 1.5(문서값 그대로, 경고), 신규"
+}

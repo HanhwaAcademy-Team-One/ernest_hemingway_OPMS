@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113/kan113_03_near_p00000000007_pitch.md",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.5,
+    "length": 60,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "P-00000000007과 피치만 다름(가는 나사) → 다른 부품"
+}

@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_18_inch_length.md",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M6",
+    "pitch": 1.0,
+    "length": 19.99,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000004",
+  "note": "0.787 inch = 19.99 mm(허용 오차 안), 같은 부품"
+}

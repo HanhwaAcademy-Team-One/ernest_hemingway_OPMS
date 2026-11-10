@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_07_dup_p00000000007_en.xlsx",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 60,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000007",
+  "note": "영문 표기"
+}

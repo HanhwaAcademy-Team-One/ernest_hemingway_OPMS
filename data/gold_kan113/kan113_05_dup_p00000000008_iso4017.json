@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113/kan113_05_dup_p00000000008_iso4017.md",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 80,
+    "material": "SCM435",
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "12.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000008",
+  "note": "ISO 4017 표기(영문), 같은 부품"
+}

@@ -238,3 +238,34 @@ def test_target_with_shared_ops_keeps_rows_in_one_db_and_does_not_close_it(tmp_p
         assert not (tmp_path / "unused").exists()  # 임시 파일을 만들지 않았다
     finally:
         shared.close()
+
+
+def test_run_eval_dataset_defaults_to_v0_and_goes_into_metadata() -> None:
+    """KAN-113: 정답이 바뀐 gold는 새 데이터셋으로 올리고 run_eval --dataset으로 고른다. 메타데이터에도 그 이름이 남는다."""
+    from eval.build_dataset import DATASET
+
+    assert run_eval.parse_args([]).dataset == DATASET
+    args = run_eval.parse_args(["--dataset", "spec-extraction-kan113"])
+    assert args.dataset == "spec-extraction-kan113"
+    assert run_eval.experiment_metadata(settings_with(), "0.9.0", args)["dataset"] == "spec-extraction-kan113"
+
+
+def test_run_eval_takes_several_splits_and_a_seed_dir() -> None:
+    """KAN-113: 기존 smoke와 새 kan113 split을 함께 돌리고, 평가 DB 시드를 data/seed_kan113으로 맞춘다."""
+    args = run_eval.parse_args(["--split", "smoke", "kan113", "--seed-dir", "data/seed_kan113"])
+    assert args.split == ["smoke", "kan113"]
+    meta = run_eval.experiment_metadata(settings_with(), "0.9.0", args)
+    assert meta["split"] == "smoke,kan113" and meta["seed_dir"] == "data/seed_kan113"
+    assert run_eval.parse_args([]).split == ["smoke"]
+
+
+def test_kan113_seed_passes_the_seed_check() -> None:
+    """data/seed_kan113(data/seed + data/demo_seed + 보통 나사 피치)이 지금 온톨로지의 시드 검사를 통과한다."""
+    from registry.config import PROJECT_ROOT
+    from registry.ontology.compile import compile_ontology
+    from registry.stores.seed import plan_seed
+
+    settings = settings_with()
+    compiled = compile_ontology(PROJECT_ROOT / settings.ONTOLOGY_DIR, issue_levels=settings.issue_levels)
+    plan = plan_seed(compiled, PROJECT_ROOT / "data" / "seed_kan113")
+    assert len(plan.parts) == 15

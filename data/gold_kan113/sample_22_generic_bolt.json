@@ -1,0 +1,11 @@
+{
+  "source": "samples/sample_22_generic_bolt.txt",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {},
+  "same_part_as": null,
+  "note": "'볼트'만 적힘 → 저신뢰(spec_06과 같은 관례: 클래스 후보 HexBolt, 추출 전에 멈춤)"
+}

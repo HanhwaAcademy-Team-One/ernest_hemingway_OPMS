@@ -1,0 +1,20 @@
+{
+  "source": "samples/sample_04_new_flange_kv.md",
+  "inputs": {
+    "supplier": "SupplierC",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "length": 25,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null,
+    "flangeDiameter": 21
+  },
+  "same_part_as": null,
+  "note": "신규 플랜지볼트"
+}

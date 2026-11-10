@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_19_missing_material.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "length": 60,
+    "material": null,
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "8.8",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "재질 누락(필수), 신규"
+}

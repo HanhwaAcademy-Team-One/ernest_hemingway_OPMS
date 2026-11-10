@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_17_ambiguous_material.txt",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "length": 30,
+    "material": null,
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "재질 '스텐'(강종 미상) → 값 없음(모호), 신규"
+}

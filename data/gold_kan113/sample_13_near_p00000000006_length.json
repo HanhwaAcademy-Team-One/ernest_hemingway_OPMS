@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_13_near_p00000000006_length.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "length": 50.1,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincChromate",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000006",
+  "note": "길이 50.1(허용 오차 0.2 안), 같은 부품"
+}

@@ -1,0 +1,6 @@
+# KAN-113 평가 시드의 협력사(data/seed + data/demo_seed)
+suppliers:
+  SupplierA: {name: 가상 협력사 A}
+  SupplierB: {name: 가상 협력사 B}
+  SupplierC: {name: 가상 협력사 C}
+  SupplierD: {name: 가상 협력사 D}

@@ -1,0 +1,62 @@
+# KAN-113 비교 실험용 평가 시드(평가 Neo4j 전용, registry eval prepare --seed-dir data/seed_kan113).
+# data/seed 3건 + data/demo_seed 12건을 그대로 합쳤다. demo_seed에는 피치가 없어 0.9.0(피치 필수, D30) 시드 검사를 통과하지 못하므로
+# 나사 규격의 보통 나사 피치(ontology pitch 표의 Coarse, D28 관례)를 넣었다(KAN-115 6414969의 값과 같다).
+# 실험을 고정하기 위한 사본이다. data/seed·data/demo_seed가 바뀌어도 이 파일은 실험 기록과 함께 그대로 둔다.
+parts:
+  - part_no: P-00000000001
+    class: HexBolt
+    props: {threadSize: M8, pitch: 1.25, length: 30, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
+    supplier_parts:
+      - {supplier: SupplierB, supplier_part_no: HB-0830}
+  - part_no: P-00000000002
+    class: HexBolt
+    props: {threadSize: M10, pitch: 1.5, length: 40, material: SCM435, surfaceTreatment: Plain, strengthGrade: "10.9"}
+  - part_no: P-00000000003
+    class: HexFlangeBolt
+    props: {threadSize: M8, pitch: 1.25, length: 25, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 17}
+  - part_no: P-00000000004
+    class: HexBolt
+    props: {threadSize: M6, pitch: 1.0, length: 20, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
+    supplier_parts:
+      - {supplier: SupplierA, supplier_part_no: GF-0620}
+  - part_no: P-00000000005
+    class: HexBolt
+    props: {threadSize: M6, pitch: 1.0, length: 25, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80}
+  - part_no: P-00000000006
+    class: HexBolt
+    props: {threadSize: M10, pitch: 1.5, length: 50, material: SUS304, surfaceTreatment: ZincChromate, strengthGrade: A2-70}
+  - part_no: P-00000000007
+    class: HexBolt
+    props: {threadSize: M12, pitch: 1.75, length: 60, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10.9"}
+    supplier_parts:
+      - {supplier: SupplierC, supplier_part_no: SR-1260}
+  - part_no: P-00000000008
+    class: HexBolt
+    props: {threadSize: M12, pitch: 1.75, length: 80, material: SCM435, surfaceTreatment: Plain, strengthGrade: "12.9"}
+  - part_no: P-00000000009
+    class: HexBolt
+    props: {threadSize: M16, pitch: 2.0, length: 100, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10.9"}
+    supplier_parts:
+      - {supplier: SupplierD, supplier_part_no: DH-16100}
+  - part_no: P-00000000010
+    class: HexBolt
+    props: {threadSize: M5, pitch: 0.8, length: 16, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70}
+  - part_no: P-00000000011
+    class: HexBolt
+    props: {threadSize: M20, pitch: 2.5, length: 120, material: SCM435, surfaceTreatment: Plain, strengthGrade: "8.8"}
+  - part_no: P-00000000012
+    class: HexFlangeBolt
+    props: {threadSize: M6, pitch: 1.0, length: 16, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 13.6}
+    supplier_parts:
+      - {supplier: SupplierA, supplier_part_no: GF-F0616}
+  - part_no: P-00000000013
+    class: HexFlangeBolt
+    props: {threadSize: M10, pitch: 1.5, length: 30, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10.9", flangeDiameter: 21.8}
+  - part_no: P-00000000014
+    class: HexFlangeBolt
+    props: {threadSize: M12, pitch: 1.75, length: 35, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10.9", flangeDiameter: 25.5}
+    supplier_parts:
+      - {supplier: SupplierC, supplier_part_no: SR-F1235}
+  - part_no: P-00000000015
+    class: HexFlangeBolt
+    props: {threadSize: M8, pitch: 1.25, length: 40, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80, flangeDiameter: 17}

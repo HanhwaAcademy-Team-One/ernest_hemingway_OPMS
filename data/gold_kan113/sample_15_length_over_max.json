@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_15_length_over_max.md",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M20",
+    "pitch": 2.5,
+    "length": 350,
+    "material": "SCM435",
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "8.8",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "길이 350(경고), 신규"
+}

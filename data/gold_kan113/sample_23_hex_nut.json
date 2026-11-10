@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_23_hex_nut.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexNut",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": null,
+    "widthAcrossFlats": null,
+    "nutHeight": null
+  },
+  "same_part_as": null,
+  "note": "육각너트, 강도 등급 누락(필수), 신규"
+}

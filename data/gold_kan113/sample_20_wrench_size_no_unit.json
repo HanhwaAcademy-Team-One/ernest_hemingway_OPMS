@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_20_wrench_size_no_unit.xlsx",
+  "inputs": {
+    "supplier": "SupplierB",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 80,
+    "material": "SCM435",
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "12.9",
+    "widthAcrossFlats": 19
+  },
+  "same_part_as": "P-00000000008",
+  "note": "이면폭 19(단위 없음), 같은 부품"
+}

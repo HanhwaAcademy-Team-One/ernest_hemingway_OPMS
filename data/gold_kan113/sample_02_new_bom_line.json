@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_02_new_bom_line.txt",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 40,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincChromate",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "BOM 한 줄, 신규"
+}

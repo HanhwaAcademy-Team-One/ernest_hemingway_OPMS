@@ -1,0 +1,19 @@
+{
+  "source": "samples/sample_21_thread_as_mm.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 50,
+    "material": "SUS304",
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "나사 지름 12mm → M12, 신규"
+}

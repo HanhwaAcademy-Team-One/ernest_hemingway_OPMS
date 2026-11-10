@@ -85,3 +85,13 @@ def test_low_confidence_spec_expects_no_props() -> None:
     assert ref["props"] == {}
     assert score(prop_accuracy({"props": {}}, ref), "prop_accuracy") == 1.0
     assert score(prop_accuracy({"props": {"length": 3}}, ref), "prop_accuracy") == 0.0
+
+
+def test_fields_missing_from_the_answer_are_not_scored() -> None:
+    """KAN-113 data/gold_kan113은 이슈 코드·중복 판정 기대값을 적지 않는다. 그 평가자는 점수를 내지 않는다."""
+    from eval.evaluators import duplicate_verdict_accuracy, issue_f1
+
+    out = {"issue_codes": ["low_confidence:-"], "duplicate_of": "P-00000000001", "duplicate_verdict": "confirmed"}
+    ref = {"class_code": "HexBolt", "props": {}, "same_part_as": None}
+    assert issue_f1(out, ref)["score"] is None
+    assert duplicate_verdict_accuracy(out, ref)["score"] is None

@@ -1,0 +1,20 @@
+{
+  "source": "samples/sample_09_dup_p00000000014_flange.md",
+  "inputs": {
+    "supplier": "SupplierC",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 35,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null,
+    "flangeDiameter": 25.5
+  },
+  "same_part_as": "P-00000000014",
+  "note": "전장·플랜지 경 표기"
+}

@@ -1,0 +1,20 @@
+{
+  "source": "samples_kan113/kan113_02_near_p00000000006_class.md",
+  "inputs": {
+    "supplier": null,
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "length": 50,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincChromate",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null,
+    "flangeDiameter": 21.8
+  },
+  "same_part_as": null,
+  "note": "P-00000000006과 클래스만 다름 → 다른 부품(약점: 후보 비교에서 클래스를 안 봄)"
+}
