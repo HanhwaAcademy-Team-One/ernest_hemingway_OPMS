@@ -15,6 +15,7 @@ from registry.chat.answering import (
     navigation_ambiguous_answer, pick_suggestions, plan_failed_answer, policy_id, policy_source, suggestion_line,
     timeout_answer, unsupported_answer,
 )
+from registry.chat.tidy import tidy_answer
 from registry.llm.client import load_prompt
 from tests.chat_service_util import chat_schemas, chat_settings, draft_of, fact, link, table  # noqa: F401
 from tests.fakes import FakeLLM
@@ -57,7 +58,7 @@ def test_verified_llm_sentence_is_used_with_the_union_of_data_sources() -> None:
 def test_hallucinated_count_is_replaced_by_a_code_sentence() -> None:
     answer = ask(llm_of("검토 대기는 7건입니다."))
     assert "7건" not in answer.text and answer.policy_reference == "answer_fallback"
-    assert answer.text.startswith("검토 대기 건수: 2") and "검토 대기 건수: 2" in answer.text
+    assert answer.text.startswith("조회 결과를 알려 드려요.\n\n• 검토 대기 건수: 2")
     assert answer.source_ids == [A, B, policy_id("answer_fallback")]
 
 
@@ -173,12 +174,13 @@ def test_policy_source_is_server_made() -> None:
 def test_found_fallback_lists_facts_and_first_column_values_without_pointing_at_a_table() -> None:
     code = found_answer(FACTS, TABLES, CALL)
     assert code.reference == "answer_fallback"
-    assert code.text == "검토 대기 건수: 2, 승인 가능 건수: 1. 검토 대기 목록: rv-0003, rv-0009."
+    assert code.text == "조회 결과를 알려 드려요.\n\n• 검토 대기 건수: 2\n• 승인 가능 건수: 1\n• 검토 대기 목록: rv-0003, rv-0009"
 
 
 def test_found_fallback_previews_only_the_configured_rows_and_summarizes_the_rest() -> None:
     code = found_answer([fact("검토 대기 전체", 9, A)], [big_table(9)], CALL)
-    assert code.text == "검토 대기 전체: 9. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건."
+    assert code.text == ("조회 결과를 알려 드려요.\n\n• 검토 대기 전체: 9\n"
+                         "• 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건")
     assert "승인 가능" not in code.text  # 둘째 열은 말하지 않는다
 
 
@@ -195,20 +197,21 @@ def test_found_fallback_marks_truncated_tables_as_partial() -> None:
     cut = big_table(9).model_copy(update={"truncated": True})
     assert "외 4건 이상" in found_answer([], [cut], CALL).text
     short = TABLES[0].model_copy(update={"truncated": True})
-    assert found_answer([], [short], CALL).text.endswith("rv-0009 등.")
+    assert found_answer([], [short], CALL).text.endswith("• 검토 대기 목록: rv-0003, rv-0009 등")
 
 
 def test_found_fallback_handles_an_empty_table_and_no_data() -> None:
     empty = table("후보", ["번호"], [], B)
-    assert found_answer([], [empty], CALL).text == "후보: 해당 항목이 없습니다."
-    assert found_answer([], [], CALL).text == "조회 결과가 있습니다."
+    assert found_answer([], [empty], CALL).text == "조회 결과를 알려 드려요.\n\n• 후보: 해당 항목이 없어요"
+    assert found_answer([], [], CALL).text == "조회 결과가 있어요."
 
 
 def test_button_sentence_appears_only_when_links_exist() -> None:
     with_links = found_answer(FACTS, TABLES, CALL, LINKS).text
     without = found_answer(FACTS, TABLES, CALL).text
-    assert with_links.endswith(LINK_SENTENCE) and LINK_SENTENCE == "자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다."
-    assert "버튼" not in without and without == with_links[: -len(LINK_SENTENCE) - 1]
+    assert with_links.endswith(f"\n\n{LINK_SENTENCE}") and LINK_SENTENCE == "자세한 내용은 아래 버튼으로 볼 수 있어요."
+    assert "버튼" not in without and without == with_links[: -len(LINK_SENTENCE) - 2]
+    assert found_answer([], [], CALL, LINKS).text == f"조회 결과가 있어요.\n{LINK_SENTENCE}"  # 글머리가 없으면 한 줄 아래에 붙는다
 
 
 def test_no_code_sentence_points_at_a_table() -> None:
@@ -236,7 +239,7 @@ def test_llm_sentence_pointing_at_a_table_is_replaced() -> None:
 
 def test_button_sentence_is_added_when_links_exist_and_the_llm_left_it_out() -> None:
     answer = ask(llm_of("검토 대기는 2건입니다."), links=LINKS)
-    assert answer.text == f"검토 대기는 2건입니다. {LINK_SENTENCE}" and answer.policy_reference is None
+    assert answer.text == f"검토 대기는 2건입니다.\n\n{LINK_SENTENCE}" and answer.policy_reference is None
 
 
 def test_button_sentence_from_the_llm_is_not_duplicated() -> None:
@@ -289,41 +292,43 @@ def test_empty_sentence_echoes_the_condition_and_suggests_a_change() -> None:
     code = empty_answer(["클래스 'Washer'로 등록된 부품이 없습니다.", None, "클래스 'Washer'로 등록된 부품이 없습니다."])
     assert code.reference == "empty_result"
     assert code.text.count("Washer") == 1  # 같은 사유는 한 번만
-    assert code.text.startswith("조건에 맞는 결과가 없습니다.") and "조건을 바꾸거나" in code.text
+    assert code.text == "조건에 맞는 결과가 없어요.\n클래스 'Washer'로 등록된 부품이 없습니다.\n\n조건을 바꿔서 다시 물어봐 주세요."
     assert "실패" not in code.text
 
 
 def test_empty_sentence_without_reason_and_with_partial_failure() -> None:
-    assert "조회 조건" not in empty_answer([]).text
-    assert "일부 조회는 실패했습니다" in empty_answer([], partial=True).text
+    assert empty_answer([]).text == "조건에 맞는 결과가 없어요.\n조건을 바꿔서 다시 물어봐 주세요."  # 사유가 없으면 두 줄
+    assert "일부 조회는 실패했어요" in empty_answer([], partial=True).text
 
 
 def test_error_sentence_says_could_not_look_up_not_none() -> None:
     code = error_answer(["저장소에 연결하지 못했습니다."])
     assert code.reference == "source_error"
-    assert code.text.startswith("조회하지 못했습니다.") and "저장소에 연결하지 못했습니다." in code.text
+    assert code.text == "조회하지 못했어요.\n저장소에 연결하지 못했습니다.\n\n잠시 후 다시 시도해 주세요."
     assert "없습니다" not in code.text and "0건" not in code.text
-    assert "없습니다" not in error_answer([]).text
+    assert error_answer([]).text == "조회하지 못했어요.\n잠시 후 다시 시도해 주세요." and "없" not in error_answer([]).text
 
 
 def test_ambiguous_sentence_shows_a_few_candidates_instead_of_pointing_below() -> None:
     cand = table("후보 부품", ["품번", "이름"], [[f"B-{i}", "볼트"] for i in range(1, 8)], B)
     text = ambiguous_answer(["'볼트'에 맞는 부품이 여러 개입니다."], False, [cand], CALL.answer_preview_rows).text
-    assert text == "'볼트'에 맞는 부품이 여러 개입니다. 후보 부품: B-1, B-2, B-3, B-4, B-5 외 2건. 어느 것인지 알려 주세요."
+    assert text == ("'볼트'에 맞는 부품이 여러 개입니다.\n\n• 후보 부품: B-1, B-2, B-3, B-4, B-5 외 2건\n\n"
+                    "어느 것인지 알려 주세요.")
 
 
 def test_ambiguous_sentence_asks_which_one() -> None:
-    assert "여럿" in ambiguous_answer([]).text and "알려 주세요" in ambiguous_answer([]).text
-    assert ambiguous_answer(["'볼트'에 맞는 부품이 여러 개입니다."]).text.startswith("'볼트'에 맞는 부품이 여러 개입니다.")
-    assert "일부 조회는 실패했습니다" in ambiguous_answer([], partial=True).text
+    assert ambiguous_answer([]).text == "질문에 맞는 대상이 여럿이에요.\n어느 것인지 알려 주세요."
+    assert ambiguous_answer(["'볼트'에 맞는 부품이 여러 개입니다."]).text.startswith("'볼트'에 맞는 부품이 여러 개입니다.\n")
+    assert "일부 조회는 실패했어요" in ambiguous_answer([], partial=True).text
     assert ambiguous_answer([]).reference == "ambiguous"
 
 
 def test_navigation_ambiguous_sentence_lists_choices() -> None:
     code = navigation_ambiguous_answer(["검토 건 열기", "문서 열기"], CALL.answer_preview_facts)
-    assert "검토 건 열기, 문서 열기" in code.text and code.reference == "navigation_ambiguous" and "외" not in code.text
+    assert code.text == ("이동할 수 있는 화면이 여럿이에요.\n\n• 검토 건 열기\n• 문서 열기\n\n어느 화면으로 갈지 알려 주세요.")
+    assert code.reference == "navigation_ambiguous" and "외" not in code.text
     capped = navigation_ambiguous_answer([f"화면{i}" for i in range(6)], 4)
-    assert "화면3 외 2개" in capped.text and "화면4" not in capped.text
+    assert "• 화면3\n• 외 2개\n" in capped.text and "화면4" not in capped.text
 
 
 SUGGESTIONS = ["부품 등록은 어떻게 해?", "검토 대기 알려줘", "rv-0003 승인할 수 있어?", "클래스 계층 알려줘", "문서 목록 알려줘"]
@@ -354,24 +359,24 @@ def test_suggestion_line_is_one_short_line() -> None:
 def test_unsupported_sentence_is_short_with_one_example_line() -> None:
     code = unsupported_answer(SUGGESTIONS[:3])
     assert code.reference == "unsupported"
-    assert code.text.startswith("조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
-    assert "지금 물어볼 수 있는 것" not in code.text and len(code.text.splitlines()) == 2
+    assert code.text.startswith("그건 도와드리기 어려워요.\n조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
+    assert "지금 물어볼 수 있는 것" not in code.text and len(code.text.splitlines()) == 3
     assert unsupported_answer([]).text == unsupported_answer([]).text.strip() and "이렇게 물어보세요" not in unsupported_answer([]).text
 
 
 def test_greeting_sentence_is_short_with_one_example_line() -> None:
     code = greeting_answer(SUGGESTIONS[:2])
-    assert code.reference == "chitchat" and code.text.startswith("안녕하세요.") and len(code.text.splitlines()) == 2
+    assert code.reference == "chitchat" and code.text.startswith("안녕하세요!") and len(code.text.splitlines()) == 2
     assert "이렇게 물어보세요: ‘부품 등록은 어떻게 해?’ · ‘검토 대기 알려줘’" in code.text
 
 
 def test_clarify_sentence_asks_for_a_target() -> None:
     code = clarify_answer(SUGGESTIONS[:3])
     assert code.reference == "clarify" and "대상" in code.text and "이렇게 물어보세요: ‘부품 등록은 어떻게 해?’" in code.text
-    assert len(code.text.splitlines()) == 2
+    assert code.text.startswith("무엇을 알고 싶은지 정하기 어려워요.\n대상(") and len(code.text.splitlines()) == 3
 
 
 def test_timeout_and_plan_failed_sentences() -> None:
-    assert timeout_answer().text == TIMEOUT_SENTENCE == "응답이 지연되고 있습니다. 잠시 뒤 다시 시도해 주세요."
+    assert timeout_answer().text == TIMEOUT_SENTENCE == "응답이 늦어지고 있어요.\n잠시 후 다시 시도해 주세요."
     assert timeout_answer().reference == "timeout"
     assert plan_failed_answer().reference == "plan_failed" and "없습니다" not in plan_failed_answer().text

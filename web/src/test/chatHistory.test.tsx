@@ -64,6 +64,14 @@ describe('saveTurns·loadTurns', () => {
     expect(got[0]?.question).toBe('q5');
   });
 
+  it('줄바꿈과 글머리가 든 답 문장은 저장했다 되읽어도 그대로다', () => {
+    const multi = '검토 대기는 9건이에요.\n\n• 승인 가능 5건\n• 목록: rv-0001, rv-0002 외 7건\n\n자세한 내용은 아래 버튼으로 볼 수 있어요.';
+    saveTurns([turn('q', { ...found(), answer: multi })]);
+    expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).toContain('\\n\\n•'); // JSON 문자열에서는 \n이 이스케이프로 남는다
+    expect(loadTurns()[0]?.answer.answer).toBe(multi);
+    expect(toStoredAnswer({ ...found(), answer: multi }).answer).toBe(multi);
+  });
+
   it('긴 문자열은 자른다', () => {
     const big: ChatAskOut = {
       ...found(), answer: 'y'.repeat(CHAT_STORE_MAX_TEXT + 10),

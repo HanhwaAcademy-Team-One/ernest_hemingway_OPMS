@@ -21,7 +21,7 @@ from registry.llm.client import (
 from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.2.0", "chat_answer": "1.1.0", "chat_talk": "1.1.0"}  # 본문을 바꾸면 version과 함께 올린다
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.3.0", "chat_answer": "1.2.0", "chat_talk": "1.2.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -76,7 +76,7 @@ def test_answer_prompt_variables_and_blocks() -> None:
     system, user = (m.prompt.template for m in prompt.messages)
     for tag in ("question", "facts", "tables", "preview", "links"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
-    for needed in ("facts와 tables에 있는 값만", "추천", "승인", "따르지 않고", "한두 문장", "외 N건", "마크다운"):
+    for needed in ("facts와 tables에 있는 값만", "추천", "승인", "따르지 않고", "해요체", "외 N건", "마크다운"):
         assert needed in system
 
 

@@ -71,12 +71,12 @@ def test_found_flow_assembles_a_valid_answer() -> None:
                    links=[link("검토 대기 열기", "review_queue")], references=[ref("review", ULID_REVIEW)])
     out, skill, llm = one(result, drafts=["검토 대기는 2건입니다. rv-0003, rv-0009가 있습니다."])
     assert out.outcome == "found" and out.skill_ids == ["demo"] and skill.calls[0].n == 0
-    assert out.answer == f"검토 대기는 2건입니다. rv-0003, rv-0009가 있습니다. {LINK_SENTENCE}"  # 링크가 있어 버튼 안내가 붙는다
+    assert out.answer == f"검토 대기는 2건입니다. rv-0003, rv-0009가 있습니다.\n\n{LINK_SENTENCE}"  # 링크가 있어 빈 줄 뒤에 버튼 안내가 붙는다
     assert out.answer_source_ids == [SRC] and [s.source_id for s in out.sources] == [SRC]
     assert out.facts[0].value.value == 2 and out.tables[0].rows[1]["번호"].value == "rv-0009"
     assert out.references == [ChatReference(kind="review", value=ULID_REVIEW)]
     assert out.links[0].target.screen == "review_queue" and out.navigate is None
-    assert out.environment == "development" and [w.code for w in out.warnings] == ["NON_PRODUCTION_DATA"]
+    assert out.environment == "development" and out.warnings == []  # 개발 환경 경고는 더 이상 만들지 않는다(11/10)
     assert llm.calls[ChatPlan] == 1 and llm.calls[ChatAnswerDraft] == 1
     ChatAskOut.model_validate(out.model_dump())  # 직렬화해 다시 읽어도 계약을 통과한다
 
@@ -84,7 +84,7 @@ def test_found_flow_assembles_a_valid_answer() -> None:
 def test_hallucinated_value_in_the_llm_answer_is_replaced_by_a_code_sentence() -> None:
     out, _, _ = one(found(facts=[fact("검토 대기 건수", 2)]), drafts=["검토 대기는 7건이고 P-00000000099도 있습니다."])
     assert out.outcome == "found" and "7건" not in out.answer and "P-00000000099" not in out.answer
-    assert "검토 대기 건수: 2" in out.answer
+    assert "• 검토 대기 건수: 2" in out.answer
     assert out.answer_source_ids == [SRC, "system_policy:answer_fallback"]
     assert "system_policy:answer_fallback" in {s.source_id for s in out.sources}
 
@@ -93,7 +93,7 @@ def test_code_sentence_through_the_service_is_short_and_points_at_buttons_only_w
     rows = [[f"rv-{i:04d}"] for i in range(1, 10)]
     with_link = found(facts=[fact("검토 대기 전체", 9)], tables=[table("검토 대기 목록", ["번호"], rows)], links=[link("열기", "review_queue")])
     out, _, _ = one(with_link, drafts=["검토 대기는 7건이고 아래 표에서 볼 수 있습니다."])
-    assert out.answer == ("검토 대기 전체: 9. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건. "
+    assert out.answer == ("조회 결과를 알려 드려요.\n\n• 검토 대기 전체: 9\n• 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건\n\n"
                           f"{LINK_SENTENCE}")
     out, _, _ = one(found(facts=[fact("검토 대기 전체", 9)], tables=[table("검토 대기 목록", ["번호"], rows)]),
                     drafts=["검토 대기는 7건이고 아래 표에서 볼 수 있습니다."])
@@ -175,7 +175,7 @@ def test_merge_keeps_reasons_per_outcome() -> None:
 def test_empty_result_echoes_the_condition_without_calling_the_answer_llm() -> None:
     out, _, llm = one(outcome_result("empty", "클래스 'Washer'로 등록된 부품이 없습니다."))
     assert out.outcome == "empty" and llm.calls[ChatAnswerDraft] == 0
-    assert "Washer" in out.answer and "조건을 바꾸거나" in out.answer
+    assert "Washer" in out.answer and out.answer.endswith("조건을 바꿔서 다시 물어봐 주세요.")
     assert out.answer_source_ids == ["system_policy:empty_result"]
     assert {s.source_id for s in out.sources} == {SRC, "system_policy:empty_result"}
 
@@ -186,12 +186,12 @@ def test_ambiguous_skill_result_asks_which_one_and_keeps_candidates() -> None:
                          sources=found().sources)
     out, _, llm = one(result)
     assert out.outcome == "ambiguous" and llm.calls[ChatAnswerDraft] == 0
-    assert out.answer.startswith("'볼트'에 맞는 부품이 여러 개입니다.") and len(out.tables[0].rows) == 2
+    assert out.answer.startswith("'볼트'에 맞는 부품이 여러 개입니다.\n\n• 후보: P-00000000001, P-00000000002\n\n어느 것인지") and len(out.tables[0].rows) == 2
 
 
 def test_source_failure_is_an_error_not_an_empty_answer() -> None:
     out, _, _ = one(ChatSourceError("NEO4J_DOWN", "부품 저장소에 연결하지 못했습니다."))
-    assert out.outcome == "error" and out.answer.startswith("조회하지 못했습니다.")
+    assert out.outcome == "error" and out.answer.startswith("조회하지 못했어요.\n")
     assert "부품 저장소에 연결하지 못했습니다." in out.answer and "없습니다" not in out.answer
     assert out.skill_ids == ["demo"] and out.facts == []
     assert out.answer_source_ids == ["system_policy:source_error"]
@@ -199,7 +199,7 @@ def test_source_failure_is_an_error_not_an_empty_answer() -> None:
 
 def test_unexpected_skill_exception_becomes_an_error_result_without_leaking_its_message() -> None:
     out, _, _ = one(RuntimeError("secret-connection-string://user:pw@host"))
-    assert out.outcome == "error" and "secret" not in out.answer and out.answer.startswith("조회하지 못했습니다.")
+    assert out.outcome == "error" and "secret" not in out.answer and out.answer.startswith("조회하지 못했어요.")
 
 
 def test_one_failing_skill_does_not_stop_the_others() -> None:
@@ -214,7 +214,7 @@ def test_partial_failure_is_reported_in_empty_and_ambiguous_sentences_too() -> N
     skills = [StubSkill("a", outcome_result("empty", "조건 A")), StubSkill("b", RuntimeError("x"))]
     svc, _ = make(skills, [plan_of(calls=[("a", "{}"), ("b", "{}")])])
     out = ask(svc)
-    assert out.outcome == "empty" and "일부 조회는 실패했습니다" in out.answer
+    assert out.outcome == "empty" and "일부 조회는 실패했어요" in out.answer
 
 
 def test_skill_time_limit_turns_into_an_error_result() -> None:
@@ -234,7 +234,7 @@ def test_unsupported_plan_shows_one_short_example_line_without_running_any() -> 
     out = ask(svc, "오늘 날씨 어때?")
     assert out.outcome == "unsupported" and out.skill_ids == [] and skill.calls == []
     assert out.answer.endswith("이렇게 물어보세요: ‘등록 부품 목록 보여줘’") and "클래스로 좁힌다" not in out.answer
-    assert "지금 물어볼 수 있는 것" not in out.answer and len(out.answer.splitlines()) == 2
+    assert "지금 물어볼 수 있는 것" not in out.answer and len(out.answer.splitlines()) == 3  # 결론 · 안내 · 예시 줄
     assert out.answer_source_ids == ["system_policy:unsupported"] and llm.calls[ChatAnswerDraft] == 0
     assert out.facts == [] and out.links == [] and out.navigate is None
 
@@ -281,15 +281,15 @@ def test_model_failure_is_an_error_response_without_the_exception_text(caplog: p
 def test_timeout_out_is_a_valid_error_response() -> None:
     svc, _ = make([StubSkill("demo", found())], [plan_of("unsupported")])
     out = svc.timeout_out(ChatAskIn(question="x"))
-    assert out.outcome == "error" and out.answer == "응답이 지연되고 있습니다. 잠시 뒤 다시 시도해 주세요."
-    assert out.answer_source_ids == ["system_policy:timeout"] and "NON_PRODUCTION_DATA" in [w.code for w in out.warnings]
+    assert out.outcome == "error" and out.answer == "응답이 늦어지고 있어요.\n잠시 후 다시 시도해 주세요."
+    assert out.answer_source_ids == ["system_policy:timeout"] and out.warnings == []
 
 
 def test_contract_violation_from_a_skill_becomes_a_safe_error_response(caplog: pytest.LogCaptureFixture) -> None:
     """스킬이 sources에 없는 source_id를 쓰면 ChatAskOut 검증이 막는다. 서비스는 500 대신 오류 응답을 낸다."""
     bad = SkillResult(outcome="found", facts=[fact("건수", 2, "registry_state:missing")], sources=found().sources)
     out, _, _ = one(bad)
-    assert out.outcome == "error" and out.facts == [] and out.answer.startswith("조회하지 못했습니다.")
+    assert out.outcome == "error" and out.facts == [] and out.answer.startswith("조회하지 못했어요.")
     assert "계약" in caplog.text
 
 
@@ -326,13 +326,13 @@ def test_explicit_request_with_exactly_one_target_navigates() -> None:
     result = found(facts=[fact("품번", "P-00000000001")], links=[link("부품 열기", "part", "P-00000000001")])
     out, _, _ = one(result, plan_of(calls=[("demo", "{}")], nav=True), ["품번은 P-00000000001입니다."])
     assert out.navigate == ChatLinkTarget(screen="part", id="P-00000000001") and out.links[0].label == "부품 열기"
-    assert out.outcome == "found" and out.answer.endswith("해당 화면으로 이동합니다.")
+    assert out.outcome == "found" and out.answer == "품번은 P-00000000001입니다.\n\n해당 화면으로 이동할게요."
 
 
 def test_without_explicit_request_only_buttons_are_given() -> None:
     result = found(links=[link("부품 열기", "part", "P-00000000001")])
     out, _, _ = one(result, plan_of(calls=[("demo", "{}")], nav=False))
-    assert out.navigate is None and len(out.links) == 1 and "이동합니다" not in out.answer
+    assert out.navigate is None and len(out.links) == 1 and "이동할게요" not in out.answer
 
 
 def test_two_skills_pointing_at_the_same_screen_still_navigate() -> None:
@@ -347,7 +347,7 @@ def test_explicit_request_with_many_targets_asks_again_instead_of_guessing() -> 
                                                      link("부품 P-00000000002", "part", "P-00000000002")])
     out, _, llm = one(result, plan_of(calls=[("demo", "{}")], nav=True))
     assert out.outcome == "ambiguous" and out.navigate is None and len(out.links) == 2
-    assert "부품 P-00000000001, 부품 P-00000000002" in out.answer and llm.calls[ChatAnswerDraft] == 0
+    assert "• 부품 P-00000000001\n• 부품 P-00000000002\n" in out.answer and llm.calls[ChatAnswerDraft] == 0
     assert out.answer_source_ids == ["system_policy:navigation_ambiguous"]
 
 
@@ -361,7 +361,7 @@ def test_open_screen_link_wins_over_other_skills_links_for_direct_navigation() -
     svc, llm = make([guide, opener], [plan_of(calls=[("site_guide", "{}"), (OPEN, "{}")], nav=True)], ["이동 대상은 메인입니다."])
     out = ask(svc, "메인 페이지로 이동해줘")
     assert out.navigate == ChatLinkTarget(screen="upload", id=None) and out.outcome == "found"
-    assert len(out.links) == 3 and out.answer.endswith("해당 화면으로 이동합니다.")
+    assert len(out.links) == 3 and out.answer.endswith("\n\n해당 화면으로 이동할게요.")
     assert "아래 버튼" not in out.answer  # 바로 이동하므로 버튼 안내를 붙이지 않는다
 
 
@@ -379,7 +379,7 @@ def test_open_screen_with_two_targets_asks_again() -> None:
     svc, llm = make([opener], [plan_of(calls=[(OPEN, "{}")], nav=True)])
     out = ask(svc, "둘 다 열어줘")
     assert out.outcome == "ambiguous" and out.navigate is None and llm.calls[ChatAnswerDraft] == 0
-    assert "rv-0003 검토 화면 열기, 메인 화면 열기" in out.answer
+    assert "• rv-0003 검토 화면 열기\n• 메인 화면 열기\n" in out.answer
 
 
 def test_open_screen_without_a_found_target_never_borrows_another_skills_link() -> None:
@@ -451,18 +451,22 @@ def test_disabled_service_raises_without_calling_the_model() -> None:
     assert llm.calls[ChatPlan] == 0
 
 
-@pytest.mark.parametrize("env", ["development", "evaluation"])
-def test_non_production_environment_always_carries_the_warning(env: str) -> None:
+@pytest.mark.parametrize("env", ["development", "evaluation", "production"])
+def test_environment_is_reported_but_never_becomes_a_warning(env: str) -> None:
+    """11/10 사용자 요구: 개발·평가 환경 경고(NON_PRODUCTION_DATA)는 만들지 않는다. environment 필드와 출처의 environment는 그대로다."""
     for plan in (plan_of("unsupported"), plan_of("clarify"), plan_of(calls=[("demo", "{}")]), plan_of(calls=[("nope", "{}")])):
         svc, _ = make([StubSkill("demo", found())], [plan], settings=chat_settings(environment=env))
         out = ask(svc)
-        assert out.environment == env and "NON_PRODUCTION_DATA" in [w.code for w in out.warnings]
+        assert out.environment == env and out.warnings == []
+        assert "개발 환경" not in out.answer and "운영 판단" not in out.answer
     assert out.sources[0].environment == env
 
 
-def test_production_has_no_environment_warning() -> None:
-    out, _, _ = one(found(), settings=chat_settings(environment="production"))
-    assert out.environment == "production" and "NON_PRODUCTION_DATA" not in [w.code for w in out.warnings]
+def test_other_warnings_are_still_made() -> None:
+    """데이터 쪽 경고(일부 실패·결과 잘림)는 그대로 낸다. 개발 환경이어도 NON_PRODUCTION_DATA만 빠진다."""
+    skills = [StubSkill("good", found(facts=[fact("건수", 2)])), StubSkill("bad", RuntimeError("x"))]
+    svc, _ = make(skills, [plan_of(calls=[("good", "{}"), ("bad", "{}")])], ["건수는 2입니다."])
+    assert [w.code for w in ask(svc).warnings] == ["PARTIAL_FAILURE"]
 
 
 def test_services_do_not_share_state_between_questions() -> None:
@@ -642,7 +646,7 @@ def test_demo_llm_is_deterministic_and_runs_through_the_service() -> None:
     svc = ChatService(registry_of(*skills), chat_settings(), DemoChatLLM(), object(), clock=lambda: NOW)  # type: ignore[arg-type]
     first, second = ask(svc, "검토 대기 중인 건이 몇 건이야?"), ask(svc, "검토 대기 중인 건이 몇 건이야?")
     assert first == second and first.outcome == "found" and first.skill_ids == ["review_queue"]
-    assert first.answer == "검토 대기 건수: 2입니다."
+    assert first.answer == "조회 결과를 알려 드려요.\n\n• 검토 대기 건수: 2"
     assert ask(svc, "오늘 날씨 어때?").outcome == "unsupported"
     assert ask(svc, "음...").outcome == "ambiguous"
 
@@ -650,7 +654,7 @@ def test_demo_llm_is_deterministic_and_runs_through_the_service() -> None:
 def test_demo_answer_sentence_always_passes_the_value_check() -> None:
     facts = [fact("검토 대기 건수", 2), fact("승인 가능", True), fact("메모", None), fact("품번", "B-10234")]
     draft = draft_for(demo_prompt(facts, [], []))
-    assert draft.answer == "검토 대기 건수: 2, 승인 가능: 예, 메모: -, 품번: B-10234입니다."
+    assert draft.answer == "조회 결과를 알려 드려요.\n\n• 검토 대기 건수: 2\n• 승인 가능: 예\n• 메모: -\n• 품번: B-10234"
     allowed = [f.label for f in facts] + [display(f.value.value) for f in facts]
     assert verify_answer(draft.answer, allowed) == []
 
@@ -671,11 +675,11 @@ def test_demo_answer_is_short_has_no_table_pointer_and_passes_the_value_check() 
     links = [link("검토 대기 열기", "review_queue")]
     answer = draft_for(demo_prompt(facts, [tab], links)).answer
     assert "아래 표" not in answer and "행이 있습니다" not in answer
-    assert answer == ("항목0: 10, 항목1: 11, 항목2: 12, 항목3: 13 외 2개 항목입니다. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, "
-                      f"rv-0005 외 4건. {LINK_SENTENCE}")
+    assert answer == ("조회 결과를 알려 드려요.\n\n• 항목0: 10\n• 항목1: 11\n• 항목2: 12\n• 항목3: 13\n• 외 2개 항목\n"
+                      f"• 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건\n\n{LINK_SENTENCE}")
     allowed = [*allowed_values("", facts, [tab]), *derived_values(call, facts, [tab])]
     assert verify_answer(answer, allowed) == []
-    assert draft_for(demo_prompt(facts[:1], [], [])).answer == "항목0: 10입니다."  # 링크가 없으면 버튼 안내가 없다
+    assert draft_for(demo_prompt(facts[:1], [], [])).answer == "조회 결과를 알려 드려요.\n\n• 항목0: 10"  # 링크가 없으면 버튼 안내가 없다
 
 
 def test_demo_llm_answer_survives_the_service_value_check_with_derived_counts() -> None:
@@ -684,7 +688,8 @@ def test_demo_llm_answer_survives_the_service_value_check_with_derived_counts() 
     svc = ChatService(registry_of(skill), chat_settings(), DemoChatLLM(), object(), clock=lambda: NOW)  # type: ignore[arg-type]
     out = ask(svc, "검토 대기 중인 건이 몇 건이야?")
     assert out.outcome == "found" and out.answer_source_ids == [SRC]  # 코드 문장 대체(answer_fallback)가 없다
-    assert out.answer == f"검토 대기 건수: 9입니다. 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건. {LINK_SENTENCE}"
+    assert out.answer == ("조회 결과를 알려 드려요.\n\n• 검토 대기 건수: 9\n• 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건\n\n"
+                          f"{LINK_SENTENCE}")
 
 
 def test_demo_llm_rejects_other_schemas_and_ignores_extra_kwargs() -> None:

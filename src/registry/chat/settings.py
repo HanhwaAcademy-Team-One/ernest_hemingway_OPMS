@@ -60,6 +60,7 @@ class ChatSkillsSettings(_Section):
     default_max_rows: int = Field(ge=1, strict=True)
     default_timeout_seconds: float = Field(gt=0)
     default_cache_ttl_seconds: int = Field(ge=0, strict=True)  # 0이면 캐시 없음
+    filter_scan_rows: int = Field(ge=1, strict=True)  # 여러 조건으로 걸러 낼 때 검토 대기 목록에서 읽는 행 수 상한(넘으면 일부만 조회했다고 알린다)
 
 
 class ChatTracingSettings(_Section):

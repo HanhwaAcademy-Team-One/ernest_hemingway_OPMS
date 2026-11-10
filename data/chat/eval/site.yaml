@@ -186,6 +186,48 @@ cases:
       links: [{screen: review_queue}]
     basis: ["데모 상태: 전체 9, 승인 가능 5, 조치 필요 4, 묶음별 3·1·1·2·2"]
 
+  # ---------------------------------------------------------------- 검토 대기 복합 조건(review_queue 한 번에 필터 조합)
+  - id: queue-class-pending-not-proposal-ready
+    smoke: true
+    questions: ["검토화면에서 분류 불확실 중에 제안 검토대기가 아닌 건에 대해서만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending], proposal_exclude: [ready]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0007", "rv-0011", "클래스 지정 필요 · 제안 판단 대기 제외"]
+      facts_absent: ["rv-0003", "rv-0001", "rv-0005"]
+      links: [{screen: review_queue}]
+    basis: ["데모 상태: class_pending = rv-0006·rv-0007·rv-0011, 세 건 모두 proposal_state가 null(제안 없음)이라 ready 제외 뒤에도 그대로", "2026-11-10 사용자 요구 문장"]
+
+  - id: queue-no-proposal-yet
+    questions: ["제안이 아직 없는 검토 대기만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {proposal_include: ["none"]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0001", "rv-0011", "9", "제안 없음"]
+    basis: ["데모 상태: 검토 대기 9건 모두 proposal_state가 null(제안 없음)", "조건 문장은 스킬이 낸 '제안 없음'"]
+
+  - id: queue-with-duplicates
+    questions: ["중복 후보가 있는 검토 대기 건만 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {has_duplicate_candidates: true}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0002", "rv-0003", "rv-0004", "rv-0005"]
+      facts_absent: ["rv-0001", "rv-0006", "rv-0008"]
+    basis: ["데모 상태: review_reasons.duplicate_count > 0 인 건 = rv-0002(2)·rv-0003(2)·rv-0004(2)·rv-0005(2), 나머지는 0"]
+
+  - id: queue-empty-class-pending-with-duplicates
+    questions: ["클래스 지정이 필요한데 중복 후보도 있는 건 있어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending], has_duplicate_candidates: true}}]}
+    expect: {skill_ids: [review_queue], outcome: empty}
+    basis: ["데모 상태: class_pending 세 건(rv-0006·0007·0011)의 duplicate_count는 모두 0 (0건 조합 문항)"]
+
   # ---------------------------------------------------------------- 검토 건 하나(review_detail)
   - id: review-why-blocked
     smoke: true

@@ -81,6 +81,8 @@ ChatScreen = Literal[
     "ontology_proposals", "ontology_proposal",
 ]
 ChatReferenceKind = Literal["part", "review", "document", "proposal", "ontology_version"]
+# NON_PRODUCTION_DATA는 예약(미사용)이다: 사용자 요구 11/10으로 개발·평가 환경 경고를 더 이상 만들지 않는다.
+# 웹 생성 타입(contract.gen.ts)이 깨지지 않게 값만 남긴다. 실제로 내는 경고는 TRUNCATED_RESULT·PARTIAL_FAILURE·STALE_GUIDE다.
 ChatWarningCode = Literal["NON_PRODUCTION_DATA", "TRUNCATED_RESULT", "PARTIAL_FAILURE", "STALE_GUIDE"]
 ChatScalar = str | int | float | bool | None
 
@@ -159,7 +161,7 @@ class ChatAskOut(ContractModel):
 
     # @model_validator(mode="after"): (1) 모든 source_ids(answer·셀)가 sources에 있다
     # (2) 표 각 행의 키 집합 == columns (3) navigate가 있으면 links의 target 중 하나와 같다
-    # (4) environment != "production"이면 warnings에 NON_PRODUCTION_DATA가 있다
+    # (옛 규칙 (4) "environment != production이면 NON_PRODUCTION_DATA 경고 필수"는 11/10에 없앴다. environment 필드는 그대로 둔다)
 ```
 
 규칙:
@@ -321,15 +323,27 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
 3. **병합**(순수 함수): 스킬 결과의 facts·tables·references·links·sources·warnings를 합친다(중복 제거). outcome: 모든 결과가 `error`면 `error`, 하나라도 `found`면 `found`(일부 `error`면 `PARTIAL_FAILURE` 경고), `found`가 없고 `ambiguous`가 있으면 `ambiguous`, 아니면 `empty`.
 4. **답**(`answering.py`):
    - `found`일 때만 LLM을 부른다. 입력은 facts·tables·미리 보기 한도(`preview`)·이동 버튼 라벨(`links`)을 **JSON 배열**로만(질문도 데이터). 출력 `ChatAnswerDraft{answer: str}`(최대 `answer_max_chars`). 시스템 프롬프트는 facts·tables 밖의 사실·승인 판단·추천을 쓰지 못하게 한다.
-   - **답 문장은 그 자체로 읽히는 한두 문장이다**(웹은 채팅에서 표와 사실 목록을 그리지 않는다. 응답의 `facts`·`tables`는 서버의 값 대조와 평가가 쓴다). 마크다운·표·글머리표 없이 핵심 값 몇 개만 말하고(사실은 `answer_preview_facts`개까지, 표는 첫 열 값을 `answer_preview_rows`개까지) 나머지는 "외 N건"으로 줄인다. "아래 표"·"표 '…'에 N행"처럼 **표를 가리키는 문구를 쓰지 않는다**. `links`가 있을 때만 "자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다."로 이동 버튼을 한 문장으로 안내한다(링크가 없으면 쓰지 않는다. LLM 문장에 없으면 코드가 붙이고, 링크 없이 버튼을 말하거나 표를 가리키는 LLM 문장은 버리고 코드 문장으로 대신한다).
+   - **답 문장은 그 자체로 읽히는 짧은 글이다**(웹은 채팅에서 표와 사실 목록을 그리지 않는다. 응답의 `facts`·`tables`는 서버의 값 대조와 평가가 쓴다). 마크다운·표 없이 핵심 값 몇 개만 말하고(사실은 `answer_preview_facts`개까지, 표는 첫 열 값을 `answer_preview_rows`개까지) 나머지는 "외 N건"으로 줄인다. "아래 표"·"표 '…'에 N행"처럼 **표를 가리키는 문구를 쓰지 않는다**. `links`가 있을 때만 "자세한 내용은 아래 버튼으로 볼 수 있어요."로 이동 버튼을 한 줄로 안내한다(링크가 없으면 쓰지 않는다. LLM 문장에 없으면 코드가 붙이고, 링크 없이 버튼을 말하거나 표를 가리키는 LLM 문장은 버리고 코드 문장으로 대신한다).
+   - **답의 말투와 형식**(사용자 요구 11/10: "대화하는 느낌이 나지 않고 줄바꿈 같은 정리도 없어서 한눈에 안 들어온다"): 말투는 친절한 해요체 대화체("~예요", "~이에요", "~해요")다. 형식은 한눈에 보이게 **첫 줄 한 문장 결론 → 빈 줄 → 핵심 값을 한 줄씩 `• ` 글머리(최대 `answer_preview_facts`개, 줄마다 짧게) → 표가 있으면 `• 이름: 첫 열 값들 외 N건` 줄(`answer_preview_rows`개까지) → 빈 줄 → 이동 버튼 안내 한 줄(링크가 있을 때만)** 순서다. 빈 줄은 문단 구분용으로 한 번이고 연속 줄바꿈 3개 이상은 쓰지 않는다. **허용 서식은 줄바꿈과 `• `뿐**이며 마크다운(`**`, `#`, 백틱, `|` 표, `-`·`1.` 목록)은 쓰지 않는다. 예:
+     ```
+     현재 검토 대기는 9건이에요.
+
+     • 승인 가능 5건
+     • 조치 필요 4건
+     • 목록: rv-0001, rv-0002, rv-0003 외 6건
+
+     자세한 내용은 아래 버튼으로 볼 수 있어요.
+     ```
+     프롬프트(`chat_answer` 1.2.0·`chat_talk` 1.2.0)가 이 형식과 말투를 지시하고(예시 값은 "형식 예시일 뿐 실제 사실이 아니니 쓰지 말라"고 못 박는다), 코드 문장(found·empty·ambiguous·error·timeout·navigation 안내·인사·범위 밖·clarify)과 데모 가짜 LLM(`DemoChatLLM`)도 같은 뼈대(`answering.compose`)로 쓴다. 예: 0건은 "조건에 맞는 결과가 없어요.⏎(스킬이 만든 조건 사유)⏎⏎조건을 바꿔서 다시 물어봐 주세요.", 오류는 "조회하지 못했어요.⏎잠시 후 다시 시도해 주세요."다. 스킬이 만든 사유(`reason`)는 그대로 한 줄로 보이고 문장 끝맺음만 코드 문장이 잇는다.
+   - **출력 정리**(`tidy.py`의 순수 함수 `tidy_answer(text)`): LLM 문장을 코드가 한 번 정리한 뒤 값 대조와 길이 검사를 한다. `\r\n`→`\n`, 줄 끝 공백 제거, `**`·백틱·줄 앞 `#`·표 구분 `|`(표 구분 줄 포함) 제거, 줄 앞 `- `·`* `는 `• `로, 3개 이상 연속 줄바꿈은 2개로, 앞뒤 공백 제거. 값은 건드리지 않고 서식 기호만 걷어 내므로 값 대조는 약해지지 않는다(`•`·줄바꿈은 토큰 추출을 깨지 않고 줄 머리 목록 번호 규칙도 그대로다).
    - **값 대조**(`verify.py`, 순수 함수): 답 문장에서 숫자가 들어간 토큰(품번·ULID·숫자·날짜)을 뽑아 facts·tables의 값·라벨, 질문 문자열에 모두 있어야 한다. 하나라도 없으면 LLM 문장을 버리고 **코드 문장**으로 대신한다. "외 N건"의 N처럼 **코드가 계산한 파생 값**(표 행 수, 미리 보기 밖 행·사실 수. `answering.derived_values`)은 허용 집합에 명시적으로 더한다. LLM 문장 속 임의 숫자를 허용하지 않는다.
-   - found의 **코드 문장**은 사실 몇 개와 표의 첫 열 값 몇 개만 말한다. 예: "검토 대기 전체: 9. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건." `ambiguous` 코드 문장은 후보 표의 첫 열 값을 몇 개 보여 주고 어느 것인지 되묻는다("아래 후보"로 가리키지 않는다).
-   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬의 짧은 예시 질문 전체(`capabilities`, `SkillSpec.suggestion`)를 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**으로 대신한다. 코드 문장은 짧은 한두 문장 + **예시 질문 한 줄**이다: `chitchat`은 "안녕하세요. 부품 등록 시스템의 조회 도우미예요.", `unsupported`는 "조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.", `clarify`(`ambiguous`)는 "무엇을 알고 싶은지 정하기 어려워요. 대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요." 다음 줄에 `이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘rv-0003 승인할 수 있어?’ · ‘클래스 계층 알려줘’` 꼴로 보인다. 예시는 `call.suggestion_count`개이고, **결정적으로** 고른다(스킬 등록 순서에서 앞쪽부터, 스킬마다 예시가 하나라 같은 스킬을 반복하지 않고, 질문과 겹치는 예시(같거나 한쪽이 다른 쪽을 포함)는 건너뛴다). 긴 스킬 설명(`description`)은 사용자 답에 나오지 않는다. 예시 속 숫자는 코드 문장에만 쓰이고 found 답의 값 대조 허용 집합에는 들어가지 않는다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
-   - `empty`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다.
+   - found의 **코드 문장**은 첫 줄 결론("조회 결과를 알려 드려요.") 아래에 사실 몇 개와 표의 첫 열 값 몇 개를 `• ` 줄로 말한다. 예: "조회 결과를 알려 드려요.⏎⏎• 검토 대기 전체: 9⏎• 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건". 한도를 넘은 사실은 `• 외 N개 항목` 한 줄로 줄인다. `ambiguous` 코드 문장은 후보 표의 첫 열 값을 `• ` 줄로 몇 개 보여 주고 어느 것인지 되묻는다("아래 후보"로 가리키지 않는다).
+   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬의 짧은 예시 질문 전체(`capabilities`, `SkillSpec.suggestion`)를 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**으로 대신한다. 코드 문장은 짧은 한두 문장 + **예시 질문 한 줄**이다: `chitchat`은 "안녕하세요! 부품 등록 시스템의 조회 도우미예요.", `unsupported`는 "그건 도와드리기 어려워요.⏎조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.", `clarify`(`ambiguous`)는 "무엇을 알고 싶은지 정하기 어려워요.⏎대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요." 다음 줄에 `이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘rv-0003 승인할 수 있어?’ · ‘클래스 계층 알려줘’` 꼴로 보인다. 예시는 `call.suggestion_count`개이고, **결정적으로** 고른다(스킬 등록 순서에서 앞쪽부터, 스킬마다 예시가 하나라 같은 스킬을 반복하지 않고, 질문과 겹치는 예시(같거나 한쪽이 다른 쪽을 포함)는 건너뛴다). 긴 스킬 설명(`description`)은 사용자 답에 나오지 않는다. 예시 속 숫자는 코드 문장에만 쓰이고 found 답의 값 대조 허용 집합에는 들어가지 않는다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
+   - `empty`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했어요"를 쓴다.
    - 코드 문장도 `system_policy` 출처를 `answer_source_ids`에 붙인다.
 5. **이동**: `wants_navigation`이 참이고, 스킬 결과 links의 target이 중복 제거 후 정확히 하나일 때만 `navigate`를 채운다. 아니면 `null`(버튼만). 대상이 여럿이고 이동 의도가 있으면 `outcome="ambiguous"`로 되묻는다.
    **`open_screen` 우선(KAN-118)**: 명시적 이동 요청("열어줘·이동해줘")은 계획이 `site_guide`가 아니라 `open_screen`을 고르고 `wants_navigation=true`로 낸다. `wants_navigation`이 참이고 계획에 `open_screen` 호출이 있으면, 같은 질문의 다른 스킬 링크가 함께 있어도 **`open_screen`이 만든 링크만** 이동 대상 후보로 본다(그 target이 정확히 하나면 `navigate`, 둘 이상이면 되묻기, 없으면 이동하지 않음 — 다른 스킬의 링크로 대신 이동하지 않는다). 바로 이동하면 답 문장 끝에 "해당 화면으로 이동합니다."를 붙이고 "아래 버튼" 안내는 쓰지 않는다. 화면의 위치·사용법을 묻는 말("검토 대기는 어디서 확인해?")은 이동 요청이 아니라 `site_guide`(버튼만)다.
-6. **응답 조립**: `ChatAskOut`. `environment`는 설정값이고, `production`이 아니면 `NON_PRODUCTION_DATA` 경고를 붙인다. `skill_ids`는 실제 실행한 id, `references`는 병합한 참조값.
+6. **응답 조립**: `ChatAskOut`. `environment`는 설정값이고 그대로 싣는다(11/10부터 `production`이 아니어도 `NON_PRODUCTION_DATA` 경고는 붙이지 않는다). `warnings`는 스킬·병합이 낸 데이터 경고(`TRUNCATED_RESULT`·`PARTIAL_FAILURE`·`STALE_GUIDE`)뿐이다. 바로 이동하면 답 끝에 빈 줄을 두고 "해당 화면으로 이동할게요."를 붙인다. `skill_ids`는 실제 실행한 id, `references`는 병합한 참조값.
 
 원칙: 승인 가능 여부·허용 조치·점수·판정은 LLM이 아니라 서버 값(스킬이 투영한 값)만 쓴다. LLM confidence로 분기하지 않는다.
 
@@ -369,12 +383,12 @@ LLM 호출(`llm.py`): 모델은 `ChatSettings`의 `CHAT_LLM_MODEL`·`reasoning_e
 ## 10. 웹 {#chat-web}
 
 - 우측 하단 **런처**(플로팅 버튼) + **채팅 창**(비모달 `role="dialog"`, `aria-label`). `Layout.tsx`의 `ToastProvider` 안, `shell-body` 뒤 형제로 마운트한다(라우트 이동에도 언마운트되지 않는다). z-index는 헤더(40)·사이드바(50)·모달(60)·토스트(70) 사이에 맞춰 창은 모달 아래로 둔다(토스트가 `bottom-20 right-4`이므로 런처는 그 아래 `bottom-4 right-4`). 본문 마지막 줄이 가려지지 않게 `main`의 `pb`를 키우거나 런처를 작게 둔다.
-- 컴포넌트는 `web/src/components/chat/`(`ChatLauncher`, `ChatWindow`, `ChatMessage`, `ChatLinks`, `ChatSourceLine`, `useChat`). 디자인은 `web/docs/DESIGN.md`와 tailwind 토큰만(새 UI 라이브러리 금지). **채팅에서 표와 사실 목록(`facts`·`tables`)은 그리지 않는다**(사용자 요구 11/10: 채팅은 최대한 간단하게). 메시지에 보이는 것은 답 문장, 이동 버튼, 환경 경고, 답 전체의 한 줄 출처(`answer_source_ids`가 가리키는 `sources`의 label)뿐이다. 서버 값만 그린다(화면이 판단하지 않는다).
+- 컴포넌트는 `web/src/components/chat/`(`ChatLauncher`, `ChatWindow`, `ChatMessage`, `ChatLinks`, `ChatSourceLine`, `useChat`). 디자인은 `web/docs/DESIGN.md`와 tailwind 토큰만(새 UI 라이브러리 금지). **채팅에서 표와 사실 목록(`facts`·`tables`)은 그리지 않는다**(사용자 요구 11/10: 채팅은 최대한 간단하게). 메시지에 보이는 것은 답 문장, 이동 버튼, 남은 경고(작은 글씨 한 줄), 답 전체의 한 줄 출처(`answer_source_ids`가 가리키는 `sources`의 label)뿐이다. 서버 값만 그린다(화면이 판단하지 않는다). 답 문장은 줄바꿈과 `• ` 글머리가 읽히게 그린다: 빈 줄로 문단을 가르고(`web/src/lib/chatText.ts`), 글머리 줄은 기호와 글을 나눠 줄이 바뀌어도 글이 어긋나지 않게 하며, 줄 간격은 `leading-relaxed`다(문장의 값·내용은 건드리지 않는다). sessionStorage 저장·복원에서도 `\n`이 그대로 보존된다.
 - API: `web/src/api/client.ts`에 `askChat(body: ChatAskIn, signal?)` 한 줄을 더한다(`request('POST', '/chat/ask', body, signal)`). 컴포넌트에서 직접 fetch하지 않는다. 마운트할 때 요청을 보내지 않는다(기존 `renderApp` 테스트가 정하지 않은 요청에서 실패한다).
 - 대화 기록: `web/src/lib/chatHistory.ts`(키 `kplm.chat`, `sessionStorage`). 질문·답 문장·outcome·`skill_ids`·`references`·링크·출처·경고만 저장하고(`facts`·`tables`·`navigate`는 저장하지 않는다) 개수·길이에 상한을 둔다. 읽기·쓰기는 try/catch(저장소를 못 써도 동작). JSON 파싱 실패는 빈 기록. **온톨로지 제안 문장(`ontology_proposals` 스킬 결과)은 저장하지 않는다**(`skill_ids`에 포함되면 해당 답 문장을 고정 문구로 바꾸고 링크를 비워 저장). 저장된 문자열은 텍스트로만 그린다(`dangerouslySetInnerHTML` 금지). "새 대화" 버튼은 기록을 지운다. 서버로 보내는 `history`는 최근 `CHAT_HISTORY_TURNS_MAX`턴의 질문·`skill_ids`·`references`만이다.
 - 이동: `web/src/lib/paths.ts`에 `proposalPath`·`versionPath`와 `chatTargetPath(target: ChatLinkTarget): string`(screen+id → 경로, 기존 `partPath`·`reviewPath`·`splitPath` 재사용, 목록 화면 상수 포함)를 둔다. 서버가 준 URL 문자열은 쓰지 않는다. `links`는 버튼(`<Link>`/`navigate`), `navigate`가 있으면 `useNavigate()`로 같은 화면에서 바로 이동한다. 현재 경로가 `/review/`로 시작하면(저장하지 않은 입력이 있을 수 있는 유일한 화면) 이동 전에 `window.confirm`으로 확인한다(이동 가드가 앱에 없고 `BrowserRouter`라 `useBlocker`를 쓸 수 없다). 창·대화는 이동 뒤에도 유지된다.
 - 접근성: 런처 `aria-label`·`aria-expanded`·`aria-controls`, Esc로 창 닫기(닫을 때 런처로 포커스 복귀), 열 때 입력창 포커스, 답 영역 `aria-live="polite"`, 오류 `role="alert"`, 좁은 화면(모바일 폭)에서 창이 화면을 덮되 닫기 버튼 접근 가능. Layout의 Ctrl/⌘+B·Esc 전역 단축키와 충돌하지 않게 한다.
-- 응답 처리: `outcome`별로 안내 모양을 다르게 그린다(`empty`·`unsupported`·`ambiguous`·`error`도 문장 위주로 간단히). 환경 경고(`NON_PRODUCTION_DATA`)와 답 전체의 한 줄 출처는 끌 수 없다. 429(`CHAT_BUSY`)는 "잠시 후 다시", 503(`CHAT_DISABLED`)은 "챗봇을 사용할 수 없습니다"를 보인다.
+- 응답 처리: `outcome`별로 안내 모양을 다르게 그린다(`empty`·`unsupported`·`ambiguous`·`error`도 문장 위주로 간단히). 개발·평가 환경이라는 경고(`NON_PRODUCTION_DATA`)는 11/10부터 서버가 만들지 않으므로 화면에도 없다(환경을 특별 취급하지 않는다). 남은 경고(`TRUNCATED_RESULT`·`PARTIAL_FAILURE`·`STALE_GUIDE`)와 답 전체의 한 줄 출처는 끌 수 없다. 429(`CHAT_BUSY`)는 "잠시 후 다시", 503(`CHAT_DISABLED`)은 "챗봇을 사용할 수 없습니다"를 보인다.
 - 시험(vitest): 열기·닫기·Esc, 질문 전송과 `outcome`별 렌더, 이동 버튼과 `navigate`(및 `/review/` 확인), sessionStorage 저장·복원·실패·제안 문장 제외, 계약 예시 스키마 통과, 마운트 때 fetch 없음, 기존 전체 vitest 통과.
 
 ## 11. 시험·평가 {#chat-tests}

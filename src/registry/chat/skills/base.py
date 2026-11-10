@@ -51,6 +51,7 @@ class SkillContext:
     environment: ChatEnvironment
     max_rows: int
     now: Callable[[], datetime]  # observed_at용. 테스트에서 고정한다
+    filter_scan_rows: int | None = None  # 조건을 코드로 걸러 낼 때 읽는 행 수 상한(settings.skills.filter_scan_rows). None이면 한 쪽(max_rows)만 읽는다
 
 
 @dataclass(frozen=True)

@@ -1218,7 +1218,6 @@ SPLIT_DECISIONS: dict[str, dict[str, Any]] = {
 # ---------------------------------------------------------------- 챗봇(KAN-110, D33) 예시
 # 화면 설명용이다. 값은 실제 조회 결과가 아니라 응답 모양을 보이는 예다. 출처 id는 "{kind}:{reference}" 규칙을 따른다.
 CHAT_OBSERVED_AT = "2026-11-10T09:00:00+09:00"
-CHAT_NON_PRODUCTION = {"code": "NON_PRODUCTION_DATA", "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."}
 
 
 def _chat_source(kind: str, reference: str, label: str, verification: str = "server_authoritative",
@@ -1232,12 +1231,10 @@ def _chat_policy_source(reference: str) -> dict[str, Any]:
 
 
 def _chat_out(**fields: Any) -> dict[str, Any]:
-    """응답 공통 틀. 개발 환경이라 NON_PRODUCTION_DATA 경고를 항상 단다(ChatAskOut 규칙 4)."""
+    """응답 공통 틀. 개발 환경 경고(NON_PRODUCTION_DATA)는 더 이상 달지 않는다(11/10)."""
     base: dict[str, Any] = {"skill_ids": [], "facts": [], "tables": [], "references": [], "links": [], "navigate": None,
-                            "environment": "development"}
-    out = {**base, **fields}
-    out["warnings"] = [*fields.get("warnings", []), CHAT_NON_PRODUCTION]
-    return out
+                            "warnings": [], "environment": "development"}
+    return {**base, **fields}
 
 
 def chat_ask_first() -> dict[str, Any]:
@@ -1253,7 +1250,7 @@ def chat_ask_follow_up() -> dict[str, Any]:
 def chat_out_found() -> dict[str, Any]:
     src = "registry_state:review_queue"
     return _chat_out(
-        answer="검토 대기는 2건입니다. 자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다.",
+        answer="검토 대기는 2건이에요.\n\n• 승인 가능 1건\n• 목록: rv-0003, rv-0009\n\n자세한 내용은 아래 버튼으로 볼 수 있어요.",
         answer_source_ids=[src], outcome="found", skill_ids=["review_queue"],
         facts=[{"label": "검토 대기 건수", "value": {"value": 2, "source_ids": [src]}}],
         tables=[{"title": "검토 대기 목록", "columns": ["검토 번호", "클래스", "상태"], "truncated": False, "rows": [
@@ -1270,7 +1267,7 @@ def chat_out_found() -> dict[str, Any]:
 def chat_out_empty() -> dict[str, Any]:
     src = "system_policy:empty_result"
     return _chat_out(
-        answer="클래스 'Washer'로 등록된 부품이 없습니다. 클래스를 바꾸거나 검색어를 줄여 다시 물어보세요.",
+        answer="조건에 맞는 결과가 없어요.\n클래스 'Washer'로 등록된 부품이 없어요.\n\n조건을 바꿔서 다시 물어봐 주세요.",
         answer_source_ids=[src], outcome="empty", skill_ids=["parts_list"],
         sources=[_chat_policy_source("empty_result")])
 
@@ -1278,7 +1275,7 @@ def chat_out_empty() -> dict[str, Any]:
 def chat_out_unsupported() -> dict[str, Any]:
     src = "system_policy:unsupported"
     return _chat_out(
-        answer="그 질문은 도와드릴 수 없습니다. 사이트 사용 안내, 등록 부품·온톨로지 조회, 검토 대기와 문서 진행 현황은 물어볼 수 있습니다.",
+        answer="그건 도와드리기 어려워요.\n조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.\n이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘클래스 계층 알려줘’",
         answer_source_ids=[src], outcome="unsupported",
         sources=[_chat_policy_source("unsupported")])
 
@@ -1286,7 +1283,7 @@ def chat_out_unsupported() -> dict[str, Any]:
 def chat_out_ambiguous() -> dict[str, Any]:
     src = "part_master:parts_list"
     return _chat_out(
-        answer="'볼트'에 맞는 부품이 여러 개입니다. 품번을 알려 주세요.",
+        answer="'볼트'에 맞는 부품이 여러 개예요.\n\n• 후보 부품: P-00000000001, P-00000000002\n\n어느 것인지 알려 주세요.",
         answer_source_ids=[src], outcome="ambiguous", skill_ids=["parts_list"],
         facts=[{"label": "후보 수", "value": {"value": 2, "source_ids": [src]}}],
         tables=[{"title": "후보 부품", "columns": ["품번", "클래스"], "truncated": False, "rows": [
@@ -1302,7 +1299,7 @@ def chat_out_ambiguous() -> dict[str, Any]:
 def chat_out_error() -> dict[str, Any]:
     src = "system_policy:source_error"
     return _chat_out(
-        answer="검토 대기를 조회하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+        answer="조회하지 못했어요.\n잠시 후 다시 시도해 주세요.",
         answer_source_ids=[src], outcome="error", skill_ids=["review_queue"],
         sources=[_chat_policy_source("source_error")])
 
@@ -1311,7 +1308,7 @@ def chat_out_navigate() -> dict[str, Any]:
     src = "registry_state:review_detail"
     target = {"screen": "review", "id": SPEC03["review_id"]}
     return _chat_out(
-        answer="검토 건 rv-0003 화면으로 이동합니다.",
+        answer="검토 건 rv-0003을 찾았어요.\n\n해당 화면으로 이동할게요.",
         answer_source_ids=[src], outcome="found", skill_ids=["review_detail"],
         facts=[{"label": "검토 번호", "value": {"value": "rv-0003", "source_ids": [src]}}],
         references=[{"kind": "review", "value": SPEC03["review_id"]}],

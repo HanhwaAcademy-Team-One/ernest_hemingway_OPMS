@@ -106,7 +106,7 @@ def test_unsupported_plan_answers_with_the_llm_sentence_and_keeps_the_outcome() 
 def test_chitchat_with_a_broken_llm_still_greets_with_the_code_sentence() -> None:
     svc, _ = make([plan_of("chitchat")], None)  # 대화 답 응답이 없어 호출이 실패한다
     out = ask(svc, "안녕")
-    assert out.outcome == "found" and out.answer.startswith("안녕하세요.") and "이렇게 물어보세요: ‘등록 부품 목록 보여줘’" in out.answer
+    assert out.outcome == "found" and out.answer.startswith("안녕하세요!") and "이렇게 물어보세요: ‘등록 부품 목록 보여줘’" in out.answer
     assert out.answer_source_ids == ["system_policy:chitchat"]
 
 

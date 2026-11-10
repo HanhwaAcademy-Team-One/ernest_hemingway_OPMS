@@ -40,6 +40,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.executor.max_concurrency, s.executor.queue_size, s.executor.question_timeout_seconds) == (4, 8, 30)
     assert (s.input.question_max_chars, s.input.history_turns) == (300, 3)
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
+    assert s.skills.filter_scan_rows == 400
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
     assert s.tracing.masked_keys == ("supplier_part_no", "source_text", "raw_text", "document_text")
 
@@ -85,6 +86,7 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
     {"executor__question_timeout_seconds": 0}, {"model__request_timeout_seconds": 0},
     {"model__request_timeout_seconds": -1}, {"input__question_max_chars": 0}, {"input__history_turns": -1},
     {"skills__default_max_rows": 0}, {"skills__default_timeout_seconds": 0}, {"skills__default_cache_ttl_seconds": -1},
+    {"skills__filter_scan_rows": 0}, {"skills__filter_scan_rows": -1}, {"skills__filter_scan_rows": 1.5}, {"skills__filter_scan_rows": True},
     {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
     {"environment": "staging"}, {"call__plan_retries": True},
 ], ids=lambda ch: next(iter(ch)))

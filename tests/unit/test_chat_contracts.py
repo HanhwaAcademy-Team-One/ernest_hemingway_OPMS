@@ -133,23 +133,21 @@ def test_validator_3_navigate_must_be_one_of_the_links() -> None:
         c.ChatAskOut.model_validate(data)
 
 
-@pytest.mark.parametrize("environment", ["development", "evaluation"])
-def test_validator_4_non_production_needs_the_warning(environment: str) -> None:
+@pytest.mark.parametrize("environment", ["development", "evaluation", "production"])
+def test_no_environment_needs_the_non_production_warning(environment: str) -> None:
+    """11/10 사용자 요구: 옛 규칙 (4)(production이 아니면 NON_PRODUCTION_DATA 경고 필수)는 없다. 어느 환경이든 경고 없이 통과한다."""
     data = example("ChatAskOut.found")
     data["environment"] = environment
     data["warnings"] = []
-    with pytest.raises(ValidationError, match="NON_PRODUCTION_DATA"):
-        c.ChatAskOut.model_validate(data)
-    data["warnings"] = [{"code": "TRUNCATED_RESULT", "message": "잘림"}]  # 다른 경고로는 대신할 수 없다
-    with pytest.raises(ValidationError, match="NON_PRODUCTION_DATA"):
-        c.ChatAskOut.model_validate(data)
-
-
-def test_validator_4_production_needs_no_warning() -> None:
-    data = example("ChatAskOut.found")
-    data["environment"] = "production"
-    data["warnings"] = []
     assert c.ChatAskOut.model_validate(data).warnings == []
+    data["warnings"] = [{"code": "TRUNCATED_RESULT", "message": "잘림"}]  # 다른 경고는 그대로 받는다
+    assert [w.code for w in c.ChatAskOut.model_validate(data).warnings] == ["TRUNCATED_RESULT"]
+
+
+def test_examples_carry_no_environment_warning_but_the_code_value_is_kept_for_compatibility() -> None:
+    for name in ("found", "empty", "unsupported", "ambiguous", "error", "navigate"):
+        assert example(f"ChatAskOut.{name}")["warnings"] == []
+    assert "NON_PRODUCTION_DATA" in c.ChatWarning.model_json_schema()["properties"]["code"]["enum"]  # 예약(미사용). 웹 생성 타입 호환
 
 
 def test_response_rejects_unknown_fields_and_values() -> None:

@@ -1,5 +1,5 @@
 {
-  "answer": "'볼트'에 맞는 부품이 여러 개입니다. 품번을 알려 주세요.",
+  "answer": "'볼트'에 맞는 부품이 여러 개예요.\n\n• 후보 부품: P-00000000001, P-00000000002\n\n어느 것인지 알려 주세요.",
   "answer_source_ids": [
     "part_master:parts_list"
   ],
@@ -96,11 +96,6 @@
       "reference": "parts_list"
     }
   ],
-  "warnings": [
-    {
-      "code": "NON_PRODUCTION_DATA",
-      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
-    }
-  ],
+  "warnings": [],
   "environment": "development"
 }

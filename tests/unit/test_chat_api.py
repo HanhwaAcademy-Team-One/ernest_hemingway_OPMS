@@ -425,7 +425,7 @@ def test_real_service_opens_a_screen_directly_with_open_screen(
     assert out.outcome == "found" and out.navigate is not None and out.navigate.screen == screen
     assert out.links == [link for link in out.links if link.target == out.navigate] and len(out.links) == 1
     assert out.navigate.id == (draft["review_id"] if with_review_id else None)  # 표시 번호가 아니라 ULID
-    assert out.answer.endswith("해당 화면으로 이동합니다.") and "아래 버튼" not in out.answer
+    assert out.answer.endswith("\n\n해당 화면으로 이동할게요.") and "아래 버튼" not in out.answer
 
 
 @pytest.mark.parametrize("question, skill_id", [

@@ -2,8 +2,9 @@
 
 - ChatPlan: 질문의 키워드 → 스킬 매핑. 매핑 표는 코드가 아니라 data/chat/demo_plan.yaml 한 파일이다(규칙은 데이터에서 읽는다).
 - ChatTalkDraft: 인사·잡담이면 정해 둔 인사, 범위 밖이면 정해 둔 정중한 거절 문장(둘 다 data/chat/demo_plan.yaml).
-- ChatAnswerDraft: 프롬프트의 facts를 "라벨: 값" 문장으로 옮기고(preview의 max_facts개까지, 나머지는 "외 N개 항목"), 표는 첫 열 값을
-  max_rows개까지 보여 준다(나머지는 "외 N건"). 표를 가리키지 않고, 이동 버튼(links)이 있을 때만 버튼을 안내한다.
+- ChatAnswerDraft: 프롬프트의 facts를 `• 라벨: 값` 줄로 옮기고(preview의 max_facts개까지, 나머지는 `• 외 N개 항목`), 표는 첫 열 값을
+  max_rows개까지 `• 이름: 값들 외 N건` 줄로 보여 준다. 첫 줄은 결론 한 문장, 글머리 앞뒤는 빈 줄 하나(코드 문장과 같은 뼈대 compose).
+  표를 가리키지 않고, 이동 버튼(links)이 있을 때만 버튼을 안내한다.
   값은 facts·tables에 있는 것과 코드가 계산해 프롬프트에 실어 준 파생 값(extra_*)뿐이라 값 대조(verify.py)를 통과한다.
 - 같은 입력이면 같은 출력이다(시계·난수 없음). 실제 LLM의 판단이 아니라 화면·흐름 확인용이다.
 - 프롬프트 변수 블록은 JSON 배열이라(llm.json_array) 구획 태그 사이를 JSON으로 읽는다. 카탈로그에 없는 스킬은 고르지 않는다.
@@ -22,7 +23,9 @@ import yaml
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, ConfigDict, Field
 
-from registry.chat.answering import LINK_SENTENCE, ChatAnswerDraft, ChatTalkDraft, display
+from registry.chat.answering import (
+    EMPTY_TABLE_NOTE, FOUND_EMPTY_HEADLINE, FOUND_HEADLINE, LINK_SENTENCE, ChatAnswerDraft, ChatTalkDraft, compose, display,
+)
 from registry.chat.planning import ChatPlan, SkillCall
 from registry.config import PROJECT_ROOT
 
@@ -117,29 +120,29 @@ def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[
     return ChatPlan(intent="clarify", calls=[], wants_navigation=False)
 
 
-def table_sentence(table: dict[str, Any], max_rows: int) -> str:
-    """표의 첫 열 값을 max_rows개까지. 나머지 수는 프롬프트가 싣고 온 extra_rows(코드가 계산한 값)다."""
+def table_bullet(table: dict[str, Any], max_rows: int) -> str:
+    """`이름: 첫 열 값들 외 N건`. 나머지 수는 프롬프트가 싣고 온 extra_rows(코드가 계산한 값)다."""
     columns = table.get("columns") or []
     rows = table.get("rows") or []
     if not columns or not rows:
-        return f" {table['title']}: 해당 항목이 없습니다."
+        return f"{table['title']}: {EMPTY_TABLE_NOTE}"
     shown = ", ".join(display(row[columns[0]]) for row in rows[:max_rows])
     extra = int(table.get("extra_rows", 0))
-    return f" {table['title']}: {shown}" + (f" 외 {extra}건" if extra else "") + "."
+    return f"{table['title']}: {shown}" + (f" 외 {extra}건" if extra else "")
 
 
 def draft_for(text: str) -> ChatAnswerDraft:
-    """facts를 '라벨: 값' 문장으로, 표는 첫 열 값 미리 보기로. 한도는 프롬프트의 preview 블록이 정한다(표를 가리키지 않는다)."""
+    """facts를 `• 라벨: 값` 줄로, 표는 첫 열 값 미리 보기 줄로. 한도는 프롬프트의 preview 블록이 정한다(표를 가리키지 않는다)."""
     preview = (block_items(text, "preview") or [{"max_facts": 0, "extra_facts": 0, "max_rows": 0}])[0]
     facts = block_items(text, "facts")[:preview["max_facts"]]
-    parts = [f"{f['label']}: {display(f['value'])}" for f in facts]
+    bullets = [f"{f['label']}: {display(f['value'])}" for f in facts]
     extra = int(preview["extra_facts"])
-    sentence = (", ".join(parts) + (f" 외 {extra}개 항목" if extra else "") + "입니다.") if parts else "조회 결과를 찾았습니다."
-    for table in block_items(text, "tables"):
-        sentence += table_sentence(table, preview["max_rows"])
-    if block_items(text, "links"):
-        sentence += f" {LINK_SENTENCE}"
-    return ChatAnswerDraft(answer=sentence)
+    if extra and bullets:
+        bullets.append(f"외 {extra}개 항목")
+    bullets.extend(table_bullet(table, preview["max_rows"]) for table in block_items(text, "tables"))
+    head = FOUND_HEADLINE if bullets else FOUND_EMPTY_HEADLINE
+    closing = [LINK_SENTENCE] if block_items(text, "links") else []
+    return ChatAnswerDraft(answer=compose([head], bullets, closing))
 
 
 class DemoChatLLM:

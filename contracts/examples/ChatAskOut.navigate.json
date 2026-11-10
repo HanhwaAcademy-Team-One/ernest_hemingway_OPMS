@@ -1,5 +1,5 @@
 {
-  "answer": "검토 건 rv-0003 화면으로 이동합니다.",
+  "answer": "검토 건 rv-0003을 찾았어요.\n\n해당 화면으로 이동할게요.",
   "answer_source_ids": [
     "registry_state:review_detail"
   ],
@@ -49,11 +49,6 @@
       "reference": "review_detail"
     }
   ],
-  "warnings": [
-    {
-      "code": "NON_PRODUCTION_DATA",
-      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
-    }
-  ],
+  "warnings": [],
   "environment": "development"
 }

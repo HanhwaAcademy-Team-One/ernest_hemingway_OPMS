@@ -19,7 +19,7 @@ from registry.chat.skills.base import SkillContext, SkillResult
 from registry.chat.skills.registry import SkillRegistry
 from registry.contract_examples import examples
 from registry.contracts import (
-    ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologyProposalSummary, OntologySchemaView,
+    QUEUE_TAB_GROUPS, ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologyProposalSummary, OntologySchemaView,
     OntologyVersionPage, OntologyVersionSummary, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartSummary,
     PartView, ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
 )
@@ -63,6 +63,7 @@ class FakeChatReadSource:
     def __init__(
         self, *,
         review_queue: ReviewQueuePage | None = None,
+        queue_items: Sequence[DocumentView] | None = None,
         review_details: Mapping[str, DraftView] | None = None,
         documents: Mapping[str, DocumentView] | None = None,
         splits: Mapping[str, SplitProposalView] | None = None,
@@ -80,6 +81,7 @@ class FakeChatReadSource:
         fail_on: Collection[str] | None = None,
     ) -> None:
         self.review_queue_page = review_queue
+        self.queue_items = None if queue_items is None else list(queue_items)  # 주면 tab·group·쪽을 적용해 돌려준다(클래스는 적용하지 않는다)
         self.review_details = dict(review_details or {})
         self.document_views = dict(documents or {})
         self.split_views = dict(splits or {})
@@ -131,9 +133,21 @@ class FakeChatReadSource:
 
     def review_queue(self, query: ReviewQueueQuery) -> ReviewQueuePage:
         self._enter("review_queue", query=query)
+        if self.queue_items is not None:
+            return self._queue_page(query)
         if self.review_queue_page is None:
             raise ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다")
         return self.review_queue_page
+
+    def _queue_page(self, query: ReviewQueueQuery) -> ReviewQueuePage:
+        """queue_items에서 tab·group을 적용하고 쪽으로 자른다. 집계는 예시의 값에 전체 건수만 맞춘다."""
+        assert self.queue_items is not None
+        groups = QUEUE_TAB_GROUPS[query.tab] if query.group is None else {query.group}
+        rows = [d for d in self.queue_items if d.review_reasons is not None and d.review_reasons.group in groups
+                or (query.tab == "all" and query.group is None and d.review_reasons is None)]
+        items, total = _page(rows, query.page, query.size)
+        counts = example("ReviewQueuePage.example").counts.model_copy(update={"total": len(self.queue_items)})
+        return ReviewQueuePage(items=items, total=total, page=query.page, size=query.size, counts=counts)
 
     def review_detail(self, review_id: str) -> DraftView | None:
         self._enter("review_detail", review_id=review_id)
@@ -244,10 +258,11 @@ NOW = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
 DISPLAY_NO_PREFIXES = ("rv-", "doc-")  # 표시 번호. 참조값·링크 id에 나오면 안 된다(원칙 13)
 
 
-def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development") -> SkillContext:
-    """스킬 실행 환경. 시계는 NOW로 고정한다."""
+def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development",
+              filter_scan_rows: int | None = 400) -> SkillContext:
+    """스킬 실행 환경. 시계는 NOW로 고정한다. filter_scan_rows는 chat_settings.yaml의 기본값과 같게 둔다(설정 시험이 맞춰 본다)."""
     return SkillContext(source=source if source is not None else FakeChatReadSource(), environment=environment,  # type: ignore[arg-type]
-                        max_rows=max_rows, now=lambda: NOW)
+                        max_rows=max_rows, now=lambda: NOW, filter_scan_rows=filter_scan_rows)
 
 
 def run_skill(registry: SkillRegistry, skill_id: str, args: Mapping[str, Any], ctx: SkillContext) -> SkillResult:

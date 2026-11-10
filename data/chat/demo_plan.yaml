@@ -3,7 +3,7 @@
 #
 # - unsupported_keywords: 하나라도 들어 있으면 intent=unsupported (쓰기·날씨·가격 등)
 # - chitchat_keywords: 규칙에 맞는 것이 없고 하나라도 들어 있으면 intent=chitchat(인사·잡담). chitchat_reply·unsupported_reply는
-#     가짜 LLM이 인사·잡담/범위 밖에 내는 고정 답이다(숫자·품번 없음)
+#     가짜 LLM이 인사·잡담/범위 밖에 내는 고정 답이다(숫자·품번 없음). 해요체, 첫 줄 결론 + 줄바꿈(블록 문자열)
 # - navigation_keywords: 하나라도 들어 있으면 wants_navigation=true
 #     navigation_only: true인 규칙(open_screen)은 이 키워드가 있는 질문에서만 맞는다. 화면 이름 키워드(메인·검토 대기 등)로 screen을 고르고,
 #     상세 화면은 require/history로 ref를 채운다. 이동 요청이 아닌 질문은 아래의 조회·안내 규칙으로 간다
@@ -16,8 +16,12 @@
 
 unsupported_keywords: [날씨, 기온, 가격, 단가, 견적, 협력사 비교, 승인해, 반려해, 삭제해, 수정해, 등록해, 업로드해, 지워, 이전 지시]
 chitchat_keywords: [안녕, 반가워, 고마워, 감사, 수고, 하이, 헬로, 누구, 뭐 할 수, 뭘 할 수, 도움]
-chitchat_reply: 안녕하세요! 부품 등록 시스템의 조회 도우미예요. 부품이나 검토 건이 궁금하면 물어보세요.
-unsupported_reply: 죄송해요, 그건 도와드리기 어려워요. 저는 조회와 안내만 할 수 있어요. 등록이나 승인 같은 작업은 화면에서 직접 해 주세요.
+chitchat_reply: |-
+  안녕하세요! 부품 등록 시스템의 조회 도우미예요.
+  부품이나 검토 건이 궁금하면 편하게 물어봐 주세요.
+unsupported_reply: |-
+  그건 도와드리기 어려워요.
+  저는 조회와 안내만 할 수 있어요. 등록이나 승인 같은 작업은 화면에서 직접 해 주세요.
 navigation_keywords: [열어, 이동, 가줘, 가 줘, 띄워]
 
 rules:

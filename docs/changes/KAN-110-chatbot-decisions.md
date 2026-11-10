@@ -147,6 +147,8 @@ C0의 `ChatDataKind`·`ChatSource`·값별 `source_ids`는 유지한다. 바뀌�
 - `external_service`(나중의 협력사 가격 등) 칸은 남기되 이번에는 쓰지 않는다.
 - `include_synthetic`와 `SYNTHETIC_DATA` 경고, 합성 원천 선택은 이번 구현에서 뺀다. 개발·평가·발표용 합성 원천이 필요해지면 이 자리에 격리해 추가한다.
 - 개발 환경(데모 백엔드 등)은 기존 `NON_PRODUCTION_DATA` 경고로 계속 표시한다.
+  **사용자 요구 11/10: 개발 환경 경고 표시는 필요 없다**("개발 환경의 데이터입니다. 운영 판단에 쓰지 마세요" 삭제). 서버는 `NON_PRODUCTION_DATA` 경고를 더 이상 만들지 않고 `ChatAskOut` 검증 규칙 (4)도 없앴다(`ChatWarningCode` 값은 호환을 위해 예약으로 남김). 응답의 `environment` 필드는 그대로다.
+- **사용자 요구 11/10: 답은 해요체 대화체이고 줄바꿈 글머리로 한눈에 보이게 한다.** 첫 줄 결론 → 빈 줄 → `• ` 줄 → 이동 버튼 안내 한 줄, 허용 서식은 줄바꿈과 `• `뿐이다. 프롬프트(`chat_answer`·`chat_talk` 1.2.0)·코드 문장·데모 LLM이 같은 형식을 쓰고, LLM 문장은 `tidy_answer`가 마크다운을 걷어 낸 뒤 값 대조한다([PRD-chatbot.md](../PRD-chatbot.md) 6절).
 
 ## 6. 실행·설정 (K10·K11·K12)
 

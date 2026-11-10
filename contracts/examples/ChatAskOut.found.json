@@ -1,5 +1,5 @@
 {
-  "answer": "검토 대기는 2건입니다. 자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다.",
+  "answer": "검토 대기는 2건이에요.\n\n• 승인 가능 1건\n• 목록: rv-0003, rv-0009\n\n자세한 내용은 아래 버튼으로 볼 수 있어요.",
   "answer_source_ids": [
     "registry_state:review_queue"
   ],
@@ -102,11 +102,6 @@
       "reference": "review_queue"
     }
   ],
-  "warnings": [
-    {
-      "code": "NON_PRODUCTION_DATA",
-      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
-    }
-  ],
+  "warnings": [],
   "environment": "development"
 }

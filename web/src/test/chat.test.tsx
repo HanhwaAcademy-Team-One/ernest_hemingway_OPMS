@@ -108,10 +108,10 @@ describe('열기·닫기', () => {
     renderChat();
     await openChat(user);
     await ask(user, '검토 대기 몇 건?');
-    expect(await screen.findByText(/검토 대기는 2건입니다/)).toBeInTheDocument();
+    expect(await screen.findByText(/검토 대기는 2건이에요/)).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await openChat(user);
-    expect(screen.getByText(/검토 대기는 2건입니다/)).toBeInTheDocument();
+    expect(screen.getByText(/검토 대기는 2건이에요/)).toBeInTheDocument();
     expect(input()).toHaveFocus();
   });
 
@@ -138,7 +138,7 @@ describe('질문 전송과 outcome별 렌더', () => {
     renderChat();
     await openChat(user);
     await ask(user, '검토 대기 중인 건이 몇 건이야?');
-    await screen.findByText(/검토 대기는 2건입니다/);
+    await screen.findByText(/검토 대기는 2건이에요/);
     // 요청: 첫 질문은 history 키가 없고 계약에 맞는다
     expect(chatBodies(calls)).toEqual([{ question: '검토 대기 중인 건이 몇 건이야?' }]);
     assertMatches('ChatAskIn', chatBodies(calls)[0]);
@@ -152,17 +152,18 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(within(card).queryByText(served.facts[0]?.label ?? '__none__')).toBeNull();
     expect(within(card).queryByText(served.tables[0]?.title ?? '__none__')).toBeNull();
     expect(within(card).queryByText('rv-0009')).toBeNull();
-    // 경고, 이동 버튼, 한 줄 출처
-    expect(within(card).getByText('개발 환경의 데이터입니다. 운영 값이 아닙니다.')).toBeInTheDocument();
+    // 개발 환경 경고는 없고(11/10), 이동 버튼과 한 줄 출처만 있다
+    expect(card.querySelector('[data-warning]')).toBeNull();
+    expect(within(card).queryByText(/개발 환경|운영 판단|운영 값/)).toBeNull();
     expect(within(card).getByRole('link', { name: /검토 대기 열기/ })).toHaveAttribute('href', '/review');
     expect(within(card).getByTestId('chat-sources')).toHaveTextContent('출처: 검토 대기(운영 DB)');
   });
 
   it.each([
-    ['empty', /클래스 'Washer'로 등록된 부품이 없습니다/],
-    ['unsupported', /도와드릴 수 없습니다/],
-    ['ambiguous', /맞는 부품이 여러 개입니다/],
-    ['error', /조회하지 못했습니다\. 잠시 뒤/]
+    ['empty', /클래스 'Washer'로 등록된 부품이 없어요/],
+    ['unsupported', /도와드리기 어려워요/],
+    ['ambiguous', /맞는 부품이 여러 개예요/],
+    ['error', /조회하지 못했어요\.\s*잠시 후/]
   ])('%s: 문장과 링크를 그리고 outcome 표시를 단다(표는 그리지 않는다)', async (name, text) => {
     const user = userEvent.setup();
     const answer = out(name);
@@ -175,8 +176,8 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(within(card).getByText(text)).toBeInTheDocument();
     expect(within(card).queryAllByRole('table')).toEqual([]);
     expect(within(card).queryAllByRole('link')).toHaveLength(answer.links.length);
-    // 어떤 outcome이어도 경고와 출처 한 줄은 항상 있다
-    expect(card.querySelector('[data-warning="NON_PRODUCTION_DATA"]')).not.toBeNull();
+    // 어떤 outcome이어도 출처 한 줄은 항상 있고, 환경 경고는 없다
+    expect(card.querySelector('[data-warning="NON_PRODUCTION_DATA"]')).toBeNull();
     expect(within(card).getByTestId('chat-sources')).toHaveTextContent(answer.sources[0].label);
   });
 
@@ -199,6 +200,29 @@ describe('질문 전송과 outcome별 렌더', () => {
     await ask(user, 'x');
     expect(await screen.findByText('<img src=x alt="boom"><b>굵게</b>')).toBeInTheDocument();
     expect(screen.queryByAltText('boom')).toBeNull();
+  });
+
+  it('답 문장은 줄바꿈·글머리가 읽히게 그리고, 남은 경고는 작은 글씨 한 줄로만 보인다', async () => {
+    const user = userEvent.setup();
+    const answer: ChatAskOut = { ...out('found'), warnings: [{ code: 'TRUNCATED_RESULT', message: '결과가 많아 앞쪽 일부만 보여 줍니다.' }] };
+    stubChat(ok(answer));
+    renderChat();
+    await openChat(user);
+    await ask(user, '검토 대기 중인 건이 몇 건이야?');
+    const card = await screen.findByTestId('chat-answer');
+    const text = within(card).getByTestId('chat-answer-text');
+    expect(text).toHaveClass('leading-relaxed');
+    // 첫 줄 결론 + 글머리 줄 + 버튼 안내 줄이 따로 그려진다
+    expect(within(text).getByText('검토 대기는 2건이에요.')).toBeInTheDocument();
+    const items = within(text).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['•승인 가능 1건', '•목록: rv-0003, rv-0009']);
+    expect(within(text).getByText('자세한 내용은 아래 버튼으로 볼 수 있어요.')).toBeInTheDocument();
+    // 남은 경고는 색 있는 배지가 아니라 작은 글씨 한 줄이다
+    const warning = card.querySelector('[data-warning="TRUNCATED_RESULT"]');
+    expect(warning).not.toBeNull();
+    expect(warning).toHaveClass('text-label-sm');
+    expect(warning?.className).not.toMatch(/bg-/);
+    expect(warning).toHaveTextContent('결과가 많아 앞쪽 일부만 보여 줍니다.');
   });
 
   it('출처와 경고를 끄는 단추가 없다', async () => {
@@ -351,7 +375,7 @@ describe('이동', () => {
     await user.click(await screen.findByRole('link', { name: /검토 대기 열기/ }));
     expect(path()).toBe('/review');
     expect(dialog()).toBeVisible();
-    expect(screen.getByText(/검토 대기는 2건입니다/)).toBeInTheDocument();
+    expect(screen.getByText(/검토 대기는 2건이에요/)).toBeInTheDocument();
   });
 
   it('서버가 navigate를 주면 바로 이동한다(창·대화는 유지)', async () => {
@@ -360,7 +384,7 @@ describe('이동', () => {
     renderChat('/documents');
     await openChat(user);
     await ask(user, 'rv-0003 열어줘');
-    await screen.findByText(/검토 건 rv-0003 화면으로 이동합니다/);
+    await screen.findByText(/검토 건 rv-0003을 찾았어요/);
     expect(path()).toBe(`/review/${REVIEW_ID}`);
     expect(dialog()).toBeVisible();
   });
@@ -383,9 +407,9 @@ describe('이동', () => {
     renderChat('/documents');
     await openChat(user);
     await ask(user, '검토 대기');
-    await screen.findByText(/검토 대기는 2건입니다/);
+    await screen.findByText(/검토 대기는 2건이에요/);
     await ask(user, '볼트');
-    await screen.findByText(/맞는 부품이 여러 개입니다/);
+    await screen.findByText(/맞는 부품이 여러 개예요/);
     expect(path()).toBe('/documents');
   });
 
@@ -471,7 +495,7 @@ describe('대화 기록(sessionStorage)', () => {
     renderChat();
     await openChat(user);
     expect(screen.getByTestId('chat-question')).toHaveTextContent('검토 대기 중인 건이 몇 건이야?');
-    expect(screen.getByText(/검토 대기는 2건입니다/)).toBeInTheDocument();
+    expect(screen.getByText(/검토 대기는 2건이에요/)).toBeInTheDocument();
     expect(calls).toHaveLength(1);
   });
 
@@ -480,7 +504,7 @@ describe('대화 기록(sessionStorage)', () => {
     sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify([{ question: '열어줘', answer: out('navigate') }]));
     renderChat('/documents');
     await openChat(user);
-    expect(screen.getByText(/rv-0003 화면으로 이동합니다/)).toBeInTheDocument();
+    expect(screen.getByText(/검토 건 rv-0003을 찾았어요/)).toBeInTheDocument();
     expect(path()).toBe('/documents');
   });
 
@@ -491,7 +515,7 @@ describe('대화 기록(sessionStorage)', () => {
     renderChat();
     await openChat(user);
     await ask(user, '질문');
-    expect(await screen.findByText(/검토 대기는 2건입니다/)).toBeInTheDocument();
+    expect(await screen.findByText(/검토 대기는 2건이에요/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -558,7 +582,7 @@ describe('대화 기록(sessionStorage)', () => {
     expect(Object.keys(answer)).not.toContain('navigate');
     expect(answer.links).toHaveLength(1);
     expect(answer.sources).toHaveLength(1);
-    expect(answer.warnings).toHaveLength(1);
+    expect(answer.warnings).toHaveLength(0); // 개발 환경 경고는 서버가 더 이상 만들지 않는다
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('검토 대기 목록');
   });
 

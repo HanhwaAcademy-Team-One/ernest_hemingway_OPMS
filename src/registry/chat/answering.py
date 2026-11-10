@@ -8,9 +8,10 @@
 - empty·ambiguous·error와 시간 초과는 LLM 없이 코드 문장이다(순수 함수). 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을
   안내하며, error는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다. 코드 문장에는 system_policy 출처를 붙여 answer_source_ids에 넣는다.
 - 승인 가능 여부·추천은 문장에 쓰지 않는다. 스킬이 투영한 facts에 있는 말만 전한다.
-- 답 문장은 그 자체로 읽히는 짧은 문장이다. 웹은 표와 사실 목록을 그리지 않으므로 표를 가리키는 문구("아래 표")를 쓰지 않는다.
-  핵심 사실 몇 개와 표의 첫 열 값 몇 개만 말하고 나머지는 "외 N건"으로 줄인다(개수는 settings.call.answer_preview_*).
-  이동 버튼(links)이 있을 때만 "아래 버튼"을 안내한다.
+- 답 문장은 그 자체로 읽히는 친절한 해요체 대화체다(11/10 사용자 요구). 웹은 표와 사실 목록을 그리지 않으므로 표를 가리키는 문구("아래 표")를
+  쓰지 않는다. 형식은 한눈에 보이게: 첫 줄 한 문장 결론 → 빈 줄 → 핵심 값을 한 줄씩 `• ` 글머리(settings.call.answer_preview_facts개까지)
+  → 표가 있으면 `• 이름: 첫 열 값들 외 N건`(answer_preview_rows개까지) → 빈 줄 → 이동 버튼 안내 한 줄(links가 있을 때만).
+  허용 서식은 줄바꿈과 `• `뿐이고, LLM 문장은 tidy_answer가 마크다운을 걷어 낸 뒤 값 대조·길이 검사를 한다.
 - "외 N건"의 N처럼 코드가 계산한 파생 값(행 수·남은 수)은 값 대조의 허용 집합에 명시적으로 더한다(derived_values).
   LLM 문장 속 임의 숫자를 허용하지 않는다.
 """
@@ -29,6 +30,7 @@ from pydantic import BaseModel, ConfigDict
 from registry.chat.llm import call_config, json_array
 from registry.chat.settings import ChatCallSettings, ChatSettings
 from registry.chat.skills.base import make_source
+from registry.chat.tidy import BULLET, tidy_answer
 from registry.chat.verify import verify_answer
 from registry.contracts import ChatEnvironment, ChatFact, ChatLink, ChatScalar, ChatSource, ChatTable
 from registry.llm.client import LLM, load_prompt, structured
@@ -45,25 +47,37 @@ REF_AMBIGUOUS, REF_ERROR, REF_FALLBACK = "ambiguous", "source_error", "answer_fa
 REF_PLAN_FAILED, REF_TIMEOUT, REF_NAVIGATION = "plan_failed", "timeout", "navigation_ambiguous"
 REF_CHITCHAT = "chitchat"
 
+PARAGRAPH_BREAK = "\n\n"  # 문단 사이의 빈 줄 하나
 SUGGESTION_HEAD = "이렇게 물어보세요: "  # 예시 질문 한 줄의 머리말
 SUGGESTION_BREAK = "\n"  #본문과 예시 줄 사이의 줄바꿈
 SUGGESTION_SEPARATOR = " · "
 SUGGESTION_QUOTES = ("‘", "’")
 
+UNSUPPORTED_HEADLINE = "그건 도와드리기 어려워요."
 READ_ONLY_NOTE = "조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요."
-PARTIAL_NOTE = "일부 조회는 실패했습니다. 잠시 뒤 다시 시도해 주세요."
-TIMEOUT_SENTENCE = "응답이 지연되고 있습니다. 잠시 뒤 다시 시도해 주세요."
-PLAN_FAILED_SENTENCE = "질문을 처리하지 못했습니다. 질문을 조금 바꿔서 다시 물어보세요."
-LINK_SENTENCE = "자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다."  # links가 있을 때만 쓴다(웹은 표를 그리지 않는다)
-EMPTY_TABLE_NOTE = "해당 항목이 없습니다"
+PARTIAL_NOTE = "일부 조회는 실패했어요. 잠시 후 다시 시도해 주세요."
+TIMEOUT_SENTENCE = "응답이 늦어지고 있어요.\n잠시 후 다시 시도해 주세요."
+PLAN_FAILED_SENTENCE = "질문을 처리하지 못했어요.\n질문을 조금 바꿔서 다시 물어봐 주세요."
+LINK_SENTENCE = "자세한 내용은 아래 버튼으로 볼 수 있어요."  # links가 있을 때만 쓴다(웹은 표를 그리지 않는다)
+FOUND_HEADLINE = "조회 결과를 알려 드려요."  # LLM 없이 만드는 found 문장의 첫 줄(결론)
+FOUND_EMPTY_HEADLINE = "조회 결과가 있어요."
+EMPTY_HEADLINE = "조건에 맞는 결과가 없어요."
+EMPTY_CLOSING = "조건을 바꿔서 다시 물어봐 주세요."
+AMBIGUOUS_HEADLINE = "질문에 맞는 대상이 여럿이에요."
+AMBIGUOUS_CLOSING = "어느 것인지 알려 주세요."
+NAVIGATION_AMBIGUOUS_HEADLINE = "이동할 수 있는 화면이 여럿이에요."
+NAVIGATION_AMBIGUOUS_CLOSING = "어느 화면으로 갈지 알려 주세요."
+ERROR_HEADLINE = "조회하지 못했어요."
+ERROR_CLOSING = "잠시 후 다시 시도해 주세요."
+EMPTY_TABLE_NOTE = "해당 항목이 없어요"
 BUTTON_POINTER = re.compile(r"아래\s*(?:버튼|링크)")
 # LLM 문장이 웹에 없는 표·목록을 가리키는 문구(걸리면 문장을 버리고 코드 문장으로 대신한다)
 TABLE_POINTER = re.compile(r"아래\s*(?:표|목록|후보)|표\s*[\'\"‘“(]|표(?:를|에서|에는|에)\s|\d+\s*행(?:이|을|입)")
 
 
 TalkKind = Literal["chitchat", "unsupported"]
-GREETING_SENTENCE = "안녕하세요. 부품 등록 시스템의 조회 도우미예요."
-CLARIFY_SENTENCE = "무엇을 알고 싶은지 정하기 어려워요. 대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요."
+GREETING_SENTENCE = "안녕하세요! 부품 등록 시스템의 조회 도우미예요."
+CLARIFY_SENTENCE = "무엇을 알고 싶은지 정하기 어려워요.\n대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요."
 
 
 class ChatAnswerDraft(BaseModel):
@@ -179,7 +193,7 @@ def link_items(links: Sequence[ChatLink]) -> list[dict[str, str]]:
 def draft_answer(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
                  tables: Sequence[ChatTable], links: Sequence[ChatLink] = (),
                  callbacks: Sequence[BaseCallbackHandler] = ()) -> str:
-    """LLM에게 문장을 쓰게 한다. 입력은 JSON 배열이다. 호출 실패는 그대로 올린다."""
+    """LLM에게 문장을 쓰게 한다. 입력은 JSON 배열이다. 문장은 tidy_answer로 정리해 돌려준다. 호출 실패는 그대로 올린다."""
     prompt = load_prompt(ANSWER_PROMPT)
     call = settings.call
     messages = prompt.chat().format_messages(
@@ -190,7 +204,7 @@ def draft_answer(llm: LLM, settings: ChatSettings, question: str, facts: Sequenc
         preview_json=json_array(preview_items(call, facts)),
         links_json=json_array(link_items(links)))
     draft: ChatAnswerDraft = structured(llm, ChatAnswerDraft).invoke(messages, call_config("answer", prompt, callbacks))
-    return draft.answer.strip()
+    return tidy_answer(draft.answer)
 
 
 def answer_found(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
@@ -207,9 +221,9 @@ def answer_found(llm: LLM, settings: ChatSettings, question: str, facts: Sequenc
 
 
 def with_link_sentence(text: str, links: Sequence[ChatLink]) -> str:
-    """링크가 있는데 LLM 문장에 버튼 안내가 없으면 한 문장을 붙인다(코드 문장 상수. 길이 상한은 LLM 문장에만 건다)."""
+    """링크가 있는데 LLM 문장에 버튼 안내가 없으면 빈 줄 뒤에 한 줄을 붙인다(코드 문장 상수. 길이 상한은 LLM 문장에만 건다)."""
     if links and not BUTTON_POINTER.search(text):
-        return f"{text} {LINK_SENTENCE}"
+        return f"{text}{PARAGRAPH_BREAK}{LINK_SENTENCE}"
     return text
 
 
@@ -253,7 +267,7 @@ def draft_talk(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str, 
         question_json=json_array([{"question": question}]),
         capabilities_json=json_array(lines))
     draft: ChatTalkDraft = structured(llm, ChatTalkDraft).invoke(messages, call_config("talk", prompt, callbacks))
-    return draft.answer.strip()
+    return tidy_answer(draft.answer)
 
 
 def talk_answer(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str, lines: Sequence[str],
@@ -291,6 +305,25 @@ def checked_talk(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str
 
 # ---------------------------------------------------------------------------- 코드 문장(순수 함수)
 
+def bullet(text: str) -> str:
+    return f"{BULLET}{text}"
+
+
+def compose(head: Sequence[str], bullets: Sequence[str] = (), closing: Sequence[str] = ()) -> str:
+    """코드 문장의 뼈대. head(첫 줄 결론과 사유 줄) → bullets(`• ` 줄) → closing(맺는 줄)을 빈 줄 하나로 가른다.
+
+    글머리가 없고 head가 결론 한 줄뿐이면 맺는 줄을 바로 아래 줄에 붙여 두 줄 문장으로 한다(빈 줄은 문단 구분에만 쓴다).
+    연속 줄바꿈 3개 이상은 만들지 않는다.
+    """
+    if bullets:
+        blocks = [list(head), [bullet(b) for b in bullets], list(closing)]
+    elif len(head) == 1:
+        blocks = [[*head, *closing]]
+    else:
+        blocks = [list(head), list(closing)]
+    return PARAGRAPH_BREAK.join("\n".join(block) for block in blocks if block)
+
+
 def first_column_preview(table: ChatTable, limit: int) -> str:
     """표의 첫 열 값을 limit개까지 쉼표로 이어 보이고, 나머지는 '외 N건'(조회가 잘렸으면 '외 N건 이상')으로 줄인다."""
     if not table.rows or not table.columns:
@@ -303,19 +336,22 @@ def first_column_preview(table: ChatTable, limit: int) -> str:
     return shown + (" 등" if table.truncated else "")
 
 
+def table_bullet(table: ChatTable, limit: int) -> str:
+    """`이름: 첫 열 값들 외 N건` (글머리 기호는 compose가 붙인다)."""
+    return f"{table.title}: {first_column_preview(table, limit)}"
+
+
 def found_answer(facts: Sequence[ChatFact], tables: Sequence[ChatTable], call: ChatCallSettings,
                  links: Sequence[ChatLink] = ()) -> CodeAnswer:
-    """LLM 문장을 쓰지 못할 때의 found 문장: 사실 몇 개와 표의 첫 열 값 몇 개만 말한다(표를 가리키지 않는다).
-    링크가 있을 때만 이동 버튼을 안내한다."""
-    sentences = []
-    if facts:
-        parts = [f"{f.label}: {display(f.value.value)}" for f in facts[:call.answer_preview_facts]]
-        extra = extra_count(len(facts), call.answer_preview_facts)
-        sentences.append(", ".join(parts) + (f" 외 {extra}개 항목" if extra else "") + ".")
-    sentences.extend(f"{table.title}: {first_column_preview(table, call.answer_preview_rows)}." for table in tables)
-    if links:
-        sentences.append(LINK_SENTENCE)
-    return CodeAnswer(" ".join(sentences) if sentences else "조회 결과가 있습니다.", REF_FALLBACK)
+    """LLM 문장을 쓰지 못할 때의 found 문장: 첫 줄 결론, 사실 몇 개와 표의 첫 열 값 몇 개를 `• ` 줄로 말한다(표를 가리키지 않는다).
+    링크가 있을 때만 마지막에 이동 버튼 안내 한 줄을 붙인다."""
+    bullets = [f"{f.label}: {display(f.value.value)}" for f in facts[:call.answer_preview_facts]]
+    extra = extra_count(len(facts), call.answer_preview_facts)
+    if extra:
+        bullets.append(f"외 {extra}개 항목")
+    bullets.extend(table_bullet(table, call.answer_preview_rows) for table in tables)
+    head = FOUND_HEADLINE if bullets else FOUND_EMPTY_HEADLINE
+    return CodeAnswer(compose([head], bullets, [LINK_SENTENCE] if links else []), REF_FALLBACK)
 
 
 def unique_reasons(reasons: Iterable[str | None]) -> list[str]:
@@ -323,36 +359,30 @@ def unique_reasons(reasons: Iterable[str | None]) -> list[str]:
 
 
 def empty_answer(reasons: Iterable[str | None], partial: bool = False) -> CodeAnswer:
-    """0건: 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. 조회가 일부 실패했으면 그 사실도 말한다."""
-    echo = unique_reasons(reasons)
-    sentence = "조건에 맞는 결과가 없습니다."
-    if echo:
-        sentence += f" {' '.join(echo)}"
-    sentence += " 조건을 바꾸거나 검색어를 줄여 다시 물어보세요."
-    return CodeAnswer(sentence + (f" {PARTIAL_NOTE}" if partial else ""), REF_EMPTY)
+    """0건: 첫 줄 결론, 조건(스킬이 만든 사유)을 그대로 보여 주고 바꿔 볼 방법을 안내한다. 조회가 일부 실패했으면 그 사실도 말한다."""
+    closing = [EMPTY_CLOSING, *([PARTIAL_NOTE] if partial else [])]
+    return CodeAnswer(compose([EMPTY_HEADLINE, *unique_reasons(reasons)], closing=closing), REF_EMPTY)
 
 
 def ambiguous_answer(reasons: Iterable[str | None], partial: bool = False, tables: Sequence[ChatTable] = (),
                      preview_rows: int = 1) -> CodeAnswer:
-    """후보가 여럿이다: 후보 표의 첫 열 값을 preview_rows개까지 보여 주고 어느 것인지 되묻는다(웹은 표를 그리지 않는다)."""
-    echo = unique_reasons(reasons) or ["질문에 맞는 대상이 여럿입니다."]
-    candidates = [f"{t.title}: {first_column_preview(t, preview_rows)}." for t in tables if t.rows]
-    sentence = " ".join([*echo, *candidates, "어느 것인지 알려 주세요."])
-    return CodeAnswer(sentence + (f" {PARTIAL_NOTE}" if partial else ""), REF_AMBIGUOUS)
+    """후보가 여럿이다: 후보 표의 첫 열 값을 preview_rows개까지 `• ` 줄로 보여 주고 어느 것인지 되묻는다(웹은 표를 그리지 않는다)."""
+    head = unique_reasons(reasons) or [AMBIGUOUS_HEADLINE]
+    candidates = [table_bullet(t, preview_rows) for t in tables if t.rows]
+    closing = [AMBIGUOUS_CLOSING, *([PARTIAL_NOTE] if partial else [])]
+    return CodeAnswer(compose(head, candidates, closing), REF_AMBIGUOUS)
 
 
 def navigation_ambiguous_answer(link_labels: Sequence[str], limit: int) -> CodeAnswer:
-    """이동 요청인데 대상 화면이 여럿이다. 화면 이름은 limit개까지, 나머지는 '외 N개'."""
+    """이동 요청인데 대상 화면이 여럿이다. 화면 이름은 limit개까지 `• ` 줄로, 나머지는 `• 외 N개`."""
     extra = extra_count(len(link_labels), limit)
-    labels = ", ".join(link_labels[:limit]) + (f" 외 {extra}개" if extra else "")
-    return CodeAnswer(f"이동할 수 있는 화면이 여럿입니다({labels}). 어느 화면으로 갈지 알려 주세요.", REF_NAVIGATION)
+    labels = [*link_labels[:limit], *([f"외 {extra}개"] if extra else [])]
+    return CodeAnswer(compose([NAVIGATION_AMBIGUOUS_HEADLINE], labels, [NAVIGATION_AMBIGUOUS_CLOSING]), REF_NAVIGATION)
 
 
 def error_answer(reasons: Iterable[str | None]) -> CodeAnswer:
-    """저장소 장애 등: '없음'이 아니라 '조회하지 못했습니다'."""
-    why = unique_reasons(reasons)
-    sentence = "조회하지 못했습니다." + (f" {' '.join(why)}" if why else "") + " 잠시 뒤 다시 시도해 주세요."
-    return CodeAnswer(sentence, REF_ERROR)
+    """저장소 장애 등: '없음'이 아니라 '조회하지 못했어요'. 사유(코드가 정한 문장)가 있으면 그 줄을 보인다."""
+    return CodeAnswer(compose([ERROR_HEADLINE, *unique_reasons(reasons)], closing=[ERROR_CLOSING]), REF_ERROR)
 
 
 def plan_failed_answer() -> CodeAnswer:
@@ -398,8 +428,8 @@ def greeting_answer(examples: Sequence[str]) -> CodeAnswer:
 
 
 def unsupported_answer(examples: Sequence[str]) -> CodeAnswer:
-    """범위 밖: 조회·안내만 한다는 것 한 문장 + 예시 질문 한 줄."""
-    return CodeAnswer(READ_ONLY_NOTE + suggestion_line(examples), REF_UNSUPPORTED)
+    """범위 밖: 첫 줄 결론 + 조회·안내만 한다는 것 한 줄 + 예시 질문 한 줄."""
+    return CodeAnswer(f"{UNSUPPORTED_HEADLINE}\n{READ_ONLY_NOTE}" + suggestion_line(examples), REF_UNSUPPORTED)
 
 
 def clarify_answer(examples: Sequence[str]) -> CodeAnswer:

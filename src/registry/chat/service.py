@@ -34,22 +34,18 @@ from registry.chat.skills.registry import SkillRegistry
 from registry.chat.source import ChatReadSource
 from registry.chat.tracing import ChatTracer, NullTracer
 from registry.contracts import (
-    CHAT_REFERENCES_MAX, ChatAskIn, ChatAskOut, ChatEnvironment, ChatFact, ChatLink, ChatLinkTarget, ChatOutcome,
+    CHAT_REFERENCES_MAX, ChatAskIn, ChatAskOut, ChatFact, ChatLink, ChatLinkTarget, ChatOutcome,
     ChatReference, ChatSource, ChatTable, ChatWarning,
 )
 from registry.llm.client import LLM
 
 log = logging.getLogger(__name__)
 
-NON_PRODUCTION_MESSAGES: dict[str, str] = {
-    "development": "개발 환경의 데이터입니다. 운영 판단에 쓰지 마세요.",
-    "evaluation": "평가 환경의 데이터입니다. 운영 판단에 쓰지 마세요.",
-}
 PARTIAL_FAILURE_MESSAGE = "일부 조회가 실패해 결과가 불완전할 수 있습니다."
-SKILL_TIMEOUT_REASON = "조회가 제한 시간을 넘었습니다."
-SKILL_FAILED_REASON = "조회 중 오류가 났습니다."
-SAFE_FAILURE_REASON = "조회 결과를 만들지 못했습니다."
-NAVIGATE_SUFFIX = " 해당 화면으로 이동합니다."
+SKILL_TIMEOUT_REASON = "조회가 제한 시간을 넘었어요."
+SKILL_FAILED_REASON = "조회 중 오류가 났어요."
+SAFE_FAILURE_REASON = "조회 결과를 만들지 못했어요."
+NAVIGATE_SUFFIX = "\n\n해당 화면으로 이동할게요."  # 바로 이동할 때 답 끝에 붙인다(빈 줄 뒤 한 줄)
 SKILL_THREAD_PREFIX = "registry-chat-skill"
 NAVIGABLE_OUTCOMES: tuple[ChatOutcome, ...] = ("found", "empty")  # 이동 버튼·바로 이동을 낼 수 있는 결과
 
@@ -240,7 +236,8 @@ class ChatService:
         spec = self.registry.get(call.skill_id).spec
         timeout = spec.timeout_seconds or self.settings.skills.default_timeout_seconds
         ctx = SkillContext(source=self.source, environment=self.settings.environment,
-                           max_rows=self.settings.skills.default_max_rows, now=self.clock)
+                           max_rows=self.settings.skills.default_max_rows, now=self.clock,
+                           filter_scan_rows=self.settings.skills.filter_scan_rows)
         try:
             return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)
         except SkillTimedOut:
@@ -286,14 +283,7 @@ class ChatService:
             answer=text, answer_source_ids=answer.source_ids, outcome=outcome, skill_ids=skill_ids,
             facts=merged.facts if merged else [], tables=merged.tables if merged else [],
             references=merged.references if merged else [], links=merged.links if merged else [], navigate=navigate,
-            sources=sources, warnings=self._warnings(merged, env), environment=env)
-
-    @staticmethod
-    def _warnings(merged: Merged | None, env: ChatEnvironment) -> list[ChatWarning]:
-        warnings = list(merged.warnings) if merged else []
-        if env != "production":
-            warnings.append(ChatWarning(code="NON_PRODUCTION_DATA", message=NON_PRODUCTION_MESSAGES[env]))
-        return warnings
+            sources=sources, warnings=list(merged.warnings) if merged else [], environment=env)
 
 
 __all__ = ["ChatService", "Merged", "decide_navigation", "merge_outcome", "merge_results", "navigation_links", "run_with_timeout"]

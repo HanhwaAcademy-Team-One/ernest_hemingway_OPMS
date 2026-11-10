@@ -22,6 +22,7 @@ skills:
   default_max_rows: 20
   default_timeout_seconds: 5
   default_cache_ttl_seconds: 0
+  filter_scan_rows: 400       # review_queue가 조건(제안 상태·중복 후보 등)을 코드로 걸러 내려고 읽는 행 수 상한. 넘으면 일부만 조회했다고 알린다
 tracing:
   enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
   project: parts-registry-chat

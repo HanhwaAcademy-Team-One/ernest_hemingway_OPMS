@@ -1495,6 +1495,7 @@ ChatScreen = Literal[
     "ontology_proposals", "ontology_proposal",
 ]
 ChatReferenceKind = Literal["part", "review", "document", "proposal", "ontology_version"]
+# NON_PRODUCTION_DATA는 예약(미사용)이다: 11/10 사용자 요구로 개발·평가 환경 경고를 더 이상 만들지 않는다(웹 생성 타입 호환으로 값만 남긴다)
 ChatWarningCode = Literal["NON_PRODUCTION_DATA", "TRUNCATED_RESULT", "PARTIAL_FAILURE", "STALE_GUIDE"]
 ChatScalar = str | int | float | bool | None
 ChatId = Annotated[str, Field(min_length=1, max_length=CHAT_ID_MAX)]
@@ -1575,7 +1576,7 @@ class ChatAskOut(ContractModel):
     @model_validator(mode="after")
     def _consistent(self) -> ChatAskOut:
         """(1) 모든 source_ids(답·사실·표 셀)가 sources에 있다 (2) 표 각 행의 키 집합 == columns
-        (3) navigate가 있으면 links의 target 중 하나와 같다 (4) environment != production이면 NON_PRODUCTION_DATA 경고가 있다."""
+        (3) navigate가 있으면 links의 target 중 하나와 같다."""
         known = {s.source_id for s in self.sources}
         used: set[str] = set(self.answer_source_ids)
         used.update(i for f in self.facts for i in f.value.source_ids)
@@ -1590,8 +1591,6 @@ class ChatAskOut(ContractModel):
             raise ValueError(f"sources에 없는 source_id가 있습니다: {', '.join(missing)}")
         if self.navigate is not None and self.navigate not in [link.target for link in self.links]:
             raise ValueError("navigate가 links의 target 중 하나가 아닙니다")
-        if self.environment != "production" and all(w.code != "NON_PRODUCTION_DATA" for w in self.warnings):
-            raise ValueError("production이 아닌 환경의 응답에는 NON_PRODUCTION_DATA 경고가 있어야 합니다")
         return self
 
 
