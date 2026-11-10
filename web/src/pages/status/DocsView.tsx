@@ -167,7 +167,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
   ];
 
   return (
-    <div className="flex flex-col gap-space-lg">
+    <div className="flex flex-col gap-space-lg md:flex-1 md:min-h-0">
       <ErrorBanner error={error} />
       {pendingSplit > 0 && (
         <p role="status" className="flex items-center gap-space-xs font-body-md text-body-md text-status-review">
@@ -175,7 +175,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
         </p>
       )}
 
-      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col md:flex-row md:flex-1 md:min-h-[240px] bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           <FacetRadioGroup legend="상태" options={facet} value={status} onChange={pickStatus} />
           {cardTotal > cardShown && (
@@ -187,22 +187,22 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
             </p>
           )}
         </FacetPanel>
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 md:min-h-0 flex flex-col">
           <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-sm">
               <Icon name="table_chart" className="text-on-surface-variant" />
               <span className="font-headline-sm text-headline-sm text-on-surface">문서 처리 대기열</span>
-              <span className="px-space-xs py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
+              <span className="px-space-xs py-0.5 rounded-lg bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
             </div>
             <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
               <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
               <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
             </div>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:flex-1 md:min-h-0 md:overflow-y-auto">
             <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                   <th className="py-space-sm px-space-md font-semibold">문서</th>
                   <th className="py-space-sm px-space-md font-semibold">파일명</th>
                   <th className="py-space-sm px-space-md font-semibold text-center">상태</th>
@@ -242,7 +242,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                           <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
                           {d.batch && (
                             <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
-                              className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
+                              className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
                               <Icon name={d.batch.kind === 'archive' ? 'folder_zip' : 'folder'} size={12} /><span>{d.batch.filename}</span>
                             </button>
                           )}
@@ -256,13 +256,13 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                         )}
                         {d.status === 'in_review' && (
                           <button type="button" onClick={() => navigate(reviewPath(d.review_id))}
-                            className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
+                            className="inline-flex items-center gap-space-xs px-space-md py-1 rounded-xl bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
                             <Icon name="rule" size={16} /><span>검토하기</span>
                           </button>
                         )}
                         {d.plan_state === 'proposed' && (
                           <>
-                            <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
+                            <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded-lg bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
                               <Icon name="call_split" size={12} />분할 확인 필요
                             </span>
                             <Link to={splitPath(d.doc_id)} className={btnClass('primary')}><Icon name="rule" size={16} /><span>분할 확인</span></Link>
@@ -270,20 +270,20 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                         )}
                         {d.status === 'uploaded' && d.plan_state !== 'proposed' && (
                           <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
-                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded-xl bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                             <Icon name="play_arrow" size={14} /><span>이 문서 처리</span>
                           </button>
                         )}
                         {d.status === 'failed' && d.plan_state !== 'proposed' && (
                           <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
-                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded-xl bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                             <Icon name="replay" size={14} /><span>다시 처리</span>
                           </button>
                         )}
-                        {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
+                        {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded-xl bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
                         {d.status === 'registered' && d.part_no && (
                           <Link to={partPath(d.part_no)}
-                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded-xl bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
                             <Icon name="dataset" size={14} /><span>부품 보기</span>
                           </Link>
                         )}
@@ -294,7 +294,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
               </tbody>
             </table>
           </div>
-          <div className="p-space-md bg-surface-container-lowest flex items-center justify-between gap-space-md">
+          <div className="p-space-md md:pr-24 bg-surface-container-lowest border-t border-surface-container flex items-center justify-between gap-space-md">
             <span className="font-label-sm text-label-sm text-outline">표시 중: {shown} / {total} 문서</span>
             {data && data.total > data.size && (
               <nav aria-label="쪽 이동" className="flex items-center gap-space-sm">

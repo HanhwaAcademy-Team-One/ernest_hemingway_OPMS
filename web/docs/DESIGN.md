@@ -237,3 +237,21 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 ### Modal Dialogs & Stage Steppers
 - **Steppers**: Connected by a `2px solid #CBD5E1` line. Completed steps render in `#059669`; active steps render with a 1s ease-in-out breathing pulse animation (`#2563EB`); upcoming steps remain in neutral slate.
 - **Modals**: Background `#FFFFFF`, perimeter frame `1.5px solid #0F172A`, radius 6px, internal padding 18px. Scrim overlay uses 40% ink opacity.
+
+### Glass Shell (2026-11 UI 개편)
+화면 바탕을 블루 틴트 단색으로 깔고, 사이드바·상단 머리는 반투명 유리, 표·카드는 불투명 흰 패널로 둔다. 로고·아이콘(Material Symbols)·사이드바 접기는 그대로다.
+- **Page**: `page` `#e7ecf8` 단색. `index.html`의 `<body class="bg-page …">`가 바탕이다.
+- **Glass (사이드바·머리·챗봇)**: 배경 `glass` `rgba(255,255,255,.5)`, 테두리 `1px solid` `glass-edge` `rgba(255,255,255,.95)`, `backdrop-filter: blur(24px) saturate(150%)`(`backdrop-blur-xl backdrop-saturate-150`), 그림자 `shadow-glass`. 데스크톱에서는 화면 가장자리에서 10px 띄운다(`--shell-gap`). 본문(`<main>`)은 좌우 여백을 같은 간격으로 두고 폭 제한 없이 늘어나, 표·카드의 좌우 끝이 상단 바와 같다. 모서리: 사이드바 `rounded-panel`(14px), 머리 `rounded-xl`, 챗봇 `rounded-glass`(18px).
+- **Panel (표·카드)**: 배경 `#FFFFFF`, 테두리 `glass-edge`, 그림자 `shadow-glass`, 모서리 `rounded-panel`(14px). 표 머리 `panel-head` `#f4f6fb`.
+- **Floating (챗봇 창)**: `shadow-float`.
+- **Hover on glass**: `bg-white/60`. 유리 위 입력창은 `bg-white/85`.
+- **Page title**: 화면 제목(PageHeader)은 패널 없이 바탕 위에 둔다.
+- **Table**: 표 머리 `bg-panel-head`, 묶음(그룹) 행 `bg-group-row` `rgba(245,158,11,.07)`.
+- **Buttons**: 모서리 `rounded-xl`(8px). Primary `bg-primary-container` + `shadow-btn-primary`(hover `bg-primary`). Secondary `bg-white/70` + `border-slate-line/60` + `shadow-hl`. Soft `bg-panel-head`. 선택 상자도 Secondary와 같은 모양.
+- **Tabs**: 세그먼트(보기 전환)는 바깥 `rounded-seg`(10px)·안쪽 `rounded-seg-item`(7px), 선택 칸 흰 바탕 + `shadow-seg`. 바탕 위에서는 `bg-white/55` + `border-glass-edge`, 패널 안에서는 `bg-panel-head`. 알약 탭은 `rounded-full`, 선택 `bg-primary-container`.
+- **Chips**: 모서리 `rounded-lg`(4px).
+- **Corners**: 2px(`rounded`) 모서리는 쓰지 않는다. 필터·보기 전환 묶음은 알약(`rounded-full`, 선택 `bg-primary-container`, 안 고른 칸 `bg-panel-head`), 단추·입력창·선택 상자·목록 항목·아이콘 단추는 `rounded-xl`(8px), 24px 이하 아이콘 단추는 `rounded-lg`(4px). 알림·안내 상자와 정보 칸도 `rounded-xl`, 작은 글자 칩은 `rounded-lg`. 처리 단계 막대 조각·글자 링크 초점 테두리·원문 글자 줄 강조만 `rounded-sm`을 쓴다.
+- **Chatbot**: 데스크톱 창은 유리(`bg-glass` + blur, `rounded-glass` 18px, `shadow-float`), 머리·입력 줄은 `bg-white/40`. 모바일 전체 화면은 글이 비치지 않게 불투명(`bg-surface-container-lowest`)으로 둔다. 말풍선·답 상자 모서리 `rounded-full`(12px), 질문 말풍선 `bg-primary-container`. 런처는 `bg-primary-container` 원 + `border-white/40` + `shadow-fab`.
+- 모바일(768px 미만)은 사이드바를 드로어로 열고 가장자리에서 띄우지 않는다.
+- **Fill screen (처리 현황)**: 데스크톱에서 표 패널이 화면 아래(사이드바 아래 끝)까지 채우고, 표 행만 패널 안에서 스크롤한다(`.page-fill`). 화면 제목·보기 탭·필터·표 머리(sticky)·쪽 이동은 그 자리에 있다. 쪽 이동 줄은 챗봇 런처에 가리지 않게 오른쪽을 비운다(`md:pr-24`).
+

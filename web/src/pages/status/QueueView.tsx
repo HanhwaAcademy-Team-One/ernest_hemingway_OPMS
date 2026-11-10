@@ -67,9 +67,9 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
 
   return (
-    <div className="flex flex-col gap-space-lg">
+    <div className="flex flex-col gap-space-lg md:flex-1 md:min-h-0">
       <ErrorBanner error={error} />
-      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col md:flex-row md:flex-1 md:min-h-[240px] bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           {/* 묶음은 한 탭에만 속하므로, 고르면 탭을 '전체'로 둬도 결과가 같고 탭 밖 묶음(422)이 생기지 않는다 */}
           <QueueFilters classes={classes} counts={counts}
@@ -77,7 +77,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
             onGroup={(group) => update(group ? { tab: 'all', group } : { group: null })}
             onClass={(classCode) => update({ classCode })} onOrder={(order) => update({ order })} />
         </FacetPanel>
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 md:min-h-0 flex flex-col">
           <div className="flex flex-col gap-space-md p-space-md border-b border-surface-container">
             <div className="flex items-center justify-between gap-space-md flex-wrap">
               <div role="tablist" aria-label="검토 대기 탭" className="flex items-center gap-space-xs flex-wrap">
@@ -85,7 +85,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
                   const selected = state.tab === t;
                   return (
                     <button key={t} type="button" role="tab" aria-selected={selected} onClick={() => update({ tab: t, group: null })}
-                      className={`inline-flex items-center gap-space-xs h-8 px-space-md rounded font-body-md-bold text-body-md-bold transition-colors ${selected ? 'bg-primary text-on-primary' : 'bg-surface text-on-surface-variant hover:bg-surface-container'}`}>
+                      className={`inline-flex items-center gap-space-xs h-8 px-space-md rounded-full font-body-md-bold text-body-md-bold transition-colors ${selected ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface-variant hover:bg-surface-container'}`}>
                       {TAB_LABELS[t]}
                       <span className="font-tabular-data">{counts ? counts[TAB_COUNT[t]] : '-'}</span>
                     </button>
@@ -99,16 +99,16 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
               )}
             </div>
             {counts && counts.unsummarized > 0 && (
-              <div role="note" className="flex items-start gap-space-sm p-space-sm rounded bg-status-proc-soft text-status-proc font-body-sm text-body-sm">
+              <div role="note" className="flex items-start gap-space-sm p-space-sm rounded-xl bg-status-proc-soft text-status-proc font-body-sm text-body-sm">
                 <Icon name="info" size={16} />
                 일부 검토 건의 사유 묶음이 아직 계산되지 않았습니다(관리자: registry migrate review-queue --apply)
               </div>
             )}
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:flex-1 md:min-h-0 md:overflow-y-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-panel-head text-outline font-label-md text-label-md">
                   <th className="py-space-sm px-space-md">검토 건</th>
                   <th className="py-space-sm px-space-md">파일명</th>
                   <th className="py-space-sm px-space-md">검토 사유</th>
@@ -136,7 +136,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
               {data && sectionsOf(data.items).map((s) => (
                 <tbody key={s.group ?? 'none'} aria-label={s.group ? GROUP_LABELS[s.group] : UNSUMMARIZED}
                   className="divide-y divide-surface-container font-body-md text-body-md">
-                  <tr className="bg-status-review-soft/20">
+                  <tr className="bg-group-row">
                     <th colSpan={QUEUE_COLUMNS} scope="colgroup" className="py-space-xs px-space-md text-left">
                       {s.group ? (
                         <button type="button" onClick={() => update({ group: s.group })} aria-pressed={state.group === s.group} title="이 묶음만 보기"
@@ -155,7 +155,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
             </table>
           </div>
           {data && data.total > data.size && (
-            <nav aria-label="쪽 이동" className="flex items-center justify-end gap-space-sm p-space-md border-t border-surface-container">
+            <nav aria-label="쪽 이동" className="flex items-center justify-end gap-space-sm p-space-md md:pr-24 border-t border-surface-container">
               <Button variant="secondary" icon="chevron_left" disabled={data.page <= 1} onClick={() => update({ page: data.page - 1 })}>이전</Button>
               <span className="font-tabular-data text-on-surface-variant">{data.page} / {pages}</span>
               <Button variant="secondary" icon="chevron_right" disabled={data.page >= pages} onClick={() => update({ page: data.page + 1 })}>다음</Button>

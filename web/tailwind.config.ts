@@ -30,9 +30,20 @@ const config: Config = {
         "status-review": "#D97706", "slate-bg": "#F8FAFC", "on-secondary-fixed": "#00164e",
         "inverse-on-surface": "#eaf1ff", "status-err-soft": "#FEE2E2", "on-error": "#ffffff",
         "status-err": "#DC2626", "surface": "#f8f9ff", "on-tertiary-container": "#bdffdc",
-        "tertiary-container": "#007d57"
+        "tertiary-container": "#007d57",
+        // 글래스 셸(블루 틴트 바탕 + 유리 사이드바·머리 + 불투명 패널). web/docs/DESIGN.md "Glass Shell"
+        "page": "#e7ecf8", "glass": "rgba(255, 255, 255, 0.5)", "glass-edge": "rgba(255, 255, 255, 0.95)", "panel-head": "#f4f6fb",
+        "group-row": "rgba(245, 158, 11, 0.07)"
       },
-      borderRadius: { DEFAULT: "0.125rem", lg: "0.25rem", xl: "0.5rem", full: "0.75rem" },
+      boxShadow: {
+        glass: "inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(30, 58, 138, 0.05), 0 8px 28px rgba(30, 58, 138, 0.08)",
+        float: "inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 6px rgba(30, 58, 138, 0.06), 0 18px 48px rgba(30, 58, 138, 0.16)",
+        hl: "inset 0 1px 0 rgba(255, 255, 255, 0.9)",
+        "btn-primary": "0 4px 14px rgba(37, 99, 235, 0.25)",
+        seg: "0 1px 3px rgba(30, 58, 138, 0.12)",
+        fab: "inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px rgba(37, 99, 235, 0.35)"
+      },
+      borderRadius: { DEFAULT: "0.125rem", lg: "0.25rem", xl: "0.5rem", full: "0.75rem", panel: "14px", glass: "18px", seg: "10px", "seg-item": "7px" },
       spacing: {
         "space-md": "0.75rem", "gutter": "1rem", "space-sm": "0.5rem", "space-xl": "1.5rem",
         "margin-mobile": "1rem", "space-xs": "0.25rem", "margin": "1.5rem", "space-lg": "1rem",

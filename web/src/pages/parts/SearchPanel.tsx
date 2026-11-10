@@ -76,12 +76,12 @@ export function SearchPanel({ classCode, criteria, mode, errors, onSearch, onCle
   }
 
   return (
-    <section className="bg-surface-container-lowest rounded-xl shadow-sm">
+    <section className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass">
       <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center justify-between gap-space-sm p-space-md text-left rounded-xl hover:bg-surface-container-low focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <span className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">
           <Icon name="tune" className="text-primary" />속성으로 찾기
-          {criteria.length > 0 && <span className="px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm">조건 {criteria.length}개</span>}
+          {criteria.length > 0 && <span className="px-space-xs py-0.5 rounded-lg bg-status-proc-soft text-status-proc font-label-sm text-label-sm">조건 {criteria.length}개</span>}
         </span>
         <Icon name={open ? 'expand_less' : 'expand_more'} className="text-outline" />
       </button>
@@ -95,7 +95,7 @@ export function SearchPanel({ classCode, criteria, mode, errors, onSearch, onCle
           {classCode !== 'ALL' && fields && (
             <form onSubmit={submit} className="flex flex-col gap-space-md" noValidate>
               {loose.length > 0 && (
-                <ul role="alert" className="p-space-sm rounded bg-status-err-soft flex flex-col gap-space-xs font-body-sm text-body-sm text-status-err">
+                <ul role="alert" className="p-space-sm rounded-xl bg-status-err-soft flex flex-col gap-space-xs font-body-sm text-body-sm text-status-err">
                   {loose.map((e, i) => <li key={i}>{e.message}</li>)}
                 </ul>
               )}
@@ -113,7 +113,7 @@ export function SearchPanel({ classCode, criteria, mode, errors, onSearch, onCle
                 </label>
                 <div className="flex items-center gap-space-xs self-end">
                   <Button variant="soft" icon="backspace" onClick={clear}>조건 지우기</Button>
-                  <button type="submit" className="inline-flex items-center justify-center gap-space-xs h-8 px-space-md rounded transition-colors bg-primary text-on-primary hover:bg-primary-container font-body-md-bold text-body-md-bold shadow-sm">
+                  <button type="submit" className="inline-flex items-center justify-center gap-space-xs h-8 px-space-md rounded-xl transition-colors bg-primary text-on-primary hover:bg-primary-container font-body-md-bold text-body-md-bold shadow-sm">
                     <Icon name="search" size={16} />찾기
                   </button>
                 </div>
@@ -126,7 +126,7 @@ export function SearchPanel({ classCode, criteria, mode, errors, onSearch, onCle
   );
 }
 
-const INPUT = 'h-8 w-full min-w-0 px-space-sm rounded border bg-surface-container-lowest font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary';
+const INPUT = 'h-8 w-full min-w-0 px-space-sm rounded-xl border bg-surface-container-lowest font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary';
 const inputClass = (invalid: boolean, numeric: boolean) =>
   `${INPUT} ${invalid ? 'border-[1.5px] border-status-err bg-status-err-soft' : 'border-slate-line'} ${numeric ? 'font-tabular-data text-right' : ''}`;
 
@@ -148,14 +148,14 @@ function SearchField({ field: f, input = { kind: 'equals', value: '', min: '', m
     <div className="flex flex-col gap-space-xs min-w-0">
       <div className="flex items-center gap-space-xs flex-wrap">
         <label htmlFor={range ? `${id}-min` : id} className="font-label-md text-label-md text-on-surface">{f.label}</label>
-        {f.blocking && <span className="px-space-xs py-0.5 rounded bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치(정확히 같은 값)</span>}
-        {f.key && <span className="px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm">핵심</span>}
-        {f.partial && <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">일부 분류</span>}
+        {f.blocking && <span className="px-space-xs py-0.5 rounded-lg bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치(정확히 같은 값)</span>}
+        {f.key && <span className="px-space-xs py-0.5 rounded-lg bg-status-proc-soft text-status-proc font-label-sm text-label-sm">핵심</span>}
+        {f.partial && <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">일부 분류</span>}
       </div>
       <div className="flex items-center gap-space-xs">
         {f.kinds.length > 1 && (
           <select aria-label={`${f.label} 비교`} value={input.kind} onChange={(e) => onChange({ kind: e.target.value as CriterionKind })}
-            className="h-8 px-space-xs rounded border border-slate-line bg-surface-container-lowest font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary">
+            className="h-8 px-space-xs rounded-xl border border-slate-line bg-surface-container-lowest font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary">
             {f.kinds.map((k) => <option key={k} value={k}>{KIND_LABELS[k]}</option>)}
           </select>
         )}
@@ -194,9 +194,9 @@ export function SearchSummary({ criteria }: { criteria: PartSearchCriterionView[
     <ul aria-label="해석한 검색 조건" className="flex flex-wrap items-start gap-space-sm">
       {criteria.map((c) => (
         <li key={c.prop_key} className="flex flex-col gap-0.5 max-w-full">
-          <span className="inline-flex items-center gap-space-xs px-space-sm py-0.5 rounded border border-status-proc/30 bg-status-proc-soft text-status-proc font-label-md text-label-md">
+          <span className="inline-flex items-center gap-space-xs px-space-sm py-0.5 rounded-lg border border-status-proc/30 bg-status-proc-soft text-status-proc font-label-md text-label-md">
             <span className="break-words">{c.display}</span>
-            {c.blocking && <span className="px-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치</span>}
+            {c.blocking && <span className="px-space-xs rounded-lg bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치</span>}
           </span>
           {c.notes.map((n, i) => <span key={i} className="font-label-sm text-label-sm text-on-surface-variant">{n}</span>)}
         </li>

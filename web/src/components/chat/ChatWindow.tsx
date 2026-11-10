@@ -46,8 +46,8 @@ export function ChatWindow({ open, chat, onClose }: { open: boolean; chat: Chat;
   const hasContent = chat.turns.length > 0 || chat.pending !== null || chat.error !== null;
   return (
     <section id={CHAT_WINDOW_ID} role="dialog" aria-label="챗봇" hidden={!open} onKeyDown={onKeyDown}
-      className={`${open ? 'flex' : 'hidden'} fixed z-[55] inset-0 md:inset-auto md:bottom-20 md:right-8 md:w-[26rem] md:h-[36rem] md:max-h-[calc(100vh-6rem)] flex-col bg-surface-container-lowest md:rounded-xl md:border md:border-slate-line shadow-xl overflow-hidden`}>
-      <header className="flex items-center justify-between gap-space-sm px-space-md h-12 shrink-0 bg-slate-sunk border-b border-slate-line">
+      className={`${open ? 'flex' : 'hidden'} fixed z-[55] inset-0 md:inset-auto md:bottom-20 md:right-8 md:w-[26rem] md:h-[36rem] md:max-h-[calc(100vh-6rem)] flex-col bg-surface-container-lowest md:bg-glass md:backdrop-blur-xl md:backdrop-saturate-150 md:rounded-glass md:border md:border-glass-edge shadow-xl md:shadow-float overflow-hidden`}>
+      <header className="flex items-center justify-between gap-space-sm px-space-md h-12 shrink-0 bg-slate-sunk md:bg-white/40 border-b border-slate-line md:border-on-surface/[0.07]">
         <div className="flex items-center gap-space-xs min-w-0">
           <Icon name="chat" size={18} className="text-primary" />
           <h2 className="font-headline-sm text-headline-sm text-on-surface truncate">챗봇</h2>
@@ -55,16 +55,16 @@ export function ChatWindow({ open, chat, onClose }: { open: boolean; chat: Chat;
         </div>
         <div className="flex items-center gap-space-xs shrink-0">
           <button type="button" onClick={chat.reset} disabled={!hasContent}
-            className="h-8 px-space-sm rounded flex items-center gap-1 font-body-sm text-body-sm text-on-surface-variant hover:bg-surface-container disabled:opacity-40 disabled:hover:bg-transparent">
+            className="h-8 px-space-sm rounded-xl flex items-center gap-1 font-body-sm text-body-sm text-on-surface-variant hover:bg-white/70 disabled:opacity-40 disabled:hover:bg-transparent">
             <Icon name="refresh" size={16} />새 대화
           </button>
           <button type="button" onClick={onClose} aria-label="창 닫기"
-            className="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container">
+            className="w-8 h-8 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-white/70">
             <Icon name="close" size={20} />
           </button>
         </div>
       </header>
-      <div ref={listRef} aria-live="polite" aria-relevant="additions text" className="flex-1 min-h-0 overflow-y-auto p-space-md flex flex-col gap-space-md bg-surface">
+      <div ref={listRef} aria-live="polite" aria-relevant="additions text" className="flex-1 min-h-0 overflow-y-auto p-space-md flex flex-col gap-space-md bg-surface md:bg-transparent">
         {!hasContent && <p className="font-body-md text-body-md text-on-surface-variant">{CHAT_INTRO}</p>}
         {chat.turns.map((t, i) => (
           <div key={i} className="flex flex-col gap-space-sm">
@@ -80,17 +80,17 @@ export function ChatWindow({ open, chat, onClose }: { open: boolean; chat: Chat;
         )}
       </div>
       {chat.error && (
-        <div role="alert" className="shrink-0 mx-space-md mb-space-sm px-space-sm py-space-xs rounded bg-status-err-soft text-status-err font-body-md-bold text-body-md-bold flex items-start gap-space-xs">
+        <div role="alert" className="shrink-0 mx-space-md mb-space-sm px-space-sm py-space-xs rounded-xl bg-status-err-soft text-status-err font-body-md-bold text-body-md-bold flex items-start gap-space-xs">
           <Icon name="error" size={16} className="mt-0.5" />
           <span>{chat.error}</span>
         </div>
       )}
-      <form onSubmit={(e) => { void submit(e); }} className="shrink-0 flex items-center gap-space-xs p-space-md bg-surface-container-lowest border-t border-slate-line">
+      <form onSubmit={(e) => { void submit(e); }} className="shrink-0 flex items-center gap-space-xs p-space-md bg-surface-container-lowest md:bg-white/40 border-t border-slate-line md:border-on-surface/[0.07]">
         <input ref={inputRef} type="text" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={CHAT_QUESTION_MAX}
           aria-label="질문" placeholder="질문을 입력하세요" autoComplete="off"
-          className="flex-1 min-w-0 h-8 px-space-sm rounded border border-slate-line bg-surface-container-lowest font-body-md text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary" />
+          className="flex-1 min-w-0 h-8 px-space-sm rounded-xl border border-slate-line md:border-glass-edge bg-surface-container-lowest md:bg-white/85 font-body-md text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary" />
         <button type="submit" disabled={!draft.trim() || chat.pending !== null} aria-label="보내기"
-          className="w-8 h-8 shrink-0 rounded bg-primary text-on-primary flex items-center justify-center hover:bg-primary-container transition-colors disabled:opacity-40 disabled:hover:bg-primary">
+          className="w-8 h-8 shrink-0 rounded-xl bg-primary-container text-on-primary flex items-center justify-center hover:bg-primary transition-colors disabled:opacity-40 disabled:hover:bg-primary-container">
           <Icon name="send" size={16} />
         </button>
       </form>

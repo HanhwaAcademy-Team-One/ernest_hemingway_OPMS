@@ -271,7 +271,7 @@ export default function ReviewPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-16">
-      <header className="flex flex-wrap items-center justify-between gap-space-md p-space-md rounded-lg bg-surface-container-lowest shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-space-md p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass">
         <div className="flex items-center gap-space-md min-w-0">
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-space-xs text-on-surface font-body-md-bold text-body-md-bold min-w-0">
@@ -279,7 +279,7 @@ export default function ReviewPage() {
               <span className="text-outline">·</span>
               <span className="truncate">{d.document.filename}</span>
               <CandidateTag candidate={d.document.candidate} />
-              <span className="px-1.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {d.review_round}</span>
+              <span className="px-1.5 rounded-lg bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {d.review_round}</span>
             </div>
             <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm flex-wrap">
               <Icon name="account_tree" size={14} />
@@ -292,7 +292,7 @@ export default function ReviewPage() {
         </div>
         <div className="flex items-center gap-space-sm ml-auto flex-wrap">
           <ReviewerNameField reviewer={reviewer} layout="inline" disabled={!!busy} />
-          <div className="hidden sm:flex items-center gap-1.5 px-space-sm py-1 rounded bg-slate-sunk text-on-surface-variant font-label-sm text-label-sm">
+          <div className="hidden sm:flex items-center gap-1.5 px-space-sm py-1 rounded-xl bg-slate-sunk text-on-surface-variant font-label-sm text-label-sm">
             <span className={`w-2 h-2 rounded-full ${busy ? 'bg-status-proc animate-pulse' : pendingKeys.length || typingKeys.length ? 'bg-status-review' : 'bg-status-ok'}`} />
             <span>{busy ? BUSY_TEXT[busy] : typingKeys.length ? `저장 전 입력 ${typingKeys.length}건` : pendingKeys.length ? `반영 전 저장분 ${pendingKeys.length}건` : '모든 수정이 반영됨'}</span>
           </div>

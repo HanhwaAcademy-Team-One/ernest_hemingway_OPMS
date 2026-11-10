@@ -44,9 +44,9 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
   return (
     <li className="p-space-sm rounded-lg bg-surface-container-low flex flex-col gap-space-xs" aria-label={`라운드 ${e.review_round} 결정`}>
       <div className="flex flex-wrap items-center gap-space-sm">
-        <span className="px-1.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {e.review_round}</span>
+        <span className="px-1.5 rounded-lg bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {e.review_round}</span>
         <span className="font-body-md-bold text-body-md-bold text-on-surface">{historyActionText(e)}</span>
-        <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap ${outcomeChip}`}>{outcomeLabel}</span>
+        <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${outcomeChip}`}>{outcomeLabel}</span>
         <span className="ml-auto flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant min-w-0">
           <Icon name="person" size={14} /><bdi className="break-words min-w-0">{e.reviewer}</bdi>
           <span className="text-outline">·</span>
@@ -57,7 +57,7 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
       {e.accept_conflicts && <span className="font-label-sm text-label-sm text-on-surface-variant">핵심 속성 차이를 확인하고 연결했습니다</span>}
       {e.confirm_doc_supplier_part_no && <span className="font-label-sm text-label-sm text-on-surface-variant">문서의 협력사 품번을 확인하고 저장했습니다</span>}
       {e.comment !== '' && (
-        <div className="flex flex-col gap-0.5 p-space-xs rounded bg-surface-container-lowest">
+        <div className="flex flex-col gap-0.5 p-space-xs rounded-xl bg-surface-container-lowest">
           <span className="font-label-sm text-label-sm text-on-surface-variant">메모{e.comment_truncated && ' (길어서 잘림)'}</span>
           <bdi className="whitespace-pre-wrap break-words font-body-sm text-body-sm text-on-surface">{e.comment}</bdi>
         </div>
@@ -99,7 +99,7 @@ export default function HistoryPanel({ reviewId, reloadKey = 0, defaultOpen = fa
   // 읽는 중에도 숨긴다(기록이 없을 때 잠깐 나타났다 사라지지 않게). 못 읽었으면 오류를 보이려고 그린다
   if (hideWhenEmpty && !error && (!history || (history.entries.length === 0 && history.omitted === 0))) return null;
   return (
-    <section aria-label="검토 이력" className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-sm">
+    <section aria-label="검토 이력" className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-sm">
       <div className="flex flex-wrap items-center gap-space-sm">
         <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}
           className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface hover:text-primary">

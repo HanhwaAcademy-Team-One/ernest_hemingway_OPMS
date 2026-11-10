@@ -56,7 +56,7 @@ export default function ProductsPage() {
   return (
     <div className="flex flex-col w-full gap-space-lg">
       <PageHeader title="제품 목록 및 상세 사양" sub="검토를 거쳐 등록된 제품과 BOM 부품을 조회하고 표준 JSON으로 내보냅니다.">
-        <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
+        <div className="px-space-md py-space-xs rounded-xl bg-surface-container-low flex flex-col items-end">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
           <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
         </div>
@@ -64,14 +64,14 @@ export default function ProductsPage() {
       </PageHeader>
 
 
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-panel border border-glass-edge shadow-glass">
         <div className="flex items-center gap-space-xs overflow-x-auto pb-1 lg:pb-0">
           <span className="font-label-sm text-label-sm text-outline px-space-xs uppercase tracking-wider whitespace-nowrap">분류</span>
           {CATEGORIES.map((c) => {
             const on = c.code === cat;
             return (
               <button key={c.code} type="button" onClick={() => setCat(c.code)} aria-pressed={on}
-                className={`flex items-center gap-1.5 h-8 px-space-md rounded font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant'}`}>
+                className={`flex items-center gap-1.5 h-8 px-space-md rounded-full font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary-container text-on-primary' : 'bg-panel-head hover:bg-surface-container text-on-surface-variant'}`}>
                 <span>{c.short}</span>
                 <span className={`px-1.5 rounded-full text-[10px] ${on ? 'bg-white/20' : 'bg-surface-container-highest text-on-surface'}`}>{counts[c.code] ?? '-'}</span>
               </button>
@@ -82,14 +82,14 @@ export default function ProductsPage() {
           <Icon name="filter_alt" className="absolute left-space-md text-outline" />
           <input id="product-search" type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="제품 검색"
             placeholder="제품명 또는 모델번호 (예: HP-3000A)"
-            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
+            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded-xl border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
         </div>
       </div>
 
       <ErrorBanner error={error} />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start">
-        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
           <div className="p-space-md bg-surface-container flex items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">
               <Icon name="table_rows" className="text-primary" /><span>등록 제품 ({data?.total ?? 0}건)</span>
@@ -99,7 +99,7 @@ export default function ProductsPage() {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="bg-slate-sunk text-outline font-label-sm text-label-sm">
+                <tr className="bg-panel-head text-outline font-label-sm text-label-sm">
                   <th className="py-space-sm px-space-md">ID</th>
                   <th className="py-space-sm px-space-md">제품명</th>
                   <th className="py-space-sm px-space-md">모델번호</th>
@@ -124,7 +124,7 @@ export default function ProductsPage() {
                       <td className="py-space-sm px-space-md font-tabular-data text-on-surface-variant whitespace-nowrap">{p.model_number}</td>
                       <td className="py-space-sm px-space-md text-on-surface whitespace-nowrap">{p.manufacturer}</td>
                       <td className="py-space-sm px-space-md">
-                        <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm whitespace-nowrap ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.category}/{p.class_label}</span>
+                        <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm whitespace-nowrap ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.category}/{p.class_label}</span>
                       </td>
                       <td className="py-space-sm px-space-md text-right font-tabular-data text-outline whitespace-nowrap">{formatDate(p.registered_at).slice(0, 10)}</td>
                     </tr>
@@ -137,7 +137,7 @@ export default function ProductsPage() {
 
         <div className="xl:col-span-6 flex flex-col gap-space-md">
           {productId ? <ProductDetail productId={productId} /> : (
-            <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
+            <div className="bg-surface-container-lowest rounded-panel shadow-glass p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
               <Icon name="ads_click" className="text-outline" size={32} />
               <span className="font-body-md-bold text-body-md-bold text-on-surface">제품을 고르세요</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 제품을 누르면 속성, BOM, 표준 JSON이 여기에 표시됩니다.</span>
@@ -192,10 +192,10 @@ function ProductDetail({ productId }: { productId: string }) {
   }
 
   if (error) return <ErrorBanner error={error} />;
-  if (!p) return <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg text-on-surface-variant">불러오는 중…</div>;
+  if (!p) return <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass p-space-lg text-on-surface-variant">불러오는 중…</div>;
 
   return (
-    <div className="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden p-space-lg flex flex-col gap-space-md">
+    <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden p-space-lg flex flex-col gap-space-md">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-space-sm pb-space-sm">
         <div className="flex flex-col gap-space-xs min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap font-label-sm text-label-sm text-on-surface-variant">
@@ -203,12 +203,12 @@ function ProductDetail({ productId }: { productId: string }) {
             {p.ontology_class.path.map((s, i, arr) => (
               <span key={s} className="inline-flex items-center gap-space-xs">
                 <Icon name="chevron_right" size={12} className="text-outline" />
-                <span className={`px-space-xs py-0.5 rounded ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
+                <span className={`px-space-xs py-0.5 rounded-lg ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
               </span>
             ))}
           </div>
           <div className="flex items-center gap-space-sm pt-space-xs flex-wrap">
-            <span className="px-space-sm py-0.5 rounded bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.product_id}</span>
+            <span className="px-space-sm py-0.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.product_id}</span>
             <h2 className="font-headline-md text-headline-md text-on-surface">{p.name}</h2>
           </div>
         </div>
@@ -237,13 +237,13 @@ function ProductDetail({ productId }: { productId: string }) {
         <span className="font-body-md-bold text-body-md-bold text-on-surface">속성</span>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-space-xs">
           {[['모델번호', p.model_number], ['제조사', p.manufacturer]].map(([k, v]) => (
-            <div key={k} className="p-space-sm rounded bg-surface-container-low flex flex-col gap-1 min-w-0">
+            <div key={k} className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-1 min-w-0">
               <span className="font-label-sm text-label-sm text-outline">{k}</span>
               <span className="font-body-md-bold text-body-md-bold text-on-surface break-words">{v}</span>
             </div>
           ))}
           {p.attributes.map((a) => (
-            <div key={a.key} className="p-space-sm rounded bg-surface-container-low flex flex-col gap-1 min-w-0">
+            <div key={a.key} className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-1 min-w-0">
               <span className="font-label-sm text-label-sm text-outline">{a.label}</span>
               <span className="font-tabular-data text-body-md-bold text-on-surface">{a.value}{a.unit && <span className="font-body-sm text-body-sm font-normal"> {a.unit}</span>}</span>
             </div>
@@ -254,16 +254,16 @@ function ProductDetail({ productId }: { productId: string }) {
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center gap-space-xs">
           <span className="font-body-md-bold text-body-md-bold text-on-surface">BOM 부품</span>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.bom.length}종</span>
+          <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.bom.length}종</span>
         </div>
         <div className="flex flex-col gap-space-xs">
           {p.bom.map((b) => (
-            <div key={b.component} className={`p-space-sm rounded flex items-center justify-between gap-space-sm ${b.product_id ? 'bg-primary-fixed/30' : 'bg-surface-container-low'}`}>
+            <div key={b.component} className={`p-space-sm rounded-xl flex items-center justify-between gap-space-sm ${b.product_id ? 'bg-primary-fixed/30' : 'bg-surface-container-low'}`}>
               <div className="flex items-center gap-space-sm min-w-0 flex-wrap">
                 <Icon name={b.product_id ? 'link' : 'settings'} className={b.product_id ? 'text-primary' : 'text-outline'} />
                 <span className="font-body-md-bold text-body-md-bold text-on-surface">{b.component}</span>
                 {b.product_id && (
-                  <Link to={productPath(b.product_id)} className="flex items-center gap-0.5 px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm hover:underline">
+                  <Link to={productPath(b.product_id)} className="flex items-center gap-0.5 px-space-xs py-0.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm hover:underline">
                     {b.product_id} 보기
                   </Link>
                 )}

@@ -91,17 +91,17 @@ export default function ProposalsPage() {
       <div role="group" aria-label="상태" className="flex items-center gap-space-xs flex-wrap">
         {STATUS_FILTERS.map(([s, label]) => (
           <button key={label} type="button" aria-pressed={status === s} onClick={() => go({ status: s })}
-            className={`h-8 px-space-md rounded font-body-sm text-body-sm transition-colors ${status === s ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+            className={`h-8 px-space-md rounded-full font-body-sm text-body-sm transition-colors ${status === s ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
             {label}
           </button>
         ))}
       </div>
 
-      <div className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+              <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                 <th scope="col" className="py-space-sm px-space-md font-semibold">검토 번호</th>
                 <th scope="col" className="py-space-sm px-space-md font-semibold">목표 클래스</th>
                 <th scope="col" className="py-space-sm px-space-md font-semibold">상태</th>

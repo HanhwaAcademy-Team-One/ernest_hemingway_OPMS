@@ -20,11 +20,11 @@ export function CellValue({ cell, sources }: { cell: ChatCell | undefined; sourc
 
 export function ChatTable({ table, sources }: { table: ChatTableData; sources: readonly ChatSource[] }) {
   return (
-    <div className="overflow-x-auto rounded border border-slate-line/60">
+    <div className="overflow-x-auto rounded-xl border border-slate-line/60">
       <table className="w-full border-collapse text-left">
         <caption className="text-left px-space-sm py-space-xs bg-slate-sunk font-body-md-bold text-body-md-bold text-on-surface">{table.title}</caption>
         <thead>
-          <tr className="bg-slate-sunk border-b border-slate-line">
+          <tr className="bg-panel-head border-b border-slate-line">
             {table.columns.map((c) => (
               <th key={c} scope="col" className="px-space-sm py-space-xs font-label-sm text-label-sm text-on-surface-variant uppercase whitespace-nowrap">{c}</th>
             ))}

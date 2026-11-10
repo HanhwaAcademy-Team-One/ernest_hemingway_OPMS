@@ -13,7 +13,7 @@ import { ProposalBadge } from '../review/ProposalPanel';
 export const REASON_CHIPS_MAX = 3;
 export const QUEUE_COLUMNS = 5; // 빈 줄·소제목 줄의 colSpan
 
-const CHIP = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap';
+const CHIP = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap';
 const LEVEL_TONE: Record<ReasonItem['level'], string> = {
   error: 'bg-status-err-soft text-status-err',
   warning: 'bg-status-review-soft text-status-review'

@@ -20,7 +20,7 @@ export default function BlockRow({ block, common = false, hover = false, error =
         : `text-on-surface${onHover ? ' hover:bg-surface-container' : ''}`;
   return (
     <div data-block={block.block_id} onMouseEnter={onHover && (() => onHover(block.block_id))} onMouseLeave={onHover && (() => onHover(null))}
-      className={`p-1.5 rounded transition-colors flex items-baseline gap-space-sm font-label-md text-label-md leading-relaxed ${tone}`}>
+      className={`p-1.5 rounded-lg transition-colors flex items-baseline gap-space-sm font-label-md text-label-md leading-relaxed ${tone}`}>
       <span className={`font-tabular-data text-[10px] w-14 shrink-0 truncate ${error ? 'text-status-err font-bold' : 'text-outline'}`}>{position(block)}</span>
       <div className="flex flex-col gap-0.5 min-w-0 flex-1">
         <span className="break-words whitespace-pre-wrap">{block.text}</span>

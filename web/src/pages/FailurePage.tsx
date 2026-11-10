@@ -113,7 +113,7 @@ function FailureScreen({ docId, reviewId }: { docId: string; reviewId: string | 
 
       <ErrorBanner error={error} />
 
-      <section aria-label="실패 내용" className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-sm">
+      <section aria-label="실패 내용" className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-sm">
         <div className="flex flex-wrap items-center gap-space-sm">
           <Icon name="error" className="text-status-err" />
           <h2 className="font-headline-sm text-headline-sm text-on-surface">실패 내용</h2>

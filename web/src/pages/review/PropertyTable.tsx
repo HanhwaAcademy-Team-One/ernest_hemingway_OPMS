@@ -21,10 +21,10 @@ function presenceLabel(p: PropertyView): string {
 }
 
 function ConfidenceChip({ value, human }: { value: number; human: boolean }) {
-  if (human) return <span className="px-1.5 py-0.5 rounded bg-status-ok-soft font-tabular-data text-label-sm text-status-ok">담당자</span>;
+  if (human) return <span className="px-1.5 py-0.5 rounded-lg bg-status-ok-soft font-tabular-data text-label-sm text-status-ok">담당자</span>;
   const pct = Math.round(value * 100);
   const cls = pct >= 90 ? 'bg-status-ok-soft text-status-ok' : pct >= 60 ? 'bg-status-review-soft text-status-review' : 'bg-status-err-soft text-status-err';
-  return <span className={`px-1.5 py-0.5 rounded font-tabular-data text-label-sm font-medium ${cls}`}>{pct}%</span>;
+  return <span className={`px-1.5 py-0.5 rounded-lg font-tabular-data text-label-sm font-medium ${cls}`}>{pct}%</span>;
 }
 
 interface Props {
@@ -46,7 +46,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
         </div>
         <span className="font-label-sm text-label-sm text-on-surface-variant">{properties.length}개 속성 ({properties.length - errors} 통과 / {errors} 오류)</span>
       </div>
-      <div className="rounded-xl bg-surface-container-lowest shadow-sm overflow-x-auto">
+      <div className="rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass overflow-x-auto">
         <div className="min-w-[720px]">
           <div className="grid grid-cols-12 bg-slate-sunk px-space-md py-space-sm font-label-sm text-label-sm text-on-surface-variant font-semibold">
             <div className="col-span-3">속성명 / 키</div>
@@ -61,7 +61,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
               const state = fieldState(p.prop_key);
               const err = p.status === 'error';
               const hint = p.value === null && p.raw_value ? `원문: ${p.raw_value}` : p.canonical_unit ? `예: 30 ${p.canonical_unit}` : '';
-              const inputCls = `w-full h-8 px-2 rounded border-0 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60 ${err ? 'bg-surface-container-lowest ring-[1.5px] ring-status-err' : 'bg-surface focus:bg-surface-container-lowest'}`;
+              const inputCls = `w-full h-8 px-2 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60 ${err ? 'bg-surface-container-lowest ring-[1.5px] ring-status-err' : 'bg-surface focus:bg-surface-container-lowest'}`;
               return (
                 <div key={p.prop_key} onMouseEnter={() => onHover(p.block_id)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(p.block_id)}
                   className={`grid grid-cols-12 items-center px-space-md py-2 gap-y-1 transition-colors ${err ? 'bg-status-err-soft/40' : 'hover:bg-surface'}`}>
@@ -91,7 +91,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
                         className={`${inputCls} ${p.datatype === 'decimal' ? 'font-tabular-data text-label-md' : 'font-body-md text-body-md'} text-on-surface placeholder:text-outline`} />
                     )}
                     <div className="flex items-center gap-space-xs flex-wrap min-h-[14px]">
-                      {state !== 'none' && <span className={`px-1 rounded font-label-sm text-[10px] ${FIELD[state][1]}`}>{FIELD[state][0]}</span>}
+                      {state !== 'none' && <span className={`px-1 rounded-lg font-label-sm text-[10px] ${FIELD[state][1]}`}>{FIELD[state][0]}</span>}
                       {p.candidates?.length ? <span className="font-label-sm text-[10px] text-status-review">모호: {p.candidates.join(' · ')}</span> : null}
                       {state === 'none' && p.value !== null && <span className="font-label-sm text-[10px] text-outline">현재 {displayValue(p)}</span>}
                     </div>

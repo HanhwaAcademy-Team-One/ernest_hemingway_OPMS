@@ -20,7 +20,7 @@ const LOOK: Record<Outcome, { icon: string; label: string; box: string; iconCls:
 export function ChatQuestion({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[85%] px-space-md py-space-sm rounded-xl bg-primary text-on-primary font-body-md text-body-md whitespace-pre-wrap break-words" data-testid="chat-question">{text}</p>
+      <p className="max-w-[85%] px-space-md py-space-sm rounded-full bg-primary-container text-on-primary font-body-md text-body-md whitespace-pre-wrap break-words" data-testid="chat-question">{text}</p>
     </div>
   );
 }
@@ -28,7 +28,7 @@ export function ChatQuestion({ text }: { text: string }) {
 export function ChatAnswer({ answer, guardClick }: { answer: ChatAskOut; guardClick: ChatGo['guardClick'] }) {
   const look = LOOK[answer.outcome] ?? LOOK.error;
   return (
-    <article className={`flex flex-col gap-space-sm p-space-md rounded-xl ${look.box}`} data-outcome={answer.outcome} data-testid="chat-answer">
+    <article className={`flex flex-col gap-space-sm p-space-md rounded-full ${look.box}`} data-outcome={answer.outcome} data-testid="chat-answer">
       <div className="flex items-center gap-space-xs">
         <Icon name={look.icon} size={16} className={look.iconCls} />
         <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">{look.label}</span>
@@ -42,7 +42,7 @@ export function ChatAnswer({ answer, guardClick }: { answer: ChatAskOut; guardCl
         <ul className="flex flex-col gap-space-xs" aria-label="경고">
           {answer.warnings.map((w, i) => (
             <li key={`${w.code}-${i}`} data-warning={w.code}
-              className="flex items-start gap-space-xs px-space-sm py-space-xs rounded bg-status-review-soft text-status-review font-body-sm text-body-sm">
+              className="flex items-start gap-space-xs px-space-sm py-space-xs rounded-lg bg-status-review-soft text-status-review font-body-sm text-body-sm">
               <Icon name="warning" size={14} className="mt-0.5" />
               <span>{w.message}</span>
             </li>

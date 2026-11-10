@@ -34,13 +34,13 @@ function saveMode(mode: GraphViewMode): void {
   try { localStorage.setItem(GRAPH_VIEW_STORAGE_KEY, mode); } catch { /* 저장 못 해도 동작에는 지장 없음 */ }
 }
 
-const TOGGLE_ON = 'bg-primary text-on-primary';
+const TOGGLE_ON = 'bg-primary-container text-on-primary';
 const TOGGLE_OFF = 'bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container';
 const TOGGLE = 'inline-flex items-center gap-space-xs h-8 px-space-md font-body-sm text-body-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary';
 
 function Toolbar({ mode, onMode }: { mode: GraphViewMode; onMode: (m: GraphViewMode) => void }) {
   return (
-    <div role="group" aria-label="보기 방식" className="inline-flex self-start rounded border border-slate-line overflow-hidden">
+    <div role="group" aria-label="보기 방식" className="inline-flex self-start rounded-xl border border-slate-line overflow-hidden">
       <button type="button" aria-pressed={mode === 'graph'} className={`${TOGGLE} ${mode === 'graph' ? TOGGLE_ON : TOGGLE_OFF}`} onClick={() => onMode('graph')}>
         <Icon name="account_tree" size={16} />그래프
       </button>
@@ -55,7 +55,7 @@ function Toolbar({ mode, onMode }: { mode: GraphViewMode; onMode: (m: GraphViewM
 function CompileFailure({ view }: { view: ProposalGraphView }) {
   const reasons = useMemo(() => compileReasons(view), [view]);
   return (
-    <div role="note" className="flex flex-col gap-space-xs p-space-sm rounded bg-status-err-soft text-status-err font-body-sm text-body-sm">
+    <div role="note" className="flex flex-col gap-space-xs p-space-sm rounded-xl bg-status-err-soft text-status-err font-body-sm text-body-sm">
       <p className="flex items-start gap-space-xs">
         <Icon name="error" size={16} />
         제안을 현재 규칙에 가상으로 적용하면 컴파일에 실패합니다. 현재 규칙 위에 제안 본문을 덮어 그렸고, 유효 속성은 일부만 보입니다.
@@ -80,14 +80,14 @@ function Banners({ view }: { view: ProposalGraphView }) {
   return (
     <>
       {view.truncated && (
-        <p role="note" className="flex items-start gap-space-xs p-space-sm rounded bg-status-review-soft text-status-review font-body-sm text-body-sm">
+        <p role="note" className="flex items-start gap-space-xs p-space-sm rounded-xl bg-status-review-soft text-status-review font-body-sm text-body-sm">
           <Icon name="warning" size={16} />
           노드·간선 수가 그래프 상한을 넘었습니다. 기존 문맥은 모두 접었고, 새·변경·충돌·조상 노드와 그 관계는 모두 남겼습니다.
         </p>
       )}
       {!view.basis.virtual_compiled && <CompileFailure view={view} />}
       {view.findings.length > 0 && (
-        <section aria-label="노드에 붙지 않은 검사 결과" className="flex flex-col gap-space-xs p-space-sm rounded border border-slate-line bg-surface-container-lowest">
+        <section aria-label="노드에 붙지 않은 검사 결과" className="flex flex-col gap-space-xs p-space-sm rounded-xl border border-slate-line bg-surface-container-lowest">
           <h3 className="font-body-md-bold text-body-md-bold text-on-surface">노드에 붙지 않은 검사 결과</h3>
           <FindingList findings={view.findings} />
         </section>
@@ -210,7 +210,7 @@ function GraphSvg({ view, selected, onSelect }: { view: ProposalGraphView; selec
     <div className="flex flex-col gap-space-sm">
       <div className="flex justify-end">
         <button type="button" aria-pressed={fit} onClick={() => setFit((v) => !v)}
-          className={`${TOGGLE} rounded border border-slate-line ${fit ? TOGGLE_ON : TOGGLE_OFF}`}>
+          className={`${TOGGLE} rounded-xl border border-slate-line ${fit ? TOGGLE_ON : TOGGLE_OFF}`}>
           <Icon name="fit_screen" size={16} />맞춤
         </button>
       </div>

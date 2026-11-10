@@ -40,11 +40,11 @@ export default function VersionsPage() {
       <PageHeader tag="ONTOLOGY" title="스키마 버전" />
       <ErrorBanner error={error} />
 
-      <div className="bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-wrap items-end gap-space-md">
+      <div className="bg-surface-container-lowest p-space-md rounded-panel border border-glass-edge shadow-glass flex flex-wrap items-end gap-space-md">
         <label className="flex flex-col gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
           기준
           <select aria-label="기준 버전" value={base} onChange={(e) => setBase(e.target.value)}
-            className="h-8 px-space-sm rounded bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
+            className="h-8 px-space-sm rounded-xl bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
             <option value="">선택</option>
             {missing(base) && <option value={base}>{base}</option>}
             {items.map((v) => <option key={v.version} value={v.version}>{v.version}</option>)}
@@ -53,7 +53,7 @@ export default function VersionsPage() {
         <label className="flex flex-col gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
           대상
           <select aria-label="대상 버전" value={target} onChange={(e) => setTarget(e.target.value)}
-            className="h-8 px-space-sm rounded bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
+            className="h-8 px-space-sm rounded-xl bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
             <option value="">선택</option>
             {missing(target) && <option value={target}>{target}</option>}
             {items.map((v) => <option key={v.version} value={v.version}>{v.version}</option>)}
@@ -62,11 +62,11 @@ export default function VersionsPage() {
         <Button variant="primary" icon="compare_arrows" disabled={!base || !target} onClick={() => navigate(diffPath(base, target))}>비교</Button>
       </div>
 
-      <div className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+              <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                 <th className="py-space-sm px-space-md font-semibold">버전</th>
                 <th className="py-space-sm px-space-md font-semibold">반영 시각</th>
                 <th className="py-space-sm px-space-md font-semibold">반영자</th>
