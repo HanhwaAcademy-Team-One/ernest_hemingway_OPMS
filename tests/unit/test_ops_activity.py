@@ -42,7 +42,7 @@ def add_task(ops: SqlOpsRepo, status: str = "in_review", class_code: str | None 
 def decide(ops: SqlOpsRepo, review_id: str, when: str, *, rnd: int = 1, reviewer: str = "kim", action: str = "approve",
            **payload: Any) -> str:
     """결정을 기록하고 시각을 when으로 맞춘다(테스트가 시각을 정한다)."""
-    action_id = f"{review_id}-r{rnd}-{action}-{when}"
+    action_id = new_ulid()  # review_action.action_id는 40자까지다
     ops.record_review_action(action_id=action_id, review_id=review_id, review_round=rnd, reviewer=reviewer, action=action,
                              payload={"action": action, **payload})
     with ops.write_session() as s:
@@ -172,9 +172,10 @@ def test_activity_page_outcomes_match_the_review_history(ops: SqlOpsRepo) -> Non
                                                "prop_key": None, "message": "m", "data": None}]})
     found = page(ops)
     mine = {i.entry.action_id: i.entry.outcome for i in found.items}
+    by_time = {i.entry.decided_at: i.entry.outcome for i in found.items}
     view = history_view(ops, review)
     assert view is not None and mine == {e.action_id: e.outcome for e in view.entries}
-    assert mine[f"{review}-r1-edit-{D1}"] == "returned" and mine[f"{review}-r2-approve-{D2}"] == "applied"
+    assert by_time[D1] == "returned" and by_time[D2] == "applied"
     assert found.total == 2 and found.complete and found.reviews == 1 and found.by_action == {"edit": 1, "approve": 1}
 
 
