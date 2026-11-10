@@ -44,10 +44,15 @@ function shownOf(view: DocumentView, reviewId: string | null): Shown {
   return { doc: view, reviewNo: c.review_no, status: c.status, stage: c.current_stage, known: true, reason: null, reasonKnown: false };
 }
 
+/** 주소의 문서·검토 건이 바뀌면 화면을 새로 만든다. 넘겨받은 줄은 처음 값으로만 쓰므로, 화면을 다시 쓰면 이전 문서가 남는다(PR 리뷰) */
 export default function FailurePage() {
   const { docId = '' } = useParams();
   const [params] = useSearchParams();
   const reviewId = params.get('review');
+  return <FailureScreen key={`${docId}?${reviewId ?? ''}`} docId={docId} reviewId={reviewId} />;
+}
+
+function FailureScreen({ docId, reviewId }: { docId: string; reviewId: string | null }) {
   const location = useLocation();
   const navigate = useNavigate();
   const toast = useToast();

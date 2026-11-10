@@ -1,7 +1,7 @@
 // 처리 현황의 업로드(KAN-114 추가 기능 1). 머리의 '문서 업로드' 단추(파일 선택·폴더 선택)와 화면 어디든 끌어다 놓기(파일·폴더)로
 // 고른 항목을 보기(문서·검토 대기) 위의 업로드 대기열에 쌓고, 대기열에서 행마다 협력사·협력사 품번(선택)을 정해 올린다.
 // 형식·크기는 미리 보여 주기만 하고 최종 판단은 서버(413·415·422)가 한다. 처리 시작도 서버가 자동으로 한다(KAN-96)
-import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { listSuppliers, uploadBatch, uploadDocument } from '../../api/client';
 import type { DocumentView, SupplierView, UploadBatchView } from '../../contract.gen';
 import { Button, ErrorBanner, Icon, asError, btnClass, formatSize, useToast, type ShownError } from '../../components/ui';
@@ -185,13 +185,14 @@ export function useUploadQueue(onUploaded: () => void): UploadQueue {
     setBusy(false);
     const warnings = [...(duplicates.length ? [`같은 파일이 이미 올라와 있음: ${duplicates.join(', ')}`] : []), ...batchNotes];
     if (warnings.length) toast(warnings.join(' '), 'warn');
+    // 하나라도 올라갔으면 실패가 있어도 목록을 다시 읽는다. 업로드와 목록이 한 화면이라, 안 읽으면 올라간 문서가 보이지 않는다(PR 리뷰)
+    if (uploaded > 0 && onPage.current) onUploaded();
     if (failures) {
       if (onPage.current) setFailed(failures);
       else toast(`${failures}개 파일을 올리지 못했습니다.`, 'warn'); // 안내 줄이 없으니 토스트로
       return;
     }
     if (!warnings.length) toast(`${uploaded}개 문서를 올렸습니다. ${AUTO_START_HINT}`);
-    if (onPage.current) onUploaded();
   }
 
   const dropProps = {
@@ -230,6 +231,22 @@ export function useUploadQueue(onUploaded: () => void): UploadQueue {
     clearBad: () => setRows((prev) => prev.filter((r) => r.ok))
   };
 }
+
+interface SharedUploadQueue {
+  queue: UploadQueue;
+  uploadedVersion: number; // 올리기가 끝나(하나 이상 올라가) 목록을 다시 읽어야 할 때마다 1씩 오른다
+}
+const UploadQueueContext = createContext<SharedUploadQueue | null>(null);
+
+/** 업로드 대기열을 화면 밖(앱 셸)에 둔다. 처리 현황을 떠났다 돌아와도 고른 파일이 남고, 올리는 중에 떠나도 끝까지 올린다(PR 리뷰) */
+export function UploadQueueProvider({ children }: { children: ReactNode }) {
+  const [uploadedVersion, setUploadedVersion] = useState(0);
+  const queue = useUploadQueue(useCallback(() => setUploadedVersion((v) => v + 1), []));
+  return <UploadQueueContext.Provider value={{ queue, uploadedVersion }}>{children}</UploadQueueContext.Provider>;
+}
+
+/** 앱 셸의 대기열. 셸 밖에서 그리면(테스트·단독 화면) null */
+export const useSharedUploadQueue = () => useContext(UploadQueueContext);
 
 /** 머리의 '문서 업로드' 단추. 누르면 파일 선택·폴더 선택 메뉴가 열린다(브라우저는 한 선택 창에서 파일과 폴더를 함께 고르지 못한다) */
 export function UploadButton({ queue }: { queue: UploadQueue }) {

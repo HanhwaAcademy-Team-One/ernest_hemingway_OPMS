@@ -236,3 +236,18 @@ describe('JSON 복사 대체 경로(KAN-114)', () => {
     expect(await screen.findByText('복사하지 못했습니다. 표준 내보내기로 내려받으세요')).toBeInTheDocument();
   });
 });
+
+// PR 리뷰: 연결 시각은 글자가 아니라 시각으로 비교한다(시간대 표기 +00:00·+09:00이 섞여도 최근 것이 먼저)
+describe('부품 상세 원문 정렬(PR 리뷰)', () => {
+  it('시간대 표기가 달라도 실제로 더 최근에 연결된 문서를 먼저 보인다', async () => {
+    const [base] = seedPart.documents;
+    if (!base) throw new Error('예시 PartView에 연결 문서가 없습니다');
+    // 글자로 비교하면 '…T09…'가 '…T01…'보다 뒤라 kst가 먼저지만, 시각은 kst 00:00Z < utc 01:00Z
+    const kst = { ...base, doc_id: '01JBXB1A1B3D5F7H9K1N3Q5T81', doc_no: 'doc-0081', linked_at: '2026-10-30T09:00:00+09:00', source_kind: 'text' as const };
+    const utc = { ...base, doc_id: '01JBXB1A1B3D5F7H9K1N3Q5T82', doc_no: 'doc-0082', linked_at: '2026-10-30T01:00:00+00:00', source_kind: 'text' as const };
+    renderPart({ body: { ...seedPart, documents: [kst, utc] }, def: 'PartView' });
+    const tabs = await screen.findByRole('tablist', { name: '원문 문서' });
+    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['doc-0082', 'doc-0081']);
+    expect(within(tabs).getByRole('tab', { name: 'doc-0082' })).toHaveAttribute('aria-selected', 'true');
+  });
+});

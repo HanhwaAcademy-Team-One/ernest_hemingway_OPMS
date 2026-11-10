@@ -9,8 +9,13 @@ import SourceText from '../review/SourceText';
 const NO_BLOCKS: Set<string> = new Set();
 type PartDocument = PartView['documents'][number];
 
-/** 최근 연결 순(같은 시각이면 받은 순서). 서버 순서를 바꾸지 않도록 사본을 정렬한다 */
-const newestFirst = (docs: PartDocument[]) => [...docs].sort((a, b) => b.linked_at.localeCompare(a.linked_at));
+/** 최근 연결 순(같은 시각이면 받은 순서). 서버 순서를 바꾸지 않도록 사본을 정렬한다.
+ *  시간대 표기(+00:00·+09:00)가 섞여도 맞게 시각으로 비교한다(PR 리뷰). 읽을 수 없는 값은 맨 뒤로 */
+const timeOf = (iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? -Infinity : t;
+};
+const newestFirst = (docs: PartDocument[]) => [...docs].sort((a, b) => timeOf(b.linked_at) - timeOf(a.linked_at));
 
 export default function PartSources({ documents }: { documents: PartDocument[] }) {
   const docs = newestFirst(documents);

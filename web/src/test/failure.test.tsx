@@ -3,7 +3,7 @@
 // 처리 현황에서 넘겨받은 줄로 여는 경로는 status.test가 본다. 여기서는 주소를 직접 열었을 때(A-03으로 읽음)를 본다
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentView, ReviewHistoryView, SourceTextView } from '../contract.gen';
@@ -129,5 +129,32 @@ describe('실패 화면(KAN-114)', () => {
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('문서를 찾을 수 없습니다');
     expect(screen.getByRole('link', { name: '처리 현황' })).toHaveAttribute('href', '/documents');
+  });
+});
+
+// PR 리뷰: 주소(문서·검토 건)가 바뀌면 화면을 새로 만든다. 넘겨받은 줄이 처음 값으로만 쓰여 이전 문서가 남지 않게
+describe('실패 화면 주소 변경(PR 리뷰)', () => {
+  it('넘겨받은 A를 보다가 B의 주소로 가면 B를 A-03으로 다시 읽어 보인다', async () => {
+    const a: DocumentView = { ...failed, failed_reason: 'A의 오류' };
+    const b: DocumentView = { ...failed, doc_id: '01JBX3K7PZ8D2F4H6J8K0M2NBB', review_id: '01JBX3K7Q2M4V8N6R1T5Y9W0BB', filename: 'b.md', failed_reason: 'B의 오류' };
+    const calls = stubApi([
+      ['GET', /^\/documents\/[^/]+\/status$/, [{ body: b, def: 'DocumentView' }]],
+      ['GET', /^\/documents\/[^/]+\/source\/text$/, [{ body: source, def: 'SourceTextView' }]],
+      ['GET', /^\/reviews\/[^/]+\/history$/, [{ body: noHistory(a), def: 'ReviewHistoryView' }]]
+    ]);
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={[{ pathname: `/documents/${a.doc_id}/failure`, search: `?review=${a.review_id}`, state: { doc: a } }]}>
+          <Link to={`/documents/${b.doc_id}/failure?review=${b.review_id}`}>B로</Link>
+          <Routes><Route path="/documents/:docId/failure" element={<FailurePage />} /></Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    expect(await box().findByText('A의 오류')).toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith('/status'))).toBe(false); // A는 넘겨받은 줄로 그렸다
+    await userEvent.click(screen.getByRole('link', { name: 'B로' }));
+    expect(await box().findByText('B의 오류')).toBeInTheDocument();
+    expect(box().queryByText('A의 오류')).toBeNull();
+    expect(calls.filter((c) => c.path.endsWith('/status')).map((c) => c.path)).toEqual([`/documents/${b.doc_id}/status`]);
   });
 });

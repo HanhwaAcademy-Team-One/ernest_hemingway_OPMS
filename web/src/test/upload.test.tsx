@@ -11,7 +11,8 @@ import type { DocumentView, UploadBatchView } from '../contract.gen';
 import { QUEUE_PREVIEW_ROWS, UploadButton, UploadQueuePanel, useUploadQueue } from '../pages/status/UploadQueue';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
-// 처리 현황처럼 단추·대기열을 두고 끌어다 놓기를 받는다. 모두 올리면 처리 현황으로 간다(처리 현황이 지금 보기를 다시 읽는 것은 status.test가 본다)
+// 처리 현황처럼 단추·대기열을 두고 끌어다 놓기를 받는다. 하나라도 올라가면 처리 현황으로 간다(= 목록을 다시 읽는다는 표시.
+// 처리 현황이 지금 보기를 다시 읽는 것은 status.test가 본다). 대기열은 앱 셸에 있으므로 renderFlow는 틀을 화면(Routes) 밖에 둔다
 function UploadPage() {
   const navigate = useNavigate();
   const queue = useUploadQueue(() => navigate('/documents'));
@@ -114,8 +115,9 @@ async function renderFlow(a01: Reply[]): Promise<{ input: HTMLInputElement; call
   const { container } = render(
     <ToastProvider>
       <MemoryRouter initialEntries={['/upload']}>
+        <UploadPage />
         <Routes>
-          <Route path="/upload" element={<UploadPage />} />
+          <Route path="/upload" element={null} />
           <Route path="/documents" element={<p>처리 현황 화면</p>} />
         </Routes>
       </MemoryRouter>
@@ -131,7 +133,7 @@ const startButton = () => screen.getByRole('button', { name: /업로드 후 처�
 const idle = () => waitFor(() => expect(screen.queryByText('올리는 중…')).not.toBeInTheDocument());
 
 describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
-  it('세 파일 중 둘째 A-01이 415면 첫째·셋째는 올라가 빠지고, 둘째 행에 서버 문장이 남고 이동하지 않는다', async () => {
+  it('세 파일 중 둘째 A-01이 415면 첫째·셋째는 올라가 빠지고, 둘째 행에 서버 문장이 남으며, 올라간 것이 있으니 목록을 다시 읽는다', async () => {
     const { input, calls } = await renderFlow(
       [uploaded(1, 'a.md'), apiError(415, 'UNSUPPORTED_FILE_TYPE', UNSUPPORTED), uploaded(3, 'c.md')]
     );
@@ -147,7 +149,7 @@ describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
     expect(screen.getByText('올리기 실패')).toBeInTheDocument();
     expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument();
     expect(screen.getByText(/올리지 못한 파일 1개가 목록에 남았습니다/)).toBeInTheDocument();
-    expect(screen.queryByText('처리 현황 화면')).not.toBeInTheDocument();
+    expect(screen.getByText('처리 현황 화면')).toBeInTheDocument(); // PR 리뷰: 일부만 올라가도 목록을 다시 읽는다
   });
 
   it('모두 성공하면 A-02를 부르지 않고 자동 시작 안내 토스트를 띄운 뒤 /documents로 이동한다(KAN-96)', async () => {
@@ -225,8 +227,9 @@ async function renderBatchFlow(a26: Reply[], a01: Reply[] = []): Promise<BatchFl
   const { container } = render(
     <ToastProvider>
       <MemoryRouter initialEntries={['/upload']}>
+        <UploadPage />
         <Routes>
-          <Route path="/upload" element={<UploadPage />} />
+          <Route path="/upload" element={null} />
           <Route path="/documents" element={<p>처리 현황 화면</p>} />
         </Routes>
       </MemoryRouter>
@@ -492,5 +495,18 @@ describe('폴더 끌어다 놓기(KAN-114)', () => {
     const many = Array.from({ length: 5 }, (_, i) => fileEntry(fileOf(`p${i}.md`)));
     dropEntries([dirEntry('parts', many, 2)]);
     expect(await screen.findByText('폴더 · 서버가 지원 형식만 문서로 등록 · 파일 5개')).toBeInTheDocument();
+  });
+});
+
+// PR 리뷰: 일부만 올라갔을 때와 하나도 올라가지 않았을 때를 가른다
+describe('일부 성공·일부 실패(PR 리뷰)', () => {
+  it('하나도 올라가지 않으면 목록을 다시 읽지 않고, 실패한 줄만 남는다', async () => {
+    const { input } = await renderFlow([apiError(415, 'UNSUPPORTED_FILE_TYPE', UNSUPPORTED)]);
+    await userEvent.upload(input, fileOf('only.md'));
+    await userEvent.click(startButton());
+    await idle();
+    expect(screen.getByText('only.md')).toBeInTheDocument();
+    expect(screen.getByText(/올리지 못한 파일 1개가 목록에 남았습니다/)).toBeInTheDocument();
+    expect(screen.queryByText('처리 현황 화면')).toBeNull();
   });
 });

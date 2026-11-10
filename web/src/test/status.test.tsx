@@ -1,12 +1,13 @@
 // 문서 현황 화면(S-02)의 행 작업 버튼(CR-008 5.2절). 버튼은 서버가 준 status로만 보이고, 처리 여부의 판단은 서버(A-02의 409·429)가 한다.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentPage, DocumentView, ReviewQueuePage as ReviewQueuePageView, SplitProposalView, UploadBatchView } from '../contract.gen';
 import FailurePage from '../pages/FailurePage';
 import StatusPage from '../pages/StatusPage';
+import { UploadQueueProvider } from '../pages/status/UploadQueue';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
 type Status = DocumentView['status'];
@@ -624,5 +625,61 @@ describe('문서 현황 칸·파일명(KAN-114)', () => {
     render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
     await screen.findByText('spec_1.md');
     expect(screen.queryByText(/후보 \d+\/\d+/)).toBeNull();
+  });
+});
+
+// PR 리뷰: 업로드 대기열은 앱 셸(UploadQueueProvider)에 있어 화면을 옮겨도 남고, 일부만 올라가도 목록을 다시 읽는다
+describe('문서 현황 업로드 대기열 리뷰 반영', () => {
+  const file = (name: string) => new File(['# 사양서'], name);
+  const queueBox = () => screen.queryByRole('region', { name: '업로드 대기열' });
+
+  it('일부만 올라가도 목록을 다시 읽고, 실패한 줄은 대기열에 남는다', async () => {
+    const calls = stubApi([
+      ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]],
+      ['POST', /^\/documents$/, [
+        { status: 201, body: docOf(9, 'uploaded'), def: 'DocumentView' },
+        { status: 415, body: { error: { code: 'UNSUPPORTED_FILE_TYPE', message: '지원하지 않는 형식입니다', details: null } }, def: 'ApiError' }
+      ]],
+      ['GET', /^\/documents\?/, [page(docs)]]
+    ]);
+    render(<ToastProvider><MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter></ToastProvider>);
+    await screen.findByText('spec_1.md');
+    await userEvent.upload(document.querySelector('#file-input') as HTMLInputElement, [file('ok.md'), file('bad.md')]);
+    const before = lists(calls).length;
+    await userEvent.click(await screen.findByRole('button', { name: /업로드 후 처리 시작/ }));
+    await waitFor(() => expect(lists(calls).length).toBeGreaterThan(before));
+    const box = within(queueBox() as HTMLElement);
+    expect(box.getByText('bad.md')).toBeInTheDocument();
+    expect(box.queryByText('ok.md')).toBeNull();
+  });
+
+  it('대기열은 앱 셸에 있어 다른 화면에 갔다 와도 고른 파일이 남는다', async () => {
+    stubApi([
+      ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]],
+      ['GET', /^\/documents\?/, [page(docs)]]
+    ]);
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/documents']}>
+          <UploadQueueProvider>
+            <Link to="/elsewhere">다른 화면</Link>
+            <Link to="/documents">처리 현황</Link>
+            <Routes>
+              <Route path="/documents" element={<StatusPage />} />
+              <Route path="/elsewhere" element={<p>다른 화면 본문</p>} />
+            </Routes>
+          </UploadQueueProvider>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    await screen.findByText('spec_1.md');
+    await userEvent.upload(document.querySelector('#file-input') as HTMLInputElement, file('kept.md'));
+    expect(await screen.findByText('kept.md')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: '다른 화면' }));
+    expect(await screen.findByText('다른 화면 본문')).toBeInTheDocument();
+    expect(queueBox()).toBeNull();
+    await userEvent.click(screen.getByRole('link', { name: '처리 현황' }));
+    expect(await screen.findByText('kept.md')).toBeInTheDocument();
+    expect(queueBox()).not.toBeNull();
   });
 });

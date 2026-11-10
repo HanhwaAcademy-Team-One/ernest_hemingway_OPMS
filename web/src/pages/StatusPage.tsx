@@ -1,17 +1,23 @@
 // 처리 현황(KAN-114). 예전 문서 업로드·처리 현황·검토 대기 화면을 한 화면에 둔다.
 // 보기는 주소 view(없으면 문서, queue면 검토 대기)로 고른다. 업로드는 머리의 '문서 업로드' 단추나 화면에 끌어다 놓기로
-// 보기 위의 업로드 대기열에 쌓고 거기서 올린다. 각 보기의 거르기·쪽 나눔은 보기 안에서 주소 매개변수로 한다(서버가 거른다)
-import { useCallback, useState } from 'react';
+// 보기 위의 업로드 대기열에 쌓고 거기서 올린다. 대기열은 앱 셸(Layout)에 있어 다른 화면에 갔다 와도 남는다.
+// 각 보기의 거르기·쪽 나눔은 보기 안에서 주소 매개변수로 한다(서버가 거른다)
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Icon, PageHeader, btnClass } from '../components/ui';
 import DocsView from './status/DocsView';
 import QueueView from './status/QueueView';
-import { UploadButton, UploadQueuePanel, useUploadQueue } from './status/UploadQueue';
+import { UploadButton, UploadQueuePanel, UploadQueueProvider, useSharedUploadQueue } from './status/UploadQueue';
 
 type View = 'docs' | 'queue';
 const VIEWS: [View, string][] = [['docs', '문서'], ['queue', '검토 대기']];
 
+/** 앱 셸 밖에서 그릴 때(테스트·단독)는 이 화면 안에 대기열을 둔다 */
 export default function StatusPage() {
+  return useSharedUploadQueue() ? <StatusScreen /> : <UploadQueueProvider><StatusScreen /></UploadQueueProvider>;
+}
+
+function StatusScreen() {
   const [params, setParams] = useSearchParams();
   const view: View = params.get('view') === 'queue' ? 'queue' : 'docs';
   // 보기를 바꾸면 그 보기의 거르기는 처음부터 본다(두 보기의 매개변수가 서로 다르다)
@@ -20,8 +26,15 @@ export default function StatusPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
-  // 모두 올렸으면 지금 보기를 다시 읽는다(새 문서는 시작 대기로 보이고, 자동 갱신이 이어서 따라간다)
-  const queue = useUploadQueue(refresh);
+  // 올리기가 끝나 하나라도 올라갔으면 지금 보기를 다시 읽는다(새 문서는 시작 대기로 보이고, 자동 갱신이 이어서 따라간다).
+  // 처음 그릴 때의 값은 이미 반영된 것이라 건너뛴다(다른 화면에 있는 동안 끝난 올리기는 돌아올 때 새로 읽는 목록에 들어 있다)
+  const { queue, uploadedVersion } = useSharedUploadQueue() as NonNullable<ReturnType<typeof useSharedUploadQueue>>;
+  const seenUpload = useRef(uploadedVersion);
+  useEffect(() => {
+    if (uploadedVersion === seenUpload.current) return;
+    seenUpload.current = uploadedVersion;
+    refresh();
+  }, [uploadedVersion, refresh]);
 
   return (
     <div className="relative flex flex-col w-full gap-space-lg pb-space-xl" {...queue.dropProps}>
