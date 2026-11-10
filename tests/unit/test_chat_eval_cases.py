@@ -309,16 +309,17 @@ def test_demo_review_queue_counts_and_groups(demo: tuple[DemoFixture, TestClient
     fixture, client = demo
     queue = _get(client, "/review-queue")
     counts = queue["counts"]
-    # spec_12~14(KAN-121): rv-0012는 막힘(재질 '철' 미해소), rv-0013·rv-0014는 에이전트 승인
-    assert (counts["total"], counts["approvable_total"], counts["needs_action_total"]) == (12, 7, 5)
+    # spec_12~14(KAN-121): rv-0012는 막힘(재질 '철' 미해소), rv-0013·rv-0014는 에이전트 승인.
+    # spec_07(rv-0007)은 KAN-119부터 사양서가 아니라 map_class에서 실패해 검토 대기가 아니다(전체에서 빠진다)
+    assert (counts["total"], counts["approvable_total"], counts["needs_action_total"]) == (11, 7, 4)
     assert (counts["class_pending"], counts["blocked"], counts["link_required"], counts["approvable"],
-            counts["agent_approved"], counts["pending_edits"]) == (3, 2, 1, 2, 4, 0)
+            counts["agent_approved"], counts["pending_edits"]) == (2, 2, 1, 2, 4, 0)
 
     def numbers(query: str) -> list[str]:
         return [i["review_no"] for i in _get(client, f"/review-queue{query}")["items"]]
 
-    assert numbers("?tab=needs_action") == ["rv-0003", "rv-0006", "rv-0007", "rv-0011", "rv-0012"]
-    assert numbers("?group=class_pending") == ["rv-0006", "rv-0007", "rv-0011"]
+    assert numbers("?tab=needs_action") == ["rv-0003", "rv-0006", "rv-0011", "rv-0012"]
+    assert numbers("?group=class_pending") == ["rv-0006", "rv-0011"]
     assert numbers("?group=blocked") == ["rv-0003", "rv-0012"]
     assert numbers("?group=link_required") == ["rv-0005"]
     assert numbers("?tab=needs_action&group=pending_edits") == []
@@ -344,7 +345,9 @@ def test_demo_documents_and_split_state(demo: tuple[DemoFixture, TestClient]) ->
     """docs-*·followup-split-doc 문항의 근거."""
     fixture, client = demo
     assert _get(client, "/documents?size=100")["total"] == FIXTURE_SPEC_COUNT
-    assert _get(client, "/documents?status=failed")["items"] == []
+    failed = _get(client, "/documents?status=failed")["items"]  # spec_07: 사양서가 아니라 map_class에서 실패(KAN-119)
+    assert [(d["doc_no"], d["filename"]) for d in failed] == [("doc-0007", "spec_07_not_a_part.txt")]
+    assert failed[0]["failed_reason"].startswith("MappingFailed: 사양서가 아닙니다")
     waiting = _get(client, "/documents?plan_state=proposed")["items"]
     assert sorted((d["doc_no"], d["filename"]) for d in waiting) == [
         ("doc-0009", "spec_09_mixed_table.csv"), ("doc-0010", "spec_10_mixed_sections.md")]
@@ -352,7 +355,7 @@ def test_demo_documents_and_split_state(demo: tuple[DemoFixture, TestClient]) ->
         split = _get(client, f"/documents/{fixture.ids[f'document:{doc_no}']}/split")
         assert split["plan_state"] == "proposed" and len(split["proposal"]["candidates"]) == count
     status = _get(client, f"/documents/{fixture.ids['document:doc-0007']}/status")
-    assert (status["status"], status["current_stage"]) == ("in_review", "review")
+    assert (status["status"], status["current_stage"]) == ("failed", "map_class")  # docs-stage 문항의 근거(KAN-119)
 
 
 def test_demo_parts_and_searches(demo: tuple[DemoFixture, TestClient]) -> None:

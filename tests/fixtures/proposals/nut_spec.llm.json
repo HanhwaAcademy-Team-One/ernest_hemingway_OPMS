@@ -1,7 +1,9 @@
 {
   "class_mapping": {
     "evidence": [{"block_id": "b3", "quote": "품명=육각너트"}],
+    "value_evidence": [{"block_id": "b3", "quote": "나사 규격=M10"}, {"block_id": "b3", "quote": "재질=SUS304"}, {"block_id": "b3", "quote": "표면처리=아연도금"}],
     "reason": "문서는 육각너트를 설명하지만 후보 클래스는 모두 볼트다.",
+    "states_part_values": true,
     "class_code": null,
     "distinguishing_found": [],
     "competing": []

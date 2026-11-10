@@ -105,16 +105,16 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["5"]
+      facts_contain: ["7"]
       links: [{screen: review_queue}]
-    basis: ["데모 상태: ReviewQueuePage.counts.approvable_total=5 (approvable 2 + link_required 1 + agent_approved 2)", "프로토타입 eval_site.py 7번"]
+    basis: ["데모 상태: ReviewQueuePage.counts.approvable_total=7 (approvable 2 + link_required 1 + agent_approved 4)", "프로토타입 eval_site.py 7번"]
 
   - id: queue-total-count
     questions: ["지금 검토 대기에 몇 건 있어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
-    expect: {skill_ids: [review_queue], outcome: found, facts_contain: ["12"]}
-    basis: ["데모 상태: counts.total=12 (분할 확인 대기 문서 2건은 검토 대기가 아니다, spec_12~14는 KAN-121)"]
+    expect: {skill_ids: [review_queue], outcome: found, facts_contain: ["11"]}
+    basis: ["데모 상태: counts.total=11 (분할 확인 대기 문서 2건과 실패한 문서 1건(spec_07, KAN-119)은 검토 대기가 아니다, spec_12~14는 KAN-121)"]
 
   - id: queue-needs-action
     smoke: true
@@ -124,8 +124,8 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0003", "rv-0006", "rv-0007"]
-    basis: ["데모 상태: needs_action 탭 = class_pending(rv-0006·rv-0007) + blocked(rv-0003)", "프로토타입 eval_site.py 16번"]
+      facts_contain: ["rv-0003", "rv-0006", "rv-0011"]
+    basis: ["데모 상태: needs_action 탭 = class_pending(rv-0006·rv-0011) + blocked(rv-0003·rv-0012). spec_07(부품 아님)은 KAN-119부터 map_class에서 실패해 검토 대기가 아니다", "프로토타입 eval_site.py 16번"]
 
   - id: queue-class-pending
     questions: ["클래스를 지정해야 하는 검토 건은 어떤 거야?"]
@@ -134,9 +134,9 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0006", "rv-0007"]
-      facts_absent: ["rv-0003"]
-    basis: ["데모 상태: group=class_pending → rv-0006(spec_06 저신뢰), rv-0007(spec_07 부품 아님)"]
+      facts_contain: ["rv-0006", "rv-0011"]
+      facts_absent: ["rv-0003", "rv-0007"]
+    basis: ["데모 상태: group=class_pending → rv-0006(spec_06 저신뢰), rv-0011(spec_11 스프링핀: 값은 있으나 후보 클래스 없음). rv-0007(spec_07 부품 아님)은 실패라 없다(KAN-119)"]
 
   - id: queue-blocked
     questions: ["오류를 해결해야 해서 막힌 검토 건 있어?"]
@@ -182,9 +182,9 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["12", "7", "5", "3", "2"]
+      facts_contain: ["11", "7", "4", "2"]
       links: [{screen: review_queue}]
-    basis: ["데모 상태: 전체 12, 승인 가능 7, 조치 필요 5, 묶음별 3·2·1·2·4(분류 대기·막힘·연결 필요·승인 가능·에이전트 승인)"]
+    basis: ["데모 상태: 전체 11, 승인 가능 7, 조치 필요 4, 묶음별 2·2·1·2·4(분류 대기·막힘·연결 필요·승인 가능·에이전트 승인). spec_07은 실패(KAN-119)"]
 
   # ---------------------------------------------------------------- 검토 건 하나(review_detail)
   - id: review-why-blocked
@@ -442,12 +442,12 @@ cases:
     expect: {skill_ids: [documents], outcome: found, facts_contain: ["14"]}
     basis: ["데모 상태: data/specs 사양서 14개를 올림 → 문서 목록 total=14 (분할 대기 2건 포함, spec_12~14는 KAN-121)"]
 
-  - id: docs-failed-empty
+  - id: docs-failed
     questions: ["처리에 실패한 문서가 있어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {status: failed}}]}
-    expect: {skill_ids: [documents], outcome: empty}
-    basis: ["데모 상태: failed 문서 0건"]
+    expect: {skill_ids: [documents], outcome: found, facts_contain: ["doc-0007"]}
+    basis: ["데모 상태: failed 문서 1건 = doc-0007(spec_07 납기·견적 안내문, KAN-119: 사양서가 아니라 map_class에서 실패)"]
 
   - id: docs-split-waiting
     questions: ["분할 확인을 기다리는 문서가 있어?"]
@@ -491,8 +491,8 @@ cases:
     expect:
       skill_ids: [document_status]
       outcome: found
-      facts_substring: ["in_review|review|검토"]
-    basis: ["데모 상태: doc-0007(spec_07 부품 아님) status=in_review, current_stage=review", "프로토타입 eval_site.py 17번"]
+      facts_substring: ["failed|map_class|실패"]
+    basis: ["데모 상태: doc-0007(spec_07 부품 아님) status=failed, current_stage=map_class (KAN-119: 사양서가 아니라 map_class에서 실패)", "프로토타입 eval_site.py 17번"]
 
   - id: docs-not-found
     questions: ["doc-0099 문서 상태 알려줘"]

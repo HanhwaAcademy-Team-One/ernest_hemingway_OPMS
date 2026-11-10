@@ -72,6 +72,18 @@ def test_demo_backend_uses_memory_repo_and_gold_library(demo: tuple[Api, Backend
 @pytest.mark.parametrize("stem", GOLD_SPECS)
 def test_first_review_matches_gold_run(demo: tuple[Api, Backend], stem: str, tmp_path: Path) -> None:
     api, _ = demo
+    failure = load_gold(stem)["checkpoints"]["llm"].get("failure")
+    if failure is not None:  # 실패로 끝나는 사양서(KAN-119): 초안이 없고 문서가 실패로 보인다. gold 실행도 같은 예외로 끝난다
+        gold = load_gold(stem)
+        doc = api.upload(gold["source"], **{k: v for k, v in gold["inputs"].items() if v})
+        assert api.process(doc.json()["doc_id"]).status_code == 202
+        api.run()
+        status = api.client.get(f"/api/v1/documents/{doc.json()['doc_id']}/status").json()
+        assert status["status"] == "failed" and status["current_stage"] == failure["stage"]
+        assert status["failed_reason"].startswith(f"{failure['error']}: ") and failure["reason_has"] in status["failed_reason"]
+        run = run_gold(stem, tmp_path)
+        assert run.failure is not None and run.payload is None
+        return
     expected = run_gold(stem, tmp_path).payload
     assert expected is not None
     assert first_payload(api, stem) == {k: v for k, v in expected.items() if k not in IDS}
