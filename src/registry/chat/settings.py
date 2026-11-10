@@ -66,6 +66,7 @@ class ChatSkillsSettings(_Section):
     history_scan_reviews: int = Field(ge=1, strict=True)  # 작업 내역(review_activity)이 결정 이력을 건별로 읽는 검토 건 수 상한(넘으면 앞쪽만 찾았다고 알린다)
     relation_max_depth: int = Field(ge=1, strict=True)  # 온톨로지 관계 추적(ontology_relations)이 따라가는 단계 수 상한
     relation_max_nodes: int = Field(ge=1, strict=True)  # 관계 추적이 한 번에 훑는 항목(노드) 수 상한(넘으면 탐색을 멈추고 한도에 닿았다고 알린다)
+    quote_max_chars: int = Field(ge=1, strict=True)  # 사람이 적은 글(반려 메모 등)·문서에서 온 문장을 사실에 싣는 글자 수 상한(넘으면 자르고 …을 붙인다)
 
 
 class ChatTracingSettings(_Section):

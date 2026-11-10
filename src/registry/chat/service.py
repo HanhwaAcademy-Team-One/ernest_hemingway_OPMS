@@ -25,6 +25,7 @@ from registry.chat.answering import (
     navigation_ambiguous_answer, pick_suggestions, plan_failed_answer, policy_id, policy_source, talk_answer,
     timeout_answer,
 )
+from registry.chat.context import ResolvedContext, resolve_context
 from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
 from registry.chat.planning import PlanFailed, SkillCall, plan_question
 from registry.chat.settings import ChatSettings
@@ -190,9 +191,26 @@ class ChatService:
 
     # ---- 흐름
 
-    def _ask(self, body: ChatAskIn) -> ChatAskOut:
+    def _resolve_context(self, body: ChatAskIn) -> ResolvedContext | None:
+        """웹이 보낸 화면 컨텍스트의 id를 읽기 통로로 확인한다. 못 찾거나 읽기에 실패하면 None(컨텍스트 없이 묻는 것과 같다).
+        컨텍스트는 사용자 입력과 같은 신뢰 수준이라 확인 전에는 계획에 싣지 않는다."""
+        if body.context is None:
+            return None
+        skills = self.settings.skills
         try:
-            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks(), now=self.clock())
+            return run_with_timeout(lambda: resolve_context(self.source, body.context, scan_rows=skills.filter_scan_rows),
+                                    skills.default_timeout_seconds)
+        except SkillTimedOut:
+            log.warning("화면 컨텍스트 확인이 제한 시간(%.1f초)을 넘었다", skills.default_timeout_seconds)
+        except Exception as exc:  # 저장소 장애는 resolve_context가 처리하고, 여기는 예상 밖 예외의 마지막 방어선이다
+            log.warning("화면 컨텍스트 확인 중 예외: %s", type(exc).__name__)
+        return None
+
+    def _ask(self, body: ChatAskIn) -> ChatAskOut:
+        context = self._resolve_context(body)
+        try:
+            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks(), now=self.clock(),
+                                 context=context)
         except PlanFailed:
             return self._respond("error", self._code(plan_failed_answer()), [])
         except Exception as exc:  # 모델 호출 실패(타임아웃·연결·거부). 종류만 남긴다
@@ -243,7 +261,8 @@ class ChatService:
                            preview_rows=self.settings.call.answer_preview_rows, preview_facts=self.settings.call.answer_preview_facts,
                            history_scan_reviews=self.settings.skills.history_scan_reviews,
                            relation_max_depth=self.settings.skills.relation_max_depth,
-                           relation_max_nodes=self.settings.skills.relation_max_nodes)
+                           relation_max_nodes=self.settings.skills.relation_max_nodes,
+                           quote_max_chars=self.settings.skills.quote_max_chars)
         try:
             return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)
         except SkillTimedOut:

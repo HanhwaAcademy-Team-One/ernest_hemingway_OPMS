@@ -59,6 +59,7 @@ class SkillContext:
     history_scan_reviews: int | None = None  # 결정 이력을 건별로 읽는 검토 건 수 상한(settings.skills.history_scan_reviews). None이면 filter_scan_rows 또는 max_rows
     relation_max_depth: int | None = None  # 온톨로지 관계 추적의 단계 수 상한(settings.skills.relation_max_depth). None이면 요청한 깊이 그대로
     relation_max_nodes: int | None = None  # 온톨로지 관계 추적이 훑는 항목 수 상한(settings.skills.relation_max_nodes). None이면 스키마 전체
+    quote_max_chars: int | None = None  # 사람이 적은 글(검토 메모)·문서에서 온 문장을 사실에 싣는 글자 수 상한(settings.skills.quote_max_chars). None이면 자르지 않는다(서버가 이미 자른 길이)
 
 
 @dataclass(frozen=True)

@@ -37,17 +37,18 @@ if str(ROOT) not in sys.path:
 
 from registry.config import DOTENV_PATH, PROJECT_ROOT  # noqa: E402
 from registry.contracts import (  # noqa: E402
-    CHAT_HISTORY_TURNS_MAX, CHAT_REFERENCES_MAX, CHAT_SKILLS_MAX, ChatAskIn, ChatAskOut, ChatLink, ChatLinkTarget, ChatScreen, ChatTurnIn,
+    CHAT_HISTORY_TURNS_MAX, CHAT_REFERENCES_MAX, CHAT_SKILLS_MAX, ChatAskIn, ChatAskOut, ChatContextIn, ChatContextScreen, ChatLink,
+    ChatLinkTarget, ChatScreen, ChatTurnIn,
 )
 
 log = logging.getLogger(__name__)
 
 CASES_DIR = PROJECT_ROOT / "data" / "chat" / "eval"
-CASE_FILES = ("site.yaml", "followup.yaml")  # 이 순서로 읽는다
+CASE_FILES = ("site.yaml", "followup.yaml", "kan130_context.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
-# PRD-chatbot 5절의 스킬 21개. 문항의 skill_id는 이 안에 있어야 한다
+# PRD-chatbot 5절의 스킬 21개 + review_outcome(KAN-130). 문항의 skill_id는 이 안에 있어야 한다
 SKILL_IDS: tuple[str, ...] = (
     "site_guide",
     "class_tree",
@@ -70,6 +71,7 @@ SKILL_IDS: tuple[str, ...] = (
     "open_screen",
     "review_activity",
     "work_summary",
+    "review_outcome",
 )
 # 화면 이동을 명시적으로 요청하는 표현(열어줘·이동해줘·넘어가줘). 문항의 wants_navigation이 이 표현의 유무와 맞아야 한다
 NAVIGATION_PATTERN = re.compile(r"열어|이동하|이동해|넘어가")
@@ -173,11 +175,20 @@ class Expect(_Strict):
         return self
 
 
+class EvalContext(_Strict):
+    """문항의 화면 컨텍스트(KAN-130): 사용자가 이 화면을 보면서 묻는다. 모든 질문에 같은 컨텍스트를 보낸다. id는 틀 문자열을 쓸 수 있다."""
+
+    screen: ChatContextScreen
+    id: str
+
+
 class EvalCase(_Strict):
-    """평가 문항 하나. questions 길이가 2면 이어 묻기(마지막 질문의 답만 채점)다. oracle은 질문마다 하나."""
+    """평가 문항 하나. questions 길이가 2면 이어 묻기(마지막 질문의 답만 채점)다. oracle은 질문마다 하나.
+    context가 있으면 ChatAskIn.context로 보낸다(없으면 화면 정보 없이 묻는 것이다)."""
 
     id: str = Field(pattern=r"^[a-z][a-z0-9-]*$")
     questions: list[str] = Field(min_length=1, max_length=2)
+    context: EvalContext | None = None
     oracle: list[OraclePlan]
     expect: Expect
     smoke: bool = False
@@ -253,6 +264,8 @@ def template_keys(case: EvalCase) -> set[str]:
     texts: list[str] = [*case.questions]
     texts += [*case.expect.facts_contain, *case.expect.facts_substring, *case.expect.facts_absent]
     texts += [link.id for link in case.expect.links if link.id]
+    if case.context is not None:
+        texts.append(case.context.id)
     stack: list[Any] = [call.args for plan in case.oracle for call in plan.calls]
     while stack:
         item = stack.pop()
@@ -446,9 +459,10 @@ def run_case(service: ChatServiceLike, case: EvalCase, variables: Mapping[str, s
     history: list[ChatTurnIn] = []
     out: ChatAskOut | None = None
     try:
+        context = None if case.context is None else ChatContextIn(screen=case.context.screen, id=render(case.context.id, variables))
         for question in case.questions:
             out = service.ask(ChatAskIn(question=render(question, variables),
-                                        history=history[-CHAT_HISTORY_TURNS_MAX:]))
+                                        history=history[-CHAT_HISTORY_TURNS_MAX:], context=context))
             history.append(ChatTurnIn(question=render(question, variables),
                                       skill_ids=list(dict.fromkeys(out.skill_ids))[:CHAT_SKILLS_MAX],
                                       references=out.references[:CHAT_REFERENCES_MAX]))
