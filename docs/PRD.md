@@ -185,7 +185,7 @@ Oct 30, 2026 · @김대영 · v0.3.8
 
 | 구분 | 뼈대에 포함 | 뼈대 이후 |
 | --- | --- | --- |
-| 온톨로지 | 볼트 계열 2개·너트 계열 2개·와셔 계열 2개 리프 클래스(육각볼트, 육각플랜지볼트, 육각너트, 육각플랜지너트(KAN-112), 평와셔, 스프링와셔(KAN-115)). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
+| 온톨로지 | 볼트 계열 3개·너트 계열 3개·와셔 계열 3개 리프 클래스(육각볼트, 육각플랜지볼트, 육각너트, 육각플랜지너트(KAN-112), 평와셔, 스프링와셔(KAN-115), 나비볼트, 나비너트, 톱니와셔(KAN-121, 톱니와셔는 톱니 종류까지 비교하는 자기 계열)). YAML 5개 + CSV 2개 원본, 컴파일러, `sync`·`diff`, 규칙 유형 2개(`conditional_in`, `max_warn`(KAN-102)) | 모터·케이블·베어링, 규칙 유형 추가, 규칙 편집 화면, 마이그레이션 도구, 스키마 자동 추출(확장 기능. CR-003에서 검토자 요청 제안과 CLI 반영까지 구현, 일괄 모드는 2단계) |
 | 품번 관리 | 신규 등록과 기존 품번 연결. 품번(`P-` + 11자리, `settings.part_no`)의 순번·예약 상태는 Neo4j. 협력사 코드 목록(`data/seed/suppliers.yaml`). 등록까지의 값 이력(`evidence_event`). 계약·운영 DB에 검토 종류(`review_kind`) 자리만 둔다 | 등록 후 속성 변경 흐름과 품번별 변경 이력(`:PartRevision`) |
 | LLM | OpenAI GPT-6.1 Terra(`openai:gpt-6.1-terra`), API 키로 호출. 비용은 ChatGPT Pro의 월 API 크레딧(금액은 결제 화면에서 확인, D4). 실행당 호출 상한 | 모델 비교 실험(Sol 기준선, GPT-6 Luna) |
 | 입력 | `.md`/`.txt`/`.xlsx`/`.csv` 가상 사양서(웹 업로드 또는 CLI). 문서 1개 = 후보 1개가 기본이고, 한 문서에 부품이 여럿이면(부품 목록 표·제목 구역, CR-012) 사람이 분할안을 확인한 뒤 후보마다 검토 건 1개를 만든다. 크기·시트·행·블록 상한(`settings.upload`)과 후보 상한(`settings.split.max_candidates`) | 디지털 PDF(Docling), 스캔본 OCR, LLM 분할 보조(표·제목이 없는 줄글 문서), 확인 화면 2차(합치기·경계 옮기기), 여러 부품 문서의 협력사 품번 활용 |
@@ -890,7 +890,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.10.0
+version: 0.11.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -922,6 +922,14 @@ classes:
     label: {ko: 육각플랜지볼트, en: Hex flange bolt}
     definition: 육각 머리 아래에 원형 플랜지가 붙은 볼트
     distinguishing_properties: [flangeDiameter]
+  HandTightBolt:                    # 손조임 볼트 묶음. 육각볼트와 형제 리프가 아니어서 구분 속성 없이 품명으로 가른다
+    parent: Bolt
+    label: {ko: 손조임볼트, en: Hand-tightened bolt}
+    definition: 공구 없이 손으로 조이는 볼트
+  WingBolt:
+    parent: HandTightBolt
+    label: {ko: 나비볼트, en: Wing bolt}
+    definition: 머리에 나비 모양 손잡이가 있어 공구 없이 손으로 조이는 볼트
   Nut:
     parent: Fastener
     label: {ko: 너트, en: Nut}
@@ -940,6 +948,14 @@ classes:
     label: {ko: 육각플랜지너트, en: Hex flange nut}
     definition: 한쪽 면에 원형 플랜지가 붙은 육각너트
     distinguishing_properties: [flangeDiameter]
+  HandTightNut:                     # 손조임 너트 묶음. 육각너트와 형제 리프가 아니어서 구분 속성 없이 품명으로 가른다
+    parent: Nut
+    label: {ko: 손조임너트, en: Hand-tightened nut}
+    definition: 공구 없이 손으로 조이는 너트
+  WingNut:
+    parent: HandTightNut
+    label: {ko: 나비너트, en: Wing nut}
+    definition: 나비 모양 손잡이가 있어 공구 없이 손으로 조이는 너트
   Washer:
     parent: Fastener
     label: {ko: 와셔, en: Washer}
@@ -963,6 +979,20 @@ classes:
     parent: LockWasher
     label: {ko: 스프링와셔, en: Spring washer}
     definition: 한 곳이 잘려 비틀린 링 모양으로 탄성으로 풀림을 막는 와셔
+  ToothLockWasher:                  # 바깥(외치)·안쪽(내치) 톱니는 서로 다른 부품이다. 분류는 톱니 종류(구분 속성)로,
+                                    # 중복 판정은 톱니 종류를 핵심 속성에 더한 자기 계열로 가른다(와셔 핵심 속성 + toothType)
+    parent: LockWasher
+    label: {ko: 톱니와셔, en: Tooth lock washer}
+    definition: 가장자리에 톱니가 있어 상대 면을 파고들어 풀림을 막는 와셔
+    distinguishing_properties: [toothType]
+    key_properties:
+      - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: innerDiameter, weight: 1}
+      - {prop: outerDiameter, weight: 1}
+      - {prop: thickness, weight: 1}
+      - {prop: material, weight: 1}
+      - {prop: surfaceTreatment, weight: 1}
+      - {prop: toothType, weight: 1}
 
 # ontology/properties.yaml
 properties:
@@ -986,6 +1016,8 @@ properties:
   outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm}
   thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm}
   freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
+  toothType:        {label: {ko: 톱니 종류, en: Tooth type}, datatype: concept, scheme: tooth_type}
+  wingSpan:         {label: {ko: 날개 폭, en: Wing span}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal
@@ -1029,16 +1061,24 @@ constraints:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
     widthAcrossFlats: {required: false}
+  WingBolt:
+    strengthGrade:    {required: false}   # 나비볼트는 보통 강도 등급을 표기하지 않는다
+    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
   Nut:
     threadSize:       {required: true}
     pitch:            {required: true}
     material:         {required: true}
     surfaceTreatment: {required: true}
     strengthGrade:    {required: true}
-    widthAcrossFlats: {required: false}
     nutHeight:        {required: false}
+  HexNut:
+    widthAcrossFlats: {required: false}
   HexFlangeNut:
     flangeDiameter:   {required: true}
+    widthAcrossFlats: {required: false}
+  WingNut:
+    strengthGrade:    {required: false}   # 나비너트는 보통 강도 등급을 표기하지 않는다(Nut의 필수를 덮어쓴다)
+    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
   Washer:
     threadSize:       {required: true}
     material:         {required: true}
@@ -1048,6 +1088,8 @@ constraints:
     thickness:        {required: true}
   SpringWasher:
     freeHeight:       {required: false}
+  ToothLockWasher:
+    toothType:        {required: true}
 
 # ontology/rules.yaml
 rules:
@@ -1068,11 +1110,16 @@ material,Stainless,스테인리스(강종 미상),,false,false
 material,SUS304,SUS304,Stainless,true,false
 material,SUS316,SUS316,Stainless,true,false
 material,SCM435,SCM435,,true,false
+material,CarbonSteel,탄소강(강종 미상),,false,false
+material,SS400,SS400,CarbonSteel,true,false
+material,SWCH10A,SWCH10A,CarbonSteel,true,false
 surface_treatment,ZincPlated,아연도금,,true,false
 surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
 surface_treatment,Plain,무처리,,true,true
 thread_series,Coarse,보통 나사,,true,false
 thread_series,Fine,가는 나사,,true,false
+tooth_type,External,외치,,true,false
+tooth_type,Internal,내치,,true,false
 
 # ontology/vocab/terms.csv  (코드와 라벨은 컴파일 때 표기로 자동 등록)
 target_type,target_code,text,lang
@@ -1118,6 +1165,31 @@ concept,Coarse,Coarse thread,en
 concept,Fine,가는나사,ko
 concept,Fine,세목,ko
 concept,Fine,Fine thread,en
+class,WingBolt,윙볼트,ko
+class,WingBolt,BOLT WING,en
+class,WingNut,윙너트,ko
+class,WingNut,NUT WING,en
+class,WingNut,Butterfly nut,en
+class,ToothLockWasher,이붙이와셔,ko
+class,ToothLockWasher,톱니와샤,ko
+class,ToothLockWasher,외치와셔,ko
+class,ToothLockWasher,내치와셔,ko
+class,ToothLockWasher,외치와샤,ko
+class,ToothLockWasher,내치와샤,ko
+class,ToothLockWasher,Toothed lock washer,en
+class,ToothLockWasher,WASHER TOOTH,en
+property,toothType,톱니 형태,ko
+concept,External,외치형,ko
+concept,External,External tooth,en
+concept,Internal,내치형,ko
+concept,Internal,Internal tooth,en
+property,wingSpan,나비 폭,ko
+property,wingSpan,Wing width,en
+concept,CarbonSteel,탄소강,ko
+concept,CarbonSteel,Carbon steel,en
+concept,SS400,SS41,en
+concept,ZincChromate,황색아연도금,ko
+concept,ZincChromate,황색크로메이트,ko
 ```
 
 - `is_none=true` 개념은 원문이 '해당 없음'을 명시했을 때(`presence=stated_none`) 쓰인다. 체계마다 하나까지다.
