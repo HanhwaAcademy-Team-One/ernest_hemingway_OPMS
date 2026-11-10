@@ -61,3 +61,34 @@ parts:
   - part_no: P-00000000015
     class: HexFlangeBolt
     props: {threadSize: M8, pitch: 1.25, length: 40, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80, flangeDiameter: 17}
+  # 체결 짝 시연(KAN-126). 볼트와 짝(relations.yaml matesWith)이 되는 너트·와셔. 협력사 품번은 머리글자 + N(너트)·W(와셔) + 나사 지름
+  # 샘플 사양서의 너트·와셔(sample_23 육각너트 M10, sample_26 나비너트 M6, sample_28 톱니와셔 M8)와 나사 지름이 달라
+  # 중복 후보 조회(블로킹 키 threadSize)에서 서로 만나지 않는다. 그래서 샘플의 의도(신규 등록 등)가 그대로다
+  - part_no: P-00000000016    # 육각너트 M12: P-00000000007·08·14와 짝. P-00000000007·14와 같은 협력사 C
+    class: HexNut
+    props: {threadSize: M12, pitch: 1.75, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10"}
+    supplier_parts:
+      - {supplier: SupplierC, supplier_part_no: SR-N12}
+  - part_no: P-00000000017    # 육각플랜지너트 M16: P-00000000009와 짝. 같은 협력사 B
+    class: HexFlangeNut
+    props: {threadSize: M16, pitch: 2.0, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10", flangeDiameter: 35}
+    supplier_parts:
+      - {supplier: SupplierB, supplier_part_no: HB-NF16}
+  - part_no: P-00000000018    # 반례: 육각너트 M8 가는 나사(1.0). M8 볼트(P-00000000001·03·15)는 모두 보통 나사(1.25)라 짝이 아니다
+    class: HexNut
+    props: {threadSize: M8, pitch: 1.0, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
+    supplier_parts:
+      - {supplier: SupplierD, supplier_part_no: DH-N08F}
+  - part_no: P-00000000019    # 평와셔 M10: P-00000000002·06·13과 짝. P-00000000013과 같은 협력사 D
+    class: FlatWasher
+    props: {threadSize: M10, innerDiameter: 10.5, outerDiameter: 20, thickness: 2, material: SUS304, surfaceTreatment: Plain}
+    supplier_parts:
+      - {supplier: SupplierD, supplier_part_no: DH-W10}
+  - part_no: P-00000000020    # 스프링와셔 M8: P-00000000001·03·15와 짝(와셔는 피치를 보지 않는다)
+    class: SpringWasher
+    props: {threadSize: M8, innerDiameter: 8.2, outerDiameter: 14.8, thickness: 2, material: SUS304, surfaceTreatment: Plain}
+  - part_no: P-00000000021    # 톱니와셔 M12 내치: P-00000000007·08·14와 짝(톱니와셔 계열도 규칙을 물려받는다)
+    class: ToothLockWasher
+    props: {threadSize: M12, toothType: Internal, innerDiameter: 13, outerDiameter: 20.5, thickness: 1, material: SUS304, surfaceTreatment: Plain}
+    supplier_parts:
+      - {supplier: SupplierC, supplier_part_no: SR-WT12}
