@@ -221,12 +221,13 @@ LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --dataset spec-extrac
 
 ### 12.4 실행(세 구성 × 3회)
 결과표용 실험은 커밋한 뒤 돌린다(`git_commit`에 `-dirty`가 없어야 한다).
+정식 결과는 `eval/results/step1/`에 모아 시험 실행 결과와 섞지 않는다. 커밋 표시(`git_commit`)는 추적 중인 파일의 변경만 본다(결과 파일 같은 새 파일은 무시).
 ```bash
 uv run registry eval prepare --seed-dir data/seed_kan113
-LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --mode full  --dataset spec-extraction-kan113 --split smoke kan113 --seed-dir data/seed_kan113 --repetitions 3
-LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --mode vocab --dataset spec-extraction-kan113 --split smoke kan113 --seed-dir data/seed_kan113 --repetitions 3
-LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --mode none  --dataset spec-extraction-kan113 --split smoke kan113 --seed-dir data/seed_kan113 --repetitions 3
-uv run python eval/report.py --out eval/results/report.md
+LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --mode full  --dataset spec-extraction-kan113 --split smoke kan113 --seed-dir data/seed_kan113 --repetitions 3 --results-dir eval/results/step1
+LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --mode vocab --dataset spec-extraction-kan113 --split smoke kan113 --seed-dir data/seed_kan113 --repetitions 3 --results-dir eval/results/step1
+LLM_MODEL=openai:gpt-6-luna uv run python eval/run_eval.py --mode none  --dataset spec-extraction-kan113 --split smoke kan113 --seed-dir data/seed_kan113 --repetitions 3 --results-dir eval/results/step1
+uv run python eval/report.py --results-dir eval/results/step1 --out eval/results/step1/report.md
 ```
 예제 37건 × 3회 × 실행당 최대 3회 = 구성마다 LLM 호출 최대 333회(Luna 기준 구성마다 약 $0.06).
 

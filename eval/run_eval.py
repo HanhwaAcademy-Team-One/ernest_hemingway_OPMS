@@ -57,14 +57,16 @@ def experiment_metadata(settings: Settings, ontology_version: str, args: argpars
 
 
 def git_commit() -> str:
-    """실험 코드의 커밋(커밋하지 않은 변경이 있으면 -dirty). git이 없으면 unknown."""
+    """실험 코드의 커밋. 추적 중인 파일에 커밋하지 않은 변경이 있으면 -dirty(결과 파일 같은 새 파일은 보지 않는다).
+    git이 없으면 unknown."""
     import subprocess
 
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
     try:
-        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-                              check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True,
-                               check=True).stdout.strip()
+        head = git("rev-parse", "--short", "HEAD")
+        dirty = git("status", "--porcelain", "--untracked-files=no")
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
     return f"{head}-dirty" if dirty else head

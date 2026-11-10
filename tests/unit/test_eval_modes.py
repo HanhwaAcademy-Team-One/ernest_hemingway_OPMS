@@ -281,3 +281,28 @@ def test_strength_key_copy_adds_only_the_strength_grade_key(tmp_path: Path) -> N
     for path in sorted(p for p in out.rglob("*") if p.is_file()):
         rel = path.relative_to(out)
         assert (saved / rel).read_bytes() == path.read_bytes(), f"저장된 사본이 원본과 어긋남: {rel}(uv run python eval/variants.py)"
+
+
+def test_report_reads_one_results_folder(tmp_path: Path) -> None:
+    """정식 실험은 eval/results/step1처럼 한 폴더에 모아 그 폴더만으로 표를 만든다(시험 실행과 섞이지 않게)."""
+    import json
+
+    from eval import report as report_cli
+
+    rows = to_rows([Row("e1", "s1", out(dup="P-1", verdict="confirmed"), ref(same="P-1"))])
+    data = {"experiment": "x", "metadata": {"ontology_mode": "full"}, "repetitions": by_repetition(rows, REQUIRED),
+            "rows": rows}
+    (tmp_path / "x.json").write_text(json.dumps(data), encoding="utf-8")
+    out_md = tmp_path / "report.md"
+    assert report_cli.main(["--results-dir", str(tmp_path), "--out", str(out_md)]) == 0
+    assert "| 중복 recall | 1.00 | ↑ |" in out_md.read_text(encoding="utf-8")
+    assert report_cli.main(["--results-dir", str(tmp_path / "empty")]) == 2
+
+
+def test_git_commit_ignores_new_untracked_files() -> None:
+    """결과 파일 같은 새 파일만 있으면 -dirty가 아니다(추적 중인 파일의 변경만 본다)."""
+    import inspect
+
+    from eval import run_eval
+
+    assert "--untracked-files=no" in inspect.getsource(run_eval.git_commit)
