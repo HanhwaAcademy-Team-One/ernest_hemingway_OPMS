@@ -37,13 +37,13 @@ class PartStatsArgs(BaseModel):
 
     class_code: ClassCode | None = Field(
         default=None, min_length=1, max_length=CHAT_ID_MAX,
-        description="이 클래스(상위 클래스면 하위 전부)의 부품만 센다. 클래스 코드나 이름. 생략하면 전체(클래스가 하나뿐일 때) 또는 클래스별.")
+        description="이 클래스(하위 포함)의 부품만 센다. 코드나 이름. 생략하면 클래스별.")
     group_by: str | None = Field(
         default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT,
-        description="값별로 나눠 셀 속성 하나. 속성 코드나 이름(예 재질, 나사 규격). 생략하면 클래스별 개수만 낸다.")
+        description="값별로 셀 속성 하나. 코드나 이름(예 재질). 생략하면 클래스별 개수.")
     criteria: list[CriterionArg] = Field(
         default_factory=list, max_length=SEARCH_SCHEMA_MAX_CRITERIA,
-        description="세기 전에 거를 속성 조건(part_search와 같은 모양). 없으면 클래스 전체. 조건을 쓰려면 클래스를 알아야 한다.")
+        description="세기 전에 거를 조건(part_search와 같은 모양). 조건을 쓰려면 클래스가 필요하다.")
 
 
 class _QueryRejected(Exception):
@@ -67,9 +67,8 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
     what = "부품 통계"
     spec = SkillSpec(
         skill_id="part_stats",
-        description="등록 부품의 개수와 분포를 센다. '재질별로 몇 개야?', '클래스별 부품 수', 'M8 볼트 몇 개야?' 같은 통계 질문에 쓴다. "
-                    "group_by에 속성(재질·나사 규격 등) 하나를 주면 값별 개수, class_code와 criteria를 주면 그 조건의 개수다. "
-                    "목록이 필요하면 parts_list·part_search를 쓴다. 값별 개수는 서버가 정확히 센다.",
+        description="등록 부품의 개수와 분포를 센다. '재질별로 몇 개야?', 'M8 볼트 몇 개야?' 같은 통계 질문에 쓴다. "
+                    "group_by는 값별 개수, class_code·criteria는 그 조건의 개수다. 목록은 parts_list·part_search, 최대·최소 부품은 part_extreme이다.",
         suggestion="재질별로 몇 개야?", input_schema=PartStatsArgs, data_kinds=("part_master", "ontology"))
 
     def read(self, args: PartStatsArgs, ctx: SkillContext) -> SkillResult:

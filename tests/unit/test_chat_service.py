@@ -536,15 +536,15 @@ def default_registry_or_skip() -> SkillRegistry:
     return skills.build_default_registry()
 
 
-def test_factory_default_registry_is_the_twenty_two_skills() -> None:
+def test_factory_default_registry_is_the_twenty_four_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 23 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 24 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
 
 
 # ---------------------------------------------------------------------------- 데모 LLM
 
-DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats",
+DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats", "part_extreme",
             "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals", "review_queue",
             "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome"}
 PLAN = load_demo_plan()
@@ -595,6 +595,30 @@ def test_demo_plan_routes_the_new_part_and_ontology_skills(question: str, expect
     """부품 통계·출처와 온톨로지 용어·규칙 질문은 새 스킬로 간다(기존 규칙보다 앞의 구체적인 규칙). 인자는 순서와 무관하게 비교한다."""
     plan = demo_plan(question)
     assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("현재 볼트 중에 가장 긴 볼트가 뭐야?", [("part_extreme", {"term": "볼트", "prop_key": "길이"})]),
+    ("제일 짧은 볼트 알려줘", [("part_extreme", {"term": "볼트", "prop_key": "길이", "direction": "min"})]),
+    ("육각볼트 중에 제일 짧은 거", [("part_extreme", {"term": "육각볼트", "prop_key": "길이", "direction": "min"})]),
+    ("볼트 중에 가장 긴 순서로 2개 알려줘", [("part_extreme", {"term": "볼트", "prop_key": "길이", "limit": "2"})]),
+    ("지름이 제일 큰 너트가 뭐야?", [("part_extreme", {"term": "너트", "prop_key": "지름"})]),
+    ("와셔 중에 가장 얇은 거 알려줘", [("part_extreme", {"term": "와셔", "prop_key": "두께", "direction": "min"})]),
+])
+def test_demo_plan_routes_extreme_questions_to_part_extreme(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """가장·제일·최대·최소·상위 N + 클래스 + 속성 말은 part_stats·ontology_search의 '뭐야'보다 먼저 part_extreme으로 간다(KAN-130 S5)."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question", [
+    "M8 볼트 중에 가장 긴 것 알려줘",  # 조건(criteria)은 데모 문법으로 만들 수 없어 건너뛴다(조건을 빼고 답하면 질문과 다른 답이 된다)
+    "가장 긴 거 알려줘",  # 클래스가 없다
+    "그중 제일 긴 거는?",  # 직전 답 안에서 고르는 말은 극값 스킬이 아니다
+    "가장 최근에 올린 검토 대기 건 알려줘",  # 속성 말이 없다
+])
+def test_demo_plan_skips_part_extreme_when_the_question_is_not_a_plain_extreme(question: str) -> None:
+    assert "part_extreme" not in [c.skill_id for c in demo_plan(question).calls]
 
 
 @pytest.mark.parametrize("question, skill", [
@@ -755,7 +779,11 @@ def test_demo_plan_args_fit_the_default_skills_input_schemas() -> None:
     for rule in PLAN.rules:
         schema = reg.get(rule.skill_id).spec.input_schema
         lists = {n: [f"x{i}" for i in range(spec.min)] for n, spec in rule.require_list.items()}  # 목록 인자는 min개 값이 잡힌 경우
-        base = {**rule.args, **lists, **{n: "x" for n in (*rule.require, *rule.optional) if not n.startswith("date_")}}
+        placeholder = {n: ("1" if schema.model_fields[n].annotation is int else "x") for n in (*rule.require, *rule.optional) if n in schema.model_fields}  # 정수 인자는 숫자 말
+        base = {**rule.args, **lists, **{n: v for n, v in placeholder.items() if not n.startswith("date_")}}
+        for name, words in rule.choices.items():  # 필수 인자를 choices로 채우는 규칙(part_extreme의 prop_key)은 첫 값이 잡힌 경우
+            if schema.model_fields[name].is_required():
+                base.setdefault(name, next(iter(words.values())))
         schema.model_validate(base)
         for name in (n for n in rule.optional if n.startswith("date_")):  # 날짜 인자는 YYYY-MM-DD여야 한다
             schema.model_validate({**base, name: DATE_PLACEHOLDER})

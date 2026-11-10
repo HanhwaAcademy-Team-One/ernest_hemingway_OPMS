@@ -105,6 +105,21 @@ rules:
     require:
       term: '(?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer)'
 
+  # 클래스 안의 극값 부품(KAN-130 S5): "가장 긴 볼트", "제일 짧은 육각볼트", "지름이 제일 큰 너트", "가장 긴 볼트 2개". 극값 말과 클래스 이름, 속성 말이 함께 있을 때만 맞는다.
+  # 속성 말(길이·두께·지름 …)은 choices로 사용자가 쓰는 속성 이름에 옮기고, 작은 쪽 말(짧·얇·작·최소)이면 direction min이다. 상위 N개는 limit다.
+  # 이 문법은 객체 목록 인자(criteria)를 만들 수 없어서, 조건 말(M8·재질·이상·이하 …)이 들어 있으면 이 규칙을 건너뛴다(조건을 빼고 답하면 질문과 다른 답이 된다).
+  # 클래스 이름은 데모 전용 데이터다. 부품 통계(몇 개·분포)와 온톨로지 "뭐야" 규칙보다 앞이어야 극값 말이 먼저 맞는다
+  - skill_id: part_extreme
+    keywords: [가장, 제일, 최대, 최소, 상위, 최장, 최단]
+    args: {}
+    require:
+      term: '^(?!.*(?:M\d|SUS|SCM|스테인리스|이상|이하|미만|초과|사이))(?s:.*?)((?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))'
+    optional: {limit: '(\d+)\s*개'}
+    choices:
+      direction: {짧: min, 얇: min, 작: min, 최소: min, 최단: min}
+      prop_key: {길이: 길이, 긴: 길이, 짧: 길이, 최장: 길이, 최단: 길이, 두께: 두께, 두꺼: 두께, 얇: 두께, 지름: 지름, 외경: 외경, 내경: 내경}
+    require_any: [prop_key]
+
   # 지금 보는 검토 건의 결과·사유(KAN-130): "이 건 왜 반려야?", "반려 사유 정리해줘", "이 건 결과 알려줘". 검토 건은 질문에 적힌 번호 → 화면 컨텍스트 → 최근 대화 순으로 정한다.
   # 반려를 묻는 말이면 focus가 rejection이다. 작업 내역(review_activity)의 "반려된/반려한" 규칙보다 앞에 둔다
   - skill_id: review_outcome

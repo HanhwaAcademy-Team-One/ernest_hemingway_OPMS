@@ -43,7 +43,7 @@ class ClassTreeArgs(BaseModel):
 
     class_code: ClassCode | None = Field(
         default=None, min_length=1, max_length=CHAT_ID_MAX,
-        description="이 클래스와 그 하위 클래스만 본다. 클래스 코드(예 Bolt)나 이름. 생략하면 전체 계층.")
+        description="이 클래스와 하위 클래스만 본다. 코드나 이름. 생략하면 전체.")
 
 
 class ClassTreeSkill(ReadSkill[ClassTreeArgs]):
@@ -92,17 +92,17 @@ class PartsListArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     q: str | None = Field(default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT,
-                          description="품번 또는 규격 검색어(예 P-00000000001, M8). 생략하면 거르지 않는다.")
+                          description="품번 또는 규격 검색어(예 P-00000000001, M8).")
     class_code: ClassCode | None = Field(default=None, min_length=1, max_length=CHAT_ID_MAX,
-                                         description="이 클래스(상위 클래스면 하위 전부)의 부품만. 클래스 코드나 이름.")
-    page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호(1부터)")
+                                         description="이 클래스(하위 포함)의 부품만. 코드나 이름.")
+    page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호")
 
 
 class PartsListSkill(ReadSkill[PartsListArgs]):
     what = "등록 부품 목록"
     spec = SkillSpec(
         skill_id="parts_list",
-        description="등록된 부품의 목록을 품번·규격 검색어와 클래스로 조회한다. 부품이 몇 개인지, 어떤 부품이 있는지 묻는 질문에 쓴다. "
+        description="등록된 부품의 목록을 품번·규격 검색어와 클래스로 조회한다. 어떤 부품이 있는지 묻는 질문에 쓴다. "
                     "속성 값(재질·길이 등)으로 찾으려면 part_search를 쓴다.",
         suggestion="등록된 부품 목록 보여줘", input_schema=PartsListArgs, data_kinds=("part_master",))
 
@@ -170,7 +170,7 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
     what = "부품 상세"
     spec = SkillSpec(
         skill_id="part_detail",
-        description="품번 하나의 등록 부품 상세(클래스, 분류 경로, 속성 값, 연결 문서)를 알려 준다. 품번을 알고 그 부품의 사양을 묻는 질문에 쓴다.",
+        description="품번 하나의 등록 부품 상세(클래스, 분류 경로, 속성 값, 연결 문서)를 알려 준다. 품번을 알고 사양을 묻는 질문이다.",
         suggestion="P-00000000001 상세 알려줘", input_schema=PartDetailArgs, data_kinds=("part_master",))
 
     def read(self, args: PartDetailArgs, ctx: SkillContext) -> SkillResult:
@@ -199,17 +199,17 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
 
 
 class CriterionArg(BaseModel):
-    """속성 조건 하나. 같음은 value, 범위(수치 속성만)는 min·max(하나 이상). 값은 단위가 든 원문이어도 된다."""
+    """속성 조건 하나. 같음은 value, 수치 범위는 min·max(하나 이상)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    property: str = Field(min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT, description="속성 코드(예 threadSize) 또는 속성 이름(예 재질)")
+    property: str = Field(min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT, description="속성 코드나 이름(예 재질)")
     value: str | None = Field(default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT,
-                              description="같음 조건의 값. 개념은 코드나 표기(예 SUS304), 수치는 단위를 붙여도 된다(예 30 mm).")
-    min: str | None = Field(default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT, description="범위 조건의 하한(경계 포함). 수치 속성만.")
-    max: str | None = Field(default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT, description="범위 조건의 상한(경계 포함). 수치 속성만.")
+                              description="같음 값(예 SUS304, 30 mm).")
+    min: str | None = Field(default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT, description="하한(포함). 수치만.")
+    max: str | None = Field(default=None, min_length=1, max_length=SEARCH_SCHEMA_MAX_TEXT, description="상한(포함). 수치만.")
     unit: str | None = Field(default=None, min_length=1, max_length=CHAT_ID_MAX,
-                             description="value·min·max에 단위가 없을 때 붙일 단위(예 mm). 값에 단위가 이미 있으면 생략.")
+                             description="값에 붙일 단위(예 mm).")
 
     @model_validator(mode="after")
     def _equals_or_range(self) -> CriterionArg:
@@ -223,18 +223,18 @@ class CriterionArg(BaseModel):
 class PartSearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    class_code: ClassCode = Field(min_length=1, max_length=CHAT_ID_MAX, description="찾을 클래스(상위 클래스면 하위 전부). 클래스 코드나 이름.")
+    class_code: ClassCode = Field(min_length=1, max_length=CHAT_ID_MAX, description="찾을 클래스(하위 포함). 코드나 이름.")
     criteria: list[CriterionArg] = Field(min_length=1, max_length=SEARCH_SCHEMA_MAX_CRITERIA, description="속성 조건 목록")
-    mode: SearchMode = Field(default="all", description="all=모든 조건 일치, similar=일부 조건만 맞아도(점수순)")
-    page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호(1부터)")
+    mode: SearchMode = Field(default="all", description="all=모두 일치, similar=일부만 맞아도(점수순)")
+    page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호")
 
 
 class PartSearchSkill(ReadSkill[PartSearchArgs]):
     what = "부품 속성 검색"
     spec = SkillSpec(
         skill_id="part_search",
-        description="속성 값 조건(재질, 나사 호칭, 길이 범위 등)으로 등록 부품을 찾는다. 값의 정규화·단위 환산·판정은 서버가 한다. "
-                    "클래스를 알아야 하고 속성 이름이 틀리면 쓸 수 있는 속성 목록을 돌려준다. 비슷한 부품은 mode=similar.",
+        description="속성 값 조건(재질, 나사 호칭, 길이 범위 등)으로 등록 부품을 찾는다. 값 정규화·단위 환산·판정은 서버가 한다. "
+                    "클래스가 필요하고 속성 이름이 틀리면 쓸 수 있는 속성을 알려 준다. 비슷한 부품은 mode=similar.",
         suggestion="M8 SUS304 볼트 찾아줘", input_schema=PartSearchArgs, data_kinds=("part_master", "ontology"))
 
     def read(self, args: PartSearchArgs, ctx: SkillContext) -> SkillResult:

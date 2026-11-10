@@ -298,6 +298,7 @@ class ChatService:
                            relation_max_nodes=self.settings.skills.relation_max_nodes,
                            compare_max_parts=self.settings.skills.compare_max_parts,
                            batch_max_parts=self.settings.skills.batch_max_parts,
+                           extreme_max_limit=self.settings.skills.extreme_max_limit,
                            quote_max_chars=self.settings.skills.quote_max_chars)
         try:
             return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)

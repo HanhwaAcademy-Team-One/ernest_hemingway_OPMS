@@ -1,4 +1,4 @@
-"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 22개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
+"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 24개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from registry.chat.skills.base import DESCRIPTION_MAX_CHARS, DESCRIPTION_MIN_CHA
 from registry.chat.skills.common import SOURCE_PAGE_SIZE_MAX, STATIC_SOURCE_KINDS, flatten_classes, find_classes
 from registry.chat.source import ChatReadSource
 from registry.contracts import (
-    AgentVerdict, ChatScreen, ClassNode, Datatype, DocStatus, IssueStage, Level, PipelineStage, ProposalStatus,
+    AgentVerdict, ChatScreen, ClassNode, Datatype, DocStatus, IssueStage, Level, PipelineStage, ProposalStatus, SearchPropertyView,
     QueueGroup, ResumeAction, ReviewQueueQuery, SplitAllowed, SplitProposalView, StageState, Verdict,
 )
 from tests.chat_fakes import (
@@ -23,7 +23,7 @@ from tests.chat_fakes import (
 
 SKILL_IDS = [
     "class_tree", "document_status", "documents", "ontology_proposals", "ontology_relations", "ontology_rules", "ontology_schema", "ontology_search",
-    "ontology_versions", "open_screen", "part_compare", "part_detail", "part_origin", "part_search", "part_stats", "parts_list",
+    "ontology_versions", "open_screen", "part_compare", "part_detail", "part_extreme", "part_origin", "part_search", "part_stats", "parts_list",
     "review_activity", "review_detail", "review_outcome", "review_queue", "site_guide", "supplier_stats", "work_summary",
 ]
 # 스킬마다 데모 데이터에서 found가 나오는 인자
@@ -36,6 +36,7 @@ FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "SUS304"}]}),
     ("part_compare", {"part_nos": ["P-00000000001", "P-00000000002"]}),
     ("part_stats", {}),
+    ("part_extreme", {"term": "볼트", "prop_key": "길이"}),
     ("part_origin", {"part_no": "P-00000000001"}),
     ("supplier_stats", {}),
     ("ontology_schema", {}),
@@ -60,7 +61,10 @@ def pair_source():
     base = demo_source()
     first = base.part_view_map["P-00000000001"]
     second = first.model_copy(update={"part_no": "P-00000000002"})
-    return demo_source(part_views={first.part_no: first, second.part_no: second})
+    length = SearchPropertyView(prop_key="length", label="길이", datatype="decimal", canonical_unit="mm", kinds=["equals", "range"], key=False,
+                                blocking=False, partial=False, options=[])  # part_extreme이 비교할 수치 속성
+    props = {code: [*base.property_map[code], length] for code in ("HexBolt", "Bolt")}
+    return demo_source(part_views={first.part_no: first, second.part_no: second}, search_properties=props)
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +75,7 @@ def registry():
 # ---------------------------------------------------------------- 기본 등록부
 
 
-def test_default_registry_has_the_twenty_two_skills(registry) -> None:
+def test_default_registry_has_the_twenty_four_skills(registry) -> None:
     assert registry.ids() == SKILL_IDS
 
 

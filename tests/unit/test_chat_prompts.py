@@ -22,8 +22,8 @@ from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
 CATALOG_MAX_CHARS = 30_000  # 스킬 22개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
-PLAN_PROMPT_MAX_CHARS = 40_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183)
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.10.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
+PLAN_PROMPT_MAX_CHARS = 42_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183, 11/11 S5 part_extreme 추가 뒤 41,3xx. 의식적으로 40,000에서 올렸다)
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.11.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -264,12 +264,12 @@ def test_plan_prompt_teaches_ontology_relations_and_how_it_differs() -> None:
 
 
 def test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size() -> None:
-    """스킬 22개 카탈로그를 실은 계획 프롬프트의 크기. 카탈로그는 JSON 배열로 들어간다(원칙 16)."""
+    """스킬 24개 카탈로그를 실은 계획 프롬프트의 크기. 카탈로그는 JSON 배열로 들어간다(원칙 16)."""
     from registry.chat.skills import build_default_registry
 
     registry = build_default_registry()
     catalog_json = json.dumps(registry.catalog(), ensure_ascii=False)
-    assert len(registry.ids()) == 23 and "work_summary" in catalog_json
+    assert len(registry.ids()) == 24 and "work_summary" in catalog_json
     messages = load_prompt("chat_plan").chat().format_messages(
         agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", context_json="[]", catalog_json=catalog_json, errors_json="[]")
     assert len(catalog_json) <= CATALOG_MAX_CHARS and sum(len(str(m.content)) for m in messages) <= PLAN_PROMPT_MAX_CHARS
