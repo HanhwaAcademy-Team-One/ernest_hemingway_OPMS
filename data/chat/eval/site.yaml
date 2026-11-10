@@ -577,6 +577,17 @@ cases:
       facts_substring: ["재질 = SUS304"]
     basis: ["parts-search의 Bolt+재질 SUS304 검색과 같은 근거: P-00000000001, P-00000000003 → 2건"]
 
+  - id: supplier-stats-counts
+    questions: ["협력사별로 연결된 부품이 몇 개야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_stats, args: {}}]}
+    expect:
+      skill_ids: [supplier_stats]
+      outcome: found
+      facts_substring: ["가상 협력사 B: 1개"]
+      facts_absent: ["HB-0830"]
+    basis: ["data/seed/suppliers.yaml 협력사 A·B, data/seed/parts.yaml: P-00000000001만 SupplierB 연결(HB-0830) → B 1개, A 0개. 협력사 품번 값은 싣지 않는다(KAN-130)"]
+
   - id: part-origin-seed
     questions: ["P-00000000001은 어떻게 등록된 부품이야?"]
     oracle:

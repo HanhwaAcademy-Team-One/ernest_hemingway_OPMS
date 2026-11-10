@@ -26,6 +26,7 @@ from registry.contracts import (
 CHAT_SETTINGS_PATH = PROJECT_ROOT / "chat_settings.yaml"
 DEFAULT_CHAT_LLM_MODEL = "openai:gpt-6-luna"
 AGENT_NAME_MAX_CHARS = 20  # 에이전트 이름의 글자 수 상한(인사·프롬프트·창 제목에 그대로 쓴다)
+COMPARE_PARTS_SCHEMA_MAX = 20  # part_compare 인자(part_nos)의 스키마 상한. 설정 compare_max_parts는 이 값 이하다(스키마가 넘치는 인자를 먼저 거른다)
 
 
 class _Section(BaseModel):
@@ -68,6 +69,15 @@ class ChatSkillsSettings(_Section):
     history_scan_reviews: int = Field(ge=1, strict=True)  # 작업 내역(review_activity)이 결과(outcome) 조건을 가리려고 따져 보는 결정 건수 상한(넘으면 최신 N건 안에서만 찾았다고 알린다)
     relation_max_depth: int = Field(ge=1, strict=True)  # 온톨로지 관계 추적(ontology_relations)이 따라가는 단계 수 상한
     relation_max_nodes: int = Field(ge=1, strict=True)  # 관계 추적이 한 번에 훑는 항목(노드) 수 상한(넘으면 탐색을 멈추고 한도에 닿았다고 알린다)
+    compare_max_parts: int = Field(ge=2, le=COMPARE_PARTS_SCHEMA_MAX, strict=True)  # part_compare가 한 번에 견주는 품번 수 상한
+    batch_max_parts: int = Field(ge=2, strict=True)  # 부품 일괄 읽기(parts_batch) 한 번에 읽는 품번 수 상한. compare_max_parts 이상
+
+    @model_validator(mode="after")
+    def _batch_covers_compare(self) -> ChatSkillsSettings:
+        """비교할 부품을 한 번에 읽을 수 있어야 한다(일괄 읽기 상한이 비교 상한보다 작으면 비교가 쪼개져 읽힌다)."""
+        if self.batch_max_parts < self.compare_max_parts:
+            raise ValueError(f"skills.batch_max_parts({self.batch_max_parts})가 compare_max_parts({self.compare_max_parts})보다 작다")
+        return self
 
 
 class ChatTracingSettings(_Section):

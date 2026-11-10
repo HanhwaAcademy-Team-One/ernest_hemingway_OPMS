@@ -264,12 +264,12 @@ def test_plan_prompt_teaches_ontology_relations_and_how_it_differs() -> None:
 
 
 def test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size() -> None:
-    """스킬 21개 카탈로그를 실은 계획 프롬프트의 크기. 카탈로그는 JSON 배열로 들어간다(원칙 16)."""
+    """스킬 22개 카탈로그를 실은 계획 프롬프트의 크기. 카탈로그는 JSON 배열로 들어간다(원칙 16)."""
     from registry.chat.skills import build_default_registry
 
     registry = build_default_registry()
     catalog_json = json.dumps(registry.catalog(), ensure_ascii=False)
-    assert len(registry.ids()) == 21 and "work_summary" in catalog_json
+    assert len(registry.ids()) == 22 and "work_summary" in catalog_json
     messages = load_prompt("chat_plan").chat().format_messages(
         agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json=catalog_json, errors_json="[]")
     assert len(catalog_json) <= CATALOG_MAX_CHARS and sum(len(str(m.content)) for m in messages) <= PLAN_PROMPT_MAX_CHARS

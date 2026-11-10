@@ -277,7 +277,9 @@ class ChatService:
                            preview_rows=self.settings.call.answer_preview_rows, preview_facts=self.settings.call.answer_preview_facts,
                            history_scan_reviews=self.settings.skills.history_scan_reviews,
                            relation_max_depth=self.settings.skills.relation_max_depth,
-                           relation_max_nodes=self.settings.skills.relation_max_nodes)
+                           relation_max_nodes=self.settings.skills.relation_max_nodes,
+                           compare_max_parts=self.settings.skills.compare_max_parts,
+                           batch_max_parts=self.settings.skills.batch_max_parts)
         try:
             return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)
         except SkillTimedOut:

@@ -12,7 +12,9 @@ import yaml
 from dotenv import dotenv_values
 from pydantic import ValidationError
 
-from registry.chat.settings import CHAT_SETTINGS_PATH, DEFAULT_CHAT_LLM_MODEL, ChatSettings, load_chat_settings
+from registry.chat.settings import (
+    CHAT_SETTINGS_PATH, COMPARE_PARTS_SCHEMA_MAX, DEFAULT_CHAT_LLM_MODEL, ChatSettings, load_chat_settings,
+)
 from registry.config import PROJECT_ROOT, load_settings
 from registry.contracts import CHAT_HISTORY_TURNS_MAX, CHAT_QUESTION_MAX, CHAT_SKILLS_MAX
 from tests.conftest import TEST_ENV
@@ -43,6 +45,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
     assert s.skills.filter_scan_rows == 400 and s.skills.history_scan_reviews == 1000
     assert (s.skills.relation_max_depth, s.skills.relation_max_nodes) == (5, 500)
+    assert (s.skills.compare_max_parts, s.skills.batch_max_parts) == (6, 20)  # KAN-130
     assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
     assert s.tracing.masked_keys == ("supplier_part_no", "source_text", "raw_text", "document_text")
@@ -94,6 +97,10 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
     {"skills__filter_scan_rows": 0}, {"skills__filter_scan_rows": -1}, {"skills__filter_scan_rows": 1.5}, {"skills__filter_scan_rows": True},
     {"skills__relation_max_depth": 0}, {"skills__relation_max_depth": -1}, {"skills__relation_max_depth": 1.5}, {"skills__relation_max_depth": True},
     {"skills__relation_max_nodes": 0}, {"skills__relation_max_nodes": -1}, {"skills__relation_max_nodes": 1.5}, {"skills__relation_max_nodes": True},
+    {"skills__compare_max_parts": 1}, {"skills__compare_max_parts": 0}, {"skills__compare_max_parts": 2.5}, {"skills__compare_max_parts": True},
+    {"skills__compare_max_parts": COMPARE_PARTS_SCHEMA_MAX + 1}, {"skills__batch_max_parts": 1}, {"skills__batch_max_parts": 0},
+    {"skills__batch_max_parts": 20.5}, {"skills__batch_max_parts": True},
+    {"skills__compare_max_parts": 6, "skills__batch_max_parts": 5},  # 일괄 읽기 상한이 비교 상한보다 작다
     {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
     {"environment": "staging"}, {"call__plan_retries": True},
 ], ids=lambda ch: next(iter(ch)))
@@ -142,7 +149,7 @@ def test_missing_section_is_rejected() -> None:
         ChatSettings.model_validate(data)
 
 
-@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes"])
+@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes", "compare_max_parts", "batch_max_parts"])
 def test_relation_limits_are_required_and_not_defaulted_in_code(key: str) -> None:
     data = raw()
     del data["skills"][key]
@@ -268,3 +275,4 @@ def test_skill_context_fakes_match_the_settings_values() -> None:
     ctx = skill_ctx()
     assert ctx.timezone == s.zone and ctx.preview_rows == s.call.answer_preview_rows and ctx.preview_facts == s.call.answer_preview_facts
     assert ctx.history_scan_reviews == s.skills.history_scan_reviews
+    assert (ctx.compare_max_parts, ctx.batch_max_parts) == (s.skills.compare_max_parts, s.skills.batch_max_parts)

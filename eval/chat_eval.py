@@ -48,7 +48,7 @@ CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml")  # 이 순�
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
-# PRD-chatbot 5절의 스킬 21개. 문항의 skill_id는 이 안에 있어야 한다
+# PRD-chatbot 5절의 스킬 21개 + KAN-130 supplier_stats. 문항의 skill_id는 이 안에 있어야 한다
 SKILL_IDS: tuple[str, ...] = (
     "site_guide",
     "class_tree",
@@ -58,6 +58,7 @@ SKILL_IDS: tuple[str, ...] = (
     "part_compare",
     "part_stats",
     "part_origin",
+    "supplier_stats",
     "ontology_schema",
     "ontology_search",
     "ontology_rules",

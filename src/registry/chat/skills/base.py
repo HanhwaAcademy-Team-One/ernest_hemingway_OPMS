@@ -59,6 +59,8 @@ class SkillContext:
     history_scan_reviews: int | None = None  # 결과(outcome) 조건을 가리려고 따져 보는 결정 건수 상한(settings.skills.history_scan_reviews). None이면 filter_scan_rows 또는 max_rows
     relation_max_depth: int | None = None  # 온톨로지 관계 추적의 단계 수 상한(settings.skills.relation_max_depth). None이면 요청한 깊이 그대로
     relation_max_nodes: int | None = None  # 온톨로지 관계 추적이 훑는 항목 수 상한(settings.skills.relation_max_nodes). None이면 스키마 전체
+    compare_max_parts: int | None = None  # part_compare가 한 번에 견주는 품번 수 상한(settings.skills.compare_max_parts). None이면 max_rows
+    batch_max_parts: int | None = None  # 부품 일괄 읽기 한 번에 읽는 품번 수 상한(settings.skills.batch_max_parts). None이면 max_rows
 
 
 @dataclass(frozen=True)

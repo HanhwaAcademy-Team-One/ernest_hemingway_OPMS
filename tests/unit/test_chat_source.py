@@ -64,7 +64,7 @@ def refused(call: Callable[[], object]) -> ChatSourceError:
 def test_implements_every_protocol_method_with_the_same_signature() -> None:
     protocol = {name: inspect.signature(fn) for name, fn in vars(ChatReadSource).items()
                 if callable(fn) and not name.startswith("_")}
-    assert len(protocol) == 20  # KAN-130 S2: review_actions·review_action_reviewers·document_status_counts를 더했다
+    assert len(protocol) == 24  # KAN-130: S2(review_actions·review_action_reviewers·document_status_counts) + S1(part_value_counts·parts_batch·review_created_parts·supplier_part_counts)
     for name, signature in protocol.items():
         mine = inspect.signature(getattr(ApiChatReadSource, name))
         assert list(mine.parameters) == list(signature.parameters), name
@@ -435,3 +435,139 @@ def test_document_status_counts_follow_the_classified_review_tasks(reviewed: tup
     root = classes[0].code
     assert src.document_status_counts(class_code=root) == {"in_review": 1}  # 하위 클래스까지 센다
     assert refused(lambda: src.document_status_counts(class_code="NoSuchClass")).code == "INVALID_QUERY"
+
+
+# ---------------------------------------------------------------- 부품 읽기 통로 확장(KAN-130)
+
+
+def criterion(prop_key: str, value: str) -> Any:
+    from registry.contracts import EqualsCriterionIn
+
+    return EqualsCriterionIn(kind="equals", prop_key=prop_key, value=value)
+
+
+def test_part_value_counts_without_criteria_counts_the_stored_values(src: ApiChatReadSource) -> None:
+    from registry.chat.source import PartValueCounts, ValueCount
+
+    found = src.part_value_counts("Bolt", "material", [])
+    assert isinstance(found, PartValueCounts) and (found.class_code, found.prop_key, found.total) == ("Bolt", "material", 3)
+    assert found.counts == (ValueCount(value="SUS304", count=2), ValueCount(value="SCM435", count=1))  # 개수 내림차순
+    assert src.part_value_counts("HexFlangeBolt", "material", []).counts == (ValueCount(value="SUS304", count=1),)
+
+
+def test_part_value_counts_numeric_values_are_floats(src: ApiChatReadSource) -> None:
+    counts = src.part_value_counts("Bolt", "length", []).counts
+    assert counts and all(isinstance(c.value, float) for c in counts if c.value is not None) and sum(c.count for c in counts) == 3
+
+
+def test_part_value_counts_with_criteria_matches_search_parts(src: ApiChatReadSource) -> None:
+    found = src.part_value_counts("Bolt", "material", [criterion("threadSize", "M8")])
+    searched = src.search_parts(PartSearchIn.model_validate({"class_code": "Bolt", "criteria": [
+        {"kind": "equals", "prop_key": "threadSize", "value": "M8"}]}))
+    assert found.total == searched.total == 2 and [(c.value, c.count) for c in found.counts] == [("SUS304", 2)]
+
+
+def test_part_value_counts_errors_become_chat_source_errors(src: ApiChatReadSource) -> None:
+    assert refused(lambda: src.part_value_counts("NoSuchClass", "material", [])).code == "CLASS_NOT_FOUND"
+    assert refused(lambda: src.part_value_counts("Bolt", "noSuchProp", [])).code == "INVALID_CRITERIA"
+    assert refused(lambda: src.part_value_counts("Bolt", "material", [criterion("noSuchProp", "x")])).code == "INVALID_CRITERIA"
+
+
+def test_part_value_counts_respects_the_search_gate_and_releases_it(api: Api, src: ApiChatReadSource) -> None:
+    gate = api.services.search_gate
+    held = [gate.try_enter() for _ in range(gate.max_concurrent)]
+    assert refused(lambda: src.part_value_counts("Bolt", "material", [])).code == "SEARCH_BUSY"
+    for release in held:
+        release()
+    assert src.part_value_counts("Bolt", "material", []).total == 3
+
+
+def test_part_value_counts_storage_failure_is_a_chat_source_error(api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_: object) -> object:
+        raise RuntimeError("bolt://neo4j:hunter2@db failed")
+
+    monkeypatch.setattr(api.services.ctx.products, "value_counts", boom)
+    error = refused(lambda: src.part_value_counts("Bolt", "material", []))
+    assert error.code == "SOURCE_UNAVAILABLE" and "hunter2" not in str(error)
+
+
+def test_parts_batch_reads_many_parts_like_part_and_skips_missing(src: ApiChatReadSource) -> None:
+    nos = ["P-00000000003", "P-99999999999", SEED_PART, "P-00000000003"]
+    batch = src.parts_batch(nos)
+    assert list(batch) == ["P-00000000003", SEED_PART]  # 요청 순서·중복 없음·없는 품번은 키가 없다
+    assert all(isinstance(v, PartView) for v in batch.values()) and all(batch[no] == src.part(no) for no in batch)
+    assert src.parts_batch([]) == {}
+
+
+def test_parts_batch_uses_one_repository_read(api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    products = api.services.ctx.products
+    calls: list[list[str]] = []
+    original = products.get_part_details
+
+    def counted(nos: list[str]) -> Any:
+        calls.append(list(nos))
+        return original(nos)
+
+    def forbidden(*_: object) -> Any:
+        raise AssertionError("건별 읽기를 하면 안 된다")
+
+    monkeypatch.setattr(products, "get_part_details", counted)
+    monkeypatch.setattr(src, "part", forbidden)
+    assert len(src.parts_batch(["P-00000000001", "P-00000000002", "P-00000000003"])) == 3 and len(calls) == 1
+
+
+def test_parts_batch_storage_failure_is_a_chat_source_error(api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_: object) -> object:
+        raise RuntimeError("connection refused password=hunter2")
+
+    monkeypatch.setattr(api.services.ctx.products, "get_part_details", boom)
+    error = refused(lambda: src.parts_batch([SEED_PART]))
+    assert error.code == "SOURCE_UNAVAILABLE" and "hunter2" not in str(error)
+
+
+def test_review_created_parts_lists_only_parts_the_review_created(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    api, draft = reviewed
+    src = ApiChatReadSource(api.services)
+    review_id = draft["review_id"]
+    assert src.review_created_parts(review_id) == []  # 검토 건은 있고 만든 부품은 아직 없다(빈 목록이지 None이 아니다)
+    assert src.review_created_parts(MISSING_ULID) is None  # 검토 건이 없다
+    api.services.ctx.products.master.parts[SEED_PART].created_by_review = review_id
+    api.services.ctx.products.master.parts["P-00000000002"].created_by_review = review_id
+    assert src.review_created_parts(review_id) == [SEED_PART, "P-00000000002"]
+
+
+def test_supplier_part_counts_are_counts_only(src: ApiChatReadSource) -> None:
+    from registry.chat.source import SupplierPartCount
+
+    rows = src.supplier_part_counts()
+    assert all(isinstance(r, SupplierPartCount) for r in rows)
+    by_code = {r.supplier: r for r in rows}
+    assert (by_code["SupplierB"].supplier_part_count, by_code["SupplierB"].part_count) == (1, 1) and by_code["SupplierA"].part_count == 0
+    assert "HB-0830" not in repr(rows)  # 협력사 품번 값은 읽지 않는다
+
+
+def test_new_part_reads_end_to_end_through_the_default_service(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    """부품 통계·협력사별 수·출처 근거 요약이 데모 LLM + 실제 읽기 통로(메모리 제품 저장소)로 답을 낸다."""
+    from registry.chat.demo_llm import DemoChatLLM
+    from registry.chat.factory import build_chat_service
+    from registry.contracts import ChatAskIn
+    from tests.chat_service_util import chat_settings
+
+    api, draft = reviewed
+    review_id = draft["review_id"]
+    part = api.services.ctx.products.master.parts[SEED_PART]
+    part.created_by_review, part.record_origin = review_id, "review"
+    service = build_chat_service(source=ApiChatReadSource(api.services), llm=DemoChatLLM(), settings=chat_settings(), environ={})
+
+    stats = service.ask(ChatAskIn(question="Bolt 재질별로 몇 개야?"))
+    assert stats.outcome == "found" and stats.skill_ids == ["part_stats"] and "SUS304: 2개" in stats.answer and "이상" not in stats.answer
+
+    suppliers = service.ask(ChatAskIn(question="협력사별로 연결된 부품이 몇 개야?"))
+    assert suppliers.outcome == "found" and suppliers.skill_ids == ["supplier_stats"]
+    assert "가상 협력사 B: 1개" in {f.label: f.value.value for f in suppliers.facts}["협력사별 연결 부품 수"]
+    assert "HB-0830" not in suppliers.model_dump_json()
+
+    origin = service.ask(ChatAskIn(question=f"{SEED_PART} 출처 알려줘"))
+    facts = {f.label: f.value.value for f in origin.facts}
+    assert origin.outcome == "found" and origin.skill_ids == ["part_origin"] and facts["검토 건이 만든 부품 수"] == 1
+    assert "속성별 근거 요약" in facts and "HB-0830" not in origin.model_dump_json()

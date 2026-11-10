@@ -1,4 +1,4 @@
-"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 21개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
+"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 22개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from tests.chat_fakes import (
 SKILL_IDS = [
     "class_tree", "document_status", "documents", "ontology_proposals", "ontology_relations", "ontology_rules", "ontology_schema", "ontology_search",
     "ontology_versions", "open_screen", "part_compare", "part_detail", "part_origin", "part_search", "part_stats", "parts_list",
-    "review_activity", "review_detail", "review_queue", "site_guide", "work_summary",
+    "review_activity", "review_detail", "review_queue", "site_guide", "supplier_stats", "work_summary",
 ]
 # 스킬마다 데모 데이터에서 found가 나오는 인자
 FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
@@ -37,6 +37,7 @@ FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("part_compare", {"part_nos": ["P-00000000001", "P-00000000002"]}),
     ("part_stats", {}),
     ("part_origin", {"part_no": "P-00000000001"}),
+    ("supplier_stats", {}),
     ("ontology_schema", {}),
     ("ontology_search", {"term": "HexBolt"}),
     ("ontology_rules", {"class_code": "HexBolt"}),
@@ -69,7 +70,7 @@ def registry():
 # ---------------------------------------------------------------- 기본 등록부
 
 
-def test_default_registry_has_the_twenty_skills(registry) -> None:
+def test_default_registry_has_the_twenty_two_skills(registry) -> None:
     assert registry.ids() == SKILL_IDS
 
 

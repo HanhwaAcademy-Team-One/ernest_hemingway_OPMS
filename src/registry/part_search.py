@@ -5,6 +5,7 @@
 - 계획(fetch_plan): 계열의 블로킹 속성 전부에 같음 조건이 있으면 blocking_key()로 키를 만들어 좁힌다(PS10)
 - 일치(match): 블로킹 속성은 정규형 정확 일치(PS20), 그 밖은 PS6. 범위는 허용오차 없음(PS5)
 - 점수·남김·정렬(score·keep·search): PS7·PS8·PS9·PS12
+- 속성 값별 개수(value_counts, 챗봇 통계): 조건이 없으면 저장소 집계, 있으면 search와 같은 일치 판단으로 남긴 행을 센다
 
 판단은 이 모듈 한 곳에서 한다(저장소는 후보만 읽는다). 클래스·속성·개념 이름으로 분기하지 않고 스냅샷만 본다(원칙 1·2).
 이 모듈은 registry.nodes·registry.state·registry.issues·registry.api·langgraph·neo4j·sqlalchemy를 import하지 않는다
@@ -491,25 +492,68 @@ def unique_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(found.values())
 
 
-def search(snapshot: CompiledOntology, products: ProductRepo, request: PartSearchIn, settings: Settings) -> SearchResult:
-    """A-22. 스냅샷 하나로 해석·계획·점수를 한다(PS13). 오류는 ClassNotFound·PageTooLarge·CriteriaInvalid·SearchTooBroad,
-    후보 읽기 시한 초과는 저장소의 SearchTimedOut(B2-FIX-B)."""
+def _kept_rows(snapshot: CompiledOntology, products: ProductRepo, class_code: str, request_criteria: Sequence[CriterionInput],
+               mode: Mode, settings: Settings) -> tuple[list[Criterion], list[dict[str, Any]], int]:
+    """해석 → 계획 → 후보 읽기 → 일치·점수·남김(4.2절 1~4). (해석된 조건, 남은 행(정렬 전), 읽은 후보 수).
+    후보가 max_scan을 넘으면 SearchTooBroad. search와 value_counts가 같은 판단을 쓰게 한 곳에 둔다."""
     cfg = settings.part_search
-    scope_classes(snapshot, request.class_code)
-    size = page_size(request, cfg)
-    criteria = interpret(snapshot, request.class_code, request.criteria, cfg=cfg, normalize=settings.normalize)
-    scopes = fetch_plan(snapshot, request.class_code, criteria, cfg=cfg)
+    criteria = interpret(snapshot, class_code, request_criteria, cfg=cfg, normalize=settings.normalize)
+    scopes = fetch_plan(snapshot, class_code, criteria, cfg=cfg)
     rows = unique_rows(products.search_candidates(scopes, cfg.max_scan + 1))
     if len(rows) > cfg.max_scan:
-        raise SearchTooBroad(request.class_code, cfg.max_scan, narrow_by(snapshot, scopes))
+        raise SearchTooBroad(class_code, cfg.max_scan, narrow_by(snapshot, scopes))
     kept = []
     for row in rows:
         hits = match(snapshot, row, criteria, decimal_places=settings.normalize.decimal_places)
         value = score(snapshot, row["class_code"], criteria, hits, cfg=cfg)
-        if keep(request.mode, row["class_code"], criteria, hits, value, cfg=cfg):
+        if keep(mode, row["class_code"], criteria, hits, value, cfg=cfg):
             kept.append({**row, "score": value, "hits": hits})
+    return criteria, kept, len(rows)
+
+
+def search(snapshot: CompiledOntology, products: ProductRepo, request: PartSearchIn, settings: Settings) -> SearchResult:
+    """A-22. 스냅샷 하나로 해석·계획·점수를 한다(PS13). 오류는 ClassNotFound·PageTooLarge·CriteriaInvalid·SearchTooBroad,
+    후보 읽기 시한 초과는 저장소의 SearchTimedOut(B2-FIX-B)."""
+    scope_classes(snapshot, request.class_code)
+    size = page_size(request, settings.part_search)
+    criteria, kept, scanned = _kept_rows(snapshot, products, request.class_code, request.criteria, request.mode, settings)
     kept.sort(key=sort_key)
     start = (request.page - 1) * size
     return SearchResult(class_code=request.class_code, mode=request.mode, criteria=criteria,
                         items=kept[start:start + size], total=len(kept), page=request.page, size=size,
-                        scanned=len(rows))
+                        scanned=scanned)
+
+
+# ---------------------------------------------------------------------------- 속성 값별 개수(챗봇 통계, KAN-130)
+
+
+@dataclass(frozen=True)
+class ValueCounts:
+    """속성 하나의 값별 부품 수. counts의 값 None은 그 속성에 값이 없는 부품 묶음이다. total은 counts의 합이다."""
+
+    class_code: str
+    prop_key: str
+    counts: list[tuple[Any, int]]
+    total: int
+
+
+def value_counts(snapshot: CompiledOntology, products: ProductRepo, class_code: str, prop_key: str,
+                 criteria: Sequence[CriterionInput], settings: Settings) -> ValueCounts:
+    """범위 클래스(하위 포함)의 부품을 속성 하나의 값으로 묶어 센다. 훑기 상한으로 자르지 않는 정확한 개수다.
+    - 조건이 없으면 저장소가 값별 개수를 한 번에 센다(Neo4j GROUP BY). 판단은 필요 없다
+    - 조건이 있으면 일치 판단(허용오차·개념 펼침)은 search와 같은 함수(_kept_rows)가 하고 남은 행의 값을 센다.
+      후보가 max_scan을 넘으면 search처럼 SearchTooBroad다(조용히 자르지 않는다, PS11)
+    오류는 ClassNotFound·CriteriaInvalid(prop_key가 검색 칸에 없으면 unknown_property)·SearchTooBroad·SearchTimedOut."""
+    codes = scope_classes(snapshot, class_code)
+    if prop_key not in {row["prop_key"] for row in search_properties(snapshot, class_code)}:
+        raise CriteriaInvalid([_error(None, prop_key, "unknown_property", prop_key=prop_key)])
+    if criteria:
+        _, kept, _ = _kept_rows(snapshot, products, class_code, criteria, "all", settings)
+        pairs: Iterable[tuple[Any, int]] = ((row["values"].get(prop_key), 1) for row in kept)
+    else:
+        pairs = products.value_counts(codes, prop_key)
+    merged: dict[Any, int] = {}
+    for value, n in pairs:
+        merged[value] = merged.get(value, 0) + n
+    counts = sorted(merged.items(), key=lambda item: (-item[1], item[0] is None, str(item[0])))
+    return ValueCounts(class_code, prop_key, counts, sum(merged.values()))

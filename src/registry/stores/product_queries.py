@@ -228,8 +228,8 @@ SKIP $skip LIMIT $limit
 COUNT_PARTS = _PART_FILTER + "RETURN count(p) AS total"
 
 # 부품 상세(A-09): 값, 출처(record_origin, 이전 전 데이터면 null 그대로), 협력사 품번(연결 출처 포함), 연결 문서 doc_id
-GET_PART_DETAIL = """
-MATCH (p:Part {part_no: $part_no})-[:INSTANCE_OF]->(pc:Class)
+# 한 건(GET_PART_DETAIL)과 여러 건(GET_PARTS_DETAIL, 챗봇 일괄 읽기)이 같은 꼬리를 쓴다. 여러 건은 UNWIND로 한 번에 읽는다
+_PART_DETAIL_TAIL = """
 OPTIONAL MATCH (sp:SupplierPart)-[r:REFERS_TO]->(p)
 OPTIONAL MATCH (sp)-[:OF_SUPPLIER]->(s:Supplier)
 WITH p, pc, collect(CASE WHEN sp IS NULL THEN null ELSE {supplier: s.code, supplier_name: coalesce(s.name, s.code),
@@ -238,6 +238,40 @@ OPTIONAL MATCH (d:SourceDoc)-[:DESCRIBES]->(p)
 RETURN p.part_no AS part_no, pc.code AS class_code, properties(p) AS values, toString(p.created_at) AS created_at,
        p.created_by_review AS created_by_review, p.record_origin AS record_origin, supplier_parts,
        collect(d.doc_id) AS doc_ids
+"""
+
+GET_PART_DETAIL = "MATCH (p:Part {part_no: $part_no})-[:INSTANCE_OF]->(pc:Class)" + _PART_DETAIL_TAIL
+
+GET_PARTS_DETAIL = """
+UNWIND $part_nos AS wanted
+MATCH (p:Part {part_no: wanted})-[:INSTANCE_OF]->(pc:Class)""" + _PART_DETAIL_TAIL
+
+# 챗봇: 속성 하나의 값별 부품 수(GROUP BY 한 번). 속성 키는 호출하는 쪽이 스냅샷의 검색 칸으로 확인한 값이고 파라미터로만 바인딩한다
+# (p[$prop_key]는 동적 속성 접근이라 쿼리 문자열을 조립하지 않는다). 값이 없는 부품은 value가 null인 묶음 하나로 나온다.
+# :Class(code) 고유 제약 인덱스에서 출발한다(:Part 레이블 스캔을 막는다, SEARCH_CANDIDATES_SCOPE와 같은 이유)
+VALUE_COUNTS = """
+MATCH (pc:Class)
+USING INDEX pc:Class(code)
+WHERE pc.code IN $class_codes
+MATCH (pc)<-[:INSTANCE_OF]-(p:Part)
+RETURN p[$prop_key] AS value, count(p) AS n
+"""
+
+# 챗봇: 검토 건이 신규로 만든 품목(created_by_review). 연결(link)만 한 검토 건은 품목을 만들지 않으므로 빈 목록이다
+PARTS_OF_REVIEW = """
+MATCH (p:Part {created_by_review: $review_id})
+RETURN p.part_no AS part_no
+ORDER BY part_no
+"""
+
+# 챗봇: 협력사별 연결 부품 수(개수만). 협력사 품번 값(supplier_part_no)은 읽지 않는다
+SUPPLIER_PART_COUNTS = """
+MATCH (s:Supplier)
+OPTIONAL MATCH (sp:SupplierPart)-[:OF_SUPPLIER]->(s)
+OPTIONAL MATCH (sp)-[:REFERS_TO]->(p:Part)
+RETURN s.code AS supplier, coalesce(s.name, s.code) AS name, count(DISTINCT sp) AS supplier_part_count,
+       count(DISTINCT p) AS part_count
+ORDER BY supplier
 """
 
 LIST_SUPPLIERS = "MATCH (s:Supplier) RETURN s.code AS code, coalesce(s.name, s.code) AS name ORDER BY code"

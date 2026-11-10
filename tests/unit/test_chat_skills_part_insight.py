@@ -1,4 +1,4 @@
-"""부품 마스터 활용 스킬 3개(part_compare, part_origin, part_stats)의 시험(PRD-chatbot 5절).
+"""부품 마스터 활용 스킬 3개(part_compare, part_origin, part_stats)의 시험(PRD-chatbot 5절, KAN-130 일괄 읽기·집계·근거 요약).
 
 데이터는 이 파일의 작은 부품 세계(볼트)와 완전히 다른 속성의 세계(와셔)로 만든다: 스킬이 클래스·속성 이름을 모른 채 데이터로만 움직임을 보인다.
 등록은 시험이 SkillRegistry()를 새로 만들어 직접 한다(공용 등록부는 따로 합친다).
@@ -14,11 +14,14 @@ from typing import Any, get_args
 import pytest
 
 from registry.chat.errors import ChatSourceError, SkillArgsInvalid
-from registry.chat.skills.part_insight import ORIGIN_LABELS, SUPPLIER_SOURCE_LABELS, PartCompareSkill, PartOriginSkill
+from registry.chat.settings import COMPARE_PARTS_SCHEMA_MAX
+from registry.chat.skills.part_insight import (
+    EVIDENCE_LABELS, METHOD_LABELS, ORIGIN_LABELS, SUPPLIER_SOURCE_LABELS, PartCompareSkill, PartOriginSkill, evidence_kind,
+)
 from registry.chat.skills.part_stats import PartStatsSkill
 from registry.chat.skills.registry import SkillRegistry
 from registry.contracts import (
-    ClassNode, PartOrigin, PartSearchCriterionView, PartSearchHit, PartSearchIn, PartSearchPage, PartSummary, PartSupplierRef, PartValueView,
+    ClassNode, Method, PartOrigin, PartSearchCriterionView, PartSearchHit, PartSearchIn, PartSearchPage, PartSummary, PartSupplierRef, PartValueView, PropertyView,
     PartView, SearchOption, SearchPropertyView, SupplierPartSource,
 )
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
@@ -27,7 +30,8 @@ registry = SkillRegistry()
 for skill in (PartCompareSkill(), PartOriginSkill(), PartStatsSkill()):
     registry.register(skill)
 
-READ_ONLY_CALLS = {"part", "parts", "search_parts", "search_properties", "classes", "review_detail", "resolve_review"}
+READ_ONLY_CALLS = {"part", "parts", "search_parts", "search_properties", "classes", "review_detail", "resolve_review",
+                   "parts_batch", "part_value_counts", "review_created_parts", "supplier_part_counts"}
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "src" / "registry" / "chat" / "skills"
 CREATED = "2026-10-01T09:00:00+09:00"
 
@@ -182,7 +186,8 @@ def test_compare_counts_same_and_different_properties() -> None:
     assert table[0] == ["material", "재질", "SUS304", "SUS316", "다름"]  # 다른 속성이 먼저
     assert [r[-1] for r in table] == ["다름", "같음", "같음"]
     assert [(link.target.screen, link.target.id) for link in result.links] == [("part", "B-10234"), ("part", "P-00000000004")]
-    assert [n for n, _ in source.calls] == ["part", "part"]
+    assert [n for n, _ in source.calls] == ["parts_batch"]  # 건별 part()가 아니라 일괄 읽기 한 번(KAN-130)
+    assert source.called("parts_batch") == [{"part_nos": ["B-10234", "P-00000000004"]}]
 
 
 def test_compare_identical_values_even_with_different_display() -> None:
@@ -220,13 +225,15 @@ def test_compare_missing_part_is_empty_and_names_it() -> None:
 
 def test_compare_duplicate_part_numbers_are_counted_once() -> None:
     same, source = run("part_compare", {"part_nos": ["B-10234", " B-10234 "]})
-    assert same.outcome == "empty" and "서로 다른 품번" in (same.reason or "") and source.called("part") == []
+    assert same.outcome == "empty" and "서로 다른 품번" in (same.reason or "") and source.called("parts_batch") == []
     three, source = run("part_compare", {"part_nos": ["B-10234", "B-10234", "P-00000000004"]})
-    assert three.outcome == "found" and facts(three)["비교한 부품"] == "B-10234 ↔ P-00000000004" and len(source.called("part")) == 2
+    assert three.outcome == "found" and facts(three)["비교한 부품"] == "B-10234 ↔ P-00000000004"
+    assert source.called("parts_batch") == [{"part_nos": ["B-10234", "P-00000000004"]}] and source.called("part") == []
 
 
 def test_compare_rejects_wrong_number_of_parts() -> None:
-    for bad in ({"part_nos": ["B-10234"]}, {"part_nos": ["a", "b", "c", "d"]}, {"part_nos": []}, {}, {"part_nos": ["a", ""]}, {"part_nos": ["a", "b"], "x": 1}):
+    too_many = [f"P-{i:011d}" for i in range(COMPARE_PARTS_SCHEMA_MAX + 1)]  # 스키마 상한(설정 compare_max_parts보다 넓은 안전 상한)
+    for bad in ({"part_nos": ["B-10234"]}, {"part_nos": too_many}, {"part_nos": []}, {}, {"part_nos": ["a", ""]}, {"part_nos": ["a", "b"], "x": 1}):
         with pytest.raises(SkillArgsInvalid):
             run_skill(registry, "part_compare", bad, skill_ctx())
 
@@ -282,6 +289,7 @@ def test_origin_of_a_part_registered_by_a_review() -> None:
     assert [(link.target.screen, link.target.id) for link in result.links] == [("review", draft.review_id), ("part", "B-10234")]
     assert [(r.kind, r.value) for r in result.references] == [("review", draft.review_id), ("part", "B-10234")]  # 키는 ULID이고 표시 번호가 아니다
     assert src.called("review_detail") == [{"review_id": draft.review_id}]
+    assert src.called("review_created_parts") == [{"review_id": draft.review_id}]
     review_cell = next(f_ for f_ in result.facts if f_.label == "생성 검토 건").value.source_ids
     assert review_cell == ["registry_state:review_detail"]
 
@@ -379,29 +387,29 @@ def test_stats_empty_cases() -> None:
 # ---------------------------------------------------------------- part_stats: 속성별
 
 
-def test_stats_group_by_concept_counts_each_selectable_option_on_the_server() -> None:
+def test_stats_group_by_concept_uses_the_server_value_counts() -> None:
     result, source = run("part_stats", {"group_by": "재질"})
     f = facts(result)
     assert result.outcome == "found" and f["조건에 맞는 등록 부품 수"] == 5 and f["집계 기준 속성"] == "재질 (material)"
     assert f["값별 개수"] == "SUS304: 2개 · SCM435: 1개 · SUS316: 1개 · 값 없음: 1개"
     assert rows(result, "재질별 부품 수") == [["SUS304", 2], ["SCM435", 1], ["SUS316", 1], ["값 없음", 1]]
     assert result.headline == "재질별로 3가지 값이 있고, 조건에 맞는 등록 부품은 5건이에요."
-    sent = [a["body"].criteria[0].value for a in source.called("search_parts")]
-    assert sent == ["SCM435", "SUS304", "SUS316"]  # 상위 개념 그룹(Stainless)은 겹쳐 세지 않게 뺀다
-    assert source.called("part") == [] and not result.warnings
+    # 선택지마다 search_parts를 부르지 않고 집계 함수 한 번(KAN-130). 조건이 없으니 search_parts도 부르지 않는다
+    assert source.called("part_value_counts") == [{"class_code": "Fastener", "prop_key": "material", "criteria": []}]
+    assert source.called("search_parts") == [] and source.called("part") == [] and not result.warnings
 
 
 def test_stats_group_by_accepts_property_code_and_class_scope() -> None:
     result, source = run("part_stats", {"class_code": "HexFlangeBolt", "group_by": "material"})
     assert facts(result)["조건에 맞는 등록 부품 수"] == 2 and facts(result)["값별 개수"] == "SUS304: 1개 · 값 없음: 1개"
-    assert {c["body"].class_code for c in source.called("search_parts")} == {"HexFlangeBolt"}
+    assert [c["class_code"] for c in source.called("part_value_counts")] == ["HexFlangeBolt"]
 
 
-def test_stats_group_by_string_property_scans_parts_and_counts_displays() -> None:
+def test_stats_group_by_string_property_counts_on_the_server_without_reading_parts() -> None:
     result, source = run("part_stats", {"group_by": "나사 규격"})
     f = facts(result)
     assert f["값별 개수"] == "M8: 3개 · M10: 2개" and result.headline == "나사 규격별로 2가지 값이 있고, 조건에 맞는 등록 부품은 5건이에요."
-    assert len(source.called("part")) == 5 and not result.warnings
+    assert source.called("part") == [] and source.called("parts_batch") == [] and not result.warnings
 
 
 def test_stats_group_by_decimal_counts_the_display_values() -> None:
@@ -409,31 +417,28 @@ def test_stats_group_by_decimal_counts_the_display_values() -> None:
     assert facts(result)["값별 개수"] == "25 mm: 2개 · 30 mm: 2개 · 40 mm: 1개"
 
 
-def test_stats_scan_includes_subclasses_of_the_given_class() -> None:
+def test_stats_counts_include_subclasses_of_the_given_class() -> None:
     result, source = run("part_stats", {"class_code": "Bolt", "group_by": "threadSize"})
-    assert facts(result)["조건에 맞는 등록 부품 수"] == 5 and sorted(a["part_no"] for a in source.called("part")) == sorted(v.part_no for v in BOLT_VIEWS)
+    assert facts(result)["조건에 맞는 등록 부품 수"] == 5 and facts(result)["값별 개수"] == "M8: 3개 · M10: 2개"
+    assert source.called("part_value_counts")[0]["class_code"] == "Bolt"
 
 
-def test_stats_scan_limit_is_reported_honestly_as_at_least() -> None:
-    result, source = run("part_stats", {"group_by": "나사 규격"}, filter_scan_rows=3)
-    f = facts(result)
-    assert len(source.called("part")) == 3
-    assert f["값별 개수"] == "M8: 2개 이상 · M10: 1개 이상" and f["조건에 맞는 등록 부품 수"] == 5 and "앞쪽 3건" in f["집계 범위"]
-    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"] and "이상" in (result.headline or "")
-
-
-def test_stats_scan_pages_through_the_list_in_source_sized_pages() -> None:
+def test_stats_has_no_scan_limit_and_never_says_at_least() -> None:
+    """읽기 통로가 정확한 개수를 주므로 훑기 상한(filter_scan_rows)이 개수를 자르지 않고 '이상'·집계 범위 경고도 없다(KAN-130)."""
     many = [bolt(f"P-{i:011d}", "M8" if i % 2 else "M10", 30, "SUS304") for i in range(1, 8)]
-    result, source = run("part_stats", {"group_by": "threadSize", "class_code": "HexBolt"}, world(many, [node("HexBolt", "육각볼트", 7)]), max_rows=3, filter_scan_rows=7)
-    assert facts(result)["값별 개수"] == "M8: 4개 · M10: 3개"
-    assert [c["size"] for c in source.called("parts")][1:] and all(c["size"] <= 200 for c in source.called("parts"))
-
-
-def test_stats_option_limit_is_reported_and_groups_the_rest() -> None:
-    result, _ = run("part_stats", {"group_by": "재질"}, max_rows=2)
+    result, source = run("part_stats", {"group_by": "threadSize", "class_code": "HexBolt"}, world(many, [node("HexBolt", "육각볼트", 7)]),
+                         filter_scan_rows=3)
     f = facts(result)
-    assert f["값별 개수"] == "SUS304: 2개 · SCM435: 1개 · 세지 않은 값·값 없음: 2개" and "선택지 3개 중 앞쪽 2개" in f["집계 범위"]
-    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"]
+    assert f["값별 개수"] == "M8: 4개 · M10: 3개" and f["조건에 맞는 등록 부품 수"] == 7
+    assert "집계 범위" not in f and not result.warnings and "이상" not in (result.headline or "")
+    assert source.called("part") == [] and source.called("parts") == [{"q": None, "class_code": "HexBolt", "page": 1, "size": 1}]
+
+
+def test_stats_table_is_cut_at_max_rows_with_the_default_warning() -> None:
+    result, _ = run("part_stats", {"group_by": "재질"}, max_rows=2)
+    assert facts(result)["값별 개수"] == "SUS304: 2개 · SCM435: 1개 · SUS316: 1개 · 값 없음: 1개"  # 사실 줄은 미리 보기 수만큼
+    table = result.tables[0]
+    assert len(table.rows) == 2 and table.truncated and [w.code for w in result.warnings] == ["TRUNCATED_RESULT"]
 
 
 def test_stats_value_list_is_capped_at_the_preview_limit() -> None:
@@ -459,10 +464,10 @@ def test_stats_criteria_use_the_only_root_class_when_none_is_given() -> None:
 def test_stats_group_by_with_criteria_narrows_every_count() -> None:
     result, source = run("part_stats", {"class_code": "Bolt", "group_by": "재질", "criteria": [{"property": "threadSize", "value": "M8"}]})
     assert facts(result)["조건에 맞는 등록 부품 수"] == 3 and facts(result)["값별 개수"] == "SUS304: 2개 · SUS316: 1개"
-    last = source.called("search_parts")[-1]["body"]
-    assert [c.prop_key for c in last.criteria] == ["threadSize", "material"]  # type: ignore[union-attr]
+    counted = source.called("part_value_counts")[-1]  # 조건은 그대로 집계 함수에 넘긴다(일치 판단은 서버)
+    assert (counted["class_code"], counted["prop_key"], [(c.prop_key, c.value) for c in counted["criteria"]]) == ("Bolt", "material", [("threadSize", "M8")])
     scan, source2 = run("part_stats", {"class_code": "Bolt", "group_by": "길이", "criteria": [{"property": "재질", "value": "SUS304"}]})
-    assert facts(scan)["값별 개수"] == "25 mm: 1개 · 30 mm: 1개" and len(source2.called("part")) == 2
+    assert facts(scan)["값별 개수"] == "25 mm: 1개 · 30 mm: 1개" and source2.called("part") == []
 
 
 def test_stats_zero_matches_is_empty_and_echoes_the_conditions() -> None:
@@ -479,7 +484,7 @@ def test_stats_unknown_group_property_lists_the_usable_properties() -> None:
     result, source = run("part_stats", {"class_code": "Bolt", "group_by": "색상"})
     assert result.outcome == "ambiguous" and "색상" in (result.reason or "")
     assert [r[0] for r in rows(result, "'Bolt'에서 쓸 수 있는 속성")] == ["threadSize", "length", "material"]
-    assert not [c for c in source.calls if c[0] in {"part", "search_parts"}]
+    assert not [c for c in source.calls if c[0] in {"part", "search_parts", "part_value_counts"}]
 
 
 def test_stats_ambiguous_group_property_and_unknown_criterion_property() -> None:
@@ -509,8 +514,17 @@ def test_stats_search_rejection_is_empty_but_store_failure_is_error() -> None:
     def rejected(_: PartSearchIn) -> PartSearchPage:
         raise ChatSourceError("SEARCH_TOO_BROAD", "후보가 너무 많아요")
 
-    broad, _ = run("part_stats", {"class_code": "Bolt", "group_by": "재질"}, world(search_page=rejected))
+    def counted_too_broad(*_: Any) -> Any:
+        raise ChatSourceError("SEARCH_TOO_BROAD", "후보가 너무 많아요")
+
+    broad, _ = run("part_stats", {"class_code": "Bolt", "criteria": [{"property": "재질", "value": "SUS304"}]}, world(search_page=rejected))
     assert broad.outcome == "empty" and "후보가 너무 많아요" in (broad.reason or "")
+    broad_counts, _ = run("part_stats", {"class_code": "Bolt", "group_by": "재질", "criteria": [{"property": "나사 규격", "value": "M8"}]},
+                          world(value_counts=counted_too_broad))
+    assert broad_counts.outcome == "empty" and "후보가 너무 많아요" in (broad_counts.reason or "") and "Bolt" in (broad_counts.reason or "")
+    down_counts, _ = run("part_stats", {"class_code": "Bolt", "group_by": "재질"},
+                         world(fail_with=ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), fail_on={"part_value_counts"}))
+    assert down_counts.outcome == "error"
     busy, _ = run("part_stats", {"class_code": "Bolt", "criteria": [{"property": "재질", "value": "SUS304"}]},
                   world(fail_with=ChatSourceError("SEARCH_BUSY", "검색 요청이 몰려 있어요"), fail_on={"search_parts"}))
     assert busy.outcome == "error" and "SEARCH_BUSY" in (busy.reason or "")
@@ -526,10 +540,10 @@ def test_stats_works_for_a_completely_different_class_and_properties() -> None:
     tree = [node("FlatWasher", "평와셔", 3)]
     result, _ = run("part_stats", {"group_by": "도장 색"}, world(washers, tree, props))
     assert facts(result)["값별 개수"] == "빨강: 2개 · 파랑: 1개" and result.headline == "도장 색별로 2가지 값이 있고, 조건에 맞는 등록 부품은 3건이에요."
-    # 선택지가 없는 개념 속성은 훑어서 센다
+    # 선택지 이름을 모르는 개념 속성은 개념 코드로 센다
     bare = {"FlatWasher": [prop("coating", "도장 색", "concept")]}
-    scanned, source = run("part_stats", {"group_by": "coating"}, world(washers, tree, bare))
-    assert facts(scanned)["값별 개수"] == "빨강: 2개 · 파랑: 1개" and len(source.called("part")) == 3
+    coded, source = run("part_stats", {"group_by": "coating"}, world(washers, tree, bare))
+    assert facts(coded)["값별 개수"] == "Red: 2개 · Blue: 1개" and source.called("part") == []
 
 
 def test_stats_no_value_at_all_is_still_found_with_a_clear_headline() -> None:
@@ -548,3 +562,171 @@ def test_stats_cells_and_links_are_server_sourced() -> None:
     result, _ = run("part_stats", {"group_by": "재질"})
     assert [(link.target.screen, link.target.id) for link in result.links] == [("parts", None)]
     assert all(s.kind == "part_master" and s.verification == "server_authoritative" for s in result.sources)
+
+
+# ---------------------------------------------------------------- KAN-130: part_compare 4개 이상·일괄 읽기
+
+
+def washers(count: int) -> list[PartView]:
+    """같은 속성 두 개(두께는 같고 도장 색은 홀짝으로 갈린다). 번호 W-1..W-n."""
+    return [view(f"W-{i}", "FlatWasher", "평와셔", [val("thickness", "두께", "decimal", 1.6, "1.6 mm", "mm"),
+                                                  val("coating", "도장 색", "concept", "Red" if i % 2 else "Blue", "빨강" if i % 2 else "파랑")])
+            for i in range(1, count + 1)]
+
+
+def test_compare_accepts_more_than_three_parts_and_groups_equal_values() -> None:
+    nos = [f"W-{i}" for i in range(1, 6)]
+    result, source = run("part_compare", {"part_nos": nos}, world(washers(5), [node("FlatWasher", "평와셔", 5)]))
+    f = facts(result)
+    assert result.outcome == "found" and (f["비교한 속성 수"], f["같은 속성 수"], f["다른 속성 수"]) == (2, 1, 1)
+    assert f["도장 색"] == "빨강 (W-1, W-3, W-5) ↔ 파랑 (W-2, W-4)"  # 같은 값끼리 묶은 글머리
+    assert f["모두 같은 속성"] == "두께" and result.headline == "5개의 부품은 속성 2개 중 1개가 달라요."
+    assert source.called("parts_batch") == [{"part_nos": nos}] and source.called("part") == []  # 건별 part() 없이 일괄 읽기 한 번
+
+
+def test_compare_many_parts_table_has_only_the_different_properties() -> None:
+    nos = [f"W-{i}" for i in range(1, 5)]
+    result, _ = run("part_compare", {"part_nos": nos}, world(washers(4), [node("FlatWasher", "평와셔", 4)]))
+    assert rows(result, "속성 비교") == [["coating", "도장 색", "빨강", "파랑", "빨강", "파랑", "다름"]]
+    assert [link.target.id for link in result.links] == nos  # 부품마다 상세 링크는 그대로
+
+
+def test_compare_three_parts_keeps_the_arrow_form_and_the_full_table() -> None:
+    result, _ = run("part_compare", {"part_nos": ["W-1", "W-2", "W-3"]}, world(washers(3), [node("FlatWasher", "평와셔", 3)]))
+    assert facts(result)["도장 색"] == "빨강 ↔ 파랑 ↔ 빨강" and "모두 같은 속성" not in facts(result)
+    assert [r[-1] for r in rows(result, "속성 비교")] == ["다름", "같음"]
+
+
+def test_compare_above_the_setting_limit_asks_to_narrow_and_reads_nothing() -> None:
+    nos = [f"W-{i}" for i in range(1, 8)]
+    result, source = run("part_compare", {"part_nos": nos}, world(washers(7), [node("FlatWasher", "평와셔", 7)]), compare_max_parts=6)
+    assert result.outcome == "ambiguous" and "6개까지" in (result.reason or "") and "7개" in (result.reason or "") and not result.facts
+    assert source.called("parts_batch") == []
+    ok, _ = run("part_compare", {"part_nos": nos[:6]}, world(washers(7), [node("FlatWasher", "평와셔", 7)]), compare_max_parts=6)
+    assert ok.outcome == "found"
+
+
+def test_compare_reads_in_batches_of_the_setting_size() -> None:
+    nos = [f"W-{i}" for i in range(1, 6)]
+    result, source = run("part_compare", {"part_nos": nos}, world(washers(5), [node("FlatWasher", "평와셔", 5)]), batch_max_parts=2)
+    assert result.outcome == "found" and facts(result)["비교한 부품"] == " ↔ ".join(nos)
+    assert [c["part_nos"] for c in source.called("parts_batch")] == [["W-1", "W-2"], ["W-3", "W-4"], ["W-5"]]
+
+
+def test_compare_missing_among_many_names_only_the_missing() -> None:
+    result, _ = run("part_compare", {"part_nos": ["W-1", "W-2", "W-9", "W-3"]}, world(washers(3), [node("FlatWasher", "평와셔", 3)]))
+    assert result.outcome == "empty" and "W-9" in (result.reason or "") and "W-1" not in (result.reason or "")
+
+
+def test_compare_many_parts_caps_difference_facts_and_same_names_at_the_preview_limit() -> None:
+    a = [view(f"A-{i}", "W", "와셔", [*(val(f"s{k}", f"같은{k}", "string", "x") for k in range(3)),
+                                    *(val(f"d{k}", f"다른{k}", "string", f"v{i}") for k in range(3))]) for i in range(1, 5)]
+    result, _ = run("part_compare", {"part_nos": [v.part_no for v in a]}, world(a, [node("W", "와셔", 4)]), preview_facts=2)
+    f = facts(result)
+    assert f["모두 같은 속성"] == "같은0 · 같은1 외 1개" and f["그 밖의 다른 속성"] == "외 1개"
+    assert len(rows(result, "속성 비교")) == 3  # 표에는 다른 속성 전부
+
+
+def test_compare_default_limit_when_the_setting_is_not_passed_is_the_row_limit() -> None:
+    nos = [f"W-{i}" for i in range(1, 6)]
+    result, _ = run("part_compare", {"part_nos": nos}, world(washers(5), [node("FlatWasher", "평와셔", 5)]), compare_max_parts=None, batch_max_parts=None, max_rows=4)
+    assert result.outcome == "ambiguous" and "4개까지" in (result.reason or "")
+
+
+def test_compare_many_parts_never_leaks_supplier_part_numbers() -> None:
+    risky = [w.model_copy(update={"supplier_parts": [PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no="SECRET-SUP-777",
+                                                                    source="document")]}) for w in washers(4)]
+    result, _ = run("part_compare", {"part_nos": [w.part_no for w in risky]}, world(risky, [node("FlatWasher", "평와셔", 4)]))
+    assert "SECRET-SUP" not in result_text(result) and "가상협력사" not in result_text(result)
+
+
+def test_compare_store_failure_in_the_batch_read_is_error() -> None:
+    failing = world(fail_with=ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), fail_on={"parts_batch"})
+    result, _ = run("part_compare", {"part_nos": ["B-10234", "P-00000000004"]}, failing)
+    assert result.outcome == "error" and "SOURCE_UNAVAILABLE" in (result.reason or "")
+
+
+# ---------------------------------------------------------------- KAN-130: part_origin 속성별 근거 요약
+
+
+def prop_view(key: str, label: str, value: Any, methods: list[str], *, source: str = "extracted", presence: str = "stated") -> PropertyView:
+    return PropertyView(prop_key=key, label=label, value=value, unit=None, raw_value=None, candidates=None, raw_text="SECRET-RAW-TEXT 원문",
+                        block_id="b1", presence=presence, methods=methods, confidence=0.9, required=False, datatype="string",
+                        canonical_unit=None, allowed=[], source=source, status="ok")
+
+
+def reviewed_world(created: list[str] | None = None, properties: list[PropertyView] | None = None) -> tuple[FakeChatReadSource, Any]:
+    draft = example("DraftView.spec03_pending")
+    draft = draft.model_copy(update={"properties": properties if properties is not None else [
+        prop_view("threadSize", "나사 규격", "M8", ["llm", "code"]),
+        prop_view("length", "길이", 30.0, ["llm", "code"]),
+        prop_view("surfaceTreatment", "표면처리", "ZincPlated", ["code"]),
+        prop_view("material", "재질", "SUS304", ["llm", "human"], source="override"),
+        prop_view("pitch", "피치", None, ["llm", "code"], presence="not_found"),
+    ]})
+    part = BOLT_VIEWS[0].model_copy(update={"created_by_review": draft.review_id, "origin": "review"})
+    kw: dict[str, Any] = {} if created is None else {"created_parts": {draft.review_id: created}}
+    return world([part, *BOLT_VIEWS[1:]], review_details={draft.review_id: draft}, **kw), draft
+
+
+def test_origin_summarizes_which_properties_were_filled_by_which_kind_of_evidence() -> None:
+    source, draft = reviewed_world()
+    result, src = run("part_origin", {"part_no": "B-10234"}, source)
+    f = facts(result)
+    assert f["검토 건이 만든 부품 수"] == 1
+    assert f["속성별 근거 요약"] == "문서에서 읽음 2개 · 규칙으로 채움 1개 · 사람 수정 1개 · 값 없음 1개"
+    assert f["규칙으로 채움 속성"] == "표면처리" and f["사람 수정 속성"] == "재질" and "문서에서 읽음 속성" not in f
+    assert rows(result, "속성별 근거") == [
+        ["threadSize", "나사 규격", "문서에서 읽음", "문서 읽기(LLM) + 규칙(코드)"], ["length", "길이", "문서에서 읽음", "문서 읽기(LLM) + 규칙(코드)"],
+        ["surfaceTreatment", "표면처리", "규칙으로 채움", "규칙(코드)"], ["material", "재질", "사람 수정", "문서 읽기(LLM) + 사람 수정"],
+        ["pitch", "피치", "값 없음", "문서 읽기(LLM) + 규칙(코드)"]]
+    assert src.called("review_created_parts") == [{"review_id": draft.review_id}]
+    sids = {i for t in result.tables for row in t.rows for c in row.values() for i in c.source_ids}
+    assert sids == {"registry_state:review_detail"}
+
+
+def test_origin_evidence_never_shows_values_or_the_document_text() -> None:
+    source, _ = reviewed_world()
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    evidence_text = " ".join(str(c.value) for t in result.tables if t.title == "속성별 근거" for row in t.rows for c in row.values())
+    evidence_text += " ".join(f"{f.label} {f.value.value}" for f in result.facts if "근거" in f.label or "속성" in f.label)
+    assert not any(secret in evidence_text for secret in ("SECRET-RAW-TEXT", "ZincPlated", "SUS304", "M8", "30"))
+    assert "SECRET-RAW-TEXT" not in result_text(result)
+
+
+def test_origin_skips_the_evidence_when_the_review_did_not_create_this_part() -> None:
+    source, _ = reviewed_world(created=["P-00000000099"])
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    f = facts(result)
+    assert f["검토 건이 만든 부품 수"] == 1 and "새로 만든 부품이 아니어서" in f["속성별 근거"]
+    assert "속성별 근거 요약" not in f and not any(t.title == "속성별 근거" for t in result.tables)
+
+
+def test_origin_with_a_review_that_created_nothing_and_with_no_properties() -> None:
+    nothing, _ = run("part_origin", {"part_no": "B-10234"}, reviewed_world(created=[])[0])
+    assert facts(nothing)["검토 건이 만든 부품 수"] == 0 and "속성별 근거 요약" not in facts(nothing)
+    empty, _ = run("part_origin", {"part_no": "B-10234"}, reviewed_world(properties=[])[0])
+    assert "속성별 근거 요약" not in facts(empty) and empty.outcome == "found"
+
+
+def test_origin_of_a_seed_part_does_not_ask_for_review_parts() -> None:
+    result, source = run("part_origin", {"part_no": "B-10234"})
+    assert source.called("review_created_parts") == [] and "속성별 근거 요약" not in facts(result)
+
+
+def test_origin_review_created_parts_failure_is_error_not_a_silent_skip() -> None:
+    source, _ = reviewed_world()
+    source.fail_with, source.fail_on = ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), {"review_created_parts"}
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    assert result.outcome == "error"
+
+
+def test_evidence_kind_follows_the_server_recorded_methods_and_source() -> None:
+    assert evidence_kind(prop_view("a", "가", "x", ["llm", "code"])) == "document"
+    assert evidence_kind(prop_view("a", "가", "x", ["code"])) == "rule"
+    assert evidence_kind(prop_view("a", "가", "x", ["llm"], source="override")) == "human"  # 사람 수정이 가장 먼저
+    assert evidence_kind(prop_view("a", "가", "x", ["human"])) == "human"
+    assert evidence_kind(prop_view("a", "가", None, ["llm", "code"], presence="not_found")) == "empty"
+    assert evidence_kind(prop_view("a", "가", None, ["human"], source="override")) == "human"  # 사람이 값 없음으로 둔 것도 사람 수정이다
+    assert evidence_kind(prop_view("a", "가", "x", [])) == "other"
+    assert list(EVIDENCE_LABELS) == ["document", "rule", "human", "empty", "other"] and set(METHOD_LABELS) == set(get_args(Method))
