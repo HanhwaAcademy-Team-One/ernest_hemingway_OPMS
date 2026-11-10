@@ -1,0 +1,112 @@
+{
+  "answer": "검토 대기는 2건입니다. 아래 표에서 건별 상태를 볼 수 있습니다.",
+  "answer_source_ids": [
+    "registry_state:review_queue"
+  ],
+  "outcome": "found",
+  "skill_ids": [
+    "review_queue"
+  ],
+  "facts": [
+    {
+      "label": "검토 대기 건수",
+      "value": {
+        "value": 2,
+        "source_ids": [
+          "registry_state:review_queue"
+        ]
+      }
+    }
+  ],
+  "tables": [
+    {
+      "title": "검토 대기 목록",
+      "columns": [
+        "검토 번호",
+        "클래스",
+        "상태"
+      ],
+      "rows": [
+        {
+          "검토 번호": {
+            "value": "rv-0003",
+            "source_ids": [
+              "registry_state:review_queue"
+            ]
+          },
+          "클래스": {
+            "value": "HexBolt",
+            "source_ids": [
+              "registry_state:review_queue"
+            ]
+          },
+          "상태": {
+            "value": "승인 가능",
+            "source_ids": [
+              "registry_state:review_queue"
+            ]
+          }
+        },
+        {
+          "검토 번호": {
+            "value": "rv-0009",
+            "source_ids": [
+              "registry_state:review_queue"
+            ]
+          },
+          "클래스": {
+            "value": "HexBolt",
+            "source_ids": [
+              "registry_state:review_queue"
+            ]
+          },
+          "상태": {
+            "value": "오류 확인 필요",
+            "source_ids": [
+              "registry_state:review_queue"
+            ]
+          }
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "references": [
+    {
+      "kind": "review",
+      "value": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+    },
+    {
+      "kind": "review",
+      "value": "01JBX9R2D4F6H8K0M2P4S6V8XA"
+    }
+  ],
+  "links": [
+    {
+      "label": "검토 대기 열기",
+      "target": {
+        "screen": "review_queue",
+        "id": null
+      }
+    }
+  ],
+  "navigate": null,
+  "sources": [
+    {
+      "source_id": "registry_state:review_queue",
+      "kind": "registry_state",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "검토 대기(운영 DB)",
+      "observed_at": "2026-11-10T09:00:00+09:00",
+      "reference": "review_queue"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "NON_PRODUCTION_DATA",
+      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
+    }
+  ],
+  "environment": "development"
+}

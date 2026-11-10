@@ -13,6 +13,7 @@ export interface RegistryApi {
   PartSearchIn?: PartSearchIn;
   ProposalDecisionIn?: ProposalDecisionIn;
   SplitDecisionIn?: SplitDecisionIn;
+  ChatAskIn?: ChatAskIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -42,6 +43,7 @@ export interface RegistryApi {
   ProposalDecisionResult?: ProposalDecisionResult;
   OntologyProposalPage?: OntologyProposalPage;
   SplitProposalView?: SplitProposalView;
+  ChatAskOut?: ChatAskOut;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -222,6 +224,46 @@ export interface SplitDecisionIn {
   reviewer: string;
 }
 /**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatAskIn".
+ */
+export interface ChatAskIn {
+  question: string;
+  /**
+   * @maxItems 3
+   */
+  history?: [] | [ChatTurnIn] | [ChatTurnIn, ChatTurnIn] | [ChatTurnIn, ChatTurnIn, ChatTurnIn];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatTurnIn".
+ */
+export interface ChatTurnIn {
+  question: string;
+  /**
+   * @maxItems 5
+   */
+  skill_ids?:
+    | []
+    | [string]
+    | [string, string]
+    | [string, string, string]
+    | [string, string, string, string]
+    | [string, string, string, string, string];
+  /**
+   * @maxItems 50
+   */
+  references?: ChatReference[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatReference".
+ */
+export interface ChatReference {
+  kind: "part" | "review" | "document" | "proposal" | "ontology_version";
+  value: string;
+}
+/**
  * review 노드가 interrupt(payload)로 내보내는 값.
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -347,6 +389,7 @@ export interface DuplicateView {
   score: number;
   verdict: "confirmed" | "suspected";
   capped: boolean;
+  class_capped: boolean;
   via: "supplier_part_no" | "key_props";
   supplier_part_source: ("input" | "document") | null;
   key_values: {
@@ -1718,4 +1761,106 @@ export interface SplitDecisionRecord {
   exclude: number[];
   reviewer: string;
   decided_at: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatAskOut".
+ */
+export interface ChatAskOut {
+  answer: string;
+  /**
+   * @minItems 1
+   */
+  answer_source_ids: [string, ...string[]];
+  outcome: "found" | "empty" | "unsupported" | "ambiguous" | "error";
+  skill_ids: string[];
+  facts: ChatFact[];
+  tables: ChatTable[];
+  references: ChatReference[];
+  links: ChatLink[];
+  navigate: ChatLinkTarget | null;
+  /**
+   * @minItems 1
+   */
+  sources: [ChatSource, ...ChatSource[]];
+  warnings: ChatWarning[];
+  environment: "development" | "evaluation" | "production";
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatFact".
+ */
+export interface ChatFact {
+  label: string;
+  value: ChatCell;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatCell".
+ */
+export interface ChatCell {
+  value: string | number | boolean | null;
+  /**
+   * @minItems 1
+   */
+  source_ids: [string, ...string[]];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatTable".
+ */
+export interface ChatTable {
+  title: string;
+  columns: string[];
+  rows: {
+    [k: string]: ChatCell;
+  }[];
+  truncated: boolean;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatLink".
+ */
+export interface ChatLink {
+  label: string;
+  target: ChatLinkTarget;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatLinkTarget".
+ */
+export interface ChatLinkTarget {
+  screen:
+    | "review_queue"
+    | "review"
+    | "documents"
+    | "document_split"
+    | "parts"
+    | "part"
+    | "ontology_versions"
+    | "ontology_version"
+    | "ontology_proposals"
+    | "ontology_proposal";
+  id: string | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatSource".
+ */
+export interface ChatSource {
+  source_id: string;
+  kind: "registry_state" | "part_master" | "ontology" | "human_guide" | "system_policy" | "external_service";
+  environment: "development" | "evaluation" | "production";
+  verification: "server_authoritative" | "human_reviewed";
+  label: string;
+  observed_at: string | null;
+  reference: string | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatWarning".
+ */
+export interface ChatWarning {
+  code: "NON_PRODUCTION_DATA" | "TRUNCATED_RESULT" | "PARTIAL_FAILURE" | "STALE_GUIDE";
+  message: string;
 }

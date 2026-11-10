@@ -1,0 +1,282 @@
+"""챗봇 시험용 읽기 통로 대역(PRD-chatbot 11절). ChatReadSource를 계약 모델 인스턴스로 구현한 메모리 구현이다.
+
+- 생성자는 키워드만 받는다: 값이 없으면 빈 상태(못 찾으면 None, 목록은 빈 쪽)다.
+- fail_with를 주면 읽기 메서드가 그 ChatSourceError를 올린다(fail_on으로 특정 메서드만 실패시킬 수 있다).
+- 호출은 calls에 (메서드 이름, 인자)로 기록된다. 쓰기 메서드가 없음은 public_methods()로 확인한다.
+- 여러 시험(스킬·서비스·API)이 함께 쓴다. 이 파일의 인터페이스를 바꾸면 쓰는 쪽 시험을 같이 본다.
+- demo_source()는 contract_examples의 계약 예시로 채운 기본 대역이다.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import datetime, timezone
+from typing import Any, TypeVar
+
+from registry.chat.errors import ChatSourceError
+from registry.chat.skills.base import SkillContext, SkillResult
+from registry.chat.skills.registry import SkillRegistry
+from registry.contract_examples import examples
+from registry.contracts import (
+    ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologyProposalSummary, OntologySchemaView,
+    OntologyVersionPage, OntologyVersionSummary, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartSummary,
+    PartView, ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
+)
+
+T = TypeVar("T")
+DEFAULT_PROPOSAL_STATUSES = frozenset({"draft", "invalid", "accepted", "declined"})  # statuses를 주지 않을 때의 기본(A-33과 같다)
+WRITE_PREFIXES = ("create", "update", "delete", "write", "save", "set_", "approve", "reject", "upload", "confirm", "apply", "sync")
+
+
+def example(name: str) -> Any:
+    """contract_examples의 예시를 계약 모델 인스턴스로 읽는다. 예: example("DraftView.spec03_pending")."""
+    model, data = examples()[name]
+    return model.model_validate(data)
+
+
+def _page(items: Sequence[T], page: int, size: int) -> tuple[list[T], int]:
+    start = (page - 1) * size
+    return list(items[start:start + size]), len(items)
+
+
+def _descendants(nodes: Sequence[ClassNode], code: str) -> set[str]:
+    """code와 그 하위 클래스 코드 전부."""
+    def collect(node: ClassNode) -> set[str]:
+        return {node.code}.union(*(collect(c) for c in node.children))
+
+    def find(items: Sequence[ClassNode]) -> set[str]:
+        for node in items:
+            if node.code == code:
+                return collect(node)
+            found = find(node.children)
+            if found:
+                return found
+        return set()
+
+    return find(nodes)
+
+
+class FakeChatReadSource:
+    """ChatReadSource의 메모리 대역."""
+
+    def __init__(
+        self, *,
+        review_queue: ReviewQueuePage | None = None,
+        review_details: Mapping[str, DraftView] | None = None,
+        documents: Mapping[str, DocumentView] | None = None,
+        splits: Mapping[str, SplitProposalView] | None = None,
+        parts: Sequence[PartSummary] | None = None,
+        part_views: Mapping[str, PartView] | None = None,
+        classes: Sequence[ClassNode] | None = None,
+        versions: Sequence[OntologyVersionSummary] | None = None,
+        version_views: Mapping[str, OntologyVersionView] | None = None,
+        schemas: Mapping[str, OntologySchemaView] | None = None,
+        proposals: Sequence[OntologyProposalSummary] | None = None,
+        search_properties: Mapping[str, Sequence[SearchPropertyView]] | None = None,
+        search_page: PartSearchPage | Callable[[PartSearchIn], PartSearchPage] | None = None,
+        ambiguous_refs: Collection[str] = (),
+        fail_with: ChatSourceError | None = None,
+        fail_on: Collection[str] | None = None,
+    ) -> None:
+        self.review_queue_page = review_queue
+        self.review_details = dict(review_details or {})
+        self.document_views = dict(documents or {})
+        self.split_views = dict(splits or {})
+        self.part_summaries = list(parts or [])
+        self.part_view_map = dict(part_views or {})
+        self.class_nodes = list(classes or [])
+        self.version_summaries = list(versions or [])
+        self.version_view_map = dict(version_views or {})
+        self.schema_map = dict(schemas or {})
+        self.proposal_summaries = list(proposals or [])
+        self.property_map = {k: list(v) for k, v in (search_properties or {}).items()}
+        self.search_page = search_page
+        self.ambiguous_refs = set(ambiguous_refs)
+        self.fail_with = fail_with
+        self.fail_on = None if fail_on is None else set(fail_on)
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    # ---------------------------------------------------------------- 기록·실패 주입
+
+    def _enter(self, name: str, **args: Any) -> None:
+        self.calls.append((name, args))
+        if self.fail_with is not None and (self.fail_on is None or name in self.fail_on):
+            raise self.fail_with
+
+    def called(self, name: str) -> list[dict[str, Any]]:
+        return [args for method, args in self.calls if method == name]
+
+    @classmethod
+    def public_methods(cls) -> set[str]:
+        return {n for n in dir(cls) if not n.startswith("_") and callable(getattr(cls, n))}
+
+    # ---------------------------------------------------------------- 번호 해석
+
+    def _resolve(self, name: str, ref: str, pairs: Mapping[str, str]) -> str | None:
+        self._enter(name, ref=ref)
+        if ref in self.ambiguous_refs:
+            raise ChatSourceError("AMBIGUOUS_DISPLAY_NO", "같은 표시 번호가 여러 건입니다. 전체 식별자로 지정해 주세요")
+        if ref in pairs.values():
+            return ref
+        return pairs.get(ref)
+
+    def resolve_review(self, ref: str) -> str | None:
+        return self._resolve("resolve_review", ref, {d.review_no: d.review_id for d in self.review_details.values()})
+
+    def resolve_document(self, ref: str) -> str | None:
+        return self._resolve("resolve_document", ref, {d.doc_no: d.doc_id for d in self.document_views.values()})
+
+    # ---------------------------------------------------------------- 진행 현황
+
+    def review_queue(self, query: ReviewQueueQuery) -> ReviewQueuePage:
+        self._enter("review_queue", query=query)
+        if self.review_queue_page is None:
+            raise ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다")
+        return self.review_queue_page
+
+    def review_detail(self, review_id: str) -> DraftView | None:
+        self._enter("review_detail", review_id=review_id)
+        return self.review_details.get(review_id)
+
+    def documents(self, *, status: str | None, plan_state: str | None, page: int, size: int) -> DocumentPage:
+        self._enter("documents", status=status, plan_state=plan_state, page=page, size=size)
+        rows = [d for d in self.document_views.values()
+                if (status is None or d.status == status) and (plan_state is None or d.plan_state == plan_state)]
+        items, total = _page(rows, page, size)
+        return DocumentPage(items=items, total=total, page=page, size=size)
+
+    def document(self, doc_id: str) -> DocumentView | None:
+        self._enter("document", doc_id=doc_id)
+        return self.document_views.get(doc_id)
+
+    def split(self, doc_id: str) -> SplitProposalView | None:
+        self._enter("split", doc_id=doc_id)
+        return self.split_views.get(doc_id)
+
+    # ---------------------------------------------------------------- 등록 부품
+
+    def parts(self, *, q: str | None, class_code: str | None, page: int, size: int) -> PartPage:
+        self._enter("parts", q=q, class_code=class_code, page=page, size=size)
+        codes = _descendants(self.class_nodes, class_code) if class_code else None
+        rows = [p for p in self.part_summaries
+                if (codes is None or p.class_code in codes) and (not q or q.casefold() in f"{p.part_no} {p.label}".casefold())]
+        items, total = _page(rows, page, size)
+        return PartPage(items=items, total=total, page=page, size=size)
+
+    def part(self, part_no: str) -> PartView | None:
+        self._enter("part", part_no=part_no)
+        return self.part_view_map.get(part_no)
+
+    def search_parts(self, body: PartSearchIn) -> PartSearchPage:
+        self._enter("search_parts", body=body)
+        if self.search_page is None:
+            raise ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다")
+        return self.search_page(body) if callable(self.search_page) else self.search_page
+
+    def search_properties(self, class_code: str) -> list[SearchPropertyView] | None:
+        self._enter("search_properties", class_code=class_code)
+        found = self.property_map.get(class_code)
+        return None if found is None else list(found)
+
+    def classes(self) -> list[ClassNode]:
+        self._enter("classes")
+        return list(self.class_nodes)
+
+    # ---------------------------------------------------------------- 온톨로지
+
+    def ontology_versions(self, *, page: int, size: int) -> OntologyVersionPage:
+        self._enter("ontology_versions", page=page, size=size)
+        items, total = _page(self.version_summaries, page, size)
+        return OntologyVersionPage(items=items, total=total, page=page, size=size)
+
+    def ontology_version(self, version: str) -> OntologyVersionView | None:
+        self._enter("ontology_version", version=version)
+        return self.version_view_map.get(version)
+
+    def ontology_schema(self, version: str | None) -> OntologySchemaView | None:
+        self._enter("ontology_schema", version=version)
+        if version is not None:
+            return self.schema_map.get(version)
+        current = next((v.version for v in self.version_summaries if v.current), None)
+        return self.schema_map.get(current) or next(iter(self.schema_map.values()), None)
+
+    def ontology_proposals(self, *, statuses: list[str] | None, page: int, size: int) -> OntologyProposalPage:
+        self._enter("ontology_proposals", statuses=statuses, page=page, size=size)
+        wanted = set(statuses) if statuses else DEFAULT_PROPOSAL_STATUSES
+        items, total = _page([p for p in self.proposal_summaries if p.status in wanted], page, size)
+        return OntologyProposalPage(items=items, total=total, page=page, size=size)
+
+
+def demo_source(**overrides: Any) -> FakeChatReadSource:
+    """계약 예시로 채운 기본 대역. 키워드로 일부 값을 바꾼다."""
+    draft: DraftView = example("DraftView.spec03_pending")
+    queue_doc: DocumentView = example("DocumentView.spec03_in_review")
+    multi: DocumentView = example("DocumentView.multi_candidate")
+    split: SplitProposalView = example("SplitProposalView.spec09_table_rows")
+    part: PartView = example("PartView.p00000000001")
+    versions: list[OntologyVersionSummary] = example("OntologyVersionPage.two_versions").items
+    schema: OntologySchemaView = example("OntologySchemaView.small")
+    proposals: list[OntologyProposalSummary] = example("OntologyProposalPage.default").items
+    search: PartSearchPage = example("PartSearchPage.bolt_m8_stainless")
+    summaries = [PartSummary(**h.model_dump(include=set(PartSummary.model_fields))) for h in search.items]
+    base: dict[str, Any] = dict(
+        review_queue=example("ReviewQueuePage.example"),
+        review_details={draft.review_id: draft},
+        documents={queue_doc.doc_id: queue_doc, multi.doc_id: multi},
+        splits={split.doc_id: split},
+        parts=summaries,
+        part_views={part.part_no: part},
+        classes=[example("ClassNode.tree")],
+        versions=versions,
+        version_views={"0.4.0": example("OntologyVersionView.v0_4_0")},
+        schemas={schema.version: schema},
+        proposals=proposals,
+        search_properties={"HexBolt": [example("SearchPropertyView.bolt")], "Bolt": [example("SearchPropertyView.bolt")]},
+        search_page=search,
+    )
+    return FakeChatReadSource(**{**base, **overrides})
+
+
+# ---------------------------------------------------------------- 스킬 시험 도우미
+
+NOW = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
+DISPLAY_NO_PREFIXES = ("rv-", "doc-")  # 표시 번호. 참조값·링크 id에 나오면 안 된다(원칙 13)
+
+
+def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development") -> SkillContext:
+    """스킬 실행 환경. 시계는 NOW로 고정한다."""
+    return SkillContext(source=source if source is not None else FakeChatReadSource(), environment=environment,  # type: ignore[arg-type]
+                        max_rows=max_rows, now=lambda: NOW)
+
+
+def run_skill(registry: SkillRegistry, skill_id: str, args: Mapping[str, Any], ctx: SkillContext) -> SkillResult:
+    """등록부를 거쳐 실행한다(인자 검증·행 수 자르기 포함)."""
+    return registry.run(skill_id, json.dumps(dict(args), ensure_ascii=False), ctx)
+
+
+def cell_source_ids(result: SkillResult) -> set[str]:
+    ids = {i for f in result.facts for i in f.value.source_ids}
+    ids.update(i for t in result.tables for row in t.rows for c in row.values() for i in c.source_ids)
+    return ids
+
+
+def all_values(result: SkillResult) -> list[Any]:
+    """결과에 나가는 모든 값(사실·표 셀·이유·링크 이름·참조값). 어떤 문자열이 새는지 볼 때 쓴다."""
+    out: list[Any] = [f.value.value for f in result.facts] + [f.label for f in result.facts]
+    out += [c.value for t in result.tables for row in t.rows for c in row.values()]
+    out += [t.title for t in result.tables] + [c for t in result.tables for c in t.columns]
+    out += [result.reason] + [link.label for link in result.links] + [r.value for r in result.references]
+    return out
+
+
+def check_result(result: SkillResult) -> None:
+    """모든 스킬 결과가 지키는 모양: 셀 출처가 sources에 있고, 표 행 키가 columns와 같고, source_id 규칙을 따르고, 표시 번호가 키로 새지 않는다."""
+    known = {s.source_id for s in result.sources}
+    assert cell_source_ids(result) <= known, f"sources에 없는 source_id: {cell_source_ids(result) - known}"
+    for s in result.sources:
+        assert s.source_id == f"{s.kind}:{s.reference}"
+    for table in result.tables:
+        assert all(set(row) == set(table.columns) for row in table.rows)
+    keys = [r.value for r in result.references] + [link.target.id for link in result.links if link.target.id]
+    assert not [k for k in keys if k.startswith(DISPLAY_NO_PREFIXES)], f"표시 번호가 참조·링크에 샜다: {keys}"

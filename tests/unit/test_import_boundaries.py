@@ -304,3 +304,50 @@ def test_importing_config_does_not_load_sqlalchemy() -> None:
     out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True,
                          env={**os.environ, "PYTHONUTF8": "1"})
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
+
+
+# ---------------------------------------------------------------- 챗봇(KAN-110, PRD-chatbot 2절 'import 경계')
+
+CHAT_DIR = SRC / "chat"
+# chat/은 저장소 드라이버·웹 층·그래프 노드·온톨로지 원본을 바꾸는 경로를 모른다. 읽기는 ChatReadSource Protocol로만 한다.
+# 계약 모델은 registry.contracts에서 가져온다. 구현(api/chat_source.py)만 registry.api.requests·views를 쓴다
+CHAT_FORBIDDEN = ("neo4j", "sqlalchemy", "registry.api", "registry.nodes", "registry.proposals.apply",
+                  "registry.proposals.synced", "registry.proposals.service", LOADER)
+
+
+def chat_files() -> list[Path]:
+    files = sorted(CHAT_DIR.rglob("*.py"))
+    assert CHAT_DIR / "errors.py" in files and CHAT_DIR / "skills" / "registry.py" in files  # 검사가 실제로 소스를 본다
+    return files
+
+
+@pytest.mark.parametrize("path", chat_files(), ids=lambda p: p.relative_to(CHAT_DIR).as_posix())
+def test_chat_does_not_import_drivers_web_nodes_or_ontology_writers(path: Path) -> None:
+    bad = forbidden_imports(path, CHAT_FORBIDDEN)
+    assert not bad, f"{path.relative_to(CHAT_DIR)}가 {bad}를 import한다(챗봇 읽기 전용 경계, PRD-chatbot 2절)"
+
+
+def test_chat_checker_catches_forbidden_forms(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    for code in ("import neo4j\n", "from neo4j import GraphDatabase\n", "from sqlalchemy import select\n",
+                 "from registry.api.views import part_view\n", "from registry.api import requests\n",
+                 "from registry.nodes.extract import extract\n", "import registry.proposals.apply\n",
+                 "from registry.proposals import synced\n", "from registry.proposals.service import ProposalService\n",
+                 "from registry.ontology import loader\n",
+                 "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from neo4j import Driver\n"):
+        sample.write_text(code, encoding="utf-8")
+        assert forbidden_imports(sample, CHAT_FORBIDDEN), code
+    sample.write_text("from registry.contracts import ChatAskOut\nfrom registry.config import Settings\nimport neo4jx\n"
+                      "from registry.apix import y\nfrom registry.proposals import records\n", encoding="utf-8")
+    assert not forbidden_imports(sample, CHAT_FORBIDDEN)
+
+
+def test_importing_chat_does_not_load_drivers() -> None:
+    """하위 프로세스에서 챗봇 기반 모듈을 import한 sys.modules로 간접 import까지 본다."""
+    code = ("import json, sys; import registry.chat.settings, registry.chat.source, registry.chat.errors, "
+            "registry.chat.skills.base, registry.chat.skills.registry; "
+            "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] in ('neo4j', 'sqlalchemy', 'psycopg', 'alembic') "
+            "or m.startswith(('registry.api', 'registry.nodes')))))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True,
+                         env={**os.environ, "PYTHONUTF8": "1"})
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == []

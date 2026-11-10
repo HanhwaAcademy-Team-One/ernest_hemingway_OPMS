@@ -103,6 +103,7 @@ def _duplicate_views(state: State, snapshot: OntologySnapshot) -> list[Duplicate
         views.append(DuplicateView(
             part_no=dup["part_no"], label=snapshot.part_label(dup["class_code"], dict(part_values)),
             class_code=dup["class_code"], score=dup["score"], verdict=dup["verdict"], capped=dup["capped"],
+            class_capped=dup.get("class_capped", False),  # KAN-115 전 체크포인트에는 없다
             via=dup["via"], supplier_part_source=dup["supplier_part_source"],
             key_values={k: KeyValuePair(doc=_display(normalized.get(k)), part=v) for k, v in part_values.items()},
             matched=dup["matched"],

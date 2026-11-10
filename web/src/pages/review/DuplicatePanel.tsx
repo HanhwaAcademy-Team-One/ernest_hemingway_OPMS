@@ -55,6 +55,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
                 {d.verdict === 'confirmed' ? '확정 중복' : '중복 의심'} {Math.round(d.score * 100)}%
               </span>
               {d.capped && <span className="font-label-sm text-[10px] text-outline">불완전한 값이 있어 의심까지만</span>}
+              {d.class_capped && <span className="font-label-sm text-[10px] text-outline">다른 종류(클래스)라 의심까지만</span>}
             </span>
           </label>
           <div className="overflow-x-auto">

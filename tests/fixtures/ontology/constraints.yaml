@@ -24,3 +24,12 @@ constraints:
     nutHeight:        {required: false}
   HexFlangeNut:
     flangeDiameter:   {required: true}
+  Washer:
+    threadSize:       {required: true}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    innerDiameter:    {required: true}
+    outerDiameter:    {required: true}
+    thickness:        {required: true}
+  SpringWasher:
+    freeHeight:       {required: false}

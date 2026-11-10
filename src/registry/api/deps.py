@@ -4,17 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from fastapi import Request
 
 from registry.api.gates import ConcurrencyGate
 from registry.api.runner import Runner
+from registry.chat.executor import ChatExecutor
 from registry.config import Settings
 from registry.context import RegistryContext
 from registry.llm.client import load_prompt
 from registry.ontology.compare import OntologyVersionDeps
 from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import ProposalDeps
+
+if TYPE_CHECKING:
+    from registry.chat.service import ChatService
 
 # 온톨로지 제안 프롬프트(llm/prompts/ontology_proposal.md, CR-003 U3b). 멱등 키(proposal_key)의 prompt_version을 여기서 읽는다
 PROPOSAL_PROMPT = "ontology_proposal"
@@ -44,6 +49,10 @@ class ApiServices:
     # 온톨로지 제안 관계 그래프(CR-010 A-34, A-35 accept 판정). Backend.proposal_graphs와 같은 것(LRU·계산 슬롯을 갖는다)
     proposal_graphs: ProposalGraphBuilder
     proposal_prompt_version: Callable[[], str] = proposal_prompt_version
+    # 챗봇(KAN-110, PRD-chatbot 9절). 기본값 None이라 기존 생성부는 그대로다. chat이 None이면 A-38은 503 CHAT_DISABLED다.
+    # 수명 주기(app.py)가 chat_settings.enabled일 때만 만들고, chat_executor는 챗봇 전용 스레드 풀이다(파이프라인 Runner와 따로)
+    chat: ChatService | None = None
+    chat_executor: ChatExecutor | None = None
 
 
 def services(request: Request) -> ApiServices:

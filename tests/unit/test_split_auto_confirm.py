@@ -16,14 +16,14 @@ from tests.conftest import with_auto_confirm
 from tests.ontology_util import BASE
 
 VERSION = "test-v1"
-TABLE = "| 품명 | 규격 | 재질 |\n| --- | --- | --- |\n| 육각볼트 | M10 | SUS304 |\n| 스프링와셔 | M8 | SUS304 |\n| 합계 | 2종 |  |\n"
+TABLE = "| 품명 | 규격 | 재질 |\n| --- | --- | --- |\n| 육각볼트 | M10 | SUS304 |\n| 스프링핀 | M8 | SUS304 |\n| 합계 | 2종 |  |\n"
 SECTIONS = "# 견적\n\n## 육각볼트 M10\n\n나사 규격: M10\n\n## 육각플랜지볼트 M8\n\n나사 규격: M8\n"
 TWO_TABLES = f"{TABLE}\n중간 문단\n\n{TABLE}"
 TABLE_AND_SECTIONS = f"{SECTIONS}\n{TABLE}"
 HIDDEN_HEADING = "## 육각볼트\n\n나사 규격: M10\n\n# 별첨\n\n메모\n\n## 육각플랜지볼트\n\n나사 규격: M8\n"
 NO_SHARED = "# 육각볼트 M10 사양서\n\n## 볼트 치수\n\n나사 규격: M10\n길이: 50\n\n## 볼트 재질\n\n재질: SUS304\n표면처리: 아연도금\n"
 CLASS_ROWS = "| 구분 | 내용 | 수량 |\n| --- | --- | --- |\n| 1 | 육각볼트 M10 | 100 |\n| 2 | 육각플랜지볼트 M8 | 50 |\n"
-UNNAMED = "| 내역 | 수량 | 단가 |\n| --- | --- | --- |\n| 육각볼트 M10x50 | 100 | 120 |\n| 스프링와셔 M8 | 200 | 20 |\n"
+UNNAMED = "| 내역 | 수량 | 단가 |\n| --- | --- | --- |\n| 육각볼트 M10x50 | 100 | 120 |\n| 스프링핀 M8 | 200 | 20 |\n"
 ONE_PART = "# 육각볼트 사양서\n\n나사 규격: M10\n길이: 50\n"
 
 

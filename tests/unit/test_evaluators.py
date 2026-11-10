@@ -28,8 +28,8 @@ def score(result: dict[str, Any], key: str) -> float:
     return next(r["score"] for r in rows if r["key"] == key)
 
 
-def test_dataset_has_eight_specs_without_checkpoints() -> None:
-    assert len(EXAMPLES) == 8
+def test_dataset_has_nine_specs_without_checkpoints() -> None:
+    assert len(EXAMPLES) == 9  # 단일 형식 9(spec_11 스프링핀은 KAN-115)
     for e in EXAMPLES.values():
         assert set(e["outputs"]) == {"class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict"}
         assert set(e["inputs"]) == {"source_path", "supplier", "supplier_part_no"}

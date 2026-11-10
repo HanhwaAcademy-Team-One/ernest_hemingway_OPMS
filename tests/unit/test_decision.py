@@ -437,6 +437,14 @@ def test_payload_duplicates_match_prd_section9_example(state: dict[str, Any]) ->
     assert second.conflicts["length"].model_dump() == {"doc": 30, "part": 25}
 
 
+def test_payload_class_capped_defaults_for_old_checkpoints(state: dict[str, Any]) -> None:
+    """KAN-115 전 체크포인트의 후보에는 class_capped가 없다. payload는 False로 채우고, 있으면 그대로 보인다."""
+    old = {k: v for k, v in dup("P-00000000001", "suspected").items() if k != "class_capped"}
+    sibling = {**dup("P-00000000003", "suspected", class_code="HexFlangeBolt"), "class_capped": True}
+    payload = d.build_payload({**state, "duplicates": [old, sibling]}, SNAPSHOT, review_no="rv-0003", doc_no="doc-0003")
+    assert [v.class_capped for v in payload.duplicates] == [False, True]
+
+
 def test_payload_label_skips_missing_part_values(state: dict[str, Any]) -> None:
     candidate = dup("B-1", part_values={"threadSize": "M8", "length": None, "material": "SUS304",
                                         "surfaceTreatment": None})

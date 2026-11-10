@@ -1,0 +1,31 @@
+{
+  "answer": "그 질문은 도와드릴 수 없습니다. 사이트 사용 안내, 등록 부품·온톨로지 조회, 검토 대기와 문서 진행 현황은 물어볼 수 있습니다.",
+  "answer_source_ids": [
+    "system_policy:unsupported"
+  ],
+  "outcome": "unsupported",
+  "skill_ids": [],
+  "facts": [],
+  "tables": [],
+  "references": [],
+  "links": [],
+  "navigate": null,
+  "sources": [
+    {
+      "source_id": "system_policy:unsupported",
+      "kind": "system_policy",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "시스템 안내",
+      "observed_at": null,
+      "reference": "unsupported"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "NON_PRODUCTION_DATA",
+      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
+    }
+  ],
+  "environment": "development"
+}

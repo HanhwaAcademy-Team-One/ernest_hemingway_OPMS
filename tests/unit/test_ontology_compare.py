@@ -178,7 +178,7 @@ def _comparer(**changes: Any) -> VersionComparer:
 
 
 V2 = _rehash(_with_class(BASE, "Rivet"), "0.4.0")
-V3 = _rehash(_with_class(V2, "Washer"), "0.5.0")
+V3 = _rehash(_with_class(V2, "Spacer"), "0.5.0")
 
 
 def test_comparer_caches_by_hash_pair(monkeypatch: pytest.MonkeyPatch) -> None:

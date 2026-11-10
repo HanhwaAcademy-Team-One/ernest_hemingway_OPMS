@@ -58,11 +58,11 @@ def test_current_sources_have_no_lint_errors(src_dir: Path) -> None:
 
 
 def test_l1_leaf_without_family_root(src: Path) -> None:
-    _add_class(src, "Washer", {"parent": "Fastener", "label": {"ko": "와셔"}, "definition": "구멍이 있는 판"})
+    _add_class(src, "Spacer", {"parent": "Fastener", "label": {"ko": "스페이서"}, "definition": "구멍이 있는 판"})
     with pytest.raises(CompileError) as exc:
         compile_ontology(src, issue_levels=TEST_ISSUE_LEVELS)
-    assert any(e.startswith("[L1] Class:Washer:") for e in exc.value.errors)
-    assert ("L1", "Class:Washer") in _codes(_lint(src))
+    assert any(e.startswith("[L1] Class:Spacer:") for e in exc.value.errors)
+    assert ("L1", "Class:Spacer") in _codes(_lint(src))
 
 
 @pytest.mark.parametrize(("change", "target"), [
@@ -126,7 +126,7 @@ def test_l6_blocking_property_must_be_required_at_root(src: Path) -> None:
 
 def test_compile_error_keeps_compile_and_lint_errors_apart(src: Path) -> None:
     """펼친 뒤의 오류(min>max)와 lint 오류(L1)가 한 CompileError에 함께 실린다."""
-    _add_class(src, "Washer", {"parent": "Fastener", "label": {"ko": "와셔"}, "definition": "판"})
+    _add_class(src, "Spacer", {"parent": "Fastener", "label": {"ko": "스페이서"}, "definition": "판"})
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"]["length"].update({"min": 500, "max": 300}))
     with pytest.raises(CompileError) as exc:
         compile_ontology(src, issue_levels=TEST_ISSUE_LEVELS)

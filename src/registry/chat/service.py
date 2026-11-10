@@ -1,0 +1,283 @@
+"""챗봇 서비스(PRD-chatbot 6절): 계획 → 실행 → 병합 → 답 → 이동 → 응답 조립. 순수 오케스트레이션이다.
+
+- 의존성은 생성자로 받는다: SkillRegistry, ChatSettings, LLM, ChatReadSource, 시계, 추적기. 저장소·웹 층을 모른다.
+- LLM은 계획(planning.py), found 답과 인사·잡담·범위 밖 답(answering.py)에서만 부른다. 스킬 선택은 계획 검증을 통과한 것만 실행하고,
+  outcome·이동·경고는 코드가 정한다. 승인 가능 여부·허용 조치는 스킬이 투영한 서버 값(facts)이며 여기서 판단하지 않는다.
+- 스킬 예외·시간 초과는 그 스킬의 error 결과로 바꾼다(전체를 중단하지 않는다). 계획이 끝내 실패하거나 모델 호출이 실패하면
+  outcome="error" 코드 문장이다. 응답은 ChatAskOut 검증을 통과해야 하고, 못 하면 안전한 error 응답으로 바꾼다.
+- 로그에는 스킬 id·예외 종류만 남긴다. 질문·결과 본문은 남기지 않는다(KAN-110 9절).
+"""
+
+from __future__ import annotations
+
+import contextvars
+import logging
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Literal, TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from registry.chat.answering import (
+    Answer, CodeAnswer, ambiguous_answer, answer_found, capability_lines, clarify_answer, empty_answer,
+    error_answer, navigation_ambiguous_answer, plan_failed_answer, policy_id, policy_source, talk_answer,
+    timeout_answer,
+)
+from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
+from registry.chat.planning import PlanFailed, SkillCall, plan_question
+from registry.chat.settings import ChatSettings
+from registry.chat.skills.base import SkillContext, SkillResult
+from registry.chat.skills.registry import SkillRegistry
+from registry.chat.source import ChatReadSource
+from registry.chat.tracing import ChatTracer, NullTracer
+from registry.contracts import (
+    CHAT_REFERENCES_MAX, ChatAskIn, ChatAskOut, ChatEnvironment, ChatFact, ChatLink, ChatLinkTarget, ChatOutcome,
+    ChatReference, ChatSource, ChatTable, ChatWarning,
+)
+from registry.llm.client import LLM
+
+log = logging.getLogger(__name__)
+
+NON_PRODUCTION_MESSAGES: dict[str, str] = {
+    "development": "개발 환경의 데이터입니다. 운영 판단에 쓰지 마세요.",
+    "evaluation": "평가 환경의 데이터입니다. 운영 판단에 쓰지 마세요.",
+}
+PARTIAL_FAILURE_MESSAGE = "일부 조회가 실패해 결과가 불완전할 수 있습니다."
+SKILL_TIMEOUT_REASON = "조회가 제한 시간을 넘었습니다."
+SKILL_FAILED_REASON = "조회 중 오류가 났습니다."
+SAFE_FAILURE_REASON = "조회 결과를 만들지 못했습니다."
+NAVIGATE_SUFFIX = " 해당 화면으로 이동합니다."
+SKILL_THREAD_PREFIX = "registry-chat-skill"
+NAVIGABLE_OUTCOMES: tuple[ChatOutcome, ...] = ("found", "empty")  # 이동 버튼·바로 이동을 낼 수 있는 결과
+
+T = TypeVar("T")
+M = TypeVar("M", bound=BaseModel)
+
+
+class SkillTimedOut(Exception):
+    """스킬이 제한 시간 안에 끝나지 않았다."""
+
+
+def run_with_timeout(fn: Callable[[], T], timeout_seconds: float) -> T:
+    """fn을 별도 스레드에서 돌려 제한 시간을 넘으면 SkillTimedOut. 넘친 스레드는 기다리지 않고 버린다(읽기 전용 조회라 부작용이 없다)."""
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=SKILL_THREAD_PREFIX)
+    future = pool.submit(contextvars.copy_context().run, fn)
+    try:
+        return future.result(timeout=timeout_seconds)
+    except TimeoutError as exc:
+        if future.done():  # 스킬이 스스로 던진 TimeoutError는 그대로 올린다
+            raise
+        future.cancel()
+        raise SkillTimedOut from exc
+    finally:
+        pool.shutdown(wait=False)
+
+
+# ---------------------------------------------------------------------------- 병합(순수 함수)
+
+def dedupe(items: Iterable[M]) -> list[M]:
+    """같은 내용(JSON 직렬화가 같은 것)은 처음 것만 남긴다."""
+    seen: dict[Hashable, M] = {}
+    for item in items:
+        seen.setdefault(item.model_dump_json(), item)
+    return list(seen.values())
+
+
+@dataclass(frozen=True)
+class Merged:
+    """스킬 결과를 합친 것. outcome은 우선순위 규칙의 결과이고 reasons는 outcome별 코드 사유다."""
+
+    outcome: Literal["found", "empty", "ambiguous", "error"]
+    facts: list[ChatFact]
+    tables: list[ChatTable]
+    references: list[ChatReference]
+    links: list[ChatLink]
+    sources: list[ChatSource]
+    warnings: list[ChatWarning]
+    partial: bool  # 일부 스킬만 error였다
+    empty_reasons: list[str | None] = field(default_factory=list)
+    ambiguous_reasons: list[str | None] = field(default_factory=list)
+    error_reasons: list[str | None] = field(default_factory=list)
+
+
+def merge_outcome(outcomes: Sequence[str]) -> Literal["found", "empty", "ambiguous", "error"]:
+    """모두 error면 error, 하나라도 found면 found, found 없이 ambiguous가 있으면 ambiguous, 아니면 empty."""
+    if outcomes and all(o == "error" for o in outcomes):
+        return "error"
+    if "found" in outcomes:
+        return "found"
+    return "ambiguous" if "ambiguous" in outcomes else "empty"
+
+
+def merge_results(results: Sequence[SkillResult]) -> Merged:
+    """facts·tables·references·links·sources·warnings를 합치고(중복 제거) outcome을 정한다.
+
+    일부만 error이고 결과가 있으면(found 외에 empty·ambiguous 포함) PARTIAL_FAILURE 경고를 붙인다.
+    출처는 source_id가 같으면 처음 것을 쓴다.
+    """
+    outcome = merge_outcome([r.outcome for r in results])
+    partial = outcome != "error" and any(r.outcome == "error" for r in results)
+    sources = list({s.source_id: s for r in results for s in r.sources}.values())
+    warnings = dedupe(w for r in results for w in r.warnings)
+    if partial:
+        warnings.append(ChatWarning(code="PARTIAL_FAILURE", message=PARTIAL_FAILURE_MESSAGE))
+    return Merged(
+        outcome=outcome, facts=dedupe(f for r in results for f in r.facts), tables=dedupe(t for r in results for t in r.tables),
+        references=dedupe(x for r in results for x in r.references)[:CHAT_REFERENCES_MAX],
+        links=dedupe(link for r in results for link in r.links), sources=sources, warnings=warnings, partial=partial,
+        empty_reasons=[r.reason for r in results if r.outcome == "empty"],
+        ambiguous_reasons=[r.reason for r in results if r.outcome == "ambiguous"],
+        error_reasons=[r.reason for r in results if r.outcome == "error"])
+
+
+# ---------------------------------------------------------------------------- 이동(순수 함수)
+
+def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
+    return dedupe(link.target for link in links)
+
+
+def decide_navigation(outcome: ChatOutcome, wants_navigation: bool,
+                      links: Sequence[ChatLink]) -> tuple[ChatLinkTarget | None, bool]:
+    """(navigate, 되물어야 하는가). 바로 이동은 세 조건이 모두 맞을 때만이다:
+    이동을 명시적으로 요청했고(wants_navigation) · 결과가 found·empty이고 · 링크 target이 중복 제거 후 정확히 하나다.
+    대상이 여럿인데 이동 요청이 있으면 되묻는다(ambiguous). 대상이 없으면 이동하지 않고 그대로 답한다.
+    """
+    if not wants_navigation or outcome not in NAVIGABLE_OUTCOMES:
+        return None, False
+    targets = unique_targets(links)
+    if len(targets) == 1:
+        return targets[0], False
+    return None, len(targets) > 1
+
+
+# ---------------------------------------------------------------------------- 서비스
+
+class ChatService:
+    """ask(ChatAskIn) → ChatAskOut. enabled=false면 ChatDisabled."""
+
+    def __init__(self, registry: SkillRegistry, settings: ChatSettings, llm: LLM, source: ChatReadSource, *,
+                 clock: Callable[[], datetime] | None = None, tracer: ChatTracer | None = None) -> None:
+        self.registry = registry
+        self.settings = settings
+        self.llm = llm
+        self.source = source
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.tracer: ChatTracer = tracer or NullTracer()
+
+    # ---- 공개 API
+
+    def ask(self, body: ChatAskIn) -> ChatAskOut:
+        if not self.settings.enabled:
+            raise ChatDisabled("챗봇이 꺼져 있습니다")
+        with self.tracer.scope():
+            return self._ask(body)
+
+    def timeout_out(self, body: ChatAskIn) -> ChatAskOut:
+        """질문당 제한 시간 초과 응답(실행기가 쓴다): outcome="error"와 '응답이 지연되고 있습니다' 코드 문장."""
+        return self._respond("error", self._code(timeout_answer()), [])
+
+    # ---- 흐름
+
+    def _ask(self, body: ChatAskIn) -> ChatAskOut:
+        try:
+            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks())
+        except PlanFailed:
+            return self._respond("error", self._code(plan_failed_answer()), [])
+        except Exception as exc:  # 모델 호출 실패(타임아웃·연결·거부). 종류만 남긴다
+            log.warning("챗봇 계획 호출 실패: %s", type(exc).__name__)
+            return self._respond("error", self._code(plan_failed_answer()), [])
+        if plan.intent in ("chitchat", "unsupported"):
+            return self._talk(plan.intent, body)
+        if plan.intent == "clarify":
+            return self._respond("ambiguous", self._code(clarify_answer(self._capabilities())), [])
+        skill_ids = list(dict.fromkeys(c.skill_id for c in plan.calls))
+        merged = merge_results([self._run_skill(call) for call in plan.calls])
+        navigate, ask_again = decide_navigation(merged.outcome, plan.wants_navigation, merged.links)
+        outcome: ChatOutcome = "ambiguous" if ask_again else merged.outcome
+        return self._respond(outcome, self._answer(body, merged, ask_again), skill_ids, merged, navigate)
+
+    def _talk(self, kind: Literal["chitchat", "unsupported"], body: ChatAskIn) -> ChatAskOut:
+        """인사·잡담은 found(조회는 없지만 정상 답), 범위 밖은 unsupported. 문장은 LLM이 쓰고 코드가 대조한다."""
+        answer = talk_answer(self.llm, self.settings, kind, body.question, self._capabilities(), self.tracer.callbacks())
+        return self._respond("found" if kind == "chitchat" else "unsupported", answer, [])
+
+    def _answer(self, body: ChatAskIn, merged: Merged, ask_again: bool) -> Answer:
+        if ask_again:
+            return self._code(navigation_ambiguous_answer([link.label for link in merged.links]))
+        if merged.outcome == "found":
+            return answer_found(self.llm, self.settings, body.question, merged.facts, merged.tables,
+                                self.tracer.callbacks())
+        if merged.outcome == "error":
+            return self._code(error_answer(merged.error_reasons))
+        if merged.outcome == "ambiguous":
+            return self._code(ambiguous_answer(merged.ambiguous_reasons, merged.partial))
+        return self._code(empty_answer(merged.empty_reasons, merged.partial))
+
+    # ---- 스킬 실행
+
+    def _run_skill(self, call: SkillCall) -> SkillResult:
+        spec = self.registry.get(call.skill_id).spec
+        timeout = spec.timeout_seconds or self.settings.skills.default_timeout_seconds
+        ctx = SkillContext(source=self.source, environment=self.settings.environment,
+                           max_rows=self.settings.skills.default_max_rows, now=self.clock)
+        try:
+            return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)
+        except SkillTimedOut:
+            log.warning("스킬 %s가 제한 시간(%.1f초)을 넘었다", call.skill_id, timeout)
+            return self._error_result(SKILL_TIMEOUT_REASON)
+        except ChatSourceError as exc:
+            log.warning("스킬 %s의 저장소 장애: %s", call.skill_id, exc.code)
+            return self._error_result(exc.message)
+        except SkillArgsInvalid:
+            log.warning("스킬 %s의 인자가 실행 때 거절됐다", call.skill_id)
+            return self._error_result(SKILL_FAILED_REASON)
+        except Exception as exc:
+            log.warning("스킬 %s가 예외로 끝났다: %s", call.skill_id, type(exc).__name__)
+            return self._error_result(SKILL_FAILED_REASON)
+
+    def _error_result(self, reason: str) -> SkillResult:
+        return SkillResult(outcome="error", sources=[policy_source("source_error", self.settings.environment)], reason=reason)
+
+    # ---- 코드 문장과 응답 조립
+
+    def _capabilities(self) -> list[str]:
+        return capability_lines(self.registry.get(sid).spec.description for sid in self.registry.ids())
+
+    @staticmethod
+    def _code(code: CodeAnswer) -> Answer:
+        return Answer(code.text, [policy_id(code.reference)], code.reference)
+
+    def _respond(self, outcome: ChatOutcome, answer: Answer, skill_ids: list[str], merged: Merged | None = None,
+                 navigate: ChatLinkTarget | None = None) -> ChatAskOut:
+        try:
+            return self._assemble(outcome, answer, skill_ids, merged, navigate)
+        except ValidationError:
+            # 스킬이 출처를 빠뜨리는 등 계약을 못 지킨 결과. 본문은 남기지 않고 안전한 오류 응답으로 바꾼다
+            log.error("챗봇 응답이 ChatAskOut 계약을 통과하지 못해 오류 응답으로 바꾼다(skill_ids=%s)", skill_ids)
+            code = error_answer([SAFE_FAILURE_REASON])
+            return self._assemble("error", self._code(code), skill_ids, None, None)
+
+    def _assemble(self, outcome: ChatOutcome, answer: Answer, skill_ids: list[str], merged: Merged | None,
+                  navigate: ChatLinkTarget | None) -> ChatAskOut:
+        env = self.settings.environment
+        sources = list(merged.sources) if merged else []
+        if answer.policy_reference is not None and all(s.source_id != policy_id(answer.policy_reference) for s in sources):
+            sources.append(policy_source(answer.policy_reference, env))
+        text = answer.text + (NAVIGATE_SUFFIX if navigate is not None else "")
+        return ChatAskOut(
+            answer=text, answer_source_ids=answer.source_ids, outcome=outcome, skill_ids=skill_ids,
+            facts=merged.facts if merged else [], tables=merged.tables if merged else [],
+            references=merged.references if merged else [], links=merged.links if merged else [], navigate=navigate,
+            sources=sources, warnings=self._warnings(merged, env), environment=env)
+
+    @staticmethod
+    def _warnings(merged: Merged | None, env: ChatEnvironment) -> list[ChatWarning]:
+        warnings = list(merged.warnings) if merged else []
+        if env != "production":
+            warnings.append(ChatWarning(code="NON_PRODUCTION_DATA", message=NON_PRODUCTION_MESSAGES[env]))
+        return warnings
+
+
+__all__ = ["ChatService", "Merged", "decide_navigation", "merge_outcome", "merge_results", "run_with_timeout"]

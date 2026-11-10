@@ -23,7 +23,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
@@ -32,6 +32,7 @@ from langgraph.runtime import Runtime
 from sqlalchemy.engine import make_url
 
 from registry import dburl
+from registry.chat.settings import ChatSettings, load_chat_settings
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings, node_budget_seconds
 from registry.jobs import JobQueue, MemoryJobQueue
 from registry.llm.client import LLM, CallBudget, get_chat_model
@@ -315,6 +316,10 @@ class Backend:
     make_queue: Callable[[int], JobQueue] = MemoryJobQueue
     # 작업 큐 감사(G27, reconcile 검사 12·13). 메모리 큐 조립이면 None(검사 12는 지금 그대로)
     jobs: JobAudit | None = None
+    # 챗봇(KAN-110, PRD-chatbot 9절). build_backend가 채운다: 운영(server=True)은 챗봇 전용 모델, 데모는 결정적 가짜 모델.
+    # 웹 API 수명 주기(api/app.py)만 읽는다. 챗봇 설정이 꺼져 있으면 chat_llm은 None이다
+    chat_llm: LLM | None = None
+    chat_settings: ChatSettings | None = None
 
 
 def build_backend(settings: Settings, *, server: bool = False) -> Backend:
@@ -339,10 +344,31 @@ def build_backend(settings: Settings, *, server: bool = False) -> Backend:
                           **_job_parts(settings, ctx.ops))
     try:
         _check_runner_workers(settings, backend.ctx.ops)
-    except ValueError:
+        backend = replace(backend, **_chat_parts(settings, server=server))
+    except Exception:
         backend.close()
         raise
     return backend
+
+
+def _chat_parts(settings: Settings, *, server: bool) -> dict[str, Any]:
+    """Backend의 chat_llm·chat_settings(KAN-110). 챗봇 모델을 고르는 분기는 이 함수 하나다: 데모(REGISTRY_BACKEND=gold)는
+    DemoChatLLM, 운영은 get_chat_llm(CHAT_LLM_MODEL). 운영은 웹 API 수명 주기(server=True)에서만 만든다: CLI(reconcile·제안 명령)는
+    챗봇을 쓰지 않으므로 모델을 만들지 않는다. 설정이 꺼져 있으면(enabled: false) 모델도 만들지 않는다.
+    .env는 get_settings()가 이미 환경에 올렸으므로 여기서는 환경을 그대로 읽는다(테스트가 .env를 환경에 올리지 않게)."""
+    demo = settings.REGISTRY_BACKEND == GOLD_BACKEND
+    if not (demo or server):
+        return {}
+    chat_settings = load_chat_settings(environ=os.environ)
+    if not chat_settings.enabled:
+        return {"chat_settings": chat_settings}
+    if demo:
+        from registry.chat.demo_llm import DemoChatLLM
+
+        return {"chat_settings": chat_settings, "chat_llm": DemoChatLLM()}
+    from registry.chat.llm import get_chat_llm
+
+    return {"chat_settings": chat_settings, "chat_llm": get_chat_llm(chat_settings)}
 
 
 def uses_durable_queue(settings: Settings) -> bool:
