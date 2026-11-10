@@ -80,6 +80,9 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
 - 11/10: 백엔드·웹·배포 문서 구현, 보안 점검과 수정(위 표), 테스트 통과(백엔드 6,022·부하 6·웹 564)
 - 11/10: 실제 모드(실제 PostgreSQL·Neo4j·LLM)로 띄워 브라우저(Chrome)로 로그인·검토 화면·만료 화면을 확인하고 스크린샷을 찍었다
 - 11/10: 최신 main(KAN-121) 위로 옮겨 Draft PR로 올렸다(팀 검토용, 머지 전)
+- 11/10 밤(진행 중): 보안 재평가 뒤 보완 셋. ① 다시 로그인하면 같은 브라우저의 예전 세션을 서버에서 지운다
+  ② 배포 문서에 '발표 PC 미리 로그인'과 Nginx CSP 머리 ③ 이 문서·PR 본문의 표현 바로잡기(관리자 잠금은 주소 10개면 걸린다,
+  기존 테스트는 로그인을 바꿔 끼운 채 돈다). 잠금 상한·방식 변경은 settings·설계라 팀 승인 사항으로 남긴다
 - 남은 일: 팀 결정에 따라 PRD 웹 API 절(#web-api)에 로그인 API·검토자 이름 설명 반영, DECISIONS T7 갱신(제안만), 왼쪽 아래 고정 프로필 카드('검토자 · PLM 사양검증팀') 정리, 서버가 생기면 deploy/README.md '확인' 목록
 - 로컬에서 띄우기: `uv run registry auth add-user 이름 --role admin` → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
   → `pnpm --dir web dev` → http://localhost:5173 (Chrome·Firefox는 localhost의 Secure 쿠키를 받는다. Safari는 확인 필요)
