@@ -417,7 +417,7 @@ cases:
       skill_ids: [ontology_schema]
       outcome: found
       facts_substring: ["SCM435", "SUS304", "SUS316"]
-    basis: ["ontology/: material 척도의 선택 가능한 개념 SCM435·SUS304·SUS316(Stainless는 선택 불가 상위)"]
+    basis: ["ontology/: material 척도의 선택 가능한 개념 SCM435·SS400·SUS304·SUS316·SWCH10A(Stainless·CarbonSteel은 선택 불가 상위, KAN-121)"]
 
   - id: onto-proposals-empty
     smoke: true

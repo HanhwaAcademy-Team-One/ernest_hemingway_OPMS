@@ -38,21 +38,25 @@ def test_property_specs_put_key_properties_first_and_list_allowed_concepts() -> 
     specs = BASE.property_specs("HexBolt")
     assert [s["prop_key"] for s in specs][:4] == ["threadSize", "length", "material", "surfaceTreatment"]
     material = next(s for s in specs if s["prop_key"] == "material")
-    assert material["allowed"] == [{"code": "SCM435", "label": "SCM435"}, {"code": "SUS304", "label": "SUS304"},
-                                   {"code": "SUS316", "label": "SUS316"}]
+    assert material["allowed"] == [{"code": "SCM435", "label": "SCM435"}, {"code": "SS400", "label": "SS400"},
+                                   {"code": "SUS304", "label": "SUS304"}, {"code": "SUS316", "label": "SUS316"},
+                                   {"code": "SWCH10A", "label": "SWCH10A"}]  # 탄소강 강종(KAN-121)
     length = next(s for s in specs if s["prop_key"] == "length")
     assert (length["canonical_unit"], length["assume_unit"], length["min"], length["max"]) == ("mm", True, 3, None)
     assert BASE.property_specs("Nope") == []
 
 
 def test_class_navigation() -> None:
-    assert BASE.descendants("Bolt") == ["Bolt", "HexBolt", "HexFlangeBolt"]
+    assert BASE.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "WingBolt"]  # 손조임·나비(KAN-121)
     assert BASE.family_root("HexFlangeBolt") == "Bolt"
     assert BASE.is_leaf("HexBolt") and not BASE.is_leaf("Bolt") and not BASE.is_leaf("Nope")
     assert [c["class_code"] for c in BASE.leaf_classes()] == ["FlatWasher", "HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut",
-                                                            "SpringWasher"]
-    assert BASE.descendants("Nut") == ["Nut", "HexFlangeNut", "HexNut"] and BASE.family_root("HexNut") == "Nut"
-    assert BASE.descendants("Washer") == ["Washer", "FlatWasher", "LockWasher", "SpringWasher"]  # 와셔 계열(KAN-115)
+                                                            "SpringWasher", "ToothLockWasher", "WingBolt", "WingNut"]
+    assert BASE.descendants("Nut") == ["Nut", "HandTightNut", "HexFlangeNut", "HexNut",
+                                       "WingNut"] and BASE.family_root("HexNut") == "Nut"
+    assert BASE.family_root("ToothLockWasher") == "ToothLockWasher"  # 톱니 종류까지 비교하는 자기 계열(KAN-121)
+    assert BASE.descendants("Washer") == ["Washer", "FlatWasher", "LockWasher", "SpringWasher",
+                                          "ToothLockWasher"]  # 와셔 계열(KAN-115), 톱니와셔(KAN-121)
     assert BASE.family_root("SpringWasher") == "Washer"
     info = BASE.class_info("HexBolt")
     assert info is not None and info["path_labels"] == ["기계 부품", "체결 부품", "볼트", "육각볼트"]
@@ -230,7 +234,7 @@ def test_new_class_needs_no_code_change(tmp_path: Path) -> None:
     assert {s["prop_key"] for s in compiled.property_specs("SocketBolt") if s["required"]} == {
         "threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch"}
     assert "렌치볼트" in compiled.classes["SocketBolt"].terms
-    assert compiled.descendants("Bolt") == ["Bolt", "HexBolt", "HexFlangeBolt", "SocketBolt"]
+    assert compiled.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketBolt", "WingBolt"]
 
 
 # ---------------------------------------------------------------- FileOntologySource

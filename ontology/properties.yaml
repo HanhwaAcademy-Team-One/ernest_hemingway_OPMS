@@ -19,6 +19,8 @@ properties:
   outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm}
   thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm}
   freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
+  toothType:        {label: {ko: 톱니 종류, en: Tooth type}, datatype: concept, scheme: tooth_type}
+  wingSpan:         {label: {ko: 날개 폭, en: Wing span}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal

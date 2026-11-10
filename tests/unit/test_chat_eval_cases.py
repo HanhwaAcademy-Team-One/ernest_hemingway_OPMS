@@ -400,7 +400,7 @@ def test_demo_ontology_facts(demo: tuple[DemoFixture, TestClient]) -> None:
     assert required["HexBolt"] == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment"}
     assert required["HexFlangeBolt"] - required["HexBolt"] == {"flangeDiameter"}
     selectable = {c["code"] for c in schema["concepts"] if c["scheme"] == "material" and c["selectable"]}
-    assert selectable == {"SCM435", "SUS304", "SUS316"}
+    assert selectable == {"SCM435", "SS400", "SUS304", "SUS316", "SWCH10A"}  # 탄소강 강종 SS400·SWCH10A(KAN-121)
     assert _get(client, "/ontology-proposals")["total"] == 0
 
 
