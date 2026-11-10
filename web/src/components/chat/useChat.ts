@@ -4,9 +4,9 @@ import { ApiError, askChat } from '../../api/client';
 import type { ChatAskOut } from '../../contract.gen';
 import { buildAskBody, clearTurns, loadTurns, saveTurns, toShownAnswer, type ChatTurn } from '../../lib/chatHistory';
 
-export const CHAT_BUSY_TEXT = '요청이 몰려 있습니다. 잠시 후 다시 시도해 주세요.';
-export const CHAT_DISABLED_TEXT = '챗봇을 사용할 수 없습니다.';
-export const CHAT_FAILED_TEXT = '챗봇에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+export const CHAT_BUSY_TEXT = '요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.';
+export const CHAT_DISABLED_TEXT = '챗봇을 사용할 수 없어요.';
+export const CHAT_FAILED_TEXT = '챗봇에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
 
 /** 전송 실패를 사용자 문장으로. 429(CHAT_BUSY)·503(CHAT_DISABLED)는 고정 문구, 나머지 API 오류는 서버 문장 */
 export function chatErrorText(e: unknown): string {

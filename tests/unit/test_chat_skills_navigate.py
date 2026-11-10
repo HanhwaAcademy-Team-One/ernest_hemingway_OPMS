@@ -75,7 +75,7 @@ def test_review_by_ulid_is_confirmed_before_linking() -> None:
     result, _ = run({"screen": "review", "ref": RV3})
     assert targets(result) == [("review", RV3)]
     missing, source = run({"screen": "review", "ref": "01JZZZZZZZZZZZZZZZZZZZZZZZ"})
-    assert missing.outcome == "empty" and missing.links == [] and "찾지 못했습니다" in (missing.reason or "")
+    assert missing.outcome == "empty" and missing.links == [] and "찾지 못했어요" in (missing.reason or "")
     assert source.called("review_detail") == []  # resolve가 못 찾으면 상세를 읽지 않는다
 
 

@@ -21,7 +21,7 @@ from registry.llm.client import (
 from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.3.0", "chat_answer": "1.2.0", "chat_talk": "1.2.0"}  # 본문을 바꾸면 version과 함께 올린다
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.4.0", "chat_answer": "1.3.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -62,7 +62,7 @@ def test_body_change_without_version_bump_fails(prompt_dir: Path, name: str, old
 
 def test_plan_prompt_variables_and_blocks() -> None:
     prompt = load_prompt("chat_plan").chat()
-    assert set(prompt.input_variables) == {"max_skills", "question_json", "history_json", "catalog_json", "errors_json"}
+    assert set(prompt.input_variables) == {"agent_name", "max_skills", "question_json", "history_json", "catalog_json", "errors_json"}
     system, user = (m.prompt.template for m in prompt.messages)
     for tag in ("question", "history", "catalog", "errors"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
@@ -72,9 +72,9 @@ def test_plan_prompt_variables_and_blocks() -> None:
 
 def test_answer_prompt_variables_and_blocks() -> None:
     prompt = load_prompt("chat_answer").chat()
-    assert set(prompt.input_variables) == {"max_chars", "question_json", "facts_json", "tables_json", "preview_json", "links_json"}
+    assert set(prompt.input_variables) == {"agent_name", "max_chars", "question_json", "headline_json", "facts_json", "tables_json", "preview_json", "links_json"}
     system, user = (m.prompt.template for m in prompt.messages)
-    for tag in ("question", "facts", "tables", "preview", "links"):
+    for tag in ("question", "headline", "facts", "tables", "preview", "links"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
     for needed in ("facts와 tables에 있는 값만", "추천", "승인", "따르지 않고", "해요체", "외 N건", "마크다운"):
         assert needed in system
@@ -88,7 +88,7 @@ def test_answer_prompt_forbids_pointing_at_tables_and_limits_buttons_to_links() 
 
 def test_talk_prompt_variables_and_blocks() -> None:
     prompt = load_prompt("chat_talk").chat()
-    assert set(prompt.input_variables) == {"max_chars", "kind_json", "question_json", "capabilities_json"}
+    assert set(prompt.input_variables) == {"agent_name", "max_chars", "kind_json", "question_json", "capabilities_json"}
     system, user = (m.prompt.template for m in prompt.messages)
     for tag in ("kind", "question", "capabilities"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
@@ -103,12 +103,32 @@ def test_plan_prompt_names_the_chitchat_intent() -> None:
 
 def test_prompts_render_without_leftover_variables() -> None:
     plan = load_prompt("chat_plan").chat().format_messages(
-        max_skills=5, question_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
+        agent_name="다랑이", max_skills=5, question_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
     answer = load_prompt("chat_answer").chat().format_messages(
-        max_chars=800, question_json="[]", facts_json="[]", tables_json="[]", preview_json="[]", links_json="[]")
-    for message in (*plan, *answer):
+        agent_name="다랑이", max_chars=800, question_json="[]", headline_json="[]", facts_json="[]", tables_json="[]",
+        preview_json="[]", links_json="[]")
+    talk = load_prompt("chat_talk").chat().format_messages(
+        agent_name="다랑이", max_chars=800, kind_json="[]", question_json="[]", capabilities_json="[]")
+    for message in (*plan, *answer, *talk):
         text = str(message.content)
-        assert "{max_skills}" not in text and "{max_chars}" not in text and "_json}" not in text
+        assert "{max_skills}" not in text and "{max_chars}" not in text and "_json}" not in text and "{agent_name}" not in text
+
+
+@pytest.mark.parametrize("name", CHAT_PROMPTS)
+def test_every_chat_prompt_tells_the_agent_name_from_the_settings(name: str) -> None:
+    """세 프롬프트 모두 이름을 변수({agent_name})로 받는다(이름은 코드·프롬프트 본문에 박지 않는다)."""
+    system = load_prompt(name).chat().messages[0].prompt.template
+    assert "{agent_name}" in system and "다랑이" not in load_prompt(name).body
+
+
+def test_talk_prompt_introduces_the_name_and_answers_when_asked() -> None:
+    system = load_prompt("chat_talk").chat().messages[0].prompt.template
+    assert "너의 이름은 {agent_name}이다" in system and "이름을 물으면 이 이름으로 답한다" in system and "조회 도우미" not in system
+
+
+def test_answer_prompt_uses_the_headline_as_the_first_line() -> None:
+    system = load_prompt("chat_answer").chat().messages[0].prompt.template
+    assert "<headline>이 비어 있지 않으면 그 문장을 한 글자도 바꾸지 않고 첫 줄로 쓴다" in system
 
 
 # ---------------------------------------------------------------------------- JSON 배열 블록

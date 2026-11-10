@@ -30,7 +30,7 @@ PlanState = Literal["proposed", "confirmed"]  # A-11 plan_state 쿼리 값
 
 def _cond(*pairs: tuple[str, str | None]) -> str:
     shown = [f"{name} '{value}'" for name, value in pairs if value]
-    return ", ".join(shown) if shown else "조건 없음"
+    return ", ".join(shown) if shown else NO_CONDITION
 
 
 def _more(page_no: int, size: int, shown: int, total: int) -> bool:
@@ -120,14 +120,14 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
         draft = Draft(ctx, "registry_state", "review_queue", "검토 대기")
         cond = _describe(args)
         if _proposal_conflict(args):
-            return draft.finish("empty", f"{cond}: 제안 상태의 포함 조건이 제외 조건과 모두 겹쳐 맞는 검토 건이 없습니다. 조건을 바꿔 다시 물어보세요.")
+            return draft.finish("empty", f"{cond}: 제안 상태의 포함 조건이 제외 조건과 모두 겹쳐 맞는 검토 건이 없어요. 조건을 바꿔 다시 물어보세요.")
         plan = _plan(args, code)
         size = page_size(ctx)
         read = _read_filtered(ctx, plan, args.page, size) if plan.rows.active else _read_plain(ctx, plan, args.page, size)
         if read.matched == 0:
             return draft.finish("empty", _empty_reason(draft, cond, read))
         if not read.items:
-            return draft.finish("empty", f"{read.page}쪽에는 검토 건이 없습니다(조건에 맞는 {_matched_text(read)}, 쪽당 {read.size}건). 앞쪽 번호로 다시 물어보세요.")
+            return draft.finish("empty", f"{read.page}쪽에는 검토 건이 없어요(조건에 맞는 {_matched_text(read)}, 쪽당 {read.size}건). 앞쪽 번호로 다시 물어보세요.")
         _queue_facts(draft, read, None if cond == NO_CONDITION else cond)
         draft.table("검토 대기 목록", ["검토 번호", "파일명", "묶음", "승인 가능", "차단 오류 수", "저장분 수", "사유", "중복 후보", "업로드 시각"],
                     [_queue_row(d) for d in read.items], more=read.more)
@@ -137,7 +137,7 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
             draft.link("review", f"{read.items[0].review_no} 검토 화면 열기", read.items[0].review_id)
         else:
             draft.link("review_queue", "검토 대기 화면 열기")
-        return draft.finish()
+        return draft.finish(headline=_queue_headline(cond, read))
 
 
 def _describe(args: ReviewQueueArgs) -> str:
@@ -312,10 +312,17 @@ def _partial_warning(draft: Draft, read: _QueueRead) -> None:
 
 def _empty_reason(draft: Draft, cond: str, read: _QueueRead) -> str:
     if read.complete:
-        return f"{cond}에 맞는 검토 대기 건이 없습니다(검토 대기 전체 {read.counts.total}건)."
+        return f"{cond}에 맞는 검토 대기 건이 없어요(검토 대기 전체 {read.counts.total}건)."
     _partial_warning(draft, read)
-    return (f"{cond}에 맞는 건을 앞쪽 {read.scanned}건 안에서는 찾지 못했습니다. 일부만 조회했어요"
+    return (f"{cond}에 맞는 건을 앞쪽 {read.scanned}건 안에서는 찾지 못했어요. 일부만 조회했어요"
             f"(검토 대기 전체 {read.counts.total}건). 조건을 더 좁혀 다시 물어보세요.")
+
+
+def _queue_headline(cond: str, read: _QueueRead) -> str:
+    """found 첫 줄: 조건에 맞는 검토 대기 건 수(전부 훑지 못했으면 'N건 이상'). 값은 facts의 '조건에 맞는 검토 건 수'와 같다."""
+    if cond == NO_CONDITION:
+        return f"검토 대기는 {_matched_text(read)}이에요."
+    return f"조건({cond})에 맞는 검토 대기는 {_matched_text(read)}이에요."
 
 
 def _queue_facts(draft: Draft, read: _QueueRead, cond: str | None) -> None:
@@ -368,13 +375,13 @@ class ReviewDetailSkill(ReadSkill[ReviewDetailArgs]):
 
     def read(self, args: ReviewDetailArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "registry_state", "review_detail", "검토 건 상세")
-        hint = "'검토 대기 알려줘'로 검토 대기 목록을 확인할 수 있습니다."
+        hint = "'검토 대기 알려줘'로 검토 대기 목록을 확인할 수 있어요."
         review_id = resolve_ref(draft, ctx.source.resolve_review, args.review_ref, "검토 건", hint)
         if isinstance(review_id, SkillResult):
             return review_id
         view = ctx.source.review_detail(review_id)
         if view is None:
-            return draft.finish("empty", f"검토 건 '{args.review_ref}'을(를) 찾지 못했습니다. {hint}")
+            return draft.finish("empty", f"검토 건 '{args.review_ref}'을(를) 찾지 못했어요. {hint}")
         _review_facts(draft, view)
         _blocker_table(draft, view)
         _issue_table(draft, view)
@@ -382,7 +389,18 @@ class ReviewDetailSkill(ReadSkill[ReviewDetailArgs]):
         draft.ref("review", review_id)
         draft.ref("document", view.doc_id)
         draft.link("review", f"{view.review_no} 검토 화면 열기", review_id)
-        return draft.finish()
+        return draft.finish(headline=_review_headline(view))
+
+
+def _review_headline(d: DraftView) -> str:
+    """found 첫 줄: 서버가 준 값을 그대로 옮긴다. 승인 가능 여부는 review_reasons.approvable이 있을 때만 말하고(새로 판단하지 않는다),
+    없으면 서버의 승인 차단 사유 수(approve_blockers)를, 그것도 없으면 상태를 알려 드린다는 말만 한다."""
+    reasons = d.document.review_reasons
+    if reasons is not None:
+        return f"{d.review_no} 검토 건은 승인할 수 {'있어요' if reasons.approvable else '없어요'}."
+    if d.approve_blockers:
+        return f"{d.review_no} 검토 건은 승인을 막는 사유가 {len(d.approve_blockers)}건 있어요."
+    return f"{d.review_no} 검토 건의 상태를 알려 드려요."
 
 
 def _review_facts(draft: Draft, d: DraftView) -> None:
@@ -476,9 +494,9 @@ class DocumentsSkill(ReadSkill[DocumentsArgs]):
         cond = _cond(("상태", None if args.status is None else label_of(DOC_STATUS_LABELS, args.status)),
                      ("분할 계획", None if args.plan_state is None else label_of(PLAN_STATE_LABELS, args.plan_state)))
         if page.total == 0:
-            return draft.finish("empty", f"{cond}에 맞는 문서가 없습니다. 조건을 바꿔 다시 물어보세요.")
+            return draft.finish("empty", f"{cond}에 맞는 문서가 없어요. 조건을 바꿔 다시 물어보세요.")
         if not page.items:
-            return draft.finish("empty", f"{page.page}쪽에는 문서가 없습니다(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
+            return draft.finish("empty", f"{page.page}쪽에는 문서가 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("조건에 맞는 문서 수", page.total)
         draft.fact("현재 쪽", page.page)
         draft.table("문서 목록", ["문서 번호", "파일명", "상태", "현재 단계", "검토 번호", "품번", "실패 사유", "분할 계획", "업로드 시각"],
@@ -486,7 +504,14 @@ class DocumentsSkill(ReadSkill[DocumentsArgs]):
         for doc in page.items:
             draft.ref("document", doc.doc_id)
         draft.link("documents", "처리 현황 화면 열기")
-        return draft.finish()
+        return draft.finish(headline=_documents_headline(cond, page.total))
+
+
+def _documents_headline(cond: str, total: int) -> str:
+    """found 첫 줄: 조건에 맞는 문서 수(서버의 total)."""
+    if cond == NO_CONDITION:
+        return f"업로드한 문서는 {total}건이에요."
+    return f"{cond}에 맞는 문서는 {total}건이에요."
 
 
 def _document_row(d: DocumentView) -> list[ChatScalar]:
@@ -513,13 +538,13 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
 
     def read(self, args: DocumentStatusArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "registry_state", "document_status", "문서 처리 상태")
-        hint = "'문서 목록 알려줘'로 문서 목록을 확인할 수 있습니다."
+        hint = "'문서 목록 알려줘'로 문서 목록을 확인할 수 있어요."
         doc_id = resolve_ref(draft, ctx.source.resolve_document, args.doc_ref, "문서", hint)
         if isinstance(doc_id, SkillResult):
             return doc_id
         doc = ctx.source.document(doc_id)
         if doc is None:
-            return draft.finish("empty", f"문서 '{args.doc_ref}'을(를) 찾지 못했습니다. {hint}")
+            return draft.finish("empty", f"문서 '{args.doc_ref}'을(를) 찾지 못했어요. {hint}")
         split = ctx.source.split(doc_id)
         _document_facts(draft, doc)
         draft.table("처리 단계", ["단계", "상태"], [[label_of(STAGE_LABELS, s.name), label_of(STAGE_STATE_LABELS, s.state)] for s in doc.stages])
@@ -532,7 +557,7 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
             draft.link("document_split", f"{doc.doc_no} 분할 확인 화면 열기", doc_id)
         else:
             draft.link("documents", "처리 현황 화면 열기")
-        return draft.finish()
+        return draft.finish(headline=f"{doc.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, doc.status)} 상태예요.")
 
 
 def _document_facts(draft: Draft, d: DocumentView) -> None:

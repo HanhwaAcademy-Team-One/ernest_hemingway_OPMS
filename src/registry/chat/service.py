@@ -41,7 +41,7 @@ from registry.llm.client import LLM
 
 log = logging.getLogger(__name__)
 
-PARTIAL_FAILURE_MESSAGE = "일부 조회가 실패해 결과가 불완전할 수 있습니다."
+PARTIAL_FAILURE_MESSAGE = "일부 조회가 실패해 결과가 불완전할 수 있어요."
 SKILL_TIMEOUT_REASON = "조회가 제한 시간을 넘었어요."
 SKILL_FAILED_REASON = "조회 중 오류가 났어요."
 SAFE_FAILURE_REASON = "조회 결과를 만들지 못했어요."
@@ -97,6 +97,7 @@ class Merged:
     empty_reasons: list[str | None] = field(default_factory=list)
     ambiguous_reasons: list[str | None] = field(default_factory=list)
     error_reasons: list[str | None] = field(default_factory=list)
+    headline: str | None = None  # found 결과 중 처음으로 헤드라인이 있는 스킬의 것(코드 문장의 첫 줄)
 
 
 def merge_outcome(outcomes: Sequence[str]) -> Literal["found", "empty", "ambiguous", "error"]:
@@ -126,7 +127,8 @@ def merge_results(results: Sequence[SkillResult]) -> Merged:
         links=dedupe(link for r in results for link in r.links), sources=sources, warnings=warnings, partial=partial,
         empty_reasons=[r.reason for r in results if r.outcome == "empty"],
         ambiguous_reasons=[r.reason for r in results if r.outcome == "ambiguous"],
-        error_reasons=[r.reason for r in results if r.outcome == "error"])
+        error_reasons=[r.reason for r in results if r.outcome == "error"],
+        headline=next((r.headline for r in results if r.outcome == "found" and r.headline), None))
 
 
 # ---------------------------------------------------------------------------- 이동(순수 함수)
@@ -183,7 +185,7 @@ class ChatService:
             return self._ask(body)
 
     def timeout_out(self, body: ChatAskIn) -> ChatAskOut:
-        """질문당 제한 시간 초과 응답(실행기가 쓴다): outcome="error"와 '응답이 지연되고 있습니다' 코드 문장."""
+        """질문당 제한 시간 초과 응답(실행기가 쓴다): outcome="error"와 '응답이 늦어지고 있어요' 코드 문장."""
         return self._respond("error", self._code(timeout_answer()), [])
 
     # ---- 흐름
@@ -222,7 +224,7 @@ class ChatService:
                                                           self.settings.call.answer_preview_facts))
         if merged.outcome == "found":
             return answer_found(self.llm, self.settings, body.question, merged.facts, merged.tables,
-                                [] if navigating else merged.links, self.tracer.callbacks())
+                                [] if navigating else merged.links, self.tracer.callbacks(), merged.headline)
         if merged.outcome == "error":
             return self._code(error_answer(merged.error_reasons))
         if merged.outcome == "ambiguous":

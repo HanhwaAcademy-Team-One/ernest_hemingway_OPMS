@@ -23,6 +23,7 @@ from tests.fakes import FakeLLM
 pytestmark = pytest.mark.usefixtures("chat_schemas")
 
 SETTINGS = chat_settings()
+AGENT = SETTINGS.agent_name
 A, B = "registry_state:review_queue", "part_master:parts_list"
 FACTS = [fact("검토 대기 건수", 2, A), fact("승인 가능 건수", 1, A)]
 TABLES = [table("검토 대기 목록", ["검토 번호", "상태"], [["rv-0003", "승인 가능"], ["rv-0009", "오류 확인 필요"]], B)]
@@ -222,7 +223,7 @@ def test_no_code_sentence_points_at_a_table() -> None:
         ambiguous_answer(["후보 여럿"], True, [big_table(9)], CALL.answer_preview_rows).text,
         empty_answer(["x"]).text, empty_answer([], partial=True).text, error_answer(["x"]).text, error_answer([]).text,
         navigation_ambiguous_answer(["a", "b"], CALL.answer_preview_facts).text, plan_failed_answer().text,
-        timeout_answer().text, clarify_answer(["x"]).text, unsupported_answer(["x"]).text,
+        timeout_answer().text, clarify_answer(["x"]).text, unsupported_answer(["x"], AGENT).text,
     ]
     for text in texts:
         assert not any(pointer in text for pointer in TABLE_POINTERS), text
@@ -357,16 +358,17 @@ def test_suggestion_line_is_one_short_line() -> None:
 
 
 def test_unsupported_sentence_is_short_with_one_example_line() -> None:
-    code = unsupported_answer(SUGGESTIONS[:3])
+    code = unsupported_answer(SUGGESTIONS[:3], AGENT)
     assert code.reference == "unsupported"
-    assert code.text.startswith("그건 도와드리기 어려워요.\n조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
+    assert code.text.startswith("그건 도와드리기 어려워요.\n다랑이는 조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
     assert "지금 물어볼 수 있는 것" not in code.text and len(code.text.splitlines()) == 3
-    assert unsupported_answer([]).text == unsupported_answer([]).text.strip() and "이렇게 물어보세요" not in unsupported_answer([]).text
+    assert unsupported_answer([], AGENT).text == unsupported_answer([], AGENT).text.strip() and "이렇게 물어보세요" not in unsupported_answer([], AGENT).text
 
 
 def test_greeting_sentence_is_short_with_one_example_line() -> None:
-    code = greeting_answer(SUGGESTIONS[:2])
-    assert code.reference == "chitchat" and code.text.startswith("안녕하세요!") and len(code.text.splitlines()) == 2
+    code = greeting_answer(SUGGESTIONS[:2], AGENT)
+    assert code.reference == "chitchat" and code.text.startswith("안녕하세요! 다랑이예요.\n") and len(code.text.splitlines()) == 3
+    assert "조회 도우미" not in code.text
     assert "이렇게 물어보세요: ‘부품 등록은 어떻게 해?’ · ‘검토 대기 알려줘’" in code.text
 
 

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from registry.chat.answering import ChatAnswerDraft, ChatTalkDraft, greeting_answer, talk_answer, unsupported_answer
-from registry.chat.demo_llm import DemoChatLLM, load_demo_plan, plan_for
+from registry.chat.demo_llm import DemoChatLLM, fill_agent_name, load_demo_plan, plan_for
 from registry.chat.llm import json_array
 from registry.chat.planning import ChatPlan, plan_errors
 from registry.chat.service import ChatService
@@ -51,13 +51,13 @@ def test_llm_sentence_is_used_when_it_passes_the_checks(kind: str) -> None:
 def test_chitchat_falls_back_to_the_greeting_sentence(draft: str) -> None:
     """비었거나 길이를 넘었거나 근거 없는 숫자·품번이 섞이면 LLM 문장을 버리고 코드 인사로 대신한다."""
     answer = talk_answer(FakeLLM({ChatTalkDraft: [talk_of(draft)]}), chat_settings(), "chitchat", "안녕", LINES)
-    code = greeting_answer(LINES)
+    code = greeting_answer(LINES, chat_settings().agent_name)
     assert (answer.text, answer.policy_reference) == (code.text, "chitchat") and "‘등록 부품 목록 보여줘’ · ‘검토 대기 알려줘’" in answer.text
 
 
 def test_unsupported_falls_back_to_the_unsupported_sentence() -> None:
     answer = talk_answer(FakeLLM({ChatTalkDraft: [talk_of("총 7건입니다.")]}), chat_settings(), "unsupported", "날씨?", LINES)
-    assert answer.text == unsupported_answer(LINES).text and answer.policy_reference == "unsupported"
+    assert answer.text == unsupported_answer(LINES, chat_settings().agent_name).text and answer.policy_reference == "unsupported"
 
 
 def test_llm_failure_falls_back_to_the_code_sentence() -> None:
@@ -66,7 +66,7 @@ def test_llm_failure_falls_back_to_the_code_sentence() -> None:
             raise TimeoutError
 
     answer = talk_answer(Down(), chat_settings(), "chitchat", "안녕", LINES)  # type: ignore[arg-type]
-    assert answer.text == greeting_answer(LINES).text
+    assert answer.text == greeting_answer(LINES, chat_settings().agent_name).text
 
 
 def test_numbers_that_the_user_already_said_are_allowed() -> None:
@@ -133,8 +133,22 @@ def test_demo_plan_maps_greetings_to_chitchat_but_data_questions_win() -> None:
     assert plan_for("음…", [], {"review_detail"}, plan).intent == "clarify"
 
 
+def test_demo_llm_answers_a_name_question_with_the_agent_name() -> None:
+    """"이름이 뭐야?"는 안내 규칙의 "뭐야"에 잡히지 않고 인사(이름 소개)로 간다. 조회 질문은 그대로 규칙으로 간다."""
+    plan = load_demo_plan()
+    for question in ("이름이 뭐야?", "넌 누구야?", "너 이름이 뭐니"):
+        assert plan_for(question, [], {"site_guide", "review_queue"}, plan).intent == "chitchat", question
+        out = demo_out(question)
+        assert out.outcome == "found" and out.skill_ids == [] and out.answer.startswith("안녕하세요! 다랑이예요.")
+    assert plan_for("부품 등록은 뭐야?", [], {"site_guide"}, plan).intent == "skills"
+
+
 def test_demo_llm_talks_for_chitchat_and_unsupported() -> None:
     plan = load_demo_plan()
     greeting, refusal = demo_out("안녕하세요"), demo_out("오늘 날씨 어때?")
-    assert (greeting.outcome, greeting.answer) == ("found", plan.chitchat_reply)
-    assert (refusal.outcome, refusal.answer) == ("unsupported", plan.unsupported_reply)
+    name = chat_settings().agent_name
+    assert (greeting.outcome, greeting.answer) == ("found", fill_agent_name(plan.chitchat_reply, name))
+    assert (refusal.outcome, refusal.answer) == ("unsupported", fill_agent_name(plan.unsupported_reply, name))
+    assert greeting.answer.startswith("안녕하세요! 다랑이예요.") and "조회 도우미" not in greeting.answer
+    assert refusal.answer.splitlines()[1].startswith("다랑이는 조회와 안내만 할 수 있어요.")
+    assert "{" not in greeting.answer + refusal.answer  # 자리표시자가 남지 않는다

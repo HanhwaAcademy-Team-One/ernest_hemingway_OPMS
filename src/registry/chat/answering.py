@@ -6,7 +6,9 @@
 - 인사·잡담(chitchat)과 범위 밖(unsupported)은 LLM이 자연스러운 문장을 쓴다(chat_talk). 사실을 조회하지 않으므로 값 대조의 허용 문자열은
   질문과 안내 줄뿐이라 숫자·품번이 들어가면 버린다. 길이를 넘거나 비었거나 호출이 실패해도 코드 문장으로 대신한다.
 - empty·ambiguous·error와 시간 초과는 LLM 없이 코드 문장이다(순수 함수). 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을
-  안내하며, error는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다. 코드 문장에는 system_policy 출처를 붙여 answer_source_ids에 넣는다.
+  안내하며, error는 "없음"이 아니라 "조회하지 못했어요"를 쓴다. 코드 문장에는 system_policy 출처를 붙여 answer_source_ids에 넣는다.
+- found 코드 문장의 첫 줄은 스킬이 서버 값으로 만든 해요체 한 줄(SkillResult.headline)이다(없으면 일반 문구). headline은 LLM 프롬프트에도 실려
+  첫 줄 결론으로 쓰게 하고, 값 대조의 허용 집합에도 들어간다. 인사·자기소개의 이름은 chat_settings.yaml의 agent_name이다.
 - 승인 가능 여부·추천은 문장에 쓰지 않는다. 스킬이 투영한 facts에 있는 말만 전한다.
 - 답 문장은 그 자체로 읽히는 친절한 해요체 대화체다(11/10 사용자 요구). 웹은 표와 사실 목록을 그리지 않으므로 표를 가리키는 문구("아래 표")를
   쓰지 않는다. 형식은 한눈에 보이게: 첫 줄 한 문장 결론 → 빈 줄 → 핵심 값을 한 줄씩 `• ` 글머리(settings.call.answer_preview_facts개까지)
@@ -27,6 +29,7 @@ from typing import Any, Literal
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ConfigDict
 
+from registry.chat.korean import with_copula, with_topic
 from registry.chat.llm import call_config, json_array
 from registry.chat.settings import ChatCallSettings, ChatSettings
 from registry.chat.skills.base import make_source
@@ -54,7 +57,7 @@ SUGGESTION_SEPARATOR = " · "
 SUGGESTION_QUOTES = ("‘", "’")
 
 UNSUPPORTED_HEADLINE = "그건 도와드리기 어려워요."
-READ_ONLY_NOTE = "조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요."
+READ_ONLY_NOTE = "{agent} 조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요."  # {agent}에 이름+은/는이 들어간다
 PARTIAL_NOTE = "일부 조회는 실패했어요. 잠시 후 다시 시도해 주세요."
 TIMEOUT_SENTENCE = "응답이 늦어지고 있어요.\n잠시 후 다시 시도해 주세요."
 PLAN_FAILED_SENTENCE = "질문을 처리하지 못했어요.\n질문을 조금 바꿔서 다시 물어봐 주세요."
@@ -76,7 +79,8 @@ TABLE_POINTER = re.compile(r"아래\s*(?:표|목록|후보)|표\s*[\'\"‘“(]|
 
 
 TalkKind = Literal["chitchat", "unsupported"]
-GREETING_SENTENCE = "안녕하세요! 부품 등록 시스템의 조회 도우미예요."
+GREETING_INTRO = "안녕하세요! {agent}"  # 인사 첫 줄(이름 뒤에 조사를 붙인 말이 들어간다)
+GREETING_ROLE = "부품 등록 시스템의 조회와 안내를 도와드려요."
 CLARIFY_SENTENCE = "무엇을 알고 싶은지 정하기 어려워요.\n대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요."
 
 
@@ -128,9 +132,11 @@ def display(value: ChatScalar) -> str:
     return str(value)
 
 
-def allowed_values(question: str, facts: Sequence[ChatFact], tables: Sequence[ChatTable]) -> list[str]:
-    """값 대조가 허용하는 문자열: facts·tables의 값과 라벨, 질문."""
+def allowed_values(question: str, facts: Sequence[ChatFact], tables: Sequence[ChatTable], headline: str | None = None) -> list[str]:
+    """값 대조가 허용하는 문자열: facts·tables의 값과 라벨, 질문, 스킬이 서버 값으로 만든 헤드라인."""
     allowed = [question]
+    if headline:
+        allowed.append(headline)
     for fact in facts:
         allowed.extend((fact.label, display(fact.value.value)))
     for table in tables:
@@ -190,15 +196,22 @@ def link_items(links: Sequence[ChatLink]) -> list[dict[str, str]]:
 
 # ---------------------------------------------------------------------------- found: LLM 문장 + 대조
 
+def headline_items(headline: str | None) -> list[dict[str, str]]:
+    """프롬프트용 첫 줄 결론(스킬이 서버 값으로 만든 문장). 없으면 빈 목록."""
+    return [] if not headline else [{"headline": headline}]
+
+
 def draft_answer(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
                  tables: Sequence[ChatTable], links: Sequence[ChatLink] = (),
-                 callbacks: Sequence[BaseCallbackHandler] = ()) -> str:
+                 callbacks: Sequence[BaseCallbackHandler] = (), headline: str | None = None) -> str:
     """LLM에게 문장을 쓰게 한다. 입력은 JSON 배열이다. 문장은 tidy_answer로 정리해 돌려준다. 호출 실패는 그대로 올린다."""
     prompt = load_prompt(ANSWER_PROMPT)
     call = settings.call
     messages = prompt.chat().format_messages(
+        agent_name=settings.agent_name,
         max_chars=call.answer_max_chars,
         question_json=json_array([{"question": question}]),
+        headline_json=json_array(headline_items(headline)),
         facts_json=json_array(fact_items(facts)),
         tables_json=json_array(table_items(tables, call.answer_preview_rows)),
         preview_json=json_array(preview_items(call, facts)),
@@ -209,14 +222,17 @@ def draft_answer(llm: LLM, settings: ChatSettings, question: str, facts: Sequenc
 
 def answer_found(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
                  tables: Sequence[ChatTable], links: Sequence[ChatLink] = (),
-                 callbacks: Sequence[BaseCallbackHandler] = ()) -> Answer:
-    """found 답. LLM 문장이 대조·길이 검사를 통과하면 그대로, 아니면 코드 문장이다. 버튼 안내는 links가 있을 때만 있다."""
+                 callbacks: Sequence[BaseCallbackHandler] = (), headline: str | None = None) -> Answer:
+    """found 답. LLM 문장이 대조·길이 검사를 통과하면 그대로, 아니면 코드 문장이다. 버튼 안내는 links가 있을 때만 있다.
+
+    headline은 스킬이 서버 값으로 만든 첫 줄이다(코드 문장의 첫 줄, LLM에게는 첫 줄 결론으로 주는 문장).
+    """
     data_ids = data_source_ids(facts, tables)
     if facts or tables:
-        text = checked_draft(llm, settings, question, facts, tables, links, callbacks)
+        text = checked_draft(llm, settings, question, facts, tables, links, callbacks, headline)
         if text is not None:
             return Answer(with_link_sentence(text, links), data_ids)
-    code = found_answer(facts, tables, settings.call, links)
+    code = found_answer(facts, tables, settings.call, links, headline)
     return Answer(code.text, [*data_ids, policy_id(code.reference)], code.reference)
 
 
@@ -234,10 +250,10 @@ def points_to_missing_ui(text: str, links: Sequence[ChatLink]) -> bool:
 
 def checked_draft(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
                   tables: Sequence[ChatTable], links: Sequence[ChatLink],
-                  callbacks: Sequence[BaseCallbackHandler]) -> str | None:
+                  callbacks: Sequence[BaseCallbackHandler], headline: str | None = None) -> str | None:
     """대조와 길이를 통과한 LLM 문장. 통과하지 못하면(호출 실패 포함) None. 로그에는 이유만 남기고 문장은 남기지 않는다."""
     try:
-        text = draft_answer(llm, settings, question, facts, tables, links, callbacks)
+        text = draft_answer(llm, settings, question, facts, tables, links, callbacks, headline)
     except Exception as exc:
         log.warning("챗봇 답 호출 실패, 코드 문장으로 대신한다: %s", type(exc).__name__)
         return None
@@ -247,7 +263,7 @@ def checked_draft(llm: LLM, settings: ChatSettings, question: str, facts: Sequen
     if points_to_missing_ui(text, links):
         log.info("챗봇 답 문장이 없는 표·버튼을 가리켜 코드 문장으로 대신한다")
         return None
-    allowed = [*allowed_values(question, facts, tables), *derived_values(settings.call, facts, tables)]
+    allowed = [*allowed_values(question, facts, tables, headline), *derived_values(settings.call, facts, tables)]
     violations = verify_answer(text, allowed)
     if violations:
         log.info("챗봇 답 문장에 근거 없는 값 %d개가 있어 코드 문장으로 대신한다", len(violations))
@@ -262,6 +278,7 @@ def draft_talk(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str, 
     """LLM에게 인사·잡담·범위 밖 답을 쓰게 한다. 입력은 JSON 배열이다. 호출 실패는 그대로 올린다."""
     prompt = load_prompt(TALK_PROMPT)
     messages = prompt.chat().format_messages(
+        agent_name=settings.agent_name,
         max_chars=settings.call.answer_max_chars,
         kind_json=json_array([{"kind": kind}]),
         question_json=json_array([{"question": question}]),
@@ -282,7 +299,7 @@ def talk_answer(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str,
     if text is not None:
         return Answer(text, [policy_id(reference)], reference)
     examples = pick_suggestions(lines, question, settings.call.suggestion_count)
-    code = greeting_answer(examples) if kind == "chitchat" else unsupported_answer(examples)
+    code = greeting_answer(examples, settings.agent_name) if kind == "chitchat" else unsupported_answer(examples, settings.agent_name)
     return Answer(code.text, [policy_id(code.reference)], code.reference)
 
 
@@ -342,15 +359,15 @@ def table_bullet(table: ChatTable, limit: int) -> str:
 
 
 def found_answer(facts: Sequence[ChatFact], tables: Sequence[ChatTable], call: ChatCallSettings,
-                 links: Sequence[ChatLink] = ()) -> CodeAnswer:
+                 links: Sequence[ChatLink] = (), headline: str | None = None) -> CodeAnswer:
     """LLM 문장을 쓰지 못할 때의 found 문장: 첫 줄 결론, 사실 몇 개와 표의 첫 열 값 몇 개를 `• ` 줄로 말한다(표를 가리키지 않는다).
-    링크가 있을 때만 마지막에 이동 버튼 안내 한 줄을 붙인다."""
+    첫 줄은 스킬의 headline이 있으면 그것이고, 없으면 일반 문구다. 링크가 있을 때만 마지막에 이동 버튼 안내 한 줄을 붙인다."""
     bullets = [f"{f.label}: {display(f.value.value)}" for f in facts[:call.answer_preview_facts]]
     extra = extra_count(len(facts), call.answer_preview_facts)
     if extra:
         bullets.append(f"외 {extra}개 항목")
     bullets.extend(table_bullet(table, call.answer_preview_rows) for table in tables)
-    head = FOUND_HEADLINE if bullets else FOUND_EMPTY_HEADLINE
+    head = headline or (FOUND_HEADLINE if bullets else FOUND_EMPTY_HEADLINE)
     return CodeAnswer(compose([head], bullets, [LINK_SENTENCE] if links else []), REF_FALLBACK)
 
 
@@ -422,14 +439,21 @@ def suggestion_line(examples: Sequence[str]) -> str:
     return SUGGESTION_BREAK + SUGGESTION_HEAD + SUGGESTION_SEPARATOR.join(f"{left}{example}{right}" for example in examples)
 
 
-def greeting_answer(examples: Sequence[str]) -> CodeAnswer:
-    """인사·잡담 답을 LLM이 쓰지 못할 때의 코드 문장: 짧은 인사 + 예시 질문 한 줄."""
-    return CodeAnswer(GREETING_SENTENCE + suggestion_line(examples), REF_CHITCHAT)
+def greeting_sentence(agent_name: str) -> str:
+    """인사·자기소개 두 줄: 이름(chat_settings.yaml의 agent_name)과 하는 일."""
+    intro = GREETING_INTRO.format(agent=with_copula(agent_name)) + "."
+    return f"{intro}\n{GREETING_ROLE}"
 
 
-def unsupported_answer(examples: Sequence[str]) -> CodeAnswer:
+def greeting_answer(examples: Sequence[str], agent_name: str) -> CodeAnswer:
+    """인사·잡담 답을 LLM이 쓰지 못할 때의 코드 문장: 이름을 밝히는 인사 + 예시 질문 한 줄."""
+    return CodeAnswer(greeting_sentence(agent_name) + suggestion_line(examples), REF_CHITCHAT)
+
+
+def unsupported_answer(examples: Sequence[str], agent_name: str) -> CodeAnswer:
     """범위 밖: 첫 줄 결론 + 조회·안내만 한다는 것 한 줄 + 예시 질문 한 줄."""
-    return CodeAnswer(f"{UNSUPPORTED_HEADLINE}\n{READ_ONLY_NOTE}" + suggestion_line(examples), REF_UNSUPPORTED)
+    note = READ_ONLY_NOTE.format(agent=with_topic(agent_name))
+    return CodeAnswer(f"{UNSUPPORTED_HEADLINE}\n{note}" + suggestion_line(examples), REF_UNSUPPORTED)
 
 
 def clarify_answer(examples: Sequence[str]) -> CodeAnswer:

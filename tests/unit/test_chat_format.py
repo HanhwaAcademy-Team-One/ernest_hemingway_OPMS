@@ -27,6 +27,7 @@ pytestmark = pytest.mark.usefixtures("chat_schemas")
 
 SETTINGS = chat_settings()
 CALL = SETTINGS.call
+AGENT = SETTINGS.agent_name
 A, B = "registry_state:review_queue", "part_master:parts_list"
 FACTS = [fact("검토 대기 건수", 2, A), fact("승인 가능 건수", 1, A)]
 TABLES = [table("검토 대기 목록", ["검토 번호", "상태"], [["rv-0003", "승인 가능"], ["rv-0009", "오류 확인 필요"]], B)]
@@ -150,8 +151,8 @@ def sentences() -> dict[str, str]:
         "navigation": navigation_ambiguous_answer([f"화면{i}" for i in range(6)], CALL.answer_preview_facts).text,
         "plan_failed": plan_failed_answer().text,
         "timeout": timeout_answer().text,
-        "greeting": greeting_answer(EXAMPLES).text,
-        "unsupported": unsupported_answer(EXAMPLES).text,
+        "greeting": greeting_answer(EXAMPLES, AGENT).text,
+        "unsupported": unsupported_answer(EXAMPLES, AGENT).text,
         "clarify": clarify_answer(EXAMPLES).text,
         "demo": draft_for(DEMO_PROMPT).answer,
     }
@@ -220,7 +221,7 @@ def test_error_and_empty_sentences_are_short_and_conversational() -> None:
 
 
 def test_example_line_stays_one_line_after_the_sentences() -> None:
-    for text in (greeting_answer(EXAMPLES).text, unsupported_answer(EXAMPLES).text, clarify_answer(EXAMPLES).text):
+    for text in (greeting_answer(EXAMPLES, AGENT).text, unsupported_answer(EXAMPLES, AGENT).text, clarify_answer(EXAMPLES).text):
         assert text.endswith(suggestion_line(EXAMPLES)) and text.count("이렇게 물어보세요") == 1
         assert "\n\n" not in text
 

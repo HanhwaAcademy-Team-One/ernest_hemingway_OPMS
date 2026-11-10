@@ -106,6 +106,7 @@ def history_items(body: ChatAskIn, history_turns: int) -> list[dict[str, object]
 def plan_messages(prompt: Prompt, body: ChatAskIn, registry: SkillRegistry, settings: ChatSettings,
                   errors: Sequence[str]) -> list[BaseMessage]:
     return prompt.chat().format_messages(
+        agent_name=settings.agent_name,
         max_skills=settings.call.max_skills_per_question,
         question_json=json_array([{"question": body.question}]),
         history_json=json_array(history_items(body, settings.input.history_turns)),

@@ -102,9 +102,10 @@ class Draft:
         if all(existing.target != item.target for existing in self.links):
             self.links.append(item)
 
-    def finish(self, outcome: Outcome = "found", reason: str | None = None) -> SkillResult:
+    def finish(self, outcome: Outcome = "found", reason: str | None = None, headline: str | None = None) -> SkillResult:
+        """결과를 낸다. headline은 found일 때 답의 첫 줄(서버 값으로 만든 해요체 한 줄)이다."""
         return SkillResult(outcome=outcome, facts=self.facts, tables=self.tables, references=self.references,
-                           links=self.links, sources=self.sources, warnings=self.warnings, reason=reason)
+                           links=self.links, sources=self.sources, warnings=self.warnings, reason=reason, headline=headline)
 
 
 def resolve_ref(draft: Draft, resolver: Callable[[str], str | None], ref: str, what: str, hint: str) -> str | SkillResult:
@@ -116,14 +117,14 @@ def resolve_ref(draft: Draft, resolver: Callable[[str], str | None], ref: str, w
             return draft.finish("ambiguous", f"{what} '{ref}': {exc.message}")
         raise
     if found is None:
-        return draft.finish("empty", f"{what} '{ref}'을(를) 찾지 못했습니다. {hint}")
+        return draft.finish("empty", f"{what} '{ref}'을(를) 찾지 못했어요. {hint}")
     return found
 
 
 def error_result(what: str, exc: ChatSourceError) -> SkillResult:
-    """저장소 장애. 문장은 '없음'이 아니라 '조회하지 못했습니다'다. 코드와 서버 고정 문장만 싣는다."""
+    """저장소 장애. 문장은 '없음'이 아니라 '조회하지 못했어요'다. 코드와 서버 고정 문장만 싣는다."""
     log.warning("스킬 조회 실패: %s (%s)", what, exc.code)
-    return SkillResult(outcome="error", reason=f"{what}을(를) 조회하지 못했습니다. {exc.message} (오류 코드 {exc.code})")
+    return SkillResult(outcome="error", reason=f"{what}을(를) 조회하지 못했어요. {exc.message} (오류 코드 {exc.code})")
 
 
 class ReadSkill(Generic[ArgsT]):
@@ -179,6 +180,6 @@ def pick_class(ctx: SkillContext, text: str) -> str | SkillResult:
         return matches[0].code
     draft = Draft(ctx, "ontology", "class_tree", "클래스 계층")
     if not matches:
-        return draft.finish("empty", f"클래스 '{text}'을(를) 찾지 못했습니다. '클래스 계층 알려줘'로 등록된 클래스 코드를 확인할 수 있습니다.")
+        return draft.finish("empty", f"클래스 '{text}'을(를) 찾지 못했어요. '클래스 계층 알려줘'로 등록된 클래스 코드를 확인할 수 있어요.")
     draft.table("후보 클래스", ["클래스 코드", "이름", "등록 부품 수"], [[n.code, n.label, n.part_count] for n in matches])
-    return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개입니다. 클래스 코드 중 하나로 다시 지정하세요.")
+    return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개예요. 클래스 코드 중 하나로 다시 지정해 주세요.")

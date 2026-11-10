@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any
 
@@ -139,6 +140,50 @@ def test_error_message_does_not_echo_the_input() -> None:
     with pytest.raises(ValidationError) as exc:
         ChatSettings.model_validate(raw(model__reasoning_effort="SECRET-VALUE"))
     assert "SECRET-VALUE" not in str(exc.value)
+
+
+# ---------------------------------------------------------------- agent_name(챗봇 에이전트 이름)
+
+WEB_BRAND = PROJECT_ROOT / "web" / "src" / "components" / "chat" / "chatBrand.ts"
+AGENT_NAME_MAX = 20
+
+
+def test_agent_name_is_read_from_the_yaml() -> None:
+    assert RAW["agent_name"] == "다랑이" and load_chat_settings(environ={}).agent_name == "다랑이"
+
+
+@pytest.mark.parametrize("name", ["다랑이", "가", "가" * AGENT_NAME_MAX, "Bot 2", "달 봉이"])
+def test_agent_name_accepts_one_to_twenty_printable_chars(name: str) -> None:
+    assert ChatSettings.model_validate(raw(agent_name=name)).agent_name == name
+
+
+@pytest.mark.parametrize("name", ["", "가" * (AGENT_NAME_MAX + 1), "다랑\n이", "다랑\r이", "다랑\t이", "다랑\x00이", "다랑\x1b[0m이",
+                                  " 다랑이", "다랑이 ", "\n", 3, None, ["다랑이"]], ids=repr)
+def test_agent_name_rejects_empty_long_multiline_control_chars_and_non_strings(name: Any) -> None:
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(raw(agent_name=name))
+
+
+def test_agent_name_is_required() -> None:
+    data = raw()
+    del data["agent_name"]
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(data)
+
+
+def test_web_brand_constant_equals_the_server_agent_name() -> None:
+    """웹의 CHAT_AGENT_NAME(창 제목·런처·입력창 안내문·환영 메시지)과 서버 설정의 agent_name은 같은 값이다."""
+    match = re.search(r"export const CHAT_AGENT_NAME = '([^']+)';", WEB_BRAND.read_text(encoding="utf-8"))
+    assert match is not None, "chatBrand.ts에서 CHAT_AGENT_NAME 상수를 찾지 못했다"
+    assert match.group(1) == load_chat_settings(environ={}).agent_name
+
+
+def test_agent_name_is_not_hard_coded_in_server_code_or_prompts() -> None:
+    """이름은 설정에서만 읽는다: 서버 코드·프롬프트·데모 계획표에 이름 문자열이 박혀 있지 않다(자리표시자만 쓴다)."""
+    name = load_chat_settings(environ={}).agent_name
+    files = [*(PROJECT_ROOT / "src" / "registry").rglob("*.py"), *(PROJECT_ROOT / "src" / "registry" / "llm" / "prompts").glob("*.md"),
+             PROJECT_ROOT / "data" / "chat" / "demo_plan.yaml"]
+    assert files and not [str(p.relative_to(PROJECT_ROOT)) for p in files if name in p.read_text(encoding="utf-8")]
 
 
 # ---------------------------------------------------------------- CHAT_LLM_MODEL

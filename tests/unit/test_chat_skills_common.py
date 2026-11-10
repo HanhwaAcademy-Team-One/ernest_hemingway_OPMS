@@ -130,7 +130,7 @@ def test_storage_failure_is_error_not_empty(registry, skill_id: str, args: dict[
     source = demo_source(fail_with=ChatSourceError("DB_DOWN", "저장소를 읽지 못했습니다"))
     result = run_skill(registry, skill_id, args, skill_ctx(source))
     assert result.outcome == "error"
-    assert "조회하지 못했습니다" in (result.reason or "") and "DB_DOWN" in (result.reason or "")
+    assert "조회하지 못했어요" in (result.reason or "") and "DB_DOWN" in (result.reason or "")
     assert not result.facts and not result.tables and not result.links  # 없음과 실패를 섞지 않는다
 
 

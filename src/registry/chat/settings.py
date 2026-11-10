@@ -15,7 +15,7 @@ from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from registry.config import DOTENV_PATH, PROJECT_ROOT
 from registry.contracts import (
@@ -24,6 +24,7 @@ from registry.contracts import (
 
 CHAT_SETTINGS_PATH = PROJECT_ROOT / "chat_settings.yaml"
 DEFAULT_CHAT_LLM_MODEL = "openai:gpt-6-luna"
+AGENT_NAME_MAX_CHARS = 20  # 에이전트 이름의 글자 수 상한(인사·프롬프트·창 제목에 그대로 쓴다)
 
 
 class _Section(BaseModel):
@@ -72,6 +73,7 @@ class ChatTracingSettings(_Section):
 class ChatSettings(_Section):
     """chat_settings.yaml(소문자 섹션) + 환경변수 CHAT_LLM_MODEL."""
 
+    agent_name: str = Field(min_length=1, max_length=AGENT_NAME_MAX_CHARS, strict=True)  # 챗봇 에이전트 이름. 코드에 직접 쓰지 않고 여기서 읽는다
     enabled: bool = Field(strict=True)  # 끄는 스위치. 기본 켜짐
     environment: ChatEnvironment  # 운영 배포에서 production으로 바꾼다
     model: ChatModelSettings
@@ -82,6 +84,14 @@ class ChatSettings(_Section):
     tracing: ChatTracingSettings
 
     CHAT_LLM_MODEL: str = Field(default=DEFAULT_CHAT_LLM_MODEL, min_length=1)  # .env의 CHAT_LLM_MODEL로만 바꾼다
+
+    @field_validator("agent_name")
+    @classmethod
+    def _agent_name_is_one_printable_line(cls, name: str) -> str:
+        """이름은 한 줄이어야 한다: 줄바꿈·탭 같은 제어 문자와 앞뒤 공백을 허용하지 않는다(프롬프트·문장에 그대로 들어간다)."""
+        if not name.isprintable() or name != name.strip():
+            raise ValueError("agent_name에는 줄바꿈·제어 문자·앞뒤 공백을 쓸 수 없다")
+        return name
 
     @model_validator(mode="after")
     def _within_contract_bounds(self) -> ChatSettings:

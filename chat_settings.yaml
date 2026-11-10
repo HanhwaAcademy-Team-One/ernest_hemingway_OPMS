@@ -1,4 +1,5 @@
 # 챗봇(KAN-110, D33) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+agent_name: 다랑이            # 챗봇 에이전트 이름(1~20자). 인사·자기소개·프롬프트가 읽는다. 웹 상수(chatBrand.ts)와 같아야 한다(시험이 맞춰 본다)
 enabled: true                 # 끄는 스위치. 기본 켜짐
 environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
 model:

@@ -150,6 +150,11 @@ C0의 `ChatDataKind`·`ChatSource`·값별 `source_ids`는 유지한다. 바뀌�
   **사용자 요구 11/10: 개발 환경 경고 표시는 필요 없다**("개발 환경의 데이터입니다. 운영 판단에 쓰지 마세요" 삭제). 서버는 `NON_PRODUCTION_DATA` 경고를 더 이상 만들지 않고 `ChatAskOut` 검증 규칙 (4)도 없앴다(`ChatWarningCode` 값은 호환을 위해 예약으로 남김). 응답의 `environment` 필드는 그대로다.
 - **사용자 요구 11/10: 답은 해요체 대화체이고 줄바꿈 글머리로 한눈에 보이게 한다.** 첫 줄 결론 → 빈 줄 → `• ` 줄 → 이동 버튼 안내 한 줄, 허용 서식은 줄바꿈과 `• `뿐이다. 프롬프트(`chat_answer`·`chat_talk` 1.2.0)·코드 문장·데모 LLM이 같은 형식을 쓰고, LLM 문장은 `tidy_answer`가 마크다운을 걷어 낸 뒤 값 대조한다([PRD-chatbot.md](../PRD-chatbot.md) 6절).
 
+- **사용자 요구 11/10: 채팅 화면에 "출처:" 줄은 필요 없다.** 웹은 한 줄 출처(`ChatSourceLine`)를 더 그리지 않고 sessionStorage에도 `sources`·`answer_source_ids`를 저장하지 않는다. 서버 응답·계약의 출처 필드는 값 대조·평가·기록에 계속 쓴다([PRD-chatbot.md](../PRD-chatbot.md) 10절).
+- **사용자 요구 11/10: 처음 열면 간단한 인사와 용도를 말해 준다.** 채팅 창 맨 위에 환영 메시지를 서버 호출 없이 웹이 보인다(대화 기록·history에는 넣지 않는다, [PRD-chatbot.md](../PRD-chatbot.md) 10절).
+- **사용자 요구 11/10: 챗봇 에이전트의 이름은 "다랑이"다.** 이름은 `chat_settings.yaml`의 `agent_name`(서버 인사·프롬프트 `{agent_name}`·데모 답)과 웹 상수 `CHAT_AGENT_NAME`(창 제목·런처·입력창·환영 메시지)에서만 읽고, 두 값이 같은지 시험이 맞춰 본다. 프롬프트 `chat_plan` 1.4.0·`chat_answer` 1.3.0·`chat_talk` 1.3.0.
+- **사용자 지적 11/10: 답 안에서 말투가 섞인다**(스킬의 `reason`·경고가 합니다체). 스킬이 만드는 사용자 노출 문장을 해요체로 통일했다. 이어서 found 코드 문장의 첫 줄이 일반적이라는 지적에 `SkillResult.headline`(서버 값으로 만든 해요체 한 줄)을 더했다([PRD-chatbot.md](../PRD-chatbot.md) 6절).
+
 ## 6. 실행·설정 (K10·K11·K12)
 
 ### 6.1 실행

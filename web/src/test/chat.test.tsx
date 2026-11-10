@@ -1,6 +1,6 @@
 // 챗봇 화면(KAN-110 PRD 10절): 열기·닫기·Esc·초점, 질문 전송과 outcome별 렌더, 연타 방지, 429·503 문구,
-// 이동 버튼과 navigate(/review/ 확인), sessionStorage 저장·복원·실패, history 전송 모양, 경고·한 줄 출처.
-// 표·사실 목록은 응답에 있어도 그리지 않는다.
+// 이동 버튼과 navigate(/review/ 확인), sessionStorage 저장·복원·실패, history 전송 모양, 경고, 환영 메시지, 이름(다랑이).
+// 표·사실 목록·출처 줄은 응답에 있어도 그리지 않는다.
 // 서버는 fetch 대역이다: 응답은 contracts/examples의 ChatAskOut 예시를 스키마 검사해 그대로 준다.
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -8,7 +8,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from './appStub';
 import ChatDock from '../components/chat/ChatDock';
-import { CHAT_INTRO, CHAT_PENDING_TEXT } from '../components/chat/ChatWindow';
+import { CHAT_AGENT_NAME, CHAT_WELCOME, withCopula } from '../components/chat/chatBrand';
+import { CHAT_PENDING_TEXT } from '../components/chat/ChatWindow';
 import { CHAT_BUSY_TEXT, CHAT_DISABLED_TEXT, chatErrorText, CHAT_FAILED_TEXT } from '../components/chat/useChat';
 import { LEAVE_REVIEW_CONFIRM } from '../components/chat/useChatGo';
 import { ApiError } from '../api/client';
@@ -38,13 +39,14 @@ function stubChat(...replies: Reply[]): Call[] {
 }
 
 const path = () => screen.getByTestId('path').textContent;
-const launcher = () => screen.getByRole('button', { name: /^챗봇 (열기|닫기)$/ });
-const dialog = () => screen.getByRole('dialog', { name: '챗봇' });
+const launcher = () => screen.getByRole('button', { name: /^다랑이 (열기|닫기)$/ });
+const dialog = () => screen.getByRole('dialog', { name: '다랑이' });
+const welcome = () => screen.getByTestId('chat-welcome');
 const input = () => screen.getByRole('textbox', { name: '질문' });
 const answers = () => screen.queryAllByTestId('chat-answer');
 
 async function openChat(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '챗봇 열기' }));
+  await user.click(screen.getByRole('button', { name: '다랑이 열기' }));
 }
 async function ask(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.type(input(), `${text}{Enter}`);
@@ -57,27 +59,105 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+describe('환영 메시지와 이름', () => {
+  it('열면 대화가 비어 있어도 인사와 용도 안내가 첫 말풍선으로 보인다(해요체·글머리, 이름 포함)', async () => {
+    const user = userEvent.setup();
+    renderChat();
+    await openChat(user);
+    const box = welcome();
+    expect(box).toBeVisible();
+    expect(box).toHaveTextContent(`안녕하세요! 저는 ${CHAT_AGENT_NAME}예요.`);
+    const items = within(box).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['•검토 대기·문서 처리 현황 확인', '•부품과 온톨로지 정보 찾기', '•화면 위치 안내와 이동 ("검토 대기 화면 열어줘")']);
+    expect(box).toHaveTextContent('등록·승인 같은 작업은 화면에서 직접 해 주세요.');
+    expect(box.textContent).not.toMatch(/습니다|입니다/);
+    expect(answers()).toEqual([]); // 서버 답이 아니라 화면 고정 문구다
+  });
+
+  it('환영 메시지는 aria-live 영역 안에 있고, 대화 기록(sessionStorage)과 서버로 보내는 history에 들어가지 않는다', async () => {
+    const user = userEvent.setup();
+    const calls = stubChat(ok(out('found')), ok(out('found')));
+    renderChat();
+    await openChat(user);
+    expect(welcome().closest('[aria-live="polite"]')).not.toBeNull();
+    expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).toBeNull(); // 보기만 해서는 저장하지 않는다
+    await ask(user, '첫 질문');
+    await screen.findByTestId('chat-answer');
+    await ask(user, '둘째 질문');
+    await vi.waitFor(() => expect(answers()).toHaveLength(2));
+    expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('안녕하세요');
+    expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toContain(CHAT_AGENT_NAME);
+    const bodies = chatBodies(calls);
+    expect(JSON.stringify(bodies)).not.toContain('안녕하세요');
+    expect(bodies[1]?.history?.map((h) => h.question)).toEqual(['첫 질문']);
+  });
+
+  it('첫 질문을 보내도 환영 메시지는 대화 맨 위에 그대로 남는다', async () => {
+    const user = userEvent.setup();
+    stubChat(ok(out('found')));
+    renderChat();
+    await openChat(user);
+    await ask(user, '검토 대기 몇 건?');
+    await screen.findByTestId('chat-answer');
+    const box = welcome();
+    expect(box).toBeVisible();
+    const list = box.parentElement as HTMLElement;
+    expect(list.firstElementChild).toBe(box);
+    expect(screen.getByTestId('chat-question').compareDocumentPosition(box) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('복원한 대화(다시 마운트) 위에도 환영 메시지가 있다', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify([{ question: '옛 질문', answer: out('found') }]));
+    renderChat();
+    await openChat(user);
+    expect(welcome()).toBeVisible();
+    expect(screen.getByTestId('chat-question')).toHaveTextContent('옛 질문');
+  });
+
+  it('창 제목·런처·입력창 안내문이 이름 상수(다랑이)를 쓴다', async () => {
+    const user = userEvent.setup();
+    renderChat();
+    expect(CHAT_AGENT_NAME).toBe('다랑이');
+    expect(launcher()).toHaveAttribute('aria-label', '다랑이 열기');
+    expect(launcher()).toHaveAttribute('title', '다랑이 열기');
+    await openChat(user);
+    expect(launcher()).toHaveAttribute('aria-label', '다랑이 닫기');
+    expect(screen.getByRole('heading', { name: '다랑이' })).toBeVisible();
+    expect(input()).toHaveAttribute('placeholder', '다랑이에게 물어보세요');
+  });
+
+  it('환영 메시지의 이름 뒤 조사는 받침에 맞춘다(withCopula)', () => {
+    expect(withCopula('다랑이')).toBe('다랑이예요');
+    expect(withCopula('철수')).toBe('철수예요');
+    expect(withCopula('달봉')).toBe('달봉이에요');
+    expect(withCopula('Bot')).toBe('Bot(이)에요');
+    expect(CHAT_WELCOME.split('\n')[0]).toBe('안녕하세요! 저는 다랑이예요.');
+  });
+});
+
 describe('열기·닫기', () => {
   it('앱을 그릴 때 챗봇 요청을 보내지 않고, 창은 닫혀 있다', async () => {
     const calls = renderApp('/upload');
-    expect(await screen.findByRole('button', { name: '챗봇 열기' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('dialog', { name: '챗봇' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '다랑이 열기' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
     // 열어도 요청은 없다(질문을 보낼 때만 부른다). 정하지 않은 요청이 오면 대역이 테스트를 실패시킨다
-    await userEvent.setup().click(screen.getByRole('button', { name: '챗봇 열기' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: '다랑이 열기' }));
     expect(dialog()).toBeVisible();
+    expect(welcome()).toBeVisible();
     expect(calls.filter((c) => c.path.startsWith('/chat'))).toEqual([]);
   });
 
   it('런처로 열면 입력창에 초점이 가고, aria 속성이 창을 가리킨다', async () => {
     const user = userEvent.setup();
     renderChat();
-    const btn = screen.getByRole('button', { name: '챗봇 열기' });
+    const btn = screen.getByRole('button', { name: '다랑이 열기' });
     expect(btn).toHaveAttribute('aria-controls', 'chat-window');
     await user.click(btn);
     expect(launcher()).toHaveAttribute('aria-expanded', 'true');
     expect(dialog()).toHaveAttribute('id', 'chat-window');
     expect(input()).toHaveFocus();
-    expect(screen.getByText(CHAT_INTRO)).toBeInTheDocument();
+    expect(welcome()).toBeInTheDocument();
   });
 
   it('Esc로 닫으면 런처로 초점이 돌아간다', async () => {
@@ -85,7 +165,7 @@ describe('열기·닫기', () => {
     renderChat();
     await openChat(user);
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: '챗봇' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
     expect(launcher()).toHaveFocus();
     expect(launcher()).toHaveAttribute('aria-expanded', 'false');
   });
@@ -95,11 +175,11 @@ describe('열기·닫기', () => {
     renderChat();
     await openChat(user);
     await user.click(screen.getByRole('button', { name: '창 닫기' }));
-    expect(screen.queryByRole('dialog', { name: '챗봇' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
     expect(launcher()).toHaveFocus();
     await user.click(launcher());
     await user.click(launcher());
-    expect(screen.queryByRole('dialog', { name: '챗봇' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
   });
 
   it('닫았다 열어도 대화가 남는다', async () => {
@@ -129,12 +209,14 @@ describe('열기·닫기', () => {
 });
 
 describe('질문 전송과 outcome별 렌더', () => {
-  it('found: 문장·이동 버튼·경고·한 줄 출처만 그리고, 표·사실은 응답에 있어도 그리지 않는다', async () => {
+  it('found: 문장·이동 버튼·경고만 그리고, 표·사실·출처는 응답에 있어도 그리지 않는다', async () => {
     const user = userEvent.setup();
     const calls = stubChat(ok(out('found')));
     const served = out('found');
     expect(served.tables.length).toBeGreaterThan(0);
     expect(served.facts.length).toBeGreaterThan(0);
+    expect(served.sources.length).toBeGreaterThan(0);
+    expect(served.answer_source_ids.length).toBeGreaterThan(0);
     renderChat();
     await openChat(user);
     await ask(user, '검토 대기 중인 건이 몇 건이야?');
@@ -152,11 +234,13 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(within(card).queryByText(served.facts[0]?.label ?? '__none__')).toBeNull();
     expect(within(card).queryByText(served.tables[0]?.title ?? '__none__')).toBeNull();
     expect(within(card).queryByText('rv-0009')).toBeNull();
-    // 개발 환경 경고는 없고(11/10), 이동 버튼과 한 줄 출처만 있다
+    // 개발 환경 경고는 없고(11/10), 이동 버튼만 있다. "출처:" 줄은 그리지 않는다(11/10)
     expect(card.querySelector('[data-warning]')).toBeNull();
     expect(within(card).queryByText(/개발 환경|운영 판단|운영 값/)).toBeNull();
     expect(within(card).getByRole('link', { name: /검토 대기 열기/ })).toHaveAttribute('href', '/review');
-    expect(within(card).getByTestId('chat-sources')).toHaveTextContent('출처: 검토 대기(운영 DB)');
+    expect(within(card).queryByTestId('chat-sources')).toBeNull();
+    expect(within(card).queryByText(/출처/)).toBeNull();
+    expect(within(card).queryByText(served.sources[0]?.label ?? '__none__')).toBeNull();
   });
 
   it.each([
@@ -176,9 +260,10 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(within(card).getByText(text)).toBeInTheDocument();
     expect(within(card).queryAllByRole('table')).toEqual([]);
     expect(within(card).queryAllByRole('link')).toHaveLength(answer.links.length);
-    // 어떤 outcome이어도 출처 한 줄은 항상 있고, 환경 경고는 없다
+    // 어떤 outcome이어도 출처 줄은 없고, 환경 경고도 없다
     expect(card.querySelector('[data-warning="NON_PRODUCTION_DATA"]')).toBeNull();
-    expect(within(card).getByTestId('chat-sources')).toHaveTextContent(answer.sources[0].label);
+    expect(within(card).queryByTestId('chat-sources')).toBeNull();
+    expect(within(card).queryByText(/출처/)).toBeNull();
   });
 
   it('ambiguous 후보 링크는 부품 상세 경로(품번 인코딩)다', async () => {
@@ -204,7 +289,7 @@ describe('질문 전송과 outcome별 렌더', () => {
 
   it('답 문장은 줄바꿈·글머리가 읽히게 그리고, 남은 경고는 작은 글씨 한 줄로만 보인다', async () => {
     const user = userEvent.setup();
-    const answer: ChatAskOut = { ...out('found'), warnings: [{ code: 'TRUNCATED_RESULT', message: '결과가 많아 앞쪽 일부만 보여 줍니다.' }] };
+    const answer: ChatAskOut = { ...out('found'), warnings: [{ code: 'TRUNCATED_RESULT', message: '결과가 많아 앞쪽 일부만 보여 드려요.' }] };
     stubChat(ok(answer));
     renderChat();
     await openChat(user);
@@ -222,10 +307,10 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(warning).not.toBeNull();
     expect(warning).toHaveClass('text-label-sm');
     expect(warning?.className).not.toMatch(/bg-/);
-    expect(warning).toHaveTextContent('결과가 많아 앞쪽 일부만 보여 줍니다.');
+    expect(warning).toHaveTextContent('결과가 많아 앞쪽 일부만 보여 드려요.');
   });
 
-  it('출처와 경고를 끄는 단추가 없다', async () => {
+  it('경고를 끄는 단추가 없다', async () => {
     const user = userEvent.setup();
     stubChat(ok(out('found')));
     renderChat();
@@ -236,32 +321,18 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
-  it('출처 한 줄은 answer_source_ids가 가리키는 label을 중복 없이 보인다', async () => {
+  it('출처가 여럿이거나 목록에 없는 source_id가 있어도 "출처:" 줄을 그리지 않는다', async () => {
     const user = userEvent.setup();
     const base = out('found');
     const s0 = base.sources[0];
     const s1 = { ...s0, source_id: 'part_master:parts', kind: 'part_master' as const, label: '부품 마스터' };
-    const s2 = { ...s0, source_id: 'registry_state:other', label: s0.label }; // label이 같은 다른 출처
-    stubChat({ body: { ...base, sources: [s0, s1, s2, { ...s1, source_id: 'ontology:unused', label: '쓰지 않는 출처' }],
-      answer_source_ids: [s0.source_id, s1.source_id, s0.source_id, s2.source_id] } });
-    renderChat();
-    await openChat(user);
-    await ask(user, 'x');
-    const line = await screen.findByTestId('chat-sources');
-    expect(line).toHaveTextContent(`출처: ${s0.label} · 부품 마스터`);
-    expect(line.textContent?.split(s0.label).length).toBe(2); // label이 한 번만
-    expect(line.textContent).not.toContain('쓰지 않는 출처');
-  });
-
-  it('출처 목록에 없는 source_id는 숨기지 않고 출처 불명으로 보인다', async () => {
-    const user = userEvent.setup();
-    const answer = out('found');
-    stubChat({ body: { ...answer, answer_source_ids: ['registry_state:review_queue', 'part_master:ghost'] } });
+    stubChat({ body: { ...base, sources: [s0, s1], answer_source_ids: [s0.source_id, s1.source_id, 'part_master:ghost'] } });
     renderChat();
     await openChat(user);
     await ask(user, 'x');
     const card = await screen.findByTestId('chat-answer');
-    expect(within(card).getByTestId('chat-sources')).toHaveTextContent(`출처: ${answer.sources[0].label} · 출처 불명`);
+    expect(within(card).queryByTestId('chat-sources')).toBeNull();
+    expect(card.textContent).not.toMatch(/출처|부품 마스터/);
   });
 
   it('답을 기다리는 동안 질문과 대기 문구를 보이고, 답이 오면 입력창은 다시 쓸 수 있다', async () => {
@@ -335,13 +406,13 @@ describe('오류 문구', () => {
     expect(answers()).toEqual([]);
   });
 
-  it('503 CHAT_DISABLED: 챗봇을 사용할 수 없습니다', async () => {
+  it('503 CHAT_DISABLED: 챗봇을 사용할 수 없어요', async () => {
     const user = userEvent.setup();
     stubChat(fail(503, 'CHAT_DISABLED', '챗봇이 꺼져 있습니다'));
     renderChat();
     await openChat(user);
     await ask(user, '질문');
-    expect(await screen.findByRole('alert')).toHaveTextContent('챗봇을 사용할 수 없습니다.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('챗봇을 사용할 수 없어요.');
   });
 
   it('다음 전송이 성공하면 오류 문구가 사라진다', async () => {
@@ -524,7 +595,8 @@ describe('대화 기록(sessionStorage)', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError'); });
     renderChat();
     await openChat(user);
-    expect(screen.getByText(CHAT_INTRO)).toBeInTheDocument();
+    expect(welcome()).toBeInTheDocument();
+    expect(answers()).toEqual([]);
   });
 
   it.each([
@@ -536,7 +608,7 @@ describe('대화 기록(sessionStorage)', () => {
     sessionStorage.setItem(CHAT_STORAGE_KEY, raw);
     renderChat();
     await openChat(user);
-    expect(screen.getByText(CHAT_INTRO)).toBeInTheDocument();
+    expect(welcome()).toBeInTheDocument();
     expect(answers()).toEqual([]);
   });
 
@@ -581,7 +653,8 @@ describe('대화 기록(sessionStorage)', () => {
     expect(Object.keys(answer)).not.toContain('facts');
     expect(Object.keys(answer)).not.toContain('navigate');
     expect(answer.links).toHaveLength(1);
-    expect(answer.sources).toHaveLength(1);
+    expect(Object.keys(answer)).not.toContain('sources');
+    expect(Object.keys(answer)).not.toContain('answer_source_ids');
     expect(answer.warnings).toHaveLength(0); // 개발 환경 경고는 서버가 더 이상 만들지 않는다
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('검토 대기 목록');
   });
@@ -598,7 +671,7 @@ describe('대화 기록(sessionStorage)', () => {
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toBeNull();
     await user.click(reset);
     expect(answers()).toEqual([]);
-    expect(screen.getByText(CHAT_INTRO)).toBeInTheDocument();
+    expect(welcome()).toBeVisible(); // 새 대화 뒤에도 환영 메시지가 다시 보인다
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).toBeNull();
     expect(dialog()).toBeVisible();
   });

@@ -219,6 +219,15 @@ def test_review_queue_scan_limit_reports_partial_reads_honestly() -> None:
     assert len(result.tables[0].rows) == 7 and result.tables[0].truncated is True
 
 
+def test_review_queue_headline_says_at_least_when_the_scan_was_partial() -> None:
+    """첫 줄의 건 수는 facts의 '조건에 맞는 검토 건 수'와 같다: 전부 훑지 못했으면 'N건 이상'이라 전체 개수처럼 말하지 않는다."""
+    many = [_qdoc(n) for n in range(1, 31)]
+    cut = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many), filter_scan_rows=7))
+    assert cut.headline == "조건(제안 판단 대기 제외)에 맞는 검토 대기는 7건 이상이에요."
+    full = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many[:5]), filter_scan_rows=5))
+    assert full.headline == "조건(제안 판단 대기 제외)에 맞는 검토 대기는 5건이에요."
+
+
 def test_review_queue_scan_limit_with_no_match_does_not_claim_there_is_none() -> None:
     many = [_qdoc(n, proposal="ready") for n in range(1, 31)] + [_qdoc(31, proposal=None)]
     result = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many), filter_scan_rows=10))

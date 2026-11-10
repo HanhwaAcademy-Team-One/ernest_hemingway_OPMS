@@ -18,7 +18,7 @@ from registry.contracts import ChatWarning
 
 log = logging.getLogger(__name__)
 
-TRUNCATED_MESSAGE = "결과가 많아 앞쪽 일부만 보여 줍니다."
+TRUNCATED_MESSAGE = "결과가 많아 앞쪽 일부만 보여 드려요."
 
 
 class SkillRegistry:

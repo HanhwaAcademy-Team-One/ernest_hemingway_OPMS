@@ -1,11 +1,10 @@
-// 대화 한 턴: 질문 말풍선 + 서버 답. 답은 문장·이동 버튼·경고·출처 한 줄만 그린다(표·사실 목록은 그리지 않는다).
+// 대화 한 턴: 질문 말풍선 + 서버 답. 답은 문장·이동 버튼·경고만 그린다(표·사실 목록·출처 줄은 그리지 않는다. 출처는 서버 응답에만 있다).
 // 판단은 서버가 했고 화면은 그리기만 한다. 서버·저장소의 문자열은 텍스트 노드로만 그린다(dangerouslySetInnerHTML 금지).
 // 답 문장은 줄바꿈과 `• ` 글머리가 읽히게 덩어리로 그린다(lib/chatText). 경고(TRUNCATED_RESULT 등)는 작은 글씨 한 줄이고,
-// 개발·평가 환경이라는 경고는 서버가 더 이상 만들지 않는다. 출처 한 줄은 끌 수 없다.
+// 개발·평가 환경이라는 경고는 서버가 더 이상 만들지 않는다.
 import type { ChatShownAnswer } from '../../lib/chatHistory';
 import { CHAT_BULLET, chatTextBlocks } from '../../lib/chatText';
 import { ChatLinks } from './ChatLinks';
-import { SourceLine } from './ChatSourceLine';
 import type { ChatGo } from './useChatGo';
 
 type Outcome = ChatShownAnswer['outcome'];
@@ -61,7 +60,6 @@ export function ChatAnswer({ answer, guardClick }: { answer: ChatShownAnswer; gu
           ))}
         </ul>
       )}
-      <SourceLine ids={answer.answer_source_ids} sources={answer.sources} />
     </article>
   );
 }

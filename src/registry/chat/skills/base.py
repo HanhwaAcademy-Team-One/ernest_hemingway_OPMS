@@ -2,7 +2,8 @@
 
 - SkillSpec: 계획 LLM이 보는 설명, 사용자에게 보이는 짧은 예시 질문(suggestion)과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
 - SkillContext: 실행에 필요한 읽기 통로·환경·행 수 상한·시계(테스트에서 고정한다)
-- SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다
+- SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다.
+  headline(선택)은 found 답의 첫 줄이다: 서버 값을 옮긴 해요체 한 줄이라 값 대조의 허용 집합에도 들어간다
 - SkillGuard: 이후 보안 검토 확장 지점(before에서 거절, after에서 결과 가공)
 """
 
@@ -66,6 +67,7 @@ class SkillResult:
     sources: list[ChatSource] = field(default_factory=list)
     warnings: list[ChatWarning] = field(default_factory=list)
     reason: str | None = None  # 사람이 읽는 짧은 사유(코드가 정한 문장)
+    headline: str | None = None  # found 코드 문장의 첫 줄(해요체 한 줄). 서버 값으로만 만들고 새로 판단하지 않는다. None이면 일반 문구를 쓴다
 
 
 class Skill(Protocol):

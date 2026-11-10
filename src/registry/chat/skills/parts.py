@@ -24,13 +24,14 @@ QUERY_REJECTED_CODES = frozenset({"CLASS_NOT_FOUND", "INVALID_CRITERIA", "SEARCH
 SEARCH_MODE_LABELS = {"all": "모든 조건 일치", "similar": "비슷한 부품(일부 조건만 맞아도)"}
 KIND_LABELS = {"equals": "같음", "range": "범위"}
 
+NO_CONDITION = "조건 없음"  # _cond가 입력 조건이 하나도 없을 때 내는 문구(헤드라인이 이 값으로 조건 유무를 가른다)
 ClassCode = str  # 클래스 코드 또는 이름(라벨). 스킬이 클래스 트리와 맞춰 코드로 바꾼다
 
 
 def _cond(*pairs: tuple[str, str | None]) -> str:
     """입력 조건을 그대로 되풀이하는 문구: "검색어 'M10', 클래스 'HexNut'". 값이 없는 조건은 뺀다."""
     shown = [f"{name} '{value}'" for name, value in pairs if value]
-    return ", ".join(shown) if shown else "조건 없음"
+    return ", ".join(shown) if shown else NO_CONDITION
 
 
 # ---------------------------------------------------------------- class_tree
@@ -63,7 +64,7 @@ class ClassTreeSkill(ReadSkill[ClassTreeArgs]):
                 return self._unresolved(draft, args.class_code, matches)
             roots = matches
         if not roots:
-            return draft.finish("empty", "등록된 클래스가 없습니다.")
+            return draft.finish("empty", "등록된 클래스가 없어요.")
         info = {node.code: (depth, parent) for node, depth, parent in flatten_classes(nodes)}
         flat = flatten_classes(roots)
         rows = [[n.code, n.label, info[n.code][1] or "-", info[n.code][0], yes_no(n.leaf), n.part_count] for n, _, _ in flat]
@@ -73,14 +74,14 @@ class ClassTreeSkill(ReadSkill[ClassTreeArgs]):
         draft.fact("등록 부품 수", sum(n.part_count for n in roots), counts)
         draft.table("클래스 계층", ["클래스 코드", "이름", "상위 클래스 코드", "깊이", "리프 여부", "등록 부품 수"], rows, sid=both)
         draft.link("parts", "등록 부품 목록 화면 열기")
-        return draft.finish()
+        return draft.finish(headline=f"클래스는 {len(flat)}개이고 등록 부품은 {sum(n.part_count for n in roots)}개예요.")
 
     @staticmethod
     def _unresolved(draft: Draft, text: str, matches: Sequence[ClassNode]) -> SkillResult:
         if not matches:
-            return draft.finish("empty", f"클래스 '{text}'을(를) 찾지 못했습니다. class_code 없이 전체 계층을 보세요.")
+            return draft.finish("empty", f"클래스 '{text}'을(를) 찾지 못했어요. class_code 없이 전체 계층을 보세요.")
         draft.table("후보 클래스", ["클래스 코드", "이름", "등록 부품 수"], [[n.code, n.label, n.part_count] for n in matches])
-        return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개입니다. 클래스 코드 중 하나로 다시 지정하세요.")
+        return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개예요. 클래스 코드 중 하나로 다시 지정해 주세요.")
 
 
 # ---------------------------------------------------------------- parts_list
@@ -115,9 +116,9 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         page = ctx.source.parts(q=args.q, class_code=code, page=args.page, size=page_size(ctx))
         cond = _cond(("검색어", args.q), ("클래스", args.class_code))
         if page.total == 0:
-            return draft.finish("empty", f"{cond}에 맞는 등록 부품이 없습니다. 검색어나 클래스를 바꿔 다시 물어보세요.")
+            return draft.finish("empty", f"{cond}에 맞는 등록 부품이 없어요. 검색어나 클래스를 바꿔 다시 물어보세요.")
         if not page.items:
-            return draft.finish("empty", f"{page.page}쪽에는 부품이 없습니다(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
+            return draft.finish("empty", f"{page.page}쪽에는 부품이 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("조건에 맞는 등록 부품 수", page.total)
         draft.fact("현재 쪽", page.page)
         draft.fact("이 쪽에 표시한 부품 수", len(page.items))
@@ -127,7 +128,14 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         for item in page.items:
             draft.ref("part", item.part_no)
         _link_parts(draft, [p.part_no for p in page.items])
-        return draft.finish()
+        return draft.finish(headline=_parts_headline(cond, page.total))
+
+
+def _parts_headline(cond: str, total: int) -> str:
+    """found 첫 줄: 조건에 맞는 등록 부품 수(서버의 total)."""
+    if cond == NO_CONDITION:
+        return f"등록 부품은 {total}건이에요."
+    return f"{cond}에 맞는 등록 부품은 {total}건이에요."
 
 
 def _link_parts(draft: Draft, part_nos: Sequence[str]) -> None:
@@ -158,7 +166,7 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
         draft = Draft(ctx, "part_master", "part_detail", "등록 부품 상세")
         part = ctx.source.part(args.part_no)
         if part is None:
-            return draft.finish("empty", f"품번 '{args.part_no}'에 해당하는 등록 부품이 없습니다. 품번을 확인하거나 '등록 부품 목록 알려줘'로 찾아볼 수 있습니다.")
+            return draft.finish("empty", f"품번 '{args.part_no}'에 해당하는 등록 부품이 없어요. 품번을 확인하거나 '등록 부품 목록 알려줘'로 찾아볼 수 있어요.")
         draft.fact("품번", part.part_no)
         draft.fact("이름", part.label)
         draft.fact("클래스", f"{part.class_label} ({part.class_code})")
@@ -173,7 +181,7 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
                 draft.ref("document", doc.doc_id)
         draft.ref("part", part.part_no)
         draft.link("part", f"{part.part_no} 부품 상세 열기", part.part_no)
-        return draft.finish()
+        return draft.finish(headline=f"{part.part_no} 부품은 {part.class_label} ({part.class_code}) 클래스예요.")
 
 
 # ---------------------------------------------------------------- part_search
@@ -225,7 +233,7 @@ class PartSearchSkill(ReadSkill[PartSearchArgs]):
         draft = Draft(ctx, "part_master", "part_search", "부품 속성 검색")
         props = ctx.source.search_properties(code)
         if props is None:
-            return draft.finish("empty", f"클래스 '{args.class_code}'의 검색 속성을 찾지 못했습니다.")
+            return draft.finish("empty", f"클래스 '{args.class_code}'의 검색 속성을 찾지 못했어요.")
         resolved = _resolve_properties(args.criteria, props)
         if isinstance(resolved, str):
             return _property_help(draft, ctx, resolved, props, args.class_code)
@@ -233,7 +241,7 @@ class PartSearchSkill(ReadSkill[PartSearchArgs]):
             body = PartSearchIn(class_code=code, criteria=[_criterion(c, key) for c, key in resolved], mode=args.mode,
                                 page=args.page, size=page_size(ctx))
         except ValidationError:
-            return draft.finish("empty", "검색 조건의 값이 비었거나 너무 깁니다. 값을 줄여 다시 물어보세요.")
+            return draft.finish("empty", "검색 조건의 값이 비었거나 너무 길어요. 값을 줄여 다시 물어보세요.")
         return self._search(draft, ctx, body)
 
     @staticmethod
@@ -243,7 +251,7 @@ class PartSearchSkill(ReadSkill[PartSearchArgs]):
         except ChatSourceError as exc:
             if exc.code not in QUERY_REJECTED_CODES:
                 raise
-            return draft.finish("empty", f"클래스 '{body.class_code}'에서 검색하지 못했습니다. {exc.message}")
+            return draft.finish("empty", f"클래스 '{body.class_code}'에서 검색하지 못했어요. {exc.message}")
         return _search_result(draft, ctx, page)
 
 
@@ -257,10 +265,10 @@ def _resolve_properties(criteria: Sequence[CriterionArg], props: Sequence[Search
     for criterion in criteria:
         found = _match_properties(props, criterion.property)
         if len(found) != 1:
-            kind = "여러 속성에 해당합니다" if found else "이 클래스의 검색 속성에 없습니다"
+            kind = "여러 속성에 해당해요" if found else "이 클래스의 검색 속성에 없어요"
             return f"속성 '{criterion.property}'은(는) {kind}."
         if (criterion.min is not None or criterion.max is not None) and "range" not in found[0].kinds:
-            return f"속성 '{found[0].label}'({found[0].prop_key})은(는) 범위 조건을 쓸 수 없습니다. 같음 조건으로 지정하세요."
+            return f"속성 '{found[0].label}'({found[0].prop_key})은(는) 범위 조건을 쓸 수 없어요. 같음 조건으로 지정해 주세요."
         out.append((criterion, found[0].prop_key))
     return out
 
@@ -270,7 +278,7 @@ def _property_help(draft: Draft, ctx: SkillContext, problem: str, props: Sequenc
     rows = [[p.prop_key, p.label, label_of(DATATYPE_LABELS, p.datatype), p.canonical_unit or "-",
              "·".join(label_of(KIND_LABELS, k) for k in p.kinds), yes_no(p.key)] for p in props]
     draft.table(f"'{class_text}'에서 검색에 쓸 수 있는 속성", ["속성 코드", "속성", "자료형", "기준 단위", "조건 종류", "핵심 속성"], rows)
-    return draft.finish("ambiguous", f"{problem} 속성 코드 중에서 골라 다시 지정하세요.")
+    return draft.finish("ambiguous", f"{problem} 속성 코드 중에서 골라 다시 지정해 주세요.")
 
 
 def _criterion(arg: CriterionArg, key: str) -> PartSearchCriterionIn:
@@ -287,9 +295,9 @@ def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage) -> Ski
     shown = ", ".join(c.display for c in page.criteria)
     if page.total == 0:
         hint = "비슷한 부품(mode=similar)으로 다시 찾아 보세요." if page.mode == "all" else "조건을 줄여 다시 물어보세요."
-        return draft.finish("empty", f"클래스 '{page.class_code}'에서 조건({shown})에 맞는 등록 부품이 없습니다. {hint}")
+        return draft.finish("empty", f"클래스 '{page.class_code}'에서 조건({shown})에 맞는 등록 부품이 없어요. {hint}")
     if not page.items:
-        return draft.finish("empty", f"{page.page}쪽에는 부품이 없습니다(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
+        return draft.finish("empty", f"{page.page}쪽에는 부품이 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
     draft.fact("검색 클래스", page.class_code)
     draft.fact("검색 방식", SEARCH_MODE_LABELS.get(page.mode, page.mode))
     draft.fact("일치한 부품 수", page.total)
@@ -304,7 +312,8 @@ def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage) -> Ski
     for hit in page.items:
         draft.ref("part", hit.part_no)
     _link_parts(draft, [h.part_no for h in page.items])
-    return draft.finish()
+    kind = "조건에 맞는" if page.mode == "all" else "비슷한"
+    return draft.finish(headline=f"{kind} 부품은 {page.total}건이에요.")
 
 
 def _matched(matches: Sequence[PartSearchMatchView], labels: dict[str, str]) -> str:

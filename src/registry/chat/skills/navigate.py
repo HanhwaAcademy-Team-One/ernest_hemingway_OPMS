@@ -14,6 +14,7 @@ from typing import get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from registry.chat.korean import with_object
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, page_size, resolve_ref
 from registry.chat.skills.labels import SCREEN_TITLES
@@ -33,6 +34,7 @@ DETAIL_KINDS: dict[str, ChatSourceKind] = {
     "review": "registry_state", "document_split": "registry_state", "part": "part_master",
     "ontology_version": "ontology", "ontology_proposal": "ontology",
 }
+OPEN_SUFFIX = " 열기"  # 링크 라벨의 끝말(헤드라인이 대상 이름만 쓰려고 뗀다)
 ALL_PROPOSAL_STATUSES: list[str] = list(get_args(ProposalStatus))
 
 
@@ -74,15 +76,15 @@ def _open(draft: Draft, screen: ChatScreen, label: str, target_id: str | None) -
     """이동 대상 사실 하나와 링크 하나를 낸다."""
     draft.fact("이동 대상", SCREEN_TITLES[screen])
     draft.link(screen, label, target_id)
-    return draft.finish()
+    return draft.finish(headline=f"{with_object(label.removesuffix(OPEN_SUFFIX))} 열 수 있어요.")
 
 
 def _not_found(draft: Draft, screen: ChatScreen, ref: str, hint: str) -> SkillResult:
-    return draft.finish("empty", f"{SCREEN_TITLES[screen]} 대상 '{ref}'을(를) 찾지 못했습니다. {hint}")
+    return draft.finish("empty", f"{SCREEN_TITLES[screen]} 대상 '{ref}'을(를) 찾지 못했어요. {hint}")
 
 
 def _open_review(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
-    hint = "'검토 대기 알려줘'로 검토 대기 목록을 확인할 수 있습니다."
+    hint = "'검토 대기 알려줘'로 검토 대기 목록을 확인할 수 있어요."
     review_id = resolve_ref(draft, ctx.source.resolve_review, ref, "검토 건", hint)
     if isinstance(review_id, SkillResult):
         return review_id
@@ -94,13 +96,13 @@ def _open_review(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
 
 
 def _open_split(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
-    hint = "'문서 목록 알려줘'로 문서 목록을 확인할 수 있습니다."
+    hint = "'문서 목록 알려줘'로 문서 목록을 확인할 수 있어요."
     doc_id = resolve_ref(draft, ctx.source.resolve_document, ref, "문서", hint)
     if isinstance(doc_id, SkillResult):
         return doc_id
     split = ctx.source.split(doc_id)
     if split is None:
-        return draft.finish("empty", f"문서 '{ref}'에는 분할 확인 화면이 없습니다. 처리 현황에서 문서를 확인해 보세요.")
+        return draft.finish("empty", f"문서 '{ref}'에는 분할 확인 화면이 없어요. 처리 현황에서 문서를 확인해 보세요.")
     draft.ref("document", doc_id)
     return _open(draft, "document_split", f"{split.doc_no} 분할 확인 화면 열기", doc_id)
 
@@ -108,7 +110,7 @@ def _open_split(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
 def _open_part(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
     part = ctx.source.part(ref)
     if part is None:
-        return _not_found(draft, "part", ref, "품번을 확인하거나 '등록된 부품 목록 보여줘'로 찾아볼 수 있습니다.")
+        return _not_found(draft, "part", ref, "품번을 확인하거나 '등록된 부품 목록 보여줘'로 찾아볼 수 있어요.")
     draft.ref("part", part.part_no)
     return _open(draft, "part", f"{part.part_no} 부품 상세 열기", part.part_no)
 
@@ -116,7 +118,7 @@ def _open_part(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
 def _open_version(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
     view = ctx.source.ontology_version(ref)
     if view is None:
-        return _not_found(draft, "ontology_version", ref, "'현재 온톨로지 버전 알려줘'로 버전을 확인할 수 있습니다.")
+        return _not_found(draft, "ontology_version", ref, "'현재 온톨로지 버전 알려줘'로 버전을 확인할 수 있어요.")
     version = view.summary.version
     draft.ref("ontology_version", version)
     return _open(draft, "ontology_version", f"스키마 {version} 화면 열기", version)
@@ -124,7 +126,7 @@ def _open_version(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
 
 def _open_proposal(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
     if not _proposal_exists(ctx, ref):
-        return _not_found(draft, "ontology_proposal", ref, "'온톨로지 제안 목록 알려줘'로 제안을 확인할 수 있습니다.")
+        return _not_found(draft, "ontology_proposal", ref, "'온톨로지 제안 목록 알려줘'로 제안을 확인할 수 있어요.")
     draft.ref("proposal", ref)
     return _open(draft, "ontology_proposal", "온톨로지 제안 화면 열기", ref)
 

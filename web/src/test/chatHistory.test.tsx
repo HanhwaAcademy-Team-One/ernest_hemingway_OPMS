@@ -41,11 +41,30 @@ describe('saveTurns·loadTurns', () => {
     expect(full.tables.length).toBeGreaterThan(0);
     saveTurns([{ question: 'q', answer: full }]);
     const raw = JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) ?? 'null') as { answer: Record<string, unknown> }[];
-    expect(Object.keys(raw[0]?.answer ?? {}).sort()).toEqual(
-      ['answer', 'answer_source_ids', 'links', 'outcome', 'references', 'skill_ids', 'sources', 'warnings']
-    );
+    expect(Object.keys(raw[0]?.answer ?? {}).sort()).toEqual(['answer', 'links', 'outcome', 'references', 'skill_ids', 'warnings']);
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toContain(full.facts[0]?.label ?? '__none__');
     expect(Object.keys(toShownAnswer(full))).not.toContain('tables');
+  });
+
+  it('저장물에 출처(sources·answer_source_ids)가 없고, 옛 저장물에 있어도 읽을 때 버린다', () => {
+    const full = found();
+    expect(full.sources.length).toBeGreaterThan(0);
+    expect(full.answer_source_ids.length).toBeGreaterThan(0);
+    saveTurns([turn('q')]);
+    const saved = sessionStorage.getItem(CHAT_STORAGE_KEY) ?? '';
+    expect(saved).not.toContain('answer_source_ids');
+    expect(saved).not.toContain('"sources"');
+    expect(saved).not.toContain(full.sources[0]?.label ?? '__none__');
+    // 옛 저장물(출처가 든 것, 또는 모양이 틀린 출처)도 읽히고 출처는 무시한다
+    sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify([
+      { question: 'old', answer: full }, { question: 'broken', answer: { ...full, sources: 'x', answer_source_ids: 3 } }
+    ]));
+    const got = loadTurns();
+    expect(got.map((t) => t.question)).toEqual(['old', 'broken']);
+    for (const t of got) {
+      expect(Object.keys(t.answer)).not.toContain('sources');
+      expect(Object.keys(t.answer)).not.toContain('answer_source_ids');
+    }
   });
 
   it('예전 형식(facts·tables가 든 저장물)도 읽되 그 값은 버린다', () => {

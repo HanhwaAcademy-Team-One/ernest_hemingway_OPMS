@@ -2,9 +2,10 @@
 
 - ChatPlan: 질문의 키워드 → 스킬 매핑. 매핑 표는 코드가 아니라 data/chat/demo_plan.yaml 한 파일이다(규칙은 데이터에서 읽는다).
 - ChatTalkDraft: 인사·잡담이면 정해 둔 인사, 범위 밖이면 정해 둔 정중한 거절 문장(둘 다 data/chat/demo_plan.yaml).
+  문장 속 에이전트 이름은 자리표시자 `{agent_name}`(이름)·`{agent_name_copula}`(이름+예요/이에요)·`{agent_name_topic}`(이름+은/는)으로 두고 설정의 agent_name으로 채운다.
 - ChatAnswerDraft: 프롬프트의 facts를 `• 라벨: 값` 줄로 옮기고(preview의 max_facts개까지, 나머지는 `• 외 N개 항목`), 표는 첫 열 값을
   max_rows개까지 `• 이름: 값들 외 N건` 줄로 보여 준다. 첫 줄은 결론 한 문장, 글머리 앞뒤는 빈 줄 하나(코드 문장과 같은 뼈대 compose).
-  표를 가리키지 않고, 이동 버튼(links)이 있을 때만 버튼을 안내한다.
+  표를 가리키지 않고, 이동 버튼(links)이 있을 때만 버튼을 안내한다. 첫 줄은 프롬프트의 headline(스킬이 서버 값으로 만든 문장)이 있으면 그것이다.
   값은 facts·tables에 있는 것과 코드가 계산해 프롬프트에 실어 준 파생 값(extra_*)뿐이라 값 대조(verify.py)를 통과한다.
 - 같은 입력이면 같은 출력이다(시계·난수 없음). 실제 LLM의 판단이 아니라 화면·흐름 확인용이다.
 - 프롬프트 변수 블록은 JSON 배열이라(llm.json_array) 구획 태그 사이를 JSON으로 읽는다. 카탈로그에 없는 스킬은 고르지 않는다.
@@ -26,11 +27,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from registry.chat.answering import (
     EMPTY_TABLE_NOTE, FOUND_EMPTY_HEADLINE, FOUND_HEADLINE, LINK_SENTENCE, ChatAnswerDraft, ChatTalkDraft, compose, display,
 )
+from registry.chat.korean import with_copula, with_topic
 from registry.chat.planning import ChatPlan, SkillCall
+from registry.chat.settings import load_chat_settings
 from registry.config import PROJECT_ROOT
 
 DEMO_PLAN_PATH = PROJECT_ROOT / "data" / "chat" / "demo_plan.yaml"
 TAG_BLOCK = r"<{tag}>\s*(.*?)\s*</{tag}>"
+# demo_plan.yaml 답 문장의 이름 자리표시자(이름 / 이름+예요·이에요 / 이름+은·는)
+AGENT_NAME_TOKEN, AGENT_NAME_COPULA_TOKEN, AGENT_NAME_TOPIC_TOKEN = "{agent_name}", "{agent_name_copula}", "{agent_name_topic}"
 
 
 class DemoRule(BaseModel):
@@ -49,6 +54,7 @@ class DemoPlanFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     unsupported_keywords: list[str]
+    identity_keywords: list[str] = Field(default_factory=list)  # 이름·정체를 묻는 말. 조회 규칙("뭐야" 등)보다 먼저 인사로 간다
     chitchat_keywords: list[str]
     chitchat_reply: str
     unsupported_reply: str
@@ -109,6 +115,8 @@ def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[
     wants = any(k in question for k in plan.navigation_keywords)
     if any(k in question for k in plan.unsupported_keywords):
         return ChatPlan(intent="unsupported", calls=[], wants_navigation=False)
+    if any(k in question for k in plan.identity_keywords):
+        return ChatPlan(intent="chitchat", calls=[], wants_navigation=False)
     for rule in plan.rules:
         applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only)
         args = rule_args(rule, question, history) if applies else None
@@ -131,8 +139,15 @@ def table_bullet(table: dict[str, Any], max_rows: int) -> str:
     return f"{table['title']}: {shown}" + (f" 외 {extra}건" if extra else "")
 
 
+def fill_agent_name(reply: str, agent_name: str) -> str:
+    """답 문장의 이름 자리표시자를 채운다(이름 뒤 조사는 받침에 맞춘다)."""
+    filled = reply.replace(AGENT_NAME_COPULA_TOKEN, with_copula(agent_name)).replace(AGENT_NAME_TOPIC_TOKEN, with_topic(agent_name))
+    return filled.replace(AGENT_NAME_TOKEN, agent_name)
+
+
 def draft_for(text: str) -> ChatAnswerDraft:
-    """facts를 `• 라벨: 값` 줄로, 표는 첫 열 값 미리 보기 줄로. 한도는 프롬프트의 preview 블록이 정한다(표를 가리키지 않는다)."""
+    """facts를 `• 라벨: 값` 줄로, 표는 첫 열 값 미리 보기 줄로. 한도는 프롬프트의 preview 블록이 정한다(표를 가리키지 않는다).
+    첫 줄은 프롬프트의 headline 블록(스킬이 서버 값으로 만든 문장)이 있으면 그것이다."""
     preview = (block_items(text, "preview") or [{"max_facts": 0, "extra_facts": 0, "max_rows": 0}])[0]
     facts = block_items(text, "facts")[:preview["max_facts"]]
     bullets = [f"{f['label']}: {display(f['value'])}" for f in facts]
@@ -140,7 +155,8 @@ def draft_for(text: str) -> ChatAnswerDraft:
     if extra and bullets:
         bullets.append(f"외 {extra}개 항목")
     bullets.extend(table_bullet(table, preview["max_rows"]) for table in block_items(text, "tables"))
-    head = FOUND_HEADLINE if bullets else FOUND_EMPTY_HEADLINE
+    headlines = block_items(text, "headline")
+    head = str(headlines[0]["headline"]) if headlines else (FOUND_HEADLINE if bullets else FOUND_EMPTY_HEADLINE)
     closing = [LINK_SENTENCE] if block_items(text, "links") else []
     return ChatAnswerDraft(answer=compose([head], bullets, closing))
 
@@ -148,8 +164,9 @@ def draft_for(text: str) -> ChatAnswerDraft:
 class DemoChatLLM:
     """LLM Protocol 구현(with_structured_output). ChatPlan·ChatAnswerDraft·ChatTalkDraft만 지원한다."""
 
-    def __init__(self, plan: DemoPlanFile | None = None) -> None:
+    def __init__(self, plan: DemoPlanFile | None = None, agent_name: str | None = None) -> None:
         self.plan = plan or load_demo_plan()
+        self.agent_name = agent_name if agent_name is not None else load_chat_settings(environ={}).agent_name  # 기본은 chat_settings.yaml의 이름
 
     def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Runnable[Any, Any]:
         if schema is ChatPlan:
@@ -170,7 +187,8 @@ class DemoChatLLM:
     def _talk(self, messages: Any) -> ChatTalkDraft:
         kinds = block_items(user_text(messages), "kind")
         kind = kinds[0]["kind"] if kinds else "unsupported"
-        return ChatTalkDraft(answer=self.plan.chitchat_reply if kind == "chitchat" else self.plan.unsupported_reply)
+        reply = self.plan.chitchat_reply if kind == "chitchat" else self.plan.unsupported_reply
+        return ChatTalkDraft(answer=fill_agent_name(reply, self.agent_name))
 
     def _answer(self, messages: Any) -> ChatAnswerDraft:
         return draft_for(user_text(messages))
