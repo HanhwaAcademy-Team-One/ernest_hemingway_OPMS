@@ -1,0 +1,106 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b3",
+        "quote": "내치와샤"
+      }
+    ],
+    "reason": "품명이 내치와샤(안쪽 톱니 와셔)다. 톱니가 안쪽에 있는 톱니와셔다.",
+    "class_code": "ToothLockWasher",
+    "distinguishing_found": [
+      {
+        "prop_key": "toothType",
+        "quote": {
+          "block_id": "b3",
+          "quote": "내치와샤"
+        }
+      }
+    ],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M10",
+          "unit": null,
+          "raw_text": "M10",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "innerDiameter",
+          "presence": "stated",
+          "value": "10.5",
+          "unit": "mm",
+          "raw_text": "10.5 mm",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "outerDiameter",
+          "presence": "stated",
+          "value": "17.5",
+          "unit": "mm",
+          "raw_text": "17.5 mm",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "thickness",
+          "presence": "stated",
+          "value": "0.8",
+          "unit": "mm",
+          "raw_text": "0.8 mm",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SUS304",
+          "unit": null,
+          "raw_text": "SUS304",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated",
+          "value": "생지",
+          "unit": null,
+          "raw_text": "생지",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "toothType",
+          "presence": "stated",
+          "value": "내치",
+          "unit": null,
+          "raw_text": "내치와샤",
+          "block_id": "b3",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "품명의 '내치'"
+        }
+      ],
+      "supplier_part_no": null
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+{
+  "source": "spec_13_wing_nut_spec.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "WingNut",
+  "props": {
+    "threadSize": "M10",
+    "pitch": 1.5,
+    "material": "SUS304",
+    "surfaceTreatment": "Plain",
+    "nutHeight": null,
+    "strengthGrade": null,
+    "wingSpan": 50.0
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "세로형 항목·값 표",
+    "날개 폭이 적힌 규격 사양서(선택 속성이라 있으면 읽는다)",
+    "강도 등급이 없어도 필수 오류가 아니다(나비너트만 Nut의 필수를 덮어쓴다)",
+    "나비너트에는 이면폭 속성이 없다(이면폭은 육각너트·육각플랜지너트에만, D34)",
+    "피치 생략 → 보통 나사 1.5mm(D28), 생지 → 무처리"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 9,
+        "must_contain": [
+          {
+            "block_id": "b1",
+            "text_has": "제품 사양서 · 나비너트"
+          },
+          {
+            "block_id": "b4",
+            "text_has": "항목=품명 | 값=나비너트"
+          },
+          {
+            "block_id": "b5",
+            "text_has": "항목=나사 규격 | 값=M10"
+          },
+          {
+            "block_id": "b6",
+            "text_has": "항목=재질 | 값=SUS304"
+          },
+          {
+            "block_id": "b7",
+            "text_has": "항목=표면처리 | 값=생지"
+          },
+          {
+            "block_id": "b8",
+            "text_has": "항목=날개 폭 | 값=50 mm"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": "WingNut",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "doc_supplier_part_no": null,
+        "attempts": {
+          "0": {
+            "wingSpan": {
+              "presence": "stated",
+              "value": "50"
+            },
+            "strengthGrade": {
+              "presence": "not_found",
+              "value": null
+            }
+          }
+        }
+      },
+      "issues_by_stage": {
+        "map_class": []
+      }
+    },
+    "normalize": {
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0
+      },
+      "normalize": {
+        "threadSize": {
+          "value": "M10",
+          "unit": null,
+          "raw_value": "M10",
+          "raw_unit": null
+        },
+        "pitch": {
+          "value": 1.5,
+          "unit": "mm",
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "material": {
+          "value": "SUS304",
+          "unit": null,
+          "raw_value": "SUS304",
+          "raw_unit": null
+        },
+        "surfaceTreatment": {
+          "value": "Plain",
+          "unit": null,
+          "raw_value": "생지",
+          "raw_unit": null
+        },
+        "nutHeight": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "wingSpan": {
+          "value": 50.0,
+          "unit": "mm",
+          "raw_value": "50",
+          "raw_unit": "mm"
+        }
+      },
+      "issues_by_stage": {
+        "normalize": [],
+        "validate": []
+      }
+    },
+    "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
+      "dedupe": [],
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}

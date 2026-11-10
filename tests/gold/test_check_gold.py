@@ -34,7 +34,7 @@ def test_plan_methods_come_from_the_split_model() -> None:
 def test_repository_gold_passes() -> None:
     stems, errors = check_gold.check()
     assert errors == []
-    assert len(stems) == 11  # 단일 형식 9(spec_11은 KAN-115) + 다중 후보 형식 2(spec_09·spec_10)
+    assert len(stems) == 14  # 단일 형식 12(spec_11은 KAN-115, spec_12~14는 KAN-121) + 다중 후보 형식 2(spec_09·spec_10)
 
 
 @pytest.fixture
