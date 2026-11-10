@@ -584,9 +584,9 @@ cases:
     expect:
       skill_ids: [supplier_stats]
       outcome: found
-      facts_substring: ["가상 협력사 B: 1개"]
-      facts_absent: ["HB-0830"]
-    basis: ["data/seed/suppliers.yaml 협력사 A·B, data/seed/parts.yaml: P-00000000001만 SupplierB 연결(HB-0830) → B 1개, A 0개. 협력사 품번 값은 싣지 않는다(KAN-130)"]
+      facts_substring: ["SupplierB: 1개"]
+      facts_absent: ["HB-0830", "가상 협력사"]
+    basis: ["data/seed/suppliers.yaml 협력사 A·B, data/seed/parts.yaml: P-00000000001만 SupplierB 연결(HB-0830) → B 1개, A 0개. 협력사 품번 값은 싣지 않고, 협력사 이름은 설정(skills.supplier_names, 기본 꺼짐)이 꺼져 있어 코드(SupplierB)로만 말한다(KAN-130)"]
 
   - id: part-origin-seed
     questions: ["P-00000000001은 어떻게 등록된 부품이야?"]

@@ -66,6 +66,27 @@ def test_one_supplier_by_code_or_name_case_insensitive() -> None:
         assert table(result) == [["ACME", "에이스볼트", 3, 2]] and facts(result)["협력사 수"] == 1
 
 
+def test_supplier_names_are_hidden_when_the_setting_is_off() -> None:
+    """설정 skills.supplier_names가 꺼지면(기본) 협력사 이름은 사실·표·문장 어디에도 없고 코드만 나온다."""
+    result = run({}, supplier_names=False)
+    f = facts(result)
+    assert f["협력사별 연결 부품 수"] == "NOVA: 5개 · ACME: 2개 · MIDI: 2개 · ZERO: 0개"
+    assert result.tables[0].columns == ["협력사 코드", "연결된 협력사 품번 수", "연결 부품 수"]
+    assert table(result) == [["NOVA", 5, 5], ["ACME", 3, 2], ["MIDI", 2, 2], ["ZERO", 0, 0]]
+    dumped = result.model_dump_json() if hasattr(result, "model_dump_json") else str(result)
+    assert not any(row.name in dumped for row in ROWS) and not any(row.name in (result.headline or "") for row in ROWS)
+    one = run({"supplier": "ACME"}, supplier_names=False)
+    assert one.outcome == "found" and one.headline == "ACME에 연결된 부품은 2개예요." and table(one) == [["ACME", 3, 2]]
+
+
+def test_a_supplier_name_does_not_match_when_names_are_hidden() -> None:
+    """이름을 숨기면 이름으로 협력사 존재를 확인할 수도 없다(코드로만 찾는다)."""
+    result = run({"supplier": "에이스볼트"}, supplier_names=False)
+    assert result.outcome == "empty" and "에이스볼트" in (result.reason or "")
+    assert result.tables[0].columns == ["협력사 코드", "연결된 협력사 품번 수", "연결 부품 수"]
+    assert "코드로" in (result.reason or "") and "이름" not in (result.reason or "").replace("에이스볼트", "")
+
+
 def test_unknown_supplier_is_empty_and_lists_the_known_ones() -> None:
     result = run({"supplier": "없는곳"})
     assert result.outcome == "empty" and "없는곳" in (result.reason or "")

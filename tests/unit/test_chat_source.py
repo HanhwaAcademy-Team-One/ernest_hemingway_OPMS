@@ -564,7 +564,8 @@ def test_new_part_reads_end_to_end_through_the_default_service(reviewed: tuple[A
 
     suppliers = service.ask(ChatAskIn(question="협력사별로 연결된 부품이 몇 개야?"))
     assert suppliers.outcome == "found" and suppliers.skill_ids == ["supplier_stats"]
-    assert "가상 협력사 B: 1개" in {f.label: f.value.value for f in suppliers.facts}["협력사별 연결 부품 수"]
+    shown = {f.label: f.value.value for f in suppliers.facts}["협력사별 연결 부품 수"]
+    assert "SupplierB: 1개" in shown and "가상 협력사" not in shown  # 기본 설정(skills.supplier_names=false)은 협력사 코드만 보인다
     assert "HB-0830" not in suppliers.model_dump_json()
 
     origin = service.ask(ChatAskIn(question=f"{SEED_PART} 출처 알려줘"))

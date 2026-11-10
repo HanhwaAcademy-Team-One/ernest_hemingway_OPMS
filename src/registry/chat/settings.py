@@ -82,6 +82,7 @@ class ChatSkillsSettings(_Section):
             raise ValueError(f"skills.batch_max_parts({self.batch_max_parts})가 compare_max_parts({self.compare_max_parts})보다 작다")
         return self
     extreme_max_limit: int = Field(ge=1, le=EXTREME_LIMIT_SCHEMA_MAX, strict=True)  # part_extreme이 한 번에 찾는 부품 수(상위 N개) 상한
+    supplier_names: bool = Field(strict=True)  # supplier_stats가 협력사 이름을 보여 줄지(false면 협력사 코드만, 협력사 품번 값은 켜도 싣지 않는다)
     quote_max_chars: int = Field(ge=1, strict=True)  # 사람이 적은 글(반려 메모 등)·문서에서 온 문장을 사실에 싣는 글자 수 상한(넘으면 자르고 …을 붙인다)
     mates_scan_parts: int = Field(ge=1, le=MATES_SCAN_SCHEMA_MAX, strict=True)  # part_mates가 상대 분류마다 짝인지 판정하려고 읽는 후보 부품 수 상한(넘으면 앞쪽만 판정했다고 알린다)
     mates_max_shown: int = Field(ge=1, le=MATES_LIMIT_SCHEMA_MAX, strict=True)  # part_mates가 상대 분류마다 보여 주는 맞는 부품 수 상한(인자 limit의 기본이자 최대)

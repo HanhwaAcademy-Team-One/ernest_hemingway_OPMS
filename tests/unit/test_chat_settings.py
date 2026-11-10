@@ -18,6 +18,7 @@ from registry.chat.settings import (
 )
 from registry.config import PROJECT_ROOT, load_settings
 from registry.contracts import CHAT_HISTORY_TURNS_MAX, CHAT_QUESTION_MAX, CHAT_SKILLS_MAX
+from registry.chat.skills.base import SkillContext
 from tests.conftest import TEST_ENV
 
 RAW = yaml.safe_load(CHAT_SETTINGS_PATH.read_text(encoding="utf-8"))
@@ -49,6 +50,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.skills.compare_max_parts, s.skills.batch_max_parts) == (6, 20)  # KAN-130
     assert s.skills.extreme_max_limit == 10  # KAN-130 S5: part_extreme이 한 번에 찾는 부품 수 상한
     assert (s.skills.mates_scan_parts, s.skills.mates_max_shown) == (100, 10)  # KAN-130 S7: part_mates가 판정하려고 읽는 후보 수·분류마다 보이는 부품 수 상한
+    assert s.skills.supplier_names is False  # KAN-130: supplier_stats가 협력사 이름을 보이지 않는다(기본 꺼짐, 코드만)
     assert s.skills.quote_max_chars == 200  # KAN-130: review_outcome이 사람이 적은 글을 사실에 싣는 글자 수 상한
     assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
@@ -287,4 +289,5 @@ def test_skill_context_fakes_match_the_settings_values() -> None:
     assert ctx.history_scan_reviews == s.skills.history_scan_reviews
     assert (ctx.compare_max_parts, ctx.batch_max_parts) == (s.skills.compare_max_parts, s.skills.batch_max_parts)
     assert ctx.extreme_max_limit == s.skills.extreme_max_limit
+    assert SkillContext(source=None, environment="development", max_rows=20, now=lambda: None).supplier_names is False  # 안전한 기본: 협력사 이름 숨김
     assert (ctx.mates_scan_parts, ctx.mates_max_shown) == (s.skills.mates_scan_parts, s.skills.mates_max_shown)

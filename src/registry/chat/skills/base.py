@@ -64,6 +64,7 @@ class SkillContext:
     extreme_max_limit: int | None = None  # part_extreme이 한 번에 찾는 부품 수 상한(settings.skills.extreme_max_limit). None이면 max_rows
     mates_scan_parts: int | None = None  # part_mates가 상대 분류마다 판정하려고 읽는 후보 부품 수 상한(settings.skills.mates_scan_parts). None이면 filter_scan_rows 또는 max_rows
     mates_max_shown: int | None = None  # part_mates가 상대 분류마다 보여 주는 맞는 부품 수 상한(settings.skills.mates_max_shown). None이면 max_rows
+    supplier_names: bool = False  # supplier_stats가 협력사 이름을 싣는가(settings.skills.supplier_names). 기본은 협력사 코드만
     quote_max_chars: int | None = None  # 사람이 적은 글(검토 메모)·문서에서 온 문장을 사실에 싣는 글자 수 상한(settings.skills.quote_max_chars). None이면 자르지 않는다(서버가 이미 자른 길이)
 
 

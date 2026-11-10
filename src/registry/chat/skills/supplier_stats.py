@@ -2,7 +2,7 @@
 
 읽기 전용이고 ChatReadSource.supplier_part_counts()만 쓴다. 협력사 품번 값(문서에서 읽은 값 포함)은 읽지도 싣지도 않는다(원칙 16).
 싣는 것은 협력사 코드·이름과 두 개수(연결된 협력사 품번 수, 그 품번이 가리키는 서로 다른 우리 품번 수)다.
-협력사 이름은 비교 축이라 싣는다(협력사 품번 값과 다르다). 협력사·클래스 이름으로 분기하지 않고 입력 문자열을 읽은 목록과 맞춰 볼 뿐이다(원칙 1).
+협력사 이름은 설정(skills.supplier_names)이 켜져 있을 때만 싣는다(기본 꺼짐: 협력사 코드만). 협력사·클래스 이름으로 분기하지 않고 입력 문자열을 읽은 목록과 맞춰 볼 뿐이다(원칙 1).
 """
 
 from __future__ import annotations
@@ -42,12 +42,12 @@ class SupplierStatsSkill(ReadSkill[SupplierStatsArgs]):
             return draft.finish("empty", "등록된 협력사가 없어요.")
         chosen = rows
         if args.supplier is not None:
-            chosen = match_text(rows, args.supplier, lambda r: r.supplier, lambda r: r.name)
+            chosen = match_text(rows, args.supplier, lambda r: r.supplier, (lambda r: r.name) if ctx.supplier_names else (lambda r: r.supplier))
             if not chosen:
-                self._table(draft, rows)
-                return draft.finish("empty", f"협력사 '{args.supplier}'을(를) 찾지 못했어요. 아래 협력사 코드나 이름으로 다시 물어보세요.")
+                self._table(draft, rows, ctx)
+                return draft.finish("empty", f"협력사 '{args.supplier}'을(를) 찾지 못했어요. 아래 협력사 {'코드나 이름' if ctx.supplier_names else '코드'}로 다시 물어보세요.")
             if len(chosen) > 1:
-                self._table(draft, chosen)
+                self._table(draft, chosen, ctx)
                 return draft.finish("ambiguous", f"'{args.supplier}'에 해당하는 협력사가 여러 곳이에요. 협력사 코드 중 하나로 다시 지정해 주세요.")
         ordered = sorted(chosen, key=lambda r: (-r.part_count, r.supplier))
         linked = [r for r in ordered if r.part_count]
@@ -55,29 +55,34 @@ class SupplierStatsSkill(ReadSkill[SupplierStatsArgs]):
         draft.fact("연결된 부품이 있는 협력사 수", len(linked))
         draft.fact("연결 부품 수 합계", sum(r.part_count for r in ordered))  # 한 품번이 여러 협력사에 걸리면 겹쳐 센다(협력사별 수의 합)
         shown = ctx.preview_rows or ctx.max_rows
-        draft.fact("협력사별 연결 부품 수", _join(ordered, shown))
-        self._table(draft, ordered)
+        draft.fact("협력사별 연결 부품 수", _join(ordered, shown, ctx.supplier_names))
+        self._table(draft, ordered, ctx)
         draft.link("parts", "등록 부품 목록 화면 열기")
-        return draft.finish(headline=self._headline(ordered, args.supplier is not None))
+        return draft.finish(headline=self._headline(ordered, args.supplier is not None, ctx.supplier_names))
 
     @staticmethod
-    def _table(draft: Draft, rows: Sequence[SupplierPartCount]) -> None:
+    def _table(draft: Draft, rows: Sequence[SupplierPartCount], ctx: SkillContext) -> None:
         ordered = sorted(rows, key=lambda r: (-r.part_count, r.supplier))
-        draft.table("협력사별 연결 부품 수", ["협력사 코드", "협력사", "연결된 협력사 품번 수", "연결 부품 수"],
-                    [[r.supplier, r.name, r.supplier_part_count, r.part_count] for r in ordered])
+        if ctx.supplier_names:
+            draft.table("협력사별 연결 부품 수", ["협력사 코드", "협력사", "연결된 협력사 품번 수", "연결 부품 수"],
+                        [[r.supplier, r.name, r.supplier_part_count, r.part_count] for r in ordered])
+            return
+        draft.table("협력사별 연결 부품 수", ["협력사 코드", "연결된 협력사 품번 수", "연결 부품 수"],
+                    [[r.supplier, r.supplier_part_count, r.part_count] for r in ordered])
 
     @staticmethod
-    def _headline(rows: Sequence[SupplierPartCount], single: bool) -> str:
+    def _headline(rows: Sequence[SupplierPartCount], single: bool, names: bool) -> str:
         if single:
             row = rows[0]
-            return f"{row.name}({row.supplier})에 연결된 부품은 {row.part_count}개예요."
+            who = f"{row.name}({row.supplier})" if names else row.supplier
+            return f"{who}에 연결된 부품은 {row.part_count}개예요."
         total = sum(r.part_count for r in rows)
         return f"협력사 {len(rows)}곳에 연결된 부품은 협력사별 합계로 {total}개예요."
 
 
-def _join(rows: Sequence[SupplierPartCount], limit: int) -> str:
-    """'협력사A: 5개 · 협력사B: 2개 · 외 N곳'. limit곳까지 보이고 나머지는 '외 N곳'으로 줄인다."""
-    parts = [f"{r.name}: {r.part_count}개" for r in rows[:limit]]
+def _join(rows: Sequence[SupplierPartCount], limit: int, names: bool) -> str:
+    """'협력사A: 5개 · 협력사B: 2개 · 외 N곳'(이름을 숨기면 협력사 코드). limit곳까지 보이고 나머지는 '외 N곳'으로 줄인다."""
+    parts = [f"{r.name if names else r.supplier}: {r.part_count}개" for r in rows[:limit]]
     if len(rows) > limit:
         parts.append(f"외 {len(rows) - limit}곳")
     return SEPARATOR.join(parts)
