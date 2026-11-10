@@ -53,7 +53,9 @@ const entries = () => screen.getAllByRole('listitem').filter((li) => li.getAttri
 describe('결정 이력 패널', () => {
   it('검토 대기가 아닌 상태에서는 이력을 펼친 채로 그리고, 등록 건이면 이력 응답의 part_no로 부품 상세 링크를 둔다', async () => {
     openReview(finished('registered', 'P-00000000001'), historyReply(registeredHistory));
-    await screen.findByText(/검토 대기 상태가 아닙니다/);
+    // 상태 안내 상자는 없앴고(KAN-114) 처리 현황으로 돌아가는 단추만 남는다
+    expect(await screen.findByRole('link', { name: '처리 현황 보기' })).toHaveAttribute('href', '/documents');
+    expect(screen.queryByText(/검토 대기 상태가 아닙니다/)).toBeNull();
     const toggle = await screen.findByRole('button', { name: /검토 이력 4건/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(entries()).toHaveLength(4);
@@ -141,7 +143,7 @@ describe('결정 이력 패널', () => {
     const panel = await screen.findByRole('region', { name: '검토 이력' });
     expect(await within(panel).findByText(notFound.error.message)).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: /불러오지 못함/ })).toBeInTheDocument();
-    expect(screen.getByText(/검토 대기 상태가 아닙니다/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '처리 현황 보기' })).toBeInTheDocument(); // 이력 오류와 무관하게 화면은 그대로다
   });
 });
 

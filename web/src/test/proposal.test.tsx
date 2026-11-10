@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActionView, ClassNode, DocumentView, DraftView, OntologyProposalView, ReviewQueuePage as QueuePage } from '../contract.gen';
 import { ToastProvider } from '../components/ui';
 import ReviewPage from '../pages/ReviewPage';
-import ReviewQueuePage from '../pages/ReviewQueuePage';
+import QueueView from '../pages/status/QueueView';
 import ProposalPanel, { DECLINED_GUIDE } from '../pages/review/ProposalPanel';
 import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Call, type Reply } from './fetchStub';
 
@@ -230,7 +230,7 @@ describe('온톨로지 제안', () => {
       ['GET', /^\/classes$/, [{ body: [], def: 'ClassNode[]' }]],
       ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
     ]);
-    render(<MemoryRouter><ReviewQueuePage /></MemoryRouter>);
+    render(<MemoryRouter><QueueView refreshKey={0} /></MemoryRouter>);
     expect(await screen.findByText('제안 검토 대기')).toBeInTheDocument();
     expect(screen.getByText('새 클래스 반영됨')).toBeInTheDocument();
     expect(screen.getByText('제안 등록 승인됨')).toBeInTheDocument();

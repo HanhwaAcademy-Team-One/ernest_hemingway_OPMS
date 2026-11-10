@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { GraphNodeView, ProposalGraphView } from '../../../contract.gen';
 import { Icon } from '../../../components/ui';
-import { GraphLegend } from './GraphLegend';
 import { GraphTable } from './GraphTable';
 import { FindingList } from './NodeDetail';
 import { GRAPH_VIEW_STORAGE_KEY, type GraphViewMode, type ProposalGraphProps } from './graphProps';
@@ -249,7 +248,6 @@ function GraphSvg({ view, selected, onSelect }: { view: ProposalGraphView; selec
           })}
         </svg>
       </div>
-      <GraphLegend />
     </div>
   );
 }

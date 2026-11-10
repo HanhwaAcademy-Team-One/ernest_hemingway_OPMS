@@ -8,7 +8,6 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProposalGraphView } from '../contract.gen';
-import { GraphLegend } from '../pages/ontology/proposals/GraphLegend';
 import { NodeDetail } from '../pages/ontology/proposals/NodeDetail';
 import { ProposalGraph } from '../pages/ontology/proposals/ProposalGraph';
 import { GRAPH_VIEW_STORAGE_KEY } from '../pages/ontology/proposals/graphProps';
@@ -166,11 +165,11 @@ describe('그래프 그리기(서버 값)', () => {
     expect(edgeIds()).not.toContain('declares:Class:HexNut->Property:nutHeight');
   });
 
-  it('범례는 상태 표식과 모양 설명을 글로 함께 보인다', () => {
-    render(<GraphLegend />);
-    const legend = screen.getByRole('region', { name: '그래프 범례' });
-    for (const text of ['새', '영향', '이미 있음', '충돌', '목표']) expect(within(legend).getAllByText(text).length).toBeGreaterThan(0);
-    expect(within(legend).getByText(/검사 오류 건수/)).toBeInTheDocument();
+  it('그래프 아래에 범례 상자가 없다(KAN-114). 상태는 노드의 표식 글자로 보인다', () => {
+    render(<Harness view={graphOf('nut_draft')} />);
+    expect(screen.queryByRole('region', { name: '그래프 범례' })).toBeNull();
+    expect(screen.queryByText('범례')).toBeNull();
+    expect(nodeEl('Class:HexNut')).toHaveTextContent('목표');
   });
 
   it('노드 상세는 aria-live이고, 고른 노드가 없으면 안내 문구다', () => {

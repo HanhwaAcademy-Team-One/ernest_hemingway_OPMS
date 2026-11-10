@@ -8,7 +8,7 @@ import BatchModal from '../pages/BatchModal';
 import { ToastProvider } from '../components/ui';
 import type { CandidateInfo, DocumentPage, DocumentView, ReviewQueuePage as QueuePage, UploadBatchView } from '../contract.gen';
 import ReviewPage from '../pages/ReviewPage';
-import ReviewQueuePage from '../pages/ReviewQueuePage';
+import QueueView from '../pages/status/QueueView';
 import StatusPage from '../pages/StatusPage';
 import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Reply } from './fetchStub';
 
@@ -30,21 +30,21 @@ describe('문서 현황의 후보 표시', () => {
     return render(<ToastProvider><MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter></ToastProvider>);
   }
 
-  it('candidate가 있는 줄은 파일 이름 옆에 후보 n/N과 표시 이름을 보이고, null이면 후보 표시가 없다', async () => {
-    const plain = { ...rowOf(9), candidate: null, doc_id: '01JC1A4K5N7Q9S1V3X5Z7B9D99', filename: 'single.md' };
-    stubApi([['GET', /^\/documents\?/, [docPage([rowOf(1), rowOf(2), plain])]]]);
+  // KAN-114: 문서 보기는 파일명 뒤의 후보 표시를 그리지 않는다. 같은 문서의 후보 줄은 검토 번호로 구분한다
+  it('candidate가 있어도 후보 n/N·표시 이름을 그리지 않고, 줄마다 검토 번호를 보인다', async () => {
+    stubApi([['GET', /^\/documents\?/, [docPage([rowOf(1), rowOf(2)])]]]);
     renderStatus();
-    const first = await screen.findByText('후보 1/2 · 부품 1');
-    expect(first.closest('tr')).toHaveTextContent(multi.filename);
-    expect(screen.getByText('후보 2/2 · 부품 2')).toBeInTheDocument();
-    expect(within(screen.getByText('single.md').closest('tr') as HTMLElement).queryByText(NO_CANDIDATE)).toBeNull();
+    await screen.findByText(rowOf(1).review_no);
+    expect(screen.getByText(rowOf(2).review_no)).toBeInTheDocument();
+    expect(screen.queryByText(NO_CANDIDATE)).toBeNull();
   });
 
-  it('표시 이름은 텍스트로만 그린다(HTML을 해석하지 않는다)', async () => {
+  it('표시 이름이 HTML이어도 그리지 않으므로 해석될 일이 없다', async () => {
     const html = '<img src=x onerror=alert(1)>';
     stubApi([['GET', /^\/documents\?/, [docPage([rowOf(1, { candidate: tagOf(1, 2, html) })])]]]);
     const { container } = renderStatus();
-    expect(await screen.findByText(`후보 1/2 · ${html}`)).toBeInTheDocument();
+    await screen.findByText(rowOf(1).review_no);
+    expect(screen.queryByText(new RegExp(html.replace(/[()]/g, '\\$&')))).toBeNull();
     expect(container.querySelector('img')).toBeNull();
   });
 
@@ -64,14 +64,15 @@ describe('문서 현황의 후보 표시', () => {
       return json(path.includes('plan_state=') ? { items: [], total: 0, page: 1, size: 1 } : { items: [rowOf(1), rowOf(2)], total: 2, page: 1, size: 200 });
     });
     renderStatus();
-    const row = (label: string) => screen.getByText(label).closest('tr') as HTMLElement;
-    await screen.findByText('후보 1/2 · 부품 1');
-    await userEvent.click(within(row('후보 1/2 · 부품 1')).getByRole('button', { name: '이 문서 처리' }));
-    expect(within(row('후보 1/2 · 부품 1')).getByRole('button', { name: '이 문서 처리' })).toBeDisabled();
-    expect(within(row('후보 2/2 · 부품 2')).getByRole('button', { name: '이 문서 처리' })).toBeEnabled();
+    const row = (reviewNo: string) => screen.getByText(reviewNo).closest('tr') as HTMLElement; // 같은 파일명이라 검토 번호로 찾는다
+    const [first, second] = [rowOf(1).review_no, rowOf(2).review_no];
+    await screen.findByText(first);
+    await userEvent.click(within(row(first)).getByRole('button', { name: '이 문서 처리' }));
+    expect(within(row(first)).getByRole('button', { name: '이 문서 처리' })).toBeDisabled();
+    expect(within(row(second)).getByRole('button', { name: '이 문서 처리' })).toBeEnabled();
     expect(posts).toHaveLength(1);
     release();
-    await waitFor(() => expect(within(row('후보 1/2 · 부품 1')).getByRole('button', { name: '이 문서 처리' })).toBeEnabled());
+    await waitFor(() => expect(within(row(first)).getByRole('button', { name: '이 문서 처리' })).toBeEnabled());
     expect(errors).not.toHaveBeenCalled(); // 같은 doc_id의 두 줄이 콘솔 경고(중복 키 등) 없이 그려진다
     errors.mockRestore();
   });
@@ -87,7 +88,7 @@ describe('검토 대기 목록의 후보 표시', () => {
       ['GET', /^\/classes$/, [{ body: [example('ClassNode.tree')], def: 'ClassNode[]' }]],
       ['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]
     ]);
-    render(<MemoryRouter initialEntries={['/review']}><ReviewQueuePage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/review']}><QueueView refreshKey={0} /></MemoryRouter>);
     const tag = await screen.findByText('후보 2/4 · 플랜지볼트 M8');
     expect(tag.closest('tr')).toHaveTextContent(a.filename);
     expect(screen.getAllByText(NO_CANDIDATE)).toHaveLength(1);

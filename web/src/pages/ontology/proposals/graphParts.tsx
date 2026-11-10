@@ -1,4 +1,4 @@
-// 제안 관계 그래프의 SVG 조각(상자 모양·표식·검사 점·선 모양). 그래프(ProposalGraph)와 범례(GraphLegend)가 함께 쓴다.
+// 제안 관계 그래프의 SVG 조각(상자 모양·표식·검사 점·선 모양). 그래프(ProposalGraph)가 쓴다(범례는 KAN-114에서 없앴다).
 // 상태는 색만으로 구별하지 않는다: 테두리 모양(점선·실선·굵기)과 글자 표식('새'·'영향'·'이미 있음'·'충돌')을 함께 쓴다(5.2절).
 // 문자열은 SVG <text>·<title> 텍스트 노드로만 그린다(X6).
 import type { GraphNodeView } from '../../../contract.gen';

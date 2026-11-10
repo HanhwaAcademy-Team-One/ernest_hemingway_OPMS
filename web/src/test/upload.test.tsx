@@ -1,23 +1,38 @@
-// 업로드 화면(S-01). 파일 추가 경로(BUG-001)는 협력사 목록(A-14)만 대역이 주고 업로드 요청은 보내지 않는다.
+// 업로드 대기열(KAN-114 추가 기능 1, 예전 업로드 화면 S-01). 파일 추가 경로(BUG-001)는 협력사 목록(A-14)만 대역이 주고 업로드 요청은 보내지 않는다.
+// 협력사 목록은 대기열이 나타날 때(항목이 생길 때) 읽는다.
 // 업로드 실행(CR-008 D7)은 A-01 응답을 차례대로 정해 파일별 성공·실패 처리를 본다.
 // 처리 시작은 서버가 자동으로 한다(KAN-96). 화면은 A-02를 부르지 않는다(대역에 A-02 경로가 없어 부르면 테스트가 실패한다).
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { DocumentView, UploadBatchView } from '../contract.gen';
-import UploadPage from '../pages/UploadPage';
+import { QUEUE_PREVIEW_ROWS, UploadButton, UploadQueuePanel, useUploadQueue } from '../pages/status/UploadQueue';
 import { example, stubApi, type Call, type Reply } from './fetchStub';
 
+// 처리 현황처럼 단추·대기열을 두고 끌어다 놓기를 받는다. 하나라도 올라가면 처리 현황으로 간다(= 목록을 다시 읽는다는 표시.
+// 처리 현황이 지금 보기를 다시 읽는 것은 status.test가 본다). 대기열은 앱 셸에 있으므로 renderFlow는 틀을 화면(Routes) 밖에 둔다
+function UploadPage() {
+  const navigate = useNavigate();
+  const queue = useUploadQueue(() => navigate('/documents'));
+  return (
+    <div data-testid="drop-zone" {...queue.dropProps}>
+      <UploadButton queue={queue} />
+      <UploadQueuePanel queue={queue} />
+    </div>
+  );
+}
+const dropFiles = (files: File[]) =>
+  fireEvent.drop(screen.getByTestId('drop-zone'), { dataTransfer: { files, types: ['Files'] } });
+
 async function renderUpload(): Promise<HTMLInputElement> {
-  const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]]);
+  stubApi([['GET', /^\/suppliers$/, [{ body: [], def: 'SupplierView[]' }]]]);
   const { container } = render(
     <MemoryRouter initialEntries={['/upload']}>
       <UploadPage />
     </MemoryRouter>
   );
-  await waitFor(() => expect(calls.some((c) => c.path === '/suppliers')).toBe(true));
   return container.querySelector<HTMLInputElement>('#file-input') as HTMLInputElement;
 }
 
@@ -75,8 +90,7 @@ describe('업로드 화면 파일 추가(BUG-001)', () => {
 
   it('끌어다 놓은 파일도 행으로 생긴다', async () => {
     await renderUpload();
-    const zone = screen.getByRole('heading', { name: '파일을 끌어다 놓거나 선택하세요' }).parentElement as HTMLElement;
-    fireEvent.drop(zone, { dataTransfer: { files: [fileOf('spec01.md'), fileOf('note.txt')] } });
+    dropFiles([fileOf('spec01.md'), fileOf('note.txt')]);
     expect(await screen.findByText('note.txt')).toBeInTheDocument();
     expect(rowCount()).toBe(2);
   });
@@ -101,14 +115,14 @@ async function renderFlow(a01: Reply[]): Promise<{ input: HTMLInputElement; call
   const { container } = render(
     <ToastProvider>
       <MemoryRouter initialEntries={['/upload']}>
+        <UploadPage />
         <Routes>
-          <Route path="/upload" element={<UploadPage />} />
+          <Route path="/upload" element={null} />
           <Route path="/documents" element={<p>처리 현황 화면</p>} />
         </Routes>
       </MemoryRouter>
     </ToastProvider>
   );
-  await waitFor(() => expect(calls.some((c) => c.path === '/suppliers')).toBe(true));
   return { input: container.querySelector<HTMLInputElement>('#file-input') as HTMLInputElement, calls };
 }
 
@@ -119,7 +133,7 @@ const startButton = () => screen.getByRole('button', { name: /업로드 후 처�
 const idle = () => waitFor(() => expect(screen.queryByText('올리는 중…')).not.toBeInTheDocument());
 
 describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
-  it('세 파일 중 둘째 A-01이 415면 첫째·셋째는 올라가 빠지고, 둘째 행에 서버 문장이 남고 이동하지 않는다', async () => {
+  it('세 파일 중 둘째 A-01이 415면 첫째·셋째는 올라가 빠지고, 둘째 행에 서버 문장이 남으며, 올라간 것이 있으니 목록을 다시 읽는다', async () => {
     const { input, calls } = await renderFlow(
       [uploaded(1, 'a.md'), apiError(415, 'UNSUPPORTED_FILE_TYPE', UNSUPPORTED), uploaded(3, 'c.md')]
     );
@@ -135,7 +149,7 @@ describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
     expect(screen.getByText('올리기 실패')).toBeInTheDocument();
     expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument();
     expect(screen.getByText(/올리지 못한 파일 1개가 목록에 남았습니다/)).toBeInTheDocument();
-    expect(screen.queryByText('처리 현황 화면')).not.toBeInTheDocument();
+    expect(screen.getByText('처리 현황 화면')).toBeInTheDocument(); // PR 리뷰: 일부만 올라가도 목록을 다시 읽는다
   });
 
   it('모두 성공하면 A-02를 부르지 않고 자동 시작 안내 토스트를 띄운 뒤 /documents로 이동한다(KAN-96)', async () => {
@@ -180,11 +194,9 @@ describe('업로드 화면 파일별 실패 처리(CR-008 D7)', () => {
       expect(del).toBeDisabled();
       expect(del).toHaveAttribute('aria-disabled', 'true');
     }
-    expect(screen.getByRole('button', { name: '파일 선택' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /문서 업로드/ })).toBeDisabled(); // 파일 선택·폴더 선택 메뉴를 열 수 없다
     expect(input).toBeDisabled();
-    const zone = screen.getByRole('heading', { name: '파일을 끌어다 놓거나 선택하세요' }).parentElement as HTMLElement;
-    expect(zone).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.drop(zone, { dataTransfer: { files: [fileOf('late.md')] } });
+    dropFiles([fileOf('late.md')]);
     expect(screen.queryByText('late.md')).not.toBeInTheDocument();
     release();
     expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
@@ -215,14 +227,14 @@ async function renderBatchFlow(a26: Reply[], a01: Reply[] = []): Promise<BatchFl
   const { container } = render(
     <ToastProvider>
       <MemoryRouter initialEntries={['/upload']}>
+        <UploadPage />
         <Routes>
-          <Route path="/upload" element={<UploadPage />} />
+          <Route path="/upload" element={null} />
           <Route path="/documents" element={<p>처리 현황 화면</p>} />
         </Routes>
       </MemoryRouter>
     </ToastProvider>
   );
-  await waitFor(() => expect(calls.some((c) => c.path === '/suppliers')).toBe(true));
   return {
     file: container.querySelector<HTMLInputElement>('#file-input') as HTMLInputElement,
     folder: container.querySelector<HTMLInputElement>('#folder-input') as HTMLInputElement,
@@ -250,6 +262,7 @@ describe('묶음 업로드(CR-006)', () => {
     await userEvent.upload(file, fileOf('supplier_a_2611.zip'));
     expect(rowCount()).toBe(1);
     expect(screen.getByText('압축 파일 · 서버에서 풀어 문서별로 등록')).toBeInTheDocument();
+    await screen.findByRole('option', { name: /에이볼트/ }); // 협력사 목록은 대기열이 나타날 때 읽는다
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'supplier_a_2611.zip 협력사' }), 'SupplierA');
     const partNo = screen.getByRole('textbox', { name: 'supplier_a_2611.zip 협력사 품번' });
     expect(partNo).toBeDisabled();
@@ -259,6 +272,7 @@ describe('묶음 업로드(CR-006)', () => {
   it('폴더를 시작하면 A-26에 files·paths를 같은 순서로, supplier와 함께 보내고 A-02는 부르지 않는다(KAN-96)', async () => {
     const { folder, calls } = await renderBatchFlow([batchReply({ kind: 'folder', archive_stored: false, skipped: [] })]);
     await noFilter().upload(folder, [folderFile('bolts/hexbolt_m8.md'), folderFile('bolts/flange_bolts.xlsx')]);
+    await screen.findByRole('option', { name: /에이볼트/ });
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'bolts 협력사' }), 'SupplierA');
     await userEvent.click(startButton());
     expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
@@ -316,7 +330,7 @@ describe('묶음 업로드(CR-006)', () => {
     });
     await userEvent.click(startButton());
     expect(await screen.findByText('올리는 중…')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '폴더 선택' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /문서 업로드/ })).toBeDisabled();
     expect(folder).toBeDisabled();
     release();
     expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
@@ -386,5 +400,121 @@ describe('업로드 화면 csv·pdf 선택', () => {
     await userEvent.upload(input, fileOf('drawing.pdf'));
     expect(screen.getByText('PDF / 사양서')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(1개\)/ })).toBeEnabled();
+  });
+});
+
+// 문서 업로드 단추·대기열 모양(KAN-114 추가 기능 1). 브라우저는 한 선택 창에서 파일과 폴더를 함께 고르지 못해 단추가 메뉴를 연다
+describe('업로드 대기열(KAN-114)', () => {
+  it('비어 있으면 대기열이 없고 협력사 목록도 읽지 않으며, 항목이 생기면 나타나 협력사 목록을 읽는다', async () => {
+    const calls = stubApi([['GET', /^\/suppliers$/, [{ body: [{ code: 'SupplierA', name: '에이볼트' }], def: 'SupplierView[]' }]]]);
+    const { container } = render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    expect(screen.queryByRole('region', { name: '업로드 대기열' })).toBeNull();
+    expect(calls).toHaveLength(0);
+    await userEvent.upload(container.querySelector('#file-input') as HTMLInputElement, fileOf('a.md'));
+    expect(await screen.findByRole('region', { name: '업로드 대기열' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: '에이볼트 (SupplierA)' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '대기열 비우기' }));
+    expect(screen.queryByRole('region', { name: '업로드 대기열' })).toBeNull();
+  });
+
+  it('문서 업로드를 누르면 파일 선택·폴더 선택 메뉴가 열리고, 고르면 그 선택 창을 연다', async () => {
+    const { container } = render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    const fileClick = vi.spyOn(container.querySelector('#file-input') as HTMLInputElement, 'click');
+    const folderClick = vi.spyOn(container.querySelector('#folder-input') as HTMLInputElement, 'click');
+    await userEvent.click(screen.getByRole('button', { name: /문서 업로드/ }));
+    const menu = screen.getByRole('menu', { name: '문서 업로드' });
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['upload_file파일 선택', 'drive_folder_upload폴더 선택']);
+    await userEvent.click(within(menu).getByRole('menuitem', { name: /파일 선택/ }));
+    expect(fileClick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /문서 업로드/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /폴더 선택/ }));
+    expect(folderClick).toHaveBeenCalledTimes(1);
+  });
+
+  it(`${QUEUE_PREVIEW_ROWS}개까지는 다 보이고, 넘으면 ${QUEUE_PREVIEW_ROWS}줄만 보이다가 전체 보기로 펴고 접기로 접는다`, async () => {
+    const input = await renderUpload();
+    await userEvent.upload(input, [fileOf('a.md'), fileOf('b.md'), fileOf('c.md')]);
+    expect(rowCount()).toBe(3);
+    expect(screen.queryByRole('button', { name: /전체 .*개 보기/ })).toBeNull();
+    await userEvent.upload(input, fileOf('d.md'));
+    expect(rowCount()).toBe(QUEUE_PREVIEW_ROWS);
+    expect(screen.queryByText('d.md')).toBeNull();
+    expect(screen.getByText('총 4개 파일')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /업로드 후 처리 시작 \(4개\)/ })).toBeEnabled(); // 접혀 있어도 전부 올린다
+    await userEvent.click(screen.getByRole('button', { name: /전체 4개 보기/ }));
+    expect(rowCount()).toBe(4);
+    expect(screen.getByRole('button', { name: /접기/ })).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(screen.getByRole('button', { name: /접기/ }));
+    expect(rowCount()).toBe(QUEUE_PREVIEW_ROWS);
+  });
+
+  it('파일이 아닌 것을 끌어다 놓으면 무시한다', async () => {
+    await renderUpload();
+    fireEvent.drop(screen.getByTestId('drop-zone'), { dataTransfer: { files: [], types: ['text/plain'] } });
+    expect(screen.queryByRole('region', { name: '업로드 대기열' })).toBeNull();
+  });
+});
+
+// 폴더 끌어다 놓기(KAN-114 추가 기능 1). 브라우저는 폴더를 놓으면 files에 빈 항목만 넣으므로 항목(webkitGetAsEntry)으로 안을 읽는다.
+// jsdom에는 이 기능이 없어 가짜 항목을 만든다. readEntries는 실제 브라우저처럼 나눠 주고 마지막에 빈 목록을 준다
+type FakeEntry = { isFile: boolean; isDirectory: boolean; name: string };
+const fileEntry = (file: File): FakeEntry & { file: (ok: (f: File) => void) => void } =>
+  ({ isFile: true, isDirectory: false, name: file.name, file: (ok) => ok(file) });
+const dirEntry = (name: string, children: FakeEntry[], chunk = 2): FakeEntry & { createReader: () => { readEntries: (ok: (e: FakeEntry[]) => void) => void } } => ({
+  isFile: false, isDirectory: true, name,
+  createReader: () => {
+    let at = 0;
+    return { readEntries: (ok) => { ok(children.slice(at, at + chunk)); at += chunk; } };
+  }
+});
+const dropEntries = (entries: FakeEntry[]) => fireEvent.drop(screen.getByTestId('drop-zone'), {
+  dataTransfer: { types: ['Files'], files: [], items: entries.map((e) => ({ webkitGetAsEntry: () => e })) }
+});
+
+describe('폴더 끌어다 놓기(KAN-114)', () => {
+  it('폴더를 놓으면 하위 폴더까지 읽어 폴더 행 하나가 되고, A-26에 상대 경로를 같은 순서로 보낸다', async () => {
+    const { calls } = await renderBatchFlow([batchReply({ kind: 'folder', archive_stored: false, skipped: [] })]);
+    dropEntries([dirEntry('bolts', [
+      fileEntry(fileOf('a.md')), dirEntry('sub', [fileEntry(fileOf('b.xlsx'))]), fileEntry(fileOf('.DS_Store'))
+    ])]);
+    expect(await screen.findByText('bolts')).toBeInTheDocument();
+    expect(rowCount()).toBe(1);
+    expect(screen.getByText('폴더 · 서버가 지원 형식만 문서로 등록 · 파일 3개')).toBeInTheDocument(); // 거르기는 서버가 한다
+    await userEvent.click(startButton());
+    expect(await screen.findByText('처리 현황 화면')).toBeInTheDocument();
+    const form = formOf(batches(calls)[0]);
+    expect(form.getAll('paths')).toEqual(['bolts/a.md', 'bolts/sub/b.xlsx', 'bolts/.DS_Store']);
+    expect(form.getAll('files').map((f) => (f as File).name)).toEqual(['a.md', 'b.xlsx', '.DS_Store']);
+  });
+
+  it('파일과 폴더를 섞어 놓으면 놓은 순서대로 파일 행·폴더 행이 되고, 빈 폴더는 건너뛴다', async () => {
+    await renderUpload();
+    dropEntries([fileEntry(fileOf('first.md')), dirEntry('empty', []), dirEntry('nuts', [fileEntry(fileOf('n.md'))]), fileEntry(fileOf('last.txt'))]);
+    expect(await screen.findByText('nuts')).toBeInTheDocument();
+    expect(rowCount()).toBe(3);
+    const names = screen.getAllByRole('button', { name: /빼기$/ }).map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(['first.md 빼기', 'nuts 빼기', 'last.txt 빼기']);
+    expect(screen.queryByText('empty')).toBeNull();
+  });
+
+  it('폴더 안 항목이 많아 나눠 와도 모두 읽는다', async () => {
+    await renderUpload();
+    const many = Array.from({ length: 5 }, (_, i) => fileEntry(fileOf(`p${i}.md`)));
+    dropEntries([dirEntry('parts', many, 2)]);
+    expect(await screen.findByText('폴더 · 서버가 지원 형식만 문서로 등록 · 파일 5개')).toBeInTheDocument();
+  });
+});
+
+// PR 리뷰: 일부만 올라갔을 때와 하나도 올라가지 않았을 때를 가른다
+describe('일부 성공·일부 실패(PR 리뷰)', () => {
+  it('하나도 올라가지 않으면 목록을 다시 읽지 않고, 실패한 줄만 남는다', async () => {
+    const { input } = await renderFlow([apiError(415, 'UNSUPPORTED_FILE_TYPE', UNSUPPORTED)]);
+    await userEvent.upload(input, fileOf('only.md'));
+    await userEvent.click(startButton());
+    await idle();
+    expect(screen.getByText('only.md')).toBeInTheDocument();
+    expect(screen.getByText(/올리지 못한 파일 1개가 목록에 남았습니다/)).toBeInTheDocument();
+    expect(screen.queryByText('처리 현황 화면')).toBeNull();
   });
 });
