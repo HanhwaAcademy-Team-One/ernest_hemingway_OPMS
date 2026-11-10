@@ -21,7 +21,7 @@ from registry.chat.skills.part_insight import (
 from registry.chat.skills.part_stats import PartStatsSkill
 from registry.chat.skills.registry import SkillRegistry
 from registry.contracts import (
-    ClassNode, PartOrigin, PartSearchCriterionView, PartSearchHit, PartSearchIn, PartSearchPage, PartSummary, PartSupplierRef, PartValueView,
+    ClassNode, Method, PartOrigin, PartSearchCriterionView, PartSearchHit, PartSearchIn, PartSearchPage, PartSummary, PartSupplierRef, PartValueView, PropertyView,
     PartView, SearchOption, SearchPropertyView, SupplierPartSource,
 )
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
@@ -562,3 +562,171 @@ def test_stats_cells_and_links_are_server_sourced() -> None:
     result, _ = run("part_stats", {"group_by": "재질"})
     assert [(link.target.screen, link.target.id) for link in result.links] == [("parts", None)]
     assert all(s.kind == "part_master" and s.verification == "server_authoritative" for s in result.sources)
+
+
+# ---------------------------------------------------------------- KAN-130: part_compare 4개 이상·일괄 읽기
+
+
+def washers(count: int) -> list[PartView]:
+    """같은 속성 두 개(두께는 같고 도장 색은 홀짝으로 갈린다). 번호 W-1..W-n."""
+    return [view(f"W-{i}", "FlatWasher", "평와셔", [val("thickness", "두께", "decimal", 1.6, "1.6 mm", "mm"),
+                                                  val("coating", "도장 색", "concept", "Red" if i % 2 else "Blue", "빨강" if i % 2 else "파랑")])
+            for i in range(1, count + 1)]
+
+
+def test_compare_accepts_more_than_three_parts_and_groups_equal_values() -> None:
+    nos = [f"W-{i}" for i in range(1, 6)]
+    result, source = run("part_compare", {"part_nos": nos}, world(washers(5), [node("FlatWasher", "평와셔", 5)]))
+    f = facts(result)
+    assert result.outcome == "found" and (f["비교한 속성 수"], f["같은 속성 수"], f["다른 속성 수"]) == (2, 1, 1)
+    assert f["도장 색"] == "빨강 (W-1, W-3, W-5) ↔ 파랑 (W-2, W-4)"  # 같은 값끼리 묶은 글머리
+    assert f["모두 같은 속성"] == "두께" and result.headline == "5개의 부품은 속성 2개 중 1개가 달라요."
+    assert source.called("parts_batch") == [{"part_nos": nos}] and source.called("part") == []  # 건별 part() 없이 일괄 읽기 한 번
+
+
+def test_compare_many_parts_table_has_only_the_different_properties() -> None:
+    nos = [f"W-{i}" for i in range(1, 5)]
+    result, _ = run("part_compare", {"part_nos": nos}, world(washers(4), [node("FlatWasher", "평와셔", 4)]))
+    assert rows(result, "속성 비교") == [["coating", "도장 색", "빨강", "파랑", "빨강", "파랑", "다름"]]
+    assert [link.target.id for link in result.links] == nos  # 부품마다 상세 링크는 그대로
+
+
+def test_compare_three_parts_keeps_the_arrow_form_and_the_full_table() -> None:
+    result, _ = run("part_compare", {"part_nos": ["W-1", "W-2", "W-3"]}, world(washers(3), [node("FlatWasher", "평와셔", 3)]))
+    assert facts(result)["도장 색"] == "빨강 ↔ 파랑 ↔ 빨강" and "모두 같은 속성" not in facts(result)
+    assert [r[-1] for r in rows(result, "속성 비교")] == ["다름", "같음"]
+
+
+def test_compare_above_the_setting_limit_asks_to_narrow_and_reads_nothing() -> None:
+    nos = [f"W-{i}" for i in range(1, 8)]
+    result, source = run("part_compare", {"part_nos": nos}, world(washers(7), [node("FlatWasher", "평와셔", 7)]), compare_max_parts=6)
+    assert result.outcome == "ambiguous" and "6개까지" in (result.reason or "") and "7개" in (result.reason or "") and not result.facts
+    assert source.called("parts_batch") == []
+    ok, _ = run("part_compare", {"part_nos": nos[:6]}, world(washers(7), [node("FlatWasher", "평와셔", 7)]), compare_max_parts=6)
+    assert ok.outcome == "found"
+
+
+def test_compare_reads_in_batches_of_the_setting_size() -> None:
+    nos = [f"W-{i}" for i in range(1, 6)]
+    result, source = run("part_compare", {"part_nos": nos}, world(washers(5), [node("FlatWasher", "평와셔", 5)]), batch_max_parts=2)
+    assert result.outcome == "found" and facts(result)["비교한 부품"] == " ↔ ".join(nos)
+    assert [c["part_nos"] for c in source.called("parts_batch")] == [["W-1", "W-2"], ["W-3", "W-4"], ["W-5"]]
+
+
+def test_compare_missing_among_many_names_only_the_missing() -> None:
+    result, _ = run("part_compare", {"part_nos": ["W-1", "W-2", "W-9", "W-3"]}, world(washers(3), [node("FlatWasher", "평와셔", 3)]))
+    assert result.outcome == "empty" and "W-9" in (result.reason or "") and "W-1" not in (result.reason or "")
+
+
+def test_compare_many_parts_caps_difference_facts_and_same_names_at_the_preview_limit() -> None:
+    a = [view(f"A-{i}", "W", "와셔", [*(val(f"s{k}", f"같은{k}", "string", "x") for k in range(3)),
+                                    *(val(f"d{k}", f"다른{k}", "string", f"v{i}") for k in range(3))]) for i in range(1, 5)]
+    result, _ = run("part_compare", {"part_nos": [v.part_no for v in a]}, world(a, [node("W", "와셔", 4)]), preview_facts=2)
+    f = facts(result)
+    assert f["모두 같은 속성"] == "같은0 · 같은1 외 1개" and f["그 밖의 다른 속성"] == "외 1개"
+    assert len(rows(result, "속성 비교")) == 3  # 표에는 다른 속성 전부
+
+
+def test_compare_default_limit_when_the_setting_is_not_passed_is_the_row_limit() -> None:
+    nos = [f"W-{i}" for i in range(1, 6)]
+    result, _ = run("part_compare", {"part_nos": nos}, world(washers(5), [node("FlatWasher", "평와셔", 5)]), compare_max_parts=None, batch_max_parts=None, max_rows=4)
+    assert result.outcome == "ambiguous" and "4개까지" in (result.reason or "")
+
+
+def test_compare_many_parts_never_leaks_supplier_part_numbers() -> None:
+    risky = [w.model_copy(update={"supplier_parts": [PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no="SECRET-SUP-777",
+                                                                    source="document")]}) for w in washers(4)]
+    result, _ = run("part_compare", {"part_nos": [w.part_no for w in risky]}, world(risky, [node("FlatWasher", "평와셔", 4)]))
+    assert "SECRET-SUP" not in result_text(result) and "가상협력사" not in result_text(result)
+
+
+def test_compare_store_failure_in_the_batch_read_is_error() -> None:
+    failing = world(fail_with=ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), fail_on={"parts_batch"})
+    result, _ = run("part_compare", {"part_nos": ["B-10234", "P-00000000004"]}, failing)
+    assert result.outcome == "error" and "SOURCE_UNAVAILABLE" in (result.reason or "")
+
+
+# ---------------------------------------------------------------- KAN-130: part_origin 속성별 근거 요약
+
+
+def prop_view(key: str, label: str, value: Any, methods: list[str], *, source: str = "extracted", presence: str = "stated") -> PropertyView:
+    return PropertyView(prop_key=key, label=label, value=value, unit=None, raw_value=None, candidates=None, raw_text="SECRET-RAW-TEXT 원문",
+                        block_id="b1", presence=presence, methods=methods, confidence=0.9, required=False, datatype="string",
+                        canonical_unit=None, allowed=[], source=source, status="ok")
+
+
+def reviewed_world(created: list[str] | None = None, properties: list[PropertyView] | None = None) -> tuple[FakeChatReadSource, Any]:
+    draft = example("DraftView.spec03_pending")
+    draft = draft.model_copy(update={"properties": properties if properties is not None else [
+        prop_view("threadSize", "나사 규격", "M8", ["llm", "code"]),
+        prop_view("length", "길이", 30.0, ["llm", "code"]),
+        prop_view("surfaceTreatment", "표면처리", "ZincPlated", ["code"]),
+        prop_view("material", "재질", "SUS304", ["llm", "human"], source="override"),
+        prop_view("pitch", "피치", None, ["llm", "code"], presence="not_found"),
+    ]})
+    part = BOLT_VIEWS[0].model_copy(update={"created_by_review": draft.review_id, "origin": "review"})
+    kw: dict[str, Any] = {} if created is None else {"created_parts": {draft.review_id: created}}
+    return world([part, *BOLT_VIEWS[1:]], review_details={draft.review_id: draft}, **kw), draft
+
+
+def test_origin_summarizes_which_properties_were_filled_by_which_kind_of_evidence() -> None:
+    source, draft = reviewed_world()
+    result, src = run("part_origin", {"part_no": "B-10234"}, source)
+    f = facts(result)
+    assert f["검토 건이 만든 부품 수"] == 1
+    assert f["속성별 근거 요약"] == "문서에서 읽음 2개 · 규칙으로 채움 1개 · 사람 수정 1개 · 값 없음 1개"
+    assert f["규칙으로 채움 속성"] == "표면처리" and f["사람 수정 속성"] == "재질" and "문서에서 읽음 속성" not in f
+    assert rows(result, "속성별 근거") == [
+        ["threadSize", "나사 규격", "문서에서 읽음", "문서 읽기(LLM) + 규칙(코드)"], ["length", "길이", "문서에서 읽음", "문서 읽기(LLM) + 규칙(코드)"],
+        ["surfaceTreatment", "표면처리", "규칙으로 채움", "규칙(코드)"], ["material", "재질", "사람 수정", "문서 읽기(LLM) + 사람 수정"],
+        ["pitch", "피치", "값 없음", "문서 읽기(LLM) + 규칙(코드)"]]
+    assert src.called("review_created_parts") == [{"review_id": draft.review_id}]
+    sids = {i for t in result.tables for row in t.rows for c in row.values() for i in c.source_ids}
+    assert sids == {"registry_state:review_detail"}
+
+
+def test_origin_evidence_never_shows_values_or_the_document_text() -> None:
+    source, _ = reviewed_world()
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    evidence_text = " ".join(str(c.value) for t in result.tables if t.title == "속성별 근거" for row in t.rows for c in row.values())
+    evidence_text += " ".join(f"{f.label} {f.value.value}" for f in result.facts if "근거" in f.label or "속성" in f.label)
+    assert not any(secret in evidence_text for secret in ("SECRET-RAW-TEXT", "ZincPlated", "SUS304", "M8", "30"))
+    assert "SECRET-RAW-TEXT" not in result_text(result)
+
+
+def test_origin_skips_the_evidence_when_the_review_did_not_create_this_part() -> None:
+    source, _ = reviewed_world(created=["P-00000000099"])
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    f = facts(result)
+    assert f["검토 건이 만든 부품 수"] == 1 and "새로 만든 부품이 아니어서" in f["속성별 근거"]
+    assert "속성별 근거 요약" not in f and not any(t.title == "속성별 근거" for t in result.tables)
+
+
+def test_origin_with_a_review_that_created_nothing_and_with_no_properties() -> None:
+    nothing, _ = run("part_origin", {"part_no": "B-10234"}, reviewed_world(created=[])[0])
+    assert facts(nothing)["검토 건이 만든 부품 수"] == 0 and "속성별 근거 요약" not in facts(nothing)
+    empty, _ = run("part_origin", {"part_no": "B-10234"}, reviewed_world(properties=[])[0])
+    assert "속성별 근거 요약" not in facts(empty) and empty.outcome == "found"
+
+
+def test_origin_of_a_seed_part_does_not_ask_for_review_parts() -> None:
+    result, source = run("part_origin", {"part_no": "B-10234"})
+    assert source.called("review_created_parts") == [] and "속성별 근거 요약" not in facts(result)
+
+
+def test_origin_review_created_parts_failure_is_error_not_a_silent_skip() -> None:
+    source, _ = reviewed_world()
+    source.fail_with, source.fail_on = ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), {"review_created_parts"}
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    assert result.outcome == "error"
+
+
+def test_evidence_kind_follows_the_server_recorded_methods_and_source() -> None:
+    assert evidence_kind(prop_view("a", "가", "x", ["llm", "code"])) == "document"
+    assert evidence_kind(prop_view("a", "가", "x", ["code"])) == "rule"
+    assert evidence_kind(prop_view("a", "가", "x", ["llm"], source="override")) == "human"  # 사람 수정이 가장 먼저
+    assert evidence_kind(prop_view("a", "가", "x", ["human"])) == "human"
+    assert evidence_kind(prop_view("a", "가", None, ["llm", "code"], presence="not_found")) == "empty"
+    assert evidence_kind(prop_view("a", "가", None, ["human"], source="override")) == "human"  # 사람이 값 없음으로 둔 것도 사람 수정이다
+    assert evidence_kind(prop_view("a", "가", "x", [])) == "other"
+    assert list(EVIDENCE_LABELS) == ["document", "rule", "human", "empty", "other"] and set(METHOD_LABELS) == set(get_args(Method))
