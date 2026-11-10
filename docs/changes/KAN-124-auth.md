@@ -88,5 +88,10 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
   ③ 이 문서의 표현 바로잡기(관리자 잠금은 주소 10개면 걸린다, 기존 테스트는 로그인을 바꿔 끼운 채 돈다). PR 본문도 같은 내용으로 고친다
 - 팀이 정할 것(재평가에서 나옴): 잠금 상한·방식(settings `auth`의 30·50회. 공용 와이파이 한 명이 새 로그인을 막는 것과 주소 10개로 관리자를 잠그는 것 사이의 맞바꿈)
 - 남은 일: 팀 결정에 따라 PRD 웹 API 절(#web-api)에 로그인 API·검토자 이름 설명 반영, DECISIONS T7 갱신(제안만), 왼쪽 아래 고정 프로필 카드('검토자 · PLM 사양검증팀') 정리, 서버가 생기면 deploy/README.md '확인' 목록
+- 11/11 새벽(진행 중, 브랜치 `KAN-124-인증-정석-구현`, worktree `/Users/user/hanwha/opms-kan124-auth-db`): 사용자 요청으로
+  '발표용으로 줄인 곳'을 정석으로 바꾸는 별도 브랜치. PR #42(`KAN-124-인증-방법-제안`) 위 + main 병합(KAN-118). push까지, PR은 만들지 않음.
+  계획: ① 계정을 운영 DB 표(`auth_account`)로(데모 백엔드는 운영 DB가 임시라 계정 파일 유지) ② 세션을 운영 DB 표(`auth_session`)로
+  (재시작해도 로그인 유지, 계정별 세션 상한) ③ Alembic 0004 ④ 계정 파일 → DB 옮기기 명령 ⑤ 요청 본문 `reviewer`를 선택·무시(deprecated)로,
+  웹은 보내지 않음 ⑥ 왼쪽 아래 프로필 카드에 로그인 사용자. 시도 제한은 메모리 그대로(프로세스 하나 전제)
 - 로컬에서 띄우기: `uv run registry auth add-user 이름 --role admin` → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
   → `pnpm --dir web dev` → http://localhost:5173 (Chrome·Firefox는 localhost의 Secure 쿠키를 받는다. Safari는 확인 필요)
