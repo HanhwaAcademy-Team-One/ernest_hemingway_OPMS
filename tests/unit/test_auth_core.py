@@ -33,9 +33,13 @@ class Clock:
         return self.now
 
 
+# 운영 값은 시도 제한을 사실상 끈다(11/11, settings.yaml). 잠금 장치 자체는 남아 있으므로 시험은 예전 운영 값으로 그 동작을 본다
+LOCK_LIMITS = {"max_failures_per_user": 5, "max_failures_per_account": 50, "max_failures_per_ip": 30}
+
+
 def auth_settings(**changes: object) -> AuthSettings:
     base = load_settings(environ=TEST_ENV, dotenv_path=None).auth
-    return base.model_copy(update={"scrypt": FAST, **changes})
+    return base.model_copy(update={"scrypt": FAST, **LOCK_LIMITS, **changes})
 
 
 @pytest.fixture
@@ -77,7 +81,9 @@ def test_operating_values_follow_owasp_scrypt_and_cookie_prefix() -> None:
     conf = load_settings(environ=TEST_ENV, dotenv_path=None).auth
     assert (conf.scrypt.n, conf.scrypt.r, conf.scrypt.p) == (2 ** 17, 8, 1)
     assert conf.cookie_name.startswith("__Host-")
-    assert conf.max_failures_per_ip > conf.max_failures_per_user  # 회사망 한 주소에 여럿이 있다
+    # 시도 횟수 제한은 끈다(11/11 사용자 결정): 동시 로그인 계산 수 × 구간으로도 닿을 수 없는 값이다
+    reachable = conf.max_concurrent_logins * conf.failure_window_seconds * 10  # 한 계산 0.1초를 넉넉히 잡은 구간 안 최대 시도
+    assert min(conf.max_failures_per_user, conf.max_failures_per_account, conf.max_failures_per_ip) > reachable
     assert conf.session_touch_seconds < conf.session_idle_minutes * 60
 
 
@@ -285,6 +291,19 @@ def test_sessions_store_only_a_hash_of_the_token(service: AuthService, ops: SqlO
 
 
 # ---------------------------------------------------------------- 시도 제한
+
+
+def test_operating_settings_never_lock_anyone_out(ops: SqlOpsRepo, clock: Clock) -> None:
+    """11/11 사용자 결정: 운영 값으로는 예전 상한(5·50·30)을 넘게 틀려도 잠기지 않는다(같은 주소·같은 이름·이름을 바꿔 가며)."""
+    settings = load_settings(environ=TEST_ENV, dotenv_path=None).auth.model_copy(update={"scrypt": FAST})
+    accounts = SqlAccountStore(ops, clock=clock)
+    accounts.upsert(Account("kim", "reviewer", True, hash_password(PASSWORD, FAST)))
+    svc = AuthService(settings, accounts, SqlSessionStore(ops, settings, clock=clock), throttle_clock=clock)
+    for n in range(60):
+        with pytest.raises(LoginFailed):
+            svc.login("kim" if n % 2 else f"nobody{n}", "wrong-password!", "10.0.0.1")
+    user, _ = svc.login("kim", PASSWORD, "10.0.0.1")
+    assert user.username == "kim"
 
 
 def test_user_lock_applies_before_hashing_and_lifts_after_the_window(service: AuthService, clock: Clock) -> None:
