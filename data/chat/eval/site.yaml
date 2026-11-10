@@ -207,8 +207,8 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0001", "rv-0011", "9", "제안 없음"]
-    basis: ["데모 상태: 검토 대기 9건 모두 proposal_state가 null(제안 없음)", "조건 문장은 스킬이 낸 '제안 없음'"]
+      facts_contain: ["rv-0001", "rv-0011", "12", "제안 없음"]
+    basis: ["데모 상태: 검토 대기 12건 모두 proposal_state가 null(제안 없음, spec_12~14는 KAN-121)", "조건 문장은 스킬이 낸 '제안 없음'"]
 
   - id: queue-with-duplicates
     questions: ["중복 후보가 있는 검토 대기 건만 알려줘"]
@@ -290,10 +290,10 @@ cases:
     expect:
       skill_ids: [work_summary]
       outcome: found
-      facts_contain: ["볼트", "7", "5", "2", "3"]
+      facts_contain: ["볼트", "8", "5", "3", "3"]
       links: [{screen: review_queue, query: {class: Bolt}}]
       navigate: false
-    basis: ["데모 상태: 볼트(Bolt, 하위 육각볼트·육각플랜지볼트) 검토 대기 7건(승인 가능 탭 5, 조치 필요 탭 2), 등록 부품 3개(클래스 트리의 part_count)", "최상위 일치 클래스가 하나라 링크는 그 클래스 필터(class=Bolt)가 걸린 검토 대기 화면", "2026-11-10 사용자 요구('볼트 내용 정리해줘 → 볼트 관련 처리 현황')"]
+    basis: ["데모 상태: 볼트(Bolt, 하위 손조임볼트·나비볼트·육각볼트·육각플랜지볼트) 검토 대기 8건(승인 가능 탭 5, 조치 필요 탭 3: spec_12 나비볼트가 재질 '철' 미해소로 막힘, KAN-121), 등록 부품 3개(클래스 트리의 part_count)", "최상위 일치 클래스가 하나라 링크는 그 클래스 필터(class=Bolt)가 걸린 검토 대기 화면", "2026-11-10 사용자 요구('볼트 내용 정리해줘 → 볼트 관련 처리 현황')"]
 
   - id: summary-nut
     questions: ["너트 작업 정리해줘"]
@@ -847,9 +847,9 @@ cases:
     expect:
       skill_ids: [documents]
       outcome: found
-      facts_contain: ["11"]
+      facts_contain: ["14"]
       links: [{screen: documents}]
-    basis: ["데모 상태: data/specs 사양서 11개를 지금 올렸다 → 오늘(chat_settings.yaml timezone) 업로드한 문서 11건", "documents의 period는 업로드 시각 기준"]
+    basis: ["데모 상태: data/specs 사양서 14개를 지금 올렸다 → 오늘(chat_settings.yaml timezone) 업로드한 문서 14건(spec_12~14는 KAN-121)", "documents의 period는 업로드 시각 기준"]
 
   - id: docs-uploaded-yesterday-empty
     questions: ["어제 업로드한 문서 알려줘"]

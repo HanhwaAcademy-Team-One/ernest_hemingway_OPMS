@@ -91,7 +91,7 @@ rules:
   - skill_id: work_summary
     keywords: [정리, 현황, 요약, 작업 내용, 내용 알려, 상황]
     require:
-      term: '(?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|LockWasher|SpringWasher|FlatWasher|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer)'
+      term: '(?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer)'
 
   # 작업 내역(결정 이력): 누가 언제 승인·반려했는지. 기간은 결정한 시각 기준이다
   - skill_id: review_activity

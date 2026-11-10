@@ -124,7 +124,7 @@ def test_neighbors_default_depth_is_two_and_shows_the_way_there() -> None:
     f = facts(result)
     assert f["2단계 하위 개념"] == "SUS316 (스테인리스(강종 미상) 경유)"
     assert f["2단계 값 범위로 쓰는 속성"] == "재질 (material) (material 경유)"
-    assert result.headline == "SUS304는 2단계 안에서 관계 3종류로 5개 항목과 연결돼요."
+    assert result.headline == "SUS304는 2단계 안에서 관계 3종류로 8개 항목과 연결돼요."  # 탄소강·SS400·SWCH10A가 같은 체계 항목으로 늘었다(KAN-121)
 
 
 def test_neighbors_depth_three_follows_the_property_to_classes() -> None:
@@ -185,7 +185,7 @@ def test_neighbors_direction_in_and_out() -> None:
     out, _ = run({"start": "HexBolt", "direction": "out", "depth": 1})
     into, _ = run({"start": "Bolt", "direction": "in", "depth": 1, "relations": ["subclass_of"]})
     assert "1단계 상위 클래스" in facts(out) and "1단계 하위 클래스" not in facts(out)
-    assert facts(into)["1단계 하위 클래스"] == "육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt)"
+    assert facts(into)["1단계 하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt)"  # KAN-121
 
 
 def test_neighbors_show_edge_values_and_only_declared_properties() -> None:

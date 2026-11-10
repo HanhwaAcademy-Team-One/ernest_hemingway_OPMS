@@ -144,12 +144,13 @@ def test_search_normalization_ignores_spaces_hyphens_and_punctuation() -> None:
 def test_search_exact_name_ranks_before_partial_and_reports_parent_children_and_part_count() -> None:
     result, source = run("ontology_search", {"term": "볼트"})
     table = rows(result, "일치한 클래스")
-    assert [r["클래스 코드"] for r in table] == ["Bolt", "HexBolt", "HexFlangeBolt"]
-    assert [r["일치 방식"].split("(")[0] for r in table] == ["정확 일치", "부분 일치", "부분 일치"]
-    assert table[0]["상위 클래스"] == "체결 부품 (Fastener)" and table[0]["하위 클래스"] == "육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt)"
+    # 부분 일치는 이름이 짧은 순이다. 손조임볼트·나비볼트가 늘었다(KAN-121)
+    assert [r["클래스 코드"] for r in table] == ["Bolt", "HandTightBolt", "WingBolt", "HexBolt", "HexFlangeBolt"]
+    assert [r["일치 방식"].split("(")[0] for r in table] == ["정확 일치", "부분 일치", "부분 일치", "부분 일치", "부분 일치"]
+    assert table[0]["상위 클래스"] == "체결 부품 (Fastener)" and table[0]["하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt)"
     f = facts(result)
     assert f["Bolt 등록 부품 수"] == table[0]["등록 부품 수"] == 3 and f["Bolt 정의"] == "머리와 수나사부를 가진 체결 부품"
-    assert f["일치한 클래스 수"] == 3 and f["일치한 속성 수"] == 0 and f["일치한 개념 수"] == 0
+    assert f["일치한 클래스 수"] == 5 and f["일치한 속성 수"] == 0 and f["일치한 개념 수"] == 0
     assert source.called("classes") == [{}]
 
 
@@ -189,8 +190,8 @@ def test_search_groups_all_kinds_instead_of_ambiguous() -> None:
     assert result.outcome == "found"
     assert [t.title for t in result.tables] == ["일치한 클래스", "일치한 속성", "일치한 개념"]
     f = facts(result)
-    assert (f["일치한 클래스 수"], f["일치한 속성 수"], f["일치한 개념 수"]) == (3, 1, 1)
-    assert result.headline == "'볼트'와 관련된 항목은 클래스 3개, 속성 1개, 개념 1개예요."
+    assert (f["일치한 클래스 수"], f["일치한 속성 수"], f["일치한 개념 수"]) == (5, 1, 1)
+    assert result.headline == "'볼트'와 관련된 항목은 클래스 5개, 속성 1개, 개념 1개예요."
 
 
 def test_search_kinds_filter_limits_tables_counts_and_the_empty_reason() -> None:
@@ -232,18 +233,22 @@ def test_search_rows_are_capped_by_max_rows_and_the_next_page_has_the_rest() -> 
     table = first.tables[0]
     assert len(table.rows) == 2 and table.truncated and [w.code for w in first.warnings] == ["TRUNCATED_RESULT"]
     second, _ = run("ontology_search", {"term": "볼트", "page": 2}, max_rows=2)
-    assert [r["클래스 코드"] for r in rows(second, "일치한 클래스")] == ["HexFlangeBolt"] and not second.tables[0].truncated
+    assert [r["클래스 코드"] for r in rows(second, "일치한 클래스")] == ["WingBolt", "HexBolt"] and second.tables[0].truncated
     assert "클래스" not in fact_labels(second)  # 둘째 쪽에는 1순위 사실 줄을 다시 내지 않는다
-    beyond, _ = run("ontology_search", {"term": "볼트", "page": 3}, max_rows=2)
-    assert beyond.outcome == "empty" and "3쪽" in (beyond.reason or "") and "3건" in (beyond.reason or "")
+    third, _ = run("ontology_search", {"term": "볼트", "page": 3}, max_rows=2)
+    assert [r["클래스 코드"] for r in rows(third, "일치한 클래스")] == ["HexFlangeBolt"] and not third.tables[0].truncated
+    beyond, _ = run("ontology_search", {"term": "볼트", "page": 4}, max_rows=2)
+    assert beyond.outcome == "empty" and "4쪽" in (beyond.reason or "") and "5건" in (beyond.reason or "")
 
 
 def test_search_fact_lines_follow_the_preview_limit() -> None:
     result, _ = run("ontology_search", {"term": "볼트"}, preview_facts=2)
     lines = [f for f in result.facts if f.label == "클래스"]
-    assert [f.value.value for f in lines] == ["볼트 (Bolt)", "육각볼트 (HexBolt)"]
+    assert [f.value.value for f in lines] == ["볼트 (Bolt)", "손조임볼트 (HandTightBolt)"]
     unlimited, _ = run("ontology_search", {"term": "볼트"})
-    assert [f.value.value for f in unlimited.facts if f.label == "클래스"] == ["볼트 (Bolt)", "육각볼트 (HexBolt)", "육각플랜지볼트 (HexFlangeBolt)"]
+    # 기본 미리보기 한도 안의 줄만 낸다(일치 5건 중 앞 4줄, KAN-121)
+    assert [f.value.value for f in unlimited.facts if f.label == "클래스"] == [
+        "볼트 (Bolt)", "손조임볼트 (HandTightBolt)", "나비볼트 (WingBolt)", "육각볼트 (HexBolt)"]
 
 
 def test_search_values_all_come_from_the_schema_view() -> None:
@@ -291,12 +296,12 @@ def test_rules_class_gives_ranges_allowed_values_and_rule_sentences() -> None:
     result, _ = run("ontology_rules", {"class_code": "볼트"})
     f = facts(result)
     assert f["길이 (length) 허용 범위"] == "3 mm 이상"
-    assert f["재질 (material) 허용 값"] == "SCM435, SUS304, SUS316"  # 선택할 수 없는 상위 개념(Stainless)은 허용 값이 아니다
+    assert f["재질 (material) 허용 값"] == "SCM435, SS400, SUS304, SUS316, SWCH10A"  # 선택할 수 없는 상위 개념(Stainless·CarbonSteel)은 허용 값이 아니다
     assert "아연도금 (ZincPlated)" in f["표면처리 (surfaceTreatment) 허용 값"] and "Plain" in f["표면처리 (surfaceTreatment) 허용 값"]
     assert f["규칙 length_over_300"] == "길이 300mm 초과: 특수 규격인지 확인하세요 (경고)"
     assert f["블로킹 속성"] == "나사 규격 (threadSize)" and f["적용 규칙 수"] == 1
     table = {r["속성 코드"]: r for r in rows(result, "속성 규칙")}
-    assert table["threadSize"]["핵심 속성"] == "핵심(블로킹)" and table["material"]["허용 값"] == "SCM435, SUS304, SUS316"
+    assert table["threadSize"]["핵심 속성"] == "핵심(블로킹)" and table["material"]["허용 값"] == "SCM435, SS400, SUS304, SUS316, SWCH10A"
     assert rows(result, "적용 규칙") == [{"규칙 코드": "length_over_300", "유형": "max_warn", "등급": "경고", "설명": "길이 300mm 초과: 특수 규격인지 확인하세요"}]
 
 
@@ -352,9 +357,10 @@ def test_rules_property_concept_shows_allowed_values_and_concept_table() -> None
     result, _ = run("ontology_rules", {"class_code": "HexBolt", "property": "재질"})
     f = facts(result)
     assert f["속성"] == "재질 (material)" and f["필수 여부"] == "필수" and f["자료형"] == "개념"
-    assert f["개념 체계"] == "material" and f["허용 값"] == "SCM435, SUS304, SUS316"
+    assert f["개념 체계"] == "material" and f["허용 값"] == "SCM435, SS400, SUS304, SUS316, SWCH10A"
     assert [(r["개념 코드"], r["선택 가능"]) for r in rows(result, "허용 개념(material)")] == [
-        ("SCM435", "예"), ("SUS304", "예"), ("SUS316", "예"), ("Stainless", "아니오")]
+        ("CarbonSteel", "아니오"), ("SCM435", "예"), ("SS400", "예"), ("SUS304", "예"), ("SUS316", "예"), ("SWCH10A", "예"),
+        ("Stainless", "아니오")]
     assert result.headline == "재질은 육각볼트 클래스에서 필수 속성이에요."
     assert "기본과 다른 이슈 등급" not in f  # 모두 스키마 기본 등급이면 말하지 않는다
 

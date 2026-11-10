@@ -86,7 +86,7 @@ def test_nodes_cover_classes_properties_concepts_schemes_and_rules() -> None:
     expected = ({cls(c.code) for c in view.classes} | {prop(p.key) for p in view.properties} | {concept(c.code) for c in view.concepts}
                 | {Node("scheme", c.scheme) for c in view.concepts} | {Node("rule", r.rule_id) for r in view.rules})
     assert set(graph.labels) == expected
-    assert graph.label(cls("HexBolt")) == "육각볼트" and graph.label(concept("Stainless")) == view.concepts[3].pref_label
+    assert graph.label(cls("HexBolt")) == "육각볼트" and graph.label(concept("Stainless")) == next(c.pref_label for c in view.concepts if c.code == "Stainless")
     assert graph.label(Node("scheme", "material")) == "material" and graph.label(Node("class", "없음")) == "없음"
 
 
@@ -98,7 +98,7 @@ def test_same_code_in_different_kinds_are_different_nodes() -> None:
 def test_subclass_broader_and_scheme_edges_follow_the_view() -> None:
     graph = real_graph()
     assert targets(graph, cls("HexBolt"), SUBCLASS_OF, "out") == [cls("Bolt")]
-    assert targets(graph, cls("Bolt"), SUBCLASS_OF, "in") == [cls("HexBolt"), cls("HexFlangeBolt")]  # 스키마 순서
+    assert targets(graph, cls("Bolt"), SUBCLASS_OF, "in") == [cls("HandTightBolt"), cls("HexBolt"), cls("HexFlangeBolt")]  # 스키마 순서(나비볼트는 손조임볼트 아래, KAN-121)
     assert targets(graph, concept("SUS304"), BROADER, "out") == [concept("Stainless")]
     assert targets(graph, concept("Stainless"), BROADER, "in") == [concept("SUS304"), concept("SUS316")]
     assert targets(graph, concept("SUS304"), IN_SCHEME, "out") == [Node("scheme", "material")]
@@ -196,7 +196,7 @@ def test_neighbors_accept_a_direction_per_relation_and_order_by_catalog_then_for
     rels = [s.edge.rel for s in ordered]
     assert rels == sorted(rels, key=list(RELATION_TYPES).index)
     first_sub = [s for s in ordered if s.edge.rel == SUBCLASS_OF]
-    assert [s.reverse for s in first_sub] == [False, True, True]
+    assert [s.reverse for s in first_sub] == [False, True, True, True]  # 상위 하나, 하위 셋(손조임·육각·육각플랜지, KAN-121)
 
 
 # ---------------------------------------------------------------- 다단계 확장
