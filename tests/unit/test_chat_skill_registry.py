@@ -303,7 +303,7 @@ def test_default_registry_has_a_short_unique_suggestion_for_every_skill() -> Non
 
     reg = build_default_registry()
     texts = [reg.get(sid).spec.suggestion for sid in reg.ids()]
-    assert len(texts) == 22 and len(set(texts)) == 22
+    assert len(texts) == 23 and len(set(texts)) == 23
     assert all(0 < len(t) <= SUGGESTION_MAX_CHARS and t == t.strip() for t in texts)
     assert reg.suggestions()[:3] == ["부품 등록은 어떻게 해?", "검토 대기 알려줘", "rv-0003 승인할 수 있어?"]
     assert sorted(reg.suggestions()) == sorted(texts)

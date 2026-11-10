@@ -24,7 +24,7 @@ from tests.chat_fakes import (
 SKILL_IDS = [
     "class_tree", "document_status", "documents", "ontology_proposals", "ontology_relations", "ontology_rules", "ontology_schema", "ontology_search",
     "ontology_versions", "open_screen", "part_compare", "part_detail", "part_origin", "part_search", "part_stats", "parts_list",
-    "review_activity", "review_detail", "review_queue", "site_guide", "supplier_stats", "work_summary",
+    "review_activity", "review_detail", "review_outcome", "review_queue", "site_guide", "supplier_stats", "work_summary",
 ]
 # 스킬마다 데모 데이터에서 found가 나오는 인자
 FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
@@ -46,6 +46,7 @@ FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("ontology_proposals", {}),
     ("review_queue", {}),
     ("review_detail", {"review_ref": "rv-0003"}),
+    ("review_outcome", {"review_ref": "rv-0003"}),
     ("documents", {}),
     ("document_status", {"doc_ref": "doc-0010"}),
     ("review_activity", {}),

@@ -649,6 +649,17 @@
           },
           "maxItems": 3,
           "type": "array"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatContextIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -794,6 +805,34 @@
         "source_ids"
       ],
       "title": "ChatCell",
+      "type": "object"
+    },
+    "ChatContextIn": {
+      "additionalProperties": false,
+      "properties": {
+        "screen": {
+          "enum": [
+            "review",
+            "document",
+            "document_split",
+            "part",
+            "ontology_version",
+            "ontology_proposal"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "screen",
+        "id"
+      ],
+      "title": "ChatContextIn",
       "type": "object"
     },
     "ChatFact": {

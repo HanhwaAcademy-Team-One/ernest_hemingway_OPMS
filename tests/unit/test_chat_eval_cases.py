@@ -31,10 +31,10 @@ from registry.contracts import (
 )
 from tests.conftest import TEST_ENV
 
-PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개 + KAN-130 supplier_stats(PRD 반영은 통합자 몫)
+PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개 + KAN-130 supplier_stats·review_outcome(PRD 반영은 통합자 몫)
     "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats",
     "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals",
-    "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary",
+    "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome",
 }
 MIN_CASES = 40  # 총 문항 수의 하한(PRD-chatbot 11절 지시)
 SMOKE_RANGE = (8, 20)  # 빠른 확인용 부분집합 크기
@@ -76,7 +76,7 @@ def test_ids_are_unique_and_enough_cases() -> None:
 
 
 def test_skill_id_list_is_the_prd_twenty_two() -> None:
-    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 22
+    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 23
 
 
 def test_every_skill_id_is_in_prd_and_every_skill_is_covered() -> None:

@@ -15,6 +15,7 @@ from registry.chat.skills.ontology import OntologyProposalsSkill, OntologySchema
 from registry.chat.skills.ontology_relations import OntologyRelationsSkill
 from registry.chat.skills.ontology_rules import OntologyRulesSkill
 from registry.chat.skills.ontology_search import OntologySearchSkill
+from registry.chat.skills.outcome import ReviewOutcomeSkill
 from registry.chat.skills.part_insight import PartCompareSkill, PartOriginSkill
 from registry.chat.skills.part_stats import PartStatsSkill
 from registry.chat.skills.parts import ClassTreeSkill, PartDetailSkill, PartSearchSkill, PartsListSkill
@@ -34,6 +35,7 @@ def build_default_registry(guide_path: Path | None = None) -> SkillRegistry:
         SiteGuideSkill(load_guide(guide_path)),
         ReviewQueueSkill(),
         ReviewDetailSkill(),
+        ReviewOutcomeSkill(),
         ClassTreeSkill(),
         WorkSummarySkill(),
         PartSearchSkill(),

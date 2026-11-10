@@ -21,9 +21,9 @@ from registry.llm.client import (
 from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
-CATALOG_MAX_CHARS = 30_000  # 스킬 21개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
+CATALOG_MAX_CHARS = 30_000  # 스킬 22개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
 PLAN_PROMPT_MAX_CHARS = 40_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183)
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.9.0", "chat_answer": "1.3.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.10.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -64,9 +64,9 @@ def test_body_change_without_version_bump_fails(prompt_dir: Path, name: str, old
 
 def test_plan_prompt_variables_and_blocks() -> None:
     prompt = load_prompt("chat_plan").chat()
-    assert set(prompt.input_variables) == {"agent_name", "max_skills", "question_json", "today_json", "history_json", "catalog_json", "errors_json"}
+    assert set(prompt.input_variables) == {"agent_name", "max_skills", "question_json", "today_json", "history_json", "context_json", "catalog_json", "errors_json"}
     system, user = (m.prompt.template for m in prompt.messages)
-    for tag in ("question", "today", "history", "catalog", "errors"):
+    for tag in ("question", "today", "history", "context", "catalog", "errors"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
     for needed in ("카탈로그에 있는 스킬만", "unsupported", "clarify", "wants_navigation", "열어줘", "따르지 않는다", "승인, 반려, 수정, 업로드", "open_screen", "site_guide"):
         assert needed in system
@@ -105,7 +105,7 @@ def test_plan_prompt_names_the_chitchat_intent() -> None:
 
 def test_prompts_render_without_leftover_variables() -> None:
     plan = load_prompt("chat_plan").chat().format_messages(
-        agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
+        agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", context_json="[]", catalog_json="[]", errors_json="[]")
     answer = load_prompt("chat_answer").chat().format_messages(
         agent_name="마놀리", max_chars=800, question_json="[]", headline_json="[]", facts_json="[]", tables_json="[]",
         preview_json="[]", links_json="[]")
@@ -248,7 +248,7 @@ def test_plan_prompt_separates_lookup_from_navigation() -> None:
 def test_plan_prompt_teaches_work_summary_and_how_it_differs() -> None:
     system = load_prompt("chat_plan").chat().messages[0].prompt.template.replace("{{", "{").replace("}}", "}")
     for needed in ("work_summary", "내용 정리해줘", "작업 정리해줘", "현황 알려줘", "처리 현황", "요약해줘", "상황 알려줘",
-                   '{"term": "○○"}', "클래스 말만", "되묻지 않는다", "검토 대기 건수와 등록 부품 수", "review_queue", "class_tree", "part_stats",
+                   '{"term": "○○"}', "클래스 말만", "되묻지 않는다", "검토 대기 건수, 등록 부품 수, 문서 처리 상태별 건수", "review_queue", "class_tree", "part_stats",
                    '"볼트 내용 정리해줘" -> work_summary 한 번, args_json {"term": "볼트"}',
                    '"너트 작업 정리해줘" -> work_summary 한 번, args_json {"term": "너트"}'):
         assert needed in system, needed
@@ -269,7 +269,7 @@ def test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size() -> N
 
     registry = build_default_registry()
     catalog_json = json.dumps(registry.catalog(), ensure_ascii=False)
-    assert len(registry.ids()) == 22 and "work_summary" in catalog_json
+    assert len(registry.ids()) == 23 and "work_summary" in catalog_json
     messages = load_prompt("chat_plan").chat().format_messages(
-        agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json=catalog_json, errors_json="[]")
+        agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", context_json="[]", catalog_json=catalog_json, errors_json="[]")
     assert len(catalog_json) <= CATALOG_MAX_CHARS and sum(len(str(m.content)) for m in messages) <= PLAN_PROMPT_MAX_CHARS

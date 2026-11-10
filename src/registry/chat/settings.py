@@ -78,6 +78,7 @@ class ChatSkillsSettings(_Section):
         if self.batch_max_parts < self.compare_max_parts:
             raise ValueError(f"skills.batch_max_parts({self.batch_max_parts})가 compare_max_parts({self.compare_max_parts})보다 작다")
         return self
+    quote_max_chars: int = Field(ge=1, strict=True)  # 사람이 적은 글(반려 메모 등)·문서에서 온 문장을 사실에 싣는 글자 수 상한(넘으면 자르고 …을 붙인다)
 
 
 class ChatTracingSettings(_Section):

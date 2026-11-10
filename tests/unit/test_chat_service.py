@@ -539,14 +539,14 @@ def default_registry_or_skip() -> SkillRegistry:
 def test_factory_default_registry_is_the_twenty_two_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 22 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 23 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
 
 
 # ---------------------------------------------------------------------------- 데모 LLM
 
 DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats",
             "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals", "review_queue",
-            "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary"}
+            "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome"}
 PLAN = load_demo_plan()
 DATE_PLACEHOLDER = "2026-11-10"  # 데모 규칙의 date_* 인자 자리(YYYY-MM-DD)
 
