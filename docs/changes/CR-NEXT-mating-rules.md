@@ -49,6 +49,8 @@ MechanicalPart
 
 전부 `HexBolt` 10개와 `HexFlangeBolt` 1개다. 너트·와셔는 0개다.
 
+> 주석(11/11, KAN-130 S6): 이 절은 작성 당시 기준이다. 이후 `data/demo_seed`에 너트·와셔 23개(P-00000000016~038)가 더해졌다(`data/samples/README.md`). `data/seed`와 데모 백엔드(gold)에는 들어가지 않는다.
+
 | 호칭 | 품번 | 같은 호칭의 비교 쌍 |
 | --- | --- | --- |
 | M5 | 010 | 없음 |
