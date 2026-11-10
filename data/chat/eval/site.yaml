@@ -195,10 +195,10 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0006", "rv-0007", "rv-0011", "클래스 지정 필요 · 제안 판단 대기 제외"]
-      facts_absent: ["rv-0003", "rv-0001", "rv-0005"]
+      facts_contain: ["rv-0006", "rv-0011", "클래스 지정 필요 · 제안 판단 대기 제외"]
+      facts_absent: ["rv-0003", "rv-0001", "rv-0005", "rv-0007"]
       links: [{screen: review_queue, no_query: true}]
-    basis: ["데모 상태: class_pending = rv-0006·rv-0007·rv-0011, 세 건 모두 proposal_state가 null(제안 없음)이라 ready 제외 뒤에도 그대로", "2026-11-10 사용자 요구 문장"]
+    basis: ["데모 상태: class_pending = rv-0006·rv-0011, 두 건 모두 proposal_state가 null(제안 없음)이라 ready 제외 뒤에도 그대로. rv-0007(spec_07)은 KAN-119부터 map_class 실패라 없다", "2026-11-10 사용자 요구 문장"]
 
   - id: queue-no-proposal-yet
     questions: ["제안이 아직 없는 검토 대기만 보여줘"]
@@ -207,8 +207,8 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0001", "rv-0011", "12", "제안 없음"]
-    basis: ["데모 상태: 검토 대기 12건 모두 proposal_state가 null(제안 없음, spec_12~14는 KAN-121)", "조건 문장은 스킬이 낸 '제안 없음'"]
+      facts_contain: ["rv-0001", "rv-0011", "11", "제안 없음"]
+    basis: ["데모 상태: 검토 대기 11건 모두 proposal_state가 null(제안 없음, spec_12~14는 KAN-121, spec_07은 KAN-119부터 실패라 검토 대기가 아니다)", "조건 문장은 스킬이 낸 '제안 없음'"]
 
   - id: queue-with-duplicates
     questions: ["중복 후보가 있는 검토 대기 건만 알려줘"]
@@ -226,7 +226,7 @@ cases:
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending], has_duplicate_candidates: true}}]}
     expect: {skill_ids: [review_queue], outcome: empty}
-    basis: ["데모 상태: class_pending 세 건(rv-0006·0007·0011)의 duplicate_count는 모두 0 (0건 조합 문항)"]
+    basis: ["데모 상태: class_pending 두 건(rv-0006·0011)의 duplicate_count는 모두 0 (0건 조합 문항)"]
 
   # ---------------------------------------------------------------- 검토 대기: 조건 검색 링크(필터된 화면으로 가는 링크, 사용자 요구 11/10)
   # 정책: 화면이 표현할 수 있는 조건(탭·묶음 하나·클래스)이 있으면 맞는 건이 한 건이어도 조건이 걸린 목록 링크(query)를 낸다.
@@ -238,11 +238,11 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0006", "rv-0007", "rv-0011"]
-      facts_absent: ["rv-0003"]
+      facts_contain: ["rv-0006", "rv-0011"]
+      facts_absent: ["rv-0003", "rv-0007"]
       links: [{screen: review_queue, query: {group: class_pending}}]
       navigate: false
-    basis: ["데모 상태: group=class_pending → rv-0006·rv-0007·rv-0011", "묶음 하나는 화면의 group 매개변수로 표현되므로 필터된 링크(query)이고, 이동 요청이 없어 navigate는 없다"]
+    basis: ["데모 상태: group=class_pending → rv-0006·rv-0011(rv-0007은 KAN-119부터 실패)", "묶음 하나는 화면의 group 매개변수로 표현되므로 필터된 링크(query)이고, 이동 요청이 없어 navigate는 없다"]
 
   - id: queue-class-pending-navigate-filtered
     questions: ["클래스 지정 필요 건 화면으로 이동해줘"]
@@ -251,10 +251,10 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["rv-0006", "rv-0007", "rv-0011"]
+      facts_contain: ["rv-0006", "rv-0011"]
       links: [{screen: review_queue, query: {group: class_pending}}]
       navigate: true
-    basis: ["데모 상태: group=class_pending 세 건", "이동 요청 + 조건: open_screen이 아니라 review_queue에 조건을 넣고, 링크 대상이 하나라 필터된 화면으로 바로 이동한다(navigate.query가 링크와 같다)"]
+    basis: ["데모 상태: group=class_pending 두 건", "이동 요청 + 조건: open_screen이 아니라 review_queue에 조건을 넣고, 링크 대상이 하나라 필터된 화면으로 바로 이동한다(navigate.query가 링크와 같다)"]
 
   - id: queue-blocked-single-links-to-filtered-queue
     questions: ["오류 해결 필요 건 보여줘"]
