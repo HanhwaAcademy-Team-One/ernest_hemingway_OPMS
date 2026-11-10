@@ -1465,6 +1465,135 @@ class Health(ContractModel):
     contract_version: Literal["5"] = CONTRACT_VERSION
 
 
+# ---------------------------------------------------------------- 챗봇(KAN-110, D33)
+# 계약 버전 "5"를 유지한다: 새 모델만 더하는 하위 호환 추가이고 기존 모델·예시는 바뀌지 않는다(CR-013과 같은 방식).
+# 설정(chat_settings.yaml)의 상한은 이 상수 이하여야 한다(chat/settings.py가 교차 검증한다).
+
+CHAT_QUESTION_MAX = 300
+CHAT_HISTORY_TURNS_MAX = 3
+CHAT_SKILLS_MAX = 5  # 한 질문에 부르는 스킬 수의 계약상 최댓값. 실제 값은 chat_settings.yaml
+CHAT_REFERENCES_MAX = 50
+# 스킬 id·참조값 한 개의 길이 상한. 서버가 발행한 값(스킬 id, ULID, 품번, 버전)만 오므로 넉넉하게 잡았다.
+# 요청 본문 상한(settings.yaml api.body_limit)을 계산하려면 모든 문자열에 상한이 있어야 한다(PRD-chatbot 3절)
+CHAT_ID_MAX = 64
+
+ChatSourceKind = Literal[
+    "registry_state",    # 검토·문서·작업 진행 상태
+    "part_master",       # 등록 부품
+    "ontology",          # 클래스·속성·개념·버전·제안
+    "human_guide",       # 사람이 검토한 사용 안내
+    "system_policy",     # 코드가 정한 문장(범위 밖·모호·오류·0건)
+    "external_service",  # 나중의 협력사 가격 등. 이번에는 쓰지 않는다
+]
+ChatEnvironment = Literal["development", "evaluation", "production"]
+ChatVerification = Literal["server_authoritative", "human_reviewed"]
+ChatOutcome = Literal["found", "empty", "unsupported", "ambiguous", "error"]
+ChatScreen = Literal[
+    "review_queue", "review", "documents", "document_split",
+    "parts", "part", "ontology_versions", "ontology_version",
+    "ontology_proposals", "ontology_proposal",
+]
+ChatReferenceKind = Literal["part", "review", "document", "proposal", "ontology_version"]
+ChatWarningCode = Literal["NON_PRODUCTION_DATA", "TRUNCATED_RESULT", "PARTIAL_FAILURE", "STALE_GUIDE"]
+ChatScalar = str | int | float | bool | None
+ChatId = Annotated[str, Field(min_length=1, max_length=CHAT_ID_MAX)]
+
+
+class ChatSource(ContractModel):
+    source_id: str  # 서버 코드가 만든다: f"{kind}:{reference}". LLM 문자열을 쓰지 않는다
+    kind: ChatSourceKind
+    environment: ChatEnvironment
+    verification: ChatVerification
+    label: str  # 화면 배지 문구. 예 "검토 대기(운영 DB)"
+    observed_at: str | None  # ISO 8601. 정적 안내·정책이면 null
+    reference: str | None  # 조회 종류·안내 항목 id 등 서버가 만든 식별자
+
+
+class ChatCell(ContractModel):
+    value: ChatScalar
+    source_ids: list[str] = Field(min_length=1)
+
+
+class ChatFact(ContractModel):
+    label: str
+    value: ChatCell
+
+
+class ChatTable(ContractModel):
+    title: str
+    columns: list[str]
+    rows: list[dict[str, ChatCell]]
+    truncated: bool
+
+
+class ChatReference(ContractModel):
+    kind: ChatReferenceKind
+    value: ChatId  # ULID(review_id·doc_id)·part_no·proposal_id·ontology version. 표시 번호 금지(원칙 13)
+
+
+class ChatLinkTarget(ContractModel):
+    screen: ChatScreen
+    id: str | None = None  # 목록 화면이면 null
+
+
+class ChatLink(ContractModel):
+    label: str
+    target: ChatLinkTarget
+
+
+class ChatWarning(ContractModel):
+    code: ChatWarningCode
+    message: str
+
+
+class ChatTurnIn(ContractModel):
+    question: str = Field(min_length=1, max_length=CHAT_QUESTION_MAX)
+    skill_ids: list[ChatId] = Field(default_factory=list, max_length=CHAT_SKILLS_MAX)
+    references: list[ChatReference] = Field(default_factory=list, max_length=CHAT_REFERENCES_MAX)
+
+
+class ChatAskIn(ContractModel):
+    question: str = Field(min_length=1, max_length=CHAT_QUESTION_MAX)
+    history: list[ChatTurnIn] = Field(default_factory=list, max_length=CHAT_HISTORY_TURNS_MAX)
+
+
+class ChatAskOut(ContractModel):
+    answer: str
+    answer_source_ids: list[str] = Field(min_length=1)
+    outcome: ChatOutcome
+    skill_ids: list[str]
+    facts: list[ChatFact]
+    tables: list[ChatTable]
+    references: list[ChatReference]
+    links: list[ChatLink]  # 이동 버튼 후보
+    navigate: ChatLinkTarget | None  # 있으면 웹이 바로 이동. links 안의 target 하나여야 한다
+    sources: list[ChatSource] = Field(min_length=1)
+    warnings: list[ChatWarning]
+    environment: ChatEnvironment
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ChatAskOut:
+        """(1) 모든 source_ids(답·사실·표 셀)가 sources에 있다 (2) 표 각 행의 키 집합 == columns
+        (3) navigate가 있으면 links의 target 중 하나와 같다 (4) environment != production이면 NON_PRODUCTION_DATA 경고가 있다."""
+        known = {s.source_id for s in self.sources}
+        used: set[str] = set(self.answer_source_ids)
+        used.update(i for f in self.facts for i in f.value.source_ids)
+        for table in self.tables:
+            columns = set(table.columns)
+            for row in table.rows:
+                if set(row) != columns:
+                    raise ValueError(f"표 '{table.title}'의 행 키가 columns와 다릅니다")
+                used.update(i for cell in row.values() for i in cell.source_ids)
+        missing = sorted(used - known)
+        if missing:
+            raise ValueError(f"sources에 없는 source_id가 있습니다: {', '.join(missing)}")
+        if self.navigate is not None and self.navigate not in [link.target for link in self.links]:
+            raise ValueError("navigate가 links의 target 중 하나가 아닙니다")
+        if self.environment != "production" and all(w.code != "NON_PRODUCTION_DATA" for w in self.warnings):
+            raise ValueError("production이 아닌 환경의 응답에는 NON_PRODUCTION_DATA 경고가 있어야 합니다")
+        return self
+
+
 # 요청(validation 스키마)과 응답(serialization 스키마). export와 테스트가 이 목록을 쓴다
 REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     ReviewDecisionIn, DraftEditsIn, ApplyIn, ApproveIn, RejectIn, SetClassIn, ProposalRequestIn,
@@ -1472,6 +1601,7 @@ REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     PartSearchIn,  # CR-005
     ProposalDecisionIn,  # CR-010
     SplitDecisionIn,  # CR-012
+    ChatAskIn,  # KAN-110
 )
 RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ReviewPayload, DraftView, DocumentView, DocumentPage, ActionView, PartSummary, PartPage, PartView,
@@ -1482,4 +1612,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     OntologyVersionPage, OntologyVersionView, OntologySchemaView, OntologyDiffView,  # CR-007
     ProposalGraphView, ProposalDecisionResult, OntologyProposalPage,  # CR-010
     SplitProposalView,  # CR-012
+    ChatAskOut,  # KAN-110
 )

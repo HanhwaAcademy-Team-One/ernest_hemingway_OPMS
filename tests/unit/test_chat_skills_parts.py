@@ -1,0 +1,315 @@
+"""부품 스킬 4개(KAN-110, PRD-chatbot 5절): class_tree, parts_list, part_detail, part_search."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from registry.chat.errors import ChatSourceError, SkillArgsInvalid
+from registry.chat.skills import build_default_registry
+from registry.contracts import (
+    ClassNode, EqualsCriterionIn, PartSearchIn, PartSearchPage, PartSupplierRef, RangeCriterionIn, SearchPropertyView,
+)
+from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
+
+registry = build_default_registry()
+
+
+def run(skill_id: str, args: dict[str, Any], source: FakeChatReadSource | None = None, **ctx_args: Any):
+    source = source or demo_source()
+    result = run_skill(registry, skill_id, args, skill_ctx(source, **ctx_args))
+    check_result(result)
+    return result, source
+
+
+def facts(result: Any) -> dict[str, Any]:
+    return {f.label: f.value.value for f in result.facts}
+
+
+def rows(result: Any, title: str) -> list[list[Any]]:
+    table = next(t for t in result.tables if t.title == title)
+    return [[row[c].value for c in table.columns] for row in table.rows]
+
+
+def prop(key: str, label: str, datatype: str = "string", kinds: list[str] | None = None) -> SearchPropertyView:
+    return SearchPropertyView(prop_key=key, label=label, datatype=datatype, canonical_unit="mm" if datatype == "decimal" else None,
+                              kinds=kinds or (["equals", "range"] if datatype == "decimal" else ["equals"]), key=False, blocking=False,
+                              partial=False, options=[])
+
+
+# ---------------------------------------------------------------- class_tree
+
+
+def test_class_tree_lists_the_whole_hierarchy_with_part_counts() -> None:
+    result, source = run("class_tree", {})
+    assert result.outcome == "found"
+    assert facts(result) == {"클래스 수": 5, "리프 클래스 수": 2, "등록 부품 수": 3}
+    assert rows(result, "클래스 계층")[0] == ["MechanicalPart", "기계 부품", "-", 0, "아니오", 3]
+    assert rows(result, "클래스 계층")[-1][:2] == ["HexFlangeBolt", "육각플랜지볼트"]
+    assert [link.target.screen for link in result.links] == ["parts"] and [n for n, _ in source.calls] == ["classes"]
+    # 클래스 구조는 온톨로지, 부품 수는 부품 마스터 출처다
+    assert {s.kind for s in result.sources} == {"ontology", "part_master"}
+    assert next(f for f in result.facts if f.label == "등록 부품 수").value.source_ids == ["part_master:class_tree"]
+
+
+def test_class_tree_subtree_by_code_or_label() -> None:
+    by_code, _ = run("class_tree", {"class_code": "Bolt"})
+    by_label, _ = run("class_tree", {"class_code": "볼트"})
+    assert rows(by_code, "클래스 계층") == rows(by_label, "클래스 계층")
+    assert [r[0] for r in rows(by_code, "클래스 계층")] == ["Bolt", "HexBolt", "HexFlangeBolt"]
+    assert rows(by_code, "클래스 계층")[0][2:4] == ["Fastener", 2]  # 상위 코드와 깊이는 전체 트리 기준
+
+
+def test_class_tree_unknown_class_is_empty_with_the_condition_echoed() -> None:
+    result, _ = run("class_tree", {"class_code": "Washer"})
+    assert result.outcome == "empty" and "Washer" in (result.reason or "") and not result.tables
+
+
+def test_class_tree_same_label_is_ambiguous_with_candidates() -> None:
+    twin = [ClassNode(code="A", label="같은이름", leaf=True, part_count=1, children=[]),
+            ClassNode(code="B", label="같은이름", leaf=True, part_count=2, children=[])]
+    result, _ = run("class_tree", {"class_code": "같은이름"}, FakeChatReadSource(classes=twin))
+    assert result.outcome == "ambiguous" and [r[0] for r in rows(result, "후보 클래스")] == ["A", "B"]
+
+
+def test_class_tree_without_classes_is_empty() -> None:
+    result, _ = run("class_tree", {}, FakeChatReadSource())
+    assert result.outcome == "empty" and "등록된 클래스가 없습니다" in (result.reason or "")
+
+
+# ---------------------------------------------------------------- parts_list
+
+
+def test_parts_list_found_with_counts_refs_and_list_link() -> None:
+    result, source = run("parts_list", {})
+    assert result.outcome == "found" and facts(result) == {"조건에 맞는 등록 부품 수": 2, "현재 쪽": 1, "이 쪽에 표시한 부품 수": 2}
+    assert [r[0] for r in rows(result, "등록 부품")] == ["P-00000000001", "P-00000000003"]
+    assert [(r.kind, r.value) for r in result.references] == [("part", "P-00000000001"), ("part", "P-00000000003")]
+    assert [(link.target.screen, link.target.id) for link in result.links] == [("parts", None)]
+    assert source.called("parts") == [{"q": None, "class_code": None, "page": 1, "size": 20}]
+
+
+def test_parts_list_resolves_class_label_to_code_for_the_server() -> None:
+    result, source = run("parts_list", {"class_code": "육각플랜지볼트", "q": "M8", "page": 1})
+    assert source.called("parts")[0]["class_code"] == "HexFlangeBolt" and source.called("parts")[0]["q"] == "M8"
+    assert [r[0] for r in rows(result, "등록 부품")] == ["P-00000000003"]
+
+
+def test_parts_list_single_part_links_to_its_detail() -> None:
+    result, _ = run("parts_list", {"class_code": "HexFlangeBolt"})
+    assert [(link.target.screen, link.target.id) for link in result.links] == [("part", "P-00000000003")]
+
+
+def test_parts_list_zero_hits_is_empty_and_echoes_the_conditions() -> None:
+    result, _ = run("parts_list", {"q": "M99", "class_code": "HexBolt"})
+    assert result.outcome == "empty" and "검색어 'M99'" in (result.reason or "") and "클래스 'HexBolt'" in (result.reason or "")
+    assert not result.facts and not result.links and not result.references
+
+
+def test_parts_list_unknown_class_is_empty_and_does_not_query_parts() -> None:
+    result, source = run("parts_list", {"class_code": "HexNut"})
+    assert result.outcome == "empty" and "HexNut" in (result.reason or "") and source.called("parts") == []
+
+
+def test_parts_list_page_beyond_the_end_is_empty_not_error() -> None:
+    result, _ = run("parts_list", {"page": 5})
+    assert result.outcome == "empty" and "5쪽" in (result.reason or "") and "전체 2건" in (result.reason or "")
+
+
+def test_parts_list_marks_truncation_when_more_pages_exist() -> None:
+    result, source = run("parts_list", {}, max_rows=1)
+    assert source.called("parts")[0]["size"] == 1  # 한 쪽이 곧 한 표
+    table = result.tables[0]
+    assert len(table.rows) == 1 and table.truncated is True
+    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"]
+    assert facts(result)["조건에 맞는 등록 부품 수"] == 2
+
+
+def test_parts_list_asks_the_server_for_at_most_the_source_page_limit() -> None:
+    _, source = run("parts_list", {}, max_rows=10_000)
+    assert source.called("parts")[0]["size"] == 200
+
+
+def test_parts_list_rejects_bad_arguments() -> None:
+    for bad in ({"page": 0}, {"q": ""}, {"unknown": 1}, {"page": "x"}):
+        with pytest.raises(SkillArgsInvalid):
+            run_skill(registry, "parts_list", bad, skill_ctx())
+
+
+# ---------------------------------------------------------------- part_detail
+
+
+def test_part_detail_found_projects_values_and_links_by_part_no() -> None:
+    result, _ = run("part_detail", {"part_no": "P-00000000001"})
+    f = facts(result)
+    assert f["품번"] == "P-00000000001" and f["클래스"].endswith("(HexBolt)") and f["분류 경로"] == "기계 부품 > 체결 부품 > 볼트 > 육각볼트"
+    assert f["연결 문서 수"] == 1
+    values = {r[0]: r[2] for r in rows(result, "속성 값")}
+    assert values["threadSize"] == "M8" and values["material"] == "SUS304"
+    assert [(link.target.screen, link.target.id) for link in result.links] == [("part", "P-00000000001")]
+    assert ("document", example("PartView.p00000000001").documents[0].doc_id) in [(r.kind, r.value) for r in result.references]
+    assert rows(result, "연결 문서")[0][0] == "doc-0003"  # 표시 번호는 값으로만 나간다
+
+
+def test_part_detail_never_exposes_supplier_part_numbers() -> None:
+    part = example("PartView.p00000000001")
+    risky = part.model_copy(update={"supplier_parts": [
+        PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no="SECRET-SUP-777", source="document"),
+        PartSupplierRef(supplier="S2", supplier_name="다른협력사", supplier_part_no="SECRET-SUP-888", source="input")]})
+    result, _ = run("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: risky}))
+    text = " ".join(str(v) for v in all_values(result))
+    assert "SECRET-SUP" not in text and "가상협력사" not in text
+
+
+def test_part_detail_not_found_is_empty_without_a_link() -> None:
+    result, _ = run("part_detail", {"part_no": "P-00000000099"})
+    assert result.outcome == "empty" and "P-00000000099" in (result.reason or "")
+    assert not result.links and not result.references and not result.facts
+
+
+def test_part_detail_requires_a_part_no() -> None:
+    with pytest.raises(SkillArgsInvalid):
+        run_skill(registry, "part_detail", {}, skill_ctx())
+    with pytest.raises(SkillArgsInvalid):
+        run_skill(registry, "part_detail", {"part_no": "x" * 65}, skill_ctx())
+
+
+def test_part_detail_part_without_documents_has_no_document_table() -> None:
+    part = example("PartView.p00000000001")
+    bare = part.model_copy(update={"documents": []})
+    result, _ = run("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: bare}))
+    assert [t.title for t in result.tables] == ["속성 값"] and facts(result)["연결 문서 수"] == 0
+
+
+# ---------------------------------------------------------------- part_search
+
+
+def sent_body(source: FakeChatReadSource) -> PartSearchIn:
+    return source.called("search_parts")[0]["body"]
+
+
+def test_part_search_converts_criteria_to_the_server_request() -> None:
+    result, source = run("part_search", {"class_code": "육각볼트", "criteria": [
+        {"property": "재질", "value": "SUS304"}, {"property": "length", "min": "25", "max": "35", "unit": "mm"}]},
+        demo_source(search_properties={"HexBolt": [prop("material", "재질"), prop("length", "길이", "decimal")]}))
+    body = sent_body(source)
+    assert body.class_code == "HexBolt" and body.mode == "all" and body.page == 1 and body.size == 20
+    first, second = body.criteria
+    assert isinstance(first, EqualsCriterionIn) and (first.prop_key, first.value) == ("material", "SUS304")
+    assert isinstance(second, RangeCriterionIn) and (second.prop_key, second.min, second.max) == ("length", "25 mm", "35 mm")
+    assert result.outcome == "found"
+
+
+def test_part_search_appends_the_unit_to_an_equals_value() -> None:
+    _, source = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "LENGTH", "value": "30", "unit": "mm"}]},
+                    demo_source(search_properties={"HexBolt": [prop("length", "길이", "decimal")]}))
+    assert sent_body(source).criteria[0].value == "30 mm"  # 속성 코드는 대소문자를 무시하고 맞춘다
+
+
+def test_part_search_found_reports_the_servers_interpretation() -> None:
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "Stainless"}]})
+    f = facts(result)
+    assert f["일치한 부품 수"] == 2 and f["검색 방식"] == "모든 조건 일치" and f["검색 클래스"] == "Bolt"
+    page = example("PartSearchPage.bolt_m8_stainless")
+    assert f"해석한 조건 1" in f and page.criteria[0].display in str(f["해석한 조건 1"])
+    hits = rows(result, "검색 결과")
+    assert [h[0] for h in hits] == ["P-00000000001", "P-00000000003"] and hits[0][3] == 1.0 and "일치" in hits[0][4]
+    assert [link.target.screen for link in result.links] == ["parts"]
+    assert [(r.kind, r.value) for r in result.references] == [("part", "P-00000000001"), ("part", "P-00000000003")]
+
+
+def test_part_search_single_hit_links_to_the_part() -> None:
+    page = example("PartSearchPage.bolt_m8_stainless")
+    one = page.model_copy(update={"items": page.items[:1], "total": 1})
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "SUS304"}]},
+                    demo_source(search_page=one))
+    assert [(link.target.screen, link.target.id) for link in result.links] == [("part", "P-00000000001")]
+
+
+def test_part_search_unknown_property_is_ambiguous_with_usable_properties() -> None:
+    result, source = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "무게", "value": "3 kg"}]},
+                         demo_source(search_properties={"HexBolt": [prop("material", "재질"), prop("length", "길이", "decimal")]}))
+    assert result.outcome == "ambiguous" and "무게" in (result.reason or "")
+    table = next(t for t in result.tables)
+    assert [r["속성 코드"].value for r in table.rows] == ["material", "length"]
+    assert table.rows[1]["조건 종류"].value == "같음·범위" and source.called("search_parts") == []  # 서버 검색까지 가지 않는다
+
+
+def test_part_search_property_matched_by_two_labels_is_ambiguous() -> None:
+    props = [prop("a", "치수", "decimal"), prop("b", "치수", "decimal")]
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "치수", "value": "3"}]},
+                    demo_source(search_properties={"HexBolt": props}))
+    assert result.outcome == "ambiguous" and "여러 속성" in (result.reason or "") and [r[0] for r in rows(result, next(t.title for t in result.tables))] == ["a", "b"]
+
+
+def test_part_search_range_on_a_property_without_range_is_flagged_before_the_server() -> None:
+    result, source = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "min": "1"}]})
+    assert result.outcome == "ambiguous" and "범위 조건을 쓸 수 없습니다" in (result.reason or "") and source.called("search_parts") == []
+
+
+def test_part_search_unknown_class_is_empty() -> None:
+    result, source = run("part_search", {"class_code": "Washer", "criteria": [{"property": "material", "value": "x"}]})
+    assert result.outcome == "empty" and "Washer" in (result.reason or "") and source.called("search_parts") == []
+
+
+def test_part_search_class_without_search_properties_is_empty() -> None:
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "x"}]},
+                    demo_source(search_properties={}))
+    assert result.outcome == "empty" and "검색 속성을 찾지 못했습니다" in (result.reason or "")
+
+
+def test_part_search_zero_hits_is_empty_with_the_servers_conditions_and_a_hint() -> None:
+    page = example("PartSearchPage.bolt_m8_stainless")
+    none = page.model_copy(update={"items": [], "total": 0})
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "SUS304"}]},
+                    demo_source(search_page=none))
+    assert result.outcome == "empty" and page.criteria[0].display in (result.reason or "") and "mode=similar" in (result.reason or "")
+    similar_none = none.model_copy(update={"mode": "similar"})
+    again, _ = run("part_search", {"class_code": "HexBolt", "mode": "similar", "criteria": [{"property": "material", "value": "SUS304"}]},
+                   demo_source(search_page=similar_none))
+    assert again.outcome == "empty" and "mode=similar" not in (again.reason or "")
+
+
+@pytest.mark.parametrize("code", ["CLASS_NOT_FOUND", "INVALID_CRITERIA", "SEARCH_TOO_BROAD"])
+def test_part_search_user_fixable_server_rejections_are_empty_with_the_server_sentence(code: str) -> None:
+    def reject(body: PartSearchIn) -> PartSearchPage:
+        raise ChatSourceError(code, "검색 조건을 해석할 수 없습니다")
+
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "???"}]},
+                    demo_source(search_page=reject))
+    assert result.outcome == "empty" and "검색 조건을 해석할 수 없습니다" in (result.reason or "")
+
+
+@pytest.mark.parametrize("code", ["SEARCH_TIMEOUT", "SEARCH_BUSY", "SOURCE_UNAVAILABLE"])
+def test_part_search_infrastructure_failures_are_errors(code: str) -> None:
+    def fail(body: PartSearchIn) -> PartSearchPage:
+        raise ChatSourceError(code, "잠시 뒤 다시 시도해 주세요")
+
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "x"}]}, demo_source(search_page=fail))
+    assert result.outcome == "error" and code in (result.reason or "")
+
+
+def test_part_search_mode_and_page_are_passed_through() -> None:
+    _, source = run("part_search", {"class_code": "HexBolt", "mode": "similar", "page": 2,
+                                    "criteria": [{"property": "material", "value": "SUS304"}]})
+    body = sent_body(source)
+    assert body.mode == "similar" and body.page == 2
+
+
+@pytest.mark.parametrize("criterion", [
+    {"property": "material"},                                    # 값 없음
+    {"property": "material", "value": "a", "min": "1"},          # 같음과 범위 혼용
+    {"property": "material", "value": "a", "extra": 1},          # 모르는 키
+    {"value": "a"},                                              # 속성 없음
+])
+def test_part_search_rejects_malformed_criteria(criterion: dict[str, Any]) -> None:
+    with pytest.raises(SkillArgsInvalid):
+        run_skill(registry, "part_search", {"class_code": "HexBolt", "criteria": [criterion]}, skill_ctx())
+
+
+def test_part_search_requires_class_and_criteria() -> None:
+    for bad in ({"criteria": [{"property": "a", "value": "b"}]}, {"class_code": "HexBolt"}, {"class_code": "HexBolt", "criteria": []}):
+        with pytest.raises(SkillArgsInvalid):
+            run_skill(registry, "part_search", bad, skill_ctx())
+

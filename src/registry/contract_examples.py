@@ -1215,6 +1215,122 @@ SPLIT_DECISIONS: dict[str, dict[str, Any]] = {
 }
 
 
+# ---------------------------------------------------------------- 챗봇(KAN-110, D33) 예시
+# 화면 설명용이다. 값은 실제 조회 결과가 아니라 응답 모양을 보이는 예다. 출처 id는 "{kind}:{reference}" 규칙을 따른다.
+CHAT_OBSERVED_AT = "2026-11-10T09:00:00+09:00"
+CHAT_NON_PRODUCTION = {"code": "NON_PRODUCTION_DATA", "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."}
+
+
+def _chat_source(kind: str, reference: str, label: str, verification: str = "server_authoritative",
+                 observed_at: str | None = CHAT_OBSERVED_AT) -> dict[str, Any]:
+    return {"source_id": f"{kind}:{reference}", "kind": kind, "environment": "development", "verification": verification,
+            "label": label, "observed_at": observed_at, "reference": reference}
+
+
+def _chat_policy_source(reference: str) -> dict[str, Any]:
+    return _chat_source("system_policy", reference, "시스템 안내", observed_at=None)
+
+
+def _chat_out(**fields: Any) -> dict[str, Any]:
+    """응답 공통 틀. 개발 환경이라 NON_PRODUCTION_DATA 경고를 항상 단다(ChatAskOut 규칙 4)."""
+    base: dict[str, Any] = {"skill_ids": [], "facts": [], "tables": [], "references": [], "links": [], "navigate": None,
+                            "environment": "development"}
+    out = {**base, **fields}
+    out["warnings"] = [*fields.get("warnings", []), CHAT_NON_PRODUCTION]
+    return out
+
+
+def chat_ask_first() -> dict[str, Any]:
+    return {"question": "검토 대기 중인 건이 몇 건이야?"}
+
+
+def chat_ask_follow_up() -> dict[str, Any]:
+    return {"question": "그중에 승인할 수 있는 건 몇 건이야?", "history": [{
+        "question": "검토 대기 중인 건이 몇 건이야?", "skill_ids": ["review_queue"],
+        "references": [{"kind": "review", "value": SPEC03["review_id"]}]}]}
+
+
+def chat_out_found() -> dict[str, Any]:
+    src = "registry_state:review_queue"
+    return _chat_out(
+        answer="검토 대기는 2건입니다. 아래 표에서 건별 상태를 볼 수 있습니다.",
+        answer_source_ids=[src], outcome="found", skill_ids=["review_queue"],
+        facts=[{"label": "검토 대기 건수", "value": {"value": 2, "source_ids": [src]}}],
+        tables=[{"title": "검토 대기 목록", "columns": ["검토 번호", "클래스", "상태"], "truncated": False, "rows": [
+            {"검토 번호": {"value": "rv-0003", "source_ids": [src]}, "클래스": {"value": "HexBolt", "source_ids": [src]},
+             "상태": {"value": "승인 가능", "source_ids": [src]}},
+            {"검토 번호": {"value": "rv-0009", "source_ids": [src]}, "클래스": {"value": "HexBolt", "source_ids": [src]},
+             "상태": {"value": "오류 확인 필요", "source_ids": [src]}},
+        ]}],
+        references=[{"kind": "review", "value": SPEC03["review_id"]}, {"kind": "review", "value": SPEC03B["review_id"]}],
+        links=[{"label": "검토 대기 열기", "target": {"screen": "review_queue", "id": None}}],
+        sources=[_chat_source("registry_state", "review_queue", "검토 대기(운영 DB)")])
+
+
+def chat_out_empty() -> dict[str, Any]:
+    src = "system_policy:empty_result"
+    return _chat_out(
+        answer="클래스 'Washer'로 등록된 부품이 없습니다. 클래스를 바꾸거나 검색어를 줄여 다시 물어보세요.",
+        answer_source_ids=[src], outcome="empty", skill_ids=["parts_list"],
+        sources=[_chat_policy_source("empty_result")])
+
+
+def chat_out_unsupported() -> dict[str, Any]:
+    src = "system_policy:unsupported"
+    return _chat_out(
+        answer="그 질문은 도와드릴 수 없습니다. 사이트 사용 안내, 등록 부품·온톨로지 조회, 검토 대기와 문서 진행 현황은 물어볼 수 있습니다.",
+        answer_source_ids=[src], outcome="unsupported",
+        sources=[_chat_policy_source("unsupported")])
+
+
+def chat_out_ambiguous() -> dict[str, Any]:
+    src = "part_master:parts_list"
+    return _chat_out(
+        answer="'볼트'에 맞는 부품이 여러 개입니다. 품번을 알려 주세요.",
+        answer_source_ids=[src], outcome="ambiguous", skill_ids=["parts_list"],
+        facts=[{"label": "후보 수", "value": {"value": 2, "source_ids": [src]}}],
+        tables=[{"title": "후보 부품", "columns": ["품번", "클래스"], "truncated": False, "rows": [
+            {"품번": {"value": "P-00000000001", "source_ids": [src]}, "클래스": {"value": "HexBolt", "source_ids": [src]}},
+            {"품번": {"value": "P-00000000002", "source_ids": [src]}, "클래스": {"value": "HexFlangeBolt", "source_ids": [src]}},
+        ]}],
+        references=[{"kind": "part", "value": "P-00000000001"}, {"kind": "part", "value": "P-00000000002"}],
+        links=[{"label": "부품 P-00000000001", "target": {"screen": "part", "id": "P-00000000001"}},
+               {"label": "부품 P-00000000002", "target": {"screen": "part", "id": "P-00000000002"}}],
+        sources=[_chat_source("part_master", "parts_list", "등록 부품(Neo4j)")])
+
+
+def chat_out_error() -> dict[str, Any]:
+    src = "system_policy:source_error"
+    return _chat_out(
+        answer="검토 대기를 조회하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+        answer_source_ids=[src], outcome="error", skill_ids=["review_queue"],
+        sources=[_chat_policy_source("source_error")])
+
+
+def chat_out_navigate() -> dict[str, Any]:
+    src = "registry_state:review_detail"
+    target = {"screen": "review", "id": SPEC03["review_id"]}
+    return _chat_out(
+        answer="검토 건 rv-0003 화면으로 이동합니다.",
+        answer_source_ids=[src], outcome="found", skill_ids=["review_detail"],
+        facts=[{"label": "검토 번호", "value": {"value": "rv-0003", "source_ids": [src]}}],
+        references=[{"kind": "review", "value": SPEC03["review_id"]}],
+        links=[{"label": "검토 화면 열기", "target": target}], navigate=target,
+        sources=[_chat_source("registry_state", "review_detail", "검토 건(운영 DB)")])
+
+
+CHAT_EXAMPLES: dict[str, Any] = {
+    "ChatAskIn.first": chat_ask_first,
+    "ChatAskIn.follow_up": chat_ask_follow_up,
+    "ChatAskOut.found": chat_out_found,
+    "ChatAskOut.empty": chat_out_empty,
+    "ChatAskOut.unsupported": chat_out_unsupported,
+    "ChatAskOut.ambiguous": chat_out_ambiguous,
+    "ChatAskOut.error": chat_out_error,
+    "ChatAskOut.navigate": chat_out_navigate,
+}
+
+
 def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     """파일 이름("<모델>.<이름>") → (모델, 데이터)."""
     from registry import contracts as c
@@ -1320,4 +1436,7 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         out[f"SplitDecisionIn.{name}"] = (c.SplitDecisionIn, data)
     for name, data in RESUME_EXAMPLES.items():
         out[f"ReviewDecisionIn.{name}"] = (ReviewDecisionIn, data)
+    # KAN-110 챗봇
+    for name, build in CHAT_EXAMPLES.items():
+        out[name] = (c.ChatAskIn if name.startswith("ChatAskIn.") else c.ChatAskOut, build())
     return out

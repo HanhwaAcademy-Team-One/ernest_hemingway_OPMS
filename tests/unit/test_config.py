@@ -450,7 +450,8 @@ def test_cr006_settings_have_design_values(settings: Settings) -> None:
     assert api.max_concurrent_downloads == 4 and api.body_limit.default_bytes == 1_048_576
     assert [(r.method, r.path, r.max_bytes) for r in api.body_limit.routes] == [
         ("POST", "/api/v1/documents", 6_000_000), ("POST", "/api/v1/upload-batches", 52_000_000),
-        ("POST", "/api/v1/parts/search", 393_216)]  # CR-005 U6: 검색 JSON 행
+        ("POST", "/api/v1/parts/search", 393_216),  # CR-005 U6: 검색 JSON 행
+        ("POST", "/api/v1/chat/ask", 32_768)]  # KAN-110: 챗봇 질문 JSON 행
 
 
 def test_members_above_zip_entries_is_rejected(tmp_path: Path) -> None:

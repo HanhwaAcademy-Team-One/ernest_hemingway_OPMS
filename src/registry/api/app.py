@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,22 +29,38 @@ from registry.api import routes_documents, routes_drafts, routes_ontology, route
 from registry.api import routes_history  # CR-004 A-20
 from registry.api import routes_queue  # CR-004 A-21
 from registry.api import routes_batches  # CR-006 A-26~A-28
+from registry.api import routes_chat  # KAN-110 A-38
 from registry.api import routes_proposal_review  # CR-010 A-33~A-35
 from registry.api import auto_propose  # KAN-88
 from registry.api.auto_start import AutoStarter  # KAN-96
 from registry.api.body_limit import BodyLimitMiddleware
+from registry.api.chat_source import ApiChatReadSource  # KAN-110
 from registry.api.deps import ApiServices
 from registry.api.errors import install_error_handlers
 from registry.api.gates import ConcurrencyGate
 from registry.api.guards import RequestGuardMiddleware, body_routes
 from registry.api.runner import Runner
+from registry.chat.executor import ChatExecutor  # KAN-110
 from registry.config import get_settings
-from registry.context import build_backend, clean_up_at_start
+from registry.context import Backend, build_backend, clean_up_at_start
 from registry.contracts import CONTRACT_VERSION, Health
 
 log = logging.getLogger(__name__)
 
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+def _with_chat(services: ApiServices, backend: Backend) -> ApiServices:
+    """챗봇(KAN-110, PRD-chatbot 9절)을 만들어 붙인다. chat_settings.enabled가 아니거나 조립에 챗봇 모델이 없으면 그대로 돌려준다
+    (A-38은 503 CHAT_DISABLED). 읽기 통로는 챗봇을 붙이기 전의 services 위에 만든다(읽기에 필요한 것은 모두 거기 있다).
+    서비스를 만들지 못하면 앱 시작이 실패한다(조용히 끄지 않는다). 실행기는 파이프라인 Runner와 따로 둔 전용 스레드 풀이다."""
+    conf, llm = backend.chat_settings, backend.chat_llm
+    if conf is None or not conf.enabled or llm is None:
+        return services
+    from registry.chat.factory import build_chat_service  # V가 만든 조립 함수. 켜졌을 때만 부른다
+
+    chat = build_chat_service(source=ApiChatReadSource(services), llm=llm, settings=conf)
+    return replace(services, chat=chat, chat_executor=ChatExecutor(conf.executor))
 
 
 @asynccontextmanager
@@ -68,6 +85,12 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                            batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                            search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
                            proposal_graphs=backend.proposal_graphs)  # CR-010
+    try:
+        services = _with_chat(services, backend)  # KAN-110. 실행기를 띄우기 전에 만든다(실패하면 아직 닫을 실행기가 없다)
+    except Exception:
+        log.exception("챗봇을 조립하지 못했다")
+        backend.close()
+        raise
     # KAN-88. 실행기를 시작하기 전에 건다: 시작 직후 회수된 작업이 검토 대기로 끝나도 알림을 놓치지 않고,
     # 작업 스레드가 듣는 함수 목록을 도는 동안 목록이 바뀌지 않는다. 설정 ontology_proposal.auto_request가 거짓이면 걸지 않는다
     auto_propose.install(services)
@@ -87,6 +110,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if starter is not None:
             starter.close()  # 실행기보다 먼저(닫힌 대기열에 넣지 않게)
+        if services.chat_executor is not None:
+            services.chat_executor.close()  # Runner.close()보다 먼저(도는 질문이 운영 DB를 읽는 중일 수 있다)
         runner.close()
         backend.close()
         app.state.services = None
@@ -112,6 +137,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     v1.include_router(routes_queue.router)  # CR-004 A-21
     v1.include_router(routes_batches.router)  # CR-006 A-26~A-28
     v1.include_router(routes_proposal_review.router)  # CR-010 A-33~A-35
+    v1.include_router(routes_chat.router)  # KAN-110 A-38
     app.include_router(v1)
     # BUG-006. Host·Origin·Content-Type 검사(settings api.request_guard). 라우트를 모두 붙인 뒤에 본문 경로 표를 만들어 넘기고
     # (표를 만들지 못하면 앱 생성이 실패한다), 마지막에 붙여 가장 바깥에서 돈다(거부된 요청은 본문 상한·CORS·앱에 닿지 않는다)

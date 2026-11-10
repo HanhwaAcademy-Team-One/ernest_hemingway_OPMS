@@ -1,0 +1,106 @@
+{
+  "answer": "'볼트'에 맞는 부품이 여러 개입니다. 품번을 알려 주세요.",
+  "answer_source_ids": [
+    "part_master:parts_list"
+  ],
+  "outcome": "ambiguous",
+  "skill_ids": [
+    "parts_list"
+  ],
+  "facts": [
+    {
+      "label": "후보 수",
+      "value": {
+        "value": 2,
+        "source_ids": [
+          "part_master:parts_list"
+        ]
+      }
+    }
+  ],
+  "tables": [
+    {
+      "title": "후보 부품",
+      "columns": [
+        "품번",
+        "클래스"
+      ],
+      "rows": [
+        {
+          "품번": {
+            "value": "P-00000000001",
+            "source_ids": [
+              "part_master:parts_list"
+            ]
+          },
+          "클래스": {
+            "value": "HexBolt",
+            "source_ids": [
+              "part_master:parts_list"
+            ]
+          }
+        },
+        {
+          "품번": {
+            "value": "P-00000000002",
+            "source_ids": [
+              "part_master:parts_list"
+            ]
+          },
+          "클래스": {
+            "value": "HexFlangeBolt",
+            "source_ids": [
+              "part_master:parts_list"
+            ]
+          }
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "references": [
+    {
+      "kind": "part",
+      "value": "P-00000000001"
+    },
+    {
+      "kind": "part",
+      "value": "P-00000000002"
+    }
+  ],
+  "links": [
+    {
+      "label": "부품 P-00000000001",
+      "target": {
+        "screen": "part",
+        "id": "P-00000000001"
+      }
+    },
+    {
+      "label": "부품 P-00000000002",
+      "target": {
+        "screen": "part",
+        "id": "P-00000000002"
+      }
+    }
+  ],
+  "navigate": null,
+  "sources": [
+    {
+      "source_id": "part_master:parts_list",
+      "kind": "part_master",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "등록 부품(Neo4j)",
+      "observed_at": "2026-11-10T09:00:00+09:00",
+      "reference": "parts_list"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "NON_PRODUCTION_DATA",
+      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
+    }
+  ],
+  "environment": "development"
+}

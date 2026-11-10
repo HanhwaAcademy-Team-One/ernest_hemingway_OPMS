@@ -1,10 +1,12 @@
 // 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21,
-// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35, CR-012 A-36·A-37)와 contract.gen.ts를 따른다.
+// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35, CR-012 A-36·A-37, KAN-110 A-38)와 contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
   ApplyIn,
   ApproveIn,
+  ChatAskIn,
+  ChatAskOut,
   ClassNode,
   DocumentPage,
   DocumentView,
@@ -153,6 +155,8 @@ export const listReviewQueue = (params: Partial<ReviewQueueQuery> = {}) =>
 // CR-005 부품 속성 검색(읽기 전용). 조건 해석·일치·점수·정렬은 서버가 한다. 422 INVALID_CRITERIA·SEARCH_TOO_BROAD도 ApiError로 받는다
 // A-22 속성 조건으로 부품 검색
 export const searchParts = (body: PartSearchIn) => request<PartSearchPage>('POST', '/parts/search', body);
+// A-38 챗봇 질문(KAN-110, 읽기 전용). 429 CHAT_BUSY·503 CHAT_DISABLED는 ApiError로 받는다. 화면은 마운트 때 부르지 않는다
+export const askChat = (body: ChatAskIn, signal?: AbortSignal) => request<ChatAskOut>('POST', '/chat/ask', body, signal);
 // A-23 그 분류 범위의 검색 칸 정의(화면은 이 값으로만 칸을 그린다)
 export const listSearchProperties = (classCode: string) =>
   request<SearchPropertyView[]>('GET', `/classes/${seg(classCode)}/search-properties`);

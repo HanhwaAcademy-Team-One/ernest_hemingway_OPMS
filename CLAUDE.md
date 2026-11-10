@@ -24,8 +24,10 @@
 2. 노드는 State에 고정된 ontology_version의 스냅샷만 본다. 노드는 YAML을 읽지 않는다.
    YAML·CSV는 compile/sync/검사 스크립트, 온톨로지 제안 적용 명령(`registry ontology proposal apply`), 테스트 픽스처만 읽는다.
    적용 명령만 YAML·CSV를 쓰며, LLM 출력을 그대로 쓰지 않고 검사를 통과한 제안을 결정적으로 옮긴다. Neo4j의 온톨로지를 직접 수정하지 않는다.
-3. 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 온톨로지 제안 서비스(CR-003)만 부르고,
-   그 출력은 온톨로지 관리자가 적용 명령으로 옮기기 전에는 어디에도 반영하지 않는 제안 데이터다(웹의 등록 판단은 제안 상태와 판단 기록만 바꾼다).
+3. 파이프라인 그래프에서 LLM은 map_class와 extract에서만 부른다. 그래프 밖에서는 온톨로지 제안 서비스(CR-003)와 챗봇 서비스(KAN-110)만 부르고,
+   온톨로지 제안 서비스의 출력은 온톨로지 관리자가 적용 명령으로 옮기기 전에는 어디에도 반영하지 않는 제안 데이터다(웹의 등록 판단은 제안 상태와 판단 기록만 바꾼다).
+   챗봇에서 LLM은 질문 해석(어떤 스킬을 어떤 인자로 부를지)과 답 문장 작성에만 쓴다. 챗봇은 읽기 전용이며, LLM은 코드가 가져온 사실(facts)에
+   없는 값을 쓸 수 없고 코드가 답 문장의 값을 사실과 대조한다. 승인 가능 여부·허용 조치·점수·판정은 LLM이 아니라 서버 값만 쓴다.
    출력은 Pydantic 스키마 + with_structured_output.
    변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다.
 4. 모든 값은 Evidence를 갖고 methods를 누적한다. 모르면 null, 모호하면 ambiguous 이슈. 추측으로 채우지 않는다.
@@ -52,6 +54,7 @@
     화면과 CLI 출력(텍스트·이스케이프로만 그린다. 그래프의 SVG 포함), LLM 추적(LangSmith) 밖 어디에도 쓰지 않는다.
     압축(zip)·폴더 업로드의 항목 이름과 상대 경로도 데이터다. 저장 경로·키에 쓰지 않고(보관 키는 서버가 만든 ULID 키뿐),
     압축은 풀기 전에 settings.upload의 상한(max_zip_entries, batch.*)으로 막는다. 요청 본문 크기는 settings.api.body_limit의 경로별 상한으로 막는다.
+    챗봇의 LangSmith 기록은 챗봇 설정의 마스킹 규칙을 따르며, 업로드 문서 원문과 문서에서 읽은 협력사 품번은 기록하지 않는다.
 
 ## 멈추고 물어볼 것(이 외의 구현 세부는 스스로 정하고 보고에 적는다)
 - State 필드, Issue 코드, interrupt payload·resume 형식(contracts.py) 변경
@@ -97,6 +100,7 @@
   드라이버는 postgresql+psycopg뿐이다. 단위·gold 테스트, 데모 백엔드, 평가 target 기본, Studio는 SQLite로 돈다.
   운영 DB 스키마는 PostgreSQL에서 Alembic(src/registry/migrations)만으로 바꾼다.
 - Neo4j Community(이미지 태그 고정, 플러그인 없음, 고유 제약만. neosemantics는 11/02 검토 결과 도입하지 않는다). LLM 모델은 .env의 LLM_MODEL로만 주입(기본 openai:gpt-6.1-terra, 비교 기준선 openai:gpt-6.1-sol. CR-011).
+  챗봇은 별도 환경변수 CHAT_LLM_MODEL(기본 openai:gpt-6-luna)로 주입하며 파이프라인 모델과 따로 바꾼다(KAN-110).
   API 키는 ChatGPT Pro의 API 크레딧이 연결된 OpenAI API 조직의 키(OPENAI_API_KEY)를 쓴다(PRD '가정' 2절 D3·D4).
   추론 강도는 settings의 low·medium·high·xhigh만 쓴다(Sol은 none·minimal을 받지 않는다). 구조화 출력은 method="json_schema"를 명시한다.
   코딩 에이전트(Claude Code)는 각자의 Claude Pro 구독으로 쓴다. 둘은 별개다.
