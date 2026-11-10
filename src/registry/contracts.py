@@ -1489,11 +1489,13 @@ ChatEnvironment = Literal["development", "evaluation", "production"]
 ChatVerification = Literal["server_authoritative", "human_reviewed"]
 ChatOutcome = Literal["found", "empty", "unsupported", "ambiguous", "error"]
 ChatScreen = Literal[
+    "upload",  # 메인(처음) 화면. 웹 경로 /upload가 처리 현황으로 보낸다
     "review_queue", "review", "documents", "document_split",
     "parts", "part", "ontology_versions", "ontology_version",
     "ontology_proposals", "ontology_proposal",
 ]
 ChatReferenceKind = Literal["part", "review", "document", "proposal", "ontology_version"]
+# NON_PRODUCTION_DATA는 예약(미사용)이다: 11/10 사용자 요구로 개발·평가 환경 경고를 더 이상 만들지 않는다(웹 생성 타입 호환으로 값만 남긴다)
 ChatWarningCode = Literal["NON_PRODUCTION_DATA", "TRUNCATED_RESULT", "PARTIAL_FAILURE", "STALE_GUIDE"]
 ChatScalar = str | int | float | bool | None
 ChatId = Annotated[str, Field(min_length=1, max_length=CHAT_ID_MAX)]
@@ -1531,9 +1533,21 @@ class ChatReference(ContractModel):
     value: ChatId  # ULID(review_id·doc_id)·part_no·proposal_id·ontology version. 표시 번호 금지(원칙 13)
 
 
+# 이동 대상에 싣는 화면 조건(주소 검색 매개변수). 키·값은 서버가 화면별 허용 목록(chat/skills/links.py)에서만 만든다.
+# JSON Schema 패턴은 `\s`·유니코드 속성·전후방 탐색을 쓰지 않는다(Rust regex와 ECMAScript가 같게 읽는 문법만)
+CHAT_QUERY_KEYS_MAX = 4
+CHAT_QUERY_KEY_PATTERN = r"^[a-z_]{1,16}$"
+CHAT_QUERY_VALUE_MAX = 64
+CHAT_QUERY_VALUE_PATTERN = r"^[A-Za-z0-9_.-]*$"
+ChatQueryKey = Annotated[str, Field(pattern=CHAT_QUERY_KEY_PATTERN)]
+ChatQueryValue = Annotated[str, Field(max_length=CHAT_QUERY_VALUE_MAX, pattern=CHAT_QUERY_VALUE_PATTERN)]
+
+
 class ChatLinkTarget(ContractModel):
     screen: ChatScreen
     id: str | None = None  # 목록 화면이면 null
+    # 목록 화면에 걸 조건. 없으면 null. 화면이 읽는 값만 싣고 웹이 다시 검증한다(서버 URL 문자열은 쓰지 않는다)
+    query: dict[ChatQueryKey, ChatQueryValue] | None = Field(default=None, max_length=CHAT_QUERY_KEYS_MAX)
 
 
 class ChatLink(ContractModel):
@@ -1574,7 +1588,7 @@ class ChatAskOut(ContractModel):
     @model_validator(mode="after")
     def _consistent(self) -> ChatAskOut:
         """(1) 모든 source_ids(답·사실·표 셀)가 sources에 있다 (2) 표 각 행의 키 집합 == columns
-        (3) navigate가 있으면 links의 target 중 하나와 같다 (4) environment != production이면 NON_PRODUCTION_DATA 경고가 있다."""
+        (3) navigate가 있으면 links의 target 중 하나와 같다."""
         known = {s.source_id for s in self.sources}
         used: set[str] = set(self.answer_source_ids)
         used.update(i for f in self.facts for i in f.value.source_ids)
@@ -1587,10 +1601,9 @@ class ChatAskOut(ContractModel):
         missing = sorted(used - known)
         if missing:
             raise ValueError(f"sources에 없는 source_id가 있습니다: {', '.join(missing)}")
+        # query까지 포함해 같은 target이어야 한다(모델 비교는 dict 값까지 본다)
         if self.navigate is not None and self.navigate not in [link.target for link in self.links]:
             raise ValueError("navigate가 links의 target 중 하나가 아닙니다")
-        if self.environment != "production" and all(w.code != "NON_PRODUCTION_DATA" for w in self.warnings):
-            raise ValueError("production이 아닌 환경의 응답에는 NON_PRODUCTION_DATA 경고가 있어야 합니다")
         return self
 
 

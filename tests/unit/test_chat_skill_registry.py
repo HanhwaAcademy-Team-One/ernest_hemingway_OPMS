@@ -41,7 +41,8 @@ class FakeSkill:
 
     def __init__(self, skill_id: str = "demo", schema: type[BaseModel] = Args, *, max_rows: int | None = None,
                  log: list[str] | None = None) -> None:
-        self.spec = SkillSpec(skill_id=skill_id, description="시험용 스킬이다. 행 수만큼 표를 만든다.", input_schema=schema,
+        self.spec = SkillSpec(skill_id=skill_id, description="시험용 스킬이다. 행 수만큼 표를 만든다.",
+                              suggestion=f"{skill_id} 알려줘" if skill_id.isascii() else "시험 질문", input_schema=schema,
                               data_kinds=("registry_state",), max_rows=max_rows)
         self.calls: list[BaseModel] = []
         self.log = log if log is not None else []
@@ -101,13 +102,36 @@ def test_spec_skill_id_pattern(skill_id: str) -> None:
 
 
 def test_spec_description_length_and_frozen() -> None:
-    kwargs: dict[str, Any] = {"skill_id": "demo", "input_schema": Args, "data_kinds": ("registry_state",)}
+    kwargs: dict[str, Any] = {"skill_id": "demo", "suggestion": "시험 질문", "input_schema": Args, "data_kinds": ("registry_state",)}
     for bad in ("짧다", "가" * 401):
         with pytest.raises(ValidationError):
             SkillSpec(description=bad, **kwargs)
     spec = SkillSpec(description="가" * 10, **kwargs)
     with pytest.raises(ValidationError):
         spec.skill_id = "other"  # type: ignore[misc]
+
+
+def test_spec_suggestion_is_required_and_short() -> None:
+    """예시 질문(suggestion)은 필수이고 1~28자다."""
+    kwargs: dict[str, Any] = {"skill_id": "demo", "description": "가" * 10, "input_schema": Args, "data_kinds": ("registry_state",)}
+    with pytest.raises(ValidationError):
+        SkillSpec(**kwargs)
+    for bad in ("", "가" * 29):
+        with pytest.raises(ValidationError):
+            SkillSpec(suggestion=bad, **kwargs)
+    assert SkillSpec(suggestion="가", **kwargs).suggestion == "가"
+    assert SkillSpec(suggestion="가" * 28, **kwargs).suggestion == "가" * 28
+
+
+def test_registry_suggestions_keep_registration_order_and_drop_repeats() -> None:
+    """예시 질문은 등록 순서(ids()의 알파벳 순서가 아니다)이고 같은 문장은 한 번만이다."""
+    reg = SkillRegistry()
+    for sid, text in (("zeta", "첫째 질문"), ("alpha", "둘째 질문"), ("beta", "둘째 질문")):
+        skill = FakeSkill(sid)
+        skill.spec = skill.spec.model_copy(update={"suggestion": text})
+        reg.register(skill)
+    assert reg.ids() == ["alpha", "beta", "zeta"]
+    assert reg.suggestions() == ["첫째 질문", "둘째 질문"]
 
 
 # ---------------------------------------------------------------- 인자 검증
@@ -270,3 +294,16 @@ def test_make_source_builds_server_side_ids() -> None:
     static = make_source("human_guide", "upload", "사용 안내", "production", "human_reviewed")
     assert static.observed_at is None and static.verification == "human_reviewed"
     assert make_source("system_policy", "x", "정책", "evaluation", "server_authoritative", "2026-11-10").observed_at == "2026-11-10"
+
+
+def test_default_registry_has_a_short_unique_suggestion_for_every_skill() -> None:
+    """기본 스킬 21개 모두 사용자가 칠 법한 짧은 예시 질문(1~28자)을 갖고, 서로 다르며, 등록 순서의 앞쪽이 사용 안내·검토 대기다."""
+    from registry.chat.skills import build_default_registry
+    from registry.chat.skills.base import SUGGESTION_MAX_CHARS
+
+    reg = build_default_registry()
+    texts = [reg.get(sid).spec.suggestion for sid in reg.ids()]
+    assert len(texts) == 21 and len(set(texts)) == 21
+    assert all(0 < len(t) <= SUGGESTION_MAX_CHARS and t == t.strip() for t in texts)
+    assert reg.suggestions()[:3] == ["부품 등록은 어떻게 해?", "검토 대기 알려줘", "rv-0003 승인할 수 있어?"]
+    assert sorted(reg.suggestions()) == sorted(texts)

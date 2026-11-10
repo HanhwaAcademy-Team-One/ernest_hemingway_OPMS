@@ -138,10 +138,10 @@ cases:
     questions: ["rv-0003 상태 알려줘", "그 건 검토 화면 열어줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "rv-0003"}}]}
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0003}"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "{review:rv-0003}"}}]}
     expect:
-      skill_ids: [review_detail]
+      skill_ids: [open_screen]
       outcome: found
       links: [{screen: review, id: "{review:rv-0003}"}]
       navigate: true
-    basis: ["history의 review 참조로 '그 건'을 풀이한다. 명시 이동 요청 + 링크 대상 하나"]
+    basis: ["history의 review 참조로 '그 건'을 풀이한다. 화면을 열어 달라는 요청은 open_screen(KAN-118)이고 링크 대상은 하나"]

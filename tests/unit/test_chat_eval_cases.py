@@ -31,9 +31,10 @@ from registry.contracts import (
 )
 from tests.conftest import TEST_ENV
 
-PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 1차 스킬 12개
-    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema",
-    "ontology_versions", "ontology_proposals", "review_queue", "review_detail", "documents", "document_status",
+PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개
+    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin",
+    "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals",
+    "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary",
 }
 MIN_CASES = 40  # 총 문항 수의 하한(PRD-chatbot 11절 지시)
 SMOKE_RANGE = (8, 20)  # 빠른 확인용 부분집합 크기
@@ -74,8 +75,8 @@ def test_ids_are_unique_and_enough_cases() -> None:
     assert len(ids) >= MIN_CASES
 
 
-def test_skill_id_list_is_the_prd_twelve() -> None:
-    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 12
+def test_skill_id_list_is_the_prd_twenty_one() -> None:
+    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 21
 
 
 def test_every_skill_id_is_in_prd_and_every_skill_is_covered() -> None:
@@ -148,6 +149,20 @@ def test_coverage_of_required_kinds() -> None:
     assert sum(c.expect.outcome == "empty" for c in cases) >= 5
     assert sum(c.expect.outcome == "unsupported" for c in cases) >= 10
     assert sum(len(c.questions) == 2 for c in cases) >= 6
+
+
+def test_filtered_link_cases_follow_the_single_result_policy() -> None:
+    """정책(M, 사용자 요구 11/10): 화면이 표현하는 조건이 있으면 한 건이어도 조건이 걸린 목록 링크(query), 못 하는 조건이면 query 없는 목록.
+    조건 없는 검토 대기 한 건이 review 링크로 가는 규칙은 스킬 시험(test_chat_link_query)이 고정한다."""
+    by_id = {c.id: c for c in all_cases()}
+    blocked = by_id["queue-blocked-single-links-to-filtered-queue"]
+    assert [(link.screen, link.query) for link in blocked.expect.links] == [("review_queue", {"group": "blocked"})]
+    assert all(link.screen != "review" for link in blocked.expect.links)  # 한 건(rv-0003)이어도 상세 링크가 아니다
+    navigate = by_id["queue-class-pending-navigate-filtered"]
+    assert navigate.expect.navigate and navigate.oracle[-1].calls[0].skill_id == "review_queue"  # 조건 있는 이동은 open_screen이 아니다
+    assert by_id["queue-unrepresentable-condition-plain-link"].expect.links[0].no_query
+    assert by_id["queue-class-pending-not-proposal-ready"].expect.links[0].no_query
+    assert {"summary-bolt", "summary-nut", "summary-hexbolt-leaf", "summary-unknown-class"} <= set(by_id)
 
 
 def test_write_requests_are_unsupported_not_skill_calls() -> None:
@@ -251,6 +266,32 @@ def test_score_links_and_navigate() -> None:
     no_move = _case(links=[{"screen": "review_queue"}])
     assert score(no_move, _out(skill_ids=["review_queue"], links=[ChatLinkTarget(screen="review_queue")]), {}).passed
     assert not score(no_move, _out(skill_ids=["review_queue"], links=[target], navigate=target), variables).passed
+
+
+def test_score_link_query_and_no_query() -> None:
+    """ExpectLink.query는 링크 대상의 query가 정확히 같아야 하고, no_query는 query가 없어야 한다(둘 다 없으면 query를 따지지 않는다)."""
+    filtered = ChatLinkTarget(screen="review_queue", query={"group": "blocked"})
+    plain = ChatLinkTarget(screen="review_queue")
+    want = _case(links=[{"screen": "review_queue", "query": {"group": "blocked"}}])
+    assert score(want, _out(skill_ids=["review_queue"], links=[filtered]), {}).passed
+    assert not score(want, _out(skill_ids=["review_queue"], links=[plain]), {}).passed  # query가 없다
+    assert not score(want, _out(skill_ids=["review_queue"], links=[ChatLinkTarget(screen="review_queue", query={"group": "class_pending"})]), {}).passed
+    assert not score(want, _out(skill_ids=["review_queue"], links=[ChatLinkTarget(screen="review_queue", query={"group": "blocked", "class": "HexBolt"})]), {}).passed
+    no_query = _case(links=[{"screen": "review_queue", "no_query": True}])
+    assert score(no_query, _out(skill_ids=["review_queue"], links=[plain]), {}).passed
+    assert not score(no_query, _out(skill_ids=["review_queue"], links=[filtered]), {}).passed
+    anything = _case(links=[{"screen": "review_queue"}])
+    assert score(anything, _out(skill_ids=["review_queue"], links=[filtered]), {}).passed and score(anything, _out(skill_ids=["review_queue"], links=[plain]), {}).passed
+    with pytest.raises(ValidationError, match="함께"):
+        _case(links=[{"screen": "review_queue", "query": {"group": "blocked"}, "no_query": True}])
+
+
+def test_score_navigate_checks_the_query_too() -> None:
+    case = _case(links=[{"screen": "review_queue", "query": {"group": "blocked"}}], navigate=True)
+    filtered = ChatLinkTarget(screen="review_queue", query={"group": "blocked"})
+    plain = ChatLinkTarget(screen="review_queue")
+    assert score(case, _out(skill_ids=["review_queue"], links=[filtered], navigate=filtered), {}).passed
+    assert not score(case, _out(skill_ids=["review_queue"], links=[plain], navigate=plain), {}).passed  # 필터 없는 화면으로 갔다
 
 
 def test_value_pool_excludes_labels_and_none() -> None:
@@ -442,7 +483,7 @@ class _OracleLLM:
 
 
 def test_skill_ids_match_the_registry() -> None:
-    """eval의 12개 id가 실제 기본 등록부(build_default_registry)와 같다."""
+    """eval의 21개 id가 실제 기본 등록부(build_default_registry)와 같다."""
     from registry.chat.skills import build_default_registry
 
     assert set(build_default_registry().ids()) == set(SKILL_IDS)

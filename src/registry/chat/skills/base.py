@@ -1,8 +1,9 @@
 """스킬 기반 타입(PRD-chatbot 5절). 스킬은 ChatReadSource로 읽고 SkillResult를 돌려주는 읽기 전용 조회다.
 
-- SkillSpec: 계획 LLM이 보는 설명과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
+- SkillSpec: 계획 LLM이 보는 설명, 사용자에게 보이는 짧은 예시 질문(suggestion)과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
 - SkillContext: 실행에 필요한 읽기 통로·환경·행 수 상한·시계(테스트에서 고정한다)
-- SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다
+- SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다.
+  headline(선택)은 found 답의 첫 줄이다: 서버 값을 옮긴 해요체 한 줄이라 값 대조의 허용 집합에도 들어간다
 - SkillGuard: 이후 보안 검토 확장 지점(before에서 거절, after에서 결과 가공)
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +25,8 @@ from registry.contracts import (
 SKILL_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
 DESCRIPTION_MIN_CHARS = 10  # 계획 LLM이 읽는 설명의 길이 범위(사람이 검토한 문장)
 DESCRIPTION_MAX_CHARS = 400
+SUGGESTION_MIN_CHARS = 1  # 사용자에게 보이는 짧은 예시 질문의 길이 범위
+SUGGESTION_MAX_CHARS = 28
 
 
 class SkillSpec(BaseModel):
@@ -33,6 +36,7 @@ class SkillSpec(BaseModel):
 
     skill_id: str = Field(pattern=SKILL_ID_PATTERN)  # 등록부에서 유일
     description: str = Field(min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS)  # 계획 LLM이 보는 설명
+    suggestion: str = Field(min_length=SUGGESTION_MIN_CHARS, max_length=SUGGESTION_MAX_CHARS)  # 사용자에게 보이는 짧은 예시 질문
     input_schema: type[BaseModel]  # model_config extra="forbid" 필수(등록부가 검사한다)
     data_kinds: tuple[ChatSourceKind, ...]
     max_rows: int | None = Field(default=None, ge=1)  # None이면 SkillContext.max_rows(settings.skills.default_max_rows)
@@ -48,6 +52,13 @@ class SkillContext:
     environment: ChatEnvironment
     max_rows: int
     now: Callable[[], datetime]  # observed_at용. 테스트에서 고정한다
+    filter_scan_rows: int | None = None  # 조건을 코드로 걸러 낼 때 읽는 행 수 상한(settings.skills.filter_scan_rows). None이면 한 쪽(max_rows)만 읽는다
+    timezone: tzinfo = UTC  # 날짜 질문의 현지 날짜 경계·표시 시각의 시간대(settings.timezone). 서버 시각은 UTC다
+    preview_rows: int | None = None  # 사실 한 줄이 미리 보여 주는 행 수(settings.call.answer_preview_rows). None이면 max_rows
+    preview_facts: int | None = None  # 사실 한 줄이 미리 보여 주는 항목 수(settings.call.answer_preview_facts). None이면 max_rows
+    history_scan_reviews: int | None = None  # 결정 이력을 건별로 읽는 검토 건 수 상한(settings.skills.history_scan_reviews). None이면 filter_scan_rows 또는 max_rows
+    relation_max_depth: int | None = None  # 온톨로지 관계 추적의 단계 수 상한(settings.skills.relation_max_depth). None이면 요청한 깊이 그대로
+    relation_max_nodes: int | None = None  # 온톨로지 관계 추적이 훑는 항목 수 상한(settings.skills.relation_max_nodes). None이면 스키마 전체
 
 
 @dataclass(frozen=True)
@@ -62,6 +73,7 @@ class SkillResult:
     sources: list[ChatSource] = field(default_factory=list)
     warnings: list[ChatWarning] = field(default_factory=list)
     reason: str | None = None  # 사람이 읽는 짧은 사유(코드가 정한 문장)
+    headline: str | None = None  # found 코드 문장의 첫 줄(해요체 한 줄). 서버 값으로만 만들고 새로 판단하지 않는다. None이면 일반 문구를 쓴다
 
 
 class Skill(Protocol):

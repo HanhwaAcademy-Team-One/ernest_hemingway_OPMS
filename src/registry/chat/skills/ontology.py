@@ -38,24 +38,24 @@ class OntologySchemaSkill(ReadSkill[OntologySchemaArgs]):
         skill_id="ontology_schema",
         description="온톨로지 스키마를 알려 준다: 클래스(정의·상위·핵심 속성), 속성(자료형·단위·필수 여부·허용 범위), 개념, 규칙. "
                     "한 클래스가 어떤 속성을 가지는지, 어떤 값이 허용되는지, 어떤 규칙이 있는지 묻는 질문에 쓴다. 버전을 주지 않으면 현재 버전이다.",
-        input_schema=OntologySchemaArgs, data_kinds=("ontology",))
+        suggestion="볼트 클래스 속성 알려줘", input_schema=OntologySchemaArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologySchemaArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_schema", "온톨로지 스키마")
         view = ctx.source.ontology_schema(args.version)
         if view is None:
             which = f"버전 '{args.version}'" if args.version else "현재 버전"
-            return draft.finish("empty", f"온톨로지 {which}의 스키마를 찾지 못했습니다. '온톨로지 버전 목록 알려줘'로 기록된 버전을 확인할 수 있습니다.")
+            return draft.finish("empty", f"온톨로지 {which}의 스키마를 찾지 못했어요. '온톨로지 버전 목록 알려줘'로 기록된 버전을 확인할 수 있어요.")
         draft.ref("ontology_version", view.version)
         draft.link("ontology_version", f"스키마 {view.version} 화면 열기", view.version)
         if args.class_code is None:
             return _overview(draft, view)
         matches = match_text(view.classes, args.class_code, lambda c: c.code, lambda c: c.label)
         if not matches:
-            return draft.finish("empty", f"버전 {view.version}에서 클래스 '{args.class_code}'을(를) 찾지 못했습니다. '클래스 계층 알려줘'로 클래스 코드를 확인할 수 있습니다.")
+            return draft.finish("empty", f"버전 {view.version}에서 클래스 '{args.class_code}'을(를) 찾지 못했어요. '클래스 계층 알려줘'로 클래스 코드를 확인할 수 있어요.")
         if len(matches) > 1:
             draft.table("후보 클래스", ["클래스 코드", "이름"], [[c.code, c.label] for c in matches])
-            return draft.finish("ambiguous", f"'{args.class_code}'에 해당하는 클래스가 여러 개입니다. 아래 클래스 코드 중 하나로 다시 지정하세요.")
+            return draft.finish("ambiguous", f"'{args.class_code}'에 해당하는 클래스가 여러 개예요. 클래스 코드 중 하나로 다시 지정해 주세요.")
         return _class_detail(draft, view, matches[0])
 
 
@@ -74,7 +74,7 @@ def _overview(draft: Draft, view: OntologySchemaView) -> SkillResult:
     draft.table("속성", ["속성 코드", "이름", "자료형", "기준 단위", "개념 체계"],
                 [[p.key, p.label, label_of(DATATYPE_LABELS, p.datatype), p.canonical_unit or "-", p.scheme or "-"] for p in view.properties])
     _scheme_table(draft, view)
-    return draft.finish()
+    return draft.finish(headline=f"온톨로지 {view.version} 버전에는 클래스 {len(view.classes)}개, 속성 {len(view.properties)}개가 있어요.")
 
 
 def _scheme_table(draft: Draft, view: OntologySchemaView) -> None:
@@ -109,7 +109,7 @@ def _class_detail(draft: Draft, view: OntologySchemaView, cls: SchemaClassView) 
                 [_property_row(props.get(e.prop_key), e.prop_key, e.required, e.min, e.max, key_props) for e in cls.properties])
     _rule_table(draft, view, cls)
     _concept_tables(draft, view, [props[e.prop_key] for e in cls.properties if e.prop_key in props])
-    return draft.finish()
+    return draft.finish(headline=f"{cls.label} ({cls.code}) 클래스는 속성 {len(cls.properties)}개를 가져요.")
 
 
 def _name(props: dict[str, SchemaPropertyView], key: str) -> str:
@@ -159,7 +159,7 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
         skill_id="ontology_versions",
         description="sync로 기록된 온톨로지 버전의 목록, 현재 버전, 버전 한 건의 요약(적용 시각·클래스/속성/개념 수·반영된 제안)을 알려 준다. "
                     "지금 규칙 버전이 무엇인지, 어떤 버전이 있는지 묻는 질문에 쓴다.",
-        input_schema=OntologyVersionsArgs, data_kinds=("ontology",))
+        suggestion="현재 온톨로지 버전 알려줘", input_schema=OntologyVersionsArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologyVersionsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_versions", "온톨로지 버전")
@@ -167,9 +167,9 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
             return self._one(draft, ctx, args.version)
         page = ctx.source.ontology_versions(page=args.page, size=page_size(ctx))
         if page.total == 0:
-            return draft.finish("empty", "기록된 온톨로지 버전이 없습니다.")
+            return draft.finish("empty", "기록된 온톨로지 버전이 없어요.")
         if not page.items:
-            return draft.finish("empty", f"{page.page}쪽에는 버전이 없습니다(전체 {page.total}건). 앞쪽 번호로 다시 물어보세요.")
+            return draft.finish("empty", f"{page.page}쪽에는 버전이 없어요(전체 {page.total}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("기록된 버전 수", page.total)
         current = next((v.version for v in page.items if v.current), None)
         if current is not None:
@@ -180,13 +180,13 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
         for item in page.items:
             draft.ref("ontology_version", item.version)
         _version_links(draft, [v.version for v in page.items])
-        return draft.finish()
+        return draft.finish(headline=_versions_headline(page.total, current))
 
     @staticmethod
     def _one(draft: Draft, ctx: SkillContext, version: str) -> SkillResult:
         view = ctx.source.ontology_version(version)
         if view is None:
-            return draft.finish("empty", f"온톨로지 버전 '{version}'을 찾지 못했습니다. 버전 없이 목록을 먼저 보세요.")
+            return draft.finish("empty", f"온톨로지 버전 '{version}'을 찾지 못했어요. 버전 없이 목록을 먼저 보세요.")
         _version_facts(draft, view)
         if view.proposals:
             draft.table("이 버전에 반영된 제안", ["제안 대상 클래스", "새 코드", "검토 번호", "처음 생긴 버전"],
@@ -195,7 +195,14 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
                 draft.ref("proposal", proposal.proposal_id)
         draft.ref("ontology_version", view.summary.version)
         draft.link("ontology_version", f"스키마 {view.summary.version} 화면 열기", view.summary.version)
-        return draft.finish()
+        return draft.finish(headline=_version_headline(view))
+
+
+def _versions_headline(total: int, current: str | None) -> str:
+    """found 첫 줄: 기록된 버전 수와 현재 버전(서버 값. 이 쪽에 현재 버전이 없으면 말하지 않는다)."""
+    if current is None:
+        return f"기록된 온톨로지 버전은 {total}개예요."
+    return f"기록된 온톨로지 버전은 {total}개이고, 현재는 {current} 버전이에요."
 
 
 def _introduced(flag: bool | None) -> str:
@@ -204,6 +211,14 @@ def _introduced(flag: bool | None) -> str:
 
 def _version_row(v: OntologyVersionSummary) -> list[str]:
     return [v.version, yes_no(v.current), v.applied_at or "-", v.previous_version or "-"]
+
+
+def _version_headline(view: OntologyVersionView) -> str:
+    """found 첫 줄: 버전의 클래스·속성 수(스냅샷을 읽지 못해 개수가 없으면 개수 없이 버전만 말한다)."""
+    version = view.summary.version
+    if view.counts is None:
+        return f"온톨로지 버전 {version}의 정보를 알려 드려요."
+    return f"온톨로지 버전 {version}에는 클래스 {view.counts.classes}개, 속성 {view.counts.properties}개가 있어요."
 
 
 def _version_facts(draft: Draft, view: OntologyVersionView) -> None:
@@ -249,7 +264,7 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
         skill_id="ontology_proposals",
         description="문서에서 받은 온톨로지 변경 제안의 목록(상태·대상 클래스·기준 버전·검사 결과 수)을 알려 준다. "
                     "판단 대기 제안이 몇 건인지, 어떤 제안이 있는지 묻는 질문에 쓴다. 제안을 승인하거나 반영하지는 못한다.",
-        input_schema=OntologyProposalsArgs, data_kinds=("ontology",))
+        suggestion="온톨로지 제안 목록 알려줘", input_schema=OntologyProposalsArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologyProposalsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_proposals", "온톨로지 제안")
@@ -257,9 +272,9 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
         page = ctx.source.ontology_proposals(statuses=statuses, page=args.page, size=page_size(ctx))
         shown = DEFAULT_PROPOSAL_FILTER if args.status is None else f"{label_of(PROPOSAL_STATUS_LABELS, args.status)}({args.status})"
         if page.total == 0:
-            return draft.finish("empty", f"상태 '{shown}'에 해당하는 온톨로지 제안이 없습니다. 다른 상태로 다시 물어보세요.")
+            return draft.finish("empty", f"상태 '{shown}'에 해당하는 온톨로지 제안이 없어요. 다른 상태로 다시 물어보세요.")
         if not page.items:
-            return draft.finish("empty", f"{page.page}쪽에는 제안이 없습니다(전체 {page.total}건). 앞쪽 번호로 다시 물어보세요.")
+            return draft.finish("empty", f"{page.page}쪽에는 제안이 없어요(전체 {page.total}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("조회 상태", shown)
         draft.fact("조건에 맞는 제안 수", page.total)
         draft.fact("현재 쪽", page.page)
@@ -273,7 +288,7 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
             draft.link("ontology_proposal", "온톨로지 제안 화면 열기", page.items[0].proposal_id)
         else:
             draft.link("ontology_proposals", "온톨로지 제안 화면 열기")
-        return draft.finish()
+        return draft.finish(headline=f"{shown} 제안은 {page.total}건이에요.")
 
 
 __all__ = ["OntologyProposalsSkill", "OntologySchemaSkill", "OntologyVersionsSkill"]

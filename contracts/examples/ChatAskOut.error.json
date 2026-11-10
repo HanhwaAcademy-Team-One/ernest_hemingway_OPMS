@@ -1,5 +1,5 @@
 {
-  "answer": "검토 대기를 조회하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+  "answer": "조회하지 못했어요.\n잠시 후 다시 시도해 주세요.",
   "answer_source_ids": [
     "system_policy:source_error"
   ],
@@ -23,11 +23,6 @@
       "reference": "source_error"
     }
   ],
-  "warnings": [
-    {
-      "code": "NON_PRODUCTION_DATA",
-      "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."
-    }
-  ],
+  "warnings": [],
   "environment": "development"
 }
