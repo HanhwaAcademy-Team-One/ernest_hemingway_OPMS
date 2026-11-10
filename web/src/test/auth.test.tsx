@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AUTH_BASE } from '../api/auth';
 import { listSuppliers } from '../api/client';
 import AuthGate, { EXPIRED_NOTICE } from '../components/auth/AuthGate';
-import UserMenu from '../components/auth/UserMenu';
+import UserMenu, { SidebarUser } from '../components/auth/UserMenu';
 import ReviewerNameField from '../components/ReviewerNameField';
 import type { MeView } from '../contract.gen';
 import { CHAT_STORAGE_KEY } from '../lib/chatHistory';
@@ -75,6 +75,16 @@ describe('로그인 관문(KAN-124)', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByTitle('로그인한 계정 이름으로 기록됩니다')).toHaveTextContent('김검토');
     expect(screen.getByTitle('김검토 · 검토 담당')).toBeInTheDocument();
+  });
+
+  it('왼쪽 아래 사용자 카드는 로그인 이름과 역할이고, 관문 밖에서는 예전 글자다', async () => {
+    const admin: MeView = { username: '박관리', role: 'admin' };
+    stubApi([['GET', /^\/api\/auth\/me$/, [me(admin)]]]);
+    const { unmount } = render(<AuthGate><SidebarUser /></AuthGate>);
+    expect(await screen.findByTitle('박관리 · 관리자')).toHaveTextContent('박관리관리자');
+    unmount();
+    render(<SidebarUser />);
+    expect(screen.getByTitle('검토자 · PLM 사양검증팀')).toBeInTheDocument();
   });
 
   it('API가 401을 받으면 로그인 화면으로 돌아가고 이 브라우저의 대화·이름을 지운다', async () => {
