@@ -129,7 +129,7 @@ def test_a_key_value_missing_on_either_side_is_never_confirmed(ctx: RegistryCont
 def test_a_candidate_of_another_class_is_never_confirmed(ctx: RegistryContext, doc_class: str, part_class: str,
                                                          expected: tuple[str, float]) -> None:
     """클래스는 핵심 속성이 아니라 점수에 들지 않는다. 형제 클래스 후보는 핵심 값이 모두 같아도 최대 suspected이고,
-    값이 불완전한 것이 아니므로 capped는 아니다."""
+    값이 불완전한 것이 아니므로 capped는 아니고, 화면에 사유를 보이도록 class_capped다."""
     keys = [kp["prop_key"] for kp in BASE.key_properties(doc_class)]
     same = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "pitch": 1.25,
             "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6}
@@ -139,6 +139,7 @@ def test_a_candidate_of_another_class_is_never_confirmed(ctx: RegistryContext, d
     [found] = score_candidates(BASE, doc_class, doc, [part], cfg=ctx.settings.dedupe,
                                decimal_places=ctx.settings.normalize.decimal_places)
     assert (found["verdict"], found["score"], found["capped"]) == (*expected, False)
+    assert found["class_capped"] is (doc_class != part_class)
 
 
 

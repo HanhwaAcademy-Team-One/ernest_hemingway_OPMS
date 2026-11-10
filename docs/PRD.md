@@ -334,6 +334,7 @@ class DupCandidate(TypedDict):
     score: float
     verdict: Literal["confirmed", "suspected"]
     capped: bool                   # 불완전 값 때문에 suspected로 제한됐는가
+    class_capped: bool             # 후보 클래스가 문서 클래스와 달라(같은 계열의 형제) suspected로 제한됐는가(KAN-115)
     via: Literal["supplier_part_no", "key_props"]
     supplier_part_source: Literal["input", "document"] | None   # via=supplier_part_no일 때 그 협력사 품번의 출처
     matched: dict[str, bool | None]           # 핵심 속성별 일치. None = 비교 제외
@@ -530,7 +531,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
   1. 협력사 품번은 입력값, 없으면 `doc_supplier_part_no`를 쓴다. 둘 다 있고 다르면 입력값을 쓰고 `supplier_part_mismatch`(warning). `supplier`가 없으면 협력사 품번 조회를 하지 않고 `supplier_unknown`(warning). 조회는 비교 키(`normalize_part_no`, 10.3절)로 한다. `:SupplierPart`로 연결된 품번이 있으면 점수 1.0, confirmed, `via=supplier_part_no`, `supplier_part_source`(input·document)로 끝낸다. 문서 출처 confirmed도 담당자에게는 그대로 보이지만, auto 모드는 이것으로 자동 연결하지 않고, 마스터 저장은 사람 확인을 거친다(reserve 3, 10.7절 4).
   2. 없으면 스냅샷에서 클래스의 `family_root`(핵심 속성을 정의한 조상 클래스, 볼트는 `Bolt`), 그 하위 클래스 코드 목록(`descendants(family_root)`, 형제 클래스 포함), 블로킹 키를 읽는다. 현재 Neo4j의 클래스 계층은 보지 않는다(고정 버전 원칙). 블로킹 키 값이 모두 있으면 `blocking_key`(10.3절)가 같은 `:Part`를, 하나라도 없으면 블로킹 없이 그 클래스 목록 전체를 조회한다.
   3. 점수 = Σ(가중치 × 일치) / Σ(비교한 속성의 가중치). 가중치·허용오차는 스냅샷의 `KEY_PROPERTY` 값이다. 숫자는 차이를 `normalize.decimal_places` 자리로 반올림한 뒤 허용오차 이하이면 일치(부동소수 경계 방지: 반올림하지 않으면 40 대 39.8의 차가 0.20000000000000284가 되어 0.2를 넘는다), 개념·문자열은 코드 일치. 새 문서 값이 null이고 `candidates`도 없거나, 기존 품번 값이 없으면 비교에서 뺀다. 모호(`candidates` 있음)면 후보 코드 중 하나가 기존 값과 같을 때 일치로 본다.
-  4. 핵심 속성 중 하나라도 새 문서 값이 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다. 기존 품번 쪽 핵심 속성 값이 없을 때도 그 후보는 `capped=true`다(KAN-112). 빈 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이 되므로, 피치가 없는 옛 품번에 피치가 다른 새 부품이 확정 연결되는 것을 막는다. 후보의 클래스가 새 문서의 클래스와 다를 때(같은 계열의 형제)도 점수와 관계없이 최대 suspected다(KAN-115). 클래스는 핵심 속성이 아니라 점수에 들지 않아, 평와셔 문서와 값이 같은 스프링와셔가 1.0 confirmed가 되던 것을 막는다. 값이 불완전한 것이 아니므로 `capped`는 거짓이다.
+  4. 핵심 속성 중 하나라도 새 문서 값이 null, 모호, 추정(inferred), 미해소이면 `capped=true`이고 판정은 최대 suspected다. 표기가 불완전한 문서가 기존 품번에 자동으로 확정 연결되지 않게 하기 위해서다. 기존 품번 쪽 핵심 속성 값이 없을 때도 그 후보는 `capped=true`다(KAN-112). 빈 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이 되므로, 피치가 없는 옛 품번에 피치가 다른 새 부품이 확정 연결되는 것을 막는다. 후보의 클래스가 새 문서의 클래스와 다를 때(같은 계열의 형제)도 점수와 관계없이 최대 suspected다(KAN-115). 클래스는 핵심 속성이 아니라 점수에 들지 않아, 평와셔 문서와 값이 같은 스프링와셔가 1.0 confirmed가 되던 것을 막는다. 값이 불완전한 것이 아니므로 `capped`는 거짓이고 `class_capped`가 참이다. 검토 화면은 두 플래그로 '의심까지만'의 사유(불완전한 값 / 다른 종류)를 따로 보인다. 협력사 품번으로 찾은 후보(`via=supplier_part_no`)는 클래스가 달라도 confirmed이고 `class_capped`는 거짓이다.
   5. confirmed ≥ 0.95, suspected ≥ 0.70, 그 미만은 버린다. 점수순 상위 `dedupe.top_k`개. 후보마다 `conflicts`(문서와 다른 핵심 속성값)를 함께 준다.
   6. confirmed 후보가 하나라도 있으면 `duplicate_confirmed`(warning)를 남긴다. 승인 조건은 reserve가 강제한다.
   7. 2~5의 점수 계산은 `src/registry/similarity.py`의 순수 함수(`score_candidates(snapshot, class_code, values, candidates)`)다. register가 등록 순간 같은 함수로 다시 판정한다(10.7절).
@@ -854,7 +855,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `attributes[]` {key, label, value, unit, required, source_line_id, confidence} | `properties[]` {prop_key, label, value, unit, raw_value, candidates, raw_text, block_id, presence, methods, confidence, required, datatype, canonical_unit, allowed, source, status} | 값·단위를 한 칸으로, 개념형은 선택 상자 |
 | `validation.errors[]` {attribute, code, message} | `issues[]` {stage, level, prop_key, code, message, data} | 경고도 온다. level로 구분 |
 | `can_approve` | `allowed_actions`에 approve가 있고 `approve_blockers`와 `pending_edits`가 비어 있음 | 화면이 계산하지 않고 이 세 값만 본다 |
-| `duplicates[]` {product_id, name, similarity, diff[]} | `duplicates[]` {part_no, label, class_code, score, verdict, capped, via, key_values, conflicts} | 비교표 = key_values |
+| `duplicates[]` {product_id, name, similarity, diff[]} | `duplicates[]` {part_no, label, class_code, score, verdict, capped, class_capped, via, key_values, conflicts} | 비교표 = key_values |
 | `duplicate_decision`(PATCH) | 없음. 승인 요청의 `link_to` | D5 |
 | PATCH `attributes` [{key, value, unit}] (0.5초 자동 저장) | PATCH `edits` {prop_key: "값 단위"} + A-12 반영 | D9 |
 | approve {reviewer} → 201 `product_id` | approve {reviewer, review_round, link_to?, accept_conflicts?, confirm_doc_supplier_part_no?} → 202 `ActionView`, A-16 폴링 후 `part_no` | 되돌아올 수 있다. 이중 클릭은 같은 작업 |

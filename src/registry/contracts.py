@@ -217,6 +217,8 @@ class DuplicateView(ContractModel):
     score: float
     verdict: Verdict
     capped: bool
+    # 후보 클래스가 문서 클래스와 달라 최대 suspected(KAN-115). 기본값이 있어 하위 호환이고 contract_version은 그대로다
+    class_capped: bool = False
     via: Literal["supplier_part_no", "key_props"]
     supplier_part_source: Literal["input", "document"] | None
     key_values: dict[str, KeyValuePair]

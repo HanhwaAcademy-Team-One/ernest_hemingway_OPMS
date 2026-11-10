@@ -101,7 +101,7 @@ def _props(specs: list[tuple[str, str, bool, str, str | None, list[dict[str, str
 
 
 def _dup(part_no: str, label: str, class_code: str, score: float, verdict: str, *, doc: dict[str, Any], part: dict[str, Any],
-         capped: bool = False, via: str = "key_props", source: str | None = None,
+         capped: bool = False, class_capped: bool = False, via: str = "key_props", source: str | None = None,
          candidates: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """candidates: 모호한 문서 값의 후보 코드. 후보 중 하나가 기존 값과 같으면 일치(7절 유사도 3)."""
     candidates = candidates or {}
@@ -114,7 +114,7 @@ def _dup(part_no: str, label: str, class_code: str, score: float, verdict: str, 
     matched = {k: match(k) for k in KEY_PROPS}
     return {
         "part_no": part_no, "label": label, "class_code": class_code, "score": score, "verdict": verdict,
-        "capped": capped, "via": via, "supplier_part_source": source,
+        "capped": capped, "class_capped": class_capped, "via": via, "supplier_part_source": source,
         "key_values": {k: {"doc": doc.get(k), "part": part[k]} for k in KEY_PROPS},
         "matched": matched,
         "conflicts": {k: {"doc": doc[k], "part": part[k]} for k in KEY_PROPS if matched[k] is False},
@@ -161,7 +161,7 @@ def spec03_round1() -> dict[str, Any]:
         "duplicates": [
             _dup("P-00000000001", B10234_LABEL, "HexBolt", 1.0, "suspected", capped=True,
                  doc={**B10234, "material": "STS"}, part=B10234, candidates=STS),
-            _dup("P-00000000003", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", capped=True,
+            _dup("P-00000000003", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", capped=True, class_capped=True,
                  doc={**B10234, "material": "STS"}, part=F2001, candidates=STS),
         ],
         "allowed_actions": FULL_ACTIONS,
@@ -185,7 +185,8 @@ def spec03_round2() -> dict[str, Any]:
         ],
         "duplicates": [
             _dup("P-00000000001", B10234_LABEL, "HexBolt", 1.0, "confirmed", doc=B10234, part=B10234),
-            _dup("P-00000000003", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", doc=B10234, part=F2001),
+            _dup("P-00000000003", F2001_LABEL, "HexFlangeBolt", 0.75, "suspected", class_capped=True, doc=B10234,
+                 part=F2001),
         ],
         "approve_blockers": [],
     }
