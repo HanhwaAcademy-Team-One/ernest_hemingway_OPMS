@@ -115,10 +115,8 @@ export default function ReviewPage() {
   if (draft.document.status !== 'in_review' && !busy) {
     return (
       <div className="flex flex-col gap-space-lg pb-16">
-        <div className="p-space-lg rounded-lg bg-status-ok-soft text-status-ok flex items-center justify-between gap-space-md">
-          <span className="font-body-md-bold">이 검토 건은 지금 검토 대기 상태가 아닙니다({draft.document.status}).</span>
-          <Link to="/documents" className={btnClass()}>처리 현황 보기</Link>
-        </div>
+        {/* 검토 대기가 아니면 이력만 보인다. 상태 안내 상자는 없앴다(KAN-114) */}
+        <Link to="/documents" className={`self-start ${btnClass()}`}><Icon name="arrow_back" size={16} />처리 현황 보기</Link>
         <HistoryPanel reviewId={reviewId} reloadKey={historyKey} defaultOpen showPartLink />
       </div>
     );
