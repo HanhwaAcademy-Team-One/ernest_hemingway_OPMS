@@ -27,6 +27,8 @@ CHAT_SETTINGS_PATH = PROJECT_ROOT / "chat_settings.yaml"
 DEFAULT_CHAT_LLM_MODEL = "openai:gpt-6-luna"
 AGENT_NAME_MAX_CHARS = 20  # 에이전트 이름의 글자 수 상한(인사·프롬프트·창 제목에 그대로 쓴다)
 EXTREME_LIMIT_SCHEMA_MAX = 100  # part_extreme 인자(limit)의 스키마 상한. 설정 extreme_max_limit는 이 값 이하다
+MATES_SCAN_SCHEMA_MAX = 200  # part_mates가 상대 분류마다 판정하려고 읽는 후보 수의 상한. 검색 한 쪽의 크기 상한(skills.common.SOURCE_PAGE_SIZE_MAX)과 같다(시험이 맞춰 본다)
+MATES_LIMIT_SCHEMA_MAX = 50  # part_mates 인자(limit)의 스키마 상한. 설정 mates_max_shown은 이 값 이하다
 COMPARE_PARTS_SCHEMA_MAX = 20  # part_compare 인자(part_nos)의 스키마 상한. 설정 compare_max_parts는 이 값 이하다(스키마가 넘치는 인자를 먼저 거른다)
 
 
@@ -81,6 +83,8 @@ class ChatSkillsSettings(_Section):
         return self
     extreme_max_limit: int = Field(ge=1, le=EXTREME_LIMIT_SCHEMA_MAX, strict=True)  # part_extreme이 한 번에 찾는 부품 수(상위 N개) 상한
     quote_max_chars: int = Field(ge=1, strict=True)  # 사람이 적은 글(반려 메모 등)·문서에서 온 문장을 사실에 싣는 글자 수 상한(넘으면 자르고 …을 붙인다)
+    mates_scan_parts: int = Field(ge=1, le=MATES_SCAN_SCHEMA_MAX, strict=True)  # part_mates가 상대 분류마다 짝인지 판정하려고 읽는 후보 부품 수 상한(넘으면 앞쪽만 판정했다고 알린다)
+    mates_max_shown: int = Field(ge=1, le=MATES_LIMIT_SCHEMA_MAX, strict=True)  # part_mates가 상대 분류마다 보여 주는 맞는 부품 수 상한(인자 limit의 기본이자 최대)
 
 
 class ChatTracingSettings(_Section):

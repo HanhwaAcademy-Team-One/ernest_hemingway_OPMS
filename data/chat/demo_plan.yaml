@@ -120,6 +120,23 @@ rules:
       prop_key: {길이: 길이, 긴: 길이, 짧: 길이, 최장: 길이, 최단: 길이, 두께: 두께, 두꺼: 두께, 얇: 두께, 지름: 지름, 외경: 외경, 내경: 내경}
     require_any: [prop_key]
 
+  # 짝 부품(KAN-130 S7): "P-00000000001에 맞는 너트 알려줘", "이 볼트에 맞는 와셔는?"(지금 보는 부품), "볼트랑 맞는 너트". 짝 말과 기준(품번 또는 클래스)이 함께 있을 때만 맞는다.
+  # 짝 분류(partner_term)는 "맞는 ○○"의 ○○이고, 너트와 와셔처럼 둘 이상을 말하면 넣지 않아 규칙이 가리키는 모든 분류를 본다. 클래스 이름은 데모 전용 데이터다.
+  # 기준 클래스는 짝 말(맞는·짝 …) 앞에 있는 클래스 이름이다. 이 문법은 객체 목록 인자(criteria)를 만들 수 없어서, 규격 말(M8·SUS·이상 …)이 있는 질문의 클래스 규칙은 건너뛴다(규격을 빼고 답하면 질문과 다른 답이다)
+  - skill_id: part_mates
+    keywords: [맞는, 맞물, 짝, 호환]
+    require: {part_no: 'P-\d{11}|B-\d{3,}'}
+    optional:
+      partner_term: &mate_partner '(?:맞는|맞물리는|짝이 되는|짝인|짝|호환되는|호환)\s*(?:부품\s*)?((?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))(?!\s*(?:랑|와|과|하고|및|,|·)\s*[가-힣A-Za-z]*(?:볼트|너트|와셔|Bolt|Nut|Washer))'
+    context: {part_no: part}
+    history: {part_no: part}
+
+  - skill_id: part_mates
+    keywords: [맞는, 맞물, 짝, 호환]
+    require:
+      term: '^(?!.*(?:M\d|SUS|SCM|스테인리스|이상|이하|미만|초과|사이))(?s:.*?)((?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))(?:에|랑|이랑|와|과|의)?\s*(?:맞는|맞물리는|짝|호환)'
+      partner_term: *mate_partner
+
   # 지금 보는 검토 건의 결과·사유(KAN-130): "이 건 왜 반려야?", "반려 사유 정리해줘", "이 건 결과 알려줘". 검토 건은 질문에 적힌 번호 → 화면 컨텍스트 → 최근 대화 순으로 정한다.
   # 반려를 묻는 말이면 focus가 rejection이다. 작업 내역(review_activity)의 "반려된/반려한" 규칙보다 앞에 둔다
   - skill_id: review_outcome

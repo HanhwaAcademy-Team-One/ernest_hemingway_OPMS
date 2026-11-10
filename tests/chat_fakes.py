@@ -362,13 +362,13 @@ SEOUL = ZoneInfo("Asia/Seoul")  # chat_settings.yaml의 timezone과 같다(설�
 def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development",
               filter_scan_rows: int | None = 400, tz: tzinfo = SEOUL, preview_rows: int | None = 5, preview_facts: int | None = 4,
               history_scan_reviews: int | None = 1000, compare_max_parts: int | None = 6, batch_max_parts: int | None = 20, extreme_max_limit: int | None = 10,
-              now: datetime = NOW) -> SkillContext:
+              mates_scan_parts: int | None = 100, mates_max_shown: int | None = 10, now: datetime = NOW) -> SkillContext:
     """스킬 실행 환경. 시계는 NOW로 고정한다(now로 바꿀 수 있다). filter_scan_rows·시간대·미리 보기 수·history_scan_reviews·compare_max_parts·batch_max_parts·extreme_max_limit는 chat_settings.yaml의 값과 같게 둔다(설정 시험이 맞춰 본다)."""
     return SkillContext(source=source if source is not None else FakeChatReadSource(), environment=environment,  # type: ignore[arg-type]
                         max_rows=max_rows, now=lambda: now, filter_scan_rows=filter_scan_rows, timezone=tz,
                         preview_rows=preview_rows, preview_facts=preview_facts, history_scan_reviews=history_scan_reviews,
                         compare_max_parts=compare_max_parts, batch_max_parts=batch_max_parts,
-                        extreme_max_limit=extreme_max_limit)
+                        extreme_max_limit=extreme_max_limit, mates_scan_parts=mates_scan_parts, mates_max_shown=mates_max_shown)
 
 
 def run_skill(registry: SkillRegistry, skill_id: str, args: Mapping[str, Any], ctx: SkillContext) -> SkillResult:

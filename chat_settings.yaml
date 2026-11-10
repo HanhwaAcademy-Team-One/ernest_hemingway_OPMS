@@ -33,6 +33,8 @@ skills:
   compare_max_parts: 6        # part_compare가 한 번에 견주는 품번 수 상한(2개 이상). 넘으면 한 번에 N개까지라고 알리고 읽지 않는다. 계약·스킬 인자 상한 이하
   batch_max_parts: 20         # 부품 일괄 읽기(parts_batch) 한 번에 읽는 품번 수 상한. compare_max_parts 이상이어야 한다
   extreme_max_limit: 10       # part_extreme이 한 번에 찾는 부품 수(상위 N개) 상한. 넘으면 N개까지라고 알리고 읽지 않는다(KAN-130 S5). 스킬 인자 상한(100) 이하
+  mates_scan_parts: 100       # part_mates가 상대 분류(너트·와셔)마다 짝인지 판정하려고 읽는 후보 부품 수 상한. 넘으면 앞쪽만 판정했다고 알린다(KAN-130 S7). 검색 한 쪽의 크기 상한(200) 이하
+  mates_max_shown: 10         # part_mates가 상대 분류마다 보여 주는 맞는 부품 수 상한(인자 limit의 기본이자 최대). 스킬 인자 상한(50) 이하
   quote_max_chars: 200        # review_outcome이 사람이 적은 글(반려 메모)·문서에서 온 문장(실패 사유·파일명)을 사실에 싣는 글자 수 상한. 넘으면 자르고 …을 붙인다
 tracing:
   enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
