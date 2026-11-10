@@ -91,7 +91,7 @@ export default function ProposalsPage() {
       <div role="group" aria-label="상태" className="flex items-center gap-space-xs flex-wrap">
         {STATUS_FILTERS.map(([s, label]) => (
           <button key={label} type="button" aria-pressed={status === s} onClick={() => go({ status: s })}
-            className={`h-8 px-space-md rounded font-body-sm text-body-sm transition-colors ${status === s ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+            className={`h-8 px-space-md rounded-full font-body-sm text-body-sm transition-colors ${status === s ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
             {label}
           </button>
         ))}

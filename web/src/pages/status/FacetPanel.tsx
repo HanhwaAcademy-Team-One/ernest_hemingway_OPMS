@@ -2,7 +2,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Icon } from '../../components/ui';
 
-const TOGGLE = 'w-8 h-8 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors';
+const TOGGLE = 'w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors';
 
 /** 접을 수 있는 필터 패널. 접으면 펴기 단추만 남는다 */
 export function FacetPanel({ children }: { children: ReactNode }) {
@@ -50,7 +50,7 @@ export function FacetRadioGroup<V extends string>({ legend, options, value, onCh
         const countId = `${id}-count-${i}`;
         return (
           <label key={o.value ?? ''}
-            className={`flex items-center gap-space-sm px-space-xs py-1 rounded cursor-pointer font-body-md text-body-md transition-colors ${checked ? 'bg-surface-container text-on-surface font-semibold' : 'text-on-surface-variant hover:bg-surface-container-low'}`}>
+            className={`flex items-center gap-space-sm px-space-xs py-1 rounded-xl cursor-pointer font-body-md text-body-md transition-colors ${checked ? 'bg-surface-container text-on-surface font-semibold' : 'text-on-surface-variant hover:bg-surface-container-low'}`}>
             <input type="radio" name={id} className="accent-primary" checked={checked} onChange={() => onChange(o.value)}
               aria-label={o.label} aria-describedby={countId} />
             {o.dot && <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${o.dot}`} />}

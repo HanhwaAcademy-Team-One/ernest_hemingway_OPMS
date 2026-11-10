@@ -91,10 +91,10 @@ function Contents({ p }: { p: OntologyProposalView }) {
         <div className="flex flex-col gap-space-xs">
           <span className="font-label-md text-label-md text-on-surface-variant">새 클래스</span>
           {p.classes.map((c) => (
-            <div key={c.code} className="flex flex-col gap-0.5 p-space-sm rounded bg-surface-container-lowest">
+            <div key={c.code} className="flex flex-col gap-0.5 p-space-sm rounded-xl bg-surface-container-lowest">
               <span className="font-body-md-bold text-body-md-bold text-on-surface">
                 {c.label_ko} <span className="font-tabular-data text-label-md text-on-surface-variant">({c.code} · 상위 {c.parent})</span>
-                {p.target_class === c.code && <span className="ml-space-xs px-1.5 rounded bg-primary text-on-primary font-label-sm text-label-sm">이 문서의 클래스</span>}
+                {p.target_class === c.code && <span className="ml-space-xs px-1.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm">이 문서의 클래스</span>}
               </span>
               <span className="font-body-sm text-body-sm text-on-surface-variant">{c.definition}</span>
               {c.terms.length > 0 && <span className="font-label-sm text-label-sm text-outline">표기: {c.terms.join(', ')}</span>}
@@ -157,7 +157,7 @@ function LastDecision({ d }: { d: NonNullable<OntologyProposalView['last_decisio
     <p data-testid="last-decision" className="flex items-center gap-space-xs flex-wrap font-label-sm text-label-sm text-on-surface-variant">
       <Icon name="gavel" size={14} />
       <span>마지막 웹 판단: {DECISION_LABEL[d.decision]}</span>
-      {!d.current && <span className="px-1.5 rounded bg-surface-container text-on-surface-variant">{PREVIOUS_DECISION}</span>}
+      {!d.current && <span className="px-1.5 rounded-lg bg-surface-container text-on-surface-variant">{PREVIOUS_DECISION}</span>}
       <span>· <bdi>{d.reviewer}</bdi> ({UNVERIFIED}) · {formatDate(d.decided_at)}</span>
       {d.comment && <span className="min-w-0 break-words">· <bdi>{d.comment}</bdi></span>}
     </p>
@@ -211,7 +211,7 @@ export default function ProposalPanel({ proposal, canRequest, requesting, onRequ
       {proposal && (
         <>
           {proposal.status === 'declined' && (
-            <p role="note" className="p-space-sm rounded bg-status-err-soft text-on-surface font-body-sm text-body-sm">{DECLINED_GUIDE}</p>
+            <p role="note" className="p-space-sm rounded-xl bg-status-err-soft text-on-surface font-body-sm text-body-sm">{DECLINED_GUIDE}</p>
           )}
           {(proposal.last_decision || !PROPOSAL_NO_BODY.includes(proposal.status)) && (
             <div className="flex items-center justify-between gap-space-sm flex-wrap">

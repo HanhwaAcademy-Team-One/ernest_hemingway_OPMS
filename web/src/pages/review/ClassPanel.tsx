@@ -50,7 +50,7 @@ export default function ClassPanel({ info, prominent, disabled, suggestion, assi
         </div>
       </div>
       {suggestion && (
-        <div role="group" aria-label="반영된 온톨로지 제안" className="flex flex-col sm:flex-row sm:items-center gap-space-sm p-space-sm rounded bg-status-ok-soft">
+        <div role="group" aria-label="반영된 온톨로지 제안" className="flex flex-col sm:flex-row sm:items-center gap-space-sm p-space-sm rounded-xl bg-status-ok-soft">
           <span className="flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface flex-1">
             <Icon name="verified" size={16} className="text-status-ok" />
             승인된 온톨로지 제안이 규칙 {suggestion.ontology_version}에 반영됐습니다: {suggestion.label} ({suggestion.class_code})
@@ -68,7 +68,7 @@ export default function ClassPanel({ info, prominent, disabled, suggestion, assi
         )}
         <div className="flex items-center gap-space-xs flex-1">
           <select aria-label="다른 클래스 선택" value={picked} disabled={disabled} onChange={(e) => setPicked(e.target.value)}
-            className="h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary flex-1">
+            className="h-8 px-2 rounded-xl border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary flex-1">
             <option value="">다른 리프 클래스 선택…</option>
             {others.map((c) => <option key={c.code} value={c.code}>{c.label} ({c.code})</option>)}
           </select>

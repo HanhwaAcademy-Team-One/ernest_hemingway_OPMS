@@ -16,5 +16,5 @@ export default function CandidateTag({ candidate, showLabel = true }: { candidat
 
 /** 공통 블록 표시 */
 export function CommonBadge() {
-  return <span className="px-1 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-semibold whitespace-nowrap">공통</span>;
+  return <span className="px-1 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-semibold whitespace-nowrap">공통</span>;
 }

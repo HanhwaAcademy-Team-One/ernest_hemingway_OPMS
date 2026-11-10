@@ -91,7 +91,7 @@ export default function PartsPage() {
   return (
     <div className="flex flex-col w-full gap-space-lg">
       <PageHeader title="부품 목록 및 상세 사양">
-        <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
+        <div className="px-space-md py-space-xs rounded-xl bg-surface-container-low flex flex-col items-end">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
           <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
         </div>
@@ -106,7 +106,7 @@ export default function PartsPage() {
           <Icon name="filter_alt" className="absolute left-space-md text-outline" />
           <input id="part-search" type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="부품 검색"
             placeholder="품번 또는 규격 (예: P-00000000001, M8)" disabled={searching} aria-describedby={searching ? 'part-search-off' : undefined}
-            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed" />
+            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded-xl border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed" />
         </div>
       </div>
       {searching && (
@@ -293,7 +293,7 @@ function PartDetail({ partNo }: { partNo: string }) {
         <span className="font-body-md-bold text-body-md-bold text-on-surface">속성값</span>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-space-xs">
           {p.values.map((v) => (
-            <div key={v.prop_key} className="p-space-sm rounded bg-surface-container-low flex flex-col gap-1 min-w-0">
+            <div key={v.prop_key} className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-1 min-w-0">
               <span className="font-label-sm text-label-sm text-outline">{v.label}</span>
               <span className="font-tabular-data text-body-md-bold text-on-surface break-words">{v.display}</span>
             </div>
@@ -312,7 +312,7 @@ function PartDetail({ partNo }: { partNo: string }) {
           </span>
         )}
         {p.documents.map((d) => (
-          <div key={d.doc_id} className="p-space-sm rounded bg-surface-container-low flex items-center gap-space-sm">
+          <div key={d.doc_id} className="p-space-sm rounded-xl bg-surface-container-low flex items-center gap-space-sm">
             <Icon name="description" className="text-primary" size={20} />
             <div className="flex flex-col min-w-0 flex-1">
               <span className="font-body-md-bold text-body-md-bold text-on-surface truncate">{d.filename}</span>

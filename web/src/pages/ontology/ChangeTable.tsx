@@ -12,7 +12,7 @@ const LEVEL_TONE: Record<OntologyChangeView['level'], Tone> = { major: 'err', mi
 function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick}
-      className={`h-7 px-space-sm rounded font-label-sm text-label-sm transition-colors ${on ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+      className={`h-7 px-space-sm rounded-full font-label-sm text-label-sm transition-colors ${on ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
       {children}
     </button>
   );
@@ -35,7 +35,7 @@ export default function ChangeTable({ changes, total, truncated, sections = [] }
   return (
     <div className="flex flex-col gap-space-sm">
       {truncated && (
-        <p role="status" className="p-space-sm rounded bg-status-review-soft text-status-review font-body-sm text-body-sm">
+        <p role="status" className="p-space-sm rounded-xl bg-status-review-soft text-status-review font-body-sm text-body-sm">
           변경 {total}건 중 {changes.length}건만 보입니다
         </p>
       )}

@@ -256,13 +256,13 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                         )}
                         {d.status === 'in_review' && (
                           <button type="button" onClick={() => navigate(reviewPath(d.review_id))}
-                            className="inline-flex items-center gap-space-xs px-space-md py-1 rounded bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
+                            className="inline-flex items-center gap-space-xs px-space-md py-1 rounded-xl bg-primary-container text-on-primary hover:bg-primary transition-all font-body-md-bold text-body-md-bold shadow-sm">
                             <Icon name="rule" size={16} /><span>검토하기</span>
                           </button>
                         )}
                         {d.plan_state === 'proposed' && (
                           <>
-                            <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
+                            <span className="inline-flex items-center gap-1 px-space-xs py-0.5 mr-space-xs rounded-lg bg-status-review-soft text-status-review font-label-sm text-label-sm font-semibold">
                               <Icon name="call_split" size={12} />분할 확인 필요
                             </span>
                             <Link to={splitPath(d.doc_id)} className={btnClass('primary')}><Icon name="rule" size={16} /><span>분할 확인</span></Link>
@@ -270,20 +270,20 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                         )}
                         {d.status === 'uploaded' && d.plan_state !== 'proposed' && (
                           <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
-                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded-xl bg-primary text-on-primary hover:bg-primary-container transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                             <Icon name="play_arrow" size={14} /><span>이 문서 처리</span>
                           </button>
                         )}
                         {d.status === 'failed' && d.plan_state !== 'proposed' && (
                           <button type="button" onClick={() => void process(d)} disabled={startingIds.has(d.review_id)}
-                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded-xl bg-error-container text-on-error-container hover:bg-error hover:text-on-error transition-colors font-body-sm text-body-sm shadow-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                             <Icon name="replay" size={14} /><span>다시 처리</span>
                           </button>
                         )}
-                        {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
+                        {(d.status === 'registered' || d.status === 'rejected') && <Link to={reviewPath(d.review_id)} className="inline-flex items-center gap-space-xs px-space-sm py-1 mr-space-xs rounded-xl bg-surface-container-low text-on-surface-variant hover:text-primary transition-colors font-body-sm text-body-sm font-medium"><Icon name="history" size={14} /><span>이력</span></Link>}
                         {d.status === 'registered' && d.part_no && (
                           <Link to={partPath(d.part_no)}
-                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
+                            className="inline-flex items-center gap-space-xs px-space-sm py-1 rounded-xl bg-surface-container-low text-primary hover:text-on-primary hover:bg-primary transition-colors font-body-sm text-body-sm font-medium">
                             <Icon name="dataset" size={14} /><span>부품 보기</span>
                           </Link>
                         )}

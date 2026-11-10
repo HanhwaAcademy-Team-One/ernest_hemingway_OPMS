@@ -44,7 +44,7 @@ export default function VersionsPage() {
         <label className="flex flex-col gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
           기준
           <select aria-label="기준 버전" value={base} onChange={(e) => setBase(e.target.value)}
-            className="h-8 px-space-sm rounded bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
+            className="h-8 px-space-sm rounded-xl bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
             <option value="">선택</option>
             {missing(base) && <option value={base}>{base}</option>}
             {items.map((v) => <option key={v.version} value={v.version}>{v.version}</option>)}
@@ -53,7 +53,7 @@ export default function VersionsPage() {
         <label className="flex flex-col gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
           대상
           <select aria-label="대상 버전" value={target} onChange={(e) => setTarget(e.target.value)}
-            className="h-8 px-space-sm rounded bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
+            className="h-8 px-space-sm rounded-xl bg-surface-container-lowest border border-slate-line font-tabular-data text-label-md text-on-surface">
             <option value="">선택</option>
             {missing(target) && <option value={target}>{target}</option>}
             {items.map((v) => <option key={v.version} value={v.version}>{v.version}</option>)}

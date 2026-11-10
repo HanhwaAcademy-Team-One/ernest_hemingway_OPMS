@@ -127,5 +127,5 @@ export function Card({ title, icon, children, right }: { title: string; icon?: s
 /** JSON 텍스트 칸. null이면 '-' */
 export function Json({ value }: { value: string | null }) {
   if (value === null) return <span className="text-outline">-</span>;
-  return <pre className="m-0 p-space-xs rounded bg-slate-sunk font-tabular-data text-label-sm text-on-surface whitespace-pre-wrap break-all">{value}</pre>;
+  return <pre className="m-0 p-space-xs rounded-xl bg-slate-sunk font-tabular-data text-label-sm text-on-surface whitespace-pre-wrap break-all">{value}</pre>;
 }

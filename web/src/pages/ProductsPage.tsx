@@ -56,7 +56,7 @@ export default function ProductsPage() {
   return (
     <div className="flex flex-col w-full gap-space-lg">
       <PageHeader title="제품 목록 및 상세 사양" sub="검토를 거쳐 등록된 제품과 BOM 부품을 조회하고 표준 JSON으로 내보냅니다.">
-        <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
+        <div className="px-space-md py-space-xs rounded-xl bg-surface-container-low flex flex-col items-end">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
           <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
         </div>
@@ -71,7 +71,7 @@ export default function ProductsPage() {
             const on = c.code === cat;
             return (
               <button key={c.code} type="button" onClick={() => setCat(c.code)} aria-pressed={on}
-                className={`flex items-center gap-1.5 h-8 px-space-md rounded font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant'}`}>
+                className={`flex items-center gap-1.5 h-8 px-space-md rounded-full font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary-container text-on-primary' : 'bg-panel-head hover:bg-surface-container text-on-surface-variant'}`}>
                 <span>{c.short}</span>
                 <span className={`px-1.5 rounded-full text-[10px] ${on ? 'bg-white/20' : 'bg-surface-container-highest text-on-surface'}`}>{counts[c.code] ?? '-'}</span>
               </button>
@@ -82,7 +82,7 @@ export default function ProductsPage() {
           <Icon name="filter_alt" className="absolute left-space-md text-outline" />
           <input id="product-search" type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="제품 검색"
             placeholder="제품명 또는 모델번호 (예: HP-3000A)"
-            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
+            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded-xl border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
         </div>
       </div>
 
@@ -237,13 +237,13 @@ function ProductDetail({ productId }: { productId: string }) {
         <span className="font-body-md-bold text-body-md-bold text-on-surface">속성</span>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-space-xs">
           {[['모델번호', p.model_number], ['제조사', p.manufacturer]].map(([k, v]) => (
-            <div key={k} className="p-space-sm rounded bg-surface-container-low flex flex-col gap-1 min-w-0">
+            <div key={k} className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-1 min-w-0">
               <span className="font-label-sm text-label-sm text-outline">{k}</span>
               <span className="font-body-md-bold text-body-md-bold text-on-surface break-words">{v}</span>
             </div>
           ))}
           {p.attributes.map((a) => (
-            <div key={a.key} className="p-space-sm rounded bg-surface-container-low flex flex-col gap-1 min-w-0">
+            <div key={a.key} className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-1 min-w-0">
               <span className="font-label-sm text-label-sm text-outline">{a.label}</span>
               <span className="font-tabular-data text-body-md-bold text-on-surface">{a.value}{a.unit && <span className="font-body-sm text-body-sm font-normal"> {a.unit}</span>}</span>
             </div>
@@ -258,7 +258,7 @@ function ProductDetail({ productId }: { productId: string }) {
         </div>
         <div className="flex flex-col gap-space-xs">
           {p.bom.map((b) => (
-            <div key={b.component} className={`p-space-sm rounded flex items-center justify-between gap-space-sm ${b.product_id ? 'bg-primary-fixed/30' : 'bg-surface-container-low'}`}>
+            <div key={b.component} className={`p-space-sm rounded-xl flex items-center justify-between gap-space-sm ${b.product_id ? 'bg-primary-fixed/30' : 'bg-surface-container-low'}`}>
               <div className="flex items-center gap-space-sm min-w-0 flex-wrap">
                 <Icon name={b.product_id ? 'link' : 'settings'} className={b.product_id ? 'text-primary' : 'text-outline'} />
                 <span className="font-body-md-bold text-body-md-bold text-on-surface">{b.component}</span>

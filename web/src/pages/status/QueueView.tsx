@@ -85,7 +85,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
                   const selected = state.tab === t;
                   return (
                     <button key={t} type="button" role="tab" aria-selected={selected} onClick={() => update({ tab: t, group: null })}
-                      className={`inline-flex items-center gap-space-xs h-8 px-space-md rounded font-body-md-bold text-body-md-bold transition-colors ${selected ? 'bg-primary text-on-primary' : 'bg-surface text-on-surface-variant hover:bg-surface-container'}`}>
+                      className={`inline-flex items-center gap-space-xs h-8 px-space-md rounded-full font-body-md-bold text-body-md-bold transition-colors ${selected ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface-variant hover:bg-surface-container'}`}>
                       {TAB_LABELS[t]}
                       <span className="font-tabular-data">{counts ? counts[TAB_COUNT[t]] : '-'}</span>
                     </button>
@@ -99,7 +99,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
               )}
             </div>
             {counts && counts.unsummarized > 0 && (
-              <div role="note" className="flex items-start gap-space-sm p-space-sm rounded bg-status-proc-soft text-status-proc font-body-sm text-body-sm">
+              <div role="note" className="flex items-start gap-space-sm p-space-sm rounded-xl bg-status-proc-soft text-status-proc font-body-sm text-body-sm">
                 <Icon name="info" size={16} />
                 일부 검토 건의 사유 묶음이 아직 계산되지 않았습니다(관리자: registry migrate review-queue --apply)
               </div>

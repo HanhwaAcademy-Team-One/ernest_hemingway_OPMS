@@ -153,7 +153,7 @@ export default function SplitPage() {
         <div role="group" aria-label="분할안" className="flex items-center gap-space-xs">
           {views.map((v) => (
             <button key={v} type="button" aria-pressed={v === view} onClick={() => pickView(v)}
-              className={`inline-flex items-center h-8 px-space-md rounded font-body-md-bold text-body-md-bold transition-colors ${v === view ? 'bg-primary text-on-primary' : 'bg-surface text-on-surface-variant hover:bg-surface-container'}`}>
+              className={`inline-flex items-center h-8 px-space-md rounded-full font-body-md-bold text-body-md-bold transition-colors ${v === view ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface-variant hover:bg-surface-container'}`}>
               {VIEW_LABEL[v]}
             </button>
           ))}

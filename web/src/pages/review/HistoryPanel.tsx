@@ -44,7 +44,7 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
   return (
     <li className="p-space-sm rounded-lg bg-surface-container-low flex flex-col gap-space-xs" aria-label={`라운드 ${e.review_round} 결정`}>
       <div className="flex flex-wrap items-center gap-space-sm">
-        <span className="px-1.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {e.review_round}</span>
+        <span className="px-1.5 rounded-lg bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {e.review_round}</span>
         <span className="font-body-md-bold text-body-md-bold text-on-surface">{historyActionText(e)}</span>
         <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${outcomeChip}`}>{outcomeLabel}</span>
         <span className="ml-auto flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant min-w-0">
@@ -57,7 +57,7 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
       {e.accept_conflicts && <span className="font-label-sm text-label-sm text-on-surface-variant">핵심 속성 차이를 확인하고 연결했습니다</span>}
       {e.confirm_doc_supplier_part_no && <span className="font-label-sm text-label-sm text-on-surface-variant">문서의 협력사 품번을 확인하고 저장했습니다</span>}
       {e.comment !== '' && (
-        <div className="flex flex-col gap-0.5 p-space-xs rounded bg-surface-container-lowest">
+        <div className="flex flex-col gap-0.5 p-space-xs rounded-xl bg-surface-container-lowest">
           <span className="font-label-sm text-label-sm text-on-surface-variant">메모{e.comment_truncated && ' (길어서 잘림)'}</span>
           <bdi className="whitespace-pre-wrap break-words font-body-sm text-body-sm text-on-surface">{e.comment}</bdi>
         </div>

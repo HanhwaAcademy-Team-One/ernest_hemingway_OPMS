@@ -164,7 +164,7 @@ export default function Layout() {
               <Icon name={collapsed ? 'left_panel_open' : 'left_panel_close'} size={20} />
             </button>
             <button type="button" onClick={() => setDrawer(false)} aria-label="메뉴 닫기"
-              className="sb-mobile-only w-8 h-8 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+              className="sb-mobile-only w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
               <Icon name="close" size={20} />
             </button>
           </div>
@@ -216,7 +216,7 @@ export default function Layout() {
                     const on = onParts && c.code === currentClass;
                     return (
                       <Link key={c.code} to={c.code === 'ALL' ? '/parts' : `/parts?class=${c.code}`} aria-current={on ? 'page' : undefined}
-                        className={`flex items-center justify-between gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm transition-colors ${on ? 'text-primary font-body-md-bold bg-primary/10' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}>
+                        className={`flex items-center justify-between gap-1 min-w-0 px-space-sm py-1 rounded-xl text-body-sm transition-colors ${on ? 'text-primary font-body-md-bold bg-primary/10' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}>
                         <span className="truncate" title={c.label}>{c.label}</span>
                         <span className="font-label-sm text-label-sm text-outline shrink-0">{classes.length ? c.count : '-'}</span>
                       </Link>
@@ -224,7 +224,7 @@ export default function Layout() {
                   })}
                   {classes.length > 0 && (
                     <Link to="/parts" state={{ openClassPicker: true }}
-                      className="flex items-center gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
+                      className="flex items-center gap-1 min-w-0 px-space-sm py-1 rounded-xl text-body-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
                       <Icon name="account_tree" size={14} className="text-outline shrink-0" />
                       <span className="truncate">모든 분류…</span>
                     </Link>
@@ -273,7 +273,7 @@ export default function Layout() {
       <header className="shell-header fixed top-0 right-0 h-14 bg-glass border border-glass-edge shadow-glass backdrop-blur-xl backdrop-saturate-150 md:rounded-xl md:h-12 z-40 flex items-center justify-between gap-space-md px-space-md md:px-space-lg">
         <div className="flex items-center gap-space-sm min-w-0">
           <button type="button" onClick={toggle} aria-controls="app-sidebar" aria-expanded={drawer} aria-label="메뉴 열기"
-            className="sb-mobile-only w-8 h-8 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container">
+            className="sb-mobile-only w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container">
             <Icon name="menu" size={20} />
           </button>
           <div className="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant min-w-0">

@@ -270,7 +270,7 @@ export function UploadButton({ queue }: { queue: UploadQueue }) {
     setOpen(false);
     target?.click();
   };
-  const ITEM = 'w-full flex items-center gap-space-sm px-space-sm py-1.5 rounded text-left font-body-md text-body-md text-on-surface hover:bg-surface-container-low';
+  const ITEM = 'w-full flex items-center gap-space-sm px-space-sm py-1.5 rounded-xl text-left font-body-md text-body-md text-on-surface hover:bg-surface-container-low';
   return (
     <div ref={box} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} disabled={queue.busy}
@@ -388,7 +388,7 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
       <td className="py-space-sm px-space-md text-center font-tabular-data text-tabular-data text-outline">{String(no).padStart(2, '0')}</td>
       <td className="py-space-sm px-space-md">
         <div className="flex items-center gap-space-sm">
-          <div className={`w-7 h-7 rounded flex items-center justify-center shrink-0 ${t ? t.cls : 'bg-status-err/10 text-status-err'}`}><Icon name={t ? t.icon : 'warning'} /></div>
+          <div className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${t ? t.cls : 'bg-status-err/10 text-status-err'}`}><Icon name={t ? t.icon : 'warning'} /></div>
           <div className="flex flex-col min-w-0">
             <span className={`font-body-md-bold text-body-md-bold truncate ${f.ok ? 'text-on-surface' : 'text-error line-through'}`}>{f.name}</span>
             <span className={`font-label-sm text-label-sm ${f.ok ? 'text-outline' : 'text-status-err'}`}>{sub}</span>
@@ -398,7 +398,7 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
       <td className="py-space-sm px-space-md">
         <select aria-label={`${f.name} 협력사`} disabled={!f.ok || busy} value={f.supplier ?? ''}
           onChange={(e) => onChange({ supplier: e.target.value || null })}
-          className="w-full h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
+          className="w-full h-8 px-2 rounded-xl border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
           <option value="">사내 문서 (협력사 없음)</option>
           {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
         </select>
@@ -408,7 +408,7 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
           title={batchType ? BATCH_PART_NO : undefined}
           onChange={(e) => onChange({ supplierPartNo: e.target.value })}
           placeholder={batchType ? BATCH_PART_NO : f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
-          className="w-full h-8 px-2 rounded border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
+          className="w-full h-8 px-2 rounded-xl border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
       </td>
       <td className={`py-space-sm px-space-md text-right font-tabular-data text-tabular-data ${f.ok ? 'text-on-surface' : 'text-outline'}`}>{formatSize(f.size)}</td>
       <td className="py-space-sm px-space-md">
@@ -427,7 +427,7 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
       </td>
       <td className="py-space-sm px-space-md text-center">
         <button type="button" title="항목 삭제" aria-label={`${f.name} 빼기`} disabled={busy} aria-disabled={busy} onClick={onRemove}
-          className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
+          className="text-outline hover:text-error transition-colors p-1 rounded-xl hover:bg-status-err-soft disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
           <Icon name="delete" />
         </button>
       </td>

@@ -20,7 +20,7 @@ export function CellValue({ cell, sources }: { cell: ChatCell | undefined; sourc
 
 export function ChatTable({ table, sources }: { table: ChatTableData; sources: readonly ChatSource[] }) {
   return (
-    <div className="overflow-x-auto rounded border border-slate-line/60">
+    <div className="overflow-x-auto rounded-xl border border-slate-line/60">
       <table className="w-full border-collapse text-left">
         <caption className="text-left px-space-sm py-space-xs bg-slate-sunk font-body-md-bold text-body-md-bold text-on-surface">{table.title}</caption>
         <thead>

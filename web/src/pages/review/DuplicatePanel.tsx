@@ -94,7 +94,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
       ))}
 
       <div className="flex flex-col sm:flex-row items-stretch gap-space-md pt-space-xs">
-        <label className={`flex-1 flex items-center gap-space-sm p-space-sm rounded-lg transition-colors ${confirmed ? 'opacity-50 cursor-not-allowed bg-surface' : 'cursor-pointer'} ${choice.kind === 'new' ? 'bg-surface-container ring-[1.5px] ring-primary' : 'bg-surface hover:bg-surface-container'}`}>
+        <label className={`flex-1 flex items-center gap-space-sm p-space-sm rounded-xl transition-colors ${confirmed ? 'opacity-50 cursor-not-allowed bg-surface' : 'cursor-pointer'} ${choice.kind === 'new' ? 'bg-surface-container ring-[1.5px] ring-primary' : 'bg-surface hover:bg-surface-container'}`}>
           <input type="radio" name="dup-choice" aria-label="신규 등록" checked={choice.kind === 'new'} disabled={disabled || confirmed}
             onChange={() => onChoice({ kind: 'new' })} className="w-4 h-4 accent-primary" />
           <span className="flex flex-col">
@@ -105,7 +105,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
           </span>
         </label>
         <button type="button" onClick={onReject} disabled={disabled}
-          className="flex-1 flex items-center gap-space-sm p-space-sm rounded-lg bg-surface hover:bg-status-err-soft text-left transition-colors disabled:opacity-40">
+          className="flex-1 flex items-center gap-space-sm p-space-sm rounded-xl bg-surface hover:bg-status-err-soft text-left transition-colors disabled:opacity-40">
           <Icon name="block" className="text-status-err" />
           <span className="flex flex-col">
             <span className="font-body-md-bold text-body-md-bold text-on-surface">반려</span>

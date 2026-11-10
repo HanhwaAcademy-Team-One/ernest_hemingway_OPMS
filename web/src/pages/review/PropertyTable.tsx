@@ -61,7 +61,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
               const state = fieldState(p.prop_key);
               const err = p.status === 'error';
               const hint = p.value === null && p.raw_value ? `원문: ${p.raw_value}` : p.canonical_unit ? `예: 30 ${p.canonical_unit}` : '';
-              const inputCls = `w-full h-8 px-2 rounded border-0 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60 ${err ? 'bg-surface-container-lowest ring-[1.5px] ring-status-err' : 'bg-surface focus:bg-surface-container-lowest'}`;
+              const inputCls = `w-full h-8 px-2 rounded-xl border-0 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60 ${err ? 'bg-surface-container-lowest ring-[1.5px] ring-status-err' : 'bg-surface focus:bg-surface-container-lowest'}`;
               return (
                 <div key={p.prop_key} onMouseEnter={() => onHover(p.block_id)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(p.block_id)}
                   className={`grid grid-cols-12 items-center px-space-md py-2 gap-y-1 transition-colors ${err ? 'bg-status-err-soft/40' : 'hover:bg-surface'}`}>
@@ -91,7 +91,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
                         className={`${inputCls} ${p.datatype === 'decimal' ? 'font-tabular-data text-label-md' : 'font-body-md text-body-md'} text-on-surface placeholder:text-outline`} />
                     )}
                     <div className="flex items-center gap-space-xs flex-wrap min-h-[14px]">
-                      {state !== 'none' && <span className={`px-1 rounded font-label-sm text-[10px] ${FIELD[state][1]}`}>{FIELD[state][0]}</span>}
+                      {state !== 'none' && <span className={`px-1 rounded-lg font-label-sm text-[10px] ${FIELD[state][1]}`}>{FIELD[state][0]}</span>}
                       {p.candidates?.length ? <span className="font-label-sm text-[10px] text-status-review">모호: {p.candidates.join(' · ')}</span> : null}
                       {state === 'none' && p.value !== null && <span className="font-label-sm text-[10px] text-outline">현재 {displayValue(p)}</span>}
                     </div>

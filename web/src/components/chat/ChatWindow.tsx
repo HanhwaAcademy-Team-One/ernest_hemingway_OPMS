@@ -80,7 +80,7 @@ export function ChatWindow({ open, chat, onClose }: { open: boolean; chat: Chat;
         )}
       </div>
       {chat.error && (
-        <div role="alert" className="shrink-0 mx-space-md mb-space-sm px-space-sm py-space-xs rounded bg-status-err-soft text-status-err font-body-md-bold text-body-md-bold flex items-start gap-space-xs">
+        <div role="alert" className="shrink-0 mx-space-md mb-space-sm px-space-sm py-space-xs rounded-xl bg-status-err-soft text-status-err font-body-md-bold text-body-md-bold flex items-start gap-space-xs">
           <Icon name="error" size={16} className="mt-0.5" />
           <span>{chat.error}</span>
         </div>

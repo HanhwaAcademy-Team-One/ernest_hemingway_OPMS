@@ -133,7 +133,7 @@ export interface ShownError {
 export function ErrorBanner({ error }: { error: ShownError | null }) {
   if (!error) return null;
   return (
-    <div role="alert" className="p-space-md rounded-lg bg-status-err-soft flex items-start gap-space-sm">
+    <div role="alert" className="p-space-md rounded-xl bg-status-err-soft flex items-start gap-space-sm">
       <Icon name="error" className="text-status-err" size={20} />
       <div className="flex flex-col">
         <span className="font-body-md-bold text-body-md-bold text-status-err">{error.message}</span>
@@ -204,7 +204,7 @@ export function DownloadButton({ label, fetcher, className = '' }:
   }
   return (
     <button type="button" title={label} aria-label={label} disabled={busy} onClick={() => void run()}
-      className={`inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${className}`}>
+      className={`inline-flex items-center justify-center w-7 h-7 rounded-xl text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${className}`}>
       <Icon name={busy ? 'progress_activity' : 'download'} size={16} className={busy ? 'animate-spin' : ''} />
     </button>
   );

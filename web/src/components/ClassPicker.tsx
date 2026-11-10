@@ -71,11 +71,11 @@ export function ClassFilterBar({ tree, value, onChange, openInitially = false }:
         <QuickButton key={c.code} label={c.label} count={c.part_count} on={c.code === value} onClick={() => pick(c.code)} />
       ))}
       {showChip && (
-        <span className="flex items-center gap-1.5 h-8 pl-space-md pr-space-xs rounded bg-primary text-on-primary shadow-sm font-label-md text-label-md">
+        <span className="flex items-center gap-1.5 h-8 pl-space-md pr-space-xs rounded-full bg-primary-container text-on-primary shadow-btn-primary font-label-md text-label-md">
           <span className={LABEL_MAX} title={selected?.label ?? value}>{selected?.label ?? value}</span>
           {selected && <span className="px-1.5 rounded-full text-[10px] bg-white/20">{selected.part_count}</span>}
           <button type="button" onClick={() => pick('ALL')} aria-label="분류 선택 해제" title="분류 선택 해제"
-            className="w-6 h-6 rounded flex items-center justify-center hover:bg-white/20 transition-colors">
+            className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-white/20 transition-colors">
             <Icon name="close" size={14} />
           </button>
         </span>
@@ -83,7 +83,7 @@ export function ClassFilterBar({ tree, value, onChange, openInitially = false }:
       {loaded && (
         <button ref={triggerRef} type="button" onClick={() => (open ? close() : setOpen(true))}
           aria-expanded={open} aria-controls={PANEL_ID}
-          className={`flex items-center gap-1 h-8 px-space-md rounded font-label-md text-label-md transition-all whitespace-nowrap border border-slate-line ${open ? 'bg-surface-container-high text-on-surface' : 'bg-surface-container-lowest hover:bg-surface-container-high text-on-surface-variant'}`}>
+          className={`flex items-center gap-1 h-8 px-space-md rounded-full font-label-md text-label-md transition-all whitespace-nowrap border border-slate-line ${open ? 'bg-surface-container-high text-on-surface' : 'bg-surface-container-lowest hover:bg-surface-container-high text-on-surface-variant'}`}>
           <Icon name="account_tree" size={16} />
           <span>분류 더보기</span>
           <Icon name={open ? 'expand_less' : 'expand_more'} size={16} />
@@ -97,7 +97,7 @@ export function ClassFilterBar({ tree, value, onChange, openInitially = false }:
 function QuickButton({ label, count, on, onClick }: { label: string; count: number | null; on: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on} title={label}
-      className={`flex items-center gap-1.5 h-8 px-space-md rounded font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant'}`}>
+      className={`flex items-center gap-1.5 h-8 px-space-md rounded-full font-label-md text-label-md transition-all whitespace-nowrap ${on ? 'bg-primary-container text-on-primary' : 'bg-panel-head hover:bg-surface-container text-on-surface-variant'}`}>
       <span className={LABEL_MAX}>{label}</span>
       <span className={`px-1.5 rounded-full text-[10px] ${on ? 'bg-white/20' : 'bg-surface-container-highest text-on-surface'}`}>{count ?? '-'}</span>
     </button>
@@ -126,7 +126,7 @@ function ClassTreePanel({ tree, value, onPick }: { tree: ClassNode[]; value: str
         <Icon name="filter_alt" className="absolute left-space-sm text-outline" size={16} />
         <input ref={inputRef} type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="분류 거르기"
           placeholder="분류 이름 또는 코드"
-          className="w-full h-8 pl-8 pr-space-sm bg-surface-container-low rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
+          className="w-full h-8 pl-8 pr-space-sm bg-surface-container-low rounded-xl border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
       </div>
       {shown.length === 0
         ? <span className="px-space-sm py-space-xs font-body-sm text-body-sm text-on-surface-variant">맞는 분류가 없습니다.</span>
@@ -159,12 +159,12 @@ function TreeRows({ nodes, depth, value, isOpen, onToggle, onPick }: RowsProps) 
               {hasChildren ? (
                 <button type="button" onClick={() => onToggle(n.code)} aria-expanded={opened}
                   aria-label={`${n.label} 하위 분류 ${opened ? '접기' : '펼치기'}`}
-                  className="w-6 h-6 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+                  className="w-6 h-6 shrink-0 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
                   <Icon name={opened ? 'expand_more' : 'chevron_right'} size={16} />
                 </button>
               ) : <span className="w-6 h-6 shrink-0" aria-hidden="true" />}
               <button type="button" onClick={() => onPick(n.code)} aria-current={on ? 'true' : undefined}
-                className={`flex-1 min-w-0 flex items-center justify-between gap-space-sm px-space-sm py-1 rounded text-left text-body-sm transition-colors ${on ? 'bg-primary/10 text-primary font-body-md-bold' : 'text-on-surface hover:bg-surface-container-high'}`}>
+                className={`flex-1 min-w-0 flex items-center justify-between gap-space-sm px-space-sm py-1 rounded-xl text-left text-body-sm transition-colors ${on ? 'bg-primary/10 text-primary font-body-md-bold' : 'text-on-surface hover:bg-surface-container-high'}`}>
                 <span className="flex items-center gap-space-xs min-w-0">
                   <span className={LABEL_MAX} title={n.label}>{n.label}</span>
                   <span className="font-label-sm text-label-sm text-outline truncate">{n.code}</span>
