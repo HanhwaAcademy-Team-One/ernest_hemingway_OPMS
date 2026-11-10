@@ -269,3 +269,13 @@ def test_kan113_seed_passes_the_seed_check() -> None:
     compiled = compile_ontology(PROJECT_ROOT / settings.ONTOLOGY_DIR, issue_levels=settings.issue_levels)
     plan = plan_seed(compiled, PROJECT_ROOT / "data" / "seed_kan113")
     assert len(plan.parts) == 15
+
+
+def test_flush_traces_sends_both_experiment_and_node_traces(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KAN-113: 끝나기 전에 실험 클라이언트와 LangChain 추적 클라이언트를 모두 비워 LangSmith 화면에 실행 기록이 다 올라간다."""
+    import langchain_core.tracers.langchain as lc_tracers
+
+    calls: list[str] = []
+    monkeypatch.setattr(lc_tracers, "wait_for_all_tracers", lambda: calls.append("tracers"))
+    run_eval.flush_traces(type("Client", (), {"flush": lambda self: calls.append("client")})())
+    assert calls == ["client", "tracers"]

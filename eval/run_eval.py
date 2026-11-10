@@ -129,6 +129,15 @@ def open_eval_ops(settings: Settings) -> tuple[SqlOpsRepo | None, list[str]]:
                       pool="server"), []
 
 
+def flush_traces(client: Any) -> None:
+    """LangSmith는 실행 기록을 백그라운드에서 모아 보낸다. 끝나기 전에 남은 기록을 다 보낸다(KAN-113: 프로세스가 먼저 끝나
+    실험 화면의 Progress가 111 중 0~39 runs로만 보였다). 실험 클라이언트와 LangChain 노드 추적 클라이언트를 모두 비운다."""
+    from langchain_core.tracers.langchain import wait_for_all_tracers
+
+    client.flush()
+    wait_for_all_tracers()
+
+
 def main(argv: list[str] | None = None) -> int:
     from langsmith import Client, evaluate
 
@@ -183,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
         after = {"main": eval_db.part_count(main_client), "eval": eval_db.part_count(eval_client)}
 
     name = results.experiment_name
+    print("LangSmith로 실행 기록을 마저 보내는 중…")
+    flush_traces(client)
     try:
         url = client.read_project(project_name=name).url
     except Exception:  # noqa: BLE001  # URL은 보고용이라 못 얻어도 실험은 끝났다
