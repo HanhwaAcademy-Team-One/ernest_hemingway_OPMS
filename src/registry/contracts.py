@@ -1533,9 +1533,21 @@ class ChatReference(ContractModel):
     value: ChatId  # ULID(review_id·doc_id)·part_no·proposal_id·ontology version. 표시 번호 금지(원칙 13)
 
 
+# 이동 대상에 싣는 화면 조건(주소 검색 매개변수). 키·값은 서버가 화면별 허용 목록(chat/skills/links.py)에서만 만든다.
+# JSON Schema 패턴은 `\s`·유니코드 속성·전후방 탐색을 쓰지 않는다(Rust regex와 ECMAScript가 같게 읽는 문법만)
+CHAT_QUERY_KEYS_MAX = 4
+CHAT_QUERY_KEY_PATTERN = r"^[a-z_]{1,16}$"
+CHAT_QUERY_VALUE_MAX = 64
+CHAT_QUERY_VALUE_PATTERN = r"^[A-Za-z0-9_.-]*$"
+ChatQueryKey = Annotated[str, Field(pattern=CHAT_QUERY_KEY_PATTERN)]
+ChatQueryValue = Annotated[str, Field(max_length=CHAT_QUERY_VALUE_MAX, pattern=CHAT_QUERY_VALUE_PATTERN)]
+
+
 class ChatLinkTarget(ContractModel):
     screen: ChatScreen
     id: str | None = None  # 목록 화면이면 null
+    # 목록 화면에 걸 조건. 없으면 null. 화면이 읽는 값만 싣고 웹이 다시 검증한다(서버 URL 문자열은 쓰지 않는다)
+    query: dict[ChatQueryKey, ChatQueryValue] | None = Field(default=None, max_length=CHAT_QUERY_KEYS_MAX)
 
 
 class ChatLink(ContractModel):
@@ -1589,6 +1601,7 @@ class ChatAskOut(ContractModel):
         missing = sorted(used - known)
         if missing:
             raise ValueError(f"sources에 없는 source_id가 있습니다: {', '.join(missing)}")
+        # query까지 포함해 같은 target이어야 한다(모델 비교는 dict 값까지 본다)
         if self.navigate is not None and self.navigate not in [link.target for link in self.links]:
             raise ValueError("navigate가 links의 target 중 하나가 아닙니다")
         return self

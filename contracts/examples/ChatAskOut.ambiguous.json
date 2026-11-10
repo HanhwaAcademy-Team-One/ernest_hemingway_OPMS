@@ -73,14 +73,16 @@
       "label": "부품 P-00000000001",
       "target": {
         "screen": "part",
-        "id": "P-00000000001"
+        "id": "P-00000000001",
+        "query": null
       }
     },
     {
       "label": "부품 P-00000000002",
       "target": {
         "screen": "part",
-        "id": "P-00000000002"
+        "id": "P-00000000002",
+        "query": null
       }
     }
   ],

@@ -18,7 +18,7 @@ from registry.contract_export import build_schema
 CONTRACTS_DIR = PROJECT_ROOT / "contracts"
 CHAT_EXAMPLE_NAMES = {
     "ChatAskIn.first", "ChatAskIn.follow_up", "ChatAskOut.found", "ChatAskOut.empty", "ChatAskOut.unsupported",
-    "ChatAskOut.ambiguous", "ChatAskOut.error", "ChatAskOut.navigate",
+    "ChatAskOut.ambiguous", "ChatAskOut.error", "ChatAskOut.navigate", "ChatAskOut.navigate_filtered",
 }
 ASK = "/api/v1/chat/ask"
 
@@ -43,7 +43,7 @@ def test_contract_version_stays_5() -> None:
     assert c.CONTRACT_VERSION == "5"
 
 
-def test_all_eight_chat_examples_exist_and_files_are_committed() -> None:
+def test_all_nine_chat_examples_exist_and_files_are_committed() -> None:
     names = {n for n in examples() if n.startswith("Chat")}
     assert names == CHAT_EXAMPLE_NAMES
     for name in names:
@@ -60,7 +60,8 @@ def test_chat_examples_validate_against_their_model(name: str) -> None:
 
 
 @pytest.mark.parametrize("name,outcome", [("found", "found"), ("empty", "empty"), ("unsupported", "unsupported"),
-                                          ("ambiguous", "ambiguous"), ("error", "error"), ("navigate", "found")])
+                                          ("ambiguous", "ambiguous"), ("error", "error"), ("navigate", "found"),
+                                          ("navigate_filtered", "found")])
 def test_chat_out_examples_cover_every_outcome(name: str, outcome: str) -> None:
     assert example(f"ChatAskOut.{name}")["outcome"] == outcome
 
@@ -69,6 +70,8 @@ def test_navigate_example_navigates_to_one_of_its_links_and_others_do_not() -> N
     nav = example("ChatAskOut.navigate")
     assert nav["navigate"] in [link["target"] for link in nav["links"]]
     assert all(example(f"ChatAskOut.{n}")["navigate"] is None for n in ("found", "empty", "unsupported", "ambiguous", "error"))
+    filtered = example("ChatAskOut.navigate_filtered")  # 필터가 실린 이동: query까지 같은 target이다
+    assert filtered["navigate"]["query"] == {"group": "blocked"} and filtered["navigate"] in [link["target"] for link in filtered["links"]]
 
 
 # ---------------------------------------------------------------- 응답 validator 4종
@@ -145,7 +148,7 @@ def test_no_environment_needs_the_non_production_warning(environment: str) -> No
 
 
 def test_examples_carry_no_environment_warning_but_the_code_value_is_kept_for_compatibility() -> None:
-    for name in ("found", "empty", "unsupported", "ambiguous", "error", "navigate"):
+    for name in ("found", "empty", "unsupported", "ambiguous", "error", "navigate", "navigate_filtered"):
         assert example(f"ChatAskOut.{name}")["warnings"] == []
     assert "NON_PRODUCTION_DATA" in c.ChatWarning.model_json_schema()["properties"]["code"]["enum"]  # 예약(미사용). 웹 생성 타입 호환
 

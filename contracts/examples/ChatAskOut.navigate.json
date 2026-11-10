@@ -30,13 +30,15 @@
       "label": "검토 화면 열기",
       "target": {
         "screen": "review",
-        "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+        "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+        "query": null
       }
     }
   ],
   "navigate": {
     "screen": "review",
-    "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+    "id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+    "query": null
   },
   "sources": [
     {

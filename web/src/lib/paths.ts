@@ -1,10 +1,11 @@
 // 화면 주소. 경로 조각(품번·검토 id·제품 id·문서 id)은 서버 값이라 encodeURIComponent로 감싼다
 // ('#'·'?'·'/'가 든 품번이 다른 주소가 되지 않게). 읽는 쪽 useParams는 디코딩한 값을 주고, client.ts가 다시 인코딩해 보낸다.
 // 온톨로지 화면의 versionPath·diffPath·proposalPath와 같은 방식이다.
-import type { ChatLinkTarget } from '../contract.gen';
+import type { ChatLinkTarget, DocumentView } from '../contract.gen';
 // 정의는 한 곳에만 둔다: 온톨로지 화면이 이미 쓰는 함수를 여기서 다시 내보낸다(챗봇 이동이 같은 주소를 만든다)
 import { versionPath } from '../pages/ontology/common';
 import { proposalPath } from '../pages/ontology/proposals/proposalText';
+import { GROUP_LABELS, ORDER_LABELS, TAB_LABELS } from '../pages/queue/query';
 
 export { proposalPath, versionPath };
 
@@ -46,10 +47,53 @@ const DETAIL_PATH: Partial<Record<Screen, (id: string) => string>> = {
   ontology_proposal: proposalPath
 };
 
+// ---- 챗봇 링크의 화면 조건(ChatLinkTarget.query) ----
+// 서버가 실어 준 값도 믿지 않는다. 화면이 읽는 키와 값만 걸러 주소 검색 매개변수로 붙이고, 나머지는 버린다.
+// 서버의 허용 목록(chat/skills/links.py SCREEN_QUERY_RULES)과 같다. 값 집합은 시험이 두 곳을 맞춰 본다.
+type QueryRule = (value: string) => boolean;
+const oneOf = (allowed: Record<string, unknown>): QueryRule => (v) => Object.prototype.hasOwnProperty.call(allowed, v);
+const CLASS_CODE = /^[A-Za-z0-9_]{1,64}$/; // 클래스 코드(영숫자·밑줄). 서버 CLASS_QUERY_PATTERN과 같다
+/** 처리 현황의 상태 필터(pages/status/DocsView.tsx FILTERS). Record라 계약 상태가 바뀌면 typecheck가 잡는다 */
+export const DOC_FILTER_STATUS: Record<Exclude<DocumentView['status'], 'needs_review'>, true> = {
+  uploaded: true, processing: true, in_review: true, registered: true, rejected: true, failed: true
+};
+// 키 순서가 곧 주소의 매개변수 순서다
+const QUERY_RULES: Partial<Record<Screen, Record<string, QueryRule>>> = {
+  review_queue: { tab: oneOf(TAB_LABELS), group: oneOf(GROUP_LABELS), class: (v) => CLASS_CODE.test(v), order: oneOf(ORDER_LABELS) },
+  documents: { status: oneOf(DOC_FILTER_STATUS) }
+};
+// 조건을 읽는 화면의 주소. 검토 대기는 처리 현황의 검토 대기 보기(App.tsx ReviewQueueRedirect가 만드는 주소와 같다: /documents?view=queue&…)
+const QUERY_VIEW: Partial<Record<Screen, { path: string; base: Record<string, string> }>> = {
+  review_queue: { path: DOCUMENTS_PATH, base: { view: 'queue' } },
+  documents: { path: DOCUMENTS_PATH, base: {} }
+};
+
+/** query에서 화면이 읽는 키와 값만 남긴 검색 매개변수. 걸 조건이 하나도 없으면 null */
+function queryParams(target: ChatLinkTarget): URLSearchParams | null {
+  const rules = QUERY_RULES[target.screen];
+  const view = QUERY_VIEW[target.screen];
+  const query: unknown = target.query;
+  if (!rules || !view || typeof query !== 'object' || query === null || Array.isArray(query)) return null;
+  const params = new URLSearchParams(view.base);
+  let kept = 0;
+  for (const [key, allows] of Object.entries(rules)) {
+    if (!Object.prototype.hasOwnProperty.call(query, key)) continue;
+    const value = (query as Record<string, unknown>)[key];
+    if (typeof value !== 'string' || !allows(value)) continue;
+    params.set(key, value);
+    kept += 1;
+  }
+  return kept > 0 ? params : null;
+}
+
 /** 챗봇 링크 대상 → 화면 경로. 서버가 준 URL 문자열은 쓰지 않는다.
- *  목록 화면은 id를 무시한다. 상세 화면인데 id가 없거나 비었거나 알 수 없는 화면이면 안전하게 해당 목록(없으면 검토 대기)으로 간다 */
+ *  목록 화면은 id를 무시한다. 상세 화면인데 id가 없거나 비었거나 알 수 없는 화면이면 안전하게 해당 목록(없으면 검토 대기)으로 간다.
+ *  query가 있으면 목록 화면(검토 대기·처리 현황)에 한해 허용된 키·값만 주소 검색 매개변수로 붙인다(전부 버려지면 쿼리 없이) */
 export function chatTargetPath(target: ChatLinkTarget): string {
   const detail = DETAIL_PATH[target.screen];
   if (detail && typeof target.id === 'string' && target.id.trim() !== '') return detail(target.id);
+  const params = queryParams(target);
+  const view = QUERY_VIEW[target.screen];
+  if (params && view) return `${view.path}?${params.toString()}`;
   return LIST_PATH[target.screen] ?? REVIEW_QUEUE_PATH;
 }

@@ -86,7 +86,8 @@
       "label": "검토 대기 열기",
       "target": {
         "screen": "review_queue",
-        "id": null
+        "id": null,
+        "query": null
       }
     }
   ],

@@ -1316,6 +1316,19 @@ def chat_out_navigate() -> dict[str, Any]:
         sources=[_chat_source("registry_state", "review_detail", "검토 건(운영 DB)")])
 
 
+def chat_out_navigate_filtered() -> dict[str, Any]:
+    """필터가 실린 이동: 검토 대기 화면을 '오류 해결 필요' 묶음으로 연다(target.query). navigate는 links의 target과 query까지 같다."""
+    src = "registry_state:review_queue"
+    target = {"screen": "review_queue", "id": None, "query": {"group": "blocked"}}
+    return _chat_out(
+        answer="오류 해결 필요 건이 3건이에요.\n\n해당 목록 화면으로 이동할게요.",
+        answer_source_ids=[src], outcome="found", skill_ids=["review_queue"],
+        facts=[{"label": "조건에 맞는 검토 건 수", "value": {"value": 3, "source_ids": [src]}}],
+        references=[{"kind": "review", "value": SPEC03["review_id"]}],
+        links=[{"label": "오류 해결 필요 건 보기", "target": target}], navigate=target,
+        sources=[_chat_source("registry_state", "review_queue", "검토 대기(운영 DB)")])
+
+
 CHAT_EXAMPLES: dict[str, Any] = {
     "ChatAskIn.first": chat_ask_first,
     "ChatAskIn.follow_up": chat_ask_follow_up,
@@ -1325,6 +1338,7 @@ CHAT_EXAMPLES: dict[str, Any] = {
     "ChatAskOut.ambiguous": chat_out_ambiguous,
     "ChatAskOut.error": chat_out_error,
     "ChatAskOut.navigate": chat_out_navigate,
+    "ChatAskOut.navigate_filtered": chat_out_navigate_filtered,
 }
 
 

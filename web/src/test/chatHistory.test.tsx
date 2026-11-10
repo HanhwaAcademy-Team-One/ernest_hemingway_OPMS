@@ -94,7 +94,7 @@ describe('saveTurns·loadTurns', () => {
   it('긴 문자열은 자른다', () => {
     const big: ChatAskOut = {
       ...found(), answer: 'y'.repeat(CHAT_STORE_MAX_TEXT + 10),
-      links: [{ label: 'l'.repeat(CHAT_STORE_MAX_TEXT + 10), target: { screen: 'review_queue', id: null } }]
+      links: [{ label: 'l'.repeat(CHAT_STORE_MAX_TEXT + 10), target: { screen: 'review_queue', id: null, query: null } }]
     };
     const s = toStoredAnswer(big);
     expect(s.answer.length).toBe(CHAT_STORE_MAX_TEXT + 1);
@@ -138,7 +138,7 @@ describe('saveTurns·loadTurns', () => {
   it('온톨로지 제안 스킬 답은 문장을 고정 문구로 바꾸고 링크를 비운다', () => {
     const base = found();
     const a: ChatAskOut = { ...base, skill_ids: ['review_queue', 'ontology_proposals'], answer: '제안 SECRET',
-      links: [{ label: 'SECRET 링크', target: { screen: 'ontology_proposals', id: null } }] };
+      links: [{ label: 'SECRET 링크', target: { screen: 'ontology_proposals', id: null, query: null } }] };
     const s = toStoredAnswer(a);
     expect(s.answer).toBe(PROPOSAL_NOT_STORED);
     expect(s.links).toEqual([]);

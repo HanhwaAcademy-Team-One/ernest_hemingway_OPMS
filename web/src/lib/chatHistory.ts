@@ -55,7 +55,14 @@ function readTarget(v: unknown): ChatLinkTarget | null {
   if (!isRec(v) || !isStr(v['screen'])) return null;
   const id = v['id'];
   if (id !== null && id !== undefined && !isStr(id)) return null;
-  return { screen: v['screen'] as ChatLinkTarget['screen'], id: id ?? null };
+  return { screen: v['screen'] as ChatLinkTarget['screen'], id: id ?? null, query: readQuery(v['query']) };
+}
+
+/** 이동 조건. 옛 저장값에는 없다(null). 값이 문자열이 아니면 버린다(주소를 만들 때 chatTargetPath가 한 번 더 걸러 낸다) */
+function readQuery(v: unknown): Record<string, string> | null {
+  if (!isRec(v)) return null;
+  const entries = Object.entries(v);
+  return entries.every(([, x]) => isStr(x)) ? Object.fromEntries(entries as [string, string][]) : null;
 }
 
 function readLink(v: unknown): ChatLink | null {

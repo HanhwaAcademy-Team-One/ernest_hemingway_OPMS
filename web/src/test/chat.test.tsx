@@ -462,7 +462,7 @@ describe('이동', () => {
 
   it('메인 화면(upload) navigate는 /upload로 바로 이동한다', async () => {
     const user = userEvent.setup();
-    const target = { screen: 'upload', id: null } as const;
+    const target = { screen: 'upload', id: null, query: null } as const;
     stubChat(ok({ ...out('navigate'), navigate: target, links: [{ label: '메인 화면 열기', target }] }));
     renderChat('/documents');
     await openChat(user);
@@ -487,7 +487,7 @@ describe('이동', () => {
   it('/review/ 화면에서 navigate: 확인 문구를 묻고 취소하면 이동하지 않는다', async () => {
     const user = userEvent.setup();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    stubChat(ok({ ...out('navigate'), navigate: { screen: 'part', id: 'P-00000000001' }, links: [{ label: '부품', target: { screen: 'part', id: 'P-00000000001' } }] }));
+    stubChat(ok({ ...out('navigate'), navigate: { screen: 'part', id: 'P-00000000001', query: null }, links: [{ label: '부품', target: { screen: 'part', id: 'P-00000000001', query: null } }] }));
     renderChat('/review/OTHER');
     await openChat(user);
     await ask(user, '부품 열어줘');
@@ -620,7 +620,7 @@ describe('대화 기록(sessionStorage)', () => {
       ...base, skill_ids: ['ontology_proposals'], answer: `제안 ${secret}`,
       facts: [{ label: secret, value: { value: secret, source_ids: [base.sources[0].source_id] } }],
       tables: [{ title: secret, columns: ['표기'], rows: [{ 표기: { value: secret, source_ids: [base.sources[0].source_id] } }], truncated: false }],
-      links: [{ label: secret, target: { screen: 'ontology_proposals', id: null } }]
+      links: [{ label: secret, target: { screen: 'ontology_proposals', id: null, query: null } }]
     };
     stubChat(ok(proposal));
     const first = renderChat();

@@ -8,7 +8,7 @@ import type { ChatLinkTarget } from '../contract.gen';
 import { chatTargetPath, partPath, proposalPath, reviewPath, splitPath, versionPath } from '../lib/paths';
 
 type Screen = ChatLinkTarget['screen'];
-const t = (screen: Screen, id: string | null = null): ChatLinkTarget => ({ screen, id });
+const t = (screen: Screen, id: string | null = null): ChatLinkTarget => ({ screen, id, query: null });
 
 describe('chatTargetPath', () => {
   it('목록 화면은 id가 없다', () => {
@@ -48,7 +48,7 @@ describe('chatTargetPath', () => {
   });
 
   it('알 수 없는 화면(서버가 더 새로울 때)은 검토 대기 목록으로 간다', () => {
-    expect(chatTargetPath({ screen: 'brand_new' as Screen, id: 'x' })).toBe('/review');
+    expect(chatTargetPath({ screen: 'brand_new' as Screen, id: 'x', query: null })).toBe('/review');
   });
 
   it('외부 주소나 경로를 닮은 id도 경로 조각으로만 쓴다', () => {
