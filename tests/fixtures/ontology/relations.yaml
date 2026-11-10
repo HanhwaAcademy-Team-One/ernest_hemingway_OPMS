@@ -12,7 +12,7 @@ relations:
     pairs:
       - from: Bolt
         to: Nut
-        match: [threadSize, pitch]      # 피치가 다르면(보통·가는 나사) 맞물리지 않는다
+        match: [threadSize, pitch, threadDirection]   # 피치(보통·가는 나사)나 방향(오른·왼나사)이 다르면 맞물리지 않는다
         prefer: [material, surfaceTreatment]
       - from: Bolt
         to: Washer

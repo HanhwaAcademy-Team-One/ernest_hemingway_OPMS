@@ -13,3 +13,5 @@ thread_series,Coarse,보통 나사,,true,false
 thread_series,Fine,가는 나사,,true,false
 tooth_type,External,외치,,true,false
 tooth_type,Internal,내치,,true,false
+thread_direction,RightHand,오른나사,,true,false
+thread_direction,LeftHand,왼나사,,true,false

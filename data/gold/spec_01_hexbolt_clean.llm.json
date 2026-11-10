@@ -74,6 +74,17 @@
           "note": null
         },
         {
+          "prop_key": "threadDirection",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
           "prop_key": "strengthGrade",
           "presence": "not_found",
           "value": null,

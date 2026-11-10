@@ -72,6 +72,17 @@
               "note": null
             },
             {
+              "prop_key": "threadDirection",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
               "prop_key": "strengthGrade",
               "presence": "stated",
               "value": "A2-70",
@@ -170,6 +181,17 @@
               "note": null
             },
             {
+              "prop_key": "threadDirection",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
               "prop_key": "strengthGrade",
               "presence": "stated",
               "value": "10.9",
@@ -258,6 +280,17 @@
             },
             {
               "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "threadDirection",
               "presence": "not_found",
               "value": null,
               "unit": null,
@@ -379,6 +412,17 @@
             },
             {
               "prop_key": "pitch",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "threadDirection",
               "presence": "not_found",
               "value": null,
               "unit": null,

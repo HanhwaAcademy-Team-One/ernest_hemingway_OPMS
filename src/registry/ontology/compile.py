@@ -115,6 +115,8 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
             _regex_ok(vp.match, f"{where}.value_patterns[{i}]", errors)
         if prop.lookup is not None:
             _check_lookup(src, key, errors)
+        if prop.omitted_default is not None:
+            _check_omitted_default(src, key, errors)
 
     _check_classes(src, errors)
     _check_constraints(src, errors)
@@ -131,6 +133,17 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
             errors.append(f"units.csv: 단위 {unit.unit!r}이(가) {seen_units[norm]!r}와 같은 표기다")
         seen_units[norm] = unit.unit
     return _check_rules(src, errors)
+
+
+def _check_omitted_default(src: SourceFiles, owner: str, errors: list[str]) -> None:
+    """생략 관례값(KAN-126): concept 속성만, 값은 그 체계의 선택 가능한 개념이다."""
+    where = f"properties.{owner}.omitted_default"
+    prop = src.properties[owner]
+    concept = next((c for c in src.concepts if c.code == prop.omitted_default), None)
+    if prop.datatype != "concept":
+        errors.append(f"{where}: 생략 관례값은 concept 속성만 쓴다")
+    elif concept is None or concept.scheme != prop.scheme or not concept.selectable:
+        errors.append(f"{where}: {prop.omitted_default!r}은(는) 체계 {prop.scheme}의 선택 가능한 개념이 아니다")
 
 
 def _check_lookup(src: SourceFiles, owner: str, errors: list[str]) -> None:
@@ -419,7 +432,7 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
                 assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                 value_patterns=[vp.model_dump() for vp in p.value_patterns],
                 terms=_norm_set([key, p.label.ko, p.label.en, *prop_texts.get(key, [])]),
-                lookup=_compiled_lookup(p.lookup),
+                lookup=_compiled_lookup(p.lookup), omitted_default=p.omitted_default,
             ) for key, p in sorted(src.properties.items())
         },
         "concepts": {

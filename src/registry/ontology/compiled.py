@@ -77,6 +77,8 @@ class CompiledProperty(_Frozen):
     terms: list[str]
     # KAN-104에서 더한 필드. 없으면(None) content()에서 빼서 옛 스냅샷(0.6.0 이하)의 해시가 그대로다
     lookup: CompiledLookup | None = None
+    # KAN-126에서 더한 필드. 원문에 값이 없을 때 관례로 채우는 개념 코드. 없으면(None) content()에서 뺀다(lookup과 같다)
+    omitted_default: str | None = None
 
 
 class CompiledConcept(_Frozen):
@@ -150,15 +152,21 @@ class CompiledOntology(_Frozen):
     def content(self) -> dict[str, Any]:
         data = self.model_dump(mode="json", exclude={"version", "hash", "warnings"})
         for prop in data["properties"].values():
-            if prop.get("lookup") is None:  # 나중에 더한 필드는 값이 있을 때만 해시에 넣는다(옛 스냅샷 무결성 확인)
-                prop.pop("lookup", None)
+            for late in ("lookup", "omitted_default"):  # 나중에 더한 필드는 값이 있을 때만 해시에 넣는다(옛 스냅샷 무결성 확인)
+                if prop.get(late) is None:
+                    prop.pop(late, None)
         if not data["relations"]:
             data.pop("relations")
         return data
 
     def to_json(self) -> str:
-        # 관계가 없으면 필드째 뺀다. 관계 없는 스냅샷은 KAN-126 전과 같은 JSON으로 저장된다(from_json은 빈 값으로 읽는다)
-        return self.model_dump_json(exclude=None if self.relations else {"relations"})
+        # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값이 없는 스냅샷은 KAN-126 전과 같은 JSON으로
+        # 저장된다(from_json은 기본값으로 읽는다)
+        exclude: dict[str, Any] = {"properties": {k: {"omitted_default"} for k, p in self.properties.items()
+                                                if p.omitted_default is None}}
+        if not self.relations:
+            exclude["relations"] = True
+        return self.model_dump_json(exclude=exclude)
 
     @classmethod
     def from_json(cls, text: str) -> CompiledOntology:

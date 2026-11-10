@@ -76,6 +76,8 @@ class PropertySpec(_Spec):
     pattern: str | None = None
     value_patterns: list[ValuePattern] = []
     lookup: LookupSpec | None = None
+    # 원문에 값이 없을 때 관례로 채우는 개념 코드(KAN-126, 예: 나사 방향 생략 = 오른나사). concept 속성만 쓴다
+    omitted_default: str | None = None
 
 
 class ConstraintSpec(_Spec):
