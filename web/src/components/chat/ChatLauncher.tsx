@@ -7,7 +7,7 @@ export const CHAT_WINDOW_ID = 'chat-window';
 export const ChatLauncher = forwardRef<HTMLButtonElement, { open: boolean; onToggle: () => void }>(function ChatLauncher({ open, onToggle }, ref) {
   return (
     <button ref={ref} type="button" onClick={onToggle} aria-label={open ? '챗봇 닫기' : '챗봇 열기'} aria-expanded={open} aria-controls={CHAT_WINDOW_ID}
-      className="fixed bottom-4 right-4 md:right-8 z-[55] w-12 h-12 rounded-full bg-primary text-on-primary shadow-xl hover:bg-primary-container transition-colors flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary">
+      className="fixed bottom-4 right-4 md:right-8 z-[55] w-12 h-12 rounded-[50%] bg-primary-container text-on-primary border border-white/40 shadow-fab hover:bg-primary transition-colors flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary">
       <Icon name={open ? 'close' : 'chat'} size={24} />
     </button>
   );

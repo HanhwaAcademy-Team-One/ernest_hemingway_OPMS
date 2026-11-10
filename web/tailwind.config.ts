@@ -40,7 +40,8 @@ const config: Config = {
         float: "inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 6px rgba(30, 58, 138, 0.06), 0 18px 48px rgba(30, 58, 138, 0.16)",
         hl: "inset 0 1px 0 rgba(255, 255, 255, 0.9)",
         "btn-primary": "0 4px 14px rgba(37, 99, 235, 0.25)",
-        seg: "0 1px 3px rgba(30, 58, 138, 0.12)"
+        seg: "0 1px 3px rgba(30, 58, 138, 0.12)",
+        fab: "inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px rgba(37, 99, 235, 0.35)"
       },
       borderRadius: { DEFAULT: "0.125rem", lg: "0.25rem", xl: "0.5rem", full: "0.75rem", panel: "14px", glass: "18px", seg: "10px", "seg-item": "7px" },
       spacing: {

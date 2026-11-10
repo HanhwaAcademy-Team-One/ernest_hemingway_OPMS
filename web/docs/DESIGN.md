@@ -250,5 +250,6 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 - **Buttons**: 모서리 `rounded-xl`(8px). Primary `bg-primary-container` + `shadow-btn-primary`(hover `bg-primary`). Secondary `bg-white/70` + `border-slate-line/60` + `shadow-hl`. Soft `bg-panel-head`. 선택 상자도 Secondary와 같은 모양.
 - **Tabs**: 세그먼트(보기 전환)는 바깥 `rounded-seg`(10px)·안쪽 `rounded-seg-item`(7px), 선택 칸 흰 바탕 + `shadow-seg`. 바탕 위에서는 `bg-white/55` + `border-glass-edge`, 패널 안에서는 `bg-panel-head`. 알약 탭은 `rounded-full`, 선택 `bg-primary-container`.
 - **Chips**: 모서리 `rounded-lg`(4px).
+- **Chatbot**: 데스크톱 창은 유리(`bg-glass` + blur, `rounded-glass` 18px, `shadow-float`), 머리·입력 줄은 `bg-white/40`. 모바일 전체 화면은 글이 비치지 않게 불투명(`bg-surface-container-lowest`)으로 둔다. 말풍선·답 상자 모서리 `rounded-full`(12px), 질문 말풍선 `bg-primary-container`. 런처는 `bg-primary-container` 원 + `border-white/40` + `shadow-fab`.
 - 모바일(768px 미만)은 사이드바를 드로어로 열고 가장자리에서 띄우지 않는다.
 
