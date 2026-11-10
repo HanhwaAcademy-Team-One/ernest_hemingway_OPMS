@@ -110,6 +110,15 @@ describe('검토 화면', () => {
     expect(screen.getByRole('radio', { name: 'P-00000000001에 연결' })).toBeChecked();
   });
 
+  it('의심까지만인 사유는 서버 플래그(capped·class_capped)대로 보인다(KAN-115)', async () => {
+    open([draftOf('spec03_round2')]);
+    await screen.findByText('추출 속성 검증');
+    const row = (partNo: string) => screen.getByRole('radio', { name: `${partNo}에 연결` }).closest('label') as HTMLElement;
+    expect(within(row('P-00000000003')).getByText('다른 종류(클래스)라 의심까지만')).toBeInTheDocument();
+    expect(within(row('P-00000000003')).queryByText('불완전한 값이 있어 의심까지만')).toBeNull();
+    expect(within(row('P-00000000001')).queryByText('다른 종류(클래스)라 의심까지만')).toBeNull();
+  });
+
   it('문서 출처 협력사 품번 후보에 연결하면 마스터 저장 확인을 받고 confirm_doc_supplier_part_no로 보낸다', async () => {
     const user = userEvent.setup();
     const calls = open([draftOf('spec05_doc_supplier_part')]);

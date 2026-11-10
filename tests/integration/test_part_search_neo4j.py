@@ -41,7 +41,7 @@ def _put(tx: Any, row: PartRow) -> None:
 def repos(clean_neo4j: Neo4jClient) -> tuple[Neo4jProductRepo, InMemoryProductRepo]:
     loader.sync(clean_neo4j, SEARCH, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
     for row in PARTS:
-        if row.class_code in SEARCH.classes:  # 계열 없는 Washer는 컴파일이 막아 그래프에 없다(메모리 단위 테스트만)
+        if row.class_code in SEARCH.classes:  # 계열 없는 Spacer는 컴파일이 막아 그래프에 없다(메모리 단위 테스트만)
             clean_neo4j.write(lambda tx, row=row: _put(tx, row))
     return Neo4jProductRepo(clean_neo4j, fmt=part_no_format()), memory_repo(SEARCH)
 

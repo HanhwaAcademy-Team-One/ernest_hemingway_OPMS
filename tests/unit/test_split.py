@@ -57,7 +57,7 @@ MIXED_TABLE = """협력사: 한빛정밀
 | --- | --- | --- | --- |
 | 육각볼트 | M10 | 50 | SUS304 |
 | 육각플랜지볼트 | M8 | 30 | SUS304 |
-| 스프링와셔 | M8 |  | SUS304 |
+| 스프링핀 | M8 |  | SUS304 |
 |  | 비고 |  | 전 품목 SUS304 |
 | 합계 | 3종 |  |  |
 """
@@ -92,9 +92,9 @@ def test_mixed_table_splits_into_table_rows_with_common_blocks(parsers: ParserRe
     assert proposal.alternative is None and proposal.split is not None and proposal.split.method == "table_rows"
     candidates = proposal.split.candidates
     assert [c.candidate_no for c in candidates] == [1, 2, 3, 4]
-    # ① 품명 칸에 값이 있는 행이 후보(온톨로지에 없는 '스프링와셔'와 '합계'도), ② 품명 칸이 빈 행과 표 밖 블록은 공통 블록
+    # ① 품명 칸에 값이 있는 행이 후보(온톨로지에 없는 '스프링핀'와 '합계'도), ② 품명 칸이 빈 행과 표 밖 블록은 공통 블록
     assert [texts(proposal, c.block_ids)[0].split(" | ")[0] for c in candidates] == [
-        "품명=육각볼트", "품명=육각플랜지볼트", "품명=스프링와셔", "품명=합계"]
+        "품명=육각볼트", "품명=육각플랜지볼트", "품명=스프링핀", "품명=합계"]
     common = texts(proposal, candidates[0].common_block_ids)
     assert common == ["협력사: 한빛정밀", "규격=비고 | 재질=전 품목 SUS304"]
     assert all(c.common_block_ids == candidates[0].common_block_ids and len(c.block_ids) == 1 for c in candidates)
@@ -112,13 +112,13 @@ def test_plan_candidates_gives_the_same_split_as_a_plan(parsers: ParserRegistry,
 def test_item_name_column_marks_part_rows_without_class_terms(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
     """견적서 머리글 '품명|규격|수량|단가'는 속성 표기가 없어도 품명 칸으로 나뉜다. 클래스 표기와 무관하다."""
     path = write(tmp_path, "quote.md", "| 품명 | 규격 | 수량 | 단가 |\n| --- | --- | --- | --- |\n"
-                 "| 스프링와셔 | M8 | 10 | 5 |\n| 평와셔 | M8 | 20 | 3 |\n| 너트 | M8 | 5 | 9 |\n")
+                 "| 스프링핀 | M8 | 10 | 5 |\n| 평행핀 | M8 | 20 | 3 |\n| 너트 | M8 | 5 | 9 |\n")
     proposal = proposal_of(parsers, cfg, path)
     assert proposal.recommended == "table_rows" and len(proposal.split.candidates) == 3  # type: ignore[union-attr]
 
 
 def test_item_name_headers_come_from_the_settings_not_the_code(cfg: SplitSettings, tmp_path: Path) -> None:
-    path = write(tmp_path, "quote.md", "| 부품이름 | 규격 | 수량 |\n| --- | --- | --- |\n| 스프링와셔 | M8 | 10 |\n| 평와셔 | M8 | 20 |\n")
+    path = write(tmp_path, "quote.md", "| 부품이름 | 규격 | 수량 |\n| --- | --- | --- |\n| 스프링핀 | M8 | 10 |\n| 평행핀 | M8 | 20 |\n")
     known = TextParser(("부품이름",)).layout(path)
     unknown = TextParser(("품명",)).layout(path)
     assert propose(known, BASE, cfg, VERSION).recommended == "table_rows"
@@ -166,8 +166,9 @@ def test_class_rows_in_a_table_without_item_column_stay_ambiguous(parsers: Parse
 
 # 이름 칸이 없고 클래스 표기가 든 행이 하나뿐인 표(육각볼트만 온톨로지에 있다). 리벳은 온톨로지에 없는 부품이다.
 # KAN-112 전에는 셋째 행이 육각너트였는데, 너트 계열이 생겨 클래스 표기 행이 둘이 되므로 바꿨다(아래 너트 행 테스트)
+# 스프링핀·리벳은 온톨로지에 없는 부품이다(KAN-112에서 너트, KAN-115에서 와셔가 클래스가 되어 바꿨다)
 UNNAMED_TABLE = ("| 내역 | 수량 | 단가 |\n| --- | --- | --- |\n| 육각볼트 M10x50 | 100 | 120 |\n"
-                 "| 스프링와셔 M8 | 200 | 20 |\n| 리벳 M5 | 100 | 35 |\n")
+                 "| 스프링핀 M8 | 200 | 20 |\n| 리벳 M5 | 100 | 35 |\n")
 
 
 def test_table_rows_without_a_name_column_wait_for_confirmation(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
@@ -182,7 +183,7 @@ def test_table_rows_without_a_name_column_wait_for_confirmation(parsers: ParserR
 
 def test_a_nut_row_makes_two_class_rows_without_an_item_column(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
     """너트 계열이 온톨로지에 있으면(KAN-112) 육각너트 행도 클래스 표기 행이다. 이름 칸이 없는 표에 그런 행이 둘이면
-    '모르는 표'가 아니라 '부품 이름이 든 행이 여럿'으로 묻고, 클래스 표기 행만 후보다(스프링와셔 행은 공통)."""
+    '모르는 표'가 아니라 '부품 이름이 든 행이 여럿'으로 묻고, 클래스 표기 행만 후보다(스프링핀 행은 공통)."""
     table = UNNAMED_TABLE.replace("| 리벳 M5 |", "| 육각너트 M10 |")
     proposal = proposal_of(parsers, cfg, write(tmp_path, "nut-row.md", table))
     assert proposal.recommended == "single" and proposal.split is None
@@ -193,8 +194,20 @@ def test_a_nut_row_makes_two_class_rows_without_an_item_column(parsers: ParserRe
         "내역=육각볼트 M10x50", "내역=육각너트 M10"]
 
 
+def test_a_washer_row_makes_two_class_rows_without_an_item_column(parsers: ParserRegistry, cfg: SplitSettings,
+                                                                  tmp_path: Path) -> None:
+    """와셔 계열이 온톨로지에 있으면(KAN-115) 스프링와셔 행도 클래스 표기 행이다. 너트 행과 같은 판단이다."""
+    table = UNNAMED_TABLE.replace("| 스프링핀 M8 |", "| 스프링와셔 M8 |")
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "washer-row.md", table))
+    assert proposal.recommended == "single" and proposal.split is None
+    assert proposal.reasons == ["class_rows_without_item_column"] and needs_confirmation(proposal)
+    assert proposal.alternative is not None and proposal.alternative.method == "table_rows"
+    assert [texts(proposal, c.block_ids)[0].split(" | ")[0] for c in proposal.alternative.candidates] == [
+        "내역=육각볼트 M10x50", "내역=스프링와셔 M8"]
+
+
 def test_two_data_rows_are_enough_and_one_is_not(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
-    two = "| 내역 | 수량 |\n| --- | --- |\n| 육각볼트 M10 | 100 |\n| 스프링와셔 M8 | 200 |\n"
+    two = "| 내역 | 수량 |\n| --- | --- |\n| 육각볼트 M10 | 100 |\n| 스프링핀 M8 | 200 |\n"
     one = "| 내역 | 수량 |\n| --- | --- |\n| 육각볼트 M10 | 100 |\n"
     assert proposal_of(parsers, cfg, write(tmp_path, "two.md", two)).reasons == ["unclassified_table_rows"]
     single = proposal_of(parsers, cfg, write(tmp_path, "one.md", one))
@@ -248,10 +261,10 @@ def test_disabled_split_does_not_ask_about_unnamed_tables(parsers: ParserRegistr
 
 
 def test_unnamed_csv_and_excel_tables_are_asked_about_too(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
-    csv_path = write(tmp_path, "unnamed.csv", "내역,수량,단가\n육각볼트 M10x50,100,120\n스프링와셔 M8,200,20\n")
+    csv_path = write(tmp_path, "unnamed.csv", "내역,수량,단가\n육각볼트 M10x50,100,120\n스프링핀 M8,200,20\n")
     xlsx_path = tmp_path / "unnamed.xlsx"
     book = openpyxl.Workbook()
-    for row in (["내역", "수량", "단가"], ["육각볼트 M10x50", 100, 120], ["스프링와셔 M8", 200, 20]):
+    for row in (["내역", "수량", "단가"], ["육각볼트 M10x50", 100, 120], ["스프링핀 M8", 200, 20]):
         book.active.append(row)
     book.save(xlsx_path)
     for path in (csv_path, xlsx_path):
@@ -270,7 +283,7 @@ def test_the_unnamed_table_alternative_can_be_chosen(parsers: ParserRegistry, cf
 def test_new_header_words_make_a_name_column(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
     """칸 전체 일치 판정에 필요한 흔한 머리글('품명 및 규격' 등)은 품명 칸이라 바로 나뉜다(확인은 받는다)."""
     for word in ("품명 및 규격", "품명/규격", "Product Name", "Description of goods"):
-        path = write(tmp_path, "quote.md", f"| {word} | 수량 |\n| --- | --- |\n| 스프링와셔 M8 | 10 |\n| 평와셔 M8 | 20 |\n")
+        path = write(tmp_path, "quote.md", f"| {word} | 수량 |\n| --- | --- |\n| 스프링핀 M8 | 10 |\n| 평행핀 M8 | 20 |\n")
         proposal = proposal_of(parsers, cfg, path)
         assert proposal.recommended == "table_rows" and proposal.reasons == ["multiple_candidates"], word
 
@@ -306,7 +319,7 @@ def test_disabled_split_is_always_single(parsers: ParserRegistry, cfg: SplitSett
 
 def test_csv_quote_with_meta_lines_splits_into_table_rows(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
     path = write(tmp_path, "quote.csv", "협력사,한빛정밀,,\n견적번호,Q-1105,견적일,2026-11-05\n품명,규격,수량,단가\n"
-                 "육각볼트,M10x50,100,150\n육각볼트,M10x60,50,160\n육각플랜지볼트,M8x30,20,300\n스프링와셔,M8,10,5\n"
+                 "육각볼트,M10x50,100,150\n육각볼트,M10x60,50,160\n육각플랜지볼트,M8x30,20,300\n스프링핀,M8,10,5\n"
                  ",비고 전 품목 SUS304,,\n")
     proposal = proposal_of(parsers, cfg, path)
     assert proposal.recommended == "table_rows" and len(proposal.split.candidates) == 4  # type: ignore[union-attr]
@@ -319,7 +332,7 @@ def test_excel_quote_splits_with_cell_block_ids(parsers: ParserRegistry, cfg: Sp
     path = tmp_path / "quote.xlsx"
     book = openpyxl.Workbook()
     for row in (["견적번호", "Q-1105", "견적일", "2026-11-05"], ["품명", "규격", "수량", "단가"],
-                ["육각볼트", "M10", 100, 150], ["스프링와셔", "M8", 10, 5]):
+                ["육각볼트", "M10", 100, 150], ["스프링핀", "M8", 10, 5]):
         book.active.append(row)
     book.save(path)
     proposal = proposal_of(parsers, cfg, path)
@@ -497,7 +510,7 @@ def test_signals_count_property_kv_blocks_in_the_common_part(parsers: ParserRegi
 
 
 def test_signals_carry_the_layout_extras(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
-    path = write(tmp_path, "quote.csv", "품명;규격;수량\n육각볼트;M10;5\n스프링와셔;M8;7\n품명;규격;수량\n")
+    path = write(tmp_path, "quote.csv", "품명;규격;수량\n육각볼트;M10;5\n스프링핀;M8;7\n품명;규격;수량\n")
     signals = proposal_of(parsers, cfg, path).signals
     assert signals["delimiter"] == ";" and signals["header_repeats"] == 1
 
@@ -516,7 +529,7 @@ def test_every_existing_document_stays_single_without_ambiguity(parsers: ParserR
 
 
 def test_the_corpus_is_not_empty() -> None:
-    assert len(CORPUS) == 8 + 25
+    assert len(CORPUS) == 9 + 25  # data/specs 9건(spec_11은 KAN-115) + samples 25건
 
 
 @pytest.mark.parametrize(("name", "method", "count"), [("spec_09_mixed_table.csv", "table_rows", 5),
@@ -542,11 +555,11 @@ def test_rules_never_name_classes_or_properties() -> None:
 
 def test_rules_are_data_driven_by_the_snapshot(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
     """스냅샷의 표기를 바꾸면 결과가 바뀐다(코드가 표기를 갖고 있지 않다)."""
-    layout = parsers.layout(write(tmp_path, "mixed.md", MIXED_SECTIONS.replace("육각플랜지볼트", "와셔")))
-    assert propose(layout, BASE, cfg, VERSION).recommended == "single"  # '와셔'는 이 온톨로지의 클래스 표기가 아니다
+    layout = parsers.layout(write(tmp_path, "mixed.md", MIXED_SECTIONS.replace("육각플랜지볼트", "핀")))
+    assert propose(layout, BASE, cfg, VERSION).recommended == "single"  # '핀'은 이 온톨로지의 클래스 표기가 아니다
     code, some = next(iter(BASE.classes.items()))
-    washer = BASE.model_copy(update={"classes": {**BASE.classes, code: some.model_copy(update={"terms": [*some.terms, "와셔"]})}})
-    assert propose(layout, washer, cfg, VERSION).recommended == "sections"
+    pin = BASE.model_copy(update={"classes": {**BASE.classes, code: some.model_copy(update={"terms": [*some.terms, "핀"]})}})
+    assert propose(layout, pin, cfg, VERSION).recommended == "sections"
 
 
 def test_extra_rule_runs_before_the_defaults(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:

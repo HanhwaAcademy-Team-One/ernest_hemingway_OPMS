@@ -423,12 +423,95 @@
             "quote": "스프링와셔"
           }
         ],
-        "reason": "품명이 '스프링와셔'로 볼트가 아니라 이 온톨로지의 어느 클래스에도 맞지 않는다.",
-        "class_code": null,
+        "reason": "품명이 '스프링와셔'다. 자유 높이 같은 치수는 적혀 있지 않다.",
+        "class_code": "SpringWasher",
         "distinguishing_found": [],
         "competing": []
       },
-      "extract": []
+      "extract": [
+        {
+          "props": [
+            {
+              "prop_key": "threadSize",
+              "presence": "stated",
+              "value": "M12용",
+              "unit": null,
+              "raw_text": "M12용",
+              "block_id": "r8",
+              "confidence": 0.9,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "material",
+              "presence": "stated",
+              "value": "SUS304",
+              "unit": null,
+              "raw_text": "SUS304",
+              "block_id": "r8",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "surfaceTreatment",
+              "presence": "stated",
+              "value": "생지",
+              "unit": null,
+              "raw_text": "생지",
+              "block_id": "r8",
+              "confidence": 0.95,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "innerDiameter",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "outerDiameter",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "thickness",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            },
+            {
+              "prop_key": "freeHeight",
+              "presence": "not_found",
+              "value": null,
+              "unit": null,
+              "raw_text": null,
+              "block_id": null,
+              "confidence": 0.0,
+              "ambiguous": false,
+              "note": null
+            }
+          ],
+          "supplier_part_no": null
+        }
+      ]
     }
   ]
 }

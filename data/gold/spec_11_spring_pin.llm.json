@@ -1,0 +1,15 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b3",
+        "quote": "스프링핀"
+      }
+    ],
+    "reason": "품명이 스프링핀이다. 볼트·너트·와셔 클래스 어디에도 해당하지 않아 맞는 클래스가 없다.",
+    "class_code": null,
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": []
+}

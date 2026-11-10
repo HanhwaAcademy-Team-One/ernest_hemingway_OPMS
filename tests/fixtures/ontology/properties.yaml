@@ -5,6 +5,7 @@ properties:
     pattern: "^M[0-9]+(\\.[0-9]+)?$"
     value_patterns:                 # pattern에 맞지 않을 때 위에서부터 시도, 대소문자 무시
       - {match: "^m\\s*([0-9]+(\\.[0-9]+)?)$", to: "M{1}"}
+      - {match: "^m\\s*([0-9]+(\\.[0-9]+)?)\\s*용$", to: "M{1}"}   # 'M12용'(와셔·너트 견적서의 실무 표기, KAN-115). '용'만 떼므로 추정이 아니다
       - {match: "^([0-9]+(\\.[0-9]+)?)\\s*mm$", to: "M{1}", inferred: true}   # 공칭지름 표기로 추정
   # assume_unit: true = 단위가 생략돼도 관례상 기준 단위로 읽는 속성(이슈 없이 note만). 그 외는 unit_assumed 경고
   length:           {label: {ko: 길이, en: Length}, datatype: decimal, canonical_unit: mm, assume_unit: true}
@@ -14,6 +15,10 @@ properties:
   widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
   flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
   nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm}
+  innerDiameter:    {label: {ko: 내경, en: Inner diameter}, datatype: decimal, canonical_unit: mm}
+  outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm}
+  thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm}
+  freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
   pitch:
     label: {ko: 피치, en: Pitch}
     datatype: decimal

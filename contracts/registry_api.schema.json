@@ -1490,6 +1490,10 @@
         "capped": {
           "type": "boolean"
         },
+        "class_capped": {
+          "default": false,
+          "type": "boolean"
+        },
         "via": {
           "enum": [
             "supplier_part_no",
@@ -1544,6 +1548,7 @@
         "score",
         "verdict",
         "capped",
+        "class_capped",
         "via",
         "supplier_part_source",
         "key_values",

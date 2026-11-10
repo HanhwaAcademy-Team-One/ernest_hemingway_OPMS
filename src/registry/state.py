@@ -47,6 +47,7 @@ class DupCandidate(TypedDict):
     score: float
     verdict: Literal["confirmed", "suspected"]
     capped: bool                   # 불완전 값 때문에 suspected로 제한됐는가
+    class_capped: bool             # 후보 클래스가 문서 클래스와 달라(같은 계열의 형제) suspected로 제한됐는가(KAN-115)
     via: Literal["supplier_part_no", "key_props"]
     supplier_part_source: Literal["input", "document"] | None   # via=supplier_part_no일 때 그 협력사 품번의 출처
     matched: dict[str, bool | None]           # 핵심 속성별 일치. None = 비교 제외
