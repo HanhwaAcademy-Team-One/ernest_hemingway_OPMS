@@ -155,7 +155,8 @@ export const listReviewQueue = (params: Partial<ReviewQueueQuery> = {}) =>
 // CR-005 부품 속성 검색(읽기 전용). 조건 해석·일치·점수·정렬은 서버가 한다. 422 INVALID_CRITERIA·SEARCH_TOO_BROAD도 ApiError로 받는다
 // A-22 속성 조건으로 부품 검색
 export const searchParts = (body: PartSearchIn) => request<PartSearchPage>('POST', '/parts/search', body);
-// A-38 챗봇 질문(KAN-110, 읽기 전용). 429 CHAT_BUSY·503 CHAT_DISABLED는 ApiError로 받는다. 화면은 마운트 때 부르지 않는다
+// A-38 챗봇 질문(KAN-110, 읽기 전용). 429 CHAT_BUSY·503 CHAT_DISABLED는 ApiError로 받는다. 화면은 마운트 때 부르지 않는다.
+// body.context(KAN-130)는 지금 보는 화면의 대상(components/chat/chatContext.ts가 경로에서 뽑는다). 서버가 존재를 확인한 뒤에만 쓴다
 export const askChat = (body: ChatAskIn, signal?: AbortSignal) => request<ChatAskOut>('POST', '/chat/ask', body, signal);
 // A-23 그 분류 범위의 검색 칸 정의(화면은 이 값으로만 칸을 그린다)
 export const listSearchProperties = (classCode: string) =>
