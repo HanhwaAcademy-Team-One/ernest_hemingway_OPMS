@@ -218,6 +218,23 @@ def test_logout_revokes_the_session_on_the_server(env: Env) -> None:
     assert replay.get("/api/v1/suppliers").status_code == 401  # 훔친 쿠키를 다시 써도 안 된다
 
 
+def test_logging_in_again_revokes_the_previous_session(env: Env) -> None:
+    env.login()
+    old = env.client.cookies.get(env.auth.settings.cookie_name)
+    assert env.login().status_code == 200
+    assert env.client.cookies.get(env.auth.settings.cookie_name) != old
+    assert len(env.auth.sessions) == 1  # 예전 세션이 메모리에 남지 않는다
+    replay = TestClient(env.client.app, base_url=BASE_URL, cookies={env.auth.settings.cookie_name: old})
+    assert replay.get("/api/v1/suppliers").status_code == 401
+    assert env.client.get("/api/v1/suppliers").status_code == 200
+
+
+def test_failed_login_keeps_the_current_session(env: Env) -> None:
+    env.login()
+    assert env.login("kim", "wrong-password!").status_code == 401
+    assert env.client.get("/api/v1/suppliers").status_code == 200  # 틀린 재로그인이 지금 세션을 끊지 않는다
+
+
 def test_logout_without_login_is_fine(env: Env) -> None:
     assert env.client.post("/api/auth/logout").status_code == 204
 

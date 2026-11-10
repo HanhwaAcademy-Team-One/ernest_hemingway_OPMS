@@ -70,6 +70,9 @@ def login(svc: Services, request: Request, body: LoginIn, response: Response) ->
         raise ApiException(401, "LOGIN_FAILED", LOGIN_FAILED_MESSAGE) from exc
     finally:
         release()
+    previous = request.cookies.get(auth.settings.cookie_name)
+    if previous:
+        auth.logout(previous)  # 같은 브라우저의 예전 세션은 새 쿠키로 덮이므로 서버에서도 지운다(남은 토큰이 만료까지 살지 않게)
     response.set_cookie(auth.settings.cookie_name, token, max_age=auth.sessions.absolute_seconds, path="/",
                         secure=True, httponly=True, samesite="strict")
     log.info("로그인: %s", user.username)
