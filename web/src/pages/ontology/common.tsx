@@ -16,7 +16,7 @@ const TONE: Record<Tone, string> = {
 
 export function Badge({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
   return (
-    <span title={title} className={`inline-flex items-center px-space-xs py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
+    <span title={title} className={`inline-flex items-center px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
       {children}
     </span>
   );
@@ -27,7 +27,7 @@ export function Chips({ items }: { items: string[] }) {
   if (!items.length) return <span className="text-outline">-</span>;
   return (
     <span className="inline-flex flex-wrap gap-space-xs">
-      {items.map((t) => <span key={t} className="px-space-xs py-0.5 rounded bg-slate-sunk font-label-sm text-label-sm text-on-surface">{t}</span>)}
+      {items.map((t) => <span key={t} className="px-space-xs py-0.5 rounded-lg bg-slate-sunk font-label-sm text-label-sm text-on-surface">{t}</span>)}
     </span>
   );
 }
@@ -111,7 +111,7 @@ export function ProposalList({ proposals, version }: { proposals: VersionProposa
 /** 흰 카드 틀 */
 export function Card({ title, icon, children, right }: { title: string; icon?: string; children: ReactNode; right?: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+    <section aria-label={title} className="flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
       <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
         <div className="flex items-center gap-space-sm">
           {icon && <Icon name={icon} className="text-on-surface-variant" />}
@@ -127,5 +127,5 @@ export function Card({ title, icon, children, right }: { title: string; icon?: s
 /** JSON 텍스트 칸. null이면 '-' */
 export function Json({ value }: { value: string | null }) {
   if (value === null) return <span className="text-outline">-</span>;
-  return <pre className="m-0 p-space-xs rounded bg-slate-sunk font-tabular-data text-label-sm text-on-surface whitespace-pre-wrap break-all">{value}</pre>;
+  return <pre className="m-0 p-space-xs rounded-xl bg-slate-sunk font-tabular-data text-label-sm text-on-surface whitespace-pre-wrap break-all">{value}</pre>;
 }

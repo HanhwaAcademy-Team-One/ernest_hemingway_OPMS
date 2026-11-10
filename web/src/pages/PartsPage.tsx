@@ -91,14 +91,14 @@ export default function PartsPage() {
   return (
     <div className="flex flex-col w-full gap-space-lg">
       <PageHeader title="부품 목록 및 상세 사양">
-        <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
+        <div className="px-space-md py-space-xs rounded-xl bg-surface-container-low flex flex-col items-end">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
           <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>
         </div>
         <Link to="/documents" className={btnClass('primary', 'h-9')}><Icon name="add_circle" /><span>새 문서 등록</span></Link>
       </PageHeader>
 
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-panel border border-glass-edge shadow-glass">
         <div className="flex-1 min-w-0">
           <ClassFilterBar key={pickerOpens} tree={tree} value={cls} onChange={setCls} openInitially={pickerOpens > 0} />
         </div>
@@ -106,7 +106,7 @@ export default function PartsPage() {
           <Icon name="filter_alt" className="absolute left-space-md text-outline" />
           <input id="part-search" type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} aria-label="부품 검색"
             placeholder="품번 또는 규격 (예: P-00000000001, M8)" disabled={searching} aria-describedby={searching ? 'part-search-off' : undefined}
-            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed" />
+            className="w-full h-8 pl-9 pr-space-md bg-surface-container-low rounded-xl border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed" />
         </div>
       </div>
       {searching && (
@@ -119,7 +119,7 @@ export default function PartsPage() {
       <ErrorBanner error={error} />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start">
-        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
           <div className="p-space-md bg-surface-container flex items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">
               <Icon name="table_rows" className="text-primary" /><span>등록 부품 ({data?.total ?? 0}건)</span>
@@ -135,7 +135,7 @@ export default function PartsPage() {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="bg-slate-sunk text-outline font-label-sm text-label-sm">
+                <tr className="bg-panel-head text-outline font-label-sm text-label-sm">
                   <th className="py-space-sm px-space-md">품번</th>
                   <th className="py-space-sm px-space-md">부품</th>
                   <th className="py-space-sm px-space-md">분류</th>
@@ -162,7 +162,7 @@ export default function PartsPage() {
                       </td>
                       <td className={`py-space-sm px-space-md font-body-md-bold min-w-[12rem] ${on ? 'text-primary' : 'text-on-surface'}`}>{p.label}</td>
                       <td className="py-space-sm px-space-md">
-                        <span title={p.path_labels.join(' › ')} className={`inline-block max-w-[10rem] truncate align-bottom px-space-xs py-0.5 rounded font-label-sm text-label-sm ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.class_label}</span>
+                        <span title={p.path_labels.join(' › ')} className={`inline-block max-w-[10rem] truncate align-bottom px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.class_label}</span>
                       </td>
                       {result && <td className="py-space-sm px-space-md align-top">{'matched' in p && <MatchCell hit={p} criteria={result.criteria} mode={result.mode} />}</td>}
                       <td className="py-space-sm px-space-md text-right font-tabular-data text-outline whitespace-nowrap">{formatDate(p.created_at).slice(0, 10)}</td>
@@ -177,7 +177,7 @@ export default function PartsPage() {
 
         <div className="xl:col-span-6 flex flex-col gap-space-md">
           {partNo ? <PartDetail partNo={partNo} /> : (
-            <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
+            <div className="bg-surface-container-lowest rounded-panel shadow-glass p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
               <Icon name="ads_click" className="text-outline" size={32} />
               <span className="font-body-md-bold text-body-md-bold text-on-surface">부품을 고르세요</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 부품을 누르면 속성값, 연결 문서, 원문이 여기에 표시됩니다.</span>
@@ -263,10 +263,10 @@ function PartDetail({ partNo }: { partNo: string }) {
   }
 
   if (error) return <ErrorBanner error={error} />;
-  if (!p) return <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg text-on-surface-variant">불러오는 중…</div>;
+  if (!p) return <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass p-space-lg text-on-surface-variant">불러오는 중…</div>;
 
   return (
-    <div className="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden p-space-lg flex flex-col gap-space-md">
+    <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden p-space-lg flex flex-col gap-space-md">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-space-sm pb-space-sm">
         <div className="flex flex-col gap-space-xs min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap font-label-sm text-label-sm text-on-surface-variant">
@@ -274,12 +274,12 @@ function PartDetail({ partNo }: { partNo: string }) {
             {p.path_labels.map((s, i, arr) => (
               <span key={s} className="inline-flex items-center gap-space-xs">
                 <Icon name="chevron_right" size={12} className="text-outline" />
-                <span className={`px-space-xs py-0.5 rounded ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
+                <span className={`px-space-xs py-0.5 rounded-lg ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
               </span>
             ))}
           </div>
           <div className="flex items-center gap-space-sm pt-space-xs flex-wrap">
-            <span className="px-space-sm py-0.5 rounded bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.part_no}</span>
+            <span className="px-space-sm py-0.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.part_no}</span>
             <h2 className="font-headline-md text-headline-md text-on-surface">{p.label}</h2>
           </div>
         </div>
@@ -293,7 +293,7 @@ function PartDetail({ partNo }: { partNo: string }) {
         <span className="font-body-md-bold text-body-md-bold text-on-surface">속성값</span>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-space-xs">
           {p.values.map((v) => (
-            <div key={v.prop_key} className="p-space-sm rounded bg-surface-container-low flex flex-col gap-1 min-w-0">
+            <div key={v.prop_key} className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-1 min-w-0">
               <span className="font-label-sm text-label-sm text-outline">{v.label}</span>
               <span className="font-tabular-data text-body-md-bold text-on-surface break-words">{v.display}</span>
             </div>
@@ -304,7 +304,7 @@ function PartDetail({ partNo }: { partNo: string }) {
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center gap-space-xs">
           <span className="font-body-md-bold text-body-md-bold text-on-surface">연결 문서</span>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.documents.length}건</span>
+          <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.documents.length}건</span>
         </div>
         {p.documents.length === 0 && (
           <span className="font-body-sm text-body-sm text-on-surface-variant">
@@ -312,7 +312,7 @@ function PartDetail({ partNo }: { partNo: string }) {
           </span>
         )}
         {p.documents.map((d) => (
-          <div key={d.doc_id} className="p-space-sm rounded bg-surface-container-low flex items-center gap-space-sm">
+          <div key={d.doc_id} className="p-space-sm rounded-xl bg-surface-container-low flex items-center gap-space-sm">
             <Icon name="description" className="text-primary" size={20} />
             <div className="flex flex-col min-w-0 flex-1">
               <span className="font-body-md-bold text-body-md-bold text-on-surface truncate">{d.filename}</span>

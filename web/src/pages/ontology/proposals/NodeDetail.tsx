@@ -48,7 +48,7 @@ export function EffectiveTable({ node, caption }: { node: GraphNodeView; caption
     <div className="overflow-x-auto">
       <table className="w-full text-left font-body-sm text-body-sm">
         <caption className="text-left font-body-md-bold text-body-md-bold text-on-surface pb-space-xs">{caption}</caption>
-        <thead className="bg-slate-sunk font-label-sm text-label-sm text-on-surface-variant">
+        <thead className="bg-panel-head font-label-sm text-label-sm text-on-surface-variant">
           <tr>
             {['속성', '필수', '범위', '선언한 클래스', '핵심', '블로킹', '구분', '상태'].map((h) => (
               <th key={h} scope="col" className="px-space-sm py-space-xs whitespace-nowrap">{h}</th>

@@ -26,7 +26,7 @@ export default function ReviewerNameField({ reviewer, layout = 'stacked', disabl
         <input id={id} ref={reviewer.inputRef} type="text" value={reviewer.value} maxLength={REVIEWER_MAX_LEN} required disabled={disabled}
           autoComplete="name" placeholder="이름 입력" aria-invalid={showMissing || undefined} aria-describedby={showHint ? hintId : undefined}
           onChange={(e) => reviewer.setValue(e.target.value)}
-          className={`h-8 px-2 rounded bg-surface-container-lowest font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40 ${layout === 'inline' ? 'w-40' : 'w-full'} ${showMissing ? 'border-[1.5px] border-status-err bg-status-err-soft' : 'border border-slate-line'}`} />
+          className={`h-8 px-2 rounded-xl bg-surface-container-lowest font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40 ${layout === 'inline' ? 'w-40' : 'w-full'} ${showMissing ? 'border-[1.5px] border-status-err bg-status-err-soft' : 'border border-slate-line'}`} />
         {showHint && (
           <span id={hintId} role={showMissing ? 'alert' : undefined}
             className={`font-label-sm text-label-sm ${showMissing ? 'text-status-err' : 'text-outline'}`}>

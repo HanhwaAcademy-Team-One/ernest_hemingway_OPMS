@@ -23,7 +23,7 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left">
-        <thead><tr className="bg-slate-sunk text-outline uppercase font-label-sm text-label-sm">{head.map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+        <thead><tr className="bg-panel-head text-outline uppercase font-label-sm text-label-sm">{head.map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-surface-container font-body-sm text-body-sm text-on-surface">{children}</tbody>
       </table>
     </div>
@@ -36,7 +36,7 @@ const severityText = (s: Record<string, string>) => Object.entries(s).map(([k, v
 
 function ClassDetail({ c }: { c: SchemaClassView }) {
   return (
-    <div className="flex flex-col gap-space-sm p-space-sm bg-slate-bg rounded">
+    <div className="flex flex-col gap-space-sm p-space-sm bg-slate-bg rounded-xl">
       <p className="font-body-sm text-body-sm text-on-surface-variant">{c.definition || '정의 없음'} · 계열 루트 {dash(c.family_root)} · {c.leaf ? '리프' : '비리프'}</p>
       <div className="flex flex-col gap-space-xs">
         <span className="font-label-sm text-label-sm text-outline uppercase">유효 제약</span>
@@ -91,7 +91,7 @@ function ClassTree({ schema, q }: { schema: OntologySchemaView; q: string }) {
           <li key={c.code} data-testid="class-row" data-depth={c.depth} style={{ paddingLeft: `${c.depth * 1.25}rem` }}>
             <div className={c.depth ? 'border-l border-dotted border-slate-line pl-space-sm' : ''}>
               <button type="button" aria-expanded={expanded} onClick={() => toggle(c.code)}
-                className="w-full flex items-center gap-space-sm px-space-sm py-1 rounded text-left hover:bg-slate-bg">
+                className="w-full flex items-center gap-space-sm px-space-sm py-1 rounded-xl text-left hover:bg-slate-bg">
                 <Icon name={expanded ? 'expand_more' : 'chevron_right'} size={16} className="text-outline" />
                 <span className="font-tabular-data text-label-md text-on-surface">{c.code}</span>
                 <span className="font-body-sm text-body-sm text-on-surface-variant">{c.label}</span>
@@ -189,14 +189,14 @@ export default function SchemaView({ schema }: { schema: OntologySchemaView }) {
       <div role="tablist" aria-label="스키마 절" className="flex flex-wrap gap-space-xs">
         {TABS.map(([t, name]) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={`h-8 px-space-md rounded font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+            className={`h-8 px-space-md rounded-full font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
             {name}
           </button>
         ))}
       </div>
       <input type="search" aria-label={`${label} 거르기`} placeholder="글자로 거르기" value={q}
         onChange={(e) => setFilters((f) => ({ ...f, [tab]: e.target.value }))}
-        className="h-8 max-w-sm px-space-sm rounded bg-surface-container-lowest border border-slate-line font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
+        className="h-8 max-w-sm px-space-sm rounded-xl bg-surface-container-lowest border border-slate-line font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
       <div role="tabpanel" aria-label={label}><TabBody tab={tab} schema={schema} q={q} /></div>
     </div>
   );

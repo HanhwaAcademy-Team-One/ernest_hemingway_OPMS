@@ -211,7 +211,7 @@ def test_registry_layout_uses_the_parse_limits(settings: Settings, tmp_path: Pat
         few.layout(DATA / "specs" / "spec_01_hexbolt_clean.md")
     full = build_parsers(settings.upload, settings.split)
     with pytest.raises(ParseError, match="지원하지 않는"):
-        full.layout(tmp_path / "x.pdf")
+        full.layout(tmp_path / "x.docx")
     with pytest.raises(ParseError, match="파일이 없습니다"):
         full.layout(tmp_path / "missing.md")
     empty = tmp_path / "empty.md"
@@ -235,3 +235,59 @@ def test_a_parser_without_layout_is_reported_as_a_parse_error(settings: Settings
 
 def test_registry_layout_returns_the_doc_layout_type(parsers: ParserRegistry) -> None:
     assert isinstance(parsers.layout(DATA / "specs" / "spec_01_hexbolt_clean.md"), DocLayout)
+
+
+# ---------------------------------------------------------------- PDF 제목(글씨 크기)
+
+def _sized_pdf(path: Path, lines: list[tuple[int, int, str]]) -> Path:
+    """(아래에서 잰 y, 글씨 크기, ASCII 글) 줄로 1쪽 PDF를 만든다. 외부 생성기 없이 글씨 크기만 다르게 한다."""
+    content = b"".join(f"BT /F1 {size} Tf 30 {y} Td ({text}) Tj ET\n".encode() for y, size, text in lines)
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"endstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data.extend(f"{number} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(data)
+    data.extend(f"xref\n0 {len(objects) + 1}\n".encode() + b"0000000000 65535 f \n")
+    data.extend(b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets))
+    data.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    path.write_bytes(data)
+    return path
+
+
+def test_pdf_headings_are_lines_larger_than_the_body_text(parsers: ParserRegistry, tmp_path: Path) -> None:
+    """본문(가장 많은 글자의 크기)보다 큰 줄이 제목이고, 클수록 얕은 수준이다. 제목 바로 아래 줄은 다음 블록이 된다."""
+    path = _sized_pdf(tmp_path / "spec.pdf", [
+        (360, 20, "Spec sheet"),
+        (320, 11, "Supplier notes for this quotation"),
+        (270, 15, "Hex bolt"), (254, 11, "Length: 45 mm"),
+        (200, 15, "Flange bolt"), (184, 11, "Length: 30 mm"),
+    ])
+    layout = parsers.layout(path)
+    assert [(h.level, h.text) for h in layout.headings] == [(1, "Spec sheet"), (2, "Hex bolt"), (2, "Flange bolt")]
+    assert layout.hidden_headings == 0
+    by_id = {b["block_id"]: (b["kind"], b["text"]) for b in layout.blocks}
+    assert [by_id[h.block_id] for h in layout.headings] == [("text", "Spec sheet"), ("text", "Hex bolt"), ("text", "Flange bolt")]
+    assert ("kv", "Length: 45 mm") in by_id.values()
+
+
+def test_pdf_large_line_inside_a_paragraph_is_a_hidden_heading(parsers: ParserRegistry, tmp_path: Path) -> None:
+    """문단 첫 줄이 아닌 자리의 큰 줄은 경계가 될 수 없는 숨은 제목이다(텍스트 파서와 같다)."""
+    path = _sized_pdf(tmp_path / "spec.pdf", [
+        (360, 11, "Body text before the large line"), (346, 15, "Large line"), (330, 11, "More body text after it"),
+    ])
+    layout = parsers.layout(path)
+    assert layout.headings == [] and layout.hidden_headings == 1
+
+
+def test_pdf_with_one_font_size_has_no_headings(parsers: ParserRegistry, tmp_path: Path) -> None:
+    path = _sized_pdf(tmp_path / "spec.pdf", [(360, 11, "Title in body size"), (320, 11, "Length: 45 mm")])
+    layout = parsers.layout(path)
+    assert layout.headings == [] and layout.hidden_headings == 0

@@ -19,7 +19,7 @@ function NodeTable({ view, selectedId, onSelect }: GraphTableProps) {
     <div className="overflow-x-auto">
       <table className="w-full text-left font-body-sm text-body-sm" aria-label="노드 표">
         <caption className="text-left font-body-md-bold text-body-md-bold text-on-surface pb-space-xs">{`노드 ${view.nodes.length}개`}</caption>
-        <thead className="bg-slate-sunk font-label-sm text-label-sm text-on-surface-variant">
+        <thead className="bg-panel-head font-label-sm text-label-sm text-on-surface-variant">
           <tr>
             {['차선', '종류', '이름', '코드', '상태', '표식', '검사', '접힌 수'].map((h) => <th key={h} scope="col" className={TH}>{h}</th>)}
           </tr>
@@ -60,7 +60,7 @@ function EdgeTable({ view }: { view: ProposalGraphView }) {
     <div className="overflow-x-auto">
       <table className="w-full text-left font-body-sm text-body-sm" aria-label="관계 표">
         <caption className="text-left font-body-md-bold text-body-md-bold text-on-surface pb-space-xs">{`관계 ${view.edges.length}개`}</caption>
-        <thead className="bg-slate-sunk font-label-sm text-label-sm text-on-surface-variant">
+        <thead className="bg-panel-head font-label-sm text-label-sm text-on-surface-variant">
           <tr>
             {['관계', '출발', '도착', '상태', '필수', '블로킹'].map((h) => <th key={h} scope="col" className={TH}>{h}</th>)}
           </tr>

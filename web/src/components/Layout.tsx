@@ -39,8 +39,8 @@ const BADGE: Record<BadgeKey, { text: (n: number) => string; cls: string; dot: s
   review: { text: (n) => `대기 ${n}`, cls: 'bg-status-review-soft text-status-review', dot: 'bg-status-review' }
 };
 const ACTIVE = 'bg-primary-container text-on-primary-container font-body-md-bold';
-const INACTIVE = 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface';
-const ITEM = 'sb-item flex items-center justify-between gap-1 min-w-0 px-space-md py-space-sm rounded-lg transition-colors';
+const INACTIVE = 'text-on-surface-variant hover:bg-white/60 hover:text-on-surface';
+const ITEM = 'sb-item flex items-center justify-between gap-1 min-w-0 px-space-md py-space-sm rounded-xl transition-colors';
 
 const mobileQuery = () => window.matchMedia('(max-width: 767.98px)');
 const readSaved = () => {
@@ -147,10 +147,10 @@ export default function Layout() {
     <ToastProvider>
       <div className="sb-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
       <aside ref={sidebarRef} id="app-sidebar" aria-label="주 메뉴" {...(mobile && !drawer ? { inert: '' } : {})}
-        className="shell-aside fixed left-0 top-0 h-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col overflow-hidden">
+        className="shell-aside fixed left-0 top-0 h-full bg-glass border border-glass-edge shadow-glass backdrop-blur-xl backdrop-saturate-150 md:rounded-panel z-50 flex flex-col overflow-hidden">
         {/* 브랜드 줄과 아래 상태 줄은 고정하고 가운데 메뉴만 따로 스크롤한다(BUG-005). 본문 스크롤과는 독립이다 */}
         <div className="flex flex-col flex-1 min-h-0 min-w-0">
-          <div className="sb-brand h-14 px-space-md flex items-center justify-between gap-space-sm bg-surface-container shrink-0">
+          <div className="sb-brand h-14 px-space-md flex items-center justify-between gap-space-sm shrink-0">
             <div className="sb-brand-logo flex items-center gap-space-sm min-w-0">
               <img src={logoUrl} alt="" width={28} height={28} className="shrink-0" />
               <div className="flex flex-col min-w-0">
@@ -160,11 +160,11 @@ export default function Layout() {
             </div>
             <button type="button" onClick={toggle} aria-controls="app-sidebar" aria-expanded={!collapsed}
               aria-label={collapsed ? '사이드바 펼치기' : '사이드바 접기'} title={`${collapsed ? '사이드바 펼치기' : '사이드바 접기'} (Ctrl/⌘+B)`}
-              className="sb-desktop-only w-8 h-8 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
+              className="sb-desktop-only w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-white/60 hover:text-on-surface transition-colors">
               <Icon name={collapsed ? 'left_panel_open' : 'left_panel_close'} size={20} />
             </button>
             <button type="button" onClick={() => setDrawer(false)} aria-label="메뉴 닫기"
-              className="sb-mobile-only w-8 h-8 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+              className="sb-mobile-only w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
               <Icon name="close" size={20} />
             </button>
           </div>
@@ -188,7 +188,7 @@ export default function Layout() {
                     {n.badges ? (shown.length > 0 && <>
                       <span className="sb-label flex items-center gap-1 shrink-0">
                         {shown.map((k) => (
-                          <span key={k} className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm whitespace-nowrap ${BADGE[k].cls}`}>{BADGE[k].text(counts[k])}</span>
+                          <span key={k} className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm whitespace-nowrap ${BADGE[k].cls}`}>{BADGE[k].text(counts[k])}</span>
                         ))}
                       </span>
                       {dot && <span className={`sb-dot ${dot}`} aria-hidden="true" />}
@@ -206,7 +206,7 @@ export default function Layout() {
                     <span className="sb-label font-body-md text-body-md truncate">등록 부품 목록</span>
                   </div>
                   <div className="sb-label flex items-center gap-1 shrink-0">
-                    <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm ${onParts ? 'bg-white/20' : 'bg-surface-container text-on-surface-variant'}`}>{classes.length ? totalParts : '-'}</span>
+                    <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm ${onParts ? 'bg-white/20' : 'bg-surface-container text-on-surface-variant'}`}>{classes.length ? totalParts : '-'}</span>
                     <Icon name={partsOpen ? 'expand_less' : 'expand_more'} size={16} />
                   </div>
                 </button>
@@ -216,7 +216,7 @@ export default function Layout() {
                     const on = onParts && c.code === currentClass;
                     return (
                       <Link key={c.code} to={c.code === 'ALL' ? '/parts' : `/parts?class=${c.code}`} aria-current={on ? 'page' : undefined}
-                        className={`flex items-center justify-between gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm transition-colors ${on ? 'text-primary font-body-md-bold bg-primary/10' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}>
+                        className={`flex items-center justify-between gap-1 min-w-0 px-space-sm py-1 rounded-xl text-body-sm transition-colors ${on ? 'text-primary font-body-md-bold bg-primary/10' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}>
                         <span className="truncate" title={c.label}>{c.label}</span>
                         <span className="font-label-sm text-label-sm text-outline shrink-0">{classes.length ? c.count : '-'}</span>
                       </Link>
@@ -224,7 +224,7 @@ export default function Layout() {
                   })}
                   {classes.length > 0 && (
                     <Link to="/parts" state={{ openClassPicker: true }}
-                      className="flex items-center gap-1 min-w-0 px-space-sm py-1 rounded text-body-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
+                      className="flex items-center gap-1 min-w-0 px-space-sm py-1 rounded-xl text-body-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors">
                       <Icon name="account_tree" size={14} className="text-outline shrink-0" />
                       <span className="truncate">모든 분류…</span>
                     </Link>
@@ -249,8 +249,8 @@ export default function Layout() {
             </nav>
           </div>
         </div>
-        <div className="sb-pad p-space-md bg-surface-container-lowest flex flex-col gap-space-md shrink-0">
-          <div className="sb-meta p-space-sm rounded bg-slate-sunk flex flex-col gap-space-xs">
+        <div className="sb-pad p-space-md border-t border-on-surface/[0.07] flex flex-col gap-space-md shrink-0">
+          <div className="sb-meta p-space-sm rounded-xl bg-white/50 flex flex-col gap-space-xs">
             <div className="flex items-center justify-between gap-1">
               <span className="font-label-sm text-label-sm text-on-surface-variant truncate">API 연결</span>
               <span className="flex items-center gap-1 font-label-sm text-label-sm shrink-0 text-status-ok">
@@ -270,10 +270,10 @@ export default function Layout() {
         </div>
       </aside>
 
-      <header className="shell-header fixed top-0 right-0 h-14 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-40 flex items-center justify-between gap-space-md px-space-md md:px-space-xl">
+      <header className="shell-header fixed top-0 right-0 h-14 bg-glass border border-glass-edge shadow-glass backdrop-blur-xl backdrop-saturate-150 md:rounded-xl md:h-12 z-40 flex items-center justify-between gap-space-md px-space-md md:px-space-lg">
         <div className="flex items-center gap-space-sm min-w-0">
           <button type="button" onClick={toggle} aria-controls="app-sidebar" aria-expanded={drawer} aria-label="메뉴 열기"
-            className="sb-mobile-only w-8 h-8 shrink-0 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container">
+            className="sb-mobile-only w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container">
             <Icon name="menu" size={20} />
           </button>
           <div className="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant min-w-0">
@@ -288,7 +288,7 @@ export default function Layout() {
             <Icon name="search" className="absolute left-space-md text-outline" />
             <input type="search" id="global-search" aria-label="등록 부품 검색" value={q} onChange={(e) => setQ(e.target.value)}
               placeholder="품번 또는 규격 검색 (예: P-00000000001, M8)"
-              className="w-full h-8 pl-9 pr-space-md bg-surface-container-lowest rounded border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary shadow-[0_1px_8px_rgba(0,0,0,0.04)]" />
+              className="w-full h-8 pl-9 pr-space-md bg-white/85 rounded-xl border-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary" />
           </div>
         </form>
         <div className="flex items-center gap-space-sm shrink-0">
@@ -296,7 +296,7 @@ export default function Layout() {
       </header>
 
       <div className="shell-body">
-        <main className="w-full pt-[4.5rem] pb-20 min-h-screen bg-surface px-space-md md:px-space-xl max-w-[1440px] mx-auto">
+        <main className="w-full pt-[4.5rem] md:pt-[4.75rem] pb-20 min-h-screen px-space-md md:px-[var(--shell-gap)]">
           {/* 업로드 대기열은 화면을 옮겨도 남도록 셸에 둔다(처리 현황 화면이 쓴다) */}
           <UploadQueueProvider>
             <Outlet />

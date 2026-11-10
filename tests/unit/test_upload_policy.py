@@ -9,7 +9,8 @@ import pytest
 from registry.config import Settings
 from registry.sources.store import DOC_EXTENSIONS
 from registry.uploads.policy import (
-    ALLOWED_EXTENSIONS, XLSX_MAGIC, UploadRejected, check_document, check_name, display_name, ext_of, read_capped,
+    ALLOWED_EXTENSIONS, PDF_MAGIC, XLSX_MAGIC, UploadRejected, check_document, check_name, display_name, ext_of,
+    read_capped,
 )
 
 
@@ -33,7 +34,7 @@ def test_ext_of_does_not_strip_trailing_dots_or_spaces(name: str, ext: str) -> N
 
 
 def test_unsupported_types(settings: Settings) -> None:
-    for name in ("a.pdf", "a.md.", "a.md ", "noext", "a.zip"):
+    for name in ("a.docx", "a.md.", "a.md ", "noext", "a.zip"):
         with pytest.raises(UploadRejected) as exc:
             check_name(name, settings.upload)
         assert exc.value.reason == "unsupported_type"
@@ -68,9 +69,16 @@ def test_xlsx_magic(settings: Settings) -> None:
     assert check_document("A.TXT", b"plain", settings.upload) == "txt"
 
 
+def test_pdf_magic(settings: Settings) -> None:
+    assert check_document("a.PDF", PDF_MAGIC + b"1.7", settings.upload) == "pdf"
+    with pytest.raises(UploadRejected) as exc:
+        check_document("a.pdf", b"plain text", settings.upload)
+    assert exc.value.reason == "unsupported_type"
+
+
 def test_csv_is_accepted_and_named_in_the_rejection_messages(settings: Settings) -> None:
     assert check_document("견적.CSV", "품명,규격\n".encode(), settings.upload) == "csv"
-    for name in ("a.pdf", "a.zip"):
+    for name in ("a.docx", "a.zip"):
         with pytest.raises(UploadRejected) as exc:
             check_name(name, settings.upload)
         assert "csv" in str(exc.value)

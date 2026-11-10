@@ -6,15 +6,16 @@ import { listSuppliers, uploadBatch, uploadDocument } from '../../api/client';
 import type { DocumentView, SupplierView, UploadBatchView } from '../../contract.gen';
 import { Button, ErrorBanner, Icon, asError, btnClass, formatSize, useToast, type ShownError } from '../../components/ui';
 
-const ALLOWED = ['md', 'txt', 'xlsx', 'csv'];
+const ALLOWED = ['md', 'txt', 'xlsx', 'csv', 'pdf'];
 const MAX_BYTES = 5_000_000; // 서버 settings.upload.max_bytes와 같은 값. 서버가 최종 판단한다(413)
-const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요.';
+const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx, csv, pdf 파일만 올릴 수 있어요.';
 const SIZE_ERROR = `파일이 ${MAX_BYTES / 1_000_000}MB를 넘습니다.`;
 const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
   md: { label: 'MD / 사양서', icon: 'article', cls: 'bg-status-proc/10 text-status-proc' },
   txt: { label: 'TXT / BOM 발췌', icon: 'description', cls: 'bg-surface-container text-on-surface-variant' },
   xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' },
-  csv: { label: 'CSV / 견적서·BOM', icon: 'table_view', cls: 'bg-status-review/10 text-status-review' }
+  csv: { label: 'CSV / 견적서·BOM', icon: 'table_view', cls: 'bg-status-review/10 text-status-review' },
+  pdf: { label: 'PDF / 사양서', icon: 'picture_as_pdf', cls: 'bg-error-container text-on-error-container' }
 };
 // 묶음 행(CR-006 A-26). 압축 해제·건너뜀·크기 판단은 모두 서버가 한다(화면은 행 종류만 고른다)
 const ARCHIVE_EXT = 'zip';
@@ -270,7 +271,7 @@ export function UploadButton({ queue }: { queue: UploadQueue }) {
     setOpen(false);
     target?.click();
   };
-  const ITEM = 'w-full flex items-center gap-space-sm px-space-sm py-1.5 rounded text-left font-body-md text-body-md text-on-surface hover:bg-surface-container-low';
+  const ITEM = 'w-full flex items-center gap-space-sm px-space-sm py-1.5 rounded-xl text-left font-body-md text-body-md text-on-surface hover:bg-surface-container-low';
   return (
     <div ref={box} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} disabled={queue.busy}
@@ -288,7 +289,7 @@ export function UploadButton({ queue }: { queue: UploadQueue }) {
           </button>
         </div>
       )}
-      <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.csv,.zip" disabled={queue.busy}
+      <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.csv,.pdf,.zip" disabled={queue.busy}
         onChange={(e) => { queue.add(e.target.files); e.target.value = ''; }} />
       <input ref={folderInput} id="folder-input" type="file" multiple hidden disabled={queue.busy} {...{ webkitdirectory: '' }}
         onChange={(e) => { queue.addFolder(e.target.files); e.target.value = ''; }} />
@@ -316,12 +317,12 @@ function QueueBox({ queue }: { queue: UploadQueue }) {
   const folded = rows.length > QUEUE_PREVIEW_ROWS && !expanded;
   const shown = folded ? rows.slice(0, QUEUE_PREVIEW_ROWS) : rows;
   return (
-    <section aria-label="업로드 대기열" className="bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+    <section aria-label="업로드 대기열" className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
       <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
         <div className="flex items-center gap-space-sm">
           <Icon name="queue_play_next" className="text-primary" size={20} />
           <h2 className="font-headline-sm text-headline-sm text-on-surface">업로드 대기열</h2>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">총 {rows.length}개 파일</span>
+          <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">총 {rows.length}개 파일</span>
           {badRows.length > 0 && <span className="font-label-sm text-label-sm text-status-err">제외 {badRows.length}개</span>}
         </div>
         <div className="flex items-center gap-space-sm">
@@ -345,7 +346,7 @@ function QueueBox({ queue }: { queue: UploadQueue }) {
       <div className="overflow-x-auto">
         <table id={listId} className="w-full text-left border-collapse">
           <thead>
-            <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+            <tr className="bg-panel-head text-outline font-label-md text-label-md">
               <th className="py-space-sm px-space-md w-12 text-center">NO</th>
               <th className="py-space-sm px-space-md">파일</th>
               <th className="py-space-sm px-space-md w-48">협력사</th>
@@ -388,7 +389,7 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
       <td className="py-space-sm px-space-md text-center font-tabular-data text-tabular-data text-outline">{String(no).padStart(2, '0')}</td>
       <td className="py-space-sm px-space-md">
         <div className="flex items-center gap-space-sm">
-          <div className={`w-7 h-7 rounded flex items-center justify-center shrink-0 ${t ? t.cls : 'bg-status-err/10 text-status-err'}`}><Icon name={t ? t.icon : 'warning'} /></div>
+          <div className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${t ? t.cls : 'bg-status-err/10 text-status-err'}`}><Icon name={t ? t.icon : 'warning'} /></div>
           <div className="flex flex-col min-w-0">
             <span className={`font-body-md-bold text-body-md-bold truncate ${f.ok ? 'text-on-surface' : 'text-error line-through'}`}>{f.name}</span>
             <span className={`font-label-sm text-label-sm ${f.ok ? 'text-outline' : 'text-status-err'}`}>{sub}</span>
@@ -398,7 +399,7 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
       <td className="py-space-sm px-space-md">
         <select aria-label={`${f.name} 협력사`} disabled={!f.ok || busy} value={f.supplier ?? ''}
           onChange={(e) => onChange({ supplier: e.target.value || null })}
-          className="w-full h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
+          className="w-full h-8 px-2 rounded-xl border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
           <option value="">사내 문서 (협력사 없음)</option>
           {suppliers.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
         </select>
@@ -408,26 +409,26 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
           title={batchType ? BATCH_PART_NO : undefined}
           onChange={(e) => onChange({ supplierPartNo: e.target.value })}
           placeholder={batchType ? BATCH_PART_NO : f.supplier ? '없으면 문서에서 읽음' : '협력사 선택 후'}
-          className="w-full h-8 px-2 rounded border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
+          className="w-full h-8 px-2 rounded-xl border-0 bg-surface font-tabular-data text-label-md text-on-surface shadow-sm placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40" />
       </td>
       <td className={`py-space-sm px-space-md text-right font-tabular-data text-tabular-data ${f.ok ? 'text-on-surface' : 'text-outline'}`}>{formatSize(f.size)}</td>
       <td className="py-space-sm px-space-md">
         {f.failure ? (
           <div className="flex flex-col gap-0.5">
-            <span className="inline-flex self-start px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />올리기 실패</span>
+            <span className="inline-flex self-start px-space-xs py-0.5 rounded-lg bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />올리기 실패</span>
             <span className="font-label-sm text-label-sm text-status-err">{f.failure}</span>
           </div>
         ) : batchType ? (
-          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm items-center gap-1"><Icon name="cloud_sync" size={12} />묶음 · 서버에서 확인</span>
+          <span className="inline-flex px-space-xs py-0.5 rounded-lg bg-status-proc-soft text-status-proc font-label-sm text-label-sm items-center gap-1"><Icon name="cloud_sync" size={12} />묶음 · 서버에서 확인</span>
         ) : f.ok ? (
-          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
+          <span className="inline-flex px-space-xs py-0.5 rounded-lg bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
         ) : (
-          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />{f.err === SIZE_ERROR ? '크기 초과' : '지원하지 않는 형식'}</span>
+          <span className="inline-flex px-space-xs py-0.5 rounded-lg bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />{f.err === SIZE_ERROR ? '크기 초과' : '지원하지 않는 형식'}</span>
         )}
       </td>
       <td className="py-space-sm px-space-md text-center">
         <button type="button" title="항목 삭제" aria-label={`${f.name} 빼기`} disabled={busy} aria-disabled={busy} onClick={onRemove}
-          className="text-outline hover:text-error transition-colors p-1 rounded hover:bg-status-err-soft disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
+          className="text-outline hover:text-error transition-colors p-1 rounded-xl hover:bg-status-err-soft disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
           <Icon name="delete" />
         </button>
       </td>

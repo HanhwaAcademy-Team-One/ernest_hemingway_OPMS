@@ -19,7 +19,7 @@ const BOX: Record<Outcome, string> = {
 export function ChatQuestion({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[85%] px-space-sm py-space-xs rounded-lg bg-primary text-on-primary font-body-sm text-body-sm whitespace-pre-wrap break-words" data-testid="chat-question">{text}</p>
+      <p className="max-w-[85%] px-space-sm py-space-xs rounded-full bg-primary-container text-on-primary font-body-sm text-body-sm whitespace-pre-wrap break-words" data-testid="chat-question">{text}</p>
     </div>
   );
 }
@@ -48,7 +48,7 @@ export function ChatAnswerText({ text }: { text: string }) {
 
 export function ChatAnswer({ answer, guardClick }: { answer: ChatShownAnswer; guardClick: ChatGo['guardClick'] }) {
   return (
-    <article className={`flex flex-col gap-space-xs px-space-sm py-space-xs rounded-lg ${BOX[answer.outcome] ?? BOX.error}`} data-outcome={answer.outcome} data-testid="chat-answer">
+    <article className={`flex flex-col gap-space-xs px-space-sm py-space-xs rounded-full ${BOX[answer.outcome] ?? BOX.error}`} data-outcome={answer.outcome} data-testid="chat-answer">
       <ChatAnswerText text={answer.answer} />
       <ChatLinks links={answer.links} guardClick={guardClick} />
       {answer.warnings.length > 0 && (

@@ -113,7 +113,7 @@ function FailureScreen({ docId, reviewId }: { docId: string; reviewId: string | 
 
       <ErrorBanner error={error} />
 
-      <section aria-label="실패 내용" className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-sm">
+      <section aria-label="실패 내용" className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-sm">
         <div className="flex flex-wrap items-center gap-space-sm">
           <Icon name="error" className="text-status-err" />
           <h2 className="font-headline-sm text-headline-sm text-on-surface">실패 내용</h2>
@@ -151,7 +151,9 @@ function FailureScreen({ docId, reviewId }: { docId: string; reviewId: string | 
             <p className="font-body-md text-body-md text-on-surface-variant p-space-sm">
               {doc.source_kind === null
                 ? '원본이 보관되지 않은 문서라 원문을 볼 수 없습니다.'
-                : '스프레드시트(xlsx) 원본은 원문 보기를 지원하지 않습니다. 원본을 내려받아 확인하세요.'}
+                : doc.source_kind === 'pdf'
+                  ? 'PDF 원본은 이 화면에서 원문 보기를 지원하지 않습니다. 원본을 내려받아 확인하세요.'
+                  : '스프레드시트(xlsx) 원본은 원문 보기를 지원하지 않습니다. 원본을 내려받아 확인하세요.'}
             </p>
           )}
         </div>

@@ -135,7 +135,7 @@ SKIP_CASES: list[tuple[Entry, str]] = [
     (entry("inner.tar"), "nested_archive"),
     (entry("inner.GZ"), "nested_archive"),
     (entry("inner.7z"), "nested_archive"),
-    (entry("spec.pdf"), "unsupported_type"),
+    (entry("spec.docx"), "unsupported_type"),
     (entry("a.md."), "unsupported_type"),
     (entry("a.md "), "unsupported_type"),
     (entry("noext"), "unsupported_type"),
@@ -168,7 +168,7 @@ def test_xlsx_is_a_document_and_zip_is_nested(upload: UploadSettings) -> None:
     plan = plan_entries(entries("book.xlsx", "inner.zip"), upload)
     assert [p for _, p in plan.accepted] == ["book.xlsx"]
     assert [s.reason for s in plan.skipped] == ["nested_archive"]
-    assert "xlsx" not in b.NESTED_ARCHIVE_EXTENSIONS and set(ALLOWED_EXTENSIONS) == {"md", "txt", "xlsx", "csv"}
+    assert "xlsx" not in b.NESTED_ARCHIVE_EXTENSIONS and set(ALLOWED_EXTENSIONS) == {"md", "txt", "xlsx", "csv", "pdf"}
 
 
 def test_directories_are_ignored_but_counted(upload: UploadSettings) -> None:
@@ -219,7 +219,7 @@ def test_same_content_different_names_are_both_accepted(upload: UploadSettings) 
 
 
 def test_accepted_are_in_casefold_path_order_and_skipped_in_original_order(upload: UploadSettings) -> None:
-    plan = plan_entries(entries("b/z.md", "x.pdf", "B/a.md", "a.txt", "y.pdf", "C.md"), upload)
+    plan = plan_entries(entries("b/z.md", "x.docx", "B/a.md", "a.txt", "y.docx", "C.md"), upload)
     assert [p for _, p in plan.accepted] == ["a.txt", "B/a.md", "b/z.md", "C.md"]
     assert [s.index for s in plan.skipped] == [1, 4]
 
@@ -229,7 +229,7 @@ def test_accepted_are_in_casefold_path_order_and_skipped_in_original_order(uploa
 
 def test_member_limit_boundary(upload: UploadSettings) -> None:
     small = limited(upload, max_members=2)
-    assert len(plan_entries(entries("a.md", "b.md", "x.pdf"), small).accepted) == 2  # 건너뛴 것은 세지 않는다
+    assert len(plan_entries(entries("a.md", "b.md", "x.docx"), small).accepted) == 2  # 건너뛴 것은 세지 않는다
     with pytest.raises(BatchLimitExceeded) as caught:
         plan_entries(entries("a.md", "b.md", "c.md"), small)
     assert (caught.value.limit, caught.value.maximum, caught.value.actual) == ("members", 2, 3)
@@ -245,7 +245,7 @@ def test_declared_unpacked_sum_boundary(upload: UploadSettings) -> None:
 
 def test_skipped_sizes_do_not_count_toward_the_sum(upload: UploadSettings) -> None:
     small = limited(upload, max_unpacked_bytes=20)
-    plan = plan_entries([entry("a.md", 0, size=20), entry("big.pdf", 1, size=10_000)], small)
+    plan = plan_entries([entry("a.md", 0, size=20), entry("big.docx", 1, size=10_000)], small)
     assert len(plan.accepted) == 1
 
 

@@ -31,10 +31,10 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
         <div className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface min-w-0">
           <Icon name="document_scanner" className="text-primary" />
           {hasText ? (
-            <div role="tablist" aria-label="근거 보기" className="inline-flex rounded bg-surface-container p-0.5">
+            <div role="tablist" aria-label="근거 보기" className="inline-flex gap-0.5 rounded-seg bg-panel-head p-[3px]">
               {TABS.map(([t, label]) => (
                 <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => open(t)}
-                  className={`h-6 px-space-sm rounded-sm font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-surface-container-lowest text-on-surface font-semibold shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}>
+                  className={`h-6 px-space-sm rounded-seg-item font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-surface-container-lowest text-on-surface font-semibold shadow-seg' : 'text-on-surface-variant hover:text-on-surface'}`}>
                   {label}
                 </button>
               ))}
@@ -42,7 +42,7 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
           ) : <span>원문 (파싱 결과)</span>}
         </div>
         <div className="flex items-center gap-space-xs">
-          <span className="px-1.5 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">블록 {blocks.length}개</span>
+          <span className="px-1.5 py-0.5 rounded-lg bg-surface-container font-label-sm text-label-sm text-on-surface-variant">블록 {blocks.length}개</span>
           {document.source_kind !== null && (
             <DownloadButton label="원본 내려받기" fetcher={() => downloadDocumentSource(document.doc_id)} />
           )}
@@ -57,7 +57,7 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
         {tab === 'parsed' && groups(blocks).map((g) => {
           const rows = blocks.filter((b) => groupOf(b) === g);
           return (
-            <article key={g} className="p-space-md rounded-lg bg-surface-container-lowest shadow-sm flex flex-col gap-space-sm">
+            <article key={g} className="p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass flex flex-col gap-space-sm">
               <header className="flex items-center justify-between pb-space-xs border-b border-surface-container">
                 <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">{g}</span>
                 <span className="font-label-sm text-label-sm text-outline">{position(rows[0] as BlockView)} - {position(rows[rows.length - 1] as BlockView)}</span>

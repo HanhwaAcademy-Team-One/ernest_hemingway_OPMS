@@ -14,7 +14,7 @@ function CandidateTable({ candidates, currentReviewId }: { candidates: Candidate
     <div className="overflow-x-auto">
       <table className="w-full text-left border-collapse">
         <thead>
-          <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+          <tr className="bg-panel-head text-outline font-label-md text-label-md">
             <th className="py-space-xs px-space-md">번호</th>
             <th className="py-space-xs px-space-md">표시 이름</th>
             <th className="py-space-xs px-space-md">상태</th>
@@ -62,7 +62,7 @@ export default function CandidatePanel({ docId, currentReviewId }: { docId: stri
   }, [docId]);
 
   return (
-    <section aria-label="같은 문서의 후보" className="rounded-lg bg-surface-container-lowest shadow-sm overflow-hidden">
+    <section aria-label="같은 문서의 후보" className="rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass overflow-hidden">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={BODY_ID}
         className="flex w-full items-center gap-space-xs p-space-md text-left font-body-md-bold text-body-md-bold text-on-surface hover:bg-slate-bg transition-colors">
         <Icon name="call_split" size={18} className="text-primary" />

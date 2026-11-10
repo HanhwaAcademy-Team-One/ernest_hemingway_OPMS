@@ -62,7 +62,7 @@ def mixed(ops: SqlOpsRepo, store: LocalSourceStore, tmp_path: Path) -> dict[str,
         "copied": add_doc(ops, str(outside), b"spec\n"),
         "missing": add_doc(ops, str(tmp_path / "gone.md"), b"gone"),
         "changed": add_doc(ops, str(changed), b"before\n"),
-        "unsupported": add_doc(ops, str(tmp_path / "x.pdf"), b"%PDF"),
+        "unsupported": add_doc(ops, str(tmp_path / "x.docx"), b"PK"),
         "done": done,
     }
 

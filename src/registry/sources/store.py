@@ -1,6 +1,6 @@
 """원본 보관소 Protocol과 키 규칙(CR-006 H1·H2·H7).
 
-키는 서버가 만든 상대 키뿐이다: 문서 `{doc_id}.{확장자}`(md·txt·xlsx·csv), 압축 `archives/{batch_id}.zip`. 사용자 입력(파일 이름,
+키는 서버가 만든 상대 키뿐이다: 문서 `{doc_id}.{확장자}`(md·txt·xlsx·csv·pdf), 압축 `archives/{batch_id}.zip`. 사용자 입력(파일 이름,
 압축 안 경로)은 키에 들어가지 않는다. 보관소에는 delete가 없다(보존 정책: 기한 없이 보관, H8).
 노드는 이 모듈을 쓰지 않는다(RegistryContext.sources는 service·API·CLI만 읽는다. tests/unit/test_import_boundaries.py).
 """
@@ -14,10 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
-DOC_EXTENSIONS = ("md", "txt", "xlsx", "csv")  # uploads.policy.ALLOWED_EXTENSIONS와 같다(테스트로 고정)
+DOC_EXTENSIONS = ("md", "txt", "xlsx", "csv", "pdf")  # uploads.policy.ALLOWED_EXTENSIONS와 같다(테스트로 고정)
 ARCHIVE_DIR = "archives"  # 압축 원본을 두는 한 단계 폴더
 ULID_CHARS = "[0-9A-HJKMNP-TV-Z]{26}"  # Crockford base32 대문자(ids.new_ulid)
-KEY_PATTERN = re.compile(rf"^(?:{ULID_CHARS}\.(?:md|txt|xlsx|csv)|{ARCHIVE_DIR}/{ULID_CHARS}\.zip)$")
+KEY_PATTERN = re.compile(rf"^(?:{ULID_CHARS}\.(?:md|txt|xlsx|csv|pdf)|{ARCHIVE_DIR}/{ULID_CHARS}\.zip)$")
 STREAM_CHUNK_BYTES = 1 << 16  # 스트리밍 해시·전송 청크. service.sha256_of도 이것을 쓴다
 
 
