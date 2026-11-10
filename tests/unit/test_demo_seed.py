@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from registry.config import PROJECT_ROOT
 from registry.stores.memory_product_repo import InMemoryProductRepo
-from registry.stores.seed import SeedPlan, plan_seed
+from registry.stores.seed import PartRow, SeedPlan, plan_seed
 from tests.conftest import part_no_format
 from tests.ontology_util import BASE
 
@@ -45,3 +45,49 @@ def test_demo_seed_has_parts_with_several_suppliers() -> None:
     # 한 품번을 여러 협력사가 공급하는 경우(KAN-117)가 시연 데이터에 남아 있어야 한다
     demo = plan_seed(BASE, DEMO_SEED_DIR)
     assert any(len({sp["supplier"] for sp in part.supplier_parts}) >= 2 for part in demo.parts)
+
+
+def _verdicts(demo: SeedPlan, class_a: str, class_b: str) -> dict[tuple[str, str], dict[str, str]]:
+    """(a 품번, b 품번) -> {규칙 id: 판정}. a·b는 클래스 상위 이름(Bolt·Nut·Washer)."""
+    from registry.ontology.rules import mates_with
+
+    def under(part: PartRow, ancestor: str) -> bool:
+        return ancestor in BASE.classes[part.class_code].path
+
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    for a in (p for p in demo.parts if under(p, class_a)):
+        for b in (p for p in demo.parts if under(p, class_b)):
+            judged = mates_with.judge_pair(BASE, a.class_code, a.values, b.class_code, b.values)
+            out[(a.part_no, b.part_no)] = {rid: j.verdict for rid, j in judged.items()}
+    return out
+
+
+def test_demo_seed_has_nuts_and_washers_with_varied_mating() -> None:
+    # 챗봇 '짝 부품' 질문(KAN-130 S6) 시연용: 너트·와셔가 있고 짝 판정이 여러 갈래로 나와야 한다
+    demo = plan_seed(BASE, DEMO_SEED_DIR)
+    by_class = {code: [p for p in demo.parts if p.class_code == code] for code in {p.class_code for p in demo.parts}}
+    for code in ("HexNut", "HexFlangeNut", "WingNut", "FlatWasher", "SpringWasher", "ToothLockWasher"):
+        assert by_class.get(code), code
+    nut = _verdicts(demo, "Bolt", "Nut")
+    assert {v["bolt_nut"] for v in nut.values()} >= {"fits", "mismatch", "unrelated"}  # 맞음·피치 어긋남·호칭 다름
+    assert nut[("P-00000000010", "P-00000000016")] == {"bolt_nut": "fits"}  # M5 0.8
+    assert nut[("P-00000000015", "P-00000000023")] == {"bolt_nut": "mismatch"}  # M8 1.25 볼트 ↔ M8 1.0 가는 나사 너트
+    washer = _verdicts(demo, "Bolt", "Washer")
+    assert washer[("P-00000000015", "P-00000000025")] == {"bolt_washer": "fits"}
+    # 호칭별 짝: M16 볼트는 너트·와셔 후보가 하나도 없고, M20 볼트는 와셔만 있다
+    sizes = {p.part_no: p.values["threadSize"] for p in demo.parts}
+    fits_nut = {a for (a, b), v in nut.items() if v["bolt_nut"] == "fits"}
+    fits_washer = {a for (a, b), v in washer.items() if v["bolt_washer"] == "fits"}
+    assert sizes["P-00000000009"] == "M16" and "P-00000000009" not in fits_nut | fits_washer
+    assert sizes["P-00000000011"] == "M20" and "P-00000000011" not in fits_nut and "P-00000000011" in fits_washer
+
+
+def test_demo_seed_has_no_same_class_identical_core_parts() -> None:
+    # 같은 클래스에서 핵심 속성이 모두 같은 품번이 둘이면 서로 확정 중복이 된다
+    demo = plan_seed(BASE, DEMO_SEED_DIR)
+    seen: dict[tuple[str, tuple[tuple[str, str], ...]], str] = {}
+    for part in demo.parts:
+        keys = [k.prop for k in BASE.classes[part.class_code].key_properties]
+        core = (part.class_code, tuple((k, str(part.values.get(k))) for k in keys))
+        assert core not in seen, f"{part.part_no}와 {seen.get(core)}의 핵심 속성이 같다"
+        seen[core] = part.part_no
