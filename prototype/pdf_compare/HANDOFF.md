@@ -67,4 +67,5 @@
   - KAN-116 댓글 3번에서 팀이 (가)를 고르면 KAN-116-pdf-support에 합친다.
   - 결과는 RESULTS.md 5절에 있다(분할 후보 수 일치 35/40에서 38/40, twocol은 한계).
   - 재측정 결과 파일: `out/results-pdfplumber-headings.json`. 측정 스크립트는 compare.py에서 ROOT를 headings worktree로 바꾼 사본이다(세션 임시 폴더라 남지 않으므로, 다시 잴 때는 같은 방식으로 sed로 만든다).
+- 11/10 사용자 지시("구색맞추기용이니 md·txt 수준을 고려해 범위를 정하라"): 세로 병합 칸 채우기만 더하고 멈췄다(KAN-116-pdf-headings 63a4248, push함). 범위 판단은 RESULTS.md 5.2절에 있다. 더 하지 않을 것: 2단 편집, OCR, 선 없는 표, 2열 표 모양 통일. 페이지 상한은 팀 결정 사항이다.
 
