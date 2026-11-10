@@ -41,7 +41,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.executor.max_concurrency, s.executor.queue_size, s.executor.question_timeout_seconds) == (4, 8, 30)
     assert (s.input.question_max_chars, s.input.history_turns) == (300, 3)
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
-    assert s.skills.filter_scan_rows == 400 and s.skills.history_scan_reviews == 200
+    assert s.skills.filter_scan_rows == 400 and s.skills.history_scan_reviews == 1000
     assert (s.skills.relation_max_depth, s.skills.relation_max_nodes) == (5, 500)
     assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"

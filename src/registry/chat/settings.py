@@ -63,7 +63,7 @@ class ChatSkillsSettings(_Section):
     default_timeout_seconds: float = Field(gt=0)
     default_cache_ttl_seconds: int = Field(ge=0, strict=True)  # 0이면 캐시 없음
     filter_scan_rows: int = Field(ge=1, strict=True)  # 여러 조건으로 걸러 낼 때 검토 대기 목록에서 읽는 행 수 상한(넘으면 일부만 조회했다고 알린다)
-    history_scan_reviews: int = Field(ge=1, strict=True)  # 작업 내역(review_activity)이 결정 이력을 건별로 읽는 검토 건 수 상한(넘으면 앞쪽만 찾았다고 알린다)
+    history_scan_reviews: int = Field(ge=1, strict=True)  # 작업 내역(review_activity)이 결과(outcome) 조건을 가리려고 따져 보는 결정 건수 상한(넘으면 최신 N건 안에서만 찾았다고 알린다)
     relation_max_depth: int = Field(ge=1, strict=True)  # 온톨로지 관계 추적(ontology_relations)이 따라가는 단계 수 상한
     relation_max_nodes: int = Field(ge=1, strict=True)  # 관계 추적이 한 번에 훑는 항목(노드) 수 상한(넘으면 탐색을 멈추고 한도에 닿았다고 알린다)
 

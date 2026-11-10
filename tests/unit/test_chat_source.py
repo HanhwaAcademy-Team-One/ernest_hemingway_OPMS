@@ -64,7 +64,7 @@ def refused(call: Callable[[], object]) -> ChatSourceError:
 def test_implements_every_protocol_method_with_the_same_signature() -> None:
     protocol = {name: inspect.signature(fn) for name, fn in vars(ChatReadSource).items()
                 if callable(fn) and not name.startswith("_")}
-    assert len(protocol) == 17
+    assert len(protocol) == 20  # KAN-130 S2: review_actions·review_action_reviewers·document_status_counts를 더했다
     for name, signature in protocol.items():
         mine = inspect.signature(getattr(ApiChatReadSource, name))
         assert list(mine.parameters) == list(signature.parameters), name
@@ -375,3 +375,63 @@ def test_approved_today_is_found_end_to_end_through_the_default_service(reviewed
     uploaded = ask("오늘 업로드한 문서 알려줘")
     assert uploaded.outcome == "found" and uploaded.skill_ids == ["documents"] and "오늘(" in uploaded.answer and "1건이에요" in uploaded.answer
     assert ask("어제 업로드한 내용 알려줘").outcome == "empty"
+
+
+# ---------------------------------------------------------------- 작업 내역·문서 상태 집계(KAN-130 S2)
+
+
+def test_review_actions_read_all_decisions_by_period_reviewer_and_action(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from registry.chat.activity_types import ReviewActionPage
+
+    api, draft = reviewed
+    src = ApiChatReadSource(api.services)
+    review_id = approve_spec03(api, draft)
+    now = datetime.now(UTC)
+    found = src.review_actions(since=now - timedelta(days=1), until=now + timedelta(days=1), reviewers=None, action=None,
+                               outcome=None, page=1, size=10, scan_limit=50)
+    assert isinstance(found, ReviewActionPage) and found.total == 2 and found.complete and found.reviews == 1
+    assert {(i.entry.action, i.entry.reviewer, i.entry.outcome) for i in found.items} == {("edit", "홍길동", "applied"), ("approve", "홍길동", "applied")}
+    assert {i.review_id for i in found.items} == {review_id} and found.by_reviewer == {"홍길동": 2}
+    view = src.review_history(review_id)
+    assert view is not None and {e.action_id: e.outcome for e in view.entries} == {i.entry.action_id: i.entry.outcome for i in found.items}  # A-20과 같은 규칙
+    approved = src.review_actions(since=None, until=None, reviewers=["홍길동"], action="approve", outcome="applied", page=1, size=10, scan_limit=50)
+    assert approved.total == 1 and approved.items[0].entry.action == "approve"
+    assert src.review_actions(since=now + timedelta(days=1), until=None, reviewers=None, action=None, outcome=None, page=1, size=10, scan_limit=50).total == 0
+    assert src.review_action_reviewers(limit=5) == ["홍길동"]
+
+
+def test_review_actions_validate_their_arguments(src: ApiChatReadSource) -> None:
+    base: dict[str, Any] = dict(since=None, until=None, reviewers=None, action=None, outcome=None, page=1, size=10, scan_limit=10)
+    for bad in ({"page": 0}, {"size": 0}, {"action": "bogus"}, {"outcome": "bogus"}, {"scan_limit": 0}):
+        assert refused(lambda bad=bad: src.review_actions(**{**base, **bad})).code == "INVALID_QUERY"  # type: ignore[misc]
+    assert refused(lambda: src.review_action_reviewers(limit=0)).code == "INVALID_QUERY"
+    assert src.review_actions(**base).total == 0  # 빈 DB
+
+
+def test_review_actions_storage_failure_is_a_chat_source_error(
+        api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(**_: object) -> object:
+        raise RuntimeError("connection to postgresql://user:hunter2@db/ops failed")
+
+    monkeypatch.setattr(api.ops, "list_review_actions_between", boom)
+    monkeypatch.setattr(api.ops, "review_action_reviewers", boom)
+    error = refused(lambda: src.review_actions(since=None, until=None, reviewers=None, action=None, outcome=None,
+                                               page=1, size=10, scan_limit=10))
+    assert error.code == "SOURCE_UNAVAILABLE" and "hunter2" not in str(error)
+    assert refused(lambda: src.review_action_reviewers(limit=5)).code == "SOURCE_UNAVAILABLE"
+
+
+def test_document_status_counts_follow_the_classified_review_tasks(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    api, draft = reviewed
+    src = ApiChatReadSource(api.services)
+    task = api.ops.get_review_task(draft["review_id"])
+    assert task is not None and task["class_code"]
+    assert src.document_status_counts(class_code=task["class_code"]) == {"in_review": 1}
+    assert src.document_status_counts(class_code=None) == {"in_review": 1}
+    assert src.document_status_counts(class_code=None, unclassified=True) == {}  # 분류 뒤라 클래스 미정 건은 없다
+    classes = src.classes()
+    root = classes[0].code
+    assert src.document_status_counts(class_code=root) == {"in_review": 1}  # 하위 클래스까지 센다
+    assert refused(lambda: src.document_status_counts(class_code="NoSuchClass")).code == "INVALID_QUERY"

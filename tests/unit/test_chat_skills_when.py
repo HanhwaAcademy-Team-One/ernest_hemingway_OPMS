@@ -263,7 +263,7 @@ def test_activity_zero_rows_echo_the_conditions() -> None:
     assert result.outcome == "empty"
     assert "기간 2026-10-01 ~ 2026-10-31 · 검토자 '홍길동' · 행동 승인 · 결과 반영됨에 맞는 작업 내역이 없어요" in result.reason
     unknown = run("review_activity", {"reviewer": "이몽룡"}, _activity_fixture())
-    assert unknown.outcome == "empty" and "일치하는 이름이 조회한 작업 내역에 없어요" in unknown.reason and unknown.warnings == []
+    assert unknown.outcome == "empty" and "일치하는 이름이 작업 내역에 없어요" in unknown.reason and unknown.warnings == []
 
 
 def test_activity_never_exposes_comments_or_edit_values() -> None:
@@ -293,58 +293,87 @@ def test_activity_links_one_review_or_the_documents_list() -> None:
     assert {r.value for r in many.references} == {d for d in ("01JR" + f"{n:022d}" for n in (2, 3, 4))}
 
 
-def test_activity_reads_history_only_for_reviews_updated_since_the_range_start() -> None:
+def test_activity_reads_the_decisions_in_one_call_without_scanning_documents() -> None:
+    """문서 목록 훑기·건별 이력 읽기가 아니라 읽기 통로의 결정 조회 한 번이다. 기간 경계는 현지 날짜 0시(UTC 시각)로 넘긴다."""
     source = _activity_fixture()
     run("review_activity", {"period": "yesterday"}, source)
-    read = {c["review_id"] for c in source.called("review_history")}
-    assert read == {f"01JR{n:022d}" for n in (1, 2, 3, 4)}  # 오래전에 갱신된 5번은 읽지 않는다
+    assert [n for n, _ in source.calls] == ["review_actions"]
+    call = source.called("review_actions")[0]
+    assert (call["since"].isoformat(), call["until"].isoformat()) == ("2026-11-08T15:00:00+00:00", "2026-11-09T15:00:00+00:00")
     all_time = _activity_fixture()
     run("review_activity", {}, all_time)
-    assert len(all_time.called("review_history")) == 5
+    assert all_time.called("review_actions")[0]["since"] is None and all_time.called("review_actions")[0]["until"] is None
+    assert not all_time.called("documents") and not all_time.called("review_history")
 
 
-def test_activity_history_cap_is_reported_honestly() -> None:
+def test_activity_finds_a_recent_decision_on_an_old_upload() -> None:
+    """오래전에 업로드하고 오래전에 갱신된 문서의 어제 결정도 찾는다(옛 방식은 문서 목록 앞쪽·updated_at 후보에서 빠졌다)."""
+    old = _doc(9, OLD, OLD)
+    recent = [_doc(n, TODAY_1, TODAY_1) for n in range(1, 31)]
+    source = _source([*recent, old], {old.doc_id: [_entry("홍길동", YESTERDAY_1, "approve", "applied")]})
+    result = run("review_activity", {"period": "yesterday"}, source, filter_scan_rows=5, history_scan_reviews=1)
+    assert result.outcome == "found" and facts(result)["작업 건수"] == 1 and result.warnings == []
+    assert rows(result, "작업 내역") == [["11-09 14:32", "rv-0009", "홍길동", "승인", "반영됨"]]
+
+
+def test_activity_page_size_is_the_only_limit_without_an_outcome_condition() -> None:
+    """outcome 조건이 없으면 상한 설정(history_scan_reviews)은 쓰이지 않고 쪽 크기만 있다. 건수는 전체 값이다."""
     docs = [_doc(n, YESTERDAY_1) for n in range(1, 6)]
     h = {d.doc_id: [_entry(f"검토자{d.doc_no[-1]}", YESTERDAY_1, "approve", "applied")] for d in docs}
-    source = _source(docs, h)
-    result = run("review_activity", {"period": "yesterday"}, source, history_scan_reviews=2)
-    assert len(source.called("review_history")) == 2
+    result = run("review_activity", {"period": "yesterday"}, _source(docs, h), history_scan_reviews=2, max_rows=3)
     f = facts(result)
-    assert f["작업 건수"] == "2건 이상" and f["조회 범위"] == "최근 업로드한 검토 건 2건만 조회(일부)"
-    assert result.headline == "어제(2026-11-09) 작업은 2건 이상이에요."
-    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"] and "앞쪽 2건 안에서만 찾았어요" in result.warnings[0].message
-    none = run("review_activity", {"period": "yesterday", "reviewer": "없는사람"}, _source(docs, h), history_scan_reviews=2)
-    assert none.outcome == "empty" and "앞쪽 2건 안에서만 찾았어요" in none.reason and "찾지 못했어요" in none.reason and "작업 내역이 없어요" not in none.reason
-    assert [w.code for w in none.warnings] == ["TRUNCATED_RESULT"]
+    assert f["작업 건수"] == 5 and "조회 범위" not in f
+    assert [w.message for w in result.warnings] == ["결과가 많아 앞쪽 일부만 보여 드려요."]  # 표 쪽 자르기 경고뿐(조회 범위 경고는 없다)
+    assert len(rows(result, "작업 내역")) == 3 and next(t for t in result.tables).truncated is True
+    assert result.headline == "어제(2026-11-09) 작업은 5건이에요."
 
 
-def test_activity_document_scan_limit_is_reported_honestly() -> None:
-    docs = [_doc(n, YESTERDAY_1) for n in range(1, 9)]
-    result = run("review_activity", {"period": "yesterday"}, _source(docs, {d.doc_id: [_entry("홍", YESTERDAY_1, "approve", "applied")] for d in docs}),
-                 filter_scan_rows=3)
-    assert facts(result)["작업 건수"] == "3건 이상" and [w.code for w in result.warnings] == ["TRUNCATED_RESULT"]
+def test_activity_outcome_scan_cap_is_reported_honestly() -> None:
+    """결과(outcome)는 유도값이라 SQL로 못 거른다: 최신 결정부터 상한까지만 따져 보고 넘으면 정직하게 알린다."""
+    docs = [_doc(n, YESTERDAY_1) for n in range(1, 6)]
+    h = {d.doc_id: [_entry(f"검토자{n}", f"2026-11-09T0{n}:00:00+00:00", "approve", "applied")] for n, d in enumerate(docs, 1)}
+    source = _source(docs, h)
+    result = run("review_activity", {"period": "yesterday", "outcome": "applied"}, source, history_scan_reviews=2)
+    assert source.called("review_actions")[0]["scan_limit"] == 2
+    f = facts(result)
+    assert f["작업 건수"] == "2건 이상" and f["조회 범위"] == "최신 결정 2건만 따져 봄(일부)"
+    assert result.headline == "어제(2026-11-09) 작업(반영됨)은 2건 이상이에요."
+    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"] and "최신 결정 2건까지만" in result.warnings[0].message
+    cut = run("review_activity", {"period": "yesterday", "outcome": "failed"}, _source(docs, h), history_scan_reviews=2)
+    assert cut.outcome == "empty" and "찾지 못했어요" in cut.reason and "최신 결정 2건까지만" in cut.reason and "작업 내역이 없어요" not in cut.reason
+    assert [w.code for w in cut.warnings] == ["TRUNCATED_RESULT"]
 
 
-def test_activity_complete_scan_has_no_warning_even_with_a_small_cap() -> None:
-    docs = [_doc(1, YESTERDAY_1), _doc(2, OLD, OLD)]
-    result = run("review_activity", {"period": "yesterday"}, _source(docs, {docs[0].doc_id: [_entry("홍", YESTERDAY_1, "approve", "applied")]}),
-                 history_scan_reviews=1)  # 후보는 1건(2번은 updated_at이 오래돼 후보가 아니다)이라 상한에 닿지 않았다
+def test_activity_outcome_scan_that_fits_the_cap_is_complete() -> None:
+    docs = [_doc(1, YESTERDAY_1), _doc(2, YESTERDAY_1)]
+    h = {docs[0].doc_id: [_entry("홍", YESTERDAY_1, "approve", "applied")], docs[1].doc_id: [_entry("홍", YESTERDAY_1, "approve", "not_applied")]}
+    result = run("review_activity", {"period": "yesterday", "outcome": "applied"}, _source(docs, h), history_scan_reviews=2)
     assert result.warnings == [] and facts(result)["작업 건수"] == 1
 
 
-def test_activity_skips_missing_history_and_reviews_without_ids() -> None:
-    docs = [_doc(1, YESTERDAY_1), _doc(2, YESTERDAY_1, review=False)]
-    source = FakeChatReadSource(documents={d.doc_id: d for d in docs}, histories={})  # 이력을 못 찾으면 None
-    assert run("review_activity", {"period": "yesterday"}, source).outcome == "empty"
-    assert [c["review_id"] for c in source.called("review_history")] == [docs[0].review_id]
+def test_activity_unknown_reviewer_name_is_answered_without_reading_the_decisions() -> None:
+    source = _activity_fixture()
+    result = run("review_activity", {"reviewer": "이몽룡"}, source)
+    assert result.outcome == "empty" and [n for n, _ in source.calls] == ["review_action_reviewers"]
+    assert source.called("review_action_reviewers")[0]["limit"] == 400  # 이름 목록은 filter_scan_rows까지 읽는다
 
 
-def test_activity_delegates_to_review_history_and_maps_source_errors() -> None:
+def test_activity_reviewer_is_resolved_from_the_names_and_passed_as_exact_names() -> None:
+    docs = [_doc(1, YESTERDAY_1), _doc(2, YESTERDAY_1)]
+    h = {docs[0].doc_id: [_entry("kim", YESTERDAY_1, "approve", "applied")], docs[1].doc_id: [_entry("Kimberly", YESTERDAY_1, "approve", "applied")]}
+    source = _source(docs, h)
+    run("review_activity", {"reviewer": "KIM"}, source)
+    run("review_activity", {"reviewer": "im"}, source)
+    assert [c["reviewers"] for c in source.called("review_actions")] == [["kim"], ["Kimberly", "kim"]]  # 정확 일치 우선, 없으면 부분 일치 모두
+
+
+def test_activity_maps_source_errors() -> None:
     fail = ChatSourceError("SOURCE_UNAVAILABLE", "저장소를 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요")
-    source = _source([_doc(1, YESTERDAY_1)], fail_with=fail, fail_on={"review_history"})
+    source = _source([_doc(1, YESTERDAY_1)], fail_with=fail, fail_on={"review_actions"})
     result = run("review_activity", {"period": "yesterday"}, source)
     assert result.outcome == "error" and "조회하지 못했어요" in result.reason and result.facts == []
-    assert run("review_activity", {}, _source([_doc(1, YESTERDAY_1)], fail_with=fail, fail_on={"documents"})).outcome == "error"
+    names = _source([_doc(1, YESTERDAY_1)], fail_with=fail, fail_on={"review_action_reviewers"})
+    assert run("review_activity", {"reviewer": "홍길동"}, names).outcome == "error"
 
 
 def test_activity_pages_the_table() -> None:

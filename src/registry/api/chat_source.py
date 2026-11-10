@@ -13,10 +13,11 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import get_args
 
-from registry import part_search, review_history
+from registry import part_search, review_activity, review_history
 from registry.api import requests
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
@@ -27,10 +28,11 @@ from registry.api.views import (
     PayloadOutdated, ProvenanceMissing, class_tree, current_snapshot, part_search_page, part_summary, part_view,
     search_property_views,
 )
+from registry.chat.activity_types import ReviewActionPage
 from registry.chat.errors import ChatError, ChatSourceError
 from registry.context import require
 from registry.contracts import (
-    PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView,
+    PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, HistoryOutcome, OntologyProposalPage, OntologySchemaView,
     OntologyVersionPage, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewHistoryView,
     ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
 )
@@ -42,6 +44,7 @@ log = logging.getLogger(__name__)
 NOT_FOUND = 404  # 이 상태의 ApiException은 "없음"이다(None)
 PLAN_STATES = ("proposed", "confirmed")  # A-11 plan_state 쿼리 값(routes_documents와 같다)
 DOC_STATUSES: tuple[str, ...] = get_args(DocStatus)
+HISTORY_OUTCOMES: tuple[str, ...] = get_args(HistoryOutcome)
 
 # 도메인 예외 → (코드, 고정 문장). 예외 원문은 싣지 않는다
 PROVENANCE_MISSING = "PROVENANCE_MISSING"
@@ -108,6 +111,39 @@ class ApiChatReadSource:
     def review_history(self, review_id: str) -> ReviewHistoryView | None:
         """A-20과 같은 조립(review_history.history_view). 검토 건이 없으면 None."""
         return self._read(lambda: review_history.history_view(require(self._svc.ctx.ops, "ops"), review_id))
+
+    def review_actions(self, *, since: datetime | None, until: datetime | None, reviewers: Sequence[str] | None,
+                       action: str | None, outcome: str | None, page: int, size: int, scan_limit: int) -> ReviewActionPage:
+        """KAN-130 S2. 검토 건 전체의 결정을 기간·검토자·행동·결과로 읽는다(review_activity.activity_page, 결과 유도는 A-20과 같은 규칙)."""
+        self._check_page(page, size)
+        if action is not None and action not in review_activity.ACTIONS:
+            raise ChatSourceError(INVALID_QUERY, "알 수 없는 행동입니다")
+        if outcome is not None and outcome not in HISTORY_OUTCOMES:
+            raise ChatSourceError(INVALID_QUERY, "알 수 없는 결과입니다")
+        if scan_limit < 1:
+            raise ChatSourceError(INVALID_QUERY, "조회 상한이 범위를 벗어났습니다")
+        return self._need(lambda: review_activity.activity_page(
+            require(self._svc.ctx.ops, "ops"), since=since, until=until, reviewers=reviewers, action=action,
+            outcome=outcome, page=page, size=size, scan_limit=scan_limit))
+
+    def review_action_reviewers(self, *, limit: int) -> list[str]:
+        if limit < 1:
+            raise ChatSourceError(INVALID_QUERY, "조회 상한이 범위를 벗어났습니다")
+        return self._need(lambda: require(self._svc.ctx.ops, "ops").review_action_reviewers(
+            actions=review_activity.ACTIONS, limit=limit))
+
+    def document_status_counts(self, *, class_code: str | None, unclassified: bool = False) -> dict[str, int]:
+        """KAN-130 S2(K17). 검토 건의 상태별 건수. 클래스는 하위 클래스까지 센다(parts와 같은 descendants)."""
+        def read() -> dict[str, int]:
+            ops = require(self._svc.ctx.ops, "ops")
+            if unclassified or class_code is None:
+                return ops.document_status_counts(class_codes=None, unclassified=unclassified)
+            codes = current_snapshot(self._svc.ctx).descendants(class_code)
+            if not codes:
+                raise ChatSourceError(INVALID_QUERY, "알 수 없는 클래스입니다")
+            return ops.document_status_counts(class_codes=sorted(codes))
+
+        return self._need(read)
 
     def split(self, doc_id: str) -> SplitProposalView | None:
         return self._read(lambda: requests.split_proposal(self._svc, doc_id))
