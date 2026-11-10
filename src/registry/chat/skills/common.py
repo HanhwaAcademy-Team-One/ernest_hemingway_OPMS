@@ -166,4 +166,4 @@ def pick_class(ctx: SkillContext, text: str) -> str | SkillResult:
     if not matches:
         return draft.finish("empty", f"클래스 '{text}'을(를) 찾지 못했습니다. '클래스 계층 알려줘'로 등록된 클래스 코드를 확인할 수 있습니다.")
     draft.table("후보 클래스", ["클래스 코드", "이름", "등록 부품 수"], [[n.code, n.label, n.part_count] for n in matches])
-    return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개입니다. 아래 클래스 코드 중 하나로 다시 지정하세요.")
+    return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개입니다. 클래스 코드 중 하나로 다시 지정하세요.")

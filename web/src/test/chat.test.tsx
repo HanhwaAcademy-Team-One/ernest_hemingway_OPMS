@@ -1,5 +1,6 @@
 // 챗봇 화면(KAN-110 PRD 10절): 열기·닫기·Esc·초점, 질문 전송과 outcome별 렌더, 연타 방지, 429·503 문구,
-// 이동 버튼과 navigate(/review/ 확인), sessionStorage 저장·복원·실패, history 전송 모양, 경고·출처 배지.
+// 이동 버튼과 navigate(/review/ 확인), sessionStorage 저장·복원·실패, history 전송 모양, 경고·한 줄 출처.
+// 표·사실 목록은 응답에 있어도 그리지 않는다.
 // 서버는 fetch 대역이다: 응답은 contracts/examples의 ChatAskOut 예시를 스키마 검사해 그대로 준다.
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -128,9 +129,12 @@ describe('열기·닫기', () => {
 });
 
 describe('질문 전송과 outcome별 렌더', () => {
-  it('found: 문장·사실·표·출처 배지·경고·이동 버튼을 서버 값 그대로 그린다', async () => {
+  it('found: 문장·이동 버튼·경고·한 줄 출처만 그리고, 표·사실은 응답에 있어도 그리지 않는다', async () => {
     const user = userEvent.setup();
     const calls = stubChat(ok(out('found')));
+    const served = out('found');
+    expect(served.tables.length).toBeGreaterThan(0);
+    expect(served.facts.length).toBeGreaterThan(0);
     renderChat();
     await openChat(user);
     await ask(user, '검토 대기 중인 건이 몇 건이야?');
@@ -141,18 +145,17 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(input()).toHaveValue('');
     const card = screen.getByTestId('chat-answer');
     expect(card).toHaveAttribute('data-outcome', 'found');
-    // 사실
-    expect(within(card).getByText('검토 대기 건수')).toBeInTheDocument();
-    // 표: 제목·열 머리(scope=col)·행
-    const table = within(card).getByRole('table', { name: '검토 대기 목록' });
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['검토 번호', '클래스', '상태']);
-    expect(within(table).getByText('rv-0009')).toBeInTheDocument();
-    expect(within(table).getByText('오류 확인 필요')).toBeInTheDocument();
-    // 셀마다 출처 배지
-    expect(within(table).getAllByText('검토 대기(운영 DB)').length).toBe(6);
-    // 경고와 이동 버튼
+    // 표·사실 목록은 그리지 않는다
+    expect(screen.queryAllByRole('table')).toEqual([]);
+    expect(screen.queryAllByRole('columnheader')).toEqual([]);
+    expect(screen.queryAllByRole('cell')).toEqual([]);
+    expect(within(card).queryByText(served.facts[0]?.label ?? '__none__')).toBeNull();
+    expect(within(card).queryByText(served.tables[0]?.title ?? '__none__')).toBeNull();
+    expect(within(card).queryByText('rv-0009')).toBeNull();
+    // 경고, 이동 버튼, 한 줄 출처
     expect(within(card).getByText('개발 환경의 데이터입니다. 운영 값이 아닙니다.')).toBeInTheDocument();
     expect(within(card).getByRole('link', { name: /검토 대기 열기/ })).toHaveAttribute('href', '/review');
+    expect(within(card).getByTestId('chat-sources')).toHaveTextContent('출처: 검토 대기(운영 DB)');
   });
 
   it.each([
@@ -160,7 +163,7 @@ describe('질문 전송과 outcome별 렌더', () => {
     ['unsupported', /도와드릴 수 없습니다/],
     ['ambiguous', /맞는 부품이 여러 개입니다/],
     ['error', /조회하지 못했습니다\. 잠시 뒤/]
-  ])('%s: 문장과 있는 표·링크를 그리고 outcome 표시를 단다', async (name, text) => {
+  ])('%s: 문장과 링크를 그리고 outcome 표시를 단다(표는 그리지 않는다)', async (name, text) => {
     const user = userEvent.setup();
     const answer = out(name);
     stubChat(ok(answer));
@@ -170,11 +173,11 @@ describe('질문 전송과 outcome별 렌더', () => {
     const card = await screen.findByTestId('chat-answer');
     expect(card).toHaveAttribute('data-outcome', name);
     expect(within(card).getByText(text)).toBeInTheDocument();
-    expect(within(card).queryAllByRole('table')).toHaveLength(answer.tables.length);
+    expect(within(card).queryAllByRole('table')).toEqual([]);
     expect(within(card).queryAllByRole('link')).toHaveLength(answer.links.length);
-    // 어떤 outcome이어도 경고와 출처 배지는 항상 있다
+    // 어떤 outcome이어도 경고와 출처 한 줄은 항상 있다
     expect(card.querySelector('[data-warning="NON_PRODUCTION_DATA"]')).not.toBeNull();
-    expect(within(card).getAllByText(answer.sources[0].label).length).toBeGreaterThan(0);
+    expect(within(card).getByTestId('chat-sources')).toHaveTextContent(answer.sources[0].label);
   });
 
   it('ambiguous 후보 링크는 부품 상세 경로(품번 인코딩)다', async () => {
@@ -198,7 +201,7 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(screen.queryByAltText('boom')).toBeNull();
   });
 
-  it('출처 배지와 경고를 끄는 단추가 없다', async () => {
+  it('출처와 경고를 끄는 단추가 없다', async () => {
     const user = userEvent.setup();
     stubChat(ok(out('found')));
     renderChat();
@@ -209,6 +212,23 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
+  it('출처 한 줄은 answer_source_ids가 가리키는 label을 중복 없이 보인다', async () => {
+    const user = userEvent.setup();
+    const base = out('found');
+    const s0 = base.sources[0];
+    const s1 = { ...s0, source_id: 'part_master:parts', kind: 'part_master' as const, label: '부품 마스터' };
+    const s2 = { ...s0, source_id: 'registry_state:other', label: s0.label }; // label이 같은 다른 출처
+    stubChat({ body: { ...base, sources: [s0, s1, s2, { ...s1, source_id: 'ontology:unused', label: '쓰지 않는 출처' }],
+      answer_source_ids: [s0.source_id, s1.source_id, s0.source_id, s2.source_id] } });
+    renderChat();
+    await openChat(user);
+    await ask(user, 'x');
+    const line = await screen.findByTestId('chat-sources');
+    expect(line).toHaveTextContent(`출처: ${s0.label} · 부품 마스터`);
+    expect(line.textContent?.split(s0.label).length).toBe(2); // label이 한 번만
+    expect(line.textContent).not.toContain('쓰지 않는 출처');
+  });
+
   it('출처 목록에 없는 source_id는 숨기지 않고 출처 불명으로 보인다', async () => {
     const user = userEvent.setup();
     const answer = out('found');
@@ -217,7 +237,7 @@ describe('질문 전송과 outcome별 렌더', () => {
     await openChat(user);
     await ask(user, 'x');
     const card = await screen.findByTestId('chat-answer');
-    expect(within(card).getByText('출처 불명')).toBeInTheDocument();
+    expect(within(card).getByTestId('chat-sources')).toHaveTextContent(`출처: ${answer.sources[0].label} · 출처 불명`);
   });
 
   it('답을 기다리는 동안 질문과 대기 문구를 보이고, 답이 오면 입력창은 다시 쓸 수 있다', async () => {
@@ -425,7 +445,7 @@ describe('이동', () => {
 });
 
 describe('대화 기록(sessionStorage)', () => {
-  const stored = () => JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) ?? 'null') as { question: string; answer: ChatAskOut }[] | null;
+  const stored = () => JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) ?? 'null') as { question: string; answer: Partial<ChatAskOut> }[] | null;
 
   it('답을 받으면 저장하고, 다시 마운트하면 복원한다(요청 없이)', async () => {
     const user = userEvent.setup();
@@ -484,7 +504,7 @@ describe('대화 기록(sessionStorage)', () => {
     expect(answers()).toEqual([]);
   });
 
-  it('온톨로지 제안 스킬을 쓴 답은 문장·사실·표·링크 문구를 저장하지 않는다(화면에는 그대로 보인다)', async () => {
+  it('온톨로지 제안 스킬을 쓴 답은 문장·링크 문구를 저장하지 않는다(화면에는 그대로 보인다)', async () => {
     const user = userEvent.setup();
     const base = out('found');
     const secret = 'SECRET-PROPOSAL-LABEL';
@@ -503,8 +523,8 @@ describe('대화 기록(sessionStorage)', () => {
     expect(raw).not.toContain(secret);
     const turn = stored()?.[0];
     expect(turn?.question).toBe('제안 보여줘');
-    expect(turn?.answer.facts).toEqual([]);
-    expect(turn?.answer.tables).toEqual([]);
+    expect(turn?.answer.links).toEqual([]);
+    expect(turn?.answer.answer).toBe(PROPOSAL_NOT_STORED);
     expect(turn?.answer.skill_ids).toEqual(['ontology_proposals']);
     first.unmount();
     renderChat();
@@ -513,15 +533,21 @@ describe('대화 기록(sessionStorage)', () => {
     expect(screen.queryByText(new RegExp(secret))).toBeNull();
   });
 
-  it('다른 스킬 답은 표·사실도 저장한다', async () => {
+  it('다른 스킬 답도 표·사실은 저장하지 않고, 화면에 그릴 것만 저장한다', async () => {
     const user = userEvent.setup();
     stubChat(ok(out('found')));
     renderChat();
     await openChat(user);
     await ask(user, '질문');
     await screen.findByTestId('chat-answer');
-    expect(stored()?.[0]?.answer.tables).toHaveLength(1);
-    expect(stored()?.[0]?.answer.facts).toHaveLength(1);
+    const answer = stored()?.[0]?.answer ?? {};
+    expect(Object.keys(answer)).not.toContain('tables');
+    expect(Object.keys(answer)).not.toContain('facts');
+    expect(Object.keys(answer)).not.toContain('navigate');
+    expect(answer.links).toHaveLength(1);
+    expect(answer.sources).toHaveLength(1);
+    expect(answer.warnings).toHaveLength(1);
+    expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('검토 대기 목록');
   });
 
   it('"새 대화"는 화면과 저장 기록을 지운다(창은 그대로)', async () => {
@@ -559,7 +585,7 @@ describe('대화 기록(sessionStorage)', () => {
 });
 
 describe('서버로 보내는 history', () => {
-  it('최근 3턴의 질문·skill_ids·references만 보내고 앞 답 문장·표는 보내지 않는다', async () => {
+  it('최근 3턴의 질문·skill_ids·references만 보내고 앞 답 문장은 보내지 않는다', async () => {
     const user = userEvent.setup();
     const calls = stubChat(ok(out('found')), ok(out('ambiguous')), ok(out('empty')), ok(out('found')), ok(out('navigate')));
     renderChat('/documents');

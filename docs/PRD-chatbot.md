@@ -181,6 +181,8 @@ call:
   max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
   plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
   answer_max_chars: 800
+  answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
+  answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
 executor:
   max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
   queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY
@@ -313,8 +315,10 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
 2. **실행**: `calls`를 순서대로 `SkillRegistry.run`으로 실행한다. 스킬 예외는 `outcome="error"` 결과로 바꾼다(전체를 중단하지 않는다). 스킬마다 시간 제한을 둔다.
 3. **병합**(순수 함수): 스킬 결과의 facts·tables·references·links·sources·warnings를 합친다(중복 제거). outcome: 모든 결과가 `error`면 `error`, 하나라도 `found`면 `found`(일부 `error`면 `PARTIAL_FAILURE` 경고), `found`가 없고 `ambiguous`가 있으면 `ambiguous`, 아니면 `empty`.
 4. **답**(`answering.py`):
-   - `found`일 때만 LLM을 부른다. 입력은 facts·tables를 **JSON 배열**로만(질문도 데이터). 출력 `ChatAnswerDraft{answer: str}`(최대 `answer_max_chars`). 시스템 프롬프트는 facts·tables 밖의 사실·승인 판단·추천을 쓰지 못하게 한다.
-   - **값 대조**(`verify.py`, 순수 함수): 답 문장에서 숫자가 들어간 토큰(품번·ULID·숫자·날짜)을 뽑아 facts·tables의 값·라벨, 질문 문자열에 모두 있어야 한다. 하나라도 없으면 LLM 문장을 버리고 **코드 문장**으로 대신한다.
+   - `found`일 때만 LLM을 부른다. 입력은 facts·tables·미리 보기 한도(`preview`)·이동 버튼 라벨(`links`)을 **JSON 배열**로만(질문도 데이터). 출력 `ChatAnswerDraft{answer: str}`(최대 `answer_max_chars`). 시스템 프롬프트는 facts·tables 밖의 사실·승인 판단·추천을 쓰지 못하게 한다.
+   - **답 문장은 그 자체로 읽히는 한두 문장이다**(웹은 채팅에서 표와 사실 목록을 그리지 않는다. 응답의 `facts`·`tables`는 서버의 값 대조와 평가가 쓴다). 마크다운·표·글머리표 없이 핵심 값 몇 개만 말하고(사실은 `answer_preview_facts`개까지, 표는 첫 열 값을 `answer_preview_rows`개까지) 나머지는 "외 N건"으로 줄인다. "아래 표"·"표 '…'에 N행"처럼 **표를 가리키는 문구를 쓰지 않는다**. `links`가 있을 때만 "자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다."로 이동 버튼을 한 문장으로 안내한다(링크가 없으면 쓰지 않는다. LLM 문장에 없으면 코드가 붙이고, 링크 없이 버튼을 말하거나 표를 가리키는 LLM 문장은 버리고 코드 문장으로 대신한다).
+   - **값 대조**(`verify.py`, 순수 함수): 답 문장에서 숫자가 들어간 토큰(품번·ULID·숫자·날짜)을 뽑아 facts·tables의 값·라벨, 질문 문자열에 모두 있어야 한다. 하나라도 없으면 LLM 문장을 버리고 **코드 문장**으로 대신한다. "외 N건"의 N처럼 **코드가 계산한 파생 값**(표 행 수, 미리 보기 밖 행·사실 수. `answering.derived_values`)은 허용 집합에 명시적으로 더한다. LLM 문장 속 임의 숫자를 허용하지 않는다.
+   - found의 **코드 문장**은 사실 몇 개와 표의 첫 열 값 몇 개만 말한다. 예: "검토 대기 전체: 9. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건." `ambiguous` 코드 문장은 후보 표의 첫 열 값을 몇 개 보여 주고 어느 것인지 되묻는다("아래 후보"로 가리키지 않는다).
    - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬 설명(`capabilities`)을 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**(`chitchat`은 인사 + "지금 물어볼 수 있는 것", `unsupported`는 "도와드릴 수 없습니다" + 같은 안내)으로 대신한다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
    - `empty`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다.
    - 코드 문장도 `system_policy` 출처를 `answer_source_ids`에 붙인다.
@@ -359,12 +363,12 @@ LLM 호출(`llm.py`): 모델은 `ChatSettings`의 `CHAT_LLM_MODEL`·`reasoning_e
 ## 10. 웹 {#chat-web}
 
 - 우측 하단 **런처**(플로팅 버튼) + **채팅 창**(비모달 `role="dialog"`, `aria-label`). `Layout.tsx`의 `ToastProvider` 안, `shell-body` 뒤 형제로 마운트한다(라우트 이동에도 언마운트되지 않는다). z-index는 헤더(40)·사이드바(50)·모달(60)·토스트(70) 사이에 맞춰 창은 모달 아래로 둔다(토스트가 `bottom-20 right-4`이므로 런처는 그 아래 `bottom-4 right-4`). 본문 마지막 줄이 가려지지 않게 `main`의 `pb`를 키우거나 런처를 작게 둔다.
-- 컴포넌트는 `web/src/components/chat/`(`ChatLauncher`, `ChatWindow`, `ChatMessage`, `ChatTable`, `ChatLinks`, `useChat`). 디자인은 `web/docs/DESIGN.md`와 tailwind 토큰만(새 UI 라이브러리 금지). 표는 `<table>` 마크업과 `<th scope="col">` 패턴, 출처 배지는 `Badge`(`pages/ontology/common.tsx`) 스타일. 서버 값만 그린다(화면이 판단하지 않는다).
+- 컴포넌트는 `web/src/components/chat/`(`ChatLauncher`, `ChatWindow`, `ChatMessage`, `ChatLinks`, `ChatSourceLine`, `useChat`). 디자인은 `web/docs/DESIGN.md`와 tailwind 토큰만(새 UI 라이브러리 금지). **채팅에서 표와 사실 목록(`facts`·`tables`)은 그리지 않는다**(사용자 요구 11/10: 채팅은 최대한 간단하게). 메시지에 보이는 것은 답 문장, 이동 버튼, 환경 경고, 답 전체의 한 줄 출처(`answer_source_ids`가 가리키는 `sources`의 label)뿐이다. 서버 값만 그린다(화면이 판단하지 않는다).
 - API: `web/src/api/client.ts`에 `askChat(body: ChatAskIn, signal?)` 한 줄을 더한다(`request('POST', '/chat/ask', body, signal)`). 컴포넌트에서 직접 fetch하지 않는다. 마운트할 때 요청을 보내지 않는다(기존 `renderApp` 테스트가 정하지 않은 요청에서 실패한다).
-- 대화 기록: `web/src/lib/chatHistory.ts`(키 `kplm.chat`, `sessionStorage`). 질문·답·표·링크만 저장하고 개수·길이에 상한을 둔다. 읽기·쓰기는 try/catch(저장소를 못 써도 동작). JSON 파싱 실패는 빈 기록. **온톨로지 제안 문장(`ontology_proposals` 스킬 결과)은 저장하지 않는다**(`skill_ids`에 포함되면 해당 답의 facts·tables를 저장에서 제외). 저장된 문자열은 텍스트로만 그린다(`dangerouslySetInnerHTML` 금지). "새 대화" 버튼은 기록을 지운다. 서버로 보내는 `history`는 최근 `CHAT_HISTORY_TURNS_MAX`턴의 질문·`skill_ids`·`references`만이다.
+- 대화 기록: `web/src/lib/chatHistory.ts`(키 `kplm.chat`, `sessionStorage`). 질문·답 문장·outcome·`skill_ids`·`references`·링크·출처·경고만 저장하고(`facts`·`tables`·`navigate`는 저장하지 않는다) 개수·길이에 상한을 둔다. 읽기·쓰기는 try/catch(저장소를 못 써도 동작). JSON 파싱 실패는 빈 기록. **온톨로지 제안 문장(`ontology_proposals` 스킬 결과)은 저장하지 않는다**(`skill_ids`에 포함되면 해당 답 문장을 고정 문구로 바꾸고 링크를 비워 저장). 저장된 문자열은 텍스트로만 그린다(`dangerouslySetInnerHTML` 금지). "새 대화" 버튼은 기록을 지운다. 서버로 보내는 `history`는 최근 `CHAT_HISTORY_TURNS_MAX`턴의 질문·`skill_ids`·`references`만이다.
 - 이동: `web/src/lib/paths.ts`에 `proposalPath`·`versionPath`와 `chatTargetPath(target: ChatLinkTarget): string`(screen+id → 경로, 기존 `partPath`·`reviewPath`·`splitPath` 재사용, 목록 화면 상수 포함)를 둔다. 서버가 준 URL 문자열은 쓰지 않는다. `links`는 버튼(`<Link>`/`navigate`), `navigate`가 있으면 `useNavigate()`로 같은 화면에서 바로 이동한다. 현재 경로가 `/review/`로 시작하면(저장하지 않은 입력이 있을 수 있는 유일한 화면) 이동 전에 `window.confirm`으로 확인한다(이동 가드가 앱에 없고 `BrowserRouter`라 `useBlocker`를 쓸 수 없다). 창·대화는 이동 뒤에도 유지된다.
 - 접근성: 런처 `aria-label`·`aria-expanded`·`aria-controls`, Esc로 창 닫기(닫을 때 런처로 포커스 복귀), 열 때 입력창 포커스, 답 영역 `aria-live="polite"`, 오류 `role="alert"`, 좁은 화면(모바일 폭)에서 창이 화면을 덮되 닫기 버튼 접근 가능. Layout의 Ctrl/⌘+B·Esc 전역 단축키와 충돌하지 않게 한다.
-- 응답 처리: `outcome`별로 안내 모양을 다르게 그린다(`empty`·`unsupported`·`ambiguous`·`error`는 문장 + 있는 표·링크). 환경 배너(`NON_PRODUCTION_DATA` 경고)와 사실·표 셀의 출처 배지는 끌 수 없다. 429(`CHAT_BUSY`)는 "잠시 후 다시", 503(`CHAT_DISABLED`)은 "챗봇을 사용할 수 없습니다"를 보인다.
+- 응답 처리: `outcome`별로 안내 모양을 다르게 그린다(`empty`·`unsupported`·`ambiguous`·`error`도 문장 위주로 간단히). 환경 경고(`NON_PRODUCTION_DATA`)와 답 전체의 한 줄 출처는 끌 수 없다. 429(`CHAT_BUSY`)는 "잠시 후 다시", 503(`CHAT_DISABLED`)은 "챗봇을 사용할 수 없습니다"를 보인다.
 - 시험(vitest): 열기·닫기·Esc, 질문 전송과 `outcome`별 렌더, 이동 버튼과 `navigate`(및 `/review/` 확인), sessionStorage 저장·복원·실패·제안 문장 제외, 계약 예시 스키마 통과, 마운트 때 fetch 없음, 기존 전체 vitest 통과.
 
 ## 11. 시험·평가 {#chat-tests}

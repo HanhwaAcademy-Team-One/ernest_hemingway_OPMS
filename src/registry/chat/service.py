@@ -205,14 +205,16 @@ class ChatService:
 
     def _answer(self, body: ChatAskIn, merged: Merged, ask_again: bool) -> Answer:
         if ask_again:
-            return self._code(navigation_ambiguous_answer([link.label for link in merged.links]))
+            return self._code(navigation_ambiguous_answer([link.label for link in merged.links],
+                                                          self.settings.call.answer_preview_facts))
         if merged.outcome == "found":
             return answer_found(self.llm, self.settings, body.question, merged.facts, merged.tables,
-                                self.tracer.callbacks())
+                                merged.links, self.tracer.callbacks())
         if merged.outcome == "error":
             return self._code(error_answer(merged.error_reasons))
         if merged.outcome == "ambiguous":
-            return self._code(ambiguous_answer(merged.ambiguous_reasons, merged.partial))
+            return self._code(ambiguous_answer(merged.ambiguous_reasons, merged.partial, merged.tables,
+                                               self.settings.call.answer_preview_rows))
         return self._code(empty_answer(merged.empty_reasons, merged.partial))
 
     # ---- 스킬 실행

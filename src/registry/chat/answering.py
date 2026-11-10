@@ -8,6 +8,11 @@
 - empty·ambiguous·error와 시간 초과는 LLM 없이 코드 문장이다(순수 함수). 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을
   안내하며, error는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다. 코드 문장에는 system_policy 출처를 붙여 answer_source_ids에 넣는다.
 - 승인 가능 여부·추천은 문장에 쓰지 않는다. 스킬이 투영한 facts에 있는 말만 전한다.
+- 답 문장은 그 자체로 읽히는 짧은 문장이다. 웹은 표와 사실 목록을 그리지 않으므로 표를 가리키는 문구("아래 표")를 쓰지 않는다.
+  핵심 사실 몇 개와 표의 첫 열 값 몇 개만 말하고 나머지는 "외 N건"으로 줄인다(개수는 settings.call.answer_preview_*).
+  이동 버튼(links)이 있을 때만 "아래 버튼"을 안내한다.
+- "외 N건"의 N처럼 코드가 계산한 파생 값(행 수·남은 수)은 값 대조의 허용 집합에 명시적으로 더한다(derived_values).
+  LLM 문장 속 임의 숫자를 허용하지 않는다.
 """
 
 from __future__ import annotations
@@ -22,10 +27,10 @@ from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ConfigDict
 
 from registry.chat.llm import call_config, json_array
-from registry.chat.settings import ChatSettings
+from registry.chat.settings import ChatCallSettings, ChatSettings
 from registry.chat.skills.base import make_source
 from registry.chat.verify import verify_answer
-from registry.contracts import ChatEnvironment, ChatFact, ChatScalar, ChatSource, ChatTable
+from registry.contracts import ChatEnvironment, ChatFact, ChatLink, ChatScalar, ChatSource, ChatTable
 from registry.llm.client import LLM, load_prompt, structured
 
 log = logging.getLogger(__name__)
@@ -40,7 +45,6 @@ REF_AMBIGUOUS, REF_ERROR, REF_FALLBACK = "ambiguous", "source_error", "answer_fa
 REF_PLAN_FAILED, REF_TIMEOUT, REF_NAVIGATION = "plan_failed", "timeout", "navigation_ambiguous"
 REF_CHITCHAT = "chitchat"
 
-FALLBACK_FACTS_MAX = 10  # 코드 문장이 나열하는 사실의 수
 GUIDE_LINE_MAX_CHARS = 80  # '지금 물어볼 수 있는 것' 한 줄의 최대 길이(스킬 설명의 첫 문장)
 SENTENCE_END = re.compile(r"(?<=[.!?。])\s")
 
@@ -48,6 +52,11 @@ READ_ONLY_NOTE = "이 챗봇은 조회와 안내만 합니다. 등록·승인·�
 PARTIAL_NOTE = "일부 조회는 실패했습니다. 잠시 뒤 다시 시도해 주세요."
 TIMEOUT_SENTENCE = "응답이 지연되고 있습니다. 잠시 뒤 다시 시도해 주세요."
 PLAN_FAILED_SENTENCE = "질문을 처리하지 못했습니다. 질문을 조금 바꿔서 다시 물어보세요."
+LINK_SENTENCE = "자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다."  # links가 있을 때만 쓴다(웹은 표를 그리지 않는다)
+EMPTY_TABLE_NOTE = "해당 항목이 없습니다"
+BUTTON_POINTER = re.compile(r"아래\s*(?:버튼|링크)")
+# LLM 문장이 웹에 없는 표·목록을 가리키는 문구(걸리면 문장을 버리고 코드 문장으로 대신한다)
+TABLE_POINTER = re.compile(r"아래\s*(?:표|목록|후보)|표\s*[\'\"‘“(]|표(?:를|에서|에는|에)\s|\d+\s*행(?:이|을|입)")
 
 
 TalkKind = Literal["chitchat", "unsupported"]
@@ -121,54 +130,108 @@ def data_source_ids(facts: Sequence[ChatFact], tables: Sequence[ChatTable]) -> l
     return list(dict.fromkeys(ids))
 
 
+def extra_count(total: int, shown: int) -> int:
+    """미리 보여 주는 개수를 넘는 나머지 수('외 N건'의 N)."""
+    return max(total - shown, 0)
+
+
+def derived_values(call: ChatCallSettings, facts: Sequence[ChatFact], tables: Sequence[ChatTable]) -> list[str]:
+    """코드가 계산한 파생 값(표 행 수, 미리 보기 밖 행·사실 수). 값 대조가 '외 N건'의 N을 허용하도록 명시적으로 더한다."""
+    values = [str(extra_count(len(facts), call.answer_preview_facts))]
+    for table in tables:
+        values.append(str(len(table.rows)))
+        values.append(str(extra_count(len(table.rows), call.answer_preview_rows)))
+    return values
+
+
 def fact_items(facts: Sequence[ChatFact]) -> list[dict[str, Any]]:
     return [{"label": f.label, "value": f.value.value} for f in facts]
 
 
-def table_items(tables: Sequence[ChatTable]) -> list[dict[str, Any]]:
-    return [{"title": t.title, "columns": t.columns, "truncated": t.truncated,
-             "rows": [{col: cell.value for col, cell in row.items()} for row in t.rows]} for t in tables]
+def table_items(tables: Sequence[ChatTable], preview_rows: int | None = None) -> list[dict[str, Any]]:
+    """프롬프트용 표. preview_rows를 주면 행 수(row_count)와 미리 보기 밖 행 수(extra_rows)를 코드가 계산해 붙인다."""
+    items = []
+    for t in tables:
+        item: dict[str, Any] = {"title": t.title, "columns": t.columns, "truncated": t.truncated,
+                                "rows": [{col: cell.value for col, cell in row.items()} for row in t.rows]}
+        if preview_rows is not None:
+            item["row_count"] = len(t.rows)
+            item["extra_rows"] = extra_count(len(t.rows), preview_rows)
+        items.append(item)
+    return items
+
+
+def preview_items(call: ChatCallSettings, facts: Sequence[ChatFact]) -> list[dict[str, int]]:
+    """프롬프트용 미리 보기 한도: 말할 사실 수, 사실 중 한도 밖 개수, 표에서 보여 줄 행 수(모두 코드가 정한 값)."""
+    return [{"max_facts": call.answer_preview_facts, "extra_facts": extra_count(len(facts), call.answer_preview_facts),
+             "max_rows": call.answer_preview_rows}]
+
+
+def link_items(links: Sequence[ChatLink]) -> list[dict[str, str]]:
+    return [{"label": link.label} for link in links]
 
 
 # ---------------------------------------------------------------------------- found: LLM 문장 + 대조
 
 def draft_answer(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
-                 tables: Sequence[ChatTable], callbacks: Sequence[BaseCallbackHandler] = ()) -> str:
+                 tables: Sequence[ChatTable], links: Sequence[ChatLink] = (),
+                 callbacks: Sequence[BaseCallbackHandler] = ()) -> str:
     """LLM에게 문장을 쓰게 한다. 입력은 JSON 배열이다. 호출 실패는 그대로 올린다."""
     prompt = load_prompt(ANSWER_PROMPT)
+    call = settings.call
     messages = prompt.chat().format_messages(
-        max_chars=settings.call.answer_max_chars,
+        max_chars=call.answer_max_chars,
         question_json=json_array([{"question": question}]),
         facts_json=json_array(fact_items(facts)),
-        tables_json=json_array(table_items(tables)))
+        tables_json=json_array(table_items(tables, call.answer_preview_rows)),
+        preview_json=json_array(preview_items(call, facts)),
+        links_json=json_array(link_items(links)))
     draft: ChatAnswerDraft = structured(llm, ChatAnswerDraft).invoke(messages, call_config("answer", prompt, callbacks))
     return draft.answer.strip()
 
 
 def answer_found(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
-                 tables: Sequence[ChatTable], callbacks: Sequence[BaseCallbackHandler] = ()) -> Answer:
-    """found 답. LLM 문장이 대조·길이 검사를 통과하면 그대로, 아니면 코드 문장이다."""
+                 tables: Sequence[ChatTable], links: Sequence[ChatLink] = (),
+                 callbacks: Sequence[BaseCallbackHandler] = ()) -> Answer:
+    """found 답. LLM 문장이 대조·길이 검사를 통과하면 그대로, 아니면 코드 문장이다. 버튼 안내는 links가 있을 때만 있다."""
     data_ids = data_source_ids(facts, tables)
     if facts or tables:
-        text = checked_draft(llm, settings, question, facts, tables, callbacks)
+        text = checked_draft(llm, settings, question, facts, tables, links, callbacks)
         if text is not None:
-            return Answer(text, data_ids)
-    code = found_answer(facts, tables)
+            return Answer(with_link_sentence(text, links), data_ids)
+    code = found_answer(facts, tables, settings.call, links)
     return Answer(code.text, [*data_ids, policy_id(code.reference)], code.reference)
 
 
+def with_link_sentence(text: str, links: Sequence[ChatLink]) -> str:
+    """링크가 있는데 LLM 문장에 버튼 안내가 없으면 한 문장을 붙인다(코드 문장 상수. 길이 상한은 LLM 문장에만 건다)."""
+    if links and not BUTTON_POINTER.search(text):
+        return f"{text} {LINK_SENTENCE}"
+    return text
+
+
+def points_to_missing_ui(text: str, links: Sequence[ChatLink]) -> bool:
+    """웹에 없는 표를 가리키거나, 버튼이 없는데 버튼을 가리키는 문장인가."""
+    return bool(TABLE_POINTER.search(text)) or (not links and bool(BUTTON_POINTER.search(text)))
+
+
 def checked_draft(llm: LLM, settings: ChatSettings, question: str, facts: Sequence[ChatFact],
-                  tables: Sequence[ChatTable], callbacks: Sequence[BaseCallbackHandler]) -> str | None:
+                  tables: Sequence[ChatTable], links: Sequence[ChatLink],
+                  callbacks: Sequence[BaseCallbackHandler]) -> str | None:
     """대조와 길이를 통과한 LLM 문장. 통과하지 못하면(호출 실패 포함) None. 로그에는 이유만 남기고 문장은 남기지 않는다."""
     try:
-        text = draft_answer(llm, settings, question, facts, tables, callbacks)
+        text = draft_answer(llm, settings, question, facts, tables, links, callbacks)
     except Exception as exc:
         log.warning("챗봇 답 호출 실패, 코드 문장으로 대신한다: %s", type(exc).__name__)
         return None
     if not text or len(text) > settings.call.answer_max_chars:
         log.info("챗봇 답 문장이 비었거나 길이 상한을 넘어 코드 문장으로 대신한다")
         return None
-    violations = verify_answer(text, allowed_values(question, facts, tables))
+    if points_to_missing_ui(text, links):
+        log.info("챗봇 답 문장이 없는 표·버튼을 가리켜 코드 문장으로 대신한다")
+        return None
+    allowed = [*allowed_values(question, facts, tables), *derived_values(settings.call, facts, tables)]
+    violations = verify_answer(text, allowed)
     if violations:
         log.info("챗봇 답 문장에 근거 없는 값 %d개가 있어 코드 문장으로 대신한다", len(violations))
         return None
@@ -223,14 +286,31 @@ def checked_talk(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str
 
 # ---------------------------------------------------------------------------- 코드 문장(순수 함수)
 
-def found_answer(facts: Sequence[ChatFact], tables: Sequence[ChatTable]) -> CodeAnswer:
-    """LLM 문장을 쓰지 못할 때의 found 문장: 사실을 나열하고 표는 제목과 행 수만 말한다."""
-    parts = [f"{f.label}: {display(f.value.value)}" for f in facts[:FALLBACK_FACTS_MAX]]
-    sentence = "조회 결과입니다." + (f" {', '.join(parts)}." if parts else "")
-    for table in tables:
-        more = " 일부만 보여 줍니다." if table.truncated else ""
-        sentence += f" 표 '{table.title}'에 {len(table.rows)}행이 있습니다.{more}"
-    return CodeAnswer(sentence, REF_FALLBACK)
+def first_column_preview(table: ChatTable, limit: int) -> str:
+    """표의 첫 열 값을 limit개까지 쉼표로 이어 보이고, 나머지는 '외 N건'(조회가 잘렸으면 '외 N건 이상')으로 줄인다."""
+    if not table.rows or not table.columns:
+        return EMPTY_TABLE_NOTE
+    first = table.columns[0]
+    shown = ", ".join(display(row[first].value) for row in table.rows[:limit])
+    extra = extra_count(len(table.rows), limit)
+    if extra:
+        return f"{shown} 외 {extra}건" + (" 이상" if table.truncated else "")
+    return shown + (" 등" if table.truncated else "")
+
+
+def found_answer(facts: Sequence[ChatFact], tables: Sequence[ChatTable], call: ChatCallSettings,
+                 links: Sequence[ChatLink] = ()) -> CodeAnswer:
+    """LLM 문장을 쓰지 못할 때의 found 문장: 사실 몇 개와 표의 첫 열 값 몇 개만 말한다(표를 가리키지 않는다).
+    링크가 있을 때만 이동 버튼을 안내한다."""
+    sentences = []
+    if facts:
+        parts = [f"{f.label}: {display(f.value.value)}" for f in facts[:call.answer_preview_facts]]
+        extra = extra_count(len(facts), call.answer_preview_facts)
+        sentences.append(", ".join(parts) + (f" 외 {extra}개 항목" if extra else "") + ".")
+    sentences.extend(f"{table.title}: {first_column_preview(table, call.answer_preview_rows)}." for table in tables)
+    if links:
+        sentences.append(LINK_SENTENCE)
+    return CodeAnswer(" ".join(sentences) if sentences else "조회 결과가 있습니다.", REF_FALLBACK)
 
 
 def unique_reasons(reasons: Iterable[str | None]) -> list[str]:
@@ -247,16 +327,19 @@ def empty_answer(reasons: Iterable[str | None], partial: bool = False) -> CodeAn
     return CodeAnswer(sentence + (f" {PARTIAL_NOTE}" if partial else ""), REF_EMPTY)
 
 
-def ambiguous_answer(reasons: Iterable[str | None], partial: bool = False) -> CodeAnswer:
-    """후보가 여럿이다: 아래 후보 중 어느 것인지 되묻는다."""
+def ambiguous_answer(reasons: Iterable[str | None], partial: bool = False, tables: Sequence[ChatTable] = (),
+                     preview_rows: int = 1) -> CodeAnswer:
+    """후보가 여럿이다: 후보 표의 첫 열 값을 preview_rows개까지 보여 주고 어느 것인지 되묻는다(웹은 표를 그리지 않는다)."""
     echo = unique_reasons(reasons) or ["질문에 맞는 대상이 여럿입니다."]
-    sentence = f"{' '.join(echo)} 아래 후보 중 어느 것인지 알려 주세요."
+    candidates = [f"{t.title}: {first_column_preview(t, preview_rows)}." for t in tables if t.rows]
+    sentence = " ".join([*echo, *candidates, "어느 것인지 알려 주세요."])
     return CodeAnswer(sentence + (f" {PARTIAL_NOTE}" if partial else ""), REF_AMBIGUOUS)
 
 
-def navigation_ambiguous_answer(link_labels: Sequence[str]) -> CodeAnswer:
-    """이동 요청인데 대상 화면이 여럿이다."""
-    labels = ", ".join(link_labels[:FALLBACK_FACTS_MAX])
+def navigation_ambiguous_answer(link_labels: Sequence[str], limit: int) -> CodeAnswer:
+    """이동 요청인데 대상 화면이 여럿이다. 화면 이름은 limit개까지, 나머지는 '외 N개'."""
+    extra = extra_count(len(link_labels), limit)
+    labels = ", ".join(link_labels[:limit]) + (f" 외 {extra}개" if extra else "")
     return CodeAnswer(f"이동할 수 있는 화면이 여럿입니다({labels}). 어느 화면으로 갈지 알려 주세요.", REF_NAVIGATION)
 
 

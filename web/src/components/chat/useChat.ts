@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, askChat } from '../../api/client';
 import type { ChatAskOut } from '../../contract.gen';
-import { buildAskBody, clearTurns, loadTurns, saveTurns, type ChatTurn } from '../../lib/chatHistory';
+import { buildAskBody, clearTurns, loadTurns, saveTurns, toShownAnswer, type ChatTurn } from '../../lib/chatHistory';
 
 export const CHAT_BUSY_TEXT = '요청이 몰려 있습니다. 잠시 후 다시 시도해 주세요.';
 export const CHAT_DISABLED_TEXT = '챗봇을 사용할 수 없습니다.';
@@ -52,7 +52,7 @@ export function useChat(): Chat {
     try {
       const answer = await askChat(buildAskBody(question, turnsRef.current), ctl.signal);
       if (ctl.signal.aborted) return null; // "새 대화"·닫힘으로 끊은 요청의 늦은 답은 쓰지 않는다
-      const next = [...turnsRef.current, { question, answer }];
+      const next = [...turnsRef.current, { question, answer: toShownAnswer(answer) }]; // 표·사실은 화면에 그리지 않으므로 두지 않는다
       turnsRef.current = next;
       setTurns(next);
       saveTurns(next);

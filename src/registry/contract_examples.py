@@ -1253,7 +1253,7 @@ def chat_ask_follow_up() -> dict[str, Any]:
 def chat_out_found() -> dict[str, Any]:
     src = "registry_state:review_queue"
     return _chat_out(
-        answer="검토 대기는 2건입니다. 아래 표에서 건별 상태를 볼 수 있습니다.",
+        answer="검토 대기는 2건입니다. 자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다.",
         answer_source_ids=[src], outcome="found", skill_ids=["review_queue"],
         facts=[{"label": "검토 대기 건수", "value": {"value": 2, "source_ids": [src]}}],
         tables=[{"title": "검토 대기 목록", "columns": ["검토 번호", "클래스", "상태"], "truncated": False, "rows": [

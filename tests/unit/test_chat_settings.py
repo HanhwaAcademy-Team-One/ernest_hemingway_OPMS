@@ -36,6 +36,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert s.enabled is True and s.environment == "development"
     assert s.model.reasoning_effort == "low" and s.model.request_timeout_seconds == 20
     assert (s.call.max_skills_per_question, s.call.plan_retries, s.call.answer_max_chars) == (5, 1, 800)
+    assert (s.call.answer_preview_rows, s.call.answer_preview_facts) == (5, 4)
     assert (s.executor.max_concurrency, s.executor.queue_size, s.executor.question_timeout_seconds) == (4, 8, 30)
     assert (s.input.question_max_chars, s.input.history_turns) == (300, 3)
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
@@ -77,7 +78,9 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
 
 @pytest.mark.parametrize("changes", [
     {"call__max_skills_per_question": 0}, {"call__max_skills_per_question": 1.5}, {"call__plan_retries": -1},
-    {"call__answer_max_chars": 0}, {"executor__max_concurrency": 0}, {"executor__queue_size": -1},
+    {"call__answer_max_chars": 0}, {"call__answer_preview_rows": 0}, {"call__answer_preview_facts": 0},
+    {"call__answer_preview_rows": -1}, {"call__answer_preview_facts": 2.5}, {"call__answer_preview_rows": True},
+    {"executor__max_concurrency": 0}, {"executor__queue_size": -1},
     {"executor__question_timeout_seconds": 0}, {"model__request_timeout_seconds": 0},
     {"model__request_timeout_seconds": -1}, {"input__question_max_chars": 0}, {"input__history_turns": -1},
     {"skills__default_max_rows": 0}, {"skills__default_timeout_seconds": 0}, {"skills__default_cache_ttl_seconds": -1},

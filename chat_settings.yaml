@@ -8,6 +8,8 @@ call:
   max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
   plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
   answer_max_chars: 800
+  answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
+  answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
 executor:
   max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
   queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY

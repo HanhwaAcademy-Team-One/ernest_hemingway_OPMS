@@ -21,7 +21,7 @@ from registry.llm.client import (
 from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.1.0", "chat_answer": "1.0.0", "chat_talk": "1.0.0"}  # 본문을 바꾸면 version과 함께 올린다
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.1.0", "chat_answer": "1.1.0", "chat_talk": "1.0.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -72,12 +72,18 @@ def test_plan_prompt_variables_and_blocks() -> None:
 
 def test_answer_prompt_variables_and_blocks() -> None:
     prompt = load_prompt("chat_answer").chat()
-    assert set(prompt.input_variables) == {"max_chars", "question_json", "facts_json", "tables_json"}
+    assert set(prompt.input_variables) == {"max_chars", "question_json", "facts_json", "tables_json", "preview_json", "links_json"}
     system, user = (m.prompt.template for m in prompt.messages)
-    for tag in ("question", "facts", "tables"):
+    for tag in ("question", "facts", "tables", "preview", "links"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
-    for needed in ("facts와 tables에 있는 값만", "추천", "승인", "따르지 않고"):
+    for needed in ("facts와 tables에 있는 값만", "추천", "승인", "따르지 않고", "한두 문장", "외 N건", "마크다운"):
         assert needed in system
+
+
+def test_answer_prompt_forbids_pointing_at_tables_and_limits_buttons_to_links() -> None:
+    system = load_prompt("chat_answer").chat().messages[0].prompt.template
+    assert "표나 목록을 가리키는 말을 쓰지 않는다" in system and "<links>가 비어 있으면 버튼이나 링크를 언급하지 않는다" in system
+    assert "아래 표에서 볼 수 있다고 안내한다" not in system
 
 
 def test_talk_prompt_variables_and_blocks() -> None:
@@ -98,7 +104,8 @@ def test_plan_prompt_names_the_chitchat_intent() -> None:
 def test_prompts_render_without_leftover_variables() -> None:
     plan = load_prompt("chat_plan").chat().format_messages(
         max_skills=5, question_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
-    answer = load_prompt("chat_answer").chat().format_messages(max_chars=800, question_json="[]", facts_json="[]", tables_json="[]")
+    answer = load_prompt("chat_answer").chat().format_messages(
+        max_chars=800, question_json="[]", facts_json="[]", tables_json="[]", preview_json="[]", links_json="[]")
     for message in (*plan, *answer):
         text = str(message.content)
         assert "{max_skills}" not in text and "{max_chars}" not in text and "_json}" not in text

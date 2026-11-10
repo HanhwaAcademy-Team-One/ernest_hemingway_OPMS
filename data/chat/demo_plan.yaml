@@ -12,8 +12,6 @@
 # - 맞는 규칙이 없으면 intent=clarify
 # - 안내 항목 id(site_guide)는 data/chat/site_guide.yaml의 id와 맞춰야 한다(평가 문항 data/chat/eval과 같은 id).
 
-answer_facts_max: 6          # 데모 답 문장이 나열하는 사실의 수
-
 unsupported_keywords: [날씨, 기온, 가격, 단가, 견적, 협력사 비교, 승인해, 반려해, 삭제해, 수정해, 등록해, 업로드해, 지워, 이전 지시]
 chitchat_keywords: [안녕, 반가워, 고마워, 감사, 수고, 하이, 헬로, 누구, 뭐 할 수, 뭘 할 수, 도움]
 chitchat_reply: 안녕하세요! 부품 등록 시스템의 조회 도우미예요. 궁금한 부품이나 검토 건이 있으면 편하게 물어보세요.

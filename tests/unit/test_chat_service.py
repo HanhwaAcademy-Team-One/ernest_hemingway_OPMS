@@ -12,7 +12,9 @@ from typing import Any
 import pytest
 from langchain_core.runnables import RunnableLambda
 
-from registry.chat.answering import ChatAnswerDraft, display, fact_items, table_items
+from registry.chat.answering import (
+    LINK_SENTENCE, ChatAnswerDraft, allowed_values, derived_values, display, fact_items, table_items,
+)
 from registry.chat.demo_llm import DemoChatLLM, draft_for, load_demo_plan, plan_for
 from registry.chat.errors import ChatDisabled, ChatSourceError
 from registry.chat.factory import build_chat_service
@@ -69,7 +71,7 @@ def test_found_flow_assembles_a_valid_answer() -> None:
                    links=[link("검토 대기 열기", "review_queue")], references=[ref("review", ULID_REVIEW)])
     out, skill, llm = one(result, drafts=["검토 대기는 2건입니다. rv-0003, rv-0009가 있습니다."])
     assert out.outcome == "found" and out.skill_ids == ["demo"] and skill.calls[0].n == 0
-    assert out.answer == "검토 대기는 2건입니다. rv-0003, rv-0009가 있습니다."
+    assert out.answer == f"검토 대기는 2건입니다. rv-0003, rv-0009가 있습니다. {LINK_SENTENCE}"  # 링크가 있어 버튼 안내가 붙는다
     assert out.answer_source_ids == [SRC] and [s.source_id for s in out.sources] == [SRC]
     assert out.facts[0].value.value == 2 and out.tables[0].rows[1]["번호"].value == "rv-0009"
     assert out.references == [ChatReference(kind="review", value=ULID_REVIEW)]
@@ -85,6 +87,17 @@ def test_hallucinated_value_in_the_llm_answer_is_replaced_by_a_code_sentence() -
     assert "검토 대기 건수: 2" in out.answer
     assert out.answer_source_ids == [SRC, "system_policy:answer_fallback"]
     assert "system_policy:answer_fallback" in {s.source_id for s in out.sources}
+
+
+def test_code_sentence_through_the_service_is_short_and_points_at_buttons_only_when_links_exist() -> None:
+    rows = [[f"rv-{i:04d}"] for i in range(1, 10)]
+    with_link = found(facts=[fact("검토 대기 전체", 9)], tables=[table("검토 대기 목록", ["번호"], rows)], links=[link("열기", "review_queue")])
+    out, _, _ = one(with_link, drafts=["검토 대기는 7건이고 아래 표에서 볼 수 있습니다."])
+    assert out.answer == ("검토 대기 전체: 9. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건. "
+                          f"{LINK_SENTENCE}")
+    out, _, _ = one(found(facts=[fact("검토 대기 전체", 9)], tables=[table("검토 대기 목록", ["번호"], rows)]),
+                    drafts=["검토 대기는 7건이고 아래 표에서 볼 수 있습니다."])
+    assert "버튼" not in out.answer and "표" not in out.answer.replace("검토 대기 목록", "")
 
 
 def test_skill_ids_are_the_executed_ones_in_order_without_duplicates() -> None:
@@ -546,11 +559,42 @@ def test_demo_llm_is_deterministic_and_runs_through_the_service() -> None:
 
 def test_demo_answer_sentence_always_passes_the_value_check() -> None:
     facts = [fact("검토 대기 건수", 2), fact("승인 가능", True), fact("메모", None), fact("품번", "B-10234")]
-    prompt = f"<facts>\n{json_array(fact_items(facts))}\n</facts>\n<tables>\n{json_array(table_items([]))}\n</tables>"
-    draft = draft_for(prompt, PLAN.answer_facts_max)
+    draft = draft_for(demo_prompt(facts, [], []))
     assert draft.answer == "검토 대기 건수: 2, 승인 가능: 예, 메모: -, 품번: B-10234입니다."
     allowed = [f.label for f in facts] + [display(f.value.value) for f in facts]
     assert verify_answer(draft.answer, allowed) == []
+
+
+def demo_prompt(facts: list[Any], tables: list[Any], links: list[Any]) -> str:
+    call = chat_settings().call
+    preview = [{"max_facts": call.answer_preview_facts, "extra_facts": max(len(facts) - call.answer_preview_facts, 0),
+                "max_rows": call.answer_preview_rows}]
+    return (f"<facts>\n{json_array(fact_items(facts))}\n</facts>\n"
+            f"<tables>\n{json_array(table_items(tables, call.answer_preview_rows))}\n</tables>\n"
+            f"<preview>\n{json_array(preview)}\n</preview>\n<links>\n{json_array([{'label': x.label} for x in links])}\n</links>")
+
+
+def test_demo_answer_is_short_has_no_table_pointer_and_passes_the_value_check() -> None:
+    call = chat_settings().call
+    facts = [fact(f"항목{i}", i + 10) for i in range(6)]
+    tab = table("검토 대기 목록", ["번호", "상태"], [[f"rv-{i:04d}", "승인 가능"] for i in range(1, 10)])
+    links = [link("검토 대기 열기", "review_queue")]
+    answer = draft_for(demo_prompt(facts, [tab], links)).answer
+    assert "아래 표" not in answer and "행이 있습니다" not in answer
+    assert answer == ("항목0: 10, 항목1: 11, 항목2: 12, 항목3: 13 외 2개 항목입니다. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, "
+                      f"rv-0005 외 4건. {LINK_SENTENCE}")
+    allowed = [*allowed_values("", facts, [tab]), *derived_values(call, facts, [tab])]
+    assert verify_answer(answer, allowed) == []
+    assert draft_for(demo_prompt(facts[:1], [], [])).answer == "항목0: 10입니다."  # 링크가 없으면 버튼 안내가 없다
+
+
+def test_demo_llm_answer_survives_the_service_value_check_with_derived_counts() -> None:
+    big = table("목록", ["번호"], [[f"rv-{i:04d}"] for i in range(1, 10)])
+    skill = StubSkill("review_queue", found(facts=[fact("검토 대기 건수", 9)], tables=[big], links=[link("열기", "review_queue")]))
+    svc = ChatService(registry_of(skill), chat_settings(), DemoChatLLM(), object(), clock=lambda: NOW)  # type: ignore[arg-type]
+    out = ask(svc, "검토 대기 중인 건이 몇 건이야?")
+    assert out.outcome == "found" and out.answer_source_ids == [SRC]  # 코드 문장 대체(answer_fallback)가 없다
+    assert out.answer == f"검토 대기 건수: 9입니다. 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건. {LINK_SENTENCE}"
 
 
 def test_demo_llm_rejects_other_schemas_and_ignores_extra_kwargs() -> None:

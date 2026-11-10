@@ -20,8 +20,8 @@
     "sha256": "7c5ed96f3a180a942ab5e748bcc0d7ef217a7ebe1574d650804b6d54db397603"
   },
   "chat_answer": {
-    "version": "1.0.0",
-    "sha256": "3e32c04506200607a9ecee948b00bfd166db5d146f8c22d365c8f2af6471b69b"
+    "version": "1.1.0",
+    "sha256": "0bdef0a4b0c21625817ed7ef31744bb6c47bf730164ce8ef4ae785b981760196"
   },
   "chat_talk": {
     "version": "1.0.0",

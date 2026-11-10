@@ -80,7 +80,7 @@ class ClassTreeSkill(ReadSkill[ClassTreeArgs]):
         if not matches:
             return draft.finish("empty", f"클래스 '{text}'을(를) 찾지 못했습니다. class_code 없이 전체 계층을 보세요.")
         draft.table("후보 클래스", ["클래스 코드", "이름", "등록 부품 수"], [[n.code, n.label, n.part_count] for n in matches])
-        return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개입니다. 아래 클래스 코드 중 하나로 다시 지정하세요.")
+        return draft.finish("ambiguous", f"'{text}'에 해당하는 클래스가 여러 개입니다. 클래스 코드 중 하나로 다시 지정하세요.")
 
 
 # ---------------------------------------------------------------- parts_list
@@ -270,7 +270,7 @@ def _property_help(draft: Draft, ctx: SkillContext, problem: str, props: Sequenc
     rows = [[p.prop_key, p.label, label_of(DATATYPE_LABELS, p.datatype), p.canonical_unit or "-",
              "·".join(label_of(KIND_LABELS, k) for k in p.kinds), yes_no(p.key)] for p in props]
     draft.table(f"'{class_text}'에서 검색에 쓸 수 있는 속성", ["속성 코드", "속성", "자료형", "기준 단위", "조건 종류", "핵심 속성"], rows)
-    return draft.finish("ambiguous", f"{problem} 아래 속성 코드 중에서 골라 다시 지정하세요.")
+    return draft.finish("ambiguous", f"{problem} 속성 코드 중에서 골라 다시 지정하세요.")
 
 
 def _criterion(arg: CriterionArg, key: str) -> PartSearchCriterionIn:

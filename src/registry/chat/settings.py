@@ -40,6 +40,8 @@ class ChatCallSettings(_Section):
     max_skills_per_question: int = Field(ge=1, strict=True)  # 계약 CHAT_SKILLS_MAX 이하
     plan_retries: int = Field(ge=0, strict=True)  # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
     answer_max_chars: int = Field(ge=1, strict=True)
+    answer_preview_rows: int = Field(ge=1, strict=True)  # 코드 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
+    answer_preview_facts: int = Field(ge=1, strict=True)  # 코드 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
 
 
 class ChatExecutorSettings(_Section):

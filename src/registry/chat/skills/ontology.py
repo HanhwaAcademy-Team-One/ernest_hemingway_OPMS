@@ -55,7 +55,7 @@ class OntologySchemaSkill(ReadSkill[OntologySchemaArgs]):
             return draft.finish("empty", f"버전 {view.version}에서 클래스 '{args.class_code}'을(를) 찾지 못했습니다. '클래스 계층 알려줘'로 클래스 코드를 확인할 수 있습니다.")
         if len(matches) > 1:
             draft.table("후보 클래스", ["클래스 코드", "이름"], [[c.code, c.label] for c in matches])
-            return draft.finish("ambiguous", f"'{args.class_code}'에 해당하는 클래스가 여러 개입니다. 아래 클래스 코드 중 하나로 다시 지정하세요.")
+            return draft.finish("ambiguous", f"'{args.class_code}'에 해당하는 클래스가 여러 개입니다. 클래스 코드 중 하나로 다시 지정하세요.")
         return _class_detail(draft, view, matches[0])
 
 
