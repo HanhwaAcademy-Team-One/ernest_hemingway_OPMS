@@ -8,7 +8,7 @@ import pytest
 
 from registry.chat.errors import ChatSourceError, SkillArgsInvalid
 from registry.chat.skills import build_default_registry
-from registry.contracts import DraftView, ReviewQueuePage
+from registry.contracts import DocumentView, DraftView, ReviewQueuePage
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
 
 registry = build_default_registry()
@@ -97,6 +97,224 @@ def test_review_queue_unsummarized_rows_show_dashes_not_guesses() -> None:
     counts = page.counts.model_copy(update={"unsummarized": 1})
     result, _ = run("review_queue", {}, demo_source(review_queue=page.model_copy(update={"items": [bare], "total": 1, "counts": counts})))
     assert rows(result, "검토 대기 목록")[0][2:8] == ["-"] * 6 and facts(result)["묶음 집계 전 건수"] == 1
+
+
+# ---------------------------------------------------------------- review_queue: 조합 가능한 조건
+
+
+def _qdoc(n: int, *, group: str = "class_pending", proposal: str | None = None, dup: int = 0, blockers: int = 0, pending: int = 0,
+          filename: str | None = None, reasons: bool = True) -> DocumentView:
+    """검토 대기 행 하나(예시 행을 바탕으로 값을 바꾼다). review_id는 시험용 ULID 모양이다."""
+    base: DocumentView = example("ReviewQueuePage.example").items[0]
+    assert base.review_reasons is not None
+    review_reasons = base.review_reasons.model_copy(update={
+        "group": group, "duplicate_count": dup, "blocker_count": blockers, "pending_edit_count": pending,
+        "top_duplicate": None, "reasons": []}) if reasons else None
+    return base.model_copy(update={
+        "review_id": f"01JQ{n:022d}", "review_no": f"rv-{n:04d}", "filename": filename or f"spec_{n:02d}.md", "proposal_state": proposal,
+        "review_reasons": review_reasons})
+
+
+def _queue(*docs: DocumentView) -> FakeChatReadSource:
+    return demo_source(queue_items=list(docs))
+
+
+def _numbers(result: Any) -> list[str]:
+    return [row[0] for row in rows(result, "검토 대기 목록")]
+
+
+MIXED = (
+    _qdoc(1, group="class_pending"), _qdoc(2, group="class_pending", proposal="ready"),
+    _qdoc(3, group="class_pending", proposal="declined"), _qdoc(4, group="blocked", blockers=2, dup=1),
+    _qdoc(5, group="link_required", proposal="applied", dup=2), _qdoc(6, group="class_pending", proposal="failed", dup=1),
+    _qdoc(7, group="pending_edits", pending=1, filename="Spring_Pin.xlsx"),
+)
+
+
+def test_review_queue_asks_the_server_for_a_single_group_and_filters_the_rest_in_code() -> None:
+    result, source = run("review_queue", {"groups": ["class_pending"], "proposal_exclude": ["ready"]}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0001", "rv-0003", "rv-0006"]
+    assert {c["query"].group for c in source.called("review_queue")} == {"class_pending"}  # 묶음 하나는 서버가 거른다
+    f = facts(result)
+    assert f["조건에 맞는 검토 건 수"] == 3 and f["적용한 조건"] == "클래스 지정 필요 · 제안 판단 대기 제외"
+
+
+def test_review_queue_legacy_group_and_groups_are_both_accepted() -> None:
+    result, source = run("review_queue", {"group": "blocked", "groups": ["class_pending"]}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0001", "rv-0002", "rv-0003", "rv-0004", "rv-0006"]
+    assert {c["query"].group for c in source.called("review_queue")} == {None}  # 묶음이 둘이라 코드가 거른다
+
+
+def test_review_queue_whole_tab_of_groups_is_delegated_as_a_tab() -> None:
+    result, source = run("review_queue", {"groups": ["pending_edits", "class_pending", "blocked"], "has_duplicate_candidates": True},
+                         _queue(*MIXED))
+    assert _numbers(result) == ["rv-0004", "rv-0006"]
+    assert {c["query"].tab for c in source.called("review_queue")} == {"needs_action"}
+
+
+def test_review_queue_proposal_none_means_no_proposal_and_other_states_are_kept() -> None:
+    result, _ = run("review_queue", {"proposal_include": ["none"]}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0001", "rv-0004", "rv-0007"]
+    result, _ = run("review_queue", {"proposal_exclude": ["ready"]}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0001", "rv-0003", "rv-0004", "rv-0005", "rv-0006", "rv-0007"]  # 제안 없음(None)과 다른 상태 모두
+    result, _ = run("review_queue", {"proposal_include": ["none", "failed"], "proposal_exclude": ["none"]}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0006"]  # 제외가 이긴다
+    result, _ = run("review_queue", {"proposal_exclude": ["none"]}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0002", "rv-0003", "rv-0005", "rv-0006"]
+
+
+def test_review_queue_include_fully_excluded_is_empty_without_querying() -> None:
+    result, source = run("review_queue", {"proposal_include": ["ready"], "proposal_exclude": ["ready"]}, _queue(*MIXED))
+    assert result.outcome == "empty" and "제안 판단 대기 제외" in (result.reason or "") and source.called("review_queue") == []
+
+
+def test_review_queue_boolean_filters_use_the_servers_counts() -> None:
+    queue = _queue(*MIXED)
+    assert _numbers(run("review_queue", {"has_duplicate_candidates": True}, queue)[0]) == ["rv-0004", "rv-0005", "rv-0006"]
+    assert _numbers(run("review_queue", {"has_duplicate_candidates": False}, queue)[0]) == ["rv-0001", "rv-0002", "rv-0003", "rv-0007"]
+    assert _numbers(run("review_queue", {"has_blocking_errors": True}, queue)[0]) == ["rv-0004"]
+    assert _numbers(run("review_queue", {"has_pending_edits": True}, queue)[0]) == ["rv-0007"]
+    result, _ = run("review_queue", {"has_blocking_errors": False, "has_duplicate_candidates": True, "proposal_exclude": ["applied"]}, queue)
+    assert _numbers(result) == ["rv-0006"]  # AND 결합
+    assert facts(result)["적용한 조건"] == "제안 새 규칙에 반영됨 제외 · 중복 후보 있음 · 차단 오류 없음"
+
+
+def test_review_queue_filename_contains_ignores_case() -> None:
+    result, _ = run("review_queue", {"filename_contains": "spring_PIN"}, _queue(*MIXED))
+    assert _numbers(result) == ["rv-0007"] and facts(result)["적용한 조건"] == "파일명에 'spring_PIN' 포함"
+    assert [(link.target.screen, link.target.id) for link in result.links] == [("review", f"01JQ{7:022d}")]  # 한 건이면 그 검토 화면(ULID)
+
+
+def test_review_queue_multiple_matches_link_to_the_list_and_never_leak_display_numbers() -> None:
+    result, _ = run("review_queue", {"proposal_exclude": ["ready"]}, _queue(*MIXED))
+    assert [(link.target.screen, link.target.id) for link in result.links] == [("review_queue", None)]
+    assert [r.value for r in result.references] == [f"01JQ{n:022d}" for n in (1, 3, 4, 5, 6, 7)]
+    assert "rv-0001" in all_values(result)  # 표시 번호는 표의 값으로만 나간다(check_result가 참조·링크 id를 검사한다)
+
+
+def test_review_queue_filtered_zero_matches_echoes_the_condition() -> None:
+    result, _ = run("review_queue", {"groups": ["class_pending"], "has_duplicate_candidates": True, "proposal_include": ["ready"]}, _queue(*MIXED))
+    assert result.outcome == "empty"
+    assert "클래스 지정 필요 · 제안 판단 대기 · 중복 후보 있음" in (result.reason or "") and "전체 7건" in (result.reason or "")
+
+
+def test_review_queue_pages_over_the_filtered_rows_with_the_row_limit() -> None:
+    many = [_qdoc(n, proposal=None if n % 2 else "ready") for n in range(1, 31)]  # 홀수 15건이 제안 없음
+    first, _ = run("review_queue", {"proposal_exclude": ["ready"]}, _queue(*many), max_rows=10)
+    assert _numbers(first) == [f"rv-{n:04d}" for n in range(1, 20, 2)] and facts(first)["조건에 맞는 검토 건 수"] == 15
+    assert first.tables[0].truncated and any(w.code == "TRUNCATED_RESULT" for w in first.warnings)
+    second, _ = run("review_queue", {"proposal_exclude": ["ready"], "page": 2}, _queue(*many), max_rows=10)
+    assert _numbers(second) == [f"rv-{n:04d}" for n in range(21, 30, 2)] and not second.tables[0].truncated
+    beyond, _ = run("review_queue", {"proposal_exclude": ["ready"], "page": 3}, _queue(*many), max_rows=10)
+    assert beyond.outcome == "empty" and "3쪽" in (beyond.reason or "")
+
+
+def test_review_queue_scan_limit_reports_partial_reads_honestly() -> None:
+    many = [_qdoc(n) for n in range(1, 31)]
+    result = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many), filter_scan_rows=7))
+    check_result(result)
+    f = facts(result)
+    assert f["조건에 맞는 검토 건 수"] == "7건 이상" and f["조회 범위"] == "앞쪽 7건만 조회(일부)"
+    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"] and "일부만 조회했어요" in result.warnings[0].message
+    assert len(result.tables[0].rows) == 7 and result.tables[0].truncated is True
+
+
+def test_review_queue_headline_says_at_least_when_the_scan_was_partial() -> None:
+    """첫 줄의 건 수는 facts의 '조건에 맞는 검토 건 수'와 같다: 전부 훑지 못했으면 'N건 이상'이라 전체 개수처럼 말하지 않는다."""
+    many = [_qdoc(n) for n in range(1, 31)]
+    cut = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many), filter_scan_rows=7))
+    assert cut.headline == "조건(제안 판단 대기 제외)에 맞는 검토 대기는 7건 이상이에요."
+    full = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many[:5]), filter_scan_rows=5))
+    assert full.headline == "조건(제안 판단 대기 제외)에 맞는 검토 대기는 5건이에요."
+
+
+def test_review_queue_scan_limit_with_no_match_does_not_claim_there_is_none() -> None:
+    many = [_qdoc(n, proposal="ready") for n in range(1, 31)] + [_qdoc(31, proposal=None)]
+    result = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*many), filter_scan_rows=10))
+    assert result.outcome == "empty" and "일부만 조회했어요" in (result.reason or "") and "앞쪽 10건" in (result.reason or "")
+    assert [w.code for w in result.warnings] == ["TRUNCATED_RESULT"]
+
+
+def test_review_queue_scan_limit_equal_to_total_is_complete() -> None:
+    result = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(_queue(*[_qdoc(n) for n in range(1, 6)]), filter_scan_rows=5))
+    assert facts(result)["조건에 맞는 검토 건 수"] == 5 and "조회 범위" not in facts(result) and result.warnings == []
+
+
+def test_review_queue_scan_reads_server_pages_until_the_limit() -> None:
+    from registry.chat.skills.common import SOURCE_PAGE_SIZE_MAX
+
+    many = [_qdoc(n) for n in range(1, 2 * SOURCE_PAGE_SIZE_MAX + 51)]  # 서버 쪽 크기 상한의 두 배 + 50건
+    limit = 2 * SOURCE_PAGE_SIZE_MAX
+    source = _queue(*many)
+    cut = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(source, filter_scan_rows=limit))
+    assert len(source.called("review_queue")) == 2 and facts(cut)["조건에 맞는 검토 건 수"] == f"{limit}건 이상"
+    source = _queue(*many)
+    full = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(source, filter_scan_rows=limit + 50))
+    assert len(source.called("review_queue")) == 3 and facts(full)["조건에 맞는 검토 건 수"] == len(many) and "조회 범위" not in facts(full)
+
+
+def test_review_queue_without_scan_limit_reads_only_one_page_and_says_so() -> None:
+    result = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]},
+                       skill_ctx(_queue(*[_qdoc(n) for n in range(1, 31)]), max_rows=20, filter_scan_rows=None))
+    assert facts(result)["조건에 맞는 검토 건 수"] == "20건 이상"
+
+
+def test_review_queue_rows_without_server_summary_are_not_guessed() -> None:
+    docs = [_qdoc(1), _qdoc(2, reasons=False)]
+    result, _ = run("review_queue", {"has_duplicate_candidates": False}, _queue(*docs))
+    assert _numbers(result) == ["rv-0001"] and facts(result)["조건을 판단하지 못한 건 수(묶음 집계 전)"] == 1
+    result, _ = run("review_queue", {"proposal_exclude": ["ready"]}, _queue(*docs))
+    assert _numbers(result) == ["rv-0001", "rv-0002"]  # 제안 조건은 서버 요약(review_reasons)이 필요 없다
+
+
+def test_review_queue_server_error_is_error_not_empty() -> None:
+    source = demo_source(fail_with=ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), fail_on={"review_queue"})
+    result = run_skill(registry, "review_queue", {"proposal_exclude": ["ready"]}, skill_ctx(source))
+    assert result.outcome == "error" and "SOURCE_UNAVAILABLE" in (result.reason or "")
+
+
+def test_review_queue_filtered_unknown_class_is_empty_without_querying() -> None:
+    result, source = run("review_queue", {"class_code": "Washer", "proposal_exclude": ["ready"]})
+    assert result.outcome == "empty" and source.called("review_queue") == []
+
+
+def test_review_queue_class_is_passed_to_the_server_with_code_side_filters() -> None:
+    _, source = run("review_queue", {"class_code": "육각볼트", "proposal_exclude": ["ready"]}, _queue(*MIXED))
+    assert {c["query"].class_code for c in source.called("review_queue")} == {"HexBolt"}
+
+
+@pytest.mark.parametrize("args", [
+    {"proposal_include": ["pending"]}, {"proposal_exclude": ["draft"]}, {"groups": ["everything"]}, {"has_duplicate_candidates": "maybe"},
+    {"filename_contains": ""}, {"filename_contains": "   "}, {"filename_contains": "x" * 65}, {"order": "newest"}, {"tab": "all"},
+    {"groups": "class_pending"}, {"page": 0},
+])
+def test_review_queue_rejects_invalid_filter_arguments(args: dict[str, Any]) -> None:
+    with pytest.raises(SkillArgsInvalid):
+        run_skill(registry, "review_queue", args, skill_ctx())
+
+
+def test_scan_limit_default_of_the_test_context_matches_the_settings_file() -> None:
+    from registry.chat.settings import load_chat_settings
+
+    assert skill_ctx().filter_scan_rows == load_chat_settings(environ={}).skills.filter_scan_rows
+
+
+def test_review_queue_proposal_filter_values_match_the_contract() -> None:
+    from typing import get_args
+
+    from registry.chat.skills.progress import NO_PROPOSAL, PROPOSAL_FILTER_LABELS, ProposalFilter
+    from registry.contracts import ProposalState
+
+    assert set(get_args(ProposalFilter)) == set(get_args(ProposalState)) | {NO_PROPOSAL} == set(PROPOSAL_FILTER_LABELS)
+
+
+def test_review_queue_schema_explains_the_vocabulary_for_the_planner() -> None:
+    schema = next(c for c in registry.catalog() if c["skill_id"] == "review_queue")["args_schema"]["properties"]
+    assert {"group", "groups", "class_code", "proposal_include", "proposal_exclude", "has_duplicate_candidates", "has_blocking_errors",
+            "has_pending_edits", "filename_contains", "page"} <= set(schema)
+    assert "판단 대기" in schema["proposal_include"]["description"] and "제안 없음" in schema["proposal_include"]["description"]
+    assert "ready" in schema["proposal_exclude"]["description"] and "분류 불확실" in schema["groups"]["description"]
+    assert all(schema[k].get("description") for k in schema)
 
 
 # ---------------------------------------------------------------- review_detail

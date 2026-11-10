@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Collection, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from typing import Any, TypeVar
 
 from registry.chat.errors import ChatSourceError
@@ -19,9 +20,9 @@ from registry.chat.skills.base import SkillContext, SkillResult
 from registry.chat.skills.registry import SkillRegistry
 from registry.contract_examples import examples
 from registry.contracts import (
-    ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologyProposalSummary, OntologySchemaView,
+    QUEUE_TAB_GROUPS, ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologyProposalSummary, OntologySchemaView,
     OntologyVersionPage, OntologyVersionSummary, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartSummary,
-    PartView, ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
+    PartView, ReviewHistoryView, ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
 )
 
 T = TypeVar("T")
@@ -63,9 +64,11 @@ class FakeChatReadSource:
     def __init__(
         self, *,
         review_queue: ReviewQueuePage | None = None,
+        queue_items: Sequence[DocumentView] | None = None,
         review_details: Mapping[str, DraftView] | None = None,
         documents: Mapping[str, DocumentView] | None = None,
         splits: Mapping[str, SplitProposalView] | None = None,
+        histories: Mapping[str, ReviewHistoryView] | None = None,
         parts: Sequence[PartSummary] | None = None,
         part_views: Mapping[str, PartView] | None = None,
         classes: Sequence[ClassNode] | None = None,
@@ -80,9 +83,11 @@ class FakeChatReadSource:
         fail_on: Collection[str] | None = None,
     ) -> None:
         self.review_queue_page = review_queue
+        self.queue_items = None if queue_items is None else list(queue_items)  # 주면 tab·group·쪽을 적용해 돌려준다(클래스는 적용하지 않는다)
         self.review_details = dict(review_details or {})
         self.document_views = dict(documents or {})
         self.split_views = dict(splits or {})
+        self.history_views = dict(histories or {})
         self.part_summaries = list(parts or [])
         self.part_view_map = dict(part_views or {})
         self.class_nodes = list(classes or [])
@@ -131,9 +136,21 @@ class FakeChatReadSource:
 
     def review_queue(self, query: ReviewQueueQuery) -> ReviewQueuePage:
         self._enter("review_queue", query=query)
+        if self.queue_items is not None:
+            return self._queue_page(query)
         if self.review_queue_page is None:
             raise ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다")
         return self.review_queue_page
+
+    def _queue_page(self, query: ReviewQueueQuery) -> ReviewQueuePage:
+        """queue_items에서 tab·group을 적용하고 쪽으로 자른다. 집계는 예시의 값에 전체 건수만 맞춘다."""
+        assert self.queue_items is not None
+        groups = QUEUE_TAB_GROUPS[query.tab] if query.group is None else {query.group}
+        rows = [d for d in self.queue_items if d.review_reasons is not None and d.review_reasons.group in groups
+                or (query.tab == "all" and query.group is None and d.review_reasons is None)]
+        items, total = _page(rows, query.page, query.size)
+        counts = example("ReviewQueuePage.example").counts.model_copy(update={"total": len(self.queue_items)})
+        return ReviewQueuePage(items=items, total=total, page=query.page, size=query.size, counts=counts)
 
     def review_detail(self, review_id: str) -> DraftView | None:
         self._enter("review_detail", review_id=review_id)
@@ -149,6 +166,10 @@ class FakeChatReadSource:
     def document(self, doc_id: str) -> DocumentView | None:
         self._enter("document", doc_id=doc_id)
         return self.document_views.get(doc_id)
+
+    def review_history(self, review_id: str) -> ReviewHistoryView | None:
+        self._enter("review_history", review_id=review_id)
+        return self.history_views.get(review_id)
 
     def split(self, doc_id: str) -> SplitProposalView | None:
         self._enter("split", doc_id=doc_id)
@@ -214,6 +235,7 @@ def demo_source(**overrides: Any) -> FakeChatReadSource:
     queue_doc: DocumentView = example("DocumentView.spec03_in_review")
     multi: DocumentView = example("DocumentView.multi_candidate")
     split: SplitProposalView = example("SplitProposalView.spec09_table_rows")
+    history: ReviewHistoryView = example("ReviewHistoryView.registered")
     part: PartView = example("PartView.p00000000001")
     versions: list[OntologyVersionSummary] = example("OntologyVersionPage.two_versions").items
     schema: OntologySchemaView = example("OntologySchemaView.small")
@@ -225,6 +247,7 @@ def demo_source(**overrides: Any) -> FakeChatReadSource:
         review_details={draft.review_id: draft},
         documents={queue_doc.doc_id: queue_doc, multi.doc_id: multi},
         splits={split.doc_id: split},
+        histories={history.review_id: history},
         parts=summaries,
         part_views={part.part_no: part},
         classes=[example("ClassNode.tree")],
@@ -244,10 +267,16 @@ NOW = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
 DISPLAY_NO_PREFIXES = ("rv-", "doc-")  # 표시 번호. 참조값·링크 id에 나오면 안 된다(원칙 13)
 
 
-def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development") -> SkillContext:
-    """스킬 실행 환경. 시계는 NOW로 고정한다."""
+SEOUL = ZoneInfo("Asia/Seoul")  # chat_settings.yaml의 timezone과 같다(설정 시험이 맞춰 본다). NOW는 서울 11-10 18:00이다
+
+
+def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development",
+              filter_scan_rows: int | None = 400, tz: tzinfo = SEOUL, preview_rows: int | None = 5, preview_facts: int | None = 4,
+              history_scan_reviews: int | None = 200, now: datetime = NOW) -> SkillContext:
+    """스킬 실행 환경. 시계는 NOW로 고정한다(now로 바꿀 수 있다). filter_scan_rows·시간대·미리 보기 수·history_scan_reviews는 chat_settings.yaml의 값과 같게 둔다(설정 시험이 맞춰 본다)."""
     return SkillContext(source=source if source is not None else FakeChatReadSource(), environment=environment,  # type: ignore[arg-type]
-                        max_rows=max_rows, now=lambda: NOW)
+                        max_rows=max_rows, now=lambda: now, filter_scan_rows=filter_scan_rows, timezone=tz,
+                        preview_rows=preview_rows, preview_facts=preview_facts, history_scan_reviews=history_scan_reviews)
 
 
 def run_skill(registry: SkillRegistry, skill_id: str, args: Mapping[str, Any], ctx: SkillContext) -> SkillResult:

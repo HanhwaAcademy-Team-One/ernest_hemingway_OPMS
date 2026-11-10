@@ -8,7 +8,7 @@ import { chatTargetPath } from '../../lib/paths';
 
 /** 이동을 확인할 현재 경로의 접두사 */
 export const GUARDED_PREFIX = '/review/';
-export const LEAVE_REVIEW_CONFIRM = '검토 화면을 벗어납니다. 저장하지 않은 입력은 사라질 수 있습니다. 이동할까요?';
+export const LEAVE_REVIEW_CONFIRM = '검토 화면을 벗어나요. 저장하지 않은 입력은 사라질 수 있어요. 이동할까요?';
 
 export interface ChatGo {
   /** 대상 화면으로 이동한다. 확인에서 취소하면 false */

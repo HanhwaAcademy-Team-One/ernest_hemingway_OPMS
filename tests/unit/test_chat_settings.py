@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +37,13 @@ def test_default_load_reads_the_repo_file() -> None:
     assert s.enabled is True and s.environment == "development"
     assert s.model.reasoning_effort == "low" and s.model.request_timeout_seconds == 20
     assert (s.call.max_skills_per_question, s.call.plan_retries, s.call.answer_max_chars) == (5, 1, 800)
+    assert (s.call.answer_preview_rows, s.call.answer_preview_facts, s.call.suggestion_count) == (5, 4, 3)
     assert (s.executor.max_concurrency, s.executor.queue_size, s.executor.question_timeout_seconds) == (4, 8, 30)
     assert (s.input.question_max_chars, s.input.history_turns) == (300, 3)
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
+    assert s.skills.filter_scan_rows == 400 and s.skills.history_scan_reviews == 200
+    assert (s.skills.relation_max_depth, s.skills.relation_max_nodes) == (5, 500)
+    assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
     assert s.tracing.masked_keys == ("supplier_part_no", "source_text", "raw_text", "document_text")
 
@@ -77,10 +82,18 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
 
 @pytest.mark.parametrize("changes", [
     {"call__max_skills_per_question": 0}, {"call__max_skills_per_question": 1.5}, {"call__plan_retries": -1},
-    {"call__answer_max_chars": 0}, {"executor__max_concurrency": 0}, {"executor__queue_size": -1},
+    {"call__answer_max_chars": 0}, {"call__answer_preview_rows": 0}, {"call__answer_preview_facts": 0},
+    {"call__suggestion_count": 0}, {"call__suggestion_count": 1.5}, {"call__suggestion_count": True},
+    {"call__answer_preview_rows": -1}, {"call__answer_preview_facts": 2.5}, {"call__answer_preview_rows": True},
+    {"executor__max_concurrency": 0}, {"executor__queue_size": -1},
     {"executor__question_timeout_seconds": 0}, {"model__request_timeout_seconds": 0},
     {"model__request_timeout_seconds": -1}, {"input__question_max_chars": 0}, {"input__history_turns": -1},
     {"skills__default_max_rows": 0}, {"skills__default_timeout_seconds": 0}, {"skills__default_cache_ttl_seconds": -1},
+    {"skills__history_scan_reviews": 0}, {"skills__history_scan_reviews": -1}, {"skills__history_scan_reviews": 1.5},
+    {"skills__history_scan_reviews": True}, {"timezone": ""}, {"timezone": 9}, {"timezone": "Asia/Nowhere"}, {"timezone": "../etc/passwd"},
+    {"skills__filter_scan_rows": 0}, {"skills__filter_scan_rows": -1}, {"skills__filter_scan_rows": 1.5}, {"skills__filter_scan_rows": True},
+    {"skills__relation_max_depth": 0}, {"skills__relation_max_depth": -1}, {"skills__relation_max_depth": 1.5}, {"skills__relation_max_depth": True},
+    {"skills__relation_max_nodes": 0}, {"skills__relation_max_nodes": -1}, {"skills__relation_max_nodes": 1.5}, {"skills__relation_max_nodes": True},
     {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
     {"environment": "staging"}, {"call__plan_retries": True},
 ], ids=lambda ch: next(iter(ch)))
@@ -129,10 +142,62 @@ def test_missing_section_is_rejected() -> None:
         ChatSettings.model_validate(data)
 
 
+@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes"])
+def test_relation_limits_are_required_and_not_defaulted_in_code(key: str) -> None:
+    data = raw()
+    del data["skills"][key]
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(data)
+
+
 def test_error_message_does_not_echo_the_input() -> None:
     with pytest.raises(ValidationError) as exc:
         ChatSettings.model_validate(raw(model__reasoning_effort="SECRET-VALUE"))
     assert "SECRET-VALUE" not in str(exc.value)
+
+
+# ---------------------------------------------------------------- agent_name(챗봇 에이전트 이름)
+
+WEB_BRAND = PROJECT_ROOT / "web" / "src" / "components" / "chat" / "chatBrand.ts"
+AGENT_NAME_MAX = 20
+
+
+def test_agent_name_is_read_from_the_yaml() -> None:
+    assert RAW["agent_name"] == "다랑이" and load_chat_settings(environ={}).agent_name == "다랑이"
+
+
+@pytest.mark.parametrize("name", ["다랑이", "가", "가" * AGENT_NAME_MAX, "Bot 2", "달 봉이"])
+def test_agent_name_accepts_one_to_twenty_printable_chars(name: str) -> None:
+    assert ChatSettings.model_validate(raw(agent_name=name)).agent_name == name
+
+
+@pytest.mark.parametrize("name", ["", "가" * (AGENT_NAME_MAX + 1), "다랑\n이", "다랑\r이", "다랑\t이", "다랑\x00이", "다랑\x1b[0m이",
+                                  " 다랑이", "다랑이 ", "\n", 3, None, ["다랑이"]], ids=repr)
+def test_agent_name_rejects_empty_long_multiline_control_chars_and_non_strings(name: Any) -> None:
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(raw(agent_name=name))
+
+
+def test_agent_name_is_required() -> None:
+    data = raw()
+    del data["agent_name"]
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(data)
+
+
+def test_web_brand_constant_equals_the_server_agent_name() -> None:
+    """웹의 CHAT_AGENT_NAME(창 제목·런처·입력창 안내문·환영 메시지)과 서버 설정의 agent_name은 같은 값이다."""
+    match = re.search(r"export const CHAT_AGENT_NAME = '([^']+)';", WEB_BRAND.read_text(encoding="utf-8"))
+    assert match is not None, "chatBrand.ts에서 CHAT_AGENT_NAME 상수를 찾지 못했다"
+    assert match.group(1) == load_chat_settings(environ={}).agent_name
+
+
+def test_agent_name_is_not_hard_coded_in_server_code_or_prompts() -> None:
+    """이름은 설정에서만 읽는다: 서버 코드·프롬프트·데모 계획표에 이름 문자열이 박혀 있지 않다(자리표시자만 쓴다)."""
+    name = load_chat_settings(environ={}).agent_name
+    files = [*(PROJECT_ROOT / "src" / "registry").rglob("*.py"), *(PROJECT_ROOT / "src" / "registry" / "llm" / "prompts").glob("*.md"),
+             PROJECT_ROOT / "data" / "chat" / "demo_plan.yaml"]
+    assert files and not [str(p.relative_to(PROJECT_ROOT)) for p in files if name in p.read_text(encoding="utf-8")]
 
 
 # ---------------------------------------------------------------- CHAT_LLM_MODEL
@@ -183,3 +248,23 @@ def test_env_example_lists_chat_llm_model() -> None:
     text = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     index = text.index("CHAT_LLM_MODEL=openai:gpt-6-luna")
     assert text[index - 1].startswith("#"), "CHAT_LLM_MODEL 앞에 설명 주석 한 줄이 있어야 한다"
+
+
+def test_timezone_is_validated_as_an_iana_zone_and_exposed_as_zoneinfo() -> None:
+    from zoneinfo import ZoneInfo
+
+    assert ChatSettings.model_validate(raw(timezone="America/New_York")).zone == ZoneInfo("America/New_York")
+    assert ChatSettings.model_validate(raw(timezone="UTC")).zone == ZoneInfo("UTC")
+    with pytest.raises(ValidationError) as caught:
+        ChatSettings.model_validate(raw(timezone="Asia/Nowhere"))
+    assert "Nowhere" not in str(caught.value)  # 오류 메시지에 입력 값을 싣지 않는다
+
+
+def test_skill_context_fakes_match_the_settings_values() -> None:
+    """시험용 SkillContext(tests/chat_fakes.skill_ctx)의 시간대·미리 보기 수·이력 상한은 chat_settings.yaml과 같다."""
+    from tests.chat_fakes import skill_ctx
+
+    s = load_chat_settings(environ={})
+    ctx = skill_ctx()
+    assert ctx.timezone == s.zone and ctx.preview_rows == s.call.answer_preview_rows and ctx.preview_facts == s.call.answer_preview_facts
+    assert ctx.history_scan_reviews == s.skills.history_scan_reviews

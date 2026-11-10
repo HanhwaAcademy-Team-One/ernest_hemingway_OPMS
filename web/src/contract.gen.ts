@@ -1853,6 +1853,7 @@ export interface ChatLink {
  */
 export interface ChatLinkTarget {
   screen:
+    | "upload"
     | "review_queue"
     | "review"
     | "documents"
@@ -1864,6 +1865,13 @@ export interface ChatLinkTarget {
     | "ontology_proposals"
     | "ontology_proposal";
   id: string | null;
+  query: {
+    /**
+     * This interface was referenced by `undefined`'s JSON-Schema definition
+     * via the `patternProperty` "^[a-z_]{1,16}$".
+     */
+    [k: string]: string;
+  } | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema

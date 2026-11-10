@@ -89,8 +89,10 @@ class StubSkill:
     """정해 둔 결과(또는 예외)를 내고 받은 인자를 기록하는 스킬. result가 callable이면 호출해서 쓴다."""
 
     def __init__(self, skill_id: str, result: SkillResult | Callable[[], SkillResult] | Exception, *,
-                 timeout_seconds: float | None = None, description: str = "시험용 스킬이다. 정해 둔 결과를 낸다.") -> None:
-        self.spec = SkillSpec(skill_id=skill_id, description=description, input_schema=DemoArgs,
+                 timeout_seconds: float | None = None, description: str = "시험용 스킬이다. 정해 둔 결과를 낸다.",
+                 suggestion: str | None = None) -> None:
+        self.spec = SkillSpec(skill_id=skill_id, description=description, suggestion=suggestion or f"{skill_id} 알려줘",
+                              input_schema=DemoArgs,
                               data_kinds=("registry_state",), timeout_seconds=timeout_seconds)
         self._result = result
         self.calls: list[DemoArgs] = []

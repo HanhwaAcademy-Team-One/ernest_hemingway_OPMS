@@ -365,7 +365,7 @@ def _chat_parts(settings: Settings, *, server: bool) -> dict[str, Any]:
     if demo:
         from registry.chat.demo_llm import DemoChatLLM
 
-        return {"chat_settings": chat_settings, "chat_llm": DemoChatLLM()}
+        return {"chat_settings": chat_settings, "chat_llm": DemoChatLLM(agent_name=chat_settings.agent_name)}
     from registry.chat.llm import get_chat_llm
 
     return {"chat_settings": chat_settings, "chat_llm": get_chat_llm(chat_settings)}

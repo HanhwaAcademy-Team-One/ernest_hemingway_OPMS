@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -20,6 +21,7 @@ from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from registry.chat.llm import call_config, json_array
+from registry.chat.period import today_item
 from registry.chat.settings import ChatSettings
 from registry.chat.skills.registry import SkillRegistry
 from registry.contracts import CHAT_ID_MAX, ChatAskIn
@@ -103,11 +105,18 @@ def history_items(body: ChatAskIn, history_turns: int) -> list[dict[str, object]
              "references": [{"kind": r.kind, "value": r.value} for r in t.references]} for t in turns]
 
 
+def today_items(settings: ChatSettings, now: datetime) -> list[dict[str, str]]:
+    """<today> 블록의 원소: 오늘 날짜(현지)·요일·시간대. 연도 없는 날짜('11월 9일')를 date_from으로 바꿀 때만 쓰고, 날짜 계산은 코드(period.py)가 한다."""
+    return [today_item(now, settings.zone, settings.timezone)]
+
+
 def plan_messages(prompt: Prompt, body: ChatAskIn, registry: SkillRegistry, settings: ChatSettings,
-                  errors: Sequence[str]) -> list[BaseMessage]:
+                  errors: Sequence[str], now: datetime) -> list[BaseMessage]:
     return prompt.chat().format_messages(
+        agent_name=settings.agent_name,
         max_skills=settings.call.max_skills_per_question,
         question_json=json_array([{"question": body.question}]),
+        today_json=json_array(today_items(settings, now)),
         history_json=json_array(history_items(body, settings.input.history_turns)),
         catalog_json=json_array(registry.catalog()),
         errors_json=json_array(errors))
@@ -116,16 +125,18 @@ def plan_messages(prompt: Prompt, body: ChatAskIn, registry: SkillRegistry, sett
 # ---------------------------------------------------------------------------- 계획 호출
 
 def plan_question(llm: LLM, registry: SkillRegistry, settings: ChatSettings, body: ChatAskIn, *,
-                  callbacks: Sequence[BaseCallbackHandler] = ()) -> ChatPlan:
+                  callbacks: Sequence[BaseCallbackHandler] = (), now: datetime | None = None) -> ChatPlan:
     """계획을 묻고 검증한다. 검증 실패는 오류 목록을 붙여 plan_retries번 다시 묻고, 끝내 실패하면 PlanFailed.
 
     LLM 호출 자체의 실패(타임아웃·연결·거부)는 그대로 올린다(서비스가 error 응답으로 바꾼다).
+    now는 <today> 블록의 기준 시각이다(서비스의 시계. 없으면 지금).
     """
+    moment = now if now is not None else datetime.now(UTC)
     prompt = load_prompt(PLAN_PROMPT)
     config = call_config("plan", prompt, callbacks)
     errors: list[str] = []
     for attempt in range(settings.call.plan_retries + 1):
-        messages = plan_messages(prompt, body, registry, settings, errors)
+        messages = plan_messages(prompt, body, registry, settings, errors, moment)
         try:
             plan = structured(llm, ChatPlan).invoke(messages, config)
             errors = plan_errors(plan, registry, settings.call.max_skills_per_question)
