@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -306,3 +307,125 @@ def test_git_commit_ignores_new_untracked_files() -> None:
     from eval import run_eval
 
     assert "--untracked-files=no" in inspect.getsource(run_eval.git_commit)
+
+
+# ---------------------------------------------------------------- 로컬 결과로 LangSmith 화면 값 재현(평가자 5개·사용량)
+
+
+def test_legacy_scores_are_the_langsmith_evaluators_per_row() -> None:
+    from eval.results import legacy_scores
+
+    o = out(dup="P-1", verdict="confirmed", threadSize="M8", pitch=1.25)
+    o["issue_codes"] = ["duplicate_confirmed:-"]
+    r = {"class_code": "HexBolt", "props": {"threadSize": "M8", "pitch": None}, "expected_issue_codes": ["duplicate_confirmed:-"],
+         "duplicate_of": "P-1", "duplicate_verdict": "confirmed"}
+    s = legacy_scores(o, r)
+    assert s["class_match"] == 1.0 and s["issue_f1"] == 1.0 and s["duplicate_verdict_accuracy"] == 1.0
+    assert s["prop_accuracy"] == 0.5 and s["prop:threadSize"] == 1.0 and s["prop:pitch"] == 0.0
+    assert s["no_fabrication"] == 1.0  # 정답이 null인 피치에 값을 냈다
+    assert legacy_scores(o, ref(same="P-1"))["issue_f1"] is None  # gold_kan113은 이슈 코드를 채점하지 않는다
+
+
+def test_usage_recorder_sums_tokens_from_llm_responses() -> None:
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from eval.usage import UsageRecorder, cost_usd
+
+    rec = UsageRecorder()
+    msg = AIMessage(content="", usage_metadata={"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200,
+                                                "input_token_details": {"cache_read": 400},
+                                                "output_token_details": {"reasoning": 50}})
+    rec.on_llm_end(LLMResult(generations=[[ChatGeneration(message=msg)]]))
+    rec.on_llm_end(LLMResult(generations=[[ChatGeneration(message=AIMessage(content=""))]]))  # 사용량 없는 응답
+    spent = rec.summary()
+    assert spent == {"llm_calls": 2, "input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200,
+                     "cached_tokens": 400, "reasoning_tokens": 50}
+    # Luna: 새 입력 600 × 0.10 + 캐시 400 × 0.01 + 출력 200 × 0.50 (100만 토큰당 USD)
+    assert cost_usd("openai:gpt-6-luna", spent) == pytest.approx((600 * 0.10 + 400 * 0.01 + 200 * 0.50) / 1_000_000)
+    assert cost_usd("openai:unknown-model", spent) is None
+
+
+def test_run_measured_adds_latency_and_usage_without_changing_answers(tmp_path: Path) -> None:
+    from eval.target import run_measured
+
+    llm = SchemaLLM({BaselineClassOutput: BaselineClassOutput(reason="", class_code=None)})
+    inputs = {"source_path": "data/samples/sample_24_price_notice.txt", "supplier": "SupplierD", "supplier_part_no": None}
+    measured = run_measured(inputs, deps(tmp_path, "none", llm))
+    plain = run_target(inputs, deps(tmp_path, "none", llm))
+    assert measured["latency_s"] >= 0 and measured["llm_calls"] == 0  # 가짜 모델은 LangChain 모델 콜백을 부르지 않는다
+    assert {k: measured[k] for k in ("class_code", "props", "issue_codes", "auto_action")} == \
+        {k: plain[k] for k in ("class_code", "props", "issue_codes", "auto_action")}
+
+
+def test_report_has_legacy_and_usage_sections_from_rows_only() -> None:
+    """저장된 반복 요약 없이 행만 있어도 표를 다시 계산한다(지난 결과에 지표를 더해도 다시 돌리지 않는다)."""
+    o = {**out(dup="P-1", verdict="confirmed"), "latency_s": 2.0, "llm_calls": 3, "input_tokens": 10, "output_tokens": 5,
+         "total_tokens": 15, "cost_usd": 0.001}
+    rows = to_rows([Row("e1", "s1", o, ref(same="P-1"))])
+    text = report([{"experiment": "x", "metadata": {"ontology_mode": "full"}, "required_props": REQUIRED, "rows": rows}])
+    assert "### LangSmith 평가자" in text and "| class_match | 1.00 | ↑ |" in text
+    assert "| 처리 시간 P50(초) | 2.0 | ↓ |" in text and "| 비용 USD(반복 1회) | 0.0010 | ↓ |" in text
+
+
+# ---------------------------------------------------------------- 파일 형식별 비교(같은 부품 × md·txt·xlsx·csv)
+
+
+def test_format_samples_are_the_same_part_in_four_formats() -> None:
+    """data/gold_kan113_formats: 부품 6개 × 형식 4개. 같은 부품의 정답은 형식이 달라도 같다. 사양서는 모두 운영 파서로 읽힌다."""
+    from eval.build_dataset import gold_examples
+    from registry.parsing.base import build_parsers
+
+    examples = gold_examples(PROJECT_ROOT / "data" / "gold_kan113_formats")
+    assert len(examples) == 24
+    settings = load_settings(environ=TEST_ENV, dotenv_path=None)
+    parsers = build_parsers(settings.upload, settings.split)
+    by_part: dict[str, list[dict[str, Any]]] = {}
+    for e in examples:
+        path = PROJECT_ROOT / e["inputs"]["source_path"]
+        assert parsers.parse(path), path
+        by_part.setdefault(e["metadata"]["spec"].rsplit("_", 1)[0], []).append(e)
+    assert len(by_part) == 6
+    for part, items in by_part.items():
+        assert sorted(Path(i["inputs"]["source_path"]).suffix for i in items) == [".csv", ".md", ".txt", ".xlsx"], part
+        assert len({json.dumps(i["outputs"], sort_keys=True) for i in items}) == 1, part
+
+
+def test_format_table_splits_rows_by_file_extension() -> None:
+    from eval.results import format_table
+
+    rows = to_rows([Row("e1", "fmt_a_md", out(dup="P-1", verdict="confirmed"), ref(same="P-1")),
+                    Row("e2", "fmt_a_csv", out(), ref(same="P-1"))])
+    rows[0]["source_path"], rows[1]["source_path"] = "data/x/fmt_a.md", "data/x/fmt_a.csv"
+    text = format_table([{"experiment": "x", "metadata": {"ontology_mode": "full"}, "required_props": REQUIRED, "rows": rows}])
+    assert "| ⓒ 온톨로지 전체 | csv | 1 |" in text and "| ⓒ 온톨로지 전체 | md | 1 |" in text
+    assert text.count("| ⓒ 온톨로지 전체 |") == 2
+
+
+# ---------------------------------------------------------------- 분류·기대 결과가 있는 정답(expected_route·case)
+
+
+def test_route_matches_expected_handling() -> None:
+    from eval.evaluators import route_matches
+
+    link = {"same_part_as": "P-1", "expected_route": "auto_link"}
+    assert route_matches({"auto_action": "approve", "duplicate_of": "P-1", "duplicate_verdict": "confirmed"}, link)
+    assert not route_matches({"auto_action": "approve", "duplicate_of": "P-1", "duplicate_verdict": "suspected"}, link)
+    assert route_matches({"auto_action": "approve", "duplicate_of": None}, {"same_part_as": None, "expected_route": "auto_new"})
+    assert not route_matches({"auto_action": "approve", "duplicate_of": "P-2", "duplicate_verdict": "confirmed"},
+                             {"same_part_as": None, "expected_route": "auto_new"})  # 확정 오병합
+    assert route_matches({"auto_action": "auto_hold"}, {"expected_route": "human_fix"})
+    assert not route_matches({"auto_action": "approve"}, {"expected_route": "human_reject"})
+
+
+def test_case_table_appears_only_for_the_demo_dataset() -> None:
+    from eval.results import case_table
+
+    r1 = {**ref(same="P-1"), "case": "ok", "expected_route": "auto_link"}
+    r2 = {**ref(), "case": "wrong", "expected_route": "human_reject"}
+    rows = to_rows([Row("e1", "a", out(dup="P-1", verdict="confirmed"), r1), Row("e2", "b", out(action="auto_hold"), r2)])
+    exp = {"experiment": "x", "metadata": {"ontology_mode": "full"}, "required_props": REQUIRED, "rows": rows}
+    text = case_table([exp])
+    assert "| ⓒ 온톨로지 전체 | 잘 되는 case | 1 | 1.00 |" in text and "| ⓒ 온톨로지 전체 | 잘못된 case | 1 | 1.00 |" in text
+    plain = to_rows([Row("e1", "a", out(), ref())])
+    assert case_table([{**exp, "rows": plain}]) == ""

@@ -1,0 +1,20 @@
+{
+  "source": "samples_kan113_formats/fmt_f5_dup_p00000000014_flange.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexFlangeBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 35.0,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "10.9",
+    "widthAcrossFlats": null,
+    "flangeDiameter": 25.5
+  },
+  "same_part_as": "P-00000000014",
+  "note": "[md] 플랜지볼트·전장·플랜지 경 표기, 같은 부품"
+}

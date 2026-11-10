@@ -25,7 +25,7 @@ from eval.build_dataset import DATASET  # noqa: E402
 from eval.evaluators import EVALUATORS, kan113_summary, required_by_class  # noqa: E402
 from eval.modes import MODES, eval_prompt_hashes, eval_prompt_versions, load_catalog, node_overrides  # noqa: E402
 from eval.results import RESULTS_DIR, save_results  # noqa: E402
-from eval.target import TargetDeps, run_target  # noqa: E402
+from eval.target import TargetDeps, run_measured  # noqa: E402
 from registry import dburl, eval_db  # noqa: E402
 from registry.config import Settings, get_settings  # noqa: E402
 from registry.llm.client import get_chat_model, prompt_hashes, prompt_versions  # noqa: E402
@@ -87,8 +87,8 @@ def experiment_prefix_for(settings: Settings, args: argparse.Namespace) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", nargs="+", choices=["smoke", "full", "kan113"], default=["smoke"],
-                        help="데이터셋 split(여럿 가능, 예: --split smoke kan113)")
+    parser.add_argument("--split", nargs="+", choices=["smoke", "full", "kan113", "formats", "demo"], default=["smoke"],
+                        help="데이터셋 split(여럿 가능, 예: --split smoke kan113 formats)")
     parser.add_argument("--repetitions", type=int, default=1, help="반복 수(기본 1, 발표용 수치만 3)")
     parser.add_argument("--max-concurrency", type=int, default=2)
     parser.add_argument("--dataset", default=DATASET, help=f"LangSmith 데이터셋 이름(기본 {DATASET})")
@@ -181,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
                 metadata = experiment_metadata(settings, compiled.version, args)
                 required = required_by_class(compiled)
                 results = evaluate(
-                    lambda inputs: run_target(inputs, deps), data=examples, evaluators=EVALUATORS,
+                    lambda inputs: run_measured(inputs, deps), data=examples, evaluators=EVALUATORS,
                     summary_evaluators=[kan113_summary(required)],
                     experiment_prefix=experiment_prefix_for(settings, args), metadata=metadata,
                     num_repetitions=args.repetitions, max_concurrency=args.max_concurrency, client=client)

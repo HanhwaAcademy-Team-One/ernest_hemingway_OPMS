@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113_formats/fmt_f4_dup_p00000000009_no_grade.csv",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M16",
+    "pitch": 2.0,
+    "length": 100.0,
+    "material": "SCM435",
+    "surfaceTreatment": "ZincChromate",
+    "strengthGrade": null,
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000009",
+  "note": "[csv] 강도 등급 누락(필수), 같은 부품"
+}

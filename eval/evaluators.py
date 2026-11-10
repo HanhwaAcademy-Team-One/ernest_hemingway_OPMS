@@ -100,6 +100,21 @@ def answer_wrong(out: Mapping[str, Any], ref: Mapping[str, Any]) -> bool:
     return any(not same_value(got.get(k), v) for k, v in (ref.get("props") or {}).items())
 
 
+AUTO_ROUTES = ("auto_new", "auto_link")  # 시연 데이터셋 expected_route 중 사람 없이 끝나야 하는 것
+
+
+def route_matches(out: Mapping[str, Any], ref: Mapping[str, Any]) -> bool:
+    """기대 결과(expected_route)대로 처리됐나. 자동 신규·연결은 자동 승인되고 실제 연결(registered_link)도 정답과 같아야 하고,
+    사람 검토(값 수정·반려)는 자동 승인되지 않아야 한다."""
+    route = ref.get("expected_route")
+    approved = out.get("auto_action") == "approve"
+    if route == "auto_new":
+        return approved and registered_link(out) is None
+    if route == "auto_link":
+        return approved and registered_link(out) == same_part_truth(ref)
+    return not approved
+
+
 def required_props(required: Mapping[str, list[str]], ref: Mapping[str, Any]) -> list[str]:
     """누락률의 분모: 정답 클래스의 필수 속성 중 정답 값이 null이 아닌 것. 저신뢰(정답 속성 없음)는 빠진다."""
     want: Mapping[str, Any] = ref.get("props") or {}
@@ -121,6 +136,7 @@ def kan113_metrics(outputs: list[Mapping[str, Any]], reference_outputs: list[Map
     missing = [1 for o, k in slots if (o.get("props") or {}).get(k) is None]
     held = [o for o, _ in pairs if o.get("auto_action") != "approve"]  # 결정이 없으면(검토 전 실패) 사람에게 간 것으로 센다
     passed_wrong = [1 for o, r in pairs if o.get("auto_action") == "approve" and answer_wrong(o, r)]
+    routed = [(o, r) for o, r in pairs if r.get("expected_route")]
     values = {
         "dup_precision": ratio(sum(o["duplicate_of"] == same_part_truth(r) for o, r in flagged), len(flagged)),
         "dup_recall": ratio(sum(o.get("duplicate_of") == same_part_truth(r) for o, r in truth_dup), len(truth_dup)),
@@ -129,6 +145,7 @@ def kan113_metrics(outputs: list[Mapping[str, Any]], reference_outputs: list[Map
         "required_missing_rate": ratio(len(missing), len(slots)),
         "human_review_rate": ratio(len(held), n),
         "wrong_auto_pass_rate": ratio(len(passed_wrong), n),
+        "route_match_rate": ratio(sum(route_matches(o, r) for o, r in routed), len(routed)),  # 시연 데이터셋에만
     }
     return {"results": [{"key": k, "score": v} for k, v in values.items()]}
 

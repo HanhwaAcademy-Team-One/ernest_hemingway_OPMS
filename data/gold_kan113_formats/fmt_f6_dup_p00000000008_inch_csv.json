@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113_formats/fmt_f6_dup_p00000000008_inch.csv",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M12",
+    "pitch": 1.75,
+    "length": 80.01,
+    "material": "SCM435",
+    "surfaceTreatment": "Plain",
+    "strengthGrade": "12.9",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000008",
+  "note": "[csv] 길이 3.15 inch = 80.01 mm(허용 오차 0.2 안), 같은 부품"
+}

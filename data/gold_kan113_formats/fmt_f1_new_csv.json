@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113_formats/fmt_f1_new.csv",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M8",
+    "pitch": 1.25,
+    "length": 45.0,
+    "material": "SUS316",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "A4-80",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": null,
+  "note": "[csv] 신규"
+}

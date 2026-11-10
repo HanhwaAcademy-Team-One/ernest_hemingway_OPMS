@@ -10,6 +10,7 @@ review_id가 ULID라 서로 섞이지 않고, 다음 registry eval prepare가 �
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +29,8 @@ from registry.ontology.source import OntologySource
 from registry.parsing.base import build_parsers
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
 from registry.stores.product_repo import ProductRepo
+
+from eval.usage import UsageRecorder, cost_usd
 
 
 @dataclass(frozen=True)
@@ -92,7 +95,20 @@ def _ops_for_call(deps: TargetDeps) -> tuple[OpsRepo, str, SqlOpsRepo | None]:
     return ops, str(ops_db), ops
 
 
-def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
+def run_measured(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
+    """run_target에 KAN-113 사용량(처리 시간 latency_s, LLM 응답 수, 토큰, 비용)을 더한다. run_eval이 쓴다.
+
+    처리 시간은 사양서 1건을 처리한 전체 시간(운영 DB 준비·파싱 포함)이다. LangSmith 화면의 Latency는 target 실행 시간이라 비슷하다.
+    """
+    started = time.perf_counter()
+    usage = UsageRecorder()
+    out = run_target(inputs, deps, callbacks=[usage])
+    spent = usage.summary()
+    return {**out, "latency_s": round(time.perf_counter() - started, 3), **spent,
+            "cost_usd": cost_usd(deps.settings.LLM_MODEL, spent)}
+
+
+def run_target(inputs: Mapping[str, Any], deps: TargetDeps, callbacks: list[Any] | None = None) -> dict[str, Any]:
     settings = deps.settings
     ops, ops_db, owned = _ops_for_call(deps)
     ctx = RegistryContext(
@@ -109,6 +125,8 @@ def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
     task = require(ctx.ops, "ops").get_review_task(review_id)
     assert task is not None
     config = service.run_config(ctx, task, inputs.get("supplier"), require(ctx.ontology, "ontology").current_version())
+    if callbacks:
+        config["callbacks"] = list(callbacks)  # 노드 안의 LLM 호출까지 전해진다(run_measured의 토큰 집계)
     try:
         stream = graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "values"])
         first, final, decision = scan_stream(stream)

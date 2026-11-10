@@ -34,7 +34,8 @@ log = logging.getLogger(__name__)
 
 DATASET = "spec-extraction-v0"
 GOLD_DIR = ROOT / "data" / "gold"
-ANSWER_FIELDS = ("class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict", "same_part_as")
+ANSWER_FIELDS = ("class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict", "same_part_as",
+                 "case", "expected_route")  # case·expected_route: 분류·기대 결과가 있는 정답에만
 
 
 def source_path(source: str) -> str:
@@ -42,12 +43,16 @@ def source_path(source: str) -> str:
     return f"data/{source}" if "/" in source else f"data/specs/{source}"
 
 
-def gold_examples(gold_dir: Path = GOLD_DIR) -> list[dict[str, Any]]:
+def gold_examples(gold_dir: Path = GOLD_DIR, exclude_ext: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """exclude_ext: 뺄 원본 확장자(예: ('pdf',) — 지금 브랜치가 읽지 못하는 형식)."""
     examples = []
     for path in sorted(p for p in gold_dir.glob("*.json") if not p.name.endswith(".llm.json")):
         gold = json.loads(path.read_text(encoding="utf-8"))
         if is_multi_candidate(gold):
             log.info("다중 후보 gold는 데이터셋에 넣지 않는다: %s", path.name)
+            continue
+        if gold["source"].rsplit(".", 1)[-1].lower() in exclude_ext:
+            log.info("평가에서 빼는 형식: %s", path.name)
             continue
         inputs = {**gold["inputs"], "source_path": source_path(gold["source"])}
         outputs = {k: gold[k] for k in ANSWER_FIELDS if k in gold}
@@ -61,6 +66,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--split", default="smoke")
     parser.add_argument("--dataset", default=DATASET, help=f"LangSmith 데이터셋 이름(기본 {DATASET})")
     parser.add_argument("--gold-dir", type=Path, default=GOLD_DIR, help="정답 폴더(기본 data/gold)")
+    parser.add_argument("--exclude-ext", nargs="*", default=[], help="뺄 원본 확장자(예: pdf — PDF 지원 KAN-116이 main에 들어오기 전)")
     return parser.parse_args(argv)
 
 
@@ -75,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     dataset = (client.read_dataset(dataset_name=name) if client.has_dataset(dataset_name=name)
                else client.create_dataset(name, description="가상 사양서 gold의 정답(PRD 12절)"))
     have = {e.inputs.get("source_path") for e in client.list_examples(dataset_id=dataset.id)}
-    new = [e for e in gold_examples(args.gold_dir) if e["inputs"]["source_path"] not in have]
+    new = [e for e in gold_examples(args.gold_dir, tuple(x.lower().lstrip(".") for x in args.exclude_ext)) if e["inputs"]["source_path"] not in have]
     if new:
         client.create_examples(dataset_id=dataset.id, examples=[
             schemas.ExampleCreate(inputs=e["inputs"], reference_outputs=e["outputs"], metadata=e["metadata"],

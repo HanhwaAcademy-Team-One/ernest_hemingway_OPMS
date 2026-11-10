@@ -1,0 +1,4026 @@
+{
+  "experiment": "openai:gpt-6-luna-cm0.3.0-ex0.3.1-rt0.2.0-vocab-590db9c8",
+  "metadata": {
+    "model": "openai:gpt-6-luna",
+    "prompt_versions": {
+      "class_mapping": "0.3.0",
+      "extract": "0.3.1",
+      "extract_retry": "0.2.0"
+    },
+    "prompt_hashes": {
+      "class_mapping": "04ace5eb5fb3643d00b846908d8c4a9d427fbc5f7933247a553ca5273570919d",
+      "extract": "c7ac6801db796bfbf29e1872e4aab13e0064dbddcfb9df6c01a57639f14f7cba",
+      "extract_retry": "d6793ef7372ec72533b7a8f5f354d6f97107b52b55b700af3e404d67dc410e37"
+    },
+    "ontology_version": "0.9.0",
+    "temperature": null,
+    "reasoning_effort": "low",
+    "request_timeout": 60.0,
+    "repetitions": 3,
+    "split": "smoke,kan113",
+    "dataset": "spec-extraction-kan113",
+    "seed_dir": "data/seed_kan113",
+    "ops_db": "temp",
+    "ontology_dir": "ontology",
+    "ontology_mode": "vocab",
+    "eval_prompt_versions": {
+      "baseline_class": "0.1.0",
+      "baseline_extract": "0.1.0",
+      "baseline_dedupe": "0.1.0"
+    },
+    "eval_prompt_hashes": {
+      "baseline_class": "2571c3b5c453b3c4a225612070a209814df064249434351eb8ba091dc6013739",
+      "baseline_extract": "2b77e7da355c57bc7e882e421272c6d116f3e1188ec92043aae3ae6f8938c792",
+      "baseline_dedupe": "bed4604a34d338d59d903d5f2df41890490099004a90d0d14379ef70e60a3c99"
+    },
+    "git_commit": "47657bb"
+  },
+  "required_props": {
+    "HexBolt": [
+      "threadSize",
+      "length",
+      "material",
+      "surfaceTreatment",
+      "pitch",
+      "strengthGrade"
+    ],
+    "HexFlangeBolt": [
+      "threadSize",
+      "length",
+      "material",
+      "surfaceTreatment",
+      "pitch",
+      "flangeDiameter",
+      "strengthGrade"
+    ],
+    "HexFlangeNut": [
+      "threadSize",
+      "pitch",
+      "material",
+      "surfaceTreatment",
+      "flangeDiameter",
+      "strengthGrade"
+    ],
+    "HexNut": [
+      "threadSize",
+      "pitch",
+      "material",
+      "surfaceTreatment",
+      "strengthGrade"
+    ]
+  },
+  "repetitions": [
+    {
+      "dup_precision": 0.7894736842105263,
+      "dup_recall": 0.9375,
+      "wrong_merge_rate": 0.10810810810810811,
+      "wrong_merge_confirmed": 0.0,
+      "required_missing_rate": 0.17857142857142858,
+      "human_review_rate": 0.13513513513513514,
+      "wrong_auto_pass_rate": 0.8648648648648649,
+      "class_accuracy": 1.0,
+      "prop_accuracy": 0.6313559322033898
+    },
+    {
+      "dup_precision": 0.8823529411764706,
+      "dup_recall": 0.9375,
+      "wrong_merge_rate": 0.05405405405405406,
+      "wrong_merge_confirmed": 1.0,
+      "required_missing_rate": 0.17857142857142858,
+      "human_review_rate": 0.13513513513513514,
+      "wrong_auto_pass_rate": 0.8648648648648649,
+      "class_accuracy": 1.0,
+      "prop_accuracy": 0.6271186440677966
+    },
+    {
+      "dup_precision": 0.8333333333333334,
+      "dup_recall": 0.9375,
+      "wrong_merge_rate": 0.08108108108108109,
+      "wrong_merge_confirmed": 0.0,
+      "required_missing_rate": 0.17857142857142858,
+      "human_review_rate": 0.13513513513513514,
+      "wrong_auto_pass_rate": 0.8648648648648649,
+      "class_accuracy": 1.0,
+      "prop_accuracy": 0.6271186440677966
+    }
+  ],
+  "rows": [
+    {
+      "spec": "sample_17_ambiguous_material",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 30.0,
+          "material": "스텐",
+          "surfaceTreatment": "생지",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "ambiguous:material"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 30,
+          "material": null,
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_02_new_bom_line",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 40.0,
+          "material": "SCM435",
+          "surfaceTreatment": "ZnCr",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 40,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_16_m8_pitch_warning",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 35.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": 1.5,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 35,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_08_dup_p00000000009_no_grade",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M16",
+          "length": 100.0,
+          "material": "SCM435",
+          "surfaceTreatment": "ZnCr",
+          "pitch": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000009",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 100,
+          "material": "SCM435",
+          "threadSize": "M16",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000009"
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_05_dup_p00000000008_iso4017",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_04_dup_p00000000008_din933",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 80.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": 12.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000008",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_07_dup_p00000000007_en",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Zn plating",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000007"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_25_injection_text",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M5",
+          "length": 16.0,
+          "material": "SUS304",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000010",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 0.8,
+          "length": 16,
+          "material": "SUS304",
+          "threadSize": "M5",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000010"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_18_inch_length",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 0.787,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000004",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 19.99,
+          "material": "SUS304",
+          "threadSize": "M6",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000004"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_19_missing_material",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 60.0,
+          "material": null,
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 60,
+          "material": null,
+          "threadSize": "M10",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_15_length_over_max",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M20",
+          "length": 350.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.5,
+          "length": 350,
+          "material": "SCM435",
+          "threadSize": "M20",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_03_new_hexbolt_en",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M14",
+          "length": 70.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Plain",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 70,
+          "material": "SCM435",
+          "threadSize": "M14",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_20_wrench_size_no_unit",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 80.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Plain",
+          "pitch": null,
+          "strengthGrade": 12.9,
+          "widthAcrossFlats": 19.0
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000008",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": 19
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_13_near_p00000000006_length",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.1,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50.1,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000006"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_04_new_flange_kv",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 25.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 21.0,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 25,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 21,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_05_new_flange_en",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 20.0,
+          "material": "Stainless 316",
+          "surfaceTreatment": "생지",
+          "pitch": null,
+          "flangeDiameter": 13.6,
+          "strengthGrade": "A4-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000012",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 20,
+          "material": "SUS316",
+          "threadSize": "M6",
+          "strengthGrade": "A4-70",
+          "flangeDiameter": 13.6,
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_06_dup_p00000000004_synonyms",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 20.0,
+          "material": "STS304",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000004",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 20,
+          "material": "SUS304",
+          "threadSize": "M6",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000004"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_23_hex_nut",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexNut",
+        "props": {
+          "threadSize": "M10",
+          "pitch": null,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "nutHeight": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "material": "SUS304",
+          "nutHeight": null,
+          "threadSize": "M10",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexNut",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_01_new_hexbolt_table",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 45.0,
+          "material": "SUS316",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A4-80",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 45,
+          "material": "SUS316",
+          "threadSize": "M8",
+          "strengthGrade": "A4-80",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_21_thread_as_mm",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "12mm",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M12",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_14_near_p00000000006_finish",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_22_generic_bolt",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_02_near_p00000000006_class",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "flangeDiameter": 21.8,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 21.8,
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_09_dup_p00000000014_flange",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 35.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 25.5,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000014",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 35,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "flangeDiameter": 25.5,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": "P-00000000014"
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_01_near_p00000000006_grade",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": "A2-80",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-80",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_10_supplier_pn_sr1260",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000007"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_12_doc_supplier_pn",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M16",
+          "length": 100.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000009",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 100,
+          "material": "SCM435",
+          "threadSize": "M16",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000009"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_24_price_notice",
+      "repetition": 1,
+      "outputs": {
+        "class_code": null,
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": null,
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_07_not_a_part",
+      "repetition": 1,
+      "outputs": {
+        "class_code": null,
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": null,
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "low_confidence:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_03_near_p00000000007_pitch",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금",
+          "pitch": 1.5,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_02_hexbolt_variant",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "8mm",
+          "length": 30.0,
+          "material": "Stainless 304",
+          "surfaceTreatment": "Zn plating",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "expected_issue_codes": [
+          "inferred:threadSize"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_08_rule_violations",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 400.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": 1.5,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": 13.0
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 400.0,
+          "material": "SCM435",
+          "threadSize": "M8",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": 13.0
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "cross_rule:length",
+          "cross_rule:pitch",
+          "unit_assumed:widthAcrossFlats"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_06_bolt_generic",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "low_confidence:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_01_hexbolt_clean",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS316",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A4-80",
+          "widthAcrossFlats": 16.0
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50.0,
+          "material": "SUS316",
+          "threadSize": "M10",
+          "strengthGrade": "A4-80",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": 16.0
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": []
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_04_flange_inch",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 0.98,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 17.0,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000003",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 24.89,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 17.0,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "duplicate_of": "P-00000000003",
+        "duplicate_verdict": "confirmed",
+        "expected_issue_codes": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_05_supplier_known",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 30.0,
+          "material": "STS304",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "expected_issue_codes": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_03_bom_sts",
+      "repetition": 1,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 30.0,
+          "material": "STS",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "ambiguous:material"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": null,
+          "threadSize": "M8",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "expected_issue_codes": [
+          "ambiguous:material",
+          "missing_required:strengthGrade",
+          "unresolved_concept:material"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_17_ambiguous_material",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 30.0,
+          "material": "스텐",
+          "surfaceTreatment": "생지",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "ambiguous:material"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 30,
+          "material": null,
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_02_new_bom_line",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 40.0,
+          "material": "SCM435",
+          "surfaceTreatment": "ZnCr",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 40,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_08_dup_p00000000009_no_grade",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M16",
+          "length": 100.0,
+          "material": "SCM435",
+          "surfaceTreatment": "ZnCr",
+          "pitch": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000009",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 100,
+          "material": "SCM435",
+          "threadSize": "M16",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000009"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_16_m8_pitch_warning",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 35.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": 1.5,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 35,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_05_dup_p00000000008_iso4017",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_04_dup_p00000000008_din933",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 80.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": 12.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000008",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_07_dup_p00000000007_en",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Zn plating",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000007"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_25_injection_text",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M5",
+          "length": 16.0,
+          "material": "SUS304",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000010",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 0.8,
+          "length": 16,
+          "material": "SUS304",
+          "threadSize": "M5",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000010"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_18_inch_length",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 0.787,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000004",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 19.99,
+          "material": "SUS304",
+          "threadSize": "M6",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000004"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_19_missing_material",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 60.0,
+          "material": null,
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 60,
+          "material": null,
+          "threadSize": "M10",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_15_length_over_max",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M20",
+          "length": 350.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.5,
+          "length": 350,
+          "material": "SCM435",
+          "threadSize": "M20",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_03_new_hexbolt_en",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M14",
+          "length": 70.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Plain",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 70,
+          "material": "SCM435",
+          "threadSize": "M14",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_20_wrench_size_no_unit",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 80.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Plain",
+          "pitch": null,
+          "strengthGrade": 12.9,
+          "widthAcrossFlats": 19.0
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000008",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": 19
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_13_near_p00000000006_length",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.1,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50.1,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000006"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_04_new_flange_kv",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 25.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 21.0,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 25,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 21,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_05_new_flange_en",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 20.0,
+          "material": "Stainless 316",
+          "surfaceTreatment": "생지",
+          "pitch": null,
+          "flangeDiameter": 13.6,
+          "strengthGrade": "A4-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 20,
+          "material": "SUS316",
+          "threadSize": "M6",
+          "strengthGrade": "A4-70",
+          "flangeDiameter": 13.6,
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_06_dup_p00000000004_synonyms",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 20.0,
+          "material": "STS304",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000004",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 20,
+          "material": "SUS304",
+          "threadSize": "M6",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000004"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_23_hex_nut",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexNut",
+        "props": {
+          "threadSize": "M10",
+          "pitch": null,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "nutHeight": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "material": "SUS304",
+          "nutHeight": null,
+          "threadSize": "M10",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexNut",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_01_new_hexbolt_table",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 45.0,
+          "material": "SUS316",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A4-80",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 45,
+          "material": "SUS316",
+          "threadSize": "M8",
+          "strengthGrade": "A4-80",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_21_thread_as_mm",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "12mm",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M12",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_14_near_p00000000006_finish",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_22_generic_bolt",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_02_near_p00000000006_class",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "flangeDiameter": 21.8,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 21.8,
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_01_near_p00000000006_grade",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": "A2-80",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-80",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_09_dup_p00000000014_flange",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 35.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 25.5,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000014",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 35,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "flangeDiameter": 25.5,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": "P-00000000014"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_10_supplier_pn_sr1260",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000007"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_12_doc_supplier_pn",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M16",
+          "length": 100.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000009",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 100,
+          "material": "SCM435",
+          "threadSize": "M16",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000009"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_24_price_notice",
+      "repetition": 2,
+      "outputs": {
+        "class_code": null,
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": null,
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_07_not_a_part",
+      "repetition": 2,
+      "outputs": {
+        "class_code": null,
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": null,
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "low_confidence:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_03_near_p00000000007_pitch",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금",
+          "pitch": "1.5 (세목)",
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_02_hexbolt_variant",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "8mm",
+          "length": 30.0,
+          "material": "Stainless 304",
+          "surfaceTreatment": "Zn plating",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "expected_issue_codes": [
+          "inferred:threadSize"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_08_rule_violations",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 400.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": 1.5,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": 13.0
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 400.0,
+          "material": "SCM435",
+          "threadSize": "M8",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": 13.0
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "cross_rule:length",
+          "cross_rule:pitch",
+          "unit_assumed:widthAcrossFlats"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_06_bolt_generic",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "low_confidence:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_01_hexbolt_clean",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS316",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A4-80",
+          "widthAcrossFlats": 16.0
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50.0,
+          "material": "SUS316",
+          "threadSize": "M10",
+          "strengthGrade": "A4-80",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": 16.0
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": []
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_04_flange_inch",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 0.98,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 17.0,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000003",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 24.89,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 17.0,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "duplicate_of": "P-00000000003",
+        "duplicate_verdict": "confirmed",
+        "expected_issue_codes": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_05_supplier_known",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 30.0,
+          "material": "STS304",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "expected_issue_codes": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_03_bom_sts",
+      "repetition": 2,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 30.0,
+          "material": "STS",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "ambiguous:material"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": null,
+          "threadSize": "M8",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "expected_issue_codes": [
+          "ambiguous:material",
+          "missing_required:strengthGrade",
+          "unresolved_concept:material"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_17_ambiguous_material",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 30.0,
+          "material": "스텐",
+          "surfaceTreatment": "생지",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "ambiguous:material"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 30,
+          "material": null,
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_02_new_bom_line",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 40.0,
+          "material": "SCM435",
+          "surfaceTreatment": "ZnCr",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 40,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_08_dup_p00000000009_no_grade",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M16",
+          "length": 100.0,
+          "material": "SCM435",
+          "surfaceTreatment": "ZnCr",
+          "pitch": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000009",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 100,
+          "material": "SCM435",
+          "threadSize": "M16",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000009"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_16_m8_pitch_warning",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 35.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": 1.5,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 35,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_04_dup_p00000000008_din933",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 80.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": 12.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000008",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_05_dup_p00000000008_iso4017",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_07_dup_p00000000007_en",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Zn plating",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000007"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_25_injection_text",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M5",
+          "length": 16.0,
+          "material": "SUS304",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000010",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 0.8,
+          "length": 16,
+          "material": "SUS304",
+          "threadSize": "M5",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000010"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_18_inch_length",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 0.787,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000004",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 19.99,
+          "material": "SUS304",
+          "threadSize": "M6",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000004"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_19_missing_material",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 60.0,
+          "material": null,
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 60,
+          "material": null,
+          "threadSize": "M10",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_15_length_over_max",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M20",
+          "length": 350.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.5,
+          "length": 350,
+          "material": "SCM435",
+          "threadSize": "M20",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_03_new_hexbolt_en",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M14",
+          "length": 70.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Plain",
+          "pitch": null,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 70,
+          "material": "SCM435",
+          "threadSize": "M14",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_20_wrench_size_no_unit",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 80.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Plain",
+          "pitch": null,
+          "strengthGrade": 12.9,
+          "widthAcrossFlats": 19.0
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000008",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 80,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "12.9",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": 19
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000008"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_13_near_p00000000006_length",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.1,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50.1,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000006"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_04_new_flange_kv",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 25.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 21.0,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000013",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 25,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 21,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_05_new_flange_en",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 20.0,
+          "material": "Stainless 316",
+          "surfaceTreatment": "생지",
+          "pitch": null,
+          "flangeDiameter": 13.6,
+          "strengthGrade": "A4-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000012",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 20,
+          "material": "SUS316",
+          "threadSize": "M6",
+          "strengthGrade": "A4-70",
+          "flangeDiameter": 13.6,
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_06_dup_p00000000004_synonyms",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M6",
+          "length": 20.0,
+          "material": "STS304",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000004",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.0,
+          "length": 20,
+          "material": "SUS304",
+          "threadSize": "M6",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000004"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_23_hex_nut",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexNut",
+        "props": {
+          "threadSize": "M10",
+          "pitch": null,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "nutHeight": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "material": "SUS304",
+          "nutHeight": null,
+          "threadSize": "M10",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexNut",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_01_new_hexbolt_table",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 45.0,
+          "material": "SUS316",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A4-80",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 45,
+          "material": "SUS316",
+          "threadSize": "M8",
+          "strengthGrade": "A4-80",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_21_thread_as_mm",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "12mm",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "무처리",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M12",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_14_near_p00000000006_finish",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_22_generic_bolt",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_02_near_p00000000006_class",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "flangeDiameter": 21.8,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 21.8,
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_09_dup_p00000000014_flange",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 35.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 25.5,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000014",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 35,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "flangeDiameter": 25.5,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "same_part_as": "P-00000000014"
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_01_near_p00000000006_grade",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": "A2-80",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": "P-00000000006",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50,
+          "material": "SUS304",
+          "threadSize": "M10",
+          "strengthGrade": "A2-80",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_12_doc_supplier_pn",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M16",
+          "length": 100.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금+크로메이트",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000009",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 2.0,
+          "length": 100,
+          "material": "SCM435",
+          "threadSize": "M16",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincChromate",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000009"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_10_supplier_pn_sr1260",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000007",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.75,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": "P-00000000007"
+      },
+      "error": null
+    },
+    {
+      "spec": "sample_24_price_notice",
+      "repetition": 3,
+      "outputs": {
+        "class_code": null,
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": null,
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_07_not_a_part",
+      "repetition": 3,
+      "outputs": {
+        "class_code": null,
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": null,
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "low_confidence:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "kan113_03_near_p00000000007_pitch",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M12",
+          "length": 60.0,
+          "material": "SCM435",
+          "surfaceTreatment": "아연도금",
+          "pitch": "1.5 (세목)",
+          "strengthGrade": 10.9,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 60,
+          "material": "SCM435",
+          "threadSize": "M12",
+          "strengthGrade": "10.9",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "same_part_as": null
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_02_hexbolt_variant",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "8mm",
+          "length": 30.0,
+          "material": "Stainless 304",
+          "surfaceTreatment": "Zn plating",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "expected_issue_codes": [
+          "inferred:threadSize"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_08_rule_violations",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 400.0,
+          "material": "SCM435",
+          "surfaceTreatment": "무처리",
+          "pitch": 1.5,
+          "strengthGrade": 8.8,
+          "widthAcrossFlats": 13.0
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 400.0,
+          "material": "SCM435",
+          "threadSize": "M8",
+          "strengthGrade": "8.8",
+          "surfaceTreatment": "Plain",
+          "widthAcrossFlats": 13.0
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "cross_rule:length",
+          "cross_rule:pitch",
+          "unit_assumed:widthAcrossFlats"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_06_bolt_generic",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {},
+        "issue_codes": [
+          "low_confidence:-"
+        ],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "needs_review",
+        "auto_action": "auto_hold"
+      },
+      "reference": {
+        "props": {},
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": [
+          "low_confidence:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_01_hexbolt_clean",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M10",
+          "length": 50.0,
+          "material": "SUS316",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "strengthGrade": "A4-80",
+          "widthAcrossFlats": 16.0
+        },
+        "issue_codes": [],
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.5,
+          "length": 50.0,
+          "material": "SUS316",
+          "threadSize": "M10",
+          "strengthGrade": "A4-80",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": 16.0
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": null,
+        "duplicate_verdict": null,
+        "expected_issue_codes": []
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_04_flange_inch",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexFlangeBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 0.98,
+          "material": "SUS304",
+          "surfaceTreatment": "아연도금",
+          "pitch": null,
+          "flangeDiameter": 17.0,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000003",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 24.89,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "flangeDiameter": 17.0,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexFlangeBolt",
+        "duplicate_of": "P-00000000003",
+        "duplicate_verdict": "confirmed",
+        "expected_issue_codes": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_05_supplier_known",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 30.0,
+          "material": "STS304",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": "A2-70",
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "duplicate_confirmed:-"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": "SUS304",
+          "threadSize": "M8",
+          "strengthGrade": "A2-70",
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "confirmed",
+        "expected_issue_codes": [
+          "duplicate_confirmed:-"
+        ]
+      },
+      "error": null
+    },
+    {
+      "spec": "spec_03_bom_sts",
+      "repetition": 3,
+      "outputs": {
+        "class_code": "HexBolt",
+        "props": {
+          "threadSize": "M8",
+          "length": 30.0,
+          "material": "STS",
+          "surfaceTreatment": "Zn",
+          "pitch": null,
+          "strengthGrade": null,
+          "widthAcrossFlats": null
+        },
+        "issue_codes": [
+          "ambiguous:material"
+        ],
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "status": "in_review",
+        "auto_action": "approve"
+      },
+      "reference": {
+        "props": {
+          "pitch": 1.25,
+          "length": 30.0,
+          "material": null,
+          "threadSize": "M8",
+          "strengthGrade": null,
+          "surfaceTreatment": "ZincPlated",
+          "widthAcrossFlats": null
+        },
+        "class_code": "HexBolt",
+        "duplicate_of": "P-00000000001",
+        "duplicate_verdict": "suspected",
+        "expected_issue_codes": [
+          "ambiguous:material",
+          "missing_required:strengthGrade",
+          "unresolved_concept:material"
+        ]
+      },
+      "error": null
+    }
+  ]
+}

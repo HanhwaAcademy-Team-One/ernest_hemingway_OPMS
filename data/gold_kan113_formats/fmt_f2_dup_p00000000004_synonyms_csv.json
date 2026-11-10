@@ -1,0 +1,19 @@
+{
+  "source": "samples_kan113_formats/fmt_f2_dup_p00000000004_synonyms.csv",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "HexBolt",
+  "props": {
+    "threadSize": "M6",
+    "pitch": 1.0,
+    "length": 20.0,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincPlated",
+    "strengthGrade": "A2-70",
+    "widthAcrossFlats": null
+  },
+  "same_part_as": "P-00000000004",
+  "note": "[csv] 동의어 표기(6각볼트·STS304·Zn), 같은 부품"
+}
