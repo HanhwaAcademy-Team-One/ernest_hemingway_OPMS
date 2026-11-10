@@ -89,7 +89,7 @@ export default function PartsPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
-      <PageHeader title="부품 목록 및 상세 사양" sub="검토를 거쳐 등록된 부품과 협력사 품번, 연결 문서를 조회하고 표준 JSON으로 내보냅니다.">
+      <PageHeader title="부품 목록 및 상세 사양">
         <div className="px-space-md py-space-xs rounded bg-surface-container-low flex flex-col items-end">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">검색 결과</span>
           <span className="font-tabular-data text-headline-sm text-primary font-bold">{data?.total ?? '-'} <span className="font-body-sm text-body-sm font-normal text-on-surface-variant">개</span></span>

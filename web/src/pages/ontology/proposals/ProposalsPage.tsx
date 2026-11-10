@@ -7,7 +7,7 @@ import { listProposals } from '../../../api/client';
 import type { OntologyProposalPage, OntologyProposalSummary, OntologyProposalView } from '../../../contract.gen';
 import { Button, ErrorBanner, PageHeader, asError, type ShownError } from '../../../components/ui';
 import { Badge, dash, when } from '../common';
-import { APPLY_BY_CLI, DECISION_LABEL, PREVIOUS_DECISION, STATUS_BADGE, STATUS_FILTERS, UNVERIFIED, proposalPath } from './proposalText';
+import { DECISION_LABEL, PREVIOUS_DECISION, STATUS_BADGE, STATUS_FILTERS, UNVERIFIED, proposalPath } from './proposalText';
 
 type Status = OntologyProposalView['status'];
 const FILTER_STATUSES = STATUS_FILTERS.map(([s]) => s).filter((s): s is Status => s !== null);
@@ -85,8 +85,7 @@ export default function ProposalsPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-space-xl">
-      <PageHeader tag="ONTOLOGY" title="온톨로지 제안"
-        sub={`문서에서 받은 온톨로지 변경 제안. 관계 그래프를 보고 등록 승인·반려를 판단합니다. ${APPLY_BY_CLI}`} />
+      <PageHeader tag="ONTOLOGY" title="온톨로지 제안" />
       <ErrorBanner error={error} />
 
       <div role="group" aria-label="상태" className="flex items-center gap-space-xs flex-wrap">

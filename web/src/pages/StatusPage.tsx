@@ -32,7 +32,7 @@ export default function StatusPage() {
           </span>
         </div>
       )}
-      <PageHeader title="처리 현황" sub="문서를 올리고, 처리 상태와 검토할 문서를 한 곳에서 봅니다.">
+      <PageHeader title="처리 현황">
         <button type="button" onClick={refresh} className={btnClass('soft')}>
           <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
         </button>
