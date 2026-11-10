@@ -19,6 +19,7 @@ from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import ProposalDeps
 
 if TYPE_CHECKING:
+    from registry.auth import AuthService
     from registry.chat.service import ChatService
 
 # 온톨로지 제안 프롬프트(llm/prompts/ontology_proposal.md, CR-003 U3b). 멱등 키(proposal_key)의 prompt_version을 여기서 읽는다
@@ -53,6 +54,11 @@ class ApiServices:
     # 수명 주기(app.py)가 chat_settings.enabled일 때만 만들고, chat_executor는 챗봇 전용 스레드 풀이다(파이프라인 Runner와 따로)
     chat: ChatService | None = None
     chat_executor: ChatExecutor | None = None
+    # 로그인(KAN-124). 수명 주기(app.py)가 만든다. None이면 /api/v1과 me는 모두 401이다(닫힌 쪽으로 실패).
+    # 테스트는 conftest 픽스처가 로그인 확인을 바꿔 끼우고, 로그인 자체를 보는 테스트만 이 값을 넣는다
+    auth: AuthService | None = None
+    # 로그인 동시 계산 게이트(settings.auth.max_concurrent_logins). auth와 함께 만든다
+    login_gate: ConcurrencyGate | None = None
 
 
 def services(request: Request) -> ApiServices:

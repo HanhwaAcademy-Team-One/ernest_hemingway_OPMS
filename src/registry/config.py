@@ -304,6 +304,45 @@ class ProposalReviewSettings(_Section):
         return self
 
 
+class ScryptSettings(_Section):
+    """새로 만드는 비밀번호 해시의 scrypt 파라미터(KAN-124). 해시 문자열에 파라미터를 함께 적으므로 값을 바꿔도
+    예전 해시는 그대로 검증된다. 운영 값은 OWASP Password Storage Cheat Sheet의 scrypt 권고(N=2^17, r=8, p=1)다."""
+
+    n: int = Field(ge=2, strict=True)  # CPU·메모리 비용(2의 거듭제곱). 메모리 ≈ 128 × r × n 바이트
+    r: int = Field(ge=1, strict=True)
+    p: int = Field(ge=1, strict=True)
+
+    @model_validator(mode="after")
+    def _power_of_two(self) -> ScryptSettings:
+        if self.n & (self.n - 1):
+            raise ValueError("auth.scrypt.n은 2의 거듭제곱이어야 한다")
+        return self
+
+
+class AuthSettings(_Section):
+    """로그인(KAN-124, docs/changes/KAN-124-auth.md). 처음 정한 값이고 운영하며 조정한다.
+    세션은 서버 메모리에 있다(uvicorn workers 1 전제, app.py). 재시작하면 모두 다시 로그인한다."""
+
+    cookie_name: str = Field(pattern=r"^__Host-[A-Za-z0-9_]+$")  # __Host-: Secure·Path=/·Domain 없음을 브라우저가 강제한다
+    session_idle_minutes: int = Field(ge=1, strict=True)  # 마지막 요청 뒤 이만큼 지나면 만료
+    session_absolute_hours: int = Field(ge=1, strict=True)  # 로그인 뒤 이만큼 지나면 요청이 있어도 만료
+    max_sessions: int = Field(ge=1, strict=True)  # 메모리 세션 수 상한. 넘으면 가장 오래 쓰지 않은 세션부터 버린다
+    max_failures_per_user: int = Field(ge=1, strict=True)  # (계정 이름, 주소) 하나의 실패 상한(구간 안). 넘으면 그 주소에서 그 이름이 잠긴다
+    max_failures_per_account: int = Field(ge=1, strict=True)  # 계정 이름 하나의 모든 주소 합계 상한(여러 주소로 나눈 시도)
+    max_failures_per_ip: int = Field(ge=1, strict=True)  # 주소 하나의 실패 상한. 회사망은 여럿이 한 주소라 크게
+    failure_window_seconds: int = Field(ge=1, strict=True)  # 실패를 세는 구간이자 잠금 시간
+    max_tracked_keys: int = Field(ge=1, strict=True)  # 실패를 세는 이름·주소 수 상한(메모리). 넘으면 오래된 것부터 버린다
+    max_concurrent_logins: int = Field(ge=1, strict=True)  # 동시에 해시를 계산하는 로그인 수. 넘으면 429(기다리지 않는다)
+    password_min_length: int = Field(ge=8, strict=True)  # CLI가 계정을 만들거나 비밀번호를 바꿀 때 검사
+    scrypt: ScryptSettings
+
+    @model_validator(mode="after")
+    def _absolute_covers_idle(self) -> AuthSettings:
+        if self.session_absolute_hours * 60 < self.session_idle_minutes:
+            raise ValueError("auth.session_absolute_hours가 session_idle_minutes보다 짧다")
+        return self
+
+
 class PartSearchSettings(_Section):
     """부품 속성 검색(CR-005 4.4절). 처음 정한 값이고 운영하며 조정한다. 계약 경계(contracts.SEARCH_SCHEMA_*)를 넘지 않는다."""
 
@@ -387,6 +426,7 @@ class Settings(_Section):
     review_queue: ReviewQueueSettings
     postgres: PostgresSettings  # CR-009 G9·G10
     job: JobSettings  # CR-009 G23~G25
+    auth: AuthSettings  # KAN-124
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_PROJECT: str = "parts-registry-dev"
@@ -404,10 +444,20 @@ class Settings(_Section):
     REGISTER_MODE: RegisterMode = "commit"
     REGISTRY_BACKEND: str = ""
     SOURCE_STORE_DIR: str = "data/uploads"  # CR-006. 원본 보관 위치(상대면 PROJECT_ROOT 기준). 검증은 context.check_source_store_dir
+    # KAN-124. 로그인 계정 파일(상대면 PROJECT_ROOT 기준). git 밖(.gitignore data/auth/)이고 `registry auth` 명령만 쓴다
+    AUTH_USERS_FILE: str = "data/auth/users.json"
+    # KAN-124. 배포 서버의 공개 호스트 이름(포트 없이, 예: opms.example.com). 비면 settings.yaml의 allowed_hosts만 받는다.
+    # settings.yaml은 개발·배포가 같이 쓰므로 배포 주소는 환경 변수로 더한다(api/guards.py)
+    PUBLIC_HOST: Annotated[str, Field(pattern=rf"^(?:{_GUARD_HOST})?$")] = ""
 
     def source_store_dir(self) -> Path:
         """원본 보관 위치. 절대 경로면 그대로, 상대 경로면 PROJECT_ROOT 기준(resolve하지 않는다)."""
         path = Path(self.SOURCE_STORE_DIR)
+        return path if path.is_absolute() else PROJECT_ROOT / path
+
+    def auth_users_file(self) -> Path:
+        """로그인 계정 파일. 절대 경로면 그대로, 상대 경로면 PROJECT_ROOT 기준."""
+        path = Path(self.AUTH_USERS_FILE)
         return path if path.is_absolute() else PROJECT_ROOT / path
 
     @model_validator(mode="after")

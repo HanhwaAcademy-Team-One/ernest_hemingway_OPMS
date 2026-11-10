@@ -72,7 +72,9 @@
   Studio(langgraph dev)는 .env.studio로만 돌린다.
 - API 요청 스레드에서 체크포인터를 읽지 않는다. 검토 화면 데이터는 운영 DB review_payload에서 읽는다.
 - .env와 비밀 값을 커밋하거나 출력하지 않는다.
-- 뼈대 단계에서 Docling, 인증을 추가하지 않는다. PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
+- 뼈대 단계에서 Docling을 추가하지 않는다. 인증은 KAN-124(팀장 승인 11/10)의 범위(계정 파일 + 메모리 세션 + /api/v1 전체 로그인,
+  docs/changes/KAN-124-auth.md)로만 둔다: 계정·세션을 운영 DB에 두지 않고, 회원가입·SSO·JWT를 더하지 않는다. 본문에 reviewer를 받는
+  새 경로는 auth_guard.bind_reviewer를 거친다(test_auth_api가 라우트 목록으로 확인한다). PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
   Neo4j는 부품·온톨로지의 정본으로 남는다. 운영 DB 코드에서 방언(sqlite·postgresql)으로 분기하는 곳은 dburl.py·SqlOpsRepo의 엔진 생성·
   context.py 조립·schema.py뿐이다. 새 표·열·인덱스는 모델·Alembic 개정·(기존 SQLite 파일용) 고정 DDL 표를 함께 바꾼다.
   web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
@@ -145,6 +147,8 @@
 - 평가: uv run registry eval prepare && uv run python eval/run_eval.py --split smoke
 - 계약 생성: uv run registry contracts export && pnpm --dir web gen:types
 - API: uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload (http://127.0.0.1:8000/api/health)
+- 로그인 계정(KAN-124, 화면을 쓰려면 먼저 하나 만든다): uv run registry auth add-user 이름 [--role admin] / passwd 이름 / disable 이름 /
+  enable 이름 / list. 공개 배포는 deploy/README.md(HTTPS, PUBLIC_HOST, --proxy-headers)
 - 데모 백엔드(Step 10부터, Neo4j·LLM 없이): REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1
 - 웹: pnpm --dir web install / pnpm --dir web dev(/api를 127.0.0.1:8000의 데모 백엔드·실제 API로 넘김, 다른 포트면 REGISTRY_API_URL) /
   pnpm --dir web typecheck / pnpm --dir web lint / pnpm --dir web test / pnpm --dir web build

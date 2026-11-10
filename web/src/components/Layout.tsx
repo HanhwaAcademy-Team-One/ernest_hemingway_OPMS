@@ -6,6 +6,7 @@ import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
 import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
+import UserMenu from './auth/UserMenu';
 import ChatDock from './chat/ChatDock';
 import { Icon, ToastProvider, usePolling } from './ui';
 import logoUrl from '../assets/opms-mark.svg';
@@ -292,6 +293,7 @@ export default function Layout() {
           </div>
         </form>
         <div className="flex items-center gap-space-sm shrink-0">
+          <UserMenu />
         </div>
       </header>
 

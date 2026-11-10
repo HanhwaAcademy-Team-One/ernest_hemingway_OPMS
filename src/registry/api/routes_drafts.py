@@ -6,11 +6,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
-from registry.api import requests
+from registry.api import auth_guard, requests
+from registry.api.auth_guard import CurrentUser
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES, ApiException
 from registry.api.runner import JobKind
 from registry.api.views import PayloadOutdated, check_payload_version
+from registry.auth import AuthUser
 from registry.contracts import (
     CONTRACT_VERSION, ActionView, ApplyIn, ApproveIn, ContractModel, DraftEditsIn, DraftView, RecheckIn, RejectIn,
     SetClassIn,
@@ -41,8 +43,9 @@ def get_draft(svc: Services, review_id: str) -> DraftView:
 
 
 @router.patch("/drafts/{review_id}", response_model=DraftView, summary="A-05 수정 저장(재개하지 않음)")
-def save_draft_edits(svc: Services, review_id: str, body: DraftEditsIn) -> DraftView:
+def save_draft_edits(svc: Services, user: CurrentUser, review_id: str, body: DraftEditsIn) -> DraftView:
     """옛 버전 payload면 저장하기 전에 409로 멈춘다(쓰고 나서 응답만 실패하지 않게)."""
+    body = auth_guard.bind_reviewer(body, user)  # KAN-124. 검토자는 로그인 사용자
     try:
         check_payload_version(*requests.review_of(svc, review_id))
         requests.save_edits(svc, review_id, body.edits, body.reviewer, body.review_round)
@@ -51,37 +54,39 @@ def save_draft_edits(svc: Services, review_id: str, body: DraftEditsIn) -> Draft
         raise _outdated(exc) from exc
 
 
-def _resume(svc: ApiServices, review_id: str, kind: JobKind, body: ContractModel, response: Response) -> ActionView:
+def _resume(svc: ApiServices, user: AuthUser, review_id: str, kind: JobKind, body: ContractModel,
+            response: Response) -> ActionView:
+    body = auth_guard.bind_reviewer(body, user)  # KAN-124. 검토자는 로그인 사용자(A-06·A-07·A-12·A-13·A-19)
     view, status = requests.resume(svc, review_id, kind, body.model_dump(mode="json"))
     response.status_code = status
     return view
 
 
 @router.post("/drafts/{review_id}/apply", status_code=202, response_model=ActionView, summary="A-12 서버에 반영(edit)")
-def apply_draft(svc: Services, review_id: str, body: ApplyIn, response: Response) -> ActionView:
-    return _resume(svc, review_id, "apply", body, response)
+def apply_draft(svc: Services, user: CurrentUser, review_id: str, body: ApplyIn, response: Response) -> ActionView:
+    return _resume(svc, user, review_id, "apply", body, response)
 
 
 @router.post("/drafts/{review_id}/approve", status_code=202, response_model=ActionView, summary="A-06 승인")
-def approve_draft(svc: Services, review_id: str, body: ApproveIn, response: Response) -> ActionView:
-    return _resume(svc, review_id, "approve", body, response)
+def approve_draft(svc: Services, user: CurrentUser, review_id: str, body: ApproveIn, response: Response) -> ActionView:
+    return _resume(svc, user, review_id, "approve", body, response)
 
 
 @router.post("/drafts/{review_id}/reject", status_code=202, response_model=ActionView, summary="A-07 반려")
-def reject_draft(svc: Services, review_id: str, body: RejectIn, response: Response) -> ActionView:
-    return _resume(svc, review_id, "reject", body, response)
+def reject_draft(svc: Services, user: CurrentUser, review_id: str, body: RejectIn, response: Response) -> ActionView:
+    return _resume(svc, user, review_id, "reject", body, response)
 
 
 @router.post("/drafts/{review_id}/class", status_code=202, response_model=ActionView, summary="A-13 클래스 지정")
-def set_draft_class(svc: Services, review_id: str, body: SetClassIn, response: Response) -> ActionView:
-    return _resume(svc, review_id, "class", body, response)
+def set_draft_class(svc: Services, user: CurrentUser, review_id: str, body: SetClassIn, response: Response) -> ActionView:
+    return _resume(svc, user, review_id, "class", body, response)
 
 
 @router.post("/drafts/{review_id}/recheck", status_code=202, response_model=ActionView,
              summary="A-19 중복 다시 확인(recheck)")
-def recheck_draft(svc: Services, review_id: str, body: RecheckIn, response: Response) -> ActionView:
+def recheck_draft(svc: Services, user: CurrentUser, review_id: str, body: RecheckIn, response: Response) -> ActionView:
     """값은 그대로 두고 dedupe부터 다시 돌아 다음 라운드로 멈춘다. 저장분을 버리지 않는다(CR-004 D6·D8)."""
-    return _resume(svc, review_id, "recheck", body, response)
+    return _resume(svc, user, review_id, "recheck", body, response)
 
 
 @router.get("/actions/{action_id}", response_model=ActionView, summary="A-16 재개 작업 결과")

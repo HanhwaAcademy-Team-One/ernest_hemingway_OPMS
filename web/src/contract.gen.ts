@@ -14,6 +14,7 @@ export interface RegistryApi {
   ProposalDecisionIn?: ProposalDecisionIn;
   SplitDecisionIn?: SplitDecisionIn;
   ChatAskIn?: ChatAskIn;
+  LoginIn?: LoginIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -28,6 +29,7 @@ export interface RegistryApi {
   ApiError?: ApiError;
   Health?: Health;
   OntologyProposalView?: OntologyProposalView;
+  MeView?: MeView;
   ReviewQueuePage?: ReviewQueuePage;
   ReviewHistoryView?: ReviewHistoryView;
   SearchPropertyView?: SearchPropertyView;
@@ -262,6 +264,16 @@ export interface ChatTurnIn {
 export interface ChatReference {
   kind: "part" | "review" | "document" | "proposal" | "ontology_version";
   value: string;
+}
+/**
+ * POST /api/auth/login 본문.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "LoginIn".
+ */
+export interface LoginIn {
+  username: string;
+  password: string;
 }
 /**
  * review 노드가 interrupt(payload)로 내보내는 값.
@@ -997,6 +1009,16 @@ export interface ErrorBody {
 export interface Health {
   status: "ok";
   contract_version: "5";
+}
+/**
+ * 로그인 사용자(POST /api/auth/login, GET /api/auth/me 응답). 비밀번호 해시·세션 토큰은 싣지 않는다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "MeView".
+ */
+export interface MeView {
+  username: string;
+  role: "admin" | "reviewer";
 }
 /**
  * A-21. 쪽은 in_review 검토 건의 DocumentView(review_reasons·recheck를 채운 것).

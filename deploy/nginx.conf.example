@@ -1,0 +1,46 @@
+# OPMS 공개 시연 배포 예시(KAN-124). 아직 실제 서버에서 검증하지 않았다(deploy/README.md '검증 상태').
+# opms.example.com과 인증서 경로를 바꿔 /etc/nginx/conf.d/opms.conf로 쓴다.
+# 같은 출처: / 는 웹 빌드(web/dist), /api/ 는 FastAPI(127.0.0.1:8000). 쿠키 로그인과 요청 출처 검사(BUG-006)가 같은 출처를 전제한다.
+# /docs·/redoc·/openapi.json은 /api 밖이라 프록시하지 않는다(밖에서 열리지 않는다).
+
+server {
+    listen 80;
+    server_name opms.example.com;
+    # 인증서 발급(HTTP-01)만 받고 나머지는 HTTPS로 보낸다. HTTP로는 로그인 화면도 열지 않는다
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name opms.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/opms.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/opms.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+
+    # settings.yaml api.body_limit의 가장 큰 경로(A-26 묶음 업로드 52,000,000바이트)와 맞춘다. 경로별 상한은 앱이 다시 건다
+    client_max_body_size 52m;
+
+    root /srv/opms/web/dist;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        # uvicorn --proxy-headers가 이 값으로 scheme을 https로 바꿔야 같은 출처 비교(Origin)가 맞는다. 빠지면 쓰기가 모두 403
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 클라이언트가 보낸 X-Forwarded-For를 잇지 않고 덮어쓴다(로그인 시도 제한의 주소를 꾸며 내지 못하게)
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_read_timeout 120s;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+}

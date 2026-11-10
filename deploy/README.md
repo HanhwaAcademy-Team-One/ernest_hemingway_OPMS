@@ -1,0 +1,40 @@
+# 공개 시연 배포(KAN-124)
+
+EC2 한 대에 Nginx(HTTPS) → FastAPI(127.0.0.1:8000) → PostgreSQL·Neo4j(127.0.0.1)로 올리는 절차다.
+설계와 이유는 `docs/changes/KAN-124-auth.md`.
+
+## 검증 상태
+
+- **서버에서 검증하지 않았다.** 11/10 기준 시연 서버가 없다. 아래 순서와 `nginx.conf.example`은 설계에 맞춰 쓴 것이다.
+- 서버 없이 확인한 것: Nginx 뒤처럼 `X-Forwarded-Proto: https`를 붙인 쓰기 요청이 요청 출처 검사를 통과하고,
+  머리가 빠지면 403이 나는 것(`tests/unit/test_auth_api.py::test_writes_pass_the_origin_check_behind_an_https_proxy`).
+
+## 순서
+
+1. **보안 그룹**: 들어오는 것은 443·80(인증서 발급과 HTTPS로 보내기)만 연다. 22(SSH)는 관리자 주소만.
+   8000·5432·7474·7687·7688은 열지 않는다(docker-compose가 127.0.0.1에만 묶는다).
+2. **인증서**: 도메인이 있으면 certbot `--webroot -w /var/www/certbot -d 도메인`. 도메인이 없으면 Let's Encrypt IP 인증서
+   (2026-01부터 일반 제공, 유효 약 6일이라 갱신 후크가 필요하다). HTTPS가 안 되면 **로그인 화면을 공개하지 않는다**.
+3. **웹 빌드**: `pnpm --dir web install && pnpm --dir web build --base=/` 후 `web/dist`를 `/srv/opms/web/dist`로.
+   `vite.config.ts`의 `base: './'`(미리보기 단일 HTML용)는 `/review/…` 같은 깊은 주소에서 자산 경로가 깨지므로 배포는 `--base=/`로 빌드한다.
+4. **환경 변수**(`.env`, 커밋하지 않는다): 평소 값에 더해 `PUBLIC_HOST=도메인`(포트 없이). 계정 파일 위치를 바꾸려면 `AUTH_USERS_FILE`.
+5. **계정**: `uv run registry auth add-user 이름 --role admin` (비밀번호 12자 이상, 화면에 보이지 않게 두 번).
+   검토자는 `--role reviewer`(기본). 끄기 `disable`, 비밀번호 바꾸기 `passwd`, 목록 `list`. 서버를 켠 채로 써도 된다.
+6. **API**: `uv run uvicorn registry.api.app:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1`
+   (workers는 1. 세션이 서버 메모리에 있다). 재시작하면 모두 다시 로그인한다.
+   `--forwarded-allow-ips`는 Nginx 주소(127.0.0.1)만 둔다. `*`로 두면 누구나 `X-Forwarded-For`를 꾸며 로그인 잠금을 피한다.
+7. **Nginx**: `nginx.conf.example`을 고쳐 넣고 `nginx -t && systemctl reload nginx`.
+
+## 확인(서버를 띄운 뒤, 회사망 PC에서)
+
+- `http://도메인`이 `https://`로 넘어가고 인증서 경고가 없다
+- 로그인하지 않고 `https://도메인/api/v1/documents`가 401 `UNAUTHENTICATED`
+- `https://도메인/docs`·`/openapi.json`이 API 문서를 보이지 않는다(웹 화면으로 떨어진다)
+- `http://공인IP:8000`, `:7474`에 닿지 않는다
+- 로그인 → 업로드 → 처리 → 검토 → 승인 → 원본 내려받기 → 로그아웃 → 뒤로 가기로 열리지 않음
+- 검토자(reviewer) 계정으로 온톨로지 제안 판단이 403 `FORBIDDEN_ROLE`
+- 같은 PC에서 같은 아이디로 비밀번호를 5번 틀리면 그 PC에서 10분 동안 429 `LOGIN_THROTTLED`(다른 PC는 로그인된다)
+
+## 끝난 뒤
+
+시연이 끝나면 계정을 `disable`하고 보안 그룹의 443·80을 닫는다. 과금 리소스(EC2, 탄력적 IP)를 정리한다.

@@ -42,6 +42,8 @@ import type {
   UploadBatchView
 } from '../contract.gen';
 
+import { notifyUnauthenticated } from '../lib/authEvents';
+
 const BASE = import.meta.env.VITE_API_BASE || '/api/v1';
 
 export class ApiError extends Error {
@@ -74,6 +76,7 @@ async function request<T>(method: Method, path: string, body?: RequestBody, sign
     signal
   });
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);
+  if (res.status === 401) notifyUnauthenticated(); // KAN-124. 로그인이 끝났다: 관문이 로그인 화면으로 바꾼다
   if (!res.ok) throw new ApiError(res.status, errorOf(data));
   return data as T;
 }
@@ -187,6 +190,7 @@ export function dispositionFilename(header: string | null): string | null {
 /** 바이트 응답(attachment)을 받는다. 실패면 JSON 오류 본문으로 ApiError를 던져 기존 배너·토스트로 보인다 */
 async function requestBlob(path: string): Promise<Download> {
   const res = await fetch(BASE + path);
+  if (res.status === 401) notifyUnauthenticated(); // KAN-124
   if (!res.ok) {
     const data: unknown = await res.json().catch(() => null);
     throw new ApiError(res.status, errorOf(data));
