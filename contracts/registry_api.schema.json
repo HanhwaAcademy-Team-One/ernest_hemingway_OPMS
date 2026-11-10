@@ -835,6 +835,7 @@
       "properties": {
         "screen": {
           "enum": [
+            "upload",
             "review_queue",
             "review",
             "documents",

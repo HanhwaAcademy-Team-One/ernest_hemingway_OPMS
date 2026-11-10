@@ -228,12 +228,13 @@ def test_skill_time_limit_turns_into_an_error_result() -> None:
     assert out.outcome == "error" and "제한 시간" in out.answer
 
 
-def test_unsupported_plan_lists_registered_skills_without_running_any() -> None:
-    skill = StubSkill("demo", found(), description="등록 부품 목록을 조회한다. 클래스로 좁힌다.")
+def test_unsupported_plan_shows_one_short_example_line_without_running_any() -> None:
+    skill = StubSkill("demo", found(), description="등록 부품 목록을 조회한다. 클래스로 좁힌다.", suggestion="등록 부품 목록 보여줘")
     svc, llm = make([skill], [plan_of("unsupported")])
     out = ask(svc, "오늘 날씨 어때?")
     assert out.outcome == "unsupported" and out.skill_ids == [] and skill.calls == []
-    assert "- 등록 부품 목록을 조회한다." in out.answer and "클래스로 좁힌다" not in out.answer
+    assert out.answer.endswith("이렇게 물어보세요: ‘등록 부품 목록 보여줘’") and "클래스로 좁힌다" not in out.answer
+    assert "지금 물어볼 수 있는 것" not in out.answer and len(out.answer.splitlines()) == 2
     assert out.answer_source_ids == ["system_policy:unsupported"] and llm.calls[ChatAnswerDraft] == 0
     assert out.facts == [] and out.links == [] and out.navigate is None
 
@@ -241,7 +242,21 @@ def test_unsupported_plan_lists_registered_skills_without_running_any() -> None:
 def test_clarify_plan_is_ambiguous_with_a_code_sentence() -> None:
     svc, _ = make([StubSkill("demo", found())], [plan_of("clarify")])
     out = ask(svc, "그거")
-    assert out.outcome == "ambiguous" and out.answer_source_ids == ["system_policy:clarify"] and "구체적으로" in out.answer
+    assert out.outcome == "ambiguous" and out.answer_source_ids == ["system_policy:clarify"] and "대상" in out.answer
+    assert "이렇게 물어보세요: ‘demo 알려줘’" in out.answer
+
+
+def test_example_count_comes_from_settings_and_skips_ones_that_repeat_the_question() -> None:
+    skills = [StubSkill(f"s{i}", found(), suggestion=f"{i}번 질문 알려줘") for i in range(1, 6)]
+    unsupported = [plan_of("unsupported")]
+    svc, _ = make(skills, unsupported)
+    assert ask(svc, "날씨?").answer.endswith("‘1번 질문 알려줘’ · ‘2번 질문 알려줘’ · ‘3번 질문 알려줘’")
+    svc, _ = make(skills, unsupported, settings=settings_with(call={"suggestion_count": 1}))
+    assert ask(svc, "날씨?").answer.endswith("이렇게 물어보세요: ‘1번 질문 알려줘’")
+    svc, _ = make(skills, unsupported)
+    assert "1번 질문 알려줘" not in ask(svc, "1번 질문 알려줘").answer  # 질문과 겹치는 예시는 건너뛴다
+    svc, _ = make(skills, unsupported)
+    assert ask(svc, "1번 질문 알려줘").answer.endswith("‘2번 질문 알려줘’ · ‘3번 질문 알려줘’ · ‘4번 질문 알려줘’")
 
 
 def test_plan_failure_is_an_error_response_and_runs_no_skill() -> None:
@@ -334,6 +349,46 @@ def test_explicit_request_with_many_targets_asks_again_instead_of_guessing() -> 
     assert out.outcome == "ambiguous" and out.navigate is None and len(out.links) == 2
     assert "부품 P-00000000001, 부품 P-00000000002" in out.answer and llm.calls[ChatAnswerDraft] == 0
     assert out.answer_source_ids == ["system_policy:navigation_ambiguous"]
+
+
+OPEN = "open_screen"
+
+
+def test_open_screen_link_wins_over_other_skills_links_for_direct_navigation() -> None:
+    """이동 요청이면 open_screen이 만든 링크 하나가 이동 대상이다. 같은 질문의 다른 스킬 링크가 여럿 있어도 되묻지 않는다."""
+    guide = StubSkill("site_guide", found(links=[link("검토 대기 화면 열기", "review_queue"), link("처리 현황 화면 열기", "documents")]))
+    opener = StubSkill(OPEN, found(facts=[fact("이동 대상", "메인")], links=[link("메인 화면 열기", "upload")]))
+    svc, llm = make([guide, opener], [plan_of(calls=[("site_guide", "{}"), (OPEN, "{}")], nav=True)], ["이동 대상은 메인입니다."])
+    out = ask(svc, "메인 페이지로 이동해줘")
+    assert out.navigate == ChatLinkTarget(screen="upload", id=None) and out.outcome == "found"
+    assert len(out.links) == 3 and out.answer.endswith("해당 화면으로 이동합니다.")
+    assert "아래 버튼" not in out.answer  # 바로 이동하므로 버튼 안내를 붙이지 않는다
+
+
+def test_open_screen_alone_navigates_and_without_request_only_gives_a_button() -> None:
+    opener = StubSkill(OPEN, found(facts=[fact("이동 대상", "검토 대기")], links=[link("검토 대기 화면 열기", "review_queue")]))
+    svc, _ = make([opener], [plan_of(calls=[(OPEN, "{}")], nav=True)], ["이동 대상은 검토 대기입니다."])
+    assert ask(svc, "검토 대기 화면 열어줘").navigate == ChatLinkTarget(screen="review_queue", id=None)
+    svc, _ = make([opener], [plan_of(calls=[(OPEN, "{}")], nav=False)], ["이동 대상은 검토 대기입니다."])
+    out = ask(svc, "검토 대기 화면은 어디야?")
+    assert out.navigate is None and len(out.links) == 1
+
+
+def test_open_screen_with_two_targets_asks_again() -> None:
+    opener = StubSkill(OPEN, found(links=[link("rv-0003 검토 화면 열기", "review", ULID_REVIEW), link("메인 화면 열기", "upload")]))
+    svc, llm = make([opener], [plan_of(calls=[(OPEN, "{}")], nav=True)])
+    out = ask(svc, "둘 다 열어줘")
+    assert out.outcome == "ambiguous" and out.navigate is None and llm.calls[ChatAnswerDraft] == 0
+    assert "rv-0003 검토 화면 열기, 메인 화면 열기" in out.answer
+
+
+def test_open_screen_without_a_found_target_never_borrows_another_skills_link() -> None:
+    """요청한 대상을 못 찾았는데(empty) 다른 스킬이 링크 하나를 냈다고 그리로 이동하지 않는다."""
+    missing = StubSkill(OPEN, outcome_result("empty", "대상을 찾지 못했습니다."))
+    other = StubSkill("site_guide", found(links=[link("검토 대기 화면 열기", "review_queue")]))
+    svc, _ = make([missing, other], [plan_of(calls=[(OPEN, "{}"), ("site_guide", "{}")], nav=True)])
+    out = ask(svc, "rv-0099 열어줘")
+    assert out.navigate is None
 
 
 def test_failed_lookup_never_navigates() -> None:
@@ -473,16 +528,16 @@ def default_registry_or_skip() -> SkillRegistry:
     return skills.build_default_registry()
 
 
-def test_factory_default_registry_is_the_twelve_skills() -> None:
+def test_factory_default_registry_is_the_thirteen_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 12
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 13 and "open_screen" in reg.ids()
 
 
 # ---------------------------------------------------------------------------- 데모 LLM
 
 DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema", "ontology_versions",
-            "ontology_proposals", "review_queue", "review_detail", "documents", "document_status"}
+            "ontology_proposals", "review_queue", "review_detail", "documents", "document_status", "open_screen"}
 PLAN = load_demo_plan()
 
 
@@ -518,6 +573,41 @@ def test_demo_plan_refuses_writes_weather_prices_and_injection(question: str) ->
 
 def test_demo_plan_clarifies_when_nothing_matches() -> None:
     assert demo_plan("음...").intent == "clarify"
+
+
+@pytest.mark.parametrize("question, args", [
+    ("메인 페이지로 이동해줘", {"screen": "upload"}),
+    ("처음 화면 열어줘", {"screen": "upload"}),
+    ("검토 대기 화면 열어줘", {"screen": "review_queue"}),
+    ("처리 현황 화면으로 가줘", {"screen": "documents"}),
+    ("등록 부품 목록 화면 열어줘", {"screen": "parts"}),
+    ("스키마 버전 화면 열어줘", {"screen": "ontology_versions"}),
+    ("온톨로지 제안 화면 열어줘", {"screen": "ontology_proposals"}),
+    ("rv-0003 열어줘", {"screen": "review", "ref": "rv-0003"}),
+    ("rv-0003 검토 화면 열어줘", {"screen": "review", "ref": "rv-0003"}),
+    ("P-00000000001 부품 화면으로 이동해줘", {"screen": "part", "ref": "P-00000000001"}),
+    ("doc-0010 분할 확인 화면 열어줘", {"screen": "document_split", "ref": "doc-0010"}),
+])
+def test_demo_plan_opens_screens_with_open_screen_and_wants_navigation(question: str, args: dict[str, Any]) -> None:
+    plan = demo_plan(question)
+    assert args_of(plan) == [("open_screen", args)] and plan.wants_navigation is True
+
+
+@pytest.mark.parametrize("question, skill", [
+    ("검토 대기 알려줘", "review_queue"),
+    ("rv-0003 승인할 수 있어?", "review_detail"),
+    ("처리 현황 알려줘", "documents"),
+    ("검토 대기는 어디서 확인해?", "review_queue"),  # 이동 요청이 아니므로 open_screen이 아니다
+])
+def test_demo_plan_keeps_information_questions_off_open_screen(question: str, skill: str) -> None:
+    plan = demo_plan(question)
+    assert [c.skill_id for c in plan.calls] == [skill] and plan.wants_navigation is False
+
+
+def test_demo_plan_open_screen_takes_the_review_from_history_for_follow_ups() -> None:
+    history = [{"question": "rv-0003 상태 알려줘", "skill_ids": ["review_detail"], "references": [{"kind": "review", "value": ULID_REVIEW}]}]
+    assert args_of(demo_plan("그 건 검토 화면 열어줘", history)) == [("open_screen", {"screen": "review", "ref": ULID_REVIEW})]
+    assert demo_plan("그 건 검토 화면 열어줘").intent == "clarify"  # 이어 받을 참조가 없으면 지어내지 않는다
 
 
 def test_demo_plan_detects_explicit_navigation_only() -> None:

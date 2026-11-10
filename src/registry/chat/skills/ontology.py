@@ -38,7 +38,7 @@ class OntologySchemaSkill(ReadSkill[OntologySchemaArgs]):
         skill_id="ontology_schema",
         description="온톨로지 스키마를 알려 준다: 클래스(정의·상위·핵심 속성), 속성(자료형·단위·필수 여부·허용 범위), 개념, 규칙. "
                     "한 클래스가 어떤 속성을 가지는지, 어떤 값이 허용되는지, 어떤 규칙이 있는지 묻는 질문에 쓴다. 버전을 주지 않으면 현재 버전이다.",
-        input_schema=OntologySchemaArgs, data_kinds=("ontology",))
+        suggestion="볼트 클래스 속성 알려줘", input_schema=OntologySchemaArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologySchemaArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_schema", "온톨로지 스키마")
@@ -159,7 +159,7 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
         skill_id="ontology_versions",
         description="sync로 기록된 온톨로지 버전의 목록, 현재 버전, 버전 한 건의 요약(적용 시각·클래스/속성/개념 수·반영된 제안)을 알려 준다. "
                     "지금 규칙 버전이 무엇인지, 어떤 버전이 있는지 묻는 질문에 쓴다.",
-        input_schema=OntologyVersionsArgs, data_kinds=("ontology",))
+        suggestion="현재 온톨로지 버전 알려줘", input_schema=OntologyVersionsArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologyVersionsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_versions", "온톨로지 버전")
@@ -249,7 +249,7 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
         skill_id="ontology_proposals",
         description="문서에서 받은 온톨로지 변경 제안의 목록(상태·대상 클래스·기준 버전·검사 결과 수)을 알려 준다. "
                     "판단 대기 제안이 몇 건인지, 어떤 제안이 있는지 묻는 질문에 쓴다. 제안을 승인하거나 반영하지는 못한다.",
-        input_schema=OntologyProposalsArgs, data_kinds=("ontology",))
+        suggestion="온톨로지 제안 목록 알려줘", input_schema=OntologyProposalsArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologyProposalsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_proposals", "온톨로지 제안")

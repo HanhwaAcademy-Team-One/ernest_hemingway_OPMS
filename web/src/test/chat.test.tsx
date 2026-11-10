@@ -365,6 +365,18 @@ describe('이동', () => {
     expect(dialog()).toBeVisible();
   });
 
+  it('메인 화면(upload) navigate는 /upload로 바로 이동한다', async () => {
+    const user = userEvent.setup();
+    const target = { screen: 'upload', id: null } as const;
+    stubChat(ok({ ...out('navigate'), navigate: target, links: [{ label: '메인 화면 열기', target }] }));
+    renderChat('/documents');
+    await openChat(user);
+    await ask(user, '메인 페이지로 이동해줘');
+    await screen.findByRole('link', { name: /메인 화면 열기/ });
+    expect(path()).toBe('/upload');
+    expect(dialog()).toBeVisible();
+  });
+
   it('navigate가 없으면 링크가 있어도 이동하지 않는다', async () => {
     const user = userEvent.setup();
     stubChat(ok(out('found')), ok(out('ambiguous')));

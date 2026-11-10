@@ -1,6 +1,6 @@
 """스킬 기반 타입(PRD-chatbot 5절). 스킬은 ChatReadSource로 읽고 SkillResult를 돌려주는 읽기 전용 조회다.
 
-- SkillSpec: 계획 LLM이 보는 설명과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
+- SkillSpec: 계획 LLM이 보는 설명, 사용자에게 보이는 짧은 예시 질문(suggestion)과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
 - SkillContext: 실행에 필요한 읽기 통로·환경·행 수 상한·시계(테스트에서 고정한다)
 - SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다
 - SkillGuard: 이후 보안 검토 확장 지점(before에서 거절, after에서 결과 가공)
@@ -24,6 +24,8 @@ from registry.contracts import (
 SKILL_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
 DESCRIPTION_MIN_CHARS = 10  # 계획 LLM이 읽는 설명의 길이 범위(사람이 검토한 문장)
 DESCRIPTION_MAX_CHARS = 400
+SUGGESTION_MIN_CHARS = 1  # 사용자에게 보이는 짧은 예시 질문의 길이 범위
+SUGGESTION_MAX_CHARS = 28
 
 
 class SkillSpec(BaseModel):
@@ -33,6 +35,7 @@ class SkillSpec(BaseModel):
 
     skill_id: str = Field(pattern=SKILL_ID_PATTERN)  # 등록부에서 유일
     description: str = Field(min_length=DESCRIPTION_MIN_CHARS, max_length=DESCRIPTION_MAX_CHARS)  # 계획 LLM이 보는 설명
+    suggestion: str = Field(min_length=SUGGESTION_MIN_CHARS, max_length=SUGGESTION_MAX_CHARS)  # 사용자에게 보이는 짧은 예시 질문
     input_schema: type[BaseModel]  # model_config extra="forbid" 필수(등록부가 검사한다)
     data_kinds: tuple[ChatSourceKind, ...]
     max_rows: int | None = Field(default=None, ge=1)  # None이면 SkillContext.max_rows(settings.skills.default_max_rows)

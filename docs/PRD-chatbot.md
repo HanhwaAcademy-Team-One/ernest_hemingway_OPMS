@@ -29,6 +29,7 @@ src/registry/chat/
     parts.py           # class_tree, parts_list, part_detail, part_search
     ontology.py        # ontology_schema, ontology_versions, ontology_proposals
     progress.py        # review_queue, review_detail, documents, document_status
+    navigate.py        # open_screen (화면 하나로 이동하는 링크를 정확히 하나 만든다)
   guide_data.py        # data/chat/site_guide.yaml 로더(사람이 검토한 안내)
   planning.py          # ChatPlan 스키마, 계획 호출·검증·재시도
   answering.py         # ChatAnswerDraft 스키마, 답 호출, 코드 문장(fallback)
@@ -74,6 +75,7 @@ ChatEnvironment = Literal["development", "evaluation", "production"]
 ChatVerification = Literal["server_authoritative", "human_reviewed"]
 ChatOutcome = Literal["found", "empty", "unsupported", "ambiguous", "error"]
 ChatScreen = Literal[
+    "upload",  # 메인(처음) 화면. 웹 경로 /upload (KAN-118에서 더한 하위 호환 추가. 계약 버전 "5" 유지)
     "review_queue", "review", "documents", "document_split",
     "parts", "part", "ontology_versions", "ontology_version",
     "ontology_proposals", "ontology_proposal",
@@ -183,6 +185,7 @@ call:
   answer_max_chars: 800
   answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
   answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
+  suggestion_count: 3         # 범위 밖·모호·인사 답이 보여 주는 예시 질문 수(스킬 등록 순서에서 앞쪽부터, 질문과 겹치면 건너뜀)
 executor:
   max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
   queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY
@@ -233,6 +236,7 @@ class ChatReadSource(Protocol):
 class SkillSpec(BaseModel):                      # frozen
     skill_id: str                                # ^[a-z][a-z0-9_]*$, 등록부에서 유일
     description: str                             # 계획 LLM이 보는 설명(사람이 검토한 문장, 10~400자)
+    suggestion: str                              # 사용자에게 보이는 짧은 예시 질문(필수, 1~28자). 예 "검토 대기 알려줘". 특정 데이터가 있다고 단정하지 않는 일반적인 문장
     input_schema: type[BaseModel]                # model_config extra="forbid" 필수
     data_kinds: tuple[ChatSourceKind, ...]
     max_rows: int | None = None                  # None이면 settings.skills.default_max_rows
@@ -279,7 +283,7 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
 - 링크는 대상의 존재를 `ChatReadSource`로 확인한 경우에만 만든다. 식별자는 ULID(review_id·doc_id)다.
 - 문서 원문 전체, 원본 바이트, 내부 체크포인트, 운영 DB 원시 행, 문서에서 읽은 협력사 품번은 결과에 넣지 않는다. 온톨로지 제안 문장(라벨·정의·표기)은 화면에 보이는 답에만 쓴다.
 
-**1차 스킬 12개** (id: 인자 → 내용)
+**1차 스킬 13개** (id: 인자 → 내용). 등록 순서가 곧 예시 질문(`suggestion`)의 순서다.
 
 | id | 인자 | 내용 |
 |---|---|---|
@@ -295,6 +299,7 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
 | `review_detail` | `review_ref` | 검토 건 상태·이슈·승인 가능 여부·차단 사유·허용 조치, 링크 `review` |
 | `documents` | `status?`, `plan_state?`, `page=1` | 문서 목록과 처리 상태 |
 | `document_status` | `doc_ref` | 문서 한 건: 단계·실패 사유·분할안(plan_state, 후보 목록, 추천·대안·허용 조치), 링크 `documents`·`document_split` |
+| `open_screen` | `screen`, `ref?` | 화면 하나를 여는 링크를 **정확히 하나** 만든다(KAN-118). `screen`은 `upload`(메인·홈·처음·업로드)·`review_queue`·`documents`·`parts`·`ontology_versions`·`ontology_proposals`(목록, `ref` 없이 바로 링크)와 `review`·`document_split`·`part`·`ontology_version`·`ontology_proposal`(상세, `ref`는 review_ref·doc_ref·part_no·version·proposal_id). 상세는 `ChatReadSource`로 **존재를 확인한 경우에만** 링크를 만든다(없으면 `empty`+이유, `ref`가 없으면 `ambiguous`로 되묻기). 표시 번호는 resolve로 ULID로 바꿔서만 링크에 쓴다(원칙 13). 결과는 사실 하나("이동 대상: 검토 대기")와 링크 하나, 출처 하나(`system_policy:open_screen` 또는 대상의 종류)다 |
 
 ## 6. 서비스 흐름 {#chat-service}
 
@@ -319,10 +324,11 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
    - **답 문장은 그 자체로 읽히는 한두 문장이다**(웹은 채팅에서 표와 사실 목록을 그리지 않는다. 응답의 `facts`·`tables`는 서버의 값 대조와 평가가 쓴다). 마크다운·표·글머리표 없이 핵심 값 몇 개만 말하고(사실은 `answer_preview_facts`개까지, 표는 첫 열 값을 `answer_preview_rows`개까지) 나머지는 "외 N건"으로 줄인다. "아래 표"·"표 '…'에 N행"처럼 **표를 가리키는 문구를 쓰지 않는다**. `links`가 있을 때만 "자세한 내용은 아래 버튼으로 해당 화면에서 볼 수 있습니다."로 이동 버튼을 한 문장으로 안내한다(링크가 없으면 쓰지 않는다. LLM 문장에 없으면 코드가 붙이고, 링크 없이 버튼을 말하거나 표를 가리키는 LLM 문장은 버리고 코드 문장으로 대신한다).
    - **값 대조**(`verify.py`, 순수 함수): 답 문장에서 숫자가 들어간 토큰(품번·ULID·숫자·날짜)을 뽑아 facts·tables의 값·라벨, 질문 문자열에 모두 있어야 한다. 하나라도 없으면 LLM 문장을 버리고 **코드 문장**으로 대신한다. "외 N건"의 N처럼 **코드가 계산한 파생 값**(표 행 수, 미리 보기 밖 행·사실 수. `answering.derived_values`)은 허용 집합에 명시적으로 더한다. LLM 문장 속 임의 숫자를 허용하지 않는다.
    - found의 **코드 문장**은 사실 몇 개와 표의 첫 열 값 몇 개만 말한다. 예: "검토 대기 전체: 9. 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건." `ambiguous` 코드 문장은 후보 표의 첫 열 값을 몇 개 보여 주고 어느 것인지 되묻는다("아래 후보"로 가리키지 않는다).
-   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬 설명(`capabilities`)을 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**(`chitchat`은 인사 + "지금 물어볼 수 있는 것", `unsupported`는 "도와드릴 수 없습니다" + 같은 안내)으로 대신한다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
+   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬의 짧은 예시 질문 전체(`capabilities`, `SkillSpec.suggestion`)를 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**으로 대신한다. 코드 문장은 짧은 한두 문장 + **예시 질문 한 줄**이다: `chitchat`은 "안녕하세요. 부품 등록 시스템의 조회 도우미예요.", `unsupported`는 "조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.", `clarify`(`ambiguous`)는 "무엇을 알고 싶은지 정하기 어려워요. 대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요." 다음 줄에 `이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘rv-0003 승인할 수 있어?’ · ‘클래스 계층 알려줘’` 꼴로 보인다. 예시는 `call.suggestion_count`개이고, **결정적으로** 고른다(스킬 등록 순서에서 앞쪽부터, 스킬마다 예시가 하나라 같은 스킬을 반복하지 않고, 질문과 겹치는 예시(같거나 한쪽이 다른 쪽을 포함)는 건너뛴다). 긴 스킬 설명(`description`)은 사용자 답에 나오지 않는다. 예시 속 숫자는 코드 문장에만 쓰이고 found 답의 값 대조 허용 집합에는 들어가지 않는다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
    - `empty`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다.
    - 코드 문장도 `system_policy` 출처를 `answer_source_ids`에 붙인다.
 5. **이동**: `wants_navigation`이 참이고, 스킬 결과 links의 target이 중복 제거 후 정확히 하나일 때만 `navigate`를 채운다. 아니면 `null`(버튼만). 대상이 여럿이고 이동 의도가 있으면 `outcome="ambiguous"`로 되묻는다.
+   **`open_screen` 우선(KAN-118)**: 명시적 이동 요청("열어줘·이동해줘")은 계획이 `site_guide`가 아니라 `open_screen`을 고르고 `wants_navigation=true`로 낸다. `wants_navigation`이 참이고 계획에 `open_screen` 호출이 있으면, 같은 질문의 다른 스킬 링크가 함께 있어도 **`open_screen`이 만든 링크만** 이동 대상 후보로 본다(그 target이 정확히 하나면 `navigate`, 둘 이상이면 되묻기, 없으면 이동하지 않음 — 다른 스킬의 링크로 대신 이동하지 않는다). 바로 이동하면 답 문장 끝에 "해당 화면으로 이동합니다."를 붙이고 "아래 버튼" 안내는 쓰지 않는다. 화면의 위치·사용법을 묻는 말("검토 대기는 어디서 확인해?")은 이동 요청이 아니라 `site_guide`(버튼만)다.
 6. **응답 조립**: `ChatAskOut`. `environment`는 설정값이고, `production`이 아니면 `NON_PRODUCTION_DATA` 경고를 붙인다. `skill_ids`는 실제 실행한 id, `references`는 병합한 참조값.
 
 원칙: 승인 가능 여부·허용 조치·점수·판정은 LLM이 아니라 서버 값(스킬이 투영한 값)만 쓴다. LLM confidence로 분기하지 않는다.

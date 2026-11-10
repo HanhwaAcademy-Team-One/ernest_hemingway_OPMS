@@ -10,10 +10,10 @@ import pytest
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 
 from registry.chat.answering import (
-    GUIDE_LINE_MAX_CHARS, LINK_SENTENCE, TIMEOUT_SENTENCE, Answer, ChatAnswerDraft, allowed_values, ambiguous_answer,
-    answer_found, capability_lines, clarify_answer, data_source_ids, derived_values, display, empty_answer, error_answer,
-    found_answer, navigation_ambiguous_answer, plan_failed_answer, policy_id, policy_source, timeout_answer,
-    unsupported_answer,
+    LINK_SENTENCE, TIMEOUT_SENTENCE, Answer, ChatAnswerDraft, allowed_values, ambiguous_answer, answer_found, clarify_answer,
+    data_source_ids, derived_values, display, empty_answer, error_answer, found_answer, greeting_answer,
+    navigation_ambiguous_answer, pick_suggestions, plan_failed_answer, policy_id, policy_source, suggestion_line,
+    timeout_answer, unsupported_answer,
 )
 from registry.llm.client import load_prompt
 from tests.chat_service_util import chat_schemas, chat_settings, draft_of, fact, link, table  # noqa: F401
@@ -326,23 +326,49 @@ def test_navigation_ambiguous_sentence_lists_choices() -> None:
     assert "화면3 외 2개" in capped.text and "화면4" not in capped.text
 
 
-def test_capability_lines_use_the_first_sentence_and_cap_the_length() -> None:
-    lines = capability_lines(["등록 부품 목록을 조회한다. 클래스와 검색어로 좁힌다.", "가" * 200, "마침표 없는 설명"])
-    assert lines[0] == "등록 부품 목록을 조회한다."
-    assert len(lines[1]) == GUIDE_LINE_MAX_CHARS and lines[1].endswith("…")
-    assert lines[2] == "마침표 없는 설명"
+SUGGESTIONS = ["부품 등록은 어떻게 해?", "검토 대기 알려줘", "rv-0003 승인할 수 있어?", "클래스 계층 알려줘", "문서 목록 알려줘"]
 
 
-def test_unsupported_sentence_lists_what_can_be_asked() -> None:
-    code = unsupported_answer(["등록 부품 목록을 조회한다.", "검토 대기를 정리한다."])
-    assert code.reference == "unsupported" and "도와드릴 수 없습니다" in code.text
-    assert "지금 물어볼 수 있는 것:\n- 등록 부품 목록을 조회한다.\n- 검토 대기를 정리한다." in code.text
-    assert "지금 물어볼 수 있는 것" not in unsupported_answer([]).text
+def test_pick_suggestions_takes_the_first_ones_in_registration_order() -> None:
+    assert pick_suggestions(SUGGESTIONS, "날씨 알려줘", 3) == SUGGESTIONS[:3]
+    assert pick_suggestions(SUGGESTIONS, "날씨 알려줘", 3) == pick_suggestions(SUGGESTIONS, "날씨 알려줘", 3)  # 결정적
+    assert pick_suggestions(SUGGESTIONS, "날씨 알려줘", 1) == SUGGESTIONS[:1]
+    assert pick_suggestions(SUGGESTIONS, "날씨 알려줘", 99) == SUGGESTIONS  # 모자라면 있는 만큼
+
+
+def test_pick_suggestions_skips_ones_that_overlap_the_question_and_repeats() -> None:
+    assert pick_suggestions(SUGGESTIONS, "검토 대기 알려줘", 3) == [SUGGESTIONS[0], SUGGESTIONS[2], SUGGESTIONS[3]]
+    assert pick_suggestions(SUGGESTIONS, "검토대기알려줘", 3)[1] == SUGGESTIONS[2]  # 공백 차이는 같은 문장으로 본다
+    assert pick_suggestions(SUGGESTIONS, "클래스 계층 알려줘, 부탁해", 5) == [s for s in SUGGESTIONS if s != SUGGESTIONS[3]]
+    assert pick_suggestions(["가나다", "가나다", "라마바"], "", 5) == ["가나다", "라마바"]  # 같은 문장은 한 번만
+    assert pick_suggestions([], "아무 말", 3) == []
+
+
+def test_suggestion_line_is_one_short_line() -> None:
+    line = suggestion_line(SUGGESTIONS[:3])
+    assert line == "\n이렇게 물어보세요: ‘부품 등록은 어떻게 해?’ · ‘검토 대기 알려줘’ · ‘rv-0003 승인할 수 있어?’"
+    assert line.count("\n") == 1 and "- " not in line
+    assert suggestion_line([]) == ""
+
+
+def test_unsupported_sentence_is_short_with_one_example_line() -> None:
+    code = unsupported_answer(SUGGESTIONS[:3])
+    assert code.reference == "unsupported"
+    assert code.text.startswith("조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
+    assert "지금 물어볼 수 있는 것" not in code.text and len(code.text.splitlines()) == 2
+    assert unsupported_answer([]).text == unsupported_answer([]).text.strip() and "이렇게 물어보세요" not in unsupported_answer([]).text
+
+
+def test_greeting_sentence_is_short_with_one_example_line() -> None:
+    code = greeting_answer(SUGGESTIONS[:2])
+    assert code.reference == "chitchat" and code.text.startswith("안녕하세요.") and len(code.text.splitlines()) == 2
+    assert "이렇게 물어보세요: ‘부품 등록은 어떻게 해?’ · ‘검토 대기 알려줘’" in code.text
 
 
 def test_clarify_sentence_asks_for_a_target() -> None:
-    code = clarify_answer(["검토 대기를 정리한다."])
-    assert code.reference == "clarify" and "구체적으로" in code.text and "- 검토 대기를 정리한다." in code.text
+    code = clarify_answer(SUGGESTIONS[:3])
+    assert code.reference == "clarify" and "대상" in code.text and "이렇게 물어보세요: ‘부품 등록은 어떻게 해?’" in code.text
+    assert len(code.text.splitlines()) == 2
 
 
 def test_timeout_and_plan_failed_sentences() -> None:

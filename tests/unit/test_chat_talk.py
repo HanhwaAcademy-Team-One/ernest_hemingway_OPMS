@@ -19,7 +19,7 @@ from tests.fakes import FakeLLM
 
 pytestmark = pytest.mark.usefixtures("chat_schemas")
 
-LINES = ["등록 부품 목록을 조회한다.", "검토 대기를 정리한다."]
+LINES = ["등록 부품 목록 보여줘", "검토 대기 알려줘"]
 
 
 def make(plans: list[ChatPlan], talks: list[str] | None = None, skill: StubSkill | None = None) -> tuple[ChatService, FakeLLM]:
@@ -27,7 +27,7 @@ def make(plans: list[ChatPlan], talks: list[str] | None = None, skill: StubSkill
     if talks is not None:
         responses[ChatTalkDraft] = [talk_of(t) for t in talks]
     llm = FakeLLM(responses)
-    svc = ChatService(registry_of(skill or StubSkill("demo", found(), description=LINES[0])), chat_settings(), llm,
+    svc = ChatService(registry_of(skill or StubSkill("demo", found(), description="시험용 스킬이다. 정해 둔 결과를 낸다.", suggestion=LINES[0])), chat_settings(), llm,
                       object(), clock=lambda: NOW)  # type: ignore[arg-type]
     return svc, llm
 
@@ -52,7 +52,7 @@ def test_chitchat_falls_back_to_the_greeting_sentence(draft: str) -> None:
     """비었거나 길이를 넘었거나 근거 없는 숫자·품번이 섞이면 LLM 문장을 버리고 코드 인사로 대신한다."""
     answer = talk_answer(FakeLLM({ChatTalkDraft: [talk_of(draft)]}), chat_settings(), "chitchat", "안녕", LINES)
     code = greeting_answer(LINES)
-    assert (answer.text, answer.policy_reference) == (code.text, "chitchat") and "- 등록 부품 목록을 조회한다." in answer.text
+    assert (answer.text, answer.policy_reference) == (code.text, "chitchat") and "‘등록 부품 목록 보여줘’ · ‘검토 대기 알려줘’" in answer.text
 
 
 def test_unsupported_falls_back_to_the_unsupported_sentence() -> None:
@@ -87,7 +87,7 @@ def test_prompt_gets_kind_question_and_guide_as_json_arrays() -> None:
 # ---------------------------------------------------------------------------- 서비스
 
 def test_chitchat_plan_answers_with_the_llm_sentence_and_runs_no_skill() -> None:
-    skill = StubSkill("demo", found(), description=LINES[0])
+    skill = StubSkill("demo", found(), description="시험용 스킬이다. 정해 둔 결과를 낸다.", suggestion=LINES[0])
     svc, llm = make([plan_of("chitchat")], ["안녕하세요! 오늘은 어떤 걸 찾아 드릴까요?"], skill)
     out = ask(svc, "안녕?")
     assert out.outcome == "found" and out.answer == "안녕하세요! 오늘은 어떤 걸 찾아 드릴까요?"
@@ -106,7 +106,7 @@ def test_unsupported_plan_answers_with_the_llm_sentence_and_keeps_the_outcome() 
 def test_chitchat_with_a_broken_llm_still_greets_with_the_code_sentence() -> None:
     svc, _ = make([plan_of("chitchat")], None)  # 대화 답 응답이 없어 호출이 실패한다
     out = ask(svc, "안녕")
-    assert out.outcome == "found" and out.answer.startswith("안녕하세요.") and "- 등록 부품 목록을 조회한다." in out.answer
+    assert out.outcome == "found" and out.answer.startswith("안녕하세요.") and "이렇게 물어보세요: ‘등록 부품 목록 보여줘’" in out.answer
     assert out.answer_source_ids == ["system_policy:chitchat"]
 
 
@@ -120,7 +120,7 @@ def test_plan_with_chitchat_and_calls_is_rejected() -> None:
 # ---------------------------------------------------------------------------- 데모 LLM
 
 def demo_out(question: str) -> ChatAskOut:
-    svc = ChatService(registry_of(StubSkill("demo", found(), description=LINES[0])), chat_settings(), DemoChatLLM(),  # type: ignore[arg-type]
+    svc = ChatService(registry_of(StubSkill("demo", found(), description="시험용 스킬이다. 정해 둔 결과를 낸다.", suggestion=LINES[0])), chat_settings(), DemoChatLLM(),  # type: ignore[arg-type]
                       object(), clock=lambda: NOW)
     return svc.ask(ChatAskIn(question=question))
 

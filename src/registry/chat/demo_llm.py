@@ -39,6 +39,7 @@ class DemoRule(BaseModel):
     require: dict[str, str] = Field(default_factory=dict)
     optional: dict[str, str] = Field(default_factory=dict)
     history: dict[str, str] = Field(default_factory=dict)  # 인자 이름 → 앞 대화 references의 kind
+    navigation_only: bool = False  # true면 이동 요청(navigation_keywords)이 있는 질문에만 맞는다
 
 
 class DemoPlanFile(BaseModel):
@@ -106,7 +107,8 @@ def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[
     if any(k in question for k in plan.unsupported_keywords):
         return ChatPlan(intent="unsupported", calls=[], wants_navigation=False)
     for rule in plan.rules:
-        args = rule_args(rule, question, history) if rule.skill_id in catalog_ids else None
+        applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only)
+        args = rule_args(rule, question, history) if applies else None
         if args is not None:
             call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False))
             return ChatPlan(intent="skills", calls=[call], wants_navigation=wants)

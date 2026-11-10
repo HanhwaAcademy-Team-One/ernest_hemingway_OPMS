@@ -7,14 +7,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
-from registry.chat.skills.common import Draft, ReadSkill, page_size, pick_class
+from registry.chat.skills.common import Draft, ReadSkill, page_size, pick_class, resolve_ref
 from registry.chat.skills.labels import (
     ACTION_LABELS, AGENT_VERDICT_LABELS, DOC_STATUS_LABELS, DUPLICATE_VERDICT_LABELS, ISSUE_STAGE_LABELS, LEVEL_LABELS, PLAN_STATE_LABELS,
     QUEUE_GROUP_LABELS, SPLIT_ALLOWED_LABELS, SPLIT_DECISION_LABELS, SPLIT_RECOMMENDED_LABELS, SPLIT_USE_LABELS, STAGE_LABELS,
@@ -25,7 +23,6 @@ from registry.contracts import (
     SplitProposalView,
 )
 
-AMBIGUOUS_DISPLAY_NO = "AMBIGUOUS_DISPLAY_NO"  # 읽기 통로가 표시 번호 충돌에 쓰는 오류 코드(api/chat_source.py)
 PlanState = Literal["proposed", "confirmed"]  # A-11 plan_state 쿼리 값
 
 
@@ -37,19 +34,6 @@ def _cond(*pairs: tuple[str, str | None]) -> str:
 def _more(page_no: int, size: int, shown: int, total: int) -> bool:
     """이 쪽 뒤에 더 있는 행이 있는가."""
     return total > (page_no - 1) * size + shown
-
-
-def _resolve(draft: Draft, resolver: Callable[[str], str | None], ref: str, what: str, hint: str) -> str | SkillResult:
-    """표시 번호·ULID를 ULID로 바꾼다. 없으면 empty, 번호가 여러 건에 겹치면 ambiguous 결과를 돌려준다."""
-    try:
-        found = resolver(ref)
-    except ChatSourceError as exc:
-        if exc.code == AMBIGUOUS_DISPLAY_NO:
-            return draft.finish("ambiguous", f"{what} '{ref}': {exc.message}")
-        raise
-    if found is None:
-        return draft.finish("empty", f"{what} '{ref}'을(를) 찾지 못했습니다. {hint}")
-    return found
 
 
 # ---------------------------------------------------------------- review_queue
@@ -72,7 +56,7 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
         skill_id="review_queue",
         description="검토 대기(담당자 판단을 기다리는) 건의 수와 목록을 묶음별로 정리한다. 승인 가능 건수, 조치가 필요한 건, "
                     "클래스 지정이 필요한 건, 기존 품번 연결이 필요한 건 등을 묻는 질문에 쓴다. 건 하나의 자세한 상태는 review_detail을 쓴다.",
-        input_schema=ReviewQueueArgs, data_kinds=("registry_state",))
+        suggestion="검토 대기 알려줘", input_schema=ReviewQueueArgs, data_kinds=("registry_state",))
 
     def read(self, args: ReviewQueueArgs, ctx: SkillContext) -> SkillResult:
         code: str | None = None
@@ -149,12 +133,12 @@ class ReviewDetailSkill(ReadSkill[ReviewDetailArgs]):
         skill_id="review_detail",
         description="검토 건 하나의 상태를 알려 준다: 문서·단계·클래스, 이슈, 승인 가능 여부와 승인 차단 사유, 허용 조치, 중복 후보. "
                     "특정 검토 건(예 rv-0003)이 왜 승인되지 않는지, 무엇을 해야 하는지 묻는 질문에 쓴다. 값은 서버가 계산한 그대로이며 새로 판단하지 않는다.",
-        input_schema=ReviewDetailArgs, data_kinds=("registry_state",))
+        suggestion="rv-0003 승인할 수 있어?", input_schema=ReviewDetailArgs, data_kinds=("registry_state",))
 
     def read(self, args: ReviewDetailArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "registry_state", "review_detail", "검토 건 상세")
         hint = "'검토 대기 알려줘'로 검토 대기 목록을 확인할 수 있습니다."
-        review_id = _resolve(draft, ctx.source.resolve_review, args.review_ref, "검토 건", hint)
+        review_id = resolve_ref(draft, ctx.source.resolve_review, args.review_ref, "검토 건", hint)
         if isinstance(review_id, SkillResult):
             return review_id
         view = ctx.source.review_detail(review_id)
@@ -253,7 +237,7 @@ class DocumentsSkill(ReadSkill[DocumentsArgs]):
         skill_id="documents",
         description="업로드한 문서의 목록과 처리 상태(시작 대기·처리 중·검토 대기·등록 완료·반려·실패)를 알려 준다. "
                     "처리 중이거나 실패한 문서가 있는지, 분할 확인이 필요한 문서가 있는지 묻는 질문에 쓴다. 문서 한 건의 단계는 document_status를 쓴다.",
-        input_schema=DocumentsArgs, data_kinds=("registry_state",))
+        suggestion="처리 중인 문서 알려줘", input_schema=DocumentsArgs, data_kinds=("registry_state",))
 
     def read(self, args: DocumentsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "registry_state", "documents", "문서 목록")
@@ -294,12 +278,12 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
         skill_id="document_status",
         description="문서 한 건의 처리 상태를 알려 준다: 8단계 진행, 실패 사유, 같은 문서에서 나온 후보, 분할안(분할 계획 상태·후보·권고·허용 조치). "
                     "특정 문서(예 doc-0005)가 어디까지 처리됐는지, 왜 실패했는지, 분할 확인이 필요한지 묻는 질문에 쓴다.",
-        input_schema=DocumentStatusArgs, data_kinds=("registry_state",))
+        suggestion="doc-0003 상태 알려줘", input_schema=DocumentStatusArgs, data_kinds=("registry_state",))
 
     def read(self, args: DocumentStatusArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "registry_state", "document_status", "문서 처리 상태")
         hint = "'문서 목록 알려줘'로 문서 목록을 확인할 수 있습니다."
-        doc_id = _resolve(draft, ctx.source.resolve_document, args.doc_ref, "문서", hint)
+        doc_id = resolve_ref(draft, ctx.source.resolve_document, args.doc_ref, "문서", hint)
         if isinstance(doc_id, SkillResult):
             return doc_id
         doc = ctx.source.document(doc_id)

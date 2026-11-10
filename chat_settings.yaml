@@ -10,6 +10,7 @@ call:
   answer_max_chars: 800
   answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
   answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
+  suggestion_count: 3         # 범위 밖·모호·인사 답이 보여 주는 예시 질문 수(스킬 등록 순서에서 앞쪽부터, 질문과 겹치면 건너뜀)
 executor:
   max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
   queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY

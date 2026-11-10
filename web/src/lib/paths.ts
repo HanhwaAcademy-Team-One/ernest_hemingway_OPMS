@@ -17,6 +17,7 @@ export const failurePath = (docId: string, reviewId: string) =>
   `/documents/${encodeURIComponent(docId)}/failure?review=${encodeURIComponent(reviewId)}`;
 
 // 목록 화면 경로(App.tsx의 라우트와 같다)
+export const UPLOAD_PATH = '/upload'; // 메인(처음) 화면. 라우트가 처리 현황으로 보낸다(KAN-114)
 export const REVIEW_QUEUE_PATH = '/review';
 export const DOCUMENTS_PATH = '/documents';
 export const PARTS_PATH = '/parts';
@@ -25,6 +26,7 @@ export const ONTOLOGY_PROPOSALS_PATH = '/ontology/proposals';
 
 type Screen = ChatLinkTarget['screen'];
 const LIST_PATH: Record<Screen, string> = {
+  upload: UPLOAD_PATH,
   review_queue: REVIEW_QUEUE_PATH,
   review: REVIEW_QUEUE_PATH,
   documents: DOCUMENTS_PATH,

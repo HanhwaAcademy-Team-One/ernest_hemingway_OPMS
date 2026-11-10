@@ -1489,6 +1489,7 @@ ChatEnvironment = Literal["development", "evaluation", "production"]
 ChatVerification = Literal["server_authoritative", "human_reviewed"]
 ChatOutcome = Literal["found", "empty", "unsupported", "ambiguous", "error"]
 ChatScreen = Literal[
+    "upload",  # 메인(처음) 화면. 웹 경로 /upload가 처리 현황으로 보낸다
     "review_queue", "review", "documents", "document_split",
     "parts", "part", "ontology_versions", "ontology_version",
     "ontology_proposals", "ontology_proposal",

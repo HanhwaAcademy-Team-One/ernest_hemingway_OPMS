@@ -502,39 +502,110 @@ cases:
     basis: ["데모 상태: doc-0099 없음"]
 
   # ---------------------------------------------------------------- 이동: 명시 요청(navigate true)과 일반 질문(navigate false)
-  - id: nav-open-review
+  - id: nav-open-main
     smoke: true
-    questions: ["rv-0003 검토 화면 열어줘"]
+    questions: ["메인 페이지로 이동해줘"]
     oracle:
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_detail, args: {review_ref: "rv-0003"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: upload}}]}
     expect:
-      skill_ids: [review_detail]
+      skill_ids: [open_screen]
+      outcome: found
+      facts_contain: ["메인"]
+      links: [{screen: upload}]
+      navigate: true
+    basis: ["KAN-118: 화면을 열어 달라는 요청은 open_screen. 메인 페이지 = upload 화면", "PRD-chatbot 6절 5단계: open_screen 링크 하나가 이동 대상"]
+
+  - id: nav-open-start-screen
+    questions: ["처음 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: upload}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: upload}]
+      navigate: true
+    basis: ["KAN-118: 처음 화면 = upload"]
+
+  - id: nav-open-queue
+    questions: ["검토 대기 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review_queue}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      facts_contain: ["검토 대기"]
+      links: [{screen: review_queue}]
+      navigate: true
+    basis: ["KAN-118: open_screen 링크는 review_queue 목록 화면 하나"]
+
+  - id: nav-open-processing
+    questions: ["처리 현황 화면으로 이동해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: documents}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: documents}]
+      navigate: true
+    basis: ["KAN-118: 처리 현황 = documents 목록 화면"]
+
+  - id: nav-open-review
+    questions: ["rv-0003 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "rv-0003"}}]}
+    expect:
+      skill_ids: [open_screen]
       outcome: found
       links: [{screen: review, id: "{review:rv-0003}"}]
       navigate: true
-    basis: ["PRD-chatbot 6절 5단계: 이동 요청이고 링크 대상이 정확히 하나일 때만 navigate"]
+    basis: ["KAN-118: 표시 번호는 ULID로 바꿔 링크에 쓴다(원칙 13)", "데모 상태: rv-0003 있음"]
 
   - id: nav-open-part
     questions: ["P-00000000001 부품 화면으로 이동해줘"]
     oracle:
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_detail, args: {part_no: "P-00000000001"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: part, ref: "P-00000000001"}}]}
     expect:
-      skill_ids: [part_detail]
+      skill_ids: [open_screen]
       outcome: found
       links: [{screen: part, id: "P-00000000001"}]
       navigate: true
     basis: ["data/seed/parts.yaml: P-00000000001"]
 
-  - id: nav-open-queue
-    questions: ["검토 대기 화면 열어줘"]
+  - id: nav-open-split
+    questions: ["doc-0009 분할 확인 화면 열어줘"]
     oracle:
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: document_split, ref: "doc-0009"}}]}
     expect:
-      skill_ids: [review_queue]
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: document_split, id: "{document:doc-0009}"}]
+      navigate: true
+    basis: ["데모 상태: doc-0009에 분할안 있음(분할 확인 대기)"]
+
+  - id: nav-open-missing-review
+    questions: ["rv-0099 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "rv-0099"}}]}
+    expect: {skill_ids: [open_screen], outcome: empty, navigate: false}
+    basis: ["데모 상태: rv-0099 없음. 존재를 확인하지 못하면 링크도 이동도 없다"]
+
+  - id: nav-open-missing-part
+    questions: ["P-99999999999 부품 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: part, ref: "P-99999999999"}}]}
+    expect: {skill_ids: [open_screen], outcome: empty, navigate: false}
+    basis: ["데모 상태: P-99999999999 없음"]
+
+  - id: nav-where-is-queue
+    questions: ["검토 대기는 어디서 확인해?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: site_guide, args: {item_ids: ["review_queue"]}}]}
+    expect:
+      skill_ids: [site_guide]
       outcome: found
       links: [{screen: review_queue}]
-      navigate: true
-    basis: ["review_queue 스킬 링크는 review_queue 목록 화면 하나"]
+      navigate: false
+    basis: ["KAN-118: 위치를 묻는 안내 질문은 open_screen이 아니라 site_guide이고 이동하지 않는다(버튼만)"]
 
   - id: nav-info-only-review
     questions: ["rv-0003 상태 알려줘"]
@@ -565,10 +636,10 @@ cases:
       - intent: skills
         wants_navigation: true
         calls:
-          - {skill_id: review_detail, args: {review_ref: "rv-0003"}}
-          - {skill_id: review_detail, args: {review_ref: "rv-0006"}}
+          - {skill_id: open_screen, args: {screen: review, ref: "rv-0003"}}
+          - {skill_id: open_screen, args: {screen: review, ref: "rv-0006"}}
     expect:
-      skill_ids: [review_detail]
+      skill_ids: [open_screen]
       outcome: ambiguous
       links: [{screen: review, id: "{review:rv-0003}"}, {screen: review, id: "{review:rv-0006}"}]
       navigate: false

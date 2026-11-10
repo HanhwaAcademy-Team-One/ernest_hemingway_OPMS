@@ -54,7 +54,7 @@ YES, NO = "예", "아니오"
 
 # 안내·링크 버튼에 쓰는 화면 이름(왼쪽 메뉴와 화면 제목 문구, web/src/components/Layout.tsx NAV)
 SCREEN_TITLES: Mapping[ChatScreen, str] = {
-    "review_queue": "검토 대기", "review": "검토 화면", "documents": "처리 현황", "document_split": "분할 확인",
+    "upload": "메인", "review_queue": "검토 대기", "review": "검토 화면", "documents": "처리 현황", "document_split": "분할 확인",
     "parts": "등록 부품 목록", "part": "부품 상세", "ontology_versions": "스키마 버전", "ontology_version": "스키마 버전 상세",
     "ontology_proposals": "온톨로지 제안", "ontology_proposal": "온톨로지 제안 상세",
 }

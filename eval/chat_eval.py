@@ -47,10 +47,11 @@ CASE_FILES = ("site.yaml", "followup.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
-# PRD-chatbot 5절의 1차 스킬 12개. 문항의 skill_id는 이 안에 있어야 한다
+# PRD-chatbot 5절의 1차 스킬 13개. 문항의 skill_id는 이 안에 있어야 한다
 SKILL_IDS: tuple[str, ...] = (
     "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema",
     "ontology_versions", "ontology_proposals", "review_queue", "review_detail", "documents", "document_status",
+    "open_screen",
 )
 # 화면 이동을 명시적으로 요청하는 표현(열어줘·이동해줘·넘어가줘). 문항의 wants_navigation이 이 표현의 유무와 맞아야 한다
 NAVIGATION_PATTERN = re.compile(r"열어|이동하|이동해|넘어가")

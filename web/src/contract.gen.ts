@@ -1831,6 +1831,7 @@ export interface ChatLink {
  */
 export interface ChatLinkTarget {
   screen:
+    | "upload"
     | "review_queue"
     | "review"
     | "documents"

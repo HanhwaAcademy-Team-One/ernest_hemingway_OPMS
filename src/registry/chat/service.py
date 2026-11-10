@@ -21,14 +21,15 @@ from typing import Literal, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from registry.chat.answering import (
-    Answer, CodeAnswer, ambiguous_answer, answer_found, capability_lines, clarify_answer, empty_answer,
-    error_answer, navigation_ambiguous_answer, plan_failed_answer, policy_id, policy_source, talk_answer,
+    Answer, CodeAnswer, ambiguous_answer, answer_found, clarify_answer, empty_answer, error_answer,
+    navigation_ambiguous_answer, pick_suggestions, plan_failed_answer, policy_id, policy_source, talk_answer,
     timeout_answer,
 )
 from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
 from registry.chat.planning import PlanFailed, SkillCall, plan_question
 from registry.chat.settings import ChatSettings
 from registry.chat.skills.base import SkillContext, SkillResult
+from registry.chat.skills.navigate import SKILL_ID as OPEN_SCREEN_SKILL_ID
 from registry.chat.skills.registry import SkillRegistry
 from registry.chat.source import ChatReadSource
 from registry.chat.tracing import ChatTracer, NullTracer
@@ -138,11 +139,22 @@ def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
     return dedupe(link.target for link in links)
 
 
+def navigation_links(calls: Sequence[SkillCall], results: Sequence[SkillResult], links: Sequence[ChatLink],
+                     wants_navigation: bool) -> list[ChatLink]:
+    """바로 이동을 정할 때 보는 링크. 이동 요청이 있고 open_screen을 불렀으면 open_screen이 만든 링크만이다
+    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외에는 병합한 링크 전체다."""
+    if not wants_navigation or all(call.skill_id != OPEN_SCREEN_SKILL_ID for call in calls):
+        return list(links)
+    return dedupe(link for call, result in zip(calls, results, strict=True)
+                  if call.skill_id == OPEN_SCREEN_SKILL_ID for link in result.links)
+
+
 def decide_navigation(outcome: ChatOutcome, wants_navigation: bool,
                       links: Sequence[ChatLink]) -> tuple[ChatLinkTarget | None, bool]:
     """(navigate, 되물어야 하는가). 바로 이동은 세 조건이 모두 맞을 때만이다:
     이동을 명시적으로 요청했고(wants_navigation) · 결과가 found·empty이고 · 링크 target이 중복 제거 후 정확히 하나다.
     대상이 여럿인데 이동 요청이 있으면 되묻는다(ambiguous). 대상이 없으면 이동하지 않고 그대로 답한다.
+    links는 navigation_links가 고른 링크다(open_screen을 불렀으면 그 링크만).
     """
     if not wants_navigation or outcome not in NAVIGABLE_OUTCOMES:
         return None, False
@@ -191,25 +203,30 @@ class ChatService:
         if plan.intent in ("chitchat", "unsupported"):
             return self._talk(plan.intent, body)
         if plan.intent == "clarify":
-            return self._respond("ambiguous", self._code(clarify_answer(self._capabilities())), [])
+            examples = pick_suggestions(self.registry.suggestions(), body.question, self.settings.call.suggestion_count)
+            return self._respond("ambiguous", self._code(clarify_answer(examples)), [])
         skill_ids = list(dict.fromkeys(c.skill_id for c in plan.calls))
-        merged = merge_results([self._run_skill(call) for call in plan.calls])
-        navigate, ask_again = decide_navigation(merged.outcome, plan.wants_navigation, merged.links)
+        results = [self._run_skill(call) for call in plan.calls]
+        merged = merge_results(results)
+        choices = navigation_links(plan.calls, results, merged.links, plan.wants_navigation)
+        navigate, ask_again = decide_navigation(merged.outcome, plan.wants_navigation, choices)
         outcome: ChatOutcome = "ambiguous" if ask_again else merged.outcome
-        return self._respond(outcome, self._answer(body, merged, ask_again), skill_ids, merged, navigate)
+        answer = self._answer(body, merged, choices if ask_again else [], navigate is not None)
+        return self._respond(outcome, answer, skill_ids, merged, navigate)
 
     def _talk(self, kind: Literal["chitchat", "unsupported"], body: ChatAskIn) -> ChatAskOut:
         """인사·잡담은 found(조회는 없지만 정상 답), 범위 밖은 unsupported. 문장은 LLM이 쓰고 코드가 대조한다."""
-        answer = talk_answer(self.llm, self.settings, kind, body.question, self._capabilities(), self.tracer.callbacks())
+        answer = talk_answer(self.llm, self.settings, kind, body.question, self.registry.suggestions(), self.tracer.callbacks())
         return self._respond("found" if kind == "chitchat" else "unsupported", answer, [])
 
-    def _answer(self, body: ChatAskIn, merged: Merged, ask_again: bool) -> Answer:
-        if ask_again:
-            return self._code(navigation_ambiguous_answer([link.label for link in merged.links],
+    def _answer(self, body: ChatAskIn, merged: Merged, choices: Sequence[ChatLink], navigating: bool) -> Answer:
+        """choices는 이동 대상이 여럿이라 되물을 때의 링크(아니면 빈 목록). 바로 이동하면 "아래 버튼" 안내는 쓰지 않는다."""
+        if choices:
+            return self._code(navigation_ambiguous_answer([link.label for link in choices],
                                                           self.settings.call.answer_preview_facts))
         if merged.outcome == "found":
             return answer_found(self.llm, self.settings, body.question, merged.facts, merged.tables,
-                                merged.links, self.tracer.callbacks())
+                                [] if navigating else merged.links, self.tracer.callbacks())
         if merged.outcome == "error":
             return self._code(error_answer(merged.error_reasons))
         if merged.outcome == "ambiguous":
@@ -243,9 +260,6 @@ class ChatService:
         return SkillResult(outcome="error", sources=[policy_source("source_error", self.settings.environment)], reason=reason)
 
     # ---- 코드 문장과 응답 조립
-
-    def _capabilities(self) -> list[str]:
-        return capability_lines(self.registry.get(sid).spec.description for sid in self.registry.ids())
 
     @staticmethod
     def _code(code: CodeAnswer) -> Answer:
@@ -282,4 +296,4 @@ class ChatService:
         return warnings
 
 
-__all__ = ["ChatService", "Merged", "decide_navigation", "merge_outcome", "merge_results", "run_with_timeout"]
+__all__ = ["ChatService", "Merged", "decide_navigation", "merge_outcome", "merge_results", "navigation_links", "run_with_timeout"]

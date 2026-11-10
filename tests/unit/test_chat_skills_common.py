@@ -1,4 +1,4 @@
-"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 12개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
+"""챗봇 스킬 공통 규칙(KAN-110, PRD-chatbot 5절): 기본 등록부 13개, 읽기 전용, 화면 문구 표, 결과 모양, 행 상한, 저장소 장애, 주입 문장."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from tests.chat_fakes import (
 )
 
 SKILL_IDS = ["class_tree", "document_status", "documents", "ontology_proposals", "ontology_schema", "ontology_versions",
-             "part_detail", "part_search", "parts_list", "review_detail", "review_queue", "site_guide"]
+             "open_screen", "part_detail", "part_search", "parts_list", "review_detail", "review_queue", "site_guide"]
 # 스킬마다 데모 데이터에서 found가 나오는 인자
 FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("site_guide", {"item_ids": ["flow", "review_queue"]}),
@@ -37,6 +37,7 @@ FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("review_detail", {"review_ref": "rv-0003"}),
     ("documents", {}),
     ("document_status", {"doc_ref": "doc-0010"}),
+    ("open_screen", {"screen": "review", "ref": "rv-0003"}),
 ]
 SOURCE_SKILLS = [pair for pair in FOUND_ARGS if pair[0] != "site_guide"]
 
@@ -49,7 +50,7 @@ def registry():
 # ---------------------------------------------------------------- 기본 등록부
 
 
-def test_default_registry_has_the_twelve_skills(registry) -> None:
+def test_default_registry_has_the_thirteen_skills(registry) -> None:
     assert registry.ids() == SKILL_IDS
 
 

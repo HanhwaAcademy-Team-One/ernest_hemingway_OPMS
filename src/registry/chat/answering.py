@@ -45,10 +45,12 @@ REF_AMBIGUOUS, REF_ERROR, REF_FALLBACK = "ambiguous", "source_error", "answer_fa
 REF_PLAN_FAILED, REF_TIMEOUT, REF_NAVIGATION = "plan_failed", "timeout", "navigation_ambiguous"
 REF_CHITCHAT = "chitchat"
 
-GUIDE_LINE_MAX_CHARS = 80  # '지금 물어볼 수 있는 것' 한 줄의 최대 길이(스킬 설명의 첫 문장)
-SENTENCE_END = re.compile(r"(?<=[.!?。])\s")
+SUGGESTION_HEAD = "이렇게 물어보세요: "  # 예시 질문 한 줄의 머리말
+SUGGESTION_BREAK = "\n"  #본문과 예시 줄 사이의 줄바꿈
+SUGGESTION_SEPARATOR = " · "
+SUGGESTION_QUOTES = ("‘", "’")
 
-READ_ONLY_NOTE = "이 챗봇은 조회와 안내만 합니다. 등록·승인·수정 같은 작업은 화면에서 직접 해 주세요."
+READ_ONLY_NOTE = "조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요."
 PARTIAL_NOTE = "일부 조회는 실패했습니다. 잠시 뒤 다시 시도해 주세요."
 TIMEOUT_SENTENCE = "응답이 지연되고 있습니다. 잠시 뒤 다시 시도해 주세요."
 PLAN_FAILED_SENTENCE = "질문을 처리하지 못했습니다. 질문을 조금 바꿔서 다시 물어보세요."
@@ -60,7 +62,8 @@ TABLE_POINTER = re.compile(r"아래\s*(?:표|목록|후보)|표\s*[\'\"‘“(]|
 
 
 TalkKind = Literal["chitchat", "unsupported"]
-GREETING_SENTENCE = "안녕하세요. 부품 등록 시스템의 조회 도우미입니다. 궁금한 부품이나 검토 건이 있으면 편하게 물어보세요."
+GREETING_SENTENCE = "안녕하세요. 부품 등록 시스템의 조회 도우미예요."
+CLARIFY_SENTENCE = "무엇을 알고 싶은지 정하기 어려워요. 대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요."
 
 
 class ChatAnswerDraft(BaseModel):
@@ -257,13 +260,15 @@ def talk_answer(llm: LLM, settings: ChatSettings, kind: TalkKind, question: str,
                 callbacks: Sequence[BaseCallbackHandler] = ()) -> Answer:
     """인사·잡담(chitchat)·범위 밖(unsupported) 답. LLM 문장이 길이·값 대조를 통과하면 그대로, 아니면 코드 문장이다.
 
-    조회한 사실이 없으므로 허용하는 숫자·품번은 질문과 안내 줄에 있는 것뿐이다(지어낸 값은 버린다).
+    lines는 등록된 예시 질문 전체다(LLM이 고르게 보여 준다). 조회한 사실이 없으므로 허용하는 숫자·품번은 질문과 이 줄에 있는 것뿐이다
+    (지어낸 값은 버린다). 코드 문장은 질문과 겹치지 않는 예시를 suggestion_count개 보여 준다.
     """
     reference = REF_CHITCHAT if kind == "chitchat" else REF_UNSUPPORTED
     text = checked_talk(llm, settings, kind, question, lines, callbacks)
     if text is not None:
         return Answer(text, [policy_id(reference)], reference)
-    code = greeting_answer(lines) if kind == "chitchat" else unsupported_answer(lines)
+    examples = pick_suggestions(lines, question, settings.call.suggestion_count)
+    code = greeting_answer(examples) if kind == "chitchat" else unsupported_answer(examples)
     return Answer(code.text, [policy_id(code.reference)], code.reference)
 
 
@@ -358,30 +363,45 @@ def timeout_answer() -> CodeAnswer:
     return CodeAnswer(TIMEOUT_SENTENCE, REF_TIMEOUT)
 
 
-def capability_lines(descriptions: Iterable[str]) -> list[str]:
-    """등록된 스킬 설명의 첫 문장(길면 줄임). '지금 물어볼 수 있는 것' 안내 줄이다."""
-    lines = []
-    for description in descriptions:
-        first = SENTENCE_END.split(description.strip(), maxsplit=1)[0]
-        lines.append(first if len(first) <= GUIDE_LINE_MAX_CHARS else first[:GUIDE_LINE_MAX_CHARS - 1] + "…")
-    return lines
+def normalize_for_overlap(text: str) -> str:
+    return "".join(text.split()).casefold()
 
 
-def guide_block(lines: Sequence[str]) -> str:
-    return "\n지금 물어볼 수 있는 것:\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
+def pick_suggestions(suggestions: Iterable[str], question: str, count: int) -> list[str]:
+    """보여 줄 예시 질문. 등록 순서에서 앞쪽부터 count개이고, 질문과 겹치는 것(같거나 한쪽이 다른 쪽을 포함)·같은 문장은 건너뛴다.
+
+    같은 입력이면 늘 같은 결과다(난수·시계 없음). 스킬마다 예시가 하나라 같은 스킬을 반복하지 않는다.
+    """
+    asked = normalize_for_overlap(question)
+    picked: list[str] = []
+    for suggestion in dict.fromkeys(suggestions):
+        key = normalize_for_overlap(suggestion)
+        if asked and (key in asked or asked in key):
+            continue
+        picked.append(suggestion)
+        if len(picked) == count:
+            break
+    return picked
 
 
-def greeting_answer(lines: Sequence[str]) -> CodeAnswer:
-    """인사·잡담 답을 LLM이 쓰지 못할 때의 코드 문장."""
-    return CodeAnswer(GREETING_SENTENCE + guide_block(lines), REF_CHITCHAT)
+def suggestion_line(examples: Sequence[str]) -> str:
+    """예시 질문 한 줄: `이렇게 물어보세요: ‘A’ · ‘B’ · ‘C’`. 예시가 없으면 빈 문자열."""
+    if not examples:
+        return ""
+    left, right = SUGGESTION_QUOTES
+    return SUGGESTION_BREAK + SUGGESTION_HEAD + SUGGESTION_SEPARATOR.join(f"{left}{example}{right}" for example in examples)
 
 
-def unsupported_answer(lines: Sequence[str]) -> CodeAnswer:
-    """범위 밖: 조회·안내만 한다는 것과 등록된 스킬로 지금 물어볼 수 있는 것을 알린다."""
-    return CodeAnswer(f"그 질문은 도와드릴 수 없습니다. {READ_ONLY_NOTE}{guide_block(lines)}", REF_UNSUPPORTED)
+def greeting_answer(examples: Sequence[str]) -> CodeAnswer:
+    """인사·잡담 답을 LLM이 쓰지 못할 때의 코드 문장: 짧은 인사 + 예시 질문 한 줄."""
+    return CodeAnswer(GREETING_SENTENCE + suggestion_line(examples), REF_CHITCHAT)
 
 
-def clarify_answer(lines: Sequence[str]) -> CodeAnswer:
-    """질문이 모호해 스킬을 정할 수 없다: 대상을 넣어 다시 묻게 한다."""
-    return CodeAnswer("무엇을 알고 싶은지 정하기 어렵습니다. 대상(품번, 검토 건, 문서, 클래스 등)을 넣어 조금 더 구체적으로 물어봐 주세요."
-                      + guide_block(lines), REF_CLARIFY)
+def unsupported_answer(examples: Sequence[str]) -> CodeAnswer:
+    """범위 밖: 조회·안내만 한다는 것 한 문장 + 예시 질문 한 줄."""
+    return CodeAnswer(READ_ONLY_NOTE + suggestion_line(examples), REF_UNSUPPORTED)
+
+
+def clarify_answer(examples: Sequence[str]) -> CodeAnswer:
+    """질문이 모호해 스킬을 정할 수 없다: 대상을 넣어 다시 묻게 하고 예시 질문 한 줄을 보인다."""
+    return CodeAnswer(CLARIFY_SENTENCE + suggestion_line(examples), REF_CLARIFY)

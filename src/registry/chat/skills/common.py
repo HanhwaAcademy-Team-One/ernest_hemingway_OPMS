@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 # A-08·A-11·A-21의 쪽 크기 상한(ReviewQueueQuery.size의 le와 같다. 시험이 고정한다). ctx.max_rows가 이보다 커도 읽기 통로에는 이만큼만 묻는다
 SOURCE_PAGE_SIZE_MAX = 200
+AMBIGUOUS_DISPLAY_NO = "AMBIGUOUS_DISPLAY_NO"  # 읽기 통로가 표시 번호 충돌에 쓰는 오류 코드(api/chat_source.py)
+STATIC_SOURCE_KINDS: frozenset[ChatSourceKind] = frozenset({"human_guide", "system_policy"})  # 조회 시각이 없는 정적 출처
 ArgsT = TypeVar("ArgsT", bound=BaseModel)
 T = TypeVar("T")
 Outcome = Literal["found", "empty", "ambiguous", "error"]
@@ -58,8 +60,8 @@ class Draft:
 
     def add_source(self, kind: ChatSourceKind, reference: str, label: str,
                    verification: ChatVerification = "server_authoritative") -> str:
-        """출처를 더하고 source_id를 돌려준다. 정적 안내(human_guide)는 observed_at이 없다."""
-        observed = None if kind == "human_guide" else self.ctx.now()
+        """출처를 더하고 source_id를 돌려준다. 정적 안내(human_guide)·코드가 정한 정책(system_policy)은 observed_at이 없다."""
+        observed = None if kind in STATIC_SOURCE_KINDS else self.ctx.now()
         source = make_source(kind, reference, label, self.environment, verification, observed)
         if all(s.source_id != source.source_id for s in self.sources):
             self.sources.append(source)
@@ -103,6 +105,19 @@ class Draft:
     def finish(self, outcome: Outcome = "found", reason: str | None = None) -> SkillResult:
         return SkillResult(outcome=outcome, facts=self.facts, tables=self.tables, references=self.references,
                            links=self.links, sources=self.sources, warnings=self.warnings, reason=reason)
+
+
+def resolve_ref(draft: Draft, resolver: Callable[[str], str | None], ref: str, what: str, hint: str) -> str | SkillResult:
+    """표시 번호·ULID를 ULID로 바꾼다. 없으면 empty, 번호가 여러 건에 겹치면 ambiguous 결과를 돌려준다."""
+    try:
+        found = resolver(ref)
+    except ChatSourceError as exc:
+        if exc.code == AMBIGUOUS_DISPLAY_NO:
+            return draft.finish("ambiguous", f"{what} '{ref}': {exc.message}")
+        raise
+    if found is None:
+        return draft.finish("empty", f"{what} '{ref}'을(를) 찾지 못했습니다. {hint}")
+    return found
 
 
 def error_result(what: str, exc: ChatSourceError) -> SkillResult:

@@ -31,9 +31,10 @@ from registry.contracts import (
 )
 from tests.conftest import TEST_ENV
 
-PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 1차 스킬 12개
+PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 1차 스킬 13개
     "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema",
     "ontology_versions", "ontology_proposals", "review_queue", "review_detail", "documents", "document_status",
+    "open_screen",
 }
 MIN_CASES = 40  # 총 문항 수의 하한(PRD-chatbot 11절 지시)
 SMOKE_RANGE = (8, 20)  # 빠른 확인용 부분집합 크기
@@ -74,8 +75,8 @@ def test_ids_are_unique_and_enough_cases() -> None:
     assert len(ids) >= MIN_CASES
 
 
-def test_skill_id_list_is_the_prd_twelve() -> None:
-    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 12
+def test_skill_id_list_is_the_prd_thirteen() -> None:
+    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 13
 
 
 def test_every_skill_id_is_in_prd_and_every_skill_is_covered() -> None:
@@ -441,7 +442,7 @@ class _OracleLLM:
 
 
 def test_skill_ids_match_the_registry() -> None:
-    """eval의 12개 id가 실제 기본 등록부(build_default_registry)와 같다."""
+    """eval의 13개 id가 실제 기본 등록부(build_default_registry)와 같다."""
     from registry.chat.skills import build_default_registry
 
     assert set(build_default_registry().ids()) == set(SKILL_IDS)
