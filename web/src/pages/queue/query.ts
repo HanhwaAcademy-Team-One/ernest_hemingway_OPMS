@@ -25,7 +25,6 @@ export interface QueueState {
   tab: QueueTab;
   group: QueueGroup | null;
   classCode: string | null;
-  supplier: string | null;
   order: QueueOrder;
   page: number;
 }
@@ -33,14 +32,14 @@ export interface QueueState {
 const pick = <K extends string>(labels: Record<K, string>, value: string | null): K | null =>
   value !== null && Object.prototype.hasOwnProperty.call(labels, value) ? (value as K) : null;
 
-/** 주소 → 상태. 모르는 값은 기본값으로 둔다(묶음이 탭 밖인지는 서버가 422로 가린다) */
+/** 주소 → 상태. 모르는 값은 기본값으로 둔다(묶음이 탭 밖인지는 서버가 422로 가린다).
+ *  협력사 필터는 뺐다(KAN-114). 예전 주소의 supplier는 읽지 않아 요청에도 싣지 않는다 */
 export function parseQueueParams(params: URLSearchParams): QueueState {
   const page = Number(params.get('page'));
   return {
     tab: pick(TAB_LABELS, params.get('tab')) ?? 'all',
     group: pick(GROUP_LABELS, params.get('group')),
     classCode: params.get('class') || null,
-    supplier: params.get('supplier') || null,
     order: pick(ORDER_LABELS, params.get('order')) ?? 'oldest',
     page: Number.isInteger(page) && page >= 1 ? page : 1
   };
@@ -52,7 +51,6 @@ export function toQueueParams(s: QueueState): URLSearchParams {
   if (s.tab !== 'all') next.set('tab', s.tab);
   if (s.group) next.set('group', s.group);
   if (s.classCode) next.set('class', s.classCode);
-  if (s.supplier) next.set('supplier', s.supplier);
   if (s.order !== 'oldest') next.set('order', s.order);
   if (s.page !== 1) next.set('page', String(s.page));
   return next;
@@ -64,13 +62,12 @@ export function toQuery(s: QueueState): Partial<ReviewQueueQuery> {
     tab: s.tab === 'all' ? undefined : s.tab,
     group: s.group ?? undefined,
     class: s.classCode ?? undefined,
-    supplier: s.supplier ?? undefined,
     order: s.order === 'oldest' ? undefined : s.order,
     page: s.page === 1 ? undefined : s.page
   };
 }
 
-/** 탭·묶음·클래스·협력사 중 하나라도 걸려 있는가(빈 상태 문구를 고른다) */
-export const hasFilter = (s: QueueState) => s.tab !== 'all' || s.group !== null || s.classCode !== null || s.supplier !== null;
+/** 탭·묶음·클래스 중 하나라도 걸려 있는가(빈 상태 문구를 고른다) */
+export const hasFilter = (s: QueueState) => s.tab !== 'all' || s.group !== null || s.classCode !== null;
 
-export const INITIAL_STATE: QueueState = { tab: 'all', group: null, classCode: null, supplier: null, order: 'oldest', page: 1 };
+export const INITIAL_STATE: QueueState = { tab: 'all', group: null, classCode: null, order: 'oldest', page: 1 };
