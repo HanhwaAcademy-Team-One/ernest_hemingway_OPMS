@@ -1,7 +1,9 @@
-// 검토 대기 목록의 행과 칩(CR-004 5.1절). 사유·후보·재확인은 서버가 계산한 값(review_reasons, recheck)을 그대로 그린다.
+// 검토 대기 목록의 행과 칩(CR-004 5.1절). 사유·재확인은 서버가 계산한 값(review_reasons, recheck)을 그대로 그린다.
 // 에이전트 판정(CR-013)도 서버 값(review_reasons.agent_assessment)을 그리기만 한다. 화면은 판정하지 않는다.
+// 칸: 검토 건 · 파일명 · 검토 사유 · 업로드 일시 · 작업(KAN-114: 1순위 후보·협력사·라운드 칸과 칸 설정을 없앴다).
+// 파일명을 누르면 검토 화면으로 간다(검토하기와 같다)
 import { Link } from 'react-router-dom';
-import type { AgentAssessment, DocumentView, DuplicatePreview, ReasonItem, RecheckHint } from '../../contract.gen';
+import type { AgentAssessment, DocumentView, ReasonItem, RecheckHint } from '../../contract.gen';
 import CandidateTag from '../../components/CandidateTag';
 import { Icon, btnClass, formatDate } from '../../components/ui';
 import { reviewPath } from '../../lib/paths';
@@ -9,16 +11,12 @@ import { ProposalBadge } from '../review/ProposalPanel';
 
 /** 사유 칩을 몇 개까지 보이고 나머지를 +n으로 줄이는가(화면 밀도 값) */
 export const REASON_CHIPS_MAX = 3;
-export const QUEUE_COLUMNS = 8;
+export const QUEUE_COLUMNS = 5; // 빈 줄·소제목 줄의 colSpan
 
 const CHIP = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap';
 const LEVEL_TONE: Record<ReasonItem['level'], string> = {
   error: 'bg-status-err-soft text-status-err',
   warning: 'bg-status-review-soft text-status-review'
-};
-const VERDICT: Record<DuplicatePreview['verdict'], [label: string, tone: string]> = {
-  confirmed: ['확정 중복', 'bg-status-err-soft text-status-err'],
-  suspected: ['중복 의심', 'bg-status-review-soft text-status-review']
 };
 
 /** 재확인 배지의 title: 품번을 쉼표로, 서버가 자른 나머지는 '외 n' */
@@ -79,20 +77,6 @@ function ReasonChips({ reasons }: { reasons: ReasonItem[] }) {
   );
 }
 
-function TopDuplicate({ top, count }: { top: DuplicatePreview | null; count: number }) {
-  if (!top) return <span className="text-on-surface-variant">후보 없음</span>;
-  const [label, tone] = VERDICT[top.verdict];
-  return (
-    <div className="flex flex-col gap-0.5 min-w-0" aria-label="1순위 후보">
-      <div className="flex items-center gap-space-xs flex-wrap">
-        <span className="font-tabular-data font-semibold">{top.part_no}</span>
-        <span className={`${CHIP} ${tone}`}>{label} {Math.round(top.score * 100)}%</span>
-      </div>
-      <span className="font-body-sm text-body-sm text-on-surface-variant break-words">{top.label}</span>
-      {count > 1 && <span className="font-label-sm text-label-sm text-outline">후보 {count}건</span>}
-    </div>
-  );
-}
 
 export function QueueRow({ doc }: { doc: DocumentView }) {
   const reasons = doc.review_reasons;
@@ -104,7 +88,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       </td>
       <td className="py-space-md px-space-md font-body-md-bold">
         <div className="flex items-center gap-space-xs flex-wrap">
-          <span className="break-all">{doc.filename}</span>
+          <Link to={reviewPath(doc.review_id)} className="break-all text-on-surface hover:text-primary hover:underline">{doc.filename}</Link>
           <CandidateTag candidate={doc.candidate} />
           <AgentBadge assessment={reasons?.agent_assessment} />
           <ProposalBadge state={doc.proposal_state} />
@@ -118,11 +102,6 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
         {reasons ? <ReasonChips reasons={reasons.reasons} /> : <span className="text-outline">-</span>}
         <AgentReasons assessment={reasons?.agent_assessment} />
       </td>
-      <td className="py-space-md px-space-md">
-        {reasons ? <TopDuplicate top={reasons.top_duplicate} count={reasons.duplicate_count} /> : <span className="text-outline">-</span>}
-      </td>
-      <td className="py-space-md px-space-md text-on-surface-variant">{doc.supplier ?? '사내 문서'}</td>
-      <td className="py-space-md px-space-md text-center font-tabular-data">{doc.review_round}</td>
       <td className="py-space-md px-space-md font-tabular-data text-label-md text-on-surface-variant whitespace-nowrap">{formatDate(doc.uploaded_at)}</td>
       <td className="py-space-md px-space-md text-right whitespace-nowrap">
         <Link to={reviewPath(doc.review_id)} className={btnClass('primary')}><Icon name="rule" size={16} />검토하기</Link>

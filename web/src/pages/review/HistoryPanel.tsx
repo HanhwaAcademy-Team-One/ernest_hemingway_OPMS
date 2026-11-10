@@ -17,6 +17,8 @@ interface Props {
   defaultOpen?: boolean;
   /** 등록된 건이면 이력 응답의 part_no로 부품 상세 링크를 보인다 */
   showPartLink?: boolean;
+  /** 결정 기록이 하나도 없으면 아무것도 그리지 않는다(실패 화면, KAN-114) */
+  hideWhenEmpty?: boolean;
 }
 
 type Scalar = string | number | null;
@@ -80,7 +82,7 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
 }
 
 /** 접을 수 있는 '검토 이력 n건' 카드. 화면 진입 때와 reloadKey가 바뀔 때 A-20을 읽는다 */
-export default function HistoryPanel({ reviewId, reloadKey = 0, defaultOpen = false, showPartLink = false }: Props) {
+export default function HistoryPanel({ reviewId, reloadKey = 0, defaultOpen = false, showPartLink = false, hideWhenEmpty = false }: Props) {
   const [history, setHistory] = useState<ReviewHistoryView | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
   const [open, setOpen] = useState(defaultOpen);
@@ -94,6 +96,8 @@ export default function HistoryPanel({ reviewId, reloadKey = 0, defaultOpen = fa
   }, [reviewId, reloadKey]);
 
   const count = history?.entries.length;
+  // 읽는 중에도 숨긴다(기록이 없을 때 잠깐 나타났다 사라지지 않게). 못 읽었으면 오류를 보이려고 그린다
+  if (hideWhenEmpty && !error && (!history || (history.entries.length === 0 && history.omitted === 0))) return null;
   return (
     <section aria-label="검토 이력" className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-sm">
       <div className="flex flex-wrap items-center gap-space-sm">
