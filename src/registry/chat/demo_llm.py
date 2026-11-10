@@ -1,6 +1,9 @@
 """데모 백엔드(REGISTRY_BACKEND=gold)용 결정적 가짜 챗봇 LLM (PRD-chatbot 9절). 키·네트워크 없이 챗봇이 돈다.
 
 - ChatPlan: 질문의 키워드 → 스킬 매핑. 매핑 표는 코드가 아니라 data/chat/demo_plan.yaml 한 파일이다(규칙은 데이터에서 읽는다).
+  날짜 말(어제·지난주 …)은 choices 표로 period 값에 옮기고, 날짜 계산은 하지 않는다(스킬이 period.py로 한다).
+  choices의 값은 문자열 또는 문자열 목록이다(검토 대기 묶음 groups 같은 목록 인자). 질문에서 같은 모양의 값을 여럿 뽑아 목록 인자로
+  쓰려면 require_list를 쓴다(부품 비교의 품번들: 정규식으로 찾은 값이 min개 이상 max개 이하여야 규칙이 맞는다).
 - ChatTalkDraft: 인사·잡담이면 정해 둔 인사, 범위 밖이면 정해 둔 정중한 거절 문장(둘 다 data/chat/demo_plan.yaml).
   문장 속 에이전트 이름은 자리표시자 `{agent_name}`(이름)·`{agent_name_copula}`(이름+예요/이에요)·`{agent_name_topic}`(이름+은/는)으로 두고 설정의 agent_name으로 채운다.
 - ChatAnswerDraft: 프롬프트의 facts를 `• 라벨: 값` 줄로 옮기고(preview의 max_facts개까지, 나머지는 `• 외 N개 항목`), 표는 첫 열 값을
@@ -38,6 +41,16 @@ TAG_BLOCK = r"<{tag}>\s*(.*?)\s*</{tag}>"
 AGENT_NAME_TOKEN, AGENT_NAME_COPULA_TOKEN, AGENT_NAME_TOPIC_TOKEN = "{agent_name}", "{agent_name_copula}", "{agent_name_topic}"
 
 
+class DemoListSpec(BaseModel):
+    """목록 인자 하나를 질문에서 뽑는 방법: pattern이 찾은 값(중복은 한 번)이 min개 이상(max가 있으면 max개 이하)이어야 규칙이 맞는다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pattern: str
+    min: int = Field(ge=1)
+    max: int | None = Field(default=None, ge=1)
+
+
 class DemoRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -47,6 +60,9 @@ class DemoRule(BaseModel):
     require: dict[str, str] = Field(default_factory=dict)
     optional: dict[str, str] = Field(default_factory=dict)
     history: dict[str, str] = Field(default_factory=dict)  # 인자 이름 → 앞 대화 references의 kind
+    choices: dict[str, dict[str, str | list[str]]] = Field(default_factory=dict)  # 인자 이름 → {질문 속 말: 인자 값(문자열 또는 목록)}. 데이터 순서에서 처음 들어 있는 말의 값을 쓴다
+    require_list: dict[str, DemoListSpec] = Field(default_factory=dict)  # 목록 인자 이름 → 질문에서 값을 여럿 뽑는 방법. 못 채우면 규칙이 맞지 않는다
+    require_any: list[str] = Field(default_factory=list)  # 이 인자 중 하나는 값이 정해져야 규칙이 맞는다(날짜 말이 있는 질문에만 맞게 한다)
     navigation_only: bool = False  # true면 이동 요청(navigation_keywords)이 있는 질문에만 맞는다
 
 
@@ -85,6 +101,12 @@ def captured(pattern: str, question: str) -> str | None:
     return None if match is None else match.group(match.lastindex or 0)
 
 
+def captured_all(pattern: str, question: str) -> list[str]:
+    """정규식이 질문에서 찾은 값 전부(나온 순서, 중복은 한 번). 그룹이 있으면 마지막 그룹, 없으면 전체가 값이다."""
+    found = [m.group(m.lastindex or 0) for m in re.finditer(pattern, question)]
+    return list(dict.fromkeys(found))
+
+
 def history_reference(history: Sequence[dict[str, Any]], kind: str) -> str | None:
     """가장 최근 대화의 references 중 kind가 같은 마지막 값."""
     for turn in reversed(history):
@@ -104,10 +126,21 @@ def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]]) 
         if value is None:
             return None
         args[name] = value
+    for name, spec in rule.require_list.items():
+        values = captured_all(spec.pattern, question)
+        if len(values) < spec.min or (spec.max is not None and len(values) > spec.max):
+            return None
+        args[name] = values
     for name, pattern in rule.optional.items():
         value = captured(pattern, question)
         if value is not None:
             args[name] = value
+    for name, words in rule.choices.items():
+        value = next((chosen for word, chosen in words.items() if word in question), None)
+        if value is not None:
+            args[name] = value
+    if rule.require_any and not any(name in args for name in rule.require_any):
+        return None
     return args
 
 

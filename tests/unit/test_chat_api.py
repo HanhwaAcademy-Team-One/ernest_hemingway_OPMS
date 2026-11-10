@@ -387,7 +387,7 @@ def test_lifespan_failure_to_build_the_service_stops_the_start(lifespan: Events,
 
 @pytest.mark.skipif(not hasattr(skills_module, "build_default_registry"), reason="스킬 구현(S)이 아직 없다")
 def test_demo_backend_answers_a_real_question_with_the_default_skills(monkeypatch: pytest.MonkeyPatch) -> None:
-    """V·S 모듈이 모두 있을 때만: 데모 백엔드 조립 전체(기본 스킬 13개 + DemoChatLLM + 읽기 통로)가 실제 질문에 계약 응답을 낸다."""
+    """V·S 모듈이 모두 있을 때만: 데모 백엔드 조립 전체(기본 스킬 21개 + DemoChatLLM + 읽기 통로)가 실제 질문에 계약 응답을 낸다."""
     monkeypatch.setattr(app_module, "get_settings", gold_settings)
     with TestClient(app_module.create_app()) as client:
         res = client.post(ASK, json={"question": "검토 대기 중인 건이 몇 건이야?"})
@@ -437,7 +437,7 @@ def test_real_service_opens_a_screen_directly_with_open_screen(
 ])
 def test_real_service_reads_server_values_through_the_api_source(
         reviewed: tuple[Api, dict[str, Any]], wire: Any, question: str, skill_id: str) -> None:
-    """실제 ChatService(기본 스킬 13개 + DemoChatLLM) + ApiChatReadSource + 실행기를 A-38로 끝까지 부른다. 값은 서버 값 그대로다."""
+    """실제 ChatService(기본 스킬 21개 + DemoChatLLM) + ApiChatReadSource + 실행기를 A-38로 끝까지 부른다. 값은 서버 값 그대로다."""
     api, draft = reviewed
     conf = load_chat_settings(environ={})
     chat = build_chat_service(source=ApiChatReadSource(api.services), llm=DemoChatLLM(), settings=conf)

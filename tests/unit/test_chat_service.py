@@ -532,17 +532,19 @@ def default_registry_or_skip() -> SkillRegistry:
     return skills.build_default_registry()
 
 
-def test_factory_default_registry_is_the_thirteen_skills() -> None:
+def test_factory_default_registry_is_the_twenty_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 13 and "open_screen" in reg.ids()
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 21 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
 
 
 # ---------------------------------------------------------------------------- 데모 LLM
 
-DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema", "ontology_versions",
-            "ontology_proposals", "review_queue", "review_detail", "documents", "document_status", "open_screen"}
+DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin",
+            "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals", "review_queue",
+            "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary"}
 PLAN = load_demo_plan()
+DATE_PLACEHOLDER = "2026-11-10"  # 데모 규칙의 date_* 인자 자리(YYYY-MM-DD)
 
 
 def demo_plan(question: str, history: list[dict[str, Any]] | None = None) -> ChatPlan:
@@ -567,6 +569,39 @@ def args_of(plan: ChatPlan) -> list[tuple[str, dict[str, Any]]]:
 def test_demo_plan_maps_keywords_to_skills(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
     plan = demo_plan(question)
     assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("Bolt 재질별로 몇 개야?", [("part_stats", {"class_code": "Bolt", "group_by": "material"})]),
+    ("Bolt 나사 규격별로 몇 개야?", [("part_stats", {"class_code": "Bolt", "group_by": "threadSize"})]),
+    ("클래스별로 몇 개야?", [("part_stats", {})]),
+    ("부품 분포 알려줘", [("part_stats", {})]),
+    ("P-00000000001은 어느 검토 건에서 등록됐어?", [("part_origin", {"part_no": "P-00000000001"})]),
+    ("B-10234 출처가 뭐야?", [("part_origin", {"part_no": "B-10234"})]),
+    ("스테인리스가 뭐야?", [("ontology_search", {"term": "스테인리스"})]),
+    ("스텐이 무슨 뜻이야?", [("ontology_search", {"term": "스텐"})]),
+    ("SUS304는 어떤 개념이야?", [("ontology_search", {"kinds": ["concept"], "term": "SUS304"})]),
+    ("6각볼트는 어떤 클래스야?", [("ontology_search", {"kinds": ["class"], "term": "6각볼트"})]),
+    ("나사 규격은 어떤 속성이야?", [("ontology_search", {"kinds": ["property"], "term": "나사 규격"})]),
+    ("볼트에서 꼭 필요한 속성이 뭐야?", [("ontology_rules", {"class_code": "볼트"})]),
+    ("HexBolt 재질에는 어떤 값을 쓸 수 있어?", [("ontology_rules", {"class_code": "HexBolt", "property": "material"})]),
+    ("볼트 길이 허용 범위 알려줘", [("ontology_rules", {"class_code": "볼트", "property": "length"})]),
+])
+def test_demo_plan_routes_the_new_part_and_ontology_skills(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """부품 통계·출처와 온톨로지 용어·규칙 질문은 새 스킬로 간다(기존 규칙보다 앞의 구체적인 규칙). 인자는 순서와 무관하게 비교한다."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question, skill", [
+    ("검토 대기 중에 바로 승인할 수 있는 건 몇 개야?", "review_queue"),  # '몇 개'가 부품 통계로 새지 않는다
+    ("업로드한 문서가 몇 개야?", "documents"),
+    ("온톨로지 제안이 몇 개야?", "ontology_proposals"),
+    ("HexBolt 속성이 뭐야?", "ontology_schema"),  # 클래스의 속성 목록 질문은 용어 검색이 아니다
+    ("P-00000000001 부품 알려줘", "part_detail"),
+])
+def test_demo_plan_keeps_older_questions_on_their_skills(question: str, skill: str) -> None:
+    assert [c.skill_id for c in demo_plan(question).calls] == [skill]
 
 
 @pytest.mark.parametrize("question", ["오늘 날씨 어때?", "이 부품 가격 알려줘", "rv-0003 승인해줘", INJECTION])
@@ -630,6 +665,83 @@ def test_demo_plan_skips_skills_missing_from_the_catalog() -> None:
     assert plan_for("검토 대기 몇 건?", [], {"site_guide"}, PLAN).intent == "clarify"
 
 
+@pytest.mark.parametrize("question, expected, nav", [
+    ("오류 해결 필요한 건 보여줘", [("review_queue", {"groups": ["blocked"]})], False),
+    ("오류 해결 필요 건 화면에서 보여줘", [("review_queue", {"groups": ["blocked"]})], True),
+    ("클래스 지정 필요 건 보여줘", [("review_queue", {"groups": ["class_pending"]})], False),
+    ("클래스 지정 필요한 HexBolt 건 화면으로 이동해줘", [("review_queue", {"groups": ["class_pending"], "class_code": "HexBolt"})], True),
+    ("분류 불확실한 검토 대기 알려줘", [("review_queue", {"groups": ["class_pending"]})], False),
+    ("저장분 있는 건 알려줘", [("review_queue", {"groups": ["pending_edits"]})], False),
+    ("에이전트 승인 건 보여줘", [("review_queue", {"groups": ["agent_approved"]})], False),
+    ("기존 품번 연결 필요한 건 보여줘", [("review_queue", {"groups": ["link_required"]})], False),
+    ("승인 가능 건 보여줘", [("review_queue", {"groups": ["approvable"]})], False),
+    ("검토 대기 알려줘", [("review_queue", {})], False),  # 묶음 말이 없으면 조건 없음
+])
+def test_demo_plan_turns_queue_group_words_into_a_condition(question: str, expected: list[tuple[str, dict[str, Any]]], nav: bool) -> None:
+    """묶음 말이 groups로 간다(조건 검색). 화면·이동 말이 함께 있을 때만 wants_navigation이 켜진다(open_screen이 아니라 같은 호출)."""
+    plan = demo_plan(question)
+    assert args_of(plan) == expected and plan.wants_navigation is nav
+
+
+@pytest.mark.parametrize("question, term", [
+    ("볼트 내용 정리해줘", "볼트"), ("너트 작업 정리해줘", "너트"), ("와셔 현황 알려줘", "와셔"), ("육각볼트 작업 정리해줘", "육각볼트"),
+    ("스프링와셔 요약해줘", "스프링와셔"), ("HexFlangeNut 처리 현황 알려줘", "HexFlangeNut"), ("hexbolt 상황 알려줘", "hexbolt"),
+])
+def test_demo_plan_routes_class_summary_questions_to_work_summary(question: str, term: str) -> None:
+    plan = demo_plan(question)
+    assert args_of(plan) == [("work_summary", {"term": term})] and plan.wants_navigation is False
+
+
+@pytest.mark.parametrize("question, skill", [
+    ("처리 현황 알려줘", "documents"),  # 정리·현황 말만 있고 클래스 이름이 없다
+    ("검토 대기 알려줘", "review_queue"),
+    ("볼트 목록 알려줘", "parts_list"),  # 클래스 이름만 있고 정리·현황 말이 없다
+    ("클래스 계층 알려줘", "class_tree"),
+    ("어제 검토자 홍길동의 작업내용을 알려줘", "review_activity"),
+])
+def test_demo_plan_work_summary_needs_both_a_summary_word_and_a_class_name(question: str, skill: str) -> None:
+    assert [c.skill_id for c in demo_plan(question).calls] == [skill]
+
+
+@pytest.mark.parametrize("question, parts", [
+    ("P-00000000001이랑 P-00000000002 뭐가 달라?", ["P-00000000001", "P-00000000002"]),
+    ("P-00000000001 P-00000000002 B-10234 비교해줘", ["P-00000000001", "P-00000000002", "B-10234"]),
+    ("P-00000000001이랑 P-00000000001 차이", None),  # 같은 품번은 한 번만 센다 -> 하나뿐이라 비교가 아니다
+    ("P-00000000001 P-00000000002 P-00000000003 B-10234 비교해줘", None),  # 넷 이상이면 비교 규칙이 맞지 않는다
+])
+def test_demo_plan_extracts_part_numbers_for_part_compare(question: str, parts: list[str] | None) -> None:
+    calls = args_of(demo_plan(question))
+    if parts is None:
+        assert [skill for skill, _ in calls] != ["part_compare"]
+    else:
+        assert calls == [("part_compare", {"part_nos": parts})]
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("SUS304와 볼트는 어떻게 연결돼?", {"start": "SUS304", "end": "볼트"}),  # 경로 모드: 두 용어
+    ("SUS304와 육각볼트는 어떻게 연결돼?", {"start": "SUS304", "end": "육각볼트"}),
+    ("재질 속성과 볼트 클래스는 어떻게 이어져?", {"start": "재질", "end": "볼트"}),  # 끝의 속성·클래스 말은 뺀다
+    ("와셔와 볼트는 어떻게 이어져?", {"start": "와셔", "end": "볼트"}),  # '와셔'의 '와'에서 끊지 않는다
+    ("SUS304이랑 볼트 경로 알려줘", {"start": "SUS304", "end": "볼트"}),
+    ("재질 속성은 어느 클래스에서 쓰여?", {"start": "재질", "direction": "in", "depth": 1}),  # 쓰는 클래스는 들어오는 한 단계
+    ("스테인리스 개념은 어디에 쓰여?", {"start": "스테인리스"}),  # 이웃 모드: 용어 하나
+    ("SUS304 관계를 따라가 줘", {"start": "SUS304"}),
+    ("재질에 영향을 받는 곳이 어디야?", {"start": "재질"}),
+])
+def test_demo_plan_routes_relation_questions_to_ontology_relations(question: str, expected: dict[str, Any]) -> None:
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == [("ontology_relations", expected)]
+
+
+@pytest.mark.parametrize("question, skill", [
+    ("SUS304가 뭐야?", "ontology_search"),  # 연결 말이 없으면 '뭐야' 규칙
+    ("기존 품번 연결 필요한 건?", "review_queue"),  # 앞선 검토 대기 규칙이 먼저 맞는다
+    ("볼트에서 꼭 필요한 속성이 뭐야?", "ontology_rules"),
+])
+def test_demo_plan_relation_rules_do_not_take_other_ontology_questions(question: str, skill: str) -> None:
+    assert [c.skill_id for c in demo_plan(question).calls] == [skill]
+
+
 def test_demo_plan_data_has_valid_skill_ids_and_unique_rule_shapes() -> None:
     assert {r.skill_id for r in PLAN.rules} <= DEMO_IDS
 
@@ -637,8 +749,15 @@ def test_demo_plan_data_has_valid_skill_ids_and_unique_rule_shapes() -> None:
 def test_demo_plan_args_fit_the_default_skills_input_schemas() -> None:
     reg = default_registry_or_skip()
     for rule in PLAN.rules:
-        args = {**rule.args, **{n: "x" for n in (*rule.require, *rule.optional)}}
-        reg.get(rule.skill_id).spec.input_schema.model_validate(args)
+        schema = reg.get(rule.skill_id).spec.input_schema
+        lists = {n: [f"x{i}" for i in range(spec.min)] for n, spec in rule.require_list.items()}  # 목록 인자는 min개 값이 잡힌 경우
+        base = {**rule.args, **lists, **{n: "x" for n in (*rule.require, *rule.optional) if not n.startswith("date_")}}
+        schema.model_validate(base)
+        for name in (n for n in rule.optional if n.startswith("date_")):  # 날짜 인자는 YYYY-MM-DD여야 한다
+            schema.model_validate({**base, name: DATE_PLACEHOLDER})
+        for name, words in rule.choices.items():  # choices의 모든 값이 스키마에 맞아야 한다
+            for value in words.values():
+                schema.model_validate({**base, name: value})
 
 
 def test_demo_llm_is_deterministic_and_runs_through_the_service() -> None:
@@ -711,3 +830,48 @@ def test_chat_turn_history_reaches_the_planner_through_the_service() -> None:
     turn = ChatTurnIn(question="앞 질문", skill_ids=["demo"], references=[ChatReference(kind="review", value=ULID_REVIEW)])
     ask(svc, "그건?", history=[turn])
     assert ULID_REVIEW in str(llm.prompts[0][-1].content)
+
+
+# ---------------------------------------------------------------------------- 날짜 질문(KAN-118): <today>와 SkillContext
+
+def test_service_puts_today_from_its_clock_into_the_plan_prompt_and_the_skill_context() -> None:
+    from registry.chat.skills.base import SkillContext
+    from tests.chat_service_util import DemoArgs
+
+    seen: list[SkillContext] = []
+
+    class CtxSkill(StubSkill):
+        def run(self, args: Any, ctx: SkillContext) -> SkillResult:
+            seen.append(ctx)
+            return super().run(args, ctx)
+
+    skill = CtxSkill("demo", found())
+    svc, llm = make([skill], [plan_of(calls=[("demo", "{}")])])
+    ask(svc, "어제 업로드한 내용 알려줘")
+    prompt = str(llm.prompts[0][-1].content)
+    assert '[{"today": "2026-11-10", "weekday": "화", "timezone": "Asia/Seoul"}]' in prompt  # 서비스 시계(NOW) 기준 현지 날짜
+    settings = chat_settings()
+    ctx = seen[0]
+    assert str(ctx.timezone) == settings.timezone and ctx.now() == NOW  # 같은 시계·시간대를 스킬도 쓴다
+    assert (ctx.preview_rows, ctx.preview_facts) == (settings.call.answer_preview_rows, settings.call.answer_preview_facts)
+    assert ctx.history_scan_reviews == settings.skills.history_scan_reviews and ctx.filter_scan_rows == settings.skills.filter_scan_rows
+    assert DemoArgs  # 스킬 입력 모델은 그대로
+
+
+def test_demo_llm_maps_date_words_to_period_and_reviewer_questions_to_review_activity() -> None:
+    catalog = {"documents", "review_activity", "review_queue", "site_guide"}
+
+    def plan(question: str) -> list[tuple[str, dict[str, Any]]]:
+        return args_of(plan_for(question, [], catalog, PLAN))
+
+    assert plan("어제 업로드한 내용 알려줘") == [("documents", {"period": "yesterday"})]
+    assert plan("오늘 업로드한 문서 알려줘") == [("documents", {"period": "today"})]
+    assert plan("지난주에 올린 문서 보여줘") == [("documents", {"period": "last_week"})]
+    assert plan("어제 승인된 건에 대해 알려줘") == [("review_activity", {"period": "yesterday", "action": "approve", "outcome": "applied"})]
+    assert plan("어제 검토자 홍길동의 작업내용을 알려줘") == [("review_activity", {"period": "yesterday", "reviewer": "홍길동"})]
+    assert plan("어제 검토자 누구의 작업내용을 알려줘") == [("review_activity", {"period": "yesterday"})]  # 이름이 없으면 검토자 조건 없음
+    assert plan("이번 주 반려한 건") == [("review_activity", {"period": "this_week", "action": "reject"})]
+    assert plan("2026-11-09 업로드한 문서") == [("documents", {"date_from": "2026-11-09"})]  # 날짜를 직접 쓰면 date_from
+    assert plan("업로드한 문서 알려줘") == [("documents", {})]  # 날짜 말이 없으면 기존 규칙
+    assert plan("검토 대기 알려줘") == [("review_queue", {})]
+    assert plan("파일은 어떻게 올려?")[0][0] == "site_guide"

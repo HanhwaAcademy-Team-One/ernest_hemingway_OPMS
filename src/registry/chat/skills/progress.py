@@ -7,19 +7,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from registry.chat.period import DateRange, format_local, parse_utc
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import SOURCE_PAGE_SIZE_MAX, Draft, ReadSkill, page_size, pick_class, resolve_ref
 from registry.chat.skills.labels import (
-    ACTION_LABELS, AGENT_VERDICT_LABELS, DOC_STATUS_LABELS, DUPLICATE_VERDICT_LABELS, ISSUE_STAGE_LABELS, LEVEL_LABELS, PLAN_STATE_LABELS,
-    QUEUE_GROUP_LABELS, SPLIT_ALLOWED_LABELS, SPLIT_DECISION_LABELS, SPLIT_RECOMMENDED_LABELS, SPLIT_USE_LABELS, STAGE_LABELS,
-    STAGE_STATE_LABELS, label_of, yes_no,
+    ACTION_LABELS, AGENT_VERDICT_LABELS, DOC_FILTER_LABELS, DOC_STATUS_LABELS, DUPLICATE_VERDICT_LABELS, ISSUE_STAGE_LABELS, LEVEL_LABELS,
+    PLAN_STATE_LABELS, QUEUE_GROUP_LABELS, QUEUE_TAB_LABELS, SPLIT_ALLOWED_LABELS, SPLIT_DECISION_LABELS, SPLIT_RECOMMENDED_LABELS,
+    SPLIT_USE_LABELS, STAGE_LABELS, STAGE_STATE_LABELS, label_of, yes_no,
 )
+from registry.chat.skills.links import add_filtered_link, build_query
+from registry.chat.skills.when import DocumentScan, PeriodArgs, range_of, scan_documents
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, QueueGroup, QueueTab,
     ReviewQueueCounts, ReviewQueueQuery, SplitOptionView, SplitProposalView,
@@ -133,11 +137,41 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
                     [_queue_row(d) for d in read.items], more=read.more)
         for doc in read.items:
             draft.ref("review", doc.review_id)
-        if read.matched == 1 and read.complete:
-            draft.link("review", f"{read.items[0].review_no} 검토 화면 열기", read.items[0].review_id)
-        else:
-            draft.link("review_queue", "검토 대기 화면 열기")
+        _queue_link(draft, plan, read)
         return draft.finish(headline=_queue_headline(cond, read))
+
+
+QUEUE_LINK_LABEL = "검토 대기 화면 열기"
+QUEUE_FILTER_SUFFIX = " 건 보기"
+ALL_TAB = "all"  # 탭 기본값(주소에 싣지 않는다)
+
+
+def _queue_query(plan: _QueuePlan) -> dict[str, str] | None:
+    """화면이 표현할 수 있는 조건(탭·묶음·클래스)의 주소 매개변수. 코드가 행마다 거른 조건이 하나라도 있거나 걸 조건이 없으면 None."""
+    if plan.rows.active:
+        return None
+    return build_query("review_queue", {"tab": None if plan.tab == ALL_TAB else plan.tab, "group": plan.group, "class": plan.class_code})
+
+
+def _queue_link(draft: Draft, plan: _QueuePlan, read: _QueueRead) -> None:
+    """이동 링크 정책. 화면이 표현할 수 있는 조건이 있으면 **건수와 상관없이** 그 조건이 걸린 목록 링크를 낸다(맞는 건이 한 건이어도 그 건의 상세가
+    아니라 조건이 걸린 목록으로 보낸다: 사용자가 '조건 검색'을 기대하기 때문이다). 조건이 없거나 화면이 표현하지 못하는 조건
+    (제안 상태·중복 후보·파일명·묶음 여럿)이면 기존 규칙이다: 한 건이면 그 검토 화면, 여럿이면 query 없는 목록."""
+    query = _queue_query(plan)
+    if query is not None:
+        _filtered_queue_link(draft, plan, query)
+    elif read.matched == 1 and read.complete:
+        draft.link("review", f"{read.items[0].review_no} 검토 화면 열기", read.items[0].review_id)
+    else:
+        draft.link("review_queue", QUEUE_LINK_LABEL)
+
+
+def _filtered_queue_link(draft: Draft, plan: _QueuePlan, query: dict[str, str]) -> None:
+    """조건이 걸린 검토 대기 링크. 라벨에 조건을 쓴다."""
+    parts = [*([label_of(QUEUE_TAB_LABELS, plan.tab)] if plan.tab != ALL_TAB else []),
+             *([label_of(QUEUE_GROUP_LABELS, plan.group)] if plan.group else []),
+             *([f"클래스 '{plan.class_code}'"] if plan.class_code else [])]
+    add_filtered_link(draft, "review_queue", " · ".join(parts) + QUEUE_FILTER_SUFFIX, query)
 
 
 def _describe(args: ReviewQueueArgs) -> str:
@@ -468,8 +502,8 @@ def _duplicate_table(draft: Draft, d: DraftView) -> None:
 # ---------------------------------------------------------------- documents
 
 
-class DocumentsArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class DocumentsArgs(PeriodArgs):
+    """문서 목록의 조건. 모두 선택이고 생략하면 무시하며, 여러 조건은 AND로 묶는다. 기간(period·date_from·date_to)은 업로드한 시각 기준이다."""
 
     status: DocStatus | None = Field(
         default=None,
@@ -477,34 +511,65 @@ class DocumentsArgs(BaseModel):
                     "registered=등록 완료, rejected=반려, failed=실패. 생략하면 전체.")
     plan_state: PlanState | None = Field(default=None,
                                          description="분할 계획 상태. proposed=분할 확인 대기, confirmed=확인 완료. 생략하면 전체.")
+    filename_contains: str | None = Field(
+        default=None, min_length=1, max_length=CHAT_ID_MAX, description="파일명에 이 글자가 들어 있는 문서만(대소문자 무시). 생략하면 무시.")
     page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호(1부터)")
+
+    @field_validator("filename_contains")
+    @classmethod
+    def _not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("공백만 있는 값은 쓸 수 없습니다")
+        return value
 
 
 class DocumentsSkill(ReadSkill[DocumentsArgs]):
     what = "문서 목록"
     spec = SkillSpec(
         skill_id="documents",
-        description="업로드한 문서의 목록과 처리 상태(시작 대기·처리 중·검토 대기·등록 완료·반려·실패)를 알려 준다. "
+        description="업로드한 문서의 목록과 처리 상태(시작 대기·처리 중·검토 대기·등록 완료·반려·실패)를 알려 준다. 업로드한 날짜로 찾을 수 있다"
+                    "('어제 업로드한 내용' = period yesterday, '11월 9일에 올린 문서' = date_from, 기간은 업로드한 시각 기준). "
                     "처리 중이거나 실패한 문서가 있는지, 분할 확인이 필요한 문서가 있는지 묻는 질문에 쓴다. 문서 한 건의 단계는 document_status를 쓴다.",
         suggestion="처리 중인 문서 알려줘", input_schema=DocumentsArgs, data_kinds=("registry_state",))
 
     def read(self, args: DocumentsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "registry_state", "documents", "문서 목록")
-        page = ctx.source.documents(status=args.status, plan_state=args.plan_state, page=args.page, size=page_size(ctx))
-        cond = _cond(("상태", None if args.status is None else label_of(DOC_STATUS_LABELS, args.status)),
-                     ("분할 계획", None if args.plan_state is None else label_of(PLAN_STATE_LABELS, args.plan_state)))
-        if page.total == 0:
-            return draft.finish("empty", f"{cond}에 맞는 문서가 없어요. 조건을 바꿔 다시 물어보세요.")
-        if not page.items:
-            return draft.finish("empty", f"{page.page}쪽에는 문서가 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
-        draft.fact("조건에 맞는 문서 수", page.total)
-        draft.fact("현재 쪽", page.page)
-        draft.table("문서 목록", ["문서 번호", "파일명", "상태", "현재 단계", "검토 번호", "품번", "실패 사유", "분할 계획", "업로드 시각"],
-                    [_document_row(d) for d in page.items], more=_more(page.page, page.size, len(page.items), page.total))
-        for doc in page.items:
-            draft.ref("document", doc.doc_id)
-        draft.link("documents", "처리 현황 화면 열기")
-        return draft.finish(headline=_documents_headline(cond, page.total))
+        when = range_of(args, ctx)
+        name = args.filename_contains.strip().casefold() if args.filename_contains else None
+        if when is None and name is None:
+            return _read_page(args, ctx, draft)
+        return _read_scoped(args, ctx, draft, when, name)
+
+
+def _read_page(args: DocumentsArgs, ctx: SkillContext, draft: Draft) -> SkillResult:
+    """날짜·파일명 조건이 없으면 서버의 쪽을 그대로 쓴다."""
+    page = ctx.source.documents(status=args.status, plan_state=args.plan_state, page=args.page, size=page_size(ctx))
+    cond = _cond(("상태", None if args.status is None else label_of(DOC_STATUS_LABELS, args.status)),
+                 ("분할 계획", None if args.plan_state is None else label_of(PLAN_STATE_LABELS, args.plan_state)))
+    if page.total == 0:
+        return draft.finish("empty", f"{cond}에 맞는 문서가 없어요. 조건을 바꿔 다시 물어보세요.")
+    if not page.items:
+        return draft.finish("empty", f"{page.page}쪽에는 문서가 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
+    draft.fact("조건에 맞는 문서 수", page.total)
+    draft.fact("현재 쪽", page.page)
+    draft.table("문서 목록", ["문서 번호", "파일명", "상태", "현재 단계", "검토 번호", "품번", "실패 사유", "분할 계획", "업로드 시각"],
+                [_document_row(d) for d in page.items], more=_more(page.page, page.size, len(page.items), page.total))
+    for doc in page.items:
+        draft.ref("document", doc.doc_id)
+    _documents_link(draft, args)
+    return draft.finish(headline=_documents_headline(cond, page.total))
+
+
+DOCUMENTS_LINK_LABEL = "처리 현황 화면 열기"
+
+
+def _documents_link(draft: Draft, args: DocumentsArgs) -> None:
+    """상태만 건 문서 목록이면 처리 현황의 상태 필터(status)로 보낸다. 화면에 분할 계획 필터가 없어 plan_state가 있으면 query 없이 낸다."""
+    query = build_query("documents", {"status": args.status}) if args.plan_state is None else None
+    if query is None or args.status is None:
+        draft.link("documents", DOCUMENTS_LINK_LABEL)
+        return
+    add_filtered_link(draft, "documents", f"{label_of(DOC_FILTER_LABELS, args.status)} 문서 보기", query)
 
 
 def _documents_headline(cond: str, total: int) -> str:
@@ -512,6 +577,109 @@ def _documents_headline(cond: str, total: int) -> str:
     if cond == NO_CONDITION:
         return f"업로드한 문서는 {total}건이에요."
     return f"{cond}에 맞는 문서는 {total}건이에요."
+
+
+# ---- 업로드 날짜·파일명 조건: 최신 업로드순으로 훑어 코드가 거른다
+
+SCOPED_TABLE_COLUMNS = ["문서 번호", "파일명", "상태", "업로드 시각", "검토 번호"]
+
+
+def _scoped_stop(when: DateRange | None) -> Callable[[DocumentView], bool] | None:
+    """목록이 최신 업로드순이라 범위 시작보다 오래된 행이 나오면 그 뒤는 모두 범위 밖이다(조기 종료)."""
+    if when is None:
+        return None
+
+    def stop(doc: DocumentView) -> bool:
+        moment = parse_utc(doc.uploaded_at)
+        return moment is not None and moment < when.start_utc
+
+    return stop
+
+
+def _in_scope(doc: DocumentView, when: DateRange | None, name: str | None) -> bool:
+    if when is not None and when.contains_iso(doc.uploaded_at) is not True:
+        return False
+    return name is None or name in doc.filename.casefold()
+
+
+def _scoped_cond(args: DocumentsArgs, when: DateRange | None) -> tuple[str, str]:
+    """(기간을 뺀 조건 문구, 기간을 포함한 전체 조건 문구)."""
+    rest = _cond(("상태", None if args.status is None else label_of(DOC_STATUS_LABELS, args.status)),
+                 ("분할 계획", None if args.plan_state is None else label_of(PLAN_STATE_LABELS, args.plan_state)),
+                 ("파일명 포함", args.filename_contains.strip() if args.filename_contains else None))
+    if when is None:
+        return rest, rest
+    return rest, f"기간 '{when.label_text}'" + ("" if rest == NO_CONDITION else f", {rest}")
+
+
+def _scoped_headline(when: DateRange | None, rest: str, count: str) -> str:
+    """found 첫 줄: 기간·조건에 맞는 문서 수(앞쪽 일부만 읽었으면 'N건 이상'). 값은 facts의 '조건에 맞는 문서 수'와 같다."""
+    if when is None:
+        return f"{rest}에 맞는 문서는 {count}이에요."
+    if rest == NO_CONDITION:
+        return f"{when.phrase} 업로드한 문서는 {count}이에요."
+    return f"{when.phrase} 업로드한 문서 중 {rest}에 맞는 문서는 {count}이에요."
+
+
+def _read_scoped(args: DocumentsArgs, ctx: SkillContext, draft: Draft, when: DateRange | None, name: str | None) -> SkillResult:
+    scan = scan_documents(ctx, status=args.status, plan_state=args.plan_state, stop=_scoped_stop(when))
+    matched = [d for d in scan.rows if _in_scope(d, when, name)]
+    rest, cond = _scoped_cond(args, when)
+    size = page_size(ctx)
+    start = (args.page - 1) * size
+    if not scan.complete:
+        draft.warnings.append(ChatWarning(code="TRUNCATED_RESULT", message=PARTIAL_SCAN_MESSAGE))
+    if not matched:
+        if scan.complete:
+            return draft.finish("empty", f"{cond}에 맞는 문서가 없어요.")
+        return draft.finish("empty", f"{cond}에 맞는 문서를 앞쪽 {scan.scanned}건 안에서는 찾지 못했어요. 일부만 조회했어요"
+                                     f"(전체 {scan.total}건). 기간이나 조건을 더 좁혀 다시 물어보세요.")
+    count = _scoped_count(matched, scan.complete)
+    shown = matched[start:start + size]
+    if not shown:
+        return draft.finish("empty", f"{args.page}쪽에는 문서가 없어요(조건에 맞는 {count}, 쪽당 {size}건). 앞쪽 번호로 다시 물어보세요.")
+    _scoped_facts(draft, ctx, args, when, matched, scan, start, count)
+    draft.table("문서 목록", SCOPED_TABLE_COLUMNS, [_scoped_row(d, ctx) for d in shown],
+                more=start + len(shown) < len(matched) or not scan.complete)
+    for doc in shown:
+        draft.ref("document", doc.doc_id)
+    draft.link("documents", "처리 현황 화면 열기")
+    return draft.finish(headline=_scoped_headline(when, rest, count))
+
+
+def _scoped_count(matched: Sequence[DocumentView], complete: bool) -> str:
+    """'N건'. 전부 훑지 못했으면 'N건 이상'(전체 개수처럼 말하지 않는다)."""
+    return f"{len(matched)}건" if complete else f"{len(matched)}건 이상"
+
+
+def _scoped_facts(draft: Draft, ctx: SkillContext, args: DocumentsArgs, when: DateRange | None, matched: Sequence[DocumentView],
+                  scan: DocumentScan, start: int, count: str) -> None:
+    """답 문장이 쓸 값. 채팅에는 표가 보이지 않아 문서 목록 미리보기도 사실로 낸다(미리 보기 수는 settings.call.answer_preview_rows)."""
+    if when is not None:
+        draft.fact("조회 기간", when.label_text)
+    draft.fact("조건에 맞는 문서 수", len(matched) if scan.complete else count)
+    draft.fact("업로드한 문서", _document_preview(matched, start, ctx.preview_rows or ctx.max_rows, scan.complete))
+    if args.status is None:
+        counts = Counter(d.status for d in matched)
+        for status, label in DOC_STATUS_LABELS.items():
+            if counts[status]:
+                draft.fact(f"{label} 문서 수", counts[status])
+    if not scan.complete:
+        draft.fact("조회 범위", f"앞쪽 {scan.scanned}건만 조회(일부)")
+    if args.page > 1:
+        draft.fact("현재 쪽", args.page)
+
+
+def _document_preview(matched: Sequence[DocumentView], start: int, limit: int, complete: bool) -> str:
+    """'doc-0011(spec_11.md, 검토 대기), … 외 N건'. 미리 보기 수를 넘는 나머지는 코드가 센다."""
+    items = matched[start:start + limit]
+    text = ", ".join(f"{d.doc_no}({d.filename}, {label_of(DOC_STATUS_LABELS, d.status)})" for d in items)
+    rest = len(matched) - start - len(items)
+    return text + (f" 외 {rest}건" + ("" if complete else " 이상") if rest > 0 else "")
+
+
+def _scoped_row(d: DocumentView, ctx: SkillContext) -> list[ChatScalar]:
+    return [d.doc_no, d.filename, label_of(DOC_STATUS_LABELS, d.status), format_local(d.uploaded_at, ctx.now(), ctx.timezone), d.review_no]
 
 
 def _document_row(d: DocumentView) -> list[ChatScalar]:

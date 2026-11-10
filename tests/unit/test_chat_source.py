@@ -64,7 +64,7 @@ def refused(call: Callable[[], object]) -> ChatSourceError:
 def test_implements_every_protocol_method_with_the_same_signature() -> None:
     protocol = {name: inspect.signature(fn) for name, fn in vars(ChatReadSource).items()
                 if callable(fn) and not name.startswith("_")}
-    assert len(protocol) == 16
+    assert len(protocol) == 17
     for name, signature in protocol.items():
         mine = inspect.signature(getattr(ApiChatReadSource, name))
         assert list(mine.parameters) == list(signature.parameters), name
@@ -299,3 +299,79 @@ def test_ontology_unavailable_becomes_a_chat_source_error(
 
     monkeypatch.setattr(api.services.ontology_versions.catalog, "page", busy)
     assert refused(lambda: src.ontology_versions(page=1, size=10)).code == "ONTOLOGY_BUSY"
+
+
+# ---------------------------------------------------------------- 결정 이력(KAN-118): review_history와 날짜·검토자 질문 종단
+
+
+NEW_SPEC03 = {"material": "SUS304", "strengthGrade": "A2-70"}
+
+
+def approve_spec03(api: Api, draft: dict[str, Any]) -> str:
+    """spec_03 검토 건을 저장 → 반영(edit) → 연결 승인(approve)까지 테스트 안에서 진행한다. review_id를 돌려준다."""
+    review_id, who = draft["review_id"], {"reviewer": "홍길동", "review_round": 1}
+    assert api.client.patch(f"/api/v1/drafts/{review_id}", json={**who, "edits": NEW_SPEC03}).status_code == 200
+    assert api.post(review_id, "apply", **who).status_code == 202
+    api.run()
+    who = {"reviewer": "홍길동", "review_round": api.draft(review_id)["review_round"]}
+    assert api.post(review_id, "approve", **who, link_to=SEED_PART, comment="비밀 메모 A2-70 확인").status_code == 202
+    api.run()
+    return review_id
+
+
+def test_review_history_follows_a1_20_and_missing_is_none(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    from registry.contracts import ReviewHistoryView
+
+    api, draft = reviewed
+    src = ApiChatReadSource(api.services)
+    review_id = approve_spec03(api, draft)
+    view = src.review_history(review_id)
+    assert isinstance(view, ReviewHistoryView) and view.review_id == review_id and view.status == "registered"
+    assert [(e.action, e.reviewer, e.outcome) for e in view.entries] == [("edit", "홍길동", "applied"), ("approve", "홍길동", "applied")]
+    assert api.client.get(f"/api/v1/reviews/{review_id}/history").json() == view.model_dump(mode="json")  # 화면(A-20)과 같은 값
+    assert src.review_history(MISSING_ULID) is None
+
+
+def test_review_history_storage_failure_is_a_chat_source_error(
+        api: Api, src: ApiChatReadSource, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    def boom(*_: object) -> object:
+        raise RuntimeError("connection to postgresql://user:hunter2@db/ops failed")
+
+    monkeypatch.setattr(api.ops, "review_history_rows", boom)
+    error = refused(lambda: src.review_history(MISSING_ULID))
+    assert error.code == "SOURCE_UNAVAILABLE" and "hunter2" not in str(error)
+
+
+def test_approved_today_is_found_end_to_end_through_the_default_service(reviewed: tuple[Api, dict[str, Any]]) -> None:
+    """문서를 올리고 검토 건 하나를 승인한 뒤 '오늘 승인된 건'이 그 건을 찾는다(챗봇 서비스 + 데모 LLM + 실제 읽기 통로)."""
+    from registry.chat.demo_llm import DemoChatLLM
+    from registry.chat.factory import build_chat_service
+    from registry.contracts import ChatAskIn
+    from tests.chat_service_util import chat_settings
+
+    api, draft = reviewed
+    review_id = approve_spec03(api, draft)
+    review_no = api.ops.get_review_task(review_id)["review_no"]  # type: ignore[index]
+    service = build_chat_service(source=ApiChatReadSource(api.services), llm=DemoChatLLM(), settings=chat_settings(), environ={})
+
+    def ask(question: str):
+        return service.ask(ChatAskIn(question=question))
+
+    approved = ask("오늘 승인된 건 알려줘")
+    assert approved.outcome == "found" and approved.skill_ids == ["review_activity"]
+    assert approved.answer.splitlines()[0].startswith("오늘(") and "승인된 건(반영됨)은 1건이에요." in approved.answer
+    assert review_no in approved.answer and "홍길동 1건" in approved.answer
+    assert [(r.kind, r.value) for r in approved.references] == [("review", review_id)]
+    assert [(lk.target.screen, lk.target.id) for lk in approved.links] == [("review", review_id)]
+    assert "비밀 메모" not in approved.model_dump_json() and "A2-70" not in approved.model_dump_json()  # 메모·수정값은 나가지 않는다
+
+    by_reviewer = ask("오늘 검토자 홍길동의 작업내용을 알려줘")
+    assert by_reviewer.outcome == "found" and "검토자 홍길동의 작업은 2건이에요." in by_reviewer.answer
+    assert "검토자별 건수: 홍길동 2건" in by_reviewer.answer
+    assert {f.label: f.value.value for f in by_reviewer.facts}["행동별 건수"] == "승인 1건, 수정 1건"  # 미리 보기 밖 사실도 응답 facts에는 있다
+    assert ask("오늘 검토자 이몽룡의 작업내용을 알려줘").outcome == "empty"
+    assert ask("어제 승인된 건 알려줘").outcome == "empty"  # 어제는 없다(없다고 말해도 되는 완전한 조회)
+
+    uploaded = ask("오늘 업로드한 문서 알려줘")
+    assert uploaded.outcome == "found" and uploaded.skill_ids == ["documents"] and "오늘(" in uploaded.answer and "1건이에요" in uploaded.answer
+    assert ask("어제 업로드한 내용 알려줘").outcome == "empty"

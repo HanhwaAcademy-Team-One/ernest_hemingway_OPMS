@@ -31,7 +31,7 @@ from tests.chat_service_util import (
     SRC, StubSkill, chat_schemas, chat_settings, draft_of, fact, found, link, plan_of, registry_of, table,  # noqa: F401
 )
 from tests.fakes import FakeLLM
-from tests.unit.test_chat_skills_common import FOUND_ARGS
+from tests.unit.test_chat_skills_common import FOUND_ARGS, pair_source
 
 pytestmark = pytest.mark.usefixtures("chat_schemas")
 
@@ -116,7 +116,7 @@ def test_headline_is_only_for_found_and_not_for_the_guide() -> None:
 
 def test_every_found_skill_except_the_guide_has_a_headline() -> None:
     for skill_id, args in FOUND_ARGS:
-        result = run(skill_id, args)
+        result = run(skill_id, args, pair_source())  # part_compare는 서로 다른 두 부품이 있어야 found다
         assert (result.headline is None) == (skill_id == "site_guide"), skill_id
 
 

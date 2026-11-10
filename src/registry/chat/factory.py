@@ -1,6 +1,6 @@
 """챗봇 서비스 조립(PRD-chatbot 6·9절). 앱 조립부(api/app.py)가 부르는 한 곳이다.
 
-- registry를 주지 않으면 기본 스킬 13개(registry.chat.skills.build_default_registry)를 쓴다. 그 함수는 스킬 구현 쪽이 채운다.
+- registry를 주지 않으면 기본 스킬 21개(registry.chat.skills.build_default_registry)를 쓴다. 그 함수는 스킬 구현 쪽이 채운다.
 - tracer를 주지 않으면 설정(tracing.enabled)과 환경변수(LANGSMITH_TRACING)가 모두 켜졌을 때만 LangSmith로 기록한다.
 - LLM은 호출하는 쪽이 만든다(운영: llm.get_chat_llm, 데모: demo_llm.DemoChatLLM).
 """
@@ -20,7 +20,7 @@ from registry.llm.client import LLM
 
 
 def default_registry() -> SkillRegistry:
-    """기본 스킬 13개 등록부. 스킬 구현 모듈은 필요할 때 읽는다(이 파일을 import하는 것만으로 스킬 구현에 묶이지 않게)."""
+    """기본 스킬 21개 등록부. 스킬 구현 모듈은 필요할 때 읽는다(이 파일을 import하는 것만으로 스킬 구현에 묶이지 않게)."""
     from registry.chat.skills import build_default_registry
 
     return build_default_registry()

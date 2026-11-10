@@ -12,6 +12,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from dotenv import load_dotenv
@@ -62,6 +63,9 @@ class ChatSkillsSettings(_Section):
     default_timeout_seconds: float = Field(gt=0)
     default_cache_ttl_seconds: int = Field(ge=0, strict=True)  # 0이면 캐시 없음
     filter_scan_rows: int = Field(ge=1, strict=True)  # 여러 조건으로 걸러 낼 때 검토 대기 목록에서 읽는 행 수 상한(넘으면 일부만 조회했다고 알린다)
+    history_scan_reviews: int = Field(ge=1, strict=True)  # 작업 내역(review_activity)이 결정 이력을 건별로 읽는 검토 건 수 상한(넘으면 앞쪽만 찾았다고 알린다)
+    relation_max_depth: int = Field(ge=1, strict=True)  # 온톨로지 관계 추적(ontology_relations)이 따라가는 단계 수 상한
+    relation_max_nodes: int = Field(ge=1, strict=True)  # 관계 추적이 한 번에 훑는 항목(노드) 수 상한(넘으면 탐색을 멈추고 한도에 닿았다고 알린다)
 
 
 class ChatTracingSettings(_Section):
@@ -74,6 +78,7 @@ class ChatSettings(_Section):
     """chat_settings.yaml(소문자 섹션) + 환경변수 CHAT_LLM_MODEL."""
 
     agent_name: str = Field(min_length=1, max_length=AGENT_NAME_MAX_CHARS, strict=True)  # 챗봇 에이전트 이름. 코드에 직접 쓰지 않고 여기서 읽는다
+    timezone: str = Field(min_length=1, strict=True)  # 날짜 질문("어제")의 현지 날짜 경계를 정하는 IANA 시간대 이름(예 Asia/Seoul)
     enabled: bool = Field(strict=True)  # 끄는 스위치. 기본 켜짐
     environment: ChatEnvironment  # 운영 배포에서 production으로 바꾼다
     model: ChatModelSettings
@@ -92,6 +97,21 @@ class ChatSettings(_Section):
         if not name.isprintable() or name != name.strip():
             raise ValueError("agent_name에는 줄바꿈·제어 문자·앞뒤 공백을 쓸 수 없다")
         return name
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone_is_known(cls, name: str) -> str:
+        """IANA 시간대 이름이어야 한다(날짜 경계를 이 시간대로 계산하므로 모르는 이름은 시작할 때 거절한다)."""
+        try:
+            ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise ValueError("timezone이 알려진 IANA 시간대 이름이 아니다") from None
+        return name
+
+    @property
+    def zone(self) -> ZoneInfo:
+        """timezone을 ZoneInfo로(검증을 통과한 이름이다)."""
+        return ZoneInfo(self.timezone)
 
     @model_validator(mode="after")
     def _within_contract_bounds(self) -> ChatSettings:

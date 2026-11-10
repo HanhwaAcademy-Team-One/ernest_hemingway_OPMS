@@ -192,7 +192,7 @@ class ChatService:
 
     def _ask(self, body: ChatAskIn) -> ChatAskOut:
         try:
-            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks())
+            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks(), now=self.clock())
         except PlanFailed:
             return self._respond("error", self._code(plan_failed_answer()), [])
         except Exception as exc:  # 모델 호출 실패(타임아웃·연결·거부). 종류만 남긴다
@@ -239,7 +239,11 @@ class ChatService:
         timeout = spec.timeout_seconds or self.settings.skills.default_timeout_seconds
         ctx = SkillContext(source=self.source, environment=self.settings.environment,
                            max_rows=self.settings.skills.default_max_rows, now=self.clock,
-                           filter_scan_rows=self.settings.skills.filter_scan_rows)
+                           filter_scan_rows=self.settings.skills.filter_scan_rows, timezone=self.settings.zone,
+                           preview_rows=self.settings.call.answer_preview_rows, preview_facts=self.settings.call.answer_preview_facts,
+                           history_scan_reviews=self.settings.skills.history_scan_reviews,
+                           relation_max_depth=self.settings.skills.relation_max_depth,
+                           relation_max_nodes=self.settings.skills.relation_max_nodes)
         try:
             return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)
         except SkillTimedOut:

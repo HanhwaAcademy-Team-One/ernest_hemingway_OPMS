@@ -29,8 +29,24 @@ QUEUE_GROUP_LABELS: Mapping[str, str] = {
     "class_pending": "클래스 지정 필요", "blocked": "오류 해결 필요", "pending_edits": "저장분 반영 필요",
     "agent_approved": "에이전트 승인", "link_required": "기존 품번 연결 필요", "approvable": "승인 가능",
 }
+# 검토 대기 화면의 탭 이름(web/src/pages/queue/query.ts TAB_LABELS). 이동 링크 라벨에 쓴다. 키가 QueueTab과 같음은 시험이 고정한다
+QUEUE_TAB_LABELS: Mapping[str, str] = {"all": "전체", "approvable": "승인 가능", "needs_action": "조치 필요"}
+# 처리 현황 화면의 상태 필터(web/src/pages/status/DocsView.tsx FILTERS). 화면이 걸 수 있는 상태만 있다(보류 needs_review는 필터가 없다)
+DOC_FILTER_LABELS: Mapping[str, str] = {
+    "uploaded": "시작 대기", "processing": "처리 중", "in_review": "검토 대기", "registered": "등록 완료", "rejected": "반려", "failed": "실패",
+}
 ACTION_LABELS: Mapping[str, str] = {
     "approve": "승인", "edit": "수정", "set_class": "클래스 지정", "reject": "반려", "recheck": "중복 다시 확인",
+}
+# 결정 이력(ReviewHistoryEntry)의 행동·결과. 이력 화면의 문구에 맞췄다. 키가 계약 HistoryAction·HistoryOutcome과 같음은 시험이 고정한다
+HISTORY_ACTION_LABELS: Mapping[str, str] = {**ACTION_LABELS, "auto_hold": "자동 보류"}
+HISTORY_OUTCOME_LABELS: Mapping[str, str] = {
+    "applied": "반영됨", "returned": "되돌아옴", "not_applied": "반영 안 됨", "pending": "처리 중", "failed": "실패",
+}
+# 헤드라인에서 '무엇을 한 건'을 말하는 이름(행동 → 명사구). 키가 HistoryAction과 같음은 시험이 고정한다
+HISTORY_ACTION_NOUNS: Mapping[str, str] = {
+    "approve": "승인된 건", "reject": "반려된 건", "edit": "수정한 건", "set_class": "클래스를 지정한 건",
+    "recheck": "중복을 다시 확인한 건", "auto_hold": "자동 보류된 건",
 }
 DUPLICATE_VERDICT_LABELS: Mapping[str, str] = {"confirmed": "확정 중복", "suspected": "중복 의심"}
 LEVEL_LABELS: Mapping[str, str] = {"error": "오류", "warning": "경고"}

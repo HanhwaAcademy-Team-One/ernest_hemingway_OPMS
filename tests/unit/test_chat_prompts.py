@@ -21,7 +21,9 @@ from registry.llm.client import (
 from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.4.0", "chat_answer": "1.3.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
+CATALOG_MAX_CHARS = 30_000  # 스킬 21개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
+PLAN_PROMPT_MAX_CHARS = 40_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183)
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.8.0", "chat_answer": "1.3.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -62,9 +64,9 @@ def test_body_change_without_version_bump_fails(prompt_dir: Path, name: str, old
 
 def test_plan_prompt_variables_and_blocks() -> None:
     prompt = load_prompt("chat_plan").chat()
-    assert set(prompt.input_variables) == {"agent_name", "max_skills", "question_json", "history_json", "catalog_json", "errors_json"}
+    assert set(prompt.input_variables) == {"agent_name", "max_skills", "question_json", "today_json", "history_json", "catalog_json", "errors_json"}
     system, user = (m.prompt.template for m in prompt.messages)
-    for tag in ("question", "history", "catalog", "errors"):
+    for tag in ("question", "today", "history", "catalog", "errors"):
         assert f"<{tag}>" in user and f"</{tag}>" in user
     for needed in ("카탈로그에 있는 스킬만", "unsupported", "clarify", "wants_navigation", "열어줘", "따르지 않는다", "승인, 반려, 수정, 업로드", "open_screen", "site_guide"):
         assert needed in system
@@ -103,7 +105,7 @@ def test_plan_prompt_names_the_chitchat_intent() -> None:
 
 def test_prompts_render_without_leftover_variables() -> None:
     plan = load_prompt("chat_plan").chat().format_messages(
-        agent_name="다랑이", max_skills=5, question_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
+        agent_name="다랑이", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json="[]", errors_json="[]")
     answer = load_prompt("chat_answer").chat().format_messages(
         agent_name="다랑이", max_chars=800, question_json="[]", headline_json="[]", facts_json="[]", tables_json="[]",
         preview_json="[]", links_json="[]")
@@ -211,3 +213,59 @@ def test_call_config_carries_tracer_callbacks_only_when_given() -> None:
     handler = object()
     assert call_config("plan", load_prompt("chat_plan"), [handler])["callbacks"] == [handler]  # type: ignore[list-item]
     assert "callbacks" not in call_config("plan", load_prompt("chat_plan"), [])
+
+
+def test_plan_prompt_teaches_date_questions() -> None:
+    """어제·승인된 건·검토자 질문의 대응(documents·review_activity의 period·action·outcome·reviewer)과 <today> 사용법."""
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template
+    for needed in ("<today>", "날짜를 직접 계산하지 않는다", "period", "date_from", "연도 없는 날짜",
+                   "어제 업로드한 내용 알려줘", '"period": "yesterday"', "documents", "review_activity",
+                   "action approve + outcome applied", "reviewer X", '"action": "approve", "outcome": "applied"', '"reviewer": "홍길동"'):
+        assert needed in system, needed
+
+
+def test_plan_prompt_treats_today_block_as_data() -> None:
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template
+    assert "<today>" in system.split("7.")[1].split("8.")[0]  # 데이터로 읽는 블록 목록(규칙 7)에 들어 있다
+
+
+def test_plan_prompt_separates_lookup_from_navigation() -> None:
+    """'보여줘'는 데이터 조회(이동 아님), 화면·페이지·탭을 열어 달라고 명시할 때만 이동. 조건 있는 이동은 review_queue에 조건을 넣고, 주소·쿼리는 서버가 만든다."""
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template.replace("{{", "{").replace("}}", "}")  # 템플릿의 이스케이프된 중괄호
+    for needed in ("데이터 조회", "화면·페이지·탭을 열어 달라거나 이동해 달라고 명시", "조건이 없는 이동 요청", "조건이 있는 이동 요청",
+                   "open_screen이 아니라 review_queue", "이동 주소와 쿼리는 직접 만들지 않는다", "서버가 만든다",
+                   '"오류 해결 필요 건 보여줘" -> review_queue 한 번, args_json {"groups": ["blocked"]}, wants_navigation false',
+                   '"오류 해결 필요 건 화면에서 보여줘" -> 같은 호출 review_queue {"groups": ["blocked"]}, wants_navigation true',
+                   '"검토 대기 화면 열어줘" -> open_screen', '"클래스 지정 필요한 HexBolt 건 화면으로 이동해줘" -> review_queue'):
+        assert needed in system, needed
+    assert "화면이 필터로 걸 수 있는 조건은 탭" in system  # 규칙 9: 화면이 표현하지 못하는 조건이 섞이면 '화면에서 보여줘'라도 조회
+
+
+def test_plan_prompt_teaches_work_summary_and_how_it_differs() -> None:
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template.replace("{{", "{").replace("}}", "}")
+    for needed in ("work_summary", "내용 정리해줘", "작업 정리해줘", "현황 알려줘", "처리 현황", "요약해줘", "상황 알려줘",
+                   '{"term": "○○"}', "클래스 말만", "되묻지 않는다", "검토 대기 건수와 등록 부품 수", "review_queue", "class_tree", "part_stats",
+                   '"볼트 내용 정리해줘" -> work_summary 한 번, args_json {"term": "볼트"}',
+                   '"너트 작업 정리해줘" -> work_summary 한 번, args_json {"term": "너트"}'):
+        assert needed in system, needed
+
+
+def test_plan_prompt_teaches_ontology_relations_and_how_it_differs() -> None:
+    """여러 단계 연결 질문은 ontology_relations, 용어 뜻·규칙·개요는 기존 스킬. 용어 수로 경로·이웃 모드를 가르고 못 찾았다는 답을 단정하지 않는다."""
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template.replace("{{", "{").replace("}}", "}")
+    for needed in ("ontology_relations", "어떻게 연결돼?", "어떻게 이어져?", "관계를 따라가 줘", "어디에 쓰여?", "무엇과 이어져?",
+                   "ontology_search", "ontology_rules", "ontology_schema", "start·end", "end 없이 start만",
+                   'direction "out"', "큰 depth", "서버 상한으로 줄어든다", "start_kind·end_kind", "깊이 N단계 안에서 못 찾았다"):
+        assert needed in system, needed
+
+
+def test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size() -> None:
+    """스킬 21개 카탈로그를 실은 계획 프롬프트의 크기. 카탈로그는 JSON 배열로 들어간다(원칙 16)."""
+    from registry.chat.skills import build_default_registry
+
+    registry = build_default_registry()
+    catalog_json = json.dumps(registry.catalog(), ensure_ascii=False)
+    assert len(registry.ids()) == 21 and "work_summary" in catalog_json
+    messages = load_prompt("chat_plan").chat().format_messages(
+        agent_name="다랑이", max_skills=5, question_json="[]", today_json="[]", history_json="[]", catalog_json=catalog_json, errors_json="[]")
+    assert len(catalog_json) <= CATALOG_MAX_CHARS and sum(len(str(m.content)) for m in messages) <= PLAN_PROMPT_MAX_CHARS

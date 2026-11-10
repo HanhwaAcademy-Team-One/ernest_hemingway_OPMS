@@ -41,7 +41,9 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.executor.max_concurrency, s.executor.queue_size, s.executor.question_timeout_seconds) == (4, 8, 30)
     assert (s.input.question_max_chars, s.input.history_turns) == (300, 3)
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
-    assert s.skills.filter_scan_rows == 400
+    assert s.skills.filter_scan_rows == 400 and s.skills.history_scan_reviews == 200
+    assert (s.skills.relation_max_depth, s.skills.relation_max_nodes) == (5, 500)
+    assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
     assert s.tracing.masked_keys == ("supplier_part_no", "source_text", "raw_text", "document_text")
 
@@ -87,7 +89,11 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
     {"executor__question_timeout_seconds": 0}, {"model__request_timeout_seconds": 0},
     {"model__request_timeout_seconds": -1}, {"input__question_max_chars": 0}, {"input__history_turns": -1},
     {"skills__default_max_rows": 0}, {"skills__default_timeout_seconds": 0}, {"skills__default_cache_ttl_seconds": -1},
+    {"skills__history_scan_reviews": 0}, {"skills__history_scan_reviews": -1}, {"skills__history_scan_reviews": 1.5},
+    {"skills__history_scan_reviews": True}, {"timezone": ""}, {"timezone": 9}, {"timezone": "Asia/Nowhere"}, {"timezone": "../etc/passwd"},
     {"skills__filter_scan_rows": 0}, {"skills__filter_scan_rows": -1}, {"skills__filter_scan_rows": 1.5}, {"skills__filter_scan_rows": True},
+    {"skills__relation_max_depth": 0}, {"skills__relation_max_depth": -1}, {"skills__relation_max_depth": 1.5}, {"skills__relation_max_depth": True},
+    {"skills__relation_max_nodes": 0}, {"skills__relation_max_nodes": -1}, {"skills__relation_max_nodes": 1.5}, {"skills__relation_max_nodes": True},
     {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
     {"environment": "staging"}, {"call__plan_retries": True},
 ], ids=lambda ch: next(iter(ch)))
@@ -132,6 +138,14 @@ def test_unknown_keys_are_rejected_at_every_level() -> None:
 def test_missing_section_is_rejected() -> None:
     data = raw()
     del data["executor"]
+    with pytest.raises(ValidationError):
+        ChatSettings.model_validate(data)
+
+
+@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes"])
+def test_relation_limits_are_required_and_not_defaulted_in_code(key: str) -> None:
+    data = raw()
+    del data["skills"][key]
     with pytest.raises(ValidationError):
         ChatSettings.model_validate(data)
 
@@ -234,3 +248,23 @@ def test_env_example_lists_chat_llm_model() -> None:
     text = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     index = text.index("CHAT_LLM_MODEL=openai:gpt-6-luna")
     assert text[index - 1].startswith("#"), "CHAT_LLM_MODEL 앞에 설명 주석 한 줄이 있어야 한다"
+
+
+def test_timezone_is_validated_as_an_iana_zone_and_exposed_as_zoneinfo() -> None:
+    from zoneinfo import ZoneInfo
+
+    assert ChatSettings.model_validate(raw(timezone="America/New_York")).zone == ZoneInfo("America/New_York")
+    assert ChatSettings.model_validate(raw(timezone="UTC")).zone == ZoneInfo("UTC")
+    with pytest.raises(ValidationError) as caught:
+        ChatSettings.model_validate(raw(timezone="Asia/Nowhere"))
+    assert "Nowhere" not in str(caught.value)  # 오류 메시지에 입력 값을 싣지 않는다
+
+
+def test_skill_context_fakes_match_the_settings_values() -> None:
+    """시험용 SkillContext(tests/chat_fakes.skill_ctx)의 시간대·미리 보기 수·이력 상한은 chat_settings.yaml과 같다."""
+    from tests.chat_fakes import skill_ctx
+
+    s = load_chat_settings(environ={})
+    ctx = skill_ctx()
+    assert ctx.timezone == s.zone and ctx.preview_rows == s.call.answer_preview_rows and ctx.preview_facts == s.call.answer_preview_facts
+    assert ctx.history_scan_reviews == s.skills.history_scan_reviews
