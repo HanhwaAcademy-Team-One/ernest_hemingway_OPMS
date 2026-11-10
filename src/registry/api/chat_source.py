@@ -16,7 +16,7 @@ import logging
 from collections.abc import Callable
 from typing import get_args
 
-from registry import part_search
+from registry import part_search, review_history
 from registry.api import requests
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
@@ -31,8 +31,8 @@ from registry.chat.errors import ChatError, ChatSourceError
 from registry.context import require
 from registry.contracts import (
     PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView,
-    OntologyVersionPage, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewQueuePage,
-    ReviewQueueQuery, SearchPropertyView, SplitProposalView,
+    OntologyVersionPage, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewHistoryView,
+    ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
 )
 from registry.proposals.records import STATUSES as PROPOSAL_STATUSES
 from registry.stores.ops_repo import AmbiguousDisplayNo
@@ -104,6 +104,10 @@ class ApiChatReadSource:
 
     def document(self, doc_id: str) -> DocumentView | None:
         return self._read(lambda: requests.document_detail(self._svc, doc_id))
+
+    def review_history(self, review_id: str) -> ReviewHistoryView | None:
+        """A-20과 같은 조립(review_history.history_view). 검토 건이 없으면 None."""
+        return self._read(lambda: review_history.history_view(require(self._svc.ctx.ops, "ops"), review_id))
 
     def split(self, doc_id: str) -> SplitProposalView | None:
         return self._read(lambda: requests.split_proposal(self._svc, doc_id))

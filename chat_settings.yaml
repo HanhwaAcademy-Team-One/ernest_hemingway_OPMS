@@ -1,4 +1,6 @@
 # 챗봇(KAN-110, D33) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+agent_name: 다랑이            # 챗봇 에이전트 이름(1~20자). 인사·자기소개·프롬프트가 읽는다. 웹 상수(chatBrand.ts)와 같아야 한다(시험이 맞춰 본다)
+timezone: Asia/Seoul          # 날짜 질문("어제"·"지난주")의 현지 날짜 경계. IANA 시간대 이름. 서버 시각은 UTC이고 이 시간대의 0시를 경계로 비교한다
 enabled: true                 # 끄는 스위치. 기본 켜짐
 environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
 model:
@@ -8,6 +10,9 @@ call:
   max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
   plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
   answer_max_chars: 800
+  answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
+  answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
+  suggestion_count: 3         # 범위 밖·모호·인사 답이 보여 주는 예시 질문 수(스킬 등록 순서에서 앞쪽부터, 질문과 겹치면 건너뜀)
 executor:
   max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
   queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY
@@ -19,6 +24,10 @@ skills:
   default_max_rows: 20
   default_timeout_seconds: 5
   default_cache_ttl_seconds: 0
+  filter_scan_rows: 400       # review_queue가 조건(제안 상태·중복 후보 등)을 코드로 걸러 내려고 읽는 행 수 상한. 넘으면 일부만 조회했다고 알린다
+  history_scan_reviews: 200   # review_activity가 결정 이력을 건별로 읽는 검토 건 수 상한(최근 업로드한 건 앞쪽부터). 넘으면 앞쪽 N건 안에서만 찾았다고 알린다
+  relation_max_depth: 5       # ontology_relations가 관계를 따라가는 단계 수 상한. 질문이 더 깊게 요청해도 이 값으로 줄인다
+  relation_max_nodes: 500     # ontology_relations가 한 번에 훑는 항목(노드) 수 상한. 넘으면 탐색을 멈추고 한도에 닿았다고 알린다
 tracing:
   enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
   project: parts-registry-chat

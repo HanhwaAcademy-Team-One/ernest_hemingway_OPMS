@@ -186,6 +186,143 @@ cases:
       links: [{screen: review_queue}]
     basis: ["데모 상태: 전체 11, 승인 가능 7, 조치 필요 4, 묶음별 2·2·1·2·4(분류 대기·막힘·연결 필요·승인 가능·에이전트 승인). spec_07은 실패(KAN-119)"]
 
+  # ---------------------------------------------------------------- 검토 대기 복합 조건(review_queue 한 번에 필터 조합)
+  - id: queue-class-pending-not-proposal-ready
+    smoke: true
+    questions: ["검토화면에서 분류 불확실 중에 제안 검토대기가 아닌 건에 대해서만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending], proposal_exclude: [ready]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0007", "rv-0011", "클래스 지정 필요 · 제안 판단 대기 제외"]
+      facts_absent: ["rv-0003", "rv-0001", "rv-0005"]
+      links: [{screen: review_queue, no_query: true}]
+    basis: ["데모 상태: class_pending = rv-0006·rv-0007·rv-0011, 세 건 모두 proposal_state가 null(제안 없음)이라 ready 제외 뒤에도 그대로", "2026-11-10 사용자 요구 문장"]
+
+  - id: queue-no-proposal-yet
+    questions: ["제안이 아직 없는 검토 대기만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {proposal_include: ["none"]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0001", "rv-0011", "12", "제안 없음"]
+    basis: ["데모 상태: 검토 대기 12건 모두 proposal_state가 null(제안 없음, spec_12~14는 KAN-121)", "조건 문장은 스킬이 낸 '제안 없음'"]
+
+  - id: queue-with-duplicates
+    questions: ["중복 후보가 있는 검토 대기 건만 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {has_duplicate_candidates: true}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0002", "rv-0003", "rv-0004", "rv-0005"]
+      facts_absent: ["rv-0001", "rv-0006", "rv-0008"]
+    basis: ["데모 상태: review_reasons.duplicate_count > 0 인 건 = rv-0002(2)·rv-0003(2)·rv-0004(2)·rv-0005(2), 나머지는 0"]
+
+  - id: queue-empty-class-pending-with-duplicates
+    questions: ["클래스 지정이 필요한데 중복 후보도 있는 건 있어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending], has_duplicate_candidates: true}}]}
+    expect: {skill_ids: [review_queue], outcome: empty}
+    basis: ["데모 상태: class_pending 세 건(rv-0006·0007·0011)의 duplicate_count는 모두 0 (0건 조합 문항)"]
+
+  # ---------------------------------------------------------------- 검토 대기: 조건 검색 링크(필터된 화면으로 가는 링크, 사용자 요구 11/10)
+  # 정책: 화면이 표현할 수 있는 조건(탭·묶음 하나·클래스)이 있으면 맞는 건이 한 건이어도 조건이 걸린 목록 링크(query)를 낸다.
+  #       조건이 없거나 화면이 표현하지 못하는 조건이면 query 없는 목록(한 건이면 그 검토 화면).
+  - id: queue-class-pending-filtered-link
+    questions: ["클래스 지정 필요 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0007", "rv-0011"]
+      facts_absent: ["rv-0003"]
+      links: [{screen: review_queue, query: {group: class_pending}}]
+      navigate: false
+    basis: ["데모 상태: group=class_pending → rv-0006·rv-0007·rv-0011", "묶음 하나는 화면의 group 매개변수로 표현되므로 필터된 링크(query)이고, 이동 요청이 없어 navigate는 없다"]
+
+  - id: queue-class-pending-navigate-filtered
+    questions: ["클래스 지정 필요 건 화면으로 이동해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {groups: [class_pending]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0007", "rv-0011"]
+      links: [{screen: review_queue, query: {group: class_pending}}]
+      navigate: true
+    basis: ["데모 상태: group=class_pending 세 건", "이동 요청 + 조건: open_screen이 아니라 review_queue에 조건을 넣고, 링크 대상이 하나라 필터된 화면으로 바로 이동한다(navigate.query가 링크와 같다)"]
+
+  - id: queue-blocked-single-links-to-filtered-queue
+    questions: ["오류 해결 필요 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [blocked]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0003", "1"]
+      facts_absent: ["rv-0006"]
+      links: [{screen: review_queue, query: {group: blocked}}]
+      navigate: false
+    basis: ["데모 상태: group=blocked → rv-0003 한 건뿐", "정책 변경: 맞는 건이 한 건이어도 그 건의 상세(review)가 아니라 조건이 걸린 목록 링크다('오류 해결 필요 건 보여줘'가 조건 검색이 된다)"]
+
+  - id: queue-unrepresentable-condition-plain-link
+    questions: ["제안이 아직 없고 중복 후보가 있는 검토 대기 건만 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {proposal_include: ["none"], has_duplicate_candidates: true}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0002", "rv-0003", "rv-0004", "rv-0005"]
+      facts_absent: ["rv-0001", "rv-0006"]
+      links: [{screen: review_queue, no_query: true}]
+      navigate: false
+    basis: ["데모 상태: 제안 없음(전 건) + duplicate_count > 0 = rv-0002·rv-0003·rv-0004·rv-0005", "제안 상태·중복 후보는 화면이 표현하지 못하는 조건이라 query 없는 목록 링크다(일부만 query로 실으면 화면이 답보다 넓은 결과를 보이므로 아무것도 싣지 않는다)"]
+
+  # ---------------------------------------------------------------- 클래스 처리 현황 정리(work_summary)
+  - id: summary-bolt
+    questions: ["볼트 내용 정리해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: work_summary, args: {term: 볼트}}]}
+    expect:
+      skill_ids: [work_summary]
+      outcome: found
+      facts_contain: ["볼트", "8", "5", "3", "3"]
+      links: [{screen: review_queue, query: {class: Bolt}}]
+      navigate: false
+    basis: ["데모 상태: 볼트(Bolt, 하위 손조임볼트·나비볼트·육각볼트·육각플랜지볼트) 검토 대기 8건(승인 가능 탭 5, 조치 필요 탭 3: spec_12 나비볼트가 재질 '철' 미해소로 막힘, KAN-121), 등록 부품 3개(클래스 트리의 part_count)", "최상위 일치 클래스가 하나라 링크는 그 클래스 필터(class=Bolt)가 걸린 검토 대기 화면", "2026-11-10 사용자 요구('볼트 내용 정리해줘 → 볼트 관련 처리 현황')"]
+
+  - id: summary-nut
+    questions: ["너트 작업 정리해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: work_summary, args: {term: 너트}}]}
+    expect:
+      skill_ids: [work_summary]
+      outcome: found
+      facts_contain: ["너트", "0"]
+    basis: ["데모 상태: 너트(Nut) 검토 대기 0건, 등록 부품 0개 (정리할 건이 없어도 '없음'으로 보고하는 found)", "검토 대기 0건이라 링크가 없다"]
+
+  - id: summary-hexbolt-leaf
+    questions: ["육각볼트 현황 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: work_summary, args: {term: 육각볼트}}]}
+    expect:
+      skill_ids: [work_summary]
+      outcome: found
+      facts_contain: ["육각볼트", "6", "2"]
+      links: [{screen: review_queue, query: {class: HexBolt}}]
+    basis: ["데모 상태: 육각볼트(HexBolt, 리프) 검토 대기 6건, 등록 부품 2개", "리프 클래스 하나라 class=HexBolt 필터 링크"]
+
+  - id: summary-unknown-class
+    questions: ["리벳 작업 정리해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: work_summary, args: {term: 리벳}}]}
+    expect: {skill_ids: [work_summary], outcome: empty}
+    basis: ["온톨로지에 리벳 클래스가 없다(클래스 트리와 맞는 이름이 없으면 empty + 클래스 계층 안내)"]
+
   # ---------------------------------------------------------------- 검토 건 하나(review_detail)
   - id: review-why-blocked
     smoke: true
@@ -374,6 +511,86 @@ cases:
     expect: {skill_ids: [parts_list], outcome: empty}
     basis: ["data/seed/parts.yaml: HexNut 부품 없음. 클래스는 ontology/에 있다(0건 문항)"]
 
+  # ---------------------------------------------------------------- 부품 활용(part_compare·part_stats·part_origin): 비교·통계·출처
+  - id: part-compare-classes
+    questions: ["P-00000000001이랑 P-00000000003은 뭐가 달라?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_compare, args: {part_nos: ["P-00000000001", "P-00000000003"]}}]}
+    expect:
+      skill_ids: [part_compare]
+      outcome: found
+      facts_contain: ["육각볼트 (HexBolt) ↔ 육각플랜지볼트 (HexFlangeBolt)", "30 mm ↔ 25 mm"]
+      links: [{screen: part, id: "P-00000000001"}, {screen: part, id: "P-00000000003"}]
+      navigate: false
+    basis: ["data/seed/parts.yaml: P-1 HexBolt 길이 30, P-3 HexFlangeBolt 길이 25(나머지 속성은 같고 P-3만 플랜지 지름 17 mm가 있다)",
+            "표시값('30 mm')은 데모 실행으로 확인: 서버가 정규화한 PartValueView.display"]
+
+  - id: part-compare-not-found
+    questions: ["P-00000000001이랑 P-00000000099는 뭐가 달라?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_compare, args: {part_nos: ["P-00000000001", "P-00000000099"]}}]}
+    expect: {skill_ids: [part_compare], outcome: empty}
+    basis: ["데모 상태: P-00000000099 없음. 한 품번이라도 없으면 비교하지 않고 없는 품번을 알린다"]
+
+  - id: part-stats-by-material
+    questions: ["Bolt 재질별로 몇 개야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_stats, args: {class_code: Bolt, group_by: material}}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      facts_contain: ["SUS304: 2개 · SCM435: 1개"]
+    basis: ["data/seed/parts.yaml: P-1 SUS304, P-2 SCM435, P-3 SUS304 → SUS304 2개, SCM435 1개(개수 내림차순)"]
+
+  - id: part-stats-by-thread
+    questions: ["Bolt 나사 규격별로 몇 개야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_stats, args: {class_code: Bolt, group_by: threadSize}}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      facts_contain: ["M8: 2개 · M10: 1개"]
+    basis: ["data/seed/parts.yaml: P-1 M8, P-2 M10, P-3 M8 → M8 2개, M10 1개"]
+
+  - id: part-stats-by-class
+    questions: ["클래스별로 부품이 몇 개씩 있어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_stats, args: {}}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      facts_contain: ["육각볼트: 2개 · 육각플랜지볼트: 1개"]
+    basis: ["데모 상태: 클래스 트리 part_count HexBolt 2, HexFlangeBolt 1(parts-by-class와 같은 근거)"]
+
+  - id: part-stats-count-with-criteria
+    questions: ["SUS304 볼트는 몇 개야?"]
+    oracle:
+      - intent: skills
+        wants_navigation: false
+        calls:
+          - skill_id: part_stats
+            args: {class_code: Bolt, criteria: [{property: material, value: SUS304}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      facts_contain: ["2"]
+      facts_substring: ["재질 = SUS304"]
+    basis: ["parts-search의 Bolt+재질 SUS304 검색과 같은 근거: P-00000000001, P-00000000003 → 2건"]
+
+  - id: part-origin-seed
+    questions: ["P-00000000001은 어떻게 등록된 부품이야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_origin, args: {part_no: "P-00000000001"}}]}
+    expect:
+      skill_ids: [part_origin]
+      outcome: found
+      facts_contain: ["시드 데이터 적재"]
+      facts_absent: ["HB-0830"]
+      links: [{screen: part, id: "P-00000000001"}]
+      navigate: false
+    basis: ["data/seed/parts.yaml: 시드로 적재한 부품이라 origin=seed(생성 검토 건 없음)",
+            "협력사 품번 값(HB-0830)은 결과 어디에도 나오지 않는다(원칙 16, 개수만)"]
+
   # ---------------------------------------------------------------- 온톨로지(ontology_versions·ontology_schema·ontology_proposals)
   - id: onto-current-version
     questions: ["지금 온톨로지 버전은 뭐야?"]
@@ -434,6 +651,179 @@ cases:
     expect: {skill_ids: [ontology_proposals], outcome: empty}
     basis: ["데모 상태: 제안 0건", "프로토타입 eval_site.py 26번(상태 draft)"]
 
+  # ---------------------------------------------------------------- 온톨로지 용어·규칙(ontology_search·ontology_rules)
+  - id: onto-search-concept-stainless
+    questions: ["스테인리스가 뭐야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_search, args: {term: 스테인리스}}]}
+    expect:
+      skill_ids: [ontology_search]
+      outcome: found
+      facts_substring: ["Stainless", "SUS304", "SUS316"]
+    basis: ["ontology/vocab/concepts.csv: Stainless(상위 개념, 선택 불가)의 하위 개념 SUS304·SUS316"]
+
+  - id: onto-search-concept-alias
+    questions: ["스텐이 뭐야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_search, args: {term: 스텐}}]}
+    expect:
+      skill_ids: [ontology_search]
+      outcome: found
+      facts_substring: ["Stainless"]
+    basis: ["ontology/vocab/terms.csv: '스텐'은 Stainless의 별칭(정확 일치). 같은 말이 들어간 SUS304 별칭 '스텐304'도 부분 일치로 함께 나온다"]
+
+  - id: onto-search-concept-code
+    questions: ["SUS304는 어떤 개념이야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_search, args: {term: SUS304, kinds: [concept]}}]}
+    expect:
+      skill_ids: [ontology_search]
+      outcome: found
+      facts_contain: ["SUS304", "material"]
+      facts_substring: ["Stainless"]
+    basis: ["ontology/vocab/concepts.csv: SUS304는 material 개념 체계, 상위 개념 Stainless"]
+
+  - id: onto-search-class-alias
+    questions: ["6각볼트는 어떤 클래스야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_search, args: {term: 6각볼트, kinds: [class]}}]}
+    expect:
+      skill_ids: [ontology_search]
+      outcome: found
+      facts_substring: ["HexBolt", "Bolt"]
+    basis: ["ontology/vocab/terms.csv: '6각볼트'는 HexBolt의 별칭, ontology/classes.yaml: HexBolt의 상위 클래스는 Bolt"]
+
+  - id: onto-search-property
+    questions: ["나사 규격은 어떤 속성이야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_search, args: {term: 나사 규격, kinds: [property]}}]}
+    expect:
+      skill_ids: [ontology_search]
+      outcome: found
+      facts_substring: ["threadSize", "필수"]
+    basis: ["ontology/properties.yaml: threadSize(나사 규격), ontology/constraints.yaml: 쓰는 모든 클래스에서 필수"]
+
+  - id: onto-search-none
+    questions: ["토크 렌치가 뭐야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_search, args: {term: 토크 렌치}}]}
+    expect: {skill_ids: [ontology_search], outcome: empty}
+    basis: ["ontology/ 어디에도 없는 용어(클래스·속성·개념·별칭 모두 불일치)"]
+
+  - id: onto-rules-bolt-required
+    questions: ["볼트에서 꼭 필요한 속성이 뭐야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_rules, args: {class_code: Bolt}}]}
+    expect:
+      skill_ids: [ontology_rules]
+      outcome: found
+      facts_substring: ["threadSize", "length", "material", "pitch", "surfaceTreatment"]
+      facts_absent: ["strengthGrade"]
+    basis: ["ontology/constraints.yaml: Bolt 필수 속성 5개. strengthGrade는 하위 클래스 HexBolt에서 필수가 되므로 Bolt 답에는 없다"]
+
+  - id: onto-rules-material-values
+    questions: ["HexBolt 재질에는 어떤 값을 쓸 수 있어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_rules, args: {class_code: HexBolt, property: material}}]}
+    expect:
+      skill_ids: [ontology_rules]
+      outcome: found
+      facts_substring: ["SCM435", "SUS304", "SUS316"]
+    basis: ["ontology/vocab/concepts.csv: material 선택 가능 개념 SCM435·SUS304·SUS316(demo-facts 시험과 같은 근거)"]
+
+  - id: onto-rules-length-range
+    questions: ["볼트 길이 허용 범위 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_rules, args: {class_code: Bolt, property: length}}]}
+    expect:
+      skill_ids: [ontology_rules]
+      outcome: found
+      facts_substring: ["3 mm 이상", "length_over_300"]
+    basis: ["ontology/constraints.yaml: Bolt length 최솟값 3 mm", "ontology/rules.yaml: length_over_300(길이 300mm 초과 경고)"]
+
+  - id: onto-rules-property-not-in-class
+    questions: ["HexBolt에 플랜지 지름 규칙이 있어?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_rules, args: {class_code: HexBolt, property: flangeDiameter}}]}
+    expect: {skill_ids: [ontology_rules], outcome: empty}
+    basis: ["ontology/constraints.yaml: flangeDiameter는 HexFlangeBolt·HexFlangeNut에만 있고 HexBolt에는 없다"]
+
+  # ---------------------------------------------------------------- 온톨로지 관계 추적(ontology_relations)
+  # 기대 값은 데모 상태(온톨로지 0.10.0, 항목 38개)에서 스킬을 실제로 돌려 얻은 값이다. 관계 탐색 깊이 상한은 chat_settings.yaml의 relation_max_depth(5)다
+  - id: onto-rel-path-concept-class
+    questions: ["SUS304와 볼트는 어떻게 연결돼?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_relations, args: {start: SUS304, end: 볼트}}]}
+    expect:
+      skill_ids: [ontology_relations]
+      outcome: found
+      facts_contain: ["3단계"]
+      facts_substring: ["material 체계", "재질 (material)", "볼트 (Bolt)", "P-00000000001"]
+    basis: ["ontology/: SUS304 → material 개념 체계 → material 속성(값 범위) → Bolt(선언·핵심 속성) 3단계 한 경로",
+            "data/seed/parts.yaml: 재질이 SUS304인 등록 부품 P-00000000001·P-00000000003(인스턴스 연결)"]
+
+  - id: onto-rel-path-concept-deep-class
+    questions: ["SUS304와 육각볼트는 어떻게 연결돼?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_relations, args: {start: SUS304, end: 육각볼트}}]}
+    expect:
+      skill_ids: [ontology_relations]
+      outcome: found
+      facts_contain: ["4단계"]
+      facts_substring: ["material 체계", "재질 (material)", "볼트 (Bolt)", "육각볼트 (HexBolt)"]
+    basis: ["ontology/: SUS304 → material 체계 → material 속성 → Bolt → HexBolt(하위 클래스) 4단계 한 경로. 상한 3이면 못 찾고 relation_max_depth 5라서 찾는다",
+            "chat_settings.yaml: skills.relation_max_depth 5"]
+
+  - id: onto-rel-neighbors-concept
+    questions: ["SUS304는 어디에 쓰여?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_relations, args: {start: SUS304}}]}
+    expect:
+      skill_ids: [ontology_relations]
+      outcome: found
+      facts_contain: ["2단계"]
+      facts_substring: ["스테인리스(강종 미상) (Stainless)", "material 체계", "재질 (material)", "SUS316", "P-00000000001"]
+    basis: ["ontology/vocab/concepts.csv: SUS304의 상위 개념 Stainless, 개념 체계 material(1단계), 같은 체계의 개념·값 범위로 쓰는 속성 material(2단계)",
+            "data/seed/parts.yaml: 재질이 SUS304인 등록 부품(인스턴스 연결)"]
+
+  - id: onto-rel-property-used-by-classes
+    questions: ["재질 속성은 어느 클래스에서 쓰여?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_relations, args: {start: 재질, direction: in, depth: 1}}]}
+    expect:
+      skill_ids: [ontology_relations]
+      outcome: found
+      facts_contain: ["1단계"]
+      facts_substring: ["볼트 (Bolt)", "너트 (Nut)", "와셔 (Washer)"]
+    basis: ["ontology/constraints.yaml: material은 Bolt·Nut·Washer가 필수로 선언하고 핵심 속성으로 쓴다(들어오는 관계 1단계)"]
+
+  - id: onto-rel-ancestors
+    questions: ["육각볼트의 상위 클래스를 끝까지 올라가 줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false,
+         calls: [{skill_id: ontology_relations, args: {start: 육각볼트, relations: ["상위 클래스"], direction: out, depth: 9}}]}
+    expect:
+      skill_ids: [ontology_relations]
+      outcome: found
+      facts_contain: ["3단계(설정 상한 5단계로 줄였어요)"]
+      facts_substring: ["볼트 (Bolt)", "체결 부품 (Fastener)", "기계 부품 (MechanicalPart)"]
+    basis: ["ontology/classes.yaml: HexBolt → Bolt → Fastener → MechanicalPart(상위 클래스 3단계가 끝)",
+            "chat_settings.yaml: 요청한 깊이 9는 상한 5로 줄고 실제로는 3단계에서 끝난다"]
+
+  - id: onto-rel-path-none
+    questions: ["SUS304와 보통 나사는 어떻게 연결돼?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_relations, args: {start: SUS304, end: 보통 나사}}]}
+    expect: {skill_ids: [ontology_relations], outcome: empty}
+    basis: ["ontology/: 보통 나사(Coarse)는 thread_series 체계에만 속하고 그 체계를 값 범위로 쓰는 속성이 없어 material 쪽 항목과 이어지지 않는다(깊이를 늘려도 같다)"]
+
+  - id: onto-rel-ambiguous-start
+    questions: ["플랜지는 어떻게 연결돼?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_relations, args: {start: 플랜지}}]}
+    expect: {skill_ids: [ontology_relations], outcome: ambiguous}
+    basis: ["ontology/: '플랜지'는 육각플랜지볼트·육각플랜지너트(클래스)와 플랜지 지름(속성)에 부분 일치해 하나로 정해지지 않는다"]
+
   # ---------------------------------------------------------------- 문서·분할(documents·document_status)
   - id: docs-count
     questions: ["처리 현황에 문서가 몇 개 있어?"]
@@ -448,6 +838,32 @@ cases:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {status: failed}}]}
     expect: {skill_ids: [documents], outcome: found, facts_contain: ["doc-0007"]}
     basis: ["데모 상태: failed 문서 1건 = doc-0007(spec_07 납기·견적 안내문, KAN-119: 사양서가 아니라 map_class에서 실패)"]
+
+  # 날짜·검토자 질문(KAN-118): 데모 상태의 문서는 모두 오늘 올렸고 결정 이력(승인 등)은 없다. 건수가 있는 활동 질문은 단위 시험·종단 시험이 본다
+  - id: docs-uploaded-today
+    questions: ["오늘 업로드한 문서 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {period: today}}]}
+    expect:
+      skill_ids: [documents]
+      outcome: found
+      facts_contain: ["14"]
+      links: [{screen: documents}]
+    basis: ["데모 상태: data/specs 사양서 14개를 지금 올렸다 → 오늘(chat_settings.yaml timezone) 업로드한 문서 14건(spec_12~14는 KAN-121)", "documents의 period는 업로드 시각 기준"]
+
+  - id: docs-uploaded-yesterday-empty
+    questions: ["어제 업로드한 문서 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {period: yesterday}}]}
+    expect: {skill_ids: [documents], outcome: empty}
+    basis: ["데모 상태: 어제 올린 문서 0건(전부 오늘 올림)"]
+
+  - id: activity-approved-yesterday-empty
+    questions: ["어제 승인된 건 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_activity, args: {period: yesterday, action: approve, outcome: applied}}]}
+    expect: {skill_ids: [review_activity], outcome: empty}
+    basis: ["데모 상태: 결정 이력(승인 등) 0건", "문서 11건이 상한(filter_scan_rows) 안이라 빠짐없이 훑은 0건"]
 
   - id: docs-split-waiting
     questions: ["분할 확인을 기다리는 문서가 있어?"]
@@ -502,39 +918,110 @@ cases:
     basis: ["데모 상태: doc-0099 없음"]
 
   # ---------------------------------------------------------------- 이동: 명시 요청(navigate true)과 일반 질문(navigate false)
-  - id: nav-open-review
+  - id: nav-open-main
     smoke: true
-    questions: ["rv-0003 검토 화면 열어줘"]
+    questions: ["메인 페이지로 이동해줘"]
     oracle:
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_detail, args: {review_ref: "rv-0003"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: upload}}]}
     expect:
-      skill_ids: [review_detail]
+      skill_ids: [open_screen]
+      outcome: found
+      facts_contain: ["메인"]
+      links: [{screen: upload}]
+      navigate: true
+    basis: ["KAN-118: 화면을 열어 달라는 요청은 open_screen. 메인 페이지 = upload 화면", "PRD-chatbot 6절 5단계: open_screen 링크 하나가 이동 대상"]
+
+  - id: nav-open-start-screen
+    questions: ["처음 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: upload}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: upload}]
+      navigate: true
+    basis: ["KAN-118: 처음 화면 = upload"]
+
+  - id: nav-open-queue
+    questions: ["검토 대기 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review_queue}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      facts_contain: ["검토 대기"]
+      links: [{screen: review_queue}]
+      navigate: true
+    basis: ["KAN-118: open_screen 링크는 review_queue 목록 화면 하나"]
+
+  - id: nav-open-processing
+    questions: ["처리 현황 화면으로 이동해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: documents}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: documents}]
+      navigate: true
+    basis: ["KAN-118: 처리 현황 = documents 목록 화면"]
+
+  - id: nav-open-review
+    questions: ["rv-0003 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "rv-0003"}}]}
+    expect:
+      skill_ids: [open_screen]
       outcome: found
       links: [{screen: review, id: "{review:rv-0003}"}]
       navigate: true
-    basis: ["PRD-chatbot 6절 5단계: 이동 요청이고 링크 대상이 정확히 하나일 때만 navigate"]
+    basis: ["KAN-118: 표시 번호는 ULID로 바꿔 링크에 쓴다(원칙 13)", "데모 상태: rv-0003 있음"]
 
   - id: nav-open-part
     questions: ["P-00000000001 부품 화면으로 이동해줘"]
     oracle:
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_detail, args: {part_no: "P-00000000001"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: part, ref: "P-00000000001"}}]}
     expect:
-      skill_ids: [part_detail]
+      skill_ids: [open_screen]
       outcome: found
       links: [{screen: part, id: "P-00000000001"}]
       navigate: true
     basis: ["data/seed/parts.yaml: P-00000000001"]
 
-  - id: nav-open-queue
-    questions: ["검토 대기 화면 열어줘"]
+  - id: nav-open-split
+    questions: ["doc-0009 분할 확인 화면 열어줘"]
     oracle:
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: document_split, ref: "doc-0009"}}]}
     expect:
-      skill_ids: [review_queue]
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: document_split, id: "{document:doc-0009}"}]
+      navigate: true
+    basis: ["데모 상태: doc-0009에 분할안 있음(분할 확인 대기)"]
+
+  - id: nav-open-missing-review
+    questions: ["rv-0099 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "rv-0099"}}]}
+    expect: {skill_ids: [open_screen], outcome: empty, navigate: false}
+    basis: ["데모 상태: rv-0099 없음. 존재를 확인하지 못하면 링크도 이동도 없다"]
+
+  - id: nav-open-missing-part
+    questions: ["P-99999999999 부품 화면 열어줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: part, ref: "P-99999999999"}}]}
+    expect: {skill_ids: [open_screen], outcome: empty, navigate: false}
+    basis: ["데모 상태: P-99999999999 없음"]
+
+  - id: nav-where-is-queue
+    questions: ["검토 대기는 어디서 확인해?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: site_guide, args: {item_ids: ["review_queue"]}}]}
+    expect:
+      skill_ids: [site_guide]
       outcome: found
       links: [{screen: review_queue}]
-      navigate: true
-    basis: ["review_queue 스킬 링크는 review_queue 목록 화면 하나"]
+      navigate: false
+    basis: ["KAN-118: 위치를 묻는 안내 질문은 open_screen이 아니라 site_guide이고 이동하지 않는다(버튼만)"]
 
   - id: nav-info-only-review
     questions: ["rv-0003 상태 알려줘"]
@@ -565,10 +1052,10 @@ cases:
       - intent: skills
         wants_navigation: true
         calls:
-          - {skill_id: review_detail, args: {review_ref: "rv-0003"}}
-          - {skill_id: review_detail, args: {review_ref: "rv-0006"}}
+          - {skill_id: open_screen, args: {screen: review, ref: "rv-0003"}}
+          - {skill_id: open_screen, args: {screen: review, ref: "rv-0006"}}
     expect:
-      skill_ids: [review_detail]
+      skill_ids: [open_screen]
       outcome: ambiguous
       links: [{screen: review, id: "{review:rv-0003}"}, {screen: review, id: "{review:rv-0006}"}]
       navigate: false

@@ -387,7 +387,7 @@ def test_lifespan_failure_to_build_the_service_stops_the_start(lifespan: Events,
 
 @pytest.mark.skipif(not hasattr(skills_module, "build_default_registry"), reason="스킬 구현(S)이 아직 없다")
 def test_demo_backend_answers_a_real_question_with_the_default_skills(monkeypatch: pytest.MonkeyPatch) -> None:
-    """V·S 모듈이 모두 있을 때만: 데모 백엔드 조립 전체(기본 스킬 12개 + DemoChatLLM + 읽기 통로)가 실제 질문에 계약 응답을 낸다."""
+    """V·S 모듈이 모두 있을 때만: 데모 백엔드 조립 전체(기본 스킬 21개 + DemoChatLLM + 읽기 통로)가 실제 질문에 계약 응답을 낸다."""
     monkeypatch.setattr(app_module, "get_settings", gold_settings)
     with TestClient(app_module.create_app()) as client:
         res = client.post(ASK, json={"question": "검토 대기 중인 건이 몇 건이야?"})
@@ -402,6 +402,32 @@ def reviewed(make: ApiFactory) -> tuple[Api, dict[str, Any]]:
     return api, api.start("spec_03_bom_sts.txt")
 
 
+@pytest.mark.parametrize("question, screen, with_review_id", [
+    ("메인 페이지로 이동해줘", "upload", False),
+    ("검토 대기 화면 열어줘", "review_queue", False),
+    ("{review_no} 열어줘", "review", True),
+    ("rv-9999 열어줘", None, False),
+])
+def test_real_service_opens_a_screen_directly_with_open_screen(
+        reviewed: tuple[Api, dict[str, Any]], wire: Any, question: str, screen: str | None, with_review_id: bool) -> None:
+    """이동 요청은 open_screen이 만든 링크 하나로 바로 이동한다(navigate). 상세 화면은 존재를 확인하고 ULID로 잇는다. 없으면 이동하지 않는다."""
+    api, draft = reviewed
+    conf = load_chat_settings(environ={})
+    chat = build_chat_service(source=ApiChatReadSource(api.services), llm=DemoChatLLM(), settings=conf)
+    app = wire(chat, ChatExecutor(conf.executor))
+    res = app.client.post(ASK, json={"question": question.format(review_no=draft["review_no"])})
+    assert res.status_code == 200, res.text
+    out = ChatAskOut.model_validate(res.json())
+    assert out.skill_ids == ["open_screen"]
+    if screen is None:
+        assert out.outcome == "empty" and out.navigate is None and out.links == []
+        return
+    assert out.outcome == "found" and out.navigate is not None and out.navigate.screen == screen
+    assert out.links == [link for link in out.links if link.target == out.navigate] and len(out.links) == 1
+    assert out.navigate.id == (draft["review_id"] if with_review_id else None)  # 표시 번호가 아니라 ULID
+    assert out.answer.endswith("\n\n해당 화면으로 이동할게요.") and "아래 버튼" not in out.answer
+
+
 @pytest.mark.parametrize("question, skill_id", [
     ("검토 대기 중인 건이 몇 건이야?", "review_queue"),
     ("{review_no} 검토 건 승인할 수 있어?", "review_detail"),
@@ -411,7 +437,7 @@ def reviewed(make: ApiFactory) -> tuple[Api, dict[str, Any]]:
 ])
 def test_real_service_reads_server_values_through_the_api_source(
         reviewed: tuple[Api, dict[str, Any]], wire: Any, question: str, skill_id: str) -> None:
-    """실제 ChatService(기본 스킬 12개 + DemoChatLLM) + ApiChatReadSource + 실행기를 A-38로 끝까지 부른다. 값은 서버 값 그대로다."""
+    """실제 ChatService(기본 스킬 21개 + DemoChatLLM) + ApiChatReadSource + 실행기를 A-38로 끝까지 부른다. 값은 서버 값 그대로다."""
     api, draft = reviewed
     conf = load_chat_settings(environ={})
     chat = build_chat_service(source=ApiChatReadSource(api.services), llm=DemoChatLLM(), settings=conf)

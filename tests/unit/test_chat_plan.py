@@ -38,8 +38,8 @@ def block(text: str, tag: str) -> list[Any]:
     return json.loads(match.group(1))
 
 
-def run(llm: Any, body: ChatAskIn = BODY, settings: ChatSettings | None = None) -> ChatPlan:
-    return plan_question(llm, REGISTRY, settings or chat_settings(), body)
+def run(llm: Any, body: ChatAskIn = BODY, settings: ChatSettings | None = None, **kwargs: Any) -> ChatPlan:
+    return plan_question(llm, REGISTRY, settings or chat_settings(), body, **kwargs)
 
 
 # ---------------------------------------------------------------------------- 통과
@@ -247,3 +247,32 @@ def test_answer_draft_schema_is_not_requested_by_planning() -> None:
     llm = FakeLLM({ChatPlan: [plan_of("unsupported")], ChatAnswerDraft: []})
     run(llm)
     assert llm.calls[ChatAnswerDraft] == 0
+
+
+# ---------------------------------------------------------------------------- <today> 블록(날짜 질문, KAN-118)
+
+def test_today_block_is_a_json_array_with_local_date_weekday_and_timezone() -> None:
+    from datetime import UTC, datetime
+
+    llm = FakeLLM({ChatPlan: [plan_of("unsupported")]})
+    run(llm, now=datetime(2026, 11, 10, 9, 0, tzinfo=UTC))
+    assert block(user_text(llm), "today") == [{"today": "2026-11-10", "weekday": "화", "timezone": "Asia/Seoul"}]
+
+
+def test_today_is_the_local_date_not_the_utc_date() -> None:
+    from datetime import UTC, datetime
+
+    llm = FakeLLM({ChatPlan: [plan_of("unsupported")]})
+    run(llm, now=datetime(2026, 11, 9, 16, 30, tzinfo=UTC))  # 서울은 이미 11-10 01:30
+    assert block(user_text(llm), "today")[0]["today"] == "2026-11-10"
+
+
+def test_today_uses_the_configured_timezone_and_defaults_to_the_real_clock() -> None:
+    from datetime import UTC, datetime
+
+    settings = chat_settings(timezone="America/Los_Angeles")
+    llm = FakeLLM({ChatPlan: [plan_of("unsupported")]})
+    run(llm, settings=settings, now=datetime(2026, 11, 10, 3, 0, tzinfo=UTC))
+    assert block(user_text(llm), "today") == [{"today": "2026-11-09", "weekday": "월", "timezone": "America/Los_Angeles"}]
+    run(llm)  # now를 주지 않으면 지금 시각
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", block(user_text(llm), "today")[0]["today"])

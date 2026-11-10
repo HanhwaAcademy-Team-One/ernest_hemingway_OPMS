@@ -16,15 +16,15 @@
     "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
   },
   "chat_plan": {
-    "version": "1.1.0",
-    "sha256": "7c5ed96f3a180a942ab5e748bcc0d7ef217a7ebe1574d650804b6d54db397603"
+    "version": "1.8.0",
+    "sha256": "7c46b4cda1ed513be4475b34efd4456276433fcc8789f79236b84184ba7258ec"
   },
   "chat_answer": {
-    "version": "1.0.0",
-    "sha256": "3e32c04506200607a9ecee948b00bfd166db5d146f8c22d365c8f2af6471b69b"
+    "version": "1.3.0",
+    "sha256": "c1dbd3279c72a776abbb84aa9504611c9c58abe268430558a87bcacb9fa7da1a"
   },
   "chat_talk": {
-    "version": "1.0.0",
-    "sha256": "c5462f45f2b0ef04414e53f17ebdcae605b8bd66c8a6b29f38bb49cc7d049312"
+    "version": "1.3.0",
+    "sha256": "641311d3607395656e8bd1e8d2ff46abb5f79276eed6cf71f250f657f85a7d4a"
   }
 }

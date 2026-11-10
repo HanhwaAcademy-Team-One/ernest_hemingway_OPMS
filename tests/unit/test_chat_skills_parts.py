@@ -75,7 +75,7 @@ def test_class_tree_same_label_is_ambiguous_with_candidates() -> None:
 
 def test_class_tree_without_classes_is_empty() -> None:
     result, _ = run("class_tree", {}, FakeChatReadSource())
-    assert result.outcome == "empty" and "등록된 클래스가 없습니다" in (result.reason or "")
+    assert result.outcome == "empty" and "등록된 클래스가 없어요" in (result.reason or "")
 
 
 # ---------------------------------------------------------------- parts_list
@@ -245,7 +245,7 @@ def test_part_search_property_matched_by_two_labels_is_ambiguous() -> None:
 
 def test_part_search_range_on_a_property_without_range_is_flagged_before_the_server() -> None:
     result, source = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "min": "1"}]})
-    assert result.outcome == "ambiguous" and "범위 조건을 쓸 수 없습니다" in (result.reason or "") and source.called("search_parts") == []
+    assert result.outcome == "ambiguous" and "범위 조건을 쓸 수 없어요" in (result.reason or "") and source.called("search_parts") == []
 
 
 def test_part_search_unknown_class_is_empty() -> None:
@@ -256,7 +256,7 @@ def test_part_search_unknown_class_is_empty() -> None:
 def test_part_search_class_without_search_properties_is_empty() -> None:
     result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "x"}]},
                     demo_source(search_properties={}))
-    assert result.outcome == "empty" and "검색 속성을 찾지 못했습니다" in (result.reason or "")
+    assert result.outcome == "empty" and "검색 속성을 찾지 못했어요" in (result.reason or "")
 
 
 def test_part_search_zero_hits_is_empty_with_the_servers_conditions_and_a_hint() -> None:

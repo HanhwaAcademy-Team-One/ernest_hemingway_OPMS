@@ -1,4 +1,4 @@
-"""스킬 등록부(PRD-chatbot 5절). 스킬을 모으고, 인자를 검증해 실행하고, 계획 프롬프트용 카탈로그를 낸다.
+"""스킬 등록부(PRD-chatbot 5절). 스킬을 모으고, 인자를 검증해 실행하고, 계획 프롬프트용 카탈로그와 예시 질문을 낸다.
 
 실행 순서(run): 인자 JSON을 input_schema로 검증 → guards.before → skill.run → 기본 가드(표 행 수 자르기) → guards.after.
 """
@@ -18,7 +18,7 @@ from registry.contracts import ChatWarning
 
 log = logging.getLogger(__name__)
 
-TRUNCATED_MESSAGE = "결과가 많아 앞쪽 일부만 보여 줍니다."
+TRUNCATED_MESSAGE = "결과가 많아 앞쪽 일부만 보여 드려요."
 
 
 class SkillRegistry:
@@ -42,6 +42,10 @@ class SkillRegistry:
 
     def ids(self) -> list[str]:
         return sorted(self._skills)
+
+    def suggestions(self) -> list[str]:
+        """사용자에게 보여 줄 짧은 예시 질문. 등록 순서이며 같은 문장은 한 번만 낸다(어떤 예시를 고를지 결정적이도록)."""
+        return list(dict.fromkeys(skill.spec.suggestion for skill in self._skills.values()))
 
     def catalog(self) -> list[dict[str, Any]]:
         """계획 프롬프트에 JSON 배열로 넣는 목록. 설명은 사람이 검토한 문장이고 args_schema는 입력 모델의 JSON Schema다."""
