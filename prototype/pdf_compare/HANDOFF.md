@@ -39,5 +39,12 @@
 4. 결과를 `RESULTS.md`에 표와 결론으로 정리한다.
 
 ## 지금 하는 일
-- 11/10: worktree를 만들고 이 문서를 썼다. 다음 단계는 `.venv-docling` 설치다.
-- 주의: 디스크 여유 공간이 9.7GB(96%)뿐이다. 설치한 뒤 `du -sh .venv-docling ~/.cache/docling ~/.cache/huggingface`로 용량을 확인한다.
+- 11/10 완료
+  - `.venv-docling`을 설치했다(docling 2.149.0, torch 2.15.0, rapidocr 3.10.0, 1.2GB, 모델 캐시 `~/.cache/huggingface` 약 0.5GB).
+  - `make_pdfs.py`로 PDF 50개를 만들었다(`out/pdfs/<모양>/`, git 제외).
+  - `docling_parser.py`와 `compare.py`를 썼다.
+- pdfplumber 결과: `out/results-pdfplumber.json`. KAN-116에도 해당하는 발견이 둘 있다.
+  - PDF 파서가 `headings`를 비워서 내므로 spec_10(부품 2종)이 어떤 모양에서도 후보 1개다(gold는 2개).
+  - 머리글(`항목 | 값`)이 있는 2열 표를 `kv`로 바꾸므로 spec_08의 gold 필수 문구가 1/9만 맞는다(LLM 근거 문장은 2/2).
+- 진행 중: docling, docling-ko(RapidOCR 한국어), docling-ko-h(제목 넘김)를 차례로 실행한다. 로그는 `out/run-<이름>.log`.
+- 다시 돌리는 명령: `compare.py` 위쪽 설명을 본다. PDF는 `make_pdfs.py`로 다시 만든다(Chrome 필요).
