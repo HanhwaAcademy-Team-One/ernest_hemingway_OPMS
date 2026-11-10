@@ -37,7 +37,7 @@ function StatusScreen() {
   }, [uploadedVersion, refresh]);
 
   return (
-    <div className="relative flex flex-col w-full gap-space-lg pb-space-xl" {...queue.dropProps}>
+    <div className="page-fill relative flex flex-col w-full gap-space-lg pb-space-xl md:pb-0" {...queue.dropProps}>
       {queue.dragOver && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-primary bg-status-proc-soft/60 flex items-center justify-center">
           <span className="flex items-center gap-space-sm px-space-md py-space-sm rounded bg-surface-container-lowest shadow-sm font-body-md-bold text-body-md-bold text-primary">

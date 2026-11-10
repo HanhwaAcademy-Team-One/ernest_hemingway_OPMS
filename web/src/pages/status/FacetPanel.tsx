@@ -17,7 +17,7 @@ export function FacetPanel({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <aside aria-label="필터" className="shrink-0 w-full md:w-56 flex flex-col gap-space-md p-space-md border-b md:border-b-0 md:border-r border-surface-container">
+    <aside aria-label="필터" className="shrink-0 w-full md:w-56 md:overflow-y-auto flex flex-col gap-space-md p-space-md border-b md:border-b-0 md:border-r border-surface-container">
       <div className="flex items-center justify-between gap-space-sm">
         <span className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface-variant">
           <Icon name="filter_list" size={16} />필터

@@ -40,6 +40,11 @@ html[data-sidebar="collapsed"] { --sb-w: var(--sb-collapsed); }
   .shell-aside  { top: var(--shell-gap); left: var(--shell-gap); height: calc(100% - 2 * var(--shell-gap)); }
   .shell-header { top: var(--shell-gap); left: calc(var(--sb-w) + 2 * var(--shell-gap)); right: var(--shell-gap); }
   .shell-body   { padding-left: calc(var(--sb-w) + var(--shell-gap)); }
+
+  /* 화면 높이를 채우는 화면(처리 현황): 아래 끝을 사이드바 아래 끝에 맞추고, 문서(창) 대신 표 안에서만 스크롤한다.
+     4.75rem은 Layout.tsx <main>의 md:pt-[4.75rem]과 같은 값이고, <main>의 아래 여백(pb-20)은 이 화면에서만 뺀다 */
+  .page-fill { height: calc(100vh - 4.75rem - var(--shell-gap)); }
+  main:has(> .page-fill) { padding-bottom: 0; }
 }
 
 html.no-transition * { transition: none !important; }

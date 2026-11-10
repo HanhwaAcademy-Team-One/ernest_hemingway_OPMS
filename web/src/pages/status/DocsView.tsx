@@ -167,7 +167,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
   ];
 
   return (
-    <div className="flex flex-col gap-space-lg">
+    <div className="flex flex-col gap-space-lg md:flex-1 md:min-h-0">
       <ErrorBanner error={error} />
       {pendingSplit > 0 && (
         <p role="status" className="flex items-center gap-space-xs font-body-md text-body-md text-status-review">
@@ -175,7 +175,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
         </p>
       )}
 
-      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
+      <div className="flex flex-col md:flex-row md:flex-1 md:min-h-[240px] bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           <FacetRadioGroup legend="상태" options={facet} value={status} onChange={pickStatus} />
           {cardTotal > cardShown && (
@@ -187,7 +187,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
             </p>
           )}
         </FacetPanel>
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 md:min-h-0 flex flex-col">
           <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-sm">
               <Icon name="table_chart" className="text-on-surface-variant" />
@@ -199,9 +199,9 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
               <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
             </div>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:flex-1 md:min-h-0 md:overflow-y-auto">
             <table className="w-full border-collapse text-left">
-              <thead>
+              <thead className="sticky top-0 z-10">
                 <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                   <th className="py-space-sm px-space-md font-semibold">문서</th>
                   <th className="py-space-sm px-space-md font-semibold">파일명</th>
@@ -294,7 +294,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
               </tbody>
             </table>
           </div>
-          <div className="p-space-md bg-surface-container-lowest flex items-center justify-between gap-space-md">
+          <div className="p-space-md md:pr-24 bg-surface-container-lowest border-t border-surface-container flex items-center justify-between gap-space-md">
             <span className="font-label-sm text-label-sm text-outline">표시 중: {shown} / {total} 문서</span>
             {data && data.total > data.size && (
               <nav aria-label="쪽 이동" className="flex items-center gap-space-sm">

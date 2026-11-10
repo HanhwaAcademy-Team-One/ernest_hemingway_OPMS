@@ -67,9 +67,9 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
 
   return (
-    <div className="flex flex-col gap-space-lg">
+    <div className="flex flex-col gap-space-lg md:flex-1 md:min-h-0">
       <ErrorBanner error={error} />
-      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
+      <div className="flex flex-col md:flex-row md:flex-1 md:min-h-[240px] bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           {/* 묶음은 한 탭에만 속하므로, 고르면 탭을 '전체'로 둬도 결과가 같고 탭 밖 묶음(422)이 생기지 않는다 */}
           <QueueFilters classes={classes} counts={counts}
@@ -77,7 +77,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
             onGroup={(group) => update(group ? { tab: 'all', group } : { group: null })}
             onClass={(classCode) => update({ classCode })} onOrder={(order) => update({ order })} />
         </FacetPanel>
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 md:min-h-0 flex flex-col">
           <div className="flex flex-col gap-space-md p-space-md border-b border-surface-container">
             <div className="flex items-center justify-between gap-space-md flex-wrap">
               <div role="tablist" aria-label="검토 대기 탭" className="flex items-center gap-space-xs flex-wrap">
@@ -105,9 +105,9 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
               </div>
             )}
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:flex-1 md:min-h-0 md:overflow-y-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10">
                 <tr className="bg-panel-head text-outline font-label-md text-label-md">
                   <th className="py-space-sm px-space-md">검토 건</th>
                   <th className="py-space-sm px-space-md">파일명</th>
@@ -155,7 +155,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
             </table>
           </div>
           {data && data.total > data.size && (
-            <nav aria-label="쪽 이동" className="flex items-center justify-end gap-space-sm p-space-md border-t border-surface-container">
+            <nav aria-label="쪽 이동" className="flex items-center justify-end gap-space-sm p-space-md md:pr-24 border-t border-surface-container">
               <Button variant="secondary" icon="chevron_left" disabled={data.page <= 1} onClick={() => update({ page: data.page - 1 })}>이전</Button>
               <span className="font-tabular-data text-on-surface-variant">{data.page} / {pages}</span>
               <Button variant="secondary" icon="chevron_right" disabled={data.page >= pages} onClick={() => update({ page: data.page + 1 })}>다음</Button>
