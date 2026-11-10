@@ -46,5 +46,19 @@
 - pdfplumber 결과: `out/results-pdfplumber.json`. KAN-116에도 해당하는 발견이 둘 있다.
   - PDF 파서가 `headings`를 비워서 내므로 spec_10(부품 2종)이 어떤 모양에서도 후보 1개다(gold는 2개).
   - 머리글(`항목 | 값`)이 있는 2열 표를 `kv`로 바꾸므로 spec_08의 gold 필수 문구가 1/9만 맞는다(LLM 근거 문장은 2/2).
-- 진행 중: docling, docling-ko(RapidOCR 한국어), docling-ko-h(제목 넘김)를 차례로 실행한다. 로그는 `out/run-<이름>.log`.
+- docling(기본) 완료: 최대 메모리 1,891MB(pdfplumber 108MB), 문서당 중앙값 1.04초(pdfplumber 0.02초).
+  - 기본 OCR은 중국어·영어 모델이라 한국어 스캔본이 깨진다.
+  - spec_09에서 메타 표와 품목 표를 한 표로 합친다.
+  - twocol의 spec_02·05(2열 표만 있는 문서)는 블록 0개다. 어댑터 문제인지 아직 확인하지 않았다.
+- 첫 docling-ko 실행은 내 설정 실수였다. `RapidOcrOptions` 기본 백엔드가 onnxruntime인데 설치돼 있지 않아 OCR 단계가 실패했고, 그 결과는 버렸다. `backend="torch"`로 고쳤다(torch 백엔드는 korean PP-OCRv4를 지원한다).
+- 한국어 OCR 표본(scan spec_01): SUS316→505316, 아연도금→문풀러0, A4-80→A480처럼 그럴듯한 오답이 나오고 띄어쓰기가 사라진다.
+- 11/10 완료: 네 설정을 모두 실행했고(`out/results-*.json`, `out/report.md`), 결론을 `RESULTS.md`에 정리했다.
+  - 결론: pdfplumber가 맞다. Docling은 정확도에서 이기지 못하고 메모리를 1.9~2.2GB 쓴다.
+  - Docling이 나은 점은 하나다. 제목을 넘기면 spec_10을 다섯 모양 모두에서 2개로 나눈다.
+  - twocol 실패 2건은 Docling이 2열 표를 그림으로 판단한 것이다(어댑터 버그가 아니다).
+- 다음 할 일(사용자 결정 대기)
+  - KAN-116 댓글 초안에 '섹션 문서 분할 안 됨'과 '2열 머리글 표'를 더할지
+  - 이 브랜치를 push할지
+  - 실험이 끝나면 `.venv-docling`(1.2GB)과 `~/.cache/huggingface`(0.5GB)를 지울지
+- 사용자 우려(11/10): AWS EC2에 배포하는데 Docling 때문에 인스턴스를 키워야 할 수 있는지. 아직 받지 못한 정보는 인스턴스 타입과, Neo4j·PostgreSQL을 같은 인스턴스에 올리는지다.
 - 다시 돌리는 명령: `compare.py` 위쪽 설명을 본다. PDF는 `make_pdfs.py`로 다시 만든다(Chrome 필요).

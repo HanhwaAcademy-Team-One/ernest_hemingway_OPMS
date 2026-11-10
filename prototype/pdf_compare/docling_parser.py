@@ -26,10 +26,10 @@ from registry.state import Block
 
 
 def build_converter(ocr_lang: Sequence[str] | None = None) -> DocumentConverter:
-    """ocr_lang이 없으면 Docling 기본값(OcrAuto). 있으면 RapidOCR에 그 언어를 준다."""
+    """ocr_lang이 없으면 Docling 기본값(OcrAuto: RapidOCR torch, 중국어·영어 모델). 있으면 RapidOCR torch 백엔드에 그 언어를 준다."""
     options = PdfPipelineOptions()
     if ocr_lang:
-        options.ocr_options = RapidOcrOptions(lang=list(ocr_lang))
+        options.ocr_options = RapidOcrOptions(lang=list(ocr_lang), backend="torch")  # onnxruntime은 설치돼 있지 않다
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
 
 
