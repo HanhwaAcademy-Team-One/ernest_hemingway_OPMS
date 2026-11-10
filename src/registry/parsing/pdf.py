@@ -6,6 +6,11 @@
 제목: PDF에는 마크다운 `#`이 없으므로 글씨 크기로 찾는다. 문서 본문(표 밖)에서 가장 많이 쓰인 크기를 본문 크기로 보고,
 그보다 HEADING_SIZE_RATIO배 이상 큰 줄을 제목 줄로 본다. 크기가 클수록 얕은 수준(1부터)이다.
 텍스트 파서와 같이, 블록 첫 줄(들)이 제목 줄이면 제목이고 그 밖의 제목 줄은 경계가 될 수 없는 숨은 제목이다(분할 규칙 2).
+
+쪽을 넘는 표: pdfplumber는 표를 쪽마다 따로 찾는다. 앞 쪽의 마지막 표와 다음 쪽의 첫 표 사이에 제목이 없고(머리말·꼬리말·
+쪽 번호 같은 제목 아닌 문단은 넘는다) 칸 수가 같으면 한 표로 잇는다. 다음 쪽 첫 행이 앞 표 머리글과 같으면 반복 머리글이라
+블록을 내지 않고, 다르면서 품명 머리글 칸이 있으면 새 표다. 잇지 않으면 다음 쪽 첫 품목이 머리글로 읽혀 사라지고,
+나머지 품목이 부품 목록 표가 아닌 표로 남아 후보가 되지 못한다.
 """
 
 from __future__ import annotations
@@ -43,6 +48,8 @@ class PageItem:
     heading_level: int | None = None  # 첫 블록이 제목이면 그 수준
     heading_text: str = ""
     hidden_headings: int = 0  # 제목이 될 수 없는 자리의 제목 줄 수
+    cells: list[list[str]] | None = None  # 표면 칸 수를 맞춘 모든 행(머리글 포함). 문단이면 None
+    continued: bool = False  # 앞 쪽 표에서 이어진 표(앞 표의 머리글로 읽었다)
 
 
 @dataclass(frozen=True)
@@ -93,14 +100,53 @@ def _table_item(top: float, rows: list[list[str]]) -> PageItem | None:
         parts: list[tuple[BlockKind, str]] = []
         for key, value in padded:
             parts.append(("kv", f"{key}: {value}") if key and value else ("text", key or value))
-        return PageItem(top, [part for part in parts if part[1]])
+        return PageItem(top, [part for part in parts if part[1]], cells=padded)
     if len(padded) == 1:
         text = " | ".join(cell for cell in padded[0] if cell)
-        return PageItem(top, [("text", text)] if text else [])
+        return PageItem(top, [("text", text)] if text else [], cells=padded)
     header = padded[0]
     data = padded[1:]
     parts = [("table_row", text) for row in data if (text := table_row_text(header, row))]
-    return PageItem(top, parts, header, data)
+    return PageItem(top, parts, header, data, cells=padded)
+
+
+def _continues(previous: PageItem, current: PageItem, words: Sequence[str]) -> bool:
+    """current(다음 쪽 첫 표)가 previous(앞 쪽 마지막 표)에서 이어지는가. 앞 표에 머리글이 있고 칸 수가 같아야 한다.
+    첫 행이 앞 표 머리글과 같으면 반복 머리글이고, 다르면서 품명 머리글 칸이 있으면 새 표의 머리글이다."""
+    if previous.header is None or not current.cells:
+        return False
+    first = current.cells[0]
+    if len(first) != len(previous.header):
+        return False
+    return first == previous.header or item_column(first, words) is None
+
+
+def _continuation(previous: PageItem, current: PageItem) -> PageItem:
+    """앞 표의 머리글로 다시 읽은 이어진 표. 반복 머리글 행은 블록을 내지 않는다."""
+    assert previous.header is not None and current.cells is not None
+    rows = current.cells[1:] if current.cells[0] == previous.header else current.cells
+    parts: list[tuple[BlockKind, str]] = [("table_row", text) for row in rows
+                                          if (text := table_row_text(previous.header, row))]
+    return PageItem(current.top, parts, previous.header, rows, cells=current.cells, continued=True)
+
+
+def _edge_table(items: Sequence[PageItem], *, last: bool) -> int | None:
+    """쪽의 첫(last=False)·마지막(last=True) 표 위치. 그 표와 쪽 끝 사이에 제목 문단이 있으면 None이다."""
+    order = range(len(items) - 1, -1, -1) if last else range(len(items))
+    for index in order:
+        if items[index].cells is not None:
+            return index
+        if items[index].heading_level is not None:
+            return None
+    return None
+
+
+def join_continued_tables(pages: list[list[PageItem]], words: Sequence[str]) -> None:
+    """쪽을 넘어 이어지는 표를 앞 표의 머리글로 다시 읽는다(제자리 수정, 쪽 순서대로라 세 쪽 이상도 잇는다)."""
+    for before, after in zip(pages, pages[1:]):
+        previous, current = _edge_table(before, last=True), _edge_table(after, last=False)
+        if previous is not None and current is not None and _continues(before[previous], after[current], words):
+            after[current] = _continuation(before[previous], after[current])
 
 
 def _line(raw: Mapping[str, Any]) -> Line | None:
@@ -229,19 +275,27 @@ class PdfParser:
     def _assemble(self, pages: list[_Page]) -> DocLayout:
         """문서 전체의 글씨 크기로 제목 수준을 정한 뒤, 쪽마다 위에서 아래로 블록 번호(p{쪽}-b{n})를 붙인다."""
         levels = heading_levels([paragraph for page in pages for paragraph in page.paragraphs])
+        ordered = [sorted(page.tables + [paragraph_item(paragraph, levels) for paragraph in page.paragraphs],
+                          key=lambda value: value.top) for page in pages]
+        join_continued_tables(ordered, self.item_name_headers)
         blocks: list[Block] = []
-        tables: list[TableLayout] = []
+        table_items: list[tuple[PageItem, list[str]]] = []
         headings: list[HeadingLayout] = []
         hidden = 0
-        for page in pages:
-            items = page.tables + [paragraph_item(paragraph, levels) for paragraph in page.paragraphs]
-            for item in sorted(items, key=lambda value: value.top):
+        for page, items in zip(pages, ordered, strict=True):
+            for item in items:
                 ids = _add_blocks(blocks, page.number, item)
                 hidden += item.hidden_headings
                 if item.heading_level is not None and ids:
                     headings.append(HeadingLayout(level=item.heading_level, text=item.heading_text, block_id=ids[0]))
-                if item.header is not None and item.rows is not None and ids:
-                    tables.append(self._table_layout(item, ids))
+                if item.header is None or item.rows is None or not ids:
+                    continue
+                if item.continued and table_items:  # 이어진 표는 앞 표(문서 순서로 바로 앞 표)에 행을 더한다
+                    before, before_ids = table_items[-1]
+                    table_items[-1] = (PageItem(before.top, [], before.header, (before.rows or []) + item.rows), before_ids + ids)
+                else:
+                    table_items.append((item, ids))
+        tables = [self._table_layout(item, ids) for item, ids in table_items]
         return DocLayout(blocks=blocks, tables=tables, headings=headings, hidden_headings=hidden,
                          extra_signals={"pages": max((block["page"] or 0 for block in blocks), default=0)})
 

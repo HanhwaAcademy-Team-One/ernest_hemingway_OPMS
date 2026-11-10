@@ -23,6 +23,7 @@ from registry.parsing.base import ParseError, ParserRegistry, build_parsers
 from registry.parsing.excel import ExcelParser
 from registry.parsing.text import decode_text, normalized_lines, split_blocks, split_spans
 from registry.retry import is_transient
+from registry.state import Block
 from tests.ontology_util import BASE
 
 SPECS = sorted(p for p in (PROJECT_ROOT / "data" / "specs").iterdir() if p.suffix in {".md", ".txt", ".xlsx"})
@@ -46,13 +47,22 @@ def _xlsx(path: Path, sheets: dict[str, list[list[object]]]) -> Path:
 
 def _write_pdf(path: Path, content: bytes) -> Path:
     """content 스트림 하나(Helvetica)로 1쪽 PDF를 쓴다."""
+    return _write_pdf_pages(path, [content])
+
+
+def _write_pdf_pages(path: Path, contents: list[bytes]) -> Path:
+    """쪽마다 content 스트림 하나(Helvetica)로 PDF를 쓴다. 객체: 1 카탈로그, 2 쪽 목록, 3 글꼴, 그다음 쪽·스트림 짝."""
+    pages = len(contents)
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(pages)).encode()
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
-        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"endstream",
+        b"<< /Type /Pages /Kids [" + kids + b"] /Count " + str(pages).encode() + b" >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
+    for i, content in enumerate(contents):
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 3 0 R >> >> "
+                       b"/Contents " + str(5 + 2 * i).encode() + b" 0 R >>")
+        objects.append(b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"endstream")
     data = bytearray(b"%PDF-1.4\n")
     offsets = [0]
     for number, obj in enumerate(objects, start=1):
@@ -138,6 +148,85 @@ def test_pdf_vertically_merged_cells_are_filled_and_horizontal_ones_are_not_repe
         "Item=Flange | Size=M10 | Material=SUS304",
         "Item=Washer | Size=Spans two columns",
     ]
+
+
+# ------------------------------------------------------------------ 쪽을 넘는 PDF 표
+
+PDF_HEADER = ["Item", "Size", "Material"]
+
+
+def _text(x: int, y: int, text: str, size: int = 10) -> bytes:
+    return f"BT /F1 {size} Tf {x} {y} Td ({text}) Tj ET\n".encode()
+
+
+def _ruled_table(rows: list[list[str]], top: int, widths: tuple[int, ...] = (90, 80, 70)) -> bytes:
+    """top(위 끝 y)에서 아래로 행 높이 20인 선 표. 칸은 왼쪽 30부터 widths 너비다."""
+    left, height = 30, 20
+    xs = [left]
+    for width in widths:
+        xs.append(xs[-1] + width)
+    bottom = top - height * len(rows)
+    ops = [f"{xs[0]} {top} m {xs[-1]} {top} l {xs[-1]} {bottom} l {xs[0]} {bottom} l h S\n".encode()]
+    ops += [f"{xs[0]} {top - height * i} m {xs[-1]} {top - height * i} l S\n".encode() for i in range(1, len(rows))]
+    ops += [f"{x} {top} m {x} {bottom} l S\n".encode() for x in xs[1:-1]]
+    for i, row in enumerate(rows):
+        ops += [_text(x + 5, top - height * i - 15, cell) for x, cell in zip(xs, row, strict=False) if cell]
+    return b"".join(ops)
+
+
+def _intro() -> bytes:
+    """본문 글씨 크기를 정하는 문단(10pt, 두 줄이 블록 p1-b1 하나). 제목 판정(본문의 1.2배)의 기준이 된다."""
+    return _text(30, 280, "Quotation for fasteners from the supplier") + _text(30, 266, "Prices exclude delivery and tax")
+
+
+def _two_page_pdf(path: Path, second: bytes) -> Path:
+    first = _intro() + _ruled_table([PDF_HEADER, ["Bolt", "M8", "SUS304"], ["Nut", "M8", "SUS304"]], top=240)
+    return _write_pdf_pages(path, [first, second])
+
+
+def _table_rows(blocks: list[Block]) -> list[tuple[str, str]]:
+    return [(b["block_id"], b["text"]) for b in blocks if b["kind"] == "table_row"]
+
+
+def test_pdf_table_continued_on_the_next_page_without_a_header_keeps_every_row(
+        tmp_path: Path, parsers: ParserRegistry) -> None:
+    """둘째 쪽에 머리글 없이 이어진 행이 앞 표의 머리글로 읽힌다. 쪽 위 머리말(8pt, 제목 아님)은 넘는다."""
+    second = _text(30, 285, "Confidential", size=8) + _ruled_table([["Washer", "M8", "SUS304"], ["Pin", "M6", "SUS304"]], top=270)
+    layout = parsers.layout(_two_page_pdf(tmp_path / "continued.pdf", second))
+    assert _table_rows(layout.blocks) == [
+        ("p1-b2", "Item=Bolt | Size=M8 | Material=SUS304"), ("p1-b3", "Item=Nut | Size=M8 | Material=SUS304"),
+        ("p2-b2", "Item=Washer | Size=M8 | Material=SUS304"), ("p2-b3", "Item=Pin | Size=M6 | Material=SUS304")]
+    assert [(t.header, t.block_ids, t.item_cells) for t in layout.tables] == [
+        (PDF_HEADER, ["p1-b2", "p1-b3", "p2-b2", "p2-b3"], ["Bolt", "Nut", "Washer", "Pin"])]
+
+
+def test_pdf_header_repeated_on_the_next_page_is_not_a_row(tmp_path: Path, parsers: ParserRegistry) -> None:
+    second = _ruled_table([PDF_HEADER, ["Washer", "M8", "SUS304"]], top=270)
+    layout = parsers.layout(_two_page_pdf(tmp_path / "repeated.pdf", second))
+    assert [text for _, text in _table_rows(layout.blocks)] == [
+        "Item=Bolt | Size=M8 | Material=SUS304", "Item=Nut | Size=M8 | Material=SUS304",
+        "Item=Washer | Size=M8 | Material=SUS304"]
+    assert len(layout.tables) == 1 and len(layout.tables[0].block_ids) == 3
+
+
+def test_pdf_single_row_spilled_to_the_next_page_is_joined(tmp_path: Path, parsers: ParserRegistry) -> None:
+    """다음 쪽에 한 행만 넘어가도(그 쪽만 보면 머리글 없는 1행 표) 앞 표의 행이 된다."""
+    layout = parsers.layout(_two_page_pdf(tmp_path / "spilled.pdf", _ruled_table([["Washer", "M8", "SUS304"]], top=270)))
+    assert _table_rows(layout.blocks)[-1] == ("p2-b1", "Item=Washer | Size=M8 | Material=SUS304")
+    assert len(layout.tables) == 1 and layout.tables[0].block_ids[-1] == "p2-b1"
+
+
+@pytest.mark.parametrize(("second", "why"), [
+    (_ruled_table([["Item", "Qty", "Price"], ["Bolt", "200", "310"]], top=270), "품명 머리글이 있는 다른 머리글"),
+    (_text(30, 280, "Nut list", size=18) + _ruled_table([["Washer", "M8", "SUS304"], ["Pin", "M6", "SUS304"]], top=260),
+     "사이에 제목"),
+    (_ruled_table([["Washer", "M8"], ["Pin", "M6"]], top=270, widths=(90, 80)), "칸 수가 다름"),
+])
+def test_pdf_tables_on_the_next_page_that_do_not_continue_stay_separate(
+        tmp_path: Path, parsers: ParserRegistry, second: bytes, why: str) -> None:
+    layout = parsers.layout(_two_page_pdf(tmp_path / "separate.pdf", second))
+    assert layout.tables[0].block_ids == ["p1-b2", "p1-b3"], why
+    assert not any(b["page"] == 2 and b["text"].startswith("Item=Washer") for b in layout.blocks), why
 
 
 # ------------------------------------------------------------------ 텍스트 분할 규칙
