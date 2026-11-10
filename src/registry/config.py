@@ -321,12 +321,14 @@ class ScryptSettings(_Section):
 
 class AuthSettings(_Section):
     """로그인(KAN-124, docs/changes/KAN-124-auth.md). 처음 정한 값이고 운영하며 조정한다.
-    세션은 서버 메모리에 있다(uvicorn workers 1 전제, app.py). 재시작하면 모두 다시 로그인한다."""
+    세션은 운영 DB 표 auth_session이라 재시작해도 남는다. 시도 제한은 프로세스 메모리다(uvicorn workers 1 전제, app.py)."""
 
     cookie_name: str = Field(pattern=r"^__Host-[A-Za-z0-9_]+$")  # __Host-: Secure·Path=/·Domain 없음을 브라우저가 강제한다
     session_idle_minutes: int = Field(ge=1, strict=True)  # 마지막 요청 뒤 이만큼 지나면 만료
     session_absolute_hours: int = Field(ge=1, strict=True)  # 로그인 뒤 이만큼 지나면 요청이 있어도 만료
-    max_sessions: int = Field(ge=1, strict=True)  # 메모리 세션 수 상한. 넘으면 가장 오래 쓰지 않은 세션부터 버린다
+    # 마지막 사용 시각을 고쳐 쓰는 최소 간격(요청마다 운영 DB 쓰기 잠금을 잡지 않게). 유휴 만료가 이만큼 늦게 걸릴 수 있다
+    session_touch_seconds: int = Field(ge=1, strict=True)
+    max_sessions_per_account: int = Field(ge=1, strict=True)  # 계정 하나의 세션 수 상한. 넘으면 그 계정의 가장 오래 쓰지 않은 것부터 지운다
     max_failures_per_user: int = Field(ge=1, strict=True)  # (계정 이름, 주소) 하나의 실패 상한(구간 안). 넘으면 그 주소에서 그 이름이 잠긴다
     max_failures_per_account: int = Field(ge=1, strict=True)  # 계정 이름 하나의 모든 주소 합계 상한(여러 주소로 나눈 시도)
     max_failures_per_ip: int = Field(ge=1, strict=True)  # 주소 하나의 실패 상한. 회사망은 여럿이 한 주소라 크게
@@ -340,6 +342,8 @@ class AuthSettings(_Section):
     def _absolute_covers_idle(self) -> AuthSettings:
         if self.session_absolute_hours * 60 < self.session_idle_minutes:
             raise ValueError("auth.session_absolute_hours가 session_idle_minutes보다 짧다")
+        if self.session_touch_seconds >= self.session_idle_minutes * 60:
+            raise ValueError("auth.session_touch_seconds는 session_idle_minutes보다 짧아야 한다(유휴 만료가 쓰이지 않는다)")
         return self
 
 

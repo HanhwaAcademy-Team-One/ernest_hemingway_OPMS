@@ -18,6 +18,7 @@ uvicorn은 workers 1로만 띄운다(기본값). 시작 정리(fail_stale)는 '�
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -42,9 +43,11 @@ from registry.api.gates import ConcurrencyGate
 from registry.api.guards import RequestGuardMiddleware, body_routes
 from registry.api.runner import Runner
 from registry.auth import AccountFileError, AuthService  # KAN-124
+from registry.stores.auth_store import SqlSessionStore  # KAN-124
+from registry.stores.ops_repo import OpsRepo, SqlOpsRepo  # KAN-124
 from registry.chat.executor import ChatExecutor  # KAN-110
-from registry.config import get_settings
-from registry.context import Backend, build_backend, clean_up_at_start
+from registry.config import Settings, get_settings
+from registry.context import Backend, account_source, build_backend, clean_up_at_start, require
 from registry.contracts import CONTRACT_VERSION, Health
 
 log = logging.getLogger(__name__)
@@ -65,13 +68,21 @@ def _with_chat(services: ApiServices, backend: Backend) -> ApiServices:
     return replace(services, chat=chat, chat_executor=ChatExecutor(conf.executor))
 
 
+def _build_auth(settings: Settings, ops: OpsRepo) -> AuthService:
+    """KAN-124. 계정 원천은 context.account_source(운영 DB 또는 데모의 계정 파일), 세션은 운영 DB 표 auth_session이다.
+    운영 DB는 늘 SqlOpsRepo다(운영·데모·테스트 모두 context가 조립한다)."""
+    sql_ops = ops if isinstance(ops, SqlOpsRepo) else None
+    sessions = SqlSessionStore(require(sql_ops, "ops(SqlOpsRepo)"), settings.auth, clock=time.time)
+    return AuthService(settings.auth, account_source(settings, sql_ops), sessions)
+
+
 def _check_accounts(auth: AuthService) -> None:
-    """KAN-124. 시작할 때 계정 파일을 한 번 읽어 본다. 없거나 틀려도 시작은 계속한다(로그인이 모두 실패할 뿐 닫힌 쪽이다)."""
+    """KAN-124. 시작할 때 계정 원천을 한 번 읽어 본다. 없거나 틀려도 시작은 계속한다(로그인이 모두 실패할 뿐 닫힌 쪽이다)."""
     try:
         if not auth.accounts.accounts():
-            log.warning("로그인 계정이 없다. `uv run registry auth add-user 이름`으로 만든다(%s)", auth.accounts.path)
+            log.warning("로그인 계정이 없다. `uv run registry auth add-user 이름`으로 만든다(%s)", auth.accounts.describe())
     except AccountFileError:
-        log.exception("계정 파일을 읽지 못했다. 고칠 때까지 아무도 로그인하지 못한다(%s)", auth.accounts.path)
+        log.exception("계정 원천을 읽지 못했다. 고칠 때까지 아무도 로그인하지 못한다(%s)", auth.accounts.describe())
 
 
 @asynccontextmanager
@@ -96,7 +107,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                            batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                            search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
                            proposal_graphs=backend.proposal_graphs,  # CR-010
-                           auth=AuthService(settings.auth, settings.auth_users_file()),  # KAN-124
+                           auth=_build_auth(settings, backend.ctx.ops),  # KAN-124
                            login_gate=ConcurrencyGate(settings.auth.max_concurrent_logins))
     _check_accounts(services.auth)  # type: ignore[arg-type]  # 바로 위에서 만들었다
     try:

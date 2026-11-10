@@ -21,6 +21,7 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
@@ -32,6 +33,7 @@ from langgraph.runtime import Runtime
 from sqlalchemy.engine import make_url
 
 from registry import dburl
+from registry.auth import AccountSource, FileAccountStore  # KAN-124
 from registry.chat.settings import ChatSettings, load_chat_settings
 from registry.config import PROJECT_ROOT, RegisterMode, ReviewMode, Settings, get_settings, node_budget_seconds
 from registry.jobs import JobQueue, MemoryJobQueue
@@ -45,6 +47,7 @@ from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import OntologyHistory, ProposalDeps
 from registry.sources.local import LocalSourceStore
 from registry.sources.store import SourceFileStore
+from registry.stores.auth_store import SqlAccountStore  # KAN-124
 from registry.stores.doc_plan import PLAN_CONFIRMED
 from registry.stores.job_store import JobAudit, SqlJobAudit, SqlJobQueue, fail_orphans
 from registry.stores.neo4j_client import Neo4jClient
@@ -112,6 +115,15 @@ def ops_repo(settings: Settings, *, server: bool = False) -> SqlOpsRepo:
 
 class OpsDbMissing(FileNotFoundError):
     """dry run 이전 명령이 열 운영 DB 파일이 없다(만들지 않는다)."""
+
+
+def account_source(settings: Settings, ops: SqlOpsRepo | None) -> AccountSource:
+    """로그인 계정 원천(KAN-124). 서버(api/app.py)와 CLI(`registry auth`)가 같은 이 함수로 고른다.
+    운영 백엔드는 운영 DB 표 auth_account(ops가 필요하다), 데모 백엔드(REGISTRY_BACKEND=gold)는 운영 DB가 임시 폴더라(닫으면 지운다)
+    계정 파일 AUTH_USERS_FILE이다. 데모에서는 ops를 보지 않는다."""
+    if settings.REGISTRY_BACKEND == GOLD_BACKEND:
+        return FileAccountStore(settings.auth_users_file())
+    return SqlAccountStore(require(ops, "ops"), clock=time.time)
 
 
 @contextmanager

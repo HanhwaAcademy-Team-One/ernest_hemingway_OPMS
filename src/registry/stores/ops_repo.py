@@ -771,6 +771,37 @@ class JobRow(Base):
     created_at: Mapped[str]
     updated_at: Mapped[str]
 
+
+class AuthAccountRow(Base):
+    """로그인 계정(KAN-124, 개정 0004_auth). 읽기·쓰기는 stores/auth_store.py(SqlAccountStore)만 한다.
+    username_key는 이름의 casefold(대소문자 무시 고유)이고 username은 표시·검토자 기록용 원래 표기다. 비밀번호는 해시만 둔다.
+    행은 지우지 않는다(끄기는 active=false). 기본값은 모두 Python 쪽(auth_store가 값을 다 넣는다, G40)."""
+
+    __tablename__ = "auth_account"
+
+    username_key: Mapped[str] = mapped_column(String(400), primary_key=True)  # casefold는 글자 수가 늘 수 있다(ß → ss)
+    username: Mapped[str] = mapped_column(String(200))  # = contracts.REVIEWER_MAX_LEN
+    role: Mapped[str] = mapped_column(String(16))
+    active: Mapped[bool] = mapped_column(Boolean)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
+
+
+class AuthSessionRow(Base):
+    """로그인 세션(KAN-124, 개정 0004_auth). 읽기·쓰기는 stores/auth_store.py(SqlSessionStore)만 한다.
+    token_hash는 브라우저 토큰의 SHA-256(토큰 원문은 저장하지 않는다). fingerprint는 로그인 때 비밀번호 해시의 SHA-256이라
+    비밀번호를 바꾸면 맞지 않는다. 계정 표에 외래 키를 두지 않는다: 데모 백엔드는 계정을 파일에서 읽는다(context.account_source).
+    시각 열은 벽시계 UTC ISO 마이크로초(고정 폭이라 문자열 비교가 시각 비교다, job 표와 같은 규칙)."""
+
+    __tablename__ = "auth_session"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username_key: Mapped[str] = mapped_column(String(400), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[str]
+    last_seen_at: Mapped[str]
+
 # 이미 있는 운영 DB 파일에 Step 10·CR-004·CR-006에서 더한 컬럼(create_all은 있는 테이블을 고치지 않는다). (테이블, 컬럼, 고정 DDL)
 _ADD_COLUMNS = (
     ("source_doc", "supplier_part_no", "ALTER TABLE source_doc ADD COLUMN supplier_part_no VARCHAR"),

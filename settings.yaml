@@ -230,7 +230,8 @@ auth:                             # 로그인(KAN-124, docs/changes/KAN-124-auth
   cookie_name: "__Host-opms_session"   # __Host- 접두사라 Secure·Path=/·Domain 없음이 강제된다. HTTPS(또는 localhost)에서만 저장된다
   session_idle_minutes: 60        # 마지막 요청 뒤 60분이 지나면 다시 로그인
   session_absolute_hours: 8       # 로그인 뒤 8시간이 지나면 요청이 있어도 다시 로그인(발표 하루를 덮는 길이)
-  max_sessions: 200               # 메모리 세션 상한(계정 2~5개 × 기기 여럿을 넉넉히). 넘으면 가장 오래 쓰지 않은 것부터 버린다
+  session_touch_seconds: 60       # 세션의 마지막 사용 시각(운영 DB)을 고쳐 쓰는 최소 간격. 유휴 만료가 최대 1분 늦을 수 있다
+  max_sessions_per_account: 20    # 계정 하나의 세션 상한(사람 한 명의 기기·브라우저 여럿). 넘으면 그 계정에서 가장 오래 쓰지 않은 것부터 지운다
   # 잠금은 (계정 이름, 주소)로 건다. 이름만으로 잠그면 이름을 아는 사람이 일부러 틀려 관리자를 내쫓을 수 있다(보안 점검 11/10)
   max_failures_per_user: 5        # 같은 주소에서 같은 이름이 failure_window_seconds 안에 5번 틀리면 그 주소에서 그 이름이 잠긴다
   max_failures_per_account: 50    # 이름 하나의 모든 주소 합계. 여러 주소로 나눠 맞히려는 시도를 늦춘다(비밀번호 12자 이상이라 충분)

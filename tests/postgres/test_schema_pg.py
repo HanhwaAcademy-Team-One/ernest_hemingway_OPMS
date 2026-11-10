@@ -18,7 +18,7 @@ from tests.conftest import TEST_ENV
 from tests.postgres.conftest import PostgresTestDB
 
 pytestmark = pytest.mark.postgres
-REVISIONS = ("0001_baseline", "0002_job", "0003_doc_plan")  # 빈 DB에서 적용할 개정(오래된 것부터). 개정을 더하면 함께 고친다
+REVISIONS = ("0001_baseline", "0002_job", "0003_doc_plan", "0004_auth")  # 빈 DB에서 적용할 개정(오래된 것부터). 개정을 더하면 함께 고친다
 
 OTHER_DB = "registry_libc_locale"  # 로캘이 다른 데이터베이스(테스트 컨테이너 안에서만 만든다)
 

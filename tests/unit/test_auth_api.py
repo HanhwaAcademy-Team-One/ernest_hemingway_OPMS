@@ -23,6 +23,8 @@ from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.auth import Account, AuthService, AuthUser, hash_password
 from registry.contracts import ContractModel
+from registry.stores.auth_store import SqlAccountStore, SqlSessionStore
+from registry.stores.ops_repo import SqlOpsRepo
 from tests.api_util import Api, ApiFactory, api_factory
 from tests.conftest import REAL_BIND_REVIEWER, REAL_RESOLVE_USER
 from tests.unit.test_auth_core import FAST, PASSWORD, Clock, auth_settings
@@ -63,10 +65,15 @@ def with_auth(api: Api, auth: AuthService, max_logins: int = 2) -> Api:
 @pytest.fixture
 def env(make: ApiFactory, tmp_path: Path, real_auth: None) -> Env:
     clock = Clock()
-    auth = AuthService(auth_settings(), tmp_path / "auth" / "users.json", clock=clock)
+    api = make()
+    ops = api.services.ctx.ops
+    assert isinstance(ops, SqlOpsRepo)
+    settings = auth_settings()
+    auth = AuthService(settings, SqlAccountStore(ops, clock=clock), SqlSessionStore(ops, settings, clock=clock),
+                       throttle_clock=clock)
     auth.accounts.upsert(Account("kim", "reviewer", True, hash_password(PASSWORD, FAST)))
     auth.accounts.upsert(Account("장혁", "admin", True, hash_password(PASSWORD, FAST)))
-    return Env(with_auth(make(), auth), auth, clock)
+    return Env(with_auth(api, auth), auth, clock)
 
 
 def v1_routes(app: Any) -> list[tuple[str, str]]:
