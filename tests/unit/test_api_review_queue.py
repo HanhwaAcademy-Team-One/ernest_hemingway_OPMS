@@ -33,7 +33,7 @@ QUEUE = "/api/v1/review-queue"
 GROUP_OF = {"spec_01_hexbolt_clean": "agent_approved", "spec_02_hexbolt_variant": "approvable",
             "spec_03_bom_sts": "blocked", "spec_04_flange_inch": "agent_approved",
             "spec_05_supplier_known": "link_required", "spec_06_bolt_generic": "class_pending",
-            "spec_07_not_a_part": "class_pending", "spec_08_rule_violations": "approvable"}
+            "spec_11_spring_pin": "class_pending", "spec_08_rule_violations": "approvable"}
 M8 = ("spec_03_bom_sts", "spec_04_flange_inch", "spec_05_supplier_known", "spec_08_rule_violations")
 
 
@@ -125,7 +125,7 @@ def test_tabs_and_groups_filter_rows_but_not_counts(api: Api) -> None:
 
 def test_class_filter_includes_descendants_and_excludes_unclassified(api: Api) -> None:
     drafts = start_all(api)
-    unclassified = drafts["spec_07_not_a_part"]["review_id"]
+    unclassified = drafts["spec_11_spring_pin"]["review_id"]
     assert api.ops.get_review_task(unclassified)["class_code"] is None  # type: ignore[index]
     assert unclassified in ids(queue(api))  # class를 주지 않으면 나온다
     bolt = queue(api, **{"class": "Bolt"})  # 상위 클래스 → 하위 전부

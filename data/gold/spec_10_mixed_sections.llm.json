@@ -8,7 +8,22 @@
             "quote": "육각볼트"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "b5",
+            "quote": "M10"
+          },
+          {
+            "block_id": "b6",
+            "quote": "45 mm"
+          },
+          {
+            "block_id": "b3",
+            "quote": "SUS304"
+          }
+        ],
         "reason": "섹션 제목이 '육각볼트'이고 플랜지 지름이 없다.",
+        "states_part_values": true,
         "class_code": "HexBolt",
         "distinguishing_found": [],
         "competing": []
@@ -110,7 +125,22 @@
             "quote": "플랜지 지름: 21 mm"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "b10",
+            "quote": "M10"
+          },
+          {
+            "block_id": "b11",
+            "quote": "30 mm"
+          },
+          {
+            "block_id": "b3",
+            "quote": "SUS304"
+          }
+        ],
         "reason": "섹션 제목이 '육각플랜지볼트'이고 플랜지 지름이 적혀 있다.",
+        "states_part_values": true,
         "class_code": "HexFlangeBolt",
         "distinguishing_found": [
           {

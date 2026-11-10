@@ -53,9 +53,8 @@ def gold_shaped_run(gold: dict[str, Any], stem: str, candidate_no: int | None = 
     state: dict[str, Any] = {
         "blocks": [{"block_id": b["block_id"], "kind": "text", "text": b["text_has"], "page": None,
                     "sheet": b.get("sheet"), "cell": None} for b in cp["parse"]["must_contain"]],
-        "class_code": cp["map_class"]["class_code"],
-        "class_confidence": cp["map_class"]["class_confidence"],
-        "class_signals": cp["map_class"]["signals"],
+        **({"class_code": mapped["class_code"], "class_confidence": mapped["class_confidence"],
+            "class_signals": mapped["signals"]} if (mapped := cp.get("map_class")) else {}),  # 실패 건은 State에 없다
         "retry_count": extract.get("retry_count", 0),
         "doc_supplier_part_no": {"value": spn, "raw_text": spn, "block_id": None, "confidence": 1.0} if spn else None,
         "extraction_attempts": [{"retry_count": i, "props": {k: {"prop_key": k, **v} for k, v in attempts.get(str(i), {}).items()},
@@ -69,6 +68,10 @@ def gold_shaped_run(gold: dict[str, Any], stem: str, candidate_no: int | None = 
     }
     state["blocks"] += [{"block_id": f"extra{i}", "kind": "text", "text": "", "page": None, "sheet": None, "cell": None}
                         for i in range(cp["parse"]["min_blocks"] - len(state["blocks"]))]
+    if (failure := cp.get("failure")) is not None:  # 실패로 끝나는 사양서(KAN-119): payload 없이 예외로 끝났다
+        error = type(failure["error"], (Exception,), {})(f"{failure['reason_has']}(부품 값 없음)")
+        return GoldRun(gold=gold, llm=llm, state=state, payload=None, path=list(cp["path"]), failure=error,
+                       task_status="failed", failed_reason=f"{failure['error']}: {error}")
     return GoldRun(gold=gold, llm=llm, state=state, payload={"allowed_actions": list(cp["allowed_actions"])},
                    path=list(cp["path"]))
 
@@ -108,6 +111,30 @@ def test_mismatch_is_caught(bundle: str) -> None:
     run.state = copy.deepcopy(run.state)
     MUTATIONS[bundle](run.state)
     assert check_bundle(run, bundle) != []
+
+
+FAILURE_SPEC = "spec_07_not_a_part"
+
+
+@pytest.mark.parametrize("change", ["no_failure", "other_error", "reason_missing", "not_failed_in_db", "reason_without_error_name",
+                                    "extra_class_mapping_call"])
+def test_failure_mismatch_is_caught(change: str) -> None:
+    """실패로 끝나는 사양서(KAN-119)의 failure 체크포인트: 실패하지 않았거나 다른 예외·이유·DB 상태면 잡는다."""
+    run = gold_shaped_run(load_gold(FAILURE_SPEC), FAILURE_SPEC)
+    assert check_bundle(run, "llm") == []
+    if change == "no_failure":
+        run.failure = None
+    elif change == "other_error":
+        run.failure = ValueError(str(run.failure))
+    elif change == "reason_missing":
+        run.failure = Exception("다른 이유")
+    elif change == "not_failed_in_db":
+        run.task_status = "in_review"
+    elif change == "reason_without_error_name":
+        run.failed_reason = str(run.failure)
+    else:
+        run.llm.calls["class_mapping"] = 2
+    assert [e for e in check_bundle(run, "llm") if e.startswith("failure")] != []
 
 
 @pytest.mark.parametrize("change", ["first_attempt", "retry_count"])
