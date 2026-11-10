@@ -8,14 +8,19 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from registry.config import PROJECT_ROOT, Settings
+from registry.lifecycle import active_issues
+from registry.llm.gold_llm import GoldLLM
 from registry.parsing.base import ParserRegistry, build_parsers
+from registry.service import start_run
 from registry.split import plan_candidates
+from tests.gold.conftest import gold_context, gold_graph
 from tests.ontology_util import BASE
 
 PDF_FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "pdf"
@@ -80,3 +85,49 @@ def test_pdf_fixture_with_sections_splits_like_the_markdown(filename: str, parse
     assert plan.method == "sections"
     assert [candidate.label for candidate in plan.candidates] == expected["sections"]
     assert gold["plan"]["candidate_count"] == len(expected["sections"])
+
+
+def _pdf_gold_llm(stem: str) -> GoldLLM:
+    """기존 고정 응답의 텍스트 블록 id를 같은 내용의 1쪽 PDF 블록 id로 바꾼다."""
+    data = deepcopy(json.loads((PROJECT_ROOT / "data" / "gold" / f"{stem}.llm.json").read_text(encoding="utf-8")))
+
+    def prefix_block_ids(value: Any) -> None:
+        if isinstance(value, dict):
+            block_id = value.get("block_id")
+            if isinstance(block_id, str) and re.fullmatch(r"b\d+", block_id):
+                value["block_id"] = f"p1-{block_id}"
+            for child in value.values():
+                prefix_block_ids(child)
+        elif isinstance(value, list):
+            for child in value:
+                prefix_block_ids(child)
+
+    prefix_block_ids(data)
+    return GoldLLM({"class_mapping": [data["class_mapping"]], "extract": data["extract"]}, name=f"{stem}.pdf")
+
+
+def test_pdf_fixture_runs_the_full_pipeline_to_review(tmp_path: Path) -> None:
+    """PDF의 p1-bN 근거 id로 클래스·속성 추출과 검증이 끝까지 성공해야 한다."""
+    stem = "spec_01_hexbolt_clean"
+    gold = json.loads((PROJECT_ROOT / "data" / "gold" / f"{stem}.json").read_text(encoding="utf-8"))
+    llm = _pdf_gold_llm(stem)
+    ctx = gold_context(tmp_path, llm)
+    graph = gold_graph()
+
+    result = start_run(
+        graph,
+        ctx,
+        PDF_FIXTURES / f"{stem}.pdf",
+        supplier=gold["inputs"]["supplier"],
+        supplier_part_no=gold["inputs"]["supplier_part_no"],
+    )
+
+    normalized = result.state["normalized"]
+    assert result.status == "in_review" and result.payload is not None
+    assert result.state["class_code"] == gold["class_code"]
+    assert {key: prop["value"] for key, prop in normalized.items()} == gold["props"]
+    assert [issue["code"] for issue in active_issues(result.state)] == gold["expected_issue_codes"]
+    block_ids = {block["block_id"] for block in result.state["blocks"]}
+    evidence_ids = {prop["evidence"]["block_id"] for prop in normalized.values() if prop["evidence"]["block_id"]}
+    assert evidence_ids and evidence_ids <= block_ids
+    assert all(block_id.startswith("p1-b") for block_id in evidence_ids)
