@@ -1,0 +1,285 @@
+# 챗봇 평가 문항: "보여줘"는 이동, "알려줘"는 조회 (KAN-130 S4, PRD-chatbot 6절 5단계)
+#
+# - 규칙: "알려줘·몇 건이야"는 데이터 조회(답만, 이동 버튼), "보여줘·띄워줘·열어줘·이동해줘"는 이동이다. 이동 요청이면 서버가 그 스킬의 링크로
+#   바로 이동하고(navigate), 링크에 조건(query)이 실려 이동한 화면이 질문 조건만 보인다. 조건을 화면이 다 표현하지 못하거나(제안 상태·중복 후보 …),
+#   대상이 둘 이상이거나, 물은 내역이 아니라 관련 화면 링크일 뿐이면(클래스 계층 → 부품 목록) 이동하지 않고 버튼·되묻기다.
+# - 형식과 기대 값의 근거는 site.yaml과 같다(데모 상태: 검토 대기 12건, 문서 14개, 부품 3개, 제안 0건, 버전 1개).
+# - 문항의 wants_navigation은 질문의 이동 표현(eval/chat_eval.py NAVIGATION_PATTERN: 보여·띄워·열어·이동 …, 이동을 막는 말이 있으면 없음)과 맞는다.
+
+cases:
+  # ---------------------------------------------------------------- 검토 대기: 조건·정렬이 걸린 화면으로 이동
+  - id: nav130-queue-blocked
+    questions: ["오류 해결 필요 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {groups: [blocked]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0003"]
+      facts_absent: ["rv-0006"]
+      links: [{screen: review_queue, query: {group: blocked}}]
+      navigate: true
+    basis: ["데모 상태: group=blocked → rv-0003 한 건뿐", "KAN-130: 보여줘 = 이동. 조건(묶음)이 query로 실려 필터된 화면으로 바로 이동한다"]
+
+  - id: nav130-queue-class-pending
+    questions: ["클래스 지정 필요 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {groups: [class_pending]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0007", "rv-0011"]
+      links: [{screen: review_queue, query: {group: class_pending}}]
+      navigate: true
+    basis: ["데모 상태: group=class_pending → rv-0006·rv-0007·rv-0011"]
+
+  - id: nav130-queue-by-class
+    questions: ["육각플랜지볼트 검토 대기 건만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {class_code: HexFlangeBolt}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0004"]
+      facts_absent: ["rv-0001"]
+      links: [{screen: review_queue, query: {class: HexFlangeBolt}}]
+      navigate: true
+    basis: ["데모 상태: class=HexFlangeBolt → rv-0004(spec_04)만", "클래스 이름은 스킬이 코드로 풀어 query에 싣는다"]
+
+  - id: nav130-queue-newest
+    questions: ["최근에 올린 검토 대기 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {order: newest}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["12"]
+      links: [{screen: review_queue, query: {order: newest}}]
+      navigate: true
+    basis: ["데모 상태: 검토 대기 12건", "정렬(order)은 검토 대기 화면의 매개변수다. 이동한 화면이 최근 순으로 정렬된다"]
+
+  - id: nav130-queue-group-and-newest
+    questions: ["클래스 지정 필요 건을 최근 순으로 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {groups: [class_pending], order: newest}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0007", "rv-0011"]
+      links: [{screen: review_queue, query: {group: class_pending, order: newest}}]
+      navigate: true
+    basis: ["데모 상태: group=class_pending 세 건", "묶음과 정렬이 한 링크의 query에 함께 실린다"]
+
+  - id: nav130-queue-no-condition
+    questions: ["검토 대기 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["12"]
+      links: [{screen: review_queue, no_query: true}]
+      navigate: true
+    basis: ["데모 상태: 검토 대기 12건. 걸 조건이 없으면 query 없는 목록 링크가 곧 물은 내역이다"]
+
+  - id: nav130-queue-unrepresentable-stays-a-button
+    questions: ["제안이 아직 없고 중복 후보가 있는 검토 대기 건만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {proposal_include: ["none"], has_duplicate_candidates: true}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0002", "rv-0003", "rv-0004", "rv-0005"]
+      facts_absent: ["rv-0001"]
+      links: [{screen: review_queue, no_query: true}]
+      navigate: false
+    basis: ["데모 상태: duplicate_count > 0 인 건 = rv-0002·0003·0004·0005, 제안은 모두 없음", "제안 상태·중복 후보는 화면이 걸지 못해 이동하면 답보다 넓은 결과가 보인다: 코드가 이동하지 않고 버튼만 둔다"]
+
+  # ---------------------------------------------------------------- 알려줘·이동 금지: 조회만
+  - id: nav130-ask-blocked-stays-a-lookup
+    questions: ["오류 해결 필요 건 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [blocked]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0003"]
+      links: [{screen: review_queue, query: {group: blocked}}]
+      navigate: false
+    basis: ["KAN-130: 알려줘 = 조회(답과 이동 버튼). 이동하지 않는다", "데모 상태: group=blocked → rv-0003"]
+
+  - id: nav130-show-but-do-not-move
+    questions: ["오류 해결 필요 건 조회만 하고 이동하지 말아줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [blocked]}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0003"]
+      links: [{screen: review_queue, query: {group: blocked}}]
+      navigate: false
+    basis: ["이동을 막는 말('조회만', '이동하지 말아줘')이 있으면 이동 표현으로 세지 않는다(코드가 확인한다)"]
+
+  # ---------------------------------------------------------------- 등록 부품: 클래스·검색어 필터, 하나면 상세
+  - id: nav130-parts-list
+    questions: ["등록된 부품 목록 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: parts_list, args: {}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000002", "P-00000000003", "3"]
+      links: [{screen: parts, no_query: true}]
+      navigate: true
+    basis: ["data/seed/parts.yaml: 부품 3개", "조건이 없는 목록은 query 없는 부품 목록 링크가 곧 물은 내역이다"]
+
+  - id: nav130-parts-by-class
+    questions: ["볼트 부품 목록 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: parts_list, args: {class_code: Bolt}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000002", "P-00000000003"]
+      links: [{screen: parts, query: {class: Bolt}}]
+      navigate: true
+    basis: ["데모 상태: Bolt 아래(HexBolt 2 + HexFlangeBolt 1) 부품 3개", "클래스가 부품 목록 화면의 class 매개변수로 실려 그 분류만 보인다"]
+
+  - id: nav130-parts-by-text
+    questions: ["M8 부품 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: parts_list, args: {q: "M8"}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000003"]
+      facts_absent: ["P-00000000002"]
+      links: [{screen: parts, query: {q: "M8"}}]
+      navigate: true
+    basis: ["data/seed/parts.yaml: M8 부품은 P-00000000001·P-00000000003(tests의 /parts?q=M8)", "검색어가 부품 목록 화면의 q 매개변수로 실린다"]
+
+  - id: nav130-parts-single-opens-detail
+    questions: ["육각플랜지볼트 부품만 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: parts_list, args: {class_code: HexFlangeBolt}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["P-00000000003"]
+      facts_absent: ["P-00000000001", "P-00000000002"]
+      links: [{screen: part, id: "P-00000000003"}]
+      navigate: true
+    basis: ["data/seed/parts.yaml: P-00000000003만 HexFlangeBolt", "결과가 한 건이면 그 부품 상세를 연다(하나면 상세 열기)"]
+
+  - id: nav130-parts-attribute-search-stays-a-button
+    questions: ["M8 볼트 찾아서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_search, args: {class_code: Bolt, criteria: [{property: threadSize, value: M8}]}}]}
+    expect:
+      skill_ids: [part_search]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000003"]
+      links: [{screen: parts, no_query: true}]
+      navigate: false
+    basis: ["tests: Bolt에서 threadSize M8 = P-00000000001·P-00000000003", "속성 조건은 화면 주소(c.*)에 실을 수 없어(query 키 규칙) 이동하면 부품 전체가 보인다: 이동하지 않고 버튼만 둔다"]
+
+  - id: nav130-part-detail
+    questions: ["P-00000000001 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: part, ref: "P-00000000001"}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: part, id: "P-00000000001"}]
+      navigate: true
+    basis: ["data/seed/parts.yaml: P-00000000001", "단일 대상은 그 상세 화면으로 이동한다"]
+
+  # ---------------------------------------------------------------- 검토 건·문서·제안·버전
+  - id: nav130-review-detail
+    questions: ["rv-0003 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "rv-0003"}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: review, id: "{review:rv-0003}"}]
+      navigate: true
+    basis: ["데모 상태: rv-0003 있음. 표시 번호는 ULID로 바꿔 링크에 쓴다(원칙 13)"]
+
+  - id: nav130-docs-by-status
+    questions: ["검토 대기 상태 문서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: documents, args: {status: in_review}}]}
+    expect:
+      skill_ids: [documents]
+      outcome: found
+      facts_contain: ["12"]
+      links: [{screen: documents, query: {status: in_review}}]
+      navigate: true
+    basis: ["데모 상태: 문서 14개 중 검토 대기(in_review) 12건(분할 확인 대기 2건은 시작 대기)", "상태가 처리 현황의 status 매개변수로 실려 그 상태만 보인다"]
+
+  - id: nav130-docs-by-date-stays-a-button
+    questions: ["오늘 업로드한 문서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: documents, args: {period: today}}]}
+    expect:
+      skill_ids: [documents]
+      outcome: found
+      facts_contain: ["14"]
+      links: [{screen: documents, no_query: true}]
+      navigate: false
+    basis: ["데모 상태: 사양서 14개를 오늘 올림", "처리 현황 화면에 날짜 필터가 없어 이동하면 답보다 넓은 결과가 보인다: 이동하지 않고 버튼만 둔다"]
+
+  - id: nav130-docs-failed-empty
+    questions: ["실패한 문서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: documents, args: {status: failed}}]}
+    expect: {skill_ids: [documents], outcome: empty, navigate: false}
+    basis: ["데모 상태: failed 문서 0건. 결과가 없으면 링크도 이동도 없다"]
+
+  - id: nav130-proposals-empty
+    questions: ["판단 대기 제안 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_proposals, args: {status: draft}}]}
+    expect: {skill_ids: [ontology_proposals], outcome: empty, navigate: false}
+    basis: ["데모 상태: 제안 0건"]
+
+  - id: nav130-versions
+    questions: ["스키마 버전 목록 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_versions, args: {}}]}
+    expect:
+      skill_ids: [ontology_versions]
+      outcome: found
+      facts_contain: ["{ontology_version}"]
+      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      navigate: true
+    basis: ["데모 상태: 버전 하나라 그 버전 화면으로 이동한다"]
+
+  # ---------------------------------------------------------------- 이동하지 않는 경우: 물은 내역이 아닌 관련 링크, 대상이 둘 이상
+  - id: nav130-class-tree-stays-a-button
+    questions: ["클래스 계층 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: class_tree, args: {}}]}
+    expect:
+      skill_ids: [class_tree]
+      outcome: found
+      facts_contain: ["3", "2", "1"]
+      links: [{screen: parts}]
+      navigate: false
+    basis: ["데모 상태: A-15 part_count Bolt 3, HexBolt 2, HexFlangeBolt 1", "부품 목록 링크는 관련 화면 버튼일 뿐 클래스 계층이 아니다: 이동하지 않는다"]
+
+  - id: nav130-two-screens-ask-back
+    questions: ["검토 대기랑 처리 현황 보여줘"]
+    oracle:
+      - intent: skills
+        wants_navigation: true
+        calls:
+          - {skill_id: review_queue, args: {}}
+          - {skill_id: documents, args: {}}
+    expect:
+      skill_ids: [review_queue, documents]
+      outcome: ambiguous
+      links: [{screen: review_queue}, {screen: documents}]
+      navigate: false
+    basis: ["PRD-chatbot 6절 5단계: 대상이 여럿이고 이동 의도가 있으면 ambiguous로 되묻는다(조건이 여러 화면에 걸린다)"]

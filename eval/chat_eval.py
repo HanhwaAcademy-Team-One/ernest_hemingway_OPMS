@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from registry.chat.service import MOVE_WORDS, NO_MOVE_WORDS  # noqa: E402
 from registry.config import DOTENV_PATH, PROJECT_ROOT  # noqa: E402
 from registry.contracts import (  # noqa: E402
     CHAT_HISTORY_TURNS_MAX, CHAT_REFERENCES_MAX, CHAT_SKILLS_MAX, ChatAskIn, ChatAskOut, ChatLink, ChatLinkTarget, ChatScreen, ChatTurnIn,
@@ -43,7 +44,7 @@ from registry.contracts import (  # noqa: E402
 log = logging.getLogger(__name__)
 
 CASES_DIR = PROJECT_ROOT / "data" / "chat" / "eval"
-CASE_FILES = ("site.yaml", "followup.yaml")  # 이 순서로 읽는다
+CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
@@ -71,8 +72,16 @@ SKILL_IDS: tuple[str, ...] = (
     "review_activity",
     "work_summary",
 )
-# 화면 이동을 명시적으로 요청하는 표현(열어줘·이동해줘·넘어가줘). 문항의 wants_navigation이 이 표현의 유무와 맞아야 한다
-NAVIGATION_PATTERN = re.compile(r"열어|이동하|이동해|넘어가")
+class _NavigationWording:
+    """이동을 요청하는 표현(보여줘·띄워줘·열어줘·이동해줘·넘어가줘). 문항의 wants_navigation이 이 표현의 유무와 맞아야 한다.
+    '알려줘'는 조회라 표현이 아니다. 이동을 막는 말("이동하지 말고", "조회만")이 있으면 표현이 없는 것으로 본다(KAN-130).
+    서비스(chat/service.py confirm_navigation)가 쓰는 정규식과 같은 것을 쓴다."""
+
+    def search(self, text: str) -> re.Match[str] | None:
+        return None if NO_MOVE_WORDS.search(text) else MOVE_WORDS.search(text)
+
+
+NAVIGATION_PATTERN = _NavigationWording()
 SPLITS = ("smoke", "full")
 TEMPLATE = re.compile(r"\{([a-z_]+(?::[a-z0-9-]+)?)\}")  # {ontology_version}, {review:rv-0003}, {document:doc-0009}
 VALUE_ALTERNATIVE_SEPARATOR = "|"
