@@ -94,7 +94,7 @@ export default function VersionPage() {
         {!view.snapshot_problem && tab === 'summary' && view.counts && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-space-md">
             {COUNTS.map(([k, label]) => (
-              <div key={k} data-testid={`count-${k}`} className="p-space-md rounded bg-surface-container-lowest shadow-sm flex flex-col gap-space-xs">
+              <div key={k} data-testid={`count-${k}`} className="p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass flex flex-col gap-space-xs">
                 <span className="font-label-sm text-label-sm uppercase font-semibold text-on-surface-variant">{label}</span>
                 <span className="font-headline-lg text-headline-lg font-bold font-tabular-data text-on-surface">{view.counts?.[k]}</span>
               </div>

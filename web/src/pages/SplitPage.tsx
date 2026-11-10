@@ -192,7 +192,7 @@ export default function SplitPage() {
       </div>
 
       {(splitAllowed || noSplitAllowed) && (
-        <div className="flex flex-wrap items-center justify-end gap-space-md p-space-md rounded-lg bg-surface-container-lowest shadow-sm">
+        <div className="flex flex-wrap items-center justify-end gap-space-md p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass">
           <span className="font-label-sm text-label-sm text-on-surface-variant mr-auto">
             체크를 푼 후보는 후보에서 빼고, 그 블록은 모든 후보의 공통 블록이 됩니다. 나눈 뒤에는 바꿀 수 없습니다.
           </span>

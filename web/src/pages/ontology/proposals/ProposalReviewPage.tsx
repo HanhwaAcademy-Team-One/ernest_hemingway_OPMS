@@ -168,7 +168,7 @@ export default function ProposalReviewPage() {
               </button>
             ))}
           </div>
-          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="bg-surface-container-lowest rounded shadow-sm p-space-md min-w-0">
+          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass p-space-md min-w-0">
             {tab === 'graph' && <ProposalGraph view={view} selectedId={selectedId} onSelect={onSelect} />}
             {tab === 'changes' && (
               view.basis.virtual_compiled

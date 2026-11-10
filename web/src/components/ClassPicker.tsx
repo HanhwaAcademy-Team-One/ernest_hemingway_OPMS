@@ -121,7 +121,7 @@ function ClassTreePanel({ tree, value, onPick }: { tree: ClassNode[]; value: str
 
   return (
     <div id={PANEL_ID} role="dialog" aria-label="분류 선택"
-      className="absolute left-0 top-full z-20 mt-space-xs w-[min(28rem,calc(100vw-2rem))] max-h-80 overflow-y-auto bg-surface-container-lowest border border-slate-line rounded-lg shadow-sm p-space-sm flex flex-col gap-space-sm">
+      className="absolute left-0 top-full z-20 mt-space-xs w-[min(28rem,calc(100vw-2rem))] max-h-80 overflow-y-auto bg-surface-container-lowest border border-slate-line rounded-panel shadow-glass p-space-sm flex flex-col gap-space-sm">
       <div className="relative flex items-center">
         <Icon name="filter_alt" className="absolute left-space-sm text-outline" size={16} />
         <input ref={inputRef} type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="분류 거르기"

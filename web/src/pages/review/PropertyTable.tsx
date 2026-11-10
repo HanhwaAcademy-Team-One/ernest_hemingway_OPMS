@@ -46,7 +46,7 @@ export default function PropertyTable({ properties, values, fieldState, editable
         </div>
         <span className="font-label-sm text-label-sm text-on-surface-variant">{properties.length}개 속성 ({properties.length - errors} 통과 / {errors} 오류)</span>
       </div>
-      <div className="rounded-xl bg-surface-container-lowest shadow-sm overflow-x-auto">
+      <div className="rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass overflow-x-auto">
         <div className="min-w-[720px]">
           <div className="grid grid-cols-12 bg-slate-sunk px-space-md py-space-sm font-label-sm text-label-sm text-on-surface-variant font-semibold">
             <div className="col-span-3">속성명 / 키</div>

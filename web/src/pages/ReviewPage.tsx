@@ -271,7 +271,7 @@ export default function ReviewPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg pb-16">
-      <header className="flex flex-wrap items-center justify-between gap-space-md p-space-md rounded-lg bg-surface-container-lowest shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-space-md p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass">
         <div className="flex items-center gap-space-md min-w-0">
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-space-xs text-on-surface font-body-md-bold text-body-md-bold min-w-0">

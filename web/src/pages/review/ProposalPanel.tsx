@@ -187,7 +187,7 @@ export default function ProposalPanel({ proposal, canRequest, requesting, onRequ
   if (!proposal && !canRequest) return null;
   const head = proposal ? STATUS_TEXT[proposal.status] : null;
   return (
-    <section aria-label="온톨로지 제안" className="rounded-xl p-space-md shadow-sm flex flex-col gap-space-md bg-surface-container-lowest">
+    <section aria-label="온톨로지 제안" className="rounded-panel p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-md bg-surface-container-lowest">
       <div className="flex items-start gap-space-sm">
         <span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${head ? TONE[head[2]] : TONE.review}`}><Icon name={head ? head[3] : 'schema'} /></span>
         <div className="flex flex-col gap-0.5 min-w-0 flex-1">

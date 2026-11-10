@@ -69,7 +69,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
   return (
     <div className="flex flex-col gap-space-lg">
       <ErrorBanner error={error} />
-      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           {/* 묶음은 한 탭에만 속하므로, 고르면 탭을 '전체'로 둬도 결과가 같고 탭 밖 묶음(422)이 생기지 않는다 */}
           <QueueFilters classes={classes} counts={counts}

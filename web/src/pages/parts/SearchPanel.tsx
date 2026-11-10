@@ -76,7 +76,7 @@ export function SearchPanel({ classCode, criteria, mode, errors, onSearch, onCle
   }
 
   return (
-    <section className="bg-surface-container-lowest rounded-xl shadow-sm">
+    <section className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass">
       <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center justify-between gap-space-sm p-space-md text-left rounded-xl hover:bg-surface-container-low focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <span className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">

@@ -58,7 +58,7 @@ export function StageBar({ stages, status }: { stages: StageView[]; status: DocS
 
 export function PageHeader({ tag, title, sub, eyebrow, children }: { tag?: string; title: string; sub?: string; eyebrow?: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+    <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-panel border border-glass-edge shadow-glass">
       <div className="flex flex-col gap-space-xs min-w-0">
         {(tag || eyebrow) && (
           <div className="flex items-center gap-space-sm flex-wrap">
@@ -110,7 +110,7 @@ export function Modal({ icon, iconClass = 'text-primary', title, children, foote
   return (
     <div className="fixed inset-0 z-[60] bg-slate-ink/40 backdrop-blur-sm flex items-center justify-center p-space-md"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md rounded-xl bg-surface-container-lowest shadow-xl flex flex-col overflow-hidden">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-float flex flex-col overflow-hidden">
         <div className="p-space-lg flex flex-col gap-space-md">
           <div className={`flex items-center gap-space-sm ${iconClass}`}>
             <Icon name={icon} size={28} />

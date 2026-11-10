@@ -98,7 +98,7 @@ export default function PartsPage() {
         <Link to="/documents" className={btnClass('primary', 'h-9')}><Icon name="add_circle" /><span>새 문서 등록</span></Link>
       </PageHeader>
 
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-panel border border-glass-edge shadow-glass">
         <div className="flex-1 min-w-0">
           <ClassFilterBar key={pickerOpens} tree={tree} value={cls} onChange={setCls} openInitially={pickerOpens > 0} />
         </div>
@@ -119,7 +119,7 @@ export default function PartsPage() {
       <ErrorBanner error={error} />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start">
-        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
           <div className="p-space-md bg-surface-container flex items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">
               <Icon name="table_rows" className="text-primary" /><span>등록 부품 ({data?.total ?? 0}건)</span>
@@ -177,7 +177,7 @@ export default function PartsPage() {
 
         <div className="xl:col-span-6 flex flex-col gap-space-md">
           {partNo ? <PartDetail partNo={partNo} /> : (
-            <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
+            <div className="bg-surface-container-lowest rounded-panel shadow-glass p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
               <Icon name="ads_click" className="text-outline" size={32} />
               <span className="font-body-md-bold text-body-md-bold text-on-surface">부품을 고르세요</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 부품을 누르면 속성값, 연결 문서, 원문이 여기에 표시됩니다.</span>
@@ -263,10 +263,10 @@ function PartDetail({ partNo }: { partNo: string }) {
   }
 
   if (error) return <ErrorBanner error={error} />;
-  if (!p) return <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg text-on-surface-variant">불러오는 중…</div>;
+  if (!p) return <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass p-space-lg text-on-surface-variant">불러오는 중…</div>;
 
   return (
-    <div className="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden p-space-lg flex flex-col gap-space-md">
+    <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden p-space-lg flex flex-col gap-space-md">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-space-sm pb-space-sm">
         <div className="flex flex-col gap-space-xs min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap font-label-sm text-label-sm text-on-surface-variant">

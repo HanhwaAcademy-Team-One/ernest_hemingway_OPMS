@@ -40,7 +40,7 @@ export default function VersionsPage() {
       <PageHeader tag="ONTOLOGY" title="스키마 버전" />
       <ErrorBanner error={error} />
 
-      <div className="bg-surface-container-lowest p-space-md rounded shadow-sm flex flex-wrap items-end gap-space-md">
+      <div className="bg-surface-container-lowest p-space-md rounded-panel border border-glass-edge shadow-glass flex flex-wrap items-end gap-space-md">
         <label className="flex flex-col gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
           기준
           <select aria-label="기준 버전" value={base} onChange={(e) => setBase(e.target.value)}
@@ -62,7 +62,7 @@ export default function VersionsPage() {
         <Button variant="primary" icon="compare_arrows" disabled={!base || !target} onClick={() => navigate(diffPath(base, target))}>비교</Button>
       </div>
 
-      <div className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>

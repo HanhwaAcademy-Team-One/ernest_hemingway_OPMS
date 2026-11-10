@@ -316,7 +316,7 @@ function QueueBox({ queue }: { queue: UploadQueue }) {
   const folded = rows.length > QUEUE_PREVIEW_ROWS && !expanded;
   const shown = folded ? rows.slice(0, QUEUE_PREVIEW_ROWS) : rows;
   return (
-    <section aria-label="업로드 대기열" className="bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+    <section aria-label="업로드 대기열" className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
       <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
         <div className="flex items-center gap-space-sm">
           <Icon name="queue_play_next" className="text-primary" size={20} />

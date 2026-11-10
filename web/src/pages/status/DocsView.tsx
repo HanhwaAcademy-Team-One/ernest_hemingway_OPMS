@@ -175,7 +175,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
         </p>
       )}
 
-      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col md:flex-row bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           <FacetRadioGroup legend="상태" options={facet} value={status} onChange={pickStatus} />
           {cardTotal > cardShown && (

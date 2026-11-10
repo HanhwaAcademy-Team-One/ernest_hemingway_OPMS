@@ -57,7 +57,7 @@ export default function SourcePanel({ document, blocks, hover, errorBlocks, onHo
         {tab === 'parsed' && groups(blocks).map((g) => {
           const rows = blocks.filter((b) => groupOf(b) === g);
           return (
-            <article key={g} className="p-space-md rounded-lg bg-surface-container-lowest shadow-sm flex flex-col gap-space-sm">
+            <article key={g} className="p-space-md rounded-panel bg-surface-container-lowest border border-glass-edge shadow-glass flex flex-col gap-space-sm">
               <header className="flex items-center justify-between pb-space-xs border-b border-surface-container">
                 <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">{g}</span>
                 <span className="font-label-sm text-label-sm text-outline">{position(rows[0] as BlockView)} - {position(rows[rows.length - 1] as BlockView)}</span>

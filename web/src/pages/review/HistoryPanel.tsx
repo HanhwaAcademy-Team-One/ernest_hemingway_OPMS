@@ -99,7 +99,7 @@ export default function HistoryPanel({ reviewId, reloadKey = 0, defaultOpen = fa
   // 읽는 중에도 숨긴다(기록이 없을 때 잠깐 나타났다 사라지지 않게). 못 읽었으면 오류를 보이려고 그린다
   if (hideWhenEmpty && !error && (!history || (history.entries.length === 0 && history.omitted === 0))) return null;
   return (
-    <section aria-label="검토 이력" className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-sm">
+    <section aria-label="검토 이력" className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-sm">
       <div className="flex flex-wrap items-center gap-space-sm">
         <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}
           className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface hover:text-primary">

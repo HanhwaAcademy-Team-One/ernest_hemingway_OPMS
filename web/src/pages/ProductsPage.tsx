@@ -64,7 +64,7 @@ export default function ProductsPage() {
       </PageHeader>
 
 
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-panel border border-glass-edge shadow-glass">
         <div className="flex items-center gap-space-xs overflow-x-auto pb-1 lg:pb-0">
           <span className="font-label-sm text-label-sm text-outline px-space-xs uppercase tracking-wider whitespace-nowrap">분류</span>
           {CATEGORIES.map((c) => {
@@ -89,7 +89,7 @@ export default function ProductsPage() {
       <ErrorBanner error={error} />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start">
-        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+        <div className="xl:col-span-6 flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
           <div className="p-space-md bg-surface-container flex items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">
               <Icon name="table_rows" className="text-primary" /><span>등록 제품 ({data?.total ?? 0}건)</span>
@@ -137,7 +137,7 @@ export default function ProductsPage() {
 
         <div className="xl:col-span-6 flex flex-col gap-space-md">
           {productId ? <ProductDetail productId={productId} /> : (
-            <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
+            <div className="bg-surface-container-lowest rounded-panel shadow-glass p-space-xl flex flex-col items-center justify-center text-center gap-space-sm min-h-[240px] border-[1.5px] border-dashed border-slate-line">
               <Icon name="ads_click" className="text-outline" size={32} />
               <span className="font-body-md-bold text-body-md-bold text-on-surface">제품을 고르세요</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant">왼쪽 목록에서 제품을 누르면 속성, BOM, 표준 JSON이 여기에 표시됩니다.</span>
@@ -192,10 +192,10 @@ function ProductDetail({ productId }: { productId: string }) {
   }
 
   if (error) return <ErrorBanner error={error} />;
-  if (!p) return <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg text-on-surface-variant">불러오는 중…</div>;
+  if (!p) return <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass p-space-lg text-on-surface-variant">불러오는 중…</div>;
 
   return (
-    <div className="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden p-space-lg flex flex-col gap-space-md">
+    <div className="bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden p-space-lg flex flex-col gap-space-md">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-space-sm pb-space-sm">
         <div className="flex flex-col gap-space-xs min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap font-label-sm text-label-sm text-on-surface-variant">

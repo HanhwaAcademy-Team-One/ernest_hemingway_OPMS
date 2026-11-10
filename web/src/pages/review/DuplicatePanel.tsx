@@ -23,7 +23,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
   const selected = (d: DuplicateView) => choice.kind === 'link' && choice.partNo === d.part_no;
 
   return (
-    <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm flex flex-col gap-space-md" aria-label="중복 후보">
+    <section className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-md" aria-label="중복 후보">
       <div className="flex items-center gap-space-sm">
         <span className="w-7 h-7 rounded-full bg-status-review/15 flex items-center justify-center text-status-review"><Icon name="find_replace" /></span>
         <div className="flex flex-col">

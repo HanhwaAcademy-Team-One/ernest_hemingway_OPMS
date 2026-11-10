@@ -97,7 +97,7 @@ export default function ProposalsPage() {
         ))}
       </div>
 
-      <div className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+      <div className="flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>

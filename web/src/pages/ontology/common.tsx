@@ -111,7 +111,7 @@ export function ProposalList({ proposals, version }: { proposals: VersionProposa
 /** 흰 카드 틀 */
 export function Card({ title, icon, children, right }: { title: string; icon?: string; children: ReactNode; right?: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col bg-surface-container-lowest rounded shadow-sm overflow-hidden">
+    <section aria-label={title} className="flex flex-col bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
       <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
         <div className="flex items-center gap-space-sm">
           {icon && <Icon name={icon} className="text-on-surface-variant" />}
