@@ -13,7 +13,8 @@ from dotenv import dotenv_values
 from pydantic import ValidationError
 
 from registry.chat.settings import (
-    CHAT_SETTINGS_PATH, COMPARE_PARTS_SCHEMA_MAX, DEFAULT_CHAT_LLM_MODEL, EXTREME_LIMIT_SCHEMA_MAX, ChatSettings, load_chat_settings,
+    CHAT_SETTINGS_PATH, COMPARE_PARTS_SCHEMA_MAX, DEFAULT_CHAT_LLM_MODEL, EXTREME_LIMIT_SCHEMA_MAX, MATES_LIMIT_SCHEMA_MAX,
+    MATES_SCAN_SCHEMA_MAX, ChatSettings, load_chat_settings,
 )
 from registry.config import PROJECT_ROOT, load_settings
 from registry.contracts import CHAT_HISTORY_TURNS_MAX, CHAT_QUESTION_MAX, CHAT_SKILLS_MAX
@@ -47,6 +48,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.skills.relation_max_depth, s.skills.relation_max_nodes) == (5, 500)
     assert (s.skills.compare_max_parts, s.skills.batch_max_parts) == (6, 20)  # KAN-130
     assert s.skills.extreme_max_limit == 10  # KAN-130 S5: part_extreme이 한 번에 찾는 부품 수 상한
+    assert (s.skills.mates_scan_parts, s.skills.mates_max_shown) == (100, 10)  # KAN-130 S7: part_mates가 판정하려고 읽는 후보 수·분류마다 보이는 부품 수 상한
     assert s.skills.quote_max_chars == 200  # KAN-130: review_outcome이 사람이 적은 글을 사실에 싣는 글자 수 상한
     assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
@@ -105,6 +107,9 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
     {"skills__compare_max_parts": 6, "skills__batch_max_parts": 5},  # 일괄 읽기 상한이 비교 상한보다 작다
     {"skills__extreme_max_limit": 0}, {"skills__extreme_max_limit": -1}, {"skills__extreme_max_limit": 2.5}, {"skills__extreme_max_limit": True},
     {"skills__extreme_max_limit": EXTREME_LIMIT_SCHEMA_MAX + 1},
+    {"skills__mates_scan_parts": 0}, {"skills__mates_scan_parts": -1}, {"skills__mates_scan_parts": 2.5}, {"skills__mates_scan_parts": True},
+    {"skills__mates_scan_parts": MATES_SCAN_SCHEMA_MAX + 1}, {"skills__mates_max_shown": 0}, {"skills__mates_max_shown": -1},
+    {"skills__mates_max_shown": 2.5}, {"skills__mates_max_shown": True}, {"skills__mates_max_shown": MATES_LIMIT_SCHEMA_MAX + 1},
     {"skills__quote_max_chars": 0}, {"skills__quote_max_chars": -1}, {"skills__quote_max_chars": 1.5}, {"skills__quote_max_chars": True},
     {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
     {"environment": "staging"}, {"call__plan_retries": True},
@@ -154,7 +159,7 @@ def test_missing_section_is_rejected() -> None:
         ChatSettings.model_validate(data)
 
 
-@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes", "compare_max_parts", "batch_max_parts", "extreme_max_limit", "quote_max_chars"])
+@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes", "compare_max_parts", "batch_max_parts", "extreme_max_limit", "quote_max_chars", "mates_scan_parts", "mates_max_shown"])
 def test_relation_limits_are_required_and_not_defaulted_in_code(key: str) -> None:
     data = raw()
     del data["skills"][key]
@@ -282,3 +287,4 @@ def test_skill_context_fakes_match_the_settings_values() -> None:
     assert ctx.history_scan_reviews == s.skills.history_scan_reviews
     assert (ctx.compare_max_parts, ctx.batch_max_parts) == (s.skills.compare_max_parts, s.skills.batch_max_parts)
     assert ctx.extreme_max_limit == s.skills.extreme_max_limit
+    assert (ctx.mates_scan_parts, ctx.mates_max_shown) == (s.skills.mates_scan_parts, s.skills.mates_max_shown)

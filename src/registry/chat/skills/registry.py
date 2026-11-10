@@ -19,6 +19,23 @@ from registry.contracts import ChatWarning
 log = logging.getLogger(__name__)
 
 TRUNCATED_MESSAGE = "결과가 많아 앞쪽 일부만 보여 드려요."
+# 스키마 안에서 이름→스키마 표를 이루는 키: 그 아래의 키는 속성·정의 이름이라 'title'이어도 지우지 않는다
+_NAMED_SCHEMAS = ("properties", "$defs", "definitions", "patternProperties")
+
+
+def without_titles(node: Any) -> Any:
+    """JSON Schema에서 pydantic이 필드 이름으로 자동 생성한 title을 뺀다(정보가 없고 카탈로그 크기만 늘린다. KAN-130 S7).
+    속성 설명(description)·제약·기본값은 그대로다. 속성 이름이 title인 경우는 지우지 않는다."""
+    if isinstance(node, list):
+        return [without_titles(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "title" and isinstance(value, str):
+            continue
+        out[key] = {name: without_titles(sub) for name, sub in value.items()} if key in _NAMED_SCHEMAS and isinstance(value, dict) else without_titles(value)
+    return out
 
 
 class SkillRegistry:
@@ -48,9 +65,9 @@ class SkillRegistry:
         return list(dict.fromkeys(skill.spec.suggestion for skill in self._skills.values()))
 
     def catalog(self) -> list[dict[str, Any]]:
-        """계획 프롬프트에 JSON 배열로 넣는 목록. 설명은 사람이 검토한 문장이고 args_schema는 입력 모델의 JSON Schema다."""
+        """계획 프롬프트에 JSON 배열로 넣는 목록. 설명은 사람이 검토한 문장이고 args_schema는 입력 모델의 JSON Schema다(자동 title은 뺀다)."""
         return [{"skill_id": sid, "description": self._skills[sid].spec.description,
-                 "args_schema": self._skills[sid].spec.input_schema.model_json_schema()} for sid in self.ids()]
+                 "args_schema": without_titles(self._skills[sid].spec.input_schema.model_json_schema())} for sid in self.ids()]
 
     def run(self, skill_id: str, raw_args_json: str, ctx: SkillContext,
             guards: Sequence[SkillGuard] = ()) -> SkillResult:

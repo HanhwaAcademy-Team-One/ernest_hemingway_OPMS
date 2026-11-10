@@ -287,6 +287,22 @@ def test_catalog_shape() -> None:
     assert schema["required"] == ["count"] and schema["additionalProperties"] is False
 
 
+def test_catalog_drops_auto_titles_but_keeps_descriptions_and_property_names() -> None:
+    """자동 title은 정보가 없어 카탈로그에서 뺀다(KAN-130 S7). 속성 이름이 title인 경우와 설명·제약은 그대로다."""
+    from registry.chat.skills.registry import without_titles
+
+    schema = {"title": "Args", "type": "object", "properties": {
+        "title": {"title": "Title", "type": "string", "description": "제목", "maxLength": 5},
+        "items": {"title": "Items", "type": "array", "items": {"$ref": "#/$defs/Item"}}}, "$defs": {"Item": {"title": "Item", "type": "object", "properties": {
+            "title": {"title": "Title", "type": "string"}}}}}
+    assert without_titles(schema) == {"type": "object", "properties": {
+        "title": {"type": "string", "description": "제목", "maxLength": 5}, "items": {"type": "array", "items": {"$ref": "#/$defs/Item"}}},
+        "$defs": {"Item": {"type": "object", "properties": {"title": {"type": "string"}}}}}
+    assert "title" in schema and schema["properties"]["title"]["title"] == "Title"  # 입력은 바꾸지 않는다
+    generated = registry_with(FakeSkill("alpha")).catalog()[0]["args_schema"]
+    assert "title" not in generated and all("title" not in prop for prop in generated["properties"].values())
+
+
 def test_make_source_builds_server_side_ids() -> None:
     src = make_source("part_master", "parts_list", "등록 부품(Neo4j)", "development", "server_authoritative", NOW)
     assert src.source_id == "part_master:parts_list" and src.reference == "parts_list"
@@ -297,13 +313,13 @@ def test_make_source_builds_server_side_ids() -> None:
 
 
 def test_default_registry_has_a_short_unique_suggestion_for_every_skill() -> None:
-    """기본 스킬 24개 모두 사용자가 칠 법한 짧은 예시 질문(1~28자)을 갖고, 서로 다르며, 등록 순서의 앞쪽이 사용 안내·검토 대기다."""
+    """기본 스킬 25개 모두 사용자가 칠 법한 짧은 예시 질문(1~28자)을 갖고, 서로 다르며, 등록 순서의 앞쪽이 사용 안내·검토 대기다."""
     from registry.chat.skills import build_default_registry
     from registry.chat.skills.base import SUGGESTION_MAX_CHARS
 
     reg = build_default_registry()
     texts = [reg.get(sid).spec.suggestion for sid in reg.ids()]
-    assert len(texts) == 24 and len(set(texts)) == 24
+    assert len(texts) == 25 and len(set(texts)) == 25
     assert all(0 < len(t) <= SUGGESTION_MAX_CHARS and t == t.strip() for t in texts)
     assert reg.suggestions()[:3] == ["부품 등록은 어떻게 해?", "검토 대기 알려줘", "rv-0003 승인할 수 있어?"]
     assert sorted(reg.suggestions()) == sorted(texts)
