@@ -28,6 +28,8 @@ skills:
   history_scan_reviews: 200   # review_activity가 결정 이력을 건별로 읽는 검토 건 수 상한(최근 업로드한 건 앞쪽부터). 넘으면 앞쪽 N건 안에서만 찾았다고 알린다
   relation_max_depth: 5       # ontology_relations가 관계를 따라가는 단계 수 상한. 질문이 더 깊게 요청해도 이 값으로 줄인다
   relation_max_nodes: 500     # ontology_relations가 한 번에 훑는 항목(노드) 수 상한. 넘으면 탐색을 멈추고 한도에 닿았다고 알린다
+  compare_max_parts: 6        # part_compare가 한 번에 견주는 품번 수 상한(2개 이상). 넘으면 한 번에 N개까지라고 알리고 읽지 않는다. 계약·스킬 인자 상한 이하
+  batch_max_parts: 20         # 부품 일괄 읽기(parts_batch) 한 번에 읽는 품번 수 상한. compare_max_parts 이상이어야 한다
 tracing:
   enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
   project: parts-registry-chat

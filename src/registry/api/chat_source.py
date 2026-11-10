@@ -13,8 +13,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from typing import get_args
+from collections.abc import Callable, Sequence
+from typing import Any, get_args
 
 from registry import part_search, review_history
 from registry.api import requests
@@ -28,11 +28,12 @@ from registry.api.views import (
     search_property_views,
 )
 from registry.chat.errors import ChatError, ChatSourceError
+from registry.chat.source import PartValueCounts, SupplierPartCount, ValueCount
 from registry.context import require
 from registry.contracts import (
     PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView,
-    OntologyVersionPage, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewHistoryView,
-    ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
+    OntologyVersionPage, OntologyVersionView, PartPage, PartSearchCriterionIn, PartSearchIn, PartSearchPage, PartView,
+    ReviewHistoryView, ReviewQueuePage, ReviewQueueQuery, Scalar, SearchPropertyView, SplitProposalView,
 )
 from registry.proposals.records import STATUSES as PROPOSAL_STATUSES
 from registry.stores.ops_repo import AmbiguousDisplayNo
@@ -134,19 +135,62 @@ class ApiChatReadSource:
 
     def search_parts(self, body: PartSearchIn) -> PartSearchPage:
         """A-22와 같은 동시 검색 상한(search_gate) 안에서 한다. 자리가 없으면 기다리지 않고 ChatSourceError(SEARCH_BUSY)."""
+        def read() -> PartSearchPage:
+            snapshot = current_snapshot(self._svc.ctx)
+            result = part_search.search(snapshot, require(self._svc.ctx.products, "products"), body, self._svc.settings)
+            return part_search_page(snapshot, result)
+
+        return self._searching(read)
+
+    def _searching[T](self, read: Callable[[], T]) -> T:
+        """검색 상한(search_gate) 안에서 읽는다(search_parts·part_value_counts가 함께 쓴다)."""
         try:
             release = self._svc.search_gate.try_enter()
         except GateBusy as exc:
             raise ChatSourceError(SEARCH_BUSY, "검색 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요") from exc
         try:
-            def read() -> PartSearchPage:
-                snapshot = current_snapshot(self._svc.ctx)
-                result = part_search.search(snapshot, require(self._svc.ctx.products, "products"), body, self._svc.settings)
-                return part_search_page(snapshot, result)
-
             return self._need(read)
         finally:
             release()
+
+    def part_value_counts(self, class_code: str, prop_key: str, criteria: Sequence[PartSearchCriterionIn]) -> PartValueCounts:
+        """속성 하나의 값별 부품 수(KAN-130). 조건이 없으면 Neo4j GROUP BY 한 번, 있으면 search_parts와 같은 일치 판단(part_search.value_counts).
+        search_parts와 같은 동시 검색 상한 안에서 한다."""
+        def read() -> PartValueCounts:
+            counts = part_search.value_counts(current_snapshot(self._svc.ctx), require(self._svc.ctx.products, "products"),
+                                              class_code, prop_key, criteria, self._svc.settings)
+            return PartValueCounts(class_code=counts.class_code, prop_key=counts.prop_key, total=counts.total,
+                                   counts=tuple(ValueCount(value=_scalar(v), count=n) for v, n in counts.counts))
+
+        return self._searching(read)
+
+    def parts_batch(self, part_nos: Sequence[str]) -> dict[str, PartView]:
+        """여러 품번의 PartView를 Neo4j 한 번 읽기로(KAN-130). A-09와 같은 조립(part_view)이다. 없는 품번은 빠진다. 요청 순서를 지킨다."""
+        def read() -> dict[str, PartView]:
+            wanted = list(dict.fromkeys(part_nos))
+            details = require(self._svc.ctx.products, "products").get_part_details(wanted)
+            snapshot = current_snapshot(self._svc.ctx)
+            return {no: part_view(self._svc.ctx, snapshot, details[no]) for no in wanted if no in details}
+
+        return self._need(read)
+
+    def review_created_parts(self, review_id: str) -> list[str] | None:
+        """그 검토 건이 신규로 만든 부품의 품번(KAN-130). 검토 건이 없으면 None, 만든 부품이 없으면 빈 목록."""
+        def read() -> list[str] | None:
+            if require(self._svc.ctx.ops, "ops").get_review_task(review_id) is None:
+                return None
+            return require(self._svc.ctx.products, "products").part_nos_created_by(review_id)
+
+        return self._read(read)
+
+    def supplier_part_counts(self) -> list[SupplierPartCount]:
+        """협력사별 연결 부품 수(KAN-130). 개수만 읽고 협력사 품번 값은 읽지 않는다."""
+        def read() -> list[SupplierPartCount]:
+            rows = require(self._svc.ctx.products, "products").supplier_part_counts()
+            return [SupplierPartCount(supplier=r["supplier"], name=r["name"], supplier_part_count=int(r["supplier_part_count"]),
+                                      part_count=int(r["part_count"])) for r in rows]
+
+        return self._need(read)
 
     def search_properties(self, class_code: str) -> list[SearchPropertyView] | None:
         def read() -> list[SearchPropertyView] | None:
@@ -236,3 +280,14 @@ class ApiChatReadSource:
         except Exception as exc:  # 저장소 장애(운영 DB·Neo4j). 원문은 로그에만 남기고 응답에는 고정 문장만 낸다
             log.exception("챗봇 읽기 통로에서 저장소를 읽지 못했다: %s", type(exc).__name__)
             raise ChatSourceError(SOURCE_UNAVAILABLE, "저장소를 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요") from exc
+
+
+def _scalar(value: Any) -> Scalar:
+    """저장소가 준 속성 값 → 계약 Scalar. 숫자는 float, 문자열·None은 그대로, 그 밖(예상 밖 형)은 문자열로 한다."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int | float):
+        return float(value)
+    return str(value)

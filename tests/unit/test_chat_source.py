@@ -64,7 +64,7 @@ def refused(call: Callable[[], object]) -> ChatSourceError:
 def test_implements_every_protocol_method_with_the_same_signature() -> None:
     protocol = {name: inspect.signature(fn) for name, fn in vars(ChatReadSource).items()
                 if callable(fn) and not name.startswith("_")}
-    assert len(protocol) == 17
+    assert len(protocol) == 21  # KAN-130: part_value_counts·parts_batch·review_created_parts·supplier_part_counts를 더했다
     for name, signature in protocol.items():
         mine = inspect.signature(getattr(ApiChatReadSource, name))
         assert list(mine.parameters) == list(signature.parameters), name

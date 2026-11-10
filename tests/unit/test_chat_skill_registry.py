@@ -297,13 +297,13 @@ def test_make_source_builds_server_side_ids() -> None:
 
 
 def test_default_registry_has_a_short_unique_suggestion_for_every_skill() -> None:
-    """기본 스킬 21개 모두 사용자가 칠 법한 짧은 예시 질문(1~28자)을 갖고, 서로 다르며, 등록 순서의 앞쪽이 사용 안내·검토 대기다."""
+    """기본 스킬 22개 모두 사용자가 칠 법한 짧은 예시 질문(1~28자)을 갖고, 서로 다르며, 등록 순서의 앞쪽이 사용 안내·검토 대기다."""
     from registry.chat.skills import build_default_registry
     from registry.chat.skills.base import SUGGESTION_MAX_CHARS
 
     reg = build_default_registry()
     texts = [reg.get(sid).spec.suggestion for sid in reg.ids()]
-    assert len(texts) == 21 and len(set(texts)) == 21
+    assert len(texts) == 22 and len(set(texts)) == 22
     assert all(0 < len(t) <= SUGGESTION_MAX_CHARS and t == t.strip() for t in texts)
     assert reg.suggestions()[:3] == ["부품 등록은 어떻게 해?", "검토 대기 알려줘", "rv-0003 승인할 수 있어?"]
     assert sorted(reg.suggestions()) == sorted(texts)
