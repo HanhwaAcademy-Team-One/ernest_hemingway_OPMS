@@ -113,8 +113,8 @@ cases:
     questions: ["지금 검토 대기에 몇 건 있어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
-    expect: {skill_ids: [review_queue], outcome: found, facts_contain: ["9"]}
-    basis: ["데모 상태: counts.total=9 (분할 확인 대기 문서 2건은 검토 대기가 아니다)"]
+    expect: {skill_ids: [review_queue], outcome: found, facts_contain: ["12"]}
+    basis: ["데모 상태: counts.total=12 (분할 확인 대기 문서 2건은 검토 대기가 아니다, spec_12~14는 KAN-121)"]
 
   - id: queue-needs-action
     smoke: true
@@ -147,7 +147,7 @@ cases:
       outcome: found
       facts_contain: ["rv-0003"]
       facts_absent: ["rv-0006"]
-    basis: ["데모 상태: group=blocked → rv-0003(spec_03 재질 STS 미해소)"]
+    basis: ["데모 상태: group=blocked → rv-0003(spec_03 재질 STS 미해소), rv-0012(spec_12 재질 '철' 미해소, KAN-121)"]
 
   - id: queue-link-required
     questions: ["기존 품번에 연결해야 하는 검토 건은?"]
@@ -182,9 +182,9 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["9", "5", "4", "3", "1"]
+      facts_contain: ["12", "7", "5", "3", "2"]
       links: [{screen: review_queue}]
-    basis: ["데모 상태: 전체 9, 승인 가능 5, 조치 필요 4, 묶음별 3·1·1·2·2"]
+    basis: ["데모 상태: 전체 12, 승인 가능 7, 조치 필요 5, 묶음별 3·2·1·2·4(분류 대기·막힘·연결 필요·승인 가능·에이전트 승인)"]
 
   # ---------------------------------------------------------------- 검토 건 하나(review_detail)
   - id: review-why-blocked
@@ -417,7 +417,7 @@ cases:
       skill_ids: [ontology_schema]
       outcome: found
       facts_substring: ["SCM435", "SUS304", "SUS316"]
-    basis: ["ontology/: material 척도의 선택 가능한 개념 SCM435·SUS304·SUS316(Stainless는 선택 불가 상위)"]
+    basis: ["ontology/: material 척도의 선택 가능한 개념 SCM435·SS400·SUS304·SUS316·SWCH10A(Stainless·CarbonSteel은 선택 불가 상위, KAN-121)"]
 
   - id: onto-proposals-empty
     smoke: true
@@ -439,8 +439,8 @@ cases:
     questions: ["처리 현황에 문서가 몇 개 있어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {}}]}
-    expect: {skill_ids: [documents], outcome: found, facts_contain: ["11"]}
-    basis: ["데모 상태: data/specs 사양서 11개를 올림 → 문서 목록 total=11 (분할 대기 2건 포함)"]
+    expect: {skill_ids: [documents], outcome: found, facts_contain: ["14"]}
+    basis: ["데모 상태: data/specs 사양서 14개를 올림 → 문서 목록 total=14 (분할 대기 2건 포함, spec_12~14는 KAN-121)"]
 
   - id: docs-failed-empty
     questions: ["처리에 실패한 문서가 있어?"]

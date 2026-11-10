@@ -42,7 +42,7 @@ KEY_PATTERNS = (  # 문항에 쓸 수 있는 틀 key
     re.compile(r"^review:rv-(0[0-9]{3})$"),
     re.compile(r"^document:doc-(0[0-9]{3})$"),
 )
-FIXTURE_SPEC_COUNT = 11  # data/specs의 사양서 수: 표시 번호 0001~0011
+FIXTURE_SPEC_COUNT = 14  # data/specs의 사양서 수: 표시 번호 0001~0014(spec_12~14는 KAN-121)
 
 
 def all_cases() -> list[EvalCase]:
@@ -309,16 +309,17 @@ def test_demo_review_queue_counts_and_groups(demo: tuple[DemoFixture, TestClient
     fixture, client = demo
     queue = _get(client, "/review-queue")
     counts = queue["counts"]
-    assert (counts["total"], counts["approvable_total"], counts["needs_action_total"]) == (9, 5, 4)
+    # spec_12~14(KAN-121): rv-0012는 막힘(재질 '철' 미해소), rv-0013·rv-0014는 에이전트 승인
+    assert (counts["total"], counts["approvable_total"], counts["needs_action_total"]) == (12, 7, 5)
     assert (counts["class_pending"], counts["blocked"], counts["link_required"], counts["approvable"],
-            counts["agent_approved"], counts["pending_edits"]) == (3, 1, 1, 2, 2, 0)
+            counts["agent_approved"], counts["pending_edits"]) == (3, 2, 1, 2, 4, 0)
 
     def numbers(query: str) -> list[str]:
         return [i["review_no"] for i in _get(client, f"/review-queue{query}")["items"]]
 
-    assert numbers("?tab=needs_action") == ["rv-0003", "rv-0006", "rv-0007", "rv-0011"]
+    assert numbers("?tab=needs_action") == ["rv-0003", "rv-0006", "rv-0007", "rv-0011", "rv-0012"]
     assert numbers("?group=class_pending") == ["rv-0006", "rv-0007", "rv-0011"]
-    assert numbers("?group=blocked") == ["rv-0003"]
+    assert numbers("?group=blocked") == ["rv-0003", "rv-0012"]
     assert numbers("?group=link_required") == ["rv-0005"]
     assert numbers("?tab=needs_action&group=pending_edits") == []
     assert numbers("?class=HexFlangeBolt") == ["rv-0004"]
@@ -400,7 +401,7 @@ def test_demo_ontology_facts(demo: tuple[DemoFixture, TestClient]) -> None:
     assert required["HexBolt"] == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment"}
     assert required["HexFlangeBolt"] - required["HexBolt"] == {"flangeDiameter"}
     selectable = {c["code"] for c in schema["concepts"] if c["scheme"] == "material" and c["selectable"]}
-    assert selectable == {"SCM435", "SUS304", "SUS316"}
+    assert selectable == {"SCM435", "SS400", "SUS304", "SUS316", "SWCH10A"}  # 탄소강 강종 SS400·SWCH10A(KAN-121)
     assert _get(client, "/ontology-proposals")["total"] == 0
 
 

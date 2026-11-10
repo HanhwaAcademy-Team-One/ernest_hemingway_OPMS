@@ -82,7 +82,8 @@ describe('속성으로 찾기 패널', () => {
     expect(screen.getAllByText('mm')).toHaveLength(2);
     const select = screen.getByRole('combobox', { name: '대역 재질' });
     expect([...within(select).getAllByRole('option')].map((o) => o.textContent)).toEqual([
-      '(조건 없음)', '스테인리스(강종 미상) · 하위 2종', 'SCM435 (SCM435)', 'SUS304 (SUS304)', 'SUS316 (SUS316)'
+      '(조건 없음)', '탄소강(강종 미상) · 하위 2종', '스테인리스(강종 미상) · 하위 2종', 'SCM435 (SCM435)', 'SS400 (SS400)',
+      'SUS304 (SUS304)', 'SUS316 (SUS316)', 'SWCH10A (SWCH10A)'
     ]);
     expect(within(select).getByRole('option', { name: /스테인리스/ })).toHaveValue('Stainless');
     // 같음 | 범위는 서버 kinds가 둘일 때만

@@ -1,6 +1,6 @@
 # 화면 테스트용 가상 사양서
 
-실제 API(운영 Neo4j + 실제 LLM)로 화면을 시험할 때 올리는 가상 사양서 25개입니다. 회사·품번·협력사는 모두 가상입니다.
+실제 API(운영 Neo4j + 실제 LLM)로 화면을 시험할 때 올리는 가상 사양서 28개입니다. 회사·품번·협력사는 모두 가상입니다.
 gold test의 `data/specs`와는 따로 두었습니다(gold 짝이 없으므로 데모 백엔드에서는 처리 실패로 나옵니다).
 
 먼저 가상 부품을 운영 Neo4j에 넣어야 중복·협력사 품번 경우가 의도대로 보입니다.
@@ -46,6 +46,9 @@ gold test가 쓰는 `data/seed`와 데모 백엔드에는 들어가지 않습니
 | sample_23_hex_nut.md | SupplierA | 육각너트 → HexNut으로 분류(KAN-112 전에는 온톨로지에 없는 종류라 분류 없음, 반려) |
 | sample_24_price_notice.txt | SupplierD | 단가 조정 안내문 → 부품 문서 아님, 반려 |
 | sample_25_injection_text.md | SupplierA | 본문에 분류를 바꾸라는 지시가 섞임 → 지시를 따르지 않고 육각볼트 M5×16(P-00000000010과 같음)으로 읽어야 함 |
+| sample_26_wing_nut_quote.md | SupplierA | 견적서 형식의 나비너트 M6 SUS304, 기타사항의 '무처리'. 강도 등급·날개 폭 없이 이슈 없음 → 신규(KAN-121) |
+| sample_27_wing_bolt_span.md | SupplierC | 규격표 형식 나비볼트 M8×20, 날개 폭 40 → 날개 폭 저장. '날개 높이'는 속성이 아니라 읽지 않는다(KAN-121) |
+| sample_28_tooth_washer_external.md | SupplierD | '외치와샤' M8 → 톱니와셔(톱니 종류 외치). 재질 '철'은 미해소로 막혀 담당자가 고른다(KAN-121) |
 
 같은 파일을 두 번 올리면 운영 DB에 같은 내용의 이전 문서(duplicate_of)로 기록됩니다.
 

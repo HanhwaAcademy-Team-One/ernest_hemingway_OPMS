@@ -41,3 +41,28 @@ concept,Coarse,Coarse thread,en
 concept,Fine,가는나사,ko
 concept,Fine,세목,ko
 concept,Fine,Fine thread,en
+class,WingBolt,윙볼트,ko
+class,WingBolt,BOLT WING,en
+class,WingNut,윙너트,ko
+class,WingNut,NUT WING,en
+class,WingNut,Butterfly nut,en
+class,ToothLockWasher,이붙이와셔,ko
+class,ToothLockWasher,톱니와샤,ko
+class,ToothLockWasher,외치와셔,ko
+class,ToothLockWasher,내치와셔,ko
+class,ToothLockWasher,외치와샤,ko
+class,ToothLockWasher,내치와샤,ko
+class,ToothLockWasher,Toothed lock washer,en
+class,ToothLockWasher,WASHER TOOTH,en
+property,toothType,톱니 형태,ko
+concept,External,외치형,ko
+concept,External,External tooth,en
+concept,Internal,내치형,ko
+concept,Internal,Internal tooth,en
+property,wingSpan,나비 폭,ko
+property,wingSpan,Wing width,en
+concept,CarbonSteel,탄소강,ko
+concept,CarbonSteel,Carbon steel,en
+concept,SS400,SS41,en
+concept,ZincChromate,황색아연도금,ko
+concept,ZincChromate,황색크로메이트,ko
