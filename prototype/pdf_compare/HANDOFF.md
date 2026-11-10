@@ -62,3 +62,9 @@
   - 11/10 사용자 승인으로 `.venv-docling`(1.2GB)을 지웠다. 다시 만드는 법은 RESULTS.md의 마지막 절에 있다.
 - 사용자 우려(11/10): AWS EC2에 배포하는데 Docling 때문에 인스턴스를 키워야 할 수 있는지. 아직 받지 못한 정보는 인스턴스 타입과, Neo4j·PostgreSQL을 같은 인스턴스에 올리는지다.
 - 다시 돌리는 명령: `compare.py` 위쪽 설명을 본다. PDF는 `make_pdfs.py`로 다시 만든다(Chrome 필요).
+- 11/10 후속(사용자 "그렇게 하자"): pdfplumber에 글씨 크기 제목 인식을 넣었다.
+  - 위치: worktree `/Users/user/hanwha/opms-pdf-headings`, 로컬 브랜치 `KAN-116-pdf-headings`, 커밋 bddbf52. push하지 않았다.
+  - KAN-116 댓글 3번에서 팀이 (가)를 고르면 KAN-116-pdf-support에 합친다.
+  - 결과는 RESULTS.md 5절에 있다(분할 후보 수 일치 35/40에서 38/40, twocol은 한계).
+  - 재측정 결과 파일: `out/results-pdfplumber-headings.json`. 측정 스크립트는 compare.py에서 ROOT를 headings worktree로 바꾼 사본이다(세션 임시 폴더라 남지 않으므로, 다시 잴 때는 같은 방식으로 sed로 만든다).
+
