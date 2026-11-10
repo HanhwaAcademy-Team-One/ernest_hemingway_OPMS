@@ -132,13 +132,33 @@ def test_a_candidate_of_another_class_is_never_confirmed(ctx: RegistryContext, d
     값이 불완전한 것이 아니므로 capped는 아니다."""
     keys = [kp["prop_key"] for kp in BASE.key_properties(doc_class)]
     same = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "pitch": 1.25,
-            "outerDiameter": 16.0, "thickness": 1.6}
+            "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6}
     doc = {k: nv(k, same[k]) for k in keys}
     part = {"part_no": "P-OLD", "class_code": part_class, "values": {k: same[k] for k in keys}}
     assert ctx.settings is not None
     [found] = score_candidates(BASE, doc_class, doc, [part], cfg=ctx.settings.dedupe,
                                decimal_places=ctx.settings.normalize.decimal_places)
     assert (found["verdict"], found["score"], found["capped"]) == (*expected, False)
+
+
+
+@pytest.mark.parametrize(("part_inner", "expected", "conflicts"), [
+    (8.4, ("confirmed", 1.0), {}),
+    (9.0, ("suspected", 5 / 6), {"innerDiameter": {"doc": 8.4, "part": 9.0}}),
+])
+def test_a_washer_with_another_hole_is_not_confirmed(ctx: RegistryContext, part_inner: float,
+                                                     expected: tuple[str, float],
+                                                     conflicts: dict[str, Any]) -> None:
+    """내경은 와셔 중복 기준이다. 나머지가 같고 구멍만 다른 비표준 와셔(M8에 9.0)는 표준(8.4)에 확정 연결되지 않는다."""
+    same = {"threadSize": "M8", "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6, "material": "SUS304",
+            "surfaceTreatment": "ZincPlated"}
+    doc = {k: nv(k, v) for k, v in same.items()}
+    part = {"part_no": "P-OLD", "class_code": "FlatWasher", "values": {**same, "innerDiameter": part_inner}}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, "FlatWasher", doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"]) == expected
+    assert found["conflicts"] == conflicts
 
 
 @pytest.mark.parametrize(("doc", "part", "hit"), [(40, 39.8, True), (50, 49.8, True), (8, 7.8, True),

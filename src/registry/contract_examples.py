@@ -873,7 +873,7 @@ def ontology_diff_truncated() -> dict[str, Any]:
 
 NUT_DIGEST = "v1:" + "3f9a1c2e" * 8  # 내용 지문 꼴(v1: + 64자). 실제 계산값이 아니다
 NUT_DECIDED_AT = "2026-11-02T01:20:00+00:00"
-WASHER_PROPOSAL_ID = "01JBX9F2H4K6M8P0R2T4W6Y8B1"
+PIN_PROPOSAL_ID = "01JBX9F2H4K6M8P0R2T4W6Y8B1"
 
 
 def decision_view(seq: int, decision: str, from_status: str, to_status: str, *, current: bool, comment: str = "",
@@ -1073,9 +1073,9 @@ def _summary_counts(classes: int, properties: int, concepts: int, terms: int, er
 
 def ontology_proposal_page() -> dict[str, Any]:
     """A-33 첫 쪽(기본 상태 draft·invalid·accepted·declined). 정렬은 요청 시각 최신 먼저."""
-    washer = {
-        "proposal_id": WASHER_PROPOSAL_ID, "review_id": "01JBX9F0A2C4E6G8J0M2P4S6V8", "review_no": "rv-0012",
-        "status": "draft", "base_version": ONTOLOGY_VERSION, "target_class": "FlatWasher", "target_label": "평와셔",
+    pin = {
+        "proposal_id": PIN_PROPOSAL_ID, "review_id": "01JBX9F0A2C4E6G8J0M2P4S6V8", "review_no": "rv-0012",
+        "status": "draft", "base_version": ONTOLOGY_VERSION, "target_class": "SpringPin", "target_label": "스프링핀",
         "requested_by": "lee", "requested_at": "2026-11-02T02:00:00+09:00", "updated_at": "2026-11-02T02:00:40+09:00",
         "counts": _summary_counts(2, 1, 0, 1, 0, 0), "last_decision": None,
     }
@@ -1085,7 +1085,7 @@ def ontology_proposal_page() -> dict[str, Any]:
         "requested_by": "kim", "requested_at": "2026-11-01T10:00:00+09:00", "updated_at": NUT_DECIDED_AT,
         "counts": _summary_counts(2, 1, 0, 1, 0, 1), "last_decision": NUT_ACCEPTED,
     }
-    return {"items": [washer, nut], "total": 2, "page": 1, "size": 20}
+    return {"items": [pin, nut], "total": 2, "page": 1, "size": 20}
 
 
 # ---------------------------------------------------------------- CR-012 다중 후보(화면 설명용. 분할안·문구는 실제 규칙이 낸 값이 아니다)

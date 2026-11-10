@@ -44,6 +44,7 @@ classes:
     definition: 볼트·너트 아래에 끼워 하중을 나누거나 풀림을 막는 구멍 뚫린 판
     key_properties:                 # 와셔 계열의 뿌리. 호칭은 맞는 나사의 규격(M8용 = M8). 나사가 없어 피치는 없다
       - {prop: threadSize, blocking: true, weight: 1}
+      - {prop: innerDiameter, weight: 1}       # 비표준 구멍(M8에 9.0)을 표준(8.4)과 가른다
       - {prop: outerDiameter, weight: 1}
       - {prop: thickness, weight: 1}
       - {prop: material, weight: 1}
