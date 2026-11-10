@@ -16,11 +16,13 @@ EC2 한 대에 Nginx(HTTPS) → FastAPI(127.0.0.1:8000) → PostgreSQL·Neo4j(12
    (2026-01부터 일반 제공, 유효 약 6일이라 갱신 후크가 필요하다). HTTPS가 안 되면 **로그인 화면을 공개하지 않는다**.
 3. **웹 빌드**: `pnpm --dir web install && pnpm --dir web build --base=/` 후 `web/dist`를 `/srv/opms/web/dist`로.
    `vite.config.ts`의 `base: './'`(미리보기 단일 HTML용)는 `/review/…` 같은 깊은 주소에서 자산 경로가 깨지므로 배포는 `--base=/`로 빌드한다.
-4. **환경 변수**(`.env`, 커밋하지 않는다): 평소 값에 더해 `PUBLIC_HOST=도메인`(포트 없이). 계정 파일 위치를 바꾸려면 `AUTH_USERS_FILE`.
-5. **계정**: `uv run registry auth add-user 이름 --role admin` (비밀번호 12자 이상, 화면에 보이지 않게 두 번).
-   검토자는 `--role reviewer`(기본). 끄기 `disable`, 비밀번호 바꾸기 `passwd`, 목록 `list`. 서버를 켠 채로 써도 된다.
+4. **환경 변수**(`.env`, 커밋하지 않는다): 평소 값에 더해 `PUBLIC_HOST=도메인`(포트 없이).
+   **운영 DB 개정**: 서버·CLI를 끄고 `uv run registry migrate schema`로 확인한 뒤 `--apply`(로그인 표 둘, 개정 `0004_auth`).
+5. **계정**(운영 DB 표 `auth_account`): `uv run registry auth add-user 이름 --role admin` (비밀번호 12자 이상, 화면에 보이지 않게 두 번).
+   검토자는 `--role reviewer`(기본). 끄기 `disable`, 비밀번호 바꾸기 `passwd`(둘 다 그 계정의 세션을 끊는다), 목록 `list`. 서버를 켠 채로 써도 된다.
+   예전 계정 파일(`data/auth/users.json`)을 쓰던 곳이면 `uv run registry auth import-file`로 확인한 뒤 `--apply`(비밀번호 그대로).
 6. **API**: `uv run uvicorn registry.api.app:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1`
-   (workers는 1. 세션이 서버 메모리에 있다). 재시작하면 모두 다시 로그인한다.
+   (workers는 1. 로그인 시도 제한이 프로세스 메모리에 있다). 세션은 운영 DB라 재시작해도 로그인이 유지된다.
    `--forwarded-allow-ips`는 Nginx 주소(127.0.0.1)만 둔다. `*`로 두면 누구나 `X-Forwarded-For`를 꾸며 로그인 잠금을 피한다.
 7. **Nginx**: `nginx.conf.example`을 고쳐 넣고 `nginx -t && systemctl reload nginx`.
 
@@ -42,7 +44,7 @@ EC2 한 대에 Nginx(HTTPS) → FastAPI(127.0.0.1:8000) → PostgreSQL·Neo4j(12
   반대로 새 로그인은 막힐 수 있다: 같은 공인 주소(같은 와이파이)에서 누구든 30번 틀리면 그 주소의 새 로그인이 10분 동안 모두 429이고,
   서로 다른 주소 10곳에서 한 아이디로 5번씩 틀리면 그 아이디는 어디서나 10분 동안 잠긴다(settings `auth`의 30·50회)
 - 발표 중 60분 넘게 화면을 두면 유휴 만료로 로그인 화면이 나온다. 쉬는 시간 뒤에는 새로 고쳐 확인한다
-- 막혔을 때: 휴대폰 데이터 등 다른 주소에서 로그인하거나 10분 기다린다. 서버를 재시작하면 잠금이 풀리지만 모든 세션도 끊긴다
+- 막혔을 때: 휴대폰 데이터 등 다른 주소에서 로그인하거나 10분 기다린다. 서버를 재시작하면 잠금이 풀린다(세션은 운영 DB라 그대로다)
 
 ## 끝난 뒤
 
