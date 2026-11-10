@@ -6,7 +6,7 @@ import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
 import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
-import UserMenu from './auth/UserMenu';
+import UserMenu, { SidebarUser } from './auth/UserMenu';
 import ChatDock from './chat/ChatDock';
 import { Icon, ToastProvider, usePolling } from './ui';
 import logoUrl from '../assets/opms-mark.svg';
@@ -260,13 +260,7 @@ export default function Layout() {
             </div>
           </div>
           <div className="sb-user flex items-center justify-between pt-space-xs gap-1">
-            <div className="flex items-center gap-space-sm min-w-0" title="검토자 · PLM 사양검증팀">
-              <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><Icon name="person" className="text-on-primary" /></div>
-              <div className="sb-label flex flex-col min-w-0">
-                <span className="font-body-md-bold text-body-md-bold text-on-surface truncate">검토자</span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant truncate">PLM 사양검증팀</span>
-              </div>
-            </div>
+            <SidebarUser />
           </div>
         </div>
       </aside>
