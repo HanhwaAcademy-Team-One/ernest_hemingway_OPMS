@@ -237,3 +237,13 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 ### Modal Dialogs & Stage Steppers
 - **Steppers**: Connected by a `2px solid #CBD5E1` line. Completed steps render in `#059669`; active steps render with a 1s ease-in-out breathing pulse animation (`#2563EB`); upcoming steps remain in neutral slate.
 - **Modals**: Background `#FFFFFF`, perimeter frame `1.5px solid #0F172A`, radius 6px, internal padding 18px. Scrim overlay uses 40% ink opacity.
+
+### Glass Shell (2026-11 UI 개편)
+화면 바탕을 블루 틴트 단색으로 깔고, 사이드바·상단 머리는 반투명 유리, 표·카드는 불투명 흰 패널로 둔다. 로고·아이콘(Material Symbols)·사이드바 접기는 그대로다.
+- **Page**: `page` `#e7ecf8` 단색. `index.html`의 `<body class="bg-page …">`가 바탕이다.
+- **Glass (사이드바·머리·챗봇)**: 배경 `glass` `rgba(255,255,255,.5)`, 테두리 `1px solid` `glass-edge` `rgba(255,255,255,.95)`, `backdrop-filter: blur(24px) saturate(150%)`(`backdrop-blur-xl backdrop-saturate-150`), 그림자 `shadow-glass`. 데스크톱에서는 화면 가장자리에서 10px 띄운다(`--shell-gap`). 본문(`<main>`)은 좌우 여백을 같은 간격으로 두고 폭 제한 없이 늘어나, 표·카드의 좌우 끝이 상단 바와 같다. 모서리: 사이드바 `rounded-panel`(14px), 머리 `rounded-xl`, 챗봇 `rounded-glass`(18px).
+- **Panel (표·카드)**: 배경 `#FFFFFF`, 테두리 `glass-edge`, 그림자 `shadow-glass`, 모서리 `rounded-panel`(14px). 표 머리 `panel-head` `#f4f6fb`.
+- **Floating (챗봇 창)**: `shadow-float`.
+- **Hover on glass**: `bg-white/60`. 유리 위 입력창은 `bg-white/85`.
+- 모바일(768px 미만)은 사이드바를 드로어로 열고 가장자리에서 띄우지 않는다.
+
