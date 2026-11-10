@@ -885,6 +885,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`) | 길이 300 mm 초과면 경고(`length_over_300`) |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
+| `ontology/relations.yaml` | 부품 사이의 클래스 수준 관계(KAN-126, D35): 라벨, 대칭 여부, 표기, 쌍마다 성립 조건(`match`)·권장 조건(`prefer`). 하위 클래스가 물려받고 계산형이라 부품 사이에 저장하지 않는다. 파일이 없으면 관계 없음 | `matesWith: {pairs: [{from: Bolt, to: Nut, match: [threadSize, pitch]}]}` |
 | `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `P-00000000001` |
 | `data/seed/suppliers.yaml` | 협력사 코드 목록(업로드·CLI의 `supplier`는 여기 있는 코드만) | `SupplierB: {name: 비협력 B사}` |
 
@@ -1237,7 +1238,7 @@ parts:
 
 `registry.ontology.compile.compile_ontology(src_dir) -> CompiledOntology`가 원본을 읽어 검사하고, 상속을 펼친 불변 객체를 만든다. sync와 테스트가 같은 함수를 쓴다. 그래서 테스트는 Neo4j 없이도 실제 규칙으로 돌고, 가짜 저장소에 규칙을 다시 구현할 일이 없다.
 
-- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 개념 `BROADER` 순환(CR-003. 펼친 스냅샷의 하위 개념 탐색이 끝나지 않는다. `CompiledOntology`의 하위 개념 탐색도 지나온 개념 집합으로 끝나게 해, 순환 검사 전에 만든 옛 스냅샷에서도 멈추지 않는다), 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우.
+- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 개념 `BROADER` 순환(CR-003. 펼친 스냅샷의 하위 개념 탐색이 끝나지 않는다. `CompiledOntology`의 하위 개념 탐색도 지나온 개념 집합으로 끝나게 해, 순환 검사 전에 만든 옛 스냅샷에서도 멈추지 않는다), 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우. 관계(KAN-126, D35)는 이름(camelCase), 없는 클래스·속성, `match`·`prefer` 중복, 양쪽 모든 리프에 조건 속성이 있는가(와셔에 `pitch`를 걸면 오류), 한 클래스 쌍에 맞는 규칙이 둘 이상(대칭이면 뒤집은 방향 포함)인 경우를 오류로 막는다. 관계가 없으면 스냅샷의 `content()`·JSON에서 필드를 빼서 옛 스냅샷의 해시가 그대로다. `ontology diff`는 관계 변경을 아직 표시하지 않으므로(계약 `OntologyDiffSection` 변경 필요) 관계를 바꾸면 버전을 직접 minor로 올린다.
 - **펼치기**: 리프 클래스마다 조상 경로를 따라 제약을 필드 단위로 병합한 '유효 속성 명세', 상속된 핵심 속성, `family_root`(가장 가까운 `key_properties` 정의 클래스), 적용 규칙 목록, `sibling_markers`(같은 부모의 다른 리프가 가진 구분 속성 중 이 클래스에 없는 것, 7절 형제 근거 게이트)를 계산한다.
 - **해시**: 파일 바이트가 아니라 컴파일 결과를 키 정렬한 정규 JSON의 SHA-256이다. CSV 행 순서나 주석만 바뀌면 해시가 같다.
 - **버전 올림 기준**: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념 추가, major = 제품 보호 검사(10.4절 3번)에 걸려 마이그레이션이 필요한 변경. `ontology diff`가 이전 스냅샷과 비교해 필요한 최소 올림 수준을 제안하고, 실제 올림이 그보다 낮으면 sync가 실패한다.
@@ -1383,6 +1384,10 @@ class OntologySource(Protocol):
 - `none_concept(prop_key)` → 그 체계의 `is_none` 개념 코드 | None
 - `apply_value_patterns(prop_key, text)` → `{value, inferred} | None`
 - `property_seen(prop_key, blocks)` → 그 속성의 라벨·표기가 블록 텍스트에 있는가(정규화 후 2자 미만 표기는 오탐이 많아 무시)
+- 관계(KAN-126, D35. 계산형이라 부품 사이에 저장하지 않는다. 정렬은 읽는 쪽이 정한다):
+  - `relation_rule(relation, a_class, b_class)` → a→b에 쓰는 규칙(조상 규칙 상속, 대칭이면 뒤집어 준다) | None
+  - `related_classes(relation, class_code)` → 상대가 될 수 있는 클래스 코드(하위 포함, 코드순)
+  - `relation_match(relation, a_class, a_values, b_class, b_values)` → `{status, from_class, to_class, conditions: [{prop_key, required, a, b, hit}]}` | None. 성립 조건은 정규형 값 정확 일치, 권장 조건의 개념은 같은 최상위 개념이면 일치. `hit`은 True·False·None(값이 없거나 자료형이 달라 비교할 수 없음)이고, `status`는 성립 조건에 False가 있으면 `mismatch`, 아니고 None이 있으면 `unknown`, 모두 True면 `match`
 - `validate(class_code, props)` → `list[Issue]`(stage=validate). 아래 검사를 규칙 플러그인으로 실행한다
 
 | 검사 | 이슈 코드 | 판정 |
