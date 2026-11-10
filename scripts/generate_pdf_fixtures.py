@@ -1,4 +1,7 @@
-"""기존 gold 사양서 3건을 PDF 파서 회귀용 fixture로 변환한다.
+"""기존 gold 사양서를 PDF 파서 회귀용 fixture로 변환한다.
+
+인자로 파일 이름을 주면 그 fixture만 만든다(이미 커밋한 PDF를 다시 만들지 않으려면 새 파일 이름만 준다).
+예: uv run python scripts/generate_pdf_fixtures.py spec_10_mixed_sections.pdf
 
 외부 Python 패키지는 추가하지 않는다. 프로젝트가 이미 쓰는 openpyxl로 원본을 읽고,
 설치된 Chrome/Chromium의 인쇄 기능으로 한국어 글꼴이 포함된 PDF를 만든다.
@@ -11,6 +14,7 @@ import html
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -157,7 +161,7 @@ def _print_pdf(chrome: str, source: Path, output: Path, profile: Path) -> None:
         raise RuntimeError(f"PDF 생성 실패: {output}")
 
 
-def main() -> None:
+def main(names: list[str]) -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     TMP.mkdir(parents=True, exist_ok=True)
     chrome = _chrome()
@@ -165,7 +169,13 @@ def main() -> None:
         "spec_01_hexbolt_clean.pdf": _document(_markdown_html(SPECS / "spec_01_hexbolt_clean.md")),
         "spec_02_hexbolt_variant.pdf": _document(_xlsx_html(SPECS / "spec_02_hexbolt_variant.xlsx")),
         "spec_09_mixed_table.pdf": _document(_csv_html(SPECS / "spec_09_mixed_table.csv"), landscape=True),
+        "spec_10_mixed_sections.pdf": _document(_markdown_html(SPECS / "spec_10_mixed_sections.md")),
     }
+    unknown = sorted(set(names) - set(documents))
+    if unknown:
+        raise SystemExit(f"모르는 fixture: {', '.join(unknown)}")
+    if names:
+        documents = {name: documents[name] for name in names}
     with tempfile.TemporaryDirectory(dir=TMP) as temp:
         temp_path = Path(temp)
         profile = temp_path / "chrome-profile"
@@ -178,4 +188,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
