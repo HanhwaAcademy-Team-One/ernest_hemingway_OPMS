@@ -13,3 +13,7 @@ thread_series,Coarse,보통 나사,,true,false
 thread_series,Fine,가는 나사,,true,false
 tooth_type,External,외치,,true,false
 tooth_type,Internal,내치,,true,false
+function,LoadDistribution,하중 분산,,true,false
+function,AntiLoosening,풀림 방지,,true,false
+tool_requirement,ToolRequired,공구 필요,,true,false
+tool_requirement,ToolFree,공구 불필요,,true,false

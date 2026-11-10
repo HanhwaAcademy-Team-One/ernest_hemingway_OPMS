@@ -54,6 +54,6 @@ def test_rule_is_inherited_by_bolt_leaves() -> None:
 
 def test_unknown_prop_is_a_compile_error(tmp_path: Path) -> None:
     src = copy_fixture(tmp_path / "ontology")
-    edit_yaml(src / "rules.yaml", lambda d: d["rules"][-1].__setitem__("prop", "noSuchProp"))
+    edit_yaml(src / "rules.yaml", lambda d: next(r for r in d["rules"] if r["id"] == "length_over_300").__setitem__("prop", "noSuchProp"))
     with pytest.raises(Exception, match="noSuchProp"):
         compile_dir(src)

@@ -7,3 +7,143 @@ rules:
     max: 300
     severity: warning
     message: "길이 300mm 초과: 특수 규격인지 확인하세요"
+
+  # 짝 규칙(mates_with): 두 분류의 품목이 맞물리는가. 품목 하나를 검증하는 규칙이 아니라 등록 검증에는 걸리지 않고,
+  # 짝을 찾을 때 쓴다(src/registry/ontology/rules/mates_with.py). blocking이 같아야 후보, match까지 같아야 맞는다. 하위 분류에도 적용된다
+  - id: bolt_nut
+    type: mates_with
+    applies_to: Bolt
+    with: Nut
+    blocking: threadSize
+    match: [pitch]                  # 호칭이 같아도 피치가 다르면(보통·가는 나사) 맞물리지 않는다. 너트의 구멍은 호칭이 정한다
+    severity: warning
+    message: 볼트와 너트는 나사 규격과 피치가 같아야 맞물린다
+  - id: bolt_washer
+    type: mates_with
+    applies_to: Bolt
+    with: Washer
+    blocking: threadSize            # 와셔의 호칭은 맞는 나사의 규격이다(M8용 = M8, KAN-115). 피치는 와셔에 없다
+    severity: warning
+    message: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다
+  - id: nut_washer
+    type: mates_with
+    applies_to: Nut
+    with: Washer
+    blocking: threadSize
+    severity: warning
+    message: 와셔의 호칭이 너트의 나사 규격과 같아야 한다
+
+  # 분류의 특성(class_trait): 부품마다 다른 속성이 아니라 분류 전체의 사실이다(하위 분류가 물려받고, 가장 가까운 선언이 이긴다).
+  # function = 분류가 하는 일(substitutes의 absorbs가 본다), tool_requirement = 조일 때 공구가 필요한가
+  - id: flat_washer_function
+    type: class_trait
+    applies_to: FlatWasher
+    trait: function
+    values: [LoadDistribution]
+    severity: warning
+    message: 평와셔는 체결 하중을 넓은 면에 나눈다
+  - id: lock_washer_function
+    type: class_trait
+    applies_to: LockWasher
+    trait: function
+    values: [AntiLoosening]         # 스프링·톱니와셔의 본래 기능은 풀림 방지다. 하중 분산은 선언하지 않는다
+    severity: warning
+    message: 풀림방지와셔는 탄성이나 톱니로 풀림을 막는다
+  - id: flange_bolt_function
+    type: class_trait
+    applies_to: HexFlangeBolt
+    trait: function
+    values: [LoadDistribution]
+    severity: warning
+    message: 플랜지가 평와셔처럼 체결 하중을 나눈다
+  - id: flange_nut_function
+    type: class_trait
+    applies_to: HexFlangeNut
+    trait: function
+    values: [LoadDistribution]
+    severity: warning
+    message: 플랜지가 평와셔처럼 체결 하중을 나눈다
+  - id: bolt_tool
+    type: class_trait
+    applies_to: Bolt
+    trait: tool_requirement
+    values: [ToolRequired]
+    severity: warning
+    message: 볼트는 조일 때 공구(렌치)가 필요하다
+  - id: hand_tight_bolt_tool
+    type: class_trait
+    applies_to: HandTightBolt
+    trait: tool_requirement
+    values: [ToolFree]
+    severity: warning
+    message: 나비볼트는 날개를 손으로 돌려 공구 없이 조인다
+  - id: nut_tool
+    type: class_trait
+    applies_to: Nut
+    trait: tool_requirement
+    values: [ToolRequired]
+    severity: warning
+    message: 너트는 조일 때 공구(렌치)가 필요하다
+  - id: hand_tight_nut_tool
+    type: class_trait
+    applies_to: HandTightNut
+    trait: tool_requirement
+    values: [ToolFree]
+    severity: warning
+    message: 나비너트는 날개를 손으로 돌려 공구 없이 조인다
+
+  # 대체 규칙(substitutes): applies_to가 replaces를 대신한다(방향이 있다). same이 다르면 불가, confirm이 다르면 조건부.
+  # absorbs는 함께 없앨 수 있는 부품이다: 그 부품의 기능(class_trait function)을 대신하는 쪽도 해야 하고(컴파일러가 확인),
+  # cover는 크기를 덮는지 본다. 그래서 풀림방지·특수 와셔는 플랜지가 대신하지 못한다(풀림 방지를 하지 않는다)
+  - id: flange_bolt_for_bolt_washer
+    type: substitutes
+    applies_to: HexFlangeBolt
+    replaces: HexBolt
+    same: [threadSize, pitch, length]
+    confirm: [material, surfaceTreatment, strengthGrade]
+    absorbs:
+      - {class: FlatWasher, cover: {prop: flangeDiameter, at_least: outerDiameter}}
+    severity: warning
+    message: 플랜지볼트는 육각볼트와 평와셔를 한 부품으로 대신한다. 풀림방지·특수 와셔는 대신하지 못한다
+  - id: flange_nut_for_nut_washer
+    type: substitutes
+    applies_to: HexFlangeNut
+    replaces: HexNut
+    same: [threadSize, pitch]
+    confirm: [material, surfaceTreatment, strengthGrade]
+    absorbs:
+      - {class: FlatWasher, cover: {prop: flangeDiameter, at_least: outerDiameter}}
+    severity: warning
+    message: 플랜지너트는 육각너트와 평와셔를 한 부품으로 대신한다. 풀림방지·특수 와셔는 대신하지 못한다
+  - id: wing_bolt_for_hex_bolt
+    type: substitutes
+    applies_to: WingBolt
+    replaces: HexBolt
+    same: [threadSize, pitch, length]
+    confirm: [material, surfaceTreatment, strengthGrade]    # 나비볼트는 보통 강도 등급을 적지 않는다(D34)
+    severity: warning
+    message: 나비볼트는 공구 없이 조일 수 있지만 강도 등급을 확인해야 한다
+  - id: hex_bolt_for_wing_bolt
+    type: substitutes
+    applies_to: HexBolt
+    replaces: WingBolt
+    same: [threadSize, pitch, length]
+    confirm: [material, surfaceTreatment, strengthGrade]
+    severity: warning
+    message: 육각볼트는 나비볼트를 대신할 수 있지만 조일 때 공구가 필요해진다
+  - id: wing_nut_for_hex_nut
+    type: substitutes
+    applies_to: WingNut
+    replaces: HexNut
+    same: [threadSize, pitch]
+    confirm: [material, surfaceTreatment, strengthGrade]
+    severity: warning
+    message: 나비너트는 공구 없이 조일 수 있지만 강도 등급을 확인해야 한다
+  - id: hex_nut_for_wing_nut
+    type: substitutes
+    applies_to: HexNut
+    replaces: WingNut
+    same: [threadSize, pitch]
+    confirm: [material, surfaceTreatment, strengthGrade]
+    severity: warning
+    message: 육각너트는 나비너트를 대신할 수 있지만 조일 때 공구가 필요해진다

@@ -883,7 +883,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `ontology/properties.yaml` | 자료형(`string`·`decimal`·`concept`), 기준 단위, 단위 생략 시 기준 단위 간주(`assume_unit`), 값 체계, 형식 패턴, 값 형식 변환(`value_patterns`), 값 표(`lookup`: 다른 속성 값에 딸린 값 목록과 관례 기본값, KAN-104) | `length: {datatype: decimal, canonical_unit: mm, assume_unit: true}` |
 | `ontology/units.csv` | 물리 단위 변환표: 단위 표기, 차원, 기준 단위, 계수 | `length,inch,mm,25.4` |
 | `ontology/constraints.yaml` | 클래스별 속성 제약: 필수, 최소·최대, 등급 덮어쓰기(필드 단위 상속) | `Bolt: {length: {required: true, min: 3}}` |
-| `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`) | 길이 300 mm 초과면 경고(`length_over_300`) |
+| `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`)과 관계·특성 선언(유형 `mates_with`·`substitutes`·`class_trait`) | 길이 300 mm 초과면 경고(`length_over_300`), 볼트·너트는 호칭과 피치가 같아야 맞물린다(`bolt_nut`), 플랜지볼트가 볼트와 평와셔를 대신한다(`flange_bolt_for_bolt_washer`), 나비볼트는 공구가 필요 없다(`hand_tight_bolt_tool`) |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
 | `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `P-00000000001` |
@@ -891,7 +891,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.11.0
+version: 0.13.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -1095,6 +1095,14 @@ constraints:
 # ontology/rules.yaml
 rules:
   # m8_pitch(M8의 피치는 1.25 또는 1.0)는 KAN-104에서 properties.yaml pitch의 피치 표로 옮겼다(모든 규격을 같은 표로 검사)
+  - id: bolt_nut                   # 짝 규칙. 등록 검증에는 걸리지 않고 짝을 찾을 때 쓴다(bolt_washer·nut_washer는 호칭만 본다)
+    type: mates_with
+    applies_to: Bolt
+    with: Nut                      # 하위 분류(육각·나비 …)에도 적용된다
+    blocking: threadSize           # 값이 같아야 짝 후보
+    match: [pitch]                 # 후보 중 값까지 같아야 맞는다. 호칭이 같아도 피치가 다르면(보통·가는 나사) 어긋남
+    severity: warning
+    message: 볼트와 너트는 나사 규격과 피치가 같아야 맞물린다
   - id: length_over_300            # KAN-102: 300 mm 초과는 특수 규격. 막지 않고 확인을 요청한다(승인 가능)
     type: max_warn
     applies_to: Bolt
@@ -1301,7 +1309,7 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 | 식별·구분 | `(:Class)-[:KEY_PROPERTY {blocking, weight, tolerance, tolerance_type}]->(:Property)`, `(:Class)-[:DISTINGUISHED_BY]->(:Property)` | |
 | 개념 | `(:Concept {code, pref_label, selectable, is_none})-[:IN_SCHEME]->(:Scheme)`, `(:Concept)-[:BROADER]->(:Concept)` | |
 | 표기 | `(:Term {norm, text})-[:DENOTES]->(:Class \| :Concept \| :Property)` | |
-| 규칙 | `(:Rule {id, type, spec_json, severity, message})-[:APPLIES_TO]->(:Class)` | 유형별 필드는 `spec_json` |
+| 규칙 | `(:Rule {id, type, spec_json, severity, message})-[:APPLIES_TO]->(:Class)`, 두 분류 이상을 잇는 `mates_with`·`substitutes` 규칙은 `(:Rule)-[:WITH_CLASS]->(:Class)`가 더 있다 | 유형별 필드는 `spec_json`. `APPLIES_TO`는 규칙의 주인 분류(`applies_to`), `WITH_CLASS`는 그 규칙이 잇는 다른 분류다(`mates_with`의 `with`, `substitutes`의 `replaces`와 `absorbs`). `class_trait`은 `APPLIES_TO`만 있다. `mates_with`는 대칭이라 어느 쪽이 먼저인지는 뜻이 없고 `substitutes`는 방향이 있다(`applies_to`가 대신하는 쪽) |
 | 버전 | `(:OntologyVersion {version, hash, git_commit, git_dirty, compiler_version, snapshot, applied_at, applied_by, current})` | `snapshot`은 컴파일 결과 JSON. 옛 버전도 지우지 않는다. 볼륨을 잃어도 `git_commit`과 `compiler_version`으로 다시 컴파일해 해시로 확인할 수 있다 |
 | 제품 | `(:Part {part_no, created_at, updated_at, record_origin, created_by_review?, blocking_key, <속성값>})-[:INSTANCE_OF]->(:Class)` | 개념형 값도 코드 문자열로 노드 속성에 둔다(`material: "SUS304"`). `record_origin`은 이 품목을 만든 경로(`review`·`seed`·`import`, `src/registry/origin.py`의 `ORIGINS`. 예약 `origin`과 같은 목록)이고 `ON CREATE`로만 쓴다(CR-002). `created_by_review`는 `record_origin=review`일 때만 있는 ULID `review_id`이고, 시드·들여온 품목에는 이 속성이 없다(표지값을 두지 않는다). 메타 필드는 예약 키(10.1절 검사)뿐이라, 이전 명령도 `:Part`에 `migrated_at` 같은 표시를 쓰지 않는다. `blocking_key`는 아래 참고 |
 | 제품 값 | `(:Part)-[:HAS_VALUE {prop}]->(:Concept)` | 개념형 값의 그래프 탐색용. 노드 속성과 항상 같이 갱신 |
@@ -1396,7 +1404,10 @@ class OntologySource(Protocol):
 | 속성 간 | `cross_rule` | 규칙 플러그인 판정. `prop_key`는 규칙의 결과 쪽 속성 |
 | 명세 밖 | `unknown_property` | 값의 키가 현재 명세에 없음(`project()`의 `dropped`) |
 
-**규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다(예: `max_warn`은 값이 `max`를 넘으면 규칙 등급으로 알린다. 허용 범위 `out_of_range`와 별개로, 막지 않고 확인을 요청하는 기준). 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다.
+**규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다(예: `max_warn`은 값이 `max`를 넘으면 규칙 등급으로 알린다. 허용 범위 `out_of_range`와 별개로, 막지 않고 확인을 요청하는 기준). 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다. **관계·특성을 선언하는 규칙**(`DECLARATIVE = True`)은 품목 하나를 검증하지 않아 `evaluate`가 이슈를 내지 않고 컴파일러가 클래스의 `rules`에도 넣지 않는다. 이 유형은 `class_props`(분류별 필요 속성)·`other_classes`(규칙이 잇는 다른 분류)·`check`(속성 자료형)·`check_snapshot`(펼친 뒤 검사)·`schemes`(쓰는 개념 체계, lint W1에서 '쓰는 체계'로 센다)를 둘 수 있다.
+- **`mates_with`(짝)**: 두 분류(하위 분류 포함)가 맞물리는가. `blocking` 속성 값이 같아야 후보, `match` 속성까지 같아야 맞는다. 판정은 `judge`가 맞음 `fits`·어긋남 `mismatch`(다른 속성 목록)·알 수 없음 `unknown`(값 없는 속성 목록)·무관 `unrelated`로 하고, `partners`·`judge_pair`가 분류 계층을 따라 규칙을 찾는다.
+- **`class_trait`(분류의 특성)**: 부품 값이 아니라 분류 전체의 사실을 개념으로 선언한다. `trait`은 개념 체계(`function` 하중 분산·풀림 방지, `tool_requirement` 공구 필요·불필요), `values`는 그 체계의 개념이다. 하위 분류가 물려받고 가장 가까운 선언이 이긴다(`traits_of`). 같은 분류·체계의 선언이 둘이면 오류다.
+- **`substitutes`(대체)**: `applies_to`가 `replaces`를 대신한다(방향이 있다). `same`이 다르면 불가, `confirm`이 다르면 조건부, 두 분류의 특성(`class_trait`)이 다르면 조건부(예: 공구 필요 → 불필요). `absorbs`는 함께 없앨 수 있는 부품이고 **그 부품의 `function`을 대신하는 쪽도 가져야 한다**(컴파일러가 확인하므로 풀림방지·특수 와셔는 선언할 수 없다). `cover`는 크기를 덮는지 본다(플랜지 지름 ≥ 와셔 외경). 판정은 `judge_substitution`이 가능 `ok`·조건부 `conditional`·알 수 없음 `unknown`·불가 `no`와 이유 목록으로 하고, `replacements_for`·`replaceable_by`가 분류 계층을 따라 규칙을 찾는다.
 
 **버전 열람의 `OntologyCatalog`**(CR-007): 웹 API(A-29~A-32)만 주입받는 읽기 전용 Protocol이다(`src/registry/ontology/catalog.py`). 노드가 보는 `OntologySource`와 `RegistryContext`는 넓히지 않는다(원칙 2).
 

@@ -20,7 +20,7 @@ from registry.ontology.compiled import (
     EffectiveProperty,
     KeyProperty, TermEntry, TermTarget, content_hash,
 )
-from registry.ontology.rules.base import plugins, referenced_props, spec_model
+from registry.ontology.rules.base import class_props, is_declarative, plugins, referenced_props, snapshot_errors, spec_model
 from registry.ontology.spec import ClassSpec, RuleBase, SourceFiles, read_source
 from registry.ontology.terms import normalize_term
 
@@ -66,6 +66,7 @@ def compile_source(src: SourceFiles, *, issue_levels: Collection[str],
         raise CompileError(errors)
     warnings = _term_warnings(src)
     draft = CompiledOntology(version=src.meta.version, hash="", warnings=warnings, **_flatten(src, rules, errors))
+    errors += snapshot_errors(draft)  # 펼친 뒤에야 알 수 있는 규칙 검사(개념 체계·분류의 기능 등)
     result = lint(src, draft, new_classes=new_classes)
     if errors or result.errors:
         raise CompileError(errors, lint=result)
@@ -270,9 +271,15 @@ def _check_rules(src: SourceFiles, errors: list[str]) -> list[RuleBase]:
         ids.add(rule.id)
         if rule.applies_to not in src.classes:
             errors.append(f"rules.{rule.id}: applies_to {rule.applies_to!r} 클래스가 없다")
+        for code in class_props(rule):  # 두 분류 이상을 잇는 규칙(mates_with·substitutes)의 다른 분류
+            if code != rule.applies_to and code not in src.classes:
+                errors.append(f"rules.{rule.id}: 클래스 {code!r}이(가) 없다")
         for prop in referenced_props(rule):
             if prop not in src.properties:
                 errors.append(f"rules.{rule.id}: 속성 {prop!r}이(가) 없다")
+        check = getattr(plugins()[rule.type], "check", None)  # 속성 자료형을 아는 플러그인 검사
+        if check is not None:
+            errors.extend(f"rules.{rule.id}: {text}" for text in check(rule, src.properties))
         _check_rule_values(rule, src, concepts, errors)
         rules.append(rule)
     return rules
@@ -357,7 +364,8 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
     class_texts = _texts(src.terms, "class")
     rules_by_class: dict[str, list[str]] = defaultdict(list)
     for rule in rules:
-        rules_by_class[rule.applies_to].append(rule.id)
+        if not is_declarative(rule.type):  # 관계·특성을 선언하는 규칙은 등록 검증이 돌리지 않는다
+            rules_by_class[rule.applies_to].append(rule.id)
 
     built: dict[str, dict[str, Any]] = {}
     for code, cls in classes.items():
@@ -439,8 +447,8 @@ def _check_flattened(code: str, data: dict[str, Any], built: dict[str, dict[str,
             if prop not in data["properties"]:
                 errors.append(f"classes.{code}: 구분 속성 {prop}에 제약이 없다(constraints에 적는다)")
     for rule in rules:
-        if rule.applies_to == code:
-            for prop in referenced_props(rule):
+        if code in class_props(rule):
+            for prop in class_props(rule)[code]:
                 if prop not in data["properties"]:
                     errors.append(f"rules.{rule.id}: {prop}은(는) {code}의 속성이 아니다")
 
