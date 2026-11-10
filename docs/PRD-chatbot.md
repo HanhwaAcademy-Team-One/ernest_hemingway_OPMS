@@ -27,14 +27,26 @@ src/registry/chat/
     registry.py        # SkillRegistry
     guide.py           # site_guide
     parts.py           # class_tree, parts_list, part_detail, part_search
+    part_insight.py    # part_compare(부품 2~3개 비교), part_origin(부품 출처·이력)
+    part_stats.py      # part_stats(개수·속성 값별 분포)
     ontology.py        # ontology_schema, ontology_versions, ontology_proposals
+    ontology_search.py # ontology_search(용어 하나로 클래스·속성·개념 찾기. 색인 도우미를 ontology_rules와 함께 쓴다)
+    ontology_rules.py  # ontology_rules(클래스 하나의 필수 속성·허용 값·허용 범위·규칙)
+    ontology_graph.py  # 온톨로지 관계 그래프(순수 함수): 스키마 뷰에서 노드·간선을 만들고 이웃 확장·최단 경로를 계산한다. 확장 지점 EDGE_EXTRACTORS·RELATION_TYPE_LIST(KAN-118)
+    ontology_relations.py # ontology_relations(관계를 따라가며 연결 찾기: 이웃 모드·경로 모드·등록 부품 인스턴스 연결)
     progress.py        # review_queue, review_detail, documents, document_status
+    classfamily.py     # 클래스 묶음 해석(순수 함수): 용어 하나가 가리키는 클래스를 모두 모은다(KAN-118)
+    summary.py         # work_summary(클래스 하나·묶음의 처리 현황 정리: 검토 대기 건수·등록 부품 수)
+    links.py           # 이동 링크의 화면 조건(ChatLinkTarget.query) 허용 목록·조립(KAN-118)
+    activity.py        # review_activity (작업 내역: 결정 이력을 기간·검토자·행동으로)
+    when.py            # 날짜 조건 스킬의 공통 도구(PeriodArgs, 문서 목록 훑기)
     navigate.py        # open_screen (화면 하나로 이동하는 링크를 정확히 하나 만든다)
   guide_data.py        # data/chat/site_guide.yaml 로더(사람이 검토한 안내)
   planning.py          # ChatPlan 스키마, 계획 호출·검증·재시도
   answering.py         # ChatAnswerDraft 스키마, 답 호출, 코드 문장(fallback)
   verify.py            # 답 문장의 값 대조(순수 함수)
   korean.py            # 이름·번호 뒤 조사 고르기(예요/이에요, 은/는, 을/를. 받침으로 정한다)
+  period.py            # 날짜 범위 해석(순수 함수): period·date_from·date_to → 현지 날짜 경계의 UTC 범위, 현지 시각 표시, <today> 원소(KAN-118)
   llm.py               # 챗봇 전용 모델 팩토리, 호출 config(tags)
   tracing.py           # 마스킹(순수 함수) + LangSmith 연결
   service.py           # ChatService.ask(ChatAskIn) → ChatAskOut
@@ -63,6 +75,10 @@ CHAT_QUESTION_MAX = 300
 CHAT_HISTORY_TURNS_MAX = 3
 CHAT_SKILLS_MAX = 5            # 한 질문에 부르는 스킬 수의 계약상 최댓값. 실제 값은 chat_settings.yaml
 CHAT_REFERENCES_MAX = 50
+CHAT_QUERY_KEYS_MAX = 4        # ChatLinkTarget.query의 키 수 상한
+CHAT_QUERY_KEY_PATTERN = r"^[a-z_]{1,16}$"           # query 키: 소문자·밑줄 1~16자
+CHAT_QUERY_VALUE_MAX = 64
+CHAT_QUERY_VALUE_PATTERN = r"^[A-Za-z0-9_.-]*$"      # query 값: 영숫자·밑줄·점·하이픈, 64자 이하(공백·한글·&·=·/·# 불가)
 
 ChatSourceKind = Literal[
     "registry_state",    # 검토·문서·작업 진행 상태
@@ -123,6 +139,8 @@ class ChatReference(ContractModel):
 class ChatLinkTarget(ContractModel):
     screen: ChatScreen
     id: str | None = None   # 목록 화면이면 null
+    # 목록 화면에 걸 조건(KAN-118, 하위 호환 추가). 없으면 null. 서버 값이라도 웹이 다시 검증한다(아래 규칙)
+    query: dict[ChatQueryKey, ChatQueryValue] | None = Field(default=None, max_length=CHAT_QUERY_KEYS_MAX)
 
 
 class ChatLink(ContractModel):
@@ -165,6 +183,11 @@ class ChatAskOut(ContractModel):
     # (옛 규칙 (4) "environment != production이면 NON_PRODUCTION_DATA 경고 필수"는 11/10에 없앴다. environment 필드는 그대로 둔다)
 ```
 
+`ChatLinkTarget.query` 규칙(KAN-118, 사용자 요구 11/10 "오류 해결 필요 건 보여줘가 조건 검색이 되지 않는다"): **계약 버전 "5"를 유지**한다(새 선택 필드 하나만 더하는 하위 호환 추가이고 옛 예시가 그대로 통과한다. 예시 `ChatAskOut.navigate_filtered`가 더해졌다).
+- 키는 `^[a-z_]{1,16}$`, 값은 문자열 `^[A-Za-z0-9_.-]*$` 64자 이하, 키는 4개까지다. JSON Schema 패턴은 공백 클래스·유니코드 속성·전후방 탐색을 쓰지 않는다. `navigate`가 `links`의 target과 같다는 검사(위 validator (3))는 query까지 포함해 비교한다(query만 다르면 다른 target이다).
+- 서버(`chat/skills/links.py`의 `SCREEN_QUERY_RULES`)가 화면마다 **싣을 수 있는 키·값의 허용 목록**을 한 곳에 둔다: `review_queue`는 `tab`(`QueueTab`)·`group`(`QueueGroup`)·`class`(클래스 코드 `^[A-Za-z0-9_]{1,64}$`)·`order`(`QueueOrder`), `documents`는 `status`(보류 `needs_review`를 뺀 `DocStatus`: 화면에 필터가 없다). 화면이 실제로 읽는 키만 있다. 키 선언 순서가 곧 query의 키 순서다(같은 대상이 항상 같은 JSON). 허용 값 표는 웹 쪽 표(`pages/queue/query.ts`, `DocsView.tsx`)와 같아야 하고 시험이 맞춰 본다.
+- 링크는 스킬이 적용한 조건이 **전부** 주소 매개변수로 표현될 때만 query를 싣는다. 하나라도 표현하지 못하면(제안 상태·중복 후보·차단 오류·저장분·파일명·날짜·묶음 여럿처럼 코드가 행마다 거른 조건) **query 없는 목록 링크**만 낸다(일부만 실으면 화면이 답보다 넓은 결과를 보인다). 허용 목록에 없는 키·값이 있으면 query를 만들지 않는다.
+
 규칙:
 - 요청·응답에 모델 이름, 프롬프트, LLM 원문, Cypher, 원시 JSON, 응답 시간·비용을 싣지 않는다.
 - `ChatAskIn.history`는 질문과 서버가 발행한 참조값만 받는다. 앞 답 문장·임의 params를 받지 않는다. 참조값은 사용할 때 다시 조회·검사한다.
@@ -178,6 +201,7 @@ class ChatAskOut(ContractModel):
 ```yaml
 # 챗봇(KAN-110, D33) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
 agent_name: 다랑이            # 챗봇 에이전트 이름(1~20자, 줄바꿈·제어 문자 금지). 인사·자기소개·프롬프트({agent_name})가 읽는다. 웹 상수(chatBrand.ts)와 같아야 한다(시험이 맞춰 본다)
+timezone: Asia/Seoul          # 날짜 질문("어제"·"지난주")의 현지 날짜 경계. IANA 시간대 이름(ZoneInfo로 검증). 서버 시각은 UTC이고 이 시간대의 0시를 경계로 비교한다
 enabled: true                 # 끄는 스위치. 기본 켜짐
 environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
 model:
@@ -201,6 +225,10 @@ skills:
   default_max_rows: 20
   default_timeout_seconds: 5
   default_cache_ttl_seconds: 0
+  filter_scan_rows: 400       # 조건을 코드로 걸러 낼 때(검토 대기·문서 목록의 날짜·파일명) 읽는 행 수 상한. 넘으면 일부만 조회했다고 알린다
+  history_scan_reviews: 200   # review_activity가 결정 이력을 건별로 읽는 검토 건 수 상한(최근 업로드한 건 앞쪽부터). 넘으면 앞쪽 N건 안에서만 찾았다고 알린다
+  relation_max_depth: 5       # ontology_relations가 관계를 따라가는 단계 수 상한. 질문이 더 깊게 요청해도 이 값으로 줄인다(데모의 SUS304 → 육각볼트가 4걸음이라 5로 둔다)
+  relation_max_nodes: 500     # ontology_relations가 한 번에 훑는 항목(노드) 수 상한. 넘으면 탐색을 멈추고 한도에 닿았다고 알린다
 tracing:
   enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
   project: parts-registry-chat
@@ -208,6 +236,8 @@ tracing:
 ```
 
 `agent_name`(사용자 요구 11/10: "챗봇 에이전트의 이름은 다랑이")은 코드·프롬프트 본문에 박지 않고 이 설정에서만 읽는다(`ChatSettings.agent_name`, 1~20자, 줄바꿈·제어 문자·앞뒤 공백 거절). 서버 코드 문장(인사·범위 밖 안내)과 프롬프트 변수 `{agent_name}`, 데모 가짜 LLM의 답이 이 값을 쓰고, 웹은 같은 값을 `web/src/components/chat/chatBrand.ts`의 `CHAT_AGENT_NAME` 상수로 둔다(두 값이 같은지는 `tests/unit/test_chat_settings.py`가 `chatBrand.ts`를 읽어 맞춰 본다). 이름 뒤 조사(예요/이에요, 은/는)는 `chat/korean.py`가 받침으로 고른다.
+
+`timezone`(사용자 요구 11/10: "업로드 일시에 대한 질문이 안 된다")은 "어제"·"지난주" 같은 날짜 질문의 경계를 정한다. 서버가 주는 시각은 UTC ISO 문자열이므로 코드(`chat/period.py`)가 **현지 날짜 0시를 UTC로 바꿔** 비교한다(날짜 계산을 LLM에 맡기지 않는다). `ChatSettings.timezone`은 `ZoneInfo`로 유효성을 검증하고(`tzdata`는 이미 설치돼 있다) 모르는 이름은 시작할 때 거절하며, `ChatSettings.zone`이 `ZoneInfo`를 준다. `skills.history_scan_reviews`는 작업 내역 스킬이 건별 이력을 읽는 검토 건 수의 상한(ge=1)이다. `skills.relation_max_depth`·`skills.relation_max_nodes`(ge=1, 사용자 요구 11/10 "온톨로지를 참조해 관계를 추적한 답")는 관계 추적 스킬 `ontology_relations`가 따라가는 단계 수와 한 번에 훑는 항목 수의 상한이다. 깊이 상한은 질문이 더 깊게 요청해도 이 값으로 줄이고(줄였다는 사실을 답에 싣는다), 노드 상한에 닿으면 탐색을 멈추고 `TRUNCATED_RESULT`로 알린다. 5는 지금 온톨로지에서 가장 먼 의미 있는 경로(개념 SUS304 → 개념 체계 → 속성 → 클래스 → 하위 클래스, 4걸음)를 덮는 값이고, 온톨로지에 관계 정의가 늘어 더 먼 경로가 필요해지면 평가로 확인한 뒤 이 값만 바꾼다.
 
 교차 검증: `max_skills_per_question <= CHAT_SKILLS_MAX`, `question_max_chars <= CHAT_QUESTION_MAX`, `history_turns <= CHAT_HISTORY_TURNS_MAX`, `queue_size >= 0`, `question_timeout_seconds > request_timeout_seconds` 아님(질문 제한 시간이 모델 요청 시간 이상이어야 한다). `.env.example`에 `CHAT_LLM_MODEL=openai:gpt-6-luna`를 더한다.
 
@@ -224,6 +254,7 @@ class ChatReadSource(Protocol):
     def review_detail(self, review_id: str) -> DraftView | None: ...
     def documents(self, *, status: str | None, plan_state: str | None, page: int, size: int) -> DocumentPage: ...
     def document(self, doc_id: str) -> DocumentView | None: ...
+    def review_history(self, review_id: str) -> ReviewHistoryView | None: ...  # 검토 건 하나의 결정 이력(A-20, KAN-118). 못 찾으면 None
     def split(self, doc_id: str) -> SplitProposalView | None: ...
     def parts(self, *, q: str | None, class_code: str | None, page: int, size: int) -> PartPage: ...
     def part(self, part_no: str) -> PartView | None: ...
@@ -254,7 +285,14 @@ class SkillContext:
     source: ChatReadSource
     environment: ChatEnvironment
     max_rows: int
-    now: Callable[[], datetime]                  # observed_at용. 테스트에서 고정한다
+    now: Callable[[], datetime]                  # observed_at·날짜 질문의 '오늘'. 테스트에서 고정한다
+    filter_scan_rows: int | None = None          # 조건을 코드로 걸러 낼 때 읽는 행 수 상한(settings.skills.filter_scan_rows)
+    timezone: tzinfo = UTC                       # 날짜 경계·표시 시각의 시간대(settings.timezone, ZoneInfo). KAN-118
+    preview_rows: int | None = None              # 사실 한 줄이 미리 보여 주는 행 수(settings.call.answer_preview_rows)
+    preview_facts: int | None = None             # 사실 한 줄이 미리 보여 주는 항목 수(settings.call.answer_preview_facts)
+    history_scan_reviews: int | None = None      # 결정 이력을 건별로 읽는 검토 건 수 상한(settings.skills.history_scan_reviews)
+    relation_max_depth: int | None = None        # 관계 추적의 단계 수 상한(settings.skills.relation_max_depth). None이면 요청한 깊이 그대로. KAN-118
+    relation_max_nodes: int | None = None        # 관계 추적이 훑는 항목(노드) 수 상한(settings.skills.relation_max_nodes). None이면 스키마 전체
 
 @dataclass(frozen=True)
 class SkillResult:
@@ -289,23 +327,39 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
 - 링크는 대상의 존재를 `ChatReadSource`로 확인한 경우에만 만든다. 식별자는 ULID(review_id·doc_id)다.
 - 문서 원문 전체, 원본 바이트, 내부 체크포인트, 운영 DB 원시 행, 문서에서 읽은 협력사 품번은 결과에 넣지 않는다. 온톨로지 제안 문장(라벨·정의·표기)은 화면에 보이는 답에만 쓴다.
 
-**1차 스킬 13개** (id: 인자 → 내용). 등록 순서가 곧 예시 질문(`suggestion`)의 순서다.
+**스킬 21개** (id: 인자 → 내용. 1차 13개 + 작업 내역 `review_activity` + DB·Neo4j·온톨로지 활용 5개 + 클래스 처리 현황 `work_summary` + 관계 추적 `ontology_relations`, KAN-118). 등록 순서가 곧 예시 질문(`suggestion`)의 순서다:
+`site_guide`, `review_queue`, `review_detail`, `class_tree`, `work_summary`, `part_search`, `part_detail`, `parts_list`, `part_compare`, `part_stats`, `part_origin`, `documents`, `document_status`, `review_activity`, `ontology_schema`, `ontology_search`, `ontology_rules`, `ontology_relations`, `ontology_versions`, `ontology_proposals`, `open_screen`. 새 스킬은 관련 스킬 바로 뒤에 둔다(부품 스킬 뒤에 부품 활용 3개, `ontology_schema` 뒤에 온톨로지 2개, `ontology_rules` 뒤에 `ontology_relations`, `class_tree` 뒤에 `work_summary`). 같은 부류의 스킬끼리 헷갈리지 않도록 계획 프롬프트(`chat_plan` 규칙 13~17)가 쌍마다 고르는 기준을 적는다: `part_detail`↔`part_compare`↔`part_origin`, `parts_list`↔`part_search`↔`part_stats`, `ontology_schema`↔`ontology_search`↔`ontology_rules`↔`ontology_relations`(여러 단계 연결을 묻는 질문만 관계 추적), `documents`↔`review_queue`↔`review_activity`, `work_summary`↔`review_queue`↔`class_tree`↔`part_stats`(규칙 17).
 
 | id | 인자 | 내용 |
 |---|---|---|
 | `site_guide` | `item_ids: list[str]` (안내 항목 id, ≤5) | `data/chat/site_guide.yaml`의 사람이 검토한 안내. 링크는 화면 목록 |
 | `class_tree` | `class_code?` | 클래스 계층과 등록 부품 수 |
+| `work_summary` | `term`(클래스 이름·코드·별칭 하나. '내용 정리' 같은 말은 뺀다) | 클래스 하나(묶음)의 현재 처리 현황을 한 번에 정리한다("볼트 내용 정리해줘", "너트 작업 정리해줘", "와셔 현황 알려줘"). 용어가 여러 클래스에 걸쳐도(볼트 = 육각볼트·육각플랜지볼트 …) **되묻지 않고** 한 묶음으로 센다(`classfamily.py`: 코드·이름을 대소문자·공백 무시로 맞추고, 다른 일치 클래스의 하위가 아닌 **최상위 일치 클래스**만 root로 남긴다. root끼리는 겹치지 않아 합산이 중복되지 않는다). 읽는 것: `ChatReadSource.classes()`(클래스 트리와 `part_count`)와 root마다 `review_queue(class_code)`의 집계(클래스 필터 뒤, 탭·묶음 필터 앞) — 새 Protocol 함수가 없다. 사실: "대상 클래스", "하위 포함 클래스 수", "검토 대기 전체 건수", "승인 가능 탭 건수", "조치 필요 탭 건수", "묶음별 검토 대기 건수"(0이 아닌 묶음만, 건수 내림차순), "등록 부품 수"(root의 `part_count` 합. 하위 포함이라 root끼리만 더한다), 어느 클래스에도 속하지 않은 검토 대기 건수가 있으면 따로("위 건수에 포함하지 않음"), "집계에서 빠진 것"(문서 처리 상태). 서버가 센 값의 합일 뿐 새로 판단하지 않는다. 헤드라인 "볼트 관련 처리 현황은 검토 대기 7건, 등록 부품 3개예요."(대기·부품이 모두 0이면 "지금 처리할 건이 없어요"). 못 찾으면 `empty`+"클래스 계층 알려줘" 안내(되묻지 않는다). 일치한 root가 `max_rows`보다 많으면 앞쪽만 세고 "이상"·`TRUNCATED_RESULT`로 알린다. **링크**: 검토 대기가 1건 이상이고 일치한 root가 **정확히 하나**면 `review_queue`에 `{class: <root 코드>}` query를 실어 "볼트 검토 대기 보기"(필터된 화면), root가 여럿이면 query 없는 `review_queue`, 0건이면 링크 없음. **한계**: 클래스별 **문서 처리 상태**(업로드됨·처리 중·실패 등)는 세지 않는다 — 문서 목록·문서 뷰에 클래스 칸이 없다(분류는 검토 건 상세에만 있다). 빠졌음을 사실 한 줄로 밝힌다(개선안은 [개정 결정](changes/KAN-110-chatbot-decisions.md) §12) |
 | `parts_list` | `q?`, `class_code?`, `page=1` | 등록 부품 목록(텍스트·클래스) |
 | `part_detail` | `part_no` | 부품 상세, 링크 `part` |
 | `part_search` | `class_code`, `criteria: list[{property, value, unit?}]` | 속성 조건 검색(`PartSearchIn`로 변환, 서버가 정규화·판정) |
+| `part_compare` | `part_nos: list[str]`(우리 회사 품번 2~3개, 같은 품번은 한 번만 센다) | 부품 2~3개의 등록 속성을 **속성 코드 키**로 나란히 맞춰 같은 속성·다른 속성을 알려 준다(`ChatReadSource.part`만 읽는다). 서버가 정규화한 값(`value`·`unit`)이 모두 같고 모든 부품에 있으면 같음, 한 부품에만 있으면 다름(칸에 "없음"). 새 판단·추천은 하지 않는다. 사실: "비교한 부품"(`A ↔ B`), "비교한 속성 수", "같은 속성 수", "다른 속성 수", 클래스가 다르면 "클래스"(`이름 (코드) ↔ 이름 (코드)`), 다른 속성마다 `속성: 값 ↔ 값`(미리 보기 수 `answer_preview_facts`, 나머지는 "외 N개"). 표는 다른 속성을 앞에 둔다. 한 품번이라도 없으면 `empty`+없는 품번, 같은 품번만 2개 이상 주면 `empty`. 링크: 품번마다 `part`(방금 읽어 존재를 확인한 것) |
+| `part_stats` | `class_code?`, `group_by?`(속성 코드·이름), `criteria?`(`part_search`와 같은 모양) | 등록 부품의 개수와 분포. 집계 전용 읽기 통로가 없어 기존 함수로 센다: 속성·조건이 없으면 클래스 트리의 부품 수로 리프 클래스별 개수, 조건만 있으면 `search_parts`의 total, **개념 속성**이면 선택 가능한 개념마다 `search_parts`(같음 조건 추가)의 total(정확. 선택지는 `max_rows`개까지), **그 밖의 속성**(문자열·수치)이면 부품 목록을 `filter_scan_rows`건까지 훑어 `part()`로 값을 읽어 센다(상한에 닿으면 "N개 이상"과 `TRUNCATED_RESULT`). 속성·조건을 쓰려면 클래스를 알아야 하고(최상위 클래스가 하나면 그것), 못 정하면 `ambiguous`+후보 클래스. 속성 이름은 입력을 `search_properties` 목록과 맞춰 정하고 값은 서버가 정규화한 표시값을 그대로 센다. 사실: "조건에 맞는 등록 부품 수", "값별 개수"(`SUS304: 2개 · SCM435: 1개`, 개수 내림차순) 또는 "클래스별 개수"(`육각볼트: 2개 · 육각플랜지볼트: 1개`) |
+| `part_origin` | `part_no` | 부품 하나가 어떻게 등록됐는지: 등록 시각, 등록 방식(`origin`: 검토 건 승인·시드 적재·기존 품목 가져오기), 생성 검토 건(`created_by_review` → `review_detail`로 **존재를 확인한 경우에만** 표시 번호와 링크 `review`), 연결 문서 수와 표. **협력사 품번은 값·협력사 이름을 싣지 않고 개수와 연결 방식별 개수만** 낸다(원칙 16). 링크 `part`(·`review`) |
 | `ontology_schema` | `class_code?`, `version?` | 클래스·속성·개념 설명 |
+| `ontology_search` | `term`(핵심 용어 하나), `kinds?`(class·property·concept), `version?`, `page=1` | 용어 하나로 클래스·속성·개념(값 코드)을 한꺼번에 찾는다. 코드·이름·영문 이름·**별칭**(스키마의 표기 표)과 맞춰 보고 정확 일치(대소문자·공백·구두점 무시)가 먼저, 그다음 부분 일치다. 여럿이어도 `ambiguous`가 아니라 종류별로 묶어 모두 보여 준다(검색이므로). 사실: 종류별 일치 수, 일치한 항목의 소속(개념의 체계·쓰는 속성·상위·하위 개념, 클래스의 상위·하위·등록 부품 수, 속성의 자료형·쓰는 클래스·필수 여부), 검색어, 스키마 버전. 못 찾으면 `empty`+다른 표기 안내. 반영된 현재 스키마(`ontology_schema(version)`)만 보고 온톨로지 제안 문장은 다루지 않는다(원칙 16). 링크 `ontology_version` |
+| `ontology_rules` | `class_code`(코드·이름·별칭), `property?`(코드·이름), `version?` | 클래스 하나의 규칙을 규칙 중심으로 정리한다: 필수·선택 속성, 속성별 허용 범위·허용 값(개념)·단위, 적용되는 검증 규칙(`SchemaRuleView`). `property`를 주면 그 속성 하나의 규칙만 본다. `ontology_schema`의 클래스 상세와 같은 읽기 함수를 쓰되 채팅이 표를 그리지 않으므로 핵심 값(필수·선택 속성 목록, 허용 범위·허용 값, 규칙 문장)을 한 줄 사실로 먼저 낸다. 클래스를 하나로 못 정하면 `ambiguous`+후보 클래스, 클래스에 없는 속성이면 `empty`+그 클래스의 속성 목록. 정의·개요처럼 스키마 개요에 가까운 내용은 `ontology_schema`가 맡는다. 링크 `ontology_version` |
+| `ontology_relations` | `start`(용어 하나), `end?`(있으면 경로 모드), `relations?`(관계 종류 거르기: 코드·한국어 이름·동의어, ≤관계 종류 수), `direction=both`(out·in·both), `depth?`, `start_kind?`·`end_kind?`(class·property·concept·scheme·rule), `version?` | 온톨로지 관계를 따라가며 연결을 찾는다(사용자 요구 11/10). **읽기 통로는 `ontology_schema(version)` 한 번**이고 `ontology_graph.build_graph`가 스키마 뷰에서 그래프(노드: 클래스·속성·개념·개념 체계·규칙, 간선: 관계 9종)를 만든다. 관계 9종은 스키마 뷰에서 실제로 읽을 수 있는 것만이다: `subclass_of`·`broader`·`in_scheme`·`uses_scheme`·`has_property`·`key_property`·`distinguished_by`·`applies_to`·`rule_property`(표는 `docs/changes/KAN-110-chatbot-ontology-relations.md`). 도메인 관계(호환 등)는 온톨로지에 정의가 없어 추측하지 않는다. **이웃 모드**(`end` 없음): `start`에서 `depth`(기본 2, 설정 상한 안)단계까지 관계 종류별·단계별 사실(`N단계 <관계>`)과 표 "연결된 항목". **경로 모드**(`end` 있음): 최단 경로(같은 길이 경로는 미리 보기 수까지)를 `A → (관계) → B → …` 한 줄 사슬 사실로. 못 찾으면 `empty`+"깊이 N단계 안에서 연결을 찾지 못했어요(연결이 없다는 뜻은 아니에요)"로 단정하지 않는다. 용어는 `ontology_search`의 색인 도우미로 코드·이름·별칭에 맞추고 여럿이면 `ambiguous`+후보 표(`start_kind`·`end_kind`로 다시 묻는다). **인스턴스 연결(선택)**: 끝 항목이 개념이면 그 값을 쓰는 등록 부품 수·예시 품번(`search_parts` 같음 조건, 호출 수는 `max_rows`까지), 클래스면 등록 부품 수(`classes`)를 덧붙이고 조회가 실패하면 그 사실만 빼고 `PARTIAL_FAILURE` 경고를 낸다. 깊이는 `SkillContext.relation_max_depth`, 훑는 항목 수는 `relation_max_nodes`로 막는다(원칙 1·16: 이름으로 분기하지 않고 온톨로지 제안 문장은 다루지 않는다). 링크 `ontology_version`(·`part`·`parts`) |
 | `ontology_versions` | `version?`, `page=1` | 버전 목록·단건 |
 | `ontology_proposals` | `status?`, `page=1` | 제안 목록(제안 문장은 화면에만) |
-| `review_queue` | `group?`, `class_code?`, `page=1` | 검토 대기 건수와 목록 정리, 링크 `review_queue` |
+| `review_queue` | `group?`·`groups?`(묶음, OR), `class_code?`, `proposal_include?`·`proposal_exclude?`, `has_duplicate_candidates?`·`has_blocking_errors?`·`has_pending_edits?`, `filename_contains?`, `page=1` | 검토 대기 건수와 목록 정리. 조건을 **한 번의 호출에 AND로 조합**한다(복합 조건). 묶음 하나(또는 한 탭의 묶음 전부)와 클래스는 서버가 거르고, 나머지는 코드가 행마다 거른다(`filter_scan_rows`). **링크 정책(KAN-118, 사용자 요구 11/10)**: 화면이 표현할 수 있는 조건(`tab`·`group`·`class`, 코드가 행마다 거른 조건이 없을 때)이 있으면 **맞는 건이 한 건이어도** 그 조건이 걸린 `review_queue` 링크(query, 라벨 "오류 해결 필요 건 보기")를 낸다(한 건의 상세로 보내지 않는다: "오류 해결 필요 건 보여줘"가 조건 검색이 되게). 조건이 없거나 화면이 표현하지 못하는 조건(제안 상태·중복 후보·파일명·묶음 여럿 …)이면 기존 규칙이다: 한 건이면 그 `review`(ULID), 여럿이면 query 없는 `review_queue`. 0건이면 링크 없음 |
 | `review_detail` | `review_ref` | 검토 건 상태·이슈·승인 가능 여부·차단 사유·허용 조치, 링크 `review` |
-| `documents` | `status?`, `plan_state?`, `page=1` | 문서 목록과 처리 상태 |
+| `documents` | `status?`, `plan_state?`, `period?` 또는 `date_from?`·`date_to?`(**업로드 시각** 기준), `filename_contains?`, `page=1` | 문서 목록과 처리 상태. 날짜·파일명 조건이 없으면 서버의 쪽을 그대로 쓴다. 있으면 문서를 **최신 업로드순**으로 `skills.filter_scan_rows`행까지 훑어 코드가 거르고, 범위 시작보다 오래된 행이 나오면 **조기 종료**한다. 사실: "조회 기간", "조건에 맞는 문서 수", "업로드한 문서"(`doc-0011(spec_11.md, 검토 대기), … 외 N건`, 미리 보기 수는 `answer_preview_rows`), 상태별 건수(있는 상태만). 상한에 닿아 다 읽지 못했으면 `TRUNCATED_RESULT`와 "N건 이상"/"일부만 조회했어요"를 낸다(0건이어도 "없다"고 단정하지 않는다). 헤드라인 "어제(2026-11-09) 업로드한 문서는 3건이에요." |
 | `document_status` | `doc_ref` | 문서 한 건: 단계·실패 사유·분할안(plan_state, 후보 목록, 추천·대안·허용 조치), 링크 `documents`·`document_split` |
+| `review_activity` | `period?` 또는 `date_from?`·`date_to?`(**결정 시각** 기준, 모두 생략하면 전체 기간), `reviewer?`, `action?`(approve·reject·edit·set_class·recheck·auto_hold), `outcome?`(applied·returned·not_applied·pending·failed), `page=1` | 작업 내역(KAN-118): 검토 건의 결정 이력을 날짜·검토자·행동으로 찾는다. "승인된 건" = `action approve` + `outcome applied`, "검토자 X의 작업 내용" = `reviewer X`(대소문자 무시, **정확 일치가 있으면 그 이름만, 없으면 부분 일치**). 사실(이 순서): "조회 기간", "작업 건수", "해당 검토 건"(`rv-0003, rv-0005 외 N건`), "검토자별 건수"(상위 `answer_preview_facts`명 + "외 N명"), "행동별 건수"("승인 2건, 반려 1건"). 표에는 시각(현지, 첫 열)·검토 번호·검토자·행동·결과. 링크는 맞는 검토 건이 하나면 `review`(ULID), 여럿이면 `documents`. **검토자 이름과 메모는 사람이 입력한 신뢰할 수 없는 문자열이라 `comment`·`edits`·`discarded_edits`는 결과에 넣지 않고, 이름은 facts·표 셀의 텍스트로만 나간다**(링크·참조에 쓰지 않는다). 구현·한계는 아래 "날짜 처리" 참고 |
 | `open_screen` | `screen`, `ref?` | 화면 하나를 여는 링크를 **정확히 하나** 만든다(KAN-118). `screen`은 `upload`(메인·홈·처음·업로드)·`review_queue`·`documents`·`parts`·`ontology_versions`·`ontology_proposals`(목록, `ref` 없이 바로 링크)와 `review`·`document_split`·`part`·`ontology_version`·`ontology_proposal`(상세, `ref`는 review_ref·doc_ref·part_no·version·proposal_id). 상세는 `ChatReadSource`로 **존재를 확인한 경우에만** 링크를 만든다(없으면 `empty`+이유, `ref`가 없으면 `ambiguous`로 되묻기). 표시 번호는 resolve로 ULID로 바꿔서만 링크에 쓴다(원칙 13). 결과는 사실 하나("이동 대상: 검토 대기")와 링크 하나, 출처 하나(`system_policy:open_screen` 또는 대상의 종류)다 |
+
+**날짜 처리**(사용자 요구 11/10: "업로드 일시에 대한 질문이 안 된다. '어제 업로드한 내용 알려줘', '어제 승인된 건에 대해 알려줘', '어제 검토자 누구의 작업내용을 알려줘'"). 날짜 계산은 LLM이 아니라 `chat/period.py`의 순수 함수가 한다.
+- **입력**: `documents`와 `review_activity`는 `period`(today·yesterday·last_7_days·last_30_days·this_week·last_week·this_month·last_month. 한국어 동의어는 필드 설명에 쓴다: 어제·오늘·최근 일주일·지난주·이번 달 …) **또는** `date_from`/`date_to`(ISO `YYYY-MM-DD`, 양끝 포함, `date_from`만 주면 그 하루)를 받는다. 함께 주거나 `date_to`만 주거나 없는 달력 날짜(2월 30일)·거꾸로 된 순서는 인자 검증이 거절한다(`SkillArgsInvalid`).
+- **해석**: `resolve_period(period, date_from, date_to, now, tz) -> DateRange(start_utc, end_utc_exclusive, label_text, phrase)`. `tz`는 설정의 `timezone`이고 **현지 날짜 0시**를 UTC로 바꿔 서버 시각(UTC ISO 문자열)과 비교한다(`[start, end)`). 주는 월요일에 시작하고 이번 주·이번 달은 오늘까지, `last_7_days`·`last_30_days`는 오늘을 포함한다. 라벨은 "2026-11-09(어제)"·"2026-11-03 ~ 2026-11-09"이고 헤드라인 앞머리는 "어제(2026-11-09)"다(값 대조가 날짜 표기를 막지 않게 라벨·헤드라인·사실에 같은 표기를 둔다). 표시용 시각은 현지 "11-09 14:32"(현지로 올해가 아니면 연도 포함)다. DST·월말·연말 경계는 시험이 고정한다.
+- **`<today>` 블록**: 계획 프롬프트에 `[{"today": "2026-11-10", "weekday": "화", "timezone": "Asia/Seoul"}]`(JSON 배열)을 싣는다. 서비스의 시계(`ChatService.clock`)와 설정으로 채우고, 연도 없는 날짜("11월 9일")를 `date_from`으로 바꿀 때만 쓴다(날짜 계산은 `period`를 우선 쓰게 지시한다). 데이터로 읽는 블록이며 사실로 쓰지 않는다.
+- **`documents`의 업로드 날짜 조건**: 문서 목록(`ChatReadSource.documents`)은 날짜 필터 없이 최신 업로드순이다. 쪽을 넘기며 `filter_scan_rows`행까지 읽어 범위 안의 행만 모으고, 범위 시작보다 오래된 행이 나오면 멈춘다. 상한에 닿았는데 행이 남았으면 불완전한 결과로 알린다.
+- **`review_activity`의 이력 스캔(한계 있음)**: 전체 결정 이력을 날짜·검토자로 조회하는 읽기 통로(API)는 없다(OpsRepo Protocol 변경은 승인 사항이라 이번 범위 밖). 그래서 ① 문서 목록을 최신 업로드순으로 `filter_scan_rows`행까지 훑어, ② 결정이 있으면 검토 건이 갱신되므로 `updated_at`이 범위 시작 이후인 검토 건(후보의 상위집합)만 모으고, ③ 후보 수를 `history_scan_reviews`로 자른 뒤 건별로 `ChatReadSource.review_history`(A-20과 같은 `history_view`)를 읽어 `decided_at`이 범위 안이고 인자 조건에 맞는 항목을 모은다. **오래전에 업로드된 문서의 이력은 놓칠 수 있고, 상한에 닿으면 놓친 것이 있을 수 있다.** 그때는 "최근 업로드한 검토 건 앞쪽 N건 안에서만 찾았어요"를 `TRUNCATED_RESULT` 경고·사유·"N건 이상"으로 정직하게 낸다(0건이어도 "없다"고 단정하지 않는다). 개선안(OpsRepo에 기간·검토자 조회 추가)은 [개정 결정](changes/KAN-110-chatbot-decisions.md) §12에 있다.
 
 ## 6. 서비스 흐름 {#chat-service}
 
@@ -322,7 +376,7 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
        calls: list[SkillCall]           # intent=="skills"일 때만 비어 있지 않다
        wants_navigation: bool           # 사용자가 "열어줘·이동해줘"처럼 명시적으로 이동을 요청했는가
    ```
-   프롬프트의 블록(질문, 최근 대화, 스킬 카탈로그)은 **JSON 배열로만** 넣는다(원칙 16). 코드가 검증한다: 알 수 없는 `skill_id`, 인자 검증 실패, 호출 수 > `max_skills_per_question`은 오류 목록을 붙여 `plan_retries`번 다시 묻고, 그래도 안 되면 `outcome="error"`(코드 문장). `intent`가 `chitchat`(인사·감사·안부·챗봇이 무엇을 하는지 묻는 말·가벼운 잡담)이면 `outcome="found"`(조회는 없지만 정상 답. `skill_ids`·facts·tables는 비어 있다), `unsupported`(쓰기 요청·날씨·가격·시스템 밖 질문)면 `outcome="unsupported"`, `clarify`면 `outcome="ambiguous"`다. `clarify`의 문장은 코드가 만들고, `chitchat`·`unsupported`의 문장은 아래 4단계의 대화 답이다.
+   프롬프트의 블록(질문, 오늘 날짜 `<today>`, 최근 대화, 스킬 카탈로그)은 **JSON 배열로만** 넣는다(원칙 16). `<today>`는 서비스의 시계와 설정의 `timezone`으로 코드가 채운다(위 "날짜 처리"). 코드가 검증한다: 알 수 없는 `skill_id`, 인자 검증 실패, 호출 수 > `max_skills_per_question`은 오류 목록을 붙여 `plan_retries`번 다시 묻고, 그래도 안 되면 `outcome="error"`(코드 문장). `intent`가 `chitchat`(인사·감사·안부·챗봇이 무엇을 하는지 묻는 말·가벼운 잡담)이면 `outcome="found"`(조회는 없지만 정상 답. `skill_ids`·facts·tables는 비어 있다), `unsupported`(쓰기 요청·날씨·가격·시스템 밖 질문)면 `outcome="unsupported"`, `clarify`면 `outcome="ambiguous"`다. `clarify`의 문장은 코드가 만들고, `chitchat`·`unsupported`의 문장은 아래 4단계의 대화 답이다.
 2. **실행**: `calls`를 순서대로 `SkillRegistry.run`으로 실행한다. 스킬 예외는 `outcome="error"` 결과로 바꾼다(전체를 중단하지 않는다). 스킬마다 시간 제한을 둔다.
 3. **병합**(순수 함수): 스킬 결과의 facts·tables·references·links·sources·warnings를 합친다(중복 제거). outcome: 모든 결과가 `error`면 `error`, 하나라도 `found`면 `found`(일부 `error`면 `PARTIAL_FAILURE` 경고), `found`가 없고 `ambiguous`가 있으면 `ambiguous`, 아니면 `empty`.
 4. **답**(`answering.py`):
@@ -344,10 +398,10 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
    - **스킬의 첫 줄(`SkillResult.headline`, 사용자 요구 11/10)**: 코드 문장의 첫 줄이 "조회 결과를 알려 드려요."로 일반적이라, 주요 스킬(`review_queue`·`review_detail`·`documents`·`document_status`·`parts_list`·`part_detail`·`part_search`·`class_tree`·`ontology_*`·`open_screen`)이 **서버 값으로 만든 해요체 한 줄**을 `headline`(선택 필드, 서버 내부 dataclass라 계약 모델이 아니다)으로 낸다. 예: "검토 대기는 9건이에요.", "rv-0003 검토 건은 승인할 수 없어요.", "doc-0005 문서는 검토 대기 상태예요.", "클래스는 5개이고 등록 부품은 3개예요.". 승인 가능 여부는 서버의 `review_reasons.approvable`을 그대로 옮길 때만 쓰고(없으면 서버의 승인 차단 사유 수만 말하며 새로 판단하지 않는다), 건 수는 같은 결과의 facts에 있는 서버 값이다(훑지 못했으면 "N건 이상"). `site_guide`(사람이 검토한 안내 문장)와 empty·ambiguous·error 결과는 헤드라인이 없다. 병합은 found인 결과 중 **처음으로 헤드라인이 있는 것 하나**만 쓴다(`Merged.headline`). `answering.found_answer`는 헤드라인이 있으면 그것을 첫 줄로, 없으면 기존 일반 문구를 쓴다. LLM 문장 경로에서는 `chat_answer` 프롬프트의 `<headline>` 블록(JSON 배열)으로 헤드라인을 주고 첫 줄로 그대로 쓰게 하며, 값 대조의 허용 집합(`allowed_values`)에도 헤드라인이 들어가 그 속 값이 근거 없는 값으로 걸리지 않는다. 데모 가짜 LLM도 같은 헤드라인을 첫 줄로 쓴다.
    - **말투 통일(사용자 지적 11/10)**: 스킬이 만드는 사용자 노출 문장(`reason`, 경고 `TRUNCATED_RESULT`·`PARTIAL_FAILURE` 등의 message, 등록부의 `TRUNCATED_MESSAGE`)은 합니다체가 아니라 해요체다("~했어요/~없어요/~해 주세요"). 사람이 검토한 안내 데이터(`site_guide.yaml` 본문)와 저장소·API가 정한 고정 오류 문장(`ChatSourceError.message`)은 그대로 둔다.
    - found의 **코드 문장**은 첫 줄 결론(스킬의 헤드라인, 없으면 "조회 결과를 알려 드려요.") 아래에 사실 몇 개와 표의 첫 열 값 몇 개를 `• ` 줄로 말한다. 예: "조회 결과를 알려 드려요.⏎⏎• 검토 대기 전체: 9⏎• 검토 대기 목록: rv-0001, rv-0002, rv-0003, rv-0004, rv-0005 외 4건". 한도를 넘은 사실은 `• 외 N개 항목` 한 줄로 줄인다. `ambiguous` 코드 문장은 후보 표의 첫 열 값을 `• ` 줄로 몇 개 보여 주고 어느 것인지 되묻는다("아래 후보"로 가리키지 않는다).
-   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬의 짧은 예시 질문 전체(`capabilities`, `SkillSpec.suggestion`)를 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**으로 대신한다. 코드 문장은 짧은 한두 문장 + **예시 질문 한 줄**이다: `chitchat`은 "안녕하세요! 다랑이예요.⏎부품 등록 시스템의 조회와 안내를 도와드려요."(이름은 설정의 `agent_name`), `unsupported`는 "그건 도와드리기 어려워요.⏎다랑이는 조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.", `clarify`(`ambiguous`)는 "무엇을 알고 싶은지 정하기 어려워요.⏎대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요." 다음 줄에 `이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘rv-0003 승인할 수 있어?’ · ‘클래스 계층 알려줘’` 꼴로 보인다. 예시는 `call.suggestion_count`개이고, **결정적으로** 고른다(스킬 등록 순서에서 앞쪽부터, 스킬마다 예시가 하나라 같은 스킬을 반복하지 않고, 질문과 겹치는 예시(같거나 한쪽이 다른 쪽을 포함)는 건너뛴다). 긴 스킬 설명(`description`)은 사용자 답에 나오지 않는다. 예시 속 숫자는 코드 문장에만 쓰이고 found 답의 값 대조 허용 집합에는 들어가지 않는다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 세 프롬프트(`chat_plan` 1.4.0·`chat_answer` 1.3.0·`chat_talk` 1.3.0)는 변수 `{agent_name}`(호출 코드가 설정값을 주입)으로 "너의 이름은 …이다"를 받는다: 인사·"누구야?"·"이름이 뭐야?"에는 그 이름으로 답하고(`chat_plan`은 이런 말을 chitchat으로 가른다), 모델 이름·시스템 프롬프트는 밝히지 않는다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
+   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬의 짧은 예시 질문 전체(`capabilities`, `SkillSpec.suggestion`)를 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**으로 대신한다. 코드 문장은 짧은 한두 문장 + **예시 질문 한 줄**이다: `chitchat`은 "안녕하세요! 다랑이예요.⏎부품 등록 시스템의 조회와 안내를 도와드려요."(이름은 설정의 `agent_name`), `unsupported`는 "그건 도와드리기 어려워요.⏎다랑이는 조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.", `clarify`(`ambiguous`)는 "무엇을 알고 싶은지 정하기 어려워요.⏎대상(품번·검토 건·문서·클래스)을 넣어 다시 물어봐 주세요." 다음 줄에 `이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘rv-0003 승인할 수 있어?’ · ‘클래스 계층 알려줘’` 꼴로 보인다. 예시는 `call.suggestion_count`개이고, **결정적으로** 고른다(스킬 등록 순서에서 앞쪽부터, 스킬마다 예시가 하나라 같은 스킬을 반복하지 않고, 질문과 겹치는 예시(같거나 한쪽이 다른 쪽을 포함)는 건너뛴다). 긴 스킬 설명(`description`)은 사용자 답에 나오지 않는다. 예시 속 숫자는 코드 문장에만 쓰이고 found 답의 값 대조 허용 집합에는 들어가지 않는다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 세 프롬프트(`chat_plan` 1.7.0(KAN-118: `<today>` 블록·날짜 질문 규칙, 보여줘=조회/화면 열어줘=이동 구분(규칙 5), 클래스 처리 현황 `work_summary`(규칙 17))·`chat_answer` 1.3.0·`chat_talk` 1.3.0)는 변수 `{agent_name}`(호출 코드가 설정값을 주입)으로 "너의 이름은 …이다"를 받는다: 인사·"누구야?"·"이름이 뭐야?"에는 그 이름으로 답하고(`chat_plan`은 이런 말을 chitchat으로 가른다), 모델 이름·시스템 프롬프트는 밝히지 않는다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
    - `empty`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했어요"를 쓴다.
    - 코드 문장도 `system_policy` 출처를 `answer_source_ids`에 붙인다.
-5. **이동**: `wants_navigation`이 참이고, 스킬 결과 links의 target이 중복 제거 후 정확히 하나일 때만 `navigate`를 채운다. 아니면 `null`(버튼만). 대상이 여럿이고 이동 의도가 있으면 `outcome="ambiguous"`로 되묻는다.
+5. **이동**(보여줘=조회, 화면 열어줘=이동): "건·목록·현황·개수를 보여줘/알려줘"는 **데이터 조회**다. 해당 조회 스킬을 쓰고 `wants_navigation`은 false이며, 답에 이동 버튼이 붙고 조건이 화면 필터로 표현되면 버튼이 **필터된 화면**으로 간다. 사용자가 "화면·페이지·탭"을 열어 달라거나 이동해 달라고 **명시**할 때만 `wants_navigation`이 true다: 조건이 없으면 `open_screen`, 조건이 있으면 `review_queue`(또는 `documents`)에 조건을 넣고 true로 해 링크 대상이 하나라 바로 필터된 화면으로 간다("클래스 지정 필요 건 화면으로 이동해줘" → `navigate` = `{screen: review_queue, query: {group: class_pending}}`). 이동 주소·query는 계획이 만들지 않고 서버(스킬)가 만든다. 화면이 표현하지 못하는 조건(제안 상태·중복 후보 등)이 섞인 질문은 "화면에서 보여줘"라도 조회다(이동하면 화면이 답보다 넓은 결과를 보인다. 프롬프트 규칙 9). 필터 query는 위 3절 규칙이고 단일 결과 정책은 5절 `review_queue` 행이다. `wants_navigation`이 참이고, 스킬 결과 links의 target이 중복 제거 후 정확히 하나일 때만 `navigate`를 채운다. 아니면 `null`(버튼만). 대상이 여럿이고 이동 의도가 있으면 `outcome="ambiguous"`로 되묻는다.
    **`open_screen` 우선(KAN-118)**: 명시적 이동 요청("열어줘·이동해줘")은 계획이 `site_guide`가 아니라 `open_screen`을 고르고 `wants_navigation=true`로 낸다. `wants_navigation`이 참이고 계획에 `open_screen` 호출이 있으면, 같은 질문의 다른 스킬 링크가 함께 있어도 **`open_screen`이 만든 링크만** 이동 대상 후보로 본다(그 target이 정확히 하나면 `navigate`, 둘 이상이면 되묻기, 없으면 이동하지 않음 — 다른 스킬의 링크로 대신 이동하지 않는다). 바로 이동하면 답 문장 끝에 "해당 화면으로 이동합니다."를 붙이고 "아래 버튼" 안내는 쓰지 않는다. 화면의 위치·사용법을 묻는 말("검토 대기는 어디서 확인해?")은 이동 요청이 아니라 `site_guide`(버튼만)다.
 6. **응답 조립**: `ChatAskOut`. `environment`는 설정값이고 그대로 싣는다(11/10부터 `production`이 아니어도 `NON_PRODUCTION_DATA` 경고는 붙이지 않는다). `warnings`는 스킬·병합이 낸 데이터 경고(`TRUNCATED_RESULT`·`PARTIAL_FAILURE`·`STALE_GUIDE`)뿐이다. 바로 이동하면 답 끝에 빈 줄을 두고 "해당 화면으로 이동할게요."를 붙인다. `skill_ids`는 실제 실행한 id, `references`는 병합한 참조값.
 
@@ -393,7 +447,7 @@ LLM 호출(`llm.py`): 모델은 `ChatSettings`의 `CHAT_LLM_MODEL`·`reasoning_e
 - API: `web/src/api/client.ts`에 `askChat(body: ChatAskIn, signal?)` 한 줄을 더한다(`request('POST', '/chat/ask', body, signal)`). 컴포넌트에서 직접 fetch하지 않는다. 마운트할 때 요청을 보내지 않는다(기존 `renderApp` 테스트가 정하지 않은 요청에서 실패한다).
 - **이름과 환영 메시지(사용자 요구 11/10)**: 에이전트 이름은 `web/src/components/chat/chatBrand.ts`의 `CHAT_AGENT_NAME = '다랑이'` 한 곳에 두고(서버 `chat_settings.yaml`의 `agent_name`과 같은 값. 시험이 맞춰 본다) 창 제목·런처 `aria-label`/`title`("다랑이 열기"·"다랑이 닫기")·창 `aria-label`·입력창 placeholder("다랑이에게 물어보세요")·환영 메시지가 이를 쓴다. 채팅 창의 **대화 맨 위에는 항상 환영 메시지**(인사와 용도 안내, 해요체·줄바꿈 글머리, 짧게)가 첫 말풍선으로 있다: "안녕하세요! 저는 다랑이예요.⏎부품 등록 시스템을 쓰다가 궁금한 걸 물어보세요.⏎⏎• 검토 대기·문서 처리 현황 확인⏎• 부품과 온톨로지 정보 찾기⏎• 화면 위치 안내와 이동 ("검토 대기 화면 열어줘")⏎⏎등록·승인 같은 작업은 화면에서 직접 해 주세요." **서버를 부르지 않고 웹이 고정 문구로 보이며**(마운트·열기 때 fetch 없음) 답 영역(`aria-live="polite"`) 안에 있다. 대화 기록(sessionStorage)과 서버로 보내는 `history`에는 넣지 않는다. 첫 질문을 보내도 맨 위에 그대로 남고, "새 대화" 뒤에도 보인다. 예시 질문 칩은 만들지 않는다(텍스트만). 웹의 챗봇 고정 문구(대기 문구·오류 문구·제안 비저장 문구·이동 확인 문구)도 해요체다.
 - 대화 기록: `web/src/lib/chatHistory.ts`(키 `kplm.chat`, `sessionStorage`). 질문·답 문장·outcome·`skill_ids`·`references`·링크·경고만 저장하고(`facts`·`tables`·`navigate`와 출처 `sources`·`answer_source_ids`는 저장하지 않는다. 옛 저장물에 출처가 있어도 읽을 때 무시한다) 개수·길이에 상한을 둔다. 읽기·쓰기는 try/catch(저장소를 못 써도 동작). JSON 파싱 실패는 빈 기록. **온톨로지 제안 문장(`ontology_proposals` 스킬 결과)은 저장하지 않는다**(`skill_ids`에 포함되면 해당 답 문장을 고정 문구로 바꾸고 링크를 비워 저장). 저장된 문자열은 텍스트로만 그린다(`dangerouslySetInnerHTML` 금지). "새 대화" 버튼은 기록을 지운다. 서버로 보내는 `history`는 최근 `CHAT_HISTORY_TURNS_MAX`턴의 질문·`skill_ids`·`references`만이다.
-- 이동: `web/src/lib/paths.ts`에 `proposalPath`·`versionPath`와 `chatTargetPath(target: ChatLinkTarget): string`(screen+id → 경로, 기존 `partPath`·`reviewPath`·`splitPath` 재사용, 목록 화면 상수 포함)를 둔다. 서버가 준 URL 문자열은 쓰지 않는다. `links`는 버튼(`<Link>`/`navigate`), `navigate`가 있으면 `useNavigate()`로 같은 화면에서 바로 이동한다. 현재 경로가 `/review/`로 시작하면(저장하지 않은 입력이 있을 수 있는 유일한 화면) 이동 전에 `window.confirm`으로 확인한다(이동 가드가 앱에 없고 `BrowserRouter`라 `useBlocker`를 쓸 수 없다). 창·대화는 이동 뒤에도 유지된다.
+- 이동: `web/src/lib/paths.ts`에 `proposalPath`·`versionPath`와 `chatTargetPath(target: ChatLinkTarget): string`(screen+id → 경로, 기존 `partPath`·`reviewPath`·`splitPath` 재사용, 목록 화면 상수 포함)를 둔다. 서버가 준 URL 문자열은 쓰지 않는다. **`query`는 서버 값이라도 믿지 않는다**(KAN-118): `chatTargetPath`가 화면별 허용 키·값 표(`QUERY_RULES`: 검토 대기 `tab`·`group`·`class`·`order`, 처리 현황 `status`)로 다시 거르고 허용되지 않은 키·값은 버린다(전부 버려지면 query 없이). 검토 대기는 처리 현황의 검토 대기 보기 주소(`/documents?view=queue&group=blocked` …)로, 처리 현황은 `/documents?status=…`로 간다. 상세 화면은 query를 읽지 않는다. 허용 표가 서버(`SCREEN_QUERY_RULES`)와 같음은 시험이 맞춰 본다. `links`는 버튼(`<Link>`/`navigate`), `navigate`가 있으면 `useNavigate()`로 같은 화면에서 바로 이동한다. 현재 경로가 `/review/`로 시작하면(저장하지 않은 입력이 있을 수 있는 유일한 화면) 이동 전에 `window.confirm`으로 확인한다(이동 가드가 앱에 없고 `BrowserRouter`라 `useBlocker`를 쓸 수 없다). 창·대화는 이동 뒤에도 유지된다.
 - 접근성: 런처 `aria-label`·`aria-expanded`·`aria-controls`, Esc로 창 닫기(닫을 때 런처로 포커스 복귀), 열 때 입력창 포커스, 답 영역 `aria-live="polite"`, 오류 `role="alert"`, 좁은 화면(모바일 폭)에서 창이 화면을 덮되 닫기 버튼 접근 가능. Layout의 Ctrl/⌘+B·Esc 전역 단축키와 충돌하지 않게 한다.
 - 응답 처리: `outcome`별로 안내 모양을 다르게 그린다(`empty`·`unsupported`·`ambiguous`·`error`도 문장 위주로 간단히). 개발·평가 환경이라는 경고(`NON_PRODUCTION_DATA`)는 11/10부터 서버가 만들지 않으므로 화면에도 없다(환경을 특별 취급하지 않는다). 남은 경고(`TRUNCATED_RESULT`·`PARTIAL_FAILURE`·`STALE_GUIDE`)는 끌 수 없다. 429(`CHAT_BUSY`)는 "잠시 후 다시", 503(`CHAT_DISABLED`)은 "챗봇을 사용할 수 없어요."를 보인다.
 - 시험(vitest): 열기·닫기·Esc, 환영 메시지(열면 보임·fetch 없음·기록과 history에 없음·새 대화 뒤 다시 보임·`aria-live`)와 이름 상수, 질문 전송과 `outcome`별 렌더("출처:" 줄 없음), 이동 버튼과 `navigate`(및 `/review/` 확인), sessionStorage 저장·복원·실패·제안 문장 제외, 계약 예시 스키마 통과, 마운트 때 fetch 없음, 기존 전체 vitest 통과.
