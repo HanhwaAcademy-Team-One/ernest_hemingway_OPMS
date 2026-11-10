@@ -1,8 +1,9 @@
 // 검토 대기 목록의 행과 칩(CR-004 5.1절). 사유·재확인은 서버가 계산한 값(review_reasons, recheck)을 그대로 그린다.
+// 에이전트 판정(CR-013)도 서버 값(review_reasons.agent_assessment)을 그리기만 한다. 화면은 판정하지 않는다.
 // 칸: 검토 건 · 파일명 · 검토 사유 · 업로드 일시 · 작업(KAN-114: 1순위 후보·협력사·라운드 칸과 칸 설정을 없앴다).
 // 파일명을 누르면 검토 화면으로 간다(검토하기와 같다)
 import { Link } from 'react-router-dom';
-import type { DocumentView, ReasonItem, RecheckHint } from '../../contract.gen';
+import type { AgentAssessment, DocumentView, ReasonItem, RecheckHint } from '../../contract.gen';
 import CandidateTag from '../../components/CandidateTag';
 import { Icon, btnClass, formatDate } from '../../components/ui';
 import { reviewPath } from '../../lib/paths';
@@ -30,6 +31,31 @@ export function RecheckBadge({ hint }: { hint: RecheckHint | null }) {
     <span className={`${CHIP} bg-status-err-soft text-status-err`} title={recheckTitle(hint)}>
       <Icon name="sync_problem" size={14} />재확인 필요 · 새 품번 {hint.total}
     </span>
+  );
+}
+
+/** 에이전트 승인 배지. title은 서버가 만든 근거 문장(텍스트로만 그린다) */
+export function AgentBadge({ assessment }: { assessment: AgentAssessment | null | undefined }) {
+  if (assessment?.verdict !== 'agent_approved') return null;
+  const target = assessment.link_to ? `${assessment.link_to} 연결` : '신규';
+  return (
+    <span className={`${CHIP} bg-status-ok-soft text-status-ok`} title={assessment.basis.join('\n')}>
+      <Icon name="smart_toy" size={14} />에이전트 승인 · {target}
+    </span>
+  );
+}
+
+/** 사람 검토로 넘긴 사유 중 이슈가 아닌 것(이슈는 위 사유 칩에 이미 있다). 이름은 서버 값 그대로 */
+function AgentReasons({ assessment }: { assessment: AgentAssessment | null | undefined }) {
+  const own = assessment?.verdict === 'needs_human' ? assessment.reasons.filter((r) => r.kind === 'agent') : [];
+  if (!own.length) return null;
+  return (
+    <div className="flex items-center gap-space-xs flex-wrap mt-space-xs" aria-label="에이전트 사람 검토 사유">
+      <Icon name="smart_toy" size={14} className="text-outline" />
+      {own.map((r) => (
+        <span key={r.code} className={`${CHIP} bg-surface-container text-on-surface-variant`} title={r.code}>{r.label}</span>
+      ))}
+    </div>
   );
 }
 
@@ -64,6 +90,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
         <div className="flex items-center gap-space-xs flex-wrap">
           <Link to={reviewPath(doc.review_id)} className="break-all text-on-surface hover:text-primary hover:underline">{doc.filename}</Link>
           <CandidateTag candidate={doc.candidate} />
+          <AgentBadge assessment={reasons?.agent_assessment} />
           <ProposalBadge state={doc.proposal_state} />
           <RecheckBadge hint={doc.recheck} />
           {reasons?.returned && (
@@ -73,6 +100,7 @@ export function QueueRow({ doc }: { doc: DocumentView }) {
       </td>
       <td className="py-space-md px-space-md">
         {reasons ? <ReasonChips reasons={reasons.reasons} /> : <span className="text-outline">-</span>}
+        <AgentReasons assessment={reasons?.agent_assessment} />
       </td>
       <td className="py-space-md px-space-md font-tabular-data text-label-md text-on-surface-variant whitespace-nowrap">{formatDate(doc.uploaded_at)}</td>
       <td className="py-space-md px-space-md text-right whitespace-nowrap">

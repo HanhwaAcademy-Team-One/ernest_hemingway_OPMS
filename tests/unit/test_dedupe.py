@@ -12,7 +12,7 @@ from langgraph.runtime import Runtime
 from registry.config import PROJECT_ROOT
 from registry.context import RegistryContext
 from registry.nodes.dedupe import dedupe
-from registry.similarity import same_value
+from registry.similarity import same_value, score_candidates
 from registry.state import PropValue
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from tests.conftest import part_no_format
@@ -32,7 +32,8 @@ def nv(key: str, value: Any, *, candidates: list[str] | None = None, raw: str | 
 
 def values(**overrides: PropValue | None) -> dict[str, PropValue]:
     base = {"threadSize": nv("threadSize", "M8"), "length": nv("length", 30.0), "material": nv("material", "SUS304"),
-            "surfaceTreatment": nv("surfaceTreatment", "ZincPlated"), "strengthGrade": nv("strengthGrade", "A2-70")}
+            "surfaceTreatment": nv("surfaceTreatment", "ZincPlated"), "strengthGrade": nv("strengthGrade", "A2-70"),
+            "pitch": nv("pitch", 1.25)}  # M8 보통 나사(정규화가 관례로 채운 값과 같다, KAN-104)
     base.update({k: v for k, v in overrides.items() if v is not None})
     return base
 
@@ -57,14 +58,14 @@ def test_exact_key_props_are_confirmed_with_seed_part_values(ctx: RegistryContex
     out = run(ctx, values())
     assert ranked(out)[0] == ("P-00000000001", "confirmed", 1.0, False)
     top = out["duplicates"][0]
-    assert top["part_values"] == B10234 and top["via"] == "key_props" and top["conflicts"] == {}
+    assert top["part_values"] == {**B10234, "pitch": 1.25} and top["via"] == "key_props" and top["conflicts"] == {}
     assert issue_codes(out) == ["duplicate_confirmed"]
 
 
 def test_sibling_class_parts_are_candidates(ctx: RegistryContext) -> None:
     out = run(ctx, values())
     flange = next(d for d in out["duplicates"] if d["part_no"] == "P-00000000003")
-    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.75
+    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.8
     assert flange["matched"]["length"] is False and flange["conflicts"]["length"] == {"doc": 30.0, "part": 25}
 
 
@@ -91,7 +92,7 @@ def test_inferred_value_caps(ctx: RegistryContext) -> None:
 
 def test_missing_blocking_value_scans_the_whole_family(ctx: RegistryContext) -> None:
     out = run(ctx, values(threadSize=nv("threadSize", None), length=nv("length", 40.0), material=nv("material", "SCM435"),
-                          surfaceTreatment=nv("surfaceTreatment", "Plain")))
+                          surfaceTreatment=nv("surfaceTreatment", "Plain"), pitch=nv("pitch", 1.5)))
     assert ranked(out)[0] == ("P-00000000002", "suspected", 1.0, True)  # 블로킹 없이 M10 품목도 찾는다
 
 
@@ -99,6 +100,25 @@ def test_low_scores_are_dropped(ctx: RegistryContext) -> None:
     out = run(ctx, values(length=nv("length", 400.0), material=nv("material", "SCM435"),
                           surfaceTreatment=nv("surfaceTreatment", "Plain")))
     assert out["duplicates"] == []
+
+
+@pytest.mark.parametrize(("doc_pitch", "part_pitch", "expected"), [
+    (1.25, 1.25, ("confirmed", 1.0, False)),
+    (1.25, 1.5, ("suspected", 0.8, False)),   # 피치가 다르면 충돌로 점수가 깎인다
+    (None, 1.25, ("suspected", 1.0, True)),   # 문서 쪽이 비었다: 모르니 확정하지 않는다
+    (1.25, None, ("suspected", 1.0, True)),   # 기존 품번 쪽이 비었다: 피치를 비교하지 못했으니 확정하지 않는다(KAN-112)
+    (None, None, ("suspected", 1.0, True)),
+])
+def test_a_key_value_missing_on_either_side_is_never_confirmed(ctx: RegistryContext, doc_pitch: float | None,
+                                                               part_pitch: float | None,
+                                                               expected: tuple[str, float, bool]) -> None:
+    """빈 쪽의 속성은 비교에서 빠져 나머지만 같아도 점수가 1.0이다. 문서 쪽이든 기존 품번 쪽이든 비었으면 최대 suspected."""
+    part = {"part_no": "P-OLD", "class_code": "HexBolt", "values": {**B10234, "pitch": part_pitch}}
+    doc = values(pitch=nv("pitch", doc_pitch)) if doc_pitch is not None else {**values(), "pitch": nv("pitch", None)}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, "HexBolt", doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"], found["capped"]) == expected
 
 
 @pytest.mark.parametrize(("doc", "part", "hit"), [(40, 39.8, True), (50, 49.8, True), (8, 7.8, True),
@@ -128,7 +148,7 @@ def test_tolerance_comes_from_the_ontology(ctx: RegistryContext, tmp_path: Path)
     tight = dataclasses.replace(ctx, ontology=FakeOntologySource(current="0.3.9", versions={"0.3.9": compile_dir(src)}))
     out = run(tight, spec04, class_code="HexFlangeBolt")
     assert [d["part_no"] for d in out["duplicates"] if d["verdict"] == "confirmed"] == []
-    assert ("P-00000000003", "suspected", 0.75, False) in ranked(out)
+    assert ("P-00000000003", "suspected", 0.8, False) in ranked(out)
 
 
 # ---------------------------------------------------------------------------- 협력사 품번

@@ -146,5 +146,23 @@
   "resume_actions": [
     "set_class",
     "reject"
-  ]
+  ],
+  "agent_assessment": {
+    "verdict": "needs_human",
+    "link_to": null,
+    "basis": [],
+    "reasons": [
+      {
+        "code": "class_pending",
+        "label": "클래스 미정",
+        "kind": "agent"
+      },
+      {
+        "code": "low_confidence",
+        "label": "분류 불확실",
+        "kind": "issue"
+      }
+    ],
+    "rule_version": "1"
+  }
 }

@@ -218,7 +218,7 @@ def test_class_inconsistent_only_when_distinguishing_property_is_optional(ctx: R
     snapshot = compile_dir(src)
     optional_ctx = dataclasses.replace(ctx, ontology=FakeOntologySource(current="0.3.9", versions={"0.3.9": snapshot}))
     props = [pv("threadSize", "M8"), pv("length", "25"), pv("material", "SUS304"), pv("surfaceTreatment", "Zn"),
-             pv("strengthGrade", "A2-70")]
+             pv("strengthGrade", "A2-70"), pv("pitch", "1.25")]
     optional = run_both(optional_ctx, {**state_of(*props, class_code="HexFlangeBolt"), "ontology_version": "0.3.9",
                                        "property_specs": snapshot.property_specs("HexFlangeBolt")})
     assert codes(optional, "validate") == ["class_inconsistent:flangeDiameter"]

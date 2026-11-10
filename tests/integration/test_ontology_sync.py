@@ -74,13 +74,13 @@ def test_sync_builds_graph_and_is_idempotent(clean_neo4j: Neo4jClient, src: Path
     compiled = compile_dir(src)
     first = _sync(clean_neo4j, compiled)
     assert not first.unchanged and first.current_version is None
-    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 5
+    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 8  # 볼트 3 + 너트 3(KAN-112) + 상위 2
     path = clean_neo4j.read(lambda tx: tx.run(
         "MATCH p = (:Class {code: 'HexBolt'})-[:SUBCLASS_OF*]->(:Class {code: 'MechanicalPart'}) "
         "RETURN [n IN nodes(p) | n.code] AS codes").single()["codes"])
     assert path == ["HexBolt", "Bolt", "Fastener", "MechanicalPart"]
     assert _count(clean_neo4j, "MATCH (:Term {norm: 'sts'})-[:DENOTES]->(:Concept {code: 'Stainless'}) RETURN count(*)") == 1
-    assert _count(clean_neo4j, "MATCH (:Class {code: 'Bolt'})-[r:KEY_PROPERTY]->(:Property) RETURN count(r)") == 4
+    assert _count(clean_neo4j, "MATCH (:Class {code: 'Bolt'})-[r:KEY_PROPERTY]->(:Property) RETURN count(r)") == 5
     sev = clean_neo4j.read(lambda tx: tx.run(
         "MATCH (:Class {code: 'Bolt'})-[r:HAS_PROPERTY]->(:Property {key: 'length'}) RETURN r.min AS min, r.max AS max"
     ).single().data())
@@ -140,6 +140,8 @@ def test_changing_property_with_values_is_refused(synced: Neo4jClient, src: Path
     if change == "remove":
         edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["HexFlangeBolt"].pop("flangeDiameter"))
         edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexFlangeBolt"].pop("distinguishing_properties"))
+        edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["HexFlangeNut"].pop("flangeDiameter"))
+        edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexFlangeNut"].pop("distinguishing_properties"))
         replace_text(src / "vocab" / "terms.csv", "property,flangeDiameter,플랜지 경,ko\n", "")
     if change == "canonical_unit":
         with (src / "units.csv").open("a", encoding="utf-8") as fh:

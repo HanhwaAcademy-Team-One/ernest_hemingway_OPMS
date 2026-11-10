@@ -4,8 +4,9 @@
 - 이슈 코드의 kind·짧은 이름은 issues.py 등록부에서 읽는다(등록부에 없는 옛 코드는 이름 = 코드, kind = state)
 - effective_group은 SQL 유효 묶음(stores.ops_repo._effective_group)의, matches는 SQL 재확인 조건
   (stores.ops_repo._recheck_condition)의 정의 문서이자 동등 테스트 기준이다
-- group_of나 그것이 읽는 규칙(issues.py의 kind, lifecycle의 차단 판단)을 바꾸는 변경은 배포 때
+- group_of나 그것이 읽는 규칙(issues.py의 kind, lifecycle의 차단 판단, agent_review의 판정)을 바꾸는 변경은 배포 때
   `registry migrate review-queue --apply`가 필수다(D12, v2 25 R3). 저장된 review_task.queue_group이 새 규칙보다 늦는다
+- 에이전트 승인(CR-013)은 agent_review.assess의 판정을 묶음으로 옮길 뿐이다. 여기서 다시 판단하지 않는다
 """
 
 from __future__ import annotations
@@ -13,14 +14,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, get_args, overload
 
+from registry.agent_review import assess
 from registry.contracts import (QUEUE_TAB_GROUPS, DuplicatePreview, QueueGroup, ReasonItem, RecheckHint,
                                 ReviewReasons)
 from registry.issues import ISSUE_CODES
 from registry.lifecycle import STAGE_ORDER
 
-QUEUE_GROUPS: tuple[QueueGroup, ...] = get_args(QueueGroup)  # 서버가 정한 묶음 순서(D11 ①~⑤)
+QUEUE_GROUPS: tuple[QueueGroup, ...] = get_args(QueueGroup)  # 서버가 정한 묶음 순서(D11 ①~⑤, CR-013 에이전트 승인)
 PENDING_EDITS: QueueGroup = "pending_edits"
-# 저장분이 있으면 pending_edits로 덮이는 묶음. ③(저장분)은 ④⑤보다 앞이고 ①②보다 뒤다(D11)
+# 저장분이 있으면 pending_edits로 덮이는 묶음. ③(저장분)은 에이전트 승인·④⑤보다 앞이고 ①②보다 뒤다(D11).
+# 사람이 고친 값을 저장한 건은 더 이상 에이전트 승인으로 보이지 않는다(CR-013)
 DRAFT_OVERRIDDEN_GROUPS: frozenset[str] = QUEUE_TAB_GROUPS["approvable"]
 
 # 대표 이슈의 무리 순서(D14): 승인 차단 → feedback → 그 밖의 error → warning
@@ -28,12 +31,15 @@ _BLOCKING, _FEEDBACK, _OTHER_ERROR, _WARNING = range(4)
 
 
 def group_of(payload: Mapping[str, Any]) -> QueueGroup:
-    """저장할 묶음(D11 ①②④⑤). ③ pending_edits는 저장분에 따라 바뀌므로 읽을 때 effective_group이 덮는다.
-    ① 추출 전(allowed_actions에 approve 없음) ② 승인 차단 오류 ④ confirmed 후보(신규 불가, 연결로만 승인) ⑤ 승인 가능."""
+    """저장할 묶음(D11 ①②④⑤, CR-013). ③ pending_edits는 저장분에 따라 바뀌므로 읽을 때 effective_group이 덮는다.
+    ① 추출 전(allowed_actions에 approve 없음) ② 승인 차단 오류 에이전트 승인(agent_review.assess) ④ confirmed 후보
+    (신규 불가, 연결로만 승인) ⑤ 승인 가능. 에이전트 승인은 ①②가 아닐 때만 될 수 있지만 순서로도 지킨다."""
     if "approve" not in (payload.get("allowed_actions") or []):
         return "class_pending"
     if payload.get("approve_blockers"):
         return "blocked"
+    if assess(payload).verdict == "agent_approved":
+        return "agent_approved"
     if any(d.get("verdict") == "confirmed" for d in payload.get("duplicates") or []):
         return "link_required"
     return "approvable"
@@ -95,7 +101,8 @@ def review_reasons(payload: Mapping[str, Any], pending_edit_count: int, *,
     """검토 대기 건이 멈춘 이유(D10). 현재 라운드 payload와 저장분 수로 계산한다. 화면은 group·approvable만 보고 묶는다.
     group은 저장된 review_task.queue_group(stored_group) + 저장분으로 정한다. 탭·묶음 필터·개수(SQL 유효 묶음)와 같은 원천이라
     규칙이 바뀌고 migrate review-queue 전이어도 카드와 탭이 어긋나지 않는다(B2-FIX-B, 25 S3). 저장값이 없거나 묶음 이름이
-    아니면(이전 전, D12) payload로 계산한다(사유는 채우기 전에도 보인다)."""
+    아니면(이전 전, D12) payload로 계산한다(사유는 채우기 전에도 보인다).
+    agent_assessment는 같은 payload의 에이전트 판정이다(CR-013, 저장하지 않고 읽을 때 계산)."""
     issues = payload.get("issues") or []
     blockers = payload.get("approve_blockers") or []
     duplicates = payload.get("duplicates") or []
@@ -105,7 +112,7 @@ def review_reasons(payload: Mapping[str, Any], pending_edit_count: int, *,
     return ReviewReasons(group=group, approvable=group in QUEUE_TAB_GROUPS["approvable"], blocker_count=len(blockers),
                          pending_edit_count=pending_edit_count, reasons=reasons,
                          returned=any(r.kind == "feedback" for r in reasons), duplicate_count=len(duplicates),
-                         top_duplicate=_preview(duplicates))
+                         top_duplicate=_preview(duplicates), agent_assessment=assess(payload))
 
 
 def recheck_hint(found: tuple[list[str], int] | None) -> RecheckHint | None:

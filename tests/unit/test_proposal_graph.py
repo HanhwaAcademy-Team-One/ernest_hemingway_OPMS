@@ -31,7 +31,7 @@ from registry.proposals.graph import build_graph, change_view
 from registry.proposals import graph_types
 from registry.proposals.graph_types import BuiltGraph, ProposalNotReady
 from registry.proposals.records import ProposalRecord
-from tests.ontology_util import FIXTURE_DIR
+from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 from tests.proposal_util import compiled, nut_draft
 
 QUOTE = {"block_id": "b3", "quote": "품명=육각너트"}
@@ -503,8 +503,18 @@ def test_input_order_does_not_change_the_graph(nut: dict[str, Any], base: Compil
     assert dump(build(record(shuffled(nut, seed), current, settings, check=check), current, small)) == reference
 
 
+def _pitch_not_key(base: CompiledOntology, settings: Settings) -> CompiledOntology:
+    """피치가 Bolt 핵심 속성이 되면(KAN-104) 원본에 물려받는 일반 속성이 없다. 피치를 일반 속성으로 되돌린 기준."""
+    src = source_of(base)
+    bolt = src.classes["Bolt"]
+    keys = [kp for kp in bolt.key_properties or [] if kp.prop != "pitch"]
+    classes = {**src.classes, "Bolt": bolt.model_copy(update={"key_properties": keys})}
+    return compile_source(src.model_copy(update={"classes": classes}), issue_levels=settings.issue_levels)
+
+
 def test_inherited_general_properties_fold_into_the_reference_class_more(base: CompiledOntology,
                                                                          settings: Settings) -> None:
+    base = _pitch_not_key(base, settings)
     g = build(record(socket_bolt(), base, settings), base, limits(settings, max_nodes=1))
     by_id = nodes(g)
     assert g.truncated

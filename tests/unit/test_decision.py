@@ -137,7 +137,7 @@ def test_action_not_in_allowed_actions_is_invalid(state: dict[str, Any], source:
 
 @pytest.mark.parametrize(("decision", "message"), [
     ({"action": "set_class", "class_code": "Bolt"}, "볼트(Bolt)은(는) 하위 분류가 있어 고를 수 없습니다"),
-    ({"action": "set_class", "class_code": "Nut"}, "Nut은(는) 없는 분류입니다"),
+    ({"action": "set_class", "class_code": "Rivet"}, "Rivet은(는) 없는 분류입니다"),
     ({"action": "edit", "edits": {"flangeDiameter": 17}},
      "플랜지 지름은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다"),  # 다른 클래스의 속성은 라벨로
     ({"action": "edit", "edits": {"nope": 1}}, "nope은(는) 이 클래스의 속성이 아니라 수정을 반영하지 않았습니다"),
@@ -313,6 +313,45 @@ def test_auto_holds_document_supplier_part_confirmed(state: dict[str, Any]) -> N
 def test_auto_registers_new_otherwise(state: dict[str, Any]) -> None:
     out = d.auto_decide(_clean(state, duplicates=[dup("F-1", "suspected")]))
     assert out["action"] == "approve" and out["link_to"] is None
+
+
+# ---------------------------------------------------------------- agent_decide(CR-013 8단계, review_mode="agent")
+
+
+def _agent(state: dict[str, Any]) -> dict[str, Any] | None:
+    """노드와 같이 build_payload의 JSON 모양을 agent_decide에 넣는다."""
+    payload = d.build_payload(state, SNAPSHOT, review_no="rv-0001", doc_no="doc-0001")
+    return d.agent_decide(payload.model_dump(mode="json", by_alias=True))  # type: ignore[return-value]
+
+
+def test_agent_approves_a_clean_new_part_and_leaves_the_basis_as_comment(state: dict[str, Any]) -> None:
+    out = _agent(_clean(state, duplicates=[]))
+    assert out is not None
+    assert {k: out[k] for k in ("action", "link_to", "reviewer", "review_round")} == {
+        "action": "approve", "link_to": None, "reviewer": d.AGENT_REVIEWER, "review_round": 1}
+    assert out["comment"].startswith("에이전트 자동 등록(규칙 1): 중복 후보 0건 → 신규 등록")
+    assert d.apply_decision(_clean(state, duplicates=[]), out, BASE.version, FakeOntologySource().load)[
+        "issues_by_stage"]["review"] == []  # 계약 검증을 통과한다(invalid_decision 없음)
+
+
+@pytest.mark.parametrize("extra", [
+    {"duplicates": [dup("F-1", "suspected")]},  # 의심 중복만
+    {"duplicates": [dup("P-00000000001"), dup("P-00000000002")]},  # 점수가 같은 확정 중복
+    {"review_round": 1},  # 처음 검토가 아님(현재 라운드 2)
+])
+def test_agent_leaves_everything_else_to_a_human(state: dict[str, Any], extra: dict[str, Any]) -> None:
+    assert _agent(_clean(state, **{"duplicates": [], **extra})) is None
+
+
+def test_agent_links_to_the_top_confirmed_duplicate(state: dict[str, Any]) -> None:
+    """11/09 범위 확장: 연결 조건을 지키는 확정 중복이면 그 품번에 연결 승인한다(근거는 연결 문장)."""
+    out = _agent(_clean(state, duplicates=[dup("P-00000000001"), dup("F-1", "suspected")]))
+    assert out is not None and (out["action"], out["link_to"], out["reviewer"]) == ("approve", "P-00000000001", "agent")
+    assert "확정 중복 P-00000000001에 연결" in out["comment"] and "의심 후보 1건 함께 있음" in out["comment"]
+
+
+def test_agent_leaves_issues_to_a_human(state: dict[str, Any]) -> None:
+    assert _agent({**state, "duplicates": []}) is None  # state 픽스처에는 이슈가 있다
 
 
 # ---------------------------------------------------------------- supplier_part_to_write

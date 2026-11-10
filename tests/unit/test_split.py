@@ -164,8 +164,10 @@ def test_class_rows_in_a_table_without_item_column_stay_ambiguous(parsers: Parse
     assert needs_confirmation(proposal)
 
 
+# 이름 칸이 없고 클래스 표기가 든 행이 하나뿐인 표(육각볼트만 온톨로지에 있다). 리벳은 온톨로지에 없는 부품이다.
+# KAN-112 전에는 셋째 행이 육각너트였는데, 너트 계열이 생겨 클래스 표기 행이 둘이 되므로 바꿨다(아래 너트 행 테스트)
 UNNAMED_TABLE = ("| 내역 | 수량 | 단가 |\n| --- | --- | --- |\n| 육각볼트 M10x50 | 100 | 120 |\n"
-                 "| 스프링와셔 M8 | 200 | 20 |\n| 육각너트 M10 | 100 | 35 |\n")
+                 "| 스프링와셔 M8 | 200 | 20 |\n| 리벳 M5 | 100 | 35 |\n")
 
 
 def test_table_rows_without_a_name_column_wait_for_confirmation(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
@@ -176,6 +178,19 @@ def test_table_rows_without_a_name_column_wait_for_confirmation(parsers: ParserR
     assert proposal.alternative is not None and proposal.alternative.method == "table_rows"
     assert [len(c.block_ids) for c in proposal.alternative.candidates] == [1, 1, 1]
     assert texts(proposal, proposal.alternative.candidates[0].common_block_ids) == ["협력사: 한빛정밀"]
+
+
+def test_a_nut_row_makes_two_class_rows_without_an_item_column(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:
+    """너트 계열이 온톨로지에 있으면(KAN-112) 육각너트 행도 클래스 표기 행이다. 이름 칸이 없는 표에 그런 행이 둘이면
+    '모르는 표'가 아니라 '부품 이름이 든 행이 여럿'으로 묻고, 클래스 표기 행만 후보다(스프링와셔 행은 공통)."""
+    table = UNNAMED_TABLE.replace("| 리벳 M5 |", "| 육각너트 M10 |")
+    proposal = proposal_of(parsers, cfg, write(tmp_path, "nut-row.md", table))
+    assert proposal.recommended == "single" and proposal.split is None
+    assert proposal.reasons == ["class_rows_without_item_column"] and needs_confirmation(proposal)
+    assert proposal.alternative is not None and proposal.alternative.method == "table_rows"
+    assert [len(c.block_ids) for c in proposal.alternative.candidates] == [1, 1]
+    assert [texts(proposal, c.block_ids)[0].split(" | ")[0] for c in proposal.alternative.candidates] == [
+        "내역=육각볼트 M10x50", "내역=육각너트 M10"]
 
 
 def test_two_data_rows_are_enough_and_one_is_not(parsers: ParserRegistry, cfg: SplitSettings, tmp_path: Path) -> None:

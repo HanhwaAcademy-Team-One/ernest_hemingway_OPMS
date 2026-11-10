@@ -88,6 +88,34 @@
           "score": 1.0,
           "verdict": "suspected",
           "via": "key_props"
+        },
+        "agent_assessment": {
+          "verdict": "needs_human",
+          "link_to": null,
+          "basis": [],
+          "reasons": [
+            {
+              "code": "ambiguous",
+              "label": "값 모호",
+              "kind": "issue"
+            },
+            {
+              "code": "unresolved_concept",
+              "label": "개념 미해소",
+              "kind": "issue"
+            },
+            {
+              "code": "missing_required",
+              "label": "필수값 누락",
+              "kind": "issue"
+            },
+            {
+              "code": "suspected_only",
+              "label": "확정 중복 없이 의심 중복만 있음",
+              "kind": "agent"
+            }
+          ],
+          "rule_version": "1"
         }
       },
       "recheck": {
@@ -177,6 +205,19 @@
           "score": 1.0,
           "verdict": "confirmed",
           "via": "supplier_part_no"
+        },
+        "agent_assessment": {
+          "verdict": "needs_human",
+          "link_to": null,
+          "basis": [],
+          "reasons": [
+            {
+              "code": "via_supplier_part",
+              "label": "협력사 품번 근거(이번 범위 밖)",
+              "kind": "agent"
+            }
+          ],
+          "rule_version": "1"
         }
       },
       "recheck": null,
@@ -201,6 +242,7 @@
     "link_required": 1,
     "approvable": 0,
     "unsummarized": 0,
-    "recheck": 1
+    "recheck": 1,
+    "agent_approved": 0
   }
 }

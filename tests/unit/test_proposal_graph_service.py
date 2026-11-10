@@ -18,7 +18,7 @@ from registry.proposals.graph import build_graph
 from registry.proposals.graph_service import ProposalGraphService
 from registry.proposals.graph_types import BuiltGraph, GraphBusy, ProposalGraphBuilder, ProposalNotReady
 from registry.proposals.records import ProposalRecord
-from tests.ontology_util import FIXTURE_DIR
+from tests.proposal_util import BASE_DIR as FIXTURE_DIR  # 제안 테스트의 기준(너트 없는 사본, tests/proposal_util)
 from tests.proposal_util import compiled, nut_draft
 from tests.unit.test_proposal_graph import record, two_versions
 

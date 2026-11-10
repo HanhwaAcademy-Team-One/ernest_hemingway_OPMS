@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from registry import review_queue
+from registry import agent_review, review_queue
 from registry.api.errors import ApiException
 from registry.api.split_views import candidate_info  # CR-012
 from registry.contracts import (
@@ -177,6 +177,7 @@ def draft_view(ctx: RegistryContext, task: ReviewTaskRecord, payload: dict[str, 
         "can_request_proposal": can_request_proposal(ctx, task, payload, records, prompt_version),
         "class_assignment": assignment.model_dump(mode="json") if assignment else None,
         "resume_actions": resume_actions(task, payload),
+        "agent_assessment": agent_assessment(task, payload),
     })
 
 
@@ -498,6 +499,14 @@ def _queue_fields(ctx: RegistryContext, task: ReviewTaskRecord, payload: Mapping
     reasons = (review_queue.review_reasons(payload, facts.pending.get(review_id, 0), stored_group=task["queue_group"])
                if payload else None)
     return {"review_reasons": reasons, "recheck": review_queue.recheck_hint(facts.hints.get(review_id))}
+
+
+def agent_assessment(task: ReviewTaskRecord, payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """DraftView.agent_assessment(CR-013): in_review면 저장된 payload의 에이전트 판정(읽을 때 계산, 저장하지 않는다), 아니면 null.
+    검토 대기 목록의 review_reasons.agent_assessment와 같은 함수(agent_review.assess)다."""
+    if task["status"] != "in_review":
+        return None
+    return agent_review.assess(payload).model_dump(mode="json")
 
 
 def resume_actions(task: ReviewTaskRecord, payload: Mapping[str, Any]) -> list[ResumeAction]:

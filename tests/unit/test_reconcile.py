@@ -472,7 +472,7 @@ def test_check9_reports_and_apply_marks_synced_approved(env: Env) -> None:
     목표 버전보다 현재가 높은데 코드가 없는 approved는 보고만, 목표 버전을 기다리는 approved는 어긋남이 아니다."""
     synced = proposal(env, "approved", ("Class:HexBolt",), target="0.3.0")
     queued, running = proposal(env, "queued", ()), proposal(env, "running", ())
-    stale = proposal(env, "approved", ("Class:HexNut",), target="0.2.0")
+    stale = proposal(env, "approved", ("Class:BlindRivet",), target="0.2.0")  # 현재에 없는 코드(KAN-112: HexNut은 이제 있다)
     waiting = proposal(env, "approved", ("Class:FlangeNut",), target="0.4.0")  # stale과 코드가 겹치지 않는다(겹치면 충돌)
     report = env.reconcile()
     found = report.proposals

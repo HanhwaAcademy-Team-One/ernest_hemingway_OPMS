@@ -340,12 +340,12 @@ def test_review_queue_counts(ops: SqlOpsRepo, queue: dict[str, str]) -> None:
     ops.update_review_task(b, dedupe_family=FAMILY, dedupe_blocking_key=None, dedupe_watermark=0)
     add_event(ops)
     counts = ops.review_queue_counts(class_codes=None, supplier=None)
-    assert counts == {"class_pending": 1, "blocked": 1, "pending_edits": 1, "link_required": 0, "approvable": 1,
-                      "unsummarized": 1, "recheck": 1}
+    assert counts == {"class_pending": 1, "blocked": 1, "pending_edits": 1, "agent_approved": 0, "link_required": 0,
+                      "approvable": 1, "unsummarized": 1, "recheck": 1}
     assert sum(counts[g] for g in GROUPS) + counts["unsummarized"] == 5  # = in_review 전체
     assert ops.review_queue_counts(class_codes=["HexBolt"], supplier="SupplierA") == {
-        "class_pending": 0, "blocked": 0, "pending_edits": 0, "link_required": 0, "approvable": 1,
-        "unsummarized": 1, "recheck": 1}
+        "class_pending": 0, "blocked": 0, "pending_edits": 0, "agent_approved": 0, "link_required": 0,
+        "approvable": 1, "unsummarized": 1, "recheck": 1}
     assert ops.review_queue_counts(class_codes=[], supplier=None) == dict.fromkeys(counts, 0)
 
 
@@ -388,7 +388,7 @@ def test_recheck_sql_matches_python_definition(ops: SqlOpsRepo) -> None:
 
 
 def test_effective_group_sql_matches_python_definition(ops: SqlOpsRepo) -> None:
-    """묶음 다섯 × 저장분 있음·없음 × queue_group null에서 SQL 유효 묶음이 review_queue.effective_group과 같다."""
+    """묶음 전부(CR-013 뒤 여섯) × 저장분 있음·없음 × queue_group null에서 SQL 유효 묶음이 review_queue.effective_group과 같다."""
     rows: dict[str, tuple[QueueGroup | None, bool]] = {}
     for group in (*GROUPS, None):
         for pending in (False, True):

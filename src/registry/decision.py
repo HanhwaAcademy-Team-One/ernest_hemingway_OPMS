@@ -7,9 +7,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from registry import lifecycle
+from registry import agent_review, lifecycle
 from registry.contracts import (
-    ClassCandidate, ClassInfo, ClassSignals, DuplicateView, IssueView, KeyValuePair, PropertyView, ReviewDecisionIn,
+    COMMENT_MAX_LEN, ClassCandidate, ClassInfo, ClassSignals, DuplicateView, IssueView, KeyValuePair, PropertyView, ReviewDecisionIn,
     ReviewPayload,
 )
 from registry.issues import ACTION_LABELS, feedback_message, make_issue
@@ -20,6 +20,7 @@ from registry.state import Issue, PropValue, ReviewDecision
 
 State = Mapping[str, Any]
 AUTO_REVIEWER = "auto"
+AGENT_REVIEWER = "agent"  # review_mode="agent"의 자동 등록(CR-013 8단계). 결정 이력에 승인자로 보인다
 _LEVEL_RANK = {"ok": 0, "warning": 1, "error": 2}
 _EMPTY_SIGNALS = {"direct_term": False, "distinguishing_ok": False, "competing": [], "sibling_evidence": []}
 HUMAN_BLANK_NOTE = "검토자가 비움"
@@ -277,6 +278,18 @@ def auto_decide(state: State) -> ReviewDecision:
             return {**base, "action": "auto_hold"}  # 문서에서 읽은 협력사 품번은 사람 확인 없이 연결하지 않는다
         return {**base, "action": "approve", "link_to": top["part_no"]}
     return {**base, "action": "approve", "link_to": None}
+
+
+def agent_decide(payload: Mapping[str, Any]) -> ReviewDecision | None:
+    """review_mode="agent"(CR-013 8단계). 이 라운드 payload의 에이전트 판정이 '에이전트 승인'이면 승인 결정(신규면 link_to null,
+    기존 품번 연결이면 판정의 link_to), 아니면 None(노드는 지금처럼 interrupt해 사람을 기다린다). 연결도 reserve가 품번·충돌·
+    협력사 품번 점유를 다시 검사하고, 어긋나면 라운드 2로 사람에게 간다. 판정 근거는 메모(comment)로 남겨 결정 이력에서 보인다."""
+    assessment = agent_review.assess(payload)
+    if assessment.verdict != "agent_approved":
+        return None
+    note = f"에이전트 자동 등록(규칙 {assessment.rule_version}): " + " / ".join(assessment.basis)
+    return {"action": "approve", "link_to": assessment.link_to, "reviewer": AGENT_REVIEWER,
+            "review_round": int(payload["review_round"]), "comment": note[:COMMENT_MAX_LEN]}
 
 
 def supplier_part_to_write(state: State) -> dict[str, str] | None:

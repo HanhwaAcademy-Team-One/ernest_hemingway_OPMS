@@ -18,6 +18,7 @@ from registry.contracts import (
     ContractModel, DocumentView, DraftView, OntologyProposalView, ProposalRequestIn, ReviewDecisionIn, ReviewPayload,
 )
 from registry import part_search  # CR-005 해석 메모 문장
+from registry.agent_review import assess  # CR-013 예시의 판정은 판정 함수가 낸 값 그대로
 from registry.issues import feedback_message
 from registry.proposals.records import ERROR_MESSAGES
 
@@ -386,6 +387,7 @@ def spec08_draft(proposal: dict[str, Any] | None, *, proposal_state: str | None,
         "ontology_proposal": proposal, "class_suggestion": suggestion, "can_request_proposal": can_request,
         "class_assignment": None,
         "resume_actions": CLASS_ONLY_ACTIONS,  # 추출 전이라 recheck가 없다(CR-004 D7)
+        "agent_assessment": _agent(spec08_nut_low_confidence()),  # 클래스 미정·분류 불확실이라 사람 검토
     }
 
 
@@ -498,7 +500,13 @@ def spec03_reasons() -> dict[str, Any]:
         "group": "blocked", "approvable": False, "blocker_count": len(payload["approve_blockers"]), "pending_edit_count": 0,
         "reasons": [_reason("unresolved_concept", "error"), _reason("missing_required", "error"), _reason("ambiguous", "warning")],
         "returned": False, "duplicate_count": len(payload["duplicates"]), "top_duplicate": _top_duplicate(payload),
+        "agent_assessment": _agent(payload),
     }
+
+
+def _agent(payload: dict[str, Any]) -> dict[str, Any]:
+    """CR-013 에이전트 판정. 손으로 쓰지 않고 agent_review.assess로 만든다(판정 규칙과 예시가 어긋나지 않게)."""
+    return assess(payload).model_dump(mode="json")
 
 
 def spec05_reasons() -> dict[str, Any]:
@@ -508,6 +516,7 @@ def spec05_reasons() -> dict[str, Any]:
         "group": "link_required", "approvable": True, "blocker_count": 0, "pending_edit_count": 0,
         "reasons": [_reason("duplicate_confirmed", "warning")],
         "returned": False, "duplicate_count": len(payload["duplicates"]), "top_duplicate": _top_duplicate(payload),
+        "agent_assessment": _agent(payload),  # 협력사 품번 근거라 사람 검토(via_supplier_part)
     }
 
 
@@ -589,8 +598,8 @@ def invalid_reviewer_error() -> dict[str, Any]:
 
 SEARCH_CREATED_AT = "2026-10-01T09:00:00+09:00"
 SEARCH_PARTS = {  # 품번 → (제목, 클래스)
-    "P-00000000001": ("육각볼트 M8 30mm SUS304 아연도금", "HexBolt"),
-    "P-00000000003": ("육각플랜지볼트 M8 25mm SUS304 아연도금", "HexFlangeBolt"),
+    "P-00000000001": ("육각볼트 M8 30mm SUS304 아연도금 1.25mm", "HexBolt"),
+    "P-00000000003": ("육각플랜지볼트 M8 25mm SUS304 아연도금 1.25mm", "HexFlangeBolt"),
 }
 UNIT_ASSUMED_NOTE = "단위 없음, 기준 단위(mm)로 간주"
 
@@ -1223,6 +1232,7 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
             "pending_edits": {"material": "SUS304"}, "pending_edits_stale": False,
             "ontology_proposal": None, "class_suggestion": None, "can_request_proposal": False, "class_assignment": None,
             "resume_actions": [*FULL_ACTIONS, "recheck"],  # 추출 뒤라 중복 다시 확인을 받는다(CR-004 D7)
+            "agent_assessment": _agent(spec03_round1()),  # 오류·의심 중복이라 사람 검토(CR-013)
         }),
         "ReviewPayload.spec08_nut_low_confidence": (ReviewPayload, spec08_nut_low_confidence()),
         "DraftView.spec08_can_request": (DraftView, spec08_draft(None, proposal_state=None, can_request=True)),
