@@ -345,6 +345,11 @@ class ProposalStore(Protocol):
         REQUEUE_STATUSES)는 행과 총수에서 뺀다(KAN-88. 관리자 CLI의 list는 그대로 보인다)."""
         ...
 
+    def count_by_status(self) -> dict[ProposalStatus, int]:
+        """A-39(KAN-128). 상태 → 제안 수. page()의 총수와 같은 행(자동 시도 실패는 뺀다)을 한 문장(GROUP BY)으로 센다.
+        0건인 상태는 키가 없다."""
+        ...
+
     def decision_audit(self, waiting_limit: int) -> DecisionAudit:
         """reconcile 검사 14(X9)의 재료를 한 읽기 세션의 집합 질의로."""
         ...

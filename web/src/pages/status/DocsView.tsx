@@ -54,6 +54,8 @@ const FILTERS: { status: DocStatus; label: string; dot: string }[] = [
   { status: 'rejected', label: '반려', dot: 'bg-on-surface-variant' },
   { status: 'failed', label: '실패', dot: 'bg-status-err' }
 ];
+/** 대시보드(KAN-128)의 문서 상태 조각이 이 표를 보고 이름을 붙이고, 여기 있는 상태만 이 화면의 필터로 보낸다 */
+export const DOC_STATUS_FILTERS = FILTERS;
 /** 주소의 status 값. 모르는 값이면 '전체'(null)로 본다 */
 const asFilter = (v: string | null): DocStatus | null => FILTERS.find((f) => f.status === v)?.status ?? null;
 // 분할 확인 대기 문서는 사람이 확인해야 움직이므로 자동 갱신 대상이 아니다

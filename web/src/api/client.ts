@@ -1,5 +1,5 @@
 // 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21,
-// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35, CR-012 A-36·A-37, KAN-110 A-38)와 contract.gen.ts를 따른다.
+// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35, CR-012 A-36·A-37, KAN-110 A-38, KAN-128 A-39)와 contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
@@ -38,6 +38,7 @@ import type {
   SourceTextView,
   SplitDecisionIn,
   SplitProposalView,
+  StatusCountsView,
   SupplierView,
   UploadBatchView
 } from '../contract.gen';
@@ -136,6 +137,8 @@ export const exportPart = (partNo: string) => request<PartExport>('GET', `/parts
 export const listSuppliers = () => request<SupplierView[]>('GET', '/suppliers');
 // A-15
 export const listClasses = () => request<ClassNode[]>('GET', '/classes');
+// A-39 대시보드 상태별 건수(KAN-128). 상태별 수는 A-11·A-33의 status= total과 같은 셈이고 순서·0건 상태도 서버가 준다
+export const getStatusCounts = () => request<StatusCountsView>('GET', '/stats/status-counts');
 // A-17 온톨로지 제안 요청: 202(새 작업) 또는 200(같은 키의 기존 제안)
 export const requestProposal = (reviewId: string, body: ProposalRequestIn) =>
   request<OntologyProposalView>('POST', `/drafts/${seg(reviewId)}/ontology-proposals`, body);

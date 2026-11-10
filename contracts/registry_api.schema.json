@@ -132,6 +132,9 @@
     },
     "ChatAskOut": {
       "$ref": "#/$defs/ChatAskOut"
+    },
+    "StatusCountsView": {
+      "$ref": "#/$defs/StatusCountsView"
     }
   },
   "additionalProperties": false,
@@ -1296,6 +1299,55 @@
         "message"
       ],
       "title": "CriterionError",
+      "type": "object"
+    },
+    "DocStatusCount": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "uploaded",
+            "processing",
+            "in_review",
+            "needs_review",
+            "registered",
+            "rejected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "count"
+      ],
+      "title": "DocStatusCount",
+      "type": "object"
+    },
+    "DocStatusCounts": {
+      "additionalProperties": false,
+      "description": "검토 건 기준(A-11과 같은 행). items는 DocStatus 순서이고 0건인 상태도 있다. total = items의 합.",
+      "properties": {
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DocStatusCount"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "total",
+        "items"
+      ],
+      "title": "DocStatusCounts",
       "type": "object"
     },
     "DocumentPage": {
@@ -4571,6 +4623,59 @@
       "title": "ProposalRequestIn",
       "type": "object"
     },
+    "ProposalStatusCount": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "draft",
+            "invalid",
+            "accepted",
+            "declined",
+            "approved",
+            "applied",
+            "rejected",
+            "superseded"
+          ],
+          "type": "string"
+        },
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "count"
+      ],
+      "title": "ProposalStatusCount",
+      "type": "object"
+    },
+    "ProposalStatusCounts": {
+      "additionalProperties": false,
+      "description": "A-33과 같은 행(자동 시도 실패는 빠진다, KAN-88). items는 ProposalStatus 순서이고 0건인 상태도 있다. total = items의 합.",
+      "properties": {
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ProposalStatusCount"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "total",
+        "items"
+      ],
+      "title": "ProposalStatusCounts",
+      "type": "object"
+    },
     "ProposalSummaryCounts": {
       "additionalProperties": false,
       "properties": {
@@ -6535,6 +6640,28 @@
         "state"
       ],
       "title": "StageView",
+      "type": "object"
+    },
+    "StatusCountsView": {
+      "additionalProperties": false,
+      "description": "A-39. 대시보드의 문서·온톨로지 제안 상태별 건수. 화면은 이 값을 그대로 그린다(상태별 목록 total과 같은 셈).",
+      "properties": {
+        "documents": {
+          "$ref": "#/$defs/DocStatusCounts"
+        },
+        "proposals": {
+          "$ref": "#/$defs/ProposalStatusCounts"
+        },
+        "counted_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "documents",
+        "proposals",
+        "counted_at"
+      ],
+      "title": "StatusCountsView",
       "type": "object"
     },
     "SupplierPartExport": {

@@ -118,9 +118,10 @@ describe('예전 업로드 주소(KAN-114)', () => {
     expect(screen.getByRole('button', { name: /문서 업로드/ })).toBeInTheDocument();
   });
 
-  it('첫 화면(/)은 처리 현황이고, 업로드 대기열은 비어 있어 보이지 않는다', async () => {
+  // 첫 화면은 KAN-128에서 대시보드로 바뀌었다(결정 1A). 업로드 대기열은 처리 현황 화면만 보인다
+  it('첫 화면(/)은 대시보드이고, 업로드 대기열은 보이지 않는다', async () => {
     renderApp('/');
-    expect(await screen.findByRole('heading', { name: '처리 현황' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '대시보드', level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: '업로드 대기열' })).toBeNull();
   });
 });

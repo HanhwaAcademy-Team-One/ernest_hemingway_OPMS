@@ -1441,4 +1441,18 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     # KAN-110 챗봇
     for name, build in CHAT_EXAMPLES.items():
         out[name] = (c.ChatAskIn if name.startswith("ChatAskIn.") else c.ChatAskOut, build())
+    # KAN-128 대시보드
+    out["StatusCountsView.default"] = (c.StatusCountsView, status_counts_view())
     return out
+
+
+def status_counts_view() -> dict[str, Any]:
+    """A-39. 상태 순서는 계약 Literal 순서이고 0건인 상태도 있다. total = items의 합."""
+    docs = {"uploaded": 3, "processing": 2, "in_review": 7, "needs_review": 1, "registered": 31, "rejected": 9, "failed": 4}
+    proposals = {"queued": 0, "running": 0, "failed": 0, "draft": 3, "invalid": 1, "accepted": 2, "declined": 1,
+                 "approved": 1, "applied": 6, "rejected": 1, "superseded": 0}
+    return {
+        "documents": {"total": sum(docs.values()), "items": [{"status": s, "count": n} for s, n in docs.items()]},
+        "proposals": {"total": sum(proposals.values()), "items": [{"status": s, "count": n} for s, n in proposals.items()]},
+        "counted_at": "2026-11-10T05:20:00+00:00",
+    }

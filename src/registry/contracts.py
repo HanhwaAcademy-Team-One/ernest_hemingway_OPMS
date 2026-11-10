@@ -1450,6 +1450,41 @@ class OntologyProposalPage(Page[OntologyProposalSummary]):
     pass
 
 
+# ---------------------------------------------------------------- KAN-128 대시보드 상태 비율(A-39)
+
+
+class DocStatusCount(ContractModel):
+    status: DocStatus
+    count: int = Field(ge=0)
+
+
+class DocStatusCounts(ContractModel):
+    """검토 건 기준(A-11과 같은 행). items는 DocStatus 순서이고 0건인 상태도 있다. total = items의 합."""
+
+    total: int = Field(ge=0)
+    items: list[DocStatusCount]
+
+
+class ProposalStatusCount(ContractModel):
+    status: ProposalStatus
+    count: int = Field(ge=0)
+
+
+class ProposalStatusCounts(ContractModel):
+    """A-33과 같은 행(자동 시도 실패는 빠진다, KAN-88). items는 ProposalStatus 순서이고 0건인 상태도 있다. total = items의 합."""
+
+    total: int = Field(ge=0)
+    items: list[ProposalStatusCount]
+
+
+class StatusCountsView(ContractModel):
+    """A-39. 대시보드의 문서·온톨로지 제안 상태별 건수. 화면은 이 값을 그대로 그린다(상태별 목록 total과 같은 셈)."""
+
+    documents: DocStatusCounts
+    proposals: ProposalStatusCounts
+    counted_at: str  # 센 시각(ISO 8601, 서버 시계)
+
+
 class ErrorBody(ContractModel):
     code: str
     message: str
@@ -1613,4 +1648,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ProposalGraphView, ProposalDecisionResult, OntologyProposalPage,  # CR-010
     SplitProposalView,  # CR-012
     ChatAskOut,  # KAN-110
+    StatusCountsView,  # KAN-128
 )

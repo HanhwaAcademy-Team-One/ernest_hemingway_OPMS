@@ -44,6 +44,7 @@ export interface RegistryApi {
   OntologyProposalPage?: OntologyProposalPage;
   SplitProposalView?: SplitProposalView;
   ChatAskOut?: ChatAskOut;
+  StatusCountsView?: StatusCountsView;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -1863,4 +1864,62 @@ export interface ChatSource {
 export interface ChatWarning {
   code: "NON_PRODUCTION_DATA" | "TRUNCATED_RESULT" | "PARTIAL_FAILURE" | "STALE_GUIDE";
   message: string;
+}
+/**
+ * A-39. 대시보드의 문서·온톨로지 제안 상태별 건수. 화면은 이 값을 그대로 그린다(상태별 목록 total과 같은 셈).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "StatusCountsView".
+ */
+export interface StatusCountsView {
+  documents: DocStatusCounts;
+  proposals: ProposalStatusCounts;
+  counted_at: string;
+}
+/**
+ * 검토 건 기준(A-11과 같은 행). items는 DocStatus 순서이고 0건인 상태도 있다. total = items의 합.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "DocStatusCounts".
+ */
+export interface DocStatusCounts {
+  total: number;
+  items: DocStatusCount[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "DocStatusCount".
+ */
+export interface DocStatusCount {
+  status: "uploaded" | "processing" | "in_review" | "needs_review" | "registered" | "rejected" | "failed";
+  count: number;
+}
+/**
+ * A-33과 같은 행(자동 시도 실패는 빠진다, KAN-88). items는 ProposalStatus 순서이고 0건인 상태도 있다. total = items의 합.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalStatusCounts".
+ */
+export interface ProposalStatusCounts {
+  total: number;
+  items: ProposalStatusCount[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalStatusCount".
+ */
+export interface ProposalStatusCount {
+  status:
+    | "queued"
+    | "running"
+    | "failed"
+    | "draft"
+    | "invalid"
+    | "accepted"
+    | "declined"
+    | "approved"
+    | "applied"
+    | "rejected"
+    | "superseded";
+  count: number;
 }
