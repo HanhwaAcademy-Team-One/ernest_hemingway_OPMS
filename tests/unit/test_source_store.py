@@ -36,6 +36,12 @@ def test_csv_originals_get_a_key_and_are_listed(store: LocalSourceStore) -> None
     assert "csv" in DOC_EXTENSIONS
 
 
+def test_pdf_originals_get_a_key(store: LocalSourceStore) -> None:
+    key = doc_key(new_ulid(), "PDF")
+    store.put(key, b"%PDF-1.7")
+    assert key.endswith(".pdf") and ext_of_key(key) == "pdf" and list(store.keys()) == [key]
+
+
 def test_constructor_does_not_create_the_folder(tmp_path: Path) -> None:
     LocalSourceStore(tmp_path / "nested" / "sources")
     assert not (tmp_path / "nested").exists()
@@ -161,7 +167,7 @@ def test_failure_while_writing_temp_leaves_no_temp_file(store: LocalSourceStore,
 
 
 @pytest.mark.parametrize("key", [
-    "../x.md", "/abs.md", "C:x.md", "a\\b.md", "01arz3ndektsv4rrffq69g5fav.md", f"{'0' * 26}.pdf",
+    "../x.md", "/abs.md", "C:x.md", "a\\b.md", "01arz3ndektsv4rrffq69g5fav.md", f"{'0' * 26}.docx",
     f"{'0' * 26}.md\n", f"archives/{'0' * 26}.md", f"other/{'0' * 26}.zip", f"{'0' * 26}.zip", "",
     f"archives/../{'0' * 26}.md",
 ])

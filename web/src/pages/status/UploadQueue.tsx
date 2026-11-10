@@ -6,15 +6,16 @@ import { listSuppliers, uploadBatch, uploadDocument } from '../../api/client';
 import type { DocumentView, SupplierView, UploadBatchView } from '../../contract.gen';
 import { Button, ErrorBanner, Icon, asError, btnClass, formatSize, useToast, type ShownError } from '../../components/ui';
 
-const ALLOWED = ['md', 'txt', 'xlsx', 'csv'];
+const ALLOWED = ['md', 'txt', 'xlsx', 'csv', 'pdf'];
 const MAX_BYTES = 5_000_000; // 서버 settings.upload.max_bytes와 같은 값. 서버가 최종 판단한다(413)
-const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx, csv 파일만 올릴 수 있어요.';
+const TYPE_ERROR = '지원하지 않는 형식입니다. md, txt, xlsx, csv, pdf 파일만 올릴 수 있어요.';
 const SIZE_ERROR = `파일이 ${MAX_BYTES / 1_000_000}MB를 넘습니다.`;
 const TYPES: Record<string, { label: string; icon: string; cls: string }> = {
   md: { label: 'MD / 사양서', icon: 'article', cls: 'bg-status-proc/10 text-status-proc' },
   txt: { label: 'TXT / BOM 발췌', icon: 'description', cls: 'bg-surface-container text-on-surface-variant' },
   xlsx: { label: 'XLSX / 스펙시트', icon: 'table_chart', cls: 'bg-status-ok/10 text-status-ok' },
-  csv: { label: 'CSV / 견적서·BOM', icon: 'table_view', cls: 'bg-status-review/10 text-status-review' }
+  csv: { label: 'CSV / 견적서·BOM', icon: 'table_view', cls: 'bg-status-review/10 text-status-review' },
+  pdf: { label: 'PDF / 사양서', icon: 'picture_as_pdf', cls: 'bg-error-container text-on-error-container' }
 };
 // 묶음 행(CR-006 A-26). 압축 해제·건너뜀·크기 판단은 모두 서버가 한다(화면은 행 종류만 고른다)
 const ARCHIVE_EXT = 'zip';
@@ -288,7 +289,7 @@ export function UploadButton({ queue }: { queue: UploadQueue }) {
           </button>
         </div>
       )}
-      <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.csv,.zip" disabled={queue.busy}
+      <input ref={input} id="file-input" type="file" multiple hidden accept=".md,.txt,.xlsx,.csv,.pdf,.zip" disabled={queue.busy}
         onChange={(e) => { queue.add(e.target.files); e.target.value = ''; }} />
       <input ref={folderInput} id="folder-input" type="file" multiple hidden disabled={queue.busy} {...{ webkitdirectory: '' }}
         onChange={(e) => { queue.addFolder(e.target.files); e.target.value = ''; }} />

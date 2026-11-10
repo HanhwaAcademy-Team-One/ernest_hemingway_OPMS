@@ -113,7 +113,7 @@ Comment = Annotated[str, Field(max_length=COMMENT_MAX_LEN, pattern=rf"^[^{_PATTE
 
 # ---------------------------------------------------------------- CR-006 원본 보관·묶음 업로드(Literal)
 
-SourceKind = Literal["text", "spreadsheet"]  # sources.media.SOURCE_KINDS와 같다(get_args 비교 테스트, CR-006 U1)
+SourceKind = Literal["text", "spreadsheet", "pdf"]  # sources.media.SOURCE_KINDS와 같다(get_args 비교 테스트, CR-006 U1)
 UploadBatchKind = Literal["archive", "folder"]  # uploads.batch.BATCH_KINDS와 같다
 UploadBatchStatus = Literal["registering", "complete"]  # uploads.batch.BATCH_STATUSES와 같다
 BatchSkipReason = Literal[

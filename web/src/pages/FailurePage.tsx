@@ -151,7 +151,9 @@ function FailureScreen({ docId, reviewId }: { docId: string; reviewId: string | 
             <p className="font-body-md text-body-md text-on-surface-variant p-space-sm">
               {doc.source_kind === null
                 ? '원본이 보관되지 않은 문서라 원문을 볼 수 없습니다.'
-                : '스프레드시트(xlsx) 원본은 원문 보기를 지원하지 않습니다. 원본을 내려받아 확인하세요.'}
+                : doc.source_kind === 'pdf'
+                  ? 'PDF 원본은 이 화면에서 원문 보기를 지원하지 않습니다. 원본을 내려받아 확인하세요.'
+                  : '스프레드시트(xlsx) 원본은 원문 보기를 지원하지 않습니다. 원본을 내려받아 확인하세요.'}
             </p>
           )}
         </div>

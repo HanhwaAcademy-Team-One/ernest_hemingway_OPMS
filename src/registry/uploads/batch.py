@@ -15,7 +15,7 @@ from typing import Literal
 
 from registry.config import UploadSettings
 from registry.text_safety import is_category_c, is_hidden
-from registry.uploads.policy import ALLOWED_EXTENSIONS, FALLBACK_NAME, XLSX_MAGIC, ext_of
+from registry.uploads.policy import ALLOWED_EXTENSIONS, FALLBACK_NAME, PDF_MAGIC, XLSX_MAGIC, ext_of
 
 BatchKind = Literal["archive", "folder"]
 BatchStatus = Literal["registering", "complete"]
@@ -193,14 +193,18 @@ def check_read(upload: UploadSettings, read_so_far: int, data: bytes) -> SkipRea
 
 
 def check_content(path: str, data: bytes, upload: UploadSettings) -> SkipReason | None:
-    """내용으로 정하는 건너뜀 이유: too_large(항목 상한), empty(0바이트), not_xlsx(xlsx인데 ZIP 매직이 아님).
+    """내용으로 정하는 건너뜀 이유: too_large(항목 상한), empty(0바이트), not_xlsx(xlsx인데 ZIP 매직이 아님),
+    unsupported_type(pdf인데 PDF 매직이 아님).
     묶음 모듈은 xlsx를 열지 않는다(H27. 항목 수·해제 크기 검사는 parse 때 ExcelParser가 한다)."""
     if len(data) > upload.max_bytes:
         return "too_large"
     if not data:
         return "empty"
-    if ext_of(path.rsplit("/", 1)[-1]) == "xlsx" and not data.startswith(XLSX_MAGIC):
+    ext = ext_of(path.rsplit("/", 1)[-1])
+    if ext == "xlsx" and not data.startswith(XLSX_MAGIC):
         return "not_xlsx"
+    if ext == "pdf" and not data.startswith(PDF_MAGIC):
+        return "unsupported_type"
     return None
 
 
