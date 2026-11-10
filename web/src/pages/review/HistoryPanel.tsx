@@ -46,7 +46,7 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
       <div className="flex flex-wrap items-center gap-space-sm">
         <span className="px-1.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">라운드 {e.review_round}</span>
         <span className="font-body-md-bold text-body-md-bold text-on-surface">{historyActionText(e)}</span>
-        <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap ${outcomeChip}`}>{outcomeLabel}</span>
+        <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${outcomeChip}`}>{outcomeLabel}</span>
         <span className="ml-auto flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant min-w-0">
           <Icon name="person" size={14} /><bdi className="break-words min-w-0">{e.reviewer}</bdi>
           <span className="text-outline">·</span>

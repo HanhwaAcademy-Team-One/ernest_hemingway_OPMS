@@ -14,7 +14,7 @@ function CandidateTable({ candidates, currentReviewId }: { candidates: Candidate
     <div className="overflow-x-auto">
       <table className="w-full text-left border-collapse">
         <thead>
-          <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+          <tr className="bg-panel-head text-outline font-label-md text-label-md">
             <th className="py-space-xs px-space-md">번호</th>
             <th className="py-space-xs px-space-md">표시 이름</th>
             <th className="py-space-xs px-space-md">상태</th>

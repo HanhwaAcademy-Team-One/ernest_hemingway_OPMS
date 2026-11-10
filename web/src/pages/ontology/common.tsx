@@ -16,7 +16,7 @@ const TONE: Record<Tone, string> = {
 
 export function Badge({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
   return (
-    <span title={title} className={`inline-flex items-center px-space-xs py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
+    <span title={title} className={`inline-flex items-center px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
       {children}
     </span>
   );
@@ -27,7 +27,7 @@ export function Chips({ items }: { items: string[] }) {
   if (!items.length) return <span className="text-outline">-</span>;
   return (
     <span className="inline-flex flex-wrap gap-space-xs">
-      {items.map((t) => <span key={t} className="px-space-xs py-0.5 rounded bg-slate-sunk font-label-sm text-label-sm text-on-surface">{t}</span>)}
+      {items.map((t) => <span key={t} className="px-space-xs py-0.5 rounded-lg bg-slate-sunk font-label-sm text-label-sm text-on-surface">{t}</span>)}
     </span>
   );
 }

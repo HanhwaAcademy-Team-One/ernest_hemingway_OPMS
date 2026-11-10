@@ -135,7 +135,7 @@ export default function PartsPage() {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="bg-slate-sunk text-outline font-label-sm text-label-sm">
+                <tr className="bg-panel-head text-outline font-label-sm text-label-sm">
                   <th className="py-space-sm px-space-md">품번</th>
                   <th className="py-space-sm px-space-md">부품</th>
                   <th className="py-space-sm px-space-md">분류</th>
@@ -162,7 +162,7 @@ export default function PartsPage() {
                       </td>
                       <td className={`py-space-sm px-space-md font-body-md-bold min-w-[12rem] ${on ? 'text-primary' : 'text-on-surface'}`}>{p.label}</td>
                       <td className="py-space-sm px-space-md">
-                        <span title={p.path_labels.join(' › ')} className={`inline-block max-w-[10rem] truncate align-bottom px-space-xs py-0.5 rounded font-label-sm text-label-sm ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.class_label}</span>
+                        <span title={p.path_labels.join(' › ')} className={`inline-block max-w-[10rem] truncate align-bottom px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.class_label}</span>
                       </td>
                       {result && <td className="py-space-sm px-space-md align-top">{'matched' in p && <MatchCell hit={p} criteria={result.criteria} mode={result.mode} />}</td>}
                       <td className="py-space-sm px-space-md text-right font-tabular-data text-outline whitespace-nowrap">{formatDate(p.created_at).slice(0, 10)}</td>
@@ -274,12 +274,12 @@ function PartDetail({ partNo }: { partNo: string }) {
             {p.path_labels.map((s, i, arr) => (
               <span key={s} className="inline-flex items-center gap-space-xs">
                 <Icon name="chevron_right" size={12} className="text-outline" />
-                <span className={`px-space-xs py-0.5 rounded ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
+                <span className={`px-space-xs py-0.5 rounded-lg ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
               </span>
             ))}
           </div>
           <div className="flex items-center gap-space-sm pt-space-xs flex-wrap">
-            <span className="px-space-sm py-0.5 rounded bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.part_no}</span>
+            <span className="px-space-sm py-0.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.part_no}</span>
             <h2 className="font-headline-md text-headline-md text-on-surface">{p.label}</h2>
           </div>
         </div>
@@ -304,7 +304,7 @@ function PartDetail({ partNo }: { partNo: string }) {
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center gap-space-xs">
           <span className="font-body-md-bold text-body-md-bold text-on-surface">연결 문서</span>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.documents.length}건</span>
+          <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.documents.length}건</span>
         </div>
         {p.documents.length === 0 && (
           <span className="font-body-sm text-body-sm text-on-surface-variant">

@@ -163,7 +163,7 @@ export default function ProposalReviewPage() {
           <div role="tablist" aria-label="제안 보기" className="flex items-center gap-space-xs flex-wrap">
             {TABS.map(([t, label]) => (
               <button key={t} type="button" role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls={`panel-${t}`} onClick={() => setTab(t)}
-                className={`h-8 px-space-md rounded font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+                className={`h-8 px-space-md rounded-full font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
                 {label}<span className="ml-1 font-tabular-data">{tabCount[t]}</span>
               </button>
             ))}

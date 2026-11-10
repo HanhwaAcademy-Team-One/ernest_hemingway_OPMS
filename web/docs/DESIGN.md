@@ -245,5 +245,10 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 - **Panel (표·카드)**: 배경 `#FFFFFF`, 테두리 `glass-edge`, 그림자 `shadow-glass`, 모서리 `rounded-panel`(14px). 표 머리 `panel-head` `#f4f6fb`.
 - **Floating (챗봇 창)**: `shadow-float`.
 - **Hover on glass**: `bg-white/60`. 유리 위 입력창은 `bg-white/85`.
+- **Page title**: 화면 제목(PageHeader)은 패널 없이 바탕 위에 둔다.
+- **Table**: 표 머리 `bg-panel-head`, 묶음(그룹) 행 `bg-group-row` `rgba(245,158,11,.07)`.
+- **Buttons**: 모서리 `rounded-xl`(8px). Primary `bg-primary-container` + `shadow-btn-primary`(hover `bg-primary`). Secondary `bg-white/70` + `border-slate-line/60` + `shadow-hl`. Soft `bg-panel-head`. 선택 상자도 Secondary와 같은 모양.
+- **Tabs**: 세그먼트(보기 전환)는 바깥 `rounded-seg`(10px)·안쪽 `rounded-seg-item`(7px), 선택 칸 흰 바탕 + `shadow-seg`. 바탕 위에서는 `bg-white/55` + `border-glass-edge`, 패널 안에서는 `bg-panel-head`. 알약 탭은 `rounded-full`, 선택 `bg-primary-container`.
+- **Chips**: 모서리 `rounded-lg`(4px).
 - 모바일(768px 미만)은 사이드바를 드로어로 열고 가장자리에서 띄우지 않는다.
 

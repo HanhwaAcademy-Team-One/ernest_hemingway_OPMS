@@ -66,7 +66,7 @@ export default function VersionsPage() {
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+              <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                 <th className="py-space-sm px-space-md font-semibold">버전</th>
                 <th className="py-space-sm px-space-md font-semibold">반영 시각</th>
                 <th className="py-space-sm px-space-md font-semibold">반영자</th>

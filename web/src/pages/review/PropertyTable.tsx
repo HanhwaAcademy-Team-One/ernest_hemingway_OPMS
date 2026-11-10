@@ -21,10 +21,10 @@ function presenceLabel(p: PropertyView): string {
 }
 
 function ConfidenceChip({ value, human }: { value: number; human: boolean }) {
-  if (human) return <span className="px-1.5 py-0.5 rounded bg-status-ok-soft font-tabular-data text-label-sm text-status-ok">담당자</span>;
+  if (human) return <span className="px-1.5 py-0.5 rounded-lg bg-status-ok-soft font-tabular-data text-label-sm text-status-ok">담당자</span>;
   const pct = Math.round(value * 100);
   const cls = pct >= 90 ? 'bg-status-ok-soft text-status-ok' : pct >= 60 ? 'bg-status-review-soft text-status-review' : 'bg-status-err-soft text-status-err';
-  return <span className={`px-1.5 py-0.5 rounded font-tabular-data text-label-sm font-medium ${cls}`}>{pct}%</span>;
+  return <span className={`px-1.5 py-0.5 rounded-lg font-tabular-data text-label-sm font-medium ${cls}`}>{pct}%</span>;
 }
 
 interface Props {

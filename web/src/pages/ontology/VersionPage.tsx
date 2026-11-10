@@ -84,7 +84,7 @@ export default function VersionPage() {
           <div role="tablist" aria-label="버전 보기" className="flex gap-space-xs">
             {([['summary', '요약'], ['schema', '스키마']] as [Tab, string][]).map(([t, name]) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={`h-8 px-space-md rounded font-body-md text-body-md transition-colors ${tab === t ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+                className={`h-8 px-space-md rounded-full font-body-md text-body-md transition-colors ${tab === t ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
                 {name}
               </button>
             ))}

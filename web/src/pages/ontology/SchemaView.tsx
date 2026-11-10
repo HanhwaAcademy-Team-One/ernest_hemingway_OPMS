@@ -23,7 +23,7 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left">
-        <thead><tr className="bg-slate-sunk text-outline uppercase font-label-sm text-label-sm">{head.map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+        <thead><tr className="bg-panel-head text-outline uppercase font-label-sm text-label-sm">{head.map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-surface-container font-body-sm text-body-sm text-on-surface">{children}</tbody>
       </table>
     </div>
@@ -189,7 +189,7 @@ export default function SchemaView({ schema }: { schema: OntologySchemaView }) {
       <div role="tablist" aria-label="스키마 절" className="flex flex-wrap gap-space-xs">
         {TABS.map(([t, name]) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={`h-8 px-space-md rounded font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
+            className={`h-8 px-space-md rounded-full font-body-sm text-body-sm transition-colors ${tab === t ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
             {name}
           </button>
         ))}

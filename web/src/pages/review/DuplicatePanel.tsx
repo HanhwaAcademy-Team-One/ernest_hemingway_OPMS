@@ -51,7 +51,7 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
               </span>
             </span>
             <span className="flex flex-col items-end gap-0.5 shrink-0">
-              <span className={`px-2 py-0.5 rounded font-label-sm text-label-sm font-bold ${d.verdict === 'confirmed' ? 'bg-status-err-soft text-status-err' : 'bg-status-review-soft text-status-review'}`}>
+              <span className={`px-2 py-0.5 rounded-lg font-label-sm text-label-sm font-bold ${d.verdict === 'confirmed' ? 'bg-status-err-soft text-status-err' : 'bg-status-review-soft text-status-review'}`}>
                 {d.verdict === 'confirmed' ? '확정 중복' : '중복 의심'} {Math.round(d.score * 100)}%
               </span>
               {d.capped && <span className="font-label-sm text-[10px] text-outline">불완전한 값이 있어 의심까지만</span>}

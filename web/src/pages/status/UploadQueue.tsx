@@ -321,7 +321,7 @@ function QueueBox({ queue }: { queue: UploadQueue }) {
         <div className="flex items-center gap-space-sm">
           <Icon name="queue_play_next" className="text-primary" size={20} />
           <h2 className="font-headline-sm text-headline-sm text-on-surface">업로드 대기열</h2>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">총 {rows.length}개 파일</span>
+          <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">총 {rows.length}개 파일</span>
           {badRows.length > 0 && <span className="font-label-sm text-label-sm text-status-err">제외 {badRows.length}개</span>}
         </div>
         <div className="flex items-center gap-space-sm">
@@ -345,7 +345,7 @@ function QueueBox({ queue }: { queue: UploadQueue }) {
       <div className="overflow-x-auto">
         <table id={listId} className="w-full text-left border-collapse">
           <thead>
-            <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+            <tr className="bg-panel-head text-outline font-label-md text-label-md">
               <th className="py-space-sm px-space-md w-12 text-center">NO</th>
               <th className="py-space-sm px-space-md">파일</th>
               <th className="py-space-sm px-space-md w-48">협력사</th>
@@ -414,15 +414,15 @@ function QueueLine({ row: f, no, busy, suppliers, onChange, onRemove }: {
       <td className="py-space-sm px-space-md">
         {f.failure ? (
           <div className="flex flex-col gap-0.5">
-            <span className="inline-flex self-start px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />올리기 실패</span>
+            <span className="inline-flex self-start px-space-xs py-0.5 rounded-lg bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />올리기 실패</span>
             <span className="font-label-sm text-label-sm text-status-err">{f.failure}</span>
           </div>
         ) : batchType ? (
-          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm items-center gap-1"><Icon name="cloud_sync" size={12} />묶음 · 서버에서 확인</span>
+          <span className="inline-flex px-space-xs py-0.5 rounded-lg bg-status-proc-soft text-status-proc font-label-sm text-label-sm items-center gap-1"><Icon name="cloud_sync" size={12} />묶음 · 서버에서 확인</span>
         ) : f.ok ? (
-          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
+          <span className="inline-flex px-space-xs py-0.5 rounded-lg bg-status-ok-soft text-status-ok font-label-sm text-label-sm items-center gap-1"><Icon name="check_circle" size={12} />업로드 가능</span>
         ) : (
-          <span className="inline-flex px-space-xs py-0.5 rounded bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />{f.err === SIZE_ERROR ? '크기 초과' : '지원하지 않는 형식'}</span>
+          <span className="inline-flex px-space-xs py-0.5 rounded-lg bg-status-err-soft text-status-err font-label-sm text-label-sm items-center gap-1"><Icon name="cancel" size={12} />{f.err === SIZE_ERROR ? '크기 초과' : '지원하지 않는 형식'}</span>
         )}
       </td>
       <td className="py-space-sm px-space-md text-center">

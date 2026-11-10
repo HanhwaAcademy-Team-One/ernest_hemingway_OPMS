@@ -40,7 +40,7 @@ const BADGE: Record<BadgeKey, { text: (n: number) => string; cls: string; dot: s
 };
 const ACTIVE = 'bg-primary-container text-on-primary-container font-body-md-bold';
 const INACTIVE = 'text-on-surface-variant hover:bg-white/60 hover:text-on-surface';
-const ITEM = 'sb-item flex items-center justify-between gap-1 min-w-0 px-space-md py-space-sm rounded-lg transition-colors';
+const ITEM = 'sb-item flex items-center justify-between gap-1 min-w-0 px-space-md py-space-sm rounded-xl transition-colors';
 
 const mobileQuery = () => window.matchMedia('(max-width: 767.98px)');
 const readSaved = () => {
@@ -188,7 +188,7 @@ export default function Layout() {
                     {n.badges ? (shown.length > 0 && <>
                       <span className="sb-label flex items-center gap-1 shrink-0">
                         {shown.map((k) => (
-                          <span key={k} className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm whitespace-nowrap ${BADGE[k].cls}`}>{BADGE[k].text(counts[k])}</span>
+                          <span key={k} className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm whitespace-nowrap ${BADGE[k].cls}`}>{BADGE[k].text(counts[k])}</span>
                         ))}
                       </span>
                       {dot && <span className={`sb-dot ${dot}`} aria-hidden="true" />}
@@ -206,7 +206,7 @@ export default function Layout() {
                     <span className="sb-label font-body-md text-body-md truncate">등록 부품 목록</span>
                   </div>
                   <div className="sb-label flex items-center gap-1 shrink-0">
-                    <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm ${onParts ? 'bg-white/20' : 'bg-surface-container text-on-surface-variant'}`}>{classes.length ? totalParts : '-'}</span>
+                    <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm ${onParts ? 'bg-white/20' : 'bg-surface-container text-on-surface-variant'}`}>{classes.length ? totalParts : '-'}</span>
                     <Icon name={partsOpen ? 'expand_less' : 'expand_more'} size={16} />
                   </div>
                 </button>

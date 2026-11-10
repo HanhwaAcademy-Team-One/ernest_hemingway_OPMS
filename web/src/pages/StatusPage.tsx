@@ -52,10 +52,10 @@ function StatusScreen() {
         <UploadButton queue={queue} />
       </PageHeader>
       <UploadQueuePanel queue={queue} />
-      <div role="tablist" aria-label="보기" className="self-start inline-flex rounded bg-surface-container p-0.5">
+      <div role="tablist" aria-label="보기" className="self-start inline-flex gap-0.5 rounded-seg bg-white/55 border border-glass-edge p-[3px]">
         {VIEWS.map(([v, label]) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => pickView(v)}
-            className={`h-8 px-space-md rounded-sm font-body-md text-body-md transition-colors ${view === v ? 'bg-surface-container-lowest text-on-surface font-semibold shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}>
+            className={`h-8 px-space-md rounded-seg-item font-body-md text-body-md transition-colors ${view === v ? 'bg-surface-container-lowest text-on-surface font-semibold shadow-seg' : 'text-on-surface-variant hover:text-on-surface'}`}>
             {label}
           </button>
         ))}

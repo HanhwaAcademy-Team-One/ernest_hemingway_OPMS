@@ -55,7 +55,7 @@ export function ProposalBadge({ state }: { state: DocumentView['proposal_state']
   if (!state) return null;
   const [label, tone] = BADGE[state];
   return (
-    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
+    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
       <Icon name="schema" size={14} />{label}
     </span>
   );

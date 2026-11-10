@@ -99,7 +99,7 @@ export default function ProductsPage() {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="bg-slate-sunk text-outline font-label-sm text-label-sm">
+                <tr className="bg-panel-head text-outline font-label-sm text-label-sm">
                   <th className="py-space-sm px-space-md">ID</th>
                   <th className="py-space-sm px-space-md">제품명</th>
                   <th className="py-space-sm px-space-md">모델번호</th>
@@ -124,7 +124,7 @@ export default function ProductsPage() {
                       <td className="py-space-sm px-space-md font-tabular-data text-on-surface-variant whitespace-nowrap">{p.model_number}</td>
                       <td className="py-space-sm px-space-md text-on-surface whitespace-nowrap">{p.manufacturer}</td>
                       <td className="py-space-sm px-space-md">
-                        <span className={`px-space-xs py-0.5 rounded font-label-sm text-label-sm whitespace-nowrap ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.category}/{p.class_label}</span>
+                        <span className={`px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm whitespace-nowrap ${on ? 'bg-status-proc-soft text-status-proc font-semibold' : 'bg-surface-container text-on-surface-variant'}`}>{p.category}/{p.class_label}</span>
                       </td>
                       <td className="py-space-sm px-space-md text-right font-tabular-data text-outline whitespace-nowrap">{formatDate(p.registered_at).slice(0, 10)}</td>
                     </tr>
@@ -203,12 +203,12 @@ function ProductDetail({ productId }: { productId: string }) {
             {p.ontology_class.path.map((s, i, arr) => (
               <span key={s} className="inline-flex items-center gap-space-xs">
                 <Icon name="chevron_right" size={12} className="text-outline" />
-                <span className={`px-space-xs py-0.5 rounded ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
+                <span className={`px-space-xs py-0.5 rounded-lg ${i === arr.length - 1 ? 'bg-status-proc-soft text-status-proc font-medium' : 'bg-surface-container text-on-surface'}`}>{s}</span>
               </span>
             ))}
           </div>
           <div className="flex items-center gap-space-sm pt-space-xs flex-wrap">
-            <span className="px-space-sm py-0.5 rounded bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.product_id}</span>
+            <span className="px-space-sm py-0.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-bold">{p.product_id}</span>
             <h2 className="font-headline-md text-headline-md text-on-surface">{p.name}</h2>
           </div>
         </div>
@@ -254,7 +254,7 @@ function ProductDetail({ productId }: { productId: string }) {
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center gap-space-xs">
           <span className="font-body-md-bold text-body-md-bold text-on-surface">BOM 부품</span>
-          <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.bom.length}종</span>
+          <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">{p.bom.length}종</span>
         </div>
         <div className="flex flex-col gap-space-xs">
           {p.bom.map((b) => (
@@ -263,7 +263,7 @@ function ProductDetail({ productId }: { productId: string }) {
                 <Icon name={b.product_id ? 'link' : 'settings'} className={b.product_id ? 'text-primary' : 'text-outline'} />
                 <span className="font-body-md-bold text-body-md-bold text-on-surface">{b.component}</span>
                 {b.product_id && (
-                  <Link to={productPath(b.product_id)} className="flex items-center gap-0.5 px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm hover:underline">
+                  <Link to={productPath(b.product_id)} className="flex items-center gap-0.5 px-space-xs py-0.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm hover:underline">
                     {b.product_id} 보기
                   </Link>
                 )}

@@ -192,7 +192,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
             <div className="flex items-center gap-space-sm">
               <Icon name="table_chart" className="text-on-surface-variant" />
               <span className="font-headline-sm text-headline-sm text-on-surface">문서 처리 대기열</span>
-              <span className="px-space-xs py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
+              <span className="px-space-xs py-0.5 rounded-lg bg-surface-container font-label-sm text-label-sm text-outline">총 {total}건</span>
             </div>
             <div className="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
               <span className={`inline-block w-2 h-2 rounded-full ${polling ? 'bg-status-ok animate-pulse' : 'bg-outline'}`} />
@@ -202,7 +202,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+                <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                   <th className="py-space-sm px-space-md font-semibold">문서</th>
                   <th className="py-space-sm px-space-md font-semibold">파일명</th>
                   <th className="py-space-sm px-space-md font-semibold text-center">상태</th>
@@ -242,7 +242,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
                           <span className="font-label-sm text-label-sm text-outline">{d.supplier ?? '사내 문서'}{d.supplier_part_no ? ` · ${d.supplier_part_no}` : ''}</span>
                           {d.batch && (
                             <button type="button" onClick={() => setBatch(d.batch)} title="묶음 보기"
-                              className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
+                              className="self-start mt-0.5 inline-flex items-center gap-1 px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors font-label-sm text-label-sm">
                               <Icon name={d.batch.kind === 'archive' ? 'folder_zip' : 'folder'} size={12} /><span>{d.batch.filename}</span>
                             </button>
                           )}

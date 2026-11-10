@@ -57,7 +57,7 @@ export default function ChangeTable({ changes, total, truncated, sections = [] }
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="bg-slate-sunk text-outline uppercase font-label-sm text-label-sm">
+            <tr className="bg-panel-head text-outline uppercase font-label-sm text-label-sm">
               <th scope="col" className="py-space-xs px-space-sm font-semibold">종류</th>
               <th scope="col" className="py-space-xs px-space-sm font-semibold">수준</th>
               <th scope="col" className="py-space-xs px-space-sm font-semibold">절</th>

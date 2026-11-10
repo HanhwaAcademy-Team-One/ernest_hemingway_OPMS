@@ -101,7 +101,7 @@ export default function ProposalsPage() {
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="bg-slate-sunk text-outline uppercase font-label-md text-label-md">
+              <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">
                 <th scope="col" className="py-space-sm px-space-md font-semibold">검토 번호</th>
                 <th scope="col" className="py-space-sm px-space-md font-semibold">목표 클래스</th>
                 <th scope="col" className="py-space-sm px-space-md font-semibold">상태</th>

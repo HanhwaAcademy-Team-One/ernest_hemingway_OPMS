@@ -8,7 +8,7 @@ export default function CandidateTag({ candidate, showLabel = true }: { candidat
   if (!candidate) return null;
   const text = `후보 ${candidate.candidate_no}/${candidate.candidate_count}${showLabel && candidate.label ? ` · ${candidate.label}` : ''}`;
   return (
-    <span title={text} className="inline-flex items-center px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-semibold max-w-xs">
+    <span title={text} className="inline-flex items-center px-1.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-semibold max-w-xs">
       <span className="truncate">{text}</span>
     </span>
   );

@@ -108,7 +108,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-sunk text-outline font-label-md text-label-md">
+                <tr className="bg-panel-head text-outline font-label-md text-label-md">
                   <th className="py-space-sm px-space-md">검토 건</th>
                   <th className="py-space-sm px-space-md">파일명</th>
                   <th className="py-space-sm px-space-md">검토 사유</th>
@@ -136,7 +136,7 @@ export default function QueueView({ refreshKey }: { refreshKey: number }) {
               {data && sectionsOf(data.items).map((s) => (
                 <tbody key={s.group ?? 'none'} aria-label={s.group ? GROUP_LABELS[s.group] : UNSUMMARIZED}
                   className="divide-y divide-surface-container font-body-md text-body-md">
-                  <tr className="bg-status-review-soft/20">
+                  <tr className="bg-group-row">
                     <th colSpan={QUEUE_COLUMNS} scope="colgroup" className="py-space-xs px-space-md text-left">
                       {s.group ? (
                         <button type="button" onClick={() => update({ group: s.group })} aria-pressed={state.group === s.group} title="이 묶음만 보기"

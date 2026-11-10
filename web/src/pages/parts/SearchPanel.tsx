@@ -81,7 +81,7 @@ export function SearchPanel({ classCode, criteria, mode, errors, onSearch, onCle
         className="w-full flex items-center justify-between gap-space-sm p-space-md text-left rounded-xl hover:bg-surface-container-low focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <span className="flex items-center gap-space-xs font-body-md-bold text-body-md-bold text-on-surface">
           <Icon name="tune" className="text-primary" />속성으로 찾기
-          {criteria.length > 0 && <span className="px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm">조건 {criteria.length}개</span>}
+          {criteria.length > 0 && <span className="px-space-xs py-0.5 rounded-lg bg-status-proc-soft text-status-proc font-label-sm text-label-sm">조건 {criteria.length}개</span>}
         </span>
         <Icon name={open ? 'expand_less' : 'expand_more'} className="text-outline" />
       </button>
@@ -148,9 +148,9 @@ function SearchField({ field: f, input = { kind: 'equals', value: '', min: '', m
     <div className="flex flex-col gap-space-xs min-w-0">
       <div className="flex items-center gap-space-xs flex-wrap">
         <label htmlFor={range ? `${id}-min` : id} className="font-label-md text-label-md text-on-surface">{f.label}</label>
-        {f.blocking && <span className="px-space-xs py-0.5 rounded bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치(정확히 같은 값)</span>}
-        {f.key && <span className="px-space-xs py-0.5 rounded bg-status-proc-soft text-status-proc font-label-sm text-label-sm">핵심</span>}
-        {f.partial && <span className="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">일부 분류</span>}
+        {f.blocking && <span className="px-space-xs py-0.5 rounded-lg bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치(정확히 같은 값)</span>}
+        {f.key && <span className="px-space-xs py-0.5 rounded-lg bg-status-proc-soft text-status-proc font-label-sm text-label-sm">핵심</span>}
+        {f.partial && <span className="px-space-xs py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">일부 분류</span>}
       </div>
       <div className="flex items-center gap-space-xs">
         {f.kinds.length > 1 && (
@@ -194,7 +194,7 @@ export function SearchSummary({ criteria }: { criteria: PartSearchCriterionView[
     <ul aria-label="해석한 검색 조건" className="flex flex-wrap items-start gap-space-sm">
       {criteria.map((c) => (
         <li key={c.prop_key} className="flex flex-col gap-0.5 max-w-full">
-          <span className="inline-flex items-center gap-space-xs px-space-sm py-0.5 rounded border border-status-proc/30 bg-status-proc-soft text-status-proc font-label-md text-label-md">
+          <span className="inline-flex items-center gap-space-xs px-space-sm py-0.5 rounded-lg border border-status-proc/30 bg-status-proc-soft text-status-proc font-label-md text-label-md">
             <span className="break-words">{c.display}</span>
             {c.blocking && <span className="px-space-xs rounded bg-status-review-soft text-status-review font-label-sm text-label-sm">반드시 일치</span>}
           </span>

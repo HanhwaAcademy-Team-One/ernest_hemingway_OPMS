@@ -28,7 +28,7 @@ const STATUS: Record<DocStatus, [label: string, chip: string, dot: string]> = {
 export function StatusChip({ status }: { status: DocStatus }) {
   const [label, cls, dot] = STATUS[status];
   return (
-    <span className={`inline-flex items-center gap-1 px-space-xs py-0.5 rounded font-label-sm text-label-sm font-semibold whitespace-nowrap ${cls}`}>
+    <span className={`inline-flex items-center gap-1 px-space-xs py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${cls}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
       {label}
     </span>
@@ -58,11 +58,11 @@ export function StageBar({ stages, status }: { stages: StageView[]; status: DocS
 
 export function PageHeader({ tag, title, sub, eyebrow, children }: { tag?: string; title: string; sub?: string; eyebrow?: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-panel border border-glass-edge shadow-glass">
+    <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md px-space-xs py-space-sm">
       <div className="flex flex-col gap-space-xs min-w-0">
         {(tag || eyebrow) && (
           <div className="flex items-center gap-space-sm flex-wrap">
-            {tag && <span className="px-space-xs py-0.5 rounded bg-primary text-on-primary font-label-sm text-label-sm">{tag}</span>}
+            {tag && <span className="px-space-xs py-0.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm">{tag}</span>}
             {eyebrow && <span className="font-label-md text-label-md text-on-surface-variant tracking-wider uppercase">{eyebrow}</span>}
           </div>
         )}
@@ -76,17 +76,17 @@ export function PageHeader({ tag, title, sub, eyebrow, children }: { tag?: strin
 
 type Variant = 'primary' | 'secondary' | 'soft' | 'danger';
 const BTN: Record<Variant, string> = {
-  primary: 'bg-primary text-on-primary hover:bg-primary-container font-body-md-bold text-body-md-bold shadow-sm',
-  secondary: 'bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container font-body-md text-body-md shadow-sm',
-  soft: 'bg-surface-container text-on-surface hover:bg-surface-container-high font-body-sm text-body-sm shadow-sm',
-  danger: 'bg-status-err-soft text-status-err hover:bg-status-err hover:text-on-error font-body-md-bold text-body-md-bold shadow-sm'
+  primary: 'bg-primary-container text-on-primary hover:bg-primary font-body-md-bold text-body-md-bold shadow-btn-primary',
+  secondary: 'bg-white/70 border border-slate-line/60 text-on-surface-variant hover:text-on-surface hover:bg-white font-body-md text-body-md shadow-hl',
+  soft: 'bg-panel-head text-on-surface hover:bg-surface-container font-body-sm text-body-sm',
+  danger: 'bg-status-err-soft text-status-err hover:bg-status-err hover:text-on-error font-body-md-bold text-body-md-bold'
 };
 export const btnClass = (variant: Variant = 'secondary', extra = '') =>
-  `inline-flex items-center justify-center gap-space-xs h-8 px-space-md rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-primary ${BTN[variant]} ${extra}`;
+  `inline-flex items-center justify-center gap-space-xs h-8 px-space-md rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-primary ${BTN[variant]} ${extra}`;
 
 /** 거르기·정렬 선택 상자의 모양(처리 현황 '상태', 검토 대기 필터). 한곳에 두어 화면마다 같게 한다 */
 export const selectClass = (extra = '') =>
-  `h-8 px-2 rounded border-0 bg-surface font-body-sm text-body-sm text-on-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary ${extra}`;
+  `h-8 px-2 rounded-xl border border-slate-line/60 bg-white/70 font-body-sm text-body-sm text-on-surface shadow-hl focus:outline-none focus:ring-2 focus:ring-primary ${extra}`;
 
 export function Button({ variant, icon, children, className = '', ...rest }:
   { variant?: Variant; icon?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
