@@ -10,7 +10,22 @@
         "quote": "사양 확인서 · 육각볼트"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b4",
+        "quote": "M8"
+      },
+      {
+        "block_id": "b5",
+        "quote": "400mm"
+      },
+      {
+        "block_id": "b7",
+        "quote": "SCM435"
+      }
+    ],
     "reason": "품명 행과 제목에 '육각볼트'가 적혀 있다. 플랜지 관련 표기는 없다.",
+    "states_part_values": true,
     "class_code": "HexBolt",
     "distinguishing_found": [],
     "competing": []

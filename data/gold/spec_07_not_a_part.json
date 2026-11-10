@@ -6,14 +6,12 @@
   },
   "class_code": null,
   "props": {},
-  "expected_issue_codes": [
-    "low_confidence:-"
-  ],
+  "expected_issue_codes": [],
   "duplicate_of": null,
   "duplicate_verdict": null,
   "traps": [
     "부품 사양이 없는 납기·견적 안내문",
-    "클래스 없음(점수 0)"
+    "map_class에서 실패한다(검토 대기·온톨로지 제안으로 가지 않는다)"
   ],
   "checkpoints": {
     "parse": {
@@ -28,30 +26,19 @@
       }
     },
     "llm": {
-      "map_class": {
-        "class_code": null,
-        "class_confidence": 0.0,
-        "signals": {
-          "direct_term": false,
-          "distinguishing_ok": false,
-          "competing": [],
-          "sibling_evidence": []
-        }
-      },
       "extract": {
         "llm_calls": 0,
         "retry_count": 0,
         "doc_supplier_part_no": null
       },
+      "failure": {
+        "stage": "map_class",
+        "error": "MappingFailed",
+        "reason_has": "사양서가 아닙니다"
+      },
       "path": [
         "parse",
-        "map_class",
-        "stage_review",
-        "review"
-      ],
-      "allowed_actions": [
-        "set_class",
-        "reject"
+        "map_class"
       ],
       "final_answers": [
         "class_code",

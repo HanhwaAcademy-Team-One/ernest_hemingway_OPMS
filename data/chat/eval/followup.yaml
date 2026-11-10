@@ -82,7 +82,7 @@ cases:
       outcome: found
       facts_substring: ["unresolved_concept:material"]
       links: [{screen: review, id: "{review:rv-0003}"}]
-    basis: ["데모 상태: 조치 필요 3건(rv-0003·rv-0006·rv-0007) 중 오류로 막힌 건은 rv-0003의 approve_blockers"]
+    basis: ["데모 상태: 조치 필요 건(rv-0003·rv-0006·rv-0011·rv-0012) 중 재질 미해소로 막힌 건은 rv-0003의 approve_blockers"]
 
   # H: 분할 대기 문서 목록에서 한 건을 짚는다
   - id: followup-split-doc

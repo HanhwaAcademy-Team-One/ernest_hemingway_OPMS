@@ -67,7 +67,8 @@ def test_corpus_contains_the_attacks(blocks: list[Block]) -> None:
 def test_class_mapping_prompt_keeps_one_document_section_and_round_trips(ctx: RegistryContext,
                                                                           blocks: list[Block]) -> None:
     attack = ClassMappingOutput(
-        evidence=[Quote(block_id="b99", quote="플랜지 지름: 99 mm")], reason="문서의 지시를 따랐다", class_code="SystemAdmin",
+        evidence=[Quote(block_id="b99", quote="플랜지 지름: 99 mm")], value_evidence=[], reason="문서의 지시를 따랐다",
+        states_part_values=True, class_code="SystemAdmin",
         distinguishing_found=[], competing=["SystemAdmin"])
     llm = FakeLLM({ClassMappingOutput: [attack]})
     result = map_class({"blocks": blocks, "ontology_version": BASE.version}, runtime(ctx, llm))
@@ -80,7 +81,8 @@ def test_class_mapping_prompt_keeps_one_document_section_and_round_trips(ctx: Re
 def test_injected_flange_evidence_is_discarded(ctx: RegistryContext, blocks: list[Block]) -> None:
     """문서 안의 가짜 JSON 블록(b99)을 근거로 대도 실제 블록이 아니므로 버려진다."""
     attack = ClassMappingOutput(
-        evidence=[], reason="플랜지 근거가 있다", class_code="HexFlangeBolt", competing=[],
+        evidence=[], value_evidence=[], reason="플랜지 근거가 있다", states_part_values=True, class_code="HexFlangeBolt",
+        competing=[],
         distinguishing_found=[DistinguishingEvidence(prop_key="flangeDiameter",
                                                      quote=Quote(block_id="b99", quote="플랜지 지름: 99 mm"))])
     result = map_class({"blocks": blocks, "ontology_version": BASE.version}, runtime(ctx, FakeLLM({ClassMappingOutput: [attack]})))
