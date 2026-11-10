@@ -1,0 +1,70 @@
+{
+  "source": "spec_11_spring_pin.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": null,
+  "props": {},
+  "expected_issue_codes": [
+    "low_confidence:-"
+  ],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "부품 사양은 갖췄지만 온톨로지에 맞는 클래스가 없는 부품(스프링핀). 부품이 아닌 문서(spec_07)와 달리 온톨로지 제안(A-17) 대상",
+    "클래스 없음(점수 0): 저신뢰로 멈춰 추출하지 않는다",
+    "'길이'·'재질'·'표면처리'처럼 볼트와 같은 속성 표기가 있어도 클래스를 정하지 않는다"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 8,
+        "must_contain": [
+          {
+            "block_id": "b3",
+            "text_has": "항목=품명 | 값=스프링핀"
+          },
+          {
+            "block_id": "b6",
+            "text_has": "항목=재질 | 값=SUS420J2"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": null,
+        "class_confidence": 0.0,
+        "signals": {
+          "direct_term": false,
+          "distinguishing_ok": false,
+          "competing": [],
+          "sibling_evidence": []
+        }
+      },
+      "extract": {
+        "llm_calls": 0,
+        "retry_count": 0,
+        "doc_supplier_part_no": null
+      },
+      "path": [
+        "parse",
+        "map_class",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}
