@@ -6,6 +6,7 @@ import { listClasses, listDocuments } from '../api/client';
 import { FEATURE_PRODUCTS } from '../api/products';
 import type { ClassNode } from '../contract.gen';
 import { QUICK_CLASS_COUNT, topClasses } from '../lib/classTree';
+import ChatDock from './chat/ChatDock';
 import { Icon, ToastProvider, usePolling } from './ui';
 import logoUrl from '../assets/opms-mark.svg';
 
@@ -285,10 +286,11 @@ export default function Layout() {
       </header>
 
       <div className="shell-body">
-        <main className="w-full pt-[4.5rem] pb-space-lg min-h-screen bg-surface px-space-md md:px-space-xl max-w-[1440px] mx-auto">
+        <main className="w-full pt-[4.5rem] pb-20 min-h-screen bg-surface px-space-md md:px-space-xl max-w-[1440px] mx-auto">
           <Outlet />
         </main>
       </div>
+      <ChatDock />
     </ToastProvider>
   );
 }
