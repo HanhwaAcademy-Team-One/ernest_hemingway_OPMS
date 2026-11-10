@@ -31,7 +31,9 @@
    출력은 Pydantic 스키마 + with_structured_output.
    변환·병합·점수·판정은 코드가 한다. LLM이 낸 confidence로 분기하지 않는다.
 4. 모든 값은 Evidence를 갖고 methods를 누적한다. 모르면 null, 모호하면 ambiguous 이슈. 추측으로 채우지 않는다.
-   단, 값 표(lookup)가 있는 속성을 기본 열로 채우는 표준 표기 관례(피치 생략 = 보통 나사)는 예외다(근거는 evidence.note, DECISIONS D28).
+   단, 표준 표기 관례로 생략된 값을 채우는 두 경우는 예외다: 값 표(lookup)가 있는 속성의 기본 열(피치 생략 = 보통 나사, DECISIONS D28)과
+   온톨로지에 생략 관례값(omitted_default)을 둔 개념 속성(나사 방향 생략 = 오른나사, D35). 근거는 evidence.note에 남기고 이슈는 내지 않으며,
+   사람이 비운 값·'해당 없음' 명시·null 표기는 채우지 않는다. 관례값은 코드가 아니라 ontology/ 데이터로만 정한다.
 5. 사람 수정값은 overrides에만 둔다. LLM 노드는 overrides를 읽지도 쓰지도 않는다.
 6. 노드는 자기 단계의 이슈만 issues_by_stage[stage]로 교체해 반환한다. 다른 단계의 이슈를 비우는 규칙은
    lifecycle.py의 무효화 표에만 둔다. 판단(active_issues, approve_blockers, allowed_actions)은 lifecycle.py로만 한다.
