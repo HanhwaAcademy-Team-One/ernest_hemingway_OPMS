@@ -61,6 +61,7 @@ class SkillContext:
     relation_max_nodes: int | None = None  # 온톨로지 관계 추적이 훑는 항목 수 상한(settings.skills.relation_max_nodes). None이면 스키마 전체
     compare_max_parts: int | None = None  # part_compare가 한 번에 견주는 품번 수 상한(settings.skills.compare_max_parts). None이면 max_rows
     batch_max_parts: int | None = None  # 부품 일괄 읽기 한 번에 읽는 품번 수 상한(settings.skills.batch_max_parts). None이면 max_rows
+    extreme_max_limit: int | None = None  # part_extreme이 한 번에 찾는 부품 수 상한(settings.skills.extreme_max_limit). None이면 max_rows
     quote_max_chars: int | None = None  # 사람이 적은 글(검토 메모)·문서에서 온 문장을 사실에 싣는 글자 수 상한(settings.skills.quote_max_chars). None이면 자르지 않는다(서버가 이미 자른 길이)
 
 

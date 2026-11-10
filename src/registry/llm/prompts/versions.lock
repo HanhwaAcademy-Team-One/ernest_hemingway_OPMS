@@ -16,8 +16,8 @@
     "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
   },
   "chat_plan": {
-    "version": "1.10.0",
-    "sha256": "5715464a1a29444948725d2de481c9c35203a37c0dfd357c810129b731fa08c2"
+    "version": "1.11.0",
+    "sha256": "a58e7475c9197aa67b1fdf6536d9f06c146cf72cb9539b73081d0ba7a3591026"
   },
   "chat_answer": {
     "version": "1.4.0",

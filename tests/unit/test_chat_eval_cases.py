@@ -31,8 +31,8 @@ from registry.contracts import (
 )
 from tests.conftest import TEST_ENV
 
-PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개 + KAN-130 supplier_stats·review_outcome(PRD 반영은 통합자 몫)
-    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats",
+PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개 + KAN-130 supplier_stats·review_outcome·part_extreme(PRD 반영은 통합자 몫)
+    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats", "part_extreme",
     "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals",
     "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome",
 }
@@ -75,8 +75,8 @@ def test_ids_are_unique_and_enough_cases() -> None:
     assert len(ids) >= MIN_CASES
 
 
-def test_skill_id_list_is_the_prd_twenty_two() -> None:
-    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 23
+def test_skill_id_list_is_the_prd_twenty_four() -> None:
+    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 24
 
 
 def test_every_skill_id_is_in_prd_and_every_skill_is_covered() -> None:
@@ -394,6 +394,15 @@ def test_demo_documents_and_split_state(demo: tuple[DemoFixture, TestClient]) ->
         assert split["plan_state"] == "proposed" and len(split["proposal"]["candidates"]) == count
     status = _get(client, f"/documents/{fixture.ids['document:doc-0007']}/status")
     assert (status["status"], status["current_stage"]) == ("in_review", "review")
+
+
+def test_demo_bolt_lengths_for_the_extreme_cases(demo: tuple[DemoFixture, TestClient]) -> None:
+    """extreme-* 문항(kan130_extreme.yaml)의 근거: 볼트 세 건의 길이(mm)와 M8 부품."""
+    _, client = demo
+    lengths = {p: {v["prop_key"]: v["value"] for v in _get(client, f"/parts/{p}")["values"]}["length"]
+               for p in ("P-00000000001", "P-00000000002", "P-00000000003")}
+    assert lengths == {"P-00000000001": 30.0, "P-00000000002": 40.0, "P-00000000003": 25.0}  # 가장 긴 P-…02, 가장 짧은 P-…03, 육각볼트 중 가장 짧은 P-…01
+    assert _search(client, "Bolt", [_equals("threadSize", "M8")]) == ["P-00000000001", "P-00000000003"]  # M8 중 가장 긴 것은 P-…01(30)
 
 
 def test_demo_parts_and_searches(demo: tuple[DemoFixture, TestClient]) -> None:

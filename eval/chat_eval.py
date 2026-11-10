@@ -45,11 +45,11 @@ from registry.contracts import (  # noqa: E402
 log = logging.getLogger(__name__)
 
 CASES_DIR = PROJECT_ROOT / "data" / "chat" / "eval"
-CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml", "kan130_context.yaml")  # 이 순서로 읽는다
+CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml", "kan130_context.yaml", "kan130_extreme.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
-# PRD-chatbot 5절의 스킬 21개 + KAN-130 supplier_stats·review_outcome. 문항의 skill_id는 이 안에 있어야 한다
+# PRD-chatbot 5절의 스킬 21개 + KAN-130 supplier_stats·review_outcome·part_extreme. 문항의 skill_id는 이 안에 있어야 한다
 SKILL_IDS: tuple[str, ...] = (
     "site_guide",
     "class_tree",
@@ -60,6 +60,7 @@ SKILL_IDS: tuple[str, ...] = (
     "part_stats",
     "part_origin",
     "supplier_stats",
+    "part_extreme",
     "ontology_schema",
     "ontology_search",
     "ontology_rules",
