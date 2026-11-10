@@ -102,10 +102,13 @@ class Draft:
         if all(existing.target != item.target for existing in self.links):
             self.links.append(item)
 
-    def finish(self, outcome: Outcome = "found", reason: str | None = None, headline: str | None = None) -> SkillResult:
-        """결과를 낸다. headline은 found일 때 답의 첫 줄(서버 값으로 만든 해요체 한 줄)이다."""
+    def finish(self, outcome: Outcome = "found", reason: str | None = None, headline: str | None = None, *,
+               exact_link: bool = True) -> SkillResult:
+        """결과를 낸다. headline은 found일 때 답의 첫 줄(서버 값으로 만든 해요체 한 줄)이다.
+        exact_link가 False면 링크가 물은 내역을 정확히 담지 못하는 화면이라 바로 이동하지 않는다(KAN-130)."""
         return SkillResult(outcome=outcome, facts=self.facts, tables=self.tables, references=self.references,
-                           links=self.links, sources=self.sources, warnings=self.warnings, reason=reason, headline=headline)
+                           links=self.links, sources=self.sources, warnings=self.warnings, reason=reason, headline=headline,
+                           exact_link=exact_link)
 
 
 def resolve_ref(draft: Draft, resolver: Callable[[str], str | None], ref: str, what: str, hint: str) -> str | SkillResult:

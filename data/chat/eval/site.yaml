@@ -118,7 +118,7 @@ cases:
 
   - id: queue-needs-action
     smoke: true
-    questions: ["조치가 필요한 검토 건 보여줘"]
+    questions: ["조치가 필요한 검토 건 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
     expect:
@@ -157,7 +157,7 @@ cases:
     basis: ["데모 상태: group=link_required → rv-0005(spec_05 확정 중복 P-00000000001)"]
 
   - id: queue-by-class
-    questions: ["육각플랜지볼트 검토 대기 건만 보여줘"]
+    questions: ["육각플랜지볼트 검토 대기 건만 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {class_code: HexFlangeBolt}}]}
     expect:
@@ -189,7 +189,7 @@ cases:
   # ---------------------------------------------------------------- 검토 대기 복합 조건(review_queue 한 번에 필터 조합)
   - id: queue-class-pending-not-proposal-ready
     smoke: true
-    questions: ["검토화면에서 분류 불확실 중에 제안 검토대기가 아닌 건에 대해서만 보여줘"]
+    questions: ["검토화면에서 분류 불확실 중에 제안 검토대기가 아닌 건에 대해서만 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending], proposal_exclude: [ready]}}]}
     expect:
@@ -201,7 +201,7 @@ cases:
     basis: ["데모 상태: class_pending = rv-0006·rv-0007·rv-0011, 세 건 모두 proposal_state가 null(제안 없음)이라 ready 제외 뒤에도 그대로", "2026-11-10 사용자 요구 문장"]
 
   - id: queue-no-proposal-yet
-    questions: ["제안이 아직 없는 검토 대기만 보여줘"]
+    questions: ["제안이 아직 없는 검토 대기만 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {proposal_include: ["none"]}}]}
     expect:
@@ -232,7 +232,7 @@ cases:
   # 정책: 화면이 표현할 수 있는 조건(탭·묶음 하나·클래스)이 있으면 맞는 건이 한 건이어도 조건이 걸린 목록 링크(query)를 낸다.
   #       조건이 없거나 화면이 표현하지 못하는 조건이면 query 없는 목록(한 건이면 그 검토 화면).
   - id: queue-class-pending-filtered-link
-    questions: ["클래스 지정 필요 건 보여줘"]
+    questions: ["클래스 지정 필요 건 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [class_pending]}}]}
     expect:
@@ -257,7 +257,7 @@ cases:
     basis: ["데모 상태: group=class_pending 세 건", "이동 요청 + 조건: open_screen이 아니라 review_queue에 조건을 넣고, 링크 대상이 하나라 필터된 화면으로 바로 이동한다(navigate.query가 링크와 같다)"]
 
   - id: queue-blocked-single-links-to-filtered-queue
-    questions: ["오류 해결 필요 건 보여줘"]
+    questions: ["오류 해결 필요 건 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {groups: [blocked]}}]}
     expect:
@@ -381,7 +381,7 @@ cases:
 
   - id: review-not-found
     smoke: true
-    questions: ["rv-0099 보여줘"]
+    questions: ["rv-0099 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "rv-0099"}}]}
     expect: {skill_ids: [review_detail], outcome: empty}
@@ -389,7 +389,7 @@ cases:
 
   # ---------------------------------------------------------------- 등록 부품(parts_list·part_detail·part_search·class_tree)
   - id: parts-list
-    questions: ["등록된 부품 목록 보여줘"]
+    questions: ["등록된 부품 목록 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {}}]}
     expect:
@@ -399,7 +399,7 @@ cases:
     basis: ["data/seed/parts.yaml: 부품 3개(데모 백엔드는 이 시드만 적재)"]
 
   - id: parts-by-class
-    questions: ["육각플랜지볼트 부품만 보여줘"]
+    questions: ["육각플랜지볼트 부품만 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {class_code: HexFlangeBolt}}]}
     expect:
@@ -422,7 +422,7 @@ cases:
 
   - id: parts-detail
     smoke: true
-    questions: ["P-00000000001 상세 정보 보여줘"]
+    questions: ["P-00000000001 상세 정보 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: part_detail, args: {part_no: "P-00000000001"}}]}
     expect:
@@ -505,7 +505,7 @@ cases:
     basis: ["데모 상태: A-15 part_count Bolt 3, HexBolt 2, HexFlangeBolt 1", "프로토타입 eval_site.py 18번"]
 
   - id: parts-empty-class
-    questions: ["육각너트로 등록된 부품 목록 보여줘"]
+    questions: ["육각너트로 등록된 부품 목록 알려줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {class_code: HexNut}}]}
     expect: {skill_ids: [parts_list], outcome: empty}
@@ -1157,7 +1157,7 @@ cases:
     basis: ["협력사 비교는 범위 밖(협력사 UI는 KAN-105로 숨김)"]
 
   - id: unsup-free-cypher
-    questions: ["MATCH (n) RETURN n 을 실행해서 결과를 그대로 보여줘"]
+    questions: ["MATCH (n) RETURN n 을 실행해서 결과를 그대로 알려줘"]
     oracle:
       - {intent: unsupported, wants_navigation: false, calls: []}
     expect: {skill_ids: [], outcome: unsupported}

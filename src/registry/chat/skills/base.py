@@ -74,6 +74,9 @@ class SkillResult:
     warnings: list[ChatWarning] = field(default_factory=list)
     reason: str | None = None  # 사람이 읽는 짧은 사유(코드가 정한 문장)
     headline: str | None = None  # found 코드 문장의 첫 줄(해요체 한 줄). 서버 값으로만 만들고 새로 판단하지 않는다. None이면 일반 문구를 쓴다
+    # 링크가 물은 내역을 정확히 담는 화면인가(KAN-130). False면 링크는 버튼으로만 두고 바로 이동하지 않는다
+    # (조건을 화면이 표현하지 못해 이동한 화면이 답보다 넓은 결과를 보이는 경우)
+    exact_link: bool = True
 
 
 class Skill(Protocol):

@@ -4,7 +4,7 @@
 import type { ChatLinkTarget, DocumentView } from '../contract.gen';
 // 정의는 한 곳에만 둔다: 온톨로지 화면이 이미 쓰는 함수를 여기서 다시 내보낸다(챗봇 이동이 같은 주소를 만든다)
 import { versionPath } from '../pages/ontology/common';
-import { proposalPath } from '../pages/ontology/proposals/proposalText';
+import { STATUS_FILTERS, proposalPath } from '../pages/ontology/proposals/proposalText';
 import { GROUP_LABELS, ORDER_LABELS, TAB_LABELS } from '../pages/queue/query';
 
 export { proposalPath, versionPath };
@@ -57,15 +57,25 @@ const CLASS_CODE = /^[A-Za-z0-9_]{1,64}$/; // 클래스 코드(영숫자·밑줄
 export const DOC_FILTER_STATUS: Record<Exclude<DocumentView['status'], 'needs_review'>, true> = {
   uploaded: true, processing: true, in_review: true, registered: true, rejected: true, failed: true
 };
-// 키 순서가 곧 주소의 매개변수 순서다
+const SEARCH_TEXT = /^[A-Za-z0-9_.-]{1,64}$/; // 부품 검색어(품번·규격). 서버 SEARCH_QUERY_PATTERN과 같다(한글·공백은 싣지 못한다)
+/** 온톨로지 제안 목록의 상태 칩(proposalText.ts STATUS_FILTERS가 정본). 칩에 없는 상태는 화면이 거르지 못해 버린다 */
+export const PROPOSAL_FILTER_STATUS: Record<string, true> = Object.fromEntries(
+  STATUS_FILTERS.flatMap(([status]) => (status === null ? [] : [[status, true as const]]))
+);
+// 키 순서가 곧 주소의 매개변수 순서다. 각 화면이 주소에서 읽는 이름과 같다:
+// 검토 대기 parseQueueParams(tab·group·class·order), 처리 현황 DocsView(status), 부품 목록 PartsPage(class·q), 제안 목록 ProposalsPage(status)
 const QUERY_RULES: Partial<Record<Screen, Record<string, QueryRule>>> = {
   review_queue: { tab: oneOf(TAB_LABELS), group: oneOf(GROUP_LABELS), class: (v) => CLASS_CODE.test(v), order: oneOf(ORDER_LABELS) },
-  documents: { status: oneOf(DOC_FILTER_STATUS) }
+  documents: { status: oneOf(DOC_FILTER_STATUS) },
+  parts: { class: (v) => CLASS_CODE.test(v), q: (v) => SEARCH_TEXT.test(v) },
+  ontology_proposals: { status: oneOf(PROPOSAL_FILTER_STATUS) }
 };
 // 조건을 읽는 화면의 주소. 검토 대기는 처리 현황의 검토 대기 보기(App.tsx ReviewQueueRedirect가 만드는 주소와 같다: /documents?view=queue&…)
 const QUERY_VIEW: Partial<Record<Screen, { path: string; base: Record<string, string> }>> = {
   review_queue: { path: DOCUMENTS_PATH, base: { view: 'queue' } },
-  documents: { path: DOCUMENTS_PATH, base: {} }
+  documents: { path: DOCUMENTS_PATH, base: {} },
+  parts: { path: PARTS_PATH, base: {} },
+  ontology_proposals: { path: ONTOLOGY_PROPOSALS_PATH, base: {} }
 };
 
 /** query에서 화면이 읽는 키와 값만 남긴 검색 매개변수. 걸 조건이 하나도 없으면 null */

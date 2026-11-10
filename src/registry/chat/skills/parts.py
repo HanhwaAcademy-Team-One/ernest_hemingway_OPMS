@@ -14,6 +14,7 @@ from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_text, page_size, pick_class, unit_str
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
+from registry.chat.skills.links import screen_link
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, EqualsCriterionIn, PartSearchCriterionIn,
     PartSearchIn, PartSearchMatchView, PartSearchPage, RangeCriterionIn, SearchMode, SearchPropertyView,
@@ -127,8 +128,9 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         draft.table("등록 부품", ["품번", "이름", "클래스 코드", "클래스 이름", "등록 시각"], rows, more=more)
         for item in page.items:
             draft.ref("part", item.part_no)
-        _link_parts(draft, [p.part_no for p in page.items])
-        return draft.finish(headline=_parts_headline(cond, page.total))
+        exact = _link_parts(draft, [p.part_no for p in page.items], {"class": code, "q": args.q}, expressible=args.page == 1)
+        exact = exact and (len(page.items) != 1 or page.total == 1)  # 한 쪽에 한 건만 보여도 전체가 더 있으면 그 상세는 목록이 아니다
+        return draft.finish(headline=_parts_headline(cond, page.total), exact_link=exact)
 
 
 def _parts_headline(cond: str, total: int) -> str:
@@ -138,12 +140,21 @@ def _parts_headline(cond: str, total: int) -> str:
     return f"{cond}에 맞는 등록 부품은 {total}건이에요."
 
 
-def _link_parts(draft: Draft, part_nos: Sequence[str]) -> None:
-    """한 부품이면 그 상세, 여럿이면 목록 화면. 부품은 방금 읽은 결과에 있으므로 존재를 확인한 것이다."""
+PARTS_LINK_LABEL = "등록 부품 목록 화면 열기"
+PARTS_FILTER_SUFFIX = " 부품 보기"
+
+
+def _link_parts(draft: Draft, part_nos: Sequence[str], pairs: dict[str, str | None] | None = None, *, expressible: bool = True) -> bool:
+    """한 부품이면 그 상세, 여럿이면 목록 화면(화면이 읽는 조건 class·q가 있으면 그 조건이 걸린 목록). 부품은 방금 읽은 결과에 있으므로
+    존재를 확인한 것이다. 링크가 적용한 조건을 전부 담았는지(바로 이동해도 되는지)를 돌려준다. pairs가 None이면 조건을 화면에 못 싣는 검색이다."""
     if len(part_nos) == 1:
         draft.link("part", f"{part_nos[0]} 부품 상세 열기", part_nos[0])
-    else:
-        draft.link("parts", "등록 부품 목록 화면 열기")
+        return True
+    if pairs is None:
+        draft.link("parts", PARTS_LINK_LABEL)
+        return False
+    label = " · ".join(f"{name} '{value}'" for name, value in (("클래스", pairs.get("class")), ("검색어", pairs.get("q"))) if value)
+    return screen_link(draft, "parts", PARTS_LINK_LABEL, f"{label}{PARTS_FILTER_SUFFIX}", pairs, expressible=expressible)
 
 
 # ---------------------------------------------------------------- part_detail
@@ -311,9 +322,10 @@ def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage) -> Ski
     draft.table("검색 결과", ["품번", "이름", "클래스 코드", "일치도", "조건별 일치"], rows, more=more)
     for hit in page.items:
         draft.ref("part", hit.part_no)
-    _link_parts(draft, [h.part_no for h in page.items])
+    linked_exact = _link_parts(draft, [h.part_no for h in page.items])  # 속성 조건은 화면 주소에 싣지 못해 한 건일 때만 바로 이동한다
+    exact = linked_exact and page.total == 1
     kind = "조건에 맞는" if page.mode == "all" else "비슷한"
-    return draft.finish(headline=f"{kind} 부품은 {page.total}건이에요.")
+    return draft.finish(headline=f"{kind} 부품은 {page.total}건이에요.", exact_link=exact)
 
 
 def _matched(matches: Sequence[PartSearchMatchView], labels: dict[str, str]) -> str:

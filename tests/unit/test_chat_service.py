@@ -57,11 +57,15 @@ def ask(svc: ChatService, question: str = "검토 대기 몇 건이야?", **kw: 
     return svc.ask(ChatAskIn(question=question, **kw))
 
 
-def one(result: SkillResult | Exception, plan: ChatPlan | None = None, drafts: list[str] | None = None, **kw: Any
-        ) -> tuple[ChatAskOut, StubSkill, FakeLLM]:
+SHOW_QUESTION = "검토 대기 보여줘"  # 이동 표현이 있는 질문(KAN-130: 계획이 이동을 정해도 코드가 질문의 이동 표현을 확인한다)
+
+
+def one(result: SkillResult | Exception, plan: ChatPlan | None = None, drafts: list[str] | None = None, *,
+        question: str | None = None, **kw: Any) -> tuple[ChatAskOut, StubSkill, FakeLLM]:
     skill = StubSkill("demo", result)
-    svc, llm = make([skill], [plan or plan_of(calls=[("demo", "{}")])], drafts, **kw)
-    return ask(svc), skill, llm
+    plan = plan or plan_of(calls=[("demo", "{}")])
+    svc, llm = make([skill], [plan], drafts, **kw)
+    return ask(svc, question or (SHOW_QUESTION if plan.wants_navigation else "검토 대기 몇 건이야?")), skill, llm
 
 
 # ---------------------------------------------------------------------------- found 흐름
@@ -338,7 +342,7 @@ def test_without_explicit_request_only_buttons_are_given() -> None:
 def test_two_skills_pointing_at_the_same_screen_still_navigate() -> None:
     a, b = StubSkill("a", found(links=[link("열기", "review_queue")])), StubSkill("b", found(links=[link("대기 목록", "review_queue")]))
     svc, _ = make([a, b], [plan_of(calls=[("a", "{}"), ("b", "{}")], nav=True)])
-    out = ask(svc)
+    out = ask(svc, SHOW_QUESTION)
     assert out.navigate == ChatLinkTarget(screen="review_queue", id=None) and len(out.links) == 2
 
 
@@ -666,19 +670,19 @@ def test_demo_plan_skips_skills_missing_from_the_catalog() -> None:
 
 
 @pytest.mark.parametrize("question, expected, nav", [
-    ("오류 해결 필요한 건 보여줘", [("review_queue", {"groups": ["blocked"]})], False),
+    ("오류 해결 필요한 건 보여줘", [("review_queue", {"groups": ["blocked"]})], True),
     ("오류 해결 필요 건 화면에서 보여줘", [("review_queue", {"groups": ["blocked"]})], True),
-    ("클래스 지정 필요 건 보여줘", [("review_queue", {"groups": ["class_pending"]})], False),
+    ("클래스 지정 필요 건 보여줘", [("review_queue", {"groups": ["class_pending"]})], True),
     ("클래스 지정 필요한 HexBolt 건 화면으로 이동해줘", [("review_queue", {"groups": ["class_pending"], "class_code": "HexBolt"})], True),
     ("분류 불확실한 검토 대기 알려줘", [("review_queue", {"groups": ["class_pending"]})], False),
     ("저장분 있는 건 알려줘", [("review_queue", {"groups": ["pending_edits"]})], False),
-    ("에이전트 승인 건 보여줘", [("review_queue", {"groups": ["agent_approved"]})], False),
-    ("기존 품번 연결 필요한 건 보여줘", [("review_queue", {"groups": ["link_required"]})], False),
-    ("승인 가능 건 보여줘", [("review_queue", {"groups": ["approvable"]})], False),
+    ("에이전트 승인 건 보여줘", [("review_queue", {"groups": ["agent_approved"]})], True),
+    ("기존 품번 연결 필요한 건 보여줘", [("review_queue", {"groups": ["link_required"]})], True),
+    ("승인 가능 건 보여줘", [("review_queue", {"groups": ["approvable"]})], True),
     ("검토 대기 알려줘", [("review_queue", {})], False),  # 묶음 말이 없으면 조건 없음
 ])
 def test_demo_plan_turns_queue_group_words_into_a_condition(question: str, expected: list[tuple[str, dict[str, Any]]], nav: bool) -> None:
-    """묶음 말이 groups로 간다(조건 검색). 화면·이동 말이 함께 있을 때만 wants_navigation이 켜진다(open_screen이 아니라 같은 호출)."""
+    """묶음 말이 groups로 간다(조건 검색). "보여줘"·화면·이동 말이 있을 때 wants_navigation이 켜진다(KAN-130: 알려줘=조회, 보여줘=이동. open_screen이 아니라 같은 호출)."""
     plan = demo_plan(question)
     assert args_of(plan) == expected and plan.wants_navigation is nav
 
