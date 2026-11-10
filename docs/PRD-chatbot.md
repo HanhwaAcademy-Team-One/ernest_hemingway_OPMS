@@ -305,24 +305,25 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
        args_json: str                   # 스킬 input_schema로 코드가 검증한다. strict 스키마에 자유 dict가 없어서 JSON 문자열로 받는다
 
    class ChatPlan(BaseModel):
-       intent: Literal["skills", "unsupported", "clarify"]
+       intent: Literal["skills", "chitchat", "unsupported", "clarify"]
        calls: list[SkillCall]           # intent=="skills"일 때만 비어 있지 않다
        wants_navigation: bool           # 사용자가 "열어줘·이동해줘"처럼 명시적으로 이동을 요청했는가
    ```
-   프롬프트의 블록(질문, 최근 대화, 스킬 카탈로그)은 **JSON 배열로만** 넣는다(원칙 16). 코드가 검증한다: 알 수 없는 `skill_id`, 인자 검증 실패, 호출 수 > `max_skills_per_question`은 오류 목록을 붙여 `plan_retries`번 다시 묻고, 그래도 안 되면 `outcome="error"`(코드 문장). `intent`가 `unsupported`면 `outcome="unsupported"`, `clarify`면 `outcome="ambiguous"`이고 문장은 코드가 만든다(LLM이 쓴 문장은 쓰지 않는다).
+   프롬프트의 블록(질문, 최근 대화, 스킬 카탈로그)은 **JSON 배열로만** 넣는다(원칙 16). 코드가 검증한다: 알 수 없는 `skill_id`, 인자 검증 실패, 호출 수 > `max_skills_per_question`은 오류 목록을 붙여 `plan_retries`번 다시 묻고, 그래도 안 되면 `outcome="error"`(코드 문장). `intent`가 `chitchat`(인사·감사·안부·챗봇이 무엇을 하는지 묻는 말·가벼운 잡담)이면 `outcome="found"`(조회는 없지만 정상 답. `skill_ids`·facts·tables는 비어 있다), `unsupported`(쓰기 요청·날씨·가격·시스템 밖 질문)면 `outcome="unsupported"`, `clarify`면 `outcome="ambiguous"`다. `clarify`의 문장은 코드가 만들고, `chitchat`·`unsupported`의 문장은 아래 4단계의 대화 답이다.
 2. **실행**: `calls`를 순서대로 `SkillRegistry.run`으로 실행한다. 스킬 예외는 `outcome="error"` 결과로 바꾼다(전체를 중단하지 않는다). 스킬마다 시간 제한을 둔다.
 3. **병합**(순수 함수): 스킬 결과의 facts·tables·references·links·sources·warnings를 합친다(중복 제거). outcome: 모든 결과가 `error`면 `error`, 하나라도 `found`면 `found`(일부 `error`면 `PARTIAL_FAILURE` 경고), `found`가 없고 `ambiguous`가 있으면 `ambiguous`, 아니면 `empty`.
 4. **답**(`answering.py`):
    - `found`일 때만 LLM을 부른다. 입력은 facts·tables를 **JSON 배열**로만(질문도 데이터). 출력 `ChatAnswerDraft{answer: str}`(최대 `answer_max_chars`). 시스템 프롬프트는 facts·tables 밖의 사실·승인 판단·추천을 쓰지 못하게 한다.
    - **값 대조**(`verify.py`, 순수 함수): 답 문장에서 숫자가 들어간 토큰(품번·ULID·숫자·날짜)을 뽑아 facts·tables의 값·라벨, 질문 문자열에 모두 있어야 한다. 하나라도 없으면 LLM 문장을 버리고 **코드 문장**으로 대신한다.
-   - `empty`·`unsupported`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `unsupported`는 등록된 스킬 설명으로 "지금 물어볼 수 있는 것"을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다.
+   - **대화 답**(`chitchat`·`unsupported`): LLM(`chat_talk` 프롬프트)이 자연스러운 한국어 문장을 쓴다. 입력은 종류(`kind`)·질문·등록된 스킬 설명(`capabilities`)을 **JSON 배열**로만 넣는다. 출력 `ChatTalkDraft{answer: str}`(최대 `answer_max_chars`). 조회한 사실이 없으므로 숫자·품번·식별자를 쓰지 못한다: 값 대조의 허용 문자열은 **질문과 안내 줄뿐**이고, 거기 없는 숫자 토큰이 하나라도 있거나 비었거나 길이를 넘기거나 호출이 실패하면 LLM 문장을 버리고 **코드 문장**(`chitchat`은 인사 + "지금 물어볼 수 있는 것", `unsupported`는 "도와드릴 수 없습니다" + 같은 안내)으로 대신한다. 프롬프트는 조회·안내만 한다는 것과 쓰기 작업·승인 판단·추천을 하지 않는 것을 지킨다. 출처는 `system_policy:chitchat`·`system_policy:unsupported`다.
+   - `empty`·`ambiguous`·`error`는 LLM 없이 **코드 문장**이다. 0건 문장은 조건을 그대로 보여 주고 바꿔 볼 방법을 안내한다. `error`는 "없음"이 아니라 "조회하지 못했습니다"를 쓴다.
    - 코드 문장도 `system_policy` 출처를 `answer_source_ids`에 붙인다.
 5. **이동**: `wants_navigation`이 참이고, 스킬 결과 links의 target이 중복 제거 후 정확히 하나일 때만 `navigate`를 채운다. 아니면 `null`(버튼만). 대상이 여럿이고 이동 의도가 있으면 `outcome="ambiguous"`로 되묻는다.
 6. **응답 조립**: `ChatAskOut`. `environment`는 설정값이고, `production`이 아니면 `NON_PRODUCTION_DATA` 경고를 붙인다. `skill_ids`는 실제 실행한 id, `references`는 병합한 참조값.
 
 원칙: 승인 가능 여부·허용 조치·점수·판정은 LLM이 아니라 서버 값(스킬이 투영한 값)만 쓴다. LLM confidence로 분기하지 않는다.
 
-LLM 호출(`llm.py`): 모델은 `ChatSettings`의 `CHAT_LLM_MODEL`·`reasoning_effort`·`request_timeout_seconds`로 만든다(`registry.llm.client.SettingsChatModel` 재사용, `settings.LLM_MODEL`을 쓰지 않는다). 프롬프트 파일 `chat_plan.md`·`chat_answer.md`는 기존 형식(front matter `name`·`version`, `## system`·`## user`)이고 `AGENT_PROMPT_NAMES`에 넣어 `versions.lock`으로 잠근다(`registry prompts lock`). 호출 config: `tags=["stage:plan"|"stage:answer"]`, `metadata`에 prompt 이름·버전.
+LLM 호출(`llm.py`): 모델은 `ChatSettings`의 `CHAT_LLM_MODEL`·`reasoning_effort`·`request_timeout_seconds`로 만든다(`registry.llm.client.SettingsChatModel` 재사용, `settings.LLM_MODEL`을 쓰지 않는다). 프롬프트 파일 `chat_plan.md`·`chat_answer.md`·`chat_talk.md`는 기존 형식(front matter `name`·`version`, `## system`·`## user`)이고 `AGENT_PROMPT_NAMES`에 넣어 `versions.lock`으로 잠근다(`registry prompts lock`). 호출 config: `tags=["stage:plan"|"stage:answer"|"stage:talk"]`, `metadata`에 prompt 이름·버전.
 
 ## 7. 추적 {#chat-trace}
 

@@ -4,7 +4,7 @@
 #   쓰기 카드 계열은 거절(unsupported) 문항으로, 날씨·가격·협력사 비교는 unsupported 문항으로 바꿨고 협력사 UI(KAN-105)·도구(similar_parts 등)는 뺐다.
 # - 채점은 답 문장이 아니라 (실행된 skill_ids, outcome, facts·표 셀 값, 링크, navigate)로 한다. 형식은 eval/chat_eval.py의 EvalCase.
 # - 기대 값의 근거는 데모 백엔드(REGISTRY_BACKEND=gold) 데이터다: data/seed/parts.yaml(부품 3개), ontology/(버전 하나),
-#   data/specs 10개 사양서를 eval/chat_eval.py의 open_demo_fixture()가 올려 처리한 상태(분할 자동 확정 끔: 8건 검토 대기, 2건 분할 확인 대기).
+#   data/specs 11개 사양서를 eval/chat_eval.py의 open_demo_fixture()가 올려 처리한 상태(분할 자동 확정 끔: 8건 검토 대기, 2건 분할 확인 대기).
 #   값이 그 상태에서 성립하는지는 tests/unit/test_chat_eval_cases.py의 데모 사실 시험이 서비스 없이 확인한다.
 # - 문자열 안의 {ontology_version}, {review:rv-0003}, {document:doc-0009}는 실행할 때 데모 상태의 값(현재 버전, review_id, doc_id)으로 바뀐다.
 # - facts_contain은 값 전체 일치, facts_substring은 부분 일치, facts_absent는 어떤 값에도 들어 있지 않아야 한다. "a|b"는 둘 중 하나(키 또는 라벨).
@@ -113,8 +113,8 @@ cases:
     questions: ["지금 검토 대기에 몇 건 있어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
-    expect: {skill_ids: [review_queue], outcome: found, facts_contain: ["8"]}
-    basis: ["데모 상태: counts.total=8 (분할 확인 대기 문서 2건은 검토 대기가 아니다)"]
+    expect: {skill_ids: [review_queue], outcome: found, facts_contain: ["9"]}
+    basis: ["데모 상태: counts.total=9 (분할 확인 대기 문서 2건은 검토 대기가 아니다)"]
 
   - id: queue-needs-action
     smoke: true
@@ -182,9 +182,9 @@ cases:
     expect:
       skill_ids: [review_queue]
       outcome: found
-      facts_contain: ["8", "5", "3", "2", "1"]
+      facts_contain: ["9", "5", "4", "3", "1"]
       links: [{screen: review_queue}]
-    basis: ["데모 상태: 전체 8, 승인 가능 5, 조치 필요 3, 묶음별 2·1·1·2·2"]
+    basis: ["데모 상태: 전체 9, 승인 가능 5, 조치 필요 4, 묶음별 3·1·1·2·2"]
 
   # ---------------------------------------------------------------- 검토 건 하나(review_detail)
   - id: review-why-blocked
@@ -439,8 +439,8 @@ cases:
     questions: ["처리 현황에 문서가 몇 개 있어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: documents, args: {}}]}
-    expect: {skill_ids: [documents], outcome: found, facts_contain: ["10"]}
-    basis: ["데모 상태: data/specs 사양서 10개를 올림 → 문서 목록 total=10 (분할 대기 2건 포함)"]
+    expect: {skill_ids: [documents], outcome: found, facts_contain: ["11"]}
+    basis: ["데모 상태: data/specs 사양서 11개를 올림 → 문서 목록 total=11 (분할 대기 2건 포함)"]
 
   - id: docs-failed-empty
     questions: ["처리에 실패한 문서가 있어?"]

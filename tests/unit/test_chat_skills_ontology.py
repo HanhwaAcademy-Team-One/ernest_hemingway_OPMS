@@ -188,7 +188,7 @@ def test_proposals_default_filter_lists_decidable_ones() -> None:
     result, source = run("ontology_proposals", {})
     assert facts(result) == {"조회 상태": "판단할 것(기본)", "조건에 맞는 제안 수": 2, "현재 쪽": 1}
     table = rows(result, "온톨로지 제안")
-    assert table[0][:5] == ["판단 대기", "FlatWasher", "평와셔", "0.3.0", "rv-0012"]
+    assert table[0][:5] == ["판단 대기", "SpringPin", "스프링핀", "0.3.0", "rv-0012"]
     assert table[1][0] == "등록 승인 · 반영 대기"
     assert source.called("ontology_proposals") == [{"statuses": None, "page": 1, "size": 20}]
     assert [(r.kind) for r in result.references] == ["proposal", "proposal"]
@@ -220,7 +220,7 @@ def test_proposals_reject_an_unknown_status() -> None:
 def test_proposal_sentences_are_only_cell_values_and_are_not_written_anywhere_else() -> None:
     """제안 문장(대상 이름)은 표의 값으로만 나가고 사실·참조·링크·이유에는 없다."""
     result, _ = run("ontology_proposals", {})
-    label = "평와셔"
+    label = "스프링핀"
     assert label in [v for v in all_values(result) if isinstance(v, str)]
     assert all(label not in str(f.value.value) and label not in f.label for f in result.facts)
     assert all(label not in link.label for link in result.links) and all(label not in r.value for r in result.references)
