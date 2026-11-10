@@ -1,0 +1,137 @@
+"""챗봇 계획(PRD-chatbot 6절 1단계): 질문과 최근 대화를 보고 어떤 스킬을 어떤 인자로 부를지 LLM에 한 번 묻고, 코드가 검증한다.
+
+- 출력은 ChatPlan 구조화 출력이다(method="json_schema", strict=True). 인자는 자유 dict를 받을 수 없어 JSON 문자열(args_json)로 받고,
+  스킬의 input_schema로 코드가 검증한다. LLM이 낸 값은 확신도 같은 것을 담지 않는다. 분기는 검증 결과로만 한다.
+- 알 수 없는 skill_id, 인자 검증 실패, 호출 수 초과, intent와 calls의 불일치는 오류 목록을 프롬프트에 붙여 plan_retries번 다시 묻는다.
+  그래도 안 되면 PlanFailed다(서비스가 outcome="error" 코드 문장으로 바꾼다).
+- 프롬프트의 변수 블록(질문·최근 대화·카탈로그·이전 오류)은 JSON 배열 문자열로만 넣는다(원칙 16).
+  최근 대화는 질문·skill_ids·references만 쓴다(앞 답 문장은 받지도 않는다).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from typing import Literal
+
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import BaseMessage
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from registry.chat.llm import call_config, json_array
+from registry.chat.settings import ChatSettings
+from registry.chat.skills.registry import SkillRegistry
+from registry.contracts import CHAT_ID_MAX, ChatAskIn
+from registry.llm.client import LLM, Prompt, load_prompt, structured
+
+log = logging.getLogger(__name__)
+
+PLAN_PROMPT = "chat_plan"
+
+
+class SkillCall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skill_id: str
+    args_json: str  # 스킬 input_schema로 코드가 검증한다. strict 스키마에 자유 dict가 없어서 JSON 문자열로 받는다
+
+
+class ChatPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Literal["skills", "unsupported", "clarify"]
+    calls: list[SkillCall]  # intent == "skills"일 때만 비어 있지 않다
+    wants_navigation: bool  # 사용자가 "열어줘·이동해줘"처럼 명시적으로 이동을 요청했는가
+
+
+class PlanFailed(Exception):
+    """계획 검증이 재시도 뒤에도 실패했다. errors는 마지막 시도의 오류 목록이다(입력 값 원문 없음)."""
+
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+# ---------------------------------------------------------------------------- 검증(코드)
+
+def plan_errors(plan: ChatPlan, registry: SkillRegistry, max_calls: int) -> list[str]:
+    """계획의 오류 목록. 비어 있으면 통과다. 값 원문은 싣지 않는다(위치와 사유만)."""
+    errors: list[str] = []
+    if plan.intent == "skills" and not plan.calls:
+        errors.append("intent가 skills이면 calls가 하나 이상이어야 합니다")
+    if plan.intent != "skills" and plan.calls:
+        errors.append("intent가 skills가 아니면 calls는 비어 있어야 합니다")
+    if len(plan.calls) > max_calls:
+        errors.append(f"calls는 최대 {max_calls}개입니다(지금 {len(plan.calls)}개)")
+    for index, call in enumerate(plan.calls):
+        errors.extend(f"calls[{index}] {e}" for e in call_errors(call, registry))
+    return errors
+
+
+def call_errors(call: SkillCall, registry: SkillRegistry) -> list[str]:
+    if call.skill_id not in registry.ids():
+        return [f"알 수 없는 skill_id입니다: {call.skill_id[:CHAT_ID_MAX]!r}(카탈로그의 skill_id만 쓸 수 있습니다)"]
+    schema = registry.get(call.skill_id).spec.input_schema
+    try:
+        schema.model_validate_json(call.args_json)
+    except ValidationError as exc:
+        return [f"{call.skill_id} 인자 오류 {'.'.join(str(p) for p in e['loc']) or '(본문)'}: {e['msg']}"
+                for e in exc.errors(include_input=False)]
+    return []
+
+
+def unique_calls(plan: ChatPlan, registry: SkillRegistry) -> ChatPlan:
+    """같은 스킬을 같은 인자로 둘 이상 고른 것은 하나만 남긴다(검증을 통과한 계획에서만 부른다)."""
+    seen: set[tuple[str, str]] = set()
+    kept: list[SkillCall] = []
+    for call in plan.calls:
+        args = registry.get(call.skill_id).spec.input_schema.model_validate_json(call.args_json)
+        key = (call.skill_id, args.model_dump_json())
+        if key not in seen:
+            seen.add(key)
+            kept.append(call)
+    return plan.model_copy(update={"calls": kept})
+
+
+# ---------------------------------------------------------------------------- 프롬프트 입력
+
+def history_items(body: ChatAskIn, history_turns: int) -> list[dict[str, object]]:
+    """최근 대화 중 마지막 history_turns턴의 질문·skill_ids·references만(앞 답 문장은 없다)."""
+    turns = body.history[-history_turns:] if history_turns > 0 else []
+    return [{"question": t.question, "skill_ids": list(t.skill_ids),
+             "references": [{"kind": r.kind, "value": r.value} for r in t.references]} for t in turns]
+
+
+def plan_messages(prompt: Prompt, body: ChatAskIn, registry: SkillRegistry, settings: ChatSettings,
+                  errors: Sequence[str]) -> list[BaseMessage]:
+    return prompt.chat().format_messages(
+        max_skills=settings.call.max_skills_per_question,
+        question_json=json_array([{"question": body.question}]),
+        history_json=json_array(history_items(body, settings.input.history_turns)),
+        catalog_json=json_array(registry.catalog()),
+        errors_json=json_array(errors))
+
+
+# ---------------------------------------------------------------------------- 계획 호출
+
+def plan_question(llm: LLM, registry: SkillRegistry, settings: ChatSettings, body: ChatAskIn, *,
+                  callbacks: Sequence[BaseCallbackHandler] = ()) -> ChatPlan:
+    """계획을 묻고 검증한다. 검증 실패는 오류 목록을 붙여 plan_retries번 다시 묻고, 끝내 실패하면 PlanFailed.
+
+    LLM 호출 자체의 실패(타임아웃·연결·거부)는 그대로 올린다(서비스가 error 응답으로 바꾼다).
+    """
+    prompt = load_prompt(PLAN_PROMPT)
+    config = call_config("plan", prompt, callbacks)
+    errors: list[str] = []
+    for attempt in range(settings.call.plan_retries + 1):
+        messages = plan_messages(prompt, body, registry, settings, errors)
+        try:
+            plan = structured(llm, ChatPlan).invoke(messages, config)
+            errors = plan_errors(plan, registry, settings.call.max_skills_per_question)
+        except (ValidationError, OutputParserException):
+            plan, errors = None, ["구조화 출력이 ChatPlan 스키마와 맞지 않습니다"]
+        if plan is not None and not errors:
+            return unique_calls(plan, registry) if plan.calls else plan
+        log.info("챗봇 계획 검증 실패(시도 %d): 오류 %d개", attempt + 1, len(errors))
+    raise PlanFailed(errors)

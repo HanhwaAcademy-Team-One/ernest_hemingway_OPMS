@@ -1,0 +1,143 @@
+"""데모 백엔드(REGISTRY_BACKEND=gold)용 결정적 가짜 챗봇 LLM (PRD-chatbot 9절). 키·네트워크 없이 챗봇이 돈다.
+
+- ChatPlan: 질문의 키워드 → 스킬 매핑. 매핑 표는 코드가 아니라 data/chat/demo_plan.yaml 한 파일이다(규칙은 데이터에서 읽는다).
+- ChatAnswerDraft: 프롬프트의 facts를 "라벨: 값" 문장으로 옮긴다. 값은 facts에 있는 것뿐이라 값 대조(verify.py)를 통과한다.
+- 같은 입력이면 같은 출력이다(시계·난수 없음). 실제 LLM의 판단이 아니라 화면·흐름 확인용이다.
+- 프롬프트 변수 블록은 JSON 배열이라(llm.json_array) 구획 태그 사이를 JSON으로 읽는다. 카탈로그에 없는 스킬은 고르지 않는다.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Sequence
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, ConfigDict, Field
+
+from registry.chat.answering import ChatAnswerDraft, display
+from registry.chat.planning import ChatPlan, SkillCall
+from registry.config import PROJECT_ROOT
+
+DEMO_PLAN_PATH = PROJECT_ROOT / "data" / "chat" / "demo_plan.yaml"
+TAG_BLOCK = r"<{tag}>\s*(.*?)\s*</{tag}>"
+
+
+class DemoRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skill_id: str
+    keywords: list[str] = Field(default_factory=list)
+    args: dict[str, Any] = Field(default_factory=dict)
+    require: dict[str, str] = Field(default_factory=dict)
+    optional: dict[str, str] = Field(default_factory=dict)
+    history: dict[str, str] = Field(default_factory=dict)  # 인자 이름 → 앞 대화 references의 kind
+
+
+class DemoPlanFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer_facts_max: int = Field(ge=1)
+    unsupported_keywords: list[str]
+    navigation_keywords: list[str]
+    rules: list[DemoRule]
+
+
+@cache
+def load_demo_plan(path: Path = DEMO_PLAN_PATH) -> DemoPlanFile:
+    return DemoPlanFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def block_items(text: str, tag: str) -> list[Any]:
+    """프롬프트의 <tag>…</tag> 사이 JSON 배열. 없으면 빈 목록."""
+    match = re.search(TAG_BLOCK.format(tag=tag), text, re.S)
+    return json.loads(match.group(1)) if match else []
+
+
+def user_text(messages: Any) -> str:
+    """format_messages가 만든 메시지 목록에서 사용자 메시지 본문(없으면 전체 문자열)."""
+    if isinstance(messages, Sequence) and not isinstance(messages, str):
+        return str(messages[-1].content)
+    return str(messages)
+
+
+def captured(pattern: str, question: str) -> str | None:
+    match = re.search(pattern, question)
+    return None if match is None else match.group(match.lastindex or 0)
+
+
+def history_reference(history: Sequence[dict[str, Any]], kind: str) -> str | None:
+    """가장 최근 대화의 references 중 kind가 같은 마지막 값."""
+    for turn in reversed(history):
+        for ref in reversed(turn.get("references", [])):
+            if ref.get("kind") == kind:
+                return str(ref["value"])
+    return None
+
+
+def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    """규칙이 맞으면 스킬 인자, 아니면 None."""
+    if rule.keywords and not any(k in question for k in rule.keywords):
+        return None
+    args = dict(rule.args)
+    for name, pattern in rule.require.items():
+        value = captured(pattern, question) or history_reference(history, rule.history.get(name, ""))
+        if value is None:
+            return None
+        args[name] = value
+    for name, pattern in rule.optional.items():
+        value = captured(pattern, question)
+        if value is not None:
+            args[name] = value
+    return args
+
+
+def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[str], plan: DemoPlanFile) -> ChatPlan:
+    wants = any(k in question for k in plan.navigation_keywords)
+    if any(k in question for k in plan.unsupported_keywords):
+        return ChatPlan(intent="unsupported", calls=[], wants_navigation=False)
+    for rule in plan.rules:
+        args = rule_args(rule, question, history) if rule.skill_id in catalog_ids else None
+        if args is not None:
+            call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False))
+            return ChatPlan(intent="skills", calls=[call], wants_navigation=wants)
+    return ChatPlan(intent="clarify", calls=[], wants_navigation=False)
+
+
+def draft_for(text: str, limit: int) -> ChatAnswerDraft:
+    """facts를 '라벨: 값' 문장으로. 표만 있으면 표 제목을 안내한다."""
+    facts = block_items(text, "facts")[:limit]
+    parts = [f"{f['label']}: {display(f['value'])}" for f in facts]
+    tables = [t["title"] for t in block_items(text, "tables")]
+    sentence = ", ".join(parts) + "입니다." if parts else "조회 결과를 찾았습니다."
+    if tables:
+        sentence += f" 자세한 내용은 아래 표({', '.join(tables)})에서 볼 수 있습니다."
+    return ChatAnswerDraft(answer=sentence)
+
+
+class DemoChatLLM:
+    """LLM Protocol 구현(with_structured_output). ChatPlan·ChatAnswerDraft만 지원한다."""
+
+    def __init__(self, plan: DemoPlanFile | None = None) -> None:
+        self.plan = plan or load_demo_plan()
+
+    def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Runnable[Any, Any]:
+        if schema is ChatPlan:
+            return RunnableLambda(self._plan)
+        if schema is ChatAnswerDraft:
+            return RunnableLambda(self._answer)
+        raise TypeError(f"DemoChatLLM은 {schema.__name__} 응답을 만들지 않는다")
+
+    def _plan(self, messages: Any) -> ChatPlan:
+        text = user_text(messages)
+        questions = block_items(text, "question")
+        catalog_ids = {item["skill_id"] for item in block_items(text, "catalog")}
+        question = str(questions[0]["question"]) if questions else ""
+        return plan_for(question, block_items(text, "history"), catalog_ids, self.plan)
+
+    def _answer(self, messages: Any) -> ChatAnswerDraft:
+        return draft_for(user_text(messages), self.plan.answer_facts_max)

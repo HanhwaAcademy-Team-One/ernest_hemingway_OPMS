@@ -14,5 +14,13 @@
   "ontology_proposal": {
     "version": "1.1.0",
     "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
+  },
+  "chat_plan": {
+    "version": "1.0.0",
+    "sha256": "2671e93ca96274cd8699b29b3588b80e98af407a3e61ffc548326686495d1e58"
+  },
+  "chat_answer": {
+    "version": "1.0.0",
+    "sha256": "3e32c04506200607a9ecee948b00bfd166db5d146f8c22d365c8f2af6471b69b"
   }
 }
