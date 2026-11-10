@@ -45,6 +45,7 @@ FOUND_ARGS: list[tuple[str, dict[str, Any]]] = [
     ("ontology_proposals", {}),
     ("review_queue", {}),
     ("review_detail", {"review_ref": "rv-0003"}),
+    ("review_outcome", {"review_ref": "rv-0003"}),
     ("documents", {}),
     ("document_status", {"doc_ref": "doc-0010"}),
     ("review_activity", {}),

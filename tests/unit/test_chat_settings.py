@@ -43,6 +43,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert (s.skills.default_max_rows, s.skills.default_timeout_seconds, s.skills.default_cache_ttl_seconds) == (20, 5, 0)
     assert s.skills.filter_scan_rows == 400 and s.skills.history_scan_reviews == 200
     assert (s.skills.relation_max_depth, s.skills.relation_max_nodes) == (5, 500)
+    assert s.skills.quote_max_chars == 200  # KAN-130: review_outcome이 사람이 적은 글을 사실에 싣는 글자 수 상한
     assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"
     assert s.tracing.enabled is True and s.tracing.project == "parts-registry-chat"
     assert s.tracing.masked_keys == ("supplier_part_no", "source_text", "raw_text", "document_text")
@@ -94,6 +95,7 @@ def test_reasoning_effort_rejects_other_values(effort: str) -> None:
     {"skills__filter_scan_rows": 0}, {"skills__filter_scan_rows": -1}, {"skills__filter_scan_rows": 1.5}, {"skills__filter_scan_rows": True},
     {"skills__relation_max_depth": 0}, {"skills__relation_max_depth": -1}, {"skills__relation_max_depth": 1.5}, {"skills__relation_max_depth": True},
     {"skills__relation_max_nodes": 0}, {"skills__relation_max_nodes": -1}, {"skills__relation_max_nodes": 1.5}, {"skills__relation_max_nodes": True},
+    {"skills__quote_max_chars": 0}, {"skills__quote_max_chars": -1}, {"skills__quote_max_chars": 1.5}, {"skills__quote_max_chars": True},
     {"tracing__project": ""}, {"enabled": "yes"}, {"enabled": 1}, {"tracing__enabled": "true"},
     {"environment": "staging"}, {"call__plan_retries": True},
 ], ids=lambda ch: next(iter(ch)))
@@ -142,7 +144,7 @@ def test_missing_section_is_rejected() -> None:
         ChatSettings.model_validate(data)
 
 
-@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes"])
+@pytest.mark.parametrize("key", ["relation_max_depth", "relation_max_nodes", "quote_max_chars"])
 def test_relation_limits_are_required_and_not_defaulted_in_code(key: str) -> None:
     data = raw()
     del data["skills"][key]
