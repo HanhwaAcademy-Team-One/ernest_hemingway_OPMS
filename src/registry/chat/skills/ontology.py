@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,6 +16,7 @@ from registry.chat import form
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, match_text, page_size
 from registry.chat.skills.formtools import PATH_SEPARATOR, compact, cut_facts, list_limit, local_stamp
+from registry.chat.skills.ontology_proposal_find import find_by_target
 from registry.chat.skills.labels import DATATYPE_LABELS, LEVEL_LABELS, PROPOSAL_STATUS_LABELS, label_of, yes_no
 from registry.chat.skills.links import screen_link
 from registry.contracts import (
@@ -360,6 +362,9 @@ class OntologyProposalsArgs(BaseModel):
         description="제안 상태. draft=판단 대기, invalid=검사 실패, accepted=등록 승인(반영 대기), declined=웹 반려, applied=새 규칙에 반영됨 등. "
                     "생략하면 판단할 것(draft·invalid·accepted·declined).")
     page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호(1부터)")
+    target: str | None = Field(default=None, min_length=1, max_length=CHAT_ID_MAX,
+                               description="대상 클래스 코드·이름. 주면 모든 상태에서 그 제안 한 건을 찾는다.")
+    screen: Literal["review", "proposal"] = Field(default="review", description="target 한 건에서 열 화면. review=제안을 낸 검토 건(문서), proposal=제안 화면.")
 
 
 class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
@@ -372,6 +377,8 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
 
     def read(self, args: OntologyProposalsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_proposals", "온톨로지 제안")
+        if args.target is not None:  # 대상 클래스로 찾기: 상태 기본 필터를 풀어 모든 상태에서 찾는다(ontology_proposal_find)
+            return find_by_target(draft, ctx, args.target, args.status, args.screen)
         statuses = None if args.status is None else [args.status]
         page = ctx.source.ontology_proposals(statuses=statuses, page=args.page, size=page_size(ctx))
         shown = DEFAULT_PROPOSAL_FILTER if args.status is None else f"{label_of(PROPOSAL_STATUS_LABELS, args.status)}({args.status})"
