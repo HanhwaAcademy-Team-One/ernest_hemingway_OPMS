@@ -122,13 +122,15 @@ class InMemoryProductRepo:
         repo = cls(ontology=ontology, suppliers=dict(plan.suppliers), fmt=fmt)
         seqs = seed_reservation_seqs(repo.fmt, [row.part_no for row in plan.parts])
         check_origin(ORIGIN_SEED)
+        # 시드 전체가 한 순간에 적재된 것으로 본다. 실제 seed load는 한 트랜잭션이라 시각이 모두 같고, 부품마다 now()를 부르면
+        # 검색 정렬(점수 → created_ms 내림차순 → 품번)의 둘째 키가 실행 속도에 따라 갈려 같은 점수의 순서가 바뀐다
+        loaded_at = datetime.now(UTC)
         for part_no in seqs:
-            repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin=ORIGIN_SEED,
-                                                           used_at=datetime.now(UTC))
+            repo.seed_reservations[part_no] = _Reservation(part_no, "used", origin=ORIGIN_SEED, used_at=loaded_at)
         repo.next_sequence = max([repo.next_sequence, *(seq + 1 for seq in seqs.values())])
         for row in plan.parts:
             repo.master.parts[row.part_no] = _Part(row.part_no, row.class_code, dict(row.values), row.blocking_key,
-                                                   None, record_origin=ORIGIN_SEED)
+                                                   None, created_at=loaded_at.isoformat(), record_origin=ORIGIN_SEED)
             for sp in row.supplier_parts:
                 repo.master.supplier_parts[sp["key"]] = row.part_no
                 repo.master.supplier_part_refs[sp["key"]] = {"supplier": sp["supplier"],
