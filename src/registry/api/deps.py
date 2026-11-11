@@ -19,7 +19,7 @@ from registry.proposals.graph_types import ProposalGraphBuilder
 from registry.proposals.records import ProposalDeps
 
 if TYPE_CHECKING:
-    from registry.auth import AuthService
+    from registry.auth import AuthService, AuthUser
     from registry.chat.service import ChatService
 
 # 온톨로지 제안 프롬프트(llm/prompts/ontology_proposal.md, CR-003 U3b). 멱등 키(proposal_key)의 prompt_version을 여기서 읽는다
@@ -59,6 +59,8 @@ class ApiServices:
     auth: AuthService | None = None
     # 로그인 동시 계산 게이트(settings.auth.max_concurrent_logins). auth와 함께 만든다
     login_gate: ConcurrencyGate | None = None
+    # 개발 PC 전용 로그인 끄기(KAN-124, 환경 변수 AUTH_DISABLED). 있으면 모든 요청이 이 사용자다. 수명 주기만 넣는다
+    auth_bypass: AuthUser | None = None
 
 
 def services(request: Request) -> ApiServices:

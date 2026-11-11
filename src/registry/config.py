@@ -461,6 +461,9 @@ class Settings(_Section):
     # KAN-124. 배포 서버의 공개 호스트 이름(포트 없이, 예: opms.example.com). 비면 settings.yaml의 allowed_hosts만 받는다.
     # settings.yaml은 개발·배포가 같이 쓰므로 배포 주소는 환경 변수로 더한다(api/guards.py)
     PUBLIC_HOST: Annotated[str, Field(pattern=rf"^(?:{_GUARD_HOST})?$")] = ""
+    # KAN-124. 개발 PC 전용: 켜면 로그인 없이 /api/v1을 쓴다(모든 요청이 api/auth_guard.DEV_USER). uvicorn --reload가
+    # 다시 뜰 때마다 메모리 세션이 사라져 다시 로그인하는 불편을 없앤다. PUBLIC_HOST(배포 서버)와 함께 켜면 시작하지 않는다
+    AUTH_DISABLED: bool = False
 
     def source_store_dir(self) -> Path:
         """원본 보관 위치. 절대 경로면 그대로, 상대 경로면 PROJECT_ROOT 기준(resolve하지 않는다)."""
@@ -478,6 +481,14 @@ class Settings(_Section):
         if self.normalize.max_value_length > SEARCH_SCHEMA_MAX_TEXT:
             raise ValueError(f"normalize.max_value_length({self.normalize.max_value_length})가 "
                              f"검색 요청 스키마 경계 {SEARCH_SCHEMA_MAX_TEXT}를 넘는다")
+        return self
+
+    @model_validator(mode="after")
+    def _auth_disabled_only_on_dev_pc(self) -> Settings:
+        """KAN-124: 로그인 끄기(AUTH_DISABLED)는 개발 PC 전용이다. 배포 서버는 PUBLIC_HOST가 있어야 열리므로 둘이 같이 있으면 거부한다.
+        PUBLIC_HOST가 없으면 요청 출처 검사(allowed_hosts)가 localhost·127.0.0.1 밖의 Host를 막는다(api/guards.py)."""
+        if self.AUTH_DISABLED and self.PUBLIC_HOST:
+            raise ValueError("AUTH_DISABLED는 개발 PC 전용이라 PUBLIC_HOST(배포 서버)와 함께 켤 수 없다")
         return self
 
     @model_validator(mode="after")

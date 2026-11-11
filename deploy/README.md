@@ -29,6 +29,7 @@ HTTPS면 `__Host-opms_session`(Secure), HTTP면 `opms_session`(Secure 없음). �
 3. **웹 빌드**: `pnpm --dir web install && pnpm --dir web build --base=/` 후 `web/dist`를 `/srv/opms/web/dist`로.
    `vite.config.ts`의 `base: './'`(미리보기 단일 HTML용)는 `/review/…` 같은 깊은 주소에서 자산 경로가 깨지므로 배포는 `--base=/`로 빌드한다.
 4. **환경 변수**(`.env`, 커밋하지 않는다): 평소 값에 더해 `PUBLIC_HOST=도메인`(포트 없이). 계정 파일 위치를 바꾸려면 `AUTH_USERS_FILE`.
+   `AUTH_DISABLED`(개발 PC 전용 로그인 끄기)는 넣지 않는다. `PUBLIC_HOST`와 함께 있으면 서버가 시작하지 않는다.
 5. **계정**: `uv run registry auth add-user 이름 --role admin` (비밀번호 12자 이상, 화면에 보이지 않게 두 번).
    검토자는 `--role reviewer`(기본). 끄기 `disable`, 비밀번호 바꾸기 `passwd`, 목록 `list`. 서버를 켠 채로 써도 된다.
 6. **API**: `uv run uvicorn registry.api.app:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1`

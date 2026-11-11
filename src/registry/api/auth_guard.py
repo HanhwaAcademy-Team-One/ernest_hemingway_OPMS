@@ -53,8 +53,15 @@ def session_token(request: Request, cookie_name: str) -> str | None:
     return request.cookies.get(session_cookie(request, cookie_name)[0])
 
 
+DEV_USER = AuthUser(username="local-dev", role="admin")  # 로그인 끄기(AUTH_DISABLED, 개발 PC 전용)의 요청자
+
+
 def resolve_user(request: Request) -> AuthUser | None:
-    """쿠키의 세션으로 사용자를 찾는다. 없거나 만료됐거나 계정이 꺼졌으면 None."""
+    """쿠키의 세션으로 사용자를 찾는다. 없거나 만료됐거나 계정이 꺼졌으면 None.
+    로그인 끄기(ApiServices.auth_bypass, 개발 PC 전용)가 켜졌으면 쿠키와 상관없이 그 사용자다."""
+    bypass = getattr(getattr(request.app.state, "services", None), "auth_bypass", None)
+    if bypass is not None:
+        return bypass
     auth = auth_service(request)
     if auth is None:
         log.error("인증 묶음이 없어 요청을 거부했다(앱 수명 주기 확인)")

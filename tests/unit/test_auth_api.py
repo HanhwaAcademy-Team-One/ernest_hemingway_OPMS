@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette import formparsers
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
@@ -22,9 +23,10 @@ from registry.api.app import create_app
 from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.auth import Account, AuthService, AuthUser, hash_password
+from registry.config import load_settings
 from registry.contracts import ContractModel
 from tests.api_util import Api, ApiFactory, api_factory
-from tests.conftest import REAL_BIND_REVIEWER, REAL_RESOLVE_USER
+from tests.conftest import REAL_BIND_REVIEWER, REAL_RESOLVE_USER, TEST_ENV
 from tests.unit.test_auth_core import FAST, PASSWORD, Clock, auth_settings
 
 BASE_URL = "https://testserver"
@@ -365,3 +367,53 @@ def test_writes_pass_the_origin_check_behind_an_https_proxy(env: Env, monkeypatc
     without = {k: v for k, v in proxied.items() if k != "X-Forwarded-Proto"}
     res = behind.post("/api/auth/login", json={"username": "kim", "password": PASSWORD}, headers=without)
     assert res.status_code == 403 and res.json()["error"]["code"] == "FORBIDDEN_ORIGIN"  # 프록시 머리가 빠지면 이렇게 된다
+
+
+# ---------------------------------------------------------------- 개발 PC 전용 로그인 끄기(AUTH_DISABLED)
+
+
+def bypassed(env: Env, base_url: str = BASE_URL, **kwargs: Any) -> TestClient:
+    """수명 주기가 AUTH_DISABLED일 때 넣는 것과 같은 묶음(auth_bypass=DEV_USER)으로 연 클라이언트. 쿠키는 없다."""
+    svc = dataclasses.replace(env.api.services, auth_bypass=auth_guard.DEV_USER)
+    return TestClient(create_app(svc), base_url=base_url, **kwargs)
+
+
+def test_auth_disabled_is_off_by_default(env: Env) -> None:
+    assert load_settings(environ=TEST_ENV, dotenv_path=None).AUTH_DISABLED is False
+    assert env.api.services.auth_bypass is None
+    assert env.client.get("/api/v1/suppliers").status_code == 401
+
+
+def test_auth_disabled_opens_v1_without_a_cookie_as_the_dev_user(env: Env) -> None:
+    client = bypassed(env)
+    assert client.get("/api/v1/suppliers").status_code == 200
+    assert client.get("/api/auth/me").json() == {"username": "local-dev", "role": "admin"}
+    body = {"reviewer": "kim", "decision": "accept", "expected_status": "draft", "expected_digest": "v1:" + "0" * 64}
+    assert client.post("/api/v1/ontology-proposals/x/decision", json=body).status_code != 403  # 관리자
+
+
+def test_auth_disabled_records_the_dev_user_as_reviewer(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def spy(body: ContractModel, user: AuthUser) -> ContractModel:
+        seen.append(REAL_BIND_REVIEWER(body, user).reviewer)  # type: ignore[attr-defined]
+        raise Bound
+
+    monkeypatch.setattr(auth_guard, "bind_reviewer", spy)
+    client = bypassed(env, raise_server_exceptions=False)
+    method, path, name = reviewer_routes(client.app)[0]
+    res = client.request(method, fill(path), json={**REVIEWER_BODIES[name], "reviewer": "남의이름"})
+    assert res.status_code == 500 and seen == ["local-dev"], res.text
+
+
+def test_auth_disabled_refuses_to_start_on_a_deploy_server() -> None:
+    """배포 서버는 PUBLIC_HOST가 있어야 열린다. 거기서 로그인을 끄려 하면 설정 검사가 시작을 막는다."""
+    assert load_settings(environ={**TEST_ENV, "AUTH_DISABLED": "1"}, dotenv_path=None).AUTH_DISABLED is True
+    with pytest.raises(ValidationError, match="AUTH_DISABLED"):
+        load_settings(environ={**TEST_ENV, "AUTH_DISABLED": "1", "PUBLIC_HOST": "203.0.113.10"}, dotenv_path=None)
+
+
+def test_auth_disabled_still_rejects_hosts_outside_the_dev_pc(env: Env) -> None:
+    """PUBLIC_HOST가 없으면 공인 주소로 온 요청은 로그인과 상관없이 요청 출처 검사가 막는다."""
+    res = bypassed(env, base_url="http://203.0.113.10").get("/api/v1/suppliers")
+    assert res.status_code == 400 and res.json()["error"]["code"] == "INVALID_HOST"

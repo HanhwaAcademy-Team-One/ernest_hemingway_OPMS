@@ -24,6 +24,7 @@
 | 보호 범위 | 본문을 읽기 전 미들웨어(`LoginRequiredMiddleware`) + `/api/v1` 라우터 의존성(`require_user`) 이중. 새 경로도 저절로. `/api/health`·`/api/auth/login`만 공개. `/api/` 응답은 `Cache-Control: no-store` | `api/app.py`, `api/auth_guard.py` |
 | 검토자 이름 | 본문에 `reviewer`가 있는 9개 경로 모두 `bind_reviewer`로 로그인 이름으로 바꾼다(계약 필드는 그대로) | 라우트 5곳 |
 | 역할 | admin·reviewer. 온톨로지 제안 판단(A-35)만 admin(아니면 403 `FORBIDDEN_ROLE`) | `routes_proposal_review.py` |
+| 개발 PC 로그인 끄기 | 환경 변수 `AUTH_DISABLED=1`(기본 꺼짐, settings.yaml이 아니라 각자 `.env`·명령줄). 켜면 쿠키 없이 모든 요청이 `local-dev`(admin)이고 검토자 이름도 그 이름. `uvicorn --reload`가 다시 뜰 때마다(메모리 세션이 사라져) 다시 로그인하는 불편을 없앤다. 배포 서버에서 못 켜게 두 겹: `PUBLIC_HOST`와 함께면 설정 검사가 시작을 막고, `PUBLIC_HOST`가 없으면 요청 출처 검사가 localhost·127.0.0.1 밖의 Host를 400으로 막는다. 시작할 때 경고 로그 | `config.py`, `api/deps.py`(auth_bypass), `api/auth_guard.py`(DEV_USER), `api/app.py` |
 | 배포 주소 | `PUBLIC_HOST` 환경 변수를 Host 허용 목록에 더한다(settings.yaml은 개발·배포 공용) | `config.py`, `guards.py` |
 | 웹 | `AuthGate`가 앱 전체를 감싼다. 401이면 로그인 화면, 로그아웃·만료 때 챗봇 대화·예전 이름을 지운다. 검토자 칸은 로그인 이름(읽기 전용). 왼쪽 아래 사용자 카드도 로그인 이름·역할 | `web/src/components/auth/*`, `client.ts`, `reviewerName.ts` |
 | 배포 | Nginx(HTTPS) → 127.0.0.1:8000, `--proxy-headers`. **서버에서 검증하지 않음** | `deploy/` |
@@ -94,6 +95,9 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
   운영 DB판에서 왼쪽 아래 사용자 카드 커밋(ed7e164)을 가져왔다(화면 3개 파일, 승인 사항 없음). 시험: 백엔드 8,177(`-m "not neo4j"`)·부하 6·웹 731 통과
 - 운영 DB판보다 못한 점 중 보충하지 않은 것(팀장 확인 필요라 남김): 서버를 다시 켜면 모두 다시 로그인(세션을 파일에 저장하면 승인 범위 '메모리 세션'이 바뀐다),
   세션 상한 200을 모든 계정이 나눠 써 한 계정이 로그인을 반복하면 남의 세션을 밀어낸다(계정별 상한은 settings 키 변경)
+- 11/11 밤: 팀 밤샘 작업(--reload로 서버가 자주 다시 뜸)을 위해 개발 PC 전용 로그인 끄기(`AUTH_DISABLED`)를 더했다(사용자 요청).
+  시험 5개(기본 꺼짐, 켜면 쿠키 없이 열림·검토자 이름 local-dev, PUBLIC_HOST와 함께면 시작 거부, 공인 주소 Host는 400).
+  실제 uvicorn(데모 백엔드)으로 셋 다 확인. 백엔드 8,182 통과. 승인받은 범위('/api/v1 전체 로그인')를 개발 PC에서만 넓히는 것이라 PR 본문에 따로 적는다
 - 남은 일: 팀 결정에 따라 PRD 웹 API 절(#web-api)에 로그인 API·검토자 이름 설명 반영, DECISIONS T7 갱신(제안만), 서버가 생기면 deploy/README.md '확인' 목록
 - 로컬에서 띄우기: `uv run registry auth add-user 이름 --role admin` → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
   → `pnpm --dir web dev` → http://localhost:5173 (개발 PC는 HTTP라 Secure 없는 `opms_session` 쿠키를 쓴다. Vite가 localhost에만 열려 127.0.0.1:5173으로는 닿지 않는다)
