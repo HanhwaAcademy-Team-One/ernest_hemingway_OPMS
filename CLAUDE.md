@@ -149,7 +149,7 @@
 - API: uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload (http://127.0.0.1:8000/api/health)
 - 로그인 계정(KAN-124, 화면을 쓰려면 먼저 하나 만든다): uv run registry auth add-user 이름 [--role admin] / passwd 이름 / disable 이름 /
   enable 이름 / list. 운영 백엔드는 운영 DB(migrate schema --apply 뒤), 데모 백엔드는 REGISTRY_BACKEND=gold를 붙여 계정 파일에 쓴다.
-  예전 계정 파일 옮기기: uv run registry auth import-file [--apply]. 공개 배포는 deploy/README.md(HTTPS, PUBLIC_HOST, --proxy-headers)
+  예전 계정 파일 옮기기: uv run registry auth import-file [--apply]. 공개 배포는 deploy/README.md(HTTPS 권장, HTTP도 로그인된다, PUBLIC_HOST, --proxy-headers)
 - 데모 백엔드(Step 10부터, Neo4j·LLM 없이): REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1
 - 웹: pnpm --dir web install / pnpm --dir web dev(/api를 127.0.0.1:8000의 데모 백엔드·실제 API로 넘김, 다른 포트면 REGISTRY_API_URL) /
   pnpm --dir web typecheck / pnpm --dir web lint / pnpm --dir web test / pnpm --dir web build

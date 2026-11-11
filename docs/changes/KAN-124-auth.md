@@ -107,7 +107,7 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
   시험 2개(HTTP 로그인 유지, HTTP·HTTPS 쿠키가 섞이지 않음). 같은 변경을 PR #42 브랜치에도 넣는다. 배포 때 할 일은 `PUBLIC_HOST` 한 줄
 - 로컬에서 띄우기(데모 백엔드): `REGISTRY_BACKEND=gold uv run registry auth add-user 이름 --role admin`(데모는 계정 파일에 쓴다)
   → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
-  → `pnpm --dir web dev` → http://localhost:5173 (Chrome·Firefox는 localhost의 Secure 쿠키를 받는다. Safari는 확인 필요)
+  → `pnpm --dir web dev` → http://localhost:5173 (개발 PC는 HTTP라 Secure 없는 `opms_session` 쿠키를 쓴다. Vite가 localhost에만 열려 127.0.0.1:5173으로는 닿지 않는다)
 - 실제 모드(운영 DB): 서버·CLI를 끄고 `uv run registry migrate schema`로 확인 → `--apply`(개정 0004_auth) →
   계정 파일을 쓰던 곳이면 `uv run registry auth import-file`로 확인 → `--apply`(해시를 그대로 옮겨 비밀번호가 같다), 아니면 `registry auth add-user`.
   SQLite 운영 DB 파일은 서버·CLI가 열 때 표를 만든다(지금까지의 새 표와 같다)

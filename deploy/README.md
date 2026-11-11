@@ -25,7 +25,7 @@ HTTPS면 `__Host-opms_session`(Secure), HTTP면 `opms_session`(Secure 없음). �
 1. **보안 그룹**: 들어오는 것은 443·80(인증서 발급과 HTTPS로 보내기)만 연다. 22(SSH)는 관리자 주소만.
    8000·5432·7474·7687·7688은 열지 않는다(docker-compose가 127.0.0.1에만 묶는다).
 2. **인증서**: 도메인이 있으면 certbot `--webroot -w /var/www/certbot -d 도메인`. 도메인이 없으면 Let's Encrypt IP 인증서
-   (2026-01부터 일반 제공, 유효 약 6일이라 갱신 후크가 필요하다). HTTPS가 안 되면 **로그인 화면을 공개하지 않는다**.
+   (2026-01부터 일반 제공, 유효 약 6일이라 갱신 후크가 필요하다). HTTPS가 안 되면 위 'HTTP로 배포할 때'의 주의를 확인한 뒤 HTTP로 연다.
 3. **웹 빌드**: `pnpm --dir web install && pnpm --dir web build --base=/` 후 `web/dist`를 `/srv/opms/web/dist`로.
    `vite.config.ts`의 `base: './'`(미리보기 단일 HTML용)는 `/review/…` 같은 깊은 주소에서 자산 경로가 깨지므로 배포는 `--base=/`로 빌드한다.
 4. **환경 변수**(`.env`, 커밋하지 않는다): 평소 값에 더해 `PUBLIC_HOST=도메인`(포트 없이).
