@@ -138,3 +138,32 @@ def test_find_by_supplier_part_reads_unicode_hyphens_and_ignores_blank_keys(seed
     assert repo.find_by_supplier_part("SupplierB", "HB\u20130830") == "P-00000000001"
     for text in ("-", "/", "."):
         assert repo.find_by_supplier_part("SupplierA", text) is None
+
+
+HEAD_DIMS = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "pitch": 1.25}
+
+
+def put_part(client: Neo4jClient, class_code: str, part_no: str, values: dict[str, Any] | None = None) -> None:
+    vals = values or HEAD_DIMS
+    client.write(lambda tx: tx.run(q.UPSERT_PART, class_code=class_code, part_no=part_no, review_id=new_ulid(),
+                                   origin=ORIGIN_REVIEW, values=vals, blocking_key="Bolt|threadSize=M8").consume())
+
+
+def test_find_candidates_returns_only_the_same_head(clean_neo4j: Neo4jClient, ctx: RegistryContext) -> None:
+    """같은 blocking_key에 두 머리의 :Part가 있어도 dedupe_class_codes로 좁힌 조회는 한쪽만 돌려준다(CR-NEXT H8). 메모리 저장소와 같다."""
+    from tests.ontology_util import head_snapshot
+    from tests.unit.test_dedupe_head_scope import found, head_ctx, run
+
+    head = head_snapshot()
+    loader.sync(clean_neo4j, head, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
+    for class_code, part_no in (("SocketHeadBolt", "S-1"), ("HexBolt", "H-1"), ("HexFlangeBolt", "F-1")):
+        put_part(clean_neo4j, class_code, part_no)
+    repo = Neo4jProductRepo(clean_neo4j, fmt=part_no_format())
+    for class_code, expected in (("HexBolt", ["H-1"]), ("SocketHeadBolt", ["S-1"]), ("HexFlangeBolt", ["F-1"])):
+        codes = head.dedupe_class_codes(class_code)
+        assert [p["part_no"] for p in repo.find_candidates(codes, "Bolt|threadSize=M8")] == expected
+        assert [p["part_no"] for p in repo.find_candidates(codes, None)] == expected
+    # 범위를 좁히기 전(계열 전체)에는 셋 모두 보인다
+    assert len(repo.find_candidates(head.descendants("Bolt"), "Bolt|threadSize=M8")) == 3
+    out = run(head_ctx(ctx, repo), "HexBolt")  # dedupe 노드 끝까지: Hex 품번만 confirmed
+    assert found(out) == [("H-1", "confirmed", False)]

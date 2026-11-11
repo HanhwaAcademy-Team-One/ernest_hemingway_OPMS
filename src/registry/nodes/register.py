@@ -1,6 +1,7 @@
 """10 register. PRD 10.7절 등록 순서. 2~6은 ProductRepo.register_part가 트랜잭션 하나로, 7(운영 DB 기록)은 여기서 한다.
 
-- 신규 등록: :DedupeLock → 중복 재확인(similarity.score_candidates, confirmed면 stale + duplicate_appeared) →
+- 신규 등록: :DedupeLock → 중복 재확인(후보 클래스는 dedupe와 같은 dedupe_class_codes, similarity.score_candidates,
+  confirmed면 stale + duplicate_appeared) →
   :Part MERGE(project()로 명세 안 키만) → created_by_review 확인(다르면 part_no_collision, 롤백 뒤 예약 폐기)
 - 협력사 품번은 decision.supplier_part_to_write가 정한 것만 저장(트랜잭션 안에서 점유 다시 확인)
 - 저장된 값을 다시 읽어 CompiledOntology.validate로 재검증. dry_run이면 여기서 롤백
@@ -44,7 +45,7 @@ def build_request(state: PipelineState, ctx: RegistryContext, snapshot: Compiled
         link=bool(link_to), values=values, concept_props=concept_props,
         concepts=[{"prop": k, "code": str(values[k])} for k in concept_props if k in values],
         blocking_key=blocking_key, lock_key=blocking_key or f"family:{root}",
-        class_codes=snapshot.descendants(root) if root else [class_code], supplier_part=supplier_part_to_write(state),
+        class_codes=snapshot.dedupe_class_codes(class_code), supplier_part=supplier_part_to_write(state),
         pinned_version=state["ontology_version"], dry_run=ctx.register_mode == "dry_run",
         rescore=lambda candidates: score_candidates(snapshot, class_code, normalized, candidates, cfg=settings.dedupe,
                                                     decimal_places=settings.normalize.decimal_places,

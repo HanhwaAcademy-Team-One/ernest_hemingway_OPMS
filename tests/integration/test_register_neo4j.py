@@ -580,3 +580,33 @@ def test_runner_sync_two_reviews_get_consecutive_used_numbers(env: Env, tmp_path
         assert reservations_of(env.client, review_id) == [(part_no, "used", None, False)]
         assert one(env.client, "MATCH (p:Part {part_no: $p}) RETURN p.created_by_review", p=part_no) == review_id
     assert one(env.client, "MATCH (s:Sequence {name: 'part'}) RETURN s.next") == start + 2
+
+
+def test_register_rescore_uses_the_same_head_scope(clean_neo4j: Neo4jClient, ctx: RegistryContext) -> None:
+    """:DedupeLock 아래 재판정의 후보 범위도 고정 값이 같은 클래스뿐이다(CR-NEXT H8). 같은 머리 품번이 있으면 지금처럼 stale,
+    다른 머리 품번만 있으면 duplicate_appeared 없이 등록된다."""
+    from registry.ids import new_ulid
+    from registry.nodes.register import build_request
+    from registry.stores import product_queries as q
+    from tests.ontology_util import head_snapshot
+    from tests.unit.test_dedupe_head_scope import head_ctx, register_state
+
+    head = head_snapshot()
+    sync(clean_neo4j, head)
+    dims = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "pitch": 1.25}
+
+    def put(class_code: str, part_no: str) -> None:
+        clean_neo4j.write(lambda tx: tx.run(q.UPSERT_PART, class_code=class_code, part_no=part_no, review_id=new_ulid(),
+                                            origin=ORIGIN_REVIEW, values=dims, blocking_key="Bolt|threadSize=M8").consume())
+
+    repo = Neo4jProductRepo(clean_neo4j, fmt=part_no_format())
+    run_ctx = head_ctx(ctx, repo)
+    put("SocketHeadBolt", "S-1")  # 다른 머리
+    request = build_request(register_state(repo, "HexBolt"), run_ctx, head)
+    assert request.class_codes == ["HexBolt"]
+    assert repo.register_part(request).outcome == "committed"
+    put("HexBolt", "H-1")  # 같은 머리(위에서 등록한 품번은 같은 값이라 이미 confirmed 후보다)
+    stale = repo.register_part(build_request(register_state(repo, "HexBolt"), run_ctx, head))
+    assert (stale.outcome, stale.code) == ("stale", "duplicate_appeared")
+    assert {d["part_no"] for d in stale.data["duplicates"]} >= {"H-1"}
+    assert "S-1" not in {d["part_no"] for d in stale.data["duplicates"]}
