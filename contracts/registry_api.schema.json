@@ -1012,6 +1012,7 @@
       "properties": {
         "screen": {
           "enum": [
+            "upload",
             "review_queue",
             "review",
             "documents",
@@ -1035,11 +1036,31 @@
             }
           ],
           "default": null
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxProperties": 4,
+              "patternProperties": {
+                "^[a-z_]{1,16}$": {
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_.-]*$",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "screen",
-        "id"
+        "id",
+        "query"
       ],
       "title": "ChatLinkTarget",
       "type": "object"

@@ -23,7 +23,9 @@ class DistinguishingEvidence(BaseModel):
 
 class ClassMappingOutput(BaseModel):  # 필드 순서 = 생성 순서. 근거가 결론보다 앞
     evidence: list[Quote]
+    value_evidence: list[Quote]  # 이 부품의 사양·속성 값이 적힌 원문 인용(KAN-119). 없으면 빈 목록
     reason: str
+    states_part_values: bool  # 문서가 부품 하나의 사양·속성 값을 적고 있는가(KAN-119). 클래스를 몰라도 값이 있으면 참
     class_code: str | None
     distinguishing_found: list[DistinguishingEvidence]  # 없으면 빈 목록
     competing: list[str]  # 없으면 빈 목록

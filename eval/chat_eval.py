@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
 
 from registry.config import DOTENV_PATH, PROJECT_ROOT  # noqa: E402
 from registry.contracts import (  # noqa: E402
-    CHAT_HISTORY_TURNS_MAX, CHAT_REFERENCES_MAX, CHAT_SKILLS_MAX, ChatAskIn, ChatAskOut, ChatLink, ChatScreen, ChatTurnIn,
+    CHAT_HISTORY_TURNS_MAX, CHAT_REFERENCES_MAX, CHAT_SKILLS_MAX, ChatAskIn, ChatAskOut, ChatLink, ChatLinkTarget, ChatScreen, ChatTurnIn,
 )
 
 log = logging.getLogger(__name__)
@@ -47,10 +47,29 @@ CASE_FILES = ("site.yaml", "followup.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
-# PRD-chatbot 5절의 1차 스킬 12개. 문항의 skill_id는 이 안에 있어야 한다
+# PRD-chatbot 5절의 스킬 21개. 문항의 skill_id는 이 안에 있어야 한다
 SKILL_IDS: tuple[str, ...] = (
-    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema",
-    "ontology_versions", "ontology_proposals", "review_queue", "review_detail", "documents", "document_status",
+    "site_guide",
+    "class_tree",
+    "parts_list",
+    "part_detail",
+    "part_search",
+    "part_compare",
+    "part_stats",
+    "part_origin",
+    "ontology_schema",
+    "ontology_search",
+    "ontology_rules",
+    "ontology_relations",
+    "ontology_versions",
+    "ontology_proposals",
+    "review_queue",
+    "review_detail",
+    "documents",
+    "document_status",
+    "open_screen",
+    "review_activity",
+    "work_summary",
 )
 # 화면 이동을 명시적으로 요청하는 표현(열어줘·이동해줘·넘어가줘). 문항의 wants_navigation이 이 표현의 유무와 맞아야 한다
 NAVIGATION_PATTERN = re.compile(r"열어|이동하|이동해|넘어가")
@@ -93,10 +112,31 @@ class OraclePlan(_Strict):
 
 
 class ExpectLink(_Strict):
-    """기대 링크. id가 없으면 화면만 맞으면 된다(목록 화면 또는 아무 대상). id는 틀 문자열을 쓸 수 있다."""
+    """기대 링크. id가 없으면 화면만 맞으면 된다(목록 화면 또는 아무 대상). id는 틀 문자열을 쓸 수 있다.
+
+    - query: 있으면 링크 대상의 query(화면 조건 ChatLinkTarget.query)가 이 값과 정확히 같아야 한다(필터된 화면으로 가는 링크).
+    - no_query: true면 링크 대상에 query가 없어야 한다(조건을 화면이 표현하지 못해 필터 없이 목록으로만 보내는 링크).
+    - 둘 다 없으면 query는 따지지 않는다. query와 no_query는 함께 쓰지 않는다.
+    """
 
     screen: ChatScreen
     id: str | None = None
+    query: dict[str, str] | None = None
+    no_query: bool = False
+
+    @model_validator(mode="after")
+    def _query_xor_no_query(self) -> ExpectLink:
+        if self.query is not None and self.no_query:
+            raise ValueError("query와 no_query는 함께 쓰지 않는다")
+        return self
+
+    def matches(self, target: ChatLinkTarget, variables: Mapping[str, str]) -> bool:
+        """링크 대상이 이 기대와 맞는다(화면·id·query)."""
+        if target.screen != self.screen or (self.id is not None and target.id != render(self.id, variables)):
+            return False
+        if self.query is not None:
+            return target.query == self.query
+        return not (self.no_query and target.query is not None)
 
 
 class Expect(_Strict):
@@ -107,7 +147,7 @@ class Expect(_Strict):
     - facts_substring: 같은 대상의 부분 일치(문자열 안에 포함).
     - facts_absent: 같은 대상 어디에도 부분 일치로도 없어야 한다.
     - "a|b"는 둘 중 하나면 된다(스킬이 키 또는 라벨로 내보낼 수 있는 값). 값에 "|"를 쓰지 않는다.
-    - links: 각각 응답 links의 대상 중에 있어야 한다. navigate: true면 응답 navigate가 있고(links가 있으면 그중 하나), false면 null이다.
+    - links: 각각 응답 links의 대상 중에 있어야 한다(query·no_query는 ExpectLink). navigate: true면 응답 navigate가 있고(links가 있으면 그중 하나, query도 맞아야 한다), false면 null이다.
     """
 
     skill_ids: list[str]
@@ -343,12 +383,7 @@ def has_substring(expected: str, pool: Sequence[str]) -> bool:
 
 
 def _links_ok(expected: Sequence[ExpectLink], actual: Sequence[ChatLink], variables: Mapping[str, str]) -> bool:
-    for want in expected:
-        want_id = render(want.id, variables) if want.id else None
-        if not any(link.target.screen == want.screen and (want_id is None or link.target.id == want_id)
-                   for link in actual):
-            return False
-    return True
+    return all(any(want.matches(link.target, variables) for link in actual) for want in expected)
 
 
 def _navigate_ok(case: EvalCase, out: ChatAskOut, variables: Mapping[str, str]) -> bool:
@@ -358,9 +393,8 @@ def _navigate_ok(case: EvalCase, out: ChatAskOut, variables: Mapping[str, str]) 
         return False
     if not case.expect.links:
         return True
-    return any(out.navigate.screen == link.screen
-               and (link.id is None or out.navigate.id == render(link.id, variables))
-               for link in case.expect.links)
+    navigate = out.navigate
+    return any(link.matches(navigate, variables) for link in case.expect.links)
 
 
 CHECK_NAMES = ("skill_ids", "outcome", "values", "links", "navigate")

@@ -139,6 +139,20 @@ def check_allowed_actions(run: GoldRun, cp: list[str]) -> list[str]:
     return diff(cp, (run.payload or {}).get("allowed_actions"), "allowed_actions")
 
 
+def check_failure(run: GoldRun, cp: dict[str, Any]) -> list[str]:
+    """실패로 끝나는 사양서(KAN-119): 기대한 예외로 기대한 단계에서 멈추고, 운영 DB에 failed와 이유가 남는다."""
+    if run.failure is None:
+        return [f"failure: 실패하지 않았다(기대 {cp['error']}, 단계 {cp['stage']})"]
+    errors = []
+    if type(run.failure).__name__ != cp["error"] or cp["reason_has"] not in str(run.failure):
+        errors.append(f"failure: 기대 {cp['error']}({cp['reason_has']!r} 포함), 실제 {type(run.failure).__name__}({run.failure})")
+    if run.task_status != "failed" or not (run.failed_reason or "").startswith(f"{cp['error']}: "):
+        errors.append(f"failure: 운영 DB 기대 failed·'{cp['error']}: …', 실제 {run.task_status}·{run.failed_reason!r}")
+    if run.llm.calls["class_mapping"] != 1:
+        errors.append(f"failure: map_class LLM 호출 {run.llm.calls['class_mapping']}회(기대 1회)")
+    return errors
+
+
 def check_final_answers(run: GoldRun, fields: list[str]) -> list[str]:
     gold, state = run.gold, run.state
     duplicates = state.get("duplicates") or []
@@ -161,7 +175,7 @@ def check_final_answers(run: GoldRun, fields: list[str]) -> list[str]:
 CHECKS: dict[str, Callable[[GoldRun, Any], list[str]]] = {
     "parse": check_parse, "map_class": check_map_class, "extract": check_extract, "normalize": check_normalize,
     "issues_by_stage": check_issues_by_stage, "dedupe": check_dedupe, "path": check_path,
-    "allowed_actions": check_allowed_actions, "final_answers": check_final_answers,
+    "allowed_actions": check_allowed_actions, "final_answers": check_final_answers, "failure": check_failure,
 }
 
 
@@ -216,7 +230,9 @@ def test_bundles_and_checkpoints_are_known(spec: str) -> None:
         assert list(checkpoints) == [b for b in BUNDLES if b in checkpoints]
         names = [name for bundle in checkpoints.values() for name in bundle]
         assert set(names) <= set(CHECKS)
-        for once in ("parse", "map_class", "path", "allowed_actions", "final_answers"):
+        # 실패로 끝나는 사양서(failure)는 map_class 결과·허용 조치가 없다(KAN-119)
+        for once in ("parse", "failure", "path", "final_answers") if "failure" in names else (
+                "parse", "map_class", "path", "allowed_actions", "final_answers"):
             assert names.count(once) == 1, once
 
 
@@ -249,6 +265,11 @@ def test_runs_to_first_review(spec: str, number: int | None, gold_run: Callable[
     """묶음과 상관없이 실행 환경 자체는 항상 동작해야 한다(xfail이 환경 고장을 가리지 않게). 여러 부품 사양서는 후보마다.
     분할 확인(spec_01~08은 확인 없이 처리됨)도 여기서 본다: 그래프를 돌린 실행이 분할 확인 대기로 끝나지 않았다."""
     run = gold_run(spec, number)
+    failure = run.gold["checkpoints"]["llm"].get("failure")
+    if failure is not None:  # 실패로 끝나는 사양서(KAN-119): 검토에 닿지 않고 그 단계에서 멈춘다
+        assert run.failure is not None and run.payload is None, "실패하지 않았다"
+        assert run.path[-1] == failure["stage"] and not run.plan_pending and run.candidate_no == number
+        return
     assert run.payload is not None, "첫 검토 interrupt에서 멈추지 않았다"
     assert run.path[-1] == "review"
     assert run.state["status"] == "in_review"

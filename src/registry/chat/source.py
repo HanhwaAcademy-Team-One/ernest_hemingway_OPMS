@@ -10,8 +10,8 @@ from typing import Protocol
 
 from registry.contracts import (
     ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView, OntologyVersionPage,
-    OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewQueuePage, ReviewQueueQuery,
-    SearchPropertyView, SplitProposalView,
+    OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewHistoryView,
+    ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
 )
 
 
@@ -29,6 +29,8 @@ class ChatReadSource(Protocol):
     def documents(self, *, status: str | None, plan_state: str | None, page: int, size: int) -> DocumentPage: ...
 
     def document(self, doc_id: str) -> DocumentView | None: ...
+
+    def review_history(self, review_id: str) -> ReviewHistoryView | None: ...  # 검토 건 하나의 결정 이력(A-20). 전체 이력을 날짜·검토자로 조회하는 통로는 없다
 
     def split(self, doc_id: str) -> SplitProposalView | None: ...
 

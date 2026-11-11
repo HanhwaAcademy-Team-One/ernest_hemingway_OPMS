@@ -31,9 +31,10 @@ from registry.contracts import (
 )
 from tests.conftest import TEST_ENV
 
-PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 1차 스킬 12개
-    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "ontology_schema",
-    "ontology_versions", "ontology_proposals", "review_queue", "review_detail", "documents", "document_status",
+PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개
+    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin",
+    "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals",
+    "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary",
 }
 MIN_CASES = 40  # 총 문항 수의 하한(PRD-chatbot 11절 지시)
 SMOKE_RANGE = (8, 20)  # 빠른 확인용 부분집합 크기
@@ -74,8 +75,8 @@ def test_ids_are_unique_and_enough_cases() -> None:
     assert len(ids) >= MIN_CASES
 
 
-def test_skill_id_list_is_the_prd_twelve() -> None:
-    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 12
+def test_skill_id_list_is_the_prd_twenty_one() -> None:
+    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 21
 
 
 def test_every_skill_id_is_in_prd_and_every_skill_is_covered() -> None:
@@ -148,6 +149,20 @@ def test_coverage_of_required_kinds() -> None:
     assert sum(c.expect.outcome == "empty" for c in cases) >= 5
     assert sum(c.expect.outcome == "unsupported" for c in cases) >= 10
     assert sum(len(c.questions) == 2 for c in cases) >= 6
+
+
+def test_filtered_link_cases_follow_the_single_result_policy() -> None:
+    """정책(M, 사용자 요구 11/10): 화면이 표현하는 조건이 있으면 한 건이어도 조건이 걸린 목록 링크(query), 못 하는 조건이면 query 없는 목록.
+    조건 없는 검토 대기 한 건이 review 링크로 가는 규칙은 스킬 시험(test_chat_link_query)이 고정한다."""
+    by_id = {c.id: c for c in all_cases()}
+    blocked = by_id["queue-blocked-single-links-to-filtered-queue"]
+    assert [(link.screen, link.query) for link in blocked.expect.links] == [("review_queue", {"group": "blocked"})]
+    assert all(link.screen != "review" for link in blocked.expect.links)  # 한 건(rv-0003)이어도 상세 링크가 아니다
+    navigate = by_id["queue-class-pending-navigate-filtered"]
+    assert navigate.expect.navigate and navigate.oracle[-1].calls[0].skill_id == "review_queue"  # 조건 있는 이동은 open_screen이 아니다
+    assert by_id["queue-unrepresentable-condition-plain-link"].expect.links[0].no_query
+    assert by_id["queue-class-pending-not-proposal-ready"].expect.links[0].no_query
+    assert {"summary-bolt", "summary-nut", "summary-hexbolt-leaf", "summary-unknown-class"} <= set(by_id)
 
 
 def test_write_requests_are_unsupported_not_skill_calls() -> None:
@@ -253,6 +268,32 @@ def test_score_links_and_navigate() -> None:
     assert not score(no_move, _out(skill_ids=["review_queue"], links=[target], navigate=target), variables).passed
 
 
+def test_score_link_query_and_no_query() -> None:
+    """ExpectLink.query는 링크 대상의 query가 정확히 같아야 하고, no_query는 query가 없어야 한다(둘 다 없으면 query를 따지지 않는다)."""
+    filtered = ChatLinkTarget(screen="review_queue", query={"group": "blocked"})
+    plain = ChatLinkTarget(screen="review_queue")
+    want = _case(links=[{"screen": "review_queue", "query": {"group": "blocked"}}])
+    assert score(want, _out(skill_ids=["review_queue"], links=[filtered]), {}).passed
+    assert not score(want, _out(skill_ids=["review_queue"], links=[plain]), {}).passed  # query가 없다
+    assert not score(want, _out(skill_ids=["review_queue"], links=[ChatLinkTarget(screen="review_queue", query={"group": "class_pending"})]), {}).passed
+    assert not score(want, _out(skill_ids=["review_queue"], links=[ChatLinkTarget(screen="review_queue", query={"group": "blocked", "class": "HexBolt"})]), {}).passed
+    no_query = _case(links=[{"screen": "review_queue", "no_query": True}])
+    assert score(no_query, _out(skill_ids=["review_queue"], links=[plain]), {}).passed
+    assert not score(no_query, _out(skill_ids=["review_queue"], links=[filtered]), {}).passed
+    anything = _case(links=[{"screen": "review_queue"}])
+    assert score(anything, _out(skill_ids=["review_queue"], links=[filtered]), {}).passed and score(anything, _out(skill_ids=["review_queue"], links=[plain]), {}).passed
+    with pytest.raises(ValidationError, match="함께"):
+        _case(links=[{"screen": "review_queue", "query": {"group": "blocked"}, "no_query": True}])
+
+
+def test_score_navigate_checks_the_query_too() -> None:
+    case = _case(links=[{"screen": "review_queue", "query": {"group": "blocked"}}], navigate=True)
+    filtered = ChatLinkTarget(screen="review_queue", query={"group": "blocked"})
+    plain = ChatLinkTarget(screen="review_queue")
+    assert score(case, _out(skill_ids=["review_queue"], links=[filtered], navigate=filtered), {}).passed
+    assert not score(case, _out(skill_ids=["review_queue"], links=[plain], navigate=plain), {}).passed  # 필터 없는 화면으로 갔다
+
+
 def test_value_pool_excludes_labels_and_none() -> None:
     out = _out(facts=[None, "값1"], table_cells=[None, "값2"], references=[("review", "R1")])
     assert sorted(value_pool(out)) == ["R1", "값1", "값2"]
@@ -309,16 +350,17 @@ def test_demo_review_queue_counts_and_groups(demo: tuple[DemoFixture, TestClient
     fixture, client = demo
     queue = _get(client, "/review-queue")
     counts = queue["counts"]
-    # spec_12~14(KAN-121): rv-0012는 막힘(재질 '철' 미해소), rv-0013·rv-0014는 에이전트 승인
-    assert (counts["total"], counts["approvable_total"], counts["needs_action_total"]) == (12, 7, 5)
+    # spec_12~14(KAN-121): rv-0012는 막힘(재질 '철' 미해소), rv-0013·rv-0014는 에이전트 승인.
+    # spec_07(rv-0007)은 KAN-119부터 사양서가 아니라 map_class에서 실패해 검토 대기가 아니다(전체에서 빠진다)
+    assert (counts["total"], counts["approvable_total"], counts["needs_action_total"]) == (11, 7, 4)
     assert (counts["class_pending"], counts["blocked"], counts["link_required"], counts["approvable"],
-            counts["agent_approved"], counts["pending_edits"]) == (3, 2, 1, 2, 4, 0)
+            counts["agent_approved"], counts["pending_edits"]) == (2, 2, 1, 2, 4, 0)
 
     def numbers(query: str) -> list[str]:
         return [i["review_no"] for i in _get(client, f"/review-queue{query}")["items"]]
 
-    assert numbers("?tab=needs_action") == ["rv-0003", "rv-0006", "rv-0007", "rv-0011", "rv-0012"]
-    assert numbers("?group=class_pending") == ["rv-0006", "rv-0007", "rv-0011"]
+    assert numbers("?tab=needs_action") == ["rv-0003", "rv-0006", "rv-0011", "rv-0012"]
+    assert numbers("?group=class_pending") == ["rv-0006", "rv-0011"]
     assert numbers("?group=blocked") == ["rv-0003", "rv-0012"]
     assert numbers("?group=link_required") == ["rv-0005"]
     assert numbers("?tab=needs_action&group=pending_edits") == []
@@ -344,7 +386,9 @@ def test_demo_documents_and_split_state(demo: tuple[DemoFixture, TestClient]) ->
     """docs-*·followup-split-doc 문항의 근거."""
     fixture, client = demo
     assert _get(client, "/documents?size=100")["total"] == FIXTURE_SPEC_COUNT
-    assert _get(client, "/documents?status=failed")["items"] == []
+    failed = _get(client, "/documents?status=failed")["items"]  # spec_07: 사양서가 아니라 map_class에서 실패(KAN-119)
+    assert [(d["doc_no"], d["filename"]) for d in failed] == [("doc-0007", "spec_07_not_a_part.txt")]
+    assert failed[0]["failed_reason"].startswith("MappingFailed: 사양서가 아닙니다")
     waiting = _get(client, "/documents?plan_state=proposed")["items"]
     assert sorted((d["doc_no"], d["filename"]) for d in waiting) == [
         ("doc-0009", "spec_09_mixed_table.csv"), ("doc-0010", "spec_10_mixed_sections.md")]
@@ -352,7 +396,7 @@ def test_demo_documents_and_split_state(demo: tuple[DemoFixture, TestClient]) ->
         split = _get(client, f"/documents/{fixture.ids[f'document:{doc_no}']}/split")
         assert split["plan_state"] == "proposed" and len(split["proposal"]["candidates"]) == count
     status = _get(client, f"/documents/{fixture.ids['document:doc-0007']}/status")
-    assert (status["status"], status["current_stage"]) == ("in_review", "review")
+    assert (status["status"], status["current_stage"]) == ("failed", "map_class")  # docs-stage 문항의 근거(KAN-119)
 
 
 def test_demo_parts_and_searches(demo: tuple[DemoFixture, TestClient]) -> None:
@@ -442,7 +486,7 @@ class _OracleLLM:
 
 
 def test_skill_ids_match_the_registry() -> None:
-    """eval의 12개 id가 실제 기본 등록부(build_default_registry)와 같다."""
+    """eval의 21개 id가 실제 기본 등록부(build_default_registry)와 같다."""
     from registry.chat.skills import build_default_registry
 
     assert set(build_default_registry().ids()) == set(SKILL_IDS)

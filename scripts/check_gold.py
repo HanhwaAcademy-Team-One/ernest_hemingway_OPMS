@@ -47,8 +47,12 @@ BUNDLES = ["parse", "llm", "normalize", "dedupe"]
 ISSUE_STAGE_BUNDLE = {"map_class": "llm", "extract": "llm", "normalize": "normalize", "validate": "normalize",
                       "dedupe": "dedupe"}
 CHECKPOINTS = {"parse", "map_class", "extract", "normalize", "issues_by_stage", "dedupe", "path", "allowed_actions",
-               "final_answers"}
+               "final_answers", "failure"}
 ONCE = ("parse", "map_class", "path", "allowed_actions", "final_answers")  # 정답지에 한 번만 나온다
+# 실패로 끝나는 사양서(KAN-119): 그래프가 검토에 닿지 않아 map_class 결과(State에 합쳐지지 않음)와 허용 조치(payload 없음)가 없다
+FAILURE_ONCE = ("parse", "failure", "path", "final_answers")
+FAILURE_ABSENT = ("map_class", "allowed_actions")
+FAILURE_KEYS = ["stage", "error", "reason_has"]
 FINAL_ANSWERS = ["class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict"]
 ACTIONS = {"approve", "edit", "set_class", "reject"}
 VERDICTS = {"confirmed", "suspected"}
@@ -221,9 +225,14 @@ class GoldChecker:
         if unknown := set(names) - CHECKPOINTS:
             self.err(stem, f"모르는 체크포인트 {sorted(unknown)}")
             ok = False
-        for name in ONCE:
+        failing = "failure" in names
+        for name in FAILURE_ONCE if failing else ONCE:
             if names.count(name) != 1:
                 self.err(stem, f"체크포인트 {name}이(가) {names.count(name)}번 있다(한 번이어야 한다)")
+                ok = False
+        for name in FAILURE_ABSENT if failing else ():
+            if name in names:
+                self.err(stem, f"실패로 끝나는 사양서(failure)에는 체크포인트 {name}이(가) 없어야 한다")
                 ok = False
         stages = [s for b in bundles.values() for s in b.get("issues_by_stage", {})]
         for stage in sorted({s for s in stages if stages.count(s) > 1}):
@@ -299,6 +308,17 @@ class GoldChecker:
                 self.err(stem, f"dedupe 판정 {cand['verdict']}")
         if unknown := [n for n in cp["path"] if n not in NODES]:
             self.err(stem, f"path에 없는 노드 {unknown}")
+        failure = cp.get("failure")
+        if failure is not None:
+            if list(failure) != FAILURE_KEYS:
+                self.err(stem, f"failure의 키는 {FAILURE_KEYS}이다")
+            elif failure["stage"] not in NODES or cp["path"][-1:] != [failure["stage"]]:
+                self.err(stem, f"path가 failure.stage {failure['stage']!r}로 끝나지 않는다")
+            elif not failure["error"] or not failure["reason_has"]:
+                self.err(stem, "failure.error·reason_has가 비어 있다")
+            if gold["props"] or gold["duplicate_of"] is not None or gold["class_code"] is not None:
+                self.err(stem, "실패로 끝나는 사양서는 class_code·props·duplicate_of가 비어 있어야 한다")
+            return
         if cp["path"][-1:] != ["review"]:
             self.err(stem, "path가 review로 끝나지 않는다")
         if unknown := set(cp["allowed_actions"]) - ACTIONS:
@@ -337,9 +357,18 @@ class GoldChecker:
                 self.err(stem, f"class_mapping.class_code {chosen}이(가) 리프가 아니다")
             if chosen != class_code_of(gold["checkpoints"]):
                 self.err(stem, "class_mapping.class_code가 checkpoints.map_class와 다르다")
+            fails = "failure" in gold["checkpoints"]
+            if fails and (mapping.states_part_values or chosen is not None):
+                self.err(stem, "실패로 끝나는 사양서의 class_mapping은 클래스 없음·states_part_values=false여야 한다")
+            if not fails and chosen is None and not mapping.states_part_values:
+                self.err(stem, "클래스가 없는데 값 없음(states_part_values=false)이면 map_class에서 실패한다. failure 체크포인트가 필요하다")
             distinguishing = (self.snapshot.class_info(chosen) or {}).get("distinguishing", []) if chosen else []
             for q in mapping.evidence:
                 quoted(f"{stem}.llm.class_mapping.evidence", q.block_id, q.quote)
+            for q in mapping.value_evidence:
+                quoted(f"{stem}.llm.class_mapping.value_evidence", q.block_id, q.quote)
+            if mapping.states_part_values != bool(mapping.value_evidence):  # 값 있음이면 인용이 있고, 없음이면 인용이 없다
+                self.err(stem, "class_mapping.states_part_values와 value_evidence(값 인용 유무)가 맞지 않는다")
             for d in mapping.distinguishing_found:
                 if d.prop_key not in distinguishing:
                     self.err(stem, f"distinguishing_found의 {d.prop_key}이(가) {chosen}의 구분 속성이 아니다")
@@ -405,7 +434,8 @@ def merged(bundles: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def class_code_of(checkpoints: dict[str, Any]) -> str | None:
-    return checkpoints["map_class"]["class_code"]
+    """map_class 체크포인트의 클래스. 실패로 끝나는 사양서(failure)는 클래스가 없다."""
+    return checkpoints["map_class"]["class_code"] if "map_class" in checkpoints else None
 
 
 def check(root: Path = PROJECT_ROOT) -> tuple[list[str], list[str]]:

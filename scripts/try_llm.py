@@ -3,7 +3,7 @@
 uv run python scripts/try_llm.py [--rounds 3] [--spec spec_03_bom_sts]   (.env의 LLM_MODEL·OPENAI_API_KEY를 쓴다. API 비용이 든다)
 
 반복 통과 기준(회마다)
-- class_code가 gold와 같다(spec_06은 HexBolt 또는 null, spec_07은 null)
+- class_code가 gold와 같다(spec_06은 HexBolt 또는 null). spec_07은 사양서가 아니라 map_class가 MappingFailed로 끝나야 한다(KAN-119)
 - 첫 추출의 속성마다 presence·ambiguous가 gold와 같고, stated 값의 raw_text가 그 블록 원문에 있다.
   ambiguous는 양쪽 모두 부록 A.4 안전장치(어휘표 해소 포함)를 거친 extract 이슈로 비교한다
 - 완료 기준이 이름을 들어 확인하는 값(VALUE_CHECKS)이 gold와 같다(띄어쓰기 차이는 허용)
@@ -30,7 +30,7 @@ from registry.llm.client import CallBudget, SettingsChatModel, get_chat_model
 from registry.llm.gold_llm import single_form_stems
 from registry.llm.schemas import ExtractionOutput
 from registry.nodes.extract import extract, safeguard
-from registry.nodes.map_class import map_class
+from registry.nodes.map_class import MappingFailed, map_class
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.state import Block
@@ -87,8 +87,16 @@ def run_spec(ctx: RegistryContext, stem: str) -> dict[str, Any]:
     llm_gold = json.loads((GOLD_DIR / f"{stem}.llm.json").read_text(encoding="utf-8"))
     blocks = require(ctx.parsers, "parsers").parse(SPEC_DIR / gold["source"])
     state: Any = {"blocks": blocks, "ontology_version": require(ctx.ontology, "ontology").current_version()}
-    mapped = map_class(state, runtime(ctx))
     gold_class = llm_gold["class_mapping"]["class_code"]
+    expects_failure = "failure" in gold["checkpoints"]["llm"]  # 사양서가 아닌 문서: map_class가 MappingFailed로 끝나야 한다
+    try:
+        mapped = map_class(state, runtime(ctx))
+    except MappingFailed as exc:
+        return {"class_code": None, "gold_class_code": gold_class, "confidence": 0.0, "props": {}, "notes": [str(exc)],
+                "failures": [] if expects_failure else [f"사양서인데 MappingFailed: {exc}"]}
+    if expects_failure:
+        return {"class_code": mapped["class_code"], "gold_class_code": gold_class, "confidence": mapped["class_confidence"],
+                "props": {}, "notes": [], "failures": ["사양서가 아니므로 MappingFailed여야 하는데 실패하지 않았다"]}
     accepted = ACCEPTED_CLASSES.get(stem, {gold_class})
     report: dict[str, Any] = {"class_code": mapped["class_code"], "gold_class_code": gold_class,
                               "confidence": mapped["class_confidence"], "failures": [], "notes": [], "props": {}}

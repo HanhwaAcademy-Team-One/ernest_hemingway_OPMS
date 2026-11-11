@@ -6,7 +6,22 @@
         "quote": "Hex bolt"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "Sheet1!A3",
+        "quote": "8mm"
+      },
+      {
+        "block_id": "Sheet1!A4",
+        "quote": "L=30mm"
+      },
+      {
+        "block_id": "Sheet1!A5",
+        "quote": "Stainless 304"
+      }
+    ],
     "reason": "Description 행에 'Hex bolt'가 적혀 있다. 플랜지 관련 표기는 없다.",
+    "states_part_values": true,
     "class_code": "HexBolt",
     "distinguishing_found": [],
     "competing": []

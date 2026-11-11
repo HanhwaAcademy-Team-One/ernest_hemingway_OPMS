@@ -56,6 +56,9 @@ def _set_first_extract(field: str, value: Any) -> Callable[[Any], None]:
     return change
 
 
+FAILING = "data/gold/spec_07_not_a_part.json"  # 실패로 끝나는 사양서(KAN-119)
+FAILING_LLM = "data/gold/spec_07_not_a_part.llm.json"
+CLASSLESS_LLM = "data/gold/spec_11_spring_pin.llm.json"  # 클래스는 없지만 값이 있는 사양서
 GOLD = "data/gold/spec_03_bom_sts.json"
 LLM = "data/gold/spec_03_bom_sts.llm.json"
 BROKEN: dict[str, tuple[str, Callable[[Any], None], str]] = {
@@ -72,9 +75,21 @@ BROKEN: dict[str, tuple[str, Callable[[Any], None], str]] = {
     "변환된 value": (LLM, _set_first_extract("value", "SUS304"), "원문 그대로가 아니다"),
     "스키마 밖 키": (LLM, lambda d: d["class_mapping"].update(confidence=0.9), "없는 키"),
     "명세 밖 속성": (LLM, _set_first_extract("prop_key", "headHeight"), "명세에 없는 속성"),
+    "원문에 없는 값 인용": (LLM, lambda d: d["class_mapping"]["value_evidence"][0].update(quote="M99x99"), "원문에 없다"),
+    "값 있음인데 값 인용 없음": (LLM, lambda d: d["class_mapping"].update(value_evidence=[]), "states_part_values"),
+    "값 없음인데 값 인용 있음": (LLM, lambda d: d["class_mapping"].update(states_part_values=False), "states_part_values"),
+    "실패 사양서의 path가 failure 단계로 끝나지 않음": (FAILING, lambda d: d["checkpoints"]["llm"].update(path=["parse"]),
+                                      "failure.stage"),
+    "실패 사양서에 허용 조치": (FAILING, lambda d: d["checkpoints"]["llm"].update(allowed_actions=["reject"]), "allowed_actions"),
+    "실패 사양서의 failure 키": (FAILING, lambda d: d["checkpoints"]["llm"]["failure"].pop("error"), "failure의 키"),
+    "실패 사양서의 llm이 값 있음": (FAILING_LLM, lambda d: d["class_mapping"].update(
+        states_part_values=True, value_evidence=[{"block_id": "b1", "quote": "4분기 납기 일정 및 견적 요청 안내"}]),
+                              "states_part_values=false여야"),
+    "클래스 없음·값 없음인데 failure 없음": (CLASSLESS_LLM, lambda d: d["class_mapping"].update(
+        states_part_values=False, value_evidence=[]), "failure 체크포인트가 필요"),
 }
 
-MULTI = "data/gold/spec_09_mixed_table.json"
+MULTI ="data/gold/spec_09_mixed_table.json"
 MULTI_LLM = "data/gold/spec_09_mixed_table.llm.json"
 
 

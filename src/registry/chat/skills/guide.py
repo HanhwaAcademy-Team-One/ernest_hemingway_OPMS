@@ -51,7 +51,7 @@ class SiteGuideSkill:
 
     def __init__(self, guide: GuideData) -> None:
         self._guide = guide
-        self.spec = SkillSpec(skill_id=SKILL_ID, description=DESCRIPTION, input_schema=build_args_model(guide),
+        self.spec = SkillSpec(skill_id=SKILL_ID, description=DESCRIPTION, suggestion="부품 등록은 어떻게 해?", input_schema=build_args_model(guide),
                               data_kinds=("human_guide",))
 
     def run(self, args: BaseModel, ctx: SkillContext) -> SkillResult:
