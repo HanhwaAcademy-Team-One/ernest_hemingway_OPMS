@@ -69,9 +69,9 @@ def test_all_leaves_are_candidates_ranked_by_terms(ctx: RegistryContext) -> None
         "HexFlangeBolt", "ButtonHeadBolt", "Cable", "Connector", "CountersunkHeadBolt", "Cover", "FlatWasher", "HexBolt",
         "HexFlangeNut", "HexNut", "JointModule", "LocatingPin", "RobotArm", "RobotController", "SocketHeadBolt", "SpringWasher",
         "TeachPendant", "ToolIOModule", "ToothLockWasher",
-        "WingBolt"]  # 나비·톱니와셔(KAN-121), 소켓 헤드(PDM 시연), 로봇 부품급(0.16.0)·장비급(0.17.0), 버튼·접시 머리(0.20.0)
-    # 리프가 21개가 되어 후보 상한(settings mapping.max_candidates 20)에 걸린다. 표기가 없는 마지막 하나(WingNut)가 빠진다
-    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0] + [0.0] * 19
+        "WingBolt", "WingNut"]  # 나비·톱니와셔(KAN-121), 소켓 헤드(PDM 시연), 로봇 부품급(0.16.0)·장비급(0.17.0), 버튼·접시 머리(0.20.0)
+    # 리프 21개가 후보 상한(settings mapping.max_candidates 25) 안에 모두 든다
+    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0] + [0.0] * 20
     user = llm.prompts[0][1].content
     assert "HexBolt | 육각볼트 |" in user and "flangeDiameter(플랜지 지름)" in user
 
@@ -137,12 +137,12 @@ def test_without_common_blocks_values_are_identical(ctx: RegistryContext) -> Non
 def test_candidate_ranking_ignores_common_block_terms(ctx: RegistryContext) -> None:
     both, _ = run(ctx, [COMMON, OWN], output("HexBolt"))
     own_only, llm = run(ctx, [COMMON, OWN], output("HexBolt"), common_block_ids=["c1"])
-    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0] + [0.0] * 18  # 나머지 리프는 표기가 없다(후보 상한 20, WingNut이 빠진다)
+    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0] + [0.0] * 19  # 나머지 리프는 표기가 없다
     assert [(c["class_code"], c["rank_score"]) for c in own_only["class_candidates"]] == [
         ("HexBolt", 1.0), ("ButtonHeadBolt", 0.0), ("Cable", 0.0), ("Connector", 0.0), ("CountersunkHeadBolt", 0.0), ("Cover", 0.0),
         ("FlatWasher", 0.0), ("HexFlangeBolt", 0.0), ("HexFlangeNut", 0.0), ("HexNut", 0.0), ("JointModule", 0.0), ("LocatingPin", 0.0), ("RobotArm", 0.0),
         ("RobotController", 0.0), ("SocketHeadBolt", 0.0), ("SpringWasher", 0.0), ("TeachPendant", 0.0), ("ToolIOModule", 0.0),
-        ("ToothLockWasher", 0.0), ("WingBolt", 0.0)]  # 나비·톱니와셔(KAN-121), 로봇 부품급(0.16.0)·장비급(0.17.0)
+        ("ToothLockWasher", 0.0), ("WingBolt", 0.0), ("WingNut", 0.0)]  # 나비·톱니와셔(KAN-121), 로봇 부품급(0.16.0)·장비급(0.17.0)
     assert '"block_id": "c1"' in llm.prompts[0][1].content  # 프롬프트에는 공통 블록도 들어간다
 
 
@@ -282,7 +282,7 @@ def test_candidates_table_has_a_fixed_value_column_that_is_dash_without_fixed_va
     real_rows = _table_rows(real_llm.prompts[0][1].content)
     assert len(real_rows) == len(rows) and all(len(r) == 7 for r in real_rows)
     cells = {r[0]: r[-1] for r in real_rows}
-    assert cells["HexBolt"].startswith("headType(머리 모양)=Hex(") and cells["Cover"] == "-"
+    assert cells["SocketHeadBolt"].startswith("headType(머리 모양)=Socket(") and cells["HexBolt"] == "-" and cells["Cover"] == "-"
 
 
 def test_candidates_table_shows_fixed_values_from_the_snapshot() -> None:

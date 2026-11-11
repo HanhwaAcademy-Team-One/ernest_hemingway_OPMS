@@ -190,7 +190,7 @@ def test_neighbors_direction_in_and_out() -> None:
 
 def test_neighbors_show_edge_values_and_only_declared_properties() -> None:
     result, _ = run({"start": "HexBolt", "depth": 1, "relations": ["선언한 속성"]})
-    assert facts(result)["1단계 선언한 속성"] == "머리 모양 (headType), 강도 등급 (strengthGrade) [필수], 이면폭 (widthAcrossFlats) [선택]"  # 머리 모양은 고정 값이라 필수·선택 표시가 없다(0.20.0). 물려받은 속성은 상위 클래스를 따라가야 닿는다
+    assert facts(result)["1단계 선언한 속성"] == "강도 등급 (strengthGrade) [필수], 이면폭 (widthAcrossFlats) [선택]"  # 물려받은 속성은 상위 클래스를 따라가야 닿는다
     key, _ = run({"start": "Bolt", "depth": 1, "relations": ["핵심 속성"], "direction": "out"})
     assert "나사 규격 (threadSize) [블로킹, 가중치 1.0]" in facts(key)["1단계 핵심 속성"]
 

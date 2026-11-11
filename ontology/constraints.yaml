@@ -8,7 +8,6 @@ constraints:
     surfaceTreatment: {required: true}
     pitch:            {required: true}
     threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다(properties.yaml omitted_default). 피치처럼 필수 + 관례값
-    headType:         {required: false}   # 고정 값이 있는 클래스는 코드가 채우고, 없는 클래스는 문서에 없을 수 있다
   HexBolt:
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}

@@ -289,11 +289,11 @@ def test_rules_class_lists_required_and_optional_properties_as_facts() -> None:
     required = {e.prop_key for e in cls.properties if e.required}
     optional = {e.prop_key for e in cls.properties if not e.required}
     assert required == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment",
-                        "threadDirection"} and optional == {"headType", "widthAcrossFlats"}  # 나사 방향(KAN-126, 필수 + 관례값). 머리 모양은 선택(0.20.0)
+                        "threadDirection"} and optional == {"widthAcrossFlats"}  # 나사 방향(KAN-126, 필수 + 관례값)
     assert all(f"({key})" in f["필수 속성"] for key in required) and all(f"({key})" not in f["필수 속성"] for key in optional)
     assert "(widthAcrossFlats)" in f["선택 속성"]
-    assert (f["필수 속성 수"], f["선택 속성 수"]) == (7, 2)
-    assert result.headline == "육각볼트 (HexBolt) 클래스의 필수 속성은 7개, 선택 속성은 2개예요."
+    assert (f["필수 속성 수"], f["선택 속성 수"]) == (7, 1)
+    assert result.headline == "육각볼트 (HexBolt) 클래스의 필수 속성은 7개, 선택 속성은 1개예요."
     assert source.called("ontology_schema") == [{"version": None}] and {n for n, _ in source.calls} == {"ontology_schema"}
 
 

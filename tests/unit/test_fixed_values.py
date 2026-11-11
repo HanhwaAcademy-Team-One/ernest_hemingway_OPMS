@@ -49,7 +49,8 @@ def _add_class(src: Path, code: str, parent: str) -> None:
 def test_head_fixture_compiles_without_errors_and_differs_from_base() -> None:
     assert HEAD.version == "0.3.1"
     assert HEAD.hash != BASE.hash
-    assert BASE.fixed_values("HexBolt") == {"headType": "Hex"}  # 실제 ontology/와 같은 기준 픽스처도 0.20.0부터 같은 고정 값을 가진다
+    assert BASE.fixed_values("HexBolt") == {}  # 0.20.0도 육각볼트는 고정하지 않는다(소켓·버튼·접시 머리 볼트만 고정, gold 불변)
+    assert BASE.fixed_values("SocketHeadBolt") == {"headType": "Socket"}
     assert no_fixed(BASE).fixed_values("HexBolt") == {}
 
 

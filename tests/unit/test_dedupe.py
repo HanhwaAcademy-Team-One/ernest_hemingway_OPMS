@@ -76,10 +76,14 @@ def test_sibling_class_parts_are_candidates(ctx: RegistryContext) -> None:
     assert flange["matched"]["length"] is False and flange["conflicts"]["length"] == {"doc": 30.0, "part": 25}
 
 
-def test_other_head_class_parts_are_not_candidates_in_the_real_ontology(ctx: RegistryContext) -> None:
-    """0.20.0: HexBolt(Hex)의 후보에 HexFlangeBolt(HexFlange) 품목이 없다. 같은 규격이어도 머리가 다른 부품이다."""
-    out = run(ctx, values())
-    assert [d["part_no"] for d in out["duplicates"]] == ["P-00000000001"]
+def test_socket_family_is_split_from_the_hex_family_in_the_real_ontology() -> None:
+    """0.20.0: 소켓·버튼·접시 머리 볼트만 머리 모양을 고정한다. 육각볼트의 후보 범위에는 이 셋이 없고(머리가 다른 부품),
+    육각·플랜지·나비볼트는 서로 후보로 남는다(고정 값이 없는 클래스끼리). 소켓 계열은 서로 다른 값이라 각자만 본다."""
+    hex_scope = BASE.dedupe_class_codes("HexBolt")
+    assert {"HexBolt", "HexFlangeBolt", "WingBolt"} <= set(hex_scope)
+    assert not {"SocketHeadBolt", "ButtonHeadBolt", "CountersunkHeadBolt"} & set(hex_scope)
+    for code in ("SocketHeadBolt", "ButtonHeadBolt", "CountersunkHeadBolt"):
+        assert BASE.dedupe_class_codes(code) == [code]
 
 
 def test_null_key_value_leaves_the_denominator_and_caps(ctx: RegistryContext) -> None:
@@ -281,7 +285,9 @@ def test_dedupe_scope_cases() -> None:
     assert set(family) == set(legacy.descendants("Bolt")) and family[0] == "HexBolt"
     assert dedupe_scope(legacy, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", family)
     assert dedupe_scope(legacy, "HexBolt", values(threadSize=nv("threadSize", None))) == DedupeScope("Bolt", None, family)
-    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", ["HexBolt"])  # 0.20.0: 머리 모양 Hex 고정
+    real = BASE.dedupe_class_codes("HexBolt")  # 0.20.0: 소켓·버튼·접시 머리 볼트는 머리 모양이 달라 범위에서 빠진다
+    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", real)
+    assert set(real) == set(legacy.descendants("Bolt")) - {"SocketHeadBolt", "ButtonHeadBolt", "CountersunkHeadBolt"}
     assert dedupe_scope(BASE, None, values()) is None  # 클래스 없음
     assert dedupe_scope(BASE, "NoSuchClass", values()) is None  # family_root 없음
 

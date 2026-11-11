@@ -100,7 +100,7 @@ def test_node_fills_pitch_after_thread_size_and_keeps_key_order(ctx: RegistryCon
     """pitch가 threadSize보다 앞에 와도 threadSize 정규화 값으로 채운다. 결과 순서는 원래 키 순서다."""
     out = run(ctx, pv("pitch", None, presence="not_found"), pv("threadSize", "m10"))
     pitch = out["normalized"]["pitch"]
-    assert list(out["normalized"]) == ["pitch", "threadSize", "headType"]  # 고정 값(headType)은 코드가 맨 끝에 채운다(0.20.0)
+    assert list(out["normalized"]) == ["pitch", "threadSize"]
     assert (pitch["value"], pitch["unit"], pitch["presence"]) == (1.5, "mm", "not_found")
     assert pitch["evidence"]["raw_text"] is None and pitch["raw_value"] is None  # not_found 불변식(원문 인용 없음)
     assert pitch["evidence"]["methods"] == ["llm", "code"]

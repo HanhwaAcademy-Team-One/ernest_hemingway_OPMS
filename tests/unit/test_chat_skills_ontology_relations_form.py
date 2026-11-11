@@ -62,8 +62,8 @@ def test_neighbor_form_groups_by_level_and_relation() -> None:
     check_form(result)
     assert_detail_grounded(result, "육각볼트는 무엇과 이어져?")
     assert result.detail == [
-        "■ 연결 요약\n• 시작: 클래스 육각볼트 (HexBolt)\n• 연결된 항목 5개 · 관계 3종류\n• 탐색 깊이: 1단계",
-        "■ 1단계\n상위 클래스\n볼트 (Bolt)\n선언한 속성\n머리 모양 (headType), 강도 등급 (strengthGrade) [필수], 이면폭 (widthAcrossFlats) [선택]\n적용 규칙\nhex_bolt_for_wing_bolt 규칙"]
+        "■ 연결 요약\n• 시작: 클래스 육각볼트 (HexBolt)\n• 연결된 항목 4개 · 관계 3종류\n• 탐색 깊이: 1단계",
+        "■ 1단계\n상위 클래스\n볼트 (Bolt)\n선언한 속성\n강도 등급 (strengthGrade) [필수], 이면폭 (widthAcrossFlats) [선택]\n적용 규칙\nhex_bolt_for_wing_bolt 규칙"]
 
 
 def test_neighbor_form_has_one_section_per_level_and_quotes_the_fact_values() -> None:
@@ -71,7 +71,7 @@ def test_neighbor_form_has_one_section_per_level_and_quotes_the_fact_values() ->
     check_form(result)
     assert_detail_grounded(result)
     assert [b.splitlines()[0] for b in result.detail] == ["■ 연결 요약", "■ 1단계", "■ 2단계"]
-    assert "• 연결된 항목 45개 · 관계 7종류" in result.detail[0].splitlines()
+    assert "• 연결된 항목 44개 · 관계 7종류" in result.detail[0].splitlines()
     f = facts(result)
     assert f"소속 개념\n{f['2단계 소속 개념']}" in result.detail[2]  # 항목 줄은 사실의 값 그대로다
 
