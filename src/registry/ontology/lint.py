@@ -10,7 +10,8 @@
 - W1 어느 리프의 유효 속성도 아닌 속성(fit_check의 문맥값으로만 쓰는 속성은 뺀다), 어느 속성도 쓰지 않는 체계(개념형 속성의 scheme, 값 표의 열 체계, class_trait 규칙의 체계)
 - W2 정의가 빈 클래스
 - W3 선택 가능한 하위가 하나도 없는 선택 불가 개념
-- W4 같은 부모의 리프끼리 own_distinguishing 집합이 같다(빈 집합 둘 이상 포함)
+- W4 같은 부모의 리프끼리 own_distinguishing 집합이 같다(빈 집합 둘 이상 포함). 단, 쌍 단위로 양쪽이 모두 고정한
+  속성(constraints fixed) 중 값이 다른 것이 있으면 구분된 것이다(CR-NEXT H7). 한쪽만 고정한 속성은 구분으로 보지 않는다
 - W5 정규화한 속성 표기가 서로 다른 두 속성을 가리킨다
 
 판정은 펼친 스냅샷(built)으로 하고, 원본(src)은 '원본에 key_properties를 적었는가'처럼 펼치면 사라지는 사실만 본다.
@@ -140,18 +141,37 @@ def _family_keys(src: SourceFiles, built: CompiledOntology) -> Iterable[LintFind
                 yield LintFinding("L6", target, f"blocking 속성 {prop}은(는) 이 계열 루트에서 required: true여야 한다")
 
 
+def _fixed_apart(a: dict[str, str], b: dict[str, str]) -> bool:
+    """양쪽이 모두 고정한 속성 중 값이 다른 것이 있다(CR-NEXT H7). 한쪽만 고정한 속성은 구분으로 보지 않는다."""
+    return any(a[p] != b[p] for p in a.keys() & b.keys())
+
+
+def _twin_reason(parent: str, marks: frozenset[str], twins: list[str], fixed: dict[str, dict[str, str]], code: str) -> str:
+    """구분되지 않는 쌍의 문장. 고정 값이 하나도 없으면 고정 값 도입 전 문장과 같고, 있을 때만 고정 값 설명을 덧붙인다."""
+    others = ", ".join(twins)
+    head = (f"같은 부모 {parent}의 리프 {others}와(과) 함께 구분 속성(distinguishing_properties)이 없다" if not marks
+            else f"같은 부모 {parent}의 리프 {others}와(과) 구분 속성 집합 {sorted(marks)}이(가) 같다")
+    if not fixed[code] and not any(fixed[t] for t in twins):
+        return head
+    same = sorted({f"{p}={v}" for t in twins for p, v in fixed[code].items() if fixed[t].get(p) == v})
+    return head + (f"(고정 값 {', '.join(same)}도 같아 구분되지 않는다)" if same
+                   else "(양쪽이 함께 고정한 속성이 없어 고정 값으로도 구분되지 않는다)")
+
+
 def _siblings(built: CompiledOntology, new_classes: frozenset[str]) -> Iterable[LintFinding]:
-    """같은 부모의 리프를 own_distinguishing 집합으로 묶어, 둘 이상인 묶음의 각 리프를 W4(새 리프는 L5)로 낸다."""
+    """같은 부모의 리프를 own_distinguishing 집합으로 묶고, 묶음 안에서 구분되지 않는 쌍(고정 값이 서로 다른 속성이
+    없는 쌍)이 있는 리프를 W4(새 리프는 L5)로 낸다. 고정 값이 없으면 둘 이상인 묶음의 모든 리프가 대상이다."""
     groups: dict[tuple[str, frozenset[str]], list[str]] = defaultdict(list)
     for code, cls in built.classes.items():
         if cls.leaf and cls.parent is not None:
             groups[(cls.parent, frozenset(cls.own_distinguishing))].append(code)
+    fixed = {code: built.fixed_values(code) for members in groups.values() for code in members}
     for (parent, marks), members in sorted(groups.items(), key=lambda item: (item[0][0], sorted(item[0][1]))):
-        for code in sorted(members) if len(members) > 1 else ():
-            others = ", ".join(sorted(set(members) - {code}))
-            reason = (f"같은 부모 {parent}의 리프 {others}와(과) 함께 구분 속성(distinguishing_properties)이 없다" if not marks
-                      else f"같은 부모 {parent}의 리프 {others}와(과) 구분 속성 집합 {sorted(marks)}이(가) 같다")
-            yield LintFinding("L5" if code in new_classes else "W4", f"Class:{code}", reason)
+        for code in sorted(members):
+            twins = sorted(o for o in members if o != code and not _fixed_apart(fixed[code], fixed[o]))
+            if twins:
+                yield LintFinding("L5" if code in new_classes else "W4", f"Class:{code}",
+                                  _twin_reason(parent, marks, twins, fixed, code))
 
 
 # ---------------------------------------------------------------- 경고
