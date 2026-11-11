@@ -18,7 +18,7 @@ from registry.chat.skills.common import Draft, ReadSkill, match_text, page_size
 from registry.chat.skills.formtools import PATH_SEPARATOR, compact, cut_facts, list_limit, local_stamp
 from registry.chat.skills.ontology_proposal_find import find_by_target
 from registry.chat.skills.labels import DATATYPE_LABELS, LEVEL_LABELS, PROPOSAL_STATUS_LABELS, label_of, yes_no
-from registry.chat.skills.links import screen_link
+from registry.chat.skills.links import SCHEMA_TAB, detail_link, screen_link
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, ChatScalar, OntologyProposalSummary, OntologySchemaView, OntologyVersionSummary, OntologyVersionView, ProposalStatus,
     SchemaClassView, SchemaConceptView, SchemaKeyPropertyView, SchemaPropertyView,
@@ -58,9 +58,10 @@ class OntologySchemaSkill(ReadSkill[OntologySchemaArgs]):
             which = f"버전 '{args.version}'" if args.version else "현재 버전"
             return draft.finish("empty", f"온톨로지 {which}의 스키마를 찾지 못했어요. '온톨로지 버전 목록 알려줘'로 기록된 버전을 확인할 수 있어요.")
         draft.ref("ontology_version", view.version)
-        draft.link("ontology_version", f"스키마 {view.version} 화면 열기", view.version)
-        if args.class_code is None:
+        if args.class_code is None:  # 스키마 구조를 물으면 버전 상세 화면의 스키마 탭이 그 내용이다(KAN-130 S14)
+            detail_link(draft, "ontology_version", f"스키마 {view.version} 화면 열기", view.version, {"tab": SCHEMA_TAB})
             return _overview(draft, ctx, view)
+        draft.link("ontology_version", f"스키마 {view.version} 화면 열기", view.version)
         matches = match_text(view.classes, args.class_code, lambda c: c.code, lambda c: c.label)
         if not matches:
             return draft.finish("empty", f"버전 {view.version}에서 클래스 '{args.class_code}'을(를) 찾지 못했어요. '클래스 계층 알려줘'로 클래스 코드를 확인할 수 있어요.")

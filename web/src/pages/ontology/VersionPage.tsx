@@ -1,11 +1,11 @@
 // 온톨로지 버전 하나의 상세(CR-007 5.3절, A-30)와 스키마 열람(A-31). 스키마는 그 탭을 처음 열 때 한 번만 부른다.
 // 스냅샷을 읽을 수 없으면(snapshot_problem) 코드별 고정 문구만 보이고 개수·스키마 탭은 그리지 않는다.
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { getOntologySchema, getOntologyVersion } from '../../api/client';
 import type { OntologyCounts, OntologySchemaView, OntologyVersionView } from '../../contract.gen';
 import { ErrorBanner, Icon, PageHeader, asError, btnClass, type ShownError } from '../../components/ui';
-import { Badge, Card, ProposalList, SummaryTable, dash, diffPath } from './common';
+import { Badge, Card, ProposalList, SummaryTable, VERSION_TAB_LABELS, dash, diffPath, versionTabOf, type VersionTab } from './common';
 import SchemaView from './SchemaView';
 
 type Problem = NonNullable<OntologyVersionView['snapshot_problem']>;
@@ -19,13 +19,13 @@ const COUNTS: [keyof OntologyCounts, string][] = [
   ['schemes', '개념 체계'], ['units', '단위'], ['rules', '규칙'], ['terms', '표기']
 ];
 
-type Tab = 'summary' | 'schema';
-
 export default function VersionPage() {
   const { version = '' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const urlTab = versionTabOf(params.get('tab')); // ?tab=schema로 열면 스키마 탭에서 시작한다(챗봇의 '스키마 구조 보여줘'). 없거나 모르는 값이면 요약
   const [view, setView] = useState<OntologyVersionView | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
-  const [tab, setTab] = useState<Tab>('summary');
+  const [tab, setTab] = useState<VersionTab>(urlTab);
   const [schema, setSchema] = useState<OntologySchemaView | null>(null);
   const [schemaError, setSchemaError] = useState<ShownError | null>(null);
   const schemaFor = useRef<string | null>(null); // A-31을 이미 부른 버전
@@ -34,7 +34,6 @@ export default function VersionPage() {
     let live = true;
     setView(null);
     setError(null);
-    setTab('summary');
     setSchema(null);
     setSchemaError(null);
     schemaFor.current = null;
@@ -43,6 +42,9 @@ export default function VersionPage() {
       .catch((e: unknown) => { if (live) setError(asError(e)); });
     return () => { live = false; };
   }, [version]);
+
+  // 주소의 tab이 바뀌거나 다른 버전으로 가면 그 탭으로 맞춘다(주소에 tab이 없으면 요약)
+  useEffect(() => { setTab(urlTab); }, [urlTab, version]);
 
   // 스키마 탭을 처음 열 때만 A-31을 부른다(탭을 오가도 다시 부르지 않는다). 그사이 버전이 바뀌면 늦은 응답은 버린다
   useEffect(() => {
@@ -53,6 +55,12 @@ export default function VersionPage() {
       .then((s) => { if (schemaFor.current === asked) setSchema(s); })
       .catch((e: unknown) => { if (schemaFor.current === asked) setSchemaError(asError(e)); });
   }, [tab, version]);
+
+  // 탭을 바꾸면 주소도 맞춘다(새로고침·링크 공유에도 같은 탭). 요약은 기본이라 tab을 지운다. 이력은 쌓지 않는다
+  const selectTab = (next: VersionTab) => {
+    setTab(next);
+    setParams(next === 'summary' ? {} : { tab: next }, { replace: true });
+  };
 
   const summary = view?.summary;
   return (
@@ -82,8 +90,8 @@ export default function VersionPage() {
           </div>
         ) : (
           <div role="tablist" aria-label="버전 보기" className="flex gap-space-xs">
-            {([['summary', '요약'], ['schema', '스키마']] as [Tab, string][]).map(([t, name]) => (
-              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+            {(Object.entries(VERSION_TAB_LABELS) as [VersionTab, string][]).map(([t, name]) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => selectTab(t)}
                 className={`h-8 px-space-md rounded-full font-body-md text-body-md transition-colors ${tab === t ? 'bg-primary-container text-on-primary' : 'bg-panel-head text-on-surface hover:bg-surface-container'}`}>
                 {name}
               </button>

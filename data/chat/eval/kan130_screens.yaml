@@ -132,9 +132,9 @@ cases:
     expect:
       skill_ids: [open_screen]
       outcome: found
-      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      links: [{screen: ontology_version, id: "{ontology_version}", no_query: true}]
       navigate: true
-    basis: ["버전을 말하지 않은 버전 상세 요청은 현재 버전(서버 값)이다"]
+    basis: ["버전을 말하지 않은 버전 상세 요청은 현재 버전(서버 값)이다. 요약 탭이 기본이라 query는 없다(스키마 탭으로 여는 것은 '스키마 구조 보여줘')"]
 
   - id: s11-schema
     questions: ["스키마 구조 보여줘"]
@@ -144,9 +144,9 @@ cases:
       skill_ids: [ontology_schema]
       outcome: found
       facts_contain: ["{ontology_version}"]
-      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      links: [{screen: ontology_version, id: "{ontology_version}", query: {tab: schema}}]
       navigate: true
-    basis: ["클래스 한정 없는 스키마 전체 질문은 버전 상세 화면(스키마 구조)이 그대로 보이는 내용이다. 링크 id는 서버가 알려 주는 현재 버전"]
+    basis: ["클래스 한정 없는 스키마 전체 질문은 버전 상세 화면(스키마 구조)이 그대로 보이는 내용이다. 링크 id는 서버가 알려 주는 현재 버전이고, 화면의 스키마 탭이 바로 열리게 query tab=schema를 싣는다(KAN-130 S14)"]
 
   - id: s11-proposal-detail-missing
     questions: ["제안 01JBX8W0A2C4E6G8J0M2P4S6VK 보여줘"]

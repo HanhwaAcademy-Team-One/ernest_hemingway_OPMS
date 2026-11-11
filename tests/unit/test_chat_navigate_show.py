@@ -351,7 +351,7 @@ def test_server_rules_equal_the_web_tables_for_the_new_screens() -> None:
     paths_ts = (WEB / "lib" / "paths.ts").read_text(encoding="utf-8")
     block = re.search(r"const QUERY_RULES[^=]*=\s*\{(.*?)\n\};", paths_ts, re.S)
     assert block
-    for screen in ("parts", "ontology_proposals", "review_queue", "documents"):
+    for screen in ("parts", "ontology_proposals", "review_queue", "documents", "ontology_version"):
         line = re.search(rf"^\s*{screen}:\s*\{{(.*?)\}}\s*,?\s*$", block.group(1), re.M)
         assert line, screen
         assert re.findall(r"(\w+):\s*(?:oneOf|\()", line.group(1)) == list(SCREEN_QUERY_RULES[screen]), screen  # 키와 순서

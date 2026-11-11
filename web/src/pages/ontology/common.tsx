@@ -37,6 +37,13 @@ export const versionPath = (version: string) => `/ontology/versions/${encodeURIC
 export const diffPath = (base: string, target: string) =>
   `/ontology/versions/${encodeURIComponent(base)}/diff/${encodeURIComponent(target)}`;
 
+/** 버전 상세 화면의 탭(VersionPage). 주소의 ?tab= 값이 처음 여는 탭이다. 챗봇 이동의 허용 표(lib/paths.ts)와 서버 허용 표(links.py VERSION_TABS)가 이 값을 쓴다 */
+export const VERSION_TAB_LABELS = { summary: '요약', schema: '스키마' } as const;
+export type VersionTab = keyof typeof VERSION_TAB_LABELS;
+/** 주소의 tab 값 → 탭. 없거나 모르는 값이면 요약(지금까지의 동작) */
+export const versionTabOf = (value: string | null): VersionTab =>
+  value !== null && Object.prototype.hasOwnProperty.call(VERSION_TAB_LABELS, value) ? (value as VersionTab) : 'summary';
+
 export const dash = (v: string | number | null | undefined): string => (v === null || v === undefined || v === '' ? '-' : String(v));
 export const shortCommit = (c: string | null) => (c ? c.slice(0, 7) : '-');
 export const when = (iso: string | null) => (iso ? formatDate(iso) : '-');
