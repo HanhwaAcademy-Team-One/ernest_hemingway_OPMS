@@ -20,7 +20,7 @@ from tests.form_util import assert_detail_grounded, check_form, form_text
 
 def test_one_line_removes_newlines_controls_and_hidden_characters() -> None:
     assert one_line("가\n나\r\n다\t라") == "가 나 다 라"
-    assert one_line("가‮나​다") == "가 나 다"  # 방향 제어·폭 없는 공백은 공백으로
+    assert one_line("가\u202e나\u200b다") == "가 나 다"  # 방향 제어·폭 없는 공백은 공백으로
     assert one_line("  앞뒤   공백   ") == "앞뒤 공백"
     assert one_line("") == ""
 
@@ -158,7 +158,7 @@ def test_check_form_accepts_a_well_formed_result_and_rejects_each_violation() ->
         "제목 둘": "■ 와셔\nP-1\n■ 너트\nP-2",
         "이모지": "■ 와셔\nP-1\n평와셔 \U0001F600",
         "글머리 모양": "■ 와셔\n•붙은 글머리",
-        "제어 문자": "■ 와셔\nP-1‮\n평와셔",
+        "제어 문자": "■ 와셔\nP-1\u202e\n평와셔",
     }
     for why, text in bad_blocks.items():
         with pytest.raises(AssertionError):

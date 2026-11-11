@@ -21,7 +21,7 @@ from registry.chat.tidy import BULLET
 from registry.chat.verify import verify_answer
 from registry.contracts import ChatFact, ChatTable
 
-EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️]")  # 그림 문자·딩뱃·기호 보충(■ U+25A0·• U+2022는 문법 기호라 뺀다)
+EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿\ufe0f]")  # 그림 문자·딩뱃·기호 보충(■ U+25A0·• U+2022는 문법 기호라 뺀다)
 NUMBER = re.compile(r"\d+")
 
 
