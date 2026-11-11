@@ -36,13 +36,30 @@ def auth_service(request: Request) -> AuthService | None:
     return getattr(services, "auth", None)
 
 
+HOST_PREFIX = "__Host-"  # 브라우저가 Secure를 강제하는 쿠키 이름 접두사(HTTPS에서만 저장된다)
+
+
+def session_cookie(request: Request, cookie_name: str) -> tuple[str, bool]:
+    """이 요청의 세션 쿠키 (이름, Secure). HTTPS면 설정 이름(__Host-) + Secure, HTTP면 접두사를 뗀 이름 + Secure 없음.
+    HTTP 배포(11/11 사용자 결정: 교육 팀플이라 HTTP로 배포할 수 있다)에서도 설정 없이 로그인이 유지되게 한다.
+    scheme은 uvicorn이 믿는 프록시(--forwarded-allow-ips)의 X-Forwarded-Proto를 반영한 값이다. 이름이 달라서
+    HTTP에서 받은 쿠키는 HTTPS 요청에서 읽지 않는다(HTTPS 세션은 Secure 쿠키로만 다닌다)."""
+    if request.url.scheme == "https":
+        return cookie_name, True
+    return cookie_name.removeprefix(HOST_PREFIX), False
+
+
+def session_token(request: Request, cookie_name: str) -> str | None:
+    return request.cookies.get(session_cookie(request, cookie_name)[0])
+
+
 def resolve_user(request: Request) -> AuthUser | None:
     """쿠키의 세션으로 사용자를 찾는다. 없거나 만료됐거나 계정이 꺼졌으면 None."""
     auth = auth_service(request)
     if auth is None:
         log.error("인증 묶음이 없어 요청을 거부했다(앱 수명 주기 확인)")
         return None
-    token = request.cookies.get(auth.settings.cookie_name)
+    token = session_token(request, auth.settings.cookie_name)
     if not token:
         return None
     try:

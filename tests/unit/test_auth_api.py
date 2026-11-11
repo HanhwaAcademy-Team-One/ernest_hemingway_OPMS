@@ -157,6 +157,37 @@ def test_login_sets_a_strict_host_only_cookie_and_opens_v1(env: Env) -> None:
     assert env.client.get("/api/auth/me").json() == {"username": "kim", "role": "reviewer"}
 
 
+def test_plain_http_login_works_with_a_non_secure_cookie(env: Env) -> None:
+    """11/11: HTTP로 배포해도 설정 없이 로그인이 유지된다. 쿠키는 __Host- 접두사와 Secure 없이, 나머지 속성은 같다."""
+    http = TestClient(env.client.app, base_url="http://testserver")
+    res = http.post("/api/auth/login", json={"username": "kim", "password": PASSWORD})
+    assert res.status_code == 200
+    cookie = res.headers["set-cookie"]
+    plain = env.auth.settings.cookie_name.removeprefix("__Host-")
+    assert cookie.startswith(f"{plain}=") and "Secure" not in cookie
+    for part in ("HttpOnly", "SameSite=strict", "Path=/"):
+        assert part in cookie, part
+    assert http.get("/api/v1/suppliers").status_code == 200
+    assert http.get("/api/auth/me").json() == {"username": "kim", "role": "reviewer"}
+    assert http.post("/api/auth/logout").status_code == 204
+    assert http.get("/api/v1/suppliers").status_code == 401
+
+
+def test_http_and_https_cookies_do_not_cross(env: Env) -> None:
+    """HTTP에서 받은 토큰은 HTTPS 요청에서 읽지 않고(이름이 다르다), HTTPS 토큰도 HTTP 이름으로는 읽지 않는다."""
+    plain, secure_name = env.auth.settings.cookie_name.removeprefix("__Host-"), env.auth.settings.cookie_name
+    http = TestClient(env.client.app, base_url="http://testserver")
+    http.post("/api/auth/login", json={"username": "kim", "password": PASSWORD})
+    http_token = http.cookies.get(plain)
+    env.login()
+    https_token = env.client.cookies.get(secure_name)
+    assert http_token and https_token
+    over_https = TestClient(env.client.app, base_url=BASE_URL, cookies={plain: http_token})
+    assert over_https.get("/api/v1/suppliers").status_code == 401
+    over_http = TestClient(env.client.app, base_url="http://testserver", cookies={secure_name: https_token})
+    assert over_http.get("/api/v1/suppliers").status_code == 401
+
+
 def test_failed_logins_look_the_same(env: Env) -> None:
     wrong = env.login("kim", "wrong-password!")
     unknown = env.login("nobody", PASSWORD)
