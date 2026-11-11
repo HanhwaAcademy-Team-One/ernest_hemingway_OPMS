@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Annotated, Any, TypeVar
@@ -53,14 +54,30 @@ def session_token(request: Request, cookie_name: str) -> str | None:
     return request.cookies.get(session_cookie(request, cookie_name)[0])
 
 
-DEV_USER = AuthUser(username="local-dev", role="admin")  # 로그인 끄기(AUTH_DISABLED, 개발 PC 전용)의 요청자
+DEV_USER = AuthUser(username="local-dev", role="admin")  # 로그인 끄기(AUTH_DISABLED, 개발 PC 전용)의 요청자(이 PC에서 온 요청만)
+
+
+def from_this_pc(request: Request) -> bool:
+    """요청을 보낸 주소가 이 PC(루프백: 127.0.0.0/8, ::1)인가. 주소를 알 수 없으면 아니다.
+    uvicorn이 믿는 프록시(--forwarded-allow-ips)의 X-Forwarded-For를 반영한 주소라, Nginx가 넘긴 바깥 요청은 바깥 주소로 보인다."""
+    if request.client is None:
+        return False
+    try:
+        address = ipaddress.ip_address(request.client.host)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)  # ::ffff:127.0.0.1
+    return bool((mapped or address).is_loopback)
 
 
 def resolve_user(request: Request) -> AuthUser | None:
     """쿠키의 세션으로 사용자를 찾는다. 없거나 만료됐거나 계정이 꺼졌으면 None.
-    로그인 끄기(ApiServices.auth_bypass, 개발 PC 전용)가 켜졌으면 쿠키와 상관없이 그 사용자다."""
+    로그인 끄기(ApiServices.auth_bypass, 개발 PC 전용)가 켜졌으면 **이 PC에서 온 요청만** 쿠키와 상관없이 그 사용자다.
+    다른 주소에서 온 요청은 평소처럼 로그인을 본다(보안 점검 11/11): Host 검사(BUG-006)는 브라우저의 DNS rebinding을 막는
+    장치이고 Host 머리는 보내는 쪽이 정하므로(`curl -H 'Host: localhost'`), 서버를 바깥 주소에 연 채 끄기가 켜져 있으면
+    그것만으로는 막지 못한다."""
     bypass = getattr(getattr(request.app.state, "services", None), "auth_bypass", None)
-    if bypass is not None:
+    if bypass is not None and from_this_pc(request):
         return bypass
     auth = auth_service(request)
     if auth is None:

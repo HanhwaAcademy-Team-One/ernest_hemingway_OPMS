@@ -19,11 +19,11 @@ from starlette import formparsers
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from registry.api import auth_guard
-from registry.api.app import create_app
+from registry.api.app import _check_accounts, create_app
 from registry.api.deps import ApiServices
 from registry.api.gates import ConcurrencyGate
 from registry.auth import Account, AuthService, AuthUser, hash_password
-from registry.config import load_settings
+from registry.config import SETTINGS_PATH, load_settings
 from registry.contracts import ContractModel
 from tests.api_util import Api, ApiFactory, api_factory
 from tests.conftest import REAL_BIND_REVIEWER, REAL_RESOLVE_USER, TEST_ENV
@@ -97,6 +97,26 @@ def test_every_v1_route_requires_login(env: Env) -> None:
         assert res.json()["error"]["code"] == "UNAUTHENTICATED"
 
 
+PUBLIC_ROUTES = {("GET", "/api/health"), ("POST", "/api/auth/login"), ("POST", "/api/auth/logout"),
+                 ("GET", "/openapi.json"), ("GET", "/docs"), ("GET", "/docs/oauth2-redirect"), ("GET", "/redoc")}
+
+
+def test_only_the_listed_routes_are_public(env: Env) -> None:
+    """보안 점검 11/11: 위 시험은 /api/v1 아래만 본다. 새 라우터를 /api/v1 묶음 밖에 붙이면(app.include_router) 미들웨어도
+    라우터 의존성도 걸리지 않으므로, 앱의 모든 경로를 훑어 공개 목록에 없는 것은 로그인 없이 401인지 본다.
+    로그인 없이 열어야 하는 경로를 더할 때만 PUBLIC_ROUTES에 적는다."""
+    seen = set()
+    for ctx in iter_route_contexts(env.client.app.routes):
+        path = ctx.path_format or ctx.path or ""
+        for method in sorted((ctx.methods or set()) - {"HEAD"}):
+            seen.add((method, path))
+            if (method, path) in PUBLIC_ROUTES:
+                continue
+            res = env.client.request(method, fill(path))
+            assert res.status_code == 401, (method, path, res.status_code)
+    assert PUBLIC_ROUTES <= seen, PUBLIC_ROUTES - seen  # 목록에 남은 옛 경로가 없다
+
+
 def test_health_and_login_stay_public(env: Env) -> None:
     assert env.client.get("/api/health").status_code == 200
     assert env.client.get("/api/auth/me").status_code == 401
@@ -108,6 +128,23 @@ def test_without_auth_service_everything_is_closed(make: ApiFactory, real_auth: 
     assert client.get("/api/v1/suppliers").status_code == 401
     res = client.post("/api/auth/login", json={"username": "kim", "password": PASSWORD})
     assert res.status_code == 401 and res.json()["error"]["code"] == "LOGIN_FAILED"
+
+
+@pytest.mark.parametrize("data", [b"{broken", b"", b"\xff\xfe\x00", b'{"version": 9, "accounts": []}'])
+def test_broken_account_file_closes_everything_without_a_server_error(env: Env, data: bytes) -> None:
+    """보안 점검 11/11: 계정 파일이 깨지면 로그인한 사람도 401, 새 로그인도 401이다(500이 아니다). 서버 시작 검사는
+    예외 없이 지나가고(로그만 남긴다), 파일을 고치면 다시 켜지 않아도 돌아온다."""
+    assert env.login().status_code == 200
+    good = env.auth.accounts.path.read_bytes()
+    env.auth.accounts.path.write_bytes(data)
+    res = env.client.get("/api/v1/suppliers")
+    assert res.status_code == 401 and res.json()["error"]["code"] == "UNAUTHENTICATED"
+    assert env.client.get("/api/auth/me").status_code == 401
+    res = env.login()
+    assert res.status_code == 401 and res.json()["error"]["code"] == "LOGIN_FAILED"
+    _check_accounts(env.auth)  # 수명 주기가 시작할 때 부른다. 올리면 서버가 뜨지 않는다
+    env.auth.accounts.path.write_bytes(good)
+    assert env.client.get("/api/v1/suppliers").status_code == 200
 
 
 def test_unauthenticated_bodies_are_rejected_before_they_are_read(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,13 +406,30 @@ def test_writes_pass_the_origin_check_behind_an_https_proxy(env: Env, monkeypatc
     assert res.status_code == 403 and res.json()["error"]["code"] == "FORBIDDEN_ORIGIN"  # 프록시 머리가 빠지면 이렇게 된다
 
 
+def test_a_proxy_on_another_port_must_pass_the_port_in_host(env: Env) -> None:
+    """Nginx를 80·443이 아닌 포트(8080)로 열 때 Host를 포트째($http_host) 넘겨야 브라우저의 Origin과 같은 출처다.
+    포트를 떼면($host) 로그인을 포함한 쓰기가 모두 403이다(deploy/nginx.conf.example, 보안 점검 11/11)."""
+    settings = env.api.services.settings.model_copy(update={"PUBLIC_HOST": "203.0.113.10"})
+    app = create_app(dataclasses.replace(env.api.services, settings=settings))
+    body, origin = {"username": "kim", "password": PASSWORD}, {"Origin": "http://203.0.113.10:8080"}
+    with_port = TestClient(app, base_url="http://203.0.113.10:8080")
+    assert with_port.post("/api/auth/login", json=body, headers=origin).status_code == 200
+    without_port = TestClient(app, base_url="http://203.0.113.10")
+    res = without_port.post("/api/auth/login", json=body, headers=origin)
+    assert res.status_code == 403 and res.json()["error"]["code"] == "FORBIDDEN_ORIGIN"
+
+
 # ---------------------------------------------------------------- 개발 PC 전용 로그인 끄기(AUTH_DISABLED)
 
 
-def bypassed(env: Env, base_url: str = BASE_URL, **kwargs: Any) -> TestClient:
+THIS_PC = ("127.0.0.1", 50000)  # 요청을 보낸 주소(개발 PC의 브라우저·Vite 프록시)
+OUTSIDE = ("198.51.100.7", 50000)
+
+
+def bypassed(env: Env, base_url: str = BASE_URL, client: tuple[str, int] = THIS_PC, **kwargs: Any) -> TestClient:
     """수명 주기가 AUTH_DISABLED일 때 넣는 것과 같은 묶음(auth_bypass=DEV_USER)으로 연 클라이언트. 쿠키는 없다."""
     svc = dataclasses.replace(env.api.services, auth_bypass=auth_guard.DEV_USER)
-    return TestClient(create_app(svc), base_url=base_url, **kwargs)
+    return TestClient(create_app(svc), base_url=base_url, client=client, **kwargs)
 
 
 def test_auth_disabled_is_off_by_default(env: Env) -> None:
@@ -417,6 +471,54 @@ def test_auth_disabled_still_rejects_hosts_outside_the_dev_pc(env: Env) -> None:
     """PUBLIC_HOST가 없으면 공인 주소로 온 요청은 로그인과 상관없이 요청 출처 검사가 막는다."""
     res = bypassed(env, base_url="http://203.0.113.10").get("/api/v1/suppliers")
     assert res.status_code == 400 and res.json()["error"]["code"] == "INVALID_HOST"
+
+
+@pytest.mark.parametrize("host", ["localhost:8000", "127.0.0.1"])
+def test_auth_disabled_does_not_trust_the_host_header(env: Env, host: str) -> None:
+    """보안 점검 11/11: Host 머리는 보내는 쪽이 정한다(`curl -H 'Host: localhost' http://서버IP:8000/...`). 서버가 바깥 주소에
+    열려 있어도 끄기는 이 PC에서 온 요청에만 적용되고, 밖에서 온 요청은 Host를 꾸며도 로그인을 요구한다."""
+    outside = bypassed(env, base_url="http://203.0.113.10:8000", client=OUTSIDE)
+    for path in ("/api/v1/suppliers", "/api/auth/me"):
+        res = outside.get(path, headers={"Host": host})
+        assert res.status_code == 401 and res.json()["error"]["code"] == "UNAUTHENTICATED", path
+    body = {"reviewer": "kim", "decision": "accept", "expected_status": "draft", "expected_digest": "v1:" + "0" * 64}
+    assert outside.post("/api/v1/ontology-proposals/x/decision", json=body, headers={"Host": host}).status_code == 401
+
+
+def test_auth_disabled_still_lets_outside_requests_log_in(env: Env) -> None:
+    """밖에서 온 요청은 평소처럼 계정으로 로그인하면 그 계정으로 쓴다(local-dev가 아니다)."""
+    outside = bypassed(env, base_url=BASE_URL, client=OUTSIDE)
+    assert outside.post("/api/auth/login", json={"username": "kim", "password": PASSWORD}).status_code == 200
+    assert outside.get("/api/auth/me").json() == {"username": "kim", "role": "reviewer"}
+
+
+@pytest.mark.parametrize(("address", "local"), [
+    ("127.0.0.1", True), ("127.8.9.1", True), ("::1", True), ("::ffff:127.0.0.1", True),
+    ("192.168.0.7", False), ("203.0.113.10", False), ("::ffff:203.0.113.10", False), ("testclient", False), ("", False)])
+def test_auth_disabled_applies_to_loopback_senders_only(env: Env, address: str, local: bool) -> None:
+    res = bypassed(env, client=(address, 50000)).get("/api/auth/me")
+    assert res.status_code == (200 if local else 401), address
+
+
+def test_auth_disabled_behind_a_proxy_sees_the_forwarded_sender(env: Env) -> None:
+    """Nginx가 X-Forwarded-For로 넘긴 바깥 요청은 uvicorn(--proxy-headers)이 바깥 주소로 바꿔 놓으므로 끄기가 적용되지 않는다."""
+    svc = dataclasses.replace(env.api.services, auth_bypass=auth_guard.DEV_USER)
+    behind = TestClient(ProxyHeadersMiddleware(create_app(svc), trusted_hosts="127.0.0.1"), base_url="http://localhost",  # type: ignore[arg-type]
+                        client=THIS_PC)
+    assert behind.get("/api/auth/me").status_code == 200  # 프록시 자신(이 PC)이 보낸 것
+    assert behind.get("/api/auth/me", headers={"X-Forwarded-For": "203.0.113.7"}).status_code == 401
+
+
+def test_auth_disabled_refuses_to_start_when_outside_hosts_are_allowed(tmp_path: Path) -> None:
+    """배포 주소를 PUBLIC_HOST 대신 settings.yaml의 allowed_hosts에 적은 서버에서도 끄기를 켜면 시작하지 않는다."""
+    text = SETTINGS_PATH.read_text(encoding="utf-8")
+    old = 'allowed_hosts: ["127.0.0.1", "localhost"]'
+    assert text.count(old) == 1
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.replace(old, 'allowed_hosts: ["127.0.0.1", "localhost", "203.0.113.10"]'), encoding="utf-8")
+    assert load_settings(environ=TEST_ENV, settings_path=path, dotenv_path=None).AUTH_DISABLED is False  # 끄기가 없으면 그대로 뜬다
+    with pytest.raises(ValidationError, match="allowed_hosts"):
+        load_settings(environ={**TEST_ENV, "AUTH_DISABLED": "1"}, settings_path=path, dotenv_path=None)
 
 
 def test_operating_settings_never_return_429_for_wrong_passwords(make: ApiFactory, tmp_path: Path, real_auth: None) -> None:

@@ -146,6 +146,7 @@ MAX_RUNNER_WORKERS = 4  # 스키마 검증 경계(CR-008 P2). 운영 값은 sett
 _GUARD_HOST = r"(?:[a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?|\[[0-9a-f:.]+\])"
 GuardHost = Annotated[str, Field(pattern=rf"^{_GUARD_HOST}$")]
 GuardOrigin = Annotated[str, Field(pattern=rf"^https?://{_GUARD_HOST}(?::[0-9]{{1,5}})?$")]
+_DEV_PC_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})  # KAN-124. 로그인 끄기(AUTH_DISABLED)를 켤 수 있는 Host 허용 목록
 
 
 class RequestGuardSettings(_Section):
@@ -464,8 +465,9 @@ class Settings(_Section):
     # KAN-124. 배포 서버의 공개 호스트 이름(포트 없이, 예: opms.example.com). 비면 settings.yaml의 allowed_hosts만 받는다.
     # settings.yaml은 개발·배포가 같이 쓰므로 배포 주소는 환경 변수로 더한다(api/guards.py)
     PUBLIC_HOST: Annotated[str, Field(pattern=rf"^(?:{_GUARD_HOST})?$")] = ""
-    # KAN-124. 개발 PC 전용: 켜면 로그인 없이 /api/v1을 쓴다(모든 요청이 api/auth_guard.DEV_USER). uvicorn --reload가
-    # 다시 뜰 때마다 메모리 세션이 사라져 다시 로그인하는 불편을 없앤다. PUBLIC_HOST(배포 서버)와 함께 켜면 시작하지 않는다
+    # KAN-124. 개발 PC 전용: 켜면 이 PC에서 온 요청은 로그인 없이 /api/v1을 쓴다(api/auth_guard.DEV_USER). uvicorn --reload가
+    # 다시 뜰 때마다 메모리 세션이 사라져 다시 로그인하는 불편을 없앤다. PUBLIC_HOST(배포 서버)나 이 PC 밖의 allowed_hosts와
+    # 함께 켜면 시작하지 않는다. 다른 주소에서 온 요청은 켜져 있어도 로그인을 요구한다
     AUTH_DISABLED: bool = False
 
     def source_store_dir(self) -> Path:
@@ -489,9 +491,14 @@ class Settings(_Section):
     @model_validator(mode="after")
     def _auth_disabled_only_on_dev_pc(self) -> Settings:
         """KAN-124: 로그인 끄기(AUTH_DISABLED)는 개발 PC 전용이다. 배포 서버는 PUBLIC_HOST가 있어야 열리므로 둘이 같이 있으면 거부한다.
-        PUBLIC_HOST가 없으면 요청 출처 검사(allowed_hosts)가 localhost·127.0.0.1 밖의 Host를 막는다(api/guards.py)."""
+        배포 주소를 PUBLIC_HOST 대신 settings.yaml의 allowed_hosts에 적어 넣은 서버도 같은 경우라 거부한다(보안 점검 11/11).
+        요청 때는 이 PC에서 온 요청에만 끄기를 적용한다(api/auth_guard.resolve_user). Host 머리는 보내는 쪽이 정하므로 믿지 않는다."""
         if self.AUTH_DISABLED and self.PUBLIC_HOST:
             raise ValueError("AUTH_DISABLED는 개발 PC 전용이라 PUBLIC_HOST(배포 서버)와 함께 켤 수 없다")
+        outside = sorted(set(self.api.request_guard.allowed_hosts) - _DEV_PC_HOSTS)
+        if self.AUTH_DISABLED and outside:
+            raise ValueError("AUTH_DISABLED는 개발 PC 전용이라 api.request_guard.allowed_hosts에 이 PC 밖의 이름"
+                             f"({', '.join(outside)})이 있으면 켤 수 없다")
         return self
 
     @model_validator(mode="after")

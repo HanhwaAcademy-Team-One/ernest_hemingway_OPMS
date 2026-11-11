@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -73,7 +74,8 @@ def test_account_file_is_private_and_reloaded_when_changed(tmp_path: Path) -> No
     store = AccountStore(tmp_path / "auth" / "users.json")
     assert store.accounts() == ()  # 파일이 없으면 아무도 없다
     store.upsert(Account("Lee", "reviewer", True, "h1"))
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    if os.name != "nt":  # Windows에는 POSIX 권한이 없다(st_mode는 읽기 전용 비트만 반영해 0o666이다)
+        assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     assert store.find("lee") is not None  # 대소문자 무시
     other = AccountStore(store.path)  # 다른 프로세스(CLI)가 쓴다
     other.upsert(Account("LEE", "admin", False, "h2"))
@@ -90,6 +92,43 @@ def test_malformed_account_file_is_an_error(tmp_path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
     with pytest.raises(AccountFileError):
         AccountStore(path).accounts()
+
+
+@pytest.mark.parametrize("data", [b"{broken", b"", b"\xff\xfe\x00", b"null"])
+def test_account_file_that_is_not_json_is_the_same_error(tmp_path: Path, data: bytes) -> None:
+    """보안 점검 11/11: JSON·UTF-8이 아닌 파일도 AccountFileError 하나다. 다른 예외로 새면 서버 시작이 멈추고 요청이 500이 된다."""
+    path = tmp_path / "users.json"
+    path.write_bytes(data)
+    with pytest.raises(AccountFileError):
+        AccountStore(path).accounts()
+
+
+def test_account_file_that_cannot_be_read_is_the_same_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """권한이 없어 읽지 못해도(다른 사용자·sudo로 만든 파일) 같은 오류다. 메시지에 파일 내용(해시)을 싣지 않는다."""
+    store = AccountStore(tmp_path / "users.json")
+    store.upsert(Account("kim", "reviewer", True, "secret-hash"))
+
+    def denied(self: Path, *args: object, **kwargs: object) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(AccountFileError) as caught:
+        AccountStore(store.path).accounts()
+    assert "secret-hash" not in str(caught.value)
+
+
+def test_broken_account_file_recovers_when_it_is_fixed(service: AuthService) -> None:
+    """깨진 동안은 아무도 통과하지 못하고(닫힌 쪽), 파일을 고치면 서버를 다시 켜지 않아도 돌아온다."""
+    _, token = service.login("kim", PASSWORD, "10.0.0.1")
+    good = service.accounts.path.read_bytes()
+    service.accounts.path.write_bytes(b"{broken")
+    with pytest.raises(AccountFileError):
+        service.current(token)
+    with pytest.raises(AccountFileError):
+        service.login("kim", PASSWORD, "10.0.0.1")
+    service.accounts.path.write_bytes(good)
+    user = service.current(token)
+    assert user is not None and user.username == "kim"
 
 
 def test_login_issues_a_new_token_each_time(service: AuthService) -> None:

@@ -102,7 +102,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     _check_accounts(services.auth)  # type: ignore[arg-type]  # 바로 위에서 만들었다
     if settings.AUTH_DISABLED:  # KAN-124 개발 PC 전용. PUBLIC_HOST와 함께면 설정 검사가 이미 시작을 막았다
         services = replace(services, auth_bypass=auth_guard.DEV_USER)
-        log.warning("로그인을 껐다(AUTH_DISABLED, 개발 PC 전용). 모든 요청이 %s(%s)다",
+        log.warning("로그인을 껐다(AUTH_DISABLED, 개발 PC 전용). 이 PC에서 온 요청이 %s(%s)다. 다른 주소에서 온 요청은 로그인을 요구한다",
                     auth_guard.DEV_USER.username, auth_guard.DEV_USER.role)
     try:
         services = _with_chat(services, backend)  # KAN-110. 실행기를 띄우기 전에 만든다(실패하면 아직 닫을 실행기가 없다)

@@ -59,7 +59,8 @@ class ApiServices:
     auth: AuthService | None = None
     # 로그인 동시 계산 게이트(settings.auth.max_concurrent_logins). auth와 함께 만든다
     login_gate: ConcurrencyGate | None = None
-    # 개발 PC 전용 로그인 끄기(KAN-124, 환경 변수 AUTH_DISABLED). 있으면 모든 요청이 이 사용자다. 수명 주기만 넣는다
+    # 개발 PC 전용 로그인 끄기(KAN-124, 환경 변수 AUTH_DISABLED). 있으면 이 PC에서 온 요청이 이 사용자다(auth_guard.resolve_user).
+    # 수명 주기만 넣는다
     auth_bypass: AuthUser | None = None
 
 

@@ -103,8 +103,22 @@ def _same_name(a: str, b: str) -> bool:
     return a.casefold() == b.casefold()
 
 
-def _parse_accounts(text: str) -> tuple[Account, ...]:
-    data = json.loads(text)
+def _read_accounts(path: Path) -> tuple[Account, ...]:
+    """파일을 읽어 계정 목록으로. 읽지 못하거나(권한·사라짐) JSON·UTF-8이 아니어도 AccountFileError 하나로 올린다:
+    부르는 쪽(서버 시작 검사·로그인 확인·CLI)이 이 예외만 잡아 닫힌 쪽(아무도 로그인하지 못함)으로 처리한다(보안 점검 11/11).
+    메시지에 파일 내용(해시)을 싣지 않는다."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise AccountFileError(f"계정 파일을 읽지 못했습니다({type(exc).__name__})") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:  # json.JSONDecodeError
+        raise AccountFileError("계정 파일이 JSON이 아닙니다") from exc
+    return _parse_accounts(data)
+
+
+def _parse_accounts(data: object) -> tuple[Account, ...]:
     if not isinstance(data, dict) or data.get("version") != FILE_VERSION or not isinstance(data.get("accounts"), list):
         raise AccountFileError(f"계정 파일 형식이 아닙니다(version {FILE_VERSION}, accounts 목록)")
     accounts = []
@@ -127,15 +141,17 @@ class AccountStore:
         self._accounts: tuple[Account, ...] = ()
 
     def accounts(self) -> tuple[Account, ...]:
-        """파일이 없으면 빈 목록(아무도 로그인하지 못한다). 형식이 틀리면 AccountFileError."""
+        """파일이 없으면 빈 목록(아무도 로그인하지 못한다). 읽지 못하거나 형식이 틀리면 AccountFileError."""
         try:
             stat = self.path.stat()
         except FileNotFoundError:
             return ()
+        except OSError as exc:  # 권한 없음 등
+            raise AccountFileError(f"계정 파일을 읽지 못했습니다({type(exc).__name__})") from exc
         stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
         with self._lock:
             if stamp != self._stamp:
-                self._accounts = _parse_accounts(self.path.read_text(encoding="utf-8"))
+                self._accounts = _read_accounts(self.path)
                 self._stamp = stamp
             return self._accounts
 
