@@ -4,7 +4,7 @@
 # 온톨로지 규칙(필수·범위·형식·가중치·허용오차, 규칙 위반 등급)은 ontology/에 둔다. 속성 이름이 들어간 설정은 두지 않는다.
 mapping:
   threshold: 0.70
-  max_candidates: 20
+  max_candidates: 25
   fail_non_spec: true           # 사양서가 아닌 문서(부품 값이 없고 클래스도 없음)를 map_class에서 failed로 끝낸다(KAN-119)
   non_spec_reason_max_chars: 200
   score:
