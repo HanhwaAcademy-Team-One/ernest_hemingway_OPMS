@@ -88,7 +88,7 @@ export function withPage(params: URLSearchParams, page: number): URLSearchParams
   return next;
 }
 
-/** A-22 본문. 조건이 없으면 null(목록은 A-08). size는 보내지 않아 서버 기본(part_search.page_size)을 쓴다 */
+/** A-22 본문. 조건이 없으면 null(목록은 A-08). 쪽 크기(size)는 부르는 화면이 더한다 */
 export function searchBody(classCode: string, criteria: CriterionIn[], mode: SearchMode, page: number): PartSearchIn | null {
   if (criteria.length === 0) return null;
   const [first, ...rest] = criteria as [CriterionIn, ...CriterionIn[]];

@@ -2,17 +2,18 @@
 // 파일명을 누르면 그 줄의 다음 화면으로 간다(검토·이력·분할 확인·실패). 처리 시작·다시 처리 같은 요청은 작업 칸 단추로만 한다
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { downloadDocumentSource, listDocuments, processDocument } from '../../api/client';
-import type { DocumentPage, DocumentView, UploadBatchRef } from '../../contract.gen';
+import { downloadDocumentSource, getStatusCounts, listDocuments, processDocument } from '../../api/client';
+import type { DocumentPage, DocumentView, StatusCountsView, UploadBatchRef } from '../../contract.gen';
 import {
   Button, DownloadButton, ErrorBanner, Icon, StatusChip, asError, btnClass, formatDate, usePolling, type ShownError
 } from '../../components/ui';
+import { TABLE_PAGE_SIZE } from '../../lib/paging';
 import { failurePath, partPath, reviewPath, splitPath } from '../../lib/paths';
 import BatchModal from '../BatchModal';
+import { readPage, withPage } from '../parts/searchQuery';
 import { FacetPanel, FacetRadioGroup, type FacetOption } from './FacetPanel';
 
 const POLL_MS = 2000;
-const PAGE_SIZE = 200; // A-11 size 상한(PRD #web-api). 문서가 더 많으면 쪽을 넘긴다
 const COLUMNS = 5; // 문서 · 파일명 · 상태 · 업로드 일시 · 작업(빈 줄·불러오는 중 줄의 colSpan)
 type DocStatus = DocumentView['status'];
 
@@ -66,13 +67,12 @@ const hasActive = (p: DocumentPage | null) =>
 export default function DocsView({ refreshKey }: { refreshKey: number }) {
   const [params, setParams] = useSearchParams();
   const status = asFilter(params.get('status'));
-  // 쪽 번호는 state로 두되 고른 상태에 묶는다. 상태가 바뀌면(필터·뒤로 가기) 1쪽부터 본다
-  const [paging, setPaging] = useState<{ status: DocStatus | null; page: number }>({ status: null, page: 1 });
-  const page = paging.status === status ? paging.page : 1;
-  const setPage = (n: number) => setPaging({ status, page: n });
+  // 쪽 번호는 주소에 둔다(검토 화면에 갔다 돌아와도 그 쪽이다). 상태를 고르면 주소를 새로 써서 1쪽부터 본다
+  const page = readPage(params);
+  const setPage = (n: number) => setParams(withPage(params, n));
   const pickStatus = (s: DocStatus | null) => setParams(s ? { status: s } : {});
-  const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태만)
-  const [cardData, setCardData] = useState<DocumentPage | null>(null); // 필터 패널의 상태별 수(늘 전체)
+  const [data, setData] = useState<DocumentPage | null>(null); // 표(고른 상태, 한 쪽)
+  const [counts, setCounts] = useState<StatusCountsView | null>(null); // 상태별 수(A-39, 늘 전체 문서)
   const [pendingSplit, setPendingSplit] = useState(0); // 분할 확인 대기 문서 수(A-11 plan_state=proposed의 total)
   const [error, setError] = useState<ShownError | null>(null);
   const [batch, setBatch] = useState<UploadBatchRef | null>(null); // 묶음 칩을 눌러 연 묶음(CR-006 A-27)
@@ -85,14 +85,14 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
-      // 표는 고른 상태만 읽는다. 상태별 수는 늘 전체에서 세므로, 거를 때만 거르지 않은 1쪽을 따로 읽는다
-      const [next, cards] = await Promise.all([
-        listDocuments({ status: status ?? undefined, page, size: PAGE_SIZE }), // A-11
-        status ? listDocuments({ size: PAGE_SIZE }) : Promise.resolve(null) // A-11
+      // 표는 고른 상태의 한 쪽만 읽는다. 상태별 수와 자동 갱신 판단은 쪽과 무관하게 서버 값(A-39)으로 한다
+      const [next, statusCounts] = await Promise.all([
+        listDocuments({ status: status ?? undefined, page, size: TABLE_PAGE_SIZE }), // A-11
+        getStatusCounts() // A-39
       ]);
       if (n !== seq.current) return;
       setData(next);
-      setCardData(cards ?? next);
+      setCounts(statusCounts);
       setError(null);
     } catch (e) {
       if (n === seq.current) setError(asError(e));
@@ -119,12 +119,19 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
     void reload();
   }, [refreshKey, reload]);
   useEffect(() => { void load(); }, [load]);
+  // 쪽을 넘기면 표 맨 위부터 보인다
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [page, status]);
+  // 보던 쪽의 문서가 다른 상태로 옮겨 빈 쪽이 되면 마지막 쪽으로 간다
+  useEffect(() => {
+    if (data && data.items.length === 0 && data.total > 0 && page > 1) setParams(withPage(params, Math.ceil(data.total / data.size)), { replace: true });
+  }, [data, page, params, setParams]);
   useEffect(() => { void loadPending(); }, [loadPending]);
   // 처리 중이거나 시작 대기(서버가 자동으로 시작한다, KAN-96)인 문서가 있는 동안만 다시 조회한다. (A-03을 문서마다 부르는 대신 목록으로 한 번에)
-  // 끝난 상태로 걸러 봐도 상태별 수는 전체를 세므로 전체 쪽을 기준으로 삼고, 표에만 있는 처리 중 문서(전체 1쪽 밖)도 함께 본다
   const docs = data?.items ?? null;
-  const cardDocs = cardData?.items ?? null;
-  const polling = hasActive(cardData) || hasActive(data);
+  const countOf = (s: DocStatus) => counts?.documents.items.find((i) => i.status === s)?.count ?? 0;
+  // 처리 중인 문서가 다른 쪽에 있어도 갱신한다. 분할 확인 대기 문서는 사람이 확인해야 움직이므로 시작 대기에서 뺀다
+  const polling = hasActive(data) || countOf('processing') > 0 || countOf('uploaded') > pendingSplit;
   usePolling(() => { void load(); }, POLL_MS, polling);
 
   // 처리를 요청 중인 줄(검토 건). 이중 클릭 방지는 상태 갱신보다 먼저 ref로 막고, 단추 비활성은 state로 그린다.
@@ -159,13 +166,9 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
   const shown = list.length;
   const total = data?.total ?? 0; // 표의 수(고른 상태)
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
-  // 상태별 수는 전체 문서 기준. 전체 수는 서버 total, 상태별 수는 계약에 없어 이 쪽에서 센다(쪽이 나뉘면 그렇다고 알린다)
-  const cardList = cardDocs ?? [];
-  const cardShown = cardList.length;
-  const cardTotal = cardData?.total ?? 0;
   const facet: FacetOption<DocStatus>[] = [
-    { value: null, label: '전체', count: cardDocs ? cardTotal : null },
-    ...FILTERS.map((f) => ({ value: f.status, label: f.label, dot: f.dot, count: cardDocs ? cardList.filter((d) => d.status === f.status).length : null }))
+    { value: null, label: '전체', count: counts ? counts.documents.total : null },
+    ...FILTERS.map((f) => ({ value: f.status, label: f.label, dot: f.dot, count: counts ? countOf(f.status) : null }))
   ];
 
   return (
@@ -180,14 +183,6 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
       <div className="flex flex-col md:flex-row md:flex-1 md:min-h-[240px] bg-surface-container-lowest rounded-panel border border-glass-edge shadow-glass overflow-hidden">
         <FacetPanel>
           <FacetRadioGroup legend="상태" options={facet} value={status} onChange={pickStatus} />
-          {cardTotal > cardShown && (
-            <p className="flex items-start gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
-              <Icon name="info" size={16} className="text-status-proc shrink-0" />
-              {status
-                ? `상태별 수는 최근 올린 ${cardShown}건 기준입니다(전체 ${cardTotal}건)`
-                : `상태별 수는 이 쪽(${cardShown}건) 기준입니다. 전체 ${cardTotal}건은 표에서 쪽을 넘겨 보세요`}
-            </p>
-          )}
         </FacetPanel>
         <div className="flex-1 min-w-0 md:min-h-0 flex flex-col">
           <div className="p-space-md bg-surface-container-low flex flex-wrap items-center justify-between gap-space-sm">
@@ -201,7 +196,7 @@ export default function DocsView({ refreshKey }: { refreshKey: number }) {
               <span>{polling ? `자동 갱신 중: ${POLL_MS / 1000}초마다` : '처리 중인 문서 없음'}</span>
             </div>
           </div>
-          <div className="overflow-x-auto md:flex-1 md:min-h-0 md:overflow-y-auto">
+          <div ref={scroller} className="overflow-x-auto md:flex-1 md:min-h-0 md:overflow-y-auto">
             <table className="w-full border-collapse text-left">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-panel-head text-outline uppercase font-label-md text-label-md">

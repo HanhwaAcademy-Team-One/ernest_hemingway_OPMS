@@ -131,6 +131,6 @@ describe('예전 검토 대기 주소(KAN-114)', () => {
   it('/review?…는 쿼리를 그대로 두고 처리 현황의 검토 대기 보기로 간다', async () => {
     const calls = renderApp('/review?tab=approvable&order=newest');
     expect(await screen.findByRole('tab', { name: '검토 대기' })).toHaveAttribute('aria-selected', 'true');
-    await waitFor(() => expect(calls.some((c) => c.path === '/review-queue?tab=approvable&order=newest')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.path === '/review-queue?tab=approvable&order=newest&size=25')).toBe(true));
   });
 });

@@ -9,6 +9,7 @@ import { partPath } from '../lib/paths';
 import PartSources from './parts/PartSources';
 import { MatchCell, SearchPanel, SearchSummary, criterionErrors } from './parts/SearchPanel';
 import { clearSearch, readCriteria, readMode, readPage, searchBody, withPage, writeSearch, type CriterionIn, type SearchMode } from './parts/searchQuery';
+import { TABLE_PAGE_SIZE } from '../lib/paging';
 
 const PREVIEW_ONLY = import.meta.env.VITE_ROUTER === 'memory'; // 미리보기 페이지에서는 파일 저장이 막혀 있다
 
@@ -48,13 +49,14 @@ export default function PartsPage() {
     return { criteria, mode, body: searchBody(cls, criteria, mode, readPage(p)) };
   }, [paramsKey, cls]);
   const searching = search.body !== null;
+  const listPage = readPage(new URLSearchParams(paramsKey)); // 속성 조건이 없을 때의 목록(A-08)도 쪽 번호를 주소에 둔다
 
   useEffect(() => {
     let alive = true;
     const body = search.body;
     const req: Promise<PartPage | PartSearchPage> = body
-      ? searchParts(body) // A-22
-      : listParts({ q, class: cls === 'ALL' ? undefined : cls, size: 200 }); // A-08
+      ? searchParts({ ...body, size: TABLE_PAGE_SIZE }) // A-22
+      : listParts({ q, class: cls === 'ALL' ? undefined : cls, page: listPage === 1 ? undefined : listPage, size: TABLE_PAGE_SIZE }); // A-08
     req.then(
       (r) => { if (!alive) return; setData(r); setError(null); setFieldErrors([]); },
       (e: unknown) => {
@@ -64,7 +66,7 @@ export default function PartsPage() {
       }
     );
     return () => { alive = false; };
-  }, [q, cls, partNo, search.body]);
+  }, [q, cls, partNo, search.body, listPage]);
 
   // 검색어는 잠깐 멈춘 뒤 주소에 반영
   useEffect(() => {
@@ -72,6 +74,7 @@ export default function PartsPage() {
     const t = setTimeout(() => {
       const next = new URLSearchParams(params);
       if (qInput.trim()) next.set('q', qInput.trim()); else next.delete('q');
+      next.delete('page'); // 검색어가 바뀌면 1쪽부터
       setParams(next, { replace: true });
     }, 250);
     return () => clearTimeout(t);
@@ -172,7 +175,7 @@ export default function PartsPage() {
               </tbody>
             </table>
           </div>
-          {result && <Pager page={result.page} size={result.size} total={result.total} onPage={(n) => go(withPage(params, n))} />}
+          {data && (result || data.total > data.size) && <Pager page={data.page} size={data.size} total={data.total} onPage={(n) => go(withPage(params, n))} />}
         </div>
 
         <div className="xl:col-span-6 flex flex-col gap-space-md">
@@ -189,7 +192,7 @@ export default function PartsPage() {
   );
 }
 
-/** 검색 결과 쪽 넘김. 쪽 수는 서버 total·page·size 그대로 */
+/** 목록·검색 결과 쪽 넘김. 쪽 수는 서버 total·page·size 그대로 */
 function Pager({ page, size, total, onPage }: { page: number; size: number; total: number; onPage: (page: number) => void }) {
   const last = Math.max(1, Math.ceil(total / size));
   return (
