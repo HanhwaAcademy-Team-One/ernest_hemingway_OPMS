@@ -352,7 +352,7 @@ def test_agent_links_to_the_top_confirmed_duplicate(state: dict[str, Any]) -> No
 
 
 def test_agent_approves_new_when_every_suspected_candidate_differs(state: dict[str, Any]) -> None:
-    """CR-013-2(D36): 의심 후보가 모두 핵심 속성이 다르면(상한 없음·같은 클래스) 신규 승인이다(link_to null)."""
+    """CR-013-2(D39): 의심 후보가 모두 핵심 속성이 다르면(상한 없음) 신규 승인이다(link_to null)."""
     differs = {**dup("F-1", "suspected"), "conflicts": {"length": {"doc": 20.0, "part": 30.0}}}
     out = _agent(_clean(state, duplicates=[differs]))
     assert out is not None and (out["action"], out["link_to"], out["reviewer"]) == ("approve", None, "agent")

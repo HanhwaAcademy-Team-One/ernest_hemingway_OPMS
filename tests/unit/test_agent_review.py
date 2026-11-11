@@ -86,7 +86,7 @@ def test_basis_marks_values_filled_by_convention() -> None:
     assert out.basis == [NEW_BASIS, "pitch 라벨: 관례로 채움"]
 
 
-# ---------------------------------------------------------------------------- 의심 후보가 모두 다른 부품(CR-013-2, D36)
+# ---------------------------------------------------------------------------- 의심 후보가 모두 다른 부품(CR-013-2, D39)
 
 
 def test_new_part_when_the_only_suspected_candidate_differs_in_a_key_property() -> None:

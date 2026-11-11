@@ -1,0 +1,46 @@
+# 챗봇 평가 문항: 에이전트 판정·사유로 거른 검토 대기 (KAN-130 S13, review_queue의 agent·agent_reason)
+#
+# - "에이전트 판단 중 확정 중복 없이 의심 중인 건 보여줘"처럼 검토 에이전트(CR-013)가 사람 검토로 넘긴 사유로 검토 대기를 거른다.
+#   사유 코드표(agent_review.AGENT_REASONS)의 문구가 사용자 말과 같다: suspected_only = '확정 중복 없이 의심 중복만 있음'.
+#   스킬은 서버가 검토 대기 행에 실은 판정(review_reasons.agent_assessment)을 코드로 거를 뿐 새로 판단하지 않는다.
+# - 형식과 값의 뜻은 site.yaml의 머리말과 같다. 데모 상태(data/specs 14개, 동기 처리)의 에이전트 판정:
+#   suspected_only = rv-0002·rv-0003, class_pending(에이전트 사유) = rv-0006·rv-0011, 에이전트 승인 = rv-0001·rv-0004·rv-0013·rv-0014.
+# - 검토 대기 화면은 에이전트 판정을 필터로 표현하지 못해(탭·묶음·클래스·정렬뿐) '보여줘'여도 이동하지 않고 버튼만 둔다.
+# - 계획이 맞는지는 oracle이 고정하고(가짜 LLM이 그대로 낸다), 실제 LLM은 eval/chat_eval.py로 사용자가 돌린다.
+
+cases:
+  - id: agent-suspected-only-show
+    questions: ["에이전트 판단 중 확정 중복 없이 의심 중인 건 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {agent_reason: suspected_only}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0002", "rv-0003", "에이전트 사유 확정 중복 없이 의심 중복만 있음"]
+      facts_absent: ["rv-0001", "rv-0006"]
+      links: [{screen: review_queue, no_query: true}]
+      navigate: false
+    basis: ["데모 상태: 에이전트 사유 suspected_only는 rv-0002·rv-0003(둘 다 중복 후보 점수 1.0의 의심 중복)",
+            "에이전트 사유는 화면 필터로 표현할 수 없어 '보여줘'여도 바로 이동하지 않고 답과 버튼만 둔다"]
+
+  - id: agent-class-pending-reason
+    questions: ["에이전트가 클래스 미정으로 사람 검토에 넘긴 건 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {agent: needs_human, agent_reason: class_pending}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["rv-0006", "rv-0011", "에이전트 판정 사람 검토 필요 · 에이전트 사유 클래스 미정"]
+      facts_absent: ["rv-0002", "rv-0001"]
+      links: [{screen: review_queue, no_query: true}]
+      navigate: false
+    basis: ["데모 상태: 에이전트 사유 class_pending은 rv-0006·rv-0011(클래스가 정해지지 않은 건)", "agent와 agent_reason은 AND로 합쳐진다"]
+
+  - id: agent-unknown-reason-empty
+    questions: ["에이전트가 보류한 사유가 점수 미달인 건 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {agent_reason: 점수 미달}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: empty
+    basis: ["사유 코드표에 없는 말이라 알려진 사유 목록을 보이며 비어 있다고 답한다(없는 사유를 지어내지 않는다)"]

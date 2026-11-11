@@ -39,6 +39,7 @@ DELETE_RELATIONSHIPS: tuple[str, ...] = (
     "MATCH (:Concept)-[r:BROADER]->(:Concept) DELETE r",
     "MATCH (:Term)-[r:DENOTES]->() DELETE r",
     "MATCH (:Rule)-[r:APPLIES_TO]->(:Class) DELETE r",
+    "MATCH (:Rule)-[r:WITH_CLASS]->(:Class) DELETE r",
 )
 
 # ---- 노드 MERGE와 원본에 없는 노드 삭제
@@ -135,6 +136,12 @@ LINK_APPLIES_TO = """
 UNWIND $rows AS row
 MATCH (r:Rule {id: row.id}), (c:Class {code: row.class_code})
 MERGE (r)-[:APPLIES_TO]->(c)
+"""
+# 두 분류를 잇는 규칙(mates_with)의 반대쪽 분류. 짝 규칙은 (:Class)<-[:APPLIES_TO]-(:Rule)-[:WITH_CLASS]->(:Class)로 읽는다
+LINK_WITH_CLASS = """
+UNWIND $rows AS row
+MATCH (r:Rule {id: row.id}), (c:Class {code: row.class_code})
+MERGE (r)-[:WITH_CLASS]->(c)
 """
 
 # ---- 버전 기록

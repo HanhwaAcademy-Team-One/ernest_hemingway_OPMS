@@ -1,8 +1,11 @@
 // 챗봇 상태: 대화(메모리 + sessionStorage), 전송, 중복 전송 방지, 중단. 판단은 서버 답만 쓴다.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// 화면 컨텍스트(KAN-130)는 질문을 보내는 시점의 경로에서 뽑는다(저장하지 않는다). 화면이 바뀌면 다음 질문부터 새 경로를 쓴다.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { ApiError, askChat } from '../../api/client';
-import type { ChatAskOut } from '../../contract.gen';
+import type { ChatAskOut, ChatContextIn } from '../../contract.gen';
 import { buildAskBody, clearTurns, loadTurns, saveTurns, toShownAnswer, type ChatTurn } from '../../lib/chatHistory';
+import { chatContextFromLocation, withChatContext } from './chatContext';
 
 export const CHAT_BUSY_TEXT = '요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.';
 export const CHAT_DISABLED_TEXT = '챗봇을 사용할 수 없어요.';
@@ -25,6 +28,8 @@ export interface Chat {
   /** 답을 기다리는 질문(없으면 null) */
   pending: string | null;
   error: string | null;
+  /** 지금 보는 화면의 대상(질문과 함께 보낼 값). 목록 화면이면 null. 서버가 존재를 확인한 뒤에만 쓴다 */
+  context: ChatContextIn | null;
   /** 보낸다. 빈 입력·답을 기다리는 중이면 보내지 않고 null. 성공하면 서버 답, 실패하면 null(error에 문장) */
   send: (text: string) => Promise<ChatAskOut | null>;
   /** "새 대화": 진행 중인 요청을 끊고 기록을 지운다 */
@@ -32,6 +37,8 @@ export interface Chat {
 }
 
 export function useChat(): Chat {
+  const { pathname, search } = useLocation();
+  const context = useMemo(() => chatContextFromLocation(pathname, search), [pathname, search]);
   const [turns, setTurns] = useState<ChatTurn[]>(loadTurns);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +57,8 @@ export function useChat(): Chat {
     setPending(question);
     setError(null);
     try {
-      const answer = await askChat(buildAskBody(question, turnsRef.current), ctl.signal);
+      const body = withChatContext(buildAskBody(question, turnsRef.current), context); // 이 질문을 보내는 시점의 화면
+      const answer = await askChat(body, ctl.signal);
       if (ctl.signal.aborted) return null; // "새 대화"·닫힘으로 끊은 요청의 늦은 답은 쓰지 않는다
       const next = [...turnsRef.current, { question, answer: toShownAnswer(answer) }]; // 표·사실은 화면에 그리지 않으므로 두지 않는다
       turnsRef.current = next;
@@ -67,7 +75,7 @@ export function useChat(): Chat {
         setPending(null);
       }
     }
-  }, []);
+  }, [context]);
 
   const reset = useCallback(() => {
     abort.current?.abort();
@@ -80,5 +88,5 @@ export function useChat(): Chat {
     clearTurns();
   }, []);
 
-  return { turns, pending, error, send, reset };
+  return { turns, pending, error, context, send, reset };
 }

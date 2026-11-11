@@ -1,0 +1,27 @@
+# 챗봇 평가 문항: 대상 클래스로 온톨로지 제안 찾기 (KAN-130 S14)
+#
+# - ontology_proposals의 target 인자: 대상 클래스 코드나 이름으로 제안을 찾는다(모든 상태). 한 건이면 그 제안을 낸 검토 건 화면(기본)이나 제안 화면으로 이동하고,
+#   여럿이면 후보 표로 되묻고, 없으면 현재 제안의 대상 클래스를 안내한다.
+# - 데모 상태에는 제안이 0건이라 empty 문항만 둔다. 한 건·여럿·읽기 실패는 단위 시험(tests/unit/test_chat_skills_ontology_proposal_find.py)이 고정한다.
+# - 형식은 site.yaml과 같다.
+
+cases:
+  - id: s14-proposal-target-document
+    questions: ["각와셔 온톨로지를 제안한 문서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_proposals, args: {target: "각와셔"}}]}
+    expect:
+      skill_ids: [ontology_proposals]
+      outcome: empty
+      navigate: false
+    basis: ["대상 클래스 말('제안' 앞)은 target이다. 데모 상태는 제안 0건이라 찾지 못했다고 답하고 이동하지 않는다"]
+
+  - id: s14-proposal-target-by-code
+    questions: ["SquareWasher 제안은 어떤 상태야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: ontology_proposals, args: {target: "SquareWasher"}}]}
+    expect:
+      skill_ids: [ontology_proposals]
+      outcome: empty
+      navigate: false
+    basis: ["대상 클래스 코드로도 찾는다(모든 상태). 데모 상태는 제안 0건"]

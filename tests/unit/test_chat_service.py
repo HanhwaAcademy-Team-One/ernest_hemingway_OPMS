@@ -7,6 +7,7 @@ import json
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from registry.chat.answering import (
 from registry.chat.demo_llm import DemoChatLLM, draft_for, load_demo_plan, plan_for
 from registry.chat.errors import ChatDisabled, ChatSourceError
 from registry.chat.factory import build_chat_service
+from registry.chat.form import CUT_NOTE
 from registry.chat.llm import json_array
 from registry.chat.planning import ChatPlan
 from registry.chat.service import ChatService, decide_navigation, merge_outcome, merge_results
@@ -57,11 +59,15 @@ def ask(svc: ChatService, question: str = "검토 대기 몇 건이야?", **kw: 
     return svc.ask(ChatAskIn(question=question, **kw))
 
 
-def one(result: SkillResult | Exception, plan: ChatPlan | None = None, drafts: list[str] | None = None, **kw: Any
-        ) -> tuple[ChatAskOut, StubSkill, FakeLLM]:
+SHOW_QUESTION = "검토 대기 보여줘"  # 이동 표현이 있는 질문(KAN-130: 계획이 이동을 정해도 코드가 질문의 이동 표현을 확인한다)
+
+
+def one(result: SkillResult | Exception, plan: ChatPlan | None = None, drafts: list[str] | None = None, *,
+        question: str | None = None, **kw: Any) -> tuple[ChatAskOut, StubSkill, FakeLLM]:
     skill = StubSkill("demo", result)
-    svc, llm = make([skill], [plan or plan_of(calls=[("demo", "{}")])], drafts, **kw)
-    return ask(svc), skill, llm
+    plan = plan or plan_of(calls=[("demo", "{}")])
+    svc, llm = make([skill], [plan], drafts, **kw)
+    return ask(svc, question or (SHOW_QUESTION if plan.wants_navigation else "검토 대기 몇 건이야?")), skill, llm
 
 
 # ---------------------------------------------------------------------------- found 흐름
@@ -338,7 +344,7 @@ def test_without_explicit_request_only_buttons_are_given() -> None:
 def test_two_skills_pointing_at_the_same_screen_still_navigate() -> None:
     a, b = StubSkill("a", found(links=[link("열기", "review_queue")])), StubSkill("b", found(links=[link("대기 목록", "review_queue")]))
     svc, _ = make([a, b], [plan_of(calls=[("a", "{}"), ("b", "{}")], nav=True)])
-    out = ask(svc)
+    out = ask(svc, SHOW_QUESTION)
     assert out.navigate == ChatLinkTarget(screen="review_queue", id=None) and len(out.links) == 2
 
 
@@ -532,17 +538,109 @@ def default_registry_or_skip() -> SkillRegistry:
     return skills.build_default_registry()
 
 
-def test_factory_default_registry_is_the_twenty_skills() -> None:
+def test_factory_default_registry_is_the_twenty_four_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 21 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 25 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
+
+
+# ---------------------------------------------------------------------------- 상세 양식(KAN-130 S9)
+
+FORM_HEAD = "P-00000000011(육각볼트)에 맞는 부품은 와셔 1건이에요."
+FORM_BLOCKS = ["■ 와셔 (1건)\nP-00000000037\n평와셔 · M20", "■ 짝인 이유\n• 와셔: 나사 규격 M20 = M20"]
+
+
+def formed(*, headline: str | None = FORM_HEAD, detail: list[str] | None = None, source: str = SRC, **kw: Any) -> SkillResult:
+    """양식이 있는 found 결과(detail 블록 + headline)."""
+    return replace(found(source=source, **kw), headline=headline, detail=FORM_BLOCKS if detail is None else detail)
+
+
+def test_formed_result_is_assembled_by_code_without_the_answer_llm() -> None:
+    result = formed(links=[link("부품 목록 열기", "parts")])
+    out, _, llm = one(result)
+    assert out.outcome == "found" and llm.calls[ChatAnswerDraft] == 0  # 양식 답은 LLM을 부르지 않는다
+    assert out.answer == f"{FORM_HEAD}\n\n{FORM_BLOCKS[0]}\n\n{FORM_BLOCKS[1]}\n\n{LINK_SENTENCE}"
+    assert out.answer_source_ids == [SRC, "system_policy:answer_form"] and "system_policy:answer_form" in {s.source_id for s in out.sources}
+    assert out.facts and out.facts[0].value.value == 2  # 사실·표는 값 대조와 평가가 쓰므로 그대로 나간다
+    ChatAskOut.model_validate(out.model_dump())
+
+
+def test_formed_answer_has_no_button_line_without_links_and_a_generic_head_without_a_headline() -> None:
+    out, _, _ = one(formed(headline=None))
+    assert out.answer == f"조회 결과를 알려 드려요.\n\n{FORM_BLOCKS[0]}\n\n{FORM_BLOCKS[1]}"
+    assert "버튼" not in out.answer
+
+
+def test_a_result_without_detail_keeps_the_llm_sentence_path() -> None:
+    """양식이 없는 스킬은 지금 방식 그대로다(LLM 문장 + 값 대조)."""
+    out, _, llm = one(found(facts=[fact("건수", 2)]), drafts=["건수는 2건이에요."])
+    assert out.answer == "건수는 2건이에요." and llm.calls[ChatAnswerDraft] == 1
+
+
+def test_detail_over_the_cap_drops_trailing_blocks_whole_and_adds_the_note() -> None:
+    long_block = "■ 긴 섹션\n" + "\n".join(f"줄 {i:02d} " + "가" * 40 for i in range(10))  # 500자 안팎
+    blocks = [FORM_BLOCKS[0], long_block, long_block.replace("긴 섹션", "둘째 섹션")]
+    settings = settings_with(call={"answer_detail_max_chars": 700})
+    out, _, _ = one(formed(detail=blocks), settings=settings)
+    assert out.answer == f"{FORM_HEAD}\n\n{blocks[0]}\n\n{blocks[1]}\n\n{CUT_NOTE}"  # 뒤쪽 블록을 통째로 뺐고 블록 중간에서 자르지 않았다
+    assert "둘째 섹션" not in out.answer and out.answer.endswith(CUT_NOTE)
+
+
+def test_detail_within_the_cap_is_kept_whole() -> None:
+    out, _, _ = one(formed(), settings=settings_with(call={"answer_detail_max_chars": 3000}))
+    assert CUT_NOTE not in out.answer and FORM_BLOCKS[1] in out.answer
+
+
+def test_merge_keeps_formed_blocks_in_skill_order_and_the_formed_headline() -> None:
+    plain = replace(found(), headline="양식 없는 결과의 첫 줄이에요.")
+    first = formed(headline="첫째 양식의 첫 줄이에요.", detail=["■ 가\n항목"])
+    second = formed(headline="둘째 양식의 첫 줄이에요.", detail=["■ 나\n항목", "■ 가\n항목"])  # 같은 블록은 한 번만
+    merged = merge_results([plain, first, second])
+    assert merged.details == ["■ 가\n항목", "■ 나\n항목"]
+    assert merged.headline == "첫째 양식의 첫 줄이에요."  # 양식 없는 쪽 헤드라인(앞에 있어도)이 아니라 양식 있는 쪽의 것
+
+
+def test_merge_without_any_form_keeps_the_first_headline_as_before() -> None:
+    a, b = replace(found(), headline="첫째예요."), replace(found(), headline="둘째예요.")
+    merged = merge_results([found(), a, b])
+    assert merged.details == [] and merged.headline == "첫째예요."
+
+
+def test_merge_ignores_blocks_of_results_that_are_not_found() -> None:
+    """양식은 found일 때만 쓴다(Draft.finish가 found가 아니면 detail을 비운다). 병합도 found 결과의 블록만 모은다."""
+    empty_with_detail = replace(outcome_result("empty", "없어요."), detail=["■ 무시\n항목"])
+    merged = merge_results([empty_with_detail, formed(detail=["■ 가\n항목"])])
+    assert merged.details == ["■ 가\n항목"]
+
+
+def test_formed_result_mixed_with_a_plain_result_answers_with_the_form_only() -> None:
+    """양식 있는 결과가 하나라도 있으면 양식 쪽을 쓴다: 답은 양식의 헤드라인과 블록뿐이고 LLM을 부르지 않는다.
+    양식 없는 결과의 사실은 응답의 facts에는 남는다(웹은 그리지 않는다)."""
+    plain, other = StubSkill("plain", found(facts=[fact("건수", 5)])), StubSkill("demo", formed())
+    svc, llm = make([plain, other], [plan_of(calls=[("plain", "{}"), ("demo", "{}")])])
+    out = ask(svc)
+    assert out.answer == f"{FORM_HEAD}\n\n{FORM_BLOCKS[0]}\n\n{FORM_BLOCKS[1]}" and llm.calls[ChatAnswerDraft] == 0
+    assert [f.value.value for f in out.facts] == [5, 2] and out.skill_ids == ["plain", "demo"]
+
+
+def test_a_direct_navigation_keeps_the_short_llm_summary_instead_of_the_full_form() -> None:
+    """바로 이동하는 답은 한두 줄 요약이다(이동한 화면이 상세를 보인다). 양식 블록을 싣지 않는다."""
+    result = formed(links=[link("부품 상세 열기", "part", "P-00000000037")])
+    out, _, llm = one(result, plan_of(calls=[("demo", "{}")], nav=True), drafts=["부품은 1건이에요."])
+    assert out.navigate is not None and llm.calls[ChatAnswerDraft] == 1
+    assert "■" not in out.answer and out.answer.endswith("해당 화면으로 이동할게요.")
+
+
+def test_other_outcomes_never_use_the_form() -> None:
+    out, _, _ = one(outcome_result("empty", "없어요."))
+    assert out.outcome == "empty" and "■" not in out.answer
 
 
 # ---------------------------------------------------------------------------- 데모 LLM
 
-DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin",
+DEMO_IDS = {"site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats", "part_extreme", "part_mates",
             "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals", "review_queue",
-            "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary"}
+            "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome"}
 PLAN = load_demo_plan()
 DATE_PLACEHOLDER = "2026-11-10"  # 데모 규칙의 date_* 인자 자리(YYYY-MM-DD)
 
@@ -591,6 +689,74 @@ def test_demo_plan_routes_the_new_part_and_ontology_skills(question: str, expect
     """부품 통계·출처와 온톨로지 용어·규칙 질문은 새 스킬로 간다(기존 규칙보다 앞의 구체적인 규칙). 인자는 순서와 무관하게 비교한다."""
     plan = demo_plan(question)
     assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("현재 볼트 중에 가장 긴 볼트가 뭐야?", [("part_extreme", {"term": "볼트", "prop_key": "길이"})]),
+    ("제일 짧은 볼트 알려줘", [("part_extreme", {"term": "볼트", "prop_key": "길이", "direction": "min"})]),
+    ("육각볼트 중에 제일 짧은 거", [("part_extreme", {"term": "육각볼트", "prop_key": "길이", "direction": "min"})]),
+    ("볼트 중에 가장 긴 순서로 2개 알려줘", [("part_extreme", {"term": "볼트", "prop_key": "길이", "limit": "2"})]),
+    ("지름이 제일 큰 너트가 뭐야?", [("part_extreme", {"term": "너트", "prop_key": "지름"})]),
+    ("와셔 중에 가장 얇은 거 알려줘", [("part_extreme", {"term": "와셔", "prop_key": "두께", "direction": "min"})]),
+])
+def test_demo_plan_routes_extreme_questions_to_part_extreme(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """가장·제일·최대·최소·상위 N + 클래스 + 속성 말은 part_stats·ontology_search의 '뭐야'보다 먼저 part_extreme으로 간다(KAN-130 S5)."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question", [
+    "M8 볼트 중에 가장 긴 것 알려줘",  # 조건(criteria)은 데모 문법으로 만들 수 없어 건너뛴다(조건을 빼고 답하면 질문과 다른 답이 된다)
+    "가장 긴 거 알려줘",  # 클래스가 없다
+    "그중 제일 긴 거는?",  # 직전 답 안에서 고르는 말은 극값 스킬이 아니다
+    "가장 최근에 올린 검토 대기 건 알려줘",  # 속성 말이 없다
+])
+def test_demo_plan_skips_part_extreme_when_the_question_is_not_a_plain_extreme(question: str) -> None:
+    assert "part_extreme" not in [c.skill_id for c in demo_plan(question).calls]
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("M8 규격을 가지는 체결부품 보여줘", [("parts_list", {"q": "M8", "class_code": "Fastener"})]),
+    ("체결 부품 목록 보여줘", [("parts_list", {"class_code": "Fastener"})]),
+    ("체결부품 몇 개야?", [("parts_list", {"class_code": "체결부품"})]),
+    ("M8 체결부품 몇 개야?", [("parts_list", {"q": "M8", "class_code": "체결부품"})]),
+])
+def test_demo_plan_routes_family_class_questions_to_parts_list(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """계열이 여럿인 상위 분류(체결부품)의 목록·개수는 parts_list로 간다. 규격 말은 검색어 q다(데모 문법은 criteria를 만들 수 없다). KAN-130 S10."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("P-00000000004랑 맞는 너트 알려줘", [("part_mates", {"part_no": "P-00000000004", "partner_term": "너트"})]),
+    ("P-00000000001에 맞는 너트랑 와셔 알려줘", [("part_mates", {"part_no": "P-00000000001"})]),  # 짝 분류를 둘 말하면 정하지 않는다(모든 짝 분류)
+    ("P-00000000003과 짝인 부품 알려줘", [("part_mates", {"part_no": "P-00000000003"})]),
+    ("P-00000000001에 맞는 육각너트 알려줘", [("part_mates", {"part_no": "P-00000000001", "partner_term": "육각너트"})]),
+    ("볼트에 맞는 너트 알려줘", [("part_mates", {"term": "볼트", "partner_term": "너트"})]),
+    ("너트에 맞는 와셔는?", [("part_mates", {"term": "너트", "partner_term": "와셔"})]),
+    # 개관(KAN-130 S9): 기준 부품 없이 짝이 있는지 묻는다. 짝 말 뒤의 클래스 이름 둘이 term·partner_term이다
+    ("현재 짝을 이루는 와셔와 볼트가 있을까?", [("part_mates", {"term": "와셔", "partner_term": "볼트"})]),
+    ("짝인 볼트와 너트 보여줘", [("part_mates", {"term": "볼트", "partner_term": "너트"})]),
+])
+def test_demo_plan_routes_mate_questions_to_part_mates(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """품번(또는 클래스)과 짝 말(맞는·짝·호환)이 함께 있으면 part_mates다(KAN-130 S7)."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+def test_demo_plan_fills_the_mate_part_from_the_screen_context_or_history() -> None:
+    history = [{"question": "P-00000000002 상세 알려줘", "skill_ids": ["part_detail"], "references": [{"kind": "part", "value": "P-00000000002"}]}]
+    assert args_of(demo_plan("이 부품에 맞는 와셔는?", history)) == [("part_mates", {"part_no": "P-00000000002", "partner_term": "와셔"})]
+
+
+@pytest.mark.parametrize("question", [
+    "M8 볼트 짝을 이루는 와셔와 너트",  # 개관 규칙도 규격 말이 있으면 건너뛴다(규격을 빼면 질문과 다른 답이다)
+    "M8 볼트에 맞는 너트와 와셔 알려줘",  # 규격 조건(criteria)은 데모 문법으로 만들 수 없어 클래스 규칙은 건너뛴다(규격을 빼고 답하면 질문과 다른 답이다)
+    "맞는 너트 알려줘",  # 기준이 없다
+    "P-00000000001 상세 알려줘",  # 짝 말이 없다
+])
+def test_demo_plan_skips_part_mates_when_the_question_is_not_a_plain_mate_question(question: str) -> None:
+    assert "part_mates" not in [c.skill_id for c in demo_plan(question).calls]
 
 
 @pytest.mark.parametrize("question, skill", [
@@ -666,19 +832,19 @@ def test_demo_plan_skips_skills_missing_from_the_catalog() -> None:
 
 
 @pytest.mark.parametrize("question, expected, nav", [
-    ("오류 해결 필요한 건 보여줘", [("review_queue", {"groups": ["blocked"]})], False),
+    ("오류 해결 필요한 건 보여줘", [("review_queue", {"groups": ["blocked"]})], True),
     ("오류 해결 필요 건 화면에서 보여줘", [("review_queue", {"groups": ["blocked"]})], True),
-    ("클래스 지정 필요 건 보여줘", [("review_queue", {"groups": ["class_pending"]})], False),
+    ("클래스 지정 필요 건 보여줘", [("review_queue", {"groups": ["class_pending"]})], True),
     ("클래스 지정 필요한 HexBolt 건 화면으로 이동해줘", [("review_queue", {"groups": ["class_pending"], "class_code": "HexBolt"})], True),
     ("분류 불확실한 검토 대기 알려줘", [("review_queue", {"groups": ["class_pending"]})], False),
     ("저장분 있는 건 알려줘", [("review_queue", {"groups": ["pending_edits"]})], False),
-    ("에이전트 승인 건 보여줘", [("review_queue", {"groups": ["agent_approved"]})], False),
-    ("기존 품번 연결 필요한 건 보여줘", [("review_queue", {"groups": ["link_required"]})], False),
-    ("승인 가능 건 보여줘", [("review_queue", {"groups": ["approvable"]})], False),
+    ("에이전트 승인 건 보여줘", [("review_queue", {"groups": ["agent_approved"]})], True),
+    ("기존 품번 연결 필요한 건 보여줘", [("review_queue", {"groups": ["link_required"]})], True),
+    ("승인 가능 건 보여줘", [("review_queue", {"groups": ["approvable"]})], True),
     ("검토 대기 알려줘", [("review_queue", {})], False),  # 묶음 말이 없으면 조건 없음
 ])
 def test_demo_plan_turns_queue_group_words_into_a_condition(question: str, expected: list[tuple[str, dict[str, Any]]], nav: bool) -> None:
-    """묶음 말이 groups로 간다(조건 검색). 화면·이동 말이 함께 있을 때만 wants_navigation이 켜진다(open_screen이 아니라 같은 호출)."""
+    """묶음 말이 groups로 간다(조건 검색). "보여줘"·화면·이동 말이 있을 때 wants_navigation이 켜진다(KAN-130: 알려줘=조회, 보여줘=이동. open_screen이 아니라 같은 호출)."""
     plan = demo_plan(question)
     assert args_of(plan) == expected and plan.wants_navigation is nav
 
@@ -751,7 +917,11 @@ def test_demo_plan_args_fit_the_default_skills_input_schemas() -> None:
     for rule in PLAN.rules:
         schema = reg.get(rule.skill_id).spec.input_schema
         lists = {n: [f"x{i}" for i in range(spec.min)] for n, spec in rule.require_list.items()}  # 목록 인자는 min개 값이 잡힌 경우
-        base = {**rule.args, **lists, **{n: "x" for n in (*rule.require, *rule.optional) if not n.startswith("date_")}}
+        placeholder = {n: ("1" if schema.model_fields[n].annotation is int else "x") for n in (*rule.require, *rule.optional) if n in schema.model_fields}  # 정수 인자는 숫자 말
+        base = {**rule.args, **lists, **{n: v for n, v in placeholder.items() if not n.startswith("date_")}}
+        for name, words in rule.choices.items():  # 필수 인자를 choices로 채우는 규칙(part_extreme의 prop_key)은 첫 값이 잡힌 경우
+            if schema.model_fields[name].is_required():
+                base.setdefault(name, next(iter(words.values())))
         schema.model_validate(base)
         for name in (n for n in rule.optional if n.startswith("date_")):  # 날짜 인자는 YYYY-MM-DD여야 한다
             schema.model_validate({**base, name: DATE_PLACEHOLDER})

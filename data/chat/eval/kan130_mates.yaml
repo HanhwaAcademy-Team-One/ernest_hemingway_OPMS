@@ -1,0 +1,101 @@
+# 챗봇 평가 문항: 짝 부품 (KAN-130 S7, part_mates)
+#
+# - "P-00000000001랑 맞는 너트 알려줘", "M8 볼트에 맞는 너트와 와셔 보여줘", "이 볼트에 맞는 와셔는?"처럼 기준 부품(품번 또는 규격)과 맞물리는 상대 분류의
+#   등록 부품을 묻는 질문이다. 짝인지는 온톨로지 짝 규칙(mates_with: 나사 규격이 같고 볼트↔너트는 피치도 같다)을 코드가 판정한다. LLM은 기준·짝 분류만 고른다.
+# - 형식과 값의 뜻은 site.yaml의 머리말과 같다. 데모 상태의 등록 부품은 볼트 세 건뿐이다(data/seed/parts.yaml):
+#   P-00000000001(HexBolt, M8, 피치 1.25), P-00000000002(HexBolt, M10, 피치 1.5), P-00000000003(HexFlangeBolt, M8, 피치 1.25).
+#   너트·와셔는 한 건도 없어서(data/demo_seed에 너트·와셔가 들어오기 전) 맞는 부품이 나오는 found 문항은 없다(개관 문항도 같다). 짝 판정 넷(맞음·어긋남·알 수 없음·무관)과
+#   found 모양(상세 양식 포함)은 tests/unit/test_chat_skills_part_mates.py가 너트·와셔가 있는 가짜 읽기 통로로 확인한다.
+# - 계획이 맞는지는 oracle이 고정하고(가짜 LLM이 그대로 낸다), 실제 LLM은 eval/chat_eval.py로 사용자가 돌린다.
+
+cases:
+  # ---------------------------------------------------------------- 품번 기준
+  - id: mates-part-nut-none-registered
+    questions: ["P-00000000001랑 맞는 너트 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {part_no: "P-00000000001", partner_term: 너트}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["data/seed/parts.yaml: 데모 상태에는 너트 등록 부품이 없다. 맞는 너트가 아직 등록돼 있지 않다고 답한다(없는 짝을 지어내지 않는다)"]
+
+  - id: mates-part-all-partner-classes
+    questions: ["P-00000000003랑 짝인 부품 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {part_no: "P-00000000003"}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["짝 분류를 말하지 않으면 규칙이 가리키는 모든 분류(너트·와셔)를 본다. 데모 상태에는 둘 다 등록된 부품이 없다"]
+
+  - id: mates-context-this-bolt-washer
+    context: {screen: part, id: "P-00000000002"}
+    questions: ["이 볼트에 맞는 와셔는?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {part_no: "P-00000000002", partner_term: 와셔}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["지금 보는 부품(P-00000000002) 화면의 품번을 기준으로 쓴다(chat_plan 규칙 18·21). 데모 상태에는 와셔 등록 부품이 없다"]
+
+  - id: mates-part-not-found
+    questions: ["P-00000009999랑 맞는 너트 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {part_no: "P-00000009999", partner_term: 너트}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["등록되지 않은 품번이라 기준 부품을 읽을 수 없다. 품번을 확인하라고 답한다"]
+
+  - id: mates-partner-class-is-not-a-mate
+    questions: ["P-00000000001이랑 맞는 볼트 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {part_no: "P-00000000001", partner_term: 볼트}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["짝 규칙(ontology/rules.yaml)에서 볼트의 짝 분류는 너트·와셔다. 볼트끼리는 짝이 아니라고 알린다"]
+
+  # ---------------------------------------------------------------- 규격 기준(값 집합)
+  - id: mates-spec-m8-bolt-show
+    questions: ["M8 볼트에 맞는 너트와 와셔 보여줘"]
+    oracle:
+      - intent: skills
+        wants_navigation: true
+        calls:
+          - skill_id: part_mates
+            args: {term: 볼트, criteria: [{property: 나사 규격, value: M8}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["사용자 요구 KAN-130: 'M8 볼트에 맞는 너트와 와셔 보여줘'. M8 볼트(P-00000000001·P-00000000003)는 피치가 모두 1.25라 한 규격으로 정해지지만 너트·와셔 등록 부품이 없다",
+            "'보여줘'는 이동 요청이지만 짝 부품 목록은 분류 필터로 정확히 담을 수 없어 링크는 버튼으로만 둔다(exact_link false)"]
+
+  - id: mates-spec-two-conditions
+    questions: ["M8 SUS304 볼트 짝 부품 알려줘"]
+    oracle:
+      - intent: skills
+        wants_navigation: false
+        calls:
+          - skill_id: part_mates
+            args: {term: 볼트, criteria: [{property: 나사 규격, value: M8}, {property: 재질, value: SUS304}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["data/seed/parts.yaml: M8·SUS304 볼트는 P-00000000001·P-00000000003(피치 1.25). 규격이 하나로 정해져 너트·와셔를 찾지만 등록 부품이 없다"]
+
+  - id: mates-spec-needs-narrowing
+    questions: ["볼트랑 맞는 너트 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {term: 볼트, partner_term: 너트}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["볼트에는 나사 규격이 M8·M10 두 가지가 있어 기준을 하나로 정할 수 없지만, 규격 조건 없이 클래스만 말했으므로 되묻지 않고 개관 모드로 답한다(KAN-130 S9). 데모 상태에는 너트가 한 건도 없어 짝이 있는 규격이 없다고 답한다"]
+
+  # ---------------------------------------------------------------- 개관(기준 부품 없이 짝이 있는지 묻는다, KAN-130 S9)
+  - id: mates-overview-washer-and-bolt
+    questions: ["현재 짝을 이루는 와셔와 볼트가 있을까?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_mates, args: {term: 와셔, partner_term: 볼트}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["사용자 요구 KAN-130: 기준 부품 없이 짝을 묻는 말은 term(와셔)과 partner_term(볼트)만 넣고 criteria는 넣지 않는다(chat_plan 규칙 21). 서버가 규격별로 양쪽에 등록된 부품이 있는 규격만 개관한다. 데모 상태에는 와셔가 한 건도 없어 empty로 답한다(짝이 있는 모양은 단위 시험이 확인한다)"]
+
+  - id: mates-overview-bolt-and-nut-show
+    questions: ["짝인 볼트와 너트 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_mates, args: {term: 볼트, partner_term: 너트}}]}
+    expect: {skill_ids: [part_mates], outcome: empty}
+    basis: ["개관 질문에 '보여줘'가 있어도 링크가 맞는 부품만 담지 못하는 화면(exact_link false)이라 바로 이동하지 않고 답한다. 데모 상태에는 너트가 없어 empty"]
+
+  # ---------------------------------------------------------------- 기준을 알 수 없는 질문
+  - id: mates-no-base-clarify
+    questions: ["맞는 너트 알려줘"]
+    oracle:
+      - {intent: clarify, wants_navigation: false, calls: []}
+    expect: {skill_ids: [], outcome: ambiguous}
+    basis: ["기준 부품(품번)도 규격도 말하지 않아 무엇에 맞는 너트인지 알 수 없다. 추측하지 않고 되묻는다(chat_plan 규칙 21)"]

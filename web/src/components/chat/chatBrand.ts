@@ -2,7 +2,7 @@
 // 이름의 원본은 서버 chat_settings.yaml의 agent_name이다. 두 값이 같은지는 tests/unit/test_chat_settings.py가 이 파일을 읽어 맞춰 본다
 // (이름을 바꿀 때는 두 곳을 함께 바꾼다).
 
-export const CHAT_AGENT_NAME = '다랑이';
+export const CHAT_AGENT_NAME = '마놀리';
 
 const HANGUL_FIRST = 0xac00;
 const HANGUL_LAST = 0xd7a3;

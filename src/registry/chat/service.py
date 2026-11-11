@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import re
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -21,10 +22,11 @@ from typing import Literal, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from registry.chat.answering import (
-    Answer, CodeAnswer, ambiguous_answer, answer_found, clarify_answer, empty_answer, error_answer,
+    Answer, CodeAnswer, ambiguous_answer, answer_found, clarify_answer, empty_answer, error_answer, form_answer,
     navigation_ambiguous_answer, pick_suggestions, plan_failed_answer, policy_id, policy_source, talk_answer,
     timeout_answer,
 )
+from registry.chat.context import ResolvedContext, resolve_context
 from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
 from registry.chat.planning import PlanFailed, SkillCall, plan_question
 from registry.chat.settings import ChatSettings
@@ -97,7 +99,8 @@ class Merged:
     empty_reasons: list[str | None] = field(default_factory=list)
     ambiguous_reasons: list[str | None] = field(default_factory=list)
     error_reasons: list[str | None] = field(default_factory=list)
-    headline: str | None = None  # found 결과 중 처음으로 헤드라인이 있는 스킬의 것(코드 문장의 첫 줄)
+    headline: str | None = None  # found 결과 중 처음으로 헤드라인이 있는 스킬의 것(코드 문장의 첫 줄). 양식 있는 결과가 있으면 그중에서만 고른다
+    details: list[str] = field(default_factory=list)  # 양식이 있는 found 결과의 상세 블록(스킬 순서대로 이어 붙인 것, 같은 블록은 한 번)
 
 
 def merge_outcome(outcomes: Sequence[str]) -> Literal["found", "empty", "ambiguous", "error"]:
@@ -109,11 +112,23 @@ def merge_outcome(outcomes: Sequence[str]) -> Literal["found", "empty", "ambiguo
     return "ambiguous" if "ambiguous" in outcomes else "empty"
 
 
+def pick_headline(results: Sequence[SkillResult]) -> tuple[str | None, list[str]]:
+    """(첫 줄 결론, 상세 블록들). 양식이 있는(detail이 있는) found 결과가 하나라도 있으면 양식 쪽만 쓴다:
+    블록은 그 결과들의 것을 스킬 순서대로 이어 붙이고(같은 블록은 한 번), 헤드라인은 그중 처음으로 있는 것이다.
+    양식 없는 결과의 헤드라인은 쓰지 않는다(섞여도 답의 머리말이 양식 쪽 내용과 어긋나지 않게). 양식이 하나도 없으면 기존대로
+    found 결과 중 처음으로 헤드라인이 있는 것이다."""
+    found = [r for r in results if r.outcome == "found"]
+    formed = [r for r in found if r.detail]
+    if formed:
+        return next((r.headline for r in formed if r.headline), None), list(dict.fromkeys(b for r in formed for b in r.detail))
+    return next((r.headline for r in found if r.headline), None), []
+
+
 def merge_results(results: Sequence[SkillResult]) -> Merged:
     """facts·tables·references·links·sources·warnings를 합치고(중복 제거) outcome을 정한다.
 
     일부만 error이고 결과가 있으면(found 외에 empty·ambiguous 포함) PARTIAL_FAILURE 경고를 붙인다.
-    출처는 source_id가 같으면 처음 것을 쓴다.
+    출처는 source_id가 같으면 처음 것을 쓴다. 상세 양식 블록과 헤드라인은 pick_headline의 규칙이다.
     """
     outcome = merge_outcome([r.outcome for r in results])
     partial = outcome != "error" and any(r.outcome == "error" for r in results)
@@ -121,6 +136,7 @@ def merge_results(results: Sequence[SkillResult]) -> Merged:
     warnings = dedupe(w for r in results for w in r.warnings)
     if partial:
         warnings.append(ChatWarning(code="PARTIAL_FAILURE", message=PARTIAL_FAILURE_MESSAGE))
+    headline, details = pick_headline(results)
     return Merged(
         outcome=outcome, facts=dedupe(f for r in results for f in r.facts), tables=dedupe(t for r in results for t in r.tables),
         references=dedupe(x for r in results for x in r.references)[:CHAT_REFERENCES_MAX],
@@ -128,10 +144,24 @@ def merge_results(results: Sequence[SkillResult]) -> Merged:
         empty_reasons=[r.reason for r in results if r.outcome == "empty"],
         ambiguous_reasons=[r.reason for r in results if r.outcome == "ambiguous"],
         error_reasons=[r.reason for r in results if r.outcome == "error"],
-        headline=next((r.headline for r in results if r.outcome == "found" and r.headline), None))
+        headline=headline, details=details)
 
 
 # ---------------------------------------------------------------------------- 이동(순수 함수)
+
+# '알려줘=조회, 보여줘=이동'(KAN-130). 계획(LLM)이 wants_navigation을 정하되 코드가 다시 검증한다: 이동을 뜻하는 말이 질문에 없으면 끄고,
+# 이동하지 말라는 말(부정)이 있으면 끈다. 켜는 쪽(질문에 말이 없는데 이동)으로는 절대 바꾸지 않는다.
+MOVE_WORDS = re.compile(r"열어|열기|열고|이동|넘어가|(?<![가-힣])가\s*줘|(?<![가-힣])가자|띄워|보여|보기|보이게")
+NO_MOVE_WORDS = re.compile(r"이동\S{0,3}\s*(?:하지|안|말|없이|않)|(?:열|띄우|보여주|가)지\s*(?:말|마)|조회만|답만|말로만|(?:화면|페이지|탭)\S{0,3}\s*(?:열지|없이|말고)")
+
+
+def confirm_navigation(question: str, wants_navigation: bool) -> bool:
+    """계획이 낸 이동 의도를 코드가 확인한다. 이동을 뜻하는 말(보여줘·열어줘·띄워줘·이동해줘 …)이 질문에 있고 이동을 막는 말
+    ("이동하지 말고", "조회만")이 없을 때만 참이다. '알려줘'만 있는 질문은 조회라 계획이 참이라 해도 거짓이다."""
+    if not wants_navigation:
+        return False
+    return MOVE_WORDS.search(question) is not None and NO_MOVE_WORDS.search(question) is None
+
 
 def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
     return dedupe(link.target for link in links)
@@ -140,11 +170,19 @@ def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
 def navigation_links(calls: Sequence[SkillCall], results: Sequence[SkillResult], links: Sequence[ChatLink],
                      wants_navigation: bool) -> list[ChatLink]:
     """바로 이동을 정할 때 보는 링크. 이동 요청이 있고 open_screen을 불렀으면 open_screen이 만든 링크만이다
-    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외에는 병합한 링크 전체다."""
-    if not wants_navigation or all(call.skill_id != OPEN_SCREEN_SKILL_ID for call in calls):
+    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외 이동 요청은 스킬 결과가 알리는 값으로 정한다(KAN-130 S11):
+    링크가 물은 내역을 화면이 정확히 보이는가(SkillResult.exact_link)다. 링크를 낸 결과 중 하나라도 정확하지 않으면(속성별 분포·두 부품 비교처럼
+    화면이 표현하지 못하는 조건이 걸렸다) 이동하지 않고 빈 목록이라 답과 버튼만 둔다. 모두 정확하면 그 링크들이고, 대상이 둘 이상이면
+    서비스가 되묻는다. 이동 요청이 없으면 병합한 링크 전체다."""
+    if not wants_navigation:
         return list(links)
-    return dedupe(link for call, result in zip(calls, results, strict=True)
-                  if call.skill_id == OPEN_SCREEN_SKILL_ID for link in result.links)
+    pairs = list(zip(calls, results, strict=True))
+    if any(call.skill_id == OPEN_SCREEN_SKILL_ID for call, _ in pairs):
+        return dedupe(link for call, result in pairs if call.skill_id == OPEN_SCREEN_SKILL_ID for link in result.links)
+    contributing = [result for _, result in pairs if result.links]
+    if not all(result.exact_link for result in contributing):
+        return []
+    return dedupe(link for result in contributing for link in result.links)
 
 
 def decide_navigation(outcome: ChatOutcome, wants_navigation: bool,
@@ -190,9 +228,26 @@ class ChatService:
 
     # ---- 흐름
 
-    def _ask(self, body: ChatAskIn) -> ChatAskOut:
+    def _resolve_context(self, body: ChatAskIn) -> ResolvedContext | None:
+        """웹이 보낸 화면 컨텍스트의 id를 읽기 통로로 확인한다. 못 찾거나 읽기에 실패하면 None(컨텍스트 없이 묻는 것과 같다).
+        컨텍스트는 사용자 입력과 같은 신뢰 수준이라 확인 전에는 계획에 싣지 않는다."""
+        if body.context is None:
+            return None
+        skills = self.settings.skills
         try:
-            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks(), now=self.clock())
+            return run_with_timeout(lambda: resolve_context(self.source, body.context, scan_rows=skills.filter_scan_rows),
+                                    skills.default_timeout_seconds)
+        except SkillTimedOut:
+            log.warning("화면 컨텍스트 확인이 제한 시간(%.1f초)을 넘었다", skills.default_timeout_seconds)
+        except Exception as exc:  # 저장소 장애는 resolve_context가 처리하고, 여기는 예상 밖 예외의 마지막 방어선이다
+            log.warning("화면 컨텍스트 확인 중 예외: %s", type(exc).__name__)
+        return None
+
+    def _ask(self, body: ChatAskIn) -> ChatAskOut:
+        context = self._resolve_context(body)
+        try:
+            plan = plan_question(self.llm, self.registry, self.settings, body, callbacks=self.tracer.callbacks(), now=self.clock(),
+                                 context=context)
         except PlanFailed:
             return self._respond("error", self._code(plan_failed_answer()), [])
         except Exception as exc:  # 모델 호출 실패(타임아웃·연결·거부). 종류만 남긴다
@@ -206,8 +261,9 @@ class ChatService:
         skill_ids = list(dict.fromkeys(c.skill_id for c in plan.calls))
         results = [self._run_skill(call) for call in plan.calls]
         merged = merge_results(results)
-        choices = navigation_links(plan.calls, results, merged.links, plan.wants_navigation)
-        navigate, ask_again = decide_navigation(merged.outcome, plan.wants_navigation, choices)
+        wants_navigation = confirm_navigation(body.question, plan.wants_navigation)
+        choices = navigation_links(plan.calls, results, merged.links, wants_navigation)
+        navigate, ask_again = decide_navigation(merged.outcome, wants_navigation, choices)
         outcome: ChatOutcome = "ambiguous" if ask_again else merged.outcome
         answer = self._answer(body, merged, choices if ask_again else [], navigate is not None)
         return self._respond(outcome, answer, skill_ids, merged, navigate)
@@ -222,8 +278,11 @@ class ChatService:
         if choices:
             return self._code(navigation_ambiguous_answer([link.label for link in choices],
                                                           self.settings.call.answer_preview_facts))
+        if merged.outcome == "found" and merged.details and not navigating:
+            # 양식이 있는 결과: LLM 없이 코드가 headline + 상세 블록으로 조립한다. 바로 이동하는 답은 화면이 상세를 보이므로 한두 줄 요약(아래 경로)
+            return form_answer(self.settings.call, merged.facts, merged.tables, merged.links, merged.headline, merged.details)
         if merged.outcome == "found":
-            return answer_found(self.llm, self.settings, body.question, merged.facts, merged.tables,
+            return answer_found(self.llm, self._answer_settings(navigating), body.question, merged.facts, merged.tables,
                                 [] if navigating else merged.links, self.tracer.callbacks(), merged.headline)
         if merged.outcome == "error":
             return self._code(error_answer(merged.error_reasons))
@@ -231,6 +290,15 @@ class ChatService:
             return self._code(ambiguous_answer(merged.ambiguous_reasons, merged.partial, merged.tables,
                                                self.settings.call.answer_preview_rows))
         return self._code(empty_answer(merged.empty_reasons, merged.partial))
+
+    def _answer_settings(self, navigating: bool) -> ChatSettings:
+        """바로 이동하는 답은 한두 줄 요약이다(KAN-130): 이동한 화면이 상세를 보이므로 미리 보기 한도를 settings.call.navigate_*로 줄인다."""
+        if not navigating:
+            return self.settings
+        call = self.settings.call
+        shorter = call.model_copy(update={"answer_preview_facts": min(call.answer_preview_facts, call.navigate_preview_facts),
+                                          "answer_preview_rows": min(call.answer_preview_rows, call.navigate_preview_rows)})
+        return self.settings.model_copy(update={"call": shorter})
 
     # ---- 스킬 실행
 
@@ -243,7 +311,16 @@ class ChatService:
                            preview_rows=self.settings.call.answer_preview_rows, preview_facts=self.settings.call.answer_preview_facts,
                            history_scan_reviews=self.settings.skills.history_scan_reviews,
                            relation_max_depth=self.settings.skills.relation_max_depth,
-                           relation_max_nodes=self.settings.skills.relation_max_nodes)
+                           relation_max_nodes=self.settings.skills.relation_max_nodes,
+                           compare_max_parts=self.settings.skills.compare_max_parts,
+                           batch_max_parts=self.settings.skills.batch_max_parts,
+                           extreme_max_limit=self.settings.skills.extreme_max_limit,
+                           mates_scan_parts=self.settings.skills.mates_scan_parts,
+                           mates_max_shown=self.settings.skills.mates_max_shown,
+                           mates_overview_specs=self.settings.skills.mates_overview_specs,
+                           mates_overview_items=self.settings.skills.mates_overview_items,
+                           supplier_names=self.settings.skills.supplier_names,
+                           quote_max_chars=self.settings.skills.quote_max_chars)
         try:
             return run_with_timeout(lambda: self.registry.run(call.skill_id, call.args_json, ctx), timeout)
         except SkillTimedOut:
@@ -292,4 +369,4 @@ class ChatService:
             sources=sources, warnings=list(merged.warnings) if merged else [], environment=env)
 
 
-__all__ = ["ChatService", "Merged", "decide_navigation", "merge_outcome", "merge_results", "navigation_links", "run_with_timeout"]
+__all__ = ["ChatService", "Merged", "confirm_navigation", "decide_navigation", "merge_outcome", "merge_results", "navigation_links", "run_with_timeout"]

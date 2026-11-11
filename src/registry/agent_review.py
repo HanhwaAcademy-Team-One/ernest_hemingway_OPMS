@@ -6,7 +6,7 @@
 - payload의 allowed_actions·issues·duplicates는 lifecycle·decision·dedupe가 계산해 운영 DB에 저장한 값이다. 새로 판단하지 않고 묶는다
 - 이슈 사유의 짧은 이름은 issues.py 등록부에서 읽는다(이슈 코드를 늘리지 않는다). 이슈가 아닌 탈락 사유는 AGENT_REASONS에 둔다
 - 클래스·속성·개념 이름으로 분기하지 않는다(원칙 1). 핵심 속성은 후보의 matched 키로 본다
-- 확정 중복 없이 의심 후보만 있어도, 모든 후보가 다른 부품이라는 증거(상한 없음·같은 클래스·핵심 속성 충돌)가 있으면 신규다(CR-013-2, D36)
+- 확정 중복 없이 의심 후보만 있어도, 모든 후보가 다른 부품이라는 증거(상한 없음·협력사 품번 근거 아님·핵심 속성 충돌)가 있으면 신규다(CR-013-2, D39)
 - 규칙을 바꾸면 RULE_VERSION을 올린다. review_queue.group_of가 이 판정을 읽으면 배포 때 registry migrate review-queue --apply가 필요하다
 """
 
@@ -18,7 +18,7 @@ from typing import Any
 from registry.contracts import AgentAssessment, AgentReason
 from registry.issues import ISSUE_CODES
 
-RULE_VERSION = "2"  # 2: 의심 후보가 모두 다른 부품이면 신규(CR-013-2, D36)
+RULE_VERSION = "2"  # 2: 의심 후보가 모두 다른 부품이면 신규(CR-013-2, D39)
 
 FIRST_ROUND = 1  # 라운드는 1부터 센다(decision.current_round). 처음 검토하는 건의 라운드
 APPROVE = "approve"

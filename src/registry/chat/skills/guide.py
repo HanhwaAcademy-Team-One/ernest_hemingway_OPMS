@@ -7,13 +7,17 @@ DB를 읽지 않는다(ChatReadSource를 쓰지 않는다). 계획 LLM은 항목
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
-from registry.chat.guide_data import GUIDE_ITEMS_MAX, GuideData
+from registry.chat import form
+from registry.chat.guide_data import GUIDE_ITEMS_MAX, GuideData, GuideItem
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft
+from registry.chat.skills.formtools import compact
 from registry.chat.skills.labels import SCREEN_TITLES
 
 SKILL_ID = "site_guide"
@@ -22,6 +26,11 @@ DESCRIPTION = (
     "부품 등록 전체 순서, 챗봇으로 할 수 있는 것)를 사람이 검토한 문장으로 알려 준다. "
     "item_ids에 안내 항목 id를 최대 5개 고른다. 특정 검토 건·부품·문서의 실제 값은 이 스킬이 아니라 조회 스킬로 묻는다."
 )
+
+
+FAQ_ID_MARK = ".faq."  # 안내 로더(guide_data)가 문답 항목에 붙이는 id 모양: <page>.faq.<번호>
+FAQ_TITLE = "자주 묻는 질문"
+LIST_LINE = re.compile(r"^(?:• |\d+\. )")  # 안내 로더가 목록 줄에 붙이는 머리: 글머리(• ) 또는 번호(1. )
 
 
 def build_args_model(guide: GuideData) -> type[BaseModel]:
@@ -63,7 +72,56 @@ class SiteGuideSkill:
             draft.fact(item.title, item.text, sid)
             if item.screen is not None:
                 draft.link(item.screen, f"{SCREEN_TITLES[item.screen]} 화면 열기")
-        return draft.finish()
+        items = [self._guide.items[item_id] for item_id in wanted]
+        return draft.finish(headline=_headline(items), detail=guide_blocks(items, ctx.quote_max_chars))
 
 
-__all__ = ["SKILL_ID", "SiteGuideSkill", "build_args_model"]
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S14)
+
+
+def _headline(items: Sequence[GuideItem]) -> str:
+    """첫 줄: 항목이 하나면 그 제목, 여럿이면 일반 문장. 제목은 사람이 검토한 안내의 것이다."""
+    return f"{form.one_line(items[0].title)} 안내예요." if len(items) == 1 else "사이트 안내를 정리했어요."
+
+
+def _paragraphs(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """안내 문장 -> (머리글이 없는 문단의 줄들, [(머리글, 목록 줄들)]). 로더가 만드는 모양은 `머리글\n• 줄…`·`머리글\n1. 줄…`·평문 문단이다."""
+    lead: list[str] = []
+    headed: list[tuple[str, list[str]]] = []
+    for paragraph in text.split("\n\n"):
+        lines = [line for line in paragraph.split("\n") if line.strip()]
+        if len(lines) > 1 and LIST_LINE.match(lines[1]) and not LIST_LINE.match(lines[0]):
+            headed.append((lines[0], lines[1:]))
+        else:
+            lead.extend(lines)
+    return lead, headed
+
+
+def _item_blocks(item: GuideItem, quote: int | None) -> list[str]:
+    """항목 하나의 섹션들. 머리글이 하나뿐이면 항목 제목 아래 한 섹션(앞 문단 + 목록)이고, 여럿이면 문단 섹션 + 머리글마다 섹션이다."""
+    lead, headed = _paragraphs(item.text)
+    if len(headed) <= 1:
+        return [form.section(item.title, _clip([*lead, *(headed[0][1] if headed else [])], quote))]
+    return [form.section(item.title, _clip(lead, quote)), *(form.section(heading, _clip(lines, quote)) for heading, lines in headed)]
+
+
+def _clip(lines: Sequence[str], quote: int | None) -> list[str]:
+    """줄마다 길이를 줄인다. 목록 머리(• , 1. )는 줄 머리라 form이 글머리·번호를 그대로 둔다."""
+    return [form.one_line(line, quote) if not LIST_LINE.match(line) else _clip_list(line, quote) for line in lines]
+
+
+def _clip_list(line: str, quote: int | None) -> str:
+    head = LIST_LINE.match(line)
+    assert head is not None
+    return head.group(0) + form.one_line(line[head.end():], quote)
+
+
+def guide_blocks(items: Sequence[GuideItem], quote: int | None) -> list[str]:
+    """선택한 안내 항목들의 상세 양식: 항목마다 섹션(순서·방법은 `1. … 2. …`, 기능은 `• …` 줄)이고 문답은 `자주 묻는 질문` 섹션 하나에 질문 줄 + 답 줄로 모은다(맨 뒤).
+    안내 본문은 사람이 검토한 데이터라 그대로 옮기고, 줄 길이만 quote(ctx.quote_max_chars)로 줄인다. 섹션이 상한을 넘으면 서비스가 뒤쪽을 뺀다."""
+    plain = [item for item in items if FAQ_ID_MARK not in item.item_id]
+    faqs = [form.item(item.title, form.one_line(item.text, quote)) for item in items if FAQ_ID_MARK in item.item_id]
+    return compact([*(block for item in plain for block in _item_blocks(item, quote)), form.section(FAQ_TITLE, faqs)])
+
+
+__all__ = ["SKILL_ID", "SiteGuideSkill", "build_args_model", "guide_blocks"]

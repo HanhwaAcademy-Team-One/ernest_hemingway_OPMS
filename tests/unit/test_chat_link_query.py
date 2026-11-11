@@ -120,10 +120,14 @@ def test_filtered_example_carries_a_query_and_the_old_examples_still_validate() 
 # ---------------------------------------------------------------- 서버 허용 목록
 
 
-def test_screens_with_query_rules_are_exactly_review_queue_and_documents() -> None:
-    assert set(SCREEN_QUERY_RULES) == {"review_queue", "documents"}
+def test_screens_with_query_rules_are_exactly_the_filterable_list_screens() -> None:
+    """KAN-130: 화면이 URL 쿼리로 조건을 읽는 화면만 있다(검토 대기·처리 현황·등록 부품·온톨로지 제안, S14: 스키마 버전 상세의 탭). 스키마 버전 목록엔 필터가 없다."""
+    assert set(SCREEN_QUERY_RULES) == {"review_queue", "documents", "parts", "ontology_proposals", "ontology_version"}
     assert list(SCREEN_QUERY_RULES["review_queue"]) == ["tab", "group", "class", "order"]
     assert list(SCREEN_QUERY_RULES["documents"]) == ["status"]
+    assert list(SCREEN_QUERY_RULES["parts"]) == ["class", "q"]
+    assert list(SCREEN_QUERY_RULES["ontology_proposals"]) == ["status"]
+    assert list(SCREEN_QUERY_RULES["ontology_version"]) == ["tab"] and SCREEN_QUERY_RULES["ontology_version"]["tab"].values == frozenset({"summary", "schema"})
 
 
 def test_every_allowed_value_is_valid_in_the_contract() -> None:
@@ -182,7 +186,9 @@ def test_build_query_keeps_declared_key_order_and_skips_none() -> None:
     ("review_queue", {"class": "Hex Bolt"}), ("review_queue", {"class": ""}), ("review_queue", {"class": "x" * 65}),
     ("review_queue", {"group": "blocked", "evil": "x"}),                          # 일부만 싣지 않는다(모르는 키가 있으면 전부 None)
     ("documents", {"status": "needs_review"}), ("documents", {"group": "blocked"}),
-    ("parts", {"class": "HexBolt"}), ("review", {"group": "blocked"}),            # 조건을 읽지 않는 화면
+    ("ontology_versions", {"status": "draft"}), ("review", {"group": "blocked"}),   # 조건을 읽지 않는 화면
+    ("parts", {"class": "Hex Bolt"}), ("parts", {"q": "육각"}), ("parts", {"q": "M 8"}), ("parts", {"q": "x" * 65}), ("parts", {"status": "x"}),
+    ("ontology_proposals", {"status": "applied"}), ("ontology_proposals", {"status": "queued"}),  # 상태 칩에 없는 상태
 ])
 def test_build_query_refuses_anything_outside_the_allow_list(screen: Any, pairs: dict[str, str | None]) -> None:
     assert build_query(screen, pairs) is None
@@ -298,9 +304,13 @@ def test_review_queue_exactly_one_match_with_an_unrepresentable_condition_still_
     assert [(t[0], t[1], t[2]) for t in targets(result)] == [("review", f"01JQ{1:022d}", None)]
 
 
-def test_review_queue_empty_has_no_link() -> None:
+def test_review_queue_empty_links_the_filtered_screen() -> None:
+    """비어 있어도 화면 필터로 다 표현되는 조건이면 그 (비어 있는) 필터 화면이 질문의 내용이라 링크를 낸다(KAN-130 S11)."""
     result = run("review_queue", {"group": "blocked"}, queue(_qdoc(2, group="class_pending")))
-    assert result.outcome == "empty" and not result.links
+    assert result.outcome == "empty" and [(l.target.screen, l.target.query) for l in result.links] == [("review_queue", {"group": "blocked"})]
+    assert result.exact_link is True
+    code_filtered = run("review_queue", {"has_duplicate_candidates": True}, queue(_qdoc(2, group="class_pending")))
+    assert code_filtered.outcome == "empty" and code_filtered.exact_link is False  # 코드가 거른 조건은 화면이 못 걸어 이동하지 않는다
 
 
 def test_review_queue_queries_always_pass_the_contract_validation() -> None:
@@ -373,11 +383,11 @@ def test_service_navigates_to_the_filtered_queue_screen() -> None:
 
 @pytest.mark.usefixtures("chat_schemas")
 def test_service_asks_back_when_a_filtered_link_and_a_plain_link_are_both_candidates() -> None:
-    """query가 다른 두 목록 링크는 서로 다른 target이다: 이동 요청이 있어도 하나로 정할 수 없으면 되묻는다(추측으로 고르지 않는다)."""
+    """query가 다른 두 목록 링크가 모두 정확하면 서로 다른 target이다: 이동 요청이 있어도 하나로 정할 수 없으면 되묻는다(추측으로 고르지 않는다)."""
     source = queue(_qdoc(1, group="blocked"), _qdoc(2, group="blocked"), _qdoc(3, group="class_pending"))
-    plan = plan_of(calls=[("review_queue", '{"group": "blocked"}'), ("review_queue", '{"proposal_exclude": ["ready"]}')], nav=True)
+    plan = plan_of(calls=[("review_queue", '{"group": "blocked"}'), ("review_queue", '{"group": "class_pending"}')], nav=True)
     llm = FakeLLM({ChatPlan: [plan], ChatAnswerDraft: [draft_of("어느 화면으로 갈까요?")]})
     out = ChatService(registry, chat_settings(), llm, source, clock=lambda: NOW).ask(  # type: ignore[arg-type]
-        c.ChatAskIn(question="오류 해결 필요 건이랑 전체 보여줘"))
+        c.ChatAskIn(question="오류 해결 필요 건이랑 클래스 지정 필요 건 보여줘"))
     assert out.navigate is None and out.outcome == "ambiguous"
-    assert sorted(str(link.target.query) for link in out.links) == ["None", "{'group': 'blocked'}"]
+    assert sorted(str(link.target.query) for link in out.links) == ["{'group': 'blocked'}", "{'group': 'class_pending'}"]

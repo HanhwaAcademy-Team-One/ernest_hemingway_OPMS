@@ -148,6 +148,21 @@ class ProductRepo(Protocol):
         '넘침'을 안다). values는 _view와 같이 메타 필드를 뺀다. created_at은 표시 문자열, created_ms는 정렬용 epoch 밀리초(없으면 None).
         일치·점수 판단은 하지 않는다(part_search가 한다). 시한을 건 구현은 넘으면 SearchTimedOut(B2-FIX-B)."""
 
+    # ---- 챗봇 읽기(KAN-130). 모두 읽기 전용이고 협력사 품번 값은 읽지 않는다(개수만)
+    def value_counts(self, class_codes: list[str], prop_key: str) -> list[tuple[Any, int]]:
+        """[(값, 부품 수)]. class_codes 안 품목을 속성 하나의 값으로 묶어 센다(Neo4j GROUP BY 한 번). 값이 없는 품목은 값이 None인
+        묶음 하나다. 순서는 정하지 않는다(호출하는 쪽이 정렬). prop_key는 호출하는 쪽이 스냅샷의 검색 칸으로 확인한 키다."""
+
+    def get_part_details(self, part_nos: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """get_part_detail을 여러 품번에 한 번에. {part_no: 상세 dict}이고 없는 품번은 키가 없다(같은 모양, 한 읽기 트랜잭션)."""
+
+    def part_nos_created_by(self, review_id: str) -> list[str]:
+        """그 검토 건이 신규로 만든 품목의 품번(created_by_review 일치, 품번순). 연결(link)만 한 검토 건이면 빈 목록."""
+
+    def supplier_part_counts(self) -> list[dict[str, Any]]:
+        """[{supplier, name, supplier_part_count, part_count}] 협력사 코드순. 협력사에 연결된 협력사 품번 수와 그 품번이 가리키는
+        서로 다른 우리 품번 수. 협력사 품번 값은 담지 않는다."""
+
 
 class ReservationWindowFull(RuntimeError):
     """순번부터 RESERVE_SCAN_WINDOW개 번호가 모두 예약돼 있다(:Sequence 손상). 예약하지 않고 트랜잭션을 끝낸다."""
@@ -229,6 +244,14 @@ def _view(record: Any) -> dict[str, Any]:
     """:Part 노드 속성에서 메타 필드(part_no, created_at, blocking_key …)를 빼고 속성값만 남긴다."""
     values = {k: v for k, v in record["values"].items() if k not in RESERVED_KEYS}
     return {"part_no": record["part_no"], "class_code": record["class_code"], "values": values}
+
+
+def _detail(record: Any) -> dict[str, Any]:
+    """GET_PART_DETAIL·GET_PARTS_DETAIL의 한 행 → get_part_detail의 상세 dict."""
+    return {**_view(record), "created_at": record["created_at"], "created_by_review": record["created_by_review"],
+            "record_origin": record["record_origin"],
+            "supplier_parts": sorted(record["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
+            "doc_ids": list(record["doc_ids"])}
 
 
 def _search_row(record: Any) -> dict[str, Any]:
@@ -343,12 +366,7 @@ class Neo4jProductRepo:
     def get_part_detail(self, part_no: str) -> dict[str, Any] | None:
         def read(tx: Any) -> dict[str, Any] | None:
             r = tx.run(q.GET_PART_DETAIL, part_no=part_no).single()
-            if r is None:
-                return None
-            return {**_view(r), "created_at": r["created_at"], "created_by_review": r["created_by_review"],
-                    "record_origin": r["record_origin"],
-                    "supplier_parts": sorted(r["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
-                    "doc_ids": list(r["doc_ids"])}
+            return None if r is None else _detail(r)
         return self.client.read(read)
 
     def list_suppliers(self) -> list[dict[str, str]]:
@@ -356,6 +374,26 @@ class Neo4jProductRepo:
 
     def count_by_class(self) -> dict[str, int]:
         return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
+
+    def value_counts(self, class_codes: list[str], prop_key: str) -> list[tuple[Any, int]]:
+        return self.client.read(lambda tx: [(r["value"], int(r["n"])) for r in
+                                            tx.run(q.VALUE_COUNTS, class_codes=class_codes, prop_key=prop_key)])
+
+    def get_part_details(self, part_nos: Sequence[str]) -> dict[str, dict[str, Any]]:
+        wanted = list(dict.fromkeys(part_nos))
+        if not wanted:
+            return {}
+
+        def read(tx: Any) -> dict[str, dict[str, Any]]:
+            return {r["part_no"]: _detail(r) for r in tx.run(q.GET_PARTS_DETAIL, part_nos=wanted)}
+        return self.client.read(read)
+
+    def part_nos_created_by(self, review_id: str) -> list[str]:
+        return self.client.read(lambda tx: [str(r["part_no"]) for r in tx.run(q.PARTS_OF_REVIEW, review_id=review_id)])
+
+    def supplier_part_counts(self) -> list[dict[str, Any]]:
+        return self.client.read(lambda tx: [{**r.data(), "supplier_part_count": int(r["supplier_part_count"]),
+                                             "part_count": int(r["part_count"])} for r in tx.run(q.SUPPLIER_PART_COUNTS)])
 
     def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
         timeout = self.search_timeout_seconds

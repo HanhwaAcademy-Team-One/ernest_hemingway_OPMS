@@ -141,10 +141,11 @@ def test_versions_list_marks_the_current_version() -> None:
     assert source.called("ontology_versions") == [{"page": 1, "size": 20}]
 
 
-def test_versions_single_page_item_links_to_its_detail() -> None:
+def test_versions_list_with_a_single_item_still_links_to_the_list_screen() -> None:
+    """목록을 물으면 버전이 하나뿐이어도 목록 화면이다(KAN-130 S11). 상세는 버전을 짚어 물을 때(version 인자)."""
     versions = example("OntologyVersionPage.two_versions").items[:1]
     result, _ = run("ontology_versions", {}, demo_source(versions=versions))
-    assert [(l.target.screen, l.target.id) for l in result.links] == [("ontology_version", "0.4.0")]
+    assert [(l.target.screen, l.target.id) for l in result.links] == [("ontology_versions", None)] and result.exact_link is True
 
 
 def test_versions_one_version_shows_counts_and_applied_proposals() -> None:

@@ -139,7 +139,7 @@ def test_demo_llm_answers_a_name_question_with_the_agent_name() -> None:
     for question in ("이름이 뭐야?", "넌 누구야?", "너 이름이 뭐니"):
         assert plan_for(question, [], {"site_guide", "review_queue"}, plan).intent == "chitchat", question
         out = demo_out(question)
-        assert out.outcome == "found" and out.skill_ids == [] and out.answer.startswith("안녕하세요! 다랑이예요.")
+        assert out.outcome == "found" and out.skill_ids == [] and out.answer.startswith("안녕하세요! 마놀리예요.")
     assert plan_for("부품 등록은 뭐야?", [], {"site_guide"}, plan).intent == "skills"
 
 
@@ -149,6 +149,6 @@ def test_demo_llm_talks_for_chitchat_and_unsupported() -> None:
     name = chat_settings().agent_name
     assert (greeting.outcome, greeting.answer) == ("found", fill_agent_name(plan.chitchat_reply, name))
     assert (refusal.outcome, refusal.answer) == ("unsupported", fill_agent_name(plan.unsupported_reply, name))
-    assert greeting.answer.startswith("안녕하세요! 다랑이예요.") and "조회 도우미" not in greeting.answer
-    assert refusal.answer.splitlines()[1].startswith("다랑이는 조회와 안내만 할 수 있어요.")
+    assert greeting.answer.startswith("안녕하세요! 마놀리예요.") and "조회 도우미" not in greeting.answer
+    assert refusal.answer.splitlines()[1].startswith("마놀리는 조회와 안내만 할 수 있어요.")
     assert "{" not in greeting.answer + refusal.answer  # 자리표시자가 남지 않는다

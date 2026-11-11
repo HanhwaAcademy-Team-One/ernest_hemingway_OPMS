@@ -1249,6 +1249,11 @@ def chat_ask_follow_up() -> dict[str, Any]:
         "references": [{"kind": "review", "value": SPEC03["review_id"]}]}]}
 
 
+def chat_ask_with_context() -> dict[str, Any]:
+    """검토 화면을 보면서 묻는다(KAN-130): context는 웹이 현재 경로에서 뽑은 화면 종류와 id다."""
+    return {"question": "지금 보는 건이 왜 반려야?", "context": {"screen": "review", "id": SPEC03["review_id"]}}
+
+
 def chat_out_found() -> dict[str, Any]:
     src = "registry_state:review_queue"
     return _chat_out(
@@ -1334,6 +1339,7 @@ def chat_out_navigate_filtered() -> dict[str, Any]:
 CHAT_EXAMPLES: dict[str, Any] = {
     "ChatAskIn.first": chat_ask_first,
     "ChatAskIn.follow_up": chat_ask_follow_up,
+    "ChatAskIn.with_context": chat_ask_with_context,
     "ChatAskOut.found": chat_out_found,
     "ChatAskOut.empty": chat_out_empty,
     "ChatAskOut.unsupported": chat_out_unsupported,

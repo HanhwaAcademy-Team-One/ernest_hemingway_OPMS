@@ -39,7 +39,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
-from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, mapped_column, undefer
+from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Mapped, Session, aliased, mapped_column, undefer
 from sqlalchemy.pool import StaticPool
 
 from registry import dburl
@@ -160,6 +160,26 @@ class ReviewHistoryRows(TypedDict):
     task: ReviewTaskRecord
     actions: list[dict[str, Any]]  # list_review_actions와 같은 모양
     payload_issues: dict[int, list[dict[str, Any]]]  # list_review_payload_issues와 같은 모양
+
+
+class ReviewActionRecord(TypedDict):
+    """기간·검토자·행동으로 읽은 결정 한 건(KAN-130 S2, list_review_actions_between). review_no·status는 그 검토 건의 값이다."""
+    action_id: str
+    review_id: str
+    review_no: str
+    review_round: int
+    reviewer: str
+    action: str
+    payload: dict[str, Any]
+    created_at: str
+    status: TaskStatus  # 검토 건의 지금 상태(결정 결과 유도에 쓴다)
+    next_issues: list[dict[str, Any]] | None  # 다음 라운드(review_round + 1) payload의 issues. 그 payload가 없으면 None
+
+
+class ReviewActionTallies(TypedDict):
+    """조건에 맞는 결정의 집계(review_action_tallies)."""
+    rows: list[tuple[str, str, int]]  # (검토자, 행동, 건수)
+    reviews: int  # 서로 다른 검토 건 수
 
 
 class ReviewTaskRecord(TypedDict):
@@ -423,6 +443,29 @@ class OpsRepo(Protocol):
         """결정 이력(A-20)의 검토 건·결정·payload issues를 한 읽기 트랜잭션에서 읽는다(B2-FIX: 세 번 읽는 사이에 결정이
         더해지면 항목과 결과가 어긋난다). 검토 건이 없으면 None. payload_rounds(결정 행 → 읽을 라운드)는 부르는 쪽의 규칙이다
         (review_history.decision_rounds). 라운드가 비면 payload를 읽지 않는다."""
+        ...
+
+    def list_review_actions_between(self, *, since: str | None, until: str | None, reviewers: Collection[str] | None,
+                                    actions: Collection[str], offset: int, limit: int) -> tuple[list[ReviewActionRecord], int]:
+        """KAN-130 S2. 검토 건 전체의 결정(review_action)을 기간·검토자·행동으로 최신순(created_at, action_id 내림차순)으로 읽는다.
+        since(포함)·until(미포함)은 created_at과 같은 형식(UTC ISO 초 단위)의 문자열이고 None이면 그 쪽 경계가 없다.
+        reviewers·actions는 정확히 같은 값만(빈 컬렉션이면 0건, reviewers None은 거르지 않음). (쪽, 조건에 맞는 전체 수).
+        읽기 전용. 검토 건(review_task)이 없는 결정은 빠진다. 다음 라운드 payload의 issues를 함께 읽어 결과 유도(review_history.outcome_of)에 쓴다."""
+        ...
+
+    def review_action_tallies(self, *, since: str | None, until: str | None, reviewers: Collection[str] | None,
+                              actions: Collection[str]) -> ReviewActionTallies:
+        """KAN-130 S2. list_review_actions_between과 같은 조건의 (검토자, 행동)별 건수와 서로 다른 검토 건 수. 한 읽기 트랜잭션."""
+        ...
+
+    def review_action_reviewers(self, *, actions: Collection[str], limit: int) -> list[str]:
+        """KAN-130 S2. 결정을 한 번이라도 남긴 검토자 이름(중복 없이 이름순, 앞 limit개). 검토자 이름 질문의 이름 해석에 쓴다."""
+        ...
+
+    def document_status_counts(self, *, class_codes: Sequence[str] | None, unclassified: bool = False) -> dict[str, int]:
+        """KAN-130 S2(K17). 검토 건(review_task)을 상태별로 센다(상태 → 건수, 없는 상태는 키가 없다). class_codes는 review_task.class_code가
+        그 값 중 하나인 건(None이면 클래스로 거르지 않음, 빈 목록이면 0건). unclassified가 True면 class_code가 비어 있는 건만 센다(class_codes는 무시).
+        class_code는 검토 단계(stage_review) 이후에 기록되므로 분류 전(업로드됨·처리 중·분류 전 실패)은 비어 있다."""
         ...
 
     # ---- CR-004 검토 대기열(U1). 재확인 조건·유효 묶음의 정의 문서는 review_queue.matches·effective_group이다
@@ -1389,6 +1432,55 @@ class SqlOpsRepo:
             return {"task": _task_record(*row), "actions": actions,
                     "payload_issues": self._payload_issues(s, review_id, payload_rounds(actions))}
 
+    def list_review_actions_between(self, *, since: str | None, until: str | None, reviewers: Collection[str] | None,
+                                    actions: Collection[str], offset: int, limit: int) -> tuple[list[ReviewActionRecord], int]:
+        filters = _action_filters(since, until, reviewers, actions)
+        nxt = aliased(ReviewPayloadRow)  # 다음 라운드 payload(없을 수 있다)
+        query = (select(ReviewActionRow, ReviewTaskRow.review_no, ReviewTaskRow.status, nxt.payload)
+                 .join(ReviewTaskRow, ReviewTaskRow.review_id == ReviewActionRow.review_id)
+                 .outerjoin(nxt, and_(nxt.review_id == ReviewActionRow.review_id,
+                                      nxt.review_round == ReviewActionRow.review_round + 1))
+                 .where(*filters)
+                 .order_by(ReviewActionRow.created_at.desc(), ReviewActionRow.action_id.desc())
+                 .offset(offset).limit(limit))
+        counted = (select(func.count()).select_from(ReviewActionRow)
+                   .join(ReviewTaskRow, ReviewTaskRow.review_id == ReviewActionRow.review_id).where(*filters))
+        with self.read_session() as s:
+            total = s.scalar(counted) or 0
+            rows = s.execute(query).all()
+        return [{"action_id": a.action_id, "review_id": a.review_id, "review_no": review_no, "review_round": a.review_round,
+                 "reviewer": a.reviewer, "action": a.action, "payload": a.payload, "created_at": a.created_at,
+                 "status": status, "next_issues": None if payload is None else list((payload or {}).get("issues") or [])}
+                for a, review_no, status, payload in rows], total
+
+    def review_action_tallies(self, *, since: str | None, until: str | None, reviewers: Collection[str] | None,
+                              actions: Collection[str]) -> ReviewActionTallies:
+        filters = _action_filters(since, until, reviewers, actions)
+        base = select(ReviewActionRow.reviewer, ReviewActionRow.action, func.count()).join(
+            ReviewTaskRow, ReviewTaskRow.review_id == ReviewActionRow.review_id).where(*filters)
+        grouped = base.group_by(ReviewActionRow.reviewer, ReviewActionRow.action).order_by(
+            ReviewActionRow.reviewer, ReviewActionRow.action)
+        distinct = (select(func.count(ReviewActionRow.review_id.distinct())).select_from(ReviewActionRow)
+                    .join(ReviewTaskRow, ReviewTaskRow.review_id == ReviewActionRow.review_id).where(*filters))
+        with self.read_session() as s:
+            rows = [(reviewer, action, int(count)) for reviewer, action, count in s.execute(grouped)]
+            return {"rows": rows, "reviews": int(s.scalar(distinct) or 0)}
+
+    def review_action_reviewers(self, *, actions: Collection[str], limit: int) -> list[str]:
+        query = (select(ReviewActionRow.reviewer).where(ReviewActionRow.action.in_(sorted(actions)))
+                 .distinct().order_by(ReviewActionRow.reviewer).limit(limit))
+        with self.read_session() as s:
+            return [str(name) for name in s.scalars(query)]
+
+    def document_status_counts(self, *, class_codes: Sequence[str] | None, unclassified: bool = False) -> dict[str, int]:
+        query = select(ReviewTaskRow.status, func.count()).group_by(ReviewTaskRow.status)
+        if unclassified:
+            query = query.where(ReviewTaskRow.class_code.is_(None))
+        elif class_codes is not None:
+            query = query.where(ReviewTaskRow.class_code.in_(list(class_codes)))  # 빈 목록이면 0건
+        with self.read_session() as s:
+            return {str(status): int(count) for status, count in s.execute(query)}
+
     def list_payload_rounds(self, review_id: str) -> list[int]:
         with self.read_session() as s:
             return list(s.scalars(select(ReviewPayloadRow.review_round).where(ReviewPayloadRow.review_id == review_id)
@@ -1914,6 +2006,19 @@ def _group_filter(groups: Collection[str] | None, include_unsummarized: bool) ->
             else ReviewTaskRow.queue_group.is_not(None)
     picked = _effective_group().in_(sorted(groups))
     return or_(picked, unsummarized) if include_unsummarized else picked
+
+
+def _action_filters(since: str | None, until: str | None, reviewers: Collection[str] | None,
+                    actions: Collection[str]) -> list[ColumnElement[bool]]:
+    """결정 조회(KAN-130 S2)의 공통 조건. created_at은 UTC ISO 초 단위 문자열이라 같은 형식의 경계와 문자열로 비교한다."""
+    filters: list[ColumnElement[bool]] = [ReviewActionRow.action.in_(sorted(actions))]  # 빈 컬렉션이면 0건
+    if since is not None:
+        filters.append(ReviewActionRow.created_at >= since)
+    if until is not None:
+        filters.append(ReviewActionRow.created_at < until)
+    if reviewers is not None:
+        filters.append(ReviewActionRow.reviewer.in_(sorted(reviewers)))
+    return filters
 
 
 def _mark_dedupe(task: ReviewTaskRow, dedupe: Mapping[str, Any]) -> None:

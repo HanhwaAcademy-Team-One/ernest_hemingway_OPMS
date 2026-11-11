@@ -1,5 +1,5 @@
 // 챗봇 화면(KAN-110 PRD 10절): 열기·닫기·Esc·초점, 질문 전송과 outcome별 렌더, 연타 방지, 429·503 문구,
-// 이동 버튼과 navigate(/review/ 확인), sessionStorage 저장·복원·실패, history 전송 모양, 경고, 환영 메시지, 이름(다랑이).
+// 이동 버튼과 navigate(/review/ 확인), sessionStorage 저장·복원·실패, history 전송 모양, 경고, 환영 메시지, 이름(마놀리).
 // 표·사실 목록·출처 줄은 응답에 있어도 그리지 않는다.
 // 서버는 fetch 대역이다: 응답은 contracts/examples의 ChatAskOut 예시를 스키마 검사해 그대로 준다.
 import { render, screen, within } from '@testing-library/react';
@@ -39,14 +39,14 @@ function stubChat(...replies: Reply[]): Call[] {
 }
 
 const path = () => screen.getByTestId('path').textContent;
-const launcher = () => screen.getByRole('button', { name: /^다랑이 (열기|닫기)$/ });
-const dialog = () => screen.getByRole('dialog', { name: '다랑이' });
+const launcher = () => screen.getByRole('button', { name: /^마놀리 (열기|닫기)$/ });
+const dialog = () => screen.getByRole('dialog', { name: '마놀리' });
 const welcome = () => screen.getByTestId('chat-welcome');
 const input = () => screen.getByRole('textbox', { name: '질문' });
 const answers = () => screen.queryAllByTestId('chat-answer');
 
 async function openChat(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '다랑이 열기' }));
+  await user.click(screen.getByRole('button', { name: '마놀리 열기' }));
 }
 async function ask(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.type(input(), `${text}{Enter}`);
@@ -115,34 +115,34 @@ describe('환영 메시지와 이름', () => {
     expect(screen.getByTestId('chat-question')).toHaveTextContent('옛 질문');
   });
 
-  it('창 제목·런처·입력창 안내문이 이름 상수(다랑이)를 쓴다', async () => {
+  it('창 제목·런처·입력창 안내문이 이름 상수(마놀리)를 쓴다', async () => {
     const user = userEvent.setup();
     renderChat();
-    expect(CHAT_AGENT_NAME).toBe('다랑이');
-    expect(launcher()).toHaveAttribute('aria-label', '다랑이 열기');
-    expect(launcher()).toHaveAttribute('title', '다랑이 열기');
+    expect(CHAT_AGENT_NAME).toBe('마놀리');
+    expect(launcher()).toHaveAttribute('aria-label', '마놀리 열기');
+    expect(launcher()).toHaveAttribute('title', '마놀리 열기');
     await openChat(user);
-    expect(launcher()).toHaveAttribute('aria-label', '다랑이 닫기');
-    expect(screen.getByRole('heading', { name: '다랑이' })).toBeVisible();
-    expect(input()).toHaveAttribute('placeholder', '다랑이에게 물어보세요');
+    expect(launcher()).toHaveAttribute('aria-label', '마놀리 닫기');
+    expect(screen.getByRole('heading', { name: '마놀리' })).toBeVisible();
+    expect(input()).toHaveAttribute('placeholder', '마놀리에게 물어보세요');
   });
 
   it('환영 메시지의 이름 뒤 조사는 받침에 맞춘다(withCopula)', () => {
-    expect(withCopula('다랑이')).toBe('다랑이예요');
+    expect(withCopula('마놀리')).toBe('마놀리예요');
     expect(withCopula('철수')).toBe('철수예요');
     expect(withCopula('달봉')).toBe('달봉이에요');
     expect(withCopula('Bot')).toBe('Bot(이)에요');
-    expect(CHAT_WELCOME.split('\n')[0]).toBe('안녕하세요! 저는 다랑이예요.');
+    expect(CHAT_WELCOME.split('\n')[0]).toBe('안녕하세요! 저는 마놀리예요.');
   });
 });
 
 describe('열기·닫기', () => {
   it('앱을 그릴 때 챗봇 요청을 보내지 않고, 창은 닫혀 있다', async () => {
     const calls = renderApp('/upload');
-    expect(await screen.findByRole('button', { name: '다랑이 열기' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '마놀리 열기' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('dialog', { name: '마놀리' })).toBeNull();
     // 열어도 요청은 없다(질문을 보낼 때만 부른다). 정하지 않은 요청이 오면 대역이 테스트를 실패시킨다
-    await userEvent.setup().click(screen.getByRole('button', { name: '다랑이 열기' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: '마놀리 열기' }));
     expect(dialog()).toBeVisible();
     expect(welcome()).toBeVisible();
     expect(calls.filter((c) => c.path.startsWith('/chat'))).toEqual([]);
@@ -151,7 +151,7 @@ describe('열기·닫기', () => {
   it('런처로 열면 입력창에 초점이 가고, aria 속성이 창을 가리킨다', async () => {
     const user = userEvent.setup();
     renderChat();
-    const btn = screen.getByRole('button', { name: '다랑이 열기' });
+    const btn = screen.getByRole('button', { name: '마놀리 열기' });
     expect(btn).toHaveAttribute('aria-controls', 'chat-window');
     await user.click(btn);
     expect(launcher()).toHaveAttribute('aria-expanded', 'true');
@@ -165,7 +165,7 @@ describe('열기·닫기', () => {
     renderChat();
     await openChat(user);
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '마놀리' })).toBeNull();
     expect(launcher()).toHaveFocus();
     expect(launcher()).toHaveAttribute('aria-expanded', 'false');
   });
@@ -175,11 +175,11 @@ describe('열기·닫기', () => {
     renderChat();
     await openChat(user);
     await user.click(screen.getByRole('button', { name: '창 닫기' }));
-    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '마놀리' })).toBeNull();
     expect(launcher()).toHaveFocus();
     await user.click(launcher());
     await user.click(launcher());
-    expect(screen.queryByRole('dialog', { name: '다랑이' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '마놀리' })).toBeNull();
   });
 
   it('닫았다 열어도 대화가 남는다', async () => {
@@ -285,6 +285,43 @@ describe('질문 전송과 outcome별 렌더', () => {
     await ask(user, 'x');
     expect(await screen.findByText('<img src=x alt="boom"><b>굵게</b>')).toBeInTheDocument();
     expect(screen.queryByAltText('boom')).toBeNull();
+  });
+
+  it('상세 양식 답: `■ ` 제목은 굵은 제목으로, 아래 항목 줄과 글머리 줄은 제목에 붙여 그리고 섹션 사이는 한 칸 띄운다(텍스트 노드로만)', async () => {
+    const user = userEvent.setup();
+    const form = [
+      'P-00000000011(육각볼트)에 맞는 부품은 와셔 1건이에요.',
+      '',
+      '■ 와셔 (1건)',
+      'P-00000000037',
+      '평와셔 · M20 · 내경 21 mm · SS400 · <b>아연도금</b>',
+      '',
+      '■ 짝인 이유',
+      '• 규칙: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다',
+      '• 와셔: 나사 규격 M20 = M20',
+      '',
+      '자세한 내용은 아래 버튼으로 볼 수 있어요.'
+    ].join('\n');
+    stubChat(ok({ ...out('found'), answer: form, warnings: [] }));
+    renderChat();
+    await openChat(user);
+    await ask(user, '볼트에 맞는 와셔는?');
+    const text = within(await screen.findByTestId('chat-answer')).getByTestId('chat-answer-text');
+    const headings = within(text).getAllByTestId('chat-answer-heading');
+    expect(headings.map((h) => h.textContent)).toEqual(['와셔 (1건)', '짝인 이유']);
+    expect(headings[0]).toHaveClass('font-semibold');
+    expect(headings[0]).toHaveClass('mt-space-sm'); // 앞 문단과 한 칸 띄운다
+    expect(text.textContent).not.toContain('■'); // 제목 기호는 그리지 않고 굵기로 보인다
+    // 항목 줄(식별자 줄 + 설명 줄)은 제목 바로 아래 한 덩어리이고, 줄바꿈이 그대로 보인다. 마크업은 글로만 보인다
+    const items = headings[0]?.nextElementSibling ?? null;
+    expect(items).not.toBeNull();
+    expect(items).not.toHaveClass('mt-space-sm');
+    expect(items?.textContent).toBe('P-00000000037\n평와셔 · M20 · 내경 21 mm · SS400 · <b>아연도금</b>');
+    expect(text.querySelector('b')).toBeNull();
+    expect(within(text).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '•규칙: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다', '•와셔: 나사 규격 M20 = M20'
+    ]);
+    expect(within(text).getByText('자세한 내용은 아래 버튼으로 볼 수 있어요.')).toHaveClass('mt-space-sm');
   });
 
   it('답 문장은 줄바꿈·글머리가 읽히게 그리고, 남은 경고는 작은 글씨 한 줄로만 보인다', async () => {

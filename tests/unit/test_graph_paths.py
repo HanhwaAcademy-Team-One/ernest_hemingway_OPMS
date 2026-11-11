@@ -213,7 +213,7 @@ def test_h_auto_mode_returned_from_reserve_does_not_repeat(ctx: RegistryContext)
     assert run.state["status"] == "needs_review"
 
 
-# 신규 경로는 후보 없는 dedupe로 본다. 사람 검토 경로는 같은지 모르는 의심 후보(상한이 걸림)로 본다(CR-013-2, D36)
+# 신규 경로는 후보 없는 dedupe로 본다. 사람 검토 경로는 같은지 모르는 의심 후보(상한이 걸림)로 본다(CR-013-2, D39)
 NO_CANDIDATES = sc.dedupe_with()
 UNKNOWN_SUSPECTED = sc.dedupe_with({**sc.dup("P-00000000001", "suspected"), "capped": True})
 
@@ -224,7 +224,7 @@ def test_k_agent_mode_waits_for_a_human_on_suspected(ctx: RegistryContext) -> No
 
 
 def test_k_agent_mode_registers_new_when_the_suspected_seed_part_differs(ctx: RegistryContext) -> None:
-    """CR-013-2(D36): 깨끗한 표본(재질 SUS316)은 시드 P-00000000001(SUS304)과 재질만 다른 의심 중복이다.
+    """CR-013-2(D39): 깨끗한 표본(재질 SUS316)은 시드 P-00000000001(SUS304)과 재질만 다른 의심 중복이다.
     다른 부품이라는 증거가 있으므로 멈추지 않고 신규로 등록한다."""
     run = Runner(dataclasses.replace(ctx, review_mode="agent"))
     assert run.start() == [*FIRST_PASS, "review", *REGISTER]

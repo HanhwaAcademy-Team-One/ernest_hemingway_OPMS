@@ -92,7 +92,17 @@ def test_review_resolved_but_gone_is_empty() -> None:
     assert result.outcome == "empty" and result.links == []
 
 
-@pytest.mark.parametrize("screen", sorted(DETAIL_KINDS))
+def test_ontology_version_without_ref_opens_the_current_version() -> None:
+    """버전을 말하지 않은 스키마 상세 화면 요청은 현재 버전(읽기 통로가 알려 주는 서버 값)이다(KAN-130 S11)."""
+    schema = demo_source().ontology_schema(None)
+    source = demo_source(schemas={"0.4.0": schema.model_copy(update={"version": "0.4.0"})})  # 대역의 현재 버전(0.4.0)과 스키마 버전을 맞춘다
+    result, _ = run({"screen": "ontology_version"}, source)
+    assert result.outcome == "found" and targets(result) == [("ontology_version", "0.4.0")]
+    empty, _ = run({"screen": "ontology_version"}, FakeChatReadSource())
+    assert empty.outcome == "empty" and empty.links == []
+
+
+@pytest.mark.parametrize("screen", sorted(set(DETAIL_KINDS) - {"ontology_version"}))
 def test_detail_screen_without_ref_asks_which_one(screen: str) -> None:
     result, source = run({"screen": screen})
     assert result.outcome == "ambiguous" and result.links == [] and source.calls == []

@@ -16,16 +16,19 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from registry.chat import form
 from registry.chat.korean import with_topic
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill
+from registry.chat.skills.formtools import compact, cut_facts, list_limit
 from registry.chat.skills.labels import DATATYPE_LABELS, LEVEL_LABELS, label_of, yes_no
+from registry.chat.skills.links import button_only
 from registry.chat.skills.ontology_search import (
     EXACT, NONE_TEXT, PARTIAL, alias_index, joined, key_rank, make_probe, match_keys, name_code, prop_label,
 )
 from registry.contracts import (
     CHAT_ID_MAX, ChatScalar, OntologySchemaView, SchemaClassView, SchemaConceptView, SchemaEffectivePropertyView,
-    SchemaPropertyView, SchemaRuleView,
+    SchemaKeyPropertyView, SchemaPropertyView, SchemaRuleView,
 )
 
 T = TypeVar("T")
@@ -53,6 +56,9 @@ class OntologyRulesSkill(ReadSkill[OntologyRulesArgs]):
         suggestion="볼트 필수 속성 알려줘", input_schema=OntologyRulesArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologyRulesArgs, ctx: SkillContext) -> SkillResult:
+        return button_only(self._read(args, ctx))  # 규칙·용어·관계 한 건은 스키마 화면이 그대로 보이지 못한다: 버튼만(KAN-130 S11)
+
+    def _read(self, args: OntologyRulesArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_rules", "온톨로지 규칙")
         view = ctx.source.ontology_schema(args.version)
         if view is None:
@@ -127,9 +133,74 @@ class _Explainer:
         if ordered:
             self.draft.table("속성 규칙", PROPERTY_COLUMNS, [self._property_row(e) for e in ordered])
         self._rule_table(self.rules)
+        detail = self._class_detail(required, optional)
         if not ordered:
-            return self.draft.finish(headline=f"{cls.label} ({cls.code}) 클래스에는 속성 규칙이 없어요.")
-        return self.draft.finish(headline=f"{cls.label} ({cls.code}) 클래스의 필수 속성은 {len(required)}개, 선택 속성은 {len(optional)}개예요.")
+            return self.draft.finish(headline=f"{cls.label} ({cls.code}) 클래스에는 속성 규칙이 없어요.", detail=detail)
+        return self.draft.finish(headline=f"{cls.label} ({cls.code}) 클래스의 필수 속성은 {len(required)}개, 선택 속성은 {len(optional)}개예요.", detail=detail)
+
+    # ---- 상세 양식(KAN-130 S14)
+    def _class_detail(self, required: Sequence[SchemaEffectivePropertyView], optional: Sequence[SchemaEffectivePropertyView]) -> list[str]:
+        """클래스 양식: 필수 속성 -> 선택 속성 -> 적용 규칙 -> 핵심·구분 속성. 속성은 표(속성 규칙, 필수가 먼저)의 첫 max_rows행 안에서만 보인다."""
+        limit = list_limit(self.draft.ctx)
+        required_shown = required[:limit]
+        optional_shown = optional[:min(limit, max(0, self.limit - len(required)))]
+        blocks = [self._property_section("필수 속성", required, required_shown), self._property_section("선택 속성", optional, optional_shown)]
+        blocks.append(self._rule_section(self.rules))
+        blocks.append(self._declared_section())
+        cls = self.cls
+        notes = [f"핵심 속성: {joined([self._prop_name(k.prop) for k in cls.key_properties], self.limit)}"] if cls.key_properties else []
+        blocking = [self._prop_name(k.prop) for k in cls.key_properties if k.blocking]
+        if blocking:
+            notes.append(f"블로킹 속성: {joined(blocking, self.limit)}")
+        if cls.distinguishing:
+            notes.append(f"구분 속성: {joined([self._prop_name(k) for k in cls.distinguishing], self.limit)}")
+        blocks.append(form.section("핵심·구분 속성", form.bullets(notes)))
+        return compact(blocks)
+
+    def _declared_section(self) -> str:
+        """선언 규칙(짝·대체·특성처럼 품목 하나를 검증하지 않는 규칙): 이 클래스나 상위 클래스가 대상이거나 규칙 안에 나오는 것. 규칙 문구는 그대로 인용한다.
+        검증 규칙(cls.rules)과 같은 표가 아니라 별도 표(선언 규칙)에 싣는다(양식의 값은 같은 결과의 표에 있어야 한다)."""
+        by_code = {c.code: c for c in self.view.classes}
+        lineage: list[str] = []
+        current: str | None = self.cls.code
+        while current is not None and current in by_code and current not in lineage:
+            lineage.append(current)
+            current = by_code[current].parent
+        own = {r.rule_id for r in self.rules}
+        declared = [r for r in self.view.rules if r.rule_id not in own and (r.applies_to in lineage or any(_mentions(r, code) for code in lineage))]
+        if not declared:
+            return ""
+        self.draft.table("선언 규칙", ["규칙 코드", "유형", "설명"], [[r.rule_id, r.type, r.message] for r in declared])
+        shown = declared[:min(self.limit, list_limit(self.draft.ctx))]
+        cut_facts(self.draft, "선언 규칙", len(declared), len(shown))
+        lines = [form.item(r.rule_id, r.message) for r in shown] + ([form.more(len(declared) - len(shown))] if len(declared) > len(shown) else [])
+        return form.section(f"선언 규칙 ({len(declared)}개)", lines)
+
+    def _property_section(self, title: str, entries: Sequence[SchemaEffectivePropertyView], shown: Sequence[SchemaEffectivePropertyView]) -> str:
+        if not shown:
+            return ""  # 표 밖이라 보일 항목이 없으면 섹션을 만들지 않는다(`외 N건`만 있는 섹션은 뜻이 없다)
+        cut_facts(self.draft, title, len(entries), len(shown), total_label=f"{title} 수")
+        lines = [form.item(e.prop_key, self._property_line(e)) for e in shown]
+        if len(entries) > len(shown):
+            lines.append(form.more(len(entries) - len(shown)))
+        return form.section(f"{title} ({len(entries)}개)", lines)
+
+    def _property_line(self, entry: SchemaEffectivePropertyView) -> list[str]:
+        """속성 한 줄 설명: 이름 · 자료형 · 기준 단위 · 허용 범위 · 핵심 속성 여부. 값이 없는 칸은 뺀다(표의 같은 칸과 같은 값)."""
+        prop = self.props.get(entry.prop_key)
+        keyed = self.key_props.get(entry.prop_key)
+        unit = prop.canonical_unit if prop else None
+        return [self._label(entry.prop_key), label_of(DATATYPE_LABELS, prop.datatype) if prop else "", unit or "",
+                f"허용 범위 {span}" if (span := _range_text(entry.min, entry.max, unit)) else "", _key_text(keyed.blocking) if keyed else ""]
+
+    def _rule_section(self, rules: Sequence[SchemaRuleView]) -> str:
+        """적용 규칙: 규칙 코드 줄 + 규칙 문구(사람이 쓴 데이터라 그대로 인용하고 등급을 붙인다). 문구는 사실 `규칙 코드`에 있는 값이다."""
+        shown = rules[:list_limit(self.draft.ctx)]
+        cut_facts(self.draft, "적용 규칙", len(rules), len(shown), total_label="적용 규칙 수")
+        lines = [form.item(r.rule_id, f"{r.message} ({label_of(LEVEL_LABELS, r.severity)})") for r in shown]
+        if len(rules) > len(shown):
+            lines.append(form.more(len(rules) - len(shown)))
+        return form.section(f"적용 규칙 ({len(rules)}개)", lines)
 
     def _value_rules(self, entry: SchemaEffectivePropertyView) -> None:
         """속성 하나의 허용 범위·허용 값을 한 줄씩(있을 때만)."""
@@ -174,7 +245,29 @@ class _Explainer:
                         [[c.code, c.pref_label, c.broader or NONE_TEXT, yes_no(c.selectable)] for c in self._concepts(prop.scheme)])
         self._rule_table(related)
         kind = REQUIRED if entry.required else OPTIONAL
-        return draft.finish(headline=f"{with_topic(self._label(entry.prop_key))} {cls.label} 클래스에서 {kind} 속성이에요.")
+        return draft.finish(headline=f"{with_topic(self._label(entry.prop_key))} {cls.label} 클래스에서 {kind} 속성이에요.",
+                            detail=compact([self._property_head(entry, keyed), self._allowed_section(prop), self._rule_section(related)]))
+
+    def _property_head(self, entry: SchemaEffectivePropertyView, keyed: SchemaKeyPropertyView | None) -> str:
+        """속성 하나의 머리: 클래스에서의 필수 여부·자료형·기준 단위, 허용 범위, 핵심·블로킹·구분 여부(사실에 있는 값)."""
+        prop, cls = self.props.get(entry.prop_key), self.cls
+        unit = prop.canonical_unit if prop else None
+        lines = [form.describe([name_code(cls.label, cls.code), REQUIRED if entry.required else OPTIONAL,
+                                label_of(DATATYPE_LABELS, prop.datatype) if prop else "", unit or ""])]
+        notes = [f"허용 범위: {span}"] if (span := _range_text(entry.min, entry.max, unit)) else []
+        if keyed is not None:
+            notes.append("핵심 속성이에요." + (" 짝을 가르는 블로킹 속성이기도 해요." if keyed.blocking else ""))
+        if entry.prop_key in cls.distinguishing:
+            notes.append("구분 속성이에요.")
+        return form.section(self._prop_name(entry.prop_key), [*lines, *form.bullets(notes)])
+
+    def _allowed_section(self, prop: SchemaPropertyView | None) -> str:
+        """허용 값(개념형): `이름 (코드)` 한 줄씩. 사실 `허용 값`이 담은 앞 max_rows개 안에서만 보이고 나머지는 `외 N건`이다."""
+        allowed = self._allowed(prop)
+        shown = allowed[:min(self.limit, list_limit(self.draft.ctx) * 2)]
+        cut_facts(self.draft, "허용 값", len(allowed), len(shown), total_label="허용 값 수")
+        lines = [*shown, *([form.more(len(allowed) - len(shown))] if len(allowed) > len(shown) else [])]
+        return form.section("허용 값", lines)
 
     def _property_facts(self, entry: SchemaEffectivePropertyView, prop: SchemaPropertyView) -> None:
         fact = self.draft.fact

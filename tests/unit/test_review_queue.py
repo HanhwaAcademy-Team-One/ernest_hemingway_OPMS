@@ -62,7 +62,7 @@ def linkable(part_no: str, class_code: str = "HexBolt") -> dict[str, Any]:
     (clean(duplicates=[linkable("P-1")], issues=[issue("duplicate_confirmed", "dedupe", "warning")]),
      "agent_approved"),  # 연결(확정 중복 경고만 허용)
     (clean(duplicates=[{**dup("P-1"), "conflicts": {"length": {"doc": 20.0, "part": 30.0}}}]),
-     "agent_approved"),  # 의심 후보가 모두 핵심 속성이 다르면 신규(CR-013-2, D36)
+     "agent_approved"),  # 의심 후보가 모두 핵심 속성이 다르면 신규(CR-013-2, D39)
     (clean(duplicates=[dup("P-1")]), "approvable"),  # 다르다는 증거(충돌)가 없는 의심 후보는 사람
     (clean(duplicates=[linkable("P-1", "HexFlangeBolt")]), "link_required"),  # 연결 조건 미충족은 기존 묶음
     (clean(issues=[issue("unit_assumed", "normalize", "warning", "length")]), "approvable"),  # 경고도 사람 검토

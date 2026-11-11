@@ -4,6 +4,9 @@
   날짜 말(어제·지난주 …)은 choices 표로 period 값에 옮기고, 날짜 계산은 하지 않는다(스킬이 period.py로 한다).
   choices의 값은 문자열 또는 문자열 목록이다(검토 대기 묶음 groups 같은 목록 인자). 질문에서 같은 모양의 값을 여럿 뽑아 목록 인자로
   쓰려면 require_list를 쓴다(부품 비교의 품번들: 정규식으로 찾은 값이 min개 이상 max개 이하여야 규칙이 맞는다).
+  화면 컨텍스트(KAN-130)는 프롬프트의 <context> 블록(서버가 확인한 대상)이다. 규칙의 context가 인자 이름 → 화면 종류를 정해 두면,
+  질문에 번호가 직접 적히지 않았을 때(require가 못 잡았을 때) 그 화면의 id를 인자로 쓴다(최근 대화보다 먼저). <context>가 비어 있고
+  번호도 없으면 규칙이 맞지 않아 되묻는다(실제 모델의 지시어 규칙과 같다).
 - ChatTalkDraft: 인사·잡담이면 정해 둔 인사, 범위 밖이면 정해 둔 정중한 거절 문장(둘 다 data/chat/demo_plan.yaml).
   문장 속 에이전트 이름은 자리표시자 `{agent_name}`(이름)·`{agent_name_copula}`(이름+예요/이에요)·`{agent_name_topic}`(이름+은/는)으로 두고 설정의 agent_name으로 채운다.
 - ChatAnswerDraft: 프롬프트의 facts를 `• 라벨: 값` 줄로 옮기고(preview의 max_facts개까지, 나머지는 `• 외 N개 항목`), 표는 첫 열 값을
@@ -60,10 +63,12 @@ class DemoRule(BaseModel):
     require: dict[str, str] = Field(default_factory=dict)
     optional: dict[str, str] = Field(default_factory=dict)
     history: dict[str, str] = Field(default_factory=dict)  # 인자 이름 → 앞 대화 references의 kind
+    context: dict[str, str | list[str]] = Field(default_factory=dict)  # 인자 이름 → 화면 종류(들). 질문에 값이 없으면 <context>의 그 화면 id를 쓴다(KAN-130)
     choices: dict[str, dict[str, str | list[str]]] = Field(default_factory=dict)  # 인자 이름 → {질문 속 말: 인자 값(문자열 또는 목록)}. 데이터 순서에서 처음 들어 있는 말의 값을 쓴다
     require_list: dict[str, DemoListSpec] = Field(default_factory=dict)  # 목록 인자 이름 → 질문에서 값을 여럿 뽑는 방법. 못 채우면 규칙이 맞지 않는다
     require_any: list[str] = Field(default_factory=list)  # 이 인자 중 하나는 값이 정해져야 규칙이 맞는다(날짜 말이 있는 질문에만 맞게 한다)
     navigation_only: bool = False  # true면 이동 요청(navigation_keywords)이 있는 질문에만 맞는다
+    explicit_open: bool = False  # true면 화면을 열어 달라는 명시 표현(open_keywords: 열어줘·이동해줘)이 있는 질문에만 맞는다. "보여줘"는 조회 스킬로 간다(KAN-130)
 
 
 class DemoPlanFile(BaseModel):
@@ -74,7 +79,9 @@ class DemoPlanFile(BaseModel):
     chitchat_keywords: list[str]
     chitchat_reply: str
     unsupported_reply: str
-    navigation_keywords: list[str]
+    navigation_keywords: list[str]  # 하나라도 있으면 wants_navigation=true("보여줘"·"열어줘"·"이동해줘" …)
+    open_keywords: list[str] = Field(default_factory=list)  # 화면을 열어 달라는 명시 표현. 비면 navigation_keywords와 같다
+    context_keywords: list[str] = Field(default_factory=list)  # 지시어("이 버전"·"지금 보는"). 선택 인자(require가 아닌 인자)는 이 말이 있을 때만 화면 컨텍스트로 채운다
     rules: list[DemoRule]
 
 
@@ -116,13 +123,22 @@ def history_reference(history: Sequence[dict[str, Any]], kind: str) -> str | Non
     return None
 
 
-def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
-    """규칙이 맞으면 스킬 인자, 아니면 None."""
+def context_id(context: Sequence[dict[str, Any]], screens: str | list[str] | None) -> str | None:
+    """<context> 블록(서버가 확인한 화면 대상)에서 screens에 드는 화면의 id. 없으면 None."""
+    wanted = [screens] if isinstance(screens, str) else list(screens or [])
+    return next((str(item["id"]) for item in context if item.get("screen") in wanted and item.get("id")), None)
+
+
+def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]],
+              context: Sequence[dict[str, Any]] = (), deictic: bool = False) -> dict[str, Any] | None:
+    """규칙이 맞으면 스킬 인자, 아니면 None. require 값은 질문 → 화면 컨텍스트 → 최근 대화 순으로 채운다.
+    require가 아닌 인자(예: 버전)는 질문에 지시어가 있을 때(deictic)만 화면 컨텍스트로 채운다."""
     if rule.keywords and not any(k in question for k in rule.keywords):
         return None
     args = dict(rule.args)
     for name, pattern in rule.require.items():
-        value = captured(pattern, question) or history_reference(history, rule.history.get(name, ""))
+        value = (captured(pattern, question) or context_id(context, rule.context.get(name))
+                 or history_reference(history, rule.history.get(name, "")))
         if value is None:
             return None
         args[name] = value
@@ -135,6 +151,9 @@ def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]]) 
         value = captured(pattern, question)
         if value is not None:
             args[name] = value
+    for name, screens in rule.context.items():
+        if deictic and name not in rule.require and name not in args and (value := context_id(context, screens)) is not None:
+            args[name] = value
     for name, words in rule.choices.items():
         value = next((chosen for word, chosen in words.items() if word in question), None)
         if value is not None:
@@ -144,15 +163,18 @@ def rule_args(rule: DemoRule, question: str, history: Sequence[dict[str, Any]]) 
     return args
 
 
-def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[str], plan: DemoPlanFile) -> ChatPlan:
+def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[str], plan: DemoPlanFile,
+             context: Sequence[dict[str, Any]] = ()) -> ChatPlan:
     wants = any(k in question for k in plan.navigation_keywords)
+    opens = any(k in question for k in (plan.open_keywords or plan.navigation_keywords))
+    deictic = any(k in question for k in plan.context_keywords)
     if any(k in question for k in plan.unsupported_keywords):
         return ChatPlan(intent="unsupported", calls=[], wants_navigation=False)
     if any(k in question for k in plan.identity_keywords):
         return ChatPlan(intent="chitchat", calls=[], wants_navigation=False)
     for rule in plan.rules:
-        applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only)
-        args = rule_args(rule, question, history) if applies else None
+        applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only) and (opens or not rule.explicit_open)
+        args = rule_args(rule, question, history, context, deictic) if applies else None
         if args is not None:
             call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False))
             return ChatPlan(intent="skills", calls=[call], wants_navigation=wants)
@@ -215,7 +237,7 @@ class DemoChatLLM:
         questions = block_items(text, "question")
         catalog_ids = {item["skill_id"] for item in block_items(text, "catalog")}
         question = str(questions[0]["question"]) if questions else ""
-        return plan_for(question, block_items(text, "history"), catalog_ids, self.plan)
+        return plan_for(question, block_items(text, "history"), catalog_ids, self.plan, block_items(text, "context"))
 
     def _talk(self, messages: Any) -> ChatTalkDraft:
         kinds = block_items(user_text(messages), "kind")

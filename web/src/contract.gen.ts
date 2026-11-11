@@ -236,6 +236,7 @@ export interface ChatAskIn {
    * @maxItems 3
    */
   history?: [] | [ChatTurnIn] | [ChatTurnIn, ChatTurnIn] | [ChatTurnIn, ChatTurnIn, ChatTurnIn];
+  context?: ChatContextIn | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -265,6 +266,14 @@ export interface ChatTurnIn {
 export interface ChatReference {
   kind: "part" | "review" | "document" | "proposal" | "ontology_version";
   value: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatContextIn".
+ */
+export interface ChatContextIn {
+  screen: "review" | "document" | "document_split" | "part" | "ontology_version" | "ontology_proposal";
+  id: string;
 }
 /**
  * review 노드가 interrupt(payload)로 내보내는 값.

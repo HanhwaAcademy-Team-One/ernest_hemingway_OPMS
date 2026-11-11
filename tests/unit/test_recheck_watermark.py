@@ -87,7 +87,7 @@ def test_1_first_run_records_group_scope_and_zero_watermark(clean_ctx: RegistryC
     bench = Bench(clean_ctx)
     b = bench.start()
     assert bench.task(b)["status"] == "in_review"
-    # 표본은 시드와 재질만 다른 의심 중복이라 에이전트 승인 묶음이다(CR-013-2, D36)
+    # 표본은 시드와 재질만 다른 의심 중복이라 에이전트 승인 묶음이다(CR-013-2, D39)
     assert bench.scope(b) == ("agent_approved", "Bolt", M8, 0)  # 사건이 없으면 워터마크 0
     assert bench.hint(b) is None
 

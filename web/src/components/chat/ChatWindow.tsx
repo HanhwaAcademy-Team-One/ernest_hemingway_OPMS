@@ -6,11 +6,14 @@ import { CHAT_QUESTION_MAX } from '../../lib/chatHistory';
 import { Icon } from '../ui';
 import { CHAT_WINDOW_ID } from './ChatLauncher';
 import { CHAT_AGENT_NAME, CHAT_WELCOME } from './chatBrand';
+import { CHAT_CONTEXT_LABELS } from './chatContext';
 import { ChatAnswer, ChatAnswerText, ChatQuestion } from './ChatMessage';
 import type { Chat } from './useChat';
 import { useChatGo } from './useChatGo';
 
 export const CHAT_PENDING_TEXT = '답을 찾는 중이에요…';
+/** 입력창 위 안내(KAN-130). 지금 보는 화면이 대상이 있는 상세 화면일 때만 보인다. 이름은 화면 종류일 뿐이고 판단은 서버가 한다 */
+export const CHAT_CONTEXT_HINT = '"이 건"처럼 가리켜 물어볼 수 있어요';
 
 export function ChatWindow({ open, chat, onClose }: { open: boolean; chat: Chat; onClose: () => void }) {
   const { go, guardClick } = useChatGo();
@@ -86,6 +89,11 @@ export function ChatWindow({ open, chat, onClose }: { open: boolean; chat: Chat;
           <Icon name="error" size={16} className="mt-0.5" />
           <span>{chat.error}</span>
         </div>
+      )}
+      {chat.context && (
+        <p data-testid="chat-context" className="shrink-0 px-space-md pb-space-xs font-label-sm text-label-sm text-outline truncate">
+          지금 보는 화면: {CHAT_CONTEXT_LABELS[chat.context.screen]} · {CHAT_CONTEXT_HINT}
+        </p>
       )}
       <form onSubmit={(e) => { void submit(e); }} className="shrink-0 flex items-center gap-space-xs p-space-md bg-surface-container-lowest md:bg-white/40 border-t border-slate-line md:border-on-surface/[0.07]">
         <input ref={inputRef} type="text" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={CHAT_QUESTION_MAX}

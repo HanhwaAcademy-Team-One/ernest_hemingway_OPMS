@@ -42,4 +42,41 @@ describe('chatTextBlocks', () => {
     expect(chatTextBlocks('<b>굵게</b>')).toEqual([{ kind: 'text', text: '<b>굵게</b>', gap: false }]);
     expect(chatTextBlocks('•붙은 글머리')).toEqual([{ kind: 'text', text: '•붙은 글머리', gap: false }]); // `• ` 꼴이 아니면 글이다
   });
+
+  it('상세 양식: `■ ` 줄은 제목 덩어리이고 아래 항목 줄·글머리 줄은 gap 없는 다음 덩어리다(섹션 사이는 빈 줄)', () => {
+    const text = [
+      'P-00000000011(육각볼트)에 맞는 부품은 와셔 1건이에요.',
+      '',
+      '■ 와셔 (1건)',
+      'P-00000000037',
+      '평와셔 · M20 · 내경 21 mm',
+      '',
+      '■ 짝인 이유',
+      '• 규칙: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다',
+      '• 와셔: 나사 규격 M20 = M20',
+      '',
+      '자세한 내용은 아래 버튼으로 볼 수 있어요.'
+    ].join('\n');
+    expect(chatTextBlocks(text)).toEqual([
+      { kind: 'text', text: 'P-00000000011(육각볼트)에 맞는 부품은 와셔 1건이에요.', gap: false },
+      { kind: 'heading', text: '와셔 (1건)', gap: true },
+      { kind: 'text', text: 'P-00000000037\n평와셔 · M20 · 내경 21 mm', gap: false },
+      { kind: 'heading', text: '짝인 이유', gap: true },
+      { kind: 'bullets', items: ['규칙: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다', '와셔: 나사 규격 M20 = M20'], gap: false },
+      { kind: 'text', text: '자세한 내용은 아래 버튼으로 볼 수 있어요.', gap: true }
+    ]);
+  });
+
+  it('제목 줄 바로 뒤에 다른 제목이 와도, 글 중간의 ■ 는 제목이 아니다', () => {
+    expect(chatTextBlocks('■ 첫째\n■ 둘째')).toEqual([
+      { kind: 'heading', text: '첫째', gap: false },
+      { kind: 'heading', text: '둘째', gap: false }
+    ]);
+    expect(chatTextBlocks('값 ■ 중간')).toEqual([{ kind: 'text', text: '값 ■ 중간', gap: false }]);
+    expect(chatTextBlocks('■붙은 기호')).toEqual([{ kind: 'text', text: '■붙은 기호', gap: false }]); // `■ ` 꼴이 아니면 글이다
+  });
+
+  it('제목 줄의 마크업은 해석하지 않고 글 그대로 둔다', () => {
+    expect(chatTextBlocks('■ <b>제목</b>')).toEqual([{ kind: 'heading', text: '<b>제목</b>', gap: false }]);
+  });
 });

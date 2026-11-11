@@ -15,14 +15,17 @@ from datetime import datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo
 from typing import Any, TypeVar
 
+from registry.chat.activity_types import ReviewActionItem, ReviewActionPage
 from registry.chat.errors import ChatSourceError
+from registry.chat.period import parse_utc
+from registry.chat.source import PartValueCounts, SupplierPartCount, ValueCount
 from registry.chat.skills.base import SkillContext, SkillResult
 from registry.chat.skills.registry import SkillRegistry
 from registry.contract_examples import examples
 from registry.contracts import (
     QUEUE_TAB_GROUPS, ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologyProposalSummary, OntologySchemaView,
-    OntologyVersionPage, OntologyVersionSummary, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartSummary,
-    PartView, ReviewHistoryView, ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
+    OntologyVersionPage, OntologyVersionSummary, OntologyVersionView, PartPage, PartSearchCriterionIn, PartSearchIn, PartSearchPage,
+    PartSummary, PartView, ReviewHistoryView, ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
 )
 
 T = TypeVar("T")
@@ -69,6 +72,8 @@ class FakeChatReadSource:
         documents: Mapping[str, DocumentView] | None = None,
         splits: Mapping[str, SplitProposalView] | None = None,
         histories: Mapping[str, ReviewHistoryView] | None = None,
+        status_counts: Mapping[str, Mapping[str, int]] | None = None,
+        unclassified_status_counts: Mapping[str, int] | None = None,
         parts: Sequence[PartSummary] | None = None,
         part_views: Mapping[str, PartView] | None = None,
         classes: Sequence[ClassNode] | None = None,
@@ -78,6 +83,9 @@ class FakeChatReadSource:
         proposals: Sequence[OntologyProposalSummary] | None = None,
         search_properties: Mapping[str, Sequence[SearchPropertyView]] | None = None,
         search_page: PartSearchPage | Callable[[PartSearchIn], PartSearchPage] | None = None,
+        value_counts: PartValueCounts | Callable[[str, str, Sequence[PartSearchCriterionIn]], PartValueCounts] | None = None,
+        created_parts: Mapping[str, Sequence[str]] | None = None,
+        supplier_counts: Sequence[SupplierPartCount] | None = None,
         ambiguous_refs: Collection[str] = (),
         fail_with: ChatSourceError | None = None,
         fail_on: Collection[str] | None = None,
@@ -88,6 +96,8 @@ class FakeChatReadSource:
         self.document_views = dict(documents or {})
         self.split_views = dict(splits or {})
         self.history_views = dict(histories or {})
+        self.status_count_map = {k: dict(v) for k, v in (status_counts or {}).items()}  # 클래스 코드 → 상태별 건수(하위 클래스는 시험이 미리 합쳐 둔다)
+        self.unclassified_counts = dict(unclassified_status_counts or {})
         self.part_summaries = list(parts or [])
         self.part_view_map = dict(part_views or {})
         self.class_nodes = list(classes or [])
@@ -97,6 +107,9 @@ class FakeChatReadSource:
         self.proposal_summaries = list(proposals or [])
         self.property_map = {k: list(v) for k, v in (search_properties or {}).items()}
         self.search_page = search_page
+        self.value_counts = value_counts  # 주지 않으면 part_view_map·class_nodes로 센다(같음 조건만 맞춘다)
+        self.created_parts = None if created_parts is None else {k: list(v) for k, v in created_parts.items()}
+        self.supplier_count_rows = list(supplier_counts or [])
         self.ambiguous_refs = set(ambiguous_refs)
         self.fail_with = fail_with
         self.fail_on = None if fail_on is None else set(fail_on)
@@ -171,6 +184,51 @@ class FakeChatReadSource:
         self._enter("review_history", review_id=review_id)
         return self.history_views.get(review_id)
 
+    def review_actions(self, *, since: datetime | None, until: datetime | None, reviewers: Sequence[str] | None,
+                       action: str | None, outcome: str | None, page: int, size: int, scan_limit: int) -> ReviewActionPage:
+        """histories의 항목 전부를 결정 이력으로 본다(서버처럼 최신 결정부터). outcome 조건은 최신 scan_limit건 안에서만 가린다."""
+        self._enter("review_actions", since=since, until=until, reviewers=None if reviewers is None else list(reviewers),
+                    action=action, outcome=outcome, page=page, size=size, scan_limit=scan_limit)
+        items = [ReviewActionItem(review_id=h.review_id, review_no=h.review_no, entry=e)
+                 for h in self.history_views.values() for e in h.entries]
+        items.sort(key=lambda i: i.entry.decided_at, reverse=True)
+
+        def inside(item: ReviewActionItem) -> bool:
+            moment = parse_utc(item.entry.decided_at)
+            return (moment is not None and (since is None or moment >= since) and (until is None or moment < until)
+                    and (reviewers is None or item.entry.reviewer in reviewers) and (action is None or item.entry.action == action))
+
+        items = [i for i in items if inside(i)]
+        complete, scanned = True, len(items)
+        if outcome is not None:
+            window = items[:scan_limit]
+            complete, scanned = len(items) <= scan_limit, len(window)
+            items = [i for i in window if i.entry.outcome == outcome]
+        by_action: dict[str, int] = {}
+        by_reviewer: dict[str, int] = {}
+        for i in items:
+            by_action[i.entry.action] = by_action.get(i.entry.action, 0) + 1
+            by_reviewer[i.entry.reviewer] = by_reviewer.get(i.entry.reviewer, 0) + 1
+        shown, total = _page(items, page, size)
+        return ReviewActionPage(items=shown, total=total, page=page, size=size, complete=complete, scanned=scanned,
+                                reviews=len({i.review_id for i in items}), by_action=by_action, by_reviewer=by_reviewer)
+
+    def review_action_reviewers(self, *, limit: int) -> list[str]:
+        self._enter("review_action_reviewers", limit=limit)
+        return sorted({e.reviewer for h in self.history_views.values() for e in h.entries})[:limit]
+
+    def document_status_counts(self, *, class_code: str | None, unclassified: bool = False) -> dict[str, int]:
+        self._enter("document_status_counts", class_code=class_code, unclassified=unclassified)
+        if unclassified:
+            return dict(self.unclassified_counts)
+        if class_code is not None:
+            return dict(self.status_count_map.get(class_code, {}))
+        total: dict[str, int] = {}
+        for counts in [*self.status_count_map.values(), self.unclassified_counts]:
+            for status, n in counts.items():
+                total[status] = total.get(status, 0) + n
+        return total
+
     def split(self, doc_id: str) -> SplitProposalView | None:
         self._enter("split", doc_id=doc_id)
         return self.split_views.get(doc_id)
@@ -194,6 +252,35 @@ class FakeChatReadSource:
         if self.search_page is None:
             raise ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다")
         return self.search_page(body) if callable(self.search_page) else self.search_page
+
+    def part_value_counts(self, class_code: str, prop_key: str, criteria: Sequence[PartSearchCriterionIn]) -> PartValueCounts:
+        self._enter("part_value_counts", class_code=class_code, prop_key=prop_key, criteria=list(criteria))
+        if self.value_counts is not None:
+            return self.value_counts(class_code, prop_key, criteria) if callable(self.value_counts) else self.value_counts
+        codes = _descendants(self.class_nodes, class_code)
+        counts: dict[Any, int] = {}
+        for view in self.part_view_map.values():
+            values = {v.prop_key: v.value for v in view.values}
+            if view.class_code in codes and all(str(values.get(c.prop_key)) == c.value for c in criteria):  # type: ignore[union-attr]
+                counts[values.get(prop_key)] = counts.get(values.get(prop_key), 0) + 1
+        ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0] is None, str(item[0])))
+        return PartValueCounts(class_code=class_code, prop_key=prop_key, counts=tuple(ValueCount(value=v, count=n) for v, n in ordered),
+                               total=sum(counts.values()))
+
+    def parts_batch(self, part_nos: Sequence[str]) -> dict[str, PartView]:
+        self._enter("parts_batch", part_nos=list(part_nos))
+        return {no: self.part_view_map[no] for no in dict.fromkeys(part_nos) if no in self.part_view_map}
+
+    def review_created_parts(self, review_id: str) -> list[str] | None:
+        self._enter("review_created_parts", review_id=review_id)
+        if self.created_parts is not None and review_id in self.created_parts:
+            return list(self.created_parts[review_id])
+        derived = sorted(no for no, v in self.part_view_map.items() if v.created_by_review == review_id)
+        return derived if derived or review_id in self.review_details else None
+
+    def supplier_part_counts(self) -> list[SupplierPartCount]:
+        self._enter("supplier_part_counts")
+        return list(self.supplier_count_rows)
 
     def search_properties(self, class_code: str) -> list[SearchPropertyView] | None:
         self._enter("search_properties", class_code=class_code)
@@ -257,6 +344,8 @@ def demo_source(**overrides: Any) -> FakeChatReadSource:
         proposals=proposals,
         search_properties={"HexBolt": [example("SearchPropertyView.bolt")], "Bolt": [example("SearchPropertyView.bolt")]},
         search_page=search,
+        supplier_counts=[SupplierPartCount(supplier="ACME", name="에이스볼트", supplier_part_count=2, part_count=2),
+                         SupplierPartCount(supplier="NOVA", name="노바파스너", supplier_part_count=1, part_count=1)],
     )
     return FakeChatReadSource(**{**base, **overrides})
 
@@ -272,11 +361,17 @@ SEOUL = ZoneInfo("Asia/Seoul")  # chat_settings.yaml의 timezone과 같다(설�
 
 def skill_ctx(source: Any = None, *, max_rows: int = 20, environment: str = "development",
               filter_scan_rows: int | None = 400, tz: tzinfo = SEOUL, preview_rows: int | None = 5, preview_facts: int | None = 4,
-              history_scan_reviews: int | None = 200, now: datetime = NOW) -> SkillContext:
-    """스킬 실행 환경. 시계는 NOW로 고정한다(now로 바꿀 수 있다). filter_scan_rows·시간대·미리 보기 수·history_scan_reviews는 chat_settings.yaml의 값과 같게 둔다(설정 시험이 맞춰 본다)."""
+              history_scan_reviews: int | None = 1000, compare_max_parts: int | None = 6, batch_max_parts: int | None = 20, extreme_max_limit: int | None = 10,
+              mates_scan_parts: int | None = 100, mates_max_shown: int | None = 10,
+              mates_overview_specs: int | None = 3, mates_overview_items: int | None = 3, supplier_names: bool = True, now: datetime = NOW) -> SkillContext:
+    """스킬 실행 환경. 시계는 NOW로 고정한다(now로 바꿀 수 있다). filter_scan_rows·시간대·미리 보기 수·history_scan_reviews·compare_max_parts·batch_max_parts·extreme_max_limit는 chat_settings.yaml의 값과 같게 둔다(설정 시험이 맞춰 본다)."""
     return SkillContext(source=source if source is not None else FakeChatReadSource(), environment=environment,  # type: ignore[arg-type]
                         max_rows=max_rows, now=lambda: now, filter_scan_rows=filter_scan_rows, timezone=tz,
-                        preview_rows=preview_rows, preview_facts=preview_facts, history_scan_reviews=history_scan_reviews)
+                        preview_rows=preview_rows, preview_facts=preview_facts, history_scan_reviews=history_scan_reviews,
+                        compare_max_parts=compare_max_parts, batch_max_parts=batch_max_parts,
+                        extreme_max_limit=extreme_max_limit, mates_scan_parts=mates_scan_parts, mates_max_shown=mates_max_shown,
+                        mates_overview_specs=mates_overview_specs, mates_overview_items=mates_overview_items,
+                        supplier_names=supplier_names)
 
 
 def run_skill(registry: SkillRegistry, skill_id: str, args: Mapping[str, Any], ctx: SkillContext) -> SkillResult:

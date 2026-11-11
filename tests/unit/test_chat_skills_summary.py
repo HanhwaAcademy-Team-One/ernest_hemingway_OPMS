@@ -83,6 +83,7 @@ def run(args: dict[str, Any], src: FakeChatReadSource | None = None, **ctx_args:
     return result, src
 
 
+ZERO_STATES = "업로드됨 0건 · 처리 중 0건 · 검토 대기 0건 · 보류(평가) 0건 · 실패 0건 · 반려 0건 · 등록 완료 0건"  # 문서 처리 상태 칸(서버 집계가 비었을 때)
 OVERALL_QUERIES = [None, "MechanicalPart"]  # 클래스 미정 건 수를 구하려고 읽는 집계: 필터 없는 전체와 최상위 클래스
 
 
@@ -246,7 +247,7 @@ def test_summary_table_has_one_row_per_top_level_class() -> None:
     table = result.tables[0]
     assert table.title == "클래스별 처리 현황" and not table.truncated
     assert [[row[c].value for c in table.columns] for row in table.rows] == [
-        ["HexFlangeBolt", "육각플랜지볼트", 3, 2, 1, 1], ["HexFlangeNut", "육각플랜지너트", 3, 0, 3, 1]]
+        ["HexFlangeBolt", "육각플랜지볼트", 3, 2, 1, 1, ZERO_STATES], ["HexFlangeNut", "육각플랜지너트", 3, 0, 3, 1, ZERO_STATES]]
 
 
 @pytest.mark.parametrize(("term", "code", "queue", "parts"), [("너트", "Nut", 2, 4), ("와셔", "Washer", 1, 0), ("Washer", "Washer", 1, 0), ("스프링와셔", "SpringWasher", 0, 0)])
@@ -328,7 +329,7 @@ def test_summary_rejects_bad_args(raw: dict[str, Any]) -> None:
         run_skill(registry, "work_summary", raw, skill_ctx(source()))
 
 
-@pytest.mark.parametrize("failing", ["classes", "review_queue"])
+@pytest.mark.parametrize("failing", ["classes", "review_queue", "document_status_counts"])
 def test_summary_source_failure_is_an_error_not_an_empty_result(failing: str) -> None:
     src = source(BOLT_QUEUE, fail_with=ChatSourceError("SOURCE_UNAVAILABLE", "조회 대상을 읽지 못했습니다"), fail_on={failing})
     result, _ = run({"term": "볼트"}, src)
@@ -397,18 +398,50 @@ def test_summary_every_cell_names_its_sources() -> None:
     assert next(f for f in result.facts if f.label == "등록 부품 수").value.source_ids == ["part_master:class_tree"]
 
 
-def test_summary_says_which_document_states_are_not_counted_instead_of_guessing() -> None:
-    """문서·문서 뷰에는 클래스 칸이 없어 클래스별 문서 상태는 세지 않는다. 읽기 통로의 문서 조회도 부르지 않는다."""
-    result, src = run({"term": "볼트"})
-    assert "처리 상태" in facts(result)["집계에서 빠진 것"] and "문서 수" not in " ".join(facts(result))
-    assert {name for name, _ in src.calls} == {"classes", "review_queue"}
+DOC_STATUS_BOLT = {"Bolt": {"in_review": 4, "registered": 2, "rejected": 1, "failed": 1, "processing": 1}}
+DOC_STATUS_UNSET = {"uploaded": 3, "processing": 2, "failed": 1}
+
+
+def test_summary_counts_the_document_states_per_class_from_the_server() -> None:
+    """KAN-130 S2(K17): 클래스에 기록된 검토 건의 상태별 건수를 서버 집계(읽기 통로)에서 읽어 최상위 클래스끼리 더한다. 0건 상태도 0으로 말한다."""
+    result, src = run({"term": "볼트"}, source(BOLT_QUEUE, status_counts=DOC_STATUS_BOLT))
+    assert facts(result)["문서 처리 상태별 건수"] == "업로드됨 0건 · 처리 중 1건 · 검토 대기 4건 · 보류(평가) 0건 · 실패 1건 · 반려 1건 · 등록 완료 2건"
+    assert [c["class_code"] for c in src.called("document_status_counts") if not c["unclassified"]] == ["Bolt"]
+    table = result.tables[0]
+    assert table.columns[-1] == "문서 처리 상태" and table.rows[0]["문서 처리 상태"].value.startswith("업로드됨 0건 · 처리 중 1건")
+    assert next(f for f in result.facts if f.label == "문서 처리 상태별 건수").value.source_ids == ["registry_state:document_status_counts"]
+
+
+def test_summary_sums_the_document_states_of_each_top_level_class() -> None:
+    result, _ = run({"term": "플랜지"}, source(status_counts={"HexFlangeBolt": {"failed": 1, "in_review": 2}, "HexFlangeNut": {"failed": 2, "uploaded": 1}}))
+    assert facts(result)["문서 처리 상태별 건수"] == "업로드됨 1건 · 처리 중 0건 · 검토 대기 2건 · 보류(평가) 0건 · 실패 3건 · 반려 0건 · 등록 완료 0건"
+
+
+def test_summary_reports_documents_without_a_class_apart_from_the_class_counts() -> None:
+    """분류 전에 멈춘 문서(업로드됨·처리 중·분류 전 실패)는 클래스가 기록되기 전이라 어느 클래스에도 넣지 않고 따로 알린다."""
+    result, src = run({"term": "볼트"}, source(BOLT_QUEUE, status_counts=DOC_STATUS_BOLT, unclassified_status_counts=DOC_STATUS_UNSET))
+    f = facts(result)
+    label = "클래스가 아직 정해지지 않은 문서의 상태별 건수(위 건수에 포함하지 않음)"
+    assert f[label] == "업로드됨 3건 · 처리 중 2건 · 실패 1건" and f["문서 처리 상태별 건수"].startswith("업로드됨 0건")
+    assert [c["unclassified"] for c in src.called("document_status_counts")] == [False, True]
+    assert "분류 전에 멈춘 문서" in f["집계에서 빠진 것"]
+
+
+def test_summary_has_no_unclassified_document_fact_when_every_document_has_a_class() -> None:
+    result, _ = run({"term": "볼트"}, source(BOLT_QUEUE, status_counts=DOC_STATUS_BOLT))
+    assert not [label for label in facts(result) if "정해지지 않은 문서" in label]
+
+
+def test_summary_document_state_counts_stop_at_the_same_row_limit_as_the_queue() -> None:
+    result, src = run({"term": "볼트"}, source(BOLT_QUEUE, classes=[*tree(), *[node(f"X{n}", f"기타{n}") for n in range(3)]]), max_rows=2)
+    assert result.outcome == "found" and [c["class_code"] for c in src.called("document_status_counts") if not c["unclassified"]] == ["Bolt"]
 
 
 def test_summary_only_reads() -> None:
     result, src = run({"term": "플랜지"})
     assert result.outcome == "found"
     assert not [n for n, _ in src.calls if n.startswith(("create", "update", "delete", "write", "save", "set_", "approve", "reject"))]
-    assert {name for name, _ in src.calls} <= {"classes", "review_queue"}
+    assert {name for name, _ in src.calls} <= {"classes", "review_queue", "document_status_counts"}
 
 
 def test_summary_spec_is_registered_for_the_planner() -> None:

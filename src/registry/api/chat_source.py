@@ -13,10 +13,11 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from typing import get_args
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any, get_args
 
-from registry import part_search, review_history
+from registry import part_search, review_activity, review_history
 from registry.api import requests
 from registry.api.deps import ApiServices
 from registry.api.errors import ApiException
@@ -27,12 +28,14 @@ from registry.api.views import (
     PayloadOutdated, ProvenanceMissing, class_tree, current_snapshot, part_search_page, part_summary, part_view,
     search_property_views,
 )
+from registry.chat.activity_types import ReviewActionPage
 from registry.chat.errors import ChatError, ChatSourceError
+from registry.chat.source import PartValueCounts, SupplierPartCount, ValueCount
 from registry.context import require
 from registry.contracts import (
-    PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView,
-    OntologyVersionPage, OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewHistoryView,
-    ReviewQueuePage, ReviewQueueQuery, SearchPropertyView, SplitProposalView,
+    PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, HistoryOutcome, OntologyProposalPage, OntologySchemaView,
+    OntologyVersionPage, OntologyVersionView, PartPage, PartSearchCriterionIn, PartSearchIn, PartSearchPage, PartView,
+    ReviewHistoryView, ReviewQueuePage, ReviewQueueQuery, Scalar, SearchPropertyView, SplitProposalView,
 )
 from registry.proposals.records import STATUSES as PROPOSAL_STATUSES
 from registry.stores.ops_repo import AmbiguousDisplayNo
@@ -42,6 +45,7 @@ log = logging.getLogger(__name__)
 NOT_FOUND = 404  # 이 상태의 ApiException은 "없음"이다(None)
 PLAN_STATES = ("proposed", "confirmed")  # A-11 plan_state 쿼리 값(routes_documents와 같다)
 DOC_STATUSES: tuple[str, ...] = get_args(DocStatus)
+HISTORY_OUTCOMES: tuple[str, ...] = get_args(HistoryOutcome)
 
 # 도메인 예외 → (코드, 고정 문장). 예외 원문은 싣지 않는다
 PROVENANCE_MISSING = "PROVENANCE_MISSING"
@@ -109,6 +113,39 @@ class ApiChatReadSource:
         """A-20과 같은 조립(review_history.history_view). 검토 건이 없으면 None."""
         return self._read(lambda: review_history.history_view(require(self._svc.ctx.ops, "ops"), review_id))
 
+    def review_actions(self, *, since: datetime | None, until: datetime | None, reviewers: Sequence[str] | None,
+                       action: str | None, outcome: str | None, page: int, size: int, scan_limit: int) -> ReviewActionPage:
+        """KAN-130 S2. 검토 건 전체의 결정을 기간·검토자·행동·결과로 읽는다(review_activity.activity_page, 결과 유도는 A-20과 같은 규칙)."""
+        self._check_page(page, size)
+        if action is not None and action not in review_activity.ACTIONS:
+            raise ChatSourceError(INVALID_QUERY, "알 수 없는 행동입니다")
+        if outcome is not None and outcome not in HISTORY_OUTCOMES:
+            raise ChatSourceError(INVALID_QUERY, "알 수 없는 결과입니다")
+        if scan_limit < 1:
+            raise ChatSourceError(INVALID_QUERY, "조회 상한이 범위를 벗어났습니다")
+        return self._need(lambda: review_activity.activity_page(
+            require(self._svc.ctx.ops, "ops"), since=since, until=until, reviewers=reviewers, action=action,
+            outcome=outcome, page=page, size=size, scan_limit=scan_limit))
+
+    def review_action_reviewers(self, *, limit: int) -> list[str]:
+        if limit < 1:
+            raise ChatSourceError(INVALID_QUERY, "조회 상한이 범위를 벗어났습니다")
+        return self._need(lambda: require(self._svc.ctx.ops, "ops").review_action_reviewers(
+            actions=review_activity.ACTIONS, limit=limit))
+
+    def document_status_counts(self, *, class_code: str | None, unclassified: bool = False) -> dict[str, int]:
+        """KAN-130 S2(K17). 검토 건의 상태별 건수. 클래스는 하위 클래스까지 센다(parts와 같은 descendants)."""
+        def read() -> dict[str, int]:
+            ops = require(self._svc.ctx.ops, "ops")
+            if unclassified or class_code is None:
+                return ops.document_status_counts(class_codes=None, unclassified=unclassified)
+            codes = current_snapshot(self._svc.ctx).descendants(class_code)
+            if not codes:
+                raise ChatSourceError(INVALID_QUERY, "알 수 없는 클래스입니다")
+            return ops.document_status_counts(class_codes=sorted(codes))
+
+        return self._need(read)
+
     def split(self, doc_id: str) -> SplitProposalView | None:
         return self._read(lambda: requests.split_proposal(self._svc, doc_id))
 
@@ -134,19 +171,62 @@ class ApiChatReadSource:
 
     def search_parts(self, body: PartSearchIn) -> PartSearchPage:
         """A-22와 같은 동시 검색 상한(search_gate) 안에서 한다. 자리가 없으면 기다리지 않고 ChatSourceError(SEARCH_BUSY)."""
+        def read() -> PartSearchPage:
+            snapshot = current_snapshot(self._svc.ctx)
+            result = part_search.search(snapshot, require(self._svc.ctx.products, "products"), body, self._svc.settings)
+            return part_search_page(snapshot, result)
+
+        return self._searching(read)
+
+    def _searching[T](self, read: Callable[[], T]) -> T:
+        """검색 상한(search_gate) 안에서 읽는다(search_parts·part_value_counts가 함께 쓴다)."""
         try:
             release = self._svc.search_gate.try_enter()
         except GateBusy as exc:
             raise ChatSourceError(SEARCH_BUSY, "검색 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요") from exc
         try:
-            def read() -> PartSearchPage:
-                snapshot = current_snapshot(self._svc.ctx)
-                result = part_search.search(snapshot, require(self._svc.ctx.products, "products"), body, self._svc.settings)
-                return part_search_page(snapshot, result)
-
             return self._need(read)
         finally:
             release()
+
+    def part_value_counts(self, class_code: str, prop_key: str, criteria: Sequence[PartSearchCriterionIn]) -> PartValueCounts:
+        """속성 하나의 값별 부품 수(KAN-130). 조건이 없으면 Neo4j GROUP BY 한 번, 있으면 search_parts와 같은 일치 판단(part_search.value_counts).
+        search_parts와 같은 동시 검색 상한 안에서 한다."""
+        def read() -> PartValueCounts:
+            counts = part_search.value_counts(current_snapshot(self._svc.ctx), require(self._svc.ctx.products, "products"),
+                                              class_code, prop_key, criteria, self._svc.settings)
+            return PartValueCounts(class_code=counts.class_code, prop_key=counts.prop_key, total=counts.total,
+                                   counts=tuple(ValueCount(value=_scalar(v), count=n) for v, n in counts.counts))
+
+        return self._searching(read)
+
+    def parts_batch(self, part_nos: Sequence[str]) -> dict[str, PartView]:
+        """여러 품번의 PartView를 Neo4j 한 번 읽기로(KAN-130). A-09와 같은 조립(part_view)이다. 없는 품번은 빠진다. 요청 순서를 지킨다."""
+        def read() -> dict[str, PartView]:
+            wanted = list(dict.fromkeys(part_nos))
+            details = require(self._svc.ctx.products, "products").get_part_details(wanted)
+            snapshot = current_snapshot(self._svc.ctx)
+            return {no: part_view(self._svc.ctx, snapshot, details[no]) for no in wanted if no in details}
+
+        return self._need(read)
+
+    def review_created_parts(self, review_id: str) -> list[str] | None:
+        """그 검토 건이 신규로 만든 부품의 품번(KAN-130). 검토 건이 없으면 None, 만든 부품이 없으면 빈 목록."""
+        def read() -> list[str] | None:
+            if require(self._svc.ctx.ops, "ops").get_review_task(review_id) is None:
+                return None
+            return require(self._svc.ctx.products, "products").part_nos_created_by(review_id)
+
+        return self._read(read)
+
+    def supplier_part_counts(self) -> list[SupplierPartCount]:
+        """협력사별 연결 부품 수(KAN-130). 개수만 읽고 협력사 품번 값은 읽지 않는다."""
+        def read() -> list[SupplierPartCount]:
+            rows = require(self._svc.ctx.products, "products").supplier_part_counts()
+            return [SupplierPartCount(supplier=r["supplier"], name=r["name"], supplier_part_count=int(r["supplier_part_count"]),
+                                      part_count=int(r["part_count"])) for r in rows]
+
+        return self._need(read)
 
     def search_properties(self, class_code: str) -> list[SearchPropertyView] | None:
         def read() -> list[SearchPropertyView] | None:
@@ -236,3 +316,14 @@ class ApiChatReadSource:
         except Exception as exc:  # 저장소 장애(운영 DB·Neo4j). 원문은 로그에만 남기고 응답에는 고정 문장만 낸다
             log.exception("챗봇 읽기 통로에서 저장소를 읽지 못했다: %s", type(exc).__name__)
             raise ChatSourceError(SOURCE_UNAVAILABLE, "저장소를 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요") from exc
+
+
+def _scalar(value: Any) -> Scalar:
+    """저장소가 준 속성 값 → 계약 Scalar. 숫자는 float, 문자열·None은 그대로, 그 밖(예상 밖 형)은 문자열로 한다."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int | float):
+        return float(value)
+    return str(value)
