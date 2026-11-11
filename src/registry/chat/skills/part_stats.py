@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
-from registry.chat.skills.common import Draft, ReadSkill, flatten_classes, match_text, pick_class, unit_str
+from registry.chat.skills.common import Draft, ReadSkill, flatten_classes, match_property, pick_class, unit_str
+from registry.chat.skills.family_scope import add_family_facts, family_counts
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.parts import QUERY_REJECTED_CODES, ClassCode, CriterionArg
 from registry.chat.source import PartValueCounts
@@ -151,6 +152,8 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
             return draft.finish("empty", f"클래스 '{args.class_code or code}', 조건({cond})에 맞는 등록 부품이 없어요. 조건을 바꿔 다시 물어보세요.")
         draft.fact("검색 클래스", code)
         draft.fact("조건에 맞는 등록 부품 수", total)
+        if conditions:  # 계열이 여럿인 상위 분류면 계열별 건수와 조건을 쓸 수 없는 계열을 더한다
+            add_family_facts(draft, family_counts(ctx, code, lambda family: _family_total(ctx, args, family)), "등록 부품 수")
         for number, text in enumerate(shown, 1):
             draft.fact(f"해석한 조건 {number}", text)
         draft.link("parts", "등록 부품 목록 화면 열기")
@@ -235,6 +238,18 @@ def _join(counts: Sequence[tuple[str, int]], limit: int, rest: int, rest_label: 
     return SEPARATOR.join(parts)
 
 
+def _family_total(ctx: SkillContext, args: PartStatsArgs, family_code: str) -> int | None:
+    """계열 하나에서 같은 조건에 맞는 부품 수. 이 계열에서 조건의 속성을 정하지 못하거나 서버가 조건을 거절하면 None(조건을 쓸 수 없는 계열)이다."""
+    props = ctx.source.search_properties(family_code)
+    resolved = None if props is None else _resolve_criteria(args.criteria, props)
+    if resolved is None or isinstance(resolved, str):
+        return None
+    try:
+        return PartStatsSkill._total(ctx, family_code, [_criterion(c, key) for c, key in resolved])[0]
+    except _QueryRejected:
+        return None
+
+
 def _search(ctx: SkillContext, body: PartSearchIn) -> PartSearchPage:
     """search_parts. 조건을 고쳐 다시 물으면 되는 거절은 _QueryRejected로, 저장소 장애는 그대로 올린다."""
     try:
@@ -250,7 +265,7 @@ def _search(ctx: SkillContext, body: PartSearchIn) -> PartSearchPage:
 
 def _one_property(props: Sequence[SearchPropertyView], text: str) -> SearchPropertyView | str:
     """속성 하나로 정해지면 그 속성, 아니면 문제를 설명하는 문장."""
-    found = match_text(props, text, lambda p: p.prop_key, lambda p: p.label)
+    found = match_property(props, text, lambda p: p.prop_key, lambda p: p.label)
     if len(found) == 1:
         return found[0]
     return f"속성 '{text}'은(는) {'여러 속성에 해당해요' if found else '이 클래스의 검색 속성에 없어요'}."
