@@ -159,3 +159,17 @@ rules:
   - {id: robot_arm_stage,     type: class_trait, applies_to: RobotArm,       trait: process_stage,   values: [FinalAssembly], severity: warning, message: 로봇 암은 최종 조립 단계에서 만들어진다}
   - {id: assembly_level,      type: class_trait, applies_to: Assembly,       trait: assembly_level, values: [Module],        severity: warning, message: 조립품은 모듈 단위다}
   - {id: assembly_stage,      type: class_trait, applies_to: Assembly,       trait: process_stage,   values: [SubAssembly],   severity: warning, message: 모듈은 모듈 조립 단계에서 만들어진다}
+  # ---- 구조 규칙: 포함 관계(composed_of)와 제조 단계 순서(process_flow). 수량 상한·하한은 출처 기준이 없어 두지 않는다 ----
+  - id: robot_arm_composition
+    type: composed_of
+    applies_to: RobotArm
+    parts:
+      - {class: JointModule, balance: {sum: jointsCovered, equals: degreesOfFreedom}}
+    severity: warning
+    message: 로봇 팔의 관절 모듈이 맡는 관절 수의 합은 로봇 팔의 자유도와 같아야 한다
+  - id: robot_manufacturing_flow
+    type: process_flow
+    applies_to: Equipment
+    stages: [Procurement, Fabrication, Finishing, SubAssembly, FinalAssembly, Inspection, Packaging]
+    severity: warning
+    message: 장비는 구매·가공 → 표면처리 → 모듈 조립 → 최종 조립 → 검사 → 포장 순으로 만든다
