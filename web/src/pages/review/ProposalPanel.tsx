@@ -2,12 +2,14 @@
 // 제안의 문자열(라벨·정의·이유·인용·검사 메시지)은 문서와 LLM에서 온 신뢰할 수 없는 값이다. 모두 텍스트 노드로만 그린다(E42).
 // HTML로 해석하는 경로(innerHTML 등)를 쓰지 않는다.
 // CR-010: 본문이 있는 제안은 관계 그래프·웹 판단 화면으로 가는 링크를, 마지막 웹 판단(last_decision)은 한 줄로 보인다.
+// KAN-133: 제안 내용(새 클래스·속성·제약·개념)과 검사 결과 목록 대신 관계 그래프(A-34)를 카드 안에 그린다. 검사 문장은 상세보기에 있다.
 // '지금 유효한 판단인지'는 서버 값 current만 본다(J15). declined에는 다시 요청하는 길을 고정 안내로 둔다(J14).
 import { Link } from 'react-router-dom';
 import { PROPOSAL_NO_BODY } from '../../api/client';
-import type { DocumentView, OntologyProposalView, ProposalCheckItem } from '../../contract.gen';
+import type { DocumentView, OntologyProposalView } from '../../contract.gen';
 import { Button, Icon, btnClass, formatDate } from '../../components/ui';
 import { DECISION_LABEL, PREVIOUS_DECISION, UNVERIFIED, proposalPath } from '../ontology/proposals/proposalText';
+import ProposalGraphBox from './ProposalGraphBox';
 
 type Status = OntologyProposalView['status'];
 type Tone = 'proc' | 'review' | 'err' | 'ok';
@@ -25,7 +27,7 @@ const STATUS_TEXT: Record<Status, [title: string, sub: string, tone: Tone, icon:
   running: ['제안을 만드는 중', '문서를 읽고 온톨로지 변경 제안을 만들고 있습니다.', 'proc', 'hourglass_top'],
   failed: ['제안을 만들지 못했습니다', '', 'err', 'error'],
   draft: ['제안 초안 · 관리자 검토 대기', '온톨로지 관리자가 검사하고 반영합니다. 반영되기 전에는 클래스 목록이 바뀌지 않습니다.', 'review', 'schema'],
-  invalid: ['검사를 통과하지 못한 제안', '아래 오류 때문에 이 제안은 그대로 반영할 수 없습니다.', 'err', 'rule'],
+  invalid: ['검사를 통과하지 못한 제안', '검사 오류 때문에 이 제안은 그대로 반영할 수 없습니다. 내용은 상세보기에서 확인하세요.', 'err', 'rule'],
   // CR-010: 웹 판단(accepted·declined)은 관리자 CLI 반영 전 단계다. approved(원본에 반영)와 헷갈리지 않게 문구를 나눈다
   accepted: ['등록 승인됨 · 관리자 반영 대기', '웹에서 등록을 승인했습니다. 관리자가 CLI로 반영하기 전에는 규칙이 바뀌지 않습니다.', 'review', 'how_to_reg'],
   declined: ['웹에서 반려됨 · 관리자 확인 대기', '웹에서 이 제안을 반려했습니다. 관리자가 확인한 뒤 정리합니다.', 'err', 'block'],
@@ -58,96 +60,6 @@ export function ProposalBadge({ state }: { state: DocumentView['proposal_state']
     <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg font-label-sm text-label-sm font-semibold whitespace-nowrap ${TONE[tone]}`}>
       <Icon name="schema" size={14} />{label}
     </span>
-  );
-}
-
-function CheckList({ title, items, tone }: { title: string; items: ProposalCheckItem[]; tone: Tone }) {
-  if (!items.length) return null;
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className={`font-label-sm text-label-sm ${tone === 'err' ? 'text-status-err' : 'text-status-review'}`}>{title} {items.length}건</span>
-      <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
-        {items.map((i, n) => (
-          <li key={`${i.code}-${i.target ?? '-'}-${n}`} className="flex items-start gap-1">
-            <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${tone === 'err' ? 'bg-status-err' : 'bg-status-review'}`} />
-            <span><strong className="font-tabular-data">{i.code}</strong>{i.target ? ` · ${i.target}` : ''}: {i.message}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Quote({ text }: { text: string }) {
-  return <span className="font-tabular-data text-label-sm text-on-surface-variant">“{text}”</span>;
-}
-
-function Contents({ p }: { p: OntologyProposalView }) {
-  const empty = !p.classes.length && !p.properties.length && !p.constraints.length && !p.concepts.length;
-  if (empty) return null;
-  return (
-    <div className="flex flex-col gap-space-sm">
-      {p.classes.length > 0 && (
-        <div className="flex flex-col gap-space-xs">
-          <span className="font-label-md text-label-md text-on-surface-variant">새 클래스</span>
-          {p.classes.map((c) => (
-            <div key={c.code} className="flex flex-col gap-0.5 p-space-sm rounded-xl bg-surface-container-lowest">
-              <span className="font-body-md-bold text-body-md-bold text-on-surface">
-                {c.label_ko} <span className="font-tabular-data text-label-md text-on-surface-variant">({c.code} · 상위 {c.parent})</span>
-                {p.target_class === c.code && <span className="ml-space-xs px-1.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm">이 문서의 클래스</span>}
-              </span>
-              <span className="font-body-sm text-body-sm text-on-surface-variant">{c.definition}</span>
-              {c.terms.length > 0 && <span className="font-label-sm text-label-sm text-outline">표기: {c.terms.join(', ')}</span>}
-              {c.key_properties.length > 0 && (
-                <span className="font-label-sm text-label-sm text-outline">핵심 속성: {c.key_properties.map((k) => `${k.prop}${k.blocking ? '(필수 일치)' : ''}`).join(', ')}</span>
-              )}
-              {c.distinguishing.length > 0 && <span className="font-label-sm text-label-sm text-outline">구분 속성: {c.distinguishing.join(', ')}</span>}
-              <Quote text={c.quote.quote} />
-            </div>
-          ))}
-        </div>
-      )}
-      {p.properties.length > 0 && (
-        <div className="flex flex-col gap-space-xs">
-          <span className="font-label-md text-label-md text-on-surface-variant">새 속성</span>
-          <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
-            {p.properties.map((x) => (
-              <li key={x.key} className="flex flex-col">
-                <span>{x.label_ko} <span className="font-tabular-data text-on-surface-variant">({x.key} · {x.datatype}{x.canonical_unit ? ` · ${x.canonical_unit}` : ''}{x.scheme ? ` · ${x.scheme}` : ''})</span></span>
-                <Quote text={x.quote.quote} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {p.constraints.length > 0 && (
-        <div className="flex flex-col gap-space-xs">
-          <span className="font-label-md text-label-md text-on-surface-variant">제약</span>
-          <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
-            {p.constraints.map((x) => (
-              <li key={`${x.class_code}-${x.prop}`}>
-                <span className="font-tabular-data">{x.class_code}.{x.prop}</span> · {x.required ? '필수' : '선택'}
-                {x.required !== x.suggested_required && <span className="text-on-surface-variant"> (제안은 {x.suggested_required ? '필수' : '선택'})</span>}
-                {x.reused && <span className="text-on-surface-variant"> · 기존 속성</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {p.concepts.length > 0 && (
-        <div className="flex flex-col gap-space-xs">
-          <span className="font-label-md text-label-md text-on-surface-variant">새 개념</span>
-          <ul className="flex flex-col gap-0.5 font-body-sm text-body-sm">
-            {p.concepts.map((x) => (
-              <li key={`${x.scheme}-${x.code}`} className="flex flex-col">
-                <span>{x.pref_label} <span className="font-tabular-data text-on-surface-variant">({x.scheme}:{x.code}{x.broader ? ` · 상위 ${x.broader}` : ''})</span></span>
-                <Quote text={x.quote.quote} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -218,24 +130,13 @@ export default function ProposalPanel({ proposal, canRequest, requesting, onRequ
               {proposal.last_decision ? <LastDecision d={proposal.last_decision} /> : <span />}
               {!PROPOSAL_NO_BODY.includes(proposal.status) && (
                 <Link to={proposalPath(proposal.proposal_id)} className={btnClass('soft')}>
-                  <Icon name="account_tree" size={16} /><span>관계 그래프로 보기</span>
+                  <Icon name="account_tree" size={16} /><span>상세보기</span>
                 </Link>
               )}
             </div>
           )}
           {proposal.reason && <p className="font-body-sm text-body-sm text-on-surface">{proposal.reason}</p>}
-          <Contents p={proposal} />
-          {proposal.check && (
-            <div className="flex flex-col gap-space-xs">
-              <CheckList title="검사 오류" items={proposal.check.errors} tone="err" />
-              <CheckList title="검사 경고" items={proposal.check.warnings} tone="review" />
-              {proposal.check.impacts.length > 0 && (
-                <ul className="flex flex-col gap-0.5 font-label-sm text-label-sm text-on-surface-variant">
-                  {proposal.check.impacts.map((t, n) => <li key={`${n}-${t}`}>영향: {t}</li>)}
-                </ul>
-              )}
-            </div>
-          )}
+          {!PROPOSAL_NO_BODY.includes(proposal.status) && <ProposalGraphBox key={proposal.proposal_id} proposalId={proposal.proposal_id} status={proposal.status} />}
         </>
       )}
     </section>

@@ -3,7 +3,7 @@
 // 브라우저 저장소가 실패해도 그려지는지 본다. 화면 판단(허용 조치 계산)은 하지 않는다.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +42,7 @@ const nodeEl = (id: string) => {
   if (!el) throw new Error(`노드 ${id} 없음`);
   return el;
 };
-const nodeRect = (id: string) => nodeEl(id).querySelector('rect:not([data-focus-ring])') as SVGRectElement;
+const nodeShape = (id: string) => nodeEl(id).querySelector('circle[data-shape]') as SVGCircleElement;
 const marks = (id: string) => [...nodeEl(id).querySelectorAll('[data-mark]')].map((m) => m.getAttribute('data-mark'));
 const detail = () => screen.getByRole('region', { name: '노드 상세' });
 const focusables = () => [...document.querySelectorAll('[data-node-id]')].filter((n) => n.getAttribute('tabindex') === '0');
@@ -77,23 +77,23 @@ describe('그래프 그리기(서버 값)', () => {
   it('새 = 점선 테두리 + \'새\', 기존 = 표식 없는 실선, 목표는 \'목표\' 표식', () => {
     render(<Harness view={graphOf('nut_draft')} />);
     expect(marks('Class:HexNut')).toEqual(['새', '목표']);
-    expect(nodeRect('Class:HexNut')).toHaveAttribute('stroke-dasharray', '5 3');
+    expect(nodeShape('Class:HexNut')).toHaveAttribute('stroke-dasharray', '5 3');
     expect(marks('Property:nutHeight')).toEqual(['새']);
     expect(marks('Class:Bolt')).toEqual([]);
-    expect(nodeRect('Class:Bolt')).not.toHaveAttribute('stroke-dasharray');
+    expect(nodeShape('Class:Bolt')).not.toHaveAttribute('stroke-dasharray');
     expect(nodeEl('Class:HexNut')).toHaveAccessibleName('새 클래스 육각너트(HexNut), 상위 너트, 목표');
   });
 
   it('stale: 영향(changed)·이미 있음(already_present)·접힌 노드(more)를 모양과 글자로 구별한다', () => {
     render(<Harness view={graphOf('nut_stale_already_present')} />);
     expect(marks('Class:Bolt')).toEqual(['영향']);
-    expect(nodeRect('Class:Bolt')).toHaveAttribute('stroke-width', '2');
+    expect(nodeShape('Class:Bolt')).toHaveAttribute('stroke-width', '2');
     expect(marks('Property:nutHeight')).toEqual(['이미 있음']);
     expect(nodeEl('Property:nutHeight').querySelector('[data-finding="error"]')).toHaveTextContent('1');
     expect(nodeEl('Property:nutHeight')).toHaveAccessibleName('기존 속성 너트 높이(nutHeight), 이미 있음, 오류 1건');
     const more = nodeEl('More:Scheme:Material:concept');
     expect(more).toHaveTextContent('외 1개');
-    expect(nodeRect('More:Scheme:Material:concept')).toHaveAttribute('stroke-dasharray', '1.5 3');
+    expect(nodeShape('More:Scheme:Material:concept')).toHaveAttribute('stroke-dasharray', '1.5 3');
     // 고르면 상세에 접힌 수
     act(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(within(detail()).getByText('1개(그래프 상한으로 접었습니다)')).toBeInTheDocument();
@@ -154,15 +154,63 @@ describe('그래프 그리기(서버 값)', () => {
     expect(screen.getByText(/그래프 상한을 넘었습니다/)).toBeInTheDocument();
   });
 
-  it('차선을 넘는 간선은 선택한 노드에 걸린 것만 그린다', () => {
-    render(<Harness view={graphOf('nut_draft')} />);
+  it('A-34의 선을 선택과 관계없이 모두 그리고, 물려받은 속성 선은 고른 클래스만 그린다', () => {
+    const view = graphOf('nut_draft');
+    render(<Harness view={view} />);
     const edgeIds = () => [...document.querySelectorAll('[data-edge-id]')].map((e) => e.getAttribute('data-edge-id'));
-    expect(edgeIds()).toContain('declares:Class:HexNut->Property:nutHeight');
-    expect(edgeIds()).not.toContain('declares:Class:Nut->Property:threadSize');
+    for (const e of view.edges) expect(edgeIds()).toContain(e.id);
     expect(document.querySelectorAll('[data-edge-kind="inherited"]')).toHaveLength(2);
     act(() => nodeEl('Class:Nut').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(edgeIds()).toContain('declares:Class:Nut->Property:threadSize');
-    expect(edgeIds()).not.toContain('declares:Class:HexNut->Property:nutHeight');
+    for (const e of view.edges) expect(edgeIds()).toContain(e.id);
+    expect(document.querySelectorAll('[data-edge-kind="inherited"]')).toHaveLength(0);
+  });
+
+  it('체크박스로 속성·개념·표기 선과 관계 이름을 끄고 켠다. 노드는 그대로다', async () => {
+    const view = graphOf('nut_draft');
+    render(<Harness view={view} />);
+    const graph = screen.getByRole('group', { name: '제안 관계 그래프' });
+    const kinds = () => new Set([...document.querySelectorAll('[data-edge-kind]')].map((e) => e.getAttribute('data-edge-kind')));
+    expect(kinds()).toContain('declares');
+    await userEvent.click(screen.getByRole('checkbox', { name: '속성 선' }));
+    expect(kinds()).not.toContain('declares');
+    expect(kinds()).not.toContain('inherited');
+    expect(kinds()).toContain('subclass_of');
+    expect(document.querySelectorAll('svg [data-node-id]')).toHaveLength(view.nodes.length);
+    await userEvent.click(screen.getByRole('checkbox', { name: '속성 선' }));
+    expect(kinds()).toContain('declares');
+    expect(within(graph).getAllByText('상위 클래스').length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole('checkbox', { name: '관계 이름' }));
+    expect(within(graph).queryByText('상위 클래스')).toBeNull();
+  });
+
+  it('상태는 테두리, 종류는 색으로 구별한다', () => {
+    render(<Harness view={graphOf('nut_draft')} />);
+    expect(nodeShape('Class:Bolt').getAttribute('class')).toContain('stroke-slate-line');
+    expect(nodeShape('Class:HexNut').getAttribute('class')).toContain('stroke-primary');
+    expect(nodeShape('Property:nutHeight').getAttribute('class')).toContain('fill-status-review-soft');
+    expect(nodeShape('Class:HexNut').getAttribute('class')).not.toBe(nodeShape('Term:육각너트').getAttribute('class'));
+  });
+
+  it('고른 노드에 테두리 고리가 있고, 빈 곳을 눌러도 선택은 그대로다', () => {
+    render(<Harness view={graphOf('nut_draft')} />);
+    expect(nodeEl('Class:HexNut').querySelector('[data-selected-ring]')).not.toBeNull();
+    expect(nodeEl('Class:Nut').querySelector('[data-selected-ring]')).toBeNull();
+    const svg = screen.getByRole('group', { name: '제안 관계 그래프' });
+    fireEvent.pointerDown(svg, { pointerId: 1 });
+    fireEvent.pointerUp(svg, { pointerId: 1 });
+    expect(nodeEl('Class:HexNut')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('끌지 않고 노드를 누르면 고르고, 끌어서 놓으면 고르지 않는다', () => {
+    render(<Harness view={graphOf('nut_draft')} />);
+    fireEvent.pointerDown(nodeEl('Class:Nut'), { pointerId: 1 });
+    fireEvent.pointerUp(nodeEl('Class:Nut'), { pointerId: 1 });
+    expect(nodeEl('Class:Nut')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.pointerDown(nodeEl('Class:Bolt'), { pointerId: 1 });
+    fireEvent.pointerMove(nodeEl('Class:Bolt'), { pointerId: 1, clientX: 30, clientY: 30 });
+    fireEvent.pointerUp(nodeEl('Class:Bolt'), { pointerId: 1 });
+    expect(nodeEl('Class:Bolt')).toHaveAttribute('aria-pressed', 'false');
+    expect(nodeEl('Class:Nut')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('그래프 아래에 범례 상자가 없다(KAN-114). 상태는 노드의 표식 글자로 보인다', () => {
@@ -294,7 +342,7 @@ describe('신뢰할 수 없는 문자열', () => {
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('foreignObject')).toBeNull();
     expect(nodeEl('Class:HexNut').querySelector('title')?.textContent).toBe(`${HOSTILE} (HexNut)`);
-    expect(nodeEl('Class:HexNut').querySelector('text')?.textContent).toBe('<img src=…');
+    expect(nodeEl('Class:HexNut').querySelector('text')?.textContent).toBe('<img src…');
     expect(within(detail()).getByRole('heading', { name: HOSTILE })).toBeInTheDocument();
     expect(within(detail()).getAllByText(HOSTILE).length).toBeGreaterThanOrEqual(3);
     await userEvent.click(screen.getByRole('button', { name: /^표$/ }));

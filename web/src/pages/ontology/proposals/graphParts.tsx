@@ -1,8 +1,9 @@
-// 제안 관계 그래프의 SVG 조각(상자 모양·표식·검사 점·선 모양). 그래프(ProposalGraph)가 쓴다(범례는 KAN-114에서 없앴다).
+// 제안 관계 그래프의 SVG 조각(원 색·테두리·표식·검사 점·선 모양). 그래프(ProposalGraph)가 쓴다.
+// 종류는 원의 색, 상태는 테두리로 구별한다(KAN-133).
 // 상태는 색만으로 구별하지 않는다: 테두리 모양(점선·실선·굵기)과 글자 표식('새'·'영향'·'이미 있음'·'충돌')을 함께 쓴다(5.2절).
 // 문자열은 SVG <text>·<title> 텍스트 노드로만 그린다(X6).
 import type { GraphNodeView } from '../../../contract.gen';
-import type { DrawnEdgeKind } from './graphLayout';
+import type { DrawnEdgeKind } from './graphForce';
 import { FLAG_TEXT, STATUS_MARK, type FindingCount, type GraphStatus } from './graphText';
 
 /** 테두리 점선 꼴(SVG stroke-dasharray). 새 = 점선(dashed), 접힘·물려받음 = 점(dotted) */
@@ -13,6 +14,19 @@ export interface StrokeStyle {
   className: string;
   width: number;
   dash: string | undefined;
+}
+
+export type NodeFillKey = 'class' | 'leaf' | 'property' | 'scheme' | 'concept' | 'term' | 'more';
+
+const NODE_FILL: Record<NodeFillKey, string> = {
+  class: 'fill-primary-fixed', leaf: 'fill-primary-fixed-dim', property: 'fill-status-review-soft',
+  scheme: 'fill-tertiary-fixed-dim/60', concept: 'fill-tertiary-fixed/40', term: 'fill-slate-paper', more: 'fill-slate-sunk'
+};
+
+/** 원의 색: 노드 종류(class는 리프 표식으로 나눈다). 범례는 종류 이름을 그대로 넘긴다 */
+export function nodeFill(node: NodeFillKey | Pick<GraphNodeView, 'kind' | 'flags'>): string {
+  if (typeof node === 'string') return NODE_FILL[node];
+  return NODE_FILL[node.kind === 'class' && node.flags.includes('leaf') ? 'leaf' : node.kind];
 }
 
 /** 노드 테두리: already_present가 상태보다 먼저, 그다음 more, 상태(new·changed·existing) */
@@ -46,7 +60,7 @@ export interface PillSpec {
   text: string;
 }
 
-/** 상자 위 표식(왼쪽부터): 상태, 이미 있음, 충돌, 목표 */
+/** 원 위 표식(왼쪽부터): 상태, 이미 있음, 충돌, 목표 */
 export function nodePills(node: Pick<GraphNodeView, 'status' | 'flags'>): PillSpec[] {
   const out: PillSpec[] = [];
   const mark = STATUS_MARK[node.status];
@@ -57,8 +71,12 @@ export function nodePills(node: Pick<GraphNodeView, 'status' | 'flags'>): PillSp
   return out;
 }
 
-const PILL_H = 14;
+export const PILL_H = 14;
+const PILL_GAP = 3;
 const pillWidth = (text: string) => Array.from(text).length * 11 + 8;
+
+/** 표식 줄 전체 폭. 원 가운데에 맞출 때 쓴다 */
+export const pillsWidth = (pills: PillSpec[]) => pills.reduce((sum, p) => sum + pillWidth(p.text) + PILL_GAP, 0) - (pills.length ? PILL_GAP : 0);
 
 /** 표식 줄. (x, y)는 첫 표식의 왼쪽 위 */
 export function Pills({ pills, x, y }: { pills: PillSpec[]; x: number; y: number }) {
@@ -68,7 +86,7 @@ export function Pills({ pills, x, y }: { pills: PillSpec[]; x: number; y: number
       {pills.map((p) => {
         const w = pillWidth(p.text);
         const at = left;
-        left += w + 3;
+        left += w + PILL_GAP;
         const [box, text] = PILL[p.tone];
         return (
           <g key={p.text} data-mark={p.text}>
