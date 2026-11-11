@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from registry.chat import form
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, match_text
-from registry.chat.skills.formtools import cut_facts
+from registry.chat.skills.formtools import cut_facts, list_limit
 from registry.chat.source import SupplierPartCount
 from registry.contracts import CHAT_ID_MAX
 
@@ -60,7 +60,7 @@ class SupplierStatsSkill(ReadSkill[SupplierStatsArgs]):
         draft.fact("협력사별 연결 부품 수", _join(ordered, shown, ctx.supplier_names))
         self._table(draft, ordered, ctx)
         draft.link("parts", "등록 부품 목록 화면 열기")
-        shown_rows = ordered[:ctx.max_rows]  # 상세 양식은 표에 있는 행만 보인다(표 행 상한 안)
+        shown_rows = ordered[:list_limit(ctx)]  # 상세 양식은 표에 있는 행만 보인다(표 행 상한 안, 두 줄 항목 상한)
         cut_facts(draft, "협력사", len(ordered), len(shown_rows))
         detail = _detail(ordered, shown_rows, args.supplier is not None, ctx.supplier_names)
         return draft.finish(headline=self._headline(ordered, args.supplier is not None, ctx.supplier_names), exact_link=False,  # 협력사별 집계는 부품 화면이 보이지 못한다(KAN-130 S11)

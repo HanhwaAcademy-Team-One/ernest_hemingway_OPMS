@@ -10,17 +10,32 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from registry.chat import form
+from registry.chat.period import format_local
+from registry.chat.skills.base import SkillContext
 from registry.chat.skills.common import Draft, flatten_classes
 from registry.contracts import ClassNode
 
+LIST_ITEMS_MAX = 10  # 항목마다 두 줄(식별자 줄 + 설명 줄)인 목록이 상세 양식에 보이는 항목 수 상한. 기본 answer_detail_max_chars(2400) 안에 여러 섹션이 들게 정한 값(part_mates의 mates_max_shown 기본과 같다)
 PERCENT_DIGITS = 1  # 비율의 소수 자릿수(표와 줄이 같은 값을 쓴다)
 
 
-def cut_facts(draft: Draft, label: str, total: int, shown: int) -> None:
-    """total건 중 shown건만 양식에 보였으면(줄였으면) `{label} 수`와 `보인 {label} 수`를 사실로 더한다. 줄이지 않았으면 아무것도 더하지 않는다."""
+def list_limit(ctx: SkillContext) -> int:
+    """두 줄짜리 항목 목록이 양식에 보일 항목 수: 표 행 상한(ctx.max_rows)과 LIST_ITEMS_MAX 중 작은 쪽. 양식은 표에 있는 행만 보인다."""
+    return min(ctx.max_rows, LIST_ITEMS_MAX)
+
+
+def local_stamp(ctx: SkillContext, text: str | None) -> str:
+    """서버의 UTC 시각 문자열을 현지 시각(`MM-DD HH:MM`)으로. 값이 없으면 빈 문자열(그 칸은 줄에서 빠진다). 표에도 같은 문자열을 싣는다(양식의 값은 표에 있어야 한다)."""
+    return "" if not text else format_local(text, ctx.now(), ctx.timezone)
+
+
+def cut_facts(draft: Draft, label: str, total: int, shown: int, total_label: str | None = None) -> None:
+    """total건 중 shown건만 양식에 보였으면(줄였으면) `{label} 수`와 `보인 {label} 수`를 사실로 더한다. 줄이지 않았으면 아무것도 더하지 않는다.
+    전체 수가 이미 다른 이름(total_label)의 사실로 있으면 그 이름을 알려 준다(겹쳐 더하지 않는다)."""
+    name = total_label or f"{label} 수"
     if total > shown:
-        if all(f.label != f"{label} 수" for f in draft.facts):  # 이미 같은 이름의 전체 수 사실이 있으면 겹쳐 더하지 않는다
-            draft.fact(f"{label} 수", total)
+        if all(f.label != name for f in draft.facts):  # 이미 같은 이름의 전체 수 사실이 있으면 겹쳐 더하지 않는다
+            draft.fact(name, total)
         draft.fact(f"보인 {label} 수", shown)
 
 
@@ -66,4 +81,4 @@ def percent_text(value: float) -> str:
     return f"{value:g}"
 
 
-__all__ = ["PATH_SEPARATOR", "PERCENT_DIGITS", "class_tree_blocks", "compact", "cut_facts", "percent_text", "percent_value"]
+__all__ = ["LIST_ITEMS_MAX", "PATH_SEPARATOR", "PERCENT_DIGITS", "class_tree_blocks", "compact", "cut_facts", "list_limit", "local_stamp", "percent_text", "percent_value"]
