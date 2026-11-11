@@ -16,11 +16,13 @@ from collections.abc import Sequence
 
 from pydantic import Field, field_validator
 
+from registry.chat import form
 from registry.chat.activity_types import ReviewActionItem, ReviewActionPage
 from registry.chat.period import DateRange, format_local
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, page_size
 from registry.chat.skills.labels import HISTORY_ACTION_LABELS, HISTORY_ACTION_NOUNS, HISTORY_OUTCOME_LABELS, label_of
+from registry.chat.skills.progress import rest_fact, shown_limit
 from registry.chat.skills.when import PeriodArgs, range_of
 from registry.contracts import CHAT_ID_MAX, PAGE_MAX, ChatWarning, HistoryAction, HistoryOutcome
 
@@ -91,7 +93,8 @@ class ReviewActivitySkill(ReadSkill[ReviewActivityArgs]):
             draft.link("review", f"{reviews[0][1]} 검토 화면 열기", reviews[0][0])
         else:
             draft.link("documents", "처리 현황 화면 열기")
-        return draft.finish(headline=_headline(args, when, found, names), exact_link=False)  # 검토자·기간·행동의 결정 이력은 화면이 보이지 못한다(KAN-130 S11)
+        # 검토자·기간·행동의 결정 이력은 화면이 보이지 못한다(KAN-130 S11)
+        return draft.finish(headline=_headline(args, when, found, names), exact_link=False, detail=_form(draft, ctx, found, cond, start))
 
 
 # ---------------------------------------------------------------- 찾기
@@ -176,6 +179,34 @@ def _facts(draft: Draft, ctx: SkillContext, found: ReviewActionPage, when: DateR
     draft.fact("행동별 건수", _action_counts(found.by_action))
     if not found.complete:
         draft.fact("조회 범위", f"최신 결정 {found.scanned}건만 따져 봄(일부)")
+
+
+def _form(draft: Draft, ctx: SkillContext, found: ReviewActionPage, cond: str, start: int) -> list[str]:
+    """상세 양식(KAN-130 S13): 작업 내역 -> 조건 -> 행동별 건수 -> 검토자별 건수 -> 조회 범위. 값은 위 사실·표와 같다.
+    행동·검토자가 하나뿐이면 건수 섹션은 제목의 건수와 같은 말이라 싣지 않는다."""
+    shown, rest = form.shown_and_rest(found.items, shown_limit(ctx), found.total - start)
+    rest_fact(draft, "목록에서 줄인 작업 건수", rest)
+    items = [form.item(i.review_no, [format_local(i.entry.decided_at, ctx.now(), ctx.timezone), label_of(HISTORY_ACTION_LABELS, i.entry.action),
+                                     label_of(HISTORY_OUTCOME_LABELS, i.entry.outcome), i.entry.reviewer]) for i in shown]
+    if rest:
+        items.append(form.more(rest) if found.complete else form.more_at_least(rest))
+    actions = [f"{label_of(HISTORY_ACTION_LABELS, a)} {found.by_action[a]}건" for a in HISTORY_ACTION_LABELS if found.by_action.get(a)]
+    blocks = [form.section(f"작업 내역 ({_count_text(found)})", items),
+              form.section("조건", form.bullets([cond]) if cond != NO_CONDITION else []),
+              form.section("행동별 건수", form.bullets(actions) if len(found.by_action) > 1 else []),
+              form.section("검토자별 건수", _reviewer_lines(found.by_reviewer, ctx)),
+              form.section("조회 범위", form.bullets([_scope_message(found)]) if not found.complete else [])]
+    return [b for b in blocks if b]
+
+
+def _reviewer_lines(counts: dict[str, int], ctx: SkillContext) -> list[str]:
+    """검토자별 건수(검토자가 둘 이상일 때): 사실과 같은 상한·순서(많은 순, 같으면 이름 순), 나머지는 `외 N명`. 이름은 텍스트로만 쓴다."""
+    if len(counts) < 2:
+        return []
+    limit = ctx.preview_facts or ctx.max_rows
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    lines = form.bullets(f"{name} {count}건" for name, count in ranked[:limit])
+    return [*lines, *([f"외 {len(ranked) - limit}명"] if len(ranked) > limit else [])]
 
 
 def _action_counts(counts: dict[str, int]) -> str:
