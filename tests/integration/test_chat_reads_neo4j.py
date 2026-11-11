@@ -91,7 +91,8 @@ def test_value_counts_query_starts_from_the_class_code_index(searchable: tuple[N
     neo, _ = searchable
     ops = neo.client.read(lambda tx: operators(tx.run("PROFILE " + q.VALUE_COUNTS, class_codes=["HexBolt"], prop_key="material")
                                                 .consume().profile))
-    assert any(op.startswith("NodeUniqueIndexSeek") and "pc:Class(code)" in details for op, details in ops), ops
+    # 계획기가 데이터 규모에 따라 NodeUniqueIndexSeek 또는 NodeIndexScan(+필터)을 고른다. 둘 다 Class(code) 인덱스에서 출발한다
+    assert any(op.startswith(("NodeUniqueIndexSeek", "NodeIndexScan")) and "pc:Class(code)" in details for op, details in ops), ops
     assert not any(op.startswith(("NodeByLabelScan", "AllNodesScan")) for op, _ in ops), ops
 
 

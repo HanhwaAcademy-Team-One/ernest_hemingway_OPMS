@@ -419,6 +419,7 @@ def fixed_zip(data: bytes) -> bytes:
             item = zipfile.ZipInfo(info.filename, date_time=FIXED_TIME.timetuple()[:6])
             item.compress_type = zipfile.ZIP_STORED
             item.external_attr = 0o600 << 16
+            item.create_system = 0  # 기본값은 윈도우 0·리눅스 3이라 플랫폼마다 바이트가 달라진다(CI 재현성)
             content = src.read(info.filename)
             if info.filename == "docProps/core.xml":  # openpyxl이 저장할 때 modified를 현재 시각으로 덮어쓴다
                 stamp = FIXED_TIME.strftime("%Y-%m-%dT%H:%M:%SZ").encode()
