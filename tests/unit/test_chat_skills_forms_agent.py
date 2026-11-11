@@ -124,7 +124,8 @@ def test_agent_filters_are_row_filters_bounded_by_the_scan_limit() -> None:
     result = run("review_queue", {"agent_reason": "suspected_only"}, source_of(*docs), filter_scan_rows=3)
     assert result.outcome == "found" and facts(result)["조건에 맞는 검토 건 수"] == "3건 이상"
     assert block(result, "■ 검토 대기").splitlines()[0] == "■ 검토 대기 (3건 이상)" and titles(result)[-1] == "■ 조회 범위"
-    assert block(result, "■ 에이전트 판정") == "■ 에이전트 판정\n• 사람 검토 필요 3건\n• 확정 중복 없이 의심 중복만 있음 3건"
+    # 훑은 범위가 조건에 맞는 건 전부가 아니면 제목에 센 기준을 밝힌다
+    assert block(result, "■ 에이전트 판정") == "■ 에이전트 판정 (이 쪽 3건 기준)\n• 사람 검토 필요 3건\n• 확정 중복 없이 의심 중복만 있음 3건"
     check_form(result)
     assert_detail_grounded(result, "")
 
