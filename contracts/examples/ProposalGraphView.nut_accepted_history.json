@@ -78,21 +78,32 @@
         "prop": "threadSize",
         "required": true,
         "suggested_required": true,
-        "reused": true
+        "reused": true,
+        "fixed": null
       },
       {
         "class_code": "Nut",
         "prop": "material",
         "required": false,
         "suggested_required": true,
-        "reused": true
+        "reused": true,
+        "fixed": null
       },
       {
         "class_code": "HexNut",
         "prop": "nutHeight",
         "required": true,
         "suggested_required": false,
-        "reused": false
+        "reused": false,
+        "fixed": null
+      },
+      {
+        "class_code": "HexNut",
+        "prop": "headType",
+        "required": false,
+        "suggested_required": false,
+        "reused": true,
+        "fixed": "Hex"
       }
     ],
     "concepts": [],
@@ -243,7 +254,8 @@
           "key": true,
           "blocking": true,
           "distinguishing": false,
-          "status": "new"
+          "status": "new",
+          "fixed": null
         },
         {
           "prop": "material",
@@ -255,7 +267,8 @@
           "key": true,
           "blocking": false,
           "distinguishing": false,
-          "status": "new"
+          "status": "new",
+          "fixed": null
         }
       ],
       "effective_partial": false,
@@ -303,7 +316,8 @@
           "key": true,
           "blocking": true,
           "distinguishing": false,
-          "status": "new"
+          "status": "new",
+          "fixed": null
         },
         {
           "prop": "material",
@@ -315,7 +329,8 @@
           "key": true,
           "blocking": false,
           "distinguishing": false,
-          "status": "new"
+          "status": "new",
+          "fixed": null
         },
         {
           "prop": "nutHeight",
@@ -327,7 +342,8 @@
           "key": false,
           "blocking": false,
           "distinguishing": true,
-          "status": "new"
+          "status": "new",
+          "fixed": null
         }
       ],
       "effective_partial": false,

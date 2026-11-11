@@ -148,7 +148,7 @@ def has_property_edges(view: OntologySchemaView) -> Iterable[Edge]:
     by_code = _class_index(view)
     for cls in view.classes:
         for key, constraint in _declared(cls, by_code.get(cls.parent or "")).items():
-            keep = {k: v for k, v in constraint.items() if k in ("required", "min", "max")}
+            keep = {k: v for k, v in constraint.items() if k in ("required", "min", "max", "fixed")}  # fixed: 클래스가 고정한 개념 코드(CR-NEXT)
             yield Edge(_node("class", cls.code), HAS_PROPERTY, _node("property", key), _attrs(keep))
 
 

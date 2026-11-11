@@ -281,6 +281,23 @@ describe('키보드', () => {
   });
 });
 
+describe('유효 속성 표의 고정 값 칸(CR-NEXT)', () => {
+  it('서버가 준 고정 값을 글자로 보이고 없으면 하이픈이다(판단하지 않는다)', () => {
+    const view = graphOf('nut_draft');
+    const node = view.nodes.find((n) => n.id === 'Class:HexNut');
+    if (!node?.effective) throw new Error('예시에 HexNut 유효 속성이 없다');
+    node.effective = node.effective.map((p, i) => ({ ...p, fixed: i === 0 ? '<b>Hex</b>' : null }));
+    render(<Harness view={view} initial="Class:HexNut" />);
+    const table = within(detail()).getByRole('table', { name: '유효 속성' });
+    expect(within(table).getByRole('columnheader', { name: '고정 값' })).toBeInTheDocument();
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(node.effective.length);
+    expect(within(rows[0] as HTMLElement).getByText('<b>Hex</b>')).toBeInTheDocument();
+    expect(table.querySelector('b')).toBeNull();
+    expect(within(rows[1] as HTMLElement).getAllByRole('cell')[1]).toHaveTextContent('-');
+  });
+});
+
 describe('표 보기', () => {
   it('전환하면 같은 노드·간선 수의 표이고, 선택을 저장소에 기억한다', async () => {
     const view = graphOf('nut_stale_already_present');

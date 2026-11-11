@@ -265,6 +265,10 @@ describe('스키마 열람(A-31)', () => {
     expect(tables).toHaveLength(2);
     expect(within(tables[0] as HTMLElement).getAllByRole('row')).toHaveLength(3); // 머리 + length·threadSize
     expect(tables[0]).toHaveTextContent('out_of_range: error');
+    // 고정 값 칸(CR-NEXT): 고정이 없는 속성은 '-'
+    expect(within(tables[0] as HTMLElement).getByRole('columnheader', { name: '고정 값' })).toBeInTheDocument();
+    const fixedCells = within(tables[0] as HTMLElement).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[2]?.textContent);
+    expect(fixedCells).toEqual(['-', '-']);
     expect(tables[1]).toHaveTextContent('0.5 (absolute)');
     expect(hex).toHaveTextContent('headShape');
     expect(hex).toHaveTextContent('R-001');
@@ -294,6 +298,16 @@ describe('스키마 열람(A-31)', () => {
     expect(screen.getByRole('tabpanel')).toHaveTextContent('{"max":300,"min":1,"prop":"length"}');
     await userEvent.click(screen.getByRole('tab', { name: '속성' }));
     expect(screen.getByRole('tabpanel')).toHaveTextContent('^M[0-9]+$');
+  });
+
+  it('고정 값은 서버 값 그대로 텍스트로만 그린다(<b>Hex</b>가 글자로 보인다)', async () => {
+    const s = schemaView();
+    s.classes = s.classes.map((c) => ({ ...c, properties: c.properties.map((p) => (p.prop_key === 'length' ? { ...p, fixed: '<b>Hex</b>' } : p)) }));
+    await openSchema({ schema: [ok(s, 'OntologySchemaView')] });
+    const hex = screen.getAllByTestId('class-row')[2] as HTMLElement;
+    await userEvent.click(within(hex).getByRole('button', { expanded: false }));
+    expect(within(hex).getByText('<b>Hex</b>')).toBeInTheDocument();
+    expect(hex.querySelector('b')).toBeNull();
   });
 
   it('A-31이 409면 서버 문장을 ErrorBanner로 보인다', async () => {

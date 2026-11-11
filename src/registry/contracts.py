@@ -8,6 +8,8 @@
 - 필드를 바꾸면 CONTRACT_VERSION을 올린다. 올리지 않은 변경은 하위 호환이어야 한다(이전 examples가 통과해야 한다).
   CR-013(에이전트 판정)는 기본값 있는 필드와 Literal 값만 더한 하위 호환 변경이라 "5"를 유지한다.
   적합성 판정(fit_check, A-42·A-43)은 읽기 전용 모델만 더하지만 "5" → "6"으로 올린다(사용자 결정 11/11). 저장되는 ReviewPayload는 버전 값만 바뀐다.
+  머리 모양(CR-NEXT)은 읽기 전용 응답 셋(ProposedConstraintView·SchemaEffectivePropertyView·GraphEffectiveProperty)에
+  선택 필드 fixed를 더하고 "6" → "7"로 올린다(사용자 승인 11/12). 저장되는 ReviewPayload는 버전 값만 바뀐다.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from registry import text_safety  # 표준 라이브러리만 쓰는 모듈이라 순환 import가 없다
 
-CONTRACT_VERSION = "6"
+CONTRACT_VERSION = "7"
 
 Level = Literal["error", "warning"]
 Method = Literal["llm", "code", "human"]
@@ -255,7 +257,7 @@ class AgentAssessment(ContractModel):
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
-    contract_version: Literal["6"] = CONTRACT_VERSION
+    contract_version: Literal["7"] = CONTRACT_VERSION
     review_kind: ReviewKind = "register"
     review_id: str
     review_no: str
@@ -365,6 +367,7 @@ class ProposedConstraintView(ContractModel):
     required: bool  # 코드가 정한 값(E32)
     suggested_required: bool  # LLM이 낸 값(표시만)
     reused: bool  # 기존 속성 재사용 여부
+    fixed: str | None = None  # 이 클래스가 속성을 고정하는 개념 코드(CR-NEXT H16). 서버 값을 그리기만 한다
 
 
 class ProposedConceptView(ContractModel):
@@ -1142,6 +1145,7 @@ class SchemaEffectivePropertyView(ContractModel):
     min: float | None
     max: float | None
     severity: dict[str, Level]  # 이슈 코드 → 등급
+    fixed: str | None = None  # 고정 값 개념 코드(CR-NEXT H1, 조상 경로 병합 결과). 없으면 None
 
 
 class SchemaKeyPropertyView(ContractModel):
@@ -1359,6 +1363,7 @@ class GraphEffectiveProperty(ContractModel):
     blocking: bool
     distinguishing: bool
     status: GraphStatus
+    fixed: str | None = None  # 고정 값 개념 코드(CR-NEXT H1). 서버 값을 그리기만 한다
 
 
 class GraphNodeView(ContractModel):
@@ -1556,7 +1561,7 @@ class ApiError(ContractModel):
 
 class Health(ContractModel):
     status: Literal["ok"] = "ok"
-    contract_version: Literal["6"] = CONTRACT_VERSION
+    contract_version: Literal["7"] = CONTRACT_VERSION
 
 
 # ---------------------------------------------------------------- 로그인(KAN-124, docs/changes/KAN-124-auth.md)
