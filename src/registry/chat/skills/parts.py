@@ -14,6 +14,7 @@ from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_property, page_size, pick_class, unit_str
 from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
+from registry.chat.skills.formtools import class_tree_blocks
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import class_filter_link, screen_link
 from registry.contracts import (
@@ -77,7 +78,8 @@ class ClassTreeSkill(ReadSkill[ClassTreeArgs]):
         draft.table("클래스 계층", ["클래스 코드", "이름", "상위 클래스 코드", "깊이", "리프 여부", "등록 부품 수"], rows, sid=both)
         # 등록 부품 화면의 분류 필터(클래스 트리)가 이 질문의 화면이다: 클래스를 정했으면 그 분류가 걸린 목록으로 간다(KAN-130 S11)
         exact = class_filter_link(draft, roots[0].code if args.class_code is not None else None)
-        return draft.finish(headline=f"클래스는 {len(flat)}개이고 등록 부품은 {sum(n.part_count for n in roots)}개예요.", exact_link=exact)
+        return draft.finish(headline=f"클래스는 {len(flat)}개이고 등록 부품은 {sum(n.part_count for n in roots)}개예요.", exact_link=exact,
+                            detail=class_tree_blocks(draft, nodes, roots, ctx.max_rows))
 
     @staticmethod
     def _unresolved(draft: Draft, text: str, matches: Sequence[ClassNode]) -> SkillResult:

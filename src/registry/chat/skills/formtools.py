@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
-from registry.chat.skills.common import Draft
+from registry.chat import form
+from registry.chat.skills.common import Draft, flatten_classes
+from registry.contracts import ClassNode
 
 PERCENT_DIGITS = 1  # 비율의 소수 자릿수(표와 줄이 같은 값을 쓴다)
 
@@ -27,6 +29,33 @@ def compact(blocks: Iterable[str]) -> list[str]:
     return [b for b in blocks if b]
 
 
+PATH_SEPARATOR = " > "  # 클래스 경로 줄에서 상위와 하위를 잇는 말
+
+
+def class_tree_blocks(draft: Draft, nodes: Sequence[ClassNode], roots: Sequence[ClassNode], max_rows: int) -> list[str]:
+    """class_tree의 상세 양식. 리프 클래스마다 `체결 부품 > 볼트 > 육각볼트 (3개)` 한 줄(상위는 전체 트리에서 읽는다)과 합계 섹션.
+    줄은 표(클래스 계층)의 첫 max_rows행 안에 있는 리프만 보이고 나머지는 `외 N건`이다(전체 리프 수는 사실 `리프 클래스 수`)."""
+    info = {n.code: (n, parent) for n, _, parent in flatten_classes(nodes)}
+    flat = [n for n, _, _ in flatten_classes(roots)]
+    leaves = [n for n in flat if n.leaf]
+    visible = [n for n in flat[:max_rows] if n.leaf]
+
+    def path(code: str) -> str:
+        labels: list[str] = []
+        current: str | None = code
+        while current is not None:
+            node, current = info[current]
+            labels.append(node.label)
+        return PATH_SEPARATOR.join(reversed(labels))
+
+    cut_facts(draft, "리프 클래스", len(leaves), len(visible))
+    lines = [f"{path(n.code)} ({n.part_count}개)" for n in visible]
+    if len(leaves) > len(visible):
+        lines.append(form.more(len(leaves) - len(visible)))
+    total = form.bullets([f"클래스는 {len(flat)}개(리프 {len(leaves)}개)예요.", f"등록 부품은 {sum(n.part_count for n in roots)}개예요."])
+    return compact([form.section("클래스 계층", lines), form.section("합계", total)])
+
+
 def percent_value(count: int, basis: int) -> float:
     """count가 basis에서 차지하는 비율(%). 소수 한 자리로 반올림한다. basis가 0이면 0."""
     return round(100 * count / basis, PERCENT_DIGITS) if basis else 0.0
@@ -37,4 +66,4 @@ def percent_text(value: float) -> str:
     return f"{value:g}"
 
 
-__all__ = ["PERCENT_DIGITS", "compact", "cut_facts", "percent_text", "percent_value"]
+__all__ = ["PATH_SEPARATOR", "PERCENT_DIGITS", "class_tree_blocks", "compact", "cut_facts", "percent_text", "percent_value"]
