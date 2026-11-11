@@ -22,7 +22,7 @@ from typing import Literal, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from registry.chat.answering import (
-    Answer, CodeAnswer, ambiguous_answer, answer_found, clarify_answer, empty_answer, error_answer,
+    Answer, CodeAnswer, ambiguous_answer, answer_found, clarify_answer, empty_answer, error_answer, form_answer,
     navigation_ambiguous_answer, pick_suggestions, plan_failed_answer, policy_id, policy_source, talk_answer,
     timeout_answer,
 )
@@ -100,7 +100,8 @@ class Merged:
     empty_reasons: list[str | None] = field(default_factory=list)
     ambiguous_reasons: list[str | None] = field(default_factory=list)
     error_reasons: list[str | None] = field(default_factory=list)
-    headline: str | None = None  # found 결과 중 처음으로 헤드라인이 있는 스킬의 것(코드 문장의 첫 줄)
+    headline: str | None = None  # found 결과 중 처음으로 헤드라인이 있는 스킬의 것(코드 문장의 첫 줄). 양식 있는 결과가 있으면 그중에서만 고른다
+    details: list[str] = field(default_factory=list)  # 양식이 있는 found 결과의 상세 블록(스킬 순서대로 이어 붙인 것, 같은 블록은 한 번)
 
 
 def merge_outcome(outcomes: Sequence[str]) -> Literal["found", "empty", "ambiguous", "error"]:
@@ -112,11 +113,23 @@ def merge_outcome(outcomes: Sequence[str]) -> Literal["found", "empty", "ambiguo
     return "ambiguous" if "ambiguous" in outcomes else "empty"
 
 
+def pick_headline(results: Sequence[SkillResult]) -> tuple[str | None, list[str]]:
+    """(첫 줄 결론, 상세 블록들). 양식이 있는(detail이 있는) found 결과가 하나라도 있으면 양식 쪽만 쓴다:
+    블록은 그 결과들의 것을 스킬 순서대로 이어 붙이고(같은 블록은 한 번), 헤드라인은 그중 처음으로 있는 것이다.
+    양식 없는 결과의 헤드라인은 쓰지 않는다(섞여도 답의 머리말이 양식 쪽 내용과 어긋나지 않게). 양식이 하나도 없으면 기존대로
+    found 결과 중 처음으로 헤드라인이 있는 것이다."""
+    found = [r for r in results if r.outcome == "found"]
+    formed = [r for r in found if r.detail]
+    if formed:
+        return next((r.headline for r in formed if r.headline), None), list(dict.fromkeys(b for r in formed for b in r.detail))
+    return next((r.headline for r in found if r.headline), None), []
+
+
 def merge_results(results: Sequence[SkillResult]) -> Merged:
     """facts·tables·references·links·sources·warnings를 합치고(중복 제거) outcome을 정한다.
 
     일부만 error이고 결과가 있으면(found 외에 empty·ambiguous 포함) PARTIAL_FAILURE 경고를 붙인다.
-    출처는 source_id가 같으면 처음 것을 쓴다.
+    출처는 source_id가 같으면 처음 것을 쓴다. 상세 양식 블록과 헤드라인은 pick_headline의 규칙이다.
     """
     outcome = merge_outcome([r.outcome for r in results])
     partial = outcome != "error" and any(r.outcome == "error" for r in results)
@@ -124,6 +137,7 @@ def merge_results(results: Sequence[SkillResult]) -> Merged:
     warnings = dedupe(w for r in results for w in r.warnings)
     if partial:
         warnings.append(ChatWarning(code="PARTIAL_FAILURE", message=PARTIAL_FAILURE_MESSAGE))
+    headline, details = pick_headline(results)
     return Merged(
         outcome=outcome, facts=dedupe(f for r in results for f in r.facts), tables=dedupe(t for r in results for t in r.tables),
         references=dedupe(x for r in results for x in r.references)[:CHAT_REFERENCES_MAX],
@@ -131,7 +145,7 @@ def merge_results(results: Sequence[SkillResult]) -> Merged:
         empty_reasons=[r.reason for r in results if r.outcome == "empty"],
         ambiguous_reasons=[r.reason for r in results if r.outcome == "ambiguous"],
         error_reasons=[r.reason for r in results if r.outcome == "error"],
-        headline=next((r.headline for r in results if r.outcome == "found" and r.headline), None))
+        headline=headline, details=details)
 
 
 # ---------------------------------------------------------------------------- 이동(순수 함수)
@@ -265,6 +279,9 @@ class ChatService:
         if choices:
             return self._code(navigation_ambiguous_answer([link.label for link in choices],
                                                           self.settings.call.answer_preview_facts))
+        if merged.outcome == "found" and merged.details and not navigating:
+            # 양식이 있는 결과: LLM 없이 코드가 headline + 상세 블록으로 조립한다. 바로 이동하는 답은 화면이 상세를 보이므로 한두 줄 요약(아래 경로)
+            return form_answer(self.settings.call, merged.facts, merged.tables, merged.links, merged.headline, merged.details)
         if merged.outcome == "found":
             return answer_found(self.llm, self._answer_settings(navigating), body.question, merged.facts, merged.tables,
                                 [] if navigating else merged.links, self.tracer.callbacks(), merged.headline)
@@ -301,6 +318,8 @@ class ChatService:
                            extreme_max_limit=self.settings.skills.extreme_max_limit,
                            mates_scan_parts=self.settings.skills.mates_scan_parts,
                            mates_max_shown=self.settings.skills.mates_max_shown,
+                           mates_overview_specs=self.settings.skills.mates_overview_specs,
+                           mates_overview_items=self.settings.skills.mates_overview_items,
                            supplier_names=self.settings.skills.supplier_names,
                            quote_max_chars=self.settings.skills.quote_max_chars)
         try:

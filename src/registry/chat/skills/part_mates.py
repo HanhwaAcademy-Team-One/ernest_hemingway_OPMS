@@ -20,6 +20,13 @@ registry.ontology.rules.mates_with를 가져오지 않고, 같은 판정 의미�
 - term(+criteria): 규격만 말한 '볼트', 'M8 볼트'처럼 부품 한 건이 아니라 값 집합이다. 조건에 맞는 부품들의 규칙 속성 값 분포(part_value_counts)를
   읽어 속성마다 값이 하나뿐일 때만(모두 같은 규격) 그 값을 기준으로 쓴다. 값이 여럿이면(M8 보통 나사와 가는 나사 등) 추측하지 않고 되묻는다.
 
+- 개관(KAN-130 S9): term만 있고(part_no·criteria 없음) 값이 여럿이라 기준을 하나로 정할 수 없으면 되묻지 않고 규격(blocking 값)별로 양쪽 분류에
+  모두 등록된 규격을 훑어 짝이 있는 규격만 보여 준다("현재 짝을 이루는 와셔와 볼트가 있을까?"). 규격 수·분류별 부품 수는 설정
+  mates_overview_specs·mates_overview_items가 묶는다. part_no나 criteria가 있으면 되묻기 그대로다.
+
+답은 두 가지다: 사실·표(값 대조와 평가가 쓴다)와 상세 양식(SkillResult.detail, 코드가 사실·표의 값을 옮겨 만든 섹션 블록, form.py).
+상세 양식은 맞는 부품(품번 줄 + 설명 줄), '짝인 이유'(규칙의 message와 실제 비교 값), '어긋난 부품'·'알 수 없는 부품'이다.
+
 후보 읽기: 상대 분류(또는 질문이 좁힌 하위 분류)에서 blocking 속성이 같은 부품을 search_parts로 읽고(앞쪽 mates_scan_parts건까지), 값은
 parts_batch로 읽어 코드가 판정한다. 후보가 상한을 넘으면 앞쪽만 판정했다고 알린다. blocking 값이 없는 후보는 검색에 걸리지 않는다.
 """
@@ -35,6 +42,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from registry.chat.errors import ChatSourceError
+from registry.chat.form import bullets, count_title, describe, item, labelled, more, section
 from registry.chat.korean import particle
 from registry.chat.settings import MATES_LIMIT_SCHEMA_MAX
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
@@ -44,6 +52,7 @@ from registry.chat.skills.part_insight import read_parts
 from registry.chat.skills.part_stats import _criterion, _resolve_criteria
 from registry.chat.skills.part_stats import _QueryRejected as _StatsRejected
 from registry.chat.skills.parts import QUERY_REJECTED_CODES, CriterionArg, _link_parts
+from registry.chat.source import PartValueCounts
 from registry.contracts import (
     CHAT_ID_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, EqualsCriterionIn, OntologySchemaView, PartSearchCriterionIn,
     PartSearchIn, PartValueView, PartView, Scalar,
@@ -99,6 +108,7 @@ class _Rule:
     partner_class: str
     blocking: str
     match: tuple[str, ...]
+    message: str = ""  # 규칙의 사람 말(SchemaRuleView.message). 답의 '짝인 이유'가 그대로 옮긴다
 
     @property
     def props(self) -> tuple[str, ...]:
@@ -150,6 +160,13 @@ class _Judged:
         return self.total > self.scanned
 
 
+class _Spread:
+    """term만 말했는데 규칙 속성 값이 여럿이라 기준을 하나로 정할 수 없다는 표시(되묻지 않고 개관으로 간다)."""
+
+
+_SPREAD = _Spread()
+
+
 class _Rejected(Exception):
     """읽기 통로가 조건을 해석하지 못했다고 돌려준 경우. 오류가 아니라 empty로 낸다(조건을 고쳐 다시 물으면 된다)."""
 
@@ -193,6 +210,8 @@ class PartMatesSkill(ReadSkill[PartMatesArgs]):
             base = self._base(ctx, draft, onto, anchor, groups, args)
             if isinstance(base, SkillResult):
                 return base
+            if isinstance(base, _Spread):
+                return _overview(draft, ctx, onto, anchor, groups, counts, args)
             judged = [_judge_group(ctx, onto, base, g, counts.get(g.search_code, 0)) for g in groups]
         except _Rejected as exc:
             return draft.finish("empty", exc.message)
@@ -222,7 +241,7 @@ class PartMatesSkill(ReadSkill[PartMatesArgs]):
         return _Anchor(node.code, node.label, None)
 
     def _base(self, ctx: SkillContext, draft: Draft, onto: _Ontology, anchor: _Anchor, groups: Sequence[_Group],
-              args: PartMatesArgs) -> _Base | SkillResult:
+              args: PartMatesArgs) -> _Base | SkillResult | _Spread:
         keys = list(dict.fromkeys(key for g in groups for key in g.rule.props))
         if anchor.part is not None:
             values = {v.prop_key: v.value for v in anchor.part.values}
@@ -230,7 +249,7 @@ class PartMatesSkill(ReadSkill[PartMatesArgs]):
         conditions = self._conditions(ctx, draft, args, anchor.code)
         if isinstance(conditions, SkillResult):
             return conditions
-        return self._profile(ctx, draft, onto, anchor, keys, conditions)
+        return self._profile(ctx, draft, onto, anchor, keys, conditions, spread_ok=not args.criteria)
 
     @staticmethod
     def _conditions(ctx: SkillContext, draft: Draft, args: PartMatesArgs, class_code: str) -> list[PartSearchCriterionIn] | SkillResult:
@@ -251,8 +270,9 @@ class PartMatesSkill(ReadSkill[PartMatesArgs]):
 
     @staticmethod
     def _profile(ctx: SkillContext, draft: Draft, onto: _Ontology, anchor: _Anchor, keys: Sequence[str],
-                 conditions: Sequence[PartSearchCriterionIn]) -> _Base | SkillResult:
-        """조건에 맞는 기준 클래스 부품들의 규칙 속성 값 분포로 기준 값을 정한다. 속성마다 값이 하나뿐일 때만 정해진다."""
+                 conditions: Sequence[PartSearchCriterionIn], *, spread_ok: bool = False) -> _Base | SkillResult | _Spread:
+        """조건에 맞는 기준 클래스 부품들의 규칙 속성 값 분포로 기준 값을 정한다. 속성마다 값이 하나뿐일 때만 정해진다.
+        값이 여럿일 때 spread_ok(term만 말했다)이면 되묻지 않고 _SPREAD를 돌려 개관으로 가게 한다(KAN-130 S9)."""
         values: dict[str, Scalar] = {}
         count = 0
         for number, key in enumerate(keys):
@@ -267,6 +287,8 @@ class PartMatesSkill(ReadSkill[PartMatesArgs]):
             present = [c for c in found.counts if _present(c.value) is not None]
             missing = sum(c.count for c in found.counts if _present(c.value) is None)
             if len(present) > 1 or (present and missing):
+                if spread_ok:
+                    return _SPREAD
                 draft.table(f"{onto.prop_label(key)} 값 분포", [onto.prop_label(key), "부품 수"],
                             [[_show(onto, key, c.value), c.count] for c in found.counts])
                 _base_candidates(ctx, draft, anchor.code, conditions)
@@ -326,7 +348,7 @@ class _Ontology:
             with_class, blocking, match = spec
             for mine, other in ((rule.applies_to, with_class), (with_class, rule.applies_to)):
                 if self.under(class_code, mine):
-                    out.append(_Rule(rule.rule_id, other, blocking, match))
+                    out.append(_Rule(rule.rule_id, other, blocking, match, rule.message))
         return out
 
 
@@ -528,17 +550,20 @@ def _empty_reason(onto: _Ontology, base: _Base, keys: Sequence[str], judged: Seq
     """맞는 부품이 하나도 없을 때의 문장: 없는 이유를 분류마다 코드 문장으로 붙인다."""
     labels = KEY_JOINER.join(dict.fromkeys(j.label for j in judged))
     lines = [f"{_base_text(onto, base, keys)}에 맞는 {labels}{particle(labels, '이', '가')} 아직 등록돼 있지 않아요."]
-    for j in judged:
-        blocking = onto.prop_label(j.group.rule.blocking)
-        if j.registered == 0:
-            lines.append(f"{j.label}{particle(j.label, '은', '는')} 등록된 부품이 없어요.")
-        elif j.skipped:
-            lines.append(f"{j.label}: {j.skipped}.")
-        elif j.total == 0:
-            lines.append(f"{blocking}{particle(blocking, '이', '가')} 같은 {j.label}{particle(j.label, '이', '가')} 없어요.")
-        else:
-            lines.append(_judged_note(onto, j))
+    lines.extend(_group_note(onto, j) for j in judged)
     return " ".join(lines)
+
+
+def _group_note(onto: _Ontology, j: _Judged) -> str:
+    """맞는 부품이 없는 분류 하나의 이유 한 문장(등록 부품 없음·기준 값 없음·같은 규격 없음·어긋남·알 수 없음)."""
+    blocking = onto.prop_label(j.group.rule.blocking)
+    if j.registered == 0:
+        return f"{j.label}{particle(j.label, '은', '는')} 등록된 부품이 없어요."
+    if j.skipped:
+        return f"{j.label}: {j.skipped}."
+    if j.total == 0:
+        return f"{blocking}{particle(blocking, '이', '가')} 같은 {j.label}{particle(j.label, '이', '가')} 없어요."
+    return _judged_note(onto, j)
 
 
 def _judged_note(onto: _Ontology, j: _Judged) -> str:
@@ -562,10 +587,12 @@ def _answer(draft: Draft, ctx: SkillContext, onto: _Ontology, base: _Base, judge
     if total_fits == 0:
         return draft.finish("empty", _empty_reason(onto, base, keys, judged))
     cap = ctx.mates_max_shown or ctx.max_rows
-    shown_cap = min(args.limit or cap, cap)
+    with_fits = sum(1 for j in judged if j.fits)
+    shown_cap = max(1, min(args.limit or cap, cap, ctx.max_rows // with_fits))  # 표 행 상한 안에서 분류에 나눈다(상세 양식의 항목이 표 값에 모두 있게)
     rules_sid = draft.add_source("ontology", "mates_with", "짝 규칙")
     _facts(draft, ctx, onto, base, keys, judged, shown_cap, rules_sid)
     shown = _table(draft, onto, judged, shown_cap)
+    _problem_tables(draft, onto, base, judged, shown_cap)
     if base.part_no is not None:
         draft.ref("part", base.part_no)
     for no in shown:
@@ -573,7 +600,8 @@ def _answer(draft: Draft, ctx: SkillContext, onto: _Ontology, base: _Base, judge
     single = len(judged) == 1
     linked_exact = _link_parts(draft, shown, {"class": judged[0].group.search_code} if single else None)  # 분류 목록은 맞는 부품만 담지 못한다
     counts = SEPARATOR.join(f"{j.label} {len(j.fits)}건" for j in judged)
-    return draft.finish(headline=f"{_base_text(onto, base, keys)}에 맞는 부품은 {counts}이에요.", exact_link=linked_exact and total_fits == 1)
+    return draft.finish(headline=f"{_base_text(onto, base, keys)}에 맞는 부품은 {counts}이에요.", exact_link=linked_exact and total_fits == 1,
+                        detail=_detail(onto, base, judged, shown_cap))
 
 
 def _facts(draft: Draft, ctx: SkillContext, onto: _Ontology, base: _Base, keys: Sequence[str], judged: Sequence[_Judged], shown_cap: int,
@@ -588,6 +616,8 @@ def _facts(draft: Draft, ctx: SkillContext, onto: _Ontology, base: _Base, keys: 
     for j in judged:
         rule = j.group.rule
         draft.fact(f"{j.label} 짝 규칙", _rule_text(onto, rule), rules_sid)
+        if rule.message:
+            draft.fact(f"{j.label} 짝 규칙 설명", rule.message, rules_sid)
         draft.fact(f"{j.label} 맞는 부품 수", len(j.fits))
         if j.registered == 0:
             draft.fact(f"{j.label} 등록 부품 수", 0)
@@ -636,6 +666,332 @@ def _key_values(onto: _Ontology, view: PartView, rule_props: Sequence[str], by_k
     node = onto.classes.get(view.class_code)
     keys = [k.prop for k in node.key_properties] if node else []
     return [by_key[k] for k in keys if k in by_key and k not in rule_props]
+
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S9, docs/changes/KAN-130-S9-form.md)
+
+
+def _displays(view: PartView) -> dict[str, str]:
+    """부품의 속성 코드 → 표시 값(서버가 만든 display)."""
+    return {v.prop_key: v.display for v in view.values}
+
+
+def _value_text(value: PartValueView) -> str:
+    """부품 값 하나를 설명 줄에 놓는 말. 수치는 속성 이름을 붙이고('내경 21 mm') 그 밖은 값만('M20', 'SS400')이다. 단위는 display에 있다."""
+    return labelled(value.label, value.display) if value.datatype == "decimal" else value.display
+
+
+def _values_text(onto: _Ontology, view: PartView, rule_props: Sequence[str]) -> list[str]:
+    """설명 줄의 값들: 규칙 속성(규칙의 순서) 다음에 그 클래스의 핵심 속성(스키마 뷰 순서). 값이 없는 속성은 뺀다(채우지 않는다)."""
+    by_key = {v.prop_key: v for v in view.values}
+    chosen = [by_key[k] for k in rule_props if k in by_key]
+    chosen.extend(_key_values(onto, view, rule_props, by_key))
+    return [_value_text(v) for v in chosen]
+
+
+def _describe(onto: _Ontology, view: PartView, rule_props: Sequence[str]) -> str:
+    """부품 설명 한 줄: `평와셔 · M20 · 내경 21 mm · …`(분류 라벨 + 규칙 속성 값 + 핵심 속성 값)."""
+    return describe([view.class_label, *_values_text(onto, view, rule_props)])
+
+
+def _compare_text(onto: _Ontology, rule: _Rule, mine: Mapping[str, str], other: Mapping[str, str]) -> str:
+    """실제 비교 값: `나사 규격 M8 = M8, 피치 1.25 mm = 1.25 mm`. 비교 속성이 하나뿐인 규칙은 다른 속성을 비교하지 않는다고 덧붙인다."""
+    text = ", ".join(f"{onto.prop_label(k)} {mine.get(k, NO_VALUE)} = {other.get(k, NO_VALUE)}" for k in rule.props)
+    return text if rule.match else f"{text} (이 규칙은 {onto.prop_label(rule.blocking)}만 비교해요)"
+
+
+def _rule_line(onto: _Ontology, rule: _Rule) -> str:
+    """규칙의 사람 말(message). 비었으면 비교 속성 이름으로 만든 문장."""
+    return f"규칙: {rule.message or _rule_text(onto, rule)}"
+
+
+def _detail(onto: _Ontology, base: _Base, judged: Sequence[_Judged], cap: int) -> list[str]:
+    """기준 부품(또는 규격)이 있는 모드의 상세 양식: 분류별 맞는 부품 → 짝인 이유 → 어긋난 부품 → 알 수 없는 부품.
+    덜 중요한 섹션이 뒤라서 상한(answer_detail_max_chars)을 넘으면 뒤부터 빠진다."""
+    blocks = [_fit_section(onto, j, cap) for j in judged if j.fits]
+    blocks.append(_reason_section(onto, base, judged))
+    blocks.append(_mismatch_section(onto, base, judged, cap))
+    blocks.append(_unknown_section(onto, judged, cap))
+    return [b for b in blocks if b]
+
+
+def _fit_section(onto: _Ontology, j: _Judged, cap: int) -> str:
+    """`■ 와셔 (2건)` + 맞는 부품(품번 줄, 설명 줄)을 cap건까지 + `외 N건`."""
+    lines = [item(no, _describe(onto, j.views[no], j.group.rule.props)) for no in j.fits[:cap]]
+    if len(j.fits) > cap:
+        lines.append(more(len(j.fits) - cap))
+    if j.partial:
+        lines.append(f"후보 {j.total}건 중 앞쪽 {j.scanned}건만 판정했어요")
+    return section(count_title(j.label, len(j.fits)), lines)
+
+
+def _reason_section(onto: _Ontology, base: _Base, judged: Sequence[_Judged]) -> str:
+    """`■ 짝인 이유`: 규칙의 사람 말과 실제 비교 값(분류마다). 맞는 부품이 없는 분류는 그 이유 한 문장."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for j in judged:
+        rule = j.group.rule
+        if not j.fits:
+            lines.append(_group_note(onto, j))
+            continue
+        if rule.rule_id not in seen:
+            seen.add(rule.rule_id)
+            lines.append(_rule_line(onto, rule))
+        mine = {k: _show(onto, k, base.values.get(k)) for k in rule.props}
+        lines.append(f"{j.label}: {_compare_text(onto, rule, mine, _displays(j.views[j.fits[0]]))}")
+    return section("짝인 이유", bullets(lines))
+
+
+def _mismatch_texts(onto: _Ontology, base: _Base, view: PartView, props: Sequence[str]) -> list[str]:
+    """어긋난 속성마다 `피치가 달라요 (1 mm, 기준 1.25 mm)`."""
+    by = _displays(view)
+    return [f"{onto.prop_label(p)}{particle(onto.prop_label(p), '이', '가')} 달라요 ({by.get(p, NO_VALUE)}, 기준 {_show(onto, p, base.values.get(p))})"
+            for p in props]
+
+
+def _mismatch_section(onto: _Ontology, base: _Base, judged: Sequence[_Judged], cap: int) -> str:
+    """`■ 어긋난 부품 (N건)`: 호칭은 같은데 규칙 속성의 값이 다른 부품과 어느 속성이 달라서인지."""
+    total = sum(len(j.mismatch) for j in judged)
+    lines = [item(no, describe([j.views[no].class_label, *_mismatch_texts(onto, base, j.views[no], props)]))
+             for j in judged for no, props in j.mismatch[:cap]]
+    shown = sum(min(len(j.mismatch), cap) for j in judged)
+    if total > shown:
+        lines.append(more(total - shown))
+    return section(count_title("어긋난 부품", total), lines)
+
+
+def _unknown_section(onto: _Ontology, judged: Sequence[_Judged], cap: int) -> str:
+    """`■ 알 수 없는 부품 (N건)`: 규칙 속성의 값이 없어 맞는지 알 수 없는 부품을 한 줄씩(추측해 맞다고 하지 않는다)."""
+    total = sum(len(j.unknown) for j in judged)
+    lines = [f"{no}({j.views[no].class_label}): {_props_text(onto, props)} 값이 없어 맞는지 알 수 없어요"
+             for j in judged for no, props in j.unknown[:cap]]
+    shown = sum(min(len(j.unknown), cap) for j in judged)
+    body = bullets(lines)
+    if total > shown:
+        body.append(more(total - shown))
+    return section(count_title("알 수 없는 부품", total), body)
+
+
+def _problem_tables(draft: Draft, onto: _Ontology, base: _Base, judged: Sequence[_Judged], cap: int) -> None:
+    """상세 양식의 '어긋난 부품'·'알 수 없는 부품'에 나오는 값이 모두 표에도 있게 한다(값 대조와 근거 시험이 표를 본다)."""
+    mismatched = [[no, j.label, _props_text(onto, props), ", ".join(_displays(j.views[no]).get(p, NO_VALUE) for p in props),
+                   ", ".join(_show(onto, p, base.values.get(p)) for p in props)] for j in judged for no, props in j.mismatch[:cap]]
+    if mismatched:
+        draft.table("어긋난 부품", ["품번", "분류", "달라진 속성", "값", "기준 값"], mismatched, more=any(len(j.mismatch) > cap for j in judged))
+    unknown = [[no, j.label, _props_text(onto, props)] for j in judged for no, props in j.unknown[:cap]]
+    if unknown:
+        draft.table("알 수 없는 부품", ["품번", "분류", "값이 없는 속성"], unknown, more=any(len(j.unknown) > cap for j in judged))
+
+
+# ---------------------------------------------------------------- 개관: 기준 부품 없이 짝이 있는 규격을 훑는다(KAN-130 S9)
+
+
+@dataclass
+class _Side:
+    """규격 하나에서 상대 분류 한 쪽의 판정: 기준 쪽 부품과 짝인 부품(품번순)과 그 값, 읽은 후보 수."""
+
+    group: _Group
+    label: str
+    fits: list[str]
+    views: dict[str, PartView]
+    total: int
+    scanned: int
+    example: tuple[str, str] | None  # 짝인 (기준 쪽 품번, 상대 쪽 품번) 한 쌍: '짝인 이유'의 실제 비교 값을 여기서 읽는다
+
+
+@dataclass
+class _Spec:
+    """양쪽 분류에 모두 등록된 규격(blocking 값) 하나."""
+
+    key: str
+    value: Scalar
+    shown: str
+    anchor_fits: list[str]  # 어느 상대 분류와든 짝이 있는 기준 쪽 부품(예시 쌍의 부품이 앞)
+    anchor_views: dict[str, PartView]
+    anchor_total: int
+    anchor_scanned: int
+    sides: list[_Side]
+
+    @property
+    def mated(self) -> bool:
+        return any(side.fits for side in self.sides)
+
+
+def _norm(value: Scalar, datatype: str) -> str:
+    """두 분류의 blocking 값이 같은지 견주는 열쇠. 수치는 값으로(0.5와 0.50), 그 밖은 글자 그대로."""
+    if datatype == "decimal":
+        try:
+            return f"{float(value):g}"  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return str(value)
+    return str(value)
+
+
+def _read_counts(ctx: SkillContext, class_code: str, key: str) -> PartValueCounts:
+    try:
+        return ctx.source.part_value_counts(class_code, key, [])
+    except ChatSourceError as exc:
+        if exc.code not in QUERY_REJECTED_CODES:
+            raise
+        raise _Rejected(f"클래스 '{class_code}'에서 값을 읽지 못했어요. {exc.message}") from exc
+
+
+def _common_specs(ctx: SkillContext, onto: _Ontology, anchor: _Anchor, live: Sequence[_Group]) -> dict[tuple[str, str], Scalar]:
+    """기준 분류와 상대 분류 양쪽에 등록된 blocking 값(기준 쪽 부품 수 내림차순). 키는 (속성 코드, 견줌 열쇠)."""
+    anchor_counts = {key: _read_counts(ctx, anchor.code, key) for key in dict.fromkeys(g.rule.blocking for g in live)}
+    specs: dict[tuple[str, str], Scalar] = {}
+    for group in live:
+        key = group.rule.blocking
+        datatype = onto.datatype(key)
+        theirs = {_norm(c.value, datatype) for c in _read_counts(ctx, group.search_code, key).counts if _present(c.value) is not None}
+        for count in anchor_counts[key].counts:
+            if _present(count.value) is not None and _norm(count.value, datatype) in theirs:
+                specs.setdefault((key, _norm(count.value, datatype)), count.value)
+    return specs
+
+
+def _examine(ctx: SkillContext, onto: _Ontology, anchor: _Anchor, live: Sequence[_Group], key: str, value: Scalar) -> _Spec:
+    """규격 하나를 읽어 판정한다: 기준 쪽 후보와 상대 쪽 후보(각각 앞쪽 mates_scan_parts건까지)를 짝 규칙으로 견준다."""
+    groups = [g for g in live if g.rule.blocking == key]
+    a_nos, a_total = _candidates(ctx, _Group(groups[0].rule, anchor.code), str(value))
+    a_views = read_parts(ctx, a_nos)
+    a_values = {no: {v.prop_key: v.value for v in view.values} for no, view in a_views.items()}
+    mated: list[str] = []
+    sides: list[_Side] = []
+    for group in groups:
+        p_nos, p_total = _candidates(ctx, group, str(value))
+        p_views = read_parts(ctx, p_nos)
+        datatypes = {k: onto.datatype(k) for k in group.rule.props}
+        fits: list[str] = []
+        example: tuple[str, str] | None = None
+        for p_no in sorted(p_nos):
+            view = p_views.get(p_no)
+            if view is None:
+                continue
+            p_values = {v.prop_key: v.value for v in view.values}
+            partners = [a for a in sorted(a_values) if judge(group.rule, a_values[a], p_values, datatypes).verdict == "fits"]
+            if partners:
+                fits.append(p_no)
+                mated.extend(partners)
+                example = example or (partners[0], p_no)
+        sides.append(_Side(group, onto.label(group.search_code), fits, p_views, p_total, len(p_nos), example))
+    first = [s.example[0] for s in sides if s.example]
+    anchor_fits = list(dict.fromkeys([*first, *sorted(set(mated))]))
+    return _Spec(key, value, _show(onto, key, value), anchor_fits, a_views, a_total, len(a_nos), sides)
+
+
+def _spec_title(onto: _Ontology, spec: _Spec, several_keys: bool) -> str:
+    """규격 섹션 제목. 규칙의 비교 속성(blocking)이 둘 이상이면 속성 이름을 붙인다."""
+    return labelled(onto.prop_label(spec.key), spec.shown) if several_keys else spec.shown
+
+
+def _overview_empty(onto: _Ontology, groups: Sequence[_Group], counts: Mapping[str, int], note: str) -> str:
+    """개관에서 짝이 없을 때의 문장: 어느 분류가 등록돼 있지 않은지와 이유."""
+    unregistered = [onto.label(g.search_code) for g in groups if counts.get(g.search_code, 0) == 0]
+    lines = [note]
+    lines.extend(f"{label}{particle(label, '은', '는')} 등록된 부품이 없어요." for label in dict.fromkeys(unregistered))
+    return " ".join(lines)
+
+
+def _overview(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _Anchor, groups: Sequence[_Group], counts: Mapping[str, int],
+              args: PartMatesArgs) -> SkillResult:
+    """기준 부품 없이 짝을 물었을 때(term만 있고 규칙 속성 값이 여럿): 양쪽에 등록된 규격 중 짝이 있는 규격만 규격 섹션으로 보인다.
+    읽는 양은 규격 수(mates_overview_specs)와 규격마다 후보 수(mates_scan_parts)가 묶는다. 판정은 기준 모드와 같은 코드(judge)다."""
+    shown_cap = ctx.mates_max_shown or ctx.max_rows
+    spec_cap = min(ctx.mates_overview_specs or shown_cap, shown_cap)
+    item_cap = min(args.limit or ctx.mates_overview_items or shown_cap, shown_cap)
+    live = [g for g in groups if counts.get(g.search_code, 0) > 0]
+    labels = KEY_JOINER.join(dict.fromkeys(onto.label(g.search_code) for g in groups))
+    with_ = particle(anchor.label, "과", "와")
+    if not live:
+        return draft.finish("empty", _overview_empty(onto, groups, counts, f"등록된 {anchor.label}{with_} 맞는 {labels}{particle(labels, '이', '가')} 아직 등록돼 있지 않아요."))
+    specs = _common_specs(ctx, onto, anchor, live)
+    keys = KEY_JOINER.join(dict.fromkeys(onto.prop_label(g.rule.blocking) for g in live))
+    if not specs:
+        note = f"{anchor.label}{with_} {labels}에 {keys} 값이 같은 부품이 아직 없어요."
+        return draft.finish("empty", _overview_empty(onto, groups, counts, note))
+    examined = [_examine(ctx, onto, anchor, live, key, value) for (key, _), value in list(specs.items())[:spec_cap]]
+    rows = [spec for spec in examined if spec.mated]
+    if not rows:
+        note = f"{keys} 값이 같은 {anchor.label}{with_} {labels}는 {len(examined)}개 규격에 있지만, 규칙을 모두 만족하는 짝은 없어요."
+        return draft.finish("empty", _overview_empty(onto, groups, counts, note))
+    return _overview_found(draft, ctx, onto, anchor, live, specs, rows, item_cap, len(examined))
+
+
+def _overview_found(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _Anchor, live: Sequence[_Group],
+                    specs: Mapping[tuple[str, str], Scalar], rows: Sequence[_Spec], item_cap: int, examined: int) -> SkillResult:
+    """개관의 found 결과: 사실·표(값 대조가 쓴다)와 규격 섹션·'짝인 이유'(상세 양식)."""
+    classes = 1 + len({side.group.search_code for spec in rows for side in spec.sides if side.fits})
+    item_cap = max(1, min(item_cap, ctx.max_rows // (len(rows) * classes)))  # 표 행 상한 안에서(상세 양식의 항목이 표 값에 모두 있게)
+    several = len({spec.key for spec in rows}) > 1
+    rules_sid = draft.add_source("ontology", "mates_with", "짝 규칙")
+    draft.fact("기준 클래스", anchor.label)
+    draft.fact("양쪽에 등록된 규격 수", len(specs))
+    draft.fact("살펴본 규격 수", examined)
+    draft.fact("분류마다 보이는 부품 수", item_cap)
+    for g in live:
+        draft.fact(f"{onto.label(g.search_code)} 짝 규칙", _rule_text(onto, g.rule), rules_sid)
+        if g.rule.message:
+            draft.fact(f"{onto.label(g.search_code)} 짝 규칙 설명", g.rule.message, rules_sid)
+    table_rows: list[list[str]] = []
+    shown: list[str] = []
+    blocks: list[str] = []
+    cut = False
+    for spec in rows:
+        title = _spec_title(onto, spec, several)
+        props = tuple(dict.fromkeys(p for side in spec.sides for p in side.group.rule.props))
+        draft.fact(f"{title} 맞는 {anchor.label} 수", len(spec.anchor_fits))
+        lines = _side_lines(onto, title, anchor.label, [(no, spec.anchor_views[no]) for no in spec.anchor_fits], props, item_cap, table_rows, shown)
+        for side in (s for s in spec.sides if s.fits):
+            draft.fact(f"{title} 맞는 {side.label} 수", len(side.fits))
+            lines += _side_lines(onto, title, side.label, [(no, side.views[no]) for no in side.fits], side.group.rule.props, item_cap, table_rows, shown)
+        cut = cut or len(spec.anchor_fits) > item_cap or any(len(s.fits) > item_cap for s in spec.sides)
+        blocks.append(section(title, lines))
+    draft.fact("온톨로지 버전", onto.view.version, rules_sid)
+    draft.table("규격별 짝 부품", ["규격", "분류", "품번", "클래스", "속성"], table_rows, more=cut)
+    blocks.append(_overview_reasons(onto, rows, several, len(specs), examined))
+    for no in shown:
+        draft.ref("part", no)
+    _link_parts(draft, shown, None)
+    partners = KEY_JOINER.join(dict.fromkeys(side.label for spec in rows for side in spec.sides if side.fits))
+    headline = f"{anchor.label}{particle(anchor.label, '과', '와')} {partners}의 짝이 있는 규격을 {len(rows)}개 찾았어요."
+    return draft.finish(headline=headline, exact_link=False, detail=[b for b in blocks if b])
+
+
+def _side_lines(onto: _Ontology, title: str, label: str, parts: Sequence[tuple[str, PartView]], props: Sequence[str], cap: int,
+                table_rows: list[list[str]], shown: list[str]) -> list[str]:
+    """규격 섹션의 한 분류 몫: 품번 줄 + 설명 줄을 cap건까지, 나머지는 `{분류} 외 N건`. 보인 부품은 표 행과 품번 목록에도 쌓는다."""
+    lines: list[str] = []
+    for no, view in parts[:cap]:
+        lines.append(item(no, _describe(onto, view, props)))
+        table_rows.append([title, label, no, view.class_label, describe(_values_text(onto, view, props))])
+        shown.append(no)
+    if len(parts) > cap:
+        lines.append(f"{label} {more(len(parts) - cap)}")
+    return lines
+
+
+def _overview_reasons(onto: _Ontology, rows: Sequence[_Spec], several: bool, common: int, examined: int) -> str:
+    """개관의 `■ 짝인 이유`: 규칙의 사람 말(규칙마다 한 번)과 규격·분류마다 실제 비교 값, 읽기 한도 안내."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for spec in rows:
+        for side in (s for s in spec.sides if s.fits):
+            rule = side.group.rule
+            if rule.rule_id not in seen:
+                seen.add(rule.rule_id)
+                lines.append(_rule_line(onto, rule))
+    for spec in rows:
+        title = _spec_title(onto, spec, several)
+        for side in (s for s in spec.sides if s.example):
+            mine_no, other_no = side.example  # type: ignore[misc]
+            compare = _compare_text(onto, side.group.rule, _displays(spec.anchor_views[mine_no]), _displays(side.views[other_no]))
+            lines.append(f"{title} · {side.label}: {compare}")
+    if common > examined:
+        lines.append(f"양쪽에 등록된 규격 {common}개 중 앞쪽 {examined}개만 살펴봤어요")
+    if any(spec.anchor_total > spec.anchor_scanned or any(s.total > s.scanned for s in spec.sides) for spec in rows):
+        lines.append("일부 규격은 부품이 많아 앞쪽만 판정했어요")
+    return section("짝인 이유", bullets(lines))
 
 
 __all__ = ["PartMatesSkill", "judge"]

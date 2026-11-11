@@ -137,6 +137,14 @@ rules:
       term: '^(?!.*(?:M\d|SUS|SCM|스테인리스|이상|이하|미만|초과|사이))(?s:.*?)((?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))(?:에|랑|이랑|와|과|의)?\s*(?:맞는|맞물리는|짝|호환)'
       partner_term: *mate_partner
 
+  # 짝 개관(KAN-130 S9): 기준 부품 없이 짝이 있는지 묻는다. "현재 짝을 이루는 와셔와 볼트가 있을까?", "짝인 볼트와 너트 보여줘". 짝 말 뒤에 클래스 이름 둘(와·과·랑·하고로 이음)이 있을 때만 맞는다.
+  # 첫 이름이 term, 둘째가 partner_term이다(서버는 criteria 없이 term만 있고 값이 여럿이면 규격별로 짝이 있는 것만 훑는다). 규격 말(M8·SUS·이상 …)이 있으면 건너뛴다(조건을 빼면 질문과 다른 답이다)
+  - skill_id: part_mates
+    keywords: [짝]
+    require:
+      term: '^(?!.*(?:M\d|SUS|SCM|스테인리스|이상|이하|미만|초과|사이))(?s:.*?)짝\S*\s*(?:이루는|이 되는|인)?\s*((?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))\s*(?:와|과|랑|이랑|하고|및)\s*(?:(?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))'
+      partner_term: '^(?!.*(?:M\d|SUS|SCM|스테인리스|이상|이하|미만|초과|사이))(?s:.*?)짝\S*\s*(?:이루는|이 되는|인)?\s*(?:(?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))\s*(?:와|과|랑|이랑|하고|및)\s*((?i:육각플랜지볼트|육각플랜지너트|풀림방지와셔|스프링와셔|손조임볼트|손조임너트|나비볼트|나비너트|톱니와셔|육각볼트|육각너트|평와셔|HexFlangeBolt|HexFlangeNut|HandTightBolt|HandTightNut|ToothLockWasher|LockWasher|SpringWasher|FlatWasher|WingBolt|WingNut|HexBolt|HexNut|볼트|너트|와셔|Bolt|Nut|Washer))'
+
   # 지금 보는 검토 건의 결과·사유(KAN-130): "이 건 왜 반려야?", "반려 사유 정리해줘", "이 건 결과 알려줘". 검토 건은 질문에 적힌 번호 → 화면 컨텍스트 → 최근 대화 순으로 정한다.
   # 반려를 묻는 말이면 focus가 rejection이다. 작업 내역(review_activity)의 "반려된/반려한" 규칙보다 앞에 둔다
   - skill_id: review_outcome

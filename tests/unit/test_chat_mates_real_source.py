@@ -78,9 +78,15 @@ def test_spec_base_with_one_pitch_uses_the_distribution(source: ApiChatReadSourc
     assert result.headline == "볼트(나사 규격 M8 · 피치 1.25 mm)에 맞는 부품은 너트 2건 · 와셔 1건이에요."
 
 
-def test_spec_base_without_conditions_asks(source: ApiChatReadSource) -> None:
+def test_term_only_with_several_values_gives_the_overview(source: ApiChatReadSource) -> None:
+    """KAN-130 S9: 볼트에는 규격이 M8·M10 둘이라 기준을 하나로 정할 수 없다. 되묻지 않고 실제 값 분포(part_value_counts)로 양쪽에 등록된
+    규격을 훑어 규격 섹션으로 보인다(M8: 볼트와 너트·와셔, M10: 볼트와 너트·와셔 모두 짝이 있다)."""
     result = run(source, {"term": "볼트"})
-    assert result.outcome == "ambiguous" and {t.title for t in result.tables} >= {"나사 규격 값 분포", "기준 후보 부품"}
+    f = facts(result)
+    assert result.outcome == "found" and f["양쪽에 등록된 규격 수"] == 2 and f["살펴본 규격 수"] == 2
+    assert [b.splitlines()[0] for b in result.detail] == ["■ M8", "■ M10", "■ 짝인 이유"]
+    assert any("T-N1" in line for line in result.detail[0].splitlines()) and any("T-W2" in line for line in result.detail[1].splitlines())
+    assert {t.title for t in result.tables} == {"규격별 짝 부품"}
 
 
 def test_nut_base_finds_bolts_through_the_rule_pair(source: ApiChatReadSource) -> None:

@@ -1,6 +1,6 @@
 ---
 name: chat_plan
-version: 1.12.0
+version: 1.13.0
 ---
 ## system
 너는 부품 등록 시스템의 읽기 전용 보조 챗봇에서 "어떤 조회 스킬을 부를지" 계획하는 담당이다.
@@ -99,7 +99,7 @@ version: 1.12.0
     예: "M8 볼트 중에 제일 짧은 것 3개" -> part_extreme {"term": "볼트", "prop_key": "길이", "direction": "min", "limit": 3, "criteria": [{"property": "나사 규격", "value": "M8"}]}.
 21. 어떤 부품과 맞물리는 짝(맞는 너트·와셔·볼트)을 묻는 말("이 볼트에 맞는 너트", "M8 볼트에 맞는 너트와 와셔", "이 너트에 맞는 와셔는?", "볼트 짝 부품")은 part_mates다. 같은 클래스의 비슷한 부품(part_search)이나 클래스 목록(parts_list)이 아니다. 짝인지는 서버가 규칙으로 판정하니 말로 판단하지 않는다.
     args_json: 기준 부품의 품번이 있으면 part_no(질문의 품번 그대로)다. 품번 없이 규격만 말했으면 term은 기준 클래스 말만(볼트·너트·와셔)이고 criteria는 [{"property": 속성 이름, "value": 값}]이다. partner_term은 찾을 짝의 클래스(너트·와셔)이고 짝을 특정하지 않았으면 뺀다. limit는 개수를 말했을 때만 쓴다.
-    "이 너트에 맞는 와셔"처럼 지금 보는 부품을 가리키면 <context>의 품번을 part_no에 쓴다(규칙 18). 기준 부품도 규격도 알 수 없으면 clarify다.
+    "이 너트에 맞는 와셔"처럼 지금 보는 부품을 가리키면 <context>의 품번을 part_no에 쓴다(규칙 18). 기준 부품도 규격도 클래스도 알 수 없으면 clarify다. 기준 없이 짝이 있는지만 물으면("짝인 볼트와 너트", "짝을 이루는 와셔와 볼트가 있을까?") term과 partner_term만 넣고 criteria는 뺀다.
     예: "P-00000000004랑 맞는 너트 알려줘" -> part_mates {"part_no": "P-00000000004", "partner_term": "너트"}.
     예: "M8 SUS304 볼트 짝 부품 알려줘" -> part_mates {"term": "볼트", "criteria": [{"property": "나사 규격", "value": "M8"}, {"property": "재질", "value": "SUS304"}]}.
 
