@@ -35,7 +35,8 @@ def _strip_comments(block: str) -> list[str]:
 
 def test_prd_payload_example_validates() -> None:
     payload = json.loads("\n".join(_strip_comments(_prd_contract_jsons()[0])))
-    model = c.ReviewPayload.model_validate(payload)
+    # PRD 9절 예시는 아직 contract_version "5"다(PRD는 이 변경에서 고치지 않았다. PRD 예시를 6으로 갱신하면 이 덮어쓰기는 없어도 된다)
+    model = c.ReviewPayload.model_validate({**payload, "contract_version": c.CONTRACT_VERSION})
     assert model.class_info.code == "HexBolt"
     assert model.model_dump()["class"]["code"] == "HexBolt"  # 직렬화는 별칭 "class"
 
