@@ -28,6 +28,9 @@ CLASS_QUERY_PATTERN = re.compile(rf"^[A-Za-z0-9_]{{1,{CHAT_ID_MAX}}}$")  # 클�
 SEARCH_QUERY_PATTERN = re.compile(rf"^[A-Za-z0-9_.-]{{1,{CHAT_QUERY_VALUE_MAX}}}$")
 # 제안 목록 화면의 상태 칩 값(전체 칩은 상태 없음). ProposalStatus 중 화면이 거를 수 있는 것만이다
 PROPOSAL_FILTER_STATUSES: tuple[ProposalStatus, ...] = ("draft", "invalid", "accepted", "declined")
+# 스키마 버전 상세 화면의 탭(web/src/pages/ontology/common.tsx VERSION_TAB_LABELS). 화면이 주소의 tab에서 읽는 값만이다(KAN-130 S14)
+VERSION_TABS: tuple[str, ...] = ("summary", "schema")
+SCHEMA_TAB = "schema"
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,8 @@ SCREEN_QUERY_RULES: Mapping[ChatScreen, Mapping[str, QueryValueRule]] = {
     "parts": {"class": QueryValueRule(pattern=CLASS_QUERY_PATTERN), "q": QueryValueRule(pattern=SEARCH_QUERY_PATTERN)},
     # 온톨로지 제안 목록(KAN-130): 화면의 상태 칩(pages/ontology/proposals/proposalText.ts STATUS_FILTERS)과 같은 값만
     "ontology_proposals": {"status": _enum(*PROPOSAL_FILTER_STATUSES)},
+    # 스키마 버전 상세(KAN-130 S14): 화면이 처음 여는 탭(tab). 상세 화면이라 링크는 id와 query를 함께 싣는다
+    "ontology_version": {"tab": _enum(*VERSION_TABS)},
 }
 
 
@@ -99,6 +104,13 @@ def screen_link(draft: Draft, screen: ChatScreen, plain_label: str, filtered_lab
     return expressible and not given
 
 
+def detail_link(draft: Draft, screen: ChatScreen, label: str, target_id: str, pairs: Mapping[str, str | None]) -> None:
+    """상세 화면 링크(id)에 화면이 처음 읽는 조건(query)을 함께 싣는다(스키마 버전 상세의 스키마 탭). 허용 목록에 없는 조건이면 query 없이 id만이다. 같은 대상은 한 번만."""
+    item = ChatLink(label=label, target=ChatLinkTarget(screen=screen, id=target_id, query=build_query(screen, pairs)))
+    if all(existing.target != item.target for existing in draft.links):
+        draft.links.append(item)
+
+
 def button_only(result: SkillResult) -> SkillResult:
     """링크를 버튼으로만 두는 결과로 바꾼다(KAN-130 S11). 이 스킬이 답한 내역(두 부품 비교·속성별 분포·한 클래스의 규칙 …)은 링크가 가리키는
     화면이 그대로 보이지 못해, "보여줘"여도 바로 이동하지 않고 답과 버튼만 둔다."""
@@ -110,5 +122,5 @@ def class_filter_link(draft: Draft, class_code: str | None, *, label: str = "등
     return screen_link(draft, "parts", label, f"클래스 '{class_code}' 부품 보기", {"class": class_code})
 
 
-__all__ = ["CLASS_QUERY_PATTERN", "button_only", "class_filter_link", "PROPOSAL_FILTER_STATUSES", "QueryValueRule", "SCREEN_QUERY_RULES", "SEARCH_QUERY_PATTERN",
-           "add_filtered_link", "build_query", "screen_link"]
+__all__ = ["CLASS_QUERY_PATTERN", "button_only", "class_filter_link", "PROPOSAL_FILTER_STATUSES", "QueryValueRule", "SCHEMA_TAB", "SCREEN_QUERY_RULES",
+           "SEARCH_QUERY_PATTERN", "VERSION_TABS", "add_filtered_link", "build_query", "detail_link", "screen_link"]

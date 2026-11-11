@@ -307,6 +307,19 @@ rules:
     choices:
       status: *doc_statuses
 
+  # 대상 클래스로 제안 찾기(KAN-130 S14): "각와셔 온톨로지를 제안한 문서 보여줘"·"SquareWasher 제안 알려줘". 대상은 '제안' 앞의 말이다.
+  # 상태·일반어("판단 대기 제안", "온톨로지 제안 목록")는 target이 아니라 아래 목록 규칙으로 간다. 열 화면은 말로 고른다(기본은 제안을 낸 검토 건)
+  - skill_id: ontology_proposals
+    keywords: [제안]
+    args: {}
+    require:
+      target: '^(?!(?:온톨로지|전체|모든|판단|검사|등록|웹|반려|현재|지금|최근|제안)(?:\s|$))(.+?)\s*(?:온톨로지|클래스)?\s*(?:를|을|은|는)?\s*(?:을|를)?\s*제안'
+    choices:
+      screen:
+        제안 화면: proposal
+        제안 그래프: proposal
+        온톨로지 화면: proposal
+
   # 온톨로지 제안 목록: 상태 말이 있으면 그 상태로 거른다(제안 화면의 상태 칩)
   - skill_id: ontology_proposals
     keywords: [제안]

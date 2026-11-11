@@ -12,6 +12,7 @@ from registry.chat.errors import ChatSourceError, SkillArgsInvalid
 from registry.chat.skills.registry import SkillRegistry
 from registry.chat.skills.supplier_stats import SupplierStatsSkill
 from registry.chat.source import SupplierPartCount
+from tests.form_util import assert_detail_grounded, check_form, form_text
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, run_skill, skill_ctx
 
 registry = SkillRegistry()
@@ -135,3 +136,44 @@ def test_skill_module_never_names_suppliers_or_classes_and_never_reads_part_deta
     text = (SKILLS_DIR / "supplier_stats.py").read_text(encoding="utf-8")
     assert [n for n in ("SupplierA", "SupplierB", "HexBolt", "HB-0830") if n in text] == []  # 원칙 1: 데이터 이름으로 분기하지 않는다
     assert [n for n in ("source.part(", "parts_batch", "supplier_parts") if n in text] == []  # 협력사 품번이 든 부품 상세는 읽지 않는다
+
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S14)
+
+
+def test_detail_form_lists_each_supplier_with_code_line_and_count_line() -> None:
+    result = run({}, supplier_names=True)
+    check_form(result, supplier_part_nos=["HB-0830"])
+    assert_detail_grounded(result, "협력사별 부품 수 알려줘")
+    assert result.detail[0] == ("■ 협력사별 연결 부품 수 (4곳)\nNOVA\n노바파스너 · 연결 부품 5개 · 협력사 품번 5건\nACME\n에이스볼트 · 연결 부품 2개 · 협력사 품번 3건\n"
+                                "MIDI\n미디 · 연결 부품 2개 · 협력사 품번 2건\nZERO\n제로상사 · 연결 부품 0개 · 협력사 품번 0건")
+    assert result.detail[1] == "■ 알아 둘 점\n• 연결된 부품이 있는 협력사는 3곳이에요.\n• 한 부품이 여러 협력사에 연결되면 협력사마다 겹쳐 세요."
+
+
+def test_detail_form_hides_names_when_the_setting_is_off() -> None:
+    result = run({}, supplier_names=False)
+    check_form(result)
+    assert_detail_grounded(result)
+    assert result.detail[0].splitlines()[:3] == ["■ 협력사별 연결 부품 수 (4곳)", "NOVA", "연결 부품 5개 · 협력사 품번 5건"]
+    assert not any(row.name in "\n".join(result.detail) for row in ROWS)
+
+
+def test_detail_form_for_a_single_supplier_and_the_composed_answer() -> None:
+    result = run({"supplier": "ACME"})
+    check_form(result)
+    assert_detail_grounded(result, "ACME 부품 몇 개?")
+    assert len(result.detail) == 2 and "겹쳐" not in result.detail[1]
+    assert form_text(result).startswith(f"{result.headline}\n\n■ 협력사별 연결 부품 수 (1곳)\nACME\n")
+
+
+def test_detail_form_cuts_to_table_rows_and_says_how_many_remain() -> None:
+    many = [SupplierPartCount(supplier=f"S{i:02d}", name=f"협력사{i:02d}", supplier_part_count=i, part_count=i) for i in range(1, 8)]
+    result = run({}, many, max_rows=3)
+    check_form(result)
+    assert_detail_grounded(result)
+    assert result.detail[0].splitlines()[-1] == "외 4건"
+    assert facts(result)["협력사 수"] == 7 and facts(result)["보인 협력사 수"] == 3  # 외 N건의 N(7-3)이 사실의 두 정수 차다
+
+
+def test_detail_form_is_absent_when_not_found() -> None:
+    assert run({}, []).detail == [] and run({"supplier": "없는곳"}).detail == []

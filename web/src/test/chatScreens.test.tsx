@@ -63,9 +63,10 @@ describe('챗봇 이동 대상 화면 11종(KAN-130 S11)', () => {
     expect(chatTargetPath({ screen: 'ontology_proposals', id: null, query: { status: 'draft' } })).toBe('/ontology/proposals?status=draft');
     expect(chatTargetPath({ screen: 'documents', id: null, query: { status: 'failed' } })).toBe('/documents?status=failed');
     expect(chatTargetPath({ screen: 'review_queue', id: null, query: { group: 'blocked' } })).toBe('/documents?view=queue&group=blocked');
-    // 조건을 읽지 않는 화면(스키마 버전 목록·버전 상세)과 모르는 키는 버려진다
+    // 조건을 읽지 않는 화면(스키마 버전 목록)과 모르는 키는 버려진다. 버전 상세는 tab만 읽는다(KAN-130 S14: 스키마 탭으로 바로 열기)
     expect(chatTargetPath({ screen: 'ontology_versions', id: null, query: { page: '2' } })).toBe('/ontology/versions');
-    expect(chatTargetPath({ screen: 'ontology_version', id: '0.4.0', query: { tab: 'schema' } })).toBe('/ontology/versions/0.4.0');
+    expect(chatTargetPath({ screen: 'ontology_version', id: '0.4.0', query: { tab: 'schema' } })).toBe('/ontology/versions/0.4.0?tab=schema');
+    expect(chatTargetPath({ screen: 'ontology_version', id: '0.4.0', query: { page: '2' } })).toBe('/ontology/versions/0.4.0');
     expect(chatTargetPath({ screen: 'parts', id: null, query: { sort: 'name' } })).toBe('/parts');
   });
 

@@ -121,12 +121,13 @@ def test_filtered_example_carries_a_query_and_the_old_examples_still_validate() 
 
 
 def test_screens_with_query_rules_are_exactly_the_filterable_list_screens() -> None:
-    """KAN-130: 화면이 URL 쿼리로 필터를 읽는 목록 화면만 있다(검토 대기·처리 현황·등록 부품·온톨로지 제안). 스키마 버전 목록엔 필터가 없다."""
-    assert set(SCREEN_QUERY_RULES) == {"review_queue", "documents", "parts", "ontology_proposals"}
+    """KAN-130: 화면이 URL 쿼리로 조건을 읽는 화면만 있다(검토 대기·처리 현황·등록 부품·온톨로지 제안, S14: 스키마 버전 상세의 탭). 스키마 버전 목록엔 필터가 없다."""
+    assert set(SCREEN_QUERY_RULES) == {"review_queue", "documents", "parts", "ontology_proposals", "ontology_version"}
     assert list(SCREEN_QUERY_RULES["review_queue"]) == ["tab", "group", "class", "order"]
     assert list(SCREEN_QUERY_RULES["documents"]) == ["status"]
     assert list(SCREEN_QUERY_RULES["parts"]) == ["class", "q"]
     assert list(SCREEN_QUERY_RULES["ontology_proposals"]) == ["status"]
+    assert list(SCREEN_QUERY_RULES["ontology_version"]) == ["tab"] and SCREEN_QUERY_RULES["ontology_version"]["tab"].values == frozenset({"summary", "schema"})
 
 
 def test_every_allowed_value_is_valid_in_the_contract() -> None:

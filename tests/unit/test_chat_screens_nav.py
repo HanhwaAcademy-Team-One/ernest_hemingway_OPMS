@@ -121,11 +121,15 @@ def targets(result: Any) -> list[tuple[str, str | None, dict[str, str] | None]]:
 
 def test_schema_overview_links_the_current_version_exactly_and_a_class_does_not() -> None:
     whole = run("ontology_schema", {})
-    assert targets(whole) == [("ontology_version", CURRENT, None)] and whole.exact_link is True
+    # KAN-130 S14: 스키마 구조를 물으면 버전 상세 화면의 스키마 탭이 바로 열리게 query tab=schema를 싣는다
+    assert targets(whole) == [("ontology_version", CURRENT, {"tab": "schema"})] and whole.exact_link is True
     pinned = run("ontology_schema", {"version": CURRENT})
-    assert pinned.exact_link is True
+    assert pinned.exact_link is True and targets(pinned) == [("ontology_version", CURRENT, {"tab": "schema"})]
     one_class = run("ontology_schema", {"class_code": "HexBolt"})
-    assert one_class.outcome == "found" and targets(one_class)[0][:2] == ("ontology_version", CURRENT) and one_class.exact_link is False
+    # 한 클래스의 속성은 스키마 탭이 그 클래스만 보이지 못한다: 버튼만이고 탭 조건도 없다
+    assert one_class.outcome == "found" and targets(one_class) == [("ontology_version", CURRENT, None)] and one_class.exact_link is False
+    detail = run("ontology_versions", {"version": CURRENT})
+    assert targets(detail) == [("ontology_version", CURRENT, None)]  # 버전 상세를 물으면 요약 탭(쿼리 없음)
     missing = run("ontology_schema", {"class_code": "NoSuchClass"})
     assert missing.outcome == "empty" and missing.exact_link is False  # 못 찾은 질문으로는 이동하지 않는다
 

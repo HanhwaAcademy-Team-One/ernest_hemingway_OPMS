@@ -15,9 +15,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from registry.chat import form
 from registry.chat.korean import particle, with_object
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, flatten_classes
+from registry.chat.skills.formtools import compact, cut_facts, list_limit
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import button_only
 from registry.contracts import (
@@ -214,8 +216,14 @@ class OntologySearchSkill(ReadSkill[OntologySearchArgs]):
         limit = ctx.max_rows
         if args.page > 1 and not any(len(_slice(_by_kind(hits, k), args.page, limit)) for k in kinds):
             return draft.finish("empty", f"{args.page}쪽에는 검색 결과가 없어요(전체 {len(hits)}건). 앞쪽 번호로 다시 물어보세요.")
-        _Writer(draft, view, term, kinds, hits).write(args.page)
-        return draft.finish(headline=_headline(term, kinds, hits))
+        writer = _Writer(draft, view, term, kinds, hits)
+        writer.write(args.page)
+        return draft.finish(headline=_headline(term, kinds, hits), detail=writer.detail(args.page))
+
+
+def _extra_name(label_en: str | None, code: str) -> str:
+    """영문 이름. 코드와 같은 표기(대소문자만 다름)면 줄에 두 번 나오지 않게 뺀다."""
+    return "" if not label_en or label_en.casefold() == code.casefold() else label_en
 
 
 def _by_kind(hits: Sequence[Hit], kind: SearchKind) -> list[Hit]:
@@ -256,6 +264,38 @@ class _Writer:
             self.draft.fact(f"일치한 {KIND_LABELS[kind]} 수", len(_by_kind(self.hits, kind)))
         self.draft.fact("검색어", self.term)
         self.draft.fact("스키마 버전", self.view.version)
+
+    # ---- 상세 양식(KAN-130 S14): 찾은 항목마다 코드 줄 + 설명 줄(종류·이름·상위·정의 …). 1쪽만이고 표(첫 max_rows행) 안의 항목만 보인다
+    def detail(self, page: int) -> list[str]:
+        if page != 1:
+            return []
+        shown = self.hits[:list_limit(self.draft.ctx)]
+        self.draft.fact("일치한 항목 수", len(self.hits))
+        cut_facts(self.draft, "항목", len(self.hits), len(shown), total_label="일치한 항목 수")
+        quote = self.draft.ctx.quote_max_chars
+        top = self.hits[0]
+        lines = [form.item(hit.code, self._description(hit, quote, with_definition=hit is top and (top.rank == EXACT or len(self.hits) == 1))) for hit in shown]
+        if len(self.hits) > len(shown):
+            lines.append(form.more(len(self.hits) - len(shown)))
+        return compact([form.section(f"찾은 항목 ({len(self.hits)}개)", lines)])
+
+    def _description(self, hit: Hit, quote: int | None, *, with_definition: bool) -> list[str]:
+        """설명 줄의 값들: 종류 · 이름 · (영문 이름) · 상위 · 종류별 값. 정의는 사실에 실린 1순위 항목만이다. 값이 없는 칸은 뺀다."""
+        kind = KIND_LABELS[hit.kind]
+        if hit.kind == "class":
+            c = self.classes[hit.code]
+            parent = self._class_name(c.parent)
+            count = self.part_counts.get(c.code)
+            definition = form.one_line(c.definition or "", quote) if with_definition else ""
+            return [kind, c.label, _extra_name(c.label_en, c.code), "" if c.parent is None else f"상위 {parent}", "" if count is None else f"등록 부품 {count}개",
+                    f"정의: {definition}" if definition else ""]
+        if hit.kind == "property":
+            p = self.props[hit.code]
+            users = users_of(self.view, p.key)
+            return [kind, p.label, _extra_name(p.label_en, p.key), label_of(DATATYPE_LABELS, p.datatype), p.canonical_unit or "", f"개념 체계 {p.scheme}" if p.scheme else "",
+                    _required_text(self.view, p.key, users)]
+        k = self.concepts[hit.code]
+        return [kind, k.pref_label, f"개념 체계 {k.scheme}", "" if k.broader is None else f"상위 {self._concept_name(k.broader)}", "" if k.selectable else "선택할 수 없는 상위 개념"]
 
     # ---- 사실: 1순위 항목(자세히) -> 나머지 항목(한 줄씩). 채팅은 표를 그리지 않으므로 답에 쓸 값은 여기에 둔다
     def _facts(self) -> None:

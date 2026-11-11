@@ -16,10 +16,12 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from registry.chat import form
 from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, flatten_classes, match_property, pick_class, unit_str
-from registry.chat.skills.family_scope import add_family_facts, family_counts
+from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
+from registry.chat.skills.formtools import compact, cut_facts, percent_text, percent_value
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import button_only, class_filter_link
 from registry.chat.skills.parts import QUERY_REJECTED_CODES, ClassCode, CriterionArg
@@ -32,6 +34,7 @@ from registry.contracts import (
 NO_VALUE = "값 없음"  # 속성 값이 없는 부품 묶음의 이름
 SEPARATOR = " · "
 NO_CONDITION = "조건 없음"
+DIRECT_LABEL = "리프가 아닌 클래스에 직접 등록"  # 리프가 아닌 클래스에 직접 등록된 부품 묶음의 이름
 
 
 class PartStatsArgs(BaseModel):
@@ -125,10 +128,14 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
         draft.fact("클래스별 개수", _join([(n.label, n.part_count) for n in leaves], shown, direct, "리프가 아닌 클래스"))
         rows: list[Sequence[str | int]] = [[n.code, n.label, n.part_count] for n in leaves]
         if direct:
-            rows.append(["-", "리프가 아닌 클래스에 직접 등록", direct])
+            rows.append(["-", DIRECT_LABEL, direct])
         draft.table("클래스별 부품 수", ["클래스 코드", "이름", "부품 수"], rows, sid=[draft.sid, onto])
         exact = class_filter_link(draft, scope)  # 클래스별 부품 수는 등록 부품 화면의 분류 필터가 보이는 내용이다(KAN-130 S11)
-        return draft.finish(exact_link=exact, headline=f"{where}등록 부품은 {total}건이고 {len(leaves) + (1 if direct else 0)}개 클래스로 나뉘어요.")
+        named = [(n.label, n.part_count) for n in leaves] + ([(DIRECT_LABEL, direct)] if direct else [])
+        scope_text = None if scope is None else next((f"{n.label}({n.code})" for n in roots if n.code == scope), scope)
+        detail = [_basis_section(scope_text, None, None, total), _share_section(draft, ctx, "클래스별 부품 수", "클래스", named, total)]
+        return draft.finish(exact_link=exact, headline=f"{where}등록 부품은 {total}건이고 {len(leaves) + (1 if direct else 0)}개 클래스로 나뉘어요.",
+                            detail=compact(detail))
 
     # ---------------------------------------------------------------- 속성·조건
 
@@ -153,15 +160,19 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
             return draft.finish("empty", f"클래스 '{args.class_code or code}', 조건({cond})에 맞는 등록 부품이 없어요. 조건을 바꿔 다시 물어보세요.")
         draft.fact("검색 클래스", code)
         draft.fact("조건에 맞는 등록 부품 수", total)
+        families = None
         if conditions:  # 계열이 여럿인 상위 분류면 계열별 건수와 조건을 쓸 수 없는 계열을 더한다
-            add_family_facts(draft, family_counts(ctx, code, lambda family: _family_total(ctx, args, family)), "등록 부품 수")
+            families = family_counts(ctx, code, lambda family: _family_total(ctx, args, family))
+            add_family_facts(draft, families, "등록 부품 수")
         for number, text in enumerate(shown, 1):
             draft.fact(f"해석한 조건 {number}", text)
         draft.link("parts", "등록 부품 목록 화면 열기")
+        basis = _basis_section(_class_text(ctx, code), group.label if group else None, shown, total)
         if group is None:
-            return draft.finish(headline=f"조건({cond})에 맞는 등록 부품은 {total}건이에요." if shown else f"등록 부품은 {total}건이에요.")
+            return draft.finish(headline=f"조건({cond})에 맞는 등록 부품은 {total}건이에요." if shown else f"등록 부품은 {total}건이에요.",
+                                detail=compact([basis, *_family_sections(families)]))
         grouped = self._group(ctx, code, conditions, group)
-        return self._grouped_result(draft, ctx, group, grouped, total)
+        return self._grouped_result(draft, ctx, group, grouped, total, [basis], _family_sections(families))
 
     @staticmethod
     def _total(ctx: SkillContext, code: str, conditions: list[PartSearchCriterionIn]) -> tuple[int, list[str]]:
@@ -183,7 +194,8 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
         return _grouped(found, group)
 
     @staticmethod
-    def _grouped_result(draft: Draft, ctx: SkillContext, group: SearchPropertyView, grouped: Grouped, total: int) -> SkillResult:
+    def _grouped_result(draft: Draft, ctx: SkillContext, group: SearchPropertyView, grouped: Grouped, total: int,
+                        head: list[str], tail: list[str]) -> SkillResult:
         draft.fact("집계 기준 속성", f"{group.label} ({group.prop_key})")
         shown = ctx.preview_rows or ctx.max_rows
         draft.fact("값별 개수", _join(grouped.counts, shown, grouped.rest, NO_VALUE))
@@ -192,9 +204,53 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
             rows.append([NO_VALUE, grouped.rest])
         draft.table(f"{group.label}별 부품 수", [group.label, "부품 수"], rows)
         kinds = len(grouped.counts)
+        named = [*grouped.counts, *([(NO_VALUE, grouped.rest)] if grouped.rest else [])]
+        detail = [*head, _share_section(draft, ctx, f"{group.label}별 분포", "값 묶음", named, total), *tail]
         if kinds == 0:
-            return draft.finish(headline=f"조건에 맞는 등록 부품 {total}건 중 {group.label} 값이 있는 부품은 없어요.")
-        return draft.finish(headline=f"{group.label}별로 {kinds}가지 값이 있고, 조건에 맞는 등록 부품은 {total}건이에요.")
+            return draft.finish(headline=f"조건에 맞는 등록 부품 {total}건 중 {group.label} 값이 있는 부품은 없어요.", detail=compact(detail))
+        return draft.finish(headline=f"{group.label}별로 {kinds}가지 값이 있고, 조건에 맞는 등록 부품은 {total}건이에요.", detail=compact(detail))
+
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S14)
+
+
+def _basis_section(scope: str | None, group_label: str | None, conditions: Sequence[str] | None, total: int) -> str:
+    """집계 기준: 센 분류·나눈 속성·조건·센 부품 수. conditions가 None이면 조건 줄이 없고(클래스별 집계), 빈 목록이면 '조건: 없음'이다."""
+    lines = [f"분류: {scope or '전체 클래스'}"]
+    if group_label:
+        lines.append(f"나눈 속성: {group_label}")
+    if conditions is not None:
+        lines.append(f"조건: {SEPARATOR.join(conditions) if conditions else '없음'}")
+    lines.append(f"조건에 맞는 등록 부품: {total}건")
+    return form.section("집계 기준", form.bullets(lines))
+
+
+def _share_section(draft: Draft, ctx: SkillContext, title: str, noun: str, named: Sequence[tuple[str, int]], total: int) -> str:
+    """분포 섹션: `값 · 5개 (50%)` 줄들. 표 행 상한(ctx.max_rows) 안에서만 보이고 나머지는 `외 N건`이다.
+    비율은 코드가 센 개수(전체 total 중 몫)로 계산한 파생 값이라 같은 결과의 표(`비율(%)`)에 함께 싣는다."""
+    visible = list(named[:ctx.max_rows])
+    shares = [percent_value(n, total) for _, n in visible]
+    draft.table(f"{title} 비율(%)", [noun, "비율(%)"], [[name, share] for (name, _), share in zip(visible, shares, strict=True)])
+    cut_facts(draft, noun, len(named), len(visible))
+    lines = [form.describe([name, f"{n}개 ({percent_text(share)}%)"]) for (name, n), share in zip(visible, shares, strict=True)]
+    if len(named) > len(visible):
+        lines.append(form.more(len(named) - len(visible)))
+    return form.section(title, lines)
+
+
+def _family_sections(found: FamilyCounts | None) -> list[str]:
+    """계열별 건수(S10이 사실로 더한 값)와 조건을 쓸 수 없어 제외한 분류."""
+    if found is None:
+        return []
+    counted = form.section("계열별 건수", [form.describe([name, f"{total}건"]) for name, total in found.counts])
+    skipped = form.section("이 조건을 쓸 수 없어 제외한 분류", form.bullets(found.skipped))
+    return [counted, skipped]
+
+
+def _class_text(ctx: SkillContext, code: str) -> str:
+    """'이름(코드)'. 트리에서 이름을 못 찾으면 코드만."""
+    node = next((n for n, _, _ in flatten_classes(ctx.source.classes()) if n.code == code), None)
+    return code if node is None else f"{node.label}({node.code})"
 
 
 # ---------------------------------------------------------------- 세기 도우미

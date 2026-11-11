@@ -45,7 +45,7 @@ from registry.contracts import (  # noqa: E402
 log = logging.getLogger(__name__)
 
 CASES_DIR = PROJECT_ROOT / "data" / "chat" / "eval"
-CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml", "kan130_screens.yaml", "kan130_context.yaml", "kan130_extreme.yaml", "kan130_mates.yaml", "kan130_family.yaml", "kan130_agent.yaml")  # 이 순서로 읽는다
+CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml", "kan130_screens.yaml", "kan130_context.yaml", "kan130_extreme.yaml", "kan130_mates.yaml", "kan130_family.yaml", "kan130_agent.yaml", "kan130_proposals.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
