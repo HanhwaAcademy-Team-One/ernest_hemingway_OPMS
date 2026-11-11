@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,17 @@ from registry.ontology.compile import compile_ontology
 from registry.ontology.compiled import CompiledOntology
 
 FIXTURE_DIR = PROJECT_ROOT / "tests" / "fixtures" / "ontology"
+HEAD_DIR = PROJECT_ROOT / "tests" / "fixtures" / "ontology_head"  # 머리 모양 headType을 클래스가 고정하는 별도 온톨로지(CR-NEXT)
 TEST_ISSUE_LEVELS: frozenset[str] = frozenset()  # 겹침 검사는 test_compile에서 settings로 따로 본다
 
 
 def copy_fixture(dst: Path) -> Path:
     shutil.copytree(FIXTURE_DIR, dst, dirs_exist_ok=True)
+    return dst
+
+
+def copy_head(dst: Path) -> Path:
+    shutil.copytree(HEAD_DIR, dst, dirs_exist_ok=True)
     return dst
 
 
@@ -44,6 +51,12 @@ def compile_dir(src: Path) -> CompiledOntology:
 
 
 BASE = compile_dir(FIXTURE_DIR)  # 테스트 기준 스냅샷(tests/fixtures/ontology, 실제 원본과 같다)
+
+
+@lru_cache(maxsize=1)
+def head_snapshot() -> CompiledOntology:
+    """고정 값(fixed)이 있는 기준 스냅샷(tests/fixtures/ontology_head). 이 픽스처를 쓰는 시험만 컴파일한다."""
+    return compile_dir(HEAD_DIR)
 
 
 @dataclass
