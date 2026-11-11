@@ -23,13 +23,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from registry.chat.errors import ChatSourceError
+from registry.chat.form import bullets, count_title, describe, item, labelled, more, section
+from registry.chat.korean import particle
 from registry.chat.settings import EXTREME_LIMIT_SCHEMA_MAX
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.classfamily import ClassFamily, label_limit, match_family
 from registry.chat.skills.common import Draft, ReadSkill, match_text, unit_str
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.part_stats import _criterion, _resolve_criteria
-from registry.chat.skills.parts import QUERY_REJECTED_CODES, CriterionArg, _link_parts
+from registry.chat.skills.parts import QUERY_REJECTED_CODES, CriterionArg, _link_parts, value_text
 from registry.contracts import (
     CHAT_ID_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, PartSearchCriterionIn, PartSearchIn, PartView,
     RangeCriterionIn, SearchPropertyView,
@@ -37,6 +39,7 @@ from registry.contracts import (
 
 Direction = Literal["max", "min"]
 DIRECTION_LABELS: dict[str, str] = {"max": "최댓값", "min": "최솟값"}
+DIRECTION_WORDS: dict[str, str] = {"max": "가장 큰", "min": "가장 작은"}  # '찾은 방법' 문장에서 값을 꾸미는 말
 SEPARATOR = " · "
 CLASS_HINT = "'클래스 계층 알려줘'로 클래스를 확인할 수 있어요."
 NUMERIC_DATATYPE = "decimal"  # 값을 숫자로 비교할 수 있는 자료형(계약 Datatype 중 수치)
@@ -76,6 +79,7 @@ class _Scope:
     prop: SearchPropertyView
     conditions: tuple[PartSearchCriterionIn, ...]
     key_props: frozenset[str]  # 그 클래스 범위에서 핵심 속성인 속성 코드
+    labels: tuple[tuple[str, str], ...] = ()  # 그 클래스의 검색 속성 (코드, 이름). 상세 양식이 조건의 속성을 이름으로 말한다
 
 
 @dataclass
@@ -149,7 +153,7 @@ class PartExtremeSkill(ReadSkill[PartExtremeArgs]):
                 conditions = tuple(_criterion(c, key) for c, key in resolved)
             except ValidationError:
                 return draft.finish("empty", "조건의 값이 비었거나 너무 길어요. 값을 줄여 다시 물어보세요.")
-            scopes.append(_Scope(node, found, conditions, frozenset(p.prop_key for p in props if p.key)))
+            scopes.append(_Scope(node, found, conditions, frozenset(p.prop_key for p in props if p.key), tuple((p.prop_key, p.label) for p in props)))
         if scopes:
             return scopes
         rows = [[p.prop_key, p.label, p.canonical_unit or "-", yes_no(p.key)] for p in numeric]
@@ -210,7 +214,8 @@ class PartExtremeSkill(ReadSkill[PartExtremeArgs]):
         top_value, top_members = chosen[0]
         top_count = sum(n for _, n in top_members)
         return draft.finish(headline=_headline(family.label, prop, args, top_value, top_count, found_total),
-                            exact_link=linked_exact and found_total == 1)
+                            exact_link=linked_exact and found_total == 1,
+                            detail=_detail(draft, family, scopes, values, chosen, args, found_total, hits, views))
 
     @staticmethod
     def _read_parts(ctx: SkillContext, scope: _Scope, value: float, prop: SearchPropertyView) -> list[str]:
@@ -275,6 +280,42 @@ class PartExtremeSkill(ReadSkill[PartExtremeArgs]):
         draft.table(f"{prop.label} 극값 부품", ["품번", "클래스", prop.label, "핵심 속성"], rows, more=found_total > len(hits))
 
 
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S12)
+
+
+def _detail(draft: Draft, family: ClassFamily, scopes: Sequence[_Scope], values: _Values,
+            chosen: Sequence[tuple[float, list[tuple[_Scope, int]]]], args: PartExtremeArgs, found_total: int,
+            hits: Sequence[tuple[float, _Scope, str]], views: dict[str, PartView]) -> list[str]:
+    """극값 부품의 상세 양식: `■ 해당 부품 (N건)`(품번 줄 + 극값·핵심 속성 설명 줄, 동률이면 여럿) → `■ 찾은 방법`(값 분포를 읽은 사실 범위 안의 근거).
+    헤드라인이 극값(`길이 최댓값은 40 mm`)을 말한다. 양식의 값은 모두 사실·표에도 있다."""
+    prop = scopes[0].prop
+    lines: list[str] = []
+    for value, scope, no in hits:
+        view = views.get(no)
+        keys = [value_text(v) for v in (view.values if view else []) if v.prop_key in scope.key_props and v.prop_key != prop.prop_key]
+        lines.append(item(no, describe([view.class_label if view else scope.node.label, labelled(prop.label, _value_label(value, prop)), *keys])))
+    if found_total > len(hits):
+        draft.fact("양식에 보인 부품 수", len(hits))  # `외 N건`의 N = 해당 부품 수 − 보인 부품 수
+        lines.append(more(found_total - len(hits)))
+    return [section(count_title("해당 부품", found_total), lines), section("찾은 방법", bullets(_method_lines(family, scopes, values, chosen, args)))]
+
+
+def _method_lines(family: ClassFamily, scopes: Sequence[_Scope], values: _Values,
+                  chosen: Sequence[tuple[float, list[tuple[_Scope, int]]]], args: PartExtremeArgs) -> list[str]:
+    """어떻게 찾았는지: 값이 있는 부품 중 극값을 찾았고, 상위 N개면 고른 값별 부품 수, 적용한 조건, 비교에서 뺀 부품. 모두 사실에 있는 값이다."""
+    prop = scopes[0].prop
+    lines = [f"{family.label} {values.with_value}개 중 {prop.label}{particle(prop.label, '이', '가')} {DIRECTION_WORDS[args.direction]} 값을 찾았어요: "
+             f"{_value_label(chosen[0][0], prop)}"]  # 값(단위 영문) 뒤에는 조사를 붙이지 않는다
+    if len(chosen) > 1:
+        lines.append("고른 값별 부품 수 " + SEPARATOR.join(f"{_value_label(v, prop)} {sum(n for _, n in m)}개" for v, m in chosen))
+    lines.extend(f"적용한 조건 {condition}" for condition in _conditions_text(scopes[0], named=True))
+    if values.without_value:
+        lines.append(f"{prop.label} 값이 없어 비교에서 뺀 부품 {values.without_value}개")
+    if values.unreadable:
+        lines.append(f"숫자로 읽지 못해 비교에서 뺀 부품 {values.unreadable}개")
+    return lines
+
+
 # ---------------------------------------------------------------- 순수 도우미
 
 
@@ -315,14 +356,16 @@ def _value_text(value: float, prop: SearchPropertyView) -> str:
     return unit_str(repr(value), prop.canonical_unit)
 
 
-def _conditions_text(scope: _Scope) -> list[str]:
-    """적용한 조건을 사용자가 읽는 문구로(서버가 해석한 문구가 아니라 입력한 키·값)."""
+def _conditions_text(scope: _Scope, *, named: bool = False) -> list[str]:
+    """적용한 조건을 사용자가 읽는 문구로(서버가 해석한 문구가 아니라 입력한 키·값). named이면 속성 코드 대신 이름(상세 양식)이다."""
+    names = dict(scope.labels)
     out: list[str] = []
     for condition in scope.conditions:
+        key = names.get(condition.prop_key, condition.prop_key) if named else condition.prop_key
         if condition.kind == "equals":
-            out.append(f"{condition.prop_key} = {condition.value}")
+            out.append(f"{key} = {condition.value}")
         else:
-            out.append(f"{condition.prop_key} {condition.min or ''}~{condition.max or ''}")
+            out.append(f"{key} {condition.min or ''}~{condition.max or ''}")
     return out
 
 
