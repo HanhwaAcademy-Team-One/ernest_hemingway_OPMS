@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.14.0"  # 짝(mates_with)·분류 특성·대체 규칙(0.13.0) + 부품 관계 matesWith·나사 방향(KAN-126)
+    assert compiled.version == "0.15.0"  # 짝(mates_with)·분류 특성·대체 규칙(0.13.0) + 부품 관계 matesWith·나사 방향(KAN-126, 0.14.0) + 소켓 헤드 캡 볼트 SocketHeadBolt(PDM 시연, 0.15.0)
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 
@@ -124,8 +124,10 @@ def test_ambiguous_term_is_warning(src: Path) -> None:
 
 def test_sibling_markers() -> None:
     compiled = compile_dir(FIXTURE_DIR)
-    assert compiled.classes["HexBolt"].sibling_markers == ["flangeDiameter"]
-    assert compiled.classes["HexFlangeBolt"].sibling_markers == []
+    # 형제 리프의 구분 속성 중 자기에게 없는 것. SocketHeadBolt(PDM 시연, 0.15.0)이 형제로 늘어 socketSize가 더해졌다
+    assert compiled.classes["HexBolt"].sibling_markers == ["flangeDiameter", "socketSize"]
+    assert compiled.classes["HexFlangeBolt"].sibling_markers == ["socketSize"]
+    assert compiled.classes["SocketHeadBolt"].sibling_markers == ["flangeDiameter"]
 
 
 def test_child_constraint_overrides_only_written_fields(src: Path) -> None:

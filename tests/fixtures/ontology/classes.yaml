@@ -91,3 +91,9 @@ classes:
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
       - {prop: toothType, weight: 1}
+  # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
+  SocketHeadBolt:
+    parent: Bolt
+    label: {ko: 육각구멍붙이볼트, en: Socket head cap screw}
+    definition: 원통 머리에 육각 구멍이 있어 육각 렌치로 조이는 볼트
+    distinguishing_properties: [socketSize]
