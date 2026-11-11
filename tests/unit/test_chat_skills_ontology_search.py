@@ -284,11 +284,12 @@ def test_rules_class_lists_required_and_optional_properties_as_facts() -> None:
     f = facts(result)
     required = {e.prop_key for e in cls.properties if e.required}
     optional = {e.prop_key for e in cls.properties if not e.required}
-    assert required == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment"} and optional == {"widthAcrossFlats", "threadDirection"}  # 나사 방향(KAN-126, 선택)
+    assert required == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment",
+                        "threadDirection"} and optional == {"widthAcrossFlats"}  # 나사 방향(KAN-126, 필수 + 관례값)
     assert all(f"({key})" in f["필수 속성"] for key in required) and all(f"({key})" not in f["필수 속성"] for key in optional)
-    assert "(widthAcrossFlats)" in f["선택 속성"] and "(threadDirection)" in f["선택 속성"]
-    assert (f["필수 속성 수"], f["선택 속성 수"]) == (6, 2)
-    assert result.headline == "육각볼트 (HexBolt) 클래스의 필수 속성은 6개, 선택 속성은 2개예요."
+    assert "(widthAcrossFlats)" in f["선택 속성"]
+    assert (f["필수 속성 수"], f["선택 속성 수"]) == (7, 1)
+    assert result.headline == "육각볼트 (HexBolt) 클래스의 필수 속성은 7개, 선택 속성은 1개예요."
     assert source.called("ontology_schema") == [{"version": None}] and {n for n, _ in source.calls} == {"ontology_schema"}
 
 
@@ -346,7 +347,7 @@ def test_rules_missing_version_is_empty_and_store_failure_is_error() -> None:
 def test_rules_fact_lines_and_rows_are_capped_by_max_rows() -> None:
     result, _ = run("ontology_rules", {"class_code": "HexBolt"}, max_rows=2)
     assert len(result.tables[0].rows) == 2 and result.tables[0].truncated and "TRUNCATED_RESULT" in [w.code for w in result.warnings]
-    assert facts(result)["필수 속성"].endswith("외 4개")
+    assert facts(result)["필수 속성"].endswith("외 5개")  # 필수 7개 중 2개만 보인다(나사 방향, KAN-126)
     assert len([label for label in fact_labels(result) if label.endswith(("허용 값", "허용 범위"))]) <= 2 * 2
 
 

@@ -63,7 +63,7 @@ def test_direction_is_on_bolts_and_nuts_not_washers() -> None:
     for cls in BASE.descendants("Bolt") + BASE.descendants("Nut"):
         if BASE.is_leaf(cls):
             spec = next(s for s in BASE.property_specs(cls) if s["prop_key"] == "threadDirection")
-            assert spec["required"] is False and [a["code"] for a in spec["allowed"]] == ["LeftHand", "RightHand"]
+            assert spec["required"] is True and [a["code"] for a in spec["allowed"]] == ["LeftHand", "RightHand"]
     for cls in BASE.descendants("Washer"):
         assert "threadDirection" not in {s["prop_key"] for s in BASE.property_specs(cls)}
 

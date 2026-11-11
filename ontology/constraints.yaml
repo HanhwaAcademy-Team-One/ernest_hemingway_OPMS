@@ -7,7 +7,7 @@ constraints:
     material:         {required: true}
     surfaceTreatment: {required: true}
     pitch:            {required: true}
-    threadDirection:  {required: false}   # 원문에 없으면 오른나사로 채운다(properties.yaml omitted_default)
+    threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다(properties.yaml omitted_default). 피치처럼 필수 + 관례값
   HexBolt:
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}
@@ -25,7 +25,7 @@ constraints:
     surfaceTreatment: {required: true}
     strengthGrade:    {required: true}
     nutHeight:        {required: false}
-    threadDirection:  {required: false}   # 원문에 없으면 오른나사로 채운다
+    threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다
   HexNut:
     widthAcrossFlats: {required: false}
   HexFlangeNut:

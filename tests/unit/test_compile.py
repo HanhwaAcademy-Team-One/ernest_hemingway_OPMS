@@ -148,7 +148,8 @@ def test_family_root_and_inherited_key_properties() -> None:
 def test_required_properties_and_rules_per_leaf() -> None:
     compiled = compile_dir(FIXTURE_DIR)
     required = {p for p, e in compiled.classes["HexBolt"].properties.items() if e.required}
-    assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch"}
+    assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch",
+                        "threadDirection"}  # 나사 방향(KAN-126)
     flange = {p for p, e in compiled.classes["HexFlangeBolt"].properties.items() if e.required}
     assert flange == required | {"flangeDiameter"}
     assert compiled.classes["HexBolt"].rules == ["length_over_300"]  # m8_pitch는 피치 표로 옮겼다(KAN-104)
