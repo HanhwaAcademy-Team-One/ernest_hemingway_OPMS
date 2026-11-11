@@ -6,10 +6,8 @@
 
 from __future__ import annotations
 
-import logging
 from collections import Counter
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -20,13 +18,11 @@ from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_
 from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import class_filter_link, screen_link
-from registry.chat.skills.part_insight import read_parts
+from registry.chat.skills.part_insight import ClassKeys, describe_part, read_class_keys, read_views_soft
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, EqualsCriterionIn, PartSearchCriterionIn,
-    PartSearchIn, PartSearchMatchView, PartSearchPage, PartSummary, PartValueView, PartView, RangeCriterionIn, SearchMode, SearchPropertyView,
+    PartSearchIn, PartSearchMatchView, PartSearchPage, PartSummary, PartView, RangeCriterionIn, SearchMode, SearchPropertyView,
 )
-
-log = logging.getLogger(__name__)
 
 # 읽기 통로(api/chat_source.py)가 올리는 오류 중 조건을 고쳐 다시 물으면 되는 것: 오류가 아니라 '조건을 해석하지 못함'(empty)으로 낸다
 QUERY_REJECTED_CODES = frozenset({"CLASS_NOT_FOUND", "INVALID_CRITERIA", "SEARCH_TOO_BROAD"})
@@ -35,55 +31,6 @@ KIND_LABELS = {"equals": "같음", "range": "범위"}
 
 NO_CONDITION = "조건 없음"  # _cond가 입력 조건이 하나도 없을 때 내는 문구(헤드라인이 이 값으로 조건 유무를 가른다)
 ClassCode = str  # 클래스 코드 또는 이름(라벨). 스킬이 클래스 트리와 맞춰 코드로 바꾼다
-
-
-# ---------------------------------------------------------------- 상세 양식 도우미(KAN-130 S12): 부품 설명 줄을 만든다
-
-
-@dataclass(frozen=True)
-class ClassKeys:
-    """클래스별 핵심 속성 코드(스키마 뷰의 key_properties 순서)와 필수 속성 코드. 설명 줄에 어느 값을 놓을지·속성을 어떤 순서로 보일지의 근거다."""
-
-    keys: Mapping[str, tuple[str, ...]]
-    required: Mapping[str, frozenset[str]]
-
-
-def read_class_keys(ctx: SkillContext) -> ClassKeys:
-    """현재 온톨로지 스키마 뷰에서 클래스별 핵심·필수 속성을 읽는다. 양식의 보조 정보라 읽지 못하면(오류·스키마 없음) 비어 있는 것으로 보고
-    설명 줄은 값 없이 부품 이름만 낸다(본 답은 막지 않는다. 로그만 남긴다)."""
-    try:
-        view = ctx.source.ontology_schema(None)
-    except ChatSourceError as exc:
-        log.warning("클래스별 핵심 속성을 읽지 못했어요: %s", exc.code)
-        return ClassKeys({}, {})
-    if view is None:
-        return ClassKeys({}, {})
-    return ClassKeys({c.code: tuple(k.prop for k in c.key_properties) for c in view.classes},
-                     {c.code: frozenset(p.prop_key for p in c.properties if p.required) for c in view.classes})
-
-
-def read_views_soft(ctx: SkillContext, part_nos: Sequence[str]) -> dict[str, PartView]:
-    """보이는 부품들의 값을 일괄 읽기로 읽는다. 양식의 설명 줄용 보조 읽기라 실패하면 빈 결과(설명은 부품 이름으로 대신한다)."""
-    try:
-        return read_parts(ctx, part_nos)
-    except ChatSourceError as exc:
-        log.warning("부품 값을 읽지 못해 설명 줄을 줄였어요: %s", exc.code)
-        return {}
-
-
-def value_text(value: PartValueView) -> str:
-    """부품 값 하나를 설명 줄에 놓는 말. 수치는 속성 이름을 붙이고('길이 30 mm') 그 밖은 값만('M8', 'SUS304')이다. 단위는 서버 display에 있다."""
-    return labelled(value.label, value.display) if value.datatype == "decimal" else value.display
-
-
-def describe_part(view: PartView | None, keys: ClassKeys, fallback: str) -> str:
-    """부품 설명 한 줄: `육각볼트 · M8 · 길이 30 mm · SUS304`(클래스 라벨 + 그 클래스의 핵심 속성 값, 값이 없는 칸은 뺀다).
-    값을 읽지 못한 부품은 서버가 만든 부품 이름(fallback)이다."""
-    if view is None:
-        return fallback
-    by_key = {v.prop_key: v for v in view.values}
-    chosen = [by_key[k] for k in keys.keys.get(view.class_code, ()) if k in by_key]
-    return describe([view.class_label, *(value_text(v) for v in chosen)])
 
 
 def _cond(*pairs: tuple[str, str | None]) -> str:
