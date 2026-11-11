@@ -11,8 +11,10 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from registry.chat import form
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, match_text
+from registry.chat.skills.formtools import cut_facts
 from registry.chat.source import SupplierPartCount
 from registry.contracts import CHAT_ID_MAX
 
@@ -58,7 +60,11 @@ class SupplierStatsSkill(ReadSkill[SupplierStatsArgs]):
         draft.fact("협력사별 연결 부품 수", _join(ordered, shown, ctx.supplier_names))
         self._table(draft, ordered, ctx)
         draft.link("parts", "등록 부품 목록 화면 열기")
-        return draft.finish(headline=self._headline(ordered, args.supplier is not None, ctx.supplier_names), exact_link=False)  # 협력사별 집계는 부품 화면이 보이지 못한다(KAN-130 S11)
+        shown_rows = ordered[:ctx.max_rows]  # 상세 양식은 표에 있는 행만 보인다(표 행 상한 안)
+        cut_facts(draft, "협력사", len(ordered), len(shown_rows))
+        detail = _detail(ordered, shown_rows, args.supplier is not None, ctx.supplier_names)
+        return draft.finish(headline=self._headline(ordered, args.supplier is not None, ctx.supplier_names), exact_link=False,  # 협력사별 집계는 부품 화면이 보이지 못한다(KAN-130 S11)
+                            detail=detail)
 
     @staticmethod
     def _table(draft: Draft, rows: Sequence[SupplierPartCount], ctx: SkillContext) -> None:
@@ -78,6 +84,17 @@ class SupplierStatsSkill(ReadSkill[SupplierStatsArgs]):
             return f"{who}에 연결된 부품은 {row.part_count}개예요."
         total = sum(r.part_count for r in rows)
         return f"협력사 {len(rows)}곳에 연결된 부품은 협력사별 합계로 {total}개예요."
+
+
+def _detail(rows: Sequence[SupplierPartCount], shown: Sequence[SupplierPartCount], single: bool, names: bool) -> list[str]:
+    """상세 양식(KAN-130 S14): 협력사마다 코드 줄 + 개수 줄, 그 뒤에 알아 둘 점. 이름은 설정이 켜졌을 때만, 협력사 품번 값은 싣지 않는다(개수만)."""
+    lines = [form.item(r.supplier, [*([r.name] if names else []), f"연결 부품 {r.part_count}개", f"협력사 품번 {r.supplier_part_count}건"]) for r in shown]
+    if len(rows) > len(shown):
+        lines.append(form.more(len(rows) - len(shown)))
+    notes = [f"연결된 부품이 있는 협력사는 {sum(1 for r in rows if r.part_count)}곳이에요."]
+    if not single:
+        notes.append("한 부품이 여러 협력사에 연결되면 협력사마다 겹쳐 세요.")
+    return [form.section(f"협력사별 연결 부품 수 ({len(rows)}곳)", lines), form.section("알아 둘 점", form.bullets(notes))]
 
 
 def _join(rows: Sequence[SupplierPartCount], limit: int, names: bool) -> str:
