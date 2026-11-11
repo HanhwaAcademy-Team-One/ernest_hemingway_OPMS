@@ -157,3 +157,35 @@ class PartMatchBatchView(ContractModel):
 
 - 구현·실행 전부. 이 문서의 계약은 초안이며 이름·상수는 구현 때 `contracts.py` 규칙에 맞춘다.
 - `CandidateSummary.label`에 사양서의 CAD 부품명이 실리는지(3절), `Protocol` 시그니처 증가 여부, 응답 크기·성능, PDM이 호출할 때의 인증(지금 API는 `127.0.0.1` 바인딩, 인증 없음. PRD에 없다).
+
+## 8. PDM 쪽 질문에 대한 답과 계약 초안 보강(11/11, 읽기로 확인, 미구현)
+
+### 8.1 `class_code`는 필수인가(2.1절 보강)
+
+지금 초안은 **리프 필수**다. 분류를 모르는 CAD 부품(예: `Bolt_1`)을 위한 선택지:
+
+| 선택지 | 동작 | 코드 확인 |
+|---|---|---|
+| A. 리프 필수(현재 초안) | 분류를 모르면 요청을 만들 수 없다 | — |
+| **B. 상위 분류 허용(추천)** | `class_code`가 `Bolt`처럼 상위여도 계열 루트의 핵심 속성으로 비교한다. 후보 분류가 요청 분류와 다르면 **`class_capped`로 최대 '후보'** 가 된다(같음은 안 나온다) | `similarity.score_candidates`가 `class_capped = part.class_code != class_code`로 이미 처리하고 `Bolt`는 `key_properties`를 가진다. 구현 추가 없음 |
+| **C. 분류 없이 이름만(추천, B와 함께)** | `class_code` 없이 `name_text`를 주면 **LLM 없이** 용어 표기 순위(`nodes/map_class.rank_candidates`, 결정적)로 `class_candidates`만 돌려주고 부품 매칭은 하지 않는다. PDM이 분류를 고른 뒤 다시 부른다 | 원칙 3: LLM은 파이프라인·제안·챗봇에서만. 용어에 없는 이름이면 후보가 0개일 수 있다(그때는 사람이 분류를 고른다) |
+
+### 8.2 PDM이 A-01로 올리는 파일(확인한 값)
+
+- 형식: **md·txt·xlsx·csv·pdf**(`uploads/policy.py ALLOWED_EXTENSIONS`, xlsx·pdf는 매직 바이트 검사). zip은 단건 불가, 묶음 업로드(A-26).
+- 상한: **파일 5,000,000바이트**(`upload.max_bytes`, 요청 본문은 6,000,000). 1 MiB(1,048,576)는 JSON 요청의 기본 상한(`body_limit.default_bytes`)이지 업로드 상한이 아니다. 그 밖에 xlsx 시트 5, 시트당 행 500, 문서당 후보(부품) 50(`split.max_candidates`), 이름 255자. PDM이 CAD 부품 목록은 **csv 한 문서(표 행 = 후보 하나)** 로 올리는 것이 가장 단순하다.
+
+### 8.3 서버 대 서버 호출(Host·Origin)
+
+- `api/guards.py`(BUG-006): Host 머리의 호스트(포트 제외)가 `settings.api.request_guard.allowed_hosts`(지금 `127.0.0.1`·`localhost`)에 있어야 한다(아니면 400 `INVALID_HOST`). 쓰기 요청에 **Origin 머리가 있으면** Host와 같은 출처이거나 `allowed_origins`에 있어야 하고(아니면 403 `FORBIDDEN_ORIGIN`), **Origin이 없으면(서버 대 서버, curl) 통과**한다.
+- 인증은 없고 `127.0.0.1` 바인딩 전제다. 같은 PC에서 `http://127.0.0.1:8000`을 Origin 없이 부르면 통과한다. 다른 호스트 이름·주소로 부르려면 `allowed_hosts` 변경(settings, 승인 필요)과 별도 인증 결정이 필요하다(PRD 범위 밖).
+
+### 8.4 계약 버전과 품번 안정성
+
+- 외부 노출: `GET /api/health`의 `contract_version`(지금 `"5"`, `Health` 모델), FastAPI `info.version`(`/openapi.json`, `/docs`)이 같은 값이다. 5 → 6으로 올리면 `Health`의 `Literal`과 `contracts/`·웹 타입이 함께 바뀐다(`check_contract_compat.py`로 호환 확인).
+- `part_no`: 등록 후 **바뀌지 않는다**(`:Part`의 고유 키. 속성 변경 확장도 "클래스·품번은 바꾸지 않는다"이고 클래스가 틀리면 새 품번 등록 + 기존 폐기, PRD '등록 후 속성 변경'). **별도의 안정 ID는 없다**: `part_no`가 곧 키이고 `review_no`·`doc_no`는 표시 번호일 뿐 키가 아니다(원칙 13).
+
+### 8.5 작업자용 쉬운 이유 문장
+
+- **가능하다.** 선례: 온톨로지 제안 뷰의 닫힌 오류 코드(`error_code`)와 코드별 고정 문장(`error`, PRD 9.2 A-18). 이유 코드(`value_missing`·`approximate_value`·`other_class`·`length_differs` 등 닫힌 집합)에 한국어 문장을 매핑하는 표를 코드에 두고, **모든 코드에 문장이 있는지 시험으로 고정**한다.
+- **추천: 선택 필드가 아니라 기본 포함.** `PartMatchCandidate.reasons: list[{code, text}]`와 `warnings: list[{code, text}]`. 문장은 서버가 코드와 온톨로지 한글 라벨로 만든다(예: "재질 값이 비어 있어 '같음'으로 확정하지 못했어요"). PDM이 문장을 만들지 않으므로 '화면에서 판단하지 않는다'와도 맞는다. 언어는 한국어 고정으로 시작한다.
