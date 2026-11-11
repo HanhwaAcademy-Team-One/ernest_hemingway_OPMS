@@ -123,6 +123,8 @@ class Match:
     score: float
     verdict: str  # confirmed | suspected
     mismatch: tuple[str, ...]
+    incomplete: bool = False  # 핵심 값이 한쪽이라도 비어 확정하지 못함
+    class_code: str = ""
 
 
 def same(doc: Any, part: Any, tolerance: float) -> bool:
@@ -142,9 +144,11 @@ def find_matches(onto: Ontology, seed: list[dict[str, Any]], code: str, props: d
             continue
         weight = hit = 0.0
         miss: list[str] = []
+        incomplete = False  # 핵심 값이 한쪽이라도 비면 최대 suspected(similarity.capped·part_incomplete)
         for key in key_props:
             doc, other = props.get(key["prop"]), part["props"].get(key["prop"])
             if doc is None or other is None:
+                incomplete = True
                 continue
             weight += key.get("weight", 1)
             if same(doc, other, float(key.get("tolerance") or 0)):
@@ -153,8 +157,8 @@ def find_matches(onto: Ontology, seed: list[dict[str, Any]], code: str, props: d
                 miss.append(key["prop"])
         if weight and hit / weight >= SUSPECTED:
             ratio = hit / weight
-            verdict = "confirmed" if ratio >= CONFIRMED and part["class"] == code else "suspected"
-            found.append(Match(part["part_no"], round(ratio, 4), verdict, tuple(miss)))
+            verdict = "confirmed" if ratio >= CONFIRMED and part["class"] == code and not incomplete else "suspected"
+            found.append(Match(part["part_no"], round(ratio, 4), verdict, tuple(miss), incomplete, part["class"]))
     return sorted(found, key=lambda m: (-m.score, m.part_no))
 
 
@@ -360,8 +364,16 @@ class Gen:
         top = found[0]
         if top.verdict == "confirmed":
             return "확정 중복", top.part_no
-        names = ", ".join(f"{m.part_no}({'·'.join(m.mismatch)} 다름)" for m in found)
+        names = ", ".join(f"{m.part_no}({self._why(code, m)})" for m in found)
         return ("의심 중복(후보 여럿)" if len(found) > 1 else "의심 중복"), names
+
+    def _why(self, code: str, match: Match) -> str:
+        """의심인 이유. 값이 다르면 그 속성, 같으면 핵심 값이 비었거나(확정 불가) 종류가 다르다."""
+        if match.mismatch:
+            return f"{'·'.join(match.mismatch)} 다름"
+        if match.incomplete:
+            return "핵심 값 없음"
+        return "종류 다름" if match.class_code != code else "다름"
 
 
 ONTO = Ontology()

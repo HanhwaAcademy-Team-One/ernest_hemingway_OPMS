@@ -2,7 +2,7 @@
   "items": [
     {
       "part_no": "P-00000000001",
-      "label": "육각볼트 M8 30mm SUS304 아연도금 1.25mm",
+      "label": "육각볼트 M8 30mm SUS304 아연도금 1.25mm A2-70",
       "class_code": "HexBolt",
       "class_label": "육각볼트",
       "path_labels": [
@@ -33,7 +33,7 @@
     },
     {
       "part_no": "P-00000000003",
-      "label": "육각플랜지볼트 M8 25mm SUS304 아연도금 1.25mm",
+      "label": "육각플랜지볼트 M8 25mm SUS304 아연도금 1.25mm A2-70",
       "class_code": "HexFlangeBolt",
       "class_label": "육각플랜지볼트",
       "path_labels": [
