@@ -287,6 +287,43 @@ describe('질문 전송과 outcome별 렌더', () => {
     expect(screen.queryByAltText('boom')).toBeNull();
   });
 
+  it('상세 양식 답: `■ ` 제목은 굵은 제목으로, 아래 항목 줄과 글머리 줄은 제목에 붙여 그리고 섹션 사이는 한 칸 띄운다(텍스트 노드로만)', async () => {
+    const user = userEvent.setup();
+    const form = [
+      'P-00000000011(육각볼트)에 맞는 부품은 와셔 1건이에요.',
+      '',
+      '■ 와셔 (1건)',
+      'P-00000000037',
+      '평와셔 · M20 · 내경 21 mm · SS400 · <b>아연도금</b>',
+      '',
+      '■ 짝인 이유',
+      '• 규칙: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다',
+      '• 와셔: 나사 규격 M20 = M20',
+      '',
+      '자세한 내용은 아래 버튼으로 볼 수 있어요.'
+    ].join('\n');
+    stubChat(ok({ ...out('found'), answer: form, warnings: [] }));
+    renderChat();
+    await openChat(user);
+    await ask(user, '볼트에 맞는 와셔는?');
+    const text = within(await screen.findByTestId('chat-answer')).getByTestId('chat-answer-text');
+    const headings = within(text).getAllByTestId('chat-answer-heading');
+    expect(headings.map((h) => h.textContent)).toEqual(['와셔 (1건)', '짝인 이유']);
+    expect(headings[0]).toHaveClass('font-semibold');
+    expect(headings[0]).toHaveClass('mt-space-sm'); // 앞 문단과 한 칸 띄운다
+    expect(text.textContent).not.toContain('■'); // 제목 기호는 그리지 않고 굵기로 보인다
+    // 항목 줄(식별자 줄 + 설명 줄)은 제목 바로 아래 한 덩어리이고, 줄바꿈이 그대로 보인다. 마크업은 글로만 보인다
+    const items = headings[0]?.nextElementSibling ?? null;
+    expect(items).not.toBeNull();
+    expect(items).not.toHaveClass('mt-space-sm');
+    expect(items?.textContent).toBe('P-00000000037\n평와셔 · M20 · 내경 21 mm · SS400 · <b>아연도금</b>');
+    expect(text.querySelector('b')).toBeNull();
+    expect(within(text).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '•규칙: 와셔의 호칭이 볼트의 나사 규격과 같아야 한다', '•와셔: 나사 규격 M20 = M20'
+    ]);
+    expect(within(text).getByText('자세한 내용은 아래 버튼으로 볼 수 있어요.')).toHaveClass('mt-space-sm');
+  });
+
   it('답 문장은 줄바꿈·글머리가 읽히게 그리고, 남은 경고는 작은 글씨 한 줄로만 보인다', async () => {
     const user = userEvent.setup();
     const answer: ChatAskOut = { ...out('found'), warnings: [{ code: 'TRUNCATED_RESULT', message: '결과가 많아 앞쪽 일부만 보여 드려요.' }] };
