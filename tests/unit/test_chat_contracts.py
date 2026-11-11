@@ -17,7 +17,7 @@ from registry.contract_export import build_schema
 
 CONTRACTS_DIR = PROJECT_ROOT / "contracts"
 CHAT_EXAMPLE_NAMES = {
-    "ChatAskIn.first", "ChatAskIn.follow_up", "ChatAskOut.found", "ChatAskOut.empty", "ChatAskOut.unsupported",
+    "ChatAskIn.first", "ChatAskIn.follow_up", "ChatAskIn.with_context", "ChatAskOut.found", "ChatAskOut.empty", "ChatAskOut.unsupported",
     "ChatAskOut.ambiguous", "ChatAskOut.error", "ChatAskOut.navigate", "ChatAskOut.navigate_filtered",
 }
 ASK = "/api/v1/chat/ask"
@@ -216,6 +216,50 @@ def test_request_takes_only_questions_and_server_issued_references() -> None:
             {"question": "q", "references": [{"kind": "review_no", "value": "rv-0001"}]}]})
 
 
+# ---------------------------------------------------------------- 화면 컨텍스트(KAN-130)
+
+ULID = "01JC8ZK3Q4M5N6P7R8S9T0V1W2"
+
+
+def test_context_is_optional_and_old_requests_still_pass() -> None:
+    assert c.ChatAskIn.model_validate(ask("질문")).context is None
+    assert c.ChatAskIn.model_validate({**ask("질문"), "context": None}).context is None
+    asked = c.ChatAskIn.model_validate(example("ChatAskIn.with_context"))
+    assert asked.context is not None and asked.context.screen == "review"
+
+
+@pytest.mark.parametrize("screen,ident", [
+    ("review", ULID), ("review", "rv-0003"), ("document", ULID), ("document", "doc-0005"), ("document_split", "doc-12"),
+    ("ontology_proposal", ULID), ("ontology_version", "0.4.0"), ("part", "P-00000000001"), ("part", "B-10234"),
+])
+def test_context_accepts_the_id_format_of_each_screen(screen: str, ident: str) -> None:
+    assert c.ChatContextIn.model_validate({"screen": screen, "id": ident}).id == ident
+
+
+@pytest.mark.parametrize("screen,ident", [
+    ("review", "doc-0005"), ("review", "rv-"), ("review", ULID[:-1]), ("review", ULID.lower()), ("document", "rv-0003"),
+    ("ontology_proposal", "rv-0003"), ("ontology_version", "v1"), ("ontology_version", "1.2"),
+    ("part", "B 10234"), ("part", "a/b"), ("part", "한글"), ("part", "A" * (c.CHAT_ID_MAX + 1)), ("part", ""),
+])
+def test_context_rejects_ids_that_do_not_fit_their_screen(screen: str, ident: str) -> None:
+    with pytest.raises(ValidationError):
+        c.ChatContextIn.model_validate({"screen": screen, "id": ident})
+
+
+def test_context_screen_is_a_closed_list_and_extra_keys_are_rejected() -> None:
+    for bad in ({"screen": "review_queue", "id": ULID}, {"screen": "admin", "id": "x"}, {"id": ULID}, {"screen": "review"},
+                {"screen": "review", "id": ULID, "label": "x"}):
+        with pytest.raises(ValidationError):
+            c.ChatContextIn.model_validate(bad)
+
+
+def test_context_schema_has_the_enum_and_id_bounds() -> None:
+    props = build_schema()["$defs"]["ChatContextIn"]["properties"]
+    assert set(props["screen"]["enum"]) == {"review", "document", "document_split", "part", "ontology_version", "ontology_proposal"}
+    assert props["id"]["maxLength"] == c.CHAT_ID_MAX and props["id"]["pattern"] == c.CHAT_CONTEXT_ID_PATTERN
+    assert set(c.CHAT_CONTEXT_FORMATS) == set(props["screen"]["enum"])  # 화면 종류마다 id 형식이 있다
+
+
 def test_request_schema_has_the_limits() -> None:
     defs = build_schema()["$defs"]
     assert defs["ChatAskIn"]["properties"]["question"]["maxLength"] == c.CHAT_QUESTION_MAX
@@ -234,7 +278,7 @@ def largest_chat_body() -> bytes:
     ident = "A" * c.CHAT_ID_MAX
     turn = {"question": text, "skill_ids": [ident] * c.CHAT_SKILLS_MAX,
             "references": [{"kind": "ontology_version", "value": ident}] * c.CHAT_REFERENCES_MAX}
-    body = {"question": text, "history": [turn] * c.CHAT_HISTORY_TURNS_MAX}
+    body = {"question": text, "history": [turn] * c.CHAT_HISTORY_TURNS_MAX, "context": {"screen": "part", "id": ident}}
     c.ChatAskIn.model_validate(body)  # 스키마에 맞는 본문이다
     return json.dumps(body, ensure_ascii=True).encode("ascii")
 

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Generic, Literal, TypeVar, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -1658,9 +1659,39 @@ class ChatTurnIn(ContractModel):
     references: list[ChatReference] = Field(default_factory=list, max_length=CHAT_REFERENCES_MAX)
 
 
+# 화면 컨텍스트(KAN-130, 하위 호환 추가. 계약 버전 "5" 유지). 웹이 현재 경로에서 뽑아 질문과 함께 보내는 '지금 보고 있는 것'이다.
+# 서버는 id를 믿지 않고 읽기 통로로 존재를 확인하며, 사용자 입력과 같은 신뢰 수준의 데이터로만 다룬다(프롬프트에는 JSON 블록으로만).
+# screen은 닫힌 목록이고 id는 화면 종류별 형식(ULID·표시 번호·품번·버전)과 길이를 검사한다.
+# JSON Schema 패턴은 `\s`·유니코드 속성·전후방 탐색을 쓰지 않는다(ChatQueryValue와 같은 이유)
+CHAT_CONTEXT_ID_PATTERN = r"^[A-Za-z0-9_.-]{1,64}$"
+ChatContextScreen = Literal["review", "document", "document_split", "part", "ontology_version", "ontology_proposal"]
+CHAT_CONTEXT_ULID_PATTERN = r"^[0-9A-HJKMNP-TV-Z]{26}$"  # python-ulid가 만드는 Crockford base32 26자
+CHAT_CONTEXT_FORMATS: dict[str, str] = {
+    "review": r"^(?:[0-9A-HJKMNP-TV-Z]{26}|rv-[0-9]{1,9})$",  # review_id(ULID) 또는 표시 번호
+    "document": r"^(?:[0-9A-HJKMNP-TV-Z]{26}|doc-[0-9]{1,9})$",  # doc_id(ULID) 또는 표시 번호
+    "document_split": r"^(?:[0-9A-HJKMNP-TV-Z]{26}|doc-[0-9]{1,9})$",
+    "ontology_proposal": CHAT_CONTEXT_ULID_PATTERN,  # proposal_id
+    "ontology_version": r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$",  # 온톨로지 버전(SEMVER)
+    "part": CHAT_CONTEXT_ID_PATTERN,  # 품번은 원래 표기라 문자 종류만 거른다
+}
+
+
+class ChatContextIn(ContractModel):
+    screen: ChatContextScreen
+    id: str = Field(min_length=1, max_length=CHAT_ID_MAX, pattern=CHAT_CONTEXT_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def _id_matches_screen(self) -> ChatContextIn:
+        """화면 종류마다 id 형식이 다르다(검토 건은 ULID·rv-번호, 버전은 SEMVER …). 어긋나면 요청이 거절된다."""
+        if re.fullmatch(CHAT_CONTEXT_FORMATS[self.screen], self.id) is None:
+            raise ValueError("id가 화면 종류의 형식과 맞지 않습니다")
+        return self
+
+
 class ChatAskIn(ContractModel):
     question: str = Field(min_length=1, max_length=CHAT_QUESTION_MAX)
     history: list[ChatTurnIn] = Field(default_factory=list, max_length=CHAT_HISTORY_TURNS_MAX)
+    context: ChatContextIn | None = None  # 지금 보고 있는 화면(선택). 없으면 null. 옛 요청이 그대로 통과한다
 
 
 class ChatAskOut(ContractModel):

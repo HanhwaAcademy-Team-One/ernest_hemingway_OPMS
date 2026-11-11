@@ -129,7 +129,12 @@ def test_distinguished_by_applies_to_and_rule_property_edges() -> None:
     assert targets(graph, cls("HexFlangeBolt"), DISTINGUISHED_BY, "out") == [prop("flangeDiameter")]
     assert targets(graph, cls("HexBolt"), DISTINGUISHED_BY, "out") == []  # 조상 경로의 합(distinguishing)이 아니라 직접 적힌 것만
     rule = Node("rule", "length_over_300")
-    assert targets(graph, rule, APPLIES_TO, "out") == [cls("Bolt")] and targets(graph, cls("Bolt"), APPLIES_TO, "in") == [rule]
+    assert targets(graph, rule, APPLIES_TO, "out") == [cls("Bolt")]
+    # 볼트에 적용되는 규칙: 길이 경고, 짝 규칙 둘(bolt_nut·bolt_washer, mates_with), 분류 특성 하나(bolt_tool, class_trait).
+    # 너트에는 짝 규칙(nut_washer)과 분류 특성(nut_tool)이 적용된다
+    assert {n.code for n in targets(graph, cls("Bolt"), APPLIES_TO, "in")} == {
+        "length_over_300", "bolt_nut", "bolt_washer", "bolt_tool"}
+    assert {n.code for n in targets(graph, cls("Nut"), APPLIES_TO, "in")} == {"nut_washer", "nut_tool"}
     assert targets(graph, rule, RULE_PROPERTY, "out") == [prop("length")] and targets(graph, prop("length"), RULE_PROPERTY, "in") == [rule]
 
 
@@ -262,7 +267,7 @@ def test_shortest_paths_limits_depth_paths_and_reports_no_connection() -> None:
     graph = real_graph()
     assert not shortest_paths(graph, concept("SUS304"), cls("Bolt"), max_depth=2, max_paths=5).found  # 깊이 부족
     many = shortest_paths(graph, cls("Bolt"), cls("Nut"), max_depth=3, max_paths=2)
-    assert len(many.paths) == 2 and many.total == 5 and many.more_paths and many.truncated  # 상위 클래스 하나 + 둘 다 쓰는 속성 넷
+    assert len(many.paths) == 2 and many.total == 6 and many.more_paths and many.truncated  # 상위 클래스 하나 + 둘 다 쓰는 속성 다섯(나사 방향, KAN-126)
     assert not shortest_paths(graph, cls("Bolt"), cls("Nut"), [SUBCLASS_OF], "out", max_depth=5, max_paths=2).found  # 위로만 가면 형제에 못 닿는다
     assert shortest_paths(graph, cls("Bolt"), cls("Nut"), [SUBCLASS_OF], "both", max_depth=5, max_paths=2).length == 2
     same = shortest_paths(graph, cls("Bolt"), cls("Bolt"), max_depth=3, max_paths=2)

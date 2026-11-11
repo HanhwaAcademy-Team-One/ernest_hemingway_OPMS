@@ -76,6 +76,8 @@ class PropertySpec(_Spec):
     pattern: str | None = None
     value_patterns: list[ValuePattern] = []
     lookup: LookupSpec | None = None
+    # 원문에 값이 없을 때 관례로 채우는 개념 코드(KAN-126, 예: 나사 방향 생략 = 오른나사). concept 속성만 쓴다
+    omitted_default: str | None = None
 
 
 class ConstraintSpec(_Spec):
@@ -127,6 +129,28 @@ class RuleBase(BaseModel):
     message: str
 
 
+class RelationPairSpec(_Spec):
+    """관계 한 쌍(KAN-126). from 클래스와 to 클래스(하위 클래스가 물려받는다)의 부품이 match 속성 값이 모두 같으면 관계가 성립한다.
+    prefer는 성립 여부에 쓰지 않는 권장 조건이다."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    from_class: str = Field(alias="from")
+    to_class: str = Field(alias="to")
+    match: list[str] = Field(min_length=1)
+    prefer: list[str] = []
+
+
+class RelationSpec(_Spec):
+    """relations.yaml 한 항목(KAN-126). 계산형이라 부품 사이에 저장하지 않고, 조회할 때 이 규칙으로 판정한다."""
+
+    label: Label
+    definition: str = ""
+    symmetric: bool = False  # 참이면 from→to로 적어도 to→from으로도 쓴다
+    terms: list[str] = []
+    pairs: list[RelationPairSpec] = Field(min_length=1)
+
+
 class SourceFiles(_Spec):
     """원본 전체. rules는 유형 플러그인이 검증하기 전의 dict다."""
 
@@ -138,6 +162,7 @@ class SourceFiles(_Spec):
     concepts: list[ConceptRow]
     terms: list[TermRow]
     units: list[UnitRow]
+    relations: dict[str, RelationSpec] = {}  # KAN-126. relations.yaml이 없으면 비어 있다
 
 
 class SourceError(ValueError):
@@ -185,6 +210,7 @@ def read_source(src_dir: Path) -> SourceFiles:
             concepts=concepts,
             terms=_csv(src_dir / "vocab" / "terms.csv"),
             units=_csv(src_dir / "units.csv"),
+            relations=_yaml(src_dir / "relations.yaml", "relations") if (src_dir / "relations.yaml").exists() else {},
         )
     except ValidationError as exc:
         raise SourceError(f"원본 형식 오류:\n{exc}") from exc

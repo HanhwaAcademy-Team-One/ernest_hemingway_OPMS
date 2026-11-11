@@ -187,6 +187,19 @@ def apply_lookup(result: Result, *, prop_key: str, raw: str | None, key_value: A
     return out
 
 
+def apply_omitted_default(result: Result, *, prop_key: str, raw: str | None, blank_by_human: bool,
+                          snapshot: CompiledOntology) -> Result:
+    """생략 관례값(KAN-126, 예: 나사 방향 생략 = 오른나사). 원문에 값이 없으면(raw None) 그 개념을 관례로 채운다(note만, 이슈 없음).
+    사람이 일부러 비운 값(blank_by_human)은 채우지 않는다(원칙 5). 관례값이 없는 속성은 result 그대로."""
+    spec = snapshot.properties.get(prop_key)
+    code = spec.omitted_default if spec else None
+    if spec is None or code is None or raw is not None or result.value is not None or blank_by_human:
+        return result
+    filled = Result(code)
+    filled.notes.append(f"{spec.label.get('ko') or prop_key} 생략: {_column(snapshot, code)}(관례)")
+    return filled
+
+
 def _column(snapshot: CompiledOntology, code: str | None) -> str:
     concept = snapshot.concepts.get(code or "")
     return concept.pref_label if concept else str(code)

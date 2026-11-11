@@ -360,14 +360,14 @@ def test_suggestion_line_is_one_short_line() -> None:
 def test_unsupported_sentence_is_short_with_one_example_line() -> None:
     code = unsupported_answer(SUGGESTIONS[:3], AGENT)
     assert code.reference == "unsupported"
-    assert code.text.startswith("그건 도와드리기 어려워요.\n다랑이는 조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
+    assert code.text.startswith("그건 도와드리기 어려워요.\n마놀리는 조회와 안내만 할 수 있어요.") and code.text.endswith(suggestion_line(SUGGESTIONS[:3]))
     assert "지금 물어볼 수 있는 것" not in code.text and len(code.text.splitlines()) == 3
     assert unsupported_answer([], AGENT).text == unsupported_answer([], AGENT).text.strip() and "이렇게 물어보세요" not in unsupported_answer([], AGENT).text
 
 
 def test_greeting_sentence_is_short_with_one_example_line() -> None:
     code = greeting_answer(SUGGESTIONS[:2], AGENT)
-    assert code.reference == "chitchat" and code.text.startswith("안녕하세요! 다랑이예요.\n") and len(code.text.splitlines()) == 3
+    assert code.reference == "chitchat" and code.text.startswith("안녕하세요! 마놀리예요.\n") and len(code.text.splitlines()) == 3
     assert "조회 도우미" not in code.text
     assert "이렇게 물어보세요: ‘부품 등록은 어떻게 해?’ · ‘검토 대기 알려줘’" in code.text
 

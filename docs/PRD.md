@@ -883,18 +883,19 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | --- | --- | --- |
 | `ontology/ontology.yaml` | 규칙 버전, 규칙 위반 등급 기본값 | `version: 0.3.0` |
 | `ontology/classes.yaml` | 분류 트리, 라벨, 정의, 구분 속성, 핵심 식별 속성(블로킹·가중치·허용오차) | `HexBolt: {parent: Bolt, …}` |
-| `ontology/properties.yaml` | 자료형(`string`·`decimal`·`concept`), 기준 단위, 단위 생략 시 기준 단위 간주(`assume_unit`), 값 체계, 형식 패턴, 값 형식 변환(`value_patterns`), 값 표(`lookup`: 다른 속성 값에 딸린 값 목록과 관례 기본값, KAN-104) | `length: {datatype: decimal, canonical_unit: mm, assume_unit: true}` |
+| `ontology/properties.yaml` | 자료형(`string`·`decimal`·`concept`), 기준 단위, 단위 생략 시 기준 단위 간주(`assume_unit`), 값 체계, 형식 패턴, 값 형식 변환(`value_patterns`), 값 표(`lookup`: 다른 속성 값에 딸린 값 목록과 관례 기본값, KAN-104), 개념형 속성의 생략 관례값(`omitted_default`, KAN-126) | `length: {datatype: decimal, canonical_unit: mm, assume_unit: true}` |
 | `ontology/units.csv` | 물리 단위 변환표: 단위 표기, 차원, 기준 단위, 계수 | `length,inch,mm,25.4` |
 | `ontology/constraints.yaml` | 클래스별 속성 제약: 필수, 최소·최대, 등급 덮어쓰기(필드 단위 상속) | `Bolt: {length: {required: true, min: 3}}` |
-| `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`) | 길이 300 mm 초과면 경고(`length_over_300`) |
+| `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`)과 관계·특성 선언(유형 `mates_with`·`substitutes`·`class_trait`) | 길이 300 mm 초과면 경고(`length_over_300`), 볼트·너트는 호칭과 피치가 같아야 맞물린다(`bolt_nut`), 플랜지볼트가 볼트와 평와셔를 대신한다(`flange_bolt_for_bolt_washer`), 나비볼트는 공구가 필요 없다(`hand_tight_bolt_tool`) |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
+| `ontology/relations.yaml` | 부품 사이의 클래스 수준 관계(KAN-126, D38): 라벨, 대칭 여부, 표기, 쌍마다 성립 조건(`match`)·권장 조건(`prefer`). 하위 클래스가 물려받고 계산형이라 부품 사이에 저장하지 않는다. 파일이 없으면 관계 없음 | `matesWith: {pairs: [{from: Bolt, to: Nut, match: [threadSize, pitch]}]}` |
 | `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `P-00000000001` |
 | `data/seed/suppliers.yaml` | 협력사 코드 목록(업로드·CLI의 `supplier`는 여기 있는 코드만) | `SupplierB: {name: 비협력 B사}` |
 
 ```yaml
 # ontology/ontology.yaml
-version: 0.11.0
+version: 0.13.0
 severity_defaults:
   missing_required: error
   out_of_range: error
@@ -1098,6 +1099,14 @@ constraints:
 # ontology/rules.yaml
 rules:
   # m8_pitch(M8의 피치는 1.25 또는 1.0)는 KAN-104에서 properties.yaml pitch의 피치 표로 옮겼다(모든 규격을 같은 표로 검사)
+  - id: bolt_nut                   # 짝 규칙. 등록 검증에는 걸리지 않고 짝을 찾을 때 쓴다(bolt_washer·nut_washer는 호칭만 본다)
+    type: mates_with
+    applies_to: Bolt
+    with: Nut                      # 하위 분류(육각·나비 …)에도 적용된다
+    blocking: threadSize           # 값이 같아야 짝 후보
+    match: [pitch]                 # 후보 중 값까지 같아야 맞는다. 호칭이 같아도 피치가 다르면(보통·가는 나사) 어긋남
+    severity: warning
+    message: 볼트와 너트는 나사 규격과 피치가 같아야 맞물린다
   - id: length_over_300            # KAN-102: 300 mm 초과는 특수 규격. 막지 않고 확인을 요청한다(승인 가능)
     type: max_warn
     applies_to: Bolt
@@ -1199,6 +1208,7 @@ concept,ZincChromate,황색크로메이트,ko
 - `is_none=true` 개념은 원문이 '해당 없음'을 명시했을 때(`presence=stated_none`) 쓰인다. 체계마다 하나까지다.
 - "None", "null" 같은 문자열은 표기로 등록하지 않는다. null 표기는 `settings.normalize.null_tokens`가 정규화 전에 걸러낸다.
 - **값 표(`lookup`, KAN-104, D28)**: 속성 하나에 다른 속성(`key`) 값별 값 목록을 둔다. 열은 `scheme` 체계의 개념이다(피치는 `thread_series`의 `Coarse`·`Fine`). 원문에 값이 없으면 `default` 열의 값이 하나일 때 그 값을 **관례로 채운다**(이슈 없이 `evidence.note`만. 원칙 4의 의도된 예외이고 `lookup`이 있는 속성만 해당한다). 원문이 열 이름('세목')이면 그 열에서 고르고(하나면 `default` 열이 아닐 때 `inferred`, 여럿이면 값을 비우고 `ambiguous`), 숫자 값이 그 줄에 없으면 validate가 `cross_rule` 경고를 낸다. 표에 없는 `key` 값은 채우지도 검사하지도 않는다. 사람이 비운 값·`stated_none`·null 표기는 채우지 않는다. 피치 표 검사의 등급은 `constraints.yaml`의 `severity.cross_rule`로 바꾼다
+- **생략 관례값(`omitted_default`, KAN-126, D38)**: 개념형 속성에 원문이 값을 적지 않았을 때 채울 개념 코드를 둔다(나사 방향 `threadDirection`은 `RightHand`. KS·ISO 표기 관례상 방향을 적지 않으면 오른나사이고 왼나사만 LH·좌·왼나사로 표시한다). 컴파일은 concept 속성이고 그 체계의 선택 가능한 개념인지 검사한다. normalize가 원문 값이 없을 때만 채우고(evidence.note에 '(관례)', 이슈 없음) 사람이 비운 값·'해당 없음' 명시·null 표기는 채우지 않는다(값 표와 같은 규칙, `normalizing.apply_omitted_default`). 값이 없는 속성은 스냅샷 `content()`·JSON에서 필드를 빼 옛 스냅샷의 해시가 그대로다
 - `property` 표기는 추출 프롬프트의 '원문 표기 예' 열과, 재추출 대상 판단(원문에 그 속성의 흔적이 있는가)에 쓰인다.
 
 ```csv
@@ -1241,7 +1251,7 @@ parts:
 
 `registry.ontology.compile.compile_ontology(src_dir) -> CompiledOntology`가 원본을 읽어 검사하고, 상속을 펼친 불변 객체를 만든다. sync와 테스트가 같은 함수를 쓴다. 그래서 테스트는 Neo4j 없이도 실제 규칙으로 돌고, 가짜 저장소에 규칙을 다시 구현할 일이 없다.
 
-- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 개념 `BROADER` 순환(CR-003. 펼친 스냅샷의 하위 개념 탐색이 끝나지 않는다. `CompiledOntology`의 하위 개념 탐색도 지나온 개념 집합으로 끝나게 해, 순환 검사 전에 만든 옛 스냅샷에서도 멈추지 않는다), 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우.
+- **검사**: 없는 클래스·속성·개념 참조, `SUBCLASS_OF` 순환, 개념 `BROADER` 순환(CR-003. 펼친 스냅샷의 하위 개념 탐색이 끝나지 않는다. `CompiledOntology`의 하위 개념 탐색도 지나온 개념 집합으로 끝나게 해, 순환 검사 전에 만든 옛 스냅샷에서도 멈추지 않는다), 예약 키(`:Part`에 쓰는 메타 필드 전부: `part_no`, `created_at`, `updated_at`, `created_by_review`, `record_origin`(CR-002), `blocking_key`, `review_id`, 확장용 `rev`), 자료형과 맞지 않는 min/max·tolerance, 블로킹 속성은 string·concept만(decimal은 "30"과 "30.0"처럼 문자열이 갈려 블로킹 키가 어긋난다), 잘못된 정규식, 한 체계에 `is_none` 개념 둘 이상, 같은 표기가 한 체계 안의 선택 가능한 개념 둘 이상을 가리키는 경우(경고), `units.csv`에 없는 `canonical_unit`, 같은 이슈 코드가 `severity_defaults`와 `settings.issue_levels` 양쪽에 있는 경우. 생략 관례값(`omitted_default`, KAN-126)은 concept 속성에만 두고 값은 그 체계의 선택 가능한 개념이어야 한다. 관계(KAN-126, D38)는 이름(camelCase), 없는 클래스·속성, `match`·`prefer` 중복, 양쪽 모든 리프에 조건 속성이 있는가(와셔에 `pitch`를 걸면 오류), 한 클래스 쌍에 맞는 규칙이 둘 이상(대칭이면 뒤집은 방향 포함)인 경우를 오류로 막는다. 관계가 없으면 스냅샷의 `content()`·JSON에서 필드를 빼서 옛 스냅샷의 해시가 그대로다. `ontology diff`는 관계 변경을 아직 표시하지 않으므로(계약 `OntologyDiffSection` 변경 필요) 관계를 바꾸면 버전을 직접 minor로 올린다.
 - **펼치기**: 리프 클래스마다 조상 경로를 따라 제약을 필드 단위로 병합한 '유효 속성 명세', 상속된 핵심 속성, `family_root`(가장 가까운 `key_properties` 정의 클래스), 적용 규칙 목록, `sibling_markers`(같은 부모의 다른 리프가 가진 구분 속성 중 이 클래스에 없는 것, 7절 형제 근거 게이트)를 계산한다.
 - **해시**: 파일 바이트가 아니라 컴파일 결과를 키 정렬한 정규 JSON의 SHA-256이다. CSV 행 순서나 주석만 바뀌면 해시가 같다.
 - **버전 올림 기준**: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념 추가, major = 제품 보호 검사(10.4절 3번)에 걸려 마이그레이션이 필요한 변경. `ontology diff`가 이전 스냅샷과 비교해 필요한 최소 올림 수준을 제안하고, 실제 올림이 그보다 낮으면 sync가 실패한다.
@@ -1304,7 +1314,7 @@ Neo4j에는 사람이 둘러보고 영향 분석을 할 수 있는 온톨로지 
 | 식별·구분 | `(:Class)-[:KEY_PROPERTY {blocking, weight, tolerance, tolerance_type}]->(:Property)`, `(:Class)-[:DISTINGUISHED_BY]->(:Property)` | |
 | 개념 | `(:Concept {code, pref_label, selectable, is_none})-[:IN_SCHEME]->(:Scheme)`, `(:Concept)-[:BROADER]->(:Concept)` | |
 | 표기 | `(:Term {norm, text})-[:DENOTES]->(:Class \| :Concept \| :Property)` | |
-| 규칙 | `(:Rule {id, type, spec_json, severity, message})-[:APPLIES_TO]->(:Class)` | 유형별 필드는 `spec_json` |
+| 규칙 | `(:Rule {id, type, spec_json, severity, message})-[:APPLIES_TO]->(:Class)`, 두 분류 이상을 잇는 `mates_with`·`substitutes` 규칙은 `(:Rule)-[:WITH_CLASS]->(:Class)`가 더 있다 | 유형별 필드는 `spec_json`. `APPLIES_TO`는 규칙의 주인 분류(`applies_to`), `WITH_CLASS`는 그 규칙이 잇는 다른 분류다(`mates_with`의 `with`, `substitutes`의 `replaces`와 `absorbs`). `class_trait`은 `APPLIES_TO`만 있다. `mates_with`는 대칭이라 어느 쪽이 먼저인지는 뜻이 없고 `substitutes`는 방향이 있다(`applies_to`가 대신하는 쪽) |
 | 버전 | `(:OntologyVersion {version, hash, git_commit, git_dirty, compiler_version, snapshot, applied_at, applied_by, current})` | `snapshot`은 컴파일 결과 JSON. 옛 버전도 지우지 않는다. 볼륨을 잃어도 `git_commit`과 `compiler_version`으로 다시 컴파일해 해시로 확인할 수 있다 |
 | 제품 | `(:Part {part_no, created_at, updated_at, record_origin, created_by_review?, blocking_key, <속성값>})-[:INSTANCE_OF]->(:Class)` | 개념형 값도 코드 문자열로 노드 속성에 둔다(`material: "SUS304"`). `record_origin`은 이 품목을 만든 경로(`review`·`seed`·`import`, `src/registry/origin.py`의 `ORIGINS`. 예약 `origin`과 같은 목록)이고 `ON CREATE`로만 쓴다(CR-002). `created_by_review`는 `record_origin=review`일 때만 있는 ULID `review_id`이고, 시드·들여온 품목에는 이 속성이 없다(표지값을 두지 않는다). 메타 필드는 예약 키(10.1절 검사)뿐이라, 이전 명령도 `:Part`에 `migrated_at` 같은 표시를 쓰지 않는다. `blocking_key`는 아래 참고 |
 | 제품 값 | `(:Part)-[:HAS_VALUE {prop}]->(:Concept)` | 개념형 값의 그래프 탐색용. 노드 속성과 항상 같이 갱신 |
@@ -1387,6 +1397,10 @@ class OntologySource(Protocol):
 - `none_concept(prop_key)` → 그 체계의 `is_none` 개념 코드 | None
 - `apply_value_patterns(prop_key, text)` → `{value, inferred} | None`
 - `property_seen(prop_key, blocks)` → 그 속성의 라벨·표기가 블록 텍스트에 있는가(정규화 후 2자 미만 표기는 오탐이 많아 무시)
+- 관계(KAN-126, D38. 계산형이라 부품 사이에 저장하지 않는다. 정렬은 읽는 쪽이 정한다):
+  - `relation_rule(relation, a_class, b_class)` → a→b에 쓰는 규칙(조상 규칙 상속, 대칭이면 뒤집어 준다) | None
+  - `related_classes(relation, class_code)` → 상대가 될 수 있는 클래스 코드(하위 포함, 코드순)
+  - `relation_match(relation, a_class, a_values, b_class, b_values)` → `{status, from_class, to_class, conditions: [{prop_key, required, a, b, hit}]}` | None. 성립 조건은 정규형 값 정확 일치, 권장 조건의 개념은 같은 최상위 개념이면 일치. `hit`은 True·False·None(값이 없거나 자료형이 달라 비교할 수 없음)이고, `status`는 성립 조건에 False가 있으면 `mismatch`, 아니고 None이 있으면 `unknown`, 모두 True면 `match`
 - `validate(class_code, props)` → `list[Issue]`(stage=validate). 아래 검사를 규칙 플러그인으로 실행한다
 
 | 검사 | 이슈 코드 | 판정 |
@@ -1399,7 +1413,10 @@ class OntologySource(Protocol):
 | 속성 간 | `cross_rule` | 규칙 플러그인 판정. `prop_key`는 규칙의 결과 쪽 속성 |
 | 명세 밖 | `unknown_property` | 값의 키가 현재 명세에 없음(`project()`의 `dropped`) |
 
-**규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다(예: `max_warn`은 값이 `max`를 넘으면 규칙 등급으로 알린다. 허용 범위 `out_of_range`와 별개로, 막지 않고 확인을 요청하는 기준). 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다.
+**규칙 플러그인**: `src/registry/ontology/rules/<type>.py` 하나에 Pydantic 명세 모델, `evaluate(spec, props) -> list[Issue]`, 단위 테스트를 둔다. 컴파일러는 `type`으로 플러그인을 찾는다. 새 규칙 유형 추가는 파일 하나다(예: `max_warn`은 값이 `max`를 넘으면 규칙 등급으로 알린다. 허용 범위 `out_of_range`와 별개로, 막지 않고 확인을 요청하는 기준). 규칙이 참조하는 속성 값 중 하나라도 null이면 그 규칙은 평가하지 않는다(값의 유무는 constraints의 `required`가 판단한다). 예: `conditional_in`은 `when`이나 `then` 속성이 null이면 이슈를 내지 않는다. **관계·특성을 선언하는 규칙**(`DECLARATIVE = True`)은 품목 하나를 검증하지 않아 `evaluate`가 이슈를 내지 않고 컴파일러가 클래스의 `rules`에도 넣지 않는다. 이 유형은 `class_props`(분류별 필요 속성)·`other_classes`(규칙이 잇는 다른 분류)·`check`(속성 자료형)·`check_snapshot`(펼친 뒤 검사)·`schemes`(쓰는 개념 체계, lint W1에서 '쓰는 체계'로 센다)를 둘 수 있다.
+- **`mates_with`(짝)**: 두 분류(하위 분류 포함)가 맞물리는가. `blocking` 속성 값이 같아야 후보, `match` 속성까지 같아야 맞는다. 판정은 `judge`가 맞음 `fits`·어긋남 `mismatch`(다른 속성 목록)·알 수 없음 `unknown`(값 없는 속성 목록)·무관 `unrelated`로 하고, `partners`·`judge_pair`가 분류 계층을 따라 규칙을 찾는다.
+- **`class_trait`(분류의 특성)**: 부품 값이 아니라 분류 전체의 사실을 개념으로 선언한다. `trait`은 개념 체계(`function` 하중 분산·풀림 방지, `tool_requirement` 공구 필요·불필요), `values`는 그 체계의 개념이다. 하위 분류가 물려받고 가장 가까운 선언이 이긴다(`traits_of`). 같은 분류·체계의 선언이 둘이면 오류다.
+- **`substitutes`(대체)**: `applies_to`가 `replaces`를 대신한다(방향이 있다). `same`이 다르면 불가, `confirm`이 다르면 조건부, 두 분류의 특성(`class_trait`)이 다르면 조건부(예: 공구 필요 → 불필요). `absorbs`는 함께 없앨 수 있는 부품이고 **그 부품의 `function`을 대신하는 쪽도 가져야 한다**(컴파일러가 확인하므로 풀림방지·특수 와셔는 선언할 수 없다). `cover`는 크기를 덮는지 본다(플랜지 지름 ≥ 와셔 외경). 판정은 `judge_substitution`이 가능 `ok`·조건부 `conditional`·알 수 없음 `unknown`·불가 `no`와 이유 목록으로 하고, `replacements_for`·`replaceable_by`가 분류 계층을 따라 규칙을 찾는다.
 
 **버전 열람의 `OntologyCatalog`**(CR-007): 웹 API(A-29~A-32)만 주입받는 읽기 전용 Protocol이다(`src/registry/ontology/catalog.py`). 노드가 보는 `OntologySource`와 `RegistryContext`는 넓히지 않는다(원칙 2).
 
@@ -2619,6 +2636,8 @@ CLAUDE.md와 docs/PRD.md를 읽고 Step 6만 진행해라. 끝나면 보고하�
    - string: NFKC·공백 정리. pattern에 맞지 않으면 apply_value_patterns. 추정 변환이면 inferred 이슈
    - 값 표(lookup, KAN-104): lookup이 있는 속성은 key 속성 다음에 처리한다(결과 순서는 그대로). 원문에 값이 없으면 default 열의
      값을 관례로 채우고(note만), 원문이 열 이름이면 그 열에서 고른다(하나면 inferred, 여럿이면 ambiguous). 규칙은 normalizing.apply_lookup
+   - 생략 관례값(omitted_default, KAN-126, D38): 개념형 속성에 관례값이 있으면 원문에 값이 없을 때 그 개념으로 채운다(note만,
+     이슈 없음. 나사 방향 생략 = 오른나사). 사람이 비운 값·'해당 없음' 명시·null 표기는 채우지 않는다. 규칙은 normalizing.apply_omitted_default
    - raw_value·raw_unit에 정규화 전 값을 남기고 methods에 "code"를 더한다. human 값도 같은 규칙을 거친다
    - 반환: normalized, issues_by_stage["normalize"]
 2. nodes/validate.py

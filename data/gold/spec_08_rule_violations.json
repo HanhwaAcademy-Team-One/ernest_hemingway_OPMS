@@ -11,6 +11,7 @@
     "material": "SCM435",
     "surfaceTreatment": "Plain",
     "pitch": 1.5,
+    "threadDirection": "RightHand",
     "strengthGrade": "8.8",
     "widthAcrossFlats": 13.0
   },
@@ -125,6 +126,12 @@
           "value": 1.5,
           "unit": "mm",
           "raw_value": "1.5",
+          "raw_unit": null
+        },
+        "threadDirection": {
+          "value": "RightHand",
+          "unit": null,
+          "raw_value": null,
           "raw_unit": null
         },
         "strengthGrade": {

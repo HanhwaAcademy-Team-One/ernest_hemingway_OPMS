@@ -16,6 +16,7 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import (
     RANK, Diff, PartUsage, bump_of, diff_compiled, history_of, protection_violations, revalidation_impacts, revived_codes,
 )
+from registry.ontology.rules.base import other_classes_of
 from registry.ops_commands import MIGRATE_PARTS
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
 from registry.part_no import PartNoFormat
@@ -171,6 +172,7 @@ def graph_rows(compiled: CompiledOntology) -> dict[str, list[dict[str, Any]]]:
         "broader": [{"code": c, "broader": v.broader} for c, v in concepts.items() if v.broader],
         "denotes": [{"norm": n, "type": t.type, "code": t.code} for n, e in compiled.terms.items() for t in e.targets],
         "applies_to": [{"id": i, "class_code": r.applies_to} for i, r in compiled.rules.items()],
+        "with_class": [{"id": i, "class_code": c} for i, r in compiled.rules.items() for c in other_classes_of(i, r)],
     }
 
 
@@ -191,6 +193,7 @@ _LINKS = (
     ("in_scheme", queries.LINK_IN_SCHEME),
     ("broader", queries.LINK_BROADER),
     ("applies_to", queries.LINK_APPLIES_TO),
+    ("with_class", queries.LINK_WITH_CLASS),
 )
 _DENOTES = {"class": queries.LINK_DENOTES_CLASS, "concept": queries.LINK_DENOTES_CONCEPT,
             "property": queries.LINK_DENOTES_PROPERTY}

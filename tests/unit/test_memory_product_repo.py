@@ -45,7 +45,7 @@ def test_find_candidates_filters_by_class_codes_and_blocking_key(repo: InMemoryP
 def test_get_part_returns_canonical_values(repo: InMemoryProductRepo) -> None:
     part = repo.get_part("P-00000000003")
     assert part == {"part_no": "P-00000000003", "class_code": "HexFlangeBolt",
-                    "values": {"threadSize": "M8", "pitch": 1.25, "length": 25.0, "material": "SUS304",
+                    "values": {"threadSize": "M8", "pitch": 1.25, "threadDirection": "RightHand", "length": 25.0, "material": "SUS304",
                                "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70", "flangeDiameter": 17.0}}
     assert repo.get_part("B-99999") is None
 
@@ -115,7 +115,8 @@ def test_seed_plan_rows(seed: Path) -> None:
     plan = plan_seed(BASE, seed)
     b10234 = next(r for r in plan.parts if r.part_no == "P-00000000001")
     assert b10234.blocking_key == "Bolt|threadSize=M8"
-    assert b10234.concepts == [{"prop": "material", "code": "SUS304"}, {"prop": "surfaceTreatment", "code": "ZincPlated"}]
+    assert b10234.concepts == [{"prop": "material", "code": "SUS304"}, {"prop": "surfaceTreatment", "code": "ZincPlated"},
+                            {"prop": "threadDirection", "code": "RightHand"}]  # 나사 방향(KAN-126)
     assert b10234.supplier_parts == [{"supplier": "SupplierB", "supplier_part_no": "HB-0830", "key": "SupplierB|HB0830"}]
     assert plan.suppliers == {"SupplierA": "가상 협력사 A", "SupplierB": "가상 협력사 B"}
 

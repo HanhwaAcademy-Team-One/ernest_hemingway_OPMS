@@ -31,7 +31,7 @@ from tests.chat_service_util import (
     SRC, StubSkill, chat_schemas, chat_settings, draft_of, fact, found, link, plan_of, registry_of, table,  # noqa: F401
 )
 from tests.fakes import FakeLLM
-from tests.unit.test_chat_skills_common import FOUND_ARGS, pair_source
+from tests.unit.test_chat_skills_common import FOUND_ARGS, source_for
 
 pytestmark = pytest.mark.usefixtures("chat_schemas")
 
@@ -106,18 +106,19 @@ def test_headline_numbers_are_the_servers_numbers() -> None:
     assert str(facts(found_search)["일치한 부품 수"]) in found_search.headline
 
 
-def test_headline_is_only_for_found_and_not_for_the_guide() -> None:
-    assert run("site_guide", {"item_ids": ["flow"]}).headline is None  # 사람이 검토한 안내 문장이라 일반 첫 줄을 쓴다
+def test_headline_is_only_for_found() -> None:
+    # KAN-130 S14: 안내도 상세 양식을 만들어 첫 줄 결론이 있다(항목 하나면 그 제목, 여럿이면 일반 문장). 본문은 사람이 검토한 문장 그대로다
+    assert run("site_guide", {"item_ids": ["flow"]}).headline == "부품 등록 전체 순서 안내예요."
     assert run("part_detail", {"part_no": "P-99999999999"}).headline is None  # empty
     assert run("review_detail", {"review_ref": "rv-0999"}).headline is None
     failed = run("class_tree", {}, demo_source(fail_with=ChatSourceError("DB_DOWN", "x")))
     assert failed.outcome == "error" and failed.headline is None
 
 
-def test_every_found_skill_except_the_guide_has_a_headline() -> None:
+def test_every_found_skill_has_a_headline() -> None:
     for skill_id, args in FOUND_ARGS:
-        result = run(skill_id, args, pair_source())  # part_compare는 서로 다른 두 부품이 있어야 found다
-        assert (result.headline is None) == (skill_id == "site_guide"), skill_id
+        result = run(skill_id, args, source_for(skill_id))  # part_compare는 서로 다른 두 부품이, part_mates는 짝 규칙과 너트·와셔가 있어야 found다
+        assert result.headline, skill_id  # S14: site_guide도 양식을 만들면서 첫 줄이 생겼다
 
 
 def test_review_detail_headline_copies_the_servers_approvable_flag() -> None:
@@ -236,8 +237,9 @@ def test_demo_draft_uses_the_prompt_headline_as_the_first_line() -> None:
 def test_demo_llm_answers_review_queue_with_the_headline_end_to_end() -> None:
     svc = ChatService(build_default_registry(), SETTINGS, DemoChatLLM(), demo_source(), clock=lambda: NOW)  # type: ignore[arg-type]
     out = svc.ask(ChatAskIn(question="검토 대기 알려줘"))
-    assert out.outcome == "found" and out.answer.startswith("검토 대기는 2건이에요.\n\n• 검토 대기 전체 건수: 2")
-    assert out.answer.endswith(LINK_SENTENCE) and out.answer_source_ids == ["registry_state:review_queue"]  # 코드 문장 대체 없이 통과한다
+    # review_queue는 상세 양식이 있어(KAN-130 S13) 코드가 헤드라인 + 양식으로 답을 조립한다(LLM 문장 없음, 출처에 양식 정책이 붙는다)
+    assert out.outcome == "found" and out.answer.startswith("검토 대기는 2건이에요.\n\n■ 검토 대기 (2건)\nrv-0003\nspec_03_bom_sts.txt")
+    assert out.answer.endswith(LINK_SENTENCE) and out.answer_source_ids == ["registry_state:review_queue", "system_policy:answer_form"]
     nav = svc.ask(ChatAskIn(question="검토 대기 화면 열어줘"))
     assert nav.answer.startswith("검토 대기 화면을 열 수 있어요.") and nav.navigate is not None
 

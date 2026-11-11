@@ -334,6 +334,32 @@ class InMemoryProductRepo:
             counts[part.class_code] = counts.get(part.class_code, 0) + 1
         return counts
 
+    def value_counts(self, class_codes: list[str], prop_key: str) -> list[tuple[Any, int]]:
+        wanted = set(class_codes)
+        counts: dict[Any, int] = {}
+        for part in self.master.parts.values():
+            if part.class_code in wanted:
+                value = part.values.get(prop_key)
+                counts[value] = counts.get(value, 0) + 1
+        return list(counts.items())
+
+    def get_part_details(self, part_nos: Sequence[str]) -> dict[str, dict[str, Any]]:
+        details = ((no, self.get_part_detail(no)) for no in dict.fromkeys(part_nos))
+        return {no: detail for no, detail in details if detail is not None}
+
+    def part_nos_created_by(self, review_id: str) -> list[str]:
+        return sorted(p.part_no for p in self.master.parts.values() if p.created_by_review == review_id)
+
+    def supplier_part_counts(self) -> list[dict[str, Any]]:
+        """Neo4j와 같이 협력사마다 연결된 협력사 품번 수와 그 품번이 가리키는 서로 다른 품번 수(값은 담지 않는다)."""
+        keys: dict[str, list[str]] = {}
+        for key, ref in self.master.supplier_part_refs.items():
+            keys.setdefault(ref["supplier"], []).append(key)
+        codes = sorted({*self.suppliers, *keys})
+        return [{"supplier": code, "name": self.suppliers.get(code, code), "supplier_part_count": len(keys.get(code, [])),
+                 "part_count": len({self.master.supplier_parts[k] for k in keys.get(code, []) if k in self.master.supplier_parts})}
+                for code in codes]
+
     def search_candidates(self, scopes: Sequence[CandidateScope], limit: int) -> list[dict[str, Any]]:
         """Neo4j와 같은 뜻(CR-005 PS10): scope마다 클래스 집합 ∩ 키 집합, part_no 중복 제거, limit개에서 멈춘다.
         한 번 읽은 master를 끝까지 쓴다(한 읽기 트랜잭션). 같은 입력에 같은 결과가 나오게 scope 안은 품번순으로 읽는다."""

@@ -31,10 +31,10 @@ from registry.contracts import (
 )
 from tests.conftest import TEST_ENV
 
-PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개
-    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin",
+PRD_SKILL_IDS = {  # docs/PRD-chatbot.md 5절의 스킬 21개 + KAN-130 supplier_stats·review_outcome·part_extreme·part_mates(PRD 반영은 통합자 몫)
+    "site_guide", "class_tree", "parts_list", "part_detail", "part_search", "part_compare", "part_stats", "part_origin", "supplier_stats", "part_extreme", "part_mates",
     "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations", "ontology_versions", "ontology_proposals",
-    "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary",
+    "review_queue", "review_detail", "documents", "document_status", "open_screen", "review_activity", "work_summary", "review_outcome",
 }
 MIN_CASES = 40  # 총 문항 수의 하한(PRD-chatbot 11절 지시)
 SMOKE_RANGE = (8, 20)  # 빠른 확인용 부분집합 크기
@@ -75,8 +75,8 @@ def test_ids_are_unique_and_enough_cases() -> None:
     assert len(ids) >= MIN_CASES
 
 
-def test_skill_id_list_is_the_prd_twenty_one() -> None:
-    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 21
+def test_skill_id_list_is_the_prd_twenty_four() -> None:
+    assert set(SKILL_IDS) == PRD_SKILL_IDS and len(SKILL_IDS) == 25
 
 
 def test_every_skill_id_is_in_prd_and_every_skill_is_covered() -> None:
@@ -399,6 +399,15 @@ def test_demo_documents_and_split_state(demo: tuple[DemoFixture, TestClient]) ->
     assert (status["status"], status["current_stage"]) == ("failed", "map_class")  # docs-stage 문항의 근거(KAN-119)
 
 
+def test_demo_bolt_lengths_for_the_extreme_cases(demo: tuple[DemoFixture, TestClient]) -> None:
+    """extreme-* 문항(kan130_extreme.yaml)의 근거: 볼트 세 건의 길이(mm)와 M8 부품."""
+    _, client = demo
+    lengths = {p: {v["prop_key"]: v["value"] for v in _get(client, f"/parts/{p}")["values"]}["length"]
+               for p in ("P-00000000001", "P-00000000002", "P-00000000003")}
+    assert lengths == {"P-00000000001": 30.0, "P-00000000002": 40.0, "P-00000000003": 25.0}  # 가장 긴 P-…02, 가장 짧은 P-…03, 육각볼트 중 가장 짧은 P-…01
+    assert _search(client, "Bolt", [_equals("threadSize", "M8")]) == ["P-00000000001", "P-00000000003"]  # M8 중 가장 긴 것은 P-…01(30)
+
+
 def test_demo_parts_and_searches(demo: tuple[DemoFixture, TestClient]) -> None:
     """parts-*·followup-* 문항의 근거."""
     _, client = demo
@@ -435,6 +444,27 @@ def test_demo_parts_and_searches(demo: tuple[DemoFixture, TestClient]) -> None:
     assert (counts["Bolt"], counts["HexBolt"], counts["HexFlangeBolt"], counts["HexNut"]) == (3, 2, 1, 0)
 
 
+def test_demo_mates_facts(demo: tuple[DemoFixture, TestClient]) -> None:
+    """mates-* 문항(kan130_mates.yaml)의 근거: 너트·와셔 등록 부품이 없고, M8 볼트는 피치가 모두 1.25(M10은 1.5)이며, 짝 규칙 3개가 현재 스키마에 있다."""
+    fixture, client = demo
+    counts: dict[str, int] = {}
+
+    def walk(nodes: list[dict[str, Any]]) -> None:
+        for node in nodes:
+            counts[node["code"]] = node["part_count"]
+            walk(node["children"])
+
+    walk(_get(client, "/classes"))
+    assert (counts["Nut"], counts["Washer"], counts["Bolt"]) == (0, 0, 3)
+    pitches = {p: {v["prop_key"]: v["value"] for v in _get(client, f"/parts/{p}")["values"]}["pitch"]
+               for p in ("P-00000000001", "P-00000000002", "P-00000000003")}
+    assert pitches == {"P-00000000001": 1.25, "P-00000000002": 1.5, "P-00000000003": 1.25}
+    assert _search(client, "Bolt", [_equals("threadSize", "M8"), _equals("material", "SUS304")]) == ["P-00000000001", "P-00000000003"]
+    schema = _get(client, f"/ontology/versions/{fixture.variables['ontology_version']}/schema")
+    mates = {r["rule_id"]: r["spec_json"] for r in schema["rules"] if r["type"] == "mates_with"}
+    assert set(mates) == {"bolt_nut", "bolt_washer", "nut_washer"} and '"pitch"' in mates["bolt_nut"]
+
+
 def test_demo_ontology_facts(demo: tuple[DemoFixture, TestClient]) -> None:
     """onto-* 문항의 근거."""
     fixture, client = demo
@@ -442,7 +472,8 @@ def test_demo_ontology_facts(demo: tuple[DemoFixture, TestClient]) -> None:
     assert versions["total"] == 1 and versions["items"][0]["version"] == fixture.variables["ontology_version"]
     schema = _get(client, f"/ontology/versions/{fixture.variables['ontology_version']}/schema")
     required = {c["code"]: {p["prop_key"] for p in c["properties"] if p["required"]} for c in schema["classes"]}
-    assert required["HexBolt"] == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment"}
+    assert required["HexBolt"] == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment",
+                                   "threadDirection"}  # 나사 방향(KAN-126)
     assert required["HexFlangeBolt"] - required["HexBolt"] == {"flangeDiameter"}
     selectable = {c["code"] for c in schema["concepts"] if c["scheme"] == "material" and c["selectable"]}
     assert selectable == {"SCM435", "SS400", "SUS304", "SUS316", "SWCH10A"}  # 탄소강 강종 SS400·SWCH10A(KAN-121)

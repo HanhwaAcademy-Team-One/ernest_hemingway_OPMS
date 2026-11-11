@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ChatDock from '../components/chat/ChatDock';
 import { LEAVE_REVIEW_CONFIRM } from '../components/chat/useChatGo';
 import type { ChatAskOut, ChatLinkTarget } from '../contract.gen';
-import { chatTargetPath, DOC_FILTER_STATUS } from '../lib/paths';
+import { chatTargetPath, DOC_FILTER_STATUS, PROPOSAL_FILTER_STATUS } from '../lib/paths';
 import { GROUP_LABELS, ORDER_LABELS, parseQueueParams, TAB_LABELS } from '../pages/queue/query';
 import { example, stubApi, type Reply } from './fetchStub';
 
@@ -81,11 +81,29 @@ describe('chatTargetPath: 화면 조건(query)', () => {
     expect(chatTargetPath({ screen: 'review_queue', id: null, query: own })).toBe('/documents?view=queue&group=blocked');
   });
 
-  it('query를 읽지 않는 화면은 query를 무시한다(상세·부품·온톨로지·메인)', () => {
+  it('등록 부품 목록은 class·q를 받는다(KAN-130)', () => {
+    expect(chatTargetPath(q('parts', { class: 'HexBolt' }))).toBe('/parts?class=HexBolt');
+    expect(chatTargetPath(q('parts', { q: 'M8' }))).toBe('/parts?q=M8');
+    expect(chatTargetPath(q('parts', { q: 'P-00000000001', class: 'Bolt' }))).toBe('/parts?class=Bolt&q=P-00000000001'); // 키 순서는 고정
+    expect(chatTargetPath(q('parts', { class: 'Hex Bolt', q: 'M8' }))).toBe('/parts?q=M8'); // 허용되지 않는 값은 그 키만 버린다
+    expect(chatTargetPath(q('parts', { q: '육각' }))).toBe('/parts'); // 한글·공백은 싣지 못한다
+    expect(chatTargetPath(q('parts', { q: 'M 8' }))).toBe('/parts');
+    expect(chatTargetPath(q('parts', { q: 'x'.repeat(65) }))).toBe('/parts');
+    expect(chatTargetPath(q('parts', { q: 'a&class=Evil' }))).toBe('/parts'); // 새 매개변수가 되지 않는다
+    expect(chatTargetPath(q('parts', { group: 'blocked', 'c.threadSize': 'M8' }))).toBe('/parts'); // 속성 조건(c.*)은 받지 않는다
+  });
+
+  it('온톨로지 제안 목록은 화면의 상태 칩 값만 받는다(KAN-130)', () => {
+    for (const status of ['draft', 'invalid', 'accepted', 'declined']) expect(chatTargetPath(q('ontology_proposals', { status }))).toBe(`/ontology/proposals?status=${status}`);
+    for (const status of ['applied', 'queued', 'approved', 'nope', '']) expect(chatTargetPath(q('ontology_proposals', { status }))).toBe('/ontology/proposals');
+    expect(chatTargetPath(q('ontology_proposals', { status: 'draft', page: '2', evil: 'x' }))).toBe('/ontology/proposals?status=draft');
+  });
+
+  it('query를 읽지 않는 화면은 query를 무시한다(상세·스키마 버전·메인)', () => {
     expect(chatTargetPath({ screen: 'review', id: 'R1', query: { group: 'blocked' } })).toBe('/review/R1');
     expect(chatTargetPath({ screen: 'review', id: null, query: { group: 'blocked' } })).toBe('/review');
-    expect(chatTargetPath(q('parts', { class: 'HexBolt' }))).toBe('/parts');
-    expect(chatTargetPath(q('ontology_proposals', { status: 'draft' }))).toBe('/ontology/proposals');
+    expect(chatTargetPath({ screen: 'part', id: 'P-00000000001', query: { class: 'Bolt' } })).toBe('/parts/P-00000000001'); // 상세는 id만
+    expect(chatTargetPath(q('ontology_versions', { status: 'draft' }))).toBe('/ontology/versions');
     expect(chatTargetPath(q('upload', { group: 'blocked' }))).toBe('/upload');
   });
 });
@@ -95,6 +113,19 @@ describe('웹의 허용 값 표가 화면과 같다', () => {
     for (const tab of Object.keys(TAB_LABELS)) expect(chatTargetPath(q('review_queue', { tab }))).toBe(`/documents?view=queue&tab=${tab}`);
     for (const group of Object.keys(GROUP_LABELS)) expect(chatTargetPath(q('review_queue', { group }))).toBe(`/documents?view=queue&group=${group}`);
     for (const order of Object.keys(ORDER_LABELS)) expect(chatTargetPath(q('review_queue', { order }))).toBe(`/documents?view=queue&order=${order}`);
+  });
+
+  it('제안 목록의 상태 값은 화면 칩(STATUS_FILTERS)과 같고, 부품 목록·제안 목록이 읽는 주소 키와 같다', () => {
+    const text = readFileSync(join(__dirname, '../pages/ontology/proposals/proposalText.ts'), 'utf8');
+    const start = text.indexOf('export const STATUS_FILTERS');
+    const chips = [...text.slice(start, text.indexOf('];', start)).matchAll(/\['(\w+)',/g)].map((m) => m[1]);
+    expect(chips.length).toBeGreaterThan(0);
+    expect([...chips].sort()).toEqual(Object.keys(PROPOSAL_FILTER_STATUS).sort());
+    const proposals = readFileSync(join(__dirname, '../pages/ontology/proposals/ProposalsPage.tsx'), 'utf8');
+    expect(proposals).toContain("params.get('status')");
+    const parts = readFileSync(join(__dirname, '../pages/PartsPage.tsx'), 'utf8');
+    expect(parts).toContain("params.get('class')");
+    expect(parts).toContain("params.get('q')");
   });
 
   it('처리 현황 상태 값은 DocsView의 FILTERS와 같다', () => {
@@ -124,7 +155,7 @@ function renderChat(start = '/documents') {
 const url = () => screen.getByTestId('url').textContent;
 
 async function ask(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '다랑이 열기' }));
+  await user.click(screen.getByRole('button', { name: '마놀리 열기' }));
   await user.type(screen.getByRole('textbox', { name: '질문' }), '오류 해결 필요 건 화면에서 보여줘{Enter}');
 }
 

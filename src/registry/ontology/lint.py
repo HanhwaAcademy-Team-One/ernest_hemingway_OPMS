@@ -7,7 +7,7 @@
 - L4 정규화한 클래스 표기(코드·라벨·terms)가 서로 다른 두 클래스를 가리킨다
 - L5 엄격 모드(new_classes)에서 W4 조건에 걸리는 새 리프
 - L6 계열 루트(key_properties를 둔 클래스)의 blocking 속성 1개 이상·핵심 속성 2개 이상·blocking 속성은 루트에서 required
-- W1 어느 리프의 유효 속성도 아닌 속성, 어느 속성도 쓰지 않는 체계(개념형 속성의 scheme이나 값 표의 열 체계)
+- W1 어느 리프의 유효 속성도 아닌 속성, 어느 속성도 쓰지 않는 체계(개념형 속성의 scheme, 값 표의 열 체계, class_trait 규칙의 체계)
 - W2 정의가 빈 클래스
 - W3 선택 가능한 하위가 하나도 없는 선택 불가 개념
 - W4 같은 부모의 리프끼리 own_distinguishing 집합이 같다(빈 집합 둘 이상 포함)
@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import codes_of
 from registry.ontology.naming import NameKind, name_problem
+from registry.ontology.rules.base import rule_schemes
 from registry.ontology.spec import SourceFiles
 
 ERROR_CODES = frozenset({"L1", "L2", "L3", "L4", "L5", "L6"})
@@ -162,6 +163,7 @@ def _unused(_src: SourceFiles, built: CompiledOntology) -> Iterable[LintFinding]
         yield LintFinding("W1", f"Property:{key}", "어느 리프의 유효 속성도 아니다")
     referenced = {p.scheme for p in built.properties.values() if p.scheme}
     referenced |= {p.lookup.scheme for p in built.properties.values() if p.lookup}  # 값 표의 열 체계(KAN-104)
+    referenced |= rule_schemes(built)  # 분류의 기능·체결 방식을 선언하는 규칙(class_trait)이 쓰는 체계
     for scheme in sorted(codes_of(built).schemes - referenced):
         yield LintFinding("W1", f"Scheme:{scheme}", "어느 속성도 이 체계를 쓰지 않는다")
 

@@ -225,7 +225,7 @@ def test_path_shows_the_first_paths_and_says_how_many_exist() -> None:
     f = facts(result)
     assert f["경로 1"] == "볼트 (Bolt) → (상위 클래스) → 체결 부품 (Fastener) → (하위 클래스) → 너트 (Nut)"  # 관계 카탈로그 순서가 앞선 길부터
     assert len([label for label in labels(result) if label.startswith("경로 ") and label != "경로 길이"]) == 3  # ctx.preview_rows
-    assert f["표시한 경로"] == "앞 3개(전체 5개)" and f["최단 경로 수"] == 5
+    assert f["표시한 경로"] == "앞 3개(전체 6개)" and f["최단 경로 수"] == 6  # 볼트·너트가 함께 쓰는 나사 방향(KAN-126)
     assert rows(result, "연결 경로")[0]["단계 수"] == 2
 
 

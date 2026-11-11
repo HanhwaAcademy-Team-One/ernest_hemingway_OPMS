@@ -58,6 +58,7 @@
         "material": "SUS304",
         "surfaceTreatment": "ZincPlated",
         "pitch": 1.5,
+        "threadDirection": "RightHand",
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -158,6 +159,12 @@
               "raw_value": null,
               "raw_unit": null
             },
+            "threadDirection": {
+              "value": "RightHand",
+              "unit": null,
+              "raw_value": null,
+              "raw_unit": null
+            },
             "strengthGrade": {
               "value": "A2-70",
               "unit": null,
@@ -217,6 +224,7 @@
         "surfaceTreatment": "ZincPlated",
         "flangeDiameter": 21.0,
         "pitch": 1.5,
+        "threadDirection": "RightHand",
         "strengthGrade": "A2-70",
         "widthAcrossFlats": null
       },
@@ -323,6 +331,12 @@
             "pitch": {
               "value": 1.5,
               "unit": "mm",
+              "raw_value": null,
+              "raw_unit": null
+            },
+            "threadDirection": {
+              "value": "RightHand",
+              "unit": null,
               "raw_value": null,
               "raw_unit": null
             },

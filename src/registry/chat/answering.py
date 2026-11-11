@@ -14,6 +14,9 @@
   쓰지 않는다. 형식은 한눈에 보이게: 첫 줄 한 문장 결론 → 빈 줄 → 핵심 값을 한 줄씩 `• ` 글머리(settings.call.answer_preview_facts개까지)
   → 표가 있으면 `• 이름: 첫 열 값들 외 N건`(answer_preview_rows개까지) → 빈 줄 → 이동 버튼 안내 한 줄(links가 있을 때만).
   허용 서식은 줄바꿈과 `• `뿐이고, LLM 문장은 tidy_answer가 마크다운을 걷어 낸 뒤 값 대조·길이 검사를 한다.
+- 상세 양식(KAN-130 S9): 결과에 detail(코드가 만든 섹션 블록)이 있으면 LLM 없이 `headline + 빈 줄 + 블록들(call.answer_detail_max_chars까지,
+  넘으면 뒤쪽 블록을 통째로 빼고 안내 한 줄) + (링크가 있으면) 버튼 안내 한 줄`을 코드가 조립한다(form_answer). 문법은 form.py,
+  여러 스킬을 합칠 때의 규칙은 service.merge_results다. 허용 서식은 줄바꿈·`• `·`■ `(섹션 제목)다.
 - "외 N건"의 N처럼 코드가 계산한 파생 값(행 수·남은 수)은 값 대조의 허용 집합에 명시적으로 더한다(derived_values).
   LLM 문장 속 임의 숫자를 허용하지 않는다.
 """
@@ -29,6 +32,7 @@ from typing import Any, Literal
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ConfigDict
 
+from registry.chat.form import compose_form, fit_blocks
 from registry.chat.korean import with_copula, with_topic
 from registry.chat.llm import call_config, json_array
 from registry.chat.settings import ChatCallSettings, ChatSettings
@@ -49,6 +53,7 @@ REF_EMPTY, REF_UNSUPPORTED, REF_CLARIFY = "empty_result", "unsupported", "clarif
 REF_AMBIGUOUS, REF_ERROR, REF_FALLBACK = "ambiguous", "source_error", "answer_fallback"
 REF_PLAN_FAILED, REF_TIMEOUT, REF_NAVIGATION = "plan_failed", "timeout", "navigation_ambiguous"
 REF_CHITCHAT = "chitchat"
+REF_FORM = "answer_form"  # 코드가 조립한 상세 양식 답(머리말·섹션 사이 빈 줄·안내 줄이 코드 문장이다)
 
 PARAGRAPH_BREAK = "\n\n"  # 문단 사이의 빈 줄 하나
 SUGGESTION_HEAD = "이렇게 물어보세요: "  # 예시 질문 한 줄의 머리말
@@ -234,6 +239,18 @@ def answer_found(llm: LLM, settings: ChatSettings, question: str, facts: Sequenc
             return Answer(with_link_sentence(text, links), data_ids)
     code = found_answer(facts, tables, settings.call, links, headline)
     return Answer(code.text, [*data_ids, policy_id(code.reference)], code.reference)
+
+
+def form_answer(call: ChatCallSettings, facts: Sequence[ChatFact], tables: Sequence[ChatTable], links: Sequence[ChatLink],
+                headline: str | None, details: Sequence[str]) -> Answer:
+    """상세 양식 답(LLM 없음). 값은 스킬이 만든 headline·블록뿐이고 코드는 줄을 잇고 상한을 지킬 뿐이다.
+
+    첫 줄은 headline(없으면 일반 문구), 이어서 블록들(settings.call.answer_detail_max_chars까지), 링크가 있을 때만 버튼 안내 한 줄이다.
+    출처는 데이터 출처의 합집합과 코드가 정한 문장의 system_policy 출처다.
+    """
+    blocks = fit_blocks(details, call.answer_detail_max_chars)
+    text = compose_form(headline or FOUND_HEADLINE, blocks, [LINK_SENTENCE] if links else [])
+    return Answer(text, [*data_source_ids(facts, tables), policy_id(REF_FORM)], REF_FORM)
 
 
 def with_link_sentence(text: str, links: Sequence[ChatLink]) -> str:

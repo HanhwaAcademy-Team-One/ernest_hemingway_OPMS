@@ -11,6 +11,7 @@
     "material": null,
     "surfaceTreatment": "ZincChromate",
     "pitch": 1.25,
+    "threadDirection": "RightHand",
     "strengthGrade": null,
     "wingSpan": null
   },
@@ -107,6 +108,12 @@
         "pitch": {
           "value": 1.25,
           "unit": "mm",
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "threadDirection": {
+          "value": "RightHand",
+          "unit": null,
           "raw_value": null,
           "raw_unit": null
         },
