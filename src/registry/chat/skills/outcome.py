@@ -29,8 +29,10 @@ from registry.chat.skills.labels import (
     DOC_STATUS_LABELS, DUPLICATE_VERDICT_LABELS, HISTORY_ACTION_LABELS, HISTORY_OUTCOME_LABELS, ISSUE_STAGE_LABELS, LEVEL_LABELS,
     QUEUE_GROUP_LABELS, STAGE_LABELS, label_of, yes_no,
 )
-from registry.chat.skills.progress import PROPOSAL_FILTER_LABELS, blocker_lines, issue_section, rest_fact, shown_limit
-from registry.chat.skills.when import scan_documents
+from registry.chat.skills.progress import (
+    FAILURE_LABEL, NO_RECORD, PROPOSAL_FILTER_LABELS, blocker_lines, issue_section, rest_fact, shown_limit,
+)
+from registry.chat.skills.when import failed_document
 from registry.contracts import CHAT_ID_MAX, ChatScalar, ChatWarning, DocumentView, DraftView, ReviewHistoryEntry, ReviewHistoryView
 
 SKILL_ID = "review_outcome"
@@ -40,10 +42,8 @@ REJECT_REASON_LABELS: Mapping[str, str] = {
     "KEY_PROPERTY_GAP": "핵심 속성은 같지만 다른 부품", "LOW_QUALITY": "문서 품질이 낮아 추출 불가", "NOT_PART": "부품 문서가 아님",
     "DUPLICATE_DOC": "같은 문서를 다시 올림", "OTHER": "기타",
 }
-NO_RECORD = "기록 없음"
 NO_MEMO = "없음"
 MEMO_LABEL = "반려 메모(검토자가 적은 글, 원문 인용)"
-FAILURE_LABEL = "실패 사유(처리 중 서버가 남긴 문장, 원문 인용)"
 ELLIPSIS = "…"
 PARTIAL_MESSAGE = "일부 정보(이슈·중복 후보)를 읽지 못해 이 부분은 빠졌어요."
 
@@ -102,10 +102,7 @@ def _read_detail(draft: Draft, ctx: SkillContext, review_id: str) -> DraftView |
 
 def _failed_document(ctx: SkillContext, review_id: str, history: ReviewHistoryView) -> DocumentView | None:
     """초안 없이 실패한 건(분류 단계 실패 등)의 문서. 실패 문서만 훑어(상한 filter_scan_rows) 검토 건 id로 찾는다. 다른 상태는 읽지 않는다."""
-    if history.status != "failed":
-        return None
-    scan = scan_documents(ctx, status="failed", plan_state=None)
-    return next((d for d in scan.rows if d.review_id == review_id), None)
+    return failed_document(ctx, review_id) if history.status == "failed" else None
 
 
 def quote(text: str, limit: int | None) -> str:

@@ -8,7 +8,7 @@ import pytest
 
 from registry.chat.errors import ChatSourceError, SkillArgsInvalid
 from registry.chat.skills import build_default_registry
-from registry.contracts import DocumentView, DraftView, ReviewQueuePage
+from registry.contracts import DocumentView, DraftView, ReviewHistoryView, ReviewQueuePage
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
 
 registry = build_default_registry()
@@ -421,6 +421,53 @@ def test_review_detail_candidate_position_is_reported() -> None:
     patched = draft.model_copy(update={"document": draft.document.model_copy(update={"candidate": multi.candidate})})
     result, _ = run("review_detail", {"review_ref": "rv-0003"}, demo_source(review_details={patched.review_id: patched}))
     assert facts(result)["같은 문서의 후보 번호"] == "1/2"
+
+
+class NoDraftSource(FakeChatReadSource):
+    """초안(payload)이 아직 없는 건(KAN-135): 번호는 풀리지만 review_detail은 None이다(실제 API는 404 DRAFT_NOT_FOUND)."""
+
+    def resolve_review(self, ref: str) -> str | None:
+        self._enter("resolve_review", ref=ref)
+        return RV3
+
+
+def no_draft_history(status: str) -> ReviewHistoryView:
+    return ReviewHistoryView(review_id=RV3, review_no="rv-0003", status=status, part_no=None, entries=[], omitted=0)  # type: ignore[arg-type]
+
+
+def test_review_detail_without_a_draft_reports_the_failed_state_instead_of_not_found() -> None:
+    """검토 전에 실패한 건을 '찾지 못했어요'라고 하지 않는다. 상태와 실패 사유(원문 인용)만 알리고 승인 가능 여부는 말하지 않는다."""
+    doc: DocumentView = example("DocumentView.spec03_in_review").model_copy(
+        update={"status": "failed", "failed_reason": "InvalidSourceKey: 보관소 키 형식이 아닙니다", "current_stage": "parse",
+                "review_reasons": None, "review_id": RV3})
+    source = NoDraftSource(documents={doc.doc_id: doc}, histories={RV3: no_draft_history("failed")})
+    result, _ = run("review_detail", {"review_ref": "rv-0003"}, source)
+    f = facts(result)
+    assert result.outcome == "found" and result.headline == "rv-0003 검토 건은 아직 검토 초안이 없어요(현재 상태: 실패)."
+    assert f["현재 상태"] == "실패" and f["검토 초안"] == "아직 없음" and f["실패한 단계"] == "파싱"
+    assert f["실패 사유(처리 중 서버가 남긴 문장, 원문 인용)"] == "InvalidSourceKey: 보관소 키 형식이 아닙니다"
+    assert not any("승인 가능" in label for label in f)  # 초안에서만 오는 서버 값이라 새로 판단하지 않는다
+    assert [(r.kind, r.value) for r in result.references] == [("review", RV3), ("document", doc.doc_id)]
+    assert [(l.target.screen, l.target.id) for l in result.links] == [("documents", None)]
+    assert source.called("documents")[0]["status"] == "failed"  # 실패 문서만 훑는다
+    assert result.detail == ["■ rv-0003\n• 현재 상태 실패\n• 실패 사유(원문 인용): InvalidSourceKey: 보관소 키 형식이 아닙니다\n"
+                             "• 승인 가능 여부·차단 사유·허용 조치는 담당자 검토 단계에서 검토 초안이 만들어진 뒤에 볼 수 있어요.\n"
+                             "• 결과와 이력은 'rv-0003 결과 알려줘'로 물어볼 수 있어요."]
+
+
+def test_review_detail_without_a_draft_before_processing_does_not_scan_documents() -> None:
+    source = NoDraftSource(histories={RV3: no_draft_history("uploaded")})
+    result, _ = run("review_detail", {"review_ref": "rv-0003"}, source)
+    f = facts(result)
+    assert result.headline == "rv-0003 검토 건은 아직 검토 초안이 없어요(현재 상태: 업로드됨)."
+    assert f["현재 상태"] == "업로드됨" and "실패 사유(처리 중 서버가 남긴 문장, 원문 인용)" not in f
+    assert source.called("documents") == []
+
+
+def test_review_detail_without_a_draft_or_a_history_is_still_not_found() -> None:
+    result, source = run("review_detail", {"review_ref": "rv-0003"}, NoDraftSource())
+    assert result.outcome == "empty" and "찾지 못했어요" in (result.reason or "")
+    assert source.called("review_history") == [{"review_id": RV3}]
 
 
 def test_review_detail_requires_a_ref() -> None:

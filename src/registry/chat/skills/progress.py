@@ -25,7 +25,7 @@ from registry.chat.skills.labels import (
     SPLIT_USE_LABELS, STAGE_LABELS, STAGE_STATE_LABELS, label_of, yes_no,
 )
 from registry.chat.skills.links import add_filtered_link, build_query
-from registry.chat.skills.when import DocumentScan, PeriodArgs, range_of, scan_documents
+from registry.chat.skills.when import DocumentScan, PeriodArgs, failed_document, range_of, scan_documents
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, AgentVerdict, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, IssueView, QueueGroup, QueueOrder, QueueTab,
     DuplicatePreview, ReviewQueueCounts, ReviewQueueQuery, ReviewReasons, SplitOptionView, SplitProposalView,
@@ -541,6 +541,11 @@ def _queue_form(draft: Draft, ctx: SkillContext, read: _QueueRead, cond: str) ->
 
 # ---------------------------------------------------------------- review_detail
 
+NO_RECORD = "기록 없음"
+FAILURE_LABEL = "실패 사유(처리 중 서버가 남긴 문장, 원문 인용)"
+NO_DRAFT = "아직 없음"
+NO_DRAFT_NOTE = "승인 가능 여부·차단 사유·허용 조치는 담당자 검토 단계에서 검토 초안이 만들어진 뒤에 볼 수 있어요."
+
 
 class ReviewDetailArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -564,7 +569,7 @@ class ReviewDetailSkill(ReadSkill[ReviewDetailArgs]):
             return review_id
         view = ctx.source.review_detail(review_id)
         if view is None:
-            return draft.finish("empty", f"검토 건 '{args.review_ref}'을(를) 찾지 못했어요. {hint}")
+            return _without_draft(draft, ctx, args.review_ref, review_id, hint)
         _review_facts(draft, view)
         _blocker_table(draft, view)
         _issue_table(draft, view)
@@ -573,6 +578,34 @@ class ReviewDetailSkill(ReadSkill[ReviewDetailArgs]):
         draft.ref("document", view.doc_id)
         draft.link("review", f"{view.review_no} 검토 화면 열기", review_id)
         return draft.finish(headline=_review_headline(view), detail=_review_form(draft, ctx, view))
+
+
+def _without_draft(draft: Draft, ctx: SkillContext, ref: str, review_id: str, hint: str) -> SkillResult:
+    """번호는 풀렸지만 검토 초안(payload)이 아직 없는 건(시작 대기·처리 중·검토 전에 실패, KAN-135).
+    초안이 없다는 404를 읽기 통로가 None으로 돌려주므로, 결정 이력으로 건이 있는지 다시 본다. 이력도 없으면 정말 없는 건이다.
+    승인 가능 여부·차단 사유·허용 조치는 초안에서만 오는 서버 값이라 말하지 않는다(새로 판단하지 않는다).
+    실패한 건이면 실패 사유(문서에서 온 문장)를 review_outcome과 같은 방법으로 찾아 원문 인용으로 싣는다."""
+    history = ctx.source.review_history(review_id)
+    if history is None:
+        return draft.finish("empty", f"검토 건 '{ref}'을(를) 찾지 못했어요. {hint}")
+    status = label_of(DOC_STATUS_LABELS, history.status)
+    doc = failed_document(ctx, review_id) if history.status == "failed" else None
+    reason = form.one_line(doc.failed_reason, ctx.quote_max_chars) if doc is not None and doc.failed_reason else ""
+    draft.fact("검토 번호", history.review_no)
+    draft.fact("현재 상태", status)
+    draft.fact("검토 초안", NO_DRAFT)
+    if history.status == "failed":
+        draft.fact(FAILURE_LABEL, reason or NO_RECORD)
+        if doc is not None and doc.current_stage:
+            draft.fact("실패한 단계", label_of(STAGE_LABELS, doc.current_stage))
+    draft.ref("review", review_id)
+    if doc is not None:
+        draft.ref("document", doc.doc_id)
+    draft.link("documents", "처리 현황 화면 열기")
+    lines = [f"현재 상태 {status}", *([f"실패 사유(원문 인용): {reason or NO_RECORD}"] if history.status == "failed" else []),
+             NO_DRAFT_NOTE, f"결과와 이력은 '{history.review_no} 결과 알려줘'로 물어볼 수 있어요."]
+    return draft.finish(headline=f"{history.review_no} 검토 건은 아직 검토 초안이 없어요(현재 상태: {status}).",
+                        detail=[form.section(history.review_no, form.bullets(lines))])
 
 
 def _review_headline(d: DraftView) -> str:
