@@ -151,7 +151,7 @@
 - API: uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload (http://127.0.0.1:8000/api/health)
 - 로그인 계정(KAN-124, 화면을 쓰려면 먼저 하나 만든다): uv run registry auth add-user 이름 [--role admin] / passwd 이름 / disable 이름 /
   enable 이름 / list. 공개 배포는 deploy/README.md(HTTPS 권장, HTTP도 로그인된다, PUBLIC_HOST, --proxy-headers)
-  개발 PC에서 로그인 없이 띄우기(--reload로 다시 뜰 때마다 로그인하지 않게): AUTH_DISABLED=1을 앞에 붙인다. 모든 요청이 local-dev(admin)이고,
+  개발 PC에서 로그인 없이 띄우기(--reload로 다시 뜰 때마다 로그인하지 않게): .env에 AUTH_DISABLED=1(또는 명령 앞에). 모든 요청이 local-dev(admin)이고,
   PUBLIC_HOST와 함께면 서버가 시작하지 않는다(배포 서버에서 쓰지 않는다)
 - 데모 백엔드(Step 10부터, Neo4j·LLM 없이): REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1
 - 웹: pnpm --dir web install / pnpm --dir web dev(/api를 127.0.0.1:8000의 데모 백엔드·실제 API로 넘김, 다른 포트면 REGISTRY_API_URL) /
