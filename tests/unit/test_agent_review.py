@@ -32,7 +32,7 @@ LENGTH_DIFFERS = {"length": {"doc": 20.0, "part": 30.0}}
 
 
 def different(part_no: str, conflicts: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]:
-    """다른 부품이라는 증거가 있는 의심 후보(CR-013-2): 상한 없음·같은 클래스·핵심 속성 충돌."""
+    """다른 부품이라는 증거가 있는 의심 후보(CR-013-2): 상한 없음·핵심 속성 충돌."""
     fields: dict[str, Any] = {"capped": False, "class_capped": False, "conflicts": conflicts or LENGTH_DIFFERS,
                               "matched": {**dict.fromkeys(KEYS, True), "length": False}, **changes}
     return dup(part_no, "suspected", 0.8, **fields)
@@ -110,15 +110,25 @@ def test_conflict_key_without_a_property_label_keeps_its_key() -> None:
 @pytest.mark.parametrize("candidate", [
     different("P-9", capped=True),  # 값이 비었거나 추정값이라 같은지 모른다
     dup("P-9", "suspected", 0.8, conflicts=LENGTH_DIFFERS, class_capped=False),  # capped가 없는 옛 payload
-    different("P-9", class_capped=True, class_code="HexFlangeBolt"),  # 형제 클래스(KAN-115)
-    different("P-9", class_code="HexFlangeBolt"),  # class_capped가 없어도 클래스가 다르면
     different("P-9", via="supplier_part_no"),  # 협력사 품번 근거(범위 밖)
     different("P-9") | {"conflicts": {}},  # 충돌이 없다(다르다는 증거가 없다)
-], ids=["capped", "capped_missing", "class_capped", "class_differs", "via_supplier", "no_conflicts"])
+    different("P-9", class_capped=True, class_code="HexFlangeBolt") | {"conflicts": {}},  # 형제 클래스인데 충돌 없음(분류 오류일 수 있다)
+], ids=["capped", "capped_missing", "via_supplier", "no_conflicts", "sibling_no_conflicts"])
 def test_suspected_without_proof_of_difference_goes_to_human(candidate: dict[str, Any]) -> None:
     out = assess(payload(duplicates=[candidate]))
     assert (out.verdict, out.basis) == ("needs_human", [])
     assert codes(payload(duplicates=[candidate])) == ["suspected_only"]
+
+
+@pytest.mark.parametrize("candidate", [
+    different("P-9", class_capped=True, class_code="HexFlangeBolt"),  # 형제 클래스(KAN-115)
+    different("P-9", class_code="HexFlangeBolt"),  # class_capped가 없는 옛 payload(rv-0018·rv-0025)
+], ids=["class_capped", "class_differs_old_payload"])
+def test_sibling_class_candidate_with_a_conflict_is_a_different_part(candidate: dict[str, Any]) -> None:
+    """형제 클래스 후보도 핵심 속성이 다르면 다른 부품이다. 분류가 틀렸어도 같은 부품이 아니다(CR-013-2)."""
+    out = assess(payload(duplicates=[candidate]))
+    assert (out.verdict, out.link_to) == ("agent_approved", None)
+    assert out.basis == ["의심 후보 1건 모두 핵심 속성이 다름 → 신규 등록(P-9: length 라벨)"]
 
 
 def test_one_unproven_candidate_among_different_ones_goes_to_human() -> None:

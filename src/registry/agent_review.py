@@ -105,7 +105,7 @@ def _duplicate_decision(duplicates: Sequence[Mapping[str, Any]], class_code: str
         return None, [NEW_BASIS], []
     confirmed = [d for d in duplicates if d["verdict"] == CONFIRMED]
     if not confirmed:
-        if all(_proven_different(d, class_code) for d in duplicates):
+        if all(_proven_different(d) for d in duplicates):
             return None, [_different_basis(duplicates, labels)], []
         return None, [], [_agent("suspected_only")]
     top_score = max(d["score"] for d in confirmed)
@@ -120,12 +120,12 @@ def _duplicate_decision(duplicates: Sequence[Mapping[str, Any]], class_code: str
     return top["part_no"], _link_basis(top, len(confirmed), len(duplicates) - len(confirmed)), []
 
 
-def _proven_different(candidate: Mapping[str, Any], class_code: str | None) -> bool:
-    """다른 부품이라는 증거가 있는 의심 후보(CR-013-2): 값이 모두 있어 상한이 없고, 클래스가 같고, 협력사 품번 근거가 아니며,
-    핵심 속성 충돌이 있다. capped가 없는 옛 payload는 모르는 것으로 본다. 클래스는 class_capped 대신 직접 비교한다
-    (KAN-115 전 payload에는 class_capped가 없다)."""
-    return (candidate.get("capped") is False and not candidate.get("class_capped")
-            and candidate.get("class_code") == class_code and candidate.get("via") != SUPPLIER_VIA
+def _proven_different(candidate: Mapping[str, Any]) -> bool:
+    """다른 부품이라는 증거가 있는 의심 후보(CR-013-2): 값이 모두 있어 상한이 없고, 협력사 품번 근거가 아니며,
+    핵심 속성 충돌이 있다. capped가 없는 옛 payload는 모르는 것으로 본다. 형제 클래스 후보(class_capped)도 충돌이 있으면
+    다른 부품이다(충돌은 문서 클래스의 핵심 속성으로 비교한 값이라, 분류가 틀렸어도 같은 부품이 아니다). 충돌 없는 형제
+    클래스 후보는 분류 오류로 같은 부품을 놓쳤을 수 있어 사람에게 간다."""
+    return (candidate.get("capped") is False and candidate.get("via") != SUPPLIER_VIA
             and bool(candidate.get("conflicts")))
 
 
