@@ -74,7 +74,8 @@ def test_kinds_key_blocking_and_units() -> None:
     assert props["threadSize"]["kinds"] == props["material"]["kinds"] == ["equals"]
     assert (props["threadSize"]["key"], props["threadSize"]["blocking"]) == (True, True)
     assert (props["length"]["key"], props["length"]["blocking"]) == (True, False)
-    assert (props["strengthGrade"]["key"], props["strengthGrade"]["blocking"]) == (False, False)
+    assert (props["strengthGrade"]["key"], props["strengthGrade"]["blocking"]) == (True, False)  # KAN-131
+    assert (props["widthAcrossFlats"]["key"], props["widthAcrossFlats"]["blocking"]) == (False, False)
 
 
 def test_concept_options_list_groups_first_then_selectable() -> None:
@@ -291,7 +292,7 @@ def criteria(settings: Settings, *crits: Any, class_code: str = "Bolt") -> list[
 
 
 def test_score_weights_key_and_non_key(settings: Settings) -> None:
-    cs = criteria(settings, eq("threadSize", "M8"), eq("strengthGrade", "A2-70"))
+    cs = criteria(settings, eq("threadSize", "M8"), eq("widthAcrossFlats", "13"))  # 핵심 + 비핵심
     cfg = settings.part_search
     assert ps.score(BASE, "HexBolt", cs, [True, True], cfg=cfg) == 1.0
     assert ps.score(BASE, "HexBolt", cs, [True, False], cfg=cfg) == 0.6667  # 1 / 1.5
@@ -300,14 +301,14 @@ def test_score_weights_key_and_non_key(settings: Settings) -> None:
 
 
 def test_keep_all_needs_every_hit(settings: Settings) -> None:
-    cs = criteria(settings, eq("threadSize", "M8"), eq("strengthGrade", "A2-70"))
+    cs = criteria(settings, eq("threadSize", "M8"), eq("widthAcrossFlats", "13"))
     cfg = settings.part_search
     assert ps.keep("all", "HexBolt", cs, [True, True], 1.0, cfg=cfg)
     assert not ps.keep("all", "HexBolt", cs, [True, None], 0.6667, cfg=cfg)
 
 
 def test_similar_threshold_is_inclusive(settings: Settings) -> None:
-    cs = criteria(settings, eq("threadSize", "M8"), eq("strengthGrade", "A2-70"))
+    cs = criteria(settings, eq("threadSize", "M8"), eq("widthAcrossFlats", "13"))
     assert ps.keep("similar", "HexBolt", cs, [True, False], 0.6667, cfg=with_search(settings, similar_min_score=0.6667).part_search)
     assert not ps.keep("similar", "HexBolt", cs, [True, False], 0.6667,
                        cfg=with_search(settings, similar_min_score=0.6668).part_search)
@@ -333,12 +334,12 @@ def test_zero_weight_sum(settings: Settings) -> None:
 def test_non_key_condition_only_reorders_in_similar(settings: Settings) -> None:
     """PS7 예시: 블로킹 + 비핵심 조건을 similar로 찾으면 비핵심이 어긋나거나 없는 품목도 0.667로 남고 뒤로 간다."""
     repo = memory_repo(SEARCH)
-    crits = [eq("threadSize", "M8"), eq("strengthGrade", "A2-70")]
+    crits = [eq("threadSize", "M8"), eq("flangeDiameter", "17")]  # 비핵심은 플랜지 지름(강도 등급은 KAN-131부터 핵심)
     similar = ps.search(SEARCH, repo, request("Bolt", crits, "similar"), settings)
     assert [(i["part_no"], i["score"]) for i in similar.items] == [
-        ("T-B2", 1.0), ("T-B3", 1.0), ("T-B1", 1.0), ("T-B6", 0.6667)]  # m8(T-B4)·M10(T-B5)은 블로킹 불일치
+        ("T-B3", 1.0), ("T-B2", 0.6667), ("T-B1", 0.6667), ("T-B6", 0.6667)]  # m8(T-B4)·M10(T-B5)은 블로킹 불일치
     exact = ps.search(SEARCH, repo, request("Bolt", crits, "all"), settings)
-    assert [i["part_no"] for i in exact.items] == ["T-B2", "T-B3", "T-B1"] and {i["score"] for i in exact.items} == {1.0}
+    assert [i["part_no"] for i in exact.items] == ["T-B3"] and {i["score"] for i in exact.items} == {1.0}
 
 
 # ---------------------------------------------------------------------------- 정렬(PS12)
@@ -353,7 +354,7 @@ def test_sort_by_score_then_newest_with_missing_time_last_then_part_no() -> None
 
 def test_rounded_scores_tie_and_fall_back_to_time(settings: Settings) -> None:
     cfg = with_search(settings, round_digits=1).part_search
-    cs = criteria(settings, eq("threadSize", "M8"), eq("strengthGrade", "A2-70"), eq("widthAcrossFlats", "13"))
+    cs = criteria(settings, eq("threadSize", "M8"), eq("widthAcrossFlats", "13"), eq("flangeDiameter", "17"))
     a = ps.score(BASE, "HexBolt", cs, [True, True, False], cfg=cfg)  # 1.5/2 = 0.75 → 0.8
     b = ps.score(BASE, "HexBolt", cs, [True, False, True], cfg=cfg)  # 같은 0.75
     assert a == b

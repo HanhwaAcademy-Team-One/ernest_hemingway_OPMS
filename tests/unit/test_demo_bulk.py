@@ -42,7 +42,7 @@ NORMAL = {
     "B01_new_hex_bolts_clean.csv": 50,
     "B02_variants_and_duplicates.xlsx": 46,
     "B03_rule_warnings_and_errors.pdf": 45,
-    "B04_nuts_pitch_and_pairs.csv": 44,
+    "B04_nuts_pitch_and_pairs.csv": 46,  # KAN-131: 강도 등급이 핵심 속성이 되어 신규 너트 후보가 늘었다
     "B05_washers_units_and_tooth.xlsx": 46,
     "B06_supplier_part_numbers.xlsx": 49,
     "B07_unknown_classes_proposal.md": 48,

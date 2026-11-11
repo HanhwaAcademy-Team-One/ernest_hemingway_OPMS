@@ -67,7 +67,7 @@ def test_class_navigation() -> None:
 
 def test_key_properties_and_blocking_key() -> None:
     kps = BASE.key_properties("HexBolt")
-    assert [k["prop_key"] for k in kps] == ["threadSize", "length", "material", "surfaceTreatment", "pitch"]
+    assert [k["prop_key"] for k in kps] == ["threadSize", "length", "material", "surfaceTreatment", "pitch", "strengthGrade"]
     assert kps[1] == {"prop_key": "length", "blocking": False, "weight": 1.0, "tolerance": 0.2,
                       "tolerance_type": "absolute"}
     assert BASE.blocking_key("HexBolt", B10234) == "Bolt|threadSize=M8"
@@ -76,8 +76,8 @@ def test_key_properties_and_blocking_key() -> None:
 
 
 def test_part_label() -> None:
-    assert BASE.part_label("HexBolt", B10234) == "육각볼트 M8 30mm SUS304 아연도금 1.25mm"
-    assert BASE.part_label("HexFlangeBolt", {**B10234, "length": 24.89}) == "육각플랜지볼트 M8 24.89mm SUS304 아연도금 1.25mm"
+    assert BASE.part_label("HexBolt", B10234) == "육각볼트 M8 30mm SUS304 아연도금 1.25mm A2-70"
+    assert BASE.part_label("HexFlangeBolt", {**B10234, "length": 24.89}) == "육각플랜지볼트 M8 24.89mm SUS304 아연도금 1.25mm A2-70"
     assert BASE.part_label("HexBolt", {"threadSize": "M8"}) == "육각볼트 M8"  # 값이 없는 속성은 건너뛴다
 
 
@@ -231,7 +231,7 @@ def test_new_class_needs_no_code_change(tmp_path: Path) -> None:
     compiled = compile_dir(src)
     assert compiled.family_root("SocketBolt") == "Bolt"
     assert [k["prop_key"] for k in compiled.key_properties("SocketBolt")] == [
-        "threadSize", "length", "material", "surfaceTreatment", "pitch"]
+        "threadSize", "length", "material", "surfaceTreatment", "pitch", "strengthGrade"]
     assert {s["prop_key"] for s in compiled.property_specs("SocketBolt") if s["required"]} == {
         "threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch", "threadDirection"}
     assert "렌치볼트" in compiled.classes["SocketBolt"].terms

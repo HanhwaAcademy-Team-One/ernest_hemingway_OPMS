@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.15.0"  # 짝(mates_with)·분류 특성·대체 규칙(0.13.0) + 부품 관계 matesWith·나사 방향(KAN-126, 0.14.0) + 소켓 헤드 캡 볼트 SocketHeadBolt(PDM 시연, 0.15.0)
+    assert compiled.version == "0.16.0"  # 볼트·너트 핵심 속성에 강도 등급(KAN-131). 0.15.0은 소켓 헤드 캡 볼트
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 
@@ -142,7 +142,8 @@ def test_family_root_and_inherited_key_properties() -> None:
     for code in ("HexBolt", "HexFlangeBolt"):
         cls = compiled.classes[code]
         assert cls.family_root == "Bolt"
-        assert [kp.prop for kp in cls.key_properties] == ["threadSize", "length", "material", "surfaceTreatment", "pitch"]
+        assert [kp.prop for kp in cls.key_properties] == ["threadSize", "length", "material", "surfaceTreatment", "pitch",
+                                                          "strengthGrade"]
     assert compiled.classes["Fastener"].family_root is None
     assert compiled.classes["HexBolt"].path == ["MechanicalPart", "Fastener", "Bolt", "HexBolt"]
 

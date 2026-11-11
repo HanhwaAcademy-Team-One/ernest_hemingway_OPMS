@@ -680,7 +680,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 - 재개 값은 `ReviewDecisionIn`으로 검증한다. action이 `resume_actions`에 없거나, `edits`의 키가 `property_specs`에 없거나, `set_class`의 클래스가 현재 규칙 버전에서 리프가 아니거나(CR-003), `review_round`가 현재 라운드와 다르면 반영하지 않고 `invalid_decision`(error)을 남겨 다시 멈춘다. 웹 API는 이 경우를 그래프에 넣기 전에 409 `STALE_ROUND`로 먼저 거른다(9.2절).
 - `edits`는 `overrides`에 키 단위로 병합되며 근거는 `methods=["human"]`, `confidence=1.0`, `raw_text`·`block_id`는 기존 추출값의 것을 유지한다. 값 `null`은 "근거 부족으로 값을 두지 않음"(`presence=not_found`)이다. '해당 없음'은 사람이 그 체계의 `is_none` 개념을 직접 고른다(원문의 '해당 없음'은 추출 규칙대로 `stated_none`).
 - confirmed 후보가 있으면 approve에는 confirmed 품번으로의 `link_to`가 필요하다. 신규 등록은 금지이며, `link_to` 없이 승인하면 reserve가 `duplicate_unresolved`로 되돌린다. suspected 후보만 있으면 신규 등록할 수 있다. 협력사 품번이 이미 다른 품번에 연결돼 있으면 그 품번 말고는 연결할 수 없다(`supplier_part_taken`).
-- 담당자가 "핵심 속성은 같지만 다른 부품"이라고 판단하면(예: P-00000000001와 강도 등급만 다른 A4-80) 그 건은 reject하고 사유를 남긴다. 이것은 온톨로지의 핵심 속성이 부품을 구분하기에 부족하다는 신호이므로, 구분 속성을 `key_properties`에 추가하는 규칙 변경(PR → version 올림 → sync) 뒤 다시 등록한다. edit로 핵심 속성 값을 바꿔 confirmed를 피하는 것은 우회이므로 하지 않는다(edit는 문서 값의 교정에만 쓴다).
+- 담당자가 "핵심 속성은 같지만 다른 부품"이라고 판단하면(예: 강도 등급이 핵심 속성이 되기 전에는 P-00000000001와 강도 등급만 다른 A4-80이 이 경우였고, KAN-131에서 강도 등급을 볼트·너트 핵심 속성에 더했다(DECISIONS D40)) 그 건은 reject하고 사유를 남긴다. 이것은 온톨로지의 핵심 속성이 부품을 구분하기에 부족하다는 신호이므로, 구분 속성을 `key_properties`에 추가하는 규칙 변경(PR → version 올림 → sync) 뒤 다시 등록한다. edit로 핵심 속성 값을 바꿔 confirmed를 피하는 것은 우회이므로 하지 않는다(edit는 문서 값의 교정에만 쓴다).
 - reserve·register에서 되돌아온 건의 payload에는 되돌아온 이유(그 단계 이슈)가 보이고, 재개하면 그 이슈는 비워진다(6절 무효화 표). 이 이슈들은 `feedback`이라 `approve_blockers`에 들어가지 않으므로 승인 버튼은 켜져 있다. 담당자가 원인(연결 대상 등)을 고쳐 다시 승인하면 두 노드가 다시 검사한다. 계약에 안 맞는 재개 값으로 생긴 `invalid_decision`도 같다: State는 그대로이고, 그 전에 승인할 수 있던 건은 여전히 승인할 수 있다.
 - `review` 노드는 `interrupt()` 앞에서 DB에 쓰지 않는다. 검토 대기 기록은 `stage_review`가, payload 보관(`review_payload`)은 그래프를 돌린 쪽이 한다.
 - 검토 중 같은 부품이 먼저 등록돼 신규 등록이 `stale`로 되돌아오면, 다음 payload에는 `duplicate_appeared`(register 단계)와 새로 계산한 `duplicates`가 함께 보인다.
@@ -918,6 +918,7 @@ classes:
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
       - {prop: pitch, weight: 1}
+      - {prop: strengthGrade, weight: 1}   # 강도 등급이 다르면 다른 부품이다(KAN-131). 나비볼트처럼 등급이 없으면 확정하지 않는다
   HexBolt:
     parent: Bolt
     label: {ko: 육각볼트, en: Hex bolt}
@@ -944,6 +945,7 @@ classes:
       - {prop: pitch, weight: 1}
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
+      - {prop: strengthGrade, weight: 1}   # 강도 등급이 다르면 다른 부품이다(KAN-131)
   HexNut:
     parent: Nut
     label: {ko: 육각너트, en: Hex nut}
@@ -1059,6 +1061,7 @@ constraints:
     material:         {required: true}
     surfaceTreatment: {required: true}
     pitch:            {required: true}
+    strengthGrade:    {required: false}   # 핵심 속성이라 계열 뿌리에 둔다(L6). 필수 여부는 하위 클래스가 정한다
   HexBolt:
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}

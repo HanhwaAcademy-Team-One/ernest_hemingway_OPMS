@@ -729,8 +729,9 @@ cases:
       skill_ids: [ontology_rules]
       outcome: found
       facts_substring: ["threadSize", "length", "material", "pitch", "surfaceTreatment", "threadDirection"]
-      facts_absent: ["strengthGrade"]
-    basis: ["ontology/constraints.yaml: Bolt 필수 속성 6개(나사 방향 threadDirection 포함, KAN-126). strengthGrade는 하위 클래스 HexBolt에서 필수가 되므로 Bolt 답에는 없다"]
+      facts_contain: ["길이 (length), 재질 (material), 피치 (pitch), 표면처리 (surfaceTreatment), 나사 방향 (threadDirection), 나사 규격 (threadSize)"]
+    basis: ["ontology/constraints.yaml: Bolt 필수 속성 6개(나사 방향 threadDirection 포함, KAN-126). strengthGrade는 하위 클래스 HexBolt에서 필수가 되므로 Bolt의 필수 속성 값에는 없다",
+            "KAN-131: strengthGrade가 Bolt의 핵심 속성이 되어 Bolt에 선택(required: false)으로 선언되므로 답의 선택·핵심 속성에는 나온다"]
 
   - id: onto-rules-material-values
     questions: ["HexBolt 재질에는 어떤 값을 쓸 수 있어?"]

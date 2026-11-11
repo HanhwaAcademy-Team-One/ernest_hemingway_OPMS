@@ -103,7 +103,7 @@ def test_suppliers_classes_and_seed_parts(api: Api) -> None:
     assert paged.total == 3 and len(paged.items) == 1
 
     part = PartView.model_validate(api.client.get("/api/v1/parts/P-00000000001").json())
-    assert part.label == "육각볼트 M8 30mm SUS304 아연도금 1.25mm" and part.path_labels[-1] == "육각볼트"
+    assert part.label == "육각볼트 M8 30mm SUS304 아연도금 1.25mm A2-70" and part.path_labels[-1] == "육각볼트"
     assert [(s.supplier, s.supplier_part_no, s.source) for s in part.supplier_parts] == [("SupplierB", "HB-0830", "seed")]
     assert part.origin == "seed"  # 서버가 준 출처(CR-002 D10). 화면은 이 값으로 문구만 고른다
     length = next(v for v in part.values if v.prop_key == "length")
