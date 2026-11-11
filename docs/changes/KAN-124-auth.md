@@ -18,7 +18,7 @@
 | 계정 | 운영 백엔드는 **운영 DB 표 `auth_account`**(이름은 대소문자 무시 고유). 데모 백엔드(`REGISTRY_BACKEND=gold`)는 운영 DB가 임시 폴더라 git 밖 JSON 파일(`AUTH_USERS_FILE`, 0600). 고르는 곳은 `context.account_source` 하나이고 서버와 CLI가 같이 쓴다. 공개 가입 없음. `registry auth add-user·passwd·disable·enable·list·import-file` | `auth.py`, `stores/auth_store.py`, `context.py`, `cli_auth.py` |
 | 비밀번호 | 표준 라이브러리 `hashlib.scrypt`(N=2^17, r=8, p=1, OWASP 권고). 해시 문자열에 파라미터를 적는다 | `auth.py` |
 | 세션 | **운영 DB 표 `auth_session`**(서버를 다시 켜도 로그인 유지). 토큰은 `secrets.token_urlsafe(32)`, 표에는 SHA-256만. 유휴 60분·절대 8시간. 마지막 사용 시각은 60초(`session_touch_seconds`)에 한 번만 쓴다(요청마다 쓰기 잠금을 잡지 않게, 유휴 만료가 최대 1분 일찍 걸릴 수 있다). 계정 하나의 세션은 20개(`max_sessions_per_account`)까지, 넘으면 그 계정의 가장 오래 쓰지 않은 것부터 지운다(다른 계정은 밀어내지 못한다). 비밀번호를 바꾸거나 계정을 끄면 CLI가 그 계정의 세션을 지우고, 해시 지문 검사도 끊는다. 같은 브라우저가 다시 로그인하면 예전 세션을 지운다. 만료된 세션은 다음 로그인 때 지운다 | `stores/auth_store.py`, `routes_auth.py` |
-| 쿠키 | `__Host-opms_session`, HttpOnly, Secure, SameSite=Strict, Path=/ | `api/routes_auth.py` |
+| 쿠키 | HTTPS 요청이면 `__Host-opms_session` + Secure, HTTP 요청이면 `opms_session`(Secure 없음, 11/11 HTTP 배포 대비). 둘 다 HttpOnly, SameSite=Strict, Path=/. 이름이 달라 HTTP 쿠키는 HTTPS 요청에서 읽지 않는다. 설정 스위치 없음 | `api/auth_guard.py`(session_cookie), `api/routes_auth.py` |
 | CSRF | 따로 토큰을 두지 않는다. SameSite=Strict + 기존 요청 출처 검사(BUG-006, `api/guards.py`) | — |
 | 시도 제한 | **꺼 둠(11/11 사용자 결정)**: 같은 와이파이의 한 사람이 일부러 틀려 모두의 새 로그인을 막는 일을 없앤다. 장치(해시 계산 전 확인, (이름, 주소)·이름 전체·주소 전체 세 키)는 남기고 값만 100만 회로 둬 닿지 않는다. 다시 켜려면 settings 값을 예전(5·50·30, 10분)으로. 동시 로그인 계산 2개(넘으면 429, 기다리지 않음)와 로그인 본문 4KB는 그대로 | `auth.py`, `routes_auth.py`, settings |
 | 보호 범위 | 본문을 읽기 전 미들웨어(`LoginRequiredMiddleware`) + `/api/v1` 라우터 의존성(`require_user`) 이중. 새 경로도 저절로. `/api/health`·`/api/auth/login`만 공개. `/api/` 응답은 `Cache-Control: no-store` | `api/app.py`, `api/auth_guard.py` |
@@ -67,7 +67,8 @@
 - (11/11 시도 제한을 꺼서 아래 문제는 없어졌다) 계정 잠금 자체는 남는다: 한 주소에서 이름을 바꿔 가며 30번이면 그 주소가 10분 잠긴다(회사망 공용 주소면 같은 회사 사람도).
   실수가 아니라 **일부러** 하면 같은 와이파이의 한 사람이 그 와이파이의 새 로그인을 모두 막을 수 있다(11/10 재평가에서 재현).
   이미 로그인한 세션은 끊기지 않으므로 발표 PC는 미리 로그인해 둔다(deploy/README.md '발표 당일'). 상한·방식을 바꾸는 것은 팀 결정으로 남긴다
-- 로그인 화면은 HTTPS가 전제다. HTTP로 공개하지 않는다(쿠키가 Secure라 HTTP에서는 로그인이 유지되지 않는다)
+- (11/11 바꿈) HTTP로도 로그인된다: 요청이 HTTP면 Secure 없는 쿠키를 준다. 교육 팀플이라 HTTP로 배포할 가능성이 높다는 사용자 결정이다.
+  HTTP에서는 비밀번호·토큰이 평문이므로 공개 서버는 되도록 HTTPS로 연다(deploy/README.md 'HTTP로 배포할 때'). 실제 Chrome에서 비보안 출처(isSecureContext=false)로 로그인·새로 고침 유지를 확인했다
 - CSP 머리는 넣지 않았다(Google Fonts 등 기존 화면 호환 확인 필요)
 
 실제 서버(uvicorn, 데모 백엔드)에서 확인한 것: 로그인 없이 401, 틀린 비밀번호와 없는 계정이 같은 응답, 쿠키 속성,
@@ -102,6 +103,8 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
 - 11/11 오전: 사용자 결정으로 시도 횟수 제한을 껐다(settings `max_failures_*` 100만). 잠금 동작 시험은 예전 값(5·50·30)을 시험 설정으로 넣어 그대로 보고,
   운영 값으로 60번 틀려도 잠기지 않음을 새 시험이 본다. 기대값을 바꾼 시험: `test_operating_values_follow_owasp_scrypt_and_cookie_prefix`의
   '주소 상한 > 이름 상한'을 '세 상한 모두 닿을 수 없음'으로. 브랜치 이름을 `KAN-124-인증-DB-저장`으로 바꿨다
+- 11/11 오후: HTTP 배포 대비. 쿠키를 요청 scheme으로 고른다(HTTPS `__Host-`+Secure, HTTP 접두사 없음). 설정·계약 변경 없음.
+  시험 2개(HTTP 로그인 유지, HTTP·HTTPS 쿠키가 섞이지 않음). 같은 변경을 PR #42 브랜치에도 넣는다. 배포 때 할 일은 `PUBLIC_HOST` 한 줄
 - 로컬에서 띄우기(데모 백엔드): `REGISTRY_BACKEND=gold uv run registry auth add-user 이름 --role admin`(데모는 계정 파일에 쓴다)
   → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
   → `pnpm --dir web dev` → http://localhost:5173 (Chrome·Firefox는 localhost의 Secure 쿠키를 받는다. Safari는 확인 필요)

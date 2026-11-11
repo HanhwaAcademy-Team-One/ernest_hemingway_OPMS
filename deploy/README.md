@@ -3,6 +3,18 @@
 EC2 한 대에 Nginx(HTTPS) → FastAPI(127.0.0.1:8000) → PostgreSQL·Neo4j(127.0.0.1)로 올리는 절차다.
 설계와 이유는 `docs/changes/KAN-124-auth.md`.
 
+## HTTP로 배포할 때(HTTPS 없이)
+
+HTTPS 없이 `http://서버IP`로 열어도 로그인이 된다(11/11). 서버가 요청이 HTTP인지 HTTPS인지 보고 쿠키를 알아서 고른다:
+HTTPS면 `__Host-opms_session`(Secure), HTTP면 `opms_session`(Secure 없음). 따로 켤 설정은 없다.
+
+- **할 일은 하나**: `.env`에 `PUBLIC_HOST=서버IP`(또는 도메인, 포트·`http://` 없이). 없으면 요청 출처 검사가 모르는 주소라며 400 `INVALID_HOST`로 막는다.
+  잘못 적으면(포트를 붙이는 등) 서버가 시작할 때 바로 알려 준다
+- 이 경우 아래 '순서'의 2(인증서)·7(Nginx)은 건너뛰고 uvicorn을 `--host 0.0.0.0`으로 띄우거나 Nginx를 HTTP로만 둔다.
+  보안 그룹은 쓰는 포트만 연다(DB 포트는 열지 않는다)
+- **주의**: HTTP는 암호화가 없다. 같은 네트워크에서 비밀번호와 로그인 토큰을 엿볼 수 있고, 토큰을 훔치면 그 사람으로 승인·반려할 수 있다.
+  시연용 계정에는 다른 곳에서 쓰는 비밀번호를 쓰지 않고, 시연이 끝나면 `registry auth disable`로 끈다
+
 ## 검증 상태
 
 - **서버에서 검증하지 않았다.** 11/10 기준 시연 서버가 없다. 아래 순서와 `nginx.conf.example`은 설계에 맞춰 쓴 것이다.
