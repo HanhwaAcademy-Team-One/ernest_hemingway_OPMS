@@ -84,7 +84,7 @@ def test_required_is_decided_by_code(blocks: dict[str, Block], cfg: OntologyProp
     """blocking 속성·구분 속성은 true, 나머지는 LLM 값과 상관없이 false. LLM 값은 suggested_required로만 남는다(E32)."""
     raw = nut_output()
     raw["classes"][1]["distinguishing"] = ["widthAcrossFlats"]
-    raw["constraints"] += [{"class_code": "HexNut", "prop": "widthAcrossFlats", "is_required": False}]
+    raw["constraints"] += [{"class_code": "HexNut", "prop": "widthAcrossFlats", "is_required": False, "fixed_concept": None}]
     result = build(raw, blocks, cfg)
     got = {(c.class_code, c.prop): (c.required, c.suggested_required, c.reused) for c in result.draft.constraints}
     assert got == {
@@ -182,7 +182,7 @@ def test_sorting_is_deterministic(blocks: dict[str, Block], cfg: OntologyProposa
 def test_duplicates_keep_the_first(blocks: dict[str, Block], cfg: OntologyProposalSettings) -> None:
     raw = nut_output()
     raw["classes"].append({**raw["classes"][1], "label_ko": "두 번째"})
-    raw["constraints"].append({"class_code": "Nut", "prop": "threadSize", "is_required": False})
+    raw["constraints"].append({"class_code": "Nut", "prop": "threadSize", "is_required": False, "fixed_concept": None})
     result = build(raw, blocks, cfg)
     assert [c.label_ko for c in result.draft.classes if c.code == "HexNut"] == ["육각너트"]
     assert [c.suggested_required for c in result.draft.constraints if c.prop == "threadSize"] == [True]
@@ -277,7 +277,7 @@ def test_bad_property_concept_constraint_and_target_codes_are_rejected(blocks: d
     raw["concepts"] = [
         {"quote": sus, "scheme": "material\u3164", "code": "Steel", "pref_label": "강", "broader": None},
         {"quote": sus, "scheme": "material", "code": "Bronze", "pref_label": "청동", "broader": "Steel"}]
-    raw["constraints"].append({"class_code": "Nut", "prop": "x" * (MAX_CODE_LENGTH + 1), "is_required": False})
+    raw["constraints"].append({"class_code": "Nut", "prop": "x" * (MAX_CODE_LENGTH + 1), "is_required": False, "fixed_concept": None})
     result = build(raw, blocks, cfg)
     draft = result.draft
     assert draft.target_class is None and draft.properties == [] and draft.concepts == []
@@ -324,7 +324,7 @@ def test_key_properties_and_constraints_are_bounded(blocks: dict[str, Block], cf
     cap = len(BASE.properties) + cfg.max_new_properties  # 한 클래스가 쓸 수 있는 속성 수
     raw = nut_output()
     raw["classes"][0]["key_properties"] += [{"prop": f"p{i}", "blocking": False} for i in range(cap)]
-    raw["constraints"] += [{"class_code": "Nut", "prop": f"p{i}", "is_required": False}
+    raw["constraints"] += [{"class_code": "Nut", "prop": f"p{i}", "is_required": False, "fixed_concept": None}
                            for i in range(cfg.max_new_classes * cap)]
     result = build(raw, blocks, cfg)
     assert len(by_code(result)["Nut"].key_properties) == cap

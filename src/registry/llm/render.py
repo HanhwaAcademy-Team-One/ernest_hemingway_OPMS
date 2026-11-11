@@ -70,14 +70,15 @@ def property_specs_table(snapshot: CompiledOntology, specs: list[dict[str, Any]]
 
 
 def class_tree_table(snapshot: CompiledOntology) -> str:
-    """class_code | 상위 | 라벨 | 리프 | 계열 루트 | 핵심 속성 | 구분 속성 | 표기 | 정의. 루트부터 경로순.
-    핵심 속성은 계열 루트(key_properties를 둔 클래스)에만 적는다."""
+    """class_code | 상위 | 라벨 | 리프 | 계열 루트 | 핵심 속성 | 구분 속성 | 고정 값 | 표기 | 정의. 루트부터 경로순.
+    핵심 속성은 계열 루트(key_properties를 둔 클래스)에만 적는다. 고정 값은 유효(상속 포함) 값 `속성=개념 코드`(없으면 -)."""
     rows = []
     for code, cls in sorted(snapshot.classes.items(), key=lambda item: item[1].path):
         own_keys = cls.key_properties if cls.family_root == code else []
         keys = [f"{kp.prop}(blocking)" if kp.blocking else kp.prop for kp in own_keys]
         rows.append(" | ".join([code, cls.parent or "-", cls.label.get("ko") or code, "리프" if cls.leaf else "-",
                                 cls.family_root or "-", cell(keys), cell(cls.own_distinguishing),
+                                cell(f"{p}={v}" for p, v in snapshot.fixed_values(code).items()),
                                 cell(term_texts(snapshot, cls.terms)), cls.definition or "-"]))
     return "\n".join(rows)
 
