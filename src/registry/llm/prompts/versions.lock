@@ -1,7 +1,7 @@
 {
   "class_mapping": {
-    "version": "0.4.0",
-    "sha256": "3bfa6102416251019c3096c69f8500c66460bc09b046c4b2530830be54ec73d1"
+    "version": "0.5.0",
+    "sha256": "fd1f53d73a5354a6408cb2ba2adabbaf83d088d6a09d6c9c4de53bea58254ce4"
   },
   "extract": {
     "version": "0.3.1",
