@@ -74,7 +74,7 @@ def test_sync_builds_graph_and_is_idempotent(clean_neo4j: Neo4jClient, src: Path
     compiled = compile_dir(src)
     first = _sync(clean_neo4j, compiled)
     assert not first.unchanged and first.current_version is None
-    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 31  # 볼트 6 + 너트 5 + 와셔 5 + 상위 2(KAN-112·115·121, 볼트에 소켓 헤드 캡 볼트 PDM 시연) + 로봇 부품급 5(Cover·LocatingPin·ElectricalPart·Cable·Connector, 0.16.0) + 로봇 장비급·구조 8(Equipment·RobotArm·RobotController·OperatingDevice·TeachPendant·Assembly·JointModule·ToolIOModule, 0.17.0)
+    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 33  # 볼트 8 + 너트 5 + 와셔 5 + 상위 2(KAN-112·115·121, 볼트에 소켓 헤드 캡 볼트 PDM 시연, 버튼·접시 머리 볼트 0.20.0) + 로봇 부품급 5(Cover·LocatingPin·ElectricalPart·Cable·Connector, 0.16.0) + 로봇 장비급·구조 8(Equipment·RobotArm·RobotController·OperatingDevice·TeachPendant·Assembly·JointModule·ToolIOModule, 0.17.0)
     path = clean_neo4j.read(lambda tx: tx.run(
         "MATCH p = (:Class {code: 'HexBolt'})-[:SUBCLASS_OF*]->(:Class {code: 'MechanicalPart'}) "
         "RETURN [n IN nodes(p) | n.code] AS codes").single()["codes"])

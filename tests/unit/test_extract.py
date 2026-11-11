@@ -17,7 +17,7 @@ from tests.fakes import FakeLLM
 from tests.ontology_util import BASE
 
 SPECS = PROJECT_ROOT / "data" / "specs"
-HEXBOLT_KEYS = [s["prop_key"] for s in BASE.property_specs("HexBolt")]
+HEXBOLT_KEYS = [s["prop_key"] for s in BASE.property_specs("HexBolt") if s["prop_key"] not in BASE.fixed_values("HexBolt")]  # 고정 값(headType)은 묻지 않는다(0.20.0)
 
 
 def prop(key: str, value: str | None, raw: str | None, block_id: str | None = "b2", *, presence: Literal["stated", "stated_none", "not_found"] = "stated",

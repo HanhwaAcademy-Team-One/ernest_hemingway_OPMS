@@ -13,7 +13,7 @@ from registry.stores import fixed_value_migration as fvm
 from registry.stores.fixed_value_migration import (
     FixedValueRow, blocking_props, classify, plan_fixed_values, specs_of,
 )
-from tests.ontology_util import BASE, compile_dir, copy_head, edit_yaml, head_snapshot
+from tests.ontology_util import BASE, compile_dir, copy_head, edit_yaml, head_snapshot, no_fixed
 
 HEAD = head_snapshot()
 
@@ -59,8 +59,8 @@ def test_specs_follow_the_snapshot_not_class_names() -> None:
 
 
 def test_no_fixed_values_means_no_targets() -> None:
-    assert specs_of(BASE) == ([], [])
-    plan = plan_fixed_values(BASE, [], [], [])
+    assert specs_of(no_fixed(BASE)) == ([], [])  # 실제 ontology/(0.20.0)는 머리 모양을 고정하므로 고정 값을 지운 사본으로 본다
+    plan = plan_fixed_values(no_fixed(BASE), [], [], [])
     assert plan.changes == 0 and plan.classes == [] and plan.writable == []
     assert "고정 값이 있는 클래스 0개, 대상 품목 0건" in plan.lines()[0]
 

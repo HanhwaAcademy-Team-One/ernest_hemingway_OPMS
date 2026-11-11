@@ -48,11 +48,12 @@ def test_property_specs_put_key_properties_first_and_list_allowed_concepts() -> 
 
 
 def test_class_navigation() -> None:
-    assert BASE.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketHeadBolt", "WingBolt"]  # 손조임·나비(KAN-121), 소켓 헤드(PDM 시연)
+    assert BASE.descendants("Bolt") == ["Bolt", "ButtonHeadBolt", "CountersunkHeadBolt", "HandTightBolt", "HexBolt", "HexFlangeBolt",
+                                        "SocketHeadBolt", "WingBolt"]  # 손조임·나비(KAN-121), 소켓 헤드(PDM 시연), 버튼·접시 머리(0.20.0)
     assert BASE.family_root("HexFlangeBolt") == "Bolt"
     assert BASE.is_leaf("HexBolt") and not BASE.is_leaf("Bolt") and not BASE.is_leaf("Nope")
     assert [c["class_code"] for c in BASE.leaf_classes()] == [
-        "Cable", "Connector", "Cover", "FlatWasher", "HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "JointModule",
+        "ButtonHeadBolt", "Cable", "Connector", "CountersunkHeadBolt", "Cover", "FlatWasher", "HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "JointModule",
         "LocatingPin", "RobotArm", "RobotController", "SocketHeadBolt", "SpringWasher", "TeachPendant", "ToolIOModule",
         "ToothLockWasher", "WingBolt", "WingNut"]  # 케이블·커넥터·커버·위치 결정 핀(로봇 부품급, 0.16.0), 장비·모듈(0.17.0)
     assert BASE.descendants("Nut") == ["Nut", "HandTightNut", "HexFlangeNut", "HexNut",
@@ -237,7 +238,8 @@ def test_new_class_needs_no_code_change(tmp_path: Path) -> None:
     assert {s["prop_key"] for s in compiled.property_specs("SocketBolt") if s["required"]} == {
         "threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch", "threadDirection"}
     assert "렌치볼트" in compiled.classes["SocketBolt"].terms
-    assert compiled.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketBolt", "SocketHeadBolt", "WingBolt"]
+    assert compiled.descendants("Bolt") == ["Bolt", "ButtonHeadBolt", "CountersunkHeadBolt", "HandTightBolt", "HexBolt", "HexFlangeBolt",
+                                            "SocketBolt", "SocketHeadBolt", "WingBolt"]
 
 
 # ---------------------------------------------------------------- FileOntologySource

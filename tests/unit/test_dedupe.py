@@ -16,7 +16,7 @@ from registry.similarity import same_value, score_candidates
 from registry.state import PropValue
 from registry.stores.memory_product_repo import InMemoryProductRepo
 from tests.conftest import part_no_format
-from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, set_version
+from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, no_fixed, set_version
 
 SEED_DIR = PROJECT_ROOT / "data" / "seed"
 B10234 = {"threadSize": "M8", "length": 30, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
@@ -62,11 +62,24 @@ def test_exact_key_props_are_confirmed_with_seed_part_values(ctx: RegistryContex
     assert issue_codes(out) == ["duplicate_confirmed"]
 
 
+def no_fixed_ctx(ctx: RegistryContext) -> RegistryContext:
+    """실제 ontology/가 머리 모양을 고정한 0.20.0부터, 고정 값이 없을 때(계열 전체가 후보 범위)의 동작을 보는 ctx."""
+    legacy = no_fixed(BASE)
+    return dataclasses.replace(ctx, ontology=FakeOntologySource(current=legacy.version, versions={legacy.version: legacy}))
+
+
 def test_sibling_class_parts_are_candidates(ctx: RegistryContext) -> None:
-    out = run(ctx, values())
+    """고정 값이 없는 온톨로지에서는 같은 계열의 다른 클래스 품목도 후보다(실제 ontology/는 머리 모양이 달라 후보가 아니다)."""
+    out = run(no_fixed_ctx(ctx), values())
     flange = next(d for d in out["duplicates"] if d["part_no"] == "P-00000000003")
     assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.8
     assert flange["matched"]["length"] is False and flange["conflicts"]["length"] == {"doc": 30.0, "part": 25}
+
+
+def test_other_head_class_parts_are_not_candidates_in_the_real_ontology(ctx: RegistryContext) -> None:
+    """0.20.0: HexBolt(Hex)의 후보에 HexFlangeBolt(HexFlange) 품목이 없다. 같은 규격이어도 머리가 다른 부품이다."""
+    out = run(ctx, values())
+    assert [d["part_no"] for d in out["duplicates"]] == ["P-00000000001"]
 
 
 def test_null_key_value_leaves_the_denominator_and_caps(ctx: RegistryContext) -> None:
@@ -263,10 +276,12 @@ def test_memory_repo_reads_the_seed() -> None:
 def test_dedupe_scope_cases() -> None:
     from registry.similarity import DedupeScope, dedupe_scope
 
-    family = BASE.dedupe_class_codes("HexBolt")  # 고정 값이 없으면 계열 전체(자신 먼저)
-    assert set(family) == set(BASE.descendants("Bolt")) and family[0] == "HexBolt"
-    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", family)
-    assert dedupe_scope(BASE, "HexBolt", values(threadSize=nv("threadSize", None))) == DedupeScope("Bolt", None, family)
+    legacy = no_fixed(BASE)
+    family = legacy.dedupe_class_codes("HexBolt")  # 고정 값이 없으면 계열 전체(자신 먼저)
+    assert set(family) == set(legacy.descendants("Bolt")) and family[0] == "HexBolt"
+    assert dedupe_scope(legacy, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", family)
+    assert dedupe_scope(legacy, "HexBolt", values(threadSize=nv("threadSize", None))) == DedupeScope("Bolt", None, family)
+    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", ["HexBolt"])  # 0.20.0: 머리 모양 Hex 고정
     assert dedupe_scope(BASE, None, values()) is None  # 클래스 없음
     assert dedupe_scope(BASE, "NoSuchClass", values()) is None  # family_root 없음
 
@@ -285,12 +300,13 @@ def test_dedupe_node_queries_with_the_shared_scope(ctx: RegistryContext) -> None
 
     products = ctx.products
     products.find_candidates = spy  # type: ignore[method-assign]
+    legacy = no_fixed(BASE)
     for normalized in (values(), values(threadSize=nv("threadSize", None))):
         seen.clear()
-        run(ctx, normalized)
-        found = dedupe_scope(BASE, "HexBolt", normalized)
+        run(no_fixed_ctx(ctx), normalized)
+        found = dedupe_scope(legacy, "HexBolt", normalized)
         assert found is not None and len(seen) == 1 and seen[0][1] == found.blocking_key
-        assert seen[0][0] == found.class_codes and set(seen[0][0]) == set(BASE.descendants(found.family_root))
+        assert seen[0][0] == found.class_codes and set(seen[0][0]) == set(legacy.descendants(found.family_root))
 
 
 @pytest.mark.parametrize("blank", ["-", "/", ".", " "])

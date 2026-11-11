@@ -19,7 +19,7 @@ from registry.nodes.normalize import normalize
 from registry.nodes.validate import validate
 from registry.state import PropValue
 from tests.fakes import FakeLLM
-from tests.ontology_util import BASE, FakeOntologySource, head_snapshot
+from tests.ontology_util import BASE, FakeOntologySource, head_snapshot, no_fixed
 
 HEAD = head_snapshot()
 HEAD_NOTE = "클래스 육각볼트의 고정 값"
@@ -218,6 +218,8 @@ def test_extract_retry_target_on_fixed_property_is_ignored(hctx: RegistryContext
 
 
 def test_extract_without_fixed_asks_everything(ctx: RegistryContext) -> None:
-    keys = [s["prop_key"] for s in BASE.property_specs("HexBolt")]
-    result = run_extract(ctx, BASE.version, {}, llm_out(*keys))
+    legacy = no_fixed(BASE)  # 실제 ontology/(0.20.0)는 머리 모양을 고정하므로 고정 값을 지운 사본으로 본다
+    legacy_ctx = dataclasses.replace(ctx, ontology=FakeOntologySource(current=legacy.version, versions={legacy.version: legacy}))
+    keys = [s["prop_key"] for s in legacy.property_specs("HexBolt")]
+    result = run_extract(legacy_ctx, legacy.version, {}, llm_out(*keys))
     assert list(result["extracted"]) == keys

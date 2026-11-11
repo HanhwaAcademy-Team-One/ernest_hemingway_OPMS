@@ -80,7 +80,7 @@ def test_scope_carries_dedupe_class_codes() -> None:
 def test_without_fixed_values_the_scope_is_the_whole_family() -> None:
     """고정 값이 없는 온톨로지(실제 ontology/와 같은 구성)에서는 지금과 같은 집합이다(순서는 비교하지 않는다)."""
     checked = 0
-    for snapshot in (BASE, no_fixed(HEAD)):
+    for snapshot in (no_fixed(BASE), no_fixed(HEAD)):
         for code in snapshot.classes:
             scope = dedupe_scope(snapshot, code, values())
             root = snapshot.family_root(code)
@@ -172,8 +172,9 @@ def register_state(repo: InMemoryProductRepo, class_code: str) -> dict[str, Any]
 def test_register_request_uses_the_dedupe_class_codes(ctx: RegistryContext) -> None:
     ctx = head_ctx(ctx, repo_with(HEAD))
     assert build_request(register_state(ctx.products, "SocketHeadBolt"), ctx, HEAD).class_codes == ["SocketHeadBolt"]  # type: ignore[arg-type]
-    request = build_request(register_state(ctx.products, "HexBolt"), ctx, BASE)  # type: ignore[arg-type]
-    assert set(request.class_codes) == set(BASE.descendants("Bolt")) and request.class_codes[0] == "HexBolt"
+    legacy = no_fixed(BASE)  # 실제 ontology/(0.20.0)는 머리 모양을 고정해 계열 전체가 아니므로 고정 값을 지운 사본으로 본다
+    request = build_request(register_state(ctx.products, "HexBolt"), ctx, legacy)  # type: ignore[arg-type]
+    assert set(request.class_codes) == set(legacy.descendants("Bolt")) and request.class_codes[0] == "HexBolt"
     assert request.lock_key == "Bolt|threadSize=M8"  # 잠금 키는 그대로다
 
 
@@ -195,7 +196,7 @@ def test_register_stays_stale_for_the_same_head(ctx: RegistryContext) -> None:
     assert issue["code"] == "duplicate_appeared" and issue["data"]["duplicates"][0]["part_no"] == "P-00000000002"
 
 
-@pytest.mark.parametrize("snapshot", [BASE, no_fixed(HEAD)], ids=["real-like", "head-without-fixed"])
+@pytest.mark.parametrize("snapshot", [no_fixed(BASE), no_fixed(HEAD)], ids=["real-like", "head-without-fixed"])
 def test_register_without_fixed_values_still_sees_the_sibling_class(ctx: RegistryContext, snapshot: CompiledOntology) -> None:
     """고정 값이 없으면 지금과 같다: 다른 클래스의 같은 규격은 confirmed가 못 되므로(class_capped) stale이 아니다."""
     repo = repo_with(snapshot, ("P-00000000009", "HexFlangeBolt", DIMS))

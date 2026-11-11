@@ -19,7 +19,7 @@ from registry.ontology.diff import FIXED_CHANGE, PartUsage, bump_of, diff_compil
 from registry.ontology.loader import graph_rows
 from registry.ontology.spec import SourceError
 from registry.proposals.check import source_of
-from tests.ontology_util import BASE, compile_dir, copy_head, edit_yaml, head_snapshot
+from tests.ontology_util import BASE, compile_dir, copy_head, edit_yaml, head_snapshot, legacy_snapshot, no_fixed
 
 HEAD = head_snapshot()
 
@@ -49,7 +49,8 @@ def _add_class(src: Path, code: str, parent: str) -> None:
 def test_head_fixture_compiles_without_errors_and_differs_from_base() -> None:
     assert HEAD.version == "0.3.1"
     assert HEAD.hash != BASE.hash
-    assert BASE.fixed_values("HexBolt") == {}  # 기존 픽스처는 그대로다
+    assert BASE.fixed_values("HexBolt") == {"headType": "Hex"}  # 실제 ontology/와 같은 기준 픽스처도 0.20.0부터 같은 고정 값을 가진다
+    assert no_fixed(BASE).fixed_values("HexBolt") == {}
 
 
 def test_head_fixture_values() -> None:
@@ -187,7 +188,7 @@ def test_graph_rows_carry_fixed_to_has_property() -> None:
     assert rows[("SocketHeadBolt", "headType")]["fixed"] == "Socket"
     assert "fixed" not in rows[("Bolt", "headType")]
     assert not any("fixed" in props for key, props in rows.items() if key[1] != "headType")
-    assert all("fixed" not in r["props"] for r in graph_rows(BASE)["has_property"])
+    assert all("fixed" not in r["props"] for r in graph_rows(legacy_snapshot())["has_property"])
 
 
 # ---------------------------------------------------------------- 스냅샷(H5)
@@ -256,16 +257,17 @@ def test_fixed_values_are_sorted_by_property_key(src: Path) -> None:
 
 
 def test_dedupe_class_codes_without_fixed_equals_descendants() -> None:
-    """고정 값이 없는 온톨로지(기존 픽스처)에서는 계열 전체다(회귀). 자신이 먼저, 나머지는 코드순이다."""
-    for code, cls in BASE.classes.items():
-        got = BASE.dedupe_class_codes(code)
+    """고정 값이 없는 온톨로지(기준 픽스처에서 고정 값만 지운 사본)에서는 계열 전체다(회귀). 자신이 먼저, 나머지는 코드순이다."""
+    base = no_fixed(BASE)
+    for code, cls in base.classes.items():
+        got = base.dedupe_class_codes(code)
         if cls.family_root is None:
             assert got == [code]
             continue
         assert got[0] == code
-        assert got == [code, *sorted(c for c in BASE.descendants(cls.family_root) if c != code)]
-        assert sorted(got) == sorted(BASE.descendants(cls.family_root))
-    assert BASE.dedupe_class_codes("Bolt") == BASE.descendants("Bolt")
+        assert got == [code, *sorted(c for c in base.descendants(cls.family_root) if c != code)]
+        assert sorted(got) == sorted(base.descendants(cls.family_root))
+    assert base.dedupe_class_codes("Bolt") == base.descendants("Bolt")
 
 
 def test_dedupe_class_codes_splits_by_fixed_values() -> None:
@@ -310,8 +312,8 @@ def _rows(diff_changes: list[Any], field: str) -> list[Any]:
 
 
 def test_new_head_ontology_over_base_is_minor_without_fixed_change_rows() -> None:
-    """속성·개념·클래스 추가와 없음→값(좁힘)은 minor다. 특수 행은 없다."""
-    diff = diff_compiled(BASE, HEAD)
+    """속성·개념·클래스 추가와 없음→값(좁힘)은 minor다. 특수 행은 없다. 기준은 고정 값이 없던 0.19.0 스냅샷이다(0.20.0이 반영된 BASE는 HEAD와 같은 고정 값을 이미 가진다)."""
+    diff = diff_compiled(legacy_snapshot(), HEAD)
     assert diff.level == "minor"
     assert _rows(diff.changes, FIXED_CHANGE) == []
     assert any(c.target == "Property:headType" and c.kind == "added" for c in diff.changes)
