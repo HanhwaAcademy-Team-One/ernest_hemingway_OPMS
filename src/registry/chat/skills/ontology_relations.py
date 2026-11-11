@@ -19,10 +19,12 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from registry.chat import form
 from registry.chat.errors import ChatSourceError
 from registry.chat.korean import particle
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, flatten_classes
+from registry.chat.skills.formtools import compact
 from registry.chat.skills.links import button_only
 from registry.chat.skills.ontology_graph import (
     NODE_KIND_LABELS, NODE_KINDS, RELATION_TYPE_LIST, Direction, Expansion, Node, NodeKind, PathSearch,
@@ -271,6 +273,7 @@ class _Run:
         self.class_sid = self.search_sid = ""  # 등록 부품 출처(쓸 때 만든다)
         self.class_counts: dict[str, int] | None = None
         self.search_calls = 0
+        self.limit_note: str | None = None  # 탐색 한도에 닿았을 때 사실 `탐색 한도`에 실은 문장(양식이 같은 문장을 인용한다)
 
     def _depth(self) -> tuple[int, bool]:
         """(따라갈 단계 수, 설정 상한으로 줄였는가). 주지 않으면 이웃 모드는 기본 단계(상한 안), 경로 모드는 상한(없으면 그래프 크기)."""
@@ -336,7 +339,7 @@ class _Run:
             return draft.finish("empty", f"{name}에서 {self.depth}단계 안에 이어진 항목을 찾지 못했어요{self._echo()}. "
                                          "연결이 없다는 뜻은 아니라서 관계 종류나 방향을 바꿔 다시 물어볼 수 있어요.")
         draft.fact("시작 항목", item_text(graph, start))
-        self._level_facts(found)
+        grouped = self._level_facts(found)
         steps = [s for level in found.levels for s in level]
         relation_count = len({s.edge.rel for s in steps})
         draft.fact("탐색 깊이", self._depth_text(len(found.levels)))
@@ -347,16 +350,30 @@ class _Run:
         self._instances([start])
         self._neighbor_table(found)
         scope = f"{len(found.levels)}단계 안에서 " if len(found.levels) > 1 else ""
-        return draft.finish(headline=f"{topic(name)} {scope}관계 {relation_count}종류로 {len(found.nodes)}개 항목과 연결돼요.")
+        detail = self._neighbor_detail(start, found, relation_count, grouped)
+        return draft.finish(headline=f"{topic(name)} {scope}관계 {relation_count}종류로 {len(found.nodes)}개 항목과 연결돼요.", detail=detail)
 
-    def _level_facts(self, found: Expansion) -> None:
+    def _level_facts(self, found: Expansion) -> list[list[tuple[str, str]]]:
+        """단계마다 (관계 이름, 항목들) 묶음을 사실로 싣고 같은 값을 돌려준다(양식이 쓴다)."""
+        out: list[list[tuple[str, str]]] = []
         for number, level in enumerate(found.levels, 1):
             groups: dict[tuple[str, bool], list[Step]] = {}
             for step in level:
                 groups.setdefault((step.edge.rel, step.reverse), []).append(step)
+            rows: list[tuple[str, str]] = []
             for steps in groups.values():
-                items = [self._item(step, number) for step in steps]
-                self.draft.fact(f"{number}단계 {self.graph.step_label(steps[0])}", joined(items, self.limit))
+                items = joined([self._item(step, number) for step in steps], self.limit)
+                self.draft.fact(f"{number}단계 {self.graph.step_label(steps[0])}", items)
+                rows.append((self.graph.step_label(steps[0]), items))
+            out.append(rows)
+        return out
+
+    def _neighbor_detail(self, start: Node, found: Expansion, relation_count: int, grouped: Sequence[Sequence[tuple[str, str]]]) -> list[str]:
+        """이웃 양식(KAN-130 S14): 연결 요약 -> 단계마다 관계 이름 줄 + 항목 줄. 항목 줄은 사실 `N단계 관계`의 값 그대로다."""
+        summary = [f"시작: {item_text(self.graph, start)}", f"연결된 항목 {len(found.nodes)}개 · 관계 {relation_count}종류",
+                   f"탐색 깊이: {self._depth_text(len(found.levels))}", self.limit_note or ""]
+        levels = [form.section(f"{number}단계", [form.item(label, items) for label, items in rows]) for number, rows in enumerate(grouped, 1)]
+        return compact([form.section("연결 요약", form.bullets(summary)), *levels])
 
     def _item(self, step: Step, level: int) -> str:
         text = node_text(self.graph, step.to)
@@ -400,7 +417,10 @@ class _Run:
         draft.table("연결 경로", ["경로", "단계 수", "경로 설명"], rows, more=search.more_paths)
         suffix = " 탐색 한도에 닿아 더 짧은 경로가 있을 수 있어요." if search.node_limit_hit else ""
         count = f"{search.total}개 찾았어요." if search.node_limit_hit else f"{search.total}개 있어요."
-        return draft.finish(headline=f"{a}에서 {b}까지 연결 경로가 {count}{suffix}")
+        info = [f"시작: {item_text(graph, start)}", f"끝: {item_text(graph, end)}", f"최단 경로 {search.total}개 · {search.length}단계",
+                f"앞 {len(search.paths)}개만 보여요(전체 {search.total}개)" if search.more_paths else "", self.limit_note or ""]
+        detail = compact([form.section(f"관계 경로 ({search.total}개)", [chain_text(graph, start, p) for p in search.paths]), form.section("연결 정보", form.bullets(info))])
+        return draft.finish(headline=f"{a}에서 {b}까지 연결 경로가 {count}{suffix}", detail=detail)
 
     def _no_path(self, a: str, b: str, search: PathSearch) -> str:
         why = f" 탐색할 항목이 상한({self.max_nodes}개)에 닿아 중간에 멈췄어요." if search.node_limit_hit else ""
@@ -426,7 +446,8 @@ class _Run:
 
     def _limit_facts(self, hit: bool, note: str = "더 있을 수 있어요") -> None:
         if hit:
-            self.draft.fact("탐색 한도", f"방문 항목이 상한({self.max_nodes}개)에 닿아 {note}")
+            self.limit_note = f"방문 항목이 상한({self.max_nodes}개)에 닿아 {note}"
+            self.draft.fact("탐색 한도", self.limit_note)
             self._warn_truncated()
 
     def _warn_truncated(self) -> None:
