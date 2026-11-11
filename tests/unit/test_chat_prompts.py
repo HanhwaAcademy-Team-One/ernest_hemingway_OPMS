@@ -22,8 +22,8 @@ from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
 CATALOG_MAX_CHARS = 30_000  # 스킬 25개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829, S5 뒤 29,995, 11/11 S7 part_mates 추가와 자동 title 제거 뒤 28,841). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
-PLAN_PROMPT_MAX_CHARS = 42_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183, 11/11 S5 part_extreme 추가 뒤 41,3xx. 의식적으로 40,000에서 올렸다. S7 part_mates 규칙 21·자동 title 제거 뒤 41,186)
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.12.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
+PLAN_PROMPT_MAX_CHARS = 42_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183, 11/11 S5 part_extreme 추가 뒤 41,3xx. 의식적으로 40,000에서 올렸다. S7 part_mates 규칙 21·자동 title 제거 뒤 41,186, KAN-130 S9 개관 호출 두 문장 뒤 41,282. 카탈로그는 그대로 28,841)
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.13.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금
@@ -273,3 +273,10 @@ def test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size() -> N
     messages = load_prompt("chat_plan").chat().format_messages(
         agent_name="마놀리", max_skills=5, question_json="[]", today_json="[]", history_json="[]", context_json="[]", catalog_json=catalog_json, errors_json="[]")
     assert len(catalog_json) <= CATALOG_MAX_CHARS and sum(len(str(m.content)) for m in messages) <= PLAN_PROMPT_MAX_CHARS
+
+
+def test_plan_prompt_teaches_the_mate_overview_call() -> None:
+    """KAN-130 S9: 기준 부품 없이 짝이 있는지만 물으면 part_mates에 term과 partner_term만 넣고 criteria는 뺀다(서버가 규격별 개관으로 답한다)."""
+    system = load_prompt("chat_plan").chat().messages[0].prompt.template.replace("{{", "{").replace("}}", "}")
+    for needed in ("짝을 이루는 와셔와 볼트가 있을까?", "term과 partner_term만 넣고 criteria는 뺀다"):
+        assert needed in system, needed
