@@ -327,6 +327,11 @@ class OpsRepo(Protocol):
         plan_state(CR-012 v1.4, A-11)를 주면 source_doc.plan_status가 그 값인 문서의 검토 건만."""
         ...
 
+    def count_documents_by_status(self) -> dict[str, int]:
+        """A-39(KAN-128). 상태 → 검토 건 수. list_documents(status=X)의 total과 같은 행을 한 문장(GROUP BY)으로 센다.
+        0건인 상태는 키가 없다."""
+        ...
+
     def oldest_uploaded(self, limit: int) -> list[ReviewTaskRecord]:
         """시작 대기(uploaded) 검토 건. 먼저 올린 문서부터 limit건(자동 시작, KAN-96). 같은 문서 안에서는 후보 번호 순
         (계획 전 행이 먼저, CR-012 M3). 분할 확인 대기(plan_status=proposed) 문서의 검토 건은 건너뛴다(v1.4)."""
@@ -1665,6 +1670,13 @@ class SqlOpsRepo:
                                             ReviewTaskRow.review_id.desc())
                              .offset((page - 1) * size).limit(size)).all()
         return [_task_record(task, doc_no) for task, doc_no in rows], total
+
+    def count_documents_by_status(self) -> dict[str, int]:
+        # list_documents의 총수와 같은 행(검토 건 ⋈ 문서)이어야 상태별 목록 total과 맞는다
+        query = (select(ReviewTaskRow.status, func.count()).select_from(ReviewTaskRow).join(SourceDocRow)
+                 .group_by(ReviewTaskRow.status))
+        with self.read_session() as s:
+            return {status: int(n) for status, n in s.execute(query).all()}
 
     def oldest_uploaded(self, limit: int) -> list[ReviewTaskRecord]:
         query = (select(ReviewTaskRow, SourceDocRow.doc_no).join(SourceDocRow)

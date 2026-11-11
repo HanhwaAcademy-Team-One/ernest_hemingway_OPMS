@@ -1,0 +1,29 @@
+{
+  "period": "all",
+  "recent_days": 30,
+  "total": 9,
+  "items": [
+    {
+      "reason": "KEY_PROPERTY_GAP",
+      "count": 4
+    },
+    {
+      "reason": "LOW_QUALITY",
+      "count": 2
+    },
+    {
+      "reason": "NOT_PART",
+      "count": 1
+    },
+    {
+      "reason": "DUPLICATE_DOC",
+      "count": 2
+    },
+    {
+      "reason": "OTHER",
+      "count": 0
+    }
+  ],
+  "unknown": 0,
+  "counted_at": "2026-11-10T05:20:00+00:00"
+}

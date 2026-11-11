@@ -612,6 +612,7 @@ OPS_DB_FILES: dict[str, frozenset[str]] = {
     "ops_db_migration.py": frozenset({"read_only_sqlite_engine", "migrate_ops_db"}),
     "job_store.py": frozenset(),  # CR-009 G20. 영속 작업 큐도 두 도우미로만 연다
     "agent_report_rows.py": frozenset(),  # CR-013 일치율 보고. read_session으로 읽기만 한다
+    "dashboard_rows.py": frozenset(),  # KAN-128 반려 사유 집계. read_session으로 읽기만 한다
 }
 FORBIDDEN_NAMES = frozenset({"Session", "_ReadOnlySession", "sessionmaker"})  # 호출하면 세션을 만든다
 FORBIDDEN_ATTRS = frozenset({"begin", "connect", "exec_driver_sql"})  # 정확히 이 이름만(begin_nested는 저장점이라 허용)

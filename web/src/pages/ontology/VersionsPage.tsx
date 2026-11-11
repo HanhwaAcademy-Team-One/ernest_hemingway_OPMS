@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { listOntologyVersions } from '../../api/client';
 import type { OntologyVersionPage } from '../../contract.gen';
 import { Button, ErrorBanner, PageHeader, asError, type ShownError } from '../../components/ui';
+import { TABLE_PAGE_SIZE } from '../../lib/paging';
 import { Badge, dash, diffPath, shortCommit, versionPath, when } from './common';
 
 const pageOf = (raw: string | null): number => {
@@ -23,7 +24,7 @@ export default function VersionsPage() {
   useEffect(() => {
     let live = true;
     setError(null);
-    listOntologyVersions({ page }) // A-29
+    listOntologyVersions({ page, size: TABLE_PAGE_SIZE }) // A-29
       .then((d) => { if (live) setData(d); })
       .catch((e: unknown) => { if (live) setError(asError(e)); });
     return () => { live = false; };
