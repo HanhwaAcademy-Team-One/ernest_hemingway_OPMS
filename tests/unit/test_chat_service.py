@@ -622,6 +622,18 @@ def test_demo_plan_skips_part_extreme_when_the_question_is_not_a_plain_extreme(q
 
 
 @pytest.mark.parametrize("question, expected", [
+    ("M8 규격을 가지는 체결부품 보여줘", [("parts_list", {"q": "M8", "class_code": "Fastener"})]),
+    ("체결 부품 목록 보여줘", [("parts_list", {"class_code": "Fastener"})]),
+    ("체결부품 몇 개야?", [("parts_list", {"class_code": "체결부품"})]),
+    ("M8 체결부품 몇 개야?", [("parts_list", {"q": "M8", "class_code": "체결부품"})]),
+])
+def test_demo_plan_routes_family_class_questions_to_parts_list(question: str, expected: list[tuple[str, dict[str, Any]]]) -> None:
+    """계열이 여럿인 상위 분류(체결부품)의 목록·개수는 parts_list로 간다. 규격 말은 검색어 q다(데모 문법은 criteria를 만들 수 없다). KAN-130 S10."""
+    plan = demo_plan(question)
+    assert plan.intent == "skills" and args_of(plan) == expected
+
+
+@pytest.mark.parametrize("question, expected", [
     ("P-00000000004랑 맞는 너트 알려줘", [("part_mates", {"part_no": "P-00000000004", "partner_term": "너트"})]),
     ("P-00000000001에 맞는 너트랑 와셔 알려줘", [("part_mates", {"part_no": "P-00000000001"})]),  # 짝 분류를 둘 말하면 정하지 않는다(모든 짝 분류)
     ("P-00000000003과 짝인 부품 알려줘", [("part_mates", {"part_no": "P-00000000003"})]),
