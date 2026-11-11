@@ -881,7 +881,7 @@ def _examine(ctx: SkillContext, onto: _Ontology, anchor: _Anchor, live: Sequence
 
 
 def _spec_title(onto: _Ontology, spec: _Spec, several_keys: bool) -> str:
-    """규격 섹션 제목. 규칙의 비교 속성(blocking)이 둘 이상이면 속성 이름을 붙인다."""
+    """규격 이름(표·짝인 이유가 쓴다). 규칙의 비교 속성(blocking)이 둘 이상이면 속성 이름을 붙인다."""
     return labelled(onto.prop_label(spec.key), spec.shown) if several_keys else spec.shown
 
 
@@ -895,7 +895,7 @@ def _overview_empty(onto: _Ontology, groups: Sequence[_Group], counts: Mapping[s
 
 def _overview(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _Anchor, groups: Sequence[_Group], counts: Mapping[str, int],
               args: PartMatesArgs) -> SkillResult:
-    """기준 부품 없이 짝을 물었을 때(term만 있고 규칙 속성 값이 여럿): 양쪽에 등록된 규격 중 짝이 있는 규격만 규격 섹션으로 보인다.
+    """기준 부품 없이 짝을 물었을 때(term만 있고 규칙 속성 값이 여럿): 양쪽에 등록된 규격 중 짝이 있는 규격만 분류별 섹션(규격 순 항목)으로 보인다.
     읽는 양은 규격 수(mates_overview_specs)와 규격마다 후보 수(mates_scan_parts)가 묶는다. 판정은 기준 모드와 같은 코드(judge)다."""
     shown_cap = ctx.mates_max_shown or ctx.max_rows
     spec_cap = min(ctx.mates_overview_specs or shown_cap, shown_cap)
@@ -920,7 +920,7 @@ def _overview(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _Anchor,
 
 def _overview_found(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _Anchor, live: Sequence[_Group],
                     specs: Mapping[tuple[str, str], Scalar], rows: Sequence[_Spec], item_cap: int, examined: int) -> SkillResult:
-    """개관의 found 결과: 사실·표(값 대조가 쓴다)와 규격 섹션·'짝인 이유'(상세 양식)."""
+    """개관의 found 결과: 사실·표(값 대조가 쓴다)와 분류별 섹션·'짝인 이유'(상세 양식)."""
     classes = 1 + len({side.group.search_code for spec in rows for side in spec.sides if side.fits})
     item_cap = max(1, min(item_cap, ctx.max_rows // (len(rows) * classes)))  # 표 행 상한 안에서(상세 양식의 항목이 표 값에 모두 있게)
     several = len({spec.key for spec in rows}) > 1
@@ -935,18 +935,19 @@ def _overview_found(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _A
             draft.fact(f"{onto.label(g.search_code)} 짝 규칙 설명", g.rule.message, rules_sid)
     table_rows: list[list[str]] = []
     shown: list[str] = []
-    blocks: list[str] = []
+    by_class: dict[str, _ClassBlock] = {anchor.label: _ClassBlock(anchor.label)}  # 기준 분류가 앞, 상대 분류가 뒤(처음 나온 순서)
     cut = False
     for spec in rows:
         title = _spec_title(onto, spec, several)
         props = tuple(dict.fromkeys(p for side in spec.sides for p in side.group.rule.props))
         draft.fact(f"{title} 맞는 {anchor.label} 수", len(spec.anchor_fits))
-        lines = _side_lines(onto, title, anchor.label, [(no, spec.anchor_views[no]) for no in spec.anchor_fits], props, item_cap, table_rows, shown)
+        by_class[anchor.label].add(onto, title, [(no, spec.anchor_views[no]) for no in spec.anchor_fits], props, item_cap, table_rows, shown)
         for side in (s for s in spec.sides if s.fits):
             draft.fact(f"{title} 맞는 {side.label} 수", len(side.fits))
-            lines += _side_lines(onto, title, side.label, [(no, side.views[no]) for no in side.fits], side.group.rule.props, item_cap, table_rows, shown)
+            block = by_class.setdefault(side.label, _ClassBlock(side.label))
+            block.add(onto, title, [(no, side.views[no]) for no in side.fits], side.group.rule.props, item_cap, table_rows, shown)
         cut = cut or len(spec.anchor_fits) > item_cap or any(len(s.fits) > item_cap for s in spec.sides)
-        blocks.append(section(title, lines))
+    blocks = [block.section(draft) for block in by_class.values() if block.total]
     draft.fact("온톨로지 버전", onto.view.version, rules_sid)
     draft.table("규격별 짝 부품", ["규격", "분류", "품번", "클래스", "속성"], table_rows, more=cut)
     blocks.append(_overview_reasons(onto, rows, several, len(specs), examined))
@@ -958,17 +959,31 @@ def _overview_found(draft: Draft, ctx: SkillContext, onto: _Ontology, anchor: _A
     return draft.finish(headline=headline, exact_link=False, detail=[b for b in blocks if b])
 
 
-def _side_lines(onto: _Ontology, title: str, label: str, parts: Sequence[tuple[str, PartView]], props: Sequence[str], cap: int,
-                table_rows: list[list[str]], shown: list[str]) -> list[str]:
-    """규격 섹션의 한 분류 몫: 품번 줄 + 설명 줄을 cap건까지, 나머지는 `{분류} 외 N건`. 보인 부품은 표 행과 품번 목록에도 쌓는다."""
-    lines: list[str] = []
-    for no, view in parts[:cap]:
-        lines.append(item(no, _describe(onto, view, props)))
-        table_rows.append([title, label, no, view.class_label, describe(_values_text(onto, view, props))])
-        shown.append(no)
-    if len(parts) > cap:
-        lines.append(f"{label} {more(len(parts) - cap)}")
-    return lines
+@dataclass
+class _ClassBlock:
+    """개관의 분류 섹션 하나(`■ 와셔 (3건)`): 규격 순으로 쌓은 항목 줄과 전체·보인 건수."""
+
+    label: str
+    lines: list[str] = field(default_factory=list)
+    total: int = 0
+    shown: int = 0
+
+    def add(self, onto: _Ontology, title: str, parts: Sequence[tuple[str, PartView]], props: Sequence[str], cap: int,
+            table_rows: list[list[str]], shown: list[str]) -> None:
+        """한 규격의 부품을 cap건까지 항목(품번 줄 + 설명 줄)으로 쌓는다. 보인 부품은 표 행과 품번 목록에도 쌓는다. 규격은 설명 줄 맨 앞(규칙 속성 값)에 보인다."""
+        self.total += len(parts)
+        for no, view in parts[:cap]:
+            self.lines.append(item(no, _describe(onto, view, props)))
+            table_rows.append([title, self.label, no, view.class_label, describe(_values_text(onto, view, props))])
+            shown.append(no)
+            self.shown += 1
+
+    def section(self, draft: Draft) -> str:
+        """`■ 와셔 (3건)` + 항목들 + `외 N건`(N = 전체 − 보인 수). 건수는 사실에도 싣는다(양식의 값이 사실에 모두 있게)."""
+        draft.fact(f"맞는 {self.label} 전체 수", self.total)
+        draft.fact(f"보인 {self.label} 수", self.shown)
+        rest = self.total - self.shown
+        return section(count_title(self.label, self.total), [*self.lines, *([more(rest)] if rest > 0 else [])])
 
 
 def _overview_reasons(onto: _Ontology, rows: Sequence[_Spec], several: bool, common: int, examined: int) -> str:
