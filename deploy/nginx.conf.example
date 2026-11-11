@@ -32,7 +32,9 @@ server {
 
     location /api/ {
         proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
+        # $host가 아니라 $http_host다: $host는 포트를 떼므로 80·443이 아닌 포트(예: 8080)로 열면 브라우저의 Origin(http://주소:8080)과
+        # 어긋나 로그인을 포함한 쓰기가 모두 403 FORBIDDEN_ORIGIN이 된다. 빼먹으면(기본값 127.0.0.1:8000) 마찬가지다
+        proxy_set_header Host $http_host;
         # uvicorn --proxy-headers가 이 값으로 scheme을 https로 바꿔야 같은 출처 비교(Origin)가 맞는다. 빠지면 쓰기가 모두 403
         proxy_set_header X-Forwarded-Proto $scheme;
         # 클라이언트가 보낸 X-Forwarded-For를 잇지 않고 덮어쓴다(로그인 시도 제한의 주소를 꾸며 내지 못하게)

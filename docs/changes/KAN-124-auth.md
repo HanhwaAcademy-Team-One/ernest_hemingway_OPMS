@@ -24,7 +24,7 @@
 | 보호 범위 | 본문을 읽기 전 미들웨어(`LoginRequiredMiddleware`) + `/api/v1` 라우터 의존성(`require_user`) 이중. 새 경로도 저절로. `/api/health`·`/api/auth/login`만 공개. `/api/` 응답은 `Cache-Control: no-store` | `api/app.py`, `api/auth_guard.py` |
 | 검토자 이름 | 본문에 `reviewer`가 있는 9개 경로 모두 `bind_reviewer`로 로그인 이름으로 바꾼다(계약 필드는 그대로) | 라우트 5곳 |
 | 역할 | admin·reviewer. 온톨로지 제안 판단(A-35)만 admin(아니면 403 `FORBIDDEN_ROLE`) | `routes_proposal_review.py` |
-| 개발 PC 로그인 끄기 | 환경 변수 `AUTH_DISABLED=1`(기본 꺼짐, settings.yaml이 아니라 각자 `.env`·명령줄). 켜면 쿠키 없이 모든 요청이 `local-dev`(admin)이고 검토자 이름도 그 이름. `uvicorn --reload`가 다시 뜰 때마다(메모리 세션이 사라져) 다시 로그인하는 불편을 없앤다. 배포 서버에서 못 켜게 두 겹: `PUBLIC_HOST`와 함께면 설정 검사가 시작을 막고, `PUBLIC_HOST`가 없으면 요청 출처 검사가 localhost·127.0.0.1 밖의 Host를 400으로 막는다. 시작할 때 경고 로그 | `config.py`, `api/deps.py`(auth_bypass), `api/auth_guard.py`(DEV_USER), `api/app.py` |
+| 개발 PC 로그인 끄기 | 환경 변수 `AUTH_DISABLED=1`(기본 꺼짐, settings.yaml이 아니라 각자 `.env`·명령줄). 켜면 **이 PC(루프백 주소)에서 온 요청**은 쿠키 없이 `local-dev`(admin)이고 검토자 이름도 그 이름. `uvicorn --reload`가 다시 뜰 때마다(메모리 세션이 사라져) 다시 로그인하는 불편을 없앤다. 다른 주소에서 온 요청은 켜져 있어도 평소처럼 로그인을 요구한다(11/11 보안 점검). 배포 서버에서 못 켜게: `PUBLIC_HOST`와 함께거나 `allowed_hosts`에 이 PC 밖의 이름이 있으면 설정 검사가 시작을 막는다. 시작할 때 경고 로그. 남는 구멍은 아래 '보안 점검(11/11)' | `config.py`, `api/deps.py`(auth_bypass), `api/auth_guard.py`(DEV_USER), `api/app.py` |
 | 배포 주소 | `PUBLIC_HOST` 환경 변수를 Host 허용 목록에 더한다(settings.yaml은 개발·배포 공용) | `config.py`, `guards.py` |
 | 웹 | `AuthGate`가 앱 전체를 감싼다. 401이면 로그인 화면, 로그아웃·만료 때 챗봇 대화·예전 이름을 지운다. 검토자 칸은 로그인 이름(읽기 전용). 왼쪽 아래 사용자 카드도 로그인 이름·역할 | `web/src/components/auth/*`, `client.ts`, `reviewerName.ts` |
 | 배포 | Nginx(HTTPS) → 127.0.0.1:8000, `--proxy-headers`. **서버에서 검증하지 않음** | `deploy/` |
@@ -45,7 +45,8 @@
   그래서 기존 테스트 수천 개가 통과한다는 것은 **로그인이 기존 기능을 깨지 않았다**는 뜻이고, 로그인 자체를 검증하는 것은 아래 두 파일뿐이다.
 - `tests/unit/test_auth_core.py`: 해시, 계정 파일, 만료, 시도 제한(가짜 시계)
 - `tests/unit/test_auth_api.py`: 모든 `/api/v1` 경로 401(라우트 목록에서 뽑음), 쿠키 속성, 실패 응답 동일, 429, 로그아웃 뒤 쿠키 재사용 거부,
-  admin 전용, **reviewer를 받는 모든 경로가 이름 고정을 거침**(새 경로가 빠뜨리면 실패), Nginx 뒤 HTTPS에서 쓰기 통과
+  admin 전용, **reviewer를 받는 모든 경로가 이름 고정을 거침**(새 경로가 빠뜨리면 실패), Nginx 뒤 HTTPS에서 쓰기 통과,
+  **공개 목록 밖의 모든 경로 401**(`/api/v1` 밖에 붙인 새 라우터도 잡는다), 깨진 계정 파일에서 401·시작 계속, 로그인 끄기는 이 PC에서 온 요청만
 - `web/src/test/auth.test.tsx`: 로그인 화면, 401 → 로그인, 로그아웃, 이름 고정
 
 ## 보안 점검(11/10)
@@ -71,6 +72,29 @@
 - (11/11 바꿈) HTTP로도 로그인된다: 요청이 HTTP면 Secure 없는 쿠키를 준다. 교육 팀플이라 HTTP로 배포할 가능성이 높다는 사용자 결정이다.
   HTTP에서는 비밀번호·토큰이 평문이므로 공개 서버는 되도록 HTTPS로 연다(deploy/README.md 'HTTP로 배포할 때')
 - CSP 머리는 넣지 않았다(Google Fonts 등 기존 화면 호환 확인 필요)
+
+## 보안 점검(11/11, 머지 전 다시)
+
+PR #52를 공격자 입장에서 다시 읽고 시험 클라이언트와 실제 uvicorn + Vite(데모 백엔드)로 확인했다.
+
+| 발견 | 확인한 것 | 조치 |
+|---|---|---|
+| 로그인 끄기(`AUTH_DISABLED`)의 둘째 방어가 Host 머리였다. Host는 보내는 쪽이 정한다 | 끄기를 켠 서버에 바깥 주소로 `Host: localhost`를 붙여 보내니 `/api/v1` 200, `me`가 `local-dev`(admin), 관리자 전용 쓰기도 통과(브라우저처럼 보내면 400) | 끄기는 요청을 보낸 주소가 루프백일 때만 적용(`auth_guard.from_this_pc`). Nginx가 `X-Forwarded-For`로 넘긴 바깥 요청도 바깥 주소로 보여 401. `allowed_hosts`에 바깥 이름이 있으면 시작 거부 |
+| 계정 파일이 JSON·UTF-8이 아니거나 읽을 권한이 없으면 `AccountFileError`가 아닌 예외가 났다 | `/api/v1`과 로그인이 500, 서버 시작 검사도 예외로 멈춤(문서의 '틀려도 시작은 계속한다'와 다름) | 읽기·해석 실패를 모두 `AccountFileError`로. 깨진 동안 401, 고치면 재시작 없이 복구, 깨진 파일로도 서버는 뜬다 |
+| '모든 경로 401' 시험이 `/api/v1/` 아래만 봤다 | 새 라우터를 `/api/v1` 묶음 밖에 붙이면 미들웨어·의존성 둘 다 걸리지 않고 시험도 지나간다 | 앱의 모든 경로를 훑어 공개 목록(`PUBLIC_ROUTES`)에 없는 것은 401인지 보는 시험 추가 |
+| Nginx 예시가 `Host $host`였다(`$host`는 포트를 뗀다) | 80·443이 아닌 포트로 열면 `Origin`과 어긋나 로그인부터 403 `FORBIDDEN_ORIGIN` | 예시를 `$http_host`로, 배포 문서에 이유 |
+| 계정 파일 권한 시험이 0600을 단언 | Windows의 `st_mode`는 읽기 전용 비트만 반영해 0o666이라 Windows 개발 PC에서 이 시험이 실패한다(Windows에서 돌려 보지는 못함, 파이썬 동작 근거) | POSIX에서만 단언. Windows에서는 0600이 적용되지 않고 계정 파일이 놓인 폴더의 접근 권한을 따른다 |
+
+확인하고 그대로 둔 것(고치려면 설계·설정 결정이 필요):
+- **잠금을 꺼도 새 로그인을 막을 수 있다.** 비밀번호를 틀리는 것으로는 아무도 잠기지 않지만, 로그인 요청을 계속 쏟아부으면 동시 계산 자리(`max_concurrent_logins: 2`)가 늘 차서 그동안 다른 사람의 로그인이 429다. 운영 scrypt 값으로 연결 6개가 쏟는 동안 맞는 비밀번호 20번이 모두 429였다(해시 한 번 0.26초). 잠금이 켜져 있을 때는 주소별 상한이 이런 요청을 자리 잡기 전에 걸렀다. 이미 로그인한 세션은 영향이 없다. 막으려면 주소별 동시 계산 상한 같은 장치가 필요하고, 같은 공인 주소(발표장 와이파이)를 쓰는 사람끼리는 그래도 서로 막을 수 있다
+- 로그인 끄기는 같은 PC의 프록시가 바깥 요청을 주소 표시 없이 넘기면 막지 못한다: 끄기를 켠 PC에서 Vite를 `--host`로 열거나(Vite 프록시는 Host를 `127.0.0.1:8000`으로 바꾸고 `X-Forwarded-For`를 붙이지 않는다) Nginx를 `proxy_pass`만으로 두면 바깥 요청이 이 PC에서 온 것으로 보인다. 끄기를 켠 채로는 화면·API를 바깥에 열지 않는다
+- Vite 개발 서버로 공개하면 로그인이 안 된다(위와 같은 Host 바꾸기로 로그인 POST가 403). 배포는 Nginx 한 주소로 한다(deploy/README.md)
+- `/docs`·`/openapi.json`은 uvicorn을 바깥에 바로 열면 로그인 없이 보인다(경로 목록·스키마뿐, 데이터 없음)
+- 한글 아이디의 조합형(NFC)·분해형(NFD)을 구분한다: 분해형으로 입력하면 401이고, CLI로 눈에 같은 이름의 계정을 둘 만들 수 있다(계정은 관리자만 만든다)
+- HTTP 배포에서는 쿠키 이름이 포트를 가리지 않는다: 같은 주소의 다른 포트에 뜬 서비스에도 `opms_session`이 간다. 개발 PC에서 서버 둘을 `localhost`의 다른 포트로 띄우면 한쪽에 로그인할 때 다른 쪽이 로그아웃된다
+
+실제 로그인으로 끝까지 돌려 본 것(시험의 '이름 고정을 거친다'가 아니라 운영 DB에 남은 값): 본문에 다른 이름을 넣어 보내도 반려·다시 확인·승인(등록까지) 이력, 제안 요청자, 분할 확인자, 제안 판단 기록이 모두 로그인 이름이었다.
+다른 열린 PR(#49·#50·#51·#53)과 가상 병합에서 충돌 없음, 그 PR들이 새 경로·reviewer 입력·직접 fetch를 더하지 않음을 확인했다.
 
 실제 서버(uvicorn, 데모 백엔드)에서 확인한 것: 로그인 없이 401, 틀린 비밀번호와 없는 계정이 같은 응답, 쿠키 속성,
 Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORBIDDEN_ORIGIN`, reviewer의 제안 판단 403, 로그아웃 뒤 같은 쿠키 401,
@@ -100,6 +124,9 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
 - 11/11 밤: 팀 밤샘 작업(--reload로 서버가 자주 다시 뜸)을 위해 개발 PC 전용 로그인 끄기(`AUTH_DISABLED`)를 더했다(사용자 요청).
   시험 5개(기본 꺼짐, 켜면 쿠키 없이 열림·검토자 이름 local-dev, PUBLIC_HOST와 함께면 시작 거부, 공인 주소 Host는 400).
   실제 uvicorn(데모 백엔드)으로 셋 다 확인. 백엔드 8,182 통과. 승인받은 범위('/api/v1 전체 로그인')를 개발 PC에서만 넓히는 것이라 PR 본문에 따로 적는다
+- 11/11 밤: 머지 전 보안 점검(위 '보안 점검(11/11)'). 수정 둘(로그인 끄기는 이 PC에서 온 요청만, 깨진 계정 파일은 닫힌 쪽으로)과 시험·문서 보완.
+  실제 uvicorn + Vite에서 확인: 끄기를 켠 채 Vite 경유 요청은 그대로 `local-dev`, `X-Forwarded-For`로 바깥 주소가 실린 요청은 401,
+  계정 파일을 깨뜨린 동안 401·고치면 재시작 없이 200, 깨진 파일로 시작해도 서버가 뜨고 `/api/v1`은 401
 - 남은 일: 팀 결정에 따라 PRD 웹 API 절(#web-api)에 로그인 API·검토자 이름 설명 반영, DECISIONS T7 갱신(제안만), 서버가 생기면 deploy/README.md '확인' 목록
 - 로컬에서 띄우기: `uv run registry auth add-user 이름 --role admin` → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
   → `pnpm --dir web dev` → http://localhost:5173 (개발 PC는 HTTP라 Secure 없는 `opms_session` 쿠키를 쓴다. Vite가 localhost에만 열려 127.0.0.1:5173으로는 닿지 않는다)
