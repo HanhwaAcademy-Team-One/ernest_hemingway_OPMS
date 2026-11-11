@@ -18,7 +18,7 @@ from registry.config import Settings
 from registry.contract_examples import nut_proposal, ontology_schema_small
 from registry.proposals.graph import build_graph
 from registry.ontology.diff import codes_of
-from tests.ontology_util import BASE, head_snapshot
+from tests.ontology_util import BASE, head_snapshot, legacy_snapshot
 from tests.unit.test_proposal_fixed import build as build_draft_from, head_constraint, new_leaf, output
 from tests.unit.test_proposal_graph import record
 
@@ -41,8 +41,15 @@ def test_schema_view_carries_fixed_from_the_snapshot() -> None:
 
 
 def test_schema_view_without_fixed_values_is_all_none() -> None:
-    view = schema_view(BASE)
+    view = schema_view(legacy_snapshot())  # 고정 값이 없던 0.19.0 스냅샷
     assert all(p.fixed is None for k in view.classes for p in k.properties)
+
+
+def test_schema_view_carries_only_the_fixed_values_of_the_real_ontology() -> None:
+    """0.20.0: 소켓·버튼·접시 머리 볼트만 머리 모양을 고정한다. 나머지 클래스의 속성은 모두 None이다."""
+    got = {(k.code, p.prop_key): p.fixed for k in schema_view(BASE).classes for p in k.properties if p.fixed is not None}
+    assert got == {("SocketHeadBolt", "headType"): "Socket", ("ButtonHeadBolt", "headType"): "Button",
+                   ("CountersunkHeadBolt", "headType"): "Countersunk"}
 
 
 def test_proposed_constraint_view_carries_fixed_and_defaults_to_none() -> None:
