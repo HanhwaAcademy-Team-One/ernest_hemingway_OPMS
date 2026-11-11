@@ -139,6 +139,26 @@ def test_seed_with_non_leaf_class_fails(seed: Path) -> None:
         plan_seed(BASE, seed)
 
 
+def test_from_seed_stamps_every_part_with_the_same_moment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """시드는 한 순간에 적재된 것으로 본다. now()가 호출마다 달라져도(느린 실행) 시드 부품의 created_at은 모두 같아서,
+    검색 정렬의 둘째 키(created_ms)가 같은 점수의 순서를 흔들지 않는다(CI에서 P-00000000001·003의 순서가 바뀌던 불안정 시험)."""
+    import datetime as dt
+
+    from registry.stores import memory_product_repo as mod
+
+    ticks = iter(range(10_000))
+
+    class _Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz: dt.tzinfo | None = None) -> _Clock:  # type: ignore[override]
+            return cls(2026, 11, 11, 9, 0, 0, tzinfo=tz) + dt.timedelta(milliseconds=3 * next(ticks))
+
+    monkeypatch.setattr(mod, "datetime", _Clock)
+    seeded = InMemoryProductRepo.from_seed(BASE, SEED_DIR, fmt=part_no_format())
+    stamps = {part.created_at for part in seeded.parts.values()}
+    assert len(seeded.parts) >= 2 and len(stamps) == 1
+
+
 def test_from_seed_uses_the_injected_part_no_format() -> None:
     """형식은 생성자로 받는다(CR-001). 다른 형식을 주면 그 형식으로 예약하고, 기본값은 없다(설정을 몰래 읽지 않는다)."""
     from registry.part_no import PartNoFormat
