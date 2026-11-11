@@ -20,7 +20,7 @@
 | U6 제안 | 완료·병합 | `9d7afd8`(병합 `5395003`) | `fixed_concept`·`ProposedConstraint.fixed`·후처리·apply·그래프, `ontology_proposal` **1.2.0** |
 | U7 계약·화면 | **진행 중**(다른 에이전트) | — | 계약 6 → 7, `contracts/`·`contract.gen.ts` 재생성, 화면 칸. 끝나면 PRD 9절 계열을 고친다 |
 | U8 마이그레이션 | 완료·병합 | `bf10049`(병합 `e7ce605`) | `registry migrate fixed-values [--apply] [--batch-size 500]`. `MIGRATE_ORDER` 밖 선택 단계. **어떤 DB에도 아직 실행하지 않았다** |
-| U9 온톨로지 내용 | **대기**(U7 뒤) | — | 0.20.0 내용, `tests/fixtures/ontology` 복사본, gold의 `headType` 키. 병합·`sync`·백필은 사람·관리자 |
+| U9 온톨로지 내용 | **완료·병합**(11/12) | — | 0.20.0 내용과 `tests/fixtures/ontology` 복사본. **사용자 결정(11/12): `headType`은 소켓·버튼·접시 머리 볼트(`SocketHeadBolt`·`ButtonHeadBolt`·`CountersunkHeadBolt`)만 고정하고 `Bolt` 속성으로 두지 않는다. 육각·플랜지·나비볼트는 고정을 달지 않는다(gold 기대값 수정 0: `Bolt.headType`이나 고정을 달면 normalize가 키를 늘려 gold 28건이 깨진다). `Wing` 개념은 만들어 두었고 고정은 gold 갱신과 함께 후속.** `map_class` 후보 상한 20 → 25(리프 21개). 병합·`sync`·백필은 사람·관리자 |
 | U10 문서 | 이 문서 11절·10절 체크리스트로 **일부 완료** | (이 커밋) | PRD·DECISIONS·CLAUDE.md '명령어' 한 항목. 계약 7과 U9 결과는 쓰지 않았다 |
 
 ## 승인이 필요한 변경 (CLAUDE.md '멈추고 물어볼 것')
