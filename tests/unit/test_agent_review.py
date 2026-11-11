@@ -23,9 +23,19 @@ def prop(key: str, value: Any = "x", *, presence: str = "stated", raw_text: str 
 
 def dup(part_no: str, verdict: str = "confirmed", score: float = 1.0, *, class_code: str = "HexBolt",
         via: str = "key_props", conflicts: dict[str, Any] | None = None,
-        matched: dict[str, bool | None] | None = None) -> dict[str, Any]:
+        matched: dict[str, bool | None] | None = None, **extra: Any) -> dict[str, Any]:
     return {"part_no": part_no, "class_code": class_code, "score": score, "verdict": verdict, "via": via,
-            "conflicts": conflicts or {}, "matched": dict.fromkeys(KEYS, True) if matched is None else matched}
+            "conflicts": conflicts or {}, "matched": dict.fromkeys(KEYS, True) if matched is None else matched, **extra}
+
+
+LENGTH_DIFFERS = {"length": {"doc": 20.0, "part": 30.0}}
+
+
+def different(part_no: str, conflicts: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]:
+    """다른 부품이라는 증거가 있는 의심 후보(CR-013-2): 상한 없음·핵심 속성 충돌."""
+    fields: dict[str, Any] = {"capped": False, "class_capped": False, "conflicts": conflicts or LENGTH_DIFFERS,
+                              "matched": {**dict.fromkeys(KEYS, True), "length": False}, **changes}
+    return dup(part_no, "suspected", 0.8, **fields)
 
 
 def issue(code: str, level: str = "warning", prop_key: str | None = None) -> dict[str, Any]:
@@ -74,6 +84,66 @@ def test_basis_marks_values_filled_by_convention() -> None:
     out = assess(payload(properties=props))
     assert out.verdict == "agent_approved"
     assert out.basis == [NEW_BASIS, "pitch 라벨: 관례로 채움"]
+
+
+# ---------------------------------------------------------------------------- 의심 후보가 모두 다른 부품(CR-013-2, D39)
+
+
+def test_new_part_when_the_only_suspected_candidate_differs_in_a_key_property() -> None:
+    out = assess(payload(duplicates=[different("P-9")]))
+    assert (out.verdict, out.link_to, out.reasons) == ("agent_approved", None, [])
+    assert out.basis == ["의심 후보 1건 모두 핵심 속성이 다름 → 신규 등록(P-9: length 라벨)"]
+
+
+def test_new_part_when_every_suspected_candidate_differs_and_basis_lists_each() -> None:
+    two = {"length": {"doc": 20.0, "part": 30.0}, "material": {"doc": "SUS304", "part": "SCM435"}}
+    out = assess(payload(duplicates=[different("P-9"), different("P-8", two)]))
+    assert (out.verdict, out.link_to) == ("agent_approved", None)
+    assert out.basis == ["의심 후보 2건 모두 핵심 속성이 다름 → 신규 등록(P-9: length 라벨; P-8: length 라벨, material 라벨)"]
+
+
+def test_conflict_key_without_a_property_label_keeps_its_key() -> None:
+    out = assess(payload(duplicates=[different("P-9", {"headHeight": {"doc": 6.0, "part": 7.0}})]))
+    assert out.basis == ["의심 후보 1건 모두 핵심 속성이 다름 → 신규 등록(P-9: headHeight)"]
+
+
+@pytest.mark.parametrize("candidate", [
+    different("P-9", capped=True),  # 값이 비었거나 추정값이라 같은지 모른다
+    dup("P-9", "suspected", 0.8, conflicts=LENGTH_DIFFERS, class_capped=False),  # capped가 없는 옛 payload
+    different("P-9", via="supplier_part_no"),  # 협력사 품번 근거(범위 밖)
+    different("P-9") | {"conflicts": {}},  # 충돌이 없다(다르다는 증거가 없다)
+    different("P-9", class_capped=True, class_code="HexFlangeBolt") | {"conflicts": {}},  # 형제 클래스인데 충돌 없음(분류 오류일 수 있다)
+], ids=["capped", "capped_missing", "via_supplier", "no_conflicts", "sibling_no_conflicts"])
+def test_suspected_without_proof_of_difference_goes_to_human(candidate: dict[str, Any]) -> None:
+    out = assess(payload(duplicates=[candidate]))
+    assert (out.verdict, out.basis) == ("needs_human", [])
+    assert codes(payload(duplicates=[candidate])) == ["suspected_only"]
+
+
+@pytest.mark.parametrize("candidate", [
+    different("P-9", class_capped=True, class_code="HexFlangeBolt"),  # 형제 클래스(KAN-115)
+    different("P-9", class_code="HexFlangeBolt"),  # class_capped가 없는 옛 payload(rv-0018·rv-0025)
+], ids=["class_capped", "class_differs_old_payload"])
+def test_sibling_class_candidate_with_a_conflict_is_a_different_part(candidate: dict[str, Any]) -> None:
+    """형제 클래스 후보도 핵심 속성이 다르면 다른 부품이다. 분류가 틀렸어도 같은 부품이 아니다(CR-013-2)."""
+    out = assess(payload(duplicates=[candidate]))
+    assert (out.verdict, out.link_to) == ("agent_approved", None)
+    assert out.basis == ["의심 후보 1건 모두 핵심 속성이 다름 → 신규 등록(P-9: length 라벨)"]
+
+
+def test_one_unproven_candidate_among_different_ones_goes_to_human() -> None:
+    assert codes(payload(duplicates=[different("P-9"), different("P-8", capped=True)])) == ["suspected_only"]
+
+
+def test_different_candidates_do_not_override_issues_or_agent_reasons() -> None:
+    """다른 부품이어도 이슈(경고 포함)·라운드·사람 값 조건은 그대로다. 중복 사유는 붙지 않는다."""
+    assert codes(payload(issues=[issue("unit_assumed", prop_key="length")], duplicates=[different("P-9")]))         == ["unit_assumed"]
+    assert codes(payload(round_=2, duplicates=[different("P-9")])) == ["not_first_round"]
+
+
+def test_a_confirmed_candidate_keeps_the_link_rule_even_with_different_suspected_ones() -> None:
+    out = assess(payload(issues=[issue("duplicate_confirmed")], duplicates=[dup("P-1"), different("P-9")]))
+    assert (out.verdict, out.link_to) == ("agent_approved", "P-1")
 
 
 # ---------------------------------------------------------------------------- 사람 검토(에이전트 사유)

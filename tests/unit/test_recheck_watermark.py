@@ -87,7 +87,8 @@ def test_1_first_run_records_group_scope_and_zero_watermark(clean_ctx: RegistryC
     bench = Bench(clean_ctx)
     b = bench.start()
     assert bench.task(b)["status"] == "in_review"
-    assert bench.scope(b) == ("approvable", "Bolt", M8, 0)  # 사건이 없으면 워터마크 0
+    # 표본은 시드와 재질만 다른 의심 중복이라 에이전트 승인 묶음이다(CR-013-2, D39)
+    assert bench.scope(b) == ("agent_approved", "Bolt", M8, 0)  # 사건이 없으면 워터마크 0
     assert bench.hint(b) is None
 
 
@@ -177,7 +178,7 @@ def test_7_failure_after_dedupe_keeps_the_old_watermark(clean_ctx: RegistryConte
     assert bench.scope(b) == (None, None, None, None)  # 실패한 실행은 아무것도 쓰지 않는다
     bench.other_registers("P-x")
     bench.retry(b)  # stage_review부터 잇는다. 이번 실행에는 dedupe가 없다
-    assert bench.scope(b) == ("approvable", "Bolt", M8, 0)  # 저장된 값이 없으니 0(보수적)
+    assert bench.scope(b) == ("agent_approved", "Bolt", M8, 0)  # 저장된 값이 없으니 0(보수적)
     assert bench.hint(b) == (["P-x"], 1)
 
 
@@ -195,12 +196,12 @@ def test_11_retry_records_the_current_scope_with_the_old_watermark(clean_ctx: Re
     bench = Bench(clean_ctx, stage_review=stage_review_failing)
     before = bench.other_registers("P-m8-old")  # B가 처음 볼 때 이미 있던 사건
     b = bench.start()
-    assert bench.scope(b) == ("approvable", "Bolt", M8, before)
+    assert bench.scope(b) == ("agent_approved", "Bolt", M8, before)
     failing["on"] = True
     with pytest.raises(ValueError):
         bench.resume(b, "edit", edits={"threadSize": "M10"})
     assert bench.task(b)["status"] == "failed"
-    assert bench.scope(b) == ("approvable", "Bolt", M8, before)  # 실패한 실행은 쓰지 않는다
+    assert bench.scope(b) == ("agent_approved", "Bolt", M8, before)  # 실패한 실행은 쓰지 않는다
     bench.other_registers("P-m10", M10)
     result = bench.retry(b)
     assert result.status == "in_review" and result.state["normalized"]["threadSize"]["value"] == "M10"
