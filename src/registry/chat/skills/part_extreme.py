@@ -30,8 +30,8 @@ from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.classfamily import ClassFamily, label_limit, match_family
 from registry.chat.skills.common import Draft, ReadSkill, match_text, unit_str
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
-from registry.chat.skills.part_stats import _criterion, _resolve_criteria
 from registry.chat.skills.part_insight import value_text
+from registry.chat.skills.part_stats import _criterion, _resolve_criteria
 from registry.chat.skills.parts import QUERY_REJECTED_CODES, CriterionArg, _link_parts
 from registry.contracts import (
     CHAT_ID_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, PartSearchCriterionIn, PartSearchIn, PartView,

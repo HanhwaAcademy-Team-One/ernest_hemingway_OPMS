@@ -12,13 +12,14 @@ from collections.abc import Sequence
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from registry.chat.errors import ChatSourceError
-from registry.chat.form import bullets, count_title, describe, item, labelled, more, one_line, section
+from registry.chat.form import more as rest_line
+from registry.chat.form import bullets, count_title, describe, item, labelled, one_line, section
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_property, page_size, pick_class, unit_str
 from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import class_filter_link, screen_link
-from registry.chat.skills.part_insight import ClassKeys, describe_part, read_class_keys, read_views_soft
+from registry.chat.skills.part_insight import describe_part, read_class_keys, read_views_soft
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, EqualsCriterionIn, PartSearchCriterionIn,
     PartSearchIn, PartSearchMatchView, PartSearchPage, PartSummary, PartView, RangeCriterionIn, SearchMode, SearchPropertyView,
@@ -252,7 +253,7 @@ def _documents_block(draft: Draft, ctx: SkillContext, part: PartView) -> str:
     lines = [item(d.doc_no, describe([one_line(d.filename, ctx.quote_max_chars), f"검토 {d.review_no}", f"연결 {d.linked_at}"])) for d in shown]
     if len(docs) > len(shown):
         draft.fact("양식에 보인 문서 수", len(shown))  # `외 N건`의 N = 연결 문서 수 − 보인 문서 수
-        lines.append(more(len(docs) - len(shown)))
+        lines.append(rest_line(len(docs) - len(shown)))
     return section(count_title("연결 문서", len(docs)), lines)
 
 
@@ -426,7 +427,7 @@ def _search_detail(draft: Draft, ctx: SkillContext, page: PartSearchPage, family
     draft.table(DESCRIPTION_TABLE, ["품번", "설명"], [[no, text] for no, text in descriptions.items()])  # 설명 줄의 값이 사실·표에 있게 한다
     lines = [item(h.part_no, [descriptions[h.part_no], *([f"일치도 {h.score}"] if page.mode != "all" else [])]) for h in page.items]
     if page.total > shown:
-        lines.append(more(page.total - shown))
+        lines.append(rest_line(page.total - shown))
     blocks = [section("검색 조건", bullets([*conditions, f"검색 방식 {SEARCH_MODE_LABELS.get(page.mode, page.mode)}"])),
               section(count_title("일치 부품", page.total), lines)]
     if family is not None and family.counts:

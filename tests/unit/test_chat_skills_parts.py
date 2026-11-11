@@ -7,12 +7,14 @@ from typing import Any
 import pytest
 
 from registry.chat.errors import ChatSourceError, SkillArgsInvalid
+from registry.chat.form import CUT_NOTE
+from registry.chat.settings import load_chat_settings
 from registry.chat.skills import build_default_registry
 from registry.contracts import (
-    ClassNode, EqualsCriterionIn, PartSearchIn, PartSearchPage, PartSupplierRef, RangeCriterionIn, SearchPropertyView,
+    ClassNode, EqualsCriterionIn, PartSearchIn, PartSearchPage, PartSummary, PartSupplierRef, RangeCriterionIn, SearchPropertyView,
 )
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
-from tests.form_util import assert_detail_grounded, check_form
+from tests.form_util import assert_detail_grounded, check_form, form_text
 from tests.mates_util import MatesWorld, search_prop
 
 registry = build_default_registry()
@@ -521,3 +523,15 @@ def test_part_search_detail_with_untrusted_names_cannot_break_the_grammar() -> N
     risky = page.model_copy(update={"items": [h.model_copy(update={"label": evil}) for h in page.items]})
     result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "x"}]}, demo_source(search_page=risky, part_views={}))
     check_form(result)
+
+
+def test_a_full_page_of_twenty_parts_fits_the_default_detail_limit() -> None:
+    """기본 설정(쪽 20건)으로 한 쪽을 가득 채워도 상세 양식이 answer_detail_max_chars 안에 든다(뒤쪽 블록이 잘리지 않는다)."""
+    base = example("PartView.p00000000001")
+    nos = [f"P-{i:011d}" for i in range(1, 21)]
+    views = {no: base.model_copy(update={"part_no": no}) for no in nos}
+    summaries = [PartSummary(part_no=no, label=base.label, class_code="HexBolt", class_label="육각볼트", path_labels=base.path_labels,
+                             created_at=base.created_at) for no in nos]
+    result, _ = run("parts_list", {}, demo_source(parts=summaries, part_views=views))
+    check_form(result)
+    assert len(form_text(result)) <= load_chat_settings(environ={}).call.answer_detail_max_chars and CUT_NOTE not in form_text(result)
