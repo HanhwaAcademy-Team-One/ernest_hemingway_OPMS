@@ -65,3 +65,34 @@ constraints:
   Connector:
     connectorSeries:  {required: true}
     pinCount:         {required: false, min: 1}
+  # ---- 로봇 장비급 확장 ----
+  RobotArm:
+    modelName:        {required: true}
+    payload:          {required: true, min: 0.1}
+    reach:            {required: true, min: 1}
+    repeatability:    {required: false}
+    netWeight:        {required: false}
+    degreesOfFreedom: {required: false}
+    ipRating:         {required: false}
+    mountingThreadSize: {required: false}
+    mountingBoltLength: {required: false}
+    mountingTorque:   {required: false}
+  RobotController:
+    modelName:        {required: true}
+    digitalInputs:    {required: true}
+    digitalOutputs:   {required: true}
+    analogInputs:     {required: false}
+    analogOutputs:    {required: false}
+    netWeight:        {required: false}
+    ipRating:         {required: false}
+  TeachPendant:
+    modelName:        {required: true}
+    ipRating:         {required: false}
+  Assembly:
+    sourcing:         {required: false}
+  JointModule:
+    modelName:        {required: true}
+    jointsCovered:    {required: true, min: 1}
+  ToolIOModule:
+    modelName:        {required: true}
+    gpioPorts:        {required: true, min: 1}

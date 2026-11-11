@@ -66,10 +66,11 @@ def test_out_of_candidate_class_becomes_null_with_zero_score(ctx: RegistryContex
 def test_all_leaves_are_candidates_ranked_by_terms(ctx: RegistryContext) -> None:
     result, llm = run(ctx, [block("육각플랜지볼트 M8")], output("HexFlangeBolt"))
     assert [c["class_code"] for c in result["class_candidates"]] == [
-        "HexFlangeBolt", "Cable", "Connector", "Cover", "FlatWasher", "HexBolt", "HexFlangeNut", "HexNut", "LocatingPin",
-        "SocketHeadBolt", "SpringWasher", "ToothLockWasher", "WingBolt",
-        "WingNut"]  # 나비·톱니와셔(KAN-121), 소켓 헤드(PDM 시연), 케이블·커넥터·커버·위치 결정 핀(로봇 부품급, 0.16.0)
-    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0] + [0.0] * 13
+        "HexFlangeBolt", "Cable", "Connector", "Cover", "FlatWasher", "HexBolt", "HexFlangeNut", "HexNut", "JointModule",
+        "LocatingPin", "RobotArm", "RobotController", "SocketHeadBolt", "SpringWasher", "TeachPendant", "ToolIOModule",
+        "ToothLockWasher", "WingBolt",
+        "WingNut"]  # 나비·톱니와셔(KAN-121), 소켓 헤드(PDM 시연), 로봇 부품급(0.16.0)·장비급(0.17.0)
+    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0] + [0.0] * 18
     user = llm.prompts[0][1].content
     assert "HexBolt | 육각볼트 |" in user and "flangeDiameter(플랜지 지름)" in user
 
@@ -135,11 +136,12 @@ def test_without_common_blocks_values_are_identical(ctx: RegistryContext) -> Non
 def test_candidate_ranking_ignores_common_block_terms(ctx: RegistryContext) -> None:
     both, _ = run(ctx, [COMMON, OWN], output("HexBolt"))
     own_only, llm = run(ctx, [COMMON, OWN], output("HexBolt"), common_block_ids=["c1"])
-    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0] + [0.0] * 12  # 나머지 리프는 표기가 없다
+    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0] + [0.0] * 17  # 나머지 리프는 표기가 없다
     assert [(c["class_code"], c["rank_score"]) for c in own_only["class_candidates"]] == [
         ("HexBolt", 1.0), ("Cable", 0.0), ("Connector", 0.0), ("Cover", 0.0), ("FlatWasher", 0.0), ("HexFlangeBolt", 0.0),
-        ("HexFlangeNut", 0.0), ("HexNut", 0.0), ("LocatingPin", 0.0), ("SocketHeadBolt", 0.0), ("SpringWasher", 0.0),
-        ("ToothLockWasher", 0.0), ("WingBolt", 0.0), ("WingNut", 0.0)]  # 나비·톱니와셔(KAN-121), 로봇 부품급(0.16.0)
+        ("HexFlangeNut", 0.0), ("HexNut", 0.0), ("JointModule", 0.0), ("LocatingPin", 0.0), ("RobotArm", 0.0),
+        ("RobotController", 0.0), ("SocketHeadBolt", 0.0), ("SpringWasher", 0.0), ("TeachPendant", 0.0), ("ToolIOModule", 0.0),
+        ("ToothLockWasher", 0.0), ("WingBolt", 0.0), ("WingNut", 0.0)]  # 나비·톱니와셔(KAN-121), 로봇 부품급(0.16.0)·장비급(0.17.0)
     assert '"block_id": "c1"' in llm.prompts[0][1].content  # 프롬프트에는 공통 블록도 들어간다
 
 

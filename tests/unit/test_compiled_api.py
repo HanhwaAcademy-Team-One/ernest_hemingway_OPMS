@@ -52,8 +52,9 @@ def test_class_navigation() -> None:
     assert BASE.family_root("HexFlangeBolt") == "Bolt"
     assert BASE.is_leaf("HexBolt") and not BASE.is_leaf("Bolt") and not BASE.is_leaf("Nope")
     assert [c["class_code"] for c in BASE.leaf_classes()] == [
-        "Cable", "Connector", "Cover", "FlatWasher", "HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "LocatingPin",
-        "SocketHeadBolt", "SpringWasher", "ToothLockWasher", "WingBolt", "WingNut"]  # 케이블·커넥터·커버·위치 결정 핀(로봇 부품급, 0.16.0)
+        "Cable", "Connector", "Cover", "FlatWasher", "HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "JointModule",
+        "LocatingPin", "RobotArm", "RobotController", "SocketHeadBolt", "SpringWasher", "TeachPendant", "ToolIOModule",
+        "ToothLockWasher", "WingBolt", "WingNut"]  # 케이블·커넥터·커버·위치 결정 핀(로봇 부품급, 0.16.0), 장비·모듈(0.17.0)
     assert BASE.descendants("Nut") == ["Nut", "HandTightNut", "HexFlangeNut", "HexNut",
                                        "WingNut"] and BASE.family_root("HexNut") == "Nut"
     assert BASE.family_root("ToothLockWasher") == "ToothLockWasher"  # 톱니 종류까지 비교하는 자기 계열(KAN-121)

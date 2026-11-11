@@ -51,7 +51,8 @@ def test_canonical_unit_change_is_major(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["flangeDiameter"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["nutHeight"].__setitem__("canonical_unit", "cm"))
     for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight", "wingSpan", "socketSize",
-                "pinDiameter"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연), 핀 지름(로봇 부품급, 0.16.0)
+                "pinDiameter", "reach", "repeatability",
+                "mountingBoltLength"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연), 핀 지름(0.16.0), 작업 반경·반복정밀도·설치 볼트 길이(0.17.0)
         edit_yaml(src / "properties.yaml", lambda d, k=key: d["properties"][k].__setitem__("canonical_unit", "cm"))
     diff = diff_compiled(BASE, compile_dir(src))
     assert diff.level == "major"
@@ -237,18 +238,24 @@ def test_codes_of() -> None:
                              "Washer", "FlatWasher", "LockWasher", "SpringWasher",  # 와셔 계열(KAN-115)
                              "HandTightBolt", "HandTightNut", "WingBolt", "WingNut", "ToothLockWasher",  # KAN-121
                              "SocketHeadBolt",  # 소켓 헤드 캡 볼트(PDM 시연, 0.15.0)
-                             "Cover", "LocatingPin", "ElectricalPart", "Cable", "Connector"}  # 로봇 부품급(0.16.0)
+                             "Cover", "LocatingPin", "ElectricalPart", "Cable", "Connector",  # 로봇 부품급(0.16.0)
+                             "Equipment", "RobotArm", "RobotController", "OperatingDevice", "TeachPendant",  # 로봇 장비급(0.17.0)
+                             "Assembly", "JointModule", "ToolIOModule"}  # 조립품(0.17.0)
     # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126), socketSize(PDM 시연),
-    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0)
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 21
+    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 38
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)
                               "LoadDistribution", "AntiLoosening", "ToolRequired", "ToolFree",  # 분류의 기능·체결 방식(class_trait)
                               "RightHand", "LeftHand",  # 나사 방향(KAN-126)
-                              "Power", "ToolIO", "EtherCAT", "RobotLink", "PendantLink"}  # 케이블 용도(0.16.0)
+                              "Power", "ToolIO", "EtherCAT", "RobotLink", "PendantLink",  # 케이블 용도(0.16.0)
+                              "System", "Unit", "Module", "Component", "StandardPart",  # 제작 단위 assembly_level(0.17.0)
+                              "Make", "Buy",  # 조달 방식 sourcing
+                              "Procurement", "Fabrication", "Finishing", "SubAssembly", "FinalAssembly", "Inspection",
+                              "Packaging"}  # 만드는 단계 process_stage
     assert codes.schemes == {"material", "surface_treatment", "thread_series", "tooth_type", "function", "tool_requirement",
-                             "thread_direction", "cable_function"}
+                             "thread_direction", "cable_function", "assembly_level", "sourcing", "process_stage"}
     assert CodeHistory(classes=frozenset({"Nut"}), schemes=frozenset({"finish"})).targets() == ["Class:Nut", "Scheme:finish"]
 
 
