@@ -17,6 +17,17 @@ export default function ReviewerNameField({ reviewer, layout = 'stacked', disabl
   const showMissing = reviewer.missing && reviewer.empty;
   // 머리(inline)에서는 자리를 아끼려고 평소 안내를 숨기고 '비었음'만 보인다
   const showHint = showMissing || layout === 'stacked';
+  if (reviewer.locked) {
+    // KAN-124. 로그인 이름이라 고치지 않는다. 서버가 요청의 reviewer를 이 이름으로 기록한다
+    return (
+      <div className={`flex ${layout === 'inline' ? 'flex-row items-center' : 'flex-col'} gap-space-xs min-w-0`}>
+        <span className="font-label-sm text-label-sm text-on-surface font-medium whitespace-nowrap flex items-center gap-1">
+          <Icon name="verified_user" size={14} className="text-on-surface-variant" />검토자
+        </span>
+        <span className="font-body-sm text-body-sm text-on-surface truncate" title="로그인한 계정 이름으로 기록됩니다">{reviewer.value}</span>
+      </div>
+    );
+  }
   return (
     <div className={`flex ${layout === 'inline' ? 'flex-row items-center' : 'flex-col'} gap-space-xs min-w-0`}>
       <label htmlFor={id} className="font-label-sm text-label-sm text-on-surface font-medium whitespace-nowrap flex items-center gap-1">

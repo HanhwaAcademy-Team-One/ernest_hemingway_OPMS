@@ -8,6 +8,7 @@ import pytest
 
 from registry import decision as d
 from registry import lifecycle
+from registry.agent_review import RULE_VERSION
 from registry.decision import HUMAN_BLANK_NOTE
 from registry.issues import make_issue
 from registry.nodes import NODE_WRITES
@@ -329,7 +330,7 @@ def test_agent_approves_a_clean_new_part_and_leaves_the_basis_as_comment(state: 
     assert out is not None
     assert {k: out[k] for k in ("action", "link_to", "reviewer", "review_round")} == {
         "action": "approve", "link_to": None, "reviewer": d.AGENT_REVIEWER, "review_round": 1}
-    assert out["comment"].startswith("에이전트 자동 등록(규칙 1): 중복 후보 0건 → 신규 등록")
+    assert out["comment"].startswith(f"에이전트 자동 등록(규칙 {RULE_VERSION}): 중복 후보 0건 → 신규 등록")
     assert d.apply_decision(_clean(state, duplicates=[]), out, BASE.version, FakeOntologySource().load)[
         "issues_by_stage"]["review"] == []  # 계약 검증을 통과한다(invalid_decision 없음)
 
@@ -348,6 +349,15 @@ def test_agent_links_to_the_top_confirmed_duplicate(state: dict[str, Any]) -> No
     out = _agent(_clean(state, duplicates=[dup("P-00000000001"), dup("F-1", "suspected")]))
     assert out is not None and (out["action"], out["link_to"], out["reviewer"]) == ("approve", "P-00000000001", "agent")
     assert "확정 중복 P-00000000001에 연결" in out["comment"] and "의심 후보 1건 함께 있음" in out["comment"]
+
+
+def test_agent_approves_new_when_every_suspected_candidate_differs(state: dict[str, Any]) -> None:
+    """CR-013-2(D39): 의심 후보가 모두 핵심 속성이 다르면(상한 없음) 신규 승인이다(link_to null)."""
+    differs = {**dup("F-1", "suspected"), "conflicts": {"length": {"doc": 20.0, "part": 30.0}}}
+    out = _agent(_clean(state, duplicates=[differs]))
+    assert out is not None and (out["action"], out["link_to"], out["reviewer"]) == ("approve", None, "agent")
+    assert "의심 후보 1건 모두 핵심 속성이 다름 → 신규 등록(F-1: " in out["comment"]
+    assert _agent(_clean(state, duplicates=[{**differs, "capped": True}])) is None  # 같은지 모르면 사람
 
 
 def test_agent_leaves_issues_to_a_human(state: dict[str, Any]) -> None:

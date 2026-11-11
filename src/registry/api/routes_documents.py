@@ -8,7 +8,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
-from registry.api import requests, sources
+from registry.api import auth_guard, requests, sources
+from registry.api.auth_guard import CurrentUser
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES
 from registry.context import require
@@ -49,10 +50,10 @@ def get_split(svc: Services, doc_id: str) -> SplitProposalView:
 
 
 @router.post("/{doc_id}/split", response_model=DocumentView, summary="A-37 분할 확인")
-def confirm_split(svc: Services, doc_id: str, body: SplitDecisionIn) -> DocumentView:
+def confirm_split(svc: Services, user: CurrentUser, doc_id: str, body: SplitDecisionIn) -> DocumentView:
     """200 후보 1의 문서 뷰. 404 DOCUMENT_NOT_FOUND, 409 SPLIT_NOT_PENDING(확인 대기가 아니거나 후보 1이 처리 중),
     422 SPLIT_TOO_FEW(남은 후보 2개 미만)·INVALID_REQUEST(없는 후보 번호·고를 수 없는 안)."""
-    return requests.confirm_split(svc, doc_id, body)
+    return requests.confirm_split(svc, doc_id, auth_guard.bind_reviewer(body, user))  # KAN-124. 확인한 사람은 로그인 사용자
 
 
 # A-24의 200은 바이트다. 실제 Content-Type은 보관 키의 확장자로 허용 목록에서 고른다(sources.media.MEDIA)

@@ -59,7 +59,8 @@ def facts(result: SkillResult) -> dict[str, Any]:
     ("review_detail", {"review_ref": "rv-0003"}, "rv-0003 검토 건은 승인을 막는 사유가 2건 있어요."),
     ("documents", {}, "업로드한 문서는 2건이에요."),
     ("documents", {"status": "in_review"}, "상태 '검토 대기'에 맞는 문서는 2건이에요."),
-    ("document_status", {"doc_ref": "doc-0010"}, "doc-0010 문서는 검토 대기 상태예요."),
+    # 후보 2건으로 나뉜 문서는 후보 1의 상태(검토 대기)가 아니라 후보 상태별 건수로 말한다(KAN-135)
+    ("document_status", {"doc_ref": "doc-0010"}, "doc-0010 문서는 후보 2건으로 나뉘었고, 업로드됨 1건 · 검토 대기 1건이에요."),
     ("parts_list", {}, "등록 부품은 2건이에요."),
     ("parts_list", {"q": "M8"}, "검색어 'M8'에 맞는 등록 부품은 2건이에요."),
     ("part_detail", {"part_no": "P-00000000001"}, "P-00000000001 부품은 육각볼트 (HexBolt) 클래스예요."),

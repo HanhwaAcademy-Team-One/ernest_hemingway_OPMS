@@ -1,6 +1,6 @@
 // 제안 관계 그래프 컴포넌트의 props 형식(CR-010 C10-0에서 고정). C10-3이 ProposalGraph·NodeDetail을 구현하고,
 // C10-4(ProposalReviewPage)는 이 형식으로만 쓴다. 두 단위가 병렬로 일하므로 형식을 바꾸려면 두 단위가 함께 바꾼다.
-// 노드·간선·상태·배치 칸(layer·slot·order)·판단 가능 여부는 모두 서버 값(A-34 ProposalGraphView)이다. 화면은 그리기만 한다.
+// 노드·간선·상태·판단 가능 여부는 모두 서버 값(A-34 ProposalGraphView)이다. 화면은 좌표만 계산해 그린다(KAN-133).
 import type { GraphNodeView, ProposalGraphView } from '../../../contract.gen';
 
 /** 그래프·표 보기 선택을 기억하는 브라우저 저장소 키(읽기·쓰기 모두 try/catch, 5.3절) */

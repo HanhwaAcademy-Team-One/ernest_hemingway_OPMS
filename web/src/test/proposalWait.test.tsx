@@ -46,6 +46,8 @@ function stubFetch(routes: [method: string, path: RegExp, handler: Handler][]): 
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const path = url.replace(/^\/api\/v1/, '');
+    // 카드 안 그래프(A-34, KAN-133)는 이 파일이 보는 A-18 대기와 무관하다. 기록하지 않고 예시로 답한다
+    if (path.endsWith('/graph')) return new Response(JSON.stringify(example('ProposalGraphView.nut_draft')), { status: 200, headers: { 'Content-Type': 'application/json' } });
     calls.push(`${method} ${path}`);
     const route = routes.find(([m, re]) => m === method && re.test(path));
     if (!route) throw new Error(`대역에 정하지 않은 요청: ${method} ${path}`);

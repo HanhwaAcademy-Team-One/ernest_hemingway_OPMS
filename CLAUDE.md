@@ -74,14 +74,17 @@
   Studio(langgraph dev)는 .env.studio로만 돌린다.
 - API 요청 스레드에서 체크포인터를 읽지 않는다. 검토 화면 데이터는 운영 DB review_payload에서 읽는다.
 - .env와 비밀 값을 커밋하거나 출력하지 않는다.
-- 뼈대 단계에서 Docling, 인증을 추가하지 않는다. PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
+- 뼈대 단계에서 Docling을 추가하지 않는다. 인증은 KAN-124(팀장 승인 11/10)의 범위(계정 파일 + 메모리 세션 + /api/v1 전체 로그인,
+  docs/changes/KAN-124-auth.md)로만 둔다: 계정·세션을 운영 DB에 두지 않고, 회원가입·SSO·JWT를 더하지 않는다. 본문에 reviewer를 받는
+  새 경로는 auth_guard.bind_reviewer를 거친다(test_auth_api가 라우트 목록으로 확인한다). PostgreSQL은 CR-009(사용자 승인 11/02)의 범위(운영 DB·체크포인터·작업 큐)로만 도입하고,
   Neo4j는 부품·온톨로지의 정본으로 남는다. 운영 DB 코드에서 방언(sqlite·postgresql)으로 분기하는 곳은 dburl.py·SqlOpsRepo의 엔진 생성·
   context.py 조립·schema.py뿐이다. 새 표·열·인덱스는 모델·Alembic 개정·(기존 SQLite 파일용) 고정 DDL 표를 함께 바꾼다.
   web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
 - 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다. 웹의 제안 판단(A-35)은
   제안 상태(accepted·declined)와 판단 기록만 쓴다. 웹·API·실행기에서 apply·sync를 부르지 않는다.
 - 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers)만 본다.
-  제안 그래프의 노드·간선·상태·배치 칸(layer·slot·order)도 서버 값을 그리기만 한다.
+  제안 그래프의 노드·간선·상태도 서버 값을 그리기만 한다. 노드 좌표만 화면이 대시보드와 같은 힘 기반 배치(d3-force)로 계산하고,
+  배치 칸(layer·slot·order)은 키보드 이동 순서에만 쓴다.
   재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지웠다. 웹 개발은 데모 백엔드로 한다.
 - FastAPI 라우트에 파이프라인 규칙을 넣지 않는다. 라우트는 service.py와 실행기를 부르고 계약 모델로 응답만 한다.
 - contracts/와 web/src/contract.gen.ts는 생성물이다. 직접 고치지 말고 contracts.py를 고친 뒤 다시 생성한다.
@@ -147,6 +150,10 @@
 - 평가: uv run registry eval prepare && uv run python eval/run_eval.py --split smoke
 - 계약 생성: uv run registry contracts export && pnpm --dir web gen:types
 - API: uv run uvicorn registry.api.app:app --host 127.0.0.1 --reload (http://127.0.0.1:8000/api/health)
+- 로그인 계정(KAN-124, 화면을 쓰려면 먼저 하나 만든다): uv run registry auth add-user 이름 [--role admin] / passwd 이름 / disable 이름 /
+  enable 이름 / list. 공개 배포는 deploy/README.md(HTTPS 권장, HTTP도 로그인된다, PUBLIC_HOST, --proxy-headers)
+  개발 PC에서 로그인 없이 띄우기(--reload로 다시 뜰 때마다 로그인하지 않게): .env에 AUTH_DISABLED=1(또는 명령 앞에). 이 PC에서 온 요청이 local-dev(admin)이고
+  (다른 주소에서 온 요청은 로그인을 요구한다), PUBLIC_HOST와 함께면 서버가 시작하지 않는다(배포 서버에서 쓰지 않는다)
 - 데모 백엔드(Step 10부터, Neo4j·LLM 없이): REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1
 - 웹: pnpm --dir web install / pnpm --dir web dev(/api를 127.0.0.1:8000의 데모 백엔드·실제 API로 넘김, 다른 포트면 REGISTRY_API_URL) /
   pnpm --dir web typecheck / pnpm --dir web lint / pnpm --dir web test / pnpm --dir web build

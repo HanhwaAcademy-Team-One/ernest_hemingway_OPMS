@@ -11,7 +11,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from registry.api import requests
+from registry.api import auth_guard, requests
+from registry.api.auth_guard import AdminUser
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES
 from registry.contracts import (
@@ -43,7 +44,7 @@ def get_proposal_graph(svc: Services, proposal_id: str) -> ProposalGraphView:
 
 @router.post("/ontology-proposals/{proposal_id}/decision", response_model=ProposalDecisionResult,
              summary="A-35 온톨로지 제안 웹 등록 판단")
-def decide_proposal(svc: Services, proposal_id: str, body: ProposalDecisionIn) -> ProposalDecisionResult:
-    """200 새 판단 또는 같은 판단 반복(replayed). 403 WEB_DECISION_DISABLED, 404 PROPOSAL_NOT_FOUND,
-    409 PROPOSAL_STATE_CHANGED·DECISION_NOT_ALLOWED, 422 INVALID_REQUEST. accept만 A-34와 같은 409·503."""
-    return requests.decide_proposal(svc, proposal_id, body)
+def decide_proposal(svc: Services, user: AdminUser, proposal_id: str, body: ProposalDecisionIn) -> ProposalDecisionResult:
+    """200 새 판단 또는 같은 판단 반복(replayed). 403 WEB_DECISION_DISABLED·FORBIDDEN_ROLE(관리자 아님, KAN-124),
+    404 PROPOSAL_NOT_FOUND, 409 PROPOSAL_STATE_CHANGED·DECISION_NOT_ALLOWED, 422 INVALID_REQUEST. accept만 A-34와 같은 409·503."""
+    return requests.decide_proposal(svc, proposal_id, auth_guard.bind_reviewer(body, user))  # KAN-124. 판단자는 로그인 사용자

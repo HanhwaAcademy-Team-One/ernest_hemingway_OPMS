@@ -24,6 +24,7 @@ from registry.chat.form import bullets, describe, item, labelled, section
 from registry.chat.settings import COMPARE_PARTS_SCHEMA_MAX
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill
+from registry.chat.skills.formtools import local_stamp
 from registry.chat.skills.labels import label_of
 from registry.contracts import CHAT_ID_MAX, DraftView, PartValueView, PartView, PropertyView
 
@@ -305,7 +306,7 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
             return draft.finish("empty", f"품번 '{args.part_no}'에 해당하는 등록 부품이 없어요. 품번을 확인하거나 '등록 부품 목록 알려줘'로 찾아볼 수 있어요.")
         draft.fact("품번", part.part_no)
         draft.fact("클래스", f"{part.class_label} ({part.class_code})")
-        draft.fact("등록 시각", part.created_at)
+        draft.fact("등록 시각", local_stamp(ctx, part.created_at))
         draft.fact("등록 방식", label_of(ORIGIN_LABELS, part.origin))
         detail = self._review(draft, ctx, part)
         evidence = self._evidence(draft, ctx, part, detail) if detail is not None else []
@@ -316,7 +317,7 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
             draft.table("연결 문서", ["문서 번호", "검토 번호", "연결 시각"], [[d.doc_no, d.review_no, d.linked_at] for d in part.documents])
         draft.ref("part", part.part_no)
         draft.link("part", f"{part.part_no} 부품 상세 열기", part.part_no)
-        form = [b for b in (_registration_block(part, review_no), section("속성별 근거", bullets(evidence))) if b]
+        form = [b for b in (_registration_block(ctx, part, review_no), section("속성별 근거", bullets(evidence))) if b]
         return draft.finish(headline=self._headline(part, review_no), exact_link=False, detail=form)  # 등록 방식·근거 요약은 부품 상세 화면이 그대로 보이지 못한다(KAN-130 S11)
 
     @staticmethod
@@ -381,13 +382,13 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
         return f"{part.part_no} 부품은 {sentence}." if sentence else f"{part.part_no} 부품의 등록 방식은 {part.origin}이에요."
 
 
-def _registration_block(part: PartView, review_no: str | None) -> str:
-    """`■ 등록 정보`: 등록 시각·등록 방식·생성 검토 건(표시 번호)과 연결 수. 값은 모두 사실에 있다(협력사 품번 값은 싣지 않고 개수만 말한다)."""
+def _registration_block(ctx: SkillContext, part: PartView, review_no: str | None) -> str:
+    """`■ 등록 정보`: 등록 시각(현지)·등록 방식·생성 검토 건(표시 번호)과 연결 수. 값은 모두 사실에 있다(협력사 품번 값은 싣지 않고 개수만 말한다)."""
     if part.created_by_review is None:
         review = "없음"
     else:
         review = review_no or "기록은 있지만 지금은 찾을 수 없어요"
-    lines = [f"등록 시각 {part.created_at}", f"등록 방식 {label_of(ORIGIN_LABELS, part.origin)}", f"생성 검토 건 {review}", f"연결 문서 {len(part.documents)}건"]
+    lines = [f"등록 시각 {local_stamp(ctx, part.created_at)}", f"등록 방식 {label_of(ORIGIN_LABELS, part.origin)}", f"생성 검토 건 {review}", f"연결 문서 {len(part.documents)}건"]
     if part.supplier_parts:
         by_source = Counter(s.source for s in part.supplier_parts)
         methods = " · ".join(f"{label_of(SUPPLIER_SOURCE_LABELS, k)} {n}개" for k, n in sorted(by_source.items()))

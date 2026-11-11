@@ -22,3 +22,6 @@ data/*.sqlite*
 
 # 온톨로지 제안 apply·revert 잠금(CR-003 E38). 끝나면 지워지고, 남아 있으면 apply가 안내와 함께 거부한다
 ontology/.proposal.lock
+
+# 로그인 계정 파일(KAN-124, registry auth). 비밀번호 해시가 들어 있다
+data/auth/

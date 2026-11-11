@@ -45,6 +45,8 @@ import type {
   UploadBatchView
 } from '../contract.gen';
 
+import { notifyUnauthenticated } from '../lib/authEvents';
+
 const BASE = import.meta.env.VITE_API_BASE || '/api/v1';
 
 export class ApiError extends Error {
@@ -77,6 +79,7 @@ async function request<T>(method: Method, path: string, body?: RequestBody, sign
     signal
   });
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);
+  if (res.status === 401) notifyUnauthenticated(); // KAN-124. 로그인이 끝났다: 관문이 로그인 화면으로 바꾼다
   if (!res.ok) throw new ApiError(res.status, errorOf(data));
   return data as T;
 }
@@ -198,6 +201,7 @@ export function dispositionFilename(header: string | null): string | null {
 /** 바이트 응답(attachment)을 받는다. 실패면 JSON 오류 본문으로 ApiError를 던져 기존 배너·토스트로 보인다 */
 async function requestBlob(path: string): Promise<Download> {
   const res = await fetch(BASE + path);
+  if (res.status === 401) notifyUnauthenticated(); // KAN-124
   if (!res.ok) {
     const data: unknown = await res.json().catch(() => null);
     throw new ApiError(res.status, errorOf(data));
@@ -277,7 +281,7 @@ export const decideProposal = (proposalId: string, body: ProposalDecisionIn) =>
  *  src/test/contract.test.ts가 고정한다 */
 export const PROPOSAL_IN_FLIGHT: readonly OntologyProposalView['status'][] = ['queued', 'running'];
 
-/** 본문(제안 내용)이 아직 없는 제안 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같아 '관계 그래프로 보기'를 숨긴다.
+/** 본문(제안 내용)이 아직 없는 제안 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같아 그래프와 '상세보기'를 숨긴다.
  *  서버 정의(전이 표에서 draft·invalid로 가기 전 상태)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의
  *  값임은 src/test/contract.test.ts가 고정한다(B3-FIX-A S3) */
 export const PROPOSAL_NO_BODY: readonly OntologyProposalView['status'][] = ['queued', 'running', 'failed'];

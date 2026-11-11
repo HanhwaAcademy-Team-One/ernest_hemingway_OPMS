@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from registry.api import routes_documents, routes_drafts, routes_ontology, routes_parts, routes_proposals
@@ -31,6 +31,7 @@ from registry.api import routes_queue  # CR-004 A-21
 from registry.api import routes_batches  # CR-006 A-26~A-28
 from registry.api import routes_chat  # KAN-110 A-38
 from registry.api import routes_proposal_review  # CR-010 A-33~A-35
+from registry.api import auth_guard, routes_auth  # KAN-124
 from registry.api import routes_dashboard  # KAN-128 A-39
 from registry.api import auto_propose  # KAN-88
 from registry.api.auto_start import AutoStarter  # KAN-96
@@ -41,6 +42,7 @@ from registry.api.errors import install_error_handlers
 from registry.api.gates import ConcurrencyGate
 from registry.api.guards import RequestGuardMiddleware, body_routes
 from registry.api.runner import Runner
+from registry.auth import AccountFileError, AuthService  # KAN-124
 from registry.chat.executor import ChatExecutor  # KAN-110
 from registry.config import get_settings
 from registry.context import Backend, build_backend, clean_up_at_start
@@ -64,6 +66,15 @@ def _with_chat(services: ApiServices, backend: Backend) -> ApiServices:
     return replace(services, chat=chat, chat_executor=ChatExecutor(conf.executor))
 
 
+def _check_accounts(auth: AuthService) -> None:
+    """KAN-124. 시작할 때 계정 파일을 한 번 읽어 본다. 없거나 틀려도 시작은 계속한다(로그인이 모두 실패할 뿐 닫힌 쪽이다)."""
+    try:
+        if not auth.accounts.accounts():
+            log.warning("로그인 계정이 없다. `uv run registry auth add-user 이름`으로 만든다(%s)", auth.accounts.path)
+    except AccountFileError:
+        log.exception("계정 파일을 읽지 못했다. 고칠 때까지 아무도 로그인하지 못한다(%s)", auth.accounts.path)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     if getattr(app.state, "services", None) is not None:  # 테스트가 넣은 의존성은 테스트가 닫는다
@@ -85,7 +96,14 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                            download_gate=ConcurrencyGate(settings.api.max_concurrent_downloads),
                            batch_gate=ConcurrencyGate(settings.upload.batch.max_concurrent),
                            search_gate=ConcurrencyGate(settings.part_search.max_concurrent),  # B2-FIX-B
-                           proposal_graphs=backend.proposal_graphs)  # CR-010
+                           proposal_graphs=backend.proposal_graphs,  # CR-010
+                           auth=AuthService(settings.auth, settings.auth_users_file()),  # KAN-124
+                           login_gate=ConcurrencyGate(settings.auth.max_concurrent_logins))
+    _check_accounts(services.auth)  # type: ignore[arg-type]  # 바로 위에서 만들었다
+    if settings.AUTH_DISABLED:  # KAN-124 개발 PC 전용. PUBLIC_HOST와 함께면 설정 검사가 이미 시작을 막았다
+        services = replace(services, auth_bypass=auth_guard.DEV_USER)
+        log.warning("로그인을 껐다(AUTH_DISABLED, 개발 PC 전용). 이 PC에서 온 요청이 %s(%s)다. 다른 주소에서 온 요청은 로그인을 요구한다",
+                    auth_guard.DEV_USER.username, auth_guard.DEV_USER.role)
     try:
         services = _with_chat(services, backend)  # KAN-110. 실행기를 띄우기 전에 만든다(실패하면 아직 닫을 실행기가 없다)
     except Exception:
@@ -125,13 +143,17 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app.state.services = services
     app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
     app.add_middleware(BodyLimitMiddleware)  # CR-006 H44. 경로별 본문 상한(settings api.body_limit)을 요청 때 읽는다
+    # KAN-124. 본문을 읽기 전에 /api/v1의 로그인을 확인한다(FastAPI는 본문을 의존성보다 먼저 읽는다). 요청 출처 검사 바로 안쪽에서 돈다
+    app.add_middleware(auth_guard.LoginRequiredMiddleware)
     install_error_handlers(app)
 
     @app.get("/api/health", response_model=Health, tags=["health"])
     async def health() -> Health:
         return Health()
 
-    v1 = APIRouter(prefix="/api/v1")
+    # KAN-124. /api/v1 전체가 로그인을 요구한다(새 경로도 저절로). 로그인 API는 /api/auth, /api/health는 공개
+    app.include_router(routes_auth.router)
+    v1 = APIRouter(prefix="/api/v1", dependencies=[Depends(auth_guard.require_user)])
     for module in (routes_documents, routes_drafts, routes_parts, routes_proposals, routes_ontology):
         v1.include_router(module.router)
     v1.include_router(routes_history.router)  # CR-004 A-20

@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 import yaml
 
-from registry.api import guards
+from registry.api import auth_guard, guards
+from registry.auth import AuthUser
 from registry.config import PROJECT_ROOT, Settings, load_settings
 from registry.context import RegistryContext
 from registry.llm.client import CallBudget
@@ -69,6 +70,31 @@ def _test_client_host() -> Iterator[None]:
     DEPLOYED_GUARD_CONFIG를 덮고, 그 테스트가 끝나면 이 패치로 돌아온다."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(guards, "guard_config", _with_test_host)
+        yield
+
+
+TEST_USER = AuthUser(username="tester", role="admin")  # 로그인 확인을 바꿔 끼운 테스트의 요청자(관리자: A-35도 통과)
+REAL_RESOLVE_USER = auth_guard.resolve_user  # 픽스처가 바꾸기 전의 함수. 로그인 자체를 보는 테스트가 되돌려 쓴다
+REAL_BIND_REVIEWER = auth_guard.bind_reviewer
+
+
+def _test_user(_request: Any) -> AuthUser:
+    return TEST_USER
+
+
+def _keep_reviewer(body: Any, _user: AuthUser) -> Any:
+    return body
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _logged_in() -> Iterator[None]:
+    """KAN-124: /api/v1 전체가 로그인을 요구한다. 기존 API 테스트는 로그인을 다루지 않으므로 테스트에서만
+    로그인 확인(resolve_user)을 늘 TEST_USER로, 검토자 이름 고정(bind_reviewer)을 '본문 그대로'로 바꿔 끼운다
+    (기존 테스트는 본문에 넣은 검토자 이름이 기록되는지 본다). 운영 코드에 테스트 분기는 없다(BUG-006 _test_client_host와 같은 방식).
+    로그인·이름 고정 자체를 보는 테스트(test_auth_api.py)는 함수 범위 monkeypatch로 REAL_*를 되돌린다."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(auth_guard, "resolve_user", _test_user)
+        mp.setattr(auth_guard, "bind_reviewer", _keep_reviewer)
         yield
 
 

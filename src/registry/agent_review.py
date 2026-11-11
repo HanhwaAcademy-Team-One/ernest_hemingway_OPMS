@@ -6,6 +6,7 @@
 - payload의 allowed_actions·issues·duplicates는 lifecycle·decision·dedupe가 계산해 운영 DB에 저장한 값이다. 새로 판단하지 않고 묶는다
 - 이슈 사유의 짧은 이름은 issues.py 등록부에서 읽는다(이슈 코드를 늘리지 않는다). 이슈가 아닌 탈락 사유는 AGENT_REASONS에 둔다
 - 클래스·속성·개념 이름으로 분기하지 않는다(원칙 1). 핵심 속성은 후보의 matched 키로 본다
+- 확정 중복 없이 의심 후보만 있어도, 모든 후보가 다른 부품이라는 증거(상한 없음·협력사 품번 근거 아님·핵심 속성 충돌)가 있으면 신규다(CR-013-2, D39)
 - 규칙을 바꾸면 RULE_VERSION을 올린다. review_queue.group_of가 이 판정을 읽으면 배포 때 registry migrate review-queue --apply가 필요하다
 """
 
@@ -17,7 +18,7 @@ from typing import Any
 from registry.contracts import AgentAssessment, AgentReason
 from registry.issues import ISSUE_CODES
 
-RULE_VERSION = "1"
+RULE_VERSION = "2"  # 2: 의심 후보가 모두 다른 부품이면 신규(CR-013-2, D39)
 
 FIRST_ROUND = 1  # 라운드는 1부터 센다(decision.current_round). 처음 검토하는 건의 라운드
 APPROVE = "approve"
@@ -42,6 +43,7 @@ AGENT_REASONS: dict[str, str] = {
 }
 
 NEW_BASIS = "중복 후보 0건 → 신규 등록"
+DIFFERENT_BASIS = "의심 후보 {count}건 모두 핵심 속성이 다름 → 신규 등록({detail})"
 
 
 def assess(payload: Mapping[str, Any]) -> AgentAssessment:
@@ -51,7 +53,8 @@ def assess(payload: Mapping[str, Any]) -> AgentAssessment:
     reasons = [*_agent_reasons(payload),
                *_issue_reasons(payload.get("issues") or [], payload.get("approve_blockers") or [])]
     class_code = (payload.get("class") or {}).get("code")
-    link_to, dup_basis, dup_reasons = _duplicate_decision(payload.get("duplicates") or [], class_code)
+    labels = {p["prop_key"]: p.get("label") or p["prop_key"] for p in payload.get("properties") or []}
+    link_to, dup_basis, dup_reasons = _duplicate_decision(payload.get("duplicates") or [], class_code, labels)
     reasons += dup_reasons
     if reasons:
         return AgentAssessment(verdict="needs_human", link_to=None, basis=[], reasons=reasons,
@@ -94,13 +97,16 @@ def _issue_reasons(issues: Sequence[Mapping[str, Any]], blockers: Sequence[str])
     return list(out.values())
 
 
-def _duplicate_decision(duplicates: Sequence[Mapping[str, Any]],
-                        class_code: str | None) -> tuple[str | None, list[str], list[AgentReason]]:
-    """(연결 품번, 근거, 사유). 후보가 없으면 신규, 확정 중복이 있으면 점수가 가장 높은 확정 중복에 연결한다."""
+def _duplicate_decision(duplicates: Sequence[Mapping[str, Any]], class_code: str | None,
+                        labels: Mapping[str, str]) -> tuple[str | None, list[str], list[AgentReason]]:
+    """(연결 품번, 근거, 사유). 후보가 없거나 의심 후보가 모두 다른 부품이면 신규, 확정 중복이 있으면 점수가 가장 높은
+    확정 중복에 연결한다."""
     if not duplicates:
         return None, [NEW_BASIS], []
     confirmed = [d for d in duplicates if d["verdict"] == CONFIRMED]
     if not confirmed:
+        if all(_proven_different(d) for d in duplicates):
+            return None, [_different_basis(duplicates, labels)], []
         return None, [], [_agent("suspected_only")]
     top_score = max(d["score"] for d in confirmed)
     # 점수는 dedupe가 같은 가중치로 계산한 값이라 같은 일치면 같은 수다(반올림 비교가 필요 없다)
@@ -112,6 +118,21 @@ def _duplicate_decision(duplicates: Sequence[Mapping[str, Any]],
     if reasons:
         return None, [], reasons
     return top["part_no"], _link_basis(top, len(confirmed), len(duplicates) - len(confirmed)), []
+
+
+def _proven_different(candidate: Mapping[str, Any]) -> bool:
+    """다른 부품이라는 증거가 있는 의심 후보(CR-013-2): 값이 모두 있어 상한이 없고, 협력사 품번 근거가 아니며,
+    핵심 속성 충돌이 있다. capped가 없는 옛 payload는 모르는 것으로 본다. 형제 클래스 후보(class_capped)도 충돌이 있으면
+    다른 부품이다(충돌은 문서 클래스의 핵심 속성으로 비교한 값이라, 분류가 틀렸어도 같은 부품이 아니다). 충돌 없는 형제
+    클래스 후보는 분류 오류로 같은 부품을 놓쳤을 수 있어 사람에게 간다."""
+    return (candidate.get("capped") is False and candidate.get("via") != SUPPLIER_VIA
+            and bool(candidate.get("conflicts")))
+
+
+def _different_basis(duplicates: Sequence[Mapping[str, Any]], labels: Mapping[str, str]) -> str:
+    """후보마다 다른 핵심 속성의 라벨. 후보 수는 settings.dedupe.top_k로 이미 제한돼 있어 줄이지 않는다."""
+    detail = "; ".join(f"{d['part_no']}: {', '.join(labels.get(k, k) for k in d['conflicts'])}" for d in duplicates)
+    return DIFFERENT_BASIS.format(count=len(duplicates), detail=detail)
 
 
 def _link_failures(top: Mapping[str, Any], class_code: str | None) -> list[str]:
