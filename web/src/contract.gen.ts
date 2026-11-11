@@ -45,6 +45,8 @@ export interface RegistryApi {
   SplitProposalView?: SplitProposalView;
   ChatAskOut?: ChatAskOut;
   StatusCountsView?: StatusCountsView;
+  RejectReasonStatsView?: RejectReasonStatsView;
+  AgentStatsView?: AgentStatsView;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -1922,4 +1924,73 @@ export interface ProposalStatusCount {
     | "rejected"
     | "superseded";
   count: number;
+}
+/**
+ * A-40. 지금 rejected인 검토 건의 마지막 반려를 사유별로 센다. items는 RejectReason 순서이고 0건도 있다.
+ * total = items의 합 + unknown. recent는 반려 결정 시각이 최근 recent_days일 안인 건만이다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RejectReasonStatsView".
+ */
+export interface RejectReasonStatsView {
+  period: "all" | "recent";
+  recent_days: number;
+  total: number;
+  items: RejectReasonCount[];
+  unknown: number;
+  counted_at: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RejectReasonCount".
+ */
+export interface RejectReasonCount {
+  reason: "KEY_PROPERTY_GAP" | "LOW_QUALITY" | "NOT_PART" | "DUPLICATE_DOC" | "OTHER";
+  count: number;
+}
+/**
+ * A-41. 현재 성능(전체 누적)과 시기별 자동 승인 비율. 기간은 첫 라운드 판정 시각(review_payload.created_at)으로 나눈다.
+ * 판정은 저장하지 않고 지금 규칙(rule_version)으로 다시 계산하므로 규칙이 바뀌면 지난 기간 값도 바뀐다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentStatsView".
+ */
+export interface AgentStatsView {
+  rule_version: string;
+  current: AgentCurrentStats;
+  weekly: AgentTrendPoint[];
+  monthly: AgentTrendPoint[];
+  counted_at: string;
+}
+/**
+ * A-41 전체 누적. `registry agent report`와 같은 셈(agent_report.compare, 첫 라운드 payload를 지금 규칙으로 다시 판정).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentCurrentStats".
+ */
+export interface AgentCurrentStats {
+  judged_total: number;
+  judged_new: number;
+  judged_link: number;
+  judged_human: number;
+  auto_approval_rate: number | null;
+  match: number;
+  serious_mismatch: number;
+  note: number;
+  auto_registered: number;
+  approved_pending: number;
+  match_rate: number | null;
+  human_ok: number;
+  missed: number;
+  human_pending: number;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentTrendPoint".
+ */
+export interface AgentTrendPoint {
+  period_start: string;
+  judged: number;
+  agent_approved: number;
+  auto_approval_rate: number | null;
 }

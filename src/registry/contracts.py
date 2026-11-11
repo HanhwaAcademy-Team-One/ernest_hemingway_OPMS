@@ -1485,6 +1485,63 @@ class StatusCountsView(ContractModel):
     counted_at: str  # 센 시각(ISO 8601, 서버 시계)
 
 
+# ---------------------------------------------------------------- KAN-128 대시보드 2차(A-40·A-41)
+
+
+class RejectReasonCount(ContractModel):
+    reason: RejectReason
+    count: int = Field(ge=0)
+
+
+class RejectReasonStatsView(ContractModel):
+    """A-40. 지금 rejected인 검토 건의 마지막 반려를 사유별로 센다. items는 RejectReason 순서이고 0건도 있다.
+    total = items의 합 + unknown. recent는 반려 결정 시각이 최근 recent_days일 안인 건만이다."""
+
+    period: Literal["all", "recent"]
+    recent_days: int = Field(gt=0)  # settings.dashboard.reject_recent_days(화면 문구용)
+    total: int = Field(ge=0)
+    items: list[RejectReasonCount]
+    unknown: int = Field(ge=0)  # 사유를 읽을 수 없는 옛 행. 추측해 넣지 않는다
+    counted_at: str
+
+
+class AgentCurrentStats(ContractModel):
+    """A-41 전체 누적. `registry agent report`와 같은 셈(agent_report.compare, 첫 라운드 payload를 지금 규칙으로 다시 판정)."""
+
+    judged_total: int = Field(ge=0)
+    judged_new: int = Field(ge=0)
+    judged_link: int = Field(ge=0)
+    judged_human: int = Field(ge=0)
+    auto_approval_rate: float | None = Field(ge=0, le=1)  # (신규+연결) / 판정. 판정이 없으면 null
+    match: int = Field(ge=0)
+    serious_mismatch: int = Field(ge=0)
+    note: int = Field(ge=0)
+    auto_registered: int = Field(ge=0)
+    approved_pending: int = Field(ge=0)  # 에이전트 승인 판정인데 아직 결정 전
+    match_rate: float | None = Field(ge=0, le=1)  # 일치 / (일치 + 심각한 불일치). 비교 대상이 없으면 null
+    human_ok: int = Field(ge=0)
+    missed: int = Field(ge=0)
+    human_pending: int = Field(ge=0)  # 사람 검토 판정인데 아직 결정 전
+
+
+class AgentTrendPoint(ContractModel):
+    period_start: str  # 주(월요일)·달 첫날의 날짜(YYYY-MM-DD, settings.dashboard.utc_offset_minutes 기준)
+    judged: int = Field(ge=0)
+    agent_approved: int = Field(ge=0)
+    auto_approval_rate: float | None = Field(ge=0, le=1)  # 판정이 0건인 기간은 null(화면은 선을 끊는다)
+
+
+class AgentStatsView(ContractModel):
+    """A-41. 현재 성능(전체 누적)과 시기별 자동 승인 비율. 기간은 첫 라운드 판정 시각(review_payload.created_at)으로 나눈다.
+    판정은 저장하지 않고 지금 규칙(rule_version)으로 다시 계산하므로 규칙이 바뀌면 지난 기간 값도 바뀐다."""
+
+    rule_version: str
+    current: AgentCurrentStats
+    weekly: list[AgentTrendPoint]  # 오래된 주부터
+    monthly: list[AgentTrendPoint]  # 오래된 달부터
+    counted_at: str
+
+
 class ErrorBody(ContractModel):
     code: str
     message: str
@@ -1648,5 +1705,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ProposalGraphView, ProposalDecisionResult, OntologyProposalPage,  # CR-010
     SplitProposalView,  # CR-012
     ChatAskOut,  # KAN-110
-    StatusCountsView,  # KAN-128
+    StatusCountsView, RejectReasonStatsView, AgentStatsView,  # KAN-128
 )

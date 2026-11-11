@@ -1,0 +1,60 @@
+{
+  "rule_version": "1",
+  "current": {
+    "judged_total": 36,
+    "judged_new": 9,
+    "judged_link": 5,
+    "judged_human": 22,
+    "auto_approval_rate": 0.3888888888888889,
+    "match": 11,
+    "serious_mismatch": 1,
+    "note": 1,
+    "auto_registered": 0,
+    "approved_pending": 1,
+    "match_rate": 0.9166666666666666,
+    "human_ok": 19,
+    "missed": 2,
+    "human_pending": 1
+  },
+  "weekly": [
+    {
+      "period_start": "2026-10-20",
+      "judged": 5,
+      "agent_approved": 2,
+      "auto_approval_rate": 0.4
+    },
+    {
+      "period_start": "2026-10-27",
+      "judged": 0,
+      "agent_approved": 0,
+      "auto_approval_rate": null
+    },
+    {
+      "period_start": "2026-11-03",
+      "judged": 5,
+      "agent_approved": 4,
+      "auto_approval_rate": 0.8
+    }
+  ],
+  "monthly": [
+    {
+      "period_start": "2026-09-01",
+      "judged": 10,
+      "agent_approved": 3,
+      "auto_approval_rate": 0.3
+    },
+    {
+      "period_start": "2026-10-01",
+      "judged": 15,
+      "agent_approved": 6,
+      "auto_approval_rate": 0.4
+    },
+    {
+      "period_start": "2026-11-01",
+      "judged": 5,
+      "agent_approved": 4,
+      "auto_approval_rate": 0.8
+    }
+  ],
+  "counted_at": "2026-11-10T05:20:00+00:00"
+}

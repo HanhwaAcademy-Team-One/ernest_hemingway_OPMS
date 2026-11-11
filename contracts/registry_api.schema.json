@@ -135,6 +135,12 @@
     },
     "StatusCountsView": {
       "$ref": "#/$defs/StatusCountsView"
+    },
+    "RejectReasonStatsView": {
+      "$ref": "#/$defs/RejectReasonStatsView"
+    },
+    "AgentStatsView": {
+      "$ref": "#/$defs/AgentStatsView"
     }
   },
   "additionalProperties": false,
@@ -290,6 +296,102 @@
       "title": "AgentAssessment",
       "type": "object"
     },
+    "AgentCurrentStats": {
+      "additionalProperties": false,
+      "description": "A-41 전체 누적. `registry agent report`와 같은 셈(agent_report.compare, 첫 라운드 payload를 지금 규칙으로 다시 판정).",
+      "properties": {
+        "judged_total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "judged_new": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "judged_link": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "judged_human": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "auto_approval_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "match": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "serious_mismatch": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "note": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "auto_registered": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "approved_pending": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "match_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "human_ok": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "human_pending": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "judged_total",
+        "judged_new",
+        "judged_link",
+        "judged_human",
+        "auto_approval_rate",
+        "match",
+        "serious_mismatch",
+        "note",
+        "auto_registered",
+        "approved_pending",
+        "match_rate",
+        "human_ok",
+        "missed",
+        "human_pending"
+      ],
+      "title": "AgentCurrentStats",
+      "type": "object"
+    },
     "AgentReason": {
       "additionalProperties": false,
       "description": "사람 검토로 넘기는 사유 하나. issue면 code는 issues.py 등록부 코드, agent면 agent_review.AGENT_REASONS 코드다.",
@@ -314,6 +416,78 @@
         "kind"
       ],
       "title": "AgentReason",
+      "type": "object"
+    },
+    "AgentStatsView": {
+      "additionalProperties": false,
+      "description": "A-41. 현재 성능(전체 누적)과 시기별 자동 승인 비율. 기간은 첫 라운드 판정 시각(review_payload.created_at)으로 나눈다.\n판정은 저장하지 않고 지금 규칙(rule_version)으로 다시 계산하므로 규칙이 바뀌면 지난 기간 값도 바뀐다.",
+      "properties": {
+        "rule_version": {
+          "type": "string"
+        },
+        "current": {
+          "$ref": "#/$defs/AgentCurrentStats"
+        },
+        "weekly": {
+          "items": {
+            "$ref": "#/$defs/AgentTrendPoint"
+          },
+          "type": "array"
+        },
+        "monthly": {
+          "items": {
+            "$ref": "#/$defs/AgentTrendPoint"
+          },
+          "type": "array"
+        },
+        "counted_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_version",
+        "current",
+        "weekly",
+        "monthly",
+        "counted_at"
+      ],
+      "title": "AgentStatsView",
+      "type": "object"
+    },
+    "AgentTrendPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "period_start": {
+          "type": "string"
+        },
+        "judged": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agent_approved": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "auto_approval_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "period_start",
+        "judged",
+        "agent_approved",
+        "auto_approval_rate"
+      ],
+      "title": "AgentTrendPoint",
       "type": "object"
     },
     "AllowedConcept": {
@@ -5105,6 +5279,75 @@
         "reject_reason"
       ],
       "title": "RejectIn",
+      "type": "object"
+    },
+    "RejectReasonCount": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "enum": [
+            "KEY_PROPERTY_GAP",
+            "LOW_QUALITY",
+            "NOT_PART",
+            "DUPLICATE_DOC",
+            "OTHER"
+          ],
+          "type": "string"
+        },
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "count"
+      ],
+      "title": "RejectReasonCount",
+      "type": "object"
+    },
+    "RejectReasonStatsView": {
+      "additionalProperties": false,
+      "description": "A-40. 지금 rejected인 검토 건의 마지막 반려를 사유별로 센다. items는 RejectReason 순서이고 0건도 있다.\ntotal = items의 합 + unknown. recent는 반려 결정 시각이 최근 recent_days일 안인 건만이다.",
+      "properties": {
+        "period": {
+          "enum": [
+            "all",
+            "recent"
+          ],
+          "type": "string"
+        },
+        "recent_days": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RejectReasonCount"
+          },
+          "type": "array"
+        },
+        "unknown": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "counted_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "period",
+        "recent_days",
+        "total",
+        "items",
+        "unknown",
+        "counted_at"
+      ],
+      "title": "RejectReasonStatsView",
       "type": "object"
     },
     "ReviewDecisionIn": {

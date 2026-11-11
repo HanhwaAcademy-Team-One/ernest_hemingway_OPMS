@@ -19,8 +19,8 @@ const pct = (n: number, total: number) => (total ? (n / total) * 100 : 0);
 
 interface Tip { slice: DonutSlice; x: number; y: number }
 
-export default function StatusDonut({ title, source, slices, total, centerLabel, linkName }:
-  { title: string; source: string; slices: DonutSlice[]; total: number; centerLabel: string; linkName: string }) {
+export default function StatusDonut({ title, slices, total, centerLabel, linkName }:
+  { title: string; slices: DonutSlice[]; total: number; centerLabel: string; linkName: string }) {
   const navigate = useNavigate();
   const [tip, setTip] = useState<Tip | null>(null);
   let offset = 0;
@@ -66,10 +66,7 @@ export default function StatusDonut({ title, source, slices, total, centerLabel,
           </div>
         )}
       </div>
-      <figcaption className="flex flex-col items-center gap-0.5 text-center">
-        <span className="font-body-md-bold text-body-md-bold text-on-surface">{title}</span>
-        <span className="font-label-sm text-label-sm text-outline">{source}</span>
-      </figcaption>
+      <figcaption className="text-center font-body-md-bold text-body-md-bold text-on-surface">{title}</figcaption>
     </figure>
   );
 }
