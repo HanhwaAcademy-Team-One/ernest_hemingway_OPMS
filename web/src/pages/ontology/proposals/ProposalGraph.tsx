@@ -1,23 +1,27 @@
-// 제안 관계 그래프(CR-010 5.2·5.3절). A-34 응답(ProposalGraphView)을 직접 그린 SVG로 보이고, 같은 내용을 표로도 보인다.
-// 노드·간선·상태·배치 칸(layer·slot·order)은 서버 값이고 여기서는 상수를 곱해 그리기만 한다(graphLayout). 판단하지 않는다.
+// 제안 관계 그래프(CR-010 5.2·5.3절, KAN-133). A-34 응답(ProposalGraphView)을 대시보드와 같은 힘 기반 SVG로 보이고, 같은 내용을 표로도 보인다.
+// 노드·간선·상태·검사 결과는 서버 값이고, 화면은 좌표만 계산한다(graphForce). 판단하지 않는다.
 // 문자열은 SVG <text>·<title>과 HTML 텍스트 노드로만 그린다(X6). 키보드: roving tabindex + nextFocus(순수 함수).
 // 그래프·표 선택은 브라우저 저장소(GRAPH_VIEW_STORAGE_KEY)에 둔다. 읽기·쓰기 모두 try/catch이고 없으면 768px 미만에서 표가 기본이다.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { GraphNodeView, ProposalGraphView } from '../../../contract.gen';
 import { Icon } from '../../../components/ui';
+import ForceCanvas, { GraphPill } from '../../../components/graph/ForceCanvas';
+import { labelFontSize } from '../../../components/graph/forceLayout';
 import { GraphTable } from './GraphTable';
 import { FindingList } from './NodeDetail';
 import { GRAPH_VIEW_STORAGE_KEY, type GraphViewMode, type ProposalGraphProps } from './graphProps';
-import { GRAPH_CONSTS, edgesToDraw, graphLayout, type EdgePath, type NodeBox } from './graphLayout';
-import { FindingMarks, Pills, edgeStroke, nodePills, nodeStroke } from './graphParts';
-import { LANE_TEXT, clip, compileReasons, countFindings, nodeAriaLabel } from './graphText';
+import { PROPOSAL_TUNING, linesToDraw, proposalFontSize, proposalModel, type DrawnLine, type ProposalNode } from './graphForce';
+import { FindingMarks, Pills, edgeStroke, nodeFill, nodePills, nodeStroke, pillsWidth, PILL_H, type NodeFillKey } from './graphParts';
+import { EDGE_TEXT, compileReasons, countFindings, nodeAriaLabel, type GraphLane } from './graphText';
 import { initialSelection, isFocusKey, nextFocus, parentOf, relatedIds } from './nextFocus';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
-/** 라벨 자르기(글자 수). 클래스 상자 148px, 옆 차선 항목 220px 기준 */
-const CLIP = { classLabel: 10, classCode: 19, itemLabel: 9, itemCode: 11 } as const;
-/** 차선 제목의 글자 기준선(바깥 여백 + 제목 높이의 가운데) */
-const HEADER_Y = GRAPH_CONSTS.pad + GRAPH_CONSTS.header / 2 + 4;
+const EDGE_NAME_PX = 8.5;
+const EDGE_NAME_GAP = 9; // 같은 두 노드 사이의 관계 이름 줄 간격
+const DIMMED = 0.45; // 선택과 관계없는 노드·선의 진하기. 전체 구조가 읽히도록 약하게만 흐린다
+
+const LEGEND: readonly [NodeFillKey, string][] = [['class', '클래스'], ['leaf', '리프 클래스'], ['property', '속성'], ['scheme', '개념 체계'], ['concept', '개념'], ['term', '표기']];
+const LINE_TOGGLES: readonly [GraphLane, string][] = [['property', '속성 선'], ['concept', '개념 선'], ['term', '표기 선']];
 
 function readMode(): GraphViewMode {
   try {
@@ -98,7 +102,9 @@ function Banners({ view }: { view: ProposalGraphView }) {
 
 interface NodeShapeProps {
   node: GraphNodeView;
-  box: NodeBox;
+  at: ProposalNode;
+  fontSize: number | null;
+  zoom: number;
   selected: boolean;
   related: boolean;
   dimmed: boolean;
@@ -111,64 +117,66 @@ interface NodeShapeProps {
   onFocusNode: (id: string | null) => void;
 }
 
-function NodeShape({ node, box, selected, related, dimmed, focusable, focused, ariaLabel, register, onSelect, onKey, onFocusNode }: NodeShapeProps) {
+const FIND_OFFSET = 0.72; // 검사 점의 자리(반지름 대비, 오른쪽 위)
+
+function NodeShape({ node, at, fontSize, zoom, selected, related, dimmed, focusable, focused, ariaLabel, register, onSelect, onKey, onFocusNode }: NodeShapeProps) {
   const stroke = nodeStroke(node);
-  const isClass = node.lane === 'class';
-  const isMore = node.kind === 'more';
-  const fill = selected ? 'fill-status-proc-soft' : node.kind === 'scheme' || isMore ? 'fill-slate-sunk' : 'fill-slate-paper';
   const emphasis = selected || related ? 1 : 0;
+  const pills = nodePills(node);
+  const markScale = Math.min(1, 1 / zoom); // 확대해도 표식은 화면에서 커지지 않는다
   return (
+    // onClick은 끌기 없이 눌렀을 때의 보조 경로다(보조 기술이 pointer 이벤트 없이 click만 보낸다). 평소 누름은 ForceCanvas의 onTap이 받는다
     <g ref={(el) => register(node.id, el)} role="button" tabIndex={focusable ? 0 : -1} aria-pressed={selected} aria-label={ariaLabel}
-      data-node-id={node.id} data-status={node.status} className="cursor-pointer outline-none"
+      data-node-id={node.id} data-status={node.status} transform={`translate(${at.x},${at.y})`} className="cursor-pointer outline-none"
       onClick={() => onSelect(node.id)} onKeyDown={(e) => onKey(node.id, e)}
       onFocus={() => onFocusNode(node.id)} onBlur={() => onFocusNode(null)}>
       <title>{`${node.label} (${node.code})`}</title>
-      {focused && (
-        <rect data-focus-ring="" x={box.x - 4} y={box.y - 4} width={box.w + 8} height={box.h + 8} rx={6}
-          className="fill-none stroke-primary" strokeWidth={2} />
+      {focused && <circle data-focus-ring="" r={at.r + 8} className="fill-none stroke-primary" strokeWidth={2} />}
+      {selected && <circle data-selected-ring="" r={at.r + 4} className="fill-none stroke-on-surface" strokeWidth={1.5} />}
+      <circle data-shape="" r={at.r} className={`${nodeFill(node)} ${stroke.className}`}
+        fillOpacity={dimmed ? DIMMED : 1} strokeWidth={stroke.width + emphasis} strokeDasharray={stroke.dash} />
+      {fontSize !== null && (
+        <text textAnchor="middle" dominantBaseline="central" className="fill-on-surface pointer-events-none" fillOpacity={dimmed ? DIMMED : 1} style={{ fontSize, fontWeight: 600 }}>{at.label}</text>
       )}
-      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={4} className={`${fill} ${stroke.className}`}
-        fillOpacity={dimmed ? 0.45 : 1} strokeWidth={stroke.width + emphasis} strokeDasharray={stroke.dash} />
-      {isMore ? (
-        <text x={box.x + box.w / 2} y={box.y + box.h / 2 + 4} textAnchor="middle" className="fill-on-surface-variant font-body-sm" fontSize={12}>
-          {clip(node.label, isClass ? CLIP.classLabel : CLIP.itemLabel + CLIP.itemCode)}
-        </text>
-      ) : isClass ? (
-        <>
-          <text x={box.x + 8} y={box.y + 19} className="fill-on-surface font-body-md" fontSize={13} fontWeight={selected ? 600 : 400}>{clip(node.label, CLIP.classLabel)}</text>
-          <text x={box.x + 8} y={box.y + 35} className="fill-on-surface-variant font-label-sm" fontSize={11}>{clip(node.code, CLIP.classCode)}</text>
-        </>
-      ) : (
-        <>
-          <text x={box.x + 8} y={box.y + 20} className="fill-on-surface font-body-md" fontSize={13} fontWeight={node.kind === 'scheme' || selected ? 600 : 400}>
-            {clip(node.label, CLIP.itemLabel)}
-          </text>
-          <text x={box.x + box.w - 8} y={box.y + 20} textAnchor="end" className="fill-on-surface-variant font-label-sm" fontSize={11}>{clip(node.code, CLIP.itemCode)}</text>
-        </>
-      )}
-      <Pills pills={nodePills(node)} x={box.x + 6} y={box.y - 7} />
-      <FindingMarks counts={countFindings(node.findings)} right={box.x + box.w + 4} y={box.y} />
+      <g transform={`translate(0,${-at.r}) scale(${markScale})`}>
+        <Pills pills={pills} x={-pillsWidth(pills) / 2} y={-PILL_H - 3} />
+      </g>
+      <g transform={`translate(${at.r * FIND_OFFSET},${-at.r * FIND_OFFSET}) scale(${markScale})`}>
+        <FindingMarks counts={countFindings(node.findings)} right={8} y={0} />
+      </g>
     </g>
   );
 }
 
-function EdgeLine({ edge, marker }: { edge: EdgePath; marker: string }) {
-  const s = edgeStroke(edge.kind, edge.status);
+function EdgeLine({ line, a, b, marker, showName, dimmed }: { line: DrawnLine; a: ProposalNode; b: ProposalNode; marker: string; showName: boolean; dimmed: boolean }) {
+  const s = edgeStroke(line.kind, line.status);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const name = line.kind === 'more' || line.kind === 'inherited' ? null : EDGE_TEXT[line.kind];
   return (
-    <path d={edge.d} data-edge-id={edge.id} data-edge-kind={edge.kind} fill="none" className={s.className}
-      strokeWidth={s.width} strokeDasharray={s.dash} markerEnd={edge.kind === 'subclass_of' ? `url(#${marker})` : undefined} />
+    <g opacity={dimmed ? DIMMED : 1}>
+      <line x1={a.x + (dx / d) * a.r} y1={a.y + (dy / d) * a.r} x2={b.x - (dx / d) * b.r} y2={b.y - (dy / d) * b.r}
+        data-edge-id={line.id} data-edge-kind={line.kind} className={s.className} strokeWidth={s.width} strokeDasharray={s.dash}
+        markerEnd={line.kind === 'subclass_of' ? `url(#${marker})` : undefined} />
+      {showName && name !== null && (
+        <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 3 - line.stack * EDGE_NAME_GAP} textAnchor="middle" className="fill-outline" style={{ fontSize: EDGE_NAME_PX }}>{name}</text>
+      )}
+    </g>
   );
 }
 
 function GraphSvg({ view, selected, onSelect }: { view: ProposalGraphView; selected: string | null; onSelect: (id: string) => void }) {
-  const layout = useMemo(() => graphLayout(view), [view]);
-  const drawn = useMemo(() => edgesToDraw(view, layout, selected), [view, layout, selected]);
-  const related = useMemo(() => (selected ? relatedIds(view, selected) : new Set<string>()), [view, selected]);
+  const model = useMemo(() => proposalModel(view), [view]);
+  const baseFont = useMemo(() => proposalFontSize(model), [model]);
   const nodes = useMemo(() => new Map(view.nodes.map((n) => [n.id, n])), [view]);
+  const [off, setOff] = useState<ReadonlySet<GraphLane>>(() => new Set());
+  const [showNames, setShowNames] = useState(true);
+  const lines = useMemo(() => linesToDraw(view, model.links, selected, off), [view, model, selected, off]);
+  const related = useMemo(() => (selected ? relatedIds(view, selected) : new Set<string>()), [view, selected]);
   const [cursor, setCursor] = useState(selected);
   const [prevSelected, setPrevSelected] = useState(selected);
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [fit, setFit] = useState(false);
   const refs = useRef(new Map<string, SVGGElement>());
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const marker = `${uid}-arrow`;
@@ -205,48 +213,61 @@ function GraphSvg({ view, selected, onSelect }: { view: ProposalGraphView; selec
     }
     if (next !== null) moveTo(next);
   }, [view, choose, moveTo, onSelect]);
+  const toggleLine = (lane: GraphLane) => setOff((now) => {
+    const next = new Set(now);
+    if (!next.delete(lane)) next.add(lane);
+    return next;
+  });
 
   return (
     <div className="flex flex-col gap-space-sm">
-      <div className="flex justify-end">
-        <button type="button" aria-pressed={fit} onClick={() => setFit((v) => !v)}
-          className={`${TOGGLE} rounded-xl border border-slate-line ${fit ? TOGGLE_ON : TOGGLE_OFF}`}>
-          <Icon name="fit_screen" size={16} />맞춤
-        </button>
-      </div>
       <p id={hintId} className="sr-only">
         화살표 키로 노드 사이를 옮기고 Enter나 Space로 고릅니다. 위·아래는 상위·하위(옆 차선은 이전·다음), 왼쪽·오른쪽은 같은 층의 이웃,
         대괄호는 이전·다음 차선, Home·End는 차선의 처음·끝, Esc는 목표 클래스입니다.
       </p>
-      <div className="overflow-auto rounded-xl border border-slate-line bg-slate-bg">
-        <svg role="group" aria-label="제안 관계 그래프" aria-describedby={hintId} viewBox={`0 0 ${layout.width} ${layout.height}`}
-          width={fit ? '100%' : layout.width} height={fit ? undefined : layout.height} preserveAspectRatio="xMinYMin meet"
-          className="block font-body-md">
-          <defs>
-            <marker id={marker} viewBox="0 0 8 8" refX={4} refY={4} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+      <div className="rounded-xl border border-on-surface/[0.07] overflow-hidden bg-panel-head">
+        <ForceCanvas nodes={model.nodes} links={model.links} tuning={PROPOSAL_TUNING} label="제안 관계 그래프" describedBy={hintId} nodeAttr="data-node-id"
+          onTap={(id) => { if (id !== null) choose(id); }}
+          defs={(
+            <marker id={marker} viewBox="0 0 8 8" refX={8} refY={4} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
               <path d="M 0 0 L 8 4 L 0 8 z" className="fill-outline" />
             </marker>
-          </defs>
-          {layout.lanes.map((l) => (
-            <text key={l.lane} x={l.x} y={HEADER_Y} className="fill-on-surface-variant font-label-sm" fontSize={11} fontWeight={600}>
-              {LANE_TEXT[l.lane]}
-            </text>
-          ))}
-          <g aria-hidden="true">
-            {drawn.map((e) => <EdgeLine key={e.id} edge={e} marker={marker} />)}
-          </g>
-          {layout.nodes.map((box) => {
-            const node = nodes.get(box.id);
+          )}
+          renderLinks={(byId) => (
+            <g>
+              {lines.map((l) => {
+                const a = byId.get(l.source);
+                const b = byId.get(l.target);
+                if (!a || !b) return null;
+                const touches = selected === null || l.source === selected || l.target === selected;
+                return <EdgeLine key={l.id} line={l} a={a} b={b} marker={marker} showName={showNames} dimmed={!touches} />;
+              })}
+            </g>
+          )}
+          renderNodes={(zoom) => model.nodes.map((at) => {
+            const node = nodes.get(at.id);
             if (!node) return null;
             const parent = node.lane === 'class' ? parentOf(view, node.id) : null;
             return (
-              <NodeShape key={box.id} node={node} box={box} selected={node.id === selected} related={related.has(node.id)}
+              <NodeShape key={at.id} node={node} at={at} fontSize={labelFontSize(baseFont, at.r, zoom)} zoom={zoom} selected={node.id === selected} related={related.has(node.id)}
                 dimmed={selected !== null && node.id !== selected && !related.has(node.id)} focusable={node.id === tabStop}
                 focused={node.id === focusedId} ariaLabel={nodeAriaLabel(node, parent?.label ?? null)}
                 register={register} onSelect={choose} onKey={onKey} onFocusNode={setFocusedId} />
             );
           })}
-        </svg>
+          overlay={<>
+            {LEGEND.map(([key, text]) => (
+              <GraphPill key={key}><svg aria-hidden="true" width={10} height={10}><circle cx={5} cy={5} r={4.5} className={`${nodeFill(key)} stroke-outline-variant`} /></svg>{text}</GraphPill>
+            ))}
+            {LINE_TOGGLES.map(([lane, text]) => (
+              <label key={lane} className="pointer-events-auto cursor-pointer"><GraphPill>
+                <input type="checkbox" checked={!off.has(lane)} onChange={() => toggleLine(lane)} className="m-0 accent-primary-container" /> {text}
+              </GraphPill></label>
+            ))}
+            <label className="pointer-events-auto cursor-pointer"><GraphPill>
+              <input type="checkbox" checked={showNames} onChange={(e) => setShowNames(e.target.checked)} className="m-0 accent-primary-container" /> 관계 이름
+            </GraphPill></label>
+          </>} />
       </div>
     </div>
   );

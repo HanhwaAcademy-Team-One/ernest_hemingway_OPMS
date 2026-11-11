@@ -281,7 +281,7 @@ export const decideProposal = (proposalId: string, body: ProposalDecisionIn) =>
  *  src/test/contract.test.ts가 고정한다 */
 export const PROPOSAL_IN_FLIGHT: readonly OntologyProposalView['status'][] = ['queued', 'running'];
 
-/** 본문(제안 내용)이 아직 없는 제안 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같아 '관계 그래프로 보기'를 숨긴다.
+/** 본문(제안 내용)이 아직 없는 제안 상태. A-34가 409 PROPOSAL_NOT_READY를 내는 상태와 같아 그래프와 '상세보기'를 숨긴다.
  *  서버 정의(전이 표에서 draft·invalid로 가기 전 상태)와 같음은 tests/unit/test_contracts.py가, 계약 ProposalStatus 안의
  *  값임은 src/test/contract.test.ts가 고정한다(B3-FIX-A S3) */
 export const PROPOSAL_NO_BODY: readonly OntologyProposalView['status'][] = ['queued', 'running', 'failed'];
