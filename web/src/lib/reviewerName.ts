@@ -2,7 +2,9 @@
 // 검토 화면의 모든 재개 요청(A-05·A-06·A-07·A-12·A-13·A-17·A-19)과 제안 판단(A-35)이 이 값을 reviewer로 보낸다.
 // 저장소는 개인 창·차단 설정에서 없거나 예외를 던질 수 있다. 읽기·쓰기 모두 try/catch이고 실패해도 입력은 그대로 동작한다.
 // 화면 검사는 '비었는지'뿐이다. 길이·금지 문자 판정은 서버의 Reviewer 검증(422)이 하고 화면은 그 메시지를 보인다.
+// KAN-124: 로그인하면 이름은 로그인 이름으로 고정되고(useReviewerName), 서버도 요청의 reviewer를 로그인 이름으로 바꾼다.
 import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useAuth } from '../components/auth/AuthContext';
 
 /** 브라우저 저장소 키 */
 export const REVIEWER_STORAGE_KEY = 'kplm.reviewer';
@@ -43,10 +45,22 @@ export interface ReviewerName {
   inputRef: RefObject<HTMLInputElement>;
   /** 요청 직전에 부른다. 비었으면 문장을 켜고 이름 칸에 초점을 준 뒤 null, 아니면 앞뒤 공백을 뺀 이름 */
   require: () => string | null;
+  /** KAN-124. 로그인 이름이라 고칠 수 없다(칸은 읽기 전용으로 그린다) */
+  locked: boolean;
 }
 
-/** 이름 칸 상태. 저장값으로 시작한다 */
+/** 이름 칸 상태. 로그인했으면 로그인 이름(KAN-124. 서버도 요청의 reviewer를 로그인 이름으로 바꾼다), 아니면 저장값으로 시작한다.
+ * 로그인 관문(AuthGate) 안에서는 늘 로그인 이름이고, 관문 밖에서 그린 화면만 예전 입력 칸이다 */
 export function useReviewerName(): ReviewerName {
+  const auth = useAuth();
+  const free = useFreeReviewerName();
+  const inputRef = free.inputRef;
+  if (!auth) return free;
+  const name = auth.user.username;
+  return { value: name, setValue: () => {}, empty: false, missing: false, inputRef, require: () => name, locked: true };
+}
+
+function useFreeReviewerName(): ReviewerName {
   const [value, setRaw] = useState<string>(() => readReviewerName() ?? '');
   const [missing, setMissing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -63,5 +77,5 @@ export function useReviewerName(): ReviewerName {
     inputRef.current?.focus();
     return null;
   }, [value]);
-  return { value, setValue, empty, missing, inputRef, require };
+  return { value, setValue, empty, missing, inputRef, require, locked: false };
 }

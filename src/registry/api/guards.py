@@ -156,11 +156,30 @@ def deployed_guard() -> RequestGuardConfig:
     return load_settings(environ={}, dotenv_path=None).api.request_guard
 
 
+@dataclass(frozen=True)
+class GuardConfig:
+    """settings.yaml의 허용 목록에 배포 공개 호스트(PUBLIC_HOST)를 더한 것."""
+
+    allowed_hosts: tuple[str, ...]
+    allowed_origins: tuple[str, ...]
+
+
+def with_public_host(cfg: RequestGuardConfig, public_host: str) -> RequestGuardConfig:
+    """KAN-124. 배포 서버의 공개 호스트를 Host 허용 목록에 더한다. 같은 출처의 Origin은 Host와 비교하므로 따로 더하지 않는다.
+    Nginx가 HTTPS를 풀어 넘기면 uvicorn이 X-Forwarded-Proto로 scope의 scheme을 https로 바꿔야 같은 출처 비교가 맞는다
+    (deploy/README.md: --proxy-headers --forwarded-allow-ips 127.0.0.1)."""
+    if not public_host or public_host in cfg.allowed_hosts:
+        return cfg
+    return GuardConfig((*cfg.allowed_hosts, public_host), tuple(cfg.allowed_origins))
+
+
 def guard_config(scope: Scope) -> RequestGuardConfig:
-    """요청에 쓸 허용 목록. 서비스의 설정, 없으면 배포 settings.yaml(검사를 끄는 길은 없다)."""
+    """요청에 쓸 허용 목록. 서비스의 설정(+ PUBLIC_HOST), 없으면 배포 settings.yaml(검사를 끄는 길은 없다)."""
     services = getattr(getattr(scope.get("app"), "state", None), "services", None)
     settings = getattr(services, "settings", None)
-    return deployed_guard() if settings is None else settings.api.request_guard
+    if settings is None:
+        return deployed_guard()
+    return with_public_host(settings.api.request_guard, settings.PUBLIC_HOST)
 
 
 def check_host_and_origin(scope: Scope, headers: Headers, cfg: RequestGuardConfig) -> JSONResponse | None:

@@ -9,7 +9,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
-from registry.api import requests
+from registry.api import auth_guard, requests
+from registry.api.auth_guard import CurrentUser
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES
 from registry.api.routes_drafts import _outdated  # 409 PAYLOAD_OUTDATED(A-04·A-05와 같은 형식)
@@ -22,8 +23,10 @@ Services = Annotated[ApiServices, Depends(services)]
 
 @router.post("/drafts/{review_id}/ontology-proposals", status_code=202, response_model=OntologyProposalView,
              summary="A-17 온톨로지 제안 요청")
-def request_proposal(svc: Services, review_id: str, body: ProposalRequestIn, response: Response) -> OntologyProposalView:
+def request_proposal(svc: Services, user: CurrentUser, review_id: str, body: ProposalRequestIn,
+                     response: Response) -> OntologyProposalView:
     """202 새 작업, 200 같은 키의 기존 행. 409 INVALID_STATE·STALE_ROUND·PAYLOAD_OUTDATED, 429 QUEUE_FULL."""
+    body = auth_guard.bind_reviewer(body, user)  # KAN-124. 요청한 사람은 로그인 사용자
     try:
         view, status = requests.request_proposal(svc, review_id, body.reviewer, body.review_round)
     except PayloadOutdated as exc:

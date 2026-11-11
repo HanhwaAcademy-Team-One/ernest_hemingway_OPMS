@@ -18,6 +18,7 @@ from langchain_core.tracers.langchain import wait_for_all_tracers
 from pydantic import TypeAdapter, ValidationError
 
 from registry import service, split_report
+from registry.cli_auth import auth_app  # KAN-124
 from registry.config import PROJECT_ROOT, Settings, get_settings
 from registry.context import (
     Backend, RegistryContext, build_backend, build_context, open_graph, require,
@@ -79,6 +80,7 @@ class SplitUseChoice(str, Enum):
 
 split_app = typer.Typer(no_args_is_help=True, help="분할 확인(CR-012): 한 문서에 부품이 여럿일 수 있을 때 나눌지 확인한다")
 app.add_typer(split_app, name="split")
+app.add_typer(auth_app, name="auth")  # KAN-124 로그인 계정
 
 
 @app.callback()

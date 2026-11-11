@@ -12,7 +12,8 @@ from registry.contracts import ApiError, ErrorBody
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {  # 501(미구현)은 돌려주는 경로가 없어 뺐다(CR-003 U7)
     # 403 WEB_DECISION_DISABLED(CR-010 A-35), 503 ONTOLOGY_BUSY(CR-007), 429 CHAT_BUSY·503 CHAT_DISABLED(KAN-110 A-38)
-    status: {"model": ApiError} for status in (400, 403, 404, 409, 413, 415, 422, 429, 503)
+    # 401 UNAUTHENTICATED·LOGIN_FAILED, 403 FORBIDDEN_ROLE, 429 LOGIN_THROTTLED(KAN-124)
+    status: {"model": ApiError} for status in (400, 401, 403, 404, 409, 413, 415, 422, 429, 503)
 }
 
 

@@ -1558,6 +1558,30 @@ class Health(ContractModel):
     contract_version: Literal["5"] = CONTRACT_VERSION
 
 
+# ---------------------------------------------------------------- 로그인(KAN-124, docs/changes/KAN-124-auth.md)
+# 계약 버전 "5"를 유지한다: 새 모델만 더하는 하위 호환 추가다(챗봇 KAN-110과 같은 방식).
+# 계정 이름은 검토자 이름(Reviewer)과 같은 타입이다: 로그인 이름이 곧 승인·반려 기록의 검토자 이름이 된다.
+# 오류: 401 LOGIN_FAILED(이름·비밀번호가 틀렸거나 계정이 꺼짐. 어느 쪽인지 알리지 않는다), 429 LOGIN_THROTTLED(Retry-After),
+# 401 UNAUTHENTICATED(/api/v1·me에 로그인 없이), 403 FORBIDDEN_ROLE(관리자 전용 경로)
+
+AUTH_PASSWORD_MAX = 256
+AuthRole = Literal["admin", "reviewer"]
+
+
+class LoginIn(ContractModel):
+    """POST /api/auth/login 본문."""
+
+    username: Reviewer
+    password: Annotated[str, Field(min_length=1, max_length=AUTH_PASSWORD_MAX)]
+
+
+class MeView(ContractModel):
+    """로그인 사용자(POST /api/auth/login, GET /api/auth/me 응답). 비밀번호 해시·세션 토큰은 싣지 않는다."""
+
+    username: str
+    role: AuthRole
+
+
 # ---------------------------------------------------------------- 챗봇(KAN-110, D33)
 # 계약 버전 "5"를 유지한다: 새 모델만 더하는 하위 호환 추가이고 기존 모델·예시는 바뀌지 않는다(CR-013과 같은 방식).
 # 설정(chat_settings.yaml)의 상한은 이 상수 이하여야 한다(chat/settings.py가 교차 검증한다).
@@ -1738,10 +1762,12 @@ REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     ProposalDecisionIn,  # CR-010
     SplitDecisionIn,  # CR-012
     ChatAskIn,  # KAN-110
+    LoginIn,  # KAN-124
 )
 RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ReviewPayload, DraftView, DocumentView, DocumentPage, ActionView, PartSummary, PartPage, PartView,
     PartExport, SupplierView, ClassNode, ApiError, Health, OntologyProposalView,
+    MeView,  # KAN-124
     ReviewQueuePage, ReviewHistoryView,  # CR-004
     SearchPropertyView, PartSearchPage, CriterionError,  # CR-005
     SourceTextView, UploadBatchView,  # CR-006

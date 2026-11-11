@@ -43,6 +43,9 @@
     "ChatAskIn": {
       "$ref": "#/$defs/ChatAskIn"
     },
+    "LoginIn": {
+      "$ref": "#/$defs/LoginIn"
+    },
     "ReviewPayload": {
       "$ref": "#/$defs/ReviewPayload"
     },
@@ -84,6 +87,9 @@
     },
     "OntologyProposalView": {
       "$ref": "#/$defs/OntologyProposalView"
+    },
+    "MeView": {
+      "$ref": "#/$defs/MeView"
     },
     "ReviewQueuePage": {
       "$ref": "#/$defs/ReviewQueuePage"
@@ -2818,6 +2824,51 @@
         "part"
       ],
       "title": "KeyValuePair",
+      "type": "object"
+    },
+    "LoginIn": {
+      "additionalProperties": false,
+      "description": "POST /api/auth/login 본문.",
+      "properties": {
+        "username": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]+$",
+          "type": "string"
+        },
+        "password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password"
+      ],
+      "title": "LoginIn",
+      "type": "object"
+    },
+    "MeView": {
+      "additionalProperties": false,
+      "description": "로그인 사용자(POST /api/auth/login, GET /api/auth/me 응답). 비밀번호 해시·세션 토큰은 싣지 않는다.",
+      "properties": {
+        "username": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "admin",
+            "reviewer"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "role"
+      ],
+      "title": "MeView",
       "type": "object"
     },
     "OntologyChangeView": {
