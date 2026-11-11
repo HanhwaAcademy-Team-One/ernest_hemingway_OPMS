@@ -12,8 +12,8 @@
     "sha256": "d6793ef7372ec72533b7a8f5f354d6f97107b52b55b700af3e404d67dc410e37"
   },
   "ontology_proposal": {
-    "version": "1.1.0",
-    "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
+    "version": "1.2.0",
+    "sha256": "ea3711c94b165145b5ab5541176dbb3d6437caf0546e5a276b837e128b491822"
   },
   "chat_plan": {
     "version": "1.13.0",
