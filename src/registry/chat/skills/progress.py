@@ -578,7 +578,7 @@ def _duplicate_table(draft: Draft, d: DraftView) -> None:
                       "협력사 품번" if p.via == "supplier_part_no" else "핵심 속성"] for p in d.duplicates])
 
 
-def _blocker_lines(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
+def blocker_lines(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
     """승인을 막는 사유(서버의 approve_blockers 그대로) 줄: `이슈코드:속성: 메시지`. 메시지는 이슈의 문장이다."""
     messages = {(i.code, i.prop_key or "-"): i.message for i in d.issues if i.level == "error"}
     lines: list[str] = []
@@ -616,7 +616,7 @@ def _approval_lines(d: DraftView, limit: int, max_chars: int | None, draft: Draf
     if d.agent_assessment is not None:
         lines.append(f"에이전트 판정: {label_of(AGENT_VERDICT_LABELS, d.agent_assessment.verdict)}")
     lines.append(f"승인 차단 사유 {len(d.approve_blockers)}건" if d.approve_blockers else "승인 차단 사유 없음")
-    return [*form.bullets(lines), *_blocker_lines(d, limit, max_chars, draft)]
+    return [*form.bullets(lines), *blocker_lines(d, limit, max_chars, draft)]
 
 
 def _duplicate_items(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
