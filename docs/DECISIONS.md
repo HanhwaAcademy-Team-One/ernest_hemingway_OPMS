@@ -1302,7 +1302,7 @@ U0의 세부(설계에 없던 것): `node_budget_seconds(settings)`는 요청 �
 
 | # | 결정 | 출처 |
 | --- | --- | --- |
-| G1·G11 | 그래프는 서버가 계산한다(순수 함수 `proposals/graph.build_graph`). 노드·간선·상태·배치 칸(`lane`·`layer`·`slot`·`order`)·검사 연결을 서버가 정하고 화면은 픽셀만 정한다. 결과는 제안 상태에 기대지 않는다. **구현**: `slot`은 이진 분수(.25 …)일 수 있다 | 설계 → 구현 |
+| G1·G11 | 그래프는 서버가 계산한다(순수 함수 `proposals/graph.build_graph`). 노드·간선·상태·배치 칸(`lane`·`layer`·`slot`·`order`)·검사 연결을 서버가 정하고 화면은 픽셀만 정한다. 결과는 제안 상태에 기대지 않는다. **구현**: `slot`은 이진 분수(.25 …)일 수 있다. **보완(KAN-133, 11/11 CR-010 담당 합의)**: 화면 좌표는 힘 기반 배치(d3-force)로 계산한다. 배치 칸은 서버가 계속 주고 화면은 키보드 이동(`nextFocus`)과 표 순서에만 쓴다. 계약은 그대로다 | 설계 → 구현 → KAN-133 |
 | G2·G3 | 기준은 Neo4j 현재 버전이고, 검사·가상 적용은 apply와 같은 함수다(`check.check_with_virtual`, `check_proposal`은 그 첫 값으로 동작 불변). '그래프에서 본 것 = apply가 받을 것' | 설계 |
 | G4·G5 | 범위는 이웃만. 상한은 배치 전에 기존 문맥(형제·체계의 기존 개념·물려받은 일반 속성)부터 `more`로 접고 새·변경·충돌·조상·목표는 자르지 않는다. **구현**: 충돌 상대 클래스는 루트까지 경로째 넣고, 간선은 두 끝이 보일 때만(제약·핵심 속성 간선은 제안 클래스의 경로·계열 루트에서만) | 설계 → 구현 |
 | G6·G7·G8 | 노드 id는 `diff.Change.target` 꼴. 상태는 `new`·`changed`·`existing` + `already_present`(현재에 이미 있는 제안 코드, apply가 거부할 것을 숨기지 않는다). 검사는 `check_basis`(현재 기준)와 `check_base`(생성 때만 아는 것) | 설계 |
@@ -1320,7 +1320,7 @@ U0의 세부(설계에 없던 것): `node_budget_seconds(settings)`는 요청 �
 | J14·J15 | declined 뒤 같은 키 재요청은 declined 행을 돌려주고 화면이 고정 안내를 보인다. 판단 이력의 '지금 유효'(`current`)는 서버가 정한다 | 설계 |
 | X1·X2 | 새 API 셋: A-33 목록, A-34 그래프·판단 상태·지문, A-35 판단(응답에 그래프 없음, 화면이 A-34를 다시 읽는다). **구현**: `last_decision`은 A-18뿐 아니라 A-17(같은 키 200)·A-04(`DraftView.ontology_proposal`)에도 실린다 | 설계 → 구현 |
 | X3 | 온톨로지 읽기 예외 → 응답 매핑을 `api/ontology_errors.py` 한 곳으로(CR-007 경로와 같이 씀, Neo4j 일시 오류도 503). **구현**: 새 409 `PROPOSAL_BODY_INVALID`(저장된 본문이 정규형이 아님, 원문은 로그에만) | 설계 → 구현 |
-| X4·X5·X6 | 화면 `/ontology/proposals`·`/ontology/proposals/:proposalId`, 사이드바 '온톨로지 제안'(배지 없음). 새 UI 라이브러리 없이 직접 그린 SVG, 키보드·표 보기, 신뢰할 수 없는 문자열은 텍스트로만. **구현**: '전체' 칩은 서버 기본 상태(draft·invalid·accepted·declined), 그래프 링크는 본문 없는 상태에서 숨김, 덮어 그리기·상한 띠는 그래프 컴포넌트가 그린다 | 설계 → 구현 |
+| X4·X5·X6 | 화면 `/ontology/proposals`·`/ontology/proposals/:proposalId`, 사이드바 '온톨로지 제안'(배지 없음). 새 UI 라이브러리 없이 직접 그린 SVG, 키보드·표 보기, 신뢰할 수 없는 문자열은 텍스트로만. **구현**: '전체' 칩은 서버 기본 상태(draft·invalid·accepted·declined), 그래프 링크는 본문 없는 상태에서 숨김, 덮어 그리기·상한 띠는 그래프 컴포넌트가 그린다. **보완(KAN-133)**: 좌표 계산에 d3-force(KAN-128에서 승인, UI 라이브러리 아님)를 쓴다. 검토 화면 제안 카드에도 같은 그래프를 그린다 | 설계 → 구현 → KAN-133 |
 | X7 | `CONTRACT_VERSION` "5"(CR-010 단독). 저장 payload는 버전 값만 | 설계 |
 | X8 | 데모: `GoldLibrary(extra=…)`가 데모 전용 짝 `data/demo/proposals/`(너트 픽스처 사본)를 읽어 제안 → 그래프 → accepted까지. 데모 판단은 서버를 끄면 사라진다(`decision.demo`, `data/demo/README.md`) | 설계 |
 | X9 | reconcile 검사 14(보고만): ① 판단 없는 judged·도착 상태 불일치 ② 닫힌 값·짝 오류 ③ 판단 뒤 내용이 바뀐 accepted ④ accepted 대기(정보). **구현**: 집합 질의 둘, 종류 `orphan`(부모 없는 판단 행, ②), 판이 다른 지문은 `other_digest_version`으로 세기만 | 설계 → 구현 |
