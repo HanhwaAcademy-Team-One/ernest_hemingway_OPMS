@@ -443,25 +443,50 @@ def test_review_detail_without_a_draft_reports_the_failed_state_instead_of_not_f
     source = NoDraftSource(documents={doc.doc_id: doc}, histories={RV3: no_draft_history("failed")})
     result, _ = run("review_detail", {"review_ref": "rv-0003"}, source)
     f = facts(result)
-    assert result.outcome == "found" and result.headline == "rv-0003 검토 건은 아직 검토 초안이 없어요(현재 상태: 실패)."
-    assert f["현재 상태"] == "실패" and f["검토 초안"] == "아직 없음" and f["실패한 단계"] == "파싱"
+    # 실패한 건은 기다려도 초안이 생기지 않아 '아직'이라고 하지 않는다
+    assert result.outcome == "found" and result.headline == "rv-0003 검토 건은 검토 초안이 없어요(현재 상태: 실패)."
+    assert f["현재 상태"] == "실패" and f["검토 초안"] == "없음" and f["실패한 단계"] == "파싱"
     assert f["실패 사유(처리 중 서버가 남긴 문장, 원문 인용)"] == "InvalidSourceKey: 보관소 키 형식이 아닙니다"
     assert not any("승인 가능" in label for label in f)  # 초안에서만 오는 서버 값이라 새로 판단하지 않는다
     assert [(r.kind, r.value) for r in result.references] == [("review", RV3), ("document", doc.doc_id)]
     assert [(l.target.screen, l.target.id) for l in result.links] == [("documents", None)]
     assert source.called("documents")[0]["status"] == "failed"  # 실패 문서만 훑는다
     assert result.detail == ["■ rv-0003\n• 현재 상태 실패\n• 실패 사유(원문 인용): InvalidSourceKey: 보관소 키 형식이 아닙니다\n"
-                             "• 승인 가능 여부·차단 사유·허용 조치는 담당자 검토 단계에서 검토 초안이 만들어진 뒤에 볼 수 있어요.\n"
+                             "• 검토 초안이 없어 승인 가능 여부·차단 사유·허용 조치는 볼 수 없어요.\n"
                              "• 결과와 이력은 'rv-0003 결과 알려줘'로 물어볼 수 있어요."]
 
 
 def test_review_detail_without_a_draft_before_processing_does_not_scan_documents() -> None:
+    """처리 전인 건은 초안이 곧 생길 수 있어 '아직 없다'고 말한다(실패한 건과 문구가 다르다)."""
     source = NoDraftSource(histories={RV3: no_draft_history("uploaded")})
     result, _ = run("review_detail", {"review_ref": "rv-0003"}, source)
     f = facts(result)
     assert result.headline == "rv-0003 검토 건은 아직 검토 초안이 없어요(현재 상태: 업로드됨)."
-    assert f["현재 상태"] == "업로드됨" and "실패 사유(처리 중 서버가 남긴 문장, 원문 인용)" not in f
+    assert f["현재 상태"] == "업로드됨" and f["검토 초안"] == "아직 없음" and "실패 사유(처리 중 서버가 남긴 문장, 원문 인용)" not in f
+    assert "검토 초안이 만들어진 뒤에 볼 수 있어요" in result.detail[0]
     assert source.called("documents") == []
+
+
+def other_failed_row() -> DocumentView:
+    """다른 검토 건의 실패 행(문서 목록에서 앞에 온다). 읽기 상한을 1로 두면 이 행만 읽고 멈춘다."""
+    return example("DocumentView.spec03_in_review").model_copy(
+        update={"doc_id": "01JC1A4K5N7Q9S1V3X5Z7B9D00", "review_id": "01JC1A4M7Q9S1V3X5Z7B9D1F00", "status": "failed",
+                "failed_reason": "다른 건의 실패 사유", "review_reasons": None})
+
+
+def test_review_detail_without_a_draft_beyond_the_scan_limit_has_no_reason_and_no_document() -> None:
+    """실패 문서를 읽기 상한(filter_scan_rows)까지만 훑는다. 그 안에 없으면 사유는 '기록 없음'이고 다른 건의 사유·문서를 싣지 않는다
+    (review_outcome과 같은 동작. 사유가 실제로 없는 것과 상한 밖이라 못 읽은 것을 가르지 못한다)."""
+    target: DocumentView = example("DocumentView.spec03_in_review").model_copy(
+        update={"status": "failed", "failed_reason": "InvalidSourceKey: 보관소 키 형식이 아닙니다", "review_reasons": None, "review_id": RV3})
+    other = other_failed_row()
+    source = NoDraftSource(documents={other.doc_id: other, target.doc_id: target}, histories={RV3: no_draft_history("failed")})
+    result, _ = run("review_detail", {"review_ref": "rv-0003"}, source, filter_scan_rows=1)
+    f = facts(result)
+    assert result.headline == "rv-0003 검토 건은 검토 초안이 없어요(현재 상태: 실패)."
+    assert f["실패 사유(처리 중 서버가 남긴 문장, 원문 인용)"] == "기록 없음" and "실패한 단계" not in f
+    assert [(r.kind, r.value) for r in result.references] == [("review", RV3)]
+    assert "다른 건의 실패 사유" not in " ".join(str(v) for v in all_values(result))
 
 
 def test_review_detail_without_a_draft_or_a_history_is_still_not_found() -> None:
@@ -641,6 +666,17 @@ def test_document_status_failed_candidate_without_a_recorded_reason_has_no_reaso
     assert "실패 사유(원문 인용)" not in candidate_block(result) and [r[-1] for r in rows(result, "같은 문서의 후보")] == ["-", "-"]
 
 
+def test_document_status_failed_candidate_beyond_the_scan_limit_has_no_reason_line() -> None:
+    """실패 문서를 읽기 상한까지만 훑는다. 그 안에 없는 후보는 사유 없이 상태만 보이고, 다른 건의 사유를 싣지 않는다."""
+    doc, row = split_with_failed_second_candidate()
+    other = other_failed_row()
+    source = demo_source(documents={other.doc_id: other, doc.doc_id: doc, "failed-row": row})
+    result, _ = run("document_status", {"doc_ref": "doc-0010"}, source, filter_scan_rows=1)
+    assert result.headline == "doc-0010 문서는 후보 2건으로 나뉘었고, 검토 대기 1건 · 실패 1건이에요."
+    assert "실패 사유(원문 인용)" not in candidate_block(result)
+    assert "다른 건의 실패 사유" not in " ".join(str(v) for v in all_values(result))
+
+
 def test_documents_count_split_documents_once_and_say_how_many_rows() -> None:
     """문서 목록 API는 검토 건마다 한 행이라 나뉜 문서는 후보 수만큼 있다. 고유 문서 수와 처리 건 수를 함께 말한다(KAN-135)."""
     doc, row = split_with_failed_second_candidate()
@@ -650,6 +686,27 @@ def test_documents_count_split_documents_once_and_say_how_many_rows() -> None:
     f = facts(result)
     assert f["조건에 맞는 문서 수"] == 3 and f["고유 문서 수(나뉜 문서는 한 번만)"] == 2
     assert result.detail[0].startswith("■ 처리 건 (3건, 문서 2개)")
+
+
+def test_documents_on_several_pages_count_split_documents_by_scanning() -> None:
+    """한 쪽에 다 들어오지 않으면 같은 조건으로 훑어 고유 문서 수를 센다(쪽당 2건, 행 3건)."""
+    doc, row = split_with_failed_second_candidate()
+    single: DocumentView = example("DocumentView.spec03_in_review")
+    source = demo_source(documents={single.doc_id: single, doc.doc_id: doc, "failed-row": row})
+    result, _ = run("documents", {}, source, max_rows=2)
+    assert result.headline == "업로드한 문서는 2개(후보로 나뉜 것까지 3건)이에요."
+    assert facts(result)["고유 문서 수(나뉜 문서는 한 번만)"] == 2 and result.detail[0].startswith("■ 처리 건 (3건, 문서 2개)")
+
+
+def test_documents_beyond_the_scan_limit_do_not_guess_the_distinct_count() -> None:
+    """읽기 상한(filter_scan_rows) 안에서 끝까지 훑지 못하면 고유 문서 수를 세지 않는다(읽은 만큼만으로 어림하지 않는다).
+    이때는 서버의 행 수만 말한다(나뉜 문서가 있어도 '문서 N건'이라 부르는 예전 문장 그대로다)."""
+    doc, row = split_with_failed_second_candidate()
+    single: DocumentView = example("DocumentView.spec03_in_review")
+    source = demo_source(documents={single.doc_id: single, doc.doc_id: doc, "failed-row": row})
+    result, _ = run("documents", {}, source, max_rows=2, filter_scan_rows=2)
+    assert result.headline == "업로드한 문서는 3건이에요." and "고유 문서 수(나뉜 문서는 한 번만)" not in facts(result)
+    assert result.detail[0].startswith("■ 문서 (3건)")
 
 
 def test_documents_without_split_documents_keep_the_same_sentence() -> None:
