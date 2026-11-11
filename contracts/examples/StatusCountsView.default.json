@@ -1,0 +1,85 @@
+{
+  "documents": {
+    "total": 57,
+    "items": [
+      {
+        "status": "uploaded",
+        "count": 3
+      },
+      {
+        "status": "processing",
+        "count": 2
+      },
+      {
+        "status": "in_review",
+        "count": 7
+      },
+      {
+        "status": "needs_review",
+        "count": 1
+      },
+      {
+        "status": "registered",
+        "count": 31
+      },
+      {
+        "status": "rejected",
+        "count": 9
+      },
+      {
+        "status": "failed",
+        "count": 4
+      }
+    ]
+  },
+  "proposals": {
+    "total": 15,
+    "items": [
+      {
+        "status": "queued",
+        "count": 0
+      },
+      {
+        "status": "running",
+        "count": 0
+      },
+      {
+        "status": "failed",
+        "count": 0
+      },
+      {
+        "status": "draft",
+        "count": 3
+      },
+      {
+        "status": "invalid",
+        "count": 1
+      },
+      {
+        "status": "accepted",
+        "count": 2
+      },
+      {
+        "status": "declined",
+        "count": 1
+      },
+      {
+        "status": "approved",
+        "count": 1
+      },
+      {
+        "status": "applied",
+        "count": 6
+      },
+      {
+        "status": "rejected",
+        "count": 1
+      },
+      {
+        "status": "superseded",
+        "count": 0
+      }
+    ]
+  },
+  "counted_at": "2026-11-10T05:20:00+00:00"
+}

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { FEATURE_PRODUCTS } from './api/products';
 import Layout from './components/Layout';
+import DashboardPage from './pages/DashboardPage';
 import DiffPage from './pages/ontology/DiffPage';
 import ProposalReviewPage from './pages/ontology/proposals/ProposalReviewPage';
 import ProposalsPage from './pages/ontology/proposals/ProposalsPage';
@@ -24,7 +25,9 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Navigate to="/documents" replace />} />
+        {/* 첫 화면은 대시보드(KAN-128 결정 1A) */}
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         {/* 업로드 화면은 처리 현황의 업로드 대기열이 됐다(KAN-114). 예전 주소는 처리 현황으로 */}
         <Route path="/upload" element={<Navigate to="/documents" replace />} />
         <Route path="/documents" element={<StatusPage />} />
@@ -41,7 +44,7 @@ export default function App() {
         <Route path="/ontology/versions/:base/diff/:target" element={<DiffPage />} />
         <Route path="/ontology/proposals" element={<ProposalsPage />} />
         <Route path="/ontology/proposals/:proposalId" element={<ProposalReviewPage />} />
-        <Route path="*" element={<Navigate to="/documents" replace />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>
   );

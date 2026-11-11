@@ -21,9 +21,10 @@ interface NavItem {
   also?: string[]; // 이 경로로 시작하는 화면에서도 이 메뉴를 고른 것으로 그린다
 }
 
-// 업로드·검토 대기는 처리 현황 안의 업로드 창·검토 대기 보기가 됐다(KAN-114). 처리 현황 메뉴가 두 수를 함께 보이고,
+// 대시보드가 맨 위다(KAN-128). 업로드·검토 대기는 처리 현황 안의 업로드 창·검토 대기 보기가 됐다(KAN-114). 처리 현황 메뉴가 두 수를 함께 보이고,
 // 검토 화면(/review/:id)에서도 처리 현황 메뉴를 고른 것으로 그린다
 const NAV: NavItem[] = [
+  { to: '/dashboard', icon: 'space_dashboard', label: '대시보드' }, // 첫 화면(KAN-128)
   { to: '/documents', icon: 'sync_alt', label: '처리 현황', badges: ['processing', 'review'], also: ['/review/'] }
 ];
 // 메뉴 목록에 없는 화면의 머리 이름

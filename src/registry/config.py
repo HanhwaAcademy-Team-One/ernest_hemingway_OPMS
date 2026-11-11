@@ -282,6 +282,15 @@ class OntologyVersionsSettings(_Section):
         return self
 
 
+class DashboardSettings(_Section):
+    """대시보드 통계(KAN-128). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다."""
+
+    utc_offset_minutes: int = Field(ge=-720, le=840, strict=True)  # 주·월 경계의 시차(zoneinfo는 Windows에서 tzdata가 필요해 고정 시차)
+    trend_weeks: int = Field(gt=0, strict=True)  # 주별 점 개수(이번 주 포함)
+    trend_months: int = Field(gt=0, strict=True)  # 월별 점 개수(이번 달 포함)
+    reject_recent_days: int = Field(gt=0, strict=True)  # 반려 사유의 '최근' 기간(일)
+
+
 class ProposalReviewSettings(_Section):
     """온톨로지 제안 그래프 보기·웹 판단(CR-010 4.4절). 처음 정한 값이고 운영하며 조정한다. 범위는 스키마 검증 경계다.
     변경 목록 상한은 ontology_versions.max_diff_changes를 그대로 쓴다."""
@@ -387,6 +396,7 @@ class Settings(_Section):
     proposal_review: ProposalReviewSettings
     part_search: PartSearchSettings
     review_queue: ReviewQueueSettings
+    dashboard: DashboardSettings  # KAN-128
     postgres: PostgresSettings  # CR-009 G9·G10
     job: JobSettings  # CR-009 G23~G25
 

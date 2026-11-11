@@ -103,6 +103,16 @@ describe('검토 화면', () => {
     expect(screen.queryByRole('button', { name: /이 클래스로 진행/ })).toBeNull();
   });
 
+  it('신규 등록과 반려 선택지는 중복 후보 N건 제목 위에 있다', async () => {
+    open([draftOf('spec03_round2')]);
+    await screen.findByText('추출 속성 검증');
+    const panel = within(screen.getByRole('region', { name: '중복 후보' }));
+    const title = panel.getByText(/^중복 후보 \d+건$/);
+    for (const control of [panel.getByRole('radio', { name: '신규 등록' }), panel.getByRole('button', { name: /^반려/ })]) {
+      expect(control.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it('confirmed 후보가 있으면 신규 등록을 고를 수 없다', async () => {
     open([draftOf('spec03_round2')]);
     await screen.findByText('추출 속성 검증');

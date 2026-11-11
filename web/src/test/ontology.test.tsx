@@ -74,7 +74,7 @@ describe('메뉴와 클라이언트 함수', () => {
     const nav = screen.getByRole('navigation', { name: '온톨로지' });
     await userEvent.click(within(nav).getByRole('link', { name: '스키마 버전' }));
     expect(await screen.findByRole('heading', { name: '스키마 버전' })).toBeInTheDocument();
-    await waitFor(() => expect(ontologyCalls(calls, /^\/ontology/)).toEqual(['/ontology/versions?page=1']));
+    await waitFor(() => expect(ontologyCalls(calls, /^\/ontology/)).toEqual(['/ontology/versions?page=1&size=25']));
     expect(within(nav).getByRole('link', { name: '스키마 버전' })).toHaveAttribute('aria-current', 'page');
     expect(document.querySelector('header')).toHaveTextContent('스키마 버전');
   });
@@ -148,7 +148,7 @@ describe('버전 목록(A-29)', () => {
     expect(screen.getByRole('button', { name: '이전' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: '다음' }));
     expect(await screen.findByText('총 45개 · 2 / 3 쪽')).toBeInTheDocument();
-    expect(ontologyCalls(calls, /^\/ontology/)).toEqual(['/ontology/versions?page=1', '/ontology/versions?page=2']);
+    expect(ontologyCalls(calls, /^\/ontology/)).toEqual(['/ontology/versions?page=1&size=25', '/ontology/versions?page=2&size=25']);
   });
 
   it('쪽을 넘겨도 고른 기준·대상이 선택 상자에 그대로 보이고, 비교는 보이는 그 값으로 간다', async () => {
