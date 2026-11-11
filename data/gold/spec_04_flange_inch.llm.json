@@ -10,7 +10,22 @@
         "quote": "플랜지 지름: 17 mm"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b4",
+        "quote": "M8"
+      },
+      {
+        "block_id": "b5",
+        "quote": "0.98 inch"
+      },
+      {
+        "block_id": "b7",
+        "quote": "SUS304"
+      }
+    ],
     "reason": "품명이 '육각플랜지볼트'이고 플랜지 지름이 적혀 있다.",
+    "states_part_values": true,
     "class_code": "HexFlangeBolt",
     "distinguishing_found": [
       {

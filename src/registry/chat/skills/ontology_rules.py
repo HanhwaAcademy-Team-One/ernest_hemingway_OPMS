@@ -1,0 +1,310 @@
+"""온톨로지 규칙 설명 스킬 ontology_rules(PRD-chatbot 5절): 클래스 하나의 필수 속성·허용 범위·허용 값·단위·검증 규칙을 규칙 중심으로 짧게 정리한다.
+
+- ontology_schema의 클래스 상세와 같은 읽기 함수(ontology_schema(version))를 쓴다. 다른 점: 채팅은 표를 그리지 않으므로
+  답에 쓸 핵심 값(필수·선택 속성 목록, 속성별 허용 범위·허용 값, 적용 규칙 문장)을 한 줄 사실로 먼저 내고, 속성 하나만 묻는 경우를 따로 다룬다.
+  정의·깊이·개념 전체 표처럼 스키마 개요에 가까운 내용은 내지 않는다(ontology_schema가 맡는다).
+- 값은 SchemaClassView·SchemaPropertyView·SchemaConceptView·SchemaRuleView의 필드뿐이다. 클래스·속성·개념 이름으로 분기하지 않고(원칙 1)
+  입력을 스키마의 코드·이름·별칭과 맞춰 볼 뿐이다. 규칙의 spec_json은 JSON으로 읽어 속성 코드가 나오는지만 본다(내용은 해석하지 않는다).
+- 온톨로지 제안의 문장은 다루지 않는다(원칙 16).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from registry.chat.korean import with_topic
+from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
+from registry.chat.skills.common import Draft, ReadSkill
+from registry.chat.skills.labels import DATATYPE_LABELS, LEVEL_LABELS, label_of, yes_no
+from registry.chat.skills.ontology_search import (
+    EXACT, NONE_TEXT, PARTIAL, alias_index, joined, key_rank, make_probe, match_keys, name_code, prop_label,
+)
+from registry.contracts import (
+    CHAT_ID_MAX, ChatScalar, OntologySchemaView, SchemaClassView, SchemaConceptView, SchemaEffectivePropertyView,
+    SchemaPropertyView, SchemaRuleView,
+)
+
+T = TypeVar("T")
+REQUIRED, OPTIONAL = "필수", "선택"
+
+
+class OntologyRulesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    class_code: str = Field(min_length=1, max_length=CHAT_ID_MAX,
+                            description="규칙을 볼 클래스 하나. 클래스 코드·이름·별칭(예 HexBolt, 육각볼트, 6각볼트).")
+    property: str | None = Field(
+        default=None, min_length=1, max_length=CHAT_ID_MAX,
+        description="이 속성 하나의 규칙만 본다. 속성 코드·이름(예 material, 재질, 길이). 생략하면 클래스의 필수·선택 속성과 규칙 전체.")
+    version: str | None = Field(default=None, min_length=1, max_length=CHAT_ID_MAX, description="온톨로지 버전(예 0.4.0). 생략하면 현재 버전.")
+
+
+class OntologyRulesSkill(ReadSkill[OntologyRulesArgs]):
+    what = "온톨로지 규칙"
+    spec = SkillSpec(
+        skill_id="ontology_rules",
+        description="클래스 하나의 규칙을 정리해 알려 준다: 필수·선택 속성, 속성별 허용 범위·허용 값(개념)·단위, 적용되는 검증 규칙. "
+                    "property를 주면 그 속성 하나의 규칙만 본다. '볼트에서 꼭 필요한 속성이 뭐야', '재질에는 어떤 값을 쓸 수 있어'처럼 규칙을 묻는 질문에 쓴다. "
+                    "클래스 목록·정의·개요는 ontology_schema를 쓴다.",
+        suggestion="볼트 필수 속성 알려줘", input_schema=OntologyRulesArgs, data_kinds=("ontology",))
+
+    def read(self, args: OntologyRulesArgs, ctx: SkillContext) -> SkillResult:
+        draft = Draft(ctx, "ontology", "ontology_rules", "온톨로지 규칙")
+        view = ctx.source.ontology_schema(args.version)
+        if view is None:
+            which = f"버전 '{args.version}'" if args.version else "현재 버전"
+            return draft.finish("empty", f"온톨로지 {which}의 스키마를 찾지 못했어요. '온톨로지 버전 목록 알려줘'로 기록된 버전을 확인할 수 있어요.")
+        draft.ref("ontology_version", view.version)
+        draft.link("ontology_version", f"스키마 {view.version} 화면 열기", view.version)
+        aliases = alias_index(view)
+        classes = resolve(view.classes, args.class_code, lambda c: match_keys(c.code, c.label, c.label_en, aliases.get(("class", c.code), []), c.terms))
+        if not classes:
+            return draft.finish("empty", f"버전 {view.version}에서 클래스 '{args.class_code}'을(를) 찾지 못했어요. '클래스 계층 알려줘'로 클래스 코드를 확인할 수 있어요.")
+        if len(classes) > 1:
+            draft.table("후보 클래스", ["클래스 코드", "이름", "상위 클래스 코드"], [[c.code, c.label, c.parent or NONE_TEXT] for c in classes])
+            return draft.finish("ambiguous", f"'{args.class_code}'에 해당하는 클래스가 여러 개예요. 클래스 코드 중 하나로 다시 지정해 주세요.")
+        explainer = _Explainer(draft, view, classes[0], aliases)
+        if args.property is None:
+            return explainer.whole_class()
+        return explainer.one_property(args.property)
+
+
+def resolve(items: Sequence[T], text: str, keys_of: Callable[[T], list[tuple[str, str]]]) -> list[T]:
+    """입력이 가리키는 항목. 코드 정확 일치 -> 대소문자 무시 코드 -> 이름·별칭 정확 일치 -> 부분 일치 순으로 처음 걸리는 단계의 전부(둘 이상이면 모호)."""
+    probe = make_probe(text)
+    wanted = text.strip()
+    levels: list[Callable[[list[tuple[str, str]]], bool]] = [
+        lambda keys: keys[0][1] == wanted,
+        lambda keys: keys[0][1].casefold() == wanted.casefold(),
+        lambda keys: any(key_rank(probe, t) == EXACT for _, t in keys[1:]),
+        lambda keys: any(key_rank(probe, t) == PARTIAL for _, t in keys),
+    ]
+    for level in levels:
+        found = [i for i in items if level(keys_of(i))]
+        if found:
+            return found
+    return []
+
+
+class _Explainer:
+    """클래스 하나의 규칙을 facts·tables로 옮긴다."""
+
+    def __init__(self, draft: Draft, view: OntologySchemaView, cls: SchemaClassView, aliases: dict[tuple[str, str], list[str]]) -> None:
+        self.draft, self.view, self.cls, self.aliases = draft, view, cls, aliases
+        self.props = {p.key: p for p in view.properties}
+        self.limit = draft.ctx.max_rows
+        self.key_props = {k.prop: k for k in cls.key_properties}
+        self.rules = [r for r in view.rules if r.rule_id in set(cls.rules)]
+
+    # ---- 클래스 전체
+    def whole_class(self) -> SkillResult:
+        cls, fact = self.cls, self.draft.fact
+        required = [e for e in cls.properties if e.required]
+        optional = [e for e in cls.properties if not e.required]
+        fact("클래스", name_code(cls.label, cls.code))
+        fact("필수 속성", joined([self._prop_name(e.prop_key) for e in required], self.limit))
+        fact("선택 속성", joined([self._prop_name(e.prop_key) for e in optional], self.limit))
+        for entry in cls.properties[:self.limit]:
+            self._value_rules(entry)
+        for rule in self.rules[:self.limit]:
+            fact(f"규칙 {rule.rule_id}", f"{rule.message} ({label_of(LEVEL_LABELS, rule.severity)})")
+        if cls.key_properties:
+            fact("핵심 속성", joined([self._prop_name(k.prop) for k in cls.key_properties], self.limit))
+        blocking = [self._prop_name(k.prop) for k in cls.key_properties if k.blocking]
+        if blocking:
+            fact("블로킹 속성", joined(blocking, self.limit))
+        if cls.distinguishing:
+            fact("구분 속성", joined([self._prop_name(k) for k in cls.distinguishing], self.limit))
+        fact("필수 속성 수", len(required))
+        fact("선택 속성 수", len(optional))
+        fact("적용 규칙 수", len(self.rules))
+        fact("스키마 버전", self.view.version)
+        ordered = [*required, *optional]
+        if ordered:
+            self.draft.table("속성 규칙", PROPERTY_COLUMNS, [self._property_row(e) for e in ordered])
+        self._rule_table(self.rules)
+        if not ordered:
+            return self.draft.finish(headline=f"{cls.label} ({cls.code}) 클래스에는 속성 규칙이 없어요.")
+        return self.draft.finish(headline=f"{cls.label} ({cls.code}) 클래스의 필수 속성은 {len(required)}개, 선택 속성은 {len(optional)}개예요.")
+
+    def _value_rules(self, entry: SchemaEffectivePropertyView) -> None:
+        """속성 하나의 허용 범위·허용 값을 한 줄씩(있을 때만)."""
+        prop = self.props.get(entry.prop_key)
+        name = self._prop_name(entry.prop_key)
+        span = _range_text(entry.min, entry.max, prop.canonical_unit if prop else None)
+        if span:
+            self.draft.fact(f"{name} 허용 범위", span)
+        if prop and prop.scheme:
+            self.draft.fact(f"{name} 허용 값", joined(self._allowed(prop), self.limit))
+
+    # ---- 속성 하나
+    def one_property(self, text: str) -> SkillResult:
+        cls, draft = self.cls, self.draft
+        found = resolve(cls.properties, text, lambda e: self._entry_keys(e))
+        if not found:
+            return self._missing_property(text)
+        if len(found) > 1:
+            draft.table("후보 속성", ["속성 코드", "이름"], [[e.prop_key, self._label(e.prop_key)] for e in found])
+            return draft.finish("ambiguous", f"'{text}'에 해당하는 속성이 여러 개예요. 속성 코드 중 하나로 다시 지정해 주세요.")
+        entry = found[0]
+        prop = self.props.get(entry.prop_key)
+        fact = draft.fact
+        fact("클래스", name_code(cls.label, cls.code))
+        fact("속성", self._prop_name(entry.prop_key))
+        fact("필수 여부", REQUIRED if entry.required else OPTIONAL)
+        if prop is not None:
+            self._property_facts(entry, prop)
+        keyed = self.key_props.get(entry.prop_key)
+        fact("핵심 속성 여부", yes_no(keyed is not None))
+        if keyed is not None:
+            fact("블로킹 속성 여부", yes_no(keyed.blocking))
+        if entry.prop_key in cls.distinguishing:
+            fact("구분 속성 여부", yes_no(True))
+        related = [r for r in self.rules if _mentions(r, entry.prop_key)]
+        for rule in related[:self.limit]:
+            fact(f"규칙 {rule.rule_id}", f"{rule.message} ({label_of(LEVEL_LABELS, rule.severity)})")
+        fact("스키마 버전", self.view.version)
+        draft.table("속성 규칙", PROPERTY_COLUMNS, [self._property_row(entry)])
+        if prop is not None and prop.scheme:
+            draft.table(f"허용 개념({prop.scheme})", ["개념 코드", "이름", "상위 개념 코드", "선택 가능"],
+                        [[c.code, c.pref_label, c.broader or NONE_TEXT, yes_no(c.selectable)] for c in self._concepts(prop.scheme)])
+        self._rule_table(related)
+        kind = REQUIRED if entry.required else OPTIONAL
+        return draft.finish(headline=f"{with_topic(self._label(entry.prop_key))} {cls.label} 클래스에서 {kind} 속성이에요.")
+
+    def _property_facts(self, entry: SchemaEffectivePropertyView, prop: SchemaPropertyView) -> None:
+        fact = self.draft.fact
+        fact("자료형", label_of(DATATYPE_LABELS, prop.datatype))
+        if prop.canonical_unit:
+            fact("기준 단위", prop.canonical_unit)
+            fact("단위 생략 시 기준 단위로 읽기", yes_no(prop.assume_unit))
+        span = _range_text(entry.min, entry.max, prop.canonical_unit)
+        if span:
+            fact("허용 범위", span)
+        if prop.scheme:
+            fact("개념 체계", prop.scheme)
+            fact("허용 값", joined(self._allowed(prop), self.limit))
+        if prop.pattern:
+            fact("형식(정규식)", prop.pattern)
+        conversions = _json_list_length(prop.value_patterns_json)
+        if conversions:
+            fact("값 형식 변환 수", conversions)
+        changed = _severity_text(entry, self.view.severity_defaults)
+        if changed:
+            fact("기본과 다른 이슈 등급", changed)
+
+    def _missing_property(self, text: str) -> SkillResult:
+        """클래스에 없는 속성: 온톨로지 전체에는 있는지와 이 클래스의 속성을 알려 준다."""
+        cls = self.cls
+        elsewhere = resolve(self.view.properties, text, lambda p: match_keys(
+            p.key, p.label, p.label_en, self.aliases.get(("property", p.key), []), p.terms))
+        mine = joined([self._prop_name(e.prop_key) for e in cls.properties], self.limit)
+        if elsewhere:
+            names = joined([name_code(p.label, p.key) for p in elsewhere], self.limit)
+            return self.draft.finish("empty", f"{cls.label} ({cls.code}) 클래스에는 속성 '{text}'의 규칙이 없어요. 온톨로지에는 {names}이(가) 있지만 이 클래스의 속성은 아니에요. "
+                                              f"이 클래스의 속성: {mine}")
+        return self.draft.finish("empty", f"속성 '{text}'을(를) 찾지 못했어요. {cls.label} ({cls.code}) 클래스의 속성: {mine}")
+
+    # ---- 표·이름 붙이기
+    def _property_row(self, entry: SchemaEffectivePropertyView) -> list[ChatScalar]:
+        prop = self.props.get(entry.prop_key)
+        keyed = self.key_props.get(entry.prop_key)
+        unit = prop.canonical_unit if prop else None
+        allowed = joined(self._allowed(prop), self.limit) if prop and prop.scheme else NONE_TEXT
+        return [entry.prop_key, self._label(entry.prop_key), REQUIRED if entry.required else OPTIONAL,
+                label_of(DATATYPE_LABELS, prop.datatype if prop else None), unit or NONE_TEXT, _range_text(entry.min, entry.max, unit) or NONE_TEXT,
+                allowed, _key_text(keyed.blocking if keyed else None), _severity_text(entry, self.view.severity_defaults) or NONE_TEXT]
+
+    def _rule_table(self, rules: Sequence[SchemaRuleView]) -> None:
+        if rules:
+            self.draft.table("적용 규칙", ["규칙 코드", "유형", "등급", "설명"],
+                             [[r.rule_id, r.type, label_of(LEVEL_LABELS, r.severity), r.message] for r in rules])
+
+    def _label(self, key: str) -> str:
+        prop = self.props.get(key)
+        return prop.label if prop else key
+
+    def _prop_name(self, key: str) -> str:
+        return prop_label(self.props, key)
+
+    def _entry_keys(self, entry: SchemaEffectivePropertyView) -> list[tuple[str, str]]:
+        prop = self.props.get(entry.prop_key)
+        if prop is None:
+            return [("코드", entry.prop_key), ("이름", entry.prop_key)]
+        return match_keys(prop.key, prop.label, prop.label_en, self.aliases.get(("property", prop.key), []), prop.terms)
+
+    def _concepts(self, scheme: str) -> list[SchemaConceptView]:
+        return [c for c in self.view.concepts if c.scheme == scheme]
+
+    def _allowed(self, prop: SchemaPropertyView | None) -> list[str]:
+        """허용 값: 체계에서 고를 수 있는 개념(selectable)의 '이름 (코드)'."""
+        if prop is None or not prop.scheme:
+            return []
+        return [name_code(c.pref_label, c.code) for c in self._concepts(prop.scheme) if c.selectable]
+
+
+PROPERTY_COLUMNS = ["속성 코드", "이름", "필수 여부", "자료형", "기준 단위", "허용 범위", "허용 값", "핵심 속성", "기본과 다른 이슈 등급"]
+
+
+def _number(value: float) -> str:
+    return f"{value:g}"
+
+
+def _range_text(low: float | None, high: float | None, unit: str | None) -> str | None:
+    """허용 범위 문구: '3~300 mm', '3 mm 이상', '300 mm 이하'. 한도가 없으면 None."""
+    suffix = f" {unit}" if unit else ""
+    if low is not None and high is not None:
+        return f"{_number(low)}~{_number(high)}{suffix}"
+    if low is not None:
+        return f"{_number(low)}{suffix} 이상"
+    if high is not None:
+        return f"{_number(high)}{suffix} 이하"
+    return None
+
+
+def _key_text(blocking: bool | None) -> str:
+    """핵심 속성 칸: 핵심이 아니면 '-', 핵심이면 블로킹 여부."""
+    if blocking is None:
+        return NONE_TEXT
+    return "핵심(블로킹)" if blocking else "핵심"
+
+
+def _severity_text(entry: SchemaEffectivePropertyView, defaults: Mapping[str, str]) -> str:
+    """스키마 기본 등급(severity_defaults)과 다른 이슈 등급만. 코드는 서버 값 그대로 둔다. 모두 기본이면 빈 문자열."""
+    return ", ".join(f"{code}={label_of(LEVEL_LABELS, level)}" for code, level in sorted(entry.severity.items())
+                     if defaults.get(code) != level)
+
+
+def _json_list_length(text: str) -> int:
+    """정규 JSON 목록의 길이. 목록이 아니거나 JSON이 아니면 0."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return 0
+    return len(data) if isinstance(data, list) else 0
+
+
+def _mentions(rule: SchemaRuleView, key: str) -> bool:
+    """규칙의 spec_json 어딘가(키 또는 값)에 속성 코드가 나오는가. 내용은 해석하지 않는다."""
+    try:
+        spec = json.loads(rule.spec_json)
+    except ValueError:
+        return False
+    return _contains(spec, key)
+
+
+def _contains(node: Any, key: str) -> bool:
+    if isinstance(node, str):
+        return node == key
+    if isinstance(node, dict):
+        return key in node or any(_contains(v, key) for v in node.values())
+    if isinstance(node, list):
+        return any(_contains(v, key) for v in node)
+    return False
+
+
+__all__ = ["OntologyRulesSkill"]

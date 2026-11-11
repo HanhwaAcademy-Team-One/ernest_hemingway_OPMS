@@ -52,6 +52,8 @@ class MappingSettings(_Section):
     threshold: float
     max_candidates: int
     score: MappingScore
+    fail_non_spec: bool  # 사양·속성 값이 없는 문서를 map_class에서 실패로 끝낸다(KAN-119). 끄면 검토 대기로 보낸다
+    non_spec_reason_max_chars: int  # 실패 이유에 싣는 LLM 판단 문장의 길이 상한(문서에서 온 데이터라 자른다)
 
 
 class ExtractSettings(_Section):

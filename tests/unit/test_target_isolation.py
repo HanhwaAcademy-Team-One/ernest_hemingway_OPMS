@@ -78,6 +78,13 @@ def test_first_review_values_match_gold_answers(tmp_path: Path, spec: str) -> No
     assert (out["duplicate_of"], out["duplicate_verdict"]) == (ref["duplicate_of"], ref["duplicate_verdict"])
 
 
+def test_non_spec_document_is_an_evaluated_failure_not_a_crash(tmp_path: Path) -> None:
+    """KAN-119: 사양서가 아닌 문서는 target이 MappingFailed로 끝난 결과(status=failed, 이유)를 돌려준다. 값은 정답과 같이 비어 있다."""
+    out = run_target(EXAMPLES["spec_07_not_a_part"]["inputs"], deps(tmp_path))
+    assert out["status"] == "failed" and out["failed_reason"].startswith("MappingFailed: 사양서가 아닙니다")
+    assert (out["class_code"], out["props"], out["issue_codes"]) == (None, {}, [])
+
+
 def test_first_review_value_is_the_full_state_not_the_update() -> None:
     stream = [
         ("values", {"blocks": ["b1"], "status": "processing"}),

@@ -22,7 +22,7 @@ properties:
   toothType:        {label: {ko: 톱니 종류, en: Tooth type}, datatype: concept, scheme: tooth_type}
   wingSpan:         {label: {ko: 날개 폭, en: Wing span}, datatype: decimal, canonical_unit: mm}
   # 나사 방향(KAN-126). 표기 관례(KS·ISO): 방향을 적지 않으면 오른나사이고, 왼나사만 LH·좌·왼나사로 표시한다.
-  # omitted_default: 원문에 값이 없으면 이 개념을 관례로 채운다(note만, 이슈 없음. 원칙 4 예외, DECISIONS D35)
+  # omitted_default: 원문에 값이 없으면 이 개념을 관례로 채운다(note만, 이슈 없음. 원칙 4 예외, DECISIONS D36)
   threadDirection:  {label: {ko: 나사 방향, en: Thread direction}, datatype: concept, scheme: thread_direction, omitted_default: RightHand}
   pitch:
     label: {ko: 피치, en: Pitch}

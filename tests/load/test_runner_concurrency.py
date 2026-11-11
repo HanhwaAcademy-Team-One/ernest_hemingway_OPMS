@@ -35,7 +35,7 @@ from registry.context import Backend, build_backend
 from registry.contracts import DraftView, ReviewPayload
 from tests.api_util import Api
 from tests.conftest import TEST_ENV
-from tests.gold.conftest import SPECS, load_gold, run_gold
+from tests.gold.conftest import REVIEW_SPECS, load_gold, run_gold
 
 pytestmark = pytest.mark.load
 
@@ -137,7 +137,7 @@ class Run:
 def run_load(backend: Backend, settings: Settings, *, sync: bool) -> Run:
     """1단계: 24건 A-01·A-02 → 실행기 close. 2단계: 새 실행기로 승인 → close. sync면 같은 흐름을 차례로(기준 결과)."""
     workers = settings.api.runner_workers
-    stems = [stem for _ in range(COPIES) for stem in SPECS]
+    stems = [stem for _ in range(COPIES) for stem in REVIEW_SPECS]
     began = time.monotonic()
     with serving(backend, settings, max_queue=len(stems), sync=sync) as api:
         docs = fan_out(workers, stems, lambda stem: upload_and_process(api, stem))
@@ -189,7 +189,7 @@ def by_stem(run: Run) -> dict[str, Counter[Outcome]]:
 def expected_first(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
     """사양서별 gold 실행의 첫 검토 payload(gold test와 같은 비교, ID 제외)."""
     found: dict[str, dict[str, Any]] = {}
-    for stem in SPECS:
+    for stem in REVIEW_SPECS:
         payload = run_gold(stem, tmp_path_factory.mktemp(stem)).payload
         assert payload is not None
         found[stem] = {k: v for k, v in payload.items() if k not in IDS}
@@ -219,7 +219,7 @@ def test_parallel_runner_matches_sequential(workers: int, expected_first: dict[s
         backend.close()
     log.info("부하 확인 workers=%d 문서 %d건: 첫 검토까지 %.2f초, 승인 %d건 %.2f초", workers, len(run.docs),
              run.seconds[0], sum(b is not None for b in run.bodies.values()), run.seconds[1])
-    assert len(run.docs) == COPIES * len(SPECS)
+    assert len(run.docs) == COPIES * len(REVIEW_SPECS)
     for d in run.docs:  # 첫 검토 payload가 같은 사양서의 gold 실행과 같다
         assert {k: v for k, v in run.first[d.review_id].items() if k not in {*DRAFT_ONLY, *IDS}} == expected_first[d.stem], d
     assert all(o != ("failed",) for o in run.outcomes.values())

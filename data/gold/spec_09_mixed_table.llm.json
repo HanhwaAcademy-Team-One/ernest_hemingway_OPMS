@@ -8,7 +8,22 @@
             "quote": "육각볼트"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "r4",
+            "quote": "M12×60"
+          },
+          {
+            "block_id": "r4",
+            "quote": "SUS304"
+          },
+          {
+            "block_id": "r4",
+            "quote": "생지"
+          }
+        ],
         "reason": "품명이 '육각볼트'이고 플랜지 관련 표기는 없다.",
+        "states_part_values": true,
         "class_code": "HexBolt",
         "distinguishing_found": [],
         "competing": []
@@ -117,7 +132,22 @@
             "quote": "육각볼트"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "r5",
+            "quote": "M16×80"
+          },
+          {
+            "block_id": "r5",
+            "quote": "SCM435"
+          },
+          {
+            "block_id": "r5",
+            "quote": "아연도금"
+          }
+        ],
         "reason": "품명이 '육각볼트'이고 플랜지 관련 표기는 없다.",
+        "states_part_values": true,
         "class_code": "HexBolt",
         "distinguishing_found": [],
         "competing": []
@@ -226,7 +256,22 @@
             "quote": "육각볼트"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "r6",
+            "quote": "M12 x 60"
+          },
+          {
+            "block_id": "r6",
+            "quote": "STS304"
+          },
+          {
+            "block_id": "r6",
+            "quote": "생지"
+          }
+        ],
         "reason": "품명이 '육각볼트'이고 플랜지 관련 표기는 없다.",
+        "states_part_values": true,
         "class_code": "HexBolt",
         "distinguishing_found": [],
         "competing": []
@@ -339,7 +384,22 @@
             "quote": "플랜지 지름 21mm"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "r7",
+            "quote": "M10×30"
+          },
+          {
+            "block_id": "r7",
+            "quote": "SUS304"
+          },
+          {
+            "block_id": "r7",
+            "quote": "아연도금"
+          }
+        ],
         "reason": "품명이 '육각플랜지볼트'이고 플랜지 지름이 적혀 있다.",
+        "states_part_values": true,
         "class_code": "HexFlangeBolt",
         "distinguishing_found": [
           {
@@ -467,7 +527,22 @@
             "quote": "스프링와셔"
           }
         ],
+        "value_evidence": [
+          {
+            "block_id": "r8",
+            "quote": "M12용"
+          },
+          {
+            "block_id": "r8",
+            "quote": "SUS304"
+          },
+          {
+            "block_id": "r8",
+            "quote": "생지"
+          }
+        ],
         "reason": "품명이 '스프링와셔'다. 자유 높이 같은 치수는 적혀 있지 않다.",
+        "states_part_values": true,
         "class_code": "SpringWasher",
         "distinguishing_found": [],
         "competing": []
