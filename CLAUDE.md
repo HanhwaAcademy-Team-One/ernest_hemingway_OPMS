@@ -82,7 +82,7 @@
   web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
 - 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다. 웹의 제안 판단(A-35)은
   제안 상태(accepted·declined)와 판단 기록만 쓴다. 웹·API·실행기에서 apply·sync를 부르지 않는다.
-- 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers)만 본다.
+- 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers, 적합성 판정 fit 응답(참고용, PDM 같은 외부 화면도 서버 판정만 표시))만 본다.
   제안 그래프의 노드·간선·상태도 서버 값을 그리기만 한다. 노드 좌표만 화면이 대시보드와 같은 힘 기반 배치(d3-force)로 계산하고,
   배치 칸(layer·slot·order)은 키보드 이동 순서에만 쓴다.
   재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지웠다. 웹 개발은 데모 백엔드로 한다.
