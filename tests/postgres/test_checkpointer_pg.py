@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -184,9 +185,11 @@ def test_two_concurrent_applies_do_not_collide(postgres: PostgresTestDB, empty_p
     for t in threads:
         t.join()
     assert errors == [] and len(reports) == 2
-    for r in reports:  # 건너뛴 쪽은 'setup 중'과, 상대가 아직 끝내지 않았으면 체크포인터 표 개정 문제를 함께 보고한다
+    for r in reports:  # 건너뛴 쪽은 'setup 중'과, 상대가 아직 끝내지 않았으면 체크포인터 표 개정 문제를 함께 보고한다.
+        # 상대가 CREATE INDEX CONCURRENTLY를 하는 중이면 그 인덱스가 아직 INVALID라 그 문제도 함께 나온다(상대가 끝나면 사라지는 일시 상태다.
+        # 겹치는 순서에 따라 나오거나 안 나오므로 허용 목록에 둔다. 끝난 뒤의 INVALID 없음은 아래 쿼리와 final.apply가 확인한다)
         assert not r.problems or (any("setup 중" in p for p in r.problems)
-                                  and all("setup 중" in p or "체크포인터 표" in p for p in r.problems)), r.problems
+                                  and all("setup 중" in p or "체크포인터 표" in p or "INVALID 인덱스" in p for p in r.problems)), r.problems
     assert any(not r.problems for r in reports)
     assert _scalar(empty_postgres, "SELECT count(*) FROM langgraph.checkpoint_migrations") ==         schema.expected_checkpointer_version() + 1
     assert _scalar(empty_postgres, "SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
@@ -317,6 +320,10 @@ def test_interrupt_then_resume_across_new_saver_instances(postgres: PostgresTest
     with open_graph_at(location) as graph:
         first = service.start_run(graph, pg_ctx, spec)
     assert first.status == "in_review" and first.payload is not None
+    # CLI가 풀을 닫아도 서버의 pg_stat_activity에서 연결이 사라지기까지 잠깐 걸린다. 순서가 아니라 관찰이라 마감 시각까지 다시 본다
+    deadline = time.monotonic() + 10
+    while _app_connections(clean_postgres, "registry-cli") and time.monotonic() < deadline:
+        time.sleep(0.1)
     assert _app_connections(clean_postgres, "registry-cli") == 0
     with open_graph_at(location) as graph:
         assert graph.get_state({"configurable": {"thread_id": first.review_id}}).next == ("review",)
