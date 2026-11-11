@@ -3,7 +3,8 @@
 - SkillSpec: 계획 LLM이 보는 설명, 사용자에게 보이는 짧은 예시 질문(suggestion)과 입력 스키마(extra="forbid" 필수, 등록부가 검사한다)
 - SkillContext: 실행에 필요한 읽기 통로·환경·행 수 상한·시계(테스트에서 고정한다)
 - SkillResult: facts·tables·references·links·sources·warnings. 답에 쓸 모든 값은 여기로 나가고 모든 셀에 source_ids가 붙는다.
-  headline(선택)은 found 답의 첫 줄이다: 서버 값을 옮긴 해요체 한 줄이라 값 대조의 허용 집합에도 들어간다
+  headline(선택)은 found 답의 첫 줄이다: 서버 값을 옮긴 해요체 한 줄이라 값 대조의 허용 집합에도 들어간다.
+  detail(선택)은 코드가 만든 상세 양식 블록이다(KAN-130 S9): 있으면 서비스가 LLM 없이 headline + 블록으로 답을 조립한다
 - SkillGuard: 이후 보안 검토 확장 지점(before에서 거절, after에서 결과 가공)
 """
 
@@ -64,6 +65,8 @@ class SkillContext:
     extreme_max_limit: int | None = None  # part_extreme이 한 번에 찾는 부품 수 상한(settings.skills.extreme_max_limit). None이면 max_rows
     mates_scan_parts: int | None = None  # part_mates가 상대 분류마다 판정하려고 읽는 후보 부품 수 상한(settings.skills.mates_scan_parts). None이면 filter_scan_rows 또는 max_rows
     mates_max_shown: int | None = None  # part_mates가 상대 분류마다 보여 주는 맞는 부품 수 상한(settings.skills.mates_max_shown). None이면 max_rows
+    mates_overview_specs: int | None = None  # part_mates 개관 모드가 살펴보고 보여 주는 규격 수 상한(settings.skills.mates_overview_specs). None이면 mates_max_shown
+    mates_overview_items: int | None = None  # 개관 모드가 규격 하나에서 분류마다 보여 주는 부품 수 상한(settings.skills.mates_overview_items). None이면 mates_max_shown
     supplier_names: bool = False  # supplier_stats가 협력사 이름을 싣는가(settings.skills.supplier_names). 기본은 협력사 코드만
     quote_max_chars: int | None = None  # 사람이 적은 글(검토 메모)·문서에서 온 문장을 사실에 싣는 글자 수 상한(settings.skills.quote_max_chars). None이면 자르지 않는다(서버가 이미 자른 길이)
 
@@ -81,6 +84,9 @@ class SkillResult:
     warnings: list[ChatWarning] = field(default_factory=list)
     reason: str | None = None  # 사람이 읽는 짧은 사유(코드가 정한 문장)
     headline: str | None = None  # found 코드 문장의 첫 줄(해요체 한 줄). 서버 값으로만 만들고 새로 판단하지 않는다. None이면 일반 문구를 쓴다
+    # 코드가 만든 상세 양식(KAN-130 S9, docs/changes/KAN-130-S9-form.md). 원소 하나가 섹션(블록) 하나이고 줄바꿈이 들어 있다.
+    # 값은 같은 결과의 facts·tables에서 코드가 옮긴 것뿐이다. found일 때만 쓴다. 비어 있으면 양식이 없는 결과라 LLM 문장 경로(answer_found)를 쓴다
+    detail: list[str] = field(default_factory=list)
     # 링크가 물은 내역을 정확히 담는 화면인가(KAN-130). False면 링크는 버튼으로만 두고 바로 이동하지 않는다
     # (조건을 화면이 표현하지 못해 이동한 화면이 답보다 넓은 결과를 보이는 경우)
     exact_link: bool = True
