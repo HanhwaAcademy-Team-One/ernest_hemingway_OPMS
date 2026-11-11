@@ -173,3 +173,15 @@ rules:
     stages: [Procurement, Fabrication, Finishing, SubAssembly, FinalAssembly, Inspection, Packaging]
     severity: warning
     message: 장비는 구매·가공 → 표면처리 → 모듈 조립 → 최종 조립 → 검사 → 포장 순으로 만든다
+  # ---- 적합성(fit_check): 호출 때 받는 문맥값과 비교한다. 판정은 참고용이고 등록 검증에 쓰지 않는다 ----
+  # margin·warn_within 숫자는 시험용 가정이다. 나사 끝 여유의 기준 출처·담당자는 미지정이다
+  - id: bolt_length_vs_hole_depth
+    type: fit_check
+    applies_to: Bolt
+    subject: {prop: length}
+    op: ge
+    against: {context: holeDepth}
+    margin: {add: 2.0}
+    warn_within: 1.0
+    severity: warning
+    message: 볼트 길이는 홈 깊이에 나사 끝 여유를 더한 값 이상이어야 한다

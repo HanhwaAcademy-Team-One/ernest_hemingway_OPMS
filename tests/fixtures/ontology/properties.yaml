@@ -9,6 +9,8 @@ properties:
       - {match: "^([0-9]+(\\.[0-9]+)?)\\s*mm$", to: "M{1}", inferred: true}   # 공칭지름 표기로 추정
   # assume_unit: true = 단위가 생략돼도 관례상 기준 단위로 읽는 속성(이슈 없이 note만). 그 외는 unit_assumed 경고
   length:           {label: {ko: 길이, en: Length}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  # 어느 분류에도 붙이지 않는 문맥값: 호출하는 쪽(PDM)이 판정 때 주는 홈 깊이(fit_check의 against.context)
+  holeDepth:        {label: {ko: 홈 깊이, en: Hole depth}, datatype: decimal, canonical_unit: mm}
   material:         {label: {ko: 재질, en: Material}, datatype: concept, scheme: material}
   surfaceTreatment: {label: {ko: 표면처리, en: Surface treatment}, datatype: concept, scheme: surface_treatment}
   strengthGrade:    {label: {ko: 강도 등급, en: Strength grade}, datatype: string}
