@@ -263,8 +263,10 @@ def test_memory_repo_reads_the_seed() -> None:
 def test_dedupe_scope_cases() -> None:
     from registry.similarity import DedupeScope, dedupe_scope
 
-    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8")
-    assert dedupe_scope(BASE, "HexBolt", values(threadSize=nv("threadSize", None))) == DedupeScope("Bolt", None)
+    family = BASE.dedupe_class_codes("HexBolt")  # 고정 값이 없으면 계열 전체(자신 먼저)
+    assert set(family) == set(BASE.descendants("Bolt")) and family[0] == "HexBolt"
+    assert dedupe_scope(BASE, "HexBolt", values()) == DedupeScope("Bolt", "Bolt|threadSize=M8", family)
+    assert dedupe_scope(BASE, "HexBolt", values(threadSize=nv("threadSize", None))) == DedupeScope("Bolt", None, family)
     assert dedupe_scope(BASE, None, values()) is None  # 클래스 없음
     assert dedupe_scope(BASE, "NoSuchClass", values()) is None  # family_root 없음
 
@@ -287,7 +289,8 @@ def test_dedupe_node_queries_with_the_shared_scope(ctx: RegistryContext) -> None
         seen.clear()
         run(ctx, normalized)
         found = dedupe_scope(BASE, "HexBolt", normalized)
-        assert found is not None and seen == [(BASE.descendants(found.family_root), found.blocking_key)]
+        assert found is not None and len(seen) == 1 and seen[0][1] == found.blocking_key
+        assert seen[0][0] == found.class_codes and set(seen[0][0]) == set(BASE.descendants(found.family_root))
 
 
 @pytest.mark.parametrize("blank", ["-", "/", ".", " "])

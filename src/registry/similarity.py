@@ -106,20 +106,24 @@ def score_candidates(snapshot: CompiledOntology, class_code: str, values: Mappin
 
 @dataclass(frozen=True)
 class DedupeScope:
-    """dedupe의 후보 조회 범위(CR-004 D2·D22). blocking_key가 None이면 계열 전체를 조회한다."""
+    """dedupe의 후보 조회 범위(CR-004 D2·D22, CR-NEXT H8). blocking_key가 None이면 class_codes 전체를 조회한다.
+    class_codes는 family_root 아래에서 고정 값이 같은 클래스(CompiledOntology.dedupe_class_codes, 자신 먼저)다.
+    family_root·blocking_key는 운영 DB 범위 기록(dedupe_family·dedupe_blocking_key)과 새 품번 사건이 쓴다."""
 
     family_root: str
     blocking_key: str | None
+    class_codes: list[str]
 
 
 def dedupe_scope(snapshot: CompiledOntology, class_code: str | None,
                  values: Mapping[str, PropValue]) -> DedupeScope | None:
     """dedupe의 후보 조회 범위. 클래스가 없거나 family_root가 없으면 None(조회하지 않는다).
-    dedupe 노드·service(범위 기록)·register(신규 등록 사건)가 같은 함수를 쓴다(CR-004 D22)."""
+    dedupe 노드·service(범위 기록)·register(재확인·신규 등록 사건)가 같은 함수를 쓴다(CR-004 D22, CR-NEXT H8)."""
     if not class_code:
         return None
     root = snapshot.family_root(class_code)
     if not root:
         return None
     plain = {k: pv.get("value") for k, pv in values.items()}
-    return DedupeScope(family_root=root, blocking_key=snapshot.blocking_key(class_code, plain))
+    return DedupeScope(family_root=root, blocking_key=snapshot.blocking_key(class_code, plain),
+                       class_codes=snapshot.dedupe_class_codes(class_code))
