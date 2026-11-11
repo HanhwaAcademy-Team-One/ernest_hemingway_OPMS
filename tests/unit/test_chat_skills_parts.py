@@ -412,11 +412,24 @@ def test_part_detail_form_lists_values_required_first_then_class_documents_and_r
     assert result.detail == [
         "■ P-00000000001 육각볼트 M8 30mm SUS304 아연도금\n나사 규격 M8\n길이 30 mm\n재질 SUS304\n표면처리 아연도금\n강도 등급 A2-70",  # 필수 속성(스키마)이 먼저
         "■ 분류\n육각볼트 (HexBolt)\n분류 경로 기계 부품 > 체결 부품 > 볼트 > 육각볼트",
-        "■ 연결 문서 (1건)\ndoc-0003\nspec_03_bom_sts.txt · 검토 rv-0003 · 연결 2026-10-30T10:05:00+09:00",
+        "■ 연결 문서 (1건)\ndoc-0003\nspec_03_bom_sts.txt · 검토 rv-0003 · 연결 10-30 10:05",  # 시각은 현지(Asia/Seoul) MM-DD HH:MM(KAN-135)
         "■ 협력사 연결 (1건)\n• S1: 1건",  # 설정이 꺼져 있으면 협력사 이름이 아니라 코드
-        "■ 등록 정보\n• 등록 시각 2026-10-01T09:00:00+09:00",
+        "■ 등록 정보\n• 등록 시각 10-01 09:00",
     ]
     assert result.headline == "P-00000000001 부품은 육각볼트 (HexBolt) 클래스예요."
+
+
+def test_part_times_are_local_in_facts_tables_and_forms_alike() -> None:
+    """서버의 UTC 원문(예 2026-11-02T08:59:44.996Z)을 그대로 보이지 않는다(KAN-135). 양식과 사실·표가 같은 현지 시각 문자열이다
+    (원문 2026-10-01T09:00:00+09:00 → 10-01 09:00, 2026-10-30T10:05:00+09:00 → 10-30 10:05. 시험 시계 2026-11-10, Asia/Seoul)."""
+    part = example("PartView.p00000000001")
+    detail, _ = run("part_detail", {"part_no": part.part_no})
+    assert {f.label: f.value.value for f in detail.facts}["등록 시각"] == "10-01 09:00"
+    table = next(t for t in detail.tables if t.title == "연결 문서")
+    assert [row["연결 시각"].value for row in table.rows] == ["10-30 10:05"]
+    origin, _ = run("part_origin", {"part_no": part.part_no})
+    assert {f.label: f.value.value for f in origin.facts}["등록 시각"] == "10-01 09:00"
+    assert "등록 시각 10-01 09:00" in origin.detail[0]
 
 
 def test_part_detail_form_shows_the_supplier_name_only_when_the_setting_is_on() -> None:

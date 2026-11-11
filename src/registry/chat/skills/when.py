@@ -94,3 +94,10 @@ def scan_documents(ctx: SkillContext, *, status: str | None, plan_state: str | N
         if scanned >= limit:
             break
     return DocumentScan(rows=rows, complete=False, scanned=scanned, total=total)
+
+
+def failed_document(ctx: SkillContext, review_id: str) -> DocumentView | None:
+    """초안(payload) 없이 실패한 검토 건(분류 단계 실패 등)의 문서 행. 실패 문서만 훑어(상한 filter_scan_rows) 검토 건 id로 찾는다.
+    review_outcome과 review_detail이 함께 쓴다(KAN-135). 상한 안에서 못 찾으면 None이다."""
+    scan = scan_documents(ctx, status="failed", plan_state=None)
+    return next((d for d in scan.rows if d.review_id == review_id), None)
