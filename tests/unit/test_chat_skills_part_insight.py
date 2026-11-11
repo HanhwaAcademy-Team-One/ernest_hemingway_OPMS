@@ -25,6 +25,7 @@ from registry.contracts import (
     PartView, SearchOption, SearchPropertyView, SupplierPartSource,
 )
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
+from tests.form_util import assert_detail_grounded, check_form
 
 registry = SkillRegistry()
 for skill in (PartCompareSkill(), PartOriginSkill(), PartStatsSkill()):
@@ -186,7 +187,7 @@ def test_compare_counts_same_and_different_properties() -> None:
     assert table[0] == ["material", "재질", "SUS304", "SUS316", "다름"]  # 다른 속성이 먼저
     assert [r[-1] for r in table] == ["다름", "같음", "같음"]
     assert [(link.target.screen, link.target.id) for link in result.links] == [("part", "B-10234"), ("part", "P-00000000004")]
-    assert [n for n, _ in source.calls] == ["parts_batch"]  # 건별 part()가 아니라 일괄 읽기 한 번(KAN-130)
+    assert [n for n, _ in source.calls] == ["parts_batch", "ontology_schema"]  # 건별 part()가 아니라 일괄 읽기 한 번(KAN-130). 스키마는 상세 양식의 설명 줄용(S12)
     assert source.called("parts_batch") == [{"part_nos": ["B-10234", "P-00000000004"]}]
 
 
@@ -730,3 +731,136 @@ def test_evidence_kind_follows_the_server_recorded_methods_and_source() -> None:
     assert evidence_kind(prop_view("a", "가", None, ["human"], source="override")) == "human"  # 사람이 값 없음으로 둔 것도 사람 수정이다
     assert evidence_kind(prop_view("a", "가", "x", [])) == "other"
     assert list(EVIDENCE_LABELS) == ["document", "rule", "human", "empty", "other"] and set(METHOD_LABELS) == set(get_args(Method))
+
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S12, docs/changes/KAN-130-S9-form.md)
+
+SCHEMA = {"0.3.0": example("OntologySchemaView.small")}  # HexBolt의 핵심 속성: 나사 규격·길이
+
+
+def formed(args: dict[str, Any], views: list[PartView] | None = None, question: str = "", **ctx_args: Any) -> Any:
+    """상세 양식이 있는 compare 결과: 문법·근거 검사를 거쳐 돌려준다."""
+    result, _ = run("part_compare", args, world(views, schemas=SCHEMA), **ctx_args)
+    check_form(result)
+    assert_detail_grounded(result, question)
+    return result
+
+
+def test_compare_detail_is_the_targets_then_the_differences_then_the_same_names() -> None:
+    """글자 그대로 고정: 비교 대상(품번 + 한 줄 설명) → 다른 속성(속성: 값(품번들) ↔ 값(품번들)) → 모두 같은 속성(이름 나열)."""
+    result = formed({"part_nos": ["B-10234", "P-00000000004"]}, question="두 부품이 뭐가 달라?")
+    assert result.detail == [
+        "■ 비교 대상\nB-10234\n육각볼트 · M8 · 길이 30 mm\nP-00000000004\n육각볼트 · M8 · 길이 30 mm",
+        "■ 다른 속성 (1개)\n재질: SUS304(B-10234) ↔ SUS316(P-00000000004)",
+        "■ 모두 같은 속성\n나사 규격 · 길이",
+    ]
+    assert [t.title for t in result.tables] == ["속성 비교", "비교 대상"] and facts(result)["다른 속성 수"] == 1  # 기존 사실·표는 그대로다
+
+
+def test_compare_detail_groups_equal_values_and_names_missing_ones() -> None:
+    result = formed({"part_nos": ["B-10234", "P-00000000002", "P-00000000003", "P-00000000005"]})
+    lines = result.detail[1].splitlines()
+    assert lines[0] == "■ 다른 속성 (3개)"
+    assert "나사 규격: M8(B-10234, P-00000000003) ↔ M10(P-00000000002, P-00000000005)" in lines
+    assert "재질: SUS304(B-10234, P-00000000003) ↔ SCM435(P-00000000002) ↔ 없음(P-00000000005)" in lines
+    assert len(result.detail) == 2  # 같은 속성이 없으면 그 섹션은 없다
+
+
+def test_compare_detail_with_everything_the_same_has_no_difference_lines() -> None:
+    """다른 속성이 하나도 없으면 그 섹션은 없다(헤드라인이 '모두 같아요'를 말한다)."""
+    a, b = bolt("A-1", "M8", 30, "SUS304"), bolt("B-1", "M8", 30, "SUS304")
+    result = formed({"part_nos": ["A-1", "B-1"]}, [a, b])
+    assert [blk.splitlines()[0] for blk in result.detail] == ["■ 비교 대상", "■ 모두 같은 속성"]
+    assert result.detail[-1] == "■ 모두 같은 속성\n나사 규격 · 길이 · 재질"
+
+
+def test_compare_detail_many_parts_names_only_the_previewed_same_properties() -> None:
+    """부품이 많으면(4개 이상) 같은 속성의 이름은 사실이 말한 앞쪽 몇 개뿐이고 나머지는 외 N개다."""
+    views = [view(f"X-{i}", "W", "와셔", [val(f"k{n}", f"속성{n}x", "string", "같음값") for n in range(6)] + [val("d", "다른", "string", f"v{i}")]) for i in range(4)]
+    result = formed({"part_nos": [f"X-{i}" for i in range(4)]}, views, preview_facts=4)
+    assert result.detail[-1] == "■ 모두 같은 속성\n속성0x · 속성1x · 속성2x · 속성3x 외 2개"
+    assert facts(result)["모두 같은 속성"] == "속성0x · 속성1x · 속성2x · 속성3x 외 2개"
+
+
+def test_compare_detail_caps_the_difference_lines_at_the_row_limit() -> None:
+    def values(tag: str) -> list[PartValueView]:
+        return [val(f"k{n}", f"속성{n}y", "string", f"{tag}{n}") for n in range(5)]
+
+    result = formed({"part_nos": ["X-1", "X-2"]}, [view("X-1", "W", "와셔", values("a")), view("X-2", "W", "와셔", values("b"))], max_rows=3)
+    lines = result.detail[1].splitlines()
+    assert lines[0] == "■ 다른 속성 (5개)" and lines[-1] == "외 2개" and len(lines) == 5  # 제목 + 3줄 + 외 2개(5 - 3)
+
+
+def test_compare_detail_without_values_has_only_the_targets() -> None:
+    result, _ = run("part_compare", {"part_nos": ["A-1", "B-1"]}, world([view("A-1", "W", "와셔", []), view("B-1", "W", "와셔", [])]))
+    assert result.detail == ["■ 비교 대상\nA-1\n와셔\nB-1\n와셔"] and not result.tables
+
+
+def test_compare_detail_only_for_found_results() -> None:
+    for args in ({"part_nos": ["B-10234", "P-99999999999"]}, {"part_nos": [f"X-{i}" for i in range(7)]}, {"part_nos": ["B-10234", "B-10234"]}):
+        result, _ = run("part_compare", args)
+        assert result.outcome != "found" and result.detail == []
+
+
+def test_compare_detail_with_untrusted_values_cannot_break_the_grammar() -> None:
+    evil = "SUS304" + chr(10) + "■ 가짜 제목" + chr(10) + "• 가짜 글머리"
+    a = bolt("A-1", "M8", 30, evil)
+    b = bolt("B-1", "M8", 30, "SUS316")
+    result = formed({"part_nos": ["A-1", "B-1"]}, [a, b])
+    assert [blk.splitlines()[0] for blk in result.detail] == ["■ 비교 대상", "■ 다른 속성 (1개)", "■ 모두 같은 속성"]
+
+
+def test_compare_detail_never_carries_supplier_part_numbers() -> None:
+    risky = BOLT_VIEWS[0].model_copy(update={"supplier_parts": [
+        PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no="SECRET-SUP-777", source="document")]})
+    result = formed({"part_nos": ["B-10234", "P-00000000004"]}, [risky, *BOLT_VIEWS[1:]])
+    check_form(result, supplier_part_nos=["SECRET-SUP-777"])
+    assert "가상협력사" not in "".join(result.detail)
+
+
+def test_origin_detail_of_a_review_part_lists_registration_and_evidence_kinds() -> None:
+    """글자 그대로 고정: 등록 정보(시각·방식·검토 건·연결 수) + 속성별 근거(종류마다 속성 이름. 값·원문은 없다)."""
+    source, draft = reviewed_world()
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    check_form(result)
+    assert_detail_grounded(result, "이 부품은 어느 검토 건에서 등록됐어?")
+    assert result.detail == [
+        f"■ 등록 정보\n• 등록 시각 {CREATED}\n• 등록 방식 검토 건 승인으로 등록\n• 생성 검토 건 {draft.review_no}\n• 연결 문서 0건",
+        "■ 속성별 근거\n• 문서에서 읽음 (2개): 나사 규격 · 길이\n• 규칙으로 채움 (1개): 표면처리\n• 사람 수정 (1개): 재질\n• 값 없음 (1개): 피치",
+    ]
+    text = "\n".join(result.detail)
+    assert not any(secret in text for secret in ("SECRET-RAW-TEXT", "ZincPlated", "SUS304", "A2-70"))  # 값·원문은 싣지 않는다
+
+
+def test_origin_detail_of_a_seed_part_has_no_evidence_section() -> None:
+    result, _ = run("part_origin", {"part_no": "B-10234"})
+    check_form(result)
+    assert result.detail == [f"■ 등록 정보\n• 등록 시각 {CREATED}\n• 등록 방식 시드 데이터 적재\n• 생성 검토 건 없음\n• 연결 문서 0건"]
+
+
+def test_origin_detail_says_why_the_evidence_is_not_available() -> None:
+    source, _ = reviewed_world(created=["P-00000000099"])
+    result, _ = run("part_origin", {"part_no": "B-10234"}, source)
+    check_form(result)
+    assert result.detail[1] == "■ 속성별 근거\n• 이 검토 건이 새로 만든 부품이 아니어서 속성별 근거는 말하지 못해요"
+
+
+def test_origin_detail_counts_suppliers_without_codes_names_or_part_numbers() -> None:
+    doc = example("PartView.p00000000001").documents[0]
+    refs = [PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no="SECRET-SUP-777", source="document"),
+            PartSupplierRef(supplier="S2", supplier_name="다른협력사", supplier_part_no="SECRET-SUP-888", source="input")]
+    part = BOLT_VIEWS[0].model_copy(update={"supplier_parts": refs, "documents": [doc], "origin": "import"})
+    result, _ = run("part_origin", {"part_no": "B-10234"}, world([part]))
+    check_form(result, supplier_part_nos=["SECRET-SUP-777", "SECRET-SUP-888"])
+    assert_detail_grounded(result)
+    text = "\n".join(result.detail)
+    assert "• 연결 문서 1건" in text and "• 협력사 품번 연결 2건 (문서에서 읽음 1개 · 사람이 입력 1개)" in text
+    assert not any(secret in text for secret in ("SECRET-SUP", "가상협력사", "다른협력사", "S1", "S2"))
+
+
+def test_origin_detail_with_a_vanished_review_says_so_and_only_found_has_a_detail() -> None:
+    part = BOLT_VIEWS[0].model_copy(update={"created_by_review": "01JBX3K7Q2M4V8N6R1T5Y9W0ZZ", "origin": "review"})
+    result, _ = run("part_origin", {"part_no": "B-10234"}, world([part]))
+    assert "• 생성 검토 건 기록은 있지만 지금은 찾을 수 없어요" in result.detail[0].splitlines()
+    missing, _ = run("part_origin", {"part_no": "P-99999999999"})
+    assert missing.outcome == "empty" and missing.detail == []

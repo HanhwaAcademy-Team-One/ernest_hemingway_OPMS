@@ -80,12 +80,13 @@ def test_spec_base_with_one_pitch_uses_the_distribution(source: ApiChatReadSourc
 
 def test_term_only_with_several_values_gives_the_overview(source: ApiChatReadSource) -> None:
     """KAN-130 S9: 볼트에는 규격이 M8·M10 둘이라 기준을 하나로 정할 수 없다. 되묻지 않고 실제 값 분포(part_value_counts)로 양쪽에 등록된
-    규격을 훑어 규격 섹션으로 보인다(M8: 볼트와 너트·와셔, M10: 볼트와 너트·와셔 모두 짝이 있다)."""
+    규격을 훑어 분류별 섹션으로 보인다(M8: 볼트와 너트·와셔, M10: 볼트와 너트·와셔 모두 짝이 있다)."""
     result = run(source, {"term": "볼트"})
     f = facts(result)
     assert result.outcome == "found" and f["양쪽에 등록된 규격 수"] == 2 and f["살펴본 규격 수"] == 2
-    assert [b.splitlines()[0] for b in result.detail] == ["■ M8", "■ M10", "■ 짝인 이유"]
-    assert any("T-N1" in line for line in result.detail[0].splitlines()) and any("T-W2" in line for line in result.detail[1].splitlines())
+    assert [b.splitlines()[0] for b in result.detail][-1] == "■ 짝인 이유" and all(b.startswith("■ ") for b in result.detail)  # 분류별 섹션 + 짝인 이유
+    text = "\n".join(result.detail)
+    assert "T-N1" in text and "T-W2" in text
     assert {t.title for t in result.tables} == {"규격별 짝 부품"}
 
 

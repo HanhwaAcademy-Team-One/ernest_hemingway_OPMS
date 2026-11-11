@@ -6,19 +6,23 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from registry.chat.errors import ChatSourceError
+from registry.chat.form import more as rest_line
+from registry.chat.form import bullets, count_title, describe, item, labelled, one_line, section
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_property, page_size, pick_class, unit_str
 from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import class_filter_link, screen_link
+from registry.chat.skills.part_insight import describe_part, read_class_keys, read_views_soft
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, EqualsCriterionIn, PartSearchCriterionIn,
-    PartSearchIn, PartSearchMatchView, PartSearchPage, RangeCriterionIn, SearchMode, SearchPropertyView,
+    PartSearchIn, PartSearchMatchView, PartSearchPage, PartSummary, PartView, RangeCriterionIn, SearchMode, SearchPropertyView,
 )
 
 # 읽기 통로(api/chat_source.py)가 올리는 오류 중 조건을 고쳐 다시 물으면 되는 것: 오류가 아니라 '조건을 해석하지 못함'(empty)으로 낸다
@@ -27,6 +31,7 @@ SEARCH_MODE_LABELS = {"all": "모든 조건 일치", "similar": "비슷한 부�
 KIND_LABELS = {"equals": "같음", "range": "범위"}
 
 NO_CONDITION = "조건 없음"  # _cond가 입력 조건이 하나도 없을 때 내는 문구(헤드라인이 이 값으로 조건 유무를 가른다)
+DESCRIPTION_TABLE = "부품 설명"  # 상세 양식의 설명 줄(분류 라벨 + 핵심 속성 값)을 값 대조가 볼 수 있게 싣는 표
 ClassCode = str  # 클래스 코드 또는 이름(라벨). 스킬이 클래스 트리와 맞춰 코드로 바꾼다
 
 
@@ -126,9 +131,10 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         draft.fact("조건에 맞는 등록 부품 수", page.total)
         draft.fact("현재 쪽", page.page)
         draft.fact("이 쪽에 표시한 부품 수", len(page.items))
+        family = None
         if code is not None:  # 계열이 여럿인 상위 분류면 계열별 건수를 더한다
-            add_family_facts(draft, family_counts(ctx, code, lambda family: ctx.source.parts(q=args.q, class_code=family, page=1, size=1).total),
-                             "등록 부품 수")
+            family = family_counts(ctx, code, lambda family: ctx.source.parts(q=args.q, class_code=family, page=1, size=1).total)
+            add_family_facts(draft, family, "등록 부품 수")
         rows = [[p.part_no, p.label, p.class_code, p.class_label, p.created_at] for p in page.items]
         more = page.total > (page.page - 1) * page.size + len(page.items)
         draft.table("등록 부품", ["품번", "이름", "클래스 코드", "클래스 이름", "등록 시각"], rows, more=more)
@@ -136,7 +142,31 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
             draft.ref("part", item.part_no)
         exact = _link_parts(draft, [p.part_no for p in page.items], {"class": code, "q": args.q}, expressible=args.page == 1)
         exact = exact and (len(page.items) != 1 or page.total == 1)  # 한 쪽에 한 건만 보여도 전체가 더 있으면 그 상세는 목록이 아니다
-        return draft.finish(headline=_parts_headline(cond, page.total), exact_link=exact)
+        return draft.finish(headline=_parts_headline(cond, page.total), exact_link=exact, detail=_list_detail(draft, ctx, page.items, page.total, page.page, family))
+
+
+def _list_detail(draft: Draft, ctx: SkillContext, items: Sequence[PartSummary], total: int, page_no: int, family: FamilyCounts | None) -> list[str]:
+    """등록 부품 목록의 상세 양식(KAN-130 S12): 분류별 `■ 육각볼트 (2건)` + 품번 줄·설명 줄 → 계열별 건수 → 나머지 안내.
+    분류별 건수는 이 쪽에 보인 부품 수다(전체가 한 쪽이면 그 분류의 전체 수, 아니면 `이 쪽 N건`). 건수는 사실에도 싣는다."""
+    keys = read_class_keys(ctx)
+    views = read_views_soft(ctx, [p.part_no for p in items])
+    family_names = [name for name, _ in family.counts] if family is not None else []
+    groups: dict[str, list[PartSummary]] = {}
+    for part in items:  # 계열이 여럿인 분류를 물었으면 계열(볼트·너트)별로, 아니면 부품의 클래스별로 묶는다
+        groups.setdefault(next((name for name in family_names if name in part.path_labels), part.class_label), []).append(part)
+    descriptions = {p.part_no: describe_part(views.get(p.part_no), keys, p.label) for p in items}
+    draft.table(DESCRIPTION_TABLE, ["품번", "설명"], [[no, text] for no, text in descriptions.items()])  # 설명 줄의 값이 사실·표에 있게 한다
+    blocks: list[str] = []
+    for label, parts in groups.items():
+        draft.fact(f"{label} 이 쪽 부품 수", len(parts))
+        title = count_title(label, len(parts)) if total == len(items) else f"{label} (이 쪽 {len(parts)}건)"
+        blocks.append(section(title, [item(p.part_no, descriptions[p.part_no]) for p in parts]))
+    if family is not None and family.counts and total > len(items):  # 한 쪽에 다 보이면 섹션 제목의 건수가 계열별 건수다
+        blocks.append(section("계열별 건수", bullets(f"{name} {count}건" for name, count in family.counts)))
+    if total > len(items):
+        blocks.append(section("나머지", bullets([f"전체 {total}건 중 {page_no}쪽의 {len(items)}건을 보여 드렸어요",
+                                                  "다음 쪽은 다시 물어보시거나 등록 부품 화면에서 볼 수 있어요"])))
+    return blocks
 
 
 def _parts_headline(cond: str, total: int) -> str:
@@ -198,7 +228,46 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
                 draft.ref("document", doc.doc_id)
         draft.ref("part", part.part_no)
         draft.link("part", f"{part.part_no} 부품 상세 열기", part.part_no)
-        return draft.finish(headline=f"{part.part_no} 부품은 {part.class_label} ({part.class_code}) 클래스예요.")
+        return draft.finish(headline=f"{part.part_no} 부품은 {part.class_label} ({part.class_code}) 클래스예요.", detail=_detail_form(draft, ctx, part))
+
+
+def _detail_form(draft: Draft, ctx: SkillContext, part: PartView) -> list[str]:
+    """부품 상세의 상세 양식(KAN-130 S12): `■ 품번 이름`(속성을 `라벨 값` 줄로, 필수 속성 먼저) → 분류 → 연결 문서 → 협력사 연결 → 등록 정보.
+    협력사는 코드(설정 skills.supplier_names가 켜져 있으면 이름)와 건수만 싣고 협력사 품번 값은 싣지 않는다(원칙 16). 값은 모두 사실·표에도 있다."""
+    required = read_class_keys(ctx).required.get(part.class_code, frozenset())
+    ordered = [*(v for v in part.values if v.prop_key in required), *(v for v in part.values if v.prop_key not in required)]
+    return [b for b in (
+        section(f"{part.part_no} {part.label}", [labelled(v.label, v.display) for v in ordered]),
+        section("분류", [f"{part.class_label} ({part.class_code})", f"분류 경로 {' > '.join(part.path_labels)}"]),
+        _documents_block(draft, ctx, part),
+        _suppliers_block(draft, ctx, part),
+        section("등록 정보", bullets([f"등록 시각 {part.created_at}"])),
+    ) if b]
+
+
+def _documents_block(draft: Draft, ctx: SkillContext, part: PartView) -> str:
+    """`■ 연결 문서 (N건)`: 문서 번호 줄 + 파일명·검토 번호·연결 시각 줄을 앞쪽 몇 건만(나머지는 `외 N건`). 파일명은 사람이 올린 글이라 한 줄로 줄인다."""
+    docs = part.documents
+    cap = ctx.preview_rows or ctx.max_rows
+    shown = docs[:min(cap, ctx.max_rows)]
+    lines = [item(d.doc_no, describe([one_line(d.filename, ctx.quote_max_chars), f"검토 {d.review_no}", f"연결 {d.linked_at}"])) for d in shown]
+    if len(docs) > len(shown):
+        draft.fact("양식에 보인 문서 수", len(shown))  # `외 N건`의 N = 연결 문서 수 − 보인 문서 수
+        lines.append(rest_line(len(docs) - len(shown)))
+    return section(count_title("연결 문서", len(docs)), lines)
+
+
+def _suppliers_block(draft: Draft, ctx: SkillContext, part: PartView) -> str:
+    """`■ 협력사 연결 (N건)`: 협력사(코드, 설정이 켜져 있으면 이름)마다 연결 건수. 협력사 품번 값은 싣지 않는다."""
+    refs = part.supplier_parts
+    if not refs:
+        return ""
+    names = {ref.supplier: ref.supplier_name if ctx.supplier_names else ref.supplier for ref in refs}
+    counts = Counter(ref.supplier for ref in refs)
+    texts = [f"{names[code]}: {n}건" for code, n in counts.items()]
+    draft.fact("협력사 품번 연결 수", len(refs))
+    draft.fact("협력사별 연결 수", " · ".join(texts))
+    return section(count_title("협력사 연결", len(refs)), bullets(texts))
 
 
 # ---------------------------------------------------------------- part_search
@@ -343,7 +412,29 @@ def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage, family
     linked_exact = _link_parts(draft, [h.part_no for h in page.items])  # 속성 조건은 화면 주소에 싣지 못해 한 건일 때만 바로 이동한다
     exact = linked_exact and page.total == 1
     kind = "조건에 맞는" if page.mode == "all" else "비슷한"
-    return draft.finish(headline=f"{kind} 부품은 {page.total}건이에요.", exact_link=exact)
+    return draft.finish(headline=f"{kind} 부품은 {page.total}건이에요.", exact_link=exact, detail=_search_detail(draft, ctx, page, family))
+
+
+def _search_detail(draft: Draft, ctx: SkillContext, page: PartSearchPage, family: FamilyCounts | None) -> list[str]:
+    """속성 검색의 상세 양식(KAN-130 S12): `■ 검색 조건`(서버가 해석한 조건) → `■ 일치 부품 (N건)`(품번 줄·설명 줄) → 계열별 건수 → 제외한 분류.
+    조건 문구는 사실 `해석한 조건 N`과 같다. 비슷한 부품(similar) 검색이면 설명 줄에 일치도를 덧붙인다."""
+    conditions = [criterion.display + (f" ({'; '.join(criterion.notes)})" if criterion.notes else "") for criterion in page.criteria]
+    keys = read_class_keys(ctx)
+    views = read_views_soft(ctx, [h.part_no for h in page.items])
+    shown = len(page.items)
+    draft.fact("이 쪽에 표시한 부품 수", shown)
+    descriptions = {h.part_no: describe_part(views.get(h.part_no), keys, h.label) for h in page.items}
+    draft.table(DESCRIPTION_TABLE, ["품번", "설명"], [[no, text] for no, text in descriptions.items()])  # 설명 줄의 값이 사실·표에 있게 한다
+    lines = [item(h.part_no, [descriptions[h.part_no], *([f"일치도 {h.score}"] if page.mode != "all" else [])]) for h in page.items]
+    if page.total > shown:
+        lines.append(rest_line(page.total - shown))
+    blocks = [section("검색 조건", bullets([*conditions, f"검색 방식 {SEARCH_MODE_LABELS.get(page.mode, page.mode)}"])),
+              section(count_title("일치 부품", page.total), lines)]
+    if family is not None and family.counts:
+        blocks.append(section("계열별 건수", bullets(f"{name} {count}건" for name, count in family.counts)))
+    if family is not None and family.skipped:
+        blocks.append(section("제외한 분류", bullets([f"{' · '.join(family.skipped)}: 이 조건을 쓸 수 없어 제외했어요"])))
+    return blocks
 
 
 def _matched(matches: Sequence[PartSearchMatchView], labels: dict[str, str]) -> str:

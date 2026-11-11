@@ -23,6 +23,7 @@ from registry.contracts import (
     SearchPropertyView,
 )
 from tests.chat_fakes import FakeChatReadSource, check_result, run_skill, skill_ctx
+from tests.form_util import assert_detail_grounded, check_form, form_text
 
 registry = SkillRegistry()
 registry.register(PartExtremeSkill())
@@ -391,3 +392,81 @@ def test_values_and_labels_come_only_from_facts() -> None:
     result, _ = run({"term": "볼트", "prop_key": "길이"})
     assert result.headline is not None
     assert "40 mm" in result.headline and facts(result)["볼트 길이 최댓값"] in result.headline
+
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S12, docs/changes/KAN-130-S9-form.md)
+
+
+def test_detail_is_the_target_parts_and_how_they_were_found() -> None:
+    """글자 그대로 고정: 헤드라인이 극값을 말하고, 해당 부품(품번 줄 + 극값·핵심 속성 줄)과 찾은 방법(값 분포를 읽은 사실)이 따른다."""
+    result, _ = run({"term": "볼트", "prop_key": "길이"})
+    check_form(result)
+    assert_detail_grounded(result, "가장 긴 볼트가 뭐야?")
+    assert result.headline == "볼트 길이 최댓값은 40 mm이고, 해당 부품은 1건이에요."
+    assert result.detail == [
+        "■ 해당 부품 (1건)\nP-00000000002\n육각볼트 · 길이 40 mm · M10",
+        "■ 찾은 방법\n• 볼트 5개 중 길이가 가장 큰 값을 찾았어요: 40 mm\n• 길이 값이 없어 비교에서 뺀 부품 1개",
+    ]
+    assert form_text(result).startswith(result.headline + "\n\n■ 해당 부품 (1건)\n")
+
+
+def test_detail_top_n_lists_each_hit_with_its_own_value_and_the_picked_values() -> None:
+    result, _ = run({"term": "볼트", "prop_key": "길이", "limit": 2, "criteria": [{"property": "나사 규격", "value": "M8"}]})
+    check_form(result)
+    assert_detail_grounded(result)
+    assert result.detail[0] == "■ 해당 부품 (2건)\nB-10234\n육각볼트 · 길이 30 mm · M8\nP-00000000004\n육각볼트 · 길이 30 mm · M8"
+    assert "• 적용한 조건 나사 규격 = M8" in result.detail[1].splitlines()  # 조건은 속성 이름으로 말한다
+    wide, _ = run({"term": "볼트", "prop_key": "길이", "limit": 2})
+    assert "• 고른 값별 부품 수 40 mm 1개 · 30 mm 2개" in wide.detail[1].splitlines()
+    assert [line for line in wide.detail[0].splitlines() if line.startswith("육각")] == [
+        "육각볼트 · 길이 40 mm · M10", "육각볼트 · 길이 30 mm · M8", "육각볼트 · 길이 30 mm · M8"]
+    assert_detail_grounded(wide)
+
+
+def test_detail_ties_over_the_display_cap_say_how_many_more() -> None:
+    views = [bolt(f"T-{i}", "M8", 50) for i in range(1, 6)] + [bolt("T-9", "M8", 10)]
+    result, _ = run({"term": "볼트", "prop_key": "길이"}, World(views, [node("HexBolt", "육각볼트", 6)], {"HexBolt": BOLT_PROPS}), max_rows=3, preview_rows=2)
+    check_form(result)
+    assert_detail_grounded(result)
+    lines = result.detail[0].splitlines()
+    assert lines[0] == "■ 해당 부품 (5건)" and lines[-1] == "외 2건" and sum(1 for line in lines if line.startswith("T-")) == 3
+    assert facts(result)["양식에 보인 부품 수"] == 3 and facts(result)["해당 부품 수"] == 5  # 외 N건의 N = 5 - 3
+
+
+def test_detail_leaves_out_missing_values_instead_of_filling_them() -> None:
+    """핵심 속성 값이 없는 부품은 그 칸을 뺀다(-·null로 채우지 않는다)."""
+    views = [part("X-1", "HexBolt", "육각볼트", [val("length", "길이", "decimal", 30.0, "30 mm", "mm")])]
+    result, _ = run({"term": "볼트", "prop_key": "길이"}, World(views, [node("HexBolt", "육각볼트", 1)], {"HexBolt": BOLT_PROPS}))
+    assert result.detail[0] == "■ 해당 부품 (1건)\nX-1\n육각볼트 · 길이 30 mm"
+    check_form(result)
+    assert "-" not in result.detail[0].replace("X-1", "") and "null" not in "\n".join(result.detail)
+
+
+def test_detail_unreadable_values_are_counted_in_the_method() -> None:
+    views = [bolt("X-1", "M8", 30), part("X-2", "HexBolt", "육각볼트", [val("length", "길이", "decimal", "열다섯", "열다섯")])]
+    result, _ = run({"term": "볼트", "prop_key": "길이"}, World(views, [node("HexBolt", "육각볼트", 2)], {"HexBolt": BOLT_PROPS}))
+    assert "• 숫자로 읽지 못해 비교에서 뺀 부품 1개" in result.detail[1].splitlines()
+    assert_detail_grounded(result)
+
+
+def test_detail_with_text_values_that_try_to_break_the_grammar() -> None:
+    """부품 값이 줄바꿈·가짜 제목을 담아도 문법이 깨지지 않는다."""
+    evil = "M8" + chr(10) + "■ 가짜 제목" + chr(10) + "• 가짜 글머리"
+    views = [bolt("X-1", evil, 30)]
+    result, _ = run({"term": "볼트", "prop_key": "길이"}, World(views, [node("HexBolt", "육각볼트", 1)], {"HexBolt": BOLT_PROPS}))
+    check_form(result)
+    assert [b.splitlines()[0] for b in result.detail] == ["■ 해당 부품 (1건)", "■ 찾은 방법"]
+
+
+def test_detail_only_for_found_results() -> None:
+    for args in ({"term": "없는클래스", "prop_key": "길이"}, {"term": "볼트", "prop_key": "재질"}, {"term": "볼트", "prop_key": "길이", "limit": 11}):
+        result, _ = run(args)
+        assert result.outcome != "found" and result.detail == []
+
+
+def test_detail_another_world_uses_only_data_names() -> None:
+    result, _ = run({"term": "와셔", "prop_key": "두께", "direction": "min"}, washer_world())
+    check_form(result)
+    assert_detail_grounded(result)
+    assert result.detail[0] == "■ 해당 부품 (1건)\nW-1\n평와셔 · 두께 1.6 mm"
+    assert result.detail[1] == "■ 찾은 방법\n• 와셔 3개 중 두께가 가장 작은 값을 찾았어요: 1.6 mm"

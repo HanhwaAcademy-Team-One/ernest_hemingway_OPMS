@@ -325,7 +325,7 @@ def test_term_only_with_several_values_gives_the_overview_instead_of_asking() ->
     result, world = run({"term": "볼트"})
     assert result.outcome == "found" and not any("값 분포" in t.title for t in result.tables) and "기준 후보 부품" not in [t.title for t in result.tables]
     assert result.headline == "볼트와 너트·와셔의 짝이 있는 규격을 2개 찾았어요."
-    assert [b.splitlines()[0] for b in result.detail] == ["■ M8", "■ M10", "■ 짝인 이유"]
+    assert [b.splitlines()[0] for b in result.detail] == ["■ 볼트 (4건)", "■ 너트 (6건)", "■ 와셔 (3건)", "■ 짝인 이유"]  # 규격 섹션이 아니라 분류 섹션이다
     f = facts(result)
     assert f["양쪽에 등록된 규격 수"] == 2 and f["살펴본 규격 수"] == 2 and f["M8 맞는 볼트 수"] == 3 and f["M10 맞는 너트 수"] == 1
     assert world.source.called("parts") == []  # 기준 후보 부품 목록(되묻기용)을 읽지 않는다
@@ -343,13 +343,15 @@ def test_overview_of_two_classes_shows_only_specs_registered_on_both_sides() -> 
     check_form(result)
     assert_detail_grounded(result, "현재 짝을 이루는 와셔와 볼트가 있을까?")
     assert result.headline == "와셔와 볼트의 짝이 있는 규격을 2개 찾았어요."
-    assert result.detail[0].splitlines() == [
-        "■ M8",
-        "W-0001", "평와셔 · M8", "W-0002", "톱니와셔 · M8",
+    assert result.detail[0].splitlines() == [  # 기준 분류(와셔)가 앞이고 항목은 규격 순이다. 규격은 설명 줄 맨 앞(규칙 속성 값)에 보인다
+        "■ 와셔 (3건)", "W-0001", "평와셔 · M8", "W-0002", "톱니와셔 · M8", "W-0003", "스프링와셔 · M10"]
+    assert result.detail[1].splitlines() == [
+        "■ 볼트 (4건)",
         "P-00000000001", "육각볼트 · M8 · SUS304 · 피치 1.25 mm", "P-00000000003", "육각플랜지볼트 · M8 · 피치 1.25 mm",
         "P-00000000004", "육각볼트 · M8 · 피치 1 mm",  # 와셔 규칙은 호칭만 보므로 피치가 달라도 짝이다. 핵심 속성(재질·피치)은 설명에 더해진다
-    ]
-    assert result.detail[1].splitlines() == ["■ M10", "W-0003", "스프링와셔 · M10", "P-00000000002", "육각볼트 · M10 · 피치 1.5 mm"]
+        "P-00000000002", "육각볼트 · M10 · 피치 1.5 mm"]
+    assert [b.splitlines()[0] for b in result.detail] == ["■ 와셔 (3건)", "■ 볼트 (4건)", "■ 짝인 이유"]
+    assert facts(result)["맞는 와셔 전체 수"] == 3 and facts(result)["보인 와셔 수"] == 3
     assert [r[0] for r in table(result, "규격별 짝 부품")][:2] == ["M8", "M8"] and result.exact_link is False
     assert {c.class_code for c in world.search_log} <= {"Washer", "Bolt"}
 
@@ -366,17 +368,19 @@ def test_overview_reasons_name_the_rule_and_show_the_compared_values_per_spec() 
 def test_overview_only_lists_parts_that_have_a_mate() -> None:
     """같은 규격(M8)이라도 피치가 다른 너트(N-0002)는 짝이 없는 볼트에만 맞으므로 짝이 있는 쪽에 나오고, 피치 값이 없는 너트(N-0004)는 알 수 없어 뺀다."""
     result, _ = run({"term": "볼트", "partner_term": "너트"})
-    text = result.detail[0]
+    text = "\n".join(result.detail)
     assert "N-0001" in text and "N-0004" not in text and "W-0001" not in text  # 와셔는 partner_term 밖이다
 
 
 def test_overview_limits_items_per_class_and_says_how_many_more() -> None:
     nuts = [make_part(f"N-{i:04d}", "HexNut", "육각너트", "M8", 1.25) for i in range(1, 8)]  # 일곱 건 모두 M8 피치 1.25
     result, _ = run({"term": "볼트", "partner_term": "너트"}, MatesWorld([*BOLTS, *nuts]), mates_overview_items=3)
-    lines = result.detail[0].splitlines()
-    assert lines[0] == "■ M8" and "너트 외 4건" in lines and "볼트 외 1건" not in lines  # 볼트 3건은 셋 다 보인다
+    lines = result.detail[1].splitlines()
+    assert result.detail[0].splitlines()[0] == "■ 볼트 (2건)" and lines[0] == "■ 너트 (7건)" and "외 4건" in lines  # 볼트 2건은 모두 보인다
+    assert "외 4건" not in result.detail[0].splitlines()
     assert sum(1 for line in lines if line.startswith("N-")) == 3
     assert facts(result)["M8 맞는 너트 수"] == 7 and facts(result)["분류마다 보이는 부품 수"] == 3
+    assert facts(result)["맞는 너트 전체 수"] == 7 and facts(result)["보인 너트 수"] == 3  # 외 4건의 근거(전체 − 보인 수)
     assert_detail_grounded(result)
     check_form(result)
 
@@ -384,9 +388,9 @@ def test_overview_limits_items_per_class_and_says_how_many_more() -> None:
 def test_overview_item_limit_follows_the_limit_argument_up_to_the_server_cap() -> None:
     nuts = [make_part(f"N-{i:04d}", "HexNut", "육각너트", "M8", 1.25) for i in range(1, 8)]
     result, _ = run({"term": "볼트", "partner_term": "너트", "limit": 5}, MatesWorld([*BOLTS, *nuts]), mates_overview_items=3)
-    assert sum(1 for line in result.detail[0].splitlines() if line.startswith("N-")) == 5
+    assert sum(1 for line in result.detail[1].splitlines() if line.startswith("N-")) == 5
     result, _ = run({"term": "볼트", "partner_term": "너트", "limit": 5}, MatesWorld([*BOLTS, *nuts]), mates_overview_items=3, mates_max_shown=4)
-    assert sum(1 for line in result.detail[0].splitlines() if line.startswith("N-")) == 4  # 서버 상한(mates_max_shown)이 넘지 못하게 한다
+    assert sum(1 for line in result.detail[1].splitlines() if line.startswith("N-")) == 4  # 서버 상한(mates_max_shown)이 넘지 못하게 한다
 
 
 def test_overview_examines_only_the_configured_number_of_specs_and_says_so() -> None:
@@ -394,7 +398,8 @@ def test_overview_examines_only_the_configured_number_of_specs_and_says_so() -> 
     bolts = [make_part(f"B-{i}", "HexBolt", "육각볼트", size, 1.0) for i, size in enumerate(sizes)]
     washers = [make_part(f"W-{i}", "FlatWasher", "평와셔", size, None) for i, size in enumerate(sizes)]
     result, world = run({"term": "볼트", "partner_term": "와셔"}, MatesWorld([*bolts, *washers]), mates_overview_specs=2)
-    assert len(result.detail) == 3 and [b.splitlines()[0] for b in result.detail[:2]] == ["■ M10", "■ M4"]  # 규격 둘만 보인다(값 분포 순서: 개수가 같으면 값 순)
+    assert [b.splitlines()[0] for b in result.detail] == ["■ 볼트 (2건)", "■ 와셔 (2건)", "■ 짝인 이유"]
+    assert [line for line in result.detail[0].splitlines() if line.startswith("육각볼트")] == ["육각볼트 · M10 · 피치 1 mm", "육각볼트 · M4 · 피치 1 mm"]  # 규격 둘만 보인다(값 분포 순서: 개수가 같으면 값 순)
     assert facts(result)["양쪽에 등록된 규격 수"] == 5 and facts(result)["살펴본 규격 수"] == 2
     assert "• 양쪽에 등록된 규격 5개 중 앞쪽 2개만 살펴봤어요" in result.detail[-1].splitlines()
     assert len(world.search_log) == 2 * 2  # 규격마다 기준 쪽과 상대 쪽 한 번씩(후보 수 상한 안의 한 쪽)
@@ -435,7 +440,8 @@ def test_overview_works_when_only_the_second_rule_property_has_several_values() 
     bolts = [make_part("B-1", "HexBolt", "육각볼트", "M8", 1.25), make_part("B-2", "HexBolt", "육각볼트", "M8", 1.0)]
     nuts = [make_part("N-1", "HexNut", "육각너트", "M8", 1.0)]
     result, _ = run({"term": "볼트", "partner_term": "너트"}, MatesWorld([*bolts, *nuts]))
-    assert result.outcome == "found" and result.detail[0].splitlines() == ["■ M8", "B-2", "육각볼트 · M8 · 피치 1 mm", "N-1", "육각너트 · M8 · 피치 1 mm"]
+    assert result.outcome == "found" and result.detail[0].splitlines() == ["■ 볼트 (1건)", "B-2", "육각볼트 · M8 · 피치 1 mm"]
+    assert result.detail[1].splitlines() == ["■ 너트 (1건)", "N-1", "육각너트 · M8 · 피치 1 mm"]
 
 
 def test_overview_in_a_world_with_other_names_works_from_the_rule_alone() -> None:
@@ -444,9 +450,10 @@ def test_overview_in_a_world_with_other_names_works_from_the_rule_alone() -> Non
     extra = make_part("J-2", "GlassJar", "유리병", None, None, val("caliber", "구경", "string", "82"), val("turns", "나사산 수", "decimal", 3, "3"))
     rich = MatesWorld([*world.parts, extra], view)
     result, _ = run({"term": "병", "partner_term": "뚜껑"}, rich)
-    assert result.outcome == "found" and [b.splitlines()[0] for b in result.detail] == ["■ 70", "■ 82", "■ 짝인 이유"]
+    assert result.outcome == "found" and [b.splitlines()[0] for b in result.detail] == ["■ 병 (2건)", "■ 뚜껑 (2건)", "■ 짝인 이유"]
     assert "• 규칙: m" in result.detail[-1].splitlines()  # 규칙의 message가 그대로 나간다
-    assert result.detail[0].splitlines() == ["■ 70", "J-1", "유리병 · 70 · 나사산 수 3", "L-1", "돌림 뚜껑 · 70 · 나사산 수 3"]
+    assert result.detail[0].splitlines() == ["■ 병 (2건)", "J-1", "유리병 · 70 · 나사산 수 3", "J-2", "유리병 · 82 · 나사산 수 3"]
+    assert result.detail[1].splitlines() == ["■ 뚜껑 (2건)", "L-1", "돌림 뚜껑 · 70 · 나사산 수 3", "L-3", "뚜껑 · 82 · 나사산 수 3"]
 
 
 # ---------------------------------------------------------------- 상세 양식(기준 부품이 있을 때, KAN-130 S9)

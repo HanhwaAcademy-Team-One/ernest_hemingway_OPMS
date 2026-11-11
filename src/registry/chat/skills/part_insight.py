@@ -11,24 +11,30 @@ part_origin은 검토 건이 만든 부품(review_created_parts)과 검토 건 �
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from registry.chat.errors import ChatSourceError
+from registry.chat.form import bullets, describe, item, labelled, section
 from registry.chat.settings import COMPARE_PARTS_SCHEMA_MAX
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill
 from registry.chat.skills.labels import label_of
 from registry.contracts import CHAT_ID_MAX, DraftView, PartValueView, PartView, PropertyView
 
+log = logging.getLogger(__name__)
+
 COMPARE_MIN_PARTS = 2  # 비교할 부품 수의 하한(PRD-chatbot 5절). 상한은 설정(ctx.compare_max_parts), 스키마 상한은 COMPARE_PARTS_SCHEMA_MAX
 LISTED_PARTS_MAX = 3  # 이 수 이하면 다른 속성을 부품 순서대로 '값 ↔ 값'으로 나열하고, 넘으면 같은 값끼리 묶는다(채팅 글머리가 길어지지 않게)
 COUNT_WORDS = {2: "두", 3: "세"}  # 헤드라인의 부품 수 표현(그 밖은 'N개의')
 MISSING = "없음"  # 한 부품에 값이 없을 때 비교 칸에 적는 말
 JOINER = " ↔ "
+JOINER_NAMES = " · "  # 속성 이름을 나열하는 말
 DIFFERENT, SAME = "다름", "같음"
 
 # 등록 방식(PartOrigin) -> 헤드라인 문구. 키가 계약 Literal과 같음은 시험이 고정한다. 표에 없는 값은 코드 그대로 낸다
@@ -118,6 +124,55 @@ def read_parts(ctx: SkillContext, part_nos: Sequence[str]) -> dict[str, PartView
     return found
 
 
+# ---------------------------------------------------------------- 상세 양식 도우미(KAN-130 S12): 부품 설명 줄을 만든다(parts·part_extreme도 쓴다)
+
+
+@dataclass(frozen=True)
+class ClassKeys:
+    """클래스별 핵심 속성 코드(스키마 뷰의 key_properties 순서)와 필수 속성 코드. 설명 줄에 어느 값을 놓을지·속성을 어떤 순서로 보일지의 근거다."""
+
+    keys: Mapping[str, tuple[str, ...]]
+    required: Mapping[str, frozenset[str]]
+
+
+def read_class_keys(ctx: SkillContext) -> ClassKeys:
+    """현재 온톨로지 스키마 뷰에서 클래스별 핵심·필수 속성을 읽는다. 양식의 보조 정보라 읽지 못하면(오류·스키마 없음) 비어 있는 것으로 보고
+    설명 줄은 값 없이 부품 이름만 낸다(본 답은 막지 않는다. 로그만 남긴다)."""
+    try:
+        view = ctx.source.ontology_schema(None)
+    except ChatSourceError as exc:
+        log.warning("클래스별 핵심 속성을 읽지 못했어요: %s", exc.code)
+        return ClassKeys({}, {})
+    if view is None:
+        return ClassKeys({}, {})
+    return ClassKeys({c.code: tuple(k.prop for k in c.key_properties) for c in view.classes},
+                     {c.code: frozenset(p.prop_key for p in c.properties if p.required) for c in view.classes})
+
+
+def read_views_soft(ctx: SkillContext, part_nos: Sequence[str]) -> dict[str, PartView]:
+    """보이는 부품들의 값을 일괄 읽기로 읽는다. 양식의 설명 줄용 보조 읽기라 실패하면 빈 결과(설명은 부품 이름으로 대신한다)."""
+    try:
+        return read_parts(ctx, part_nos)
+    except ChatSourceError as exc:
+        log.warning("부품 값을 읽지 못해 설명 줄을 줄였어요: %s", exc.code)
+        return {}
+
+
+def value_text(value: PartValueView) -> str:
+    """부품 값 하나를 설명 줄에 놓는 말. 수치는 속성 이름을 붙이고('길이 30 mm') 그 밖은 값만('M8')이다. 단위는 서버 display에 있다."""
+    return labelled(value.label, value.display) if value.datatype == "decimal" else value.display
+
+
+def describe_part(view: PartView | None, keys: ClassKeys, fallback: str) -> str:
+    """부품 설명 한 줄: `육각볼트 · M8 · 길이 30 mm`(클래스 라벨 + 그 클래스의 핵심 속성 값, 값이 없는 칸은 뺀다).
+    값을 읽지 못한 부품은 서버가 만든 부품 이름(fallback)이다."""
+    if view is None:
+        return fallback
+    by_key = {v.prop_key: v for v in view.values}
+    chosen = [by_key[k] for k in keys.keys.get(view.class_code, ()) if k in by_key]
+    return describe([view.class_label, *(value_text(v) for v in chosen)])
+
+
 class PartCompareSkill(ReadSkill[PartCompareArgs]):
     what = "부품 비교"
     spec = SkillSpec(
@@ -164,7 +219,9 @@ class PartCompareSkill(ReadSkill[PartCompareArgs]):
         for view in found:
             draft.ref("part", view.part_no)
             draft.link("part", f"{view.part_no} 부품 상세 열기", view.part_no)  # 방금 읽은 부품이라 존재를 확인한 것이다
-        return draft.finish(headline=self._headline(len(found), len(rows), len(different), len(class_codes) > 1), exact_link=False)  # 비교는 화면이 없다: 부품마다 상세 버튼만(KAN-130 S11)
+        form = _compare_detail(draft, ctx, found, different, same, grouped, limit)
+        return draft.finish(headline=self._headline(len(found), len(rows), len(different), len(class_codes) > 1), exact_link=False,  # 비교는 화면이 없다: 부품마다 상세 버튼만(KAN-130 S11)
+                            detail=form)
 
     @staticmethod
     def _differences(draft: Draft, different: Sequence[PropRow], part_nos: Sequence[str], sids: list[str], limit: int,
@@ -184,6 +241,36 @@ class PartCompareSkill(ReadSkill[PartCompareArgs]):
         if diff == 0:
             return f"{word} 부품은 속성 {total}개가 모두 같아요.{note}"
         return f"{word} 부품은 속성 {total}개 중 {diff}개가 달라요.{note}"
+
+
+def _value_groups(row: PropRow, part_nos: Sequence[str]) -> str:
+    """상세 양식의 속성 한 줄: `나사 규격: M8(P-1, P-3) ↔ M10(P-2)`. 같은 값을 가진 부품끼리 묶고 묶음은 처음 나온 부품 순서다. 값이 없는 부품은 `없음`이다."""
+    groups: dict[str, list[str]] = {}
+    for part_no, cell in zip(part_nos, row.cells, strict=True):
+        groups.setdefault(_shown(cell), []).append(part_no)
+    return f"{row.label}: " + JOINER.join(f"{value}({', '.join(nos)})" for value, nos in groups.items())
+
+
+def _compare_detail(draft: Draft, ctx: SkillContext, views: Sequence[PartView], different: Sequence[PropRow], same: Sequence[PropRow],
+                    grouped: bool, limit: int) -> list[str]:
+    """부품 비교의 상세 양식(KAN-130 S12): `■ 비교 대상`(품번 줄 + 분류·핵심 속성 설명 줄) → `■ 다른 속성 (N개)`(값 비교 결과 그대로) → `■ 모두 같은 속성`(이름 나열 한 줄).
+    값은 서버가 정규화한 값 비교 결과 그대로이고 새 판단·추천은 없다. 설명 줄의 값은 사실에 `비교 대상` 표로 싣는다.
+    같은 속성의 이름은 부품이 많으면(grouped) 사실이 앞쪽 몇 개만 말하므로 같은 만큼만 보인다."""
+    keys = read_class_keys(ctx)
+    described = [(view.part_no, view.class_label, describe_part(view, keys, view.label)) for view in views]
+    if different or same:  # 비교할 값이 없으면 설명 줄은 분류 이름뿐이라 표가 필요 없다
+        draft.table("비교 대상", ["품번", "분류", "설명"], described)
+    part_nos = [view.part_no for view in views]
+    shown_diff = list(different[:ctx.max_rows])
+    diff_lines = [_value_groups(row, part_nos) for row in shown_diff]
+    if len(different) > len(shown_diff):
+        diff_lines.append(f"외 {len(different) - len(shown_diff)}개")
+    shown_same = list(same[:limit]) if grouped else list(same[:ctx.max_rows])
+    same_line = JOINER_NAMES.join(row.label for row in shown_same) + (f" 외 {len(same) - len(shown_same)}개" if len(same) > len(shown_same) else "")
+    blocks = [section("비교 대상", [item(no, text) for no, _, text in described]),
+              section(f"다른 속성 ({len(different)}개)", diff_lines),
+              section("모두 같은 속성", [same_line] if same else [])]
+    return [b for b in blocks if b]
 
 
 def _grouped_text(row: PropRow, part_nos: Sequence[str]) -> str:
@@ -221,8 +308,7 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
         draft.fact("등록 시각", part.created_at)
         draft.fact("등록 방식", label_of(ORIGIN_LABELS, part.origin))
         detail = self._review(draft, ctx, part)
-        if detail is not None:
-            self._evidence(draft, ctx, part, detail)
+        evidence = self._evidence(draft, ctx, part, detail) if detail is not None else []
         review_no = None if detail is None else detail.review_no
         self._suppliers(draft, part)
         draft.fact("연결 문서 수", len(part.documents))
@@ -230,7 +316,8 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
             draft.table("연결 문서", ["문서 번호", "검토 번호", "연결 시각"], [[d.doc_no, d.review_no, d.linked_at] for d in part.documents])
         draft.ref("part", part.part_no)
         draft.link("part", f"{part.part_no} 부품 상세 열기", part.part_no)
-        return draft.finish(headline=self._headline(part, review_no), exact_link=False)  # 등록 방식·근거 요약은 부품 상세 화면이 그대로 보이지 못한다(KAN-130 S11)
+        form = [b for b in (_registration_block(part, review_no), section("속성별 근거", bullets(evidence))) if b]
+        return draft.finish(headline=self._headline(part, review_no), exact_link=False, detail=form)  # 등록 방식·근거 요약은 부품 상세 화면이 그대로 보이지 못한다(KAN-130 S11)
 
     @staticmethod
     def _review(draft: Draft, ctx: SkillContext, part: PartView) -> DraftView | None:
@@ -249,20 +336,22 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
         return detail
 
     @staticmethod
-    def _evidence(draft: Draft, ctx: SkillContext, part: PartView, detail: DraftView) -> None:
+    def _evidence(draft: Draft, ctx: SkillContext, part: PartView, detail: DraftView) -> list[str]:
         """속성별 근거 요약(KAN-130). 그 검토 건이 만든 부품(review_created_parts)에 이 부품이 있을 때만 검토 건 상세의 속성별 근거 종류를 낸다.
-        값·원문(raw_text)·문서 위치는 싣지 않는다. 종류는 서버가 남긴 처리 방법(methods)·출처(source)·값 유무로만 나눈다."""
+        값·원문(raw_text)·문서 위치는 싣지 않는다. 종류는 서버가 남긴 처리 방법(methods)·출처(source)·값 유무로만 나눈다.
+        상세 양식의 `속성별 근거` 줄들을 돌려준다(근거 종류마다 `문서에서 읽음 (5개): 속성 이름들`. 말할 수 없으면 그 이유 한 줄, 없으면 빈 목록)."""
         created = ctx.source.review_created_parts(detail.review_id)
         sid = draft.add_source("registry_state", "review_detail", "검토 건 상세")
         if created is None:
-            return
+            return []
         draft.fact("검토 건이 만든 부품 수", len(created))
         if part.part_no not in created:
-            draft.fact("속성별 근거", "이 검토 건이 새로 만든 부품이 아니어서 속성별 근거는 말하지 못해요", sid)
-            return
+            note = "이 검토 건이 새로 만든 부품이 아니어서 속성별 근거는 말하지 못해요"
+            draft.fact("속성별 근거", note, sid)
+            return [note]
         kinds = [(prop, evidence_kind(prop)) for prop in detail.properties]
         if not kinds:
-            return
+            return []
         counts = Counter(kind for _, kind in kinds)
         draft.fact("속성별 근거 요약", " · ".join(f"{label} {counts[kind]}개" for kind, label in EVIDENCE_LABELS.items() if counts[kind]), sid)
         for kind in ("human", "rule"):  # 사람이 고친 것과 규칙이 채운 것은 이름도 알려 준다(문서에서 읽은 것이 기본이다)
@@ -273,6 +362,8 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
         draft.table("속성별 근거", ["속성 코드", "속성", "근거 종류", "처리 방법"],
                     [[prop.prop_key, prop.label, EVIDENCE_LABELS[kind], " + ".join(label_of(METHOD_LABELS, m) for m in prop.methods) or "-"]
                      for prop, kind in kinds], sid=sid)
+        return [f"{label} ({counts[kind]}개): {JOINER_NAMES.join(prop.label for prop, k in kinds if k == kind)}"
+                for kind, label in EVIDENCE_LABELS.items() if counts[kind]]
 
     @staticmethod
     def _suppliers(draft: Draft, part: PartView) -> None:
@@ -288,6 +379,20 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
             return f"{part.part_no} 부품은 검토 건 {review_no}에서 등록됐어요."
         sentence = ORIGIN_SENTENCES.get(part.origin)
         return f"{part.part_no} 부품은 {sentence}." if sentence else f"{part.part_no} 부품의 등록 방식은 {part.origin}이에요."
+
+
+def _registration_block(part: PartView, review_no: str | None) -> str:
+    """`■ 등록 정보`: 등록 시각·등록 방식·생성 검토 건(표시 번호)과 연결 수. 값은 모두 사실에 있다(협력사 품번 값은 싣지 않고 개수만 말한다)."""
+    if part.created_by_review is None:
+        review = "없음"
+    else:
+        review = review_no or "기록은 있지만 지금은 찾을 수 없어요"
+    lines = [f"등록 시각 {part.created_at}", f"등록 방식 {label_of(ORIGIN_LABELS, part.origin)}", f"생성 검토 건 {review}", f"연결 문서 {len(part.documents)}건"]
+    if part.supplier_parts:
+        by_source = Counter(s.source for s in part.supplier_parts)
+        methods = " · ".join(f"{label_of(SUPPLIER_SOURCE_LABELS, k)} {n}개" for k, n in sorted(by_source.items()))
+        lines.append(f"협력사 품번 연결 {len(part.supplier_parts)}건 ({methods})")
+    return section("등록 정보", bullets(lines))
 
 
 __all__ = ["PartCompareSkill", "PartOriginSkill"]
