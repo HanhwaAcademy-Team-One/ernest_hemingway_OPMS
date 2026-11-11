@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
-from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_text, page_size, pick_class, unit_str
+from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_property, page_size, pick_class, unit_str
+from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import screen_link
 from registry.contracts import (
@@ -123,6 +124,9 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         draft.fact("조건에 맞는 등록 부품 수", page.total)
         draft.fact("현재 쪽", page.page)
         draft.fact("이 쪽에 표시한 부품 수", len(page.items))
+        if code is not None:  # 계열이 여럿인 상위 분류면 계열별 건수를 더한다
+            add_family_facts(draft, family_counts(ctx, code, lambda family: ctx.source.parts(q=args.q, class_code=family, page=1, size=1).total),
+                             "등록 부품 수")
         rows = [[p.part_no, p.label, p.class_code, p.class_label, p.created_at] for p in page.items]
         more = page.total > (page.page - 1) * page.size + len(page.items)
         draft.table("등록 부품", ["품번", "이름", "클래스 코드", "클래스 이름", "등록 시각"], rows, more=more)
@@ -253,21 +257,32 @@ class PartSearchSkill(ReadSkill[PartSearchArgs]):
                                 page=args.page, size=page_size(ctx))
         except ValidationError:
             return draft.finish("empty", "검색 조건의 값이 비었거나 너무 길어요. 값을 줄여 다시 물어보세요.")
-        return self._search(draft, ctx, body)
+        return self._search(draft, ctx, body, args)
 
     @staticmethod
-    def _search(draft: Draft, ctx: SkillContext, body: PartSearchIn) -> SkillResult:
+    def _search(draft: Draft, ctx: SkillContext, body: PartSearchIn, args: PartSearchArgs) -> SkillResult:
         try:
             page = ctx.source.search_parts(body)
         except ChatSourceError as exc:
             if exc.code not in QUERY_REJECTED_CODES:
                 raise
             return draft.finish("empty", f"클래스 '{body.class_code}'에서 검색하지 못했어요. {exc.message}")
-        return _search_result(draft, ctx, page)
+        family = family_counts(ctx, body.class_code, lambda code: _family_total(ctx, args, code)) if page.total > 0 else None
+        return _search_result(draft, ctx, page, family)
+
+
+def _family_total(ctx: SkillContext, args: PartSearchArgs, family_code: str) -> int | None:
+    """계열 하나에서 같은 조건에 맞는 부품 수. 이 계열에서 조건의 속성을 정하지 못하면(없는 속성·모호) None이다(조건을 쓸 수 없는 계열)."""
+    props = ctx.source.search_properties(family_code)
+    resolved = None if props is None else _resolve_properties(args.criteria, props)
+    if resolved is None or isinstance(resolved, str):
+        return None
+    body = PartSearchIn(class_code=family_code, criteria=[_criterion(c, key) for c, key in resolved], mode=args.mode, page=1, size=1)
+    return ctx.source.search_parts(body).total
 
 
 def _match_properties(props: Sequence[SearchPropertyView], text: str) -> list[SearchPropertyView]:
-    return match_text(props, text, lambda p: p.prop_key, lambda p: p.label)
+    return match_property(props, text, lambda p: p.prop_key, lambda p: p.label)
 
 
 def _resolve_properties(criteria: Sequence[CriterionArg], props: Sequence[SearchPropertyView]) -> list[tuple[CriterionArg, str]] | str:
@@ -302,7 +317,7 @@ def _with_unit(value: str | None, unit: str | None) -> str | None:
     return unit_str(value, unit) if value else None
 
 
-def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage) -> SkillResult:
+def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage, family: FamilyCounts | None = None) -> SkillResult:
     shown = ", ".join(c.display for c in page.criteria)
     if page.total == 0:
         hint = "비슷한 부품(mode=similar)으로 다시 찾아 보세요." if page.mode == "all" else "조건을 줄여 다시 물어보세요."
@@ -312,6 +327,7 @@ def _search_result(draft: Draft, ctx: SkillContext, page: PartSearchPage) -> Ski
     draft.fact("검색 클래스", page.class_code)
     draft.fact("검색 방식", SEARCH_MODE_LABELS.get(page.mode, page.mode))
     draft.fact("일치한 부품 수", page.total)
+    add_family_facts(draft, family, "일치 부품 수")
     draft.fact("현재 쪽", page.page)
     for number, criterion in enumerate(page.criteria, 1):
         notes = f" ({'; '.join(criterion.notes)})" if criterion.notes else ""

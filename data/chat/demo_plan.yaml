@@ -316,6 +316,14 @@ rules:
     require:
       start: '^(.+?)(?:\s*(?:속성|개념|클래스))?(?:은|는|이|가|을|를|의|에서|에)?\s*(?:어떻게|어디|무엇|뭐|관계|연결|이어|경로|영향)'
 
+  # 계열이 여럿인 상위 분류의 개수(KAN-130 S10): "체결부품 몇 개야?", "M8 체결부품 몇 개야?". 이 문법은 객체 목록 인자(criteria)를 만들 수 없어
+  # 규격 말은 검색어 q로 옮기고 parts_list의 총 개수로 센다(계열별 건수도 함께 나온다). 분류 이름은 스킬이 코드로 푼다. 부품 통계 규칙보다 앞이어야 한다
+  - skill_id: parts_list
+    keywords: [몇 개, 몇개, 개수]
+    args: {}
+    require: {class_code: '(체결\s*부품)'}
+    optional: {q: 'M\d+'}
+
   # 부품 통계: 개수·분포. 검토 대기·문서·제안·버전 규칙보다 뒤라 그쪽 "몇 건/몇 개" 질문은 거기서 먼저 맞는다.
   # 정규식은 클래스 코드(Bolt, HexBolt)를 잡고, 나눌 속성 말은 choices로 속성 코드에 옮긴다. 조건(criteria)은 이 문법으로 만들 수 없어 쓰지 않는다.
   - skill_id: part_stats
@@ -391,6 +399,8 @@ rules:
         육각플랜지너트: HexFlangeNut
         육각볼트: HexBolt
         육각너트: HexNut
+        체결부품: Fastener
+        체결 부품: Fastener
 
   - skill_id: site_guide
     keywords: [파일, 올려, 업로드]

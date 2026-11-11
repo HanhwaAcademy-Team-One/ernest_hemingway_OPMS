@@ -31,7 +31,7 @@ for skill in (PartCompareSkill(), PartOriginSkill(), PartStatsSkill()):
     registry.register(skill)
 
 READ_ONLY_CALLS = {"part", "parts", "search_parts", "search_properties", "classes", "review_detail", "resolve_review",
-                   "parts_batch", "part_value_counts", "review_created_parts", "supplier_part_counts"}
+                   "parts_batch", "part_value_counts", "review_created_parts", "supplier_part_counts", "ontology_schema"}
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "src" / "registry" / "chat" / "skills"
 CREATED = "2026-10-01T09:00:00+09:00"
 
