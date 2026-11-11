@@ -83,7 +83,8 @@ def test_class_tree_without_classes_is_empty() -> None:
 
 def test_parts_list_found_with_counts_refs_and_list_link() -> None:
     result, source = run("parts_list", {})
-    assert result.outcome == "found" and facts(result) == {"조건에 맞는 등록 부품 수": 2, "현재 쪽": 1, "이 쪽에 표시한 부품 수": 2}
+    assert result.outcome == "found" and facts(result) == {"조건에 맞는 등록 부품 수": 2, "현재 쪽": 1, "이 쪽에 표시한 부품 수": 2,
+                                                       "육각볼트 이 쪽 부품 수": 1, "육각플랜지볼트 이 쪽 부품 수": 1}  # 뒤의 둘은 상세 양식의 분류별 건수(S12)
     assert [r[0] for r in rows(result, "등록 부품")] == ["P-00000000001", "P-00000000003"]
     assert [(r.kind, r.value) for r in result.references] == [("part", "P-00000000001"), ("part", "P-00000000003")]
     assert [(link.target.screen, link.target.id) for link in result.links] == [("parts", None)]
@@ -161,7 +162,7 @@ def test_part_detail_never_exposes_supplier_part_numbers() -> None:
         PartSupplierRef(supplier="S2", supplier_name="다른협력사", supplier_part_no="SECRET-SUP-888", source="input")]})
     result, _ = run("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: risky}))
     text = " ".join(str(v) for v in all_values(result))
-    assert "SECRET-SUP" not in text and "가상협력사" not in text
+    assert "SECRET-SUP" not in text  # 협력사 품번 값은 설정과 상관없이 싣지 않는다(협력사 이름은 skills.supplier_names가 켜져 있을 때만: 아래 시험)
 
 
 def test_part_detail_not_found_is_empty_without_a_link() -> None:

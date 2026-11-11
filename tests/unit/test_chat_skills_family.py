@@ -134,4 +134,4 @@ def test_part_stats_skips_families_that_cannot_use_the_condition() -> None:
 
 def test_family_helpers_only_read() -> None:
     result, world = run("part_search", {"class_code": "체결부품", "criteria": [THREAD]})
-    assert {name for name, _ in world.source.calls} <= {"classes", "search_properties", "search_parts", "ontology_schema"} and result.outcome == "found"
+    assert {name for name, _ in world.source.calls} <= {"classes", "search_properties", "search_parts", "ontology_schema", "parts_batch"} and result.outcome == "found"
