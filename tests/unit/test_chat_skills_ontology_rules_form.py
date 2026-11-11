@@ -43,12 +43,12 @@ def test_class_form_lists_required_and_optional_properties_then_rules() -> None:
     result = run({"class_code": "HexBolt"})
     check_form(result)
     assert_detail_grounded(result, "육각볼트 필수 속성 알려줘")
-    assert titles(result) == ["■ 필수 속성 (6개)", "■ 선택 속성 (1개)", "■ 적용 규칙 (1개)", "■ 선언 규칙 (6개)", "■ 핵심·구분 속성"]
-    assert result.detail[0] == ("■ 필수 속성 (6개)\nlength\n길이 · 수치 · mm · 허용 범위 3 mm 이상 · 핵심\nmaterial\n재질 · 개념 · 핵심\npitch\n피치 · 수치 · mm · 핵심\n"
-                                "strengthGrade\n강도 등급 · 문자열\nsurfaceTreatment\n표면처리 · 개념 · 핵심\nthreadSize\n나사 규격 · 문자열 · 핵심(블로킹)")
+    assert titles(result) == ["■ 필수 속성 (7개)", "■ 선택 속성 (1개)", "■ 적용 규칙 (1개)", "■ 선언 규칙 (6개)", "■ 핵심·구분 속성"]
+    assert result.detail[0] == ("■ 필수 속성 (7개)\nlength\n길이 · 수치 · mm · 허용 범위 3 mm 이상 · 핵심\nmaterial\n재질 · 개념 · 핵심\npitch\n피치 · 수치 · mm · 핵심\n"
+                                "strengthGrade\n강도 등급 · 문자열\nsurfaceTreatment\n표면처리 · 개념 · 핵심\nthreadDirection\n나사 방향 · 개념\nthreadSize\n나사 규격 · 문자열 · 핵심(블로킹)")
     assert result.detail[1] == "■ 선택 속성 (1개)\nwidthAcrossFlats\n이면폭 · 수치 · mm"
     assert result.detail[2] == "■ 적용 규칙 (1개)\nlength_over_300\n길이 300mm 초과: 특수 규격인지 확인하세요 (경고)"
-    assert form_text(result).startswith("육각볼트 (HexBolt) 클래스의 필수 속성은 6개, 선택 속성은 1개예요.\n\n■ 필수 속성 (6개)\n")
+    assert form_text(result).startswith("육각볼트 (HexBolt) 클래스의 필수 속성은 7개, 선택 속성은 1개예요.\n\n■ 필수 속성 (7개)\n")
 
 
 def test_declared_rules_are_quoted_verbatim_and_listed_in_their_own_table() -> None:
@@ -73,9 +73,9 @@ def test_property_lists_are_cut_at_the_table_rows_and_say_how_many_remain() -> N
     result = run({"class_code": "HexBolt"}, max_rows=3)
     check_form(result)
     assert_detail_grounded(result)
-    assert result.detail[0].splitlines()[-3:] == ["pitch", "피치 · 수치 · mm · 핵심", "외 3건"]
+    assert result.detail[0].splitlines()[-3:] == ["pitch", "피치 · 수치 · mm · 핵심", "외 4건"]
     assert not any(t.startswith("■ 선택 속성") for t in titles(result))  # 선택 속성은 표 밖이라 보이지 않는다
-    assert (facts(result)["필수 속성 수"], facts(result)["보인 필수 속성 수"]) == (6, 3)
+    assert (facts(result)["필수 속성 수"], facts(result)["보인 필수 속성 수"]) == (7, 3)
 
 
 def test_one_property_form_shows_the_head_and_the_allowed_values() -> None:

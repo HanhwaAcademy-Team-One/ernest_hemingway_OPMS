@@ -46,7 +46,7 @@ describe('챗봇 링크 주소로 연 목록 화면이 조건을 건다(KAN-130)
       </MemoryRouter>
     );
     await screen.findAllByTestId('proposal-row');
-    expect(calls[0]?.path).toBe('/ontology-proposals?status=accepted&page=1');
+    expect(calls[0]?.path).toBe('/ontology-proposals?status=accepted&page=1&size=25');
     expect(screen.getByRole('button', { name: '등록 승인' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'false');
   });
@@ -58,7 +58,7 @@ describe('챗봇 링크 주소로 연 목록 화면이 조건을 건다(KAN-130)
     const calls = stubApi([['GET', /^\/documents\?/, [{ body: empty, def: 'DocumentPage' }]]]);
     render(<MemoryRouter initialEntries={[url]}><StatusPage /></MemoryRouter>);
     await waitFor(() => expect(gets(calls, '/documents?status=failed').length).toBeGreaterThan(0));
-    expect(gets(calls, '/documents?status=failed')[0]).toBe('/documents?status=failed&page=1&size=200');
+    expect(gets(calls, '/documents?status=failed')[0]).toBe('/documents?status=failed&page=1&size=25');
     expect(within(screen.getByRole('group', { name: '상태' })).getByRole('radio', { name: '실패' })).toBeChecked();
   });
 
@@ -72,6 +72,6 @@ describe('챗봇 링크 주소로 연 목록 화면이 조건을 건다(KAN-130)
       </MemoryRouter>
     );
     await screen.findAllByTestId('proposal-row');
-    expect(calls[0]?.path).toBe('/ontology-proposals?page=1');
+    expect(calls[0]?.path).toBe('/ontology-proposals?page=1&size=25');
   });
 });
