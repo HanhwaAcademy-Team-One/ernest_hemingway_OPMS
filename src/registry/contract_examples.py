@@ -1220,7 +1220,6 @@ SPLIT_DECISIONS: dict[str, dict[str, Any]] = {
 # ---------------------------------------------------------------- 챗봇(KAN-110, D33) 예시
 # 화면 설명용이다. 값은 실제 조회 결과가 아니라 응답 모양을 보이는 예다. 출처 id는 "{kind}:{reference}" 규칙을 따른다.
 CHAT_OBSERVED_AT = "2026-11-10T09:00:00+09:00"
-CHAT_NON_PRODUCTION = {"code": "NON_PRODUCTION_DATA", "message": "개발 환경의 데이터입니다. 운영 값이 아닙니다."}
 
 
 def _chat_source(kind: str, reference: str, label: str, verification: str = "server_authoritative",
@@ -1234,12 +1233,10 @@ def _chat_policy_source(reference: str) -> dict[str, Any]:
 
 
 def _chat_out(**fields: Any) -> dict[str, Any]:
-    """응답 공통 틀. 개발 환경이라 NON_PRODUCTION_DATA 경고를 항상 단다(ChatAskOut 규칙 4)."""
+    """응답 공통 틀. 개발 환경 경고(NON_PRODUCTION_DATA)는 더 이상 달지 않는다(11/10)."""
     base: dict[str, Any] = {"skill_ids": [], "facts": [], "tables": [], "references": [], "links": [], "navigate": None,
-                            "environment": "development"}
-    out = {**base, **fields}
-    out["warnings"] = [*fields.get("warnings", []), CHAT_NON_PRODUCTION]
-    return out
+                            "warnings": [], "environment": "development"}
+    return {**base, **fields}
 
 
 def chat_ask_first() -> dict[str, Any]:
@@ -1252,10 +1249,15 @@ def chat_ask_follow_up() -> dict[str, Any]:
         "references": [{"kind": "review", "value": SPEC03["review_id"]}]}]}
 
 
+def chat_ask_with_context() -> dict[str, Any]:
+    """검토 화면을 보면서 묻는다(KAN-130): context는 웹이 현재 경로에서 뽑은 화면 종류와 id다."""
+    return {"question": "지금 보는 건이 왜 반려야?", "context": {"screen": "review", "id": SPEC03["review_id"]}}
+
+
 def chat_out_found() -> dict[str, Any]:
     src = "registry_state:review_queue"
     return _chat_out(
-        answer="검토 대기는 2건입니다. 아래 표에서 건별 상태를 볼 수 있습니다.",
+        answer="검토 대기는 2건이에요.\n\n• 승인 가능 1건\n• 목록: rv-0003, rv-0009\n\n자세한 내용은 아래 버튼으로 볼 수 있어요.",
         answer_source_ids=[src], outcome="found", skill_ids=["review_queue"],
         facts=[{"label": "검토 대기 건수", "value": {"value": 2, "source_ids": [src]}}],
         tables=[{"title": "검토 대기 목록", "columns": ["검토 번호", "클래스", "상태"], "truncated": False, "rows": [
@@ -1272,7 +1274,7 @@ def chat_out_found() -> dict[str, Any]:
 def chat_out_empty() -> dict[str, Any]:
     src = "system_policy:empty_result"
     return _chat_out(
-        answer="클래스 'Washer'로 등록된 부품이 없습니다. 클래스를 바꾸거나 검색어를 줄여 다시 물어보세요.",
+        answer="조건에 맞는 결과가 없어요.\n클래스 'Washer'로 등록된 부품이 없어요.\n\n조건을 바꿔서 다시 물어봐 주세요.",
         answer_source_ids=[src], outcome="empty", skill_ids=["parts_list"],
         sources=[_chat_policy_source("empty_result")])
 
@@ -1280,7 +1282,7 @@ def chat_out_empty() -> dict[str, Any]:
 def chat_out_unsupported() -> dict[str, Any]:
     src = "system_policy:unsupported"
     return _chat_out(
-        answer="그 질문은 도와드릴 수 없습니다. 사이트 사용 안내, 등록 부품·온톨로지 조회, 검토 대기와 문서 진행 현황은 물어볼 수 있습니다.",
+        answer="그건 도와드리기 어려워요.\n조회와 안내만 할 수 있어요. 등록·승인 같은 작업은 화면에서 직접 해 주세요.\n이렇게 물어보세요: ‘검토 대기 알려줘’ · ‘클래스 계층 알려줘’",
         answer_source_ids=[src], outcome="unsupported",
         sources=[_chat_policy_source("unsupported")])
 
@@ -1288,7 +1290,7 @@ def chat_out_unsupported() -> dict[str, Any]:
 def chat_out_ambiguous() -> dict[str, Any]:
     src = "part_master:parts_list"
     return _chat_out(
-        answer="'볼트'에 맞는 부품이 여러 개입니다. 품번을 알려 주세요.",
+        answer="'볼트'에 맞는 부품이 여러 개예요.\n\n• 후보 부품: P-00000000001, P-00000000002\n\n어느 것인지 알려 주세요.",
         answer_source_ids=[src], outcome="ambiguous", skill_ids=["parts_list"],
         facts=[{"label": "후보 수", "value": {"value": 2, "source_ids": [src]}}],
         tables=[{"title": "후보 부품", "columns": ["품번", "클래스"], "truncated": False, "rows": [
@@ -1304,7 +1306,7 @@ def chat_out_ambiguous() -> dict[str, Any]:
 def chat_out_error() -> dict[str, Any]:
     src = "system_policy:source_error"
     return _chat_out(
-        answer="검토 대기를 조회하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+        answer="조회하지 못했어요.\n잠시 후 다시 시도해 주세요.",
         answer_source_ids=[src], outcome="error", skill_ids=["review_queue"],
         sources=[_chat_policy_source("source_error")])
 
@@ -1313,7 +1315,7 @@ def chat_out_navigate() -> dict[str, Any]:
     src = "registry_state:review_detail"
     target = {"screen": "review", "id": SPEC03["review_id"]}
     return _chat_out(
-        answer="검토 건 rv-0003 화면으로 이동합니다.",
+        answer="검토 건 rv-0003을 찾았어요.\n\n해당 화면으로 이동할게요.",
         answer_source_ids=[src], outcome="found", skill_ids=["review_detail"],
         facts=[{"label": "검토 번호", "value": {"value": "rv-0003", "source_ids": [src]}}],
         references=[{"kind": "review", "value": SPEC03["review_id"]}],
@@ -1321,15 +1323,30 @@ def chat_out_navigate() -> dict[str, Any]:
         sources=[_chat_source("registry_state", "review_detail", "검토 건(운영 DB)")])
 
 
+def chat_out_navigate_filtered() -> dict[str, Any]:
+    """필터가 실린 이동: 검토 대기 화면을 '오류 해결 필요' 묶음으로 연다(target.query). navigate는 links의 target과 query까지 같다."""
+    src = "registry_state:review_queue"
+    target = {"screen": "review_queue", "id": None, "query": {"group": "blocked"}}
+    return _chat_out(
+        answer="오류 해결 필요 건이 3건이에요.\n\n해당 목록 화면으로 이동할게요.",
+        answer_source_ids=[src], outcome="found", skill_ids=["review_queue"],
+        facts=[{"label": "조건에 맞는 검토 건 수", "value": {"value": 3, "source_ids": [src]}}],
+        references=[{"kind": "review", "value": SPEC03["review_id"]}],
+        links=[{"label": "오류 해결 필요 건 보기", "target": target}], navigate=target,
+        sources=[_chat_source("registry_state", "review_queue", "검토 대기(운영 DB)")])
+
+
 CHAT_EXAMPLES: dict[str, Any] = {
     "ChatAskIn.first": chat_ask_first,
     "ChatAskIn.follow_up": chat_ask_follow_up,
+    "ChatAskIn.with_context": chat_ask_with_context,
     "ChatAskOut.found": chat_out_found,
     "ChatAskOut.empty": chat_out_empty,
     "ChatAskOut.unsupported": chat_out_unsupported,
     "ChatAskOut.ambiguous": chat_out_ambiguous,
     "ChatAskOut.error": chat_out_error,
     "ChatAskOut.navigate": chat_out_navigate,
+    "ChatAskOut.navigate_filtered": chat_out_navigate_filtered,
 }
 
 
@@ -1441,4 +1458,44 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     # KAN-110 챗봇
     for name, build in CHAT_EXAMPLES.items():
         out[name] = (c.ChatAskIn if name.startswith("ChatAskIn.") else c.ChatAskOut, build())
+    # KAN-128 대시보드
+    out["StatusCountsView.default"] = (c.StatusCountsView, status_counts_view())
+    out["RejectReasonStatsView.all"] = (c.RejectReasonStatsView, reject_reason_stats())
+    out["AgentStatsView.default"] = (c.AgentStatsView, agent_stats_view())
     return out
+
+
+def reject_reason_stats() -> dict[str, Any]:
+    """A-40. 사유 순서는 계약 Literal 순서이고 0건도 있다. total = items의 합 + unknown."""
+    counts = {"KEY_PROPERTY_GAP": 4, "LOW_QUALITY": 2, "NOT_PART": 1, "DUPLICATE_DOC": 2, "OTHER": 0}
+    return {"period": "all", "recent_days": 30, "total": sum(counts.values()),
+            "items": [{"reason": r, "count": n} for r, n in counts.items()], "unknown": 0,
+            "counted_at": "2026-11-10T05:20:00+00:00"}
+
+
+def agent_stats_view() -> dict[str, Any]:
+    """A-41. 비율은 서버가 계산한다. 판정이 0건인 기간은 비율이 null이다."""
+    def point(start: str, judged: int, ok: int) -> dict[str, Any]:
+        return {"period_start": start, "judged": judged, "agent_approved": ok, "auto_approval_rate": ok / judged if judged else None}
+
+    return {
+        "rule_version": "1",
+        "current": {"judged_total": 36, "judged_new": 9, "judged_link": 5, "judged_human": 22, "auto_approval_rate": 14 / 36,
+                    "match": 11, "serious_mismatch": 1, "note": 1, "auto_registered": 0, "approved_pending": 1,
+                    "match_rate": 11 / 12, "human_ok": 19, "missed": 2, "human_pending": 1},
+        "weekly": [point("2026-10-20", 5, 2), point("2026-10-27", 0, 0), point("2026-11-03", 5, 4)],
+        "monthly": [point("2026-09-01", 10, 3), point("2026-10-01", 15, 6), point("2026-11-01", 5, 4)],
+        "counted_at": "2026-11-10T05:20:00+00:00",
+    }
+
+
+def status_counts_view() -> dict[str, Any]:
+    """A-39. 상태 순서는 계약 Literal 순서이고 0건인 상태도 있다. total = items의 합."""
+    docs = {"uploaded": 3, "processing": 2, "in_review": 7, "needs_review": 1, "registered": 31, "rejected": 9, "failed": 4}
+    proposals = {"queued": 0, "running": 0, "failed": 0, "draft": 3, "invalid": 1, "accepted": 2, "declined": 1,
+                 "approved": 1, "applied": 6, "rejected": 1, "superseded": 0}
+    return {
+        "documents": {"total": sum(docs.values()), "items": [{"status": s, "count": n} for s, n in docs.items()]},
+        "proposals": {"total": sum(proposals.values()), "items": [{"status": s, "count": n} for s, n in proposals.items()]},
+        "counted_at": "2026-11-10T05:20:00+00:00",
+    }

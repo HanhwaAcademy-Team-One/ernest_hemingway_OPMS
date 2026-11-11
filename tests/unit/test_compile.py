@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.11.0"  # 나비볼트·나비너트·톱니와셔(KAN-121)
+    assert compiled.version == "0.14.0"  # 짝(mates_with)·분류 특성·대체 규칙(0.13.0) + 부품 관계 matesWith·나사 방향(KAN-126)
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 
@@ -148,7 +148,8 @@ def test_family_root_and_inherited_key_properties() -> None:
 def test_required_properties_and_rules_per_leaf() -> None:
     compiled = compile_dir(FIXTURE_DIR)
     required = {p for p, e in compiled.classes["HexBolt"].properties.items() if e.required}
-    assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch"}
+    assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch",
+                        "threadDirection"}  # 나사 방향(KAN-126)
     flange = {p for p, e in compiled.classes["HexFlangeBolt"].properties.items() if e.required}
     assert flange == required | {"flangeDiameter"}
     assert compiled.classes["HexBolt"].rules == ["length_over_300"]  # m8_pitch는 피치 표로 옮겼다(KAN-104)

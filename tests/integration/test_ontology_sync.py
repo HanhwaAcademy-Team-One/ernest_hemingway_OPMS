@@ -137,6 +137,9 @@ def test_changing_property_with_values_is_refused(synced: Neo4jClient, src: Path
             d["properties"]["flangeDiameter"]["canonical_unit"] = "cm"
 
     edit_yaml(src / "properties.yaml", remove_widths)
+    if change in ("remove", "datatype"):  # 0.13.0 대체 규칙(플랜지 지름 ≥ 와셔 외경)이 이 속성을 참조해 컴파일이 먼저 실패한다
+        edit_yaml(src / "rules.yaml", lambda d: d.__setitem__(
+            "rules", [r for r in d["rules"] if r["id"] not in ("flange_bolt_for_bolt_washer", "flange_nut_for_nut_washer")]))
     if change == "remove":
         edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["HexFlangeBolt"].pop("flangeDiameter"))
         edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexFlangeBolt"].pop("distinguishing_properties"))

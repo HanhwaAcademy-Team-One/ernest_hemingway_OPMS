@@ -10,7 +10,22 @@
         "quote": "제품 사양서 · 육각볼트"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b4",
+        "quote": "M10×50"
+      },
+      {
+        "block_id": "b4",
+        "quote": "SUS316"
+      },
+      {
+        "block_id": "b4",
+        "quote": "아연도금"
+      }
+    ],
     "reason": "품명 열과 제목에 '육각볼트'가 적혀 있다. 플랜지 관련 표기는 없다.",
+    "states_part_values": true,
     "class_code": "HexBolt",
     "distinguishing_found": [],
     "competing": []
@@ -64,6 +79,17 @@
         },
         {
           "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "threadDirection",
           "presence": "not_found",
           "value": null,
           "unit": null,

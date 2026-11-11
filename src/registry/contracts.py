@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Generic, Literal, TypeVar, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -1450,6 +1451,98 @@ class OntologyProposalPage(Page[OntologyProposalSummary]):
     pass
 
 
+# ---------------------------------------------------------------- KAN-128 대시보드 상태 비율(A-39)
+
+
+class DocStatusCount(ContractModel):
+    status: DocStatus
+    count: int = Field(ge=0)
+
+
+class DocStatusCounts(ContractModel):
+    """검토 건 기준(A-11과 같은 행). items는 DocStatus 순서이고 0건인 상태도 있다. total = items의 합."""
+
+    total: int = Field(ge=0)
+    items: list[DocStatusCount]
+
+
+class ProposalStatusCount(ContractModel):
+    status: ProposalStatus
+    count: int = Field(ge=0)
+
+
+class ProposalStatusCounts(ContractModel):
+    """A-33과 같은 행(자동 시도 실패는 빠진다, KAN-88). items는 ProposalStatus 순서이고 0건인 상태도 있다. total = items의 합."""
+
+    total: int = Field(ge=0)
+    items: list[ProposalStatusCount]
+
+
+class StatusCountsView(ContractModel):
+    """A-39. 대시보드의 문서·온톨로지 제안 상태별 건수. 화면은 이 값을 그대로 그린다(상태별 목록 total과 같은 셈)."""
+
+    documents: DocStatusCounts
+    proposals: ProposalStatusCounts
+    counted_at: str  # 센 시각(ISO 8601, 서버 시계)
+
+
+# ---------------------------------------------------------------- KAN-128 대시보드 2차(A-40·A-41)
+
+
+class RejectReasonCount(ContractModel):
+    reason: RejectReason
+    count: int = Field(ge=0)
+
+
+class RejectReasonStatsView(ContractModel):
+    """A-40. 지금 rejected인 검토 건의 마지막 반려를 사유별로 센다. items는 RejectReason 순서이고 0건도 있다.
+    total = items의 합 + unknown. recent는 반려 결정 시각이 최근 recent_days일 안인 건만이다."""
+
+    period: Literal["all", "recent"]
+    recent_days: int = Field(gt=0)  # settings.dashboard.reject_recent_days(화면 문구용)
+    total: int = Field(ge=0)
+    items: list[RejectReasonCount]
+    unknown: int = Field(ge=0)  # 사유를 읽을 수 없는 옛 행. 추측해 넣지 않는다
+    counted_at: str
+
+
+class AgentCurrentStats(ContractModel):
+    """A-41 전체 누적. `registry agent report`와 같은 셈(agent_report.compare, 첫 라운드 payload를 지금 규칙으로 다시 판정)."""
+
+    judged_total: int = Field(ge=0)
+    judged_new: int = Field(ge=0)
+    judged_link: int = Field(ge=0)
+    judged_human: int = Field(ge=0)
+    auto_approval_rate: float | None = Field(ge=0, le=1)  # (신규+연결) / 판정. 판정이 없으면 null
+    match: int = Field(ge=0)
+    serious_mismatch: int = Field(ge=0)
+    note: int = Field(ge=0)
+    auto_registered: int = Field(ge=0)
+    approved_pending: int = Field(ge=0)  # 에이전트 승인 판정인데 아직 결정 전
+    match_rate: float | None = Field(ge=0, le=1)  # 일치 / (일치 + 심각한 불일치). 비교 대상이 없으면 null
+    human_ok: int = Field(ge=0)
+    missed: int = Field(ge=0)
+    human_pending: int = Field(ge=0)  # 사람 검토 판정인데 아직 결정 전
+
+
+class AgentTrendPoint(ContractModel):
+    period_start: str  # 주(월요일)·달 첫날의 날짜(YYYY-MM-DD, settings.dashboard.utc_offset_minutes 기준)
+    judged: int = Field(ge=0)
+    agent_approved: int = Field(ge=0)
+    auto_approval_rate: float | None = Field(ge=0, le=1)  # 판정이 0건인 기간은 null(화면은 선을 끊는다)
+
+
+class AgentStatsView(ContractModel):
+    """A-41. 현재 성능(전체 누적)과 시기별 자동 승인 비율. 기간은 첫 라운드 판정 시각(review_payload.created_at)으로 나눈다.
+    판정은 저장하지 않고 지금 규칙(rule_version)으로 다시 계산하므로 규칙이 바뀌면 지난 기간 값도 바뀐다."""
+
+    rule_version: str
+    current: AgentCurrentStats
+    weekly: list[AgentTrendPoint]  # 오래된 주부터
+    monthly: list[AgentTrendPoint]  # 오래된 달부터
+    counted_at: str
+
+
 class ErrorBody(ContractModel):
     code: str
     message: str
@@ -1513,11 +1606,13 @@ ChatEnvironment = Literal["development", "evaluation", "production"]
 ChatVerification = Literal["server_authoritative", "human_reviewed"]
 ChatOutcome = Literal["found", "empty", "unsupported", "ambiguous", "error"]
 ChatScreen = Literal[
+    "upload",  # 메인(처음) 화면. 웹 경로 /upload가 처리 현황으로 보낸다
     "review_queue", "review", "documents", "document_split",
     "parts", "part", "ontology_versions", "ontology_version",
     "ontology_proposals", "ontology_proposal",
 ]
 ChatReferenceKind = Literal["part", "review", "document", "proposal", "ontology_version"]
+# NON_PRODUCTION_DATA는 예약(미사용)이다: 11/10 사용자 요구로 개발·평가 환경 경고를 더 이상 만들지 않는다(웹 생성 타입 호환으로 값만 남긴다)
 ChatWarningCode = Literal["NON_PRODUCTION_DATA", "TRUNCATED_RESULT", "PARTIAL_FAILURE", "STALE_GUIDE"]
 ChatScalar = str | int | float | bool | None
 ChatId = Annotated[str, Field(min_length=1, max_length=CHAT_ID_MAX)]
@@ -1555,9 +1650,21 @@ class ChatReference(ContractModel):
     value: ChatId  # ULID(review_id·doc_id)·part_no·proposal_id·ontology version. 표시 번호 금지(원칙 13)
 
 
+# 이동 대상에 싣는 화면 조건(주소 검색 매개변수). 키·값은 서버가 화면별 허용 목록(chat/skills/links.py)에서만 만든다.
+# JSON Schema 패턴은 `\s`·유니코드 속성·전후방 탐색을 쓰지 않는다(Rust regex와 ECMAScript가 같게 읽는 문법만)
+CHAT_QUERY_KEYS_MAX = 4
+CHAT_QUERY_KEY_PATTERN = r"^[a-z_]{1,16}$"
+CHAT_QUERY_VALUE_MAX = 64
+CHAT_QUERY_VALUE_PATTERN = r"^[A-Za-z0-9_.-]*$"
+ChatQueryKey = Annotated[str, Field(pattern=CHAT_QUERY_KEY_PATTERN)]
+ChatQueryValue = Annotated[str, Field(max_length=CHAT_QUERY_VALUE_MAX, pattern=CHAT_QUERY_VALUE_PATTERN)]
+
+
 class ChatLinkTarget(ContractModel):
     screen: ChatScreen
     id: str | None = None  # 목록 화면이면 null
+    # 목록 화면에 걸 조건. 없으면 null. 화면이 읽는 값만 싣고 웹이 다시 검증한다(서버 URL 문자열은 쓰지 않는다)
+    query: dict[ChatQueryKey, ChatQueryValue] | None = Field(default=None, max_length=CHAT_QUERY_KEYS_MAX)
 
 
 class ChatLink(ContractModel):
@@ -1576,9 +1683,39 @@ class ChatTurnIn(ContractModel):
     references: list[ChatReference] = Field(default_factory=list, max_length=CHAT_REFERENCES_MAX)
 
 
+# 화면 컨텍스트(KAN-130, 하위 호환 추가. 계약 버전 "5" 유지). 웹이 현재 경로에서 뽑아 질문과 함께 보내는 '지금 보고 있는 것'이다.
+# 서버는 id를 믿지 않고 읽기 통로로 존재를 확인하며, 사용자 입력과 같은 신뢰 수준의 데이터로만 다룬다(프롬프트에는 JSON 블록으로만).
+# screen은 닫힌 목록이고 id는 화면 종류별 형식(ULID·표시 번호·품번·버전)과 길이를 검사한다.
+# JSON Schema 패턴은 `\s`·유니코드 속성·전후방 탐색을 쓰지 않는다(ChatQueryValue와 같은 이유)
+CHAT_CONTEXT_ID_PATTERN = r"^[A-Za-z0-9_.-]{1,64}$"
+ChatContextScreen = Literal["review", "document", "document_split", "part", "ontology_version", "ontology_proposal"]
+CHAT_CONTEXT_ULID_PATTERN = r"^[0-9A-HJKMNP-TV-Z]{26}$"  # python-ulid가 만드는 Crockford base32 26자
+CHAT_CONTEXT_FORMATS: dict[str, str] = {
+    "review": r"^(?:[0-9A-HJKMNP-TV-Z]{26}|rv-[0-9]{1,9})$",  # review_id(ULID) 또는 표시 번호
+    "document": r"^(?:[0-9A-HJKMNP-TV-Z]{26}|doc-[0-9]{1,9})$",  # doc_id(ULID) 또는 표시 번호
+    "document_split": r"^(?:[0-9A-HJKMNP-TV-Z]{26}|doc-[0-9]{1,9})$",
+    "ontology_proposal": CHAT_CONTEXT_ULID_PATTERN,  # proposal_id
+    "ontology_version": r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$",  # 온톨로지 버전(SEMVER)
+    "part": CHAT_CONTEXT_ID_PATTERN,  # 품번은 원래 표기라 문자 종류만 거른다
+}
+
+
+class ChatContextIn(ContractModel):
+    screen: ChatContextScreen
+    id: str = Field(min_length=1, max_length=CHAT_ID_MAX, pattern=CHAT_CONTEXT_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def _id_matches_screen(self) -> ChatContextIn:
+        """화면 종류마다 id 형식이 다르다(검토 건은 ULID·rv-번호, 버전은 SEMVER …). 어긋나면 요청이 거절된다."""
+        if re.fullmatch(CHAT_CONTEXT_FORMATS[self.screen], self.id) is None:
+            raise ValueError("id가 화면 종류의 형식과 맞지 않습니다")
+        return self
+
+
 class ChatAskIn(ContractModel):
     question: str = Field(min_length=1, max_length=CHAT_QUESTION_MAX)
     history: list[ChatTurnIn] = Field(default_factory=list, max_length=CHAT_HISTORY_TURNS_MAX)
+    context: ChatContextIn | None = None  # 지금 보고 있는 화면(선택). 없으면 null. 옛 요청이 그대로 통과한다
 
 
 class ChatAskOut(ContractModel):
@@ -1598,7 +1735,7 @@ class ChatAskOut(ContractModel):
     @model_validator(mode="after")
     def _consistent(self) -> ChatAskOut:
         """(1) 모든 source_ids(답·사실·표 셀)가 sources에 있다 (2) 표 각 행의 키 집합 == columns
-        (3) navigate가 있으면 links의 target 중 하나와 같다 (4) environment != production이면 NON_PRODUCTION_DATA 경고가 있다."""
+        (3) navigate가 있으면 links의 target 중 하나와 같다."""
         known = {s.source_id for s in self.sources}
         used: set[str] = set(self.answer_source_ids)
         used.update(i for f in self.facts for i in f.value.source_ids)
@@ -1611,10 +1748,9 @@ class ChatAskOut(ContractModel):
         missing = sorted(used - known)
         if missing:
             raise ValueError(f"sources에 없는 source_id가 있습니다: {', '.join(missing)}")
+        # query까지 포함해 같은 target이어야 한다(모델 비교는 dict 값까지 본다)
         if self.navigate is not None and self.navigate not in [link.target for link in self.links]:
             raise ValueError("navigate가 links의 target 중 하나가 아닙니다")
-        if self.environment != "production" and all(w.code != "NON_PRODUCTION_DATA" for w in self.warnings):
-            raise ValueError("production이 아닌 환경의 응답에는 NON_PRODUCTION_DATA 경고가 있어야 합니다")
         return self
 
 
@@ -1639,4 +1775,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ProposalGraphView, ProposalDecisionResult, OntologyProposalPage,  # CR-010
     SplitProposalView,  # CR-012
     ChatAskOut,  # KAN-110
+    StatusCountsView, RejectReasonStatsView, AgentStatsView,  # KAN-128
 )

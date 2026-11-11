@@ -1,6 +1,6 @@
 // 부품 속성 검색 화면(CR-005 5.2절, 이슈 #8). 칸은 서버 검색 칸 정의(A-23)로만 그리고, 결과·해석·오류는 서버 값(A-22)을 그대로 보이는지 본다.
 // 응답은 계약 예시와 그 변형이고 대역이 계약 스키마로 검사한다. 일치·점수·해석은 백엔드 테스트(test_part_search·test_api)가 본다.
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +24,7 @@ const EMPTY_LIST: PartPage = { items: [], total: 0, page: 1, size: 200 };
 interface Stubs {
   fields?: Reply;
   search?: Reply[];
+  list?: Reply[];
 }
 
 function Probe() {
@@ -31,11 +32,11 @@ function Probe() {
   return <output data-testid="loc">{`${loc.pathname}${loc.search}`}</output>;
 }
 
-function renderParts(path: string, { fields = { body: FIELDS, def: 'SearchPropertyView[]' }, search = [{ body: RESULT, def: 'PartSearchPage' }] }: Stubs = {}): Call[] {
+function renderParts(path: string, { fields = { body: FIELDS, def: 'SearchPropertyView[]' }, search = [{ body: RESULT, def: 'PartSearchPage' }], list = [{ body: EMPTY_LIST, def: 'PartPage' }] }: Stubs = {}): Call[] {
   const calls = stubApi([
     ['GET', /^\/classes$/, [{ body: [example<ClassNode>('ClassNode.tree')], def: 'ClassNode[]' }]],
     ['GET', /^\/classes\/[^/]+\/search-properties$/, [fields]],
-    ['GET', /^\/parts(\?|$)/, [{ body: EMPTY_LIST, def: 'PartPage' }]],
+    ['GET', /^\/parts(\?|$)/, list],
     ['POST', /^\/parts\/search$/, search]
   ]);
   render(
@@ -53,6 +54,35 @@ function renderParts(path: string, { fields = { body: FIELDS, def: 'SearchProper
 const loc = () => screen.getByTestId('loc').textContent;
 const searches = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path === '/parts/search');
 const panelToggle = () => screen.getByRole('button', { name: /속성으로 찾기/ });
+
+describe('등록 부품 목록 쪽 넘김(KAN-128)', () => {
+  const pageOf = (page: number): PartPage => ({ items: [], total: 60, page, size: 25 });
+
+  it('속성 조건이 없어도 한 쪽보다 많으면 쪽을 넘기고, 쪽 번호는 주소에 남는다', async () => {
+    const calls = renderParts('/parts', { list: [{ body: pageOf(1), def: 'PartPage' }, { body: pageOf(2), def: 'PartPage' }] });
+    await screen.findByText('1 / 3쪽');
+    expect(calls.find((c) => c.path.startsWith('/parts?'))?.path).toBe('/parts?size=25');
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    expect(await screen.findByText('2 / 3쪽')).toBeInTheDocument();
+    expect(loc()).toBe('/parts?page=2');
+    expect(calls.at(-1)?.path).toBe('/parts?page=2&size=25');
+  });
+
+  it('한 쪽에 다 들어가면 쪽 넘김을 보이지 않는다', async () => {
+    const calls = renderParts('/parts');
+    await waitFor(() => expect(calls.some((c) => c.path.startsWith('/parts?'))).toBe(true));
+    await waitFor(() => expect(screen.getByText('등록 부품 (0건)')).toBeInTheDocument());
+    expect(screen.queryByRole('navigation', { name: '검색 결과 쪽' })).toBeNull();
+  });
+
+  it('검색어를 바꾸면 1쪽부터 읽는다', async () => {
+    const calls = renderParts('/parts?page=2', { list: [{ body: pageOf(2), def: 'PartPage' }] });
+    await screen.findByText('2 / 3쪽');
+    fireEvent.change(screen.getByRole('searchbox', { name: '부품 검색' }), { target: { value: 'M8' } });
+    await waitFor(() => expect(loc()).toBe('/parts?q=M8'));
+    await waitFor(() => expect(calls.at(-1)?.path).toBe('/parts?q=M8&size=25'));
+  });
+});
 const M8_URL = '/parts?class=Bolt&c.threadSize=M8&c.material=Stainless&c.length.min=25&c.length.max=35';
 
 describe('속성으로 찾기 패널', () => {
@@ -104,7 +134,7 @@ describe('속성으로 찾기 패널', () => {
 
     await waitFor(() => expect(searches(calls)).toHaveLength(1));
     expect(loc()).toBe(M8_URL); // 속성 검색 중에는 검색어(q)를 쓰지 않아 주소에서도 지운다
-    expect(searches(calls)[0]?.body).toEqual(example('PartSearchIn.bolt_m8_stainless'));
+    expect(searches(calls)[0]?.body).toEqual({ ...example<object>('PartSearchIn.bolt_m8_stainless'), size: 25 });
 
     const chips = await screen.findByRole('list', { name: '해석한 검색 조건' });
     expect(within(chips).getByText('나사 규격 = M8')).toBeInTheDocument();
@@ -131,7 +161,7 @@ describe('속성으로 찾기 패널', () => {
     expect(panelToggle()).toHaveAttribute('aria-expanded', 'true');
     await waitFor(() => expect(searches(calls)).toHaveLength(1));
     expect(searches(calls)[0]?.body).toEqual({
-      class_code: 'Bolt', mode: 'similar',
+      class_code: 'Bolt', mode: 'similar', size: 25,
       criteria: [{ kind: 'equals', prop_key: 'threadSize', value: 'M8' }, { kind: 'equals', prop_key: 'length', value: '30' }]
     });
     expect(await screen.findByLabelText('대역 나사 규격')).toHaveValue('M8');
@@ -152,7 +182,7 @@ describe('속성으로 찾기 패널', () => {
     await user.click(await screen.findByRole('button', { name: '조건 지우기' }));
     expect(loc()).toBe('/parts?class=Bolt');
     expect(screen.getByRole('searchbox', { name: '부품 검색' })).toBeEnabled();
-    await waitFor(() => expect(calls.at(-1)?.path).toBe('/parts?class=Bolt&size=200'));
+    await waitFor(() => expect(calls.at(-1)?.path).toBe('/parts?class=Bolt&size=25'));
     expect(screen.getByLabelText('대역 나사 규격')).toHaveValue('');
     expect(screen.getByRole('combobox', { name: '대역 길이 비교' })).toHaveValue('equals'); // 입력 상태도 처음으로
     expect(screen.queryByRole('textbox', { name: '대역 길이 최소' })).toBeNull();
@@ -165,7 +195,7 @@ describe('속성으로 찾기 패널', () => {
     await user.click(await screen.findByRole('button', { name: /^육각볼트/ }));
     expect(loc()).toBe('/parts?class=HexBolt');
     await waitFor(() => expect(calls.some((c) => c.path === '/classes/HexBolt/search-properties')).toBe(true));
-    await waitFor(() => expect(calls.some((c) => c.path === '/parts?class=HexBolt&size=200')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.path === '/parts?class=HexBolt&size=25')).toBe(true));
     expect(searches(calls)).toHaveLength(1);
     expect(await screen.findByLabelText('대역 나사 규격')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: /^전체/ }));

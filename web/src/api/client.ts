@@ -1,8 +1,9 @@
 // 화면은 이 파일의 함수만 부른다. 경로·본문은 PRD 9.2절 웹 API(A-01~A-16, CR-003 A-17·A-18, CR-004 A-19~A-21,
-// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35, CR-012 A-36·A-37, KAN-110 A-38)와 contract.gen.ts를 따른다.
+// CR-005 A-22·A-23, CR-006 A-24~A-28, CR-007 A-29~A-32, CR-010 A-33~A-35, CR-012 A-36·A-37, KAN-110 A-38, KAN-128 A-39~A-41)와 contract.gen.ts를 따른다.
 // 개발 서버는 /api를 FastAPI(데모 백엔드 또는 실제 API, 기본 127.0.0.1:8000)로 넘긴다(vite.config.ts).
 import type {
   ActionView,
+  AgentStatsView,
   ApplyIn,
   ApproveIn,
   ChatAskIn,
@@ -30,6 +31,7 @@ import type {
   ProposalRequestIn,
   RecheckIn,
   RejectIn,
+  RejectReasonStatsView,
   ReviewHistoryView,
   ReviewQueuePage,
   ReviewQueueQuery,
@@ -38,6 +40,7 @@ import type {
   SourceTextView,
   SplitDecisionIn,
   SplitProposalView,
+  StatusCountsView,
   SupplierView,
   UploadBatchView
 } from '../contract.gen';
@@ -139,6 +142,13 @@ export const exportPart = (partNo: string) => request<PartExport>('GET', `/parts
 export const listSuppliers = () => request<SupplierView[]>('GET', '/suppliers');
 // A-15
 export const listClasses = () => request<ClassNode[]>('GET', '/classes');
+// A-39 대시보드 상태별 건수(KAN-128). 상태별 수는 A-11·A-33의 status= total과 같은 셈이고 순서·0건 상태도 서버가 준다
+export const getStatusCounts = () => request<StatusCountsView>('GET', '/stats/status-counts');
+export type RejectPeriod = RejectReasonStatsView['period'];
+// A-40 대시보드 반려 사유별 건수(KAN-128)
+export const getRejectReasons = (period: RejectPeriod) => request<RejectReasonStatsView>('GET', `/stats/reject-reasons${qs({ period })}`);
+// A-41 대시보드 검토 에이전트 통계(KAN-128). 비율·기간 묶음은 서버가 계산한다
+export const getAgentStats = () => request<AgentStatsView>('GET', '/stats/agent');
 // A-17 온톨로지 제안 요청: 202(새 작업) 또는 200(같은 키의 기존 제안)
 export const requestProposal = (reviewId: string, body: ProposalRequestIn) =>
   request<OntologyProposalView>('POST', `/drafts/${seg(reviewId)}/ontology-proposals`, body);
@@ -158,7 +168,8 @@ export const listReviewQueue = (params: Partial<ReviewQueueQuery> = {}) =>
 // CR-005 부품 속성 검색(읽기 전용). 조건 해석·일치·점수·정렬은 서버가 한다. 422 INVALID_CRITERIA·SEARCH_TOO_BROAD도 ApiError로 받는다
 // A-22 속성 조건으로 부품 검색
 export const searchParts = (body: PartSearchIn) => request<PartSearchPage>('POST', '/parts/search', body);
-// A-38 챗봇 질문(KAN-110, 읽기 전용). 429 CHAT_BUSY·503 CHAT_DISABLED는 ApiError로 받는다. 화면은 마운트 때 부르지 않는다
+// A-38 챗봇 질문(KAN-110, 읽기 전용). 429 CHAT_BUSY·503 CHAT_DISABLED는 ApiError로 받는다. 화면은 마운트 때 부르지 않는다.
+// body.context(KAN-130)는 지금 보는 화면의 대상(components/chat/chatContext.ts가 경로에서 뽑는다). 서버가 존재를 확인한 뒤에만 쓴다
 export const askChat = (body: ChatAskIn, signal?: AbortSignal) => request<ChatAskOut>('POST', '/chat/ask', body, signal);
 // A-23 그 분류 범위의 검색 칸 정의(화면은 이 값으로만 칸을 그린다)
 export const listSearchProperties = (classCode: string) =>

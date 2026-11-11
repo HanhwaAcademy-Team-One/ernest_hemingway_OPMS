@@ -21,7 +21,7 @@ from registry.state import PropValue
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml
 
 BOLT = {"threadSize": "M10", "length": 40.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
-        "strengthGrade": "8.8"}
+        "strengthGrade": "8.8", "threadDirection": "RightHand"}  # 나사 방향은 필수(KAN-126)
 
 
 def lookup(raw: str | None, key_value: str | None, *, blank_by_human: bool = False) -> Result:

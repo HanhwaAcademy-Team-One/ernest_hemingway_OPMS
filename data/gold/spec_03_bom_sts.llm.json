@@ -6,7 +6,22 @@
         "quote": "BOLT, HEX"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b2",
+        "quote": "M8-30"
+      },
+      {
+        "block_id": "b2",
+        "quote": "STS"
+      },
+      {
+        "block_id": "b2",
+        "quote": "Zn"
+      }
+    ],
     "reason": "BOM 품명이 'BOLT, HEX'로 육각볼트의 영문 약식 표기다. 플랜지 관련 표기는 없다.",
+    "states_part_values": true,
     "class_code": "HexBolt",
     "distinguishing_found": [],
     "competing": []
@@ -60,6 +75,17 @@
         },
         {
           "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "threadDirection",
           "presence": "not_found",
           "value": null,
           "unit": null,

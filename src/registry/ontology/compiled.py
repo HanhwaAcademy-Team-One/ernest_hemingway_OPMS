@@ -77,6 +77,8 @@ class CompiledProperty(_Frozen):
     terms: list[str]
     # KAN-104에서 더한 필드. 없으면(None) content()에서 빼서 옛 스냅샷(0.6.0 이하)의 해시가 그대로다
     lookup: CompiledLookup | None = None
+    # KAN-126에서 더한 필드. 원문에 값이 없을 때 관례로 채우는 개념 코드. 없으면(None) content()에서 뺀다(lookup과 같다)
+    omitted_default: str | None = None
 
 
 class CompiledConcept(_Frozen):
@@ -113,6 +115,26 @@ class CompiledRule(_Frozen):
     spec: dict[str, Any]  # 유형별 필드
 
 
+class CompiledRelationPair(_Frozen):
+    """spec.RelationPairSpec를 옮긴 것(KAN-126). 하위 클래스는 from_class·to_class의 규칙을 물려받는다."""
+
+    from_class: str
+    to_class: str
+    match: list[str]  # 성립 조건(적힌 순서)
+    prefer: list[str]  # 권장 조건(적힌 순서). 성립 여부에 쓰지 않는다
+
+
+class CompiledRelation(_Frozen):
+    label: dict[str, str | None]
+    definition: str
+    symmetric: bool
+    terms: list[str]  # normalize_term한 표기(코드·라벨 포함)
+    pairs: list[CompiledRelationPair]
+
+
+RelationStatus = Literal["match", "mismatch", "unknown"]
+
+
 class CompiledOntology(_Frozen):
     version: str
     hash: str
@@ -123,17 +145,28 @@ class CompiledOntology(_Frozen):
     units: dict[str, CompiledUnit]  # 키는 normalize_term(unit)
     terms: dict[str, TermEntry]  # normalize_term(표기) -> 가리키는 대상
     rules: dict[str, CompiledRule]
+    # KAN-126에서 더한 필드. 비어 있으면 content()에서 빼서 옛 스냅샷(0.11.0 이하)의 해시가 그대로다
+    relations: dict[str, CompiledRelation] = {}
     warnings: list[str] = []  # 컴파일 경고. 해시에 넣지 않는다
 
     def content(self) -> dict[str, Any]:
         data = self.model_dump(mode="json", exclude={"version", "hash", "warnings"})
         for prop in data["properties"].values():
-            if prop.get("lookup") is None:  # 나중에 더한 필드는 값이 있을 때만 해시에 넣는다(옛 스냅샷 무결성 확인)
-                prop.pop("lookup", None)
+            for late in ("lookup", "omitted_default"):  # 나중에 더한 필드는 값이 있을 때만 해시에 넣는다(옛 스냅샷 무결성 확인)
+                if prop.get(late) is None:
+                    prop.pop(late, None)
+        if not data["relations"]:
+            data.pop("relations")
         return data
 
     def to_json(self) -> str:
-        return self.model_dump_json()
+        # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값이 없는 스냅샷은 KAN-126 전과 같은 JSON으로
+        # 저장된다(from_json은 기본값으로 읽는다)
+        exclude: dict[str, Any] = {"properties": {k: {"omitted_default"} for k, p in self.properties.items()
+                                                if p.omitted_default is None}}
+        if not self.relations:
+            exclude["relations"] = True
+        return self.model_dump_json(exclude=exclude)
 
     @classmethod
     def from_json(cls, text: str) -> CompiledOntology:
@@ -331,11 +364,87 @@ class CompiledOntology(_Frozen):
         """모든 속성의 표기(중복 없이 정렬). 정규화 후 MIN_TERM_LENGTH자 미만 표기는 오탐이 많아 뺀다(property_seen과 같은 기준)."""
         return sorted({t for spec in self.properties.values() for t in spec.terms if len(t) >= MIN_TERM_LENGTH})
 
+    # ------------------------------------------------------------ 관계(KAN-126). 계산형: 부품 사이에 저장하지 않고 판정한다
+
+    def relation_rule(self, relation: str, a_class: str, b_class: str) -> CompiledRelationPair | None:
+        """a→b 방향에 쓰는 규칙. 하위 클래스는 조상의 규칙을 물려받고, 대칭 관계면 to→from 방향도 쓴다(뒤집어 돌려준다).
+        한 쌍에 맞는 규칙이 둘 이상이 되지 않게 compile이 막는다."""
+        rel = self.relations.get(relation)
+        a, b = self.classes.get(a_class), self.classes.get(b_class)
+        if rel is None or a is None or b is None:
+            return None
+        for pair in rel.pairs:
+            if pair.from_class in a.path and pair.to_class in b.path:
+                return pair
+            if rel.symmetric and pair.to_class in a.path and pair.from_class in b.path:
+                return pair.model_copy(update={"from_class": pair.to_class, "to_class": pair.from_class})
+        return None
+
+    def related_classes(self, relation: str, class_code: str) -> list[str]:
+        """그 클래스와 관계를 맺을 수 있는 상대 클래스(하위 포함, 코드순). 대칭 관계면 양쪽 방향을 모두 본다."""
+        rel, cls = self.relations.get(relation), self.classes.get(class_code)
+        if rel is None or cls is None:
+            return []
+        out: set[str] = set()
+        for pair in rel.pairs:
+            if pair.from_class in cls.path:
+                out.update(self.descendants(pair.to_class))
+            if rel.symmetric and pair.to_class in cls.path:
+                out.update(self.descendants(pair.from_class))
+        return sorted(out)
+
+    def relation_match(self, relation: str, a_class: str, a_values: dict[str, Any],
+                       b_class: str, b_values: dict[str, Any]) -> dict[str, Any] | None:
+        """{status, from_class, to_class, conditions}. 쓸 규칙이 없으면 None.
+
+        conditions는 [{prop_key, required, a, b, hit}]다. 성립 조건(match)은 정규형 값 정확 일치(blocking_key와 같은 ==),
+        권장 조건(prefer)은 개념이면 같은 최상위 개념(SUS304·SUS316 → Stainless)도 일치로 본다.
+        hit은 같으면 True, 다르면 False, 한쪽 값이 없거나 자료형이 달라(숫자 1.25와 문자열 "1.25") 비교할 수 없으면
+        None이다(추측하지 않는다, 원칙 4).
+        status는 성립 조건 중 하나라도 False면 mismatch, 아니고 None이 있으면 unknown, 모두 True면 match다.
+        """
+        pair = self.relation_rule(relation, a_class, b_class)
+        if pair is None:
+            return None
+        conditions = [self._relation_condition(prop, True, a_values.get(prop), b_values.get(prop)) for prop in pair.match]
+        conditions += [self._relation_condition(prop, False, a_values.get(prop), b_values.get(prop))
+                       for prop in pair.prefer]
+        hits = [c["hit"] for c in conditions if c["required"]]
+        status: RelationStatus = ("mismatch" if any(h is False for h in hits)
+                                  else "unknown" if any(h is None for h in hits) else "match")
+        return {"status": status, "from_class": pair.from_class, "to_class": pair.to_class, "conditions": conditions}
+
+    def _relation_condition(self, prop: str, required: bool, a: Any, b: Any) -> dict[str, Any]:
+        if a is None or b is None or not _comparable(a, b):
+            hit = None  # 값이 없거나 자료형이 달라(숫자 1.25와 문자열 "1.25") 비교할 수 없으면 추측하지 않는다
+        elif not required and self.properties[prop].datatype == "concept":
+            hit = self._concept_root(str(a)) == self._concept_root(str(b))
+        else:
+            hit = a == b
+        return {"prop_key": prop, "required": required, "a": a, "b": b, "hit": hit}
+
+    def _concept_root(self, code: str) -> str:
+        """BROADER를 끝까지 따라간 최상위 개념(없는 코드면 그대로). 순환은 compile이 막고, seen은 2차 방어다."""
+        seen: set[str] = set()
+        while (concept := self.concepts.get(code)) is not None and concept.broader and code not in seen:
+            seen.add(code)
+            code = concept.broader
+        return code
+
     def validate(self, class_code: str, props: dict[str, Any]) -> list[Any]:
         """PRD 10.5절 검사표. 반환은 stage=validate 이슈 목록."""
         from registry.ontology.validation import validate
 
         return validate(self, class_code, props)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _comparable(a: Any, b: Any) -> bool:
+    """관계 조건에서 두 값을 비교할 수 있는가(KAN-126). 숫자끼리(1과 1.0 포함)이거나 같은 자료형이면 참이다."""
+    return (_is_number(a) and _is_number(b)) or (not _is_number(a) and not _is_number(b) and type(a) is type(b))
 
 
 def content_hash(content: dict[str, Any]) -> str:

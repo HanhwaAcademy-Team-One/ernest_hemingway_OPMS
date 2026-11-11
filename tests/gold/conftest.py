@@ -22,8 +22,9 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from registry.config import PROJECT_ROOT, load_settings
-from registry.context import RegistryContext
+from registry.context import RegistryContext, require
 from registry.graph import build_graph
+from registry.ids import new_ulid
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM, is_multi_candidate, is_multi_candidate_file
 from registry.ontology.source import FileOntologySource
@@ -54,6 +55,14 @@ SPECS = [stem for stem in GOLD_FILES if not is_multi(stem)]  # 단일 형식: �
 MULTI_SPECS = [stem for stem in GOLD_FILES if is_multi(stem)]  # 다중 후보 형식: 후보마다 정답
 
 
+def _fails(stem: str) -> bool:
+    return "failure" in json.loads((GOLD_DIR / f"{stem}.json").read_text(encoding="utf-8"))["checkpoints"]["llm"]
+
+
+FAILING_SPECS = [stem for stem in SPECS if _fails(stem)]  # 사양서가 아니라 map_class에서 실패로 끝나는 사양서(KAN-119)
+REVIEW_SPECS = [stem for stem in SPECS if stem not in FAILING_SPECS]  # 첫 검토까지 가는 단일 형식 사양서(부하·시연 흐름이 쓴다)
+
+
 @dataclass
 class GoldRun:
     gold: dict[str, Any]  # 단일 형식 사양서는 gold 자신, 여러 부품 사양서는 그 후보의 항목
@@ -63,6 +72,9 @@ class GoldRun:
     path: list[str]  # 첫 review까지 실행된 노드 순서
     candidate_no: int | None = None  # 여러 부품 사양서의 후보 번호
     plan_pending: bool = False  # 이 시작이 분할 확인 대기로 끝났다(그래프를 돌린 GoldRun은 늘 False여야 한다)
+    failure: Exception | None = None  # 실패로 끝나는 사양서(gold에 failure 체크포인트, KAN-119)의 실행이 올린 예외. payload는 None이다
+    task_status: str | None = None  # 실패한 실행의 검토 건 상태(운영 DB)
+    failed_reason: str | None = None  # 같은 검토 건의 실패 이유(운영 DB)
 
 
 @dataclass
@@ -134,8 +146,17 @@ def run_gold(stem: str, work_dir: Path) -> GoldRun:
     ctx = gold_context(work_dir, llm)
     graph = gold_graph()
     inputs = gold["inputs"]
-    result = start_run(graph, ctx, SPEC_DIR / gold["source"], supplier=inputs["supplier"],
-                       supplier_part_no=inputs["supplier_part_no"])
+    review_id = new_ulid()
+    try:
+        result = start_run(graph, ctx, SPEC_DIR / gold["source"], supplier=inputs["supplier"],
+                           supplier_part_no=inputs["supplier_part_no"], review_id=review_id)
+    except Exception as exc:
+        if "failure" not in gold["checkpoints"]["llm"]:  # 실패를 기대하지 않는 사양서의 예외는 그대로 올린다
+            raise
+        task = require(ctx.ops, "ops").get_review_task(review_id)
+        state = graph.get_state({"configurable": {"thread_id": review_id}}).values  # 실패 전까지 합쳐진 State
+        return GoldRun(gold=gold, llm=llm, state=dict(state), payload=None, path=node_path(graph, review_id), failure=exc,
+                       task_status=task["status"] if task else None, failed_reason=task["failed_reason"] if task else None)
     return GoldRun(gold=gold, llm=llm, state=result.state, payload=result.payload,
                    path=node_path(graph, result.review_id), plan_pending=result.plan_pending)
 

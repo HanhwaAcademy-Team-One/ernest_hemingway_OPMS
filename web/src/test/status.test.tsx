@@ -8,7 +8,7 @@ import type { DocumentPage, DocumentView, ReviewQueuePage as ReviewQueuePageView
 import FailurePage from '../pages/FailurePage';
 import StatusPage from '../pages/StatusPage';
 import { UploadQueueProvider } from '../pages/status/UploadQueue';
-import { example, stubApi, type Call, type Reply } from './fetchStub';
+import { example, statusCounts, stubApi, type Call, type Reply } from './fetchStub';
 
 type Status = DocumentView['status'];
 const base = example<DocumentView>('DocumentView.spec03_in_review');
@@ -164,6 +164,7 @@ describe('문서 현황 목록 순서·연타·전체 수', () => {
     let n = 0;
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       const path = url.replace(/^\/api\/v1/, '');
+      if (path === '/stats/status-counts') return json(statusCounts());
       if (path.includes('plan_state=')) return json(pageOf([])); // 분할 확인 대기 수(CR-012)는 목록 순서와 따로 센다
       if (path.endsWith('/process') && init?.method === 'POST') return json(docOf(1, 'processing'), 202);
       n += 1;
@@ -190,6 +191,7 @@ describe('문서 현황 목록 순서·연타·전체 수', () => {
     const posts: number[] = [];
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       const path = url.replace(/^\/api\/v1/, '');
+      if (path === '/stats/status-counts') return json(statusCounts());
       if (path.includes('plan_state=')) return json(pageOf([])); // 분할 확인 대기 수(CR-012)는 목록 순서와 따로 센다
       if (path.endsWith('/process') && init?.method === 'POST') {
         if (state !== 'uploaded') {
@@ -226,18 +228,19 @@ describe('문서 현황 목록 순서·연타·전체 수', () => {
     await screen.findByText('spec_1.md');
     expect(screen.getByText('표시 중: 3 / 450 문서')).toBeInTheDocument();
     expect(screen.getByText('총 450건')).toBeInTheDocument();
-    expect(screen.getByText(/상태별 수는 이 쪽\(3건\) 기준/)).toBeInTheDocument();
+    expect(screen.queryByText(/상태별 수는/)).toBeNull(); // 상태별 수는 서버 값(A-39)이라 '이 쪽 기준' 안내가 없다
     await userEvent.click(screen.getByRole('button', { name: '다음' }));
     expect(await screen.findByText('spec_201.md')).toBeInTheDocument();
     expect(screen.getByText('표시 중: 1 / 450 문서')).toBeInTheDocument();
-    expect(lists(calls).map((c) => c.path)).toEqual(['/documents?page=1&size=200', '/documents?page=2&size=200']);
+    expect(lists(calls).map((c) => c.path)).toEqual(['/documents?page=1&size=25', '/documents?page=2&size=25']);
   });
 });
 
 // 시작 대기(uploaded)는 서버가 대기열에 자리가 나면 자동으로 시작한다(KAN-96). 화면은 수를 따로 세고 진행을 보여 주기만 한다
 describe('문서 현황 시작 대기(KAN-96)', () => {
-  const render1 = async (lists: Reply[], a02: Reply[] = []): Promise<Call[]> => {
+  const render1 = async (lists: Reply[], a02: Reply[] = [], counts: Parameters<typeof statusCounts>[0] = {}): Promise<Call[]> => {
     const calls = stubApi([
+      ['GET', /^\/stats\/status-counts$/, [{ body: statusCounts(counts), def: 'StatusCountsView' }]],
       ['GET', /^\/documents\?/, lists],
       ['POST', /^\/documents\/[^/]+\/process$/, a02]
     ]);
@@ -247,7 +250,7 @@ describe('문서 현황 시작 대기(KAN-96)', () => {
   };
 
   it('시작 대기를 처리 중과 따로 센다', async () => {
-    await render1([page([docOf(1, 'uploaded'), docOf(2, 'uploaded'), docOf(3, 'processing')])]);
+    await render1([page([docOf(1, 'uploaded'), docOf(2, 'uploaded'), docOf(3, 'processing')])], [], { uploaded: 2, processing: 1 });
     expect(option('시작 대기')).toHaveAccessibleDescription('2');
     expect(option('처리 중')).toHaveAccessibleDescription('1');
   });
@@ -275,8 +278,9 @@ describe('문서 현황 시작 대기(KAN-96)', () => {
 describe('문서 현황 상태 거르기(KAN-98)', () => {
   const reg = docOf(3, 'registered', { part_no: 'P-00000000001' });
   const all = [docOf(1, 'uploaded'), docOf(2, 'processing'), reg];
-  const renderAt = async (path: string, filtered: Reply[], unfiltered: Reply[] = [page(all)]): Promise<Call[]> => {
+  const renderAt = async (path: string, filtered: Reply[], unfiltered: Reply[] = [page(all)], counts: Parameters<typeof statusCounts>[0] = { uploaded: 1, processing: 1, registered: 1 }): Promise<Call[]> => {
     const calls = stubApi([
+      ['GET', /^\/stats\/status-counts$/, [{ body: statusCounts(counts), def: 'StatusCountsView' }]],
       ['GET', /^\/documents\?status=/, filtered],
       ['GET', /^\/documents\?/, unfiltered]
     ]);
@@ -292,11 +296,11 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
     expect(within(facet()).getAllByRole('radio').map((r) => r.getAttribute('aria-label')))
       .toEqual(['전체', '시작 대기', '처리 중', '검토 대기', '등록 완료', '반려', '실패']);
     expect(option('전체')).toBeChecked();
-    expect(paths(calls)).toEqual(['/documents?page=1&size=200']); // 전체면 한 번만 읽는다
+    expect(paths(calls)).toEqual(['/documents?page=1&size=25']); // 목록은 한 번만 읽는다
     await userEvent.click(option('등록 완료'));
     await waitFor(() => expect(screen.queryByText('spec_1.md')).toBeNull());
     expect(screen.getByText('spec_3.md')).toBeInTheDocument();
-    expect(paths(calls).slice(1, 3)).toEqual(['/documents?status=registered&page=1&size=200', '/documents?size=200']);
+    expect(paths(calls).slice(1)).toEqual(['/documents?status=registered&page=1&size=25']); // 상태별 수는 A-39라 목록을 더 읽지 않는다
     expect(option('등록 완료')).toBeChecked();
     expect(option('전체')).toHaveAccessibleDescription('3');
     expect(option('시작 대기')).toHaveAccessibleDescription('1');
@@ -309,11 +313,11 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
     const calls = await renderAt('/documents?status=failed', [page([])]);
     expect(await screen.findByText('이 상태의 문서가 없습니다')).toBeInTheDocument();
     expect(option('실패')).toBeChecked();
-    expect(paths(calls).slice(0, 2)).toEqual(['/documents?status=failed&page=1&size=200', '/documents?size=200']);
+    expect(paths(calls).slice(0, 1)).toEqual(['/documents?status=failed&page=1&size=25']);
     await userEvent.click(screen.getByRole('button', { name: '전체 보기' }));
     expect(await screen.findByText('spec_1.md')).toBeInTheDocument();
     expect(option('전체')).toBeChecked();
-    expect(paths(calls).at(-1)).toBe('/documents?page=1&size=200');
+    expect(paths(calls).at(-1)).toBe('/documents?page=1&size=25');
   });
 
   it('끝난 상태로 걸러도 전체에 처리 중·시작 대기가 있으면 자동 갱신한다', async () => {
@@ -323,9 +327,56 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
   });
 
   it('전체에도 처리 중·시작 대기가 없으면 자동 갱신하지 않는다', async () => {
-    await renderAt('/documents?status=registered', [page([reg])], [page([reg])]);
+    await renderAt('/documents?status=registered', [page([reg])], [page([reg])], { registered: 1 });
     await screen.findByText('spec_3.md');
     expect(screen.getByText('처리 중인 문서 없음')).toBeInTheDocument();
+  });
+
+  it('처리 중인 문서가 지금 쪽에 없어도 서버 건수로 자동 갱신한다', async () => {
+    await renderAt('/documents?page=2', [], [page([reg])], { registered: 30, processing: 1 });
+    await screen.findByText('spec_3.md');
+    expect(await screen.findByText(/자동 갱신 중/)).toBeInTheDocument();
+  });
+
+  it('시작 대기가 모두 분할 확인 대기면 자동 갱신하지 않는다', async () => {
+    const calls = stubApi([
+      ['GET', /^\/stats\/status-counts$/, [{ body: statusCounts({ uploaded: 1 }), def: 'StatusCountsView' }]],
+      ['GET', /^\/documents\?plan_state=proposed/, [{ body: { items: [], total: 1, page: 1, size: 1 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?/, [page([reg])]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents']}><StatusPage /></MemoryRouter>);
+    await screen.findByText('spec_3.md');
+    await waitFor(() => expect(screen.getByText('처리 중인 문서 없음')).toBeInTheDocument());
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('주소의 쪽 번호로 읽고, 쪽을 넘기면 주소에 남는다', async () => {
+    function Where() {
+      const l = useLocation();
+      return <output data-testid="page-where">{l.search}</output>;
+    }
+    const calls = stubApi([
+      ['GET', /^\/documents\?plan_state=proposed/, [{ body: { items: [], total: 0, page: 1, size: 1 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?page=4/, [{ body: { items: [docOf(77, 'registered', { part_no: 'P-00000000001' })], total: 100, page: 4, size: 25 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?page=3/, [{ body: { items: [reg], total: 100, page: 3, size: 25 } satisfies DocumentPage, def: 'DocumentPage' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents?page=3']}><StatusPage /><Where /></MemoryRouter>);
+    await screen.findByText('spec_3.md');
+    expect(paths(calls)[0]).toBe('/documents?page=3&size=25');
+    await userEvent.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByText('spec_77.md');
+    expect(screen.getByTestId('page-where').textContent).toBe('?page=4');
+  });
+
+  it('보던 쪽이 비면 마지막 쪽으로 간다', async () => {
+    const calls = stubApi([
+      ['GET', /^\/documents\?plan_state=proposed/, [{ body: { items: [], total: 0, page: 1, size: 1 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?page=3/, [{ body: { items: [], total: 30, page: 3, size: 25 } satisfies DocumentPage, def: 'DocumentPage' }]],
+      ['GET', /^\/documents\?page=2/, [{ body: { items: [reg], total: 30, page: 2, size: 25 } satisfies DocumentPage, def: 'DocumentPage' }]]
+    ]);
+    render(<MemoryRouter initialEntries={['/documents?page=3']}><StatusPage /></MemoryRouter>);
+    expect(await screen.findByText('spec_3.md')).toBeInTheDocument();
+    expect(paths(calls)).toEqual(['/documents?page=3&size=25', '/documents?page=2&size=25']);
   });
 
   it('다른 쪽을 보다가 상태를 고르면 1쪽부터 읽는다', async () => {
@@ -341,7 +392,7 @@ describe('문서 현황 상태 거르기(KAN-98)', () => {
     await screen.findByText('spec_201.md');
     await userEvent.click(option('등록 완료'));
     expect(await screen.findByText('spec_4.md')).toBeInTheDocument();
-    expect(paths(calls)).toContain('/documents?status=registered&page=1&size=200');
+    expect(paths(calls)).toContain('/documents?status=registered&page=1&size=25');
   });
 });
 
@@ -555,7 +606,7 @@ describe('문서 현황 보기 전환(KAN-114)', () => {
     const calls = await renderAt('/documents?view=queue');
     await waitFor(() => expect(queueReads(calls)).toHaveLength(1));
     await userEvent.selectOptions(screen.getByLabelText('정렬'), 'newest');
-    await waitFor(() => expect(queueReads(calls).at(-1)?.path).toBe('/review-queue?order=newest'));
+    await waitFor(() => expect(queueReads(calls).at(-1)?.path).toBe('/review-queue?order=newest&size=25'));
     expect(where()).toBe('/documents?order=newest&view=queue');
     expect(lists(calls)).toHaveLength(0); // 문서 목록(A-11)은 읽지 않는다
   });
@@ -565,7 +616,7 @@ describe('문서 현황 보기 전환(KAN-114)', () => {
     await waitFor(() => expect(queueReads(calls)).toHaveLength(1));
     await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
     await waitFor(() => expect(queueReads(calls)).toHaveLength(2));
-    expect(queueReads(calls).map((c) => c.path)).toEqual(['/review-queue?tab=approvable', '/review-queue?tab=approvable']);
+    expect(queueReads(calls).map((c) => c.path)).toEqual(['/review-queue?tab=approvable&size=25', '/review-queue?tab=approvable&size=25']);
   });
 });
 

@@ -17,8 +17,8 @@ from registry.contract_export import build_schema
 
 CONTRACTS_DIR = PROJECT_ROOT / "contracts"
 CHAT_EXAMPLE_NAMES = {
-    "ChatAskIn.first", "ChatAskIn.follow_up", "ChatAskOut.found", "ChatAskOut.empty", "ChatAskOut.unsupported",
-    "ChatAskOut.ambiguous", "ChatAskOut.error", "ChatAskOut.navigate",
+    "ChatAskIn.first", "ChatAskIn.follow_up", "ChatAskIn.with_context", "ChatAskOut.found", "ChatAskOut.empty", "ChatAskOut.unsupported",
+    "ChatAskOut.ambiguous", "ChatAskOut.error", "ChatAskOut.navigate", "ChatAskOut.navigate_filtered",
 }
 ASK = "/api/v1/chat/ask"
 
@@ -43,7 +43,7 @@ def test_contract_version_stays_5() -> None:
     assert c.CONTRACT_VERSION == "5"
 
 
-def test_all_eight_chat_examples_exist_and_files_are_committed() -> None:
+def test_all_nine_chat_examples_exist_and_files_are_committed() -> None:
     names = {n for n in examples() if n.startswith("Chat")}
     assert names == CHAT_EXAMPLE_NAMES
     for name in names:
@@ -60,7 +60,8 @@ def test_chat_examples_validate_against_their_model(name: str) -> None:
 
 
 @pytest.mark.parametrize("name,outcome", [("found", "found"), ("empty", "empty"), ("unsupported", "unsupported"),
-                                          ("ambiguous", "ambiguous"), ("error", "error"), ("navigate", "found")])
+                                          ("ambiguous", "ambiguous"), ("error", "error"), ("navigate", "found"),
+                                          ("navigate_filtered", "found")])
 def test_chat_out_examples_cover_every_outcome(name: str, outcome: str) -> None:
     assert example(f"ChatAskOut.{name}")["outcome"] == outcome
 
@@ -69,6 +70,8 @@ def test_navigate_example_navigates_to_one_of_its_links_and_others_do_not() -> N
     nav = example("ChatAskOut.navigate")
     assert nav["navigate"] in [link["target"] for link in nav["links"]]
     assert all(example(f"ChatAskOut.{n}")["navigate"] is None for n in ("found", "empty", "unsupported", "ambiguous", "error"))
+    filtered = example("ChatAskOut.navigate_filtered")  # 필터가 실린 이동: query까지 같은 target이다
+    assert filtered["navigate"]["query"] == {"group": "blocked"} and filtered["navigate"] in [link["target"] for link in filtered["links"]]
 
 
 # ---------------------------------------------------------------- 응답 validator 4종
@@ -133,23 +136,21 @@ def test_validator_3_navigate_must_be_one_of_the_links() -> None:
         c.ChatAskOut.model_validate(data)
 
 
-@pytest.mark.parametrize("environment", ["development", "evaluation"])
-def test_validator_4_non_production_needs_the_warning(environment: str) -> None:
+@pytest.mark.parametrize("environment", ["development", "evaluation", "production"])
+def test_no_environment_needs_the_non_production_warning(environment: str) -> None:
+    """11/10 사용자 요구: 옛 규칙 (4)(production이 아니면 NON_PRODUCTION_DATA 경고 필수)는 없다. 어느 환경이든 경고 없이 통과한다."""
     data = example("ChatAskOut.found")
     data["environment"] = environment
     data["warnings"] = []
-    with pytest.raises(ValidationError, match="NON_PRODUCTION_DATA"):
-        c.ChatAskOut.model_validate(data)
-    data["warnings"] = [{"code": "TRUNCATED_RESULT", "message": "잘림"}]  # 다른 경고로는 대신할 수 없다
-    with pytest.raises(ValidationError, match="NON_PRODUCTION_DATA"):
-        c.ChatAskOut.model_validate(data)
-
-
-def test_validator_4_production_needs_no_warning() -> None:
-    data = example("ChatAskOut.found")
-    data["environment"] = "production"
-    data["warnings"] = []
     assert c.ChatAskOut.model_validate(data).warnings == []
+    data["warnings"] = [{"code": "TRUNCATED_RESULT", "message": "잘림"}]  # 다른 경고는 그대로 받는다
+    assert [w.code for w in c.ChatAskOut.model_validate(data).warnings] == ["TRUNCATED_RESULT"]
+
+
+def test_examples_carry_no_environment_warning_but_the_code_value_is_kept_for_compatibility() -> None:
+    for name in ("found", "empty", "unsupported", "ambiguous", "error", "navigate", "navigate_filtered"):
+        assert example(f"ChatAskOut.{name}")["warnings"] == []
+    assert "NON_PRODUCTION_DATA" in c.ChatWarning.model_json_schema()["properties"]["code"]["enum"]  # 예약(미사용). 웹 생성 타입 호환
 
 
 def test_response_rejects_unknown_fields_and_values() -> None:
@@ -215,6 +216,50 @@ def test_request_takes_only_questions_and_server_issued_references() -> None:
             {"question": "q", "references": [{"kind": "review_no", "value": "rv-0001"}]}]})
 
 
+# ---------------------------------------------------------------- 화면 컨텍스트(KAN-130)
+
+ULID = "01JC8ZK3Q4M5N6P7R8S9T0V1W2"
+
+
+def test_context_is_optional_and_old_requests_still_pass() -> None:
+    assert c.ChatAskIn.model_validate(ask("질문")).context is None
+    assert c.ChatAskIn.model_validate({**ask("질문"), "context": None}).context is None
+    asked = c.ChatAskIn.model_validate(example("ChatAskIn.with_context"))
+    assert asked.context is not None and asked.context.screen == "review"
+
+
+@pytest.mark.parametrize("screen,ident", [
+    ("review", ULID), ("review", "rv-0003"), ("document", ULID), ("document", "doc-0005"), ("document_split", "doc-12"),
+    ("ontology_proposal", ULID), ("ontology_version", "0.4.0"), ("part", "P-00000000001"), ("part", "B-10234"),
+])
+def test_context_accepts_the_id_format_of_each_screen(screen: str, ident: str) -> None:
+    assert c.ChatContextIn.model_validate({"screen": screen, "id": ident}).id == ident
+
+
+@pytest.mark.parametrize("screen,ident", [
+    ("review", "doc-0005"), ("review", "rv-"), ("review", ULID[:-1]), ("review", ULID.lower()), ("document", "rv-0003"),
+    ("ontology_proposal", "rv-0003"), ("ontology_version", "v1"), ("ontology_version", "1.2"),
+    ("part", "B 10234"), ("part", "a/b"), ("part", "한글"), ("part", "A" * (c.CHAT_ID_MAX + 1)), ("part", ""),
+])
+def test_context_rejects_ids_that_do_not_fit_their_screen(screen: str, ident: str) -> None:
+    with pytest.raises(ValidationError):
+        c.ChatContextIn.model_validate({"screen": screen, "id": ident})
+
+
+def test_context_screen_is_a_closed_list_and_extra_keys_are_rejected() -> None:
+    for bad in ({"screen": "review_queue", "id": ULID}, {"screen": "admin", "id": "x"}, {"id": ULID}, {"screen": "review"},
+                {"screen": "review", "id": ULID, "label": "x"}):
+        with pytest.raises(ValidationError):
+            c.ChatContextIn.model_validate(bad)
+
+
+def test_context_schema_has_the_enum_and_id_bounds() -> None:
+    props = build_schema()["$defs"]["ChatContextIn"]["properties"]
+    assert set(props["screen"]["enum"]) == {"review", "document", "document_split", "part", "ontology_version", "ontology_proposal"}
+    assert props["id"]["maxLength"] == c.CHAT_ID_MAX and props["id"]["pattern"] == c.CHAT_CONTEXT_ID_PATTERN
+    assert set(c.CHAT_CONTEXT_FORMATS) == set(props["screen"]["enum"])  # 화면 종류마다 id 형식이 있다
+
+
 def test_request_schema_has_the_limits() -> None:
     defs = build_schema()["$defs"]
     assert defs["ChatAskIn"]["properties"]["question"]["maxLength"] == c.CHAT_QUESTION_MAX
@@ -233,7 +278,7 @@ def largest_chat_body() -> bytes:
     ident = "A" * c.CHAT_ID_MAX
     turn = {"question": text, "skill_ids": [ident] * c.CHAT_SKILLS_MAX,
             "references": [{"kind": "ontology_version", "value": ident}] * c.CHAT_REFERENCES_MAX}
-    body = {"question": text, "history": [turn] * c.CHAT_HISTORY_TURNS_MAX}
+    body = {"question": text, "history": [turn] * c.CHAT_HISTORY_TURNS_MAX, "context": {"screen": "part", "id": ident}}
     c.ChatAskIn.model_validate(body)  # 스키마에 맞는 본문이다
     return json.dumps(body, ensure_ascii=True).encode("ascii")
 

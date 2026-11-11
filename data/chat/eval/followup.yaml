@@ -29,7 +29,7 @@ cases:
   # B: 스테인리스 재질 볼트 → 그중 육각플랜지볼트만. 앞 질문의 조건을 이어 받아 좁힌다
   - id: followup-narrow-by-class
     smoke: true
-    questions: ["스테인리스 계열 재질을 쓰는 볼트 알려줘", "그중 육각플랜지볼트만 보여줘"]
+    questions: ["스테인리스 계열 재질을 쓰는 볼트 알려줘", "그중 육각플랜지볼트만 알려줘"]
     oracle:
       - intent: skills
         wants_navigation: false
@@ -60,7 +60,7 @@ cases:
   # F: 앞 목록의 표시 순서를 풀이한다(두 번째 건)
   - id: followup-second-in-queue
     smoke: true
-    questions: ["검토 대기 건 보여줘", "그중 두 번째 건은 뭐가 문제야?"]
+    questions: ["검토 대기 건 알려줘", "그중 두 번째 건은 뭐가 문제야?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0002}"}}]}
@@ -73,7 +73,7 @@ cases:
 
   # G: 앞 목록에서 막힌 건만 골라 이유를 묻는다
   - id: followup-blocked-reason
-    questions: ["조치가 필요한 검토 건 보여줘", "그중 오류 때문에 막힌 건 왜 막혔어?"]
+    questions: ["조치가 필요한 검토 건 알려줘", "그중 오류 때문에 막힌 건 왜 막혔어?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_queue, args: {}}]}
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0003}"}}]}
@@ -82,7 +82,7 @@ cases:
       outcome: found
       facts_substring: ["unresolved_concept:material"]
       links: [{screen: review, id: "{review:rv-0003}"}]
-    basis: ["데모 상태: 조치 필요 3건(rv-0003·rv-0006·rv-0007) 중 오류로 막힌 건은 rv-0003의 approve_blockers"]
+    basis: ["데모 상태: 조치 필요 건(rv-0003·rv-0006·rv-0011·rv-0012) 중 재질 미해소로 막힌 건은 rv-0003의 approve_blockers"]
 
   # H: 분할 대기 문서 목록에서 한 건을 짚는다
   - id: followup-split-doc
@@ -113,7 +113,7 @@ cases:
 
   # J: 0건 뒤 조건을 바꿔 다시 묻는다
   - id: followup-empty-then-change
-    questions: ["육각너트로 등록된 부품 보여줘", "그럼 육각플랜지볼트는?"]
+    questions: ["육각너트로 등록된 부품 알려줘", "그럼 육각플랜지볼트는?"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {class_code: HexNut}}]}
       - {intent: skills, wants_navigation: false, calls: [{skill_id: parts_list, args: {class_code: HexFlangeBolt}}]}
@@ -138,10 +138,10 @@ cases:
     questions: ["rv-0003 상태 알려줘", "그 건 검토 화면 열어줘"]
     oracle:
       - {intent: skills, wants_navigation: false, calls: [{skill_id: review_detail, args: {review_ref: "rv-0003"}}]}
-      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_detail, args: {review_ref: "{review:rv-0003}"}}]}
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "{review:rv-0003}"}}]}
     expect:
-      skill_ids: [review_detail]
+      skill_ids: [open_screen]
       outcome: found
       links: [{screen: review, id: "{review:rv-0003}"}]
       navigate: true
-    basis: ["history의 review 참조로 '그 건'을 풀이한다. 명시 이동 요청 + 링크 대상 하나"]
+    basis: ["history의 review 참조로 '그 건'을 풀이한다. 화면을 열어 달라는 요청은 open_screen(KAN-118)이고 링크 대상은 하나"]

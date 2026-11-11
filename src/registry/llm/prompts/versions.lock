@@ -1,7 +1,7 @@
 {
   "class_mapping": {
-    "version": "0.3.0",
-    "sha256": "04ace5eb5fb3643d00b846908d8c4a9d427fbc5f7933247a553ca5273570919d"
+    "version": "0.4.0",
+    "sha256": "3bfa6102416251019c3096c69f8500c66460bc09b046c4b2530830be54ec73d1"
   },
   "extract": {
     "version": "0.3.1",
@@ -16,15 +16,15 @@
     "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
   },
   "chat_plan": {
-    "version": "1.1.0",
-    "sha256": "7c5ed96f3a180a942ab5e748bcc0d7ef217a7ebe1574d650804b6d54db397603"
+    "version": "1.13.0",
+    "sha256": "0298a44ab3dac7e26253dbfd6b6f5fa065e4c44172e4a689fb32ab84b6d76481"
   },
   "chat_answer": {
-    "version": "1.0.0",
-    "sha256": "3e32c04506200607a9ecee948b00bfd166db5d146f8c22d365c8f2af6471b69b"
+    "version": "1.4.0",
+    "sha256": "3785271a7929b6a9b54179caa8f93ede4c1976dd3a19475ebdd56dc0d9f92863"
   },
   "chat_talk": {
-    "version": "1.0.0",
-    "sha256": "c5462f45f2b0ef04414e53f17ebdcae605b8bd66c8a6b29f38bb49cc7d049312"
+    "version": "1.3.0",
+    "sha256": "641311d3607395656e8bd1e8d2ff46abb5f79276eed6cf71f250f657f85a7d4a"
   }
 }

@@ -24,7 +24,7 @@ from registry.chat.settings import ChatExecutorSettings
 from registry.context import build_backend
 from registry.contract_examples import chat_out_found
 from registry.contracts import ChatAskIn, ChatAskOut, ReviewQueueQuery
-from tests.gold.conftest import SPECS
+from tests.gold.conftest import REVIEW_SPECS
 from tests.load.test_runner_concurrency import demo_settings, fan_out, serving, upload_and_process
 
 pytestmark = pytest.mark.load
@@ -128,14 +128,14 @@ class ReadingChat:
 def test_chat_reads_coexist_with_the_running_pipeline(workers: int) -> None:
     settings = demo_settings(workers)
     backend = build_backend(settings)
-    total = len(SPECS)
+    total = len(REVIEW_SPECS)
     chat_executor = ChatExecutor(EXECUTOR)
     gauge = Gauge()
     results: list[ChatAskOut | ChatBusy] = []
     try:
         with serving(backend, settings, max_queue=total, sync=False) as api:
             chat = ReadingChat(ApiChatReadSource(api.services), total, gauge)
-            docs = fan_out(workers, list(SPECS), lambda stem: upload_and_process(api, stem))  # 작업 스레드가 돌기 시작한다
+            docs = fan_out(workers, list(REVIEW_SPECS), lambda stem: upload_and_process(api, stem))  # 작업 스레드가 돌기 시작한다
 
             def ask(_: int) -> ChatAskOut | ChatBusy:
                 try:

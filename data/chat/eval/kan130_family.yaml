@@ -1,0 +1,67 @@
+# 챗봇 평가 문항: 계열이 여럿인 상위 분류('체결부품', '부품')에 거는 속성 조건 (KAN-130 S10, part_search·parts_list·part_stats)
+#
+# - "M8 규격을 가지는 체결부품 보여줘", "M8 체결부품 몇 개야?", "체결부품 중에 M8인 것"처럼 볼트·너트·와셔 계열에 걸친 분류에 조건을 건다.
+#   '체결부품'(클래스 '체결 부품')은 이름의 공백 차이로 막히던 말이다. 서버는 상위 분류에서도 계열마다 읽어 합치고,
+#   스킬은 계열별 건수와 조건을 쓸 수 없어 제외한 분류를 사실로 더한다(규칙은 ontology/ 스키마에서 읽는다. 이름을 코드에 박지 않는다).
+# - 형식과 값의 뜻은 site.yaml의 머리말과 같다. 데모 상태의 부품은 세 건이다(data/seed/parts.yaml): P-00000000001(HexBolt, M8, 길이 30),
+#   P-00000000002(HexBolt, M10, 길이 40), P-00000000003(HexFlangeBolt, M8, 길이 25). 너트·와셔 계열은 0건이다.
+# - 조건이 여러 계열에 걸친 속성 검색은 화면(등록 부품 목록은 분류 하나와 검색어)이 표현하지 못해 이동하지 않고 버튼만 둔다.
+# - 계획이 맞는지는 oracle이 고정하고(가짜 LLM이 그대로 낸다), 실제 LLM은 eval/chat_eval.py로 사용자가 돌린다.
+
+cases:
+  - id: family-m8-show
+    questions: ["M8 규격을 가지는 체결부품 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_search, args: {class_code: 체결부품, criteria: [{property: 나사 규격, value: M8}]}}]}
+    expect:
+      skill_ids: [part_search]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000003", "볼트 2건 · 너트 0건 · 와셔 0건"]
+      facts_absent: ["P-00000000002"]
+      links: [{screen: parts, no_query: true}]
+      navigate: false
+    basis: ["data/seed/parts.yaml: M8은 P-00000000001·P-00000000003(볼트 계열 2건), 너트·와셔 계열은 등록 부품 없음",
+            "여러 계열에 걸친 속성 조건은 화면 주소에 실을 수 없어 '보여줘'여도 이동하지 않고 버튼만 둔다(KAN-130 S10)"]
+
+  - id: family-m8-count
+    questions: ["M8 체결부품 몇 개야?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_stats, args: {class_code: 체결부품, criteria: [{property: 나사 규격, value: M8}]}}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      facts_contain: ["2", "볼트 2건 · 너트 0건 · 와셔 0건"]
+    basis: ["data/seed/parts.yaml: M8 부품 두 건(볼트 계열). 계열별 건수는 서버가 센 값의 나열이다"]
+
+  - id: family-spaced-name
+    questions: ["체결 부품 중에 M8인 것 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_search, args: {class_code: 체결 부품, criteria: [{property: 규격, value: M8}]}}]}
+    expect:
+      skill_ids: [part_search]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000003", "Fastener"]
+      facts_absent: ["P-00000000002"]
+    basis: ["클래스 이름은 공백을 무시해 맞추고, 속성 이름은 '나사 규격'의 일부('규격')로 하나만 가리키면 그 속성이다"]
+
+  - id: family-range-skips-other-families
+    questions: ["부품 중에 길이가 20에서 40 사이인 것 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_search, args: {class_code: 부품, criteria: [{property: 길이, min: "20", max: "40", unit: mm}]}}]}
+    expect:
+      skill_ids: [part_search]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000002", "P-00000000003", "볼트 3건", "너트 · 와셔"]
+    basis: ["data/seed/parts.yaml: 볼트 길이 30·40·25 mm가 모두 20~40 사이", "길이는 볼트 계열에만 있는 속성이라 너트·와셔 계열은 이 조건을 쓸 수 없어 제외한 분류로 알린다"]
+
+  - id: family-list-by-name
+    questions: ["체결부품 목록 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: parts_list, args: {class_code: 체결부품}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["P-00000000001", "P-00000000002", "P-00000000003", "볼트 3건 · 너트 0건 · 와셔 0건"]
+      links: [{screen: parts, query: {class: Fastener}}]
+      navigate: true
+    basis: ["분류 이름은 공백을 무시해 코드 Fastener로 풀고, 클래스 필터(하위 포함)가 걸린 부품 목록으로 이동한다"]

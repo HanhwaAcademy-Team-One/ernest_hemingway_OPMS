@@ -10,7 +10,7 @@ import type { CandidateInfo, DocumentPage, DocumentView, ReviewQueuePage as Queu
 import ReviewPage from '../pages/ReviewPage';
 import QueueView from '../pages/status/QueueView';
 import StatusPage from '../pages/StatusPage';
-import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Reply } from './fetchStub';
+import { TEST_REVIEWER, draftOf, example, presetReviewer, stubApi, type Reply, statusCounts } from './fetchStub';
 
 const multi = example<DocumentView>('DocumentView.multi_candidate');
 const info = multi.candidate as CandidateInfo;
@@ -56,6 +56,7 @@ describe('문서 현황의 후보 표시', () => {
     const posts: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       const path = url.replace(/^\/api\/v1/, '');
+      if (path === '/stats/status-counts') return json(statusCounts());
       if (init?.method === 'POST') {
         posts.push(path);
         await held; // 첫 요청을 붙잡아 '시작 중' 상태를 유지한다

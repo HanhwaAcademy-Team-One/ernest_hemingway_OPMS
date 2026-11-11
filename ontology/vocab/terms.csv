@@ -66,3 +66,16 @@ concept,CarbonSteel,Carbon steel,en
 concept,SS400,SS41,en
 concept,ZincChromate,황색아연도금,ko
 concept,ZincChromate,황색크로메이트,ko
+property,threadDirection,나사방향,ko
+property,threadDirection,Hand of thread,en
+concept,RightHand,우나사,ko
+concept,RightHand,오른 나사,ko
+concept,RightHand,RH,en
+concept,RightHand,Right hand,en
+concept,RightHand,Right-hand thread,en
+concept,LeftHand,좌나사,ko
+concept,LeftHand,왼 나사,ko
+concept,LeftHand,역나사,ko
+concept,LeftHand,LH,en
+concept,LeftHand,Left hand,en
+concept,LeftHand,Left-hand thread,en

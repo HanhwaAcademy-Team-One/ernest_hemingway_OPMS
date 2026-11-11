@@ -10,7 +10,22 @@
         "quote": "제품 사양서 · 나비너트"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b5",
+        "quote": "M10"
+      },
+      {
+        "block_id": "b6",
+        "quote": "SUS304"
+      },
+      {
+        "block_id": "b7",
+        "quote": "생지"
+      }
+    ],
     "reason": "품명과 제목이 나비너트다. 날개 폭이 적혀 있다.",
+    "states_part_values": true,
     "class_code": "WingNut",
     "distinguishing_found": [],
     "competing": []
@@ -64,6 +79,17 @@
         },
         {
           "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "threadDirection",
           "presence": "not_found",
           "value": null,
           "unit": null,

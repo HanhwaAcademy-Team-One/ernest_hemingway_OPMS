@@ -11,7 +11,7 @@ from registry.ontology.rules import max_warn
 from tests.ontology_util import BASE, compile_dir, copy_fixture, edit_yaml
 
 BOLT = {"threadSize": "M10", "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70",
-        "pitch": 1.5}
+        "pitch": 1.5, "threadDirection": "RightHand"}  # 나사 방향은 필수(KAN-126)
 SPEC = max_warn.Spec(id="r", type="max_warn", applies_to="Bolt", severity="warning", message="m", prop="length",
                      max=300)
 
@@ -54,6 +54,6 @@ def test_rule_is_inherited_by_bolt_leaves() -> None:
 
 def test_unknown_prop_is_a_compile_error(tmp_path: Path) -> None:
     src = copy_fixture(tmp_path / "ontology")
-    edit_yaml(src / "rules.yaml", lambda d: d["rules"][-1].__setitem__("prop", "noSuchProp"))
+    edit_yaml(src / "rules.yaml", lambda d: next(r for r in d["rules"] if r["id"] == "length_over_300").__setitem__("prop", "noSuchProp"))
     with pytest.raises(Exception, match="noSuchProp"):
         compile_dir(src)

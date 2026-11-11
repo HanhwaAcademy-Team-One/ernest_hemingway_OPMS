@@ -46,7 +46,7 @@ describe('검토 대기 탭·개수(D13)', () => {
 
   it('주소의 매개변수를 첫 요청에 그대로 보낸다(새로 고쳐도 남는다). 예전 주소의 supplier는 싣지 않는다(KAN-114)', async () => {
     const calls = await renderQueue([pageOf([linkDoc])], '/review?tab=approvable&group=link_required&class=Bolt&supplier=SupplierB&order=newest&page=2');
-    expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required&class=Bolt&order=newest&page=2');
+    expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required&class=Bolt&order=newest&page=2&size=25');
     expect(await screen.findByRole('tab', { name: /^승인 가능/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('정렬')).toHaveValue('newest');
   });
@@ -54,7 +54,7 @@ describe('검토 대기 탭·개수(D13)', () => {
   it('탭을 바꾸면 tab을 보내고 묶음을 풀고 1쪽으로 간다', async () => {
     const calls = await renderQueue([pageOf(base.items)], '/review?group=blocked&page=3');
     await userEvent.click(await screen.findByRole('tab', { name: /^조치 필요/ }));
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=needs_action'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=needs_action&size=25'));
   });
 });
 
@@ -77,11 +77,11 @@ describe('묶음(D11)', () => {
   it('소제목을 누르면 그 묶음만 요청하고(탭은 그대로), 묶음 드롭다운의 전체로 되돌린다', async () => {
     const calls = await renderQueue([pageOf(base.items)], '/review?tab=approvable');
     await userEvent.click(await screen.findByRole('button', { name: /^기존 품번 연결 필요/ }));
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&group=link_required&size=25'));
     expect(screen.getByLabelText('묶음')).toHaveValue('link_required');
     expect(screen.queryByRole('button', { name: '묶음 해제' })).toBeNull();
     await userEvent.selectOptions(screen.getByLabelText('묶음'), '');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=approvable'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?tab=approvable&size=25'));
   });
 
   it('묶음 드롭다운은 counts의 개수를 보이고, 고르면 탭을 전체로 두고 1쪽부터 그 묶음만 요청한다', async () => {
@@ -91,7 +91,7 @@ describe('묶음(D11)', () => {
     const options = within(screen.getByLabelText('묶음')).getAllByRole('option').map((o) => o.textContent);
     expect(options).toEqual(['전체', '클래스 지정 필요 (2)', '오류 해결 필요 (17)', '저장분 반영 필요 (0)', '에이전트 승인 (0)', '기존 품번 연결 필요 (4)', '승인 가능 (31)']);
     await userEvent.selectOptions(screen.getByLabelText('묶음'), 'blocked');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?group=blocked'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?group=blocked&size=25'));
     expect(screen.getByRole('tab', { name: /^전체/ })).toHaveAttribute('aria-selected', 'true');
   });
 
@@ -219,11 +219,11 @@ describe('필터·정렬', () => {
     const user = userEvent.setup();
     await screen.findByRole('option', { name: /볼트 \(Bolt\)/ });
     await user.selectOptions(screen.getByLabelText('클래스'), 'Bolt');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt&size=25'));
     await user.selectOptions(screen.getByLabelText('정렬'), 'newest');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt&order=newest'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?class=Bolt&order=newest&size=25'));
     await user.selectOptions(screen.getByLabelText('클래스'), '');
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?order=newest'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?order=newest&size=25'));
   });
 
   it('필터는 묶음·클래스·정렬이고 협력사 필터가 없다(KAN-114)', async () => {
@@ -259,7 +259,7 @@ describe('쪽 나눔·빈 상태·오류', () => {
     expect(nav.getByText('1 / 3')).toBeInTheDocument();
     expect(nav.getByRole('button', { name: '이전' })).toBeDisabled();
     await userEvent.click(nav.getByRole('button', { name: '다음' }));
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?page=2'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?page=2&size=25'));
     expect(await screen.findByText('2 / 3')).toBeInTheDocument();
   });
 
@@ -273,7 +273,7 @@ describe('쪽 나눔·빈 상태·오류', () => {
     const calls = await renderQueue([pageOf([], { total: 0 }, { total: 5 })], '/review?tab=approvable&class=Bolt&order=newest');
     expect(await screen.findByText('조건에 맞는 검토 대기 문서가 없습니다')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '필터 초기화' }));
-    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?order=newest'));
+    await waitFor(() => expect(lastQuery(calls)).toBe('/review-queue?order=newest&size=25'));
   });
 
   it('전체가 0건이면 기존 문구를 보인다', async () => {

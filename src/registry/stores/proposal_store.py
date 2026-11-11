@@ -91,6 +91,8 @@ _DIGEST_COLUMNS = (OntologyProposalRow.draft, OntologyProposalRow.edited, Ontolo
                    OntologyProposalRow.new_codes)
 # list()·_latest_first와 같은 순서: 처음 요청 시각, 같은 초면 proposal_id(ULID)의 역순(db 사소 2)
 _LATEST_ORDER = (OntologyProposalRow.requested_at.desc(), OntologyProposalRow.proposal_id.desc())
+# 자동 시도 실패(KAN-88): 웹 목록(A-33)과 대시보드 건수(A-39)에서 뺀다. 관리자 CLI의 list는 그대로 보인다
+_AUTO_FAILURE = and_(P.status.in_(sorted(REQUEUE_STATUSES)), P.last_requested_by == AUTO_REQUESTER)
 
 
 def _decision(row: OntologyProposalDecisionRow) -> DecisionRecord:
@@ -401,14 +403,18 @@ class SqlProposalStore:
             raise ValueError(f"쪽 범위가 잘못됐다: offset={offset}, limit={limit}")
         if not statuses:
             return [], 0, {}
-        auto_failure = and_(P.status.in_(sorted(REQUEUE_STATUSES)), P.last_requested_by == AUTO_REQUESTER)
-        where = and_(P.status.in_(sorted(statuses)), not_(auto_failure))  # 자동 시도 실패는 웹 목록에 없다(KAN-88)
+        where = and_(P.status.in_(sorted(statuses)), not_(_AUTO_FAILURE))  # 자동 시도 실패는 웹 목록에 없다(KAN-88)
         rows = select(P).options(_SUMMARY_COLUMNS).where(where).order_by(*_LATEST_ORDER).offset(offset).limit(limit)
         with self.ops.read_session() as s:  # 총수·행·마지막 판단이 같은 시점이다(db R1)
             total = int(s.scalar(select(func.count()).select_from(P).where(where)) or 0)
             records = [_summary(row) for row in s.scalars(rows)]
             last = _last_decisions(s, [r.proposal_id for r in records])
         return records, total, last
+
+    def count_by_status(self) -> dict[ProposalStatus, int]:
+        query = select(P.status, func.count()).select_from(P).where(not_(_AUTO_FAILURE)).group_by(P.status)
+        with self.ops.read_session() as s:
+            return {status: int(n) for status, n in s.execute(query).all()}
 
     def decision_audit(self, waiting_limit: int) -> DecisionAudit:
         if waiting_limit < 0:

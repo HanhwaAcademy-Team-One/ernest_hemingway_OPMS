@@ -17,6 +17,7 @@ from registry.context import RegistryContext
 from registry.graph import NODES, build_graph
 from registry.llm.client import CallBudget
 from registry.llm.gold_llm import GoldLLM
+from registry.nodes.map_class import MappingFailed
 from registry.ontology.source import FileOntologySource
 from registry.parsing.base import build_parsers
 from registry.service import start_run
@@ -80,6 +81,9 @@ def test_each_node_run_calls_the_llm_at_most_once(stem: str, tmp_path: Path) -> 
     try:
         start_run(graph, ctx, SPEC_DIR / gold["source"], supplier=gold["inputs"]["supplier"],
                   supplier_part_no=gold["inputs"]["supplier_part_no"])
+    except MappingFailed:  # 실패로 끝나는 사양서(KAN-119)만 허용한다. 그 노드 실행의 호출 수도 아래에서 센다
+        if "failure" not in gold["checkpoints"]["llm"]:
+            raise
     finally:
         ops.close()
     assert counter.visits, "노드가 돌지 않았다"

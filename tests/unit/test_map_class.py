@@ -6,14 +6,20 @@ import dataclasses
 import uuid
 from typing import Any
 
+import pytest
 from langgraph.runtime import ExecutionInfo, Runtime
 
 from registry.config import PROJECT_ROOT
 from registry.context import RegistryContext, require
+from registry.ids import new_ulid
+from registry.llm.client import prompt_versions
 from registry.llm.schemas import ClassMappingOutput, DistinguishingEvidence, Quote
-from registry.nodes.map_class import map_class
+from registry.nodes.map_class import NOT_A_SPEC, MappingFailed, map_class
+from registry.retry import is_transient
+from registry.stores.ops_repo import ReviewTaskRow
 from registry.state import Block
 from tests.fakes import FakeLLM
+from tests.job_util import review as job_review
 from tests.ontology_util import BASE
 
 SPEC_04 = PROJECT_ROOT / "data" / "specs" / "spec_04_flange_inch.md"
@@ -26,7 +32,8 @@ def block(text: str, block_id: str = "b1") -> Block:
 def output(class_code: str | None, *, quotes: list[tuple[str, str]] = (), flange: tuple[str, str] | None = None,
            competing: list[str] = ()) -> ClassMappingOutput:
     return ClassMappingOutput(
-        evidence=[Quote(block_id=b, quote=q) for b, q in quotes], reason="테스트", class_code=class_code,
+        evidence=[Quote(block_id=b, quote=q) for b, q in quotes], value_evidence=[], reason="테스트", states_part_values=True,
+        class_code=class_code,
         distinguishing_found=[DistinguishingEvidence(prop_key="flangeDiameter", quote=Quote(block_id=flange[0], quote=flange[1]))]
         if flange else [], competing=list(competing))
 
@@ -154,3 +161,95 @@ def test_quotes_from_common_blocks_are_valid_evidence(ctx: RegistryContext) -> N
     bad, _ = run(ctx, [COMMON, own], output("HexFlangeBolt", flange=("c1", "플랜지 지름 99mm")), common_block_ids=["c1"])
     assert good["class_signals"]["distinguishing_ok"] is True
     assert bad["class_signals"]["distinguishing_ok"] is False
+
+
+# ---------------------------------------------------------------- 사양서가 아닌 문서(KAN-119)
+
+NOT_A_SPEC_TEXT = "4분기 납기 일정 및 견적 요청 안내"
+
+
+def non_spec_output(*, states: bool = False, class_code: str | None = None, value: list[tuple[str, str]] = (),
+                    reason: str = "납기 안내문이며 부품 사양이 없다.") -> ClassMappingOutput:
+    return ClassMappingOutput(evidence=[], value_evidence=[Quote(block_id=b, quote=q) for b, q in value], reason=reason,
+                              states_part_values=states, class_code=class_code, distinguishing_found=[], competing=[])
+
+
+def with_switch(ctx: RegistryContext, enabled: bool) -> RegistryContext:
+    settings = require(ctx.settings, "settings")
+    mapping = settings.mapping.model_copy(update={"fail_non_spec": enabled})
+    return dataclasses.replace(ctx, settings=settings.model_copy(update={"mapping": mapping}))
+
+
+def test_non_spec_document_fails_with_reason(ctx: RegistryContext) -> None:
+    with pytest.raises(MappingFailed) as raised:
+        run(ctx, [block(NOT_A_SPEC_TEXT)], non_spec_output())
+    assert str(raised.value) == f"{NOT_A_SPEC}. LLM 판단: 납기 안내문이며 부품 사양이 없다."
+
+
+@pytest.mark.parametrize(("case", "out"), [
+    ("LLM이 값 있음", non_spec_output(states=True, value=[("b1", "M8")])),
+    ("값 있음이지만 인용이 원문에 없다", non_spec_output(states=True, value=[("b1", "M99")])),
+    ("값 없음이지만 원문에서 확인된 값 인용이 있다(모순)", non_spec_output(states=False, value=[("b1", "M8")])),
+    ("값 없음이지만 클래스가 골라졌다", non_spec_output(states=False, class_code="HexBolt")),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_anything_short_of_all_conditions_goes_to_review_as_before(ctx: RegistryContext, case: str,
+                                                                    out: ClassMappingOutput) -> None:
+    result, _ = run(ctx, [block("육각볼트 M8")], out)
+    assert "class_code" in result, case
+
+
+def test_value_present_but_class_missing_still_reaches_review(ctx: RegistryContext) -> None:
+    """후보에 없는 부품의 사양서(예: spec_11 스프링핀)는 값이 있으므로 실패하지 않고 클래스 없음 검토로 간다."""
+    result, _ = run(ctx, [block("품명=스프링핀 | 재질=SUS420J2")], non_spec_output(states=True, value=[("b1", "SUS420J2")]))
+    assert result["class_code"] is None and result["class_confidence"] == 0.0
+    assert [i["code"] for i in result["issues_by_stage"]["map_class"]] == ["low_confidence"]
+
+
+def test_unverified_states_false_is_a_failure_even_with_unverifiable_quote(ctx: RegistryContext) -> None:
+    """값 없음이라 답하고 인용이 원문에 없으면(확인된 인용 없음) 조건을 모두 만족한다."""
+    with pytest.raises(MappingFailed):
+        run(ctx, [block(NOT_A_SPEC_TEXT)], non_spec_output(states=False, value=[("b1", "M99")]))
+
+
+def test_switch_off_keeps_the_old_behaviour(ctx: RegistryContext) -> None:
+    result, _ = run(with_switch(ctx, False), [block(NOT_A_SPEC_TEXT)], non_spec_output())
+    assert result["class_code"] is None
+    assert [i["code"] for i in result["issues_by_stage"]["map_class"]] == ["low_confidence"]
+
+
+def test_reason_is_squashed_and_capped(ctx: RegistryContext) -> None:
+    cap = require(ctx.settings, "settings").mapping.non_spec_reason_max_chars
+    with pytest.raises(MappingFailed) as raised:
+        run(ctx, [block(NOT_A_SPEC_TEXT)], non_spec_output(reason="가\n\n나 " + "다" * (cap + 50)))
+    message = str(raised.value)
+    assert message.startswith(f"{NOT_A_SPEC}. LLM 판단: 가 나 ") and message.endswith("…") and "\n" not in message
+    assert len(message) == len(f"{NOT_A_SPEC}. LLM 판단: ") + cap + 1
+
+
+def test_empty_llm_reason_leaves_only_the_fixed_phrase(ctx: RegistryContext) -> None:
+    with pytest.raises(MappingFailed) as raised:
+        run(ctx, [block(NOT_A_SPEC_TEXT)], non_spec_output(reason="  "))
+    assert str(raised.value) == NOT_A_SPEC
+
+
+def test_failure_is_not_retried_by_the_node_policy() -> None:
+    assert not is_transient(MappingFailed(NOT_A_SPEC))
+
+
+def test_failure_records_model_and_prompt_versions_on_the_review_task(ctx: RegistryContext) -> None:
+    ops = require(ctx.ops, "ops")
+    review_id = job_review(ops)
+    with pytest.raises(MappingFailed):
+        run(ctx, [block(NOT_A_SPEC_TEXT)], non_spec_output(), review_id=review_id)
+    with ops.read_session() as s:  # 모델·프롬프트 버전은 OpsRepo의 읽기 기록(ReviewTaskRecord)에 없어 행을 직접 읽는다
+        row = s.get(ReviewTaskRow, review_id)
+        assert row is not None
+        assert row.model == require(ctx.settings, "settings").LLM_MODEL and row.ontology_version == BASE.version
+        assert row.prompt_versions == prompt_versions() and row.prompt_versions["class_mapping"] == "0.4.0"
+        assert row.status == "processing"  # 상태는 노드가 아니라 service._drive가 failed로 바꾼다
+
+
+def test_failure_without_a_review_task_writes_nothing_and_still_raises(ctx: RegistryContext) -> None:
+    """운영 DB에 검토 건이 없는 실행(Studio)은 기록을 건너뛰고 예외만 올린다."""
+    with pytest.raises(MappingFailed):
+        run(ctx, [block(NOT_A_SPEC_TEXT)], non_spec_output(), review_id=new_ulid())

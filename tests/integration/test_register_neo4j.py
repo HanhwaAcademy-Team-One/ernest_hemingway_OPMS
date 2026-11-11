@@ -158,7 +158,7 @@ def env(seeded: Neo4jClient, ctx: RegistryContext) -> Env:
 
 
 B10234_VALUES = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
-                 "strengthGrade": "A2-70", "pitch": 1.25}
+                 "strengthGrade": "A2-70", "pitch": 1.25, "threadDirection": "RightHand"}  # 정식 시드에 나사 방향(KAN-126)
 
 
 # ---------------------------------------------------------------------------- e2e(gold LLM)
@@ -209,8 +209,10 @@ def test_e2e_spec06_set_class_then_new_part(env: Env) -> None:
     assert flow.status == "registered" and flow.part_no() == "P-00000000004"
 
 
-def test_e2e_spec07_reject(env: Env) -> None:
-    flow = env.flow("spec_07_not_a_part").resume("reject", reject_reason="NOT_PART")
+def test_e2e_classless_spec_reject(env: Env) -> None:
+    """클래스 없음 → 사람이 반려 → rejected. 반려는 사람의 결정이라 부품 사양이 있는 spec_11(스프링핀)로 본다(사유 OTHER).
+    사양서가 아닌 spec_07은 KAN-119부터 map_class에서 실패해 검토에 오지 않는다."""
+    flow = env.flow("spec_11_spring_pin").resume("reject", reject_reason="OTHER")
     assert flow.status == "rejected"
     assert_review_parts(env.client)
     assert one(env.client, "MATCH (r:PartReservation {origin: 'review'}) RETURN count(r)") == 0  # 시드 예약만 있다

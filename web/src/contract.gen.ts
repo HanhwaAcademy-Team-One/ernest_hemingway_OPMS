@@ -46,6 +46,9 @@ export interface RegistryApi {
   OntologyProposalPage?: OntologyProposalPage;
   SplitProposalView?: SplitProposalView;
   ChatAskOut?: ChatAskOut;
+  StatusCountsView?: StatusCountsView;
+  RejectReasonStatsView?: RejectReasonStatsView;
+  AgentStatsView?: AgentStatsView;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -235,6 +238,7 @@ export interface ChatAskIn {
    * @maxItems 3
    */
   history?: [] | [ChatTurnIn] | [ChatTurnIn, ChatTurnIn] | [ChatTurnIn, ChatTurnIn, ChatTurnIn];
+  context?: ChatContextIn | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -264,6 +268,14 @@ export interface ChatTurnIn {
 export interface ChatReference {
   kind: "part" | "review" | "document" | "proposal" | "ontology_version";
   value: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ChatContextIn".
+ */
+export interface ChatContextIn {
+  screen: "review" | "document" | "document_split" | "part" | "ontology_version" | "ontology_proposal";
+  id: string;
 }
 /**
  * POST /api/auth/login 본문.
@@ -1853,6 +1865,7 @@ export interface ChatLink {
  */
 export interface ChatLinkTarget {
   screen:
+    | "upload"
     | "review_queue"
     | "review"
     | "documents"
@@ -1864,6 +1877,13 @@ export interface ChatLinkTarget {
     | "ontology_proposals"
     | "ontology_proposal";
   id: string | null;
+  query: {
+    /**
+     * This interface was referenced by `undefined`'s JSON-Schema definition
+     * via the `patternProperty` "^[a-z_]{1,16}$".
+     */
+    [k: string]: string;
+  } | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -1885,4 +1905,131 @@ export interface ChatSource {
 export interface ChatWarning {
   code: "NON_PRODUCTION_DATA" | "TRUNCATED_RESULT" | "PARTIAL_FAILURE" | "STALE_GUIDE";
   message: string;
+}
+/**
+ * A-39. 대시보드의 문서·온톨로지 제안 상태별 건수. 화면은 이 값을 그대로 그린다(상태별 목록 total과 같은 셈).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "StatusCountsView".
+ */
+export interface StatusCountsView {
+  documents: DocStatusCounts;
+  proposals: ProposalStatusCounts;
+  counted_at: string;
+}
+/**
+ * 검토 건 기준(A-11과 같은 행). items는 DocStatus 순서이고 0건인 상태도 있다. total = items의 합.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "DocStatusCounts".
+ */
+export interface DocStatusCounts {
+  total: number;
+  items: DocStatusCount[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "DocStatusCount".
+ */
+export interface DocStatusCount {
+  status: "uploaded" | "processing" | "in_review" | "needs_review" | "registered" | "rejected" | "failed";
+  count: number;
+}
+/**
+ * A-33과 같은 행(자동 시도 실패는 빠진다, KAN-88). items는 ProposalStatus 순서이고 0건인 상태도 있다. total = items의 합.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalStatusCounts".
+ */
+export interface ProposalStatusCounts {
+  total: number;
+  items: ProposalStatusCount[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "ProposalStatusCount".
+ */
+export interface ProposalStatusCount {
+  status:
+    | "queued"
+    | "running"
+    | "failed"
+    | "draft"
+    | "invalid"
+    | "accepted"
+    | "declined"
+    | "approved"
+    | "applied"
+    | "rejected"
+    | "superseded";
+  count: number;
+}
+/**
+ * A-40. 지금 rejected인 검토 건의 마지막 반려를 사유별로 센다. items는 RejectReason 순서이고 0건도 있다.
+ * total = items의 합 + unknown. recent는 반려 결정 시각이 최근 recent_days일 안인 건만이다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RejectReasonStatsView".
+ */
+export interface RejectReasonStatsView {
+  period: "all" | "recent";
+  recent_days: number;
+  total: number;
+  items: RejectReasonCount[];
+  unknown: number;
+  counted_at: string;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "RejectReasonCount".
+ */
+export interface RejectReasonCount {
+  reason: "KEY_PROPERTY_GAP" | "LOW_QUALITY" | "NOT_PART" | "DUPLICATE_DOC" | "OTHER";
+  count: number;
+}
+/**
+ * A-41. 현재 성능(전체 누적)과 시기별 자동 승인 비율. 기간은 첫 라운드 판정 시각(review_payload.created_at)으로 나눈다.
+ * 판정은 저장하지 않고 지금 규칙(rule_version)으로 다시 계산하므로 규칙이 바뀌면 지난 기간 값도 바뀐다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentStatsView".
+ */
+export interface AgentStatsView {
+  rule_version: string;
+  current: AgentCurrentStats;
+  weekly: AgentTrendPoint[];
+  monthly: AgentTrendPoint[];
+  counted_at: string;
+}
+/**
+ * A-41 전체 누적. `registry agent report`와 같은 셈(agent_report.compare, 첫 라운드 payload를 지금 규칙으로 다시 판정).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentCurrentStats".
+ */
+export interface AgentCurrentStats {
+  judged_total: number;
+  judged_new: number;
+  judged_link: number;
+  judged_human: number;
+  auto_approval_rate: number | null;
+  match: number;
+  serious_mismatch: number;
+  note: number;
+  auto_registered: number;
+  approved_pending: number;
+  match_rate: number | null;
+  human_ok: number;
+  missed: number;
+  human_pending: number;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "AgentTrendPoint".
+ */
+export interface AgentTrendPoint {
+  period_start: string;
+  judged: number;
+  agent_approved: number;
+  auto_approval_rate: number | null;
 }

@@ -1,4 +1,6 @@
 # 챗봇(KAN-110, D33) 처음 정한 값이다. 운영하며 평가 결과로 조정한다.
+agent_name: 마놀리            # 챗봇 에이전트 이름(1~20자). 인사·자기소개·프롬프트가 읽는다. 웹 상수(chatBrand.ts)와 같아야 한다(시험이 맞춰 본다)
+timezone: Asia/Seoul          # 날짜 질문("어제"·"지난주")의 현지 날짜 경계. IANA 시간대 이름. 서버 시각은 UTC이고 이 시간대의 0시를 경계로 비교한다
 enabled: true                 # 끄는 스위치. 기본 켜짐
 environment: development      # development | evaluation | production. 운영 배포에서 production으로 바꾼다
 model:
@@ -8,6 +10,12 @@ call:
   max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
   plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
   answer_max_chars: 800
+  answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
+  answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
+  navigate_preview_facts: 1   # 바로 이동하는 답('보여줘')이 나열하는 사실의 수. 이동한 화면이 상세를 보이므로 한두 줄로 줄인다
+  navigate_preview_rows: 3    # 바로 이동하는 답이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
+  answer_detail_max_chars: 2400  # 코드가 조립하는 상세 양식(짝 부품 등 SkillResult.detail)의 글자 수 상한(KAN-130 S9). 넘으면 뒤쪽 블록을 통째로 빼고 '나머지는 화면에서 확인해 주세요' 한 줄을 붙인다. 웹 대화 기록의 답 길이 상한(4000자) 안에 머리말·안내 줄까지 들어가게 3000 이하
+  suggestion_count: 3         # 범위 밖·모호·인사 답이 보여 주는 예시 질문 수(스킬 등록 순서에서 앞쪽부터, 질문과 겹치면 건너뜀)
 executor:
   max_concurrency: 4          # 동시에 처리하는 질문 수(전용 스레드 풀 크기)
   queue_size: 8               # 기다리는 질문 수. 넘으면 CHAT_BUSY
@@ -19,6 +27,19 @@ skills:
   default_max_rows: 20
   default_timeout_seconds: 5
   default_cache_ttl_seconds: 0
+  filter_scan_rows: 400       # review_queue가 조건(제안 상태·중복 후보 등)을 코드로 걸러 내려고 읽는 행 수 상한. 넘으면 일부만 조회했다고 알린다
+  history_scan_reviews: 1000  # review_activity가 결과(outcome) 조건을 가리려고 따져 보는 결정 건수 상한(최신 결정부터). 결과는 유도값이라 SQL로 못 거른다. 넘으면 최신 N건 안에서만 찾았다고 알린다. outcome 조건이 없으면 쓰이지 않는다(KAN-130 S2. 키 이름은 service.py 배선을 두려고 유지)
+  relation_max_depth: 5       # ontology_relations가 관계를 따라가는 단계 수 상한. 질문이 더 깊게 요청해도 이 값으로 줄인다
+  relation_max_nodes: 500     # ontology_relations가 한 번에 훑는 항목(노드) 수 상한. 넘으면 탐색을 멈추고 한도에 닿았다고 알린다
+  compare_max_parts: 6        # part_compare가 한 번에 견주는 품번 수 상한(2개 이상). 넘으면 한 번에 N개까지라고 알리고 읽지 않는다. 계약·스킬 인자 상한 이하
+  batch_max_parts: 20         # 부품 일괄 읽기(parts_batch) 한 번에 읽는 품번 수 상한. compare_max_parts 이상이어야 한다
+  extreme_max_limit: 10       # part_extreme이 한 번에 찾는 부품 수(상위 N개) 상한. 넘으면 N개까지라고 알리고 읽지 않는다(KAN-130 S5). 스킬 인자 상한(100) 이하
+  mates_scan_parts: 100       # part_mates가 상대 분류(너트·와셔)마다 짝인지 판정하려고 읽는 후보 부품 수 상한. 넘으면 앞쪽만 판정했다고 알린다(KAN-130 S7). 검색 한 쪽의 크기 상한(200) 이하
+  mates_max_shown: 10         # part_mates가 상대 분류마다 보여 주는 맞는 부품 수 상한(인자 limit의 기본이자 최대). 스킬 인자 상한(50) 이하
+  mates_overview_specs: 3     # part_mates 개관 모드(기준 부품 없이 "짝이 있을까?"를 물을 때)가 살펴보고 보여 주는 규격(blocking 값) 수 상한. 규격 하나마다 양쪽 분류의 부품을 읽어 판정하므로 읽기 횟수를 이 값으로 묶는다. mates_max_shown 이하(KAN-130 S9)
+  mates_overview_items: 3     # 개관 모드가 규격 하나에서 분류마다 보여 주는 부품 수 상한(나머지는 '외 N건'). 규격 섹션이 3개 안팎이라 상세 양식 상한(answer_detail_max_chars) 안에 들게 작게 둔다. mates_max_shown 이하
+  supplier_names: false       # supplier_stats가 협력사 이름을 보여 줄지(KAN-130). false면 협력사 코드(SupplierA 등)만 보인다. 협력사 품번 값은 이 값과 상관없이 싣지 않는다(원칙 16). 노출 범위는 권한 단계(U7)에서 다시 정한다
+  quote_max_chars: 200        # review_outcome이 사람이 적은 글(반려 메모)·문서에서 온 문장(실패 사유·파일명)을 사실에 싣는 글자 수 상한. 넘으면 자르고 …을 붙인다
 tracing:
   enabled: true               # LANGSMITH_TRACING 환경변수가 꺼져 있으면 기록하지 않는다
   project: parts-registry-chat

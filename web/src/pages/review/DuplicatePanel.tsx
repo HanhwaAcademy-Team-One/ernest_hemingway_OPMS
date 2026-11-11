@@ -24,6 +24,27 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
 
   return (
     <section className="rounded-panel bg-surface-container-lowest p-space-md border border-glass-edge shadow-glass flex flex-col gap-space-md" aria-label="중복 후보">
+      <div className="flex flex-col sm:flex-row items-stretch gap-space-md">
+        <label className={`flex-1 flex items-center gap-space-sm p-space-sm rounded-xl transition-colors ${confirmed ? 'opacity-50 cursor-not-allowed bg-surface' : 'cursor-pointer'} ${choice.kind === 'new' ? 'bg-surface-container ring-[1.5px] ring-primary' : 'bg-surface hover:bg-surface-container'}`}>
+          <input type="radio" name="dup-choice" aria-label="신규 등록" checked={choice.kind === 'new'} disabled={disabled || confirmed}
+            onChange={() => onChoice({ kind: 'new' })} className="w-4 h-4 accent-primary" />
+          <span className="flex flex-col">
+            <span className="font-body-md-bold text-body-md-bold text-on-surface">신규 등록</span>
+            <span className="font-label-sm text-label-sm text-on-surface-variant">
+              {confirmed ? '확정 중복 후보가 있어 신규 등록할 수 없습니다. 연결하거나 반려하세요' : '새 품번을 발급합니다'}
+            </span>
+          </span>
+        </label>
+        <button type="button" onClick={onReject} disabled={disabled}
+          className="flex-1 flex items-center gap-space-sm p-space-sm rounded-xl bg-surface hover:bg-status-err-soft text-left transition-colors disabled:opacity-40">
+          <Icon name="block" className="text-status-err" />
+          <span className="flex flex-col">
+            <span className="font-body-md-bold text-body-md-bold text-on-surface">반려</span>
+            <span className="font-label-sm text-label-sm text-on-surface-variant">핵심 속성은 같지만 다른 부품이면 반려하고 사유를 남깁니다</span>
+          </span>
+        </button>
+      </div>
+
       <div className="flex items-center gap-space-sm">
         <span className="w-7 h-7 rounded-full bg-status-review/15 flex items-center justify-center text-status-review"><Icon name="find_replace" /></span>
         <div className="flex flex-col">
@@ -92,27 +113,6 @@ export default function DuplicatePanel({ draft, choice, acceptConflicts, disable
           )}
         </div>
       ))}
-
-      <div className="flex flex-col sm:flex-row items-stretch gap-space-md pt-space-xs">
-        <label className={`flex-1 flex items-center gap-space-sm p-space-sm rounded-xl transition-colors ${confirmed ? 'opacity-50 cursor-not-allowed bg-surface' : 'cursor-pointer'} ${choice.kind === 'new' ? 'bg-surface-container ring-[1.5px] ring-primary' : 'bg-surface hover:bg-surface-container'}`}>
-          <input type="radio" name="dup-choice" aria-label="신규 등록" checked={choice.kind === 'new'} disabled={disabled || confirmed}
-            onChange={() => onChoice({ kind: 'new' })} className="w-4 h-4 accent-primary" />
-          <span className="flex flex-col">
-            <span className="font-body-md-bold text-body-md-bold text-on-surface">신규 등록</span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant">
-              {confirmed ? '확정 중복 후보가 있어 신규 등록할 수 없습니다. 연결하거나 반려하세요' : '새 품번을 발급합니다'}
-            </span>
-          </span>
-        </label>
-        <button type="button" onClick={onReject} disabled={disabled}
-          className="flex-1 flex items-center gap-space-sm p-space-sm rounded-xl bg-surface hover:bg-status-err-soft text-left transition-colors disabled:opacity-40">
-          <Icon name="block" className="text-status-err" />
-          <span className="flex flex-col">
-            <span className="font-body-md-bold text-body-md-bold text-on-surface">반려</span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant">핵심 속성은 같지만 다른 부품이면 반려하고 사유를 남깁니다</span>
-          </span>
-        </button>
-      </div>
     </section>
   );
 }

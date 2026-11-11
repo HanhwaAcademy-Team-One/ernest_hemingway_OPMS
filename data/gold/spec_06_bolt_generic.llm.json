@@ -6,7 +6,22 @@
         "quote": "볼트 M8×20"
       }
     ],
+    "value_evidence": [
+      {
+        "block_id": "b3",
+        "quote": "M8×20"
+      },
+      {
+        "block_id": "b3",
+        "quote": "SUS304"
+      },
+      {
+        "block_id": "b3",
+        "quote": "A2-70"
+      }
+    ],
     "reason": "품명이 '볼트'뿐이라 머리 형상은 적혀 있지 않다. 일반 미터 볼트 규격 표기라 육각볼트로 본다.",
+    "states_part_values": true,
     "class_code": "HexBolt",
     "distinguishing_found": [],
     "competing": []
@@ -60,6 +75,17 @@
         },
         {
           "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "threadDirection",
           "presence": "not_found",
           "value": null,
           "unit": null,

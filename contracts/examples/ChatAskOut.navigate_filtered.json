@@ -1,0 +1,60 @@
+{
+  "answer": "오류 해결 필요 건이 3건이에요.\n\n해당 목록 화면으로 이동할게요.",
+  "answer_source_ids": [
+    "registry_state:review_queue"
+  ],
+  "outcome": "found",
+  "skill_ids": [
+    "review_queue"
+  ],
+  "facts": [
+    {
+      "label": "조건에 맞는 검토 건 수",
+      "value": {
+        "value": 3,
+        "source_ids": [
+          "registry_state:review_queue"
+        ]
+      }
+    }
+  ],
+  "tables": [],
+  "references": [
+    {
+      "kind": "review",
+      "value": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+    }
+  ],
+  "links": [
+    {
+      "label": "오류 해결 필요 건 보기",
+      "target": {
+        "screen": "review_queue",
+        "id": null,
+        "query": {
+          "group": "blocked"
+        }
+      }
+    }
+  ],
+  "navigate": {
+    "screen": "review_queue",
+    "id": null,
+    "query": {
+      "group": "blocked"
+    }
+  },
+  "sources": [
+    {
+      "source_id": "registry_state:review_queue",
+      "kind": "registry_state",
+      "environment": "development",
+      "verification": "server_authoritative",
+      "label": "검토 대기(운영 DB)",
+      "observed_at": "2026-11-10T09:00:00+09:00",
+      "reference": "review_queue"
+    }
+  ],
+  "warnings": [],
+  "environment": "development"
+}

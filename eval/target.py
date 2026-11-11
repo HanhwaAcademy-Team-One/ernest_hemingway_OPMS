@@ -4,6 +4,8 @@
 새 review_id(ULID)로 그래프를 review_mode="auto", register_mode="dry_run"으로 끝까지 돌린다.
 stream_mode=["updates", "values"]로 받아, review 노드의 update가 처음 나타나기 직전의 values(전체 State)를 '첫 검토 시점' 값으로 쓴다.
 updates는 그 단계의 변화분만 주므로 첫 검토 시점의 전체 값(blocks, normalized …)은 values에서만 얻는다.
+사양서가 아니라 map_class가 MappingFailed로 끝난 문서(KAN-119)는 평가 결과로 센다: 예외를 잡아 그때까지의 State로 값을 만들고
+status="failed"와 failed_reason(운영과 같은 "{예외 이름}: {메시지}")을 결과에 더한다. 다른 예외(파싱 실패 등)는 그대로 올린다.
 체크포인터는 어느 쪽이든 InMemorySaver다(평가 thread는 버린다). 평가 PostgreSQL에서는 target끼리 행이 한 DB에 쌓이지만
 review_id가 ULID라 서로 섞이지 않고, 다음 registry eval prepare가 비운다.
 """
@@ -24,6 +26,7 @@ from registry.graph import build_graph
 from registry.ids import new_ulid
 from registry.lifecycle import active_issues
 from registry.llm.client import LLM, CallBudget
+from registry.nodes.map_class import MappingFailed
 from registry.ontology.source import OntologySource
 from registry.parsing.base import build_parsers
 from registry.stores.ops_repo import OpsRepo, SqlOpsRepo
@@ -94,10 +97,14 @@ def run_target(inputs: Mapping[str, Any], deps: TargetDeps) -> dict[str, Any]:
     task = require(ctx.ops, "ops").get_review_task(review_id)
     assert task is not None
     config = service.run_config(ctx, task, inputs.get("supplier"), require(ctx.ontology, "ontology").current_version())
+    failure: dict[str, Any] = {}
     try:
         stream = graph.stream(graph_input, config, context=ctx, stream_mode=["updates", "values"])
         first, final = first_review_values(stream)
+    except MappingFailed as exc:  # 사양서가 아닌 문서: 실패도 평가 결과다. 예외 전까지 합쳐진 State로 값을 만든다
+        first = final = dict(graph.get_state(config).values)
+        failure = {"status": "failed", "failed_reason": f"{type(exc).__name__}: {exc}"}
     finally:
         if owned is not None:
             owned.engine.dispose()  # 임시 SQLite 파일을 닫는다(Windows는 열린 파일을 지우지 못한다)
-    return {**outputs_of(first, final), "review_id": review_id, "ops_db": ops_db}
+    return {**outputs_of(first, final), **failure, "review_id": review_id, "ops_db": ops_db}

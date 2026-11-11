@@ -4,7 +4,10 @@
   스킬의 input_schema로 코드가 검증한다. LLM이 낸 값은 확신도 같은 것을 담지 않는다. 분기는 검증 결과로만 한다.
 - 알 수 없는 skill_id, 인자 검증 실패, 호출 수 초과, intent와 calls의 불일치는 오류 목록을 프롬프트에 붙여 plan_retries번 다시 묻는다.
   그래도 안 되면 PlanFailed다(서비스가 outcome="error" 코드 문장으로 바꾼다).
-- 프롬프트의 변수 블록(질문·최근 대화·카탈로그·이전 오류)은 JSON 배열 문자열로만 넣는다(원칙 16).
+- 화면 컨텍스트(KAN-130): 서버가 존재를 확인한 컨텍스트가 있으면 <context> 블록으로 싣는다. 화면 대상을 받는 스킬 인자의 값이 질문·최근 대화·컨텍스트
+  어디에도 없으면(지시어를 엉뚱한 id로 풀었거나 컨텍스트 없이 지어낸 id) 그 계획은 거절해 다시 묻는다. 끝내 그 이유로만 거절되면(대상이 없는 지시어)
+  실패가 아니라 clarify 계획으로 바꿔 어느 건인지 되묻는다(코드 문장).
+- 프롬프트의 변수 블록(질문·최근 대화·화면 컨텍스트·카탈로그·이전 오류)은 JSON 배열 문자열로만 넣는다(원칙 16).
   최근 대화는 질문·skill_ids·references만 쓴다(앞 답 문장은 받지도 않는다).
 """
 
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -19,7 +23,9 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from registry.chat.context import ResolvedContext, context_items, ungrounded_args
 from registry.chat.llm import call_config, json_array
+from registry.chat.period import today_item
 from registry.chat.settings import ChatSettings
 from registry.chat.skills.registry import SkillRegistry
 from registry.contracts import CHAT_ID_MAX, ChatAskIn
@@ -103,35 +109,66 @@ def history_items(body: ChatAskIn, history_turns: int) -> list[dict[str, object]
              "references": [{"kind": r.kind, "value": r.value} for r in t.references]} for t in turns]
 
 
+def today_items(settings: ChatSettings, now: datetime) -> list[dict[str, str]]:
+    """<today> 블록의 원소: 오늘 날짜(현지)·요일·시간대. 연도 없는 날짜('11월 9일')를 date_from으로 바꿀 때만 쓰고, 날짜 계산은 코드(period.py)가 한다."""
+    return [today_item(now, settings.zone, settings.timezone)]
+
+
 def plan_messages(prompt: Prompt, body: ChatAskIn, registry: SkillRegistry, settings: ChatSettings,
-                  errors: Sequence[str]) -> list[BaseMessage]:
+                  errors: Sequence[str], now: datetime, context: ResolvedContext | None = None) -> list[BaseMessage]:
     return prompt.chat().format_messages(
+        agent_name=settings.agent_name,
         max_skills=settings.call.max_skills_per_question,
         question_json=json_array([{"question": body.question}]),
+        today_json=json_array(today_items(settings, now)),
         history_json=json_array(history_items(body, settings.input.history_turns)),
+        context_json=json_array(context_items(context, registry.ids())),
         catalog_json=json_array(registry.catalog()),
         errors_json=json_array(errors))
 
 
 # ---------------------------------------------------------------------------- 계획 호출
 
+def grounding_errors(plan: ChatPlan, registry: SkillRegistry, body: ChatAskIn, context: ResolvedContext | None) -> list[str]:
+    """구조 검증을 통과한 계획의 화면 대상 id가 근거(질문·최근 대화·컨텍스트)를 가지는지. 호출마다 인자를 스킬 스키마로 읽어 본다."""
+    parsed = [(call.skill_id, registry.get(call.skill_id).spec.input_schema.model_validate_json(call.args_json)) for call in plan.calls]
+    return ungrounded_args(parsed, body, context)
+
+
+def clarify_plan() -> ChatPlan:
+    """대상을 정할 수 없을 때의 계획. 서비스가 되묻는 코드 문장으로 답한다."""
+    return ChatPlan(intent="clarify", calls=[], wants_navigation=False)
+
+
 def plan_question(llm: LLM, registry: SkillRegistry, settings: ChatSettings, body: ChatAskIn, *,
-                  callbacks: Sequence[BaseCallbackHandler] = ()) -> ChatPlan:
+                  callbacks: Sequence[BaseCallbackHandler] = (), now: datetime | None = None,
+                  context: ResolvedContext | None = None) -> ChatPlan:
     """계획을 묻고 검증한다. 검증 실패는 오류 목록을 붙여 plan_retries번 다시 묻고, 끝내 실패하면 PlanFailed.
 
     LLM 호출 자체의 실패(타임아웃·연결·거부)는 그대로 올린다(서비스가 error 응답으로 바꾼다).
+    now는 <today> 블록의 기준 시각이다(서비스의 시계. 없으면 지금). context는 서버가 존재를 확인한 화면 컨텍스트다(없으면 None).
+    마지막 시도가 '근거 없는 대상 id' 때문에만 거절됐으면 PlanFailed 대신 clarify 계획을 돌려준다(어느 건인지 되묻는다).
     """
+    moment = now if now is not None else datetime.now(UTC)
     prompt = load_prompt(PLAN_PROMPT)
     config = call_config("plan", prompt, callbacks)
     errors: list[str] = []
+    only_ungrounded = False
     for attempt in range(settings.call.plan_retries + 1):
-        messages = plan_messages(prompt, body, registry, settings, errors)
+        messages = plan_messages(prompt, body, registry, settings, errors, moment, context)
+        only_ungrounded = False
         try:
             plan = structured(llm, ChatPlan).invoke(messages, config)
             errors = plan_errors(plan, registry, settings.call.max_skills_per_question)
+            if not errors and plan.calls:
+                errors = grounding_errors(plan, registry, body, context)
+                only_ungrounded = bool(errors)
         except (ValidationError, OutputParserException):
             plan, errors = None, ["구조화 출력이 ChatPlan 스키마와 맞지 않습니다"]
         if plan is not None and not errors:
             return unique_calls(plan, registry) if plan.calls else plan
         log.info("챗봇 계획 검증 실패(시도 %d): 오류 %d개", attempt + 1, len(errors))
+    if only_ungrounded:
+        log.info("챗봇 계획이 근거 없는 대상 id로만 거절돼 되묻는다")
+        return clarify_plan()
     raise PlanFailed(errors)
