@@ -19,3 +19,22 @@ tool_requirement,ToolRequired,공구 필요,,true,false
 tool_requirement,ToolFree,공구 불필요,,true,false
 thread_direction,RightHand,오른나사,,true,false
 thread_direction,LeftHand,왼나사,,true,false
+cable_function,Power,전원,,true,false
+cable_function,ToolIO,툴 I/O,,true,false
+cable_function,EtherCAT,EtherCAT,,true,false
+cable_function,RobotLink,로봇 암-컨트롤러 연결,,true,false
+cable_function,PendantLink,티칭 펜던트-컨트롤러 연결,,true,false
+assembly_level,System,시스템,,true,false
+assembly_level,Unit,단위 장비,,true,false
+assembly_level,Module,모듈,,true,false
+assembly_level,Component,단품,,true,false
+assembly_level,StandardPart,규격품,,true,false
+sourcing,Make,자체 제작,,true,false
+sourcing,Buy,구매,,true,false
+process_stage,Procurement,구매,,true,false
+process_stage,Fabrication,가공·제작,,true,false
+process_stage,Finishing,표면처리,,true,false
+process_stage,SubAssembly,모듈 조립,,true,false
+process_stage,FinalAssembly,최종 조립,,true,false
+process_stage,Inspection,검사·시험,,true,false
+process_stage,Packaging,포장,,true,false

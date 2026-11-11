@@ -150,7 +150,7 @@ def test_search_exact_name_ranks_before_partial_and_reports_parent_children_and_
     assert table[0]["상위 클래스"] == "체결 부품 (Fastener)" and table[0]["하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt), 육각구멍붙이볼트 (SocketHeadBolt)"
     f = facts(result)
     assert f["Bolt 등록 부품 수"] == table[0]["등록 부품 수"] == 3 and f["Bolt 정의"] == "머리와 수나사부를 가진 체결 부품"
-    assert f["일치한 클래스 수"] == 6 and f["일치한 속성 수"] == 0 and f["일치한 개념 수"] == 0
+    assert f["일치한 클래스 수"] == 6 and f["일치한 속성 수"] == 2 and f["일치한 개념 수"] == 0  # 속성 둘은 설치 볼트 규격·길이(로봇 장비급, 0.17.0)
     assert source.called("classes") == [{}]
 
 
@@ -190,8 +190,8 @@ def test_search_groups_all_kinds_instead_of_ambiguous() -> None:
     assert result.outcome == "found"
     assert [t.title for t in result.tables] == ["일치한 클래스", "일치한 속성", "일치한 개념"]
     f = facts(result)
-    assert (f["일치한 클래스 수"], f["일치한 속성 수"], f["일치한 개념 수"]) == (6, 1, 1)
-    assert result.headline == "'볼트'와 관련된 항목은 클래스 6개, 속성 1개, 개념 1개예요."
+    assert (f["일치한 클래스 수"], f["일치한 속성 수"], f["일치한 개념 수"]) == (6, 3, 1)  # 가짜 뷰의 속성 하나 + 실제 원본의 설치 볼트 규격·길이(0.17.0)
+    assert result.headline == "'볼트'와 관련된 항목은 클래스 6개, 속성 3개, 개념 1개예요."
 
 
 def test_search_kinds_filter_limits_tables_counts_and_the_empty_reason() -> None:
@@ -238,7 +238,7 @@ def test_search_rows_are_capped_by_max_rows_and_the_next_page_has_the_rest() -> 
     third, _ = run("ontology_search", {"term": "볼트", "page": 3}, max_rows=2)
     assert [r["클래스 코드"] for r in rows(third, "일치한 클래스")] == ["HexFlangeBolt", "SocketHeadBolt"] and not third.tables[0].truncated
     beyond, _ = run("ontology_search", {"term": "볼트", "page": 4}, max_rows=2)
-    assert beyond.outcome == "empty" and "4쪽" in (beyond.reason or "") and "6건" in (beyond.reason or "")
+    assert beyond.outcome == "empty" and "4쪽" in (beyond.reason or "") and "8건" in (beyond.reason or "")  # 클래스 6건 + 속성 2건(설치 볼트 규격·길이, 0.17.0)
 
 
 def test_search_fact_lines_follow_the_preview_limit() -> None:
@@ -319,8 +319,9 @@ def test_rules_class_lookup_by_code_case_label_and_alias() -> None:
 
 
 def test_rules_class_without_properties_says_so() -> None:
-    result, _ = run("ontology_rules", {"class_code": "Fastener"})
-    assert result.outcome == "found" and result.headline == "체결 부품 (Fastener) 클래스에는 속성 규칙이 없어요."
+    # Fastener는 분류 특성 규칙(제작 단위·구매·단계, 0.17.0)이 생겨 규칙 표가 있으므로, 규칙이 하나도 없는 최상위 분류로 본다
+    result, _ = run("ontology_rules", {"class_code": "MechanicalPart"})
+    assert result.outcome == "found" and result.headline == "기계 부품 (MechanicalPart) 클래스에는 속성 규칙이 없어요."
     assert not result.tables and facts(result)["필수 속성"] == "-"
 
 
@@ -393,8 +394,8 @@ def test_rules_property_not_in_class_tells_where_it_exists_and_lists_the_class_p
     result, _ = run("ontology_rules", {"class_code": "HexBolt", "property": "플랜지 지름"})
     assert result.outcome == "empty"
     assert "flangeDiameter" in (result.reason or "") and "이 클래스의 속성은 아니에요" in (result.reason or "") and "threadSize" in (result.reason or "")
-    unknown, _ = run("ontology_rules", {"class_code": "HexBolt", "property": "무게"})
-    assert unknown.outcome == "empty" and "'무게'" in (unknown.reason or "") and "이 클래스의 속성" not in (unknown.reason or "").replace("클래스의 속성:", "")
+    unknown, _ = run("ontology_rules", {"class_code": "HexBolt", "property": "색상"})  # 무게는 로봇 장비급(0.17.0)에 생겨 온톨로지에 없는 이름으로 바꿨다
+    assert unknown.outcome == "empty" and "'색상'" in (unknown.reason or "") and "이 클래스의 속성" not in (unknown.reason or "").replace("클래스의 속성:", "")
 
 
 def test_rules_property_ambiguous_partial_match_lists_candidates() -> None:

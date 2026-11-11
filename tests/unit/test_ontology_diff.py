@@ -50,7 +50,9 @@ def test_canonical_unit_change_is_major(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["widthAcrossFlats"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["flangeDiameter"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["nutHeight"].__setitem__("canonical_unit", "cm"))
-    for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight", "wingSpan", "socketSize"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연)
+    for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight", "wingSpan", "socketSize",
+                "pinDiameter", "reach", "repeatability",
+                "mountingBoltLength"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연), 핀 지름(0.16.0), 작업 반경·반복정밀도·설치 볼트 길이(0.17.0)
         edit_yaml(src / "properties.yaml", lambda d, k=key: d["properties"][k].__setitem__("canonical_unit", "cm"))
     diff = diff_compiled(BASE, compile_dir(src))
     assert diff.level == "major"
@@ -87,6 +89,13 @@ def test_protection_blocks_used_concept_removal(src: Path) -> None:
     assert protection_violations(BASE, new, PartUsage()) == []  # 쓰는 품목이 없으면 막지 않는다
 
 
+def _drop_tolerance(key_properties: list[dict[str, Any]], prop: str) -> None:
+    for key in key_properties:
+        if key["prop"] == prop:
+            key.pop("tolerance")
+            key.pop("tolerance_type")
+
+
 def test_protection_blocks_property_meaning_changes(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["length"].__setitem__("datatype", "string"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["length"].pop("canonical_unit"))
@@ -94,6 +103,9 @@ def test_protection_blocks_property_meaning_changes(src: Path) -> None:
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"].__setitem__("length", {"required": True}))
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][1].pop("tolerance"))
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][1].pop("tolerance_type"))
+    for code in ("Cover", "LocatingPin", "Cable"):  # 길이를 쓰는 로봇 부품급 분류(0.16.0)도 같은 변경에 맞춘다(decimal이 아니면 tolerance·min이 컴파일 오류)
+        edit_yaml(src / "classes.yaml", lambda d, c=code: _drop_tolerance(d["classes"][c]["key_properties"], "length"))
+        edit_yaml(src / "constraints.yaml", lambda d, c=code: d["constraints"][c]["length"].pop("min", None))
     violations = protection_violations(BASE, compile_dir(src), PartUsage(properties={"length": ["P-00000000001"]}))
     assert any("length의 datatype" in v for v in violations)
     assert any("length의 canonical_unit" in v for v in violations)
@@ -225,16 +237,25 @@ def test_codes_of() -> None:
     assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt", "Nut", "HexNut", "HexFlangeNut",
                              "Washer", "FlatWasher", "LockWasher", "SpringWasher",  # 와셔 계열(KAN-115)
                              "HandTightBolt", "HandTightNut", "WingBolt", "WingNut", "ToothLockWasher",  # KAN-121
-                             "SocketHeadBolt"}  # 소켓 헤드 캡 볼트(PDM 시연, 0.15.0)
-    # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126), socketSize(PDM 시연)
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 17
+                             "SocketHeadBolt",  # 소켓 헤드 캡 볼트(PDM 시연, 0.15.0)
+                             "Cover", "LocatingPin", "ElectricalPart", "Cable", "Connector",  # 로봇 부품급(0.16.0)
+                             "Equipment", "RobotArm", "RobotController", "OperatingDevice", "TeachPendant",  # 로봇 장비급(0.17.0)
+                             "Assembly", "JointModule", "ToolIOModule"}  # 조립품(0.17.0)
+    # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126), socketSize(PDM 시연),
+    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 38
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)
                               "LoadDistribution", "AntiLoosening", "ToolRequired", "ToolFree",  # 분류의 기능·체결 방식(class_trait)
-                              "RightHand", "LeftHand"}  # 나사 방향(KAN-126)
+                              "RightHand", "LeftHand",  # 나사 방향(KAN-126)
+                              "Power", "ToolIO", "EtherCAT", "RobotLink", "PendantLink",  # 케이블 용도(0.16.0)
+                              "System", "Unit", "Module", "Component", "StandardPart",  # 제작 단위 assembly_level(0.17.0)
+                              "Make", "Buy",  # 조달 방식 sourcing
+                              "Procurement", "Fabrication", "Finishing", "SubAssembly", "FinalAssembly", "Inspection",
+                              "Packaging"}  # 만드는 단계 process_stage
     assert codes.schemes == {"material", "surface_treatment", "thread_series", "tooth_type", "function", "tool_requirement",
-                             "thread_direction"}
+                             "thread_direction", "cable_function", "assembly_level", "sourcing", "process_stage"}
     assert CodeHistory(classes=frozenset({"Nut"}), schemes=frozenset({"finish"})).targets() == ["Class:Nut", "Scheme:finish"]
 
 

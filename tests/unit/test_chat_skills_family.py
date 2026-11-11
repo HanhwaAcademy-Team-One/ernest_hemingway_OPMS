@@ -45,7 +45,7 @@ def test_pick_class_resolves_the_family_class_by_code_or_name_ignoring_spaces(te
 
 
 def test_pick_class_falls_back_to_the_single_root_that_contains_the_word() -> None:
-    assert pick_class(skill_ctx(MatesWorld().source), "부품") == "MechanicalPart"  # '기계 부품'이 최상위 일치 클래스, '체결 부품'은 그 하위
+    assert pick_class(skill_ctx(MatesWorld().source), "기계 부품") == "MechanicalPart"  # '기계 부품'이 최상위 일치 클래스, '체결 부품'은 그 하위. '부품'만으로는 '전기 부품'도 최상위여서 모호하다(0.16.0)
 
 
 def test_pick_class_asks_when_several_roots_contain_the_word_and_is_empty_when_none_does() -> None:

@@ -97,3 +97,95 @@ classes:
     label: {ko: 육각구멍붙이볼트, en: Socket head cap screw}
     definition: 원통 머리에 육각 구멍이 있어 육각 렌치로 조이는 볼트
     distinguishing_properties: [socketSize]
+  # ---- 로봇 부품급 확장 ----
+  Cover:                            # 볼트 체결 커버 등. 하우징 커버처럼 용도가 다른 것은 별도 클래스 없이 부품 데이터의 이름·설명으로 적는다
+    parent: MechanicalPart
+    label: {ko: 커버, en: Cover}
+    definition: 부품이나 체결부를 덮어 가리고 보호하는 부품
+    key_properties:
+      - {prop: material, blocking: true, weight: 1}
+      - {prop: thickness, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: length, weight: 1, tolerance: 0, tolerance_type: absolute}
+  LocatingPin:
+    parent: MechanicalPart
+    label: {ko: 위치 결정 핀, en: Locating pin}
+    definition: 부품을 정확한 위치에 맞추려고 끼우는 핀
+    distinguishing_properties: [pinDiameter]
+    key_properties:
+      - {prop: material, blocking: true, weight: 1}
+      - {prop: pinDiameter, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: length, weight: 1, tolerance: 0, tolerance_type: absolute}
+  ElectricalPart:
+    label: {ko: 전기 부품, en: Electrical part}
+    definition: 전기 신호나 전력을 전달하거나 잇는 부품
+  Cable:
+    parent: ElectricalPart
+    label: {ko: 케이블, en: Cable}
+    definition: 전원·신호를 전달하는 선
+    distinguishing_properties: [cableFunction]
+    key_properties:
+      - {prop: cableFunction, blocking: true, weight: 1}
+      - {prop: length, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: pinCount, weight: 1, tolerance: 0, tolerance_type: absolute}
+  Connector:
+    parent: ElectricalPart
+    label: {ko: 커넥터, en: Connector}
+    definition: 케이블이나 기기를 전기적으로 이어 주는 접속 부품
+    distinguishing_properties: [connectorSeries]
+    key_properties:
+      - {prop: connectorSeries, blocking: true, weight: 1}
+      - {prop: pinCount, weight: 1, tolerance: 0, tolerance_type: absolute}
+  # ---- 로봇 장비급 확장 ----
+  Equipment:
+    label: {ko: 장비, en: Equipment}
+    definition: 단독으로 기능하는 장치
+  RobotArm:
+    parent: Equipment
+    label: {ko: 로봇 암, en: Robot arm}
+    definition: 관절로 움직여 물체를 옮기거나 조립하는 협동로봇의 팔
+    distinguishing_properties: [payload]
+    key_properties:
+      - {prop: modelName, blocking: true, weight: 1}
+      - {prop: payload, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: reach, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: repeatability, weight: 1, tolerance: 0, tolerance_type: absolute}
+  RobotController:
+    parent: Equipment
+    label: {ko: 로봇 컨트롤러, en: Robot controller}
+    definition: 로봇 암에 전원을 주고 움직임과 입출력을 제어하는 장치
+    distinguishing_properties: [digitalInputs]
+    key_properties:
+      - {prop: modelName, blocking: true, weight: 1}
+      - {prop: digitalInputs, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: digitalOutputs, weight: 1, tolerance: 0, tolerance_type: absolute}
+  OperatingDevice:
+    parent: Equipment
+    label: {ko: 조작 장치, en: Operating device}
+    definition: 사람이 기기를 조작하고 상태를 보는 장치
+  TeachPendant:
+    parent: OperatingDevice
+    label: {ko: 티칭 펜던트, en: Teach pendant}
+    definition: 터치스크린으로 로봇을 조작하고 프로그래밍하는 휴대용 단말
+    key_properties:
+      - {prop: modelName, blocking: true, weight: 1}
+      - {prop: ipRating, weight: 1}
+  # ---- 구조·제작 단위 ----
+  Assembly:
+    label: {ko: 조립품, en: Assembly}
+    definition: 여러 부품을 조립해 한 덩어리로 만든 중간 단위
+  JointModule:
+    parent: Assembly
+    label: {ko: 관절 모듈, en: Joint module}
+    definition: 로봇 팔의 관절 한 곳(또는 두 곳)을 이루는 조립품
+    distinguishing_properties: [jointsCovered]
+    key_properties:
+      - {prop: modelName, blocking: true, weight: 1}
+      - {prop: jointsCovered, weight: 1, tolerance: 0, tolerance_type: absolute}
+  ToolIOModule:
+    parent: Assembly
+    label: {ko: 툴 I/O 모듈, en: Tool I/O module}
+    definition: 로봇 팔 끝에서 툴에 전원·신호를 잇는 커넥터 조립품
+    distinguishing_properties: [gpioPorts]
+    key_properties:
+      - {prop: modelName, blocking: true, weight: 1}
+      - {prop: gpioPorts, weight: 1, tolerance: 0, tolerance_type: absolute}
