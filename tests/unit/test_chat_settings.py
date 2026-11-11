@@ -51,7 +51,7 @@ def test_default_load_reads_the_repo_file() -> None:
     assert s.skills.extreme_max_limit == 10  # KAN-130 S5: part_extreme이 한 번에 찾는 부품 수 상한
     assert (s.skills.mates_scan_parts, s.skills.mates_max_shown) == (100, 10)  # KAN-130 S7: part_mates가 판정하려고 읽는 후보 수·분류마다 보이는 부품 수 상한
     assert (s.skills.mates_overview_specs, s.skills.mates_overview_items) == (3, 3)  # KAN-130 S9: part_mates 개관 모드가 살펴보는 규격 수·규격마다 분류별 보이는 부품 수
-    assert s.call.answer_detail_max_chars == 1800  # KAN-130 S9: 코드가 조립하는 상세 양식의 글자 수 상한
+    assert s.call.answer_detail_max_chars == 2400  # KAN-130 S9: 코드가 조립하는 상세 양식의 글자 수 상한
     assert s.skills.supplier_names is False  # KAN-130: supplier_stats가 협력사 이름을 보이지 않는다(기본 꺼짐, 코드만)
     assert s.skills.quote_max_chars == 200  # KAN-130: review_outcome이 사람이 적은 글을 사실에 싣는 글자 수 상한
     assert s.timezone == "Asia/Seoul" and str(s.zone) == "Asia/Seoul"

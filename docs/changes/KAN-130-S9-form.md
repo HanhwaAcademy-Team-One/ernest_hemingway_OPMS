@@ -13,7 +13,7 @@
 | 새 모듈 | `src/registry/chat/form.py`: 양식 문법 순수 함수(`section`·`item`·`bullets`·`more`·`one_line`·`join_blocks`·`fit_blocks` …) |
 | `SkillResult.detail` | `list[str]`(기본 빈 목록). 원소 하나가 섹션(블록) 하나. `Draft.finish(..., detail=[...])`로 싣고 found일 때만 남는다 |
 | 답 조립 | 결과에 `detail`이 있으면 서비스가 **LLM 없이** `headline + 빈 줄 + 블록들 + (링크가 있으면) 버튼 안내 한 줄`을 코드로 조립한다(`answering.form_answer`) |
-| 설정 | `chat_settings.yaml call.answer_detail_max_chars: 1800`(범위 200~3000). 넘으면 뒤쪽 블록을 통째로 빼고 `… 나머지는 화면에서 확인해 주세요.` 한 줄을 붙인다 |
+| 설정 | `chat_settings.yaml call.answer_detail_max_chars: 2400`(범위 200~3000). 넘으면 뒤쪽 블록을 통째로 빼고 `… 나머지는 화면에서 확인해 주세요.` 한 줄을 붙인다 |
 | 웹 | `■ ` 줄은 굵은 제목(`<h3>`), 항목 줄·글머리는 제목에 붙여 그린다. 텍스트 노드로만 |
 | 시험 도우미 | `tests/form_util.py`: `check_form(result)`·`assert_detail_grounded(result, question)`·`form_text(result)` |
 | 기준 양식 | `part_mates`(품번·규격 기준 + 기준 없이 묻는 **개관 모드**) |
@@ -106,7 +106,7 @@ P-00000000038
 ### 섹션 순서(중요도 순)
 
 `answer_detail_max_chars`를 넘으면 뒤에서부터 빠진다. 권장 순서: ① 핵심 목록(맞는 부품·찾은 항목) → ② 근거(`■ 짝인 이유` 등) → ③ 보조(어긋난 부품·알 수 없는 항목·한도 안내).
-섹션 수와 항목 수를 정할 때 **기본 설정에서 상한 1800자 안에 들게** 한다(`part_mates` 두 분류 × 10건은 시험용 짧은 설명이면 약 1,300자지만, 실제 와셔 설명(품번 줄 + 약 70자 설명 줄)이면 1,700자 안팎이라 여유가 적다. 근거 섹션이 뒤에서 빠질 수 있으니 항목 수 상한을 줄이거나 `answer_detail_max_chars`를 올릴지(3000 이하) 사용자와 정한다).
+섹션 수와 항목 수를 정할 때 **기본 설정에서 상한 2400자 안에 들게** 한다(`part_mates` 두 분류 × 10건은 시험용 짧은 설명이면 약 1,300자지만, 실제 와셔 설명(품번 줄 + 약 70자 설명 줄)이면 1,700자 안팎이라 여유가 적다. 근거 섹션이 뒤에서 빠질 수 있으니 항목 수 상한을 줄이거나 `answer_detail_max_chars`를 올릴지(3000 이하) 사용자와 정한다).
 
 ## 5. 시험 방법(스킬마다 쓴다)
 
