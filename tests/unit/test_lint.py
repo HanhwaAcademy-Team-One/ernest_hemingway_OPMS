@@ -12,7 +12,7 @@ from registry.ontology.compile import RESERVED_KEYS, CompileError, compile_ontol
 from registry.ontology.lint import LintResult, lint
 from registry.ontology.naming import NameKind, is_valid_name, name_problem
 from registry.ontology.spec import read_source
-from tests.ontology_util import FIXTURE_DIR, TEST_ISSUE_LEVELS, copy_fixture, edit_yaml, replace_text
+from tests.ontology_util import FIXTURE_DIR, TEST_ISSUE_LEVELS, copy_fixture, copy_head, edit_yaml, replace_text
 
 
 @pytest.fixture
@@ -214,6 +214,95 @@ def test_strict_mode_passes_new_leaf_with_own_distinguishing(src: Path) -> None:
     _socket_bolt(src, ["widthAcrossFlats"])
     strict = _lint(src, frozenset({"SocketBolt"}))
     assert strict.ok and not [f for f in strict.warnings if f.code == "W4"]
+
+
+# ---------------------------------------------------------------- 쌍 단위 판정(CR-NEXT H7, 고정 값)
+
+
+@pytest.fixture
+def head(tmp_path: Path) -> Path:
+    return copy_head(tmp_path / "ontology_head")
+
+
+def _w4(result: LintResult) -> set[str]:
+    return {f.target for f in result.warnings if f.code == "W4"}
+
+
+def _foo_bolt(src: Path, fixed: str | None) -> None:
+    """HexBolt와 구분 속성이 같은(둘 다 없음) 새 리프. fixed가 있으면 headType을 고정한다."""
+    _add_class(src, "FooBolt", {"parent": "Bolt", "label": {"ko": "푸볼트"}, "definition": "시험용 볼트"})
+    constraints: dict[str, Any] = {"strengthGrade": {"required": True}}
+    if fixed is not None:
+        constraints["headType"] = {"fixed": fixed}
+    edit_yaml(src / "constraints.yaml", lambda d: d["constraints"].__setitem__("FooBolt", constraints))
+
+
+def test_head_fixture_has_no_warnings_when_fixed_values_tell_siblings_apart(head: Path) -> None:
+    """구분 속성이 모두 [socketSize]인 세 리프도 고정 값(headType)이 다르면 구분된다."""
+    result = _lint(head)
+    assert result.ok and result.warnings == ()
+    assert compile_ontology(head, issue_levels=TEST_ISSUE_LEVELS).warnings == []
+
+
+def test_head_fixed_values_apart_means_no_finding_even_in_strict_mode(head: Path) -> None:
+    _foo_bolt(head, "Carriage")  # HexBolt(Hex)와 구분 속성이 같지만 값이 다르다
+    assert _lint(head, frozenset({"FooBolt"})).warnings == ()
+    assert _lint(head, frozenset({"FooBolt"})).errors == ()
+
+
+def test_same_fixed_value_is_not_apart(head: Path) -> None:
+    _foo_bolt(head, "Hex")
+    loose = _lint(head)
+    assert _w4(loose) == {"Class:FooBolt", "Class:HexBolt"}
+    foo = next(f for f in loose.warnings if f.target == "Class:FooBolt")
+    assert "HexBolt" in foo.message and "headType=Hex" in foo.message
+    strict = _lint(head, frozenset({"FooBolt"}))
+    assert [(f.code, f.target) for f in strict.errors] == [("L5", "Class:FooBolt")]
+    assert _w4(strict) == {"Class:HexBolt"}  # 기존 리프는 경고 그대로
+
+
+def test_one_sided_fixed_value_is_not_apart(head: Path) -> None:
+    _foo_bolt(head, None)  # 고정 없는 새 리프 + 고정을 가진 HexBolt, 구분 속성 같음
+    strict = _lint(head, frozenset({"FooBolt"}))
+    assert [(f.code, f.target) for f in strict.errors] == [("L5", "Class:FooBolt")]
+    assert _w4(strict) == {"Class:HexBolt"}
+    assert "고정" in strict.errors[0].message
+
+
+def test_removing_a_fixed_value_brings_w4_back(head: Path) -> None:
+    edit_yaml(head / "constraints.yaml", lambda d: d["constraints"]["ButtonHeadBolt"].pop("headType"))
+    loose = _lint(head)
+    # 고정 없는 Button은 구분 속성이 같은 Socket·Countersunk 모두와 구분되지 않고, 그 둘도 Button과 짝이다
+    assert loose.ok and _w4(loose) == {"Class:ButtonHeadBolt", "Class:SocketHeadBolt", "Class:CountersunkHeadBolt"}
+    button = next(f for f in loose.warnings if f.target == "Class:ButtonHeadBolt")
+    assert "CountersunkHeadBolt, SocketHeadBolt" in button.message
+
+
+def test_only_the_pairs_with_the_same_value_are_flagged(head: Path) -> None:
+    """리프 셋 중 둘만 고정 값이 같으면 그 둘만 W4다. 값이 다른 셋째는 지목하지 않는다."""
+    edit_yaml(head / "constraints.yaml", lambda d: d["constraints"]["ButtonHeadBolt"].__setitem__(
+        "headType", {"fixed": "Socket"}))
+    result = _lint(head)
+    assert _w4(result) == {"Class:ButtonHeadBolt", "Class:SocketHeadBolt"}
+    by_target = {f.target: f.message for f in result.warnings}
+    assert "ButtonHeadBolt" in by_target["Class:SocketHeadBolt"] and "CountersunkHeadBolt" not in by_target["Class:SocketHeadBolt"]
+    assert "SocketHeadBolt" in by_target["Class:ButtonHeadBolt"] and "headType=Socket" in by_target["Class:ButtonHeadBolt"]
+
+
+def test_without_fixed_values_the_w4_message_is_unchanged(src: Path) -> None:
+    """고정 값이 없는 온톨로지는 W4 문장도 고정 값 도입 전과 같다."""
+    edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexFlangeBolt"].pop("distinguishing_properties"))
+    messages = {f.target: f.message for f in _lint(src).warnings if f.code == "W4"}
+    assert messages == {
+        "Class:HexBolt": "같은 부모 Bolt의 리프 HexFlangeBolt와(과) 함께 구분 속성(distinguishing_properties)이 없다",
+        "Class:HexFlangeBolt": "같은 부모 Bolt의 리프 HexBolt와(과) 함께 구분 속성(distinguishing_properties)이 없다",
+    }
+
+
+def test_real_and_fixture_ontologies_have_no_warnings() -> None:
+    for src_dir in (PROJECT_ROOT / "ontology", FIXTURE_DIR):
+        compiled = compile_ontology(src_dir, issue_levels=TEST_ISSUE_LEVELS)
+        assert lint(read_source(src_dir), compiled).warnings == ()
 
 
 # ---------------------------------------------------------------- 명명 모듈

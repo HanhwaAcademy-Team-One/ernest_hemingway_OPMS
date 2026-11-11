@@ -8,5 +8,6 @@
 - `SocketHeadBolt`·`ButtonHeadBolt`·`CountersunkHeadBolt`는 구분 속성이 같고(`socketSize`) 머리 모양만 다르다
 - 버전은 fixture 계열(0.3.1)이다
 
-알려 둘 것: lint의 `_siblings`가 아직 쌍 단위가 아니라(CR-NEXT U2의 몫) 이 온톨로지를 컴파일하면 위 세 리프에 W4 경고가 난다.
-컴파일 오류는 없다. U2가 `_siblings`를 고정 값 비교로 바꾸면 W4가 사라져야 하고, 그때 이 안내와 W4 기대를 함께 고친다.
+알려 둘 것: lint의 `_siblings`가 쌍 단위로 고정 값을 비교하므로(CR-NEXT U2, H7) 위 세 리프는 구분 속성이 같아도
+머리 모양 값이 달라 구분된 것으로 본다. 이 온톨로지를 컴파일하면 경고도 오류도 없다(`tests/unit/test_lint.py`가 고정한다).
+고정 값을 하나 지우거나 다른 리프와 같게 하면 W4가 다시 나온다.
