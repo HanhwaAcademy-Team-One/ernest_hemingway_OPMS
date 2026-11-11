@@ -13,7 +13,7 @@ from tests.ontology_util import BASE, FIXTURE_DIR, compile_dir, copy_fixture, ed
 
 SEED_DIR = Path(__file__).resolve().parents[2] / "data" / "seed"
 B10234 = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
-          "strengthGrade": "A2-70", "pitch": 1.25}
+          "strengthGrade": "A2-70", "pitch": 1.25, "threadDirection": "RightHand"}  # 나사 방향은 필수(KAN-126)
 
 
 def _codes(issues: list[dict[str, Any]]) -> list[str]:
@@ -29,7 +29,8 @@ def test_compiled_satisfies_snapshot_protocol() -> None:
 
 def test_required_properties() -> None:
     required = {s["prop_key"] for s in BASE.property_specs("HexBolt") if s["required"]}
-    assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch"}
+    assert required == {"threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch",
+                        "threadDirection"}  # 나사 방향(KAN-126)
     flange = {s["prop_key"] for s in BASE.property_specs("HexFlangeBolt") if s["required"]}
     assert flange == required | {"flangeDiameter"}
 
@@ -232,7 +233,7 @@ def test_new_class_needs_no_code_change(tmp_path: Path) -> None:
     assert [k["prop_key"] for k in compiled.key_properties("SocketBolt")] == [
         "threadSize", "length", "material", "surfaceTreatment", "pitch"]
     assert {s["prop_key"] for s in compiled.property_specs("SocketBolt") if s["required"]} == {
-        "threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch"}
+        "threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch", "threadDirection"}
     assert "렌치볼트" in compiled.classes["SocketBolt"].terms
     assert compiled.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketBolt", "WingBolt"]
 

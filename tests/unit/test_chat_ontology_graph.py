@@ -267,7 +267,7 @@ def test_shortest_paths_limits_depth_paths_and_reports_no_connection() -> None:
     graph = real_graph()
     assert not shortest_paths(graph, concept("SUS304"), cls("Bolt"), max_depth=2, max_paths=5).found  # 깊이 부족
     many = shortest_paths(graph, cls("Bolt"), cls("Nut"), max_depth=3, max_paths=2)
-    assert len(many.paths) == 2 and many.total == 5 and many.more_paths and many.truncated  # 상위 클래스 하나 + 둘 다 쓰는 속성 넷
+    assert len(many.paths) == 2 and many.total == 6 and many.more_paths and many.truncated  # 상위 클래스 하나 + 둘 다 쓰는 속성 다섯(나사 방향, KAN-126)
     assert not shortest_paths(graph, cls("Bolt"), cls("Nut"), [SUBCLASS_OF], "out", max_depth=5, max_paths=2).found  # 위로만 가면 형제에 못 닿는다
     assert shortest_paths(graph, cls("Bolt"), cls("Nut"), [SUBCLASS_OF], "both", max_depth=5, max_paths=2).length == 2
     same = shortest_paths(graph, cls("Bolt"), cls("Bolt"), max_depth=3, max_paths=2)

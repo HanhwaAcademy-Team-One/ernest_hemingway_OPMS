@@ -91,3 +91,35 @@ def test_demo_seed_has_no_same_class_identical_core_parts() -> None:
         core = (part.class_code, tuple((k, str(part.values.get(k))) for k in keys))
         assert core not in seen, f"{part.part_no}와 {seen.get(core)}의 핵심 속성이 같다"
         seen[core] = part.part_no
+
+def _mates() -> dict[str, dict[str, str]]:
+    """{볼트 품번: {상대 품번: 판정}}. 두 시드를 함께 적재한 상태에서 볼트와 너트·와셔 사이의 체결 짝 판정(KAN-126)."""
+    parts = [*plan_seed(BASE, SEED_DIR).parts, *plan_seed(BASE, DEMO_SEED_DIR).parts]
+    bolts = [p for p in parts if p.class_code in BASE.descendants("Bolt")]
+    others = [p for p in parts if p.class_code not in BASE.descendants("Bolt")]
+    out: dict[str, dict[str, str]] = {}
+    for bolt in bolts:
+        for other in others:
+            result = BASE.relation_match("matesWith", bolt.class_code, bolt.values, other.class_code, other.values)
+            if result is not None and result["status"] != "mismatch":
+                out.setdefault(bolt.part_no, {})[other.part_no] = result["status"]
+    return out
+
+
+def test_relation_mates_agree_with_mates_with_rule_on_demo_seed() -> None:
+    # 두 정의가 같은 시드에서 같은 짝을 낸다: 관계 matesWith(KAN-126)의 '성립'은 규칙 mates_with(KAN-130)의 '맞음'과 같다
+    # (볼트·너트는 나사 지름·피치, 볼트·와셔는 나사 지름. 나사 방향은 시드의 볼트·너트가 모두 오른나사라 판정에 영향이 없다)
+    from registry.ontology.rules import mates_with
+
+    parts = [*plan_seed(BASE, SEED_DIR).parts, *plan_seed(BASE, DEMO_SEED_DIR).parts]
+    bolts = [p for p in parts if p.class_code in BASE.descendants("Bolt")]
+    others = [p for p in parts if p.class_code in [*BASE.descendants("Nut"), *BASE.descendants("Washer")]]
+    checked = 0
+    for bolt in bolts:
+        for other in others:
+            relation = BASE.relation_match("matesWith", bolt.class_code, bolt.values, other.class_code, other.values)
+            rule = mates_with.judge_pair(BASE, bolt.class_code, bolt.values, other.class_code, other.values)
+            assert (relation is not None and relation["status"] == "match") == any(
+                j.verdict == "fits" for j in rule.values()), (bolt.part_no, other.part_no)
+            checked += 1
+    assert checked > 0

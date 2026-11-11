@@ -17,3 +17,5 @@ function,LoadDistribution,하중 분산,,true,false
 function,AntiLoosening,풀림 방지,,true,false
 tool_requirement,ToolRequired,공구 필요,,true,false
 tool_requirement,ToolFree,공구 불필요,,true,false
+thread_direction,RightHand,오른나사,,true,false
+thread_direction,LeftHand,왼나사,,true,false

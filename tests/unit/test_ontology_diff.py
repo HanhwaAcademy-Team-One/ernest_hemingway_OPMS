@@ -225,13 +225,15 @@ def test_codes_of() -> None:
     assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt", "Nut", "HexNut", "HexFlangeNut",
                              "Washer", "FlatWasher", "LockWasher", "SpringWasher",  # 와셔 계열(KAN-115)
                              "HandTightBolt", "HandTightNut", "WingBolt", "WingNut", "ToothLockWasher"}  # KAN-121
-    # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121)
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 15
+    # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 16
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)
-                              "LoadDistribution", "AntiLoosening", "ToolRequired", "ToolFree"}  # 분류의 기능·체결 방식(class_trait)
-    assert codes.schemes == {"material", "surface_treatment", "thread_series", "tooth_type", "function", "tool_requirement"}
+                              "LoadDistribution", "AntiLoosening", "ToolRequired", "ToolFree",  # 분류의 기능·체결 방식(class_trait)
+                              "RightHand", "LeftHand"}  # 나사 방향(KAN-126)
+    assert codes.schemes == {"material", "surface_treatment", "thread_series", "tooth_type", "function", "tool_requirement",
+                             "thread_direction"}
     assert CodeHistory(classes=frozenset({"Nut"}), schemes=frozenset({"finish"})).targets() == ["Class:Nut", "Scheme:finish"]
 
 

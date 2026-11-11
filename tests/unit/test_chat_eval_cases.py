@@ -472,7 +472,8 @@ def test_demo_ontology_facts(demo: tuple[DemoFixture, TestClient]) -> None:
     assert versions["total"] == 1 and versions["items"][0]["version"] == fixture.variables["ontology_version"]
     schema = _get(client, f"/ontology/versions/{fixture.variables['ontology_version']}/schema")
     required = {c["code"]: {p["prop_key"] for p in c["properties"] if p["required"]} for c in schema["classes"]}
-    assert required["HexBolt"] == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment"}
+    assert required["HexBolt"] == {"threadSize", "length", "material", "pitch", "strengthGrade", "surfaceTreatment",
+                                   "threadDirection"}  # 나사 방향(KAN-126)
     assert required["HexFlangeBolt"] - required["HexBolt"] == {"flangeDiameter"}
     selectable = {c["code"] for c in schema["concepts"] if c["scheme"] == "material" and c["selectable"]}
     assert selectable == {"SCM435", "SS400", "SUS304", "SUS316", "SWCH10A"}  # 탄소강 강종 SS400·SWCH10A(KAN-121)

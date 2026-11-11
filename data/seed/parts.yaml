@@ -1,12 +1,12 @@
 parts:
   - part_no: P-00000000001
     class: HexBolt
-    props: {threadSize: M8, pitch: 1.25, length: 30, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
+    props: {threadSize: M8, pitch: 1.25, threadDirection: RightHand, length: 30, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
     supplier_parts:
       - {supplier: SupplierB, supplier_part_no: HB-0830}
   - part_no: P-00000000002
     class: HexBolt
-    props: {threadSize: M10, pitch: 1.5, length: 40, material: SCM435, surfaceTreatment: Plain, strengthGrade: "10.9"}
+    props: {threadSize: M10, pitch: 1.5, threadDirection: RightHand, length: 40, material: SCM435, surfaceTreatment: Plain, strengthGrade: "10.9"}
   - part_no: P-00000000003
     class: HexFlangeBolt
-    props: {threadSize: M8, pitch: 1.25, length: 25, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 17}
+    props: {threadSize: M8, pitch: 1.25, threadDirection: RightHand, length: 25, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 17}

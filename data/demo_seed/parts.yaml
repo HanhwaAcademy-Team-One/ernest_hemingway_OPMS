@@ -8,67 +8,67 @@
 parts:
   - part_no: P-00000000004
     class: HexBolt
-    props: {threadSize: M6, pitch: 1.0, length: 20, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
+    props: {threadSize: M6, pitch: 1.0, threadDirection: RightHand, length: 20, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70}
     supplier_parts:
       - {supplier: SupplierA, supplier_part_no: GF-0620}
       - {supplier: SupplierC, supplier_part_no: SR-0620}
       - {supplier: SupplierD, supplier_part_no: DH-0620}
   - part_no: P-00000000005
     class: HexBolt
-    props: {threadSize: M6, pitch: 1.0, length: 25, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80}
+    props: {threadSize: M6, pitch: 1.0, threadDirection: RightHand, length: 25, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80}
   - part_no: P-00000000006
     class: HexBolt
-    props: {threadSize: M10, pitch: 1.5, length: 50, material: SUS304, surfaceTreatment: ZincChromate, strengthGrade: A2-70}
+    props: {threadSize: M10, pitch: 1.5, threadDirection: RightHand, length: 50, material: SUS304, surfaceTreatment: ZincChromate, strengthGrade: A2-70}
   - part_no: P-00000000007
     class: HexBolt
-    props: {threadSize: M12, pitch: 1.75, length: 60, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10.9"}
+    props: {threadSize: M12, pitch: 1.75, threadDirection: RightHand, length: 60, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10.9"}
     supplier_parts:
       - {supplier: SupplierC, supplier_part_no: SR-1260}
   - part_no: P-00000000008
     class: HexBolt
-    props: {threadSize: M12, pitch: 1.75, length: 80, material: SCM435, surfaceTreatment: Plain, strengthGrade: "12.9"}
+    props: {threadSize: M12, pitch: 1.75, threadDirection: RightHand, length: 80, material: SCM435, surfaceTreatment: Plain, strengthGrade: "12.9"}
   - part_no: P-00000000009
     class: HexBolt
-    props: {threadSize: M16, pitch: 2.0, length: 100, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10.9"}
+    props: {threadSize: M16, pitch: 2.0, threadDirection: RightHand, length: 100, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10.9"}
     supplier_parts:
       - {supplier: SupplierD, supplier_part_no: DH-16100}
       - {supplier: SupplierA, supplier_part_no: GF-16100}
       - {supplier: SupplierB, supplier_part_no: HB-16100}
   - part_no: P-00000000010
     class: HexBolt
-    props: {threadSize: M5, pitch: 0.8, length: 16, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70}
+    props: {threadSize: M5, pitch: 0.8, threadDirection: RightHand, length: 16, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70}
   - part_no: P-00000000011
     class: HexBolt
-    props: {threadSize: M20, pitch: 2.5, length: 120, material: SCM435, surfaceTreatment: Plain, strengthGrade: "8.8"}
+    props: {threadSize: M20, pitch: 2.5, threadDirection: RightHand, length: 120, material: SCM435, surfaceTreatment: Plain, strengthGrade: "8.8"}
     supplier_parts:
       - {supplier: SupplierC, supplier_part_no: SR-20120}
       - {supplier: SupplierD, supplier_part_no: DH-20120}
   - part_no: P-00000000012
     class: HexFlangeBolt
-    props: {threadSize: M6, pitch: 1.0, length: 16, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 13.6}
+    props: {threadSize: M6, pitch: 1.0, threadDirection: RightHand, length: 16, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, flangeDiameter: 13.6}
     supplier_parts:
       - {supplier: SupplierA, supplier_part_no: GF-F0616}
       - {supplier: SupplierB, supplier_part_no: HB-F0616}
   - part_no: P-00000000013
     class: HexFlangeBolt
-    props: {threadSize: M10, pitch: 1.5, length: 30, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10.9", flangeDiameter: 21.8}
+    props: {threadSize: M10, pitch: 1.5, threadDirection: RightHand, length: 30, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10.9", flangeDiameter: 21.8}
     supplier_parts:
       - {supplier: SupplierB, supplier_part_no: HB-F1030}
       - {supplier: SupplierD, supplier_part_no: DH-F1030}
   - part_no: P-00000000014
     class: HexFlangeBolt
-    props: {threadSize: M12, pitch: 1.75, length: 35, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10.9", flangeDiameter: 25.5}
+    props: {threadSize: M12, pitch: 1.75, threadDirection: RightHand, length: 35, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10.9", flangeDiameter: 25.5}
     supplier_parts:
       - {supplier: SupplierC, supplier_part_no: SR-F1235}
   - part_no: P-00000000015
     class: HexFlangeBolt
-    props: {threadSize: M8, pitch: 1.25, length: 40, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80, flangeDiameter: 17}
+    props: {threadSize: M8, pitch: 1.25, threadDirection: RightHand, length: 40, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80, flangeDiameter: 17}
 
   # --- 너트·와셔(KAN-130 S6). 온톨로지 0.13.0 짝 규칙: 볼트-너트 = 나사 규격·피치 같음, 볼트-와셔·너트-와셔 = 나사 규격 같음 ---
   # M5: 볼트 P-010에 맞는 너트·와셔가 하나씩(전부 맞음)
   - part_no: P-00000000016
     class: HexNut
-    props: {threadSize: M5, pitch: 0.8, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70, widthAcrossFlats: 8, nutHeight: 4.7}
+    props: {threadSize: M5, pitch: 0.8, threadDirection: RightHand, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70, widthAcrossFlats: 8, nutHeight: 4.7}
     supplier_parts:
       - {supplier: SupplierA, supplier_part_no: GF-N05}
   - part_no: P-00000000017
@@ -77,13 +77,13 @@ parts:
   # M6: 볼트 P-004·005·012에 육각너트·나비너트·평와셔·스프링와셔가 모두 맞음
   - part_no: P-00000000018
     class: HexNut
-    props: {threadSize: M6, pitch: 1.0, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, widthAcrossFlats: 10, nutHeight: 5.2}
+    props: {threadSize: M6, pitch: 1.0, threadDirection: RightHand, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, widthAcrossFlats: 10, nutHeight: 5.2}
     supplier_parts:
       - {supplier: SupplierC, supplier_part_no: SR-N06}
       - {supplier: SupplierD, supplier_part_no: DH-N06}
   - part_no: P-00000000019
     class: WingNut
-    props: {threadSize: M6, pitch: 1.0, material: SS400, surfaceTreatment: ZincPlated}
+    props: {threadSize: M6, pitch: 1.0, threadDirection: RightHand, material: SS400, surfaceTreatment: ZincPlated}
   - part_no: P-00000000020
     class: FlatWasher
     props: {threadSize: M6, material: SUS304, surfaceTreatment: Plain, innerDiameter: 6.4, outerDiameter: 12, thickness: 1.6}
@@ -95,18 +95,18 @@ parts:
   # M8: 보통 나사 너트는 맞고(P-022·024), 같은 호칭의 가는 나사 너트(피치 1.0, P-023)는 어긋남. 와셔 3종은 호칭만 같으면 맞음
   - part_no: P-00000000022
     class: HexNut
-    props: {threadSize: M8, pitch: 1.25, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80, widthAcrossFlats: 13, nutHeight: 6.8}
+    props: {threadSize: M8, pitch: 1.25, threadDirection: RightHand, material: SUS316, surfaceTreatment: Plain, strengthGrade: A4-80, widthAcrossFlats: 13, nutHeight: 6.8}
     supplier_parts:
       - {supplier: SupplierB, supplier_part_no: HB-N08}
       - {supplier: SupplierA, supplier_part_no: GF-N08}
   - part_no: P-00000000023
     class: HexNut
-    props: {threadSize: M8, pitch: 1.0, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, widthAcrossFlats: 13, nutHeight: 6.8}
+    props: {threadSize: M8, pitch: 1.0, threadDirection: RightHand, material: SUS304, surfaceTreatment: ZincPlated, strengthGrade: A2-70, widthAcrossFlats: 13, nutHeight: 6.8}
     supplier_parts:
       - {supplier: SupplierD, supplier_part_no: DH-N08F}
   - part_no: P-00000000024
     class: HexFlangeNut
-    props: {threadSize: M8, pitch: 1.25, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10", flangeDiameter: 17.9}
+    props: {threadSize: M8, pitch: 1.25, threadDirection: RightHand, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10", flangeDiameter: 17.9}
   - part_no: P-00000000025
     class: FlatWasher
     props: {threadSize: M8, material: SUS304, surfaceTreatment: ZincPlated, innerDiameter: 8.4, outerDiameter: 16, thickness: 1.6}
@@ -122,12 +122,12 @@ parts:
   # M10: 볼트 P-002·006·013에 육각너트·육각플랜지너트·평와셔가 맞음
   - part_no: P-00000000028
     class: HexNut
-    props: {threadSize: M10, pitch: 1.5, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10", widthAcrossFlats: 16, nutHeight: 8.4}
+    props: {threadSize: M10, pitch: 1.5, threadDirection: RightHand, material: SCM435, surfaceTreatment: ZincChromate, strengthGrade: "10", widthAcrossFlats: 16, nutHeight: 8.4}
     supplier_parts:
       - {supplier: SupplierD, supplier_part_no: DH-N10}
   - part_no: P-00000000029
     class: HexFlangeNut
-    props: {threadSize: M10, pitch: 1.5, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70, flangeDiameter: 21.8}
+    props: {threadSize: M10, pitch: 1.5, threadDirection: RightHand, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70, flangeDiameter: 21.8}
   - part_no: P-00000000030
     class: FlatWasher
     props: {threadSize: M10, material: SCM435, surfaceTreatment: ZincPlated, innerDiameter: 10.5, outerDiameter: 20, thickness: 2.0}
@@ -136,12 +136,12 @@ parts:
   # M12: 보통 나사 너트(P-031)는 맞고 가는 나사 너트(피치 1.5, P-032)는 어긋남. 와셔는 평와셔·톱니와셔(외치)
   - part_no: P-00000000031
     class: HexNut
-    props: {threadSize: M12, pitch: 1.75, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10", widthAcrossFlats: 18, nutHeight: 10.8}
+    props: {threadSize: M12, pitch: 1.75, threadDirection: RightHand, material: SCM435, surfaceTreatment: ZincPlated, strengthGrade: "10", widthAcrossFlats: 18, nutHeight: 10.8}
     supplier_parts:
       - {supplier: SupplierC, supplier_part_no: SR-N12}
   - part_no: P-00000000032
     class: HexNut
-    props: {threadSize: M12, pitch: 1.5, material: SCM435, surfaceTreatment: Plain, strengthGrade: "10", widthAcrossFlats: 18, nutHeight: 10.8}
+    props: {threadSize: M12, pitch: 1.5, threadDirection: RightHand, material: SCM435, surfaceTreatment: Plain, strengthGrade: "10", widthAcrossFlats: 18, nutHeight: 10.8}
   - part_no: P-00000000033
     class: FlatWasher
     props: {threadSize: M12, material: SUS304, surfaceTreatment: Plain, innerDiameter: 13, outerDiameter: 24, thickness: 2.5}
@@ -151,7 +151,7 @@ parts:
   # M14: 너트·와셔만 있고 볼트는 없음(볼트 쪽 후보 없음, 너트-와셔 짝만 있음)
   - part_no: P-00000000035
     class: HexNut
-    props: {threadSize: M14, pitch: 2.0, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70, widthAcrossFlats: 21, nutHeight: 12.8}
+    props: {threadSize: M14, pitch: 2.0, threadDirection: RightHand, material: SUS304, surfaceTreatment: Plain, strengthGrade: A2-70, widthAcrossFlats: 21, nutHeight: 12.8}
     supplier_parts:
       - {supplier: SupplierB, supplier_part_no: HB-N14}
   - part_no: P-00000000036

@@ -60,7 +60,8 @@ def test_seed_load_writes_parts_and_is_idempotent(synced: Neo4jClient) -> None:
     assert link == {"key": "SupplierB|HB0830", "no": "HB-0830", "source": "seed", "part": "P-00000000001"}
     values = synced.read(lambda tx: [r.data() for r in tx.run(
         "MATCH (:Part {part_no: 'P-00000000003'})-[h:HAS_VALUE]->(x:Concept) RETURN h.prop AS prop, x.code AS code ORDER BY prop")])
-    assert values == [{"prop": "material", "code": "SUS304"}, {"prop": "surfaceTreatment", "code": "ZincPlated"}]
+    assert values == [{"prop": "material", "code": "SUS304"}, {"prop": "surfaceTreatment", "code": "ZincPlated"},
+                      {"prop": "threadDirection", "code": "RightHand"}]  # 정식 시드에 나사 방향(KAN-126)
     assert _one(synced, "MATCH (s:Sequence {name: 'part'}) RETURN s.next AS next") == {"next": 4}  # 시드 1~3번 다음
     assert _one(synced, "MATCH (p:Part) RETURN count(p) AS n") == {"n": 3}
 

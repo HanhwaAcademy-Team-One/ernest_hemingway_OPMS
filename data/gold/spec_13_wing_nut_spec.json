@@ -8,6 +8,7 @@
   "props": {
     "threadSize": "M10",
     "pitch": 1.5,
+    "threadDirection": "RightHand",
     "material": "SUS304",
     "surfaceTreatment": "Plain",
     "nutHeight": null,
@@ -101,6 +102,12 @@
         "pitch": {
           "value": 1.5,
           "unit": "mm",
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "threadDirection": {
+          "value": "RightHand",
+          "unit": null,
           "raw_value": null,
           "raw_unit": null
         },

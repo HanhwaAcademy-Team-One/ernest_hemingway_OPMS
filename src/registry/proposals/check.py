@@ -34,8 +34,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of, diff_compiled, is_owned_code, retired_codes
 from registry.ontology.lint import LintFinding, lint
 from registry.ontology.spec import (
-    ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, LookupSpec, OntologyMeta, PropertySpec, SourceFiles,
-    TermRow, UnitRow, ValuePattern,
+    ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, LookupSpec, OntologyMeta, PropertySpec,
+    RelationPairSpec, RelationSpec, SourceFiles, TermRow, UnitRow, ValuePattern,
 )
 from registry.proposals.draft import (
     DroppedItem, ProposalDraft, ProposedClass, code_problem, draft_codes, escape_target, escape_text, is_hidden,
@@ -134,7 +134,8 @@ def source_of(compiled: CompiledOntology) -> SourceFiles:
     properties = {key: PropertySpec(label=Label(**p.label), datatype=p.datatype, canonical_unit=p.canonical_unit,
                                     assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                                     value_patterns=[ValuePattern(**vp) for vp in p.value_patterns],
-                                    lookup=LookupSpec(**p.lookup.model_dump()) if p.lookup else None)
+                                    lookup=LookupSpec(**p.lookup.model_dump()) if p.lookup else None,
+                                    omitted_default=p.omitted_default)
                   for key, p in compiled.properties.items()}
     constraints = {code: {prop: ConstraintSpec(**d) for prop, d in c.declared.items()}
                    for code, c in compiled.classes.items() if c.declared}
@@ -144,9 +145,15 @@ def source_of(compiled: CompiledOntology) -> SourceFiles:
                            selectable=c.selectable, is_none=c.is_none) for code, c in compiled.concepts.items()]
     units = [UnitRow(dimension=u.dimension, unit=u.unit, canonical_unit=u.canonical_unit, factor=u.factor)
              for u in compiled.units.values()]
+    # 관계 표기는 정규화된 값만 남아 있다. 다시 정규화해도 같으므로 해시가 같다(KAN-126)
+    relations = {code: RelationSpec(label=Label(**r.label), definition=r.definition, symmetric=r.symmetric,
+                                    terms=list(r.terms),
+                                    pairs=[RelationPairSpec(from_class=p.from_class, to_class=p.to_class,
+                                                            match=list(p.match), prefer=list(p.prefer)) for p in r.pairs])
+                 for code, r in compiled.relations.items()}
     return SourceFiles(meta=OntologyMeta(version=compiled.version, severity_defaults=dict(compiled.severity_defaults)),
                        classes=classes, properties=properties, constraints=constraints, rules=rules,
-                       concepts=concepts, terms=_term_rows(compiled), units=units)
+                       concepts=concepts, terms=_term_rows(compiled), units=units, relations=relations)
 
 
 def _class_spec(c: ProposedClass) -> ClassSpec:

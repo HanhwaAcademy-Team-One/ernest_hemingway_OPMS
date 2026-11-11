@@ -158,7 +158,7 @@ def env(seeded: Neo4jClient, ctx: RegistryContext) -> Env:
 
 
 B10234_VALUES = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated",
-                 "strengthGrade": "A2-70", "pitch": 1.25}
+                 "strengthGrade": "A2-70", "pitch": 1.25, "threadDirection": "RightHand"}  # 정식 시드에 나사 방향(KAN-126)
 
 
 # ---------------------------------------------------------------------------- e2e(gold LLM)

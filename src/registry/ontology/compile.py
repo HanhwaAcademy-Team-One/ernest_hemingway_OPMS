@@ -16,8 +16,8 @@ from pydantic import ValidationError
 
 from registry.issues import ISSUE_CODES
 from registry.ontology.compiled import (
-    CompiledClass, CompiledConcept, CompiledLookup, CompiledOntology, CompiledProperty, CompiledRule, CompiledUnit,
-    EffectiveProperty,
+    CompiledClass, CompiledConcept, CompiledLookup, CompiledOntology, CompiledProperty, CompiledRelation,
+    CompiledRelationPair, CompiledRule, CompiledUnit, EffectiveProperty,
     KeyProperty, TermEntry, TermTarget, content_hash,
 )
 from registry.ontology.rules.base import class_props, is_declarative, plugins, referenced_props, snapshot_errors, spec_model
@@ -116,10 +116,13 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
             _regex_ok(vp.match, f"{where}.value_patterns[{i}]", errors)
         if prop.lookup is not None:
             _check_lookup(src, key, errors)
+        if prop.omitted_default is not None:
+            _check_omitted_default(src, key, errors)
 
     _check_classes(src, errors)
     _check_constraints(src, errors)
     _check_concepts(src, errors)
+    _check_relations(src, errors)
     for row in src.terms:
         known = {"class": src.classes, "concept": {c.code for c in src.concepts}, "property": props}[row.target_type]
         if row.target_code not in known:
@@ -131,6 +134,17 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
             errors.append(f"units.csv: 단위 {unit.unit!r}이(가) {seen_units[norm]!r}와 같은 표기다")
         seen_units[norm] = unit.unit
     return _check_rules(src, errors)
+
+
+def _check_omitted_default(src: SourceFiles, owner: str, errors: list[str]) -> None:
+    """생략 관례값(KAN-126): concept 속성만, 값은 그 체계의 선택 가능한 개념이다."""
+    where = f"properties.{owner}.omitted_default"
+    prop = src.properties[owner]
+    concept = next((c for c in src.concepts if c.code == prop.omitted_default), None)
+    if prop.datatype != "concept":
+        errors.append(f"{where}: 생략 관례값은 concept 속성만 쓴다")
+    elif concept is None or concept.scheme != prop.scheme or not concept.selectable:
+        errors.append(f"{where}: {prop.omitted_default!r}은(는) 체계 {prop.scheme}의 선택 가능한 개념이 아니다")
 
 
 def _check_lookup(src: SourceFiles, owner: str, errors: list[str]) -> None:
@@ -250,6 +264,27 @@ def _check_concepts(src: SourceFiles, errors: list[str]) -> None:
     for scheme, codes in none_per_scheme.items():
         if len(codes) > 1:
             errors.append(f"concepts.csv: 체계 {scheme}에 is_none 개념이 둘 이상이다({', '.join(codes)})")
+
+
+def _check_relations(src: SourceFiles, errors: list[str]) -> None:
+    """관계(KAN-126) 1단계: 이름, 클래스·속성 참조, 조건 중복. 하위 클래스에 속성이 있는지·규칙 겹침은 펼친 뒤(2단계) 본다."""
+    from registry.ontology.naming import NAME_RULES  # naming.py가 이 모듈을 읽으므로 여기서 import한다(순환 방지)
+
+    for code, rel in src.relations.items():
+        where = f"relations.{code}"
+        if not re.fullmatch(NAME_RULES["property"], code):  # 관계 코드는 속성처럼 camelCase(matesWith)
+            errors.append(f"{where}: 관계 이름은 camelCase다({NAME_RULES['property']})")
+        for i, pair in enumerate(rel.pairs):
+            at = f"{where}.pairs[{i}]"
+            for cls in (pair.from_class, pair.to_class):
+                if cls not in src.classes:
+                    errors.append(f"{at}: 클래스 {cls!r}이(가) 없다")
+            for prop in [*pair.match, *pair.prefer]:
+                if prop not in src.properties:
+                    errors.append(f"{at}: 속성 {prop!r}이(가) 없다")
+            both = [*pair.match, *pair.prefer]
+            if len(set(both)) != len(both):
+                errors.append(f"{at}: match·prefer에 같은 속성이 두 번 있다")
 
 
 def _check_rules(src: SourceFiles, errors: list[str]) -> list[RuleBase]:
@@ -405,7 +440,7 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
                 assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                 value_patterns=[vp.model_dump() for vp in p.value_patterns],
                 terms=_norm_set([key, p.label.ko, p.label.en, *prop_texts.get(key, [])]),
-                lookup=_compiled_lookup(p.lookup),
+                lookup=_compiled_lookup(p.lookup), omitted_default=p.omitted_default,
             ) for key, p in sorted(src.properties.items())
         },
         "concepts": {
@@ -421,7 +456,47 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
                                                  exclude={"id", "type", "applies_to", "severity", "message"}))
             for r in sorted(rules, key=lambda r: r.id)
         },
+        "relations": _relations(src, built, errors),
     }
+
+
+def _relations(src: SourceFiles, built: dict[str, dict[str, Any]], errors: list[str]) -> dict[str, CompiledRelation]:
+    """관계(KAN-126) 2단계: 양쪽 모든 리프에 조건 속성이 있는가, 한 쌍에 맞는 규칙이 둘 이상인가. 그다음 스냅샷으로 옮긴다."""
+    def leaves(code: str) -> list[str]:
+        return sorted(c for c, d in built.items() if d["leaf"] and code in d["path"])
+
+    out: dict[str, CompiledRelation] = {}
+    for code, rel in sorted(src.relations.items()):
+        for i, pair in enumerate(rel.pairs):
+            for side in (pair.from_class, pair.to_class):
+                for leaf in leaves(side):
+                    for prop in [*pair.match, *pair.prefer]:
+                        if prop not in built[leaf]["properties"]:
+                            errors.append(f"relations.{code}.pairs[{i}]: {prop}은(는) {leaf}의 속성이 아니다")
+        _check_relation_overlap(code, rel, built, errors)
+        out[code] = CompiledRelation(
+            label=rel.label.model_dump(), definition=rel.definition, symmetric=rel.symmetric,
+            terms=_norm_set([code, rel.label.ko, rel.label.en, *rel.terms]),
+            pairs=[CompiledRelationPair(from_class=p.from_class, to_class=p.to_class, match=list(p.match),
+                                        prefer=list(p.prefer)) for p in rel.pairs])
+    return out
+
+
+def _check_relation_overlap(code: str, rel: Any, built: dict[str, dict[str, Any]], errors: list[str]) -> None:
+    """같은 관계에서 두 규칙이 같은 클래스 쌍에 함께 맞으면 어느 조건을 쓸지 정할 수 없다(대칭이면 뒤집은 방향도 본다).
+    트리에서 두 클래스가 공통 하위를 가지는 것은 한쪽이 다른 쪽의 조상(자신 포함)일 때뿐이다."""
+    def same_line(x: str, y: str) -> bool:
+        return x in built[y]["path"] or y in built[x]["path"]
+
+    def overlap(a: tuple[str, str], b: tuple[str, str]) -> bool:
+        return same_line(a[0], b[0]) and same_line(a[1], b[1])
+
+    sides = [(p.from_class, p.to_class) for p in rel.pairs]
+    for i, a in enumerate(sides):
+        for j, b in enumerate(sides[i + 1:], start=i + 1):
+            flipped = [(b[1], b[0])] if rel.symmetric else []
+            if any(overlap(a, x) for x in [b, *flipped]):
+                errors.append(f"relations.{code}: pairs[{i}]와 pairs[{j}]가 같은 클래스 쌍에 함께 맞는다(겹치는 규칙)")
 
 
 def _compiled_lookup(lookup: Any) -> CompiledLookup | None:
