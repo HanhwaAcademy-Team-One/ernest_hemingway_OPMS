@@ -168,14 +168,15 @@ def _part_view_example() -> dict[str, typing.Any]:
 
 OLD_PAYLOADS = {"2": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v2",  # CR-003 전 사본
                 "3": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v3",  # 2차 묶음(CR-004~CR-007) 전 사본
-                "4": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v4"}  # CR-010 전 사본
+                "4": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v4",  # CR-010 전 사본
+                "5": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v5"}  # 적합성 판정(fit_check) 전 사본
 
 
-def test_contract_version_is_5() -> None:
-    """CR-010(웹 등록 판단·제안 그래프)이 "4" → "5"를 올린다. 저장되는 ReviewPayload는 버전 값만 바뀐다(4.10절)."""
-    assert c.CONTRACT_VERSION == "5"
-    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("5",)
-    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("5",)
+def test_contract_version_is_6() -> None:
+    """적합성 판정(fit_check, A-42·A-43)이 "5" → "6"을 올린다(사용자 결정 11/11). 읽기 전용 모델만 더하고, 저장되는 ReviewPayload는 버전 값만 바뀐다."""
+    assert c.CONTRACT_VERSION == "6"
+    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("6",)
+    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("6",)
 
 
 def test_proposal_literals_match_records() -> None:
@@ -227,14 +228,14 @@ def test_old_payload_validates_with_version_only(version: str, name: str, payloa
 
 
 def test_plan_payloads_upgrades_every_old_copy() -> None:
-    """v2·v3·v4 사본 모두 버전 값만 바꿔 v5로 올린다(v4 → v5 규칙도 버전 값뿐이다, CR-010 4.10절)."""
+    """v2·v3·v4·v5 사본 모두 버전 값만 바꿔 v6으로 올린다(v4 → v5는 CR-010 4.10절, v5 → v6은 fit_check. 규칙은 버전 값뿐이다)."""
     rows = [{"review_id": f"v{version}/{name}", "review_round": payload["review_round"], "payload": payload}
             for version, name, payload in _old_payloads()]
     plan = plan_payloads(rows)
     assert (plan.current, plan.invalid, plan.skipped) == (0, [], [])
     assert [r["review_id"] for r in plan.upgrade] == [r["review_id"] for r in rows]
-    assert all(r["after"] == {**r["before"], "contract_version": "5"} for r in plan.upgrade)
-    assert {r["from_version"] for r in plan.upgrade} == {"2", "3", "4"}
+    assert all(r["after"] == {**r["before"], "contract_version": "6"} for r in plan.upgrade)
+    assert {r["from_version"] for r in plan.upgrade} == {"2", "3", "4", "5"}
 
 
 def test_v4_copies_are_the_previous_examples_with_only_the_version_changed() -> None:

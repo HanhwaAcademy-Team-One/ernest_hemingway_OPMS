@@ -1,0 +1,15 @@
+{
+  "class_code": "HexBolt",
+  "values": {
+    "length": {
+      "value": "0.75",
+      "unit": "inch"
+    }
+  },
+  "context": {
+    "holeDepth": {
+      "value": "12.5",
+      "approximate": true
+    }
+  }
+}

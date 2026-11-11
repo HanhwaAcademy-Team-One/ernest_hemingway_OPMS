@@ -1,0 +1,50 @@
+{
+  "client_ref": "bom-line-3",
+  "ontology_version": "0.3.0",
+  "class_code": "HexBolt",
+  "verdict": "no",
+  "summary": "맞지 않습니다",
+  "reasons": [
+    {
+      "rule_id": "bolt_length_vs_hole_depth",
+      "code": "shortfall",
+      "text": "볼트 길이 16 mm은(는) 18 mm 이상이어야 하는데 2 mm 모자랍니다(홈 깊이 16 mm + 여유 2 mm)",
+      "prop_key": "length",
+      "left": 16.0,
+      "right": 16.0,
+      "required": 18.0,
+      "gap": -2.0,
+      "unit": "mm"
+    }
+  ],
+  "missing": [],
+  "rules": [
+    {
+      "rule_id": "bolt_length_vs_hole_depth",
+      "verdict": "no",
+      "severity": "warning",
+      "message": "볼트 길이는 홈 깊이에 나사 끝 여유를 더한 값 이상이어야 한다",
+      "op": "ge",
+      "margin_add": 2.0,
+      "warn_within": 1.0,
+      "tol": null,
+      "unit": "mm",
+      "subject": {
+        "prop_key": "length",
+        "label": "길이",
+        "class_code": null,
+        "value": 16.0,
+        "approximate": false
+      },
+      "against": {
+        "prop_key": "holeDepth",
+        "label": "홈 깊이",
+        "class_code": null,
+        "value": 16.0,
+        "approximate": false
+      },
+      "required": 18.0,
+      "gap": -2.0
+    }
+  ]
+}
