@@ -14,7 +14,7 @@ from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_text, page_size, pick_class, unit_str
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
-from registry.chat.skills.links import screen_link
+from registry.chat.skills.links import class_filter_link, screen_link
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_TEXT, ClassNode, EqualsCriterionIn, PartSearchCriterionIn,
     PartSearchIn, PartSearchMatchView, PartSearchPage, RangeCriterionIn, SearchMode, SearchPropertyView,
@@ -74,8 +74,9 @@ class ClassTreeSkill(ReadSkill[ClassTreeArgs]):
         draft.fact("리프 클래스 수", sum(1 for n, _, _ in flat if n.leaf))
         draft.fact("등록 부품 수", sum(n.part_count for n in roots), counts)
         draft.table("클래스 계층", ["클래스 코드", "이름", "상위 클래스 코드", "깊이", "리프 여부", "등록 부품 수"], rows, sid=both)
-        draft.link("parts", "등록 부품 목록 화면 열기")
-        return draft.finish(headline=f"클래스는 {len(flat)}개이고 등록 부품은 {sum(n.part_count for n in roots)}개예요.")
+        # 등록 부품 화면의 분류 필터(클래스 트리)가 이 질문의 화면이다: 클래스를 정했으면 그 분류가 걸린 목록으로 간다(KAN-130 S11)
+        exact = class_filter_link(draft, roots[0].code if args.class_code is not None else None)
+        return draft.finish(headline=f"클래스는 {len(flat)}개이고 등록 부품은 {sum(n.part_count for n in roots)}개예요.", exact_link=exact)
 
     @staticmethod
     def _unresolved(draft: Draft, text: str, matches: Sequence[ClassNode]) -> SkillResult:
@@ -117,7 +118,8 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         page = ctx.source.parts(q=args.q, class_code=code, page=args.page, size=page_size(ctx))
         cond = _cond(("검색어", args.q), ("클래스", args.class_code))
         if page.total == 0:
-            return draft.finish("empty", f"{cond}에 맞는 등록 부품이 없어요. 검색어나 클래스를 바꿔 다시 물어보세요.")
+            exact = _link_parts(draft, [], {"class": code, "q": args.q}, expressible=args.page == 1)  # 비어 있어도 (필터된) 목록 화면이 그 내용이다(KAN-130 S11)
+            return draft.finish("empty", f"{cond}에 맞는 등록 부품이 없어요. 검색어나 클래스를 바꿔 다시 물어보세요.", exact_link=exact)
         if not page.items:
             return draft.finish("empty", f"{page.page}쪽에는 부품이 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("조건에 맞는 등록 부품 수", page.total)

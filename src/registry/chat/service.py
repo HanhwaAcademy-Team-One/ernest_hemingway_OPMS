@@ -31,7 +31,6 @@ from registry.chat.errors import ChatDisabled, ChatSourceError, SkillArgsInvalid
 from registry.chat.planning import PlanFailed, SkillCall, plan_question
 from registry.chat.settings import ChatSettings
 from registry.chat.skills.base import SkillContext, SkillResult
-from registry.chat.skills.navigate import RELATED_LINK_SKILLS
 from registry.chat.skills.navigate import SKILL_ID as OPEN_SCREEN_SKILL_ID
 from registry.chat.skills.registry import SkillRegistry
 from registry.chat.source import ChatReadSource
@@ -157,19 +156,19 @@ def unique_targets(links: Iterable[ChatLink]) -> list[ChatLinkTarget]:
 def navigation_links(calls: Sequence[SkillCall], results: Sequence[SkillResult], links: Sequence[ChatLink],
                      wants_navigation: bool) -> list[ChatLink]:
     """바로 이동을 정할 때 보는 링크. 이동 요청이 있고 open_screen을 불렀으면 open_screen이 만든 링크만이다
-    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외 이동 요청은 물은 내역을 담는 화면의 링크만 본다(KAN-130):
-    관련 화면 버튼일 뿐인 스킬(RELATED_LINK_SKILLS)의 링크는 뺀다. 대상이 하나로 정해져도 그 링크가 조건을 전부 담지 못하면
-    (SkillResult.exact_link가 False) 이동하지 않는다(빈 목록). 이동 요청이 없으면 병합한 링크 전체다."""
+    (같은 질문의 다른 스킬 링크가 함께 있어도 open_screen 쪽이 우선). 그 외 이동 요청은 스킬 결과가 알리는 값으로 정한다(KAN-130 S11):
+    링크가 물은 내역을 화면이 정확히 보이는가(SkillResult.exact_link)다. 링크를 낸 결과 중 하나라도 정확하지 않으면(속성별 분포·두 부품 비교처럼
+    화면이 표현하지 못하는 조건이 걸렸다) 이동하지 않고 빈 목록이라 답과 버튼만 둔다. 모두 정확하면 그 링크들이고, 대상이 둘 이상이면
+    서비스가 되묻는다. 이동 요청이 없으면 병합한 링크 전체다."""
     if not wants_navigation:
         return list(links)
     pairs = list(zip(calls, results, strict=True))
     if any(call.skill_id == OPEN_SCREEN_SKILL_ID for call, _ in pairs):
         return dedupe(link for call, result in pairs if call.skill_id == OPEN_SCREEN_SKILL_ID for link in result.links)
-    contributing = [(call, result) for call, result in pairs if result.links and call.skill_id not in RELATED_LINK_SKILLS]
-    chosen = dedupe(link for _, result in contributing for link in result.links)
-    if len(unique_targets(chosen)) == 1 and not all(result.exact_link for _, result in contributing):
+    contributing = [result for _, result in pairs if result.links]
+    if not all(result.exact_link for result in contributing):
         return []
-    return chosen
+    return dedupe(link for result in contributing for link in result.links)
 
 
 def decide_navigation(outcome: ChatOutcome, wants_navigation: bool,

@@ -303,9 +303,13 @@ def test_review_queue_exactly_one_match_with_an_unrepresentable_condition_still_
     assert [(t[0], t[1], t[2]) for t in targets(result)] == [("review", f"01JQ{1:022d}", None)]
 
 
-def test_review_queue_empty_has_no_link() -> None:
+def test_review_queue_empty_links_the_filtered_screen() -> None:
+    """비어 있어도 화면 필터로 다 표현되는 조건이면 그 (비어 있는) 필터 화면이 질문의 내용이라 링크를 낸다(KAN-130 S11)."""
     result = run("review_queue", {"group": "blocked"}, queue(_qdoc(2, group="class_pending")))
-    assert result.outcome == "empty" and not result.links
+    assert result.outcome == "empty" and [(l.target.screen, l.target.query) for l in result.links] == [("review_queue", {"group": "blocked"})]
+    assert result.exact_link is True
+    code_filtered = run("review_queue", {"has_duplicate_candidates": True}, queue(_qdoc(2, group="class_pending")))
+    assert code_filtered.outcome == "empty" and code_filtered.exact_link is False  # 코드가 거른 조건은 화면이 못 걸어 이동하지 않는다
 
 
 def test_review_queue_queries_always_pass_the_contract_validation() -> None:
@@ -378,11 +382,11 @@ def test_service_navigates_to_the_filtered_queue_screen() -> None:
 
 @pytest.mark.usefixtures("chat_schemas")
 def test_service_asks_back_when_a_filtered_link_and_a_plain_link_are_both_candidates() -> None:
-    """query가 다른 두 목록 링크는 서로 다른 target이다: 이동 요청이 있어도 하나로 정할 수 없으면 되묻는다(추측으로 고르지 않는다)."""
+    """query가 다른 두 목록 링크가 모두 정확하면 서로 다른 target이다: 이동 요청이 있어도 하나로 정할 수 없으면 되묻는다(추측으로 고르지 않는다)."""
     source = queue(_qdoc(1, group="blocked"), _qdoc(2, group="blocked"), _qdoc(3, group="class_pending"))
-    plan = plan_of(calls=[("review_queue", '{"group": "blocked"}'), ("review_queue", '{"proposal_exclude": ["ready"]}')], nav=True)
+    plan = plan_of(calls=[("review_queue", '{"group": "blocked"}'), ("review_queue", '{"group": "class_pending"}')], nav=True)
     llm = FakeLLM({ChatPlan: [plan], ChatAnswerDraft: [draft_of("어느 화면으로 갈까요?")]})
     out = ChatService(registry, chat_settings(), llm, source, clock=lambda: NOW).ask(  # type: ignore[arg-type]
-        c.ChatAskIn(question="오류 해결 필요 건이랑 전체 보여줘"))
+        c.ChatAskIn(question="오류 해결 필요 건이랑 클래스 지정 필요 건 보여줘"))
     assert out.navigate is None and out.outcome == "ambiguous"
-    assert sorted(str(link.target.query) for link in out.links) == ["None", "{'group': 'blocked'}"]
+    assert sorted(str(link.target.query) for link in out.links) == ["{'group': 'blocked'}", "{'group': 'class_pending'}"]

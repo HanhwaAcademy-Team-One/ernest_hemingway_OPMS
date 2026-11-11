@@ -131,7 +131,8 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
         size = page_size(ctx)
         read = _read_filtered(ctx, plan, args.page, size) if plan.rows.active else _read_plain(ctx, plan, args.page, size)
         if read.matched == 0:
-            return draft.finish("empty", _empty_reason(draft, cond, read))
+            exact = _queue_link(draft, plan, read)  # 비어 있어도 (필터된) 검토 대기 화면이 그 내용이다(KAN-130 S11)
+            return draft.finish("empty", _empty_reason(draft, cond, read), exact_link=exact)
         if not read.items:
             return draft.finish("empty", f"{read.page}쪽에는 검토 건이 없어요(조건에 맞는 {_matched_text(read)}, 쪽당 {read.size}건). 앞쪽 번호로 다시 물어보세요.")
         _queue_facts(draft, read, None if cond == NO_CONDITION else cond)
@@ -562,7 +563,8 @@ def _read_page(args: DocumentsArgs, ctx: SkillContext, draft: Draft) -> SkillRes
     cond = _cond(("상태", None if args.status is None else label_of(DOC_STATUS_LABELS, args.status)),
                  ("분할 계획", None if args.plan_state is None else label_of(PLAN_STATE_LABELS, args.plan_state)))
     if page.total == 0:
-        return draft.finish("empty", f"{cond}에 맞는 문서가 없어요. 조건을 바꿔 다시 물어보세요.")
+        exact = _documents_link(draft, args)  # 비어 있어도 (필터된) 처리 현황 화면이 그 내용이다(KAN-130 S11)
+        return draft.finish("empty", f"{cond}에 맞는 문서가 없어요. 조건을 바꿔 다시 물어보세요.", exact_link=exact)
     if not page.items:
         return draft.finish("empty", f"{page.page}쪽에는 문서가 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
     draft.fact("조건에 맞는 문서 수", page.total)
@@ -742,7 +744,8 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
             draft.link("document_split", f"{doc.doc_no} 분할 확인 화면 열기", doc_id)
         else:
             draft.link("documents", "처리 현황 화면 열기")
-        return draft.finish(headline=f"{doc.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, doc.status)} 상태예요.")
+        # 분할안이 없으면 문서 한 건의 단계를 보이는 화면이 없어 목록 버튼만이다(KAN-130 S11)
+        return draft.finish(headline=f"{doc.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, doc.status)} 상태예요.", exact_link=split is not None)
 
 
 def _document_facts(draft: Draft, d: DocumentView) -> None:

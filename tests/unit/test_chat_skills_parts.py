@@ -104,7 +104,9 @@ def test_parts_list_single_part_links_to_its_detail() -> None:
 def test_parts_list_zero_hits_is_empty_and_echoes_the_conditions() -> None:
     result, _ = run("parts_list", {"q": "M99", "class_code": "HexBolt"})
     assert result.outcome == "empty" and "검색어 'M99'" in (result.reason or "") and "클래스 'HexBolt'" in (result.reason or "")
-    assert not result.facts and not result.links and not result.references
+    assert not result.facts and not result.references
+    # 비어 있어도 (필터된) 목록 화면이 질문의 내용이라 링크를 낸다(KAN-130 S11)
+    assert [(l.target.screen, l.target.query) for l in result.links] == [("parts", {"class": "HexBolt", "q": "M99"})] and result.exact_link is True
 
 
 def test_parts_list_unknown_class_is_empty_and_does_not_query_parts() -> None:

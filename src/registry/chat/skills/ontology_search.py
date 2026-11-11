@@ -19,6 +19,7 @@ from registry.chat.korean import particle, with_object
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, flatten_classes
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
+from registry.chat.skills.links import button_only
 from registry.contracts import (
     CHAT_ID_MAX, PAGE_MAX, ChatScalar, OntologySchemaView, SchemaClassView, SchemaConceptView, SchemaPropertyView,
 )
@@ -193,6 +194,9 @@ class OntologySearchSkill(ReadSkill[OntologySearchArgs]):
         suggestion="스테인리스가 뭐야?", input_schema=OntologySearchArgs, data_kinds=("ontology", "part_master"))
 
     def read(self, args: OntologySearchArgs, ctx: SkillContext) -> SkillResult:
+        return button_only(self._read(args, ctx))  # 규칙·용어·관계 한 건은 스키마 화면이 그대로 보이지 못한다: 버튼만(KAN-130 S11)
+
+    def _read(self, args: OntologySearchArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_search", "온톨로지 용어 검색")
         view = ctx.source.ontology_schema(args.version)
         if view is None:

@@ -35,12 +35,6 @@ DETAIL_KINDS: dict[str, ChatSourceKind] = {
     "ontology_version": "ontology", "ontology_proposal": "ontology",
 }
 OPEN_SUFFIX = " 열기"  # 링크 라벨의 끝말(헤드라인이 대상 이름만 쓰려고 뗀다)
-# 링크가 물은 내역을 담는 화면이 아니라 '관련 화면 버튼'일 뿐인 스킬(KAN-130). "~ 보여줘"여도 이 스킬의 링크로는 바로 이동하지 않는다
-# (예: 클래스 계층을 물었는데 등록 부품 목록으로 가면 물은 것과 다른 화면이다). 서비스(service.navigation_links)가 읽는다.
-RELATED_LINK_SKILLS: frozenset[str] = frozenset({
-    "class_tree", "part_stats", "part_compare", "part_origin", "work_summary", "review_activity",
-    "ontology_schema", "ontology_search", "ontology_rules", "ontology_relations",
-})
 ALL_PROPOSAL_STATUSES: list[str] = list(get_args(ProposalStatus))
 
 
@@ -54,7 +48,7 @@ class OpenScreenArgs(BaseModel):
     ref: str | None = Field(
         default=None, min_length=1, max_length=CHAT_ID_MAX,
         description="상세 화면의 대상. review는 검토 건 번호(예 rv-0003) 또는 식별자, document_split은 문서 번호(예 doc-0009) 또는 식별자, "
-                    "part는 품번, ontology_version은 버전, ontology_proposal은 제안 식별자. 목록 화면에서는 쓰지 않는다.")
+                    "part는 품번, ontology_version은 버전(없으면 현재), ontology_proposal은 제안 식별자. 목록 화면에서는 쓰지 않는다.")
 
 
 class OpenScreenSkill(ReadSkill[OpenScreenArgs]):
@@ -73,6 +67,8 @@ class OpenScreenSkill(ReadSkill[OpenScreenArgs]):
             draft = Draft(ctx, "system_policy", SOURCE_REFERENCE, SOURCE_LABEL)
             return _open(draft, screen, f"{SCREEN_TITLES[screen]} 화면 열기", None)
         draft = Draft(ctx, DETAIL_KINDS[screen], SOURCE_REFERENCE, SOURCE_LABEL)
+        if args.ref is None and screen == "ontology_version":
+            return _open_current_version(draft, ctx)  # 버전을 말하지 않은 "스키마 구조 화면"은 현재 버전(서버 값)이다
         if args.ref is None:
             return draft.finish("ambiguous", f"{SCREEN_TITLES[screen]} 화면을 열려면 {REF_NAMES[screen]}을(를) 알려 주세요.")
         return _DETAIL_OPENERS[screen](draft, ctx, args.ref)
@@ -128,6 +124,14 @@ def _open_version(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:
     version = view.summary.version
     draft.ref("ontology_version", version)
     return _open(draft, "ontology_version", f"스키마 {version} 화면 열기", version)
+
+
+def _open_current_version(draft: Draft, ctx: SkillContext) -> SkillResult:
+    """현재 버전의 상세 화면. 현재 버전은 읽기 통로의 스키마(버전을 주지 않은 요청)가 알려 주는 서버 값이다."""
+    view = ctx.source.ontology_schema(None)
+    if view is None:
+        return draft.finish("empty", "현재 온톨로지 버전을 찾지 못했어요. '온톨로지 버전 목록 알려줘'로 기록된 버전을 확인할 수 있어요.")
+    return _open_version(draft, ctx, view.version)
 
 
 def _open_proposal(draft: Draft, ctx: SkillContext, ref: str) -> SkillResult:

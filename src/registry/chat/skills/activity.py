@@ -91,7 +91,7 @@ class ReviewActivitySkill(ReadSkill[ReviewActivityArgs]):
             draft.link("review", f"{reviews[0][1]} 검토 화면 열기", reviews[0][0])
         else:
             draft.link("documents", "처리 현황 화면 열기")
-        return draft.finish(headline=_headline(args, when, found, names))
+        return draft.finish(headline=_headline(args, when, found, names), exact_link=False)  # 검토자·기간·행동의 결정 이력은 화면이 보이지 못한다(KAN-130 S11)
 
 
 # ---------------------------------------------------------------- 찾기

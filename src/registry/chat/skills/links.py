@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import get_args
 
+from registry.chat.skills.base import SkillResult
 from registry.chat.skills.common import Draft
 from registry.chat.skills.labels import DOC_FILTER_LABELS
 from registry.contracts import (
@@ -98,5 +99,16 @@ def screen_link(draft: Draft, screen: ChatScreen, plain_label: str, filtered_lab
     return expressible and not given
 
 
-__all__ = ["CLASS_QUERY_PATTERN", "PROPOSAL_FILTER_STATUSES", "QueryValueRule", "SCREEN_QUERY_RULES", "SEARCH_QUERY_PATTERN",
+def button_only(result: SkillResult) -> SkillResult:
+    """링크를 버튼으로만 두는 결과로 바꾼다(KAN-130 S11). 이 스킬이 답한 내역(두 부품 비교·속성별 분포·한 클래스의 규칙 …)은 링크가 가리키는
+    화면이 그대로 보이지 못해, "보여줘"여도 바로 이동하지 않고 답과 버튼만 둔다."""
+    return replace(result, exact_link=False)
+
+
+def class_filter_link(draft: Draft, class_code: str | None, *, label: str = "등록 부품 목록 화면 열기") -> bool:
+    """등록 부품 목록 링크. 클래스를 정했으면 화면의 분류 필터(class)가 걸린 목록이다. 링크가 물은 범위를 전부 담았는지를 돌려준다."""
+    return screen_link(draft, "parts", label, f"클래스 '{class_code}' 부품 보기", {"class": class_code})
+
+
+__all__ = ["CLASS_QUERY_PATTERN", "button_only", "class_filter_link", "PROPOSAL_FILTER_STATUSES", "QueryValueRule", "SCREEN_QUERY_RULES", "SEARCH_QUERY_PATTERN",
            "add_filtered_link", "build_query", "screen_link"]

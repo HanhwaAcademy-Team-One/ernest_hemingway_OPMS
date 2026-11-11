@@ -20,6 +20,7 @@ from registry.chat.errors import ChatSourceError
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, flatten_classes, match_text, pick_class, unit_str
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
+from registry.chat.skills.links import button_only, class_filter_link
 from registry.chat.skills.parts import QUERY_REJECTED_CODES, ClassCode, CriterionArg
 from registry.chat.source import PartValueCounts
 from registry.contracts import (
@@ -80,7 +81,7 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
             return self._by_class(draft, ctx, scope, args.class_code)
         assert scope is not None  # 속성·조건이 있으면 _scope가 클래스를 정했다
         try:
-            return self._by_property(draft, ctx, scope, args)
+            return button_only(self._by_property(draft, ctx, scope, args))  # 속성별 분포·속성 조건 개수는 화면이 보이지 못한다
         except _QueryRejected as exc:
             return draft.finish("empty", exc.message)
 
@@ -125,8 +126,8 @@ class PartStatsSkill(ReadSkill[PartStatsArgs]):
         if direct:
             rows.append(["-", "리프가 아닌 클래스에 직접 등록", direct])
         draft.table("클래스별 부품 수", ["클래스 코드", "이름", "부품 수"], rows, sid=[draft.sid, onto])
-        draft.link("parts", "등록 부품 목록 화면 열기")
-        return draft.finish(headline=f"{where}등록 부품은 {total}건이고 {len(leaves) + (1 if direct else 0)}개 클래스로 나뉘어요.")
+        exact = class_filter_link(draft, scope)  # 클래스별 부품 수는 등록 부품 화면의 분류 필터가 보이는 내용이다(KAN-130 S11)
+        return draft.finish(exact_link=exact, headline=f"{where}등록 부품은 {total}건이고 {len(leaves) + (1 if direct else 0)}개 클래스로 나뉘어요.")
 
     # ---------------------------------------------------------------- 속성·조건
 

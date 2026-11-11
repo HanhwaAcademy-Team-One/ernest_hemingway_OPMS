@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -42,6 +43,11 @@ class OntologySchemaSkill(ReadSkill[OntologySchemaArgs]):
         suggestion="볼트 클래스 속성 알려줘", input_schema=OntologySchemaArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologySchemaArgs, ctx: SkillContext) -> SkillResult:
+        # 클래스를 한정하지 않은 스키마 전체 질문은 버전 상세 화면(스키마 구조)이 그대로 보이는 내용이라 바로 이동해도 된다.
+        # 한 클래스의 속성·규칙만 물었으면 화면이 그 클래스만 보이지 못해 버튼만 둔다(KAN-130 S11)
+        return replace(self._read(args, ctx), exact_link=args.class_code is None)
+
+    def _read(self, args: OntologySchemaArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_schema", "온톨로지 스키마")
         view = ctx.source.ontology_schema(args.version)
         if view is None:
@@ -168,7 +174,8 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
             return self._one(draft, ctx, args.version)
         page = ctx.source.ontology_versions(page=args.page, size=page_size(ctx))
         if page.total == 0:
-            return draft.finish("empty", "기록된 온톨로지 버전이 없어요.")
+            _version_links(draft)  # 비어 있어도 목록 화면이 그 내용이다(KAN-130 S11)
+            return draft.finish("empty", "기록된 온톨로지 버전이 없어요.", exact_link=args.page == 1)
         if not page.items:
             return draft.finish("empty", f"{page.page}쪽에는 버전이 없어요(전체 {page.total}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("기록된 버전 수", page.total)
@@ -180,8 +187,8 @@ class OntologyVersionsSkill(ReadSkill[OntologyVersionsArgs]):
                     more=page.total > (page.page - 1) * page.size + len(page.items))
         for item in page.items:
             draft.ref("ontology_version", item.version)
-        _version_links(draft, [v.version for v in page.items])
-        return draft.finish(headline=_versions_headline(page.total, current))
+        _version_links(draft)
+        return draft.finish(headline=_versions_headline(page.total, current), exact_link=args.page == 1)  # 목록 화면은 1쪽부터 보인다
 
     @staticmethod
     def _one(draft: Draft, ctx: SkillContext, version: str) -> SkillResult:
@@ -238,12 +245,9 @@ def _version_facts(draft: Draft, view: OntologyVersionView) -> None:
             draft.fact(label, value)
 
 
-def _version_links(draft: Draft, versions: Sequence[str]) -> None:
-    """버전이 하나면 그 상세, 여럿이면 목록 화면."""
-    if len(versions) == 1:
-        draft.link("ontology_version", f"스키마 {versions[0]} 화면 열기", versions[0])
-    else:
-        draft.link("ontology_versions", "스키마 버전 화면 열기")
+def _version_links(draft: Draft) -> None:
+    """버전 목록을 물었으면 버전이 하나뿐이어도 목록 화면이다(KAN-130 S11: "스키마 버전 목록 보여줘"는 목록으로 이동한다). 상세는 버전을 짚어 물을 때."""
+    draft.link("ontology_versions", "스키마 버전 화면 열기")
 
 
 # ---------------------------------------------------------------- ontology_proposals
@@ -273,7 +277,8 @@ class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):
         page = ctx.source.ontology_proposals(statuses=statuses, page=args.page, size=page_size(ctx))
         shown = DEFAULT_PROPOSAL_FILTER if args.status is None else f"{label_of(PROPOSAL_STATUS_LABELS, args.status)}({args.status})"
         if page.total == 0:
-            return draft.finish("empty", f"상태 '{shown}'에 해당하는 온톨로지 제안이 없어요. 다른 상태로 다시 물어보세요.")
+            exact = _proposal_links(draft, args, [], 0)  # 비어 있어도 (필터된) 제안 목록 화면이 그 내용이다(KAN-130 S11)
+            return draft.finish("empty", f"상태 '{shown}'에 해당하는 온톨로지 제안이 없어요. 다른 상태로 다시 물어보세요.", exact_link=exact)
         if not page.items:
             return draft.finish("empty", f"{page.page}쪽에는 제안이 없어요(전체 {page.total}건). 앞쪽 번호로 다시 물어보세요.")
         draft.fact("조회 상태", shown)
