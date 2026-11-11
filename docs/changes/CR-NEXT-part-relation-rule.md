@@ -202,7 +202,7 @@ Onto_PDM `assembly-rules-spec.md`(가상 회사 '온토전자' 시연용 목업)
 | 7 | OPMS 공정 규칙 | OPMS에 `process_condition`·`process_method`를 만들지 않는다. 조립 절차·토크·공구는 PDM |
 | 8 | 기준 숫자(나사 끝 여유, 체결 깊이 등)의 출처·담당자 | **담당자 미지정.** 사용자가 따로 지정한다. 지정 전에는 문서·시연의 숫자를 모두 시연용 가정으로 표시하고 기준값으로 쓰지 않는다 |
 
-연동 쪽 확정 4건(자체 품번 발급기는 단독 시연에만, 미보유 `:Part`는 사람 확인 후, `record_origin='pdm'` 없이 검토 경로, `POST /parts/match` 추가·계약 5→6 승인 절차를 이 규칙의 `fit_check`와 묶음)은 `CR-NEXT-parts-match-api.md`에 있다(미구현).
+PDM이 조회 중심 화면으로 바뀌어(11/11) **`fit_check`(`POST /api/fit/judge`)와 작업자용 쉬운 문장 이유는 우선순위를 유지**하고, `POST /parts/match`와 신규 부품 요청 흐름은 보류다. 연동 쪽 확정 4건(자체 품번 발급기는 단독 시연에만, 미보유 `:Part`는 사람 확인 후, `record_origin='pdm'` 없이 검토 경로, `POST /parts/match` 추가·계약 5→6 승인 절차를 이 규칙의 `fit_check`와 묶음)은 `CR-NEXT-parts-match-api.md`에 있다(미구현).
 
 남은 열린 점: **온톨로지 관리자가 사용자 본인인지는 답이 없다.** 그래서 `main` 병합·PR은 계속 보류한다(이 설계의 구현 적용도 관리자 확인 뒤).
 

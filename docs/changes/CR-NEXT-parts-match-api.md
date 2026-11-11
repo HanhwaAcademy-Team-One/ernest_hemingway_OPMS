@@ -1,6 +1,6 @@
 # CR-NEXT 부품 매칭 API(`POST /parts/match`)와 요청↔품번 전달 약속
 
-- 상태: **설계 결정 확정(11/11, 사용자 "추천대로"를 `main-07`이 전달), 구현은 아직 시작하지 않았다(미구현).** `ontology/`·`src/`·`tests/`·`contracts/`는 이 문서로 바꾸지 않았다. 구현은 6절의 승인 뒤에 한다.
+- 상태: **보류(11/11 `main-07` 전달: PDM이 관리 기능(부품 관리·BOM 가져오기·MES 요청·OPMS 등록 요청·규칙 편집)을 삭제하고 조립 작업자용 조회 중심 화면으로 바뀌는 중. PDM이 삭제 영향을 정리할 때까지 이 문서의 `POST /parts/match`와 PDM의 신규 부품 요청 흐름(A-01~A-10 검토 경로 사용)은 보류. 삭제하지 않는다).** 설계 결정은 확정, 구현은 아직 시작하지 않았다(미구현). `ontology/`·`src/`·`tests/`·`contracts/`는 이 문서로 바꾸지 않았다. 구현은 6절의 승인 뒤에 한다.
 - 작성: 2026-11-11, 브랜치 `PDM`. 관련: `CR-NEXT-onto-pdm-merge-prep-changes.md`(같은 DB·품번 확인), `CR-NEXT-part-relation-rule.md`(`fit_check`, 같은 계약 버전 5 → 6 승인 절차에 묶는다).
 - 근거: `similarity.py`(`score_candidates`·`dedupe_scope`), `stores/product_repo.py`(`find_candidates`), `contracts.py`(`PartSearchIn`·`DocumentView`·`CandidateSummary`·`DupCandidate`), `nodes/normalize.py`(`normalize_value`), `settings.yaml`(`dedupe`).
 
@@ -11,7 +11,7 @@
 | 1 | PDM의 자체 품번 발급기는 실제 연동 모드에서 끄고 **단독 시연 모드에만** 남긴다 | 확정(PDM 쪽 변경, 미구현) |
 | 2 | PDM이 아직 갖고 있지 않은 OPMS `:Part`를 가져오는 것은 **사람 확인 후**에 한다 | 확정(PDM 쪽 화면·규칙, 미구현) |
 | 3 | 신규 품번은 `record_origin='pdm'` 입구를 **만들지 않고** 기존 검토 경로(A-01~A-10)로 받는다 | 확정. OPMS 코드 변경 없음 |
-| 4 | OPMS에 `POST /parts/match`(+ batch) 매칭 API를 추가한다. `fit_check`와 같은 **계약 버전 5 → 6** 승인 절차에 묶는다 | 확정, **미구현** |
+| 4 | OPMS에 `POST /parts/match`(+ batch) 매칭 API를 추가한다. `fit_check`와 같은 **계약 버전 5 → 6** 승인 절차에 묶는다 | 확정, **미구현, 보류**(PDM 방향 변경). 계약 5→6은 `fit_check`(우선 유지)만으로도 올라간다 |
 | — | 온톨로지 관리자가 사용자 본인인지는 미답. **`main` 병합·PR은 계속 보류** | 열린 점 |
 
 ## 1. 목적과 원칙

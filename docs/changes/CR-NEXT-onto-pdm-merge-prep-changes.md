@@ -9,8 +9,8 @@
 |---|---|
 | 1 | PDM의 자체 품번 발급기는 실제 연동 모드에서 끄고 단독 시연 모드에만 남긴다(PDM 쪽) |
 | 2 | PDM이 미보유 OPMS `:Part`를 가져오는 것은 사람 확인 후에 한다(PDM 쪽) |
-| 3 | 신규 품번은 `record_origin='pdm'` 입구를 만들지 않고 기존 검토 경로(A-01~A-10)로 받는다(OPMS 코드 변경 없음) |
-| 4 | OPMS에 `POST /parts/match`(+ batch)를 추가한다. `fit_check`와 같은 계약 버전 5 → 6 승인 절차에 묶는다. 계약 초안과 `doc_id`↔`part_no` 전달 약속은 `CR-NEXT-parts-match-api.md` |
+| 3 | 신규 품번은 `record_origin='pdm'` 입구를 만들지 않고 기존 검토 경로(A-01~A-10)로 받는다(OPMS 코드 변경 없음). **PDM의 신규 부품 요청 흐름은 보류**(PDM이 관리 기능을 삭제하고 조회 중심으로 바뀌는 중, 삭제 영향 정리 전) |
+| 4 | **[보류]** OPMS에 `POST /parts/match`(+ batch)를 추가한다. `fit_check`와 같은 계약 버전 5 → 6 승인 절차에 묶는다. 계약 초안과 `doc_id`↔`part_no` 전달 약속은 `CR-NEXT-parts-match-api.md` |
 | — | 온톨로지 관리자가 사용자 본인인지는 미답. `main` 병합·PR은 보류. 개발 DB `ontology sync`는 보류할 이유가 없다(PDM 라벨 0개, 삭제문이 라벨·키 한정) |
 | — | **PDM이 이 DB에 실제로 쓰기 전에** `PROFILE_OF` 관계 보존 Neo4j 통합 시험을 추가해야 한다(`tests/` 변경, 승인 필요. 4장·`CR-NEXT-parts-match-api.md` 5절) |
 
