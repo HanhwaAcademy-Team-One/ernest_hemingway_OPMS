@@ -106,18 +106,19 @@ def test_headline_numbers_are_the_servers_numbers() -> None:
     assert str(facts(found_search)["일치한 부품 수"]) in found_search.headline
 
 
-def test_headline_is_only_for_found_and_not_for_the_guide() -> None:
-    assert run("site_guide", {"item_ids": ["flow"]}).headline is None  # 사람이 검토한 안내 문장이라 일반 첫 줄을 쓴다
+def test_headline_is_only_for_found() -> None:
+    # KAN-130 S14: 안내도 상세 양식을 만들어 첫 줄 결론이 있다(항목 하나면 그 제목, 여럿이면 일반 문장). 본문은 사람이 검토한 문장 그대로다
+    assert run("site_guide", {"item_ids": ["flow"]}).headline == "부품 등록 전체 순서 안내예요."
     assert run("part_detail", {"part_no": "P-99999999999"}).headline is None  # empty
     assert run("review_detail", {"review_ref": "rv-0999"}).headline is None
     failed = run("class_tree", {}, demo_source(fail_with=ChatSourceError("DB_DOWN", "x")))
     assert failed.outcome == "error" and failed.headline is None
 
 
-def test_every_found_skill_except_the_guide_has_a_headline() -> None:
+def test_every_found_skill_has_a_headline() -> None:
     for skill_id, args in FOUND_ARGS:
         result = run(skill_id, args, source_for(skill_id))  # part_compare는 서로 다른 두 부품이, part_mates는 짝 규칙과 너트·와셔가 있어야 found다
-        assert (result.headline is None) == (skill_id == "site_guide"), skill_id
+        assert result.headline, skill_id  # S14: site_guide도 양식을 만들면서 첫 줄이 생겼다
 
 
 def test_review_detail_headline_copies_the_servers_approvable_flag() -> None:

@@ -560,7 +560,7 @@ def test_new_part_reads_end_to_end_through_the_default_service(reviewed: tuple[A
     service = build_chat_service(source=ApiChatReadSource(api.services), llm=DemoChatLLM(), settings=chat_settings(), environ={})
 
     stats = service.ask(ChatAskIn(question="Bolt 재질별로 몇 개야?"))
-    assert stats.outcome == "found" and stats.skill_ids == ["part_stats"] and "SUS304: 2개" in stats.answer and "이상" not in stats.answer
+    assert stats.outcome == "found" and stats.skill_ids == ["part_stats"] and "SUS304 · 2개" in stats.answer and "이상" not in stats.answer
 
     suppliers = service.ask(ChatAskIn(question="협력사별로 연결된 부품이 몇 개야?"))
     assert suppliers.outcome == "found" and suppliers.skill_ids == ["supplier_stats"]
