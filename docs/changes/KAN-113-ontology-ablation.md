@@ -247,7 +247,7 @@ uv run python eval/report.py --results-dir eval/results/step1 --out eval/results
 | 오병합(확정) | 2 | 1 | 1 | 0 |
 
 **실제 실험(ontology/·src/는 바꾸지 않는다)**: 사용자 결정(11/10) — 반영 여부는 실제로 돌려 본 뒤 정한다. 온톨로지 원본은 관리자 절차로만 바꾸므로 평가에서만 시험한다.
-- A: `eval/variants.py`가 만드는 실험 사본 `eval/ontology_variants/strength_key/`(버전 0.9.100, Bolt 핵심 속성에 strengthGrade, 그 필수 제약을 Bolt로 올림).
+- A: `eval/variants.py`가 만드는 실험 사본 `eval/ontology_variants/strength_key/`(Bolt 핵심 속성에 strengthGrade, 그 필수 제약을 Bolt로 올림. 11/10 실험은 0.9.0 기준 사본 0.9.100, main 머지(온톨로지 0.11.0) 뒤 사본은 0.11.100).
   `registry eval prepare --src`로 평가 DB에만 올린다. eval prepare는 커밋된 원본만 받으므로 사본도 커밋한다.
 - B: `--mode full_class`(지금 dedupe 결과에서 문서와 클래스가 다른 후보를 뺀다). 등록 단계의 재판정은 지금 코드라 예약·등록을 건너뛴다.
 ```bash

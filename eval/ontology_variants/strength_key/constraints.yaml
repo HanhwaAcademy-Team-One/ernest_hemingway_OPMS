@@ -15,13 +15,32 @@ constraints:
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
     widthAcrossFlats: {required: false}
+  WingBolt:
+    strengthGrade:    {required: false}   # 나비볼트는 보통 강도 등급을 표기하지 않는다
+    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
   Nut:
     threadSize:       {required: true}
     pitch:            {required: true}
     material:         {required: true}
     surfaceTreatment: {required: true}
     strengthGrade:    {required: true}
-    widthAcrossFlats: {required: false}
     nutHeight:        {required: false}
+  HexNut:
+    widthAcrossFlats: {required: false}
   HexFlangeNut:
     flangeDiameter:   {required: true}
+    widthAcrossFlats: {required: false}
+  WingNut:
+    strengthGrade:    {required: false}   # 나비너트는 보통 강도 등급을 표기하지 않는다(Nut의 필수를 덮어쓴다)
+    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
+  Washer:
+    threadSize:       {required: true}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    innerDiameter:    {required: true}
+    outerDiameter:    {required: true}
+    thickness:        {required: true}
+  SpringWasher:
+    freeHeight:       {required: false}
+  ToothLockWasher:
+    toothType:        {required: true}

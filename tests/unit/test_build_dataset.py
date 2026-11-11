@@ -80,7 +80,7 @@ def test_main_loads_settings_before_langsmith_and_uses_the_given_dataset(monkeyp
     monkeypatch.setattr(langsmith, "Client", lambda: calls.append("client") or fake)
     assert build_dataset.main(["--dataset", "spec-extraction-kan113"]) == 0
     assert calls[:4] == ["settings", "client", "has:spec-extraction-kan113", "create:spec-extraction-kan113"]
-    assert len(fake.created) == 8
+    assert len(fake.created) == len(build_dataset.gold_examples())  # data/gold의 단일 부품 gold 전부(건수는 gold가 늘면 바뀐다)
 
 
 # ---------------------------------------------------------------- data/gold_kan113(KAN-113 비교 실험)
