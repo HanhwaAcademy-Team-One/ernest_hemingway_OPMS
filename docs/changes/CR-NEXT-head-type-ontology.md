@@ -1,12 +1,27 @@
 # CR-NEXT 머리 모양을 값으로 구분하는 온톨로지: `headType` 개념 속성과 클래스의 고정 값 제약
 
-- 상태: **승인됨(사용자 11/12 "바로 해주세요. 병렬로", 9절 Q1~Q12는 기본값 채택).** 진행 순서: U1 구현 중 → U2~U8 병렬 → U7 → U9 온톨로지 내용(**사용자가 직접 승인했으므로 코딩 에이전트가 `PDM` 브랜치에 적용한다. 병합·`ontology sync`는 사람·관리자가 확인한다**) → U10 문서. CLAUDE.md의 '온톨로지 변경은 관리자가 한다'는 그대로 두고(이 문서가 고치지 않는다), 이번 U9만 사용자가 직접 승인한 작업이다. 11/09 초안 때 이 문서만 있던 상태는 지났고, 단위별 코드는 5절 순서로 들어간다
+- 상태: **승인됨(사용자 11/12 "바로 해주세요. 병렬로", 9절 Q1~Q12는 기본값 채택).** **진행 현황(11/12, U10 시점): U1~U6·U8 구현·병합 완료(`PDM`), U7(계약 7·웹 표시) 진행 중, U9(온톨로지 내용·gold) 대기, U10(문서)은 U1~U6·U8의 결과만 반영했다(아래 '단위 진행표'와 11절 '구현 중 달라진 점').** 계획했던 순서: U1 → U2~U8 병렬 → U7 → U9 온톨로지 내용(**사용자가 직접 승인했으므로 코딩 에이전트가 `PDM` 브랜치에 적용한다. 병합·`ontology sync`는 사람·관리자가 확인한다**) → U10 문서. CLAUDE.md의 '온톨로지 변경은 관리자가 한다'는 그대로 두고(이 문서가 고치지 않는다), 이번 U9만 사용자가 직접 승인한 작업이다. 11/09 초안 때 이 문서만 있던 상태는 지났고, 단위별 코드는 5절 순서로 들어간다
 - 작성: 2026-11-09, 설계 세션. **개정 2026-11-12**: 기준을 현재 저장소로 옮겼다(1.1절 '옛 → 새'). CR 번호는 사용자가 부여한다(그때까지 NEXT)
 - 기준(11/12 개정): **`PDM` 브랜치 `1a3efee`**(온톨로지 0.19.0, 계약 6, 작업은 브랜치 `PDM-cr2`의 worktree). 아래 1절·4절의 `파일:줄`은 11/09 초안 때 `origin/main` `1e1ab9e`(PR #22 병합 뒤)를 읽은 값이라 줄 번호가 달라졌을 수 있다(구현 단위가 확인한다). 현재 클래스 구성·버전·계약 번호는 1.1절이 정본이다. 프롬프트의 임시 처방은 만들지 않았다(사용자 결정 11/09). 이 CR이 제안 프롬프트를 처음 바꾼다
 - 원문: 운영 기록과 사용자 결정(11/09). **사용자의 도메인 사실: 속성이 같아도 머리 모양이 다르면 다른 볼트(클래스)다**(육각볼트 ↔ 소켓(렌치)볼트·버튼 렌치볼트·접시 렌치볼트·캐리지볼트·아이볼트·U볼트·앵커볼트). 지금 온톨로지는 형제 리프를 '서로 다른 구분 속성의 존재'로만 구분해서, 새 종류의 볼트 제안이 L5로 탈락(운영 기록 1건)하거나 프롬프트 1.2.0에서 LLM이 '구분할 측정 가능한 치수값이 없다'며 포기했다(21건 중 19건)
 - 근거 문서: CLAUDE.md(원칙 1·2·3·4·16, '멈추고 물어볼 것'), docs/PRD.md #storage·#neo4j·10절 '표기 일치'·컴파일·lint, `docs/changes/CR-003-ontology-agent.md`, `CR-007-ontology-versions.md`, `CR-004`(dedupe 범위 D22)
 - 요청: PDM 요청서 `opms-request-bolt-shape.md`(11/11, CAD 형상으로 볼트 종류를 판단하려는 PDM 쪽 필요. 새 리프 2개·`FLAT HEAD CAP SCREW` 확인·`driveType` 후속·`headDiameter` 비요청·Q4·Q6을 이 문서가 4.9·4.10절·2절·8절·9절 Q13·Q14로 받았다)
 - 결정 번호: `H1`~`H22`(3절), 프로젝트 결정 `D43`(`docs/DECISIONS.md`). 질문: `Q1`~`Q12`(9절, 기본값 채택), `Q13`·`Q14`(이 CR 범위 밖 별도 논의), `Q15`(11/12 개정에서 생긴 것)
+
+## 단위 진행표 (11/12, U10 시점)
+
+| 단위 | 상태 | 커밋(`PDM` 병합) | 구현 결과의 요점 |
+|---|---|---|---|
+| U1 스키마·컴파일·스냅샷·diff | 완료·병합 | `dc20901`(병합 `740a0b6`), 첫 커밋 `1d25d69`(변경 전 스냅샷 0.19.0 고정) | `ConstraintSpec.fixed`, 컴파일 검사, `EffectiveProperty.fixed`(None이면 해시·JSON에서 뺌), `fixed_values`·`dedupe_class_codes`, diff `fixed_change`, `protection_violations`. 해시 불변, `COMPILER_VERSION` "1" 유지 |
+| U2 lint | 완료·병합 | `67107b0`(병합 `38b8d1e`) | `_siblings` 쌍 단위(H7). 고정 값이 없으면 결과·문장 불변 |
+| U3 dedupe 범위 | 완료·병합 | `4150f0b`(병합 `8f6596b`) | `DedupeScope.class_codes`, dedupe·register 재확인이 `dedupe_class_codes`. 재확인 힌트의 한계 확인(11절 7행) |
+| U4 노드 | 완료·병합 | `a6ce91f`(병합 `280ea3d`) | extract는 고정 속성을 묻지 않음, normalize 채움, validate `not_in_allowed` |
+| U5 map_class | 완료·병합 | `597efda`(병합 `ecab5d3`) | 후보 표 '고정 값' 열, `class_mapping` **0.5.0** |
+| U6 제안 | 완료·병합 | `9d7afd8`(병합 `5395003`) | `fixed_concept`·`ProposedConstraint.fixed`·후처리·apply·그래프, `ontology_proposal` **1.2.0** |
+| U7 계약·화면 | **진행 중**(다른 에이전트) | — | 계약 6 → 7, `contracts/`·`contract.gen.ts` 재생성, 화면 칸. 끝나면 PRD 9절 계열을 고친다 |
+| U8 마이그레이션 | 완료·병합 | `bf10049`(병합 `e7ce605`) | `registry migrate fixed-values [--apply] [--batch-size 500]`. `MIGRATE_ORDER` 밖 선택 단계. **어떤 DB에도 아직 실행하지 않았다** |
+| U9 온톨로지 내용 | **대기**(U7 뒤) | — | 0.20.0 내용, `tests/fixtures/ontology` 복사본, gold의 `headType` 키. 병합·`sync`·백필은 사람·관리자 |
+| U10 문서 | 이 문서 11절·10절 체크리스트로 **일부 완료** | (이 커밋) | PRD·DECISIONS·CLAUDE.md '명령어' 한 항목. 계약 7과 U9 결과는 쓰지 않았다 |
 
 ## 승인이 필요한 변경 (CLAUDE.md '멈추고 물어볼 것')
 
@@ -24,7 +39,7 @@
 | 운영 DB 스키마(Alembic) | **없음**. 제안 본문 JSON 안의 선택 필드(`ProposedConstraint.fixed`, 기본 None)뿐이라 열·표 변경이 아니다 | 아니오(알림) |
 | settings.yaml | **없음**. 임계값·가중치를 바꾸지 않는다(핵심 속성에 넣지 않으므로, H9) | 아니오 |
 | `ontology/` 내용 | `headType` 속성, `head_type` 체계 개념 10개, `Bolt`·`HexBolt`·`HexFlangeBolt`·`SocketHeadBolt`·`WingBolt` 제약, 새 리프 `ButtonHeadBolt`·`CountersunkHeadBolt`, 표기 행, 버전 0.19.0 → 0.20.0(4.9절 초안). **사용자 직접 승인(11/12)으로 코딩 에이전트가 `PDM` 브랜치에 적용한다(U9). 병합·`ontology sync`는 사람·관리자가 확인한다** | **예**(승인됨) |
-| 프롬프트 | `class_mapping` 0.3.0 → 0.4.0, `ontology_proposal` 다음 판(H17). `extract`·`extract_retry`는 그대로. `versions.lock` 갱신 | **예** |
+| 프롬프트 | `class_mapping` 0.4.0 → **0.5.0**, `ontology_proposal` 1.1.0 → **1.2.0**(H17. 11/12 U10 정정: 초안의 '0.3.0 → 0.4.0'은 낡은 표기였다). `extract`·`extract_retry`는 그대로. `versions.lock` 갱신 | **예** |
 | gold 기대값 | `data/gold/spec_*.json`의 `checkpoints.normalize`와 `final_answers.props`에 `headType` 키가 늘어난다(7.3절). dedupe·extract·map_class 기대는 그대로 | **예** |
 | 데이터 이전 | 새 명령 `registry migrate fixed-values`(기존 `:Part`에 클래스의 고정 값을 채운다, H19). 운영 DB·Neo4j 백업 뒤 사람이 실행 | **예** |
 | 의존성 | 없음 | 아니오 |
@@ -58,7 +73,7 @@
 **이 사실에서 나온 결론 둘**
 
 1. **머리 모양을 적을 곳이 없다.** 구분 속성은 존재만 말하므로, 같은 속성 집합을 쓰는 리프(육각볼트·소켓볼트·버튼볼트…)는 W4/L5가 되고, 제안 프롬프트는 '리프마다 다른 구분 속성'을 요구하니 LLM이 클래스마다 형태 속성을 새로 만들거나(우회) 포기한다.
-2. **클래스가 달라도 dedupe는 분리하지 않는다**(4.4절). 계열 전체가 후보이고 점수에 클래스가 없다. 소켓볼트 클래스를 만들면 치수가 같은 육각볼트와 `confirmed` 중복(점수 1.0)이 된다. (같은 이유로 지금도 `HexBolt`와 `HexFlangeBolt`의 핵심 속성이 같으면 확정 중복으로 잡힌다. 코드 읽기로 확인했고 실행하지 않았다. 지금 gold·시드에는 이 경우가 없다)
+2. **클래스가 달라도 dedupe는 분리하지 않는다**(4.4절). 계열 전체가 후보이고 점수에 클래스가 없다. 소켓볼트 클래스를 만들면 치수가 같은 육각볼트가 후보에 올라온다. (**11/12 U10 정정**: 초안은 '`confirmed` 중복(점수 1.0)이 된다'고 적었지만 틀렸다. `similarity.score_candidates`의 `class_capped`(KAN-115)가 후보 클래스가 다르면 점수와 관계없이 suspected까지만 보낸다. 같은 이유로 `HexBolt`와 `HexFlangeBolt`의 핵심 속성이 같아도 확정 중복이 아니라 suspected다. 11절 1행)
 
 ### 1.1 11/12 개정: 기준 갱신 (옛 → 새)
 
@@ -113,12 +128,12 @@
 | H5 | **`EffectiveProperty.fixed: str \| None = None`을 더하고 `content()`에서 None이면 뺀다.** `COMPILER_VERSION`은 올리지 않는다. 변경 전 스냅샷 JSON과 해시를 `tests/fixtures`에 고정해 불변을 테스트한다 | KAN-104가 `lookup`으로 같은 방식을 썼다(`compiled.py:79, 129-134`). 고정 값을 쓰는 원본만 해시가 바뀌므로 0.19.0 이하 스냅샷은 `hash` 검사(CR-007 V7)를 그대로 통과한다. 새 필드가 None일 때 형식이 같으므로 `COMPILER_VERSION`도 그대로(KAN-104와 같은 판단, Q7) | `COMPILER_VERSION` 올림: 옛 버전 열람이 '형식이 다르다'로 오해를 부른다 |
 | H6 | **`CompiledOntology`에 읽기 메서드 둘**: `fixed_values(class_code) -> dict[str, str]`(유효 고정 값, 속성 키 → 개념 코드), `dedupe_class_codes(class_code) -> list[str]`(H8) | 판단(원칙 1)을 노드에 두지 않고 스냅샷 읽기 API에 둔다. 순수 함수 | 노드가 `classes[...].properties`를 직접 훑음 |
 | H7 | **lint `_siblings`를 '쌍 단위'로 바꾼다.** 같은 부모의 두 리프가 (a) `own_distinguishing`이 같고 (b) 양쪽이 모두 고정한 속성 중 값이 다른 것이 **없으면** 구분되지 않은 것이다(W4, 새 리프는 L5). 고정 값이 하나도 없으면 지금 규칙과 **결과가 같다** | 의미 보존: `fixed`가 없는 온톨로지는 W4/L5가 한 글자도 달라지지 않는다. '한쪽만 고정'은 구분으로 보지 않는다 → 고정 값 없는 새 리프가 고정 값 있는 형제와 구분 속성도 같으면 L5로 막힌다(아래 구멍을 막는다) | 고정 값 서명이 같을 때만 같은 묶음: 한쪽만 고정한 쌍이 통과해 '아무 구분 없는 새 리프'가 들어온다 |
-| H8 | **dedupe 후보 클래스를 '고정 값이 같은 클래스'로 좁힌다.** `dedupe_class_codes(c) = [x for x in descendants(family_root(c)) if fixed_values(x) == fixed_values(c)]`. `DedupeScope`에 `class_codes`를 더하고 dedupe·register가 `descendants(root)` 대신 쓴다(4.4절). 고정 값이 없는 온톨로지에서는 지금과 같다 | 4.4절 사실: 클래스가 달라도 분리되지 않는다. 머리 모양이 다르면 다른 부품이라는 사용자 사실을 점수 가중치가 아니라 **후보 범위**로 지킨다. 클래스는 `:Part`에 늘 있어서 **백필 없이** 옛 품번에도 맞는다. 핵심 속성·점수·`DupCandidate`·검토 화면이 그대로다 | `headType`을 핵심 속성에(H9) |
+| H8 | **dedupe 후보 클래스를 '고정 값이 같은 클래스'로 좁힌다.** `dedupe_class_codes(c) = [x for x in descendants(family_root(c)) if fixed_values(x) == fixed_values(c)]`. `DedupeScope`에 `class_codes`를 더하고 dedupe·register가 `descendants(root)` 대신 쓴다(4.4절). 고정 값이 없는 온톨로지에서는 지금과 같다 | 4.4절 사실: 클래스가 달라도 후보에서 분리되지 않는다(점수는 `class_capped`로 suspected까지만, 11절 1행). 머리 모양이 다르면 다른 부품이라는 사용자 사실을 점수 가중치가 아니라 **후보 범위**로 지킨다. 클래스는 `:Part`에 늘 있어서 **백필 없이** 옛 품번에도 맞는다. 핵심 속성·점수·`DupCandidate`·검토 화면이 그대로다 | `headType`을 핵심 속성에(H9) |
 | H9 | **`headType`은 핵심 속성에 넣지 않는다.** | 가중치로는 '다른 머리는 의심조차 아니다'를 만들 수 없다(가중치 1이면 불일치 점수 0.8 ≥ 0.70이라 **suspected로 뜬다**. 임계 아래로 내리려면 가중치 2 이상이고 settings 임계값에 묶인다). 옛 `:Part`에 값이 없으면 비교에서 빠져 오탐이 새고, `DupCandidate.matched`·`part_values`·`ReviewPayload` 고정 예시(v2~v4)·검토 화면 핵심 속성 칸이 모두 바뀐다. `part_label`은 이미 클래스 라벨로 머리 모양을 말한다 | 가중치 1~2로 편입(표 4.4) |
 | H10 | **고정 값 속성은 extract가 LLM에 묻지 않는다.** extract는 `property_specs`의 요청 목록에서 `fixed_values(class)`의 속성을 뺀다. State의 `property_specs`는 그대로다 | 머리 모양은 '추출'이 아니라 '분류'(map_class)의 일이다. 묻지 않으면 LLM이 제품명 '육각볼트'를 근거로 `headType`을 인용했다가 표기가 안 풀려 `unresolved_concept`(error)가 되는 일이 없고, LLM 호출·`extract` 프롬프트·gold의 `extract` 기대가 그대로다 | 묻고 비교: 문서와 클래스의 불일치를 한 번 더 잡지만 표기 정비(`head_type` terms)가 선행돼야 하고 위 오류 위험이 있다. 클래스 오분류는 map_class의 '고정 값' 열과 low_confidence가 다룬다 |
 | H11 | **normalize가 고정 값을 채운다**(코드, LLM 없음). 조건: 그 속성이 `fixed_values`에 있고 `normalized`에 없거나(extract가 안 물었다) 값·원문이 모두 없고 사람이 비우지 않았을 때. `PropValue`: **`value`=고정 개념 코드, `presence="stated"`, `raw_value`=코드, `evidence.raw_text`=None(not_found도 이미 None이라 화면이 다룬다), `methods=["code"]`, `confidence=1.0`, `note="클래스 {라벨}의 고정 값"`**(세부는 U4가 정하고 보고한다). 사람이 같은 속성에 준 값(overrides)이 있으면 채우지 않고 그 값을 검증한다 | 원칙 4: 값에는 Evidence와 methods가 있고, 이 값은 '추측'이 아니라 온톨로지가 정의한 값이라 출처를 `note`로 밝힌다. `Method`는 `llm·code·human`뿐이라 새 값을 만들지 않고 `code`를 쓴다(계약 변경 없음). 검토 화면은 `normalized`를 그대로 그리므로 화면 변경 없이 '머리 모양 = 육각(클래스 고정 값)'이 보인다 | register에서 `project()`가 채움: 검토자가 못 본다. 채우지 않음: `:Part`마다 값이 들쭉날쭉해 검색·내보내기(ERP·PLM)에 쓸 수 없다(Q5) |
 | H12 | **고정 값 위반은 기존 `not_in_allowed`다.** validate의 개념 분기에서 `eff.fixed`가 있고 값이 다르면 `not_in_allowed`(등급은 스냅샷 `severity`, 기본 error), `data={"allowed": [fixed], "fixed": fixed}`, 문장 '머리 모양 'Socket'은(는) 육각볼트의 고정 값 'Hex'와 다릅니다. 클래스를 확인해 주세요' | 새 Issue 코드는 승인 사항이다. 위반은 사람이 값을 직접 고쳤거나(overrides) 클래스를 바꾼(set_class) 경우뿐이고, error라 승인이 막혀 클래스 판단으로 돌아간다. 이슈 표(`allowed`)를 읽는 화면이 그대로 쓴다 | `class_inconsistent`(warning): 승인이 막히지 않아 잘못 등록된다. 새 코드: 승인 필요 |
-| H13 | **map_class 후보 표에 '고정 값' 열을 더하고 프롬프트에 한 규칙을 더한다**(`class_mapping` 0.4.0). 후처리·점수 공식은 바꾸지 않는다(`sibling_evidence` 확장은 하지 않는다, Q10) | 클래스 선택에서 LLM이 머리 모양을 근거로 쓰게 한다. 클래스 `terms`(렌치볼트·캡볼트 등)가 `rank_candidates`의 순위를 이미 정한다. 점수는 코드가 계산(원칙 3)이므로 LLM 출력에 새 필드를 만들지 않는다 | 고정 값을 `distinguishing`에 넣어 인용을 요구: 대부분의 사양서는 머리 모양을 표로 쓰지 않고 품명에만 쓴다 → 모든 육각볼트가 상한 0.6에 걸린다 |
+| H13 | **map_class 후보 표에 '고정 값' 열을 더하고 프롬프트에 한 규칙을 더한다**(`class_mapping` 0.4.0 → 0.5.0). 후처리·점수 공식은 바꾸지 않는다(`sibling_evidence` 확장은 하지 않는다, Q10) | 클래스 선택에서 LLM이 머리 모양을 근거로 쓰게 한다. 클래스 `terms`(렌치볼트·캡볼트 등)가 `rank_candidates`의 순위를 이미 정한다. 점수는 코드가 계산(원칙 3)이므로 LLM 출력에 새 필드를 만들지 않는다 | 고정 값을 `distinguishing`에 넣어 인용을 요구: 대부분의 사양서는 머리 모양을 표로 쓰지 않고 품명에만 쓴다 → 모든 육각볼트가 상한 0.6에 걸린다 |
 | H14 | **Neo4j는 `declared`가 `:HAS_PROPERTY` 관계 속성 `fixed`로 가는 것 말고 바뀌지 않는다.** 런타임은 `:OntologyVersion.snapshot`(JSON)을 읽으므로 그래프의 `fixed`는 열람·질의용이다. `sync`의 동작(잠금·delete-stale·버전 기록)은 그대로 | 그래프 모델의 변경을 최소로 한다. 원칙 2(노드는 스냅샷만) 유지 | 새 관계 `FIXES_VALUE`(클래스 → 개념): 새 관계 유형·쿼리·delete-stale 한 줄이 생기고 얻는 것이 없다 |
 | H15 | **`diff_compiled`에 고정 값 변경 행을 더한다.** 없음 → 값(좁힘)은 minor, **값 → 다른 값 또는 값 → 없음은 major**(특수 행 `field="fixed_change"`). `protection_violations`는 그런 클래스를 쓰는 `:Part`가 있으면 sync를 막는다 | 이미 등록된 품번의 뜻이 바뀌는 변경이다(블로킹 집합 변경과 같은 급, `diff.py:116`). 새 필드는 일반 필드 행으로도 나오므로 `expand_nested`·버전 열람(CR-007)이 그대로 보인다. 좁힘(마이그레이션)은 `revalidation_impacts`가 보고한다 | 모두 minor: 고정 값을 바꿔도 품번이 조용히 다른 뜻이 된다 |
 | H16 | **제안은 제약 항목 하나로 표현한다.** `ConstraintProposal`에 `fixed_concept: str \| None`(LLM이 개념 코드 또는 null), `ProposedConstraint`에 `fixed: str \| None = None`(정규형, 기본 None이라 옛 제안 행을 그대로 읽는다), 검사 `apply_draft`가 `ConstraintSpec(required=…, fixed=…)`, apply가 `{"required": …, "fixed": …}`를 쓴다. `source_of`는 `declared`로 왕복하므로 코드 변경이 없다 | 새 클래스 + `headType` 고정 값 + (없으면) 새 개념 = 기존 요소 셋뿐이다. '추가만' 판정(`diff` added)에 그대로 들어가고, 기존 클래스·Bolt의 제약은 건드리지 않는다 | `ClassProposal.fixed_values` 필드: 본문이 둘로 갈라진다(H1 대안과 같다) |
@@ -210,21 +225,21 @@ for code in members:
 - register는 :DedupeLock(`blocking_key` 또는 `family:<root>`) 안에서 같은 `class_codes`로 다시 판정한다. 잠금 키는 계열·블로킹 값 단위라 머리 모양이 달라도 같은 잠금을 쓴다 → 직렬화만 늘고 정합은 깨지지 않는다
 - `ops_repo`의 `new_part_event` 범위 판정은 `family_root`+`blocking_key`만 본다(`ops_repo.py:1683-1687`). 범위가 더 넓어 머리가 다른 신규 품번에도 재판정 알림이 더 뜰 수 있다. 재판정이 쓰는 후보 목록이 register와 같은 `class_codes`인지는 읽기만 했으므로 U3가 `ops_repo.py`·`memory_product_repo.py`의 사용처를 다시 확인해 보고한다
 
-**결론: 클래스가 달라서 이미 분리되지 않는다. 별도 조치가 필요하다.** 선택지 비교(핵심 속성 4개가 같고 머리 모양만 다른 육각볼트 신규 문서를 기존 소켓볼트와 대조):
+**결론: 클래스가 달라도 후보에서 분리되지 않는다(점수만 `class_capped`로 suspected까지로 눌린다). 별도 조치가 필요하다.** 선택지 비교(핵심 속성 4개가 같고 머리 모양만 다른 육각볼트 신규 문서를 기존 소켓볼트와 대조):
 
 | 시나리오 | 지금(소켓 클래스가 있다고 가정) | A. `headType`을 핵심 속성에(가중치 1) | A'. 가중치 2 | **B. 후보 범위 분할(채택, H8)** |
 |---|---|---|---|---|
-| 같은 치수, 머리 다름(Hex 문서 ↔ Socket 품번) | 점수 1.0 **confirmed**, 신규 등록이 막힌다(오탐) | 4/5 = 0.80 → **suspected로 뜬다**(검토자가 매번 봄, 노이즈) | 4/6 = 0.67 → 버려짐(단 임계값 0.70에 묶임) | 후보에서 제외 |
+| 같은 치수, 머리 다름(Hex 문서 ↔ Socket 품번) | 점수 1.0이지만 `class_capped`라 **suspected**(검토자가 매번 봄, 노이즈. 11/12 U10 정정: 초안은 'confirmed, 신규 등록이 막힌다'로 적었다) | 4/5 = 0.80 → **suspected로 뜬다**(검토자가 매번 봄, 노이즈) | 4/6 = 0.67 → 버려짐(단 임계값 0.70에 묶임) | 후보에서 제외 |
 | 같은 치수, 같은 머리 | confirmed(정답) | 5/5 confirmed | confirmed | confirmed(변화 없음) |
 | 같은 머리, 치수 하나만 다름(길이) | 3/4 = 0.75 suspected | 4/5 = 0.80 suspected | 5/6 = 0.83 suspected | 0.75 suspected(변화 없음) |
 | 옛 `:Part`에 `headType` 없음(백필 전) | — | 그 속성이 비교에서 빠져 **오탐이 샌다** | 같음 | 영향 없음(클래스는 늘 있다) |
-| 소켓 문서를 낮은 신뢰로 육각볼트로 잘못 분류 | 기존 소켓 품번과 confirmed | 문서의 `headType`이 null이라 비교 제외 → confirmed 가능 | 같음 | **미탐**(후보 범위 밖). 보완: 문서가 머리 모양을 말하면 map_class '고정 값' 열이 막고, 검토자가 `set_class`로 고친 뒤 dedupe가 다시 돈다(`low_confidence` 경고는 그대로) |
+| 소켓 문서를 낮은 신뢰로 육각볼트로 잘못 분류 | 기존 소켓 품번과 suspected(`class_capped`) | 문서의 `headType`이 null이라 비교 제외 → confirmed 가능 | 같음 | **미탐**(후보 범위 밖). 보완: 문서가 머리 모양을 말하면 map_class '고정 값' 열이 막고, 검토자가 `set_class`로 고친 뒤 dedupe가 다시 돈다(`low_confidence` 경고는 그대로) |
 | 협력사 품번이 이미 연결된 품번 | 점수 1.0 confirmed(`via=supplier_part_no`) | 같음 | 같음 | 같음(범위 분할은 key_props 경로만이다) |
 | 검토자가 다른 머리의 품번에 `link-to` | 허용 | 허용 | 허용 | 허용(검토자의 명시 선택. `reserve_part_no`의 계열 검사는 그대로, 8절 위험) |
 
-**현재 구성에서 달라지는 것(11/12 개정)**: 후보 범위는 고정 값이 같은 클래스끼리라서 `HexBolt`·`HexFlangeBolt`·`SocketHeadBolt`·`ButtonHeadBolt`·`CountersunkHeadBolt`·`WingBolt`는 서로 후보가 아니다(`Hex`·`HexFlange`·`Socket`·`Button`·`Countersunk`·`Wing`). 지금까지는 계열 전체가 후보라 `WingBolt`와 `HexBolt`의 핵심 속성이 같으면 확정 중복이었다. 그 둘은 `substitutes` 규칙이 말하는 '다른 부품이지만 대체 가능'이다. `HandTightBolt`처럼 고정 값이 없는 클래스는 '고정 없음' 집합끼리만 후보다.
+**현재 구성에서 달라지는 것(11/12 개정)**: 후보 범위는 고정 값이 같은 클래스끼리라서 `HexBolt`·`HexFlangeBolt`·`SocketHeadBolt`·`ButtonHeadBolt`·`CountersunkHeadBolt`·`WingBolt`는 서로 후보가 아니다(`Hex`·`HexFlange`·`Socket`·`Button`·`Countersunk`·`Wing`). 지금까지는 계열 전체가 후보라 `WingBolt`와 `HexBolt`의 핵심 속성이 같으면 suspected로 떴다(`class_capped`). 그 둘은 `substitutes` 규칙이 말하는 '다른 부품이지만 대체 가능'이다. `HandTightBolt`처럼 고정 값이 없는 클래스는 '고정 없음' 집합끼리만 후보다.
 
-B를 고른 이유: (1) '다른 머리 = 다른 부품'을 가중치 합산이 아니라 구조로 지킨다 (2) 점수·settings·`DupCandidate`·`ReviewPayload` 예시·검토 화면이 그대로다(A는 이 모두를 바꾼다) (3) 백필이 선행 조건이 아니다 (4) 코드는 `fixed_values` 동등 비교 하나이고 클래스·속성 이름 분기가 없다. 미탐 시나리오는 B의 대가이며 사용자 사실(머리가 다르면 다른 볼트)이 그 방향이다.
+B를 고른 이유: (1) '다른 머리 = 다른 부품'을 가중치 합산이 아니라 구조로 지킨다 (2) 점수·settings·`DupCandidate`·`ReviewPayload` 예시·검토 화면이 그대로다(A는 이 모두를 바꾼다) (3) 백필이 선행 조건이 아니다 (4) 코드는 `fixed_values` 동등 비교 하나이고 클래스·속성 이름 분기가 없다. 미탐 시나리오는 B의 대가이며 사용자 사실(머리가 다르면 다른 볼트)이 그 방향이다. **U3 구현 결과(11/12)**: B의 실제 효과는 '확정 중복 오탐을 없앰'이 아니라 '같은 규격·다른 머리 후보가 suspected로 검토 화면에 뜨던 노이즈를 점수 계산 전에 없앰'이다. 같은 머리의 확정·길이만 다른 suspected는 그대로다(`tests/unit/test_dedupe_head_scope.py`가 이전 범위와 나란히 비교한다).
 
 `similarity.py` 변경: `DedupeScope(family_root, blocking_key, class_codes)`, `dedupe_scope()`가 `snapshot.dedupe_class_codes(class_code)`를 담는다. `dedupe.py:74`는 `scope.class_codes`를, `register.py:47`은 같은 함수로 `class_codes`를 쓴다(D22: 세 곳이 한 함수). `service.py:190`의 범위 기록(운영 DB `dedupe_family`·`dedupe_blocking_key`)은 두 값만 저장하므로 열·표 변경이 없다.
 
@@ -232,7 +247,7 @@ B를 고른 이유: (1) '다른 머리 = 다른 부품'을 가중치 합산이 �
 
 | 노드 | 변경 | LLM·프롬프트 |
 |---|---|---|
-| map_class | `candidates_table`이 열 하나('고정 값': `headType=Hex(육각 머리)` 꼴, 없으면 `-`)를 더한다. `fixed_values(code)`로 읽으므로 `leaf_classes()` 딕셔너리는 그대로다. `postprocess`·`score`는 그대로 | `class_mapping` 0.3.0 → 0.4.0: 후보 표 형식 줄에 열 추가, 규칙 한 줄('원문이 말하는 머리 모양이 후보의 고정 값과 다르면 그 후보를 고르지 않는다'). 출력 스키마는 그대로 |
+| map_class | `candidates_table`이 열 하나('고정 값': `headType=Hex(육각 머리)` 꼴, 없으면 `-`)를 더한다. `fixed_values(code)`로 읽으므로 `leaf_classes()` 딕셔너리는 그대로다. `postprocess`·`score`는 그대로 | `class_mapping` 0.4.0 → 0.5.0: 후보 표 형식 줄에 열 추가, 규칙 한 줄('원문이 말하는 머리 모양이 후보의 고정 값과 다르면 그 후보를 고르지 않는다'). 출력 스키마는 그대로 |
 | extract | 요청 목록(`targets or keys`)에서 `fixed_values(class)`의 키를 뺀다. `property_specs`·State는 그대로 | `extract` 프롬프트 그대로 |
 | normalize | 병합·정규화 뒤에 고정 값 채움(H11). 채운 속성은 `normalized`에 들어가므로 `NODE_WRITES`는 그대로 | 없음(원칙 3) |
 | validate | 개념 분기에서 `eff.fixed`와 다르면 `not_in_allowed`(H12) | 없음 |
@@ -423,10 +438,10 @@ U1 스키마·컴파일·스냅샷·diff ─┬─▶ U2 lint ──────
 | U2 | lint `_siblings` 쌍 단위(H7), W4/L5 문장, 새 `lint` 표 테스트 | `ontology/lint.py`, `tests/unit/test_lint.py` | U1 뒤. U3~U8과 병렬(파일 겹침 없음) | `pytest tests/unit/test_lint.py tests/unit/test_compile.py` |
 | U3 | `DedupeScope.class_codes`, dedupe·register 연결, 시나리오 테스트 | `similarity.py`, `nodes/dedupe.py`, `nodes/register.py`, `tests/unit/test_dedupe.py`, `tests/integration/test_register_neo4j.py`, `tests/integration/test_dedupe_neo4j.py` | U1 뒤 | 단위 + `-m neo4j test_dedupe_neo4j.py` |
 | U4 | extract 요청 목록, normalize 채움, validate `not_in_allowed` | `nodes/extract.py`, `nodes/normalize.py`, `ontology/validation.py`, `tests/unit/test_extract.py`·`test_normalize_validate.py` | U1 뒤 | `-m "not neo4j"` |
-| U5 | `candidates_table` 열, `class_mapping` 0.4.0, `versions.lock` | `llm/render.py`, `llm/prompts/class_mapping.md`, `versions.lock`, `tests/unit/test_map_class.py`·`test_prompt_versions.py` | U1 뒤. U6과 `render.py`·`versions.lock`이 겹친다(함수·키가 다름) → 병합 순서만 정한다 | 단위 + 프롬프트 잠금 테스트 |
+| U5 | `candidates_table` 열, `class_mapping` 0.5.0, `versions.lock` | `llm/render.py`, `llm/prompts/class_mapping.md`, `versions.lock`, `tests/unit/test_map_class.py`·`test_prompt_versions.py` | U1 뒤. U6과 `render.py`·`versions.lock`이 겹친다(함수·키가 다름) → 병합 순서만 정한다 | 단위 + 프롬프트 잠금 테스트 |
 | U6 | `ConstraintProposal.fixed_concept`, `ProposedConstraint.fixed`, 후처리·검사·apply·render·그래프, `ontology_proposal` 판 올림 | `llm/schemas.py`, `proposals/draft.py`·`check.py`·`apply.py`·`graph.py`, `llm/render.py`, `llm/prompts/ontology_proposal.md`, 테스트 | U1·U2 뒤(L5 판정이 필요). U7이 U6 모델을 쓴다 | 단위 + `tests/unit/test_proposal_*.py` |
 | U7 | 계약 필드 셋, `CONTRACT_VERSION`, 예시, `contracts/`·`contract.gen.ts` 재생성, 화면 칸 셋 | `contracts.py`, `contract_examples.py`, `api/ontology_views.py`·`proposals/graph.py`의 뷰 변환, `web/src/pages/…`, 테스트 | U1·U6 뒤 | `registry contracts export && pnpm --dir web gen:types`, `pnpm --dir web typecheck lint test build` |
-| U8 | `registry migrate fixed-values` + 계획·적용·멱등·reconcile | 새 `stores/fixed_value_migration.py`, `cli.py`, `ops_commands.py`, 테스트(Neo4j) | U1 뒤 | `-m neo4j` 새 테스트 |
+| U8 | `registry migrate fixed-values` + 계획·적용·멱등(`reconcile`은 확장하지 않았다, 11절 12행) | 새 `stores/fixed_value_migration.py`, `cli.py`, `ops_commands.py`, 테스트(Neo4j) | U1 뒤 | `-m neo4j` 새 테스트 |
 | U9 | **온톨로지 내용(4.9절 초안), `tests/fixtures/ontology` 복사본, 버전·클래스 기대값, gold의 `headType` 키, 그 뒤 diff·sync·백필** | `ontology/`, `tests/fixtures/ontology/`, `tests/unit/test_compile.py`·`test_ontology_diff.py`·`test_compiled_api.py` 등 기대값, `data/gold/`, `data/seed/`·`data/demo_seed/`(필요 시) | U1·U2를 포함한 U1~U8 병합 뒤. **사용자가 직접 승인했으므로(11/12) 코딩 에이전트가 `PDM` 브랜치에 적용한다**(원칙 2의 예외로 밝힘). **병합·`ontology diff`·`sync`·백필은 사람·관리자**(7절) | 적용분: `-m "not neo4j"`, `tests/gold`. 나머지는 관리자 절차(7절) |
 | U10 | PRD(#neo4j 제약 필드, #storage lint·diff, 10.5절 읽기 API, #nodes normalize·extract, 부록 A.1 프롬프트 등. 위치는 이 문서 끝의 '10. U10에서 고칠 PRD 위치'), DECISIONS D43의 '예정' 확정, 이 문서 '구현 중 달라진 점' | `docs/` | 마지막 | 문서 검토 |
 
@@ -450,7 +465,7 @@ U1 스키마·컴파일·스냅샷·diff ─┬─▶ U2 lint ──────
 
 ### 6.2 U2 lint 표 테스트
 
-H7 표(4.3절)의 5행 + `fixed` 없는 온톨로지의 **기존 W4/L5 결과 동일**(기존 `test_lint`의 모든 케이스를 그대로 통과), 세 형제(Hex·Socket·고정 없음)에서 고정 없는 리프만 지목, `new_classes`에서 L5, 메시지에 구분되지 않는 쌍 이름.
+H7 표(4.3절)의 5행 + `fixed` 없는 온톨로지의 **기존 W4/L5 결과 동일**(기존 `test_lint`의 모든 케이스를 그대로 통과), 세 형제(Hex·Socket·고정 없음)에서 고정 없는 리프와 그 짝(4.3절 스니펫: 구분되지 않는 짝이 있는 리프를 모두 지목. 11/12 U10 정정: 초안은 '고정 없는 리프만'이라 적어 4.3절과 어긋났다), `new_classes`에서 L5, 메시지에 구분되지 않는 쌍 이름.
 
 ### 6.3 U3 dedupe 시나리오(4.4절 표의 행을 그대로)
 
@@ -536,6 +551,7 @@ normalize: 고정 값 채움(methods `["code"]`, note), 사람이 준 값은 채
 | **형상 비율표·`headDiameter`·`headHeight`를 OPMS에 두라는 요구**(PDM 요청서 4절) | `Bolt`에 두면 `extract`가 사양서마다 LLM에 묻고 추출 비용·`normalized` 키 집합(gold)이 바뀐다. 기하 조건은 OPMS 규칙 유형에 없다 | 두지 않는다(2절 비목표). PDM 분류기 설정이 정본이고, 필요하면 별도 CR |
 | 큰 `declared`·`properties` JSON | 스냅샷이 약간 커진다 | 클래스 하나에 속성 하나 추가 수준. CR-007의 스냅샷 캐시 상한 계산에 영향 없음 |
 | 이 CR을 구현하는 동안 다른 CR이 `lint.py`·`diff.py`·`compile.py`를 고침 | 병합 충돌 | 소유 파일을 단위별로 나누고(5절) U1을 먼저 병합 |
+| **재확인 힌트가 머리 모양을 모른다**(U3 확인, 11/12): `ops_repo._recheck_condition`·`review_queue.matches`는 `family_root`·블로킹 키만 보고 dedupe의 `class_codes`는 보지 않는다 | 고정 값이 다른 클래스(예: 소켓볼트)의 새 품번 등록에도 같은 계열·같은 블로킹 키의 대기 건(육각볼트)에 '재확인' 표시가 뜰 수 있다. 다시 dedupe를 돌려도 후보가 아니라 결과는 같다(표시 노이즈, 등록 정합은 register 재확인이 보장) | 이 CR에서는 고치지 않는다. 고치려면 범위 기록(`dedupe_family`)·`new_part_event`·`review_queue.matches`를 바꾸는 운영 DB 변경이라 별도 승인이 필요하다(Q16) |
 
 ---
 
@@ -565,6 +581,7 @@ normalize: 고정 값 채움(methods `["code"]`, note), 사람이 준 값은 채
 | **Q13** | PDM이 OPMS의 클래스와 `headType` 고정 값(`fixed`)을 읽는 길은 무엇인가: OPMS API(읽기 전용 스키마 열람 `GET /ontology/versions/{version}/schema`, A-31. `/api/v1` 전체가 로그인 대상이라 PDM용 계정이 필요하다) vs Neo4j `:OntologyVersion.snapshot` JSON을 직접 읽기(읽기 전용 계정은 Neo4j Community에서 만들 수 없다) | **API로 읽고, PDM이 스냅샷을 캐시한다**(PDM 요청서의 가정). 이 CR은 그 길을 만들지 않는다. 다만 U7이 `SchemaEffectivePropertyView`에 `fixed`를 싣는 것이 그 길의 전제이고, 호출 방식·계정·캐시 갱신·PDM용 전용 읽기 경로는 별도 논의다(D42의 PDM 연동 보류와 같이 본다) |
 | **Q14** | PDM이 보낸 CAD 근거(형상 측정값·추정 표시)를 등록 요청의 evidence로 받아 검토 화면에 보여 줄 수 있는가 | **후속**(PDM 요청서의 가정: 가능하면 받아서 보여 준다). 이 CR에서 하지 않는다. 지금 `Evidence`·`ReviewPayload`·입력 계약에는 그런 근거를 실을 자리가 없고 계약·State 변경이라 별도 승인이 필요하다. PDM이 신규 부품을 요청하면 기존 검토 경로(A-01~A-10)로 받는다(D42) |
 | **Q15** | (11/12 개정에서 생김) `WingBolt`도 머리 값 `Wing`(나비 머리)을 고정하는가 | **예, 고정한다**. 고정이 없는 클래스는 extract가 `headType`을 LLM에 묻고(H10은 고정 값만 뺀다) '나비' 같은 원문이 개념으로 풀리지 않아 `unresolved_concept`가 날 수 있다. 고정하면 코드가 채우고, `HexBolt`와 후보도 갈라진다(이미 `wing_bolt_for_hex_bolt` 대체 규칙이 있는 다른 부품). 대가: `Wing` 값 하나, `WingBolt` 제약 한 줄, gold `spec_12`의 키 한 줄. 아니오로 바꾸면 `Wing`·`WingBolt` 줄만 뺀다 |
+| **Q16** | (11/12 U10에서 생김) 재확인 힌트가 dedupe의 후보 클래스(`class_codes`)를 보게 하는가 | **지금은 하지 않는다**. 표시 노이즈이고 정합 문제가 아니다. 하려면 운영 DB(범위 기록·`new_part_event`·`review_queue.matches`) 변경이라 별도 승인과 설계가 필요하다(8절 위험표) |
 
 **남은 가정**: 현재 운영 DB에 등록된 `:Part`의 수·분포는 확인하지 못했다. 이미 적용된 형태 속성은 11/12 현재 `ontology/`를 읽어 `flangeDiameter`·`socketSize`·`wingSpan`뿐임을 확인했다(수동 제안 결과로 들어온 `headHeight`류는 없다). 확인 방법은 `registry ontology diff`·`registry reconcile`이고 관리자가 U9 전에 한다.
 
@@ -572,20 +589,43 @@ normalize: 고정 값 채움(methods `["code"]`, note), 사람이 준 값은 채
 
 ## 10. U10에서 고칠 PRD 위치 (체크리스트)
 
-PRD 본문은 **구현이 끝나야 정확해지므로 11/12 개정에서는 고치지 않았다**(필드 이름·오류 문장·계약 번호가 구현 결과를 기준으로 한다). U10이 아래를 구현 결과에 맞춰 고친다. 위치는 앵커로 찾는다.
+PRD 본문은 구현이 끝나야 정확해지므로 11/12 개정에서는 고치지 않았다(필드 이름·오류 문장·계약 번호가 구현 결과를 기준으로 한다). **U10(11/12)은 U1~U6·U8 결과로 확정된 위치만 고쳤고**(체크한 항목), 계약 7(U7)과 온톨로지 0.20.0·gold(U9)에 기대는 항목은 남겼다(체크하지 않은 항목). 위치는 앵커로 찾는다. PRD 맨 위에 'CR-NEXT 변경(11/12, 머리 모양…)' 상자를 더해 한눈에 보이게 했다.
 
-- [ ] **#nodes (7절)**: map_class의 후보 표 '고정 값' 열, extract가 `fixed_values` 속성을 묻지 않음(H10), normalize의 고정 값 채움(H11, methods `code`·note), validate의 고정 값 위반 `not_in_allowed`(H12)
-- [ ] **#routing (8절)·#issues (6절)**: 바뀌는 것이 없음을 확인하는 줄(Issue 코드·무효화 표 불변). `not_in_allowed`의 `data.fixed` 보조 키만 설명
-- [ ] **#contract (9절)**·**9.1절**: 계약 6 → 7(`CONTRACT_VERSION`), 새 필드 `fixed`가 `ProposedConstraintView`·`SchemaEffectivePropertyView`·`GraphEffectiveProperty`에 더해짐. 9절 표제 '(contract_version 6)'와 `contracts/examples` 설명
-- [ ] **#web-api (9.2절)**: A-31(스키마 열람)·A-34(제안 그래프)·A-18(제안 상세)의 응답 설명에 `fixed`. **새 A-번호는 없다**(A-43이 마지막)
-- [ ] **#storage 10.1절**: `constraints.yaml` 설명과 예에 `fixed` 필드(개념형만, 조상 덮어쓰기 규칙), `properties.yaml`·`concepts.csv` 예는 그대로 두되 `headType`·`head_type`을 쓰는 예가 필요하면 추가
-- [ ] **#storage 10.2절(컴파일·스냅샷)**: `EffectiveProperty.fixed`, `content()`가 None이면 해시에서 뺌, `COMPILER_VERSION` 유지, 컴파일 검사 3행(4.1절 표), lint 표의 **L5·W4 문장을 '고정 값이 다르면 구분됨(쌍 단위)'으로**(PRD의 lint 코드표, 지금 1278·1283행 근처)
-- [ ] **#neo4j (10.3절)**: `:HAS_PROPERTY` 관계 속성에 `fixed`(새 라벨·유형·제약 없음), `:Part`의 `headType`과 `:HAS_VALUE`
-- [ ] **10.4절 `registry ontology sync`/`diff`**: diff의 '고정 값 변경' 행(없음 → 값 minor, 값 변경·삭제 major, `fixed_change`), `protection_violations` 한 줄
-- [ ] **10.5절 `OntologySource`·`CompiledOntology`**: 읽기 메서드 `fixed_values`·`dedupe_class_codes`, `descendants(family_root)` 대신 `dedupe_class_codes`를 쓰는 dedupe 범위. `find_candidates(class_codes, …)` 설명(1496행 근처)
-- [ ] **#nodes dedupe·register(7절)와 10.7절 #ops-db**: 후보 클래스가 '고정 값이 같은 클래스'(`DedupeScope.class_codes`), `:DedupeLock` 키는 그대로. 543행 근처 후보 범위 문장
-- [ ] **2절 인터페이스(204행 근처)·CLI 목록**: `registry migrate fixed-values [--apply]`
-- [ ] **#gold (13.1절)**: `normalize`·`final_answers.props`에 `headType` 키가 늘어난 것(7.3절), 2466행 근처 `descendants("Bolt")` 예(클래스 구성이 바뀐 것은 이 CR이 아니라 0.15.0이지만 값을 확인한다)
-- [ ] **부록 A.1**: `class_mapping` 0.3.0 → 0.4.0 본문과 후보 표 형식. `ontology_proposal` 프롬프트 판(PRD 부록에 본문이 없으면 CR-003 설명 위치)과 `ConstraintProposal.fixed_concept`(llm/schemas)
-- [ ] **CR-003·CR-010 변경 안내 상자(28·74행 근처)**: 제안 스키마의 `fixed_concept`·`ProposedConstraint.fixed`, 제안 그래프의 `GraphEffectiveProperty.fixed`
-- [ ] **가정과 부록(DECISIONS 연결)**: `docs/DECISIONS.md` D43의 '예정' 표시(계약 7)를 확정으로, 이 문서 끝에 '구현 중 달라진 점'
+- [x] **#nodes (7절)**: map_class의 후보 표 '고정 값' 열, extract가 `fixed_values` 속성을 묻지 않음(H10), normalize의 고정 값 채움(H11, methods `code`·note), validate의 고정 값 위반 `not_in_allowed`(H12) → 7절 '클래스의 고정 값' 항목
+- [x] **#routing (8절)·#issues (6절)**: 바뀌는 것이 없음을 확인하는 줄(Issue 코드·무효화 표 불변). `not_in_allowed`의 `data.fixed` 보조 키만 설명 → 6절 `not_in_allowed` 행·기본 등급 문장, 맨 위 상자 4번(8절 본문은 바꾸지 않았다)
+- [ ] **#contract (9절)**·**9.1절**: 계약 6 → 7(`CONTRACT_VERSION`), 새 필드 `fixed`가 `ProposedConstraintView`·`SchemaEffectivePropertyView`·`GraphEffectiveProperty`에 더해짐. 9절 표제 '(contract_version 6)'와 `contracts/examples` 설명 — **U7 뒤**(표제 문자열은 `tests/unit/test_contracts.py`가 잘라 쓰는 앵커이므로 바꿀 때 함께 확인한다)
+- [ ] **#web-api (9.2절)**: A-31(스키마 열람)·A-34(제안 그래프)·A-18(제안 상세)의 응답 설명에 `fixed`. **새 A-번호는 없다**(A-43이 마지막) — **U7 뒤**
+- [x] **#storage 10.1절**: `constraints.yaml` 설명과 예에 `fixed` 필드(개념형만, 조상 덮어쓰기 규칙). `properties.yaml`·`concepts.csv` 예는 그대로 둔다(`headType`·`head_type` 예는 U9 뒤에 필요하면 더한다)
+- [x] **#storage 10.2절(컴파일·스냅샷)**: `EffectiveProperty.fixed`, `content()`가 None이면 해시에서 뺌, `COMPILER_VERSION` 유지, 컴파일 검사, lint 표의 L5·W4를 '고정 값이 다르면 구분됨(쌍 단위)'으로, 버전 올림 기준
+- [ ] **#neo4j (10.3절)**: `:HAS_PROPERTY` 관계 속성에 `fixed`(새 라벨·유형·제약 없음)는 **반영했다**. `:Part`의 `headType`과 `:HAS_VALUE` 문장은 `headType`이 `ontology/`에 들어오는 **U9 뒤**
+- [x] **10.4절 `registry ontology sync`/`diff`**: diff의 '고정 값 변경' 행(없음 → 값 minor, 값 변경·삭제 major, `fixed_change`), `protection_violations` 한 줄
+- [x] **10.5절 `OntologySource`·`CompiledOntology`**: 읽기 메서드 `fixed_values`·`dedupe_class_codes`, `find_candidates(class_codes, …)` 설명(10.6절)
+- [x] **#nodes dedupe·register(7절)와 10.7절 #ops-db**: 후보 클래스가 '고정 값이 같은 클래스'(`DedupeScope.class_codes`), `:DedupeLock` 키는 그대로, 재확인 힌트의 알려진 한계
+- [x] **2절 인터페이스·CLI 목록**: `registry migrate fixed-values [--apply]`(2절 표와 11절 '클래스 고정 값 이전', 13절 디렉터리)
+- [ ] **#gold (13.1절)**: `normalize`·`final_answers.props`에 `headType` 키가 늘어난 것(7.3절) — **U9 뒤**. 개발 순서 Step 2b 테스트 줄의 `descendants("Bolt")` 예(`Bolt, HexBolt, HexFlangeBolt`)는 확인했다: 0.15.0(`SocketHeadBolt`)·`HandTightBolt` 때 이미 낡았고(현행 픽스처·`ontology/`는 `Bolt, HandTightBolt, HexBolt, HexFlangeBolt, SocketHeadBolt, WingBolt`) 이 CR의 영향이 아니라서 고치지 않았다(과거 Step 지시문)
+- [x] **부록 A.1**: `class_mapping` 0.4.0 → **0.5.0** 본문과 후보 표 형식(PRD 본문이 `class_mapping.md`와 글자까지 같음을 확인했다). `ontology_proposal`은 PRD 부록에 본문이 없어 11절 '제안 생성 서비스'와 맨 위 상자에 판 1.2.0·`fixed_concept`를 적었다
+- [ ] **CR-003·CR-010 변경 안내 상자**: CR-003 상자 4번에 `fixed_concept`·`ProposedConstraint.fixed`·프롬프트 1.2.0은 **반영했다**. CR-010 상자·9.2절의 제안 그래프 `GraphEffectiveProperty.fixed`는 **U7 뒤**
+- [ ] **가정과 부록(DECISIONS 연결)**: `docs/DECISIONS.md` D43에 구현 결과·사실 정정·남은 일 표는 **반영했다**. '예정' 표시 중 계약 7은 U7이 끝나야 확정으로 바꾼다. 이 문서의 11절 '구현 중 달라진 점'은 **작성했다**
+
+## 11. 구현 중 달라진 점 (U10, 11/12)
+
+U1~U6·U8의 코드를 읽어 확인한 것이다. 설계서 본문(1절·3절·4절)은 결정 이력이라 되도록 그대로 두고, 사실이 틀렸던 곳만 위에서 '11/12 U10 정정'으로 고쳤다. **세부는 코드가 기준이다.**
+
+| # | 설계서의 서술 | 구현·확인된 사실 | 비고 |
+|---|---|---|---|
+| 1 | 1절 2번·4.4절 표·'현재 구성에서 달라지는 것': 다른 클래스여도 점수 1.0 **confirmed**, 신규 등록이 막힌다 | `similarity.score_candidates`의 `class_capped`(KAN-115)가 후보 클래스가 문서 클래스와 다르면 점수와 관계없이 **suspected까지만** 보낸다. H8의 실제 효과는 '같은 규격·다른 머리 후보가 suspected로 뜨던 노이즈를 점수 계산 전에 없앰'이다 | 결정(분할)은 바뀌지 않는다. `tests/unit/test_dedupe_head_scope.py`가 이전 범위와 나란히 비교한다. 설계서 4.4절 표와 1절을 정정했다 |
+| 2 | 승인 표·H13·U5: `class_mapping` 0.3.0 → 0.4.0 | **0.4.0 → 0.5.0**(규칙 9 추가, 후보 표 형식 줄 '… \| 구분 속성 \| 고정 값'). `ontology_proposal`은 1.1.0 → **1.2.0**(클래스 표 '고정 값' 열, 규칙 3·형제 구분 문장) | `versions.lock` 갱신됨. 열이 항상 있어 현행 `ontology/`에서도 프롬프트 텍스트가 바뀐다(후보·점수·gold는 불변) |
+| 3 | 6.2절: 세 형제에서 '고정 없는 리프만 지목' | 4.3절 스니펫대로 **구분되지 않는 짝이 있는 리프를 모두 지목**한다(`lint._siblings`가 리프마다 `twins`를 계산). 한쪽만 고정이면 구분이 아니다 | 6.2절 문장을 고쳤다 |
+| 4 | 4.3절: 문장은 고정 값이 있을 때만 '(고정 값 …도 구분되지 않는다)'를 덧붙인다 | 두 꼴이다. 같은 속성·같은 값이 있으면 '(고정 값 {속성}={값}도 같아 구분되지 않는다)', 양쪽이 함께 고정한 속성이 없으면 '(양쪽이 함께 고정한 속성이 없어 고정 값으로도 구분되지 않는다)'. 고정 값이 하나도 없으면 전과 같은 문장 | 새 lint 코드는 없다 |
+| 5 | 4.1절: 컴파일 검사 3행 | 구현은 넷이다: concept 속성만 / 개념 코드인가 / 그 체계의 선택 가능한 개념인가 / 조상 값 덮어쓰기(부모의 유효 고정 값과 비교, 같은 값 재선언은 허용) | 메시지: `…: fixed는 concept 속성만 된다(string)`, `…: fixed 'X'은(는) 개념 코드가 아니다`, `…: fixed 'X'은(는) 체계 S의 선택 가능한 개념이 아니다`, `classes.C.p: 조상 A이(가) 고정한 X와 다른 Y(으)로 덮어쓸 수 없다` |
+| 6 | H15: 특수 행 `field="fixed_change"` | 모양: `section=class`, `field=fixed_change`, 대상 `Class:{코드}.{속성}.fixed(고정 값 변경)`, 전·후 값, level major. 두 스냅샷에 모두 있는 클래스만 비교하고 없음 → 값(좁힘)은 이 행이 아니라 일반 필드 행(minor)이다. `protection_violations` 문장: `클래스 {코드}의 고정 값 변경({속성}: {전}→{후}): 품목 N건(예: …)` | 상수 `diff.FIXED_CHANGE` |
+| 7 | 4.4절: 재판정 후보 목록이 register와 같은 `class_codes`인지 U3가 `ops_repo.py`·`memory_product_repo.py`에서 확인 | register는 `dedupe_class_codes`를 쓴다(시험 `test_register_neo4j`·`test_dedupe_head_scope`). **재확인 힌트**(`ops_repo._recheck_condition`·`review_queue.matches`)는 `class_codes`를 보지 않는다 | 표시 노이즈이고 정합 문제가 아니다. 이 CR에서는 고치지 않는다(8절 위험표·Q16) |
+| 8 | H6: `dedupe_class_codes(c)` 목록 컴프리헨션 | 순서가 정해졌다: **자신 먼저, 나머지는 코드순**. `family_root`가 없거나 없는 클래스면 `[class_code]`. `fixed_values`는 속성 키순 dict | `DedupeScope(family_root, blocking_key, class_codes)`. 운영 DB 범위 기록은 두 값만 저장(열 변경 없음) |
+| 9 | H11: normalize 채움(세부는 U4가 정한다) | `value`=`raw_value`=개념 코드, `presence="stated"`, `methods=["code"]`, `confidence=1.0`, `raw_text`·`block_id`·`trace_id`=None, `note="클래스 {클래스 라벨}의 고정 값"`. 채움 조건: 값이 없거나(extract가 묻지 않음) 값·원문이 모두 비고 `human`이 아니며 `stated_none`이 아닐 때. 이슈 없음 | 채운 속성의 normalize 이슈는 내지 않는다(`issues`에서 뺀다) |
+| 10 | 4.5절: 후보 표 값 형식 `headType=Hex(육각 머리)` | 구현은 **`속성키(속성 라벨)=개념코드(개념 라벨)`**(예: `headType(머리 모양)=Hex(육각 머리)`), 여럿이면 `, `, 없으면 `-`. 제안 프롬프트의 클래스 표(`class_tree_table`) 열은 `속성=개념 코드`(상속 포함) | 두 표가 다른 형식이다(후보 표는 LLM이 근거를 읽는 칸, 클래스 표는 코드 목록) |
+| 11 | H12: 문장 | 구현: `{속성 라벨} '{값}'은(는) {클래스 라벨}의 고정 값 '{고정}'와 다릅니다. 클래스를 확인해 주세요`, `data={"allowed": [고정], "fixed": 고정}` | 기존 코드 `not_in_allowed` 재사용(Issue 코드 불변) |
+| 12 | 5절 U8: 계획·적용·멱등·reconcile | 계획→적용, 충돌(다른 값)은 덮어쓰지 않고 보고, `concept_missing`(개념 노드가 없으면 쓰지 않음), **고정 속성이 블로킹 키면 대상에서 빼고 보고**(`blocking_key`가 낡는다), `updated_at` 불변, 현재 버전 잠금(sync와 직렬화), `--batch-size`(기본 500). **`reconcile`은 확장하지 않았다.** **`MIGRATE_ORDER`에 넣지 않았다**(순서 밖 선택 단계: 0.20.0 sync 뒤, `reconcile` 앞). 어떤 DB에도 아직 실행하지 않았다 | CLAUDE.md '명령어'에 한 항목, PRD 11절 '클래스 고정 값 이전' |
+| 13 | H16~H18: 제안 | `ProposedConstraint.declared()`가 apply·그래프·가상 적용의 공통 모양(`fixed`가 없으면 `{"required": …}`뿐이라 옛 제안과 같다). 후처리 `_drop_unsupported`는 근거 없이 빠진 개념에 기댄 제약도 뺀다(`no_evidence` 경고) | 옛 제안 행·가짜 LLM 픽스처는 `fixed_concept: null`을 더했다(시험 입력, 기대값 변경 없음) |
+| 14 | H5: 해시 | `content()`·`to_json()`이 `fixed`가 None이면 필드째 뺀다. 변경 전 스냅샷(0.19.0) JSON·해시를 `tests/fixtures/snapshots`에 고정한 시험이 불변을 확인한다. `COMPILER_VERSION` "1" 유지 | 설계대로 |
+
+**이 절이 다루지 않는 것(U7·U9 대기)**: 계약 7의 필드·`CONTRACT_VERSION`·화면(U7), 온톨로지 0.20.0 내용·gold 기대값·개발 DB의 `sync`와 백필(U9·관리자). 이 둘이 끝나면 위 10절의 체크 안 된 항목과 DECISIONS D43의 '예정'을 확정으로 고친다.
