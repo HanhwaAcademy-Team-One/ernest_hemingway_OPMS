@@ -1,0 +1,147 @@
+target_type,target_code,text,lang
+class,HexBolt,Hex bolt,en
+class,HexBolt,BOLT HEX,en
+class,HexBolt,6각볼트,ko
+class,HexFlangeBolt,Flange bolt,en
+class,HexFlangeBolt,플랜지볼트,ko
+class,HexNut,6각너트,ko
+class,HexNut,NUT HEX,en
+class,HexFlangeNut,플랜지너트,ko
+class,HexFlangeNut,Flange nut,en
+class,FlatWasher,평와샤,ko
+class,FlatWasher,Plain washer,en
+class,SpringWasher,스프링와샤,ko
+class,SpringWasher,Spring lock washer,en
+class,FlatWasher,WASHER FLAT,en
+class,SpringWasher,WASHER SPRING,en
+concept,SUS304,STS304,ko
+concept,SUS304,Stainless 304,en
+concept,SUS304,SS304,en
+concept,SUS304,스텐304,ko
+concept,SUS316,STS316,ko
+concept,SUS316,Stainless 316,en
+concept,Stainless,STS,ko
+concept,Stainless,Stainless,en
+concept,Stainless,스텐,ko
+concept,ZincPlated,Zn,en
+concept,ZincPlated,Zn plating,en
+concept,ZincChromate,ZnCr,en
+concept,Plain,생지,ko
+property,strengthGrade,강도 구분,ko
+property,strengthGrade,Property class,en
+property,length,전장,ko
+property,flangeDiameter,플랜지 경,ko
+property,innerDiameter,안지름,ko
+property,innerDiameter,Inside diameter,en
+property,outerDiameter,바깥지름,ko
+property,outerDiameter,Outside diameter,en
+concept,Coarse,보통나사,ko
+concept,Coarse,병목,ko
+concept,Coarse,Coarse thread,en
+concept,Fine,가는나사,ko
+concept,Fine,세목,ko
+concept,Fine,Fine thread,en
+class,WingBolt,윙볼트,ko
+class,WingBolt,BOLT WING,en
+class,WingNut,윙너트,ko
+class,WingNut,NUT WING,en
+class,WingNut,Butterfly nut,en
+class,ToothLockWasher,이붙이와셔,ko
+class,ToothLockWasher,톱니와샤,ko
+class,ToothLockWasher,외치와셔,ko
+class,ToothLockWasher,내치와셔,ko
+class,ToothLockWasher,외치와샤,ko
+class,ToothLockWasher,내치와샤,ko
+class,ToothLockWasher,Toothed lock washer,en
+class,ToothLockWasher,WASHER TOOTH,en
+property,toothType,톱니 형태,ko
+concept,External,외치형,ko
+concept,External,External tooth,en
+concept,Internal,내치형,ko
+concept,Internal,Internal tooth,en
+property,wingSpan,나비 폭,ko
+property,wingSpan,Wing width,en
+concept,CarbonSteel,탄소강,ko
+concept,CarbonSteel,Carbon steel,en
+concept,SS400,SS41,en
+concept,ZincChromate,황색아연도금,ko
+concept,ZincChromate,황색크로메이트,ko
+property,threadDirection,나사방향,ko
+property,threadDirection,Hand of thread,en
+concept,RightHand,우나사,ko
+concept,RightHand,오른 나사,ko
+concept,RightHand,RH,en
+concept,RightHand,Right hand,en
+concept,RightHand,Right-hand thread,en
+concept,LeftHand,좌나사,ko
+concept,LeftHand,왼 나사,ko
+concept,LeftHand,역나사,ko
+concept,LeftHand,LH,en
+concept,LeftHand,Left hand,en
+concept,LeftHand,Left-hand thread,en
+class,SocketHeadBolt,육각구멍붙이볼트,ko
+class,SocketHeadBolt,소켓헤드볼트,ko
+class,SocketHeadBolt,소켓 헤드 캡 스크류,ko
+class,SocketHeadBolt,Socket head cap screw,en
+class,SocketHeadBolt,SOCKET HEAD CAP SCREW,en
+class,SocketHeadBolt,Socket head bolt,en
+property,socketSize,육각구멍 크기,ko
+property,socketSize,Hex socket size,en
+class,Cover,커버,ko
+class,Cover,Cover,en
+class,Cover,하우징 커버,ko
+class,Cover,Housing cover,en
+class,LocatingPin,위치 결정 핀,ko
+class,LocatingPin,위치결정핀,ko
+class,LocatingPin,Positioning pin,en
+class,LocatingPin,Locating pin,en
+class,Cable,케이블,ko
+class,Cable,Cable,en
+class,Connector,커넥터,ko
+class,Connector,Connector,en
+property,pinDiameter,핀 지름,ko
+property,pinCount,핀 수,ko
+property,cableFunction,케이블 용도,ko
+class,RobotArm,로봇 암,ko
+class,RobotArm,로봇팔,ko
+class,RobotArm,협동로봇,ko
+class,RobotArm,Robot arm,en
+class,RobotController,로봇 컨트롤러,ko
+class,RobotController,컨트롤러,ko
+class,RobotController,Robot controller,en
+class,TeachPendant,티칭 펜던트,ko
+class,TeachPendant,Teach pendant,en
+class,JointModule,관절 모듈,ko
+class,JointModule,Joint module,en
+class,ToolIOModule,툴 I/O 모듈,ko
+class,ToolIOModule,Tool I/O module,en
+property,payload,가반 중량,ko
+property,payload,가반하중,ko
+property,payload,Payload,en
+property,reach,작업 반경,ko
+property,reach,Work radius,en
+property,repeatability,반복정밀도,ko
+property,repeatability,Repeat precision,en
+property,netWeight,무게,ko
+property,netWeight,Weight,en
+property,degreesOfFreedom,자유도,ko
+property,degreesOfFreedom,Degrees of freedom,en
+property,ipRating,IP 등급,ko
+property,ipRating,IP Code,en
+property,modelName,모델명,ko
+property,modelName,Model,en
+property,jointsCovered,담당 관절 수,ko
+property,gpioPorts,GPIO 포트 수,ko
+property,sourcing,조달 방식,ko
+property,sourcing,Sourcing,en
+class,ButtonHeadBolt,버튼헤드볼트,ko
+class,ButtonHeadBolt,버튼 렌치볼트,ko
+class,ButtonHeadBolt,Button head cap screw,en
+class,ButtonHeadBolt,BUTTON HEAD SCREW,en
+class,CountersunkHeadBolt,접시머리볼트,ko
+class,CountersunkHeadBolt,접시 렌치볼트,ko
+class,CountersunkHeadBolt,Countersunk head cap screw,en
+class,CountersunkHeadBolt,FLAT HEAD CAP SCREW,en
+property,headType,머리 형상,ko
+property,headType,Head style,en
+concept,Hex,6각 머리,ko

@@ -30,6 +30,9 @@ class EffectiveProperty(_Frozen):
     min: float | None
     max: float | None
     severity: dict[str, Level]
+    # CR-NEXT H1·H5에서 더한 필드. 이 클래스가 그 속성을 고정한 개념 코드(상속). 없으면(None) content()·to_json()에서 빼서
+    # 고정 값이 없는 원본의 스냅샷 해시·JSON이 필드를 더하기 전과 같다
+    fixed: str | None = None
 
 
 class KeyProperty(_Frozen):
@@ -157,13 +160,20 @@ class CompiledOntology(_Frozen):
                     prop.pop(late, None)
         if not data["relations"]:
             data.pop("relations")
+        for cls in data["classes"].values():
+            for eff in cls["properties"].values():
+                if eff.get("fixed") is None:  # 고정 값(CR-NEXT H5)도 값이 있을 때만 해시에 넣는다
+                    eff.pop("fixed", None)
         return data
 
     def to_json(self) -> str:
-        # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값이 없는 스냅샷은 KAN-126 전과 같은 JSON으로
-        # 저장된다(from_json은 기본값으로 읽는다)
-        exclude: dict[str, Any] = {"properties": {k: {"omitted_default"} for k, p in self.properties.items()
-                                                if p.omitted_default is None}}
+        # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값이 없는 스냅샷은 KAN-126 전과 같은 JSON으로,
+        # 고정 값이 없는 클래스 속성은 CR-NEXT 전과 같은 JSON으로 저장된다(from_json은 기본값으로 읽는다)
+        exclude: dict[str, Any] = {
+            "properties": {k: {"omitted_default"} for k, p in self.properties.items() if p.omitted_default is None},
+            "classes": {code: {"properties": {k: {"fixed"} for k, e in c.properties.items() if e.fixed is None}}
+                        for code, c in self.classes.items()},
+        }
         if not self.relations:
             exclude["relations"] = True
         return self.model_dump_json(exclude=exclude)
@@ -205,6 +215,21 @@ class CompiledOntology(_Frozen):
             return []
         below = sorted(c for c, cls in self.classes.items() if c != code and code in cls.path)
         return [code, *below]
+
+    def fixed_values(self, class_code: str) -> dict[str, str]:
+        """그 클래스의 유효 고정 값 {속성 키: 개념 코드}(키순, 조상 경로에서 상속). 없는 클래스나 고정이 없으면 빈 dict(CR-NEXT H6)."""
+        cls = self.classes.get(class_code)
+        return {k: e.fixed for k, e in sorted(cls.properties.items()) if e.fixed is not None} if cls else {}
+
+    def dedupe_class_codes(self, class_code: str) -> list[str]:
+        """dedupe 후보 클래스(CR-NEXT H6·H8). family_root 아래 클래스 중 유효 고정 값이 같은 것(자신 먼저, 나머지는 코드순).
+        family_root가 없거나 없는 클래스면 [class_code]다. 고정 값이 하나도 없는 온톨로지에서는 descendants(family_root)와 같은 집합이다."""
+        root = self.family_root(class_code)
+        if root is None:
+            return [class_code]
+        mine = self.fixed_values(class_code)
+        same = sorted(c for c in self.descendants(root) if c != class_code and self.fixed_values(c) == mine)
+        return [class_code, *same]
 
     def key_properties(self, class_code: str) -> list[dict[str, Any]]:
         cls = self.classes.get(class_code)

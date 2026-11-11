@@ -87,6 +87,8 @@ class ConstraintSpec(_Spec):
     min: float | None = None
     max: float | None = None
     severity: dict[str, Level] | None = None
+    # CR-NEXT H1. 이 클래스(와 하위 클래스)가 그 속성을 고정하는 개념 코드. concept 속성만 쓰고, 값은 그 체계의 선택 가능한 개념이다
+    fixed: str | None = None
 
 
 class ConceptRow(_Spec):

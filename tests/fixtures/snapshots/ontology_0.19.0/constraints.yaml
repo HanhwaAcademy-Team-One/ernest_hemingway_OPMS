@@ -1,0 +1,98 @@
+# 하위 클래스는 상위 제약을 물려받는다. 같은 속성을 다시 적으면 '적은 필드만' 덮어쓴다.
+# 예: 하위에서 length: {max: 100}만 적으면 required: true와 min: 3은 상위에서 그대로 온다.
+constraints:
+  Bolt:
+    threadSize:       {required: true}
+    length:           {required: true, min: 3}   # 위 한도 없음. 300 mm 초과 경고는 rules.yaml(length_over_300)
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    pitch:            {required: true}
+    threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다(properties.yaml omitted_default). 피치처럼 필수 + 관례값
+  HexBolt:
+    strengthGrade:    {required: true}
+    widthAcrossFlats: {required: false}
+  HexFlangeBolt:
+    strengthGrade:    {required: true}
+    flangeDiameter:   {required: true}
+    widthAcrossFlats: {required: false}
+  WingBolt:
+    strengthGrade:    {required: false}   # 나비볼트는 보통 강도 등급을 표기하지 않는다
+    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
+  Nut:
+    threadSize:       {required: true}
+    pitch:            {required: true}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    strengthGrade:    {required: true}
+    nutHeight:        {required: false}
+    threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다
+  HexNut:
+    widthAcrossFlats: {required: false}
+  HexFlangeNut:
+    flangeDiameter:   {required: true}
+    widthAcrossFlats: {required: false}
+  WingNut:
+    strengthGrade:    {required: false}   # 나비너트는 보통 강도 등급을 표기하지 않는다(Nut의 필수를 덮어쓴다)
+    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
+  Washer:
+    threadSize:       {required: true}
+    material:         {required: true}
+    surfaceTreatment: {required: true}
+    innerDiameter:    {required: true}
+    outerDiameter:    {required: true}
+    thickness:        {required: true}
+  SpringWasher:
+    freeHeight:       {required: false}
+  ToothLockWasher:
+    toothType:        {required: true}
+  # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
+  SocketHeadBolt:
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  # ---- 로봇 부품급 확장 ----
+  Cover:
+    material:         {required: true}
+    thickness:        {required: true, min: 0.1}
+    length:           {required: false, min: 1}
+  LocatingPin:
+    material:         {required: true}
+    pinDiameter:      {required: true, min: 0.5}
+    length:           {required: false, min: 1}
+  Cable:
+    cableFunction:    {required: true}
+    length:           {required: true, min: 1}
+    pinCount:         {required: false, min: 1}
+  Connector:
+    connectorSeries:  {required: true}
+    pinCount:         {required: false, min: 1}
+  # ---- 로봇 장비급 확장 ----
+  RobotArm:
+    modelName:        {required: true}
+    payload:          {required: true, min: 0.1}
+    reach:            {required: true, min: 1}
+    repeatability:    {required: false}
+    netWeight:        {required: false}
+    degreesOfFreedom: {required: false}
+    ipRating:         {required: false}
+    mountingThreadSize: {required: false}
+    mountingBoltLength: {required: false}
+    mountingTorque:   {required: false}
+  RobotController:
+    modelName:        {required: true}
+    digitalInputs:    {required: true}
+    digitalOutputs:   {required: true}
+    analogInputs:     {required: false}
+    analogOutputs:    {required: false}
+    netWeight:        {required: false}
+    ipRating:         {required: false}
+  TeachPendant:
+    modelName:        {required: true}
+    ipRating:         {required: false}
+  Assembly:
+    sourcing:         {required: false}
+  JointModule:
+    modelName:        {required: true}
+    jointsCovered:    {required: true, min: 1}
+  ToolIOModule:
+    modelName:        {required: true}
+    gpioPorts:        {required: true, min: 1}
