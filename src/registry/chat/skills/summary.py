@@ -18,11 +18,13 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from registry.chat import form
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.classfamily import label_limit, match_family
 from registry.chat.skills.common import Draft, ReadSkill
 from registry.chat.skills.labels import DOC_STATUS_LABELS, QUEUE_GROUP_LABELS
 from registry.chat.skills.links import add_filtered_link, build_query
+from registry.chat.skills.progress import count_lines, rest_fact, shown_limit
 from registry.contracts import CHAT_ID_MAX, ClassNode, ReviewQueueCounts, ReviewQueueQuery
 
 SIZE_ONE = 1  # 건수만 필요해 한 건짜리 쪽만 읽는다(집계는 쪽과 무관하다)
@@ -108,7 +110,8 @@ class WorkSummarySkill(ReadSkill[WorkSummaryArgs]):
                     more=tally.partial, sid=[draft.sid, parts_sid, class_sid, docs_sid])
         if tally.queue.total > 0:
             _queue_link(draft, family.roots)
-        return draft.finish(headline=_headline(tally), exact_link=False)  # 검토 대기·문서·부품을 모은 요약이라 한 화면이 아니다(KAN-130 S11)
+        # 검토 대기·문서·부품을 모은 요약이라 한 화면이 아니다(KAN-130 S11)
+        return draft.finish(headline=_headline(tally), exact_link=False, detail=_form(draft, ctx, tally, counted))
 
 
 def _sum_statuses(parts: Sequence[Mapping[str, int]]) -> dict[str, int]:
@@ -169,6 +172,44 @@ class _Tally:
     @property
     def partial(self) -> bool:
         return self.counted < self.found
+
+
+def _form(draft: Draft, ctx: SkillContext, t: _Tally, counted: Sequence[tuple[ClassNode, ReviewQueueCounts]]) -> list[str]:
+    """상세 양식(KAN-130 S13): 검토 대기 -> 등록 부품 -> 문서 처리 상태 -> 집계에서 빠진 것 -> 대상 범위. 값은 위 사실·표와 같다."""
+    more = " 이상" if t.partial else ""
+    queue = form.bullets(count_lines(t.queue)) if t.queue.total else form.bullets(["지금 처리할 검토 대기 건이 없어요"])
+    shown, rest = form.shown_and_rest(counted, shown_limit(ctx))
+    rest_fact(draft, "목록에서 줄인 클래스 수", rest)
+    parts = [f"등록 부품 {t.parts}개{more}", *(f"{root.label} {root.part_count}개" for root, _ in shown if len(counted) > 1)]
+    if len(counted) > 1 and rest:
+        parts.append(form.more(rest))
+    blocks = [form.section(f"검토 대기 ({t.queue.total}건{more})", queue), form.section("등록 부품", form.bullets(parts)),
+              form.section("문서 처리 상태", _document_lines(t)), form.section("집계에서 빠진 것", _left_out_lines(t))]
+    if not t.exact:
+        blocks.append(form.section("대상 범위", form.bullets([f"'{t.term}'와 이름이 비슷한 클래스까지 포함했어요"])))
+    return [b for b in blocks if b]
+
+
+def _document_lines(t: _Tally) -> list[str]:
+    """문서 처리 상태별 건수(0건은 뺀다)와, 클래스가 아직 정해지지 않은 문서는 따로(클래스별 건수에 넣지 않는다)."""
+    known = _status_line(t.statuses, zeros=False)
+    unset = _status_line(t.unset, zeros=False)
+    lines = [f"{DOC_STATUS_LABELS.get(s, s)} {t.statuses[s]}건" for s in [*DOC_STATUS_LABELS, *sorted(set(t.statuses) - set(DOC_STATUS_LABELS))] if t.statuses.get(s, 0)]
+    if unset:
+        lines.append(f"클래스가 아직 정해지지 않은 문서: {unset}")
+    return form.bullets(lines if known or unset else ["기록된 문서가 없어요"])
+
+
+def _left_out_lines(t: _Tally) -> list[str]:
+    """집계에서 빠진 것과 그 이유: 클래스가 기록되기 전에 멈춘 문서, 클래스가 정해지지 않은 검토 대기 건, 상한에 닿아 세지 않은 클래스."""
+    lines: list[str] = []
+    if _status_line(t.unset, zeros=False):
+        lines.append(NOT_COUNTED)
+    if t.unclassified:
+        lines.append(f"클래스가 정해지지 않은 검토 대기 {t.unclassified}건은 위 건수에 넣지 않았어요")
+    if t.partial:
+        lines.append(f"일치한 클래스 {t.found}개 중 앞쪽 {t.counted}개만 집계했어요")
+    return form.bullets(lines)
 
 
 def _facts(draft: Draft, t: _Tally, class_sid: str, parts_sid: str, docs_sid: str) -> None:

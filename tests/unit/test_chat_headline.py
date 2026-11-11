@@ -236,8 +236,9 @@ def test_demo_draft_uses_the_prompt_headline_as_the_first_line() -> None:
 def test_demo_llm_answers_review_queue_with_the_headline_end_to_end() -> None:
     svc = ChatService(build_default_registry(), SETTINGS, DemoChatLLM(), demo_source(), clock=lambda: NOW)  # type: ignore[arg-type]
     out = svc.ask(ChatAskIn(question="검토 대기 알려줘"))
-    assert out.outcome == "found" and out.answer.startswith("검토 대기는 2건이에요.\n\n• 검토 대기 전체 건수: 2")
-    assert out.answer.endswith(LINK_SENTENCE) and out.answer_source_ids == ["registry_state:review_queue"]  # 코드 문장 대체 없이 통과한다
+    # review_queue는 상세 양식이 있어(KAN-130 S13) 코드가 헤드라인 + 양식으로 답을 조립한다(LLM 문장 없음, 출처에 양식 정책이 붙는다)
+    assert out.outcome == "found" and out.answer.startswith("검토 대기는 2건이에요.\n\n■ 검토 대기 (2건)\nrv-0003\nspec_03_bom_sts.txt")
+    assert out.answer.endswith(LINK_SENTENCE) and out.answer_source_ids == ["registry_state:review_queue", "system_policy:answer_form"]
     nav = svc.ask(ChatAskIn(question="검토 대기 화면 열어줘"))
     assert nav.answer.startswith("검토 대기 화면을 열 수 있어요.") and nav.navigate is not None
 

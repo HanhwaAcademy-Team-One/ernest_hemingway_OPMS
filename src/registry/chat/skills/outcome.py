@@ -20,6 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from registry import text_safety
+from registry.chat import form
 from registry.chat.errors import ChatSourceError
 from registry.chat.period import format_local
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
@@ -28,7 +29,7 @@ from registry.chat.skills.labels import (
     DOC_STATUS_LABELS, DUPLICATE_VERDICT_LABELS, HISTORY_ACTION_LABELS, HISTORY_OUTCOME_LABELS, ISSUE_STAGE_LABELS, LEVEL_LABELS,
     QUEUE_GROUP_LABELS, STAGE_LABELS, label_of, yes_no,
 )
-from registry.chat.skills.progress import PROPOSAL_FILTER_LABELS
+from registry.chat.skills.progress import PROPOSAL_FILTER_LABELS, blocker_lines, issue_section, rest_fact, shown_limit
 from registry.chat.skills.when import scan_documents
 from registry.contracts import CHAT_ID_MAX, ChatScalar, ChatWarning, DocumentView, DraftView, ReviewHistoryEntry, ReviewHistoryView
 
@@ -85,7 +86,7 @@ class ReviewOutcomeSkill(ReadSkill[ReviewOutcomeArgs]):
         if history.status == "registered" and history.part_no:
             draft.ref("part", history.part_no)
         draft.link("review", f"{history.review_no} 검토 화면 열기", review_id)
-        return draft.finish(headline=_headline(args.focus, history, view))
+        return draft.finish(headline=_headline(args.focus, history, view), detail=_form(draft, ctx, history, view, doc))
 
 
 # ---------------------------------------------------------------- 읽기
@@ -261,6 +262,107 @@ def _history_table(draft: Draft, ctx: SkillContext, history: ReviewHistoryView) 
     draft.table("결정 이력", ["시각", "행동", "결과", "검토자"],
                 [[format_local(e.decided_at, ctx.now(), ctx.timezone), label_of(HISTORY_ACTION_LABELS, e.action),
                   label_of(HISTORY_OUTCOME_LABELS, e.outcome), e.reviewer] for e in reversed(history.entries)])
+
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S13)
+# 값은 위 사실·표와 같은 서버 기록을 코드가 줄로 놓은 것이다. 순서(중요도): 결과 -> 사유 -> 차단 사유 -> 이슈 -> 되돌아온 이슈 -> 결정 이력.
+
+def _result_lines(ctx: SkillContext, history: ReviewHistoryView, view: DraftView | None, doc: DocumentView | None) -> list[str]:
+    """`결과`: 검토 번호 줄 + 설명 줄(파일명·상태) + 상태에 맞는 서버 기록(반려 사유 분류·검토자·시각, 등록 품번, 승인 가능 여부 …)."""
+    status = history.status
+    head = form.item(history.review_no, [form.one_line(doc.filename, ctx.quote_max_chars) if doc is not None else "", label_of(DOC_STATUS_LABELS, status)])
+    lines = [f"반려 여부: {yes_no(status == 'rejected')}"]
+    if status == "rejected":
+        lines += _rejected_lines(ctx, history)
+    elif status == "failed":
+        lines += [f"실패한 단계: {label_of(STAGE_LABELS, doc.current_stage)}"] if doc is not None and doc.current_stage else []
+    elif status == "registered":
+        lines += _registered_lines(ctx, history)
+    else:
+        lines += _pending_lines(history, view, doc)
+    rejects = [e for e in history.entries if e.action == "reject"]
+    if status != "rejected" and rejects:
+        lines.append(f"반려를 요청한 기록 {len(rejects)}건 (마지막 결과: {label_of(HISTORY_OUTCOME_LABELS, rejects[-1].outcome)})")
+    if doc is not None and doc.proposal_state is not None:
+        lines.append(f"온톨로지 제안 상태: {label_of(PROPOSAL_FILTER_LABELS, doc.proposal_state)}")
+    return [head, *form.bullets(lines)]
+
+
+def _rejected_lines(ctx: SkillContext, history: ReviewHistoryView) -> list[str]:
+    entry = _last(history.entries, "reject")
+    if entry is None:
+        return ["반려 기록: 결정 이력에 반려 기록이 없어요"]
+    when = format_local(entry.decided_at, ctx.now(), ctx.timezone)
+    reason = label_of(REJECT_REASON_LABELS, entry.reject_reason) if entry.reject_reason else NO_RECORD
+    return [f"반려 사유 분류: {reason}", f"반려한 사람: {form.one_line(entry.reviewer)} ({when})"]
+
+
+def _registered_lines(ctx: SkillContext, history: ReviewHistoryView) -> list[str]:
+    lines = [f"등록 품번: {history.part_no if history.part_no else NO_RECORD}"]
+    entry = _last(history.entries, "approve")
+    if entry is not None:
+        lines.append(f"승인한 사람: {form.one_line(entry.reviewer)} ({format_local(entry.decided_at, ctx.now(), ctx.timezone)})")
+        lines += [f"연결한 기존 품번: {entry.link_to}"] if entry.link_to else []
+    return lines
+
+
+def _pending_lines(history: ReviewHistoryView, view: DraftView | None, doc: DocumentView | None) -> list[str]:
+    """아직 끝나지 않은 건: 단계와 서버가 계산한 승인 가능 여부·묶음·차단 사유 수(새로 판단하지 않는다)."""
+    lines = [f"현재 단계: {label_of(STAGE_LABELS, doc.current_stage)}"] if doc is not None and doc.current_stage else []
+    reasons = view.document.review_reasons if view is not None else None
+    if reasons is not None:
+        lines += [f"승인 가능 여부: {yes_no(reasons.approvable)}", f"검토 대기 묶음: {label_of(QUEUE_GROUP_LABELS, reasons.group)}"]
+    if view is not None and history.status == "in_review":
+        lines += [f"승인 차단 사유 {len(view.approve_blockers)}건", f"반영 전 저장분 {len(view.pending_edits)}건"]
+    return lines
+
+
+def _reason_lines(ctx: SkillContext, history: ReviewHistoryView, doc: DocumentView | None) -> list[str]:
+    """`사유`: 검토자가 적은 메모·문서에서 온 실패 사유는 한 줄로 정리해 원문 인용임을 밝힌다(길이는 quote_max_chars)."""
+    chars = ctx.quote_max_chars
+    if history.status == "rejected":
+        entry = _last(history.entries, "reject")
+        if entry is None:
+            return []
+        lines = [f"검토자 메모(원문 인용): {form.one_line(entry.comment, chars) or NO_MEMO}"]
+        return form.bullets([*lines, *(["메모가 서버에서 잘렸어요"] if entry.comment_truncated else [])])
+    if history.status == "failed":
+        reason = form.one_line(doc.failed_reason, chars) if doc is not None and doc.failed_reason else ""
+        return form.bullets([f"실패 사유(원문 인용): {reason or NO_RECORD}"])
+    return []
+
+
+def _returned_lines(draft: Draft, history: ReviewHistoryView, limit: int, chars: int | None) -> list[str]:
+    """마지막 결정이 반영되지 않았거나 되돌아왔을 때 서버가 남긴 이슈(왜 반영되지 않았는지)."""
+    last = history.entries[-1] if history.entries else None
+    if last is None or last.outcome not in ("returned", "not_applied", "failed"):
+        return []
+    lines = [form.describe([label_of(LEVEL_LABELS, i.level), i.code, form.one_line(i.message, chars)]) for i in last.returned_issues]
+    shown, rest = form.shown_and_rest(lines, limit)
+    rest_fact(draft, "목록에서 줄인 되돌아온 이슈 수", rest)
+    return [*form.bullets(shown), *([form.more(rest)] if rest else [])]
+
+
+def _history_lines(draft: Draft, ctx: SkillContext, history: ReviewHistoryView) -> list[str]:
+    """결정 이력 요약: 최근 것이 앞(시각 · 행동 · 결과 · 검토자). 메모·수정 값은 싣지 않는다."""
+    lines = [form.describe([format_local(e.decided_at, ctx.now(), ctx.timezone), label_of(HISTORY_ACTION_LABELS, e.action),
+                            label_of(HISTORY_OUTCOME_LABELS, e.outcome), e.reviewer]) for e in reversed(history.entries)]
+    shown, rest = form.shown_and_rest(lines, shown_limit(ctx))
+    rest_fact(draft, "목록에서 줄인 결정 이력 수", rest)
+    return [*form.bullets(shown), *([form.more(rest)] if rest else [])]
+
+
+def _form(draft: Draft, ctx: SkillContext, history: ReviewHistoryView, view: DraftView | None, doc: DocumentView | None) -> list[str]:
+    limit, chars = shown_limit(ctx), ctx.quote_max_chars
+    blocked = view is not None and history.status == "in_review" and bool(view.approve_blockers)
+    open_view = view is not None and history.status != "registered"
+    blocks = [form.section("결과", _result_lines(ctx, history, view, doc)),
+              form.section("사유", _reason_lines(ctx, history, doc)),
+              form.section(form.count_title("차단 사유", len(view.approve_blockers)), blocker_lines(view, limit, chars, draft)) if blocked and view else "",
+              issue_section(draft, view.issues, limit, chars) if open_view and view and view.issues else "",
+              form.section("되돌아온 이슈", _returned_lines(draft, history, limit, chars)),
+              form.section(form.count_title("결정 이력", len(history.entries)), _history_lines(draft, ctx, history))]
+    return [b for b in blocks if b]
 
 
 # ---------------------------------------------------------------- 헤드라인

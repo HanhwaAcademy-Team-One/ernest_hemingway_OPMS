@@ -367,7 +367,7 @@ def test_approved_today_is_found_end_to_end_through_the_default_service(reviewed
 
     by_reviewer = ask("오늘 검토자 홍길동의 작업내용을 알려줘")
     assert by_reviewer.outcome == "found" and "검토자 홍길동의 작업은 2건이에요." in by_reviewer.answer
-    assert "검토자별 건수: 홍길동 2건" in by_reviewer.answer
+    assert "■ 검토자별 건수" in by_reviewer.answer and "• 홍길동 2건" in by_reviewer.answer
     assert {f.label: f.value.value for f in by_reviewer.facts}["행동별 건수"] == "승인 1건, 수정 1건"  # 미리 보기 밖 사실도 응답 facts에는 있다
     assert ask("오늘 검토자 이몽룡의 작업내용을 알려줘").outcome == "empty"
     assert ask("어제 승인된 건 알려줘").outcome == "empty"  # 어제는 없다(없다고 말해도 되는 완전한 조회)

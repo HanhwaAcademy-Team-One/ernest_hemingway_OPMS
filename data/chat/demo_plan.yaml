@@ -244,6 +244,19 @@ rules:
     require: {part_no: 'P-\d{11}|B-\d{3,}'}
     history: {part_no: part}
 
+  # 에이전트 판정·사유로 거른 검토 대기(KAN-130 S13): 사유 말(확정 중복 없이 의심 …)이 있는 질문에만 맞는다. 사유 코드는 agent_review.AGENT_REASONS의 코드다
+  - skill_id: review_queue
+    keywords: [에이전트 판단, 에이전트 판정, 에이전트가 넘긴, 사람 검토로 넘긴, 사람 검토에 넘긴]
+    args: {}
+    choices:
+      agent:
+        사람 검토: needs_human
+      agent_reason:
+        확정 중복 없이 의심: suspected_only
+        의심 중: suspected_only
+        클래스 미정: class_pending
+    require_any: [agent_reason]
+
   # 검토 대기: 묶음 말(오류 해결 필요·클래스 지정 필요 …)이 있으면 그 묶음 조건이 groups로 간다(조건 검색). 화면·이동 말이 함께 있으면 wants_navigation이 켜진다
   - skill_id: review_queue
     keywords: [검토 대기, 검토 목록, 대기 중, 승인 대기, 오류 해결 필요, 차단, 오류 있는, 클래스 지정 필요, 분류 불확실, 저장분, 에이전트 승인, 기존 품번 연결, 승인 가능]
