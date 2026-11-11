@@ -1,7 +1,8 @@
 """로그인 API(KAN-124): POST /api/auth/login, GET /api/auth/me, POST /api/auth/logout.
 
 /api/v1 밖에 둔다(/api/v1 전체는 로그인을 요구한다). 규칙은 registry/auth.py에 있고 여기는 쿠키와 응답 형식만 맞춘다.
-쿠키: settings.auth.cookie_name(__Host-), HttpOnly, Secure, SameSite=Strict, Path=/, Max-Age=절대 만료.
+쿠키: HTTPS면 settings.auth.cookie_name(__Host-) + Secure, HTTP면 접두사를 뗀 이름(Secure 없음, auth_guard.session_cookie).
+둘 다 HttpOnly, SameSite=Strict, Path=/, Max-Age=절대 만료. HTTP는 비밀번호·토큰이 암호화 없이 오간다(배포 문서의 주의).
 SameSite=Strict와 요청 출처 검사(BUG-006 guards.py)가 다른 사이트의 쓰기 요청을 막으므로 따로 CSRF 토큰을 두지 않는다.
 비밀번호·토큰은 로그에 남기지 않는다.
 """
@@ -13,7 +14,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from registry.api.auth_guard import CurrentUser, auth_service
+from registry.api.auth_guard import CurrentUser, auth_service, session_cookie, session_token
 from registry.api.deps import ApiServices, services
 from registry.api.errors import ERROR_RESPONSES, ApiException
 from registry.api.gates import GateBusy
@@ -70,11 +71,12 @@ def login(svc: Services, request: Request, body: LoginIn, response: Response) ->
         raise ApiException(401, "LOGIN_FAILED", LOGIN_FAILED_MESSAGE) from exc
     finally:
         release()
-    previous = request.cookies.get(auth.settings.cookie_name)
+    previous = session_token(request, auth.settings.cookie_name)
     if previous:
         auth.logout(previous)  # 같은 브라우저의 예전 세션은 새 쿠키로 덮이므로 서버에서도 지운다(남은 토큰이 만료까지 살지 않게)
-    response.set_cookie(auth.settings.cookie_name, token, max_age=auth.sessions.absolute_seconds, path="/",
-                        secure=True, httponly=True, samesite="strict")
+    name, secure = session_cookie(request, auth.settings.cookie_name)
+    response.set_cookie(name, token, max_age=auth.sessions.absolute_seconds, path="/",
+                        secure=secure, httponly=True, samesite="strict")
     log.info("로그인: %s", user.username)
     return MeView(username=user.username, role=user.role)
 
@@ -90,9 +92,10 @@ def logout(request: Request, response: Response) -> Response:
     """세션을 서버에서 지우고 쿠키를 만료시킨다. 로그인하지 않았어도 204다."""
     auth = auth_service(request)
     if auth is not None:
-        token = request.cookies.get(auth.settings.cookie_name)
+        token = session_token(request, auth.settings.cookie_name)
         if token:
             auth.logout(token)
-        response.delete_cookie(auth.settings.cookie_name, path="/", secure=True, httponly=True, samesite="strict")
+        name, secure = session_cookie(request, auth.settings.cookie_name)
+        response.delete_cookie(name, path="/", secure=secure, httponly=True, samesite="strict")
     response.status_code = 204
     return response
