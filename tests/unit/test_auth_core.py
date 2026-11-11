@@ -27,8 +27,9 @@ class Clock:
 
 
 def auth_settings(**changes: object) -> AuthSettings:
+    """시험용 인증 설정. 잠금 장치를 보는 시험이 많아 잠금은 켠 채로 준다(운영 값은 꺼짐, test_operating_lockout_is_off)."""
     base = load_settings(environ=TEST_ENV, dotenv_path=None).auth
-    return base.model_copy(update={"scrypt": FAST, **changes})
+    return base.model_copy(update={"scrypt": FAST, "lockout_enabled": True, **changes})
 
 
 @pytest.fixture
@@ -233,3 +234,15 @@ def test_account_file_is_json_without_passwords(service: AuthService) -> None:
     data = json.loads(service.accounts.path.read_text(encoding="utf-8"))
     assert PASSWORD not in json.dumps(data)
     assert {row["username"] for row in data["accounts"]} == {"장혁", "kim"}
+
+
+def test_operating_lockout_is_off(tmp_path: Path, clock: Clock) -> None:
+    """11/11 사용자 결정: 운영 값은 잠금 꺼짐. 몇 번을 틀려도 잠기지 않고 맞는 비밀번호로 바로 들어간다."""
+    assert load_settings(environ=TEST_ENV, dotenv_path=None).auth.lockout_enabled is False
+    svc = AuthService(auth_settings(lockout_enabled=False), tmp_path / "u.json", clock=clock)
+    svc.accounts.upsert(Account("kim", "reviewer", True, hash_password(PASSWORD, FAST)))
+    for _ in range(60):
+        with pytest.raises(LoginFailed):
+            svc.login("kim", "wrong-password-x", "198.51.100.1")
+    svc.check_throttle("kim", "198.51.100.1")  # 잠기지 않았다
+    assert svc.login("kim", PASSWORD, "198.51.100.1")[0].username == "kim"

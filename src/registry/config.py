@@ -338,6 +338,9 @@ class AuthSettings(_Section):
     session_idle_minutes: int = Field(ge=1, strict=True)  # 마지막 요청 뒤 이만큼 지나면 만료
     session_absolute_hours: int = Field(ge=1, strict=True)  # 로그인 뒤 이만큼 지나면 요청이 있어도 만료
     max_sessions: int = Field(ge=1, strict=True)  # 메모리 세션 수 상한. 넘으면 가장 오래 쓰지 않은 세션부터 버린다
+    # 로그인 시도 잠금을 켜는가(11/11 사용자 결정으로 기본 꺼짐: 누군가 일부러 틀려 발표 직전 새 로그인을 막는 일을 없앤다).
+    # 끄면 실패를 세지도 않는다. 켜면 아래 세 상한으로 잠근다
+    lockout_enabled: bool = Field(strict=True)
     max_failures_per_user: int = Field(ge=1, strict=True)  # (계정 이름, 주소) 하나의 실패 상한(구간 안). 넘으면 그 주소에서 그 이름이 잠긴다
     max_failures_per_account: int = Field(ge=1, strict=True)  # 계정 이름 하나의 모든 주소 합계 상한(여러 주소로 나눈 시도)
     max_failures_per_ip: int = Field(ge=1, strict=True)  # 주소 하나의 실패 상한. 회사망은 여럿이 한 주소라 크게

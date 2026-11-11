@@ -322,7 +322,10 @@ class AuthService:
                 f"ip:{client_ip}": self.settings.max_failures_per_ip}
 
     def check_throttle(self, username: str, client_ip: str) -> None:
-        """잠겼으면 LoginThrottled. 해시 계산·로그인 게이트보다 먼저 부른다(잠긴 시도가 자원을 쓰지 않게)."""
+        """잠겼으면 LoginThrottled. 해시 계산·로그인 게이트보다 먼저 부른다(잠긴 시도가 자원을 쓰지 않게).
+        잠금이 꺼져 있으면(settings auth.lockout_enabled) 아무것도 하지 않는다."""
+        if not self.settings.lockout_enabled:
+            return
         wait = self.throttle.retry_after(self._limits(username, client_ip))
         if wait is not None:
             raise LoginThrottled(wait)
@@ -334,7 +337,8 @@ class AuthService:
         account = self.accounts.find(username)
         ok = verify_password(password, account.password_hash if account else self._dummy())
         if account is None or not ok or not account.active:
-            self.throttle.fail(*limits)
+            if self.settings.lockout_enabled:  # 꺼져 있으면 실패를 세지 않는다(메모리도 쓰지 않는다)
+                self.throttle.fail(*limits)
             raise LoginFailed
         pair_key, name_key, _ = limits
         self.throttle.clear(pair_key)

@@ -417,3 +417,13 @@ def test_auth_disabled_still_rejects_hosts_outside_the_dev_pc(env: Env) -> None:
     """PUBLIC_HOST가 없으면 공인 주소로 온 요청은 로그인과 상관없이 요청 출처 검사가 막는다."""
     res = bypassed(env, base_url="http://203.0.113.10").get("/api/v1/suppliers")
     assert res.status_code == 400 and res.json()["error"]["code"] == "INVALID_HOST"
+
+
+def test_operating_settings_never_return_429_for_wrong_passwords(make: ApiFactory, tmp_path: Path, real_auth: None) -> None:
+    """잠금이 꺼진 운영 값이면 같은 주소에서 계속 틀려도 401뿐이고, 맞는 비밀번호는 곧바로 들어간다."""
+    auth = AuthService(auth_settings(lockout_enabled=False), tmp_path / "auth" / "users.json", clock=Clock())
+    auth.accounts.upsert(Account("kim", "reviewer", True, hash_password(PASSWORD, FAST)))
+    client = with_auth(make(), auth).client
+    for _ in range(12):
+        assert client.post("/api/auth/login", json={"username": "kim", "password": "wrong-password-x"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "kim", "password": PASSWORD}).status_code == 200
