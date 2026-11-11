@@ -120,6 +120,9 @@ def test_a_stage_must_belong_to_the_process_stage_scheme(src: Path) -> None:
 
 def test_the_scheme_must_exist(src: Path) -> None:
     add_structure(src, stage_concepts=False)
+    path = src / "vocab" / "concepts.csv"  # 기준 사본에는 실제 process_stage 체계가 있어 이 시험은 먼저 빼 둔다
+    path.write_text("".join(line for line in path.read_text(encoding="utf-8").splitlines(keepends=True)
+                            if not line.startswith("process_stage,")), encoding="utf-8")
     add_rules(src, robot_flow(stages=["Procurement"]))
     assert "개념 체계 'process_stage'이(가) concepts.csv에 없다" in _errors(src)
 

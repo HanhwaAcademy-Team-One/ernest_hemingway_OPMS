@@ -61,9 +61,10 @@ def test_the_rule_is_not_in_the_class_rule_list(fit: CompiledOntology) -> None:
 
 
 def test_adding_the_rules_changes_nothing_else(fit: CompiledOntology) -> None:
-    """기존 분류·규칙·속성은 그대로이고 속성 하나와 규칙 둘만 더해진다(품목관리에 영향 없음)."""
+    """기존 분류·규칙·속성은 그대로이고 선택 규칙(와셔 두께) 하나만 더해진다(품목관리에 영향 없음).
+    기준 사본(0.19.0)에는 holeDepth와 문맥 규칙이 이미 들어 있다."""
     changes = diff_compiled(BASE, fit).changes
-    assert {c.target for c in changes} == {"Property:holeDepth", f"Rule:{CONTEXT_RULE}", f"Rule:{STACK_RULE}"}
+    assert {c.target for c in changes} == {f"Rule:{STACK_RULE}"}
     assert all(fit.classes[code] == cls for code, cls in BASE.classes.items())
     assert all(fit.rules[rid] == rule for rid, rule in BASE.rules.items())
 

@@ -130,12 +130,14 @@ def test_distinguished_by_applies_to_and_rule_property_edges() -> None:
     assert targets(graph, cls("HexBolt"), DISTINGUISHED_BY, "out") == []  # 조상 경로의 합(distinguishing)이 아니라 직접 적힌 것만
     rule = Node("rule", "length_over_300")
     assert targets(graph, rule, APPLIES_TO, "out") == [cls("Bolt")]
-    # 볼트에 적용되는 규칙: 길이 경고, 짝 규칙 둘(bolt_nut·bolt_washer, mates_with), 분류 특성 하나(bolt_tool, class_trait).
+    # 볼트에 적용되는 규칙: 길이 경고, 짝 규칙 둘(bolt_nut·bolt_washer, mates_with), 분류 특성 하나(bolt_tool, class_trait),
+    # 적합성 하나(bolt_length_vs_hole_depth, fit_check, 0.19.0).
     # 너트에는 짝 규칙(nut_washer)과 분류 특성(nut_tool)이 적용된다
     assert {n.code for n in targets(graph, cls("Bolt"), APPLIES_TO, "in")} == {
-        "length_over_300", "bolt_nut", "bolt_washer", "bolt_tool"}
+        "length_over_300", "bolt_nut", "bolt_washer", "bolt_tool", "bolt_length_vs_hole_depth"}
     assert {n.code for n in targets(graph, cls("Nut"), APPLIES_TO, "in")} == {"nut_washer", "nut_tool"}
-    assert targets(graph, rule, RULE_PROPERTY, "out") == [prop("length")] and targets(graph, prop("length"), RULE_PROPERTY, "in") == [rule]
+    assert targets(graph, rule, RULE_PROPERTY, "out") == [prop("length")] and targets(graph, prop("length"), RULE_PROPERTY, "in") == [
+        Node("rule", "bolt_length_vs_hole_depth"), rule]  # 길이를 쓰는 규칙은 적합성 규칙(0.19.0)과 길이 경고, 코드순
 
 
 def test_unreadable_declared_json_falls_back_to_effective_properties_not_inherited() -> None:

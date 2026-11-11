@@ -52,7 +52,7 @@ def test_canonical_unit_change_is_major(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["nutHeight"].__setitem__("canonical_unit", "cm"))
     for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight", "wingSpan", "socketSize",
                 "pinDiameter", "reach", "repeatability",
-                "mountingBoltLength"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연), 핀 지름(0.16.0), 작업 반경·반복정밀도·설치 볼트 길이(0.17.0)
+                "mountingBoltLength", "holeDepth"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연), 핀 지름(0.16.0), 작업 반경·반복정밀도·설치 볼트 길이(0.17.0), 홈 깊이 문맥값(0.19.0)
         edit_yaml(src / "properties.yaml", lambda d, k=key: d["properties"][k].__setitem__("canonical_unit", "cm"))
     diff = diff_compiled(BASE, compile_dir(src))
     assert diff.level == "major"
@@ -103,6 +103,8 @@ def test_protection_blocks_property_meaning_changes(src: Path) -> None:
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["Bolt"].__setitem__("length", {"required": True}))
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][1].pop("tolerance"))
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["Bolt"]["key_properties"][1].pop("tolerance_type"))
+    # 길이가 decimal이 아니면 길이와 홈 깊이를 비교하는 적합성 규칙(0.19.0)이 컴파일 오류라 함께 뺀다
+    edit_yaml(src / "rules.yaml", lambda d: d.__setitem__("rules", [r for r in d["rules"] if r["id"] != "bolt_length_vs_hole_depth"]))
     for code in ("Cover", "LocatingPin", "Cable"):  # 길이를 쓰는 로봇 부품급 분류(0.16.0)도 같은 변경에 맞춘다(decimal이 아니면 tolerance·min이 컴파일 오류)
         edit_yaml(src / "classes.yaml", lambda d, c=code: _drop_tolerance(d["classes"][c]["key_properties"], "length"))
         edit_yaml(src / "constraints.yaml", lambda d, c=code: d["constraints"][c]["length"].pop("min", None))
@@ -242,8 +244,8 @@ def test_codes_of() -> None:
                              "Equipment", "RobotArm", "RobotController", "OperatingDevice", "TeachPendant",  # 로봇 장비급(0.17.0)
                              "Assembly", "JointModule", "ToolIOModule"}  # 조립품(0.17.0)
     # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126), socketSize(PDM 시연),
-    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0)
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 38
+    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0), 홈 깊이 문맥값 holeDepth(0.19.0)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 39
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)

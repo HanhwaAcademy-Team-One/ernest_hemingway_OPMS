@@ -75,7 +75,7 @@ def test_the_spec_keeps_the_yaml_field_names(robot: CompiledOntology) -> None:
     """스냅샷 spec은 YAML 필드 이름(class·qty·balance)으로 나간다. 스키마 화면과 Neo4j spec_json이 같은 이름을 본다."""
     part = robot.rules["robot_arm_composition"].spec["parts"][1]
     assert part["class"] == "ToolIOModule" and part["qty"] == {"min": 1, "max": 1}
-    assert not any(r.type == "composed_of" for r in BASE.rules.values())  # 기준 픽스처는 건드리지 않는다
+    assert len(BASE.rules["robot_arm_composition"].spec["parts"]) == 1  # 기준 픽스처(실제 규칙)는 시험이 덮어쓰지 않는다
 
 
 def test_no_lint_findings_from_the_new_rules(robot: CompiledOntology) -> None:

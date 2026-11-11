@@ -45,7 +45,9 @@ def add_rules(src: Path, *rules: dict[str, Any], hole_depth: bool = True, proper
         doc["properties"].update(properties or {})
 
     edit_yaml(src / "properties.yaml", props)
-    edit_yaml(src / "rules.yaml", lambda doc: doc["rules"].extend(rules))
+    # 기준 사본은 실제 온톨로지와 같아 fit_check 규칙이 이미 있다. 시험이 정의하는 규칙만 남긴다
+    edit_yaml(src / "rules.yaml", lambda doc: doc.__setitem__(
+        "rules", [r for r in doc["rules"] if r["type"] != "fit_check"] + list(rules)))
     return src
 
 

@@ -71,7 +71,7 @@ def test_neighbor_form_has_one_section_per_level_and_quotes_the_fact_values() ->
     check_form(result)
     assert_detail_grounded(result)
     assert [b.splitlines()[0] for b in result.detail] == ["■ 연결 요약", "■ 1단계", "■ 2단계"]
-    assert "• 연결된 항목 41개 · 관계 7종류" in result.detail[0].splitlines()
+    assert "• 연결된 항목 42개 · 관계 7종류" in result.detail[0].splitlines()
     f = facts(result)
     assert f"소속 개념\n{f['2단계 소속 개념']}" in result.detail[2]  # 항목 줄은 사실의 값 그대로다
 

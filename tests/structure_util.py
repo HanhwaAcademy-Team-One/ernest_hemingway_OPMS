@@ -15,6 +15,15 @@ STAGES = ["Procurement", "Fabrication", "Finishing", "SubAssembly", "FinalAssemb
 RULE_BASE: dict[str, Any] = {"severity": "warning", "message": "m"}
 
 
+def drop_rules(src: Path, *, types: tuple[str, ...] = (), ids: tuple[str, ...] = (), stage_traits_too: bool = False) -> None:
+    """기준 사본(실제 온톨로지와 같다)에 이미 있는 규칙 중 시험이 새로 정의하는 것과 겹치는 규칙을 먼저 뺀다."""
+    def edit(d: dict[str, Any]) -> None:
+        d["rules"] = [r for r in d["rules"]
+                      if r["type"] not in types and r["id"] not in ids and not (stage_traits_too and r.get("trait") == "process_stage")]
+
+    edit_yaml(src / "rules.yaml", edit)
+
+
 def add_structure(src: Path, *, stage_concepts: bool = True) -> None:
     """Equipment ⊃ RobotArm, Assembly ⊃ JointModule·ToolIOModule 분류와 jointsCovered·degreesOfFreedom(decimal)·modelCode(string)
     속성을 더한다. stage_concepts이면 개념 체계 process_stage(STAGES)도 더한다."""
@@ -38,18 +47,24 @@ def add_structure(src: Path, *, stage_concepts: bool = True) -> None:
         d["classes"]["ToolIOModule"] = leaf("Assembly", "툴 I/O 모듈")
 
     def constraints(d: dict[str, Any]) -> None:
-        d["constraints"]["Equipment"] = {"modelCode": {"required": True}, "degreesOfFreedom": {"required": False}}
-        d["constraints"]["Assembly"] = {"modelCode": {"required": True}, "jointsCovered": {"required": False}}
+        # 실제 온톨로지에 있는 제약(예: Assembly의 sourcing)은 남기고 시험이 쓰는 속성만 덮어쓴다
+        d["constraints"].setdefault("Equipment", {}).update({"modelCode": {"required": True}, "degreesOfFreedom": {"required": False}})
+        d["constraints"].setdefault("Assembly", {}).update({"modelCode": {"required": True}, "jointsCovered": {"required": False}})
 
     edit_yaml(src / "properties.yaml", props)
     edit_yaml(src / "classes.yaml", classes)
     edit_yaml(src / "constraints.yaml", constraints)
+    # 실제 온톨로지의 구조 규칙·단계 특성은 시험이 정의하는 것과 겹치므로 시험이 직접 정한다
+    drop_rules(src, types=("composed_of", "process_flow"), stage_traits_too=stage_concepts)
     if stage_concepts:
-        with (src / "vocab" / "concepts.csv").open("a", encoding="utf-8", newline="") as f:
-            f.write("".join(f"process_stage,{code},{code},,true,false\n" for code in STAGES))
+        path = src / "vocab" / "concepts.csv"
+        have = path.read_text(encoding="utf-8")
+        with path.open("a", encoding="utf-8", newline="") as f:
+            f.write("".join(f"process_stage,{code},{code},,true,false\n" for code in STAGES if f"process_stage,{code}," not in have))
 
 
 def add_rules(src: Path, *rules: dict[str, Any]) -> None:
+    drop_rules(src, ids=tuple(r["id"] for r in rules))
     edit_yaml(src / "rules.yaml", lambda d: d["rules"].extend({**RULE_BASE, **r} for r in rules))
 
 
