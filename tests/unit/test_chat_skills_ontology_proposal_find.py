@@ -168,7 +168,7 @@ def test_detail_form_shows_the_last_decision_when_there_is_one() -> None:
     result = run({"target": "SquareWasher"}, source(proposals=[decided]))
     check_form(result)
     assert_detail_grounded(result)
-    assert result.detail[-1] == "■ 마지막 판단\n등록 승인\nkim · 11-01 10:00\n• 메모: 근거 ■ 확인"
+    assert result.detail[-1] == "■ 마지막 판단\n등록 승인\nkim · 11-02 10:20\n• 메모: 근거 ■ 확인"
     assert facts(result)["마지막 판단"] == "등록 승인" and facts(result)["마지막 판단 메모"] == "근거 ■ 확인"
 
 
