@@ -97,3 +97,41 @@ classes:
     label: {ko: 육각구멍붙이볼트, en: Socket head cap screw}
     definition: 원통 머리에 육각 구멍이 있어 육각 렌치로 조이는 볼트
     distinguishing_properties: [socketSize]
+  # ---- 로봇 부품급 확장 ----
+  Cover:                            # 볼트 체결 커버 등. 하우징 커버처럼 용도가 다른 것은 별도 클래스 없이 부품 데이터의 이름·설명으로 적는다
+    parent: MechanicalPart
+    label: {ko: 커버, en: Cover}
+    definition: 부품이나 체결부를 덮어 가리고 보호하는 부품
+    key_properties:
+      - {prop: material, blocking: true, weight: 1}
+      - {prop: thickness, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: length, weight: 1, tolerance: 0, tolerance_type: absolute}
+  LocatingPin:
+    parent: MechanicalPart
+    label: {ko: 위치 결정 핀, en: Locating pin}
+    definition: 부품을 정확한 위치에 맞추려고 끼우는 핀
+    distinguishing_properties: [pinDiameter]
+    key_properties:
+      - {prop: material, blocking: true, weight: 1}
+      - {prop: pinDiameter, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: length, weight: 1, tolerance: 0, tolerance_type: absolute}
+  ElectricalPart:
+    label: {ko: 전기 부품, en: Electrical part}
+    definition: 전기 신호나 전력을 전달하거나 잇는 부품
+  Cable:
+    parent: ElectricalPart
+    label: {ko: 케이블, en: Cable}
+    definition: 전원·신호를 전달하는 선
+    distinguishing_properties: [cableFunction]
+    key_properties:
+      - {prop: cableFunction, blocking: true, weight: 1}
+      - {prop: length, weight: 1, tolerance: 0, tolerance_type: absolute}
+      - {prop: pinCount, weight: 1, tolerance: 0, tolerance_type: absolute}
+  Connector:
+    parent: ElectricalPart
+    label: {ko: 커넥터, en: Connector}
+    definition: 케이블이나 기기를 전기적으로 이어 주는 접속 부품
+    distinguishing_properties: [connectorSeries]
+    key_properties:
+      - {prop: connectorSeries, blocking: true, weight: 1}
+      - {prop: pinCount, weight: 1, tolerance: 0, tolerance_type: absolute}

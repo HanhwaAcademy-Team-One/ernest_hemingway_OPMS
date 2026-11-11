@@ -51,3 +51,8 @@ properties:
         M24: {Coarse: [3.0],  Fine: [2.0, 1.5, 1.0]}
   # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
   socketSize:       {label: {ko: 육각구멍 크기, en: Hex socket size}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  # ---- 로봇 부품급 확장 ----
+  pinDiameter:      {label: {ko: 핀 지름, en: Pin diameter}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  cableFunction:    {label: {ko: 케이블 용도, en: Cable function}, datatype: concept, scheme: cable_function}
+  pinCount:         {label: {ko: 핀 수, en: Pin count}, datatype: decimal}
+  connectorSeries:  {label: {ko: 커넥터 계열, en: Connector series}, datatype: string}

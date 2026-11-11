@@ -4,3 +4,6 @@ length,cm,mm,10
 length,m,mm,1000
 length,inch,mm,25.4
 length,in,mm,25.4
+mass,kg,kg,1
+mass,g,kg,0.001
+torque,Nm,Nm,1

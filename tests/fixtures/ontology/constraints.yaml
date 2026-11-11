@@ -49,3 +49,19 @@ constraints:
   SocketHeadBolt:
     strengthGrade:    {required: true}
     socketSize:       {required: true, min: 1.5}
+  # ---- 로봇 부품급 확장 ----
+  Cover:
+    material:         {required: true}
+    thickness:        {required: true, min: 0.1}
+    length:           {required: false, min: 1}
+  LocatingPin:
+    material:         {required: true}
+    pinDiameter:      {required: true, min: 0.5}
+    length:           {required: false, min: 1}
+  Cable:
+    cableFunction:    {required: true}
+    length:           {required: true, min: 1}
+    pinCount:         {required: false, min: 1}
+  Connector:
+    connectorSeries:  {required: true}
+    pinCount:         {required: false, min: 1}

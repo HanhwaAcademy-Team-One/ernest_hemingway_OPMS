@@ -87,3 +87,18 @@ class,SocketHeadBolt,SOCKET HEAD CAP SCREW,en
 class,SocketHeadBolt,Socket head bolt,en
 property,socketSize,육각구멍 크기,ko
 property,socketSize,Hex socket size,en
+class,Cover,커버,ko
+class,Cover,Cover,en
+class,Cover,하우징 커버,ko
+class,Cover,Housing cover,en
+class,LocatingPin,위치 결정 핀,ko
+class,LocatingPin,위치결정핀,ko
+class,LocatingPin,Positioning pin,en
+class,LocatingPin,Locating pin,en
+class,Cable,케이블,ko
+class,Cable,Cable,en
+class,Connector,커넥터,ko
+class,Connector,Connector,en
+property,pinDiameter,핀 지름,ko
+property,pinCount,핀 수,ko
+property,cableFunction,케이블 용도,ko
