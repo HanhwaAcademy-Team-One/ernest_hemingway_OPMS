@@ -624,7 +624,7 @@ def effective_rows(b: _Builder, code: str) -> list[GraphEffectiveProperty]:
         rows.append(GraphEffectiveProperty(
             prop=prop, label=_text_label(spec.label, prop) if spec else prop, required=eff.required, min=eff.min,
             max=eff.max, declared_at=_depth(view, cls, prop)[1], key=prop in keys, blocking=keys.get(prop, False),
-            distinguishing=prop in cls.distinguishing, status=b.status("property", prop)))
+            distinguishing=prop in cls.distinguishing, status=b.status("property", prop), fixed=eff.fixed))
     return rows
 
 

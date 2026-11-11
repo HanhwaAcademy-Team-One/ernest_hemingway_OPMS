@@ -356,9 +356,12 @@ def nut_proposal(status: str = "draft", **changes: Any) -> dict[str, Any]:
              "scheme": None, "quote": _quote("높이 6.5mm")},
         ],
         "constraints": [
-            {"class_code": "Nut", "prop": "threadSize", "required": True, "suggested_required": True, "reused": True},
-            {"class_code": "Nut", "prop": "material", "required": False, "suggested_required": True, "reused": True},
-            {"class_code": "HexNut", "prop": "nutHeight", "required": True, "suggested_required": False, "reused": False},
+            {"class_code": "Nut", "prop": "threadSize", "required": True, "suggested_required": True, "reused": True, "fixed": None},
+            {"class_code": "Nut", "prop": "material", "required": False, "suggested_required": True, "reused": True, "fixed": None},
+            {"class_code": "HexNut", "prop": "nutHeight", "required": True, "suggested_required": False, "reused": False,
+             "fixed": None},
+            {"class_code": "HexNut", "prop": "headType", "required": False, "suggested_required": False, "reused": True,
+             "fixed": "Hex"},
         ],
         "concepts": [],
         "reason": "문서의 품명이 육각너트이고 기존 온톨로지에는 너트 계열이 없다.",
@@ -796,8 +799,9 @@ def ontology_schema_small() -> dict[str, Any]:
                 "declared_json": "{}"}
         return {**base, **fields}
 
-    length = {"prop_key": "length", "required": True, "min": 1.0, "max": 300.0, "severity": {"out_of_range": "error"}}
-    thread = {"prop_key": "threadSize", "required": True, "min": None, "max": None, "severity": {}}
+    length = {"prop_key": "length", "required": True, "min": 1.0, "max": 300.0, "severity": {"out_of_range": "error"},
+              "fixed": None}
+    thread = {"prop_key": "threadSize", "required": True, "min": None, "max": None, "severity": {}, "fixed": None}
     keys = [{"prop": "threadSize", "blocking": True, "weight": 1.0, "tolerance": None, "tolerance_type": None},
             {"prop": "length", "blocking": False, "weight": 1.0, "tolerance": 0.5, "tolerance_type": "absolute"}]
     return {
@@ -911,9 +915,9 @@ def _edge(kind: str, source: str, target: str, status: str, *, required: bool | 
 
 
 def _effective(prop: str, label: str, declared_at: str, *, required: bool, key: bool = False, blocking: bool = False,
-               distinguishing: bool = False, status: str = "new") -> dict[str, Any]:
+               distinguishing: bool = False, status: str = "new", fixed: str | None = None) -> dict[str, Any]:
     return {"prop": prop, "label": label, "required": required, "min": None, "max": None, "declared_at": declared_at,
-            "key": key, "blocking": blocking, "distinguishing": distinguishing, "status": status}
+            "key": key, "blocking": blocking, "distinguishing": distinguishing, "status": status, "fixed": fixed}
 
 
 def _finding(source: str, severity: str, code: str, target: str | None, message: str) -> dict[str, Any]:

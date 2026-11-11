@@ -77,21 +77,32 @@
       "prop": "threadSize",
       "required": true,
       "suggested_required": true,
-      "reused": true
+      "reused": true,
+      "fixed": null
     },
     {
       "class_code": "Nut",
       "prop": "material",
       "required": false,
       "suggested_required": true,
-      "reused": true
+      "reused": true,
+      "fixed": null
     },
     {
       "class_code": "HexNut",
       "prop": "nutHeight",
       "required": true,
       "suggested_required": false,
-      "reused": false
+      "reused": false,
+      "fixed": null
+    },
+    {
+      "class_code": "HexNut",
+      "prop": "headType",
+      "required": false,
+      "suggested_required": false,
+      "reused": true,
+      "fixed": "Hex"
     }
   ],
   "concepts": [],

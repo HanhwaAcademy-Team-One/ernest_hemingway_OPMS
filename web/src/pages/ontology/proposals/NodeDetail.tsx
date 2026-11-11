@@ -50,7 +50,7 @@ export function EffectiveTable({ node, caption }: { node: GraphNodeView; caption
         <caption className="text-left font-body-md-bold text-body-md-bold text-on-surface pb-space-xs">{caption}</caption>
         <thead className="bg-panel-head font-label-sm text-label-sm text-on-surface-variant">
           <tr>
-            {['속성', '필수', '범위', '선언한 클래스', '핵심', '블로킹', '구분', '상태'].map((h) => (
+            {['속성', '필수', '고정 값', '범위', '선언한 클래스', '핵심', '블로킹', '구분', '상태'].map((h) => (
               <th key={h} scope="col" className="px-space-sm py-space-xs whitespace-nowrap">{h}</th>
             ))}
           </tr>
@@ -63,6 +63,7 @@ export function EffectiveTable({ node, caption }: { node: GraphNodeView; caption
                 <span className="font-label-sm text-label-sm text-on-surface-variant">{p.prop}</span>
               </th>
               <td className="px-space-sm py-space-xs">{yes(p.required)}</td>
+              <td className="px-space-sm py-space-xs font-tabular-data">{p.fixed ?? '-'}</td>
               <td className="px-space-sm py-space-xs font-tabular-data">{range(p)}</td>
               <td className="px-space-sm py-space-xs font-label-sm text-label-sm">
                 {p.declared_at}{p.declared_at === node.code ? ' (이 클래스)' : ' (물려받음)'}

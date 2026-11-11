@@ -354,7 +354,7 @@ export interface FitJudgeBatchIn {
  * via the `definition` "ReviewPayload".
  */
 export interface ReviewPayload {
-  contract_version: "6";
+  contract_version: "7";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -503,7 +503,7 @@ export interface KeyValuePair {
  * via the `definition` "DraftView".
  */
 export interface DraftView {
-  contract_version: "6";
+  contract_version: "7";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -835,6 +835,7 @@ export interface ProposedConstraintView {
   required: boolean;
   suggested_required: boolean;
   reused: boolean;
+  fixed: string | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -1080,7 +1081,7 @@ export interface ErrorBody {
  */
 export interface Health {
   status: "ok";
-  contract_version: "6";
+  contract_version: "7";
 }
 /**
  * 로그인 사용자(POST /api/auth/login, GET /api/auth/me 응답). 비밀번호 해시·세션 토큰은 싣지 않는다.
@@ -1460,6 +1461,7 @@ export interface SchemaEffectivePropertyView {
   severity: {
     [k: string]: "error" | "warning";
   };
+  fixed: string | null;
 }
 /**
  * 상속된 핵심 식별 속성(CompiledClass.key_properties, part_label 순서).
@@ -1679,6 +1681,7 @@ export interface GraphEffectiveProperty {
   blocking: boolean;
   distinguishing: boolean;
   status: "new" | "changed" | "existing";
+  fixed: string | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema

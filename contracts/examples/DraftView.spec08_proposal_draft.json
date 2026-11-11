@@ -1,5 +1,5 @@
 {
-  "contract_version": "6",
+  "contract_version": "7",
   "review_kind": "register",
   "review_id": "01JBX8V4Y6A8C0E2G4J6M8P0RF",
   "review_no": "rv-0008",
@@ -218,21 +218,32 @@
         "prop": "threadSize",
         "required": true,
         "suggested_required": true,
-        "reused": true
+        "reused": true,
+        "fixed": null
       },
       {
         "class_code": "Nut",
         "prop": "material",
         "required": false,
         "suggested_required": true,
-        "reused": true
+        "reused": true,
+        "fixed": null
       },
       {
         "class_code": "HexNut",
         "prop": "nutHeight",
         "required": true,
         "suggested_required": false,
-        "reused": false
+        "reused": false,
+        "fixed": null
+      },
+      {
+        "class_code": "HexNut",
+        "prop": "headType",
+        "required": false,
+        "suggested_required": false,
+        "reused": true,
+        "fixed": "Hex"
       }
     ],
     "concepts": [],

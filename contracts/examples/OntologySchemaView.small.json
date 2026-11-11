@@ -40,14 +40,16 @@
           "max": 300.0,
           "severity": {
             "out_of_range": "error"
-          }
+          },
+          "fixed": null
         },
         {
           "prop_key": "threadSize",
           "required": true,
           "min": null,
           "max": null,
-          "severity": {}
+          "severity": {},
+          "fixed": null
         }
       ],
       "key_properties": [
@@ -92,14 +94,16 @@
           "max": 300.0,
           "severity": {
             "out_of_range": "error"
-          }
+          },
+          "fixed": null
         },
         {
           "prop_key": "threadSize",
           "required": true,
           "min": null,
           "max": null,
-          "severity": {}
+          "severity": {},
+          "fixed": null
         }
       ],
       "key_properties": [
