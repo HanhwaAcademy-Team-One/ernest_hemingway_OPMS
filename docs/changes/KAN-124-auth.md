@@ -17,7 +17,7 @@
 | 계정 | git 밖 JSON 파일(`AUTH_USERS_FILE`, 기본 `data/auth/users.json`, 0600). 공개 가입 없음. `registry auth add-user·passwd·disable·enable·list` | `src/registry/auth.py`, `src/registry/cli_auth.py` |
 | 비밀번호 | 표준 라이브러리 `hashlib.scrypt`(N=2^17, r=8, p=1, OWASP 권고). 해시 문자열에 파라미터를 적는다 | `auth.py` |
 | 세션 | 서버 메모리(uvicorn workers 1 전제). 토큰은 `secrets.token_urlsafe(32)`, 서버는 SHA-256만. 유휴 60분·절대 8시간. 비밀번호를 바꾸거나 계정을 끄면 기존 세션이 다음 요청에서 끊긴다. 같은 브라우저가 다시 로그인하면 예전 세션을 지운다 | `auth.py`, `routes_auth.py` |
-| 쿠키 | `__Host-opms_session`, HttpOnly, Secure, SameSite=Strict, Path=/ | `api/routes_auth.py` |
+| 쿠키 | HTTPS 요청이면 `__Host-opms_session` + Secure, HTTP 요청이면 `opms_session`(Secure 없음, 11/11 HTTP 배포 대비). 둘 다 HttpOnly, SameSite=Strict, Path=/. 이름이 달라 HTTP 쿠키는 HTTPS 요청에서 읽지 않는다. 설정 스위치 없음 | `api/auth_guard.py`(session_cookie), `api/routes_auth.py` |
 | CSRF | 따로 토큰을 두지 않는다. SameSite=Strict + 기존 요청 출처 검사(BUG-006, `api/guards.py`) | — |
 | 시도 제한 | 해시 계산·게이트 **전에** 건다. (이름, 주소)별 5회, 이름 전체 50회, 주소별 30회(모두 10분). 동시 로그인 계산 2개. 로그인 본문 4KB | `auth.py`, `routes_auth.py`, settings |
 | 보호 범위 | 본문을 읽기 전 미들웨어(`LoginRequiredMiddleware`) + `/api/v1` 라우터 의존성(`require_user`) 이중. 새 경로도 저절로. `/api/health`·`/api/auth/login`만 공개. `/api/` 응답은 `Cache-Control: no-store` | `api/app.py`, `api/auth_guard.py` |
@@ -66,7 +66,8 @@
 - 계정 잠금 자체는 남는다: 한 주소에서 이름을 바꿔 가며 30번이면 그 주소가 10분 잠긴다(회사망 공용 주소면 같은 회사 사람도).
   실수가 아니라 **일부러** 하면 같은 와이파이의 한 사람이 그 와이파이의 새 로그인을 모두 막을 수 있다(11/10 재평가에서 재현).
   이미 로그인한 세션은 끊기지 않으므로 발표 PC는 미리 로그인해 둔다(deploy/README.md '발표 당일'). 상한·방식을 바꾸는 것은 팀 결정으로 남긴다
-- 로그인 화면은 HTTPS가 전제다. HTTP로 공개하지 않는다(쿠키가 Secure라 HTTP에서는 로그인이 유지되지 않는다)
+- (11/11 바꿈) HTTP로도 로그인된다: 요청이 HTTP면 Secure 없는 쿠키를 준다. 교육 팀플이라 HTTP로 배포할 가능성이 높다는 사용자 결정이다.
+  HTTP에서는 비밀번호·토큰이 평문이므로 공개 서버는 되도록 HTTPS로 연다(deploy/README.md 'HTTP로 배포할 때')
 - CSP 머리는 넣지 않았다(Google Fonts 등 기존 화면 호환 확인 필요)
 
 실제 서버(uvicorn, 데모 백엔드)에서 확인한 것: 로그인 없이 401, 틀린 비밀번호와 없는 계정이 같은 응답, 쿠키 속성,
