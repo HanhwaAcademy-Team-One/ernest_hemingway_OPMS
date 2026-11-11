@@ -14,6 +14,7 @@ from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from registry.chat import form
 from registry.chat.period import DateRange, format_local, parse_utc
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import SOURCE_PAGE_SIZE_MAX, Draft, ReadSkill, page_size, pick_class, resolve_ref
@@ -25,9 +26,11 @@ from registry.chat.skills.labels import (
 from registry.chat.skills.links import add_filtered_link, build_query
 from registry.chat.skills.when import DocumentScan, PeriodArgs, range_of, scan_documents
 from registry.contracts import (
-    CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, QueueGroup, QueueOrder, QueueTab,
+    CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, IssueView, QueueGroup, QueueOrder, QueueTab,
     ReviewQueueCounts, ReviewQueueQuery, SplitOptionView, SplitProposalView,
 )
+
+APPROVABLE_WORD = "승인 가능"  # 묶음 이름이 이미 승인 가능이면 같은 말을 다시 붙이지 않는다(QUEUE_GROUP_LABELS의 approvable)
 
 PlanState = Literal["proposed", "confirmed"]  # A-11 plan_state 쿼리 값
 
@@ -136,12 +139,12 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
         if not read.items:
             return draft.finish("empty", f"{read.page}쪽에는 검토 건이 없어요(조건에 맞는 {_matched_text(read)}, 쪽당 {read.size}건). 앞쪽 번호로 다시 물어보세요.")
         _queue_facts(draft, read, None if cond == NO_CONDITION else cond)
-        draft.table("검토 대기 목록", ["검토 번호", "파일명", "묶음", "승인 가능", "차단 오류 수", "저장분 수", "사유", "중복 후보", "업로드 시각"],
-                    [_queue_row(d) for d in read.items], more=read.more)
+        draft.table("검토 대기 목록", ["검토 번호", "파일명", "묶음", "승인 가능", "차단 오류 수", "저장분 수", "사유", "중복 후보", "업로드 시각", "업로드 시각(현지)"],
+                    [_queue_row(d, ctx) for d in read.items], more=read.more)
         for doc in read.items:
             draft.ref("review", doc.review_id)
         exact = _queue_link(draft, plan, read)
-        return draft.finish(headline=_queue_headline(cond, read), exact_link=exact)
+        return draft.finish(headline=_queue_headline(cond, read), exact_link=exact, detail=_queue_form(draft, ctx, read, cond))
 
 
 QUEUE_LINK_LABEL = "검토 대기 화면 열기"
@@ -397,13 +400,73 @@ def _queue_facts(draft: Draft, read: _QueueRead, cond: str | None) -> None:
     draft.fact("현재 쪽", read.page)
 
 
-def _queue_row(doc: DocumentView) -> list[ChatScalar]:
+def _queue_row(doc: DocumentView, ctx: SkillContext) -> list[ChatScalar]:
     r = doc.review_reasons
     top = r.top_duplicate if r else None
     return [doc.review_no, doc.filename, label_of(QUEUE_GROUP_LABELS, r.group) if r else "-", yes_no(r.approvable) if r else "-",
             r.blocker_count if r else "-", r.pending_edit_count if r else "-",
             (", ".join(item.label for item in r.reasons) if r and r.reasons else "-"),
-            f"{top.part_no} {label_of(DUPLICATE_VERDICT_LABELS, top.verdict)}" if top else "-", doc.uploaded_at]
+            f"{top.part_no} {label_of(DUPLICATE_VERDICT_LABELS, top.verdict)}" if top else "-", doc.uploaded_at,
+            format_local(doc.uploaded_at, ctx.now(), ctx.timezone)]
+
+
+# ---- 상세 양식(KAN-130 S13): 값은 위 facts·표에서 코드가 옮긴 것뿐이다. 중요한 것부터: 목록 -> 조건 -> 묶음별 건수 -> 조회 범위
+
+
+def shown_limit(ctx: SkillContext) -> int:
+    """양식이 한 목록에서 보이는 항목 수 상한: 답 문장이 표에서 미리 보여 주는 행 수(settings.call.answer_preview_rows). 없으면 표 행 상한."""
+    return ctx.preview_rows or ctx.max_rows
+
+
+def rest_fact(draft: Draft, label: str, rest: int) -> None:
+    """`외 N건`의 N을 근거로 남긴다(보이지 못한 수는 코드가 센 값이다)."""
+    if rest > 0:
+        draft.fact(label, rest)
+
+
+def count_lines(counts: ReviewQueueCounts) -> list[str]:
+    """검토 대기 집계(서버가 센 값)의 줄: 전체와 탭 건수, 0이 아닌 묶음별 건수(화면의 묶음 순서), 재확인·집계 전 건수."""
+    dumped = counts.model_dump()
+    lines = [f"전체 {counts.total}건 (승인 가능 탭 {counts.approvable_total}건 · 조치 필요 탭 {counts.needs_action_total}건)"]
+    lines += [f"{label} {dumped[group]}건" for group, label in QUEUE_GROUP_LABELS.items() if dumped[group]]
+    if counts.recheck:
+        lines.append(f"재확인 필요 {counts.recheck}건")
+    if counts.unsummarized:
+        lines.append(f"묶음 집계 전 {counts.unsummarized}건")
+    return lines
+
+
+def _queue_item(doc: DocumentView, ctx: SkillContext) -> str:
+    """검토 번호 줄 + 설명 줄(파일명·묶음·승인 가능·차단 오류·저장분·사유·중복 후보·업로드 시각). 서버의 review_reasons를 그대로 옮긴다."""
+    r = doc.review_reasons
+    parts = [form.one_line(doc.filename, ctx.quote_max_chars)]
+    if r is not None:
+        group = label_of(QUEUE_GROUP_LABELS, r.group)
+        parts += [group, APPROVABLE_WORD if r.approvable and group != APPROVABLE_WORD else ""]
+        parts += [f"차단 오류 {r.blocker_count}건" if r.blocker_count else "", f"저장분 {r.pending_edit_count}건" if r.pending_edit_count else ""]
+        parts.append(form.one_line(", ".join(item.label for item in r.reasons), ctx.quote_max_chars))
+        if r.top_duplicate is not None:
+            parts.append(f"중복 {r.top_duplicate.part_no} {label_of(DUPLICATE_VERDICT_LABELS, r.top_duplicate.verdict)}")
+    parts.append(f"업로드 {format_local(doc.uploaded_at, ctx.now(), ctx.timezone)}")
+    return form.item(doc.review_no, parts)
+
+
+def _queue_form(draft: Draft, ctx: SkillContext, read: _QueueRead, cond: str) -> list[str]:
+    shown, rest = form.shown_and_rest(read.items, shown_limit(ctx), read.matched - (read.page - 1) * read.size)
+    rest_fact(draft, "목록에서 줄인 검토 건 수", rest)
+    title = f"검토 대기 ({_matched_text(read)})"
+    items = [_queue_item(d, ctx) for d in shown]
+    if rest and read.complete:
+        items.append(form.more(rest))
+    elif rest:
+        items.append(form.more_at_least(rest))
+    blocks = [form.section(title, items)]
+    if cond != NO_CONDITION:
+        blocks.append(form.section("조건", form.bullets([cond])))
+    blocks.append(form.section("묶음별 건수", form.bullets(count_lines(read.counts))))
+    if not read.complete:
+        blocks.append(form.section("조회 범위", form.bullets([PARTIAL_SCAN_MESSAGE])))
+    return [b for b in blocks if b]
 
 
 # ---------------------------------------------------------------- review_detail
@@ -439,7 +502,7 @@ class ReviewDetailSkill(ReadSkill[ReviewDetailArgs]):
         draft.ref("review", review_id)
         draft.ref("document", view.doc_id)
         draft.link("review", f"{view.review_no} 검토 화면 열기", review_id)
-        return draft.finish(headline=_review_headline(view))
+        return draft.finish(headline=_review_headline(view), detail=_review_form(draft, ctx, view))
 
 
 def _review_headline(d: DraftView) -> str:
@@ -515,6 +578,69 @@ def _duplicate_table(draft: Draft, d: DraftView) -> None:
                       "협력사 품번" if p.via == "supplier_part_no" else "핵심 속성"] for p in d.duplicates])
 
 
+def _blocker_lines(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
+    """승인을 막는 사유(서버의 approve_blockers 그대로) 줄: `이슈코드:속성: 메시지`. 메시지는 이슈의 문장이다."""
+    messages = {(i.code, i.prop_key or "-"): i.message for i in d.issues if i.level == "error"}
+    lines: list[str] = []
+    for blocker in d.approve_blockers:
+        code, _, prop = blocker.partition(":")
+        message = form.one_line(messages.get((code, prop or "-"), ""), max_chars)
+        lines.append(f"{blocker}: {message}" if message else blocker)
+    shown, rest = form.shown_and_rest(lines, limit)
+    rest_fact(draft, "목록에서 줄인 승인 차단 사유 수", rest)
+    return [*form.bullets(shown), *([form.more(rest)] if rest else [])]
+
+
+def issue_section(draft: Draft, issues: Sequence[IssueView], limit: int, max_chars: int | None) -> str:
+    """`■ 이슈 (오류 N건 · 경고 N건)`: 오류가 먼저, 한 줄에 등급·단계·이슈 코드(:속성)·메시지. 값은 이슈 표와 같다."""
+    ranked = sorted(issues, key=lambda i: i.level != "error")  # 안정 정렬: 오류를 앞에 둬 상한에 가려지지 않게 한다
+    lines = [form.describe([label_of(LEVEL_LABELS, i.level), label_of(ISSUE_STAGE_LABELS, i.stage), f"{i.code}:{i.prop_key}" if i.prop_key else i.code,
+                            form.one_line(i.message, max_chars)]) for i in ranked]
+    shown, rest = form.shown_and_rest(lines, limit)
+    rest_fact(draft, "목록에서 줄인 이슈 수", rest)
+    errors = sum(1 for i in issues if i.level == "error")
+    return form.section(f"이슈 (오류 {errors}건 · 경고 {len(issues) - errors}건)", [*form.bullets(shown), *([form.more(rest)] if rest else [])])
+
+
+def _approval_lines(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
+    """`승인할 수 있나요`: 서버 값(승인 가능 여부·허용 조치·차단 사유·저장분·에이전트 판정)을 그대로 줄로 놓는다. 새로 판단하지 않는다."""
+    reasons = d.document.review_reasons
+    lines: list[str] = []
+    if reasons is not None:
+        lines += [f"승인 가능 여부: {yes_no(reasons.approvable)}", f"검토 대기 묶음: {label_of(QUEUE_GROUP_LABELS, reasons.group)}"]
+    lines.append("허용 조치: " + (", ".join(label_of(ACTION_LABELS, a) for a in d.allowed_actions) or "없음"))
+    if "recheck" in d.resume_actions:
+        lines.append("중복 다시 확인: 가능")
+    if d.pending_edits:
+        lines.append(f"반영 전 저장분 {len(d.pending_edits)}건" + ("(오래돼 다시 확인이 필요해요)" if d.pending_edits_stale else ""))
+    if d.agent_assessment is not None:
+        lines.append(f"에이전트 판정: {label_of(AGENT_VERDICT_LABELS, d.agent_assessment.verdict)}")
+    lines.append(f"승인 차단 사유 {len(d.approve_blockers)}건" if d.approve_blockers else "승인 차단 사유 없음")
+    return [*form.bullets(lines), *_blocker_lines(d, limit, max_chars, draft)]
+
+
+def _duplicate_items(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
+    shown, rest = form.shown_and_rest(d.duplicates, limit)
+    rest_fact(draft, "목록에서 줄인 중복 후보 수", rest)
+    items = [form.item(p.part_no, [form.one_line(p.label, max_chars), label_of(DUPLICATE_VERDICT_LABELS, p.verdict), f"점수 {p.score}",
+                                   "협력사 품번으로 찾음" if p.via == "supplier_part_no" else "핵심 속성으로 찾음"]) for p in shown]
+    return [*items, *([form.more(rest)] if rest else [])]
+
+
+def _review_form(draft: Draft, ctx: SkillContext, d: DraftView) -> list[str]:
+    """검토 건 하나의 양식: 건 -> 승인할 수 있나요 -> 이슈 -> 중복 후보. 모두 서버가 준 값이다."""
+    doc, info, limit, chars = d.document, d.class_info, shown_limit(ctx), ctx.quote_max_chars
+    identity = [form.describe([f"문서 {d.doc_no}", f"상태 {label_of(DOC_STATUS_LABELS, doc.status)}", f"현재 단계 {label_of(STAGE_LABELS, doc.current_stage)}"
+                               if doc.current_stage else ""]),
+                form.describe([f"분류 {info.label} ({info.code})" if info.code else "분류 없음", f"검토 라운드 {d.review_round}", f"온톨로지 버전 {d.ontology_version}",
+                               f"후보 {doc.candidate.candidate_no}/{doc.candidate.candidate_count}" if doc.candidate is not None else ""])]
+    blocks = [form.section(f"{d.review_no} · {form.one_line(doc.filename, chars)}", identity),
+              form.section("승인할 수 있나요", _approval_lines(d, limit, chars, draft)),
+              issue_section(draft, d.issues, limit, chars) if d.issues else "",
+              form.section(form.count_title("중복 후보", len(d.duplicates)), _duplicate_items(d, limit, chars, draft))]
+    return [b for b in blocks if b]
+
+
 # ---------------------------------------------------------------- documents
 
 
@@ -569,12 +695,18 @@ def _read_page(args: DocumentsArgs, ctx: SkillContext, draft: Draft) -> SkillRes
         return draft.finish("empty", f"{page.page}쪽에는 문서가 없어요(전체 {page.total}건, 쪽당 {page.size}건). 앞쪽 번호로 다시 물어보세요.")
     draft.fact("조건에 맞는 문서 수", page.total)
     draft.fact("현재 쪽", page.page)
-    draft.table("문서 목록", ["문서 번호", "파일명", "상태", "현재 단계", "검토 번호", "품번", "실패 사유", "분할 계획", "업로드 시각"],
-                [_document_row(d) for d in page.items], more=_more(page.page, page.size, len(page.items), page.total))
+    seen_all = page.page == 1 and page.total == len(page.items)  # 한 쪽에 전부 있어야 상태별 건수를 센 것이 전체 값이다
+    counts = Counter(d.status for d in page.items) if args.status is None and seen_all else None
+    if counts is not None:
+        _status_count_facts(draft, counts)
+    draft.table("문서 목록", ["문서 번호", "파일명", "상태", "현재 단계", "검토 번호", "품번", "실패 사유", "분할 계획", "업로드 시각", "업로드 시각(현지)"],
+                [_document_row(d, ctx) for d in page.items], more=_more(page.page, page.size, len(page.items), page.total))
     for doc in page.items:
         draft.ref("document", doc.doc_id)
     exact = _documents_link(draft, args)
-    return draft.finish(headline=_documents_headline(cond, page.total), exact_link=exact)
+    start = (page.page - 1) * page.size
+    form_blocks = _documents_form(draft, ctx, page.items, page.total - start, f"{page.total}건", cond, counts, True, False)
+    return draft.finish(headline=_documents_headline(cond, page.total), exact_link=exact, detail=form_blocks)
 
 
 DOCUMENTS_LINK_LABEL = "처리 현황 화면 열기"
@@ -663,7 +795,10 @@ def _read_scoped(args: DocumentsArgs, ctx: SkillContext, draft: Draft, when: Dat
     for doc in shown:
         draft.ref("document", doc.doc_id)
     draft.link("documents", "처리 현황 화면 열기")
-    return draft.finish(headline=_scoped_headline(when, rest, count), exact_link=False)  # 날짜·파일명 조건은 화면이 못 걸어 이동하면 더 넓게 보인다
+    counts = Counter(d.status for d in matched) if args.status is None else None
+    form_blocks = _documents_form(draft, ctx, shown, len(matched) - start, count, cond, counts, False, not scan.complete)
+    # 날짜·파일명 조건은 화면이 못 걸어 이동하면 더 넓게 보인다
+    return draft.finish(headline=_scoped_headline(when, rest, count), exact_link=False, detail=form_blocks)
 
 
 def _scoped_count(matched: Sequence[DocumentView], complete: bool) -> str:
@@ -679,10 +814,7 @@ def _scoped_facts(draft: Draft, ctx: SkillContext, args: DocumentsArgs, when: Da
     draft.fact("조건에 맞는 문서 수", len(matched) if scan.complete else count)
     draft.fact("업로드한 문서", _document_preview(matched, start, ctx.preview_rows or ctx.max_rows, scan.complete))
     if args.status is None:
-        counts = Counter(d.status for d in matched)
-        for status, label in DOC_STATUS_LABELS.items():
-            if counts[status]:
-                draft.fact(f"{label} 문서 수", counts[status])
+        _status_count_facts(draft, Counter(d.status for d in matched))
     if not scan.complete:
         draft.fact("조회 범위", f"앞쪽 {scan.scanned}건만 조회(일부)")
     if args.page > 1:
@@ -701,9 +833,45 @@ def _scoped_row(d: DocumentView, ctx: SkillContext) -> list[ChatScalar]:
     return [d.doc_no, d.filename, label_of(DOC_STATUS_LABELS, d.status), format_local(d.uploaded_at, ctx.now(), ctx.timezone), d.review_no]
 
 
-def _document_row(d: DocumentView) -> list[ChatScalar]:
+def _document_row(d: DocumentView, ctx: SkillContext) -> list[ChatScalar]:
     return [d.doc_no, d.filename, label_of(DOC_STATUS_LABELS, d.status), label_of(STAGE_LABELS, d.current_stage), d.review_no,
-            d.part_no or "-", d.failed_reason or "-", label_of(PLAN_STATE_LABELS, d.plan_state) if d.plan_state else "-", d.uploaded_at]
+            d.part_no or "-", d.failed_reason or "-", label_of(PLAN_STATE_LABELS, d.plan_state) if d.plan_state else "-", d.uploaded_at,
+            format_local(d.uploaded_at, ctx.now(), ctx.timezone)]
+
+
+def _status_count_facts(draft: Draft, counts: Counter[str]) -> None:
+    """상태별 문서 수 사실(0건인 상태는 뺀다). 양식의 `상태별 건수`가 이 값을 옮긴다."""
+    for status, label in DOC_STATUS_LABELS.items():
+        if counts[status]:
+            draft.fact(f"{label} 문서 수", counts[status])
+
+
+def _document_item(d: DocumentView, ctx: SkillContext, detailed: bool) -> str:
+    """문서 번호 줄 + 설명 줄. detailed(서버 쪽을 그대로 쓴 경로)면 표에 있는 품번·실패 사유·분할 계획도 싣는다."""
+    chars = ctx.quote_max_chars
+    parts = [form.one_line(d.filename, chars), label_of(DOC_STATUS_LABELS, d.status), f"검토 건 {d.review_no}" if d.review_no else ""]
+    if detailed:
+        parts += [f"품번 {d.part_no}" if d.part_no else "", f"실패: {form.one_line(d.failed_reason, chars)}" if d.failed_reason else "",
+                  label_of(PLAN_STATE_LABELS, d.plan_state) if d.plan_state else ""]
+    parts.append(f"업로드 {format_local(d.uploaded_at, ctx.now(), ctx.timezone)}")
+    return form.item(d.doc_no, parts)
+
+
+def _documents_form(draft: Draft, ctx: SkillContext, rows: Sequence[DocumentView], remaining: int, count: str, cond: str,
+                    statuses: Counter[str] | None, detailed: bool, partial: bool) -> list[str]:
+    """문서 목록 양식: 문서 -> 조건 -> 상태별 건수. remaining은 이 쪽 앞부분을 뺀 뒤 남은 건 수, count는 제목에 쓰는 건 수 문구('3건'·'3건 이상')다."""
+    shown, rest = form.shown_and_rest(rows, shown_limit(ctx), remaining)
+    rest_fact(draft, "목록에서 줄인 문서 수", rest)
+    items = [_document_item(d, ctx, detailed) for d in shown]
+    if rest:
+        items.append(form.more_at_least(rest) if partial else form.more(rest))
+    blocks = [form.section(f"문서 ({count})", items)]
+    if cond != NO_CONDITION:
+        blocks.append(form.section("조건", form.bullets([cond])))
+    if statuses is not None and len(statuses) > 1:
+        suffix = " 이상" if partial else ""
+        blocks.append(form.section("상태별 건수", form.bullets(f"{label} {statuses[status]}건{suffix}" for status, label in DOC_STATUS_LABELS.items() if statuses[status])))
+    return [b for b in blocks if b]
 
 
 # ---------------------------------------------------------------- document_status
@@ -733,7 +901,7 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
         if doc is None:
             return draft.finish("empty", f"문서 '{args.doc_ref}'을(를) 찾지 못했어요. {hint}")
         split = ctx.source.split(doc_id)
-        _document_facts(draft, doc)
+        _document_facts(draft, doc, ctx)
         draft.table("처리 단계", ["단계", "상태"], [[label_of(STAGE_LABELS, s.name), label_of(STAGE_STATE_LABELS, s.state)] for s in doc.stages])
         _candidate_table(draft, doc, ctx.max_rows)
         if split is not None:
@@ -745,10 +913,11 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
         else:
             draft.link("documents", "처리 현황 화면 열기")
         # 분할안이 없으면 문서 한 건의 단계를 보이는 화면이 없어 목록 버튼만이다(KAN-130 S11)
-        return draft.finish(headline=f"{doc.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, doc.status)} 상태예요.", exact_link=split is not None)
+        return draft.finish(headline=f"{doc.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, doc.status)} 상태예요.", exact_link=split is not None,
+                            detail=_document_form(draft, ctx, doc, split))
 
 
-def _document_facts(draft: Draft, d: DocumentView) -> None:
+def _document_facts(draft: Draft, d: DocumentView, ctx: SkillContext) -> None:
     draft.fact("문서 번호", d.doc_no)
     draft.fact("파일명", d.filename)
     draft.fact("상태", label_of(DOC_STATUS_LABELS, d.status))
@@ -767,6 +936,8 @@ def _document_facts(draft: Draft, d: DocumentView) -> None:
         draft.fact("같은 문서의 후보 번호", f"{d.candidate.candidate_no}/{d.candidate.candidate_count}")
     draft.fact("업로드 시각", d.uploaded_at)
     draft.fact("갱신 시각", d.updated_at)
+    draft.fact("업로드 시각(현지)", format_local(d.uploaded_at, ctx.now(), ctx.timezone))
+    draft.fact("갱신 시각(현지)", format_local(d.updated_at, ctx.now(), ctx.timezone))
 
 
 def _candidate_table(draft: Draft, d: DocumentView, limit: int) -> None:
@@ -794,6 +965,52 @@ def _split_view(draft: Draft, s: SplitProposalView) -> None:
         draft.table("분할 확인이 필요한 이유", ["이유"], [[r.message] for r in s.reasons])
     _option_table(draft, "권장 분할 후보", s.proposal)
     _option_table(draft, "나눠 보기 후보", s.alternative)
+
+
+def _candidate_items(draft: Draft, d: DocumentView, limit: int, chars: int | None) -> list[str]:
+    """같은 문서의 후보: 검토 번호 줄 + 설명 줄(후보 번호·표시 이름·상태·단계·클래스 코드·품번). 표시 이름은 문서 텍스트라 한 줄로 만든다."""
+    shown, rest = form.shown_and_rest(d.candidates, limit)
+    rest_fact(draft, "목록에서 줄인 후보 수", rest)
+    items = [form.item(c.review_no, [f"후보 {c.candidate_no}", form.one_line(c.label or "", chars), label_of(DOC_STATUS_LABELS, c.status),
+                                     label_of(STAGE_LABELS, c.current_stage) if c.current_stage else "", c.class_code or "",
+                                     f"품번 {c.part_no}" if c.part_no else ""]) for c in shown]
+    return [*items, *([form.more(rest)] if rest else [])]
+
+
+def _split_lines(draft: Draft, ctx: SkillContext, d: DocumentView, s: SplitProposalView) -> list[str]:
+    """분할 확인: 서버가 정한 계획 상태·권고·허용 동작·확인 기록·이유를 줄로 옮긴다(블록 본문은 싣지 않는다)."""
+    chars, lines = ctx.quote_max_chars, []
+    if d.candidate is not None:
+        lines.append(f"이 검토 건은 후보 {d.candidate.candidate_no}/{d.candidate.candidate_count}번째예요")
+    lines += [f"분할 계획: {label_of(PLAN_STATE_LABELS, s.plan_state)}", f"규칙의 권고: {label_of(SPLIT_RECOMMENDED_LABELS, s.recommended)}",
+              "분할 확인 허용 동작: " + (", ".join(label_of(SPLIT_ALLOWED_LABELS, a) for a in s.allowed) or "없음")]
+    if s.decision is not None:
+        dec = s.decision
+        shown_at = format_local(dec.decided_at, ctx.now(), ctx.timezone)
+        draft.fact("분할 확인 시각(현지)", shown_at)
+        excluded = f"뺀 후보 {', '.join(str(n) for n in dec.exclude)}" if dec.exclude else ""
+        lines.append(form.describe([f"확인 결과: {label_of(SPLIT_DECISION_LABELS, dec.action)} ({label_of(SPLIT_USE_LABELS, dec.use)})", excluded,
+                                    f"확인한 사람 {dec.reviewer}", shown_at]))
+    lines += [f"이유: {form.one_line(r.message, chars)}" for r in s.reasons]
+    return form.bullets(lines)
+
+
+def _document_form(draft: Draft, ctx: SkillContext, d: DocumentView, split: SplitProposalView | None) -> list[str]:
+    """문서 한 건의 양식: 문서 -> 실패 사유 -> 처리 단계 -> 후보 -> 분할 확인. 단계 상태는 서버의 stages 그대로다."""
+    chars = ctx.quote_max_chars
+    identity = [form.describe([f"상태 {label_of(DOC_STATUS_LABELS, d.status)}", f"현재 단계 {label_of(STAGE_LABELS, d.current_stage)}" if d.current_stage else "",
+                               f"등록 품번 {d.part_no}" if d.part_no else ""]),
+                form.describe([f"검토 건 {d.review_no}", f"라운드 {d.review_round}", f"업로드 {format_local(d.uploaded_at, ctx.now(), ctx.timezone)}",
+                               f"갱신 {format_local(d.updated_at, ctx.now(), ctx.timezone)}"]),
+                form.describe([f"먼저 올라온 같은 파일 {d.duplicate_of.doc_no}" if d.duplicate_of is not None else ""])]
+    failed = [form.describe([f"{label_of(STAGE_LABELS, d.current_stage)} 단계에서 실패했어요" if d.current_stage else "", form.one_line(d.failed_reason, chars)])] if d.failed_reason else []
+    steps = [f"{label_of(STAGE_LABELS, s.name)}: {label_of(STAGE_STATE_LABELS, s.state)}" for s in d.stages]
+    blocks = [form.section(f"{d.doc_no} · {form.one_line(d.filename, chars)}", identity),
+              form.section("실패 사유", form.bullets(failed)),
+              form.section("처리 단계", form.bullets(steps)),
+              form.section(form.count_title("같은 문서의 후보", len(d.candidates)), _candidate_items(draft, d, shown_limit(ctx), chars)),
+              form.section("분할 확인", _split_lines(draft, ctx, d, split) if split is not None else [])]
+    return [b for b in blocks if b]
 
 
 def _option_table(draft: Draft, title: str, option: SplitOptionView | None) -> None:
