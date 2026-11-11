@@ -823,6 +823,8 @@ def _read_page(args: DocumentsArgs, ctx: SkillContext, draft: Draft) -> SkillRes
     draft.fact("조건에 맞는 문서 수", page.total)
     draft.fact("현재 쪽", page.page)
     seen_all = page.page == 1 and page.total == len(page.items)  # 한 쪽에 전부 있어야 상태별 건수를 센 것이 전체 값이다
+    docs = _distinct_documents(ctx, args, page.items, seen_all)
+    _distinct_fact(draft, page.total, docs)
     counts = Counter(d.status for d in page.items) if args.status is None and seen_all else None
     if counts is not None:
         _status_count_facts(draft, counts)
@@ -832,8 +834,40 @@ def _read_page(args: DocumentsArgs, ctx: SkillContext, draft: Draft) -> SkillRes
         draft.ref("document", doc.doc_id)
     exact = _documents_link(draft, args)
     start = (page.page - 1) * page.size
-    form_blocks = _documents_form(draft, ctx, page.items, page.total - start, f"{page.total}건", cond, counts, True, False)
-    return draft.finish(headline=_documents_headline(cond, page.total), exact_link=exact, detail=form_blocks)
+    form_blocks = _documents_form(draft, ctx, page.items, page.total - start, _form_count(page.total, docs), cond, counts, True, False,
+                                  heading=_form_heading(page.total, docs))
+    return draft.finish(headline=_documents_headline(cond, page.total, docs), exact_link=exact, detail=form_blocks)
+
+
+def _distinct_documents(ctx: SkillContext, args: DocumentsArgs, items: Sequence[DocumentView], seen_all: bool) -> int | None:
+    """조건에 맞는 문서의 고유 수(doc_id 기준). 문서 목록 API(A-11)는 검토 건마다 한 행이라, 여러 후보로 나뉜 문서는 후보 수만큼 행이 있다(KAN-135).
+    한 쪽에 전부 있으면 그 행으로 세고, 아니면 같은 조건으로 훑는다(상한 filter_scan_rows). 끝까지 못 훑으면 None(세지 않는다)."""
+    if seen_all:
+        return len({d.doc_id for d in items})
+    scan = scan_documents(ctx, status=args.status, plan_state=args.plan_state)
+    return len({d.doc_id for d in scan.rows}) if scan.complete else None
+
+
+def _distinct_fact(draft: Draft, rows: int, docs: int | None) -> None:
+    """행 수와 고유 문서 수가 다를 때만(나뉜 문서가 있을 때만) 고유 문서 수를 사실로 낸다(첫 줄·양식의 숫자가 사실에 있어야 한다)."""
+    if docs is not None and docs != rows:
+        draft.fact("고유 문서 수(나뉜 문서는 한 번만)", docs)
+
+
+def _count_phrase(rows: int, docs: int | None) -> str:
+    """첫 줄의 수: 나뉜 문서가 없으면 'N건'(지금과 같다), 있으면 '29개(후보로 나뉜 것까지 46건)'."""
+    if docs is None or docs == rows:
+        return f"{rows}건"
+    return f"{docs}개(후보로 나뉜 것까지 {rows}건)"
+
+
+def _form_count(rows: int, docs: int | None) -> str:
+    return f"{rows}건" if docs is None or docs == rows else f"{rows}건, 문서 {docs}개"
+
+
+def _form_heading(rows: int, docs: int | None) -> str:
+    """양식 목록 제목. 나뉜 문서가 있으면 목록의 줄은 검토 건(후보)이라 '처리 건'이라 부른다."""
+    return "문서" if docs is None or docs == rows else "처리 건"
 
 
 DOCUMENTS_LINK_LABEL = "처리 현황 화면 열기"
@@ -850,11 +884,12 @@ def _documents_link(draft: Draft, args: DocumentsArgs) -> bool:
     return args.page == 1
 
 
-def _documents_headline(cond: str, total: int) -> str:
-    """found 첫 줄: 조건에 맞는 문서 수(서버의 total)."""
+def _documents_headline(cond: str, total: int, docs: int | None = None) -> str:
+    """found 첫 줄: 조건에 맞는 문서 수(서버의 total). 나뉜 문서가 있으면 고유 문서 수와 처리 건 수를 함께 말한다(KAN-135)."""
+    count = _count_phrase(total, docs)
     if cond == NO_CONDITION:
-        return f"업로드한 문서는 {total}건이에요."
-    return f"{cond}에 맞는 문서는 {total}건이에요."
+        return f"업로드한 문서는 {count}이에요."
+    return f"{cond}에 맞는 문서는 {count}이에요."
 
 
 # ---- 업로드 날짜·파일명 조건: 최신 업로드순으로 훑어 코드가 거른다
@@ -917,15 +952,20 @@ def _read_scoped(args: DocumentsArgs, ctx: SkillContext, draft: Draft, when: Dat
     if not shown:
         return draft.finish("empty", f"{args.page}쪽에는 문서가 없어요(조건에 맞는 {count}, 쪽당 {size}건). 앞쪽 번호로 다시 물어보세요.")
     _scoped_facts(draft, ctx, args, when, matched, scan, start, count)
+    docs = len({d.doc_id for d in matched}) if scan.complete else None
+    _distinct_fact(draft, len(matched), docs)
     draft.table("문서 목록", SCOPED_TABLE_COLUMNS, [_scoped_row(d, ctx) for d in shown],
                 more=start + len(shown) < len(matched) or not scan.complete)
     for doc in shown:
         draft.ref("document", doc.doc_id)
     draft.link("documents", "처리 현황 화면 열기")
     counts = Counter(d.status for d in matched) if args.status is None else None
-    form_blocks = _documents_form(draft, ctx, shown, len(matched) - start, count, cond, counts, False, not scan.complete)
+    form_count = count if docs is None else _form_count(len(matched), docs)
+    form_blocks = _documents_form(draft, ctx, shown, len(matched) - start, form_count, cond, counts, False, not scan.complete,
+                                  heading=_form_heading(len(matched), docs))
     # 날짜·파일명 조건은 화면이 못 걸어 이동하면 더 넓게 보인다
-    return draft.finish(headline=_scoped_headline(when, rest, count), exact_link=False, detail=form_blocks)
+    headline_count = count if docs is None else _count_phrase(len(matched), docs)
+    return draft.finish(headline=_scoped_headline(when, rest, headline_count), exact_link=False, detail=form_blocks)
 
 
 def _scoped_count(matched: Sequence[DocumentView], complete: bool) -> str:
@@ -985,14 +1025,15 @@ def _document_item(d: DocumentView, ctx: SkillContext, detailed: bool) -> str:
 
 
 def _documents_form(draft: Draft, ctx: SkillContext, rows: Sequence[DocumentView], remaining: int, count: str, cond: str,
-                    statuses: Counter[str] | None, detailed: bool, partial: bool) -> list[str]:
-    """문서 목록 양식: 문서 -> 조건 -> 상태별 건수. remaining은 이 쪽 앞부분을 뺀 뒤 남은 건 수, count는 제목에 쓰는 건 수 문구('3건'·'3건 이상')다."""
+                    statuses: Counter[str] | None, detailed: bool, partial: bool, heading: str = "문서") -> list[str]:
+    """문서 목록 양식: 문서 -> 조건 -> 상태별 건수. remaining은 이 쪽 앞부분을 뺀 뒤 남은 건 수, count는 제목에 쓰는 건 수 문구('3건'·'3건 이상')다.
+    heading은 목록 제목(나뉜 문서가 있으면 줄이 검토 건이라 '처리 건')이다."""
     shown, rest = form.shown_and_rest(rows, shown_limit(ctx), remaining)
     rest_fact(draft, "목록에서 줄인 문서 수", rest)
     items = [_document_item(d, ctx, detailed) for d in shown]
     if rest:
         items.append(form.more_at_least(rest) if partial else form.more(rest))
-    blocks = [form.section(f"문서 ({count})", items)]
+    blocks = [form.section(f"{heading} ({count})", items)]
     if cond != NO_CONDITION:
         blocks.append(form.section("조건", form.bullets([cond])))
     if statuses is not None and len(statuses) > 1:
@@ -1028,9 +1069,11 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
         if doc is None:
             return draft.finish("empty", f"문서 '{args.doc_ref}'을(를) 찾지 못했어요. {hint}")
         split = ctx.source.split(doc_id)
+        reasons = _candidate_failures(ctx, doc)
         _document_facts(draft, doc, ctx)
+        _candidate_status_facts(draft, doc)
         draft.table("처리 단계", ["단계", "상태"], [[label_of(STAGE_LABELS, s.name), label_of(STAGE_STATE_LABELS, s.state)] for s in doc.stages])
-        _candidate_table(draft, doc, ctx.max_rows)
+        _candidate_table(draft, doc, ctx.max_rows, reasons)
         if split is not None:
             _split_view(draft, split)
         draft.ref("document", doc_id)
@@ -1040,8 +1083,45 @@ class DocumentStatusSkill(ReadSkill[DocumentStatusArgs]):
         else:
             draft.link("documents", "처리 현황 화면 열기")
         # 분할안이 없으면 문서 한 건의 단계를 보이는 화면이 없어 목록 버튼만이다(KAN-130 S11)
-        return draft.finish(headline=f"{doc.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, doc.status)} 상태예요.", exact_link=split is not None,
-                            detail=_document_form(draft, ctx, doc, split))
+        return draft.finish(headline=_document_headline(doc), exact_link=split is not None,
+                            detail=_document_form(draft, ctx, doc, split, reasons))
+
+
+def _split_candidates(d: DocumentView) -> bool:
+    """여러 후보로 나뉜 문서인가(후보 줄은 후보가 2개 이상으로 확정된 문서에만 온다)."""
+    return len(d.candidates) > 1
+
+
+def _candidate_status_counts(d: DocumentView) -> str:
+    """'등록 완료 1건 · 검토 대기 3건 · 실패 1건'(서버가 준 후보 상태를 센 것. 0건인 상태는 뺀다)."""
+    counts = Counter(c.status for c in d.candidates)
+    return " · ".join(f"{label} {counts[status]}건" for status, label in DOC_STATUS_LABELS.items() if counts[status])
+
+
+def _document_headline(d: DocumentView) -> str:
+    """found 첫 줄. 여러 후보로 나뉜 문서는 문서의 상태가 후보 1의 상태라(API A-03이 후보 1의 뷰를 준다) 후보 상태별 건수로 말한다(KAN-135)."""
+    if _split_candidates(d):
+        return f"{d.doc_no} 문서는 후보 {len(d.candidates)}건으로 나뉘었고, {_candidate_status_counts(d)}이에요."
+    return f"{d.doc_no} 문서는 {label_of(DOC_STATUS_LABELS, d.status)} 상태예요."
+
+
+def _candidate_status_facts(draft: Draft, d: DocumentView) -> None:
+    """나뉜 문서면 후보 상태별 건수와, 사실의 '상태'·'현재 단계'가 어느 후보의 것인지 밝힌다."""
+    if not _split_candidates(d):
+        return
+    draft.fact("후보 상태별 건수", _candidate_status_counts(d))
+    if d.candidate is not None:
+        draft.fact("상태·단계 기준 후보", f"후보 {d.candidate.candidate_no} ({d.review_no})")
+
+
+def _candidate_failures(ctx: SkillContext, d: DocumentView) -> dict[str, str]:
+    """실패한 후보의 실패 사유(review_id → 한 줄로 정리한 원문). 실패 후보가 있을 때만 실패 문서를 한 번 훑는다(상한 filter_scan_rows).
+    후보 요약(CandidateSummary)에는 실패 사유가 없어 문서 목록의 그 검토 건 행에서 읽는다(KAN-135). 상한 안에서 못 찾은 후보는 빠진다."""
+    failed = {c.review_id for c in d.candidates if c.status == "failed"}
+    if not failed:
+        return {}
+    rows = scan_documents(ctx, status="failed", plan_state=None).rows
+    return {r.review_id: form.one_line(r.failed_reason, ctx.quote_max_chars) for r in rows if r.review_id in failed and r.failed_reason}
 
 
 def _document_facts(draft: Draft, d: DocumentView, ctx: SkillContext) -> None:
@@ -1067,12 +1147,13 @@ def _document_facts(draft: Draft, d: DocumentView, ctx: SkillContext) -> None:
     draft.fact("갱신 시각(현지)", format_local(d.updated_at, ctx.now(), ctx.timezone))
 
 
-def _candidate_table(draft: Draft, d: DocumentView, limit: int) -> None:
+def _candidate_table(draft: Draft, d: DocumentView, limit: int, reasons: Mapping[str, str]) -> None:
     if not d.candidates:
         return
-    draft.table("같은 문서의 후보", ["후보 번호", "표시 이름", "검토 번호", "상태", "현재 단계", "클래스 코드", "품번"],
+    columns = ["후보 번호", "표시 이름", "검토 번호", "상태", "현재 단계", "클래스 코드", "품번", *(["실패 사유(원문 인용)"] if reasons else [])]
+    draft.table("같은 문서의 후보", columns,
                 [[c.candidate_no, c.label or "-", c.review_no, label_of(DOC_STATUS_LABELS, c.status), label_of(STAGE_LABELS, c.current_stage),
-                  c.class_code or "-", c.part_no or "-"] for c in d.candidates])
+                  c.class_code or "-", c.part_no or "-", *([reasons.get(c.review_id, "-")] if reasons else [])] for c in d.candidates])
     for candidate in d.candidates[:limit]:
         draft.ref("review", candidate.review_id)
 
@@ -1094,13 +1175,15 @@ def _split_view(draft: Draft, s: SplitProposalView) -> None:
     _option_table(draft, "나눠 보기 후보", s.alternative)
 
 
-def _candidate_items(draft: Draft, d: DocumentView, limit: int, chars: int | None) -> list[str]:
-    """같은 문서의 후보: 검토 번호 줄 + 설명 줄(후보 번호·표시 이름·상태·단계·클래스 코드·품번). 표시 이름은 문서 텍스트라 한 줄로 만든다."""
+def _candidate_items(draft: Draft, d: DocumentView, limit: int, chars: int | None, reasons: Mapping[str, str]) -> list[str]:
+    """같은 문서의 후보: 검토 번호 줄 + 설명 줄(후보 번호·표시 이름·상태·단계·클래스 코드·품번, 실패했으면 실패 사유).
+    표시 이름·실패 사유는 문서·서버가 남긴 글이라 한 줄로 만든다(실패 사유는 원문 인용임을 밝힌다)."""
     shown, rest = form.shown_and_rest(d.candidates, limit)
     rest_fact(draft, "목록에서 줄인 후보 수", rest)
     items = [form.item(c.review_no, [f"후보 {c.candidate_no}", form.one_line(c.label or "", chars), label_of(DOC_STATUS_LABELS, c.status),
                                      label_of(STAGE_LABELS, c.current_stage) if c.current_stage else "", c.class_code or "",
-                                     f"품번 {c.part_no}" if c.part_no else ""]) for c in shown]
+                                     f"품번 {c.part_no}" if c.part_no else "",
+                                     f"실패 사유(원문 인용): {reasons[c.review_id]}" if c.review_id in reasons else ""]) for c in shown]
     return [*items, *([form.more(rest)] if rest else [])]
 
 
@@ -1122,10 +1205,13 @@ def _split_lines(draft: Draft, ctx: SkillContext, d: DocumentView, s: SplitPropo
     return form.bullets(lines)
 
 
-def _document_form(draft: Draft, ctx: SkillContext, d: DocumentView, split: SplitProposalView | None) -> list[str]:
-    """문서 한 건의 양식: 문서 -> 실패 사유 -> 처리 단계 -> 후보 -> 분할 확인. 단계 상태는 서버의 stages 그대로다."""
+def _document_form(draft: Draft, ctx: SkillContext, d: DocumentView, split: SplitProposalView | None,
+                   reasons: Mapping[str, str]) -> list[str]:
+    """문서 한 건의 양식: 문서 -> 실패 사유 -> 처리 단계 -> 후보 -> 분할 확인. 단계 상태는 서버의 stages 그대로다.
+    나뉜 문서면 첫 줄의 상태·단계가 어느 후보의 것인지 앞에 밝힌다(KAN-135)."""
     chars = ctx.quote_max_chars
-    identity = [form.describe([f"상태 {label_of(DOC_STATUS_LABELS, d.status)}", f"현재 단계 {label_of(STAGE_LABELS, d.current_stage)}" if d.current_stage else "",
+    basis = f"후보 {d.candidate.candidate_no} ({d.review_no}) 기준" if _split_candidates(d) and d.candidate is not None else ""
+    identity = [form.describe([basis, f"상태 {label_of(DOC_STATUS_LABELS, d.status)}", f"현재 단계 {label_of(STAGE_LABELS, d.current_stage)}" if d.current_stage else "",
                                f"등록 품번 {d.part_no}" if d.part_no else ""]),
                 form.describe([f"검토 건 {d.review_no}", f"라운드 {d.review_round}", f"업로드 {format_local(d.uploaded_at, ctx.now(), ctx.timezone)}",
                                f"갱신 {format_local(d.updated_at, ctx.now(), ctx.timezone)}"]),
@@ -1135,7 +1221,7 @@ def _document_form(draft: Draft, ctx: SkillContext, d: DocumentView, split: Spli
     blocks = [form.section(f"{d.doc_no} · {form.one_line(d.filename, chars)}", identity),
               form.section("실패 사유", form.bullets(failed)),
               form.section("처리 단계", form.bullets(steps)),
-              form.section(form.count_title("같은 문서의 후보", len(d.candidates)), _candidate_items(draft, d, shown_limit(ctx), chars)),
+              form.section(form.count_title("같은 문서의 후보", len(d.candidates)), _candidate_items(draft, d, shown_limit(ctx), chars, reasons)),
               form.section("분할 확인", _split_lines(draft, ctx, d, split) if split is not None else [])]
     return [b for b in blocks if b]
 

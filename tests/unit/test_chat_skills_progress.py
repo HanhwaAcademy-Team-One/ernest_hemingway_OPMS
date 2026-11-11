@@ -591,6 +591,80 @@ def test_document_status_never_exposes_document_text_or_supplier_part_numbers() 
     assert all(block.text not in text for block in split.blocks)  # 블록 본문(문서 원문)은 싣지 않는다
 
 
+def split_with_failed_second_candidate(reason: str | None = "InvalidSourceKey: 보관소 키 형식이 아닙니다") -> tuple[DocumentView, DocumentView]:
+    """doc-0010(후보 2건)의 후보 2(rv-0011)를 실패로 바꾼 문서 뷰와, 문서 목록에 있는 그 후보의 실패 행."""
+    multi: DocumentView = example("DocumentView.multi_candidate")
+    second = multi.candidates[1]
+    doc = multi.model_copy(update={"candidates": [multi.candidates[0], second.model_copy(update={"status": "failed", "current_stage": "parse"})]})
+    row = multi.model_copy(update={"review_id": second.review_id, "review_no": second.review_no, "status": "failed", "current_stage": "parse",
+                                   "failed_reason": reason, "candidates": []})
+    return doc, row
+
+
+def candidate_block(result: Any) -> str:
+    return next(b for b in result.detail if b.startswith("■ 같은 문서의 후보"))
+
+
+def test_document_status_of_a_split_document_counts_candidate_states_instead_of_candidate_one() -> None:
+    """나뉜 문서의 상태는 후보 1의 상태다(A-03). 첫 줄은 후보 상태별 건수로 말하고, 상태·단계가 어느 후보 기준인지 밝힌다(KAN-135)."""
+    result, source = run("document_status", {"doc_ref": "doc-0010"})
+    f = facts(result)
+    assert result.headline == "doc-0010 문서는 후보 2건으로 나뉘었고, 업로드됨 1건 · 검토 대기 1건이에요."
+    assert f["후보 상태별 건수"] == "업로드됨 1건 · 검토 대기 1건" and f["상태·단계 기준 후보"] == "후보 1 (rv-0010)"
+    assert result.detail[0].splitlines()[1].startswith("후보 1 (rv-0010) 기준 · 상태 검토 대기")
+    assert source.called("documents") == []  # 실패 후보가 없으면 문서 목록을 훑지 않는다
+
+
+def test_document_status_of_a_single_document_keeps_its_own_state() -> None:
+    result, _ = run("document_status", {"doc_ref": "doc-0003"})
+    assert result.headline == "doc-0003 문서는 검토 대기 상태예요." and "후보 상태별 건수" not in facts(result)
+    assert "기준" not in result.detail[0]
+
+
+def test_document_status_shows_why_a_failed_candidate_failed() -> None:
+    """후보 요약에는 실패 사유가 없어 문서 목록의 그 후보 행에서 읽는다. 원문 인용임을 밝히고 한 줄로 싣는다."""
+    doc, row = split_with_failed_second_candidate()
+    source = demo_source(documents={doc.doc_id: doc, "failed-row": row})
+    result, _ = run("document_status", {"doc_ref": "doc-0010"}, source)
+    assert result.headline == "doc-0010 문서는 후보 2건으로 나뉘었고, 검토 대기 1건 · 실패 1건이에요."
+    table = rows(result, "같은 문서의 후보")
+    assert [r[-1] for r in table] == ["-", "InvalidSourceKey: 보관소 키 형식이 아닙니다"]
+    block = candidate_block(result)
+    assert "rv-0011\n후보 2 · " in block and "실패 · 파싱 · " in block
+    assert block.endswith("실패 사유(원문 인용): InvalidSourceKey: 보관소 키 형식이 아닙니다")
+    assert source.called("documents")[0]["status"] == "failed"  # 실패 문서만 훑는다
+
+
+def test_document_status_failed_candidate_without_a_recorded_reason_has_no_reason_line() -> None:
+    doc, row = split_with_failed_second_candidate(reason=None)
+    result, _ = run("document_status", {"doc_ref": "doc-0010"}, demo_source(documents={doc.doc_id: doc, "failed-row": row}))
+    assert "실패 사유(원문 인용)" not in candidate_block(result) and [r[-1] for r in rows(result, "같은 문서의 후보")] == ["-", "-"]
+
+
+def test_documents_count_split_documents_once_and_say_how_many_rows() -> None:
+    """문서 목록 API는 검토 건마다 한 행이라 나뉜 문서는 후보 수만큼 있다. 고유 문서 수와 처리 건 수를 함께 말한다(KAN-135)."""
+    doc, row = split_with_failed_second_candidate()
+    single: DocumentView = example("DocumentView.spec03_in_review")
+    result, _ = run("documents", {}, demo_source(documents={single.doc_id: single, doc.doc_id: doc, "failed-row": row}))
+    assert result.headline == "업로드한 문서는 2개(후보로 나뉜 것까지 3건)이에요."
+    f = facts(result)
+    assert f["조건에 맞는 문서 수"] == 3 and f["고유 문서 수(나뉜 문서는 한 번만)"] == 2
+    assert result.detail[0].startswith("■ 처리 건 (3건, 문서 2개)")
+
+
+def test_documents_without_split_documents_keep_the_same_sentence() -> None:
+    result, _ = run("documents", {"status": "in_review"})
+    assert result.headline == "상태 '검토 대기'에 맞는 문서는 2건이에요." and "고유 문서 수(나뉜 문서는 한 번만)" not in facts(result)
+    assert result.detail[0].startswith("■ 문서 (2건)")
+
+
+def test_documents_filtered_by_file_name_also_count_split_documents_once() -> None:
+    doc, row = split_with_failed_second_candidate()
+    result, _ = run("documents", {"filename_contains": "mixed"}, demo_source(documents={doc.doc_id: doc, "failed-row": row}))
+    assert result.headline == "파일명 포함 'mixed'에 맞는 문서는 1개(후보로 나뉜 것까지 2건)이에요."
+    assert facts(result)["고유 문서 수(나뉜 문서는 한 번만)"] == 1
+
+
 def test_document_status_requires_a_ref() -> None:
     with pytest.raises(SkillArgsInvalid):
         run_skill(registry, "document_status", {}, skill_ctx())
