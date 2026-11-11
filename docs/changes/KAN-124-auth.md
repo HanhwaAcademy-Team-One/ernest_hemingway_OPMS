@@ -90,4 +90,4 @@ Nginx 뒤처럼 `X-Forwarded-Proto: https`면 쓰기 통과·빠지면 403 `FORB
 - 팀이 정할 것(재평가에서 나옴): 잠금 상한·방식(settings `auth`의 30·50회. 공용 와이파이 한 명이 새 로그인을 막는 것과 주소 10개로 관리자를 잠그는 것 사이의 맞바꿈)
 - 남은 일: 팀 결정에 따라 PRD 웹 API 절(#web-api)에 로그인 API·검토자 이름 설명 반영, DECISIONS T7 갱신(제안만), 왼쪽 아래 고정 프로필 카드('검토자 · PLM 사양검증팀') 정리, 서버가 생기면 deploy/README.md '확인' 목록
 - 로컬에서 띄우기: `uv run registry auth add-user 이름 --role admin` → `REGISTRY_BACKEND=gold uv run uvicorn registry.api.app:app --host 127.0.0.1`
-  → `pnpm --dir web dev` → http://localhost:5173 (Chrome·Firefox는 localhost의 Secure 쿠키를 받는다. Safari는 확인 필요)
+  → `pnpm --dir web dev` → http://localhost:5173 (개발 PC는 HTTP라 Secure 없는 `opms_session` 쿠키를 쓴다. Vite가 localhost에만 열려 127.0.0.1:5173으로는 닿지 않는다)

@@ -227,7 +227,7 @@ job:                              # 영속 작업 큐(CR-009 G23~G25). 운영 DB
   max_attempts: 3                 # 회수 포함 꺼낸 횟수 상한. 넘으면 failed
 
 auth:                             # 로그인(KAN-124, docs/changes/KAN-124-auth.md). 처음 정한 값이고 운영하며 조정한다
-  cookie_name: "__Host-opms_session"   # __Host- 접두사라 Secure·Path=/·Domain 없음이 강제된다. HTTPS(또는 localhost)에서만 저장된다
+  cookie_name: "__Host-opms_session"   # HTTPS 요청의 이름. __Host- 접두사라 Secure·Path=/·Domain 없음이 강제된다. HTTP 요청은 접두사를 뗀 이름(Secure 없음)을 쓴다
   session_idle_minutes: 60        # 마지막 요청 뒤 60분이 지나면 다시 로그인
   session_absolute_hours: 8       # 로그인 뒤 8시간이 지나면 요청이 있어도 다시 로그인(발표 하루를 덮는 길이)
   max_sessions: 200               # 메모리 세션 상한(계정 2~5개 × 기기 여럿을 넉넉히). 넘으면 가장 오래 쓰지 않은 것부터 버린다
