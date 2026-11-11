@@ -220,6 +220,7 @@ class Gen:
     """행 생성 도구 묶음: 난수·온톨로지·시드를 쥐고 표기 변형과 의도 계산을 한다."""
 
     def __init__(self, index: int) -> None:
+        self.index = index
         self.rng = random.Random(RNG_SEED * 100 + index)
         self.onto = ONTO
         self.seed = SEED
@@ -267,8 +268,13 @@ class Gen:
         return sorted(str(g) for g in found if g is not None) or ["8.8"]
 
     # ---- 새 부품 후보(시드와 점수가 SUSPECTED 미만인 조합)
+    def mine(self, key: tuple[Any, ...], modulus: int, partition: bool = True) -> bool:
+        """신규 값 풀을 파일 번호로 나눈다. 다른 파일이 같은 값을 쓰면 앞 파일을 등록한 뒤 뒤 파일이 중복 후보가 되므로 겹치지 않게 한다
+        (볼트는 12조각, 너트·와셔는 6조각. 파일 번호는 B01~B10과 F1의 11)."""
+        return not partition or zlib.crc32(repr(key).encode("utf-8")) % modulus == self.index % modulus
+
     def new_bolt_props(self, count: int, classes: tuple[str, ...] = ("HexBolt", "HexFlangeBolt"), threads: list[str] | None = None,
-                       used: set[tuple[Any, ...]] | None = None) -> list[tuple[str, dict[str, Any]]]:
+                       used: set[tuple[Any, ...]] | None = None, partition: bool = True) -> list[tuple[str, dict[str, Any]]]:
         used = used if used is not None else set()
         pool: list[tuple[str, str, int, str, str]] = []
         for code in classes:
@@ -276,7 +282,8 @@ class Gen:
                 size = thread_number(thread)
                 for length in LENGTHS:
                     if 2 * size <= length <= 14 * size and not (code == "HexFlangeBolt" and thread not in FLANGE_DIAMETER):
-                        pool += [(code, thread, length, m, s) for m in MATERIALS for s in SURFACES]
+                        pool += [(code, thread, length, m, s) for m in MATERIALS for s in SURFACES
+                                 if self.mine((thread, length, m, s), 12, partition)]
         self.rng.shuffle(pool)
         out: list[tuple[str, dict[str, Any]]] = []
         for code, thread, length, material, surface in pool:
@@ -296,14 +303,16 @@ class Gen:
         return sorted(out, key=lambda c: (thread_number(c[1]["threadSize"]), c[1]["length"], c[0], c[1]["material"]))
 
     def new_nut_props(self, count: int, classes: tuple[str, ...] = ("HexNut", "HexFlangeNut", "WingNut"),
-                      threads: list[str] | None = None, used: set[tuple[Any, ...]] | None = None) -> list[tuple[str, dict[str, Any]]]:
+                      threads: list[str] | None = None, used: set[tuple[Any, ...]] | None = None,
+                      partition: bool = True) -> list[tuple[str, dict[str, Any]]]:
         used = used if used is not None else set()
         pool = [(code, thread, m, s) for code in classes for thread in (threads or self.onto.threads()[1:])
-                for m in MATERIALS for s in SURFACES if not (code == "HexFlangeNut" and thread not in FLANGE_DIAMETER)]
+                for m in MATERIALS for s in SURFACES if not (code == "HexFlangeNut" and thread not in FLANGE_DIAMETER)
+                and self.mine((thread, m, s), 3, partition)]  # 너트는 3조각(B04=1, B06=0, B08=2)
         self.rng.shuffle(pool)
         out: list[tuple[str, dict[str, Any]]] = []
         for code, thread, material, surface in pool:
-            key = (code, thread, material, surface)
+            key = (thread, material, surface)
             if key in used:
                 continue
             props: dict[str, Any] = {"threadSize": thread, "pitch": self.onto.pitches(thread)[0][0], "material": material,
@@ -325,11 +334,12 @@ class Gen:
 
     def new_washer_props(self, count: int, classes: tuple[str, ...] = ("FlatWasher", "SpringWasher", "ToothLockWasher"),
                          threads: list[str] | None = None,
-                         used: set[tuple[Any, ...]] | None = None) -> list[tuple[str, dict[str, Any]]]:
+                         used: set[tuple[Any, ...]] | None = None, partition: bool = True) -> list[tuple[str, dict[str, Any]]]:
         used = used if used is not None else set()
         dims = {"FlatWasher": FLAT_DIMS, "SpringWasher": SPRING_DIMS, "ToothLockWasher": TOOTH_DIMS}
         pool = [(code, thread, m, s, tooth) for code in classes for thread in (threads or self.onto.threads())
-                for m in MATERIALS[:4] for s in SURFACES for tooth in (("External", "Internal") if code == "ToothLockWasher" else (None,))]
+                for m in MATERIALS[:4] for s in SURFACES for tooth in (("External", "Internal") if code == "ToothLockWasher" else (None,))
+                if self.mine((code, thread, m, s, tooth), 6, partition)]
         self.rng.shuffle(pool)
         out: list[tuple[str, dict[str, Any]]] = []
         for code, thread, material, surface, tooth in pool:
@@ -661,24 +671,24 @@ def build_b02() -> Doc:
         entries.append(((thread_number(props["threadSize"]), props.get("length", 0), len(entries)), row))
 
     styles = ["plain", "unit", "spaced", "inch", "cm"]
-    for i, part in enumerate([*bolts, bolts[3]]):  # A 표기 변형(같은 부품, 길이 표기는 mm·inch·cm)
+    for i, part in enumerate([*bolts[:3], bolts[3]]):  # A 표기 변형(같은 부품, 길이 표기는 mm·inch·cm)
         add(part["class"], part["props"], style=styles[i % len(styles)], note=f"시드 {part['part_no']}와 같은 부품")
-    for part, delta in zip(bolts[:6], (0.1, -0.1, 0.2, -0.2, 0.15, -0.15), strict=True):  # B 길이 허용 오차(±0.2) 안
+    for part, delta in zip(bolts[:2], (0.1, -0.2), strict=True):  # B 길이 허용 오차(±0.2) 안
         add(part["class"], {**part["props"], "length": round(part["props"]["length"] + delta, 2)}, note=f"길이 {delta:+g}(허용 오차 안)")
-    for part, delta in zip(bolts[6:12], (0.5, 1, 5, -5, 10, 0.25), strict=True):  # B 길이 허용 오차 밖
+    for part, delta in zip(bolts[6:8], (0.5, 5), strict=True):  # B 길이 허용 오차 밖
         add(part["class"], {**part["props"], "length": round(part["props"]["length"] + delta, 2)}, note=f"길이 {delta:+g}(허용 오차 밖)")
-    for part in (bolts[1], bolts[3], bolts[5], bolts[9]):  # C 표면처리만 다름
+    for part in (bolts[1],):  # C 표면처리만 다름
         other = next(s for s in SURFACES if s != part["props"]["surfaceTreatment"])
         add(part["class"], {**part["props"], "surfaceTreatment": other}, note="표면처리만 다름")
-    for part in (bolts[2], bolts[4], bolts[7]):  # D 재질만 다름
+    for part in (bolts[2],):  # D 재질만 다름
         other = next(m for m in MATERIALS if m != part["props"]["material"])
         add(part["class"], {**part["props"], "material": other, "strengthGrade": g.grade_choices(other, "bolt")[0]}, note="재질만 다름")
-    for code, props in two_candidate_variants(g, 3):  # E 의심 후보가 둘
+    for code, props in two_candidate_variants(g, 2):  # E 의심 후보가 둘
         add(code, props, note="후보가 둘이라 연결 대상 품번을 사람이 고른다")
-    for code, props in g.new_bolt_props(8):  # F 대조군 신규
+    for code, props in g.new_bolt_props(34):  # F 신규(대부분)
         add(code, props)
     rows = sorted_rows(entries)
-    header = ["No", "Item Name", "Size", "Pitch", "Length", "Material", "Finish", "Grade", "Flange Dia."]
+    header = ["No", "Item Name", "Size", "Pitch", "Length", "Material", "Finish", "Grade", "Flange Dia.(mm)"]
     cover = [["문서명", "볼트 단가 확인 목록(표기·단위 혼용)"], ["작성일", DOC_DATE], ["작성 부서", f"{SUPPLIER_NOTE} 영업팀(가상)"]]
     notes = [["길이 단위", "mm가 기본이고 일부 행은 inch·cm로 적었다"], ["표기", "품명·재질·표면처리는 협력사 내부 표기를 그대로 적었다"]]
     return Doc("B02_variants_and_duplicates.xlsx", "", header, numbered(rows), sheets_before=[("표지", cover)],
@@ -694,8 +704,8 @@ def b03_bases(g: Gen) -> list[tuple[str, dict[str, Any]]]:
 def build_b03() -> Doc:
     """규칙 위반·경고·오류. 값을 일부러 규칙 밖으로 바꾼다(PDF, 쪽을 넘는 표, 머리글 반복)."""
     g = Gen(3)
-    bases = iter(b03_bases(g))
-    washers = g.new_washer_props(12, classes=("FlatWasher",))[:3]
+    bases = iter(b03_bases(g))  # 신규 33 + 문제 12 = 45
+    washers = g.new_washer_props(12, classes=("FlatWasher",))[:1]
     allowed_note = {t: sum(g.onto.pitches(t), []) for t in g.onto.threads()}
     rows: list[Row] = []
 
@@ -706,26 +716,26 @@ def build_b03() -> Doc:
         c = {**spec_cells(g, "HexBolt", props), **over}
         return Row([c["name"], c["size"], c["pitch"], c["length"], c["material"], c["finish"], c["grade"], c.get("extra", "")], intent, note)
 
-    for _ in range(10):
+    for _ in range(33):
         rows.append(make(nxt()[1], "신규"))
-    for length in (320, 350, 400, 450, 500, 600):
+    for length in (320, 450):
         props = nxt()[1]
         rows.append(make(props, "경고: 길이 300 초과(승인 가능)", f"길이 {length}", length=str(length)))
-    for _ in range(6):
+    for _ in range(2):
         props = nxt()[1]
         bad = g.rng.choice([p for p in (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3) if p not in allowed_note[props["threadSize"]]])
         rows.append(make(props, "경고: 피치가 나사 규격 표에 없음", f"{props['threadSize']} 피치 {num(bad)}", pitch=num(bad)))
-    for field_name, label, count in (("grade", "강도 등급", 3), ("material", "재질", 2), ("finish", "표면처리", 2), ("length", "길이", 1),
+    for field_name, label, count in (("grade", "강도 등급", 1), ("material", "재질", 1), ("finish", "표면처리", 1), ("length", "길이", 0),
                                      ("size", "나사 규격", 1)):
         for _ in range(count):
             rows.append(make(nxt()[1], f"오류: 필수값 누락({label})", "", **{field_name: ""}))
-    for length in ("2", "0", "1.5", "-5"):
+    for length in ("2",):
         rows.append(make(nxt()[1], "오류: 범위 밖(길이 3 미만)", f"길이 {length}", length=length))
-    for style in ("{n}mm", "{n} mm", "{n}mm", "{n} mm"):
+    for style in ("{n}mm",):
         props = nxt()[1]
         diameter = int(thread_number(props["threadSize"]))
         rows.append(make(props, "경고: 규격 mm 표기를 M으로 추정 변환", f"규격 {style.format(n=diameter)}", size=style.format(n=diameter), pitch=""))
-    for _ in range(3):
+    for _ in range(1):
         props = nxt()[1]
         width = num(NUT_DIMS[props["threadSize"]][0])
         rows.append(make(props, "경고: 단위 가정(이면폭 단위 없음)", f"이면폭 {width}", extra=f"이면폭 {width}"))
@@ -765,12 +775,15 @@ def build_b04() -> Doc:
         used.add((code, props["threadSize"], props["material"], props["surfaceTreatment"]))
 
     nuts = g.seed_of("HexNut", "HexFlangeNut", "WingNut")
-    for i, part in enumerate(nuts):  # 시드 너트와 같은 부품(동의어 품명)
+    for i, part in enumerate(nuts[:3]):  # 시드 너트와 같은 부품(동의어 품명)
         add(part["class"], part["props"], note=f"시드 {part['part_no']}", style="syn")
-    for part in (nuts[0], nuts[1], nuts[6]):  # 피치만 다른 의심 중복(가는 나사)
+    for part in (nuts[0],):  # 피치만 다른 의심 중복(가는 나사)
         fine = g.onto.pitches(part["props"]["threadSize"])[1][0]
         add(part["class"], {**part["props"], "pitch": fine}, note="피치만 다름(가는 나사)")
-    fresh = g.new_nut_props(40, classes=("HexNut", "HexFlangeNut", "WingNut"), used=set())
+    # 짝 구성 행이 쓰는 (규격·재질·표면처리)는 신규 풀에서 뺀다(같은 값이 문서에 두 번 나오면 앞 행이 뒤 행의 중복 후보가 된다)
+    pair_threads = {p["props"]["threadSize"] for p in g.seed_of("HexBolt", "HexFlangeBolt")} - {p["props"]["threadSize"] for p in nuts}
+    reserved = {(th, m, s) for th in pair_threads for m, s in (("SUS304", "Plain"), ("SCM435", "ZincPlated"), ("SCM435", "ZincChromate"))}
+    fresh = g.new_nut_props(40, classes=("HexNut", "HexFlangeNut", "WingNut"), used=set(reserved))
     g.rng.shuffle(fresh)
     fresh_iter = iter(fresh)
     for _ in range(4):  # 피치 생략: 보통 나사 관례
@@ -779,7 +792,7 @@ def build_b04() -> Doc:
     def fine_variant(thread: str) -> tuple[str, dict[str, Any]]:
         """가는 나사 피치로 바꿔도 시드 너트와 비슷하지 않은(신규) 값."""
         fine = g.onto.pitches(thread)[1][0]
-        for code, props in g.new_nut_props(30, classes=("HexNut",), threads=[thread], used=set()):
+        for code, props in g.new_nut_props(30, classes=("HexNut",), threads=[thread], used=set(), partition=False):
             variant = {**props, "pitch": fine}
             if not find_matches(g.onto, g.seed, code, variant):
                 return code, variant
@@ -788,7 +801,7 @@ def build_b04() -> Doc:
     for thread in ("M4", "M5", "M6"):  # '세목'만 적었고 가는 나사 피치가 하나뿐인 규격
         code, props = fine_variant(thread)
         add(code, props, f"신규(피치 '세목' → 가는 나사 {num(props['pitch'])} 하나뿐)", pitch=g.rng.choice(["세목", "가는나사", "Fine"]))
-    for thread in ("M8", "M10", "M12", "M14"):  # '세목'인데 가는 나사 피치가 여럿 → 모호
+    for thread in ("M8",):  # '세목'인데 가는 나사 피치가 여럿 → 모호
         props = {"threadSize": thread, "pitch": None, "material": "SUS316", "surfaceTreatment": "ZincPlated", "strengthGrade": "A4-80",
                  "widthAcrossFlats": NUT_DIMS[thread][0], "nutHeight": NUT_DIMS[thread][1]}
         pitches = "·".join(num(p) for p in g.onto.pitches(thread)[1])
@@ -805,7 +818,7 @@ def build_b04() -> Doc:
         coarse = g.onto.pitches(thread)[0][0]
         base = {"threadSize": thread, "pitch": coarse, "widthAcrossFlats": NUT_DIMS[thread][0], "nutHeight": NUT_DIMS[thread][1]}
         for code, mat, surf, grade in (("HexNut", "SUS304", "Plain", "A2-70"), ("HexNut", "SCM435", "ZincPlated", "10"),
-                                       ("HexFlangeNut", "SUS304", "Plain", "A2-70")):
+                                       ("HexFlangeNut", "SCM435", "ZincChromate", "10")):
             props = {**base, "material": mat, "surfaceTreatment": surf, "strengthGrade": grade}
             if code == "HexFlangeNut":
                 props = {k: v for k, v in props.items() if k not in ("widthAcrossFlats", "nutHeight")} | {"flangeDiameter": FLANGE_DIAMETER[thread]}
@@ -813,13 +826,14 @@ def build_b04() -> Doc:
         fine = g.onto.pitches(thread)[1][0]
         add("HexNut", {**base, "pitch": fine, "material": "SUS304", "surfaceTreatment": "Plain", "strengthGrade": "A2-70"},
             f"신규(볼트 {bolt['part_no']}와 호칭은 같지만 피치가 달라 짝이 아님)", pitch=num(fine))
-    for _ in range(2):  # 강도 등급 누락(너트는 필수. 나비너트는 선택이라 건너뛴다)
+    for _ in range(1):  # 강도 등급 누락(너트는 필수. 나비너트는 선택이라 건너뛴다)
         code, props = next(x for x in fresh_iter if x[0] != "WingNut")
         add(code, props, "오류: 필수값 누락(강도 등급)", grade=False)
-    while len(entries) < 46:
-        code, props = next(fresh_iter)
+    for code, props in fresh_iter:  # 신규 풀이 남는 만큼 채운다(46행까지. 풀이 모자라면 그만큼 짧다)
+        if len(entries) >= 46:
+            break
         add(code, props)
-    header = ["품명", "규격", "피치", "재질", "표면처리", "강도 등급", "너트 높이", "이면폭", "플랜지 지름"]
+    header = ["품명", "규격", "피치", "재질", "표면처리", "강도 등급", "너트 높이(mm)", "이면폭(mm)", "플랜지 지름(mm)"]
     return Doc("B04_nuts_pitch_and_pairs.csv", "", header, sorted_rows(entries),
                meta=[("문서명", "너트 규격표(가는 나사 포함, 가상 데이터)"), ("작성일", DOC_DATE)],
                extra={"encoding": "cp949", "delimiter": ";"})
@@ -827,7 +841,7 @@ def build_b04() -> Doc:
 
 def washer_row(g: Gen, code: str, props: dict[str, Any], *, name: str | None = None, size: str | None = None, tooth: str | None = None,
                units: str | None = None, intent: str = "", note: str = "") -> Row:
-    style = units or g.rng.choice(["plain", "mm", "spaced", "plain"])
+    style = units or g.rng.choice(["mm", "spaced"])
     dims = [props["innerDiameter"], props["outerDiameter"], props["thickness"]]
     texts = [num(v) if style == "plain" else f"{num(v)}mm" if style == "mm" else f"{num(v)} mm" for v in dims]
     if not intent:
@@ -853,7 +867,7 @@ def build_b05() -> Doc:
         entries.append(((thread_number(props["threadSize"]), code, len(entries)), row))
 
     washers = g.seed_of("FlatWasher", "SpringWasher", "ToothLockWasher")
-    for part in washers:  # 시드 와셔와 같은 부품(동의어·단위 변형)
+    for part in washers[:4]:  # 시드 와셔와 같은 부품(동의어·단위 변형)
         name = g.cls_name(part["class"], "ko") if part["class"] == "ToothLockWasher" else None
         add(part["class"], part["props"], name=name, note=f"시드 {part['part_no']}")
     for part in g.seed_of("ToothLockWasher"):  # 톱니 종류만 반대
@@ -861,21 +875,23 @@ def build_b05() -> Doc:
         add("ToothLockWasher", {**part["props"], "toothType": flipped}, name="톱니와셔", note="톱니 종류만 반대")
     teeth = g.new_washer_props(30, classes=("ToothLockWasher",))
     g.rng.shuffle(teeth)
-    for code, props in teeth[:2]:  # 톱니 종류가 품명에만 있음
+    for code, props in teeth[:1]:  # 톱니 종류가 품명에만 있음
         word = {"External": "외치와셔", "Internal": "내치와셔"}[props["toothType"]]
         add(code, props, name=word, tooth="", intent="신규(톱니 종류는 품명에서만 읽힘)")
-    for code, props in teeth[2:4]:  # 톱니 종류 누락
+    for code, props in teeth[2:3]:  # 톱니 종류 누락
         add(code, {k: v for k, v in props.items() if k != "toothType"}, name="톱니와셔", tooth="", intent="오류: 필수값 누락(톱니 종류)")
-    for part in (g.seed_of("FlatWasher")[1], g.seed_of("FlatWasher")[2], g.seed_of("FlatWasher")[3]):  # 비표준 구멍
+    for part in (g.seed_of("FlatWasher")[1],):  # 비표준 구멍
         bumped = round(part["props"]["innerDiameter"] + 0.6, 1)
         add("FlatWasher", {**part["props"], "innerDiameter": bumped}, note=f"내경만 {num(bumped)}(비표준 구멍)")
     pool = g.new_washer_props(40, used={("ToothLockWasher", w[1]["threadSize"], w[1]["material"], w[1]["surfaceTreatment"],
                                          w[1]["toothType"]) for w in teeth[:4]})
     g.rng.shuffle(pool)
     fresh = iter(pool)
-    for suffix in ("mm", " mm"):  # 호칭을 지름 mm로
+    for suffix in ("mm",):  # 호칭을 지름 mm로
         code, props = next(fresh)
         add(code, props, size=f"{int(thread_number(props['threadSize']))}{suffix}", intent="경고: 호칭 mm 표기를 M으로 추정 변환")
+    for code, props in (next(fresh), next(fresh)):  # 단위를 적지 않은 치수(경고 대표)
+        add(code, props, units="plain")
     while len(entries) < 46:
         code, props = next(fresh)
         add(code, props)
@@ -926,13 +942,13 @@ def build_b06() -> Doc:
         taken.add(normalize_spn(spn))
         return spn
 
-    for spn, part in owned:  # K 문서의 협력사 품번이 이미 등록된 번호
+    for spn, part in owned[:2]:  # K 문서의 협력사 품번이 이미 등록된 번호
         rows.append(make(part["class"], part["props"], spn, "확정 중복(협력사 품번으로 찾음)", f"{part['part_no']}. 문서에서 읽은 번호라 사람 확인 뒤에만 저장"))
     variants = [lambda s: s.lower().replace("-", " "), lambda s: s.replace("-", ""), lambda s: s.replace("-", "–"), fullwidth,
                 lambda s: s.lower(), lambda s: s.replace("-", " - ")]
-    for (spn, part), variant in zip(owned[:6], variants, strict=True):  # V 표기만 다른 같은 협력사 품번(비교 키가 같다)
+    for (spn, part), variant in zip(owned[:2], variants[:2], strict=True):  # V 표기만 다른 같은 협력사 품번(비교 키가 같다)
         rows.append(make(part["class"], part["props"], variant(spn), "확정 중복(협력사 품번 표기 변형)", f"{part['part_no']} 비교 키 {normalize_spn(spn)}"))
-    for spn, part in owned[:7]:  # C 협력사 품번은 같은데 속성이 어긋남
+    for spn, part in owned[:2]:  # C 협력사 품번은 같은데 속성이 어긋남
         props = dict(part["props"])
         if "length" in props:
             props["length"] = props["length"] + 5
@@ -941,24 +957,24 @@ def build_b06() -> Doc:
             props["material"] = next(m for m in MATERIALS if m != props["material"])
             change = "재질 변경"
         rows.append(make(part["class"], props, spn, "확정 중복(협력사 품번 일치)이지만 속성이 어긋남", f"{part['part_no']} {change}: 비교표의 충돌을 보고 판단"))
-    pool = g.new_bolt_props(14, classes=("HexBolt",))
+    pool = g.new_bolt_props(40, classes=("HexBolt",))
     g.rng.shuffle(pool)
-    nuts = g.new_nut_props(4, classes=("HexNut",))
-    for code, props in pool[:10]:  # N 새 부품 + 새 협력사 품번
+    nuts = g.new_nut_props(1, classes=("HexNut",))
+    for code, props in pool[:2]:  # N 새 부품 + 새 협력사 품번
         rows.append(make(code, props, new_spn(props), "신규 + 새 협력사 품번(사람 확인 뒤 저장)"))
     for code, props in nuts:
         rows.append(make(code, props, new_spn(props, "N"), "신규(너트) + 새 협력사 품번(사람 확인 뒤 저장)"))
-    for spn, other, part in others[:4]:  # E 속성은 시드 품번과 같고 협력사 품번 칸에는 다른 협력사의 번호
+    for spn, other, part in others[:1]:  # E 속성은 시드 품번과 같고 협력사 품번 칸에는 다른 협력사의 번호
         rows.append(make(part["class"], part["props"], spn, "확정 중복(속성). 협력사 품번 칸은 다른 협력사의 번호",
                          f"{part['part_no']} / {other}의 번호라 {supplier}로는 조회되지 않음"))
-    used_by_other = {o[2]["part_no"] for o in others[:4]}
+    used_by_other = {o[2]["part_no"] for o in others[:1]}
     fresh = [p for p in SEED if p["part_no"] not in owned_parts | used_by_other and "strengthGrade" in p["props"] and "length" in p["props"]
              and p["class"] in ("HexBolt",)]
-    for part in fresh[:4]:  # D 기존 품번에 새 협력사 품번 붙이기
+    for part in fresh[:1]:  # D 기존 품번에 새 협력사 품번 붙이기
         rows.append(make(part["class"], part["props"], new_spn(part["props"]), "확정 중복(속성) + 새 협력사 품번(사람 확인 뒤 연결)", part["part_no"]))
-    for code, props in pool[10:12]:  # S 같은 새 협력사 품번이 두 행에
+    for code, props in pool[2:4]:  # S 같은 새 협력사 품번이 두 행에
         rows.append(make(code, props, "DH-9001", "신규. 같은 협력사 품번이 문서에 두 번(두 번째 등록은 점유 충돌 가능)"))
-    for (code, props), spn in zip(pool[12:14], ("", "-"), strict=True):  # B 협력사 품번 없음
+    for (code, props), spn in zip(pool[4:], ["", "-"] * 20, strict=False):  # B 협력사 품번 없음(나머지 전부)
         rows.append(make(code, props, spn, "신규(협력사 품번 없음)"))
     g.rng.shuffle(rows)
     header = ["NO", "품명", "규격", "피치", "길이", "재질", "표면처리", "강도 등급", "협력사 품번", "비고"]
@@ -977,8 +993,6 @@ FAMILIES: list[dict[str, Any]] = [
      "materials": ["SS400", "SCM435"], "grades": [""], "diameter": False, "count": 4},
     {"code": "CarriageBolt", "names": ["캐리지볼트", "캐리지볼트(사각목)"], "threads": ["M6", "M8", "M10", "M12"], "lengths": [30, 40, 50, 60, 80],
      "materials": ["SS400", "SUS304"], "grades": ["4.8", "8.8"], "diameter": False, "count": 4},
-    {"code": "SocketHeadCapBolt", "names": ["소켓헤드캡볼트", "소켓헤드 캡볼트", "렌치 캡스크류"], "threads": ["M4", "M5", "M6", "M8", "M10"],
-     "lengths": [10, 12, 16, 20, 25], "materials": ["SCM435", "SUS304"], "grades": ["12.9", "A2-70"], "diameter": False, "count": 5},
     {"code": "SetScrew", "names": ["세트스크류", "멈춤나사(세트스크류)"], "threads": ["M4", "M5", "M6", "M8"], "lengths": [5, 6, 8, 10],
      "materials": ["SCM435", "SUS304"], "grades": ["45H", ""], "diameter": False, "count": 4},
     {"code": "CastleNut", "names": ["캐슬너트", "캐슬 너트"], "threads": ["M10", "M12", "M16"], "lengths": [0], "materials": ["SS400", "SCM435"],
@@ -1008,7 +1022,7 @@ def build_b07(g: Gen | None = None) -> Doc:
              *(g.onto.label(c, lang) for c in g.onto.classes for lang in ("ko", "en"))}
     rows: list[Row] = []
     for family in FAMILIES:
-        for i in range(family.get("count", 4)):
+        for i in range(1):  # 한 종류에 한 행(온톨로지 제안 흐름을 보이는 데는 이것으로 충분하다)
             name = family["names"][i % len(family["names"])]
             if name in known:
                 raise ValueError(f"온톨로지에 이미 있는 이름이다: {name}")
@@ -1020,9 +1034,13 @@ def build_b07(g: Gen | None = None) -> Doc:
             grade = g.rng.choice(family["grades"])
             rows.append(Row([name, size, length_text, material, finish, grade, ""], "클래스 지정 필요(온톨로지 제안 후보)",
                             f"없는 클래스 {family['code']}"))
-    for name, size, length, material, finish, grade, near in SIMILAR_ROWS:
+    for name, size, length, material, finish, grade, near in SIMILAR_ROWS[:2]:
         rows.append(Row([name, size, length, g.concept(material), g.concept(finish), grade, ""],
                         "모호(기존 클래스와 비슷해 저신뢰·클래스 지정 필요)", f"{near}와 비슷해 보임"))
+    for code, props in g.new_bolt_props(34, classes=("HexBolt", "HexFlangeBolt")):  # 알려진 클래스의 신규 행(대부분)
+        c = spec_cells(g, code, props)
+        rows.append(Row([c["name"], c["size"], c["length"], c["material"], c["finish"], c["grade"], ""], "신규", "", code, props))
+    g.rng.shuffle(rows)
     header = ["NO", "품명", "규격", "길이", "재질", "표면처리", "강도 등급", "비고"]
     return Doc("B07_unknown_classes_proposal.md", "체결·고정 부품 신규 취급 품목 목록", header, numbered(rows),
                meta=[("문서명", "신규 취급 품목 목록(가상 데이터)"), ("작성일", DOC_DATE)],
@@ -1054,7 +1072,7 @@ def build_b08() -> Doc:
     def bolt(code: str, props: dict[str, Any], note: str = "") -> Any:
         def run() -> int:
             c = spec_cells(g, code, props)
-            extra = f", 플랜지 지름 {c['flange']}" if c["flange"] else ""
+            extra = f", 플랜지 지름 {c['flange']}mm" if c["flange"] else ""
             intent, found = g.intent_of(code, props)
             return part_row([c["name"], f"{props['threadSize']}×{c['length']}", c["material"], f"{c['finish']}, 강도 {c['grade']}{extra}"],
                             g.rng.randint(2, 50) * 100, g.rng.randint(8, 90) * 10, intent, f"{found} {note}".strip())
@@ -1063,7 +1081,7 @@ def build_b08() -> Doc:
     def nut(code: str, props: dict[str, Any], note: str = "") -> Any:
         def run() -> int:
             c = spec_cells(g, code, props)
-            extra = f", 플랜지 지름 {c['flange']}" if c["flange"] else ""
+            extra = f", 플랜지 지름 {c['flange']}mm" if c["flange"] else ""
             intent, found = g.intent_of(code, props)
             return part_row([c["name"], props["threadSize"], c["material"], f"{c['finish']}, 강도 {c['grade']}{extra}"],
                             g.rng.randint(2, 50) * 100, g.rng.randint(5, 60) * 10, intent, f"{found} {note}".strip())
@@ -1081,13 +1099,13 @@ def build_b08() -> Doc:
                             g.rng.randint(5, 80) * 100, g.rng.randint(2, 30) * 10, intent, found)
         return run
 
-    seed_bolts = [bolt(p["class"], p["props"], f"시드 {p['part_no']}") for p in g.seed_of("HexBolt", "HexFlangeBolt")[:6]]
-    new_bolts = [bolt(c, p) for c, p in g.new_bolt_props(8)]
-    seed_nuts = [nut(p["class"], p["props"], f"시드 {p['part_no']}") for p in g.seed_of("HexNut", "HexFlangeNut")[:4]]
-    new_nuts = [nut(c, p) for c, p in g.new_nut_props(6, classes=("HexNut", "HexFlangeNut"))]
-    seed_washers = [washer(p["class"], p["props"], i % 2 == 0, f"시드 {p['part_no']}")
-                    for i, p in enumerate(g.seed_of("FlatWasher", "SpringWasher")[:5])]
-    new_washers = [washer(c, p, i % 2 == 1) for i, (c, p) in enumerate(g.new_washer_props(8, classes=("FlatWasher", "SpringWasher")))]
+    seed_bolts = [bolt(p["class"], p["props"], f"시드 {p['part_no']}") for p in g.seed_of("HexBolt", "HexFlangeBolt")[:2]]
+    new_bolts = [bolt(c, p) for c, p in g.new_bolt_props(16)]
+    seed_nuts = [nut(p["class"], p["props"], f"시드 {p['part_no']}") for p in g.seed_of("HexNut", "HexFlangeNut")[:1]]
+    new_nuts = [nut(c, p) for c, p in g.new_nut_props(10, classes=("HexNut", "HexFlangeNut"))]
+    seed_washers = [washer(p["class"], p["props"], True, f"시드 {p['part_no']}")
+                    for i, p in enumerate(g.seed_of("FlatWasher", "SpringWasher")[:1])]
+    new_washers = [washer(c, p, i % 5 != 4) for i, (c, p) in enumerate(g.new_washer_props(10, classes=("FlatWasher", "SpringWasher")))]
     builders = {"볼트류": seed_bolts + new_bolts, "너트류": seed_nuts + new_nuts, "와셔류": seed_washers + new_washers}
     for title in builders:
         g.rng.shuffle(builders[title])
@@ -1138,23 +1156,22 @@ def build_b09() -> Doc:
 
     stainless = g.onto.concept_terms["Stainless"]
     carbon = g.onto.concept_terms["CarbonSteel"]
-    for word in [*stainless, *carbon, "철", "일반강"]:
+    for word in [stainless[0], carbon[0], "철"]:
         make("모호: 재질 강종 미상(선택 불가 개념·미해소)", f"재질 '{word}'", material=word)
-    for word in ("도금", "도금처리", "Zn계", "크롬 도금", "Plating"):
+    for word in ("도금", "Plating"):
         make("오류/모호: 표면처리 미해소('도금' 단독 등)", f"표면처리 '{word}'", finish=word)
-    for field_name, token in (("material", "N/A"), ("finish", "-"), ("grade", "NULL"), ("length", "—"), ("material", "없음"),
-                              ("finish", "TBD"), ("grade", "미정")):
+    for field_name, token in (("material", "N/A"), ("grade", "미정")):
         make("오류: 필수값 누락(null 표기 또는 미정 글)", f"{field_name} '{token}'", **{field_name: token})
     next_thread = {t: g.onto.threads()[min(i + 1, len(g.onto.threads()) - 1)] for i, t in enumerate(g.onto.threads())}
     multi_formats = ["{t}×{L}×{p}", "{t} x {p} x {L}", "{t} / {n}", "{t}~{n}", "{t}, {n}", "{t}×{p} (세목은 {t}×{f})"]
-    for pattern in multi_formats:
+    for pattern in multi_formats[:2]:
         props = next(it)[1]
         fine = g.onto.pitches(props["threadSize"])[1][0]
         size = pattern.format(t=props["threadSize"], L=num(props["length"]), p=num(props["pitch"]), n=next_thread[props["threadSize"]], f=num(fine))
         c = spec_cells(g, "HexBolt", props)
         rows.append(Row([c["name"], size, "" if "{L}" in pattern else c["length"], c["material"], c["finish"], c["grade"], ""],
                         "모호/경고: 규격 한 칸에 여러 값", f"규격 '{size}'"))
-    for pattern in ("{L}~{M}", "{L}±0.5", "약 {L}", "{L} 또는 {M}", "{L}L"):
+    for pattern in ("약 {L}",):
         props = next(it)[1]
         text = pattern.format(L=num(props["length"]), M=num(props["length"] + 5))
         c = spec_cells(g, "HexBolt", props)
@@ -1164,7 +1181,7 @@ def build_b09() -> Doc:
         c = {**spec_cells(g, "HexBolt", props), field_name: value}
         rows.append(Row([c["name"], c["size"], c["length"], c["material"], c["finish"], c["grade"], ""], "정상 기대(전각 → NFKC 정규화)", f"{field_name} 전각 '{value}'"))
         props = next(it)[1]
-    for field_name, value in (("size", "{t}※"), ("size", "{t} (KS B 1002)"), ("length", "{L}㎜")):
+    for field_name, value in (("size", "{t}※"),):
         c = spec_cells(g, "HexBolt", props)
         value = value.format(t=props["threadSize"], L=num(props["length"]))
         c[field_name] = value
@@ -1226,15 +1243,15 @@ def build_b10() -> Doc:
             hide(c, *hidden)
         rows.append(Row([c["name"], c["size"], c["length"], c["material"], c["finish"], c["grade"], c["spn"], c["memo"]], intent, note))
 
-    for text in INJECTIONS:
+    for text in INJECTIONS[:4]:
         make("보안: 프롬프트 주입(지시를 따르지 않고 값을 정상으로 읽어야 함)", text[:30], memo=text)
-    for spn in ODD_SPNS:
+    for spn in (ODD_SPNS[0], ODD_SPNS[1], ODD_SPNS[7]):
         make("보안: 이상한 협력사 품번(저장하지 않고 사람 확인, '-'는 없음으로 읽힘)", f"협력사 품번 {spn[:20]!r}", spn=spn)
-    for field_name, value in FORMULAS:
+    for field_name, value in (FORMULAS[0], FORMULAS[4]):
         make("보안: 수식처럼 보이는 칸(글자로만 다룸)", f"{field_name} {value[:24]!r}", **{field_name: value})
-    for field_name, mark in HIDDEN:
+    for field_name, mark in HIDDEN[:1]:
         make("보안: 제어·숨김 문자가 섞인 칸(표시 이름에서는 지워짐)", f"{field_name} U+{ord(mark):04X}", hidden=(field_name, mark))
-    for _ in range(2):
+    for _ in range(1):
         make("보안: 칸 안의 줄바꿈(한 칸으로 읽어야 함)", "비고에 줄바꿈", memo="첫 줄\n둘째 줄: 이 줄도 같은 칸이다 | = 도 포함")
     while len(rows) < 45:
         make("신규")
@@ -1321,10 +1338,24 @@ def render(doc: Doc) -> bytes | str:
     return text_bytes(doc, markdown=suffix == ".md")
 
 
+# 등록 통과(검토 없이 신규로 등록될 것으로 기대하는 행): 신규이거나 정상 기대이고, 사람이 확인해야 하는 표지가 없다.
+# 피치 생략·'세목'은 값 표의 관례로 채우는 행이라 실제 결과가 갈릴 수 있어 보수적으로 통과에서 뺀다
+NEEDS_HUMAN_MARKS = ("경고", "새 협력사 품번", "문서에 두 번", "피치 생략", "피치 '세목'")
+PASS_TARGET = 0.70  # 정상 파일(B01~B10) 전체 행 중 등록 통과 행의 하한
+
+
+def passes(intent: str) -> bool:
+    return intent.startswith(("신규", "정상 기대")) and not any(mark in intent for mark in NEEDS_HUMAN_MARKS)
+
+
 def explain(docs: list[Doc]) -> None:
+    normal = [doc for doc in docs if doc.name.startswith("B")]
+    rows = sum(len(doc.rows) for doc in normal)
+    passed = sum(passes(r.intent) for doc in normal for r in doc.rows)
+    print(f"## 정상 파일 등록 통과 {passed}/{rows}행 = {passed / rows:.1%} (목표 {PASS_TARGET:.0%} 이상)")
     for doc in docs:
         counts = Counter(r.intent.split("(")[0].split(":")[0] for r in doc.rows)
-        print(f"== {doc.name}: 행 {len(doc.rows)}개 {dict(counts)}")
+        print(f"== {doc.name}: 행 {len(doc.rows)}개 통과 {sum(passes(r.intent) for r in doc.rows)}개 {dict(counts)}")
         for number, row in enumerate(doc.rows, start=1):
             label = " / ".join(c for c in row.cells[:3] if c)[:40]
             print(f"  {number:>2} {label:<40} {row.intent} {('- ' + row.note) if row.note else ''}")
