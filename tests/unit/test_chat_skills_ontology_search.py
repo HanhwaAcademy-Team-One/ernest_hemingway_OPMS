@@ -145,12 +145,12 @@ def test_search_exact_name_ranks_before_partial_and_reports_parent_children_and_
     result, source = run("ontology_search", {"term": "볼트"})
     table = rows(result, "일치한 클래스")
     # 부분 일치는 이름이 짧은 순이다. 손조임볼트·나비볼트가 늘었다(KAN-121)
-    assert [r["클래스 코드"] for r in table] == ["Bolt", "HandTightBolt", "WingBolt", "HexBolt", "HexFlangeBolt"]
-    assert [r["일치 방식"].split("(")[0] for r in table] == ["정확 일치", "부분 일치", "부분 일치", "부분 일치", "부분 일치"]
-    assert table[0]["상위 클래스"] == "체결 부품 (Fastener)" and table[0]["하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt)"
+    assert [r["클래스 코드"] for r in table] == ["Bolt", "HandTightBolt", "WingBolt", "HexBolt", "HexFlangeBolt", "SocketHeadBolt"]
+    assert [r["일치 방식"].split("(")[0] for r in table] == ["정확 일치", "부분 일치", "부분 일치", "부분 일치", "부분 일치", "부분 일치"]
+    assert table[0]["상위 클래스"] == "체결 부품 (Fastener)" and table[0]["하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt), 육각구멍붙이볼트 (SocketHeadBolt)"
     f = facts(result)
     assert f["Bolt 등록 부품 수"] == table[0]["등록 부품 수"] == 3 and f["Bolt 정의"] == "머리와 수나사부를 가진 체결 부품"
-    assert f["일치한 클래스 수"] == 5 and f["일치한 속성 수"] == 0 and f["일치한 개념 수"] == 0
+    assert f["일치한 클래스 수"] == 6 and f["일치한 속성 수"] == 0 and f["일치한 개념 수"] == 0
     assert source.called("classes") == [{}]
 
 
@@ -190,8 +190,8 @@ def test_search_groups_all_kinds_instead_of_ambiguous() -> None:
     assert result.outcome == "found"
     assert [t.title for t in result.tables] == ["일치한 클래스", "일치한 속성", "일치한 개념"]
     f = facts(result)
-    assert (f["일치한 클래스 수"], f["일치한 속성 수"], f["일치한 개념 수"]) == (5, 1, 1)
-    assert result.headline == "'볼트'와 관련된 항목은 클래스 5개, 속성 1개, 개념 1개예요."
+    assert (f["일치한 클래스 수"], f["일치한 속성 수"], f["일치한 개념 수"]) == (6, 1, 1)
+    assert result.headline == "'볼트'와 관련된 항목은 클래스 6개, 속성 1개, 개념 1개예요."
 
 
 def test_search_kinds_filter_limits_tables_counts_and_the_empty_reason() -> None:
@@ -236,9 +236,9 @@ def test_search_rows_are_capped_by_max_rows_and_the_next_page_has_the_rest() -> 
     assert [r["클래스 코드"] for r in rows(second, "일치한 클래스")] == ["WingBolt", "HexBolt"] and second.tables[0].truncated
     assert "클래스" not in fact_labels(second)  # 둘째 쪽에는 1순위 사실 줄을 다시 내지 않는다
     third, _ = run("ontology_search", {"term": "볼트", "page": 3}, max_rows=2)
-    assert [r["클래스 코드"] for r in rows(third, "일치한 클래스")] == ["HexFlangeBolt"] and not third.tables[0].truncated
+    assert [r["클래스 코드"] for r in rows(third, "일치한 클래스")] == ["HexFlangeBolt", "SocketHeadBolt"] and not third.tables[0].truncated
     beyond, _ = run("ontology_search", {"term": "볼트", "page": 4}, max_rows=2)
-    assert beyond.outcome == "empty" and "4쪽" in (beyond.reason or "") and "5건" in (beyond.reason or "")
+    assert beyond.outcome == "empty" and "4쪽" in (beyond.reason or "") and "6건" in (beyond.reason or "")
 
 
 def test_search_fact_lines_follow_the_preview_limit() -> None:

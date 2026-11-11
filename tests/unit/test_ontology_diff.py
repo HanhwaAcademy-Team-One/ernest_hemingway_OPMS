@@ -50,7 +50,7 @@ def test_canonical_unit_change_is_major(src: Path) -> None:
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["widthAcrossFlats"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["flangeDiameter"].__setitem__("canonical_unit", "cm"))
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["nutHeight"].__setitem__("canonical_unit", "cm"))
-    for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight", "wingSpan"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121)
+    for key in ("innerDiameter", "outerDiameter", "thickness", "freeHeight", "wingSpan", "socketSize"):  # 와셔 치수(KAN-115), 날개 폭(KAN-121), 육각구멍 크기(PDM 시연)
         edit_yaml(src / "properties.yaml", lambda d, k=key: d["properties"][k].__setitem__("canonical_unit", "cm"))
     diff = diff_compiled(BASE, compile_dir(src))
     assert diff.level == "major"
@@ -224,9 +224,10 @@ def test_codes_of() -> None:
     codes = codes_of(BASE)
     assert codes.classes == {"MechanicalPart", "Fastener", "Bolt", "HexBolt", "HexFlangeBolt", "Nut", "HexNut", "HexFlangeNut",
                              "Washer", "FlatWasher", "LockWasher", "SpringWasher",  # 와셔 계열(KAN-115)
-                             "HandTightBolt", "HandTightNut", "WingBolt", "WingNut", "ToothLockWasher"}  # KAN-121
-    # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126)
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 16
+                             "HandTightBolt", "HandTightNut", "WingBolt", "WingNut", "ToothLockWasher",  # KAN-121
+                             "SocketHeadBolt"}  # 소켓 헤드 캡 볼트(PDM 시연, 0.15.0)
+    # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126), socketSize(PDM 시연)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 17
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)

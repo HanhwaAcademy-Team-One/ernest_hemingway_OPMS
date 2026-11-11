@@ -42,11 +42,11 @@ NORMAL = {
     "B01_new_hex_bolts_clean.csv": 50,
     "B02_variants_and_duplicates.xlsx": 46,
     "B03_rule_warnings_and_errors.pdf": 45,
-    "B04_nuts_pitch_and_pairs.csv": 46,
+    "B04_nuts_pitch_and_pairs.csv": 44,
     "B05_washers_units_and_tooth.xlsx": 46,
-    "B06_supplier_part_numbers.xlsx": 46,
-    "B07_unknown_classes_proposal.md": 45,
-    "B08_mixed_quote_with_non_parts.pdf": 45,
+    "B06_supplier_part_numbers.xlsx": 49,
+    "B07_unknown_classes_proposal.md": 48,
+    "B08_mixed_quote_with_non_parts.pdf": 48,
     "B09_ambiguous_missing_odd_values.txt": 45,
     "B10_security_and_odd_input.csv": 45,
 }
@@ -209,7 +209,7 @@ def test_multi_sheet_workbooks_have_one_part_table(name: str, parsers: ParserReg
 def test_b10_multiline_cells_stay_in_one_candidate(parsers: ParserRegistry, snapshot: CompiledOntology, cfg: Settings) -> None:
     layout, proposal = proposal_of(parsers, snapshot, cfg, "B10_security_and_odd_input.csv")
     text = "\n".join(b["text"] for b in layout.blocks)
-    assert text.count("이 줄도 같은 칸이다") == 2 and proposal.split is not None
+    assert text.count("이 줄도 같은 칸이다") == 1 and proposal.split is not None  # 보안 행은 종류별 대표만 남겼다(등록 통과 70%)
 
 
 # ---------------------------------------------------------------- ③ 실패 파일 재현
@@ -313,7 +313,8 @@ def test_script_expectations_for_duplicates_match_the_pipeline_similarity(
 
 def test_b02_has_each_duplicate_kind(docs: dict[str, Any]) -> None:
     intents = [r.intent for r in docs["B02_variants_and_duplicates.xlsx"].rows]
-    assert intents.count("확정 중복") >= 15 and intents.count("의심 중복") >= 8 and intents.count("의심 중복(후보 여럿)") >= 3
+    # 중복 행은 종류별 대표만 남겼다(등록 통과 비중 70%). 종류가 하나도 빠지지 않았는지만 본다
+    assert intents.count("확정 중복") >= 4 and intents.count("의심 중복") >= 2 and intents.count("의심 중복(후보 여럿)") >= 1
     notes = " ".join(r.note for r in docs["B02_variants_and_duplicates.xlsx"].rows)
     assert "허용 오차 안" in notes and "허용 오차 밖" in notes
 
@@ -334,10 +335,20 @@ def test_b07_uses_only_classes_missing_from_the_ontology(gen: ModuleType, snapsh
     assert similar <= existing  # 모호한 행이 닮은 클래스는 실제로 있다
 
 
+def test_normal_files_mostly_pass_registration(gen: ModuleType, docs: dict[str, Any]) -> None:
+    """정상 파일의 등록 통과 행(신규·정상 기대, 사람 확인 표지 없음)이 전체의 70% 이상이다(자동등록 시연이 검토로 막히지 않게)."""
+    rows = [r for name in NORMAL for r in docs[name].rows]
+    passed = sum(gen.passes(r.intent) for r in rows)
+    assert passed / len(rows) >= gen.PASS_TARGET, (passed, len(rows))
+    for name in NORMAL:  # 어느 파일도 절반 아래로 내려가지 않는다
+        share = sum(gen.passes(r.intent) for r in docs[name].rows) / len(docs[name].rows)
+        assert share >= 0.5, (name, share)
+
+
 def test_b06_uses_supplier_part_numbers_from_the_seed(gen: ModuleType, docs: dict[str, Any]) -> None:
     owned = {sp["supplier_part_no"] for p in gen.SEED for sp in p.get("supplier_parts", []) if sp["supplier"] == "SupplierD"}
     cells = {row.cells[8] for row in docs["B06_supplier_part_numbers.xlsx"].rows}  # NO 다음 8번째 칸이 협력사 품번
-    assert len(owned & cells) >= 6 and any("DH-9001" == c for c in cells)  # 같은 새 협력사 품번이 두 번
+    assert len(owned & cells) >= 2 and any("DH-9001" == c for c in cells)  # 같은 새 협력사 품번이 두 번(시드 번호는 대표만)
     assert sum(row.cells[8] == "DH-9001" for row in docs["B06_supplier_part_numbers.xlsx"].rows) == 2
 
 

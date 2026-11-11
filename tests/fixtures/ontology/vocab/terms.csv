@@ -79,3 +79,11 @@ concept,LeftHand,역나사,ko
 concept,LeftHand,LH,en
 concept,LeftHand,Left hand,en
 concept,LeftHand,Left-hand thread,en
+class,SocketHeadBolt,육각구멍붙이볼트,ko
+class,SocketHeadBolt,소켓헤드볼트,ko
+class,SocketHeadBolt,소켓 헤드 캡 스크류,ko
+class,SocketHeadBolt,Socket head cap screw,en
+class,SocketHeadBolt,SOCKET HEAD CAP SCREW,en
+class,SocketHeadBolt,Socket head bolt,en
+property,socketSize,육각구멍 크기,ko
+property,socketSize,Hex socket size,en

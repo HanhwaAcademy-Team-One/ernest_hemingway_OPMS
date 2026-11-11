@@ -45,3 +45,7 @@ constraints:
     freeHeight:       {required: false}
   ToothLockWasher:
     toothType:        {required: true}
+  # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
+  SocketHeadBolt:
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}

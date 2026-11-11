@@ -48,11 +48,11 @@ def test_property_specs_put_key_properties_first_and_list_allowed_concepts() -> 
 
 
 def test_class_navigation() -> None:
-    assert BASE.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "WingBolt"]  # 손조임·나비(KAN-121)
+    assert BASE.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketHeadBolt", "WingBolt"]  # 손조임·나비(KAN-121), 소켓 헤드(PDM 시연)
     assert BASE.family_root("HexFlangeBolt") == "Bolt"
     assert BASE.is_leaf("HexBolt") and not BASE.is_leaf("Bolt") and not BASE.is_leaf("Nope")
     assert [c["class_code"] for c in BASE.leaf_classes()] == ["FlatWasher", "HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut",
-                                                            "SpringWasher", "ToothLockWasher", "WingBolt", "WingNut"]
+                                                            "SocketHeadBolt", "SpringWasher", "ToothLockWasher", "WingBolt", "WingNut"]
     assert BASE.descendants("Nut") == ["Nut", "HandTightNut", "HexFlangeNut", "HexNut",
                                        "WingNut"] and BASE.family_root("HexNut") == "Nut"
     assert BASE.family_root("ToothLockWasher") == "ToothLockWasher"  # 톱니 종류까지 비교하는 자기 계열(KAN-121)
@@ -62,7 +62,7 @@ def test_class_navigation() -> None:
     info = BASE.class_info("HexBolt")
     assert info is not None and info["path_labels"] == ["기계 부품", "체결 부품", "볼트", "육각볼트"]
     assert BASE.class_info("Nope") is None
-    assert BASE.sibling_markers("HexBolt") == ["flangeDiameter"]
+    assert BASE.sibling_markers("HexBolt") == ["flangeDiameter", "socketSize"]  # 소켓 헤드 캡 볼트(PDM 시연)가 형제로 늘었다
 
 
 def test_key_properties_and_blocking_key() -> None:
@@ -235,7 +235,7 @@ def test_new_class_needs_no_code_change(tmp_path: Path) -> None:
     assert {s["prop_key"] for s in compiled.property_specs("SocketBolt") if s["required"]} == {
         "threadSize", "length", "material", "surfaceTreatment", "strengthGrade", "pitch", "threadDirection"}
     assert "렌치볼트" in compiled.classes["SocketBolt"].terms
-    assert compiled.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketBolt", "WingBolt"]
+    assert compiled.descendants("Bolt") == ["Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketBolt", "SocketHeadBolt", "WingBolt"]
 
 
 # ---------------------------------------------------------------- FileOntologySource
