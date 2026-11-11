@@ -14,10 +14,11 @@ from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from registry.agent_review import AGENT_REASONS
 from registry.chat import form
 from registry.chat.period import DateRange, format_local, parse_utc
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
-from registry.chat.skills.common import SOURCE_PAGE_SIZE_MAX, Draft, ReadSkill, page_size, pick_class, resolve_ref
+from registry.chat.skills.common import SOURCE_PAGE_SIZE_MAX, Draft, ReadSkill, match_property, page_size, pick_class, resolve_ref
 from registry.chat.skills.labels import (
     ACTION_LABELS, AGENT_VERDICT_LABELS, DOC_FILTER_LABELS, DOC_STATUS_LABELS, DUPLICATE_VERDICT_LABELS, ISSUE_STAGE_LABELS, LEVEL_LABELS,
     PLAN_STATE_LABELS, QUEUE_GROUP_LABELS, QUEUE_TAB_LABELS, SPLIT_ALLOWED_LABELS, SPLIT_DECISION_LABELS, SPLIT_RECOMMENDED_LABELS,
@@ -26,8 +27,8 @@ from registry.chat.skills.labels import (
 from registry.chat.skills.links import add_filtered_link, build_query
 from registry.chat.skills.when import DocumentScan, PeriodArgs, range_of, scan_documents
 from registry.contracts import (
-    CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, IssueView, QueueGroup, QueueOrder, QueueTab,
-    ReviewQueueCounts, ReviewQueueQuery, SplitOptionView, SplitProposalView,
+    CHAT_ID_MAX, PAGE_MAX, QUEUE_TAB_GROUPS, AgentVerdict, ChatScalar, ChatWarning, DocStatus, DocumentView, DraftView, IssueView, QueueGroup, QueueOrder, QueueTab,
+    DuplicatePreview, ReviewQueueCounts, ReviewQueueQuery, ReviewReasons, SplitOptionView, SplitProposalView,
 )
 
 APPROVABLE_WORD = "승인 가능"  # 묶음 이름이 이미 승인 가능이면 같은 말을 다시 붙이지 않는다(QUEUE_GROUP_LABELS의 approvable)
@@ -85,6 +86,10 @@ class ReviewQueueArgs(BaseModel):
         default_factory=list, max_length=len(get_args(ProposalFilter)),
         description="온톨로지 제안 상태가 이 중 하나인 건은 뺀다. 값 뜻은 proposal_include와 같다. '제안 검토 대기가 아닌·제안 판단 대기 제외' = [ready]. "
                     "같은 값이 proposal_include에도 있으면 제외가 이긴다. 비우면 조건 없음.")
+    agent: AgentVerdict | None = Field(default=None, description="에이전트 판정이 이것인 건만. agent_approved=에이전트 승인, needs_human=사람 검토 필요.")
+    agent_reason: str | None = Field(
+        default=None, min_length=1, max_length=CHAT_ID_MAX,
+        description="에이전트가 사람 검토로 넘긴 사유(코드). '확정 중복 없이 의심 중'이면 suspected_only.")
     has_duplicate_candidates: bool | None = Field(
         default=None, description="true=중복 후보(기존 품번과 겹침)가 있는 건만, false=중복 후보가 없는 건만. 생략하면 무시.")
     has_blocking_errors: bool | None = Field(
@@ -102,7 +107,7 @@ class ReviewQueueArgs(BaseModel):
     def _dedupe(cls, values: list[Any]) -> list[Any]:
         return _unique(values)
 
-    @field_validator("filename_contains")
+    @field_validator("filename_contains", "agent_reason")
     @classmethod
     def _not_blank(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
@@ -127,10 +132,13 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
                 return picked
             code = picked
         draft = Draft(ctx, "registry_state", "review_queue", "검토 대기")
-        cond = _describe(args)
+        agent_codes = _agent_reason_codes(args.agent_reason)
+        if args.agent_reason and not agent_codes:
+            return draft.finish("empty", f"에이전트 사유 '{args.agent_reason.strip()}'을(를) 찾지 못했어요. 알려진 사유: {_known_agent_reasons()}")
+        cond = _describe(args, agent_codes)
         if _proposal_conflict(args):
             return draft.finish("empty", f"{cond}: 제안 상태의 포함 조건이 제외 조건과 모두 겹쳐 맞는 검토 건이 없어요. 조건을 바꿔 다시 물어보세요.")
-        plan = _plan(args, code)
+        plan = _plan(args, code, agent_codes)
         size = page_size(ctx)
         read = _read_filtered(ctx, plan, args.page, size) if plan.rows.active else _read_plain(ctx, plan, args.page, size)
         if read.matched == 0:
@@ -139,7 +147,8 @@ class ReviewQueueSkill(ReadSkill[ReviewQueueArgs]):
         if not read.items:
             return draft.finish("empty", f"{read.page}쪽에는 검토 건이 없어요(조건에 맞는 {_matched_text(read)}, 쪽당 {read.size}건). 앞쪽 번호로 다시 물어보세요.")
         _queue_facts(draft, read, None if cond == NO_CONDITION else cond)
-        draft.table("검토 대기 목록", ["검토 번호", "파일명", "묶음", "승인 가능", "차단 오류 수", "저장분 수", "사유", "중복 후보", "업로드 시각", "업로드 시각(현지)"],
+        draft.table("검토 대기 목록", ["검토 번호", "파일명", "묶음", "승인 가능", "차단 오류 수", "저장분 수", "사유", "중복 후보", "업로드 시각", "업로드 시각(현지)",
+                                   "에이전트 판정", "에이전트 사유", "닮은 품번 점수", "에이전트 근거"],
                     [_queue_row(d, ctx) for d in read.items], more=read.more)
         for doc in read.items:
             draft.ref("review", doc.review_id)
@@ -190,7 +199,18 @@ def _filtered_queue_link(draft: Draft, plan: _QueuePlan, query: dict[str, str]) 
     add_filtered_link(draft, "review_queue", " · ".join(parts) + QUEUE_FILTER_SUFFIX, query)
 
 
-def _describe(args: ReviewQueueArgs) -> str:
+def _agent_reason_codes(text: str | None) -> frozenset[str]:
+    """에이전트 사유 인자를 사유 코드표(AGENT_REASONS)의 코드로 푼다. 코드나 문구(공백 무시, 일부 포함)가 맞는 코드 전부. 없으면 빈 집합."""
+    if text is None:
+        return frozenset()
+    return frozenset(code for code, _ in match_property(list(AGENT_REASONS.items()), text, lambda i: i[0], lambda i: i[1]))
+
+
+def _known_agent_reasons() -> str:
+    return ", ".join(f"{code}({label})" for code, label in AGENT_REASONS.items())
+
+
+def _describe(args: ReviewQueueArgs, agent_codes: frozenset[str] = frozenset()) -> str:
     """적용한 조건을 사람이 읽는 한 줄로(예: '클래스 지정 필요 · 제안 판단 대기 제외')."""
     parts: list[str] = []
     groups = _unique([*([args.group] if args.group else []), *args.groups])
@@ -198,6 +218,10 @@ def _describe(args: ReviewQueueArgs) -> str:
         parts.append(" 또는 ".join(label_of(QUEUE_GROUP_LABELS, g) for g in groups))
     if args.class_code:
         parts.append(f"클래스 '{args.class_code}'")
+    if args.agent:
+        parts.append(f"에이전트 판정 {label_of(AGENT_VERDICT_LABELS, args.agent)}")
+    if agent_codes:
+        parts.append("에이전트 사유 " + " 또는 ".join(AGENT_REASONS[c] for c in AGENT_REASONS if c in agent_codes))
     if args.proposal_include:
         parts.append("제안 " + " 또는 ".join(label_of(PROPOSAL_FILTER_LABELS, s) for s in args.proposal_include))
     if args.proposal_exclude:
@@ -226,16 +250,18 @@ class _RowFilter:
     blocking: bool | None = None
     pending: bool | None = None
     name: str | None = None  # casefold한 파일명 조각
+    agent: str | None = None  # 에이전트 판정(verdict)
+    agent_reasons: frozenset[str] = frozenset()  # 에이전트 사유 코드(하나라도 있으면 맞다)
 
     @property
     def active(self) -> bool:
-        return bool(self.groups or self.proposal_include or self.proposal_exclude or self.name) or any(
+        return bool(self.groups or self.proposal_include or self.proposal_exclude or self.name or self.agent or self.agent_reasons) or any(
             flag is not None for flag in (self.duplicates, self.blocking, self.pending))
 
     @property
     def needs_reasons(self) -> bool:
-        """묶음·중복·차단·저장분은 서버가 계산한 review_reasons로만 알 수 있다."""
-        return bool(self.groups) or any(flag is not None for flag in (self.duplicates, self.blocking, self.pending))
+        """묶음·중복·차단·저장분·에이전트 판정은 서버가 계산한 review_reasons로만 알 수 있다."""
+        return bool(self.groups or self.agent or self.agent_reasons) or any(flag is not None for flag in (self.duplicates, self.blocking, self.pending))
 
     def matches(self, doc: DocumentView) -> bool | None:
         """조건에 맞으면 True, 아니면 False. 판단에 필요한 서버 값(review_reasons)이 없으면 None(맞는다고 추측하지 않는다)."""
@@ -253,6 +279,14 @@ class _RowFilter:
             return None
         if self.groups and r.group not in self.groups:
             return False
+        if self.agent or self.agent_reasons:
+            verdict = r.agent_assessment
+            if verdict is None:  # 서버가 에이전트 판정을 싣지 않은 건은 맞는지 알 수 없다(맞는다고 추측하지 않는다)
+                return None
+            if self.agent and verdict.verdict != self.agent:
+                return False
+            if self.agent_reasons and not self.agent_reasons & {reason.code for reason in verdict.reasons}:
+                return False
         checks = ((self.duplicates, r.duplicate_count), (self.blocking, r.blocker_count), (self.pending, r.pending_edit_count))
         return all(flag is None or (count > 0) == flag for flag, count in checks)
 
@@ -268,7 +302,7 @@ class _QueuePlan:
     order: QueueOrder | None = None  # 정렬(None이면 서버 기본인 오래된 순)
 
 
-def _plan(args: ReviewQueueArgs, class_code: str | None) -> _QueuePlan:
+def _plan(args: ReviewQueueArgs, class_code: str | None, agent_codes: frozenset[str] = frozenset()) -> _QueuePlan:
     """묶음이 하나(또는 한 탭의 묶음 전부)면 서버가 거르고, 나머지 조건은 행마다 코드가 거른다."""
     wanted = _unique([*([args.group] if args.group else []), *args.groups])
     tab: QueueTab = "all"
@@ -285,7 +319,7 @@ def _plan(args: ReviewQueueArgs, class_code: str | None) -> _QueuePlan:
         groups=in_code, proposal_include=frozenset(args.proposal_include) - frozenset(args.proposal_exclude),
         proposal_exclude=frozenset(args.proposal_exclude), duplicates=args.has_duplicate_candidates,
         blocking=args.has_blocking_errors, pending=args.has_pending_edits,
-        name=args.filename_contains.strip().casefold() if args.filename_contains else None)
+        name=args.filename_contains.strip().casefold() if args.filename_contains else None, agent=args.agent, agent_reasons=agent_codes)
     return _QueuePlan(tab=tab, group=group, class_code=class_code, rows=rows, order=args.order)
 
 
@@ -403,11 +437,14 @@ def _queue_facts(draft: Draft, read: _QueueRead, cond: str | None) -> None:
 def _queue_row(doc: DocumentView, ctx: SkillContext) -> list[ChatScalar]:
     r = doc.review_reasons
     top = r.top_duplicate if r else None
+    a = r.agent_assessment if r else None
     return [doc.review_no, doc.filename, label_of(QUEUE_GROUP_LABELS, r.group) if r else "-", yes_no(r.approvable) if r else "-",
             r.blocker_count if r else "-", r.pending_edit_count if r else "-",
             (", ".join(item.label for item in r.reasons) if r and r.reasons else "-"),
             f"{top.part_no} {label_of(DUPLICATE_VERDICT_LABELS, top.verdict)}" if top else "-", doc.uploaded_at,
-            format_local(doc.uploaded_at, ctx.now(), ctx.timezone)]
+            format_local(doc.uploaded_at, ctx.now(), ctx.timezone),
+            label_of(AGENT_VERDICT_LABELS, a.verdict) if a else "-", ", ".join(x.label for x in a.reasons) if a and a.reasons else "-",
+            f"{top.score:.2f}" if top else "-", " / ".join(a.basis) if a and a.basis else "-"]
 
 
 # ---- 상세 양식(KAN-130 S13): 값은 위 facts·표에서 코드가 옮긴 것뿐이다. 중요한 것부터: 목록 -> 조건 -> 묶음별 건수 -> 조회 범위
@@ -436,19 +473,52 @@ def count_lines(counts: ReviewQueueCounts) -> list[str]:
     return lines
 
 
+def reason_labels(r: ReviewReasons) -> list[str]:
+    """검토 사유의 서버 값: 에이전트가 사람 검토로 넘긴 사유 라벨(에이전트 사유) + 대표 이슈 라벨(등급). 그대로 옮긴다."""
+    agent = [x.label for x in r.agent_assessment.reasons if x.kind == "agent"] if r.agent_assessment is not None else []
+    return [*agent, *(f"{i.label}({label_of(LEVEL_LABELS, i.level)})" for i in r.reasons)]
+
+
+def similar_text(top: DuplicatePreview) -> str:
+    """가장 닮은 기존 품번: `P-00000000001 (점수 1.00 · 중복 의심)`. 점수는 소수 둘째 자리(표의 `닮은 품번 점수`와 같다)."""
+    return f"{top.part_no} (점수 {top.score:.2f} · {label_of(DUPLICATE_VERDICT_LABELS, top.verdict)})"
+
+
 def _queue_item(doc: DocumentView, ctx: SkillContext) -> str:
-    """검토 번호 줄 + 설명 줄(파일명·묶음·승인 가능·차단 오류·저장분·사유·중복 후보·업로드 시각). 서버의 review_reasons를 그대로 옮긴다."""
-    r = doc.review_reasons
-    parts = [form.one_line(doc.filename, ctx.quote_max_chars)]
+    """검토 번호 줄 + 설명 줄 둘: ① 파일명·묶음·승인 가능·차단 오류·저장분·업로드 시각 ② 검토 사유·닮은 품번·에이전트 근거. 서버의 review_reasons를 그대로 옮긴다."""
+    r, chars = doc.review_reasons, ctx.quote_max_chars
+    first = [form.one_line(doc.filename, chars)]
+    second: list[str] = []
     if r is not None:
         group = label_of(QUEUE_GROUP_LABELS, r.group)
-        parts += [group, APPROVABLE_WORD if r.approvable and group != APPROVABLE_WORD else ""]
-        parts += [f"차단 오류 {r.blocker_count}건" if r.blocker_count else "", f"저장분 {r.pending_edit_count}건" if r.pending_edit_count else ""]
-        parts.append(form.one_line(", ".join(item.label for item in r.reasons), ctx.quote_max_chars))
-        if r.top_duplicate is not None:
-            parts.append(f"중복 {r.top_duplicate.part_no} {label_of(DUPLICATE_VERDICT_LABELS, r.top_duplicate.verdict)}")
-    parts.append(f"업로드 {format_local(doc.uploaded_at, ctx.now(), ctx.timezone)}")
-    return form.item(doc.review_no, parts)
+        first += [group, APPROVABLE_WORD if r.approvable and group != APPROVABLE_WORD else ""]
+        first += [f"차단 오류 {r.blocker_count}건" if r.blocker_count else "", f"저장분 {r.pending_edit_count}건" if r.pending_edit_count else ""]
+        why = form.one_line(", ".join(reason_labels(r)), chars)
+        second = [f"검토 사유 {why}" if why else "", f"닮은 품번 {similar_text(r.top_duplicate)}" if r.top_duplicate is not None else ""]
+        if r.agent_assessment is not None and r.agent_assessment.basis:
+            second.append(f"근거 {form.one_line(' / '.join(r.agent_assessment.basis), chars)}")
+    first.append(f"업로드 {format_local(doc.uploaded_at, ctx.now(), ctx.timezone)}")
+    lines = [form.describe(first), form.describe(second)]
+    return "\n".join([form.one_line(doc.review_no), *(line for line in lines if line)])
+
+
+def _agent_block(draft: Draft, ctx: SkillContext, items: Sequence[DocumentView], complete_page: bool) -> str:
+    """`에이전트 판정`: 보인 건의 판정별 건수와 사유 라벨별 건수(서버 값을 센 것). 판정이 실린 건이 없으면 섹션이 없다.
+    쪽이 조건에 맞는 건 전부가 아니면 제목에 이 쪽 기준임을 밝힌다."""
+    assessed = [d.review_reasons.agent_assessment for d in items if d.review_reasons is not None and d.review_reasons.agent_assessment is not None]
+    if not assessed:
+        return ""
+    verdicts = Counter(a.verdict for a in assessed)
+    reasons = Counter(x.label for a in assessed for x in a.reasons)
+    verdict_text = " · ".join(f"{label} {verdicts[v]}건" for v, label in AGENT_VERDICT_LABELS.items() if verdicts[v])
+    ranked = sorted(reasons.items(), key=lambda item: -item[1])  # 안정 정렬: 같은 건수는 처음 나온 순서
+    shown, rest = form.shown_and_rest([f"{label} {count}건" for label, count in ranked], shown_limit(ctx))
+    rest_fact(draft, "목록에서 줄인 에이전트 사유 수", rest)
+    draft.fact("에이전트 판정별 건수", verdict_text)
+    if reasons:
+        draft.fact("에이전트 사유별 건수", " · ".join(f"{label} {count}건" for label, count in ranked))
+    lines = [*form.bullets([verdict_text, *shown]), *([form.more(rest)] if rest else [])]
+    return form.section("에이전트 판정" if complete_page else f"에이전트 판정 (이 쪽 {len(assessed)}건 기준)", lines)
 
 
 def _queue_form(draft: Draft, ctx: SkillContext, read: _QueueRead, cond: str) -> list[str]:
@@ -460,7 +530,7 @@ def _queue_form(draft: Draft, ctx: SkillContext, read: _QueueRead, cond: str) ->
         items.append(form.more(rest))
     elif rest:
         items.append(form.more_at_least(rest))
-    blocks = [form.section(title, items)]
+    blocks = [form.section(title, items), _agent_block(draft, ctx, read.items, read.complete and len(read.items) == read.matched)]
     if cond != NO_CONDITION:
         blocks.append(form.section("조건", form.bullets([cond])))
     blocks.append(form.section("묶음별 건수", form.bullets(count_lines(read.counts))))
@@ -552,6 +622,12 @@ def _decision_facts(draft: Draft, d: DraftView) -> None:
         draft.fact("에이전트 판정", label_of(AGENT_VERDICT_LABELS, assessment.verdict))
         if assessment.reasons:
             draft.fact("사람 검토 사유", ", ".join(r.label for r in assessment.reasons))
+        if assessment.basis:
+            draft.fact("에이전트 판정 근거", " / ".join(assessment.basis))
+        if assessment.link_to:
+            draft.fact("에이전트가 연결하려는 기존 품번", assessment.link_to)
+    if reasons is not None and reasons.reasons:
+        draft.fact("검토 사유(대표 이슈)", ", ".join(f"{i.label}({label_of(LEVEL_LABELS, i.level)}) {i.count}건" for i in reasons.reasons))
 
 
 def _blocker_table(draft: Draft, d: DraftView) -> None:
@@ -613,10 +689,26 @@ def _approval_lines(d: DraftView, limit: int, max_chars: int | None, draft: Draf
         lines.append("중복 다시 확인: 가능")
     if d.pending_edits:
         lines.append(f"반영 전 저장분 {len(d.pending_edits)}건" + ("(오래돼 다시 확인이 필요해요)" if d.pending_edits_stale else ""))
-    if d.agent_assessment is not None:
-        lines.append(f"에이전트 판정: {label_of(AGENT_VERDICT_LABELS, d.agent_assessment.verdict)}")
     lines.append(f"승인 차단 사유 {len(d.approve_blockers)}건" if d.approve_blockers else "승인 차단 사유 없음")
     return [*form.bullets(lines), *blocker_lines(d, limit, max_chars, draft)]
+
+
+def _agent_lines(d: DraftView, max_chars: int | None) -> list[str]:
+    """`에이전트 판정`: 서버가 결정적 규칙으로 낸 판정·사유·근거 문장(그대로 인용, 한 줄로 정리)과 연결하려는 기존 품번."""
+    a = d.agent_assessment
+    if a is None:
+        return []
+    lines = [f"판정: {label_of(AGENT_VERDICT_LABELS, a.verdict)}", *(f"사유: {x.label}" for x in a.reasons),
+             *(f"근거: {form.one_line(b, max_chars)}" for b in a.basis)]
+    return form.bullets([*lines, *([f"연결할 기존 품번: {a.link_to}"] if a.link_to else [])])
+
+
+def _reason_lines(d: DraftView) -> list[str]:
+    """`검토 사유`: 서버가 센 대표 이슈(등록부의 짧은 이름 · 등급 · 속성 수). 이슈 하나하나는 `이슈` 섹션이다."""
+    r = d.document.review_reasons
+    if r is None:
+        return []
+    return form.bullets(form.describe([i.label, label_of(LEVEL_LABELS, i.level), f"{i.count}건"]) for i in r.reasons)
 
 
 def _duplicate_items(d: DraftView, limit: int, max_chars: int | None, draft: Draft) -> list[str]:
@@ -636,6 +728,8 @@ def _review_form(draft: Draft, ctx: SkillContext, d: DraftView) -> list[str]:
                                f"후보 {doc.candidate.candidate_no}/{doc.candidate.candidate_count}" if doc.candidate is not None else ""])]
     blocks = [form.section(f"{d.review_no} · {form.one_line(doc.filename, chars)}", identity),
               form.section("승인할 수 있나요", _approval_lines(d, limit, chars, draft)),
+              form.section("에이전트 판정", _agent_lines(d, chars)),
+              form.section("검토 사유", _reason_lines(d)),
               issue_section(draft, d.issues, limit, chars) if d.issues else "",
               form.section(form.count_title("중복 후보", len(d.duplicates)), _duplicate_items(d, limit, chars, draft))]
     return [b for b in blocks if b]

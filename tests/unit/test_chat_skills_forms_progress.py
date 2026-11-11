@@ -38,6 +38,11 @@ def titles(result: Any) -> list[str]:
     return [block.splitlines()[0] for block in result.detail]
 
 
+def block(result: Any, title_start: str) -> str:
+    """제목이 title_start로 시작하는 블록(없으면 실패)."""
+    return next(b for b in result.detail if b.startswith(title_start))
+
+
 def queue_doc(n: int, **changes: Any) -> DocumentView:
     base: DocumentView = example("DocumentView.spec03_in_review")
     return base.model_copy(update={"doc_id": f"01JD{n:022d}", "doc_no": f"doc-{n:04d}", "review_id": f"01JR{n:022d}", "review_no": f"rv-{n:04d}",
@@ -52,16 +57,20 @@ def test_queue_form_lists_items_then_counts_by_group() -> None:
     check_form(result)
     assert_detail_grounded(result, "검토 대기 알려줘")
     assert result.detail[0] == (
-        "■ 검토 대기 (2건)\nrv-0003\nspec_03_bom_sts.txt · 오류 해결 필요 · 차단 오류 2건 · 개념 미확정, 필수 값 없음, 모호한 값 · 중복 P-00000000001 중복 의심 · 업로드 10-30 10:00\n"
-        "rv-0005\nspec_05_supplier_known.xlsx · 기존 품번 연결 필요 · 승인 가능 · 같은 부품 확정 · 중복 P-00000000001 확정 중복 · 업로드 10-30 11:00")
-    assert result.detail[1] == "■ 묶음별 건수\n• 전체 2건 (승인 가능 탭 1건 · 조치 필요 탭 1건)\n• 오류 해결 필요 1건\n• 기존 품번 연결 필요 1건\n• 재확인 필요 1건"
-    assert titles(result) == ["■ 검토 대기 (2건)", "■ 묶음별 건수"]  # 조건이 없으면 조건 섹션이 없다
+        "■ 검토 대기 (2건)\nrv-0003\nspec_03_bom_sts.txt · 오류 해결 필요 · 차단 오류 2건 · 업로드 10-30 10:00\n"
+        "검토 사유 확정 중복 없이 의심 중복만 있음, 개념 미확정(오류), 필수 값 없음(오류), 모호한 값(경고) · 닮은 품번 P-00000000001 (점수 1.00 · 중복 의심)\n"
+        "rv-0005\nspec_05_supplier_known.xlsx · 기존 품번 연결 필요 · 승인 가능 · 업로드 10-30 11:00\n"
+        "검토 사유 협력사 품번 근거(이번 범위 밖), 같은 부품 확정(경고) · 닮은 품번 P-00000000001 (점수 1.00 · 확정 중복)")
+    assert result.detail[1] == ("■ 에이전트 판정\n• 사람 검토 필요 2건\n• 값 모호 1건\n• 개념 미해소 1건\n• 필수값 누락 1건\n"
+                                "• 확정 중복 없이 의심 중복만 있음 1건\n• 협력사 품번 근거(이번 범위 밖) 1건")
+    assert result.detail[2] == "■ 묶음별 건수\n• 전체 2건 (승인 가능 탭 1건 · 조치 필요 탭 1건)\n• 오류 해결 필요 1건\n• 기존 품번 연결 필요 1건\n• 재확인 필요 1건"
+    assert titles(result) == ["■ 검토 대기 (2건)", "■ 에이전트 판정", "■ 묶음별 건수"]  # 조건이 없으면 조건 섹션이 없다
 
 
 def test_queue_form_reuses_the_condition_sentence() -> None:
     result = run("review_queue", {"group": "blocked", "proposal_exclude": ["ready"]})
     check_form(result)
-    assert result.detail[1] == "■ 조건\n• 오류 해결 필요 · 제안 판단 대기 제외"
+    assert block(result, "■ 조건") == "■ 조건\n• 오류 해결 필요 · 제안 판단 대기 제외"
     assert facts(result)["적용한 조건"] == "오류 해결 필요 · 제안 판단 대기 제외"
     assert_detail_grounded(result, "")
 
@@ -119,13 +128,15 @@ def test_review_detail_form_is_identity_approval_issues_and_duplicates() -> None
     result = run("review_detail", {"review_ref": "rv-0003"})
     check_form(result)
     assert_detail_grounded(result, "rv-0003 승인할 수 있어?")
-    assert titles(result) == ["■ rv-0003 · spec_03_bom_sts.txt", "■ 승인할 수 있나요", "■ 이슈 (오류 2건 · 경고 1건)", "■ 중복 후보 (2건)"]
+    assert titles(result) == ["■ rv-0003 · spec_03_bom_sts.txt", "■ 승인할 수 있나요", "■ 에이전트 판정", "■ 이슈 (오류 2건 · 경고 1건)", "■ 중복 후보 (2건)"]
     assert result.detail[0] == "■ rv-0003 · spec_03_bom_sts.txt\n문서 doc-0003 · 상태 검토 대기 · 현재 단계 담당자 검토\n분류 육각볼트 (HexBolt) · 검토 라운드 1 · 온톨로지 버전 0.3.0"
-    assert result.detail[1] == ("■ 승인할 수 있나요\n• 허용 조치: 승인, 수정, 클래스 지정, 반려\n• 중복 다시 확인: 가능\n• 반영 전 저장분 1건\n• 에이전트 판정: 사람 검토 필요\n"
+    assert result.detail[1] == ("■ 승인할 수 있나요\n• 허용 조치: 승인, 수정, 클래스 지정, 반려\n• 중복 다시 확인: 가능\n• 반영 전 저장분 1건\n"
                                 "• 승인 차단 사유 2건\n• unresolved_concept:material: 재질을 개념 코드로 정하지 못했다(원문 STS)\n"
                                 "• missing_required:strengthGrade: 필수 속성 강도 등급의 값이 없다")
-    assert result.detail[2].splitlines()[1] == "• 오류 · 검증 · unresolved_concept:material · 재질을 개념 코드로 정하지 못했다(원문 STS)"  # 오류가 앞
-    assert result.detail[3] == ("■ 중복 후보 (2건)\nP-00000000001\n육각볼트 M8 30mm SUS304 아연도금 · 중복 의심 · 점수 1.0 · 핵심 속성으로 찾음\n"
+    assert result.detail[2] == ("■ 에이전트 판정\n• 판정: 사람 검토 필요\n• 사유: 값 모호\n• 사유: 개념 미해소\n• 사유: 필수값 누락\n"
+                                "• 사유: 확정 중복 없이 의심 중복만 있음")
+    assert result.detail[3].splitlines()[1] == "• 오류 · 검증 · unresolved_concept:material · 재질을 개념 코드로 정하지 못했다(원문 STS)"  # 오류가 앞
+    assert result.detail[4] == ("■ 중복 후보 (2건)\nP-00000000001\n육각볼트 M8 30mm SUS304 아연도금 · 중복 의심 · 점수 1.0 · 핵심 속성으로 찾음\n"
                                 "P-00000000003\n육각플랜지볼트 M8 25mm SUS304 아연도금 · 중복 의심 · 점수 0.75 · 핵심 속성으로 찾음")
 
 
@@ -138,7 +149,7 @@ def test_review_detail_approval_lines_are_the_server_values() -> None:
     result = run("review_detail", {"review_ref": "rv-0003"}, demo_source(review_details={ok.review_id: ok}))
     assert result.detail[1].splitlines()[:3] == ["■ 승인할 수 있나요", "• 승인 가능 여부: 예", "• 검토 대기 묶음: 기존 품번 연결 필요"]
     assert result.detail[1].splitlines()[-1] == "• 승인 차단 사유 없음"
-    assert titles(result) == ["■ rv-0003 · spec_03_bom_sts.txt", "■ 승인할 수 있나요"]  # 이슈·중복 후보가 없으면 그 섹션이 없다
+    assert titles(result) == ["■ rv-0003 · spec_03_bom_sts.txt", "■ 승인할 수 있나요", "■ 에이전트 판정", "■ 검토 사유"]  # 이슈·중복 후보가 없으면 그 섹션이 없다
     check_form(result)
     assert_detail_grounded(result, "")
 
@@ -162,7 +173,7 @@ def test_review_detail_survives_untrusted_issue_messages() -> None:
     evil = base.model_copy(update={"issues": [base.issues[1].model_copy(update={"message": BAD_TEXT})], "approve_blockers": []})
     result = run("review_detail", {"review_ref": "rv-0003"}, demo_source(review_details={evil.review_id: evil}))
     check_form(result)
-    assert any("나쁜 ■ 가짜 제목 • 가짜 글머리.txt" in line for line in result.detail[2].splitlines())
+    assert any("나쁜 ■ 가짜 제목 • 가짜 글머리.txt" in line for line in block(result, "■ 이슈").splitlines())
 
 
 def test_review_detail_form_is_only_for_found_results() -> None:
