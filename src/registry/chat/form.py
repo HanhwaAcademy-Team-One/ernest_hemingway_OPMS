@@ -15,6 +15,7 @@ LLM은 부르지 않는다. 그래서 이 모듈의 함수는 값을 만들지 �
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import TypeVar
 
 from registry import text_safety
 from registry.chat.tidy import BULLET
@@ -25,6 +26,7 @@ BLOCK_BREAK = "\n\n"  # 블록 사이의 빈 줄 하나
 CUT_NOTE = "… 나머지는 화면에서 확인해 주세요."  # 상한을 넘어 블록을 뺐을 때의 마지막 줄(코드 문장 상수)
 ELLIPSIS = "…"
 MARKERS = "■•"  # 줄 머리에서 지우는 문법 기호
+T = TypeVar("T")
 
 
 def one_line(text: str, max_chars: int | None = None) -> str:
@@ -89,6 +91,17 @@ def more(count: int) -> str:
     return f"외 {count}건"
 
 
+def more_at_least(count: int) -> str:
+    """일부만 훑어 나머지 수를 다 알 수 없을 때의 줄임 줄: `외 N건 이상`(N은 지금까지 센 값)."""
+    return f"{more(count)} 이상"
+
+
+def shown_and_rest(items: Sequence[T], limit: int, total: int | None = None) -> tuple[list[T], int]:
+    """항목 목록에서 보일 앞쪽 limit개와 줄여서 못 보인 수(`외 N건`의 N)를 낸다. total은 목록 밖까지 센 전체 수(없으면 len(items))다."""
+    shown = list(items[:limit])
+    return shown, max((len(items) if total is None else total) - len(shown), 0)
+
+
 def count_title(title: str, count: int) -> str:
     """섹션 제목에 건수를 붙인다: `와셔 (3건)`. 건수는 서버가 센 값이다."""
     return f"{title} ({count}건)"
@@ -126,4 +139,4 @@ def compose_form(headline: str, blocks: Sequence[str], closing: Sequence[str] = 
 
 
 __all__ = ["BLOCK_BREAK", "CUT_NOTE", "SECTION_MARK", "SEPARATOR", "bullets", "compose_form", "count_title", "describe", "fit_blocks", "item",
-           "join_blocks", "labelled", "lines_of", "more", "one_line", "section"]
+           "join_blocks", "labelled", "lines_of", "more", "more_at_least", "one_line", "section", "shown_and_rest"]
