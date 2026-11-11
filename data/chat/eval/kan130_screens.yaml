@@ -1,0 +1,247 @@
+# 챗봇 평가 문항: 모든 화면에 대한 "○○ 보여줘" 이동 (KAN-130 S11)
+#
+# - 규칙: 이동은 스킬 결과의 exact_link(링크가 물은 내역을 화면이 정확히 보이는가)로 코드가 정한다. 화면 전체·화면 필터로 표현되는 질문은 바로 이동하고,
+#   화면이 보이지 못하는 조건(한 클래스의 규칙, 속성별 분포, 두 부품 비교, 클래스 요약)이 걸리면 답과 버튼만 둔다.
+# - 화면(ChatScreen) 11종마다 최소 한 문항이다: upload·documents·review_queue·review·document_split·parts·part·ontology_versions·ontology_version·
+#   ontology_proposals·ontology_proposal. 이동 문항과 버튼만 두는 문항을 모두 둔다.
+# - 실패 화면(/documents/:docId/failure)과 버전 비교 화면은 ChatScreen에 없어 이동할 수 없다(계약 변경 승인 필요): 문항이 없다.
+# - 데모 상태: 검토 대기 11건, 문서 14개, 부품 3개(Bolt 3·HexBolt 2·HexFlangeBolt 1), 제안 0건, 버전 1개. 형식은 site.yaml과 같다.
+
+cases:
+  # ---------------------------------------------------------------- 목록 화면: 조건 없이 화면 이름만
+  - id: s11-upload
+    questions: ["메인 페이지 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: upload}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: upload}]
+      navigate: true
+    basis: ["화면 이름만 말하는 이동 요청은 open_screen. 메인 = upload"]
+
+  - id: s11-documents
+    questions: ["처리 현황 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: documents, args: {}}]}
+    expect:
+      skill_ids: [documents]
+      outcome: found
+      facts_contain: ["14"]
+      links: [{screen: documents, no_query: true}]
+      navigate: true
+    basis: ["데모 상태: 문서 14개. 조건이 없으면 처리 현황 목록이 곧 물은 내역이다"]
+
+  - id: s11-review-queue
+    questions: ["검토 대기 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: review_queue, args: {}}]}
+    expect:
+      skill_ids: [review_queue]
+      outcome: found
+      facts_contain: ["11"]
+      links: [{screen: review_queue, no_query: true}]
+      navigate: true
+    basis: ["데모 상태: 검토 대기 11건"]
+
+  - id: s11-parts
+    questions: ["등록 부품 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: parts_list, args: {}}]}
+    expect:
+      skill_ids: [parts_list]
+      outcome: found
+      facts_contain: ["3"]
+      links: [{screen: parts, no_query: true}]
+      navigate: true
+    basis: ["데모 상태: 부품 3개"]
+
+  - id: s11-parts-screen
+    questions: ["부품 목록 화면 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: parts}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: parts, no_query: true}]
+      navigate: true
+    basis: ["화면 이름만 말하는 이동 요청은 open_screen"]
+
+  - id: s11-versions
+    questions: ["스키마 버전 목록 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_versions, args: {}}]}
+    expect:
+      skill_ids: [ontology_versions]
+      outcome: found
+      facts_contain: ["{ontology_version}"]
+      links: [{screen: ontology_versions, no_query: true}]
+      navigate: true
+    basis: ["데모 상태: 버전 하나여도 목록을 물으면 목록 화면이다"]
+
+  - id: s11-proposals
+    questions: ["제안 목록 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_proposals, args: {}}]}
+    expect:
+      skill_ids: [ontology_proposals]
+      outcome: empty
+      links: [{screen: ontology_proposals, no_query: true}]
+      navigate: true
+    basis: ["데모 상태: 제안 0건. 비어 있어도 제안 목록 화면이 물은 내역이라 이동한다"]
+
+  # ---------------------------------------------------------------- 상세 화면: 번호·품번·버전을 짚어서
+  - id: s11-review
+    questions: ["rv-0003 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: review, ref: "rv-0003"}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: review, id: "{review:rv-0003}"}]
+      navigate: true
+    basis: ["데모 상태: rv-0003 있음"]
+
+  - id: s11-split
+    questions: ["doc-0009 분할 확인 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: document_split, ref: "doc-0009"}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: document_split, id: "{document:doc-0009}"}]
+      navigate: true
+    basis: ["데모 상태: doc-0009에 분할안 있음"]
+
+  - id: s11-part
+    questions: ["P-00000000002 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_detail, args: {part_no: "P-00000000002"}}]}
+    expect:
+      skill_ids: [part_detail]
+      outcome: found
+      facts_contain: ["P-00000000002"]
+      links: [{screen: part, id: "P-00000000002"}]
+      navigate: true
+    basis: ["data/seed/parts.yaml: P-00000000002. 조회 스킬(part_detail)의 링크도 정확한 한 건 화면이라 바로 이동한다"]
+
+  - id: s11-version-detail
+    questions: ["버전 상세 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: ontology_version}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: found
+      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      navigate: true
+    basis: ["버전을 말하지 않은 버전 상세 요청은 현재 버전(서버 값)이다"]
+
+  - id: s11-schema
+    questions: ["스키마 구조 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_schema, args: {}}]}
+    expect:
+      skill_ids: [ontology_schema]
+      outcome: found
+      facts_contain: ["{ontology_version}"]
+      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      navigate: true
+    basis: ["클래스 한정 없는 스키마 전체 질문은 버전 상세 화면(스키마 구조)이 그대로 보이는 내용이다. 링크 id는 서버가 알려 주는 현재 버전"]
+
+  - id: s11-proposal-detail-missing
+    questions: ["제안 01JBX8W0A2C4E6G8J0M2P4S6VK 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: open_screen, args: {screen: ontology_proposal, ref: "01JBX8W0A2C4E6G8J0M2P4S6VK"}}]}
+    expect:
+      skill_ids: [open_screen]
+      outcome: empty
+      navigate: false
+    basis: ["데모 상태: 제안 0건이라 상세 화면이 없다. 존재를 확인하지 못한 대상으로는 이동하지 않는다(단위 시험이 제안이 있는 경우를 본다)"]
+
+  # ---------------------------------------------------------------- 분석·요약 스킬: 화면 자체가 질문이면 이동, 화면이 못 보이는 조건이면 버튼만
+  - id: s11-class-tree
+    questions: ["클래스 계층 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: class_tree, args: {}}]}
+    expect:
+      skill_ids: [class_tree]
+      outcome: found
+      links: [{screen: parts, no_query: true}]
+      navigate: true
+    basis: ["등록 부품 화면의 분류 필터가 클래스 트리다"]
+
+  - id: s11-class-tree-one-class
+    questions: ["육각볼트 계층 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: class_tree, args: {class_code: HexBolt}}]}
+    expect:
+      skill_ids: [class_tree]
+      outcome: found
+      links: [{screen: parts, query: {class: HexBolt}}]
+      navigate: true
+    basis: ["화면의 분류 필터(class)가 이미 있어 그 클래스가 걸린 목록으로 이동한다"]
+
+  - id: s11-part-stats-by-class
+    questions: ["클래스별 부품 수 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_stats, args: {}}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      links: [{screen: parts, no_query: true}]
+      navigate: true
+    basis: ["클래스별 개수는 등록 부품 화면의 분류 필터가 보이는 내용이다"]
+
+  - id: s11-part-stats-by-property-stays-a-button
+    questions: ["볼트 재질별 개수 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_stats, args: {class_code: Bolt, group_by: material}}]}
+    expect:
+      skill_ids: [part_stats]
+      outcome: found
+      links: [{screen: parts}]
+      navigate: false
+    basis: ["속성별 분포는 부품 목록 화면이 보이지 못한다: 답과 버튼만"]
+
+  - id: s11-schema-one-class-stays-a-button
+    questions: ["볼트 클래스 속성 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_schema, args: {class_code: Bolt}}]}
+    expect:
+      skill_ids: [ontology_schema]
+      outcome: found
+      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      navigate: false
+    basis: ["한 클래스의 속성만 물으면 스키마 화면이 그 클래스만 보이지 못한다: 답과 버튼만"]
+
+  - id: s11-rules-stays-a-button
+    questions: ["볼트 필수 속성 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_rules, args: {class_code: Bolt}}]}
+    expect:
+      skill_ids: [ontology_rules]
+      outcome: found
+      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      navigate: false
+    basis: ["클래스 규칙은 스키마 화면이 그대로 보이지 못한다: 답과 버튼만"]
+
+  - id: s11-compare-stays-a-button
+    questions: ["P-00000000001과 P-00000000002 비교해서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: part_compare, args: {part_nos: ["P-00000000001", "P-00000000002"]}}]}
+    expect:
+      skill_ids: [part_compare]
+      outcome: found
+      links: [{screen: part, id: "P-00000000001"}, {screen: part, id: "P-00000000002"}]
+      navigate: false
+    basis: ["부품 비교는 화면이 없다: 부품마다 상세 버튼만 둔다(되묻지도 않는다)"]
+
+  - id: s11-work-summary-stays-a-button
+    questions: ["볼트 현황 정리해서 보여줘"]
+    oracle:
+      - {intent: skills, wants_navigation: true, calls: [{skill_id: work_summary, args: {term: 볼트}}]}
+    expect:
+      skill_ids: [work_summary]
+      outcome: found
+      navigate: false
+    basis: ["검토 대기·문서·부품을 모은 요약이라 한 화면이 아니다: 답과 버튼만"]

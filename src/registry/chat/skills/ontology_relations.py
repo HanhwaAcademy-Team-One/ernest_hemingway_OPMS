@@ -23,6 +23,7 @@ from registry.chat.errors import ChatSourceError
 from registry.chat.korean import particle
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, flatten_classes
+from registry.chat.skills.links import button_only
 from registry.chat.skills.ontology_graph import (
     NODE_KIND_LABELS, NODE_KINDS, RELATION_TYPE_LIST, Direction, Expansion, Node, NodeKind, PathSearch,
     RelationFilter, RelationGraph, RelationType, Step, build_graph, expand, shortest_paths,
@@ -220,6 +221,9 @@ class OntologyRelationsSkill(ReadSkill[OntologyRelationsArgs]):
         suggestion="SUS304와 볼트는 어떻게 연결돼?", input_schema=OntologyRelationsArgs, data_kinds=("ontology", "part_master"))
 
     def read(self, args: OntologyRelationsArgs, ctx: SkillContext) -> SkillResult:
+        return button_only(self._read(args, ctx))  # 규칙·용어·관계 한 건은 스키마 화면이 그대로 보이지 못한다: 버튼만(KAN-130 S11)
+
+    def _read(self, args: OntologyRelationsArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_relations", "온톨로지 관계")
         view = ctx.source.ontology_schema(args.version)
         if view is None:

@@ -21,9 +21,8 @@ from registry.chat.planning import ChatPlan, SkillCall
 from registry.chat.service import ChatService, confirm_navigation, navigation_links
 from registry.chat.skills import build_default_registry
 from registry.chat.skills.links import PROPOSAL_FILTER_STATUSES, SCREEN_QUERY_RULES, screen_link
-from registry.chat.skills.navigate import RELATED_LINK_SKILLS
 from registry.config import PROJECT_ROOT
-from tests.chat_fakes import FakeChatReadSource, check_result, demo_source, run_skill, skill_ctx
+from tests.chat_fakes import FakeChatReadSource, check_result, demo_source, example as c_example, run_skill, skill_ctx
 from tests.chat_service_util import NOW, chat_schemas, chat_settings, draft_of, plan_of  # noqa: F401  (chat_schemas는 시험 대역 등록 fixture)
 from tests.fakes import FakeLLM
 from tests.unit.test_chat_skills_progress import _qdoc
@@ -87,24 +86,26 @@ def _result(label: str, screen: str, *, exact: bool = True, ident: str | None = 
     return replace(found(links=[link(label, screen, ident)]), exact_link=exact)
 
 
-def test_navigation_links_skip_related_link_skills_and_inexact_results() -> None:
-    exact, inexact, related = _result("부품 목록", "parts"), _result("부품 목록", "parts", exact=False), _result("부품 목록", "parts")
+def test_navigation_links_skip_inexact_results() -> None:
+    """이동은 스킬 이름이 아니라 결과의 exact_link가 정한다(KAN-130 S11): 같은 스킬도 질문에 따라 정확할 수도, 아닐 수도 있다."""
+    exact, inexact = _result("부품 목록", "parts"), _result("부품 목록", "parts", exact=False)
     links = [r.links[0] for r in (exact,)]
     assert navigation_links([_call("parts_list")], [exact], links, True) == links  # 정확한 링크 하나: 이동 후보
+    assert navigation_links([_call("class_tree")], [exact], links, True) == links  # 분석 스킬이어도 정확하면 이동 후보
     assert navigation_links([_call("parts_list")], [inexact], inexact.links, True) == []  # 조건을 다 못 담았다: 이동하지 않는다
-    assert navigation_links([_call("class_tree")], [related], related.links, True) == []  # 관련 화면 버튼일 뿐이다
     assert navigation_links([_call("parts_list")], [exact], links, False) == links  # 이동 요청이 없으면 병합한 링크 전체(버튼용)
+
+
+def test_navigation_links_any_inexact_result_keeps_buttons_only() -> None:
+    """정확한 링크와 부정확한 링크가 섞이면 한쪽으로만 이동하면 다른 쪽 조건이 사라지므로 이동도 되묻기도 하지 않고 버튼만 둔다."""
+    a, b = _result("검토 대기", "review_queue"), _result("처리 현황", "documents", exact=False)
+    assert navigation_links([_call("review_queue"), _call("documents")], [a, b], [*a.links, *b.links], True) == []
 
 
 def test_navigation_links_keep_several_targets_so_the_service_asks_back() -> None:
     a, b = _result("검토 대기", "review_queue"), _result("처리 현황", "documents")
     chosen = navigation_links([_call("review_queue"), _call("documents")], [a, b], [*a.links, *b.links], True)
     assert [link.target.screen for link in chosen] == ["review_queue", "documents"]
-
-
-def test_related_link_skills_are_registered_skills() -> None:
-    assert RELATED_LINK_SKILLS <= set(registry.ids())
-    assert "open_screen" not in RELATED_LINK_SKILLS and "parts_list" not in RELATED_LINK_SKILLS
 
 
 # ---------------------------------------------------------------- 스킬 링크: 부품 목록
@@ -269,9 +270,18 @@ def test_inexact_link_stays_a_button() -> None:
 
 
 @pytest.mark.usefixtures("chat_schemas")
-def test_related_link_skill_stays_a_button() -> None:
-    out = _ask(_service(demo_source(), plan_of(calls=[("class_tree", "{}")], nav=True), "클래스를 찾았어요."), "클래스 계층 보여줘")
+def test_analysis_skill_stays_a_button_when_the_screen_cannot_show_the_condition() -> None:
+    first = c_example("PartView.p00000000001")
+    source = demo_source(part_views={first.part_no: first, "P-00000000002": first.model_copy(update={"part_no": "P-00000000002"})})
+    out = _ask(_service(source, plan_of(calls=[("part_compare", '{"part_nos": ["P-00000000001", "P-00000000002"]}')], nav=True),
+                        "두 부품을 비교했어요."), "P-00000000001과 P-00000000002 비교 보여줘")
     assert out.outcome == "found" and out.navigate is None and out.links
+
+
+@pytest.mark.usefixtures("chat_schemas")
+def test_class_tree_show_opens_the_parts_screen() -> None:
+    out = _ask(_service(demo_source(), plan_of(calls=[("class_tree", "{}")], nav=True), "클래스를 찾았어요."), "클래스 계층 보여줘")
+    assert out.outcome == "found" and out.navigate == c.ChatLinkTarget(screen="parts", id=None, query=None)
 
 
 @pytest.mark.usefixtures("chat_schemas")

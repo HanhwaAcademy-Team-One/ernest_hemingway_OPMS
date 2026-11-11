@@ -58,7 +58,7 @@ class SupplierStatsSkill(ReadSkill[SupplierStatsArgs]):
         draft.fact("협력사별 연결 부품 수", _join(ordered, shown, ctx.supplier_names))
         self._table(draft, ordered, ctx)
         draft.link("parts", "등록 부품 목록 화면 열기")
-        return draft.finish(headline=self._headline(ordered, args.supplier is not None, ctx.supplier_names))
+        return draft.finish(headline=self._headline(ordered, args.supplier is not None, ctx.supplier_names), exact_link=False)  # 협력사별 집계는 부품 화면이 보이지 못한다(KAN-130 S11)
 
     @staticmethod
     def _table(draft: Draft, rows: Sequence[SupplierPartCount], ctx: SkillContext) -> None:

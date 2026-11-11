@@ -108,7 +108,7 @@ class WorkSummarySkill(ReadSkill[WorkSummaryArgs]):
                     more=tally.partial, sid=[draft.sid, parts_sid, class_sid, docs_sid])
         if tally.queue.total > 0:
             _queue_link(draft, family.roots)
-        return draft.finish(headline=_headline(tally))
+        return draft.finish(headline=_headline(tally), exact_link=False)  # 검토 대기·문서·부품을 모은 요약이라 한 화면이 아니다(KAN-130 S11)
 
 
 def _sum_statuses(parts: Sequence[Mapping[str, int]]) -> dict[str, int]:

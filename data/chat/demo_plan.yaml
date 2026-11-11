@@ -62,6 +62,21 @@ rules:
     require: {ref: 'P-\d{11}|B-\d{3,}'}
     history: {ref: part}
 
+  # 스키마 버전 상세(KAN-130 S11): "버전 상세 보여줘"·"스키마 화면 보여줘". 버전을 말하지 않으면 스킬이 현재 버전으로 잡는다. 목록 말("버전 목록")은 아래 목록 규칙이다
+  - skill_id: open_screen
+    navigation_only: true
+    keywords: [버전 상세, 스키마 상세, 스키마 화면, 스키마 페이지, 스키마 구조 화면]
+    args: {screen: ontology_version}
+    optional: {ref: '\d+\.\d+\.\d+'}
+
+  # 온톨로지 제안 상세(KAN-130 S11): 제안 식별자(ULID)나 앞 대화의 제안 참조가 있을 때만
+  - skill_id: open_screen
+    navigation_only: true
+    keywords: [제안 상세, 제안 화면, 제안 페이지, 제안]
+    args: {screen: ontology_proposal}
+    require: {ref: '[0-9A-HJKMNP-TV-Z]{26}'}
+    history: {ref: proposal}
+
   - skill_id: open_screen
     navigation_only: true
     keywords: [메인, 처음 화면, 첫 화면, 홈, 업로드 화면, 업로드 페이지]
@@ -391,6 +406,12 @@ rules:
     args: {}
     optional: {class_code: '\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b'}
     context: {version: ontology_version}
+    choices:
+      class_code:
+        육각플랜지볼트: HexFlangeBolt
+        육각플랜지너트: HexFlangeNut
+        육각볼트: HexBolt
+        육각너트: HexNut
 
   - skill_id: class_tree
     keywords: [클래스, 분류, 계층, 종류]

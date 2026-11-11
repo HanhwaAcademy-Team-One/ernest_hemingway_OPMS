@@ -281,5 +281,6 @@ def test_injected_text_in_arguments_is_echoed_only_in_the_reason(registry) -> No
     source = demo_source()
     result = run_skill(registry, "parts_list", {"q": INJECTION}, skill_ctx(source))
     assert result.outcome == "empty" and INJECTION in (result.reason or "")
-    assert source.called("parts")[0]["q"] == INJECTION and not result.links and not result.references
+    assert source.called("parts")[0]["q"] == INJECTION and not result.references
+    assert result.exact_link is False and [l.target.query for l in result.links] == [None]  # 지시문은 화면 주소에 실리지 않는다(query 없는 버튼, 이동 안 함)
 

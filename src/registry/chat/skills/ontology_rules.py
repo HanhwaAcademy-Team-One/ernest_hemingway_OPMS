@@ -20,6 +20,7 @@ from registry.chat.korean import with_topic
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill
 from registry.chat.skills.labels import DATATYPE_LABELS, LEVEL_LABELS, label_of, yes_no
+from registry.chat.skills.links import button_only
 from registry.chat.skills.ontology_search import (
     EXACT, NONE_TEXT, PARTIAL, alias_index, joined, key_rank, make_probe, match_keys, name_code, prop_label,
 )
@@ -53,6 +54,9 @@ class OntologyRulesSkill(ReadSkill[OntologyRulesArgs]):
         suggestion="볼트 필수 속성 알려줘", input_schema=OntologyRulesArgs, data_kinds=("ontology",))
 
     def read(self, args: OntologyRulesArgs, ctx: SkillContext) -> SkillResult:
+        return button_only(self._read(args, ctx))  # 규칙·용어·관계 한 건은 스키마 화면이 그대로 보이지 못한다: 버튼만(KAN-130 S11)
+
+    def _read(self, args: OntologyRulesArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "ontology", "ontology_rules", "온톨로지 규칙")
         view = ctx.source.ontology_schema(args.version)
         if view is None:

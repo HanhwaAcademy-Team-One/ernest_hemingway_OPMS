@@ -248,8 +248,12 @@ cases:
     questions: ["판단 대기 제안 보여줘"]
     oracle:
       - {intent: skills, wants_navigation: true, calls: [{skill_id: ontology_proposals, args: {status: draft}}]}
-    expect: {skill_ids: [ontology_proposals], outcome: empty, navigate: false}
-    basis: ["데모 상태: 제안 0건"]
+    expect:
+      skill_ids: [ontology_proposals]
+      outcome: empty
+      links: [{screen: ontology_proposals, query: {status: draft}}]
+      navigate: true
+    basis: ["데모 상태: 제안 0건", "KAN-130 S11: 비어 있어도 상태 칩이 걸린 제안 목록 화면이 그 내용이라 이동한다(이전에는 링크가 없어 이동하지 못했다)"]
 
   - id: nav130-versions
     questions: ["스키마 버전 목록 보여줘"]
@@ -259,12 +263,12 @@ cases:
       skill_ids: [ontology_versions]
       outcome: found
       facts_contain: ["{ontology_version}"]
-      links: [{screen: ontology_version, id: "{ontology_version}"}]
+      links: [{screen: ontology_versions}]
       navigate: true
-    basis: ["데모 상태: 버전 하나라 그 버전 화면으로 이동한다"]
+    basis: ["데모 상태: 버전 하나", "KAN-130 S11: 목록을 물으면 버전이 하나여도 목록 화면으로 이동한다(상세는 버전을 짚어 물을 때)"]
 
   # ---------------------------------------------------------------- 이동하지 않는 경우: 물은 내역이 아닌 관련 링크, 대상이 둘 이상
-  - id: nav130-class-tree-stays-a-button
+  - id: nav130-class-tree-opens-parts
     questions: ["클래스 계층 보여줘"]
     oracle:
       - {intent: skills, wants_navigation: true, calls: [{skill_id: class_tree, args: {}}]}
@@ -273,8 +277,8 @@ cases:
       outcome: found
       facts_contain: ["3", "2", "1"]
       links: [{screen: parts}]
-      navigate: false
-    basis: ["데모 상태: A-15 part_count Bolt 3, HexBolt 2, HexFlangeBolt 1", "부품 목록 링크는 관련 화면 버튼일 뿐 클래스 계층이 아니다: 이동하지 않는다"]
+      navigate: true
+    basis: ["데모 상태: A-15 part_count Bolt 3, HexBolt 2, HexFlangeBolt 1", "KAN-130 S11: 등록 부품 화면의 분류 필터(클래스 트리)가 이 질문의 화면이라 이동한다(이전에는 관련 버튼이라 이동하지 않았다)"]
 
   - id: nav130-two-screens-ask-back
     questions: ["검토 대기랑 처리 현황 보여줘"]

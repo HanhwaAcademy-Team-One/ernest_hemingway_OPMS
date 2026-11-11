@@ -164,7 +164,7 @@ class PartCompareSkill(ReadSkill[PartCompareArgs]):
         for view in found:
             draft.ref("part", view.part_no)
             draft.link("part", f"{view.part_no} 부품 상세 열기", view.part_no)  # 방금 읽은 부품이라 존재를 확인한 것이다
-        return draft.finish(headline=self._headline(len(found), len(rows), len(different), len(class_codes) > 1))
+        return draft.finish(headline=self._headline(len(found), len(rows), len(different), len(class_codes) > 1), exact_link=False)  # 비교는 화면이 없다: 부품마다 상세 버튼만(KAN-130 S11)
 
     @staticmethod
     def _differences(draft: Draft, different: Sequence[PropRow], part_nos: Sequence[str], sids: list[str], limit: int,
@@ -230,7 +230,7 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
             draft.table("연결 문서", ["문서 번호", "검토 번호", "연결 시각"], [[d.doc_no, d.review_no, d.linked_at] for d in part.documents])
         draft.ref("part", part.part_no)
         draft.link("part", f"{part.part_no} 부품 상세 열기", part.part_no)
-        return draft.finish(headline=self._headline(part, review_no))
+        return draft.finish(headline=self._headline(part, review_no), exact_link=False)  # 등록 방식·근거 요약은 부품 상세 화면이 그대로 보이지 못한다(KAN-130 S11)
 
     @staticmethod
     def _review(draft: Draft, ctx: SkillContext, part: PartView) -> DraftView | None:

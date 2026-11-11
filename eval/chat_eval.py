@@ -45,7 +45,7 @@ from registry.contracts import (  # noqa: E402
 log = logging.getLogger(__name__)
 
 CASES_DIR = PROJECT_ROOT / "data" / "chat" / "eval"
-CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml", "kan130_context.yaml", "kan130_extreme.yaml", "kan130_mates.yaml", "kan130_family.yaml")  # 이 순서로 읽는다
+CASE_FILES = ("site.yaml", "followup.yaml", "kan130_navigate.yaml", "kan130_screens.yaml", "kan130_context.yaml", "kan130_extreme.yaml", "kan130_mates.yaml", "kan130_family.yaml")  # 이 순서로 읽는다
 SPECS_DIR = PROJECT_ROOT / "data" / "specs"
 SPEC_PREFIX = "spec_"  # data/specs의 사양서만 올린다(.gitkeep 제외)
 
@@ -180,8 +180,8 @@ class Expect(_Strict):
             raise ValueError(f"{self.outcome}이면 skill_ids가 있다")
         if (self.facts_contain or self.facts_substring) and self.outcome != "found":
             raise ValueError("값 기대(facts_contain·facts_substring)는 outcome=found일 때만 둔다")
-        if self.navigate and self.outcome != "found":
-            raise ValueError("navigate true는 outcome=found일 때만 둔다")
+        if self.navigate and self.outcome not in ("found", "empty"):  # 서비스의 NAVIGABLE_OUTCOMES와 같다(KAN-130 S11: 비어 있는 목록 화면으로도 이동한다)
+            raise ValueError("navigate true는 outcome=found·empty일 때만 둔다")
         if len(set(self.skill_ids)) != len(self.skill_ids):
             raise ValueError("skill_ids에 중복이 있다")
         return self
