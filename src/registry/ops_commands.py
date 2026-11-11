@@ -16,6 +16,8 @@ MIGRATE_REVIEW_PAYLOADS = "registry migrate review-payloads --apply"  # 옛 계�
 MIGRATE_REVIEW_QUEUE = "registry migrate review-queue --apply"
 # 원본 보관 키 채우기(CR-006 H39). A-24·A-25 404 SOURCE_NOT_STORED와 reconcile 검사 10d가 안내한다
 MIGRATE_SOURCES = "registry migrate sources --apply"
+# 클래스 고정 값 백필(CR-NEXT H19). 운영 순서(MIGRATE_ORDER)에 넣지 않는다: 온톨로지 0.20.0 sync 뒤 관리자가 따로 한다(dedupe 정합과 무관)
+MIGRATE_FIXED_VALUES = "registry migrate fixed-values --apply"
 RECONCILE = "registry reconcile --apply"
 RECONCILE_REPORT = "registry reconcile"  # 보고만(A-24·A-25 404 SOURCE_MISSING, CR-006)
 RECONCILE_VERIFY_SOURCES = "registry reconcile --verify-sources"  # 보관 원본 전체 해시 비교(A-24·A-25 409 SOURCE_MISMATCH)
