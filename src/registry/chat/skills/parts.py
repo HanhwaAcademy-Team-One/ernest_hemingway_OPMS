@@ -17,7 +17,7 @@ from registry.chat.form import bullets, count_title, describe, item, labelled, o
 from registry.chat.skills.base import SkillContext, SkillResult, SkillSpec
 from registry.chat.skills.common import Draft, ReadSkill, find_classes, flatten_classes, match_property, page_size, pick_class, unit_str
 from registry.chat.skills.family_scope import FamilyCounts, add_family_facts, family_counts
-from registry.chat.skills.formtools import class_tree_blocks
+from registry.chat.skills.formtools import class_tree_blocks, local_stamp
 from registry.chat.skills.labels import DATATYPE_LABELS, label_of, yes_no
 from registry.chat.skills.links import class_filter_link, screen_link
 from registry.chat.skills.part_insight import describe_part, read_class_keys, read_views_soft
@@ -220,12 +220,12 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
         draft.fact("이름", part.label)
         draft.fact("클래스", f"{part.class_label} ({part.class_code})")
         draft.fact("분류 경로", " > ".join(part.path_labels))
-        draft.fact("등록 시각", part.created_at)
+        draft.fact("등록 시각", local_stamp(ctx, part.created_at))
         draft.fact("연결 문서 수", len(part.documents))
         draft.table("속성 값", ["속성 코드", "속성", "값"], [[v.prop_key, v.label, v.display] for v in part.values])
         if part.documents:
             draft.table("연결 문서", ["문서 번호", "파일명", "검토 번호", "연결 시각"],
-                        [[d.doc_no, d.filename, d.review_no, d.linked_at] for d in part.documents])
+                        [[d.doc_no, d.filename, d.review_no, local_stamp(ctx, d.linked_at)] for d in part.documents])
             for doc in part.documents[:ctx.max_rows]:
                 draft.ref("document", doc.doc_id)
         draft.ref("part", part.part_no)
@@ -243,8 +243,14 @@ def _detail_form(draft: Draft, ctx: SkillContext, part: PartView) -> list[str]:
         section("분류", [f"{part.class_label} ({part.class_code})", f"분류 경로 {' > '.join(part.path_labels)}"]),
         _documents_block(draft, ctx, part),
         _suppliers_block(draft, ctx, part),
-        section("등록 정보", bullets([f"등록 시각 {part.created_at}"])),
+        section("등록 정보", bullets([f"등록 시각 {local_stamp(ctx, part.created_at)}"])),
     ) if b]
+
+
+def _linked(ctx: SkillContext, linked_at: str | None) -> str:
+    """연결 문서 줄의 `연결 MM-DD HH:MM`(현지 시각, 표의 연결 시각과 같은 문자열). 시각이 없으면 빈 문자열(그 칸은 줄에서 빠진다)."""
+    stamp = local_stamp(ctx, linked_at)
+    return f"연결 {stamp}" if stamp else ""
 
 
 def _documents_block(draft: Draft, ctx: SkillContext, part: PartView) -> str:
@@ -252,7 +258,7 @@ def _documents_block(draft: Draft, ctx: SkillContext, part: PartView) -> str:
     docs = part.documents
     cap = ctx.preview_rows or ctx.max_rows
     shown = docs[:min(cap, ctx.max_rows)]
-    lines = [item(d.doc_no, describe([one_line(d.filename, ctx.quote_max_chars), f"검토 {d.review_no}", f"연결 {d.linked_at}"])) for d in shown]
+    lines = [item(d.doc_no, describe([one_line(d.filename, ctx.quote_max_chars), f"검토 {d.review_no}", _linked(ctx, d.linked_at)])) for d in shown]
     if len(docs) > len(shown):
         draft.fact("양식에 보인 문서 수", len(shown))  # `외 N건`의 N = 연결 문서 수 − 보인 문서 수
         lines.append(rest_line(len(docs) - len(shown)))

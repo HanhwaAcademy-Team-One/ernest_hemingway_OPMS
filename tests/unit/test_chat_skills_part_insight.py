@@ -35,6 +35,7 @@ READ_ONLY_CALLS = {"part", "parts", "search_parts", "search_properties", "classe
                    "parts_batch", "part_value_counts", "review_created_parts", "supplier_part_counts", "ontology_schema"}
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "src" / "registry" / "chat" / "skills"
 CREATED = "2026-10-01T09:00:00+09:00"
+CREATED_LOCAL = "10-01 09:00"  # 양식은 CREATED를 현지 시각(skill_ctx: Asia/Seoul, 2026-11-10 기준 올해)으로 보인다(KAN-135)
 
 
 # ---------------------------------------------------------------- 시험 데이터
@@ -825,7 +826,7 @@ def test_origin_detail_of_a_review_part_lists_registration_and_evidence_kinds() 
     check_form(result)
     assert_detail_grounded(result, "이 부품은 어느 검토 건에서 등록됐어?")
     assert result.detail == [
-        f"■ 등록 정보\n• 등록 시각 {CREATED}\n• 등록 방식 검토 건 승인으로 등록\n• 생성 검토 건 {draft.review_no}\n• 연결 문서 0건",
+        f"■ 등록 정보\n• 등록 시각 {CREATED_LOCAL}\n• 등록 방식 검토 건 승인으로 등록\n• 생성 검토 건 {draft.review_no}\n• 연결 문서 0건",
         "■ 속성별 근거\n• 문서에서 읽음 (2개): 나사 규격 · 길이\n• 규칙으로 채움 (1개): 표면처리\n• 사람 수정 (1개): 재질\n• 값 없음 (1개): 피치",
     ]
     text = "\n".join(result.detail)
@@ -835,7 +836,7 @@ def test_origin_detail_of_a_review_part_lists_registration_and_evidence_kinds() 
 def test_origin_detail_of_a_seed_part_has_no_evidence_section() -> None:
     result, _ = run("part_origin", {"part_no": "B-10234"})
     check_form(result)
-    assert result.detail == [f"■ 등록 정보\n• 등록 시각 {CREATED}\n• 등록 방식 시드 데이터 적재\n• 생성 검토 건 없음\n• 연결 문서 0건"]
+    assert result.detail == [f"■ 등록 정보\n• 등록 시각 {CREATED_LOCAL}\n• 등록 방식 시드 데이터 적재\n• 생성 검토 건 없음\n• 연결 문서 0건"]
 
 
 def test_origin_detail_says_why_the_evidence_is_not_available() -> None:
