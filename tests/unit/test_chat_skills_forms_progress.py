@@ -441,12 +441,13 @@ def test_activity_form_lists_decisions_newest_first_with_counts() -> None:
     assert result.detail[3] == "■ 검토자별 건수\n• 김철수 2건\n• 홍길동 2건"
 
 
-def test_activity_form_limits_items_and_hides_single_value_counts() -> None:
+def test_activity_form_limits_items_and_hides_action_counts_that_repeat_the_title() -> None:
     result = run("review_activity", {}, _activity_fixture())
     lines = result.detail[0].splitlines()
     assert lines[0] == "■ 작업 내역 (6건)" and lines[-1] == "외 1건" and facts(result)["목록에서 줄인 작업 건수"] == 1
     only = run("review_activity", {"reviewer": "홍길동", "action": "reject"}, _activity_fixture())
-    assert titles(only) == ["■ 작업 내역 (1건)", "■ 조건"]  # 행동·검토자가 하나뿐이면 건수 섹션은 제목과 같은 말이라 없다
+    assert titles(only) == ["■ 작업 내역 (1건)", "■ 조건", "■ 검토자별 건수"]  # 행동이 하나뿐이면 행동별 건수는 제목과 같은 말이라 없고, 누가 했는지는 싣는다
+    assert only.detail[-1] == "■ 검토자별 건수" + chr(10) + "• 홍길동 1건"
     check_form(result)
     assert_detail_grounded(result, "")
 
@@ -482,3 +483,23 @@ def test_activity_form_never_carries_memos_and_is_only_for_found_results() -> No
     assert "비밀 메모" not in form_text(result) and "A2-70" not in form_text(result)
     empty = run("review_activity", {"period": "today", "action": "reject"}, _activity_fixture())
     assert empty.outcome == "empty" and empty.detail == []
+
+
+# ================================================================ 상한: 기본 설정의 양식 글자 수 안에 든다
+
+
+def test_the_fullest_forms_fit_the_default_character_limit() -> None:
+    """항목 상한(answer_preview_rows)까지 꽉 찬 가장 긴 양식이 기본 설정 answer_detail_max_chars 안에 든다(뒤 블록이 빠지지 않는다)."""
+    from registry.chat.settings import load_chat_settings
+
+    limit = load_chat_settings(environ={}).call.answer_detail_max_chars
+    base: DraftView = example("DraftView.spec03_pending")
+    issues = [base.issues[1].model_copy(update={"prop_key": f"prop{n}", "message": f"필수 속성 {n}번의 값이 없어서 승인할 수 없다(문서 원문 STS-{n})"}) for n in range(1, 9)]
+    dups = [base.duplicates[0].model_copy(update={"part_no": f"P-{n:011d}", "label": f"육각볼트 M8 30mm SUS304 아연도금 {n}"}) for n in range(1, 9)]
+    full = base.model_copy(update={"issues": issues, "approve_blockers": [f"unresolved_concept:prop{n}" for n in range(1, 9)], "duplicates": dups})
+    detail = run("review_detail", {"review_ref": "rv-0003"}, demo_source(review_details={full.review_id: full}))
+    assert len("\n\n".join(detail.detail)) <= limit and detail.detail[-1].startswith("■ 중복 후보")
+    page = example("ReviewQueuePage.example")
+    queue = run("review_queue", {}, demo_source(review_queue=ReviewQueuePage(
+        items=[queue_doc(n, filename=f"spec_{n:02d}_{'x' * 40}.xlsx") for n in range(1, 21)], total=20, page=1, size=20, counts=page.counts)))
+    assert len("\n\n".join(queue.detail)) <= limit and queue.detail[-1].startswith("■ 묶음별 건수")

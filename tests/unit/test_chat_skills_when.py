@@ -161,7 +161,9 @@ def test_documents_filename_and_status_combine_with_the_period() -> None:
 def test_documents_without_date_or_filename_keeps_the_server_page() -> None:
     source = _source(DAY_DOCS)
     result = run("documents", {}, source)
-    assert facts(result) == {"조건에 맞는 문서 수": 6, "현재 쪽": 1} and result.headline == "업로드한 문서는 6건이에요."
+    f = facts(result)
+    assert f["조건에 맞는 문서 수"] == 6 and f["현재 쪽"] == 1 and result.headline == "업로드한 문서는 6건이에요."
+    assert list(f)[:2] == ["조건에 맞는 문서 수", "현재 쪽"]  # 상세 양식(KAN-130 S13)이 상태별 문서 수·줄인 수 사실을 그 뒤에 더한다
     assert source.called("documents")[0]["size"] == 20  # 쪽 크기 그대로(훑기 아님)
 
 

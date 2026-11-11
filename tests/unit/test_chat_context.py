@@ -289,10 +289,12 @@ def test_service_context_check_runs_only_when_a_context_is_sent() -> None:
 
 
 def test_service_answers_a_not_rejected_review_with_the_code_headline_and_no_invented_reason() -> None:
-    """데모 예시의 검토 건은 검토 대기다. 반려를 물으면 '반려된 건이 아니에요'가 첫 줄이고 사유를 만들지 않는다."""
-    svc, _, _ = service([plan_of(calls=[("review_outcome", OUTCOME_ARGS % RV3)])], drafts=["rv-0003 검토 건은 반려된 건이 아니에요(현재 상태: 검토 대기)."])
+    """데모 예시의 결정 이력은 등록 완료 상태다. 반려를 물으면 '반려된 건이 아니에요'가 첫 줄이고 사유를 만들지 않는다.
+    review_outcome은 상세 양식이 있어(KAN-130 S13) 코드가 헤드라인과 양식으로 답을 조립한다(LLM 문장을 쓰지 않는다)."""
+    svc, _, _ = service([plan_of(calls=[("review_outcome", OUTCOME_ARGS % RV3)])])
     out = svc.ask(DEICTIC)
-    assert out.answer.splitlines()[0] == "rv-0003 검토 건은 반려된 건이 아니에요(현재 상태: 검토 대기)."
+    assert out.answer.splitlines()[0] == "rv-0003 검토 건은 반려된 건이 아니에요(현재 상태: 등록 완료)."
+    assert "반려 사유 분류" not in out.answer and "■ 사유" not in out.answer
 
 
 def test_llm_answer_that_adds_a_reason_not_in_the_facts_is_replaced_by_the_code_sentence() -> None:

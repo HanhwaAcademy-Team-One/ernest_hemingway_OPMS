@@ -183,7 +183,7 @@ def _facts(draft: Draft, ctx: SkillContext, found: ReviewActionPage, when: DateR
 
 def _form(draft: Draft, ctx: SkillContext, found: ReviewActionPage, cond: str, start: int) -> list[str]:
     """상세 양식(KAN-130 S13): 작업 내역 -> 조건 -> 행동별 건수 -> 검토자별 건수 -> 조회 범위. 값은 위 사실·표와 같다.
-    행동·검토자가 하나뿐이면 건수 섹션은 제목의 건수와 같은 말이라 싣지 않는다."""
+    행동이 하나뿐이면 행동별 건수는 제목의 건수와 같은 말이라 싣지 않는다. 검토자별 건수는 누가 했는지의 근거라 하나뿐이어도 싣는다."""
     shown, rest = form.shown_and_rest(found.items, shown_limit(ctx), found.total - start)
     rest_fact(draft, "목록에서 줄인 작업 건수", rest)
     items = [form.item(i.review_no, [format_local(i.entry.decided_at, ctx.now(), ctx.timezone), label_of(HISTORY_ACTION_LABELS, i.entry.action),
@@ -200,9 +200,7 @@ def _form(draft: Draft, ctx: SkillContext, found: ReviewActionPage, cond: str, s
 
 
 def _reviewer_lines(counts: dict[str, int], ctx: SkillContext) -> list[str]:
-    """검토자별 건수(검토자가 둘 이상일 때): 사실과 같은 상한·순서(많은 순, 같으면 이름 순), 나머지는 `외 N명`. 이름은 텍스트로만 쓴다."""
-    if len(counts) < 2:
-        return []
+    """검토자별 건수: 사실과 같은 상한·순서(많은 순, 같으면 이름 순), 나머지는 `외 N명`. 이름은 텍스트로만 쓴다."""
     limit = ctx.preview_facts or ctx.max_rows
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     lines = form.bullets(f"{name} {count}건" for name, count in ranked[:limit])
