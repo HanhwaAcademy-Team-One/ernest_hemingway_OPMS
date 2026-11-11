@@ -39,8 +39,9 @@ def test_chat_models_are_registered_and_in_the_schema() -> None:
         assert name in defs, name
 
 
-def test_contract_version_stays_5() -> None:
-    assert c.CONTRACT_VERSION == "5"
+def test_contract_version_is_6_after_fit_check() -> None:
+    """챗봇 모델은 "5"에서 더했지만, 적합성 판정(fit_check) 모델을 더하며 계약 버전이 "6"으로 올랐다(사용자 결정 11/11)."""
+    assert c.CONTRACT_VERSION == "6"
 
 
 def test_all_nine_chat_examples_exist_and_files_are_committed() -> None:

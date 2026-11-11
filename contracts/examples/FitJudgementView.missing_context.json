@@ -1,0 +1,55 @@
+{
+  "client_ref": null,
+  "ontology_version": "0.3.0",
+  "class_code": "HexBolt",
+  "verdict": "unknown",
+  "summary": "알 수 없습니다. 값이나 규칙이 부족합니다",
+  "reasons": [
+    {
+      "rule_id": "bolt_length_vs_hole_depth",
+      "code": "value_missing",
+      "text": "홈 깊이 값이 없어 판정할 수 없습니다. 값을 입력해 주세요",
+      "prop_key": "holeDepth",
+      "left": null,
+      "right": null,
+      "required": null,
+      "gap": null,
+      "unit": "mm"
+    }
+  ],
+  "missing": [
+    {
+      "prop_key": "holeDepth",
+      "label": "홈 깊이"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "bolt_length_vs_hole_depth",
+      "verdict": "unknown",
+      "severity": "warning",
+      "message": "볼트 길이는 홈 깊이에 나사 끝 여유를 더한 값 이상이어야 한다",
+      "op": "ge",
+      "margin_add": 2.0,
+      "warn_within": 1.0,
+      "tol": null,
+      "unit": "mm",
+      "subject": {
+        "prop_key": "length",
+        "label": "길이",
+        "class_code": null,
+        "value": 16.0,
+        "approximate": false
+      },
+      "against": {
+        "prop_key": "holeDepth",
+        "label": "홈 깊이",
+        "class_code": null,
+        "value": null,
+        "approximate": false
+      },
+      "required": null,
+      "gap": null
+    }
+  ]
+}

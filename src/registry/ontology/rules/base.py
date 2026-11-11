@@ -6,6 +6,7 @@ evaluate(spec, props) -> list[Issue]는 Step 2b에서 더한다. 컴파일러는
 관계·특성을 선언하는 규칙(mates_with·substitutes·class_trait)을 위한 선택 요소:
 class_props(spec)(분류별로 있어야 하는 속성), other_classes(spec)(applies_to 말고 규칙이 잇는 분류), check(spec, properties)(속성 자료형 검사),
 check_snapshot(spec, snapshot)(펼친 뒤 검사), schemes(spec)(규칙이 쓰는 개념 체계),
+context_props(spec)(호출할 때 값을 받는 속성 키. 분류에 붙이지 않아도 lint W1이 경고하지 않는다),
 DECLARATIVE = True(품목 하나를 검증하는 규칙이 아니라 클래스의 rules에 넣지 않는다).
 """
 
@@ -83,6 +84,16 @@ def rule_schemes(snapshot: CompiledOntology) -> set[str]:
     out: set[str] = set()
     for rule_id, rule in snapshot.rules.items():
         hook = getattr(plugins()[rule.type], "schemes", None)
+        if hook:
+            out |= set(hook(spec_of(rule_id, rule)))
+    return out
+
+
+def rule_context_props(snapshot: CompiledOntology) -> set[str]:
+    """규칙이 호출할 때 값을 받는 속성(플러그인의 context_props()). lint가 '어느 리프의 유효 속성도 아니다'(W1)에서 뺀다."""
+    out: set[str] = set()
+    for rule_id, rule in snapshot.rules.items():
+        hook = getattr(plugins()[rule.type], "context_props", None)
         if hook:
             out |= set(hook(spec_of(rule_id, rule)))
     return out

@@ -1,0 +1,250 @@
+{
+  "contract_version": "5",
+  "review_kind": "register",
+  "review_id": "01JBX6P8R0T2W4Y6A8C0E2G4JD",
+  "review_no": "rv-0006",
+  "doc_id": "01JBX6P8N9Q1S3V5X7Z9B1D3FG",
+  "doc_no": "doc-0006",
+  "ontology_version": "0.3.0",
+  "review_round": 2,
+  "class": {
+    "code": "HexBolt",
+    "label": "육각볼트",
+    "confidence": 0.6,
+    "signals": {
+      "direct_term": false,
+      "distinguishing_ok": true,
+      "competing": [],
+      "sibling_evidence": []
+    },
+    "reason": "품명이 '볼트'뿐이라 육각 머리 여부를 원문에서 확인할 수 없다.",
+    "path": [
+      "MechanicalPart",
+      "Fastener",
+      "Bolt",
+      "HexBolt"
+    ],
+    "path_labels": [
+      "기계 부품",
+      "체결 부품",
+      "볼트",
+      "육각볼트"
+    ],
+    "candidates": [
+      {
+        "code": "HexFlangeBolt",
+        "label": "육각플랜지볼트",
+        "rank_score": 0.0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "text",
+      "text": "협력사 A 견적 사양",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "properties": [
+    {
+      "prop_key": "threadSize",
+      "label": "나사 규격",
+      "value": "M8",
+      "unit": null,
+      "raw_value": "M8",
+      "candidates": null,
+      "raw_text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "string",
+      "canonical_unit": null,
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "length",
+      "label": "길이",
+      "value": 20.0,
+      "unit": "mm",
+      "raw_value": "20",
+      "candidates": null,
+      "raw_text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "material",
+      "label": "재질",
+      "value": "SUS304",
+      "unit": null,
+      "raw_value": "SUS304",
+      "candidates": null,
+      "raw_text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "allowed": [
+        {
+          "code": "SUS304",
+          "label": "SUS304"
+        },
+        {
+          "code": "SUS316",
+          "label": "SUS316"
+        },
+        {
+          "code": "SCM435",
+          "label": "SCM435"
+        }
+      ],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "surfaceTreatment",
+      "label": "표면처리",
+      "value": "Plain",
+      "unit": null,
+      "raw_value": "생지",
+      "candidates": null,
+      "raw_text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "block_id": "b2",
+      "presence": "stated_none",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "concept",
+      "canonical_unit": null,
+      "allowed": [
+        {
+          "code": "ZincPlated",
+          "label": "아연도금"
+        },
+        {
+          "code": "ZincChromate",
+          "label": "아연도금+크로메이트"
+        },
+        {
+          "code": "Plain",
+          "label": "무처리"
+        }
+      ],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "pitch",
+      "label": "피치",
+      "value": null,
+      "unit": null,
+      "raw_value": null,
+      "candidates": null,
+      "raw_text": null,
+      "block_id": null,
+      "presence": "not_found",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.0,
+      "required": false,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "strengthGrade",
+      "label": "강도 등급",
+      "value": "A2-70",
+      "unit": null,
+      "raw_value": "A2-70",
+      "candidates": null,
+      "raw_text": "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70",
+      "block_id": "b2",
+      "presence": "stated",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.75,
+      "required": true,
+      "datatype": "string",
+      "canonical_unit": null,
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    },
+    {
+      "prop_key": "widthAcrossFlats",
+      "label": "이면폭",
+      "value": null,
+      "unit": null,
+      "raw_value": null,
+      "candidates": null,
+      "raw_text": null,
+      "block_id": null,
+      "presence": "not_found",
+      "methods": [
+        "llm",
+        "code"
+      ],
+      "confidence": 0.0,
+      "required": false,
+      "datatype": "decimal",
+      "canonical_unit": "mm",
+      "allowed": [],
+      "source": "extracted",
+      "status": "ok"
+    }
+  ],
+  "issues": [],
+  "duplicates": [],
+  "allowed_actions": [
+    "approve",
+    "edit",
+    "set_class",
+    "reject"
+  ],
+  "approve_blockers": []
+}

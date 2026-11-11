@@ -33,6 +33,7 @@ from registry.api import routes_chat  # KAN-110 A-38
 from registry.api import routes_proposal_review  # CR-010 A-33~A-35
 from registry.api import auth_guard, routes_auth  # KAN-124
 from registry.api import routes_dashboard  # KAN-128 A-39
+from registry.api import routes_fit  # A-42·A-43
 from registry.api import auto_propose  # KAN-88
 from registry.api.auto_start import AutoStarter  # KAN-96
 from registry.api.body_limit import BodyLimitMiddleware
@@ -162,6 +163,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     v1.include_router(routes_proposal_review.router)  # CR-010 A-33~A-35
     v1.include_router(routes_chat.router)  # KAN-110 A-38
     v1.include_router(routes_dashboard.router)  # KAN-128 A-39
+    v1.include_router(routes_fit.router)  # A-42·A-43 적합성 판정(읽기 전용)
     app.include_router(v1)
     # BUG-006. Host·Origin·Content-Type 검사(settings api.request_guard). 라우트를 모두 붙인 뒤에 본문 경로 표를 만들어 넘기고
     # (표를 만들지 못하면 앱 생성이 실패한다), 마지막에 붙여 가장 바깥에서 돈다(거부된 요청은 본문 상한·CORS·앱에 닿지 않는다)

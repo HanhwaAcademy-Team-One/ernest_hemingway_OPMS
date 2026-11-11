@@ -1,0 +1,74 @@
+{
+  "contract_version": "5",
+  "review_kind": "register",
+  "review_id": "01JBX7S1V3X5Z7B9D1F3H5K7ME",
+  "review_no": "rv-0007",
+  "doc_id": "01JBX7S0T2W4Y6A8C0E2G4J6NH",
+  "doc_no": "doc-0007",
+  "ontology_version": "0.3.0",
+  "review_round": 1,
+  "class": {
+    "code": null,
+    "label": null,
+    "confidence": 0.0,
+    "signals": {
+      "direct_term": false,
+      "distinguishing_ok": false,
+      "competing": [],
+      "sibling_evidence": []
+    },
+    "reason": "부품 사양이 아니라 납기 일정과 견적 요청 안내문이다.",
+    "path": [],
+    "path_labels": [],
+    "candidates": [
+      {
+        "code": "HexBolt",
+        "label": "육각볼트",
+        "rank_score": 0.0
+      },
+      {
+        "code": "HexFlangeBolt",
+        "label": "육각플랜지볼트",
+        "rank_score": 0.0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block_id": "b1",
+      "kind": "text",
+      "text": "협력사 B 납기 일정 안내",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    },
+    {
+      "block_id": "b2",
+      "kind": "text",
+      "text": "11월 발주분은 2주 뒤 출하 예정입니다. 견적 요청은 영업 담당에게 보내 주세요.",
+      "page": null,
+      "sheet": null,
+      "cell": null
+    }
+  ],
+  "properties": [],
+  "issues": [
+    {
+      "stage": "map_class",
+      "level": "warning",
+      "prop_key": null,
+      "code": "low_confidence",
+      "message": "맞는 클래스가 없다(매핑 점수 0)",
+      "data": {
+        "score": 0.0,
+        "threshold": 0.7
+      }
+    }
+  ],
+  "duplicates": [],
+  "allowed_actions": [
+    "set_class",
+    "reject"
+  ],
+  "approve_blockers": []
+}

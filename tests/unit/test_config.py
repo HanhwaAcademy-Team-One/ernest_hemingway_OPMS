@@ -451,6 +451,7 @@ def test_cr006_settings_have_design_values(settings: Settings) -> None:
     assert [(r.method, r.path, r.max_bytes) for r in api.body_limit.routes] == [
         ("POST", "/api/v1/documents", 6_000_000), ("POST", "/api/v1/upload-batches", 52_000_000),
         ("POST", "/api/v1/parts/search", 393_216),  # CR-005 U6: 검색 JSON 행
+        ("POST", "/api/v1/fit/judge", 73_728), ("POST", "/api/v1/fit/judge-batch", 7_000_000),  # A-42·A-43 적합성 판정 JSON 행
         ("POST", "/api/v1/chat/ask", 32_768),  # KAN-110: 챗봇 질문 JSON 행
         ("POST", "/api/auth/login", 4_096)]  # KAN-124: 로그인 JSON 행(보안 점검 11/10)
 
