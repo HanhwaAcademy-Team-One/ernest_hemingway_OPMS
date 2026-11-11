@@ -240,12 +240,13 @@ def test_codes_of() -> None:
                              "Washer", "FlatWasher", "LockWasher", "SpringWasher",  # 와셔 계열(KAN-115)
                              "HandTightBolt", "HandTightNut", "WingBolt", "WingNut", "ToothLockWasher",  # KAN-121
                              "SocketHeadBolt",  # 소켓 헤드 캡 볼트(PDM 시연, 0.15.0)
+                             "ButtonHeadBolt", "CountersunkHeadBolt",  # 버튼·접시 머리 볼트(머리 모양 고정, 0.20.0)
                              "Cover", "LocatingPin", "ElectricalPart", "Cable", "Connector",  # 로봇 부품급(0.16.0)
                              "Equipment", "RobotArm", "RobotController", "OperatingDevice", "TeachPendant",  # 로봇 장비급(0.17.0)
                              "Assembly", "JointModule", "ToolIOModule"}  # 조립품(0.17.0)
     # nutHeight(KAN-112), 와셔 치수 4개(KAN-115), toothType·wingSpan(KAN-121), threadDirection(KAN-126), socketSize(PDM 시연),
-    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0), 홈 깊이 문맥값 holeDepth(0.19.0)
-    assert codes.properties == set(BASE.properties) and len(codes.properties) == 39
+    # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0), 홈 깊이 문맥값 holeDepth(0.19.0), 머리 모양 headType(0.20.0)
+    assert codes.properties == set(BASE.properties) and len(codes.properties) == 40
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)
@@ -255,9 +256,10 @@ def test_codes_of() -> None:
                               "System", "Unit", "Module", "Component", "StandardPart",  # 제작 단위 assembly_level(0.17.0)
                               "Make", "Buy",  # 조달 방식 sourcing
                               "Procurement", "Fabrication", "Finishing", "SubAssembly", "FinalAssembly", "Inspection",
-                              "Packaging"}  # 만드는 단계 process_stage
+                              "Packaging",  # 만드는 단계 process_stage
+                              "Hex", "HexFlange", "Socket", "Button", "Countersunk", "Carriage", "Eye", "U", "Anchor", "Wing"}  # 머리 모양 head_type(0.20.0)
     assert codes.schemes == {"material", "surface_treatment", "thread_series", "tooth_type", "function", "tool_requirement",
-                             "thread_direction", "cable_function", "assembly_level", "sourcing", "process_stage"}
+                             "thread_direction", "cable_function", "assembly_level", "sourcing", "process_stage", "head_type"}
     assert CodeHistory(classes=frozenset({"Nut"}), schemes=frozenset({"finish"})).targets() == ["Class:Nut", "Scheme:finish"]
 
 

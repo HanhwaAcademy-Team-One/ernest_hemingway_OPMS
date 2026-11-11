@@ -47,6 +47,15 @@ constraints:
     toothType:        {required: true}
   # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
   SocketHeadBolt:
+    headType:         {fixed: Socket}
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  ButtonHeadBolt:
+    headType:         {fixed: Button}
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  CountersunkHeadBolt:
+    headType:         {fixed: Countersunk}
     strengthGrade:    {required: true}
     socketSize:       {required: true, min: 1.5}
   # ---- 로봇 부품급 확장 ----

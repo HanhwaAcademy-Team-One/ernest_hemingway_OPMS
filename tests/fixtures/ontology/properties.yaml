@@ -23,6 +23,8 @@ properties:
   freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
   toothType:        {label: {ko: 톱니 종류, en: Tooth type}, datatype: concept, scheme: tooth_type}
   wingSpan:         {label: {ko: 날개 폭, en: Wing span}, datatype: decimal, canonical_unit: mm}
+  # 머리 모양(CR-NEXT 머리 모양 온톨로지). 클래스가 constraints의 fixed로 값을 고정하고, 고정이 없는 클래스는 문서에 없을 수 있다
+  headType:         {label: {ko: 머리 모양, en: Head type}, datatype: concept, scheme: head_type}
   # 나사 방향(KAN-126). 표기 관례(KS·ISO): 방향을 적지 않으면 오른나사이고, 왼나사만 LH·좌·왼나사로 표시한다.
   # omitted_default: 원문에 값이 없으면 이 개념을 관례로 채운다(note만, 이슈 없음. 원칙 4 예외, DECISIONS D38)
   threadDirection:  {label: {ko: 나사 방향, en: Thread direction}, datatype: concept, scheme: thread_direction, omitted_default: RightHand}

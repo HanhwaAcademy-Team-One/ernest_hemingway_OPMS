@@ -97,6 +97,16 @@ classes:
     label: {ko: 육각구멍붙이볼트, en: Socket head cap screw}
     definition: 원통 머리에 육각 구멍이 있어 육각 렌치로 조이는 볼트
     distinguishing_properties: [socketSize]
+  ButtonHeadBolt:                   # 소켓 헤드와 구분 속성이 같고 머리 모양(headType 고정 값)만 다르다
+    parent: Bolt
+    label: {ko: 버튼헤드볼트, en: Button head cap screw}
+    definition: 낮은 돔형 머리에 육각 구멍이 있어 육각 렌치로 조이는 볼트
+    distinguishing_properties: [socketSize]
+  CountersunkHeadBolt:
+    parent: Bolt
+    label: {ko: 접시머리볼트, en: Countersunk head cap screw}
+    definition: 윗면이 평평한 90도 원뿔 머리에 육각 구멍이 있어 체결면에 묻히는 볼트
+    distinguishing_properties: [socketSize]
   # ---- 로봇 부품급 확장 ----
   Cover:                            # 볼트 체결 커버 등. 하우징 커버처럼 용도가 다른 것은 별도 클래스 없이 부품 데이터의 이름·설명으로 적는다
     parent: MechanicalPart

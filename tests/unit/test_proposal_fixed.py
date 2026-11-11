@@ -2,8 +2,8 @@
 
 기준 온톨로지는 tests/fixtures/ontology_head(headType을 클래스가 고정하는 별도 온톨로지)다. 새 리프(CarriageBolt)와 새 개념(Torx)은
 '볼트 계열에 머리 모양만 다른 새 종류'를 나타낸다.
-이 파일은 compile 오류·후처리·apply·그래프만 본다. 같은 부모 리프의 구분 판정(lint L5)과 통과(draft) 판정은 U2(쌍 단위 lint)에
-달려 있어 만들지 않았다(U6 보고의 'U2 병합 뒤 확인할 시험' 목록).
+같은 부모 리프의 구분 판정(lint L5)과 통과(draft) 판정은 U2(쌍 단위 lint) 뒤에 더한 시험이 본다(U9). 기준은 실제 ontology/가 아니라
+ontology_head라서 실제 온톨로지 내용이 바뀌어도 이 시험은 깨지지 않는다.
 """
 
 from __future__ import annotations
@@ -187,6 +187,37 @@ def test_new_leaf_does_not_touch_existing_constraints(settings: Settings) -> Non
     """고정 값을 쓰는 제안도 '추가만'이다: 기존 Bolt·HexBolt 제약을 바꾸지 않아 not_additive가 없다."""
     result, _ = check(build(output(classes=under_family("CarriageBolt", "CarriageFamily")), settings).draft, settings)
     assert "not_additive" not in error_codes(result)
+
+
+# ---------------------------------------------------------------- 같은 부모 리프의 구분(lint L5, U2 쌍 단위 비교)
+
+
+def test_new_sibling_leaf_with_existing_concept_passes_as_draft(settings: Settings) -> None:
+    """부모 Bolt의 기존 리프들과 속성 집합이 같아도 고정 값(Carriage)이 달라 구분된 것으로 보고 통과한다."""
+    result, virtual = check(build(output(), settings).draft, settings)
+    assert virtual is not None and virtual.classes["CarriageBolt"].parent == "Bolt"
+    assert (result.status, result.errors) == ("draft", [])
+    assert not [i for i in result.warnings if i.code == "lint:W4"]
+
+
+def test_new_sibling_leaf_with_new_concept_passes_as_draft(settings: Settings) -> None:
+    out = output(classes=[new_leaf("TorxBolt", quote=TORX_QUOTE)], constraints=[head_constraint("TorxBolt", "Torx")],
+                 concepts=[torx_concept()], target="TorxBolt")
+    result, virtual = check(build(out, settings).draft, settings)
+    assert virtual is not None and virtual.fixed_values("TorxBolt") == {"headType": "Torx"}
+    assert (result.status, result.errors) == ("draft", [])
+
+
+def test_new_sibling_leaf_fixing_a_value_already_used_is_l5(settings: Settings) -> None:
+    """이미 형제(HexBolt)가 쓰는 값(Hex)을 고정하면 구분되지 않는다."""
+    result, _ = check(build(output(constraints=[head_constraint(fixed="Hex")]), settings).draft, settings)
+    assert result.status == "invalid" and "lint:L5" in error_codes(result)
+
+
+def test_new_sibling_leaf_without_a_fixed_value_is_l5(settings: Settings) -> None:
+    """고정 값도 구분 속성도 없는 새 리프는 같은 부모의 기존 리프와 구분되지 않는다."""
+    result, _ = check(build(output(constraints=[]), settings).draft, settings)
+    assert result.status == "invalid" and "lint:L5" in error_codes(result)
 
 
 @pytest.mark.parametrize(("fixed", "why"), [

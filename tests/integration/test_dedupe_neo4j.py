@@ -93,7 +93,7 @@ def test_pinned_version_ignores_a_newer_class_hierarchy(seeded: Neo4jClient, ctx
     src = copy_fixture(tmp_path / "ontology")
     edit_yaml(src / "classes.yaml", lambda d: d["classes"].__setitem__(
         "CarriageBolt", {"parent": "Bolt", "label": {"ko": "캐리지볼트", "en": "Carriage bolt"}, "definition": "둥근 머리 볼트"}))
-    replace_text(src / "constraints.yaml", "  HexFlangeBolt:", "  CarriageBolt:\n    strengthGrade: {required: true}\n"
+    replace_text(src / "constraints.yaml", "  HexFlangeBolt:", "  CarriageBolt:\n    strengthGrade: {required: true}\n"  # 고정 값이 없어 HexBolt와 같은 후보 범위다(0.20.0)
                                                               "  HexFlangeBolt:")
     set_version(src, "0.4.0")
     newer = compile_dir(src)

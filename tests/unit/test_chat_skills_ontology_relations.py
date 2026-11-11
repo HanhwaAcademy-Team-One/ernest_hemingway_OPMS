@@ -185,7 +185,7 @@ def test_neighbors_direction_in_and_out() -> None:
     out, _ = run({"start": "HexBolt", "direction": "out", "depth": 1})
     into, _ = run({"start": "Bolt", "direction": "in", "depth": 1, "relations": ["subclass_of"]})
     assert "1단계 상위 클래스" in facts(out) and "1단계 하위 클래스" not in facts(out)
-    assert facts(into)["1단계 하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt), 육각구멍붙이볼트 (SocketHeadBolt)"  # KAN-121, 소켓 헤드(PDM 시연)
+    assert facts(into)["1단계 하위 클래스"] == "버튼헤드볼트 (ButtonHeadBolt), 접시머리볼트 (CountersunkHeadBolt), 손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt), 육각구멍붙이볼트 (SocketHeadBolt)"  # KAN-121, 소켓 헤드(PDM 시연), 버튼·접시 머리(0.20.0)
 
 
 def test_neighbors_show_edge_values_and_only_declared_properties() -> None:
@@ -288,7 +288,7 @@ def test_term_resolution_exact_partial_alias_and_case() -> None:
 def test_ambiguous_term_shows_candidates_by_kind() -> None:
     result, _ = run({"start": "육각", "end": "SUS304"})
     assert result.outcome == "ambiguous" and "시작 '육각'" in (result.reason or "")
-    assert {r["코드"] for r in rows(result, "시작 후보 항목(육각)")} == {"HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "SocketHeadBolt", "socketSize"}  # 소켓 헤드 캡 볼트·육각구멍 크기(PDM 시연)
+    assert {r["코드"] for r in rows(result, "시작 후보 항목(육각)")} == {"HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "SocketHeadBolt", "socketSize", "Hex", "HexFlange", "Socket"}  # 소켓 헤드 캡 볼트·육각구멍 크기(PDM 시연), 머리 모양 개념 라벨 셋(0.20.0)
     assert facts(result)["시작 후보"].startswith("클래스 육각볼트 (HexBolt)")
     both, _ = run({"start": "육각", "end": "와셔"})
     assert both.outcome == "ambiguous" and "시작 '육각'" in (both.reason or "")  # 끝 용어 '와셔'는 하나로 정해지므로 후보 표는 시작 쪽뿐

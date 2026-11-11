@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -164,13 +165,21 @@ def test_w3_unselectable_concept_without_selectable_children(src: Path) -> None:
     assert ("W3", "Concept:Steel") in codes and ("W3", "Concept:Stainless") not in codes
 
 
-def test_w4_two_siblings_without_distinguishing(src: Path) -> None:
+def _legacy_src(tmp_path: Path) -> Path:
+    """고정 값(fixed)이 없던 0.19.0 원본(tests/fixtures/snapshots의 고정 사본). 기준 픽스처가 머리 모양을 고정한 0.20.0부터,
+    '고정 값이 없을 때'의 W4를 보는 시험이 쓴다."""
+    return shutil.copytree(PROJECT_ROOT / "tests" / "fixtures" / "snapshots" / "ontology_0.19.0", tmp_path / "legacy")
+
+
+def test_w4_two_siblings_without_distinguishing(tmp_path: Path) -> None:
+    src = _legacy_src(tmp_path)
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexFlangeBolt"].pop("distinguishing_properties"))
     result = _lint(src)
     assert result.ok and {f.target for f in result.warnings if f.code == "W4"} == {"Class:HexBolt", "Class:HexFlangeBolt"}
 
 
-def test_w4_siblings_with_same_distinguishing_set(src: Path) -> None:
+def test_w4_siblings_with_same_distinguishing_set(tmp_path: Path) -> None:
+    src = _legacy_src(tmp_path)
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexBolt"].__setitem__(
         "distinguishing_properties", ["flangeDiameter"]))
     edit_yaml(src / "constraints.yaml", lambda d: d["constraints"]["HexBolt"].__setitem__(
@@ -289,8 +298,9 @@ def test_only_the_pairs_with_the_same_value_are_flagged(head: Path) -> None:
     assert "SocketHeadBolt" in by_target["Class:ButtonHeadBolt"] and "headType=Socket" in by_target["Class:ButtonHeadBolt"]
 
 
-def test_without_fixed_values_the_w4_message_is_unchanged(src: Path) -> None:
+def test_without_fixed_values_the_w4_message_is_unchanged(tmp_path: Path) -> None:
     """고정 값이 없는 온톨로지는 W4 문장도 고정 값 도입 전과 같다."""
+    src = _legacy_src(tmp_path)
     edit_yaml(src / "classes.yaml", lambda d: d["classes"]["HexFlangeBolt"].pop("distinguishing_properties"))
     messages = {f.target: f.message for f in _lint(src).warnings if f.code == "W4"}
     assert messages == {

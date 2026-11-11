@@ -20,7 +20,8 @@ from tests.part_search_util import (MODES, REQUESTS, eq, memory_repo, outcome, r
 
 SEARCH = search_snapshot()
 SPACER = with_spacer()
-BOLT_FAMILY = ("Bolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketHeadBolt", "WingBolt")  # 손조임·나비볼트(KAN-121), 소켓 헤드(PDM 시연)
+BOLT_FAMILY = ("Bolt", "ButtonHeadBolt", "CountersunkHeadBolt", "HandTightBolt", "HexBolt", "HexFlangeBolt", "SocketHeadBolt",
+               "WingBolt")  # 손조임·나비볼트(KAN-121), 소켓 헤드(PDM 시연), 버튼·접시 머리(0.20.0)
 # 원본 온톨로지의 너트 계열(KAN-112), 손조임·나비너트(KAN-121)
 NUT_FAMILY = ("HandTightNut", "HexFlangeNut", "HexNut", "Nut", "WingNut")
 WASHER_FAMILY = ("FlatWasher", "LockWasher", "SpringWasher", "Washer")  # 원본 온톨로지의 와셔 계열(KAN-115)

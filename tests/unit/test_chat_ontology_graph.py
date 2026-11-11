@@ -98,7 +98,7 @@ def test_same_code_in_different_kinds_are_different_nodes() -> None:
 def test_subclass_broader_and_scheme_edges_follow_the_view() -> None:
     graph = real_graph()
     assert targets(graph, cls("HexBolt"), SUBCLASS_OF, "out") == [cls("Bolt")]
-    assert targets(graph, cls("Bolt"), SUBCLASS_OF, "in") == [cls("HandTightBolt"), cls("HexBolt"), cls("HexFlangeBolt"), cls("SocketHeadBolt")]  # 스키마 순서(나비볼트는 손조임볼트 아래, KAN-121. 소켓 헤드는 PDM 시연)
+    assert targets(graph, cls("Bolt"), SUBCLASS_OF, "in") == [cls("ButtonHeadBolt"), cls("CountersunkHeadBolt"), cls("HandTightBolt"), cls("HexBolt"), cls("HexFlangeBolt"), cls("SocketHeadBolt")]  # 스키마 순서(나비볼트는 손조임볼트 아래, KAN-121. 소켓 헤드는 PDM 시연, 버튼·접시 머리는 0.20.0)
     assert targets(graph, concept("SUS304"), BROADER, "out") == [concept("Stainless")]
     assert targets(graph, concept("Stainless"), BROADER, "in") == [concept("SUS304"), concept("SUS316")]
     assert targets(graph, concept("SUS304"), IN_SCHEME, "out") == [Node("scheme", "material")]
@@ -108,7 +108,7 @@ def test_subclass_broader_and_scheme_edges_follow_the_view() -> None:
 
 def test_has_property_edges_are_the_declared_ones_with_their_values() -> None:
     graph = real_graph()
-    assert targets(graph, cls("HexBolt"), HAS_PROPERTY, "out") == [prop("strengthGrade"), prop("widthAcrossFlats")]  # 상위 클래스에서 물려받은 속성은 없다
+    assert targets(graph, cls("HexBolt"), HAS_PROPERTY, "out") == [prop("strengthGrade"), prop("widthAcrossFlats")]  # 상위 클래스에서 물려받은 속성은 없다(머리 모양은 소켓·버튼·접시 머리 볼트만 고정한다, 0.20.0)
     bolt = {s.to.code: dict(s.edge.attrs) for s in neighbors(graph, cls("Bolt"), [HAS_PROPERTY], "out")}
     assert bolt["length"] == {"min": 3.0, "required": True} and bolt["material"] == {"required": True}
     assert {c.code for c in targets(graph, prop("material"), HAS_PROPERTY, "in")} == {"Bolt", "Nut", "Washer", "Cover", "LocatingPin"}  # 커버·위치 결정 핀(로봇 부품급, 0.16.0)
@@ -203,7 +203,7 @@ def test_neighbors_accept_a_direction_per_relation_and_order_by_catalog_then_for
     rels = [s.edge.rel for s in ordered]
     assert rels == sorted(rels, key=list(RELATION_TYPES).index)
     first_sub = [s for s in ordered if s.edge.rel == SUBCLASS_OF]
-    assert [s.reverse for s in first_sub] == [False, True, True, True, True]  # 상위 하나, 하위 넷(손조임·육각·육각플랜지, KAN-121, 소켓 헤드)
+    assert [s.reverse for s in first_sub] == [False, True, True, True, True, True, True]  # 상위 하나, 하위 여섯(손조임·육각·육각플랜지, KAN-121, 소켓 헤드, 버튼·접시 머리 0.20.0)
 
 
 # ---------------------------------------------------------------- 다단계 확장

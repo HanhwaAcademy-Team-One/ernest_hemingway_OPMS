@@ -27,7 +27,7 @@ from registry.stores.product_repo import Neo4jProductRepo
 from registry.stores.registry_audit import Neo4jRegistryAudit
 from tests.conftest import part_no_format
 from tests.fakes import proposal_deps
-from tests.ontology_util import BASE, head_snapshot
+from tests.ontology_util import head_snapshot, legacy_snapshot
 
 pytestmark = pytest.mark.neo4j
 
@@ -160,11 +160,12 @@ def test_value_registered_between_plan_and_apply_is_not_rewritten(db: Neo4jClien
 
 def test_no_fixed_values_in_the_ontology_means_no_targets(clean_neo4j: Neo4jClient) -> None:
     clean_neo4j.schema(ddl.ALL)
-    loader.sync(clean_neo4j, BASE, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
+    legacy = legacy_snapshot()  # 고정 값이 없던 0.19.0 스냅샷. 기준 픽스처는 0.20.0부터 머리 모양을 고정한다
+    loader.sync(clean_neo4j, legacy, git=CLEAN, applied_by="test", allow_dirty=False, app_env="test")
     part(clean_neo4j, "B-1", "HexBolt")
     before = graph_state(clean_neo4j)
     for apply in (False, True):
-        plan = migrate_fixed_values(clean_neo4j, BASE, apply=apply)
+        plan = migrate_fixed_values(clean_neo4j, legacy, apply=apply)
         assert plan.classes == [] and plan.changes == 0 and plan.conflicts == [] and plan.concept_missing == []
     assert graph_state(clean_neo4j) == before
 

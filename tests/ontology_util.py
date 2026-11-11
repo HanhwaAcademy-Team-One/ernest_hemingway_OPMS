@@ -73,6 +73,22 @@ class FakeOntologySource:
         return self.versions.get(version) or BASE.model_copy(update={"version": version})
 
 
+def no_fixed(snapshot: CompiledOntology) -> CompiledOntology:
+    """같은 온톨로지에서 고정 값(fixed)만 지운 스냅샷. 실제 ontology/가 머리 모양을 고정한 0.20.0부터, 고정 값이 없을 때의
+    동작(후보 범위가 계열 전체, extract가 모든 속성을 묻는다 등)을 보는 시험의 기준이다."""
+    classes = {code: cls.model_copy(update={"properties": {k: e.model_copy(update={"fixed": None})
+                                                           for k, e in cls.properties.items()}})
+               for code, cls in snapshot.classes.items()}
+    return snapshot.model_copy(update={"classes": classes})
+
+
+@lru_cache(maxsize=1)
+def legacy_snapshot() -> CompiledOntology:
+    """고정 값이 없던 0.19.0 스냅샷(tests/fixtures/snapshots의 고정 사본). '이 CR 전의 온톨로지'와 비교하는 시험의 기준이다."""
+    return CompiledOntology.from_json((PROJECT_ROOT / "tests" / "fixtures" / "snapshots"
+                                       / "snapshot_0.19.0.json").read_text(encoding="utf-8"))
+
+
 def without_class(snapshot: CompiledOntology, version: str, code: str) -> CompiledOntology:
     """그 클래스가 없어진 새 버전(class_removed 시나리오)."""
     classes = {k: v for k, v in snapshot.classes.items() if k != code}
@@ -84,6 +100,7 @@ def with_property(snapshot: CompiledOntology, version: str, class_code: str, pro
     """그 클래스에 속성 하나가 더해진 새 버전(재고정 후 property_specs 재계산 시나리오)."""
     cls = snapshot.classes[class_code]
     sample = next(iter(cls.properties.values()))
-    props = {**cls.properties, prop: sample.model_copy(update={"required": required, "min": None, "max": None})}
+    # 견본 속성이 고정 값(fixed)을 가졌을 수 있어 복사본에서는 지운다(고정 값은 개념 속성에만 쓴다)
+    props = {**cls.properties, prop: sample.model_copy(update={"required": required, "min": None, "max": None, "fixed": None})}
     classes = {**snapshot.classes, class_code: cls.model_copy(update={"properties": props})}
     return snapshot.model_copy(update={"version": version, "classes": classes})

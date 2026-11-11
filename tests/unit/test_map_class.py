@@ -20,7 +20,7 @@ from registry.stores.ops_repo import ReviewTaskRow
 from registry.state import Block
 from tests.fakes import FakeLLM
 from tests.job_util import review as job_review
-from tests.ontology_util import BASE
+from tests.ontology_util import BASE, FakeOntologySource, no_fixed
 
 SPEC_04 = PROJECT_ROOT / "data" / "specs" / "spec_04_flange_inch.md"
 
@@ -66,11 +66,12 @@ def test_out_of_candidate_class_becomes_null_with_zero_score(ctx: RegistryContex
 def test_all_leaves_are_candidates_ranked_by_terms(ctx: RegistryContext) -> None:
     result, llm = run(ctx, [block("육각플랜지볼트 M8")], output("HexFlangeBolt"))
     assert [c["class_code"] for c in result["class_candidates"]] == [
-        "HexFlangeBolt", "Cable", "Connector", "Cover", "FlatWasher", "HexBolt", "HexFlangeNut", "HexNut", "JointModule",
-        "LocatingPin", "RobotArm", "RobotController", "SocketHeadBolt", "SpringWasher", "TeachPendant", "ToolIOModule",
-        "ToothLockWasher", "WingBolt",
-        "WingNut"]  # 나비·톱니와셔(KAN-121), 소켓 헤드(PDM 시연), 로봇 부품급(0.16.0)·장비급(0.17.0)
-    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0] + [0.0] * 18
+        "HexFlangeBolt", "ButtonHeadBolt", "Cable", "Connector", "CountersunkHeadBolt", "Cover", "FlatWasher", "HexBolt",
+        "HexFlangeNut", "HexNut", "JointModule", "LocatingPin", "RobotArm", "RobotController", "SocketHeadBolt", "SpringWasher",
+        "TeachPendant", "ToolIOModule", "ToothLockWasher",
+        "WingBolt", "WingNut"]  # 나비·톱니와셔(KAN-121), 소켓 헤드(PDM 시연), 로봇 부품급(0.16.0)·장비급(0.17.0), 버튼·접시 머리(0.20.0)
+    # 리프 21개가 후보 상한(settings mapping.max_candidates 25) 안에 모두 든다
+    assert [c["rank_score"] for c in result["class_candidates"]] == [1.0] + [0.0] * 20
     user = llm.prompts[0][1].content
     assert "HexBolt | 육각볼트 |" in user and "flangeDiameter(플랜지 지름)" in user
 
@@ -136,10 +137,10 @@ def test_without_common_blocks_values_are_identical(ctx: RegistryContext) -> Non
 def test_candidate_ranking_ignores_common_block_terms(ctx: RegistryContext) -> None:
     both, _ = run(ctx, [COMMON, OWN], output("HexBolt"))
     own_only, llm = run(ctx, [COMMON, OWN], output("HexBolt"), common_block_ids=["c1"])
-    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0] + [0.0] * 17  # 나머지 리프는 표기가 없다
+    assert [c["rank_score"] for c in both["class_candidates"]] == [1.0, 1.0] + [0.0] * 19  # 나머지 리프는 표기가 없다
     assert [(c["class_code"], c["rank_score"]) for c in own_only["class_candidates"]] == [
-        ("HexBolt", 1.0), ("Cable", 0.0), ("Connector", 0.0), ("Cover", 0.0), ("FlatWasher", 0.0), ("HexFlangeBolt", 0.0),
-        ("HexFlangeNut", 0.0), ("HexNut", 0.0), ("JointModule", 0.0), ("LocatingPin", 0.0), ("RobotArm", 0.0),
+        ("HexBolt", 1.0), ("ButtonHeadBolt", 0.0), ("Cable", 0.0), ("Connector", 0.0), ("CountersunkHeadBolt", 0.0), ("Cover", 0.0),
+        ("FlatWasher", 0.0), ("HexFlangeBolt", 0.0), ("HexFlangeNut", 0.0), ("HexNut", 0.0), ("JointModule", 0.0), ("LocatingPin", 0.0), ("RobotArm", 0.0),
         ("RobotController", 0.0), ("SocketHeadBolt", 0.0), ("SpringWasher", 0.0), ("TeachPendant", 0.0), ("ToolIOModule", 0.0),
         ("ToothLockWasher", 0.0), ("WingBolt", 0.0), ("WingNut", 0.0)]  # 나비·톱니와셔(KAN-121), 로봇 부품급(0.16.0)·장비급(0.17.0)
     assert '"block_id": "c1"' in llm.prompts[0][1].content  # 프롬프트에는 공통 블록도 들어간다
@@ -268,12 +269,20 @@ def _table_rows(user_prompt: str) -> list[list[str]]:
 
 
 def test_candidates_table_has_a_fixed_value_column_that_is_dash_without_fixed_values(ctx: RegistryContext) -> None:
-    """고정 값이 없는 온톨로지(현재 ontology/)에서는 모든 후보의 마지막 열이 '-'다(점수·후보는 그대로)."""
-    _, llm = run(ctx, [block("육각볼트 M8")], output("HexBolt"))
+    """고정 값이 없는 온톨로지(고정 값만 지운 사본)에서는 모든 후보의 마지막 열이 '-'다(점수·후보는 그대로).
+    실제 ontology/(0.20.0)에서는 머리 모양을 고정한 클래스만 값이 있고 나머지는 '-'다."""
+    legacy = no_fixed(BASE)
+    legacy_ctx = dataclasses.replace(ctx, ontology=FakeOntologySource(current=legacy.version, versions={legacy.version: legacy}))
+    _, llm = run(legacy_ctx, [block("육각볼트 M8")], output("HexBolt"))
     user = llm.prompts[0][1].content
     assert "형식: class_code | 라벨 | 표기 | 상위 경로 | 정의 | 구분 속성 | 고정 값" in user
     rows = _table_rows(user)
     assert rows and all(len(r) == 7 and r[-1] == "-" for r in rows)
+    _, real_llm = run(ctx, [block("육각볼트 M8")], output("HexBolt"))
+    real_rows = _table_rows(real_llm.prompts[0][1].content)
+    assert len(real_rows) == len(rows) and all(len(r) == 7 for r in real_rows)
+    cells = {r[0]: r[-1] for r in real_rows}
+    assert cells["SocketHeadBolt"].startswith("headType(머리 모양)=Socket(") and cells["HexBolt"] == "-" and cells["Cover"] == "-"
 
 
 def test_candidates_table_shows_fixed_values_from_the_snapshot() -> None:
