@@ -8,14 +8,18 @@ constraints:
     surfaceTreatment: {required: true}
     pitch:            {required: true}
     threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다(properties.yaml omitted_default). 피치처럼 필수 + 관례값
+    headType:         {required: false}   # 고정 값이 있는 클래스는 코드가 채우고, 없는 클래스는 문서에 없을 수 있다
   HexBolt:
+    headType:         {fixed: Hex}
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}
   HexFlangeBolt:
+    headType:         {fixed: HexFlange}
     strengthGrade:    {required: true}
     flangeDiameter:   {required: true}
     widthAcrossFlats: {required: false}
   WingBolt:
+    headType:         {fixed: Wing}
     strengthGrade:    {required: false}   # 나비볼트는 보통 강도 등급을 표기하지 않는다
     wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
   Nut:
@@ -47,6 +51,15 @@ constraints:
     toothType:        {required: true}
   # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
   SocketHeadBolt:
+    headType:         {fixed: Socket}
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  ButtonHeadBolt:
+    headType:         {fixed: Button}
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  CountersunkHeadBolt:
+    headType:         {fixed: Countersunk}
     strengthGrade:    {required: true}
     socketSize:       {required: true, min: 1.5}
   # ---- 로봇 부품급 확장 ----

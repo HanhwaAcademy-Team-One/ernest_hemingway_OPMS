@@ -38,3 +38,13 @@ process_stage,SubAssembly,모듈 조립,,true,false
 process_stage,FinalAssembly,최종 조립,,true,false
 process_stage,Inspection,검사·시험,,true,false
 process_stage,Packaging,포장,,true,false
+head_type,Hex,육각 머리,,true,false
+head_type,HexFlange,육각 플랜지 머리,,true,false
+head_type,Socket,소켓 머리(원통머리 육각 구멍),,true,false
+head_type,Button,버튼 머리,,true,false
+head_type,Countersunk,접시 머리,,true,false
+head_type,Carriage,캐리지(둥근 머리 네모 목),,true,false
+head_type,Eye,아이 머리,,true,false
+head_type,U,U자형,,true,false
+head_type,Anchor,앵커형,,true,false
+head_type,Wing,나비 머리(손조임),,true,false
