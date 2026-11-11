@@ -399,7 +399,7 @@ def test_schema_classes_depth_first_with_structure(api: Api) -> None:
     assert (schema.version, schema.hash) == ("0.4.0", V4.hash)
     assert [(c.code, c.depth) for c in schema.classes] == [
         ("MechanicalPart", 0), ("Fastener", 1),
-        ("Bolt", 2), ("HandTightBolt", 3), ("WingBolt", 4), ("HexBolt", 3), ("HexFlangeBolt", 3),  # 손조임·나비(KAN-121)
+        ("Bolt", 2), ("HandTightBolt", 3), ("WingBolt", 4), ("HexBolt", 3), ("HexFlangeBolt", 3), ("SocketHeadBolt", 3),  # 손조임·나비(KAN-121), 소켓 헤드(PDM 시연)
         ("Nut", 2), ("HandTightNut", 3), ("WingNut", 4), ("HexFlangeNut", 3), ("HexNut", 3),  # 너트 계열(KAN-112), 나비(KAN-121)
         ("Rivet", 2), ("BlindRivet", 3),
         ("Washer", 2), ("FlatWasher", 3), ("LockWasher", 3), ("SpringWasher", 4),  # 원본의 와셔 계열(KAN-115)

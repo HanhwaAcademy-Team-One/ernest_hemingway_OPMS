@@ -49,3 +49,5 @@ properties:
         M16: {Coarse: [2.0],  Fine: [1.5, 1.0]}
         M20: {Coarse: [2.5],  Fine: [2.0, 1.5, 1.0]}
         M24: {Coarse: [3.0],  Fine: [2.0, 1.5, 1.0]}
+  # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
+  socketSize:       {label: {ko: 육각구멍 크기, en: Hex socket size}, datatype: decimal, canonical_unit: mm, assume_unit: true}
