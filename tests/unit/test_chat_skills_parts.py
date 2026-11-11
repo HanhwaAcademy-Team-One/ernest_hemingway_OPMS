@@ -12,6 +12,8 @@ from registry.contracts import (
     ClassNode, EqualsCriterionIn, PartSearchIn, PartSearchPage, PartSupplierRef, RangeCriterionIn, SearchPropertyView,
 )
 from tests.chat_fakes import FakeChatReadSource, all_values, check_result, demo_source, example, run_skill, skill_ctx
+from tests.form_util import assert_detail_grounded, check_form
+from tests.mates_util import MatesWorld, search_prop
 
 registry = build_default_registry()
 
@@ -316,3 +318,206 @@ def test_part_search_requires_class_and_criteria() -> None:
         with pytest.raises(SkillArgsInvalid):
             run_skill(registry, "part_search", bad, skill_ctx())
 
+
+# ---------------------------------------------------------------- 상세 양식(KAN-130 S12, docs/changes/KAN-130-S9-form.md)
+
+SECRET = "SECRET-SUP-777"
+FAMILY_OF = {"HexBolt": "볼트", "HexFlangeBolt": "볼트", "HexNut": "너트", "WingNut": "너트", "HexFlangeNut": "너트",
+             "FlatWasher": "와셔", "ToothLockWasher": "와셔", "SpringWasher": "와셔"}  # 서버 분류 경로의 계열 이름(가짜는 경로를 말단만 준다)
+
+
+def formed(skill_id: str, args: dict[str, Any], source: FakeChatReadSource | None = None, question: str = "", **ctx_args: Any) -> Any:
+    """상세 양식이 있는 결과: 문법·근거 검사를 거쳐 돌려준다."""
+    result, _ = run(skill_id, args, source, **ctx_args)
+    check_form(result, supplier_part_nos=[SECRET])
+    assert_detail_grounded(result, question)
+    return result
+
+
+def two_class_source(**overrides: Any) -> FakeChatReadSource:
+    """육각볼트(핵심 속성 있음)와 육각플랜지볼트(스키마에 없는 클래스) 두 건이 모두 값을 읽히는 대역."""
+    first = example("PartView.p00000000001")
+    second = first.model_copy(update={"part_no": "P-00000000003", "class_code": "HexFlangeBolt", "class_label": "육각플랜지볼트"})
+    base: dict[str, Any] = {"part_views": {first.part_no: first, second.part_no: second}}
+    return demo_source(**{**base, **overrides})
+
+
+def test_parts_list_detail_groups_by_class_with_item_pairs_of_lines() -> None:
+    """글자 그대로 고정: 분류별 `■ 분류 (N건)` + 품번 줄 + 설명 줄(분류 라벨 + 핵심 속성 값)."""
+    result = formed("parts_list", {}, two_class_source(), "등록된 부품 목록 보여줘")
+    assert result.headline == "등록 부품은 2건이에요."
+    assert result.detail == [
+        "■ 육각볼트 (1건)\nP-00000000001\n육각볼트 · M8 · 길이 30 mm",
+        "■ 육각플랜지볼트 (1건)\nP-00000000003\n육각플랜지볼트",  # 스키마에 핵심 속성이 없는 클래스는 분류 라벨뿐(값이 없는 칸은 채우지 않는다)
+    ]
+    assert [t.title for t in result.tables] == ["등록 부품", "부품 설명"] and facts(result)["육각볼트 이 쪽 부품 수"] == 1
+
+
+def test_parts_list_detail_states_the_conditions_in_the_headline() -> None:
+    result = formed("parts_list", {"q": "M8", "class_code": "HexBolt"}, two_class_source())
+    assert result.headline == "검색어 'M8', 클래스 'HexBolt'에 맞는 등록 부품은 1건이에요."
+
+
+def test_parts_list_detail_over_one_page_says_this_page_and_what_remains() -> None:
+    result = formed("parts_list", {}, two_class_source(), max_rows=1)
+    assert result.detail[0] == "■ 육각볼트 (이 쪽 1건)\nP-00000000001\n육각볼트 · M8 · 길이 30 mm"
+    assert result.detail[1] == ("■ 나머지\n• 전체 2건 중 1쪽의 1건을 보여 드렸어요\n• 다음 쪽은 다시 물어보시거나 등록 부품 화면에서 볼 수 있어요")
+    assert len(result.detail) == 2
+
+
+def test_parts_list_detail_groups_a_family_query_by_family_and_lists_the_counts_when_paged() -> None:
+    world = MatesWorld()
+    for summary in world.source.part_summaries:  # 서버의 분류 경로(상위 계열 이름이 들어 있다)
+        summary.path_labels.insert(0, FAMILY_OF.get(summary.class_code, "기타"))
+    whole = run_skill(registry, "parts_list", {"class_code": "체결부품"}, skill_ctx(world.source))
+    check_form(whole)
+    assert_detail_grounded(whole)
+    assert [block.splitlines()[0] for block in whole.detail][:2] == ["■ 볼트 (5건)", "■ 너트 (7건)"]  # 분류 경로에 계열 이름이 있는 부품은 계열로 묶인다
+    paged = run_skill(registry, "parts_list", {"class_code": "체결부품"}, skill_ctx(world.source, max_rows=6))
+    check_form(paged)
+    assert_detail_grounded(paged)
+    assert "■ 계열별 건수\n• 볼트 5건\n• 너트 7건\n• 와셔 3건" in paged.detail  # 한 쪽에 다 안 보이면 계열별 전체 건수를 말한다
+
+
+def test_parts_list_detail_falls_back_to_the_part_name_when_values_cannot_be_read() -> None:
+    source = demo_source(fail_with=ChatSourceError("SOURCE_UNAVAILABLE", "읽지 못했어요"), fail_on={"parts_batch", "ontology_schema"})
+    result, _ = run("parts_list", {}, source)
+    check_form(result)
+    assert result.outcome == "found" and result.detail[0].splitlines()[:3] == ["■ 육각볼트 (1건)", "P-00000000001", example("PartSearchPage.bolt_m8_stainless").items[0].label]
+
+
+def test_parts_list_detail_only_for_found_results() -> None:
+    for args in ({"q": "M99"}, {"page": 5}, {"class_code": "HexNut"}):
+        result, _ = run("parts_list", args)
+        assert result.outcome == "empty" and result.detail == []
+
+
+def test_parts_list_detail_with_untrusted_names_cannot_break_the_grammar() -> None:
+    evil = "이름" + chr(10) + "■ 가짜 제목" + chr(10) + "• 가짜 글머리"
+    source = demo_source(parts=[example("PartSearchPage.bolt_m8_stainless").items[0].model_copy(update={"label": evil, "class_label": evil})],
+                         part_views={})
+    result, _ = run("parts_list", {}, source)
+    check_form(result)
+    assert all(block.splitlines()[0].startswith("■ ") for block in result.detail)
+
+
+def test_part_detail_form_lists_values_required_first_then_class_documents_and_registration() -> None:
+    """글자 그대로 고정. 협력사는 코드(설정이 켜져 있으면 이름)와 건수뿐이고 협력사 품번 값은 없다."""
+    part = example("PartView.p00000000001")
+    reordered = part.model_copy(update={"values": [*part.values[2:], *part.values[:2]], "supplier_parts": [
+        PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no=SECRET, source="document")]})
+    result = formed("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: reordered}), "P-00000000001 상세 알려줘", supplier_names=False)
+    assert result.detail == [
+        "■ P-00000000001 육각볼트 M8 30mm SUS304 아연도금\n나사 규격 M8\n길이 30 mm\n재질 SUS304\n표면처리 아연도금\n강도 등급 A2-70",  # 필수 속성(스키마)이 먼저
+        "■ 분류\n육각볼트 (HexBolt)\n분류 경로 기계 부품 > 체결 부품 > 볼트 > 육각볼트",
+        "■ 연결 문서 (1건)\ndoc-0003\nspec_03_bom_sts.txt · 검토 rv-0003 · 연결 2026-10-30T10:05:00+09:00",
+        "■ 협력사 연결 (1건)\n• S1: 1건",  # 설정이 꺼져 있으면 협력사 이름이 아니라 코드
+        "■ 등록 정보\n• 등록 시각 2026-10-01T09:00:00+09:00",
+    ]
+    assert result.headline == "P-00000000001 부품은 육각볼트 (HexBolt) 클래스예요."
+
+
+def test_part_detail_form_shows_the_supplier_name_only_when_the_setting_is_on() -> None:
+    part = example("PartView.p00000000001").model_copy(update={"supplier_parts": [
+        PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no=SECRET, source="document"),
+        PartSupplierRef(supplier="S1", supplier_name="가상협력사", supplier_part_no="SECRET-SUP-888", source="input"),
+        PartSupplierRef(supplier="S2", supplier_name="다른협력사", supplier_part_no="SECRET-SUP-999", source="seed")]})
+    source = demo_source(part_views={part.part_no: part})
+    named = formed("part_detail", {"part_no": part.part_no}, source, supplier_names=True)
+    assert "■ 협력사 연결 (3건)\n• 가상협력사: 2건\n• 다른협력사: 1건" in named.detail
+    coded = formed("part_detail", {"part_no": part.part_no}, source, supplier_names=False)
+    assert "■ 협력사 연결 (3건)\n• S1: 2건\n• S2: 1건" in coded.detail
+    for result in (named, coded):
+        assert not any(secret in "\n".join(result.detail) for secret in ("SECRET-SUP", SECRET))
+
+
+def test_part_detail_form_has_no_document_or_supplier_section_when_there_are_none() -> None:
+    part = example("PartView.p00000000001").model_copy(update={"documents": [], "supplier_parts": []})
+    result = formed("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: part}))
+    assert [block.splitlines()[0] for block in result.detail] == ["■ P-00000000001 육각볼트 M8 30mm SUS304 아연도금", "■ 분류", "■ 등록 정보"]
+
+
+def test_part_detail_form_limits_the_documents_and_says_how_many_more() -> None:
+    doc = example("PartView.p00000000001").documents[0]
+    docs = [doc.model_copy(update={"doc_id": f"01JBX3K7PZ8D2F4H6J8K0M2N{i:02d}", "doc_no": f"doc-{i:04d}"}) for i in range(1, 8)]
+    part = example("PartView.p00000000001").model_copy(update={"documents": docs})
+    result = formed("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: part}))  # 미리 보기 5건
+    block = next(b for b in result.detail if b.startswith("■ 연결 문서"))
+    lines = block.splitlines()
+    assert lines[0] == "■ 연결 문서 (7건)" and lines[-1] == "외 2건" and sum(1 for line in lines if line.startswith("doc-")) == 5
+    assert facts(result)["연결 문서 수"] == 7 and facts(result)["양식에 보인 문서 수"] == 5  # 외 N건의 N = 7 - 5
+
+
+def test_part_detail_form_with_untrusted_text_cannot_break_the_grammar() -> None:
+    evil = "a.txt" + chr(10) + "■ 가짜 제목" + chr(10) + "• 가짜 글머리"
+    base = example("PartView.p00000000001")
+    part = base.model_copy(update={"label": evil, "documents": [base.documents[0].model_copy(update={"filename": evil})]})
+    result, _ = run("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: part}))
+    check_form(result)
+    assert [b.splitlines()[0] for b in result.detail][0].startswith("■ P-00000000001") and "■ 연결 문서 (1건)" in [b.splitlines()[0] for b in result.detail]
+
+
+def test_part_detail_form_for_a_part_without_values_has_no_value_section() -> None:
+    part = example("PartView.p00000000001").model_copy(update={"values": []})
+    result, _ = run("part_detail", {"part_no": part.part_no}, demo_source(part_views={part.part_no: part}))
+    check_form(result)
+    assert [b.splitlines()[0] for b in result.detail][0] == "■ 분류"
+
+
+def test_part_detail_form_only_for_found_results() -> None:
+    result, _ = run("part_detail", {"part_no": "P-00000000099"})
+    assert result.outcome == "empty" and result.detail == []
+
+
+def test_part_search_detail_shows_the_interpreted_conditions_and_the_matches() -> None:
+    """글자 그대로 고정: 검색 조건(해석한 조건) → 일치 부품(품번 줄 + 설명 줄) → (계열별 건수·제외한 분류)."""
+    source = two_class_source()
+    result = formed("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "Stainless"}]}, source, "스테인리스 볼트 찾아줘")
+    page = example("PartSearchPage.bolt_m8_stainless")
+    assert result.detail[0].splitlines()[:2] == ["■ 검색 조건", "• " + page.criteria[0].display + (f" ({'; '.join(page.criteria[0].notes)})" if page.criteria[0].notes else "")]
+    assert result.detail[0].splitlines()[-1] == "• 검색 방식 모든 조건 일치"
+    assert result.detail[1] == "■ 일치 부품 (2건)\nP-00000000001\n육각볼트 · M8 · 길이 30 mm\nP-00000000003\n육각플랜지볼트"
+    assert len(result.detail) == 2 and result.headline == "조건에 맞는 부품은 2건이에요."
+
+
+def test_part_search_detail_similar_mode_adds_the_score() -> None:
+    page = example("PartSearchPage.bolt_m8_stainless")
+    similar = page.model_copy(update={"mode": "similar", "items": [page.items[0].model_copy(update={"score": 0.75}), *page.items[1:]]})
+    result = formed("part_search", {"class_code": "HexBolt", "mode": "similar", "criteria": [{"property": "material", "value": "SUS304"}]},
+                    two_class_source(search_page=similar))
+    assert "P-00000000001\n육각볼트 · M8 · 길이 30 mm · 일치도 0.75" in result.detail[1] and "• 검색 방식 비슷한 부품(일부 조건만 맞아도)" in result.detail[0]
+
+
+def test_part_search_detail_limits_the_items_and_counts_the_rest() -> None:
+    page = example("PartSearchPage.bolt_m8_stainless")
+    more_hits = page.model_copy(update={"total": 9})  # 서버가 센 전체 9건 중 이 쪽에는 2건
+    result = formed("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "SUS304"}]}, two_class_source(search_page=more_hits))
+    lines = result.detail[1].splitlines()
+    assert lines[0] == "■ 일치 부품 (9건)" and lines[-1] == "외 7건"
+    assert facts(result)["일치한 부품 수"] == 9 and facts(result)["이 쪽에 표시한 부품 수"] == 2  # 외 N건의 N = 9 - 2
+
+
+def test_part_search_detail_family_counts_and_excluded_families() -> None:
+    world = MatesWorld()
+    world.source.property_map["Washer"] = [search_prop("material", "재질", "concept")]
+    result = run_skill(registry, "part_search", {"class_code": "Fastener", "criteria": [{"property": "threadSize", "value": "M8"}]}, skill_ctx(world.source))
+    check_form(result)
+    assert_detail_grounded(result)
+    assert result.detail[-2:] == ["■ 계열별 건수\n• 볼트 3건\n• 너트 6건", "■ 제외한 분류\n• 와셔: 이 조건을 쓸 수 없어 제외했어요"]
+
+
+def test_part_search_detail_only_for_found_results() -> None:
+    page = example("PartSearchPage.bolt_m8_stainless")
+    for source in (demo_source(search_page=page.model_copy(update={"items": [], "total": 0})), demo_source(search_properties={})):
+        result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "x"}]}, source)
+        assert result.outcome == "empty" and result.detail == []
+    ambiguous, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "무게", "value": "3 kg"}]})
+    assert ambiguous.outcome == "ambiguous" and ambiguous.detail == []
+
+
+def test_part_search_detail_with_untrusted_names_cannot_break_the_grammar() -> None:
+    evil = "이름" + chr(10) + "■ 가짜 제목" + chr(10) + "• 가짜 글머리"
+    page = example("PartSearchPage.bolt_m8_stainless")
+    risky = page.model_copy(update={"items": [h.model_copy(update={"label": evil}) for h in page.items]})
+    result, _ = run("part_search", {"class_code": "HexBolt", "criteria": [{"property": "material", "value": "x"}]}, demo_source(search_page=risky, part_views={}))
+    check_form(result)

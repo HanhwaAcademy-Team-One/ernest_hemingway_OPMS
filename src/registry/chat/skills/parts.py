@@ -30,6 +30,7 @@ SEARCH_MODE_LABELS = {"all": "모든 조건 일치", "similar": "비슷한 부�
 KIND_LABELS = {"equals": "같음", "range": "범위"}
 
 NO_CONDITION = "조건 없음"  # _cond가 입력 조건이 하나도 없을 때 내는 문구(헤드라인이 이 값으로 조건 유무를 가른다)
+DESCRIPTION_TABLE = "부품 설명"  # 상세 양식의 설명 줄(분류 라벨 + 핵심 속성 값)을 값 대조가 볼 수 있게 싣는 표
 ClassCode = str  # 클래스 코드 또는 이름(라벨). 스킬이 클래스 트리와 맞춰 코드로 바꾼다
 
 
@@ -148,15 +149,18 @@ def _list_detail(draft: Draft, ctx: SkillContext, items: Sequence[PartSummary], 
     분류별 건수는 이 쪽에 보인 부품 수다(전체가 한 쪽이면 그 분류의 전체 수, 아니면 `이 쪽 N건`). 건수는 사실에도 싣는다."""
     keys = read_class_keys(ctx)
     views = read_views_soft(ctx, [p.part_no for p in items])
+    family_names = [name for name, _ in family.counts] if family is not None else []
     groups: dict[str, list[PartSummary]] = {}
-    for part in items:
-        groups.setdefault(part.class_label, []).append(part)
+    for part in items:  # 계열이 여럿인 분류를 물었으면 계열(볼트·너트)별로, 아니면 부품의 클래스별로 묶는다
+        groups.setdefault(next((name for name in family_names if name in part.path_labels), part.class_label), []).append(part)
+    descriptions = {p.part_no: describe_part(views.get(p.part_no), keys, p.label) for p in items}
+    draft.table(DESCRIPTION_TABLE, ["품번", "설명"], [[no, text] for no, text in descriptions.items()])  # 설명 줄의 값이 사실·표에 있게 한다
     blocks: list[str] = []
     for label, parts in groups.items():
         draft.fact(f"{label} 이 쪽 부품 수", len(parts))
         title = count_title(label, len(parts)) if total == len(items) else f"{label} (이 쪽 {len(parts)}건)"
-        blocks.append(section(title, [item(p.part_no, describe_part(views.get(p.part_no), keys, p.label)) for p in parts]))
-    if family is not None and family.counts:
+        blocks.append(section(title, [item(p.part_no, descriptions[p.part_no]) for p in parts]))
+    if family is not None and family.counts and total > len(items):  # 한 쪽에 다 보이면 섹션 제목의 건수가 계열별 건수다
         blocks.append(section("계열별 건수", bullets(f"{name} {count}건" for name, count in family.counts)))
     if total > len(items):
         blocks.append(section("나머지", bullets([f"전체 {total}건 중 {page_no}쪽의 {len(items)}건을 보여 드렸어요",
@@ -418,8 +422,9 @@ def _search_detail(draft: Draft, ctx: SkillContext, page: PartSearchPage, family
     views = read_views_soft(ctx, [h.part_no for h in page.items])
     shown = len(page.items)
     draft.fact("이 쪽에 표시한 부품 수", shown)
-    lines = [item(h.part_no, [describe_part(views.get(h.part_no), keys, h.label), *([f"일치도 {h.score}"] if page.mode != "all" else [])])
-             for h in page.items]
+    descriptions = {h.part_no: describe_part(views.get(h.part_no), keys, h.label) for h in page.items}
+    draft.table(DESCRIPTION_TABLE, ["품번", "설명"], [[no, text] for no, text in descriptions.items()])  # 설명 줄의 값이 사실·표에 있게 한다
+    lines = [item(h.part_no, [descriptions[h.part_no], *([f"일치도 {h.score}"] if page.mode != "all" else [])]) for h in page.items]
     if page.total > shown:
         lines.append(more(page.total - shown))
     blocks = [section("검색 조건", bullets([*conditions, f"검색 방식 {SEARCH_MODE_LABELS.get(page.mode, page.mode)}"])),
