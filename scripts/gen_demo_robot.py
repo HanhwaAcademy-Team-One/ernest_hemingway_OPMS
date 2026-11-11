@@ -152,7 +152,7 @@ def make_r05_r06(out: Path) -> None:
             body.append([n, name, "육각구멍붙이볼트", size, "" if length is None else int(length), material, surface, note])
         return body
 
-    r05 = [["문서명", "PDM CAD 가져오기: HCR-12A 볼트(재질·표면처리 없음, 시연용)"], ["작성일", "2026-11-11"], head, *rows("", "", "CAD에 재질·표면처리가 없다")]
+    r05 = [["문서명", "PDM CAD 가져오기: HCR-12A 볼트(재질·표면처리 값 미입력, 시연용)"], ["작성일", "2026-11-11"], head, *rows("", "", "")]
     write_csv(out / "R05_pdm_cad_import_hcr12a_bolts.csv", r05)
     r06 = [["문서명", "PDM 입력 후: HCR-12A 볼트(재질·표면처리 입력, 시연용)"], ["작성일", "2026-11-11"], head,
            *rows("SCM435", "아연도금", "설계자가 PDM에서 입력(시연용)")]
