@@ -365,7 +365,7 @@ class OntologyProposalsArgs(BaseModel):
     page: int = Field(default=1, ge=1, le=PAGE_MAX, description="쪽 번호(1부터)")
     target: str | None = Field(default=None, min_length=1, max_length=CHAT_ID_MAX,
                                description="대상 클래스 코드·이름. 주면 모든 상태에서 그 제안 한 건을 찾는다.")
-    screen: Literal["review", "proposal"] = Field(default="review", description="target 한 건에서 열 화면. review=제안을 낸 검토 건(문서), proposal=제안 화면.")
+    screen: Literal["review", "proposal"] = Field(default="review", description="열 화면. review=제안을 낸 검토 건, proposal=제안 화면.")
 
 
 class OntologyProposalsSkill(ReadSkill[OntologyProposalsArgs]):

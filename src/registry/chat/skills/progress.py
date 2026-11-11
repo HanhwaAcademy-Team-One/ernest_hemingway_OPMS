@@ -86,10 +86,10 @@ class ReviewQueueArgs(BaseModel):
         default_factory=list, max_length=len(get_args(ProposalFilter)),
         description="온톨로지 제안 상태가 이 중 하나인 건은 뺀다. 값 뜻은 proposal_include와 같다. '제안 검토 대기가 아닌·제안 판단 대기 제외' = [ready]. "
                     "같은 값이 proposal_include에도 있으면 제외가 이긴다. 비우면 조건 없음.")
-    agent: AgentVerdict | None = Field(default=None, description="에이전트 판정이 이것인 건만. agent_approved=에이전트 승인, needs_human=사람 검토 필요.")
+    agent: AgentVerdict | None = Field(default=None, description="에이전트 판정 필터(agent_approved=승인, needs_human=사람 검토 필요).")
     agent_reason: str | None = Field(
         default=None, min_length=1, max_length=CHAT_ID_MAX,
-        description="에이전트가 사람 검토로 넘긴 사유(코드). '확정 중복 없이 의심 중'이면 suspected_only.")
+        description="에이전트가 넘긴 사유 코드. 확정 중복 없이 의심 중복만=suspected_only.")
     has_duplicate_candidates: bool | None = Field(
         default=None, description="true=중복 후보(기존 품번과 겹침)가 있는 건만, false=중복 후보가 없는 건만. 생략하면 무시.")
     has_blocking_errors: bool | None = Field(
