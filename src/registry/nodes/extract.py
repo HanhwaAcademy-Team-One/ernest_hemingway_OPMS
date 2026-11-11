@@ -5,6 +5,7 @@
   단 개념형 값이 어휘표(resolve_term)로 선택 가능한 개념 하나로 풀리면 모호가 아니다(note만 남긴다. 예: 'Zn' = 아연도금)
 5 재추출이면 대상 속성만 교체, retry_count + 1, retry_targets 비움 6 시도마다 extraction_attempts 추가
 7 overrides는 읽지도 쓰지도 않는다 8 Evidence.trace_id, methods=["llm"]
+9 클래스가 고정한 속성(fixed_values, CR-NEXT H10)은 LLM에 묻지 않는다. property_specs(State)는 전체 그대로고, 값은 normalize가 채운다
 """
 
 from __future__ import annotations
@@ -128,17 +129,19 @@ def extract(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str
     cfg = require(ctx.settings, "settings").extract
     snapshot = require(ctx.ontology, "ontology").load(state["ontology_version"])
     specs = snapshot.property_specs(state.get("class_code") or "")
-    keys = [s["prop_key"] for s in specs]
+    fixed = snapshot.fixed_values(state.get("class_code") or "")  # 클래스가 고정한 속성은 LLM에 묻지 않는다(CR-NEXT H10)
+    asked = [s for s in specs if s["prop_key"] not in fixed]
+    keys = [s["prop_key"] for s in asked]
     targets = [k for k in state.get("retry_targets") or [] if k in keys]
     info = runtime.execution_info
     retry_count = int(state.get("retry_count") or 0) + (1 if targets else 0)  # 이 시도의 번호(첫 시도 0)
     out: ExtractionOutput = invoke_structured(
         require(ctx.llm, "llm"), require(ctx.llm_budget, "llm_budget"), info.run_id if info else None,
-        info.thread_id if info else None, load_prompt("extract"), ExtractionOutput, render(snapshot, state, specs, targets),
+        info.thread_id if info else None, load_prompt("extract"), ExtractionOutput, render(snapshot, state, asked, targets),
         retry_count=retry_count)
     trace_id = current_trace_id()
     blocks = {b["block_id"]: b for b in state["blocks"]}
-    props, issues = safeguard(out, snapshot, {s["prop_key"]: s for s in specs}, targets or keys, blocks, cfg, trace_id)
+    props, issues = safeguard(out, snapshot, {s["prop_key"]: s for s in asked}, targets or keys, blocks, cfg, trace_id)
     if targets:  # 재추출: 대상 속성만 교체하고, 대상 밖 속성의 직전 extract 이슈는 그대로 둔다
         kept = [i for i in (state.get("issues_by_stage") or {}).get("extract", []) if i["prop_key"] not in targets]
         extracted = {**(state.get("extracted") or {}), **props}
