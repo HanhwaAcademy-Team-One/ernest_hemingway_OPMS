@@ -134,7 +134,7 @@ describe('속성으로 찾기 패널', () => {
 
     await waitFor(() => expect(searches(calls)).toHaveLength(1));
     expect(loc()).toBe(M8_URL); // 속성 검색 중에는 검색어(q)를 쓰지 않아 주소에서도 지운다
-    expect(searches(calls)[0]?.body).toEqual(example('PartSearchIn.bolt_m8_stainless'));
+    expect(searches(calls)[0]?.body).toEqual({ ...example<object>('PartSearchIn.bolt_m8_stainless'), size: 25 });
 
     const chips = await screen.findByRole('list', { name: '해석한 검색 조건' });
     expect(within(chips).getByText('나사 규격 = M8')).toBeInTheDocument();
@@ -161,7 +161,7 @@ describe('속성으로 찾기 패널', () => {
     expect(panelToggle()).toHaveAttribute('aria-expanded', 'true');
     await waitFor(() => expect(searches(calls)).toHaveLength(1));
     expect(searches(calls)[0]?.body).toEqual({
-      class_code: 'Bolt', mode: 'similar',
+      class_code: 'Bolt', mode: 'similar', size: 25,
       criteria: [{ kind: 'equals', prop_key: 'threadSize', value: 'M8' }, { kind: 'equals', prop_key: 'length', value: '30' }]
     });
     expect(await screen.findByLabelText('대역 나사 규격')).toHaveValue('M8');
