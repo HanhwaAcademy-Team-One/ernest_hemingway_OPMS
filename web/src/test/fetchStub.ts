@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { onTestFinished, vi } from 'vitest';
-import type { DocumentView, DraftView, ReviewPayload } from '../contract.gen';
+import type { DocumentView, DraftView, ReviewPayload, StatusCountsView } from '../contract.gen';
 import { REVIEWER_STORAGE_KEY } from '../lib/reviewerName';
 import { assertMatches, type DefRef } from './schema';
 
@@ -57,8 +57,22 @@ export interface Call {
 
 type Route = [method: string, path: RegExp, replies: Reply[]];
 
+/** 상태별 건수(A-39). counts를 주면 그 상태만 그 수이고 나머지는 0이다. total은 합이다 */
+export function statusCounts(counts: Partial<Record<DocumentView['status'], number>> = {}): StatusCountsView {
+  const base = example<StatusCountsView>('StatusCountsView.default');
+  const items = base.documents.items.map((i) => ({ status: i.status, count: counts[i.status] ?? 0 }));
+  return {
+    ...base,
+    documents: { total: items.reduce((n, i) => n + i.count, 0), items },
+    proposals: { total: 0, items: base.proposals.items.map((i) => ({ status: i.status, count: 0 })) }
+  };
+}
+
 /** 경로마다 응답 목록을 차례로 준다(마지막 응답은 계속 준다). 정하지 않은 경로는 실패한다.
  * 테스트 안에서 불러야 한다(검사 실패·정하지 않은 요청을 테스트 끝에 올린다) */
+// 처리 현황이 목록과 함께 읽는 상태별 건수(A-39). 테스트가 경로를 정하지 않으면 모두 0이다(다른 경로는 여전히 실패한다)
+const ZERO_COUNTS_ROUTE = (): Route => ['GET', /^\/stats\/status-counts$/, [{ body: statusCounts(), def: 'StatusCountsView' }]];
+
 export function stubApi(routes: Route[]): Call[] {
   const calls: Call[] = [];
   const used = new Map<Route, number>();
@@ -71,7 +85,7 @@ export function stubApi(routes: Route[]): Call[] {
     const path = url.replace(/^\/api\/v1/, '');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body ?? null;
     calls.push({ method, path, body });
-    const route = routes.find(([m, re]) => m === method && re.test(path));
+    const route = [...routes, ZERO_COUNTS_ROUTE()].find(([m, re]) => m === method && re.test(path));
     if (!route) {
       violations.push(`정하지 않은 요청 ${method} ${path}`);
       throw new Error(`대역에 정하지 않은 요청: ${method} ${path}`);

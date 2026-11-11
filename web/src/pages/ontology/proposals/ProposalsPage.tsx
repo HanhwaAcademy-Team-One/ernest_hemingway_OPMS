@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { listProposals } from '../../../api/client';
 import type { OntologyProposalPage, OntologyProposalSummary, OntologyProposalView } from '../../../contract.gen';
 import { Button, ErrorBanner, PageHeader, asError, type ShownError } from '../../../components/ui';
+import { TABLE_PAGE_SIZE } from '../../../lib/paging';
 import { Badge, dash, when } from '../common';
 import { DECISION_LABEL, PREVIOUS_DECISION, STATUS_BADGE, STATUS_FILTERS, UNVERIFIED, proposalPath } from './proposalText';
 
@@ -66,7 +67,7 @@ export default function ProposalsPage() {
   useEffect(() => {
     let live = true;
     setError(null);
-    listProposals({ status: status ? [status] : [], page }) // A-33
+    listProposals({ status: status ? [status] : [], page, size: TABLE_PAGE_SIZE }) // A-33
       .then((d) => { if (live) setData(d); })
       .catch((e: unknown) => { if (live) setError(asError(e)); });
     return () => { live = false; };

@@ -1452,4 +1452,44 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     # KAN-110 챗봇
     for name, build in CHAT_EXAMPLES.items():
         out[name] = (c.ChatAskIn if name.startswith("ChatAskIn.") else c.ChatAskOut, build())
+    # KAN-128 대시보드
+    out["StatusCountsView.default"] = (c.StatusCountsView, status_counts_view())
+    out["RejectReasonStatsView.all"] = (c.RejectReasonStatsView, reject_reason_stats())
+    out["AgentStatsView.default"] = (c.AgentStatsView, agent_stats_view())
     return out
+
+
+def reject_reason_stats() -> dict[str, Any]:
+    """A-40. 사유 순서는 계약 Literal 순서이고 0건도 있다. total = items의 합 + unknown."""
+    counts = {"KEY_PROPERTY_GAP": 4, "LOW_QUALITY": 2, "NOT_PART": 1, "DUPLICATE_DOC": 2, "OTHER": 0}
+    return {"period": "all", "recent_days": 30, "total": sum(counts.values()),
+            "items": [{"reason": r, "count": n} for r, n in counts.items()], "unknown": 0,
+            "counted_at": "2026-11-10T05:20:00+00:00"}
+
+
+def agent_stats_view() -> dict[str, Any]:
+    """A-41. 비율은 서버가 계산한다. 판정이 0건인 기간은 비율이 null이다."""
+    def point(start: str, judged: int, ok: int) -> dict[str, Any]:
+        return {"period_start": start, "judged": judged, "agent_approved": ok, "auto_approval_rate": ok / judged if judged else None}
+
+    return {
+        "rule_version": "1",
+        "current": {"judged_total": 36, "judged_new": 9, "judged_link": 5, "judged_human": 22, "auto_approval_rate": 14 / 36,
+                    "match": 11, "serious_mismatch": 1, "note": 1, "auto_registered": 0, "approved_pending": 1,
+                    "match_rate": 11 / 12, "human_ok": 19, "missed": 2, "human_pending": 1},
+        "weekly": [point("2026-10-20", 5, 2), point("2026-10-27", 0, 0), point("2026-11-03", 5, 4)],
+        "monthly": [point("2026-09-01", 10, 3), point("2026-10-01", 15, 6), point("2026-11-01", 5, 4)],
+        "counted_at": "2026-11-10T05:20:00+00:00",
+    }
+
+
+def status_counts_view() -> dict[str, Any]:
+    """A-39. 상태 순서는 계약 Literal 순서이고 0건인 상태도 있다. total = items의 합."""
+    docs = {"uploaded": 3, "processing": 2, "in_review": 7, "needs_review": 1, "registered": 31, "rejected": 9, "failed": 4}
+    proposals = {"queued": 0, "running": 0, "failed": 0, "draft": 3, "invalid": 1, "accepted": 2, "declined": 1,
+                 "approved": 1, "applied": 6, "rejected": 1, "superseded": 0}
+    return {
+        "documents": {"total": sum(docs.values()), "items": [{"status": s, "count": n} for s, n in docs.items()]},
+        "proposals": {"total": sum(proposals.values()), "items": [{"status": s, "count": n} for s, n in proposals.items()]},
+        "counted_at": "2026-11-10T05:20:00+00:00",
+    }

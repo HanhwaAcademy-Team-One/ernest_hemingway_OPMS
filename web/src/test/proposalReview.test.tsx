@@ -89,7 +89,7 @@ describe('제안 목록(A-33)', () => {
     const calls = openList('/ontology/proposals', [asPage(page())]);
     const rows = await screen.findAllByTestId('proposal-row');
     expect(rows).toHaveLength(2);
-    expect(calls[0]?.path).toBe('/ontology-proposals?page=1');
+    expect(calls[0]?.path).toBe('/ontology-proposals?page=1&size=25');
     expect(within(rows[0] as HTMLElement).getByText('스프링핀')).toBeInTheDocument();
     expect(within(rows[0] as HTMLElement).getByText('판단 대기')).toBeInTheDocument();
     expect(within(rows[1] as HTMLElement).getByText('등록 승인 · 반영 대기')).toBeInTheDocument();
@@ -104,7 +104,7 @@ describe('제안 목록(A-33)', () => {
     await screen.findAllByTestId('proposal-row');
     await user.click(screen.getByRole('button', { name: '등록 승인' }));
     expect(await screen.findByText('이 조건의 제안이 없습니다')).toBeInTheDocument();
-    expect(calls.map((c) => c.path)).toEqual(['/ontology-proposals?page=2', '/ontology-proposals?status=accepted&page=1']);
+    expect(calls.map((c) => c.path)).toEqual(['/ontology-proposals?page=2&size=25', '/ontology-proposals?status=accepted&page=1&size=25']);
     expect(screen.getByRole('button', { name: '등록 승인' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -115,7 +115,7 @@ describe('제안 목록(A-33)', () => {
     expect(screen.getByRole('button', { name: '이전' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: '다음' }));
     expect(await screen.findByText('총 45건 · 2 / 3 쪽')).toBeInTheDocument();
-    expect(calls.map((c) => c.path)).toEqual(['/ontology-proposals?status=draft&page=1', '/ontology-proposals?status=draft&page=2']);
+    expect(calls.map((c) => c.path)).toEqual(['/ontology-proposals?status=draft&page=1&size=25', '/ontology-proposals?status=draft&page=2&size=25']);
   });
 
   it('행을 누르면 판단 화면으로 간다', async () => {
