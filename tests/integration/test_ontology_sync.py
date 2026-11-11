@@ -157,6 +157,8 @@ def test_changing_property_with_values_is_refused(synced: Neo4jClient, src: Path
 def test_length_change_is_refused(synced: Neo4jClient, src: Path) -> None:
     """시드가 값을 가진 length의 canonical_unit(mm→cm) 변경은 30이 30cm로 재해석되므로 막는다."""
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["length"].__setitem__("canonical_unit", "cm"))
+    # 적합성 규칙 bolt_length_vs_hole_depth(0.19.0)가 length와 holeDepth의 기준 단위가 같기를 요구하므로 문맥값도 같이 바꾼다
+    edit_yaml(src / "properties.yaml", lambda d: d["properties"]["holeDepth"].__setitem__("canonical_unit", "cm"))
     with (src / "units.csv").open("a", encoding="utf-8") as fh:
         fh.write("length,cmy,cm,1\n")
     set_version(src, "1.0.0")
