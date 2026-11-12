@@ -11,6 +11,10 @@ registry.state·registry.issues를 import하지 않는다(import 경계 테스�
 
 긴 숫자 값: 정규식 역추적을 막으려고 normalize.max_value_length를 넘는 값은 숫자 정규식에 넣지 않는다. 잘라서 읽으면
 단위·숫자가 잘린 다른 값이 되므로(원칙 4) 숫자로 읽지 않고 원문을 그대로 둔다. 검색은 이 길이에서 value_too_long으로 거절한다.
+
+숫자 뒤에 남은 글자: 단위를 따로 받은 값('1/2' + 'inch', '1,000' + 'mm')에서 숫자 뒤 글자를 버리고 첫 숫자만 읽으면
+분수·천 단위 쉼표·범위가 다른 값이 된다(1/2 inch가 25.4 mm). 남은 글자가 받은 단위와 같은 단위가 아니면 숫자로 읽지 않고
+원문을 그대로 둔다. 단위가 값에 붙어 온 경우('1/2 inch')는 전부터 unit_unconvertible로 막혔다. 새 이슈 코드는 없다.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ import sys
 import unicodedata
 from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import TYPE_CHECKING, Any
+
+from registry.ontology.terms import normalize_term
 
 if TYPE_CHECKING:
     from registry.config import NormalizeSettings
@@ -85,14 +91,35 @@ def _too_large(text: str) -> Result:
     return result
 
 
+def _same_unit(rest: str, raw_unit: str, snapshot: CompiledOntology) -> bool:
+    """숫자 뒤에 남은 글자(rest)가 따로 받은 단위(raw_unit)와 같은 단위인가. 구두점뿐인 글자('30.', '30"')는 남은 것이 없다고 본다.
+    표기가 같거나('30mm' + 'mm', '30 (mm)' + 'mm') 단위 표에서 같은 배율의 단위('1 in' + 'inch')면 같다."""
+    left, right = normalize_term(rest), normalize_term(raw_unit)
+    if not left or left == right:
+        return True
+    a, b = snapshot.units.get(left), snapshot.units.get(right)
+    return a is not None and b is not None and (a.canonical_unit, a.factor) == (b.canonical_unit, b.factor)
+
+
+def _leftover(text: str, rest: str, raw_unit: str) -> Result:
+    result = Result(text)  # 원문 그대로. validate가 format으로 알린다
+    result.notes.append(f"숫자 뒤의 '{rest}'이(가) 단위 '{raw_unit}'과(와) 달라 숫자로 읽지 않았습니다")
+    return result
+
+
 def normalize_decimal(text: str, raw_unit: str | None, spec: dict[str, Any], snapshot: CompiledOntology,
                       cfg: NormalizeSettings) -> Result:
+    """단위를 따로 받았으면(raw_unit) 값에는 숫자만, 또는 숫자와 같은 단위만 있어야 한다. 숫자 뒤에 다른 글자가 남으면
+    ('1/2', '1,000', '30~35', '3 cm' + 'mm') 첫 숫자만 읽지 않고 원문을 그대로 둔다(원칙 4). validate가 format으로 알린다."""
     if len(text) > cfg.max_value_length:
         return _too_long(text, cfg.max_value_length)
     match = NUMBER_WITH_UNIT.fullmatch(text)
     if match is None:
         return Result(text)  # 숫자가 아니면 원문 그대로. validate가 format으로 알린다
-    number, unit = float(match.group(1)), raw_unit or match.group(2)
+    rest = match.group(2)
+    if raw_unit and rest and not _same_unit(rest, raw_unit, snapshot):
+        return _leftover(text, rest, raw_unit)
+    number, unit = float(match.group(1)), raw_unit or rest
     if is_too_large(number):
         return _too_large(text)
     canonical, label = spec["canonical_unit"], spec["label"]
