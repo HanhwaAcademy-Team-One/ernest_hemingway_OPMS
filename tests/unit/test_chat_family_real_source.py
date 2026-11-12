@@ -65,10 +65,10 @@ def test_m8_family_search_finds_bolts_nuts_and_washers(source: ApiChatReadSource
 
 
 def test_range_on_a_property_only_bolts_have_skips_the_other_families(source: ApiChatReadSource) -> None:
-    result = run(source, "part_search", {"class_code": "부품", "criteria": [{"property": "길이", "min": "20", "max": "40", "unit": "mm"}]})
+    result = run(source, "part_search", {"class_code": "기계 부품", "criteria": [{"property": "길이", "min": "20", "max": "40", "unit": "mm"}]})
     f = facts(result)
     assert result.outcome == "found" and f["검색 클래스"] == "MechanicalPart"
-    assert f["일치한 부품 수"] == 8 and f["계열별 일치 부품 수"] == "볼트 8건" and f["이 조건을 쓸 수 없어 제외한 분류"] == "너트 · 와셔"
+    assert f["일치한 부품 수"] == 8 and f["계열별 일치 부품 수"] == "커버 0건 · 볼트 8건 · 위치 결정 핀 0건" and f["이 조건을 쓸 수 없어 제외한 분류"] == "너트 · 와셔"
 
 
 def test_list_and_count_by_family_name(source: ApiChatReadSource) -> None:

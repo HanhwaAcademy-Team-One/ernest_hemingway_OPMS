@@ -82,7 +82,7 @@
   web/에 새 UI 라이브러리를 추가하지 않는다(디자인은 web/docs/DESIGN.md와 tailwind 토큰만).
 - 온톨로지 제안을 자동 반영하는 경로(자동 커밋, 자동 sync, Neo4j 직접 쓰기)를 만들지 않는다. 웹의 제안 판단(A-35)은
   제안 상태(accepted·declined)와 판단 기록만 쓴다. 웹·API·실행기에서 apply·sync를 부르지 않는다.
-- 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers)만 본다.
+- 화면에서 판단하지 않는다. 승인 가능 여부·허용 조치·이슈 등급은 서버 값(allowed_actions, approve_blockers, pending_edits, issues, 제안 판단의 allowed·blockers, 적합성 판정 fit 응답(참고용, PDM 같은 외부 화면도 서버 판정만 표시))만 본다.
   제안 그래프의 노드·간선·상태도 서버 값을 그리기만 한다. 노드 좌표만 화면이 대시보드와 같은 힘 기반 배치(d3-force)로 계산하고,
   배치 칸(layer·slot·order)은 키보드 이동 순서에만 쓴다.
   재개 결과는 GET /actions/{action_id}로만 판정한다. 가짜 API(mockServer)는 Step 10에서 지웠다. 웹 개발은 데모 백엔드로 한다.
@@ -138,6 +138,8 @@
 - 검토 대기 묶음 이전: uv run registry migrate review-queue [--apply]
 - 데이터 이전 순서(서버·CLI를 끄고 백업한 뒤, 각 명령을 --apply 없이 먼저 확인): migrate schema → migrate reservations → migrate parts →
   migrate review-payloads → migrate review-queue → migrate sources → reconcile
+- 클래스 고정 값 채우기(기존 :Part에 constraints의 fixed 값을 채운다. 위 순서 밖의 선택 단계이고 온톨로지 0.20.0 sync 뒤 reconcile 앞에, 서버·CLI를 끄고 한다):
+  uv run registry migrate fixed-values [--apply] [--batch-size 500]
 - SQLite 운영 DB를 PostgreSQL로 한 번 옮기기(DATABASE_URL이 PostgreSQL이고 비어 있을 때, 서버·CLI를 끄고. 서버는 아래 셋을 마친 뒤 켠다):
   uv run registry migrate ops-db --from sqlite:///data/ops.sqlite [--apply] → uv run registry migrate checkpoints --from data/checkpoints.sqlite [--apply]
   → uv run registry reconcile

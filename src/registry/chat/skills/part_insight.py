@@ -297,7 +297,7 @@ class PartOriginSkill(ReadSkill[PartOriginArgs]):
         skill_id="part_origin",
         description="품번 하나가 어떻게 등록됐는지(등록 방식, 어느 검토 건에서 만들어졌는지, 연결된 문서와 협력사 품번 연결 수, 속성별 근거 종류)를 알려 준다. "
                     "'이 부품은 어느 검토 건에서 등록됐어?', '출처가 뭐야?', '어떤 속성이 어떤 근거로 채워졌어?' 같은 질문에 쓴다. 협력사 품번 값은 말하지 않고 개수만 알려 준다.",
-        suggestion="부품 등록 출처 알려줘", input_schema=PartOriginArgs, data_kinds=("part_master", "registry_state"))
+        suggestion="부품 등록 출처 알려줘", input_schema=PartOriginArgs, data_kinds=("part_master", "registry_state"), chain_arg="part_no")
 
     def read(self, args: PartOriginArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "part_master", "part_origin", "부품 출처·이력")

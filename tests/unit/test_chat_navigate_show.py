@@ -77,7 +77,7 @@ def test_code_never_turns_navigation_on() -> None:
 
 
 def _call(skill_id: str) -> SkillCall:
-    return SkillCall(skill_id=skill_id, args_json="{}")
+    return SkillCall(skill_id=skill_id, args_json="{}", from_call=None, into_arg=None)
 
 
 def _result(label: str, screen: str, *, exact: bool = True, ident: str | None = None) -> Any:

@@ -4,7 +4,7 @@
 # 온톨로지 규칙(필수·범위·형식·가중치·허용오차, 규칙 위반 등급)은 ontology/에 둔다. 속성 이름이 들어간 설정은 두지 않는다.
 mapping:
   threshold: 0.70
-  max_candidates: 20
+  max_candidates: 25
   fail_non_spec: true           # 사양서가 아닌 문서(부품 값이 없고 클래스도 없음)를 map_class에서 failed로 끝낸다(KAN-119)
   non_spec_reason_max_chars: 200
   score:
@@ -95,6 +95,12 @@ api:
       # 조건 64 × (문자열 3개 × 256자 × 6 + 키·구두점 64) + class_code·mode·page·size 2048 = 301,056 → 384KiB(공백 여유 약 30%).
       # 이를 넘는 본문은 의미 단계 상한(part_search.max_criteria, normalize.max_value_length)에서도 422라 정상 검색을 막지 않는다
       - {method: POST, path: /api/v1/parts/search, max_bytes: 393216}
+      # A-42·A-43(적합성 판정 fit_check) JSON. 계약 스키마 경계(contracts.FIT_*)에서 정한다. 문자 하나를 6바이트로 센다(위 검색 행과 같은 계산):
+      # 항목 하나 최악 = 값 묶음 3개(대상·문맥·상대) × 8개 × (키 64 + 값 256 + 단위 32자) × 6바이트 + 분류·규칙·참조 코드와 구두점 = 53,820바이트
+      # → 공백 여유 30%를 더해 72KiB(73,728). 배치는 항목 100개(FIT_BATCH_MAX) × 53,820 × 1.3 = 약 6,996,744 → 7,000,000.
+      # 이를 넘는 본문은 스키마 상한에서도 422라 정상 요청을 막지 않는다
+      - {method: POST, path: /api/v1/fit/judge, max_bytes: 73728}
+      - {method: POST, path: /api/v1/fit/judge-batch, max_bytes: 7000000}
       - {method: POST, path: /api/v1/chat/ask, max_bytes: 32768}            # KAN-110 챗봇. 질문 300자 + 이어 묻기 3턴(참조값 50개씩)
       - {method: POST, path: /api/auth/login, max_bytes: 4096}             # KAN-124. 이름 200자 + 비밀번호 256자를 이스케이프해도 들어간다
   # 실행기 작업 스레드 수(CR-008). 같은 검토 건의 작업은 동시에 돌지 않는다. 1이면 차례대로(이전과 같다).
@@ -102,6 +108,8 @@ api:
   # 2는 U5의 load 확인(uv run pytest -q -m load tests/load, 데모 백엔드·파일 SQLite, 작업 스레드 2·4)을 통과한 값이다(CR-008 P23).
   # 4는 실제 모델 측정(공급자 rate limit) 전에는 쓰지 않는다
   runner_workers: 2
+  # 적합성 판정 배치(A-43) 한 번에 받는 항목 수(예: BOM 줄 수). 처음 정한 값이고 운영하며 조정한다. 계약 경계(contracts.FIT_BATCH_MAX)와 같다
+  fit_batch_max: 100
   # 시작 대기(uploaded) 문서 자동 시작(KAN-96, api/auto_start.py). 처음 정한 값이고 운영하며 조정한다
   auto_start:
     enabled: true

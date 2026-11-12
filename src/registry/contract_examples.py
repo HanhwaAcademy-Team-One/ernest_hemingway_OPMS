@@ -356,9 +356,12 @@ def nut_proposal(status: str = "draft", **changes: Any) -> dict[str, Any]:
              "scheme": None, "quote": _quote("높이 6.5mm")},
         ],
         "constraints": [
-            {"class_code": "Nut", "prop": "threadSize", "required": True, "suggested_required": True, "reused": True},
-            {"class_code": "Nut", "prop": "material", "required": False, "suggested_required": True, "reused": True},
-            {"class_code": "HexNut", "prop": "nutHeight", "required": True, "suggested_required": False, "reused": False},
+            {"class_code": "Nut", "prop": "threadSize", "required": True, "suggested_required": True, "reused": True, "fixed": None},
+            {"class_code": "Nut", "prop": "material", "required": False, "suggested_required": True, "reused": True, "fixed": None},
+            {"class_code": "HexNut", "prop": "nutHeight", "required": True, "suggested_required": False, "reused": False,
+             "fixed": None},
+            {"class_code": "HexNut", "prop": "headType", "required": False, "suggested_required": False, "reused": True,
+             "fixed": "Hex"},
         ],
         "concepts": [],
         "reason": "문서의 품명이 육각너트이고 기존 온톨로지에는 너트 계열이 없다.",
@@ -796,8 +799,9 @@ def ontology_schema_small() -> dict[str, Any]:
                 "declared_json": "{}"}
         return {**base, **fields}
 
-    length = {"prop_key": "length", "required": True, "min": 1.0, "max": 300.0, "severity": {"out_of_range": "error"}}
-    thread = {"prop_key": "threadSize", "required": True, "min": None, "max": None, "severity": {}}
+    length = {"prop_key": "length", "required": True, "min": 1.0, "max": 300.0, "severity": {"out_of_range": "error"},
+              "fixed": None}
+    thread = {"prop_key": "threadSize", "required": True, "min": None, "max": None, "severity": {}, "fixed": None}
     keys = [{"prop": "threadSize", "blocking": True, "weight": 1.0, "tolerance": None, "tolerance_type": None},
             {"prop": "length", "blocking": False, "weight": 1.0, "tolerance": 0.5, "tolerance_type": "absolute"}]
     return {
@@ -911,9 +915,9 @@ def _edge(kind: str, source: str, target: str, status: str, *, required: bool | 
 
 
 def _effective(prop: str, label: str, declared_at: str, *, required: bool, key: bool = False, blocking: bool = False,
-               distinguishing: bool = False, status: str = "new") -> dict[str, Any]:
+               distinguishing: bool = False, status: str = "new", fixed: str | None = None) -> dict[str, Any]:
     return {"prop": prop, "label": label, "required": required, "min": None, "max": None, "declared_at": declared_at,
-            "key": key, "blocking": blocking, "distinguishing": distinguishing, "status": status}
+            "key": key, "blocking": blocking, "distinguishing": distinguishing, "status": status, "fixed": fixed}
 
 
 def _finding(source: str, severity: str, code: str, target: str | None, message: str) -> dict[str, Any]:
@@ -1462,7 +1466,109 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
     out["StatusCountsView.default"] = (c.StatusCountsView, status_counts_view())
     out["RejectReasonStatsView.all"] = (c.RejectReasonStatsView, reject_reason_stats())
     out["AgentStatsView.default"] = (c.AgentStatsView, agent_stats_view())
+    out.update(fit_examples())  # A-42·A-43
     return out
+
+
+# ---------------------------------------------------------------- 적합성 판정(fit_check, A-42·A-43)
+# 규칙 예시(볼트 길이 >= 홈 깊이 + 여유)의 숫자는 모두 시험용 가정이다(출처·담당자 미지정). 응답 예시는 tests/unit/test_fit_service.py가
+# 같은 규칙을 얹은 시험용 온톨로지(버전 0.3.0)로 서비스를 돌린 결과와 같음을 고정한다.
+FIT_RULE_MESSAGE = "볼트 길이는 홈 깊이에 나사 끝 여유를 더한 값 이상이어야 한다"
+FIT_RULE_ID = "bolt_length_vs_hole_depth"
+
+
+def fit_request_shortfall() -> dict[str, Any]:
+    return {"class_code": "HexBolt", "values": {"length": {"value": "16"}}, "context": {"holeDepth": {"value": "16"}},
+            "client_ref": "bom-line-3"}
+
+
+def fit_request_thin_margin() -> dict[str, Any]:
+    return {"class_code": "HexBolt", "values": {"length": {"value": "19"}}, "context": {"holeDepth": {"value": "16"}},
+            "client_ref": "bom-line-4"}
+
+
+def fit_request_approximate_inch() -> dict[str, Any]:
+    """길이를 inch로, 홈 깊이를 CAD 근사값으로 보낸다. 서버가 mm로 바꾸고 근사값이라 단정하지 않는다."""
+    return {"class_code": "HexBolt", "values": {"length": {"value": "0.75", "unit": "inch"}},
+            "context": {"holeDepth": {"value": "12.5", "approximate": True}}}
+
+
+def fit_request_missing_context() -> dict[str, Any]:
+    return {"class_code": "HexBolt", "values": {"length": {"value": "16"}}}
+
+
+def _fit_rule(verdict: str, left: float, right: float, required: float, gap: float, *, right_approx: bool = False) -> dict[str, Any]:
+    return {
+        "rule_id": FIT_RULE_ID, "verdict": verdict, "severity": "warning", "message": FIT_RULE_MESSAGE, "op": "ge",
+        "margin_add": 2.0, "warn_within": 1.0, "tol": None, "unit": "mm",
+        "subject": {"prop_key": "length", "label": "길이", "class_code": None, "value": left, "approximate": False},
+        "against": {"prop_key": "holeDepth", "label": "홈 깊이", "class_code": None, "value": right, "approximate": right_approx},
+        "required": required, "gap": gap,
+    }
+
+
+def fit_view_shortfall() -> dict[str, Any]:
+    return {
+        "client_ref": "bom-line-3", "ontology_version": ONTOLOGY_VERSION, "class_code": "HexBolt", "verdict": "no",
+        "summary": "맞지 않습니다",
+        "reasons": [{"rule_id": FIT_RULE_ID, "code": "shortfall",
+                     "text": "볼트 길이 16 mm은(는) 18 mm 이상이어야 하는데 2 mm 모자랍니다(홈 깊이 16 mm + 여유 2 mm)",
+                     "prop_key": "length", "left": 16.0, "right": 16.0, "required": 18.0, "gap": -2.0, "unit": "mm"}],
+        "missing": [], "rules": [_fit_rule("no", 16.0, 16.0, 18.0, -2.0)],
+    }
+
+
+def fit_view_thin_margin() -> dict[str, Any]:
+    return {
+        "client_ref": "bom-line-4", "ontology_version": ONTOLOGY_VERSION, "class_code": "HexBolt", "verdict": "conditional",
+        "summary": "조건부로 맞습니다. 확인이 필요합니다",
+        "reasons": [{"rule_id": FIT_RULE_ID, "code": "thin_margin",
+                     "text": "볼트 길이 19 mm은(는) 기준 18 mm을(를) 만족하지만 여유가 1 mm뿐입니다. 한 번 더 확인하세요",
+                     "prop_key": "length", "left": 19.0, "right": 16.0, "required": 18.0, "gap": 1.0, "unit": "mm"}],
+        "missing": [], "rules": [_fit_rule("conditional", 19.0, 16.0, 18.0, 1.0)],
+    }
+
+
+def fit_view_approximate() -> dict[str, Any]:
+    return {
+        "client_ref": None, "ontology_version": ONTOLOGY_VERSION, "class_code": "HexBolt", "verdict": "conditional",
+        "summary": "조건부로 맞습니다. 확인이 필요합니다",
+        "reasons": [{"rule_id": FIT_RULE_ID, "code": "approximate_value",
+                     "text": "홈 깊이은(는) 근사값이라 맞다·안 맞다를 단정할 수 없습니다. 실제 치수로 다시 확인하세요",
+                     "prop_key": "holeDepth", "left": 19.05, "right": 12.5, "required": 14.5, "gap": 4.55, "unit": "mm"}],
+        "missing": [], "rules": [_fit_rule("conditional", 19.05, 12.5, 14.5, 4.55, right_approx=True)],
+    }
+
+
+def fit_view_missing_context() -> dict[str, Any]:
+    rule = _fit_rule("unknown", 16.0, 0.0, 0.0, 0.0)
+    rule.update({"required": None, "gap": None})
+    rule["subject"]["value"] = 16.0
+    rule["against"]["value"] = None
+    return {
+        "client_ref": None, "ontology_version": ONTOLOGY_VERSION, "class_code": "HexBolt", "verdict": "unknown",
+        "summary": "알 수 없습니다. 값이나 규칙이 부족합니다",
+        "reasons": [{"rule_id": FIT_RULE_ID, "code": "value_missing",
+                     "text": "홈 깊이 값이 없어 판정할 수 없습니다. 값을 입력해 주세요", "prop_key": "holeDepth",
+                     "left": None, "right": None, "required": None, "gap": None, "unit": "mm"}],
+        "missing": [{"prop_key": "holeDepth", "label": "홈 깊이"}], "rules": [rule],
+    }
+
+
+def fit_examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
+    from registry import contracts as c
+
+    return {
+        "FitJudgeIn.hole_depth_shortfall": (c.FitJudgeIn, fit_request_shortfall()),
+        "FitJudgeIn.inch_approximate": (c.FitJudgeIn, fit_request_approximate_inch()),
+        "FitJudgeIn.missing_context": (c.FitJudgeIn, fit_request_missing_context()),
+        "FitJudgeBatchIn.two_lines": (c.FitJudgeBatchIn, {"items": [fit_request_shortfall(), fit_request_thin_margin()]}),
+        "FitJudgementView.shortfall": (c.FitJudgementView, fit_view_shortfall()),
+        "FitJudgementView.approximate": (c.FitJudgementView, fit_view_approximate()),
+        "FitJudgementView.missing_context": (c.FitJudgementView, fit_view_missing_context()),
+        "FitJudgeBatchOut.two_lines": (c.FitJudgeBatchOut, {"ontology_version": ONTOLOGY_VERSION,
+                                                            "items": [fit_view_shortfall(), fit_view_thin_margin()]}),
+    }
 
 
 def reject_reason_stats() -> dict[str, Any]:

@@ -1,0 +1,31 @@
+lpg_class,lpg_parent,lpg_label_ko,opms_status,opms_target,opms_draft,lint_note,decision_needed
+MechanicalPart,,기계 부품,있음,MechanicalPart,0.14.0,,
+Fastener,MechanicalPart,체결 부품,있음,Fastener,0.14.0,,
+Bolt,Fastener,볼트,있음(비리프),Bolt,0.14.0,"OPMS는 Bolt 아래에 HexBolt 등 리프가 있다. CAD 볼트는 머리 모양이 없어 리프를 못 정한다","머리 모양 모르는 볼트의 처리(검토에서 사람이 고름 / CR-NEXT-head-type-ontology)"
+StructuralPart,MechanicalPart,구조 부품,보류,(중간 분류 후보),,"아래 리프 9개가 서로 구분 속성이 없어 lint W4(제안 검사는 L5)에 걸린다. 작성 세션 확인: 이름 규칙(class_rule.csv)으로만 나눴고 데이터에 구분 속성이 없다","리프를 구분할 실제 속성 또는 head-type CR의 고정 값(fixed)"
+Housing,StructuralPart,관절 하우징,보류,Housing,,"L1(key_properties 없음) + W4",구분 속성
+HousingCover,StructuralPart,하우징 커버,보류,HousingCover,,"L1 + W4. 초안은 Cover 아래에 두므로 LPG의 StructuralPart 아래와 위치가 다르다","Cover 계열과 StructuralPart 중 한쪽으로 통일"
+ArmLink,StructuralPart,암 링크,보류,ArmLink,,L1 + W4,구분 속성
+ArmCover,StructuralPart,암 커버,보류,ArmCover,,"L1 + W4. Cover 계열과 중복 가능","Cover 계열 통일"
+BasePlate,StructuralPart,베이스 플레이트,보류,BasePlate,,L1 + W4,구분 속성
+MountBracket,StructuralPart,마운트·브라켓,보류,MountBracket,,L1 + W4,구분 속성
+PanelCover,StructuralPart,패널·커버,보류,PanelCover,,"L1 + W4. Cover 계열과 중복 가능","Cover 계열 통일"
+EnclosureCase,StructuralPart,컨트롤러 케이스,보류,EnclosureCase,,L1 + W4,구분 속성
+Door,StructuralPart,도어,보류,Door,,L1 + W4,구분 속성
+SealingPart,MechanicalPart,밀봉·완충 부품,보류,(중간 분류 후보),,,정의 근거 확인
+Grommet,SealingPart,그로밋,보류,Grommet,,L1,정의 근거 확인
+RubberBand,SealingPart,러버 밴드,보류,RubberBand,,"L1. 작성 세션 확인: 매뉴얼에 없고 CAD 이름(RUB_BAND)과 재료(NBR)에서 추정한 정의다. OPMS 초안 D7도 미정의",정의 근거 확정
+RotationRing,MechanicalPart,회전 링,보류,RotationRing,,"L1. 작성 세션 확인: 매뉴얼에 없고 CAD 이름(ROTATION_RING)과 재료(POM)에서 추정한 정의다",정의 근거 확정
+Handle,MechanicalPart,손잡이,보류,Handle,,L1,
+FanGuard,MechanicalPart,팬 가드·필터,보류,FanGuard,,L1,
+ElectricalPart,,전기·전자 부품,초안 있음,ElectricalPart,0.15.0,"라벨 차이: OPMS 초안 '전기 부품' ↔ LPG '전기·전자 부품'",라벨 통일
+Connector,ElectricalPart,커넥터,초안 있음,Connector,0.15.0,"key: connectorSeries(blocking)·pinCount. 같은 부모의 PowerSocket과 W4",
+PowerSocket,ElectricalPart,전원 소켓,보류,PowerSocket,,"L1 + Connector와 W4",구분 속성
+Assembly,,조립품,초안 있음,Assembly,0.16.0,"class_trait: assembly_level=Module, process_stage=SubAssembly",
+JointAssembly,Assembly,관절 조립품,초안 있음(이름 다름),JointModule,0.16.0,"key: modelName(blocking)·jointsCovered. LPG 이름 JointAssembly ↔ 초안 JointModule","이름 통일('조립품' vs '모듈')"
+ArmAssembly,Assembly,암 조립품,사용 안 함,(없음),,"3A·12A에만 있는 묶음용 조립품. 5A는 링크가 본체 바로 아래. 필요 부품 틀은 ArmLink를 직접 둔다","유지 여부"
+BaseAssembly,Assembly,베이스 조립품,명세만,BaseModule,,"12A에는 없다(min 0). 클래스는 아직 안 만들었다",
+ToolIOAssembly,Assembly,툴 I/O 조립품,초안 있음(이름 다름),ToolIOModule,0.16.0,"key: modelName·gpioPorts. LPG 이름 ToolIOAssembly ↔ 초안 ToolIOModule","이름 통일"
+RobotBodyAssembly,Assembly,로봇 바디 조립품,초안 있음(위치 다름),RobotArm,0.15.0,"초안은 Equipment 아래(assembly_level=Unit). LPG는 Assembly 아래 최상위 조립품","RobotArm을 Equipment(단위 장비) 아래 둘지 Assembly 아래 둘지"
+ControllerAssembly,Assembly,컨트롤러 조립품,초안 있음(위치 다름),RobotController,0.15.0,"초안은 Equipment 아래. LPG는 Assembly 아래","위와 같음"
+Unclassified,,미분류,대응 없음,(없음),,"OPMS는 분류 못 한 부품을 클래스가 아니라 검토 건(set_class·온톨로지 제안)으로 다룬다. 클래스로 넣으면 L1 오류","LPG에서만 플래그로 유지"

@@ -2,7 +2,8 @@
 
 올림 기준: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념·속성 추가,
 major = 제품 보호 검사 대상이 되는 변경(클래스·개념·속성 삭제, 리프→비리프, 자료형·기준 단위·체계 변경,
-family_root·블로킹 속성 집합 변경). major 변경도 그것을 쓰는 :Part가 있으면 sync가 막는다(마이그레이션은 뼈대 이후).
+family_root·블로킹 속성 집합 변경, 고정 값의 값→다른 값·값→없음 변경). 고정 값이 없음→값으로 좁아지는 것은 minor다
+(CR-NEXT H15). major 변경도 그것을 쓰는 :Part가 있으면 sync가 막는다(마이그레이션은 뼈대 이후).
 
 코드 이력(CR-003 E18·E19): 한 번이라도 반영된 코드는 지워도 다시 쓰지 않는다. 정의는 codes_of·retired_codes·revived_codes
 하나이고, sync(되살린 코드 경고)·OntologyHistory·제안 검사가 함께 쓴다.
@@ -28,6 +29,7 @@ DiffSection = Literal["class", "property", "concept", "unit", "rule", "severity_
 TERM_SECTION = "term"  # compare.term_changes만 쓴다(diff_compiled는 만들지 않는다, CR-007 V23)
 LEAF_TO_BRANCH = "leaf_to_branch"  # 리프→비리프 특수 행의 field(일반 필드 행 "leaf"와 다른 행, V8)
 BLOCKING_SET = "blocking_set"  # 블로킹 집합 변경 특수 행의 field(일반 필드 행 "key_properties"와 다른 행, V8)
+FIXED_CHANGE = "fixed_change"  # 고정 값(fixed)이 값→다른 값·값→없음으로 바뀐 특수 행의 field(일반 필드 행 "properties"와 다른 행, CR-NEXT H15)
 RANK: dict[str, int] = {"none": 0, "patch": 1, "minor": 2, "major": 3}
 
 _CLASS_PATCH = frozenset({"label", "definition", "terms"})
@@ -77,6 +79,13 @@ def _blocking(compiled: CompiledOntology, code: str) -> list[str]:
     return sorted(kp.prop for kp in compiled.classes[code].key_properties if kp.blocking)
 
 
+def _fixed_changes(old: CompiledOntology, new: CompiledOntology, code: str) -> list[tuple[str, str, str | None]]:
+    """두 스냅샷에 모두 있는 클래스의 유효 고정 값 중 값→다른 값·값→없음(속성 키순, (속성, 전, 후)). 없음→값(좁힘)은 뜻이
+    넓어지지 않아 여기 넣지 않는다(일반 필드 행이 minor로 낸다, CR-NEXT H15)."""
+    was, now = old.fixed_values(code), new.fixed_values(code)
+    return [(prop, value, now.get(prop)) for prop, value in sorted(was.items()) if now.get(prop) != value]
+
+
 def _diff_fields(diff: Diff, section: DiffSection, code: str, old: dict[str, Any], new: dict[str, Any], *,
                  target: str, levels: dict[str, BumpLevel], default: BumpLevel) -> None:
     for name in sorted(set(old) | set(new)):
@@ -115,6 +124,9 @@ def diff_compiled(old: CompiledOntology | None, new: CompiledOntology) -> Diff:
         if before.key_properties and after.key_properties and _blocking(old, code) != _blocking(new, code):
             diff.add("major", "changed", f"Class:{code}.blocking", _blocking(old, code), _blocking(new, code),
                      section="class", code=code, field=BLOCKING_SET)
+        for prop, was, now in _fixed_changes(old, new, code):
+            diff.add("major", "changed", f"Class:{code}.{prop}.fixed(고정 값 변경)", was, now, section="class", code=code,
+                     field=FIXED_CHANGE)
     _diff_section(diff, "Property", "property", old.properties, new.properties, removed="major",
                   levels={**{n: "major" for n in _PROPERTY_MAJOR}, **{n: "patch" for n in _PROPERTY_PATCH}})
     _diff_section(diff, "Concept", "concept", old.concepts, new.concepts, removed="major",
@@ -225,6 +237,8 @@ def protection_violations(old: CompiledOntology | None, new: CompiledOntology, u
                 out.append(f"클래스 {code}의 family_root 변경({old.classes[code].family_root}→{cls.family_root}): {_who(parts)}")
             elif _blocking(old, code) != _blocking(new, code):
                 out.append(f"클래스 {code} 계열의 블로킹 속성 변경({_blocking(old, code)}→{_blocking(new, code)}): {_who(parts)}")
+            out.extend(f"클래스 {code}의 고정 값 변경({prop}: {was}→{now}): {_who(parts)}"
+                       for prop, was, now in _fixed_changes(old, new, code))
     for code, parts in sorted(usage.concepts.items()):
         concept = new.concepts.get(code)
         if concept is None:

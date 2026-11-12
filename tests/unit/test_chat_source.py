@@ -98,8 +98,8 @@ def test_part_detail_and_missing(src: ApiChatReadSource) -> None:
 
 def test_classes_tree(src: ApiChatReadSource) -> None:
     tree = src.classes()
-    assert all(isinstance(n, ClassNode) for n in tree) and [n.code for n in tree] == ["MechanicalPart"]
-    assert tree[0].part_count == 3
+    assert all(isinstance(n, ClassNode) for n in tree) and [n.code for n in tree] == ["Assembly", "ElectricalPart", "Equipment", "MechanicalPart"]  # 최상위 분류가 늘었다(0.16.0·0.17.0)
+    assert next(n for n in tree if n.code == "MechanicalPart").part_count == 3
 
 
 def test_search_properties_and_unknown_class(src: ApiChatReadSource) -> None:
@@ -432,7 +432,7 @@ def test_document_status_counts_follow_the_classified_review_tasks(reviewed: tup
     assert src.document_status_counts(class_code=None) == {"in_review": 1}
     assert src.document_status_counts(class_code=None, unclassified=True) == {}  # 분류 뒤라 클래스 미정 건은 없다
     classes = src.classes()
-    root = classes[0].code
+    root = next(n.code for n in classes if n.code == "MechanicalPart")  # 최상위 분류가 여럿이라 맨 앞이 기계 부품이 아니다(0.16.0·0.17.0)
     assert src.document_status_counts(class_code=root) == {"in_review": 1}  # 하위 클래스까지 센다
     assert refused(lambda: src.document_status_counts(class_code="NoSuchClass")).code == "INVALID_QUERY"
 

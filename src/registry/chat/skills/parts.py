@@ -113,7 +113,7 @@ class PartsListSkill(ReadSkill[PartsListArgs]):
         skill_id="parts_list",
         description="등록된 부품의 목록을 품번·규격 검색어와 클래스로 조회한다. 어떤 부품이 있는지 묻는 질문에 쓴다. "
                     "속성 값(재질·길이 등)으로 찾으려면 part_search를 쓴다.",
-        suggestion="등록된 부품 목록 보여줘", input_schema=PartsListArgs, data_kinds=("part_master",))
+        suggestion="등록된 부품 목록 보여줘", input_schema=PartsListArgs, data_kinds=("part_master",), yields_parts=True)
 
     def read(self, args: PartsListArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "part_master", "parts_list", "등록 부품 목록")
@@ -209,7 +209,7 @@ class PartDetailSkill(ReadSkill[PartDetailArgs]):
     spec = SkillSpec(
         skill_id="part_detail",
         description="품번 하나의 등록 부품 상세(클래스, 분류 경로, 속성 값, 연결 문서)를 알려 준다. 품번을 알고 사양을 묻는 질문이다.",
-        suggestion="P-00000000001 상세 알려줘", input_schema=PartDetailArgs, data_kinds=("part_master",))
+        suggestion="P-00000000001 상세 알려줘", input_schema=PartDetailArgs, data_kinds=("part_master",), chain_arg="part_no")
 
     def read(self, args: PartDetailArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "part_master", "part_detail", "등록 부품 상세")
@@ -318,7 +318,7 @@ class PartSearchSkill(ReadSkill[PartSearchArgs]):
         skill_id="part_search",
         description="속성 값 조건(재질, 나사 호칭, 길이 범위 등)으로 등록 부품을 찾는다. 값 정규화·단위 환산·판정은 서버가 한다. "
                     "클래스가 필요하고 속성 이름이 틀리면 쓸 수 있는 속성을 알려 준다. 비슷한 부품은 mode=similar.",
-        suggestion="M8 SUS304 볼트 찾아줘", input_schema=PartSearchArgs, data_kinds=("part_master", "ontology"))
+        suggestion="M8 SUS304 볼트 찾아줘", input_schema=PartSearchArgs, data_kinds=("part_master", "ontology"), yields_parts=True)
 
     def read(self, args: PartSearchArgs, ctx: SkillContext) -> SkillResult:
         code = pick_class(ctx, args.class_code)

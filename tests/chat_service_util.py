@@ -90,10 +90,11 @@ class StubSkill:
 
     def __init__(self, skill_id: str, result: SkillResult | Callable[[], SkillResult] | Exception, *,
                  timeout_seconds: float | None = None, description: str = "시험용 스킬이다. 정해 둔 결과를 낸다.",
-                 suggestion: str | None = None) -> None:
+                 suggestion: str | None = None, yields_parts: bool = False, chain_arg: str | None = None) -> None:
         self.spec = SkillSpec(skill_id=skill_id, description=description, suggestion=suggestion or f"{skill_id} 알려줘",
                               input_schema=DemoArgs,
-                              data_kinds=("registry_state",), timeout_seconds=timeout_seconds)
+                              data_kinds=("registry_state",), timeout_seconds=timeout_seconds,
+                              yields_parts=yields_parts, chain_arg=chain_arg)
         self._result = result
         self.calls: list[DemoArgs] = []
 
@@ -112,10 +113,14 @@ def registry_of(*skills: StubSkill) -> SkillRegistry:
     return reg
 
 
-def plan_of(intent: str = "skills", calls: list[tuple[str, str]] | None = None, nav: bool = False) -> ChatPlan:
-    """calls는 (skill_id, args_json) 목록."""
+def plan_of(intent: str = "skills", calls: list[tuple[Any, ...]] | None = None, nav: bool = False) -> ChatPlan:
+    """calls는 (skill_id, args_json) 목록이다. 앞 호출 결과를 잇는 호출은 (skill_id, args_json, from_call, into_arg)로 쓴다."""
+    def one(item: tuple[Any, ...]) -> SkillCall:
+        skill_id, args_json, *chain = item
+        return SkillCall(skill_id=skill_id, args_json=args_json, from_call=chain[0] if chain else None,
+                         into_arg=chain[1] if chain else None)
     return ChatPlan(intent=intent, wants_navigation=nav,  # type: ignore[arg-type]
-                    calls=[SkillCall(skill_id=s, args_json=a) for s, a in (calls or [])])
+                    calls=[one(item) for item in (calls or [])])
 
 
 def draft_of(text: str) -> ChatAnswerDraft:

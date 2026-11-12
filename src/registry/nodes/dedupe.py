@@ -2,7 +2,8 @@
 
 1 협력사 품번(입력값, 없으면 문서에서 읽은 값)이 supplier의 :SupplierPart로 연결돼 있으면 그 품번이 confirmed(점수 1.0)
   입력과 문서 값이 다르면 입력값을 쓰고 supplier_part_mismatch, supplier가 없으면 조회하지 않고 supplier_unknown
-2~5 없으면 고정 버전 스냅샷의 family_root·하위 클래스·blocking_key(similarity.dedupe_scope, CR-004 D22)로 후보를 조회하고
+2~5 없으면 고정 버전 스냅샷의 후보 클래스(family_root 아래에서 고정 값이 같은 클래스)·blocking_key
+  (similarity.dedupe_scope, CR-004 D22·CR-NEXT H8)로 후보를 조회하고
   similarity.score_candidates로 판정
 6 confirmed가 있으면 duplicate_confirmed  8 후보마다 조회 때 읽은 핵심 속성값을 part_values로 남긴다
 현재 Neo4j의 클래스 계층은 보지 않는다(원칙 3). 점수 계산은 similarity.py(register가 같은 함수로 다시 판정한다).
@@ -71,7 +72,7 @@ def dedupe(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
             duplicates = [by_supplier_part(snapshot, class_code, values, part, source or "input",
                                            settings.normalize.decimal_places)]
     if not duplicates and class_code and (scope := dedupe_scope(snapshot, class_code, values)):
-        found_parts = products.find_candidates(snapshot.descendants(scope.family_root), scope.blocking_key)
+        found_parts = products.find_candidates(scope.class_codes, scope.blocking_key)
         duplicates = score_candidates(snapshot, class_code, values, found_parts, cfg=settings.dedupe,
                                       decimal_places=settings.normalize.decimal_places, inferred=inferred_props(state))
     confirmed = [d["part_no"] for d in duplicates if d["verdict"] == "confirmed"]

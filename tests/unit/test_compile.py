@@ -30,7 +30,7 @@ def _errors(src: Path) -> str:
 def test_real_ontology_compiles_with_settings(settings: Settings) -> None:
     """severity_defaults와 settings.issue_levels에 같은 이슈 코드가 없다(겹치면 컴파일 오류)."""
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert compiled.version == "0.15.0"  # 짝(mates_with)·분류 특성·대체 규칙(0.13.0) + 부품 관계 matesWith·나사 방향(KAN-126, 0.14.0) + 소켓 헤드 캡 볼트 SocketHeadBolt(PDM 시연, 0.15.0)
+    assert compiled.version == "0.22.0"  # 짝(mates_with)·분류 특성·대체 규칙(0.13.0) + 부품 관계 matesWith·나사 방향(KAN-126, 0.14.0) + 소켓 헤드 캡 볼트 SocketHeadBolt(PDM 시연, 0.15.0) + 로봇 부품급 Cover·LocatingPin·Cable·Connector(0.16.0) + 로봇 장비급·구조 Equipment·Assembly 계열과 분류 특성(0.17.0) + 구조 규칙 composed_of·process_flow(0.18.0) + 적합성 규칙 fit_check와 문맥 속성 holeDepth(0.19.0) + 머리 모양 headType·고정 값 fixed·버튼/접시 머리 볼트(0.20.0) + 속성 정의 문장·강도 등급 형식·치수 하한·표면처리 개념·너트-와셔 짝(0.21.0) + 관계 matesWith에 케이블-커넥터 쌍(pinCount, 0.22.0)
     assert not set(compiled.severity_defaults) & set(settings.issue_levels)
     assert compiled.warnings == []
 

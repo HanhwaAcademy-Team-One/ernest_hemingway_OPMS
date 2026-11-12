@@ -147,3 +147,41 @@ rules:
     confirm: [material, surfaceTreatment, strengthGrade]
     severity: warning
     message: 육각너트는 나비너트를 대신할 수 있지만 조일 때 공구가 필요해진다
+  # ---- 구조·제작 단위: 분류의 특성(class_trait). 제작 단위(assembly_level)·구매/제작(sourcing)·만드는 단계(process_stage) ----
+  # sourcing은 규격품(Fastener·ElectricalPart)만 분류 특성으로 선언한다. 모듈·단품은 부품 값(속성 sourcing)으로 정한다
+  - {id: fastener_level,      type: class_trait, applies_to: Fastener,       trait: assembly_level, values: [StandardPart], severity: warning, message: 체결 부품은 규격품이다}
+  - {id: fastener_sourcing,   type: class_trait, applies_to: Fastener,       trait: sourcing,       values: [Buy],          severity: warning, message: 체결 부품은 구매한다}
+  - {id: fastener_stage,      type: class_trait, applies_to: Fastener,       trait: process_stage,   values: [Procurement], severity: warning, message: 체결 부품은 구매 단계에서 들어온다}
+  - {id: electrical_level,    type: class_trait, applies_to: ElectricalPart, trait: assembly_level, values: [StandardPart], severity: warning, message: 케이블·커넥터는 규격품이다}
+  - {id: electrical_sourcing, type: class_trait, applies_to: ElectricalPart, trait: sourcing,       values: [Buy],          severity: warning, message: 케이블·커넥터는 구매한다}
+  - {id: electrical_stage,    type: class_trait, applies_to: ElectricalPart, trait: process_stage,   values: [Procurement], severity: warning, message: 케이블·커넥터는 구매 단계에서 들어온다}
+  - {id: equipment_level,     type: class_trait, applies_to: Equipment,      trait: assembly_level, values: [Unit],          severity: warning, message: 로봇 암·컨트롤러·펜던트는 단위 장비다}
+  - {id: robot_arm_stage,     type: class_trait, applies_to: RobotArm,       trait: process_stage,   values: [FinalAssembly], severity: warning, message: 로봇 암은 최종 조립 단계에서 만들어진다}
+  - {id: assembly_level,      type: class_trait, applies_to: Assembly,       trait: assembly_level, values: [Module],        severity: warning, message: 조립품은 모듈 단위다}
+  - {id: assembly_stage,      type: class_trait, applies_to: Assembly,       trait: process_stage,   values: [SubAssembly],   severity: warning, message: 모듈은 모듈 조립 단계에서 만들어진다}
+  # ---- 구조 규칙: 포함 관계(composed_of)와 제조 단계 순서(process_flow). 수량 상한·하한은 출처 기준이 없어 두지 않는다 ----
+  - id: robot_arm_composition
+    type: composed_of
+    applies_to: RobotArm
+    parts:
+      - {class: JointModule, balance: {sum: jointsCovered, equals: degreesOfFreedom}}
+    severity: warning
+    message: 로봇 팔의 관절 모듈이 맡는 관절 수의 합은 로봇 팔의 자유도와 같아야 한다
+  - id: robot_manufacturing_flow
+    type: process_flow
+    applies_to: Equipment
+    stages: [Procurement, Fabrication, Finishing, SubAssembly, FinalAssembly, Inspection, Packaging]
+    severity: warning
+    message: 장비는 구매·가공 → 표면처리 → 모듈 조립 → 최종 조립 → 검사 → 포장 순으로 만든다
+  # ---- 적합성(fit_check): 호출 때 받는 문맥값과 비교한다. 판정은 참고용이고 등록 검증에 쓰지 않는다 ----
+  # margin·warn_within 숫자는 시험용 가정이다. 나사 끝 여유의 기준 출처·담당자는 미지정이다
+  - id: bolt_length_vs_hole_depth
+    type: fit_check
+    applies_to: Bolt
+    subject: {prop: length}
+    op: ge
+    against: {context: holeDepth}
+    margin: {add: 2.0}
+    warn_within: 1.0
+    severity: warning
+    message: 볼트 길이는 홈 깊이에 나사 끝 여유를 더한 값 이상이어야 한다

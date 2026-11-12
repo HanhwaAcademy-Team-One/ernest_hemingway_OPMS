@@ -79,7 +79,8 @@ def test_spec03_link_and_spec06_new_part_on_neo4j(make: ApiFactory, synced: Neo4
     listed = api6.client.get("/api/v1/parts", params={"class": "HexBolt"}).json()
     assert listed["items"][0]["part_no"] == "P-00000000004"  # 최근 등록부터
     classes = api6.client.get("/api/v1/classes").json()
-    assert classes[0]["part_count"] == 4
+    root = next(c for c in classes if c["code"] == "MechanicalPart")  # 최상위 분류가 여럿(조립품·전기 부품·장비, 0.16.0·0.17.0)이라 맨 앞이 기계 부품이 아니다
+    assert root["part_count"] == 4
 
 
 # 이전 전 품목을 손으로 만든다(출처 속성이 없는 :Part). 쓰기는 테스트 컨테이너에만

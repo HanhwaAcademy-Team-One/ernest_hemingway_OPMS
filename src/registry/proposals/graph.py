@@ -102,13 +102,14 @@ def _overlay_class(code: str, c: ProposedClass, parent: CompiledClass | None, cu
     """부모의 유효 속성 + 이 제안의 제약으로만 만든 클래스(유효 속성은 부분이다, effective_partial). 부모를 만들지 못했으면
     (모르는 부모·순환·자기 부모) parent도 None이라 path([code])와 같은 루트다(B3-FIX-A D1: 칸 매기기는 parent를 본다)."""
     declared: dict[str, dict[str, Any]] = dict(current.classes[code].declared) if code in current.classes else {}
-    declared |= {r.prop: {"required": r.required} for r in draft.constraints if r.class_code == code}
+    declared |= {r.prop: r.declared() for r in draft.constraints if r.class_code == code}
     props = dict(parent.properties) if parent else {}
     for prop, spec in declared.items():
         base = props.get(prop)
         props[prop] = EffectiveProperty(required=bool(spec.get("required", base.required if base else False)),
                                         min=base.min if base else None, max=base.max if base else None,
-                                        severity=dict(base.severity) if base else {})
+                                        severity=dict(base.severity) if base else {},
+                                        fixed=spec.get("fixed", base.fixed if base else None))
     keys = [KeyProperty(prop=k.prop, blocking=k.blocking, weight=k.weight or DEFAULT_KEY_WEIGHT, tolerance=k.tolerance,
                         tolerance_type=k.tolerance_type) for k in c.key_properties]
     inherited = list(parent.distinguishing) if parent else []
@@ -623,7 +624,7 @@ def effective_rows(b: _Builder, code: str) -> list[GraphEffectiveProperty]:
         rows.append(GraphEffectiveProperty(
             prop=prop, label=_text_label(spec.label, prop) if spec else prop, required=eff.required, min=eff.min,
             max=eff.max, declared_at=_depth(view, cls, prop)[1], key=prop in keys, blocking=keys.get(prop, False),
-            distinguishing=prop in cls.distinguishing, status=b.status("property", prop)))
+            distinguishing=prop in cls.distinguishing, status=b.status("property", prop), fixed=eff.fixed))
     return rows
 
 

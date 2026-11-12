@@ -1,4 +1,4 @@
-version: 0.15.0
+version: 0.22.0
 severity_defaults:
   missing_required: error
   out_of_range: error

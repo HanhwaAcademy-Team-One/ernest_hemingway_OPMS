@@ -45,14 +45,14 @@ cases:
     basis: ["클래스 이름은 공백을 무시해 맞추고, 속성 이름은 '나사 규격'의 일부('규격')로 하나만 가리키면 그 속성이다"]
 
   - id: family-range-skips-other-families
-    questions: ["부품 중에 길이가 20에서 40 사이인 것 알려줘"]
+    questions: ["기계 부품 중에 길이가 20에서 40 사이인 것 알려줘"]
     oracle:
-      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_search, args: {class_code: 부품, criteria: [{property: 길이, min: "20", max: "40", unit: mm}]}}]}
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: part_search, args: {class_code: 기계 부품, criteria: [{property: 길이, min: "20", max: "40", unit: mm}]}}]}
     expect:
       skill_ids: [part_search]
       outcome: found
-      facts_contain: ["P-00000000001", "P-00000000002", "P-00000000003", "볼트 3건", "너트 · 와셔"]
-    basis: ["data/seed/parts.yaml: 볼트 길이 30·40·25 mm가 모두 20~40 사이", "길이는 볼트 계열에만 있는 속성이라 너트·와셔 계열은 이 조건을 쓸 수 없어 제외한 분류로 알린다"]
+      facts_contain: ["P-00000000001", "P-00000000002", "P-00000000003", "커버 0건 · 볼트 3건 · 위치 결정 핀 0건", "너트 · 와셔"]
+    basis: ["data/seed/parts.yaml: 볼트 길이 30·40·25 mm가 모두 20~40 사이", "커버·위치 결정 핀(로봇 부품급, 0.16.0)도 길이를 쓰므로 계열 목록에 0건으로 나온다", "길이는 볼트 계열(과 커버·위치 결정 핀)에만 있는 속성이라 너트·와셔 계열은 이 조건을 쓸 수 없어 제외한 분류로 알린다"]
 
   - id: family-list-by-name
     questions: ["체결부품 목록 보여줘"]

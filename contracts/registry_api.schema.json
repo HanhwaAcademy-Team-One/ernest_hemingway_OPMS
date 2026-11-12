@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RegistryApi",
-  "x-contract-version": "5",
+  "x-contract-version": "7",
   "type": "object",
   "properties": {
     "ReviewDecisionIn": {
@@ -45,6 +45,12 @@
     },
     "LoginIn": {
       "$ref": "#/$defs/LoginIn"
+    },
+    "FitJudgeIn": {
+      "$ref": "#/$defs/FitJudgeIn"
+    },
+    "FitJudgeBatchIn": {
+      "$ref": "#/$defs/FitJudgeBatchIn"
     },
     "ReviewPayload": {
       "$ref": "#/$defs/ReviewPayload"
@@ -147,6 +153,12 @@
     },
     "AgentStatsView": {
       "$ref": "#/$defs/AgentStatsView"
+    },
+    "FitJudgementView": {
+      "$ref": "#/$defs/FitJudgementView"
+    },
+    "FitJudgeBatchOut": {
+      "$ref": "#/$defs/FitJudgeBatchOut"
     }
   },
   "additionalProperties": false,
@@ -1956,8 +1968,8 @@
       "description": "A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.\n\n온톨로지 제안 필드 넷은 읽을 때 운영 DB와 현재 스냅샷으로 만든다(저장되는 ReviewPayload는 그대로, E24).",
       "properties": {
         "contract_version": {
-          "const": "5",
-          "default": "5",
+          "const": "7",
+          "default": "7",
           "type": "string"
         },
         "review_kind": {
@@ -2328,6 +2340,494 @@
       "title": "ErrorBody",
       "type": "object"
     },
+    "FitAgainstIn": {
+      "additionalProperties": false,
+      "description": "분류 기반 규칙의 상대 부품(예: 볼트에 끼우는 와셔). 문맥 기반 규칙에는 필요 없다.",
+      "properties": {
+        "class_code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FitValueIn"
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "class_code",
+        "values"
+      ],
+      "title": "FitAgainstIn",
+      "type": "object"
+    },
+    "FitJudgeBatchIn": {
+      "additionalProperties": false,
+      "description": "A-43 요청. 항목 수 상한은 FIT_BATCH_MAX(운영 상한은 settings.api.fit_batch_max)다.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/FitJudgeIn"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "FitJudgeBatchIn",
+      "type": "object"
+    },
+    "FitJudgeBatchOut": {
+      "additionalProperties": false,
+      "description": "A-43 응답. items는 요청 순서이고 항목마다 client_ref가 그대로 돌아온다.",
+      "properties": {
+        "ontology_version": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/FitJudgementView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ontology_version",
+        "items"
+      ],
+      "title": "FitJudgeBatchOut",
+      "type": "object"
+    },
+    "FitJudgeIn": {
+      "additionalProperties": false,
+      "description": "A-42 요청. class_code는 대상 부품의 분류(리프 또는 상위), values는 속성 키 -> 값, context는 문맥값(예: 홈 깊이)이다.\nrule_id를 주면 그 규칙 하나만, 없으면 분류에 맞는 규칙 전부를 판정한다. client_ref는 그대로 돌려준다(호출자가 응답을 맞추는 용도).",
+      "properties": {
+        "class_code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FitValueIn"
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "type": "object"
+        },
+        "context": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FitValueIn"
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "type": "object"
+        },
+        "against": {
+          "$ref": "#/$defs/FitAgainstIn"
+        },
+        "rule_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "client_ref": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "class_code",
+        "values"
+      ],
+      "title": "FitJudgeIn",
+      "type": "object"
+    },
+    "FitJudgementView": {
+      "additionalProperties": false,
+      "description": "A-42 응답(항목 하나). verdict는 규칙별 판정 중 가장 나쁜 것이고, 적용할 규칙이 없으면 unknown(no_rule)이다.",
+      "properties": {
+        "client_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ontology_version": {
+          "type": "string"
+        },
+        "class_code": {
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "ok",
+            "conditional",
+            "no",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/FitReasonView"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "items": {
+            "$ref": "#/$defs/FitMissingView"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/FitRuleView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "client_ref",
+        "ontology_version",
+        "class_code",
+        "verdict",
+        "summary",
+        "reasons",
+        "missing",
+        "rules"
+      ],
+      "title": "FitJudgementView",
+      "type": "object"
+    },
+    "FitMissingView": {
+      "additionalProperties": false,
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prop_key",
+        "label"
+      ],
+      "title": "FitMissingView",
+      "type": "object"
+    },
+    "FitOperandView": {
+      "additionalProperties": false,
+      "description": "규칙의 한쪽. class_code가 null이면 호출할 때 받는 문맥값이다.",
+      "properties": {
+        "prop_key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "class_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approximate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "prop_key",
+        "label",
+        "class_code",
+        "value",
+        "approximate"
+      ],
+      "title": "FitOperandView",
+      "type": "object"
+    },
+    "FitReasonView": {
+      "additionalProperties": false,
+      "description": "이유 한 건. text는 서버가 코드와 온톨로지 한글 라벨로 만든 작업자용 문장이다(화면은 텍스트 노드로만 그린다).",
+      "properties": {
+        "rule_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "enum": [
+            "shortfall",
+            "thin_margin",
+            "value_missing",
+            "value_unreadable",
+            "approximate_value",
+            "unit_unconvertible",
+            "no_rule"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "prop_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule_id",
+        "code",
+        "text",
+        "prop_key",
+        "left",
+        "right",
+        "required",
+        "gap",
+        "unit"
+      ],
+      "title": "FitReasonView",
+      "type": "object"
+    },
+    "FitRuleView": {
+      "additionalProperties": false,
+      "description": "근거 규칙 한 건과 그 판정.",
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "ok",
+            "conditional",
+            "no",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "ge",
+            "gt",
+            "le",
+            "lt",
+            "eq"
+          ],
+          "type": "string"
+        },
+        "margin_add": {
+          "type": "number"
+        },
+        "warn_within": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tol": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "$ref": "#/$defs/FitOperandView"
+        },
+        "against": {
+          "$ref": "#/$defs/FitOperandView"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule_id",
+        "verdict",
+        "severity",
+        "message",
+        "op",
+        "margin_add",
+        "warn_within",
+        "tol",
+        "unit",
+        "subject",
+        "against",
+        "required",
+        "gap"
+      ],
+      "title": "FitRuleView",
+      "type": "object"
+    },
+    "FitValueIn": {
+      "additionalProperties": false,
+      "description": "값 하나. value는 원문 한 문자열(단위 포함 가능: \"16\", \"0.63 inch\"). 단위를 따로 주면 unit이 우선한다.\napproximate는 CAD 근사 치수 등(참이면 서버가 통과·실패로 단정하지 않는다).",
+      "properties": {
+        "value": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "unit": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "approximate": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "FitValueIn",
+      "type": "object"
+    },
     "GraphEdgeView": {
       "additionalProperties": false,
       "properties": {
@@ -2446,6 +2946,17 @@
             "existing"
           ],
           "type": "string"
+        },
+        "fixed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2458,7 +2969,8 @@
         "key",
         "blocking",
         "distinguishing",
-        "status"
+        "status",
+        "fixed"
       ],
       "title": "GraphEffectiveProperty",
       "type": "object"
@@ -2714,8 +3226,8 @@
           "type": "string"
         },
         "contract_version": {
-          "const": "5",
-          "default": "5",
+          "const": "7",
+          "default": "7",
           "type": "string"
         }
       },
@@ -5108,6 +5620,17 @@
         },
         "reused": {
           "type": "boolean"
+        },
+        "fixed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -5115,7 +5638,8 @@
         "prop",
         "required",
         "suggested_required",
-        "reused"
+        "reused",
+        "fixed"
       ],
       "title": "ProposedConstraintView",
       "type": "object"
@@ -5745,8 +6269,8 @@
       "description": "review 노드가 interrupt(payload)로 내보내는 값.",
       "properties": {
         "contract_version": {
-          "const": "5",
-          "default": "5",
+          "const": "7",
+          "default": "7",
           "type": "string"
         },
         "review_kind": {
@@ -6258,6 +6782,17 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "fixed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -6265,7 +6800,8 @@
         "required",
         "min",
         "max",
-        "severity"
+        "severity",
+        "fixed"
       ],
       "title": "SchemaEffectivePropertyView",
       "type": "object"

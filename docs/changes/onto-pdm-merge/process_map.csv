@@ -1,0 +1,20 @@
+lpg_process_code,lpg_parent,lpg_label_ko,opms_draft_concept,opms_scheme,opms_code_candidate,note
+MANUFACTURING_PROCESS,,제조 공정,(없음),,,루트. 개념 체계의 이름이 되므로 개념으로 두지 않는다
+FORMING,MANUFACTURING_PROCESS,성형,Fabrication(단계),process_stage,Forming,공정 방법. 초안에는 세부 방법을 넣지 않았다(공장마다 달라 근거 없이 정할 수 없다)
+DIE_CASTING,FORMING,다이캐스팅,(방법 후보),process_method,DieCasting,LPG 코드는 밑줄 포함. OPMS 개념 코드는 영숫자(naming.py)라 CamelCase로 바꾼다
+INJECTION_MOLDING,FORMING,사출 성형,(방법 후보),process_method,InjectionMolding,
+RUBBER_MOLDING,FORMING,고무 성형,(방법 후보),process_method,RubberMolding,
+MACHINING,MANUFACTURING_PROCESS,기계 가공,Fabrication(단계),process_stage,Machining,
+CNC_MACHINING,MACHINING,CNC 절삭 가공,(방법 후보),process_method,CncMachining,
+SHEET_METAL_WORKING,MANUFACTURING_PROCESS,판금 가공,Fabrication(단계),process_stage,SheetMetalWorking,
+SURFACE_TREATMENT,MANUFACTURING_PROCESS,표면 처리,Finishing,process_stage,Finishing,
+PROCUREMENT,MANUFACTURING_PROCESS,구매,Procurement,process_stage,Procurement,
+PURCHASE,PROCUREMENT,구매 입고,Procurement,process_stage,Procurement,PROCUREMENT의 하위. 단계로는 같다
+ASSEMBLY,MANUFACTURING_PROCESS,조립,(상위),process_stage,,SubAssembly·FinalAssembly의 부모
+SUB_ASSEMBLY,ASSEMBLY,서브 조립,SubAssembly,process_stage,SubAssembly,
+FINAL_ASSEMBLY,ASSEMBLY,최종 조립,FinalAssembly,process_stage,FinalAssembly,
+INSPECTION_TEST,MANUFACTURING_PROCESS,검사·시험,Inspection,process_stage,Inspection,
+CALIBRATION,INSPECTION_TEST,캘리브레이션,(방법 후보),process_method,Calibration,
+(LPG에 없음),,포장,Packaging,process_stage,Packaging,초안에만 있다. 필요한지 확인
+(LPG에 없음),,용접,Welding(방법),process_method,Welding,초안에만 있다(사용자 요청). 결합 방법(joining_method) 체계와 함께 쓴다
+(LPG에 없음),,볼트 체결,BoltFastening(방법),process_method,BoltFastening,초안에만 있다

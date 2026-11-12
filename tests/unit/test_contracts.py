@@ -35,7 +35,8 @@ def _strip_comments(block: str) -> list[str]:
 
 def test_prd_payload_example_validates() -> None:
     payload = json.loads("\n".join(_strip_comments(_prd_contract_jsons()[0])))
-    model = c.ReviewPayload.model_validate(payload)
+    # PRD 9절 예시의 contract_version은 문서 단위(U10)가 고친다. PRD 예시가 현재 값이 되면 이 덮어쓰기는 없어도 된다
+    model = c.ReviewPayload.model_validate({**payload, "contract_version": c.CONTRACT_VERSION})
     assert model.class_info.code == "HexBolt"
     assert model.model_dump()["class"]["code"] == "HexBolt"  # 직렬화는 별칭 "class"
 
@@ -168,14 +169,16 @@ def _part_view_example() -> dict[str, typing.Any]:
 
 OLD_PAYLOADS = {"2": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v2",  # CR-003 전 사본
                 "3": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v3",  # 2차 묶음(CR-004~CR-007) 전 사본
-                "4": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v4"}  # CR-010 전 사본
+                "4": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v4",  # CR-010 전 사본
+                "5": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v5",  # 적합성 판정(fit_check) 전 사본
+                "6": PROJECT_ROOT / "tests" / "fixtures" / "contracts_v6"}  # 머리 모양(CR-NEXT, 고정 값 fixed) 전 사본
 
 
-def test_contract_version_is_5() -> None:
-    """CR-010(웹 등록 판단·제안 그래프)이 "4" → "5"를 올린다. 저장되는 ReviewPayload는 버전 값만 바뀐다(4.10절)."""
-    assert c.CONTRACT_VERSION == "5"
-    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("5",)
-    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("5",)
+def test_contract_version_is_7() -> None:
+    """머리 모양 CR(U7)이 "6" → "7"을 올린다(사용자 승인 11/12). 읽기 전용 응답 셋에 선택 필드 fixed만 더하고, 저장되는 ReviewPayload는 버전 값만 바뀐다."""
+    assert c.CONTRACT_VERSION == "7"
+    assert typing.get_args(c.ReviewPayload.model_fields["contract_version"].annotation) == ("7",)
+    assert typing.get_args(c.Health.model_fields["contract_version"].annotation) == ("7",)
 
 
 def test_proposal_literals_match_records() -> None:
@@ -227,14 +230,14 @@ def test_old_payload_validates_with_version_only(version: str, name: str, payloa
 
 
 def test_plan_payloads_upgrades_every_old_copy() -> None:
-    """v2·v3·v4 사본 모두 버전 값만 바꿔 v5로 올린다(v4 → v5 규칙도 버전 값뿐이다, CR-010 4.10절)."""
+    """v2~v6 사본 모두 버전 값만 바꿔 v7로 올린다(v4 → v5는 CR-010 4.10절, v5 → v6은 fit_check, v6 → v7은 머리 모양 CR. 규칙은 버전 값뿐이다)."""
     rows = [{"review_id": f"v{version}/{name}", "review_round": payload["review_round"], "payload": payload}
             for version, name, payload in _old_payloads()]
     plan = plan_payloads(rows)
     assert (plan.current, plan.invalid, plan.skipped) == (0, [], [])
     assert [r["review_id"] for r in plan.upgrade] == [r["review_id"] for r in rows]
-    assert all(r["after"] == {**r["before"], "contract_version": "5"} for r in plan.upgrade)
-    assert {r["from_version"] for r in plan.upgrade} == {"2", "3", "4"}
+    assert all(r["after"] == {**r["before"], "contract_version": "7"} for r in plan.upgrade)
+    assert {r["from_version"] for r in plan.upgrade} == {"2", "3", "4", "5", "6"}
 
 
 def test_v4_copies_are_the_previous_examples_with_only_the_version_changed() -> None:

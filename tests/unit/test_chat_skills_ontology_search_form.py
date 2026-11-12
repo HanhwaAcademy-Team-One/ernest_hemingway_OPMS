@@ -40,9 +40,9 @@ def test_class_hits_show_code_line_and_description_line_with_parent_and_count() 
     check_form(result)
     assert_detail_grounded(result, "볼트가 뭐야?")
     assert result.detail[0].splitlines()[:6] == [
-        "■ 찾은 항목 (6개)", "Bolt", "클래스 · 볼트 · 상위 체결 부품 (Fastener) · 등록 부품 3개 · 정의: 머리와 수나사부를 가진 체결 부품",
-        "HandTightBolt", "클래스 · 손조임볼트 · Hand-tightened bolt · 상위 볼트 (Bolt)", "WingBolt"]
-    assert form_text(result).startswith("'볼트'와 관련된 항목은 클래스 6개예요.\n\n■ 찾은 항목 (6개)\n")
+        "■ 찾은 항목 (10개)", "Bolt", "클래스 · 볼트 · 상위 체결 부품 (Fastener) · 등록 부품 3개 · 정의: 머리와 수나사부를 가진 체결 부품",
+        "ButtonHeadBolt", "클래스 · 버튼헤드볼트 · Button head cap screw · 상위 볼트 (Bolt)", "CountersunkHeadBolt"]  # 버튼·접시 머리(0.20.0)
+    assert form_text(result).startswith("'볼트'와 관련된 항목은 클래스 8개, 속성 2개예요.\n\n■ 찾은 항목 (10개)\n")  # 속성 둘은 설치 볼트 규격·길이(로봇 장비급, 0.17.0)
 
 
 def test_property_and_concept_hits() -> None:
@@ -61,8 +61,8 @@ def test_mixed_kinds_are_ordered_by_rank_and_cut_with_the_remaining_count() -> N
     check_form(result)
     assert_detail_grounded(result)
     lines = result.detail[0].splitlines()
-    assert lines[0] == "■ 찾은 항목 (8개)" and lines[-1] == "외 5건"
-    assert (facts(result)["일치한 항목 수"], facts(result)["보인 항목 수"]) == (8, 3)
+    assert lines[0] == "■ 찾은 항목 (27개)" and lines[-1] == "외 24건"  # 0.21.0: 표면처리 Dacromet이 'm'을 포함한다
+    assert (facts(result)["일치한 항목 수"], facts(result)["보인 항목 수"]) == (27, 3)
 
 
 def test_definition_is_quoted_only_for_the_top_exact_hit_and_cleaned_to_one_line() -> None:

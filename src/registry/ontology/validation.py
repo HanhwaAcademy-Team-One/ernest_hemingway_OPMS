@@ -83,6 +83,9 @@ def validate(snapshot: CompiledOntology, class_code: str, props: Mapping[str, An
         elif spec.datatype == "string":
             if spec.pattern is not None and not re.match(spec.pattern, str(value)):
                 issue("format", f"{label} '{value}'이(가) 정해진 형식이 아닙니다", {"pattern": spec.pattern})
+        elif eff.fixed is not None and value != eff.fixed:  # 클래스가 고정한 개념과 다르다(CR-NEXT H12, 새 코드 없이 not_in_allowed)
+            issue("not_in_allowed", f"{label} '{value}'은(는) {cls.label.get('ko') or class_code}의 고정 값 '{eff.fixed}'와 다릅니다. "
+                                    "클래스를 확인해 주세요", {"allowed": [eff.fixed], "fixed": eff.fixed})
         else:
             concept = snapshot.concepts.get(str(value))
             if concept is None or concept.scheme != spec.scheme or not concept.selectable:

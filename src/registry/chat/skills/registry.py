@@ -66,8 +66,18 @@ class SkillRegistry:
 
     def catalog(self) -> list[dict[str, Any]]:
         """계획 프롬프트에 JSON 배열로 넣는 목록. 설명은 사람이 검토한 문장이고 args_schema는 입력 모델의 JSON Schema다(자동 title은 뺀다)."""
-        return [{"skill_id": sid, "description": self._skills[sid].spec.description,
-                 "args_schema": without_titles(self._skills[sid].spec.input_schema.model_json_schema())} for sid in self.ids()]
+        return [self._entry(sid) for sid in self.ids()]
+
+    def _entry(self, skill_id: str) -> dict[str, Any]:
+        """카탈로그 원소 하나. 호출 잇기에 쓰는 표시(yields_parts·chain_arg)는 값이 있는 스킬에만 붙인다."""
+        spec = self._skills[skill_id].spec
+        entry: dict[str, Any] = {"skill_id": skill_id, "description": spec.description,
+                                 "args_schema": without_titles(spec.input_schema.model_json_schema())}
+        if spec.yields_parts:
+            entry["yields_parts"] = True
+        if spec.chain_arg is not None:
+            entry["chain_arg"] = spec.chain_arg
+        return entry
 
     def run(self, skill_id: str, raw_args_json: str, ctx: SkillContext,
             guards: Sequence[SkillGuard] = ()) -> SkillResult:

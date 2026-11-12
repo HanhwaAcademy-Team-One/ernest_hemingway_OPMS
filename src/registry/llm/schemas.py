@@ -92,6 +92,8 @@ class ConstraintProposal(BaseModel):
     # 표시용 제안값(suggested_required)으로만 쓴다. 실제 required는 코드가 정한다(E32).
     # 칸 이름을 required로 두면 JSON Schema의 필수 목록 키워드와 겹쳐 그 앞에서 출력이 흔들렸다(이름 깨짐·응답 없음, KAN-103)
     is_required: bool
+    # 이 클래스가 그 속성을 고정할 기존·제안 개념 코드(CR-NEXT H16). 고정하지 않으면 null. 기본값을 두지 않는다(strict 모드는 모든 필드가 필수)
+    fixed_concept: str | None
 
 
 class ConceptProposal(BaseModel):

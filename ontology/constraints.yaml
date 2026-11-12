@@ -13,39 +13,95 @@ constraints:
     widthAcrossFlats: {required: false}
   HexFlangeBolt:
     strengthGrade:    {required: true}
-    flangeDiameter:   {required: true}
+    flangeDiameter:   {required: true, min: 1}
     widthAcrossFlats: {required: false}
   WingBolt:
     strengthGrade:    {required: false}   # 나비볼트는 보통 강도 등급을 표기하지 않는다
-    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
+    wingSpan:         {required: false, min: 1}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
   Nut:
     threadSize:       {required: true}
     pitch:            {required: true}
     material:         {required: true}
     surfaceTreatment: {required: true}
     strengthGrade:    {required: true}
-    nutHeight:        {required: false}
+    nutHeight:        {required: false, min: 0.1}
     threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다
   HexNut:
     widthAcrossFlats: {required: false}
   HexFlangeNut:
-    flangeDiameter:   {required: true}
+    flangeDiameter:   {required: true, min: 1}
     widthAcrossFlats: {required: false}
   WingNut:
     strengthGrade:    {required: false}   # 나비너트는 보통 강도 등급을 표기하지 않는다(Nut의 필수를 덮어쓴다)
-    wingSpan:         {required: false}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
+    wingSpan:         {required: false, min: 1}   # 규격표에 있으면 읽는다. 주문서에는 보통 없다
   Washer:
     threadSize:       {required: true}
     material:         {required: true}
     surfaceTreatment: {required: true}
-    innerDiameter:    {required: true}
-    outerDiameter:    {required: true}
-    thickness:        {required: true}
+    innerDiameter:    {required: true, min: 0.1}
+    outerDiameter:    {required: true, min: 0.1}
+    thickness:        {required: true, min: 0.1}
   SpringWasher:
-    freeHeight:       {required: false}
+    freeHeight:       {required: false, min: 0.1}
   ToothLockWasher:
     toothType:        {required: true}
   # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
   SocketHeadBolt:
+    headType:         {fixed: Socket}
     strengthGrade:    {required: true}
     socketSize:       {required: true, min: 1.5}
+  ButtonHeadBolt:
+    headType:         {fixed: Button}
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  CountersunkHeadBolt:
+    headType:         {fixed: Countersunk}
+    strengthGrade:    {required: true}
+    socketSize:       {required: true, min: 1.5}
+  # ---- 로봇 부품급 확장 ----
+  Cover:
+    material:         {required: true}
+    thickness:        {required: true, min: 0.1}
+    length:           {required: false, min: 1}
+  LocatingPin:
+    material:         {required: true}
+    pinDiameter:      {required: true, min: 0.5}
+    length:           {required: false, min: 1}
+  Cable:
+    cableFunction:    {required: true}
+    length:           {required: true, min: 1}
+    pinCount:         {required: false, min: 1}
+  Connector:
+    connectorSeries:  {required: true}
+    pinCount:         {required: false, min: 1}
+  # ---- 로봇 장비급 확장 ----
+  RobotArm:
+    modelName:        {required: true}
+    payload:          {required: true, min: 0.1}
+    reach:            {required: true, min: 1}
+    repeatability:    {required: false, min: 0}
+    netWeight:        {required: false, min: 0.01}
+    degreesOfFreedom: {required: false, min: 1}
+    ipRating:         {required: false}
+    mountingThreadSize: {required: false}
+    mountingBoltLength: {required: false, min: 1}
+    mountingTorque:   {required: false, min: 0.1}
+  RobotController:
+    modelName:        {required: true}
+    digitalInputs:    {required: true, min: 0}
+    digitalOutputs:   {required: true, min: 0}
+    analogInputs:     {required: false, min: 0}
+    analogOutputs:    {required: false, min: 0}
+    netWeight:        {required: false, min: 0.01}
+    ipRating:         {required: false}
+  TeachPendant:
+    modelName:        {required: true}
+    ipRating:         {required: false}
+  Assembly:
+    sourcing:         {required: false}
+  JointModule:
+    modelName:        {required: true}
+    jointsCovered:    {required: true, min: 1}
+  ToolIOModule:
+    modelName:        {required: true}
+    gpioPorts:        {required: true, min: 1}

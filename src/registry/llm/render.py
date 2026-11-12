@@ -33,8 +33,14 @@ def cell(values: Iterable[Any]) -> str:
     return ", ".join(str(v) for v in values if v not in (None, "")) or "-"
 
 
+def fixed_values_cell(snapshot: CompiledOntology, class_code: str) -> str:
+    """클래스의 유효 고정 값을 "속성 키(라벨)=개념 코드(개념 라벨)"로. 여럿이면 ", "로 잇고(속성 키순), 없으면 "-"(CR-NEXT H13)."""
+    return cell(f"{p}({snapshot.properties[p].label.get('ko') or p})={code}({snapshot.concepts[code].pref_label})"
+                for p, code in snapshot.fixed_values(class_code).items())
+
+
 def candidates_table(snapshot: CompiledOntology, candidates: list[dict[str, Any]]) -> str:
-    """class_code | 라벨 | 표기 | 상위 경로 | 정의 | 구분 속성"""
+    """class_code | 라벨 | 표기 | 상위 경로 | 정의 | 구분 속성 | 고정 값"""
     rows = []
     for cand in candidates:
         info = snapshot.class_info(cand["class_code"]) or {}
@@ -42,7 +48,8 @@ def candidates_table(snapshot: CompiledOntology, candidates: list[dict[str, Any]
         path = " > ".join(info.get("path_labels", [])[:-1]) or "-"
         distinguishing = [f"{p}({snapshot.properties[p].label.get('ko') or p})" for p in leaf["distinguishing"]]
         rows.append(" | ".join([cand["class_code"], cand["label"], cell(term_texts(snapshot, leaf["terms"])), path,
-                                leaf["definition"] or "-", cell(distinguishing)]))
+                                leaf["definition"] or "-", cell(distinguishing),
+                                fixed_values_cell(snapshot, cand["class_code"])]))
     return "\n".join(rows)
 
 
@@ -70,14 +77,15 @@ def property_specs_table(snapshot: CompiledOntology, specs: list[dict[str, Any]]
 
 
 def class_tree_table(snapshot: CompiledOntology) -> str:
-    """class_code | 상위 | 라벨 | 리프 | 계열 루트 | 핵심 속성 | 구분 속성 | 표기 | 정의. 루트부터 경로순.
-    핵심 속성은 계열 루트(key_properties를 둔 클래스)에만 적는다."""
+    """class_code | 상위 | 라벨 | 리프 | 계열 루트 | 핵심 속성 | 구분 속성 | 고정 값 | 표기 | 정의. 루트부터 경로순.
+    핵심 속성은 계열 루트(key_properties를 둔 클래스)에만 적는다. 고정 값은 유효(상속 포함) 값 `속성=개념 코드`(없으면 -)."""
     rows = []
     for code, cls in sorted(snapshot.classes.items(), key=lambda item: item[1].path):
         own_keys = cls.key_properties if cls.family_root == code else []
         keys = [f"{kp.prop}(blocking)" if kp.blocking else kp.prop for kp in own_keys]
         rows.append(" | ".join([code, cls.parent or "-", cls.label.get("ko") or code, "리프" if cls.leaf else "-",
                                 cls.family_root or "-", cell(keys), cell(cls.own_distinguishing),
+                                cell(f"{p}={v}" for p, v in snapshot.fixed_values(code).items()),
                                 cell(term_texts(snapshot, cls.terms)), cls.definition or "-"]))
     return "\n".join(rows)
 

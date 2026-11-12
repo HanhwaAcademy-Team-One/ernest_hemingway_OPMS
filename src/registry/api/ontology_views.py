@@ -156,7 +156,7 @@ def _schema_class(snapshot: CompiledOntology, code: str, depth: int) -> SchemaCl
         code=code, label=cls.label.get("ko") or code, label_en=cls.label.get("en"), parent=cls.parent, depth=depth,
         leaf=cls.leaf, family_root=cls.family_root, definition=cls.definition,
         properties=[SchemaEffectivePropertyView(prop_key=key, required=p.required, min=p.min, max=p.max,
-                                                severity=dict(p.severity)) for key, p in sorted(cls.properties.items())],
+                                                severity=dict(p.severity), fixed=p.fixed) for key, p in sorted(cls.properties.items())],
         key_properties=[SchemaKeyPropertyView(prop=k.prop, blocking=k.blocking, weight=k.weight, tolerance=k.tolerance,
                                               tolerance_type=k.tolerance_type) for k in cls.key_properties],
         distinguishing=list(cls.distinguishing), own_distinguishing=list(cls.own_distinguishing),

@@ -36,15 +36,19 @@ def _change(src: Path, rule_id: str, **change: Any) -> None:
     edit_yaml(src / "rules.yaml", edit)
 
 
+# 체결 부품 계열이 물려받는 제작 단위·조달·단계 특성(0.17.0, rules.yaml fastener_*)
+FASTENER = {"assembly_level": ("StandardPart",), "sourcing": ("Buy",), "process_stage": ("Procurement",)}
+
+
 @pytest.mark.parametrize(("class_code", "expected"), [
-    ("FlatWasher", {"function": ("LoadDistribution",)}),
-    ("SpringWasher", {"function": ("AntiLoosening",)}),         # LockWasher의 선언을 물려받는다
-    ("ToothLockWasher", {"function": ("AntiLoosening",)}),
-    ("HexFlangeBolt", {"function": ("LoadDistribution",), "tool_requirement": ("ToolRequired",)}),
-    ("HexBolt", {"tool_requirement": ("ToolRequired",)}),
-    ("WingBolt", {"tool_requirement": ("ToolFree",)}),         # 조상(Bolt)의 '공구 필요'를 HandTightBolt가 덮어쓴다
-    ("WingNut", {"tool_requirement": ("ToolFree",)}),
-    ("HexNut", {"tool_requirement": ("ToolRequired",)}),
+    ("FlatWasher", {"function": ("LoadDistribution",), **FASTENER}),
+    ("SpringWasher", {"function": ("AntiLoosening",), **FASTENER}),         # LockWasher의 선언을 물려받는다
+    ("ToothLockWasher", {"function": ("AntiLoosening",), **FASTENER}),
+    ("HexFlangeBolt", {"function": ("LoadDistribution",), "tool_requirement": ("ToolRequired",), **FASTENER}),
+    ("HexBolt", {"tool_requirement": ("ToolRequired",), **FASTENER}),
+    ("WingBolt", {"tool_requirement": ("ToolFree",), **FASTENER}),         # 조상(Bolt)의 '공구 필요'를 HandTightBolt가 덮어쓴다
+    ("WingNut", {"tool_requirement": ("ToolFree",), **FASTENER}),
+    ("HexNut", {"tool_requirement": ("ToolRequired",), **FASTENER}),
     ("MechanicalPart", {}),
     ("NoSuchClass", {}),
 ])

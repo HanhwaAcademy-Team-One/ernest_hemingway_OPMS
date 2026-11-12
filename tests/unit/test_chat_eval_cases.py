@@ -508,7 +508,8 @@ class _OracleLLM:
                 plan = self.plans[min(self.asked, len(self.plans) - 1)]
                 self.asked += 1
                 call_type = schema.model_fields["calls"].annotation.__args__[0]  # type: ignore[union-attr]
-                calls = [call_type(skill_id=c["skill_id"], args_json=json.dumps(c.get("args", {}), ensure_ascii=False))
+                calls = [call_type(skill_id=c["skill_id"], args_json=json.dumps(c.get("args", {}), ensure_ascii=False),
+                                   from_call=c.get("from_call"), into_arg=c.get("into_arg"))
                          for c in plan["calls"]]
                 return schema(intent=plan["intent"], calls=calls, wants_navigation=plan["wants_navigation"])
             return schema(answer="조회한 결과입니다.")
