@@ -388,8 +388,11 @@ export default function ReviewPage() {
               assignment={d.class_assignment} onSetClass={(code) => void setClass(code)} />
           )}
 
-          <ProposalPanel proposal={d.ontology_proposal} canRequest={d.can_request_proposal} requesting={proposing || !!busy}
-            onRequest={() => void propose()} onRecheck={pendingProposal && timedOut === pendingProposal ? recheckProposal : undefined} />
+          {/* 속성 표가 나오면(추출을 마치면) 제안 카드를 그리지 않는다. 다른 클래스로 진행한 뒤에는 표 검토가 할 일이다 */}
+          {!isExtracted && (
+            <ProposalPanel proposal={d.ontology_proposal} canRequest={d.can_request_proposal} requesting={proposing || !!busy}
+              onRequest={() => void propose()} onRecheck={pendingProposal && timedOut === pendingProposal ? recheckProposal : undefined} />
+          )}
 
           {isExtracted && (
             <>
