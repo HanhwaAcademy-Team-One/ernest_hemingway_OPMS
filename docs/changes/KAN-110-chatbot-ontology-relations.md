@@ -25,7 +25,7 @@
 
 - `DENOTES`·`INSTANCE_OF`·`HAS_VALUE`(용어 표기·부품 인스턴스 쪽 관계)는 스키마 뷰에 없다. 부품 인스턴스는 관계 간선이 아니라 **인스턴스 연결**(끝 항목이 개념이면 그 값을 쓰는 등록 부품 수·예시 품번, 클래스면 등록 부품 수)로만 덧붙인다.
 - 규칙 본문이 개념 코드를 참조하는 관계(규칙 → 개념)는 뷰가 해석해서 주지 않아 읽지 않는다.
-- "호환"·"대체" 같은 도메인 관계는 온톨로지에 정의 자체가 없다. 챗봇이 추측하지 않는다.
+- 부품 사이의 도메인 관계(짝 `matesWith`)는 온톨로지에 정의가 있지만(`relations.yaml`, KAN-126), 이 챗봇의 관계 그래프는 위 9종만 읽고 스키마 뷰에 관계 필드가 없어 읽지 못한다(5절). 챗봇이 추측하지 않는다.
 
 ## 2. 관계가 늘면: 먼저 승인이 필요한 변경 (챗봇 밖)
 
@@ -59,3 +59,15 @@
 - 카탈로그 길이 시험(`test_plan_prompt_with_the_real_catalog_stays_within_a_reasonable_size`): 관계 종류가 늘면 `args_schema` 설명이 길어진다. 상한을 올리기 전에 설명을 줄인다.
 - 먼 경로가 필요해지면 `chat_settings.yaml`의 `skills.relation_max_depth`(지금 5)를 평가로 확인하고 올린다. `relation_max_nodes`(500)는 탐색이 훑는 항목 수의 안전장치다.
 - 평가 문항(`data/chat/eval/site.yaml`의 `onto-rel-*`)에 새 관계를 쓰는 문항을 더할 때는 데모 실제 실행값만 기대값으로 쓴다.
+
+## 5. 온톨로지 0.22.0 기준 관계 정의 현황과 챗봇이 읽는 범위 (D45, 11/12)
+
+1절의 9종은 **스키마 뷰에서 읽을 수 있는 구조 관계**다. 온톨로지에는 부품 사이의 관계 정의가 따로 있고, 이 둘은 다른 것이다.
+
+| 정의 | 위치 | 내용(0.22.0) | 챗봇이 읽는가 |
+|---|---|---|---|
+| 체결 짝 관계 `matesWith` | `ontology/relations.yaml` | 볼트-너트(`threadSize`·`pitch`·`threadDirection`), 볼트-와셔(`threadSize`), 너트-와셔(`threadSize`), **케이블-커넥터(`pinCount`, 0.22.0)**. 하위 클래스가 상속하므로 소켓·버튼·접시 머리 볼트는 볼트 쌍을 그대로 얻는다 | **읽지 못한다.** 계약의 스키마 뷰(`OntologySchemaView`)에 관계 필드가 없고 관계 그래프는 1절 9종만 만든다. 컴파일러의 `related_classes`·`relation_match`가 판정을 제공하지만 API·챗봇이 부르는 곳은 소스에서 찾지 못했다 |
+| 짝 규칙 `mates_with` | `ontology/rules.yaml` | `bolt_nut`·`bolt_washer`·`nut_washer`. **케이블-커넥터는 없다**: 필수 일치(`blocking`)가 문자열·개념형만 받아 숫자형 `pinCount`를 쓸 수 없다 | 읽는다. `part_mates` 스킬이 스키마 뷰의 규칙(`mates_with`)으로 짝을 찾는다 |
+| 구조·적합성 규칙 | `ontology/rules.yaml` | `composed_of`(로봇 팔 ← 관절 모듈), `process_flow`(제조 단계 순서), `fit_check`(볼트 길이 vs 홈 깊이, 문맥값) | 규칙은 스키마 뷰에 실려 `applies_to`·`rule_property` 간선으로 읽는다. 규칙 본문 안의 참조는 1절대로 읽지 않는다 |
+
+그래서 **챗봇에게 케이블과 짝이 되는 커넥터를 물어도 지금은 답하지 못한다.** 읽게 하려면 2절의 승인 변경(스키마 뷰에 관계 필드를 싣는 계약·화면 변경)을 한 뒤 3절의 두 곳(`EdgeExtractor`, `RELATION_TYPE_LIST`)을 더하면 된다. 접시머리볼트와 와셔의 짝 제외는 관계 구조 자체의 한계라 별도 설계가 있다(`CR-NEXT-relation-exclusions.md`).

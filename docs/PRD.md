@@ -914,7 +914,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `ontology/rules.yaml` | 속성 간 규칙(유형 `conditional_in`·`max_warn`)과 관계·특성 선언(유형 `mates_with`·`substitutes`·`class_trait`·`fit_check`·`composed_of`·`process_flow`) | 길이 300 mm 초과면 경고(`length_over_300`), 볼트·너트는 호칭과 피치가 같아야 맞물린다(`bolt_nut`), 플랜지볼트가 볼트와 평와셔를 대신한다(`flange_bolt_for_bolt_washer`), 나비볼트는 공구가 필요 없다(`hand_tight_bolt_tool`), 볼트 길이는 호출 때 받는 홈 깊이에 여유를 더한 값 이상이어야 한다(`fit_check`, 숫자는 시연용 가정), 로봇 팔은 관절 모듈·툴 I/O 모듈 등으로 이루어진다(`composed_of`) |
 | `ontology/vocab/concepts.csv` | 개념, 상위 개념, 선택 가능 여부, '해당 없음' 개념 표시 | `surface_treatment,Plain,무처리,,true,true` |
 | `ontology/vocab/terms.csv` | 클래스·개념·속성의 표기(라벨·동의어) | `concept,SUS304,STS304,ko` |
-| `ontology/relations.yaml` | 부품 사이의 클래스 수준 관계(KAN-126, D38): 라벨, 대칭 여부, 표기, 쌍마다 성립 조건(`match`)·권장 조건(`prefer`). 하위 클래스가 물려받고 계산형이라 부품 사이에 저장하지 않는다. 파일이 없으면 관계 없음 | `matesWith: {pairs: [{from: Bolt, to: Nut, match: [threadSize, pitch]}]}` |
+| `ontology/relations.yaml` | 부품 사이의 클래스 수준 관계(KAN-126, D38): 라벨, 대칭 여부, 표기, 쌍마다 성립 조건(`match`)·권장 조건(`prefer`). 하위 클래스가 물려받고 계산형이라 부품 사이에 저장하지 않는다. 파일이 없으면 관계 없음. 0.22.0의 `matesWith` 쌍은 볼트-너트·볼트-와셔·너트-와셔·케이블-커넥터(D45)다. 지금 API·챗봇은 이 관계를 읽지 않는다(챗봇 짝 부품은 `rules.yaml`의 `mates_with`를 읽는다) | `matesWith: {pairs: [{from: Bolt, to: Nut, match: [threadSize, pitch]}, {from: Cable, to: Connector, match: [pinCount]}]}` |
 | `data/seed/parts.yaml` | 기존 등록 품목 샘플과 협력사 품번(제품 데이터) | `P-00000000001` |
 | `data/seed/suppliers.yaml` | 협력사 코드 목록(업로드·CLI의 `supplier`는 여기 있는 코드만) | `SupplierB: {name: 비협력 B사}` |
 
