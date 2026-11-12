@@ -107,6 +107,9 @@ class OracleCall(_Strict):
 
     skill_id: str
     args: dict[str, Any] = Field(default_factory=dict)
+    # 호출 잇기(ChatPlan.SkillCall과 같다): 앞 호출 번호와 그 결과의 품번을 받을 인자 이름. 둘 다 없으면 독립 호출이다
+    from_call: int | None = None
+    into_arg: str | None = None
 
 
 class OraclePlan(_Strict):

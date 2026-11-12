@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -36,11 +37,18 @@ log = logging.getLogger(__name__)
 PLAN_PROMPT = "chat_plan"
 
 
+CHAIN_PLACEHOLDER = "chained"  # 잇는 호출의 인자 검증에만 쓰는 자리 값(실행 때는 코드가 앞 결과의 품번으로 바꾼다)
+
+
 class SkillCall(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skill_id: str
     args_json: str  # 스킬 input_schema로 코드가 검증한다. strict 스키마에 자유 dict가 없어서 JSON 문자열로 받는다
+    # 호출 잇기: 앞 호출(calls의 번호, 0부터)이 찾은 부품의 품번을 이 호출의 into_arg 인자로 넘긴다. 둘 다 null이면 독립 호출이다.
+    # LLM은 값을 쓰지 않고 연결만 말한다. 품번은 실행 때 코드가 앞 결과(서버 값)에서 가져온다
+    from_call: int | None
+    into_arg: str | None
 
 
 class ChatPlan(BaseModel):
@@ -71,32 +79,77 @@ def plan_errors(plan: ChatPlan, registry: SkillRegistry, max_calls: int) -> list
     if len(plan.calls) > max_calls:
         errors.append(f"calls는 최대 {max_calls}개입니다(지금 {len(plan.calls)}개)")
     for index, call in enumerate(plan.calls):
-        errors.extend(f"calls[{index}] {e}" for e in call_errors(call, registry))
+        errors.extend(f"calls[{index}] {e}" for e in call_errors(call, index, plan.calls, registry))
     return errors
 
 
-def call_errors(call: SkillCall, registry: SkillRegistry) -> list[str]:
+def call_errors(call: SkillCall, index: int, calls: Sequence[SkillCall], registry: SkillRegistry) -> list[str]:
     if call.skill_id not in registry.ids():
         return [f"알 수 없는 skill_id입니다: {call.skill_id[:CHAT_ID_MAX]!r}(카탈로그의 skill_id만 쓸 수 있습니다)"]
-    schema = registry.get(call.skill_id).spec.input_schema
+    spec = registry.get(call.skill_id).spec
+    errors = chain_errors(call, index, calls, registry)
     try:
-        schema.model_validate_json(call.args_json)
+        spec.input_schema.model_validate_json(args_for_check(call, spec.chain_arg))
     except ValidationError as exc:
-        return [f"{call.skill_id} 인자 오류 {'.'.join(str(p) for p in e['loc']) or '(본문)'}: {e['msg']}"
-                for e in exc.errors(include_input=False)]
-    return []
+        errors.extend(f"{call.skill_id} 인자 오류 {'.'.join(str(p) for p in e['loc']) or '(본문)'}: {e['msg']}"
+                      for e in exc.errors(include_input=False))
+    return errors
+
+
+def chain_errors(call: SkillCall, index: int, calls: Sequence[SkillCall], registry: SkillRegistry) -> list[str]:
+    """호출 잇기(from_call·into_arg)의 오류. 앞 호출만 가리킬 수 있고, 앞 호출은 부품을 찾는 스킬(yields_parts)이어야 하며,
+    이 호출은 앞 결과의 품번을 받는 인자(chain_arg)를 가진 스킬이어야 한다. 값 자체는 LLM이 쓰지 않으므로 값 검사는 없다."""
+    if call.from_call is None and call.into_arg is None:
+        return []
+    if call.from_call is None or call.into_arg is None:
+        return ["from_call과 into_arg는 함께 쓰거나 둘 다 null이어야 합니다"]
+    errors: list[str] = []
+    spec = registry.get(call.skill_id).spec
+    if spec.chain_arg is None or call.into_arg != spec.chain_arg:
+        errors.append(f"{call.skill_id}는 앞 호출의 결과를 into_arg={call.into_arg[:CHAT_ID_MAX]!r}로 받을 수 없습니다"
+                      "(카탈로그의 chain_arg만 쓸 수 있습니다)")
+    if not 0 <= call.from_call < index:
+        errors.append("from_call은 이 호출보다 앞선 호출의 번호(0부터)여야 합니다")
+        return errors
+    source = calls[call.from_call].skill_id
+    if source in registry.ids() and not registry.get(source).spec.yields_parts:
+        errors.append(f"calls[{call.from_call}] {source}는 부품을 찾는 스킬(yields_parts)이 아니라 앞 결과로 쓸 수 없습니다")
+    return errors
+
+
+def args_for_check(call: SkillCall, chain_arg: str | None) -> str:
+    """검증에 쓸 인자 JSON. 잇는 호출은 into_arg 칸을 자리 값으로 채운다(실행 때 코드가 앞 결과의 품번으로 채우므로 LLM이 쓰지 않는다)."""
+    if call.from_call is None or chain_arg is None or call.into_arg != chain_arg:
+        return call.args_json
+    try:
+        data = json.loads(call.args_json)
+    except ValueError:
+        return call.args_json
+    return json.dumps({**data, chain_arg: CHAIN_PLACEHOLDER}) if isinstance(data, dict) else call.args_json
+
+
+def parse_args(call: SkillCall, registry: SkillRegistry) -> BaseModel:
+    """검증을 통과한 호출의 인자 모델. 잇는 호출의 into_arg 칸은 자리 값 대신 None으로 둔다(근거 검사·중복 판정이 자리 값을 보지 않게)."""
+    spec = registry.get(call.skill_id).spec
+    args = spec.input_schema.model_validate_json(args_for_check(call, spec.chain_arg))
+    if call.from_call is not None and spec.chain_arg is not None:
+        args = args.model_copy(update={spec.chain_arg: None})
+    return args
 
 
 def unique_calls(plan: ChatPlan, registry: SkillRegistry) -> ChatPlan:
-    """같은 스킬을 같은 인자로 둘 이상 고른 것은 하나만 남긴다(검증을 통과한 계획에서만 부른다)."""
-    seen: set[tuple[str, str]] = set()
+    """같은 스킬을 같은 인자(같은 잇기)로 둘 이상 고른 것은 하나만 남긴다(검증을 통과한 계획에서만 부른다).
+    호출이 빠지면 번호가 당겨지므로 from_call을 남은 호출의 새 번호로 다시 쓴다."""
+    seen: dict[tuple[str, str, int | None, str | None], int] = {}
+    new_index: list[int] = []
     kept: list[SkillCall] = []
     for call in plan.calls:
-        args = registry.get(call.skill_id).spec.input_schema.model_validate_json(call.args_json)
-        key = (call.skill_id, args.model_dump_json())
+        source = None if call.from_call is None else new_index[call.from_call]
+        key = (call.skill_id, parse_args(call, registry).model_dump_json(), source, call.into_arg)
         if key not in seen:
-            seen.add(key)
-            kept.append(call)
+            seen[key] = len(kept)
+            kept.append(call.model_copy(update={"from_call": source}))
+        new_index.append(seen[key])
     return plan.model_copy(update={"calls": kept})
 
 
@@ -131,7 +184,7 @@ def plan_messages(prompt: Prompt, body: ChatAskIn, registry: SkillRegistry, sett
 
 def grounding_errors(plan: ChatPlan, registry: SkillRegistry, body: ChatAskIn, context: ResolvedContext | None) -> list[str]:
     """구조 검증을 통과한 계획의 화면 대상 id가 근거(질문·최근 대화·컨텍스트)를 가지는지. 호출마다 인자를 스킬 스키마로 읽어 본다."""
-    parsed = [(call.skill_id, registry.get(call.skill_id).spec.input_schema.model_validate_json(call.args_json)) for call in plan.calls]
+    parsed = [(call.skill_id, parse_args(call, registry)) for call in plan.calls]
     return ungrounded_args(parsed, body, context)
 
 

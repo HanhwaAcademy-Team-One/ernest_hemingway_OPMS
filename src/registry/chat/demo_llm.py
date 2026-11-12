@@ -176,7 +176,7 @@ def plan_for(question: str, history: Sequence[dict[str, Any]], catalog_ids: set[
         applies = rule.skill_id in catalog_ids and (wants or not rule.navigation_only) and (opens or not rule.explicit_open)
         args = rule_args(rule, question, history, context, deictic) if applies else None
         if args is not None:
-            call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False))
+            call = SkillCall(skill_id=rule.skill_id, args_json=json.dumps(args, ensure_ascii=False), from_call=None, into_arg=None)
             return ChatPlan(intent="skills", calls=[call], wants_navigation=wants)
     if any(k in question for k in plan.chitchat_keywords):
         return ChatPlan(intent="chitchat", calls=[], wants_navigation=False)

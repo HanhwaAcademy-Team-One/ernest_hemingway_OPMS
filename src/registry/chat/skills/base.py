@@ -43,6 +43,9 @@ class SkillSpec(BaseModel):
     max_rows: int | None = Field(default=None, ge=1)  # None이면 SkillContext.max_rows(settings.skills.default_max_rows)
     timeout_seconds: float | None = Field(default=None, gt=0)  # None이면 settings.skills.default_timeout_seconds
     cache_ttl_seconds: int | None = Field(default=None, ge=0)  # 0이면 캐시 없음, None이면 settings 기본값
+    # 호출 잇기(앞 조회가 찾은 부품을 뒤 조회의 인자로 넘긴다). 이름이 아니라 명세의 데이터로 정한다(planning.chain_errors·service._run_calls)
+    yields_parts: bool = False  # 결과의 part 참조가 곧 '찾은 부품'이라 뒤 호출의 기준 부품으로 쓸 수 있다
+    chain_arg: str | None = None  # 앞 호출이 찾은 품번을 받을 수 있는 인자 이름(input_schema의 문자열 필드)
 
 
 @dataclass(frozen=True)

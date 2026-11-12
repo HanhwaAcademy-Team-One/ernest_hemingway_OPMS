@@ -52,6 +52,7 @@ class ChatCallSettings(_Section):
     answer_preview_facts: int = Field(ge=1, strict=True)  # 코드 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
     navigate_preview_facts: int = Field(ge=1, strict=True)  # 바로 이동하는 답(KAN-130)이 나열하는 사실의 수(화면이 상세를 보이므로 짧게)
     navigate_preview_rows: int = Field(ge=1, strict=True)  # 바로 이동하는 답이 표에서 미리 보여 주는 첫 열 값의 수
+    max_chain_parts: int = Field(ge=1, strict=True)  # 호출 잇기(from_call)에서 앞 호출이 찾은 부품 가운데 뒤 호출을 부를 품번의 수 상한(넘으면 앞쪽만 쓰고 알린다)
     suggestion_count: int = Field(ge=1, strict=True)  # 범위 밖·모호·인사 답이 보여 주는 예시 질문 수
     answer_detail_max_chars: int = Field(ge=ANSWER_DETAIL_MIN_CHARS, le=ANSWER_DETAIL_MAX_CHARS, strict=True)  # 코드가 조립하는 상세 양식(SkillResult.detail)의 글자 수 상한(넘으면 뒤쪽 블록을 통째로 뺀다, KAN-130 S9)
 

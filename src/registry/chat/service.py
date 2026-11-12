@@ -11,11 +11,12 @@
 from __future__ import annotations
 
 import contextvars
+import json
 import logging
 import re
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Literal, TypeVar
 
@@ -46,6 +47,8 @@ log = logging.getLogger(__name__)
 PARTIAL_FAILURE_MESSAGE = "일부 조회가 실패해 결과가 불완전할 수 있어요."
 SKILL_TIMEOUT_REASON = "조회가 제한 시간을 넘었어요."
 SKILL_FAILED_REASON = "조회 중 오류가 났어요."
+CHAIN_NO_PARTS_REASON = "앞 조회에서 기준이 될 부품을 찾지 못했어요."
+CHAIN_TRUNCATED_MESSAGE = "기준 부품이 {total}개라 앞쪽 {cap}개만 이어서 조회했어요."
 SAFE_FAILURE_REASON = "조회 결과를 만들지 못했어요."
 NAVIGATE_SUFFIX = "\n\n해당 화면으로 이동할게요."  # 바로 이동할 때 답 끝에 붙인다(빈 줄 뒤 한 줄)
 SKILL_THREAD_PREFIX = "registry-chat-skill"
@@ -259,10 +262,10 @@ class ChatService:
             examples = pick_suggestions(self.registry.suggestions(), body.question, self.settings.call.suggestion_count)
             return self._respond("ambiguous", self._code(clarify_answer(examples)), [])
         skill_ids = list(dict.fromkeys(c.skill_id for c in plan.calls))
-        results = [self._run_skill(call) for call in plan.calls]
+        ran, results = self._run_calls(plan.calls)
         merged = merge_results(results)
         wants_navigation = confirm_navigation(body.question, plan.wants_navigation)
-        choices = navigation_links(plan.calls, results, merged.links, wants_navigation)
+        choices = navigation_links(ran, results, merged.links, wants_navigation)
         navigate, ask_again = decide_navigation(merged.outcome, wants_navigation, choices)
         outcome: ChatOutcome = "ambiguous" if ask_again else merged.outcome
         answer = self._answer(body, merged, choices if ask_again else [], navigate is not None)
@@ -301,6 +304,43 @@ class ChatService:
         return self.settings.model_copy(update={"call": shorter})
 
     # ---- 스킬 실행
+
+    def _run_calls(self, calls: Sequence[SkillCall]) -> tuple[list[SkillCall], list[SkillResult]]:
+        """계획의 호출을 순서대로 실행한다. 돌려주는 두 목록은 실제로 실행한 호출과 그 결과로 길이가 같다(잇는 호출은 품번마다 하나씩 늘 수 있다)."""
+        ran: list[SkillCall] = []
+        results: list[SkillResult] = []
+        per_call: list[list[SkillResult]] = []  # 계획의 호출 번호별 결과(잇는 호출이 앞 결과를 찾는다)
+        for call in calls:
+            if call.from_call is None:
+                pairs = [(call, self._run_skill(call))]
+            else:
+                pairs = self._run_chained(call, per_call[call.from_call])
+            ran.extend(c for c, _ in pairs)
+            results.extend(r for _, r in pairs)
+            per_call.append([r for _, r in pairs])
+        return ran, results
+
+    def _run_chained(self, call: SkillCall, sources: Sequence[SkillResult]) -> list[tuple[SkillCall, SkillResult]]:
+        """앞 호출이 찾은 부품의 품번(서버 값)을 into_arg 칸에 넣어 부른다. LLM은 품번을 쓰지 않는다.
+        품번은 결과의 part 참조에서 순서대로 중복 없이 가져오고, settings.call.max_chain_parts개까지만 쓴다(넘으면 알린다).
+        기준 부품이 하나도 없으면 호출하지 않고 앞 결과가 error면 error, 아니면 empty다."""
+        part_nos = list(dict.fromkeys(ref.value for result in sources for ref in result.references if ref.kind == "part"))
+        if not part_nos:
+            if sources and all(result.outcome == "error" for result in sources):
+                return [(call, self._error_result(SKILL_FAILED_REASON))]
+            carried = [source for result in sources for source in result.sources]
+            return [(call, SkillResult(outcome="empty", sources=carried, reason=CHAIN_NO_PARTS_REASON))]
+        cap = self.settings.call.max_chain_parts
+        pairs: list[tuple[SkillCall, SkillResult]] = []
+        for part_no in part_nos[:cap]:
+            args = {**json.loads(call.args_json), call.into_arg: part_no}
+            single = call.model_copy(update={"args_json": json.dumps(args, ensure_ascii=False), "from_call": None, "into_arg": None})
+            pairs.append((single, self._run_skill(single)))
+        if len(part_nos) > cap:
+            first_call, first = pairs[0]
+            warning = ChatWarning(code="TRUNCATED_RESULT", message=CHAIN_TRUNCATED_MESSAGE.format(cap=cap, total=len(part_nos)))
+            pairs[0] = (first_call, replace(first, warnings=[*first.warnings, warning]))
+        return pairs
 
     def _run_skill(self, call: SkillCall) -> SkillResult:
         spec = self.registry.get(call.skill_id).spec
