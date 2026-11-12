@@ -54,6 +54,24 @@ def test_decimal_unit_conversion(cfg: NormalizeSettings, text: str, raw_unit: st
     assert decimal(text, cfg, raw_unit=raw_unit)[:3] == (expected, "mm", [])
 
 
+@pytest.mark.parametrize(("text", "raw_unit"), [("1/2", "inch"), ("1-1/2", "inch"), ("½", "inch"), ("1,000", "mm"),
+                                                ("30~35", "mm"), ("30-35", "mm"), ("30±0.5", "mm"), ("2x30", "mm"),
+                                                ("3 cm", "mm"), ("30 mm", "inch")])
+def test_decimal_with_text_left_after_the_number_is_not_read(cfg: NormalizeSettings, text: str, raw_unit: str) -> None:
+    """단위를 따로 받은 값에서 숫자 뒤 글자를 버리고 첫 숫자만 읽지 않는다(1/2 inch가 25.4 mm가 되지 않는다)."""
+    value, unit, issues, notes = decimal(clean_text(text), cfg, raw_unit=raw_unit)
+    assert (value, unit, issues) == (clean_text(text), None, []) and "숫자로 읽지 않았습니다" in notes[0]
+
+
+@pytest.mark.parametrize(("text", "raw_unit", "expected"), [("30mm", "mm", 30.0), ("30 (mm)", "mm", 30.0),
+                                                            ("30.", "mm", 30.0), ('2"', "inch", 50.8),
+                                                            ("1 in", "inch", 25.4), ("30 MM", "mm", 30.0)])
+def test_decimal_with_the_same_unit_repeated_is_read(cfg: NormalizeSettings, text: str, raw_unit: str,
+                                                     expected: float) -> None:
+    """값에 붙은 단위가 따로 받은 단위와 같거나(표기·배율) 구두점뿐이면 전과 같이 읽는다."""
+    assert decimal(text, cfg, raw_unit=raw_unit)[:3] == (expected, "mm", [])
+
+
 def test_missing_unit_is_assumed_with_issue_only_without_assume_unit(cfg: NormalizeSettings) -> None:
     value, unit, issues, notes = decimal("13", cfg, key="widthAcrossFlats")
     assert (value, unit, issues) == (13.0, "mm", ["unit_assumed"]) and "기준 단위" in notes[0]
