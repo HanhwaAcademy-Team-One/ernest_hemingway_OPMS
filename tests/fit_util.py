@@ -41,7 +41,7 @@ def add_rules(src: Path, *rules: dict[str, Any], hole_depth: bool = True, proper
     """src(원본 사본)에 문맥 속성과 규칙들을 더한다."""
     def props(doc: Any) -> None:
         if hole_depth:
-            doc["properties"]["holeDepth"] = HOLE_DEPTH
+            doc["properties"].setdefault("holeDepth", HOLE_DEPTH)  # 기준 사본에는 정의 문장까지 있는 holeDepth가 이미 있다
         doc["properties"].update(properties or {})
 
     edit_yaml(src / "properties.yaml", props)

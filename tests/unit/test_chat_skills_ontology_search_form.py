@@ -61,8 +61,8 @@ def test_mixed_kinds_are_ordered_by_rank_and_cut_with_the_remaining_count() -> N
     check_form(result)
     assert_detail_grounded(result)
     lines = result.detail[0].splitlines()
-    assert lines[0] == "■ 찾은 항목 (26개)" and lines[-1] == "외 23건"
-    assert (facts(result)["일치한 항목 수"], facts(result)["보인 항목 수"]) == (26, 3)
+    assert lines[0] == "■ 찾은 항목 (27개)" and lines[-1] == "외 24건"  # 0.21.0: 표면처리 Dacromet이 'm'을 포함한다
+    assert (facts(result)["일치한 항목 수"], facts(result)["보인 항목 수"]) == (27, 3)
 
 
 def test_definition_is_quoted_only_for_the_top_exact_hit_and_cleaned_to_one_line() -> None:

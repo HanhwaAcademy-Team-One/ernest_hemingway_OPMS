@@ -248,6 +248,7 @@ def test_codes_of() -> None:
     # pinDiameter·cableFunction·pinCount·connectorSeries(로봇 부품급, 0.16.0), 장비·모듈 속성 17개(sourcing 포함, 0.17.0), 홈 깊이 문맥값 holeDepth(0.19.0), 머리 모양 headType(0.20.0)
     assert codes.properties == set(BASE.properties) and len(codes.properties) == 40
     assert codes.concepts == {"Stainless", "SUS304", "SUS316", "SCM435", "ZincPlated", "ZincChromate", "Plain",
+                              "NickelPlated", "BlackOxide", "Dacromet", "Anodized", "Passivated",  # 표면처리 보강(0.21.0)
                               "Coarse", "Fine",  # 나사 계열(KAN-104, 피치 표의 열)
                               "CarbonSteel", "SS400", "SWCH10A", "External", "Internal",  # 탄소강, 톱니 종류(KAN-121)
                               "LoadDistribution", "AntiLoosening", "ToolRequired", "ToolFree",  # 분류의 기능·체결 방식(class_trait)

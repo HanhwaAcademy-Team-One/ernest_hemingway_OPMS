@@ -8,6 +8,11 @@ material,SS400,SS400,CarbonSteel,true,false
 material,SWCH10A,SWCH10A,CarbonSteel,true,false
 surface_treatment,ZincPlated,아연도금,,true,false
 surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
+surface_treatment,NickelPlated,니켈도금,,true,false
+surface_treatment,BlackOxide,흑색산화,,true,false
+surface_treatment,Dacromet,다크로 코팅,,true,false
+surface_treatment,Anodized,아노다이징,,true,false
+surface_treatment,Passivated,패시베이션,,true,false
 surface_treatment,Plain,무처리,,true,true
 thread_series,Coarse,보통 나사,,true,false
 thread_series,Fine,가는 나사,,true,false

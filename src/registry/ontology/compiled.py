@@ -82,6 +82,8 @@ class CompiledProperty(_Frozen):
     lookup: CompiledLookup | None = None
     # KAN-126에서 더한 필드. 원문에 값이 없을 때 관례로 채우는 개념 코드. 없으면(None) content()에서 뺀다(lookup과 같다)
     omitted_default: str | None = None
+    # 0.21.0에서 더한 필드. 비어 있으면("") content()·to_json()에서 빼서 옛 스냅샷(0.20.0 이하)의 해시·JSON이 그대로다
+    definition: str = ""
 
 
 class CompiledConcept(_Frozen):
@@ -158,6 +160,8 @@ class CompiledOntology(_Frozen):
             for late in ("lookup", "omitted_default"):  # 나중에 더한 필드는 값이 있을 때만 해시에 넣는다(옛 스냅샷 무결성 확인)
                 if prop.get(late) is None:
                     prop.pop(late, None)
+            if not prop.get("definition"):
+                prop.pop("definition", None)
         if not data["relations"]:
             data.pop("relations")
         for cls in data["classes"].values():
@@ -170,7 +174,8 @@ class CompiledOntology(_Frozen):
         # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값이 없는 스냅샷은 KAN-126 전과 같은 JSON으로,
         # 고정 값이 없는 클래스 속성은 CR-NEXT 전과 같은 JSON으로 저장된다(from_json은 기본값으로 읽는다)
         exclude: dict[str, Any] = {
-            "properties": {k: {"omitted_default"} for k, p in self.properties.items() if p.omitted_default is None},
+            "properties": {k: ({"omitted_default"} if p.omitted_default is None else set())
+                           | ({"definition"} if not p.definition else set()) for k, p in self.properties.items()},
             "classes": {code: {"properties": {k: {"fixed"} for k, e in c.properties.items() if e.fixed is None}}
                         for code, c in self.classes.items()},
         }

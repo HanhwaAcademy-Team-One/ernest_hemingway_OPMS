@@ -1,6 +1,7 @@
 properties:
   threadSize:
     label: {ko: 나사 규격, en: Thread size}
+    definition: "나사의 공칭 지름을 나타내는 호칭(예: M8)"
     datatype: string
     pattern: "^M[0-9]+(\\.[0-9]+)?$"
     value_patterns:                 # pattern에 맞지 않을 때 위에서부터 시도, 대소문자 무시
@@ -8,28 +9,37 @@ properties:
       - {match: "^m\\s*([0-9]+(\\.[0-9]+)?)\\s*용$", to: "M{1}"}   # 'M12용'(와셔·너트 견적서의 실무 표기, KAN-115). '용'만 떼므로 추정이 아니다
       - {match: "^([0-9]+(\\.[0-9]+)?)\\s*mm$", to: "M{1}", inferred: true}   # 공칭지름 표기로 추정
   # assume_unit: true = 단위가 생략돼도 관례상 기준 단위로 읽는 속성(이슈 없이 note만). 그 외는 unit_assumed 경고
-  length:           {label: {ko: 길이, en: Length}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  length:           {label: {ko: 길이, en: Length}, datatype: decimal, canonical_unit: mm, assume_unit: true, definition: "부품의 길이. 볼트는 머리 아래부터 나사 끝까지, 케이블은 선의 전체 길이"}
   # 어느 분류에도 붙이지 않는 문맥값: 호출하는 쪽(PDM)이 판정 때 주는 홈 깊이(fit_check의 against.context)
-  holeDepth:        {label: {ko: 홈 깊이, en: Hole depth}, datatype: decimal, canonical_unit: mm}
-  material:         {label: {ko: 재질, en: Material}, datatype: concept, scheme: material}
-  surfaceTreatment: {label: {ko: 표면처리, en: Surface treatment}, datatype: concept, scheme: surface_treatment}
-  strengthGrade:    {label: {ko: 강도 등급, en: Strength grade}, datatype: string}
-  widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm}
-  flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm}
-  nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm}
-  innerDiameter:    {label: {ko: 내경, en: Inner diameter}, datatype: decimal, canonical_unit: mm}
-  outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm}
-  thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm}
-  freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm}
-  toothType:        {label: {ko: 톱니 종류, en: Tooth type}, datatype: concept, scheme: tooth_type}
-  wingSpan:         {label: {ko: 날개 폭, en: Wing span}, datatype: decimal, canonical_unit: mm}
+  holeDepth:        {label: {ko: 홈 깊이, en: Hole depth}, datatype: decimal, canonical_unit: mm, definition: "부품이 들어갈 홈(구멍)의 깊이. 등록 값이 아니라 적합성 판정 때 호출하는 쪽이 주는 문맥값"}
+  material:         {label: {ko: 재질, en: Material}, datatype: concept, scheme: material, definition: "부품을 만든 재질"}
+  surfaceTreatment: {label: {ko: 표면처리, en: Surface treatment}, datatype: concept, scheme: surface_treatment, definition: "부품 표면에 입히는 도금·피막 같은 처리"}
+  # 강도 등급 형식: 탄소강 볼트·너트 '8.8'·'10.9'·'8'(숫자 한두 자리, 소수 한 자리 가능), 스테인리스 'A2-70'·'A4-80'·'C1-50'(강종군-인장강도)
+  strengthGrade:
+    label: {ko: 강도 등급, en: Strength grade}
+    datatype: string
+    definition: "나사 부품의 기계적 강도 등급(예: 볼트 8.8·10.9, 너트 8·10, 스테인리스 A2-70)"
+    pattern: "^([0-9]{1,2}(\\.[0-9])?|[ACF][1-5]-[0-9]{2,3})$"
+    value_patterns:
+      - {match: "^(?:class|grade|property class|등급|강도 ?등급)?\\s*([0-9]{1,2}\\.[0-9])\\s*(?:급|등급)?$", to: "{1}"}
+      - {match: "^([ACF][1-5])\\s*[-/]\\s*([0-9]{2,3})$", to: "{1}-{2}"}
+  widthAcrossFlats: {label: {ko: 이면폭, en: Width across flats}, datatype: decimal, canonical_unit: mm, definition: "육각 머리나 육각너트에서 마주 보는 두 평행면 사이의 거리(렌치 크기)"}
+  flangeDiameter:   {label: {ko: 플랜지 지름, en: Flange diameter}, datatype: decimal, canonical_unit: mm, definition: "머리나 너트 아래에 붙은 원형 플랜지의 바깥 지름"}
+  nutHeight:        {label: {ko: 너트 높이, en: Nut height}, datatype: decimal, canonical_unit: mm, definition: "너트의 나사 축 방향 높이"}
+  innerDiameter:    {label: {ko: 내경, en: Inner diameter}, datatype: decimal, canonical_unit: mm, definition: "와셔 구멍의 지름"}
+  outerDiameter:    {label: {ko: 외경, en: Outer diameter}, datatype: decimal, canonical_unit: mm, definition: "와셔의 바깥 지름"}
+  thickness:        {label: {ko: 두께, en: Thickness}, datatype: decimal, canonical_unit: mm, definition: "판 모양 부품(와셔·커버)의 두께"}
+  freeHeight:       {label: {ko: 자유 높이, en: Free height}, datatype: decimal, canonical_unit: mm, definition: "스프링와셔를 누르지 않은 자유 상태에서의 높이"}
+  toothType:        {label: {ko: 톱니 종류, en: Tooth type}, datatype: concept, scheme: tooth_type, definition: "톱니와셔의 톱니가 바깥쪽(외치)에 있는지 안쪽(내치)에 있는지"}
+  wingSpan:         {label: {ko: 날개 폭, en: Wing span}, datatype: decimal, canonical_unit: mm, definition: "나비 머리의 양쪽 날개 끝 사이의 폭"}
   # 머리 모양(CR-NEXT 머리 모양 온톨로지). 클래스가 constraints의 fixed로 값을 고정하고, 고정이 없는 클래스는 문서에 없을 수 있다
-  headType:         {label: {ko: 머리 모양, en: Head type}, datatype: concept, scheme: head_type}
+  headType:         {label: {ko: 머리 모양, en: Head type}, datatype: concept, scheme: head_type, definition: "볼트 머리의 모양"}
   # 나사 방향(KAN-126). 표기 관례(KS·ISO): 방향을 적지 않으면 오른나사이고, 왼나사만 LH·좌·왼나사로 표시한다.
   # omitted_default: 원문에 값이 없으면 이 개념을 관례로 채운다(note만, 이슈 없음. 원칙 4 예외, DECISIONS D38)
-  threadDirection:  {label: {ko: 나사 방향, en: Thread direction}, datatype: concept, scheme: thread_direction, omitted_default: RightHand}
+  threadDirection:  {label: {ko: 나사 방향, en: Thread direction}, datatype: concept, scheme: thread_direction, omitted_default: RightHand, definition: "나사산이 감기는 방향(오른나사 또는 왼나사)"}
   pitch:
     label: {ko: 피치, en: Pitch}
+    definition: "이웃한 나사산 사이의 거리"
     datatype: decimal
     canonical_unit: mm
     assume_unit: true
@@ -54,28 +64,28 @@ properties:
         M20: {Coarse: [2.5],  Fine: [2.0, 1.5, 1.0]}
         M24: {Coarse: [3.0],  Fine: [2.0, 1.5, 1.0]}
   # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
-  socketSize:       {label: {ko: 육각구멍 크기, en: Hex socket size}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  socketSize:       {label: {ko: 육각구멍 크기, en: Hex socket size}, datatype: decimal, canonical_unit: mm, assume_unit: true, definition: "머리에 뚫린 육각 구멍의 마주 보는 면 사이의 크기(육각 렌치 크기)"}
   # ---- 로봇 부품급 확장 ----
-  pinDiameter:      {label: {ko: 핀 지름, en: Pin diameter}, datatype: decimal, canonical_unit: mm, assume_unit: true}
-  cableFunction:    {label: {ko: 케이블 용도, en: Cable function}, datatype: concept, scheme: cable_function}
-  pinCount:         {label: {ko: 핀 수, en: Pin count}, datatype: decimal}
-  connectorSeries:  {label: {ko: 커넥터 계열, en: Connector series}, datatype: string}
+  pinDiameter:      {label: {ko: 핀 지름, en: Pin diameter}, datatype: decimal, canonical_unit: mm, assume_unit: true, definition: "위치 결정 핀의 지름"}
+  cableFunction:    {label: {ko: 케이블 용도, en: Cable function}, datatype: concept, scheme: cable_function, definition: "케이블이 전달하는 것(전원·툴 I/O·EtherCAT 등)"}
+  pinCount:         {label: {ko: 핀 수, en: Pin count}, datatype: decimal, definition: "커넥터나 케이블의 접점(핀) 수"}
+  connectorSeries:  {label: {ko: 커넥터 계열, en: Connector series}, datatype: string, definition: "커넥터 제조사가 정한 계열 이름"}
   # ---- 로봇 장비급 확장 ----
-  modelName:        {label: {ko: 모델명, en: Model name}, datatype: string}
-  payload:          {label: {ko: 가반 중량, en: Payload}, datatype: decimal, canonical_unit: kg}
-  reach:            {label: {ko: 작업 반경, en: Reach}, datatype: decimal, canonical_unit: mm, assume_unit: true}
-  repeatability:    {label: {ko: 반복정밀도, en: Repeatability}, datatype: decimal, canonical_unit: mm, assume_unit: true}
-  netWeight:        {label: {ko: 무게, en: Weight}, datatype: decimal, canonical_unit: kg}
-  degreesOfFreedom: {label: {ko: 자유도, en: Degrees of freedom}, datatype: decimal}
-  ipRating:         {label: {ko: IP 등급, en: IP rating}, datatype: string, pattern: "^IP[0-9X]{2}$"}
-  mountingThreadSize: {label: {ko: 설치 볼트 규격, en: Mounting bolt size}, datatype: string, pattern: "^M[0-9]+(\\.[0-9]+)?$"}
-  mountingBoltLength: {label: {ko: 설치 볼트 길이, en: Mounting bolt length}, datatype: decimal, canonical_unit: mm, assume_unit: true}
-  mountingTorque:   {label: {ko: 설치 체결 토크, en: Mounting torque}, datatype: decimal, canonical_unit: Nm}
-  digitalInputs:    {label: {ko: 디지털 입력 수, en: Digital inputs}, datatype: decimal}
-  digitalOutputs:   {label: {ko: 디지털 출력 수, en: Digital outputs}, datatype: decimal}
-  analogInputs:     {label: {ko: 아날로그 입력 수, en: Analog inputs}, datatype: decimal}
-  analogOutputs:    {label: {ko: 아날로그 출력 수, en: Analog outputs}, datatype: decimal}
-  jointsCovered:    {label: {ko: 담당 관절 수, en: Joints covered}, datatype: decimal}
-  gpioPorts:        {label: {ko: GPIO 포트 수, en: GPIO ports}, datatype: decimal}
+  modelName:        {label: {ko: 모델명, en: Model name}, datatype: string, definition: "장비·모듈을 만든 쪽이 붙인 모델 이름"}
+  payload:          {label: {ko: 가반 중량, en: Payload}, datatype: decimal, canonical_unit: kg, definition: "로봇 암 끝에 실을 수 있는 최대 하중"}
+  reach:            {label: {ko: 작업 반경, en: Reach}, datatype: decimal, canonical_unit: mm, assume_unit: true, definition: "로봇 암의 기준 축에서 손끝까지 닿는 최대 거리"}
+  repeatability:    {label: {ko: 반복정밀도, en: Repeatability}, datatype: decimal, canonical_unit: mm, assume_unit: true, definition: "같은 위치로 반복해 움직일 때의 위치 오차 범위"}
+  netWeight:        {label: {ko: 무게, en: Weight}, datatype: decimal, canonical_unit: kg, definition: "장비 자체의 무게(포장 제외)"}
+  degreesOfFreedom: {label: {ko: 자유도, en: Degrees of freedom}, datatype: decimal, definition: "로봇 암이 독립적으로 움직일 수 있는 관절의 수"}
+  ipRating:         {label: {ko: IP 등급, en: IP rating}, datatype: string, pattern: "^IP[0-9X]{2}$", definition: "먼지·물에 대한 보호 등급(IP 코드, 예: IP54)"}
+  mountingThreadSize: {label: {ko: 설치 볼트 규격, en: Mounting bolt size}, datatype: string, pattern: "^M[0-9]+(\\.[0-9]+)?$", definition: "장비를 설치면에 고정하는 볼트의 나사 규격"}
+  mountingBoltLength: {label: {ko: 설치 볼트 길이, en: Mounting bolt length}, datatype: decimal, canonical_unit: mm, assume_unit: true, definition: "장비를 설치면에 고정하는 볼트의 길이"}
+  mountingTorque:   {label: {ko: 설치 체결 토크, en: Mounting torque}, datatype: decimal, canonical_unit: Nm, definition: "장비를 설치면에 고정할 때 볼트에 거는 조임 토크"}
+  digitalInputs:    {label: {ko: 디지털 입력 수, en: Digital inputs}, datatype: decimal, definition: "컨트롤러가 받는 디지털 입력 접점의 수"}
+  digitalOutputs:   {label: {ko: 디지털 출력 수, en: Digital outputs}, datatype: decimal, definition: "컨트롤러가 내보내는 디지털 출력 접점의 수"}
+  analogInputs:     {label: {ko: 아날로그 입력 수, en: Analog inputs}, datatype: decimal, definition: "컨트롤러가 받는 아날로그 입력 채널의 수"}
+  analogOutputs:    {label: {ko: 아날로그 출력 수, en: Analog outputs}, datatype: decimal, definition: "컨트롤러가 내보내는 아날로그 출력 채널의 수"}
+  jointsCovered:    {label: {ko: 담당 관절 수, en: Joints covered}, datatype: decimal, definition: "관절 모듈 하나가 맡는 로봇 암 관절의 수"}
+  gpioPorts:        {label: {ko: GPIO 포트 수, en: GPIO ports}, datatype: decimal, definition: "툴 I/O 모듈이 가진 범용 입출력(GPIO) 포트 수"}
   # 조달 방식은 클래스가 아니라 부품마다 다른 값이다(Assembly 계열의 선택 속성). 규격품의 구매는 rules.yaml의 분류 특성으로 선언한다
-  sourcing:         {label: {ko: 조달 방식, en: Sourcing}, datatype: concept, scheme: sourcing}
+  sourcing:         {label: {ko: 조달 방식, en: Sourcing}, datatype: concept, scheme: sourcing, definition: "부품을 자체 제작하는지 구매하는지"}
