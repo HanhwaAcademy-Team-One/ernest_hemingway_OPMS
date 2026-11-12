@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +120,9 @@ def test_command_string_is_not_in_the_fixed_migrate_order() -> None:
 
 def test_cli_registered_and_apply_is_off_by_default() -> None:
     result = CliRunner().invoke(cli.app, ["migrate", "fixed-values", "--help"])
-    assert result.exit_code == 0 and "--apply" in result.output and "--batch-size" in result.output
+    # CI(GitHub Actions)는 Rich가 색상을 강제해 `--apply`를 `-`와 `-apply`로 나눠 칠한다. 제어 문자를 빼고 본다
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert result.exit_code == 0 and "--apply" in output and "--batch-size" in output
 
 
 def test_cli_rejects_bad_batch_size() -> None:
