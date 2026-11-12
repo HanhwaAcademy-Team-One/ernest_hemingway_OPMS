@@ -7,6 +7,9 @@
 - 응답 모델은 serialization 스키마(기본값 있는 필드도 필수), 요청 모델은 validation 스키마로 내보낸다.
 - 필드를 바꾸면 CONTRACT_VERSION을 올린다. 올리지 않은 변경은 하위 호환이어야 한다(이전 examples가 통과해야 한다).
   CR-013(에이전트 판정)는 기본값 있는 필드와 Literal 값만 더한 하위 호환 변경이라 "5"를 유지한다.
+  적합성 판정(fit_check, A-42·A-43)은 읽기 전용 모델만 더하지만 "5" → "6"으로 올린다(사용자 결정 11/11). 저장되는 ReviewPayload는 버전 값만 바뀐다.
+  머리 모양(CR-NEXT)은 읽기 전용 응답 셋(ProposedConstraintView·SchemaEffectivePropertyView·GraphEffectiveProperty)에
+  선택 필드 fixed를 더하고 "6" → "7"로 올린다(사용자 승인 11/12). 저장되는 ReviewPayload는 버전 값만 바뀐다.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from registry import text_safety  # 표준 라이브러리만 쓰는 모듈이라 순환 import가 없다
 
-CONTRACT_VERSION = "5"
+CONTRACT_VERSION = "7"
 
 Level = Literal["error", "warning"]
 Method = Literal["llm", "code", "human"]
@@ -254,7 +257,7 @@ class AgentAssessment(ContractModel):
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
-    contract_version: Literal["5"] = CONTRACT_VERSION
+    contract_version: Literal["7"] = CONTRACT_VERSION
     review_kind: ReviewKind = "register"
     review_id: str
     review_no: str
@@ -364,6 +367,7 @@ class ProposedConstraintView(ContractModel):
     required: bool  # 코드가 정한 값(E32)
     suggested_required: bool  # LLM이 낸 값(표시만)
     reused: bool  # 기존 속성 재사용 여부
+    fixed: str | None = None  # 이 클래스가 속성을 고정하는 개념 코드(CR-NEXT H16). 서버 값을 그리기만 한다
 
 
 class ProposedConceptView(ContractModel):
@@ -1141,6 +1145,7 @@ class SchemaEffectivePropertyView(ContractModel):
     min: float | None
     max: float | None
     severity: dict[str, Level]  # 이슈 코드 → 등급
+    fixed: str | None = None  # 고정 값 개념 코드(CR-NEXT H1, 조상 경로 병합 결과). 없으면 None
 
 
 class SchemaKeyPropertyView(ContractModel):
@@ -1358,6 +1363,7 @@ class GraphEffectiveProperty(ContractModel):
     blocking: bool
     distinguishing: bool
     status: GraphStatus
+    fixed: str | None = None  # 고정 값 개념 코드(CR-NEXT H1). 서버 값을 그리기만 한다
 
 
 class GraphNodeView(ContractModel):
@@ -1555,7 +1561,7 @@ class ApiError(ContractModel):
 
 class Health(ContractModel):
     status: Literal["ok"] = "ok"
-    contract_version: Literal["5"] = CONTRACT_VERSION
+    contract_version: Literal["7"] = CONTRACT_VERSION
 
 
 # ---------------------------------------------------------------- 로그인(KAN-124, docs/changes/KAN-124-auth.md)
@@ -1754,6 +1760,129 @@ class ChatAskOut(ContractModel):
         return self
 
 
+# ---------------------------------------------------------------- 적합성 판정(fit_check, A-42·A-43)
+# 읽기 전용 참고 판정이다. 승인 가능 여부·allowed_actions·approve_blockers에 쓰지 않는다. 규칙의 정본은 온톨로지(rules.yaml의 fit_check)이고
+# 값은 서버가 추출·검색과 같은 정규화 함수로 기준 단위로 바꾼다(화면·호출자는 단위를 바꾸거나 판단하지 않는다).
+# 요청 스키마 경계(신뢰할 수 없는 입력, CLAUDE.md 원칙 16). 운영 상한은 settings.api.fit_batch_max(config가 시작할 때 이 경계 이하임을 검사한다)다
+FIT_BATCH_MAX = 100  # 한 번에 판정하는 항목 수(예: BOM 줄 수)
+FIT_MAX_VALUES = 8  # 값 묶음(대상 값·문맥값·상대 부품 값) 하나의 속성 수
+FIT_KEY_MAX = 64  # 분류·속성·규칙 코드 길이
+FIT_TEXT_MAX = SEARCH_SCHEMA_MAX_TEXT  # 값 원문 길이(normalize.max_value_length 이상이어야 한다. 그보다 길면 서버가 읽을 수 없는 값으로 본다)
+FIT_UNIT_MAX = 32
+FIT_REF_MAX = 128  # client_ref 길이
+
+FitVerdict = Literal["ok", "conditional", "no", "unknown"]  # fit_check.Verdict와 같다(get_args 비교 테스트로 고정)
+# 닫힌 이유 코드. fit_check.REASON_CODES와 같은 값·같은 순서이고 모든 코드에 문장 틀이 있다(fit_text.REASON_TEXTS, 테스트로 고정)
+FitReasonCode = Literal["shortfall", "thin_margin", "value_missing", "value_unreadable", "approximate_value",
+                        "unit_unconvertible", "no_rule"]
+FitOp = Literal["ge", "gt", "le", "lt", "eq"]
+FitKey = Annotated[str, Field(min_length=1, max_length=FIT_KEY_MAX)]
+
+
+class FitValueIn(ContractModel):
+    """값 하나. value는 원문 한 문자열(단위 포함 가능: "16", "0.63 inch"). 단위를 따로 주면 unit이 우선한다.
+    approximate는 CAD 근사 치수 등(참이면 서버가 통과·실패로 단정하지 않는다)."""
+
+    value: Annotated[str, Field(min_length=1, max_length=FIT_TEXT_MAX)]
+    unit: Annotated[str, Field(min_length=1, max_length=FIT_UNIT_MAX)] | SkipJsonSchema[None] = None
+    approximate: bool = False
+
+
+FitValues = Annotated[dict[FitKey, FitValueIn], Field(max_length=FIT_MAX_VALUES)]
+
+
+class FitAgainstIn(ContractModel):
+    """분류 기반 규칙의 상대 부품(예: 볼트에 끼우는 와셔). 문맥 기반 규칙에는 필요 없다."""
+
+    class_code: FitKey
+    values: FitValues
+
+
+class FitJudgeIn(ContractModel):
+    """A-42 요청. class_code는 대상 부품의 분류(리프 또는 상위), values는 속성 키 -> 값, context는 문맥값(예: 홈 깊이)이다.
+    rule_id를 주면 그 규칙 하나만, 없으면 분류에 맞는 규칙 전부를 판정한다. client_ref는 그대로 돌려준다(호출자가 응답을 맞추는 용도)."""
+
+    class_code: FitKey
+    values: FitValues
+    context: FitValues = Field(default_factory=dict)
+    against: FitAgainstIn | SkipJsonSchema[None] = None
+    rule_id: FitKey | SkipJsonSchema[None] = None
+    client_ref: Annotated[str, Field(min_length=1, max_length=FIT_REF_MAX)] | SkipJsonSchema[None] = None
+
+
+class FitJudgeBatchIn(ContractModel):
+    """A-43 요청. 항목 수 상한은 FIT_BATCH_MAX(운영 상한은 settings.api.fit_batch_max)다."""
+
+    items: list[FitJudgeIn] = Field(min_length=1, max_length=FIT_BATCH_MAX)
+
+
+class FitReasonView(ContractModel):
+    """이유 한 건. text는 서버가 코드와 온톨로지 한글 라벨로 만든 작업자용 문장이다(화면은 텍스트 노드로만 그린다)."""
+
+    rule_id: str | None  # 규칙에 딸린 이유면 그 규칙, 규칙이 없다는 이유(no_rule)면 null
+    code: FitReasonCode
+    text: str
+    prop_key: str | None  # 이유가 가리키는 속성 키(문맥 키 포함)
+    left: float | None  # 정규형(기준 단위) 숫자. 값이 비어 있으면 null
+    right: float | None
+    required: float | None  # 기준(오른쪽 + 여유)
+    gap: float | None  # 여유(만족하는 쪽으로 남은 양). 음수면 모자란 양
+    unit: str | None
+
+
+class FitMissingView(ContractModel):
+    prop_key: str
+    label: str
+
+
+class FitOperandView(ContractModel):
+    """규칙의 한쪽. class_code가 null이면 호출할 때 받는 문맥값이다."""
+
+    prop_key: str
+    label: str
+    class_code: str | None
+    value: float | None  # 서버가 정규화한 값(기준 단위). 값이 비어 있으면 null
+    approximate: bool
+
+
+class FitRuleView(ContractModel):
+    """근거 규칙 한 건과 그 판정."""
+
+    rule_id: str
+    verdict: FitVerdict
+    severity: Level
+    message: str  # 규칙의 message(온톨로지)
+    op: FitOp
+    margin_add: float
+    warn_within: float | None
+    tol: float | None
+    unit: str | None
+    subject: FitOperandView
+    against: FitOperandView
+    required: float | None
+    gap: float | None
+
+
+class FitJudgementView(ContractModel):
+    """A-42 응답(항목 하나). verdict는 규칙별 판정 중 가장 나쁜 것이고, 적용할 규칙이 없으면 unknown(no_rule)이다."""
+
+    client_ref: str | None
+    ontology_version: str
+    class_code: str
+    verdict: FitVerdict
+    summary: str  # verdict의 작업자용 한 줄 문장
+    reasons: list[FitReasonView]  # 규칙 id순, 이유는 규칙 안의 순서
+    missing: list[FitMissingView]  # unknown의 원인인 비어 있는 속성
+    rules: list[FitRuleView]
+
+
+class FitJudgeBatchOut(ContractModel):
+    """A-43 응답. items는 요청 순서이고 항목마다 client_ref가 그대로 돌아온다."""
+
+    ontology_version: str
+    items: list[FitJudgementView]
+
+
 # 요청(validation 스키마)과 응답(serialization 스키마). export와 테스트가 이 목록을 쓴다
 REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     ReviewDecisionIn, DraftEditsIn, ApplyIn, ApproveIn, RejectIn, SetClassIn, ProposalRequestIn,
@@ -1763,6 +1892,7 @@ REQUEST_MODELS: tuple[type[ContractModel], ...] = (
     SplitDecisionIn,  # CR-012
     ChatAskIn,  # KAN-110
     LoginIn,  # KAN-124
+    FitJudgeIn, FitJudgeBatchIn,  # A-42·A-43
 )
 RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     ReviewPayload, DraftView, DocumentView, DocumentPage, ActionView, PartSummary, PartPage, PartView,
@@ -1776,4 +1906,5 @@ RESPONSE_MODELS: tuple[type[ContractModel], ...] = (
     SplitProposalView,  # CR-012
     ChatAskOut,  # KAN-110
     StatusCountsView, RejectReasonStatsView, AgentStatsView,  # KAN-128
+    FitJudgementView, FitJudgeBatchOut,  # A-42·A-43
 )

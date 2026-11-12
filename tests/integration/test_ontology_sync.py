@@ -74,7 +74,7 @@ def test_sync_builds_graph_and_is_idempotent(clean_neo4j: Neo4jClient, src: Path
     compiled = compile_dir(src)
     first = _sync(clean_neo4j, compiled)
     assert not first.unchanged and first.current_version is None
-    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 18  # 볼트 6 + 너트 5 + 와셔 5 + 상위 2(KAN-112·115·121, 볼트에 소켓 헤드 캡 볼트 PDM 시연)
+    assert _count(clean_neo4j, "MATCH (c:Class) RETURN count(c)") == 33  # 볼트 8 + 너트 5 + 와셔 5 + 상위 2(KAN-112·115·121, 볼트에 소켓 헤드 캡 볼트 PDM 시연, 버튼·접시 머리 볼트 0.20.0) + 로봇 부품급 5(Cover·LocatingPin·ElectricalPart·Cable·Connector, 0.16.0) + 로봇 장비급·구조 8(Equipment·RobotArm·RobotController·OperatingDevice·TeachPendant·Assembly·JointModule·ToolIOModule, 0.17.0)
     path = clean_neo4j.read(lambda tx: tx.run(
         "MATCH p = (:Class {code: 'HexBolt'})-[:SUBCLASS_OF*]->(:Class {code: 'MechanicalPart'}) "
         "RETURN [n IN nodes(p) | n.code] AS codes").single()["codes"])
@@ -137,6 +137,9 @@ def test_changing_property_with_values_is_refused(synced: Neo4jClient, src: Path
             d["properties"]["flangeDiameter"]["canonical_unit"] = "cm"
 
     edit_yaml(src / "properties.yaml", remove_widths)
+    if change == "datatype":  # 0.21.0: 플랜지 지름에 하한(min)이 있어 string으로 바꾸면 컴파일이 먼저 실패한다. 하한을 함께 뺀다
+        for cls in ("HexFlangeBolt", "HexFlangeNut"):
+            edit_yaml(src / "constraints.yaml", lambda d, cls=cls: d["constraints"][cls]["flangeDiameter"].pop("min"))
     if change in ("remove", "datatype"):  # 0.13.0 대체 규칙(플랜지 지름 ≥ 와셔 외경)이 이 속성을 참조해 컴파일이 먼저 실패한다
         edit_yaml(src / "rules.yaml", lambda d: d.__setitem__(
             "rules", [r for r in d["rules"] if r["id"] not in ("flange_bolt_for_bolt_washer", "flange_nut_for_nut_washer")]))
@@ -157,6 +160,8 @@ def test_changing_property_with_values_is_refused(synced: Neo4jClient, src: Path
 def test_length_change_is_refused(synced: Neo4jClient, src: Path) -> None:
     """시드가 값을 가진 length의 canonical_unit(mm→cm) 변경은 30이 30cm로 재해석되므로 막는다."""
     edit_yaml(src / "properties.yaml", lambda d: d["properties"]["length"].__setitem__("canonical_unit", "cm"))
+    # 적합성 규칙 bolt_length_vs_hole_depth(0.19.0)가 length와 holeDepth의 기준 단위가 같기를 요구하므로 문맥값도 같이 바꾼다
+    edit_yaml(src / "properties.yaml", lambda d: d["properties"]["holeDepth"].__setitem__("canonical_unit", "cm"))
     with (src / "units.csv").open("a", encoding="utf-8") as fh:
         fh.write("length,cmy,cm,1\n")
     set_version(src, "1.0.0")

@@ -398,12 +398,16 @@ def test_schema_classes_depth_first_with_structure(api: Api) -> None:
     schema = OntologySchemaView.model_validate(res.json())
     assert (schema.version, schema.hash) == ("0.4.0", V4.hash)
     assert [(c.code, c.depth) for c in schema.classes] == [
-        ("MechanicalPart", 0), ("Fastener", 1),
-        ("Bolt", 2), ("HandTightBolt", 3), ("WingBolt", 4), ("HexBolt", 3), ("HexFlangeBolt", 3), ("SocketHeadBolt", 3),  # 손조임·나비(KAN-121), 소켓 헤드(PDM 시연)
+        ("Assembly", 0), ("JointModule", 1), ("ToolIOModule", 1),  # 조립품(로봇 장비급·구조, 0.17.0)
+        ("ElectricalPart", 0), ("Cable", 1), ("Connector", 1),  # 전기 부품(로봇 부품급, 0.16.0)
+        ("Equipment", 0), ("OperatingDevice", 1), ("TeachPendant", 2), ("RobotArm", 1), ("RobotController", 1),  # 장비(0.17.0)
+        ("MechanicalPart", 0), ("Cover", 1), ("Fastener", 1),  # 커버(0.16.0)
+        ("Bolt", 2), ("ButtonHeadBolt", 3), ("CountersunkHeadBolt", 3), ("HandTightBolt", 3), ("WingBolt", 4), ("HexBolt", 3), ("HexFlangeBolt", 3), ("SocketHeadBolt", 3),  # 손조임·나비(KAN-121), 소켓 헤드(PDM 시연), 버튼·접시 머리(0.20.0)
         ("Nut", 2), ("HandTightNut", 3), ("WingNut", 4), ("HexFlangeNut", 3), ("HexNut", 3),  # 너트 계열(KAN-112), 나비(KAN-121)
         ("Rivet", 2), ("BlindRivet", 3),
         ("Washer", 2), ("FlatWasher", 3), ("LockWasher", 3), ("SpringWasher", 4),  # 원본의 와셔 계열(KAN-115)
-        ("ToothLockWasher", 4)]  # 톱니와셔(KAN-121)
+        ("ToothLockWasher", 4),  # 톱니와셔(KAN-121)
+        ("LocatingPin", 1)]  # 위치 결정 핀(0.16.0)
     hexbolt = next(c for c in schema.classes if c.code == "HexBolt")
     source = V4.classes["HexBolt"]
     assert (hexbolt.label, hexbolt.label_en, hexbolt.parent, hexbolt.leaf) == ("육각볼트", "Hex bolt", "Bolt", True)

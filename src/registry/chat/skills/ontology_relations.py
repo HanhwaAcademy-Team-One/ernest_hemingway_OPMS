@@ -52,7 +52,7 @@ RELATION_HELP = "·".join(t.out_label for t in RELATION_TYPE_LIST)  # 카탈로�
 
 # 간선 값(attrs)을 말하는 문구. 키는 간선에 붙는 값의 이름이고 모르는 키는 '키=값'으로 낸다
 ATTR_FLAG_LABELS: Mapping[str, tuple[str, str]] = {"required": ("필수", "선택"), "blocking": ("블로킹", "블로킹 아님")}
-ATTR_VALUE_LABELS: Mapping[str, str] = {"min": "최소", "max": "최대", "weight": "가중치"}
+ATTR_VALUE_LABELS: Mapping[str, str] = {"min": "최소", "max": "최대", "weight": "가중치", "fixed": "고정 값"}
 TRAILING_NOTE = re.compile(r"\([^)]*\)\s*$")  # 이름 끝의 괄호 설명
 RelationText = Annotated[str, Field(min_length=1, max_length=TERM_MAX_CHARS)]
 

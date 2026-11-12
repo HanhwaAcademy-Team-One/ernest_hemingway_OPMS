@@ -259,7 +259,8 @@ def _property(d: Mapping[str, Any]) -> ProposedPropertyView:
 
 def _constraint(d: Mapping[str, Any]) -> ProposedConstraintView:
     return ProposedConstraintView(class_code=d["class_code"], prop=d["prop"], required=d["required"],
-                                  suggested_required=d["suggested_required"], reused=d["reused"])
+                                  suggested_required=d["suggested_required"], reused=d["reused"],
+                                  fixed=d.get("fixed"))
 
 
 def _concept(d: Mapping[str, Any]) -> ProposedConceptView:

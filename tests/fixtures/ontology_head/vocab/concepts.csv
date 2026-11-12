@@ -1,0 +1,49 @@
+scheme,code,pref_label,broader,selectable,is_none
+material,Stainless,스테인리스(강종 미상),,false,false
+material,SUS304,SUS304,Stainless,true,false
+material,SUS316,SUS316,Stainless,true,false
+material,SCM435,SCM435,,true,false
+material,CarbonSteel,탄소강(강종 미상),,false,false
+material,SS400,SS400,CarbonSteel,true,false
+material,SWCH10A,SWCH10A,CarbonSteel,true,false
+surface_treatment,ZincPlated,아연도금,,true,false
+surface_treatment,ZincChromate,아연도금+크로메이트,,true,false
+surface_treatment,Plain,무처리,,true,true
+thread_series,Coarse,보통 나사,,true,false
+thread_series,Fine,가는 나사,,true,false
+tooth_type,External,외치,,true,false
+tooth_type,Internal,내치,,true,false
+function,LoadDistribution,하중 분산,,true,false
+function,AntiLoosening,풀림 방지,,true,false
+tool_requirement,ToolRequired,공구 필요,,true,false
+tool_requirement,ToolFree,공구 불필요,,true,false
+thread_direction,RightHand,오른나사,,true,false
+thread_direction,LeftHand,왼나사,,true,false
+cable_function,Power,전원,,true,false
+cable_function,ToolIO,툴 I/O,,true,false
+cable_function,EtherCAT,EtherCAT,,true,false
+cable_function,RobotLink,로봇 암-컨트롤러 연결,,true,false
+cable_function,PendantLink,티칭 펜던트-컨트롤러 연결,,true,false
+assembly_level,System,시스템,,true,false
+assembly_level,Unit,단위 장비,,true,false
+assembly_level,Module,모듈,,true,false
+assembly_level,Component,단품,,true,false
+assembly_level,StandardPart,규격품,,true,false
+sourcing,Make,자체 제작,,true,false
+sourcing,Buy,구매,,true,false
+process_stage,Procurement,구매,,true,false
+process_stage,Fabrication,가공·제작,,true,false
+process_stage,Finishing,표면처리,,true,false
+process_stage,SubAssembly,모듈 조립,,true,false
+process_stage,FinalAssembly,최종 조립,,true,false
+process_stage,Inspection,검사·시험,,true,false
+process_stage,Packaging,포장,,true,false
+head_type,Hex,육각 머리,,true,false
+head_type,Socket,소켓 머리(원통머리 육각 구멍),,true,false
+head_type,Button,버튼 머리,,true,false
+head_type,Countersunk,접시 머리,,true,false
+head_type,Carriage,캐리지(둥근 머리 네모 목),,true,false
+head_type,Eye,아이 머리,,true,false
+head_type,U,U자형,,true,false
+head_type,Anchor,앵커형,,true,false
+head_type,HexFlange,육각 플랜지 머리,,true,false

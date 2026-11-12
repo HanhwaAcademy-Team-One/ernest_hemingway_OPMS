@@ -234,6 +234,20 @@ def _check_constraints(src: SourceFiles, errors: list[str]) -> None:
             for code in c.severity or {}:
                 if code not in src.meta.severity_defaults:
                     errors.append(f"{where}.severity: {code}은(는) severity_defaults에 없는 코드다")
+            if c.fixed is not None:
+                _check_fixed(src, where, spec, c.fixed, errors)
+
+
+def _check_fixed(src: SourceFiles, where: str, spec: Any, fixed: str, errors: list[str]) -> None:
+    """고정 값(CR-NEXT H2): concept 속성만, 값은 그 속성 체계의 선택 가능한 개념이다."""
+    if spec.datatype != "concept":
+        errors.append(f"{where}: fixed는 concept 속성만 된다({spec.datatype})")
+        return
+    concept = next((c for c in src.concepts if c.code == fixed), None)
+    if concept is None:
+        errors.append(f"{where}: fixed {fixed!r}은(는) 개념 코드가 아니다")
+    elif concept.scheme != spec.scheme or not concept.selectable:
+        errors.append(f"{where}: fixed {fixed!r}은(는) 체계 {spec.scheme}의 선택 가능한 개념이 아니다")
 
 
 def _check_concepts(src: SourceFiles, errors: list[str]) -> None:
@@ -379,8 +393,8 @@ def _effective(src: SourceFiles, path: list[str]) -> dict[str, EffectiveProperty
     merged: dict[str, dict[str, Any]] = {}
     for cls_code in path:
         for prop, c in src.constraints.get(cls_code, {}).items():
-            base = merged.setdefault(prop, {"required": False, "min": None, "max": None, "severity": {}})
-            for field in ("required", "min", "max"):
+            base = merged.setdefault(prop, {"required": False, "min": None, "max": None, "severity": {}, "fixed": None})
+            for field in ("required", "min", "max", "fixed"):
                 if getattr(c, field) is not None:
                     base[field] = getattr(c, field)
             base["severity"] = {**base["severity"], **(c.severity or {})}
@@ -440,7 +454,7 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
                 assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                 value_patterns=[vp.model_dump() for vp in p.value_patterns],
                 terms=_norm_set([key, p.label.ko, p.label.en, *prop_texts.get(key, [])]),
-                lookup=_compiled_lookup(p.lookup), omitted_default=p.omitted_default,
+                lookup=_compiled_lookup(p.lookup), omitted_default=p.omitted_default, definition=p.definition,
             ) for key, p in sorted(src.properties.items())
         },
         "concepts": {
@@ -512,6 +526,7 @@ def _check_flattened(code: str, data: dict[str, Any], built: dict[str, dict[str,
     for prop, eff in data["properties"].items():
         if eff.min is not None and eff.max is not None and eff.min > eff.max:
             errors.append(f"classes.{code}.{prop}: 펼친 제약의 min({eff.min})이 max({eff.max})보다 크다")
+    _check_fixed_override(code, data, built, errors)
     root = data["family_root"]
     if root == code:
         for kp in data["key_properties"]:
@@ -526,6 +541,21 @@ def _check_flattened(code: str, data: dict[str, Any], built: dict[str, dict[str,
             for prop in class_props(rule)[code]:
                 if prop not in data["properties"]:
                     errors.append(f"rules.{rule.id}: {prop}은(는) {code}의 속성이 아니다")
+
+
+def _check_fixed_override(code: str, data: dict[str, Any], built: dict[str, dict[str, Any]], errors: list[str]) -> None:
+    """조상이 고정한 값을 후손이 다른 값으로 덮어쓰면 오류(CR-NEXT H3). 같은 값을 다시 적는 것은 허용한다.
+    부모의 유효 고정 값과 비교하므로 조상이 여럿 건너뛴 경우도 잡는다. 지울 수는 없다(None = 상속)."""
+    parent = built.get(data["parent"] or "")
+    if parent is None:
+        return
+    for prop, eff in data["properties"].items():
+        inherited = parent["properties"].get(prop)
+        if inherited is None or inherited.fixed is None or eff.fixed == inherited.fixed:
+            continue
+        owner = next((c for c in reversed(data["path"][:-1])
+                      if built[c]["declared"].get(prop, {}).get("fixed") is not None), data["parent"])
+        errors.append(f"classes.{code}.{prop}: 조상 {owner}이(가) 고정한 {inherited.fixed}와 다른 {eff.fixed}(으)로 덮어쓸 수 없다")
 
 
 def _term_index(src: SourceFiles, class_texts: dict[str, list[str]], prop_texts: dict[str, list[str]],

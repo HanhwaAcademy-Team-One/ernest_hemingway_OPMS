@@ -1,0 +1,11 @@
+lpg_label,collides_with,kind,risk,proposal
+Term,OPMS :Term,같은 라벨,"sync 삭제문은 MATCH (n:Term) WHERE NOT n.norm IN $keys DETACH DELETE n 이다(queries.py 73). LPG Term에는 norm이 없어 null 비교로 삭제에서 빠질 가능성이 높다(추정, 실행 확인 안 함). 실제 위험은 :Term 라벨 혼재(OPMS의 :Term 전체 조회에 섞임)다","LPG 쪽 라벨을 바꾼다(예: AoTerm). 소유 라벨 표 참고"
+ProductModel,Onto_PDM :ProductModel,같은 라벨,"키가 다르다(LPG model_code ↔ PDM code). 고유 제약이 충돌하고 속성 집합이 다르다","한쪽으로 합친다. PDM의 code=model_code로 두고 LPG 전용 속성(dof·payload 등)은 별도 노드 또는 PDM 속성으로"
+ItemClass,OPMS :Class,뜻이 같음,"분류 트리가 둘이 된다. OPMS가 원본이고 sync가 덮어쓴다","ItemClass 노드는 올리지 않는다. class_map.csv로 OPMS :Class에 대응시킨다(SAME_AS는 OPMS 소유 노드를 건드리지 않는 방향만)"
+Item,PDM :PdmItem / OPMS :Part,뜻이 같음,"품목 개념이 셋이다. 품번은 OPMS :Part에만 있다","LPG Item을 PdmItem으로 합치고 OF_PART로 :Part에 잇는다. LPG item_type은 PDM과 같은 값 집합"
+Material,OPMS :Concept(scheme=material) / PDM :MaterialProfile,뜻이 같음,"재료 표기가 셋이다. 재료 코드는 OPMS concepts.csv가 원본","LPG Material은 OPMS 재료 개념으로 대응시키고 없는 코드(S45C, A6061P-T6 등)는 OPMS 온톨로지 제안으로 올린다"
+MaterialFamily,OPMS :Concept(broader),뜻이 같음,"계열은 OPMS에서 broader 개념이다","대응시킨다"
+ProcessType,(없음),새 개념,"OPMS에도 PDM에도 공정 어휘가 없다","OPMS concepts.csv의 process_stage·process_method 체계로 옮긴다(process_map.csv)"
+ProcessStep,(없음),새 개념,"부품마다의 공정 경로(인스턴스)다. 상태·신뢰도(derived·documented·inferred·candidate)를 가진다","PDM 소유 노드로 둔다. OPMS는 분류 수준의 표준 공정만 가진다"
+INSTANCE_OF / SUBCLASS_OF (관계),"OPMS (:Part)-[:INSTANCE_OF]->(:Class), (:Class)-[:SUBCLASS_OF]->(:Class)",같은 관계 이름,"라벨이 다르면 충돌은 없지만 라벨 없이 쓴 질의가 LPG 노드를 같이 잡는다","LPG를 같은 Neo4j에 올릴 때 관계 이름에 접두사를 두거나 질의에 라벨을 항상 적는다"
+CadFile / Joint / Port / Pin / MaintenanceTask / FunctionalComponent / PartRole,(충돌 없음),LPG 전용,"OPMS는 이 개념이 없다","LPG 전용으로 둔다. OPMS 온톨로지에 넣지 않는다"

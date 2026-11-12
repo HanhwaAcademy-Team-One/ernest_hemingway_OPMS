@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from registry import dburl
-from registry.contracts import PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
+from registry.contracts import FIT_BATCH_MAX, PAGE_MAX, SEARCH_SCHEMA_MAX_CRITERIA, SEARCH_SCHEMA_MAX_PAGE_SIZE, SEARCH_SCHEMA_MAX_TEXT
 from registry.normalizing import MAX_DECIMAL_PLACES, fits_round_context
 from registry.ontology.terms import MIN_TERM_LENGTH, normalize_term
 from registry.part_no import MAX_DIGITS, MIN_DIGITS, PREFIX_PATTERN, PartNoFormat
@@ -170,6 +170,7 @@ class ApiSettings(_Section):
     max_concurrent_downloads: int = Field(gt=0, strict=True)  # CR-006. 원본 내려받기·원문 보기 동시 수
     body_limit: BodyLimitSettings  # CR-006. 요청 본문 크기 상한(api/body_limit.py)
     runner_workers: int = Field(ge=1, le=MAX_RUNNER_WORKERS, strict=True)  # 실행기 작업 스레드 수(CR-008)
+    fit_batch_max: int = Field(ge=1, le=FIT_BATCH_MAX, strict=True)  # 적합성 판정 배치(A-43) 항목 수 상한. 계약 경계(FIT_BATCH_MAX) 이하
     request_guard: RequestGuardSettings  # BUG-006. Host·Origin·Content-Type 검사(api/guards.py)
     auto_start: AutoStartSettings  # KAN-96. 시작 대기 문서 자동 시작
 

@@ -281,6 +281,8 @@ class _Explainer:
         if prop.scheme:
             fact("개념 체계", prop.scheme)
             fact("허용 값", joined(self._allowed(prop), self.limit))
+        if entry.fixed:  # 이 클래스가 고정한 개념(CR-NEXT). 서버 값을 이름 (코드)로만 옮긴다
+            fact("고정 값", self._fixed_text(prop, entry.fixed))
         if prop.pattern:
             fact("형식(정규식)", prop.pattern)
         conversions = _json_list_length(prop.value_patterns_json)
@@ -332,6 +334,10 @@ class _Explainer:
 
     def _concepts(self, scheme: str) -> list[SchemaConceptView]:
         return [c for c in self.view.concepts if c.scheme == scheme]
+
+    def _fixed_text(self, prop: SchemaPropertyView, code: str) -> str:
+        concept = next((c for c in self._concepts(prop.scheme or "") if c.code == code), None)
+        return name_code(concept.pref_label, code) if concept else code
 
     def _allowed(self, prop: SchemaPropertyView | None) -> list[str]:
         """허용 값: 체계에서 고를 수 있는 개념(selectable)의 '이름 (코드)'."""

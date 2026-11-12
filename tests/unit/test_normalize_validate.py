@@ -100,6 +100,19 @@ def test_too_many_integer_digits_is_format_without_exception(ctx: RegistryContex
         assert formats == [f"길이 '{text}'이(가) 숫자가 아닙니다"]
 
 
+@pytest.mark.parametrize(("text", "unit"), [("1/2", "inch"), ("1,000", "mm"), ("30~35", "mm"), ("3 cm", "mm")])
+def test_decimal_with_text_left_after_the_number_is_format_and_retried(ctx: RegistryContext, text: str, unit: str) -> None:
+    """추출이 값과 단위를 나눠 준 경우: 숫자 뒤 글자를 버리고 첫 숫자만 읽으면 1/2 inch가 25.4 mm가 된다.
+    원문을 두고 format으로 알리며(재추출 대상), 값·단위 원문은 그대로 남는다."""
+    out = run_both(ctx, state_of(pv("length", text, unit)))
+    length = out["normalized"]["length"]
+    assert (length["value"], length["unit"]) == (text, None)
+    assert (length["raw_value"], length["raw_unit"]) == (text, unit)
+    assert "숫자로 읽지 않았습니다" in length["evidence"]["note"]
+    assert codes(out, "normalize") == [] and "format:length" in codes(out, "validate")
+    assert out["retry_targets"] == ["length"]
+
+
 def test_decimal_over_max_value_length_is_format_not_a_truncated_number(ctx: RegistryContext) -> None:
     """상한(normalize.max_value_length)을 넘는 값을 잘라 읽으면 inch가 사라져 1.5 mm가 된다. 원문을 두고 format으로 알린다."""
     text = "Overall nominal length measured from under the head to tip: 1.5 inch"

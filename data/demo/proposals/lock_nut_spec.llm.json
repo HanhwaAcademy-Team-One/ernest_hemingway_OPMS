@@ -42,7 +42,7 @@
         }
       ],
       "constraints": [
-        {"class_code": "LockNut", "prop": "insertMaterial", "is_required": true}
+        {"class_code": "LockNut", "prop": "insertMaterial", "is_required": true, "fixed_concept": null}
       ],
       "concepts": []
     }

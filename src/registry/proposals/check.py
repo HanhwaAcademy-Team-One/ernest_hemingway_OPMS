@@ -135,7 +135,7 @@ def source_of(compiled: CompiledOntology) -> SourceFiles:
                                     assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                                     value_patterns=[ValuePattern(**vp) for vp in p.value_patterns],
                                     lookup=LookupSpec(**p.lookup.model_dump()) if p.lookup else None,
-                                    omitted_default=p.omitted_default)
+                                    omitted_default=p.omitted_default, definition=p.definition)
                   for key, p in compiled.properties.items()}
     constraints = {code: {prop: ConstraintSpec(**d) for prop, d in c.declared.items()}
                    for code, c in compiled.classes.items() if c.declared}
@@ -166,7 +166,7 @@ def apply_draft(src: SourceFiles, draft: ProposalDraft) -> SourceFiles:
     """가상 적용. 같은 코드는 덮어쓴다(그러면 diff가 변경으로 잡는다). 표기는 새 클래스의 라벨 밖 표기만 더한다."""
     constraints = {code: dict(by_prop) for code, by_prop in src.constraints.items()}
     for c in draft.constraints:
-        constraints.setdefault(c.class_code, {})[c.prop] = ConstraintSpec(required=c.required)
+        constraints.setdefault(c.class_code, {})[c.prop] = ConstraintSpec(required=c.required, fixed=c.fixed)
     concept_codes = {k.code for k in draft.concepts}
     return src.model_copy(update={
         "classes": {**src.classes, **{c.code: _class_spec(c) for c in draft.classes}},
@@ -270,7 +270,7 @@ def _code_fields(draft: ProposalDraft) -> Iterator[tuple[str | None, str, str | 
         yield from ((target, "code", k.code), (target, "scheme", k.scheme), (target, "broader", k.broader))
     for r in draft.constraints:
         target = target_text("Constraint", f"{r.class_code}.{r.prop}")
-        yield from ((target, "class_code", r.class_code), (target, "prop", r.prop))
+        yield from ((target, "class_code", r.class_code), (target, "prop", r.prop), (target, "fixed", r.fixed))
 
 
 def _texts(draft: ProposalDraft, cfg: OntologyProposalSettings) -> list[ProposalCheckItem]:

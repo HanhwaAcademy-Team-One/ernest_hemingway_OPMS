@@ -9,6 +9,8 @@
 값 표(lookup, KAN-104)가 있는 속성은 key 속성 다음에 처리한다. 원문에 값이 없으면 default 열의 값을 관례로 채우고(note만),
 원문이 열 이름('세목')이면 그 열에서 고른다(하나면 값, default 열이 아니면 inferred, 여럿이면 ambiguous). 규칙은 normalizing.apply_lookup.
 생략 관례값(omitted_default, KAN-126)이 있는 개념 속성은 원문에 값이 없으면 그 개념을 관례로 채운다(note만). 규칙은 normalizing.apply_omitted_default.
+클래스의 고정 값(CR-NEXT H11)은 extract가 묻지 않으므로 병합·정규화 뒤에 코드가 채운다(methods ["code"], note만, 이슈 없음).
+사람이 그 속성에 값을 줬거나 비웠으면 채우지 않는다(준 값은 validate가 고정 값과 비교한다). 고정 값은 온톨로지 데이터(fixed_values)로만 읽는다.
 raw_value·raw_unit에는 정규화 전 값(LLM 또는 사람이 준 그대로)을 남기고 methods에 "code"를 더한다. 사람 값도 같은 규칙을 거친다.
 자료형별 순수 함수는 registry.normalizing에 있다(검색과 같은 규칙, CR-005 PS4). 이 노드는 병합·PropValue·이슈 변환만 한다.
 """
@@ -96,6 +98,30 @@ def to_prop(pv: PropValue, result: Result) -> PropValue:
             "evidence": {**evidence, "methods": methods, "note": "; ".join(notes) or None}}
 
 
+def fixed_prop(key: str, code: str, class_label: str) -> PropValue:
+    """클래스 고정 값으로 채운 값. 문서에서 읽은 값이 아니므로 raw_text·block_id가 없고 근거는 note에 남긴다(원칙 4)."""
+    return {"prop_key": key, "value": code, "unit": None, "raw_value": code, "raw_unit": None, "candidates": None,
+            "presence": "stated",
+            "evidence": {"raw_text": None, "block_id": None, "methods": ["code"], "confidence": 1.0, "trace_id": None,
+                         "note": f"클래스 {class_label}의 고정 값"}}
+
+
+def needs_fixed_fill(pv: PropValue | None) -> bool:
+    """고정 값을 채울 자리인가. extract가 묻지 않아 값이 없거나, 값·원문이 모두 비어 있고 사람이 정한 값이 아닐 때.
+    '해당 없음' 명시와 사람이 비운 값은 채우지 않는다."""
+    if pv is None:
+        return True
+    if "human" in pv["evidence"]["methods"] or pv["presence"] == "stated_none":
+        return False
+    return pv["value"] is None and pv["raw_value"] is None
+
+
+def fill_fixed(snapshot: CompiledOntology, class_code: str, merged: dict[str, PropValue]) -> dict[str, PropValue]:
+    label = (snapshot.class_info(class_code) or {}).get("label", class_code)
+    return {key: fixed_prop(key, code, label) for key, code in snapshot.fixed_values(class_code).items()
+            if needs_fixed_fill(merged.get(key))}
+
+
 def normalize(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
     ctx = resolve_context(runtime)
     cfg = require(ctx.settings, "settings").normalize
@@ -114,6 +140,8 @@ def normalize(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[s
             result = omitted_value(pv, result, key, snapshot)
         done[key] = to_prop(pv, result)
         found[key] = [make_issue("normalize", code, key, message, data=data) for code, message, data in result.issues]
-    normalized = {key: done[key] for key in merged}
-    issues = [issue for key in merged for issue in found[key]]
+    filled = fill_fixed(snapshot, state.get("class_code") or "", merged)
+    normalized = {key: filled.get(key) or done[key] for key in merged}  # 채운 값이 원래 자리의 빈 값을 대신한다
+    normalized.update({key: pv for key, pv in filled.items() if key not in merged})
+    issues = [issue for key in merged if key not in filled for issue in found[key]]
     return {"normalized": normalized, "issues_by_stage": {"normalize": issues}}

@@ -231,7 +231,7 @@ def constraint_entries(draft: ProposalDraft) -> dict[str, dict[str, Any]]:
         raise ApplyError(f"제안 밖 클래스의 제약은 덧붙이지 않는다: {[escape_text(c) for c in outside]}")
     out: dict[str, dict[str, Any]] = {}
     for code in classes:
-        props = {c.prop: {"required": c.required} for c in draft.constraints if c.class_code == code}
+        props = {c.prop: c.declared() for c in draft.constraints if c.class_code == code}
         if props:
             out[code] = props
     return out

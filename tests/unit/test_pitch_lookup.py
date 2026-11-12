@@ -178,7 +178,7 @@ def test_lookup_is_part_of_the_hash() -> None:
 
 
 @pytest.mark.parametrize(("change", "message"), [
-    (lambda p: p["length"].update({"lookup": p["pitch"]["lookup"]}), None),  # 다른 decimal 속성도 된다(오류 없음)
+    (lambda p: p["nutHeight"].update({"lookup": p["pitch"]["lookup"]}), None),  # 다른 decimal 속성도 된다(오류 없음). length는 threadSize가 없는 로봇 부품급 분류(0.16.0)도 쓰므로 너트에만 있는 nutHeight로 본다
     (lambda p: p["material"].update({"lookup": p["pitch"]["lookup"]}), "decimal 속성만"),
     (lambda p: p["pitch"]["lookup"].update({"key": "nope"}), "쓸 수 없다"),
     (lambda p: p["pitch"]["lookup"].update({"key": "length"}), "string·concept"),

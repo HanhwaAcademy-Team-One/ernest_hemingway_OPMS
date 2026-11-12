@@ -29,7 +29,7 @@ from registry.ops_commands import (
     PROPOSAL_MARK_SYNCED,
     PROPOSAL_REGRESSION, PROPOSAL_RESET, PROPOSAL_REVERT, RECONCILE,
 )
-from registry.ops_commands import MIGRATE_SOURCES, RECONCILE_VERIFY_SOURCES  # CR-006
+from registry.ops_commands import MIGRATE_FIXED_VALUES, MIGRATE_SOURCES, RECONCILE_VERIFY_SOURCES  # CR-006, CR-NEXT H19
 from registry.ops_commands import PROPOSAL_ACCEPTED_QUEUE  # CR-010
 from registry.ontology.compiled import CompiledOntology
 from registry.part_no import PartNoExhausted, PartNoFormatMismatch, PartNoFormatUnrecorded
@@ -1300,6 +1300,34 @@ def migrate_parts(
     typer.echo("\n".join(report.lines()))
     typer.echo(f"다음: `{MIGRATE_REVIEW_PAYLOADS}`(저장된 검토 payload의 계약 버전)" if apply else
                f"쓰려면 --apply. 순서: {MIGRATE_ORDER}")
+
+
+@migrate_app.command("fixed-values")
+def migrate_fixed_values(
+    apply: Annotated[bool, typer.Option(help="실제로 쓴다(기본은 dry run)")] = False,
+    batch_size: Annotated[int, typer.Option(min=1, help="한 트랜잭션이 쓰는 (품목, 속성) 수")] = 500,
+) -> None:
+    """기존 :Part에 클래스의 고정 값(constraints의 fixed)을 채우고 :HAS_VALUE를 잇는다(CR-NEXT H19).
+
+    Neo4j의 현재 온톨로지 스냅샷으로 고정 값이 있는 클래스의 품목을 읽어 채울 값·이미 같은 값·다른 값이 있어 건드리지 않는 값
+    (충돌, 덮어쓰지 않고 보고만 한다)·개념 노드가 없는 값(ontology sync 전)을 계획으로 보여 준다.
+    기본은 dry run(아무것도 쓰지 않음), --apply면 품목 묶음마다 한 트랜잭션으로 다시 읽고 쓴다. 멱등하고 중간에 멈추면 다시 실행해 이어 간다.
+    record_origin·created_by_review·rev를 건드리지 않는다. 서버·CLI를 끄고 DB를 백업한 뒤 먼저 계획을 확인하고 --apply 한다.
+    dedupe는 이 이전과 무관하게 클래스로 후보 범위를 나누므로 순서 위험은 없다(검색·내보내기용). 마친 뒤 registry reconcile.
+    """
+    from registry.ontology.source import Neo4jOntologySource, OntologyVersionNotFound
+    from registry.stores.fixed_value_migration import FixedValueMigrationError
+    from registry.stores.fixed_value_migration import migrate_fixed_values as run
+
+    with Neo4jClient.from_conn(get_settings().neo4j_conn("main")) as client:
+        source = Neo4jOntologySource(client)
+        try:
+            report = run(client, source.load(source.current_version()), apply=apply, batch_size=batch_size)
+        except (OntologyVersionNotFound, FixedValueMigrationError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+    typer.echo("\n".join(report.lines()))
+    typer.echo(f"다음: `{RECONCILE}`" if apply else f"쓰려면 --apply(`{MIGRATE_FIXED_VALUES}`). 서버·CLI를 끄고 백업한 뒤")
 
 
 @migrate_app.command("review-payloads")

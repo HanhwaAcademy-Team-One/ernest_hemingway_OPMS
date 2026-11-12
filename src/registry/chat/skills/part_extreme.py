@@ -107,7 +107,7 @@ class PartExtremeSkill(ReadSkill[PartExtremeArgs]):
         skill_id="part_extreme",
         description="한 클래스 안에서 수치 속성(길이·지름·두께)이 가장 큰·작은 부품을 찾는다. '가장 긴 볼트', '길이 상위 3개'처럼 "
                     "가장·제일·최대·최소·상위 N을 묻는 질문에 쓴다. 개수·분포는 part_stats다.",
-        suggestion="가장 긴 볼트가 뭐야?", input_schema=PartExtremeArgs, data_kinds=("part_master", "ontology"))
+        suggestion="가장 긴 볼트가 뭐야?", input_schema=PartExtremeArgs, data_kinds=("part_master", "ontology"), yields_parts=True)
 
     def read(self, args: PartExtremeArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "part_master", "part_extreme", "극값 부품 조회")

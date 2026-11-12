@@ -24,9 +24,9 @@ def _defs() -> dict[str, typing.Any]:
     return build_schema()["$defs"]
 
 
-def test_contract_version_stays_5() -> None:
-    """기본값 있는 필드 추가라 호환 검사를 통과하면 버전을 올리지 않는다(4.7절)."""
-    assert c.CONTRACT_VERSION == "5"
+def test_contract_version_is_7_after_head_type() -> None:
+    """CR-012는 기본값 있는 필드 추가라 버전을 올리지 않았다(4.7절). 뒤이은 적합성 판정(fit_check)이 "6"으로(사용자 결정 11/11), 머리 모양 CR(고정 값 fixed)이 "7"로 올렸다(사용자 승인 11/12)."""
+    assert c.CONTRACT_VERSION == "7"
 
 
 def test_document_view_candidate_fields_default_for_existing_views() -> None:

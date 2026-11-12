@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "class_code": "HexBolt",
+      "values": {
+        "length": {
+          "value": "16"
+        }
+      },
+      "context": {
+        "holeDepth": {
+          "value": "16"
+        }
+      },
+      "client_ref": "bom-line-3"
+    },
+    {
+      "class_code": "HexBolt",
+      "values": {
+        "length": {
+          "value": "19"
+        }
+      },
+      "context": {
+        "holeDepth": {
+          "value": "16"
+        }
+      },
+      "client_ref": "bom-line-4"
+    }
+  ]
+}

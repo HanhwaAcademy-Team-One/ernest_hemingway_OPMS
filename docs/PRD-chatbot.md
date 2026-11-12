@@ -273,6 +273,7 @@ model:
 call:
   max_skills_per_question: 5  # 계약 CHAT_SKILLS_MAX 이하
   plan_retries: 1             # 계획 검증 실패 시 오류를 붙여 다시 묻는 횟수
+  max_chain_parts: 3          # 호출 잇기에서 앞 호출이 찾은 부품(동률 포함) 가운데 뒤 호출을 부를 품번의 수 상한. 넘으면 앞쪽만 쓰고 알린다
   answer_max_chars: 800
   answer_preview_rows: 5      # 답 문장이 표에서 첫 열 값을 미리 보여 주는 행 수(나머지는 '외 N건')
   answer_preview_facts: 4     # 답 문장이 나열하는 사실의 수(나머지는 '외 N개 항목')
@@ -482,6 +483,8 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
    class SkillCall(BaseModel):          # strict
        skill_id: str
        args_json: str                   # 스킬 input_schema로 코드가 검증한다. strict 스키마에 자유 dict가 없어서 JSON 문자열로 받는다
+       from_call: int | None            # 호출 잇기: 앞 호출(calls의 0부터 번호)이 찾은 부품의 품번을 이 호출의 into_arg로 넘긴다. 둘 다 null이면 독립 호출
+       into_arg: str | None             # (위 from_call과 함께) 이 스킬의 chain_arg 이름. strict라 기본값 없이 둘 다 required다
 
    class ChatPlan(BaseModel):
        intent: Literal["skills", "chitchat", "unsupported", "clarify"]
@@ -490,6 +493,7 @@ def make_source(kind, reference, label, environment, verification, observed_at=N
    ```
    프롬프트의 블록(질문, 오늘 날짜 `<today>`, 최근 대화, 화면 컨텍스트 `<context>`, 스킬 카탈로그)은 **JSON 배열로만** 넣는다(원칙 16). `<today>`는 서비스의 시계와 설정의 `timezone`으로 코드가 채운다(위 "날짜 처리"). 코드가 검증한다: 알 수 없는 `skill_id`, 인자 검증 실패, 호출 수 > `max_skills_per_question`은 오류 목록을 붙여 `plan_retries`번 다시 묻고, 그래도 안 되면 `outcome="error"`(코드 문장). **화면 대상을 받는 스킬 인자(`CONTEXT_BINDINGS`)의 값은 질문·최근 대화(질문·참조값)·확인한 컨텍스트 어디엔가 나온 값이어야 한다**(대소문자·앞뒤 공백을 무시한 부분 문자열 비교, 컨텍스트 유무와 상관없이 항상 검사한다). LLM이 지시어("이 건")를 엉뚱한 id로 풀거나 컨텍스트 없이 번호를 지어내면 그 계획은 값 원문 없는 오류와 함께 거절되어 다시 묻고, 끝내 그 이유뿐이면 `PlanFailed`(error)가 아니라 **`clarify` 계획**이 되어 어느 건인지 되묻는다(구조 오류가 섞이면 기존대로 실패). `intent`가 `chitchat`(인사·감사·안부·챗봇이 무엇을 하는지 묻는 말·가벼운 잡담)이면 `outcome="found"`(조회는 없지만 정상 답. `skill_ids`·facts·tables는 비어 있다), `unsupported`(쓰기 요청·날씨·가격·시스템 밖 질문)면 `outcome="unsupported"`, `clarify`면 `outcome="ambiguous"`다. `clarify`의 문장은 코드가 만들고, `chitchat`·`unsupported`의 문장은 아래 4단계의 대화 답이다.
 2. **실행**: `calls`를 순서대로 `SkillRegistry.run`으로 실행한다. 스킬 예외는 `outcome="error"` 결과로 바꾼다(전체를 중단하지 않는다). 스킬마다 시간 제한을 둔다.
+   **호출 잇기**("가장 긴 볼트와 같이 쓸 수 있는 부품"처럼 뒤 호출의 인자가 앞 결과에 달린 질문): `SkillSpec`이 데이터로 표시한다 — `yields_parts`(결과의 part 참조가 곧 찾은 부품: `part_extreme`·`part_search`·`parts_list`), `chain_arg`(앞 결과의 품번을 받는 인자: `part_mates`·`part_detail`·`part_origin`의 `part_no`). 카탈로그는 값이 있는 스킬에만 두 표시를 싣는다. 계획 검증(`planning.chain_errors`)은 `from_call`이 앞선 호출이고 그 스킬이 `yields_parts`이며 이 스킬의 `chain_arg`가 `into_arg`와 같음을 확인한다(값 자체는 LLM이 쓰지 않으므로 인자 검증은 그 칸을 자리 값으로 채워 하고, 근거 검사에서도 뺀다). 실행(`service._run_chained`)은 앞 결과의 part 참조(서버 값)에서 품번을 순서대로 중복 없이 가져와 `into_arg`에 넣어 부른다. LLM이 그 칸에 값을 써도 덮어쓴다. 품번은 `call.max_chain_parts`(3)개까지만 쓰고 넘으면 `TRUNCATED_RESULT` 경고를 붙인다. 앞 결과에 부품이 없으면 호출하지 않고 앞이 error면 error, 아니면 `empty`(코드 문장)다. 실제로 실행한 호출은 품번마다 하나라 이동 링크 판정은 그 목록을 본다.
 3. **병합**(순수 함수): 스킬 결과의 facts·tables·references·links·sources·warnings를 합친다(중복 제거). outcome: 모든 결과가 `error`면 `error`, 하나라도 `found`면 `found`(일부 `error`면 `PARTIAL_FAILURE` 경고), `found`가 없고 `ambiguous`가 있으면 `ambiguous`, 아니면 `empty`.
 4. **답**(`answering.py`): `found`는 두 경로다(KAN-130 S9).
    - **양식 경로(LLM 없음)**: 병합 결과에 상세 양식 블록(`SkillResult.detail`)이 있고 바로 이동하는 답이 아니면 코드가 `headline + 빈 줄 + 블록들 + (링크가 있을 때) 이동 버튼 안내 한 줄`로 조립한다(`answering.form_answer`, 출처 `system_policy:answer_form`). 여러 스킬이 함께 불렸으면 `service.pick_headline`이 양식이 있는 found 결과만 쓴다(블록은 스킬 호출 순서대로 이어 붙이고 같은 블록은 한 번, 헤드라인은 그중 처음으로 있는 것. 양식 없는 결과의 헤드라인·사실은 문장에 쓰지 않고 응답의 `facts`·`tables`에는 남는다). 길이는 `call.answer_detail_max_chars`(2400)까지이고 넘으면 `form.fit_blocks`가 뒤쪽 블록을 통째로 빼고 `… 나머지는 화면에서 확인해 주세요.`를 붙인다(첫 블록은 남긴다). LLM 문장 경로의 값 대조·`answer_max_chars` 800자·`tidy_answer`는 이 경로에 적용하지 않는다: 값은 스킬이 서버 값으로 만든 줄이고 코드는 줄을 잇고 상한만 지킨다(양식의 값이 `facts`·`tables`에 있는지는 스킬 시험이 `tests/form_util.py`로 확인한다). 허용 서식은 줄바꿈·`• `·`■ `뿐이다.

@@ -22,8 +22,8 @@ from tests.chat_service_util import chat_settings, plan_of
 
 CHAT_PROMPTS = ("chat_plan", "chat_answer", "chat_talk")
 CATALOG_MAX_CHARS = 30_000  # 스킬 25개 카탈로그 JSON 문자 수의 상한(11/10 실측 26,829, S5 뒤 29,995, 11/11 S7 part_mates 추가와 자동 title 제거 뒤 28,841). 넘으면 설명·스키마를 줄이거나 상한을 의식적으로 올린다
-PLAN_PROMPT_MAX_CHARS = 42_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/10 실측 32,183, 11/11 S5 part_extreme 추가 뒤 41,3xx. 의식적으로 40,000에서 올렸다. S7 part_mates 규칙 21·자동 title 제거 뒤 41,186, KAN-130 S9 개관 호출 두 문장 뒤 41,282. 카탈로그는 그대로 28,841)
-CHAT_PROMPT_VERSIONS = {"chat_plan": "1.13.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
+PLAN_PROMPT_MAX_CHARS = 43_000  # 카탈로그를 실은 계획 프롬프트 전체의 상한(11/12 호출 잇기 규칙 22와 카탈로그의 yields_parts·chain_arg 표시 뒤 42,632라 의식적으로 42,000에서 올렸다. 추가 전에도 41,97x로 상한 바로 아래였고 규칙 22를 최소로 줄여도 상한 안에 들지 않았다. 그 전의 이력:11/10 실측 32,183, 11/11 S5 part_extreme 추가 뒤 41,3xx. 의식적으로 40,000에서 올렸다. S7 part_mates 규칙 21·자동 title 제거 뒤 41,186, KAN-130 S9 개관 호출 두 문장 뒤 41,282. 카탈로그는 그대로 28,841)
+CHAT_PROMPT_VERSIONS = {"chat_plan": "1.14.0", "chat_answer": "1.4.0", "chat_talk": "1.3.0"}  # 본문을 바꾸면 version과 함께 올린다
 
 
 # ---------------------------------------------------------------------------- 프롬프트 잠금

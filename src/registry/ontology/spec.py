@@ -78,6 +78,8 @@ class PropertySpec(_Spec):
     lookup: LookupSpec | None = None
     # 원문에 값이 없을 때 관례로 채우는 개념 코드(KAN-126, 예: 나사 방향 생략 = 오른나사). concept 속성만 쓴다
     omitted_default: str | None = None
+    # 속성이 무엇을 뜻하는지 한 문장(0.21.0). 비어 있어도 된다
+    definition: str = ""
 
 
 class ConstraintSpec(_Spec):
@@ -87,6 +89,8 @@ class ConstraintSpec(_Spec):
     min: float | None = None
     max: float | None = None
     severity: dict[str, Level] | None = None
+    # CR-NEXT H1. 이 클래스(와 하위 클래스)가 그 속성을 고정하는 개념 코드. concept 속성만 쓰고, 값은 그 체계의 선택 가능한 개념이다
+    fixed: str | None = None
 
 
 class ConceptRow(_Spec):

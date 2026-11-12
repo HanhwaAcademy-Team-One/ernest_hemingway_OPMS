@@ -16,6 +16,8 @@
 - 핵심 속성은 {prop, blocking, weight, tolerance, tolerance_type}이고 weight·tolerance·tolerance_type은 None(= KeyPropertySpec
   기본값)이다. 바꾸는 것은 관리자의 --edited뿐이다(E4)
 - 제약의 required: 그 클래스의 blocking 핵심 속성과 구분 속성은 true, 그 밖은 false. LLM 값은 suggested_required로만 둔다(E32)
+- 제약의 고정 값(fixed_concept → ProposedConstraint.fixed, CR-NEXT H16~H18): 코드 형식을 검사하고(위반이면 제약을 뺀다), 제안이 더한
+  개념이 근거 없이 빠지면 그 개념에 기댄 제약도 뺀다. 개념이 있는지·그 체계인지·조상과 모순인지는 가상 적용 compile이 본다
 - 정렬: 클래스는 부모 먼저(제안 안의 깊이) 그다음 코드순, 속성은 키순, 개념은 체계·상위 먼저·코드순, 제약은 (클래스, 속성)순.
   같은 출력이면 같은 정규형이다. 문자 범주·URL·마크업 검사는 하지 않는다(제안 검사 text_rejected가 한다)
 LLM이 낸 숫자로 분기하지 않는다(스키마에 숫자가 없다). 보고(DroppedItem)의 target·message에 넣는 LLM 문자열은 늘
@@ -162,6 +164,11 @@ class ProposedConstraint(_Draft):
     required: bool  # 코드가 정한 값(E32)
     suggested_required: bool  # LLM이 낸 값(표시만)
     reused: bool  # 기존 속성을 다시 쓰는가
+    fixed: str | None = None  # 이 클래스가 그 속성을 고정하는 개념 코드(CR-NEXT H16). 기본값이라 옛 제안 행을 그대로 읽는다
+
+    def declared(self) -> dict[str, Any]:
+        """constraints.yaml 항목(= CompiledClass.declared 값) 모양. fixed가 없으면 {"required": …}뿐이라 옛 제안과 같다."""
+        return {"required": self.required, **({"fixed": self.fixed} if self.fixed is not None else {})}
 
 
 class ProposedConcept(_Draft):
@@ -376,13 +383,14 @@ def _constraints(b: _Builder, out: OntologyProposalOutput, classes: list[Propose
     forced = {c.code: forced_required(c) for c in classes}
     built: dict[tuple[str, str], ProposedConstraint | None] = {}
     for c in b.head(out.constraints, b.cfg.max_new_classes * b.prop_cap, "제안한 제약", None):
-        class_code, prop = clean(c.class_code), clean(c.prop)
+        class_code, prop, fixed = clean(c.class_code), clean(c.prop), clean_opt(c.fixed_concept)
         if (class_code, prop) in built:
             continue
+        fields = [("class_code", class_code), ("prop", prop), ("fixed_concept", fixed)]
         built[(class_code, prop)] = ProposedConstraint(
             class_code=class_code, prop=prop, required=prop in forced.get(class_code, set()),
-            suggested_required=c.is_required, reused=prop in current.properties,
-        ) if b.codes_ok(("Constraint", f"{class_code}.{prop}"), [("class_code", class_code), ("prop", prop)]) else None
+            suggested_required=c.is_required, reused=prop in current.properties, fixed=fixed,
+        ) if b.codes_ok(("Constraint", f"{class_code}.{prop}"), fields) else None
     return [c for c in built.values() if c is not None]
 
 
@@ -390,7 +398,7 @@ def _constraints(b: _Builder, out: OntologyProposalOutput, classes: list[Propose
 
 
 def _drop_unsupported(b: _Builder, classes: list[ProposedClass], concepts: list[ProposedConcept],
-                      prompt_blocks: Mapping[str, Block]) -> set[Key]:
+                      constraints: list[ProposedConstraint], prompt_blocks: Mapping[str, Block]) -> set[Key]:
     """뺀 요소의 키(코드 형식 위반으로 뺀 것 포함). 인용은 정규화 전 원문(LLM 출력)으로 대조한다."""
     bad: dict[Key, bool] = dict.fromkeys(b.rejected, False)  # 값: 근거가 없어 뺐는가
     for key in sorted(b.raw_quotes):
@@ -422,6 +430,10 @@ def _drop_unsupported(b: _Builder, classes: list[ProposedClass], concepts: list[
             key = ("Concept", k.code)
             if key not in bad and k.broader:
                 changed |= depend(key, [("Concept", k.broader)])
+        for r in constraints:  # 고정 값(CR-NEXT H18): 빠진 개념에 기대는 제약도 뺀다. 기존 개념은 bad에 없어 영향이 없다
+            key = ("Constraint", f"{r.class_code}.{r.prop}")
+            if r.fixed and key not in bad:
+                changed |= depend(key, [("Concept", r.fixed)])
     return set(bad)
 
 
@@ -480,9 +492,10 @@ def build_draft(out: OntologyProposalOutput, *, prompt_blocks: Mapping[str, Bloc
     concepts: list[ProposedConcept] = _keyed(b, out.concepts, cfg.max_new_concepts, "제안한 개념", lambda c: c.code,
                                              _concept)
     constraints = _constraints(b, out, classes, current)
-    bad = _drop_unsupported(b, classes, concepts, prompt_blocks)
+    bad = _drop_unsupported(b, classes, concepts, constraints, prompt_blocks)
     classes = [c for c in classes if ("Class", c.code) not in bad]
-    constraints = [c for c in constraints if ("Class", c.class_code) not in bad and ("Property", c.prop) not in bad]
+    constraints = [c for c in constraints if ("Class", c.class_code) not in bad and ("Property", c.prop) not in bad
+                   and ("Constraint", f"{c.class_code}.{c.prop}") not in bad]
     draft = ProposalDraft(
         target_class=target_class, reason=reason, classes=sort_classes(classes),
         properties=sorted((p for p in properties if ("Property", p.key) not in bad), key=lambda p: p.key),

@@ -15,6 +15,8 @@ export interface RegistryApi {
   SplitDecisionIn?: SplitDecisionIn;
   ChatAskIn?: ChatAskIn;
   LoginIn?: LoginIn;
+  FitJudgeIn?: FitJudgeIn;
+  FitJudgeBatchIn?: FitJudgeBatchIn;
   ReviewPayload?: ReviewPayload;
   DraftView?: DraftView;
   DocumentView?: DocumentView;
@@ -49,6 +51,8 @@ export interface RegistryApi {
   StatusCountsView?: StatusCountsView;
   RejectReasonStatsView?: RejectReasonStatsView;
   AgentStatsView?: AgentStatsView;
+  FitJudgementView?: FitJudgementView;
+  FitJudgeBatchOut?: FitJudgeBatchOut;
 }
 /**
  * Command(resume=...)로 받는 값. state.ReviewDecision과 필드가 같다(auto_hold는 계약에 없다).
@@ -288,13 +292,69 @@ export interface LoginIn {
   password: string;
 }
 /**
+ * A-42 요청. class_code는 대상 부품의 분류(리프 또는 상위), values는 속성 키 -> 값, context는 문맥값(예: 홈 깊이)이다.
+ * rule_id를 주면 그 규칙 하나만, 없으면 분류에 맞는 규칙 전부를 판정한다. client_ref는 그대로 돌려준다(호출자가 응답을 맞추는 용도).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitJudgeIn".
+ */
+export interface FitJudgeIn {
+  class_code: string;
+  values: {
+    [k: string]: FitValueIn;
+  };
+  context?: {
+    [k: string]: FitValueIn;
+  };
+  against?: FitAgainstIn;
+  rule_id?: string;
+  client_ref?: string;
+}
+/**
+ * 값 하나. value는 원문 한 문자열(단위 포함 가능: "16", "0.63 inch"). 단위를 따로 주면 unit이 우선한다.
+ * approximate는 CAD 근사 치수 등(참이면 서버가 통과·실패로 단정하지 않는다).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitValueIn".
+ */
+export interface FitValueIn {
+  value: string;
+  unit?: string;
+  approximate?: boolean;
+}
+/**
+ * 분류 기반 규칙의 상대 부품(예: 볼트에 끼우는 와셔). 문맥 기반 규칙에는 필요 없다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitAgainstIn".
+ */
+export interface FitAgainstIn {
+  class_code: string;
+  values: {
+    [k: string]: FitValueIn;
+  };
+}
+/**
+ * A-43 요청. 항목 수 상한은 FIT_BATCH_MAX(운영 상한은 settings.api.fit_batch_max)다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitJudgeBatchIn".
+ */
+export interface FitJudgeBatchIn {
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  items: [FitJudgeIn, ...FitJudgeIn[]];
+}
+/**
  * review 노드가 interrupt(payload)로 내보내는 값.
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ReviewPayload".
  */
 export interface ReviewPayload {
-  contract_version: "5";
+  contract_version: "7";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -443,7 +503,7 @@ export interface KeyValuePair {
  * via the `definition` "DraftView".
  */
 export interface DraftView {
-  contract_version: "5";
+  contract_version: "7";
   review_kind: "register" | "change";
   review_id: string;
   review_no: string;
@@ -775,6 +835,7 @@ export interface ProposedConstraintView {
   required: boolean;
   suggested_required: boolean;
   reused: boolean;
+  fixed: string | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -1020,7 +1081,7 @@ export interface ErrorBody {
  */
 export interface Health {
   status: "ok";
-  contract_version: "5";
+  contract_version: "7";
 }
 /**
  * 로그인 사용자(POST /api/auth/login, GET /api/auth/me 응답). 비밀번호 해시·세션 토큰은 싣지 않는다.
@@ -1400,6 +1461,7 @@ export interface SchemaEffectivePropertyView {
   severity: {
     [k: string]: "error" | "warning";
   };
+  fixed: string | null;
 }
 /**
  * 상속된 핵심 식별 속성(CompiledClass.key_properties, part_label 순서).
@@ -1619,6 +1681,7 @@ export interface GraphEffectiveProperty {
   blocking: boolean;
   distinguishing: boolean;
   status: "new" | "changed" | "existing";
+  fixed: string | null;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -2032,4 +2095,96 @@ export interface AgentTrendPoint {
   judged: number;
   agent_approved: number;
   auto_approval_rate: number | null;
+}
+/**
+ * A-42 응답(항목 하나). verdict는 규칙별 판정 중 가장 나쁜 것이고, 적용할 규칙이 없으면 unknown(no_rule)이다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitJudgementView".
+ */
+export interface FitJudgementView {
+  client_ref: string | null;
+  ontology_version: string;
+  class_code: string;
+  verdict: "ok" | "conditional" | "no" | "unknown";
+  summary: string;
+  reasons: FitReasonView[];
+  missing: FitMissingView[];
+  rules: FitRuleView[];
+}
+/**
+ * 이유 한 건. text는 서버가 코드와 온톨로지 한글 라벨로 만든 작업자용 문장이다(화면은 텍스트 노드로만 그린다).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitReasonView".
+ */
+export interface FitReasonView {
+  rule_id: string | null;
+  code:
+    | "shortfall"
+    | "thin_margin"
+    | "value_missing"
+    | "value_unreadable"
+    | "approximate_value"
+    | "unit_unconvertible"
+    | "no_rule";
+  text: string;
+  prop_key: string | null;
+  left: number | null;
+  right: number | null;
+  required: number | null;
+  gap: number | null;
+  unit: string | null;
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitMissingView".
+ */
+export interface FitMissingView {
+  prop_key: string;
+  label: string;
+}
+/**
+ * 근거 규칙 한 건과 그 판정.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitRuleView".
+ */
+export interface FitRuleView {
+  rule_id: string;
+  verdict: "ok" | "conditional" | "no" | "unknown";
+  severity: "error" | "warning";
+  message: string;
+  op: "ge" | "gt" | "le" | "lt" | "eq";
+  margin_add: number;
+  warn_within: number | null;
+  tol: number | null;
+  unit: string | null;
+  subject: FitOperandView;
+  against: FitOperandView;
+  required: number | null;
+  gap: number | null;
+}
+/**
+ * 규칙의 한쪽. class_code가 null이면 호출할 때 받는 문맥값이다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitOperandView".
+ */
+export interface FitOperandView {
+  prop_key: string;
+  label: string;
+  class_code: string | null;
+  value: number | null;
+  approximate: boolean;
+}
+/**
+ * A-43 응답. items는 요청 순서이고 항목마다 client_ref가 그대로 돌아온다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "FitJudgeBatchOut".
+ */
+export interface FitJudgeBatchOut {
+  ontology_version: string;
+  items: FitJudgementView[];
 }

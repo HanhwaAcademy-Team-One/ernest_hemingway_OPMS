@@ -1,7 +1,7 @@
 {
   "class_mapping": {
-    "version": "0.4.0",
-    "sha256": "3bfa6102416251019c3096c69f8500c66460bc09b046c4b2530830be54ec73d1"
+    "version": "0.5.0",
+    "sha256": "fd1f53d73a5354a6408cb2ba2adabbaf83d088d6a09d6c9c4de53bea58254ce4"
   },
   "extract": {
     "version": "0.3.1",
@@ -12,12 +12,12 @@
     "sha256": "d6793ef7372ec72533b7a8f5f354d6f97107b52b55b700af3e404d67dc410e37"
   },
   "ontology_proposal": {
-    "version": "1.1.0",
-    "sha256": "ed1b752f4af4bf2f7364b7d1ec5eef1c6b5e2aa1f8f5faae6f4f00ae362a85f0"
+    "version": "1.2.0",
+    "sha256": "ea3711c94b165145b5ab5541176dbb3d6437caf0546e5a276b837e128b491822"
   },
   "chat_plan": {
-    "version": "1.13.0",
-    "sha256": "0298a44ab3dac7e26253dbfd6b6f5fa065e4c44172e4a689fb32ab84b6d76481"
+    "version": "1.14.0",
+    "sha256": "da1b070b32c67492687da90801b4c45db4b0eeac42992825cae6a7109d8180d6"
   },
   "chat_answer": {
     "version": "1.4.0",

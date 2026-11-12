@@ -40,10 +40,11 @@ function ClassDetail({ c }: { c: SchemaClassView }) {
       <p className="font-body-sm text-body-sm text-on-surface-variant">{c.definition || '정의 없음'} · 계열 루트 {dash(c.family_root)} · {c.leaf ? '리프' : '비리프'}</p>
       <div className="flex flex-col gap-space-xs">
         <span className="font-label-sm text-label-sm text-outline uppercase">유효 제약</span>
-        <Table head={['속성', '필수', '최소', '최대', '등급']}>
+        <Table head={['속성', '필수', '고정 값', '최소', '최대', '등급']}>
           {c.properties.map((p) => (
             <tr key={p.prop_key}>
               <td className={TD}>{mono(p.prop_key)}</td><td className={TD}>{yes(p.required)}</td>
+              <td className={TD}>{p.fixed ? mono(p.fixed) : '-'}</td>
               <td className={TD}>{dash(p.min)}</td><td className={TD}>{dash(p.max)}</td><td className={TD}>{severityText(p.severity)}</td>
             </tr>
           ))}

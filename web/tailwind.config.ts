@@ -1,8 +1,10 @@
 import type { Config } from "tailwindcss";
 
 // K-PLM 디자인 토큰 (kplm-frontend/assets/js/tailwind.config.js 를 Vite 빌드용으로 옮김)
-const INTER = ["Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "sans-serif"];
-const MONO = ["JetBrains Mono", "D2Coding", "ui-monospace", "Menlo", "monospace"];
+// 모든 글자를 Pretendard로 쓴다(index.html이 jsDelivr에서 불러온다). 불러오지 못하면 Inter·시스템 글꼴로 떨어진다. web/docs/DESIGN.md "Typography"
+const SANS = ["Pretendard Variable", "Pretendard", "Inter", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "sans-serif"];
+// 표 숫자는 고정폭 숫자(tnum)로 자리를 맞춘다
+const TABULAR: [string[], { fontFeatureSettings: string }] = [SANS, { fontFeatureSettings: '"tnum"' }];
 
 const config: Config = {
   darkMode: "class",
@@ -50,9 +52,9 @@ const config: Config = {
         "gutter-dense": "0.5rem"
       },
       fontFamily: {
-        "body-lg": INTER, "headline-md": INTER, "label-md": MONO,
-        "headline-lg": INTER, "body-sm": INTER, "tabular-data": MONO,
-        "body-md-bold": INTER, "body-md": INTER, "headline-sm": INTER, "label-sm": MONO
+        "body-lg": SANS, "headline-md": SANS, "label-md": SANS,
+        "headline-lg": SANS, "body-sm": SANS, "tabular-data": TABULAR,
+        "body-md-bold": SANS, "body-md": SANS, "headline-sm": SANS, "label-sm": SANS
       },
       fontSize: {
         "body-lg": ["15px", { lineHeight: "22px", fontWeight: "400" }],

@@ -89,7 +89,9 @@ def test_suppliers_classes_and_seed_parts(api: Api) -> None:
     suppliers = [SupplierView.model_validate(s) for s in api.client.get("/api/v1/suppliers").json()]
     assert [s.code for s in suppliers] == ["SupplierA", "SupplierB"]
     tree = [ClassNode.model_validate(n) for n in api.client.get("/api/v1/classes").json()]
-    assert [n.code for n in tree] == ["MechanicalPart"] and tree[0].part_count == 3 and not tree[0].leaf
+    assert [n.code for n in tree] == ["Assembly", "ElectricalPart", "Equipment", "MechanicalPart"]  # 최상위 분류가 늘었다(로봇 부품급·장비급, 0.16.0·0.17.0)
+    mechanical = next(n for n in tree if n.code == "MechanicalPart")
+    assert mechanical.part_count == 3 and not mechanical.leaf
 
     page = PartPage.model_validate(api.client.get("/api/v1/parts", params={"class": "Bolt"}).json())
     assert sorted(p.part_no for p in page.items) == ["P-00000000001", "P-00000000002", "P-00000000003"]  # 상위 클래스는 하위 전부

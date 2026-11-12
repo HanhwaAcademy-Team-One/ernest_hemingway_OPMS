@@ -181,7 +181,7 @@ class PartMatesSkill(ReadSkill[PartMatesArgs]):
         skill_id="part_mates",
         description="기준 부품(품번 또는 규격)과 맞는 짝 부품을 찾는다. '이 볼트에 맞는 너트·와셔', 'M8 볼트 짝'처럼 맞물리는 부품을 묻는 질문에 쓴다. "
                     "짝인지는 온톨로지 짝 규칙을 코드가 판정한다. 같은 클래스끼리 비슷한 부품은 part_search다.",
-        suggestion="M8 볼트에 맞는 너트는?", input_schema=PartMatesArgs, data_kinds=("part_master", "ontology"))
+        suggestion="M8 볼트에 맞는 너트는?", input_schema=PartMatesArgs, data_kinds=("part_master", "ontology"), chain_arg="part_no")
 
     def read(self, args: PartMatesArgs, ctx: SkillContext) -> SkillResult:
         draft = Draft(ctx, "part_master", "part_mates", "짝 부품 조회")

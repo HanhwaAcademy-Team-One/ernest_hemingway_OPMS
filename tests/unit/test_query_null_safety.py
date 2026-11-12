@@ -38,6 +38,7 @@ TARGET_MODULES = (
     "registry.stores.registry_audit",
     "registry.stores.reservation_migration",
     "registry.stores.part_migration",
+    "registry.stores.fixed_value_migration",
     "registry.eval_db",
     "registry.ontology.queries",
 )

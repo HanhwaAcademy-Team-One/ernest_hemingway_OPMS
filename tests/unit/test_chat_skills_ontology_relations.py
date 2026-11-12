@@ -130,7 +130,7 @@ def test_neighbors_default_depth_is_two_and_shows_the_way_there() -> None:
 def test_neighbors_depth_three_follows_the_property_to_classes() -> None:
     result, _ = run({"start": "SUS304", "depth": 3})
     f = facts(result)
-    assert f["3단계 선언한 클래스"].startswith("볼트 (Bolt) [필수]") and f["3단계 핵심 속성으로 쓰는 클래스"].startswith("볼트 (Bolt)")
+    assert "볼트 (Bolt) [필수]" in f["3단계 선언한 클래스"] and "볼트 (Bolt)" in f["3단계 핵심 속성으로 쓰는 클래스"]  # 커버·위치 결정 핀(로봇 부품급, 0.16.0)이 더해져 맨 앞이 아니다
     assert f["연결된 항목 수"] > 5 and f["탐색 깊이"] == "3단계"
 
 
@@ -185,7 +185,7 @@ def test_neighbors_direction_in_and_out() -> None:
     out, _ = run({"start": "HexBolt", "direction": "out", "depth": 1})
     into, _ = run({"start": "Bolt", "direction": "in", "depth": 1, "relations": ["subclass_of"]})
     assert "1단계 상위 클래스" in facts(out) and "1단계 하위 클래스" not in facts(out)
-    assert facts(into)["1단계 하위 클래스"] == "손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt), 육각구멍붙이볼트 (SocketHeadBolt)"  # KAN-121, 소켓 헤드(PDM 시연)
+    assert facts(into)["1단계 하위 클래스"] == "버튼헤드볼트 (ButtonHeadBolt), 접시머리볼트 (CountersunkHeadBolt), 손조임볼트 (HandTightBolt), 육각볼트 (HexBolt), 육각플랜지볼트 (HexFlangeBolt), 육각구멍붙이볼트 (SocketHeadBolt)"  # KAN-121, 소켓 헤드(PDM 시연), 버튼·접시 머리(0.20.0)
 
 
 def test_neighbors_show_edge_values_and_only_declared_properties() -> None:
@@ -288,7 +288,7 @@ def test_term_resolution_exact_partial_alias_and_case() -> None:
 def test_ambiguous_term_shows_candidates_by_kind() -> None:
     result, _ = run({"start": "육각", "end": "SUS304"})
     assert result.outcome == "ambiguous" and "시작 '육각'" in (result.reason or "")
-    assert {r["코드"] for r in rows(result, "시작 후보 항목(육각)")} == {"HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "SocketHeadBolt", "socketSize"}  # 소켓 헤드 캡 볼트·육각구멍 크기(PDM 시연)
+    assert {r["코드"] for r in rows(result, "시작 후보 항목(육각)")} == {"HexBolt", "HexFlangeBolt", "HexFlangeNut", "HexNut", "SocketHeadBolt", "socketSize", "Hex", "HexFlange", "Socket"}  # 소켓 헤드 캡 볼트·육각구멍 크기(PDM 시연), 머리 모양 개념 라벨 셋(0.20.0)
     assert facts(result)["시작 후보"].startswith("클래스 육각볼트 (HexBolt)")
     both, _ = run({"start": "육각", "end": "와셔"})
     assert both.outcome == "ambiguous" and "시작 '육각'" in (both.reason or "")  # 끝 용어 '와셔'는 하나로 정해지므로 후보 표는 시작 쪽뿐
@@ -325,7 +325,7 @@ def test_concept_end_adds_registered_parts_through_the_property_that_uses_its_sc
     f = facts(result)
     assert f["재질이 SUS304인 등록 부품"] == "3개 (예: P-00000000001, P-00000000003)"  # Bolt 2 + Nut 1 + Washer 0
     calls = source.called("search_parts")
-    assert [c["body"].class_code for c in calls] == ["Bolt", "Nut", "Washer"]  # 속성을 쓰는 가장 위 클래스마다 한 번
+    assert [c["body"].class_code for c in calls] == ["Cover", "Bolt", "Nut", "Washer", "LocatingPin"]  # 속성을 쓰는 가장 위 클래스마다 한 번(커버·위치 결정 핀은 로봇 부품급, 0.16.0)
     criterion = calls[0]["body"].criteria[0]
     assert (criterion.kind, criterion.prop_key, criterion.value) == ("equals", "material", "SUS304")
     assert calls[0]["body"].size == 5  # 예시 품번 수(미리 보기 행 수)
@@ -350,7 +350,7 @@ def test_instance_search_failure_drops_only_that_fact_with_a_partial_failure_war
     result, source = run({"start": "SUS304", "end": "볼트"}, real_source(fail_with=UNAVAILABLE, fail_on={"search_parts"}))
     assert result.outcome == "found" and "재질이 SUS304인 등록 부품" not in facts(result)
     assert "PARTIAL_FAILURE" in codes(result) and "경로 1" in facts(result) and "볼트 (Bolt) 등록 부품 수" in facts(result)
-    assert len(source.called("search_parts")) == 3  # 실패해도 나머지를 계속 시도한다
+    assert len(source.called("search_parts")) == 5  # 실패해도 나머지를 계속 시도한다
     classes_down, _ = run({"start": "볼트", "depth": 1}, real_source(fail_with=UNAVAILABLE, fail_on={"classes"}))
     assert classes_down.outcome == "found" and "PARTIAL_FAILURE" in codes(classes_down) and "볼트 (Bolt) 등록 부품 수" not in facts(classes_down)
 
