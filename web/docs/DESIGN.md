@@ -64,57 +64,57 @@ colors:
   doc-highlight: '#FEF08A'
 typography:
   headline-lg:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 24px
     fontWeight: '700'
     lineHeight: 32px
     letterSpacing: -0.015em
   headline-md:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 18px
     fontWeight: '700'
     lineHeight: 24px
     letterSpacing: -0.01em
   headline-sm:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 16px
     fontWeight: '600'
     lineHeight: 22px
     letterSpacing: -0.005em
   body-lg:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 15px
     fontWeight: '400'
     lineHeight: 22px
   body-md:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 13px
     fontWeight: '400'
     lineHeight: 18px
   body-md-bold:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 13px
     fontWeight: '600'
     lineHeight: 18px
   body-sm:
-    fontFamily: Inter
+    fontFamily: Pretendard
     fontSize: 12px
     fontWeight: '400'
     lineHeight: 16px
   label-md:
-    fontFamily: JetBrains Mono
+    fontFamily: Pretendard
     fontSize: 12px
     fontWeight: '500'
     lineHeight: 16px
     letterSpacing: 0.02em
   label-sm:
-    fontFamily: JetBrains Mono
+    fontFamily: Pretendard
     fontSize: 11px
     fontWeight: '400'
     lineHeight: 14px
     letterSpacing: 0.04em
   tabular-data:
-    fontFamily: JetBrains Mono
+    fontFamily: Pretendard
     fontSize: 12px
     fontWeight: '400'
     lineHeight: 16px
@@ -168,8 +168,8 @@ The color palette is engineered around industrial reliability and chromatic clar
 
 The typographical hierarchy is engineered for legibility across dense data tables, nested mechanical taxonomies, and precise part inspection views.
 
-- **Primary UI & Headings**: **Inter** delivers neutral, crisp letterforms across system navigation, section summaries, and operational actions.
-- **Technical & Numeric Notation**: **JetBrains Mono** manages all serial numbers, CAD dimensional parameters, revision IDs, and document pagination indexes. It enforces fixed-width numerical alignments (`font-variant-numeric: tabular-nums`) to prevent optical shifting across live updating streams and tolerance tables.
+- **All text**: **Pretendard**(한글·영문 공통, jsDelivr `pretendard@v1.3.9` 다이내믹 서브셋)로 메뉴·제목·본문·라벨·칩을 모두 쓴다. 불러오지 못하면 Inter·시스템 글꼴로 떨어진다.
+- **Technical & Numeric Notation**: 품번·치수·버전·쪽 번호도 Pretendard로 쓰고, 표 숫자(`tabular-data`)는 고정폭 숫자(`font-feature-settings: "tnum"`)로 자리를 맞춘다.
 - **Eyebrow Annotations**: Compact uppercase mono headers set at 11px with extended tracking (`0.04em`) ground complex form clusters into clear operational quadrants without excessive vertical footprint.
 
 ## Layout & Spacing
@@ -209,22 +209,22 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 ## Components
 
 ### Buttons
-- **Primary**: Background `#2563EB`, text `#FFFFFF`, border `1px solid #1D4ED8`, radius 4px, height 32px (compact) or 36px (default). Internal padding: 8px 14px. Font: Inter 13px weight 500.
+- **Primary**: Background `#2563EB`, text `#FFFFFF`, border `1px solid #1D4ED8`, radius 4px, height 32px (compact) or 36px (default). Internal padding: 8px 14px. Font: Pretendard 13px weight 500.
 - **Secondary / Surface**: Background `#FFFFFF`, text `#0F172A`, border `1px solid #CBD5E1`. Hover states shift background to `#F1F5F9`.
 - **Danger / Abort**: Background `#FFFFFF`, text `#DC2626`, border `1px solid #FCA5A5`. Active state: `#DC2626` background with `#FFFFFF` text.
 
 ### Inputs & Engineering Form Controls
 - **Text & Numerical Inputs**: Background `#FFFFFF`, border `1px solid #CBD5E1`, radius 4px, height 32px. Focus rings display `2px solid #2563EB` with `outline-offset: 1px`.
-- **Numerical Measurement Inputs**: Font `JetBrains Mono` 12px with right-aligned values and inline unit locks (e.g., `mm`, `kg`, `rpm`).
-- **Validation Failure**: Border shifts to `1.5px solid #DC2626` with background tint `#FEF2F2`. Helper copy renders below at 11px Inter in `#DC2626`.
+- **Numerical Measurement Inputs**: Font `Pretendard` 12px with right-aligned values and inline unit locks (e.g., `mm`, `kg`, `rpm`).
+- **Validation Failure**: Border shifts to `1.5px solid #DC2626` with background tint `#FEF2F2`. Helper copy renders below at 11px Pretendard in `#DC2626`.
 
 ### Data Grid & BOM Trees
-- **Header**: Background `#F1F5F9`, border bottom `1.5px solid #CBD5E1`, text 11px uppercase `JetBrains Mono` in `#64748B`.
+- **Header**: Background `#F1F5F9`, border bottom `1.5px solid #CBD5E1`, text 11px uppercase `Pretendard` in `#64748B`.
 - **Rows**: Default background `#FFFFFF`, alternating or hover state `#F8FAFC`. Row dividers use `1px solid #E2E8F0`. BOM child levels use `1px dotted #CBD5E1` left indent indicators.
-- **Cells**: Padding 6px 10px. Tabular numeric data right-aligned in `JetBrains Mono`.
+- **Cells**: Padding 6px 10px. Tabular numeric data right-aligned in `Pretendard`.
 
 ### Status Badges & Parsing Chips
-- **Structure**: Height 20px, radius 4px, padding 0 6px. Typographic format: JetBrains Mono 11px weight 500.
+- **Structure**: Height 20px, radius 4px, padding 0 6px. Typographic format: Pretendard 11px weight 500.
 - **Verified**: Background `#ECFDF5`, text `#059669`, border `1px solid #A7F3D0`.
 - **Review Queue**: Background `#FEF3C7`, text `#D97706`, border `1px solid #FDE68A`.
 - **Error / Anomaly**: Background `#FEE2E2`, text `#DC2626`, border `1px solid #FECACA`.
@@ -232,7 +232,7 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 
 ### OCR Inspector & Document Viewer
 - **Inspection Viewport**: Sunken surface `#F1F5F9`, border `1.5px dashed #CBD5E1`, internal padding 12px.
-- **Extracted Line Items**: Text set in JetBrains Mono 12px. Hover triggers background `#E2E8F0` with a 0.15s transition. Active highlighted bounding targets take `#FEF08A` background fill with `#854D0E` text.
+- **Extracted Line Items**: Text set in Pretendard 12px. Hover triggers background `#E2E8F0` with a 0.15s transition. Active highlighted bounding targets take `#FEF08A` background fill with `#854D0E` text.
 
 ### Modal Dialogs & Stage Steppers
 - **Steppers**: Connected by a `2px solid #CBD5E1` line. Completed steps render in `#059669`; active steps render with a 1s ease-in-out breathing pulse animation (`#2563EB`); upcoming steps remain in neutral slate.
