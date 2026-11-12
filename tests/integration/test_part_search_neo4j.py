@@ -68,7 +68,9 @@ def test_blocked_query_seeks_the_blocking_key_index(repos: tuple[Neo4jProductRep
 
 def test_scope_query_starts_from_the_class_code_index(repos: tuple[Neo4jProductRepo, InMemoryProductRepo]) -> None:
     ops = profile(repos[0].client, q.SEARCH_CANDIDATES_SCOPE, class_codes=list(BOLT_FAMILY), limit=10)
-    assert any(op.startswith("NodeUniqueIndexSeek") and "pc:Class(code)" in details for op, details in ops), ops
+    # 플래너가 통계에 따라 고유 인덱스 탐색(NodeUniqueIndexSeek)이나 인덱스 훑기(NodeIndexScan)를 고른다. 둘 다 :Class(code) 인덱스에서 시작하고
+    # 레이블 전체 훑기(NodeByLabelScan·AllNodesScan)가 아니라는 것이 이 시험의 뜻이다
+    assert any(op.startswith(("NodeUniqueIndexSeek", "NodeIndexScan")) and "pc:Class(code)" in details for op, details in ops), ops
     assert no_scan(ops), ops
 
 
