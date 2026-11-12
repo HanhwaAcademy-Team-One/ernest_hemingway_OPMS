@@ -4,7 +4,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { getAgentStats } from '../../api/client';
 import { ErrorBanner, Icon, asError, type ShownError } from '../../components/ui';
 import type { AgentCurrentStats, AgentStatsView, AgentTrendPoint } from '../../contract.gen';
-import { PANEL, PANEL_HEAD, PANEL_TITLE, Segment } from './panelStyle';
+import { CHART_TITLE, FIGURE, LEGEND, PANEL, PANEL_HEAD, PANEL_TITLE, Segment } from './panelStyle';
 
 type Unit = 'weekly' | 'monthly';
 
@@ -61,11 +61,11 @@ function TrendChart({ points, unit }: { points: AgentTrendPoint[]; unit: Unit })
       <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} role="group" aria-label="기간별 자동 승인 비율 선그래프" className="block w-full h-auto overflow-visible">
         {TICKS.map((v) => (
           <g key={v}>
-            <line x1={LEFT} x2={RIGHT} y1={yAt(v)} y2={yAt(v)} strokeWidth={1} strokeDasharray="2 3" className="stroke-outline-variant" />
-            <text x={LEFT - 8} y={yAt(v) + 3} textAnchor="end" className="fill-outline" style={{ fontSize: 10 }}>{v}%</text>
+            <line x1={LEFT} x2={RIGHT} y1={yAt(v)} y2={yAt(v)} strokeWidth={1} strokeDasharray={v === 0 ? undefined : "3 4"} className={v === 0 ? "stroke-slate-line" : "stroke-outline-variant/70"} />
+            <text x={LEFT - 8} y={yAt(v) + 4} textAnchor="end" className="fill-outline font-body-sm tabular-nums" style={{ fontSize: 11 }}>{v}%</text>
           </g>
         ))}
-        {points.map((p, i) => <text key={p.period_start} x={xAt(i)} y={BOTTOM + 18} textAnchor="middle" className="fill-outline" style={{ fontSize: 10 }}>{periodLabel(p.period_start, unit)}</text>)}
+        {points.map((p, i) => <text key={p.period_start} x={xAt(i)} y={BOTTOM + 18} textAnchor="middle" className="fill-outline font-body-sm tabular-nums" style={{ fontSize: 11 }}>{periodLabel(p.period_start, unit)}</text>)}
         {tip && <line x1={xAt(tip.i)} x2={xAt(tip.i)} y1={TOP} y2={BOTTOM} strokeWidth={1} className="stroke-outline" />}
         {runs.map((run) => {
           const first = run[0] as Segmented;
@@ -84,7 +84,7 @@ function TrendChart({ points, unit }: { points: AgentTrendPoint[]; unit: Unit })
           return (
             <g key={p.period_start}>
               <circle cx={place.x} cy={place.y} r={3.5} strokeWidth={2} className="fill-surface-container-lowest stroke-primary-container" />
-              <text x={place.x} y={place.y - 10} textAnchor="middle" className="fill-on-surface" style={{ fontSize: 10 }}>{percent(p.auto_approval_rate)}</text>
+              <text x={place.x} y={place.y - 10} textAnchor="middle" className="fill-on-surface font-body-sm tabular-nums" style={{ fontSize: 11, fontWeight: 600 }}>{percent(p.auto_approval_rate)}</text>
             </g>
           );
         })}
@@ -100,7 +100,7 @@ function TrendChart({ points, unit }: { points: AgentTrendPoint[]; unit: Unit })
         <div role="tooltip" className="pointer-events-none absolute z-10 px-space-sm py-space-xs rounded-xl bg-on-surface text-on-primary shadow-float font-body-sm text-body-sm whitespace-nowrap"
           style={{ left: tip.x, top: tip.y }}>
           <div>{name(shown)}</div>
-          <div>자동 승인 <b>{shown.auto_approval_rate === null ? '-' : percent(shown.auto_approval_rate)}</b></div>
+          <div>자동 승인 <b className="font-label-md tabular-nums">{shown.auto_approval_rate === null ? '-' : percent(shown.auto_approval_rate)}</b></div>
           <div>에이전트 승인 {shown.agent_approved} / 판정 {shown.judged}건</div>
         </div>
       )}
@@ -114,14 +114,14 @@ function Stack({ title, items }: { title: string; items: StackItem[] }) {
   const all = items.reduce((s, [, n]) => s + n, 0);
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="font-label-md text-label-md text-on-surface-variant">{title}</span>
-      <div className="flex h-3 rounded-full overflow-hidden bg-panel-head" aria-hidden="true">
+      <span className={CHART_TITLE}>{title}</span>
+      <div className="flex h-3 rounded-full overflow-hidden bg-panel-head gap-px" aria-hidden="true">
         {items.filter(([, n]) => n > 0).map(([label, n, bar]) => <span key={label} title={`${label} ${n}건`} className={`block h-full ${bar}`} style={{ width: `${(n / all) * 100}%` }} />)}
       </div>
-      <ul className="m-0 p-0 list-none flex flex-wrap gap-x-3.5 gap-y-1 font-label-sm text-label-sm text-on-surface-variant">
+      <ul className={LEGEND}>
         {items.map(([label, n, bar]) => (
           <li key={label} className="inline-flex items-center gap-1.5">
-            <i className={`inline-block w-[9px] h-[9px] rounded-lg ${bar}`} />{label} <b className="font-medium text-on-surface">{n}</b>
+            <i className={`inline-block w-2.5 h-2.5 rounded-full ${bar}`} />{label} <b className={FIGURE}>{n}</b>
           </li>
         ))}
       </ul>
@@ -132,9 +132,9 @@ function Stack({ title, items }: { title: string; items: StackItem[] }) {
 function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
     <div className="flex flex-col gap-0.5 min-w-0 px-3.5 py-3 rounded-xl bg-panel-head">
-      <span className="font-label-md text-label-md text-on-surface-variant">{label}</span>
+      <span className="font-body-md text-body-md text-on-surface-variant">{label}</span>
       <span className="font-headline-lg text-headline-lg text-on-surface tabular-nums">{value}</span>
-      <span className="font-label-sm text-label-sm text-outline">{sub}</span>
+      <span className="font-body-sm text-body-sm text-outline">{sub}</span>
     </div>
   );
 }
@@ -178,7 +178,7 @@ export default function AgentPanels({ refreshKey }: { refreshKey: number }) {
         <div className="p-space-md flex flex-col gap-space-md">
           <ErrorBanner error={error} />
           {data && (<>
-            <span className="inline-flex items-center gap-1.5 font-label-sm text-label-sm text-on-surface-variant">
+            <span className="inline-flex items-center gap-1.5 font-body-sm text-body-sm text-on-surface-variant">
               <i className="inline-block w-3.5 border-t-[2.5px] border-primary-container" />자동 승인 비율
             </span>
             <TrendChart points={data[unit]} unit={unit} />

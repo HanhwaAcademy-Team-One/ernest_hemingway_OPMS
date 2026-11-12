@@ -142,7 +142,7 @@ export default function ForceCanvas<N extends ForceNode, L extends ForceLink>({
 /** 그래프 위에 띄우는 범례·체크박스 한 칸 */
 export function GraphPill({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full border border-glass-edge bg-white/85 shadow-hl font-label-sm text-label-sm text-on-surface pointer-events-auto">
+    <span className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full border border-glass-edge bg-white/85 shadow-hl font-body-sm text-body-sm text-on-surface pointer-events-auto">
       {children}
     </span>
   );
