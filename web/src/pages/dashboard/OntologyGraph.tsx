@@ -80,7 +80,7 @@ function NodeMark({ n, fontSize, selected, dim, onPick }: { n: GraphNode; fontSi
 }
 
 const Chip = ({ children, onClick }: { children: ReactNode; onClick?: () => void }) => {
-  const cls = 'inline-flex items-center px-space-xs py-0.5 rounded-lg bg-panel-head font-label-sm text-label-sm text-on-surface';
+  const cls = 'inline-flex items-center px-space-xs py-0.5 rounded-lg bg-panel-head font-body-sm text-body-sm text-on-surface';
   return onClick ? <button type="button" onClick={onClick} className={`${cls} hover:bg-surface-container`}>{children}</button> : <span className={cls}>{children}</span>;
 };
 

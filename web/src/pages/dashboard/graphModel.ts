@@ -28,9 +28,10 @@ const NODE_R = 22; // 모든 노드의 반지름
 
 export type LiveSimulation = Live<GraphNode>;
 
-/** 이 그래프의 힘의 세기 */
+/** 이 그래프의 힘의 세기. 반발력(charge)이 약하면 클래스·속성 원이 한가운데 뭉쳐 겹쳐 보이므로 크게 둔다(-260 → -1500, 화면 맞춤의 최소 배율 0.3 안에 드는 값).
+ *  distance·strength는 그대로라 이어진 원끼리는 같은 거리를 지키고, 이어지지 않은 덩어리만 더 벌어진다 */
 export const GRAPH_TUNING: ForceTuning<GraphLink> = {
-  charge: -260, collidePad: 6, center: true,
+  charge: -1500, collidePad: 12, center: true,
   distance: (l) => (l.kind === 'subclass' ? 90 : 80),
   strength: (l) => (l.kind === 'subclass' ? 0.7 : 0.15)
 };
