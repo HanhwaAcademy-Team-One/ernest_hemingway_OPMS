@@ -83,7 +83,7 @@ export default function DashboardPage() {
   return (
     <div className="page-fill flex flex-col w-full gap-space-md pb-space-xl md:pb-0">
       <PageHeader title="대시보드">
-        {counts && <span className="font-body-sm text-body-sm text-outline tabular-nums">마지막 갱신 {formatDate(counts.counted_at)}</span>}
+        {counts && <span className="font-label-sm text-label-sm text-outline">마지막 갱신 {formatDate(counts.counted_at)}</span>}
         <button type="button" onClick={refresh} className={btnClass('soft')}>
           <Icon name="sync" size={16} className="text-primary" /><span>새로고침</span>
         </button>

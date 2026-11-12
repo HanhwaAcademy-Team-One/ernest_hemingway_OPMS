@@ -253,11 +253,5 @@ The geometric vocabulary prioritizes mechanical precision with compact, function
 - **Corners**: 2px(`rounded`) 모서리는 쓰지 않는다. 필터·보기 전환 묶음은 알약(`rounded-full`, 선택 `bg-primary-container`, 안 고른 칸 `bg-panel-head`), 단추·입력창·선택 상자·목록 항목·아이콘 단추는 `rounded-xl`(8px), 24px 이하 아이콘 단추는 `rounded-lg`(4px). 알림·안내 상자와 정보 칸도 `rounded-xl`, 작은 글자 칩은 `rounded-lg`. 처리 단계 막대 조각·글자 링크 초점 테두리·원문 글자 줄 강조만 `rounded-sm`을 쓴다.
 - **Chatbot**: 데스크톱 창은 유리(`bg-glass` + blur, `rounded-glass` 18px, `shadow-float`), 머리·입력 줄은 `bg-white/40`. 모바일 전체 화면은 글이 비치지 않게 불투명(`bg-surface-container-lowest`)으로 둔다. 말풍선·답 상자 모서리 `rounded-full`(12px), 질문 말풍선 `bg-primary-container`. 런처는 `bg-primary-container` 원 + `border-white/40` + `shadow-fab`.
 - 모바일(768px 미만)은 사이드바를 드로어로 열고 가장자리에서 띄우지 않는다.
-- **Charts (대시보드 그래프, 2026-11)**: 칸 공통 모양은 `pages/dashboard/panelStyle.tsx`가 정한다.
-  - **글꼴**: 한글 이름·설명·범례·축 글자는 Inter(`font-body-*`, 다른 화면의 탭·표와 같다). 숫자·코드만 JetBrains Mono(`font-label-md`, `tabular-nums`). 모노체에 한글을 쓰면 자간이 붙어 글자가 벌어져 보인다.
-  - **머리 줄**: 칸 머리는 `min-h-[52px]`로 같다(기간 탭이 있는 칸과 없는 칸이 나란해도 구분선이 맞는다).
-  - **도넛**: 고리 14px(올리면 18px)·조각 사이 틈 2.5, 중앙 숫자는 Inter 28 700, 아래에 막대 그래프와 같은 범례(점 + 이름 + 값).
-  - **막대·선**: 막대 높이 12px `rounded-full`·트랙 `bg-panel-head`·조각 사이 1px 틈, 선 그래프 격자는 `stroke-outline-variant/70` 점선(0% 기준선만 실선), 색은 의미 토큰(`status-*`)과 `primary-container`만 쓴다.
-  - **힘 그래프**: 반발력(`GRAPH_TUNING.charge`)을 크게(-1500) 두어 원이 한가운데 뭉치지 않게 한다. 화면 맞춤의 최소 배율(0.3) 안에 들어야 하므로 더 키우면 가장자리가 잘린다.
 - **Fill screen (처리 현황)**: 데스크톱에서 표 패널이 화면 아래(사이드바 아래 끝)까지 채우고, 표 행만 패널 안에서 스크롤한다(`.page-fill`). 화면 제목·보기 탭·필터·표 머리(sticky)·쪽 이동은 그 자리에 있다. 쪽 이동 줄은 챗봇 런처에 가리지 않게 오른쪽을 비운다(`md:pr-24`).
 
