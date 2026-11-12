@@ -155,7 +155,8 @@ def graph_rows(compiled: CompiledOntology) -> dict[str, list[dict[str, Any]]]:
         "classes": [{"code": c, "label_ko": v.label.get("ko"), "label_en": v.label.get("en"), "definition": v.definition,
                      "leaf": v.leaf, "family_root": v.family_root} for c, v in classes.items()],
         "properties": [{"key": k, "label_ko": v.label.get("ko"), "label_en": v.label.get("en"), "datatype": v.datatype,
-                        "canonical_unit": v.canonical_unit, "pattern": v.pattern} for k, v in props.items()],
+                        "canonical_unit": v.canonical_unit, "pattern": v.pattern, "definition": v.definition}
+                       for k, v in props.items()],
         "schemes": [{"code": s} for s in sorted({c.scheme for c in concepts.values()})],
         "concepts": [{"code": c, "pref_label": v.pref_label, "selectable": v.selectable, "is_none": v.is_none}
                      for c, v in concepts.items()],

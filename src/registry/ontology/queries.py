@@ -55,7 +55,7 @@ UPSERT_PROPERTIES = """
 UNWIND $rows AS row
 MERGE (n:Property {key: row.key})
 SET n.label_ko = row.label_ko, n.label_en = row.label_en, n.datatype = row.datatype,
-    n.canonical_unit = row.canonical_unit, n.pattern = row.pattern
+    n.canonical_unit = row.canonical_unit, n.pattern = row.pattern, n.definition = row.definition
 """
 DELETE_STALE_PROPERTIES = "MATCH (n:Property) WHERE NOT n.key IN $keys DETACH DELETE n"
 

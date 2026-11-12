@@ -146,3 +146,15 @@ property,headType,Head style,en
 concept,Hex,6각 머리,ko
 concept,Socket,렌치 머리,ko
 concept,Socket,Socket head,en
+concept,NickelPlated,Ni plating,en
+concept,NickelPlated,Nickel plated,en
+concept,NickelPlated,니켈 도금,ko
+concept,BlackOxide,Black oxide,en
+concept,BlackOxide,흑색 산화,ko
+concept,BlackOxide,블랙옥사이드,ko
+concept,Dacromet,Dacromet,en
+concept,Dacromet,달크로,ko
+concept,Anodized,Anodizing,en
+concept,Anodized,아노다이즈,ko
+concept,Passivated,Passivation,en
+concept,Passivated,부동태 처리,ko

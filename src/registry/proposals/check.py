@@ -135,7 +135,7 @@ def source_of(compiled: CompiledOntology) -> SourceFiles:
                                     assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                                     value_patterns=[ValuePattern(**vp) for vp in p.value_patterns],
                                     lookup=LookupSpec(**p.lookup.model_dump()) if p.lookup else None,
-                                    omitted_default=p.omitted_default)
+                                    omitted_default=p.omitted_default, definition=p.definition)
                   for key, p in compiled.properties.items()}
     constraints = {code: {prop: ConstraintSpec(**d) for prop, d in c.declared.items()}
                    for code, c in compiled.classes.items() if c.declared}

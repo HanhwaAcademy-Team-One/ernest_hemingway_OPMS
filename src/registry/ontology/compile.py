@@ -454,7 +454,7 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
                 assume_unit=p.assume_unit, scheme=p.scheme, pattern=p.pattern,
                 value_patterns=[vp.model_dump() for vp in p.value_patterns],
                 terms=_norm_set([key, p.label.ko, p.label.en, *prop_texts.get(key, [])]),
-                lookup=_compiled_lookup(p.lookup), omitted_default=p.omitted_default,
+                lookup=_compiled_lookup(p.lookup), omitted_default=p.omitted_default, definition=p.definition,
             ) for key, p in sorted(src.properties.items())
         },
         "concepts": {

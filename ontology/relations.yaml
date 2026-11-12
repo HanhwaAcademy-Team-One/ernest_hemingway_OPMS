@@ -18,3 +18,7 @@ relations:
         to: Washer
         match: [threadSize]             # 와셔는 나사가 없어 피치를 비교하지 않는다(호칭 M8용 = M8)
         prefer: [material, surfaceTreatment]
+      - from: Nut
+        to: Washer
+        match: [threadSize]             # 너트도 와셔의 호칭(M8용)과 나사 규격이 같으면 맞는다. rules.yaml의 nut_washer와 같은 기준
+        prefer: [material, surfaceTreatment]
