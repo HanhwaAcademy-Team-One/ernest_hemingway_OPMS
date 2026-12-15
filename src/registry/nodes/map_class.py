@@ -12,6 +12,7 @@ LLM이 낸 confidence 같은 숫자는 쓰지 않는다(스키마에 없다).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from langgraph.runtime import Runtime
@@ -49,6 +50,16 @@ def score(cfg: MappingSettings, direct: bool, distinguishing_ok: bool, competing
     return round(value, w.round_digits)
 
 
+_KEY_HEAD = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def evidence_key(prop_key: str) -> str:
+    """LLM이 구분 근거의 속성 키에 라벨을 붙여 낸 경우('socketSize(육각구멍 크기)')의 키 부분. 키로 시작하지 않으면 그대로 둔다.
+    판정은 키가 구분 속성과 같고 인용이 원문에 있을 때만 근거로 쓰므로, 라벨을 떼는 것만으로 근거가 느슨해지지 않는다."""
+    head = _KEY_HEAD.match(prop_key.strip())
+    return head.group() if head else prop_key
+
+
 def own_only_blocks(state: PipelineState) -> list[Block]:
     """표기 신호(후보 정렬·직접 표기·형제 근거)를 볼 블록. 모든 후보가 함께 읽는 공통 블록은 뺀다(CR-012 M7)."""
     common = set(state.get("common_block_ids") or [])
@@ -68,8 +79,8 @@ def postprocess(snapshot: CompiledOntology, blocks: list[Block], candidates: lis
         return {"class_code": None, "class_confidence": 0.0, "class_signals": signals}
     leaf = next(c for c in snapshot.leaf_classes() if c["class_code"] == chosen)
     distinguishing = list(leaf["distinguishing"])
-    found = {d.prop_key for d in out.distinguishing_found  # ②·③
-             if d.prop_key in distinguishing and in_block(by_id, d.quote.block_id, d.quote.quote)}
+    found = {key for d in out.distinguishing_found  # ②·③
+             if (key := evidence_key(d.prop_key)) in distinguishing and in_block(by_id, d.quote.block_id, d.quote.quote)}
     distinguishing_ok = all(p in found for p in distinguishing)
     direct = any(term_in_text(t, b["text"]) for t in leaf["terms"] for b in own)  # ⑤
     sibling_evidence = [p for p in snapshot.sibling_markers(chosen) if snapshot.property_seen(p, own)]

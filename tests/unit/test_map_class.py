@@ -30,11 +30,11 @@ def block(text: str, block_id: str = "b1") -> Block:
 
 
 def output(class_code: str | None, *, quotes: list[tuple[str, str]] = (), flange: tuple[str, str] | None = None,
-           competing: list[str] = ()) -> ClassMappingOutput:
+           competing: list[str] = (), key: str = "flangeDiameter") -> ClassMappingOutput:
     return ClassMappingOutput(
         evidence=[Quote(block_id=b, quote=q) for b, q in quotes], value_evidence=[], reason="테스트", states_part_values=True,
         class_code=class_code,
-        distinguishing_found=[DistinguishingEvidence(prop_key="flangeDiameter", quote=Quote(block_id=flange[0], quote=flange[1]))]
+        distinguishing_found=[DistinguishingEvidence(prop_key=key, quote=Quote(block_id=flange[0], quote=flange[1]))]
         if flange else [], competing=list(competing))
 
 
@@ -102,6 +102,19 @@ def test_flange_quote_not_in_source_is_dropped(ctx: RegistryContext) -> None:
     bad, _ = run(ctx, spec04_blocks(ctx), output("HexFlangeBolt", flange=("b6", "플랜지 지름: 21 mm")))
     wrong_block, _ = run(ctx, spec04_blocks(ctx), output("HexFlangeBolt", flange=("b2", "플랜지 지름: 17 mm")))
     assert good["class_confidence"] > bad["class_confidence"] == wrong_block["class_confidence"] == 0.6
+
+
+@pytest.mark.parametrize("key", ["flangeDiameter(플랜지 지름)", " flangeDiameter ", "flangeDiameter: 플랜지 지름"])
+def test_label_after_the_distinguishing_key_still_counts(ctx: RegistryContext, key: str) -> None:
+    """LLM이 속성 키에 라벨을 붙여 내도(실제 호출에서 12번 중 1번) 키와 원문 인용이 맞으면 구분 근거다."""
+    result, _ = run(ctx, spec04_blocks(ctx), output("HexFlangeBolt", flange=("b6", "플랜지 지름: 17 mm"), key=key))
+    assert result["class_signals"]["distinguishing_ok"] is True and result["class_confidence"] == 0.9
+
+
+@pytest.mark.parametrize("key", ["플랜지 지름", "flangeDiameterX", "length(길이)", ""])
+def test_other_keys_are_not_distinguishing_evidence(ctx: RegistryContext, key: str) -> None:
+    result, _ = run(ctx, spec04_blocks(ctx), output("HexFlangeBolt", flange=("b6", "플랜지 지름: 17 mm"), key=key))
+    assert result["class_signals"]["distinguishing_ok"] is False and result["class_confidence"] == 0.6
 
 
 def test_hexbolt_with_flange_marker_has_sibling_evidence(ctx: RegistryContext) -> None:

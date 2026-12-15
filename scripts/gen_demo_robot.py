@@ -1,10 +1,11 @@
 """로봇(HCR-12A) 체결부품 시연 데이터를 만든다(PDM에서 CAD를 불러온 뒤 OPMS에 등록하고, 다시 PDM 품목과 맞춰 보는 시연).
 
-만드는 파일(data/samples/robot):
+만드는 파일(data/samples/robot). 등록할 사양서(R01·R02·R05·R06)는 올리면 분류·추출·등록까지 끝나도록 필요한 값을 모두 담는다:
 - R01 소켓 헤드 캡 볼트 사양서(csv): OPMS에 올려 등록할 부품 5개
-- R02 로봇 설치 체결부품 사양서(xlsx): 볼트·와셔. 값은 매뉴얼 3.3·3.6에서 왔다
+- R02 로봇 설치 체결부품 사양서(xlsx): 볼트 5개와 평와셔 1개를 한 표(시트 하나)에 둔다. 값은 매뉴얼 3.3·3.6에서 왔다
+- R05·R06 PDM CAD 가져오기 사양서(csv): PDM이 CAD에서 읽은 볼트를 OPMS에 올려 중복 판정(같음·후보)을 보는 입력. R06은 스테인리스 1개가 더 있다
+참고 자료(reference/, 부품 사양서가 아니라 올려도 분류할 부품이 없다):
 - R03 HCR-12A CAD BOM(csv): STEP 조립 구조에서 읽은 구조와 수량(PDM이 CAD를 불러온 모습)
-- R05·R06 PDM CAD 가져오기 사양서(csv): PDM이 CAD에서 읽은 볼트를 OPMS에 올려 중복 판정(같음·후보)을 보는 입력. R05는 재질·표면처리가 빈 가져온 직후, R06은 설계자가 입력한 뒤
 - R04 예상 매칭 표(csv): CAD 볼트가 등록된 부품과 같음·후보·미매칭이 되는 경우. OPMS의 실제 유사도 함수(similarity.py)로 계산한다
 
 값의 출처: 규격·길이는 CAD·매뉴얼에서 읽었고, 재질·표면처리·강도 등급·육각구멍 크기는 CAD·매뉴얼에 없어 시연용으로 채웠다(각 파일의 '값 출처' 칸).
@@ -64,6 +65,7 @@ BOM_12A: list[tuple[int, str, str, str, int]] = [
     (2, "HCR12A_TOOL_IO_ASSY_R1_ASM", "HCR_TOOL_IO_CON_ECAT", "S", 1),
     (2, "HCR12A_TOOL_IO_ASSY_R1_ASM", "HCR_TOOL_IO_CON_GPIO", "S", 2),
 ]
+REFERENCE_DIR = "reference"  # 부품 사양서가 아닌 참고 자료(R03 BOM, R04 예상표). 올려도 분류할 부품이 없어 등록 대상이 아니다
 KIND = {"A": "조립품", "P": "부품", "S": "규격품"}
 PROP_KO = {"threadSize": "나사 규격", "pitch": "피치", "length": "길이", "material": "재질", "surfaceTreatment": "표면처리"}
 # CAD 이름에서 읽은 볼트 규격·길이(길이가 이름에 없으면 None). 피치는 ISO 보통 나사 값(OPMS 피치 표와 같다)
@@ -89,7 +91,7 @@ R02_BOLTS = [
     ("M8", 1.25, 15, "SCM435", "아연도금", "10.9", "HCR-5A 로봇 고정", "45"),
     ("M12", 1.75, 25, "SCM435", "아연도금", "10.9", "HCR-12A 로봇 고정", "140"),
     ("M14", 2.0, 45, "SS400", "아연도금", "8.8", "컨트롤러 고정(45mm 이상)", ""),
-    ("M6", 1.0, None, "SS400", "아연도금", "8.8", "툴 고정(길이는 툴에 따라 다르다)", ""),
+    ("M6", 1.0, 16, "SS400", "아연도금", "8.8", "툴 고정(시연용 길이 16 가정, 실제는 툴에 따라 다르다)", ""),
 ]
 R02_WASHER = ("M14", 15.0, 28.0, 2.5, "SS400", "아연도금", "컨트롤러 고정용 평 와셔(M14 볼트와 조합)")
 
@@ -111,19 +113,19 @@ def make_r01(out: Path) -> None:
 
 
 def make_r02(out: Path) -> None:
+    """볼트 5개와 와셔 1개를 표 하나(시트 하나)에 둔다. 와셔를 다른 시트에 두면 데이터 행이 하나뿐인 표라 후보로 나뉘지 않고
+    볼트 후보 모두의 공통 블록이 돼 분류가 '두 부품이 섞였다'며 멈춘다(split/rules.py의 MIN_TABLE_ROWS). 칸이 비는 곳은 비워 둔다."""
     wb = Workbook()
     ws = wb.active
-    ws.title = "볼트"
+    ws.title = "체결부품"
     ws.append(["문서명", "HCR 로봇 설치 체결부품 사양서(시연용)"])
-    ws.append(["품명", "규격", "피치", "길이(mm)", "재질", "표면처리", "강도 등급", "용도", "체결 토크(Nm)", "값 출처"])
+    ws.append(["품명", "규격", "피치", "길이(mm)", "재질", "표면처리", "강도 등급", "내경(mm)", "외경(mm)", "두께(mm)", "용도", "체결 토크(Nm)", "값 출처"])
     for size, pitch, length, mat, surf, grade, use, torque in R02_BOLTS:
-        ws.append(["육각볼트", size, pitch, length, mat, surf, grade, use, torque or None,
+        ws.append(["육각볼트", size, pitch, length, mat, surf, grade, None, None, None, use, torque or None,
                    "규격·길이·토크: 매뉴얼 3.3·3.6 / 재질·표면처리·강도 등급·머리 모양: 시연용 가정"])
-    w2 = wb.create_sheet("와셔")
-    w2.append(["문서명", "HCR 컨트롤러 고정용 와셔(시연용)"])
-    w2.append(["품명", "규격", "내경(mm)", "외경(mm)", "두께(mm)", "재질", "표면처리", "용도", "값 출처"])
     size, inner, outer, thick, mat, surf, use = R02_WASHER
-    w2.append(["평와셔", size, inner, outer, thick, mat, surf, use, "규격: 매뉴얼 3.6 / 치수·재질·표면처리: 시연용(ISO 7089 관례 값)"])
+    ws.append(["평와셔", size, None, None, mat, surf, None, inner, outer, thick, use, None,
+               "규격: 매뉴얼 3.6 / 치수·재질·표면처리: 시연용(ISO 7089 관례 값)"])
     wb.save(out / "R02_hcr_mounting_hardware.xlsx")
 
 
@@ -142,21 +144,28 @@ def make_r03(out: Path) -> None:
 
 def make_r05_r06(out: Path) -> None:
     """PDM이 CAD에서 읽은 볼트를 사양서 표로 내보낸 모습. OPMS에 올리면 기존 중복 판정 화면이 같음·후보를 보여 준다."""
-    head = ["NO", "CAD 부품명", "품명", "규격", "길이(mm)", "재질", "표면처리", "비고"]
+    # 분류·등록에 필요한 값을 모두 담는다. 구분 속성(육각구멍 크기)이 없으면 분류 신뢰도가 상한(0.6)에 걸려 분류 확인에서 멈추고,
+    # 강도 등급·재질·표면처리는 필수라 비어 있으면 등록하지 못한다. 육각구멍 크기는 KS B 1003(ISO 4762)의 규격별 값이다
+    head = ["NO", "CAD 부품명", "품명", "규격", "길이(mm)", "재질", "표면처리", "강도 등급", "육각구멍 크기(mm)", "비고"]
     names = ["BOLT-M3X8", "BOLT-M3X15", "BOLT-M4", "BOLT-M4X15", "BOLT-M4X25"]
+    socket = {"M3": 2.5, "M4": 3.0}
+    # CAD 이름에 길이가 없는 BOLT-M4는 접지 연결 M4×10(매뉴얼 3.3)으로 입력했다고 본다(시연용). 길이는 필수라 비워 둘 수 없다
+    lengths = {"BOLT-M4": 10}
 
-    def rows(material: str, surface: str, note: str) -> list[list[object]]:
+    def rows(material: str, surface: str, grade: str, note: str, note_m4: str) -> list[list[object]]:
         body: list[list[object]] = []
         for n, name in enumerate(names, 1):
             size, _pitch, length = CAD_BOLT[name]
-            body.append([n, name, "육각구멍붙이볼트", size, "" if length is None else int(length), material, surface, note])
+            length_cell = int(length) if length is not None else lengths[name]
+            body.append([n, name, "육각구멍붙이볼트", size, length_cell, material, surface, grade, socket[size], note_m4 if name in lengths else note])
         return body
 
-    r05 = [["문서명", "PDM CAD 가져오기: HCR-12A 볼트(재질·표면처리 값 미입력, 시연용)"], ["작성일", "2026-11-11"], head, *rows("", "", "")]
+    r05 = [["문서명", "PDM CAD 가져오기: HCR-12A 볼트(시연용)"], ["작성일", "2026-11-11"], head,
+           *rows("SCM435", "아연도금", "12.9", "PDM이 CAD에서 가져옴(시연용)", "접지 연결용 M4×10, PDM이 CAD에서 가져옴(시연용)")]
     write_csv(out / "R05_pdm_cad_import_hcr12a_bolts.csv", r05)
-    r06 = [["문서명", "PDM 입력 후: HCR-12A 볼트(재질·표면처리 입력, 시연용)"], ["작성일", "2026-11-11"], head,
-           *rows("SCM435", "아연도금", "설계자가 PDM에서 입력(시연용)")]
-    r06.append([6, "BOLT-M4X15", "육각구멍붙이볼트", "M4", 15, "SUS304", "무처리", "스테인리스로 입력한 경우(시연용)"])
+    r06 = [["문서명", "PDM 입력 후: HCR-12A 볼트(설계자 확인, 시연용)"], ["작성일", "2026-11-11"], head,
+           *rows("SCM435", "아연도금", "12.9", "설계자가 PDM에서 확인(시연용)", "접지 연결용 M4×10, 설계자가 PDM에서 확인(시연용)")]
+    r06.append([6, "BOLT-M4X15", "육각구멍붙이볼트", "M4", 15, "SUS304", "무처리", "A2-70", 3.0, "스테인리스로 입력한 경우(시연용)"])
     write_csv(out / "R06_pdm_after_input_hcr12a_bolts.csv", r06)
 
 
@@ -209,12 +218,14 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("data/samples/robot"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    reference = args.out / REFERENCE_DIR
+    reference.mkdir(parents=True, exist_ok=True)
     make_r01(args.out)
     make_r02(args.out)
-    make_r03(args.out)
     make_r05_r06(args.out)
-    rows = make_r04(args.out, args.ontology)
-    print(f"R01~R04 생성: {args.out} (R04 {len(rows) - 1}행)")
+    make_r03(reference)
+    rows = make_r04(reference, args.ontology)
+    print(f"R01~R06 생성: {args.out} (R03·R04는 {REFERENCE_DIR}/, R04 {len(rows) - 1}행)")
 
 
 if __name__ == "__main__":
