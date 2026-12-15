@@ -25,3 +25,6 @@ ontology/.proposal.lock
 
 # 로그인 계정 파일(KAN-124, registry auth). 비밀번호 해시가 들어 있다
 data/auth/
+
+# 포트 충돌 때 쓰는 임시 로컬 vite 설정. 커밋하지 않는다
+web/vite.local.config.ts
