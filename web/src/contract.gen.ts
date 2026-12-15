@@ -68,6 +68,11 @@ export interface ReviewDecisionIn {
   link_to?: string | null;
   accept_conflicts?: boolean;
   confirm_doc_supplier_part_no?: boolean;
+  confirm_doc_supplier?: boolean;
+  accept_price_change?: boolean;
+  quote_edits?: {
+    [k: string]: string | number | null;
+  };
   review_round?: number;
   comment?: string;
 }
@@ -85,12 +90,18 @@ export interface DraftEditsIn {
   review_round: number;
 }
 /**
+ * A-12. 저장분(A-05)이 있으면 함께 반영한다. 견적 값(quote_edits)은 저장 없이 이 요청에 실어 보낸다(견적 값은 속성이 아니라 저장분 표가 없다).
+ * 저장분이 없어도 quote_edits가 있으면 반영한다. 기본값이 있어 옛 요청이 통과한다.
+ *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
  * via the `definition` "ApplyIn".
  */
 export interface ApplyIn {
   reviewer: string;
   review_round: number;
+  quote_edits?: {
+    [k: string]: string | number | null;
+  };
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -102,6 +113,8 @@ export interface ApproveIn {
   link_to?: string | null;
   accept_conflicts?: boolean;
   confirm_doc_supplier_part_no?: boolean;
+  confirm_doc_supplier?: boolean;
+  accept_price_change?: boolean;
   comment?: string;
 }
 /**
@@ -309,6 +322,8 @@ export interface ReviewPayload {
   duplicates: DuplicateView[];
   allowed_actions: ("approve" | "edit" | "set_class" | "reject")[];
   approve_blockers: string[];
+  supplier_unconfirmed: boolean;
+  quote: QuoteView | null;
 }
 /**
  * 매핑 결과. 클래스가 없으면(부품이 아닌 문서 등) code·label은 null, path는 빈 목록, confidence는 0.
@@ -435,6 +450,71 @@ export interface KeyValuePair {
   part: string | number | null;
 }
 /**
+ * 검토 화면의 '협력사·단가' 패널. 문서에 협력사·견적이 없으면 payload의 quote는 null이다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "QuoteView".
+ */
+export interface QuoteView {
+  supplier: QuoteSupplierView | null;
+  values: QuoteValueView[];
+  can_confirm_supplier: boolean;
+  price_conflict: PriceConflictView | null;
+  can_accept_price_change: boolean;
+}
+/**
+ * 단가를 저장할 협력사. 일치 여부·확인 필요 여부는 서버가 정한 값이다(마스터는 서버만 읽는다).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "QuoteSupplierView".
+ */
+export interface QuoteSupplierView {
+  code: string | null;
+  name: string | null;
+  source: ("input" | "document") | null;
+  doc_name: string | null;
+  raw_text: string | null;
+  block_id: string | null;
+  confidence: number;
+  matched: boolean;
+}
+/**
+ * 견적 값 하나(단가·통화·수량·금액). PropertyView의 견적용이다: 가격은 부품 속성이 아니라 속성 표에 넣지 않는다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "QuoteValueView".
+ */
+export interface QuoteValueView {
+  quote_key: "unit_price" | "currency" | "quantity" | "amount";
+  label: string;
+  datatype: "string" | "decimal" | "concept";
+  value: string | null;
+  raw_value: string | null;
+  candidates: string[] | null;
+  raw_text: string | null;
+  block_id: string | null;
+  presence: "stated" | "stated_none" | "not_found";
+  methods: ("llm" | "code" | "human")[];
+  confidence: number;
+  source: "extracted" | "override";
+  status: "ok" | "warning" | "error";
+  allowed: AllowedConcept[];
+}
+/**
+ * 직전 등록이 되돌아온 사유 price_conflict의 값. 기존 단가와 새 단가는 각자 통화로 따로 보인다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PriceConflictView".
+ */
+export interface PriceConflictView {
+  supplier: string;
+  part_no: string;
+  existing_unit_price: string;
+  existing_currency: string;
+  unit_price: string;
+  currency: string;
+}
+/**
  * A-04. 현재 라운드의 검토 payload + 문서 정보 + 저장된(반영 전) 수정.
  *
  * 온톨로지 제안 필드 넷은 읽을 때 운영 DB와 현재 스냅샷으로 만든다(저장되는 ReviewPayload는 그대로, E24).
@@ -458,6 +538,8 @@ export interface DraftView {
   duplicates: DuplicateView[];
   allowed_actions: ("approve" | "edit" | "set_class" | "reject")[];
   approve_blockers: string[];
+  supplier_unconfirmed: boolean;
+  quote: QuoteView | null;
   document: DocumentView;
   pending_edits: {
     [k: string]: string | number | null;
@@ -918,6 +1000,8 @@ export interface PartView {
   created_at: string;
   created_by_review: string | null;
   origin: "review" | "seed" | "import";
+  supplies: PartSupplyGroup[];
+  supplies_total: number;
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -953,6 +1037,28 @@ export interface PartDocumentRef {
   review_no: string;
   linked_at: string;
   source_kind: ("text" | "spreadsheet" | "pdf") | null;
+}
+/**
+ * 같은 통화의 협력사별 단가. 통화가 다르면 그룹을 나눈다(합산·환산 없음).
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSupplyGroup".
+ */
+export interface PartSupplyGroup {
+  currency: string;
+  currency_label: string;
+  rows: PartSupplyRow[];
+}
+/**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "PartSupplyRow".
+ */
+export interface PartSupplyRow {
+  supplier: string;
+  supplier_name: string;
+  unit_price: string;
+  source: "input" | "document";
+  review_id: string | null;
 }
 /**
  * A-10 표준 JSON. 라벨 없이 코드·값만.
@@ -1097,7 +1203,12 @@ export interface ReviewHistoryEntry {
   link_to: string | null;
   accept_conflicts: boolean;
   confirm_doc_supplier_part_no: boolean;
+  confirm_doc_supplier: boolean;
+  accept_price_change: boolean;
   edits: {
+    [k: string]: string | number | null;
+  };
+  quote_edits: {
     [k: string]: string | number | null;
   };
   discarded_edits: {
@@ -1363,6 +1474,8 @@ export interface OntologySchemaView {
   rules: SchemaRuleView[];
   units: SchemaUnitView[];
   terms: SchemaTermView[];
+  relations: SchemaRelationView[];
+  entities: SchemaEntityView[];
 }
 /**
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -1484,6 +1597,58 @@ export interface SchemaTermTargetView {
   code: string;
 }
 /**
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaRelationView".
+ */
+export interface SchemaRelationView {
+  code: string;
+  label: string;
+  label_en: string | null;
+  definition: string;
+  kind: "computed" | "stored";
+  symmetric: boolean;
+  terms: string[];
+  pairs: SchemaRelationPairView[];
+  attributes: SchemaRelationAttributeView[];
+}
+/**
+ * 관계 한 쌍. 저장형의 from_class는 개체(SchemaEntityView.code), 그 밖은 클래스 코드다. to_class의 하위 클래스가 물려받는다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaRelationPairView".
+ */
+export interface SchemaRelationPairView {
+  from_class: string;
+  to_class: string;
+  match: string[];
+  prefer: string[];
+}
+/**
+ * 저장형 관계가 가진 속성(예: SUPPLIES의 unitPrice·currency). 자료형·체계는 properties[prop]를 본다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaRelationAttributeView".
+ */
+export interface SchemaRelationAttributeView {
+  prop: string;
+  required: boolean;
+  min: number | null;
+  min_exclusive: number | null;
+  max: number | null;
+}
+/**
+ * 부품이 아닌 개체의 종류(협력사). 클래스가 아니라 클래스 목록에 없다.
+ *
+ * This interface was referenced by `RegistryApi`'s JSON-Schema
+ * via the `definition` "SchemaEntityView".
+ */
+export interface SchemaEntityView {
+  code: string;
+  label: string;
+  label_en: string | null;
+  definition: string;
+}
+/**
  * A-32. base → target 비교. 방향은 자유이고 같은 버전이면 변경이 없다(V12).
  *
  * This interface was referenced by `RegistryApi`'s JSON-Schema
@@ -1510,7 +1675,17 @@ export interface OntologyDiffView {
  * via the `definition` "OntologyDiffSectionCount".
  */
 export interface OntologyDiffSectionCount {
-  section: "class" | "property" | "concept" | "unit" | "rule" | "severity_defaults" | "version" | "term";
+  section:
+    | "class"
+    | "property"
+    | "concept"
+    | "unit"
+    | "rule"
+    | "relation"
+    | "entity"
+    | "severity_defaults"
+    | "version"
+    | "term";
   added: number;
   removed: number;
   changed: number;
@@ -1522,7 +1697,17 @@ export interface OntologyDiffSectionCount {
  * via the `definition` "OntologyChangeView".
  */
 export interface OntologyChangeView {
-  section: "class" | "property" | "concept" | "unit" | "rule" | "severity_defaults" | "version" | "term";
+  section:
+    | "class"
+    | "property"
+    | "concept"
+    | "unit"
+    | "rule"
+    | "relation"
+    | "entity"
+    | "severity_defaults"
+    | "version"
+    | "term";
   code: string | null;
   field: string | null;
   kind: "added" | "removed" | "changed";

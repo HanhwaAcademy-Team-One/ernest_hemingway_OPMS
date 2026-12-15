@@ -7,7 +7,8 @@
 - L4 정규화한 클래스 표기(코드·라벨·terms)가 서로 다른 두 클래스를 가리킨다
 - L5 엄격 모드(new_classes)에서 W4 조건에 걸리는 새 리프
 - L6 계열 루트(key_properties를 둔 클래스)의 blocking 속성 1개 이상·핵심 속성 2개 이상·blocking 속성은 루트에서 required
-- W1 어느 리프의 유효 속성도 아닌 속성, 어느 속성도 쓰지 않는 체계(개념형 속성의 scheme, 값 표의 열 체계, class_trait 규칙의 체계)
+- W1 어느 리프의 유효 속성도 아니고 저장형 관계의 속성도 아닌 속성, 어느 속성도 쓰지 않는 체계(개념형 속성의 scheme, 값 표의 열 체계,
+  class_trait 규칙의 체계)
 - W2 정의가 빈 클래스
 - W3 선택 가능한 하위가 하나도 없는 선택 불가 개념
 - W4 같은 부모의 리프끼리 own_distinguishing 집합이 같다(빈 집합 둘 이상 포함)
@@ -33,8 +34,8 @@ ERROR_CODES = frozenset({"L1", "L2", "L3", "L4", "L5", "L6"})
 WARNING_CODES = frozenset({"W1", "W2", "W3", "W4", "W5"})
 MIN_KEY_PROPERTIES = 2  # 점검 R-4: 계열 루트의 핵심 속성 최소 개수
 MIN_BLOCKING = 1  # 점검 R-4: 계열 루트의 blocking 속성 최소 개수
-_TARGET_PREFIX: dict[NameKind, str] = {"class": "Class", "property": "Property", "concept": "Concept",
-                                        "scheme": "Scheme", "rule": "Rule"}
+_TARGET_PREFIX: dict[NameKind, str] = {"class": "Class", "entity": "Entity", "property": "Property", "concept": "Concept",
+                                        "scheme": "Scheme", "rule": "Rule", "relation": "Relation"}
 
 
 @dataclass(frozen=True, order=True)
@@ -77,8 +78,8 @@ def lint(src: SourceFiles, built: CompiledOntology, *, new_classes: frozenset[st
 
 def _codes(built: CompiledOntology) -> dict[NameKind, Iterable[str]]:
     codes = codes_of(built)
-    return {"class": codes.classes, "property": codes.properties, "concept": codes.concepts, "scheme": codes.schemes,
-            "rule": built.rules}
+    return {"class": codes.classes, "entity": built.entities, "property": codes.properties, "concept": codes.concepts,
+            "scheme": codes.schemes, "rule": built.rules, "relation": built.relations}
 
 
 # ---------------------------------------------------------------- 오류
@@ -159,8 +160,9 @@ def _siblings(built: CompiledOntology, new_classes: frozenset[str]) -> Iterable[
 
 def _unused(_src: SourceFiles, built: CompiledOntology) -> Iterable[LintFinding]:
     used = {p for cls in built.classes.values() if cls.leaf for p in cls.properties}
+    used |= {p for rel in built.relations.values() for p in rel.attributes}  # 저장형 관계(SUPPLIES)의 속성(unitPrice·currency)
     for key in sorted(set(built.properties) - used):
-        yield LintFinding("W1", f"Property:{key}", "어느 리프의 유효 속성도 아니다")
+        yield LintFinding("W1", f"Property:{key}", "어느 리프의 유효 속성도 아니고 관계의 속성도 아니다")
     referenced = {p.scheme for p in built.properties.values() if p.scheme}
     referenced |= {p.lookup.scheme for p in built.properties.values() if p.lookup}  # 값 표의 열 체계(KAN-104)
     referenced |= rule_schemes(built)  # 분류의 기능·체결 방식을 선언하는 규칙(class_trait)이 쓰는 체계

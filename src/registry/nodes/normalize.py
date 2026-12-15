@@ -9,6 +9,7 @@
 값 표(lookup, KAN-104)가 있는 속성은 key 속성 다음에 처리한다. 원문에 값이 없으면 default 열의 값을 관례로 채우고(note만),
 원문이 열 이름('세목')이면 그 열에서 고른다(하나면 값, default 열이 아니면 inferred, 여럿이면 ambiguous). 규칙은 normalizing.apply_lookup.
 생략 관례값(omitted_default, KAN-126)이 있는 개념 속성은 원문에 값이 없으면 그 개념을 관례로 채운다(note만). 규칙은 normalizing.apply_omitted_default.
+견적 값(doc_quote·quote_overrides)은 같은 단계에서 quote로 정규화한다(규칙은 quote_rules, 가격은 속성이 아니라 normalized에 넣지 않는다).
 raw_value·raw_unit에는 정규화 전 값(LLM 또는 사람이 준 그대로)을 남기고 methods에 "code"를 더한다. 사람 값도 같은 규칙을 거친다.
 자료형별 순수 함수는 registry.normalizing에 있다(검색과 같은 규칙, CR-005 PS4). 이 노드는 병합·PropValue·이슈 변환만 한다.
 """
@@ -25,6 +26,7 @@ from registry.issues import make_issue
 from registry.normalizing import (Result, apply_lookup, apply_omitted_default, clean_text, is_null_token,
                                   normalize_concept, normalize_decimal, normalize_string)
 from registry.ontology.compiled import CompiledOntology
+from registry.quote_rules import normalize_quote
 from registry.state import Issue, PipelineState, PropValue
 
 
@@ -116,4 +118,6 @@ def normalize(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[s
         found[key] = [make_issue("normalize", code, key, message, data=data) for code, message, data in result.issues]
     normalized = {key: done[key] for key in merged}
     issues = [issue for key in merged for issue in found[key]]
-    return {"normalized": normalized, "issues_by_stage": {"normalize": issues}}
+    quote, quote_found = normalize_quote(state.get("doc_quote"), state.get("quote_overrides"), snapshot, cfg)
+    issues += [make_issue("normalize", code, (data or {}).get("quote_key"), message, data=data) for code, message, data in quote_found]
+    return {"normalized": normalized, "quote": quote, "issues_by_stage": {"normalize": issues}}

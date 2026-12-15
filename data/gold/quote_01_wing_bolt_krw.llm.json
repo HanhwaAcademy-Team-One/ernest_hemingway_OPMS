@@ -1,0 +1,149 @@
+{
+  "class_mapping": {
+    "evidence": [
+      {
+        "block_id": "b4",
+        "quote": "나비볼트"
+      }
+    ],
+    "value_evidence": [
+      {
+        "block_id": "b4",
+        "quote": "M8 X 35"
+      },
+      {
+        "block_id": "b4",
+        "quote": "SUS304"
+      },
+      {
+        "block_id": "b6",
+        "quote": "* 황색아연도금"
+      }
+    ],
+    "reason": "품명이 나비볼트다. 날개 폭은 적혀 있지 않지만 품명만으로 나비볼트다.",
+    "states_part_values": true,
+    "class_code": "WingBolt",
+    "distinguishing_found": [],
+    "competing": []
+  },
+  "extract": [
+    {
+      "props": [
+        {
+          "prop_key": "threadSize",
+          "presence": "stated",
+          "value": "M8",
+          "unit": null,
+          "raw_text": "M8 X 35",
+          "block_id": "b4",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "복합 표기에서 분해"
+        },
+        {
+          "prop_key": "length",
+          "presence": "stated",
+          "value": "35",
+          "unit": null,
+          "raw_text": "M8 X 35",
+          "block_id": "b4",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "복합 표기에서 분해"
+        },
+        {
+          "prop_key": "material",
+          "presence": "stated",
+          "value": "SUS304",
+          "unit": null,
+          "raw_text": "SUS304",
+          "block_id": "b4",
+          "confidence": 0.9,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "surfaceTreatment",
+          "presence": "stated",
+          "value": "황색아연도금",
+          "unit": null,
+          "raw_text": "* 황색아연도금",
+          "block_id": "b6",
+          "confidence": 0.8,
+          "ambiguous": false,
+          "note": "기타사항에만 적힘"
+        },
+        {
+          "prop_key": "pitch",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "threadDirection",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "strengthGrade",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        },
+        {
+          "prop_key": "wingSpan",
+          "presence": "not_found",
+          "value": null,
+          "unit": null,
+          "raw_text": null,
+          "block_id": null,
+          "confidence": 0.0,
+          "ambiguous": false,
+          "note": null
+        }
+      ],
+      "supplier_part_no": null,
+      "supplier": {
+        "value": "가상 협력사 A",
+        "raw_text": "가상 협력사 A",
+        "block_id": "b3"
+      },
+      "unit_price": {
+        "value": "120",
+        "raw_text": "120",
+        "block_id": "b4"
+      },
+      "currency": {
+        "value": "KRW",
+        "raw_text": "통화: KRW",
+        "block_id": "b7"
+      },
+      "quantity": {
+        "value": "1,000",
+        "raw_text": "1,000",
+        "block_id": "b4"
+      },
+      "amount": {
+        "value": "120,000",
+        "raw_text": "120,000",
+        "block_id": "b4"
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
-"""reconcile이 읽는 운영 도구 전용 검사(CR-001 7절 예약 검사 1~5, CR-002 D15 출처 검사 6·7·8).
-판단은 순수 함수(audit_reservations, audit_provenance)이고 읽기만 저장소별로 둔다.
+"""reconcile이 읽는 운영 도구 전용 검사(CR-001 7절 예약 검사 1~5, CR-002 D15 출처 검사 6·7·8, 협력사 단가 검사 16).
+판단은 순수 함수(audit_reservations, audit_provenance, audit_supplies)이고 읽기만 저장소별로 둔다.
 
 - 읽는 것: 검토 건이 예약한 번호(origin=review, 또는 origin이 없는 이전 데이터), used 예약이 없는 :Part 번호,
   :Part마다 출처(record_origin·created_by_review)와 같은 번호의 used 예약 출처(part_provenance).
@@ -59,6 +59,13 @@ RETURN p.part_no AS part_no, p.record_origin AS record_origin, p.created_by_revi
 ORDER BY part_no
 """
 
+# 검사 16(KAN-supplier-price 6절): (협력사, 부품) 단가 SUPPLIES와 그것을 쓴 검토 건. review_id는 값만 돌려주고 비교는 Python이 한다
+SUPPLY_PROVENANCE = """
+MATCH (s:Supplier)-[r:SUPPLIES]->(p:Part)
+RETURN s.code AS supplier, p.part_no AS part_no, r.review_id AS review_id, r.source AS source
+ORDER BY supplier, part_no
+"""
+
 
 @dataclass(frozen=True)
 class ReservationRow:
@@ -81,6 +88,16 @@ class PartProvenanceRow:
     used_review_id: str | None  # 그 예약의 review_id(시드 예약은 None)
 
 
+@dataclass(frozen=True)
+class SupplyRow:
+    """SUPPLIES 관계 하나의 출처(검사 16). 단가 값은 담지 않는다."""
+
+    supplier: str
+    part_no: str
+    review_id: str | None  # 처음 쓴 검토 건. None이면 출처가 없는 관계
+    source: str | None
+
+
 class RegistryAudit(Protocol):
     """reconcile이 읽는 예약 상태와 품목 출처. 읽기만 한다."""
 
@@ -92,6 +109,9 @@ class RegistryAudit(Protocol):
 
     def part_provenance(self) -> list[PartProvenanceRow]:
         """모든 :Part의 출처와 같은 번호의 used 예약(형식 무관). 품번순."""
+
+    def supply_provenance(self) -> list[SupplyRow]:
+        """모든 SUPPLIES 관계의 출처(검사 16). 협력사 코드·품번순."""
 
 
 def provenance_row(part_no: str, record_origin: str | None, created_by_review: str | None, has_used: bool,
@@ -131,6 +151,10 @@ class Neo4jRegistryAudit:
                     for r in tx.run(PART_PROVENANCE)]
         return self.client.read(read)
 
+    def supply_provenance(self) -> list[SupplyRow]:
+        return self.client.read(lambda tx: [SupplyRow(str(r["supplier"]), str(r["part_no"]), r["review_id"], r["source"])
+                                            for r in tx.run(SUPPLY_PROVENANCE)])
+
 
 class InMemoryRegistryAudit:
     """InMemoryProductRepo(단위 테스트·gold·데모 백엔드)의 예약과 품목 출처를 같은 의미로 읽는다.
@@ -167,6 +191,11 @@ class InMemoryRegistryAudit:
             rows.append(provenance_row(part_no, part.record_origin, part.created_by_review, part_no in used,
                                        origin, review_id))
         return rows
+
+    def supply_provenance(self) -> list[SupplyRow]:
+        snap = self.repo.reservations_snapshot()
+        return [SupplyRow(supplier, part_no, row["review_id"], row["source"])
+                for (supplier, part_no), row in sorted(snap.supplies.items())]
 
 
 @dataclass(frozen=True)
@@ -279,4 +308,34 @@ def audit_provenance(rows: list[PartProvenanceRow], fmt: PartNoFormat) -> Proven
             found.reservation_mismatch.append({
                 "part_no": row.part_no, "record_origin": row.record_origin, "created_by_review": row.created_by_review,
                 "used_origin": row.used_origin, "used_review_id": row.used_review_id})
+    return found
+
+
+@dataclass(frozen=True)
+class SupplyFindings:
+    """협력사 단가 검사 16(KAN-supplier-price 6절)의 결과. 보고만 한다(--apply로 고치지 않는다).
+
+    16a: SUPPLIES에 review_id가 없다(운영 DB와 이을 키가 없다). 16b: review_id가 이 운영 DB에 없다(운영 DB를 새로 만들었거나
+    다른 DB의 건이거나, 검토 건 행이 지워짐). 한 관계를 두 검사에 겹쳐 세지 않는다."""
+
+    missing_review: list[dict[str, Any]] = field(default_factory=list)  # 16a [{supplier, part_no, source}]
+    unknown_review: list[dict[str, Any]] = field(default_factory=list)  # 16b [{supplier, part_no, review_id}]
+
+    @property
+    def count(self) -> int:
+        return len(self.missing_review) + len(self.unknown_review)
+
+
+def audit_supplies(rows: list[SupplyRow], review_known: Callable[[str], bool]) -> SupplyFindings:
+    """검사 16. review_known은 운영 DB에 그 검토 건이 있는지(ops.get_review_task is not None). 같은 review_id는 한 번만 묻는다."""
+    found = SupplyFindings()
+    known: dict[str, bool] = {}
+    for row in rows:
+        if row.review_id is None:
+            found.missing_review.append({"supplier": row.supplier, "part_no": row.part_no, "source": row.source})
+            continue
+        if row.review_id not in known:
+            known[row.review_id] = review_known(row.review_id)
+        if not known[row.review_id]:
+            found.unknown_review.append({"supplier": row.supplier, "part_no": row.part_no, "review_id": row.review_id})
     return found

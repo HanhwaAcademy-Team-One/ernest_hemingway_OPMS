@@ -193,11 +193,21 @@ def test_proposal_literals_match_records() -> None:
     assert {"accepted", "declined"} <= set(typing.get_args(c.ProposalState))
 
 
+# 기본값을 두고 저장 payload에 더한 하위 호환 필드(contract_version은 "5" 그대로). 옛 payload에는 없어도 통과하고 값은 기본값이 맞다:
+# 협력사·단가(KAN-supplier-price 8절). 검토 화면이 체크포인터 없이 협력사·견적을 그리고 agent 모드가 협력사 미확인 건을 보류하려면
+# 이 정보가 운영 DB의 review_payload에 있어야 한다. 이 목록 밖의 필드를 저장 payload에 더하면 아래 테스트가 깨진다(계약 버전을 올려야 하는 변경)
+COMPAT_PAYLOAD_FIELDS = {"supplier_unconfirmed": False, "quote": None}
+
+
 @pytest.mark.parametrize("version", sorted(OLD_PAYLOADS))
 def test_stored_payload_shape_is_unchanged(version: str) -> None:
-    """E24·CR-004~CR-007: 새 정보는 DraftView·DocumentView와 새 응답에만 있다. 저장되는 ReviewPayload의 필드는 v2·v3와 같다."""
+    """E24·CR-004~CR-007: 새 정보는 DraftView·DocumentView와 새 응답에만 있다. 저장되는 ReviewPayload의 필드는 v2·v3와 같고,
+    더한 것은 기본값이 있는 하위 호환 필드(COMPAT_PAYLOAD_FIELDS)뿐이다."""
     old = json.loads((OLD_PAYLOADS[version] / "ReviewPayload.spec03_round1.json").read_text(encoding="utf-8"))
-    assert {f.alias or name for name, f in c.ReviewPayload.model_fields.items()} == set(old)
+    fields = {f.alias or name: f for name, f in c.ReviewPayload.model_fields.items()}
+    assert set(fields) - set(COMPAT_PAYLOAD_FIELDS) == set(old)
+    for name, default in COMPAT_PAYLOAD_FIELDS.items():
+        assert not fields[name].is_required() and fields[name].get_default(call_default_factory=True) == default, name
 
 
 def test_draft_and_document_view_fields() -> None:
@@ -239,11 +249,13 @@ def test_plan_payloads_upgrades_every_old_copy() -> None:
 
 def test_v4_copies_are_the_previous_examples_with_only_the_version_changed() -> None:
     """v4 사본은 지금 예시와 contract_version만 다르다(CR-010은 저장 payload의 필드를 바꾸지 않는다).
-    그 뒤 기본값을 두고 더한 하위 호환 필드(duplicates[].class_capped, KAN-115)는 빼고 비교한다."""
+    그 뒤 기본값을 두고 더한 하위 호환 필드(duplicates[].class_capped, KAN-115와 COMPAT_PAYLOAD_FIELDS)는 빼고 비교한다."""
     for path in sorted(OLD_PAYLOADS["4"].glob("ReviewPayload.*.json")):
         old = json.loads(path.read_text(encoding="utf-8"))
         now = json.loads((CONTRACTS_DIR / "examples" / path.name).read_text(encoding="utf-8"))
         now["duplicates"] = [{k: v for k, v in d.items() if k != "class_capped"} for d in now["duplicates"]]
+        for name, default in COMPAT_PAYLOAD_FIELDS.items():  # 옛 예시에 없던 하위 호환 필드는 기본값 그대로여야 한다
+            assert now.pop(name) == default, path.name
         assert {**old, "contract_version": c.CONTRACT_VERSION} == now, path.name
 
 

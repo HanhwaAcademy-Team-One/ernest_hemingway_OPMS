@@ -18,6 +18,8 @@ CONSTRAINTS: tuple[str, ...] = (
     "CREATE CONSTRAINT concept_code IF NOT EXISTS FOR (n:Concept) REQUIRE n.code IS UNIQUE",
     "CREATE CONSTRAINT term_norm IF NOT EXISTS FOR (n:Term) REQUIRE n.norm IS UNIQUE",
     "CREATE CONSTRAINT rule_id IF NOT EXISTS FOR (n:Rule) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT entity_code IF NOT EXISTS FOR (n:Entity) REQUIRE n.code IS UNIQUE",
+    "CREATE CONSTRAINT relation_code IF NOT EXISTS FOR (n:Relation) REQUIRE n.code IS UNIQUE",
     "CREATE CONSTRAINT part_no IF NOT EXISTS FOR (n:Part) REQUIRE n.part_no IS UNIQUE",
     "CREATE CONSTRAINT supplier_code IF NOT EXISTS FOR (n:Supplier) REQUIRE n.code IS UNIQUE",
     "CREATE CONSTRAINT supplier_part_key IF NOT EXISTS FOR (n:SupplierPart) REQUIRE n.key IS UNIQUE",
@@ -26,11 +28,13 @@ CONSTRAINTS: tuple[str, ...] = (
     "CREATE CONSTRAINT sequence_name IF NOT EXISTS FOR (n:Sequence) REQUIRE n.name IS UNIQUE",
     "CREATE CONSTRAINT part_reservation_part_no IF NOT EXISTS FOR (n:PartReservation) REQUIRE n.part_no IS UNIQUE",
     "CREATE CONSTRAINT dedupe_lock_key IF NOT EXISTS FOR (n:DedupeLock) REQUIRE n.key IS UNIQUE",
+    "CREATE CONSTRAINT outbox_event_key IF NOT EXISTS FOR (n:OutboxEvent) REQUIRE n.event_key IS UNIQUE",
 )
 
 INDEXES: tuple[str, ...] = (
     "CREATE INDEX part_blocking_key IF NOT EXISTS FOR (n:Part) ON (n.blocking_key)",
     "CREATE INDEX part_reservation_review_id IF NOT EXISTS FOR (n:PartReservation) ON (n.review_id)",
+    "CREATE INDEX outbox_event_id IF NOT EXISTS FOR (n:OutboxEvent) ON (n.event_id)",  # export의 event_id 커서 읽기
 )
 
 ALL: tuple[str, ...] = DROPS + CONSTRAINTS + INDEXES

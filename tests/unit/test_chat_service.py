@@ -541,7 +541,7 @@ def default_registry_or_skip() -> SkillRegistry:
 def test_factory_default_registry_is_the_twenty_four_skills() -> None:
     reg = default_registry_or_skip()
     svc = build_chat_service(source=object(), llm=object(), settings=chat_settings(), environ={})  # type: ignore[arg-type]
-    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 25 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
+    assert svc.registry.ids() == reg.ids() and len(reg.ids()) == 26 and "open_screen" in reg.ids() and "review_activity" in reg.ids()
 
 
 # ---------------------------------------------------------------------------- 상세 양식(KAN-130 S9)

@@ -1,7 +1,8 @@
 """온톨로지 sync·diff의 Cypher(PRD 10.3·10.4절). 모두 상수이고 값은 파라미터로 바인딩한다.
 
-온톨로지 노드(Class, Property, Scheme, Concept, Term, Rule)와 그 사이 관계만 다룬다. :Part·:SupplierPart·:Supplier·
-:SourceDoc·:Sequence·:PartReservation·:DedupeLock은 건드리지 않는다(10.4절 6번).
+온톨로지 노드(Class, Entity, Relation, Property, Scheme, Concept, Term, Rule)와 그 사이 관계만 다룬다. :Part·:SupplierPart·
+:Supplier·:SourceDoc·:Sequence·:PartReservation·:DedupeLock은 건드리지 않는다(10.4절 6번). :Entity(온톨로지의 협력사 '종류')와
+:Supplier(제품 데이터의 협력사 '인스턴스')는 다른 노드다.
 """
 
 CURRENT_VERSION = """
@@ -14,9 +15,17 @@ CLASS_USAGE = """
 MATCH (p:Part)-[:INSTANCE_OF]->(c:Class)
 RETURN c.code AS code, collect(p.part_no) AS part_nos
 """
+# 개념을 쓰는 품목: 개념형 속성 값(HAS_VALUE)과, 협력사 단가 선(SUPPLIES)의 통화 코드(선의 속성 문자열)가 가리키는 부품
 CONCEPT_USAGE = """
-MATCH (p:Part)-[:HAS_VALUE]->(x:Concept)
-RETURN x.code AS code, collect(DISTINCT p.part_no) AS part_nos
+CALL {
+  MATCH (p:Part)-[:HAS_VALUE]->(x:Concept)
+  RETURN x.code AS code, p.part_no AS part_no
+  UNION
+  MATCH (:Supplier)-[s:SUPPLIES]->(p:Part)
+  WHERE s.currency IS NOT NULL
+  RETURN s.currency AS code, p.part_no AS part_no
+}
+RETURN code, collect(DISTINCT part_no) AS part_nos
 """
 PROPERTY_USAGE = """
 MATCH (p:Part)
@@ -40,6 +49,9 @@ DELETE_RELATIONSHIPS: tuple[str, ...] = (
     "MATCH (:Term)-[r:DENOTES]->() DELETE r",
     "MATCH (:Rule)-[r:APPLIES_TO]->(:Class) DELETE r",
     "MATCH (:Rule)-[r:WITH_CLASS]->(:Class) DELETE r",
+    "MATCH (:Relation)-[r:FROM]->() DELETE r",
+    "MATCH (:Relation)-[r:TO]->(:Class) DELETE r",
+    "MATCH (:Relation)-[r:HAS_ATTRIBUTE]->(:Property) DELETE r",
 )
 
 # ---- 노드 MERGE와 원본에 없는 노드 삭제
@@ -50,6 +62,21 @@ SET n.label_ko = row.label_ko, n.label_en = row.label_en, n.definition = row.def
     n.leaf = row.leaf, n.family_root = row.family_root
 """
 DELETE_STALE_CLASSES = "MATCH (n:Class) WHERE NOT n.code IN $keys DETACH DELETE n"
+
+UPSERT_ENTITIES = """
+UNWIND $rows AS row
+MERGE (n:Entity {code: row.code})
+SET n.label_ko = row.label_ko, n.label_en = row.label_en, n.definition = row.definition
+"""
+DELETE_STALE_ENTITIES = "MATCH (n:Entity) WHERE NOT n.code IN $keys DETACH DELETE n"
+
+UPSERT_RELATIONS = """
+UNWIND $rows AS row
+MERGE (n:Relation {code: row.code})
+SET n.label_ko = row.label_ko, n.label_en = row.label_en, n.definition = row.definition, n.kind = row.kind,
+    n.symmetric = row.symmetric
+"""
+DELETE_STALE_RELATIONS = "MATCH (n:Relation) WHERE NOT n.code IN $keys DETACH DELETE n"
 
 UPSERT_PROPERTIES = """
 UNWIND $rows AS row
@@ -142,6 +169,33 @@ LINK_WITH_CLASS = """
 UNWIND $rows AS row
 MATCH (r:Rule {id: row.id}), (c:Class {code: row.class_code})
 MERGE (r)-[:WITH_CLASS]->(c)
+"""
+
+# 관계의 쌍: (:Relation)-[:FROM {pair, match, prefer}]->(from)와 (:Relation)-[:TO {pair}]->(:Class). 쌍 번호(pair)가 같은 쌍의
+# FROM·TO를 이어 준다. 저장형 관계의 from은 :Entity(협력사), 계산형은 :Class다. 관계 유형 FROM·TO는 Cypher 예약어가 아니다
+LINK_RELATION_FROM_CLASS = """
+UNWIND $rows AS row
+MATCH (r:Relation {code: row.code}), (c:Class {code: row.target})
+MERGE (r)-[f:FROM {pair: row.pair}]->(c)
+SET f.match = row.match, f.prefer = row.prefer
+"""
+LINK_RELATION_FROM_ENTITY = """
+UNWIND $rows AS row
+MATCH (r:Relation {code: row.code}), (e:Entity {code: row.target})
+MERGE (r)-[f:FROM {pair: row.pair}]->(e)
+SET f.match = row.match, f.prefer = row.prefer
+"""
+LINK_RELATION_TO = """
+UNWIND $rows AS row
+MATCH (r:Relation {code: row.code}), (c:Class {code: row.target})
+MERGE (r)-[:TO {pair: row.pair}]->(c)
+"""
+# 저장형 관계가 가진 속성. props = 그 관계에서의 필수 여부와 값의 범위(required, min, min_exclusive, max)
+LINK_HAS_ATTRIBUTE = """
+UNWIND $rows AS row
+MATCH (r:Relation {code: row.code}), (p:Property {key: row.prop})
+MERGE (r)-[a:HAS_ATTRIBUTE]->(p)
+SET a += row.props
 """
 
 # ---- 버전 기록

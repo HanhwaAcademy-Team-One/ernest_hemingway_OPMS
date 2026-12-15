@@ -1,0 +1,118 @@
+{
+  "part_no": "P-00000000001",
+  "label": "육각볼트 M8 30mm SUS304 아연도금",
+  "class_code": "HexBolt",
+  "class_label": "육각볼트",
+  "path": [
+    "MechanicalPart",
+    "Fastener",
+    "Bolt",
+    "HexBolt"
+  ],
+  "path_labels": [
+    "기계 부품",
+    "체결 부품",
+    "볼트",
+    "육각볼트"
+  ],
+  "values": [
+    {
+      "prop_key": "threadSize",
+      "label": "나사 규격",
+      "datatype": "string",
+      "value": "M8",
+      "unit": null,
+      "display": "M8"
+    },
+    {
+      "prop_key": "length",
+      "label": "길이",
+      "datatype": "decimal",
+      "value": 30.0,
+      "unit": "mm",
+      "display": "30 mm"
+    },
+    {
+      "prop_key": "material",
+      "label": "재질",
+      "datatype": "concept",
+      "value": "SUS304",
+      "unit": null,
+      "display": "SUS304"
+    },
+    {
+      "prop_key": "surfaceTreatment",
+      "label": "표면처리",
+      "datatype": "concept",
+      "value": "ZincPlated",
+      "unit": null,
+      "display": "아연도금"
+    },
+    {
+      "prop_key": "strengthGrade",
+      "label": "강도 등급",
+      "datatype": "string",
+      "value": "A2-70",
+      "unit": null,
+      "display": "A2-70"
+    }
+  ],
+  "supplier_parts": [
+    {
+      "supplier": "SupplierB",
+      "supplier_name": "가상 협력사 B",
+      "supplier_part_no": "HB-0830",
+      "source": "seed"
+    }
+  ],
+  "documents": [
+    {
+      "doc_id": "01JBX3K7PZ8D2F4H6J8K0M2N4Q",
+      "doc_no": "doc-0003",
+      "filename": "spec_03_bom_sts.txt",
+      "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC",
+      "review_no": "rv-0003",
+      "linked_at": "2026-10-30T10:05:00+09:00",
+      "source_kind": null
+    }
+  ],
+  "created_at": "2026-10-01T09:00:00+09:00",
+  "created_by_review": null,
+  "origin": "seed",
+  "supplies": [
+    {
+      "currency": "KRW",
+      "currency_label": "원화",
+      "rows": [
+        {
+          "supplier": "SupplierA",
+          "supplier_name": "가상 협력사 A",
+          "unit_price": "120",
+          "source": "document",
+          "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+        },
+        {
+          "supplier": "SupplierB",
+          "supplier_name": "가상 협력사 B",
+          "unit_price": "118.5",
+          "source": "input",
+          "review_id": null
+        }
+      ]
+    },
+    {
+      "currency": "USD",
+      "currency_label": "미국 달러",
+      "rows": [
+        {
+          "supplier": "SupplierC",
+          "supplier_name": "협력사 C",
+          "unit_price": "0.09",
+          "source": "document",
+          "review_id": "01JBX3K7Q2M4V8N6R1T5Y9W0ZC"
+        }
+      ]
+    }
+  ],
+  "supplies_total": 3
+}

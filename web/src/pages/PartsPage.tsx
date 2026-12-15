@@ -7,6 +7,7 @@ import { ClassFilterBar } from '../components/ClassPicker';
 import { Button, DownloadButton, ErrorBanner, Icon, PageHeader, asError, btnClass, formatDate, useToast, type ShownError } from '../components/ui';
 import { partPath } from '../lib/paths';
 import PartSources from './parts/PartSources';
+import PartSupplies from './parts/PartSupplies';
 import { MatchCell, SearchPanel, SearchSummary, criterionErrors } from './parts/SearchPanel';
 import { clearSearch, readCriteria, readMode, readPage, searchBody, withPage, writeSearch, type CriterionIn, type SearchMode } from './parts/searchQuery';
 import { TABLE_PAGE_SIZE } from '../lib/paging';
@@ -303,6 +304,8 @@ function PartDetail({ partNo }: { partNo: string }) {
           ))}
         </div>
       </div>
+
+      <PartSupplies groups={p.supplies} total={p.supplies_total} />
 
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center gap-space-xs">

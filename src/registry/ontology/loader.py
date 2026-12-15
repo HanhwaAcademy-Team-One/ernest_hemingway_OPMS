@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,8 @@ from registry.stores import product_queries
 from registry.stores.neo4j_client import Neo4jClient
 from registry.stores.product_repo import lock_part_sequence, seed_reservation_seqs
 from registry.stores.seed import SEED_SOURCE, PartRow, SeedError, SeedPlan, plan_seed
+
+log = logging.getLogger(__name__)
 
 
 class SyncRefused(RuntimeError):
@@ -173,7 +176,28 @@ def graph_rows(compiled: CompiledOntology) -> dict[str, list[dict[str, Any]]]:
         "denotes": [{"norm": n, "type": t.type, "code": t.code} for n, e in compiled.terms.items() for t in e.targets],
         "applies_to": [{"id": i, "class_code": r.applies_to} for i, r in compiled.rules.items()],
         "with_class": [{"id": i, "class_code": c} for i, r in compiled.rules.items() for c in other_classes_of(i, r)],
+        "entities": [{"code": c, "label_ko": e.label.get("ko"), "label_en": e.label.get("en"), "definition": e.definition}
+                     for c, e in compiled.entities.items()],
+        "relations": [{"code": c, "label_ko": r.label.get("ko"), "label_en": r.label.get("en"),
+                       "definition": r.definition, "kind": r.kind, "symmetric": r.symmetric}
+                      for c, r in compiled.relations.items()],
+        **_relation_link_rows(compiled),
     }
+
+
+def _relation_link_rows(compiled: CompiledOntology) -> dict[str, list[dict[str, Any]]]:
+    """관계의 쌍(FROM·TO)과 속성(HAS_ATTRIBUTE) 행. 저장형 관계의 from은 개체, 그 밖은 클래스다."""
+    from_class, from_entity, to_class, attributes = [], [], [], []
+    for code, rel in compiled.relations.items():
+        for i, pair in enumerate(rel.pairs):
+            row = {"code": code, "pair": i, "target": pair.from_class, "match": list(pair.match),
+                   "prefer": list(pair.prefer)}
+            (from_entity if pair.from_class in compiled.entities else from_class).append(row)
+            to_class.append({"code": code, "pair": i, "target": pair.to_class})
+        attributes += [{"code": code, "prop": prop, "props": {k: v for k, v in attr.model_dump().items() if v is not None}}
+                       for prop, attr in rel.attributes.items()]
+    return {"relation_from_class": from_class, "relation_from_entity": from_entity, "relation_to": to_class,
+            "has_attribute": attributes}
 
 
 _NODES = (
@@ -183,6 +207,8 @@ _NODES = (
     ("concepts", "code", queries.UPSERT_CONCEPTS, queries.DELETE_STALE_CONCEPTS),
     ("terms", "norm", queries.UPSERT_TERMS, queries.DELETE_STALE_TERMS),
     ("rules", "id", queries.UPSERT_RULES, queries.DELETE_STALE_RULES),
+    ("entities", "code", queries.UPSERT_ENTITIES, queries.DELETE_STALE_ENTITIES),
+    ("relations", "code", queries.UPSERT_RELATIONS, queries.DELETE_STALE_RELATIONS),
 )
 _LINKS = (
     ("subclass_of", queries.LINK_SUBCLASS_OF),
@@ -194,6 +220,10 @@ _LINKS = (
     ("broader", queries.LINK_BROADER),
     ("applies_to", queries.LINK_APPLIES_TO),
     ("with_class", queries.LINK_WITH_CLASS),
+    ("relation_from_class", queries.LINK_RELATION_FROM_CLASS),
+    ("relation_from_entity", queries.LINK_RELATION_FROM_ENTITY),
+    ("relation_to", queries.LINK_RELATION_TO),
+    ("has_attribute", queries.LINK_HAS_ATTRIBUTE),
 )
 _DENOTES = {"class": queries.LINK_DENOTES_CLASS, "concept": queries.LINK_DENOTES_CONCEPT,
             "property": queries.LINK_DENOTES_PROPERTY}
@@ -310,5 +340,13 @@ def seed_load(client: Neo4jClient, snapshot: CompiledOntology, seed_dir: Path, *
     fmt는 부르는 쪽이 넘긴다(운영은 settings.part_no.to_format())."""
     plan = plan_seed(snapshot, seed_dir)
     client.schema(ddl.ALL)
+    kept = client.read(lambda tx: {r["code"]: r["name"] for r in tx.run(product_queries.SUPPLIER_NAMES,
+                                                                      codes=sorted(plan.suppliers))})
     client.write(_write_seed, plan=plan, fmt=fmt)
+    # 협력사 이름은 이미 있으면 덮어쓰지 않는다(registry supplier add로 만든 이름을 지킨다). yaml과 다르면 알린다
+    for code, name in sorted(plan.suppliers.items()):
+        if kept.get(code) is not None and kept[code] != name:
+            warning = f"협력사 {code}의 이름은 Neo4j의 {kept[code]!r}을(를) 유지한다(suppliers.yaml은 {name!r}, 덮어쓰지 않는다)"
+            log.warning(warning)
+            plan.warnings.append(warning)
     return plan

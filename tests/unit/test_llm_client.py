@@ -178,7 +178,7 @@ def test_run_config_carries_prompt_versions_and_a_fresh_run_id(ctx: RegistryCont
     first, second = (service.run_config(ctx, task, None, "0.3.0") for _ in range(2))
     assert first["run_id"] != second["run_id"]
     meta = first["metadata"]
-    assert meta["prompt_versions"] == {"class_mapping": "0.4.0", "extract": "0.3.1", "extract_retry": "0.2.0"}
+    assert meta["prompt_versions"] == {"class_mapping": "0.4.0", "extract": "0.4.0", "extract_retry": "0.2.0"}
     assert set(meta["prompt_hashes"]) == set(meta["prompt_versions"])
 
 

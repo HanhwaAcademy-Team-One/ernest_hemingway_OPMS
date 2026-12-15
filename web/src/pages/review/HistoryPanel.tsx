@@ -56,6 +56,8 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
       {e.reject_reason && <span className="font-body-sm text-body-sm text-status-err">반려 사유: {rejectReasonLabel(e.reject_reason)}</span>}
       {e.accept_conflicts && <span className="font-label-sm text-label-sm text-on-surface-variant">핵심 속성 차이를 확인하고 연결했습니다</span>}
       {e.confirm_doc_supplier_part_no && <span className="font-label-sm text-label-sm text-on-surface-variant">문서의 협력사 품번을 확인하고 저장했습니다</span>}
+      {e.confirm_doc_supplier && <span className="font-label-sm text-label-sm text-on-surface-variant">문서의 협력사를 확인하고 단가를 저장했습니다</span>}
+      {e.accept_price_change && <span className="font-label-sm text-label-sm text-on-surface-variant">기존 단가를 바꾸는 것을 허용했습니다</span>}
       {e.comment !== '' && (
         <div className="flex flex-col gap-0.5 p-space-xs rounded-xl bg-surface-container-lowest">
           <span className="font-label-sm text-label-sm text-on-surface-variant">메모{e.comment_truncated && ' (길어서 잘림)'}</span>
@@ -63,6 +65,7 @@ function Entry({ e }: { e: ReviewHistoryEntry }) {
         </div>
       )}
       <ValueList label="고친 값" values={e.edits} />
+      <ValueList label="고친 견적 값" values={e.quote_edits} />
       <ValueList label="버린 저장분" values={e.discarded_edits} />
       {e.returned_issues.length > 0 && (
         <div className="flex flex-col gap-0.5">

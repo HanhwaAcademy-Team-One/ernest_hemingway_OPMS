@@ -30,8 +30,10 @@ from registry.graph import NODES
 from registry.issues import ISSUE_CODES
 from registry.llm.gold_llm import is_multi_candidate
 from registry.llm.schemas import ClassMappingOutput, ExtractionOutput
+from registry.nodes.extract import SUPPLIER_KEY
 from registry.ontology.compile import compile_ontology
 from registry.ontology.compiled import CompiledOntology
+from registry.quote_rules import QUOTE_KEYS
 from registry.split.model import OptionMethod
 
 GOLD_KEYS = ["source", "inputs", "class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict",
@@ -46,8 +48,10 @@ BUNDLES = ["parse", "llm", "normalize", "dedupe"]
 # 단계별 이슈를 검사하는 묶음(그 단계를 맡은 Step). 정답지에 그 묶음이 없으면(저신뢰 경로) 마지막 묶음에 둔다
 ISSUE_STAGE_BUNDLE = {"map_class": "llm", "extract": "llm", "normalize": "normalize", "validate": "normalize",
                       "dedupe": "dedupe"}
-CHECKPOINTS = {"parse", "map_class", "extract", "normalize", "issues_by_stage", "dedupe", "path", "allowed_actions",
+CHECKPOINTS = {"parse", "map_class", "extract", "normalize", "quote", "issues_by_stage", "dedupe", "path", "allowed_actions",
                "final_answers", "failure"}
+# 속성이 아닌 견적(협력사·단가)의 이슈 prop_key와 quote 체크포인트의 키. 속성 명세에는 없다
+QUOTE_ISSUE_PROPS = {*QUOTE_KEYS, SUPPLIER_KEY}
 ONCE = ("parse", "map_class", "path", "allowed_actions", "final_answers")  # 정답지에 한 번만 나온다
 # 실패로 끝나는 사양서(KAN-119): 그래프가 검토에 닿지 않아 map_class 결과(State에 합쳐지지 않음)와 허용 조치(payload 없음)가 없다
 FAILURE_ONCE = ("parse", "failure", "path", "final_answers")
@@ -89,7 +93,8 @@ def validated(model: type[BaseModel], data: Any, where: str, errors: list[str]) 
     except ValidationError as exc:
         errors.append(f"{where}: {model.__name__} 검증 실패 {exc.errors()[0]['loc']} {exc.errors()[0]['msg']}")
         return None
-    if obj.model_dump(mode="json") != data:
+    # exclude_unset: 기본값이 있는 새 필드(협력사·단가)는 옛 gold에 키가 없어도 된다. 모르는 키나 바뀐 형식은 되돌린 값이 달라져 잡힌다
+    if obj.model_dump(mode="json", exclude_unset=True) != data:
         errors.append(f"{where}: {model.__name__}에 없는 키가 있거나 형식이 바뀌었다")
     return obj
 
@@ -281,7 +286,7 @@ class GoldChecker:
             code, _, prop = code_prop.partition(":")
             if code not in ISSUE_CODES:
                 self.err(stem, f"이슈 코드 {code}이(가) 등록부에 없다")
-            if prop != "-" and prop not in specs:
+            if prop != "-" and prop not in specs and prop not in QUOTE_ISSUE_PROPS:
                 self.err(stem, f"이슈 {code_prop}의 속성이 명세에 없다")
         first = cp["dedupe"][0] if cp.get("dedupe") else None
         if (gold["duplicate_of"], gold["duplicate_verdict"]) != ((first["part_no"], first["verdict"]) if first else (None, None)):
@@ -289,6 +294,8 @@ class GoldChecker:
 
     def check_checkpoints(self, stem: str, gold: dict[str, Any], specs: dict[str, dict[str, Any]]) -> None:
         cp = gold["checkpoints"]
+        if unknown_quote := sorted(set(cp.get("quote", {})) - set(QUOTE_KEYS)):
+            self.err(stem, f"quote의 키 {unknown_quote}이(가) {list(QUOTE_KEYS)}에 없다")
         for key, want in cp.get("normalize", {}).items():
             if key not in specs:
                 self.err(stem, f"normalize.{key}이(가) 속성 명세에 없다")
@@ -398,6 +405,12 @@ class GoldChecker:
                     self.err(where, f"{p.prop_key}: value {p.value!r}이(가) 원문 그대로가 아니다")
             if out.supplier_part_no is not None:
                 quoted(f"{where}.supplier_part_no", out.supplier_part_no.block_id, out.supplier_part_no.raw_text)
+            for name in (SUPPLIER_KEY, *QUOTE_KEYS):  # 견적(협력사·단가)도 같은 인용 검사: 근거가 원문과 그 블록에 있고 값이 원문 그대로다
+                field = getattr(out, name)
+                if field is not None:
+                    quoted(f"{where}.{name}", field.block_id, field.raw_text)
+                    if squash(field.value) not in squash(source):
+                        self.err(where, f"{name}: value {field.value!r}이(가) 원문 그대로가 아니다")
 
 
 def gold_form(gold: dict[str, Any]) -> str:

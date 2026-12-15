@@ -5,6 +5,8 @@
 2~5 없으면 고정 버전 스냅샷의 family_root·하위 클래스·blocking_key(similarity.dedupe_scope, CR-004 D22)로 후보를 조회하고
   similarity.score_candidates로 판정
 6 confirmed가 있으면 duplicate_confirmed  8 후보마다 조회 때 읽은 핵심 속성값을 part_values로 남긴다
+9 문서에서 읽은 협력사(업로드에서 협력사를 지정하지 않았고 단가가 있을 때)가 마스터에 없으면 supplier_unmatched(warning, 단가를 저장하지 않는다).
+  마스터는 ProductRepo.list_suppliers로 읽고, 이름 대조는 quote_rules.match_supplier(코드나 이름이 하나로 일치할 때만)
 현재 Neo4j의 클래스 계층은 보지 않는다(원칙 3). 점수 계산은 similarity.py(register가 같은 함수로 다시 판정한다).
 """
 
@@ -18,8 +20,10 @@ from registry.context import RegistryContext, require, resolve_context
 from registry.issues import make_issue
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.terms import normalize_part_no, supplier_part_no_or_none
+from registry.quote_rules import has_price, match_supplier
 from registry.similarity import candidate, dedupe_scope, score_candidates
 from registry.state import DupCandidate, Issue, PipelineState, PropValue
+from registry.stores.product_repo import ProductRepo
 
 RESUBMIT = "입력값이 틀렸으면 반려 후 다시 업로드해 주세요"
 
@@ -41,6 +45,18 @@ def supplier_part(state: PipelineState) -> tuple[str | None, str | None, list[Is
 def inferred_props(state: PipelineState) -> set[str]:
     return {i["prop_key"] for i in (state.get("issues_by_stage") or {}).get("normalize", [])
             if i["code"] == "inferred" and i["prop_key"]}
+
+
+def supplier_unmatched(state: PipelineState, products: ProductRepo) -> list[Issue]:
+    """문서에서 읽은 협력사가 마스터에 없다. 협력사 코드가 입력으로 정해져 있거나 저장할 단가가 없으면 보지 않는다."""
+    name = (state.get("doc_supplier") or {}).get("value")
+    if state.get("supplier") or not name or not has_price(state.get("quote")):
+        return []
+    if match_supplier(name, products.list_suppliers()) is not None:
+        return []
+    return [make_issue("dedupe", "supplier_unmatched", None,
+                       f"문서의 협력사 '{name}'이(가) 협력사 마스터에 없어 단가를 저장하지 않습니다. 협력사를 등록한 뒤 중복을 다시 확인하거나, "
+                       "업로드에서 협력사를 지정해 주세요", data={"supplier": name})]
 
 
 def by_supplier_part(snapshot: CompiledOntology, class_code: str, values: dict[str, PropValue], part: dict[str, Any],
@@ -74,6 +90,7 @@ def dedupe(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
         found_parts = products.find_candidates(snapshot.descendants(scope.family_root), scope.blocking_key)
         duplicates = score_candidates(snapshot, class_code, values, found_parts, cfg=settings.dedupe,
                                       decimal_places=settings.normalize.decimal_places, inferred=inferred_props(state))
+    issues += supplier_unmatched(state, products)
     confirmed = [d["part_no"] for d in duplicates if d["verdict"] == "confirmed"]
     if confirmed:
         issues.append(make_issue("dedupe", "duplicate_confirmed", None,

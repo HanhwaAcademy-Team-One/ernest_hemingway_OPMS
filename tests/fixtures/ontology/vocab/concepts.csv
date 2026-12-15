@@ -19,3 +19,8 @@ tool_requirement,ToolRequired,공구 필요,,true,false
 tool_requirement,ToolFree,공구 불필요,,true,false
 thread_direction,RightHand,오른나사,,true,false
 thread_direction,LeftHand,왼나사,,true,false
+currency,KRW,원화,,true,false
+currency,USD,미국 달러,,true,false
+currency,EUR,유로,,true,false
+currency,JPY,일본 엔,,true,false
+currency,CNY,중국 위안,,true,false

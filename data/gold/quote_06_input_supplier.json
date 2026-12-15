@@ -1,0 +1,183 @@
+{
+  "source": "quote_06_input_supplier.md",
+  "inputs": {
+    "supplier": "SupplierA",
+    "supplier_part_no": null
+  },
+  "class_code": "WingBolt",
+  "props": {
+    "threadSize": "M8",
+    "length": 35.0,
+    "material": "SUS304",
+    "surfaceTreatment": "ZincChromate",
+    "pitch": 1.25,
+    "threadDirection": "RightHand",
+    "strengthGrade": null,
+    "wingSpan": null
+  },
+  "expected_issue_codes": [],
+  "duplicate_of": null,
+  "duplicate_verdict": null,
+  "traps": [
+    "협력사를 업로드에서 지정했다(문서에는 협력사 줄이 없다): 사람 확인 없이 그 협력사의 단가로 저장한다"
+  ],
+  "checkpoints": {
+    "parse": {
+      "parse": {
+        "min_blocks": 6,
+        "must_contain": [
+          {
+            "block_id": "b3",
+            "text_has": "품명=나비볼트 | 규격=M8 X 35 | 재질=SUS304 | 수량=1,000 | 단가=120 | 금액=120,000"
+          },
+          {
+            "block_id": "b5",
+            "text_has": "* 황색아연도금"
+          },
+          {
+            "block_id": "b6",
+            "text_has": "* 통화: KRW"
+          }
+        ]
+      }
+    },
+    "llm": {
+      "map_class": {
+        "class_code": "WingBolt",
+        "class_confidence": 0.9,
+        "signals": {
+          "direct_term": true,
+          "competing": [],
+          "sibling_evidence": [],
+          "distinguishing_ok": true
+        }
+      },
+      "extract": {
+        "doc_supplier_part_no": null,
+        "doc_supplier": null,
+        "attempts": {
+          "0": {
+            "material": {
+              "presence": "stated",
+              "value": "SUS304"
+            },
+            "wingSpan": {
+              "presence": "not_found",
+              "value": null
+            }
+          }
+        }
+      },
+      "issues_by_stage": {
+        "map_class": []
+      }
+    },
+    "normalize": {
+      "extract": {
+        "llm_calls": 1,
+        "retry_count": 0
+      },
+      "normalize": {
+        "threadSize": {
+          "value": "M8",
+          "unit": null,
+          "raw_value": "M8",
+          "raw_unit": null
+        },
+        "length": {
+          "value": 35.0,
+          "unit": "mm",
+          "raw_value": "35",
+          "raw_unit": null
+        },
+        "material": {
+          "value": "SUS304",
+          "unit": null,
+          "raw_value": "SUS304",
+          "raw_unit": null
+        },
+        "surfaceTreatment": {
+          "value": "ZincChromate",
+          "unit": null,
+          "raw_value": "황색아연도금",
+          "raw_unit": null
+        },
+        "pitch": {
+          "value": 1.25,
+          "unit": "mm",
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "threadDirection": {
+          "value": "RightHand",
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "strengthGrade": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        },
+        "wingSpan": {
+          "value": null,
+          "unit": null,
+          "raw_value": null,
+          "raw_unit": null
+        }
+      },
+      "quote": {
+        "unit_price": {
+          "value": "120",
+          "raw_value": "120"
+        },
+        "currency": {
+          "value": "KRW",
+          "raw_value": "KRW"
+        },
+        "quantity": {
+          "value": "1000",
+          "raw_value": "1,000"
+        },
+        "amount": {
+          "value": "120000",
+          "raw_value": "120,000"
+        }
+      },
+      "issues_by_stage": {
+        "normalize": [],
+        "validate": []
+      }
+    },
+    "dedupe": {
+      "issues_by_stage": {
+        "dedupe": []
+      },
+      "dedupe": [],
+      "path": [
+        "parse",
+        "map_class",
+        "extract",
+        "normalize",
+        "validate",
+        "dedupe",
+        "stage_review",
+        "review"
+      ],
+      "allowed_actions": [
+        "approve",
+        "edit",
+        "set_class",
+        "reject"
+      ],
+      "final_answers": [
+        "class_code",
+        "props",
+        "expected_issue_codes",
+        "duplicate_of",
+        "duplicate_verdict"
+      ]
+    }
+  }
+}

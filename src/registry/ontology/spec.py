@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 Level = Literal["error", "warning"]
 Datatype = Literal["string", "decimal", "concept"]
+RelationKind = Literal["computed", "stored"]
 SEMVER = r"^\d+\.\d+\.\d+$"
 
 
@@ -131,24 +132,47 @@ class RuleBase(BaseModel):
 
 class RelationPairSpec(_Spec):
     """관계 한 쌍(KAN-126). from 클래스와 to 클래스(하위 클래스가 물려받는다)의 부품이 match 속성 값이 모두 같으면 관계가 성립한다.
-    prefer는 성립 여부에 쓰지 않는 권장 조건이다."""
+    prefer는 성립 여부에 쓰지 않는 권장 조건이다. 저장형 관계는 조건이 없다(match·prefer 빈 목록).
+    저장형의 from은 비부품 개체(entities.yaml), to는 부품 클래스다."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
     from_class: str = Field(alias="from")
     to_class: str = Field(alias="to")
-    match: list[str] = Field(min_length=1)
+    match: list[str] = []  # 계산형은 1개 이상(compile이 본다)
     prefer: list[str] = []
 
 
+class RelationAttributeSpec(_Spec):
+    """저장형 관계가 가진 속성 하나의 제약(협력사·단가). 속성 자체(자료형·체계)는 properties.yaml에 두고, 이 관계에서의
+    필수 여부와 값의 범위만 여기에 적는다. min_exclusive는 '이 값보다 커야 한다'(양수 = min_exclusive: 0)다.
+    클래스 제약(ConstraintSpec)과 따로 둔 것은 EffectiveProperty·옛 스냅샷의 해시를 건드리지 않기 위해서다."""
+
+    required: bool = False
+    min: float | None = None
+    min_exclusive: float | None = None
+    max: float | None = None
+
+
 class RelationSpec(_Spec):
-    """relations.yaml 한 항목(KAN-126). 계산형이라 부품 사이에 저장하지 않고, 조회할 때 이 규칙으로 판정한다."""
+    """relations.yaml 한 항목(KAN-126). 계산형(computed, 기본)은 부품 사이에 저장하지 않고 조회할 때 이 규칙으로 판정한다.
+    저장형(stored)은 개체와 부품 사이에 선을 저장하고(예: 협력사 SUPPLIES 부품), 선이 가진 값(attributes)의 정의를 여기에 둔다."""
 
     label: Label
     definition: str = ""
-    symmetric: bool = False  # 참이면 from→to로 적어도 to→from으로도 쓴다
+    kind: RelationKind = "computed"
+    symmetric: bool = False  # 참이면 from→to로 적어도 to→from으로도 쓴다(계산형만)
     terms: list[str] = []
     pairs: list[RelationPairSpec] = Field(min_length=1)
+    attributes: dict[str, RelationAttributeSpec] = {}  # 저장형만. 키는 properties.yaml의 속성
+
+
+class EntitySpec(_Spec):
+    """entities.yaml 한 항목. 부품이 아닌 개체의 종류(협력사). 클래스가 아니라서 분류 후보·클래스 트리·핵심 속성 검사에 들어가지 않는다.
+    개체의 인스턴스(실제 협력사)는 온톨로지가 아니라 제품 데이터다."""
+
+    label: Label
+    definition: str = ""
 
 
 class SourceFiles(_Spec):
@@ -163,6 +187,7 @@ class SourceFiles(_Spec):
     terms: list[TermRow]
     units: list[UnitRow]
     relations: dict[str, RelationSpec] = {}  # KAN-126. relations.yaml이 없으면 비어 있다
+    entities: dict[str, EntitySpec] = {}  # 비부품 개체(협력사). entities.yaml이 없으면 비어 있다
 
 
 class SourceError(ValueError):
@@ -211,6 +236,7 @@ def read_source(src_dir: Path) -> SourceFiles:
             terms=_csv(src_dir / "vocab" / "terms.csv"),
             units=_csv(src_dir / "units.csv"),
             relations=_yaml(src_dir / "relations.yaml", "relations") if (src_dir / "relations.yaml").exists() else {},
+            entities=_yaml(src_dir / "entities.yaml", "entities") if (src_dir / "entities.yaml").exists() else {},
         )
     except ValidationError as exc:
         raise SourceError(f"원본 형식 오류:\n{exc}") from exc

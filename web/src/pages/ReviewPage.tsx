@@ -5,6 +5,9 @@
 // 중복 다시 확인(CR-004 A-19)은 서버 값 resume_actions에 recheck가 있을 때만 그리고, 재확인 띠는 document.recheck가 있을 때만 그린다.
 // 결정 이력(A-20)은 화면 진입 때와 재개 결과 뒤에 읽는다. 검토 대기가 아닌 상태에서도 펼친 채로 보인다.
 // 여러 부품이 든 문서(CR-012)면 머리에 '후보 n/N', 같은 문서의 후보 표(A-03), 협력사 품번 미사용 안내를 서버 값(document.candidate)으로 그린다.
+// 협력사·단가(KAN-supplier-price): 패널(QuotePanel)은 서버 값 quote를 그리기만 한다. 협력사 확인(confirm_doc_supplier)·단가 변경 허용
+// (accept_price_change)은 서버가 허용한 값(quote.can_confirm_supplier·can_accept_price_change)일 때만 체크를 그리고 승인에 싣는다.
+// 고친 견적 값은 저장 없이 '서버에 반영'(A-12)의 quote_edits로만 보낸다. 값 검증은 서버가 한다.
 // 모든 재개·제안 요청(A-05·A-06·A-07·A-12·A-13·A-17·A-19)의 reviewer는 머리의 이름 칸 값이다(CR-010 J9). 비면 요청을 막고 칸에 초점을 준다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -24,6 +27,7 @@ import DuplicatePanel from './review/DuplicatePanel';
 import HistoryPanel from './review/HistoryPanel';
 import { ApproveModal, RejectModal } from './review/modals';
 import PropertyTable from './review/PropertyTable';
+import QuotePanel, { quoteBaseline } from './review/QuotePanel';
 import ProposalPanel from './review/ProposalPanel';
 import SourcePanel from './review/SourcePanel';
 import {
@@ -50,6 +54,9 @@ export default function ReviewPage() {
   const [local, setLocal] = useState<Record<string, string>>({});
   const [choice, setChoice] = useState<Choice>({ kind: 'new' });
   const [acceptConflicts, setAcceptConflicts] = useState(false);
+  const [quoteLocal, setQuoteLocal] = useState<Record<string, string>>({}); // 고친 견적 값(quote_key → 입력)
+  const [confirmSupplier, setConfirmSupplier] = useState(false);
+  const [acceptPriceChange, setAcceptPriceChange] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<ShownError | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -70,6 +77,9 @@ export default function ReviewPage() {
       setLocal({});
       setChoice(defaultChoice(d));
       setAcceptConflicts(false);
+      setQuoteLocal({});
+      setConfirmSupplier(false);
+      setAcceptPriceChange(false);
       if (!keepError) setError(null);
     } catch (e) {
       setError(asError(e));
@@ -137,12 +147,21 @@ export default function ReviewPage() {
     return d.properties.find((p) => p.prop_key === key)?.source === 'override' ? 'applied' : 'none';
   };
 
+  const quote = d.quote;
+  const quoteBase = Object.fromEntries((quote?.values ?? []).map((v) => [v.quote_key, quoteBaseline(v)]));
+  const quoteValues = Object.fromEntries(Object.keys(quoteBase).map((k) => [k, quoteLocal[k] ?? quoteBase[k] ?? '']));
+  const quoteTyping = Object.keys(quoteLocal).filter((k) => k in quoteBase && quoteLocal[k] !== quoteBase[k]);
+  const quoteEdits = Object.fromEntries(quoteTyping.map((k) => {
+    const v = quoteLocal[k] ?? '';
+    return [k, v.trim() === '' ? null : v];
+  }));
   const chosenDup = choice.kind === 'link' ? d.duplicates.find((x) => x.part_no === choice.partNo) : undefined;
   const approveReasons = [
     !d.allowed_actions.includes('approve') && '아직 속성을 추출하지 않았습니다(클래스를 먼저 정하세요)',
     d.approve_blockers.length > 0 && `해결하지 않은 오류 ${d.approve_blockers.length}건`,
     pendingKeys.length > 0 && `서버에 반영하지 않은 저장분 ${pendingKeys.length}건`,
     typingKeys.length > 0 && `저장하지 않은 입력 ${typingKeys.length}건`,
+    quoteTyping.length > 0 && `서버에 반영하지 않은 견적 입력 ${quoteTyping.length}건`,
     choice.kind === 'new' && hasConfirmed(d) && '확정 중복 후보가 있어 신규 등록할 수 없습니다',
     chosenDup && hasConflicts(chosenDup) && !acceptConflicts && '연결 대상과의 핵심 속성 차이를 확인해야 합니다'
   ].filter((x): x is string => typeof x === 'string');
@@ -223,12 +242,17 @@ export default function ReviewPage() {
   }
 
   const round = (name: string) => ({ reviewer: name, review_round: d.review_round });
-  const apply = () => run('apply', (name) => applyDraft(reviewId, round(name))); // A-12
+  const apply = () => run('apply', (name) => applyDraft(reviewId, { ...round(name), ...(quoteTyping.length ? { quote_edits: quoteEdits } : {}) })); // A-12
+  // 협력사 확인·단가 변경 허용은 서버가 허용한 건에서 사람이 체크한 것만 보낸다
+  const confirmDocSupplier = confirmSupplier && !!quote?.can_confirm_supplier;
+  const acceptChange = acceptPriceChange && !!quote?.can_accept_price_change;
   const approve = (o: { confirmDocSupplierPartNo: boolean; comment: string }) => run('approve', (name) => approveDraft(reviewId, { // A-06
     ...round(name),
     link_to: choice.kind === 'link' ? choice.partNo : null,
     accept_conflicts: acceptConflicts,
     confirm_doc_supplier_part_no: o.confirmDocSupplierPartNo,
+    ...(confirmDocSupplier ? { confirm_doc_supplier: true } : {}),
+    ...(acceptChange ? { accept_price_change: true } : {}),
     comment: o.comment
   }));
   const reject = (reason: RejectReason, comment: string) => run('reject', (name) => rejectDraft(reviewId, { ...round(name), reject_reason: reason, comment })); // A-07
@@ -261,7 +285,7 @@ export default function ReviewPage() {
   // 버튼을 그릴지는 서버 값 resume_actions만 본다. 저장분이 있으면 서버도 409 PENDING_EDITS로 막는다.
   // 저장하지 않은 입력은 결과 뒤 다시 읽을 때 사라지므로 함께 막는다(승인과 같은 화면 규칙)
   const canRecheck = d.resume_actions.includes('recheck');
-  const recheckBlocked = pendingKeys.length > 0 ? RECHECK_PENDING : typingKeys.length > 0 ? RECHECK_TYPING : null;
+  const recheckBlocked = pendingKeys.length > 0 ? RECHECK_PENDING : typingKeys.length > 0 || quoteTyping.length > 0 ? RECHECK_TYPING : null;
   const recheckButton = (variant: 'primary' | 'soft') => (
     <Button variant={variant} icon="find_replace" disabled={!!recheckBlocked || !!busy} onClick={() => void recheck()} title={recheckBlocked ?? ''}>
       중복 다시 확인
@@ -293,8 +317,8 @@ export default function ReviewPage() {
         <div className="flex items-center gap-space-sm ml-auto flex-wrap">
           <ReviewerNameField reviewer={reviewer} layout="inline" disabled={!!busy} />
           <div className="hidden sm:flex items-center gap-1.5 px-space-sm py-1 rounded-xl bg-slate-sunk text-on-surface-variant font-label-sm text-label-sm">
-            <span className={`w-2 h-2 rounded-full ${busy ? 'bg-status-proc animate-pulse' : pendingKeys.length || typingKeys.length ? 'bg-status-review' : 'bg-status-ok'}`} />
-            <span>{busy ? BUSY_TEXT[busy] : typingKeys.length ? `저장 전 입력 ${typingKeys.length}건` : pendingKeys.length ? `반영 전 저장분 ${pendingKeys.length}건` : '모든 수정이 반영됨'}</span>
+            <span className={`w-2 h-2 rounded-full ${busy ? 'bg-status-proc animate-pulse' : pendingKeys.length || typingKeys.length || quoteTyping.length ? 'bg-status-review' : 'bg-status-ok'}`} />
+            <span>{busy ? BUSY_TEXT[busy] : typingKeys.length ? `저장 전 입력 ${typingKeys.length}건` : pendingKeys.length || quoteTyping.length ? `반영 전 ${pendingKeys.length + quoteTyping.length}건` : '모든 수정이 반영됨'}</span>
           </div>
           {isExtracted && d.allowed_actions.includes('set_class') && (
             <Button variant="soft" icon="category" disabled={!!busy} onClick={() => setShowClass((s) => !s)}>클래스 변경</Button>
@@ -395,14 +419,20 @@ export default function ReviewPage() {
             <>
               <PropertyTable properties={d.properties} values={values} fieldState={fieldState} editable={editable}
                 onChange={(k, v) => setLocal((prev) => ({ ...prev, [k]: v }))} onHover={setHover} />
+              {quote && (
+                <QuotePanel quote={quote} values={quoteValues} typingKeys={quoteTyping} editable={editable} disabled={!!busy}
+                  confirmSupplier={confirmSupplier} acceptPriceChange={acceptPriceChange}
+                  onChange={(k, v) => setQuoteLocal((prev) => ({ ...prev, [k]: v }))}
+                  onConfirmSupplier={setConfirmSupplier} onAcceptPriceChange={setAcceptPriceChange} onHover={setHover} />
+              )}
               {canEdit(d) && (
                 <div className="flex items-center justify-end gap-space-sm flex-wrap">
                   <span className="font-label-sm text-label-sm text-on-surface-variant mr-auto">
-                    고친 값은 '저장'으로 서버에 보관하고, '서버에 반영'을 누르면 한꺼번에 다시 검증합니다.
+                    고친 속성 값은 '저장'으로 서버에 보관하고, '서버에 반영'을 누르면 한꺼번에 다시 검증합니다. 고친 견적 값은 저장 없이 바로 반영합니다.
                   </span>
                   <Button icon="save" disabled={!typingKeys.length || !!busy} onClick={() => void save()}>저장 ({typingKeys.length})</Button>
-                  <Button variant="primary" icon="published_with_changes" disabled={!pendingKeys.length || typingKeys.length > 0 || !!busy}
-                    onClick={() => void apply()} title={typingKeys.length ? '저장하지 않은 입력이 있습니다' : ''}>서버에 반영 ({pendingKeys.length})</Button>
+                  <Button variant="primary" icon="published_with_changes" disabled={(!pendingKeys.length && !quoteTyping.length) || typingKeys.length > 0 || !!busy}
+                    onClick={() => void apply()} title={typingKeys.length ? '저장하지 않은 입력이 있습니다' : ''}>서버에 반영 ({pendingKeys.length + quoteTyping.length})</Button>
                 </div>
               )}
               {canRecheck && !d.document.recheck && (
@@ -421,7 +451,10 @@ export default function ReviewPage() {
       <HistoryPanel reviewId={reviewId} reloadKey={historyKey} />
 
       {modal === 'approve' && (
-        <ApproveModal draft={d} choice={choice} busy={busy === 'approve'} onClose={() => setModal(null)} onSubmit={(o) => void approve(o)} />
+        <ApproveModal draft={d} choice={choice} busy={busy === 'approve'} notes={[
+          ...(confirmDocSupplier ? [`문서의 협력사 ${quote?.supplier?.name ?? quote?.supplier?.code ?? ''}을(를) 확인하고 단가를 저장합니다`] : []),
+          ...(acceptChange ? ['기존 단가를 이번 문서의 단가로 바꾸는 것을 허용합니다'] : [])
+        ]} onClose={() => setModal(null)} onSubmit={(o) => void approve(o)} />
       )}
       {modal === 'reject' && (
         <RejectModal defaultReason={!d.class.code ? 'NOT_PART' : hasConfirmed(d) ? 'KEY_PROPERTY_GAP' : 'LOW_QUALITY'} busy={busy === 'reject'}

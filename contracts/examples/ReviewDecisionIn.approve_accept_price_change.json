@@ -1,0 +1,8 @@
+{
+  "action": "approve",
+  "reviewer": "kim",
+  "link_to": "P-00000000001",
+  "accept_price_change": true,
+  "review_round": 3,
+  "comment": "협력사 단가 인상 통보 확인"
+}

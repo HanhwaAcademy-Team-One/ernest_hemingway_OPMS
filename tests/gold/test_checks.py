@@ -43,7 +43,7 @@ def gold_shaped_run(gold: dict[str, Any], stem: str, candidate_no: int | None = 
     extract = cp["extract"]
     llm = GoldLLM.from_file(GOLD_DIR / f"{stem}.llm.json", candidate_no)
     llm.calls = {"class_mapping": 1, "extract": extract.get("llm_calls", 0)}
-    spn = extract.get("doc_supplier_part_no")
+    spn, supplier = extract.get("doc_supplier_part_no"), extract.get("doc_supplier")
     attempts = extract.get("attempts") or {}
     issues = cp.get("issues_by_stage") or {}
     if not issues:  # 저신뢰 경로는 issues_by_stage 체크포인트가 없다. 정답의 이슈 코드로 단계를 채운다
@@ -57,6 +57,8 @@ def gold_shaped_run(gold: dict[str, Any], stem: str, candidate_no: int | None = 
             "class_signals": mapped["signals"]} if (mapped := cp.get("map_class")) else {}),  # 실패 건은 State에 없다
         "retry_count": extract.get("retry_count", 0),
         "doc_supplier_part_no": {"value": spn, "raw_text": spn, "block_id": None, "confidence": 1.0} if spn else None,
+        "doc_supplier": {"value": supplier, "raw_text": supplier, "block_id": None, "confidence": 1.0} if supplier else None,
+        "quote": {k: {"prop_key": k, "presence": "stated", "candidates": None, **v} for k, v in (cp.get("quote") or {}).items()},
         "extraction_attempts": [{"retry_count": i, "props": {k: {"prop_key": k, **v} for k, v in attempts.get(str(i), {}).items()},
                                  "trace_id": None} for i in range(max(map(int, attempts), default=-1) + 1)],
         "normalized": {k: {"prop_key": k, "presence": "stated", "candidates": None, **v}

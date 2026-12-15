@@ -19,11 +19,13 @@ interface ApproveProps {
   draft: DraftView;
   choice: Choice;
   busy: boolean;
+  /** 협력사·단가: 체크한 확인(문서의 협력사 확인·단가 변경 허용)을 승인 전에 다시 보인다. 판단이 아니라 화면 입력의 요약이다 */
+  notes?: string[];
   onClose: () => void;
   onSubmit: (opts: { confirmDocSupplierPartNo: boolean; comment: string }) => void;
 }
 
-export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: ApproveProps) {
+export function ApproveModal({ draft, choice, busy, notes = [], onClose, onSubmit }: ApproveProps) {
   const [confirmDoc, setConfirmDoc] = useState(false);
   const [comment, setComment] = useState('');
   const target = choice.kind === 'link' ? draft.duplicates.find((d) => d.part_no === choice.partNo) : undefined;
@@ -47,6 +49,11 @@ export function ApproveModal({ draft, choice, busy, onClose, onSubmit }: Approve
         <div className="flex justify-between gap-space-sm"><span className="text-on-surface-variant">품번</span>
           <span className="text-primary font-bold whitespace-nowrap">{choice.kind === 'link' ? choice.partNo : '등록 시 발급'}</span></div>
       </div>
+      {notes.length > 0 && (
+        <ul aria-label="협력사·단가 확인" className="list-disc pl-space-lg font-body-sm text-body-sm text-on-surface">
+          {notes.map((n) => <li key={n}>{n}</li>)}
+        </ul>
+      )}
       {docSourced && (
         <label className="flex items-start gap-space-xs font-body-sm text-body-sm text-on-surface">
           <input type="checkbox" aria-label="문서의 협력사 품번을 마스터에 저장" checked={confirmDoc} onChange={(e) => setConfirmDoc(e.target.checked)} className="w-4 h-4 mt-0.5 accent-primary" />

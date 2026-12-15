@@ -87,3 +87,24 @@ class,SocketHeadBolt,SOCKET HEAD CAP SCREW,en
 class,SocketHeadBolt,Socket head bolt,en
 property,socketSize,육각구멍 크기,ko
 property,socketSize,Hex socket size,en
+property,unitPrice,단가,ko
+property,unitPrice,Unit price,en
+property,currency,통화,ko
+property,currency,Currency,en
+concept,KRW,원,ko
+concept,KRW,Korean won,en
+concept,KRW,Won,en
+concept,USD,달러,ko
+concept,USD,미화,ko
+concept,USD,US dollar,en
+concept,USD,Dollar,en
+concept,EUR,Euro,en
+concept,JPY,엔,ko
+concept,JPY,엔화,ko
+concept,JPY,Japanese yen,en
+concept,JPY,Yen,en
+concept,CNY,위안,ko
+concept,CNY,위안화,ko
+concept,CNY,Chinese yuan,en
+concept,CNY,Yuan,en
+concept,CNY,RMB,en

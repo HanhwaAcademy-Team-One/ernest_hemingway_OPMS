@@ -1,8 +1,8 @@
 """두 스냅샷의 차이와 필요한 버전 올림 수준, 제품 보호 검사(PRD 10.2·10.4절). Neo4j 없이 도는 순수 함수다.
 
-올림 기준: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념·속성 추가,
+올림 기준: patch = 라벨·표기·정의·메시지, minor = 제약·규칙·등급·클래스나 개념·속성·관계·개체 추가,
 major = 제품 보호 검사 대상이 되는 변경(클래스·개념·속성 삭제, 리프→비리프, 자료형·기준 단위·체계 변경,
-family_root·블로킹 속성 집합 변경). major 변경도 그것을 쓰는 :Part가 있으면 sync가 막는다(마이그레이션은 뼈대 이후).
+family_root·블로킹 속성 집합 변경)과 관계·개체 삭제, 관계 종류(kind) 변경. major 변경도 그것을 쓰는 :Part가 있으면 sync가 막는다(마이그레이션은 뼈대 이후).
 
 코드 이력(CR-003 E18·E19): 한 번이라도 반영된 코드는 지워도 다시 쓰지 않는다. 정의는 codes_of·retired_codes·revived_codes
 하나이고, sync(되살린 코드 경고)·OntologyHistory·제안 검사가 함께 쓴다.
@@ -24,7 +24,7 @@ from registry.ontology.compiled import CompiledOntology
 BumpLevel = Literal["none", "patch", "minor", "major"]
 BumpActual = Literal["none", "patch", "minor", "major", "lower"]  # bump_of의 반환값(낮아졌으면 "lower")
 ChangeKind = Literal["added", "removed", "changed"]
-DiffSection = Literal["class", "property", "concept", "unit", "rule", "severity_defaults", "version"]
+DiffSection = Literal["class", "property", "concept", "unit", "rule", "relation", "entity", "severity_defaults", "version"]
 TERM_SECTION = "term"  # compare.term_changes만 쓴다(diff_compiled는 만들지 않는다, CR-007 V23)
 LEAF_TO_BRANCH = "leaf_to_branch"  # 리프→비리프 특수 행의 field(일반 필드 행 "leaf"와 다른 행, V8)
 BLOCKING_SET = "blocking_set"  # 블로킹 집합 변경 특수 행의 field(일반 필드 행 "key_properties"와 다른 행, V8)
@@ -36,6 +36,9 @@ _PROPERTY_PATCH = frozenset({"label", "terms"})
 _CONCEPT_MAJOR = frozenset({"scheme"})
 _CONCEPT_PATCH = frozenset({"pref_label", "terms"})
 _RULE_PATCH = frozenset({"message"})
+_RELATION_MAJOR = frozenset({"kind"})  # 계산형↔저장형은 선을 저장하느냐가 바뀌어 기존 값의 뜻이 달라진다
+_RELATION_PATCH = frozenset({"label", "definition", "terms"})
+_ENTITY_PATCH = frozenset({"label", "definition"})
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,11 @@ def diff_compiled(old: CompiledOntology | None, new: CompiledOntology) -> Diff:
                   levels={**{n: "major" for n in _CONCEPT_MAJOR}, **{n: "patch" for n in _CONCEPT_PATCH}})
     _diff_section(diff, "Unit", "unit", old.units, new.units, removed="minor", levels={})
     _diff_section(diff, "Rule", "rule", old.rules, new.rules, removed="minor", levels={n: "patch" for n in _RULE_PATCH})
+    # 관계·개체를 지우면 그 위에 저장된 선(협력사 단가)과 조회 규칙의 뜻이 사라지므로 major다
+    _diff_section(diff, "Relation", "relation", old.relations, new.relations, removed="major",
+                  levels={**{n: "major" for n in _RELATION_MAJOR}, **{n: "patch" for n in _RELATION_PATCH}})
+    _diff_section(diff, "Entity", "entity", old.entities, new.entities, removed="major",
+                  levels={n: "patch" for n in _ENTITY_PATCH})
     if old.severity_defaults != new.severity_defaults:
         diff.add("minor", "changed", "severity_defaults", old.severity_defaults, new.severity_defaults,
                  section="severity_defaults", code=None, field=None)

@@ -76,6 +76,8 @@
     "reject"
   ],
   "approve_blockers": [],
+  "supplier_unconfirmed": false,
+  "quote": null,
   "document": {
     "doc_id": "01JBX8V3W5Z7B9D1F3H5K7N9QJ",
     "doc_no": "doc-0008",
@@ -279,6 +281,6 @@
         "kind": "issue"
       }
     ],
-    "rule_version": "2"
+    "rule_version": "3"
   }
 }

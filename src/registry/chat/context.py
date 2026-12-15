@@ -34,7 +34,7 @@ CONTEXT_BINDINGS: Mapping[str, tuple[tuple[str, str], ...]] = {
     "review": (("review_outcome", "review_ref"), ("review_detail", "review_ref")),
     "document": (("document_status", "doc_ref"),),
     "document_split": (("document_status", "doc_ref"),),
-    "part": (("part_detail", "part_no"), ("part_origin", "part_no")),
+    "part": (("part_detail", "part_no"), ("part_origin", "part_no"), ("supplier_prices", "part_no")),
     "ontology_version": (("ontology_versions", "version"), ("ontology_schema", "version"), ("ontology_rules", "version"),
                          ("ontology_search", "version"), ("ontology_relations", "version")),
     "ontology_proposal": (),  # 제안 한 건을 인자로 받는 스킬은 없다(목록 스킬 ontology_proposals만 있다). 확인한 컨텍스트는 안내 용도다

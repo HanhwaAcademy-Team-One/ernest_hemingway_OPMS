@@ -52,6 +52,13 @@ class DocFieldOut(BaseModel):
 class ExtractionOutput(BaseModel):
     props: list[ExtractedProp]
     supplier_part_no: DocFieldOut | None  # 문서에 없으면 null
+    # 견적(협력사·단가). 모두 문서에 없으면 null이고 기본값이 null이라 옛 응답(gold)에 키가 없어도 읽힌다.
+    # 통화·단가·수량·금액은 원문 표기 그대로 옮기고, 통화가 문서에 없으면 null이다(추측 금지)
+    supplier: DocFieldOut | None = None
+    unit_price: DocFieldOut | None = None
+    currency: DocFieldOut | None = None
+    quantity: DocFieldOut | None = None
+    amount: DocFieldOut | None = None
 
 
 # ---------------------------------------------------------------- 온톨로지 제안(CR-003 E3·E4, 3절 'LLM')

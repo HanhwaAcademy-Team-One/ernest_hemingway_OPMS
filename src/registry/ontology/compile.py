@@ -16,8 +16,8 @@ from pydantic import ValidationError
 
 from registry.issues import ISSUE_CODES
 from registry.ontology.compiled import (
-    CompiledClass, CompiledConcept, CompiledLookup, CompiledOntology, CompiledProperty, CompiledRelation,
-    CompiledRelationPair, CompiledRule, CompiledUnit, EffectiveProperty,
+    CompiledClass, CompiledConcept, CompiledEntity, CompiledLookup, CompiledOntology, CompiledProperty, CompiledRelation,
+    CompiledRelationAttribute, CompiledRelationPair, CompiledRule, CompiledUnit, EffectiveProperty,
     KeyProperty, TermEntry, TermTarget, content_hash,
 )
 from registry.ontology.rules.base import class_props, is_declarative, plugins, referenced_props, snapshot_errors, spec_model
@@ -122,6 +122,7 @@ def _check_references(src: SourceFiles, settings_codes: set[str], errors: list[s
     _check_classes(src, errors)
     _check_constraints(src, errors)
     _check_concepts(src, errors)
+    _check_entities(src, errors)
     _check_relations(src, errors)
     for row in src.terms:
         known = {"class": src.classes, "concept": {c.code for c in src.concepts}, "property": props}[row.target_type]
@@ -266,25 +267,78 @@ def _check_concepts(src: SourceFiles, errors: list[str]) -> None:
             errors.append(f"concepts.csv: 체계 {scheme}에 is_none 개념이 둘 이상이다({', '.join(codes)})")
 
 
+def _check_entities(src: SourceFiles, errors: list[str]) -> None:
+    """개체(협력사)는 클래스가 아니다. 같은 코드가 클래스에도 있으면 관계의 from·to가 어느 쪽인지 정할 수 없다."""
+    for code in src.entities:
+        if code in src.classes:
+            errors.append(f"entities.{code}: 같은 코드의 클래스가 있다(개체는 클래스와 코드를 나눠 쓰지 않는다)")
+
+
 def _check_relations(src: SourceFiles, errors: list[str]) -> None:
-    """관계(KAN-126) 1단계: 이름, 클래스·속성 참조, 조건 중복. 하위 클래스에 속성이 있는지·규칙 겹침은 펼친 뒤(2단계) 본다."""
-    from registry.ontology.naming import NAME_RULES  # naming.py가 이 모듈을 읽으므로 여기서 import한다(순환 방지)
+    """관계(KAN-126) 1단계: 이름, 클래스·개체·속성 참조, 조건 중복. 하위 클래스에 속성이 있는지·규칙 겹침은 펼친 뒤(2단계) 본다."""
+    from registry.ontology.naming import RELATION_NAME_RULES  # naming.py가 이 모듈을 읽으므로 여기서 import한다(순환 방지)
 
     for code, rel in src.relations.items():
         where = f"relations.{code}"
-        if not re.fullmatch(NAME_RULES["property"], code):  # 관계 코드는 속성처럼 camelCase(matesWith)
-            errors.append(f"{where}: 관계 이름은 camelCase다({NAME_RULES['property']})")
+        if not re.fullmatch(RELATION_NAME_RULES[rel.kind], code):
+            style = "camelCase" if rel.kind == "computed" else "UPPER_SNAKE"  # 계산형 matesWith, 저장형 SUPPLIES
+            errors.append(f"{where}: {rel.kind} 관계 이름은 {style}다({RELATION_NAME_RULES[rel.kind]})")
+        if rel.kind == "stored":
+            _check_stored_relation(src, code, rel, errors)
+            continue
+        if rel.attributes:
+            errors.append(f"{where}.attributes: 속성은 저장형(stored) 관계만 갖는다")
         for i, pair in enumerate(rel.pairs):
             at = f"{where}.pairs[{i}]"
             for cls in (pair.from_class, pair.to_class):
                 if cls not in src.classes:
                     errors.append(f"{at}: 클래스 {cls!r}이(가) 없다")
+            if not pair.match:
+                errors.append(f"{at}: 계산형 관계는 match(성립 조건)가 하나 이상 필요하다")
             for prop in [*pair.match, *pair.prefer]:
                 if prop not in src.properties:
                     errors.append(f"{at}: 속성 {prop!r}이(가) 없다")
             both = [*pair.match, *pair.prefer]
             if len(set(both)) != len(both):
                 errors.append(f"{at}: match·prefer에 같은 속성이 두 번 있다")
+
+
+def _check_stored_relation(src: SourceFiles, code: str, rel: Any, errors: list[str]) -> None:
+    """저장형 관계(협력사 SUPPLIES): from은 개체, to는 부품 클래스(하위 클래스가 물려받는다), 조건 없음, 속성은 properties의 속성이다."""
+    where = f"relations.{code}"
+    if rel.symmetric:
+        errors.append(f"{where}: 저장형 관계는 symmetric을 쓰지 않는다(방향이 있는 선이다)")
+    if not rel.attributes:
+        errors.append(f"{where}.attributes: 저장형 관계는 속성이 하나 이상 있어야 한다")
+    seen: set[tuple[str, str]] = set()
+    for i, pair in enumerate(rel.pairs):
+        at = f"{where}.pairs[{i}]"
+        if pair.from_class not in src.entities:
+            errors.append(f"{at}: from {pair.from_class!r}은(는) 개체(entities)가 아니다")
+        if pair.to_class not in src.classes:
+            errors.append(f"{at}: to {pair.to_class!r}은(는) 부품 클래스가 없다")
+        if pair.match or pair.prefer:
+            errors.append(f"{at}: 저장형 관계는 match·prefer를 쓰지 않는다")
+        if (pair.from_class, pair.to_class) in seen:
+            errors.append(f"{at}: 같은 from·to 쌍이 두 번 있다")
+        seen.add((pair.from_class, pair.to_class))
+    for key, attr in rel.attributes.items():
+        _check_relation_attribute(src, f"{where}.attributes.{key}", key, attr, errors)
+
+
+def _check_relation_attribute(src: SourceFiles, where: str, key: str, attr: Any, errors: list[str]) -> None:
+    spec = src.properties.get(key)
+    if spec is None:
+        errors.append(f"{where}: 속성 {key!r}이(가) properties에 없다")
+        return
+    bounded = attr.min is not None or attr.min_exclusive is not None or attr.max is not None
+    if bounded and spec.datatype != "decimal":
+        errors.append(f"{where}: min·min_exclusive·max는 decimal 속성만 된다({spec.datatype})")
+    if attr.min is not None and attr.min_exclusive is not None:
+        errors.append(f"{where}: min과 min_exclusive는 함께 쓰지 않는다")
+    lower = attr.min if attr.min is not None else attr.min_exclusive
+    if lower is not None and attr.max is not None and (lower > attr.max or (attr.min_exclusive is not None and lower >= attr.max)):
+        errors.append(f"{where}: 하한({lower})이 max({attr.max})와 맞지 않는다(가능한 값이 없다)")
 
 
 def _check_rules(src: SourceFiles, errors: list[str]) -> list[RuleBase]:
@@ -457,28 +511,34 @@ def _flatten(src: SourceFiles, rules: list[RuleBase], errors: list[str]) -> dict
             for r in sorted(rules, key=lambda r: r.id)
         },
         "relations": _relations(src, built, errors),
+        "entities": {code: CompiledEntity(label=e.label.model_dump(), definition=e.definition)
+                     for code, e in sorted(src.entities.items())},
     }
 
 
 def _relations(src: SourceFiles, built: dict[str, dict[str, Any]], errors: list[str]) -> dict[str, CompiledRelation]:
-    """관계(KAN-126) 2단계: 양쪽 모든 리프에 조건 속성이 있는가, 한 쌍에 맞는 규칙이 둘 이상인가. 그다음 스냅샷으로 옮긴다."""
+    """관계(KAN-126) 2단계: 양쪽 모든 리프에 조건 속성이 있는가, 한 쌍에 맞는 규칙이 둘 이상인가. 그다음 스냅샷으로 옮긴다.
+    저장형은 조건이 없어 여기서 볼 것이 없다(참조는 1단계가 봤다)."""
     def leaves(code: str) -> list[str]:
         return sorted(c for c, d in built.items() if d["leaf"] and code in d["path"])
 
     out: dict[str, CompiledRelation] = {}
     for code, rel in sorted(src.relations.items()):
-        for i, pair in enumerate(rel.pairs):
-            for side in (pair.from_class, pair.to_class):
-                for leaf in leaves(side):
-                    for prop in [*pair.match, *pair.prefer]:
-                        if prop not in built[leaf]["properties"]:
-                            errors.append(f"relations.{code}.pairs[{i}]: {prop}은(는) {leaf}의 속성이 아니다")
-        _check_relation_overlap(code, rel, built, errors)
+        if rel.kind == "computed":
+            for i, pair in enumerate(rel.pairs):
+                for side in (pair.from_class, pair.to_class):
+                    for leaf in leaves(side):
+                        for prop in [*pair.match, *pair.prefer]:
+                            if prop not in built[leaf]["properties"]:
+                                errors.append(f"relations.{code}.pairs[{i}]: {prop}은(는) {leaf}의 속성이 아니다")
+            _check_relation_overlap(code, rel, built, errors)
         out[code] = CompiledRelation(
             label=rel.label.model_dump(), definition=rel.definition, symmetric=rel.symmetric,
             terms=_norm_set([code, rel.label.ko, rel.label.en, *rel.terms]),
             pairs=[CompiledRelationPair(from_class=p.from_class, to_class=p.to_class, match=list(p.match),
-                                        prefer=list(p.prefer)) for p in rel.pairs])
+                                        prefer=list(p.prefer)) for p in rel.pairs],
+            kind=rel.kind,
+            attributes={k: CompiledRelationAttribute(**a.model_dump()) for k, a in sorted(rel.attributes.items())})
     return out
 
 

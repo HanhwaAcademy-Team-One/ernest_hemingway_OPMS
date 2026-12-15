@@ -361,6 +361,8 @@
     "unresolved_concept:material",
     "missing_required:strengthGrade"
   ],
+  "supplier_unconfirmed": false,
+  "quote": null,
   "document": {
     "doc_id": "01JBX3K7PZ8D2F4H6J8K0M2N4Q",
     "doc_no": "doc-0003",
@@ -463,6 +465,6 @@
         "kind": "agent"
       }
     ],
-    "rule_version": "2"
+    "rule_version": "3"
   }
 }

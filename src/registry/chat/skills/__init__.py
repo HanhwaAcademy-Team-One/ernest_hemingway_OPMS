@@ -1,4 +1,4 @@
-"""챗봇 스킬 패키지(PRD-chatbot 2·5절). build_default_registry가 스킬 25개를 등록한 등록부를 만든다.
+"""챗봇 스킬 패키지(PRD-chatbot 2·5절). build_default_registry가 스킬 26개를 등록한 등록부를 만든다.
 
 이 함수의 이름과 시그니처는 서비스 조립(chat/factory.py)이 부른다. 바꾸지 않는다.
 """
@@ -24,11 +24,12 @@ from registry.chat.skills.parts import ClassTreeSkill, PartDetailSkill, PartSear
 from registry.chat.skills.progress import DocumentStatusSkill, DocumentsSkill, ReviewDetailSkill, ReviewQueueSkill
 from registry.chat.skills.registry import SkillRegistry
 from registry.chat.skills.summary import WorkSummarySkill
+from registry.chat.skills.supplier_prices import SupplierPricesSkill
 from registry.chat.skills.supplier_stats import SupplierStatsSkill
 
 
 def build_default_registry(guide_path: Path | None = None) -> SkillRegistry:
-    """기본 스킬 25개를 등록한 SkillRegistry. guide_path가 없으면 data/chat/site_guide.yaml을 읽는다.
+    """기본 스킬 26개를 등록한 SkillRegistry. guide_path가 없으면 data/chat/site_guide.yaml을 읽는다.
 
     등록 순서가 곧 예시 질문(범위 밖·모호·인사 답이 보여 주는 것)의 순서다. 처음 묻기 좋은 것부터 앞에 둔다.
     """
@@ -49,6 +50,7 @@ def build_default_registry(guide_path: Path | None = None) -> SkillRegistry:
         PartMatesSkill(),
         PartOriginSkill(),
         SupplierStatsSkill(),
+        SupplierPricesSkill(),
         DocumentsSkill(),
         DocumentStatusSkill(),
         ReviewActivitySkill(),

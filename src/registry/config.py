@@ -82,6 +82,10 @@ class DedupeSettings(_Section):
     top_k: int
 
 
+class QuoteSettings(_Section):
+    amount_tolerance_ratio: float = Field(ge=0, lt=1)  # amount_mismatch: |수량 × 단가 - 금액| ≤ 이 비율 × |금액|이면 맞다고 본다
+
+
 class RetrySettings(_Section):
     max_attempts: int
     initial_interval: float
@@ -426,6 +430,7 @@ class Settings(_Section):
     extract: ExtractSettings
     normalize: NormalizeSettings
     dedupe: DedupeSettings
+    quote: QuoteSettings  # 견적(협력사·단가) 검증 허용오차
     issue_levels: dict[str, Level]
     retry: RetrySettings
     llm: LlmSettings

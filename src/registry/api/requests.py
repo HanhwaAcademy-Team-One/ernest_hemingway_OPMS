@@ -416,8 +416,15 @@ def _create(svc: ApiServices, review_id: str, kind: JobKind, action_id: str, rou
             return ops.create_action(action_id=action_id, review_id=review_id, review_round=round_seen, kind=kind,
                                      request=decision, claim=RESUME_FROM, refuse_drafts=kind in PENDING_EDITS_MESSAGES)
         # 한 운영 DB 트랜잭션에서 저장분을 edit 작업에 담고 지운다
-        return ops.take_draft_edits_into_action(review_id, action_id=action_id, review_round=round_seen,
-                                                request=decision, claim=RESUME_FROM)
+        try:
+            return ops.take_draft_edits_into_action(review_id, action_id=action_id, review_round=round_seen,
+                                                    request=decision, claim=RESUME_FROM)
+        except NoDraftEdits:
+            if not decision.get("quote_edits"):
+                raise
+            # 견적 값(quote_edits)은 저장분 표가 없어 요청에 실려 온다. 속성 저장분이 없어도 견적 값만으로 반영한다(전이는 롤백됐으니 다시 건다)
+            return ops.create_action(action_id=action_id, review_id=review_id, review_round=round_seen, kind=kind,
+                                     request={**decision, "edits": {}}, claim=RESUME_FROM, refuse_drafts=False)
     except NoDraftEdits as exc:
         raise ApiException(409, "NO_PENDING_EDITS", "반영할 저장분이 없습니다") from exc
     except PendingDraftEdits as exc:

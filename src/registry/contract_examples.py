@@ -255,6 +255,75 @@ def spec05_doc_supplier_part() -> dict[str, Any]:
     }
 
 
+# ---- 협력사·단가(KAN-supplier-price 8절). 화면 설명용 예시다: 값은 gold 견적서(quote_01·quote_07)와 같은 모양이다
+CURRENCIES = [{"code": "KRW", "label": "원화"}, {"code": "USD", "label": "미국 달러"}, {"code": "EUR", "label": "유로"},
+              {"code": "JPY", "label": "일본 엔"}, {"code": "CNY", "label": "중국 위안"}]
+QUOTE_SUPPLIER_BLOCK = _block("q1", "공급자: 가상 협력사 A")
+QUOTE_ROW_BLOCK = _block("q2", "품명=볼트 | 규격=M8 X 30 | 수량=1,000 | 단가=120 | 금액=120,000", "table_row")
+QUOTE_CURRENCY_BLOCK = _block("q3", "* 통화: KRW")
+
+
+def _quote_value(key: str, label: str, datatype: str, value: str | None, raw: str | None, block: dict[str, Any],
+                 **changes: Any) -> dict[str, Any]:
+    return {
+        "quote_key": key, "label": label, "datatype": datatype, "value": value, "raw_value": raw, "candidates": None,
+        "raw_text": raw, "block_id": None if raw is None else block["block_id"], "presence": "stated" if raw else "not_found",
+        "methods": ["llm", "code"], "confidence": 0.9, "source": "extracted", "status": "ok",
+        "allowed": CURRENCIES if key == "currency" else [], **changes,
+    }
+
+
+def _quote_view(supplier: dict[str, Any] | None, values: list[dict[str, Any]], **changes: Any) -> dict[str, Any]:
+    return {"supplier": supplier, "values": values, "can_confirm_supplier": False, "price_conflict": None,
+            "can_accept_price_change": False, **changes}
+
+
+QUOTE_VALUES = [
+    _quote_value("unit_price", "단가", "decimal", "120", "120", QUOTE_ROW_BLOCK),
+    _quote_value("currency", "통화", "concept", "KRW", "KRW", QUOTE_CURRENCY_BLOCK),
+    _quote_value("quantity", "수량", "decimal", "1000", "1,000", QUOTE_ROW_BLOCK),
+    _quote_value("amount", "금액", "decimal", "120000", "120,000", QUOTE_ROW_BLOCK),
+]
+DOC_SUPPLIER_A = {"code": "SupplierA", "name": "가상 협력사 A", "source": "document", "doc_name": "가상 협력사 A",
+                  "raw_text": "공급자: 가상 협력사 A", "block_id": "q1", "confidence": 0.9, "matched": True}
+
+
+def spec03_quote_unconfirmed() -> dict[str, Any]:
+    """문서에서 읽은 협력사가 마스터와 일치하지만 사람이 확인해야 단가를 저장한다(supplier_unconfirmed). 단가는 정규형 문자열이다."""
+    base = spec03_round2()
+    return {**base, "blocks": [*SPEC03_BLOCKS, QUOTE_SUPPLIER_BLOCK, QUOTE_ROW_BLOCK, QUOTE_CURRENCY_BLOCK],
+            "supplier_unconfirmed": True, "quote": _quote_view(DOC_SUPPLIER_A, QUOTE_VALUES, can_confirm_supplier=True)}
+
+
+def spec03_quote_currency_missing() -> dict[str, Any]:
+    """통화가 문서에 없다: currency_unknown(오류)이 승인을 막고, 검토자가 quote_edits로 통화를 정한다."""
+    values = [QUOTE_VALUES[0], _quote_value("currency", "통화", "concept", None, None, QUOTE_CURRENCY_BLOCK, status="error"),
+              *QUOTE_VALUES[2:]]
+    issue = {"stage": "validate", "level": "error", "prop_key": "currency", "code": "currency_unknown",
+             "message": "단가가 있으나 통화를 정할 수 없습니다(문서에 통화가 없음). 통화를 지정해 주세요",
+             "data": {"raw_value": None, "candidates": None}}
+    base = spec03_round2()
+    return {**base, "blocks": [*SPEC03_BLOCKS, QUOTE_SUPPLIER_BLOCK, QUOTE_ROW_BLOCK],
+            "issues": [issue, *base["issues"]], "approve_blockers": ["currency_unknown:currency"],
+            "supplier_unconfirmed": True, "quote": _quote_view(DOC_SUPPLIER_A, values, can_confirm_supplier=True)}
+
+
+def spec03_quote_price_conflict() -> dict[str, Any]:
+    """업로드에서 협력사를 지정했고(source=input) 같은 (협력사, 부품)에 다른 단가가 있어 등록이 되돌아왔다(price_conflict).
+    기존 단가와 새 단가는 각자 통화로 따로 보인다."""
+    data = {"supplier": "SupplierA", "part_no": "P-00000000001", "existing_unit_price": "120", "existing_currency": "KRW",
+            "unit_price": "150", "currency": "KRW"}
+    issue = {"stage": "register", "level": "error", "prop_key": None, "code": "price_conflict",
+             "message": feedback_message("price_conflict", **data), "data": data}
+    supplier = {**DOC_SUPPLIER_A, "source": "input", "doc_name": None, "raw_text": None, "block_id": None, "confidence": 0.0,
+                "matched": False}
+    values = [_quote_value("unit_price", "단가", "decimal", "150", "150", QUOTE_ROW_BLOCK), *QUOTE_VALUES[1:]]
+    base = spec03_round2()
+    return {**base, "review_round": 3, "blocks": [*SPEC03_BLOCKS, QUOTE_ROW_BLOCK, QUOTE_CURRENCY_BLOCK],
+            "issues": [*base["issues"], issue],
+            "quote": _quote_view(supplier, values, price_conflict=data, can_accept_price_change=True)}
+
+
 SPEC06_LINE = "볼트 M8×20, SUS304, 생지, 강도 구분 A2-70"
 SPEC06_BLOCKS = [_block("b1", "협력사 A 견적 사양"), _block("b2", SPEC06_LINE)]
 
@@ -408,6 +477,12 @@ RESUME_EXAMPLES: dict[str, dict[str, Any]] = {
                        "comment": "저신뢰 매핑이지만 클래스 맞음, 추출 진행"},
     "reject": {"action": "reject", "reviewer": "kim", "review_round": 1, "reject_reason": "NOT_PART", "comment": "볼트 아님"},
     "recheck": {"action": "recheck", "reviewer": "kim", "review_round": 1},  # CR-004 D6: 값은 그대로, 중복만 다시
+    # 협력사·단가: 문서에서 읽은 협력사 확인, 단가 변경 허용, 견적 값 수정(quote_edits는 속성 edits와 따로 온다)
+    "approve_confirm_supplier": {"action": "approve", "reviewer": "kim", "review_round": 2, "link_to": "P-00000000001",
+                                 "confirm_doc_supplier": True},
+    "approve_accept_price_change": {"action": "approve", "reviewer": "kim", "review_round": 3, "link_to": "P-00000000001",
+                                    "accept_price_change": True, "comment": "협력사 단가 인상 통보 확인"},
+    "edit_quote": {"action": "edit", "reviewer": "kim", "review_round": 1, "quote_edits": {"currency": "KRW"}},
 }
 
 STAGE_NAMES = ["upload", "parse", "map_class", "extract", "validate", "dedupe", "review", "register"]
@@ -465,7 +540,20 @@ def b10234_part() -> dict[str, Any]:
         "documents": [{"doc_id": SPEC03["doc_id"], "doc_no": SPEC03["doc_no"], "filename": "spec_03_bom_sts.txt",
                        "review_id": SPEC03["review_id"], "review_no": SPEC03["review_no"], "linked_at": "2026-10-30T10:05:00+09:00"}],
         "created_at": "2026-10-01T09:00:00+09:00", "created_by_review": None, "origin": "seed",
+        "supplies": [], "supplies_total": 0,
     }
+
+
+def b10234_part_supplies() -> dict[str, Any]:
+    """협력사 단가가 있는 부품 상세. 통화가 다르면 그룹을 나눈다(합산·환산 없음)."""
+    row = {"source": "document", "review_id": SPEC03["review_id"]}
+    return {**b10234_part(), "supplies": [
+        {"currency": "KRW", "currency_label": "원화", "rows": [
+            {"supplier": "SupplierA", "supplier_name": "가상 협력사 A", "unit_price": "120", **row},
+            {"supplier": "SupplierB", "supplier_name": "가상 협력사 B", "unit_price": "118.5", "source": "input", "review_id": None}]},
+        {"currency": "USD", "currency_label": "미국 달러", "rows": [
+            {"supplier": "SupplierC", "supplier_name": "협력사 C", "unit_price": "0.09", **row}]},
+    ], "supplies_total": 3}
 
 
 def class_tree() -> dict[str, Any]:
@@ -827,6 +915,15 @@ def ontology_schema_small() -> dict[str, Any]:
             {"norm": "볼트", "text": "볼트", "targets": [{"type": "class", "code": "Bolt"}]},
             {"norm": "육각볼트", "text": "육각볼트", "targets": [{"type": "class", "code": "HexBolt"}]},
         ],
+        "relations": [{
+            "code": "SUPPLIES", "label": "공급", "label_en": "Supplies", "kind": "stored", "symmetric": False,
+            "definition": "협력사가 그 부품을 공급한다. 협력사·부품 쌍마다 단가 하나와 통화를 갖는다",
+            "terms": ["supplies", "공급"],
+            "pairs": [{"from_class": "Supplier", "to_class": "MechanicalPart", "match": [], "prefer": []}],
+            "attributes": [{"prop": "currency", "required": True, "min": None, "min_exclusive": None, "max": None},
+                           {"prop": "unitPrice", "required": True, "min": None, "min_exclusive": 0.0, "max": None}],
+        }],
+        "entities": [{"code": "Supplier", "label": "협력사", "label_en": "Supplier", "definition": "부품을 납품하는 회사"}],
     }
 
 
@@ -1371,6 +1468,16 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
             "agent_assessment": _agent(spec03_round1()),  # 오류·의심 중복이라 사람 검토(CR-013)
         }),
         "ReviewPayload.spec08_nut_low_confidence": (ReviewPayload, spec08_nut_low_confidence()),
+        "ReviewPayload.spec03_quote_unconfirmed": (ReviewPayload, spec03_quote_unconfirmed()),
+        "ReviewPayload.spec03_quote_currency_missing": (ReviewPayload, spec03_quote_currency_missing()),
+        "ReviewPayload.spec03_quote_price_conflict": (ReviewPayload, spec03_quote_price_conflict()),
+        "DraftView.spec03_quote_unconfirmed": (DraftView, {
+            **spec03_quote_unconfirmed(), "document": spec03_document(round_no=2),
+            "pending_edits": {}, "pending_edits_stale": False,
+            "ontology_proposal": None, "class_suggestion": None, "can_request_proposal": False, "class_assignment": None,
+            "resume_actions": [*FULL_ACTIONS, "recheck"],
+            "agent_assessment": _agent(spec03_quote_unconfirmed()),  # 협력사 확인이 필요해 사람 검토(supplier_unconfirmed)
+        }),
         "DraftView.spec08_can_request": (DraftView, spec08_draft(None, proposal_state=None, can_request=True)),
         "DraftView.spec08_proposal_draft": (DraftView, spec08_draft(nut_proposal(), proposal_state="ready")),
         "DraftView.spec08_class_suggestion": (DraftView, spec08_draft(
@@ -1384,6 +1491,7 @@ def examples() -> dict[str, tuple[type[ContractModel], dict[str, Any]]]:
         "ActionView.approve_registered": (c.ActionView, approve_action_done()),
         "ActionView.approve_returned": (c.ActionView, approve_action_returned()),
         "PartView.p00000000001": (c.PartView, b10234_part()),
+        "PartView.p00000000001_supplies": (c.PartView, b10234_part_supplies()),
         "PartExport.p00000000001": (c.PartExport, {
             "part_no": "P-00000000001", "class_code": "HexBolt",
             "values": {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70"},

@@ -30,7 +30,7 @@ from registry.api.views import (
 )
 from registry.chat.activity_types import ReviewActionPage
 from registry.chat.errors import ChatError, ChatSourceError
-from registry.chat.source import PartValueCounts, SupplierPartCount, ValueCount
+from registry.chat.source import PartValueCounts, SupplierPartCount, SupplyPage, SupplyRow, ValueCount
 from registry.context import require
 from registry.contracts import (
     PAGE_MAX, ClassNode, DocStatus, DocumentPage, DocumentView, DraftView, HistoryOutcome, OntologyProposalPage, OntologySchemaView,
@@ -228,6 +228,17 @@ class ApiChatReadSource:
 
         return self._need(read)
 
+    def supplies(self, *, supplier: str | None, part_no: str | None, page: int, size: int) -> SupplyPage:
+        """(협력사, 부품) 단가(KAN-supplier-price). 제품 저장소의 list_supplies를 그대로 읽는다(새 질의 없음).
+        단가·통화는 저장소가 준 문자열 그대로이고, 문자열이 아니면(저장 형식 위반) 장애로 본다."""
+        self._check_page(page, size)
+
+        def read() -> SupplyPage:
+            rows, total = require(self._svc.ctx.products, "products").list_supplies(supplier, part_no, page, size)
+            return SupplyPage(items=tuple(_supply_row(r) for r in rows), total=int(total), page=page, size=size)
+
+        return self._need(read)
+
     def search_properties(self, class_code: str) -> list[SearchPropertyView] | None:
         def read() -> list[SearchPropertyView] | None:
             try:
@@ -316,6 +327,14 @@ class ApiChatReadSource:
         except Exception as exc:  # 저장소 장애(운영 DB·Neo4j). 원문은 로그에만 남기고 응답에는 고정 문장만 낸다
             log.exception("챗봇 읽기 통로에서 저장소를 읽지 못했다: %s", type(exc).__name__)
             raise ChatSourceError(SOURCE_UNAVAILABLE, "저장소를 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요") from exc
+
+
+def _supply_row(row: dict[str, Any]) -> SupplyRow:
+    """저장소의 단가 행 → SupplyRow. 단가·통화는 저장 정규형 문자열이어야 한다(아니면 TypeError, 마지막 방어선이 장애로 바꾼다)."""
+    price, currency = row["unit_price"], row["currency"]
+    if not isinstance(price, str) or not isinstance(currency, str):
+        raise TypeError("단가·통화가 문자열이 아니다")
+    return SupplyRow(supplier=row["supplier"], part_no=row["part_no"], unit_price=price, currency=currency)
 
 
 def _scalar(value: Any) -> Scalar:

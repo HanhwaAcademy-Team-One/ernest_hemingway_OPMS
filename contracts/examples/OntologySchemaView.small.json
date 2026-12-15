@@ -215,5 +215,51 @@
         }
       ]
     }
+  ],
+  "relations": [
+    {
+      "code": "SUPPLIES",
+      "label": "공급",
+      "label_en": "Supplies",
+      "definition": "협력사가 그 부품을 공급한다. 협력사·부품 쌍마다 단가 하나와 통화를 갖는다",
+      "kind": "stored",
+      "symmetric": false,
+      "terms": [
+        "supplies",
+        "공급"
+      ],
+      "pairs": [
+        {
+          "from_class": "Supplier",
+          "to_class": "MechanicalPart",
+          "match": [],
+          "prefer": []
+        }
+      ],
+      "attributes": [
+        {
+          "prop": "currency",
+          "required": true,
+          "min": null,
+          "min_exclusive": null,
+          "max": null
+        },
+        {
+          "prop": "unitPrice",
+          "required": true,
+          "min": null,
+          "min_exclusive": 0.0,
+          "max": null
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "code": "Supplier",
+      "label": "협력사",
+      "label_en": "Supplier",
+      "definition": "부품을 납품하는 회사"
+    }
   ]
 }

@@ -70,6 +70,9 @@ class ReviewDecision(TypedDict, total=False):
     link_to: str | None            # 기존 품번에 연결할 때 part_no, 신규면 None
     accept_conflicts: bool         # link_to의 속성 충돌·계열 차이를 알고 승인함
     confirm_doc_supplier_part_no: bool   # 문서에서 읽은 협력사 품번을 확인했고 마스터에 저장해도 됨
+    confirm_doc_supplier: bool     # 문서에서 읽은 협력사를 확인했고 그 협력사의 단가를 마스터에 저장해도 됨(협력사·단가)
+    accept_price_change: bool      # 같은 (협력사, 부품)의 다른 단가를 알고 바꿔도 됨(price_conflict 뒤)
+    quote_edits: dict[str, str | float | None]  # 견적 값(unit_price·currency·quantity·amount) -> 값. quote_overrides로 간다
     review_round: int              # 담당자가 본 라운드. 웹 재개는 필수, CLI는 생략 시 현재 라운드
     comment: str
 
@@ -92,6 +95,8 @@ class PipelineState(TypedDict, total=False):
     supplier: str | None           # 입력. data/seed/suppliers.yaml의 코드. 사내 문서면 None
     supplier_part_no: str | None   # 입력. 없으면 문서에서 읽은 값을 쓴다
     doc_supplier_part_no: DocField | None       # 03 extract가 문서에서 읽은 값
+    doc_supplier: DocField | None               # 03 extract가 문서에서 읽은 협력사 이름(마스터 코드가 아니다). 사람이 확인하기 전에는 저장하지 않는다
+    doc_quote: dict[str, PropValue]             # 03 extract가 문서에서 읽은 견적 원문 값(unit_price·currency·quantity·amount, 읽은 것만). 정규화 전
     ontology_version: str          # 01에서 고정, 재고정 시 갱신
     repinned: bool                 # 08 review가 '이번 재개에서' 버전을 다시 고정했는가. 매 재개마다 다시 계산(기본 False)
     blocks: list[Block]                         # 01
@@ -107,6 +112,8 @@ class PipelineState(TypedDict, total=False):
     retry_count: int
     retry_targets: list[str]                    # 05가 정한 재추출 대상 속성
     normalized: dict[str, PropValue]            # 04 overrides > extracted 병합 후 정규화
+    quote_overrides: dict[str, PropValue]       # 08 견적 값의 사람 수정값(정규화 전). 원칙 5의 예외: edits가 속성 키만 받아 따로 둔다. LLM은 쓰지 않는다
+    quote: dict[str, PropValue]                 # 04 quote_overrides > doc_quote 병합 후 정규화(단가는 십진 문자열, 통화는 개념 코드 또는 None)
     issues_by_stage: Annotated[dict[str, list[Issue]], merge_issues]
     duplicates: list[DupCandidate]              # 06
     review_round: int                           # 마친 검토 라운드 수. 08이 '현재 라운드'(= +1)로 갱신

@@ -115,7 +115,7 @@
               "kind": "agent"
             }
           ],
-          "rule_version": "2"
+          "rule_version": "3"
         }
       },
       "recheck": {
@@ -217,7 +217,7 @@
               "kind": "agent"
             }
           ],
-          "rule_version": "2"
+          "rule_version": "3"
         }
       },
       "recheck": null,

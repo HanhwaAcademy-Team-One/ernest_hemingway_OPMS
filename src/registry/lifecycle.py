@@ -45,12 +45,12 @@ def _key(issue: Issue) -> tuple[str, str | None]:
 def active_issues(state: Mapping[str, Any]) -> list[Issue]:
     """현재 유효한 이슈. 단계 순서대로 돌려준다.
 
-    - overrides에 있는 속성의 extract 단계 이슈는 뺀다(사람이 값을 줬으므로 LLM 값의 문제는 지난 일)
+    - overrides(속성)·quote_overrides(견적 값)에 있는 키의 extract 단계 이슈는 뺀다(사람이 값을 줬으므로 LLM 값의 문제는 지난 일)
     - normalize 이하 단계 이슈는 빼지 않는다(사람 값에서 나온 unit_unconvertible 등도 보여야 한다)
     - (code, prop_key)가 같으면 뒤 단계 것 하나만 남긴다
     """
     by_stage: Mapping[str, list[Issue]] = state.get("issues_by_stage") or {}
-    overridden = set(state.get("overrides") or {})
+    overridden = set(state.get("overrides") or {}) | set(state.get("quote_overrides") or {})
     kept: dict[tuple[str, str | None], Issue] = {}
     for stage in STAGE_ORDER:
         for issue in by_stage.get(stage, []):

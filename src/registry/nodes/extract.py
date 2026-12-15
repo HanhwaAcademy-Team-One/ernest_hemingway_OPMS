@@ -4,7 +4,10 @@
 3 빠진 속성은 not_found, confidence는 0~1로 자르고 같은 키가 두 번 오면 첫 항목 + ambiguous 4 ambiguous=true → ambiguous 이슈.
   단 개념형 값이 어휘표(resolve_term)로 선택 가능한 개념 하나로 풀리면 모호가 아니다(note만 남긴다. 예: 'Zn' = 아연도금)
 5 재추출이면 대상 속성만 교체, retry_count + 1, retry_targets 비움 6 시도마다 extraction_attempts 추가
-7 overrides는 읽지도 쓰지도 않는다 8 Evidence.trace_id, methods=["llm"]
+7 overrides·quote_overrides는 읽지도 쓰지도 않는다 8 Evidence.trace_id, methods=["llm"]
+견적(협력사·단가): 협력사 이름은 doc_supplier(원문 블록에 없거나 길이 상한을 넘으면 버리고 evidence_mismatch), 단가·통화·수량·금액은
+doc_quote(원문 블록에 없으면 confidence 상한 + evidence_mismatch)에 원문 값 그대로 둔다. 통화가 문서에 없으면 없는 대로 둔다(추측 금지).
+재추출이면 직전에 읽은 값을 그대로 둔다(재추출 대상은 속성뿐이다).
 """
 
 from __future__ import annotations
@@ -20,8 +23,9 @@ from registry.evidence import in_block
 from registry.issues import make_issue
 from registry.llm.client import invoke_structured, load_prompt
 from registry.llm.render import blocks_json, property_specs_table
-from registry.llm.schemas import ExtractedProp, ExtractionOutput
+from registry.llm.schemas import DocFieldOut, ExtractedProp, ExtractionOutput
 from registry.ontology.compiled import CompiledOntology
+from registry.quote_rules import QUOTE_KEYS
 from registry.state import Block, DocField, Issue, PipelineState, PropValue
 from registry.tracing import current_trace_id
 
@@ -114,6 +118,49 @@ def doc_supplier_part_no(out: ExtractionOutput, blocks: dict[str, Block]) -> Doc
     return {"value": spn.value, "raw_text": spn.raw_text, "block_id": spn.block_id, "confidence": 1.0}
 
 
+SUPPLIER_KEY = "supplier"  # evidence_mismatch 이슈의 prop_key(협력사 이름)
+
+
+def doc_supplier(out: ExtractionOutput, blocks: dict[str, Block], max_chars: int) -> tuple[DocField | None, list[Issue]]:
+    """문서에서 읽은 협력사 이름. 근거가 원문 블록에 없거나 길이 상한(normalize.max_value_length)을 넘으면 버린다."""
+    found = out.supplier
+    if found is None:
+        return None, []
+    if not in_block(blocks, found.block_id, found.raw_text) or len(found.value) > max_chars:
+        return None, [make_issue("extract", "evidence_mismatch", SUPPLIER_KEY,
+                                 f"협력사의 근거 '{found.raw_text}'이(가) 원문 블록 {found.block_id}에 없거나 너무 깁니다",
+                                 data={"raw_text": found.raw_text, "block_id": found.block_id})]
+    return {"value": found.value, "raw_text": found.raw_text, "block_id": found.block_id, "confidence": 1.0}, []
+
+
+def quote_prop(key: str, field: DocFieldOut, blocks: dict[str, Block], cfg: ExtractSettings,
+               trace_id: str | None) -> tuple[PropValue, list[Issue]]:
+    """견적 값 하나를 원문 그대로 PropValue로. 근거가 원문 블록에 없으면 confidence 상한 + evidence_mismatch(값은 남긴다)."""
+    confidence, issues = 1.0, []
+    if not in_block(blocks, field.block_id, field.raw_text):
+        confidence = cfg.evidence_mismatch_confidence_cap
+        issues.append(make_issue("extract", "evidence_mismatch", key,
+                                 f"견적 {key}의 근거 '{field.raw_text}'이(가) 원문 블록 {field.block_id}에 없습니다",
+                                 data={"raw_text": field.raw_text, "block_id": field.block_id}))
+    return {"prop_key": key, "value": field.value, "unit": None, "raw_value": field.value, "raw_unit": None,
+            "candidates": None, "presence": "stated",
+            "evidence": {"raw_text": field.raw_text, "block_id": field.block_id, "methods": ["llm"],
+                         "confidence": confidence, "trace_id": trace_id, "note": None}}, issues
+
+
+def doc_quote(out: ExtractionOutput, blocks: dict[str, Block], cfg: ExtractSettings,
+              trace_id: str | None) -> tuple[dict[str, PropValue], list[Issue]]:
+    """문서에서 읽은 견적 원문 값(읽은 키만)."""
+    quote: dict[str, PropValue] = {}
+    issues: list[Issue] = []
+    for key in QUOTE_KEYS:
+        field = getattr(out, key)
+        if field is not None:
+            quote[key], found = quote_prop(key, field, blocks, cfg, trace_id)
+            issues += found
+    return quote, issues
+
+
 def render(snapshot: CompiledOntology, state: PipelineState, specs: list[dict[str, Any]], targets: list[str]) -> Any:
     info = snapshot.class_info(state["class_code"] or "") or {}
     return load_prompt("extract").chat().format_messages(
@@ -125,7 +172,8 @@ def render(snapshot: CompiledOntology, state: PipelineState, specs: list[dict[st
 
 def extract(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str, Any]:
     ctx = resolve_context(runtime)
-    cfg = require(ctx.settings, "settings").extract
+    settings = require(ctx.settings, "settings")
+    cfg = settings.extract
     snapshot = require(ctx.ontology, "ontology").load(state["ontology_version"])
     specs = snapshot.property_specs(state.get("class_code") or "")
     keys = [s["prop_key"] for s in specs]
@@ -139,13 +187,21 @@ def extract(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str
     trace_id = current_trace_id()
     blocks = {b["block_id"]: b for b in state["blocks"]}
     props, issues = safeguard(out, snapshot, {s["prop_key"]: s for s in specs}, targets or keys, blocks, cfg, trace_id)
+    supplier, quote = None, {}
+    if targets and (state.get("doc_supplier") or state.get("doc_quote")):  # 재추출: 직전에 읽은 견적을 그대로 둔다(아래 kept가 이슈도 남긴다)
+        supplier, quote, quote_issues = state.get("doc_supplier"), state.get("doc_quote") or {}, []
+    else:
+        supplier, supplier_issues = doc_supplier(out, blocks, settings.normalize.max_value_length)
+        quote, quote_issues = doc_quote(out, blocks, cfg, trace_id)
+        quote_issues = supplier_issues + quote_issues
     if targets:  # 재추출: 대상 속성만 교체하고, 대상 밖 속성의 직전 extract 이슈는 그대로 둔다
         kept = [i for i in (state.get("issues_by_stage") or {}).get("extract", []) if i["prop_key"] not in targets]
         extracted = {**(state.get("extracted") or {}), **props}
-        issues = kept + issues
+        issues = kept + issues + quote_issues
         doc_spn = state.get("doc_supplier_part_no") or doc_supplier_part_no(out, blocks)
     else:
         extracted, doc_spn = props, doc_supplier_part_no(out, blocks)
+        issues = issues + quote_issues
     if state.get("candidate_block_ids"):  # 여러 부품 문서는 문서에서 읽은 협력사 품번을 쓰지 않는다(CR-012 M9)
         doc_spn = None
     return {
@@ -154,6 +210,8 @@ def extract(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str
         "extraction_attempts": [*(state.get("extraction_attempts") or []),
                                 {"retry_count": retry_count, "props": props, "trace_id": trace_id}],
         "doc_supplier_part_no": doc_spn,
+        "doc_supplier": supplier,
+        "doc_quote": quote,
         "retry_count": retry_count,
         "retry_targets": [],
         "issues_by_stage": {"extract": issues},

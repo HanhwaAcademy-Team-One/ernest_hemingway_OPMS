@@ -195,6 +195,7 @@ def test_set_class_clears_per_invalidation_table(state: dict[str, Any], source: 
         assert delta["issues_by_stage"][stage] == []
     assert delta["class_code"] == "HexFlangeBolt"
     assert delta["extracted"] == {} and delta["extraction_attempts"] == [] and delta["overrides"] == {}
+    assert delta["quote_overrides"] == {}  # 견적 수정값(원칙 5의 예외)도 같이 비운다
     assert delta["property_specs"] == [] and delta["retry_count"] == 0 and delta["retry_targets"] == []
 
 
@@ -214,7 +215,7 @@ def test_auto_hold_skips_contract_check(state: dict[str, Any], source: FakeOntol
 
 NEW_CLASS = "HexSocketBolt"
 SET_CLASS_KEYS = {"issues_by_stage", "repinned", "decision", "class_code", "retry_count", "retry_targets", "extracted",
-                  "extraction_attempts", "overrides", "property_specs", "ontology_version"}
+                  "extraction_attempts", "overrides", "quote_overrides", "property_specs", "ontology_version"}
 
 
 def with_class_like(snapshot: CompiledOntology, version: str, code: str, like: str) -> CompiledOntology:

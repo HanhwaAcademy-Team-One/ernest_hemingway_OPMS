@@ -359,6 +359,9 @@ class ReviewDecision(TypedDict, total=False):
     link_to: str | None            # 기존 품번에 연결할 때 part_no, 신규면 None
     accept_conflicts: bool         # link_to의 속성 충돌·계열 차이를 알고 승인함
     confirm_doc_supplier_part_no: bool   # 문서에서 읽은 협력사 품번을 확인했고 마스터에 저장해도 됨
+    confirm_doc_supplier: bool     # 문서에서 읽은 협력사를 확인했고 그 협력사의 단가를 마스터에 저장해도 됨(협력사·단가)
+    accept_price_change: bool      # 같은 (협력사, 부품)의 다른 단가를 알고 바꿔도 됨(price_conflict 뒤)
+    quote_edits: dict[str, str | float | None]  # 견적 값(unit_price·currency·quantity·amount) -> 값. quote_overrides로 간다
     review_round: int              # 담당자가 본 라운드. 웹 재개는 필수, CLI는 생략 시 현재 라운드
     comment: str
 
@@ -381,6 +384,8 @@ class PipelineState(TypedDict, total=False):
     supplier: str | None           # 입력. data/seed/suppliers.yaml의 코드. 사내 문서면 None
     supplier_part_no: str | None   # 입력. 없으면 문서에서 읽은 값을 쓴다
     doc_supplier_part_no: DocField | None       # 03 extract가 문서에서 읽은 값
+    doc_supplier: DocField | None               # 03 extract가 문서에서 읽은 협력사 이름(마스터 코드가 아님. 사람이 확인하기 전에는 저장하지 않는다)
+    doc_quote: dict[str, PropValue]             # 03 extract가 문서에서 읽은 견적 원문 값(unit_price·currency·quantity·amount, 읽은 것만)
     ontology_version: str          # 01에서 고정, 재고정 시 갱신
     repinned: bool                 # 08 review가 '이번 재개에서' 버전을 다시 고정했는가. 매 재개마다 다시 계산(기본 False)
     blocks: list[Block]                         # 01
@@ -396,6 +401,8 @@ class PipelineState(TypedDict, total=False):
     retry_count: int
     retry_targets: list[str]                    # 05가 정한 재추출 대상 속성
     normalized: dict[str, PropValue]            # 04 overrides > extracted 병합 후 정규화
+    quote_overrides: dict[str, PropValue]       # 08 견적 값의 사람 수정값. 원칙 5의 예외(edits가 속성 키만 받는다). LLM은 쓰지 않는다. set_class 때 비운다
+    quote: dict[str, PropValue]                 # 04 quote_overrides > doc_quote 병합 후 정규화(단가는 십진 문자열, 통화는 개념 코드 또는 None). :Part에 넣지 않는다
     issues_by_stage: Annotated[dict[str, list[Issue]], merge_issues]
     duplicates: list[DupCandidate]              # 06
     review_round: int                           # 마친 검토 라운드 수. 08이 '현재 라운드'(= +1)로 갱신
@@ -479,6 +486,10 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `duplicate_confirmed` | dedupe | settings | state | 확정 중복 | confirmed 후보가 있음. 승인하려면 confirmed 품번에 `link_to`해야 한다는 안내(신규 등록 금지) | |
 | `supplier_part_mismatch` | dedupe | settings | state | 협력사 품번 불일치 | 입력 협력사 품번과 문서에서 읽은 협력사 품번이 다름(입력값을 쓴다). 뼈대에서는 검토 중 고칠 수 없으므로 메시지에 '입력값이 틀렸으면 반려 후 다시 업로드'를 적는다 | |
 | `supplier_unknown` | dedupe | settings | state | 협력사 없음 | 협력사 품번은 있으나 `supplier`가 없어 협력사 품번 조회·연결을 하지 않음. 메시지는 위와 같다 | |
+| `currency_unknown` | validate | settings | state | 통화 불명 | 단가(`unit_price`)가 있는데 통화(`currency`)를 개념 코드로 정할 수 없음(문서에 통화가 없거나 모호). 통화는 추측하지 않는다. `prop_key=currency` | |
+| `price_not_positive` | validate | settings | state | 단가가 양수 아님 | 단가가 저장형 관계 `SUPPLIES`의 `unitPrice` 하한(`min_exclusive`, 0) 이하. `prop_key=unit_price` | |
+| `amount_mismatch` | validate | settings | state | 금액 불일치 | 수량·단가·금액이 모두 있고 `수량 × 단가`가 금액과 `settings.quote.amount_tolerance_ratio`(금액 대비)를 넘게 다름. `prop_key=amount` | |
+| `supplier_unmatched` | dedupe | settings | state | 협력사 미등록 | 문서에서 읽은 협력사 이름이 협력사 마스터에 없음(업로드에서 협력사를 지정하지 않았고 단가가 있을 때만). 단가를 저장하지 않는다 | |
 | `invalid_decision` | review | settings | feedback | 결정 반영 안 됨 | 재개 값이 계약에 맞지 않음(명세 밖 속성, `allowed_actions`에 없는 action, 리프가 아닌 클래스 등) | |
 | `ontology_changed` | review, register | settings | feedback | 규칙 버전 변경 | 판단 중 규칙 버전이 바뀜(표시용. 분기는 `repinned`·`register_outcome`으로) | |
 | `class_removed` | review | settings | state | 클래스 삭제됨 | 재고정한 새 버전에서 현재 클래스가 리프가 아니거나 없음. set_class·reject만 허용 | |
@@ -487,6 +498,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | `duplicate_unresolved` | reserve | settings | feedback | 확정 중복 미해결 | confirmed 후보가 있는데 `link_to` 없이(신규로) 승인함 | |
 | `supplier_part_taken` | reserve, register | settings | feedback | 협력사 품번 사용 중 | 협력사 품번이 이미 다른 품번에 연결돼 있는데 신규 등록하거나 다른 품번에 연결하려 함(덮어쓸 수 없음) | |
 | `part_no_collision` | register | settings | feedback | 품번 충돌 | 신규 품번의 `:Part`가 이미 있고 다른 검토 건이 만든 것임. 또는 그 번호의 예약이 `active`가 아님(`data.reason="reservation_not_active"`, CR-001 D-b). 소유 불일치면 `data`에 그 품목의 `created_by_review`와 `record_origin`을 진단용으로 둔다(시드 번호면 null과 `seed`, CR-002 D5). 예약은 폐기되고 다음 승인 때 새 번호를 받는다(10.7절) | |
+| `price_conflict` | register | settings | feedback | 단가 충돌 | 같은 (협력사, 부품)에 다른 단가·통화가 이미 있어 덮어쓰지 않고 롤백함. `accept_price_change`로 다시 승인하면 바꾼다. `data`: `supplier`, `part_no`, `existing_unit_price`, `existing_currency`, `unit_price`, `currency` | |
 | `duplicate_appeared` | register | settings | feedback | 새 중복 등장 | 신규 등록 순간 다시 계산한 중복 판정에 confirmed가 새로 나타남(검토 중 같은 부품이 먼저 등록됨). `register_outcome="stale"`로 dedupe부터 다시 돈다 | |
 | `revalidation_failed` | register | settings | feedback | 등록 재검증 실패 | 등록 트랜잭션 안 재검증 실패 | |
 
@@ -710,10 +722,10 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | A-02 | `POST /documents/{doc_id}/process` | uploaded면 그래프 시작, failed면 `registry retry`와 같은 재실행(실패한 노드부터). 대기열 자리를 먼저 잡고(가득 차면 429, 상태 그대로) 그 안에서 읽은 상태 → processing 조건부 전이(`service.claim_review`, CR-008 P10)를 이긴 요청만 작업을 넣는다. 동시에 온 요청 중 진 쪽과 그 밖의 상태는 409 `INVALID_STATE`(`details.status`는 다시 읽은 값, 자리 반환). 자동 시작(KAN-96)도 같은 넣기(`requests.submit_start`)를 쓴다. 화면에서는 문서 현황의 '처리 시작'(바로 시작)과 '다시 처리'가 부른다. **문서 단위 동작이다(CR-012)**: 그 문서의 처리 가능한(`uploaded`·`failed`) 검토 건을 후보 번호 순으로 대기열 자리가 있는 만큼 넣고, 하나라도 넣었으면 202(응답은 후보 번호가 가장 작은 검토 건의 뷰), 하나도 못 넣었으면 위의 409·429다. 분할 확인 대기 문서(`plan_state == "proposed"`)는 작업을 넣지 않고 409 `SPLIT_CONFIRM_REQUIRED`(`details.doc_id`)다 | 실행기 | 202 `DocumentView`, 409 `INVALID_STATE`·`SPLIT_CONFIRM_REQUIRED`, 429 `QUEUE_FULL` |
 | A-03 | `GET /documents/{doc_id}/status` | 상태와 단계 목록. 후보 번호가 가장 작은 검토 건(`task_of_doc`)의 뷰이고, 후보가 2개 이상으로 확정된 문서면 같은 문서의 후보 줄 `candidates`(`tasks_of_doc` 전부, 후보 번호 순)와 `plan_state`가 더해진다(CR-012) | `OpsRepo` | `DocumentView`(stages 포함) |
 | A-11 | `GET /documents?status=&plan_state=&page=&size=` | 문서 목록(처리 현황·검토 대기). 쪽의 문서·payload·먼저 올린 문서·마지막 작업은 묶음으로 한 번씩 읽는다(B2-FIX-B). 지금처럼 검토 건마다 한 줄이고(CR-012) `candidate`·`plan_state`를 채운다(이미 읽은 행에서 만들어 문장 수가 늘지 않는다). 같은 문서 안에서는 후보 번호 순(`uploaded_at` 내림차순, 후보 번호 오름차순 NULL 먼저, `review_id` 내림차순)이다. 선택 필터 `plan_state`는 `proposed`(분할 확인 대기 문서의 검토 건) 또는 `confirmed`다 | `OpsRepo`(`list_documents`, `source_docs_by_ids`·`current_payloads`·`earlier_docs`·`latest_actions`) | `Page[DocumentView]`, 422 `INVALID_REQUEST`(`page`가 1~`PAGE_MAX` 밖, `size`가 1~200 밖) |
-| A-04 | `GET /drafts/{review_id}` | 현재 라운드의 검토 payload + 저장된 수정. 체크포인터는 읽지 않는다. 여러 부품 문서면 `document.candidate`가 채워진다(CR-012: 검토 화면 머리의 '후보 n/N', 공통 블록 표시, 협력사 품번 미사용 안내) | `OpsRepo.review_payload`, `OpsRepo.draft_edit` | `DraftView` = `ReviewPayload` + `document` + `pending_edits` + `pending_edits_stale` + 온톨로지 제안 필드 넷(`ontology_proposal`·`class_suggestion`·`can_request_proposal`·`class_assignment`, 아래 '온톨로지 제안'), 409 `PAYLOAD_OUTDATED`(옛 계약 버전으로 저장된 payload) |
+| A-04 | `GET /drafts/{review_id}` | 현재 라운드의 검토 payload + 저장된 수정. 체크포인터는 읽지 않는다. 여러 부품 문서면 `document.candidate`가 채워진다(CR-012: 검토 화면 머리의 '후보 n/N', 공통 블록 표시, 협력사 품번 미사용 안내) | `OpsRepo.review_payload`, `OpsRepo.draft_edit` | `DraftView` = `ReviewPayload`(협력사·단가: `supplier_unconfirmed`, `quote`. 기본값이 있는 필드라 `contract_version`은 5 그대로) + `document` + `pending_edits` + `pending_edits_stale` + 온톨로지 제안 필드 넷(`ontology_proposal`·`class_suggestion`·`can_request_proposal`·`class_assignment`, 아래 '온톨로지 제안'), 409 `PAYLOAD_OUTDATED`(옛 계약 버전으로 저장된 payload) |
 | A-05 | `PATCH /drafts/{review_id}` (`edits`, `reviewer`, `review_round`) | 수정 저장. 그래프를 재개하지 않는다. 속성 키 단위로 덮어쓰고, 값 `""`는 저장 취소 | `OpsRepo.draft_edit` | `DraftView`(검증 결과는 그대로, `pending_edits`만 갱신), 409 `PAYLOAD_OUTDATED`(저장하기 전에 멈춤) |
-| A-12 | `POST /drafts/{review_id}/apply` (`reviewer`, `review_round`) | 서버에 반영. 한 운영 DB 트랜잭션에서 저장분을 읽어 edit 작업에 담고, 저장분을 지우고, 작업을 대기열에 넣는다 | 실행기 → `Command(resume=edit)` | 202 `ActionView` |
-| A-06 | `POST /drafts/{review_id}/approve` (`reviewer`, `review_round`, `link_to`?, `accept_conflicts`?, `confirm_doc_supplier_part_no`?) | 승인. 반영하지 않은 저장분이 있으면 409 `PENDING_EDITS` | 실행기 → `Command(resume=approve)` | 202 `ActionView` |
+| A-12 | `POST /drafts/{review_id}/apply` (`reviewer`, `review_round`, `quote_edits`?) | 서버에 반영. 한 운영 DB 트랜잭션에서 저장분을 읽어 edit 작업에 담고, 저장분을 지우고, 작업을 대기열에 넣는다. 견적 값(`quote_edits`: unit_price·currency·quantity·amount)은 저장분 표가 없어 요청에 실려 오고, 저장분이 없어도 `quote_edits`만으로 반영한다(둘 다 없으면 409 `NO_PENDING_EDITS`) | 실행기 → `Command(resume=edit)` | 202 `ActionView` |
+| A-06 | `POST /drafts/{review_id}/approve` (`reviewer`, `review_round`, `link_to`?, `accept_conflicts`?, `confirm_doc_supplier_part_no`?, `confirm_doc_supplier`?, `accept_price_change`?) | 승인. 반영하지 않은 저장분이 있으면 409 `PENDING_EDITS` | 실행기 → `Command(resume=approve)` | 202 `ActionView` |
 | A-07 | `POST /drafts/{review_id}/reject` (`reviewer`, `review_round`, `reject_reason`, `comment`?) | 반려. 저장분은 버리고 `review_action.payload`에 남긴다 | 실행기 → `Command(resume=reject)` | 202 `ActionView` |
 | A-13 | `POST /drafts/{review_id}/class` (`reviewer`, `review_round`, `class_code`) | 클래스 지정(set_class). 저신뢰 매핑의 '이 클래스로 진행'과 `class_suggestion`의 '제안된 클래스로 진행' 포함. `class_code`는 현재 규칙 버전의 리프여야 하고, 반영하면 검토 건이 현재 버전으로 다시 고정된다(CR-003, 9절). 저장분은 버리고 `review_action.payload`에 남긴다(새 클래스에 없는 속성 키가 남지 않게) | 실행기 → `Command(resume=set_class)` | 202 `ActionView` |
 | A-16 | `GET /actions/{action_id}` | 재개 작업의 진행과 결과 | `OpsRepo.api_action` | `ActionView` {action_id, review_id, kind, status(queued·running·done·failed), result: {review_status, review_round, part_no, returned_issues}, error} |
@@ -736,7 +748,7 @@ review 단계 이슈(invalid_decision, ontology_changed, class_removed)는 revie
 | A-40 | `GET /stats/reject-reasons?period=all\|recent` | 대시보드 반려 사유 비율(KAN-128). 지금 `rejected`인 검토 건의 마지막 반려를 사유별로 센다. `recent`는 반려 결정 시각이 최근 `settings.dashboard.reject_recent_days`일 안인 건. 사유를 읽을 수 없는 옛 행은 `unknown`으로 따로 센다 | `stores/dashboard_rows.py`(읽기 전용), `api/dashboard.py` | 200 `RejectReasonStatsView`, 422 `INVALID_REQUEST` |
 | A-41 | `GET /stats/agent` | 대시보드 검토 에이전트 현재 성능과 시기별 자동 승인 비율(KAN-128). `registry agent report`와 같은 셈이다(첫 라운드 payload를 지금 규칙으로 다시 판정, 규칙이 바뀌면 지난 기간 값도 바뀐다). 기간은 첫 라운드 판정 시각으로 나누고 주·월 경계는 `settings.dashboard.utc_offset_minutes`를 따른다. 비율은 서버가 계산하며 분모가 0이면 null이다 | `stores/agent_report_rows.py`, `agent_report.compare`, `api/dashboard.py` | 200 `AgentStatsView` |
 | A-08 | `GET /parts?q=&class=&page=&size=` | 부품 목록. `class`는 리프 또는 상위 클래스(하위 전부 포함) | `ProductRepo.list_parts` | `Page[PartSummary]`, 422 `INVALID_REQUEST`(`page`가 1~`PAGE_MAX` 밖, `size`가 1~500 밖) |
-| A-09 | `GET /parts/{part_no}` | 부품 상세: 분류 경로, 속성값, 협력사 품번, 연결 문서(검토 건), 출처(`origin`). 연결 문서는 그 품번으로 등록·연결된 검토 건만이다(`documents_by_ids(part_no=…)`, CR-012: 후보 5개 문서에서 부품 하나가 등록되면 '검토 rv-…' 줄이 하나다) | `ProductRepo.get_part_detail`, `OpsRepo` | `PartView`, 404 `PART_NOT_FOUND`, 409 `PROVENANCE_MISSING`(출처 기록이 없는 이전 전 품목) |
+| A-09 | `GET /parts/{part_no}` | 부품 상세: 분류 경로, 속성값, 협력사 품번, 협력사별 단가(`supplies`: 통화별 그룹, 합산·환산 없음, `supplies_total`), 연결 문서(검토 건), 출처(`origin`). 연결 문서는 그 품번으로 등록·연결된 검토 건만이다(`documents_by_ids(part_no=…)`, CR-012: 후보 5개 문서에서 부품 하나가 등록되면 '검토 rv-…' 줄이 하나다) | `ProductRepo.get_part_detail`, `OpsRepo` | `PartView`, 404 `PART_NOT_FOUND`, 409 `PROVENANCE_MISSING`(출처 기록이 없는 이전 전 품목) |
 | A-10 | `GET /parts/{part_no}/export` | 표준 JSON(라벨 없이 코드·값) | 같음 | `PartExport` |
 | A-14 | `GET /suppliers` | 업로드 화면의 협력사 선택지 | `ProductRepo.list_suppliers` | `list[SupplierView]` |
 | A-15 | `GET /classes` | 리프 클래스 트리와 클래스별 부품 수(메뉴 배지, 목록 필터, 클래스 선택 패널) | 현재 스냅샷, `ProductRepo.count_by_class` | `list[ClassNode]` |

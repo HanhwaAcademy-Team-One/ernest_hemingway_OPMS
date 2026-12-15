@@ -18,7 +18,7 @@ from typing import Any
 from registry.contracts import AgentAssessment, AgentReason
 from registry.issues import ISSUE_CODES
 
-RULE_VERSION = "2"  # 2: 의심 후보가 모두 다른 부품이면 신규(CR-013-2, D39)
+RULE_VERSION = "3"  # 2: 의심 후보가 모두 다른 부품이면 신규(CR-013-2, D39) 3: 협력사 확인이 필요한 건은 사람에게(협력사·단가)
 
 FIRST_ROUND = 1  # 라운드는 1부터 센다(decision.current_round). 처음 검토하는 건의 라운드
 APPROVE = "approve"
@@ -40,6 +40,7 @@ AGENT_REASONS: dict[str, str] = {
     "candidate_class_mismatch": "연결 후보의 클래스가 다름",
     "key_not_compared": "비교하지 않은 핵심 속성 있음",
     "via_supplier_part": "협력사 품번 근거(이번 범위 밖)",
+    "supplier_unconfirmed": "문서의 협력사 확인 필요",
 }
 
 NEW_BASIS = "중복 후보 0건 → 신규 등록"
@@ -77,6 +78,8 @@ def _agent_reasons(payload: Mapping[str, Any]) -> list[AgentReason]:
         out.append(_agent("human_value"))
     if not (payload.get("class") or {}).get("code") or APPROVE not in (payload.get("allowed_actions") or []):
         out.append(_agent("class_pending"))
+    if payload.get("supplier_unconfirmed"):  # 문서에서 읽은 협력사는 사람이 확인해야 단가를 저장한다. 에이전트는 확인할 수 없다
+        out.append(_agent("supplier_unconfirmed"))
     return out
 
 

@@ -34,8 +34,8 @@ from registry.ontology.compiled import CompiledOntology
 from registry.ontology.diff import CodeHistory, codes_of, diff_compiled, is_owned_code, retired_codes
 from registry.ontology.lint import LintFinding, lint
 from registry.ontology.spec import (
-    ClassSpec, ConceptRow, ConstraintSpec, KeyPropertySpec, Label, LookupSpec, OntologyMeta, PropertySpec,
-    RelationPairSpec, RelationSpec, SourceFiles, TermRow, UnitRow, ValuePattern,
+    ClassSpec, ConceptRow, ConstraintSpec, EntitySpec, KeyPropertySpec, Label, LookupSpec, OntologyMeta, PropertySpec,
+    RelationAttributeSpec, RelationPairSpec, RelationSpec, SourceFiles, TermRow, UnitRow, ValuePattern,
 )
 from registry.proposals.draft import (
     DroppedItem, ProposalDraft, ProposedClass, code_problem, draft_codes, escape_target, escape_text, is_hidden,
@@ -147,13 +147,16 @@ def source_of(compiled: CompiledOntology) -> SourceFiles:
              for u in compiled.units.values()]
     # 관계 표기는 정규화된 값만 남아 있다. 다시 정규화해도 같으므로 해시가 같다(KAN-126)
     relations = {code: RelationSpec(label=Label(**r.label), definition=r.definition, symmetric=r.symmetric,
-                                    terms=list(r.terms),
+                                    terms=list(r.terms), kind=r.kind,
                                     pairs=[RelationPairSpec(from_class=p.from_class, to_class=p.to_class,
-                                                            match=list(p.match), prefer=list(p.prefer)) for p in r.pairs])
+                                                            match=list(p.match), prefer=list(p.prefer)) for p in r.pairs],
+                                    attributes={k: RelationAttributeSpec(**a.model_dump()) for k, a in r.attributes.items()})
                  for code, r in compiled.relations.items()}
+    entities = {code: EntitySpec(label=Label(**e.label), definition=e.definition)
+                for code, e in compiled.entities.items()}
     return SourceFiles(meta=OntologyMeta(version=compiled.version, severity_defaults=dict(compiled.severity_defaults)),
                        classes=classes, properties=properties, constraints=constraints, rules=rules,
-                       concepts=concepts, terms=_term_rows(compiled), units=units, relations=relations)
+                       concepts=concepts, terms=_term_rows(compiled), units=units, relations=relations, entities=entities)
 
 
 def _class_spec(c: ProposedClass) -> ClassSpec:

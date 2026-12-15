@@ -18,7 +18,7 @@ from registry.chat.errors import ChatSourceError
 from registry.chat.source import ChatReadSource
 from registry.config import PROJECT_ROOT
 from registry.contracts import (
-    ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView, OntologyVersionPage,
+    PAGE_MAX, ClassNode, DocumentPage, DocumentView, DraftView, OntologyProposalPage, OntologySchemaView, OntologyVersionPage,
     OntologyVersionView, PartPage, PartSearchIn, PartSearchPage, PartView, ReviewQueuePage, ReviewQueueQuery,
     SearchPropertyView, SplitProposalView,
 )
@@ -64,7 +64,7 @@ def refused(call: Callable[[], object]) -> ChatSourceError:
 def test_implements_every_protocol_method_with_the_same_signature() -> None:
     protocol = {name: inspect.signature(fn) for name, fn in vars(ChatReadSource).items()
                 if callable(fn) and not name.startswith("_")}
-    assert len(protocol) == 24  # KAN-130: S2(review_actions·review_action_reviewers·document_status_counts) + S1(part_value_counts·parts_batch·review_created_parts·supplier_part_counts)
+    assert len(protocol) == 25  # KAN-130: S2(review_actions·review_action_reviewers·document_status_counts) + S1(part_value_counts·parts_batch·review_created_parts·supplier_part_counts) + KAN-supplier-price(supplies)
     for name, signature in protocol.items():
         mine = inspect.signature(getattr(ApiChatReadSource, name))
         assert list(mine.parameters) == list(signature.parameters), name
@@ -572,3 +572,62 @@ def test_new_part_reads_end_to_end_through_the_default_service(reviewed: tuple[A
     facts = {f.label: f.value.value for f in origin.facts}
     assert origin.outcome == "found" and origin.skill_ids == ["part_origin"] and facts["검토 건이 만든 부품 수"] == 1
     assert "속성별 근거 요약" in facts and "HB-0830" not in origin.model_dump_json()
+
+
+# ---------------------------------------------------------------- 협력사 단가(KAN-supplier-price Step 5): supplies
+
+
+def put_supplies(api: Api, rows: list[tuple[str, str, str, str]]) -> None:
+    """메모리 제품 저장소 master에 (협력사, 품번, 단가, 통화)를 직접 둔다(쓰기 경로 시험은 test_supplies_memory가 한다)."""
+    for supplier, part_no, price, currency in rows:
+        api.services.ctx.products.master.supplies[(supplier, part_no)] = {"unit_price": price, "currency": currency, "source": "document", "review_id": "R1"}
+
+
+def test_supplies_reads_the_repo_prices_as_stored_strings_in_code_order(api: Api) -> None:
+    from registry.chat.source import SupplyPage, SupplyRow
+
+    put_supplies(api, [("SupplierB", SEED_PART, "0.9", "USD"), ("SupplierA", SEED_PART, "1200", "KRW"), ("SupplierA", "P-00000000002", "30.5", "KRW")])
+    src = ApiChatReadSource(api.services)
+    page = src.supplies(supplier=None, part_no=None, page=1, size=10)
+    assert isinstance(page, SupplyPage) and (page.total, page.page, page.size) == (3, 1, 10)
+    assert page.items == (SupplyRow("SupplierA", SEED_PART, "1200", "KRW"), SupplyRow("SupplierA", "P-00000000002", "30.5", "KRW"),
+                          SupplyRow("SupplierB", SEED_PART, "0.9", "USD"))
+    assert all(isinstance(r.unit_price, str) for r in page.items)  # float이 아니다
+    assert [r.supplier for r in src.supplies(supplier="SupplierA", part_no=None, page=1, size=10).items] == ["SupplierA", "SupplierA"]
+    assert [r.currency for r in src.supplies(supplier=None, part_no=SEED_PART, page=1, size=10).items] == ["KRW", "USD"]
+    assert src.supplies(supplier="SupplierB", part_no="P-00000000002", page=1, size=10) == SupplyPage(items=(), total=0, page=1, size=10)
+
+
+def test_supplies_pages_and_never_carries_origin_or_supplier_part_values(api: Api) -> None:
+    put_supplies(api, [("SupplierA", f"P-{i:011d}", str(i), "KRW") for i in range(1, 6)])
+    src = ApiChatReadSource(api.services)
+    second = src.supplies(supplier=None, part_no=None, page=2, size=2)
+    assert [r.part_no for r in second.items] == ["P-00000000003", "P-00000000004"] and second.total == 5
+    assert src.supplies(supplier=None, part_no=None, page=4, size=2).items == ()
+    assert set(vars(second.items[0])) == {"supplier", "part_no", "unit_price", "currency"}  # review_id·source·협력사 품번 값이 없다
+
+
+@pytest.mark.parametrize("page, size", [(0, 10), (1, 0), (-1, 5), (PAGE_MAX + 1, 5)])
+def test_supplies_rejects_a_bad_page(src: ApiChatReadSource, page: int, size: int) -> None:
+    assert refused(lambda: src.supplies(supplier=None, part_no=None, page=page, size=size)).code == "INVALID_QUERY"
+
+
+def test_supplies_with_a_malformed_stored_price_is_a_source_error_not_a_float(api: Api) -> None:
+    put_supplies(api, [("SupplierA", SEED_PART, "1200", "KRW")])
+    api.services.ctx.products.master.supplies[("SupplierA", SEED_PART)]["unit_price"] = 1200.0  # 저장 형식 위반(문자열이 아님)
+    error = refused(lambda: ApiChatReadSource(api.services).supplies(supplier=None, part_no=None, page=1, size=10))
+    assert error.code == "SOURCE_UNAVAILABLE" and "1200" not in str(error)
+
+
+def test_supplier_prices_skill_runs_on_the_real_source(api: Api) -> None:
+    """실제 읽기 통로(부품 상세·협력사 이름·단가)로 스킬을 돌려도 통화가 갈리고 협력사 품번 값이 새지 않는다."""
+    from registry.chat.skills import build_default_registry
+    from tests.chat_fakes import all_values, check_result, run_skill, skill_ctx
+
+    put_supplies(api, [("SupplierA", SEED_PART, "1200", "KRW"), ("SupplierB", SEED_PART, "0.9", "USD")])
+    result = run_skill(build_default_registry(), "supplier_prices", {"part_no": SEED_PART}, skill_ctx(ApiChatReadSource(api.services)))
+    check_result(result)
+    assert result.outcome == "found" and [t.title for t in result.tables] == ["KRW 단가", "USD 단가"]
+    assert "HB-0830" not in " ".join(str(v) for v in all_values(result)) + "\n".join(result.detail)
+    empty = run_skill(build_default_registry(), "supplier_prices", {"part_no": "P-00000000002"}, skill_ctx(ApiChatReadSource(api.services)))
+    assert empty.outcome == "empty"

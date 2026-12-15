@@ -360,5 +360,7 @@
   "approve_blockers": [
     "unresolved_concept:material",
     "missing_required:strengthGrade"
-  ]
+  ],
+  "supplier_unconfirmed": false,
+  "quote": null
 }

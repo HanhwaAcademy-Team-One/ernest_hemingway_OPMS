@@ -52,7 +52,8 @@ def _pair(**override: Any) -> dict[str, Any]:
 
 def test_real_ontology_relations(settings: Settings) -> None:
     compiled = compile_ontology(PROJECT_ROOT / "ontology", issue_levels=settings.issue_levels)
-    assert list(compiled.relations) == ["matesWith"]
+    assert sorted(compiled.relations) == ["SUPPLIES", "matesWith"]  # SUPPLIES는 저장형(협력사 단가, 0.16.0)
+    assert compiled.relations["matesWith"].kind == "computed" and compiled.relations["SUPPLIES"].kind == "stored"
     assert compiled.relations["matesWith"].symmetric
     for bolt in compiled.descendants("Bolt"):  # 하위 볼트 모두 너트·와셔와 짝 규칙이 있다
         assert compiled.relation_rule("matesWith", bolt, "Nut") is not None

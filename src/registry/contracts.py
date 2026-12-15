@@ -251,6 +251,67 @@ class AgentAssessment(ContractModel):
     rule_version: str  # 판정 규칙 버전(agent_review.RULE_VERSION). 같은 payload와 이 버전이면 같은 판정이 다시 나온다
 
 
+# ---------------------------------------------------------------- 협력사·단가(KAN-supplier-price 8절)
+# 아래 모델과 ReviewPayload·PartView의 새 필드는 모두 기본값이 있어 옛 payload·응답·예시가 그대로 통과한다(contract_version "5" 유지).
+# 값은 서버가 만든 문자열이고 화면은 합산·환산·검증·비교를 하지 않는다(통화가 다르면 따로 그린다)
+
+QuoteKey = Literal["unit_price", "currency", "quantity", "amount"]  # quote_rules.QUOTE_KEYS와 같다(get_args 비교 테스트)
+SupplySource = Literal["input", "document"]  # SUPPLIES.source. stores.product_repo.SUPPLY_SOURCES와 같은 값(get_args 비교 테스트)
+
+
+class QuoteValueView(ContractModel):
+    """견적 값 하나(단가·통화·수량·금액). PropertyView의 견적용이다: 가격은 부품 속성이 아니라 속성 표에 넣지 않는다."""
+
+    quote_key: QuoteKey
+    label: str
+    datatype: Datatype  # 통화는 concept, 나머지는 decimal
+    value: str | None  # 단가·수량·금액은 정규형 십진 문자열, 통화는 개념 코드. 못 읽었으면 null
+    raw_value: str | None
+    candidates: list[str] | None
+    raw_text: str | None
+    block_id: str | None
+    presence: Presence
+    methods: list[Method]
+    confidence: float
+    source: Literal["extracted", "override"]  # override = 검토자가 고친 값
+    status: PropStatus
+    allowed: list[AllowedConcept]  # 개념형(통화)이면 선택 가능한 개념, 아니면 빈 목록
+
+
+class QuoteSupplierView(ContractModel):
+    """단가를 저장할 협력사. 일치 여부·확인 필요 여부는 서버가 정한 값이다(마스터는 서버만 읽는다)."""
+
+    code: str | None  # 저장 대상 협력사 코드: 업로드에서 지정했거나 문서의 협력사가 마스터와 하나로 일치할 때. 없으면 null
+    name: str | None  # 마스터의 협력사 이름
+    source: Literal["input", "document"] | None  # input = 업로드에서 지정, document = 문서에서 읽음, null = 협력사 미정
+    doc_name: str | None  # 문서에서 읽은 이름(신뢰할 수 없는 입력, 텍스트로만 그린다)
+    raw_text: str | None
+    block_id: str | None
+    confidence: float
+    matched: bool  # 문서의 협력사가 마스터와 하나로 일치(doc_name이 없으면 false)
+
+
+class PriceConflictView(ContractModel):
+    """직전 등록이 되돌아온 사유 price_conflict의 값. 기존 단가와 새 단가는 각자 통화로 따로 보인다."""
+
+    supplier: str
+    part_no: str
+    existing_unit_price: str
+    existing_currency: str
+    unit_price: str
+    currency: str
+
+
+class QuoteView(ContractModel):
+    """검토 화면의 '협력사·단가' 패널. 문서에 협력사·견적이 없으면 payload의 quote는 null이다."""
+
+    supplier: QuoteSupplierView | None
+    values: list[QuoteValueView]  # quote_rules.QUOTE_KEYS 순서. 문서에 없는 값은 presence=not_found인 빈 칸(검토자가 채운다)
+    can_confirm_supplier: bool  # 문서의 협력사를 확인해야 단가를 저장하고 확인할 수 있다(approve의 confirm_doc_supplier)
+    price_conflict: PriceConflictView | None
+    can_accept_price_change: bool  # 단가 변경을 허용할 수 있다(approve의 accept_price_change)
+
+
 class ReviewPayload(ContractModel):
     """review 노드가 interrupt(payload)로 내보내는 값."""
 
@@ -269,6 +330,9 @@ class ReviewPayload(ContractModel):
     duplicates: list[DuplicateView]
     allowed_actions: list[ReviewAction]
     approve_blockers: list[str]
+    # 협력사·단가. 기본값이 있어 이 필드가 없는 옛 payload도 통과한다(옛 payload에는 협력사 확인이 필요한 건이 없다)
+    supplier_unconfirmed: bool = False  # 단가를 저장할 협력사가 문서에서 읽은 것뿐이라 사람 확인이 필요하다. agent 모드는 이 건을 보류한다
+    quote: QuoteView | None = None
 
 
 class ReviewDecisionIn(ContractModel):
@@ -283,6 +347,9 @@ class ReviewDecisionIn(ContractModel):
     link_to: str | None = None
     accept_conflicts: bool = False
     confirm_doc_supplier_part_no: bool = False
+    confirm_doc_supplier: bool = False  # 문서에서 읽은 협력사를 확인했고 그 협력사의 단가를 저장해도 됨(협력사·단가)
+    accept_price_change: bool = False  # 같은 (협력사, 부품)의 다른 단가를 알고 바꿔도 됨
+    quote_edits: dict[str, Scalar] = Field(default_factory=dict)  # 견적 값(unit_price·currency·quantity·amount) 수정. edit에서 edits 대신 올 수 있다
     review_round: int | SkipJsonSchema[None] = None
     comment: str = ""
 
@@ -292,8 +359,8 @@ class ReviewDecisionIn(ContractModel):
             raise ValueError("set_class에는 class_code가 필요하다")
         if self.action == "reject" and self.reject_reason is None:
             raise ValueError("reject에는 reject_reason이 필요하다")
-        if self.action == "edit" and not self.edits:
-            raise ValueError("edit에는 edits가 필요하다")
+        if self.action == "edit" and not self.edits and not self.quote_edits:
+            raise ValueError("edit에는 edits나 quote_edits가 필요하다")
         return self
 
 
@@ -676,8 +743,12 @@ class DraftEditsIn(ContractModel):
 
 
 class ApplyIn(ContractModel):
+    """A-12. 저장분(A-05)이 있으면 함께 반영한다. 견적 값(quote_edits)은 저장 없이 이 요청에 실어 보낸다(견적 값은 속성이 아니라 저장분 표가 없다).
+    저장분이 없어도 quote_edits가 있으면 반영한다. 기본값이 있어 옛 요청이 통과한다."""
+
     reviewer: Reviewer
     review_round: int
+    quote_edits: dict[str, Scalar] = Field(default_factory=dict)  # ReviewDecisionIn.quote_edits와 같다. 값 검증은 서버가 한다
 
 
 class ApproveIn(ContractModel):
@@ -686,6 +757,8 @@ class ApproveIn(ContractModel):
     link_to: str | None = None
     accept_conflicts: bool = False
     confirm_doc_supplier_part_no: bool = False
+    confirm_doc_supplier: bool = False  # ReviewDecisionIn과 같은 이름·기본값(협력사·단가). 화면은 서버 값 quote.can_confirm_supplier일 때만 보낸다
+    accept_price_change: bool = False  # 화면은 서버 값 quote.can_accept_price_change일 때만 보낸다
     comment: Comment = ""
 
 
@@ -751,6 +824,22 @@ class PartSummary(ContractModel):
     created_at: str
 
 
+class PartSupplyRow(ContractModel):
+    supplier: str
+    supplier_name: str
+    unit_price: str  # 저장된 정규형 십진 문자열 그대로(서버가 환산·합산하지 않는다)
+    source: SupplySource
+    review_id: str | None  # 이 단가를 처음 등록한 검토 건(ULID)
+
+
+class PartSupplyGroup(ContractModel):
+    """같은 통화의 협력사별 단가. 통화가 다르면 그룹을 나눈다(합산·환산 없음)."""
+
+    currency: str  # 통화 개념 코드
+    currency_label: str
+    rows: list[PartSupplyRow]  # 협력사 코드순
+
+
 class PartView(ContractModel):
     part_no: str
     label: str
@@ -764,6 +853,9 @@ class PartView(ContractModel):
     created_at: str
     created_by_review: str | None  # 신규 등록한 검토 건(ULID). 시드·들여온 품목은 None(CR-002 D3)
     origin: PartOrigin  # 출처. 이전 전 품목은 A-09가 409 PROVENANCE_MISSING이라 null이 오지 않는다(D10)
+    # 협력사 단가(KAN-supplier-price). 기본값이 있어 옛 응답·예시와 호환이다. 통화별 그룹(통화 코드순), 단가가 없으면 빈 목록
+    supplies: list[PartSupplyGroup] = Field(default_factory=list)
+    supplies_total: int = 0  # 저장된 (협력사, 부품) 단가 전체 수. supplies의 행 수보다 크면 일부만 보인 것이다
 
 
 class SupplierPartExport(ContractModel):
@@ -880,7 +972,10 @@ class ReviewHistoryEntry(ContractModel):
     link_to: str | None  # approve(연결)
     accept_conflicts: bool
     confirm_doc_supplier_part_no: bool
+    confirm_doc_supplier: bool = False  # 협력사·단가. 기본값은 옛 응답·예시와 호환
+    accept_price_change: bool = False
     edits: dict[str, Scalar]  # edit(서버에 반영한 값)
+    quote_edits: dict[str, Scalar] = Field(default_factory=dict)  # edit(서버에 반영한 견적 값)
     discarded_edits: dict[str, Scalar]  # reject·set_class 때 버린 저장분
     outcome: HistoryOutcome  # D17
     returned_issues: list[IssueView]  # 다음 라운드 payload의 feedback 이슈
@@ -1075,7 +1170,10 @@ OntologyBumpActual = Literal["none", "patch", "minor", "major", "lower"]  # diff
 OntologyChangeLevel = Literal["patch", "minor", "major"]  # 변경 한 건의 수준(none은 없다)
 OntologyChangeKind = Literal["added", "removed", "changed"]
 # diff.DiffSection + 비교 서비스의 표기 절 "term"(get_args 비교 테스트: diff.DiffSection의 값 + ("term",), CR-007 U1 뒤)
-OntologyDiffSection = Literal["class", "property", "concept", "unit", "rule", "severity_defaults", "version", "term"]
+OntologyDiffSection = Literal["class", "property", "concept", "unit", "rule", "relation", "entity", "severity_defaults",
+                              "version", "term"]
+# compiled.RelationKind와 같다(get_args 비교 테스트). 계산형은 조회할 때 판정하고, 저장형은 개체와 부품 사이에 선을 저장한다
+SchemaRelationKind = Literal["computed", "stored"]
 # catalog.UnreadableReason과 같다(get_args 비교 테스트, CR-007 U1 뒤)
 SnapshotProblem = Literal["parse_failed", "hash_mismatch"]
 TermTargetType = Literal["class", "concept", "property"]  # compiled.TermTarget.type과 같다(get_args 비교 테스트)
@@ -1223,6 +1321,43 @@ class SchemaTermView(ContractModel):
     targets: list[SchemaTermTargetView]
 
 
+class SchemaRelationPairView(ContractModel):
+    """관계 한 쌍. 저장형의 from_class는 개체(SchemaEntityView.code), 그 밖은 클래스 코드다. to_class의 하위 클래스가 물려받는다."""
+    from_class: str
+    to_class: str
+    match: list[str]  # 성립 조건(계산형). 저장형은 빈 목록
+    prefer: list[str]
+
+
+class SchemaRelationAttributeView(ContractModel):
+    """저장형 관계가 가진 속성(예: SUPPLIES의 unitPrice·currency). 자료형·체계는 properties[prop]를 본다."""
+    prop: str
+    required: bool
+    min: float | None
+    min_exclusive: float | None  # 이 값보다 커야 한다(양수 = 0)
+    max: float | None
+
+
+class SchemaRelationView(ContractModel):
+    code: str
+    label: str  # 라벨 ko, 없으면 코드
+    label_en: str | None
+    definition: str
+    kind: SchemaRelationKind
+    symmetric: bool
+    terms: list[str]  # 정규화한 표기
+    pairs: list[SchemaRelationPairView]
+    attributes: list[SchemaRelationAttributeView]  # 속성 키순. 계산형은 빈 목록
+
+
+class SchemaEntityView(ContractModel):
+    """부품이 아닌 개체의 종류(협력사). 클래스가 아니라 클래스 목록에 없다."""
+    code: str
+    label: str
+    label_en: str | None
+    definition: str
+
+
 class OntologySchemaView(ContractModel):
     """A-31. 버전 하나의 스키마 전체(읽기 전용). 순서는 서버가 정한다(V14)."""
 
@@ -1235,6 +1370,9 @@ class OntologySchemaView(ContractModel):
     rules: list[SchemaRuleView]  # id순
     units: list[SchemaUnitView]  # 키순
     terms: list[SchemaTermView]  # norm순
+    # 저장형 관계(협력사 단가)에서 더한 필드. 기본값이 있어 옛 응답·예시와 호환이라 contract_version은 그대로다
+    relations: list[SchemaRelationView] = []  # 코드순. 계산형·저장형 모두
+    entities: list[SchemaEntityView] = []  # 코드순
 
 
 class OntologyChangeView(ContractModel):

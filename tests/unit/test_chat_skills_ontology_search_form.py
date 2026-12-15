@@ -61,8 +61,9 @@ def test_mixed_kinds_are_ordered_by_rank_and_cut_with_the_remaining_count() -> N
     check_form(result)
     assert_detail_grounded(result)
     lines = result.detail[0].splitlines()
-    assert lines[0] == "■ 찾은 항목 (8개)" and lines[-1] == "외 5건"
-    assert (facts(result)["일치한 항목 수"], facts(result)["보인 항목 수"]) == (8, 3)
+    # 9개: 통화 개념 CNY가 표기 RMB의 'M'으로 걸린다(협력사 단가, 0.16.0. 전에는 8개)
+    assert lines[0] == "■ 찾은 항목 (9개)" and lines[-1] == "외 6건"
+    assert (facts(result)["일치한 항목 수"], facts(result)["보인 항목 수"]) == (9, 3)
 
 
 def test_definition_is_quoted_only_for_the_top_exact_hit_and_cleaned_to_one_line() -> None:

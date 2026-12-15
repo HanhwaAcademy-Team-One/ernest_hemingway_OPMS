@@ -103,7 +103,10 @@ def _entry(action: Mapping[str, Any], next_issues: list[Mapping[str, Any]] | Non
         class_code=_optional_str(decision.get("class_code")), link_to=_optional_str(decision.get("link_to")),
         accept_conflicts=decision.get("accept_conflicts") is True,
         confirm_doc_supplier_part_no=decision.get("confirm_doc_supplier_part_no") is True,
+        confirm_doc_supplier=decision.get("confirm_doc_supplier") is True,
+        accept_price_change=decision.get("accept_price_change") is True,
         edits=_valid(_VALUES, decision.get("edits")) or {},
+        quote_edits=_valid(_VALUES, decision.get("quote_edits")) or {},
         discarded_edits=_valid(_VALUES, decision.get("discarded_edits")) or {},
         outcome=outcome_of(next_issues, status), returned_issues=returned_issues_of(next_issues),
     )

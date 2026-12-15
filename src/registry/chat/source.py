@@ -48,6 +48,27 @@ class SupplierPartCount:
     part_count: int  # 그 협력사 품번이 가리키는 서로 다른 우리 품번 수
 
 
+@dataclass(frozen=True)
+class SupplyRow:
+    """(협력사, 부품) 쌍의 단가 한 건(KAN-supplier-price). 단가는 저장소가 준 정규형 십진 문자열 그대로다(float으로 바꾸지 않는다).
+    통화는 ISO 4217 코드. 문서 출처·검토 건·협력사 품번 값은 담지 않는다(원칙 16)."""
+
+    supplier: str  # 협력사 코드
+    part_no: str  # 우리 회사 품번
+    unit_price: str
+    currency: str
+
+
+@dataclass(frozen=True)
+class SupplyPage:
+    """supplies의 결과. items는 협력사 코드·품번순이고 total은 조건에 맞는 전체 건수다."""
+
+    items: tuple[SupplyRow, ...]
+    total: int
+    page: int
+    size: int
+
+
 class ChatReadSource(Protocol):
     """챗봇이 읽는 유일한 통로. 쓰기 함수가 없다. 못 찾으면 None, 저장소 장애는 ChatSourceError."""
 
@@ -110,3 +131,7 @@ class ChatReadSource(Protocol):
 
     def supplier_part_counts(self) -> list[SupplierPartCount]:
         """협력사별 연결 부품 수(협력사 코드순). 협력사 품번 값은 싣지 않는다."""
+
+    def supplies(self, *, supplier: str | None, part_no: str | None, page: int, size: int) -> SupplyPage:
+        """(협력사, 부품) 단가(KAN-supplier-price). supplier는 협력사 코드, part_no는 우리 회사 품번이고 None이면 그 조건은 걸지 않는다.
+        협력사 코드·품번순이고 page는 1부터다. 해당하는 단가가 없으면 빈 쪽(total 0)이다. 협력사 품번 값은 싣지 않는다."""

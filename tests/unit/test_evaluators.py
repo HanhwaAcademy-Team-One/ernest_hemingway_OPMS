@@ -29,7 +29,7 @@ def score(result: dict[str, Any], key: str) -> float:
 
 
 def test_dataset_has_twelve_specs_without_checkpoints() -> None:
-    assert len(EXAMPLES) == 12  # 단일 형식 12(spec_11 스프링핀은 KAN-115, spec_12~14 나비·톱니와셔는 KAN-121)
+    assert len(EXAMPLES) == 12 + 7  # 단일 형식 12(spec_11 스프링핀은 KAN-115, spec_12~14 나비·톱니와셔는 KAN-121) + 견적서 7(quote_01~07, 협력사·단가)
     for e in EXAMPLES.values():
         assert set(e["outputs"]) == {"class_code", "props", "expected_issue_codes", "duplicate_of", "duplicate_verdict"}
         assert set(e["inputs"]) == {"source_path", "supplier", "supplier_part_no"}

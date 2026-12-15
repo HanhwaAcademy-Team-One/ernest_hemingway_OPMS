@@ -81,3 +81,23 @@ def test_a_duplicated_review_no_is_refused_with_a_message(runner: CliRunner, ctx
     assert "Traceback" not in result.output
     assert ctx.ops.get_review_task(review_id)["status"] == "in_review"  # type: ignore[index]  # 고르지 않았다
     assert ctx.ops.list_review_actions(review_id) == []
+
+
+def test_resume_passes_quote_flags_and_quote_edits(runner: CliRunner, ctx: RegistryContext) -> None:  # noqa: F811
+    """협력사·단가: --quote-edits는 edit의 견적 수정, --confirm-doc-supplier·--accept-price-change는 결정 플래그로 그래프에 간다."""
+    review_id = start(runner)
+    result = runner.invoke(cli.app, ["resume", review_id, "--action", "edit", "--quote-edits", '{"currency": "KRW"}',
+                                     "--confirm-doc-supplier", "--accept-price-change"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["status"] == "in_review"
+    assert ctx.ops is not None
+    [action] = ctx.ops.list_review_actions(review_id)
+    assert action["action"] == "edit"
+    assert action["payload"]["quote_edits"] == {"currency": "KRW"}
+    assert action["payload"]["confirm_doc_supplier"] is True and action["payload"]["accept_price_change"] is True
+
+
+def test_resume_edit_without_any_edits_is_still_refused(runner: CliRunner, ctx: RegistryContext) -> None:  # noqa: F811
+    review_id = start(runner)
+    result = runner.invoke(cli.app, ["resume", review_id, "--action", "edit"])
+    assert result.exit_code != 0 and _round(ctx, review_id) == 1

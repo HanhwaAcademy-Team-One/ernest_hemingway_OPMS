@@ -54,8 +54,10 @@ from registry.stores.ops_repo import OpsRepo, ReviewTaskRecord, SourceDocRecord,
 # ReviewBusy('처리 중' 진입에 짐, CR-008 P18)는 운영 DB 구현도 던지므로 stores/ops_repo.py에 있다. 여기서 다시 내보낸다
 from registry.stores.ops_repo import ReviewBusy as ReviewBusy
 from registry.stores.product_repo import ProductRepo
-from registry.stores.registry_audit import (ProvenanceFindings, RegistryAudit, ReservationFindings, audit_provenance,
-                                            audit_reservations)
+from registry.stores.registry_audit import (
+    ProvenanceFindings, RegistryAudit, ReservationFindings, SupplyFindings, audit_provenance, audit_reservations,
+    audit_supplies,
+)
 from registry.tracing import thread_location
 
 log = logging.getLogger(__name__)
@@ -649,6 +651,8 @@ class ReconcileReport:
     jobs: JobFindings | None = None
     # 검사 15(CR-012 4.6절): 문서 계획. count(어긋남)는 problems에 들어가고, 확인을 잊은 문서 목록(15e)은 알림이라 세지 않는다
     doc_plans: PlanFindings = field(default_factory=PlanFindings)
+    # 검사 16(KAN-supplier-price): 협력사 단가 SUPPLIES의 출처(review_id)가 없거나 이 운영 DB에 없음(보고만)
+    supplies: SupplyFindings = field(default_factory=SupplyFindings)
 
     @property
     def duplicate_numbers(self) -> int:
@@ -658,13 +662,14 @@ class ReconcileReport:
     @property
     def problems(self) -> int:
         """보고할 어긋남 수(등록 기록 누락 + 예약 검사 1~5 + 출처 검사 6·7·8 + 제안 검사 9 + 원본 보관 검사 10
-        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 작업 큐 검사 13 + 웹 판단 기록 검사 14 + 문서 계획 검사 15의 어긋남).
+        + 표시 번호 검사 11 + 작업 없는 processing 검사 12 + 작업 큐 검사 13 + 웹 판단 기록 검사 14 + 문서 계획 검사 15의 어긋남
+        + 협력사 단가 검사 16).
         다른 운영 DB의 건(unknown), 검사 13의 queued 수·상한 실패 총수, 검사 14의 accepted 대기, 검사 15e의 오래된 확인 대기
         (정보)는 세지 않는다."""
         return (len(self.mismatched) + self.reservations.count + self.provenance.count + self.proposals.count
                 + self.sources.count + self.duplicate_numbers + len(self.idle_processing)
                 + (self.jobs.count if self.jobs is not None else 0) + len(self.proposal_decisions.problems)
-                + self.doc_plans.count)
+                + self.doc_plans.count + self.supplies.count)
 
 
 def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, proposals: ProposalStore,
@@ -691,6 +696,8 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
       제안·api_action, queued 수. 보고만 한다(--apply도 고치지 않는다. 서버가 켜지면 회수·시작 정리가 한다)
     - 검사 15(CR-012 4.6절, stores.plan_audit): 문서 계획. 확정 문서의 검토 건 수·후보 번호·후보 블록 열, 확인 대기 문서의 모양과
       split.confirm_stale_days를 넘은 확인 대기(15e, 알림). 보고만 한다(--apply도 고치지 않는다. 사람이 판단한다)
+    - 검사 16(KAN-supplier-price 6절, stores.registry_audit.audit_supplies): 협력사 단가 SUPPLIES의 review_id가 없거나(16a) 이 운영 DB에
+      검토 건이 없음(16b). 보고만 한다(--apply도 고치지 않는다. 단가는 사람이 확인한 값이라 추정해 지우거나 채우지 않는다)
     - 검사 14(CR-010 X9): 웹 판단 기록(ProposalStore.decision_audit, 집합 질의). ① judged인데 판단 행이 없거나 마지막 판단의
       도착 상태가 다름 ② 판단 행의 닫힌 값·짝이 틀림, 부모 제안이 없는 판단 행(orphan) ③ 판단 뒤 내용이 바뀐 accepted
       ④ accepted 대기(정보, 개수 + 앞 proposal_review.max_waiting_reported건). 보고만 한다(--apply도 고치지 않는다)
@@ -704,6 +711,7 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
     findings = audit_reservations(audit, ops.get_review_task, fmt, settings.reconcile.stale_reservation_days,
                                   now or datetime.now(UTC))
     provenance = audit_provenance(audit.part_provenance(), fmt)
+    supplies = audit_supplies(audit.supply_provenance(), lambda review_id: ops.get_review_task(review_id) is not None)
     voided: list[dict[str, Any]] = []
     if apply:
         for row in findings.ended_active:  # T8. active가 이미 없으면(다른 실행이 먼저 폐기) None이라 기록하지 않는다
@@ -728,7 +736,7 @@ def reconcile(graph: Graph, ctx: RegistryContext, *, audit: RegistryAudit, propo
                            display_numbers=ops.duplicate_display_numbers(), sources=sources,
                            idle_processing=audit_processing(ops, jobs),
                            proposal_decisions=proposals.decision_audit(settings.proposal_review.max_waiting_reported),
-                           jobs=jobs.findings() if jobs is not None else None, doc_plans=doc_plans)
+                           jobs=jobs.findings() if jobs is not None else None, doc_plans=doc_plans, supplies=supplies)
 
 
 def _reconcile_registrations(graph: Graph, ops: OpsRepo, products: ProductRepo, ontology: OntologySource, *,

@@ -18,7 +18,7 @@ from typing import Any, TypeVar
 from registry.chat.activity_types import ReviewActionItem, ReviewActionPage
 from registry.chat.errors import ChatSourceError
 from registry.chat.period import parse_utc
-from registry.chat.source import PartValueCounts, SupplierPartCount, ValueCount
+from registry.chat.source import PartValueCounts, SupplierPartCount, SupplyPage, SupplyRow, ValueCount
 from registry.chat.skills.base import SkillContext, SkillResult
 from registry.chat.skills.registry import SkillRegistry
 from registry.contract_examples import examples
@@ -86,6 +86,7 @@ class FakeChatReadSource:
         value_counts: PartValueCounts | Callable[[str, str, Sequence[PartSearchCriterionIn]], PartValueCounts] | None = None,
         created_parts: Mapping[str, Sequence[str]] | None = None,
         supplier_counts: Sequence[SupplierPartCount] | None = None,
+        supply_rows: Sequence[SupplyRow] | None = None,
         ambiguous_refs: Collection[str] = (),
         fail_with: ChatSourceError | None = None,
         fail_on: Collection[str] | None = None,
@@ -110,6 +111,7 @@ class FakeChatReadSource:
         self.value_counts = value_counts  # 주지 않으면 part_view_map·class_nodes로 센다(같음 조건만 맞춘다)
         self.created_parts = None if created_parts is None else {k: list(v) for k, v in created_parts.items()}
         self.supplier_count_rows = list(supplier_counts or [])
+        self.supply_rows = list(supply_rows or [])  # (협력사, 부품) 단가. supplies가 협력사 코드·품번순으로 거르고 쪽으로 자른다
         self.ambiguous_refs = set(ambiguous_refs)
         self.fail_with = fail_with
         self.fail_on = None if fail_on is None else set(fail_on)
@@ -282,6 +284,13 @@ class FakeChatReadSource:
         self._enter("supplier_part_counts")
         return list(self.supplier_count_rows)
 
+    def supplies(self, *, supplier: str | None, part_no: str | None, page: int, size: int) -> SupplyPage:
+        self._enter("supplies", supplier=supplier, part_no=part_no, page=page, size=size)
+        rows = sorted((r for r in self.supply_rows if (supplier is None or r.supplier == supplier) and (part_no is None or r.part_no == part_no)),
+                      key=lambda r: (r.supplier, r.part_no))
+        items, total = _page(rows, page, size)
+        return SupplyPage(items=tuple(items), total=total, page=page, size=size)
+
     def search_properties(self, class_code: str) -> list[SearchPropertyView] | None:
         self._enter("search_properties", class_code=class_code)
         found = self.property_map.get(class_code)
@@ -346,6 +355,8 @@ def demo_source(**overrides: Any) -> FakeChatReadSource:
         search_page=search,
         supplier_counts=[SupplierPartCount(supplier="ACME", name="에이스볼트", supplier_part_count=2, part_count=2),
                          SupplierPartCount(supplier="NOVA", name="노바파스너", supplier_part_count=1, part_count=1)],
+        supply_rows=[SupplyRow(supplier="ACME", part_no="P-00000000001", unit_price="1200", currency="KRW"),  # 통화가 섞인 단가(supplier_prices 시험)
+                     SupplyRow(supplier="NOVA", part_no="P-00000000001", unit_price="0.9", currency="USD")],
     )
     return FakeChatReadSource(**{**base, **overrides})
 

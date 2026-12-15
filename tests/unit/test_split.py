@@ -529,7 +529,7 @@ def test_every_existing_document_stays_single_without_ambiguity(parsers: ParserR
 
 
 def test_the_corpus_is_not_empty() -> None:
-    assert len(CORPUS) == 12 + 28  # data/specs 12건(spec_11은 KAN-115, spec_12~14는 KAN-121) + samples 28건(26~28은 KAN-121)
+    assert len(CORPUS) == 12 + 7 + 28  # data/specs 12건(spec_11은 KAN-115, spec_12~14는 KAN-121) + 견적서 7건(quote_01~07, 협력사·단가) + samples 28건(26~28은 KAN-121)
 
 
 @pytest.mark.parametrize(("name", "method", "count"), [("spec_09_mixed_table.csv", "table_rows", 5),

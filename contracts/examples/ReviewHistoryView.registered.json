@@ -17,10 +17,13 @@
       "link_to": null,
       "accept_conflicts": false,
       "confirm_doc_supplier_part_no": false,
+      "confirm_doc_supplier": false,
+      "accept_price_change": false,
       "edits": {
         "material": "SUS304",
         "strengthGrade": "A2-70"
       },
+      "quote_edits": {},
       "discarded_edits": {},
       "outcome": "applied",
       "returned_issues": []
@@ -38,7 +41,10 @@
       "link_to": null,
       "accept_conflicts": false,
       "confirm_doc_supplier_part_no": false,
+      "confirm_doc_supplier": false,
+      "accept_price_change": false,
       "edits": {},
+      "quote_edits": {},
       "discarded_edits": {},
       "outcome": "returned",
       "returned_issues": [
@@ -67,9 +73,12 @@
       "link_to": null,
       "accept_conflicts": false,
       "confirm_doc_supplier_part_no": false,
+      "confirm_doc_supplier": false,
+      "accept_price_change": false,
       "edits": {
         "headType": "hex"
       },
+      "quote_edits": {},
       "discarded_edits": {},
       "outcome": "not_applied",
       "returned_issues": [
@@ -98,7 +107,10 @@
       "link_to": "P-00000000001",
       "accept_conflicts": false,
       "confirm_doc_supplier_part_no": false,
+      "confirm_doc_supplier": false,
+      "accept_price_change": false,
       "edits": {},
+      "quote_edits": {},
       "discarded_edits": {},
       "outcome": "applied",
       "returned_issues": []

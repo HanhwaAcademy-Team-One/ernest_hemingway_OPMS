@@ -70,5 +70,7 @@
     "set_class",
     "reject"
   ],
-  "approve_blockers": []
+  "approve_blockers": [],
+  "supplier_unconfirmed": false,
+  "quote": null
 }

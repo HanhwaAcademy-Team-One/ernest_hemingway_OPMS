@@ -18,16 +18,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from registry import outbox
 from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import OntologySource
 from registry.origin import ORIGIN_REVIEW, ORIGIN_SEED, check_origin
 from registry.part_no import VOID_LINKED, PartNoFormat, check_void_reason
 from registry.stores.product_repo import (
-    RESERVATION_NOT_ACTIVE, CandidateScope, RegisterRequest, RegisterResult, Rollback,
-    format_to_record, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
-    seed_reservation_seqs,
+    RESERVATION_NOT_ACTIVE, CandidateScope, RegisterRequest, RegisterResult, Rollback, SupplierNameConflict,
+    decide_supply, format_to_record, new_event_stamp, no_free_number, reserve_candidates, revalidation_errors, rolled_back,
+    seed_reservation_seqs, supplier_missing, supply_event,
 )
 from registry.stores.seed import SEED_SOURCE, plan_seed, supplier_part_key
+from registry.supply import check_supplier_code, check_supplier_name
 
 
 def _now() -> str:
@@ -83,6 +85,7 @@ class RepoSnapshot:
     reservations: dict[str, list[_Reservation]]  # review_id -> 이력(예약 객체도 사본)
     seed_reservations: dict[str, _Reservation]  # part_no -> 시드 예약(사본)
     parts: dict[str, _Part]  # part_no -> 품목(등록은 master를 통째로 바꾸므로 dict 사본이면 된다)
+    supplies: dict[tuple[str, str], dict[str, str | None]]  # (협력사, part_no) -> 단가 행(사본)
 
 
 @dataclass
@@ -93,6 +96,11 @@ class _Master:
     supplier_parts: dict[str, str] = field(default_factory=dict)  # 비교 키 -> part_no
     supplier_part_refs: dict[str, dict[str, str]] = field(default_factory=dict)  # 비교 키 -> {supplier, supplier_part_no, source}
     source_docs: dict[str, set[str]] = field(default_factory=dict)  # doc_id -> 연결된 part_no
+    # (협력사 코드, part_no) -> {unit_price, currency, source, review_id}. suppliers와 달리 master 안이라 트랜잭션과 함께 롤백된다
+    supplies: dict[tuple[str, str], dict[str, str | None]] = field(default_factory=dict)
+    # outbox 이벤트(KAN-supplier-price 7절): event_key -> {event_id, type, occurred_at, payload(JSON 문자열), record_origin}.
+    # Neo4j의 :OutboxEvent와 같은 모양이고, master 안이라 트랜잭션(복사본)과 함께 롤백된다. event_key가 이미 있으면 쓰지 않는다(MERGE ON CREATE)
+    outbox: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -165,7 +173,8 @@ class InMemoryProductRepo:
             return RepoSnapshot(
                 reservations={rid: [copy.copy(r) for r in history] for rid, history in self.reservations.items()},
                 seed_reservations={p: copy.copy(r) for p, r in self.seed_reservations.items()},
-                parts=dict(self.master.parts))
+                parts=dict(self.master.parts),
+                supplies={key: dict(row) for key, row in self.master.supplies.items()})
 
     def reserve_part_no(self, review_id: str) -> str:
         with self._lock:
@@ -229,6 +238,10 @@ class InMemoryProductRepo:
     def _register(self, m: _Master, r: RegisterRequest, transitions: list[Callable[[], object]]) -> RegisterResult:
         if r.part_no in m.source_docs.get(r.doc_id, set()):  # 2 커밋까지 끝난 재실행
             result = RegisterResult("committed", final_values=dict(m.parts[r.part_no].values))
+            if r.supplies is not None:  # Neo4jProductRepo와 같이: 같은 문서의 다른 검토 건이 먼저 이 품번을 잇었어도 이 건의 단가를 쓴다
+                self._write_supplies(m, r)
+                if r.dry_run:
+                    raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))
             if not r.link:
                 return result
             # M15(CR-012): Neo4j와 같이 연결이면 이 검토 건의 남은 active 예약을 푼다(커밋할 때만 반영). dry_run이면 되돌린다
@@ -245,6 +258,7 @@ class InMemoryProductRepo:
         else:
             self._create(m, r)
         self._link_supplier_part(m, r)
+        self._write_supplies(m, r)
         m.source_docs.setdefault(r.doc_id, set()).add(r.part_no)
         part = m.parts[r.part_no]
         errors = revalidation_errors(r.revalidate(part.class_code, dict(part.values)))
@@ -295,6 +309,37 @@ class InMemoryProductRepo:
         m.supplier_part_refs.setdefault(key, {"supplier": sp["supplier"], "supplier_part_no": sp["supplier_part_no"],
                                               "source": sp.get("source", "input")})
 
+    def _write_supplies(self, m: _Master, r: RegisterRequest) -> None:
+        """Neo4jProductRepo._write_supplies와 같은 뜻. 협력사가 없으면 만들지 않고 롤백한다(:Supplier는 MATCH로만 찾는다).
+        협력사는 suppliers(시드·supplier add)나 협력사 품번 연결(Neo4j의 MERGE (:Supplier)와 같다)로 있다. 잠금은 register_part의 RLock이 한다."""
+        w = r.supplies
+        if w is None:
+            return
+        if w.supplier not in self.suppliers and all(ref["supplier"] != w.supplier for ref in m.supplier_part_refs.values()):
+            raise supplier_missing(w.supplier)
+        existing = self._supply_row(m, w.supplier, r.part_no)
+        action = decide_supply(existing, w, r.part_no)
+        if action == "create":
+            m.supplies[(w.supplier, r.part_no)] = {"unit_price": w.unit_price, "currency": w.currency, "source": w.source,
+                                                   "review_id": r.review_id}
+        elif action == "update":  # 값만 바꾼다. source·review_id는 처음 값을 둔다
+            m.supplies[(w.supplier, r.part_no)].update(unit_price=w.unit_price, currency=w.currency)
+        if action != "keep":  # keep은 이벤트가 없다
+            self._emit(m, supply_event(action, existing, w, r))
+
+    @staticmethod
+    def _emit(m: _Master, draft: outbox.OutboxDraft) -> None:
+        """Neo4j의 MERGE_OUTBOX_EVENT와 같이 event_key가 이미 있으면 아무것도 쓰지 않는다(event_id 불변)."""
+        if draft.event_key not in m.outbox:
+            event_id, occurred_at = new_event_stamp()
+            m.outbox[draft.event_key] = {"event_id": event_id, "type": draft.type, "occurred_at": occurred_at,
+                                         "payload": draft.payload, "record_origin": draft.record_origin}
+
+    @staticmethod
+    def _supply_row(m: _Master, supplier: str, part_no: str) -> dict[str, Any] | None:
+        row = m.supplies.get((supplier, part_no))
+        return None if row is None else {"supplier": supplier, "part_no": part_no, **row}
+
     @staticmethod
     def _view(part: _Part) -> dict[str, Any]:
         return {"part_no": part.part_no, "class_code": part.class_code, "values": dict(part.values)}
@@ -329,6 +374,37 @@ class InMemoryProductRepo:
 
     def list_suppliers(self) -> list[dict[str, str]]:
         return [{"code": code, "name": name} for code, name in sorted(self.suppliers.items())]
+
+    def create_supplier(self, code: str, name: str) -> bool:
+        check_supplier_code(code)
+        name = check_supplier_name(name)
+        with self._lock:
+            existing = self.suppliers.get(code)
+            if existing is not None and existing != name:
+                raise SupplierNameConflict(code, existing, name)
+            self.suppliers[code] = name
+            if existing is None:  # 새로 만든 협력사만 이벤트를 낸다. master는 register_part가 같은 잠금 안에서만 바꾼다
+                self._emit(self.master, outbox.supplier_created(code, name))
+            return existing is None
+
+    def find_supply(self, supplier: str, part_no: str) -> dict[str, Any] | None:
+        return self._supply_row(self.master, supplier, part_no)
+
+    def list_supplies(self, supplier: str | None, part_no: str | None, page: int,
+                      size: int) -> tuple[list[dict[str, Any]], int]:
+        master = self.master  # 한 번 읽은 master를 끝까지 쓴다
+        keys = sorted(k for k in master.supplies if (supplier is None or k[0] == supplier) and (part_no is None or k[1] == part_no))
+        start = (page - 1) * size
+        return [self._supply_row(master, *k) for k in keys[start:start + size]], len(keys)  # type: ignore[misc]
+
+    def list_outbox_events(self, since: str | None, limit: int, event_type: str | None) -> list[dict[str, Any]]:
+        outbox.check_outbox_read(since, limit, event_type)
+        master = self.master  # 한 번 읽은 master를 끝까지 쓴다
+        rows = sorted((outbox.event_row(key, e["event_id"], e["type"], e["occurred_at"], e["payload"], e["record_origin"])
+                       for key, e in master.outbox.items()
+                       if (since is None or e["event_id"] > since) and (event_type is None or e["type"] == event_type)),
+                      key=lambda row: row["event_id"])
+        return rows[:limit]
 
     def count_by_class(self) -> dict[str, int]:
         counts: dict[str, int] = {}

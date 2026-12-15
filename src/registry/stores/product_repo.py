@@ -15,8 +15,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Literal, Protocol
 
+from registry import outbox
+from registry.ids import new_ulid
 from registry.ontology import queries as ontology_queries
 from registry.ontology.compile import RESERVED_KEYS
 from registry.origin import ORIGIN_REVIEW, check_origin
@@ -27,6 +31,9 @@ from registry.state import DupCandidate, Issue
 from registry.stores import product_queries as q
 from registry.stores.neo4j_client import Neo4jClient, ReadTimedOut
 from registry.stores.seed import SeedError, supplier_part_key
+from registry.supply import (
+    InvalidSupplyValue, check_supplier_code, check_supplier_name, normalize_currency, normalize_unit_price,
+)
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +43,44 @@ RESERVATION_NOT_ACTIVE = "reservation_not_active"  # D-b: part_no_collision 롤�
 # 훑는 동안 순번 잠금을 쥐고 있어 다른 예약·등록이 모두 기다린다. 후보 목록은 쿼리 파라미터 하나로 넘긴다(8자 × 1000개)
 RESERVE_SCAN_WINDOW = 1000
 Outcome = Literal["committed", "dry_run", "rolled_back", "stale"]
+
+
+SUPPLY_SOURCES: tuple[str, ...] = ("document", "input")  # SUPPLIES.source: 문서에서 읽은 값 | 사람이 입력·수정한 값
+
+
+@dataclass(frozen=True)
+class SupplyWrite:
+    """등록 트랜잭션이 쓸 (협력사, 부품) 단가 하나(KAN-supplier-price 6절). 부품은 RegisterRequest.part_no다.
+    unit_price·currency는 supply.py의 정규형이어야 한다(만들 때 검사한다). 만드는 쪽은 SupplyWrite.of를 쓴다."""
+
+    supplier: str
+    unit_price: str  # supply.normalize_unit_price의 정규형 문자열
+    currency: str  # supply.normalize_currency의 정규형(대문자 코드)
+    accept_change: bool = False  # True면 같은 쌍의 다른 값을 갱신한다. False면 price_conflict로 롤백
+    source: str = "document"  # SUPPLY_SOURCES. 새로 만들 때만 쓴다(처음 출처 유지)
+
+    def __post_init__(self) -> None:
+        check_supplier_code(self.supplier)
+        if normalize_unit_price(self.unit_price) != self.unit_price:
+            raise InvalidSupplyValue(f"단가가 정규형이 아니다: {self.unit_price!r} (SupplyWrite.of를 쓴다)")
+        if normalize_currency(self.currency) != self.currency:
+            raise InvalidSupplyValue(f"통화가 정규형이 아니다: {self.currency!r} (SupplyWrite.of를 쓴다)")
+        if self.source not in SUPPLY_SOURCES:
+            raise InvalidSupplyValue(f"SUPPLIES 출처는 {SUPPLY_SOURCES} 중 하나여야 한다: {self.source!r}")
+
+    @classmethod
+    def of(cls, supplier: str, unit_price: Decimal | str | int, currency: str, *, accept_change: bool = False,
+           source: str = "document") -> SupplyWrite:
+        """단가·통화를 정규형으로 바꿔 만든다. 바꿀 수 없으면 InvalidSupplyValue."""
+        return cls(supplier, normalize_unit_price(unit_price), normalize_currency(currency), accept_change, source)
+
+
+class SupplierNameConflict(RuntimeError):
+    """create_supplier: 그 코드의 협력사가 이미 다른 이름으로 있다(덮어쓰지 않는다)."""
+
+    def __init__(self, code: str, existing: str, given: str) -> None:
+        super().__init__(f"협력사 {code}은(는) 이미 이름 {existing!r}(으)로 있다(요청 {given!r})")
+        self.code, self.existing, self.given = code, existing, given
 
 
 @dataclass(frozen=True)
@@ -56,6 +101,7 @@ class RegisterRequest:
     dry_run: bool
     rescore: Callable[[list[dict[str, Any]]], list[DupCandidate]]
     revalidate: Callable[[str, dict[str, Any]], list[Issue]]
+    supplies: SupplyWrite | None = None  # 이 부품에 쓸 협력사 단가. None이면 쓰지 않는다(KAN-supplier-price 6절)
 
 
 @dataclass(frozen=True)
@@ -138,6 +184,25 @@ class ProductRepo(Protocol):
 
     def list_suppliers(self) -> list[dict[str, str]]:
         """[{code, name}] 코드순."""
+
+    def create_supplier(self, code: str, name: str) -> bool:
+        """협력사를 만든다(registry supplier add). 새로 만들었으면 True, 같은 코드·같은 이름이 이미 있으면 아무것도 쓰지 않고 False(멱등).
+        같은 코드가 다른 이름으로 있으면 SupplierNameConflict(덮어쓰지 않는다). 이름이 없는 기존 협력사(협력사 품번 연결이 만든 노드)에는
+        이름을 채우고 False. 코드·이름이 규칙에 맞지 않으면 InvalidSupplyValue(쓰지 않음)."""
+
+    def find_supply(self, supplier: str, part_no: str) -> dict[str, Any] | None:
+        """(협력사, 부품) 쌍의 단가 {supplier, part_no, unit_price, currency, source, review_id}. 없으면 None."""
+
+    def list_supplies(self, supplier: str | None, part_no: str | None, page: int,
+                      size: int) -> tuple[list[dict[str, Any]], int]:
+        """([find_supply와 같은 모양의 행], 전체 수). supplier·part_no가 None이면 그 조건은 걸지 않는다. 협력사 코드·품번순.
+        page는 1부터, size는 호출하는 쪽이 상한을 정한다(list_parts와 같다)."""
+
+    def list_outbox_events(self, since: str | None, limit: int, event_type: str | None) -> list[dict[str, Any]]:
+        """ERP 연동 준비의 outbox 이벤트(registry export events, KAN-supplier-price 7절). 읽기 전용이다. event_id(ULID) 사전순으로
+        event_id > since인 것(since가 None이면 처음부터)을 앞에서 limit개. event_type이 None이 아니면 그 종류만.
+        [{event_id, event_key, type, occurred_at, record_origin, payload(JSON을 푼 dict)}]. 조건이 틀리면 outbox.InvalidOutboxRead(since는
+        outbox.check_event_id를 거친 값). 쪽 크기 상한은 호출하는 쪽이 정한다(list_supplies의 size와 같다)."""
 
     def count_by_class(self) -> dict[str, int]:
         """클래스 코드 → 그 클래스에 직접 속한 품목 수(하위 클래스 합은 호출하는 쪽이 낸다)."""
@@ -236,6 +301,43 @@ def void_active_in(tx: Any, review_id: str, reason: str) -> str | None:
     return voided[0] if voided else None
 
 
+SupplyAction = Literal["create", "keep", "update"]
+
+
+def decide_supply(existing: dict[str, Any] | None, write: SupplyWrite, part_no: str) -> SupplyAction:
+    """같은 (협력사, 부품) 쌍에 단가를 쓸 때 할 일(두 저장소 구현이 같이 쓴다. 비교는 Cypher가 아니라 여기 Python으로 한다).
+    - 쌍이 없으면 create, 같은 단가·통화면 keep(멱등. 처음 출처를 그대로 둔다)
+    - 다르면 accept_change일 때만 update(값만 바꾸고 source·review_id는 처음 값을 둔다. 이력은 없다). 아니면 price_conflict로 롤백
+    existing은 find_supply와 같은 모양이다. 값이 없는(손상된) 관계는 다른 값으로 본다."""
+    if existing is None:
+        return "create"
+    if existing["unit_price"] == write.unit_price and existing["currency"] == write.currency:
+        return "keep"
+    if write.accept_change:
+        return "update"
+    raise rolled_back("price_conflict", supplier=write.supplier, part_no=part_no,
+                      existing_unit_price=existing["unit_price"], existing_currency=existing["currency"],
+                      unit_price=write.unit_price, currency=write.currency)
+
+
+def supply_lock_key(supplier: str, part_no: str) -> str:
+    return f"supplies:{supplier}|{part_no}"
+
+
+def supply_event(action: SupplyAction, existing: dict[str, Any] | None, w: SupplyWrite, r: RegisterRequest) -> outbox.OutboxDraft:
+    """decide_supply가 create·update로 정한 쓰기의 outbox 이벤트(두 저장소 구현이 같이 쓴다). 이전 값은 갱신 직전에 읽은 existing이다."""
+    if action == "create":
+        return outbox.supply_created(w.supplier, r.part_no, w.unit_price, w.currency)
+    assert existing is not None  # update는 existing이 있을 때만 정해진다
+    return outbox.supply_price_changed(w.supplier, r.part_no, r.review_id, previous_unit_price=existing["unit_price"],
+                                       previous_currency=existing["currency"], unit_price=w.unit_price, currency=w.currency)
+
+
+def supplier_missing(supplier: str) -> Rollback:
+    """SUPPLIES는 :Supplier를 만들지 않는다. 없으면 쓰지 않고 롤백한다(register 노드는 revalidation_failed로 본다)."""
+    return rolled_back("revalidation_failed", props=[], reason="supplier_missing", supplier=supplier)
+
+
 def revalidation_errors(issues: list[Issue]) -> list[str]:
     return sorted({i["prop_key"] or i["code"] for i in issues if i["level"] == "error"})
 
@@ -252,6 +354,17 @@ def _detail(record: Any) -> dict[str, Any]:
             "record_origin": record["record_origin"],
             "supplier_parts": sorted(record["supplier_parts"], key=lambda s: (s["supplier"], s["supplier_part_no"])),
             "doc_ids": list(record["doc_ids"])}
+
+
+def new_event_stamp() -> tuple[str, str]:
+    """이벤트 하나의 (event_id, occurred_at). event_id는 ULID(원칙 13: 순번이 아니다), occurred_at은 UTC ISO 문자열."""
+    return new_ulid(), datetime.now(UTC).isoformat()
+
+
+def _supply_row(record: Any) -> dict[str, Any]:
+    """FIND_SUPPLY·LIST_SUPPLIES의 한 행 → find_supply의 dict."""
+    return {"supplier": record["supplier"], "part_no": record["part_no"], "unit_price": record["unit_price"],
+            "currency": record["currency"], "source": record["source"], "review_id": record["review_id"]}
 
 
 def _search_row(record: Any) -> dict[str, Any]:
@@ -372,6 +485,50 @@ class Neo4jProductRepo:
     def list_suppliers(self) -> list[dict[str, str]]:
         return self.client.read(lambda tx: [r.data() for r in tx.run(q.LIST_SUPPLIERS)])
 
+    def create_supplier(self, code: str, name: str) -> bool:
+        check_supplier_code(code)
+        name = check_supplier_name(name)
+
+        def write(tx: Any) -> bool:
+            # 읽고 쓰는 사이에 다른 트랜잭션이 같은 코드를 만들어도 고유 제약(supplier_code) 때문에 MERGE는 하나만 만들고,
+            # 이름은 coalesce로 처음 값을 남긴다. 돌려받은 이름을 Python으로 비교해 충돌을 가른다(Cypher <> 금지, CR-002 D4)
+            before = tx.run(q.GET_SUPPLIER, code=code).single()
+            kept = tx.run(q.CREATE_SUPPLIER, code=code, name=name).single()["name"]
+            if kept != name:
+                raise SupplierNameConflict(code, kept, name)  # 예외로 트랜잭션을 끝낸다(쓴 것이 없다)
+            if before is None:  # 새로 만든 협력사만 이벤트를 낸다(같은 쓰기. 동시에 만들어도 event_key MERGE라 이벤트는 하나다)
+                self._emit(tx, outbox.supplier_created(code, name))
+            return before is None
+        return self.client.write(write)
+
+    @staticmethod
+    def _emit(tx: Any, draft: outbox.OutboxDraft) -> None:
+        """outbox 이벤트를 쓴다. 열린 트랜잭션 안이라 호출한 쓰기가 롤백되면 함께 사라진다. event_id는 처음 만들 때만 정해진다."""
+        event_id, occurred_at = new_event_stamp()
+        tx.run(q.MERGE_OUTBOX_EVENT, event_key=draft.event_key, event_id=event_id, type=draft.type, occurred_at=occurred_at,
+               payload=draft.payload, origin=draft.record_origin).consume()
+
+    def find_supply(self, supplier: str, part_no: str) -> dict[str, Any] | None:
+        def read(tx: Any) -> dict[str, Any] | None:
+            record = tx.run(q.FIND_SUPPLY, supplier=supplier, part_no=part_no).single()
+            return None if record is None else _supply_row(record)
+        return self.client.read(read)
+
+    def list_supplies(self, supplier: str | None, part_no: str | None, page: int,
+                      size: int) -> tuple[list[dict[str, Any]], int]:
+        params = {"supplier": supplier, "part_no": part_no}
+
+        def read(tx: Any) -> tuple[list[dict[str, Any]], int]:
+            rows = [_supply_row(r) for r in tx.run(q.LIST_SUPPLIES, **params, skip=(page - 1) * size, limit=size)]
+            return rows, int(tx.run(q.COUNT_SUPPLIES, **params).single()["total"])
+        return self.client.read(read)
+
+    def list_outbox_events(self, since: str | None, limit: int, event_type: str | None) -> list[dict[str, Any]]:
+        outbox.check_outbox_read(since, limit, event_type)
+        return self.client.read(lambda tx: [
+            outbox.event_row(r["event_key"], r["event_id"], r["type"], r["occurred_at"], r["payload"], r["record_origin"])
+            for r in tx.run(q.LIST_OUTBOX_EVENTS, since=since, type=event_type, limit=limit)])
+
     def count_by_class(self) -> dict[str, int]:
         return self.client.read(lambda tx: {r["class_code"]: int(r["n"]) for r in tx.run(q.COUNT_BY_CLASS)})
 
@@ -415,6 +572,13 @@ class Neo4jProductRepo:
         if tx.run(q.ALREADY_REGISTERED, doc_id=r.doc_id, part_no=r.part_no).single() is not None:
             part = self._part(tx, r.part_no)
             result = RegisterResult("committed", final_values=dict(part["values"]) if part else {})
+            if r.supplies is not None:
+                # 같은 문서의 다른 검토 건이 이 품번을 먼저 잇었어도 이 건의 단가는 아직 없을 수 있다(협력사가 다른 후보). 쓰기는 멱등이고
+                # 관계를 쓰므로 버전 잠금이 먼저다(I4). dry_run이면 아래에서 되돌린다
+                tx.run(ontology_queries.LOCK_CURRENT_VERSION).consume()
+                self._write_supplies(tx, r)
+                if r.dry_run:
+                    raise Rollback(RegisterResult("dry_run", final_values=result.final_values, data=result.data))
             if not r.link:
                 return result
             # M15(CR-012): 같은 문서의 다른 검토 건이 먼저 이 품번을 잇었을 수 있다. 연결이면 이 검토 건의 남은 예약을 푼다
@@ -434,6 +598,7 @@ class Neo4jProductRepo:
         else:
             self._create(tx, r)
         self._link_supplier_part(tx, r)
+        self._write_supplies(tx, r)
         tx.run(q.LINK_SOURCE_DOC, doc_id=r.doc_id, part_no=r.part_no).consume()
         # 5 저장된 값을 다시 읽어 재검증
         part = self._part(tx, r.part_no)
@@ -474,6 +639,26 @@ class Neo4jProductRepo:
                         concepts=r.concepts).single()
         if (linked["linked"] if linked else 0) < len(r.concepts):
             raise rolled_back("revalidation_failed", props=sorted(c["prop"] for c in r.concepts), reason="concept_missing")
+
+    @staticmethod
+    def _write_supplies(tx: Any, r: RegisterRequest) -> None:
+        """(협력사, 부품) 단가 SUPPLIES(KAN-supplier-price 6절). :DedupeLock(supplies:{협력사}|{품번})으로 같은 쌍의 쓰기를 직렬화한 뒤
+        읽어 Python으로 비교한다(decide_supply). 협력사·부품은 MATCH로만 찾고 만들지 않는다. 처음 만들 때만 source·review_id를 쓴다."""
+        w = r.supplies
+        if w is None:
+            return
+        tx.run(q.TAKE_DEDUPE_LOCK, key=supply_lock_key(w.supplier, r.part_no)).consume()
+        record = tx.run(q.FIND_SUPPLY, supplier=w.supplier, part_no=r.part_no).single()
+        existing = None if record is None else _supply_row(record)
+        action = decide_supply(existing, w, r.part_no)
+        if action == "keep":
+            return
+        statement = q.CREATE_SUPPLY if action == "create" else q.UPDATE_SUPPLY
+        if tx.run(statement, supplier=w.supplier, part_no=r.part_no, unit_price=w.unit_price, currency=w.currency,
+                  source=w.source, review_id=r.review_id).single() is None:
+            raise supplier_missing(w.supplier)
+        # outbox 이벤트(7절): 같은 트랜잭션이라 dry_run·재검증 실패 롤백과 함께 사라진다. keep과 price_conflict는 이벤트가 없다
+        Neo4jProductRepo._emit(tx, supply_event(action, existing, w, r))
 
     @staticmethod
     def _link_supplier_part(tx: Any, r: RegisterRequest) -> None:

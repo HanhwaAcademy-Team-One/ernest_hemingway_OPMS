@@ -22,6 +22,7 @@ from registry.contracts import (
     ProposedPropertyView, RecheckHint, ResumeAction, ReviewReasons, StageView, UploadBatchRef,
 )
 from registry.contracts import PartSearchCriterionView, PartSearchHit, PartSearchPage, SearchPropertyView  # CR-005
+from registry.contracts import SEARCH_SCHEMA_MAX_PAGE_SIZE
 from registry.context import RegistryContext, require
 from registry.lifecycle import resume_actions_for
 from registry.ontology.compiled import CompiledOntology
@@ -368,6 +369,27 @@ class ProvenanceMissing(Exception):
         self.part_no = part_no
 
 
+# 부품 상세가 한 번에 읽는 단가 수의 상한. 목록 쪽 크기의 계약 경계(SEARCH_SCHEMA_MAX_PAGE_SIZE)와 같다. 넘으면 supplies_total이 더 크다
+PART_SUPPLIES_LIMIT = SEARCH_SCHEMA_MAX_PAGE_SIZE
+
+
+def supply_groups(ctx: RegistryContext, snapshot: CompiledOntology, part_no: str) -> tuple[list[dict[str, Any]], int]:
+    """부품의 협력사별 단가를 통화별 그룹(통화 코드순)으로. (그룹, 저장된 단가 전체 수). 합산·환산은 하지 않는다.
+    통화 이름은 스냅샷 개념의 라벨이고 없는 코드(스냅샷에 없는 통화)는 코드 그대로다."""
+    products = require(ctx.products, "products")
+    rows, total = products.list_supplies(None, part_no, 1, PART_SUPPLIES_LIMIT)
+    if not rows:
+        return [], total
+    names = {s["code"]: s["name"] for s in products.list_suppliers()}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:  # list_supplies가 협력사 코드순으로 준다
+        groups.setdefault(row["currency"], []).append({
+            "supplier": row["supplier"], "supplier_name": names.get(row["supplier"]) or row["supplier"],
+            "unit_price": row["unit_price"], "source": row["source"], "review_id": row["review_id"]})
+    return [{"currency": code, "currency_label": snapshot.concepts[code].pref_label if code in snapshot.concepts else code,
+             "rows": groups[code]} for code in sorted(groups)], total
+
+
 def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str, Any]) -> PartView:
     """상세 dict → PartView. 저장소가 준 record_origin이 None이면 ProvenanceMissing(서버는 출처를 추정하지 않는다)."""
     if detail["record_origin"] is None:
@@ -383,12 +405,13 @@ def part_view(ctx: RegistryContext, snapshot: CompiledOntology, detail: dict[str
     linked = require(ctx.ops, "ops").documents_by_ids(detail["doc_ids"], part_no=detail["part_no"])
     documents = [{**{k: v for k, v in d.items() if k != "storage_key"}, "source_kind": source_kind_of(d["storage_key"])}
                  for d in linked]
+    supplies, supplies_total = supply_groups(ctx, snapshot, detail["part_no"])
     return PartView.model_validate({
         "part_no": detail["part_no"], "label": snapshot.part_label(detail["class_code"], detail["values"]),
         "class_code": detail["class_code"], "class_label": label, "path": path, "path_labels": path_labels,
         "values": values, "supplier_parts": detail["supplier_parts"], "documents": documents,
         "created_at": detail["created_at"] or "", "created_by_review": detail["created_by_review"],
-        "origin": detail["record_origin"],
+        "origin": detail["record_origin"], "supplies": supplies, "supplies_total": supplies_total,
     })
 
 

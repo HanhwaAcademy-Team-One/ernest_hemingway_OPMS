@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from registry.ontology.terms import MIN_TERM_LENGTH, normalize_term, term_in_text  # MIN_TERM_LENGTH는 이 경로로도 가져온다
 
 Level = Literal["error", "warning"]
+RelationKind = Literal["computed", "stored"]
 
 
 class _Frozen(BaseModel):
@@ -116,12 +117,29 @@ class CompiledRule(_Frozen):
 
 
 class CompiledRelationPair(_Frozen):
-    """spec.RelationPairSpec를 옮긴 것(KAN-126). 하위 클래스는 from_class·to_class의 규칙을 물려받는다."""
+    """spec.RelationPairSpec를 옮긴 것(KAN-126). 하위 클래스는 from_class·to_class의 규칙을 물려받는다.
+    저장형 관계의 from_class는 부품 클래스가 아니라 개체(entities)다."""
 
     from_class: str
     to_class: str
-    match: list[str]  # 성립 조건(적힌 순서)
+    match: list[str]  # 성립 조건(적힌 순서). 저장형은 빈 목록
     prefer: list[str]  # 권장 조건(적힌 순서). 성립 여부에 쓰지 않는다
+
+
+class CompiledRelationAttribute(_Frozen):
+    """저장형 관계의 속성 하나(spec.RelationAttributeSpec). 자료형·체계는 properties[키]가 갖는다."""
+
+    required: bool
+    min: float | None
+    min_exclusive: float | None  # 이 값보다 커야 한다(양수 = 0)
+    max: float | None
+
+
+class CompiledEntity(_Frozen):
+    """부품이 아닌 개체의 종류(협력사). 클래스가 아니라 leaf_classes·분류 후보·클래스 트리에 들어가지 않는다."""
+
+    label: dict[str, str | None]
+    definition: str
 
 
 class CompiledRelation(_Frozen):
@@ -130,6 +148,9 @@ class CompiledRelation(_Frozen):
     symmetric: bool
     terms: list[str]  # normalize_term한 표기(코드·라벨 포함)
     pairs: list[CompiledRelationPair]
+    # 저장형 관계에서 더한 필드. 값이 기본이면(계산형, 속성 없음) content()·to_json()에서 빼서 옛 스냅샷의 해시가 그대로다
+    kind: RelationKind = "computed"
+    attributes: dict[str, CompiledRelationAttribute] = {}
 
 
 RelationStatus = Literal["match", "mismatch", "unknown"]
@@ -147,6 +168,8 @@ class CompiledOntology(_Frozen):
     rules: dict[str, CompiledRule]
     # KAN-126에서 더한 필드. 비어 있으면 content()에서 빼서 옛 스냅샷(0.11.0 이하)의 해시가 그대로다
     relations: dict[str, CompiledRelation] = {}
+    # 저장형 관계(협력사·단가)에서 더한 필드. 비어 있으면 content()에서 빼서 옛 스냅샷(0.15.0 이하)의 해시가 그대로다
+    entities: dict[str, CompiledEntity] = {}
     warnings: list[str] = []  # 컴파일 경고. 해시에 넣지 않는다
 
     def content(self) -> dict[str, Any]:
@@ -157,15 +180,29 @@ class CompiledOntology(_Frozen):
                     prop.pop(late, None)
         if not data["relations"]:
             data.pop("relations")
+        else:
+            for rel in data["relations"].values():
+                if rel["kind"] == "computed":
+                    rel.pop("kind")
+                if not rel["attributes"]:
+                    rel.pop("attributes")
+        if not data["entities"]:
+            data.pop("entities")
         return data
 
     def to_json(self) -> str:
-        # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값이 없는 스냅샷은 KAN-126 전과 같은 JSON으로
-        # 저장된다(from_json은 기본값으로 읽는다)
+        # 나중에 더한 필드는 값이 없으면 필드째 뺀다. 관계·생략 관례값·저장형 관계가 없는 스냅샷은 그 필드를 더하기 전과 같은
+        # JSON으로 저장된다(from_json은 기본값으로 읽는다)
         exclude: dict[str, Any] = {"properties": {k: {"omitted_default"} for k, p in self.properties.items()
                                                 if p.omitted_default is None}}
         if not self.relations:
             exclude["relations"] = True
+        else:
+            exclude["relations"] = {code: {name for name, empty in (("kind", rel.kind == "computed"),
+                                                                    ("attributes", not rel.attributes)) if empty}
+                                    for code, rel in self.relations.items()}
+        if not self.entities:
+            exclude["entities"] = True
         return self.model_dump_json(exclude=exclude)
 
     @classmethod
@@ -371,7 +408,7 @@ class CompiledOntology(_Frozen):
         한 쌍에 맞는 규칙이 둘 이상이 되지 않게 compile이 막는다."""
         rel = self.relations.get(relation)
         a, b = self.classes.get(a_class), self.classes.get(b_class)
-        if rel is None or a is None or b is None:
+        if rel is None or rel.kind != "computed" or a is None or b is None:
             return None
         for pair in rel.pairs:
             if pair.from_class in a.path and pair.to_class in b.path:
@@ -383,7 +420,7 @@ class CompiledOntology(_Frozen):
     def related_classes(self, relation: str, class_code: str) -> list[str]:
         """그 클래스와 관계를 맺을 수 있는 상대 클래스(하위 포함, 코드순). 대칭 관계면 양쪽 방향을 모두 본다."""
         rel, cls = self.relations.get(relation), self.classes.get(class_code)
-        if rel is None or cls is None:
+        if rel is None or rel.kind != "computed" or cls is None:
             return []
         out: set[str] = set()
         for pair in rel.pairs:
@@ -430,6 +467,28 @@ class CompiledOntology(_Frozen):
             seen.add(code)
             code = concept.broader
         return code
+
+    # ------------------------------------------------------------ 저장형 관계(협력사 SUPPLIES). 선은 제품 데이터이고 여기엔 정의만 있다
+
+    def stored_relation_leaves(self, relation: str) -> list[str]:
+        """저장형 관계의 to 쪽에 올 수 있는 리프 부품 클래스(코드순). to에 상위 클래스를 적으면 하위 리프가 물려받는다
+        (계산형 관계와 같은 상속). 저장형이 아니거나 없는 관계면 빈 목록."""
+        rel = self.relations.get(relation)
+        if rel is None or rel.kind != "stored":
+            return []
+        return sorted({c for pair in rel.pairs for c in self.descendants(pair.to_class) if self.classes[c].leaf})
+
+    def stored_relation_attributes(self, relation: str) -> list[dict[str, Any]]:
+        """저장형 관계의 속성 명세 [{prop_key, label, datatype, scheme, allowed, required, min, min_exclusive, max}](키순).
+        자료형·체계는 properties에서, 필수·범위는 관계에서 온다. 저장형이 아니거나 없는 관계면 빈 목록."""
+        rel = self.relations.get(relation)
+        if rel is None or rel.kind != "stored":
+            return []
+        return [{"prop_key": key, "label": self.properties[key].label.get("ko") or key,
+                 "datatype": self.properties[key].datatype, "scheme": self.properties[key].scheme,
+                 "allowed": self.allowed(key), "required": attr.required, "min": attr.min,
+                 "min_exclusive": attr.min_exclusive, "max": attr.max}
+                for key, attr in sorted(rel.attributes.items())]
 
     def validate(self, class_code: str, props: dict[str, Any]) -> list[Any]:
         """PRD 10.5절 검사표. 반환은 stage=validate 이슈 목록."""

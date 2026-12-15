@@ -54,9 +54,12 @@ def review(state: PipelineState, runtime: Runtime[RegistryContext]) -> dict[str,
     rnd = current_round(state)
     # 표시 번호는 운영 DB에만 있다. 운영 DB에 없는 실행(Studio에서 직접 입력)은 ULID를 그대로 보인다
     task = ops.get_review_task(state["review_id"])
+    # 협력사 마스터는 단가 패널이 협력사를 보일 때만 읽는다(문서에서 읽은 이름을 코드로 찾거나 업로드에서 지정한 코드의 이름을 보인다)
+    needs_master = bool(state.get("supplier")) or bool((state.get("doc_supplier") or {}).get("value"))
     payload = build_payload(
         state, ontology.load(state["ontology_version"]),
         review_no=task["review_no"] if task else state["review_id"], doc_no=task["doc_no"] if task else state["doc_id"],
+        suppliers=require(ctx.products, "products").list_suppliers() if needs_master else (),
     )
     shown = payload.model_dump(mode="json")
     agent = agent_decide(shown) if ctx.review_mode == "agent" else None

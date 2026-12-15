@@ -93,11 +93,13 @@ def check_map_class(run: GoldRun, cp: dict[str, Any]) -> list[str]:
 
 
 def check_extract(run: GoldRun, cp: dict[str, Any]) -> list[str]:
-    """있는 키만 본다: llm_calls(추출 LLM 호출 수), retry_count, doc_supplier_part_no, attempts(시도 번호 → 속성별 기대)."""
+    """있는 키만 본다: llm_calls(추출 LLM 호출 수), retry_count, doc_supplier_part_no, doc_supplier(문서에서 읽은 협력사 이름),
+    attempts(시도 번호 → 속성별 기대)."""
     state = run.state
-    doc_spn = state.get("doc_supplier_part_no")
+    doc_spn, doc_supplier = state.get("doc_supplier_part_no"), state.get("doc_supplier")
     actual = {"llm_calls": run.llm.calls["extract"], "retry_count": state.get("retry_count", 0),
-              "doc_supplier_part_no": doc_spn["value"] if doc_spn else None}
+              "doc_supplier_part_no": doc_spn["value"] if doc_spn else None,
+              "doc_supplier": doc_supplier["value"] if doc_supplier else None}
     errors = diff({k: v for k, v in cp.items() if k != "attempts"}, actual, "extract")
     attempts = state.get("extraction_attempts") or []
     for index, props in (cp.get("attempts") or {}).items():
@@ -113,6 +115,13 @@ def check_normalize(run: GoldRun, cp: dict[str, Any]) -> list[str]:
     normalized = run.state.get("normalized") or {}
     errors = [] if set(normalized) == set(cp) else [f"normalize: 속성 기대 {sorted(cp)}, 실제 {sorted(normalized)}"]
     return errors + [e for key, want in cp.items() if key in normalized for e in diff(want, normalized[key], f"normalize.{key}")]
+
+
+def check_quote(run: GoldRun, cp: dict[str, Any]) -> list[str]:
+    """견적(협력사·단가) 정규화 결과. normalize와 같은 규칙: 키 집합이 같아야 하고, 키마다 gold에 적은 필드(value·raw_value 등)만 본다."""
+    quote = run.state.get("quote") or {}
+    errors = [] if set(quote) == set(cp) else [f"quote: 키 기대 {sorted(cp)}, 실제 {sorted(quote)}"]
+    return errors + [e for key, want in cp.items() if key in quote for e in diff(want, quote[key], f"quote.{key}")]
 
 
 def check_issues_by_stage(run: GoldRun, cp: dict[str, Any]) -> list[str]:
@@ -174,7 +183,7 @@ def check_final_answers(run: GoldRun, fields: list[str]) -> list[str]:
 
 CHECKS: dict[str, Callable[[GoldRun, Any], list[str]]] = {
     "parse": check_parse, "map_class": check_map_class, "extract": check_extract, "normalize": check_normalize,
-    "issues_by_stage": check_issues_by_stage, "dedupe": check_dedupe, "path": check_path,
+    "quote": check_quote, "issues_by_stage": check_issues_by_stage, "dedupe": check_dedupe, "path": check_path,
     "allowed_actions": check_allowed_actions, "final_answers": check_final_answers, "failure": check_failure,
 }
 
@@ -219,7 +228,7 @@ def plan_actual(run: MultiGoldRun) -> dict[str, Any]:
 
 
 def test_gold_files_exist() -> None:
-    assert (len(SPECS), len(MULTI_SPECS)) == (12, 2)  # 단일 형식 12(spec_11은 KAN-115, spec_12~14는 KAN-121) + 다중 후보 형식 2
+    assert (len(SPECS), len(MULTI_SPECS)) == (12 + 7, 2)  # 단일 형식 12(spec_11은 KAN-115, spec_12~14는 KAN-121) + 견적서 7(quote_01~07, 협력사·단가) + 다중 후보 형식 2
 
 
 @pytest.mark.parametrize("spec", [*SPECS, *MULTI_SPECS])

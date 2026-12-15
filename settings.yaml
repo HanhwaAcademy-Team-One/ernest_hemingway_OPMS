@@ -31,6 +31,10 @@ dedupe:
   suspected: 0.70
   top_k: 5
 
+quote:
+  # 견적서의 수량 × 단가가 금액과 이 비율(금액 대비) 넘게 다르면 amount_mismatch. 단가 반올림 차이는 넘기고 부가세 같은 큰 차이는 잡는 값으로 처음 정했다
+  amount_tolerance_ratio: 0.01
+
 issue_levels:
   low_confidence: warning
   evidence_mismatch: warning
@@ -43,6 +47,10 @@ issue_levels:
   duplicate_confirmed: warning
   supplier_part_mismatch: warning
   supplier_unknown: warning
+  currency_unknown: error
+  price_not_positive: error
+  amount_mismatch: warning
+  supplier_unmatched: warning
   invalid_decision: error
   ontology_changed: warning
   class_removed: error
@@ -51,6 +59,7 @@ issue_levels:
   duplicate_unresolved: error
   supplier_part_taken: error
   part_no_collision: error
+  price_conflict: error
   duplicate_appeared: error
   revalidation_failed: error
 

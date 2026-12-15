@@ -18,3 +18,19 @@ relations:
         to: Washer
         match: [threadSize]             # 와셔는 나사가 없어 피치를 비교하지 않는다(호칭 M8용 = M8)
         prefer: [material, surfaceTreatment]
+
+# ---- 저장형 관계(협력사·단가). kind: stored = 개체와 부품 사이에 선을 저장한다(Neo4j (:Supplier)-[:SUPPLIES]->(:Part)).
+# 여기에는 선의 정의만 있고, 선(협력사 인스턴스·단가)은 제품 데이터다. 하위 클래스는 to 클래스의 선언을 물려받는다(계산형과 같다).
+# from은 개체(entities.yaml), to는 부품 클래스. attributes는 선이 가진 값이고 자료형·체계는 properties.yaml에서 온다.
+#   required: 이 관계로 저장할 때 값이 있어야 한다, min_exclusive: 이 값보다 커야 한다(0 = 양수)
+# 같은 협력사·부품 쌍에는 선이 하나이고 단가는 하나다(수량 구간·유효기간·이력은 범위 밖)
+  SUPPLIES:
+    kind: stored
+    label: {ko: 공급, en: Supplies}
+    definition: 협력사가 그 부품을 공급한다. 협력사·부품 쌍마다 단가 하나와 통화를 갖는다
+    terms: [공급, 납품, 협력사 단가]
+    pairs:
+      - {from: Supplier, to: MechanicalPart}
+    attributes:
+      unitPrice: {required: true, min_exclusive: 0}
+      currency: {required: true}

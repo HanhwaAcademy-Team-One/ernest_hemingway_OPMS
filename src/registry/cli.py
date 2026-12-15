@@ -42,7 +42,7 @@ from registry.split.model import SplitUse
 from registry.stores.doc_plan import PLAN_CONFIRMED
 from registry.stores.job_store import JobFindings  # CR-009 검사 13
 from registry.stores.plan_audit import PlanFindings  # CR-012 검사 15
-from registry.stores.registry_audit import ProvenanceFindings
+from registry.stores.registry_audit import ProvenanceFindings, SupplyFindings
 from registry.uploads import policy
 
 if TYPE_CHECKING:
@@ -60,6 +60,10 @@ proposal_app = typer.Typer(no_args_is_help=True, help=(
 ontology_app.add_typer(proposal_app, name="proposal")
 seed_app = typer.Typer(no_args_is_help=True, help="시드 제품(data/seed/)")
 app.add_typer(seed_app, name="seed")
+supplier_app = typer.Typer(no_args_is_help=True, help="협력사(:Supplier). 문서에서 읽은 협력사·단가를 받으려면 먼저 만든다")
+app.add_typer(supplier_app, name="supplier")
+export_app = typer.Typer(no_args_is_help=True, help="ERP가 읽어 갈 내보내기(읽기 전용. 전송·읽음 표시는 없다)")
+app.add_typer(export_app, name="export")
 eval_app = typer.Typer(no_args_is_help=True, help="평가 전용 Neo4j(NEO4J_EVAL_URI)")
 app.add_typer(eval_app, name="eval")
 # 이전 운영 순서(CR-002 D11)는 ops_commands에 하나로 고정해 도움말·안내 문구와 API 오류 안내가 모두 같은 줄을 쓴다
@@ -335,6 +339,9 @@ def resume(
     link_to: Annotated[str | None, typer.Option()] = None,
     accept_conflicts: Annotated[bool, typer.Option()] = False,
     confirm_doc_supplier_part_no: Annotated[bool, typer.Option()] = False,
+    quote_edits: Annotated[str | None, typer.Option(help='JSON. 견적 값 수정. 예: {"currency": "KRW"} (키: unit_price·currency·quantity·amount)')] = None,
+    confirm_doc_supplier: Annotated[bool, typer.Option(help="문서에서 읽은 협력사를 확인했고 그 협력사의 단가를 저장해도 됨")] = False,
+    accept_price_change: Annotated[bool, typer.Option(help="같은 (협력사, 부품)의 다른 단가를 알고 바꿔도 됨(price_conflict 뒤)")] = False,
     class_code: Annotated[str | None, typer.Option()] = None,
     reject_reason: Annotated[str | None, typer.Option(help="KEY_PROPERTY_GAP|LOW_QUALITY|NOT_PART|DUPLICATE_DOC|OTHER")] = None,
     review_round: Annotated[int | None, typer.Option(help="생략하면 현재 라운드")] = None,
@@ -342,11 +349,12 @@ def resume(
 ) -> None:
     """검토 결정을 넣어 재개한다. 다시 멈추면 payload를 기록하고 출력한다."""
     decision: dict[str, Any] = {"action": action, "reviewer": reviewer}
-    optional = {"edits": json.loads(edits) if edits else None, "link_to": link_to, "class_code": class_code,
-                "reject_reason": reject_reason, "review_round": review_round}
+    optional = {"edits": json.loads(edits) if edits else None, "quote_edits": json.loads(quote_edits) if quote_edits else None,
+                "link_to": link_to, "class_code": class_code, "reject_reason": reject_reason, "review_round": review_round}
     decision |= {k: v for k, v in optional.items() if v is not None}
     decision |= {k: v for k, v in {"accept_conflicts": accept_conflicts,
                                     "confirm_doc_supplier_part_no": confirm_doc_supplier_part_no,
+                                    "confirm_doc_supplier": confirm_doc_supplier, "accept_price_change": accept_price_change,
                                     "comment": comment}.items() if v}
     ReviewDecisionIn.model_validate(decision)  # 상태를 바꾸기 전에 형식부터 거른다(잘못된 입력이 processing을 남기지 않게)
     with _pipeline() as (graph, ctx), _part_no_errors():
@@ -488,7 +496,7 @@ def reconcile(apply: Annotated[bool, typer.Option(
         "--verify-sources", help="보관 원본 전체를 읽어 SHA-256을 기록과 비교한다(검사 10b'. 기본은 크기만)")] = False) -> None:
     """Neo4j와 운영 DB가 어긋난 건을 찾는다(등록 기록 누락, 품번 예약 검사 1~5, 품목 출처 검사 6~8, 온톨로지 제안 검사 9,
     원본 보관 검사 10, 표시 번호 중복 검사 11, 작업 없는 processing 검사 12, 작업 큐 검사 13(영속 큐일 때),
-    웹 판단 기록 검사 14, 문서 계획 검사 15(보고만, 분할 확인 대기가 오래된 문서는 정보)).
+    웹 판단 기록 검사 14, 문서 계획 검사 15(보고만, 분할 확인 대기가 오래된 문서는 정보), 협력사 단가 출처 검사 16(보고만)).
 
     이전 데이터가 있으면 순서대로 돌린다: registry migrate schema --apply → registry migrate reservations --apply →
     registry migrate parts --apply →
@@ -519,7 +527,9 @@ def reconcile(apply: Annotated[bool, typer.Option(
            "display_numbers": report.display_numbers, "idle_processing": report.idle_processing,
            "jobs": _jobs_json(report.jobs),
            "proposal_decisions": _decisions_json(report.proposal_decisions),
-           "doc_plans": _doc_plans_json(report.doc_plans)})
+           "doc_plans": _doc_plans_json(report.doc_plans),
+           "supplies": {"missing_review": report.supplies.missing_review,
+                        "unknown_review": report.supplies.unknown_review}})
     for line in _reconcile_lines(report, apply):
         typer.echo(line)
 
@@ -549,7 +559,19 @@ def _reconcile_lines(report: service.ReconcileReport, apply: bool) -> list[str]:
     return (lines + _provenance_lines(report.provenance) + _proposal_lines(report, apply)
             + _source_lines(report.sources) + _display_number_lines(report) + _processing_lines(report)
             + _job_lines(report) + _decision_lines(report.proposal_decisions) + _plan_lines(report.doc_plans)
-            + _waiting_lines(report.proposal_decisions) + _stale_plan_lines(report.doc_plans))
+            + _supply_lines(report.supplies) + _waiting_lines(report.proposal_decisions)
+            + _stale_plan_lines(report.doc_plans))
+
+
+def _supply_lines(found: SupplyFindings) -> list[str]:
+    """협력사 단가 검사 16(KAN-supplier-price 6절). 모두 보고만 한다(--apply도 고치지 않는다)."""
+    lines = []
+    if found.missing_review:
+        lines.append(f"- 16 검토 건 출처(review_id)가 없는 협력사 단가 {len(found.missing_review)}건(보고만)")
+    if found.unknown_review:
+        lines.append(f"- 16 이 운영 DB에 검토 건이 없는 협력사 단가 {len(found.unknown_review)}건(보고만. 운영 DB를 새로 만들었거나 "
+                     "다른 운영 DB의 건일 수 있다)")
+    return lines
 
 
 def _doc_plans_json(found: PlanFindings) -> dict[str, Any]:
@@ -1501,6 +1523,72 @@ def seed_load(
     links = sum(len(p.supplier_parts) for p in plan.parts)
     typer.echo(f"시드 적재: 품목 {len(plan.parts)}건, 협력사 {len(plan.suppliers)}곳, 협력사 품번 {links}건 "
                f"(온톨로지 {snapshot.version})")
+
+
+@contextmanager
+def _supplier_backend() -> Iterator[Backend]:
+    """협력사 명령의 조립(build_backend 한 곳, 그래프는 열지 않는다). 끝나면 닫는다."""
+    backend = build_backend(get_settings())
+    try:
+        yield backend
+    finally:
+        backend.close()
+
+
+@supplier_app.command("add")
+def supplier_add(code: Annotated[str, typer.Argument(help="협력사 코드(공백·'|' 없이. 협력사 품번 비교 키에 쓰인다)")],
+                 name: Annotated[str, typer.Argument(help="협력사 이름")]) -> None:
+    """협력사를 만든다(문서에서 읽은 협력사·단가를 받으려면 마스터에 먼저 있어야 한다). 같은 코드·같은 이름이면 그대로 둔다(멱등).
+    같은 코드가 다른 이름으로 있으면 덮어쓰지 않고 실패한다. suppliers.yaml의 seed load도 이미 있는 이름은 덮어쓰지 않는다."""
+    from registry.stores.product_repo import SupplierNameConflict
+    from registry.supply import InvalidSupplyValue
+
+    with _supplier_backend() as backend:
+        try:
+            created = require(backend.ctx.products, "products").create_supplier(code, name)
+        except (InvalidSupplyValue, SupplierNameConflict) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+    typer.echo(f"협력사 {code}({name.strip()})을(를) " + ("만들었습니다" if created else "이미 있습니다(변경 없음)"))
+
+
+@supplier_app.command("list")
+def supplier_list() -> None:
+    """협력사 목록(코드순)."""
+    with _supplier_backend() as backend:
+        rows = require(backend.ctx.products, "products").list_suppliers()
+    from registry.proposals.draft import escape_text
+
+    for row in rows:  # 이름은 사람이 넣은 값이라 보이지 않는 문자만 이스케이프하고 한글은 그대로 보인다
+        typer.echo(f"{escape_text(row['code'], None, keep_printable=True)}	{escape_text(row['name'], None, keep_printable=True)}")
+    if not rows:
+        typer.echo("협력사 없음")
+
+
+@export_app.command("events")
+def export_events(
+    since: Annotated[str | None, typer.Option(help="이 event_id(ULID) 다음부터. 받은 마지막 event_id를 ERP가 들고 있다가 다시 준다")] = None,
+    limit: Annotated[int | None, typer.Option(min=1, help="한 번에 낼 이벤트 수. 생략하면 --since 다음 전부")] = None,
+    event_type: Annotated[str | None, typer.Option("--type", help="이벤트 종류 하나만(supplier.created·supply.created·supply.price_changed)")] = None,
+) -> None:
+    """ERP 연동용 outbox 이벤트(KAN-supplier-price 7절)를 JSON Lines로 stdout에 낸다(한 줄에 이벤트 하나, event_id 순).
+    아무것도 쓰지 않는다: 읽음 표시나 확인 응답이 없고 커서는 ERP가 들고 있다. 같은 event_id가 다시 오면 ERP가 무시한다(멱등 키).
+    같은 시각에 다른 트랜잭션이 만든 이벤트가 늦게 커밋될 수 있으니 ERP는 마지막 커서에서 조금 겹치게 다시 읽는다."""
+    import sys
+
+    from registry.outbox import InvalidOutboxRead, check_event_id
+
+    try:
+        cursor = None if since is None else check_event_id(since)
+        with _supplier_backend() as backend:
+            rows = require(backend.ctx.products, "products").list_outbox_events(
+                cursor, sys.maxsize if limit is None else limit, event_type)  # 상한을 새로 정하지 않는다. 없으면 전부
+    except InvalidOutboxRead as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    for row in rows:  # ensure_ascii라 줄바꿈·제어·보이지 않는 문자와 한글이 모두 \uXXXX로 나가 한 줄 JSON이 깨지지 않는다
+        typer.echo(json.dumps({k: row[k] for k in ("event_id", "type", "occurred_at", "record_origin", "payload")},
+                              ensure_ascii=True, sort_keys=True, separators=(",", ":")))
 
 
 @contracts_app.command("export")

@@ -50,6 +50,10 @@ ISSUE_CODES: dict[str, IssueCode] = {
     "duplicate_confirmed": _state("확정 중복", "dedupe"),
     "supplier_part_mismatch": _state("협력사 품번 불일치", "dedupe"),
     "supplier_unknown": _state("협력사 없음", "dedupe"),
+    "currency_unknown": _state("통화 불명", "validate"),
+    "price_not_positive": _state("단가가 양수 아님", "validate"),
+    "amount_mismatch": _state("금액 불일치", "validate"),
+    "supplier_unmatched": _state("협력사 미등록", "dedupe"),
     "invalid_decision": _feedback("결정 반영 안 됨", "review"),
     "ontology_changed": _feedback("규칙 버전 변경", "review", "register"),
     "class_removed": _state("클래스 삭제됨", "review"),
@@ -58,6 +62,7 @@ ISSUE_CODES: dict[str, IssueCode] = {
     "duplicate_unresolved": _feedback("확정 중복 미해결", "reserve"),
     "supplier_part_taken": _feedback("협력사 품번 사용 중", "reserve", "register"),
     "part_no_collision": _feedback("품번 충돌", "register"),
+    "price_conflict": _feedback("단가 충돌", "register"),
     "duplicate_appeared": _feedback("새 중복 등장", "register"),
     "revalidation_failed": _feedback("등록 재검증 실패", "register"),
 }
@@ -89,6 +94,8 @@ FEEDBACK_MESSAGES: dict[tuple[str, str | None], str] = {
     ("supplier_part_taken", None): "협력사 품번 {supplier_part_no}은(는) 이미 {part_no}에 연결돼 있습니다. "
                                    "{part_no}에 연결하거나 반려해 주세요",
     ("part_no_collision", None): "새 품번 {part_no}이(가) 이미 다른 검토 건에 쓰여 등록하지 않았습니다. 다시 승인하면 새 번호를 받습니다",
+    ("price_conflict", None): "협력사 {supplier}의 {part_no} 단가가 이미 {existing_unit_price} {existing_currency}(으)로 있어 "
+                              "{unit_price} {currency}(으)로 바꾸지 않았습니다. 바꾸는 것이 맞으면 단가 변경을 허용하고 다시 승인해 주세요",
     ("duplicate_appeared", None): "검토하는 사이 같은 부품이 {part_no}(으)로 먼저 등록돼 신규 등록하지 않았습니다. "
                                   "새 후보를 확인하고 연결해 주세요",
     ("revalidation_failed", None): "등록 직전 검사에서 {props} 값이 규칙에 맞지 않아 등록하지 않았습니다. 값을 고친 뒤 다시 승인해 주세요",

@@ -528,6 +528,7 @@
     },
     "ApplyIn": {
       "additionalProperties": false,
+      "description": "A-12. 저장분(A-05)이 있으면 함께 반영한다. 견적 값(quote_edits)은 저장 없이 이 요청에 실어 보낸다(견적 값은 속성이 아니라 저장분 표가 없다).\n저장분이 없어도 quote_edits가 있으면 반영한다. 기본값이 있어 옛 요청이 통과한다.",
       "properties": {
         "reviewer": {
           "maxLength": 200,
@@ -537,6 +538,22 @@
         },
         "review_round": {
           "type": "integer"
+        },
+        "quote_edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -574,6 +591,14 @@
           "type": "boolean"
         },
         "confirm_doc_supplier_part_no": {
+          "default": false,
+          "type": "boolean"
+        },
+        "confirm_doc_supplier": {
+          "default": false,
+          "type": "boolean"
+        },
+        "accept_price_change": {
           "default": false,
           "type": "boolean"
         },
@@ -2031,6 +2056,21 @@
           },
           "type": "array"
         },
+        "supplier_unconfirmed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuoteView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "document": {
           "$ref": "#/$defs/DocumentView"
         },
@@ -2127,6 +2167,8 @@
         "duplicates",
         "allowed_actions",
         "approve_blockers",
+        "supplier_unconfirmed",
+        "quote",
         "document",
         "pending_edits",
         "pending_edits_stale",
@@ -2882,6 +2924,8 @@
             "concept",
             "unit",
             "rule",
+            "relation",
+            "entity",
             "severity_defaults",
             "version",
             "term"
@@ -3013,6 +3057,8 @@
             "concept",
             "unit",
             "rule",
+            "relation",
+            "entity",
             "severity_defaults",
             "version",
             "term"
@@ -3503,6 +3549,20 @@
             "$ref": "#/$defs/SchemaTermView"
           },
           "type": "array"
+        },
+        "relations": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SchemaRelationView"
+          },
+          "type": "array"
+        },
+        "entities": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SchemaEntityView"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -3514,7 +3574,9 @@
         "concepts",
         "rules",
         "units",
-        "terms"
+        "terms",
+        "relations",
+        "entities"
       ],
       "title": "OntologySchemaView",
       "type": "object"
@@ -4176,6 +4238,71 @@
       "title": "PartSupplierRef",
       "type": "object"
     },
+    "PartSupplyGroup": {
+      "additionalProperties": false,
+      "description": "같은 통화의 협력사별 단가. 통화가 다르면 그룹을 나눈다(합산·환산 없음).",
+      "properties": {
+        "currency": {
+          "type": "string"
+        },
+        "currency_label": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/PartSupplyRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "currency",
+        "currency_label",
+        "rows"
+      ],
+      "title": "PartSupplyGroup",
+      "type": "object"
+    },
+    "PartSupplyRow": {
+      "additionalProperties": false,
+      "properties": {
+        "supplier": {
+          "type": "string"
+        },
+        "supplier_name": {
+          "type": "string"
+        },
+        "unit_price": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "input",
+            "document"
+          ],
+          "type": "string"
+        },
+        "review_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "supplier",
+        "supplier_name",
+        "unit_price",
+        "source",
+        "review_id"
+      ],
+      "title": "PartSupplyRow",
+      "type": "object"
+    },
     "PartValueView": {
       "additionalProperties": false,
       "properties": {
@@ -4296,6 +4423,16 @@
             "import"
           ],
           "type": "string"
+        },
+        "supplies": {
+          "items": {
+            "$ref": "#/$defs/PartSupplyGroup"
+          },
+          "type": "array"
+        },
+        "supplies_total": {
+          "default": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -4310,9 +4447,45 @@
         "documents",
         "created_at",
         "created_by_review",
-        "origin"
+        "origin",
+        "supplies",
+        "supplies_total"
       ],
       "title": "PartView",
+      "type": "object"
+    },
+    "PriceConflictView": {
+      "additionalProperties": false,
+      "description": "직전 등록이 되돌아온 사유 price_conflict의 값. 기존 단가와 새 단가는 각자 통화로 따로 보인다.",
+      "properties": {
+        "supplier": {
+          "type": "string"
+        },
+        "part_no": {
+          "type": "string"
+        },
+        "existing_unit_price": {
+          "type": "string"
+        },
+        "existing_currency": {
+          "type": "string"
+        },
+        "unit_price": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplier",
+        "part_no",
+        "existing_unit_price",
+        "existing_currency",
+        "unit_price",
+        "currency"
+      ],
+      "title": "PriceConflictView",
       "type": "object"
     },
     "PropertyView": {
@@ -5237,6 +5410,281 @@
       "title": "ProposedPropertyView",
       "type": "object"
     },
+    "QuoteSupplierView": {
+      "additionalProperties": false,
+      "description": "단가를 저장할 협력사. 일치 여부·확인 필요 여부는 서버가 정한 값이다(마스터는 서버만 읽는다).",
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "input",
+                "document"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "doc_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "matched": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "source",
+        "doc_name",
+        "raw_text",
+        "block_id",
+        "confidence",
+        "matched"
+      ],
+      "title": "QuoteSupplierView",
+      "type": "object"
+    },
+    "QuoteValueView": {
+      "additionalProperties": false,
+      "description": "견적 값 하나(단가·통화·수량·금액). PropertyView의 견적용이다: 가격은 부품 속성이 아니라 속성 표에 넣지 않는다.",
+      "properties": {
+        "quote_key": {
+          "enum": [
+            "unit_price",
+            "currency",
+            "quantity",
+            "amount"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "datatype": {
+          "enum": [
+            "string",
+            "decimal",
+            "concept"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "presence": {
+          "enum": [
+            "stated",
+            "stated_none",
+            "not_found"
+          ],
+          "type": "string"
+        },
+        "methods": {
+          "items": {
+            "enum": [
+              "llm",
+              "code",
+              "human"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "source": {
+          "enum": [
+            "extracted",
+            "override"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AllowedConcept"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "quote_key",
+        "label",
+        "datatype",
+        "value",
+        "raw_value",
+        "candidates",
+        "raw_text",
+        "block_id",
+        "presence",
+        "methods",
+        "confidence",
+        "source",
+        "status",
+        "allowed"
+      ],
+      "title": "QuoteValueView",
+      "type": "object"
+    },
+    "QuoteView": {
+      "additionalProperties": false,
+      "description": "검토 화면의 '협력사·단가' 패널. 문서에 협력사·견적이 없으면 payload의 quote는 null이다.",
+      "properties": {
+        "supplier": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuoteSupplierView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "items": {
+            "$ref": "#/$defs/QuoteValueView"
+          },
+          "type": "array"
+        },
+        "can_confirm_supplier": {
+          "type": "boolean"
+        },
+        "price_conflict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PriceConflictView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_accept_price_change": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "supplier",
+        "values",
+        "can_confirm_supplier",
+        "price_conflict",
+        "can_accept_price_change"
+      ],
+      "title": "QuoteView",
+      "type": "object"
+    },
     "RangeCriterionIn": {
       "additionalProperties": false,
       "description": "범위 조건(decimal만, 경계 포함, 허용오차 미적용). min·max 중 하나 이상. 각 끝은 원문(단위 포함 가능).",
@@ -5526,6 +5974,30 @@
           "default": false,
           "type": "boolean"
         },
+        "confirm_doc_supplier": {
+          "default": false,
+          "type": "boolean"
+        },
+        "accept_price_change": {
+          "default": false,
+          "type": "boolean"
+        },
+        "quote_edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
         "review_round": {
           "type": "integer"
         },
@@ -5617,7 +6089,31 @@
         "confirm_doc_supplier_part_no": {
           "type": "boolean"
         },
+        "confirm_doc_supplier": {
+          "default": false,
+          "type": "boolean"
+        },
+        "accept_price_change": {
+          "default": false,
+          "type": "boolean"
+        },
         "edits": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "quote_edits": {
           "additionalProperties": {
             "anyOf": [
               {
@@ -5679,7 +6175,10 @@
         "link_to",
         "accept_conflicts",
         "confirm_doc_supplier_part_no",
+        "confirm_doc_supplier",
+        "accept_price_change",
         "edits",
+        "quote_edits",
         "discarded_edits",
         "outcome",
         "returned_issues"
@@ -5819,6 +6318,21 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "supplier_unconfirmed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuoteView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -5836,7 +6350,9 @@
         "issues",
         "duplicates",
         "allowed_actions",
-        "approve_blockers"
+        "approve_blockers",
+        "supplier_unconfirmed",
+        "quote"
       ],
       "title": "ReviewPayload",
       "type": "object"
@@ -6270,6 +6786,39 @@
       "title": "SchemaEffectivePropertyView",
       "type": "object"
     },
+    "SchemaEntityView": {
+      "additionalProperties": false,
+      "description": "부품이 아닌 개체의 종류(협력사). 클래스가 아니라 클래스 목록에 없다.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "label_en",
+        "definition"
+      ],
+      "title": "SchemaEntityView",
+      "type": "object"
+    },
     "SchemaKeyPropertyView": {
       "additionalProperties": false,
       "description": "상속된 핵심 식별 속성(CompiledClass.key_properties, part_label 순서).",
@@ -6401,6 +6950,154 @@
         "terms"
       ],
       "title": "SchemaPropertyView",
+      "type": "object"
+    },
+    "SchemaRelationAttributeView": {
+      "additionalProperties": false,
+      "description": "저장형 관계가 가진 속성(예: SUPPLIES의 unitPrice·currency). 자료형·체계는 properties[prop]를 본다.",
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min_exclusive": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prop",
+        "required",
+        "min",
+        "min_exclusive",
+        "max"
+      ],
+      "title": "SchemaRelationAttributeView",
+      "type": "object"
+    },
+    "SchemaRelationPairView": {
+      "additionalProperties": false,
+      "description": "관계 한 쌍. 저장형의 from_class는 개체(SchemaEntityView.code), 그 밖은 클래스 코드다. to_class의 하위 클래스가 물려받는다.",
+      "properties": {
+        "from_class": {
+          "type": "string"
+        },
+        "to_class": {
+          "type": "string"
+        },
+        "match": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prefer": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from_class",
+        "to_class",
+        "match",
+        "prefer"
+      ],
+      "title": "SchemaRelationPairView",
+      "type": "object"
+    },
+    "SchemaRelationView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "label_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "computed",
+            "stored"
+          ],
+          "type": "string"
+        },
+        "symmetric": {
+          "type": "boolean"
+        },
+        "terms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pairs": {
+          "items": {
+            "$ref": "#/$defs/SchemaRelationPairView"
+          },
+          "type": "array"
+        },
+        "attributes": {
+          "items": {
+            "$ref": "#/$defs/SchemaRelationAttributeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "label_en",
+        "definition",
+        "kind",
+        "symmetric",
+        "terms",
+        "pairs",
+        "attributes"
+      ],
+      "title": "SchemaRelationView",
       "type": "object"
     },
     "SchemaRuleView": {

@@ -14,13 +14,14 @@ from typing import Any
 from registry.contracts import (
     OntologyChangeView, OntologyCounts, OntologyDiffSectionCount, OntologyDiffView, OntologySchemaView,
     OntologyVersionPage, OntologyVersionSummary, OntologyVersionView, SchemaClassView, SchemaConceptView,
-    SchemaEffectivePropertyView, SchemaKeyPropertyView, SchemaPropertyView, SchemaRuleView, SchemaTermTargetView,
-    SchemaTermView, SchemaUnitView, VersionProposalRef,
+    SchemaEffectivePropertyView, SchemaEntityView, SchemaKeyPropertyView, SchemaPropertyView, SchemaRelationAttributeView,
+    SchemaRelationPairView, SchemaRelationView, SchemaRuleView, SchemaTermTargetView, SchemaTermView, SchemaUnitView,
+    VersionProposalRef,
 )
 from registry.ontology.catalog import SLICE_BOUND, SnapshotUnreadable, VersionMeta, VersionNotFound
 from registry.ontology.compare import OntologyVersionDeps, introduced
 from registry.ontology.compile import COMPILER_VERSION
-from registry.ontology.compiled import CompiledOntology
+from registry.ontology.compiled import CompiledOntology, CompiledRelation
 from registry.ontology.diff import Change, bump_of, bump_sufficient, codes_of, version_key
 from registry.proposals.records import ProposalRecord
 from registry.stores.ops_repo import OpsRepo
@@ -184,7 +185,20 @@ def schema_view(snapshot: CompiledOntology) -> OntologySchemaView:
         terms=[SchemaTermView(norm=norm, text=t.text,
                               targets=[SchemaTermTargetView(type=x.type, code=x.code) for x in t.targets])
                for norm, t in sorted(snapshot.terms.items())],
+        relations=[_schema_relation(code, r) for code, r in sorted(snapshot.relations.items())],
+        entities=[SchemaEntityView(code=code, label=e.label.get("ko") or code, label_en=e.label.get("en"),
+                                   definition=e.definition) for code, e in sorted(snapshot.entities.items())],
     )
+
+
+def _schema_relation(code: str, rel: CompiledRelation) -> SchemaRelationView:
+    return SchemaRelationView(
+        code=code, label=rel.label.get("ko") or code, label_en=rel.label.get("en"), definition=rel.definition,
+        kind=rel.kind, symmetric=rel.symmetric, terms=list(rel.terms),
+        pairs=[SchemaRelationPairView(from_class=p.from_class, to_class=p.to_class, match=list(p.match),
+                                      prefer=list(p.prefer)) for p in rel.pairs],
+        attributes=[SchemaRelationAttributeView(prop=key, required=a.required, min=a.min, min_exclusive=a.min_exclusive,
+                                                max=a.max) for key, a in sorted(rel.attributes.items())])
 
 
 # ---------------------------------------------------------------- 비교(V8~V12·V24)

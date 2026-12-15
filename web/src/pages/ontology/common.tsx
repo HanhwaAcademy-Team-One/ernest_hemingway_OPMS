@@ -49,7 +49,7 @@ export const shortCommit = (c: string | null) => (c ? c.slice(0, 7) : '-');
 export const when = (iso: string | null) => (iso ? formatDate(iso) : '-');
 
 export const SECTION_LABEL: Record<OntologyDiffSectionCount['section'], string> = {
-  class: '클래스', property: '속성', concept: '개념', unit: '단위', rule: '규칙',
+  class: '클래스', property: '속성', concept: '개념', unit: '단위', rule: '규칙', relation: '관계', entity: '개체',
   severity_defaults: '등급 기본값', version: '버전', term: '표기'
 };
 

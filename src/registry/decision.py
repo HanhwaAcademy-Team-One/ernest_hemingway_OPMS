@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError
 
 from registry import agent_review, lifecycle
 from registry.contracts import (
-    COMMENT_MAX_LEN, ClassCandidate, ClassInfo, ClassSignals, DuplicateView, IssueView, KeyValuePair, PropertyView, ReviewDecisionIn,
-    ReviewPayload,
+    COMMENT_MAX_LEN, ClassCandidate, ClassInfo, ClassSignals, DuplicateView, IssueView, KeyValuePair, PriceConflictView, PropertyView,
+    QuoteSupplierView, QuoteValueView, QuoteView, ReviewDecisionIn, ReviewPayload,
 )
 from registry.issues import ACTION_LABELS, feedback_message, make_issue
+from registry.ontology.compiled import CompiledOntology
 from registry.ontology.source import OntologySnapshot
 from registry.ontology.terms import supplier_part_no_or_none
 from registry.part_no import VOID_REJECTED
+from registry.quote_rules import (
+    CURRENCY, CURRENCY_PROP, QUOTE_KEYS, QUOTE_LABELS, UNIT_PRICE, has_price, match_supplier,
+)
 from registry.state import Issue, PropValue, ReviewDecision
 
 State = Mapping[str, Any]
@@ -112,8 +116,70 @@ def _duplicate_views(state: State, snapshot: OntologySnapshot) -> list[Duplicate
     return views
 
 
-def build_payload(state: State, snapshot: OntologySnapshot, *, review_no: str, doc_no: str) -> ReviewPayload:
-    """interrupt 앞에서 부른다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 issues에 보인다."""
+def _quote_value_views(state: State, snapshot: CompiledOntology, issues: list[Issue]) -> list[QuoteValueView]:
+    """견적 값 보기. PropertyView와 같은 규칙으로 만든다(사람 값 > 정규화 값 > 문서 값). 문서에 없는 값도 QUOTE_KEYS 순서로
+    빈 칸(presence=not_found)을 싣는다: 통화처럼 문서에 없는 값을 검토자가 채워야 하기 때문이다."""
+    quote, overrides, doc_quote = state.get("quote") or {}, state.get("quote_overrides") or {}, state.get("doc_quote") or {}
+    views = []
+    for key in QUOTE_KEYS:
+        pv = quote.get(key) or overrides.get(key) or doc_quote.get(key)
+        evidence = (pv or {}).get("evidence") or {}
+        pv = pv or {"value": None, "raw_value": None, "candidates": None, "presence": "not_found"}
+        status = "ok"
+        for issue in issues:
+            if issue["prop_key"] == key and _LEVEL_RANK[issue["level"]] > _LEVEL_RANK[status]:
+                status = issue["level"]
+        views.append(QuoteValueView(
+            quote_key=key, label=QUOTE_LABELS[key], datatype="concept" if key == CURRENCY else "decimal",
+            value=None if pv.get("value") is None else str(pv["value"]), raw_value=pv.get("raw_value"),
+            candidates=pv.get("candidates"), raw_text=evidence.get("raw_text"), block_id=evidence.get("block_id"),
+            presence=pv["presence"], methods=list(evidence.get("methods") or []), confidence=evidence.get("confidence", 0.0),
+            source="override" if key in overrides else "extracted", status=status,
+            allowed=snapshot.allowed(CURRENCY_PROP) if key == CURRENCY else [],
+        ))
+    return views
+
+
+def _price_conflict_view(issues: list[Issue]) -> PriceConflictView | None:
+    """직전 register가 되돌려 보낸 price_conflict의 값. 이슈의 data를 그대로 옮긴다(화면이 이슈 data를 읽지 않게)."""
+    for issue in issues:
+        if issue["code"] == "price_conflict":
+            data = issue.get("data") or {}
+            try:
+                return PriceConflictView(**{k: str(data[k]) for k in PriceConflictView.model_fields})
+            except KeyError:
+                return None  # 모양이 어긋난 옛 이슈는 패널 없이 이슈 문장만 보인다
+    return None
+
+
+def quote_view(state: State, snapshot: CompiledOntology, suppliers: Sequence[Mapping[str, Any]], issues: list[Issue]) -> QuoteView | None:
+    """검토 화면의 협력사·단가 패널. 문서에서 협력사도 견적 값도 읽지 못했으면 None.
+    suppliers는 협력사 마스터([{code, name}]). 문서에서 읽은 협력사 이름을 코드로 찾을 때만 쓴다(match_supplier, register와 같은 규칙)."""
+    doc = state.get("doc_supplier") or {}
+    doc_name = doc.get("value")
+    if not (state.get("quote") or state.get("doc_quote") or state.get("quote_overrides") or doc_name):
+        return None  # 견적도 문서의 협력사도 없으면 패널이 없다(업로드에서 협력사만 지정한 일반 사양서)
+    values = _quote_value_views(state, snapshot, issues)
+    given = state.get("supplier")
+    matched = None if given or not doc_name else match_supplier(doc_name, suppliers)
+    code = given or matched
+    names = {str(s["code"]): s.get("name") for s in suppliers}
+    supplier = QuoteSupplierView(
+        code=code, name=names.get(code) if code else None, source="input" if given else "document" if matched else None,
+        doc_name=doc_name, raw_text=doc.get("raw_text"), block_id=doc.get("block_id"), confidence=doc.get("confidence", 0.0),
+        matched=matched is not None,
+    )
+    conflict = _price_conflict_view(issues)
+    return QuoteView(
+        supplier=supplier, values=values, can_confirm_supplier=supplier_unconfirmed(state) and matched is not None,
+        price_conflict=conflict, can_accept_price_change=conflict is not None,
+    )
+
+
+def build_payload(state: State, snapshot: OntologySnapshot, *, review_no: str, doc_no: str,
+                  suppliers: Sequence[Mapping[str, Any]] = ()) -> ReviewPayload:
+    """interrupt 앞에서 부른다. 직전 reserve·register 이슈도 이 시점에는 남아 있어 issues에 보인다.
+    suppliers(협력사 마스터)는 문서에서 읽은 협력사가 있을 때만 필요하다(review 노드가 읽어 넘긴다. 기본은 빈 목록)."""
     issues = lifecycle.active_issues(state)
     return ReviewPayload(
         review_id=state["review_id"], review_no=review_no, doc_id=state["doc_id"], doc_no=doc_no,
@@ -122,6 +188,9 @@ def build_payload(state: State, snapshot: OntologySnapshot, *, review_no: str, d
         properties=_property_views(state, issues), issues=[IssueView(**i) for i in issues],
         duplicates=_duplicate_views(state, snapshot),
         allowed_actions=lifecycle.allowed_actions(state), approve_blockers=lifecycle.approve_blockers(state),
+        supplier_unconfirmed=supplier_unconfirmed(state),
+        # 통화 선택지(allowed)는 Protocol 밖의 CompiledOntology 메서드다. 노드가 load로 받는 값은 항상 CompiledOntology다(normalize와 같다)
+        quote=quote_view(state, snapshot, suppliers, issues),  # type: ignore[arg-type]
     )
 
 
@@ -161,10 +230,14 @@ def _contract_error(state: State, decision: dict[str, Any], pinned: OntologySnap
         return message, {"action": action, "allowed_actions": allowed}
     if action == "edit":
         known = {s["prop_key"] for s in state.get("property_specs") or []}
-        unknown = sorted(set(decision["edits"]) - known)
+        unknown = sorted(set(decision.get("edits") or {}) - known)
         if unknown:
             props = ", ".join(_prop_label(pinned, k) for k in unknown)
             return feedback_message("invalid_decision", "unknown_edit", props=props), {"unknown": unknown}
+        unknown_quote = sorted(set(decision.get("quote_edits") or {}) - set(QUOTE_KEYS))
+        if unknown_quote:
+            return (feedback_message("invalid_decision", "unknown_edit", props=", ".join(unknown_quote)),
+                    {"unknown": unknown_quote})
     if action == "set_class" and not current.is_leaf(decision["class_code"]):
         code = decision["class_code"]
         info = current.class_info(code)
@@ -236,13 +309,22 @@ def apply_decision(state: State, decision: Mapping[str, Any], current_version: s
     if action == "edit":  # ③
         extracted = state.get("extracted") or {}
         overrides = dict(state.get("overrides") or {})
-        for key, value in decision["edits"].items():
+        edits = decision.get("edits") or {}
+        for key, value in edits.items():
             overrides[key] = _human_value(key, value, extracted.get(key) or overrides.get(key))
-        delta["overrides"] = overrides
+        if edits:
+            delta["overrides"] = overrides
+        if quote_edits := decision.get("quote_edits"):  # 견적 값(unit_price·currency 등)은 속성이 아니라 quote_overrides로(원칙 5의 예외)
+            doc_quote = state.get("doc_quote") or {}
+            quote_overrides = dict(state.get("quote_overrides") or {})
+            for key, value in quote_edits.items():
+                quote_overrides[key] = _human_value(key, value, doc_quote.get(key) or quote_overrides.get(key))
+            delta["quote_overrides"] = quote_overrides
     elif action == "set_class":  # ④ 현재 버전으로 다시 고정한다. 비우는 값이 같아 잃는 것이 없다
         delta["issues_by_stage"].update(lifecycle.invalidate("set_class"))
         delta.update(class_code=decision["class_code"], retry_count=0, retry_targets=[], extracted={},
-                     extraction_attempts=[], overrides={}, property_specs=[], ontology_version=current_version)
+                     extraction_attempts=[], overrides={}, quote_overrides={}, property_specs=[],
+                     ontology_version=current_version)
         if current_version != state["ontology_version"]:
             delta["issues_by_stage"]["review"] = [_ontology_changed(state, current_version)]
     elif action == "approve" and current_version != state["ontology_version"]:  # ⑤
@@ -270,7 +352,7 @@ def auto_decide(state: State) -> ReviewDecision:
     """PRD 8절 review_mode="auto". ①을 무효화보다 먼저 판단하므로 되돌아온 건이 반복되지 않는다."""
     base: ReviewDecision = {"reviewer": AUTO_REVIEWER, "review_round": current_round(state)}
     if (lifecycle.returned_issues(state) or "approve" not in lifecycle.allowed_actions(state)
-            or lifecycle.approve_blockers(state)):
+            or lifecycle.approve_blockers(state) or supplier_unconfirmed(state)):
         return {**base, "action": "auto_hold"}
     confirmed = [d for d in state.get("duplicates") or [] if d["verdict"] == "confirmed"]
     if confirmed:
@@ -307,3 +389,34 @@ def supplier_part_to_write(state: State) -> dict[str, str] | None:
     if doc and (state.get("decision") or {}).get("confirm_doc_supplier_part_no"):
         return {"supplier": supplier, "supplier_part_no": doc, "source": "document"}
     return None
+
+
+def supplier_unconfirmed(state: State) -> bool:
+    """단가를 저장할 협력사가 문서에서 읽은 것뿐이라 사람 확인(confirm_doc_supplier)이 필요한가. auto 모드는 확인할 수 없어 보류한다.
+    업로드에서 협력사를 지정했거나 저장할 단가가 없으면 확인할 것이 없다."""
+    return not state.get("supplier") and bool((state.get("doc_supplier") or {}).get("value")) and has_price(state.get("quote"))
+
+
+def supplies_to_write(state: State, suppliers: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """이번 등록에서 저장할 (협력사, 부품) 단가(register가 RegisterRequest.supplies로 넘긴다). 저장하지 않으면 None(등록은 진행한다).
+
+    - 단가(unit_price)와 통화(currency 개념 코드)가 모두 정해졌을 때만
+    - 협력사 코드는 업로드에서 지정한 supplier, 없으면 문서에서 읽은 협력사 중 confirm_doc_supplier로 사람이 확인했고
+      마스터(suppliers: [{code, name}])에서 하나로 찾아진 것만(원칙 16: 확인 전에는 저장하지 않는다)
+    - source는 사람이 단가·통화를 고쳤으면 "input", 문서 값 그대로면 "document"
+    - accept_change는 accept_price_change(같은 쌍의 다른 단가를 바꿔도 된다고 확인함)
+    """
+    quote = state.get("quote") or {}
+    price, currency = (quote.get(UNIT_PRICE) or {}).get("value"), (quote.get(CURRENCY) or {}).get("value")
+    if price is None or currency is None:
+        return None
+    decision = state.get("decision") or {}
+    supplier = state.get("supplier")
+    if not supplier and (name := (state.get("doc_supplier") or {}).get("value")) and decision.get("confirm_doc_supplier"):
+        supplier = match_supplier(name, suppliers)
+    if not supplier:
+        return None
+    overrides = state.get("quote_overrides") or {}
+    return {"supplier": supplier, "unit_price": str(price), "currency": str(currency),
+            "accept_change": bool(decision.get("accept_price_change")),
+            "source": "input" if UNIT_PRICE in overrides or CURRENCY in overrides else "document"}

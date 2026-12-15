@@ -11,7 +11,7 @@ from registry.issues import FEEDBACK_MESSAGES, ISSUE_CODES, feedback_message, is
 from registry.lifecycle import INVALIDATION
 
 FEEDBACK = {"invalid_decision", "link_not_found", "link_conflict", "duplicate_unresolved", "supplier_part_taken",
-            "part_no_collision", "duplicate_appeared", "revalidation_failed", "ontology_changed"}
+            "part_no_collision", "duplicate_appeared", "revalidation_failed", "ontology_changed", "price_conflict"}
 
 
 def _prd_code_table() -> dict[str, tuple[set[str], str]]:
@@ -101,7 +101,7 @@ def test_link_not_found_bad_format_message() -> None:
 def test_every_code_has_a_short_label() -> None:
     """검토 대기 목록의 사유 칩 이름(CR-004 D14). 등록부의 모든 코드가 비지 않은 이름을 갖고 이름이 서로 다르다."""
     labels = {code: entry.label for code, entry in ISSUE_CODES.items()}
-    assert len(labels) == 27 and all(label.strip() for label in labels.values()), labels
+    assert len(labels) == 32 and all(label.strip() for label in labels.values()), labels
     assert len(set(labels.values())) == len(labels)
     assert labels["missing_required"] == "필수값 누락" and labels["duplicate_appeared"] == "새 중복 등장"
 

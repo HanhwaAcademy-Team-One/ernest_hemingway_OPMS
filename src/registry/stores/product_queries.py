@@ -48,7 +48,83 @@ FOREACH (_ IN CASE WHEN size(taken) = 0 THEN [1] ELSE [] END |
 RETURN taken
 """
 
-UPSERT_SUPPLIERS = "UNWIND $rows AS row MERGE (s:Supplier {code: row.code}) SET s.name = row.name"
+# 협력사 생성(registry supplier add). 이름은 처음 값을 남긴다(이미 있는 이름은 덮어쓰지 않고, 이름 없는 노드에는 채운다).
+# 돌려받은 name이 요청과 다르면 호출하는 쪽이 충돌로 본다(Python 비교). 새로 만들었는지는 GET_SUPPLIER를 먼저 읽어 안다
+GET_SUPPLIER = "MATCH (s:Supplier {code: $code}) RETURN s.name AS name"
+
+CREATE_SUPPLIER = """
+MERGE (s:Supplier {code: $code})
+SET s.name = coalesce(s.name, $name)
+RETURN s.name AS name
+"""
+
+# seed load: 이름은 만들 때(또는 이름이 없는 노드에)만 쓴다. registry supplier add로 만든 협력사의 이름을 suppliers.yaml이 덮어쓰지 않는다.
+# 이름이 다른 코드는 SUPPLIER_NAMES로 먼저 읽어 경고만 한다(seed_load)
+UPSERT_SUPPLIERS = """
+UNWIND $rows AS row
+MERGE (s:Supplier {code: row.code})
+SET s.name = coalesce(s.name, row.name)
+"""
+
+SUPPLIER_NAMES = "MATCH (s:Supplier) WHERE s.code IN $codes RETURN s.code AS code, s.name AS name"
+
+# (협력사, 부품) 단가(SUPPLIES). :Supplier·:Part는 MATCH로만 찾고 만들지 않는다. 같은 쌍에 관계는 하나(MERGE).
+# 단가·통화는 supply.py의 정규형 문자열이다. source·review_id는 처음 만들 때만 쓴다(REFERS_TO와 같이 처음 출처 유지).
+# 비교는 쓰기 전에 FIND_SUPPLY로 읽어 Python에서 한다(product_repo.decide_supply). 협력사나 부품이 없으면 행이 없다
+SUPPLY_FIELDS = """s.code AS supplier, p.part_no AS part_no, r.unitPrice AS unit_price, r.currency AS currency,
+       r.source AS source, r.review_id AS review_id"""
+
+FIND_SUPPLY = """
+MATCH (s:Supplier {code: $supplier})-[r:SUPPLIES]->(p:Part {part_no: $part_no})
+RETURN """ + SUPPLY_FIELDS + """
+"""
+
+CREATE_SUPPLY = """
+MATCH (s:Supplier {code: $supplier})
+MATCH (p:Part {part_no: $part_no})
+MERGE (s)-[r:SUPPLIES]->(p)
+ON CREATE SET r.unitPrice = $unit_price, r.currency = $currency, r.source = $source, r.review_id = $review_id,
+              r.created_at = datetime()
+RETURN r.unitPrice AS unit_price
+"""
+
+# 값만 바꾼다(accept_change). source·review_id는 처음 값을 그대로 둔다. 이력은 남기지 않는다
+UPDATE_SUPPLY = """
+MATCH (:Supplier {code: $supplier})-[r:SUPPLIES]->(:Part {part_no: $part_no})
+SET r.unitPrice = $unit_price, r.currency = $currency, r.updated_at = datetime()
+RETURN r.unitPrice AS unit_price
+"""
+
+_SUPPLY_FILTER = """
+MATCH (s:Supplier)-[r:SUPPLIES]->(p:Part)
+WHERE ($supplier IS NULL OR s.code = $supplier) AND ($part_no IS NULL OR p.part_no = $part_no)
+"""
+
+LIST_SUPPLIES = _SUPPLY_FILTER + "RETURN " + SUPPLY_FIELDS + """
+ORDER BY supplier, part_no
+SKIP $skip LIMIT $limit
+"""
+
+COUNT_SUPPLIES = _SUPPLY_FILTER + "RETURN count(r) AS total"
+
+# ERP outbox 이벤트(KAN-supplier-price 7절). event_key MERGE라 같은 변경을 다시 써도 이벤트가 늘지 않고, event_id(ULID)는 처음 만들 때만 정한다.
+# 등록·협력사 생성과 같은 트랜잭션에서 쓰므로 롤백(dry_run·price_conflict·재검증 실패)과 함께 사라진다. payload는 JSON 문자열 하나다
+MERGE_OUTBOX_EVENT = """
+MERGE (e:OutboxEvent {event_key: $event_key})
+ON CREATE SET e.event_id = $event_id, e.type = $type, e.occurred_at = $occurred_at, e.payload = $payload,
+              e.record_origin = $origin
+RETURN e.event_id AS event_id
+"""
+
+# 읽기 전용 export. event_id(ULID) 사전순이 시간순이고 커서는 `>`로만 비교한다(null 안전 규칙). 쪽 크기는 호출하는 쪽이 정한다
+LIST_OUTBOX_EVENTS = """
+MATCH (e:OutboxEvent)
+WHERE ($since IS NULL OR e.event_id > $since) AND ($type IS NULL OR e.type = $type)
+RETURN e.event_id AS event_id, e.event_key AS event_key, e.type AS type, e.occurred_at AS occurred_at,
+       e.payload AS payload, e.record_origin AS record_origin
+ORDER BY event_id
+LIMIT $limit
+"""
 
 # ---------------------------------------------------------------------------- 조회(dedupe, Step 7)
 

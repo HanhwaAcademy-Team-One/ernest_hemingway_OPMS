@@ -51,3 +51,7 @@ properties:
         M24: {Coarse: [3.0],  Fine: [2.0, 1.5, 1.0]}
   # ---- 로봇 시연: 소켓 헤드 캡 볼트(초안) ----
   socketSize:       {label: {ko: 육각구멍 크기, en: Hex socket size}, datatype: decimal, canonical_unit: mm, assume_unit: true}
+  # ---- 협력사·단가: 저장형 관계 SUPPLIES(relations.yaml)가 가진 값. 부품 속성이 아니라 어느 클래스의 constraints에도 넣지 않고 중복 판정에 쓰지 않는다.
+  # 단가는 환산하지 않으므로 canonical_unit을 두지 않는다. 통화는 ISO 4217 코드(개념)다
+  unitPrice:        {label: {ko: 단가, en: Unit price}, datatype: decimal}
+  currency:         {label: {ko: 통화, en: Currency}, datatype: concept, scheme: currency}

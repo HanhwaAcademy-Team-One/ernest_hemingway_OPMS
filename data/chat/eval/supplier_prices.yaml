@@ -1,0 +1,52 @@
+# 챗봇 평가 문항: 협력사 단가 (KAN-supplier-price Step 5, supplier_prices)
+#
+# - "이 부품 협력사별 단가", "협력사 B가 파는 부품 단가", "한 쌍의 단가", "통화별 최저·최고"처럼 (협력사, 부품) 쌍의 단가와 통화를 묻는 질문이다.
+#   협력사끼리 좋고 나쁨을 견주는 질문은 여기에 없다(site.yaml의 unsup-supplier-compare, 계속 unsupported).
+# - 형식과 값의 뜻은 site.yaml의 머리말과 같다. 이 문항들의 근거 상태는 데모 백엔드(data/seed + data/specs 처리)이고,
+#   그 상태에는 등록된 단가(SUPPLIES)가 하나도 없다(파이프라인의 견적서 처리는 Step 3). 그래서 여기 문항은 값이 없는 쪽(empty)을 고정한다:
+#   품번·협력사는 있는데 단가가 없는 경우, 없는 품번. 단가가 있을 때의 값·통화 분리·최저/최고는 tests/unit/test_chat_skills_supplier_prices.py와
+#   tests/integration/test_chat_supplies_neo4j.py가 맞춰 본다(단가가 있는 데모 상태가 생기면 found 문항을 더한다).
+# - 계획이 맞는지는 oracle이 고정하고(가짜 LLM이 그대로 낸다), 실제 LLM은 eval/chat_eval.py로 사용자가 돌린다.
+
+cases:
+  - id: supplier-prices-part-without-price
+    questions: ["P-00000000001 협력사별 단가 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_prices, args: {part_no: "P-00000000001"}}]}
+    expect: {skill_ids: [supplier_prices], outcome: empty}
+    basis: ["data/seed/parts.yaml: P-00000000001은 등록 부품이다", "데모 상태에는 SUPPLIES(단가)가 없다 → 단가가 등록된 협력사가 없다는 empty. 없음을 0원·추측 값으로 말하지 않는다"]
+
+  - id: supplier-prices-unknown-part
+    questions: ["P-99999999999 단가 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_prices, args: {part_no: "P-99999999999"}}]}
+    expect: {skill_ids: [supplier_prices], outcome: empty}
+    basis: ["데모 상태에 P-99999999999가 없다(부품은 data/seed/parts.yaml의 3건과 처리 결과뿐)"]
+
+  - id: supplier-prices-supplier-without-price
+    questions: ["SupplierB가 파는 부품 단가 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_prices, args: {supplier: SupplierB}}]}
+    expect: {skill_ids: [supplier_prices], outcome: empty}
+    basis: ["data/seed/suppliers.yaml: SupplierB는 있는 협력사다(연결 부품 1건, supplier_stats 문항과 같은 근거)", "데모 상태에는 SUPPLIES(단가)가 없다"]
+
+  - id: supplier-prices-unknown-supplier
+    questions: ["협력사 NoSuchSupplier가 파는 부품 단가 알려줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_prices, args: {supplier: NoSuchSupplier}}]}
+    expect: {skill_ids: [supplier_prices], outcome: empty}
+    basis: ["data/seed/suppliers.yaml에 NoSuchSupplier가 없다 → 협력사를 찾지 못했다는 empty(협력사 후보 코드 표가 함께 나간다)"]
+
+  - id: supplier-prices-pair-without-price
+    questions: ["SupplierB가 P-00000000001을 얼마에 팔아?"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_prices, args: {supplier: SupplierB, part_no: "P-00000000001"}}]}
+    expect: {skill_ids: [supplier_prices], outcome: empty}
+    basis: ["SupplierB·P-00000000001 모두 데모 상태에 있으나(P-00000000001만 SupplierB 연결) SUPPLIES(단가)는 없다"]
+
+  - id: supplier-prices-compare-without-price
+    questions: ["P-00000000001 통화별 최저가 최고가 비교해줘"]
+    oracle:
+      - {intent: skills, wants_navigation: false, calls: [{skill_id: supplier_prices, args: {part_no: "P-00000000001", compare: true}}]}
+    expect: {skill_ids: [supplier_prices], outcome: empty}
+    basis: ["비교할 단가가 없으면 빈 결과다(최저·최고를 지어내지 않는다). 통화가 섞인 비교는 단위 시험이 맞춰 본다"]
