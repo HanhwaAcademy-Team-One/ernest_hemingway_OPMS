@@ -118,7 +118,8 @@ def test_has_property_edges_are_the_declared_ones_with_their_values() -> None:
 
 def test_key_property_edges_appear_only_where_the_key_is_first_defined() -> None:
     graph = real_graph()
-    assert {n.code for n in targets(graph, cls("Bolt"), KEY_PROPERTY, "out")} == {"threadSize", "length", "material", "surfaceTreatment", "pitch"}
+    assert {n.code for n in targets(graph, cls("Bolt"), KEY_PROPERTY, "out")} == {"threadSize", "length", "material", "surfaceTreatment", "pitch",
+                                                                                 "strengthGrade"}
     assert targets(graph, cls("HexBolt"), KEY_PROPERTY, "out") == []  # Bolt에서 같은 값으로 물려받았다
     attrs = {s.to.code: dict(s.edge.attrs) for s in neighbors(graph, cls("Bolt"), [KEY_PROPERTY], "out")}
     assert attrs["threadSize"] == {"blocking": True, "weight": 1.0}
@@ -144,7 +145,8 @@ def test_unreadable_declared_json_falls_back_to_effective_properties_not_inherit
     view = real_view()
     broken = view.model_copy(update={"classes": [c.model_copy(update={"declared_json": "{깨짐"}) for c in view.classes]})
     graph = build_graph(broken)
-    assert targets(graph, cls("HexBolt"), HAS_PROPERTY, "out") == [prop("strengthGrade"), prop("widthAcrossFlats")]
+    # 상위 클래스(Bolt)에 없던 속성만 직접 적은 것으로 본다. strengthGrade는 Bolt에도 있어(KAN-131) 빠진다
+    assert targets(graph, cls("HexBolt"), HAS_PROPERTY, "out") == [prop("widthAcrossFlats")]
 
 
 def test_graph_builds_from_another_ontology_and_the_real_one() -> None:
@@ -269,7 +271,7 @@ def test_shortest_paths_limits_depth_paths_and_reports_no_connection() -> None:
     graph = real_graph()
     assert not shortest_paths(graph, concept("SUS304"), cls("Bolt"), max_depth=2, max_paths=5).found  # 깊이 부족
     many = shortest_paths(graph, cls("Bolt"), cls("Nut"), max_depth=3, max_paths=2)
-    assert len(many.paths) == 2 and many.total == 6 and many.more_paths and many.truncated  # 상위 클래스 하나 + 둘 다 쓰는 속성 다섯(나사 방향, KAN-126)
+    assert len(many.paths) == 2 and many.total == 7 and many.more_paths and many.truncated  # 상위 클래스 하나 + 둘 다 쓰는 속성 여섯(나사 방향 KAN-126, 강도 등급 KAN-131)
     assert not shortest_paths(graph, cls("Bolt"), cls("Nut"), [SUBCLASS_OF], "out", max_depth=5, max_paths=2).found  # 위로만 가면 형제에 못 닿는다
     assert shortest_paths(graph, cls("Bolt"), cls("Nut"), [SUBCLASS_OF], "both", max_depth=5, max_paths=2).length == 2
     same = shortest_paths(graph, cls("Bolt"), cls("Bolt"), max_depth=3, max_paths=2)

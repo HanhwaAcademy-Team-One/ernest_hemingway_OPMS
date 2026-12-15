@@ -8,6 +8,7 @@ constraints:
     surfaceTreatment: {required: true}
     pitch:            {required: true}
     threadDirection:  {required: true}    # 원문에 없으면 오른나사로 채운다(properties.yaml omitted_default). 피치처럼 필수 + 관례값
+    strengthGrade:    {required: false}   # 핵심 속성이라 계열 뿌리에 둔다(L6). 필수 여부는 하위 클래스가 정한다
   HexBolt:
     strengthGrade:    {required: true}
     widthAcrossFlats: {required: false}

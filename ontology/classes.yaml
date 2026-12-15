@@ -11,6 +11,7 @@ classes:
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
       - {prop: pitch, weight: 1}
+      - {prop: strengthGrade, weight: 1}   # 강도 등급이 다르면 다른 부품이다(KAN-131). 나비볼트처럼 등급이 없으면 확정하지 않는다
   HexBolt:
     parent: Bolt
     label: {ko: 육각볼트, en: Hex bolt}
@@ -37,6 +38,7 @@ classes:
       - {prop: pitch, weight: 1}
       - {prop: material, weight: 1}
       - {prop: surfaceTreatment, weight: 1}
+      - {prop: strengthGrade, weight: 1}   # 강도 등급이 다르면 다른 부품이다(KAN-131)
   HexNut:
     parent: Nut
     label: {ko: 육각너트, en: Hex nut}

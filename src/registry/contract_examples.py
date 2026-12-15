@@ -602,8 +602,8 @@ def invalid_reviewer_error() -> dict[str, Any]:
 
 SEARCH_CREATED_AT = "2026-10-01T09:00:00+09:00"
 SEARCH_PARTS = {  # 품번 → (제목, 클래스)
-    "P-00000000001": ("육각볼트 M8 30mm SUS304 아연도금 1.25mm", "HexBolt"),
-    "P-00000000003": ("육각플랜지볼트 M8 25mm SUS304 아연도금 1.25mm", "HexFlangeBolt"),
+    "P-00000000001": ("육각볼트 M8 30mm SUS304 아연도금 1.25mm A2-70", "HexBolt"),
+    "P-00000000003": ("육각플랜지볼트 M8 25mm SUS304 아연도금 1.25mm A2-70", "HexFlangeBolt"),
 }
 UNIT_ASSUMED_NOTE = "단위 없음, 기준 단위(mm)로 간주"
 

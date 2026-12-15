@@ -19,7 +19,7 @@ from tests.conftest import part_no_format
 from tests.ontology_util import BASE, FakeOntologySource, compile_dir, copy_fixture, edit_yaml, no_fixed, set_version
 
 SEED_DIR = PROJECT_ROOT / "data" / "seed"
-B10234 = {"threadSize": "M8", "length": 30, "material": "SUS304", "surfaceTreatment": "ZincPlated"}
+B10234 = {"threadSize": "M8", "length": 30, "material": "SUS304", "surfaceTreatment": "ZincPlated", "strengthGrade": "A2-70"}
 
 
 def nv(key: str, value: Any, *, candidates: list[str] | None = None, raw: str | None = None) -> PropValue:
@@ -72,7 +72,7 @@ def test_sibling_class_parts_are_candidates(ctx: RegistryContext) -> None:
     """고정 값이 없는 온톨로지에서는 같은 계열의 다른 클래스 품목도 후보다(실제 ontology/는 머리 모양이 달라 후보가 아니다)."""
     out = run(no_fixed_ctx(ctx), values())
     flange = next(d for d in out["duplicates"] if d["part_no"] == "P-00000000003")
-    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 0.8
+    assert flange["class_code"] == "HexFlangeBolt" and flange["score"] == 5 / 6  # 핵심 속성 6개 중 길이만 다름
     assert flange["matched"]["length"] is False and flange["conflicts"]["length"] == {"doc": 30.0, "part": 25}
 
 
@@ -109,7 +109,8 @@ def test_inferred_value_caps(ctx: RegistryContext) -> None:
 
 def test_missing_blocking_value_scans_the_whole_family(ctx: RegistryContext) -> None:
     out = run(ctx, values(threadSize=nv("threadSize", None), length=nv("length", 40.0), material=nv("material", "SCM435"),
-                          surfaceTreatment=nv("surfaceTreatment", "Plain"), pitch=nv("pitch", 1.5)))
+                          surfaceTreatment=nv("surfaceTreatment", "Plain"), pitch=nv("pitch", 1.5),
+                          strengthGrade=nv("strengthGrade", "10.9")))
     assert ranked(out)[0] == ("P-00000000002", "suspected", 1.0, True)  # 블로킹 없이 M10 품목도 찾는다
 
 
@@ -121,7 +122,7 @@ def test_low_scores_are_dropped(ctx: RegistryContext) -> None:
 
 @pytest.mark.parametrize(("doc_pitch", "part_pitch", "expected"), [
     (1.25, 1.25, ("confirmed", 1.0, False)),
-    (1.25, 1.5, ("suspected", 0.8, False)),   # 피치가 다르면 충돌로 점수가 깎인다
+    (1.25, 1.5, ("suspected", 5 / 6, False)),   # 피치가 다르면 충돌로 점수가 깎인다(핵심 속성 6개 중 1개)
     (None, 1.25, ("suspected", 1.0, True)),   # 문서 쪽이 비었다: 모르니 확정하지 않는다
     (1.25, None, ("suspected", 1.0, True)),   # 기존 품번 쪽이 비었다: 피치를 비교하지 못했으니 확정하지 않는다(KAN-112)
     (None, None, ("suspected", 1.0, True)),
@@ -149,7 +150,7 @@ def test_a_candidate_of_another_class_is_never_confirmed(ctx: RegistryContext, d
     값이 불완전한 것이 아니므로 capped는 아니고, 화면에 사유를 보이도록 class_capped다."""
     keys = [kp["prop_key"] for kp in BASE.key_properties(doc_class)]
     same = {"threadSize": "M8", "length": 30.0, "material": "SUS304", "surfaceTreatment": "ZincPlated", "pitch": 1.25,
-            "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6}
+            "strengthGrade": "A2-70", "innerDiameter": 8.4, "outerDiameter": 16.0, "thickness": 1.6}
     doc = {k: nv(k, same[k]) for k in keys}
     part = {"part_no": "P-OLD", "class_code": part_class, "values": {k: same[k] for k in keys}}
     assert ctx.settings is not None
@@ -158,6 +159,42 @@ def test_a_candidate_of_another_class_is_never_confirmed(ctx: RegistryContext, d
     assert (found["verdict"], found["score"], found["capped"]) == (*expected, False)
     assert found["class_capped"] is (doc_class != part_class)
 
+
+
+@pytest.mark.parametrize(("class_code", "doc_grade", "part_grade", "expected"), [
+    ("HexBolt", "8.8", "8.8", ("confirmed", 1.0, False)),
+    ("HexBolt", "8.8", "10.9", ("suspected", 5 / 6, False)),   # 강도 등급만 다르면 다른 부품이다
+    ("HexNut", "8", "10", ("suspected", 0.8, False)),          # 너트도 같다(핵심 속성 5개 중 1개)
+])
+def test_a_different_strength_grade_is_never_confirmed(ctx: RegistryContext, class_code: str, doc_grade: str,
+                                                       part_grade: str, expected: tuple[str, float, bool]) -> None:
+    """강도 등급은 볼트·너트의 핵심 속성이다(KAN-131). 나머지가 모두 같아도 등급이 다르면 확정 중복이 아니고 비교표에 차이가 보인다."""
+    same = {k: v for k, v in {"threadSize": "M8", "length": 30.0, "material": "SCM435", "surfaceTreatment": "Plain",
+                              "pitch": 1.25}.items() if k in {kp["prop_key"] for kp in BASE.key_properties(class_code)}}
+    doc = {**{k: nv(k, v) for k, v in same.items()}, "strengthGrade": nv("strengthGrade", doc_grade)}
+    part = {"part_no": "P-OLD", "class_code": class_code, "values": {**same, "strengthGrade": part_grade}}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, class_code, doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"], found["capped"]) == expected
+    assert found["conflicts"] == ({} if doc_grade == part_grade else
+                                  {"strengthGrade": {"doc": doc_grade, "part": part_grade}})
+
+
+@pytest.mark.parametrize("class_code", ["WingBolt", "WingNut"])
+def test_wing_parts_without_a_grade_are_suspected_not_confirmed(ctx: RegistryContext, class_code: str) -> None:
+    """나비볼트·나비너트는 강도 등급을 보통 적지 않는다(필수 아님). 볼트·너트 계열의 핵심 속성을 그대로 물려받으므로
+    등급이 비면 나머지가 같아도 최대 suspected다. 등록은 막지 않고 사람이 연결을 판단한다(KAN-131, 손조임 계열을 나누지 않음)."""
+    keys = {kp["prop_key"] for kp in BASE.key_properties(class_code)}
+    assert "strengthGrade" in keys and BASE.family_root(class_code) in ("Bolt", "Nut")
+    same = {k: v for k, v in {"threadSize": "M6", "length": 20.0, "material": "SUS304", "surfaceTreatment": "Plain",
+                              "pitch": 1.0}.items() if k in keys}
+    doc = {**{k: nv(k, v) for k, v in same.items()}, "strengthGrade": nv("strengthGrade", None)}
+    part = {"part_no": "P-OLD", "class_code": class_code, "values": same}
+    assert ctx.settings is not None
+    [found] = score_candidates(BASE, class_code, doc, [part], cfg=ctx.settings.dedupe,
+                               decimal_places=ctx.settings.normalize.decimal_places)
+    assert (found["verdict"], found["score"], found["capped"]) == ("suspected", 1.0, True)
 
 
 @pytest.mark.parametrize(("part_inner", "expected", "conflicts"), [
@@ -227,7 +264,7 @@ def test_tolerance_comes_from_the_ontology(ctx: RegistryContext, tmp_path: Path)
     tight = dataclasses.replace(ctx, ontology=FakeOntologySource(current="0.3.9", versions={"0.3.9": compile_dir(src)}))
     out = run(tight, spec04, class_code="HexFlangeBolt")
     assert [d["part_no"] for d in out["duplicates"] if d["verdict"] == "confirmed"] == []
-    assert ("P-00000000003", "suspected", 0.8, False) in ranked(out)
+    assert ("P-00000000003", "suspected", 5 / 6, False) in ranked(out)  # 핵심 속성 6개 중 길이만 다름
 
 
 # ---------------------------------------------------------------------------- 협력사 품번

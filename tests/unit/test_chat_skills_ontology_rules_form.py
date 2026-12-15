@@ -45,7 +45,7 @@ def test_class_form_lists_required_and_optional_properties_then_rules() -> None:
     assert_detail_grounded(result, "육각볼트 필수 속성 알려줘")
     assert titles(result) == ["■ 필수 속성 (7개)", "■ 선택 속성 (1개)", "■ 적용 규칙 (1개)", "■ 선언 규칙 (10개)", "■ 핵심·구분 속성"]
     assert result.detail[0] == ("■ 필수 속성 (7개)\nlength\n길이 · 수치 · mm · 허용 범위 3 mm 이상 · 핵심\nmaterial\n재질 · 개념 · 핵심\npitch\n피치 · 수치 · mm · 핵심\n"
-                                "strengthGrade\n강도 등급 · 문자열\nsurfaceTreatment\n표면처리 · 개념 · 핵심\nthreadDirection\n나사 방향 · 개념\nthreadSize\n나사 규격 · 문자열 · 핵심(블로킹)")
+                                "strengthGrade\n강도 등급 · 문자열 · 핵심\nsurfaceTreatment\n표면처리 · 개념 · 핵심\nthreadDirection\n나사 방향 · 개념\nthreadSize\n나사 규격 · 문자열 · 핵심(블로킹)")
     assert result.detail[1] == "■ 선택 속성 (1개)\nwidthAcrossFlats\n이면폭 · 수치 · mm"
     assert result.detail[2] == "■ 적용 규칙 (1개)\nlength_over_300\n길이 300mm 초과: 특수 규격인지 확인하세요 (경고)"
     assert form_text(result).startswith("육각볼트 (HexBolt) 클래스의 필수 속성은 7개, 선택 속성은 1개예요.\n\n■ 필수 속성 (7개)\n")
